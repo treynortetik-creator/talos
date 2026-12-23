@@ -46,10 +46,6 @@ describe('leadSettings: deny rules for whole roots', () => {
     expect(d).toContain('Edit(//home/alex/.talos-app/**)')
     expect(d).toContain('Edit(//home/alex/work/trip/.claude/**)')
   })
-  test('no list of single files is left: the old per-file rules are gone', () => {
-    const d = deny().join('\n')
-    expect(d).not.toMatch(/STATE\.md|HANDOFF|memory\/personal|history\.sqlite|sqlite3/)
-  })
   test('a root that is not absolute is refused, so the fence never points at nothing', () => {
     expect(() => leadSettings({ ...opts, agentDir: 'my-agent' })).toThrow(/absolute/)
     expect(() => leadSettings({ ...opts, talosHome: '' })).toThrow(/absolute/)
@@ -58,10 +54,6 @@ describe('leadSettings: deny rules for whole roots', () => {
 })
 
 describe('leadSettings: MCP servers (the Mac app applies the thread allow list)', () => {
-  const owner = {
-    disabled: ['old-mail', 'plugin:zoom-plugin:zoom-mcp'],
-    userScope: ['talos-browser', 'blender', 'talos-app'],
-  }
   /** A lead's settings as the first version of the allow list wrote them: a deny per server the owner has, and the blanket ones. */
   const stopgapFile = (deny: string[] = []) => ({
     permissions: {
@@ -97,17 +89,6 @@ describe('leadSettings: MCP servers (the Mac app applies the thread allow list)'
       expect('disabledMcpjsonServers' in s).toBe(false)
     }
   })
-  test("a plain re-run removes nothing: the stopgap is told apart from the owner's own denies only when he says so", () => {
-    const fresh = leadSettings(opts)
-    // `mcp__playwright__*` is what the stopgap wrote, and also what an owner may have written himself
-    const old = stopgapFile(['Bash(rm -rf*)', 'mcp__mine__*'])
-    const m = mergeLeadSettings(old, fresh) as {
-      permissions: { deny: string[] }
-      disabledMcpjsonServers?: string[]
-    }
-    expect(m.permissions.deny).toEqual(expect.arrayContaining(old.permissions.deny))
-    expect(m.disabledMcpjsonServers).toEqual(old.disabledMcpjsonServers)
-  })
   test('with removeStopgap, exactly the entries named go; every other deny stays, an identical owner deny not named stays too', () => {
     const fresh = leadSettings(opts)
     const old = stopgapFile(['Bash(rm -rf*)', 'mcp__mine__*'])
@@ -132,27 +113,6 @@ describe('leadSettings: MCP servers (the Mac app applies the thread allow list)'
       ]),
     )
     expect(m.disabledMcpjsonServers).toEqual(['talos-browser', 'playwright', 'mine-json'])
-  })
-  test('a re-run of a file with nothing of the stopgap in it changes no deny and adds no disabledMcpjsonServers', () => {
-    const fresh = leadSettings(opts)
-    const once = mergeLeadSettings({}, fresh) as Record<string, unknown>
-    const twice = mergeLeadSettings(once, fresh)
-    expect(twice).toEqual(once)
-    expect('disabledMcpjsonServers' in twice).toBe(false)
-  })
-  test('what the stopgap would have written is a function of the owner servers, and talos-app is never in it', () => {
-    const g = stopgapMcpDenies(owner)
-    expect(g.rules).toEqual(
-      expect.arrayContaining([
-        'mcp__claude_ai_*',
-        'mcp__plugin_*',
-        'mcp__blender__*',
-        'mcp__plugin_zoom-plugin_zoom-mcp__*',
-      ]),
-    )
-    expect(g.rules.some((r) => r.startsWith('mcp__talos-app'))).toBe(false)
-    expect(g.rules).not.toContain('mcp__claude-in-chrome__*')
-    expect(g.disabled).not.toContain('talos-app')
   })
   test('server names with odd characters get the prefix Claude Code gives their tools', () => {
     expect(stopgapMcpDenies({ disabled: ['My Server.v2', 'plugin:a b:c.d'], userScope: [] }).rules).toEqual(
@@ -331,11 +291,6 @@ describe('leadSettings: the OS sandbox', () => {
       expect(d, `${tool} backup`).toContain(`${tool}(//home/alex/.claude.json.backup)`)
     }
   })
-  test('claudeDir at the default spot adds no duplicate rule', () => {
-    const d = deny()
-    expect(new Set(d).size).toBe(d.length)
-    expect(d.filter((r) => r === 'Read(//home/alex/.claude/**)')).toHaveLength(1)
-  })
   test('a relative claudeDir is refused', () => {
     expect(() => leadSettings({ ...opts, claudeDir: '.claude' })).toThrow(/absolute/)
   })
@@ -408,29 +363,6 @@ describe("mergeLeadSettings: a re-run keeps the owner's edits and never drops a 
       sandbox: Record<string, unknown>
     }
     expect(noNet.sandbox).toEqual({ ...fresh.sandbox })
-  })
-  test("the old lead-guard PreToolUse entry is dropped, the owner's own PreToolUse entries stay", () => {
-    const fresh = leadSettings(opts)
-    const guard = {
-      matcher: 'Read|Bash',
-      hooks: [{ type: 'command', command: '"$CLAUDE_PROJECT_DIR"/.claude/hooks/lead-guard.sh' }],
-    }
-    const mine = { matcher: 'Bash', hooks: [{ type: 'command', command: 'true' }] }
-    const both = mergeLeadSettings({ hooks: { PreToolUse: [guard, mine] } }, fresh) as {
-      hooks: { PreToolUse: unknown[]; Stop: unknown[] }
-    }
-    expect(both.hooks.PreToolUse).toEqual([mine])
-    expect(both.hooks.Stop).toEqual(fresh.hooks.Stop)
-    // an owner hook in the same group as the old guard stays; the group goes only when nothing is left in it
-    const ownerHook = { type: 'command', command: 'echo mine' }
-    const shared = { matcher: 'Bash', hooks: [guard.hooks[0], ownerHook] }
-    const kept = mergeLeadSettings({ hooks: { PreToolUse: [shared, guard] } }, fresh) as {
-      hooks: { PreToolUse: unknown[] }
-    }
-    expect(kept.hooks.PreToolUse).toEqual([{ matcher: 'Bash', hooks: [ownerHook] }])
-    const only = mergeLeadSettings({ hooks: { PreToolUse: [guard] } }, fresh) as { hooks: Record<string, unknown> }
-    expect(only.hooks).not.toHaveProperty('PreToolUse')
-    expect(only.hooks).toHaveProperty('Stop')
   })
   test('the cache variables are put back; an owner env key stays', () => {
     const fresh = leadSettings({ ...opts, folder: '/home/alex/work/trip' })

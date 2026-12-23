@@ -18,9 +18,6 @@ const ref = {
 }
 
 describe('Message.page', () => {
-  it('a readable page rides on an ordinary text message', () => {
-    expect(Message.parse(row(ref)).page).toEqual(ref)
-  })
   it('one that cannot be read reads as absent: the message stays, as its text', () => {
     for (const bad of [{ ...ref, version: 'x' }, { ...ref, extra: 1 }, 'pg_x', { ...ref, title: 'a\nb' }]) {
       const m = Message.parse(row(bad))

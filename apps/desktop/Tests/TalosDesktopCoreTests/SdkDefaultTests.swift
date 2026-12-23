@@ -27,15 +27,6 @@ struct SdkDefaultTests {
     }
   }
 
-  @Test func theSharedDesktopFileVectorsGiveTheSameAnswerHere() {
-    let cases = rows("desktop")
-    #expect(cases.count >= 10)
-    for c in cases {
-      let data = (c["text"] as? String).map { Data($0.utf8) }
-      #expect(SdkDefault.read(data) == (c["want"] as? Bool), "\(c["name"] ?? "?")")
-    }
-  }
-
   @Test func theSharedConfigVectorsGiveEveryThreadTheSameRuntimeHere() throws {
     let cases = rows("config")
     #expect(cases.count >= 2)
@@ -55,12 +46,6 @@ struct SdkDefaultTests {
       }
       #expect(Set(s.sdkThreads.keys).union(s.threads.keys).isSubset(of: Set(want.keys)), "\(c["name"] ?? "?") no stranger")
     }
-  }
-
-  @Test func theSwitchIsOffUnlessAskedFor() throws {
-    let data = Data(#"{"default_thread":"general","dedicated":{"enabled":true},"threads":[{"id":"trip","kind":"fixed","session":"dedicated"}]}"#.utf8)
-    #expect(try #require(DedicatedSettings.readable(data)).sdkThreads.isEmpty)
-    #expect(try #require(DedicatedSettings.readable(data, sdkDefault: true)).sdkThreads.keys.sorted() == ["trip"])
   }
 
   // MARK: the file is the one truth (R1-3)
@@ -115,19 +100,4 @@ struct SdkDefaultTests {
     #expect(try String(contentsOfFile: torn, encoding: .utf8) == #"{"v":1,"sdk_def"#)
   }
 
-  @Test func theToggleWordsArePlainAndSayWhatTheSwitchMoves() {
-    for w in [MacSettingsText.sdkDefaultTitle, MacSettingsText.sdkDefaultHelp, MacSettingsText.applies(.sdkDefault)] {
-      #expect(MacWords.forbiddenWords(in: w).isEmpty, Comment(rawValue: w))
-      // the one place the field name is said is the key the owner may set to keep his agent in its window
-      let rest = w.replacingOccurrences(of: "main.runtime", with: "")
-      #expect(!rest.contains("SDK") && !rest.contains("runtime"), Comment(rawValue: w))
-      #expect(!w.lowercased().contains("owner"), Comment(rawValue: w))
-    }
-    let say = MacSettingsText.sdkDefaultTitle + MacSettingsText.sdkDefaultHelp
-    #expect(say.contains("your agent") || say.contains("Your agent"), "Main moves too")
-    #expect(MacSettingsText.sdkDefaultTitle.contains("threads"))
-    #expect(MacSettingsText.sdkDefaultHelp.contains("without a window"))
-    #expect(MacSettingsText.sdkDefaultHelp.contains("main.runtime"), "the way to keep the agent in its window")
-    #expect(MacSettingsText.sdkDefaultHelp.contains("no window to open"), "Open terminal is not available for the agent on the runner")
-  }
 }

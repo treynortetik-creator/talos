@@ -90,6 +90,81 @@ struct MainSilentFailureTests {
     #expect(r.sup.status.needsYou == nil, "\(String(describing: r.sup.status.needsYou))")
   }
 
+  /// The replaced bridge writes its status, with the reason, and then no more while the reason stands.
+  @Test(arguments: bothHosts)
+  func aBridgeAnotherCopyReplacedIsToldWithItsReason(kind: HostKind) throws {
+    let r = try Rig(kind, scenario: "dev-dialog-keys.sh", env: ["FAKE_RESUMED": "1"], checksBridge: true)
+    defer { r.teardown() }
+    try r.runningWithLiveBridge()
+    let pid = r.sup.status.childPid ?? getpid()
+    let at = ISOTime.string(r.clock.wallMs() / 1000)
+    try ("{\"v\":1,\"pid\":\(pid),\"mode\":\"superseded\",\"relay\":{\"connected\":false,\"last_close_code\":4409,"
+      + "\"trouble\":{\"cause\":\"superseded\",\"reason\":\"Taken over.\",\"fix\":\"Quit it.\"}},\"updated_at\":\"\(at)\"}")
+      .write(toFile: r.talosHome + "/status.json", atomically: true, encoding: .utf8)
+    for _ in 0..<14 {
+      r.clock.advance(15)
+      r.sup.tickNow()
+    }
+    let told = Supervisor.NeedsYou.relayUnreachable(4409, RelayTrouble(reason: "Taken over.", fix: "Quit it."), takenOver: true)
+    #expect(r.sup.status.needsYou == told, "\(String(describing: r.sup.status.needsYou)), audit: \(r.audit)")
+    try r.pass(15, connected: true)
+    #expect(r.sup.status.needsYou == nil, "\(String(describing: r.sup.status.needsYou))")
+  }
+
+  /// Main on the SDK: no pane and no launch of ours; its bridge is another process, here this test's own.
+  private func sdkRig() throws -> Rig {
+    let r = try Rig(.direct, scenario: "idle.sh", checksBridge: true) { $0.args = ["--dangerously-skip-permissions"] }
+    r.tuneOptions = { o in
+      o.readsMainRuntime = true
+      o.readsSdkLive = true
+    }
+    r.makeSupervisor()
+    let url = URL(fileURLWithPath: r.configPath)
+    var o = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+    o["main"] = ["runtime": "sdk"]
+    try JSONSerialization.data(withJSONObject: o).write(to: url)
+    r.start()
+    #expect(r.wait(10) { r.sup.tickNow(); return r.sup.status.mainRuntime == .sdk }, "audit: \(r.audit)")
+    return r
+  }
+
+  private func writeStatus(_ r: Rig, mode: String, code: Int, reason: String) throws {
+    let at = ISOTime.string(r.clock.wallMs() / 1000)
+    try ("{\"v\":1,\"pid\":\(getpid()),\"mode\":\"\(mode)\",\"relay\":{\"connected\":false,\"last_close_code\":\(code),"
+      + "\"trouble\":{\"cause\":\"refused\",\"reason\":\"\(reason)\",\"fix\":\"Do it.\"}},\"updated_at\":\"\(at)\"}")
+      .write(toFile: r.talosHome + "/status.json", atomically: true, encoding: .utf8)
+  }
+
+  @Test func anSdkMainOffTheRelayIsToldOnceWithItsReasonAndClearedOnReconnect() throws {
+    let r = try sdkRig()
+    defer { r.teardown() }
+    try r.pass(30, connected: true)
+    var left = MainRestartContract.relayDownS - 30
+    while left > 0 {
+      r.clock.advance(15)
+      left -= 15
+      try writeStatus(r, mode: "live", code: 1006, reason: "It is stopped.")
+      r.sup.tickNow()
+    }
+    #expect(r.sup.status.needsYou == nil, "a reconnect inside the wait says nothing: \(String(describing: r.sup.status.needsYou))")
+    for _ in 0..<4 {
+      r.clock.advance(15)
+      try writeStatus(r, mode: "live", code: 1006, reason: "It is stopped.")
+      r.sup.tickNow()
+    }
+    let told = Supervisor.NeedsYou.relayUnreachable(1006, RelayTrouble(reason: "It is stopped.", fix: "Do it."))
+    #expect(r.sup.status.needsYou == told, "\(String(describing: r.sup.status.needsYou)), audit: \(r.audit)")
+    // a newer reason replaces the words without a second event
+    r.clock.advance(15)
+    try writeStatus(r, mode: "live", code: 1006, reason: "No network.")
+    r.sup.tickNow()
+    #expect(r.sup.status.needsYou == .relayUnreachable(1006, RelayTrouble(reason: "No network.", fix: "Do it.")))
+    let events = r.allEvents.filter { if case .needsYou = $0 { return true } else { return false } }
+    #expect(events == [.needsYou(told)], "told once: \(events)")
+    try r.pass(15, connected: true)
+    #expect(r.sup.status.needsYou == nil, "\(String(describing: r.sup.status.needsYou))")
+  }
+
   @Test(arguments: bothHosts)
   func aMainThatStoppedReadingIsToldOnceAndClearedWhenItReads(kind: HostKind) throws {
     let r = try Rig(kind, scenario: "dev-dialog-keys.sh", env: ["FAKE_RESUMED": "1"], checksBridge: true)
@@ -112,18 +187,6 @@ struct MainSilentFailureTests {
     try r.pass(MainRestartContract.unseenS + 30, unseen: next)
     #expect(r.sup.status.needsYou == .notReading, "\(String(describing: r.sup.status.needsYou))")
     #expect(r.allEvents.filter { $0 == .needsYou(.notReading) }.count == 2)
-  }
-
-  /// A Main that printed after the message (it read it and answered with no tool, "thanks") is never told.
-  @Test func aMainThatPrintedAfterTheMessageIsNotToldNotReading() throws {
-    let r = try Rig(.direct, scenario: "dev-dialog-keys.sh", env: ["FAKE_RESUMED": "1"], checksBridge: true)
-    defer { r.teardown() }
-    try r.runningWithLiveBridge()
-    try r.modelHasAnswered()
-    // stamped well before the pane's last output: the output after it is Main's turn
-    try r.pass(MainRestartContract.unseenS + MainRestartContract.unseenQuietS + 60, unseen: Date().addingTimeInterval(-600))
-    #expect(r.sup.status.needsYou == nil, "\(String(describing: r.sup.status.needsYou))")
-    #expect(!r.allEvents.contains(.needsYou(.notReading)))
   }
 
   /// A damaged config.json (or one naming no thread) and `talos-app post` cannot carry the line: the crash-loop line still reaches

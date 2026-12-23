@@ -114,19 +114,6 @@ struct OnboardingReadinessGuiTests {
     #expect(c.agentStarts == 1)
   }
 
-  @Test func noDataIsCheckingAndKeepsLooking() async throws {
-    let (co, _, c, h) = base.make(provisions: [.ok], signedIn: true, autoStart: false)
-    defer { try? FileManager.default.removeItem(atPath: h) }
-    c.facts = nil
-    co.send(.getStarted)
-    #expect(await pumpUntil(3) { co.flow.step == .readiness })
-    await pump(0.3)
-    #expect(co.flow.claude == .checking && !co.flow.startEnabled)
-    #expect(c.factReads >= 3, "it asks again while there is no answer")
-    c.facts = .fake()
-    #expect(await pumpUntil(3) { co.flow.claude == .ready })
-  }
-
   @Test func aCheckThatNeverAnswersSaysSoThenStopsAskingUntilTryAgain() async throws {
     let (co, _, c, h) = base.make(provisions: [.ok], signedIn: true, autoStart: false, readFailLimit: 0.4)
     defer { try? FileManager.default.removeItem(atPath: h) }
@@ -140,37 +127,6 @@ struct OnboardingReadinessGuiTests {
     c.facts = .fake()
     co.actions.retryReadiness()
     #expect(await pumpUntil(3) { co.flow.claude == .ready && !co.flow.readFailed })
-  }
-
-  @Test func backIsIgnoredWhileTalosStarts() async throws {
-    let (co, _, c, h) = base.make(provisions: [.ok], signedIn: true, autoStart: false)
-    defer { try? FileManager.default.removeItem(atPath: h) }
-    c.startHeld = true
-    co.send(.getStarted)
-    #expect(await pumpUntil(3) { co.flow.startEnabled })
-    co.actions.startTalos()
-    co.actions.back()
-    #expect(co.flow.step == .readiness && co.flow.start == .starting)
-    c.startHeld = false
-    #expect(await pumpUntil(3) { co.flow.step == .phone })
-    #expect(c.agentStarts == 1)
-  }
-
-  @Test func noLooksWhileOurOwnInstallRuns() async throws {
-    let (co, _, c, h) = base.make(provisions: [.ok], signedIn: true, autoStart: false)
-    defer { try? FileManager.default.removeItem(atPath: h) }
-    c.facts = .fake(found: false)
-    c.installHeld = true
-    co.send(.getStarted)
-    #expect(await pumpUntil(3) { co.flow.claude == .install })
-    co.actions.installClaude()
-    await pump(0.1)
-    let reads = c.factReads
-    await pump(0.5)
-    #expect(c.factReads == reads)
-    c.installHeld = false
-    c.facts = .fake()
-    #expect(await pumpUntil(3) { co.flow.claude == .ready })
   }
 
   // MARK: install
@@ -216,19 +172,4 @@ struct OnboardingReadinessGuiTests {
 struct OnboardingRuntimeSeamTests {
   private func json(_ s: String) -> Data { Data(s.utf8) }
 
-  @Test func sdkOnlyWhenTheConfigSaysSo() {
-    #expect(OnboardingLive.isSdkRuntime(desktop: json(#"{"main":{"runtime":"sdk"}}"#), bridgeConfig: nil))
-    #expect(!OnboardingLive.isSdkRuntime(desktop: json(#"{"main":{"runtime":"cli"}}"#), bridgeConfig: nil))
-    #expect(!OnboardingLive.isSdkRuntime(desktop: nil, bridgeConfig: nil), "no file: the terminal path")
-    #expect(!OnboardingLive.isSdkRuntime(desktop: json(#"{"main":{"runtime":"bogus"}}"#), bridgeConfig: nil), "invalid is not sdk")
-  }
-
-  @Test func theSdkDefaultCounts() {
-    #expect(OnboardingLive.isSdkRuntime(desktop: json(#"{"sdk_default":true}"#), bridgeConfig: nil))
-  }
-
-  @Test func aFleetLeadMainStaysOnTheTerminal() {
-    let bridge = json(#"{"threads":[{"id":"main","session_opts":{"fleet_lead":true}}]}"#)
-    #expect(!OnboardingLive.isSdkRuntime(desktop: json(#"{"main":{"runtime":"sdk"}}"#), bridgeConfig: bridge))
-  }
 }

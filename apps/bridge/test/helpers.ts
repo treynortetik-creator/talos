@@ -7,6 +7,7 @@ import {
   CONFIG_PROPOSE_FEATURE,
   cardNotice,
   createPhoneKeys,
+  type FrameType,
   type JwkP256T,
   newUlid,
   shownHash,
@@ -85,6 +86,8 @@ export async function startHarness(
     clock?: Clock
     home?: string
     pinApp?: boolean
+    /** What the app's hello lists as `client.features` (a page that draws the private card lists secret-card/1). */
+    appFeatures?: string[]
     bridge?: Partial<BridgeOptions>
     /**
      * Real fs.watch watchers on home, the schedule files and the apps list (default off: a macOS watch.close() blocks for up to
@@ -121,11 +124,12 @@ export async function startHarness(
     { mode: 0o600 },
   )
   const stub = opts.cliStub ? await startCliHubStub(home, relay.httpUrl) : undefined
-  const app = new FakeApp({ relayWs: relay.wsBase })
+  const app = new FakeApp({ relayWs: relay.wsBase, ...(opts.appFeatures ? { features: opts.appFeatures } : {}) })
   await app.connect()
   stage('app connected')
   const pinned: Record<string, JwkP256T> = opts.pinApp === false ? {} : { [app.device.deviceId]: app.device.publicJwk }
-  const now = new Date().toISOString()
+  // a Mac paired long ago, not a new one: every message a test sends is later than the pairing (src/inbound-waiting.ts)
+  const pairedAt = new Date(Date.now() - 30 * 24 * 3_600_000).toISOString()
   writeFileSync(
     join(home, 'devices.json'),
     JSON.stringify({
@@ -134,7 +138,7 @@ export async function startHarness(
         id,
         name: 'Test device',
         pubkey_jwk: jwk,
-        pinned_at: now,
+        pinned_at: pairedAt,
       })),
     }),
     { mode: 0o600 },
@@ -197,6 +201,20 @@ export async function startHarness(
 }
 
 export { sleep, waitFor }
+
+/**
+ * The app's answer of `type` to `request` (the signed frame it sent, with a request_id). A request the bridge or the relay answered
+ * with an error fails here at once with that error's words, where a plain waitFor on the answer would wait out its whole time.
+ */
+export function expectAnswer<T extends FrameType>(
+  app: FakeApp,
+  type: T,
+  request: Record<string, unknown>,
+  timeoutMs = 5000,
+) {
+  const sameRequest = (_: unknown, r: { raw: Record<string, unknown> }) => r.raw.request_id === request.request_id
+  return app.rec.expectFrame(type, sameRequest, { answerTo: request, direction: 'in', timeoutMs })
+}
 
 /**
  * The bridge's own lines to the owner (author `system`), one per message id, in the order they first reached the relay. A durable

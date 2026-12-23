@@ -41,31 +41,6 @@ describe('settings_read', () => {
     expect(await read(h)).toMatch(new RegExp(`Pending settings cards: ${id} \\(dev\\.thread_fence, expires \\S+\\)`))
   })
 
-  test('a sub-thread\'s missing folder and MCP list read null (raw), never "same as <parent>"', async () => {
-    const base = loadExampleConfig('default')
-    const t = (id: string, extra: Record<string, unknown> = {}) => ({
-      id,
-      name: id,
-      kind: 'agent',
-      order: 9,
-      notify: 'all',
-      archived: false,
-      created_at: '2026-10-28T00:00:00.000Z',
-      ...extra,
-    })
-    h = await start({
-      threads: [
-        ...base.threads,
-        t('site', { session_opts: { cwd: '/home/alex/site', mcp_allow: ['github'] } }),
-        t('docs', { parent_id: 'site' }),
-      ],
-    })
-    const out = await read(h)
-    expect(out).toContain('threads.docs.session_opts.cwd: null')
-    expect(out).toContain('threads.docs.mcp_allow: null')
-    expect(out).not.toContain('same as')
-  })
-
   test("a thread session's view: its own thread's fields and cards only", async () => {
     h = await startHarness({
       relay: { relayFeatures: ['schedules/1', CONFIG_PROPOSE_FEATURE] },

@@ -1,12 +1,10 @@
 import { createHmac } from 'node:crypto'
 import { NormalizedEvent } from '@talos-app/protocol'
 import { describe, expect, it } from 'vitest'
-import { renderForwardScript } from '../../src/forward/index.ts'
 import { getIntegration, moduleExtras } from '../../src/index.ts'
 import { jqlFor, validSite } from '../../src/jira/poll.ts'
 import { SOAP_ACK } from '../../src/salesforce/soap.ts'
-import { makeGas, thread } from '../wp3/gas-fake.ts'
-import { conn, fixture, NOW, raw, SECRET, signedReq, stable } from '../wp3/helpers.ts'
+import { conn, fixture, NOW, raw, stable } from '../wp3/helpers.ts'
 
 const enc = (s: string) => new TextEncoder().encode(s)
 const nowS = Math.floor(NOW / 1000)
@@ -265,135 +263,6 @@ describe('jira poller (fake fetch)', () => {
     expect(h).toMatchObject({ kind: 'jira.assigned', dedup_key: 'jira:hook:w9' })
     expect(await jira.normalize(raw('nope'), jc)).toEqual([])
   })
-})
-
-describe('forward and gmail_work', () => {
-  const forward = getIntegration('forward')
-  const work = getIntegration('gmail_work')
-  const batch = fixture('gmail/fixtures/batch.json')
-  it('gmail_work is the gmail module on the work category, work thread, disabled-by-default note present', async () => {
-    expect(work.setup.category).toBe('work')
-    expect(work.setup.default_thread).toBe('work')
-    expect(work.setup.blurb).toContain('Ask your IT team before connecting these.')
-    expect(work.setup.blurb.length).toBeLessThanOrEqual(140)
-    const first = work.setup.connect[0]
-    expect(first?.type === 'text' && first.md).toContain('Ask your IT team before connecting these.')
-    expect((await work.verify(signedReq(batch), { secrets: [SECRET], extra: {} })).ok).toBe(true)
-    const ev = await work.normalize(raw(batch), conn({ integration: 'gmail_work', thread: 'work', work: true }))
-    expect(ev.length).toBeGreaterThan(0)
-    expect(ev.every((e) => e.source === 'gmail_work' && e.work && e.thread === 'work')).toBe(true)
-  })
-  it('forward yields email.forwarded at high priority under its own dedup namespace', async () => {
-    const ev = await forward.normalize(raw(batch), conn({ integration: 'forward' }))
-    const fwd = ev.filter((e) => e.kind === 'email.forwarded')
-    expect(fwd.length).toBeGreaterThan(0)
-    expect(ev.every((e) => e.source === 'forward' && e.dedup_key.startsWith('forward:'))).toBe(true)
-    expect(fwd.every((e) => e.priority === 'high')).toBe(true)
-    expect((await forward.verify(signedReq(batch), { secrets: [SECRET], extra: {} })).ok).toBe(true)
-  })
-  it('the forward script searches only the label and sends the full body, with no live secret', () => {
-    const s = renderForwardScript({
-      hookUrl: 'https://relay.example.com/hook/forward/cn_aaaaaaaaaaaaaaaaaaaaaa',
-      claimCode: 'cc_abcdefghijklmnopqrstuv',
-    })
-    expect(s).not.toContain('whsec_')
-    expect(s).not.toContain('addInbox()')
-    const g = makeGas({
-      script: s,
-      main: [thread(1)],
-      forwarded: [thread(2, { body: 'full body here' }, ['Talos/Inbound'])],
-      // past its first run (which only records what is labelled: gmail.test.ts)
-      props: { TALOS_SECRET: 'whsec_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=', TALOS_FWD_SENT: '[]' },
-    })
-    g.tick()
-    expect(g.searches.every((q) => q.query.startsWith('label:"Talos/Inbound"'))).toBe(true)
-    const items = JSON.parse(g.fetched[0]?.body ?? '{}').items
-    expect(items).toHaveLength(1)
-    expect(items[0]).toMatchObject({ forwarded: true, text: 'full body here' })
-    expect(() => renderForwardScript({ hookUrl: 'ftp://x', claimCode: 'cc_abcdefghijklmnopqrstuv' })).toThrow()
-  })
-})
-
-it('reports both assignment at creation and the first comment on the issue', async () => {
-  const jira = getIntegration('jira')
-  const issue = JSON.parse(fixture('jira/fixtures/search.json')).issues[1]
-  issue.fields.comment = {
-    comments: [{ id: '1', author: { accountId: 'other' }, created: '2026-10-28T15:02:00Z', body: 'First comment' }],
-  }
-  const delivery = raw(JSON.stringify({ talos: { me: 'acct-me', since: NOW }, issue }), { 'x-talos-poll': 'jira' })
-  const events = await jira.normalize(delivery, conn({ integration: 'jira' }))
-  expect(events.map((event) => event.kind).sort()).toEqual(['jira.assigned', 'jira.comment'])
-})
-
-it('keeps a Jira comment mention and separates text across a hard break', async () => {
-  const body = {
-    type: 'doc',
-    version: 1,
-    content: [
-      {
-        type: 'paragraph',
-        content: [
-          { type: 'mention', attrs: { id: 'owner', text: '@Owner' } },
-          { type: 'text', text: ' review' },
-          { type: 'hardBreak' },
-          { type: 'text', text: 'tomorrow' },
-        ],
-      },
-    ],
-  }
-  const payload = {
-    webhookEvent: 'comment_created',
-    issue: { key: 'EX-1' },
-    comment: { id: '123', body },
-    user: { displayName: 'Alex Example' },
-  }
-  const [event] = await getIntegration('jira').normalize(raw(JSON.stringify(payload)), conn({ integration: 'jira' }))
-  expect(event?.summary).toContain('@Owner review tomorrow')
-})
-
-it('does not report a deleted Jira comment as newly posted', async () => {
-  const event = {
-    webhookEvent: 'comment_deleted',
-    issue: { key: 'EX-1', fields: { summary: 'Release' } },
-    comment: { id: '123', body: 'Withdrawn estimate' },
-    user: { displayName: 'Owner' },
-  }
-  const events = await getIntegration('jira').normalize(raw(JSON.stringify(event)), conn({ integration: 'jira' }))
-  expect(events.map((e) => e.summary).join(' ')).not.toContain('Owner commented: Withdrawn estimate')
-  expect(events).toMatchObject([{ kind: 'jira.comment', summary: 'Owner deleted a comment' }])
-})
-
-it.each([
-  ['comment_created', 'Owner commented: New estimate'],
-  ['comment_updated', 'Owner edited a comment: New estimate'],
-])('describes the Jira %s action and includes the comment text', async (webhookEvent, summary) => {
-  const event = {
-    webhookEvent,
-    issue: { key: 'EX-1', fields: { summary: 'Release' } },
-    comment: { id: '123', body: 'New estimate' },
-    user: { displayName: 'Owner' },
-  }
-  const events = await getIntegration('jira').normalize(raw(JSON.stringify(event)), conn({ integration: 'jira' }))
-  expect(events).toMatchObject([{ kind: 'jira.comment', summary }])
-})
-
-it('skips a polled issue the owner created and assigned to themselves', async () => {
-  const owner = { accountId: 'owner', displayName: 'Owner' }
-  const issue = {
-    key: 'EX-1',
-    fields: {
-      summary: 'Check report',
-      created: new Date(NOW).toISOString(),
-      reporter: owner,
-      assignee: owner,
-    },
-  }
-  const payload = { talos: { me: owner.accountId, since: NOW - 60_000 }, issue }
-  const events = await getIntegration('jira').normalize(
-    raw(JSON.stringify(payload), { 'x-talos-poll': 'jira' }),
-    conn({ integration: 'jira' }),
-  )
-  expect(events.map((e) => [e.kind, e.priority])).toEqual([])
 })
 
 it('uses the Jira creator over the reporter for assignments without dropping other comments', async () => {

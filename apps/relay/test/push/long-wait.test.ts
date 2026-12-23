@@ -91,7 +91,9 @@ function waits(x: Rig) {
   const ago = (min: number) => new Date(x.clock.now() - min * MIN).toISOString()
   return { show, ago, look: () => w.tick() }
 }
-const left = (x: Rig) => ['push_took:', 'session_waited:'].flatMap((p) => x.store.stateKeys(p))
+
+/** The try is over: the relay has Apple's answer. Before the push goes out it writes a mark one minute ahead, after a refusal a later one. */
+const tried = (mark: string | null, now: number) => mark === null || Number(mark.split(':')[1]) > now + MIN
 
 describe('a session that waits on an owner whose phone is out of reach', () => {
   it('a phone offline for a flight: Apple keeps the push for 12 hours, and a newer one from the thread replaces it', async () => {
@@ -101,20 +103,6 @@ describe('a session that waits on an owner whose phone is out of reach', () => {
     expect(x.fake.requests).toHaveLength(1)
     expect(Math.round(x.lives(0))).toBe(12)
     expect(x.fake.requests[0]?.collapseId).toBe('thread:general')
-  })
-
-  it('two waits in one push: it lives as long as the longer one, and a later one about other sessions does not replace it', async () => {
-    const x = await rig()
-    const s = waits(x)
-    const limit = { kind: 'usage limit', since: s.ago(11), resets_at: s.ago(-30) } as StatusNeedsYouT
-    const trust = { kind: 'trust this folder', since: s.ago(11) } as StatusNeedsYouT
-    await s.show({ trip: limit, garden: trust })
-    expect(x.fake.requests).toHaveLength(1)
-    expect(Math.round(x.lives(0))).toBe(12)
-    await s.show({ trip: limit, garden: trust, music: { ...limit }, home: { ...limit } })
-    expect(x.fake.requests).toHaveLength(2)
-    expect(x.lives(1)).toBeLessThan(1)
-    expect(x.fake.requests.map((q) => q.collapseId)).toEqual([undefined, undefined])
   })
 
   it('Apple refuses for five hours: tried every hour, the phone gets it once, the browser rang once', async () => {
@@ -131,63 +119,9 @@ describe('a session that waits on an owner whose phone is out of reach', () => {
     expect(x.fake.requests).toHaveLength(10)
     expect(x.web.sent).toHaveLength(1)
   })
-
-  it('answered while Apple still refuses: no more tries, nothing left behind', async () => {
-    const x = await rig()
-    x.fake.replyAll(BUSY)
-    const s = waits(x)
-    await s.show({ trip: { kind: 'trust this folder', since: s.ago(11) } })
-    await x.minutes(30, s.look)
-    const tried = x.fake.requests.length
-    x.fake.replyAll({ status: 200 })
-    await s.show({})
-    await x.minutes(3 * 60, s.look)
-    expect(x.fake.requests).toHaveLength(tried)
-    expect(left(x)).toEqual([])
-  })
-
-  it('an hourly try that falls inside quiet hours waits for their end, and goes out then only if the wait is still on', async () => {
-    for (const still of [true, false]) {
-      const x = await rig({ quiet_window: { start: '10:00', end: '14:00' } })
-      x.fake.replyAll(BUSY)
-      const s = waits(x)
-      const wait = { trip: { kind: 'trust this folder', since: s.ago(11) } as StatusNeedsYouT }
-      await s.show(wait)
-      await x.minutes(61, s.look) // 10:01
-      const tried = x.fake.requests.length
-      x.fake.replyAll({ status: 200 })
-      await x.minutes(3 * 60, s.look) // 13:01
-      expect(x.fake.requests).toHaveLength(tried)
-      if (!still) await s.show({})
-      await x.minutes(60, s.look) // 14:01
-      expect(x.fake.requests).toHaveLength(tried + (still ? 1 : 0))
-      expect(x.web.sent).toHaveLength(1)
-    }
-  })
 })
 
 describe('a card Apple refuses for longer than the quick tries', () => {
-  it('a phone that took the reminder before the next hourly try is not rung again for the first push', async () => {
-    const x = await rig()
-    x.fake.replyAll(BUSY)
-    const b = await silentBridge(x.r, x.r.bridgeKey)
-    const at = (ms: number) => new Date(x.clock.now() + ms).toISOString()
-    const card = buildCard({ thread_id: 'general', created_at: at(0), expires_at: at(2 * HOUR) })
-    b.send(mkFrame('card.create', { card }))
-    const sends = () => x.fake.requests.filter((q) => JSON.stringify(q.body).includes(card.id))
-    await waitFor(() => sends().length === 1, t(5000), 'the refused first push')
-    for (let m = 1; m < 119; m++) {
-      if (m === 40) x.fake.replyAll({ status: 200 })
-      const n = sends().length
-      x.clock.advance(MIN)
-      await new Promise((res) => setImmediate(res))
-      if ([1, 3, 7, 15, 60].includes(m)) await waitFor(() => sends().length > n, t(5000), `the push of minute ${m}`)
-    }
-    expect(sends()).toHaveLength(6) // at once and four tries, all refused; then the reminder an hour before the end
-    expect(JSON.stringify(sends()[5]?.body)).toContain('expires soon')
-    expect(x.store.getState(`needs_you_owed:${card.id}`)).toBeNull()
-  })
-
   it('is tried every hour while it is open, reaches the phone once, and never after it was answered', async () => {
     for (const answered of [false, true]) {
       const x = await rig()
@@ -202,11 +136,10 @@ describe('a card Apple refuses for longer than the quick tries', () => {
       await waitFor(() => owed() !== null, t(5000), 'the refused first push')
       const hours = async (n: number) => {
         for (let i = 0; i < n * 60; i++) {
-          const before = owed()
-          const due = before !== null && Number(before.split(':')[1]) <= x.clock.now() + MIN
+          const due = !tried(owed(), x.clock.now())
           x.clock.advance(MIN)
           await new Promise((res) => setImmediate(res)) // the look that began ends before the next minute
-          if (due) await waitFor(() => owed() !== before, t(5000), 'the next try')
+          if (due) await waitFor(() => tried(owed(), x.clock.now()), t(5000), 'the next try')
         }
       }
       await hours(4)

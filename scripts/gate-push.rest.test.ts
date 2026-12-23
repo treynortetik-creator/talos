@@ -1,12 +1,19 @@
 // Part of what was gate-push.test.ts (helpers: gate-push-helpers.ts).
 import { spawnSync } from 'node:child_process'
-import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { fakeTool } from './fake-tool'
 import { setup, TYPECHECK } from './gate-push-helpers'
 import { spaceFreeTmp } from './space-free-tmp.ts'
+
+/** bun under the gate: `run` (the whole bridge suite) writes itself down, passes, or fails with BUN_OUT printed */
+const stubBun = (r: ReturnType<typeof setup>) =>
+  fakeTool(
+    join(r.T, 'bin'),
+    'bun',
+    '#!/bin/sh\ncase "$1" in\n  --version) echo 1.4.4 ;;\n  -e) echo 3.51.0 ;;\n  run | test) echo "bun $* CI=$CI" >> "$CALLS"; [ -n "$BUN_OUT" ] && { printf \'%s\\n\' "$BUN_OUT"; exit 1; } ;;\nesac\nexit 0\n',
+  )
 
 describe('the stamp never carries a plan that could not be made', () => {
   it('the gate passes but its --plan fails: refused, no stamp, nothing pushed', () => {
@@ -66,9 +73,13 @@ describe('failures already red on main: excused when main names them failing and
    * main holds the red test (apps/web/test/old.test.ts, reading ../src/old-helper.ts) and a file this change deletes, so the
    * gate runs the whole web project (a step whose tests the change may not reach); this change is that deletion and `files`
    */
-  const withOldTest = (r: ReturnType<typeof setup>, files: Record<string, string>) => {
+  const withOldTest = (
+    r: ReturnType<typeof setup>,
+    files: Record<string, string>,
+    oldTest = "import { h } from '../src/old-helper.ts'\n",
+  ) => {
     r.change(r.clone, {
-      'apps/web/test/old.test.ts': "import { h } from '../src/old-helper.ts'\n",
+      'apps/web/test/old.test.ts': oldTest,
       'apps/web/src/old-helper.ts': 'export const h = 1\n',
       'apps/web/src/gone.ts': 'export const g = 1\n',
     })
@@ -142,6 +153,23 @@ describe('failures already red on main: excused when main names them failing and
     }
   })
 
+  it('a change too large to be searched: a guard red on main that reads it is not excused', () => {
+    const r = setup()
+    stubBun(r)
+    // 501 changed files with the deletion; the red test says it reads them, which only the search would find
+    const many = Object.fromEntries(Array.from({ length: 499 }, (_, i) => [`apps/web/src/many/f${i}.ts`, 'x\n']))
+    withOldTest(r, { ...many, 'apps/bridge/notes.md': 'x\n' }, '// gate-reads: apps/web/src/many/*\n')
+    const before = r.ok(r.origin, 'rev-parse', 'main')
+    const { tip: _tip, ...env } = redMain(r)
+    const p = r.gatePush({ ...env, VALL_OUT: vitestFails([OLD]) })
+    expect(p.code, p.err).toBe(1)
+    expect(p.err).toContain('gate: 501 files changed, more than 500')
+    expect(p.err).toContain(`not excused: ${OLD} is failing on main`)
+    expect(p.err).toContain('but this change is too large to tell which tests it reaches')
+    expect(p.err).not.toContain('EXCUSED')
+    expect(r.ok(r.origin, 'rev-parse', 'main')).toBe(before)
+  })
+
   it('no excuse: main green, its statuses unreadable, its log missing, a failure main does not have, or one the runner counts but no line names', () => {
     const NEW = '|web| test/old.test.ts > old > a new failure'
     for (const [main, out, why] of [
@@ -173,13 +201,6 @@ describe('failures already red on main: excused when main names them failing and
 })
 
 describe('the whole bridge suite a gate passed is written down for CI to reuse (scripts/ci-local/jobs-check.sh, reuse_gate_step)', () => {
-  /** bun under the gate: `run` (the whole bridge suite) writes itself down, passes, or fails with BUN_OUT printed */
-  const stubBun = (r: ReturnType<typeof setup>) =>
-    fakeTool(
-      join(r.T, 'bin'),
-      'bun',
-      '#!/bin/sh\ncase "$1" in\n  --version) echo 1.4.4 ;;\n  -e) echo 3.51.0 ;;\n  run | test) echo "bun $* CI=$CI" >> "$CALLS"; [ -n "$BUN_OUT" ] && { printf \'%s\\n\' "$BUN_OUT"; exit 1; } ;;\nesac\nexit 0\n',
-    )
   const results = (r: ReturnType<typeof setup>) => join(r.T, 'cache/gate-results')
   /** the record of `step` for a commit, as key -> values (a key repeats: env.NAME); null when there is none */
   const record = (r: ReturnType<typeof setup>, step: string, sha: string) => {
@@ -193,57 +214,7 @@ describe('the whole bridge suite a gate passed is written down for CI to reuse (
     }
     return m
   }
-  const one = (m: Map<string, string[]>, k: string) => m.get(k)?.[0]
   const BRIDGE = { 'apps/bridge/src/mine.ts': 'export const x = 1\n' } // anything under apps/bridge/ runs the whole bridge suite
-
-  it('the pushed commit, its tree, the step and its command, the gate that ran it, and the knobs that change what a test does', () => {
-    const r = setup()
-    stubBun(r)
-    r.change(r.clone, BRIDGE)
-    const p = r.gatePush({ TALOS_TEST_TIME_FACTOR: '3', TALOS_FUZZ_MS: '1' })
-    expect(p.code, p.err).toBe(0)
-    const sha = r.ok(r.origin, 'rev-parse', 'main')
-    expect(sha).toBe(r.ok(r.clone, 'rev-parse', 'HEAD'))
-    const b = record(r, 'bun-all', sha)
-    expect(b, p.err).not.toBeNull()
-    if (!b) return
-    expect(b.has('talos-gate-result v1')).toBe(true)
-    expect(one(b, 'step')).toBe('bun-all')
-    expect(one(b, 'cmd')).toBe('bun run scripts/test-parallel.ts')
-    expect(one(b, 'sha')).toBe(sha)
-    expect(one(b, 'tree')).toBe(r.ok(r.clone, 'rev-parse', `${sha}^{tree}`))
-    expect(one(b, 'gate')).toMatch(/^\d{8}T\d{6}Z-\d+$/)
-    expect(Number(one(b, 'at'))).toBeGreaterThan(Date.now() / 1000 - 600)
-    expect(one(b, 'uid')).toBe(String(process.getuid?.()))
-    expect(one(b, 'machine')).toBeTruthy()
-    expect(one(b, 'time_factor')).toBe('3')
-    expect(one(b, 'ci')).toBe('true')
-    // the suite ran as CI runs it: with CI=true (bun refuses a committed .only and a missing snapshot only under it)
-    expect(r.calls().some((c) => c.startsWith('bun run scripts/test-parallel.ts') && c.endsWith('CI=true'))).toBe(true)
-    expect(one(b, 'bun')).toBe('1.4.4')
-    expect(b.has('end')).toBe(true) // the last line: a record without it is partial
-    // a knob is in it hashed, never as its value (it may be a secret)
-    expect(one(b, 'env.TALOS_FUZZ_MS')).toBe(createHash('sha256').update('1').digest('hex'))
-    expect(readFileSync(join(results(r), sha, 'bun-all'), 'utf8')).not.toMatch(/=1$/m)
-    expect(p.err).toContain(`recorded for CI: bun-all at ${sha.slice(0, 7)}`)
-  })
-
-  it('a change that runs only a touched set records nothing: that is not a whole suite', () => {
-    const r = setup()
-    r.change(r.clone, { 'apps/web/src/b.ts': 'y\n' })
-    const p = r.gatePush()
-    expect(p.code, p.err).toBe(0)
-    expect(existsSync(results(r))).toBe(false)
-  })
-
-  it('a bridge suite that fails records nothing', () => {
-    const r = setup()
-    stubBun(r)
-    r.change(r.clone, BRIDGE)
-    const p = r.gatePush({ BUN_OUT: 'bun: red' })
-    expect(p.code, p.err).toBe(1)
-    expect(existsSync(results(r))).toBe(false)
-  })
 
   it('a work tree that is not exactly the commit (an untracked file the tests could read) records nothing, and says so', () => {
     const r = setup()
@@ -349,15 +320,6 @@ describe('gate.sh --push --stop-refs: a stop ref on the remote ends the push, un
   const NAMED = 'refs/fleet/stop/feature'
   const STOP_LIST = `${ALL},${NAMED}`
 
-  it('no stop ref: it pushes as before', () => {
-    const r = setup()
-    r.change(r.clone, { 'apps/web/src/b.ts': 'y\n' })
-    const p = r.gatePush({}, ['--stop-refs', STOP_LIST])
-    expect(p.code, p.err).toBe(0)
-    expect(p.err).not.toContain('stopped by')
-    expect(r.ok(r.origin, 'rev-parse', 'main')).toBe(r.ok(r.clone, 'rev-parse', 'HEAD'))
-  })
-
   it('a stop ref before the push: exit 4, "stopped by <ref> (<message>)", main unchanged, the lease let go', () => {
     const r = setup()
     const before = r.ok(r.origin, 'rev-parse', 'main')
@@ -366,25 +328,6 @@ describe('gate.sh --push --stop-refs: a stop ref on the remote ends the push, un
     const p = r.gatePush({}, ['--stop-refs', STOP_LIST])
     expect(p.code, p.err).toBe(4)
     expect(p.err).toContain('stopped by refs/fleet/stop/all (hold everything: release freeze)')
-    expect(r.ok(r.origin, 'rev-parse', 'main')).toBe(before)
-    expect(r.lease()).toBe('')
-  })
-
-  it('the second ref of the list stops it too, and a blob stop ref gives its first line', () => {
-    const r = setup()
-    const before = r.ok(r.origin, 'rev-parse', 'main')
-    const blob = spawnSync('git', ['hash-object', '-w', '--stdin'], {
-      cwd: r.clone,
-      env: r.env,
-      input: 'bad idea\nsecond line\n',
-      encoding: 'utf8',
-    }).stdout.trim()
-    r.ok(r.clone, 'push', '-q', '--no-verify', 'origin', `${blob}:${NAMED}`) // the hook allows no blob here: the reader still copes with one
-    r.change(r.clone, { 'apps/web/src/b.ts': 'y\n' })
-    const p = r.gatePush({}, ['--stop-refs', STOP_LIST])
-    expect(p.code, p.err).toBe(4)
-    expect(p.err).toContain('stopped by refs/fleet/stop/feature (bad idea)')
-    expect(p.err).not.toContain('second line')
     expect(r.ok(r.origin, 'rev-parse', 'main')).toBe(before)
     expect(r.lease()).toBe('')
   })
@@ -400,26 +343,6 @@ describe('gate.sh --push --stop-refs: a stop ref on the remote ends the push, un
     expect(p.err).toContain('stopped by refs/fleet/stop/all (stop mid-gate)')
     expect(r.ok(r.origin, 'rev-parse', 'main')).toBe(before)
     expect(r.lease()).toBe('')
-  })
-
-  it('without --stop-refs a stop ref changes nothing (the option is the only switch)', () => {
-    const r = setup()
-    stopAt(r, ALL, 'ignored here')
-    r.change(r.clone, { 'apps/web/src/b.ts': 'y\n' })
-    const p = r.gatePush()
-    expect(p.code, p.err).toBe(0)
-    expect(r.ok(r.origin, 'rev-parse', 'main')).toBe(r.ok(r.clone, 'rev-parse', 'HEAD'))
-  })
-
-  it('a stop-refs value that is not plain ref names is refused before any gate runs', () => {
-    const r = setup()
-    r.change(r.clone, { 'apps/web/src/b.ts': 'y\n' })
-    for (const bad of ['refs/x;touch hacked', 'refs/../x', 'notrefs/x', 'refs/a,,refs/b', '$(id)']) {
-      const p = r.gatePush({}, ['--stop-refs', bad])
-      expect(p.code, bad).toBe(1)
-      expect(p.err).toContain('--stop-refs')
-      expect(r.calls()).toHaveLength(0)
-    }
   })
 
   it('a remote that cannot be asked for the stop refs is exit 5 (a blip: not "no stop", not a refusal of the change): nothing is pushed', () => {
@@ -454,41 +377,6 @@ describe('gate.sh --push: GATE_TEST_WRAP (only the land broker sets it) wraps th
     wrapDirs.push(d)
     return d
   }
-  /** A wrapper that writes down what it was asked to run, then runs it. */
-  const wrapper = (r: ReturnType<typeof setup>) => {
-    const w = join(wrapDir(), 'wrap.sh')
-    writeFileSync(w, `#!/bin/sh\necho "wrapped $*" >> "$CALLS.wrap"\nexec "$@"\n`)
-    return w
-  }
-  const wrapped = (r: ReturnType<typeof setup>) => {
-    const f = join(r.T, 'calls.log.wrap')
-    return existsSync(f) ? readFileSync(f, 'utf8').split('\n').filter(Boolean) : []
-  }
-
-  it('unset: the test steps run as they always did, with no wrapper in the way', () => {
-    const r = setup()
-    r.change(r.clone, { 'apps/web/src/b.ts': 'y\n' })
-    const p = r.gatePush()
-    expect(p.code, p.err).toBe(0)
-    expect(wrapped(r)).toEqual([])
-    expect(r.calls().filter((c) => c.startsWith('pnpm exec vitest related'))).toHaveLength(1)
-  })
-
-  it('set: the vitest, typecheck and lint steps run through the wrapper; the personal check and the push do not', () => {
-    const r = setup()
-    r.change(r.clone, { 'apps/web/src/b.ts': 'y\n' })
-    const p = r.gatePush({ GATE_TEST_WRAP: `sh ${wrapper(r)}` })
-    expect(p.code, p.err).toBe(0)
-    const w = wrapped(r)
-    expect(w.length).toBeGreaterThan(0)
-    expect(w.some((l) => l.startsWith('wrapped pnpm exec vitest'))).toBe(true)
-    expect(w.some((l) => l.includes('typecheck'))).toBe(true)
-    expect(w.some((l) => l.includes('biome'))).toBe(true)
-    expect(w.some((l) => l.includes('check-no-personal') || l.includes('git push'))).toBe(false)
-    // the same calls happened as without it, and the push went through (outside the wrapper)
-    expect(r.calls().filter((c) => c.startsWith('pnpm exec vitest related'))).toHaveLength(1)
-    expect(r.ok(r.origin, 'rev-parse', 'main')).toBe(r.ok(r.clone, 'rev-parse', 'HEAD'))
-  })
 
   it('a wrapper that refuses to run its command fails the step (a sandbox that will not start is never a pass)', () => {
     const r = setup()

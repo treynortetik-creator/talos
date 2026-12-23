@@ -181,7 +181,17 @@ export async function getProposal(ctx: Ctx, id: string) {
 }
 
 // ---------------------------------------------------------------- the database calls (the shared rules)
-async function dbCall(ctx: Ctx, proposalId: string, pageId: string | null, field: string, sql: string, args: unknown[]) {
+/**
+ * The page of a suggestion the caller can read is not there for them any more. Archived, deleted, a brief and hidden all say the same, so none is told
+ * apart. `next` is what the caller can still do.
+ */
+const pageGone = (next: string) => new ApiError(404, 'not_found', `The page this suggestion is for is no longer available, so nothing was changed. ${next}`);
+/** Does this page take suggestions now (the same filter createProposal has)? */
+const pageIsCurrent = async (ctx: Ctx, pageId: string) =>
+  (await ctx.c.query("select 1 from nyx.pages where id = $1 and status = 'current' and page_type = 'page'", [pageId])).rowCount === 1;
+
+/** `gone`: the answer when the database says the page moved and it is not there for the caller any more. */
+async function dbCall(ctx: Ctx, proposalId: string, pageId: string | null, field: string, sql: string, args: unknown[], gone: ApiError | null = null) {
   await ctx.c.query('savepoint pc');
   try {
     const r = await ctx.c.query(sql, args);
@@ -193,7 +203,7 @@ async function dbCall(ctx: Ctx, proposalId: string, pageId: string | null, field
     if (x.code === 'NX404') throw notFound();
     if (x.code === 'NX403') throw new ApiError(403, 'forbidden', x.message ?? 'Not allowed.');
     if (x.code === 'NX409') {
-      if (x.hint === 'moved' && pageId) throw new Conflict(pageId);
+      if (x.hint === 'moved' && pageId) throw new Conflict(pageId, gone);
       throw new ProposalConflict(proposalId, x.hint === 'revision' ? 'proposal_changed' : x.hint === 'proposer_left' ? 'proposer_left' : 'already_decided',
         x.hint === 'merged_copy' ? 'A copy of this proposal was already approved.' : null);
     }
@@ -380,7 +390,7 @@ export async function decideProposal(ctx: Ctx, id: string, body: Record<string, 
   if (body.revision === undefined) f.add('revision', 'required', 'revision is required.');
   else if (!Number.isInteger(body.revision) || (body.revision as number) < 1) f.add('revision', 'bad_format', 'revision must be a whole number.');
   f.done();
-  const r = (await dbCall(ctx, id, await pageOf(ctx, id), 'decision', 'select nyx.decide_proposal($1, $2, $3, $4, $5::date) as r', [id, decision, note ?? null, body.revision, ctx.today])).r;
+  const r = (await dbCall(ctx, id, await pageOf(ctx, id), 'decision', 'select nyx.decide_proposal($1, $2, $3, $4, $5::date) as r', [id, decision, note ?? null, body.revision, ctx.today], pageGone('You can reject this suggestion.'))).r;
   return { proposal: await mustLoad(ctx, id), merged: r.merged ?? null };
 }
 
@@ -394,9 +404,13 @@ export async function answerProposal(ctx: Ctx, id: string, body: Record<string, 
   const reason = noteText(f, 'reason', body.reason, false);
   const source = parseSource(f, body.source, false);
   f.done();
-  await dbCall(ctx, id, await pageOf(ctx, id), 'answer',
+  const pageId = await pageOf(ctx, id);
+  const gone = pageGone('You can withdraw this suggestion.');
+  await dbCall(ctx, id, pageId, 'answer',
     'select nyx.answer_proposal($1, $2, $3, $4, $5::text[], $6, $7, $8, $9, $10::date, $11, $12) as r',
-    [id, answer, ch.title, ch.one_line, ch.aliases, ch.body, ch.section, reason ?? null, source?.text ?? null, source?.date ?? null, source?.link ?? null, source?.clearLink ?? false]);
+    [id, answer, ch.title, ch.one_line, ch.aliases, ch.body, ch.section, reason ?? null, source?.text ?? null, source?.date ?? null, source?.link ?? null, source?.clearLink ?? false], gone);
+  // The database compares versions only. Checked after it, so who may answer is decided first; throwing takes the answer back.
+  if (pageId && !(await pageIsCurrent(ctx, pageId))) throw new Conflict(pageId, gone);
   return mustLoad(ctx, id);
 }
 
@@ -415,7 +429,9 @@ export async function resubmitProposal(ctx: Ctx, id: string, body: Record<string
   if (old.proposer !== ctx.me) throw new ApiError(403, 'forbidden', 'Only the proposer can send this again.');
   if (!['changes_requested', 'expired', 'withdrawn'].includes(old.eff)) throw new ProposalConflict(id, 'already_decided');
   const cur = old.page_id ? (await ctx.c.query('select version from nyx.pages where id = $1', [old.page_id])).rows[0]?.version as number | undefined : undefined;
-  if (old.page_id && cur !== old.base_version) throw new Conflict(old.page_id);
+  const gone = pageGone('You can suggest the change on a page you can open.');
+  // The version can still match on a page that is not current: a suggestion written after it was archived.
+  if (old.page_id && (cur !== old.base_version || !(await pageIsCurrent(ctx, old.page_id)))) throw new Conflict(old.page_id, gone);
   let nid: string;
   try {
     // The asked person: the one named now, else the one asked before when that person can still decide, else the usual pick.
@@ -427,7 +443,7 @@ export async function resubmitProposal(ctx: Ctx, id: string, body: Record<string
     });
     // The database locks the original and writes the copy (so an original is sent again once), then closes a question that was waiting.
     nid = (await dbCall(ctx, id, old.page_id, 'proposal', 'select nyx.resubmit_proposal($1, $2, $3, $4, $5::text[], $6, $7, $8, $9, $10::date, $11, $12) as r',
-      [id, picked, ch.title, ch.one_line, ch.aliases, ch.body, ch.section, reason ?? null, source?.text ?? null, source?.date ?? null, source?.link ?? null, source?.clearLink ?? false])).r as string;
+      [id, picked, ch.title, ch.one_line, ch.aliases, ch.body, ch.section, reason ?? null, source?.text ?? null, source?.date ?? null, source?.link ?? null, source?.clearLink ?? false], gone)).r as string;
     await auditPropose(ctx.c, ctx.me, { pageId: old.page_id, place: old.place }, nid);
   } catch (e) {
     if (e instanceof ReviewerNotAllowed) { const g = new Fields(); g.add('reviewer_id', 'not_allowed', 'That person cannot decide here.'); g.done(); }

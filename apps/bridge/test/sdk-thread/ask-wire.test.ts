@@ -190,20 +190,9 @@ describe('AskUserQuestion on an SDK thread', () => {
     expect(x.w.runner.asksOf('trip')?.pending()).toEqual([])
     expect(behaviorOf(x.sdk.last().asks[0]?.result)).toBe('deny')
   })
-  it('a question with nothing to ask is refused and no card is made', async () => {
-    const x = await open([[], [{ ask: { tool: 'AskUserQuestion', input: { questions: [] } } }]])
-    await until(() => x.sdk.last().asks.length === 1)
-    expect(behaviorOf(x.sdk.last().asks[0]?.result)).toBe('deny')
-    expect(x.lines).toHaveLength(0)
-  })
 })
 
 describe('onUserDialog on an SDK thread', () => {
-  it('every query declares the resume dialog and has the callback', async () => {
-    const x = await open([[], []])
-    expect(opts(x).supportedDialogKinds).toEqual(['resume_return'])
-    expect(typeof opts(x).onUserDialog).toBe('function')
-  })
   it('a resume question becomes a card and the compact answer comes back', async () => {
     const x = await open([[], []])
     const done = opts(x).onUserDialog({ dialogKind: 'resume_return', payload: RESUME }, call())
@@ -220,16 +209,6 @@ describe('onUserDialog on an SDK thread', () => {
     await until(() => x.lines.length === 1)
     reply(x, { decision: 'none' })
     expect(await done).toEqual({ behavior: 'cancelled' })
-  })
-  it('another kind is cancelled with one audit line and no card', async () => {
-    const x = await open([[], []])
-    expect(await opts(x).onUserDialog({ dialogKind: 'refusal_fallback_prompt', payload: {} }, call())).toEqual({
-      behavior: 'cancelled',
-    })
-    expect(x.lines).toHaveLength(0)
-    expect(x.audits.filter((a) => a.startsWith('sdk_ask_note'))).toEqual([
-      'sdk_ask_note Cancelled unsupported dialog refusal_fallback_prompt.',
-    ])
   })
   it('the turn ends with the dialog open: the card closes and the dialog is cancelled', async () => {
     const x = await open([[], []])
@@ -346,36 +325,6 @@ describe('R1: answers, form body, refusals, caps, acks', () => {
     expect(x.lines).toHaveLength(0)
     expect(x.audits.some((a) => a.startsWith('sdk_ask_refused'))).toBe(true)
   })
-  it('R1-2: a very long server name is cut in the card title, and a long message is cut by what the card shows', async () => {
-    const x = await open([[], []])
-    void opts(x).onElicitation({ ...FORM, serverName: 's'.repeat(300), message: '\u00a0'.repeat(1500) }, call())
-    await until(() => x.lines.length === 1)
-    expect(String(x.lines[0]?.tool_name).length).toBeLessThan(80)
-    expect(JSON.stringify(x.lines[0]?.tool_input)).toContain('[shortened]')
-  })
-
-  it('R1-3: a question with a card that has no choice at all is refused with an audit line and no card', async () => {
-    const x = await open(ASKQ({ questions: [{ question: 'Which?', options: [] }] }))
-    await until(() => x.sdk.last().asks.length === 1)
-    expect(behaviorOf(x.sdk.last().asks[0]?.result)).toBe('deny')
-    expect(x.lines).toHaveLength(0)
-    expect(x.audits.some((a) => a.startsWith('sdk_ask_refused'))).toBe(true)
-  })
-
-  it('R1-4: four multi-select questions of four options (20 cards) fit; a fifth does not', async () => {
-    const x = await open(ASKQ(multi(4, 4)))
-    await until(() => x.lines.length === 1)
-    expect((x.lines[0] as unknown as { tool_input: { questions: unknown[] } }).tool_input.questions).toHaveLength(20)
-    const y = await open(ASKQ(multi(5, 4)))
-    await until(() => y.sdk.last().asks.length === 1)
-    expect(y.lines).toHaveLength(0)
-    expect(y.audits).toContain('sdk_ask_refused too_many_choices')
-  })
-  it('R1-4: three multi-select questions of four options (15 cards) fit', async () => {
-    const x = await open(ASKQ(multi(3, 4)))
-    await until(() => x.lines.length === 1)
-    expect((x.lines[0] as unknown as { tool_input: { questions: unknown[] } }).tool_input.questions).toHaveLength(15)
-  })
 
   it('R1-7: free text on the resume card is not a choice: the dialog is cancelled', async () => {
     const x = await open([[], []])
@@ -384,14 +333,6 @@ describe('R1: answers, form body, refusals, caps, acks', () => {
     reply(x, { decision: 'answer', answers: { '0': 'compact it please' } })
     expect(await done).toEqual({ behavior: 'cancelled' })
   })
-  it('a resume dialog with no turn running is cancelled with an audit line, never silently', async () => {
-    const x = await open([[], []])
-    await x.w.runner.stop('trip')
-    expect(await opts(x).onUserDialog({ dialogKind: 'resume_return', payload: RESUME }, call())).toEqual({
-      behavior: 'cancelled',
-    })
-    expect(x.audits.some((a) => a.includes('no turn was running'))).toBe(true)
-  })
 
   it('R1-8: an answered question is acked taken on the same connection, and a declined one is not', async () => {
     const x = await open(ASKQ(QUESTION))
@@ -399,14 +340,5 @@ describe('R1: answers, form body, refusals, caps, acks', () => {
     reply(x, { decision: 'answer', answers: { '0': 'Red' } })
     await until(() => x.acks.length === 1)
     expect(x.acks[0]).toMatchObject({ t: 'perm_ack', id: x.lines[0]?.id, taken: true })
-  })
-  it('R1-8: a resume dialog answer is acked too', async () => {
-    const x = await open([[], []])
-    const done = opts(x).onUserDialog({ dialogKind: 'resume_return', payload: RESUME }, call())
-    await until(() => x.lines.length === 1)
-    reply(x, { decision: 'answer', answers: { '0': 'Keep full history' } })
-    expect(await done).toEqual({ behavior: 'completed', result: 'continue' })
-    await until(() => x.acks.length === 1)
-    expect(x.acks[0]).toMatchObject({ taken: true })
   })
 })

@@ -37,7 +37,7 @@ export function useComposerStop(threadId: string): ComposerStop {
   const stop = (focus = false) => {
     if (!can || busy) return
     void ctl.stopTurn(threadId).then((o) => {
-      if (o.kind === 'ok') offerStopped(client, threadId, { focus })
+      if (o.kind === 'ok') offerStopped(client, threadId, { focus, answer: o.text })
       else if (o.kind === 'error') offerStopError(threadId, o.text, { focus })
     })
   }

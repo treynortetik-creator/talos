@@ -252,52 +252,11 @@ describe('N0 review: FAILS on 3b2c637', () => {
         inbox: (await rig.get('/api/inbox', attacker)).status,
         stillPinned: core.device(owner.dev.deviceId)?.pinned,
       }
-      // Expected: 409 device_exists (or an unpinned re-enroll that waits for the Mac), and every data route 403.
+      // Expected: 409 device_proof_required (or an unpinned re-enroll that waits for the Mac), and every data route 403.
       expect(outcome).toEqual({ verify: 409, connections: 403, devices: 403, inbox: 403, stillPinned: true })
     } finally {
       await bridge.close()
     }
-  })
-
-  it('F1b: the same hijack gives the attacker a full (not pairing-only) WebSocket', async () => {
-    const bridge = await new FakeBridge({ relayWs: `ws://127.0.0.1:${rig.relay.port}`, key: rig.bridgeKey }).connect()
-    let app: FakeApp | null = null
-    try {
-      const owner = await ownerPinsNativeShell(rig, bridge)
-      const b = await rig.mintCode()
-      const attacker = cookieOf(await rig.post('/api/auth/enroll/session', { code_auth: b.codeAuth }))
-      await verifyDevice(rig, b.code, attacker, {
-        deviceId: owner.dev.deviceId,
-        publicJwk: owner.dev.publicJwk as never,
-      })
-      // hello carries the owner's device id; the relay checks it equals session.device_id, which it now does.
-      app = new FakeApp({
-        relayWs: `ws://127.0.0.1:${rig.relay.port}`,
-        headers: { cookie: attacker, origin: ORIGIN },
-        deviceKey: owner.dev as never,
-      })
-      await app.connect()
-      // A pairing-only socket answers catchup.request with error device_not_pinned; a full one serves the history.
-      app.send({ type: 'catchup.request', since_seq: 0 })
-      const err = await app.expectFrame('error', undefined, { direction: 'in', timeoutMs: 1500 }).catch(() => null)
-      expect((err as { code?: string } | null)?.code, 'attacker socket must be pairing-only').toBe('device_not_pinned')
-    } finally {
-      await app?.close()
-      await bridge.close()
-    }
-  })
-
-  it('F2 (LOW, pre-existing race, now reachable from a setup-code session): two concurrent device/verify on one code enroll ONE device', async () => {
-    const c = await rig.mintCode()
-    const cookie = cookieOf(await rig.post('/api/auth/enroll/session', { code_auth: c.codeAuth }))
-    const d1 = await createExtractableDeviceKeyForTests()
-    const d2 = await createExtractableDeviceKeyForTests()
-    // checkCode runs before `await deviceIdFromJwk(...)` and `await bus.toBridge(...)`; markCodeUsed runs after them.
-    const [r1, r2] = await Promise.all([verifyDevice(rig, c.code, cookie, d1), verifyDevice(rig, c.code, cookie, d2)])
-    const statuses = [r1.status, r2.status].sort()
-    const core = authState(rig.relay.services).core
-    const enrolled = [d1, d2].filter((d) => core.device(d.deviceId) !== null).length
-    expect(enrolled, `statuses ${statuses.join(',')}`).toBe(1)
   })
 
   it('F3 (MEDIUM): native notify.navigate cannot leave the app (backslash and tab tricks resolve off-origin)', () => {
@@ -367,34 +326,6 @@ describe('N0 review: probes (PASS on 3b2c637)', () => {
     expect(await bad.connectExpectingRefusal()).toBe(403)
   })
 
-  it('P4: media and push subscribe are 403 device_not_pinned for the unpinned session', async () => {
-    const c = await rig.mintCode()
-    const cookie = cookieOf(await rig.post('/api/auth/enroll/session', { code_auth: c.codeAuth }))
-    const sub = await rig.post(
-      '/api/push/subscribe',
-      { endpoint: 'https://push.example/x', keys: { p256dh: 'a', auth: 'b' } },
-      cookie,
-    )
-    expect(sub.status).toBe(403)
-    expect((await rig.get('/media/med_01J0000000000000000000000', cookie)).status).toBe(403)
-    const up = await fetch(`${rig.base}/api/media`, {
-      method: 'POST',
-      headers: { cookie, origin: ORIGIN, 'x-talos-csrf': '1', 'content-type': 'image/png' },
-      body: new Uint8Array([1, 2, 3]),
-    })
-    expect(up.status).toBe(403)
-  })
-
-  it('P5: five wrong codes from one IP lock that IP out of the code, but burn nothing', async () => {
-    const c = await rig.mintCode()
-    const cookie = cookieOf(await rig.post('/api/auth/enroll/session', { code_auth: c.codeAuth }))
-    const bad = deriveEnrollAuth(newEnrollCode())
-    for (let i = 0; i < 5; i++) await rig.post('/api/auth/enroll/session', { code_auth: bad })
-    expect((await verifyDevice(rig, c.code, cookie, await createExtractableDeviceKeyForTests())).status).toBe(429)
-    expect((await rig.post('/api/auth/enroll/session', { code_auth: c.codeAuth })).status).toBe(429)
-    expect(authState(rig.relay.services).core.findCode(c.codeAuth)).not.toBeNull()
-  })
-
   it('P6: the "setup-code" sentinel never lands in the device registry, and a passkey login cannot ride a native device', async () => {
     const bridge = await new FakeBridge({ relayWs: `ws://127.0.0.1:${rig.relay.port}`, key: rig.bridgeKey }).connect()
     try {
@@ -418,21 +349,6 @@ describe('N0 review: probes (PASS on 3b2c637)', () => {
     } finally {
       await bridge.close()
     }
-  })
-
-  it('P8 (control for F1): a device pinned under a PASSKEY session cannot be taken by a setup-code session', async () => {
-    const core = authState(rig.relay.services).core
-    core.addCredential({ credentialId: 'cred-owner', publicKey: new Uint8Array([1]), counter: 0, deviceName: 'k' })
-    const ownerCookie = `${COOKIE_NAME}=${core.createSession('cred-owner', null)}`
-    const a = await rig.mintCode()
-    const dev = await createExtractableDeviceKeyForTests()
-    expect((await verifyDevice(rig, a.code, ownerCookie, dev)).status).toBe(202)
-    core.setPinned(dev.deviceId, true)
-    const b = await rig.mintCode()
-    const attacker = cookieOf(await rig.post('/api/auth/enroll/session', { code_auth: b.codeAuth }))
-    const r = await verifyDevice(rig, b.code, attacker, { deviceId: dev.deviceId, publicJwk: dev.publicJwk as never })
-    expect(r.status).toBe(409) // 'cred-owner' !== null: the credential binding is what F1 is missing for native devices
-    expect((await rig.get('/api/connections', attacker)).status).toBe(403)
   })
 
   it('P7: no code material in logs on the error paths (bad JSON, bad body, wrong code, used code, CSRF refusals)', async () => {

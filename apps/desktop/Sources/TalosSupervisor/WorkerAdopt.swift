@@ -11,6 +11,7 @@ extension WorkerManager {
     case .none:
       fileReadsAgain()  // removed (or emptied) after a refusal: a fresh start, and saves again
       unreadableKept = [:]
+      _ = takeSavedDeafRuns()  // no thread is known, so none is flagged: the file must not go on saying so
       return true
     case .refused:
       freezeOnUnreadableFile()
@@ -21,13 +22,14 @@ extension WorkerManager {
       if !r.unreadable.isEmpty { emit(.recordsUnreadable(threads: r.unreadableThreadIds, others: r.unnamedCount)) }
       f = r.file
     }
+    let deafRuns = takeSavedDeafRuns()
     for (id, e) in f.threads {
       var r = Runtime(entry: e)
       r.restoreOwed()
       r.restartTimes = e.restarts.compactMap(ISOTime.parse)
       r.adoptPending = !WorkersFile.restingStates.contains(e.state)
       rt[id] = r
-      restoreDeaf(id)  // a thread told it cannot be typed into keeps its run (WorkerDeaf.swift)
+      restoreDeaf(id, savedSince: r.adoptPending ? deafRuns[id] : nil)  // a thread flagged as one Talos cannot type into keeps its run (WorkerDeaf.swift)
       if r.adoptPending { adoptOne(id, now: t) } else if e.state != "off" { lookAtStart.append(id) }  // parked or failed: one look, once settings are known
     }
     dirty = true
@@ -49,7 +51,7 @@ extension WorkerManager {
       r.entry.pane_pid = 0
       r.entry.parked_at = r.entry.parked_at ?? ISOTime.string(t)
       rt[id] = r
-      endDeafRun(id)  // a run restored from the notice record ends with the pane it was seen on
+      endDeafRun(id)  // a restored run ends with the pane it was seen on
       rt[id]?.deaf.watch = DeafWatch()
       dirty = true
     }

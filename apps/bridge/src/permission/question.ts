@@ -10,14 +10,19 @@
 //   - A question answered at the terminal ends the hook: the cards close, the timer is cancelled, nothing is sent.
 // Permission prompts are NOT touched here and never fail closed.
 import {
+  ASK_FILES_DIALOG_PREFIX,
+  type AttachmentRefT,
+  askTakesFiles,
   type CardT,
   cleanDialogText,
   clipUnits,
   composeDialogCard,
   DIALOG_SUBJECT_MAX,
+  dialogOf,
   dialogVisibleText,
   newId,
   newUlid,
+  questionSentText,
   type WorkerDialogT,
 } from '@talos-app/protocol'
 import type { LedgerRow } from '../cards-ledger.ts'
@@ -26,13 +31,13 @@ import { threadRef } from '../context.ts'
 import { cardCreateFrame, cardUpdateFrame } from '../frames-out.ts'
 import { assertFrameFits } from '../transport.ts'
 import { distinctLabels } from './distinct-labels.ts'
+import { type AnswerFiles, questionFiles } from './question-files.ts'
 import {
   NO_ANSWER_YET,
   NOT_WAITING_TEXT,
   OTHER_LABEL,
   SDK_QUESTION_CARDS_MAX,
   SDK_QUESTION_CHOICES_MAX,
-  SENT_TEXT,
 } from './question-words.ts'
 import type { HookDecision, HookRequest } from './relay.ts'
 
@@ -91,10 +96,14 @@ export function parseSdkQuestions(input: unknown): AskedQuestion[] | undefined {
 
 type Ask = {
   thread: string
+  /** The thread's own session asked (not Main): it reads files from its own folder only. */
+  own: boolean
   questions: AskedQuestion[]
   /** card id -> the index of its question */
   cards: Map<string, number>
   answers: Map<number, string>
+  /** the index of the tapped option, by question; none for the owner's own words */
+  choices: Map<number, number>
   timer: unknown
   done: boolean
   finish(d: HookDecision): void
@@ -102,6 +111,10 @@ type Ask = {
   ack?: () => Promise<boolean>
   /** With `ack`: the cards the owner tapped, which stay open until the answer is taken (or is not). */
   tapped: LedgerRow[]
+  /** Tells the supervisor the cards are over (hook-card-file.ts). */
+  ended?: (() => void) | undefined
+  /** How many files went with each tapped card's answer. */
+  files: Map<string, number>
   /** With `ack`: the answer went to the runner, so the tapped cards wait for its ack, not for a withdraw. */
   sent: boolean
 }
@@ -111,6 +124,7 @@ export type QuestionPrecheck =
   | { handled: true; ok: true; choice: number | null; text?: string | undefined }
   | { handled: true; ok: false; code: 'bad_frame' | 'card_not_pending'; reason: string }
 
+/** Every card of ours; one whose answer may carry files starts ASK_FILES_DIALOG_PREFIX. */
 const DIALOG_PREFIX = 'ask'
 /** How long after an ask ends the pane reader still makes no card for the same question. */
 const RECENT_MS = 8_000
@@ -165,7 +179,7 @@ export class QuestionAsks {
       const options = distinctLabels(q.options)
       if (q.allowCustomAnswer !== false) options.push(OTHER_LABEL)
       const dialog: WorkerDialogT = {
-        id: `${DIALOG_PREFIX}${newUlid()}`,
+        id: `${req.sdk || req.answer_files ? ASK_FILES_DIALOG_PREFIX : DIALOG_PREFIX}${newUlid()}`,
         kind: 'agent_question',
         subject,
         options,
@@ -192,14 +206,17 @@ export class QuestionAsks {
     })
     const ask: Ask = {
       thread,
+      own: req.thread !== undefined,
       questions,
       cards: new Map(cards.map((c) => [c.card.id, c.index])),
       answers: new Map(),
+      choices: new Map(),
       timer: undefined,
       done: false,
       finish,
       ...(req.ack ? { ack: req.ack } : {}),
       tapped: [],
+      files: new Map(),
       sent: false,
     }
     this.open.add(ask)
@@ -223,6 +240,7 @@ export class QuestionAsks {
         ctx.ledger.create(c.card, 'bridge')
         this.byCard.set(c.card.id, ask)
       }
+      if (cards.length > 0) ask.ended = ctx.hookCards?.open(req, now + this.unblockMs + 120_000)
       ctx.dialogs?.publishTabsWanted() // before anything is sent: the Mac must not read the tabs of a question that is carded here
       // sent at once, all together; if a card cannot be sent the others are taken back and the question waits for the timer alone
       void Promise.all(cards.map((c) => ctx.transport.sendDurable(cardCreateFrame(now, c.card))))
@@ -242,10 +260,10 @@ export class QuestionAsks {
   /** Ten minutes passed: the questions nobody answered get the fixed words, the agent goes on, the cards close. Once. */
   private unblock(ask: Ask) {
     if (ask.done) return
-    const answers = this.collect(ask, NO_ANSWER_YET)
+    const picked = this.collect(ask, NO_ANSWER_YET)
     ask.sent = true
     this.close(ask, 'unblocked')
-    ask.finish({ decision: 'answer', reason: 'unblocked', answers })
+    ask.finish({ decision: 'answer', reason: 'unblocked', ...picked })
     this.afterAnswer(ask)
   }
 
@@ -270,7 +288,11 @@ export class QuestionAsks {
           cardUpdateFrame(
             ctx.clock.now(),
             taken
-              ? { card_id: row.id, state: 'done', result: { ok: true, text: SENT_TEXT, at } }
+              ? {
+                  card_id: row.id,
+                  state: 'done',
+                  result: { ok: true, text: questionSentText(ask.files.get(row.id) ?? 0), at },
+                }
               : {
                   card_id: row.id,
                   state: 'failed',
@@ -283,13 +305,16 @@ export class QuestionAsks {
     }
   }
 
-  private collect(ask: Ask, fill: string | undefined): Record<string, string> {
-    const out: Record<string, string> = {}
+  private collect(ask: Ask, fill: string | undefined): Required<Pick<HookDecision, 'answers' | 'choices'>> {
+    const answers: Record<string, string> = {}
+    const choices: Record<string, number> = {}
     for (let i = 0; i < ask.questions.length; i++) {
       const a = ask.answers.get(i) ?? fill
-      if (a !== undefined) out[String(i)] = a
+      if (a !== undefined) answers[String(i)] = a
+      const c = ask.choices.get(i)
+      if (c !== undefined) choices[String(i)] = c
     }
-    return out
+    return { answers, choices }
   }
 
   /** Ends the ask: its timer, its still-open cards (expired with `reason`), its place in the table. */
@@ -317,6 +342,7 @@ export class QuestionAsks {
         .catch((e) => ctx.log.warn('card.update not sent', { error: (e as Error).message }))
     }
     ask.cards.clear()
+    ask.ended?.()
   }
 
   /** Closes every open question (the bridge is stopping): the hooks then end with no answer and the prompts stay. */
@@ -336,6 +362,7 @@ export class QuestionAsks {
     action: 'primary' | 'kill' | 'revise'
     choice?: number | undefined
     text?: string | undefined
+    attachments?: readonly unknown[] | undefined
     edited?: unknown
   }): QuestionPrecheck {
     const row = this.ctx.ledger.get(f.card_id)
@@ -357,14 +384,25 @@ export class QuestionAsks {
     const n = p.options?.length ?? 0
     if (f.action !== 'primary' || f.edited !== undefined) return bad('This card is answered with a button.')
     if (f.choice === undefined || f.choice >= n) return bad('That is not one of the buttons on this card.')
+    const d = dialogOf(row.binding)
+    if (f.attachments !== undefined && !(d && askTakesFiles(d))) return bad('This question takes no files.')
     if (f.choice === p.free_text) {
-      if (f.text === undefined || cleanDialogText(f.text) !== f.text) return bad('Type your answer in the box.')
+      // a photo or file is an answer without words
+      if (f.text === undefined ? !f.attachments?.length : cleanDialogText(f.text) !== f.text)
+        return bad('Type your answer in the box.')
     } else if (f.text !== undefined) return bad('That button takes no text.')
+    else if (f.attachments !== undefined) return bad('That button takes no files.')
     return { handled: true, ok: true, choice: f.choice, text: f.text }
   }
 
+  /** The files of a tap `precheck` let through, on this Mac. Fetched before the ledger moves, so a question that ends meanwhile closes as usual. */
+  async fetchFiles(cardId: string, refs: AttachmentRefT[]): Promise<AnswerFiles | undefined> {
+    const ask = this.byCard.get(cardId)
+    return ask && !ask.done ? questionFiles(this.ctx, refs, ask) : undefined
+  }
+
   /** The owner's signed answer was accepted by the ledger: it becomes the question's answer; the last one releases the hook. */
-  onResolved(row: LedgerRow, choice: number | null, text: string | undefined) {
+  onResolved(row: LedgerRow, choice: number | null, text: string | undefined, files?: AnswerFiles) {
     const { ctx } = this
     const ask = this.byCard.get(row.id)
     this.byCard.delete(row.id)
@@ -372,16 +410,19 @@ export class QuestionAsks {
     const index = ask.cards.get(row.id)
     const p = row.binding.payload as { options?: string[]; free_text?: number }
     if (index === undefined || choice === null) return
-    const label = choice === p.free_text ? text : ask.questions[index]?.options[choice]
+    const own = [text, files?.lines].filter(Boolean).join('\n\n') || undefined
+    const label = choice === p.free_text ? own : ask.questions[index]?.options[choice]
     if (label === undefined) return
+    if (files) ask.files.set(row.id, files.sent)
     ask.answers.set(index, label)
+    if (choice !== p.free_text) ask.choices.set(index, choice)
     // the card stays as tapped until the answers are released (a SDK ask: until the runner takes them); a withdrawn ask settles it unsent
     ask.tapped.push(row)
     if (ask.answers.size < ask.questions.length) return
-    const answers = this.collect(ask, undefined)
+    const picked = this.collect(ask, undefined)
     ask.sent = true
     this.close(ask, 'answered')
-    ask.finish({ decision: 'answer', reason: 'owner', answers })
+    ask.finish({ decision: 'answer', reason: 'owner', ...picked })
     this.afterAnswer(ask)
   }
 }

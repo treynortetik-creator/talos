@@ -67,8 +67,10 @@ except Exception:                                   # Python 3.9 has it; a minim
 
 UTC = dt.timezone.utc
 WARNINGS = []
+ICS_READ = []                                                     # not empty once an ICS calendar was read in this run
 UNREADABLE = set()                                                # UIDs of events seen in the file whose start could not be read
 MAX_WORDS = 60
+FLIGHT = dt.timedelta(hours=26)                                   # the widest change of time zone there is (UTC-12 to UTC+14)
 DEFAULTS = {"soon_minutes": 150, "changes_hours": 24, "deadline_hours": 48, "track_days": 7}
 CLOSED_SECTIONS = re.compile(r"recently closed|closed|done|archive|completed", re.I)
 DONE_ROW = re.compile(r"\b(?:done|closed|shipped|resolved|complete[d]?|finished|merged|killed)\b|~~", re.I)
@@ -172,15 +174,16 @@ def parse_prop(line):
 
 
 def parse_dt(value, params, cfg_tz):
-    """-> (aware UTC datetime, all_day bool, wall naive datetime, tzinfo-or-None-for-local). None on failure."""
+    """-> (aware UTC datetime, all_day bool, wall naive datetime, tzinfo-or-None-for-local, floating bool). None on failure.
+    Floating = a date, or a time with no zone: that date or clock time wherever the owner is, not one instant."""
     v = value.strip()
     try:
         if params.get("VALUE") == "DATE" or re.fullmatch(r"\d{8}", v):
             d = dt.datetime.strptime(v[:8], "%Y%m%d")
-            return localize(d, cfg_tz), True, d, cfg_tz
+            return localize(d, cfg_tz), True, d, cfg_tz, True
         if v.endswith("Z"):
             d = dt.datetime.strptime(v[:-1], "%Y%m%dT%H%M%S")
-            return d.replace(tzinfo=UTC), False, d, UTC
+            return d.replace(tzinfo=UTC), False, d, UTC, False
         d = dt.datetime.strptime(v, "%Y%m%dT%H%M%S")
     except ValueError:
         return None
@@ -188,12 +191,12 @@ def parse_dt(value, params, cfg_tz):
     if tzid and ZoneInfo is not None:
         try:
             z = ZoneInfo(tzid)
-            return d.replace(tzinfo=z).astimezone(UTC), False, d, z
+            return d.replace(tzinfo=z).astimezone(UTC), False, d, z, False
         except Exception:
             warn("time zone %r is not an IANA name; those events are treated as local time" % tzid)
     elif tzid:
         warn("zoneinfo is unavailable; TZID events are treated as local time")
-    return localize(d, cfg_tz), False, d, cfg_tz
+    return localize(d, cfg_tz), False, d, cfg_tz, True
 
 
 def parse_until(value, cfg_tz):
@@ -208,9 +211,24 @@ def parse_until(value, cfg_tz):
         return None
 
 
+def nested_end(lines, i):
+    """Index of the END: that closes the component opened at lines[i] inside an event, or None when the event ends first."""
+    begin = lines[i].strip().upper()
+    end, depth = "END:" + begin[len("BEGIN:"):], 1
+    for j in range(i + 1, len(lines)):
+        u = lines[j].strip().upper()
+        depth += (u == begin) - (u == end)                   # one of the same name inside it closes first
+        if depth == 0 or u in ("END:VEVENT", "BEGIN:VEVENT"):
+            return j if depth == 0 else None
+    return None
+
+
 def read_vevents(text, cfg_tz):
     events, cur = [], None
-    for line in unfold(text):
+    lines, skip_to = unfold(text), -1
+    for i, line in enumerate(lines):
+        if i <= skip_to:
+            continue
         u = line.strip().upper()
         if u == "BEGIN:VEVENT":
             cur = {"ex": []}
@@ -225,6 +243,9 @@ def read_vevents(text, cfg_tz):
             continue
         if cur is None:
             continue
+        if u.startswith("BEGIN:"):                           # an alarm has its own UID, SUMMARY...: not the event's
+            skip_to = nested_end(lines, i) or skip_to        # never closed: read on, so the event itself is not lost
+            continue
         pr = parse_prop(line)
         if not pr:
             continue
@@ -232,7 +253,7 @@ def read_vevents(text, cfg_tz):
         if name == "DTSTART":
             r = parse_dt(value, params, cfg_tz)
             if r:
-                cur["start"], cur["all_day"], cur["wall"], cur["tz"] = r
+                cur["start"], cur["all_day"], cur["wall"], cur["tz"], cur["floating"] = r
         elif name == "SUMMARY":
             cur["title"] = unescape(value).strip()
         elif name == "UID":
@@ -363,7 +384,8 @@ def localize_event(wall, ev):
 
 
 def expand_ics(text, cfg_tz, lo, hi):
-    """VEVENTs -> flat list of {key, title, start(aware UTC), all_day} whose start is in [lo, hi]."""
+    """VEVENTs -> flat list of {key, id, title, start(aware UTC), all_day, at?} whose start is in [lo, hi] (at: see marks)."""
+    ICS_READ.append(True)
     raw = read_vevents(text, cfg_tz)
     overrides = {}
     for e in raw:
@@ -371,18 +393,22 @@ def expand_ics(text, cfg_tz, lo, hi):
             overrides[(e.get("uid", ""), e["rid"])] = e
     out = []
 
-    def add(uid, key_when, e, start):
+    def add(uid, key_when, e, start, wall):
         if e.get("cancelled") or not (lo <= start <= hi):
             return
-        out.append({"key": "%s|%s" % (uid or e.get("title", ""), key_when.strftime("%Y%m%dT%H%M%SZ")),
-                    "title": e.get("title") or "(no title)", "start": start, "all_day": bool(e.get("all_day"))})
+        name = uid or e.get("title", "")
+        ev = {"key": "%s|%s" % (name, key_when.strftime("%Y%m%dT%H%M%SZ")), "id": name,
+              "title": e.get("title") or "(no title)", "start": start, "all_day": bool(e.get("all_day"))}
+        if e["floating"]:
+            ev["at"] = wall
+        out.append(ev)
 
     for e in raw:
         uid = e.get("uid", "")
         if e.get("rid") is not None:
             continue                                         # handled through its master (or below, if orphaned)
         if not e.get("rrule"):
-            add(uid, e["start"], e, e["start"])
+            add(uid, e["start"], e, e["start"], e["wall"])
             continue
         horizon_wall = (hi + dt.timedelta(days=2)).replace(tzinfo=None)
         for w in wall_occurrences(e, horizon_wall):
@@ -391,20 +417,22 @@ def expand_ics(text, cfg_tz, lo, hi):
                 continue
             ov = overrides.pop((uid, occ), None)
             if ov is not None:
-                add(uid, occ, ov, ov["start"])
+                add(uid, occ, ov, ov["start"], ov["wall"])
             else:
-                add(uid, occ, e, occ)
+                add(uid, occ, e, occ, w)
     for (uid, rid), ov in overrides.items():                 # overrides whose master was not in the file
-        add(uid, rid, ov, ov["start"])
+        add(uid, rid, ov, ov["start"], ov["wall"])
     return out
 
 
 def parse_iso(v, cfg_tz):
+    """-> (aware UTC datetime, date-only bool, the naive date and time as written, has-an-offset bool)."""
     s = str(v).strip().replace("Z", "+00:00")
     if re.fullmatch(r"\d{4}-\d\d-\d\d", s):
-        return localize(dt.datetime.strptime(s, "%Y-%m-%d"), cfg_tz), True
+        d = dt.datetime.strptime(s, "%Y-%m-%d")
+        return localize(d, cfg_tz), True, d, False
     d = dt.datetime.fromisoformat(s)
-    return (d.astimezone(UTC) if d.tzinfo else localize(d, cfg_tz)), False
+    return (d.astimezone(UTC) if d.tzinfo else localize(d, cfg_tz)), False, d.replace(tzinfo=None), d.tzinfo is not None
 
 
 def events_from_json(text, cfg_tz, lo, hi):
@@ -414,16 +442,25 @@ def events_from_json(text, cfg_tz, lo, hi):
     out = []
     for it in data:
         try:
-            start, ad = parse_iso(it["start"], cfg_tz)
+            instant, date_only, written, zoned = parse_iso(it["start"], cfg_tz)
         except Exception:
             warn("an event from the command had no usable start and was skipped")
             continue
-        if not (lo <= start <= hi):
-            continue
         title = str(it.get("title") or "(no title)").strip()
-        uid = str(it.get("uid") or hashlib.sha1((title + start.isoformat()).encode()).hexdigest()[:12])
-        out.append({"key": "%s|%s" % (uid, "x" if it.get("uid") else start.strftime("%Y%m%dT%H%M%SZ")),
-                    "title": title, "start": start, "all_day": bool(it.get("all_day", ad))})
+        uid = str(it.get("uid") or hashlib.sha1((title + instant.isoformat()).encode()).hexdigest()[:12])
+        ev = {"key": "%s|%s" % (uid, "x" if it.get("uid") else instant.strftime("%Y%m%dT%H%M%SZ")), "id": uid if it.get("uid") else title,
+              "title": title, "start": instant, "all_day": bool(it.get("all_day", date_only))}
+        if ev["all_day"]:
+            # a date: the one written when the time beside it is midnight, else the local date of that instant
+            day = written if written.time() == dt.time(0) else to_local(instant, cfg_tz)
+            ev["at"] = dt.datetime(day.year, day.month, day.day)
+            ev["start"] = localize(ev["at"], cfg_tz)
+        elif not zoned:
+            ev["at"] = written                               # a floating time, or an ordinary meeting printed in local time
+        if not date_only:
+            ev["instant"] = instant                          # so it is unchanged if either reading is
+        if lo <= ev["start"] <= hi:
+            out.append(ev)
     return out
 
 
@@ -582,12 +619,85 @@ def load_seen():
     return {}
 
 
+def events_digest(events):
+    return hashlib.sha1(json.dumps(events, sort_keys=True).encode()).hexdigest()
+
+
+def baseline(seen):
+    """-> (the remembered events to compare with, or None; events an older version saved that cannot be compared with).
+
+    Before #2197 an alarm's lines were saved as the event's, so what such a version remembers of an ICS calendar can be wrong in
+    any way. It never wrote events_digest and leaves an existing one as it is (also after going back to it). JSON was never affected."""
+    events = seen.get("events")
+    if not isinstance(events, dict):
+        return None, {}
+    if ICS_READ and seen.get("events_digest") != events_digest(events):
+        return None, events
+    return events, {}
+
+
 def save_seen(d):
     os.makedirs(STATE_DIR, exist_ok=True)
     tmp = seen_path() + ".tmp"
     with open(tmp, "w", encoding="utf-8") as fh:
         json.dump(d, fh, indent=1, sort_keys=True)
     os.replace(tmp, seen_path())
+
+
+def remember(e, begun):
+    """The stored form of an event: "at" = its date or clock time if it has one, "start" = an instant ("both": either may hold)."""
+    v = {"start": e.get("instant", e["start"]).isoformat(), "title": e["title"], "id": e["id"]}
+    if "at" in e:
+        v["at"] = e["at"].isoformat()
+        if "instant" in e:
+            v["both"] = True
+    if begun:
+        v["begun"] = True
+    return v
+
+
+def take_snapshot(listed, begun_before, prev, untold=()):
+    """What to remember: {key: event}. Two events can share a key (one uid on two rows); the earlier one is kept under "also", so
+    neither looks new next time. An event in a change that was left out of the message (untold) is stored as it was before."""
+    out = {}
+
+    def put(k, v):
+        other = out.pop(k, None)
+        if other:
+            also = other.pop("also", [])
+            v["also"] = also if other == v else also + [other]
+        out[k] = v
+
+    skip = {id(c[1]) for c in untold}
+    for begun in (True, False):                                   # begun first: one still ahead is the entry that can be moved or cancelled
+        for e in listed:
+            if (e["start"] < begun_before) == begun and id(e) not in skip:
+                put(e["key"], remember(e, begun))
+    for k, v in prev.items():                                     # an event that is in the file but could not be read stays as it was
+        if k not in out and k.split("|", 1)[0] in UNREADABLE:
+            out[k] = v
+    for c in untold:
+        if c[2] in prev:
+            put(c[2], {f: x for f, x in prev[c[2]].items() if f != "also"})
+    return out
+
+
+def stored_times(v, tz):
+    """The instants a remembered event may mean today. A date or clock time is read again in today's time zone."""
+    out = [localize(dt.datetime.fromisoformat(v["at"]), tz)] if v.get("at") else []
+    if not out or v.get("both"):
+        out.append(dt.datetime.fromisoformat(v["start"]))
+    return out
+
+
+def event_times(e):
+    return [e["start"], e.get("instant", e["start"])]
+
+
+def marks(key, name, times):
+    """An event for comparing: its key or its id, at a time. A remembered event and a listed one that share a mark are the same
+    event at the same time. Nothing else decides that nobody touched it, so a change of time zone cannot look like an edit."""
+    return {(n, t) for n in (key, name) for t in times}
 
 
 # --------------------------------------------------------------------------- message
@@ -735,10 +845,13 @@ def run(args):
     seen = load_seen()
     alerted = seen.get("alerted") if isinstance(seen.get("alerted"), dict) else {}
     horizon = now + dt.timedelta(days=max(1, setting(cfg, "track_days")))
-    events, errors = None, []
+    begun_before = now - dt.timedelta(minutes=1)
+    listed, events, errors = [], None, []
     if cal_on:
         try:
-            events = fetch_calendar(cfg, now - dt.timedelta(minutes=1), horizon, tz)
+            # wide enough that a change of time zone cannot carry an event that is still in the calendar out of the list
+            listed = fetch_calendar(cfg, begun_before - FLIGHT, horizon + FLIGHT, tz)
+            events = [e for e in listed if e["start"] >= begun_before]
         except SourceError as e:
             sig = hashlib.sha1(str(e).encode()).hexdigest()[:10]
             if seen.get("last_error") != sig:                     # report a given failure once, not every run
@@ -749,48 +862,59 @@ def run(args):
             errors.append("calendar parsing failed (%s)" % type(e).__name__)
             sys.stderr.write("watcher: calendar parsing failed (%s)\n" % type(e).__name__)
 
-    soon, changes, snapshot = [], [], None
+    soon, changes, snapshot = [], [], None                        # a change = (kind, event, the key it was remembered under or None)
     new_alerts = {}
     soon_keys = {}
     if events is not None:
         seen.pop("last_error", None)
-        snapshot = {e["key"]: {"start": e["start"].isoformat(), "title": e["title"]} for e in events}
-        if isinstance(seen.get("events"), dict):                  # an event that is in the file but could not be read stays as it was
-            for k, v in seen["events"].items():
-                if k not in snapshot and k.split("|", 1)[0] in UNREADABLE:
-                    snapshot[k] = v
+        prev, outdated = baseline(seen)
+        # an event that has begun is remembered too: a flight west can put its local time ahead again, and then it is not new
+        snapshot = take_snapshot(listed, begun_before, prev or {})
+        # an event the older version already announced as soon, by this title and time, is not announced again under its own id
+        told = {(v["title"], v["start"]) for k, v in outdated.items() if "soon|%s|%s" % (k, v["start"]) in alerted}
         soon_end = now + dt.timedelta(minutes=setting(cfg, "soon_minutes"))
         for e in sorted(events, key=lambda x: x["start"]):
             k = "soon|%s|%s" % (e["key"], e["start"].isoformat())
             if not e["all_day"] and now <= e["start"] <= soon_end and k not in alerted:
+                if (e["title"], e["start"].isoformat()) in told:
+                    new_alerts[k] = now.isoformat()
+                    continue
                 soon.append(e)
                 soon_keys[id(e)] = k
-        prev = seen.get("events")
-        if isinstance(prev, dict):                                # no baseline on the first run: record, do not alert
+        if prev is not None:                                      # no baseline on the first run: record, do not alert
             ch_end = now + dt.timedelta(hours=setting(cfg, "changes_hours"))
             adds, gone = [], []
-            for k, e in ((e["key"], e) for e in events):
-                if k not in prev:
-                    if e["start"] <= ch_end:
-                        adds.append(e)
-                else:
-                    old = dt.datetime.fromisoformat(prev[k]["start"])
-                    if old != e["start"] and (old <= ch_end or e["start"] <= ch_end):
-                        changes.append(("moved", e, old, {"restore": k}))
-            for k, v in prev.items():
-                if k not in snapshot and k.split("|", 1)[0] not in UNREADABLE:
-                    old = dt.datetime.fromisoformat(v["start"])
-                    if now <= old <= ch_end:
-                        gone.append({"title": v["title"], "start": old, "all_day": False, "key": k})
+            old_times = {k: stored_times(v, tz) for k, v in prev.items()}
+            old_marks = {k: marks(k, v.get("id", k), old_times[k]) for k, v in prev.items()}
+            was = set().union(*old_marks.values(), *(marks(k, a["id"], stored_times(a, tz)) for k, v in prev.items() for a in v.get("also", [])))
+            still = set().union(*(marks(e["key"], e["id"], event_times(e)) for e in listed))
+            left = {k: old_times[k] for k, v in prev.items() if not v.get("begun") and old_marks[k].isdisjoint(still)}
+            for e in events:
+                k = e["key"]
+                if k in left:
+                    if e["start"] <= ch_end or min(left[k]) <= ch_end:
+                        changes.append(("moved", e, k))
+                elif e["start"] <= ch_end and marks(k, e["id"], event_times(e)).isdisjoint(was):
+                    adds.append(e)
+            ahead = {e["key"] for e in events}
+            for k, times in left.items():
+                old = next((t for t in times if now <= t <= ch_end), None)
+                if old and k not in ahead and k.split("|", 1)[0] not in UNREADABLE:
+                    gone.append({"title": prev[k]["title"], "start": old, "times": times, "all_day": False, "key": k})
+            for a in list(adds):                                  # same title and time under another id: nothing to tell
+                m = next((g for g in gone if g["title"] == a["title"] and a["start"] in g["times"]), None)
+                if m:
+                    gone.remove(m)
+                    adds.remove(a)
             for a in adds:                                        # same title gone and added = a move by a source with no stable uid
                 m = next((g for g in gone if g["title"] == a["title"]), None)
                 if m:
                     gone.remove(m)
-                    changes.append(("moved", a, m["start"], {"drop": a["key"], "restore": m["key"]}))
+                    changes.append(("moved", a, m["key"]))
                 else:
-                    changes.append(("new", a, None, {"drop": a["key"]}))
+                    changes.append(("new", a, None))
             for g in gone:
-                changes.append(("cancelled", g, None, {"restore": g["key"]}))
+                changes.append(("cancelled", g, g["key"]))
             changes = [c for c in changes if "chg|%s" % hashlib.sha1(
                 ("%s|%s|%s" % (c[0], c[1]["title"], c[1]["start"].isoformat())).encode()).hexdigest()[:12] not in alerted]
 
@@ -813,16 +937,12 @@ def run(args):
     msg, kept = compose_message(args.job, soon, deadlines, changes, errors, tz, now)
     # Only what the final text names (after the three-item and 60-word cuts) counts as announced. A soon event or deadline left out is
     # simply not marked, so it comes up again. A change is found by comparing with the remembered events, so each change left out
-    # puts its remembered entry back (a move gets its old time, a cancellation keeps its entry, a new event is forgotten again):
-    # the next run finds it again.
+    # is remembered as it was before (a move at its old time, a cancellation still there, a new event not at all): the next run
+    # finds it again.
     shown = {id(ref) for kind, ref in kept if kind == "change"}
-    remembered = seen.get("events") if isinstance(seen.get("events"), dict) else {}
-    for c in changes:
-        if id(c) not in shown and snapshot is not None:
-            if c[3].get("drop"):
-                snapshot.pop(c[3]["drop"], None)
-            if c[3].get("restore") in remembered:
-                snapshot[c[3]["restore"]] = remembered[c[3]["restore"]]
+    if snapshot is not None:
+        prev, _ = baseline(seen)
+        snapshot = take_snapshot(listed, begun_before, prev or {}, [c for c in changes if id(c) not in shown])
     for kind, ref in kept:
         if kind == "soon":
             new_alerts[soon_keys[id(ref)]] = now.isoformat()
@@ -853,7 +973,7 @@ def commit(seen, snapshot, alerted, new_alerts, now, job):
             pass
     seen["alerted"] = kept
     if snapshot is not None:
-        seen["events"] = snapshot
+        seen["events"], seen["events_digest"] = snapshot, events_digest(snapshot)
     seen["last_run"] = now.isoformat()
     if job:
         seen.setdefault("jobs", {})[job] = now.isoformat()        # the per-job marker

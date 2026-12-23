@@ -1,11 +1,13 @@
 // @vitest-environment node
-import { FakeRelay, mkFrame, waitFor } from '@talos-app/testkit'
+import { THREAD_SESSIONS_FEATURE } from '@talos-app/protocol'
+import { FakeBridge, FakeRelay, mkFrame, waitFor } from '@talos-app/testkit'
 import { afterEach, beforeEach, expect, it } from 'vitest'
 import { createSocketClient, type SocketClient } from '../src/lib/socketClient.ts'
 import { createMemoryStorage } from '../src/lib/storage.ts'
 
 let relay: FakeRelay
 let client: SocketClient
+let bridge: FakeBridge | undefined
 beforeEach(async () => {
   relay = await new FakeRelay().start()
   client = createSocketClient({
@@ -20,6 +22,8 @@ beforeEach(async () => {
 })
 afterEach(async () => {
   client.close()
+  await bridge?.close()
+  bridge = undefined
   await relay.stop()
 })
 
@@ -79,27 +83,46 @@ it('the save settles on its own applied sync, whatever syncs came before it', as
   expect(await outcome).toBe('saved')
 })
 
-it('a bridge from before applied still settles a save on a newer sync', async () => {
-  const { outcome, cfg } = await patch()
+/** What a presence frame says of the connected bridge. */
+const presence = (features: string[], online = true) =>
+  relay.sendToApps(
+    mkFrame('presence', { bridge_online: online, last_seen: new Date().toISOString(), queue_depth: 0, features }),
+  )
+const lists = (feature: string) => () => client.store.getState().presence.features?.includes(feature) === true
+
+it('the first save after opening the app is refused, not saved, when an agent card was applied first', async () => {
+  // the app opens on a Mac that is already connected: only `ready` says what its bridge is
+  client.close()
+  bridge = new FakeBridge({
+    relayWs: relay.wsBase,
+    key: relay.bridgeKey,
+    features: [THREAD_SESSIONS_FEATURE],
+    verifyOwner: false, // the test answers the save itself
+  })
+  await bridge.connect()
+  client = createSocketClient({
+    storage: createMemoryStorage(),
+    wsUrl: `${relay.wsBase}/ws`,
+    backoff: { baseMs: 20, maxMs: 40 },
+    isOnline: () => true,
+  })
+  await client.ensureDevice()
+  await client.start({ pinned: true })
+  await waitFor(() => client.store.getState().connection === 'online', 4000, 'online')
+  expect(lists(THREAD_SESSIONS_FEATURE)()).toBe(true)
+  const { outcome, id, cfg } = await patch()
   sync(cfg)
-  expect(await outcome).toBe('saved')
+  refuse(id, 'config_conflict')
+  expect(await outcome).toBe('refused:config_conflict')
+  expect(client.store.getState().config?.timezone).not.toBe('Europe/Paris')
 })
 
-it('after the bridge goes offline, a newer bridge is read afresh (it may be an older build)', async () => {
-  await bridgeAnswersByName()
-  relay.sendToApps(mkFrame('presence', { bridge_online: false, last_seen: new Date().toISOString(), queue_depth: 0 }))
-  await waitFor(() => client.store.getState().presence?.bridge_online === false, 2000, 'offline')
-  const { outcome, cfg } = await patch()
+it('the first save after the bridge comes back is refused, not saved, when an agent card was applied first', async () => {
+  presence([THREAD_SESSIONS_FEATURE], false)
+  presence([THREAD_SESSIONS_FEATURE])
+  await waitFor(lists(THREAD_SESSIONS_FEATURE), 2000, 'features')
+  const { outcome, id, cfg } = await patch()
   sync(cfg)
-  expect(await outcome).toBe('saved')
-})
-
-it('after the phone socket drops and reconnects, the bridge is read afresh (it may have been replaced meanwhile)', async () => {
-  await bridgeAnswersByName()
-  relay.dropApps()
-  await waitFor(() => client.store.getState().connection !== 'online', 2000, 'dropped')
-  await waitFor(() => client.store.getState().connection === 'online', 4000, 'back online')
-  const { outcome, cfg } = await patch()
-  sync(cfg)
-  expect(await outcome).toBe('saved')
+  refuse(id, 'config_conflict')
+  expect(await outcome).toBe('refused:config_conflict')
 })

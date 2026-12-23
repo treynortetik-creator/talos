@@ -52,13 +52,19 @@ export function DialogQuestions({ questions, titleId, busy, draft, onDraft, onSe
   const answers = questions.map((q, i) => answerFor(q, picked[i], texts[i] ?? ''))
   const ready = answers.every((a) => a !== null)
 
+  const pick = (i: number, j: number) => onDraft((d) => ({ picked: { ...d.picked, [i]: j } }))
+  // the button sends on its own click: the Mac app's guard (ProtectedInputScript.swift) cancels the submit that would follow
+  const send = () => {
+    if (ready && !busy) onSend(answers as DialogTabAnswerT[])
+  }
+
   return (
     <form
       data-testid="dialog-questions"
       className="mt-3 flex min-w-0 flex-col gap-3"
       onSubmit={(e) => {
         e.preventDefault()
-        if (ready && !busy) onSend(answers as DialogTabAnswerT[])
+        send()
       }}
     >
       {questions.map((q, i) => {
@@ -78,11 +84,18 @@ export function DialogQuestions({ questions, titleId, busy, draft, onDraft, onSe
             <p className="text-sm text-text [overflow-wrap:anywhere]">{dialogVisibleText(q.question)}</p>
             <div className="mt-2 flex min-w-0 flex-col gap-1">
               {q.options.map((label, j) => (
+                // biome-ignore lint/a11y/useKeyWithClickEvents: a pointer's click on the words; keys go to the radio itself
                 <label
                   // two options may read the same
                   // biome-ignore lint/suspicious/noArrayIndexKey: options are fixed for the life of the card
                   key={j}
                   className="flex min-h-11 min-w-0 cursor-pointer items-center gap-3 rounded-button bg-surface-2 px-3 py-2 text-sm text-text has-[:checked]:ring-2 has-[:checked]:ring-accent"
+                  // picks here, not by the browser's click on the radio: the Mac app's guard (ProtectedInputScript.swift) cancels that one
+                  onClick={(e) => {
+                    if (busy || (e.target as Element).matches('input')) return
+                    e.preventDefault()
+                    pick(i, j)
+                  }}
                 >
                   <input
                     type="radio"
@@ -90,7 +103,7 @@ export function DialogQuestions({ questions, titleId, busy, draft, onDraft, onSe
                     checked={picked[i] === j}
                     disabled={busy}
                     className="size-4 shrink-0 accent-accent"
-                    onChange={() => onDraft((d) => ({ picked: { ...d.picked, [i]: j } }))}
+                    onChange={() => pick(i, j)}
                   />
                   <span className="min-w-0 [overflow-wrap:anywhere]">{dialogVisibleText(label)}</span>
                 </label>
@@ -109,22 +122,31 @@ export function DialogQuestions({ questions, titleId, busy, draft, onDraft, onSe
                   autoComplete="off"
                   disabled={busy}
                   aria-invalid={wrong !== null}
-                  aria-describedby={`${boxId}-hint`}
+                  aria-describedby={wrong !== null ? `${boxId}-hint` : undefined}
                   className="min-h-11 min-w-0 rounded-button border border-line bg-surface-2 px-3 py-2 text-base text-text"
                   onChange={(e) => {
                     const words = e.target.value
                     onDraft((d) => ({ texts: { ...d.texts, [i]: words } }))
                   }}
                 />
-                <p id={`${boxId}-hint`} className="text-xs text-text-2">
-                  {wrong ?? 'Typed to your agent exactly as you write it.'}
-                </p>
+                {wrong !== null ? (
+                  <p id={`${boxId}-hint`} className="text-xs text-text-2">
+                    {wrong}
+                  </p>
+                ) : null}
               </div>
             ) : null}
           </fieldset>
         )
       })}
-      <AnswerButton type="submit" disabled={busy || !ready}>
+      <AnswerButton
+        type="submit"
+        disabled={busy || !ready}
+        onClick={(e) => {
+          e.preventDefault()
+          send()
+        }}
+      >
         {DIALOG_TABS_SEND_LABEL}
       </AnswerButton>
     </form>

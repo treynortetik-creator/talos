@@ -37,13 +37,4 @@ describe('set-up: "Claude is connected"', () => {
     const off = await b.get('/api/setup-status');
     expect(off.json.connection.connected).toBe(false);
   });
-
-  it('a read-only (pages:read) grant is not "Claude is connected"', async () => {
-    await db.admin.query('delete from nyx.oauth_families');
-    const b = new Browser(a.base);
-    await connect(a, 'cleo', PW, { browser: b });
-    await db.admin.query("update nyx.oauth_families set scope = 'pages:read'");
-    const s = await b.get('/api/setup-status');
-    expect(s.json.connection.connected).toBe(false);
-  });
 });

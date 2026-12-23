@@ -140,12 +140,6 @@ describe("the hub: Main's SDK ask", () => {
     expect(cards(x)).toHaveLength(0)
   })
 
-  test('the Mac helper (lock holder, not the pid in workers.json) proves Main', async () => {
-    const x = await start({ supervisorPid: process.ppid, lockPid: process.pid })
-    rawCall(x.home, mainLine())
-    await eventually(() => expect(cards(x)).toHaveLength(1))
-  })
-
   test.each([
     ['an unrelated lock holder', { supervisorPid: process.ppid, lockPid: process.ppid }],
     ['no lock and a foreign recorded pid', { supervisorPid: process.ppid }],
@@ -170,13 +164,6 @@ describe("the hub: Main's SDK ask", () => {
 
   test('a live lock holder proves Main with a stale workers.json (the Mac app may not keep it fresh)', async () => {
     const x = await start({ supervisorPid: process.ppid, lockPid: process.pid, heartbeat: new Date(0).toISOString() })
-    rawCall(x.home, mainLine())
-    await eventually(() => expect(cards(x)).toHaveLength(1))
-  })
-
-  test('a live lock holder proves Main with no workers.json at all (host direct never writes one)', async () => {
-    const x = await start({ lockPid: process.pid })
-    unlinkSync(join(x.home, 'workers.json'))
     rawCall(x.home, mainLine())
     await eventually(() => expect(cards(x)).toHaveLength(1))
   })

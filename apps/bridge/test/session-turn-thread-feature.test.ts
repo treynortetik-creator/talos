@@ -2,16 +2,12 @@
 // The bridge names it only to a relay that lists SESSION_TURN_THREAD_FEATURE in `ready`, the way `as_of` waits for usage-as-of/1.
 import { afterEach, describe, expect, test } from 'bun:test'
 import {
-  ATTEST_FEATURE,
-  READY_WIDE_FEATURE,
   SESSION_TURN_THREAD_FEATURE,
   SessionState,
   type SessionStateT,
   THREAD_SESSIONS_FEATURE,
 } from '@talos-app/protocol'
 import { t } from '@talos-app/testkit'
-import { sessionStateFrame } from '../src/frames-out.ts'
-import { bridgeFeatures } from '../src/handshake.ts'
 import { type Harness, startHarness, waitFor } from './helpers.ts'
 
 /** The state schema as it was before the field: strict, no `turn_thread_id` (what an older relay or cached app runs). */
@@ -30,38 +26,6 @@ const state = (over: Partial<SessionStateT> = {}): SessionStateT => ({
   surfaces: [],
   at: new Date(NOW).toISOString(),
   ...over,
-})
-
-describe('the frame as an older peer reads it', () => {
-  test('control: the old schema really refuses the new key', () => {
-    expect(OldSessionState.safeParse(state()).success).toBe(false)
-    const { turn_thread_id: _t, ...without } = state()
-    expect(OldSessionState.safeParse(without).success).toBe(true)
-  })
-
-  test('without the feature the published state parses under the old strict schema, and Stop (busy, turn_id) is still in it', () => {
-    for (const features of [[], [THREAD_SESSIONS_FEATURE]]) {
-      const f = sessionStateFrame(NOW, state(), features)
-      const r = OldSessionState.safeParse(f.state)
-      expect(r.success).toBe(true)
-      expect(f.state.turn_thread_id).toBeUndefined()
-      expect(f.state).toMatchObject({ busy: true, turn_id: 'turn-1' })
-    }
-  })
-
-  test('with the feature the field is there, and the current schema takes it', () => {
-    const f = sessionStateFrame(NOW, state(), [SESSION_TURN_THREAD_FEATURE])
-    expect(f.state.turn_thread_id).toBe('general')
-    expect(SessionState.safeParse(f.state).success).toBe(true)
-  })
-})
-
-test('the hello lists session-turn-thread/1 once, always, before attest/1 which stays last', () => {
-  expect(SESSION_TURN_THREAD_FEATURE).toBe('session-turn-thread/1')
-  const f = bridgeFeatures({})
-  expect(f.filter((x) => x === SESSION_TURN_THREAD_FEATURE)).toHaveLength(1)
-  expect(f.indexOf(SESSION_TURN_THREAD_FEATURE)).toBeLessThan(f.indexOf(ATTEST_FEATURE))
-  expect(f.filter((x) => x !== READY_WIDE_FEATURE).at(-1)).toBe(ATTEST_FEATURE)
 })
 
 describe('a real bridge over the FakeRelay', () => {

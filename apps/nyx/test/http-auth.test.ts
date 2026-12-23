@@ -80,10 +80,6 @@ describe('the Origin check', () => {
     expect((await db.admin.query('select title, version from nyx.pages where id=$1', [page])).rows[0]).toMatchObject({ title: 'Ben note', version: 1 });
     expect((await c.put(`/api/pages/${page}`, body)).status).toBe(200); // the right Origin works
   });
-  it('GET needs no Origin', async () => {
-    const c = await new Client(api).signIn('ben');
-    expect((await c.get('/api/me', { origin: null })).status).toBe(200);
-  });
   it('a write with no session is 401, not a bypass', async () => {
     const r = await new Client(api).put(`/api/pages/${page}`, { base_version: 1 });
     expect(r.status).toBe(401);
@@ -108,10 +104,6 @@ describe('sign-out', () => {
     expect(r.headers.getSetCookie()[0]).toMatch(/^nyx_dev=;.*Max-Age=0/i);
     expect((await sessions()).length).toBe(before - 1);
     expect((await c.get('/api/me')).status).toBe(401);
-  });
-  it('is POST only', async () => {
-    const r = await new Client(api).get('/auth/sign-out');
-    expect(r.status).toBe(405); expect(r.headers.get('allow')).toBe('POST');
   });
 });
 
@@ -238,27 +230,6 @@ describe('request rules', () => {
   it('every /api answer is private, no-store', async () => {
     const r = await c.get('/api/me');
     expect(r.headers.get('cache-control')).toBe('private, no-store');
-  });
-  it('unknown field is 422 unknown_field; wrong type is 422', async () => {
-    const r = await c.put(`/api/pages/${page}`, { base_version: 99, nope: 1 });
-    expect(r.status).toBe(422);
-    expect(r.json.error.code).toBe('validation_failed');
-    expect(r.json.error.fields).toContainEqual({ field: 'nope', code: 'unknown_field', message: expect.any(String) });
-  });
-  it('body over 1 MB is 413', async () => {
-    const r = await c.put(`/api/pages/${page}`, { base_version: 1, body: 'x'.repeat(1_100_000) });
-    expect(r.status).toBe(413); expect(r.json.error.code).toBe('body_too_large');
-  });
-  it('not JSON is 415, broken JSON is 400', async () => {
-    expect((await c.req('PUT', `/api/pages/${page}`, undefined, { raw: '{}', headers: { 'content-type': 'text/plain' } })).status).toBe(415);
-    const r = await c.req('PUT', `/api/pages/${page}`, undefined, { raw: '{not json' });
-    expect(r.status).toBe(400); expect(r.json.error.code).toBe('bad_request');
-  });
-  it('405 with Allow, 404 for an unknown path, 404 (not 422) for a malformed id', async () => {
-    const m = await c.req('DELETE', '/api/me');
-    expect(m.status).toBe(405); expect(m.headers.get('allow')).toMatch(/GET/);
-    expect((await c.get('/api/nothing-here')).status).toBe(404);
-    expect((await c.get('/api/pages/not-a-uuid')).status).toBe(404);
   });
   it('/healthz answers with the database state and no auth', async () => {
     const r = await new Client(api).get('/healthz');

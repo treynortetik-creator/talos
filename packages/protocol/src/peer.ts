@@ -91,8 +91,9 @@ export type FleetJobStatusT = z.infer<typeof FleetJobStatus>
  */
 export const FLEET_CHAIN_MAX = 4
 /**
- * The permission modes a fleet TASK may name as the caller's limit, narrowest first (plan and dontAsk are level). The sender's own
- * mode, declared; the receiver runs the job at the narrower of this and its own, never wider. Any other word is refused, not guessed.
+ * The permission modes a fleet TASK may name as the caller's limit, narrowest first, except that plan (read-only) and dontAsk (runs
+ * allowlisted edits and commands) are not comparable: either against the other is refused. The sender's own mode, declared; the
+ * receiver runs the job at the narrower of this and its own, never wider. Any other word is refused, not guessed.
  */
 export const FLEET_MODES = ['plan', 'dontAsk', 'default', 'acceptEdits', 'auto', 'bypassPermissions'] as const
 export const FleetMode = z.enum(FLEET_MODES)

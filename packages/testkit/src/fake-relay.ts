@@ -52,13 +52,14 @@ import {
   PAIRING_IN,
   PAIRING_OUT,
   type RelayDirection,
+  refusesSecretRead,
   SCHEDULE_OWNER,
   TEST_DEVICE_HEADER,
   TEST_UNPINNED_HEADER,
   V2_READ,
 } from './fake-relay-shared.ts'
 import { loadExampleConfig } from './fixtures.ts'
-import { mkFrame, now } from './frame-utils.ts'
+import { completeFrame, mkFrame, now } from './frame-utils.ts'
 import { type ExpectOptions, Recorder } from './recorder.ts'
 
 export type { FakeRelayOptions, HttpRecord, RelayDirection } from './fake-relay-shared.ts'
@@ -244,7 +245,7 @@ export class FakeRelay {
 
   /** Sends a frame to every connected app. Fills in envelope fields. */
   sendToApps(frame: Record<string, unknown>) {
-    const f = this.completeFrame(frame)
+    const f = completeFrame(frame)
     // A card the test hands to the apps is a card this relay carried, so a later resolve of it is a known card.
     if (f.type === 'card.create') this.cards.put(f.card as CardT)
     this.rec.record('to_app', f, JSON.stringify(f))
@@ -262,7 +263,7 @@ export class FakeRelay {
    * is offline or that crashed before consuming them.
    */
   sendToBridge(frame: Record<string, unknown>, opts: { durable?: boolean } = {}) {
-    let f = this.completeFrame(frame)
+    let f = completeFrame(frame)
     const durable = opts.durable ?? BRIDGE_DURABLE.has(String(f.type))
     if (durable) {
       if (!f.relay) f = this.stamp(f)
@@ -339,10 +340,6 @@ export class FakeRelay {
   }
 
   // ---- internals -----------------------------------------------------------------------------------------------
-
-  private completeFrame(frame: Record<string, unknown>): Record<string, unknown> {
-    return { ...mkFrame(String(frame.type)), ...frame }
-  }
 
   private deliverToBridge(f: Record<string, unknown>) {
     if (this.blackHole) {
@@ -523,9 +520,12 @@ export class FakeRelay {
       case 'agents_md.file':
       case 'files.put_result':
       case 'voice.local_result':
+      case 'secret.result':
+      case 'secret.keys_result':
       case 'files.sent_list':
       case 'nyx.read_result':
       case 'mcp_added.result':
+      case 'waiting.result':
       case 'readiness.response':
       case 'mcp_sign_in_started':
       case 'mcp_sign_in_completed':
@@ -956,6 +956,8 @@ export class FakeRelay {
 
   /** Signed v2 reads: forwarded live, never stored, answered to the asking socket only; offline = mac_offline at once. */
   private onReadFrame(ws: WebSocket, frame: Frame, raw: Record<string, unknown>) {
+    if (refusesSecretRead(frame.type, this.appHello.get(ws)))
+      return this.error(ws, 'to_app', 'bad_frame', 'This app needs updating before it can send that.', frame.id)
     if (!this.bridgeConnected) return this.error(ws, 'to_app', 'mac_offline', 'Your Mac is offline.', frame.id)
     const rid = String((raw as { request_id?: unknown }).request_id)
     if (this.readReqs.has(rid)) return

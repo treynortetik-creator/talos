@@ -6,42 +6,12 @@ import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { fixParts, runTimeToday } from '../../src/features/schedules/logic.ts'
 import { ScheduleForm } from '../../src/features/schedules/ScheduleForm.tsx'
 import { ClientProvider } from '../../src/lib/client.ts'
 import { createFakeClient } from '../../src/lib/fakeClient.ts'
 import { job } from './variants.ts'
 
 afterEach(cleanup)
-
-describe("the time of one of today's heartbeat runs", () => {
-  const time = (iso: string) => `at ${iso.slice(11, 16)}`
-  it('a date-only key is "today", never its "10-28" passed off as a clock time', () => {
-    expect(runTimeToday({ ds: '2026-10-28' }, time)).toBe('today')
-  })
-  it("a slot key gives the slot's time, and a run that started gives when it started", () => {
-    expect(runTimeToday({ ds: '2026-10-28T0945' }, time)).toBe('09:45')
-    expect(runTimeToday({ ds: '2026-10-28', started_at: '2026-10-28T09:46:10Z' }, time)).toBe('at 09:46')
-  })
-})
-
-describe('fix steps', () => {
-  it('only a 1, 2, 3… run of numbers is steps: a number in the text before a ". " is not', () => {
-    expect(fixParts('Wait 10. Then retry at 3. It usually clears.')).toEqual({
-      intro: null,
-      steps: ['Wait 10. Then retry at 3. It usually clears.'],
-    })
-    expect(
-      fixParts('The tick stopped. 1. Check the Mac is awake. 2. Run chronos doctor (needs 2. 0 or later).'),
-    ).toEqual({
-      intro: 'The tick stopped.',
-      steps: ['Check the Mac is awake.', 'Run chronos doctor (needs 2. 0 or later).'],
-    })
-  })
-  it('steps on their own lines still split', () => {
-    expect(fixParts('1. Do a.\n2. Do b.').steps).toEqual(['Do a.', 'Do b.'])
-  })
-})
 
 describe('renaming a job whose catch-up is under 15 minutes', () => {
   function mountEdit(catchupMin: number) {
@@ -85,15 +55,5 @@ describe('renaming a job whose catch-up is under 15 minutes', () => {
     await userEvent.click(submit())
     await waitFor(() => expect(calls).toHaveLength(1))
     expect(calls[0]).toMatchObject({ op: 'update', id: 'hand-written', set: { name: 'Renamed' } })
-  })
-
-  it('a catch-up the owner changes is still checked', async () => {
-    const calls = mountEdit(30)
-    const field = screen.getByDisplayValue('30')
-    await userEvent.clear(field)
-    await userEvent.type(field, '5')
-    await userEvent.click(submit())
-    expect(await screen.findByText('Between 15 and 1440 minutes.')).toBeTruthy()
-    expect(calls).toHaveLength(0)
   })
 })

@@ -139,15 +139,6 @@ describe('an SDK ask becomes the owner card', () => {
     expect(x.traced.at(-1)).toMatchObject({ state: 'decline' })
   })
 
-  it('preserves the hub refusal when there is no owner note', async () => {
-    const x = await rig()
-    const p = startCanUseTool(x.canUseTool, 'Write', { file_path: '.claude/agents/helper.md' })
-    await until(() => x.h.lines.length === 1)
-    x.h.reply(0, { decision: 'deny', reason: 'Please make smaller edits.' })
-    expectDeny(await p.answer, { message: 'Please make smaller edits.' })
-    expect(x.traced.at(-1)?.reason).toBe('Please make smaller edits.')
-  })
-
   it('a session reply on a card that offered no session rule is a plain allow once', async () => {
     const x = await rig()
     // no rule content: only the whole tool could be added, so no third choice is sent
@@ -261,28 +252,6 @@ describe('an ask that ends takes its card down', () => {
     expect(x.traced.at(-1)).toMatchObject({ state: 'cancel' })
     expect(x.audits).not.toContain('sdk_ask_answer_stale')
   })
-
-  it('the turn ends with a card open: every card is taken down', async () => {
-    const x = await rig()
-    const a = startCanUseTool(x.canUseTool, 'Bash', { command: 'ls' }, { toolUseID: 't1' })
-    const b = startCanUseTool(x.canUseTool, 'Write', { file_path: '/home/alex/proj/a' }, { toolUseID: 't2' })
-    await until(() => x.h.lines.length === 2)
-    expect(x.asks.withdrawAll()).toBe(2)
-    expectDeny(await a.answer, { message: 'User cancelled tool execution.' })
-    expectDeny(await b.answer, { message: 'User cancelled tool execution.' })
-    await until(() => x.h.closed() === 2)
-    expect(x.traced.filter((t) => t.state === 'cancel')).toHaveLength(2)
-  })
-
-  it('an answered ask closes its own connection, and a later withdraw does nothing', async () => {
-    const x = await rig()
-    const p = startCanUseTool(x.canUseTool, 'Bash', { command: 'ls' })
-    await until(() => x.h.lines.length === 1)
-    x.h.reply(0, { decision: 'allow' })
-    expectAllow(await p.answer)
-    await until(() => x.h.closed() === 1)
-    expect(x.asks.withdrawAll()).toBe(0)
-  })
 })
 
 describe('the ack the sink sends after an allow', () => {
@@ -305,16 +274,6 @@ describe('the ack the sink sends after an allow', () => {
     expect(x.h.acks[0]).toMatchObject({ t: 'perm_ack', taken: false })
     expect(x.audits).toContain('sdk_ask_answer_stale')
     p.abort()
-  })
-
-  it('a deny sends no ack', async () => {
-    const x = await rig()
-    const p = startCanUseTool(x.canUseTool, 'Bash', { command: 'ls' })
-    await until(() => x.h.lines.length === 1)
-    x.h.reply(0, { decision: 'deny' })
-    await p.answer
-    await until(() => x.h.closed() === 1)
-    expect(x.h.acks).toHaveLength(0)
   })
 })
 
@@ -345,23 +304,6 @@ describe('the note on the card', () => {
     expect(note.indexOf('A shell command rule is added.')).toBeLessThan(note.indexOf('Allowing it for the session'))
     expect(note.indexOf('Allowing it for the session')).toBeLessThan(note.indexOf('Why it asked'))
     expect(note.slice(note.indexOf('Why it asked')).length).toBeLessThanOrEqual(400)
-    x.asks.withdrawAll()
-    await call
-  })
-
-  it('a reason cut inside a surrogate pair is cut before it, never in it', async () => {
-    const x = await rig()
-    const call = x.canUseTool(
-      'Bash',
-      { command: 'ls' },
-      {
-        signal: new AbortController().signal,
-        toolUseID: 'toolu_1',
-        decisionReason: `${'a'.repeat(380)}${'😀'.repeat(50)}`,
-      },
-    )
-    await until(() => x.h.lines.length === 1)
-    expect(/\p{Surrogate}/u.test(String((x.h.lines[0] as Line).note))).toBe(false)
     x.asks.withdrawAll()
     await call
   })

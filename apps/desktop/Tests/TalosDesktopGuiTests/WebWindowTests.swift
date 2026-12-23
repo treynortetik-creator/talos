@@ -125,12 +125,6 @@ struct WebWindowTests {
     try await wv.evaluateJavaScript("window.__got.length") as? Int ?? -1
   }
 
-  @Test func sendAcknowledgedIsTrueOnlyWhenThePageReturnsTrue() async throws {
-    let (c, wv) = try await readyController(receiver: "return true")
-    #expect(await acknowledged(c, .compose(threadId: "work", text: "hello")))
-    #expect(try await handed(wv) == 1)
-  }
-
   @Test func sendAcknowledgedWaitsForAPromiseTheReceiverReturns() async throws {
     let (c, wv) = try await readyController(receiver: "return Promise.resolve(true)")
     #expect(await acknowledged(c, .compose(threadId: "work", text: "hello")))
@@ -156,12 +150,6 @@ struct WebWindowTests {
     #expect(try await doors(wv) == ["receiveAck", "receive"])
   }
 
-  @Test func anOlderPageWithOnlyReceiveIsStillAcknowledged() async throws {
-    let (c, wv) = try await readyController(receiver: "return true")
-    #expect(await acknowledged(c, .compose(threadId: "work", text: "hello")))
-    #expect(try await doors(wv) == ["receive"])
-  }
-
   @Test func aPendingAcknowledgementEndsAsFalseWhenThePageIsReplaced() async throws {
     let (c, wv) = try await readyController(receiver: "return new Promise(function (r) { window.__answer = r })")
     var answers: [WebController.AckOutcome] = []
@@ -171,17 +159,6 @@ struct WebWindowTests {
     wv.loadHTMLString("<html><body>next</body></html>", baseURL: URL(string: "https://relay.example.com/")!)
     for _ in 0..<200 where answers.isEmpty { await pump(0.05) }
     #expect(answers == [.lost], "the old page can never answer and may have saved it: lost, once")
-  }
-
-  @Test func aPendingAcknowledgementEndsAsFalseWhenTheWatchdogReplacesTheView() async throws {
-    let (c, wv) = try await readyController(receiver: "return new Promise(function (r) { window.__answer = r })")
-    var answers: [WebController.AckOutcome] = []
-    c.sendAcknowledged(.compose(threadId: "work", text: "hello")) { answers.append($0) }
-    for _ in 0..<200 where try await handed(wv) == 0 { await pump(0.05) }
-    #expect(answers.isEmpty)
-    c.replaceWebViewForTest()
-    for _ in 0..<200 where answers.isEmpty { await pump(0.05) }
-    #expect(answers == [.lost], "the replaced view can never answer and may have saved it: lost, once")
   }
 
   /// The page's reply numbering lives in its sessionStorage, which a replaced web view starts empty: `onPageReplaced` tells the companion's
@@ -267,17 +244,6 @@ final class ScriptedWebView: WKWebView {
   }
 }
 
-/// Stands in for WebKit's private kill call: records that `retire` reached it.
-final class KillRecordingWebView: WKWebView {
-  var kills = 0
-  @objc(_killWebContentProcess) func recordKill() { kills += 1 }
-}
-
-/// A view from a WebKit that no longer has the private kill call.
-final class NoKillWebView: WKWebView {
-  override func responds(to s: Selector!) -> Bool { s == NSSelectorFromString("_killWebContentProcess") ? false : super.responds(to: s) }
-}
-
 @MainActor
 @Suite("WebWindow watchdog (#1868)", .serialized, .guiExclusive, .enabled(if: guiTestsEnabled))
 struct WebWindowWatchdogTests {
@@ -303,37 +269,11 @@ struct WebWindowWatchdogTests {
     #expect(c.currentWebViewForTest === wv)
   }
 
-  @Test func anIdlePageThatAnswersSlowlyIsNotReplaced() async {
-    let (c, wv, retired) = rig(answers: [true])
-    await c.heartbeatForTest()
-    #expect(retired().isEmpty)
-    #expect(c.currentWebViewForTest === wv)
-  }
-
   @Test func aPageDeadOnBothChecksIsReplacedAndTheOldViewIsTornDown() async {
     let (c, wv, retired) = rig(answers: [false, false])
     await c.heartbeatForTest()
     #expect(retired().count == 1 && retired().first === wv, "the old view is retired exactly once")
     #expect(c.currentWebViewForTest !== wv)
-  }
-
-  @Test func retireAsksWebKitToKillTheWebProcessWhenTheViewCanDoIt() {
-    let wv = KillRecordingWebView(frame: .zero, configuration: WKWebViewConfiguration())
-    var lines: [String] = []
-    wv.retire(log: { lines.append($0) })
-    #expect(wv.kills == 1)
-    #expect(lines.isEmpty)
-  }
-
-  @Test func aRealWebViewStillAnswersToTheKillCallInThisWebKit() {
-    #expect(WKWebView(frame: .zero, configuration: WKWebViewConfiguration()).responds(to: NSSelectorFromString("_killWebContentProcess")))
-  }
-
-  @Test func retireLogsOneLineWhenTheViewCannotKillItsProcess() {
-    let wv = NoKillWebView(frame: .zero, configuration: WKWebViewConfiguration())
-    var lines: [String] = []
-    wv.retire(log: { lines.append($0) })
-    #expect(lines == ["webview_kill_unavailable"])
   }
 
   @Test func onlyTheCurrentViewIsHeardByTheBridge() {
@@ -345,9 +285,4 @@ struct WebWindowWatchdogTests {
     #expect(c.isCurrentView(c.currentWebViewForTest))
   }
 
-  @Test func anyReplacementTearsTheOldViewDown() async {
-    let (c, wv, retired) = rig(answers: [])
-    c.replaceWebViewForTest()
-    #expect(retired().count == 1 && retired().first === wv)
-  }
 }

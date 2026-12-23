@@ -10,6 +10,7 @@ import { MCP_SIGN_IN, MCP_SIGN_IN_CALL_MS, type McpSignInFlow } from '../sdk-thr
 import type { SdkQuery } from '../sdk-thread/port.ts'
 import { bounded } from '../sdk-thread/runner-util.ts'
 import { needsOf, writeMcpNeeds } from '../session/mcp-signin-needs.ts'
+import { McpClientSecrets } from './main-mcp-client-secret.ts'
 
 /** How often the host looks again at which servers need a sign-in. */
 export const MCP_NEEDS_REFRESH_MS = 60_000
@@ -30,7 +31,17 @@ export class MainMcpSignIn {
       /** The query the host runs now: a status read for an older one is not written. */
       current: () => SdkQuery | null
     },
-  ) {}
+  ) {
+    this.secrets = new McpClientSecrets({ home: d.home, audit: d.audit })
+  }
+
+  /** The client secrets the owner typed for added tools, handed to Claude's own store. */
+  private readonly secrets: McpClientSecrets
+
+  /** What this run's Claude was started with: a secret goes to the store that same program reads. */
+  launched(program: string | undefined, env: Record<string, string | undefined>) {
+    this.secrets.launched(program, env)
+  }
 
   /** The seat's sign-in seam. Only the bridge's request file reaches Main's seat (takeMainCommand), which the bridge writes for the owner's signed frame or typed command. */
   seat() {
@@ -39,6 +50,7 @@ export class MainMcpSignIn {
       within: <T>(p: Promise<T>, ms?: number) => bounded(realClock, p, ms ?? MCP_SIGN_IN_CALL_MS),
       flows: this.flows,
       now: this.d.wallMs,
+      giveSecret: (name: string) => this.secrets.give(name),
     }
   }
 
@@ -52,6 +64,7 @@ export class MainMcpSignIn {
     if (this.d.wallMs() - this.needsAt < MCP_NEEDS_REFRESH_MS) return
     this.needsAt = this.d.wallMs()
     void this.publish(active)
+    void this.secrets.sweep()
   }
 
   /** A sign-in changes what needs one (a reconnect, or a server found already connected): the bridge's list follows. */
@@ -64,6 +77,7 @@ export class MainMcpSignIn {
   /** The run ended: its flows and its list go with it. */
   end() {
     this.flows.clear()
+    this.secrets.launched(undefined, {})
     removeFile(join(this.d.home(), MCP_SIGNIN_NEEDS_FILE))
   }
 

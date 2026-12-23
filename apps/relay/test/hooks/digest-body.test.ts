@@ -1,3 +1,4 @@
+// gate-reads: apps/bridge/src/digest-copies.ts
 // #2064: the digest frame carries the full text (#2060) of a work (passthrough) event, because the relay deletes that row once the
 // Mac acks the digest and the Mac's copy is then the only one. Owner rows can still be fetched, so they keep it off. The on-demand
 // `GET /bridge/digest` and the apps never get it.
@@ -5,7 +6,7 @@ import { MAX_FRAME_BYTES, newId } from '@talos-app/protocol'
 import { afterEach, describe, expect, it } from 'vitest'
 import { findDigestCopy, keepDigestEvents, renderDigestCopy } from '../../../bridge/src/digest-copies.ts'
 import { resetAuthImplementation } from '../../src/auth/contract.ts'
-import { buildDigestBody, planDigest } from '../../src/hooks/digest.ts'
+import { planDigest } from '../../src/hooks/digest.ts'
 import type { EventRow } from '../../src/hooks/types.ts'
 import { setup } from './harness.ts'
 
@@ -22,6 +23,7 @@ const row = (i: number, passthrough: 0 | 1, body: string, priority: 'high' | 'no
     title: `Event ${i}`.padEnd(200, 't'),
     summary: 's'.repeat(280),
     body,
+    body_info: { full_at: 'Slack, the full place', cut_at: 4000 },
     url: `https://example.com/${'p'.repeat(600)}`,
     actor: { name: 'a'.repeat(120) },
     ts: new Date(1_800_000_000_000).toISOString(),
@@ -52,12 +54,8 @@ describe('digest frame body', () => {
     const { events } = planDigest(s.rt, rows, win, 'covered', true).body
     expect(events[0]?.body).toBe('WORK-BODY')
     expect(events[1]?.body).toBeUndefined()
-  })
-
-  it('the on-demand digest (GET /bridge/digest) never carries a body', () => {
-    const s = setup()
-    const { events } = buildDigestBody(s.rt, [row(1, 1, 'WORK-BODY')], win)
-    expect(events[0]?.body).toBeUndefined()
+    expect(events[0]?.body_info).toEqual({ full_at: 'Slack, the full place', cut_at: 4000 }) // it goes where the body goes
+    expect(events[1]?.body_info).toBeUndefined()
   })
 
   it('the real frame body reaches the bridge copy whole', () => {

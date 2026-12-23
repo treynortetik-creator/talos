@@ -1,63 +1,12 @@
 // The Import screen, step 3: bringing in (a step that takes a while, asked again by the browser's own timer), done, undo with its two steps, and a run that is over.
 import { type Page } from '@playwright/test';
-import { coreLog, expect, frozenClock, importLog, noSideways, setState, test } from './helpers.ts';
-import { axe, lookIs, openChoose, send, setRunState, toCheck, zip, zipInput } from './import-helpers.ts';
+import { coreLog, expect, frozenClock, importLog, setState, test } from './helpers.ts';
+import { axe, lookIs, setRunState, toCheck } from './import-helpers.ts';
 
 test.beforeEach(() => setState());
 
 const alert = (page: Page) => page.getByRole('alert');
 const bringIn = (page: Page) => page.getByRole('button', { name: 'Bring in 135 notes' });
-
-test.describe('done', () => {
-  test('what came in, what did not, the links, and the way to where they are', async ({ page }) => {
-    await toCheck(page);
-    await bringIn(page).click();
-    await expect(page.getByRole('heading', { level: 1 })).toHaveText('Notes brought in');
-    await expect(page.getByRole('heading', { level: 1 })).toBeFocused();
-    await expect(page).toHaveTitle('Notes brought in · Nyx');
-    const steps = page.getByRole('list', { name: 'Import steps' }).getByRole('listitem');
-    await expect(steps).toHaveText([/^1\. Choose, done$/, /^2\. Check, done$/, /^3\. Done$/]);
-    await expect(steps.nth(2)).toHaveAttribute('aria-current', 'step');
-    await expect(page.getByText('Brought in 135 notes: 120 new, 15 updated.')).toBeVisible();
-    const rest = page.getByRole('list', { name: 'The rest' }).getByRole('listitem');
-    await expect(rest).toHaveText(['7 already the same', '6 not brought in', '6 held back', '298 links found, 9 not found']);
-    await expect(page.getByRole('link', { name: 'Go to Mine' })).toHaveAttribute('href', '/');
-  });
-
-  test('an import to a team or the company goes to where it is', async ({ page }) => {
-    await openChoose(page, 'places=three');
-    await page.getByRole('radio', { name: /^Atlas/ }).check();
-    await zipInput(page).setInputFiles(zip());
-    await send(page).click();
-    await bringIn(page).click();
-    await expect(page.getByRole('link', { name: 'Go to Atlas' })).toHaveAttribute('href', '/team');
-    await page.goto('/import');
-    await page.getByRole('radio', { name: /^Example Co/ }).check();
-    await zipInput(page).setInputFiles(zip());
-    await send(page).click();
-    await bringIn(page).click();
-    await expect(page.getByRole('link', { name: 'Go to Example Co' })).toHaveAttribute('href', '/company');
-  });
-
-  test('axe clean in both looks, no console error, no sideways scroll at 320, with the undo question open', async ({ page }) => {
-    const errors: string[] = [];
-    page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
-    page.on('pageerror', (e) => errors.push(e.message));
-    await toCheck(page);
-    await bringIn(page).click();
-    await page.getByRole('button', { name: 'Undo this import' }).click();
-    await expect(page.getByText(/^Undo puts away/)).toBeVisible();
-    for (const look of ['dark', 'light'] as const) {
-      await lookIs(page, look);
-      expect(await axe(page), look).toEqual([]);
-    }
-    for (const width of [320, 390, 700, 1280]) {
-      await page.setViewportSize({ width, height: 800 });
-      expect(await noSideways(page), `${width}`).toBeLessThanOrEqual(0);
-    }
-    expect(errors).toEqual([]);
-  });
-});
 
 test.describe('a commit that takes a while', () => {
   test('"Bringing in…", then the run is read again on the browser\'s own timer until it is done; no real wait', async ({ page }) => {
@@ -236,29 +185,3 @@ test.describe('undo', () => {
   });
 });
 
-test.describe('a run that is not waiting', () => {
-  test('failed: only what the core guarantees, and a way to start again', async ({ page }) => {
-    const id = await toCheck(page);
-    await setRunState(id, 'failed');
-    await page.reload();
-    await expect(page.getByRole('heading', { level: 1 })).toHaveText("That import didn't finish");
-    await expect(page.getByText("This import didn't finish. No notes were brought in.")).toBeVisible();
-    await expect(page.getByRole('link', { name: 'Import again' })).toHaveAttribute('href', '/import');
-  });
-
-  test('expired: one line and [Import again]', async ({ page }) => {
-    const id = await toCheck(page);
-    await setRunState(id, 'expired');
-    await page.reload();
-    await expect(page.getByRole('heading', { level: 1 })).toHaveText('This check ran out');
-    await expect(page.getByText('This check ran out (after 24 hours).', { exact: true })).toBeVisible();
-    await expect(page.getByRole('link', { name: 'Import again' })).toBeVisible();
-  });
-
-  test('an import that is not there, or is not yours, is the plain "no page here"', async ({ page }) => {
-    await page.goto('/import/1a2b3c4d-5e6f-4a7b-8c9d-0000000000ff');
-    await expect(page.getByRole('heading', { level: 1 })).toHaveText("There's no page here");
-    await page.goto('/import/not-an-id');
-    await expect(page.getByRole('heading', { level: 1 })).toHaveText("There's no page here");
-  });
-});

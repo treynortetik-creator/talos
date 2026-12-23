@@ -64,7 +64,7 @@ export class RelayHttp {
       res.writeHead(status, { 'content-type': 'application/json', ...headers }).end(JSON.stringify(payload))
     }
 
-    if (path === '/healthz') return send(200, { ok: true, version: 'fake' })
+    if (path === '/healthz') return send(200, { ok: true, version: this.host.opts.relayVersion ?? 'fake' })
 
     // the other install redeeming a link code: no signature, the code is the credential
     if (method0(req) === 'POST' && path === '/peer-link/redeem') {
@@ -206,11 +206,12 @@ export class RelayHttp {
       if (q.page_id) {
         const p = this.pages.get(q.page_id)
         if (!p || p.thread_id !== q.thread_id) return send(404, { error: 'not_found' })
-        const unchanged = p.versions.includes(hash)
-        if (!unchanged) p.versions.push(hash)
+        const kept = p.versions.includes(hash)
+        const unchanged = p.current === hash
+        if (!kept) p.versions.push(hash)
         p.current = hash
         p.title = q.title
-        return send(unchanged ? 200 : 201, {
+        return send(kept ? 200 : 201, {
           page_id: q.page_id,
           version: hash,
           unchanged,

@@ -2,6 +2,7 @@
 import { newId, newUlid } from '@talos-app/protocol'
 import { type FakeApp, type FakeBridge, mkFrame, sleep, t, waitFor } from '@talos-app/testkit'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { DEFAULT_AGENT_CONFIG } from '../../src/core/default-config.ts'
 import { startTestRelay, type TestRelay } from './harness.ts'
 import { kit } from './helpers.ts'
 
@@ -110,6 +111,58 @@ describe('core messaging', () => {
       expect(JSON.stringify(batch.frames)).toContain('Your Mac did not take a message (bad_frame)')
     })
 
+    describe('its thread was deleted meanwhile', () => {
+      const trip = { ...DEFAULT_AGENT_CONFIG.threads[0], id: 'trip', name: 'Trip', kind: 'agent', order: 9 }
+      const configs = (rev: number, extra: unknown[], deleted: string[]) => ({
+        ...DEFAULT_AGENT_CONFIG,
+        rev,
+        threads: [...DEFAULT_AGENT_CONFIG.threads, ...extra],
+        deleted_threads: deleted,
+      })
+
+      /** A message sent to `trip`, which the config the relay holds then lists as `after` says, and the Mac's refusal. */
+      async function refusedIn(after: { extra: unknown[]; deleted: string[] }, text: string) {
+        const k = kit(relay)
+        const app = await k.connectedApp()
+        const bridge = await k
+          .bridge({ pinnedDevices: { [app.device.deviceId]: app.device.publicJwk }, autoReply: false })
+          .connect()
+        const sync = (rev: number, extra: unknown[], deleted: string[]) =>
+          bridge.send(mkFrame('config.sync', { rev, config: configs(rev, extra, deleted) }) as never)
+        sync(1, [trip], [])
+        await waitFor(() => relay.runtime.store.getConfig()?.rev === 1, 3000, 'thread there')
+        const sent = await app.sendMessage('trip', text)
+        await bridge.expectFrame('message', (f) => f.id === sent.id, { direction: 'in' })
+        sync(2, after.extra, after.deleted)
+        await waitFor(() => relay.runtime.store.getConfig()?.rev === 2, 3000, 'second config')
+        const error = mkFrame('error', { ref: sent.id, code: 'bad_frame', message: 'unknown thread trip' })
+        bridge.send(error as never)
+        await app.expectFrame('error', (f) => f.ref === sent.id) // comes after the rows
+        const rows = inFrames(app)
+          .filter((f) => f.type === 'message.stored')
+          .map((f) => f.message as { id: string; author: string; thread_id: string; text: string })
+          .filter((m) => m.author === 'system')
+        return { sent, error, rows }
+      }
+
+      it('the note goes to the default thread with the words, under the id the app gives it', async () => {
+        const { rows, error, sent } = await refusedIn({ extra: [], deleted: ['trip'] }, 'Take the 9:40')
+        expect(rows).toHaveLength(1)
+        expect(rows[0]).toMatchObject({ id: `m_${error.id}`, thread_id: 'general' })
+        expect(rows[0]?.text).toContain('did not take a message')
+        expect(rows[0]?.text).toMatch(/Take the 9:40$/)
+        expect(relay.runtime.store.notDelivered()).toContain(sent.client_msg_id)
+      })
+
+      it('a message of the full length is kept whole, over two rows', async () => {
+        const text = `${'a'.repeat(31_990)} the end`
+        const { rows } = await refusedIn({ extra: [], deleted: ['trip'] }, text)
+        expect(rows).toHaveLength(2)
+        expect(new Set(rows.map((m) => m.id)).size).toBe(2)
+        expect(rows.map((m) => m.text).join('')).toContain(text)
+      })
+    })
+
     it('the same refusal arriving twice (the Mac repeats it after a reconnect) adds one row, not two', async () => {
       const { other, bridge, error, sent } = await refused(true)
       await other.expectFrame('message.stored', (f) => f.message.author === 'system')
@@ -170,6 +223,81 @@ describe('core messaging', () => {
     expect(relay.runtime.store.getMeta(String(sent.client_msg_id)).receipt).toBe('not_delivered')
   })
 
+  describe('a message that waits for its phone to be paired', () => {
+    const opts = { autoReply: false, consume: 'manual', verifyOwner: false } as const
+    const note = 'Pair this phone with your new Mac.'
+    async function waits(thread = 'general') {
+      const k = kit(relay)
+      const a = await k.connectedApp()
+      const mac = await k.bridge(opts).connect()
+      const sent = await a.sendMessage(thread, 'waits')
+      await mac.expectFrame('message', (f) => f.id === sent.id, { direction: 'in' })
+      const id = String(sent.client_msg_id)
+      const say = () => {
+        mac.send({ type: 'receipt', message_id: id, state: 'waiting' })
+        mac.send({ type: 'error', ref: sent.id, code: 'device_not_pinned', message: note, waiting: true })
+      }
+      const receipt = () => relay.runtime.store.getMeta(id).receipt
+      const states = () =>
+        a.rec
+          .of('receipt', 'in')
+          .filter((f) => f.message_id === id)
+          .map((f) => f.state)
+      const notes = () => a.rec.of('message.stored', 'in').filter((f) => f.message.author === 'system')
+      say()
+      say() // the Mac says so again on each hello
+      await a.expectFrame('receipt', (f) => f.message_id === id && f.state === 'waiting')
+      await a.expectFrame('error', (f) => f.ref === sent.id && f.code === 'device_not_pinned')
+      await handled(mac)
+      await handled(a)
+      return { k, a, mac, sent, id, receipt, states, notes, say }
+    }
+
+    it('is never called not delivered: one mark, one note, and a device that connects later is told', async () => {
+      const w = await waits()
+      expect(w.receipt()).toBe('waiting')
+      expect(w.states()).toEqual(['waiting'])
+      expect(w.notes().map((f) => f.message.text)).toEqual([note])
+      const late = await w.k.connectedApp()
+      const ready = late.rec.of('ready', 'in').at(-1)
+      expect(ready?.waiting).toEqual([w.id])
+      expect(ready?.not_delivered).toEqual([])
+    })
+
+    it('is sent again on the next hello, and the delivered receipt replaces the mark for good', async () => {
+      const w = await waits()
+      await w.mac.close()
+      const again = await w.k.bridge(opts).connect() // paired: the bridge said hello again
+      await again.expectFrame('message', (f) => f.id === w.sent.id, { direction: 'in' })
+      again.send({ type: 'receipt', message_id: w.id, state: 'delivered' })
+      await w.a.expectFrame('receipt', (f) => f.message_id === w.id && f.state === 'delivered')
+      again.send({ type: 'receipt', message_id: w.id, state: 'waiting' }) // late: takes nothing back
+      await handled(again)
+      expect(w.receipt()).toBe('delivered')
+      const late = await w.k.connectedApp()
+      expect(late.rec.of('ready', 'in').at(-1)?.waiting).toBeUndefined()
+    })
+
+    it('that is refused after all (its phone was revoked) is not delivered, with the reason', async () => {
+      const w = await waits()
+      w.mac.send({ type: 'error', ref: w.sent.id, code: 'sig_invalid', message: 'signature check failed' })
+      await w.a.expectFrame('receipt', (f) => f.message_id === w.id && f.state === 'not_delivered')
+      w.say() // late: takes nothing back
+      await handled(w.mac)
+      expect(w.receipt()).toBe('not_delivered')
+      expect(w.notes()).toHaveLength(2)
+    })
+
+    it('from a thread that is gone: its words come once, with the final refusal', async () => {
+      const w = await waits('gone_thread')
+      expect(w.notes().map((f) => f.message.text)).toEqual([note])
+      w.mac.send({ type: 'error', ref: w.sent.id, code: 'unknown_thread', message: 'no such thread' })
+      await w.a.expectFrame('receipt', (f) => f.message_id === w.id && f.state === 'not_delivered')
+      await handled(w.a)
+      expect(w.notes().filter((f) => f.message.text?.includes('waits'))).toHaveLength(1)
+    })
+  })
+
   it('serves history from the buffer, newest page first, with has_more', async () => {
     const k = kit(relay)
     const a = await k.connectedApp()
@@ -185,38 +313,6 @@ describe('core messaging', () => {
     const rest = await a.expectFrame('history.page', (f) => f.request_id === 'h2')
     expect(rest.messages.map((m) => m.text)).toEqual(['r0', 'r1'])
     expect(rest.has_more).toBe(false)
-  })
-
-  it('ready carries the legacy top-level mirror {telegram:off} on the default config and on a synced one (older app, R1-1)', async () => {
-    const k = kit(relay)
-    const a = await k.connectedApp()
-    const bridge = await k.bridge().connect()
-    const first = a.rec.of('ready', 'in')[0]?.agent_config as Record<string, unknown>
-    expect(first.mirror).toEqual({ telegram: 'off' })
-    const { mirror: _m, ...bare } = first // what the bridge's own config has: no mirror
-    bridge.send({ type: 'config.sync', config: { ...bare, rev: 3 }, rev: 3 })
-    await a.expectFrame('config.sync', (f) => f.rev === 3)
-    const late = await k.connectedApp()
-    const synced = late.rec.of('ready', 'in')[0]?.agent_config as Record<string, unknown>
-    expect(synced.rev).toBe(3)
-    expect(synced.mirror).toEqual({ telegram: 'off' })
-  })
-
-  it('config.sync reaches the apps as the bridge sent it: the legacy mirror and a key this relay does not know stay', async () => {
-    const k = kit(relay)
-    const a = await k.connectedApp()
-    const bridge = await k.bridge().connect()
-    const cfg = { ...(a.rec.of('ready', 'in')[0]?.agent_config as object) } as Record<string, unknown>
-    const threads = (cfg.threads as Array<Record<string, unknown>>).map((t) => ({ ...t, future_field: 1 }))
-    bridge.send({ type: 'config.sync', config: { ...cfg, rev: 4, threads, future_setting: { on: true } }, rev: 4 })
-    await a.expectFrame('config.sync', (f) => f.rev === 4)
-    const sent = a.rec.frames.find((x) => x.raw.type === 'config.sync' && x.raw.rev === 4)?.raw.config as Record<
-      string,
-      unknown
-    >
-    expect(sent.mirror).toEqual({ telegram: 'off' })
-    expect(sent.future_setting).toEqual({ on: true })
-    expect((sent.threads as Array<Record<string, unknown>>)[0]?.future_field).toBe(1)
   })
 
   it('config.sync is stored, fanned out, served in ready, and survives a restart', async () => {

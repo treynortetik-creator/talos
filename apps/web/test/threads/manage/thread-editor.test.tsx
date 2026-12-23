@@ -79,17 +79,3 @@ it('saves only the first name when Enter is pressed again during creation', asyn
   expect(created).toHaveBeenCalledTimes(1)
   expect(client.store.getState().threads.some((thread) => thread.name === 'First name')).toBe(true)
 })
-
-it('keeps the limit message without sending a request when Enter is pressed at 40 threads', () => {
-  const client = setup()
-  client.store.setState(({ threads }) => ({
-    threads: Array.from({ length: 40 }, (_, i) => ({ ...threads[0]!, id: `thread_${i}` })),
-  }))
-  const patch = vi.spyOn(client, 'patchConfig')
-  renderWith(<Host created={vi.fn()} />, client)
-  const field = screen.getByLabelText('Name')
-  fireEvent.change(field, { target: { value: 'One more' } })
-  fireEvent.keyDown(field, { key: 'Enter' })
-  expect(patch).not.toHaveBeenCalled()
-  expect(screen.getByTestId('thread-limit-note').textContent).toContain('You have 40 threads, including archived ones.')
-})

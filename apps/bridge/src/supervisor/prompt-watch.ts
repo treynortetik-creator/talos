@@ -1,5 +1,6 @@
 // When a prompt nobody named counts, and when a held needs-you flag is over: the Mac's PromptWatch and DialogAbsence
-// (PromptDetector.swift), ported as they are. Fed once per look at a worker's pane; times are monotonic seconds.
+// (PromptDetector.swift), ported. Fed once per look at a worker's pane; times are monotonic seconds. One difference: the Mac's
+// DialogAbsence counts the time between two looks for a quarter of `settle` at most.
 import type { Prompt } from './dialog-reader.ts'
 
 export type PromptChange = { kind: 'none' } | { kind: 'appeared'; prompt: Prompt } | { kind: 'cleared' }

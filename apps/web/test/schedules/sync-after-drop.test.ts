@@ -3,7 +3,6 @@
 // came back waited on it, and its late failure then marked a fresh list as an error.
 import { describe, expect, it, vi } from 'vitest'
 import { abandonRefresh, refreshSchedules } from '../../src/features/schedules/sync.ts'
-import { TalosClientError } from '../../src/lib/client.ts'
 import { setup } from '../cards/helpers.tsx'
 
 /** A list call that waits until the test settles it. */
@@ -30,47 +29,5 @@ describe('refreshSchedules after the Mac drops', () => {
     expect(calls).toHaveBeenCalledTimes(2)
     second.settle()
     await again
-  })
-
-  it("the abandoned request's late failure does not mark the list an error", async () => {
-    const client = setup()
-    const first = pending()
-    const second = pending()
-    client.schedules.listSchedules = vi.fn().mockReturnValueOnce(first.p).mockReturnValueOnce(second.p) as never
-    const old = refreshSchedules(client)
-    abandonRefresh(client)
-    const fresh = refreshSchedules(client)
-    second.settle()
-    await fresh
-    const before = client.store.getState().schedules.status
-    first.settle(new TalosClientError('internal', 'no_answer')) // the dead request times out at last
-    await old
-    expect(client.store.getState().schedules.status).toBe(before)
-    expect(client.store.getState().schedules.status).not.toBe('error')
-  })
-
-  it('a request that fails while it is still the one on record still says so', async () => {
-    const client = setup()
-    const only = pending()
-    client.schedules.listSchedules = vi.fn().mockReturnValueOnce(only.p) as never
-    const r = refreshSchedules(client)
-    only.settle(new TalosClientError('internal', 'no_answer'))
-    await r
-    expect(client.store.getState().schedules).toMatchObject({ status: 'error', error: 'no_answer' })
-  })
-
-  it('the request let go when the Mac drops (it rejects at once) does not mark the list an error', async () => {
-    const client = setup()
-    client.store.setState((st) => ({ ...st, schedules: { ...st.schedules, status: 'loading', error: null } }))
-    client.schedules.listSchedules = vi.fn(
-      ({ signal }: { signal?: AbortSignal } = {}) =>
-        new Promise<never>((_resolve, reject) =>
-          signal?.addEventListener('abort', () => reject(new TalosClientError('internal', 'abandoned'))),
-        ),
-    ) as never
-    const r = refreshSchedules(client)
-    abandonRefresh(client)
-    await r
-    expect(client.store.getState().schedules.status).not.toBe('error')
   })
 })

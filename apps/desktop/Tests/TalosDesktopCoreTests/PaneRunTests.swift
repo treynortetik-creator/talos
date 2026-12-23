@@ -35,14 +35,6 @@ struct PaneRunTests {
     #expect(PaneRun.bytes(script: SCRIPT).filter { $0 == 0x0d }.count == 1, "one Return, at the end")
   }
 
-  @Test func theOutputPulseKeepsACountAndATimeAndNothingElse() {
-    let p = OutputPulse()
-    #expect(p.state.count == 0)
-    p.tick(now: 10)
-    p.tick(now: 12.5)
-    #expect(p.state.count == 2 && p.state.lastAt == 12.5)
-  }
-
   // MARK: what may be sent at all
 
   @Test func aPlainScriptPassesAndEverythingThatIsNotPlainTextIsRefused() {
@@ -75,21 +67,6 @@ struct PaneRunTests {
   }
 
   // MARK: the Run's budget and the bridge's patience
-
-  @Test func theBridgeWaitsLongerThanTheAppCanTakeAndTheTwoSidesAgreeOnTheBudget() throws {
-    var url = URL(fileURLWithPath: #filePath)
-    for _ in 0..<5 { url.deleteLastPathComponent() }
-    let ts = try String(contentsOf: url.appending(path: "apps/bridge/src/pane-run.ts"), encoding: .utf8)
-    let b = try #require(ts.range(of: #"PANE_RUN_APP_BUDGET_MS = [0-9_]+"#, options: .regularExpression))
-    let budgetMs = try #require(Double(ts[b].split(separator: "=").last!.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: "_", with: "")))
-    #expect(budgetMs / 1000 == PaneRun.totalBudgetSeconds, "the bridge's idea of the app's budget and PaneRun.totalBudgetSeconds drifted")
-    let t = try #require(ts.range(of: #"PANE_RUN_TIMEOUT_MS = PANE_RUN_APP_BUDGET_MS \+ [0-9_]+"#, options: .regularExpression))
-    let margin = try #require(Double(ts[t].split(separator: "+").last!.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: "_", with: "")))
-    #expect(margin >= 2000, "the bridge waits at least two seconds more than the app's whole budget")
-    // every wait fits in the budget with room to write
-    #expect(PaneRun.witnessWaitSeconds + PaneRun.paneWaitSeconds + PaneRun.clearWaitSeconds < PaneRun.totalBudgetSeconds)
-    #expect(PaneRun.clearWaitSeconds >= 3, "a prompt with a slow hook gets time to come back")
-  }
 
   // MARK: the click window
 

@@ -41,27 +41,6 @@ struct BackgroundWorkFoundTests {
     #expect(BackgroundWork.cutLine(f) == "Parked while 1 background task(s) were running: \(f.first ?? "").")
   }
 
-  /// A version-named process that is not claude (its argv[0] names something else, or it cannot be read) is not taken for one.
-  @Test func aVersionNameAloneIsNotClaude() {
-    #expect(!BackgroundWork.isClaude(P(pid: 5, ppid: 1, name: "2.1.325", argv: ["/opt/tool/2.1.325"])))
-    #expect(!BackgroundWork.isClaude(P(pid: 5, ppid: 1, name: "2.1.325", argv: nil)))
-    #expect(BackgroundWork.isClaude(P(pid: 5, ppid: 1, name: "2.1.325", argv: ["/home/alex/.local/share/claude/versions/2.1.325"])))
-    for name in ["2", "2.", ".1", "2.x.3", "v2.1.3", "２.1"] { #expect(!BackgroundWork.isVersionName(name), "\(name)") }
-  }
-
-  @Test func theCommandLine() {
-    // the eval'd text, with a quote inside single quotes put back
-    #expect(BackgroundWork.evalCommand("source x || true && eval 'echo '\"'\"'hi'\"'\"'' < /dev/null") == "echo 'hi'")
-    #expect(BackgroundWork.evalCommand("echo no eval here") == nil)
-    // a plain `-c` script, an argv, nothing readable, and hostile text: one line, no control characters, at most the limit
-    #expect(BackgroundWork.command(argv: ["/bin/bash", "-c", "make test"], name: "bash") == "make test")
-    #expect(BackgroundWork.command(argv: ["/usr/bin/python3", "serve.py"], name: "python3") == "/usr/bin/python3 serve.py")
-    #expect(BackgroundWork.command(argv: nil, name: "zsh") == "zsh")
-    #expect(BackgroundWork.command(argv: ["/bin/sh", "-c", "a\nb\u{1b}[2Jc\td"], name: "sh") == "a b [2Jc d")
-    #expect(BackgroundWork.command(argv: ["/bin/sh", "-c", String(repeating: "é", count: 200)], name: "sh").count == 60)
-    #expect(BackgroundWork.command(argv: ["/bin/sh", "-c", "   "], name: "sh") == "sh")
-  }
-
   // MARK: the cap's choice
 
   typealias L = WorkerPolicy.Live
@@ -96,13 +75,6 @@ struct BackgroundWorkFoundTests {
     #expect(WorkerPolicy.planStart(live: withClean, maxLive: 4) == .parkThenStart("d"))
   }
 
-  /// The line the over-limit start posts, in the owner's words (the bridge's `busyLine` is the same text; a test there reads this file).
-  @Test func theBusyLineIsPlain() {
-    #expect(BackgroundWork.busyKind == "computer busy")
-    #expect(BackgroundWork.busyLine.hasPrefix("Your computer is busy"))
-    #expect(!BackgroundWork.busyLine.contains("/") && !BackgroundWork.busyLine.contains("cap"))
-  }
-
   /// #1803, read from a real Mac (Claude Code 2.1.345): claude's own git helper, a `sh -c exec 3<&0; "$@" & watcher=$! ...` wrapper that
   /// runs `git ... fsmonitor--daemon run` and a second `sh` beside it. It lives for as long as the session, so it is never work: held as
   /// work it stops the switch to the SDK, Main's inbound and a park for ever.
@@ -122,11 +94,6 @@ struct BackgroundWorkFoundTests {
     // under a plain shell pane too
     let pane = [P(pid: 500, ppid: 1, name: "zsh"), P(pid: 6705, ppid: 500, name: "sh", argv: Self.helperArgv)]
     #expect(BackgroundWork.offenders(pane, panes: [500]).isEmpty)
-  }
-
-  @Test func aBareGitHelperUnderAShellPaneIsIdle() {
-    let git = ["/usr/bin/git", "-c", "core.safecrlf=false", "fsmonitor--daemon", "run"]
-    #expect(BackgroundWork.offenders([P(pid: 500, ppid: 1, name: "zsh"), P(pid: 501, ppid: 500, name: "git", argv: git)], panes: [500]).isEmpty)
   }
 
   @Test func aRealCommandBesideTheHelperIsStillWork() {

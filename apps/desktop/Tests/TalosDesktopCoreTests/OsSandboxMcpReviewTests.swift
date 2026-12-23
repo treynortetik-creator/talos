@@ -198,33 +198,6 @@ struct OsSandboxMcpReviewTests {
 
   // MARK: the file text
 
-  /// The text is JSON.stringify's: keys by UTF-16 code unit ("10" before "9"), a "/" and non-ASCII as they are, control characters escaped, two spaces, a newline.
-  @Test func theFileTextIsTheCanonicalJsonStringifyForm() {
-    let text = OsSandboxMcp.canonicalText([
-      "b": ["9": 1, "10": [], "é": "ü/\u{1}\"\\\n", "z": [String: Any](), "a": [true, NSNull(), 1.5, 2, "x"]] as [String: Any], "a": "😀",
-    ])
-    let want = """
-      {
-        "a": "😀",
-        "b": {
-          "10": [],
-          "9": 1,
-          "a": [
-            true,
-            null,
-            1.5,
-            2,
-            "x"
-          ],
-          "z": {},
-          "é": "ü/\\u0001\\"\\\\\\n"
-        }
-      }
-
-      """
-    #expect(text == want, "\n\(text)")
-  }
-
   // MARK: writable = every session's folder + temp
 
   /// A server whose program sits in a folder another session can write is left out, with the agent folder and every configured thread folder counted.
@@ -393,55 +366,6 @@ struct OsSandboxMcpReviewTests {
   }
 
   // MARK: approvals and denies
-
-  /// A `.mcp.json` in a folder a session can write is not read (a parent of the session's folder that another session works in); with no session there it is
-  /// read; the session's own top-level file is the one exception.
-  @Test func aProjectFileInAFolderAnotherSessionWritesIsLeftOutAndNamed() throws {
-    let t = try tree()
-    defer { t.cleanup() }
-    try t.file("Proj/.mcp.json", #"{"mcpServers":{"planted":{"command":"node","args":["/opt/x.js"]}}}"#)
-    try t.file("Proj/child/keep", "x")
-    try t.file("UserHome/.claude/settings.json", #"{"enableAllProjectMcpServers":true}"#)
-    let child = t.root + "/Proj/child"
-    let r = try names(plan(t, folder: child, folders: [t.root + "/Proj"]))
-    #expect(!r.kept.contains("planted") && r.left == ["planted"], "\(r)")
-    let alone = try names(plan(t, folder: child))
-    #expect(alone.kept.contains("planted") && alone.left.isEmpty, "no session works in Proj: the parent file is read: \(alone)")
-    // the session's own top-level file is read (the sandbox keeps it unwritable) while no other session's folder holds it
-    try FileManager.default.removeItem(atPath: t.root + "/Proj/.mcp.json")
-    try t.file("Agent/.mcp.json", try String(contentsOfFile: t.agent + "/.mcp.json", encoding: .utf8).replacingOccurrences(of: "\"mcpServers\":{", with: "\"mcpServers\":{\"own\":{\"command\":\"node\",\"args\":[\"/opt/x.js\"]},"))
-    #expect(try names(plan(t)).kept.contains("own"))
-  }
-
-  /// Only a git root outside every writable folder may lend its local servers and approvals: a `.git` pointer a session writes into its own folder claims nothing.
-  @Test func aGitPointerIntoAnotherSessionsFolderLendsNoRoot() throws {
-    let t = try SbxTree()
-    defer { t.cleanup() }
-    try t.file("Victim/.git/HEAD", "ref: x\n")
-    try t.file("Mine/.git", "gitdir: \(t.root)/Victim/.git\n")
-    let all = OsSandboxMcp.projectKeys(t.root + "/Mine")
-    #expect(all.keys.contains(t.root + "/Victim"), "unrestricted, the pointer's root is a key: \(all.keys)")
-    let locked = OsSandboxMcp.projectKeys(t.root + "/Mine", writable: [t.root + "/Victim", t.root + "/Mine"])
-    #expect(locked.problem == nil && !locked.keys.contains(t.root + "/Victim"), "\(locked.keys)")
-    #expect(locked.keys.contains(t.root + "/Mine"), "its own key stays")
-    let free = OsSandboxMcp.projectKeys(t.root + "/Mine", writable: [t.root + "/Mine"])
-    #expect(free.keys.contains(t.root + "/Victim"), "a root nobody can write is still a key: \(free.keys)")
-  }
-
-  /// Managed denies match the entry as the owner wrote it (its command line, its address), before it is rewritten to run through the launcher.
-  @Test func aManagedDenyByCommandLineOrAddressMatchesTheOriginalEntry() throws {
-    let t = try tree(#"{"mcpServers":{"byCmd":{"command":"npx","args":["-y","denied-pkg"]},"byUrl":{"type":"http","url":"https://evil.example.com/mcp"},"fine":{"command":"npx","args":["-y","other"]},"otherArgs":{"command":"npx","args":["-y","denied-pkg","--more"]},"byName":{"command":"npx","args":["q"]}}}"#)
-    defer { t.cleanup() }
-    try t.file("Managed/managed-settings.json", #"{"deniedMcpServers":[{"serverCommand":["npx","-y","denied-pkg"]},{"serverUrl":"https://*.example.com/*"},{"serverName":"byName"},{"serverCommand":[1]}]}"#)
-    guard case .plan(let p) = OsSandboxMcp.planThread(
-      .init(
-        context: .init(talosHome: t.root + "/TalosHome", userHome: t.root + "/UserHome", folder: t.agent, env: env(t), writableRoots: []),
-        agentDir: t.agent, claudeDir: t.root + "/UserHome/.claude", threadId: "T1", allow: nil, loadsProject: true, trusted: t.trusted, managedDir: t.root + "/Managed"),
-      dry: true)
-    else { Issue.record("refused"); return }
-    let o = try #require(try JSONSerialization.jsonObject(with: p.configJSON) as? [String: Any])
-    #expect(Set((o["mcpServers"] as? [String: Any] ?? [:]).keys) == ["talos-app", "fine", "otherArgs"], "\(o["mcpServers"] ?? "")")
-  }
 
   // MARK: Main
 

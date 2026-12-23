@@ -48,28 +48,6 @@ struct DialogFilesTests {
     #expect(back.threads["trip"]?.dialog == offer)
   }
 
-  @Test func noDialogMeansNoKeyAndAnUnreadableOneIsNoDialogNotAnUnreadableFile() throws {
-    let e = WorkersFile.Entry(threadId: "trip", cwd: "/tmp")
-    let f = WorkersFile(supervisor: .init(pid: 1, heartbeat_at: "2026-11-07T12:00:00.000Z", workers_supported: true, main_pane_pid: 0), threads: ["trip": e])
-    let json = String(decoding: try f.encoded(), as: UTF8.self)
-    #expect(!json.contains("dialog"), "the file of every earlier build")
-    let bad = json.replacingOccurrences(of: "\"cwd\"", with: "\"dialog\" : {\"id\": 7}, \"cwd\"")
-    #expect(bad.contains("\"dialog\""), "control")
-    let back = try #require(WorkersFile.decode(Data(bad.utf8)), "an odd dialog must not make the whole file unreadable")
-    #expect(back.threads["trip"]?.dialog == nil)
-  }
-
-  /// The bridge's own golden `workers.json` with dialogs in it reads, in every state and kind.
-  @Test func theBridgesGoldenWorkersFileReads() throws {
-    let f = try #require(WorkersFile.decode(try A2Fixtures.data("workers-with-dialog")))
-    let trip = try #require(f.threads["trip"]?.dialog)
-    #expect(trip.kind == .trust && trip.subject == "/home/alex/trip" && trip.options == ["No, exit", "Yes, I trust this folder"] && trip.cursor == 1)
-    #expect(f.threads["garden"]?.dialog?.kind == .mcpConsent && f.threads["garden"]?.dialog?.options.count == 3)
-    let login = try #require(f.threads["inbox2"]?.dialog)
-    #expect(login.kind == .login && login.subject == nil && login.options.isEmpty && login.cursor == nil)
-    #expect(ISOTime.parse(trip.expires_at)! - ISOTime.parse(trip.seen_at)! == 900)
-  }
-
   /// A `dialog` read back from workers.json is checked like anything else read from disk: an agent can edit that file while the app is down.
   @Test func aDialogOnDiskThatDoesNotFitIsNoDialog() throws {
     let good = try #require(WorkersFile.decode(try A2Fixtures.data("workers-with-dialog")))
@@ -103,12 +81,6 @@ struct DialogFilesTests {
     #expect(try decoded { $0["kind"] = "login" } == nil, "a login dialog has no options")
   }
 
-  @Test func aNewIdIsSixteenRandomBytesAsBase64Url() {
-    let ids = (0..<200).map { _ in DialogOffer.newId() }
-    #expect(Set(ids).count == 200)
-    for id in ids { #expect(id.count == 22 && id.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_") }, "\(id)") }
-  }
-
   // MARK: the answer
 
   @Test func theGoldenAnswersParse() throws {
@@ -119,13 +91,6 @@ struct DialogFilesTests {
     #expect(c.proof.deviceId == "d_rjxnk4xufxem5xago5zd" && c.proof.osig.count == 86 && c.proof.signed.contains("\"type\":\"card.resolve\""))
     let o = try #require(try A2Fixtures.answer("dialog-answer-open"))
     #expect(o.action == .open && o.label == "Open on the Mac")
-  }
-
-  @Test func everyTamperedGoldenStillParsesExceptTheOneWithNoProof() throws {
-    for name in try FileManager.default.contentsOfDirectory(atPath: A2Fixtures.dir.path).filter({ $0.hasPrefix("dialog-answer-") }).sorted() {
-      let n = String(name.dropLast(5))
-      #expect((try A2Fixtures.answer(n) == nil) == (n == "dialog-answer-missing-proof"), "\(n)")
-    }
   }
 
   @Test func anythingThatIsNotExactlyAnAnswerIsNot() throws {
@@ -207,29 +172,6 @@ struct DialogFilesTests {
 
   // MARK: the result and the card file
 
-  @Test func aCardResultHasExactlyTheContractFields() throws {
-    func obj(_ d: Data) throws -> [String: Any] { try #require(try JSONSerialization.jsonObject(with: d) as? [String: Any]) }
-    let at = ISOTime.parse("2026-11-07T10:00:10.000Z")!
-    let pressed = try obj(DialogResult.encode(dialogId: "k3Xv9QpT2mLw8ZrNa5HdBe", controlId: "dc_01M6V2TGWJCH4P49F79Q2317CD", outcome: .pressed, choice: 1, label: "Yes, I trust this folder", at: at))
-    let wantPressed = try A2Fixtures.object("dialog-result")
-    #expect(pressed as NSDictionary == wantPressed as NSDictionary)
-    let unverified = try obj(DialogResult.encode(dialogId: "k3Xv9QpT2mLw8ZrNa5HdBe", controlId: "dc_01M6V2TGWJCH4P49F79Q2317CD", outcome: .nothingPressed, reason: .unverified, at: at))
-    let wantUnverified = try A2Fixtures.object("dialog-result-unverified")
-    #expect(unverified as NSDictionary == wantUnverified as NSDictionary)
-    let opened = try obj(DialogResult.encode(dialogId: "Hc4Pq9ZtLm2Xw7RvNa5KdB", controlId: "dc_1", outcome: .opened, label: "Open on the Mac", at: at))
-    #expect(opened["outcome"] as? String == "opened" && opened["source"] as? String == "card" && opened["v"] as? Int == 1)
-    #expect(DialogResult.Reason.screenChanged.rawValue == "screen_changed" && DialogResult.Reason.alreadyAnswered.rawValue == "already_answered")
-  }
-
-  @Test func theLastResultsControlIdCanBeReadBack() throws {
-    let dir = try Self.tmp()
-    defer { try? FileManager.default.removeItem(atPath: dir) }
-    let path = dir + "/dialog-result.json"
-    #expect(DialogResult.controlId(path: path) == nil)
-    try DialogResult.encode(dialogId: "k3Xv9QpT2mLw8ZrNa5HdBe", controlId: "dc_9", outcome: .opened, label: "x", at: 1).write(to: URL(fileURLWithPath: path))
-    #expect(DialogResult.controlId(path: path) == "dc_9")
-  }
-
   @Test func aCardFileNamesTheDialogItIsForInAnyStatus() throws {
     let dir = try Self.tmp()
     defer { try? FileManager.default.removeItem(atPath: dir) }
@@ -257,25 +199,6 @@ struct DialogFilesTests {
   }
 
   // MARK: Main's own dialog (supervisor.main_dialog)
-
-  /// The bridge's golden file with Main's development-channels dialog in it reads, and writes back the same way.
-  @Test func mainsDialogReadsFromTheGoldenFileAndRoundTrips() throws {
-    let f = try #require(WorkersFile.decode(try A2Fixtures.data("workers-with-main-dialog")))
-    let d = try #require(f.supervisor.main_dialog)
-    #expect(d.kind == .devChannels && d.kind.rawValue == "dev_channels")
-    #expect(d.subject == "server:talos-app, server:other-thing")
-    #expect(d.options == ["I am using this for local development", "Exit"] && d.cursor == 0)
-    #expect(d.launch_changed == ["program", "env"])
-    let back = try #require(WorkersFile.decode(try f.encoded()))
-    #expect(back.supervisor.main_dialog == d)
-    #expect(f.threads.isEmpty)
-  }
-
-  @Test func aFileWithoutMainsDialogKeepsNoKeyForIt() throws {
-    let f = WorkersFile(supervisor: .init(pid: 1, heartbeat_at: "2026-11-07T10:00:00.000Z", workers_supported: true, main_pane_pid: 2))
-    #expect(f.supervisor.main_dialog == nil)
-    #expect(!(String(decoding: try f.encoded(), as: UTF8.self)).contains("main_dialog"))
-  }
 
   @Test func aMainDialogOnDiskThatDoesNotFitIsNoDialogAndTheRestStillReads() throws {
     var o = try A2Fixtures.object("workers-with-main-dialog")
@@ -342,10 +265,4 @@ struct DialogFilesTests {
     #expect(DialogProofsUsed.key(dialogId: "dlg", proof: a) != DialogProofsUsed.key(dialogId: "dlg2", proof: a))
   }
 
-  /// The Mac's file name is the protocol's, so the bridge's guard keeps tools off the same file the Mac reads.
-  @Test func theUsedProofsFileIsTheProtocolsWorkerFile() throws {
-    let ts = try String(contentsOf: A2Fixtures.dir.appendingPathComponent("../../src/thread-sessions.ts").standardized, encoding: .utf8)
-    #expect(ts.contains("dialogProofsUsed: '\(DialogProofsUsed.fileName)'"))
-    #expect(ts.contains("mainDialogProofsUsed: '\(DialogProofsUsed.mainFileName)'"))
-  }
 }

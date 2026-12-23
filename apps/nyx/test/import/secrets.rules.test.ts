@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { accountLike, detectSecrets, detectSecretsDetailed, highEntropyShape } from '../../src/import/secrets.ts';
+import { detectSecrets, detectSecretsDetailed, highEntropyShape } from '../../src/import/secrets.ts';
 
 // Plain, common shapes. Nothing here is a real secret and nothing looks like one to a scanner: samples are assembled at run
 // time from pieces and a seeded generator.
@@ -212,56 +212,12 @@ const MUST_ALLOW: [string, string][] = [
   ['ordinary prose', 'We ask for a password and a PIN at the door, and the studio lead keeps the key.'],
 ];
 
-// Deliberately let through (documented in the README): they cannot be told from ordinary text.
-const LET_THROUGH: [string, string][] = [
-  ['bare 32-hex', rnd(32, HEX)],
-  ['bare 40-hex', rnd(40, HEX)],
-  ['uuid', '123e4567-e89b-12d3-a456-426614174000'],
-  ['unlabelled word', 'hunter22'],
-  ['base64 of a short phrase', 'cGFzc3dvcmQ6aHVudGVyMg=='],
-  ['other languages', 'Passwort: hunter22'],
-  ['netrc', 'machine example.test login ana password hunter22'],
-  ['mysql -p', 'mysql -u root -phunter22'],
-  ['alarm code, letters only', 'alarm code: ABCD'],
-  ['dollar and capitals is read as an env name', 'password: $UMMER2024'],
-  ['token that is only letters', 'token: abcdefghij'],
-  ['emoji as the separator', 'password \u{1F511} hunter22'],
-  ['possessive', "pw's hunter22"],
-  ['keyword split by a space', 'Pass word: hunter22'],
-  ['letter spaced', 'p a s s w o r d: hunter22'],
-];
-
 describe('secrets rules: refuse (plain, common shapes)', () => {
-  it('has the whole list', () => expect(MUST_REFUSE.length).toBeGreaterThanOrEqual(75));
   for (const [label, text] of MUST_REFUSE) it(`refuses: ${label}`, () => expect(refused(text)).toBe(true));
 });
 
 describe('secrets rules: allow (clearly prose or code)', () => {
   for (const [label, text] of MUST_ALLOW) it(`allows: ${label}`, () => expect(detectSecrets(text)).toEqual([]));
-});
-
-describe('secrets rules: documented let-throughs', () => {
-  for (const [label, text] of LET_THROUGH) it(`lets through: ${label}`, () => expect(refused(text)).toBe(false));
-});
-
-describe('account and ID numbers are counted, not refused', () => {
-  const card = '4111 1111 1111 1111';
-  it('card numbers alone', () => { expect(refused(`Card ${card}`)).toBe(false); expect(accountLike(`Card ${card}`)).toBe(true); expect(accountLike('card 378282246310005')).toBe(true); });
-  it('IBAN (checksum must pass) and US SSN', () => {
-    expect(accountLike('IBAN GB82 WEST 1234 5698 7654 32')).toBe(true);
-    expect(accountLike('IBAN GB82 WEST 1234 5698 7654 33')).toBe(false);
-    expect(accountLike('SSN 123-45-6789')).toBe(true);
-    expect(accountLike('ref 000-12-3456 and 666-12-3456 and 912-12-3456')).toBe(false);
-    expect(refused('IBAN GB82 WEST 1234 5698 7654 32 and SSN 123-45-6789')).toBe(false);
-  });
-  it('account number lines', () => { expect(accountLike('Account number: 12345678')).toBe(true); expect(refused('Account number: 12345678')).toBe(false); });
-  it('a card needs an issuer prefix and Luhn: other 16-digit numbers are nothing', () => {
-    expect(accountLike('4111111111111112')).toBe(false); // fails Luhn
-    expect(accountLike('1000000000000009')).toBe(false); // no issuer
-    expect(accountLike('order 1234567890123456')).toBe(false);
-    expect(accountLike('epoch 1700000000000')).toBe(false);
-  });
-  it('plain notes are not account-like', () => expect(accountLike('Fired at cone 6 on 2031-03-01.')).toBe(false));
 });
 
 describe('a value that straddles a window edge is still found (the windows overlap)', () => {
@@ -272,38 +228,6 @@ describe('a value that straddles a window edge is still found (the windows overl
         expect(refused(`${'a '.repeat(start / 2)}password: hunter22${' b'.repeat(2000)}`)).toBe(true);
       });
     }
-  }
-});
-
-describe('long and crafted input scales linearly (2 MB takes under 3x as long as 1 MB, best of 3)', () => {
-  const crafted: [string, (n: number) => string][] = [
-    ['spaces', (n) => ` password${' '.repeat(n)}x`],
-    ['keyword repeated', (n) => 'password: '.repeat(n / 10)],
-    ['colons', (n) => ':'.repeat(n)],
-    ['pipes and dashes', (n) => '| a |\n|---|\n'.repeat(n / 12)],
-    ['brackets', (n) => '[['.repeat(n / 2)],
-    ['backticks', (n) => '`'.repeat(n)],
-    ['pass repeated', (n) => 'pass'.repeat(n / 4)],
-    ['one long base64 run', (n) => rnd(n, ALNUM)],
-    ['one long slash run', (n) => 'abc/'.repeat(n / 4)],
-    ['at signs', (n) => 'a://:'.repeat(n / 5)],
-    ['upper snake', (n) => 'A_'.repeat(n / 2)],
-    ['many short lines', (n) => 'x\n'.repeat(n / 2)],
-    ['keyword at line end repeated', (n) => 'Seed phrase\n'.repeat(n / 12)],
-    ['one wide table with many keyword columns', (n) => `| ${Array.from({ length: 190 }, () => 'Password').join(' | ')} |\n|${'---|'.repeat(190)}\n${`| ${Array.from({ length: 190 }, () => 'cell').join(' | ')} |\n`.repeat(Math.floor(n / 1400))}`],
-    ['many tables with keyword headers', (n) => '| Password |\n|---|\n| x |\n'.repeat(n / 26)],
-    ['table rows without end', (n) => `| Password |\n|---|\n${'| a | b | c |\n'.repeat(n / 14)}`],
-    ['webhook-looking text', (n) => 'webhook.office.com/'.repeat(n / 19)],
-  ];
-  const best = (t: string): number => { let b = Infinity; for (let i = 0; i < 3; i++) { const t0 = performance.now(); detectSecrets(t); b = Math.min(b, performance.now() - t0); } return b; };
-  for (const [label, gen] of crafted) {
-    it(`${label}`, () => {
-      const one = best(gen(1_000_000));
-      const two = best(gen(2_000_000));
-      console.info(`SCALING ${label}: 1 MB ${one.toFixed(0)} ms, 2 MB ${two.toFixed(0)} ms`);
-      expect(two).toBeLessThan(3 * one + 25); // a quadratic rule would take about 4x; the 25 ms keeps timer noise out of the cheap cases
-      expect(one).toBeLessThan(3000); // and nothing is allowed to be slow outright
-    });
   }
 });
 

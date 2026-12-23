@@ -184,8 +184,8 @@ export const signWithShortcutsCli = (
     } catch (e) {
       return resolve({ ok: false, error: (e as Error).message })
     }
-    child.stderr?.on('data', (d: Buffer) => {
-      stderr += d.toString()
+    child.stderr?.setEncoding('utf8').on('data', (d: string) => {
+      stderr += d
     })
     let spawnError = ''
     child.on('error', (e) => {

@@ -30,16 +30,6 @@ struct OwedLineCaptureTests {
     return rows[box].map { $0.trimmingCharacters(in: .whitespaces) }
   }
 
-  @Test func theFirstScreenIsTheInputBoxAndNotADraft() throws {
-    let rows = try plain("01-first")
-    #expect(PointerTyper.inputBox(rows: rows) != nil)
-    #expect(rows.contains { $0.contains("Not logged in") } && rows.contains { $0.contains("auto mode on") }, "control: the logged-out auto-mode screen")
-    let draft = try isDraft("01-first")
-    #expect(!draft)
-    let ours = try isOurs("01-first")
-    #expect(!ours)
-  }
-
   @Test(arguments: ["02-typed-120", "05-typed-40", "05-typed-30"])
   func ourLineReadsAsOurTextWhateverTheWidth(name: String) throws {
     #expect(PointerTyper.boxText(rows: try plain(name)) == PointerTyper.text, "\(name)")

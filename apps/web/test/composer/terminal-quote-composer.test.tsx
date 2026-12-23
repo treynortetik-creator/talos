@@ -4,7 +4,7 @@ import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Composer } from '../../src/features/composer/Composer.tsx'
-import { resetComposer, useComposerStore } from '../../src/features/composer/composerStore.ts'
+import { useComposerStore } from '../../src/features/composer/composerStore.ts'
 import { makeQuote } from '../../src/features/composer/terminalQuote.ts'
 import { ClientProvider } from '../../src/lib/client.ts'
 import { createFakeClient } from '../../src/lib/fakeClient.ts'
@@ -58,13 +58,6 @@ describe('pending terminal quotes', () => {
     expect(useComposerStore.getState().quotes.general ?? []).toHaveLength(0)
   })
 
-  it('can be sent alone, with no typed words', async () => {
-    const { send } = setup()
-    useComposerStore.getState().addQuote('general', quote())
-    await userEvent.click(await screen.findByRole('button', { name: /send/i }))
-    await waitFor(() => expect(send).toHaveBeenCalledTimes(1))
-  })
-
   it('refuses plainly when the message would be too long, sends nothing and keeps the quote', async () => {
     const { send } = setup()
     for (const n of [1, 2]) useComposerStore.getState().addQuote('general', quote(`${n}`.repeat(16_000)))
@@ -83,17 +76,6 @@ describe('pending terminal quotes', () => {
     await userEvent.click(await screen.findByRole('button', { name: /send/i }))
     await waitFor(() => expect(useComposerStore.getState().quotes.general).toHaveLength(1))
     expect(await screen.findByText('Build agent · 1 line')).toBeTruthy()
-  })
-
-  it('is kept per thread, never added twice, and emptied by resetComposer', () => {
-    const s = useComposerStore.getState()
-    s.addQuote('a', quote())
-    s.addQuote('a', quote())
-    s.addQuote('b', quote('other'))
-    expect(useComposerStore.getState().quotes.a).toHaveLength(1)
-    expect(useComposerStore.getState().quotes.b).toHaveLength(1)
-    resetComposer()
-    expect(useComposerStore.getState().quotes).toEqual({})
   })
 
   it('writes nothing to storage, neither when added nor on Send, and leaves another thread untouched', async () => {

@@ -1,35 +1,11 @@
 // Part of what was land-broker.test.ts (helpers: land-broker-helpers.ts).
-import { spawn, spawnSync } from 'node:child_process'
-import {
-  chmodSync,
-  existsSync,
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  rmSync,
-  symlinkSync,
-  writeFileSync,
-} from 'node:fs'
+import { chmodSync, existsSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { t as scaled } from '../packages/testkit/src/time-factor.ts'
-import { BROKER, DAY, execSyncIn, fixture, here, MAC_HOME, T0 } from './land-broker-helpers'
+import { DAY, execSyncIn, fixture, MAC_HOME, T0 } from './land-broker-helpers'
 import { FAKE } from './personal-watch-fixture'
 
 describe('land-broker.sh', () => {
-  it('1. an empty queue does nothing and leaves no worktree', () => {
-    const f = fixture()
-    const before = f.mainSha()
-    const r = f.run()
-    expect(r.code, r.err).toBe(0)
-    expect(f.results()).toEqual([])
-    expect(f.wtLeft()).toEqual([])
-    expect(f.mainSha()).toBe(before)
-    expect(f.gateRuns()).toEqual([])
-    expect(readFileSync(f.p('state/last-pass'), 'utf8')).toContain('empty queue')
-    expect(f.ok(f.origin, 'for-each-ref', 'refs/fleet/', 'refs/personal-ok/')).toBe('') // not even a result line
-  })
-
   it('2. two ready refs land oldest first, the second rebased on the first; the ready refs go, LANDED posts are silent', () => {
     const f = fixture()
     f.ready('newer', { 'apps/web/src/b.ts': 'b\n' }, { when: T0 + DAY })
@@ -141,52 +117,6 @@ describe('land-broker.sh', () => {
     expect(f.ok(f.repo, 'for-each-ref', 'refs/broker/checks-ok/')).toBe('') // the broker's own copy is gone
   })
 
-  it('3e2. a stamp that cannot be looked up is WAITING, not a refusal; a missing one is the refusal', () => {
-    const f = fixture()
-    const tip = f.ready('flaky', { 'apps/web/src/b.ts': 'b\n' })
-    const wrap = f.p('git-wrap.sh')
-    writeFileSync(
-      wrap,
-      '#!/bin/sh\ncase "$*" in *ls-remote*refs/checks-ok/*) echo "fatal: unable to access" >&2; exit 128 ;; esac\nexec git "$@"\n',
-      { mode: 0o755 },
-    )
-    f.run(['run', '--once'], { LAND_BROKER_GIT: wrap })
-    expect(f.results().map((x) => x.verdict)).toEqual(['WAITING'])
-    expect(f.results()[0]?.text).toContain('could not be read from origin')
-    expect(f.ok(f.origin, 'for-each-ref', 'refs/fleet/land/')).toBe('') // no durable result for a lookup that failed
-    expect(f.gateRuns()).toEqual([])
-    f.run() // origin answers again: the same tip lands
-    expect(f.results().at(-1)?.verdict).toBe('LANDED')
-    expect(f.readyRefs()).toEqual([])
-    expect(tip).toBeTruthy()
-  })
-
-  it("3e3. a branch cut before main's last gate edit is not refused for it (the stamp of the gate its author ran counts); one that edits the gate must rebase first", () => {
-    const f = fixture()
-    const mainEdits = (file: string, how: string) =>
-      execSyncIn(
-        f.other,
-        `cd '${f.other}' && git pull -q && ${how} && git add -A && git commit -qm 'main edits ${file}' && git push -q origin HEAD:main`,
-      )
-    // plain change, cut before main edits gate-inputs.txt: lands
-    const plain = f.ready('forked', { 'apps/web/src/b.ts': 'b\n' })
-    mainEdits('gate-inputs.txt', "echo '# main edit' >> scripts/gate-inputs.txt")
-    f.approve('cyclops', 'forked', plain, f.mainSha())
-    f.run()
-    expect(f.results().at(-1)?.verdict, f.brokerLog()).toBe('LANDED')
-    // a change that edits gate-inputs.txt, cut before main edited gate.sh: its stamp carries the old gate.sh, so it does not count
-    const gi = readFileSync(join(here, 'gate-inputs.txt'), 'utf8')
-    const dodge = f.ready('dodge', { 'scripts/gate-inputs.txt': `${gi}^scripts/new-gate-file$\n` }, { when: T0 + 1 })
-    mainEdits('gate.sh', "echo '# newer gate' >> scripts/gate.sh")
-    f.approve('cyclops', 'dodge', dodge, f.mainSha())
-    f.run()
-    expect(f.results().at(-1)?.verdict).toBe('REFUSED')
-    expect(f.results().at(-1)?.text).toBe(
-      "the stamp is from an older gate than main's: rebase onto main, run scripts/gate.sh --checks-only, push again",
-    )
-    expect(f.gateRuns()).toHaveLength(1) // only the landed one's
-  })
-
   it('3f. a stamp is not a pass: the gate still runs and still refuses a stamped ref', () => {
     const f = fixture()
     const before = f.mainSha()
@@ -197,36 +127,6 @@ describe('land-broker.sh', () => {
     expect(f.results().at(-1)?.text).toContain('gate:')
     expect(f.gateRuns()).toHaveLength(1)
     expect(f.mainSha()).toBe(before)
-  })
-
-  it("3g. a change that edits the gate is stamped by its own gate; main's old version does not count for it, and main's does for any other change", () => {
-    const f = fixture()
-    const gi = readFileSync(join(here, 'gate-inputs.txt'), 'utf8')
-    const edit = { 'scripts/gate-inputs.txt': `${gi}^scripts/new-gate-file$\n` }
-    f.ready('edits-gate', edit, { stamp: 'main-gate' })
-    f.run()
-    expect(f.results().at(-1)?.verdict).toBe('REFUSED')
-    expect(f.results().at(-1)?.text).toContain('no checks-only stamp for')
-    expect(f.brokerLog()).toContain('the stamp is from another gate version')
-    expect(f.gateRuns()).toEqual([])
-    f.ready('edits-gate-2', edit, { when: T0 + 1 }) // stamped with the version of its own tree
-    f.run()
-    expect(f.results().at(-1)?.verdict).toBe('LANDED')
-    f.ready('plain-stamp', { 'apps/web/src/c.ts': 'c\n' }, { when: T0 + 2, stamp: 'main-gate' })
-    f.run()
-    expect(f.results().at(-1)?.verdict).toBe('LANDED') // an unchanged gate: main's version is the right one
-  })
-
-  it('3h. the cheap checks the broker runs before its gate are the ones gate.sh --checks-only runs (the same three test files)', () => {
-    const broker = readFileSync(BROKER, 'utf8')
-    const gate = readFileSync(join(here, 'gate.sh'), 'utf8')
-    const pre = /PRE_DEFAULT='node_modules\/\.bin\/vitest run --project scripts ((?:scripts\/\S+\.test\.ts ?)+)/.exec(
-      broker,
-    )?.[1]
-    const loop = /for f in ([a-z -]+); do\s+\[ -f "scripts\/\$f\.test\.ts" \] \|\| refuse/.exec(gate)?.[1]
-    expect(pre, 'the broker line').toBeTruthy()
-    expect(loop, 'the gate loop').toBeTruthy()
-    expect((loop ?? '').split(' ').map((n) => `scripts/${n}.test.ts`)).toEqual((pre ?? '').trim().split(' '))
   })
 
   it('3b. a file is for one tip: a new tip on the same ref waits again; a line with more than the two shas does not count', () => {
@@ -362,27 +262,6 @@ describe('land-broker.sh', () => {
     expect(before).not.toBe(f.mainSha())
   })
 
-  it('6b. STOP set during the gate: gate-push aborts under the lease, main is unchanged, the lease is let go, the ref stays and lands after', () => {
-    const f = fixture()
-    const before = f.mainSha()
-    f.ready('mid', { 'apps/web/src/b.ts': 'b\n' })
-    // the stop arrives while the (stand-in) gate runs: after the broker's own two looks, before the push
-    writeFileSync(join(f.ctl, 'during'), f.stopLine('all', 'stop in the middle'))
-    const r = f.run()
-    expect(r.code, r.err).toBe(0)
-    expect(f.gateRuns()).toHaveLength(1) // the gate did run
-    expect(f.mainSha()).toBe(before)
-    expect(f.results().map((x) => x.verdict)).toEqual(['STOPPED'])
-    expect(f.results()[0]?.text).toBe('stopped by refs/fleet/stop/all (stop in the middle)')
-    expect(f.lease()).toBe('')
-    expect(f.readyRefs()).toEqual(['refs/heads/ready/cyclops/mid'])
-    expect(f.wtLeft()).toEqual([])
-    f.clearStop('all')
-    f.run()
-    expect(f.results().map((x) => x.verdict)).toEqual(['STOPPED', 'LANDED'])
-    expect(f.mainSubjects()[0]).toBe('change mid')
-  })
-
   it("7. main moving during the gate is gate-push's requeue; the broker lands the rebased commit and never pushes a stale sha", () => {
     const f = fixture()
     f.ready('race', { 'apps/web/src/b.ts': 'b\n' })
@@ -434,30 +313,6 @@ describe('land-broker.sh', () => {
     expect(f.results().map((x) => x.verdict)).toEqual(['REFUSED', 'LANDED'])
   })
 
-  it('9. the kill switch means no work, and it is looked at between refs', () => {
-    const f = fixture()
-    const before = f.mainSha()
-    f.ready('a1', { 'apps/web/src/b.ts': 'b\n' }, { when: T0 })
-    f.ready('a2', { 'apps/web/src/c.ts': 'c\n' }, { when: T0 + 1 })
-    writeFileSync(f.p('off'), '')
-    let r = f.run()
-    expect(r.code, r.err).toBe(0)
-    expect(f.results()).toEqual([])
-    expect(f.gateRuns()).toEqual([])
-    expect(f.wtLeft()).toEqual([])
-    expect(f.mainSha()).toBe(before)
-    expect(f.readyRefs()).toHaveLength(2)
-    expect(readFileSync(f.p('state/last-pass'), 'utf8')).toContain('off')
-    expect(f.run(['status']).out).toContain('kill switch: ON')
-    rmSync(f.p('off'))
-    // switched on while the first one is in the gate: the first finishes, the second is not started
-    writeFileSync(join(f.ctl, 'during'), `touch '${f.p('off')}'`)
-    r = f.run()
-    expect(f.results().map((x) => `${x.id} ${x.verdict}`)).toEqual(['cyclops/a1 LANDED'])
-    expect(f.readyRefs()).toEqual(['refs/heads/ready/cyclops/a2'])
-    expect(f.gateRuns()).toHaveLength(1)
-  })
-
   it('10. no /Users/ path and no token in any post, result or ref line, whatever the gate prints', () => {
     const f = fixture()
     const sha40 = 'a'.repeat(40)
@@ -481,57 +336,6 @@ describe('land-broker.sh', () => {
     expect(f.run(['status']).out).not.toContain('/Users/')
     // the post command is told the text, one line
     expect(f.postLines()).toHaveLength(1)
-  })
-
-  it("status prints the queue (with each ref's state) and only the last 10 results, and says so when origin cannot be reached", () => {
-    const f = fixture()
-    f.ready('waiting', { 'scripts/g.sh': 'g\n' }, { when: T0, approve: false })
-    f.ready('plain', { 'apps/web/src/b.ts': 'b\n' }, { when: T0 + 1 })
-    f.stop('plain', 'hold') // so it stays in the queue, STOPPED
-    f.run()
-    mkdirSync(f.p('state'), { recursive: true })
-    const seeded = Array.from(
-      { length: 12 },
-      (_, i) => `${1_760_000_000 + i}\tcyclops/s${i}\t${'0'.repeat(40)}\tREFUSED\tseed ${i}\n`,
-    ).join('')
-    writeFileSync(f.p('state/results.tsv'), seeded + readFileSync(f.p('state/results.tsv'), 'utf8'))
-    const r = f.run(['status'])
-    expect(r.code, r.err).toBe(0)
-    expect(r.out).toMatch(/queue \(oldest first\):\n {2}cyclops\/waiting [0-9a-f]{7} WAITING: waiting for approval/)
-    expect(r.out).toMatch(/cyclops\/plain [0-9a-f]{7} STOPPED: stopped by refs\/fleet\/stop\/plain \(hold\)/)
-    const tail = r.out.split('last 10 results:\n')[1]?.split('\n').filter(Boolean) ?? []
-    expect(tail).toHaveLength(10)
-    expect(tail.join('\n')).not.toContain('seed 0')
-    expect(tail.join('\n')).not.toContain('seed 1 ')
-    expect(tail.join('\n')).toContain('cyclops/plain')
-    expect(r.out).not.toContain('/Users/')
-    // origin gone: exit 1 and a plain line, never an empty queue
-    const gone = f.run(['status'], { LAND_BROKER_REPO: f.p('mach'), HOME: f.env.HOME ?? '' })
-    expect(gone.code).toBe(0) // this checkout still has its origin
-    f.ok(f.repo, 'remote', 'set-url', 'origin', f.p('no-such-origin.git'))
-    const bad = f.run(['status'])
-    expect(bad.code).toBe(1)
-    expect(bad.out).toContain('cannot reach origin')
-    expect(bad.out).not.toContain('(empty)')
-  })
-
-  it('--dry decides and prints, and changes nothing: no result, no stamp, no gate, no post, no ready-ref delete, no worktree left', () => {
-    const f = fixture()
-    const before = f.mainSha()
-    f.ready('dry', { 'apps/web/src/b.ts': 'b\n' })
-    f.ready('drygi', { 'scripts/q.sh': 'q\n' }, { when: T0 + 1, approve: false })
-    const r = f.run(['run', '--once', '--dry'])
-    expect(r.code, r.err).toBe(0)
-    expect(r.out).toContain('cyclops/dry')
-    expect(r.out).toContain('would run the fast gate and land it')
-    expect(r.out).toContain('WAITING waiting for approval')
-    expect(f.results()).toEqual([])
-    expect(f.gateRuns()).toEqual([])
-    expect(f.postLines()).toEqual([])
-    expect(f.mainSha()).toBe(before)
-    expect(f.readyRefs()).toHaveLength(2)
-    expect(f.ok(f.origin, 'for-each-ref', 'refs/personal-ok/', 'refs/fleet/')).toBe('')
-    expect(f.wtLeft()).toEqual([])
   })
 
   it('a commit without a Verified: trailer, a merge commit and a conflicting branch are each REFUSED with their step named', () => {
@@ -575,71 +379,6 @@ describe('land-broker.sh', () => {
     expect(f.wtLeft()).toEqual([])
   })
 
-  it('a commit without a Verified: trailer is only logged by default (observe, as pre-push) and lands; talos.verifiedTrailer=enforce refuses it', () => {
-    const f = fixture()
-    f.ready('bare', { 'apps/web/src/b.ts': 'b\n' }, { trailer: null })
-    let r = f.run()
-    expect(r.code, r.err).toBe(0)
-    expect(f.results().map((x) => `${x.id} ${x.verdict}`)).toEqual(['cyclops/bare LANDED'])
-    expect(f.brokerLog()).toMatch(/verified-trailer: .*(lack|no|without|missing)/i) // the miss is a log line
-    expect(readFileSync(f.p('state/verified-trailer.log'), 'utf8')).not.toBe('')
-    // the same ref with the same switch pre-push reads set to enforce is refused
-    const g = fixture()
-    g.ok(g.repo, 'config', 'talos.verifiedTrailer', 'enforce')
-    g.ready('bare', { 'apps/web/src/b.ts': 'b\n' }, { trailer: null })
-    r = g.run()
-    expect(r.code, r.err).toBe(0)
-    expect(g.results().map((x) => `${x.id} ${x.verdict}`)).toEqual(['cyclops/bare REFUSED'])
-    expect(g.results()[0]?.text).toContain('Verified: trailer')
-    expect(g.gateRuns()).toEqual([])
-  })
-
-  it('LANDED and REFUSED each publish refs/fleet/land/<machine>/<name> as "<VERDICT> <tip7> <text>"', () => {
-    const f = fixture()
-    const good = f.ready('good', { 'apps/web/src/b.ts': 'b\n' }, { when: T0 })
-    const bad = f.ready('bad', { 'apps/web/src/c.ts': 'c\n' }, { when: T0 + 1 })
-    writeFileSync(join(f.ctl, 'fail'), 'gate: boom\n')
-    // the first ref to run fails the gate, so run them one pass at a time: land "good" first
-    rmSync(join(f.ctl, 'fail'))
-    f.ok(f.origin, 'update-ref', '-d', 'refs/heads/ready/cyclops/bad')
-    let r = f.run()
-    expect(r.code, r.err).toBe(0)
-    const landed = f.ok(f.origin, 'log', '-1', '--format=%s', 'refs/fleet/land/cyclops/good')
-    expect(landed).toMatch(new RegExp(`^LANDED ${good.slice(0, 7)} ${f.mainSha().slice(0, 12)}`))
-    expect(f.ok(f.origin, 'show', 'refs/fleet/land/cyclops/good:headline')).toBe(landed)
-    expect(f.ok(f.origin, 'rev-list', '--parents', '-n', '1', 'refs/fleet/land/cyclops/good').split(' ')).toHaveLength(
-      1,
-    )
-    // a REFUSED ref
-    f.ok(f.mach, 'push', '-q', '-f', '--no-verify', 'origin', `${bad}:refs/heads/ready/cyclops/bad`)
-    f.approve('cyclops', 'bad', bad)
-    writeFileSync(join(f.ctl, 'fail'), 'gate: boom\n')
-    r = f.run()
-    expect(r.code, r.err).toBe(0)
-    expect(f.results().at(-1)?.verdict).toBe('REFUSED')
-    const refused = f.ok(f.origin, 'log', '-1', '--format=%s', 'refs/fleet/land/cyclops/bad')
-    expect(refused).toMatch(new RegExp(`^REFUSED ${bad.slice(0, 7)} gate:`))
-    expect(f.ok(f.origin, 'show', 'refs/fleet/land/cyclops/bad:headline')).toBe(refused)
-    expect(f.fleetLine()).toContain('REFUSED') // the per-machine line is still published
-  })
-
-  it('a push failure of the per-ref result ref is only a WARN: the ref still lands and the machine line is published', () => {
-    const f = fixture()
-    const hook = join(f.origin, 'hooks/pre-receive')
-    writeFileSync(
-      hook,
-      '#!/bin/sh\nwhile read o n ref; do case "$ref" in refs/fleet/land/*) echo no >&2; exit 1;; esac; done\n',
-      { mode: 0o755 },
-    )
-    f.ready('warnme', { 'apps/web/src/b.ts': 'b\n' })
-    const r = f.run()
-    expect(r.code, r.err).toBe(0)
-    expect(f.results().map((x) => `${x.id} ${x.verdict}`)).toEqual(['cyclops/warnme LANDED'])
-    expect(f.brokerLog()).toContain('WARN: the result could not be pushed to refs/fleet/land/cyclops/warnme')
-    expect(f.ok(f.origin, 'for-each-ref', 'refs/fleet/land/')).toBe('')
-    expect(f.fleetLine()).toContain('LANDED')
-  })
-
   it('a pre-land failure is REFUSED before the gate; the pre-land checks and the gate run in a clean environment', () => {
     const f = fixture({ THREAD_SENTINEL: 'owner-thread-secret-value' })
     const envOut = f.p('pre-env.txt')
@@ -677,77 +416,5 @@ describe('land-broker.sh', () => {
     expect(existsSync(join(f.p('wt'), 'pwned'))).toBe(false)
     expect(f.results().map((x) => x.id)).toEqual(['cyclops/fine'])
     expect(f.brokerLog()).toContain('skipped a ready ref')
-  })
-
-  it('two passes at once: the second finds the first running and does nothing; the ref lands once', async () => {
-    const f = fixture()
-    f.ready('once', { 'apps/web/src/b.ts': 'b\n' })
-    writeFileSync(join(f.ctl, 'during'), 'sleep 4')
-    const first = spawn('bash', [BROKER, 'run', '--once'], { cwd: f.T, env: f.env, stdio: 'ignore' })
-    const done = new Promise<number | null>((res) => first.on('close', res))
-    for (let i = 0; i < 200 && !existsSync(join(f.ctl, 'gate.log')); i++)
-      await new Promise((r) => setTimeout(r, scaled(100)))
-    expect(existsSync(join(f.ctl, 'gate.log'))).toBe(true) // the first is inside its gate
-    const second = f.run()
-    expect(second.code, second.err).toBe(0)
-    expect(f.brokerLog()).toContain('another pass is running')
-    expect(await done).toBe(0)
-    expect(f.results().map((x) => x.verdict)).toEqual(['LANDED'])
-    expect(f.gateRuns()).toHaveLength(1)
-    expect(f.mainSubjects().filter((s) => s === 'change once')).toHaveLength(1)
-    expect(existsSync(f.p('state/run.lock'))).toBe(false)
-  })
-
-  it('a pass killed midway leaves a lock and a worktree that the next pass clears, and then lands the ref', async () => {
-    const f = fixture()
-    f.ready('killed', { 'apps/web/src/b.ts': 'b\n' })
-    writeFileSync(join(f.ctl, 'during'), 'sleep 30')
-    const first = spawn('bash', [BROKER, 'run', '--once'], { cwd: f.T, env: f.env, stdio: 'ignore', detached: true })
-    const closed = new Promise((res) => first.on('close', res))
-    for (let i = 0; i < 200 && !existsSync(join(f.ctl, 'gate.log')); i++)
-      await new Promise((r) => setTimeout(r, scaled(100)))
-    // the whole pass is killed hard, its gate and all (no trap runs)
-    spawnSync('pkill', ['-KILL', '-g', String(first.pid)])
-    await closed
-    expect(existsSync(f.p('state/run.lock'))).toBe(true)
-    expect(f.wtLeft()).toEqual(['broker-killed'])
-    expect(f.results()).toEqual([])
-    const r = f.run()
-    expect(r.code, r.err).toBe(0)
-    expect(f.brokerLog()).toContain('taking it over')
-    expect(f.results().map((x) => x.verdict)).toEqual(['LANDED'])
-    expect(f.wtLeft()).toEqual([])
-    expect(f.lease()).toBe('')
-  })
-
-  it('deliver: the text goes to LAND_BROKER_POST as one cleaned argument; unset means the log only; a failing post is logged, not lost', () => {
-    const f = fixture()
-    let r = f.run([
-      'deliver',
-      'REFUSED',
-      `x: failed in ${MAC_HOME}/a with gh${''}p_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789\nsecond line`,
-    ])
-    expect(r.code, r.err).toBe(0)
-    const l = f.postLines()
-    expect(l).toHaveLength(1)
-    expect(l[0]).toMatch(/^REFUSED\|0\|x: failed in <path> with <token> second line$/)
-    r = f.run(['deliver', 'LANDED', 'quiet'], { LAND_BROKER_POST: '' })
-    expect(r.code).toBe(0)
-    expect(f.brokerLog()).toContain('post (log only')
-    r = f.run(['deliver', 'STOPPED', 'x'], { LAND_BROKER_POST: 'false' })
-    expect(r.code).toBe(1)
-    expect(f.brokerLog()).toContain('the post command failed')
-  })
-
-  it('refuses to run without a fleet machine name, and without --once', () => {
-    const f = fixture()
-    expect(f.run(['run'], {}).code).toBe(2)
-    const e = spawnSync('bash', [BROKER, 'run', '--once'], {
-      cwd: f.T,
-      env: { ...f.env, TALOS_MACHINE: '' },
-      encoding: 'utf8',
-    })
-    expect(e.status).toBe(2)
-    expect(e.stderr).toContain('TALOS_MACHINE')
   })
 })

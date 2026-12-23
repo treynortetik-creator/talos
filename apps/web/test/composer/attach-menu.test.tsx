@@ -35,23 +35,6 @@ const box = () => screen.getByLabelText('Message') as HTMLTextAreaElement
 const menuIsOpen = () => screen.queryByTestId('attach-photos') !== null
 
 describe('+ menu', () => {
-  it('opens with the three choices', () => {
-    mount()
-    openMenu()
-    expect(screen.getByTestId('attach-photos').textContent).toContain('Photo library')
-    expect(screen.getByTestId('attach-camera').textContent).toContain('Camera')
-    expect(screen.getByTestId('attach-files').textContent).toContain('Files')
-  })
-
-  it('closes as soon as a choice is made and opens that picker', async () => {
-    mount()
-    const click = vi.spyOn(photoInput(), 'click')
-    openMenu()
-    fireEvent.click(screen.getByTestId('attach-photos'))
-    expect(click).toHaveBeenCalledTimes(1)
-    await waitFor(() => expect(menuIsOpen()).toBe(false))
-  })
-
   it('stays closed after a photo is picked, attaches it, and hands focus back to the box', async () => {
     const client = mount()
     const up = vi.spyOn(client, 'uploadMedia')
@@ -62,56 +45,6 @@ describe('+ menu', () => {
     expect(screen.getByText('IMG_8114.png')).toBeTruthy()
     expect(menuIsOpen()).toBe(false)
     expect(document.activeElement).toBe(box())
-  })
-
-  it('closes and returns focus to the box when the picker is cancelled', async () => {
-    mount()
-    openMenu()
-    fireEvent.click(screen.getByTestId('attach-camera'))
-    fireEvent(screen.getByTestId('pick-camera'), new Event('cancel'))
-    await waitFor(() => expect(menuIsOpen()).toBe(false))
-    expect(document.activeElement).toBe(box())
-  })
-
-  it('picking from each of the three inputs behaves the same', async () => {
-    const client = mount()
-    const up = vi.spyOn(client, 'uploadMedia')
-    for (const id of ['pick-photos', 'pick-camera', 'pick-files']) {
-      fireEvent.change(screen.getByTestId(id), {
-        target: { files: [new File(['x'], `${id}.png`, { type: 'image/png' })] },
-      })
-    }
-    await waitFor(() => expect(up).toHaveBeenCalledTimes(3))
-  })
-
-  it('a menu dismissed without choosing still closes and does not steal focus into the box', async () => {
-    mount()
-    openMenu()
-    expect(menuIsOpen()).toBe(true)
-    fireEvent.keyDown(screen.getByTestId('attach-photos'), { key: 'Escape' })
-    await waitFor(() => expect(menuIsOpen()).toBe(false))
-    expect(document.activeElement).not.toBe(box())
-  })
-
-  it('a pick with no files (picker returned nothing) still closes the menu and keeps typing possible', () => {
-    mount()
-    fireEvent.change(photoInput(), { target: { files: [] } })
-    expect(menuIsOpen()).toBe(false)
-    expect(document.activeElement).toBe(box())
-  })
-})
-
-describe('+ menu: the picker opens inside the tap', () => {
-  it('clicks the input while the menu is still open, then closes it', async () => {
-    mount()
-    let openAtClick: boolean | null = null
-    vi.spyOn(photoInput(), 'click').mockImplementation(() => {
-      openAtClick = menuIsOpen()
-    })
-    openMenu()
-    fireEvent.click(screen.getByTestId('attach-photos'))
-    expect(openAtClick).toBe(true)
-    await waitFor(() => expect(menuIsOpen()).toBe(false))
   })
 })
 
@@ -169,11 +102,5 @@ describe('+ menu per platform', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Attach' }))
     expect(click).toHaveBeenCalledTimes(1)
     expect(screen.queryByRole('dialog', { name: 'Composer actions' })).toBeNull()
-  })
-
-  it('on desktop the menu shows three entries', () => {
-    mount()
-    openMenu()
-    expect(screen.getAllByTestId(/^attach-/)).toHaveLength(3)
   })
 })

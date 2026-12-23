@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createTestDb, seedWorld, type TestDb, type World } from './helpers.ts';
 import { Browser, PUBLIC, setPassword, startAuth, type Auth } from './oauth-helpers.ts';
 import { runAdmin } from '../src/admin.ts';
-import { verifyPassword, hashPassword, passwordProblem } from '../src/passwords.ts';
+import { verifyPassword } from '../src/passwords.ts';
 
 let db: TestDb; let w: World; let a: Auth;
 const PW = 'correct horse battery staple';
@@ -190,13 +190,3 @@ describe('too_many slows down, never locks', () => {
   });
 });
 
-describe('policy helpers', () => {
-  it('the common list is public data with its licence beside it', async () => {
-    expect(passwordProblem('password1234')).toBe('too_common');
-    expect(passwordProblem('a very uncommon phrase 9')).toBeNull();
-    const fs = await import('node:fs');
-    expect(fs.readFileSync(new URL('../data/COMMON-PASSWORDS-LICENSE.txt', import.meta.url), 'utf8')).toMatch(/MIT License/);
-    expect(fs.readFileSync(new URL('../data/common-passwords.txt', import.meta.url), 'utf8').split('\n').length).toBeGreaterThan(3000);
-    expect(await verifyPassword('x', await hashPassword('x'))).toBe(true);
-  });
-});

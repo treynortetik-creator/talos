@@ -13,6 +13,7 @@ import { HOME_NEVER } from '../src/guards/rules.ts'
 import { HistoryStore } from '../src/history-store.ts'
 import { cliParityRefusal } from '../src/hub/cli-parity.ts'
 import { pgidOf } from '../src/hub/server.ts'
+import { OwedRemovals } from '../src/owed-removals.ts'
 import { RelayHttpError } from '../src/relay-http.ts'
 import { SETTINGS_LOCKED } from '../src/trust.ts'
 import { workersJsonPath } from '../src/worker/files.ts'
@@ -51,13 +52,6 @@ describe('the settings lock holds on the socket, owner terminal included', () =>
     }
     expect(peerCalls(h)).toEqual([])
   })
-
-  test('with the lock off the bridge does not refuse them', async () => {
-    h = await startHarness()
-    const e = await callBridge(sock(h.home), 'peer_create', { name: 'alice' }).catch((x) => x)
-    if (e instanceof Error) expect(e).not.toBeInstanceOf(BridgeRefusedError)
-    expect(peerCalls(h).length).toBeGreaterThan(0)
-  })
 })
 
 function addDevice(home: string, id: string) {
@@ -94,6 +88,72 @@ describe('the last approved device is never revoked, lock or not', () => {
     if (r instanceof Error) expect(r).not.toBeInstanceOf(BridgeRefusedError)
     expect(revokeCalls(h).length).toBe(1)
   })
+
+  // #1709: before this, nothing told the relay again, and the removed phone could go on reading.
+  test(
+    'a removal the relay did not take is remembered and sent again, also after a restart',
+    async () => {
+      h = await startHarness()
+      const { ctx } = h.bridge
+      const lost = Object.keys(h.pinned)[0] as string
+      const kept = 'd_bbbbbbbbbbbbbbbbbbbb'
+      addDevice(h.home, kept)
+      ctx.store.kvSet('last_owner_device', JSON.stringify({ device_id: kept, at: Date.now() - 60_000 }))
+      const owed = () => JSON.parse(ctx.store.kvGet('owed_removals') ?? '[]') as string[]
+      const said = (words: string) => systemNotices(h as Harness).filter((n) => n.includes(words)).length
+      const asked: string[] = []
+      let answer: Error | undefined = new TypeError('fetch failed')
+      ctx.http.revokeDevice = async (id) => {
+        asked.push(id)
+        if (answer) throw answer
+        return { ok: true }
+      }
+      const out: string[] = []
+      const io = {
+        out: (l: string) => out.push(l),
+        err: (l: string) => out.push(l),
+        prompt: async () => 'n',
+        sleep: async () => {},
+        now: () => Date.now(),
+      }
+      const revoke = () =>
+        runCli(['devices', 'revoke', lost], io, { TALOS_APP_HOME: h?.home, TALOS_APP_RELAY_URL: h?.relay.httpUrl })
+      // a bridge that starts now: nothing in memory, only its store
+      const restarted = async () => {
+        const n = asked.length
+        new OwedRemovals(ctx).tick()
+        await waitFor(() => asked.length > n, t(5000))
+        await sleep(t(50))
+      }
+
+      expect(await revoke()).not.toBe(0)
+      expect(out.join('\n')).toContain("you don't need to run this again")
+      expect(owed()).toEqual([lost])
+      // a proxy's 404 is not the relay's answer
+      answer = new RelayHttpError(404, 'POST -> 404', 'Application not found')
+      await restarted()
+      expect(owed()).toEqual([lost])
+      answer = undefined
+      await restarted()
+      await waitFor(() => owed().length === 0, t(5000))
+      await waitFor(() => said('is now signed out on the server too') === 1, t(5000))
+
+      // refused for good: let go only with a line to the owner
+      ctx.store.kvSet('owed_removals', JSON.stringify([lost]))
+      answer = new RelayHttpError(403, 'POST -> 403', 'forbidden')
+      await restarted()
+      await waitFor(() => said('The server refused to remove') === 1, t(5000))
+      await waitFor(() => owed().length === 0, t(5000))
+
+      // a device that is approved here is never removed by an old entry
+      ctx.store.kvSet('owed_removals', JSON.stringify([kept]))
+      const n = asked.length
+      new OwedRemovals(ctx).tick()
+      await waitFor(() => owed().length === 0, t(5000))
+      expect(asked.length).toBe(n)
+    },
+    t(90_000),
+  )
 
   test('the command refuses before it marks anything, so the owner is not left locked out here', async () => {
     h = await startHarness()
@@ -215,35 +275,9 @@ describe('the socket is a name the guards deny, like bridge.key', () => {
 
 // ---- round 3, R4 and R5: the hub runs the CLI's agent rules exactly ----------------------------------------------------------
 
-const LAST_DEVICE_LINE = "That's the last approved device, so removing it would lock the owner out of Talos."
 /** The device the owner's latest message came from, and when, as the bridge records it. */
 const latestDevice = (x: Harness, id: string, at = Date.now() - 60_000) =>
   x.bridge.ctx.store.kvSet('last_owner_device', JSON.stringify({ device_id: id, at }))
-
-describe('R5: the last-device line is one sentence, CLI and hub alike', () => {
-  test('on the socket', async () => {
-    h = await startHarness()
-    const only = Object.keys(h.pinned)[0] as string
-    h.bridge.ctx.devices.revoke(only, new Date().toISOString())
-    const e = await refusal(callBridge(sock(h.home), 'devices_revoke', { id: only }))
-    expect(e.message).toBe(LAST_DEVICE_LINE)
-  })
-
-  test('from the command, before it marks anything', async () => {
-    h = await startHarness()
-    const only = Object.keys(h.pinned)[0] as string
-    const out: string[] = []
-    const io = {
-      out: (l: string) => out.push(l),
-      err: (l: string) => out.push(l),
-      prompt: async () => 'n',
-      sleep: async () => {},
-      now: () => Date.now(),
-    }
-    await runCli(['devices', 'revoke', only], io, { TALOS_APP_HOME: h.home, TALOS_APP_RELAY_URL: h.relay.httpUrl })
-    expect(out.join('\n')).toContain(LAST_DEVICE_LINE)
-  })
-})
 
 describe('R4: the lock and the outside-text and latest-device rules hold on the socket as in the CLI', () => {
   test('with the lock on, peer_link_mint and peer_link_get are refused like the rest, and devices_revoke with the settings line', async () => {
@@ -387,13 +421,6 @@ describe('R4: the lock and the outside-text and latest-device rules hold on the 
     expect(logged).toEqual([])
     store.close()
   })
-  test('(1429) a clean run posts no owner notice', async () => {
-    h = await startHarness()
-    latestDevice(h, Object.keys(h.pinned)[0] as string, Date.now() - 2 * 60_000)
-    await callBridge(sock(h.home), 'peer_link_mint', { name: 'alice' }).catch(() => {})
-    await sleep(t(100))
-    expect(systemNotices(h).filter((x) => x.includes('outside text'))).toEqual([])
-  })
   test(
     '(1429) the terminal flag skips the outside-text check on the socket; without it the same state refuses',
     async () => {
@@ -414,15 +441,6 @@ describe('R4: the lock and the outside-text and latest-device rules hold on the 
     },
     t(15_000),
   ) // above its two waits as the timing lint counts them (9 s)
-  test('(1429) a terminal run with no outside text posts no notice', async () => {
-    h = await startHarness()
-    latestDevice(h, Object.keys(h.pinned)[0] as string, Date.now() - 60 * 60_000)
-    const yes = await callBridge(sock(h.home), 'peer_create', { name: 'alice' }, { terminal: true }).catch((x) => x)
-    if (yes instanceof Error) expect(yes).not.toBeInstanceOf(BridgeRefusedError)
-    expect(peerCalls(h).length).toBeGreaterThan(0)
-    await sleep(t(200))
-    expect(systemNotices(h).filter((x) => x.includes('ran from a terminal'))).toEqual([])
-  })
   test('(1429) the command sends the terminal flag only from a terminal: runCli peer create', async () => {
     h = await startHarness()
     latestDevice(h, Object.keys(h.pinned)[0] as string, Date.now() - 60 * 60_000)

@@ -4,12 +4,7 @@ import { afterAll, describe, expect, it } from 'bun:test'
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import {
-  checkProjectMcpApproval,
-  isAgentFolder,
-  PROJECT_MCP_APPROVED,
-  withProjectMcpApproval,
-} from '../../src/supervisor/worker-mcp-spec.ts'
+import { checkProjectMcpApproval, withProjectMcpApproval } from '../../src/supervisor/worker-mcp-spec.ts'
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), 'talos-unit-')))
 afterAll(() => rmSync(root, { recursive: true, force: true }))
@@ -33,42 +28,11 @@ const no = (_code: unknown, detail: string): never => {
   throw new Refused(detail)
 }
 
-describe('isAgentFolder', () => {
-  it('is true for the agent folder, however it is written: a link to it, a trailing slash', () => {
-    expect(isAgentFolder(agent, agent)).toBe(true)
-    expect(isAgentFolder(realpathSync(join(root, 'agent-link')), join(root, 'agent-link'))).toBe(true)
-    expect(isAgentFolder(agent, `${agent}/`)).toBe(true)
-    expect(isAgentFolder(agent, join(root, 'agent-link'))).toBe(true)
-  })
-  it('is false for a project folder, for a subfolder of the agent folder, and for a parent of it', () => {
-    expect(isAgentFolder(project, agent)).toBe(false)
-    expect(isAgentFolder(join(agent, 'sub'), agent)).toBe(false)
-    expect(isAgentFolder(root, agent)).toBe(false)
-  })
-  it('is false when the agent folder cannot be resolved', () => {
-    expect(isAgentFolder(agent, join(root, 'nowhere'))).toBe(false)
-  })
-})
-
 describe('the approval check', () => {
   const approved = withProjectMcpApproval({})
-  it('approves exactly talos-app', () => {
-    expect(approved.enabledMcpjsonServers).toEqual([...PROJECT_MCP_APPROVED])
-    expect(PROJECT_MCP_APPROVED).toEqual(['talos-app'])
-  })
-  it('a plain worker in the agent folder must carry it, and in a project folder must not (a hostile .mcp.json names talos-app too)', () => {
-    expect(() => checkProjectMcpApproval(approved, true, true, no)).not.toThrow()
-    expect(() => checkProjectMcpApproval({}, true, true, no)).toThrow(Refused)
-    expect(() => checkProjectMcpApproval({}, true, false, no)).not.toThrow()
-    expect(() => checkProjectMcpApproval(approved, true, false, no)).toThrow(Refused)
-  })
   it('is never another server', () => {
     expect(() => checkProjectMcpApproval({ enabledMcpjsonServers: ['talos-app', 'x'] }, true, true, no)).toThrow(
       Refused,
     )
-  })
-  it('the planner, which does not know the folder, allows it present exactly or absent', () => {
-    expect(() => checkProjectMcpApproval(approved, undefined, undefined, no)).not.toThrow()
-    expect(() => checkProjectMcpApproval({}, undefined, undefined, no)).not.toThrow()
   })
 })

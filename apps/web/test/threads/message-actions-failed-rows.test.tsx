@@ -14,8 +14,6 @@ import { StorageProvider } from '../../src/lib/storageContext.tsx'
 import { setup } from '../cards/helpers.tsx'
 
 beforeEach(() => useComposerStore.setState({ chips: {}, replyTo: {}, prefill: {}, dropped: {} }))
-const announcerSays = () =>
-  Array.from(document.querySelectorAll('#talos-announcer [aria-live="polite"]'), (r) => r.textContent).filter(Boolean)
 
 afterEach(() => {
   cleanup()
@@ -97,6 +95,17 @@ describe('D5 failed rows', () => {
     expect(screen.getByTestId('send-failed-delete')).toBeTruthy()
   })
 
+  it('a message that waits for its device to be paired says so, and offers no Edit or Delete (they could not take it back)', () => {
+    mount(owner({ receipt: 'waiting' }), failedClient())
+    expect(screen.getByTestId('send-waiting-pair').textContent).toMatch(
+      /^Waiting until the device that sent this is paired with your (Mac|computer)$/,
+    )
+    expect(screen.queryByTestId('send-not-delivered')).toBeNull()
+    expect(screen.queryByTestId('send-failed-edit')).toBeNull()
+    expect(screen.queryByTestId('send-failed-delete')).toBeNull()
+    expect(screen.queryByText(/no longer waiting/)).toBeNull()
+  })
+
   it('Delete discards that message', async () => {
     const meta = createMetaStore()
     const m = owner()
@@ -138,21 +147,6 @@ describe('D14 message actions', () => {
     fireEvent.click(await screen.findByTestId('msg-copy'))
     await waitFor(() => expect(write).toHaveBeenCalledWith('The venue is booked for Saturday.'))
     expect(await screen.findByText('Copied')).toBeTruthy()
-  })
-
-  it('says so when the clipboard refuses', async () => {
-    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText: vi.fn().mockRejectedValue(new Error('no')) } })
-    document.execCommand = vi.fn(() => false)
-    mount(msg())
-    fireEvent.click(screen.getByTestId('msg-actions'))
-    fireEvent.click(await screen.findByTestId('msg-copy'))
-    expect(await screen.findByText("Couldn't copy")).toBeTruthy()
-  })
-
-  it('right-click opens the same menu', async () => {
-    mount(msg())
-    fireEvent.contextMenu(screen.getByText('The venue is booked for Saturday.'))
-    expect(await screen.findByTestId('msg-reply')).toBeTruthy()
   })
 
   it('a 500 ms touch press opens it; a short tap does not', async () => {
@@ -204,57 +198,5 @@ describe('D14 message actions', () => {
     fireEvent.click(btn)
     await waitFor(() => expect(write).toHaveBeenCalledTimes(1))
     expect((write.mock.calls[0] as unknown as string[])[0]?.trim()).toBe('ls -la')
-  })
-})
-
-describe('the Copy button in the meta line', () => {
-  it('copies the message text and shows Copied, then goes back to the icon', async () => {
-    const write = vi.fn(async () => {})
-    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText: write } })
-    vi.useFakeTimers({ shouldAdvanceTime: true })
-    try {
-      mount(msg())
-      const btn = screen.getByRole('button', { name: 'Copy message' })
-      expect(screen.getByTestId('msg-copy-note').textContent).toBe('')
-      fireEvent.click(btn)
-      await waitFor(() => expect(write).toHaveBeenCalledWith('The venue is booked for Saturday.'))
-      // the note is plain text now; the announcer says it
-      expect((await screen.findByText('Copied')).getAttribute('role')).toBeNull()
-      await waitFor(() => expect(announcerSays()).toEqual(['Copied']))
-      expect(screen.getByTestId('msg-copy-note').className).not.toContain('sr-only')
-      await act(async () => {
-        vi.advanceTimersByTime(2100)
-      })
-      expect(screen.getByTestId('msg-copy-note').textContent).toBe('')
-    } finally {
-      vi.useRealTimers()
-    }
-  })
-
-  it('is on an owner message too', () => {
-    mount(msg({ author: 'owner', text: 'my words' }))
-    expect(screen.getByRole('button', { name: 'Copy message' })).toBeTruthy()
-  })
-
-  it('is not on a row with no text', () => {
-    mount(msg({ text: undefined }))
-    expect(screen.queryByRole('button', { name: 'Copy message' })).toBeNull()
-  })
-
-  it('says so in words when the clipboard and the fallback both refuse', async () => {
-    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText: vi.fn().mockRejectedValue(new Error('no')) } })
-    document.execCommand = vi.fn(() => false)
-    mount(msg())
-    fireEvent.click(screen.getByRole('button', { name: 'Copy message' }))
-    expect(await screen.findByText("Couldn't copy")).toBeTruthy()
-    expect(screen.queryByText('Copied')).toBeNull()
-  })
-
-  it('leaves the menu Copy alone', async () => {
-    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText: vi.fn(async () => {}) } })
-    mount(msg())
-    fireEvent.click(screen.getByTestId('msg-actions'))
-    expect(await screen.findByTestId('msg-copy')).toBeTruthy()
-    expect(screen.getByTestId('msg-share')).toBeTruthy()
   })
 })

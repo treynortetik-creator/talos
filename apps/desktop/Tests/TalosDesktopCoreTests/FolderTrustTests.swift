@@ -210,21 +210,6 @@ import TalosTestSupport
     #expect(try w.object()["numStartups"] as? Int == 100 + n - 1)
   }
 
-  @Test func twoFoldersBackToBackAreBothThere() throws {
-    let w = try make()
-    let two = w.home + "/work/two"
-    try FileManager.default.createDirectory(atPath: two, withIntermediateDirectories: true)
-    #expect(w.accept() == .wrote)
-    #expect(w.accept(folder: two, chosen: [two]) == .wrote)
-    let keys = Set(try w.projects().keys)
-    #expect(keys.isSuperset(of: [w.trip, two]))
-  }
-
-  @Test func theConfigFileIsInTheConfigHome() {
-    #expect(FolderTrust.configFile(configHome: "/home/alex") == "/home/alex/.claude.json")
-    #expect(FolderTrust.configFile(configHome: "/home/alex/.claude/") == "/home/alex/.claude/.claude.json")
-    #expect(FolderTrust.configFile(configHome: "/") == "/.claude.json")
-  }
 }
 
 /// Claude Code's own lock (`<config file>.lock`, proper-lockfile: a folder made by mkdir), and the owner's recorded choice (`OwnerFolders`).

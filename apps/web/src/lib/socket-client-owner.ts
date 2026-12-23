@@ -1,6 +1,7 @@
 // The client methods for the owner acting on what the agent sent: cards, config, inbox, read marks, history.
 
 import { newUlid, ownValue, signOwnerFrame } from '@talos-app/protocol'
+import { newestSeq } from '../features/threads/readSeq.ts'
 import { type CardResolveInput, TalosClientError } from './client.ts'
 import { endNeedsYou } from './endNeedsYou.ts'
 import { APP_REQUEST_SETTLE_MS, CONFIG_APPLY_MS, HISTORY_PAGE, REQUEST_TIMEOUT_MS } from './socket-constants.ts'
@@ -64,6 +65,7 @@ export function createClientOwner(
         ...(input.note ? { note: input.note } : {}),
         ...(input.choice !== undefined ? { choice: input.choice } : {}),
         ...(input.text !== undefined ? { text: input.text } : {}),
+        ...(input.attachments?.length ? { attachments: input.attachments } : {}),
         ...(input.answers ? { answers: input.answers } : {}),
         // signed with the rest: only the owner's own tap can always-allow a kind
         ...(input.always ? { always: true } : {}),
@@ -133,25 +135,38 @@ export function createClientOwner(
       // Shown at once; the relay's `thread.unread` answer then sets the exact count and mark.
       set((s) => ({ unread: quietUnread({ ...s.unread, [threadId]: Math.max(1, ownValue(s.unread, threadId) ?? 0) }) }))
       c.send({ type: 'thread.unread', thread_id: threadId })
+      c.forgetSentReads(threadId)
       return true
     },
     markThreadRead(threadId, upToSeq, opts) {
       if (opts?.needConnection && (!c.canSend() || !store.getState().devicePinned)) return false
       const before = store.getState()
-      const cleared = ownValue(before.unread, threadId) ?? 0
-      if (cleared === 0) return true
+      const count = ownValue(before.unread, threadId) ?? 0
+      if (count === 0) return true
+      // Rows above the mark arrived after what the owner acted on (a menu opened before them): still unread here, as on the
+      // relay (#2337). An open thread marks up to its newest message; a webhook item filed in it has no row there and no
+      // mark of its own, so without a newer message nothing is left over. The Inbox's own mark covers its items, and a menu
+      // (`unreadThen`) leaves them unread like any other row.
+      const above = c.forgetUnreadSeqs(threadId, upToSeq)
+      const then = opts?.unreadThen
+      const newer =
+        then !== undefined || threadId === 'inbox' || newestSeq(ownValue(before.messages, threadId)) > upToSeq
+      // After a reconnect the count can hold rows the catch-up has not brought yet, so none is known by its seq: what the
+      // count rose by since the menu opened stands in for them.
+      const server = before.serverSeq ?? 0
+      const missing = then !== undefined && server > upToSeq && before.lastSeq < server ? count - then : 0
+      const left = newer ? Math.min(count, Math.max(above, missing)) : 0
       // The relay's mark as this device knows it, before it is raised here: what the next `ready` is checked against.
       const known = before.readUpto ? (ownValue(before.readUpto, threadId) ?? 0) : undefined
       set((s) => ({
-        unread: { ...s.unread, [threadId]: 0 },
+        unread: { ...s.unread, [threadId]: left },
         ...(s.readUpto
           ? { readUpto: { ...s.readUpto, [threadId]: Math.max(ownValue(s.readUpto, threadId) ?? 0, upToSeq) } }
           : {}),
       }))
-      c.forgetUnreadSeqs(threadId, upToSeq)
       // Queued, not fire-and-forget: with the socket down the mark would never reach the relay, and its next `ready`
       // would put the count back on a thread the owner has read.
-      c.queueRead(threadId, upToSeq, cleared, known)
+      c.queueRead(threadId, upToSeq, count - left, known)
       return true
     },
     markThreadDone(threadId, since) {

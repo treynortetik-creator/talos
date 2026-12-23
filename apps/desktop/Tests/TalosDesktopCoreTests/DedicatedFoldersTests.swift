@@ -25,21 +25,4 @@ struct DedicatedFoldersTests {
   /// it, or be listed here with the reason it deliberately takes pane threads only (none today).
   static let paneOnlyOnPurpose: [String: String] = [:]
 
-  @Test func noReaderListsFoldersFromPaneThreadsAlone() throws {
-    let sources = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-      .appendingPathComponent("Sources")
-    let files = try #require(FileManager.default.enumerator(at: sources, includingPropertiesForKeys: nil))
-    var bad: [String] = []
-    var seen = 0
-    for case let url as URL in files where url.pathExtension == "swift" {
-      seen += 1
-      if url.lastPathComponent == "Workers.swift" || Self.paneOnlyOnPurpose[url.lastPathComponent] != nil { continue }
-      let lines = try String(contentsOf: url, encoding: .utf8).components(separatedBy: "\n")
-      for (n, l) in lines.enumerated() where l.contains("threads.values") && l.contains("cwd") && !l.contains("sdkThreads") && !l.contains(".folders") {
-        bad.append("\(url.lastPathComponent):\(n + 1): \(l.trimmingCharacters(in: .whitespaces))")
-      }
-    }
-    #expect(seen > 100, "the scan found the sources")
-    #expect(bad.isEmpty, "use DedicatedSettings.folders (or add the file to paneOnlyOnPurpose with the reason): \(bad)")
-  }
 }

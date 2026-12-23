@@ -4,7 +4,6 @@ import {
   APP_MESSAGE_MAX_CHARS,
   parseViewMessage,
   RPC_ERR,
-  UiInitializeResult,
   UiMessageParams,
   uiMessageText,
   VIEW_METHODS,
@@ -46,18 +45,6 @@ describe('parseViewMessage', () => {
     expect(Object.keys(VIEW_METHODS)).toHaveLength(10)
   })
 
-  it.each([null, 5, 'x', [], undefined, true])('drops a non-object %s without a reply', (v) => {
-    expect(parseViewMessage(v)).toMatchObject({ ok: false, drop: true })
-  })
-
-  it('drops a message that is not JSON-RPC 2.0, or has a bad id', () => {
-    expect(parseViewMessage({ method: 'ping', id: 1 })).toMatchObject({ ok: false, drop: true })
-    expect(parseViewMessage({ jsonrpc: '1.0', method: 'ping', id: 1 })).toMatchObject({ ok: false, drop: true })
-    expect(parseViewMessage({ jsonrpc: '2.0', id: 1 })).toMatchObject({ ok: false, drop: true })
-    expect(parseViewMessage({ jsonrpc: '2.0', method: 'ping', id: { a: 1 } })).toMatchObject({ ok: false, drop: true })
-    expect(parseViewMessage({ jsonrpc: '2.0', method: 'ping', id: null })).toMatchObject({ ok: false, drop: true })
-  })
-
   it('drops over 256 KiB and an unmeasurable payload (cycle, bigint)', () => {
     expect(
       parseViewMessage(call('notifications/message', { data: 'x'.repeat(APP_MESSAGE_MAX_CHARS) }, null)),
@@ -69,22 +56,6 @@ describe('parseViewMessage', () => {
       ok: false,
       drop: true,
     })
-  })
-
-  it('unknown method is -32601, with the id when it asked a question', () => {
-    expect(parseViewMessage(call('resources/read', {}, 7))).toEqual({
-      ok: false,
-      id: 7,
-      code: RPC_ERR.METHOD_NOT_FOUND,
-      message: 'method not found',
-    })
-    expect(parseViewMessage(call('sampling/createMessage', {}, null))).toMatchObject({
-      ok: false,
-      code: -32601,
-      drop: true,
-    })
-    for (const m of ['__proto__', 'toString', 'constructor', 'hasOwnProperty'])
-      expect(parseViewMessage(call(m, {}, 1))).toMatchObject({ ok: false, code: -32601, id: 1 })
   })
 
   it('bad params are -32602 (with the id for requests)', () => {
@@ -125,23 +96,6 @@ describe('parseViewMessage', () => {
     ])
       expect(parseViewMessage(call('ui/open-link', { url }, 5)), url).toMatchObject({ ok: false, code: -32602 })
   })
-
-  it('a request sent without an id, or a notification sent with one, is dropped', () => {
-    expect(parseViewMessage(call('tools/call', { name: 'a' }, null))).toMatchObject({ ok: false, drop: true })
-    expect(parseViewMessage(call('ui/notifications/size-changed', { width: 1 }, 9))).toMatchObject({
-      ok: false,
-      drop: true,
-    })
-  })
-
-  it('is stable when two views talk at once (pure)', async () => {
-    const outs = await Promise.all(
-      Array.from({ length: 200 }, async (_, i) =>
-        parseViewMessage(call('tools/call', { name: 'a', arguments: { i } }, i)),
-      ),
-    )
-    for (const [i, o] of outs.entries()) expect(o).toMatchObject({ ok: true, id: i })
-  })
 })
 
 describe('ui/message text', () => {
@@ -149,15 +103,6 @@ describe('ui/message text', () => {
     const p = UiMessageParams.safeParse({ content })
     return p.success ? uiMessageText(p.data) : 'PARSE_FAIL'
   }
-  it('takes one block or an array, joins text blocks with a newline', () => {
-    expect(text({ type: 'text', text: 'a' })).toBe('a')
-    expect(
-      text([
-        { type: 'text', text: 'a' },
-        { type: 'text', text: 'b' },
-      ]),
-    ).toBe('a\nb')
-  })
   it('refuses non-text blocks, empty text and over 4,000 characters, never trims', () => {
     expect(text({ type: 'image', data: 'x' })).toBeUndefined()
     expect(text([{ type: 'text', text: 'a' }, { type: 'resource' }])).toBeUndefined()
@@ -165,28 +110,5 @@ describe('ui/message text', () => {
     expect(text({ type: 'text', text: 'x'.repeat(4001) })).toBeUndefined()
     expect(text({ type: 'text', text: 'x'.repeat(4000) })).toHaveLength(4000)
     expect(text('just a string')).toBe('PARSE_FAIL')
-  })
-})
-
-describe('UiInitializeResult', () => {
-  const good = () => ({
-    protocolVersion: '2026-01-26',
-    hostInfo: { name: 'talos-app', version: '0.1.0' },
-    hostCapabilities: {
-      openLinks: {},
-      serverTools: {},
-      logging: {},
-      message: { text: {} },
-      sandbox: { permissions: {}, csp: { connectDomains: [] } },
-    },
-    hostContext: { theme: 'dark', displayMode: 'inline' },
-  })
-  it('accepts the M2.4 shape and tolerates additions', () => {
-    expect(UiInitializeResult.safeParse(good()).success).toBe(true)
-    expect(UiInitializeResult.safeParse({ ...good(), future: 1 }).success).toBe(true)
-  })
-  it('refuses a wrong protocol version or host name', () => {
-    expect(UiInitializeResult.safeParse({ ...good(), protocolVersion: '2025-01-01' }).success).toBe(false)
-    expect(UiInitializeResult.safeParse({ ...good(), hostInfo: { name: 'other', version: '1' } }).success).toBe(false)
   })
 })

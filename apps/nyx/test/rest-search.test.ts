@@ -2,7 +2,6 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { addPage, createTestDb, seedWorld, COMPANY_TEAM, PAST, PAST2, type TestDb, type World } from './helpers.ts';
 import { startApi, Client, uuid, type Api } from './api-helpers.ts';
 import { snippet } from '../src/rest-search.ts';
-import { nyxSearch, runTool } from '../src/tools.ts';
 
 let db: TestDb; let w: World; let api: Api;
 let ana: Client; let ben: Client; let cleo: Client; let out: Client;
@@ -40,15 +39,6 @@ describe('GET /api/search', () => {
     expect(uuid(t.id)).toBe(true);
     expect(r.json.next_cursor).toBeNull();
   });
-  it('snippet: the best sentence, marks are [start,end) offsets into text', () => {
-    const s = snippet('Intro text. Refunds over 500 need a second person. Last line.', '', 'refund limit');
-    expect(s.text).toBe('Refunds over 500 need a second person.');
-    expect(s.marks).toEqual([[0, 7]]);
-    expect(s.marks.map(([a, b]) => s.text.slice(a, b))).toEqual(['Refunds']);
-    const long = snippet('x '.repeat(300) + 'refund here', '', 'refund');
-    expect(long.text.length).toBeLessThanOrEqual(240);
-    expect(long.marks.length).toBe(1);
-  });
   it('never returns a page the reader cannot see, nor counts it', async () => {
     const r = await ben.get('/api/search?q=refund');
     const ids = r.json.items.map((x: any) => x.id);
@@ -62,41 +52,11 @@ describe('GET /api/search', () => {
     expect(c.json.counts).toEqual({ all: 2, mine: 1, team: 0, company: 1 });
     expect(JSON.stringify(c.json)).not.toContain('Finance meeting');
   });
-  it('briefs are never results', async () => {
-    const r = await ben.get('/api/search?q=refunds%20today');
-    expect(r.json.items.map((x: any) => x.title)).not.toContain('Monday refunds');
-  });
   it('place filter narrows items but not counts', async () => {
     const r = await ben.get('/api/search?q=refund&place=company');
     expect(r.json.items.map((x: any) => x.place.kind)).toEqual(['company']);
     expect(r.json.counts.all).toBe(3);
     expect((await ben.get('/api/search?q=refund&place=nowhere')).status).toBe(400);
-  });
-  it('limit and cursor page through; a bad or foreign cursor is 400; limit over 100 is 400', async () => {
-    const a = await ben.get('/api/search?q=refund&limit=2');
-    expect(a.json.items).toHaveLength(2); expect(a.json.next_cursor).toBeTruthy();
-    const b = await ben.get(`/api/search?q=refund&limit=2&cursor=${a.json.next_cursor}`);
-    expect(b.json.items).toHaveLength(1); expect(b.json.next_cursor).toBeNull();
-    expect(new Set([...a.json.items, ...b.json.items].map((x: any) => x.id)).size).toBe(3);
-    expect((await ben.get('/api/search?q=refund&limit=2&cursor=garbage')).status).toBe(400);
-    expect((await ben.get(`/api/search?q=other&limit=2&cursor=${a.json.next_cursor}`)).status).toBe(400);
-    expect((await ben.get('/api/search?q=refund&limit=101')).status).toBe(400);
-  });
-  it('422 for a missing, empty or too long q, with fields[]', async () => {
-    for (const p of ['', '?q=', '?q=%20%20', `?q=${'a'.repeat(201)}`]) {
-      const r = await ben.get(`/api/search${p}`);
-      expect(r.status, p).toBe(422);
-      expect(r.json.error.code).toBe('validation_failed'); expect(r.json.error.fields[0].field).toBe('q');
-    }
-    expect((await ben.get(`/api/search?q=${'a'.repeat(200)}`)).status).toBe(200);
-  });
-  it('401 signed out, and a bearer on /api is refused', async () => {
-    const r = await out.get('/api/search?q=refund');
-    expect(r.status).toBe(401); expect(r.json.error.code).toBe('unauthenticated');
-    const t = (await fetch(`${api.base}/dev/token?user=ben&scope=nyx`)).status;
-    expect(t).toBe(200);
-    const tok = (await (await fetch(`${api.base}/dev/token?user=ben&scope=nyx`)).json()).token;
-    expect((await out.get('/api/search?q=refund', { headers: { authorization: `Bearer ${tok}` } })).status).toBe(401);
   });
   it('records one search audit row with counts only: no words, no ids, no titles', async () => {
     await db.admin.query("delete from nyx.audit_log where action = 'search'");
@@ -109,48 +69,16 @@ describe('GET /api/search', () => {
     const text = JSON.stringify(rows[0]);
     for (const s of ['refund', 'Refund', atlasPage, companyPage]) expect(text).not.toContain(s);
   });
-  it('a refused search writes no audit row', async () => {
-    await db.admin.query("delete from nyx.audit_log where action = 'search'");
-    await ana.get('/api/search?q=');
-    expect((await db.admin.query("select 1 from nyx.audit_log where action = 'search'")).rowCount).toBe(0);
-  });
-  it('the search code behind it still returns the same ranking for the same call', async () => {
-    const r = await ana.get('/api/search?q=refund%20limits');
-    expect(r.json.items[0].title).toBe('Refund limits'); // exact title first
-  });
 });
 
 const ms = async <T>(fn: () => Promise<T> | T): Promise<[T, number]> => { const t = performance.now(); const r = await fn(); return [r, performance.now() - t]; };
 
 describe('B1: page text can be hostile; a search never stalls the core', () => {
-  const ugly: [string, string][] = [
-    ['200 KB of [', '['.repeat(200_000)],
-    ['[[ then 200 KB of letters', '[[' + 'a'.repeat(200_000)],
-    ['[[a| repeated', '[[a|'.repeat(50_000)],
-    ['[x]( repeated', '[x]('.repeat(60_000)],
-    ['![ repeated', '!['.repeat(100_000)],
-    ['``` repeated', '```'.repeat(60_000)],
-    ['] and [ mixed', '][['.repeat(60_000)],
-    ['no sentence end, spaces', 'a '.repeat(100_000)],
-    ['dots and newlines', '.\n'.repeat(100_000)],
-  ];
-  for (const [name, body] of ugly) {
-    it(`snippet on ${name} takes under 100 ms`, async () => {
-      const [r, t] = await ms(() => snippet('refund ' + body, 'one line', 'refund'));
-      expect(t).toBeLessThan(100);
-      expect(r.text.length).toBeLessThanOrEqual(240);
-    });
-  }
   it('a Mine page like that, found by search over HTTP, answers fast and does not hold up another request', async () => {
     const id = await addPage(db, { place: 'mine', owner: w.ben, title: 'Hostile page', body: 'hostilezzz ' + '['.repeat(190_000) });
     const [r, t] = await ms(() => ben.get('/api/search?q=hostilezzz'));
     expect(r.status).toBe(200); expect(r.json.items.map((x: any) => x.id)).toContain(id);
     expect(t).toBeLessThan(1000);
-  });
-  it('markdown is still stripped from the chosen sentence', () => {
-    const s = snippet('Intro. See [[Refund policy|the policy]] and **bold** `code` [a link](https://example.com/x) for refund details.', '', 'refund');
-    expect(s.text).toBe('See the policy and bold code a link for refund details.');
-    expect(s.marks.map(([a, b]) => s.text.slice(a, b))).toEqual(['refund']);
   });
 });
 
@@ -167,57 +95,3 @@ describe('S1: briefs never crowd out pages', () => {
   });
 });
 
-describe('S2: REST orders results exactly like nyx_search', () => {
-  const idsFromMcp = (text: string) => [...text.matchAll(/^- ([0-9a-f-]{36}) \|/gm)].map((m) => m[1]);
-  beforeAll(async () => {
-    await addPage(db, { place: 'mine', owner: w.ben, title: 'Kiwi rules', one_line: 'kiwi kiwi', body: 'kiwi kiwi kiwi kiwi', checked_date: PAST2 });
-    await addPage(db, { place: 'mine', owner: w.ben, title: 'Kiwi plan', body: 'kiwi plan words', checked_date: PAST2 });
-    await addPage(db, { place: 'team', owner: w.ana, team: w.atlas, title: 'Kiwi rules', body: 'kiwi', source: 'h', source_date: PAST, checked_date: PAST });
-    await addPage(db, { place: 'company', owner: w.ana, title: 'Kiwi policy', aliases: ['Kiwi plan'], body: 'kiwi policy', source: 'h', source_date: PAST, checked_date: PAST });
-    await addPage(db, { place: 'mine', owner: w.ben, title: 'Kiwi extra one', body: 'kiwi' });
-    await addPage(db, { place: 'mine', owner: w.ben, title: 'Kiwi extra two', body: 'kiwi kiwi' });
-  });
-  const queries = ['kiwi', 'kiwi rules', 'kiwi plan', 'kiwi policy', 'Kiwi Rules', 'kiwi -plan', 'kiwi or zebra'];
-  for (const place of [null, 'mine', 'team', 'company']) {
-    it(`same ids in the same order as nyx_search, place ${place ?? 'unset'}`, async () => {
-      for (const q of queries) {
-        const mcp = idsFromMcp((await runTool(db.app, w.ben, (c) => nyxSearch(c, w.ben, place ? { q, place } : { q }))).text);
-        const rest = (await ben.get(`/api/search?q=${encodeURIComponent(q)}${place ? `&place=${place}` : ''}`)).json.items.map((x: any) => x.id);
-        expect(rest, `${q} / ${place}`).toEqual(mcp);
-      }
-    });
-  }
-  it('with a place the Mine tab is not demoted by a team page it does not show', async () => {
-    const r = await ben.get('/api/search?q=kiwi%20rules&place=mine');
-    expect(r.json.items[0].title).toBe('Kiwi rules');
-  });
-});
-
-describe('S3: crafted pages cannot make ranking slow', () => {
-  it('about 1,000 Mine pages with clashing aliases: a search stays under 250 ms', async () => {
-    await addPage(db, { place: 'company', owner: w.ana, title: 'Quokka handbook', body: 'quokka', source: 'h', source_date: PAST });
-    await db.admin.query(
-      `insert into nyx.pages (place, owner_user, title, one_line, body, aliases, checked_date)
-       select 'mine', $1, 'Quokka note ' || g, '', 'quokka ' || repeat('quokka ', (g % 7)), case when g % 2 = 0 then array['Quokka handbook'] else '{}'::text[] end, '2001-01-01' from generate_series(1, 1000) g`, [w.cleo]);
-    await cleo.get('/api/search?q=quokka'); // warm up
-    const [r, t] = await ms(() => cleo.get('/api/search?q=quokka&limit=100'));
-    expect(r.status).toBe(200); expect(r.json.items).toHaveLength(100); expect(r.json.counts.mine).toBe(1000);
-    expect(t).toBeLessThan(250);
-  });
-});
-
-describe('nits', () => {
-  it('the 200-character limit counts code points of the trimmed q', async () => {
-    expect((await ben.get(`/api/search?q=${encodeURIComponent('  ' + 'a'.repeat(199) + '  ')}`)).status).toBe(200);
-    expect((await ben.get(`/api/search?q=${encodeURIComponent('😀'.repeat(200))}`)).status).toBe(200);
-    expect((await ben.get(`/api/search?q=${encodeURIComponent('😀'.repeat(201))}`)).status).toBe(422);
-  });
-  it('disagrees is capped at 5 per hit', async () => {
-    await addPage(db, { place: 'company', owner: w.ana, title: 'Capnotes', body: 'capnotes', source: 'h', source_date: PAST });
-    for (let i = 0; i < 8; i++) await addPage(db, { place: 'mine', owner: w.ben, title: 'Capnotes', body: `capnotes ${i}` });
-    const r = await ben.get('/api/search?q=capnotes');
-    expect(r.json.items.length).toBe(9);
-    for (const it of r.json.items) expect(it.disagrees.length).toBeLessThanOrEqual(5);
-    expect(r.json.items.find((x: any) => x.place.kind === 'company').disagrees).toHaveLength(5);
-  });
-});

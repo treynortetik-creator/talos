@@ -8,13 +8,14 @@ import { b64urlDecode, b64urlEncode, jcs, type SecretStore } from '@talos-app/pr
 import { isUnavailableStore, openSecretStore, SecretError } from '../secrets/store.ts'
 
 export const KEYCHAIN_SERVICE = 'talos-app.direct'
-const ACCOUNT = /^[0-9a-f]{16}\/(oauth|config|hmac-key)$/
+const ACCOUNT = /^[0-9a-f]{16}\/(oauth|refresh|config|hmac-key)$/
 const VALUE_PREFIX = 'v1.'
 
 export class KeychainError extends Error {
   constructor(
     message: string,
-    readonly kind: 'unavailable' | 'bad_account',
+    /** `damaged`: the item was read and is not a value of ours. `unavailable` says nothing about what is stored. */
+    readonly kind: 'unavailable' | 'bad_account' | 'damaged',
     /** Which step of a write, read or delete failed; set by the runner on the failures it reports. Never a value. */
     public step?: string,
   ) {
@@ -91,6 +92,15 @@ const SWEEP_BUDGET_MS = 20_000
 type Manifest = { gen: string; count: number; sha: string }
 
 const sha256Hex = (s: string): string => createHash('sha256').update(s).digest('hex')
+const asObject = (v: unknown): Record<string, unknown> | undefined =>
+  v !== null && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : undefined
+const parseObject = (raw: string): Record<string, unknown> | undefined => {
+  try {
+    return asObject(JSON.parse(raw))
+  } catch {
+    return undefined
+  }
+}
 const parseManifest = (text: string): Manifest | undefined => {
   const m = MANIFEST.exec(text)
   if (!m || Number(m[2]) > MAX_CHUNKS) return undefined
@@ -182,7 +192,7 @@ export function securityRunner(
     try {
       return new TextDecoder('utf-8', { fatal: true }).decode(b64urlDecode(payload))
     } catch {
-      throw problem('Keychain value is damaged', 'decode')
+      throw new KeychainError('Keychain value is damaged', 'damaged', 'decode')
     }
   }
   /** Reads the chunks a manifest names, in order, and checks the whole against its hash. */
@@ -203,10 +213,11 @@ export function securityRunner(
       if (text === undefined) return undefined
       if (text.startsWith(VALUE_PREFIX)) return decode(account, text.slice(VALUE_PREFIX.length))
       const m = text.startsWith(MANIFEST_PREFIX) ? parseManifest(text) : undefined
-      if (!m) throw new KeychainError('Keychain item is not ours', 'unavailable')
+      if (!m) throw new KeychainError('Keychain item is not ours', 'damaged')
       const payload = await assemble(account, m)
       if (payload !== undefined) return decode(account, payload)
-      if (attempt >= 2 || (await getItem(account)) === text) throw problem('Keychain value is damaged', 'assemble')
+      if (attempt >= 2 || (await getItem(account)) === text)
+        throw new KeychainError('Keychain value is damaged', 'damaged', 'assemble')
     }
   }
   const writeNow = async (account: string, value: string): Promise<void> => {
@@ -458,36 +469,124 @@ export class ServerSecrets {
 
   async loadConfig(id: string): Promise<Record<string, unknown> | undefined> {
     const raw = await this.kc.read(`${id}/config`)
-    if (raw === undefined) return undefined
+    return raw === undefined ? undefined : parseObject(raw)
+  }
+
+  // The Keychain has no compare-and-set, and `apps login` and `apps logout` run in another process than the bridge that
+  // refreshes the tokens. So the two never write the same item: `oauth` is the owner's (a sign-in writes it, a sign-out deletes
+  // it) and `refresh` holds what a token refresh got, with the SHA-256 of the `oauth` value it came from. A refresh
+  // counts only while that very sign-in is stored, so one that ends late can neither undo a sign-out nor replace a newer sign-in.
+
+  /** Stores the owner's sign-in and returns its mark (see `loadSignIn`). Tokens refreshed from an earlier one no longer count. */
+  async saveOauth(id: string, state: unknown): Promise<string> {
+    const raw = jcs(state)
+    await this.kc.write(`${id}/oauth`, raw)
+    const base = sha256Hex(raw)
+    // tidying only: an old refresh is already dead. One that cannot be read right now stays, as it may be this sign-in's.
+    const { value, damaged } = await this.readRefresh(id).catch(() => ({ value: undefined, damaged: false }))
+    if (damaged || (value && value.base !== base)) await this.kc.delete(`${id}/refresh`).catch(() => undefined)
+    return base
+  }
+
+  /** The `refresh` item. A damaged one holds nothing usable, so it counts as absent; a Keychain that cannot say throws. */
+  private async readRefresh(id: string): Promise<{ value?: Record<string, unknown> | undefined; damaged: boolean }> {
     try {
-      const v: unknown = JSON.parse(raw)
-      return v !== null && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : undefined
-    } catch {
-      return undefined
+      const raw = await this.kc.read(`${id}/refresh`)
+      const value = raw === undefined ? undefined : parseObject(raw)
+      return { value, damaged: raw !== undefined && !value }
+    } catch (e) {
+      if (e instanceof KeychainError && e.kind === 'damaged') return { damaged: true }
+      throw e
     }
   }
 
-  async saveOauth(id: string, state: unknown): Promise<void> {
-    await this.kc.write(`${id}/oauth`, jcs(state))
+  /** The stored sign-in with its latest refresh, and the mark of the sign-in it belongs to. */
+  async loadSignIn(id: string): Promise<{ state: Record<string, unknown>; base: string } | undefined> {
+    const raw = await this.kc.read(`${id}/oauth`)
+    const own = raw === undefined ? undefined : parseObject(raw)
+    if (raw === undefined || !own) return undefined
+    const base = sha256Hex(raw)
+    const key = `${id}/${base}`
+    if (this.unsaved.has(key)) {
+      // a refresh of this very sign-in is being saved, or could not be: finish that first
+      await this.oneAtATime(id, async () => {
+        const state = this.unsaved.get(key)
+        if (state) await this.store(id, base, state).catch(() => undefined)
+      })
+      const state = this.unsaved.get(key)
+      // stored, or refused because the owner signed out or in again meanwhile: read what is there now
+      if (!state) return this.loadSignIn(id)
+      // still not stored: handed out only if the owner is signed in after all that waiting
+      if ((await this.kc.read(`${id}/oauth`)) === raw) return { state, base }
+      this.unsaved.delete(key)
+      return this.loadSignIn(id)
+    }
+    const refreshed = (await this.readRefresh(id)).value
+    const state = refreshed?.base === base ? asObject(refreshed.state) : undefined
+    return { state: state ?? own, base }
   }
 
   async loadOauth(id: string): Promise<Record<string, unknown> | undefined> {
-    const raw = await this.kc.read(`${id}/oauth`)
-    if (raw === undefined) return undefined
-    try {
-      const v: unknown = JSON.parse(raw)
-      return v !== null && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : undefined
-    } catch {
-      return undefined
-    }
+    return (await this.loadSignIn(id))?.state
   }
 
-  /** `apps logout`: the server's `oauth` and `config` items. */
-  async logout(id: string): Promise<void> {
-    // one after the other: two deletes at once each list the keychain while the other writes it, which can empty a listing
-    // (see listPieces). Both are tried; a failure on the first does not leave the second behind, and the first is thrown.
+  /**
+   * What a refresh got and the Keychain has not confirmed, by server and sign-in mark. A server may retire the old refresh token at
+   * once, so this can be the only copy that works. Only `loadSignIn` hands it out, after reading that its sign-in is still stored.
+   */
+  private readonly unsaved = new Map<string, Record<string, unknown>>()
+
+  /** Refresh saves in flight per server: one at a time, so one never clears away what another just stored. */
+  private readonly refreshing = new Map<string, Promise<unknown>>()
+
+  private oneAtATime<T>(id: string, fn: () => Promise<T>): Promise<T> {
+    const result = (this.refreshing.get(id) ?? Promise.resolve()).then(fn, fn)
+    const tail = result.catch(() => undefined)
+    this.refreshing.set(id, tail)
+    void tail.then(() => this.refreshing.get(id) === tail && this.refreshing.delete(id))
+    return result
+  }
+
+  /**
+   * Stores what a token refresh got, only while the sign-in `base` marks is still the stored one. False: the owner signed out or
+   * signed in again, and nothing of it is kept. Throws when the Keychain cannot do it or cannot say: nothing is deleted
+   * then, as that would sign the owner out, and the state is kept for the next `loadSignIn`.
+   */
+  saveRefreshed(id: string, base: string, state: Record<string, unknown>): Promise<boolean> {
+    return this.oneAtATime(id, () => this.store(id, base, state))
+  }
+
+  private async store(id: string, base: string, state: Record<string, unknown>): Promise<boolean> {
+    const key = `${id}/${base}`
+    this.unsaved.set(key, state)
+    const current = async () => {
+      const raw = await this.kc.read(`${id}/oauth`)
+      const same = raw !== undefined && sha256Hex(raw) === base
+      if (!same) this.unsaved.delete(key)
+      return same
+    }
+    if (!(await current())) return false
     let failed: { reason: unknown } | undefined
-    for (const kind of ['oauth', 'config']) {
+    try {
+      await this.kc.write(`${id}/refresh`, jcs({ base, state }))
+    } catch (reason) {
+      failed = { reason } // it may have been stored all the same
+    }
+    // Again after the write: a sign-out deletes `oauth` first and `refresh` after it, so one that lands during the write is
+    // either seen here or deletes the item itself.
+    const still = await current()
+    if (!still) await this.kc.delete(`${id}/refresh`)
+    if (failed) throw failed.reason
+    this.unsaved.delete(key)
+    return still
+  }
+
+  /** `apps logout`: the server's `oauth`, `config` and `refresh` items; `refresh` after `oauth` (see `store`). */
+  async logout(id: string): Promise<void> {
+    // one after the other: deletes at once each list the keychain while the other writes it, which can empty a listing
+    // (see listPieces). All are tried; a failure on one does not leave the next behind, and the first is thrown.
+    let failed: { reason: unknown } | undefined
+    for (const kind of ['oauth', 'config', 'refresh']) {
       try {
         await this.kc.delete(`${id}/${kind}`)
       } catch (reason) {

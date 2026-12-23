@@ -19,10 +19,21 @@ export type Debt = {
   state: DebtState
   nudged_at: number | null
   preview: string
+  /** Since when a job the agent started for the message keeps it from being judged (#2484); null: none does. */
+  held_at?: number | null
+  /** The one "still working" line: 1 asked for by the session's host, 2 posted. */
+  still?: number | null
 }
 
-/** A row older than this is a leftover, not an obligation (the kit hook's own limit). */
+/**
+ * A row this old when a turn STARTS is a leftover of a dead session or a failed turn, not an obligation. (A session in a pane, and the kit hook,
+ * cannot tell a new turn from one that goes on, so there the limit is asked when a SESSION starts.)
+ * It is never asked at the end of a turn: the clock is wall time, so a Mac that slept in the middle of the turn that read the message
+ * would write it off unanswered (#2269).
+ */
 export const DEBT_MAX_AGE_MS = 3 * 3600_000
+/** When a row was last acted on: read, or given its extra pass. Its age counts from here. */
+export const debtTouchedAt = (d: Pick<Debt, 'at' | 'nudged_at'>): number => Math.max(d.at, d.nudged_at ?? 0)
 /** Settled rows stay this long, so a batch Main reads again is never armed twice. */
 export const DEBT_KEEP_MS = 14 * 24 * 3600_000
 const LIVE = "('open','nudged')"
@@ -48,6 +59,20 @@ function prepare(db: Database) {
   db.run(
     "CREATE TABLE IF NOT EXISTS reply_debt (message_id TEXT PRIMARY KEY, session TEXT NOT NULL, thread_id TEXT NOT NULL, at INTEGER NOT NULL, state TEXT NOT NULL, nudged_at INTEGER, preview TEXT NOT NULL DEFAULT '')",
   )
+  const has = new Set(
+    db
+      .query<{ name: string }, []>('PRAGMA table_info(reply_debt)')
+      .all()
+      .map((c) => c.name),
+  )
+  for (const column of ['held_at', 'still']) {
+    if (has.has(column)) continue
+    try {
+      db.run(`ALTER TABLE reply_debt ADD COLUMN ${column} INTEGER`)
+    } catch (e) {
+      if (!/duplicate column/i.test((e as Error).message)) throw e // the other process was first
+    }
+  }
   prepared.add(db)
 }
 
@@ -116,16 +141,30 @@ export class ReplyDebt {
     })
   }
 
-  /** The rows a session still owes, oldest first. Rows past DEBT_MAX_AGE_MS are given up on the way. */
-  owed(session: string): Debt[] {
-    return this.run('owed', [] as Debt[], (db) => {
-      db.query(`UPDATE reply_debt SET state='abandoned' WHERE state IN ${LIVE} AND at < ?`).run(
-        this.now() - DEBT_MAX_AGE_MS,
+  /**
+   * For a turn that starts: the rows the session still owes, oldest first, after its leftovers (past DEBT_MAX_AGE_MS) are given up. Only
+   * its own: another session may be in the middle of a turn the Mac slept through. `heldUntil`: until when a background job held a message
+   * read at that time; its age counts from there (#2484).
+   */
+  owed(session: string, heldUntil: (at: number) => number | null = () => null): Debt[] {
+    return this.run('owed', [] as Debt[], () => {
+      const from = this.now() - DEBT_MAX_AGE_MS
+      const old = this.live(session).filter((d) => Math.max(debtTouchedAt(d), heldUntil(d.at) ?? 0) < from)
+      this.set(
+        old.map((d) => d.message_id),
+        'abandoned',
       )
-      return db
-        .query<Debt, [string]>(`SELECT * FROM reply_debt WHERE session=? AND state IN ${LIVE} ORDER BY at, message_id`)
-        .all(session)
+      return this.live(session)
     })
+  }
+
+  /** The rows a session still owes, oldest first, whatever their age: for a turn that is running or ends. Gives nothing up. */
+  live(session: string): Debt[] {
+    return this.run('live', [] as Debt[], (db) =>
+      db
+        .query<Debt, [string]>(`SELECT * FROM reply_debt WHERE session=? AND state IN ${LIVE} ORDER BY at, message_id`)
+        .all(session),
+    )
   }
 
   /** Every session that has an open or nudged row (the router's pane check). */
@@ -143,6 +182,39 @@ export class ReplyDebt {
       )
       const at = state === 'nudged' ? this.now() : null
       for (const id of ids) q.run(state, at, id)
+    })
+  }
+
+  /** The messages of `session` that wait for a job now: exactly these. */
+  hold(session: string, ids: ReadonlySet<string>): void {
+    this.run('hold', undefined, (db) => {
+      const q = db.query('UPDATE reply_debt SET held_at=? WHERE message_id=?')
+      for (const d of this.live(session)) {
+        const at = ids.has(d.message_id) ? (d.held_at ?? this.now()) : null
+        if (at !== (d.held_at ?? null)) q.run(at, d.message_id)
+      }
+    })
+  }
+
+  /** Asks the router for the "still working" line about these messages. Returns those it is asked for now, for the first time. */
+  askStill(ids: readonly string[]): Debt[] {
+    return this.run('askStill', [] as Debt[], (db) => {
+      const q = db.query(`UPDATE reply_debt SET still=1 WHERE message_id=? AND still IS NULL AND state IN ${LIVE}`)
+      return ids.filter((id) => q.run(id).changes === 1).flatMap((id) => this.get(id) ?? [])
+    })
+  }
+
+  /**
+   * The threads that are to get that line now. Marked here, before it is posted, so it never comes twice; a thread that has it for an
+   * older message still unanswered gets no second one.
+   */
+  takeStill(): string[] {
+    return this.run('takeStill', [] as string[], (db) => {
+      const live = this.owedAll()
+      const asked = live.filter((d) => d.still === 1)
+      const told = new Set(live.filter((d) => d.still === 2).map((d) => d.thread_id))
+      for (const d of asked) db.query('UPDATE reply_debt SET still=2 WHERE message_id=?').run(d.message_id)
+      return [...new Set(asked.map((d) => d.thread_id))].filter((t) => !told.has(t))
     })
   }
 
@@ -164,6 +236,19 @@ export class ReplyDebt {
     this.run('abandon', undefined, (db) => {
       db.query(`UPDATE reply_debt SET state='abandoned' WHERE session=? AND state IN ${LIVE}`).run(session)
     })
+  }
+
+  /**
+   * SDK Main started over: as `abandon`, but a message that waited for a job is told of now. Its turn had ended without an answer, the job
+   * went with the old run, and nothing else would say so.
+   */
+  startOver(session: string): void {
+    const held = this.live(session).filter((d) => d.held_at)
+    this.set(
+      held.map((d) => d.message_id),
+      'due',
+    )
+    this.abandon(session)
   }
 
   get(messageId: string): Debt | undefined {

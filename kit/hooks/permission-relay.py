@@ -87,6 +87,8 @@ def claude_pid():
 
 def build_request(call, req_id):
     req = {"t": "perm", "id": req_id, "tool_name": call["tool_name"], "tool_input": call.get("tool_input", {})}
+    if call["tool_name"] == "AskUserQuestion":
+        req["answer_files"] = True      # answers_of keeps a long answer whole, so the owner may add photos and files to it
     req["pid"] = claude_pid()
     cwd = call.get("cwd")
     if isinstance(cwd, str) and 0 < len(cwd) <= 1000:
@@ -139,14 +141,19 @@ class _NoWatch:
 Watcher = C.Watcher if C else _NoWatch     # the transcript watcher lives in _talos_common.py (this file is at its size limit)
 
 
-def answers_of(raw, tool_input):
-    """{question text: answer} from the bridge's `answers` ({"0": ..., "1": ...}: by the question's POSITION in this input, the bridge's permission/question.ts): only positions THIS input has, each answer one clipped line (its spaces kept)."""
+def answers_of(raw, tool_input, choices=None):
+    """{question text: answer} from the bridge's `answers` ({"0": ..., "1": ...}: by the question's POSITION in this input, the bridge's permission/question.ts): only positions THIS input has. Where `choices` ({"0": 1}: position -> option index) says the owner tapped an option, the answer is that option's label exactly as THIS input has it, and an index it does not have drops the answer. Anything else (the owner's own words, the bridge's "no answer yet") is one clipped line, its spaces kept."""
     qs = tool_input.get("questions") if isinstance(tool_input, dict) else None
     out = {}
     if isinstance(raw, dict) and isinstance(qs, list):
         for k, v in raw.items():
             if isinstance(k, str) and k.isdigit() and int(k) < len(qs) and isinstance(qs[int(k)], dict) and isinstance(qs[int(k)].get("question"), str) and isinstance(v, str) and v.strip():
-                out[qs[int(k)]["question"]] = " ".join(v.strip().splitlines())[:500]   # line breaks become one space each; spaces inside the answer stay as typed
+                if isinstance(choices, dict) and k in choices:
+                    c, opts = choices[k], qs[int(k)].get("options")
+                    if type(c) is int and isinstance(opts, list) and 0 <= c < len(opts) and isinstance(opts[c], dict) and isinstance(opts[c].get("label"), str):
+                        out[qs[int(k)]["question"]] = opts[c]["label"]
+                    continue
+                out[qs[int(k)]["question"]] = " ".join(v.strip().splitlines())[:4000]   # line breaks become one space each; spaces inside the answer stay as typed
     return out
 
 
@@ -184,7 +191,8 @@ def ask_bridge(req, deadline, parent, watcher):
         C and C.on_over(sock, req)        # a stop from Claude Code (SIGTERM/SIGHUP) is told to the hub before the hook exits (set before the request goes out)
         sock.sendall(line); req["_out"] = req["_ever"] = True; C and C.trace("sent")      # the request is out whole: only now may a stop be told to the hub (the trace shows it)
         buf = b""
-        while b"\n" not in buf and len(buf) < 16384:     # room for a deny with the owner's 400-character note (~5 KB as escapes)
+        cap = 16384 + (len(line) if req.get("tool_name") == "AskUserQuestion" else 0)     # room for a deny with the owner's 400-character note (~5 KB as escapes); a question's answer may also carry the labels this hook sent
+        while b"\n" not in buf and len(buf) < cap:
             left = deadline - time.monotonic()
             if left <= 0:
                 return C.ended(sock, req, "timeout") if C else None
@@ -215,7 +223,7 @@ def ask_bridge(req, deadline, parent, watcher):
     d = msg.get("decision")
     req["_notes"], req["_session"] = (C.deny_notes(msg) if d == "deny" and C else []), (C.session_chosen(msg, d, req) if C else False)   # note: deny only; session: allow only
     if d == "answer" and req.get("tool_name") == "AskUserQuestion":      # an answer means nothing for any other tool
-        req["_answers"] = answers_of(msg.get("answers"), req.get("tool_input"))      # an AskUserQuestion's answers: the phone's tap, or the bridge's "no answer yet"
+        req["_answers"] = answers_of(msg.get("answers"), req.get("tool_input"), msg.get("choices"))      # an AskUserQuestion's answers: the phone's tap, or the bridge's "no answer yet"
         return "answer" if req["_answers"] else None
     return d if d in ("allow", "deny") else None
 

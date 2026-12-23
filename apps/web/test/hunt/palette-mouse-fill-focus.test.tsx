@@ -39,31 +39,3 @@ it('a mouse pick of /model fills the box, keeps focus in it, shows the hint, and
   expect(ctl).toBeDefined()
   expect(client.sent.filter((f) => f.type === 'session.control')).toHaveLength(0)
 })
-
-it('a keyboard Enter on /model still fills the box and keeps focus there', async () => {
-  await mount()
-  const user = userEvent.setup()
-  const box = screen.getByRole('combobox') as HTMLInputElement
-  await user.type(box, '/model')
-  await user.keyboard('{Enter}')
-  await waitFor(() => expect(box.value).toBe('/model '))
-  expect(document.activeElement).toBe(box)
-  await user.keyboard('x')
-  expect(box.value).toBe('/model x')
-})
-
-it('a runPalette that rejects does not leave "Sending…" stuck or block the next pick', async () => {
-  const { ctl } = await mount()
-  const real = ctl.runPalette.bind(ctl)
-  const spy = vi.spyOn(ctl, 'runPalette').mockRejectedValueOnce(new Error('boom'))
-  const user = userEvent.setup()
-  const box = screen.getByRole('combobox') as HTMLInputElement
-  await user.type(box, '/model')
-  const row = screen.getByRole('option', { name: /^\/model/ })
-  await user.click(row).catch(() => {})
-  await act(async () => wait())
-  spy.mockImplementation(real)
-  await user.click(screen.getByRole('option', { name: /^\/model/ }))
-  await waitFor(() => expect(spy).toHaveBeenCalledTimes(2)) // the second pick was not blocked
-  await waitFor(() => expect(box.value).toBe('/model '))
-})

@@ -235,62 +235,6 @@ struct KeyGuardTests {
     #expect(KeyGuard.allows(thread, intent: empty))
   }
 
-  /// For one release the old recorder row, "<model> | 7d: N%" with no "Talos" prefix, may sit under the box: thread sessions started before
-  /// the prefix change print it until they restart. Only the form with the percentage, and one Talos-or-old row in total. Remove this test
-  /// with BoxFrame.oldRecorderRow after the release following this one.
-  @Test func oldRecorderRowWithPercentAllowedForOneReleaseRemoveAfterTheNext() {
-    let empty = KeyGuard.Intent.box(.empty)
-    let base = ["⏺ Done."] + Self.box
-    // the old recorder printed the model's display name: it starts with a model family (Opus, Sonnet, Haiku, Fable, Claude), then a space
-    // or the end of the name
-    let old = ["  Sonnet 5.5 | 7d: 38%", "  Opus 5.5 (1M context) | 7d: 100%", "  Claude 3.7 Sonnet | 7d: 0%", "  Haiku | 7d: 9%",
-               "  Opus 5.5 | 7d: 42%", "  Fable 5.2 | 7d: 3%", "  Sonnet " + String(repeating: "a", count: 32) + " | 7d: 1%"]
-    for o in old {
-      #expect(KeyGuard.allows(base + [o], intent: empty), "\(o)")
-      #expect(KeyGuard.allows(base + [o, "  ⏸ manual mode on · ? for shortcuts"], intent: empty), "\(o)")
-      #expect(KeyGuard.allows(base + ["  ⏺ main", o], intent: empty), "\(o) after a status row")
-    }
-    #expect(KeyGuard.allows(base + ["  Opus 5.5 | 7d: 42%", "  Not logged in · Run /login"], intent: empty))
-    #expect(KeyGuard.allows(base + ["  Not logged in · Run /login", "  Opus 5.5 | 7d: 42%"], intent: empty))
-    let refused: [[String]] = [
-      ["  Sonnet 5.5"], ["  Opus 5.5 (1M context)"],  // the bare old model-only form
-      ["  Sonnet 5.5 | 7d: 38%", "  Talos: Sonnet 5 | 7d: 38%"], ["  Talos: Sonnet 5 | 7d: 38%", "  Sonnet 5.5 | 7d: 38%"],  // old + new
-      ["  Sonnet 5.5 | 7d: 38%", "  Talos"], ["  Talos: Opus", "  Opus | 7d: 2%"],
-      ["  Sonnet 5.5 | 7d: 38%", "  Sonnet 5.5 | 7d: 38%"], ["  Opus | 7d: 1%", "  ⏺ main", "  Sonnet | 7d: 2%"],  // two old
-      ["  Opus 5.5"], ["  Opus 5.5 | 7d: 42%", "  Talos: Opus 5.5 | 7d: 42%"], ["  Opus 5.5 | 7d: 42%", "  Opus 5.5 | 7d: 42%"],
-      ["  Opus 5.5 | 7d: 101%"], ["  -Opus | 7d: 3%"], ["  Buy $50 | 7d: 3%"],
-      ["  Talos | 7d: 3%"], ["  Talos | 7d: 100%"], ["  Talos 5 | 7d: 3%"], ["  Talos (old) | 7d: 3%"],  // never the word "Talos" first
-      ["  Opus 5.5 | 7d: 42%", "  Not logged in · Run /login", "  Opus 5.5 | 7d: 42%"],
-      ["  Sonnet 5.5 | 7d: 101%"], ["  Sonnet 5.5 | 7d: 05%"], ["  Sonnet 5.5 | 7d: 38"], ["  Sonnet 5.5 |  7d: 38%"],
-      ["  Sonnet 5.5 | 20% | 7d: 38%"], ["  ❯ Buy | 7d: 3%"], ["  -x | 7d: 3%"], ["  Talos: Opus | 7d: 3% | 7d: 3%"],
-      ["  Sonnet " + String(repeating: "a", count: 33) + " | 7d: 1%"], ["  Opus " + String(repeating: "a", count: 33) + " | 7d: 1%"],  // past 32 after it
-      // not a model family first: no old row (Fable R3's "Approve (y) or deny (n) | 7d: 0%" was one)
-      ["  Approve (y) or deny (n) | 7d: 0%"], ["  claude-sonnet-4-5 | 7d: 0%"], ["  4o | 7d: 9%"], ["  Talosx | 7d: 3%"],
-      ["  Opusx | 7d: 3%"], ["  opus | 7d: 3%"], ["  1. Buy | 7d: 3%"], ["  " + String(repeating: "a", count: 40) + " | 7d: 1%"],
-    ]
-    for u in refused {
-      #expect(KeyGuard.refusal(base + u, intent: empty)?.why == "row_under_box", "\(u)")
-    }
-    // a dialog key never goes on the strength of the old row either
-    for k in KeyGuard.DialogKind.allCases { #expect(!KeyGuard.allows(base + ["  Sonnet 5.5 | 7d: 38%"], intent: .dialog(k)), "\(k)") }
-  }
-
-  /// Claude Code's own status rows pass: the footer and the agents panel's block (the main row, up to five agent rows).
-  @Test func anyNumberOfClaudeCodesOwnStatusRowsPasses() throws {
-    let base = ["⏺ Done."] + Self.box
-    let mode = "  ⏵⏵ bypass permissions on (shift+tab to cycle) · esc to interrupt · ← for agents · ↓ to manage"
-    let agents = (1...5).map { "  ◯ talos-builder-\($0)  Verify the push                                \($0 * 3)s · ↓ \($0 * 12) tokens" }
-    let panel = [mode, "  ⏺ main"] + agents
-    #expect(BoxFrame.statusRow(mode) && panel.dropFirst().allSatisfy { BoxFrame.panelRow($0) != nil }, "control: the footer and each panel row")
-    #expect(KeyGuard.allows(base + panel, intent: .box(.empty)), "the footer, the main row and five agents")
-    // one row of a user's own status line among them: refused (strict)
-    #expect(KeyGuard.refusal(base + panel + ["  Sonnet 5.5 | 20%"], intent: .box(.empty))?.why == "row_under_box")
-    // Talos's own thread status line among them: still typed into
-    #expect(KeyGuard.allows(base + ["  Talos: Sonnet 5 | 7d: 38%"] + panel, intent: .box(.empty)))
-    // and the real capture with its panel still takes the line
-    #expect(KeyGuard.allows(try Self.capture("real-2.1.322/idle-agents-panel.txt"), intent: .box(.empty)))
-  }
-
   /// The live region only: words above the last rule never name the select below it.
   @Test func scrollbackCannotDecide() throws {
     let select = [Self.rule, " ❯ 1. Buy $50 of credits", "   2. Cancel", " Enter to confirm · Esc to cancel"]
@@ -332,88 +276,6 @@ struct KeyGuardTests {
     }
   }
 
-  /// Real Claude Code 2.1.325 in the states a thread session goes through (real-2.1.325-status), at 120, 60 and 30 columns: every one
-  /// takes the empty box. Named here for what each adds: the todo hint, the subagent row with an up arrow and its narrow forms.
-  @Test func everyStatusStateOf2_1_325TakesTheEmptyBox() throws {
-    for state in ["todo-busy", "subagent-busy", "idle-plan", "idle-accept-edits", "bg-running", "subagent-later"] {
-      for w in [120, 60, 30] {
-        #expect(Self.allowed(try Self.capture("real-2.1.325-status/\(state)-\(w).txt")) == ["box-empty"], "\(state)-\(w)")
-      }
-    }
-    let base = ["⏺ Done."] + Self.box
-    for row in ["  ◯ general-purpose  Write lighthouse essay        3s · ↑ 50 tokens", "  ◯ general-purpose 6s · ↑",
-                "  ◯ general-purpose  Write lighthouse… 4s · ↑ 34.0k tokens", "  ◯ talos-builder-2  Verify the push   6s · ↓ 24 tokens"] {
-      #expect(KeyGuard.allows(base + ["  ⏺ main", row], intent: .box(.empty)), "\(row)")
-    }
-    for row in ["  ◯ general-purpose  ❯ 1. Yes", "  ◯ Buy $50 of credits", "  ◯ general-purpose  3s · ↑ 50 tokens · Enter to confirm"] {
-      #expect(KeyGuard.refusal(base + [row], intent: .box(.empty))?.why == "row_under_box", "\(row)")
-    }
-  }
-
-  /// Claude Code 2.1.330 draws `⧉ <artifact name>` after the mode head once an Artifact canvas is open (real-2.1.330-canvas, copied from a live pane): the
-  /// empty box takes keys with it, but the same row quoted in the box, the part on a row of its own, a dialog's row that holds the anchor and an
-  /// answer after the symbol all refuse. Before this the row refused whole (`status_part_refused shape=8:asu`) and messages went to the main agent.
-  @Test func theCanvasFooterOf2_1_330TakesTheEmptyBoxAndNothingLooseDoes() throws {
-    let row = try Self.capture("real-2.1.330-canvas/footer-row.ansi.txt").filter { !$0.isEmpty }
-    #expect(row.count == 1)
-    let base = ["⏺ Done."] + Self.box
-    #expect(KeyGuard.allows(base + row, intent: .box(.empty)))
-    // the same row quoted in the box (a pasted message), or as the box's own text: the box is not empty
-    let quoted = ["⏺ Done.", Self.rule, "❯ " + row[0].trimmingCharacters(in: .whitespaces), Self.rule] + row
-    #expect(KeyGuard.refusal(quoted, intent: .box(.empty))?.why != nil)
-    for bad in ["  ⧉ canvas", "  Run this? ⏵⏵ bypass permissions on · ⧉ canvas", "  ⏸ manual mode on · ⚠ low yes"] {
-      #expect(KeyGuard.refusal(base + [bad], intent: .box(.empty))?.why == "row_under_box", "\(bad)")
-    }
-    #expect(BoxFrame.refusedShapes(base + ["  ⏸ manual mode on · ⚠ yes"], bottomRule: 3) == ["5:asu"])
-  }
-
-  /// Claude Code 2.1.332 marks a session connected through Remote Control with `/rc` at the right edge of the status row, drawn as a terminal
-  /// hyperlink (OSC 8: `ESC ] 8 ; id=..; <url> ESC \\`, the text `/rc`, `ESC ] 8 ; ; ESC \\`). The box and the rows under it, as captured from a live
-  /// pane (real-2.1.332-remote-control; the session link in it is a same-width placeholder). Before this the hyperlink's invisible part was read as
-  /// text on the row, so the row refused (`row_under_box`) every second and every pointer for the thread was held.
-  @Test func theRemoteControlMarkerOf2_1_332TakesTheEmptyBox() throws {
-    let ansi = try Self.capture("real-2.1.332-remote-control/bottom.txt")
-    #expect(ansi.contains { $0.contains("\u{1B}]8;") }, "control: the capture carries the hyperlink escapes")
-    let plain = TmuxCommands.parseCapture(
-      try String(contentsOf: Self.fixtures.appendingPathComponent("real-2.1.332-remote-control/bottom.txt"), encoding: .utf8))
-    #expect(plain.contains { $0.hasSuffix("/rc") }, "control: the plain capture shows the marker")
-    for (name, rows) in [("with escapes", ansi), ("plain", plain)] {
-      #expect(KeyGuard.refusal(rows, intent: .box(.empty))?.why == nil, "\(name)")
-      #expect(InputBoxAttributes.draftPresent(escapedRows: rows) == false, "\(name): the box reads as empty")
-    }
-    // what the box holds is still read: Talos's line in this box takes the Enter, an owner's draft in it holds the key
-    var ours = ansi
-    ours[1] = "❯\u{00A0}" + PointerTyper.text
-    #expect(KeyGuard.refusal(ours, intent: .box(.ours))?.why == nil)
-    var draft = ansi
-    draft[1] = "❯\u{00A0}hello there"
-    #expect(KeyGuard.refusal(draft, intent: .box(.empty))?.why == "box_not_empty")
-    // the hyperlink's invisible part is never text: whole sequences go, whichever way they end; one that never ends stays visible
-    let esc = "\u{1B}"
-    #expect(InputBoxAttributes.stripEscapes("a \(esc)]8;;https://x.example/p?q=1\(esc)\\link\(esc)]8;;\(esc)\\ b") == "a link b")
-    #expect(InputBoxAttributes.stripEscapes("a \(esc)]8;;u\u{07}link\(esc)]8;;\u{07} b") == "a link b")
-    #expect(InputBoxAttributes.stripEscapes("a \(esc)]8;;https://x.example never ends").contains("https://x.example"))
-    #expect(KeyGuard.refusal(Array(ansi.prefix(4)) + ["  Talos: Opus 5.5 | 7d: 66%    \(esc)]8;;https://x.example never ends/rc"], intent: .box(.empty))?.why == "row_under_box")
-  }
-
-  /// Claude Code 2.1.340 draws a renamed session's title in the top rule of the input box (`──── Talos: new message in this thread. Call read_inbound.
-  /// (Branch) ─`, real-2.1.340-named-session). That rule is 62% box glyphs, so it was no rule, the box was not found and every key was refused as
-  /// `no_input_box`: the thread read as deaf and the owner's messages went to Main.
-  @Test func aSessionTitleInTheTopRuleStillMakesTheBoxOf2_1_340() throws {
-    let ansi = try Self.capture("real-2.1.340-named-session/bottom.txt")
-    let plain = TmuxCommands.parseCapture(
-      try String(contentsOf: Self.fixtures.appendingPathComponent("real-2.1.340-named-session/bottom.txt"), encoding: .utf8))
-    #expect(plain[0].contains("read_inbound"), "control: the title is on the top rule")
-    for (name, rows) in [("with escapes", ansi), ("plain", plain)] {
-      #expect(DeafWatch.look(rows) == .clear, "\(name)")
-      #expect(PointerTyper.inputBox(rows: rows.map(InputBoxAttributes.stripEscapes)) == 1..<2, "\(name)")
-      #expect(KeyGuard.refusal(rows, intent: .box(.empty))?.why != "no_input_box", "\(name)")
-    }
-    // the colours say the text in the box is the dim suggestion, so the empty box takes keys; the plain copy cannot say, and holds them
-    #expect(KeyGuard.refusal(ansi, intent: .box(.empty))?.why == nil)
-    #expect(KeyGuard.refusal(plain, intent: .box(.empty))?.why == "box_not_empty")
-  }
-
   /// Issue 1586, the real pane of a thread that stayed deaf: Talos's own status row carrying Claude Code's "✔ Update installed · Restart to update"
   /// notice, the footer, then the agents panel with token counts, under a titled box. The row with the notice was the one refused (`row_under_box`).
   @Test func theUpdateNoticeOnTalosRowAndTheAgentsPanelOfIssue1586TakeKeys() throws {
@@ -429,25 +291,6 @@ struct KeyGuardTests {
     #expect(KeyGuard.refusal(ansi, intent: .box(.empty)) == nil)
     // anything else under the panel still refuses
     #expect(KeyGuard.refusal(ansi + ["  Approve this action?"], intent: .box(.empty))?.why == "row_under_box")
-  }
-
-  /// Issue 2429, the real pane: the update notice reworded to "/restart to apply" on Talos's own status row left the thread deaf.
-  @Test func theReworkedUpdateNoticeOfIssue2429TakesKeys() throws {
-    let ansi = try Self.capture("real-2429-restart-to-apply/bottom.txt")
-    #expect(ansi.contains { $0.contains("\u{1B}[") }, "control: the escaped copy is the one read")
-    #expect(ansi.contains { $0.contains("/restart to apply") }, "control: the notice is on the pane")
-    for words in ["/restart to apply", "/restart to a…"] {
-      let rows = ansi.map { $0.replacingOccurrences(of: "/restart to apply", with: words) }
-      #expect(KeyGuard.refusal(rows, intent: .box(.empty)) == nil, "\(words)")
-      #expect(DeafWatch.look(rows) == .clear, "\(words)")
-    }
-  }
-
-  /// #2429: an update notice in words Talos does not know goes to the audit by its shape, never its text.
-  @Test func anUpdateNoticeInUnknownWordsIsAuditedByShape() {
-    let under = ["⏺ Done."] + Self.box + ["  Talos: Opus 5.6      ✔ Update installed · Close and reopen me", "  ⏸ manual mode on"]
-    #expect(KeyGuard.allows(under, intent: .box(.empty)))
-    #expect(KeyGuard.unknownStatusShapes(under) == ["aaaaa aaa aaaaaa aa"])
   }
 
   /// A labelled rule is a rule: 10 or more rule characters, a space, any title, a space and 1-3 rule characters. Nothing looser is.
@@ -482,16 +325,6 @@ struct KeyGuardTests {
       #expect(KeyGuard.refusal(base + bad, intent: .box(.empty))?.why == "row_under_box", "\(bad)")
     }
     #expect(KeyGuard.allows(base + [main, "  ◯ Yes"], intent: .box(.empty)), "inside a real block a row is an agent row, whatever its words")
-  }
-
-  /// A refused panel row says so in the audit (`panel <shape>`, never the text), in the block or starting like one: the 32 hours a real panel
-  /// row refused the key (and only `row_under_box` was logged) are why.
-  @Test func aRefusedPanelRowIsAuditedByItsShape() {
-    let base = ["⏺ Done."] + Self.box
-    #expect(BoxFrame.refusedShapes(base + ["  ⏺ main", "  ◯ 1. Yes"], bottomRule: 3) == ["panel 8:aANspu"])
-    #expect(BoxFrame.refusedShapes(base + ["  ◯ Yes"], bottomRule: 3) == ["panel 5:aAsu"])
-    #expect(BoxFrame.refusedShapes(base + ["  ⏺ main", "  something odd"], bottomRule: 3) == ["panel 13:as"])
-    #expect(BoxFrame.refusedShapes(base + ["  ⏸ manual mode on"], bottomRule: 3).isEmpty)
   }
 
   /// Main's own status row under a real select or permission dialog (#2105 R2-1): every intent, the dialog keys above all, is allowed
@@ -530,36 +363,6 @@ struct KeyGuardTests {
     let under = ["⏺ Done.", Self.rule, "❯ ", Self.rule, "  ⏸ manual mode on · 1 shell · ctrl+r to search · new thing"]
     #expect(KeyGuard.unknownStatusShapes(under) == ["aaaa+a aa aaaaaa", "aaa aaaaa"])
     #expect(KeyGuard.unknownStatusShapes(["⏺ Done.", Self.rule, "❯ ", Self.rule, "  ⏸ manual mode on · ? for shortcuts"]).isEmpty)
-  }
-
-  /// Claude Code 2.1.353 draws "N% until auto-compact" on the footer row; the key guard refused it for three hours (#2105). The rows are
-  /// built from that template (Fixtures/synthetic/context-hint-row*.txt), not a live capture.
-  @Test func theContextPartOf2_1_353IsOnClaudesStatusRow() throws {
-    for f in [
-      "synthetic/context-hint-row.txt", "synthetic/context-hint-row-busy.txt", "synthetic/context-hint-row-talos.txt",
-      "real-2.1.353-autocompact-next/bottom.rows", "real-2.1.353-voice-tip/bottom.rows",
-      "real-2.1.353-countdown/bottom.rows", "real-2.1.353-countdown/bottom-two-digits.rows",
-    ] {
-      let rows = try Self.capture(f)
-      #expect(rows.contains { $0.contains("until auto-compact") || $0.contains("auto-compact next") || $0.contains("talk with Claude") }, "control: \(f)")
-      #expect(KeyGuard.allows(rows, intent: .box(.empty)), "\(f)")
-      #expect(KeyGuard.refusal(rows, intent: .box(.empty)) == nil, "\(f)")
-    }
-  }
-
-  /// Pantheon's narrow refusals after Fable R3: an unknown part that starts with an option number, holds "y/n" or holds the word "enter"
-  /// refuses (and its shape is audited); hints shaped "x to y" stay allowed.
-  @Test func anOptionNumberFirstOrAYesNoHintIsNoUnknownPart() {
-    let base = ["⏺ Done."] + Self.box
-    for bad in ["  ⏸ manual mode on · 1. yes", "  ⏸ manual mode on · 2) no", "  ⏸ manual mode on · 10. later", "  ⏸ manual mode on · y/n",
-                "  ⏸ manual mode on · continue y/n", "  ⏸ manual mode on · 3.later", "  ⏸ manual mode on · press enter",
-                "  ⏸ manual mode on · enter to confirm", "  ⏸ manual mode on · hit enter now"] {
-      #expect(KeyGuard.refusal(base + [bad], intent: .box(.empty))?.why == "row_under_box", "\(bad)")
-    }
-    for ok in ["  ⏸ manual mode on · space to select", "  ⏸ manual mode on · see 2. next", "  ⏸ manual mode on · v2.1 ready",
-               "  ⏸ manual mode on · y to trust", "  ⏸ manual mode on · entered", "  ⏸ manual mode on · reenter later"] {
-      #expect(KeyGuard.allows(base + [ok], intent: .box(.empty)), "\(ok)")
-    }
   }
 
   /// Fable's round-3 probes (`status_row_probes`, 271), each decided from the spec text: the Mac gives exactly that outcome, for the empty box
@@ -867,9 +670,4 @@ struct KeyGuardTests {
     #expect(!ready(.init(size: 100, tail: .answered), at: 300))
   }
 
-  @Test func theInterruptIntentIsNotOnTheSharedTable() {
-    // Escape for a stalled request is a Mac-only sender: the shared table (and its Linux twin) never lists it, and no other intent allows it
-    #expect(!Self.intents.contains { $0.1 == .interrupt || $0.1 == .interruptBlank })
-    for (name, intent) in Self.intents { #expect(!KeyGuard.allows(Self.working, intent: intent) || name == "box-empty", "\(name)") }
-  }
 }

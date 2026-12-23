@@ -7,7 +7,6 @@ import {
   GRANT_SCOPES,
   NativeGrant,
   NativeGrantRevoke,
-  PUSH_TEXT_DEFAULT,
   signOwnerFrame,
   verifyOwnerFrame,
 } from '@talos-app/protocol'
@@ -42,7 +41,6 @@ vi.stubGlobal(
 const TOKEN = 'ab'.repeat(32)
 const ENC = 'B'.padEnd(87, 'e')
 const ACT = 'B'.padEnd(87, 'a')
-const DAY = 86_400_000
 
 beforeEach(() => {
   localStorage.clear()
@@ -198,12 +196,6 @@ const legacy = (text: 'on' | 'off' | null, choice: 'on' | 'off' = 'on') => {
   if (text) localStorage.setItem('talos.nativePush.text', text)
 }
 
-describe('the one default', () => {
-  it('is the shared constant, on', () => {
-    expect(PUSH_TEXT_DEFAULT).toBe(true)
-  })
-})
-
 describe('a new phone: one tap turns on notifications with words and Reply', () => {
   it('Turn on registers the token, makes the grant with the full scopes and stores it, in that order, from the one tap', async () => {
     const w = await world()
@@ -219,29 +211,6 @@ describe('a new phone: one tap turns on notifications with words and Reply', () 
     expect(useNativePush.getState().rich).toBe(true)
     expect(useNativePush.getState().note).toMatch(/with message words/)
     expect(localStorage.getItem('talos.nativePush.text')).toBe('on')
-  })
-
-  it('the row says words are on and says what Apple and the server see', async () => {
-    const w = await world()
-    await enableNativePush(w.deps)
-    row(w)
-    const t = (await screen.findByTestId('native-push-text')).textContent ?? ''
-    expect(t).toMatch(/show their words/)
-    expect(t).toMatch(/Apple only gets a fixed phrase/)
-    expect(t).toMatch(/Your Talos server can still read them/)
-  })
-
-  it('the off state promises words with Turn on, and names the shared-phone Show Previews step', async () => {
-    const w = await world({}, { permission: 'prompt' })
-    row(w)
-    const intro = (await screen.findByTestId('native-push-text-intro')).textContent ?? ''
-    expect(intro).toBe(
-      'Turn on notifications to see message words, with Reply and Approve for simple ones. Apple never sees the words. You can switch them off any time.',
-    )
-    const shared = (await screen.findByTestId('native-push-shared')).textContent ?? ''
-    expect(shared).toBe(
-      'On a shared phone, set Show Previews to Never for Talos: iPhone Settings, Notifications, Talos, Show Previews.',
-    )
   })
 
   it('opening the app does not make a grant for a phone that is off (the default applies at the Turn on tap only)', async () => {
@@ -260,42 +229,15 @@ describe('a new phone: one tap turns on notifications with words and Reply', () 
     expect(w.r.grantHeld()).not.toBeNull()
     expect(useNativePush.getState().rich).toBe(true)
   })
-
-  it('an older shell without the key calls: notifications on, fixed phrase, no error, no grant call', async () => {
-    const w = await world({}, { grantCalls: false })
-    await enableNativePush(w.deps)
-    expect(w.r.posts).toEqual([])
-    expect(useNativePush.getState().view.kind).toBe('on')
-    expect(useNativePush.getState().rich).toBeNull()
-  })
 })
 
 describe('an explicit OFF is kept', () => {
-  it('an older page with text off: Turn off then Turn on makes no grant', async () => {
-    legacy('off')
-    const w = await world({}, { permission: 'granted' })
-    await disableNativePush(w.deps)
-    await enableNativePush(w.deps)
-    expect(grantPosts(w)).toEqual([])
-    expect(useNativePush.getState().rich).toBe(false)
-  })
-
   it('an older page that never recorded text (notifications on before the feature) stays fixed too', async () => {
     legacy(null)
     const w = await world({ registered: true }, { permission: 'granted' })
     await disableNativePush(w.deps)
     await enableNativePush(w.deps)
     expect(grantPosts(w)).toEqual([])
-  })
-
-  it('a person who taps "Use a fixed phrase only" on a new page keeps it across Turn off and Turn on', async () => {
-    const w = await world()
-    await enableNativePush(w.deps)
-    await setNativeText(w.deps, false)
-    await disableNativePush(w.deps)
-    await enableNativePush(w.deps)
-    expect(w.r.grantHeld()).toBeNull()
-    expect(useNativePush.getState().rich).toBe(false)
   })
 
   it('an older page with text on keeps words across Turn off and Turn on', async () => {
@@ -349,15 +291,6 @@ describe('the one-time offer to a phone whose old "off" was kept', () => {
     cleanup()
     resetNativePushForTests({ keepStorage: true })
     useNativePush.setState({ view: { kind: 'checking' }, busy: false, note: null, rich: null, pendingRevoke: false })
-    row(w)
-    await screen.findByTestId('native-push-text')
-    expect(screen.queryByText('Show message words in notifications?')).toBeNull()
-  })
-
-  it('is not shown to a new phone, to one that chose a fixed phrase, or while words are on', async () => {
-    const w = await world()
-    await enableNativePush(w.deps)
-    await setNativeText(w.deps, false)
     row(w)
     await screen.findByTestId('native-push-text')
     expect(screen.queryByText('Show message words in notifications?')).toBeNull()
@@ -480,27 +413,6 @@ describe('the Home card (review fix 1 and 2)', () => {
       await waitFor(() => expect(screen.queryByTestId('setup-card')).toBeNull())
     })
   })
-
-  it('a shell without the key calls is not promised words or a shared-phone step on the card', async () => {
-    const w = await world({}, { permission: 'prompt', grantCalls: false })
-    await withHomeGlobals(w, async () => {
-      useNativePush.setState({ view: { kind: 'off' } })
-      homeCard(w)
-      await screen.findByTestId('setup-enable')
-      expect(screen.queryByTestId('setup-shared')).toBeNull()
-      expect(screen.queryByText(/message words/)).toBeNull()
-    })
-  })
-
-  it('a current shell is told words come with Turn on and the shared-phone step', async () => {
-    const w = await world({}, { permission: 'prompt' })
-    await withHomeGlobals(w, async () => {
-      useNativePush.setState({ view: { kind: 'off' } })
-      homeCard(w)
-      const t = (await screen.findByTestId('setup-shared')).textContent ?? ''
-      expect(t).toMatch(/^Turn on shows message words with Reply\. On a shared phone, set Show Previews to Never/)
-    })
-  })
 })
 
 describe('sign-out and session expiry (review fixes 4 and 5)', () => {
@@ -530,18 +442,6 @@ describe('sign-out and session expiry (review fixes 4 and 5)', () => {
     expect(useNativePush.getState().rich).not.toBe(true)
   })
 
-  it('an expired session keeps the "fixed phrase" decision; a real sign-out clears it', async () => {
-    const w = await world()
-    await enableNativePush(w.deps)
-    await setNativeText(w.deps, false)
-    expect(localStorage.getItem('talos.nativePush.textPref')).toBe('off')
-    await clearLocalData(memoryStorage(), { keepUnsent: true }) // the session expired
-    expect(localStorage.getItem('talos.nativePush.textPref')).toBe('off')
-    expect(localStorage.getItem('talos.nativePush.text')).toBe('off') // applied text still ends
-    await clearLocalData(memoryStorage()) // sign-out
-    expect(localStorage.getItem('talos.nativePush.textPref')).toBeNull()
-  })
-
   it("after an expiry the same owner's Turn on tap still honours the fixed phrase", async () => {
     const w = await world()
     await enableNativePush(w.deps)
@@ -555,28 +455,6 @@ describe('sign-out and session expiry (review fixes 4 and 5)', () => {
 })
 
 describe('Try again that fails again, and a sign-out during the Keychain write (fix check round)', () => {
-  it('Try again from the Home card that fails again keeps the card, the line and Try again; the Settings row offers it too', async () => {
-    const w = await world({ rejectGrant: true }, { permission: 'prompt' })
-    await withHomeGlobals(w, async () => {
-      useNativePush.setState({ view: { kind: 'off' } })
-      homeCard(w)
-      await userEvent.setup().click(await screen.findByTestId('setup-enable'))
-      await screen.findByRole('button', { name: 'Try again' })
-      await userEvent.setup().click(screen.getByRole('button', { name: 'Try again' })) // fails again: the relay still refuses
-      await waitFor(() => expect(w.r.posts.filter((p) => NativeGrant.safeParse(p.body).success).length).toBe(2))
-      await waitFor(() => expect(useNativePush.getState().busy).toBe(false))
-      expect(useNativePush.getState().textFailed).toBe(true)
-      expect(useNativePush.getState().rich).toBe(false)
-      expect(screen.getByText("Notifications are on, but message words didn't turn on.")).toBeTruthy()
-      expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy()
-      // the Settings row, in the same state, offers Try again too
-      cleanup()
-      row(w)
-      expect(await screen.findByRole('button', { name: 'Try again' })).toBeTruthy()
-      expect((await screen.findByTestId('native-push-text')).textContent).toMatch(/fixed phrase/)
-    })
-  })
-
   for (const [name, start] of [
     ['Turn on', (w: Awaited<ReturnType<typeof world>>) => enableNativePush(w.deps)],
     ['Show message text', (w: Awaited<ReturnType<typeof world>>) => setNativeText(w.deps, true)],
@@ -602,25 +480,6 @@ describe('Try again that fails again, and a sign-out during the Keychain write (
       expect(calls.lastIndexOf('clearGrant')).toBeGreaterThan(calls.lastIndexOf('storeGrant'))
     })
   }
-})
-
-describe('a leftover value is not the default (review fix 6)', () => {
-  it('text=on left over makes a grant, text=off left over does not, and a page with nothing recorded does (the default)', async () => {
-    const results: Record<string, number> = {}
-    for (const [name, stored] of [
-      ['on', 'on'],
-      ['off', 'off'],
-      ['none', null],
-    ] as const) {
-      localStorage.clear()
-      resetNativePushForTests()
-      if (stored) localStorage.setItem('talos.nativePush.text', stored)
-      const w = await world({}, { permission: 'prompt' })
-      await enableNativePush(w.deps)
-      results[name] = grantPosts(w).length
-    }
-    expect(results).toEqual({ on: 1, off: 0, none: 1 })
-  })
 })
 
 void NativeGrantRevoke

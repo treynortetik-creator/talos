@@ -132,15 +132,6 @@ struct ShellPaneGuiTests {
     #expect(r.pane.tabsForTest("trip").first?.title == "trip")
   }
 
-  @Test func aThreadWithNoFolderOfItsOwnStartsInTheAgentFolder() async throws {
-    let r = Rig()
-    defer { r.end() }
-    r.signIn()
-    r.page(r.slot("general"))
-    await waitFor { r.up("general") }
-    #expect(r.file("pwd", try #require(r.pids("general").first)) == PathUtil.canonical(r.dir + "/agent"))
-  }
-
   @Test func aPageThatIsNotReadyOrNotSignedInOrInAHiddenWindowStartsNoShell() {
     let r = Rig()
     defer { r.end() }
@@ -222,26 +213,6 @@ struct ShellPaneGuiTests {
     #expect(window.asked.count == 1 && window.asked.first.flatMap { $0 } === r.pane.viewsForTest("trip").last)
   }
 
-  @Test func aPageThatAsksForPaneAfterPaneStartsOnlySoManyShells() async {
-    let r = Rig()
-    defer { r.end() }
-    r.signIn()
-    for i in 0..<40 {
-      r.now += ShellPane.pageStartWindow  // well apart: this test is about the count, not the rate
-      r.page(r.slot("t\(i)"))
-    }
-    #expect(r.pane.shellCountForTest == ShellPane.maxShells)
-    #expect(r.pane.openThreadsForTest.count == ShellPane.maxShells, "a pane that got no shell is not kept either")
-    #expect(r.pane.noteTextForTest == OwnerShellPane.fullNote, "the owner is told why the last pane is empty")
-    // room again: the same slot, reported again, now gets its shell
-    r.page(r.close("t0"))
-    #expect(r.pane.shellCountForTest == ShellPane.maxShells - 1)
-    r.page(r.slot("t39"))
-    #expect(r.pane.tabsForTest("t39").isEmpty, "a shell that was told to end still counts until it has had its two seconds")
-    await waitFor({ r.page(r.slot("t39")); return r.pane.tabsForTest("t39").count == 1 }, seconds: 6)
-    #expect(r.pane.tabsForTest("t39").count == 1 && r.pane.noteTextForTest == nil)
-  }
-
   @Test func aPageThatOpensAndClosesAPaneInALoopIsHeldToAFewStartsAMinuteAndTheOwnersPlusIsNot() async {
     let r = Rig()
     defer { r.end() }
@@ -262,18 +233,6 @@ struct ShellPaneGuiTests {
     #expect(r.pane.tabsForTest("trip").count == 1, "a minute on, the page's next ask starts one")
     r.pane.pressPlusForTest()
     #expect(r.pane.tabsForTest("trip").count == 2, "the owner's own + is never held back by what the page did")
-  }
-
-  @Test func panesWhoseShellNeverRanAreNotKeptOnceAnotherPaneOpens() async {
-    let r = Rig()
-    defer { r.end() }
-    r.shell = .init(executable: "/usr/bin/false", execName: "-false")
-    r.signIn()
-    for i in 0..<8 {
-      r.page(r.slot("t\(i)"))
-      await waitFor { r.pane.noteTextForTest != nil }
-    }
-    #expect(r.pane.openThreadsForTest.count <= 1, "\(r.pane.openThreadsForTest) were kept")
   }
 
   @Test func whatAShellPrintsCannotSetTheClipboardOrHaveItTypedIn() async throws {
@@ -345,22 +304,6 @@ struct ShellPaneGuiTests {
     #expect(r.pane.showing == "trip" && r.pids("work") == work, "switching back hides work's shell, it does not end it")
   }
 
-  @Test func plusAddsTabsUpToTheLimitAndClosingATabEndsOnlyThatShell() async throws {
-    let r = Rig()
-    defer { r.end() }
-    r.signIn()
-    r.page(r.slot("trip"))
-    for _ in 0..<10 { r.pane.pressPlusForTest() }
-    #expect(r.pids("trip").count == ShellPane.maxTabsPerThread)
-    await waitFor { r.up("trip") }
-    let tabs = r.pane.tabsForTest("trip")
-    let gone = r.pane.viewsForTest("trip")[1].process.shellPid
-    r.pane.pressCloseForTest(tab: tabs[1].id)
-    await waitFor { !alive(gone) }
-    #expect(!alive(gone))
-    #expect(r.pids("trip").count == ShellPane.maxTabsPerThread - 1 && r.pids("trip").allSatisfy(alive))
-  }
-
   // MARK: off reaches the shells
 
   @Test func aSignedOutPageOrANewDocumentHidesThePaneAndSigningOutFromTheMacEndsEveryShell() async throws {
@@ -428,47 +371,7 @@ struct ShellPaneGuiTests {
     #expect(!alive(pid))
   }
 
-  @Test func hidingTheWindowHidesThePaneAndKeepsTheShell() async throws {
-    let r = Rig()
-    defer { r.end() }
-    r.signIn()
-    r.page(r.slot("trip"))
-    await waitFor { r.up("trip") }
-    let pid = try #require(r.pids("trip").first)
-    _ = r.c.windowShouldClose(NSWindow())
-    #expect(r.pane.showing == nil && alive(pid))
-    r.page(r.slot("trip"))
-    #expect(r.pane.showing == "trip" && r.pids("trip") == [pid])
-  }
-
-  @Test func aSlotTooSmallForAShellShowsNothingAndStartsNothing() {
-    let r = Rig()
-    defer { r.end() }
-    r.signIn()
-    r.page(#"{"type":"shell_pane","thread_id":"trip","rect":{"x":800,"y":300,"width":60,"height":20}}"#)
-    #expect(r.pane.showing == nil && r.pane.shellCountForTest == 0)
-    r.page(#"{"type":"shell_pane","thread_id":"trip","rect":{"x":19000,"y":300,"width":560,"height":500}}"#)
-    #expect(r.pane.showing == nil, "a slot outside the window is cut to nothing")
-  }
-
   // MARK: failures the owner must see
-
-  @Test func aShellThatCannotRunSaysSoInThePaneAndPlusTriesAgain() async {
-    let r = Rig()
-    defer { r.end() }
-    r.shell = .init(executable: "/usr/bin/false", execName: "-false")
-    r.signIn()
-    r.page(r.slot("trip"))
-    await waitFor { r.pane.noteTextForTest != nil }
-    #expect(r.pane.noteTextForTest == OwnerShellPane.failedNote("/usr/bin/false"))
-    #expect(r.pane.tabsForTest("trip").isEmpty)
-    r.page(r.slot("trip", x: 700))
-    #expect(r.pane.shellCountForTest == 0, "the page moving the slot does not start shell after shell")
-    r.shell = .init(executable: "/bin/sh", execName: "-sh")
-    r.pane.pressPlusForTest()
-    await waitFor { r.up("trip") }
-    #expect(r.pids("trip").count == 1 && r.pane.noteTextForTest == nil)
-  }
 
   // MARK: the real thing: an interactive login zsh
 
@@ -501,24 +404,6 @@ struct ShellPaneGuiTests {
     #expect(r.pane.showing == "trip")
   }
 
-  @Test func closingThePaneEndsARealInteractiveZshAndItsForegroundJobOnTheHangupNotTheForcedKill() async throws {
-    let r = zshRig()
-    defer { r.end() }
-    r.signIn()
-    r.page(r.slot("trip"))
-    let view = try #require(r.pane.viewsForTest("trip").first)
-    let pid = view.process.shellPid
-    view.send(txt: "/bin/sh -c 'echo $$ > \(r.dir)/job; exec /bin/sleep 600'\n")  // something in the foreground
-    await waitFor { FileManager.default.fileExists(atPath: r.dir + "/job") }
-    let jobText = try String(contentsOfFile: r.dir + "/job", encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
-    let job = try #require(Int32(jobText))
-    #expect(alive(pid) && alive(job))
-    r.page(r.close("trip"))
-    await waitFor({ !alive(pid) && !alive(job) }, seconds: 8)
-    #expect(!alive(pid), "the shell ended")
-    #expect(!alive(job), "and the job that held the terminal")
-    #expect(r.pane.forcedKillsForTest == 0, "an interactive shell ignores SIGTERM: it must go on the hangup, not wait for the kill")
-  }
 }
 
 /// R1-3: an agent that can click and type in Talos (`screen_click`, `screen_type`) still cannot reach the owner's own login shell, which

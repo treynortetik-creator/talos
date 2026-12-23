@@ -114,6 +114,26 @@ describe('rich notifications: native wiring', () => {
     expect(plugin.indexOf('PushCore.quickAction(identifier')).toBeLessThan(plugin.indexOf('PushCore.tapEvent('))
   })
 
+  it('a reply whose answer was lost is never called "No signal", which would have the owner send it twice', () => {
+    // The outcomes themselves are run by QuickActRunTests (`swift test`); here, that the app feeds them and nothing goes round them.
+    const run = withoutComments(read('ios/TalosPushCore/Sources/TalosPushCore/QuickActRun.swift'))
+    expect(run.match(/Self\.noSignalMessage/g)).toHaveLength(1)
+    expect(run).toMatch(/case \.retry: conclude\(unsure \? Self\.unconfirmedMessage : Self\.noSignalMessage\)/)
+    expect(run).toMatch(/let unsure = mayHaveArrived \|\| !neverLeft/)
+    expect(run).toMatch(/attempt\(n \+ 1, unsure, body, transport, retryLater\)/)
+    // the app reports the network's own error and what was sent, not a guess from the missing answer
+    const post = swiftBody(withoutComments(read('ios/App/App/Plugins/TalosQuickAct.swift')), 'private static func post')
+    expect(post).toMatch(/countOfBytesSent \?\? 1/)
+    expect(post).toMatch(/reply\(status, code, RichPush\.neverLeft\(error: error, bodyBytesSent: sent\)\)/)
+    // a timeout or a dropped connection may have delivered the reply
+    const neverLeft = swiftBody(
+      withoutComments(read('ios/TalosPushCore/Sources/TalosPushCore/RichPush.swift')),
+      'static func neverLeft',
+    )
+    expect(neverLeft).toMatch(/guard bodyBytesSent == 0/)
+    expect(neverLeft).not.toMatch(/timedOut|networkConnectionLost/)
+  })
+
   it('the plugin hands the page public keys only, keeps a grant only for its own keys, and every new call is behind the gate', () => {
     const plugin = read('ios/App/App/Plugins/TalosPush.swift')
     for (const n of ['nativeKeys', 'storeGrant', 'clearGrant']) {

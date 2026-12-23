@@ -5,7 +5,7 @@
 //   fleet_jobs     one row per fleet job, by its id (made by the sender of the TASK): who sent it, the thread it lives in, whether it
 //                  was answered. The receiver's idempotency key (a TASK sent again is one job) and what a later status read looks up.
 import type { Database } from 'bun:sqlite'
-import type { FleetModeT, PeerLabelT } from '@talos-app/protocol'
+import { type FleetModeT, PEER_CHAIN_MAX, type PeerLabelT } from '@talos-app/protocol'
 import type { Notification } from '../notify.ts'
 import { addColumnIfMissing } from '../sqlite-add-column.ts'
 import { INBOUND_CLAIMS_SCHEMA } from '../worker/inbound-claims-schema.ts'
@@ -130,6 +130,9 @@ const UNHANDED = "dir = 'in' AND answered_at IS NULL AND answer_msg IS NULL AND 
 const NO_WORKER_CLAIM = `NOT EXISTS (SELECT 1 FROM inbound_claims
   WHERE message_id = fleet_jobs.msg_id AND claimed_by LIKE 'worker:%')`
 const WAITING = `${UNHANDED} AND ${NO_WORKER_CLAIM}`
+/** The jobs `waitingTasks` gives a lead, as a WHERE clause: its values are the thread and `waitingTaskSince(now)`. */
+export const WAITING_TASK_SQL = `${WAITING} AND offered = 1 AND thread = ? AND at > ? AND notification IS NOT NULL`
+export const waitingTaskSince = (now: number): number => now - FLEET_HANDOVER_MS
 
 const REDELIVERED = `dir = 'in' AND offered = 1 AND handed_at IS NOT NULL AND answered_at IS NULL AND answer_msg IS NULL`
 
@@ -208,9 +211,9 @@ export class PeerLedger {
   waitingTasks(thread: string, now: number): Notification[] {
     return this.db
       .query<{ notification: string }, [string, number]>(
-        `SELECT notification FROM fleet_jobs WHERE ${WAITING} AND offered = 1 AND thread = ? AND at > ? AND notification IS NOT NULL ORDER BY at, job`,
+        `SELECT notification FROM fleet_jobs WHERE ${WAITING_TASK_SQL} ORDER BY at, job`,
       )
-      .all(thread, now - FLEET_HANDOVER_MS)
+      .all(thread, waitingTaskSince(now))
       .map((r) => JSON.parse(r.notification) as Notification)
   }
 
@@ -337,6 +340,36 @@ export class PeerLedger {
   find(id: string, dir: 'in' | 'out', peer: string): PeerRecord | undefined {
     const r = this.get(id)
     return r && r.dir === dir && r.peer === peer ? r : undefined
+  }
+
+  /**
+   * The job a received RESULT closes, when this install is its lead: the nearest TASK up the exchange is one this install sent to
+   * that same peer with `peer_send`. `chain` is the furthest any message received or sent on the whole job has gone: counted from the
+   * first message of the exchange, over every follow-up TASK and every branch. The sent ones count because the peer picks which message
+   * its RESULT names: one that names the first TASK every time is itself never further than step 1. Undefined when it is not on
+   * record as such, and for a fleet job (that one belongs to the fleet lead thread, and `fleet_send` opens its follow-up).
+   */
+  ownJobOf(result: PeerRecord): { chain: number } | undefined {
+    const answered = (m: PeerRecord) =>
+      m.in_reply_to ? this.find(m.in_reply_to, m.dir === 'in' ? 'out' : 'in', result.peer) : undefined
+    let at = result
+    // a reply is always at least one step further than what it answers, so an exchange is never longer than this
+    for (let step = 0; step <= PEER_CHAIN_MAX && at.label !== 'TASK'; step++) {
+      const up = answered(at)
+      if (!up) return undefined
+      at = up
+    }
+    if (at.label !== 'TASK' || at.dir !== 'out') return undefined
+    if (this.db.query("SELECT 1 FROM fleet_jobs WHERE msg_id = ? AND dir = 'out'").get(at.id)) return undefined
+    let first = at
+    for (let step = 0; step <= PEER_CHAIN_MAX; step++) first = answered(first) ?? first
+    return this.db
+      .query(
+        `WITH RECURSIVE exchange(id) AS (
+           SELECT ? UNION SELECT m.id FROM peer_messages m JOIN exchange e ON m.in_reply_to = e.id WHERE m.peer = ?)
+         SELECT MAX(chain) AS chain FROM peer_messages WHERE id IN (SELECT id FROM exchange)`,
+      )
+      .get(first.id, result.peer) as { chain: number }
   }
 
   /** Records a message; false when its id is already recorded. */

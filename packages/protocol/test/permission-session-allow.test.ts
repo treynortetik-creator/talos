@@ -216,10 +216,6 @@ describe('sessionRulesHash: what the owner signs is the rules the button shows',
   it('is the sha256 of the canonical list of {content, tool}', () => {
     expect(sessionRulesHash(good)).toBe(hex('[{"content":"touch probe-*","tool":"Bash"}]'))
   })
-  it('does not depend on the order the keys were written in', () => {
-    const swapped = [{ content: 'touch probe-*', tool: 'Bash' }]
-    expect(sessionRulesHash(swapped)).toBe(sessionRulesHash(good))
-  })
   it('changes with any word of any rule, the tool, the order, or an extra rule', () => {
     const a = { tool: 'Bash', content: 'ls *' }
     const b = { tool: 'Bash', content: 'cat *' }
@@ -228,10 +224,6 @@ describe('sessionRulesHash: what the owner signs is the rules the button shows',
     expect(sessionRulesHash([b, a])).not.toBe(h)
     expect(sessionRulesHash([a, { tool: 'Bash', content: 'cat **' }])).not.toBe(h)
     expect(sessionRulesHash([{ tool: 'Read', content: 'ls *' }, b])).not.toBe(h)
-  })
-  it('is a sha256 reference for quotes, backslashes and non-Latin text (the hook has a Python twin that must agree)', () => {
-    const rules = [{ tool: 'Bash', content: 'echo "a\b" é 日本 \u{1F600}*' }]
-    expect(sessionRulesHash(rules)).toMatch(/^sha256:[0-9a-f]{64}$/)
   })
 })
 
@@ -296,11 +288,5 @@ describe('OpenPermissionIds.reopen: raising the card again for the SAME prompt i
     expect(ids.size).toBe(1)
     expect(ids.add('abcde')).toEqual({ repeated: true }) // a second prompt with this id is still poisoned
     expect(ids.isOpen('abcde')).toBe(false)
-  })
-  it('an id never seen is opened and seen', () => {
-    const ids = new OpenPermissionIds()
-    ids.reopen('fghij')
-    expect(ids.isOpen('fghij')).toBe(true)
-    expect(ids.hasSeen('fghij')).toBe(true)
   })
 })

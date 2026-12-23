@@ -6,6 +6,7 @@ import {
   type CardT,
   type Frame,
   type FrameOf,
+  goneThreadNotes,
   isShellOpenedText,
   MAX_FRAME_BYTES,
   type MessageT,
@@ -22,9 +23,11 @@ import type { BrowserRouter } from './browser.ts'
 import { checkNewCard } from './cards.ts'
 import type { EphemeralRouter } from './ephemeral.ts'
 import { noteBridgeMain } from './features.ts'
-import { cardRich, countsUnread, threadOf } from './hub-helpers.ts'
+import { cardRich, countsUnread, nativeReplyText, noteThread, threadOf } from './hub-helpers.ts'
 import type { AppConn, BridgeConn, HubDeps, Ref } from './hub-types.ts'
 import { FrameRejected, REF_TTL_MS } from './hub-types.ts'
+import { ownerMessageId } from './hub-undelivered.ts'
+import type { LateCards } from './late-cards.ts'
 import type { ScheduleRouter } from './schedules.ts'
 import { dropSignInCode } from './signin-code.ts'
 import type { Store, StoredFrame } from './store.ts'
@@ -43,10 +46,12 @@ export type BridgeFramesCtx = {
   term: TermRouter
   browser: BrowserRouter
   schedules: ScheduleRouter
+  lateCards: LateCards
   getConfig(): ReturnType<Store['getConfig']>
   /** `sent`: the config as the Mac sent it, for the apps' `ready`. */
   setConfig(config: NonNullable<ReturnType<Store['getConfig']>>, sent: object): void
   cfg(): { default_thread: string }
+  threads(): ReadonlyArray<{ id: string }>
   sendBridge(frame: Record<string, unknown>): void
   fanOut(frame: Record<string, unknown>, onlyDeviceId?: string, except?: string): void
   stampForApps(frame: Record<string, unknown>): StoredFrame
@@ -56,11 +61,13 @@ export type BridgeFramesCtx = {
   scheduleCardExpiry(cardId: string, expiresAt: number): void
   addedInheritedThread(frame: Frame): string | undefined
   rollbackRejectedResolve(frame: FrameOf<'error'>): void
+  nativeApproveCard(body: unknown): string | undefined
   noteTwoStageBridge(): void
   startQueuedTimer(seq: number, type: string): void
   clearQueuedTimer(msgId: string): void
   clearThreadQueued(threadId: string): void
   clearDerivedQueued(threadId: string): void
+  cardUpdated(cardId: string, before: CardT | null, deferred: Array<() => void>): void
   relabelQueued(): void
 }
 
@@ -74,8 +81,9 @@ export const bridgeFrames = {
     const store = this.d.store
     switch (frame.type) {
       case 'ping':
-        return this.sendBridge(mkFrame(this.d.clock, 'pong', { nonce: frame.nonce }))
+        return this.sendBridge(mkFrame(this.d.clock, 'pong', { nonce: frame.nonce, server_seq: store.maxSeq() }))
       case 'pong':
+        return this.lateCards.onPong(frame.nonce)
       case 'hello':
         return
       case 'ack': {
@@ -142,6 +150,15 @@ export const bridgeFrames = {
         for (const a of this.apps.values()) if (a.authed && !a.limited && a.quietLines) a.conn.send(text)
         return
       }
+      case 'reply.partial': {
+        // the reply being written: `writing` is sent now to the visible apps that listed the feature, `gone` to every one that did (a hidden
+        // app may hold an old row); nothing is kept for a later app, counted, pushed or logged
+        const text = JSON.stringify(raw)
+        const gone = frame.state === 'gone'
+        for (const a of this.apps.values())
+          if (a.authed && !a.limited && a.replyPartial && (gone || a.visible)) a.conn.send(text)
+        return
+      }
       case 'session.thread_inventory': {
         // sent now to the apps that listed the feature and kept in memory for one that connects later (thread-lists.ts); never durable or counted
         const text = JSON.stringify(raw)
@@ -155,7 +172,7 @@ export const bridgeFrames = {
         return this.fanOut(raw)
       }
       // every answer in V2_READ_RESPONSE_FRAME_TYPES goes here (test/core/files-sent-relay.test.ts): without its case,
-      // files.sent_list was dropped and the app said the Mac was offline
+      // files.sent_list was dropped and the app said the Mac was offline. secret.result answers a sealed secret.give and is never stored
       case 'search.results':
       case 'memory.listing':
       case 'memory.file':
@@ -175,8 +192,11 @@ export const bridgeFrames = {
       case 'files.sent_list':
       case 'memory.folders_result':
       case 'mcp_added.result':
+      case 'waiting.result':
       case 'nyx.read_result':
       case 'voice.local_result':
+      case 'secret.keys_result':
+      case 'secret.result':
         return this.ephemeral.onResponse(frame, raw)
       case 'health.beat':
         // WP-V1 (core/health.ts) reads it through a bridge handler; the relay keeps the last one (V2.3, rule 1)
@@ -301,6 +321,19 @@ export const bridgeFrames = {
     const meta = store.getMeta(frame.message_id)
     const before = meta.receipt
     const known = store.seen(`cm:${frame.message_id}`) !== undefined
+    if (frame.state === 'waiting') {
+      // The Mac says so on every hello. Only a message this relay took, and that nothing was said about yet, starts to wait:
+      // never one that was delivered, refused or given up on.
+      if (!known || before !== undefined) return
+      const waits = store.db.transaction(() => {
+        store.setReceipt(frame.message_id, 'waiting')
+        return this.stampForApps(mkFrame(this.d.clock, 'receipt', { message_id: frame.message_id, state: 'waiting' }))
+      })()
+      this.clearQueuedTimer(frame.message_id) // the Mac is not busy with it
+      this.noteTwoStageBridge() // it took the message without handling it: at the end of the buffer that is reported, not dropped silently
+      this.fanOut(waits)
+      return
+    }
     const forward = before !== frame.state && !(before === 'seen' && frame.state === 'delivered')
     // A message's undo point (undo.ts), only for a message this relay took and in a state it knows: anything else is
     // never kept or passed on. It is kept whenever it is new, even on a receipt that moves nothing forward (the bridge
@@ -394,6 +427,7 @@ export const bridgeFrames = {
     // dedupe id included, so the bridge's resend of the same frame is a first attempt and not an ack for nothing.
     // The pushes and timers come after the commit.
     let applyConfig = false
+    const after: Array<() => void> = []
     const stamped = store.db.transaction((): StoredFrame => {
       const s = store.appendEvent({ frame: stored, audience: 'app', threadId, countsUnread: countsUnread(raw) })
       store.remember(`bf:${frame.id}`, s.relay.seq)
@@ -401,7 +435,7 @@ export const bridgeFrames = {
         case 'card.create':
           store.putCard(withoutRelayExpiry(frame.card)) // only the relay sets it, on what the apps get
           break
-        case 'card.update':
+        case 'card.update': {
           if (explainOnly) {
             const known = store.getCard(explainOnly.card_id)
             if (
@@ -412,12 +446,15 @@ export const bridgeFrames = {
               store.setCardState(explainOnly.card_id, { explain: explainOnly.explain })
             break
           }
+          const before = store.getCard(frame.card_id)
           store.setCardState(frame.card_id, {
             state: frame.state,
             ...(frame.resolution ? { resolution: frame.resolution } : {}),
             ...(frame.result ? { result: frame.result } : {}),
           })
+          this.cardUpdated(frame.card_id, before, after)
           break
+        }
         case 'transcript':
           store.setTranscript(frame.message_id, { text: frame.text, engine: frame.engine, status: frame.status })
           break
@@ -484,26 +521,34 @@ export const bridgeFrames = {
         this.clearThreadQueued(frame.card.thread_id)
         this.clearDerivedQueued(frame.card.thread_id)
         this.scheduleCardExpiry(frame.card.id, store.cardExpiresAt(frame.card.id) ?? Date.parse(frame.card.expires_at))
-        this.notify(
-          {
-            template: 'needs_you',
-            thread_id: frame.card.thread_id,
-            card_id: frame.card.id,
-            expires_at: frame.card.expires_at,
-          },
-          cardRich(frame.card),
+        // at once, after a moment for a card that waited out an outage, or never for one that is already over
+        this.lateCards.onCard(frame.card, () =>
+          this.notify(
+            {
+              template: 'needs_you',
+              thread_id: frame.card.thread_id,
+              card_id: frame.card.id,
+              expires_at: frame.card.expires_at,
+            },
+            cardRich(frame.card),
+          ),
         )
         break
       case 'config.sync':
-        if (applyConfig) this.setConfig(frame.config, sentConfig ?? frame.config)
+        if (applyConfig) {
+          this.setConfig(frame.config, sentConfig ?? frame.config)
+          this.ephemeral.threadLists.keepOnly(new Set(frame.config.threads.map((t) => t.id)))
+        }
         break
       case 'device.pinned':
-        if (frame.ok) this.notify({ template: 'device_pinned' })
+        // a device the Mac already trusted is not a new one: the owner hears of it as any other sign-in
+        if (frame.ok) this.notify({ template: frame.again ? 'sign_in' : 'device_pinned' })
         break
       default:
         break
     }
     this.fanOut(stamped)
+    for (const send of after) send()
     return { seq: stamped.relay.seq, duplicate: false }
   },
 
@@ -511,7 +556,8 @@ export const bridgeFrames = {
    * The Mac refused an owner message this relay had already acked (an unknown thread, a signing time too
    * far off). The app dropped its copy at the ack and shows the row as sent, so the refusal is put where every device
    * reads it: the row's receipt becomes `not_delivered` (kept in message meta, so `ready` and history carry it) and one
-   * system row in the same thread gives the Mac's reason. Once per message, however often the Mac repeats itself.
+   * system row in the same thread gives the Mac's reason. When that thread was deleted meanwhile, nobody can open it: the
+   * row goes to the default thread and carries the owner's words. Once per message, however often the Mac repeats itself.
    * Returns false for any other frame.
    */
   failRefusedMessage(this: BridgeFramesCtx, frame: FrameOf<'error'>): boolean {
@@ -520,33 +566,64 @@ export const bridgeFrames = {
     const ev = store.getEventByFrameId(frame.ref) as {
       type?: unknown
       client_msg_id?: unknown
+      text?: unknown
+      attachments?: unknown
+      share_content?: unknown
+      refs?: unknown
       _thread: string | null
     } | null
-    if (ev?.type !== 'message' || typeof ev.client_msg_id !== 'string') return false
-    const msgId = ev.client_msg_id
-    if (store.seen(`rf:${msgId}`) !== undefined) return true
-    const threadId = ev._thread ?? this.cfg().default_thread
-    const message: MessageT = {
-      id: refusedMessageNoteId(frame.id),
-      thread_id: threadId,
-      author: 'system',
-      kind: 'text',
-      text: refusedMessageNote(frame.code, frame.message),
-      format: 'plain',
-      attachments: [],
-      via: 'app',
-      created_at: new Date(this.d.clock.now()).toISOString(),
-    }
+    // a Reply typed in a notification has a message row too; its final refusal keeps its own notice and push (forwardError)
+    const native = ev?.type === NATIVE_ACT_TYPE
+    if (ev?.type !== 'message' && !(native && frame.waiting)) return false
+    if (ev?.type === 'message' && typeof ev.client_msg_id !== 'string') return false
+    const msgId = ownerMessageId(this, String(ev?.type), ev as Record<string, unknown>)
+    if (!msgId) return false
+    // A message that only waits for its device to be paired is not refused: one note, its own key, so a real refusal later still counts
+    const waiting = frame.waiting === true && frame.code === 'device_not_pinned'
+    if (native && !waiting) return false
+    const key = `${waiting ? 'wf' : 'rf'}:${msgId}`
+    if (store.seen(key) !== undefined) return true
+    const place = noteThread(ev._thread, this.threads(), this.cfg().default_thread)
+    const why = waiting ? frame.message : refusedMessageNote(frame.code, frame.message)
+    const now = this.d.clock.now()
+    // the words to copy come with the final refusal: until then the message still arrives once its device is paired
+    const messages = (place.gone && !waiting ? goneThreadNotes(why, ev) : [why]).map(
+      (text, part): MessageT => ({
+        id: refusedMessageNoteId(frame.id, part),
+        thread_id: place.threadId,
+        author: 'system',
+        kind: 'text',
+        text,
+        format: 'plain',
+        attachments: [],
+        via: 'app',
+        created_at: new Date(now + part).toISOString(),
+      }),
+    )
     const stamped = store.db.transaction(() => {
-      store.setReceipt(msgId, 'not_delivered', threadId)
-      const s = this.stampForApps(mkFrame(this.d.clock, 'message.stored', { client_msg_id: message.id, message }))
-      store.remember(`rf:${msgId}`, s.relay.seq)
-      return s
+      if (!waiting) store.setReceipt(msgId, 'not_delivered', ev._thread ?? place.threadId)
+      const rows = messages.map((message) =>
+        this.stampForApps(mkFrame(this.d.clock, 'message.stored', { client_msg_id: message.id, message })),
+      )
+      store.remember(key, rows[0]?.relay.seq ?? 0)
+      return rows
     })()
-    this.clearQueuedTimer(msgId)
-    this.fanOut(mkFrame(this.d.clock, 'receipt', { message_id: msgId, state: 'not_delivered' }))
-    this.fanOut(stamped)
+    if (!waiting) {
+      this.clearQueuedTimer(msgId)
+      this.fanOut(mkFrame(this.d.clock, 'receipt', { message_id: msgId, state: 'not_delivered' }))
+    }
+    for (const s of stamped) this.fanOut(s)
     return true
+  },
+
+  /** A notification Reply that waited for its phone to be paired and is refused after all: its row must not go on saying it waits. */
+  failWaitingReply(this: BridgeFramesCtx, frame: FrameOf<'error'>): void {
+    const store = this.d.store
+    const ev = (frame.ref ? store.getEventByFrameId(frame.ref) : null) as Record<string, unknown> | null
+    const msgId = ev?.type === NATIVE_ACT_TYPE ? ownerMessageId(this, NATIVE_ACT_TYPE, ev) : undefined
+    if (!msgId || store.getMeta(msgId).receipt !== 'waiting') return
+    store.setReceipt(msgId, 'not_delivered')
+    this.fanOut(mkFrame(this.d.clock, 'receipt', { message_id: msgId, state: 'not_delivered' }))
   },
 
   /** error{ref} from the bridge -> the socket that sent `ref` (10 min), else a system message in the frame's thread. */
@@ -577,6 +654,7 @@ export const bridgeFrames = {
       return
     }
     this.rollbackRejectedResolve(frame)
+    bridgeFrames.failWaitingReply.call(this, frame)
     const wasNativeTap =
       (this.d.store.getEventByFrameId(frame.ref) as { type?: string } | null)?.type === NATIVE_ACT_TYPE
     if (a?.authed) return void a.conn.send(JSON.stringify(raw))
@@ -585,13 +663,16 @@ export const bridgeFrames = {
     // The Mac sends a refusal again when the link dropped before its consumed ack: one tap gets one notice and one push.
     if (this.d.store.seen(`ef:${frame.ref}`) !== undefined) return
     const ev = this.d.store.getEventByFrameId(frame.ref)
-    const threadId = ref?.threadId ?? ev?._thread ?? this.cfg().default_thread
+    const { threadId, gone } = noteThread(ref?.threadId ?? ev?._thread, this.threads(), this.cfg().default_thread)
+    const why = `An action was rejected (${frame.code}): ${frame.message}`
+    const reply = gone && wasNativeTap ? nativeReplyText((ev as { body?: unknown } | null)?.body) : undefined
     const message: MessageT = {
       id: newId('m'),
       thread_id: threadId,
       author: 'system',
       kind: 'text',
-      text: `An action was rejected (${frame.code}): ${frame.message}`,
+      // a reply typed in a notification is far below the size limit: always one row
+      text: reply === undefined ? why : (goneThreadNotes(why, { text: reply })[0] ?? why),
       format: 'plain',
       attachments: [],
       via: 'app',

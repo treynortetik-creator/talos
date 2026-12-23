@@ -65,8 +65,22 @@ export function revealFocused(doc: Document = document): void {
   const f = a.getBoundingClientRect()
   const r = s.getBoundingClientRect()
   const margin = Number.parseFloat(getComputedStyle(a).scrollMarginBottom) || 0
-  if (f.bottom + margin > r.bottom) s.scrollTop += f.bottom + margin - r.bottom
+  // a field that stands with its buttons in `data-reveal-whole` brings them along, as far as there is room
+  const whole = a.closest('[data-reveal-whole]')?.getBoundingClientRect()
+  const end = Math.max(f.bottom + margin, whole ? Math.min(whole.bottom, f.top + r.height) : 0)
+  if (end > r.bottom) s.scrollTop += end - r.bottom
   if (f.top < r.top) s.scrollTop -= r.top - f.top
+}
+
+/**
+ * A tap has just opened `field` in the page: the cursor goes into it, at the end of what it holds, and it comes into view. Call it in
+ * the tap itself (after a flushSync): a phone brings up its keyboard for nothing else.
+ */
+export function startTyping(field: HTMLTextAreaElement | null): void {
+  if (!field) return
+  field.focus({ preventScroll: true })
+  field.setSelectionRange(field.value.length, field.value.length)
+  revealFocused(field.ownerDocument)
 }
 
 /**

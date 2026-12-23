@@ -20,6 +20,7 @@ import {
 } from 'node:fs'
 import { join } from 'node:path'
 import Database from 'better-sqlite3'
+import { SEQ_BEFORE_MAC_KEY, WENT_BACK_KEY } from './core/went-back.ts'
 
 export const SNAPSHOT_KEEP = 3
 export const SNAPSHOT_DIR = 'snapshots'
@@ -212,6 +213,29 @@ function eventSeq(db: Database.Database): number {
   }
 }
 
+/**
+ * What the live database knows about having been put back to an earlier backup itself (core/went-back.ts) goes with its
+ * numbering: the restored file would otherwise hide a restore the Mac has not heard of, or forget a stretch a phone is still in.
+ * A live database too damaged to say carries nothing: it must not stop the restore.
+ */
+function carryWentBack(live: Database.Database, db: Database.Database): void {
+  const read = (key: string) =>
+    live.prepare('select value from core_state where key = ?').get(key) as { value: Buffer } | undefined
+  let stretches: { value: Buffer } | undefined
+  let before: { value: Buffer } | undefined
+  try {
+    stretches = read(WENT_BACK_KEY)
+    before = read(SEQ_BEFORE_MAC_KEY)
+  } catch {
+    return
+  }
+  if (db.prepare("select 1 from sqlite_master where type = 'table' and name = 'core_state'").get() === undefined) return
+  const write = db.prepare('insert or replace into core_state (key, value) values (?, ?)')
+  if (stretches) write.run(WENT_BACK_KEY, stretches.value)
+  if (before) write.run(SEQ_BEFORE_MAC_KEY, before.value)
+  else db.prepare('delete from core_state where key = ?').run(SEQ_BEFORE_MAC_KEY) // the snapshot's own is out of date
+}
+
 /** Raises the `core_events` AUTOINCREMENT counter in the file at `path` to at least the live database's. */
 function carrySeqForward(live: Database.Database | undefined, path: string): void {
   if (!live) return
@@ -221,9 +245,11 @@ function carrySeqForward(live: Database.Database | undefined, path: string): voi
   try {
     const has = db.prepare("select 1 from sqlite_master where type = 'table' and name = 'core_events'").get()
     if (!has) return
-    if (eventSeq(db) >= issued) return
-    const set = db.prepare("update sqlite_sequence set seq = ? where name = 'core_events'").run(issued)
-    if (set.changes === 0) db.prepare("insert into sqlite_sequence (name, seq) values ('core_events', ?)").run(issued)
+    carryWentBack(live, db)
+    if (eventSeq(db) < issued) {
+      const set = db.prepare("update sqlite_sequence set seq = ? where name = 'core_events'").run(issued)
+      if (set.changes === 0) db.prepare("insert into sqlite_sequence (name, seq) values ('core_events', ?)").run(issued)
+    }
     db.pragma('wal_checkpoint(TRUNCATE)')
     db.pragma('journal_mode = DELETE')
   } finally {

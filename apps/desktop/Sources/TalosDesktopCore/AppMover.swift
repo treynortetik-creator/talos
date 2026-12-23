@@ -17,7 +17,7 @@ public enum AppMoveCopy {
     }
   }
   public static let move = "Move to Applications folder"
-  public static let doNotMove = "Do Not Move"
+  public static let doNotMove = "Do not move"
   public static let movedTitle = "Talos moved"
   public static let failedTitle = "Talos couldn't move itself"
   public static func failed(_ why: String) -> String {
@@ -34,7 +34,7 @@ public enum AppMoveCopy {
   public static let replaceTitle = "An older Talos is in the way"
   public static let replaceBody = "Replace it? The older Talos goes to the Trash and this one takes its place."
   public static let replace = "Replace"
-  public static let keepOlder = "Keep the Older One"
+  public static let keepOlder = "Keep the older one"
   public static func wontQuit(_ dir: String) -> String {
     "An older Talos is running from \(dir) and wouldn't quit, so Talos didn't replace it. Quit it yourself, then open this Talos again."
   }
@@ -328,7 +328,7 @@ public enum AppMoveOffer {
     case notNeeded
     /// Another Talos is already running: it was brought forward and this one quits without asking.
     case otherRunning
-    /// The owner said Do Not Move (or had before).
+    /// The owner said Do not move (or had before).
     case declined
     case moved(String)
     /// A Talos (or another app) already sits at the destination and was left alone.
@@ -376,7 +376,7 @@ public enum AppMoveOffer {
     }
     // a copy that is not temporary, already declined: not asked again. A temporary copy is asked every time: it cannot update.
     // A copy the owner dragged into /Applications is not asked: they just did the move, and it only needs the other folder (#1422). An
-    // earlier Do Not Move (the key is global, and was answered about another copy) does not apply to it.
+    // earlier Do not move (the key is global, and was answered about another copy) does not apply to it.
     let silent = reason == .systemApplications
     if reason != .temporary, !silent, declinedBefore { return result(.declined) }
     // said "keep the older one" once: asking Replace again at every launch would be the question this path no longer has. Only while

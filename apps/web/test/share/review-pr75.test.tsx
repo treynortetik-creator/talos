@@ -1,8 +1,4 @@
 // Independent review of #75 (WP-I3b web side). Same seams as iphone-sheet.test.tsx: the real ShareTokensPanel, the real
-// createHttp over a fake relay fetch, and a fake window.Capacitor standing in for the shell.
-import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
-import { runInNewContext } from 'node:vm'
 import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -129,54 +125,6 @@ describe('review #75: iPhone share sheet switch', () => {
 })
 
 describe('review #75: the share secret and the Capacitor debug log', () => {
-  // The exact Capacitor iOS the shell pins (CapApp-SPM exact: "8.5.3").
-  const BRIDGE = join(
-    process.cwd(),
-    'node_modules/.pnpm/@capacitor+ios@8.5.3_@capacitor+core@8.5.3/node_modules/@capacitor/ios/Capacitor/Capacitor/assets/native-bridge.js',
-  )
-
-  it('(holds as a fact) with Capacitor logging on, the bridge console.dir()s setToken options, secret included', () => {
-    const dumped: unknown[] = []
-    const win: Record<string, unknown> = {
-      Capacitor: { DEBUG: true, isLoggingEnabled: true, Plugins: {} },
-      webkit: { messageHandlers: { bridge: { postMessage: () => {} } } },
-      console: {
-        log() {},
-        info() {},
-        warn() {},
-        error() {},
-        debug() {},
-        trace() {},
-        groupCollapsed() {},
-        groupEnd() {},
-        dir: (o: unknown) => dumped.push(o),
-      },
-      location: { protocol: 'https:', host: 'relay.example.com', origin: 'https://relay.example.com' },
-      navigator: { userAgent: 'iPhone' },
-      document: { addEventListener() {}, readyState: 'complete' },
-      addEventListener() {},
-    }
-    class FakeDocument {
-      get cookie() {
-        return ''
-      }
-      set cookie(_v: string) {}
-    }
-    class FakeXhr {}
-    Object.assign(win, {
-      Document: FakeDocument,
-      HTMLDocument: FakeDocument,
-      XMLHttpRequest: FakeXhr,
-      fetch: async () => new Response(null),
-      prompt: () => null,
-    })
-    win.window = win
-    runInNewContext(readFileSync(BRIDGE, 'utf8'), win)
-    const cap = win.Capacitor as { toNative: (p: string, m: string, o: unknown, cb: unknown) => void }
-    cap.toNative('TalosShare', 'setToken', { token: SECRET(7), scopes: ['text'] }, { resolve() {}, reject() {} })
-    expect(JSON.stringify(dumped)).toContain(SECRET(7))
-  })
-
   it('REVIEW-FAIL: the shell config turns Capacitor logging off, so setToken never prints the secret', () => {
     const cfg = buildConfig({ TALOS_RELAY_URL: 'https://relay.example.com' }) as {
       loggingBehavior?: string

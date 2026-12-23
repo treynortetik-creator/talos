@@ -37,13 +37,6 @@ test('the guard leaves every other tool alone', async ($, on) => {
   expect(reply.decision).toBe('allow')
 })
 
-test('both bridge tools are described as internal and deferred', async ($, on) => {
-  on('tool.describe', (_$, e) => ({ description: e.description, isDeferred: undefined }))
-  const d = await $.tool.describe({ tool: SYNC, description: 'x', provider: { plugin: 'talos-app', tier: 'user' } })
-  expect(d.description).toBe('Internal to the Talos mod. Never call.')
-  expect(d.isDeferred).toBe(true)
-})
-
 test('an ask becomes prompt_open, and the finished call prompt_closed, in the next sync', async ($, on) => {
   const clock = mock.clock(on)
   const calls: Array<{ tool: string; args: Record<string, unknown> }> = []

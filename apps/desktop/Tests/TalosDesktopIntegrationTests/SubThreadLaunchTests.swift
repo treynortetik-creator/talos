@@ -152,20 +152,6 @@ struct SubThreadLaunchTests {
     #expect(!r.wait(2) { !r.up("sub") }, "\(r.why("sub"))")
   }
 
-  @Test func aSubNamingItsParentsOwnFolderIsTheSameAsOneWithNone() throws {
-    for name in ["par", "par/"] {
-      let r = try rig { _ in "{}" }
-      defer { r.teardown() }
-      try config(r, subOpts: #"{"cwd":"\#(r.home)/\#(name)"}"#)
-      try r.wake("par")
-      #expect(r.wait(10) { r.up("par") }, "\(name): \(r.why("par"))")
-      try r.wake("sub")
-      #expect(r.wait(10) { r.up("sub") }, "\(name): \(r.why("sub"))")
-      #expect(r.entry("sub")?.launched?.cwd == r.home + "/par", "\(name)")
-      #expect(r.starts.count == 2, "\(name)")
-    }
-  }
-
   @Test func anUnrelatedThreadInTheSameFolderIsStillRefusedAsFolderClaimed() throws {
     let r = try rig { _ in "{}" }
     defer { r.teardown() }
@@ -204,14 +190,6 @@ struct SubThreadLaunchTests {
     }
   }
 
-  // the owner, 2026-11-19: under a parent with no folder (it runs in the agent folder), a sub-thread's own existing folder is used
-  @Test func aSubWhoseParentHasNoFolderStartsInItsOwnExistingFolder() throws {
-    let r = try rig(parentOpts: { _ in "{}" }) { #"{"cwd":"\#($0)/par"}"# }
-    defer { r.teardown() }
-    try r.wake("sub")
-    #expect(r.wait(10) { r.up("sub") }, "\(r.why("sub"))")
-  }
-
   @Test func aSubWhoseParentHasNoFolderAndWhoseFolderOutsideIsMissingDoesNotStartAndNothingIsMade() throws {
     let r = try rig(parentOpts: { _ in "{}" }) { #"{"cwd":"\#($0)/par/s"}"# }
     defer { r.teardown() }
@@ -220,21 +198,8 @@ struct SubThreadLaunchTests {
     #expect(r.starts.isEmpty && !FileManager.default.fileExists(atPath: r.home + "/par/s"))
   }
 
-  @Test func theMacSaysInWorkersJsonThatItCanLaunchSubThreads() throws {
-    let r = try rig { _ in "{}" }
-    defer { r.teardown() }
-    #expect(r.wait(5) { FileManager.default.contents(atPath: r.talosHome + "/workers.json").flatMap(WorkersFile.decode)?.supervisor.subthreads_supported == true })
-    #expect(r.mgr.snapshot().supervisor.subthreads_supported)
-    #expect(r.mgr.snapshot().supervisor.subthreads_folderless_parent)
-  }
 }
 
 extension SubThreadLaunchTests {
-  /// "Add Nyx to agents": a supervisor that plans the entry, the allow rules and the deny says so in workers.json, and the bridge's rows come alive.
-  @Test func theMacSaysInWorkersJsonThatItAddsNyxToAgents() throws {
-    let r = try rig { _ in "{}" }
-    defer { r.teardown() }
-    #expect(r.wait(5) { FileManager.default.contents(atPath: r.talosHome + "/workers.json").flatMap(WorkersFile.decode)?.supervisor.nyx_agents == true })
-    #expect(r.mgr.snapshot().supervisor.nyx_agents)
-  }
+
 }

@@ -11,14 +11,14 @@ java -XX:+UseParallelGC -cp /path/to/tla2tools.jar tlc2.TLC \
   -workers 1 -metadir /tmp/talos-tlc -config ownership.cfg Handover.tla
 ```
 
-Replace `ownership.cfg` with a filename below. TLC uses breadth-first search. Four configurations deliberately return a nonzero exit status and print a shortest counterexample. The reported steps exclude the initial state.
+Replace `ownership.cfg` with a filename below. TLC uses breadth-first search. Three configurations deliberately return a nonzero exit status and print a shortest counterexample. The reported steps exclude the initial state.
 
 | Configuration    | Checked                                                   | TLC 2.19 result                                       |
 | ---------------- | --------------------------------------------------------- | ----------------------------------------------------- |
-| ownership.cfg    | Both sessions, controls, no payload                       | OneOwner held in 14,532 states                        |
-| main-control.cfg | Main, controls, one message                               | OneOwner and NoLoss held in 5,190 states              |
+| ownership.cfg    | Both sessions, controls, no payload                       | OneOwner held in 10,528 states                        |
+| main-control.cfg | Main, controls, one message                               | OneOwner and NoLoss held in 3,760 states              |
 | thread.cfg       | One dedicated thread switching both ways, two message IDs | OneOwner, NoDuplicate and NoLoss held in 2,790 states |
-| stop.cfg         | Main, local controls and a signed phone tap in transit    | OwnerStopStands failed in 6 steps                     |
+| stop.cfg         | Main, local controls and a signed phone tap in transit    | OwnerStopStands held in 752 states                    |
 | main.cfg         | Main switching with one message                           | NoDuplicate failed in 7 steps                         |
 | fallback.cfg     | One thread message falling back to Main                   | NoDuplicate failed in 7 steps                         |
 | loss.cfg         | The same fallback with recovery failures                  | NoLoss failed in 9 steps                              |
@@ -35,7 +35,7 @@ Replace `ownership.cfg` with a filename below. TLC uses breadth-first search. Fo
 
 Each issue includes the failing Bun test run against `8ca25b0681508963e05645411377ebd5672faf2a`.
 
-- **Owner Stop.** Queue local Stop → tap phone Start → apply Stop → receive delayed Start → publish → apply Start. The local stop marker is cleared without a Start issued after the stop took effect. The tap and local publication can also occur in the opposite order. [#720](https://github.com/treynortetik-creator/talos-app/issues/720)
+- **Owner Stop (fixed).** Queue local Stop → tap phone Start → apply Stop → receive delayed Start → publish → apply Start. The local stop marker was cleared without a Start issued after the stop took effect. The tap and local publication could also occur in the opposite order. A Start now counts from its signed time, so one signed before the Stop took effect is stale. The model leaves out clock error: [phone-clock.ts](../../../apps/bridge/src/phone-clock.ts) says how that is handled and what stays open. [#720](https://github.com/treynortetik-creator/talos-app/issues/720)
 - **SDK to pane.** Request pane → enqueue → SDK reads → SDK exits → release hold → launch pane → pane replays the unacknowledged row. Both consumers receive the same ID. The pane copy carries a handoff warning. [#721](https://github.com/treynortetik-creator/talos-app/issues/721)
 - **Fallback duplicate.** Enqueue → deadline → claim for Main → emit → restart with the intent still present → retry → emit again. [#722](https://github.com/treynortetik-creator/talos-app/issues/722)
 - **Fallback loss.** Enqueue → deadline → claim for Main → restart → failed emit → restart → failed emit → restart → failed emit. The third failure retires the intent and asks the owner to resend. The original has no automatic delivery path. [#723](https://github.com/treynortetik-creator/talos-app/issues/723)

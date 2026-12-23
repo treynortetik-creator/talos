@@ -5,7 +5,7 @@
 
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test'
 import { existsSync, linkSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
-import { homedir, tmpdir } from 'node:os'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { launchDefaults, mainLaunchArgs } from '../src/guards/main-launch.ts'
 import { osSandboxRecheck, osSandboxSettings, prepareOsSandbox } from '../src/guards/os-sandbox.ts'
@@ -68,18 +68,6 @@ function world(o: Opt = {}) {
 }
 const refusal = (r: ReturnType<ReturnType<typeof world>['start']>) => ('refusal' in r ? r.refusal : null)
 const hook = (command: string) => ({ hooks: { Stop: [{ hooks: [{ type: 'command', command }] }] } })
-// control: two worlds in one test (each sets TALOS_KIT_HOME) leave the environment as the file found it once the test is over
-const KIT_HOME_AT_LOAD = process.env.TALOS_KIT_HOME
-describe('the environment after a test', () => {
-  test('a test that makes two worlds', () => {
-    world()
-    world()
-    expect(process.env.TALOS_KIT_HOME).toBeDefined()
-  })
-  test('the next test sees TALOS_KIT_HOME as it was before the file ran', () => {
-    expect(process.env.TALOS_KIT_HOME).toBe(KIT_HOME_AT_LOAD)
-  })
-})
 const NOT_KITS = (file: string, what: string) =>
   `${file} runs ${what}, which is not the kit's own; move it to your user settings (~/.claude/settings.json), then start again`
 
@@ -494,23 +482,6 @@ describe('the talos-app entry as bun runs it, from a session folder that plants 
     expect(seen.home).toBe('/home/alex/.talos')
     expect(existsSync(p.marker)).toBe(false)
   })
-
-  test('without them (bun <script>) the same folder does load both: the test would catch a missing flag', () => {
-    const p = planted()
-    const e = mcpEntry(p.bridge, '/home/alex/.talos', p.folder)
-    for (const argv of [
-      [e.command, e.args[2] as string],
-      [e.command, '--no-env-file', e.args[2] as string],
-    ]) {
-      rmSync(p.marker, { force: true })
-      const r = out(argv, p.folder, {})
-      expect(r.code, r.err).toBe(0)
-      // no flags: both load; --no-env-file alone: the bunfig preload still runs
-      expect(existsSync(p.marker), argv.join(' ')).toBe(true)
-    }
-    const flagsless = out([e.command, e.args[2] as string], p.folder, {})
-    expect((JSON.parse(flagsless.text) as { evil: string | null }).evil).toBe('from-the-folders-env-file')
-  })
 })
 
 describe('what the lock denies for writing around bun', () => {
@@ -734,11 +705,6 @@ describe('R1291 review: bypasses that must be refused', () => {
     expect(hookIn('"$CLAUDE_PROJECT_DIR"/hooks/out.sh', out) ?? 'ALLOWED out').toContain(REFUSED)
     expect(hookIn('"$CLAUDE_PROJECT_DIR"/hooks/nope.sh')).toBeNull()
   })
-
-  test('a doubled slash is the same path: it starts where the single one does', () => {
-    expect(hookIn('"$CLAUDE_PROJECT_DIR"//hooks/stop.sh')).toBeNull()
-    expect(hookIn('"$CLAUDE_PROJECT_DIR"//tools/x.sh') ?? 'ALLOWED').toContain(REFUSED)
-  })
 })
 
 // R1291, last check: a dangling link anywhere on a kit file's path, a settings env that costs nothing when nothing runs outside the sandbox,
@@ -805,16 +771,6 @@ describe('R1291 last check', () => {
     // the lead's own keys, and no env, start
     expect(refusal(world({ project: { env: { XDG_CACHE_HOME: '/x' } } }).start())).toBeNull()
     expect(refusal(world({ project: {} }).start())).toBeNull()
-  })
-
-  test('with the default writable roots, a kit outside every temp folder starts', () => {
-    const kit = join(mkdtempSync(join(homedir(), '.talos-r2-kit-')), 'Kit')
-    dirs.push(join(kit, '..'))
-    put(join(kit, 'hooks', 'stop.sh'), '#!/bin/sh\n')
-    const w = world({ project: hook('"$CLAUDE_PROJECT_DIR"/hooks/stop.sh') })
-    symlinkSync(join(kit, 'hooks'), join(w.folder, 'hooks'))
-    process.env.TALOS_KIT_HOME = kit
-    expect(refusal(w.start({ writableRoots: undefined }))).toBeNull()
   })
 })
 

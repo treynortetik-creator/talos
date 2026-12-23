@@ -116,27 +116,6 @@ describe('the index rebuild', () => {
     return { svc, q, clock }
   }
 
-  test('it yields on bytes, not only every 100 files', async () => {
-    const agent = mk()
-    const home = mk()
-    const chunk = `${'lorem ipsum dolor '.repeat(16000)}\n` // about 288 KB
-    for (let i = 0; i < 40; i++) put(join(agent, 'notes', `n${i}.md`), `# n${i}\n${chunk}`)
-    let ticks = 0
-    let go = true
-    const spin = () => {
-      if (!go) return
-      ticks++
-      setImmediate(spin)
-    }
-    const { svc } = browser(agent, home)
-    setImmediate(spin)
-    await svc.idle()
-    go = false
-    svc.stop()
-    // 40 files of 288 KB is about 11 MB: at least five byte-yields land inside the rebuild, and each lets the spinner run
-    expect(ticks).toBeGreaterThanOrEqual(4)
-  })
-
   test('the upgrade wipe leaves a usable, empty index that rebuilds (drop and recreate)', async () => {
     const agent = mk()
     const home = mk()

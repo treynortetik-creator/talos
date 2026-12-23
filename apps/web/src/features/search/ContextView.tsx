@@ -5,16 +5,20 @@
 import type { InboxItemT, MessageT } from '@talos-app/protocol'
 import { ownValue } from '@talos-app/protocol'
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { useNavigate } from 'react-router'
+import { useLocation, useNavigate } from 'react-router'
 import { SearchFallbackError, TalosClientError, useTalos, useTalosClient } from '../../lib/client.ts'
 import { useConnectionMeta } from '../../lib/connectionMeta.ts'
 import { dayLabel } from '../../lib/format.ts'
 import { replyExcerpt } from '../../lib/replyExcerpt.ts'
+import { cn } from '../../ui/cn.ts'
 import { RowErrorBoundary, rowRevision } from '../../ui/ErrorBoundary.tsx'
+import { IconBack } from '../../ui/icons.tsx'
 import { Button } from '../../ui/index.ts'
+import { ThreadIcon } from '../../ui/ThreadIcon.tsx'
 import { BugCornerButton } from '../bugreport/BugButton.tsx'
 import { useComposerStore } from '../composer/composerStore.ts'
 import type { ContextViewProps } from '../contracts.ts'
+import { PHONE_QUERY, useMediaQuery } from '../settings/useMedia.ts'
 import { ImageViewer } from '../threads/Attachments.tsx'
 import { MessageView } from '../threads/MessageView.tsx'
 import { useImageViewer } from '../threads/useImageViewer.ts'
@@ -50,6 +54,9 @@ const pageFallbackNote = {
 export function ContextView({ threadId, messageId }: ContextViewProps) {
   const client = useTalosClient()
   const nav = useNavigate()
+  const location = useLocation()
+  const phone = useMediaQuery(PHONE_QUERY)
+  const thread = useTalos((s) => s.threads.find((t) => t.id === threadId))
   const cards = useTalos((s) => s.cards)
   const [{ messages: msgs, hasMore, hasNewer, cache }, setHistory] = useState(EMPTY_HISTORY)
   const [load, setLoad] = useState<Load>('loading')
@@ -65,6 +72,13 @@ export function ContextView({ threadId, messageId }: ContextViewProps) {
   const listRef = useRef<HTMLDivElement>(null)
   const prependAnchor = useRef<{ row: Element; top: number } | null>(null)
   const latest = () => nav(`/t/${threadId}`)
+  // Back to whatever listed this message. A link opened with nothing behind it goes to the threads, as a thread does. The
+  // router numbers its entries from 0; the key alone misses a first entry that was replaced (the sign-in page, for one).
+  const back = () => {
+    const first = location.key === 'default' || window.history.state?.idx === 0
+    if (first) nav('/threads', { replace: true })
+    else nav(-1)
+  }
 
   // Messages cached on this device are the offline fallback: the context works only inside that range.
   const cachedList = useTalos((s) => ownValue(s.messages, threadId))
@@ -205,7 +219,7 @@ export function ContextView({ threadId, messageId }: ContextViewProps) {
       {
         id: target.id,
         author: target.author === 'owner' ? 'owner' : target.author === 'agent' ? 'agent' : 'other',
-        excerpt: replyExcerpt(target.text ?? '') || 'An earlier message',
+        excerpt: replyExcerpt(target.text ?? '', target.format) || 'An earlier message',
       },
       { focus: true },
     )
@@ -214,16 +228,46 @@ export function ContextView({ threadId, messageId }: ContextViewProps) {
 
   let prevDay = ''
   const canPage = load === 'ready' || load === 'offline'
-  const upToDate = load === 'ready' && !hasNewer
+  const day = anchor && dayLabel(anchor.created_at)
+  const when = day === 'Today' || day === 'Yesterday' ? day.toLowerCase() : day
   return (
     <div className="relative flex h-full min-h-0 flex-col" data-testid="context-view">
       <BugCornerButton />
+      <header
+        className={cn(
+          'flex shrink-0 items-center gap-1 pt-[env(safe-area-inset-top)]',
+          phone ? 'frieze h-[calc(2.75rem+env(safe-area-inset-top))] px-1' : 'px-2',
+        )}
+      >
+        <button
+          type="button"
+          aria-label="Back"
+          onClick={back}
+          className={cn(
+            'grid size-11 shrink-0 place-items-center rounded-pill',
+            phone ? 'hover:bg-chrome-hover' : 'hover:bg-surface-2',
+          )}
+        >
+          <IconBack />
+        </button>
+        <div className={cn('flex min-w-0 flex-1 items-center gap-3', !phone && 'py-2.5')}>
+          {!phone && thread && <ThreadIcon id={thread.id} icon={thread.icon} color={thread.color} size={40} />}
+          <h1
+            data-look-title
+            className={cn('m-0 truncate font-display font-semibold leading-tight', phone ? 'text-base' : 'text-xl')}
+          >
+            {thread?.name ?? 'Past conversation'}
+          </h1>
+        </div>
+      </header>
       <div
         className="flex items-center justify-between gap-3 border-b border-line/60 bg-surface px-4 py-2 text-sm"
         role="status"
       >
-        <span>{upToDate ? "You're up to date" : 'Showing a past conversation'}</span>
-        <Button variant={upToDate ? 'primary' : 'ghost'} onClick={latest}>
+        <span className="min-w-0 [overflow-wrap:anywhere]">
+          {thread && when ? `From ${thread.name}, ${when}` : 'Showing a past conversation'}
+        </span>
+        <Button variant="ghost" className="shrink-0" onClick={latest}>
           Jump to latest
         </Button>
       </div>

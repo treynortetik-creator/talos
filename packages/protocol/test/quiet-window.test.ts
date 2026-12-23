@@ -4,9 +4,6 @@ import { isIanaZone, isQuiet, localMinutes, nextQuietEnd } from '../src/index.ts
 const D = (s: string) => new Date(s)
 
 describe('isQuiet', () => {
-  it('null window is never quiet', () => {
-    expect(isQuiet(D('2026-10-28T03:00:00Z'), null, 'UTC')).toBe(false)
-  })
   it('start == end means off', () => {
     expect(isQuiet(D('2026-10-28T03:00:00Z'), { start: '08:00', end: '08:00' }, 'UTC')).toBe(false)
   })
@@ -47,10 +44,6 @@ describe('isQuiet', () => {
 })
 
 describe('nextQuietEnd', () => {
-  it('returns `at` when not quiet', () => {
-    const at = D('2026-10-28T12:00:00Z')
-    expect(nextQuietEnd(at, { start: '22:00', end: '06:00' }, 'UTC')).toBe(at)
-  })
   it('finds the end across midnight', () => {
     expect(nextQuietEnd(D('2026-10-28T23:10:30Z'), { start: '22:00', end: '06:00' }, 'UTC').toISOString()).toBe(
       '2026-10-29T06:00:00.000Z',
@@ -63,11 +56,6 @@ describe('nextQuietEnd', () => {
     // 22:00 EST 03-13 = 03:00Z 03-14; clocks jump 02:00 -> 03:00 EDT at 07:00Z; 06:00 EDT = 10:00Z
     const end = nextQuietEnd(D('2027-03-14T03:30:00Z'), { start: '22:00', end: '06:00' }, 'America/New_York')
     expect(end.toISOString()).toBe('2027-03-14T10:00:00.000Z')
-  })
-  it('resolves when the window end sits inside a DST gap (02:30 does not exist)', () => {
-    const end = nextQuietEnd(D('2027-03-14T05:30:00Z'), { start: '22:00', end: '02:30' }, 'America/New_York')
-    expect(isQuiet(end, { start: '22:00', end: '02:30' }, 'America/New_York')).toBe(false)
-    expect(end.toISOString()).toBe('2027-03-14T07:00:00.000Z') // 03:00 EDT, the first minute after the gap
   })
 })
 

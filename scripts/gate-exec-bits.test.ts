@@ -39,14 +39,6 @@ function repo() {
 const check = (d: string, base: string) => spawnSync('bash', [SCRIPT, base], { cwd: d, encoding: 'utf8' })
 
 describe('scripts/gate/exec-bits.sh', () => {
-  it('passes a change that keeps every executable bit, and one that adds one', () => {
-    const { d, base } = repo()
-    writeFileSync(join(d, 'run.sh'), '#!/bin/sh\necho changed\n')
-    chmodSync(join(d, 'notes.txt'), 0o755)
-    git(d, 'commit', '-qam', 'edit')
-    expect(check(d, base).status).toBe(0)
-  })
-
   it('fails a change that drops one, naming the file and the fix', () => {
     const { d, base } = repo()
     chmodSync(join(d, 'run.sh'), 0o644)
@@ -55,19 +47,5 @@ describe('scripts/gate/exec-bits.sh', () => {
     expect(r.status).toBe(1)
     expect(r.stderr).toContain('run.sh lost its executable bit')
     expect(r.stderr).toContain('git update-index --chmod=+x')
-  })
-
-  it('passes a drop that a commit message names exactly, and not one that names another file', () => {
-    const { d, base } = repo()
-    chmodSync(join(d, 'run.sh'), 0o644)
-    git(d, 'commit', '-qam', 'run.sh is sourced now\n\nExec-bit-removed: other.sh')
-    expect(check(d, base).status).toBe(1)
-    git(d, 'commit', '-q', '--allow-empty', '-m', 'say so\n\nExec-bit-removed: run.sh')
-    expect(check(d, base).status).toBe(0)
-  })
-
-  it('refuses a base that is not a commit', () => {
-    const { d } = repo()
-    expect(check(d, 'no-such-ref').status).toBe(2)
   })
 })

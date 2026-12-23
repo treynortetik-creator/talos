@@ -5,12 +5,17 @@
 //
 // - message: always on its session's lane.
 // - session and thread-session controls, card answers: on their session's lane while it has
-//   work queued, inline on the serial queue as before when it has none. A session control
+//   work queued, inline on the serial queue as before when it has none (a card answer with files, which are fetched
+//   first, is always on it). A session control
 //   acts on main's session, so it also waits on main's lane.
 // - frames that can touch any session (a config patch or a settings card's answer, a notification action whose thread
 //   is only known after its check, an agent restart): wait until every lane is idle, then run inline. That holds the
 //   serial queue while a lane finishes: up to the 5 s undo hold plus the delivery. A notification Reply, once checked,
 //   goes on its session's lane like any message (inbound-cards.ts).
+// A message can also give its lane up for a while: it waits, up to 2 minutes, behind an earlier message of its thread whose
+// hand-over failed (inbound-reask.ts). A frame the owner acts with (`ownerActs`) does not overtake such a message: on its lanes,
+// the waiting ones are handed over first and then it runs (Inbound.releaseHeld).
+//
 // - anything else (an integration event, a digest, a share, a problem report: frames for main's session): behind every
 //   lane that has work queued (a thread's message may yet fall back to main; up to the 5 s hold), inline as before when
 //   none has. A replay is told in the order it was sent.
@@ -62,7 +67,10 @@ export function lanePlan(ctx: BridgeContext, it: Item): LanePlan {
         }
         return { keys: [...keys], always: true }
       }
-      return row ? { keys: [sessionLane(ctx, row.thread_id)], always: false } : undefined
+      // an answer with files fetches them first (permission/question-files.ts): always on the lane, as a message with files is, so a
+      // slow download never holds up the other sessions
+      const files = (f as Of<'card.resolve'>).attachments !== undefined
+      return row ? { keys: [sessionLane(ctx, row.thread_id)], always: files } : undefined
     }
     case 'config.patch':
     case 'native.act':
@@ -73,6 +81,29 @@ export function lanePlan(ctx: BridgeContext, it: Item): LanePlan {
       // report): it keeps its place behind every message still waiting, since a thread worker's message can still be
       // handed to main, and runs inline as before when none is
       return { keys: [MAIN_LANE], always: false, anyBusy: true }
+  }
+}
+
+/**
+ * An owner's act that a message sent before it must not come after: a control, a card's answer, an undo, a settings change, a Run.
+ * Not a plain message (another thread's does not end a wait) and nothing that comes in by itself (an event, a digest). A notification
+ * tap is only known to be an Approve or a Reply once it is checked, so its handler releases for itself (inbound-cards.ts).
+ */
+export function ownerActs(it: Item): boolean {
+  const f = it.frame
+  switch (f.type) {
+    case 'message':
+      return f.intent === 'run' || f.run_where !== undefined
+    case 'session.control':
+    case 'thread.session.control':
+    case 'agent.recover':
+    case 'card.resolve':
+    case 'undo.request':
+    case 'plugin.add.request':
+    case 'config.patch':
+      return true
+    default:
+      return false
   }
 }
 

@@ -19,10 +19,4 @@ describe('Health rows that name a past time', () => {
     // expected: the older one carries its day ("offline since Mon 12:00 PM", "offline 3 d")
     expect(old).not.toBe(recent)
   })
-
-  it('a relay up for a month does not read the same as one restarted today', () => {
-    const today = detail('relay', { relay: { version: '0.4.1', up_since: '2026-10-29T14:02:00.000Z' } })
-    const lastMonth = detail('relay', { relay: { version: '0.4.1', up_since: '2026-09-29T14:02:00.000Z' } })
-    expect(lastMonth).not.toBe(today)
-  })
 })

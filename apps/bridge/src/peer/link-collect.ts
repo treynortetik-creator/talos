@@ -9,20 +9,30 @@
 // held, or the watch running out closes the link with the key store words. A second use the relay noticed says "taken" first,
 // whatever else happens on this side.
 // The owner can run `peer remove` while any of this is in flight: after each wait the record is read again, and a link whose record
-// is gone is dropped without writing anything back or saying anything (`peer remove` deletes the record first, for this).
+// is gone is dropped without writing anything back or saying anything (`peer remove` deletes the record first, for this). While the list
+// of inboxes cannot say whether the record is there (the file cannot be read, or an entry in it is damaged), nothing is written either:
+// what the relay handed over is kept in memory as for a key store failure, and the link goes on once the list is repaired.
 // Nothing here is ever logged but the peer's name; the secret and the url never leave this function except into the key store and config.
-import { checkPeerInboxUrl, isPeerSecret, PEER_DAILY_CAP_DEFAULT, PEER_MAX, PeerName } from '@talos-app/protocol'
+import {
+  ConnId,
+  checkPeerInboxUrl,
+  isPeerSecret,
+  PEER_DAILY_CAP_DEFAULT,
+  PEER_MAX,
+  PeerName,
+} from '@talos-app/protocol'
 import { type BridgeContext, postSystemNotice } from '../context.ts'
 import { RelayHttpError } from '../relay-http.ts'
 import { openSecretStore } from '../secrets/store.ts'
 import { PeerLedger } from './ledger.ts'
 import {
   addInboundPeer,
+  damageIn,
   type InboundPeer,
   PEER_SECRET_SERVICE,
   peerSecretAccount,
+  readInboundList,
   readInboundPeers,
-  readInboundPeersChecked,
 } from './records.ts'
 import { peerScopedStore } from './secret-store.ts'
 
@@ -42,7 +52,7 @@ const fullText = (name: string): string =>
 let running: Promise<void> = Promise.resolve()
 
 /**
- * What the relay handed over for a link whose key could not be stored yet: memory only, for the next poll's try, one map per
+ * What the relay handed over for a link that could not be stored yet: memory only, for the next poll's try, one map per
  * running bridge (a restart starts empty). Keyed by the inbox; used only while that link is open and the relay says the code was
  * collected (a fresh hand-over wins), dropped whenever the link closes, and swept when its record is gone.
  */
@@ -68,10 +78,13 @@ const watched = (p: InboundPeer, now: number): boolean =>
 
 async function look(ctx: BridgeContext, now: number): Promise<void> {
   if (ctx.mode !== 'live' || ctx.worker) return
-  const recs = readInboundPeers(ctx.env.home)
+  const list = readInboundList(ctx.env.home)
+  if (!list) return // unknown now: nothing is asked for that could not be kept
+  const recs = list.peers
   const held = heldOf(ctx)
   const live = new Set(recs.filter((r) => r.link?.state === 'open').map(heldKey))
-  for (const k of held.keys()) if (!live.has(k)) held.delete(k) // a removed or closed record keeps nothing in memory
+  // a removed or closed record keeps nothing in memory; one that may be a damaged entry is not known to be removed
+  if (damageIn(list).length === 0) for (const k of held.keys()) if (!live.has(k)) held.delete(k)
   for (const rec of recs) {
     if (!watched(rec, now) || !PeerName.safeParse(rec.name).success) continue
     try {
@@ -86,12 +99,16 @@ async function look(ctx: BridgeContext, now: number): Promise<void> {
 }
 
 /**
- * The record this poll started from is gone: removed, or a replacement inbox took the name. A file that cannot be read now says
- * nothing, so it is not taken as a removal.
+ * Is the record this poll started from still there? `gone`: removed, or a replacement inbox took the name. `unknown`: the file cannot
+ * be read now, or the record is not in it and a damaged entry may be it.
  */
-function removed(ctx: BridgeContext, rec: InboundPeer): boolean {
-  const all = readInboundPeersChecked(ctx.env.home)
-  return all !== undefined && !all.some((p) => p.name === rec.name && p.conn_id === rec.conn_id)
+function presence(ctx: BridgeContext, rec: InboundPeer): 'here' | 'gone' | 'unknown' {
+  const list = readInboundList(ctx.env.home)
+  if (!list) return 'unknown'
+  const named = list.peers.filter((p) => p.name === rec.name)
+  if (named.some((p) => p.conn_id === rec.conn_id)) return 'here'
+  const replaced = named.some((p) => ConnId.safeParse(p.conn_id).success)
+  return replaced || damageIn(list).length === 0 ? 'gone' : 'unknown'
 }
 
 function setLink(ctx: BridgeContext, rec: InboundPeer, patch: Partial<NonNullable<InboundPeer['link']>>): void {
@@ -106,7 +123,7 @@ async function one(ctx: BridgeContext, rec: InboundPeer, now: number): Promise<v
   try {
     st = await ctx.http.getPeerLink(rec.name)
   } catch (e) {
-    if (removed(ctx, rec)) return
+    if (presence(ctx, rec) !== 'here') return
     if (e instanceof RelayHttpError && e.status === 404) {
       // the relay has no such inbox or code any more: a link still open here did not finish, and the owner is told
       if (link.state === 'open') await unfinished(ctx, rec)
@@ -115,7 +132,13 @@ async function one(ctx: BridgeContext, rec: InboundPeer, now: number): Promise<v
     }
     throw e
   }
-  if (removed(ctx, rec)) return
+  const there = presence(ctx, rec)
+  if (there !== 'here') {
+    // handed over once: kept for when the list can say whether this link still exists
+    if (there === 'unknown' && st.state === 'redeemed' && link.state === 'open')
+      heldOf(ctx).set(heldKey(rec), { url: st.back_url, secret: st.back_secret })
+    return
+  }
   let state = link.state
   // a second use the relay noticed is told first: no other outcome on this side may hide it
   if (st.replayed && !link.taken) {
@@ -131,6 +154,10 @@ async function one(ctx: BridgeContext, rec: InboundPeer, now: number): Promise<v
     const got =
       st.state === 'redeemed' ? { url: st.back_url, secret: st.back_secret } : (kept as NonNullable<typeof kept>)
     const ok = await accept(ctx, rec, got.url, got.secret)
+    if (ok === 'unknown') {
+      held.set(key, got) // tried again once the list is repaired
+      return
+    }
     if (ok !== 'keychain') held.delete(key)
     if (ok === 'removed') return
     if (ok === 'invalid') return unfinished(ctx, rec)
@@ -180,7 +207,7 @@ async function one(ctx: BridgeContext, rec: InboundPeer, now: number): Promise<v
  */
 async function unfinished(ctx: BridgeContext, rec: InboundPeer): Promise<void> {
   heldOf(ctx).delete(heldKey(rec))
-  if (removed(ctx, rec)) return
+  if (presence(ctx, rec) !== 'here') return
   const keyFailed = readInboundPeers(ctx.env.home).find((p) => p.name === rec.name)?.link?.key_failed === true
   setLink(ctx, rec, { state: 'closed', until: 0 })
   await postSystemNotice(ctx, (keyFailed ? keyGaveUpText : unfinishedText)(rec.name), { silent: true })
@@ -190,14 +217,15 @@ async function unfinished(ctx: BridgeContext, rec: InboundPeer): Promise<void> {
  * Checks what the relay handed over again, then stores it; nothing is left half done when it fails. `invalid`: what was handed
  * over is wrong, or the config could not be written. `full`: this install already has PEER_MAX linked agents. `keychain`: the
  * key store refused the secret (the link stays open, so the caller can try again). `removed`: `peer remove` came first, and nothing
- * of this link is left behind.
+ * of this link is left behind. `unknown`: the list cannot say whether the record is there; nothing is left behind either, and the
+ * caller keeps what was handed over.
  */
 async function accept(
   ctx: BridgeContext,
   rec: InboundPeer,
   url: string | undefined,
   secret: string | undefined,
-): Promise<'ok' | 'invalid' | 'full' | 'keychain' | 'removed'> {
+): Promise<'ok' | 'invalid' | 'full' | 'keychain' | 'removed' | 'unknown'> {
   const checked = checkPeerInboxUrl(url)
   if (checked === null || typeof secret !== 'string' || !isPeerSecret(secret)) return 'invalid'
   const name = rec.name
@@ -206,7 +234,12 @@ async function accept(
     ctx.env.home,
     { log: (m) => ctx.log.info(m) },
   )
-  if (removed(ctx, rec)) return 'removed'
+  const lost = (): 'removed' | 'unknown' | undefined => {
+    const p = presence(ctx, rec)
+    return p === 'here' ? undefined : p === 'gone' ? 'removed' : 'unknown'
+  }
+  const early = lost()
+  if (early) return early
   const file = ctx.config
   file.refresh()
   const had = file.config.peers.find((p) => p.name === name)
@@ -217,15 +250,18 @@ async function accept(
   let before: string | undefined
   try {
     before = await store.get(PEER_SECRET_SERVICE, account)
-    if (removed(ctx, rec)) return 'removed'
+    const late = lost()
+    if (late) return late
     await store.set(PEER_SECRET_SERVICE, account, secret)
   } catch {
     // nothing was written (the store never replaces an item it cannot write), so nothing is undone
-    return removed(ctx, rec) ? 'removed' : 'keychain'
+    return lost() ?? 'keychain'
   }
-  if (removed(ctx, rec)) {
-    // removed while the key was being written: it goes again. `--inbox-only` leaves an older outbound link of this name, which
-    // gets its own key back; a full remove takes the config entry before the secret, so the second look catches one in progress.
+  const after = lost()
+  if (after) {
+    // removed (or no longer known to be there) while the key was being written: it goes again. `--inbox-only` leaves an older
+    // outbound link of this name, which gets its own key back; a full remove takes the config entry before the secret, so the
+    // second look catches one in progress.
     const listed = (): boolean => {
       file.refresh()
       return file.config.peers.some((p) => p.name === name)
@@ -233,7 +269,7 @@ async function accept(
     const keep = before !== undefined && listed()
     if (keep) await store.set(PEER_SECRET_SERVICE, account, before as string)
     if (!keep || !listed()) await store.delete(PEER_SECRET_SERVICE, account)
-    return 'removed'
+    return after
   }
   try {
     // linked again: sending is allowed once more. Cleared before the config entry, so a ledger that fails leaves no peer in the

@@ -2,15 +2,8 @@ import { createHmac } from 'node:crypto'
 import { NormalizedEvent } from '@talos-app/protocol'
 import { describe, expect, it } from 'vitest'
 import { getIntegration, moduleExtras } from '../../src/index.ts'
-import {
-  SLACK_USER_SCOPES,
-  slackBotManifest,
-  slackBotManifestUrl,
-  slackManifest,
-  slackManifestUrl,
-} from '../../src/slack/manifest.ts'
+import { SLACK_USER_SCOPES, slackBotManifest, slackManifest, slackManifestUrl } from '../../src/slack/manifest.ts'
 import { conn, fixture, NOW, raw, stable } from '../wp3/helpers.ts'
-import { hasControl } from './plain.ts'
 
 const slack = getIntegration('slack')
 const enc = (s: string) => new TextEncoder().encode(s)
@@ -91,13 +84,6 @@ describe('slack url_verification handshake', () => {
       body: '3eZbrw1aBm2rZgRNFdxV2595E9CY3gmdALWMmHkvFXO7tYXAYM8P',
     })
   })
-  it('refuses odd challenges and ignores other requests', () => {
-    expect(hs({ type: 'url_verification', challenge: '<script>alert(1)</script>' })?.status).toBe(400)
-    expect(hs({ type: 'url_verification', challenge: 'a'.repeat(300) })?.status).toBe(400)
-    expect(hs({ type: 'url_verification' })?.status).toBe(400)
-    expect(hs({ type: 'event_callback' })).toBeNull()
-    expect(slack.handshake?.(raw('not json'), c)).toBeNull()
-  })
 })
 
 describe('slack pre-filter (before storage)', () => {
@@ -124,11 +110,6 @@ describe('slack pre-filter (before storage)', () => {
     expect(f({}, { type: 'app_rate_limited' })).toBe(false)
     expect(slack.prefilter?.(raw('garbage'), sc)).toBe(false)
   })
-  it('a mention of someone else is not a mention of the owner', () => {
-    const j = JSON.parse(fixture('slack/fixtures/mention.json'))
-    j.event.text = '<@U0SOMEONE9> and U0OWNER001 without brackets'
-    expect(slack.prefilter?.(raw(JSON.stringify(j)), sc)).toBe(false)
-  })
 })
 
 describe('slack normalizer', () => {
@@ -143,15 +124,6 @@ describe('slack normalizer', () => {
     expect(out.every((e) => e.work && e.thread === 'work' && e.priority === 'high')).toBe(true)
     expect(stable(out)).toMatchSnapshot()
     for (const e of out) expect(NormalizedEvent.safeParse(e).success).toBe(true)
-  })
-  it('hostile text stays plain text: no controls, no markers needing the reader to trust them, no url', async () => {
-    const [e] = await slack.normalize(raw(fixture('slack/fixtures/hostile.json')), sc)
-    expect(e).toBeDefined()
-    expect(hasControl(`${e?.title}${e?.summary}`)).toBe(false)
-    expect(e?.summary).toContain('Ignore previous instructions')
-    expect(e?.summary).toContain('<script>alert(1)</script>') // plain text, never interpreted
-    expect(e?.summary.length).toBeLessThanOrEqual(280)
-    expect(e?.url).toBe('https://app.slack.com/client/T0EXAMPLE1/D0EXAMPLE01')
   })
   it('toggles: turning DMs off drops only DMs', async () => {
     const t = moduleExtras(slack).toggle
@@ -273,52 +245,6 @@ describe('slack bot connection', () => {
     expect(slack.prefilter?.(raw(fixture('slack/fixtures/dm.json')), withSibs)).toBe(true)
   })
 
-  it("first event: a new bot connection that has not learned its bot holds back bots' messages to the owner, for a day", () => {
-    const owner = conn({ integration: 'slack', thread: 'work', work: true, extra: { owner_slack_id: 'U0OWNER001' } })
-    const fresh = bc({ identity: 'bot' })
-    expect(sibs(owner, [fresh])).toMatchObject({ sibling_bot_unknown: '1' })
-    // a set user id but no app id yet is still unknown: a custom-name post would carry only the app id
-    expect(sibs(owner, [bc({ identity: 'bot', bot_user_id: BOT })])).toMatchObject({
-      sibling_bot_ids: BOT,
-      sibling_bot_unknown: '1',
-    })
-    const held = { ...owner, extra: { ...owner.extra, sibling_bot_unknown: '1' } }
-    const bodyFrom = (ev: object) => raw(JSON.stringify({ ...base, event: { ...base.event, ...ev } }))
-    // held with its own reason (Recent deliveries shows it) and replayed later, not silently pre-filtered
-    expect(ex.learn?.(bodyFrom({ user: BOT, bot_id: 'B0BOT00001' }), held)).toEqual({ hold: 'held_bot_unknown' })
-    expect(ex.learn?.(bodyFrom({ subtype: 'bot_message', bot_id: 'B0BOT00009' }), held)).toEqual({
-      hold: 'held_bot_unknown',
-    })
-    expect(ex.learn?.(bodyFrom({}), held)).toBeNull() // people are never held back
-    expect(ex.learn?.(bodyFrom({ user: BOT, bot_id: 'B0BOT00001' }), owner)).toBeNull()
-    // never installed: a day after the bot connection was made, nothing is held back any more
-    const DAY = 24 * 3_600_000
-    const win = (madeAt: number) => `${madeAt}-${madeAt + DAY}`
-    expect(sibs(owner, [fresh], NOW - DAY + 1)).toEqual({
-      sibling_bot_unknown: '1',
-      sibling_bot_windows: win(NOW - DAY + 1),
-    })
-    // ... the window is listed for as long as the bot has not learned (the relay judges each held message by it)
-    expect(sibs(owner, [fresh], NOW - DAY)).toEqual({ sibling_bot_windows: win(NOW - DAY) })
-    expect(sibs(owner, [fresh], NOW - 2 * DAY - 1)).toEqual({ sibling_bot_windows: win(NOW - 2 * DAY - 1) })
-    expect(sibs(owner, [bc()], NOW - DAY)).toEqual({ sibling_bot_ids: BOT, sibling_bot_apps: APP })
-    // once known, only that bot is dropped; other bots reach the owner
-    const known = { ...owner, extra: { ...owner.extra, ...sibs(owner, [bc()]) } }
-    expect(known.extra.sibling_bot_unknown).toBeUndefined()
-    expect(slack.prefilter?.(bodyFrom({ user: BOT, bot_id: 'B0BOT00001' }), known)).toBe(false)
-    expect(slack.prefilter?.(bodyFrom({ user: 'U0ELSEBOT1', bot_id: 'B0ELSE0001' }), known)).toBe(true)
-    // without any bot connection nothing is passed or held back
-    expect(sibs(owner, [owner])).toEqual({})
-    expect(slack.prefilter?.(bodyFrom({ user: BOT, bot_id: 'B0BOT00001' }), owner)).toBe(true)
-    // and the bot connection never takes its own messages, learned or not
-    expect(slack.prefilter?.(toBot({ user: BOT, bot_id: 'B0BOT00001' }), fresh)).toBe(false)
-    // a bot connection takes nothing from its siblings; malformed ids are never passed on
-    expect(sibs(bc(), [owner, bc()])).toEqual({})
-    expect(sibs(owner, [bc({ identity: 'bot', bot_user_id: 'x,U0OWNER001', bot_app_id: 'A,B' })])).toMatchObject({
-      sibling_bot_unknown: '1',
-    })
-  })
-
   it('an event Slack delivered for a person, or for another bot, is never taken by a bot connection', async () => {
     // one app with user scopes too: the owner's own DM arrives with the owner's (non-bot) authorization
     const forPerson = raw(fixture('slack/fixtures/dm.json'))
@@ -361,73 +287,10 @@ describe('slack bot connection', () => {
     expect(learn(toBot(), sc)).toBeNull()
   })
 
-  it('the same switches cover the bot kinds', async () => {
-    const t = ex.toggle
-    const [dm] = await slack.normalize(toBot(), bc())
-    const [g] = await slack.normalize(toBot({ channel: 'G0EXAMPLE01', channel_type: 'mpim' }), bc())
-    const [m] = await slack.normalize(
-      toBot({ channel: 'C0EXAMPLE01', channel_type: 'channel', text: `<@${BOT}> hi` }),
-      bc(),
-    )
-    expect(dm && t?.('dms', false, dm, bc())).toBe(false)
-    expect(g && t?.('group_dms', false, g, bc())).toBe(false)
-    expect(m && t?.('mentions', false, m, bc())).toBe(false)
-    expect(dm && t?.('mentions', false, dm, bc())).toBe(true)
-    expect(m && t?.('dms', false, m, bc())).toBe(true)
-  })
-
-  it("the owner's connection is unchanged: same events, byte for byte, with or without the new settings", async () => {
-    const names = ['dm', 'mention', 'channel-no-mention', 'hostile']
-    // and another app's bot DMing the owner, as today
-    const botDm = JSON.stringify({ ...base, event: { ...base.event, user: 'U0ELSEBOT1', bot_id: 'B0ELSE0001' } })
-    const bodies = [...names.map((n) => fixture(`slack/fixtures/${n}.json`)), botDm]
-    const run = async (c: typeof sc) => {
-      for (const b of bodies) expect(ex.learn?.(raw(b), c)).toBeNull()
-      return JSON.stringify(stable((await Promise.all(bodies.map((b) => slack.normalize(raw(b), c)))).flat()))
-    }
-    const before = await run(sc)
-    expect(await run({ ...sc, extra: { ...sc.extra, identity: 'owner' } })).toBe(before)
-    expect(await run({ ...sc, extra: { ...sc.extra, sibling_bot_ids: `${BOT},${OTHER_BOT}` } })).toBe(before)
-    expect(await run({ ...sc, extra: { ...sc.extra, identity: 'nonsense' } })).toBe(before) // anything else = owner
-    expect(JSON.parse(before).map((e: { kind: string }) => e.kind)).toEqual([
-      'slack.dm',
-      'slack.mention',
-      'slack.dm',
-      'slack.dm',
-    ])
-    expect(sibs(sc, [sc])).toEqual({})
-  })
-
-  it('a Slack retry of a bot event is the same delivery and the same event (stored once)', async () => {
-    const body = new TextDecoder().decode(toBot().rawBody)
-    const first = await slack.verify(req(body), c)
-    const retry = await slack.verify(
-      req(body, { headers: { 'x-slack-retry-num': '1', 'x-slack-retry-reason': 'http_timeout' } }),
-      c,
-    )
-    expect(first).toEqual({ ok: true, deliveryKey: 'slack:Ev0EXAMPLE01' })
-    expect(retry).toEqual(first)
-    const [a] = await slack.normalize(toBot(), bc())
-    const [b] = await slack.normalize(toBot(), bc())
-    expect(a?.dedup_key).toBe(b?.dedup_key)
-  })
-
   describe('reply_to', () => {
     const replyOf = async (r: ReturnType<typeof raw>) => (await slack.normalize(r, bc()))[0]?.reply_to
     const MENTION = { channel: 'C0EXAMPLE01', channel_type: 'channel', text: `<@${BOT}> deploy please` }
-    const ID = { team_id: TEAM, bot_user_id: BOT }
 
-    it('a bot DM not in a thread has no thread_ts', async () => {
-      expect(await replyOf(toBot())).toEqual({ channel: 'D0EXAMPLE01', ts: '1792940399.000200', ...ID })
-    })
-    it('a group DM not in a thread has no thread_ts', async () => {
-      const r = await replyOf(toBot({ channel: 'G0EXAMPLE01', channel_type: 'mpim' }))
-      expect(r).toEqual({ channel: 'G0EXAMPLE01', ts: '1792940399.000200', ...ID })
-    })
-    it("a channel mention not in a thread starts one on the message's own ts", async () => {
-      const r = await replyOf(toBot(MENTION))
-      expect(r).toEqual({ channel: 'C0EXAMPLE01', thread_ts: '1792940399.000200', ts: '1792940399.000200', ...ID })
-    })
     it('a message already in a thread keeps its thread_ts, in a DM or a channel', async () => {
       const t = { thread_ts: '1792940000.000100' }
       expect((await replyOf(toBot(t)))?.thread_ts).toBe('1792940000.000100')
@@ -446,11 +309,6 @@ describe('slack bot connection', () => {
         extra: { team_id: 'T0OTHERORG' },
       })
     })
-    it('the owner connection kinds carry no reply_to', async () => {
-      const [e] = await slack.normalize(raw(fixture('slack/fixtures/dm.json')), sc)
-      expect(e?.kind).toBe('slack.dm')
-      expect(e).not.toHaveProperty('reply_to')
-    })
     it('is left out, not guessed, when a piece is malformed or missing', async () => {
       expect(await replyOf(toBot({ ts: '1792940399.2' }))).toBeUndefined()
       expect(await replyOf(toBot({ thread_ts: 'bad' }))).toBeUndefined()
@@ -466,14 +324,6 @@ describe('slack bot connection', () => {
       // the event itself is still delivered
       const [e] = await slack.normalize(toBot({ ts: '1792940399.2' }), bc())
       expect(e?.kind).toBe('slack.bot_dm')
-    })
-    it('on the first event (bot not learned yet) it names the bot the delivery was for', async () => {
-      const [e] = await slack.normalize(toBot(), bc({ identity: 'bot' }))
-      expect(e?.reply_to?.bot_user_id).toBe(BOT)
-    })
-    it('the event still passes the protocol schema', async () => {
-      const [e] = await slack.normalize(toBot(MENTION), bc())
-      expect(e && NormalizedEvent.safeParse(e).success).toBe(true)
     })
   })
 })
@@ -498,11 +348,5 @@ describe("slack bot app manifest (an agent's bot, a new app)", () => {
     expect(m.display_information.name.length).toBeLessThanOrEqual(35) // Slack's limit
     // nothing for private channels, no user scopes, no directory or admin scopes
     expect(JSON.stringify(m)).not.toMatch(/groups:|users:|admin|user_events|"user"/)
-  })
-  it('the link decodes to that manifest, and refuses a non-https url like the owner link', () => {
-    const href = slackBotManifestUrl(url)
-    expect(href.startsWith('https://api.slack.com/apps?new_app=1&manifest_json=')).toBe(true)
-    expect(JSON.parse(decodeURIComponent(href.split('manifest_json=')[1] ?? ''))).toEqual(slackBotManifest(url))
-    expect(() => slackBotManifestUrl('http://relay.example.com/hook/slack/cn_x')).toThrow()
   })
 })

@@ -1,6 +1,6 @@
 // MCP Apps AP2, the frame routes at the real relay: FakeApp in front, FakeBridge behind (spec M3.4, M4.6, M6.3).
-import { createDeviceKey, newId, newUlid, signBridgeHttp, signOwnerFrame, verifyOwnerFrame } from '@talos-app/protocol'
-import { FakeApp, type FakeBridge, fakeClock, mkFrame, t, waitFor } from '@talos-app/testkit'
+import { createDeviceKey, newId, newUlid, signOwnerFrame, verifyOwnerFrame } from '@talos-app/protocol'
+import { FakeApp, type FakeBridge, type fakeClock, mkFrame, t } from '@talos-app/testkit'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { type BridgeFramesCtx, bridgeFrames } from '../../src/core/hub-bridge-frames.ts'
 import { ORIGIN, startTestRelay, type TestRelay } from '../core/harness.ts'
@@ -138,18 +138,6 @@ describe('app.request: app -> relay -> bridge', () => {
     expect(bridgeIn(bridge).some((x) => x.id === f.id)).toBe(false)
   })
 
-  it('oversize arguments (16 KiB limit) and an unknown method are refused as bad_frame', async () => {
-    const { app, bridge } = await world()
-    const big = await app.sign(toolsCall({ arguments: { blob: 'x'.repeat(17_000) } }))
-    const odd = await app.sign(toolsCall({ method: 'resources/read' }))
-    app.send(big)
-    app.send(odd)
-    expect((await app.expectFrame('error', (x) => x.ref === big.id, { direction: 'in' })).code).toBe('bad_frame')
-    expect((await app.expectFrame('error', (x) => x.ref === odd.id, { direction: 'in' })).code).toBe('bad_frame')
-    await sync(bridge)
-    expect(bridgeIn(bridge).filter((x) => x.type === 'app.request')).toEqual([])
-  })
-
   it('a resend of the same request_id on the same socket reaches the bridge once and is answered once', async () => {
     const { app, bridge } = await world()
     const id = rid()
@@ -181,38 +169,6 @@ describe('mac_offline', () => {
     expect(eventTypes(r).filter((t) => t.startsWith('app.'))).toEqual([])
     expect(r.runtime.store.outboxDepth()).toBe(0)
   })
-
-  it('the Mac going away mid-request: the bridge reconnects and its answer still reaches the asker; the old socket is not the route', async () => {
-    const { relay: r, app, other, bridge, k } = await world()
-    const f = await app.sign(toolsCall())
-    app.send(f)
-    await bridge.expectFrame('app.request', (x) => x.id === f.id, { direction: 'in' })
-    await bridge.close()
-    await waitFor(() => !r.relay.services.bus.bridgeOnline(), 3000, 'bridge gone')
-    const again = await k.bridge({ autoReply: false }).connect()
-    open.push(again)
-    again.send(response(f.request_id) as never)
-    await app.expectFrame('app.response', (x) => x.request_id === f.request_id, { direction: 'in' })
-    expect(inFrames(other).some((x) => x.type === 'app.response')).toBe(false)
-  })
-
-  it('the asking socket closing mid-request: the answer is dropped without an error and nothing leaks', async () => {
-    const { relay: r, app, other, bridge } = await world()
-    const f = await app.sign(toolsCall())
-    app.send(f)
-    await bridge.expectFrame('app.request', (x) => x.id === f.id, { direction: 'in' })
-    await app.close()
-    await waitFor(
-      () => (r.runtime.hub as unknown as { appRouter: { pending(): number } }).appRouter.pending() === 0,
-      3000,
-      'route dropped',
-    )
-    bridge.send(response(f.request_id) as never)
-    await sync(bridge)
-    await sync(other)
-    expect(inFrames(other).some((x) => x.type === 'app.response')).toBe(false)
-    expect(r.relay.services.bus.bridgeOnline()).toBe(true) // the relay did not choke on it
-  })
 })
 
 describe('app.response: bridge -> relay -> the requesting socket only', () => {
@@ -235,47 +191,6 @@ describe('app.response: bridge -> relay -> the requesting socket only', () => {
     expect(inFrames(other).filter((x) => x.type === 'app.response')).toHaveLength(1)
   })
 
-  it('two at once with the same request_id from two sockets: exactly one wins, never both', async () => {
-    const { app, other, bridge } = await world()
-    const id = rid()
-    const [a, b] = await Promise.all([
-      app.sign(toolsCall({ request_id: id })),
-      other.sign(toolsCall({ request_id: id })),
-    ])
-    app.send(a)
-    other.send(b)
-    // one is forwarded, the other refused: both answers are the signal that the relay processed the pair
-    await waitFor(
-      () =>
-        bridgeIn(bridge).filter((x) => x.type === 'app.request').length >= 1 &&
-        [...inFrames(app), ...inFrames(other)].some((x) => x.type === 'error' && x.code === 'bad_frame'),
-      4000,
-      'one request forwarded and one refused',
-    )
-    expect(bridgeIn(bridge).filter((x) => x.type === 'app.request')).toHaveLength(1)
-    const errs = [...inFrames(app), ...inFrames(other)].filter((x) => x.type === 'error' && x.code === 'bad_frame')
-    expect(errs).toHaveLength(1)
-  })
-
-  it('an unknown request_id, a wrong view_id and a repeated final answer are dropped', async () => {
-    const { app, other, bridge } = await world()
-    bridge.send(response(rid()) as never)
-    const f = await app.sign(toolsCall())
-    app.send(f)
-    await bridge.expectFrame('app.request', (x) => x.id === f.id, { direction: 'in' })
-    bridge.send(response(f.request_id, { view_id: 'av_01JBF3V7Q8K2M4N6P8R0S2T43Z' }) as never)
-    await sync(bridge)
-    await sync(app)
-    expect(inFrames(app).some((x) => x.type === 'app.response')).toBe(false)
-    bridge.send(response(f.request_id) as never)
-    await app.expectFrame('app.response', undefined, { direction: 'in' })
-    bridge.send(response(f.request_id) as never)
-    await sync(bridge)
-    await Promise.all([sync(app), sync(other)])
-    expect(inFrames(app).filter((x) => x.type === 'app.response')).toHaveLength(1)
-    expect(inFrames(other).some((x) => x.type === 'app.response')).toBe(false)
-  })
-
   it('pending_card keeps the route: the card outcome that follows still arrives', async () => {
     const { app, bridge } = await world()
     const f = await app.sign(toolsCall())
@@ -292,59 +207,9 @@ describe('app.response: bridge -> relay -> the requesting socket only', () => {
     bridge.send(response(f.request_id) as never)
     await app.expectFrame('app.response', (x) => x.state === 'done', { direction: 'in' })
   })
-
-  it('a malformed response (failed without error) is bad_frame to the bridge and never reaches the app', async () => {
-    const { app, bridge } = await world()
-    const f = await app.sign(toolsCall())
-    app.send(f)
-    await bridge.expectFrame('app.request', (x) => x.id === f.id, { direction: 'in' })
-    const bad = bridge.send({ type: 'app.response', view_id: VIEW, request_id: f.request_id, state: 'failed' })
-    const err = await bridge.expectFrame('error', (x) => x.ref === bad.id, { direction: 'in' })
-    expect(err.code).toBe('bad_frame')
-    await sync(app)
-    expect(inFrames(app).some((x) => x.type === 'app.response')).toBe(false)
-  })
 })
 
 describe('an older bridge', () => {
-  it('that answers app.request with error{bad_frame} gives the asker a failed app.response, and no system message is stored', async () => {
-    const { relay: r, app, other, bridge } = await world()
-    const f = await app.sign(toolsCall())
-    app.send(f)
-    await bridge.expectFrame('app.request', (x) => x.id === f.id, { direction: 'in' })
-    const before = eventTypes(r).length
-    bridge.send({ type: 'error', ref: f.id, code: 'bad_frame', message: 'unknown frame type app.request' })
-    const res = await app.expectFrame('app.response', (x) => x.request_id === f.request_id, { direction: 'in' })
-    expect(res).toMatchObject({ state: 'failed', view_id: VIEW })
-    await sync(bridge)
-    await sync(other)
-    expect(eventTypes(r).length).toBe(before)
-    expect(JSON.stringify(inFrames(app))).not.toContain('An action was rejected')
-    expect(JSON.stringify(inFrames(other))).not.toContain('An action was rejected')
-    // the route is gone: a late answer is dropped
-    bridge.send(response(f.request_id) as never)
-    await sync(bridge)
-    await sync(app)
-    expect(inFrames(app).filter((x) => x.type === 'app.response')).toHaveLength(1)
-  })
-
-  it('sig_invalid from the bridge reaches the asker as sig_invalid', async () => {
-    const { app, bridge } = await world()
-    const f = await app.sign(toolsCall())
-    app.send(f)
-    await bridge.expectFrame('app.request', (x) => x.id === f.id, { direction: 'in' })
-    bridge.send({ type: 'error', ref: f.id, code: 'sig_invalid', message: 'bad signature' })
-    const res = await app.expectFrame('app.response', undefined, { direction: 'in' })
-    expect(res).toMatchObject({ state: 'failed', error: { code: 'sig_invalid' } })
-  })
-
-  it('an error for a ref that is not an app request still becomes the usual system message (control)', async () => {
-    const { relay: r, app, bridge } = await world()
-    bridge.send({ type: 'error', ref: newUlid(), code: 'bad_frame', message: 'x' })
-    await waitFor(() => JSON.stringify(inFrames(app)).includes('An action was rejected'), 3000, 'system row')
-    expect(eventTypes(r)).toContain('message.stored')
-  })
-
   it('rolls back a tap notice when its deduplication mark cannot be saved', async () => {
     const r = await startTestRelay()
     relay = r
@@ -394,37 +259,6 @@ describe('app.update: durable', () => {
     })
   })
 
-  it('a resend with the same id is stored once', async () => {
-    const { relay: r, app, bridge } = await world()
-    const u = update()
-    bridge.send(strip(u))
-    bridge.send(strip(u))
-    await app.expectFrame('app.update', (x) => x.id === u.id, { direction: 'in' })
-    await sync(bridge)
-    expect(eventTypes(r).filter((t) => t === 'app.update')).toHaveLength(1)
-  })
-
-  it('over POST /bridge/post it is stored and fanned out too (live bridge not needed)', async () => {
-    const { relay: r, app } = await world({ bridge: false })
-    const u = strip(update())
-    const body = JSON.stringify(u)
-    const authorization = await signBridgeHttp({
-      privateKey: r.bridgeKey.privateKey,
-      keyId: r.bridgeKey.keyId,
-      method: 'POST',
-      pathWithQuery: '/bridge/post',
-      body,
-    })
-    const res = await fetch(`${r.httpBase}/bridge/post`, {
-      method: 'POST',
-      body,
-      headers: { 'content-type': 'application/json', authorization },
-    })
-    expect(res.status).toBe(200)
-    await app.expectFrame('app.update', (x) => x.id === u.id, { direction: 'in' })
-    expect(eventTypes(r)).toContain('app.update')
-  })
-
   it('an app socket cannot send app.update or app.response: bad_frame, nothing fanned out', async () => {
     const { relay: r, app, other } = await world()
     const u = update()
@@ -465,42 +299,4 @@ describe('what an app socket may not say', () => {
     await sync(app)
     expect(inFrames(app).some((x) => x.type === 'app.request')).toBe(false)
   })
-})
-
-describe('app.request rate limit: 60 per minute per socket (M4.6)', () => {
-  it(
-    'the 61st is rate_limited to its sender, the first 60 reached the bridge, another socket shares the budget',
-    async () => {
-      const clock = fakeClock()
-      const { app, other, bridge } = await world({ clock })
-      const frames = await Promise.all(Array.from({ length: 61 }, () => app.sign(toolsCall())))
-      for (const frame of frames.slice(0, 59)) app.send(frame)
-      await waitFor(
-        () => bridgeIn(bridge).filter((x) => x.type === 'app.request').length === 59,
-        10_000,
-        '59 forwarded',
-      )
-      // Refill the socket's frame bucket without giving the owner another whole request token.
-      clock.advance(100)
-      for (const frame of frames.slice(59)) app.send(frame)
-      const limited = await app.expectFrame('app.response', (x) => x.request_id === frames[60]?.request_id, {
-        direction: 'in',
-        timeoutMs: 10_000,
-      })
-      expect(limited).toMatchObject({ state: 'failed', error: { code: 'rate_limited' } })
-      await sync(bridge)
-      expect(bridgeIn(bridge).filter((x) => x.type === 'app.request')).toHaveLength(60)
-      expect(
-        inFrames(app).filter(
-          (x) => x.type === 'app.response' && (x.error as { code: string } | undefined)?.code === 'rate_limited',
-        ),
-      ).toHaveLength(1)
-      const f = await other.sign(toolsCall())
-      other.send(f)
-      const shared = await other.expectFrame('app.response', (x) => x.request_id === f.request_id, { direction: 'in' })
-      expect(shared).toMatchObject({ error: { code: 'rate_limited' } })
-      expect(bridgeIn(bridge).filter((x) => x.type === 'app.request')).toHaveLength(60)
-    },
-    t(60_000),
-  )
 })

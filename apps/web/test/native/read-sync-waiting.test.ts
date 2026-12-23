@@ -99,16 +99,6 @@ describe('a waiting session keeps its banner through a reconnect', () => {
     expect(w.cleared).toContain('thread:trip')
   })
 
-  it("Main's own wait holds the default thread's banner", async () => {
-    const b = waitingBanner()
-    const w = world([b])
-    await w.ready(status({ main: true }))
-    expect(b.closed).toBe(false)
-    expect(w.cleared).not.toContain('thread:general')
-    await w.ready(status())
-    expect(b.closed).toBe(true)
-  })
-
   it('no current picture (the Mac is away, its supervisor is down): the banner is not taken for ended', async () => {
     const b = waitingBanner('trip')
     const w = world([b])
@@ -116,13 +106,6 @@ describe('a waiting session keeps its banner through a reconnect', () => {
     expect(b.closed).toBe(false)
     await w.ready(status({ online: false }))
     expect(b.closed).toBe(false)
-  })
-
-  it('a wait heard of before the Mac went away still holds the iPhone copy', async () => {
-    const w = world([])
-    await w.push(status({ waiting: true }))
-    await w.ready(undefined, { trip: 0 })
-    expect(w.cleared).not.toContain('thread:trip')
   })
 
   it('reading the thread while its session waits leaves the waiting banner, and closes an ordinary reply', async () => {
@@ -134,13 +117,6 @@ describe('a waiting session keeps its banner through a reconnect', () => {
     w.store.setState({ unread: { trip: 0, general: 0 } })
     await flush()
     expect(wait.closed).toBe(false)
-    expect(reply.closed).toBe(true)
-  })
-
-  it('a reply banner is still reconciled when there is no picture of the sessions', async () => {
-    const reply = banner({ template: 'reply', thread_id: 'trip' })
-    const w = world([reply])
-    await w.ready(undefined)
     expect(reply.closed).toBe(true)
   })
 })

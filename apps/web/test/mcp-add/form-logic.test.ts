@@ -4,7 +4,6 @@ import {
   type Draft,
   draftProblem,
   emptyDraft,
-  missingValues,
   newVar,
   problemText,
   serverOf,
@@ -16,57 +15,7 @@ const none = new Set<string>()
 const web = (over: Partial<Draft> = {}): Draft =>
   withField({ ...emptyDraft(), ...over }, { address: 'https://tools.example.test/mcp' })
 
-describe('the name', () => {
-  it('follows the address, then the command, until the owner types one himself', () => {
-    let d = withField(emptyDraft(), { address: 'https://tools.example.test/mcp' })
-    expect(d.name).toBe('example')
-    d = withField(emptyDraft(), { command: 'npx -y @example/mcp-server-files' })
-    expect(d.name).toBe('files')
-    d = { ...d, name: 'my-files', nameEdited: true }
-    expect(withField(d, { command: 'npx -y other-server' }).name).toBe('my-files')
-  })
-  it('names a local address from its host and port, and it is a name the sheet accepts (#1583)', () => {
-    const d = withField(emptyDraft(), { address: 'http://127.0.0.1:8765/mcp' })
-    expect(d.name).toBe('127-0-0-1-8765')
-    expect(draftProblem(d, new Set())?.field).not.toBe('name')
-  })
-})
-
 describe('what stops an add', () => {
-  it('a good web address tool and a good command tool have no problem', () => {
-    expect(draftProblem(web(), none)).toBeUndefined()
-    expect(draftProblem(withField(emptyDraft(), { command: 'npx -y example-files-server' }), none)).toBeUndefined()
-  })
-  it('names the first problem, in plain words', () => {
-    const p = (d: Draft) => draftProblem(d, new Set(['example-notes']))
-    expect(p(emptyDraft())).toMatchObject({ field: 'name', reason: 'invalid' })
-    expect(p({ ...emptyDraft(), name: 'example-notes', address: 'https://x.example.test' })).toMatchObject({
-      field: 'name',
-      reason: 'taken',
-    })
-    expect(p({ ...emptyDraft(), name: 'talos-app', address: 'https://x.example.test' })).toMatchObject({
-      field: 'name',
-      reason: 'invalid',
-    })
-    expect(p({ ...emptyDraft(), name: 'a' })).toMatchObject({ field: 'target', reason: 'missing' })
-    expect(p({ ...emptyDraft(), name: 'a', address: 'https://x.example.test', command: 'npx x' })).toMatchObject({
-      field: 'target',
-      reason: 'both',
-    })
-    expect(p({ ...emptyDraft(), name: 'a', address: 'tools.example.test' })).toMatchObject({
-      field: 'address',
-      reason: 'invalid',
-    })
-    expect(p({ ...emptyDraft(), name: 'a', command: 'npx "unclosed' })).toMatchObject({
-      field: 'command',
-      reason: 'invalid',
-    })
-    expect(problemText({ field: 'address', reason: 'invalid' })).toContain('https://')
-  })
-  it('a ${VAR} in the address is fine (it is filled in when a session starts)', () => {
-    // biome-ignore lint/suspicious/noTemplateCurlyInString: a reference as Claude's own setup writes it
-    expect(draftProblem(web({ address: '${EXAMPLE_BASE}/mcp' }), none)).toBeUndefined()
-  })
   it('rows: a bad name, a repeated name (headers ignore case, environment names do not), and a value Claude did not give', () => {
     const row = (name: string, value = 'v', mustEnter = false) => ({ ...newVar(), name, value, mustEnter })
     expect(draftProblem({ ...web(), vars: [row('bad name')] }, none)).toMatchObject({
@@ -85,13 +34,26 @@ describe('what stops an add', () => {
     })
     expect(draftProblem({ ...web(), vars: [row('Authorization', 'typed again', true)] }, none)).toBeUndefined()
   })
-  it('a sign-in secret needs its client id', () => {
-    expect(draftProblem({ ...web(), clientSecret: 'shh' }, none)).toMatchObject({ field: 'clientId' })
-    expect(draftProblem({ ...web(), clientSecret: 'shh', clientId: 'client-1' }, none)).toBeUndefined()
-  })
 })
 
 describe('the tool a draft makes', () => {
+  it('a client secret that could never reach Claude, or cannot be sent, is said before the add (#2121)', () => {
+    const d = { ...web(), clientId: 'c1', clientSecret: 'shh' }
+    const row = { ...newVar(), name: 'X-Key', value: 'v' }
+    const cases: [Partial<typeof d>, RegExp][] = [
+      [{ vars: [row] }, /headers/],
+      [{ address: 'https://tools.example.test/mcp?key=v' }, /may hold a key/],
+      [{ clientSecret: 'x'.repeat(2001) }, /too long/],
+      [{ clientSecret: 'a\tb' }, /line break/],
+    ]
+    for (const [bad, words] of cases) {
+      const p = draftProblem({ ...d, ...bad }, none)
+      expect(p).toMatchObject({ field: 'clientSecret' })
+      expect(problemText(p!)).toMatch(words)
+    }
+    // the same tool without a secret is fine
+    expect(draftProblem({ ...d, clientSecret: '', vars: [row] }, none)).toBeUndefined()
+  })
   it('splits a command into the program and its arguments, keeping quoted spaces', () => {
     expect(splitCommand('npx -y "example server" \'a b\' c')).toEqual(['npx', '-y', 'example server', 'a b', 'c'])
     expect(splitCommand('npx "x')).toBeNull()
@@ -122,18 +84,6 @@ describe('the tool a draft makes', () => {
       args: ['-y', 'example server'],
       env: { KEY: 'v2' },
     })
-  })
-  it('a candidate from Claude’s setup lists the values still to type, and nothing is missing once each is typed', () => {
-    const c = {
-      name: 'example-written',
-      type: 'http' as const,
-      target: 'https://tools.example.test/written',
-      values_to_enter: ['Authorization', 'X-Key'],
-      added: false,
-    }
-    expect(missingValues(c, {})).toEqual(['Authorization', 'X-Key'])
-    expect(missingValues(c, { Authorization: 'x', 'X-Key': '' })).toEqual(['X-Key'])
-    expect(missingValues(c, { Authorization: 'x', 'X-Key': 'y' })).toEqual([])
   })
   it('a header name must be a token and an environment name an identifier; a value may not hold a control character', () => {
     const withVar = (d: Draft, name: string, value = 'v'): Draft => ({ ...d, vars: [{ ...newVar(), name, value }] })

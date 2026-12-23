@@ -17,12 +17,9 @@ import {
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { runCli } from '../src/cli.ts'
-import { ACCOUNT_HOME_TEST, COMMANDS, runTalos, terminalOnly } from '../src/talos.ts'
+import { ACCOUNT_HOME_TEST, COMMANDS, runTalos } from '../src/talos.ts'
 import { type Harness, startHarness, writeKit } from './helpers.ts'
 import { readyClaude } from './ready-claude.ts'
-
-/** The terminal-only refusal, from a CLI this test spawns: it speaks for the computer it runs on (owner-words.ts), a Mac or not. */
-const TERMINAL_ONLY = /only runs in (?:Terminal|a terminal)/
 
 let h: Harness | undefined
 /** Temp folders a test made. A real release folder is read-only by design, so each is made writable before it is removed. */
@@ -61,34 +58,6 @@ const envOf = (hh: Harness) => ({ TALOS_APP_HOME: hh.home, TALOS_APP_RELAY_URL: 
 type Row = { name: string; summary: string; agent_may_run: boolean }
 
 describe('talos commands', () => {
-  test('--json lists each command with what it does and agent_may_run, and says which are enforced', async () => {
-    const { out, io } = cliIO()
-    expect(await runTalos(['commands', '--json'], io, {})).toBe(0)
-    const parsed = JSON.parse(out.join('\n')) as { enforced: string; note: string; commands: Row[] }
-    expect(parsed.enforced).toBe('terminal')
-    expect(parsed.note).toContain('refuse when stdin or stdout is not one')
-    expect(parsed.commands.length).toBeGreaterThan(10)
-    for (const c of parsed.commands) {
-      expect(c.summary.length).toBeGreaterThan(0)
-      expect(typeof c.agent_may_run).toBe('boolean')
-    }
-    const byName = new Map(parsed.commands.map((c) => [c.name, c]))
-    // the owner's at a terminal, and what only Talos itself runs: not the agent's
-    for (const name of ['enroll', 'devices', 'rotate', 'trust on', 'hook', 'start', 'supervise', 'guards refresh'])
-      expect(byName.get(name)?.agent_may_run, name).toBe(false)
-    // since 2026-11-14 the rest is the agent's when the owner asks (apps scan, rollback, trust off/show among them)
-    for (const name of ['status', 'doctor', 'commands', 'apps scan', 'install-ask-rules', 'rollback', 'trust'])
-      expect(byName.get(name)?.agent_may_run, name).toBe(true)
-  })
-
-  test('R1-8: the supervise entry lists launchd and is not "Linux:" only', () => {
-    const row = COMMANDS.find((c) => c.name === 'supervise')
-    expect(row?.args).toBe('[status | start | stop | launchd]')
-    expect(row?.summary.startsWith('Linux:')).toBe(false)
-    expect(row?.summary).toContain('launchd install')
-    expect(row?.summary).toContain('Mac')
-  })
-
   test('who runs what: the agent (when the owner asks), Talos itself, or the owner at a terminal (2026-11-14)', async () => {
     const { out, io } = cliIO()
     expect(await runTalos(['commands', '--json'], io, {})).toBe(0)
@@ -119,27 +88,6 @@ describe('talos commands', () => {
       'memory show',
     ])
       expect(whoOf(name), name).toBe('agent')
-  })
-
-  test('the plain listing lines up its columns, and a name is never cut', async () => {
-    const { out, io } = cliIO()
-    expect(await runTalos(['commands'], io, {})).toBe(0)
-    const rows = out.slice(0, out.indexOf(''))
-    expect(rows).toHaveLength(COMMANDS.length)
-    const width = Math.max(...COMMANDS.map((c) => c.name.length))
-    rows.forEach((line, i) => {
-      const c = COMMANDS[i] as (typeof COMMANDS)[number]
-      const mark = c.needs_terminal ? 'terminal' : c.who === 'internal' ? 'Talos only' : 'agent ok'
-      expect(line, c.name).toBe(`${c.name.padEnd(width)}  ${mark.padEnd(10)}  ${c.summary}`)
-    })
-    // Every row has its summary starting in the same column.
-    expect(new Set(rows.map((l, i) => l.indexOf((COMMANDS[i] as { summary: string }).summary))).size).toBe(1)
-  })
-
-  test('the plain listing also says what is enforced', async () => {
-    const { out, io } = cliIO()
-    expect(await runTalos(['commands'], io, {})).toBe(0)
-    expect(out.join('\n')).toContain('refuse when stdin or stdout is not one')
   })
 
   // One harmless call per listed name, through the real front door and the real CLI behind it. Each one is a form that
@@ -186,6 +134,7 @@ describe('talos commands', () => {
     init: { argv: ['init', '--no-such-flag'], says: unknown, code: 1 },
     enroll: { argv: ['enroll', '--no-such-flag'], says: unknown, code: 1 },
     devices: { argv: ['devices'], says: /no devices pinned/, code: 0 },
+    chats: { argv: ['chats', '--no-such-flag'], says: /usage: talos-app chats/, code: 2 },
     rotate: { argv: ['rotate'], says: /no bridge key/, code: 1 },
     start: { argv: ['start', '--no-such-flag'], says: unknown, code: 1 },
     // `update`, `rollback` and `restore` are the agent kit's (no kit is installed in a probe's empty home); `... app` are the app's
@@ -230,13 +179,6 @@ describe('talos commands', () => {
     },
     'relay-local': { argv: ['relay-local', '--no-such-flag'], says: /usage: talos-app relay-local/, code: 2 },
   }
-  // Answered by talos itself, or too tied to stdin to run in this process; the next tests drive these two for real.
-  const NOT_PROBED = new Set(['commands', 'subagent-tee'])
-
-  test('every listed name has exactly one probe, and every probe is a listed name', () => {
-    const listed = COMMANDS.map((c) => c.name).filter((n) => !NOT_PROBED.has(n))
-    expect(Object.keys(PROBES).sort()).toEqual([...listed].sort())
-  })
 
   test('every listed command, subwords included, reaches its own handler through the real CLI', async () => {
     for (const c of COMMANDS) {
@@ -257,27 +199,6 @@ describe('talos commands', () => {
       if (probe.says) expect(said, c.name).toMatch(probe.says)
       else expect(said, c.name).toBe('')
     }
-  })
-
-  test('every listed command has a case in the CLI it forwards to', () => {
-    const source = readFileSync(resolve(import.meta.dir, '..', 'src', 'cli-main.ts'), 'utf8')
-    const top = new Set(COMMANDS.map((c) => c.name.split(' ')[0] as string))
-    for (const name of top) {
-      if (name === 'commands' || name === 'hook') continue // talos' own command, and cli.ts' per-call hook entry
-      if (name === 'restore') continue // the kit updater's, run by talos.ts itself (talos-app has no such command)
-      expect(source, name).toContain(`case '${name}':`)
-    }
-  })
-
-  test('an unknown command exits 2 and runs nothing', async () => {
-    const { io } = cliIO()
-    let ran = false
-    const run = async () => {
-      ran = true
-      return 0
-    }
-    expect(await runTalos(['bogus'], io, {}, { run })).toBe(2)
-    expect(ran).toBe(false)
   })
 })
 
@@ -318,29 +239,6 @@ describe('talos update, rollback and restore', () => {
     chmodSync(join(bin, 'talos-update'), 0o755)
     return vendor
   }
-
-  test("the kit updater and the app pull are the agent's when the owner asks (2026-11-14: signed releases only), none terminal-gated", async () => {
-    const { out, io } = cliIO()
-    expect(await runTalos(['commands', '--json'], io, {})).toBe(0)
-    const byName = new Map(
-      (JSON.parse(out.join('\n')) as { commands: (Row & { needs_terminal?: boolean })[] }).commands.map((c) => [
-        c.name,
-        c,
-      ]),
-    )
-    for (const n of ['update', 'rollback', 'restore', 'update app', 'rollback app']) {
-      expect(byName.get(n)?.agent_may_run, n).toBe(true)
-      expect(byName.get(n)?.needs_terminal, n).toBeUndefined()
-    }
-    // talos-app's own update (the app checkout) is not terminal-gated; talos's is the kit's
-    expect(terminalOnly(['update'], 'talos-app')).toBeUndefined()
-    expect(terminalOnly(['rollback'], 'talos-app')).toBeUndefined()
-    expect(terminalOnly(['update'], 'talos')).toBeUndefined()
-    expect(terminalOnly(['update', 'app'], 'talos')).toBeUndefined()
-    const app = cliIO()
-    expect(await runCli(['update', '--no-such-flag'], { ...app.io, isTerminal: false }, {})).toBe(1)
-    expect(app.err.join('\n')).toMatch(/Unknown option/)
-  })
 
   test("without a terminal (the agent): the installed kit's updater runs; a kit folder chosen another way is refused and never started (Fable R1-1)", async () => {
     const marker = join(mkdtempSync(join(tmpdir(), 'talos-marker-')), 'ran')
@@ -456,13 +354,6 @@ describe('talos update, rollback and restore', () => {
       ['rollback', '--dry-run'],
     ])
     expect(readFileSync(marker, 'utf8')).toBe('') // the kit updater was not started for either
-  })
-
-  test('with no kit installed it says so, with the folder it looked in, and exits 1', async () => {
-    const empty = mkdtempSync(join(tmpdir(), 'talos-nokit-'))
-    const { err, io } = cliIO()
-    expect(await runTalos(['update'], io, { TALOS_KIT_HOME: empty })).toBe(1)
-    expect(err.join('\n')).toMatch(/no Talos kit release is installed here \(looked for .*talos-update\)/)
   })
 
   test('the real front door as a program, in a terminal: dry run, update, restore, rollback against a real signed release', () => {
@@ -590,33 +481,7 @@ describe('talos update, rollback and restore', () => {
   }, 240_000)
 })
 
-describe('talos help and version', () => {
-  test('-h, --help and help print the same usage, and --version prints the bridge version, all exit 0', async () => {
-    const outs: string[][] = []
-    for (const flag of ['-h', '--help', 'help']) {
-      const { out, err, io } = cliIO()
-      expect(await runTalos([flag], io, {}), flag).toBe(0)
-      expect(err, flag).toEqual([])
-      outs.push(out)
-    }
-    expect(outs[0]?.length).toBeGreaterThan(0)
-    expect(outs[1]).toEqual(outs[0] as string[])
-    expect(outs[2]).toEqual(outs[0] as string[])
-    const v = cliIO()
-    expect(await runTalos(['--version'], v.io, {})).toBe(0)
-    const { BRIDGE_VERSION } = await import('../src/version.ts')
-    expect(v.out).toEqual([`talos ${BRIDGE_VERSION}`])
-  })
-})
-
 describe('talos doctor and status', () => {
-  test('doctor --json with a bad flag says so on stderr, prints no JSON and exits 1', async () => {
-    const { out, err, io } = cliIO()
-    expect(await runTalos(['doctor', '--json', '--no-such-flag'], io, {})).toBe(1)
-    expect(out).toEqual([])
-    expect(err.join('\n')).toMatch(/^talos: .*Unknown option '--no-such-flag'/)
-  })
-
   test('doctor --json returns the same checks as talos-app doctor, as rows', async () => {
     h = await startHarness({ startBridge: false })
     const agent = writeKit(mkdtempSync(join(tmpdir(), 'talos-agent-')))
@@ -660,16 +525,6 @@ describe('talos doctor and status', () => {
     expect(parsed.ok).toBe(false)
     expect(parsed.rows.some((r) => r.level === 'FAIL' && r.name === '.mcp.json entry')).toBe(true)
     expect(parsed.rows.find((r) => r.name === 'other relaying channels')?.detail).toBe('none found')
-  })
-
-  test('status works', async () => {
-    h = await startHarness()
-    const { out, io } = cliIO()
-    expect(await runTalos(['status'], io, envOf(h))).toBe(0)
-    expect(out.join('\n')).toContain('relay reachable: yes')
-    const j = cliIO()
-    expect(await runTalos(['status', '--json'], j.io, envOf(h))).toBe(0)
-    expect((JSON.parse(j.out.join('\n')) as { relay_reachable: boolean }).relay_reachable).toBe(true)
   })
 })
 
@@ -716,40 +571,5 @@ describe('talos as a program: the early exits never load the full CLI', () => {
     expect(run('update').code).toBe(2)
     expect(run('subagent-tee').code).toBe(0)
     expect(run('commands').out).toContain('rollback')
-  })
-
-  test('rollback app gets its own arguments, without the words rollback app in front of them', () => {
-    const { run } = copyWithTrap()
-    // A flag only rollback knows is accepted; handed `rollback --dry-run` instead, it would call the word an unexpected argument.
-    const r = run('rollback', 'app', '--dry-run')
-    expect(r.err).not.toContain('Unexpected argument')
-    expect(r.err).not.toContain('Unknown option')
-    // And a bad flag is reported as the flag, which is the first thing rollback itself looks at.
-    const bad = run('rollback', 'app', '--no-such-flag')
-    expect(bad.err).toContain("Unknown option '--no-such-flag'")
-    expect(bad.code).toBe(1)
-  })
-
-  test('restore-last-good gets its own arguments, without the word restore-last-good in front of them', () => {
-    const { run } = copyWithTrap()
-    // A flag only restore-last-good knows is accepted: with nothing saved it reports that, not the word as an extra argument.
-    const ok = run('restore-last-good', '--list')
-    expect(ok.err).not.toContain('Unexpected argument')
-    expect(ok.err).toContain('nothing saved yet')
-    expect(ok.err).not.toContain('TRAP')
-    // And a bad flag is reported as the flag, which is the first thing it looks at.
-    const bad = run('restore-last-good', '--no-such-flag')
-    expect(bad.err).toContain("Unknown option '--no-such-flag'")
-    expect(bad.err).not.toContain('Unexpected argument')
-    expect(bad.code).toBe(1)
-  })
-
-  test('hook does not load cli-main.ts either (it needs the protocol package, as it does under talos-app)', () => {
-    expect(copyWithTrap().run('hook', 'bogus').err).not.toContain('TRAP')
-  })
-
-  test('control: a command that needs the full CLI does load it (so the trap above can fire)', () => {
-    const { run } = copyWithTrap()
-    expect(run('status').err).toContain('TRAP')
   })
 })

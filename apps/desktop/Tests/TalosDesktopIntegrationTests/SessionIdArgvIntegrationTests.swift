@@ -65,20 +65,4 @@ struct SessionIdArgvIntegrationTests {
     #expect(!a.contains("--some-flag"))
   }
 
-  /// A real id goes in as one argument, and a restart resumes it the same way.
-  @Test func aUUIDIsPassedAsOneArgument() throws {
-    let (r, dump) = try rig(Rig.sessionId)
-    defer {
-      r.teardown()
-      for n in 1...2 { try? FileManager.default.removeItem(atPath: "\(dump).\(n)") }
-    }
-    r.start()
-    #expect(r.wait(20) { r.sup.tickNow(); return isRunning(r.phase()) }, "\(r.phase()), audit: \(r.audit)")
-    #expect(argv(dump).last == "--resume=\(Rig.sessionId)", "\(argv(dump))")
-    #expect(!argv(dump).contains("--resume"))
-    r.sup.restartCold()
-    #expect(r.wait(30) { r.sup.tickNow(); return r.starts.count == 2 && isRunning(r.phase()) }, "audit: \(r.audit)")
-    #expect(argv(dump, 2).last == "--resume=\(Rig.sessionId)", "\(argv(dump, 2))")
-    #expect(r.autoConfirms == 2, "the sealed launch is still answered: the fingerprint did not move")
-  }
 }

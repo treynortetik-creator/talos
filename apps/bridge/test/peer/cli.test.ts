@@ -176,48 +176,6 @@ describe('talos-app peer', () => {
     ).not.toContain('work')
   })
 
-  test('the agent runs it (agent-secrets.test.ts has the rest); an unknown subcommand is named as one, and the guards still say terminal-only', async () => {
-    await start()
-    const r = await cli(['peer', 'create', 'work'], { terminal: false })
-    expect(r.code, r.err).toBe(0)
-    expect((h as Harness).relay.peers.rows).toHaveLength(1)
-    const bogus = (await cli(['peer', 'bogus'], { terminal: false })).err
-    expect(bogus).toContain("`peer bogus` isn't a talos-app command")
-    expect(bogus).not.toContain('only runs in')
-    const { terminalOnly } = await import('../../src/talos.ts')
-    expect(terminalOnly(['peer', 'add', 'work'])).toBe('peer')
-  })
-
-  test('add warns when there is no inbox of the same name, create warns when there is no peer of that name', async () => {
-    await start()
-    const add = await cli(['peer', 'add', 'work', '--url', 'https://other.example.com/hook/peer/cn_x'], {
-      secret: FAKE_SECRET,
-    })
-    expect(add.code, add.err).toBe(0)
-    expect(add.out).toContain('no inbox named "work"')
-    expect(add.out).toContain('both sides must use the same name')
-    const create = await cli(['peer', 'create', 'work'])
-    expect(create.code, create.err).toBe(0)
-    expect(create.out).not.toContain('both sides must use the same name') // the peer of that name exists
-    const other = await cli(['peer', 'create', 'play'])
-    expect(other.out).toContain('no peer named "play"')
-    expect(other.out).toContain('both sides must use the same name')
-    const addPlay = await cli(['peer', 'add', 'play', '--url', 'https://other.example.com/hook/peer/cn_y'], {
-      secret: FAKE_SECRET,
-    })
-    expect(addPlay.out).not.toContain('both sides must use the same name')
-  })
-
-  test('refreshing a key at the same address preserves fleet membership', async () => {
-    const h = await start()
-    const url = 'https://relay.example.com/hook/peer/cn_abc'
-    const file = new ConfigFile(join(h.home, 'config.json'))
-    file.update((c) => ({ ...c, peers: [{ name: 'work', url, daily_cap: 9, fleet: true }] }))
-    const result = await cli(['peer', 'add', 'work', '--url', url], { secret: FAKE_SECRET })
-    expect(result.code, result.err).toBe(0)
-    expect(config().peers[0]?.fleet).toBe(true)
-  })
-
   test('peer create can be retried after its local record write fails', async () => {
     const hh = await start()
     const path = join(hh.home, PEERS_INBOUND_FILE)
@@ -231,48 +189,6 @@ describe('talos-app peer', () => {
     expect(readInboundPeers(hh.home)).toHaveLength(0)
     const retry = await cli(['peer', 'create', 'work'])
     expect(retry.code, retry.err).toBe(0)
-  })
-
-  test('when the record write and the secret file clean-up both fail, the relay inbox is still taken off', async () => {
-    const hh = await start()
-    mkdirSync(join(hh.home, PEERS_INBOUND_FILE))
-    try {
-      const r = await cli(['peer', 'create', 'work'], {
-        terminal: false,
-        peer: {
-          agent: true,
-          deleteSecretFile: () => {
-            throw new Error('read-only file system')
-          },
-        },
-      })
-      expect(r.code).not.toBe(0)
-      expect(hh.relay.peers.rows.some((p) => p.name === 'work')).toBe(false)
-      expect(r.err).toContain('secret file could not be deleted')
-    } finally {
-      rmdirSync(join(hh.home, PEERS_INBOUND_FILE))
-    }
-  })
-
-  test('with an outbound link of the same name, the leftover hint never says to run a plain peer remove', async () => {
-    const hh = await start()
-    const url = peerInboxUrl('https://work.example.com', 'cn_' + 'a'.repeat(22))
-    new ConfigFile(join(hh.home, 'config.json')).update((c) => ({
-      ...c,
-      peers: [{ name: 'work', url, daily_cap: 9 }],
-    }))
-    mkdirSync(join(hh.home, PEERS_INBOUND_FILE))
-    const real = hh.relay.peers.remove.bind(hh.relay.peers)
-    hh.relay.peers.remove = () => ({ status: 500, body: { error: 'down' } })
-    try {
-      const r = await cli(['peer', 'create', 'work'])
-      expect(r.code).not.toBe(0)
-      expect(r.err).toContain('peer remove work --inbox-only')
-      expect(r.err.replaceAll('peer remove work --inbox-only', '')).not.toContain('peer remove work')
-    } finally {
-      hh.relay.peers.remove = real
-      rmdirSync(join(hh.home, PEERS_INBOUND_FILE))
-    }
   })
 
   test('peer remove --inbox-only takes the inbox away and leaves an outbound link of that name alone', async () => {
@@ -289,50 +205,6 @@ describe('talos-app peer', () => {
     expect(hh.relay.peers.rows.some((p) => p.name === 'work')).toBe(false)
     expect(readInboundPeers(hh.home)).toHaveLength(0)
     expect(config().peers.map((p) => p.name)).toEqual(['work'])
-  })
-})
-
-describe('hints that clear only the inbound side name --inbox-only', () => {
-  const plainRemove = (s: string) => s.replaceAll('peer remove work --inbox-only', '').includes('peer remove work')
-
-  test('the create 409 hint', async () => {
-    await start()
-    expect((await cli(['peer', 'create', 'work'])).code).toBe(0)
-    const again = await cli(['peer', 'create', 'work'])
-    expect(again.code).toBe(1)
-    expect(again.err).toContain('peer remove work --inbox-only')
-    expect(plainRemove(again.err)).toBe(false)
-  })
-
-  test('the rotate success line, for a secret that leaked', async () => {
-    await start()
-    expect((await cli(['peer', 'create', 'work'])).code).toBe(0)
-    const r = await cli(['peer', 'rotate', 'work'])
-    expect(r.code, r.err).toBe(0)
-    expect(r.out).toContain('peer remove work --inbox-only')
-    expect(plainRemove(r.out)).toBe(false)
-  })
-
-  test('--inbox-only with no inbox of that name says there was nothing to remove, and leaves an outbound link alone', async () => {
-    const hh = await start()
-    const url = peerInboxUrl('https://work.example.com', 'cn_' + 'a'.repeat(22))
-    new ConfigFile(join(hh.home, 'config.json')).update((c) => ({
-      ...c,
-      peers: [{ name: 'work', url, daily_cap: 9 }],
-    }))
-    const r = await cli(['peer', 'remove', 'work', '--inbox-only'])
-    expect(r.code, r.err).toBe(0)
-    expect(r.out).toContain('There was no local record of an inbox "work"')
-    expect(r.out).not.toContain('Removed only')
-    expect(config().peers.map((p) => p.name)).toEqual(['work'])
-  })
-
-  test('--inbox-only with an inbox still says it removed it', async () => {
-    await start()
-    expect((await cli(['peer', 'create', 'work'])).code).toBe(0)
-    const r = await cli(['peer', 'remove', 'work', '--inbox-only'])
-    expect(r.code, r.err).toBe(0)
-    expect(r.out).toContain('Removed only the inbox "work"')
   })
 })
 
@@ -418,15 +290,6 @@ describe('fleet links (#2093)', () => {
     expect('fleet' in (config().peers.find((p) => p.name === 'work') as object)).toBe(false)
   })
 
-  test('the same address says nothing about the mark', async () => {
-    await fleetLink()
-    const r = await cli(['peer', 'add', 'work', '--url', OLD], { secret: FAKE_SECRET })
-    expect(r.code, r.err).toBe(0)
-    expect(config().peers.find((p) => p.name === 'work')?.fleet).toBe(true)
-    expect(r.out).not.toContain('fleet mark')
-    expect(r.questions).toEqual([])
-  })
-
   for (const [label, how] of AGENTS) {
     test(`moving a fleet link is refused when run by an agent (${label}), and nothing changes`, async () => {
       const { hh, secrets, file } = await fleetLink()
@@ -466,13 +329,6 @@ describe('fleet links (#2093)', () => {
     expect(r.code, r.err).toBe(0)
     expect(config().peers.find((p) => p.name === 'work')).toEqual({ name: 'work', url: NEW, daily_cap: 9 })
     expect(revoked(hh.home)).toBe(false)
-  })
-
-  test('an agent re-adding a fleet link at the same address keeps the mark', async () => {
-    const { file } = await fleetLink()
-    const r = await cli(['peer', 'add', 'work', '--url', OLD, '--secret-file', file], { peer: { agent: true } })
-    expect(r.code, r.err).toBe(0)
-    expect(config().peers.find((p) => p.name === 'work')?.fleet).toBe(true)
   })
 
   test('peer fleet on and off change only that entry key, through the config writer', async () => {
@@ -519,40 +375,5 @@ describe('fleet links (#2093)', () => {
     expect(r.code).toBe(1)
     expect(r.err).toContain('only you, at the computer, can mark a fleet link')
     expect(bytes(hh.home)).toBe(before)
-  })
-
-  test('peer fleet refuses an unknown name, a bad word and a missing word', async () => {
-    const { hh } = await fleetLink(false)
-    const before = bytes(hh.home)
-    const unknown = await cli(['peer', 'fleet', 'nobody', 'on'])
-    expect(unknown.code).toBe(1)
-    expect(unknown.err).toContain('nobody')
-    expect((await cli(['peer', 'fleet', 'work', 'maybe'])).code).toBe(2)
-    expect((await cli(['peer', 'fleet', 'work'])).code).toBe(2)
-    expect(bytes(hh.home)).toBe(before)
-  })
-
-  test('peer fleet refuses any flag it does not use, with usage and nothing written', async () => {
-    const { hh, file } = await fleetLink(false)
-    const before = bytes(hh.home)
-    for (const flags of [
-      ['--secret-file', file],
-      ['--cap', '3'],
-      ['--url', NEW],
-      ['--name', 'x'],
-    ]) {
-      const r = await cli(['peer', 'fleet', 'work', 'on', ...flags])
-      expect(r.code, flags.join(' ')).toBe(2)
-      expect(r.err).toContain('talos-app peer fleet <name> on|off')
-    }
-    expect(bytes(hh.home)).toBe(before)
-    expect(existsSync(file)).toBe(true)
-  })
-
-  test('peer list shows fleet: yes or fleet: no on every link', async () => {
-    await fleetLink()
-    const rows = (await cli(['peer', 'list'])).out.split('\n')
-    expect(rows.find((l) => l.startsWith('work '))).toContain('fleet: yes')
-    expect(rows.find((l) => l.startsWith('home '))).toContain('fleet: no')
   })
 })

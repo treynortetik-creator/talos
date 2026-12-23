@@ -43,6 +43,7 @@ import { getThreadSessionsController, hasSdkSession } from '../thread-sessions/s
 import {
   CONTROL_TIMEOUT_MS,
   isModOnline,
+  isSdkMain,
   NEEDS_UPDATE_TEXT,
   NO_ANSWER_TEXT,
   type Phase,
@@ -50,6 +51,7 @@ import {
   SLOW_CONTROL_TIMEOUT_MS,
   sdkMainControls,
   skillSourceOf,
+  THREAD_LIST_FRESH_MS,
   threadListOf,
   typedListFor,
   typedPick,
@@ -182,14 +184,21 @@ export type SessionController = {
   ownSession(threadId: string): boolean
   /** The `/` list of the thread's own SDK session, or undefined (not an SDK thread, or no list sent): the fixed list stands in. */
   threadInventory(threadId: string): SessionInventoryT | undefined
+  /** Whether an SDK session (Main's or the thread's own) answers the thread, list or no list: with none yet, only the built-ins it runs are offered. */
+  sdkHost(threadId: string): boolean
+  /** Whether a skill run in this thread is typed into its SDK session (which can name the row it came from) instead of sent as a message. */
+  typesIntoSession(threadId: string): boolean
   /** A picked or typed `/` command: planPaletteRun decides message vs control. */
   runPalette(threadId: string, pick: { source: string; name: string; args: string }): Promise<Outcome>
   /** docs/SUBAGENTS.md 6.2: a signed `session.control {action:'agent_stop', agent_id}` for one row. */
   stopAgent(threadId: string, agentId: string): Promise<Outcome>
   /** Clears one row's Stop outcome (calm results fade). */
   dismissAgentOutcome(agentId: string): void
-  /** `/compact`, `/clear`, `/model x` typed in the composer: null unless the list knows a built-in of that name. */
-  typed(threadId: string, text: string): (() => Promise<Outcome>) | null
+  /**
+   * `/compact`, `/clear`, `/model x` typed in the composer: null unless the list knows a built-in of that name, or (`skill`)
+   * an SDK session lists one skill or custom command of that name.
+   */
+  typed(threadId: string, text: string): ((() => Promise<Outcome>) & { skill?: boolean }) | null
   dismiss(): void
 }
 
@@ -433,6 +442,13 @@ export function createSessionController(client: TalosClient, opts: ControllerOpt
   // The mod's inventory is Main's; a thread with its own session has its own SDK list when its bridge sent one, else the fixed built-ins
   const threadInventory = (t: string) =>
     threadListOf(client.store.getState().config, store.getState().threadInventories, t, isSdkThread(client))
+  const sdkHost = (t: string): boolean => {
+    const config = client.store.getState().config
+    const lead = config ? leadThreadFor(config, t) : undefined
+    return lead === undefined
+      ? isSdkMain(store.getState().state)
+      : isSdkThread(client)(config?.threads.find((x) => x.id === lead))
+  }
   const inventoryFor = (t: string) => (ownSession(t) ? threadInventory(t) : store.getState().inventory)
   // a skill is typed into the session's own stream: SDK Main's, or the thread's own SDK session's
   const typesIntoSession = (t: string) => onSdkMain(t) || threadInventory(t) !== undefined
@@ -477,6 +493,15 @@ export function createSessionController(client: TalosClient, opts: ControllerOpt
     )
   }
 
+  /** When each thread's list last arrived. The Mac says nothing when one is gone, so it is let go here (and by the relay, for an app that connects later). */
+  const listAt = new Map<string, number>()
+  const keepLists = (keep: (thread: string) => boolean): Partial<SessionStoreState> => {
+    const all = Object.entries(store.getState().threadInventories)
+    const kept = all.filter(([t]) => keep(t))
+    return kept.length === all.length ? {} : { threadInventories: Object.fromEntries(kept) }
+  }
+  const freshLists = () => keepLists((t) => now() - (listAt.get(t) ?? 0) < THREAD_LIST_FRESH_MS)
+
   let refs = 0
   let off: Array<() => void> = []
   let tick: ReturnType<typeof setInterval> | undefined
@@ -496,9 +521,14 @@ export function createSessionController(client: TalosClient, opts: ControllerOpt
             patch({ state: f.state, now: now() })
           }),
           client.onFrame('session.inventory', (f: FrameOf<'session.inventory'>) => patch({ inventory: f.inventory })),
-          client.onFrame('session.thread_inventory', (f: FrameOf<'session.thread_inventory'>) =>
-            patch({ threadInventories: { ...store.getState().threadInventories, [f.thread_id]: f.inventory } }),
-          ),
+          client.onFrame('session.thread_inventory', (f: FrameOf<'session.thread_inventory'>) => {
+            listAt.set(f.thread_id, now())
+            patch({ threadInventories: { ...store.getState().threadInventories, [f.thread_id]: f.inventory } })
+          }),
+          // a thread deleted on the Mac takes its list with it, so a new one with the same id never shows it; a replayed config is an old one
+          client.onFrame('config.sync', (f: FrameOf<'config.sync'>, meta) => {
+            if (!meta?.catchup) patch(keepLists((t) => f.config.threads.some((th) => th.id === t)))
+          }),
           client.onFrame('session.mcp_servers', (f) => patch({ mcpServers: f.servers })),
           client.onFrame('session.agents', (f: FrameOf<'session.agents'>) => patch({ agents: f.agents })),
           client.onFrame('session.control.result', (f: FrameOf<'session.control.result'>) =>
@@ -517,7 +547,7 @@ export function createSessionController(client: TalosClient, opts: ControllerOpt
             }),
           ),
         ]
-        tick = setInterval(() => patch({ now: now() }), opts.tickMs ?? 5000)
+        tick = setInterval(() => patch({ now: now(), ...freshLists() }), opts.tickMs ?? 5000)
       }
       let done = false
       return () => {
@@ -557,9 +587,11 @@ export function createSessionController(client: TalosClient, opts: ControllerOpt
     runPalette,
     ownSession,
     threadInventory,
+    sdkHost,
+    typesIntoSession,
     typed(threadId, text) {
       const pick = typedPick(text, inventoryFor(threadId), typesIntoSession(threadId))
-      return pick ? () => runPalette(threadId, pick) : null
+      return pick ? Object.assign(() => runPalette(threadId, pick), { skill: pick.source !== 'builtin' }) : null
     },
     dismiss() {
       lastOwner = undefined

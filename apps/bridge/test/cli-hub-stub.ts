@@ -30,6 +30,7 @@ export async function startCliHubStub(home: string, relayUrl: string): Promise<{
         {
           http,
           devices,
+          revokeDevice: (id) => http.revokeDevice(id),
           keyInfo: () => ({ publicKeyB64: key.publicKeyB64, keyId: key.keyId }),
           settingsLocked: () => false,
           now: () => Date.now(),

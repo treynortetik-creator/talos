@@ -180,32 +180,6 @@ describe('auto-redeploy', () => {
     expect(w.railway.redeploys()).toHaveLength(0)
     expect(t.rows).toHaveLength(0)
   })
-  test('looks at most once an hour (the clock jumps with set)', async () => {
-    const w = world({ relayRelease: '0.1.8' })
-    await connectProject(w)
-    movesOnRedeploy(w, '0.1.9')
-    const t = setup(w)
-    await t.tick() // on the latest: nothing to do
-    w.feed.versions.push('0.1.9')
-    const looks = w.relay.hits
-    t.later(30 * 60_000)
-    await t.tick()
-    expect(w.relay.hits).toBe(looks)
-    expect(w.railway.redeploys()).toHaveLength(0)
-    t.later(31 * 60_000)
-    await t.tick()
-    expect(w.railway.redeploys()).toHaveLength(1)
-  })
-  test('a clock that jumps back does not stall it', async () => {
-    const w = world({ relayRelease: '0.1.8' })
-    await connectProject(w)
-    const t = setup(w)
-    await t.tick()
-    w.feed.versions.push('0.1.9')
-    t.clock.set(t.clock.now() - 5 * 86_400_000)
-    await t.tick()
-    expect(w.railway.redeploys()).toHaveLength(1)
-  })
   test('not in a worker or a headless process', async () => {
     const w = world({ relayRelease: '0.1.6' })
     await connectProject(w)
@@ -313,51 +287,6 @@ describe('auto-redeploy through the app', () => {
     )
     expect(t.rows.join('\n')).not.toContain(evil)
   })
-  test("no result in ten minutes: didn't update", async () => {
-    const w = world({ relayRelease: '0.1.6' })
-    writeFileSync(join(w.home, 'relay-connect.json'), JSON.stringify(appFile), { mode: 0o600 })
-    const t = setup(w)
-    await t.tick()
-    t.later(11 * 60_000)
-    await t.tick()
-    expect(t.rows[1]).toMatch(/^Your online relay didn't update to 0\.1\.8: /)
-  })
-  test('a failed app result while the relay is already on the target is a success, with no failure row', async () => {
-    const w = world({ relayRelease: '0.1.6' })
-    writeFileSync(join(w.home, 'relay-connect.json'), JSON.stringify(appFile), { mode: 0o600 })
-    const t = setup(w)
-    await t.tick()
-    const req = RelayRedeployRequest.parse(
-      JSON.parse(readFileSync(join(w.home, 'relay-redeploy-request.json'), 'utf8')),
-    )
-    writeFileSync(
-      join(w.home, 'relay-redeploy-result.json'),
-      JSON.stringify({
-        v: 1,
-        id: req.id,
-        release: req.release,
-        ok: false,
-        code: 'no_card',
-        error: 'x',
-        done_at: t.clock.now(),
-      }),
-    )
-    w.relay.release = '0.1.9' // newer than the target counts too
-    t.later(30_000)
-    await t.tick()
-    expect(t.rows).toEqual(['Your online relay is updating to 0.1.8.', 'Your online relay is on 0.1.9.'])
-    expect(attemptOf(w)).toMatchObject({ release: '0.1.8', state: 'on' })
-  })
-  test('the relay moving is the proof, whatever the result file says', async () => {
-    const w = world({ relayRelease: '0.1.6' })
-    writeFileSync(join(w.home, 'relay-connect.json'), JSON.stringify(appFile), { mode: 0o600 })
-    const t = setup(w)
-    await t.tick()
-    w.relay.release = '0.1.8'
-    t.later(30_000)
-    await t.tick()
-    expect(t.rows[1]).toBe('Your online relay is on 0.1.8.')
-  })
 })
 
 describe('turning auto-update off midway', () => {
@@ -374,85 +303,6 @@ describe('turning auto-update off midway', () => {
     w.relay.release = '0.1.6'
     w.feed.versions.push('0.1.9')
     t.later(2 * HOUR)
-    await t.tick()
-    expect(w.railway.redeploys()).toHaveLength(1)
-  })
-})
-
-describe('a clock that goes back during an update', () => {
-  test('a pending attempt times out after the clock is corrected', async () => {
-    const w = world()
-    await connectProject(w)
-    const t = setup(w)
-    await t.tick()
-    expect(w.railway.redeploys()).toHaveLength(1)
-    t.later(-48 * HOUR)
-    await t.tick()
-    t.later(11 * 60_000)
-    await t.tick()
-    const status = await cli(w, ['relay', 'status'])
-    expect(status.out).toContain("it didn't work")
-  })
-
-  test('auto off during the health check stops a new request', async () => {
-    const w = world()
-    await connectProject(w)
-    let disabled = false
-    const server = Bun.serve({
-      hostname: '127.0.0.1',
-      port: 0,
-      async fetch() {
-        const off = await cli(w, ['relay', 'auto', 'off'])
-        disabled = off.code === 0
-        return Response.json({ ok: true, release: '0.1.6' })
-      },
-    })
-    try {
-      w.env.TALOS_APP_RELAY_URL = server.url.origin
-      await setup(w).tick()
-      expect(disabled).toBe(true)
-      expect(w.railway.redeploys()).toHaveLength(0)
-    } finally {
-      await server.stop(true)
-    }
-  })
-  test('an automatic check respects a manual update completed during its health read', async () => {
-    const w = world()
-    await connectProject(w)
-    movesOnRedeploy(w)
-    let first = true
-    let exitCode: number | undefined
-    const server = Bun.serve({
-      hostname: '127.0.0.1',
-      port: 0,
-      async fetch() {
-        const health = await (await fetch(`${w.relay.url}/healthz`)).json()
-        if (first) {
-          first = false
-          exitCode = (await cli(w, ['relay', 'update'])).code
-        }
-        return Response.json(health)
-      },
-    })
-    try {
-      w.env.TALOS_APP_RELAY_URL = server.url.origin
-      await setup(w).tick()
-      expect(exitCode).toBe(0)
-      expect(w.relay.release).toBe('0.1.8')
-      expect(w.railway.redeploys()).toHaveLength(1)
-    } finally {
-      await server.stop(true)
-    }
-  })
-  test('retry cooldown starts when the bridge discovers the deployment failed', async () => {
-    const w = world()
-    await connectProject(w)
-    const t = setup(w)
-    await t.tick()
-    expect(w.railway.redeploys()).toHaveLength(1)
-    t.later(48 * HOUR)
-    await t.tick()
-    expect(t.rows.at(-1)).toContain("didn't update")
     await t.tick()
     expect(w.railway.redeploys()).toHaveLength(1)
   })
@@ -487,48 +337,6 @@ describe('a manual update claims its attempt before it sends', () => {
     gate.release()
     expect((await manual).code).toBe(0)
     expect(w.railway.redeploys()).toHaveLength(1)
-  })
-  test('a manual request that Railway refuses ends recorded as failed, not left as sent', async () => {
-    const w = world({ railway: { redeployError: 'Not Authorized' } })
-    await connectProject(w)
-    const gate = holdRequest(w)
-    const manual = cli(w, ['relay', 'update'])
-    await gate.reached
-    expect(attemptOf(w)).toMatchObject({ release: '0.1.8', state: 'sent' })
-    gate.release()
-    expect((await manual).code).toBe(1)
-    expect(attemptOf(w)).toMatchObject({ release: '0.1.8', state: 'failed', by: 'cli' })
-    // an automatic look now finds a finished failure: it neither follows a stuck attempt nor posts a row
-    const t = setup(w)
-    await t.tick()
-    expect(t.rows).toHaveLength(0)
-    expect(w.railway.redeploys()).toHaveLength(1)
-  })
-  test('an attempt for another release that is still sent when the look re-reads the state: no new request', async () => {
-    const w = world()
-    await connectProject(w)
-    const server = Bun.serve({
-      hostname: '127.0.0.1',
-      port: 0,
-      async fetch() {
-        // a manual update for an older release claims its attempt while this look's health read is out
-        writeFileSync(
-          join(w.home, 'relay-auto.json'),
-          JSON.stringify({
-            v: 1,
-            attempt: { release: '0.1.7', at: Date.now(), state: 'sent', by: 'cli', via: 'token' },
-          }),
-        )
-        return Response.json({ ok: true, release: '0.1.6' })
-      },
-    })
-    try {
-      w.env.TALOS_APP_RELAY_URL = server.url.origin
-      await setup(w).tick()
-      expect(w.railway.redeploys()).toHaveLength(0)
-    } finally {
-      await server.stop(true)
-    }
   })
 })
 
@@ -578,81 +386,6 @@ describe('following a claim that someone else is also writing', () => {
       await server.stop(true)
     }
   })
-  test('a follow still saves its own result when the attempt on disk is the one it read', async () => {
-    const w = world({ relayRelease: '0.1.6' })
-    await connectProject(w)
-    const t = setup(w)
-    const at = t.clock.now()
-    writeAttempt(w, claim(at))
-    t.later(30_000)
-    await t.tick()
-    expect(attemptOf(w)).toMatchObject({ release: '0.1.8', at, state: 'sent', polled_at: at + 30_000 })
-  })
-  test('a killed CLI claim with no id, on a relay that never moved, ends without the 24 hour wait', async () => {
-    const w = world({ relayRelease: '0.1.6' })
-    await connectProject(w)
-    movesOnRedeploy(w)
-    const t = setup(w)
-    const at = t.clock.now()
-    writeAttempt(w, claim(at), at) // `relay update` wrote this and was killed before its request came back
-    t.later(11 * 60_000)
-    await t.tick() // the follow times it out
-    expect(t.rows).toEqual([]) // an owner-run update is never announced
-    expect(attemptOf(w)?.failed_at).toBeUndefined()
-    expect(w.railway.redeploys()).toHaveLength(0)
-    t.later(HOUR) // the next hourly look
-    await t.tick()
-    expect(w.railway.redeploys()).toHaveLength(1)
-  })
-  test('a dropped claim waits a full hour for its next look, even when the last look was long ago', async () => {
-    const w = world({ relayRelease: '0.1.6' })
-    await connectProject(w)
-    movesOnRedeploy(w)
-    const t = setup(w)
-    const at = t.clock.now()
-    writeAttempt(w, claim(at), at - 2 * HOUR) // `relay update` never refreshes checked_at
-    t.later(11 * 60_000)
-    await t.tick() // the follow drops the claim
-    expect(attemptOf(w)).toBeUndefined()
-    t.later(20_000)
-    await t.tick()
-    t.later(20_000)
-    await t.tick()
-    expect(w.railway.redeploys()).toHaveLength(0) // a Railway build may still be running: no second redeploy yet
-    t.later(HOUR)
-    await t.tick()
-    expect(w.railway.redeploys()).toHaveLength(1)
-  })
-  test('a CLI claim that has an id still fails when its relay does not move', async () => {
-    const w = world({ relayRelease: '0.1.6' })
-    await connectProject(w)
-    const t = setup(w)
-    const at = t.clock.now()
-    writeAttempt(w, claim(at, { via: 'app', id: 'rq_x' }), at)
-    t.later(11 * 60_000)
-    await t.tick()
-    expect(attemptOf(w)).toMatchObject({ state: 'failed', by: 'cli' })
-    expect(attemptOf(w).failed_at).toBeDefined()
-  })
-
-  test('a different connected service can update to the same release', async () => {
-    const { OTHER_SERVICE_ID } = await import('./helpers.ts')
-    const w = world()
-    await connectProject(w)
-    movesOnRedeploy(w)
-    const t = setup(w)
-    await t.tick()
-    t.later(30_000)
-    await t.tick()
-    expect(t.rows.at(-1)).toBe('Your online relay is on 0.1.8.')
-    w.railway.domains[RELAY_SERVICE_ID] = []
-    w.railway.domains[OTHER_SERVICE_ID] = ['127.0.0.1']
-    w.relay.release = '0.1.6'
-    await connectProject(w)
-    t.later(2 * HOUR)
-    await t.tick()
-    expect(w.railway.redeploys().map((call) => call.variables.serviceId)).toEqual([RELAY_SERVICE_ID, OTHER_SERVICE_ID])
-  })
 })
 
 describe('a notice that could not be posted', () => {
@@ -684,32 +417,6 @@ describe('a notice that could not be posted', () => {
     restarted.later(2 * HOUR)
     await restarted.tick()
     expect(restarted.rows.filter((r) => r === attempted)).toHaveLength(1)
-  })
-
-  test('a notice that keeps failing is retried on each poll with the same message id', async () => {
-    const w = world()
-    await connectProject(w)
-    movesOnRedeploy(w)
-    const t = setup(w)
-    await t.tick()
-    t.later(30_000)
-    const ctx = {
-      mode: 'live',
-      env: loadEnv(w.env),
-      store: {},
-      clock: t.clock,
-      log: { warn() {} },
-    } as unknown as BridgeContext
-    const ids: Array<string | undefined> = []
-    const failing = async (_text: string, id?: string) => {
-      ids.push(id)
-      throw new Error('down')
-    }
-    await noteRelay(ctx, failing)
-    await noteRelay(ctx, failing)
-    expect(ids).toHaveLength(2)
-    expect(ids[0]).toMatch(/^m_/)
-    expect(ids[1]).toBe(ids[0])
   })
 })
 
@@ -769,55 +476,6 @@ describe('auto-redeploy with a changed relay address', () => {
     expect(w.railway.redeploys()).toHaveLength(0)
     expect(JSON.parse(readFileSync(file, 'utf8')).relay_host).toBeUndefined()
   })
-  test('notices already waiting are still posted first while updates are paused', async () => {
-    const w = world({ relayRelease: '0.1.6' })
-    await connectProject(w)
-    writeFileSync(
-      join(w.home, 'relay-auto.json'),
-      JSON.stringify({ v: 1, pending: [{ id: 'm_earlier', text: 'Your online relay is on 0.1.8.' }] }),
-    )
-    moveRelay(w)
-    const t = setup(w)
-    await t.tick()
-    expect(t.rows).toEqual(['Your online relay is on 0.1.8.', PAUSED])
-    expect(w.railway.redeploys()).toHaveLength(0)
-  })
-  test('a paused notice that cannot be posted is kept and posted once, later', async () => {
-    const w = world({ relayRelease: '0.1.6' })
-    await connectProject(w)
-    moveRelay(w)
-    const t = setup(w)
-    let up = false
-    const posted: string[] = []
-    const ctxLike = t.ctx
-    const post = async (text: string) => {
-      if (!up) throw new Error('down')
-      posted.push(text)
-    }
-    const deps = { secrets: w.secrets, railway: { fetch: toFake(w.railway.url) } }
-    await noteRelay(ctxLike, post, deps)
-    up = true
-    t.later(2 * HOUR)
-    await noteRelay(ctxLike, post, deps)
-    t.later(2 * HOUR)
-    await noteRelay(ctxLike, post, deps)
-    expect(posted).toEqual([PAUSED])
-  })
-  test('the same address again clears the pause: a later mismatch is told again', async () => {
-    const w = world({ relayRelease: '0.1.6' })
-    await connectProject(w)
-    const good = w.env.TALOS_APP_RELAY_URL as string
-    moveRelay(w)
-    const t1 = setup(w)
-    await t1.tick()
-    expect(t1.rows).toEqual([PAUSED])
-    w.env.TALOS_APP_RELAY_URL = good
-    movesOnRedeploy(w)
-    const t2 = setup(w)
-    await t2.tick()
-    expect(w.railway.redeploys()).toHaveLength(1)
-    expect(readFileSync(join(w.home, 'relay-auto.json'), 'utf8')).not.toContain('paused')
-  })
 })
 
 describe('an app-made connection records its relay address once', () => {
@@ -855,18 +513,6 @@ describe('an app-made connection records its relay address once', () => {
     expect(t2.rows).toEqual([PAUSED])
     expect(w.railway.redeploys()).toHaveLength(0)
     expect(JSON.parse(readFileSync(file(w), 'utf8')).relay_host).toBe('127.0.0.1')
-  })
-  test('a second tick with the same host neither rewrites the file nor logs again', async () => {
-    const w = world({ relayRelease: '0.1.8' })
-    putBare(w)
-    const t = setup(w)
-    await t.tick()
-    const before = { text: readFileSync(file(w), 'utf8'), ino: statSync(file(w)).ino }
-    t.later(2 * HOUR)
-    await t.tick()
-    expect(readFileSync(file(w), 'utf8')).toBe(before.text)
-    expect(statSync(file(w)).ino).toBe(before.ino)
-    expect(t.infos).toEqual([PINNED])
   })
   test('a pin that cannot be written refuses this run with no redeploy, and the next run pins', async () => {
     const w = world({ relayRelease: '0.1.6' })

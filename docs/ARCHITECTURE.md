@@ -5,7 +5,7 @@ the repo, start at [`AGENT-GUIDE.md`](AGENT-GUIDE.md).
 
 ```
  Phone / desktop PWA  ──HTTPS + WSS (passkey session)──▶  Relay (Hono, Node 24, SQLite on a volume)
-                                                            ▲   │  /hook/<integration>/<id>  ◀── Slack, GitHub, Gmail script ...
+                                                            ▲   │  /hook/<integration>/<id>  ◀── Slack, GitHub, Zapier ...
                                       outbound WSS (Ed25519 challenge)
                                                             │   ▼
  Mac: Bridge (Bun, MCP stdio server "talos-app")  ⇄  live Claude Code session (channel notifications in, tools out)
@@ -30,7 +30,7 @@ plugin are the two parts that are not.
 | ----------------------- | ---------------------------------------------------------------------------------------------------------- |
 | `packages/protocol`     | Frames, models, zod schemas, canonical JSON, signatures, route table. The single source of truth.          |
 | `packages/testkit`      | `FakeRelay`, `FakeBridge`, `FakeApp`, `FakeClaude`, fake clock, fixtures, contract suites.                 |
-| `packages/integrations` | Verifiers, normalizers, pollers, setup specs, Apps Script texts. `./catalog` is the browser-safe part.     |
+| `packages/integrations` | Verifiers, normalizers, pollers, setup specs, the work Gmail script. `./catalog` is the browser-safe part. |
 | `apps/relay`            | HTTP + WebSocket server (Hono, Node 24, SQLite). Source folders: `core`, `auth`, `hooks`, `session`, `v2`. |
 | `apps/web`              | The PWA (React 19, Vite).                                                                                  |
 | `apps/bridge`           | The Mac side (Bun): MCP channel server, local history, media, TTS, device pins, the `talos-app` command.   |

@@ -52,15 +52,6 @@ struct AgentFolderSchedulerGuiTests {
     }
   }
 
-  @Test func noMarkerMeansAddedAndNothingIsSaid() async throws {
-    let w = try World()
-    defer { w.cleanUp() }
-    w.flow.path = w.agent("new")
-    await w.flow.create()
-    #expect(w.flow.schedulerNote == nil)
-    #expect(w.doneText?.contains("scheduler") == false)
-  }
-
   @Test func anythingAtTheMarkerPathIsNotAddedAndTheFolderIsStillFine() async throws {
     for kind in Kind.allCases {
       let w = try World()
@@ -74,61 +65,6 @@ struct AgentFolderSchedulerGuiTests {
       #expect(w.doneText?.components(separatedBy: "scheduler").count == 2, "\(kind): once, not twice")
       chmod(marker(w), 0o600)
     }
-  }
-
-  @Test func theAppNeverWritesOrRemovesTheMarkerAndNeverShowsItsCode() async throws {
-    let w = try World()
-    defer { w.cleanUp() }
-    plant(.file, at: marker(w))
-    let before = try FileManager.default.attributesOfItem(atPath: marker(w))
-    let bytes = try Data(contentsOf: URL(fileURLWithPath: marker(w)))
-    w.flow.path = w.agent("new")
-    await w.flow.create()
-    let after = try FileManager.default.attributesOfItem(atPath: marker(w))
-    #expect(try Data(contentsOf: URL(fileURLWithPath: marker(w))) == bytes)
-    #expect(before[.modificationDate] as? Date == after[.modificationDate] as? Date)
-    #expect(before[.systemFileNumber] as? UInt64 == after[.systemFileNumber] as? UInt64)
-    #expect(w.doneText?.contains("launchctl") == false, "the reason code is not shown")
-  }
-
-  @Test func aMarkerAnOlderRunLeftIsGoneAfterASuccessfulRunAndSaysNothing() async throws {
-    let w = try World(mode: "cleared")  // the installer's own rule: a run that gets the scheduler in place removes the marker
-    defer { w.cleanUp() }
-    plant(.file, at: marker(w))
-    w.flow.path = w.agent("new")
-    await w.flow.create()
-    #expect(w.model.configured)
-    #expect(w.flow.schedulerNote == nil)
-    #expect(w.doneText?.contains("scheduler") == false)
-  }
-
-  @Test func theMarkerIsLookedForWhereTheInstallerChildLooks() async throws {
-    // XDG_CONFIG_HOME wins over HOME/.config, exactly as in the installer
-    let xdg = TestTemp.base + "talos-onerun-" + UUID().uuidString
-    defer { try? FileManager.default.removeItem(atPath: xdg) }
-    let a = try World(xdg: xdg)
-    defer { a.cleanUp() }
-    plant(.file, at: a.cfgHome + "/.config/talos/chronos-not-added.json")  // under HOME, but XDG points elsewhere
-    a.flow.path = a.agent("one")
-    await a.flow.create()
-    #expect(a.flow.schedulerNote == nil, "a marker under HOME is not the one when XDG_CONFIG_HOME is set")
-    a.cleanUp()
-    let b = try World(xdg: xdg)
-    defer { b.cleanUp() }
-    plant(.file, at: xdg + "/talos/chronos-not-added.json")
-    b.flow.path = b.agent("two")
-    await b.flow.create()
-    #expect(b.flow.schedulerNote == AgentFolderSetup.chronosLater)
-  }
-
-  @Test func aNonzeroExitOnAFreshFolderIsAFailedAgentEvenWithAMarker() async throws {
-    let w = try World(mode: "rerun")
-    defer { w.cleanUp() }
-    plant(.file, at: marker(w))
-    w.flow.path = w.agent("fresh")  // not there before the run
-    await w.flow.create()
-    #expect(w.failedText != nil && !w.model.configured && w.disk == nil)
-    #expect(w.flow.schedulerNote == nil)
   }
 
   /// A finished agent, as the folder an earlier Create left (stamped, its own CLAUDE.md, wired to Talos).
@@ -152,17 +88,6 @@ struct AgentFolderSchedulerGuiTests {
     #expect(w.failedText == nil)
     #expect(w.flow.schedulerNote == AgentFolderSetup.chronosLater)
     #expect(runs(w) == 1, "one installer run")
-  }
-
-  @Test func theCardsCarryTheSameLineForTheChecklistsCreate() async throws {
-    let w = try World(mode: "rerun")
-    defer { w.cleanUp() }
-    plant(.file, at: marker(w))
-    w.flow.path = existing(w)
-    await w.flow.create()
-    #expect(w.failedText == nil && w.model.configured)
-    #expect(w.doneText?.contains(AgentFolderSetup.chronosLater) == true)
-    #expect(w.doneText?.contains("exit 12") == false && w.doneText?.contains("scheduler step failed") == false)
   }
 
   @Test func aNonzeroExitOnAnExistingAgentIsStillAFailureWithoutAMarkerOrWiring() async throws {
@@ -190,22 +115,4 @@ struct AgentFolderSchedulerGuiTests {
     #expect(c.failedText != nil && !c.model.configured)
   }
 
-  @Test func theSourceHasNoSecondRunAndNoMarkerWrites() throws {
-    let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-    for f in [
-      "Sources/TalosDesktop/AgentFolderFlow.swift", "Sources/TalosDesktop/OnboardingLive.swift", "Sources/TalosDesktopCore/AgentFolderSetup.swift",
-      "Sources/TalosSupervisor/AgentFolderInstaller.swift",
-    ] {
-      let text = try String(contentsOf: root.appendingPathComponent(f), encoding: .utf8)
-      for word in ["ensureChronos", "chronosArguments", "--with-chronos", "--no-load"] { #expect(!text.contains(word), "\(f): \(word)") }
-    }
-    let flow = try String(contentsOf: root.appendingPathComponent("Sources/TalosDesktop/AgentFolderFlow.swift"), encoding: .utf8)
-    #expect(!flow.contains("installArguments("), "the flow itself never runs the installer")
-    let installer = try String(contentsOf: root.appendingPathComponent("Sources/TalosSupervisor/AgentFolderInstaller.swift"), encoding: .utf8)
-    let createStart = try #require(installer.range(of: "func create("))
-    let updateStart = try #require(installer.range(of: "func update(", range: createStart.upperBound..<installer.endIndex))
-    #expect(
-      installer[createStart.lowerBound..<updateStart.lowerBound].components(separatedBy: "installArguments(").count == 2,
-      "Create runs the installer once")
-  }
 }

@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { lstatSync } from 'node:fs'
 import { join } from 'node:path'
-import type { SessionStateT } from '@talos-app/protocol'
+import { movedTurnId, type SessionStateT } from '@talos-app/protocol'
 import { readJsonFile, removeFile, writeFileAtomic } from './fsutil.ts'
 import { windowFor } from './router/worker-context.ts'
 import type { SdkContextFile } from './sdk-thread/context-meter.ts'
@@ -33,6 +33,12 @@ export function turnThreadOf(
       return t
   }
   return undefined
+}
+
+/** The thread the turn of `epoch` answers (what read_inbound noted), or none: another epoch's file says nothing about this one. */
+export function readMainTurnThread(home: string, epoch: string): string | undefined {
+  const f = readJsonFile<{ epoch?: string; thread?: string }>(join(home, MAIN_TURN_THREAD_FILE))
+  return f?.epoch === epoch && typeof f.thread === 'string' && f.thread.length <= 64 ? f.thread : undefined
 }
 
 export function noteMainTurnThread(home: string, thread: string | undefined) {
@@ -70,7 +76,8 @@ export class WakeSeen {
 /**
  * The two files the Mac app and this supervisor read of each other for Main (both under `<home>/run/`, JSON with a wall-clock `at` in ms):
  *  - `main-sdk-live` (ours): `{pid, at}`, the supervisor's pid while claiming a Mac launch, then the SDK query child's pid. Refreshed every
- *    MAIN_LIVE_REFRESH_MS while it lives; removed only after the child is gone. The app reads "SDK Main is running" from it.
+ *    MAIN_LIVE_REFRESH_MS while it lives; removed only after the child is gone. The app reads "SDK Main is running" from it. The
+ *    supervisor's pid also stands there while a stopped Main and its bridge stay here for want of an app (supervisor/main-stopped-claim.ts).
  *  - `main-app-pane` (the app's): `{active: "cli"|"sdk", pane_pid, at, fallback?}`, written again at least every 30 s while the app runs.
  *    `fallback: 1` says this app takes Main back to its pane when the SDK gives up, and tells the owner itself (#1814).
  */
@@ -129,6 +136,12 @@ export function appWillFallBack(home: string, nowMs: number): boolean {
   const f = readJsonFile<{ at?: unknown; fallback?: unknown }>(join(home, MAIN_APP_PANE_FILE))
   if (f === null || typeof f !== 'object' || Array.isArray(f)) return false
   return stampAge(f.at, nowMs) === 'fresh' && f.fallback === 1
+}
+/** The app says Main runs in its pane now: a fresh heartbeat on `cli` with a live pane child. */
+export function appPaneRuns(home: string, nowMs: number): boolean {
+  const f = readJsonFile<{ at?: unknown; active?: unknown; pane_pid?: unknown }>(join(home, MAIN_APP_PANE_FILE))
+  if (f === null || typeof f !== 'object' || Array.isArray(f)) return false
+  return stampAge(f.at, nowMs) === 'fresh' && f.active === 'cli' && typeof f.pane_pid === 'number' && f.pane_pid > 0
 }
 const toldFuture = new Set<string>()
 /** A stamp from the future is audited once per file and value, then treated as absent. */
@@ -285,10 +298,18 @@ export const mainSessionHome = (home: string) => join(home, 'threads', 'main-ses
 export function sdkMainState(
   home: string,
   now: number,
-): { epoch?: string; state: SessionStateT; tasks: boolean } | undefined {
-  const live = readJsonFile<{ session?: string; at?: number; epoch?: string; busy?: boolean; tasks?: number }>(
-    join(home, MAIN_LIVE_FILE),
-  )
+): { epoch?: string; state: SessionStateT; tasks: boolean; moved: boolean } | undefined {
+  const live = readJsonFile<{
+    session?: string
+    at?: number
+    epoch?: string
+    busy?: boolean
+    tasks?: number
+    moved?: number
+    movedThread?: string
+    model?: unknown
+    effort?: unknown
+  }>(join(home, MAIN_LIVE_FILE))
   if (
     typeof live?.session !== 'string' ||
     !live.session ||
@@ -300,27 +321,36 @@ export function sdkMainState(
   const epoch = typeof live.epoch === 'string' && live.epoch.length === 36 ? live.epoch : undefined
   const context = mainContext(home, live.session, now)
   // idle with live background tasks (the host's count): `stop` is listed beside `compact`; an app that shows Stop only for a busy turn still hides it
-  const bg = epoch && !live.busy && typeof live.tasks === 'number' && live.tasks > 0
-  const marked =
-    epoch && live.busy
-      ? readJsonFile<{ epoch?: string; thread?: string }>(join(home, MAIN_TURN_THREAD_FILE))
-      : undefined
-  const turnThread =
-    marked && marked.epoch === epoch && typeof marked.thread === 'string' && marked.thread.length <= 64
-      ? marked.thread
-      : undefined
+  // a command the host moved to the background still runs while no turn does (#1660): busy under a turn id of its own form
+  const moved = epoch && !live.busy && typeof live.moved === 'number' && live.moved > 0
+  const bg = epoch && !live.busy && !moved && typeof live.tasks === 'number' && live.tasks > 0
+  const busy = live.busy === true || moved === true
+  const turnId = epoch && busy ? (moved ? movedTurnId(epoch) : epoch) : undefined
+  const turnThread = !epoch
+    ? undefined
+    : moved
+      ? typeof live.movedThread === 'string' && live.movedThread.length <= 64
+        ? live.movedThread
+        : undefined
+      : live.busy
+        ? readMainTurnThread(home, epoch)
+        : undefined
   return {
     ...(epoch ? { epoch } : {}),
     // the host says background tasks are live (its tracker): what an idle Stop stops
     tasks: bg === true,
+    moved: moved === true,
     state: {
       session_id: live.session,
       scope: 'main',
       source: 'hooks',
-      capabilities: epoch ? (live.busy ? ['stop'] : bg ? ['compact', 'stop'] : ['compact']) : [],
-      busy: live.busy === true,
-      ...(epoch && live.busy ? { turn_id: epoch } : {}),
+      capabilities: epoch ? (busy ? ['stop'] : bg ? ['compact', 'stop'] : ['compact']) : [],
+      busy,
+      ...(turnId ? { turn_id: turnId } : {}),
       ...(turnThread ? { turn_thread_id: turnThread } : {}),
+      // what Main runs now, for the app's model and effort button; an older host writes neither
+      ...(typeof live.model === 'string' && /^\S{1,80}$/.test(live.model) ? { model: { id: live.model } } : {}),
+      ...(typeof live.effort === 'string' && /^[a-z]{1,16}$/.test(live.effort) ? { effort: live.effort } : {}),
       surfaces: [],
       rate_limits: [],
       ...(context ? { context } : {}),

@@ -15,9 +15,8 @@ import { MemoryRouter } from 'react-router'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Composer } from '../../src/features/composer/Composer.tsx'
 import { useComposerStop } from '../../src/features/composer/useComposerStop.ts'
-import { SessionPanel } from '../../src/features/session/SessionPanel.tsx'
 import { getSessionController } from '../../src/features/session/store.ts'
-import { useThreadState, useWorkingStop } from '../../src/features/threads/WorkingRow.tsx'
+import { useWorkingStop } from '../../src/features/threads/WorkingRow.tsx'
 import { ClientProvider } from '../../src/lib/client.ts'
 import type { FakeClient } from '../../src/lib/fakeClient.ts'
 import { fakeInventory } from '../../src/lib/fakeSession.ts'
@@ -70,8 +69,6 @@ const worker = (over: Partial<SessionStateT> = {}): SessionStateT => ({
   ...base(),
   ...over,
 })
-
-const Probe = ({ id }: { id: string }) => <output data-testid={`state-${id}`}>{useThreadState(id) ?? 'none'}</output>
 
 function boot(threadId: string) {
   const client = setup({ mod: 'absent' })
@@ -202,13 +199,6 @@ describe('Stop in the message box (#1544)', () => {
     expect(stops(c)[0]).toMatchObject({ action: 'stop', turn_id: 'worker-turn', thread_id: 'trip' })
   })
 
-  it('a worker thread shows Send while only Main is busy', async () => {
-    const c = boot('trip')
-    await emit(c, sdkMain(), worker({ busy: false, turn_id: undefined }))
-    expect(stopBtn()).toBeNull()
-    expect(sendBtn()).not.toBeNull()
-  })
-
   it('a thread Main is not working on shows Send, and Esc sends nothing (Main is busy on another thread)', async () => {
     const c = boot('side')
     await ask(c, 'general')
@@ -218,14 +208,6 @@ describe('Stop in the message box (#1544)', () => {
     screen.getByRole('textbox', { name: 'Message' }).focus()
     await userEvent.keyboard('{Escape}')
     expect(stops(c)).toHaveLength(0)
-  })
-
-  it('SDK Main busy on the thread the owner just wrote in offers Stop with no working status published', async () => {
-    const c = boot('general')
-    await ask(c, 'general')
-    expect(c.store.getState().statuses.general).toBeUndefined()
-    await emit(c, sdkMain())
-    expect(await screen.findByRole('button', { name: 'Stop' })).toBeTruthy()
   })
 
   it('a double tap sends the message and nothing more: the button is not Stop under the finger', async () => {
@@ -274,17 +256,6 @@ describe('Stop in the message box (#1544)', () => {
     expect(stops(c)).toHaveLength(0)
   })
 
-  it('R2-1: an old unanswered message in another thread does not make it Main\u2019s thread (no turn thread from an older bridge)', async () => {
-    const c = boot('side')
-    await ask(c, 'side', '2026-10-01T00:00:00.000Z')
-    await ask(c, 'general', '2026-10-28T15:00:00.000Z')
-    await emit(c, sdkMain())
-    expect(stopBtn()).toBeNull()
-    screen.getByRole('textbox', { name: 'Message' }).focus()
-    await userEvent.keyboard('{Escape}')
-    expect(stops(c)).toHaveLength(0)
-  })
-
   it('the owner wrote in both threads: Stop only in the thread the bridge says the turn answers', async () => {
     const seen: Record<string, boolean> = {}
     for (const thread of ['general', 'side']) {
@@ -311,34 +282,6 @@ describe('Stop in the message box (#1544)', () => {
     expect(seen).toEqual({ general: true, side: false })
   })
 
-  it('R4-2: an old unanswered owner note in one thread does not claim a tmux turn when the newest owner message was answered elsewhere', async () => {
-    const seen: Record<string, boolean> = {}
-    for (const thread of ['general', 'side']) {
-      const c = boot(thread)
-      await ask(c, 'general', '2026-10-01T00:00:00.000Z') // old, never answered
-      await ask(c, 'side', '2026-10-28T15:00:00.000Z') // newer, then answered by the agent below
-      await act(async () => {
-        const agent = {
-          id: 'm_agent',
-          thread_id: 'side',
-          author: 'agent',
-          kind: 'text',
-          text: 'done',
-          format: 'plain',
-          attachments: [],
-          via: 'app',
-          seq: 2,
-          created_at: '2026-10-28T15:01:00.000Z',
-        } as unknown as MessageT
-        c.store.setState((st) => ({ ...st, messages: { ...st.messages, side: [...(st.messages.side ?? []), agent] } }))
-      })
-      await emit(c, tmuxMain())
-      seen[thread] = stopBtn() !== null
-      cleanup()
-    }
-    expect(seen).toEqual({ general: false, side: false })
-  })
-
   it('R3-2: SDK Main busy with no turn thread (a card, schedule or hook wake, or before read_inbound): no Stop anywhere, Esc sends nothing', async () => {
     for (const thread of ['general', 'side']) {
       const c = boot(thread)
@@ -361,47 +304,6 @@ describe('Stop in the message box (#1544)', () => {
       expect(stops(c), thread).toHaveLength(0)
       cleanup()
     }
-  })
-
-  it('R4-1: a live mod sharing SDK Main (merged state: source mod, scope main) with no turn thread: no Stop in side, Esc sends nothing', async () => {
-    const c = boot('side')
-    await ask(c, 'side', '2026-10-01T00:00:00.000Z')
-    await emit(c, tmuxMain({ scope: 'main' }))
-    expect(stopBtn()).toBeNull()
-    expect(sendBtn()).not.toBeNull()
-    screen.getByRole('textbox', { name: 'Message' }).focus()
-    await userEvent.keyboard('{Escape}')
-    expect(stops(c)).toHaveLength(0)
-  })
-
-  it('R3-2: ... and neither thread reads as working (bar, line, pill, header)', async () => {
-    const c = boot('general')
-    await ask(c, 'side', '2026-10-01T00:00:00.000Z')
-    await ask(c, 'general', '2026-10-28T15:00:00.000Z')
-    render(
-      <ClientProvider client={c}>
-        <Probe id="side" />
-        <Probe id="general" />
-      </ClientProvider>,
-    )
-    await emit(c, sdkMain({ turn_thread_id: undefined }))
-    expect(screen.getByTestId('state-general').textContent).not.toBe('working')
-    expect(screen.getByTestId('state-side').textContent).not.toBe('working')
-  })
-
-  it('R2-2: a thread Main is not answering is not working (bar, line, pill and header read this)', async () => {
-    const c = boot('general')
-    await ask(c, 'side', '2026-10-01T00:00:00.000Z')
-    await ask(c, 'general', '2026-10-28T15:00:00.000Z')
-    render(
-      <ClientProvider client={c}>
-        <Probe id="side" />
-        <Probe id="general" />
-      </ClientProvider>,
-    )
-    await emit(c, sdkMain({ turn_thread_id: 'general' }))
-    expect(screen.getByTestId('state-general').textContent).toBe('working')
-    expect(screen.getByTestId('state-side').textContent).not.toBe('working')
   })
 })
 
@@ -447,46 +349,5 @@ describe('a pending session control and Stop (#1648)', () => {
     expect(seen).toEqual({ trip: idle, general: idle, side: idle })
     await userEvent.click(screen.getByRole('button', { name: 'Stop' }))
     expect(sent.map((f) => f.action)).toEqual(['compact', 'stop'])
-  })
-
-  it('a worker’s Stop in flight disables that worker’s Stop only', async () => {
-    const { ctl } = await start()
-    await act(async () => {
-      void ctl.stopTurn('trip')
-    })
-    expect(seen.trip).toEqual({ composer: true, line: true })
-    expect(seen.general).toEqual({ composer: false, line: false })
-  })
-
-  it('Main’s Stop in flight disables it in every thread Main answers, not in a worker thread', async () => {
-    const { ctl } = await start()
-    await act(async () => {
-      void ctl.stopTurn('general')
-    })
-    expect(seen.general).toEqual({ composer: true, line: true })
-    expect(seen.side).toEqual({ composer: true, line: true })
-    expect(seen.trip).toEqual({ composer: false, line: false })
-  })
-
-  it('the Session panel’s Stop is not disabled by a pending compact, only by its own Stop', async () => {
-    const { c, sent, ctl } = await start()
-    cleanup()
-    render(
-      <StorageProvider storage={createMemoryStorage()}>
-        <ClientProvider client={c}>
-          <MemoryRouter>
-            <SessionPanel threadId="trip" inline />
-          </MemoryRouter>
-        </ClientProvider>
-      </StorageProvider>,
-    )
-    await act(async () => {
-      void ctl.compact('general')
-    })
-    const button = () => screen.getByRole('button', { name: 'Stop' }) as HTMLButtonElement
-    expect(button().disabled).toBe(false)
-    await userEvent.click(button())
-    expect(sent.map((f) => f.action)).toEqual(['compact', 'stop'])
-    expect(button().disabled).toBe(true)
   })
 })

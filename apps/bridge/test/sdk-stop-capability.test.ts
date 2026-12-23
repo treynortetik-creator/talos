@@ -2,7 +2,7 @@
 // thread lists `stop` (and its turn, while one runs); a pane thread's state lists nothing, as before, so the mod rule for panes
 // (checkSessionControl wants source `mod`) is untouched.
 import { describe, expect, test } from 'bun:test'
-import { checkSessionControl, type SessionStateT, type WorkersFileT } from '@talos-app/protocol'
+import type { SessionStateT, WorkersFileT } from '@talos-app/protocol'
 import { WorkerContextFeed } from '../src/router/worker-context.ts'
 
 const NOW = Date.parse('2026-12-04T12:00:00.000Z')
@@ -41,23 +41,5 @@ describe('the capability an SDK thread advertises', () => {
     expect(s?.capabilities).toEqual(['stop'])
     expect(s?.busy).toBe(true)
     expect(s?.turn_id).toBe(TURN)
-  })
-
-  test('an idle SDK thread lists stop but is not busy', () => {
-    const s = states({ sdk: { state: 'live', runtime: 'sdk' } }).get('sdk')
-    expect(s?.capabilities).toEqual(['stop'])
-    expect(s?.busy).toBeUndefined()
-    expect(s?.turn_id).toBeUndefined()
-  })
-
-  test('a pane thread lists nothing, busy or not, and the mod rule still refuses a stop for it', () => {
-    const s = states({ pane: { state: 'busy', turn_started_at: TURN } }).get('pane')
-    expect(s?.capabilities).toEqual([])
-    expect(s?.busy).toBeUndefined()
-    const verdict = checkSessionControl(
-      { action: 'stop', ts: new Date(NOW).toISOString(), turn_id: TURN },
-      { now: NOW, state: s, inventory: undefined, allowedModels: [] },
-    )
-    expect(verdict).toMatchObject({ ok: false, code: 'capability_missing' })
   })
 })

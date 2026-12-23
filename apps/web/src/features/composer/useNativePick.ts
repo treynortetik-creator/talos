@@ -25,7 +25,7 @@ const pickErrorWords = (e: unknown): string => {
 export function useNativePick(o: {
   threadId: string
   /** Puts the files in this thread's box. The chip that holds Send next is made before it returns. */
-  attach: (files: File[]) => void
+  attach: (files: File[], photos: boolean) => void
   /** The picker is over: typing continues in the box. */
   pickerDone: () => void
 }) {
@@ -42,7 +42,7 @@ export function useNativePick(o: {
       const run = which === 'photos' ? plugin.pickPhotos : which === 'camera' ? plugin.takePhoto : plugin.pickFiles
       const { files } = await run.call(plugin)
       if (!hasPick(threadId, pick.key)) return
-      if (files.length > 0) attach(files.map(fromNative))
+      if (files.length > 0) attach(files.map(fromNative), which !== 'files')
     } catch (e) {
       if (!hasPick(threadId, pick.key)) return
       setNotice(threadId, pickErrorWords(e)) // this thread's box shows it, now or when it is next opened

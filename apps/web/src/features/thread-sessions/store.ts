@@ -19,10 +19,13 @@ import { type StoreApi, useStore } from 'zustand'
 import { createStore } from 'zustand/vanilla'
 import { type TalosClient, TalosClientError, useTalos, useTalosClient } from '../../lib/client.ts'
 import { hostSteps, placeWords } from '../../lib/hostWords.ts'
+import { rememberedMacAppFeatures, rememberMacAppFeatures } from '../../lib/macAppFeatures.ts'
 
 export type ControlOutcome = { ok: boolean; text: string; code?: ErrorCodeT }
 type State = {
   status: WorkersStatusT | undefined
+  /** `presence.features_at` when `status` came: which bridge hello it belongs to. */
+  statusHello?: string | undefined
   pending: Record<string, ThreadSessionActionT>
   last?: ControlOutcome
 }
@@ -49,14 +52,18 @@ export function createThreadSessionsController(client: TalosClient): ThreadSessi
     store.setState({ pending: rest, last: o })
     w(o)
   }
+  const take = (status: WorkersStatusT | undefined) => {
+    rememberMacAppFeatures(status?.app_features) // before the store tells the screens
+    store.setState({ status, statusHello: client.store.getState().presence.features_at })
+  }
   return {
     store,
     start() {
       if (refs++ === 0) {
         off = [
-          client.onFrame('workers.status', (f: FrameOf<'workers.status'>) => store.setState({ status: f.status })),
+          client.onFrame('workers.status', (f: FrameOf<'workers.status'>) => take(f.status)),
           // replaced, not merged: a ready without it means this Mac or relay doesn't do thread sessions (any more)
-          client.onFrame('ready', (f: FrameOf<'ready'>) => store.setState({ status: f.workers_status })),
+          client.onFrame('ready', (f: FrameOf<'ready'>) => take(f.workers_status)),
           client.onFrame('session.control.result', (f: FrameOf<'session.control.result'>) =>
             settle(f.control_id, { ok: f.ok, text: f.text, ...(f.code ? { code: f.code } : {}) }),
           ),
@@ -128,10 +135,32 @@ export function useWorkersStatus(): WorkersStatusT | undefined {
   return useStore(useThreadSessionsController().store, (s) => s.status)
 }
 
+/**
+ * Whether the agent's Mac app has `feature` (a SHELL_FEATURE_* name): as the Mac says now, else as this device last heard. Undefined: not
+ * known. Only a running Mac app's own list is a no: one from an app that is closed, or one kept here, may be older than the app there today.
+ */
+export function useMacAppHas(feature: string): boolean | undefined {
+  const status = useWorkersStatus()
+  const now = status?.app_features
+  if ((now ?? rememberedMacAppFeatures()).includes(feature)) return true
+  return now && status.supervisor_online ? false : undefined
+}
+
 /** Older bridges omit the resolved runtime. An explicit thread setting still works with them. */
 export function hasSdkSession(thread: ThreadT | undefined, status: Pick<WorkersStatusT, 'threads'> | null | undefined) {
   if (!thread || thread.archived || thread.session !== 'dedicated') return false
   return (thread.runtime ?? status?.threads.find((row) => row.thread_id === thread.id)?.runtime) === 'sdk'
+}
+
+/**
+ * Whether the connected Mac's bridge can rewind a chat: 'on', 'old' (its status does not say so), or 'waiting' (offline, or connected but its
+ * own status has not come yet). A status from before the bridge's last hello is another connection's, maybe another build's, so it says nothing.
+ */
+export function useBridgeRewind(): 'on' | 'old' | 'waiting' {
+  const { status, statusHello } = useStore(useThreadSessionsController().store)
+  const presence = useTalos((s) => s.presence)
+  if (!presence.bridge_online || !status || statusHello !== presence.features_at) return 'waiting'
+  return status.rewind ? 'on' : 'old'
 }
 
 /** What the app shows for one thread. */
@@ -178,6 +207,7 @@ export const WORKER_STATE_TEXT: Record<WorkerStatusItemT['state'], string> = {
   unknown: 'Unknown',
 }
 
+/** `{agent}` is the agent's own name: `workerErrorText` puts it in. */
 export const WORKER_ERROR_TEXT: Record<string, string> = {
   needs_mac: hostSteps('mac').answerThere,
   resume_missing: "Its conversation can't be resumed. Start fresh to begin a new one",
@@ -186,22 +216,34 @@ export const WORKER_ERROR_TEXT: Record<string, string> = {
   folder_claimed: 'Another thread’s agent works in that folder',
   unknown: hostSteps('mac').lookThere,
   mode_escalation_denied:
-    'It was not started: it would have more access than the main agent. Narrow its settings, then press Restart',
+    'It was not started: it would have more access than {agent}. Narrow its settings, then press Restart',
 }
 
 /** A failed worker's reason for the host it is shown on: the Mac's words above, or that host's own (lib/hostWords.ts). */
-export function workerErrorText(code: string | undefined, host: Host | null): string | undefined {
+export function workerErrorText(code: string | undefined, host: Host | null, agent: string): string | undefined {
   if (code === 'needs_mac') return hostSteps(host).answerThere
   if (code === 'unknown') return hostSteps(host).lookThere
   const t = WORKER_ERROR_TEXT[code ?? '']
-  return t === undefined ? undefined : placeWords(t, host)
+  // the name goes in last, so the host's place words never change a name
+  return t === undefined ? undefined : placeWords(t, host).replace('{agent}', () => agent)
 }
 
-export function workerLine(w: WorkerStatusItemT | undefined, host: Host | null = 'mac'): string {
+/** A failed worker's reason, naming the folder when that was what its start did not find. */
+export function workerFailureText(w: WorkerStatusItemT, host: Host | null, agent: string): string | undefined {
+  if (w.error === 'start_failed' && w.folder_missing && w.cwd)
+    return `It didn't start because its folder, ${w.cwd}, was missing. Put the folder back (or connect its drive), then send a message or press Restart`
+  return workerErrorText(w.error, host, agent)
+}
+
+/** The failures a restart can mend with the conversation kept: once the owner has answered at the Mac, or mended what stopped the start. */
+export const canRestartFailed = (w: WorkerStatusItemT): boolean =>
+  w.state === 'failed' && (w.error === 'needs_mac' || w.error === 'start_failed')
+
+export function workerLine(w: WorkerStatusItemT | undefined, host: Host | null, agent: string): string {
   if (!w) return 'Starts with the next message.'
   const when = (iso: string | undefined) =>
     iso ? new Date(iso).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }) : ''
-  if (w.state === 'failed') return workerErrorText(w.error, host) ?? WORKER_STATE_TEXT.failed
+  if (w.state === 'failed') return workerFailureText(w, host, agent) ?? WORKER_STATE_TEXT.failed
   if (w.state === 'parked') return w.parked_at ? `Parked ${when(w.parked_at)}` : 'Parked'
   return WORKER_STATE_TEXT[w.state]
 }

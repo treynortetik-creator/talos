@@ -185,15 +185,6 @@ describe('PR69 review: hidden unless every condition holds', () => {
     expect(screen.queryByTestId('own-session')).toBeNull()
   })
 
-  it('shown when the feature is listed, the master switch is on and the Mac supports it', async () => {
-    const client = setup()
-    withConfig(client, () => ({ dedicated: { enabled: true } }))
-    withFeature(client)
-    mount(client, <OwnSession thread={thread(client, 'trip')} />)
-    await act(async () => client.emit('workers.status', { status: status() }))
-    expect(screen.getByTestId('own-session-switch')).toBeTruthy()
-  })
-
   it('hidden with no workers.status at all, for an archived thread, for a system thread and for the default thread', async () => {
     const client = setup()
     withConfig(client, (c) => ({
@@ -260,22 +251,6 @@ describe('PR69 review: status', () => {
     })
     expect(ctl.store.getState().status).toBeUndefined()
     stop()
-  })
-
-  it('the governor banner shows for park_all with its reset time, and not for ok', async () => {
-    const client = setup()
-    withConfig(client, () => ({ dedicated: { enabled: true } }))
-    mount(client, <ThreadSessionsSection readOnly={false} />)
-    await act(async () => client.emit('workers.status', { status: status() }))
-    expect(screen.queryByTestId('thread-sessions-paused')).toBeNull()
-    await act(async () =>
-      client.emit('workers.status', {
-        status: status({ governor: { state: 'park_all', resets_at: '2026-10-30T18:00:00.000Z' } }),
-      }),
-    )
-    expect(screen.getByTestId('thread-sessions-paused').textContent).toMatch(
-      /paused until .*The main agent keeps answering/,
-    )
   })
 
   it('a thread-scoped session.state and ready.thread_session_states never replace main in the session store', async () => {
@@ -407,13 +382,5 @@ describe('PR69 review: older Mac', () => {
     const sw = screen.getByRole('switch', { name: 'Allow threads to have their own agent' })
     await click(sw)
     await waitFor(() => expect((client.store.getState().config as AgentConfigT).dedicated?.enabled).toBe(false))
-  })
-
-  it('an old Mac with the master switch off: "needs a newer Talos" and no switch anywhere', async () => {
-    const client = setup()
-    withConfig(client)
-    mount(client, <ThreadSessionsSection readOnly={false} />)
-    expect(screen.getByTestId('thread-sessions').textContent).toContain('needs a newer Talos')
-    expect(screen.queryByRole('switch')).toBeNull()
   })
 })

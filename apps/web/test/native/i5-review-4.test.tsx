@@ -98,7 +98,7 @@ describe('a warm resume: the connection still reads online, but no ready has lan
     const gone = makeCard()
     await warm(`/card/${gone.id}`)
     // timing-ok: the product's gone deadline is the behaviour under test
-    await waitFor(() => expect(window.location.pathname).toBe('/'), { timeout: 20_000 })
+    await waitFor(() => expect(window.location.pathname).toBe('/t/general'), { timeout: 20_000 })
   })
 })
 
@@ -123,26 +123,5 @@ describe('the icon badge after a suspended reopen', () => {
     document.dispatchEvent(new Event('visibilitychange'))
     expect(calls.length).toBeGreaterThan(before)
     off()
-  })
-})
-
-describe('the Settings note belongs to the row state it was written under', () => {
-  it('Blocked does not keep "Notifications are on." under it', async () => {
-    const m = await import('../../src/features/pwa/nativePush.ts')
-    const scope = {
-      Capacitor: {
-        isNativePlatform: () => true,
-        getPlatform: () => 'ios',
-        Plugins: { TalosPush: { getStatus: async () => ({ permission: 'denied' }), register: async () => ({}) } },
-      },
-      top: undefined as unknown,
-    }
-    scope.top = scope
-    const http = { get: async () => ({ configured: true, registered: true }), post: async () => ({}) }
-    m.useNativePush.setState({ view: { kind: 'on' }, note: 'Notifications are on.' })
-    // biome-ignore lint/suspicious/noExplicitAny: a minimal http double
-    const view = await m.refreshNativePush({ client: {} as any, http: http as any, scope })
-    expect(view.kind).toBe('blocked')
-    expect(m.useNativePush.getState().note).toBeNull()
   })
 })

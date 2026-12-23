@@ -31,6 +31,16 @@
       "text": "{\"session_id\":null,\"owed\":\"true\"}\n",
       "read": { "sessionId": null, "owed": false }
     },
+    {
+      "name": "the folder it ran in, which only the bridge writes and reads",
+      "text": "{\"session_id\":\"0b6f6e0e-1c4e-4a39-9d7a-3f2f0c1d9a11\",\"owed\":false,\"folder\":\"/srv/site\"}\n",
+      "read": { "sessionId": "0b6f6e0e-1c4e-4a39-9d7a-3f2f0c1d9a11", "owed": false, "folder": "/srv/site" }
+    },
+    {
+      "name": "a folder that is no path is no folder",
+      "text": "{\"session_id\":\"0b6f6e0e-1c4e-4a39-9d7a-3f2f0c1d9a11\",\"owed\":true,\"folder\":\"~/site\"}\n",
+      "read": { "sessionId": "0b6f6e0e-1c4e-4a39-9d7a-3f2f0c1d9a11", "owed": true }
+    },
     { "name": "null is no file", "text": "null", "read": null },
     { "name": "not json", "text": "{\"session_id\":", "read": null },
     { "name": "a list says nothing but is still a file", "text": "[1,2]", "read": { "sessionId": null, "owed": false } }

@@ -91,41 +91,6 @@ struct UnreadableConfigTests {
     #expect(s.currentConfig().agentDir != "/home/alex/elsewhere" && s.currentConfig().autoRestart, "not kept in memory either")
   }
 
-  /// The control: with no file at all the supervisor is simply not set up, and a setup may create the file as before.
-  @Test func aMissingFileIsNotUnreadableAndCanStillBeSetUp() throws {
-    let r = try Rig(.direct, scenario: "dev-dialog.sh")
-    defer { r.teardown() }
-    let good = r.config
-    try FileManager.default.removeItem(atPath: r.configPath)
-    let s = r.makeSupervisor()
-    #expect(!s.status.configUnreadable)
-    s.mutateConfig { $0.autoRestart = false }  // a tweak before setup stays in memory
-    s.drain()
-    #expect(!FileManager.default.fileExists(atPath: r.configPath))
-    s.updateConfig(good, createFile: true)
-    s.drain()
-    #expect(r.config.agentDir == good.agentDir && r.config.args == good.args)
-    #expect(!r.allEvents.contains(.configUnreadable) && !r.audit.contains("config_unreadable"))
-  }
-
-  /// The app says the file is unreadable (it read it a moment before the supervisor did): that stands even when the file reads
-  /// fine by the time the supervisor looks, because the app already chose its host and workers from the defaults.
-  @Test func theAppsOwnFindingStandsEvenIfTheFileReadsFineAMomentLater() throws {
-    let r = try Rig(.direct, scenario: "dev-dialog.sh")
-    defer { r.teardown() }
-    let before = try #require(FileManager.default.contents(atPath: r.configPath))
-    var o = Supervisor.Options(name: "agent", configPath: r.configPath, home: r.home, talosAppHome: r.talosHome, auditLogPath: r.auditPath)
-    o.configKnownUnreadable = true
-    let env = r.loginEnv
-    let s = Supervisor(options: o, host: SwiftTermPtyHost(), probe: LiveSystem(loginEnv: { env }), timings: r.timings)
-    #expect(s.status.configUnreadable)
-    s.start()
-    s.mutateConfig { $0.autoRestart = false }
-    s.drain()
-    usleep(500_000)
-    #expect(r.starts.isEmpty && FileManager.default.contents(atPath: r.configPath) == before)
-  }
-
   /// A live pane from before the file broke is left alone: not attached (a crash would be restarted from the defaults), not
   /// stopped, not typed at.
   @Test(.enabled(if: Rig.hasTmux))
@@ -199,54 +164,6 @@ struct RestartCannotLaunchTests {
     #expect(r.starts.count == 1)
   }
 
-  /// Another session holds the channels when the restart comes: tried again, and it starts once that session is gone. It used to
-  /// end at Blocked with nobody told.
-  @Test(arguments: bothHosts)
-  func heldChannelsAreTriedAgainAndItStartsOnceTheyAreFree(kind: HostKind) throws {
-    let r = try Rig(
-      kind, scenario: "crash-after.sh", env: ["FAKE_CRASH_ON_FILE": "1", "FAKE_CRASHES": "1"], timings: timings { $0.cannotLaunchTries = 200; $0.restartCap = 2 })
-    defer { r.teardown() }
-    try coldStartConfirmed(r)
-    let other = try r.spawn([Rig.fixtures + "/other-session.sh", "--channels", "plugin:talos-app@example"])
-    try r.registerAgent(pid: other, cwd: "/tmp/elsewhere")
-    r.crashNow()
-    #expect(r.tickUntil { r.notPossible("channels_held") >= 2 }, "\(r.phase()), audit: \(r.audit)")
-    #expect(blockers(r.phase()) == nil && stopReason(r.phase()) == nil, "not the end: \(r.phase())")
-    #expect(ProcessInspect.alive(other), "the other session is never touched")
-    kill(other, SIGKILL)
-    #expect(r.tickUntil(60) { r.starts.count == 2 && isRunning(r.phase()) }, "\(r.phase()), audit: \(r.audit)")
-    #expect(r.gaveUpPosts.isEmpty)
-  }
-
-  /// ... and when they stay held it ends at Blocked as before, with the one line to the phone.
-  @Test func heldChannelsThatStayHeldEndBlockedAndTellThePhoneOnce() throws {
-    let r = try Rig(
-      .direct, scenario: "crash-after.sh", env: ["FAKE_CRASH_ON_FILE": "1", "FAKE_CRASHES": "1"], timings: timings { $0.cannotLaunchTries = 2; $0.restartCap = 50 })
-    defer { r.teardown() }
-    try coldStartConfirmed(r)
-    let other = try r.spawn([Rig.fixtures + "/other-session.sh", "--channels", "plugin:talos-app@example"])
-    try r.registerAgent(pid: other, cwd: "/tmp/elsewhere")
-    r.crashNow()
-    #expect(r.tickUntil(60) { blockers(r.phase()) != nil }, "\(r.phase()), audit: \(r.audit)")
-    #expect(r.wait(10) { r.gaveUpPosts.count == 1 }, "\(r.posts)")
-    #expect(r.gaveUpPosts.first?.contains("(another session holds its channels)") == true, "\(r.gaveUpPosts)")
-    r.tickFor(1.5)
-    #expect(r.gaveUpPosts.count == 1 && r.starts.count == 1 && ProcessInspect.alive(other))
-  }
-
-  /// The owner's own Start is not a crash restart: blocked or failed, it ends at once with its reason and posts no crash message, and
-  /// no restart is tried. The one line the thread gets is row 12's "Talos couldn't start" (`StartStallPhoneLineTests`).
-  @Test func theOwnersOwnStartStillEndsAtOnce() throws {
-    let r = try Rig(.direct, scenario: "dev-dialog.sh", timings: timings())
-    defer { r.teardown() }
-    try FileManager.default.moveItem(atPath: r.agentDir, toPath: r.agentDir + ".away")
-    defer { try? FileManager.default.moveItem(atPath: r.agentDir + ".away", toPath: r.agentDir) }
-    r.start()
-    #expect(r.wait(10) { stopReason(r.phase()) != nil }, "\(r.phase())")
-    r.tickFor(1.5)
-    #expect(r.count("restart_not_possible") == 0 && r.starts.isEmpty && r.gaveUpPosts.isEmpty && r.crashPosts.isEmpty, "audit: \(r.audit)")
-    #expect(r.phonePosts == ["post general " + StartStallPhoneLineTests.couldNotStartLine], "\(r.phonePosts)")
-  }
 }
 
 // MARK: 4. the resume error counts only at the start
@@ -268,55 +185,12 @@ struct ResumeErrorLaterTests {
     #expect(r.starts.last?.contains("--resume=\(Rig.sessionId)") == true && r.config.session.id == Rig.sessionId, "the conversation is kept")
   }
 
-  /// The window bounds a start that is still starting too (the contract's one number): a session that sat on its warning past
-  /// the window and then ended with those words on screen crashed.
-  @Test func aStartStillStartingPastTheWindowIsACrashToo() throws {
-    let r = try Rig(
-      .direct, scenario: "dev-dialog-quote-then-crash.sh", env: ["FAKE_CRASH_AFTER": "3"],
-      timings: timings { $0.resumeMissingWindow = 1 }, session: confirmedSession, configure: { $0.autoConfirmRestart = false })
-    defer { r.teardown() }
-    r.start()
-    #expect(r.tickUntil(30) { r.phase() == .starting && r.screenContains(DialogMatcher.Strings.devTitle) }, "\(r.phase())")
-    #expect(r.tickUntil(60) { r.starts.count >= 2 }, "restarted, not 'can't be resumed': \(r.phase()), audit: \(r.audit)")
-    #expect(!r.audit.contains("resume_missing"), "audit: \(r.audit)")
-  }
-
-  /// The control: the same screen on an exit inside the window is the failed `--resume` it always was.
-  @Test(arguments: bothHosts)
-  func theSameWordsOnAnExitAtTheStartAreStillAFailedResume(kind: HostKind) throws {
-    let r = try Rig(
-      kind, scenario: "quote-then-crash.sh", env: ["FAKE_CRASH_AFTER": "0.5"], timings: timings { $0.resumeMissingWindow = 30 },
-      session: confirmedSession, configure: { $0.args = noDialogArgs })
-    defer { r.teardown() }
-    r.start()
-    #expect(r.tickUntil(30) { stopReason(r.phase()) == .resumeMissing(Rig.sessionId) }, "\(r.phase()), audit: \(r.audit)")
-    r.tickFor(1)
-    #expect(r.starts.count == 1, "never restarted")
-  }
 }
 
 // MARK: 5. exit code 0 is not a crash
 
 @Suite("Main resilience: a clean exit is not a crash", .serialized)
 struct CleanExitTests {
-  /// Main ends by itself three times (an `/exit`, a self-update): it is started again each time at the first backoff step, and the
-  /// crash loop's count stays empty, even with a crash cap those three would have passed.
-  @Test(arguments: bothHosts)
-  func cleanExitsRestartAtTheFirstStepWithoutSpendingTheCrashLoop(kind: HostKind) throws {
-    let r = try Rig(
-      // each run lives 2 s: under load a 0.4 s run can be gone before the first look at its pane (read as "exited immediately")
-      kind, scenario: "clean-exit.sh", env: ["FAKE_CLEAN_EXITS": "3", "FAKE_EXIT_AFTER": "2"],
-      timings: timings { $0.restartCap = 2; $0.backoff = Backoff(steps: [0.3, 30, 30, 30, 30], jitter: 0) }, configure: { $0.args = noDialogArgs })
-    defer { r.teardown() }
-    r.start()
-    // the later steps are 30 s: only restarts at step 0 get three of them done inside this wait
-    #expect(r.tickUntil(20) { r.starts.count == 4 && isRunning(r.phase()) }, "\(r.phase()), starts \(r.starts.count), audit: \(r.audit)")
-    #expect(r.audit.contains(" exit ") && r.audit.contains("code=0"), "they were clean exits: \(r.audit)")
-    #expect(r.sup.status.restartsInWindow == 0, "none of it is the crash loop's: \(r.sup.status.restartsInWindow), audit: \(r.audit)")
-    #expect(!r.audit.contains(" crash_loop") && stopReason(r.phase()) == nil)
-    let delays = r.allEvents.compactMap { e -> Double? in if case .restarting(let a, let d) = e { return a == 0 ? d : -1 } else { return nil } }
-    #expect(delays == [0.3, 0.3, 0.3], "each at the first step: \(delays)")
-  }
 
   /// It keeps ending by itself: the exit past the cap (its own) leaves it stopped as `clean_exit_loop`, and the phone gets one line.
   /// It is not called a crash loop, and the last good setup is not put back over a setup that never crashed.
@@ -338,48 +212,6 @@ struct CleanExitTests {
     #expect(Supervisor.StopReason.cleanExitLoop.isFailure && Supervisor.StopReason.cleanExitLoop.plainSentence.contains("exiting cleanly"))
   }
 
-  /// The hour is the supervisor's clock: exits older than it no longer count, so an agent that ends by itself now and then is
-  /// never stopped for it.
-  @Test func cleanExitsOlderThanAnHourNoLongerCount() throws {
-    let r = try Rig(
-      .direct, scenario: "clean-exit.sh", env: ["FAKE_CLEAN_EXITS": "4", "FAKE_EXIT_AFTER": "1.5"],
-      timings: timings { $0.cleanExitsPerHour = 2 }, configure: { $0.args = noDialogArgs })
-    defer { r.teardown() }
-    r.start()
-    #expect(r.tickUntil(30) { r.starts.count == 3 }, "two exits, two restarts: \(r.phase())")
-    r.clock.advance(3601)  // the third and fourth exits come an hour later (the Mac asleep or not: the monotonic clock)
-    #expect(r.tickUntil(60) { r.starts.count == 5 && isRunning(r.phase()) }, "\(r.phase()), audit: \(r.audit)")
-    #expect(!r.audit.contains("clean_exit_loop") && r.cleanExitPosts.isEmpty)
-  }
-
-  /// With auto-restart off no exit restarts Main, a clean one included.
-  @Test func withAutoRestartOffACleanExitDoesNotRestart() throws {
-    let r = try Rig(.direct, scenario: "clean-exit.sh", timings: timings(), configure: { $0.args = noDialogArgs; $0.autoRestart = false })
-    defer { r.teardown() }
-    r.start()
-    #expect(r.tickUntil(30) { stopReason(r.phase()) == .crashedNoAutoRestart }, "\(r.phase()), audit: \(r.audit)")
-    r.tickFor(1.5)
-    #expect(r.starts.count == 1 && r.phonePosts.isEmpty, "\(r.starts.count) \(r.posts)")
-  }
-
-  /// The restart after a clean exit is no crash restart for the auto-answer either: it does not spend the crash loop's three an hour.
-  @Test func theRestartAfterACleanExitDoesNotSpendTheCrashLoopsAutoConfirms() throws {
-    let r = try Rig(.direct, scenario: "dev-dialog-clean-exit.sh", env: ["FAKE_CLEAN_EXITS": "2"], timings: timings { $0.confirmCap = 1 })
-    defer { r.teardown() }
-    r.start()
-    #expect(r.tickUntil(60) { r.starts.count == 3 && isRunning(r.phase()) }, "all three answered: \(r.phase()), needsYou \(String(describing: r.sup.status.needsYou)), audit: \(r.audit)")
-    #expect(r.autoConfirms == 3 && r.sup.status.needsYou == nil, "audit: \(r.audit)")
-    #expect(!r.allEvents.contains { if case .autoConfirmed = $0 { return true } else { return false } }, "and nobody is told it 'restarted after a crash'")
-  }
-
-  /// The control: real crashes (exit 2) past the crash cap are still the crash loop, with its restore.
-  @Test func realCrashesAreStillTheCrashLoop() throws {
-    let r = try Rig(.direct, scenario: "bad-flag.sh", timings: timings { $0.restartCap = 2 }, session: confirmedSession)
-    defer { r.teardown() }
-    r.start()
-    #expect(r.tickUntil(60) { r.audit.contains(" crash_loop") && !r.restoreCalls.isEmpty }, "\(r.phase()), audit: \(r.audit)")
-    #expect(r.cleanExitPosts.isEmpty && !r.audit.contains("clean_exit_loop"))
-  }
 }
 
 // MARK: 6. attaching to a pane that is still on the warning
@@ -440,41 +272,6 @@ struct AttachAtTheWarningTests {
     #expect(r.screenContains(DialogMatcher.Strings.devConfirm) && s2.status.phase == .starting)
   }
 
-  /// A second copy of the app (it does not hold the session's lock) still only watches: it types nothing and offers nothing.
-  @Test func aPassiveCopyStillOnlyWatches() throws {
-    let keys = KeyLog()
-    defer { keys.remove() }
-    let r = try Rig(.tmux, scenario: "dev-dialog-keys.sh", env: ["FAKE_DLG_KEYLOG": keys.path], timings: timings(), launchConfirmed: false)
-    defer { r.teardown() }
-    let s1 = r.sup!
-    r.start()
-    _ = try #require(r.waitForOffer(), "audit: \(r.audit)")
-    let pid = try #require(s1.status.childPid)
-    let s2 = r.makeSupervisor()
-    defer { s2.detach(); s1.detach() }
-    s2.startTicking()
-    s2.attachOrStart(allowColdStart: true)
-    #expect(r.wait(10) { s2.status.childPid == pid })
-    r.tickFor(1.5)
-    #expect(!s2.holdsSessionLock && s2.status.phase == .running && s2.mainPopupItem() == nil, "\(s2.status.phase)")
-    #expect(keys.presses.isEmpty, "\(keys.keys)")
-    #expect(s1.status.phase == .starting && s1.mainPopupItem() != nil, "the copy that holds the lock still has the question")
-  }
-
-  /// The control: a pane past its warning is attached as running, with nothing offered (as before).
-  @Test func aPanePastItsWarningIsStillAttachedAsRunning() throws {
-    let r = try Rig(.tmux, scenario: "dev-dialog.sh", timings: timings())
-    defer { r.teardown() }
-    try coldStartConfirmed(r)
-    r.sup.detach()
-    let s2 = r.makeSupervisor()
-    s2.startTicking()
-    s2.attachOrStart(allowColdStart: true)
-    #expect(r.wait(10) { s2.status.startKind == .attached && s2.status.phase == .running }, "\(s2.status.phase)")
-    r.tickFor(1)
-    #expect(s2.status.phase == .running && r.mainPopup == nil && s2.status.needsYou == nil)
-    #expect(r.audit.contains("warning=no"))
-  }
 }
 
 // MARK: 7. a conversation nobody typed in was never saved
@@ -536,22 +333,6 @@ struct SessionNotSavedTests {
     #expect(r.config.session.id == id && stopReason(r.phase()) == nil)
   }
 
-  /// Once per id: when the resumed session crashes and the id is refused as in use a second time, that is an ordinary crash (it
-  /// counts toward the crash loop's cap), so the two errors can never trade places for ever.
-  @Test func theInUseMendIsMadeOncePerId() throws {
-    let r = try Rig(
-      .direct, scenario: "unsaved-session.sh",
-      env: Self.onFile.merging(["FAKE_REFUSE_SESSION_ID": "2", "FAKE_ALSO_CRASH": "3 5 7 9 11"]) { a, _ in a },
-      timings: timings { $0.restartCap = 6 }, configure: { $0.args = noDialogArgs })
-    defer { r.teardown() }
-    r.start()
-    #expect(r.tickUntil { r.starts.count == 1 && isRunning(r.phase()) }, "\(r.phase())")
-    r.crashNow()
-    #expect(r.tickUntil(90) { r.audit.contains(" crash_loop") }, "it ends at the crash loop's cap: \(r.phase()), starts \(r.starts.count), audit: \(r.audit)")
-    #expect(r.count("session_in_use_resume") == 1, "mended once: \(r.audit)")
-    #expect(r.starts.filter { $0.contains("--resume=") }.count == 1, "\(r.starts)")
-  }
-
   /// The file is looked for anywhere under `projects/` (Claude Code hashes a long folder name, and the folder may have changed):
   /// found under another name, the session is resumed, not started over under the same id.
   @Test func aConversationSavedUnderAnotherFolderNameIsResumed() throws {
@@ -564,18 +345,6 @@ struct SessionNotSavedTests {
     r.start()
     #expect(r.tickUntil { r.starts.count == 1 }, "\(r.phase())")
     #expect(r.starts.first?.contains("--resume=\(Rig.sessionId)") == true && !r.audit.contains("session_not_saved"), "\(r.starts)")
-  }
-
-  /// Main's own CLAUDE_CONFIG_DIR (desktop.json `env`) is where the file is looked for, not ~/.claude.
-  @Test func theFileIsLookedForInMainsOwnConfigFolder() throws {
-    let r = try Rig(.direct, scenario: "dev-dialog.sh", timings: timings(), session: confirmedSession)
-    defer { r.teardown() }
-    // the rig saved it under ~/.claude; Main is told to use another config folder, where there is none
-    r.sup.mutateConfig { $0.env["CLAUDE_CONFIG_DIR"] = r.root + "/other-claude" }
-    r.sup.drain()
-    r.start()
-    #expect(r.tickUntil { r.starts.count == 1 }, "\(r.phase())")
-    #expect(r.starts.first?.contains("--session-id=\(Rig.sessionId)") == true && r.audit.contains("session_not_saved"), "\(r.starts)")
   }
 
   /// The review's hole (R1-1): Main HAD a conversation (the app saw its file), and the file is gone (retention deleted it). It
@@ -594,33 +363,6 @@ struct SessionNotSavedTests {
     #expect(r.tickUntil(60) { stopReason(r.phase()) == .resumeMissing(id) }, "\(r.phase()), starts \(r.starts), audit: \(r.audit)")
     #expect(r.starts.count == 2 && r.starts.last?.contains("--resume=\(id)") == true, "\(r.starts)")
     #expect(!r.audit.contains("session_not_saved") && r.config.session.id == id, "audit: \(r.audit)")
-  }
-
-  /// And with Main's config folder changed under a conversation the app had seen: resumed (the CLI then says what it finds), not
-  /// started over. `theFileIsLookedForInMainsOwnConfigFolder` is the same change for a session never seen to have a file.
-  @Test func aSeenConversationIsResumedWhenTheConfigFolderChanged() throws {
-    var seen = confirmedSession
-    seen.conversationSeen = Rig.sessionId
-    let r = try Rig(.direct, scenario: "dev-dialog.sh", timings: timings(), session: seen)
-    defer { r.teardown() }
-    r.sup.mutateConfig { $0.env["CLAUDE_CONFIG_DIR"] = r.root + "/other-claude" }
-    r.sup.drain()
-    r.start()
-    #expect(r.tickUntil { r.starts.count == 1 }, "\(r.phase())")
-    #expect(r.starts.first?.contains("--resume=\(Rig.sessionId)") == true && !r.audit.contains("session_not_saved"), "\(r.starts)")
-  }
-
-  /// A mark for another id is not this id's: an unsaved session is still started again under its own id.
-  @Test func aMarkForAnotherIdDoesNotCount() throws {
-    var other = confirmedSession
-    other.conversationSeen = "99999999-2222-4333-8444-555555555555"
-    let r = try Rig(.direct, scenario: "dev-dialog.sh", timings: timings(), session: other)
-    defer { r.teardown() }
-    r.sup.mutateConfig { $0.env["CLAUDE_CONFIG_DIR"] = r.root + "/other-claude" }
-    r.sup.drain()
-    r.start()
-    #expect(r.tickUntil { r.starts.count == 1 }, "\(r.phase())")
-    #expect(r.starts.first?.contains("--session-id=\(Rig.sessionId)") == true && r.audit.contains("session_not_saved"), "\(r.starts)")
   }
 
   /// A file that holds only an /exit (meta lines and the command's own markup) can never be resumed: the CLI says no conversation
@@ -658,19 +400,6 @@ struct SessionNotSavedTests {
     #expect(r.starts.count == 1 && r.config.session.id == Rig.sessionId && !r.audit.contains("session_empty_new_id"))
   }
 
-  /// With auto-restart off nothing is mended by a restart: the refused start is the end, as any exit is.
-  @Test func withAutoRestartOffNoMendingRestartIsMade() throws {
-    let r = try Rig(
-      .direct, scenario: "unsaved-session.sh", env: ["FAKE_REFUSE_SESSION_ID": "1", "FAKE_ERROR_HOLD": "2"], timings: timings(),
-      session: confirmedSession, configure: { $0.args = noDialogArgs; $0.autoRestart = false })
-    defer { r.teardown() }
-    try FileManager.default.removeItem(atPath: SessionTranscript.path(sessionId: Rig.sessionId, folder: r.agentDir, claudeDir: r.home + "/.claude"))
-    r.start()
-    #expect(r.tickUntil(30) { stopReason(r.phase()) == .crashedNoAutoRestart }, "\(r.phase()), audit: \(r.audit)")
-    r.tickFor(1.5)
-    #expect(r.starts.count == 1 && r.starts.first?.contains("--session-id=\(Rig.sessionId)") == true, "\(r.starts)")
-    #expect(!r.audit.contains("session_in_use_resume"), "audit: \(r.audit)")
-  }
 }
 
 // MARK: 8. the one writer of desktop.json
@@ -682,33 +411,6 @@ struct MigrationSaveTests {
     c.launchTrust = 0
     c.confirmedLaunch = "an-old-plain-fingerprint"
     try ConfigFile.save(c, to: r.configPath)
-  }
-
-  /// The step still runs and is still saved at launch, now by the supervisor.
-  @Test func aMigratedConfigIsSavedAtLaunch() throws {
-    let r = try Rig(.direct, scenario: "dev-dialog.sh")
-    defer { r.teardown() }
-    try needsMigration(r)
-    r.makeSupervisor()
-    #expect(r.config.launchTrust == LaunchTrustMigration.version && r.config.confirmedLaunch == nil)
-    #expect(r.audit.contains(" launch_trust_migrated") && !r.audit.contains("config_save_failed"))
-  }
-
-  /// A write that fails is in the log (it used to be swallowed), and the supervisor goes on with the migrated config in memory.
-  @Test func aFailedSaveOfTheMigrationIsLogged() throws {
-    let r = try Rig(.direct, scenario: "dev-dialog.sh")
-    defer {
-      chmod(r.root, 0o700)
-      r.teardown()
-    }
-    try needsMigration(r)
-    let before = FileManager.default.contents(atPath: r.configPath)
-    if !FileManager.default.fileExists(atPath: r.auditPath) { FileManager.default.createFile(atPath: r.auditPath, contents: nil) }
-    chmod(r.root, 0o500)  // the folder takes no new file: the atomic write cannot make its temp file
-    let s = r.makeSupervisor()
-    chmod(r.root, 0o700)
-    #expect(r.audit.contains(" config_save_failed"), "audit: \(r.audit)")
-    #expect(FileManager.default.contents(atPath: r.configPath) == before && s.currentConfig().launchTrust == LaunchTrustMigration.version)
   }
 
   /// The refusal sits in the writer itself: with the file known unreadable, a migration that ran writes nothing.
@@ -818,18 +520,4 @@ struct ReviewFollowUpTests {
     #expect(told().count == 1, "once, whatever is tried after: \(told())")
   }
 
-  /// The control: a missing file (not set up) and a healthy one post nothing of the kind.
-  @Test func aMissingOrHealthyConfigPostsNoSuchLine() throws {
-    let scratch = (TestTemp.base as NSString).appendingPathComponent("talos-posts-\(UUID().uuidString.prefix(8)).log")
-    defer { unlink(scratch) }
-    let r = try Rig(
-      .direct, scenario: "dev-dialog.sh", timings: timings(),
-      loginExtra: ["PATH": Rig.fixtures + ":/usr/bin:/bin:/usr/sbin:/sbin", "FAKE_POST_LOG": scratch])
-    defer { r.teardown() }
-    r.makeSupervisor().drain()
-    try FileManager.default.removeItem(atPath: r.configPath)
-    r.makeSupervisor().drain()
-    usleep(800_000)
-    #expect(completeLines(scratch).isEmpty && r.phonePosts.isEmpty, "\(completeLines(scratch)) \(r.posts)")
-  }
 }

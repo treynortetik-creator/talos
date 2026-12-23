@@ -47,9 +47,6 @@ describe('seen in full means approvable', () => {
     expect(c.title).toBe('Allow T[U+2066]?')
     expect(permissionCardAllowsPrimary(c)).toBe(true)
   })
-  it('a combining-mark run is shown mark by mark', () => {
-    expect(card(`e${cp(0x301).repeat(5)}`).body).toBe(`e${'[U+0301]'.repeat(5)}`)
-  })
   it('the long padded probes keep Allow: the owner scrolls through them in the approval sheet', () => {
     for (const text of [
       `git status${' .'.repeat(5000)}; rm -rf ~`,

@@ -1,8 +1,8 @@
-// The sidebar's utility group (Inbox, Schedules, Nyx, Thread files, Terminal, Browser, Report a bug, Settings) folded into the
+// The sidebar's utility group (Schedules, Nyx, Thread files, Terminal, Browser, Report a bug, Settings) folded into the
 // Settings row. The row is a menu button: a mouse hover, keyboard focus or a touch tap pops the group up above it as a menu.
 // It closes on mouse-leave (after a short grace so the pointer can cross from the row into the menu), Escape, a tap outside,
 // focus leaving, and a pick. Settings is the menu's last item; the row itself never navigates, so a first touch tap opens the
-// menu instead of going to Settings. A dot on the folded row says when Inbox or Schedules need you.
+// menu instead of going to Settings. A dot on the folded row says when Schedules need you. Inbox stands with the threads.
 import {
   type KeyboardEvent,
   type MouseEvent,
@@ -13,14 +13,12 @@ import {
   useState,
 } from 'react'
 import { useLocation } from 'react-router'
-import { useTalos } from '../../lib/client.ts'
 import { getShell } from '../../lib/native/shell.ts'
 import { cn } from '../../ui/cn.ts'
 import { GreekIcon } from '../../ui/GreekIcon.tsx'
 import { IconBrowser, IconChevronUp } from '../../ui/icons.tsx'
 import { OVERLAY_LAYER } from '../../ui/layers.ts'
 import { NavLink } from '../../ui/link.tsx'
-import { ThreadIcon } from '../../ui/ThreadIcon.tsx'
 import { TileGlyph } from '../../ui/TileGlyph.tsx'
 import { useBrowserViewListed } from '../browser/listed.ts'
 import { BUG_LABEL, bugPlacement } from '../bugreport/BugButton.tsx'
@@ -40,7 +38,6 @@ type Opener = 'hover' | 'click' | 'key'
 
 /** Where each item goes: the row is lit while the owner is on one of these screens. */
 const ROUTES: ReadonlyArray<readonly [string, string]> = [
-  ['/t/inbox', 'Inbox'],
   ['/schedules', 'Schedules'],
   ['/memory', 'Nyx'],
   ['/files', 'Thread files'],
@@ -50,14 +47,6 @@ const ROUTES: ReadonlyArray<readonly [string, string]> = [
 ]
 export const activeUtilityItem = (pathname: string): string | undefined =>
   ROUTES.find(([to]) => pathname === to || pathname.startsWith(`${to}/`))?.[1]
-
-/** "Inbox needs you", "Schedules need you", or both: the dot's name on the folded row. */
-export function utilityDotLabel(inbox: boolean, schedules: boolean): string | null {
-  if (inbox && schedules) return 'Inbox and Schedules need you'
-  if (inbox) return 'Inbox needs you'
-  if (schedules) return 'Schedules need you'
-  return null
-}
 
 export function UtilityMenu({ collapsed, iconPx }: { collapsed: boolean; iconPx: number }) {
   const [open, setOpen] = useState(false)
@@ -73,15 +62,12 @@ export function UtilityMenu({ collapsed, iconPx }: { collapsed: boolean; iconPx:
   const pendingFocus = useRef<'first' | 'last' | null>(null)
   const pathname = useLocation().pathname
 
-  const inbox = useTalos((s) => s.threads.find((t) => t.id === 'inbox'))
-  const inboxUnread = useTalos((s) => s.unread.inbox ?? 0)
   const schedulesDot = useSchedulesDot()
   const filesOn = useThreadFilesOn()
   const termViewListed = useTermViewListed()
   const browserListed = useBrowserViewListed()
   const panesWide = useMediaQuery(PANES_QUERY)
   const active = activeUtilityItem(pathname)
-  const dot = utilityDotLabel(inboxUnread > 0, schedulesDot)
 
   const cancelClose = () => {
     clearTimeout(timer.current)
@@ -257,12 +243,12 @@ export function UtilityMenu({ collapsed, iconPx }: { collapsed: boolean; iconPx:
         {collapsed ? <span className="sr-only">Settings</span> : 'Settings'}
         {active && active !== 'Settings' && <span className="sr-only">{`, now in ${active}`}</span>}
         {!collapsed && <IconChevronUp width={16} height={16} className="ml-auto opacity-70" />}
-        {/* after the words, so the button reads "Settings, Inbox needs you"; drawn at the icon's corner */}
-        {dot && (
+        {/* after the words, so the button reads "Settings, Schedules need you"; drawn at the icon's corner */}
+        {schedulesDot && (
           <span
             data-testid="utility-dot"
             role="img"
-            aria-label={dot}
+            aria-label="Schedules need you"
             className={cn(
               'absolute top-1.5 size-2.5 rounded-pill bg-danger shadow-[0_0_0_2px_var(--chrome)]',
               collapsed ? 'left-1/2 ml-2' : 'left-[1.9rem]',
@@ -286,21 +272,6 @@ export function UtilityMenu({ collapsed, iconPx }: { collapsed: boolean; iconPx:
             onKeyDown={onMenuKey}
             className="max-h-[calc(100vh-6rem)] overflow-y-auto rounded-card border border-chrome-line bg-chrome p-1.5 shadow-lg"
           >
-            {row(
-              '/t/inbox',
-              'Inbox',
-              <ThreadIcon id="inbox" icon={inbox?.icon} color={inbox?.color} size={28} framed />,
-              inboxUnread > 0 && (
-                <span
-                  data-testid="sidebar-count"
-                  role="img"
-                  aria-label={`${inboxUnread} unread`}
-                  className="ml-auto min-w-5 rounded-pill bg-accent px-1.5 text-center font-mono text-xs leading-5 text-on-accent"
-                >
-                  {inboxUnread > 99 ? '99+' : inboxUnread}
-                </span>
-              ),
-            )}
             {row(
               '/schedules',
               'Schedules',

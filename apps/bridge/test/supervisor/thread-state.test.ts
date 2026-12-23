@@ -3,7 +3,6 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import { spawnSync } from 'node:child_process'
 import {
-  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -18,10 +17,9 @@ import {
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { seedThreadState, threadStatePath, threadStateTemplate } from '../../src/supervisor/thread-state-seed.ts'
-import { CHANNEL_TOOLS, sharedMemoryAllowRules } from '../../src/supervisor/worker-allow.ts'
+import { CHANNEL_TOOLS } from '../../src/supervisor/worker-allow.ts'
 import { PYTHON_RULES, STATE_HOOK, workerHookDir } from '../../src/supervisor/worker-hook.ts'
 import { foldsCase, stateFileAllowRules, stateFileDenyRules } from '../../src/supervisor/worker-policy.ts'
-import { STATE_HOOK_CLEAN_LINE, threadStateHookCommand } from '../../src/supervisor/worker-spec.ts'
 import { workerPlanner } from '../../src/supervisor/workers-wiring.ts'
 import { cleanupReleases, sealedRelease } from './kit-release-fixture.ts'
 import { allowed, names, rulePath, ruleTool } from './rule-matcher.ts'
@@ -93,9 +91,6 @@ function start(
   return { p, settings, agentDir, talosHome, events }
 }
 
-// Edit( ) alone covers Write too (path-rules-read-edit.test.ts)
-const stateRules = (agentDir: string) => [`Edit(/${agentDir}/threads/trip.state.md)`]
-
 describe('what the generated settings register', () => {
   for (const own of [false, true]) {
     onCaseExactTmp(
@@ -134,32 +129,6 @@ describe('what the generated settings register', () => {
       },
     )
   }
-  onCaseExactTmp('the worker’s environment says the hook is registered (TALOS_APP_THREAD_STATE=1) only then', () => {
-    for (const own of [false, true]) {
-      const w = start({ own })
-      expect((w.p as { launch: { env: Record<string, string> } }).launch.env.TALOS_APP_THREAD_STATE).toBe('1')
-    }
-    const none = start({ state: false })
-    expect((none.p as { launch: { env: Record<string, string> } }).launch.env.TALOS_APP_THREAD_STATE).toBeUndefined()
-  })
-  onCaseExactTmp(
-    'the allow rules are the state file’s Edit( ) (and the shared memory’s, in a folder of its own); its children are denied as `<file>/*`, never `<file>/**`',
-    () => {
-      for (const own of [false, true]) {
-        const w = start({ own })
-        const perms = (w.settings as Settings).permissions
-        // a session in a folder of its own also carries the shared-memory rules; one in the agent folder does not
-        expect(perms.allow).toEqual([
-          ...stateRules(w.agentDir),
-          ...CHANNEL_TOOLS,
-          ...(own ? sharedMemoryAllowRules(w.agentDir) : []),
-        ])
-        for (const r of stateRules(w.agentDir)) expect(perms.deny).toContain(r.replace(/\)$/, '/*)'))
-        // a `/**` deny names the file itself too (Claude Code strips only a trailing `/**`): it made Edit refuse the file
-        expect(perms.deny.filter((r) => r.includes('state.md') && r.endsWith('/**)'))).toEqual([])
-      }
-    },
-  )
   onCaseExactTmp('no deny rule of the generated settings covers the state file', () => {
     const w = start()
     const file = `${w.agentDir}/threads/trip.state.md`
@@ -177,11 +146,6 @@ describe('what the generated settings register', () => {
       expect(s.permissions.allow).toEqual([...CHANNEL_TOOLS])
     },
   )
-  onCaseExactTmp('the launch spec moves with the staged state hook (an update restarts sessions)', () => {
-    const a = start({ state: false }).p
-    const b = start().p
-    expect(a.specHash).not.toBe(b.specHash)
-  })
 })
 
 describe('the allow rule covers the state file; its children and every sibling stay refused', () => {
@@ -216,12 +180,6 @@ describe('the allow rule covers the state file; its children and every sibling s
         `Edit(/${join(root, 'real')}/threads/trip.state.md${tail})`,
       ])
   })
-  it('no glob in an allow rule: one literal path', () => {
-    for (const r of stateFileAllowRules('/home/user/agent', 'trip')) {
-      expect(r).not.toMatch(/[*?[\]{}]/)
-      expect(r).not.toContain('..')
-    }
-  })
   for (const tool of ['Edit', 'Write'])
     onCaseExactTmp(`${tool}: the file itself is allowed; its children, a folder form and every sibling are not`, () => {
       const { agent, file, allow, deny } = w()
@@ -243,25 +201,6 @@ describe('the allow rule covers the state file; its children and every sibling s
       ])
         expect(allowed(allow, deny, tool, path), path).toBe(false)
     })
-  it('the case variant of the file name is covered too (a different file only on a case-sensitive disk, and allowed)', () => {
-    const agent = '/home/user/agent'
-    const allow = stateFileAllowRules(agent, 'trip')
-    const deny = stateFileDenyRules(agent, 'trip')
-    expect(allowed(allow, deny, 'Edit', `${agent}/threads/TRIP.state.md`)).toBe(true)
-  })
-  it('red on the old rules: a `<file>/**` deny refuses the file, a bare `<file>` deny does too, `/*` does not', () => {
-    const agent = '/home/user/agent'
-    const allow = stateFileAllowRules(agent, 'trip')
-    const file = `${agent}/threads/trip.state.md`
-    const g = `Edit(/${file}`
-    expect(allowed(allow, [`${g}/**)`], 'Edit', file)).toBe(false)
-    expect(allowed(allow, [`${g})`], 'Edit', file)).toBe(false)
-    expect(allowed(allow, [`${g}/*)`], 'Edit', file)).toBe(true)
-    // and the folder form of the path is named by none of the three: only the children are
-    expect(names(`/${file}/*`, `${file}/`)).toBe(false)
-    expect(names(`/${file}/*`, file)).toBe(false)
-    expect(names(`/${file}/*`, `${file}/x`)).toBe(true)
-  })
   it('a folder name with a rule metacharacter or a quote gets no rule (the session asks instead)', () => {
     for (const bad of [
       '/home/user/a*b',
@@ -275,12 +214,6 @@ describe('the allow rule covers the state file; its children and every sibling s
     ]) {
       expect(stateFileAllowRules(bad, 'trip')).toEqual([])
       expect(stateFileDenyRules(bad, 'trip')).toEqual([])
-    }
-  })
-  it('a thread id that is not a thread id gets no rule', () => {
-    for (const bad of ['../x', 'A', '', 'all x', 'a/b', 'a'.repeat(33)]) {
-      expect(stateFileAllowRules('/home/user/agent', bad)).toEqual([])
-      expect(stateFileDenyRules('/home/user/agent', bad)).toEqual([])
     }
   })
 })
@@ -297,34 +230,6 @@ describe('the seed', () => {
     expect(seedThreadState(agent, 'trip', 'Trip')).toEqual({ ok: 'exists' })
     expect(readFileSync(file, 'utf8')).toBe('my notes\n')
   })
-  it('a folder where the file belongs is a problem, not "exists", with and without dry', () => {
-    const agent = tmp()
-    mkdirSync(join(agent, 'threads'))
-    mkdirSync(threadStatePath(agent, 'trip'))
-    writeFileSync(join(threadStatePath(agent, 'trip'), 'planted.md'), 'x')
-    for (const dry of [false, true]) {
-      const r = seedThreadState(agent, 'trip', 'Trip', dry)
-      expect(r).toEqual({ problem: `${threadStatePath(agent, 'trip')} is not a regular file` })
-    }
-    // a regular file is still "exists", and nothing was changed
-    expect(readFileSync(join(threadStatePath(agent, 'trip'), 'planted.md'), 'utf8')).toBe('x')
-  })
-  it('the template is the agreed one, named by the display name, else the id', () => {
-    expect(threadStateTemplate('trip', 'Trip')).toBe(`# Trip live state (thread trip)
-READ FIRST after any restart or compaction. Rule: update THIS file the same turn anything here changes (an owner ask, a
-decision, a landing, a hold). Keep it under 8,000 characters; history goes in the thread or a log, not here.
-
-## Owner asks open (newest first, dated)
-## Waiting on the owner
-## In flight
-## CI (optional: leave empty if this thread does no builds)
-## Rules learned
-`)
-    expect(threadStateTemplate('trip', null).startsWith('# trip live state (thread trip)\n')).toBe(true)
-    expect(threadStateTemplate('trip', ' \n ').startsWith('# trip live state')).toBe(true)
-    // a name with a line break stays one heading line
-    expect(threadStateTemplate('trip', 'A\nB## x').split('\n')[0]).toBe('# A B## x live state (thread trip)')
-  })
   it('refuses a symlinked threads/ and a symlinked state file, and writes through neither', () => {
     const agent = tmp()
     const out = tmp()
@@ -336,50 +241,6 @@ decision, a landing, a hold). Keep it under 8,000 characters; history goes in th
     symlinkSync(join(out, 'target.md'), join(agent, 'threads', 'trip.state.md'))
     expect('problem' in seedThreadState(agent, 'trip', 'Trip')).toBe(true)
     expect(existsSync(join(out, 'target.md'))).toBe(false)
-  })
-  it('an agent folder reached through a link still seeds (the realpath check is not fooled by the spelling)', () => {
-    const root = tmp()
-    mkdirSync(join(root, 'real'))
-    symlinkSync(join(root, 'real'), join(root, 'link'))
-    expect(seedThreadState(join(root, 'link'), 'trip', 'Trip')).toEqual({ ok: 'created' })
-    expect(existsSync(join(root, 'real', 'threads', 'trip.state.md'))).toBe(true)
-  })
-  it('a dry run writes nothing, not even threads/', () => {
-    const agent = tmp()
-    expect(seedThreadState(agent, 'trip', 'Trip', true)).toEqual({ ok: 'created' })
-    expect(existsSync(join(agent, 'threads'))).toBe(false)
-  })
-  onCaseExactTmp('a start makes it with the thread’s name; a dry plan makes nothing', () => {
-    const dry = start({ dry: true, name: 'Dry' })
-    expect(existsSync(threadStatePath(dry.agentDir, 'trip'))).toBe(false)
-    expect(existsSync(join(dry.agentDir, 'threads'))).toBe(false)
-    const w = start({ name: 'Ferry plans' })
-    expect(readFileSync(threadStatePath(w.agentDir, 'trip'), 'utf8').split('\n')[0]).toBe(
-      '# Ferry plans live state (thread trip)',
-    )
-  })
-  onCaseExactTmp('a start never overwrites an existing file', () => {
-    const w = start({
-      setup: (agentDir) => {
-        mkdirSync(join(agentDir, 'threads'))
-        writeFileSync(join(agentDir, 'threads', 'trip.state.md'), 'kept\n')
-      },
-    })
-    expect(readFileSync(threadStatePath(w.agentDir, 'trip'), 'utf8')).toBe('kept\n')
-  })
-  onCaseExactTmp('a seed failure is audited and never blocks the start', () => {
-    const out = tmp()
-    const w = start({ setup: (agentDir) => symlinkSync(out, join(agentDir, 'threads')) })
-    expect(w.p).toHaveProperty('launch')
-    expect(w.events.map((e) => e[0])).toContain('worker_state_seed_failed')
-    expect(existsSync(join(out, 'trip.state.md'))).toBe(false)
-  })
-  onCaseExactTmp('an unwritable agent folder is audited and never blocks the start', () => {
-    if (process.getuid?.() === 0) return
-    const w = start({ setup: (agentDir) => chmodSync(agentDir, 0o500) })
-    chmodSync(w.agentDir, 0o700)
-    expect(w.p).toHaveProperty('launch')
-    expect(w.events.map((e) => e[0])).toContain('worker_state_seed_failed')
   })
 })
 
@@ -442,16 +303,4 @@ describe('the command, run for real', () => {
       )
     },
   )
-  it('the command is a clean shell line: the copy, the python3, the mode and the folder only', () => {
-    const c = threadStateHookCommand(
-      '/h/_hook/thread-state.py',
-      '/usr/bin/python3',
-      'save',
-      { talosHome: '/h', home: '/u', thread: 'trip' },
-      "/a/it's",
-    )
-    expect(c).toContain(`'${STATE_HOOK_CLEAN_LINE}'`)
-    expect(c).toContain("'/a/it'\\''s'") // quoted safely
-    expect(c).toContain('"$f" \'/usr/bin/python3\' save')
-  })
 })

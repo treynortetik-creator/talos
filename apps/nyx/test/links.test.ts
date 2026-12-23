@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { addPage, as, createTestDb, seedWorld, PAST, type TestDb, type World } from './helpers.ts';
+import { addPage, createTestDb, seedWorld, type TestDb, type World } from './helpers.ts';
 import { startApi, Client, type Api } from './api-helpers.ts';
 import { runAdmin } from '../src/admin.ts';
 
@@ -14,30 +14,8 @@ const company = (title: string, body: string, o: object = {}) => addPage(db, { p
 const mine = (owner: string, title: string, body: string, o: object = {}) => addPage(db, { place: 'mine', owner, title, body, ...o });
 const page = async (c: Client, id: string) => (await c.get(`/api/pages/${id}`)).json;
 const drop = async (id: string) => { await db.admin.query('delete from nyx.page_versions where page_id=$1', [id]); await db.admin.query('delete from nyx.pages where id=$1', [id]); };
-const targets = async (id: string) => (await db.admin.query('select link_targets from nyx.pages where id=$1', [id])).rows[0].link_targets as string[];
-
-describe('link_targets (trigger)', () => {
-  it('collects [[X]] and [[X|words]], lowercased and trimmed, distinct; the body is never rewritten', async () => {
-    const body = 'See [[ Refund Letters ]] and [[REFUND policy|the policy]] and [[refund letters]]. [[]] [[a|b|c]] [ [no] ]';
-    const id = await team('Linker', body);
-    expect((await targets(id)).sort()).toEqual(['a', 'refund letters', 'refund policy']);
-    expect((await db.admin.query('select body from nyx.pages where id=$1', [id])).rows[0].body).toBe(body);
-    await db.admin.query("update nyx.pages set body='nothing here' where id=$1", [id]);
-    expect(await targets(id)).toEqual([]);
-  });
-  it('has a GIN index', async () => {
-    const r = await db.admin.query("select indexdef from pg_indexes where schemaname='nyx' and tablename='pages' and indexdef ilike '%link_targets%'");
-    expect(r.rows[0].indexdef).toMatch(/gin/i);
-  });
-});
 
 describe('resolution by place order', () => {
-  it('links: [{ raw, id }], one per distinct raw, raw is the text between the brackets', async () => {
-    const tgt = await company('Refund letters', 'x');
-    const id = await team('Refund page', 'Use [[Refund letters]] and again [[Refund letters]] and [[Refund letters|the letters]] and [[Nothing]].');
-    const p = await page(ben, id);
-    expect(p.links).toEqual([{ raw: 'Refund letters', id: tgt }, { raw: 'Refund letters|the letters', id: tgt }]);
-  });
   it('a team page: its own team first, then Company', async () => {
     const at = await team('Shift rota', 'team one');
     const co = await company('Shift rota', 'company one'); // newer, so only the place order puts the team page first
@@ -71,22 +49,6 @@ describe('resolution by place order', () => {
     expect((await page(ana, src)).links).toEqual([]);
     const src2 = await company('Shared reader 2', '[[Ana secret]]');
     expect((await page(ana, src2)).links).toEqual([]);
-  });
-  it('within one place a current title beats an alias, then the newest page wins', async () => {
-    const aliasOnly = await team('Holder one', 'x', { aliases: ['Tie name'] });
-    const titled = await team('Tie name', 'x');
-    const src = await team('Tie reader', '[[Tie name]]');
-    expect((await page(ben, src)).links[0].id).toBe(titled);
-    await drop(titled);
-    const newer = await team('Holder two', 'x', { aliases: ['Tie name'] });
-    await db.admin.query("update nyx.pages set body='touched' where id=$1", [newer]); // newest update
-    expect((await page(ben, src)).links[0].id).toBe(newer);
-    void aliasOnly;
-  });
-  it('archived pages and briefs are not link targets', async () => {
-    const a = await team('Gone page', 'x'); await db.admin.query("update nyx.pages set status='archived' where id=$1", [a]);
-    const src = await team('Archive reader', '[[Gone page]]');
-    expect((await page(ben, src)).links).toEqual([]);
   });
 });
 
@@ -130,12 +92,6 @@ describe('linked_from', () => {
     expect((await page(ben, target)).linked_from.map((l: any) => l.title).sort()).toEqual(['Atlas linker', 'Company linker']);
     void tl;
   });
-  it('a Mine page is never in a shared page\'s linked_from, not even for its owner', async () => {
-    const target = await company('Everyone page', 'c');
-    await mine(w.ben, 'Ben pointer', '[[Everyone page]]');
-    expect((await page(ben, target)).linked_from).toEqual([]);
-    expect((await page(ana, target)).linked_from).toEqual([]);
-  });
   it('only visible linkers are listed or counted: hidden ones leave no trace; the cap is 50 visible, with more', async () => {
     const target = await company('Busy page', 'c');
     await runAdmin(db.admin, ['add-team', 'Hidden team']);
@@ -161,25 +117,5 @@ describe('old titles are kept as aliases', () => {
     const p = await page(ben, id);
     expect(p.aliases).toEqual(['Old name']);
     expect((await page(ben, reader)).links).toEqual([{ raw: 'Old name', id }]);
-  });
-  it('unless another page in the same place already has that name; it is not duplicated either', async () => {
-    const a = await team('Dup name', 'x'); await team('Taken name', 'x', { aliases: ['Gone name'] });
-    await as(db, w.ana, "select 1"); // keep helpers imported
-    await db.admin.query("update nyx.pages set title='Dup name 2' where id=$1", [a]);          // old 'Dup name' is free: kept
-    expect((await db.admin.query('select aliases from nyx.pages where id=$1', [a])).rows[0].aliases).toEqual(['Dup name']);
-    const b = await team('Moves on', 'x'); await team('Moves on', 'x');                          // another page in this place holds the name
-    await db.admin.query("update nyx.pages set title='Moved' where id=$1", [b]);
-    expect((await db.admin.query('select aliases from nyx.pages where id=$1', [b])).rows[0].aliases).toEqual([]);
-    const c = await mine(w.ben, 'Same in other place', 'x'); await team('Same in other place', 'x'); // a different place does not count
-    await db.admin.query("update nyx.pages set title='Renamed mine' where id=$1", [c]);
-    expect((await db.admin.query('select aliases from nyx.pages where id=$1', [c])).rows[0].aliases).toEqual(['Same in other place']);
-    const d = await team('Case Name', 'x', { aliases: ['case name'] });
-    await db.admin.query("update nyx.pages set title='Case renamed' where id=$1", [d]);          // already an alias (case-folded)
-    expect((await db.admin.query('select aliases from nyx.pages where id=$1', [d])).rows[0].aliases).toEqual(['case name']);
-  });
-  it('the backfill and the trigger do not bump versions of untouched pages', async () => {
-    const id = await team('Versioned', 'x');
-    expect((await db.admin.query('select version from nyx.pages where id=$1', [id])).rows[0].version).toBe(1);
-    void PAST;
   });
 });

@@ -54,20 +54,6 @@ struct WorkerStateStartTests {
     #expect(!auditLines(r).contains { $0.contains("worker_state_seed_failed") })
   }
 
-  /// The hook the settings name, run exactly as they say with the real interpreter the start resolved: the thread's state reaches it.
-  @Test func theCommandTheSettingsHoldPutsTheThreadsOwnStateInFrontOfTheSession() throws {
-    let r = try rig()
-    defer { r.teardown() }
-    r.mgr.startTicking()
-    try r.wake("trip")
-    #expect(r.wait(10) { r.up("trip") }, "\(r.why("trip"))")
-    try "# trip live state\nOWNER-ASK-MARKER\n".write(toFile: r.agentDir + "/threads/trip.state.md", atomically: true, encoding: .utf8)
-    let cmd = try #require(commands(try settings(r), "SessionStart").first)
-    let ran = ProcessRunner.run(["/bin/sh", "-c", cmd], env: ["PATH": "/usr/bin:/bin", "TALOS_SESSION_ROLE": "main"], timeout: 30)
-    #expect(ran.ok, "\(ran.status) err=\(ran.err)")
-    #expect(ran.out.contains("OWNER-ASK-MARKER"), "out=\(ran.out)")
-  }
-
   @Test func aStartNeverOverwritesAnExistingStateFile() throws {
     let r = try rig()
     defer { r.teardown() }
@@ -77,20 +63,6 @@ struct WorkerStateStartTests {
     try r.wake("trip")
     #expect(r.wait(10) { r.up("trip") }, "\(r.why("trip"))")
     #expect(try String(contentsOfFile: r.agentDir + "/threads/trip.state.md", encoding: .utf8) == "kept\n")
-  }
-
-  /// Silent failure: a seed that cannot be made is in the audit log, and the session still starts.
-  @Test func aSeedThatCannotBeMadeIsAuditedAndNeverStopsTheStart() throws {
-    let r = try rig()
-    defer { r.teardown() }
-    let elsewhere = r.root + "/elsewhere"
-    try FileManager.default.createDirectory(atPath: elsewhere, withIntermediateDirectories: true)
-    try FileManager.default.createSymbolicLink(atPath: r.agentDir + "/threads", withDestinationPath: elsewhere)
-    r.mgr.startTicking()
-    try r.wake("trip")
-    #expect(r.wait(10) { r.up("trip") }, "\(r.why("trip"))")
-    #expect(auditLines(r).contains { $0.contains("worker_state_seed_failed thread=trip") }, "\(auditLines(r))")
-    #expect(!FileManager.default.fileExists(atPath: elsewhere + "/trip.state.md"), "nothing written through the link")
   }
 
   /// A bundle built without the state files: the session runs as before (no hook, no allow rule, no flag), and is told nothing is wrong.

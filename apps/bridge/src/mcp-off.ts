@@ -64,7 +64,7 @@ export function readMcpOff(
 /** Switch `name` off (`off`) or on again; written atomically. A name that is not a valid server name is refused (throws). */
 export function setMcpOff(home: string, name: string, off: boolean, log?: (line: string) => void): void {
   if (!validMcpOffName(name)) throw new Error('not a server name')
-  if (off && name === WORKER_MCP_APP) throw new Error('Talos’s own server stays on')
+  if (off && name === WORKER_MCP_APP) throw new Error("Talos's own server stays on")
   const now = readMcpOff(home, log)
   const next = off
     ? now.includes(name)

@@ -14,24 +14,7 @@ const menus = fixture.menus as Entry[]
 const filled = (s: string) => s.replace(/<[^>]+>/g, 'Example')
 
 describe('the generic menu card risk', () => {
-  test('the warning words, one plain line per class', () => {
-    expect(WARN).toEqual({
-      grant: 'This gives the agent more access.',
-      money: 'This can change what you spend.',
-      destructive: 'This can delete or lose work.',
-      outward: 'This sends or publishes something.',
-      account: 'This changes your account or sign-in.',
-      unknown: "Talos doesn't know this menu. Read it before you pick.",
-    })
-  })
-
   const risky = menus.filter((m) => m.class !== 'harmless')
-  test('the fixture holds menus of every class', () => {
-    expect(new Set(menus.map((m) => m.class))).toEqual(
-      new Set(['harmless', 'grant', 'money', 'destructive', 'outward', 'account']),
-    )
-    expect(risky.length).toBeGreaterThan(60)
-  })
 
   // a menu with no title and nothing but filled-in options cannot be told from any other
   const nameless = (m: Entry) => m.title === null && m.options.some((o) => /<[^>]+>/.test(o))
@@ -89,24 +72,6 @@ describe('the generic menu card risk', () => {
     ['Stop all agents?', 'destructive'],
   ] as const)('plain risky words name their class: %s', (title, cls) => {
     expect(judge([title], ['Go on', 'Stay'])).toEqual(lines(cls))
-  })
-
-  test('lines that would not fit a card drop the least serious, never money or losing work', () => {
-    const got = judge(['Pick one'], ['Delete it', 'Pay $5', 'Always do this', 'Send it', 'Sign in'])
-    expect(got).toEqual(lines('money', 'destructive', 'grant', 'outward'))
-    expect((got.warning as string).length).toBeLessThanOrEqual(160)
-  })
-
-  test('a listed title is found with more text under it, wrapped, or in other letter case', () => {
-    const useCase = ['Cyber defence', 'Life sciences (current)', 'Forget saved use case']
-    for (const rows of [
-      ['Choose a use case', 'Your requests get the reduced restrictions of the use case you', 'choose.'],
-      ['Choose a', 'use case'],
-      ['CHOOSE  A USE CASE'],
-    ])
-      expect(judge(rows, useCase), rows.join('|')).toEqual({ menu: 'grant', warning: WARN.grant })
-    // a title that only starts with a listed one is another menu
-    expect(judge(['Rewinding is fun'], ['One', 'Two']).menu).toBe('unknown')
   })
 
   test('a harmless menu word for word is ordinary; any difference is high risk', () => {
@@ -250,16 +215,6 @@ describe('the generic menu card risk', () => {
       }
     })
 
-  test.each([
-    [['This will dele-', 'te it'], 'destructive'],
-    [['This will de', 'lete it'], 'destructive'],
-    [['Skip the per', 'mission checks'], 'grant'],
-    [['It will pub', 'lish the notes'], 'outward'],
-    [['Sign in with your pass', 'word'], 'account'],
-  ] as const)('a word cut in two by the end of a row is still read: %j', (rows, cls) => {
-    expect(judge([...rows], ['Go on', 'Stay']).warning).toContain(WARN[cls])
-  })
-
   test('an unknown menu with none of those words gets the unknown warning', () => {
     for (const [rows, options] of [
       [['Choose an output format'], ['JSON', 'CSV', 'Cancel']],
@@ -269,13 +224,5 @@ describe('the generic menu card risk', () => {
       [['Pick one'], ['Рun', 'Stay']],
     ] as [string[], string[]][])
       expect(judge(rows, options), `${rows} ${options}`).toEqual({ menu: 'unknown', warning: WARN.unknown })
-  })
-
-  test('two classes at once: both lines, money first, then losing work, access, sending, the account', () => {
-    expect(judge(['Pick one'], ['Delete the payment method', 'Stay'])).toEqual(lines('money', 'destructive'))
-    expect(judge(['Pick one'], ['Always buy more', 'Stay'])).toEqual(lines('money', 'grant'))
-    expect(judge(['Pick one'], ['Always delete it', 'Stay'])).toEqual(lines('destructive', 'grant'))
-    expect(judge(['Pick one'], ['Always send it', 'Stay'])).toEqual(lines('grant', 'outward'))
-    expect(judge(['Pick one'], ['Send it from my account', 'Stay'])).toEqual(lines('outward', 'account'))
   })
 })

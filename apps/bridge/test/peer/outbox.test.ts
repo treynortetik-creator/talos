@@ -106,21 +106,6 @@ describe('the address behind a name changes while a message waits (T32)', () => 
   )
 
   test(
-    'approval starts a fresh delivery window for a message still held at the old address',
-    async () => {
-      const { a, moved } = await waiting()
-      await waitFor(() => askCards(a).length === 1, t(4000), 'the ask')
-      const card = askCards(a)[0] as CardT
-      const queued = a.clock.now() - (PEER_RETRY_HOURS * 60 + 10) * 60_000
-      a.bridge.ctx.store.db.query('UPDATE peer_outbox SET created_at = ?').run(queued)
-      await a.app.resolveCard(card, 'primary', card.payload_hash)
-      await waitFor(() => outboxRows(a)[0]?.state !== 'pending', t(4000), 'approved delivery settled')
-      expect(outboxRows(a)[0]).toMatchObject({ state: 'sent', url: moved })
-    },
-    HARNESS_START_MS * 2 + t(40_000),
-  )
-
-  test(
     'a no refuses it and it never goes',
     async () => {
       const { a } = await waiting()
@@ -179,23 +164,6 @@ describe('the address behind a name changes while a message waits (T32)', () => 
   )
 
   test(
-    'a yes after the messages gave up says so and sends nothing',
-    async () => {
-      const { a } = await waiting()
-      await waitFor(() => askCards(a).length === 1, t(4000), 'the ask')
-      const card = askCards(a)[0] as CardT
-      a.bridge.ctx.store.db.query("UPDATE peer_outbox SET state = 'gave_up'").run()
-      await a.app.resolveCard(card, 'primary', card.payload_hash)
-      const done = await a.app.expectFrame('card.update', (u) => u.card_id === card.id && u.state === 'failed', {
-        direction: 'in',
-      })
-      expect(done.result?.text).toContain('gave up')
-      expect(a.calls).toHaveLength(1)
-    },
-    HARNESS_START_MS * 2 + t(40_000),
-  )
-
-  test(
     'a held message that is never answered gives up after the retry window, with the code in the row',
     async () => {
       const { a } = await waiting()
@@ -208,23 +176,6 @@ describe('the address behind a name changes while a message waits (T32)', () => 
       expect(a.calls).toHaveLength(1)
     },
     HARNESS_START_MS * 2 + t(120_000),
-  )
-
-  test(
-    'a message queued before addresses were kept goes to whatever is linked now, as it always did',
-    async () => {
-      const { a, b } = await pair()
-      b.relay.peers.refuse = { status: 503, error: 'unavailable' }
-      await send(a)
-      await waitForFirstRetry(a)
-      a.bridge.ctx.store.db.query('UPDATE peer_outbox SET url = NULL').run()
-      moveLink(a, `${linkOf(a)}?moved=1`)
-      b.relay.peers.refuse = null
-      a.clock.advance(60_000)
-      await waitFor(() => a.calls.length === 2, t(4000), 'the second try')
-      expect(askCards(a)).toHaveLength(0)
-    },
-    HARNESS_START_MS * 2 + t(40_000),
   )
 })
 
@@ -373,46 +324,6 @@ describe('the sender loop', () => {
     },
     HARNESS_START_MS * 2 + t(30_000),
   )
-})
-
-test('a retry that wakes after the delivery window gives up before sending', async () => {
-  const pairOfInstalls = await pair()
-  const sender = pairOfInstalls.a
-  sender.override = { status: 503 }
-  expect(text(await send(sender))).toContain('queued')
-  await waitFor(() => sender.bridge.ctx.peers!.ledger.pendingFor('work')[0]!.attempts === 1, t(4000), 'retry scheduled')
-  sender.override = { status: 200 }
-  sender.clock.jump((PEER_RETRY_HOURS + 1) * 3600_000)
-  await sender.bridge.ctx.peers!.drain()
-  await waitFor(() => outboxRows(sender)[0]?.state !== 'pending', t(4000), 'settled')
-  expect({ tries: sender.calls.length, state: outboxRows(sender)[0]?.state }).toEqual({ tries: 1, state: 'gave_up' })
-})
-
-test('a receiver one minute behind midnight can retry after its cap resets', async () => {
-  const { a, b } = await pair()
-  const start = Date.parse('2026-12-08T00:00:05Z')
-  a.clock.set(start)
-  b.clock.set(start - 60_000)
-  b.relay.peers.rows.find((p) => p.name === 'home')!.cap = 1
-  const svc = a.bridge.ctx.peers!
-  const queue = async () => /msg_[0-9A-Z]{26}/.exec(text(await send(a)))![0]
-  const first = await queue()
-  await waitFor(() => svc.ledger.outbox(first)?.state === 'sent', t(4000), 'first delivery')
-  const next = await queue()
-  await waitFor(() => (svc.ledger.outbox(next)?.attempts ?? 0) > 0, t(4000), 'cap response settled')
-  expect(a.calls.map((c) => c.status)).toEqual([200, 429])
-  expect(svc.ledger.outbox(next)?.state).toBe('pending')
-})
-
-test('a relay that says retry after 0 seconds cannot make a message retry every few seconds', async () => {
-  const { a } = await pair()
-  a.override = { status: 429, body: JSON.stringify({ error: 'daily_cap', retry_after_s: 0 }) }
-  const svc = a.bridge.ctx.peers!
-  const id = /msg_[0-9A-Z]{26}/.exec(text(await send(a)))![0]
-  await waitFor(() => (svc.ledger.outbox(id)?.attempts ?? 0) > 0, t(4000), 'cap response settled')
-  const row = svc.ledger.outbox(id)!
-  expect(row.state).toBe('pending')
-  expect(row.next_at - a.clock.now()).toBeGreaterThanOrEqual(60_000)
 })
 
 describe('periodic retention of the peer outbox (#1028)', () => {

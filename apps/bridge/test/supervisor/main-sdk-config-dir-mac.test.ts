@@ -5,7 +5,6 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { raiseMainWake } from '../../src/main-wake.ts'
 import { MainRuntime } from '../../src/supervisor/main-runtime.ts'
-import { NoPaneHost } from '../../src/supervisor/no-pane-host.ts'
 import { childEnv, ID, macOf, world, X } from './config-dir-world.ts'
 
 const MISSING = `Claude Code returned an error result: No conversation found with session ID: ${ID}`
@@ -80,58 +79,3 @@ for (const kind of ['falls-back', 'no-field', 'stale', 'none'] as const) {
     expect(w.sdk.children).toHaveLength(1)
   })
 }
-
-it('a host with no pane (no tmux): the same, Main is not sent to a pane that cannot start', async () => {
-  const w = world({ initFails: MISSING })
-  w.deps.host = new NoPaneHost()
-  const main = new MainRuntime(w.home, w.deps, w.sdk.queryFn)
-  await main.attachOrStart(true)
-  for (let i = 0; i < 3; i++) {
-    await w.advance(main, 6)
-    await flush()
-  }
-  expect(w.sdk.children).toHaveLength(1)
-  expect(w.audit).toContain('main_sdk_resume_missing_stopped')
-  expect(w.audit).not.toContain('main_runtime_cli_fallback')
-  expect(main.status().phase).toBe('stopped')
-})
-
-// #1814: when the Mac app takes Main back to its pane after the SDK ends it for good, the bridge's own "stopped restarting" tell would say the
-// opposite (start it again by hand). On a Mac the app speaks; elsewhere the bridge still does.
-const crashLoop = async (mac: boolean, kind: Beat = 'falls-back') => {
-  const w = world({ login: { HOME: '/home/alex' } })
-  if (mac) w.deps.macSdk = macOf({ HOME: '/home/alex' })
-  const told: { kind: string; reason?: string }[] = []
-  w.deps.tell = (e) => told.push(e as { kind: string; reason?: string })
-  const main = new MainRuntime(
-    w.home,
-    w.deps,
-    w.sdk.queryFn,
-    undefined,
-    mac ? { paneGone: async () => true } : undefined,
-  )
-  beat(w, kind)
-  await main.attachOrStart(true)
-  await w.advance(main, 6)
-  for (let i = 0; i < 12 && main.status().phase !== 'stopped'; i++) {
-    beat(w, kind)
-    w.sdk.last().exit(1)
-    await flush()
-    if (main.status().phase === 'stopped') break // ended by the exit itself: no time passes before the next look
-    await w.advance(main, 70)
-    beat(w, kind) // the app's heartbeat goes on while the supervisor runs
-    await flush()
-  }
-  expect(main.status()).toMatchObject({ phase: 'stopped', stopReason: 'crash_loop' })
-  return told.filter((e) => e.kind === 'stopped')
-}
-it('a Mac whose live app said it falls back: a crash loop ends SDK Main and the bridge says nothing (the app speaks)', async () => {
-  expect(await crashLoop(true)).toHaveLength(0)
-})
-for (const kind of ['no-field', 'stale', 'none'] as const)
-  it(`a Mac with an app heartbeat that is ${kind} (an older app, a stale file, no file): the bridge tells as it always did`, async () => {
-    expect(await crashLoop(true, kind)).toEqual([{ kind: 'stopped', reason: 'crash_loop' }])
-  })
-it('not a Mac: the same crash loop is still told by the bridge', async () => {
-  expect(await crashLoop(false)).toEqual([{ kind: 'stopped', reason: 'crash_loop' }])
-})

@@ -4,12 +4,11 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { FILES_FEATURE, FILES_WORDING, newUlid } from '@talos-app/protocol'
+import { FILES_WORDING, newUlid } from '@talos-app/protocol'
 import { type FakeApp, mkFrame } from '@talos-app/testkit'
-import { bridgeFeatures } from '../src/handshake.ts'
 import { INSTRUCTIONS } from '../src/instructions.ts'
 import { ALL_TOOLS, WORKER_TOOLS } from '../src/tools/index.ts'
-import { type Harness, startHarness, waitFor } from './helpers.ts'
+import { expectAnswer, type Harness, startHarness, waitFor } from './helpers.ts'
 
 let h: Harness | undefined
 afterEach(async () => {
@@ -42,20 +41,15 @@ const errors = (x: Harness, ref: string) =>
     .map((r) => r.raw as Record<string, unknown>)
 
 describe('files.* through the real Bridge', () => {
-  test('the Mac says it can show files', async () => {
-    const x = await start()
-    expect(bridgeFeatures(x.bridge.ctx)).toContain(FILES_FEATURE)
-  })
-
   test('a signed list and read come back for the same request, without hidden files', async () => {
     const x = await start()
     const l = await send(x.app, 'files.list', { path: '' })
-    await waitFor(() => answers(x, 'files.listing', l.request_id as string).length > 0, 5000, 'files.listing')
+    await expectAnswer(x.app, 'files.listing', l)
     const listing = answers(x, 'files.listing', l.request_id as string)[0]
     expect(listing?.entries).toEqual([{ name: 'docs', kind: 'dir' }])
     expect(JSON.stringify(listing)).not.toContain('.env')
     const r = await send(x.app, 'files.read', { path: 'docs/plan.md', offset: 0 })
-    await waitFor(() => answers(x, 'files.file', r.request_id as string).length > 0, 5000, 'files.file')
+    await expectAnswer(x.app, 'files.file', r)
     expect(answers(x, 'files.file', r.request_id as string)[0]).toMatchObject({ kind: 'text', text: '# Plan\n' })
   })
 
@@ -66,6 +60,16 @@ describe('files.* through the real Bridge', () => {
     expect(errors(x, r.id as string)[0]?.message).toBe(FILES_WORDING.refused)
     expect(JSON.stringify(x.app.rec.frames.map((f) => f.raw))).not.toContain('very-secret')
     expect(answers(x, 'files.file', r.request_id as string)).toHaveLength(0)
+  })
+
+  test('waiting for a listing the Mac refused (a thread folder inside a hidden folder) ends with the refusal, not a timeout', async () => {
+    const hidden = join(folder, '.cache', 'trip')
+    mkdirSync(hidden, { recursive: true })
+    h = await startHarness({ bridge: { files: { rootFor: () => hidden } } })
+    const l = await send(h.app, 'files.list', { path: '' })
+    await expect(expectAnswer(h.app, 'files.listing', l)).rejects.toThrow(
+      `the request was answered with an error, bad_frame: ${FILES_WORDING.hiddenRoot}`,
+    )
   })
 
   test('a frame with a forged signature is refused out loud and answers nothing', async () => {

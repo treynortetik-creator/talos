@@ -74,6 +74,8 @@ The same relay and Mac serve all three; the web app is all you need to start.
 - **Web app**: any browser; on iPhone, add it to the Home Screen. Nothing to build ([`SETUP.md`](SETUP.md), step 7).
 - **iPhone app** (optional): a native shell around the web app that you build and sign yourself, free or with a paid Apple account ([`docs/ios.md`](docs/ios.md)). The web app on the Home Screen is the default phone path.
 - **Mac app**: a menu-bar app that runs and restarts your agent and shows bridge status ([`docs/desktop.md`](docs/desktop.md)).
+  To install just the app, download the `.dmg` from the
+  [latest release](https://github.com/treynortetik-creator/talos/releases/latest), open it and drag Talos onto Applications.
 
 ## Quick start
 

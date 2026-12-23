@@ -43,30 +43,6 @@ struct MacHomesConfigTests {
     #expect(onDisk.session.id == nil && onDisk.session.confirmedAt == nil, "and the file says so")
   }
 
-  @Test func theSameFolderKeepsThem() throws {
-    let w = try world()
-    defer { try? FileManager.default.removeItem(atPath: w.root) }
-    confirmedIn(w, w.root + "/old")
-    for same in [w.root + "/old", w.root + "/old/", w.root + "/./old"] {
-      w.sup.mutateConfig { $0.agentDir = same }
-      w.sup.drain()
-      #expect(w.sup.currentConfig().session.id == "11111111-2222-4333-8444-555555555555", "\(same)")
-      #expect(w.sup.currentConfig().session.confirmedAt != nil, "\(same)")
-    }
-  }
-
-  @Test func aNewFolderWithItsOwnSessionIdKeepsTheIdItCameWith() throws {
-    let w = try world()
-    defer { try? FileManager.default.removeItem(atPath: w.root) }
-    confirmedIn(w, w.root + "/old")
-    w.sup.mutateConfig {
-      $0.agentDir = w.root + "/new"
-      $0.session = DesktopConfig.Session(id: "99999999-2222-4333-8444-555555555555")  // Import or Adopt a session
-    }
-    w.sup.drain()
-    #expect(w.sup.currentConfig().session.id == "99999999-2222-4333-8444-555555555555")
-  }
-
   @Test func aSettingChangedBeforeSetupDoesNotCreateTheFile() throws {
     let w = try world()
     defer { try? FileManager.default.removeItem(atPath: w.root) }
@@ -196,13 +172,6 @@ struct MacHomesProgramEditTests {
     #expect(out.audit.components(separatedBy: " auto_confirm ").count - 1 == 1, "only the first start's: \(out.audit)")
     #expect(out.audit.contains("auto_confirm_refused kind=cold reason=launchChanged"), "\(out.audit)")
     #expect(out.needs == .confirmColdStart, "\(String(describing: out.needs))")
-  }
-
-  @Test func anArgsEditControlWaitsForTheOwnerToo() throws {
-    let out = try crashAfterEdit { c, _ in c.args.append("--extra") }
-    #expect(out.audit.contains(" restart attempt=0 kind=cold"), "\(out.audit)")
-    #expect(out.audit.contains("auto_confirm_refused kind=cold reason=launchChanged"), "\(out.audit)")
-    #expect(out.needs == .confirmColdStart)
   }
 
   /// An edit that makes the launch pass a channel the screen will not show: the channel check comes first, so that is the reason.

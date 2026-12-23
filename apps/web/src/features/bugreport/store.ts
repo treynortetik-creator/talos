@@ -14,7 +14,8 @@ type State = {
   takenAt: Date | null
   /** What had focus when it opened: Esc puts focus back there. */
   returnTo: HTMLElement | null
-  start: (trigger?: HTMLElement | null) => Promise<void>
+  /** `noChat`: a picture of the last chat was wanted and cannot be made, so none is taken and the form says so. */
+  start: (trigger?: HTMLElement | null, opts?: { noChat?: boolean }) => Promise<void>
   close: () => void
   /** A picture the owner added: it replaces the capture, and a capture still running is dropped. */
   setPicture: (c: Capture) => void
@@ -83,7 +84,7 @@ export const useBugReport = create<State>((set, get) => ({
   capturing: false,
   takenAt: null,
   returnTo: null,
-  start: async (trigger) => {
+  start: async (trigger, opts) => {
     if (get().open || starting) return
     starting = true
     const mine = ++round
@@ -91,6 +92,12 @@ export const useBugReport = create<State>((set, get) => ({
     const returnTo = active instanceof HTMLElement && active !== document.body ? active : null
     // whatever opened the reporter (the palette) is gone from the picture
     usePalette.getState().close()
+    if (opts?.noChat) {
+      starting = false
+      const capture = { canvas: blankCapture(innerWidth, innerHeight), ok: false, skipped: 0, noChat: true as const }
+      set({ open: true, capture, capturing: false, takenAt: new Date(), returnTo })
+      return
+    }
     let native: Capture | null = null
     try {
       // a screenshot of pixels: the palette must be gone from the screen first
@@ -139,4 +146,5 @@ export const useBugReport = create<State>((set, get) => ({
 }))
 
 /** Opens the reporter from anywhere (palette, Help). */
-export const openBugReport = (trigger?: HTMLElement | null): Promise<void> => useBugReport.getState().start(trigger)
+export const openBugReport = (trigger?: HTMLElement | null, opts?: { noChat?: boolean }): Promise<void> =>
+  useBugReport.getState().start(trigger, opts)

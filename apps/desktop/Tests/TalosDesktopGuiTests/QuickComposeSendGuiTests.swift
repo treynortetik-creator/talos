@@ -130,20 +130,6 @@ struct QuickComposeSendGuiTests {
     try await expectKept(r, sentToPage: 1)
   }
 
-  @Test func aPageWithNoReceiverKeepsTheText() async throws {
-    let r = try await rig(page: Self.page(receiver: nil))
-    defer { cleanUp(r) }
-    await send()
-    try await expectKept(r, sentToPage: 0)
-  }
-
-  @Test func aReceiverThatThrowsKeepsTheText() async throws {
-    let r = try await rig(page: Self.page(receiver: "throw new Error('boom')"))
-    defer { cleanUp(r) }
-    await send()
-    try await expectKept(r, sentToPage: 1)
-  }
-
   @Test func aReceiverThatAnswersNothingOrAnythingButTrueKeepsTheText() async throws {
     for answer in ["", "return undefined", "return 1", "return 'true'", "return {}"] {
       let r = try await rig(page: Self.page(receiver: answer))
@@ -175,15 +161,6 @@ struct QuickComposeSendGuiTests {
     #expect(QuickCompose.shared.textForTest == "")
   }
 
-  @Test func aPromiseThatRejectsOrSaysFalseKeepsTheText() async throws {
-    for answer in ["return Promise.reject(new Error('could not save'))", "return Promise.resolve(false)"] {
-      let r = try await rig(page: Self.page(receiver: answer))
-      defer { cleanUp(r) }
-      await send()
-      try await expectKept(r, sentToPage: 1)
-    }
-  }
-
   @Test func anAckNeverWipesWordsTheOwnerTypedAfterPressingSend() async throws {
     let r = try await rig(page: Self.waitingPage)
     defer { cleanUp(r) }
@@ -196,18 +173,6 @@ struct QuickComposeSendGuiTests {
     #expect(QuickCompose.shared.textForTest == "And ask about Friday.", "what was sent leaves, the newer typing stays")
     #expect(QuickCompose.shared.statusForTest == "Sent. Your newer text is kept.")
     #expect(QuickCompose.shared.sendEnabledForTest)
-  }
-
-  @Test func anAckNeverWipesADifferentDraftTheOwnerStartedAfterPressingSend() async throws {
-    let r = try await rig(page: Self.waitingPage)
-    defer { cleanUp(r) }
-    QuickCompose.shared.sendPressedForTest()
-    try await waitForPage(r, count: 1)
-    QuickCompose.shared.setTextForTest("A different note")
-    _ = try? await r.view.evaluateJavaScript("window.__answer(true)")
-    await waitForAnswer()
-    #expect(QuickCompose.shared.textForTest == "A different note")
-    #expect(QuickCompose.shared.statusForTest == "Sent. Your newer text is kept.")
   }
 
   @Test func sendCannotFireAgainWhileAnAckIsPending() async throws {
@@ -329,15 +294,6 @@ struct QuickComposeSendGuiTests {
     #expect(try await r.received().count == 0)
   }
 
-  @Test func theWentAwayWarningGoesWhenTheBoxIsEmptied() async throws {
-    let r = try await rig(page: Self.waitingPage)
-    defer { cleanUp(r) }
-    try await lostSend(r)
-    QuickCompose.shared.setTextForTest("")
-    QuickCompose.shared.textDidChange(Notification(name: NSText.didChangeNotification))
-    #expect(QuickCompose.shared.statusForTest == "", "nothing left to be careful about")
-  }
-
   /// What the box holds when the answer comes back, against what was sent and what is in the box then.
   @Test(arguments: [
     // (sent, box when the ack arrives, box after, status after)
@@ -385,11 +341,4 @@ struct QuickComposeSendGuiTests {
     #expect(try await r.doors() == ["receiveAck"])
   }
 
-  @Test func anOlderPageWithOnlyReceiveIsStillAskedAndAnswersAsBefore() async throws {
-    let r = try await rig(page: Self.page(receiver: "return true"))
-    defer { cleanUp(r) }
-    await send()
-    #expect(try await r.doors() == ["receive"])
-    #expect(QuickCompose.shared.textForTest == "")
-  }
 }

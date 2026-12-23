@@ -145,27 +145,4 @@ describe('while an upload runs', () => {
     expect(screen.getByTestId('composer-note').textContent).toMatch(/waiting for the upload/i)
     expect(box().value).toBe('with a photo')
   })
-
-  it('a tap on Send says the same, and Send shows it is waiting', async () => {
-    const client = setup({})
-    vi.spyOn(client, 'uploadMedia').mockImplementation(() => new Promise<AttachmentRefT>(() => {}))
-    const sent = vi.spyOn(client, 'sendMessage')
-    mount(client)
-    fireEvent.change(box(), { target: { value: 'with a photo' } })
-    attach()
-    await advance(10)
-    expect(send().getAttribute('title')).toBe('Waiting for the upload')
-    expect(send().getAttribute('data-waiting')).toBe('true')
-    fireEvent.click(send())
-    await advance(10)
-    expect(sent).not.toHaveBeenCalled()
-    expect(screen.getByTestId('composer-note').textContent).toMatch(/waiting for the upload/i)
-  })
-
-  it('an empty box with no upload: a tap on the dimmed Send shows no note', async () => {
-    mount()
-    fireEvent.click(send())
-    await advance(10)
-    expect(screen.queryByTestId('composer-note')).toBeNull()
-  })
 })

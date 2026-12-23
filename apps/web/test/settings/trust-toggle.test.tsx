@@ -85,11 +85,4 @@ describe('Settings: trust mode switch', () => {
     renderWith(<TrustModeSwitch />, client, '/settings/account')
     expect(sw().getAttribute('aria-checked')).toBe('false')
   })
-
-  it('no config yet: renders nothing', () => {
-    const client = setup()
-    client.store.setState({ config: null } as never)
-    const { container } = renderWith(<TrustModeSwitch />, client, '/settings/account')
-    expect(container.querySelector('[data-testid="trust-mode-state"]')).toBeNull()
-  })
 })

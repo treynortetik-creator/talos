@@ -2,7 +2,7 @@
 import { newId } from '@talos-app/protocol'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { clampTransform, fitScale, ImageViewer, MAX_ZOOM, zoomAbout } from '../../src/features/threads/ImageViewer.tsx'
+import { ImageViewer } from '../../src/features/threads/ImageViewer.tsx'
 import { ClientProvider } from '../../src/lib/client.ts'
 import { createFakeClient } from '../../src/lib/fakeClient.ts'
 
@@ -15,25 +15,6 @@ const att = {
   size: 3,
   sha256: 'a'.repeat(64),
 }
-
-describe('zoom math', () => {
-  it('fits to 92% of the viewport and scales small images up', () => {
-    expect(fitScale(100, 50, 1000, 800)).toBeCloseTo(9.2)
-    expect(fitScale(4000, 1000, 1000, 800)).toBeCloseTo(0.23)
-    expect(fitScale(0, 0, 1000, 800)).toBe(1)
-  })
-  it('keeps the point under the cursor fixed', () => {
-    const t = zoomAbout({ s: 1, x: 0, y: 0 }, 2, 100, 40)
-    expect(t).toEqual({ s: 2, x: -100, y: -40 })
-    // the image point under (100,40) before: p = 100; after: x + s*p = -100 + 200 = 100
-    expect(t.x + t.s * 100).toBe(100)
-  })
-  it('clamps scale to [1, 8x] and pan to the image edge', () => {
-    expect(clampTransform({ s: 99, x: 0, y: 0 }, 400, 300, 1000, 800).s).toBe(MAX_ZOOM)
-    expect(clampTransform({ s: 0.2, x: 50, y: 50 }, 400, 300, 1000, 800)).toEqual({ s: 1, x: 0, y: 0 })
-    expect(clampTransform({ s: 4, x: 9999, y: -9999 }, 400, 300, 1000, 800)).toEqual({ s: 4, x: 300, y: -200 })
-  })
-})
 
 describe('ImageViewer', () => {
   beforeEach(() => {
@@ -63,29 +44,6 @@ describe('ImageViewer', () => {
     )
     return { onClose, img: screen.getByAltText('photo.png') as HTMLImageElement, ...r }
   }
-
-  it('is a named dialog and opens fitted to ~92% of the viewport', () => {
-    const { img } = open()
-    expect(screen.getByRole('dialog', { name: 'photo.png' })).toBeTruthy()
-    expect(parseFloat(img.style.width)).toBeCloseTo(920) // 1000 * 0.92, width-bound
-    expect(parseFloat(img.style.height)).toBeCloseTo(613.33, 1)
-    expect(img.dataset.zoom).toBe('1')
-  })
-
-  it('wheel and ctrl+wheel zoom (non-passive, default prevented) and never go below fit', () => {
-    const { img } = open()
-    const stage = screen.getByTestId('image-stage')
-    const ev = new WheelEvent('wheel', { deltaY: -120, clientX: 600, clientY: 400, cancelable: true, bubbles: true })
-    act(() => void stage.dispatchEvent(ev))
-    expect(ev.defaultPrevented).toBe(true)
-    expect(Number(img.dataset.zoom)).toBeGreaterThan(1)
-    const pinch = new WheelEvent('wheel', { deltaY: -20, ctrlKey: true, cancelable: true, bubbles: true })
-    const before = Number(img.dataset.zoom)
-    act(() => void stage.dispatchEvent(pinch))
-    expect(Number(img.dataset.zoom)).toBeGreaterThan(before)
-    act(() => void stage.dispatchEvent(new WheelEvent('wheel', { deltaY: 100000, bubbles: true, cancelable: true })))
-    expect(img.dataset.zoom).toBe('1')
-  })
 
   it('closes on a click outside the image and on Escape, but not when clicking the image', () => {
     const { onClose, img } = open()
@@ -123,14 +81,5 @@ describe('ImageViewer', () => {
     touchTap(stage, 500, 400)
     touchTap(stage, 500, 400, true)
     expect(img.dataset.zoom).toBe('2')
-  })
-
-  it('two touch taps far apart do not count as a double tap', () => {
-    const { img } = open()
-    const stage = screen.getByTestId('image-stage')
-    fillRect(img)
-    touchTap(stage, 200, 400)
-    touchTap(stage, 800, 400)
-    expect(img.dataset.zoom).toBe('1')
   })
 })

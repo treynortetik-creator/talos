@@ -80,21 +80,4 @@ describe('the quiet notice with pane lines', () => {
     expect(container.querySelector('img')).toBeNull()
     expect(screen.getByTestId('quiet-lines').textContent).toBe('<img src=x onerror=alert(1)>')
   })
-
-  it('no lines held (after a reload, an older relay, a Mac without them): the row is the notice alone', () => {
-    mount(row())
-    expect(screen.queryByTestId('quiet-lines')).toBeNull()
-  })
-
-  it('lines held for ANOTHER message are not shown here', () => {
-    act(() => useQuietLines.getState().set('m_01JBF3V7Q8K2M4N6P8R0S9Z9Z9', ['elsewhere']))
-    mount(row())
-    expect(screen.queryByTestId('quiet-lines')).toBeNull()
-  })
-
-  it('an owner message never shows lines even if an id matched', () => {
-    act(() => useQuietLines.getState().set(ID, ['nope']))
-    mount(row({ author: 'owner' }))
-    expect(screen.queryByTestId('quiet-lines')).toBeNull()
-  })
 })

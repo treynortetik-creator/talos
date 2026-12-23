@@ -18,10 +18,6 @@ describe('external links leave the app through the system', () => {
   const controller = code(ios('TalosBridgeViewController.swift'))
   const gate = code(ios('WebViewGuards.swift'))
 
-  it('the shell presents no in-app browser for a link', () => {
-    expect(controller).not.toMatch(/SFSafariViewController\(/)
-  })
-
   it('openOutside hands http(s) links to UIApplication.shared.open, and nothing else', () => {
     const fn = controller.slice(controller.indexOf('func openOutside('))
     expect(fn.slice(0, 400)).toMatch(/scheme == "http" \|\| scheme == "https"/)

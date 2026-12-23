@@ -66,18 +66,16 @@ describe('the disconnected banner', () => {
     }))
     renderWith(<Banners />, c)
   }
-  it('with the Mac on, it says the agent is disconnected and links to the restart, never that the Mac is offline', async () => {
+  it('with the Mac on, it says the agent is disconnected and offers a Restart button, never that the Mac is offline', async () => {
     down(true)
     const banner = await screen.findByTestId('mac-banner')
     expect(banner.textContent).toContain('Your agent is disconnected')
     expect(banner.textContent).not.toContain('offline')
-    expect(screen.getByRole('link', { name: 'Restart' }).getAttribute('href')).toBe(
-      '/settings/agent-threads?section=agent',
-    )
+    expect(screen.getByRole('button', { name: 'Restart' })).toBeTruthy()
   })
   it('with the Mac off, it says so and offers no restart', async () => {
     down(false)
     expect((await screen.findByTestId('mac-banner')).textContent).toContain('offline')
-    expect(screen.queryByRole('link', { name: 'Restart' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Restart' })).toBeNull()
   })
 })

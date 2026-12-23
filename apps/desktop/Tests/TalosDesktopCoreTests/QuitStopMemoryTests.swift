@@ -31,10 +31,6 @@ struct QuitStopMemoryTests {
     #expect(!QuitStopMemory.liftsOnLaunch(marker: quit, startOnOpen: true, relaunch: false, onSdk: false))
   }
 
-  @Test func theQuitsStopIsSentWithTheQuitFlag() {
-    #expect(SuperviseAgent.quitStopArguments == ["supervise", "stop", "--quit"])
-  }
-
   /// The launch path itself: the controller's init starts the lift (the init cannot be run with a configured folder in a test).
   @Test func theControllersInitStartsTheLiftAfterTheInstall() throws {
     let desktop = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()

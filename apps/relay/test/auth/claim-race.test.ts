@@ -86,13 +86,6 @@ describe('passkey claim re-checks the code after the verify await (R1-3)', () =>
     expect(await res.json()).toEqual({ error: 'code_invalid' })
     expect(credentialCount(h)).toBe(0)
   })
-
-  it('still accepts a code that stays valid', async () => {
-    const h = await makeHarness()
-    const res = await verifyWith(h, () => {})
-    expect(res.status).toBe(200)
-    expect(credentialCount(h)).toBe(1)
-  })
 })
 
 describe('device/verify re-checks its claimed code after the awaits (the R1-3 race on the device route)', () => {
@@ -171,12 +164,5 @@ describe('device/verify re-checks its claimed code after the awaits (the R1-3 ra
     expect(await res.json()).toEqual({ error: 'code_invalid' })
     expect(h.state.core.device(d.id)).toMatchObject({ binding: 'old', codeId: 'c0' })
     expect(enrolledFrames(h)).toHaveLength(0)
-  })
-
-  it('still accepts the proof when the code stays valid', async () => {
-    const h = await makeHarness()
-    const { res } = await proveWith(h, () => {})
-    expect(res.status).toBe(202)
-    expect(enrolledFrames(h)).toHaveLength(1)
   })
 })

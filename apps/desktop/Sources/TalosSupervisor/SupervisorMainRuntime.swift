@@ -38,6 +38,9 @@ struct MainRuntimeState {
   var lastLook: Double = -.infinity
   /// Main runs on the SDK and the live file says its child is up (published as `Status.sdkMainUp`).
   var sdkUp = false
+  /// SDK Main's bridge off the relay (`SupervisorSdkRelay.swift`): the wait, and whether this outage was told.
+  var relayWatch = MainWatch()
+  var relayTold = false
   /// When (the supervisor's clock) `heldByLiveServer` last looked for a tmux server of ours.
   var heldLookAt: Double = -.infinity
   /// The reason the last switch to the SDK was refused before its pane stopped (told once per reason; `SupervisorMainFallback.swift`).

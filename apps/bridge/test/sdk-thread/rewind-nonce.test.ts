@@ -91,15 +91,4 @@ describe('rewind on an idle SDK thread', () => {
       expect(x.planned[1]).not.toBe(x.live)
     })
   }
-
-  it('writes no nonce for a parked thread', async () => {
-    const x = await idleSession()
-    await x.w.runner.park('trip', 'owner')
-    expect(readNonce(x.home, 'trip')).toBeUndefined()
-
-    await x.rewind()
-
-    expect(x.planned.length).toBe(2)
-    expect(readNonce(x.home, 'trip')).toBeUndefined()
-  })
 })

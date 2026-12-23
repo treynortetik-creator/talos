@@ -744,6 +744,7 @@ public final class Supervisor: @unchecked Sendable {
     restartCheckTick(now)
     guardHookTick(now)
     mainRuntimeTick(now)
+    sdkRelayTick()
     sdkHostRequestsTick()
     sdkHostFactsTick(now)
     publish()

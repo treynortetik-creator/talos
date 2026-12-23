@@ -11,6 +11,7 @@ import { type MainDeps, MainSupervisor } from './main.ts'
 import { followMainMode, restoredPaneArgs } from './main-permission-state.ts'
 import { MainSdkHost } from './main-sdk.ts'
 import { switchRefusal } from './main-sdk-config-dir.ts'
+import { StoppedMainClaim } from './main-stopped-claim.ts'
 import { NoPaneHost } from './no-pane-host.ts'
 import { claudeIsReady, draftPresent } from './screen.ts'
 
@@ -18,10 +19,20 @@ import { claudeIsReady, draftPresent } from './screen.ts'
  * A Mac: the app runs Main's pane (`cli`), and this says whether that pane is gone (app-pane-main.ts appPaneGone). `ours`: is this pid
  * a bridge this supervisor spawned itself (MainBridge.owns)? Its bridge.pid is not the app's pane.
  */
-export type MacMain = { paneGone: (ours?: (pid: number) => boolean) => Promise<boolean> }
+export type MacMain = {
+  paneGone: (ours?: (pid: number) => boolean) => Promise<boolean>
+  /** The Talos app's process runs. One that cannot be told counts as running: Main is never kept from an app that may be there. */
+  appHere?: () => Promise<boolean>
+  /** A live bridge that is not `ours` holds Main's channel (someone started Claude by hand). */
+  otherBridge?: (ours: (pid: number) => boolean) => boolean
+}
 
 /** How often an owner-stopped Main is published again (the health beat reads main-state for 15 s). */
 const STOPPED_SAY_MS = 5_000
+/** How often (s) a Main handed to the app is looked at, for an app that left. */
+const APP_LEFT_LOOK_S = 15
+/** The stops after which the SDK does not start Main again by itself, and the app takes it back to its pane. */
+const GAVE_UP: ReadonlySet<string> = new Set(['crash_loop', 'clean_exit_loop', 'start_failed'])
 
 export class MainRuntime {
   private readonly cli: PaneMain
@@ -37,6 +48,9 @@ export class MainRuntime {
   private halted = false
   /** A Mac: the SDK gave up and Main moved to the app's pane side. No SDK start comes of the config alone until an explicit start (or a config that says cli). */
   private gaveUp = false
+  /** A Mac: tells an app that opens to wait while the stopped Main and its bridge are still here. */
+  private readonly claim: StoppedMainClaim
+  private appLeftLookAt = Number.NEGATIVE_INFINITY
   constructor(
     private readonly home: string,
     private readonly d: MainDeps,
@@ -69,6 +83,10 @@ export class MainRuntime {
         : undefined,
     )
     this.active = this.cli
+    this.claim = new StoppedMainClaim(d.wallMs, d.audit)
+    const other = mac?.otherBridge
+    // with Main stopped nothing but the retry needs the channel: it never takes it from a session that holds it
+    if (other) this.sdk.bridge.mayRelaunch = () => !this.sdkGaveUp() || !other((pid) => this.sdk.bridge.owns(pid))
   }
   private bridgeHome(cfg = this.d.config()) {
     return 'error' in cfg
@@ -116,27 +134,60 @@ export class MainRuntime {
     this.gaveUp = false
     if (this.appPane) this.appPane.gaveUp = undefined
   }
+  /** A Mac: the SDK ended for good and Main is still on this side. A signed-out start is not a give-up: it waits on a fresh token. */
+  private sdkGaveUp() {
+    const s = this.sdk.status()
+    return (
+      !!this.mac &&
+      this.active === this.sdk &&
+      s.phase === 'stopped' &&
+      !!s.stopReason &&
+      GAVE_UP.has(s.stopReason) &&
+      !this.sdk.signedOut()
+    )
+  }
+  /** A live Mac app takes Main back to its pane when the SDK gives up: its fresh heartbeat says so, and its process is there. */
+  private async appWillTake() {
+    if (!this.mac || !appWillFallBack(this.bridgeHome(), this.d.wallMs())) return false
+    return (await this.mac.appHere?.()) ?? true
+  }
+  /** Main is down and a live app brings it back in its pane, or is about to (the owner's restart is followed by this). */
+  async appTakesMain() {
+    if (this.ownerStopped || (this.status().paneRunBy !== 'app' && !this.sdkGaveUp())) return false
+    return this.appWillTake()
+  }
   /**
-   * A Mac: the SDK ended for good (crash loop, clean-exit loop, failed start). The stdio bridge it hosts is still up and bridge.pid names it, which the
-   * app's pane start would take for another Claude: it is closed here, and Main goes to the app's pane side with the stop kept in the status (the app
-   * reads it to fall back). A signed-out start is not a give-up: it waits on a fresh token. Any later SDK start must pass `paneGone` again, and the SDK host is no longer ticked, so it cannot retry beside the pane.
+   * A Mac: the SDK ended for good (crash loop, clean-exit loop, failed start). The stdio bridge it hosts is still up, or still retried, and bridge.pid
+   * names it, which the app's pane start would take for another Claude: it is closed here, and Main goes to the app's pane side with the stop kept in the
+   * status (the app reads it to fall back). Any later SDK start must pass `paneGone` again, and the SDK host is no longer ticked, so it cannot retry beside the pane.
+   * With no live app to take Main over nobody else would bring it back, so all of it stays here: the bridge and its own retry, Restart from the phone,
+   * and after a failed start (not after a crash loop) the try at the owner's next message. Looked at again at every tick: the app gets Main as soon as it is there, and the claim makes it wait until then.
    */
   private async settleGaveUp() {
+    if (!this.sdkGaveUp()) return this.claim.release()
+    this.claim.hold(this.bridgeHome()) // before the look: an app that opens during it waits as well
+    if (!(await this.appWillTake())) return
     const s = this.sdk.status()
-    const ends = ['crash_loop', 'clean_exit_loop', 'start_failed']
-    if (
-      !this.mac ||
-      this.active !== this.sdk ||
-      s.phase !== 'stopped' ||
-      !s.stopReason ||
-      !ends.includes(s.stopReason) ||
-      this.sdk.signedOut()
-    )
-      return
-    this.d.audit('main_sdk_gave_up_to_app_pane', { reason: s.stopReason })
+    this.d.audit('main_sdk_gave_up_to_app_pane', { reason: s.stopReason ?? '' })
     this.gaveUp = true
     this.releaseHold()
     await this.waitForAppPane(false, s)
+  }
+  /** The app that was given Main is gone and so is its pane: the stopped SDK side is Main's again, and its bridge is retried. */
+  private async takeBackFromApp() {
+    if (!this.mac?.appHere || !this.gaveUp || this.ownerStopped || this.active !== this.cli) return
+    if (this.d.now() - this.appLeftLookAt < APP_LEFT_LOOK_S) return
+    this.appLeftLookAt = this.d.now()
+    if (appWillFallBack(this.bridgeHome(), this.d.wallMs())) return // its heartbeat is not old yet
+    if ((await this.mac.appHere()) || !(await this.paneGone())) return
+    if (this.halted) return // the supervisor quits: nothing is started or claimed any more
+    this.d.audit('main_sdk_app_left')
+    this.forgetGaveUp()
+    this.appPane?.left()
+    this.active = this.sdk
+    this.claim.hold(this.bridgeHome())
+    this.sdk.bridge.retryIfDown()
+    this.sayStatus()
   }
   private desired() {
     const c = this.d.config()
@@ -205,12 +256,27 @@ export class MainRuntime {
   async idle() {
     await this.queue
     await this.active.idle()
+    if (this.halted) this.claim.release() // only now is the bridge closed: an app that waits on the claim must not meet it
   }
   detach() {
     this.active.detach()
   }
+  /** The supervisor's own first start of Main (attachOrStart) is not over yet: it can hang for minutes. */
+  firstStartRuns = false
+  private starts = 0
+  /** A start is queued or running, whoever asked for it. It can hang for minutes, and Main can still read as stopped at its beginning. */
+  get startRuns() {
+    return this.starts > 0
+  }
+  private starting(fn: () => Promise<void>) {
+    this.starts++
+    return this.serial(fn).finally(() => {
+      this.starts--
+    })
+  }
   attachOrStart(allow: boolean) {
-    return this.serial(async () => {
+    this.firstStartRuns = true
+    return this.starting(async () => {
       this.ownerStopped = !allow
       // Adopt a surviving pane before considering a switch. Two Main sessions must never share the bridge.
       this.heldHome = this.bridgeHome()
@@ -226,10 +292,12 @@ export class MainRuntime {
       this.active = this.sdk
       await this.sdk.attachOrStart(allow)
       await this.settleGaveUp()
+    }).finally(() => {
+      this.firstStartRuns = false
     })
   }
   start(opts: { anyway?: boolean } = {}) {
-    return this.serial(async () => {
+    return this.starting(async () => {
       this.ownerStopped = false
       this.forgetGaveUp()
       this.resumeMissingSaid = undefined // a later identical failure is a new one for the owner (#1815)
@@ -281,7 +349,9 @@ export class MainRuntime {
     return this.mac ? this.mac.paneGone() : Promise.resolve(true)
   }
   private async waitForAppPane(wanted: boolean, gaveUp?: MainStatus) {
-    await this.sdk.bridge.close()
+    // after a give-up the bridge can be asked for again (takeBackFromApp)
+    await (gaveUp ? this.sdk.bridge.closeForRestart() : this.sdk.bridge.close())
+    this.claim.release() // only now: the app waits for it
     this.active = this.cli
     if (this.appPane) {
       this.appPane.gaveUp = gaveUp
@@ -294,6 +364,7 @@ export class MainRuntime {
     return this.serial(async () => {
       this.sdk.checkAppSpoke()
       const desired = this.desired()
+      if (desired === this.sdk) await this.takeBackFromApp()
       if (desired !== this.sdk) this.refusedWhy = undefined
       this.sayResumeMissing()
       if (
@@ -356,7 +427,7 @@ export class MainRuntime {
           // The bridge ignores an old hold, so one that still waits is written again.
           this.writeHold(this.heldHome)
         }
-        const idle = this.active === this.sdk ? this.sdk.turnIdle() : await this.cliTurnIdle()
+        const idle = this.active === this.sdk ? this.sdk.restIdle() : await this.cliTurnIdle()
         if (idle) {
           // The idle check can be slow; the stop that follows can be too. The hold must still be fresh for both.
           if (this.heldHome) this.writeHold(this.heldHome)
@@ -378,6 +449,7 @@ export class MainRuntime {
         this.active = this.cli
         this.releaseHold()
         await this.sdk.bridge.close()
+        this.claim.release()
         await this.cli.start()
         return this.clearCutMarkerOnPane()
       }
@@ -393,18 +465,22 @@ export class MainRuntime {
       }
     })
   }
-  /** A stop the owner chose stands for hours: say it again every few seconds, so run/main-state (read only while under 15 s old) keeps telling the phone (#1655). */
+  /**
+   * A stop the owner chose stands for hours, and so can a give-up with no app to take Main: say it again every few seconds, so run/main-state
+   * (read only while under 15 s old) keeps telling the phone (#1655).
+   */
   private stoppedSaidAt = 0
   private saySoStopped() {
     // only the SDK host: its bridge stays connected after a stop and carries the beat; the app's stand-in has no bridge up
     if (this.active !== this.sdk) return
     const s = this.active.status()
-    if (s.phase !== 'stopped' || s.stopReason !== 'user') return
-    const at = this.d.wallMs()
-    if (at - this.stoppedSaidAt < STOPPED_SAY_MS) return
-    this.stoppedSaidAt = at
+    if (s.phase !== 'stopped' || (s.stopReason !== 'user' && !this.sdkGaveUp())) return
+    if (this.d.wallMs() - this.stoppedSaidAt >= STOPPED_SAY_MS) this.sayStatus()
+  }
+  private sayStatus() {
+    this.stoppedSaidAt = this.d.wallMs()
     try {
-      this.d.publish(s)
+      this.d.publish(this.active.status())
     } catch {
       this.d.audit('publish_failed')
     }

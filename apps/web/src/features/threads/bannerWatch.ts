@@ -3,6 +3,7 @@
 
 import { type MessageT, ownValue } from '@talos-app/protocol'
 import type { ClientState } from '../../lib/client.ts'
+import { oneLine } from '../../lib/markdownWords.ts'
 import { isQuietUnread } from '../../lib/unreadUpdate.ts'
 
 /** A reply older than this is a replay (reconnect, catch-up), not news. */
@@ -72,7 +73,7 @@ export function watchForBanner(
           key: m.id,
           threadId: tid,
           name: t.name,
-          snippet: (m.text ?? '').replace(/\s+/g, ' ').trim().slice(0, 90) || 'New reply',
+          snippet: oneLine(m.text ?? '', m.format).slice(0, 90) || 'New reply',
         },
       })
     }

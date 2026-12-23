@@ -11,6 +11,7 @@ import {
   BROWSER_VIEW_FEATURE,
   CARD_CODE_FEATURE,
   DRIVING_FEATURE,
+  FEATURES_MAX,
   FILES_FEATURE,
   FILES_PUT_FEATURE,
   FILES_SENT_FEATURE,
@@ -71,6 +72,7 @@ import {
   TURN_PUSH_FEATURE,
   USAGE_SPEND_FEATURE,
   VOICE_LOCAL_FEATURE,
+  WAITING_EDIT_FEATURE,
 } from '@talos-app/protocol'
 import { isLoopbackUrl } from './config.ts'
 
@@ -115,6 +117,8 @@ export function bridgeFeatures(svc: {
   /** Which folders Notes shows (src/memory/roots.ts): a live main bridge. */
   memoryRoots?: { available: boolean } | undefined
   mcpAdded?: { available: boolean } | undefined
+  /** Editing and withdrawing messages nobody has read (src/waiting-messages.ts): a live main bridge. */
+  waiting?: object | undefined
   /** Signing in to Nyx for the Memory view (src/nyx-signin.ts): listed only once this Mac can take the sign-in's result. */
   nyxRead?: { available: boolean } | undefined
   /** Adding Nyx to agents (src/nyx-agents): listed beside nyx-read/1 on a Mac that can do it. */
@@ -139,7 +143,7 @@ export function bridgeFeatures(svc: {
   // Order matters: a page that reads only the first FEATURES_MAX_V1 (the relay passes an older one that many) loses the
   // tail. The keep-list comes first (APP_KEEP_FEATURES in test/features-budget.test.ts: what an older page cannot do
   // without), then the rest; a new feature goes at the end, where it is the one an older page goes without.
-  return [
+  const list = [
     hostFeature(),
     THREADS_FEATURE,
     THREAD_SESSIONS_FEATURE,
@@ -213,6 +217,8 @@ export function bridgeFeatures(svc: {
     LINKED_THREADS_FEATURE,
     // sends SDK Main's tool servers (`session.mcp_servers`); asks the relay whether it passes the frame, and reads its answer past 20. Before attest/1, which a test pins last
     MCP_SERVERS_FEATURE,
+    // edits and withdraws messages nobody has read; before attest/1, which a test pins last
+    ...(svc.waiting ? [WAITING_EDIT_FEATURE] : []),
     // answers a phone's attest.request (BYOR phase 4): last, where an older page goes without it
     ATTEST_FEATURE,
     // last: an older page goes without it. Only while the Mac app's run channel is connected
@@ -242,6 +248,9 @@ export function bridgeFeatures(svc: {
     // reads a relay `ready` of up to 64 features (the relay's own list past 20); only the relay reads it, so last
     READY_WIDE_FEATURE,
   ]
+  // A hello carries FEATURES_MAX and no more, or its tail is cut and the bridge dials twice (test/features-budget.test.ts). With every option
+  // on, the one no app and no relay reads makes room: the app has no control yet that adds a plugin to one thread only.
+  return list.length > FEATURES_MAX ? list.filter((f) => f !== PLUGIN_ADD_TARGET_FEATURE) : list
 }
 
 type Challenge = Extract<Frame, { type: 'challenge' }>
@@ -267,6 +276,8 @@ export async function buildHello(args: {
   agentConfigRev: number
   /** A replaced bridge asking back in: the relay turns it away while another bridge is connected (`BRIDGE_STANDBY_FEATURE`). */
   standby?: boolean
+  /** The highest event number seen from this relay (relay-seq-memo.ts); 0 or absent: none, and it is left out. */
+  seenSeq?: number
   now: () => number
 }) {
   const sig = await signChallenge(args.key.privateKey, {
@@ -285,5 +296,6 @@ export async function buildHello(args: {
     client: args.features?.length ? { ...args.client, features: [...args.features] } : args.client,
     agent_config_rev: args.agentConfigRev,
     ...(args.standby ? { standby: true as const } : {}),
+    ...(args.seenSeq ? { seen_seq: args.seenSeq } : {}),
   }
 }

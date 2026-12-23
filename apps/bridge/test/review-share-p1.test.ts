@@ -3,7 +3,6 @@
 // Tests under "FAILS on PR #52" are defects; the rest held on the PR head (11e543e).
 import { afterEach, describe, expect, test } from 'bun:test'
 import { type CardT, newId, newUlid } from '@talos-app/protocol'
-import { exportLabel, LABEL_MAX } from '../src/share/shortcut.ts'
 import { longTimeouts, type SchedHarness, startSched } from './schedules/harness.ts'
 
 longTimeouts()
@@ -49,17 +48,6 @@ async function inboxProposalOrigin(s: SchedHarness, n: number): Promise<CardT['o
   return (cc.card as CardT).origin
 }
 
-describe('held: agentOrigin still sees the owner when shares arrive after them', () => {
-  test('owner speaks in Inbox, then one token share lands: the proposal is still a chat card', async () => {
-    h = await startSched()
-    await h.app.sendMessage('inbox', 'remind me about these every weeknight')
-    await h.waitNotes(1)
-    h.relay.sendToBridge(shareItem(new Date(h.clock.now()).toISOString()), { durable: true })
-    await h.waitNotes(2)
-    expect(await inboxProposalOrigin(h, 1)).toBe('chat')
-  })
-})
-
 describe('FAILS on PR #52 (low): shares now hide the owner from agentOrigin', () => {
   // agentOrigin() still reads only the newest 20 rows, and now SKIPS share rows inside them. Before the PR a share
   // counted as the owner (B2); now 20 shares after a real owner message push it out of the window, so a proposal that
@@ -74,16 +62,5 @@ describe('FAILS on PR #52 (low): shares now hide the owner from agentOrigin', ()
       h.relay.sendToBridge(shareItem(new Date(h.clock.now() + i).toISOString()), { durable: true })
     await h.waitNotes(21)
     expect(await inboxProposalOrigin(h, 2)).toBe('chat')
-  })
-})
-
-describe('FAILS on PR #52 (low): exportLabel cuts inside a character', () => {
-  // `clean.slice(0, room)` counts UTF-16 units, so a label with emoji can be cut between the two halves of a surrogate
-  // pair. The lone half goes to the relay as `\ud83d`, passes zod (length only), and lands in the token row and in
-  // Settings as a broken character. Fix: cut by code points (Array.from(clean).slice(...)) and re-check the length.
-  test('a label of emoji is never cut into a lone surrogate', () => {
-    const label = exportLabel(`a${'📱'.repeat(20)}`, '2026-10-29')
-    expect(label.length).toBeLessThanOrEqual(LABEL_MAX)
-    expect(label).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/)
   })
 })

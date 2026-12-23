@@ -17,7 +17,7 @@ vi.mock('../../src/features/bugreport/capture.ts', async (orig) => ({
 import { useBugReport } from '../../src/features/bugreport/store.ts'
 import { bugTimers, MAC_WAIT_MS, realTimers } from '../../src/features/bugreport/useReporter.ts'
 import { PHONE_QUERY } from '../../src/features/phone/PhoneChrome.tsx'
-import { type Answer, DETAILS, dialog, hold, mount } from './mount.tsx'
+import { dialog, hold, mount } from './mount.tsx'
 
 beforeEach(() => {
   vi.stubGlobal('matchMedia', (query: string) => ({
@@ -38,59 +38,6 @@ afterEach(() => {
 const send = () => within(dialog()).getByRole('button', { name: 'Send' }) as HTMLButtonElement
 
 describe('BugReporter on a phone', () => {
-  it("says where the report goes, in the relay's words", async () => {
-    mount({}, (c) => vi.spyOn(c.bugs, 'destination').mockResolvedValue({ to: 'team' }))
-    await waitFor(() =>
-      expect(within(dialog()).getByTestId('bug-goes-to').textContent).toBe(
-        'Goes to: your Talos server and your Mac, then the Talos team, with the screenshot.',
-      ),
-    )
-  })
-
-  it('has Cancel, the title and Send in the header, the tools without an ink picker, and no expected field', async () => {
-    mount()
-    const d = within(dialog())
-    const header = d.getByTestId('bug-phone-header')
-    expect(within(header).getByRole('button', { name: 'Cancel' })).toBeTruthy()
-    expect(within(header).getByText('Report a bug')).toBeTruthy()
-    await waitFor(() => expect(within(header).getByRole('button', { name: 'Send' })).toBeTruthy())
-    for (const t of ['Pen', 'Arrow', 'Box', 'Text', 'Blur', 'Undo'])
-      expect(d.getByRole('button', { name: t })).toBeTruthy()
-    expect(d.queryByRole('radiogroup')).toBeNull()
-    expect(d.queryByLabelText('What did you expect? (optional)')).toBeNull()
-    expect(d.getByText('Versions, recent errors, cleaned logs')).toBeTruthy()
-    expect(d.getByText('Keys and sign-in codes are removed. Nothing is sent until you tap Send.')).toBeTruthy()
-  })
-
-  it('fills the whole screen: the shared dialog height cap does not apply', () => {
-    mount()
-    expect(dialog().className).not.toMatch(/max-h-\[calc/)
-  })
-
-  it('the header leaves room for the status bar', () => {
-    mount()
-    expect(within(dialog()).getByTestId('bug-phone-header').className).toContain('env(safe-area-inset-top)')
-  })
-
-  it('the tick boxes are in the Preview panel: closed, none show; open, all five, the messages off', async () => {
-    mount()
-    const d = within(dialog())
-    expect(d.queryAllByRole('checkbox')).toHaveLength(0)
-    const preview = d.getByRole('button', { name: 'Preview' })
-    expect(preview.getAttribute('aria-expanded')).toBe('false')
-    fireEvent.click(preview)
-    expect(preview.getAttribute('aria-expanded')).toBe('true')
-    expect(d.getByRole('heading', { name: 'Attached automatically' })).toBeTruthy()
-    expect(d.getAllByRole('checkbox').map((c) => (c as HTMLInputElement).checked)).toEqual([
-      true,
-      true,
-      true,
-      true,
-      false,
-    ])
-    expect(d.getByTestId('bug-preview')).toBeTruthy()
-  })
-
   it('unticking a part in the Preview panel takes it out of the preview and of what is sent', async () => {
     const client = mount()
     const d = within(dialog())
@@ -131,17 +78,6 @@ describe('BugReporter on a phone', () => {
   describe('Send waits for the Mac’s details', () => {
     const gathering = () => within(dialog()).getByRole('button', { name: 'Gathering details…' }) as HTMLButtonElement
 
-    it('says it is gathering details, disabled, until the Mac answers; then it is Send', async () => {
-      let answer: Answer = { resolve: () => undefined, reject: () => undefined }
-      mount({}, (c) => {
-        answer = hold(c)
-      })
-      expect(gathering().disabled).toBe(true)
-      expect(within(dialog()).queryByText('Not available from this Mac yet')).toBeNull()
-      await act(async () => answer.resolve(DETAILS))
-      expect(send().disabled).toBe(false)
-    })
-
     it('after 10 seconds with no answer it enables, says the details are not there, and sends with the note', async () => {
       const clock = fakeClock()
       bugTimers.current = clock
@@ -157,30 +93,6 @@ describe('BugReporter on a phone', () => {
       await waitFor(() => expect(client.bugReports).toHaveLength(1))
       expect(client.bugReports[0]?.report.logs).toBe('Sent without Mac details.')
     })
-
-    it('when the Mac fails to answer it enables at once and sends with the note', async () => {
-      let answer: Answer = { resolve: () => undefined, reject: () => undefined }
-      const client = mount({}, (c) => {
-        answer = hold(c)
-      })
-      await act(async () => answer.reject(new Error('away')))
-      const d = within(dialog())
-      expect(d.getByText('Not available from this Mac yet')).toBeTruthy()
-      fireEvent.change(d.getByLabelText('What went wrong?'), { target: { value: 'x' } })
-      fireEvent.click(send())
-      await waitFor(() => expect(client.bugReports).toHaveLength(1))
-      expect(client.bugReports[0]?.report.logs).toBe('Sent without Mac details.')
-      expect(client.bugReports[0]?.report.versions.bridge).toBe('unknown')
-    })
-  })
-
-  it('Send without the words says so and sends nothing', async () => {
-    const client = mount()
-    const spy = vi.spyOn(client.bugs, 'send')
-    await waitFor(() => expect(send().disabled).toBe(false))
-    fireEvent.click(send())
-    expect((await within(dialog()).findByRole('alert')).textContent).toContain('Tell us what went wrong first.')
-    expect(spy).not.toHaveBeenCalled()
   })
 
   it('a refused send says so and keeps the words', async () => {

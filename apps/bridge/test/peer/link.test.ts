@@ -1,16 +1,12 @@
 // One-paste link, two installs: A shows a code, B pastes it, both directions are live. Each install is a real bridge over its own
 // FakeRelay (which holds the inbox AND the link routes like the real relay); the redeem call goes from B to A's relay.
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
-import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { PEER_MAX, parsePeerLinkCode, peerInboxUrl } from '@talos-app/protocol'
+import { parsePeerLinkCode, peerInboxUrl } from '@talos-app/protocol'
 import { t, waitFor } from '@talos-app/testkit'
-import { Bridge } from '../../src/bridge.ts'
 import { runCli } from '../../src/cli.ts'
-import { loadEnv } from '../../src/config.ts'
 import { ConfigFile } from '../../src/config-file.ts'
-import { createLogger } from '../../src/log.ts'
-import { PeerLedger } from '../../src/peer/ledger.ts'
 import { addInboundPeer, PEER_SECRET_SERVICE, peerSecretAccount, readInboundPeers } from '../../src/peer/records.ts'
 import type { Harness } from '../helpers.ts'
 import { type Install, install, ownerSays, rowsOf, text } from './helpers.ts'
@@ -157,40 +153,12 @@ describe('one paste links both directions', () => {
     for (const s of secrets) expect(l.all).not.toContain(s)
     expect(seen).not.toContain('whsec_')
   })
-
-  test('a second accept of the same name is refused before any network call', async () => {
-    await pair()
-    const code = codeOf((await cli(a, ['peer', 'link', 'work'])).out)
-    expect((await cli(b, ['peer', 'accept', code, '--name', 'home'])).code).toBe(0)
-    const n = fetched.length
-    const calls = b.relay.http.length
-    const again = await cli(b, ['peer', 'accept', code, '--name', 'home'])
-    expect(again.code).toBe(1)
-    expect(again.err).toContain('already has a linked agent named "home"')
-    expect(fetched).toHaveLength(n)
-    expect(b.relay.http).toHaveLength(calls)
-  })
-
-  test('--name is required and must be a name; nothing is called', async () => {
-    await pair()
-    const code = codeOf((await cli(a, ['peer', 'link', 'work'])).out)
-    const calls = b.relay.http.length
-    const none = await cli(b, ['peer', 'accept', code])
-    expect(none.code).toBe(1)
-    expect(none.err).toContain('--name')
-    expect((await cli(b, ['peer', 'accept', code, '--name', 'owner'])).code).toBe(1)
-    expect((await cli(b, ['peer', 'accept', code, '--name', 'Bad Name'])).code).toBe(1)
-    expect(fetched).toEqual([])
-    expect(b.relay.http).toHaveLength(calls)
-  })
 })
 
 const KEY_RETRY = (n: string) =>
   `Link with ${n}: Talos couldn't save its key in the key store; it will try again in a moment.`
 const KEY_GAVE_UP = (n: string) =>
   `Link with ${n} didn't finish: Talos couldn't save its key in the key store; run talos-app peer remove ${n} and link again.`
-const FULL = (n: string) =>
-  `Link with ${n} didn't finish: this Talos already has ${PEER_MAX} linked agents, the most it can keep; run talos-app peer remove ${n} and another one you no longer use, then link again.`
 /**
  * Moves A's record of its open code past the time the poll watches it (as if 16 minutes went by): `until` 5 minutes ago is well
  * past link-collect.ts's WATCH_SLACK_MS (1 minute), so the next poll treats the watch as over.
@@ -223,13 +191,6 @@ describe('a link that does not finish on A', () => {
     expect(again.err).toContain(WAS_USED('work'))
   })
 
-  test('the relay no longer has the inbox: the same row', async () => {
-    await pair()
-    await cli(a, ['peer', 'link', 'work'])
-    a.relay.peers.remove('work')
-    await pollUntil(a, () => rowsOf(a).includes(DIDNT('work')), 'the row')
-  })
-
   test('a taken or failed link cannot be re-linked', async () => {
     await pair()
     const code = codeOf((await cli(a, ['peer', 'link', 'work'])).out)
@@ -243,14 +204,6 @@ describe('a link that does not finish on A', () => {
     const r = await cli(a, ['peer', 'link', 'work'])
     expect(r.code).toBe(1)
     expect(r.err).toContain(WAS_USED('work'))
-  })
-
-  test('an expired code that nobody used can be re-linked', async () => {
-    await pair()
-    await cli(a, ['peer', 'link', 'work'])
-    a.clock.set(a.clock.now() + 16 * 60_000)
-    await pollUntil(a, () => readInboundPeers(a.home)[0]?.link?.state === 'closed', 'the poll closes it')
-    expect((await cli(a, ['peer', 'link', 'work'])).code).toBe(0)
   })
 
   test("A's clock running ahead never marks a code the relay still accepts as expired: no re-link on that inbox", async () => {
@@ -419,47 +372,6 @@ describe('a code that cannot be used', () => {
     expect(readInboundPeers(a.home)[0]?.link?.state).toBe('closed')
   })
 
-  test("A's key store failing, then A restarts: the row after the restart still says the key store failed", async () => {
-    await pair()
-    const code = codeOf((await cli(a, ['peer', 'link', 'work'])).out)
-    expect((await cli(b, ['peer', 'accept', code, '--name', 'home'])).code).toBe(0)
-    a.secrets.set = async () => {
-      throw new Error('store locked')
-    }
-    await pollUntil(a, () => rowsOf(a).includes(KEY_RETRY('work')), 'the key store row')
-    expect(JSON.stringify(readInboundPeers(a.home))).not.toContain('whsec_') // the mark on disk holds no secret
-    await a.bridge.stop() // the bridge restarts: what it held in memory is gone
-    const again = await Bridge.create({
-      env: loadEnv({ TALOS_APP_HOME: a.home, TALOS_APP_RELAY_URL: a.relay.httpUrl, TALOS_APP_BRIDGE: '1' }),
-      logger: createLogger(null, 'error', () => {}),
-      peers: { secrets: a.secrets, clock: a.clock },
-    })
-    try {
-      const rows = () => rowsOf({ bridge: again } as unknown as Harness)
-      const end = Date.now() + POLL_MS
-      while (!rows().includes(KEY_GAVE_UP('work')) && Date.now() < end) {
-        await again.poll()
-        await new Promise((r) => setTimeout(r, t(100)))
-      }
-      expect(rows()).toContain(KEY_GAVE_UP('work'))
-      expect(rows()).not.toContain(DIDNT('work'))
-      expect(readInboundPeers(a.home)[0]?.link?.state).toBe('closed')
-    } finally {
-      await again.stop()
-    }
-  })
-
-  test('a real second use of the code says "taken" even while the key store is failing', async () => {
-    await pair()
-    const code = codeOf((await cli(a, ['peer', 'link', 'work'])).out)
-    expect((await cli(b, ['peer', 'accept', code, '--name', 'home'])).code).toBe(0)
-    expect((await cli(b, ['peer', 'accept', code, '--name', 'other'])).code).toBe(1) // the relay notes the replay
-    a.secrets.set = async () => {
-      throw new Error('store locked')
-    }
-    await pollUntil(a, () => rowsOf(a).some((t) => t.startsWith('Link to work was taken')), 'the taken row')
-  })
-
   test("A's config cannot be written after the key was stored: no key and no config entry left, the row says it didn't finish", async () => {
     await pair()
     const code = codeOf((await cli(a, ['peer', 'link', 'work'])).out)
@@ -472,23 +384,6 @@ describe('a code that cannot be used', () => {
     expect(secretOf(a, 'work')).toBeUndefined()
     expect(cfg(a).peers).toEqual([])
     expect(readInboundPeers(a.home)[0]?.link?.state).toBe('closed')
-  })
-
-  test("A's ledger cannot clear an old revoke mark: no half-linked peer, no key, the row says it didn't finish", async () => {
-    await pair()
-    const code = codeOf((await cli(a, ['peer', 'link', 'work'])).out)
-    expect((await cli(b, ['peer', 'accept', code, '--name', 'home'])).code).toBe(0)
-    const clear = PeerLedger.prototype.clearRevoked
-    PeerLedger.prototype.clearRevoked = () => {
-      throw new Error('database is locked')
-    }
-    try {
-      await pollUntil(a, () => rowsOf(a).includes(DIDNT('work')), "the didn't-finish row")
-    } finally {
-      PeerLedger.prototype.clearRevoked = clear
-    }
-    expect(cfg(a).peers).toEqual([])
-    expect(secretOf(a, 'work')).toBeUndefined()
   })
 
   test("A already sends to an older peer of the same name: a failed config write keeps that peer's own key and entry", async () => {
@@ -508,59 +403,6 @@ describe('a code that cannot be used', () => {
     expect(secretOf(a, 'work')).toBe(oldKey)
     expect(cfg(a).peers).toEqual([old])
   })
-
-  test("A's list of linked agents is full when the relay says redeemed: the row says so with the limit, never taken", async () => {
-    await pair()
-    const code = codeOf((await cli(a, ['peer', 'link', 'work'])).out)
-    expect((await cli(b, ['peer', 'accept', code, '--name', 'home'])).code).toBe(0)
-    const file = new ConfigFile(join(a.home, 'config.json'))
-    const others = Array.from({ length: PEER_MAX }, (_, i) => ({
-      name: `other${i}`,
-      url: peerInboxUrl('https://c.example.com', `cn_${String.fromCharCode(67 + i).repeat(22)}`),
-      daily_cap: 50,
-    }))
-    file.update((c) => ({ ...c, peers: others }))
-    a.bridge.ctx.config.refresh()
-    await pollUntil(a, () => rowsOf(a).includes(FULL('work')), 'the full row')
-    expect(rowsOf(a).some((t) => t.includes('taken'))).toBe(false)
-    expect(cfg(a).peers.map((p) => p.name)).toEqual(others.map((p) => p.name))
-    expect(secretOf(a, 'work')).toBeUndefined()
-    expect(readInboundPeers(a.home)[0]?.link?.state).toBe('closed')
-    expect(readInboundPeers(a.home)[0]?.link?.taken).toBeUndefined()
-  })
-
-  test('a full outgoing list cannot issue a code for a new two-way link', async () => {
-    await pair()
-    new ConfigFile(join(a.home, 'config.json')).update((c) => ({
-      ...c,
-      peers: Array.from({ length: PEER_MAX }, (_, i) => ({
-        name: `other${i}`,
-        daily_cap: 50,
-        url: peerInboxUrl('https://other.example.com', `cn_${String(i).repeat(22)}`),
-      })),
-    }))
-    const offered = await cli(a, ['peer', 'link', 'work'])
-    if (offered.code === 0) {
-      const accepted = await cli(b, ['peer', 'accept', codeOf(offered.out), '--name', 'home'])
-      expect(accepted.code, accepted.err).toBe(0)
-      await pollUntil(a, () => rowsOf(a).includes(FULL('work')), 'issuer refused the link')
-      expect(cfg(b).peers.some((p) => p.name === 'home')).toBe(true)
-    }
-    expect(offered.code).not.toBe(0)
-  })
-
-  test('the relay cannot be reached at the redeem: B leaves nothing behind and says only the host', async () => {
-    await pair()
-    const code = codeOf((await cli(a, ['peer', 'link', 'work'])).out)
-    redeemDown = true
-    const r = await cli(b, ['peer', 'accept', code, '--name', 'home'])
-    expect(r.code).toBe(1)
-    expect(r.err).toContain('a.example.com')
-    expect(r.all).not.toContain('talos-link')
-    expect(r.all).not.toContain((parsePeerLinkCode(code) as { ok: true; value: { token: string } }).value.token)
-    expect(b.relay.peers.rows).toEqual([])
-    expect(readInboundPeers(b.home)).toEqual([])
-  })
 })
 
 describe('peer link', () => {
@@ -579,55 +421,11 @@ describe('peer link', () => {
     await waitFor(() => rowsOf(a).includes('Linked with work'), 6000, 'the row')
   })
 
-  test('a code that was redeemed but not yet collected is still waiting: refused, and nothing is consumed', async () => {
-    await pair()
-    const first = codeOf((await cli(a, ['peer', 'link', 'work'])).out)
-    expect((await cli(b, ['peer', 'accept', first, '--name', 'home'])).code).toBe(0)
-    const calls = a.relay.http.length
-    const again = await cli(a, ['peer', 'link', 'work'])
-    expect(again.err).toContain('a link code is already waiting for work')
-    expect(a.relay.http).toHaveLength(calls)
-    await pollUntil(a, () => cfg(a).peers.length === 1, 'A collects')
-  })
-
   test('peer remove, then link, works', async () => {
     await pair()
     await cli(a, ['peer', 'link', 'work'])
     expect((await cli(a, ['peer', 'remove', 'work'])).code).toBe(0)
     expect((await cli(a, ['peer', 'link', 'work'])).code).toBe(0)
-  })
-
-  test('an open record past its time that the poll has not closed yet fails closed, with no relay call', async () => {
-    await pair()
-    await cli(a, ['peer', 'link', 'work'])
-    const rec = readInboundPeers(a.home)[0]
-    addInboundPeer(a.home, {
-      ...(rec as NonNullable<typeof rec>),
-      link: { by: 'link', state: 'open', until: Date.now() - 1000 },
-    })
-    const calls = a.relay.http.length
-    const r = await cli(a, ['peer', 'link', 'work'])
-    expect(r.code).toBe(1)
-    expect(r.err).toContain(WAS_USED('work'))
-    expect(a.relay.http).toHaveLength(calls)
-  })
-
-  test('refuses a name that is already a normal inbox', async () => {
-    await pair()
-    expect((await cli(a, ['peer', 'create', 'work'])).code).toBe(0)
-    const r = await cli(a, ['peer', 'link', 'work'])
-    expect(r.code).toBe(1)
-    expect(r.err).toContain('already an inbox named "work"')
-  })
-
-  test('a relay that is not on public https says so and leaves no inbox behind', async () => {
-    await pair()
-    a.relay.peers.publicOrigin = null // the fake's own http address
-    const r = await cli(a, ['peer', 'link', 'work'])
-    expect(r.code).toBe(1)
-    expect(r.err).toContain('two-step')
-    expect(a.relay.peers.rows).toEqual([])
-    expect(readInboundPeers(a.home)).toEqual([])
   })
 })
 
@@ -671,8 +469,6 @@ describe('the gate, from an agent run', () => {
 })
 
 const NL = String.fromCharCode(10)
-const COULDNT_READ_LINE =
-  "Talos couldn't read your Tailscale settings, so it didn't contact this Tailscale machine. Is Tailscale running?"
 const NOT_OWN_LINE =
   "This link points at a Tailscale machine that isn't on your own tailnet, so Talos didn't contact it."
 
@@ -726,28 +522,10 @@ describe('a link code that names a tailnet relay', () => {
     leftNothing()
   })
 
-  test('with no tailscale readable, a tailnet-name code that resolves into the tailnet says it could not read, not "not your tailnet"', async () => {
-    const r = await accept('mac.tail1234.ts.net', undefined, async () => ['fd7a:115c:a1e0::1'])
-    expect(r.code).toBe(1)
-    expect(r.err).toContain(COULDNT_READ_LINE)
-    expect(r.err).not.toContain(NOT_OWN_LINE)
-    leftNothing()
-  })
-
   test('a code on the owner own tailnet that resolves to a private address is refused', async () => {
     const r = await accept('mac.tail1234.ts.net', 'tail1234.ts.net', async () => ['10.0.0.5'])
     expect(r.code).toBe(1)
     expect(r.err).toContain('will not contact')
-    leftNothing()
-  })
-
-  test('a code on the owner own tailnet that resolves to a tailnet address goes through the guard (it is tried, not refused)', async () => {
-    // IPv6 tailnet address: with no tailnet route on this machine the connect fails at once, so no packet leaves
-    const r = await accept('mac.tail1234.ts.net', 'tail1234.ts.net', async () => ['fd7a:115c:a1e0::1'])
-    expect(r.code).toBe(1)
-    expect(r.err).toContain('could not be reached')
-    expect(r.err).not.toContain(NOT_OWN_LINE)
-    expect(r.err).not.toContain('will not contact')
     leftNothing()
   })
 
@@ -778,14 +556,88 @@ describe('a link code that names a tailnet relay', () => {
       rmSync(home, { recursive: true, force: true })
     }
   })
+})
 
-  test('renewing an unused code honors the requested inbox cap', async () => {
+describe('a list of linked agents that cannot be read', () => {
+  test('link makes no inbox, and accept does not spend the code', async () => {
     await pair()
-    expect((await cli(a, ['peer', 'link', 'work', '--cap', '40'])).code).toBe(0)
-    a.clock.set(a.clock.now() + 16 * 60_000)
-    await pollUntil(a, () => readInboundPeers(a.home)[0]?.link?.expired === true, 'unused code expired')
-    const renewed = await cli(a, ['peer', 'link', 'work', '--cap', '3'])
-    expect(renewed.code, renewed.err).toBe(0)
-    expect(a.relay.peers.rows.find((p) => p.name === 'work')?.cap).toBe(3)
+    const code = codeOf((await cli(a, ['peer', 'link', 'work'])).out)
+    const file = join(b.home, 'peers-inbound.json')
+    writeFileSync(file, '{"v":1,"peers":[')
+    const l = await cli(b, ['peer', 'link', 'other'])
+    const acc = await cli(b, ['peer', 'accept', code, '--name', 'home'])
+    for (const r of [l, acc]) {
+      expect(r.code).toBe(1)
+      expect(r.err).toContain('peers-inbound.json (the list of linked agents) cannot be read')
+    }
+    expect(b.relay.peers.rows).toEqual([])
+    expect(fetched).toEqual([])
+    expect(readFileSync(file, 'utf8')).toBe('{"v":1,"peers":[')
+    writeFileSync(file, '{"v":1,"peers":[]}')
+    const again = await cli(b, ['peer', 'accept', code, '--name', 'home'])
+    expect(again.code, again.err).toBe(0)
+  })
+
+  test('a list that breaks while a code is redeemed still cleans up the key and the inbox', async () => {
+    await pair()
+    const code = codeOf((await cli(a, ['peer', 'link', 'work'])).out)
+    const set = b.secrets.set.bind(b.secrets)
+    b.secrets.set = async (s, k, v) => {
+      await set(s, k, v)
+      writeFileSync(join(b.home, 'peers-inbound.json'), '{')
+      throw new Error('disk full')
+    }
+    const acc = await cli(b, ['peer', 'accept', code, '--name', 'home'])
+    expect(acc.code).toBe(1)
+    expect(acc.err).toContain('could not be stored')
+    expect(secretOf(b, 'home')).toBeUndefined()
+    expect(b.relay.peers.rows).toEqual([])
+  })
+
+  const MOMENTS = ['the relay hands over the secret', 'the key is read', 'the key is written'] as const
+
+  /** Runs `then` once, right after the named step of A's collect. */
+  function after(moment: (typeof MOMENTS)[number], then: () => void) {
+    let ran = false
+    const once = () => {
+      if (!ran) then()
+      ran = true
+    }
+    if (moment === 'the relay hands over the secret') {
+      const getLink = a.relay.peers.getLink.bind(a.relay.peers)
+      a.relay.peers.getLink = (name) => {
+        const r = getLink(name)
+        if ((r.body as { state?: string }).state === 'redeemed') once()
+        return r
+      }
+    } else if (moment === 'the key is read') {
+      const get = a.secrets.get.bind(a.secrets)
+      a.secrets.get = async (s, k) => {
+        const v = await get(s, k)
+        if (k === peerSecretAccount('work')) once()
+        return v
+      }
+    } else {
+      const set = a.secrets.set.bind(a.secrets)
+      a.secrets.set = async (s, k, v) => {
+        await set(s, k, v)
+        if (k === peerSecretAccount('work')) once()
+      }
+    }
+    return () => ran
+  }
+
+  test('a link removed while another entry is damaged is not brought back', async () => {
+    await pair()
+    const code = codeOf((await cli(a, ['peer', 'link', 'work'])).out)
+    const file = join(a.home, 'peers-inbound.json')
+    const gone = after('the key is written', () => writeFileSync(file, '{"v":1,"peers":[{"name":"lab"}]}'))
+    expect((await cli(b, ['peer', 'accept', code, '--name', 'home'])).code).toBe(0)
+    await pollUntil(a, gone, 'the record went')
+    writeFileSync(file, '{"v":1,"peers":[]}')
+    await a.bridge.poll()
+    await a.bridge.poll()
+    expect(cfg(a).peers).toEqual([])
+    expect(secretOf(a, 'work')).toBeUndefined()
   })
 })

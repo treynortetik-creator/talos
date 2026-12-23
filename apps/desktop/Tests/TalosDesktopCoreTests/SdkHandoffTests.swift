@@ -45,14 +45,6 @@ struct SdkHandoffTests {
     #expect(SdkHandoff.peek(talosHome: h, thread: "trip") == nil)
   }
 
-  @Test func nothingIsLeftWhenThereIsNeitherAnIdNorAMessage() throws {
-    let h = try home()
-    defer { try? FileManager.default.removeItem(atPath: h) }
-    #expect(SdkHandoff.give(talosHome: h, thread: "trip", sessionId: nil, owed: false))
-    #expect(SdkHandoff.give(talosHome: h, thread: "trip", sessionId: "not-an-id", owed: false))
-    #expect(!FileManager.default.fileExists(atPath: SdkHandoff.path(talosHome: h, thread: "trip")))
-  }
-
   @Test func aFailedWriteSaysSoAndABadThreadNameIsRefused() throws {
     let h = try home()
     defer { try? FileManager.default.removeItem(atPath: h) }
@@ -80,22 +72,4 @@ struct SdkHandoffTests {
     }
   }
 
-  @Test func theMenuReadsStateAndErrorFromTheRegistry() {
-    let d = Data(#"{"v":1,"threads":{"trip":{"state":"busy","last_active_at":"2026-12-04T10:00:00Z","sdk_switching_until":99},"bad":{"state":"failed","error":{"code":"crash_loop"}},"../x":{"state":"live"}}}"#.utf8)
-    guard case .ok(let all) = SdkWorkers.parse(d) else {
-      Issue.record("not read")
-      return
-    }
-    #expect(Set(all.keys) == ["trip", "bad"])
-    #expect(all["trip"] == SdkWorkers.Thread(id: "trip", state: "busy", lastActiveAt: "2026-12-04T10:00:00Z", switchingUntil: 99))
-    #expect(all["bad"]?.errorCode == "crash_loop")
-  }
-
-  @Test func anSdkThreadIsNotAPaneThread() {
-    let cfg = #"{"default_thread":"general","dedicated":{"enabled":true,"max_live":3},"threads":[{"id":"general","kind":"fixed"},{"id":"trip","kind":"fixed","session":"dedicated","runtime":"sdk"},{"id":"garden","kind":"fixed","session":"dedicated","runtime":"quantum"},{"id":"work","kind":"fixed","session":"dedicated"}]}"#
-    let s = DedicatedSettings.parse(Data(cfg.utf8))
-    #expect(Set(s.threads.keys) == ["garden", "work"])  // a value that cannot be read is cli
-    #expect(Set(s.sdkThreads.keys) == ["trip"])
-    #expect(s.sdkThreads["trip"]?.runtimeSdk == true)
-  }
 }

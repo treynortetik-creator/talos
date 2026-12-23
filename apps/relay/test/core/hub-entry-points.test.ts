@@ -190,6 +190,8 @@ describe('hub entry points, app socket', () => {
         'schedule.run_now',
         'schedules.list',
         'search.query',
+        'secret.give',
+        'secret.keys',
         'session.control',
         'speak.request',
         'term.close',
@@ -201,6 +203,7 @@ describe('hub entry points, app socket', () => {
         'thread.trace.request',
         'undo.request',
         'voice.local',
+        'waiting.request',
       ].filter((t) => (signedTypes as string[]).includes(t)),
     )
     untouched(rp, seq)

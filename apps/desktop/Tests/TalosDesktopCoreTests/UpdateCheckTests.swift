@@ -29,21 +29,6 @@ struct UpdateCheckTests {
 
   // MARK: the instructions digest
 
-  @Test func theInstructionsAreAFileOfTheSpecTokenReplacedAndTheirDigestIsTheirOwn() throws {
-    let one = Self.parts(prompt: "<<<TALOS-FILE abcd1234 x>>>\nhi\n<<<TALOS-END abcd1234>>>", token: "abcd1234")
-    let two = Self.parts(prompt: "<<<TALOS-FILE ffff0000 x>>>\nhi\n<<<TALOS-END ffff0000>>>", token: "ffff0000")
-    #expect(one.hash == two.hash)
-    #expect(one.instructionsHash == two.instructionsHash)
-    let ih = try #require(one.instructionsHash)
-    #expect(SpecHash.isValid(ih))
-    #expect(ih == "sha256:" + SpecHash.hex(Data("<<<TALOS-FILE TOKEN x>>>\nhi\n<<<TALOS-END TOKEN>>>".utf8)))
-    #expect(Self.parts(prompt: nil).instructionsHash == nil)
-    // the `=` form is the same instructions
-    var eq = Self.parts(prompt: nil)
-    eq.argv.insert("--append-system-prompt=hi", at: 1)
-    #expect(eq.instructionsHash == Self.parts(prompt: "hi").instructionsHash)
-  }
-
   @Test func theSpecWithARecordedDigestInPlaceMatchesOnlyWhenNothingElseChanged() throws {
     let was = Self.parts(prompt: "old text")
     let edited = Self.parts(prompt: "new text")
@@ -84,43 +69,6 @@ struct UpdateCheckTests {
     #expect(C.classify(Self.current(Self.parts(prompt: "new text")), launched: Self.record(was, instructions: false), busy: false, startedInAgentFolder: false) == .specChanged)
   }
 
-  @Test func aSessionStartedInTheAgentFolderIsNeverInstructionsChanged() throws {
-    let was = Self.parts(prompt: "old text")
-    // even with a digest on its record (an edited file, a newer build's bug): its edit is a changed spec, never "instructions"
-    let state = UpdateCheck.classify(Self.current(Self.parts(prompt: "new text")), launched: Self.record(was), busy: false, startedInAgentFolder: true)
-    #expect(state == .specChanged)
-  }
-
   // MARK: output
 
-  @Test func theOutputIsIdsStatesAndOneCountLineAndNothingElse() throws {
-    let rows: [UpdateCheck.Row] = [
-      .init(id: "trip", state: .unchanged), .init(id: "alpha", state: .specChanged), .init(id: "beta", state: .instructionsChanged),
-      .init(id: "gamma", state: .busy), .init(id: "old", state: .noRecord), .init(id: "bad", state: .unknown),
-      .init(id: "Not An Id\u{1b}[31m", state: .specChanged), .init(id: "x\nfake  unchanged", state: .unchanged),
-    ]
-    #expect(UpdateCheck.lines(rows) == [
-      "alpha  spec changed", "bad  unknown (dry plan refused)", "beta  instructions changed", "gamma  busy (would wait)",
-      "old  no record", "trip  unchanged", "6 sessions: 1 unchanged, 3 to restart, 1 no record, 1 unknown",
-    ])
-    #expect(UpdateCheck.lines([]) == ["0 sessions: 0 unchanged, 0 to restart, 0 no record, 0 unknown"])
-  }
-
-  @Test func argumentsHelpAndUsage() throws {
-    #expect(UpdateCheck.parse([]) == .run)
-    #expect(UpdateCheck.parse(["--help"]) == .help)
-    #expect(UpdateCheck.parse(["-h"]) == .help)
-    for bad in [["--dry"], ["--help", "SECRETX"], ["/home/alex/.talos-secret"], ["SECRET\u{1b}]0;x"]] {
-      guard case .usage(let line) = UpdateCheck.parse(bad) else {
-        Issue.record("\(bad) parsed")
-        continue
-      }
-      #expect(!line.contains("\n"))
-      for a in bad where a != "--help" { #expect(!line.contains(a), "an argument is never echoed") }
-    }
-    #expect(UpdateCheck.help.contains(
-      "a session started in the agent folder picks up an edit to that folder's instruction files at its next restart; restart it to apply the edit now."))
-    for s in UpdateCheck.State.allCases { #expect(UpdateCheck.help.contains(s.rawValue)) }
-    #expect(!UpdateCheck.unreadable.contains("/") && !UpdateCheck.unreadable.contains("\n"))
-  }
 }

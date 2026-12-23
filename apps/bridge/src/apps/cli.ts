@@ -13,6 +13,7 @@ import { escapeForTerminal, type ListenFn, runLogin } from './direct-oauth.ts'
 import { HOOK_MARKER, installHookSettings } from './hooks.ts'
 import { type ServerSecrets, serverIdOf } from './keychain.ts'
 import { appPaths } from './paths.ts'
+import { noteRevoke, revokeMatches } from './revoke-log.ts'
 import { type McpStatusSource, runScan, ScanStop } from './scan.ts'
 
 export type AppsCliDeps = {
@@ -27,6 +28,15 @@ export type AppsCliDeps = {
   resolveHost?: (host: string) => Promise<string[]>
   fetch?: typeof fetch
   confirm?: (q: string) => Promise<boolean>
+}
+
+/**
+ * Writes the catalog again with a new revision. A running bridge watches the file and then drops its open connections, which
+ * still hold the sign-in the Keychain had before. Read fresh: a scan may have written while this command waited.
+ */
+function tellBridge(P: ReturnType<typeof appPaths>): void {
+  const c = readCatalog(P)
+  if (c.ok && c.catalog) writeCatalog(P, { ...c.catalog, rev: c.catalog.rev + 1 })
 }
 
 const yes = (a: string) => /^y(es)?$/i.test(a.trim())
@@ -166,32 +176,40 @@ export async function cmdApps(env: BridgeEnv, argv: string[], io: CliIO, deps: A
         io.err('usage: talos-app apps revoke <server|key-prefix>')
         return 2
       }
+      // noted first, whatever the catalog says: a scan that is open may hold an approval the catalog does not have yet
+      let noted = true
+      try {
+        noteRevoke(P, target)
+      } catch {
+        noted = false
+        io.err(
+          `talos-app: could not write ${P.revokeLog}. If a scan is open, run this again when it has finished: it may approve the app.`,
+        )
+      }
+      const openScan = 'If you just approved it in a scan that is still open, it is turned off when that scan finishes.'
       const c = readCatalog(P)
       if (!c.ok || !c.catalog) {
         io.err('talos-app: no usable catalog')
+        if (c.ok && noted) io.err(openScan)
         return 1
       }
       const cat = structuredClone(c.catalog)
       let n = 0
       for (const s of cat.servers)
         for (const r of s.resources)
-          if (
-            (s.server === target ||
-              `${s.server}@${s.source}` === target ||
-              (target.length >= 6 && r.approval_key.startsWith(target))) &&
-            r.state === 'approved'
-          ) {
+          if (revokeMatches(target, s.server, s.source, r.approval_key) && r.state === 'approved') {
             r.state = 'declined'
             n++
           }
       if (n === 0) {
         io.err(`talos-app: nothing approved matches ${escapeForTerminal(target)}`)
+        if (noted) io.err(openScan)
         return 1
       }
       cat.rev += 1
       writeCatalog(P, cat)
       io.out(`Revoked ${n} app(s). A running bridge closes their views within a few seconds.`)
-      return 0
+      return noted ? 0 : 1
     }
     case 'strict': {
       const v = rest[0]
@@ -225,7 +243,14 @@ export async function cmdApps(env: BridgeEnv, argv: string[], io: CliIO, deps: A
       const id = serverIdOf(server.server, server.source)
       const secrets = await loadSecrets(env, deps)
       if (sub === 'logout') {
-        await secrets.logout(id)
+        try {
+          await secrets.logout(id)
+          // an `apps login` in another terminal may have stored its sign-in meanwhile. One that stores it after this look finds
+          // the settings gone and removes it itself (below).
+          if (await secrets.loadOauth(id)) await secrets.logout(id)
+        } finally {
+          tellBridge(P) // also after a partial failure: part of the sign-in may be gone
+        }
         io.out(
           `Signed out of ${escapeForTerminal(server.server)}. Its app-only buttons now need sign-in; its no-tap calls ask each time until the next apps scan.`,
         )
@@ -260,6 +285,12 @@ export async function cmdApps(env: BridgeEnv, argv: string[], io: CliIO, deps: A
         io.err(`talos-app: sign-in stopped: ${r.reason}`)
         return 1
       }
+      if (!(await secrets.loadConfig(id))) {
+        await secrets.logout(id)
+        io.err('talos-app: sign-in stopped: you signed out while it was open; run apps scan, then apps login')
+        return 1
+      }
+      tellBridge(P)
       io.out(`Signed in to ${escapeForTerminal(server.server)}. Tokens are in your login Keychain.`)
       return 0
     }

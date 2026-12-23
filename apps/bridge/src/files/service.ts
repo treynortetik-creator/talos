@@ -15,7 +15,8 @@
 //     the folder, or to .env inside it, passes every path check, so a file with more than one name is not shown);
 //   - reads go through the thread pool (a file iCloud still has to download, or a stalled network disk, never freezes the
 //     bridge), at most MAX_BUSY at once, and an answer past the time limit stops the work (no upload after a timeout);
-//   - a text read is capped per answer and in all; a listing is cut to fit one frame; an image or PDF is uploaded only under its cap.
+//   - a ZIP shows the names in its own list of files (zip-directory.ts), never a hidden one; nothing in it is unpacked;
+//   - a text read is capped per answer and in all; a listing is cut to fit one frame; an image, PDF or Office file is uploaded only under its cap.
 // Every refusal is the same sentence, for a missing path and a refused one alike, whatever the disk said: no oracle.
 //
 // ACCEPTED LIMIT (as for the folder picker and safe-open.ts): a listing reads the folder by name. A writer in the folder who
@@ -31,13 +32,16 @@ import {
   FILES_IMAGE_MAX,
   FILES_LIST_MAX,
   FILES_NAME_MAX,
+  FILES_OFFICE_MAX,
   FILES_PDF_MAX,
   FILES_TEXT_CHUNK,
   FILES_TEXT_MAX,
   FILES_TIME_MS,
   FILES_WORDING,
+  FILES_ZIP_ENTRIES_MAX,
   type FilesEntryT,
   FilesPath,
+  type FilesZipEntryT,
   type FrameOf,
   filesNameHidden,
   filesPathParts,
@@ -46,6 +50,7 @@ import { foldPath } from '../folders/service.ts'
 import { LEAD_MARKER } from '../lead/init.ts'
 import { openLooked, openResolvedNoFollow, readRegularFile } from '../safe-open.ts'
 import { ReadError } from '../v2-seams.ts'
+import { listZip, ZipError } from './zip-directory.ts'
 
 export type FilesDeps = {
   /** The folder of a thread, or null for a thread the Mac does not know. */
@@ -58,6 +63,7 @@ export type FilesDeps = {
   textMax?: number
   imageMax?: number
   pdfMax?: number
+  officeMax?: number
   timeMs?: number
   /** Entries looked at in one folder before the listing stops and says it is partial (default SCAN_MAX). */
   scanMax?: number
@@ -91,15 +97,21 @@ const IMAGE_MIME: Record<string, string> = {
   '.webp': 'image/webp',
   '.heic': 'image/heic',
 }
-/** Word, Excel and PowerPoint files (and their open-format cousins): named for what they are, never uploaded. */
-const OFFICE_EXT = new Set(['.docx', '.xlsx', '.pptx', '.doc', '.xls', '.ppt', '.odt', '.ods', '.odp'])
+/** Word, Excel and PowerPoint files the app can read: uploaded like a PDF. */
+const OFFICE_MIME: Record<string, string> = {
+  '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  '.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  '.pptx': 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+}
+/** Their older and open-format cousins, which the app cannot read: named for what they are, never uploaded. */
+const OFFICE_OTHER_EXT = new Set(['.doc', '.xls', '.ppt', '.odt', '.ods', '.odp'])
 /** The most JSON one answer carries, well under a frame (MAX_FRAME_BYTES = 256 KiB) with room for the rest of it. */
 const ANSWER_JSON_MAX = 200 * 1024
 /** Requests worked on at once; more are told the folder is slow. Each holds at most one handle and one chunk. */
 const MAX_BUSY = 4
 /** Work still out after its answer was given (a disk call that has not come back); past this, new requests wait. */
 const MAX_LINGERING = 8
-/** An image or PDF upload that takes longer than this is given up on, so the work behind a read always ends. */
+/** An image, PDF or Office upload that takes longer than this is given up on, so the work behind a read always ends. */
 const UPLOAD_MS = 30_000
 /** How long a finished image upload is reused for the same bytes, and how many are remembered. */
 const UPLOAD_KEEP_MS = 60 * 60_000
@@ -152,6 +164,32 @@ export class FilesService {
 
   private refuse(): never {
     throw new ReadError('bad_frame', FILES_WORDING.refused)
+  }
+
+  /** How a file with this extension is shown from an upload (its cap, and the words past it), or null for any other file. */
+  private previewOf(ext: string) {
+    const W = FILES_WORDING
+    if (ext === '.pdf')
+      return {
+        kind: 'pdf',
+        mime: 'application/pdf',
+        max: this.d.pdfMax ?? FILES_PDF_MAX,
+        tooBig: W.pdfTooBig,
+        older: W.binary,
+      }
+    const office = OFFICE_MIME[ext]
+    if (office)
+      return {
+        kind: 'office',
+        mime: office,
+        max: this.d.officeMax ?? FILES_OFFICE_MAX,
+        tooBig: W.officeTooBig,
+        older: W.office,
+      }
+    const image = IMAGE_MIME[ext]
+    if (image)
+      return { kind: 'image', mime: image, max: this.d.imageMax ?? FILES_IMAGE_MAX, tooBig: W.tooBig, older: null }
+    return null
   }
 
   /**
@@ -476,13 +514,12 @@ export class FilesService {
         if (!oneName) this.refuse()
         const base = { thread_id: f.thread_id, path: f.path, size: st.size, mtime: st.mtime.toISOString() }
         const ext = extname(real).toLowerCase()
-        if (OFFICE_EXT.has(ext)) return { ...base, kind: 'binary', truncated: false, message: FILES_WORDING.office }
-        const isPdf = ext === '.pdf'
-        const mime = isPdf ? 'application/pdf' : IMAGE_MIME[ext]
-        if (mime) {
-          const kind = isPdf ? 'pdf' : 'image'
-          if (st.size > (isPdf ? (this.d.pdfMax ?? FILES_PDF_MAX) : (this.d.imageMax ?? FILES_IMAGE_MAX)))
-            return { ...base, kind, truncated: false, message: isPdf ? FILES_WORDING.pdfTooBig : FILES_WORDING.tooBig }
+        if (OFFICE_OTHER_EXT.has(ext))
+          return { ...base, kind: 'binary', truncated: false, message: FILES_WORDING.officeOther }
+        const show = this.previewOf(ext)
+        if (show) {
+          const { kind, mime } = show
+          if (st.size > show.max) return { ...base, kind, truncated: false, message: show.tooBig }
           // the bytes live only in here: a try that joins another's upload keeps none of them while it waits
           const up = await (async () => {
             const bytes = await readAt(fd, 0, st.size, stop)
@@ -495,11 +532,13 @@ export class FilesService {
             stop.release?.()
           }
           const media = await withinMs(up.p, UPLOAD_MS, this.d.timers ?? realTimers)
-          // a PDF also carries the plain words: an app from before PDFs shows a binary file, with no media, and would say "pick a file"
-          return { ...base, kind, truncated: false, ...(isPdf ? { message: FILES_WORDING.binary } : {}), media }
+          // `older` is for an app from before this kind: it shows a binary file, with no media, and would say "pick a file"
+          return { ...base, kind, truncated: false, ...(show.older ? { message: show.older } : {}), media }
         }
-        if ((await readAt(fd, 0, Math.min(8192, st.size), stop)).includes(0))
+        if ((await readAt(fd, 0, Math.min(8192, st.size), stop)).includes(0)) {
+          if (ext === '.zip') return { ...base, ...(await zipAnswer(st.size, jsonBytes(base), fd, stop)) }
           return { ...base, kind: 'binary', truncated: false, message: FILES_WORDING.binary }
+        }
         let end = Math.min(st.size, this.d.textMax ?? FILES_TEXT_MAX)
         if (end < st.size) {
           // the preview cap, not the end of the file: when it falls inside a character, the preview ends at that character's start
@@ -537,6 +576,31 @@ export class FilesService {
         close()
       }
     })
+  }
+}
+
+/** What is inside the open ZIP: as many of its files as fit in one answer, or a sentence when its list can't be read. */
+async function zipAnswer(size: number, baseBytes: number, fd: number, stop: Stop) {
+  try {
+    const { entries, odd } = await listZip(size, (pos, len) => readAt(fd, pos, len, stop))
+    const shown: FilesZipEntryT[] = []
+    let bytes = baseBytes
+    for (const e of entries.slice(0, FILES_ZIP_ENTRIES_MAX)) {
+      bytes += jsonBytes(e) + 1
+      if (bytes > ANSWER_JSON_MAX) break
+      shown.push(e)
+    }
+    // the plain words are for an app from before ZIPs, which shows a binary file (as for a PDF)
+    return {
+      kind: 'zip',
+      truncated: false,
+      entries: shown,
+      more: entries.length - shown.length + odd,
+      message: FILES_WORDING.binary,
+    }
+  } catch (e) {
+    if (!(e instanceof ZipError)) throw e
+    return { kind: 'binary', truncated: false, message: FILES_WORDING[e.problem] }
   }
 }
 

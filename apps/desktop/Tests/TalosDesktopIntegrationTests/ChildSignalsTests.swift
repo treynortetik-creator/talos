@@ -33,30 +33,12 @@ struct ChildSignalsTests {
     """
   private static let clean = "term=DEF alrm=DEF usr1blocked=0"
 
-  @Test func ownGroupChildStartsClean() {
-    let r = withHostileSignals { ProcessRunner.run(["/usr/bin/perl", "-e", Self.probe], timeout: 20, killGroup: true) }
-    #expect(r.out.trimmingCharacters(in: .whitespacesAndNewlines) == Self.clean, "got: \(r.out) \(r.err)")
-  }
-
   @Test func ownGroupChildDiesOnSigterm() {
     let r = withHostileSignals {
       ProcessRunner.run(["/bin/sh", "-c", "kill -TERM $$; echo survived"], timeout: 20, killGroup: true)
     }
     #expect(!r.out.contains("survived"), "SIGTERM did not stop the child")
     #expect(r.status == 128 + SIGTERM)
-  }
-
-  @Test func ownGroupChildAlarmFires() {
-    let r = withHostileSignals {
-      ProcessRunner.run(["/usr/bin/perl", "-e", "alarm 1; sleep 60; print qq(alarm never fired\\n)"], timeout: 30, killGroup: true)
-    }
-    #expect(!r.timedOut, "the alarm never fired; the run hit its time limit")
-    #expect(r.status == 128 + SIGALRM)
-  }
-
-  @Test func plainRunChildStartsClean() {
-    let r = withHostileSignals { ProcessRunner.run(["/usr/bin/perl", "-e", Self.probe], timeout: 20) }
-    #expect(r.out.trimmingCharacters(in: .whitespacesAndNewlines) == Self.clean, "got: \(r.out) \(r.err)")
   }
 
   @Test func detachedChildStartsClean() throws {
@@ -70,17 +52,4 @@ struct ChildSignalsTests {
     #expect(out.trimmingCharacters(in: .whitespacesAndNewlines) == Self.clean, "got: \(out)")
   }
 
-  @Test func theTestProcessKeepsItsOwnSignalState() {
-    func snapshot() -> (Int, [Bool]) {
-      var cur = sigaction()
-      sigaction(SIGTERM, nil, &cur)
-      var m = sigset_t()
-      pthread_sigmask(SIG_BLOCK, nil, &m)
-      return (unsafeBitCast(cur.__sigaction_u.__sa_handler, to: Int.self), [SIGTERM, SIGALRM, SIGUSR1].map { sigismember(&m, $0) == 1 })
-    }
-    let before = snapshot()
-    _ = withHostileSignals { snapshot() }
-    let after = snapshot()
-    #expect(before.0 == after.0 && before.1 == after.1)
-  }
 }

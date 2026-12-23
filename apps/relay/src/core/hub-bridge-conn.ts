@@ -11,15 +11,17 @@ import {
   WS_CLOSE,
 } from '@talos-app/protocol'
 import { bridgeKeyActive, verifyBridgeHello } from '../auth/contract.ts'
+import { noteBridgeSeen } from './bridge-seen.ts'
 import { type BridgeFeatures, noteBridgeMain } from './features.ts'
-import { errName, type HubTimers } from './hub-helpers.ts'
-import type { BridgeConn, Conn, HubDeps } from './hub-types.ts'
+import { errName, type HubTimers, runHooks } from './hub-helpers.ts'
+import type { AppConn, BridgeConn, Conn, HubDeps } from './hub-types.ts'
 import { HANDSHAKE_MS } from './hub-types.ts'
 import { mkFrame } from './util.ts'
 
 /** What the bridge-socket handlers use of Hub, and nothing else. Hub builds it in its constructor. */
 export type BridgeConnCtx = {
   d: HubDeps
+  apps: Map<string, AppConn>
   bridgeFeatures: BridgeFeatures
   isStopped(): boolean
   timers: HubTimers
@@ -44,6 +46,7 @@ export type BridgeConnCtx = {
   sendBridge(frame: Record<string, unknown>): void
   ready(forApp: boolean, bridgeFeatures?: readonly string[]): Record<string, unknown>
   broadcastPresence(): void
+  sendCatchup(a: AppConn, since: number): void
   resendAllUnconsumed(): void
   resetStaleStatuses(): void
   clearQueuedTimers(): void
@@ -95,6 +98,7 @@ export const bridgeConnFrames = {
       refused: false,
       closed: false,
       keyId: '',
+      since: 0,
       lastInbound: this.d.clock.now(),
       handshake: null,
       features: [],
@@ -131,12 +135,19 @@ export const bridgeConnFrames = {
         this.timers.cancel(b.handshake)
         if (this.getBridge() === b) {
           this.setBridge(null)
-          this.d.store.setState('bridge_last_seen', String(this.d.clock.now()))
-          this.clearQueuedTimers()
-          this.resetStaleStatuses()
-          this.bridgeGone()
-          this.broadcastPresence()
-          this.armSessionStopped()
+          // Each on its own: a store that takes no writes (a full disk) must not keep the apps from hearing the Mac went away.
+          runHooks(
+            [
+              () => noteBridgeSeen(this.d.store, this.d.clock.now()),
+              () => this.clearQueuedTimers(),
+              () => this.resetStaleStatuses(),
+              () => this.bridgeGone(),
+              () => this.broadcastPresence(),
+              () => this.armSessionStopped(),
+            ],
+            this.d.log,
+            'bridge close step failed',
+          )
         }
       },
     }
@@ -207,7 +218,7 @@ export const bridgeConnFrames = {
       if (Number.isFinite(skew) && Math.abs(skew) > 120_000)
         this.d.log.warn({ skew_s: Math.round(skew / 1000) }, "the Mac's clock is off; card expiry follows the relay's")
       this.bridgeFeatures.onHello(frame.client.features ?? [], new Date(this.d.clock.now()).toISOString())
-      return bridgeConnFrames.bridgeHello.call(this, b, res.keyId, frame.client.features ?? [])
+      return bridgeConnFrames.bridgeHello.call(this, b, res.keyId, frame.client.features ?? [], frame.seen_seq)
     }
     // The key was checked at hello; it is checked again on every frame (from memory), so a socket opened with a key that has
     // since been rotated out ends at its next frame. The grace is for HTTP calls in flight, not for sockets. It ends with 1012
@@ -218,9 +229,10 @@ export const bridgeConnFrames = {
     await this.runBridgeHandlers(b.keyId, frame, raw)
   },
 
-  bridgeHello(this: BridgeConnCtx, b: BridgeConn, keyId: string, features: string[]): void {
+  bridgeHello(this: BridgeConnCtx, b: BridgeConn, keyId: string, features: string[], seenSeq?: number): void {
     b.authed = true
     b.keyId = keyId
+    b.since = this.d.clock.now()
     b.features = features
     this.timers.cancel(b.handshake)
     const old = this.getBridge()
@@ -235,13 +247,24 @@ export const bridgeConnFrames = {
     } else this.setSuperseded(false)
     this.setBridge(b)
     this.resetSessionStopped()
-    this.d.store.setState('bridge_last_seen', String(this.d.clock.now()))
+    noteBridgeSeen(this.d.store, this.d.clock.now())
     // The relay may have restarted while the bridge was down: no 'working' row survives a new bridge.
     this.resetStaleStatuses()
     // nor Main's state from the last one: a new bridge says its own in its first beat (no stale sign-in banner meanwhile)
     noteBridgeMain(this.d.store, undefined)
-    b.conn.send(JSON.stringify(this.ready(false, features)))
+    // Before `ready` and before anything new is stored for this bridge: from here on no number is handed out twice.
+    const wentBack = this.d.store.wentBack.onBridgeHello(seenSeq)
+    if (wentBack)
+      this.d.log.warn(
+        wentBack,
+        'the relay database is older than what the Mac has seen (a backup was put back?): the numbering goes on past it',
+      )
+    this.sendBridge(this.ready(false, features))
     this.broadcastPresence()
+    // phones that were back before the Mac, with a number from the lost stretch: nothing could tell until now
+    if (wentBack)
+      for (const a of this.apps.values())
+        if (a.authed && !a.limited && a.helloSeq > wentBack.from_seq) this.sendCatchup(a, wentBack.from_seq)
     this.resendAllUnconsumed()
   },
 }

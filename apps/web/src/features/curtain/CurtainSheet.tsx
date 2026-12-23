@@ -2,12 +2,15 @@
 // thread's menu (desktop) or its agent drawer (phone), loads older items when scrolled to the top, follows the newest while the owner is
 // at the bottom, and keeps asking for new ones while it is open (useCurtain.ts). Owner-visible words only: no raw JSON.
 import { type ReactElement, type ReactNode, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { placeWords, useHost } from '../../lib/hostWords.ts'
 import { cn } from '../../ui/cn.ts'
 import { IconClose } from '../../ui/icons.tsx'
 import { Button, Sheet, SheetClose, SheetContent, SheetDescription, SheetTitle, SheetTrigger } from '../../ui/index.ts'
 import { ScrollRegion } from '../../ui/ScrollRegion.tsx'
+import { ShowDetails } from '../../ui/ShowDetails.tsx'
 import { PHONE_QUERY } from '../phone/PhoneChrome.tsx'
 import { useMediaQuery } from '../settings/useMedia.ts'
+import { useAgentName } from '../threads/useThreads.ts'
 import { type Chip, type Row, type RowKind, toRows } from './logic.ts'
 import { useCurtain } from './useCurtain.ts'
 
@@ -41,6 +44,10 @@ function time(at: string): string {
 }
 
 export function CurtainRow({ row }: { row: Row }) {
+  const host = useHost()
+  // only Talos's own labels name the computer: what the owner or the agent wrote stays as written
+  const label =
+    row.kind === 'tool' || row.kind === 'result' || row.kind === 'ask' ? placeWords(row.label, host) : row.label
   const quiet = row.kind === 'start' || row.kind === 'turn' || row.kind === 'compact' || row.kind === 'other'
   return (
     <li
@@ -55,7 +62,7 @@ export function CurtainRow({ row }: { row: Row }) {
       )}
     >
       <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-        <span className="min-w-0 font-semibold [overflow-wrap:anywhere]">{row.label}</span>
+        <span className="min-w-0 font-semibold [overflow-wrap:anywhere]">{label}</span>
         {row.chip && (
           <span className={cn('rounded-pill border px-2 py-0.5 text-xs font-semibold', TONE[row.chip.tone])}>
             {row.chip.text}
@@ -74,12 +81,21 @@ export function CurtainRow({ row }: { row: Row }) {
           {row.cut ? <span className="sr-only"> (shortened)</span> : null}
         </p>
       )}
+      {row.details && (
+        <ShowDetails>
+          <p className="m-0 whitespace-pre-wrap font-mono text-xs">
+            {row.details}
+            {row.cut ? <span className="sr-only"> (shortened)</span> : null}
+          </p>
+        </ShowDetails>
+      )}
     </li>
   )
 }
 
 function Body({ threadId, open }: { threadId: string; open: boolean }) {
   const { state, retry, older } = useCurtain(threadId, open)
+  const agent = useAgentName()
   const rows = useMemo(() => toRows(state.items, state.live), [state.items, state.live])
   const box = useRef<HTMLDivElement>(null)
   /** Was the list at its bottom before the last change: only then does a new item pull it down. */
@@ -136,7 +152,9 @@ function Body({ threadId, open }: { threadId: string; open: boolean }) {
   else if (rows.length === 0)
     content = (
       <p data-testid="curtain-empty" className="m-0 p-4 text-text-2">
-        {threadId === MAIN_TRACE_ID ? 'Main has not done anything yet.' : 'Nothing has happened in this thread yet.'}
+        {threadId === MAIN_TRACE_ID
+          ? `${agent} has not done anything yet.`
+          : 'Nothing has happened in this thread yet.'}
       </p>
     )
   else
@@ -210,6 +228,7 @@ export function CurtainSheet({
   onCloseAutoFocus?: (e: Event) => void
 }) {
   const phone = useMediaQuery(PHONE_QUERY)
+  const agent = useAgentName()
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
       {trigger && <SheetTrigger asChild>{trigger}</SheetTrigger>}
@@ -228,7 +247,7 @@ export function CurtainSheet({
             <SheetTitle className="m-0 font-display text-xl font-semibold">{CURTAIN_TITLE}</SheetTitle>
             <SheetDescription id="curtain-note" className="m-0 text-sm text-text-2">
               {threadId === MAIN_TRACE_ID
-                ? 'What Main did, step by step, in every thread it answers.'
+                ? `What ${agent} did, step by step, in every thread it answers.`
                 : 'What the agent did in this thread, step by step.'}
             </SheetDescription>
           </div>

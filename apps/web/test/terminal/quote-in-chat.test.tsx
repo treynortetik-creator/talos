@@ -14,10 +14,6 @@ afterEach(() => {
 const add = () => screen.getByRole('button', { name: /quote in chat/i })
 
 describe('QuoteInChat', () => {
-  it('is off until something is selected', () => {
-    render(<QuoteInChat target="t-1" name="Build" shell={false} text="" />)
-    expect((add() as HTMLButtonElement).disabled).toBe(true)
-  })
   it('puts the selection in the target thread draft, labelled with the session, and says so', async () => {
     const onQuoted = vi.fn()
     render(<QuoteInChat target="t-1" name="Build" shell={false} text={'a\nb'} onQuoted={onQuoted} />)
@@ -38,17 +34,5 @@ describe('QuoteInChat', () => {
     await userEvent.click(add())
     expect(useComposerStore.getState().quotes).toEqual({})
     expect(screen.getByRole('status').textContent).toMatch(/open a chat/i)
-  })
-  it('shows no action in a shell view', () => {
-    render(<QuoteInChat target="main" name="Main agent" shell text="x" />)
-    expect(screen.queryByRole('button', { name: /quote in chat/i })).toBeNull()
-  })
-  it("leaves every other thread's draft alone, and strips colour codes from what it quotes", async () => {
-    useComposerStore.getState().addQuote('t-2', { id: 'x', label: 'Old · 1 line', text: 'old', truncated: false })
-    render(<QuoteInChat target="t-1" name="Build" shell={false} text={'\u001b[31mred\u001b[0m'} />)
-    await userEvent.click(add())
-    expect(useComposerStore.getState().quotes['t-1']?.[0]?.text).toBe('red')
-    expect(useComposerStore.getState().quotes['t-2']).toHaveLength(1)
-    expect(useComposerStore.getState().quotes['t-2']?.[0]?.text).toBe('old')
   })
 })

@@ -19,7 +19,7 @@ import {
   writeSync,
 } from 'node:fs'
 import { join } from 'node:path'
-import { VOICE_LOCAL_DEFAULT_VOICE, VOICE_LOCAL_VOICES, type VoiceLocalEngineT } from '@talos-app/protocol'
+import { VOICE_LOCAL_DEFAULT_VOICE, VOICE_LOCAL_VOICES, type VoiceLocalEngineT, voiceSize } from '@talos-app/protocol'
 import { runArgv } from '../exec.ts'
 import { MANIFEST, type VoiceManifest } from './manifest.ts'
 
@@ -223,7 +223,7 @@ export class LocalVoice {
     const free = this.deps.freeMb(this.dir)
     if (free < m.needMb)
       throw new InstallError(
-        `There is not enough free space: the voice needs about ${m.needMb} MB and ${free} MB is free.`,
+        `There is not enough free space: the voice needs about ${voiceSize(m.needMb, 'up')} and ${voiceSize(free)} is free.`,
       )
     const signal = this.abort?.signal
     const net = async (
@@ -250,7 +250,7 @@ export class LocalVoice {
           rmSync(`${dest}.part`, { force: true })
           rmSync(dest, { force: true })
           throw new InstallError(
-            'There is not enough free space on this Mac to finish the download. Free some up and try again.',
+            'There is not enough free space on your Mac to finish the download. Free some up and try again.',
           )
         }
         if (err.code === 'EACCES' || err.code === 'EPERM' || err.code === 'EROFS')

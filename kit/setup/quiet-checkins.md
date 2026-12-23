@@ -106,7 +106,8 @@ Terminal and allow it. A scheduled run cannot answer that prompt. Two back ends:
 Any other command works if it prints either an ICS document or a JSON list such as
 `[{"title": "Dentist", "start": "2026-10-28T17:30:00+00:00", "uid": "optional-stable-id", "all_day": false}]`.
 `start` without an offset is read in your timezone; a bare date (`2026-10-30`) is an all-day event. The range is in the
-environment as `WATCHER_FROM` and `WATCHER_TO` (YYYY-MM-DD, local dates in your timezone). A 60-second limit applies.
+environment as `WATCHER_FROM` and `WATCHER_TO` (YYYY-MM-DD, local dates in your timezone); it starts a day or two before today, so
+that an event that has begun is still recognised after a flight. A 60-second limit applies.
 
 If a command fails, the next check-in says so once ("Calendar source problem: ...") and stays quiet about that same
 failure afterwards. It does not repeat until the failure text changes or the source recovers.
@@ -115,14 +116,23 @@ failure afterwards. It does not repeat until the failure text changes or the sou
 
 - ICS: `DTSTART` as UTC, `TZID=<IANA name>`, floating or all-day; `RRULE` with `FREQ` DAILY, WEEKLY, MONTHLY, YEARLY,
   `INTERVAL`, `BYDAY` (plain weekdays, daily and weekly), `BYMONTHDAY` (monthly), `UNTIL`, `COUNT`; `EXDATE`;
-  `RECURRENCE-ID` overrides; `STATUS:CANCELLED`.
+  `RECURRENCE-ID` overrides; `STATUS:CANCELLED`. Alarms (`VALARM`) are skipped.
 - Not supported: ordinal `BYDAY` (`1MO`, `-1FR`), `BYSETPOS`, `BYMONTH`, `BYWEEKNO`, `BYYEARDAY`, `RDATE`, rules finer
   than daily, Windows time-zone names (those events are read as local time, with a warning), and `VTIMEZONE` blocks (the
   IANA name in `TZID` is trusted). An unsupported rule yields only its first occurrence and a warning on stderr.
-- The first run only records a baseline; change alerts begin with the second.
+- The first run only records a baseline; change alerts begin with the second. With an ICS calendar the same goes for the
+  first run after an update from a version that read an alarm's lines as the event's.
 - A source with no stable event id (some command adapters) cannot tell "moved" from "one cancelled, one new"; it
   pairs them by identical title as a move.
-- Events more than `track_days` (7) away are not tracked.
+- All-day events are compared by date, and ICS events with no time zone by clock time, so a flight does not make them
+  "moved". A command's `start` with no offset may be a clock time or an ordinary meeting in local time, so after a flight
+  it is unchanged if either reading matches an event of that id (or title) seen before. Print an offset to have it
+  compared exactly.
+- A repeating all-day or floating event whose `UNTIL`, `EXDATE` or `RECURRENCE-ID` is written in UTC (the standard forbids
+  it) can gain or lose a date after a flight.
+- The macOS adapter prints an offset for every timed event. The rare event Calendar keeps with no time zone ("floating")
+  is therefore called moved, or cancelled if its time has passed there, after a flight.
+- Events more than `track_days` (7) and about a day away are not tracked.
 - The deadline check reads dates written `YYYY-MM-DD` in table rows and bullets, skips rows that say done, closed,
   shipped and the like, and skips any section whose heading contains "closed", "done" or "archive".
 - Inferred, not tested: the `osascript` back end and real-world ICS feeds from particular vendors.
@@ -130,8 +140,9 @@ failure afterwards. It does not repeat until the failure text changes or the sou
 ## State
 
 One file: `${XDG_STATE_HOME:-~/.local/state}/talos/<agent-folder>-<hash>/watcher-seen.json` (the folder the hooks use).
-It holds the last event snapshot, what has been announced, the last source error and a per-job last-run time. If a
-notify attempt fails, nothing is recorded, so the next run retries. The script writes nowhere else.
+It holds the last event snapshot (with a digest that tells whether this version saved it), what has been announced, the
+last source error and a per-job last-run time. If a notify attempt fails, nothing is recorded, so the next run retries.
+The script writes nowhere else.
 
 ## Turn it off
 

@@ -123,7 +123,7 @@ export async function mkApps(
     return h.relay.expectFrame(
       'app.response',
       (f) => f.request_id === requestId && (!opts.final || f.state !== 'pending_card'),
-      { direction: 'from_bridge', timeoutMs: opts.timeoutMs ?? 3000 },
+      { answerTo: requestId, direction: 'from_bridge', timeoutMs: opts.timeoutMs ?? 3000 },
     ) as Promise<Extract<Frame, { type: 'app.response' }>>
   }
   const responses = (requestId: string) =>

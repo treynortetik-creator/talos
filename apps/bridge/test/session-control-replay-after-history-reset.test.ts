@@ -170,7 +170,11 @@ describe('an owner control replayed after the history was reset', () => {
     await start()
     writeWorkers((h as Harness).home, Date.now())
     const f = await (h as Harness).app.sendThreadSessionControl('trip', 'fresh')
-    await waitFor(() => results(h as Harness, f.control_id as string).length > 0, 5000, 'the first answer')
+    await (h as Harness).relay.expectFrame('session.control.result', (r) => r.control_id === f.control_id, {
+      answerTo: f,
+      direction: 'from_bridge',
+      timeoutMs: 5000,
+    })
     expect(existsSync(wake(h as Harness))).toBe(true)
     rmSync(wake(h as Harness)) // the supervisor takes wakes
     const { clock } = await restart(h as Harness, true)
@@ -201,19 +205,5 @@ describe('an owner control replayed after the history was reset', () => {
     const fresh = await (h as Harness).app.sendThreadSessionControl('trip', 'fresh')
     await ticking(clock, () => existsSync(wake(h as Harness)), 'the wake')
     expect(results(h as Harness, fresh.control_id as string).every((r) => r.code !== 'control_stale')).toBe(true)
-  })
-
-  test('with no reset nothing changes: a replayed dispatched control is answered as unknown, not stale, and not handed over again', async () => {
-    await start()
-    const sync = liveMod((h as Harness).bridge, () => Date.now())
-    const f = await (h as Harness).app.sendSessionControl('general', { action: 'clear' })
-    await waitFor(() => sync().length > 0, 5000, 'the first dispatch')
-    const { b, clock } = await restart(h as Harness, false)
-    const syncAgain = liveMod(b, () => clock.now())
-    ;(h as Harness).relay.sendToBridge(f as never)
-    await ticking(clock, () => results(h as Harness, f.control_id as string).length > 0, 'the answer')
-    expect(results(h as Harness, f.control_id as string)[0]?.code).toBe('internal')
-    expect(syncAgain()).toEqual([])
-    expect(b.ctx.store.kvGet('history_reset_at')).toBeUndefined()
   })
 })

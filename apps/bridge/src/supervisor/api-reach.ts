@@ -10,6 +10,8 @@ export const REACH_SILENT_S = 8
 export const REACH_RECHECK_S = 10
 /** After a first failure: the second look comes sooner, and only two failures in a row count. */
 export const REACH_SECOND_S = 3
+/** After a wake from sleep: Wi-Fi takes a few seconds to rejoin, so a check that fails within this time says nothing (#2023). */
+export const REACH_WAKE_GRACE_S = 10
 /** A connect that has not finished by then has failed. */
 export const REACH_TIMEOUT_MS = 4000
 
@@ -104,6 +106,8 @@ export type ReachInput = {
   lastOutput: number
   /** Main's environment with the settings' env blocks on top; asked only when a check is due. undefined: cannot be judged. */
   env: () => Env | undefined
+  /** The computer woke from sleep moments ago (REACH_WAKE_GRACE_S). Asked again when a check fails: the sleep may have cut it off. */
+  waking?: () => boolean
 }
 
 export class ReachProbe {
@@ -123,10 +127,16 @@ export class ReachProbe {
   }
   /**
    * One look. 'down': two connects in a row failed (or one more after that). 'up': it succeeded (no more checks until output ends the silence).
-   * undefined: nothing was checked, or the answer was dropped because output came first.
+   * undefined: nothing was checked, the answer was dropped because output came first, or it failed just after a wake.
    */
   async check(i: ReachInput): Promise<'down' | 'up' | undefined> {
     if (!i.outstanding || this.busy || this.reached) return undefined
+    const waking = i.waking?.() ?? false
+    if (waking && this.failed) {
+      // failures from before the sleep say nothing about now; a mark they made is looked at again soon
+      this.failed = 0
+      this.nextAt = Math.min(this.nextAt ?? i.now, i.now + REACH_SECOND_S)
+    }
     if (this.nextAt === undefined ? i.now - i.lastOutput < REACH_SILENT_S : i.now < this.nextAt) return undefined
     const env = i.env()
     const target = env && reachTarget(env)
@@ -148,7 +158,12 @@ export class ReachProbe {
       this.reached = true
       return 'up'
     }
-    // one failure may be a slow link or the moment after a wake: a second look comes soon, and two in a row make it down
+    if (waking || i.waking?.()) {
+      this.failed = 0
+      this.nextAt = i.now + REACH_SECOND_S
+      return undefined
+    }
+    // one failure may be a slow link: a second look comes soon, and two in a row make it down
     this.failed++
     this.nextAt = i.now + (this.failed < 2 ? REACH_SECOND_S : REACH_RECHECK_S)
     return this.failed < 2 ? undefined : 'down'

@@ -53,7 +53,7 @@ export const PagePublished = z.strictObject({
   page_id: PageId,
   /** The version now current (its hash). */
   version: PageHash,
-  /** The bytes were already a version of this page: nothing was added (an older one became current again). */
+  /** The bytes were already the current version: the page did not change. False when an older version became current again. */
   unchanged: z.boolean(),
   /** Where the owner opens it (signed in): the page's link, the same one a share will use. */
   owner_url: z.string().url(),

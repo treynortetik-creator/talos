@@ -4,6 +4,7 @@ import { useTalos, useTalosClient } from '../../lib/client.ts'
 import { useConnectionMeta } from '../../lib/connectionMeta.ts'
 import { hostWords, startStep, useHost } from '../../lib/hostWords.ts'
 import { liveBlockedCause, liveBlockedNext } from '../../lib/liveBlocked.ts'
+import { getShell } from '../../lib/native/shell.ts'
 import { useFeature } from '../../lib/v2Client.ts'
 import { Mascot } from '../../ui/Mascot.tsx'
 import { CHECK_SERVER, ConnectionDiagnosis } from './ConnectionDiagnosis.tsx'
@@ -47,7 +48,9 @@ export function NotConnectedYet() {
   const health = useFeature('health/1') === 'on' && reached
   const { state, refresh } = useHealthStatus(undefined, health)
   const status = health && state.phase === 'ready' ? state.status : null
-  const refused = status?.bridge.auth_refused_at && !status.bridge.online ? macMessage('key_refused', { host }) : null
+  const ownMac = getShell() !== null // the Mac app's own window: "this Mac", not "your Mac is offline"
+  const refused =
+    status?.bridge.auth_refused_at && !status.bridge.online ? macMessage('key_refused', { host, ownMac }) : null
   const headline = blocked
     ? liveBlockedCause(blocked)
     : connection === 'connecting'

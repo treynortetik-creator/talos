@@ -161,8 +161,8 @@ export async function handleApi(deps: ApiDeps, req: http.IncomingMessage, res: h
       }
       if (!(e instanceof Conflict)) throw e;
       // The transaction is gone; read the page as it is now to answer with it.
-      const current = await run(async (ctx) => (await getPage(ctx, e.pageId).catch(() => null)));
-      if (!current) throw notFound();
+      const current = await run(async (ctx) => (await getPage(ctx, e.pageId).catch((x) => { if (x instanceof ApiError && x.status === 404) return null; throw x; })));
+      if (!current) throw e.gone ?? notFound();
       throw new ApiError(409, 'version_conflict', 'Someone else changed this page.', { current_version: current.version, current });
     } finally {
       if (route.singleFlight) inFlight.delete(`${route.re.source}:${userId}`);

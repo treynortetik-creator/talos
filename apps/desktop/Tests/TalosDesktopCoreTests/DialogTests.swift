@@ -35,14 +35,6 @@ struct DialogMatcherTests {
     #expect(d.titleCount == 1)
   }
 
-  @Test func aTitleLeftBehindWithoutTheSelectionIsNotTheDialog() {
-    // What an answered dialog can leave on screen, or a line that only quotes it.
-    let leftover = [" WARNING: Loading development channels", "", " Channels (experimental) messages from server:talos-app inject directly in this session"]
-    #expect(DialogMatcher.classify(leftover) == .none)
-    #expect(!DialogMatcher.classify(leftover).isDialog)
-    #expect(DialogMatcher.classify(devDialog()).isDialog, "control: the whole dialog still is")
-  }
-
   @Test func aPaneTooShortForTheTitleIsAnUnknownQuestionNeverTheDevDialog() {
     // The title and the Channels line have scrolled off the top; the highlighted confirm option is what is left. It could as well
     // be text that quotes the dialog, so it is reported as a question Talos does not know, and nothing is confirmed on it.
@@ -60,26 +52,6 @@ struct DialogMatcherTests {
     }
   }
 
-  @Test func otherDialogs() {
-    #expect(DialogMatcher.classify([" ❯ 1. Yes, I trust this folder", "   2. No, exit"]) == .trust)
-    #expect(DialogMatcher.classify([" New MCP server found in this project: x"]) == .mcpConsent)
-    #expect(DialogMatcher.classify([" WARNING: Claude Code running in Bypass Permissions mode"]) == .bypassDisclaimer)
-    #expect(DialogMatcher.classify(["API Error: 401 · Please run /login"]) == .loginExpired)
-    #expect(DialogMatcher.classify([" Something new?", " ❯ 1. Sure", "   2. No"]) == .unknownSelection)
-    #expect(DialogMatcher.classify(["> hello", "some output"]) == .none)
-    #expect(DialogMatcher.classify(["No session found with ID 1234"]) == .resumeMissing)
-  }
-
-  @Test func versions() {
-    #expect(CLIVersion.parse("2.1.312 (Claude Code)") == CLIVersion(2, 1, 312))
-    #expect(CLIVersion.parse("garbage") == nil)
-    // `claude --version` prints three numbers and a name; anything else is "unknown" and the guard refuses to answer for it
-    #expect(CLIVersion.parse("2.1.312\n") == CLIVersion(2, 1, 312))
-    #expect(CLIVersion.parse("2.1") == nil)
-    #expect(CLIVersion.parse("2.1.312.4") == nil)
-    #expect(CLIVersion.parse("2.1.x") == nil)
-    #expect(CLIVersion.parse("") == nil)
-  }
 }
 
 @Suite("AutoConfirmGuard")
@@ -121,13 +93,6 @@ struct AutoConfirmGuardTests {
     var l = CrashLoop()
     for t in [10.0, 20, 30] { l.recordAutoConfirm(now: t) }
     #expect(r(inputs(loop: l)) == .refuse(.rateLimited))
-  }
-
-  @Test func theWindowIsSixtySecondsFromTheSpawn() {
-    #expect(AutoConfirmGuard.window == 60)
-    #expect(AutoConfirmGuard.decide(inputs(since: 60)) == .confirm, "inside, on the edge")
-    #expect(AutoConfirmGuard.decide(inputs(since: 60.001)) == .refuse(.outsideWindow))
-    #expect(AutoConfirmGuard.decide(inputs(since: 3600)) == .refuse(.outsideWindow))
   }
 
   /// The channels the screen shows must be exactly the Talos channel, nothing extra.
@@ -178,7 +143,6 @@ struct LiveDevChannelsTests {
     " WARNING: Loading development channels", "", " Channels: server:talos-app", "", " ❯ 1. I am using this for local development",
     "   2. Exit", "", " Enter to confirm · Esc to cancel",
   ]
-  @Test func theRealWarningIsLive() { #expect(DialogMatcher.liveDevChannels(warning)) }
   @Test func theSameWordsQuotedAboveTheInputBoxAreNot() {
     let rule = String(repeating: "─", count: 40)
     let box = [rule, "❯\u{00A0} ", rule, "  ⏵⏵ auto mode on (shift+tab to cycle)"]

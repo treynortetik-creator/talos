@@ -221,6 +221,8 @@ export interface MainStatus {
   restarts: string[] // ISO times, newest last, at most WORKER_CRASH_LOOP.count * 2
   dialog?: WorkerDialogT
   needsYou?: MainNeedsYou
+  /** Main on the SDK needs a new Claude sign-in (#2440). Nothing about the account. The Mac menu reads it. */
+  claudeSignInNeeded?: true
   /** Seen live in this start (MAIN_START). */
   bridgeLive: boolean
   /** Phase blocked: who holds what (the takeover check). */

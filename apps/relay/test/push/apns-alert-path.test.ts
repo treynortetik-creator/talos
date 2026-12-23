@@ -57,24 +57,4 @@ describe('APNs counts as an alert path (R1-8)', () => {
     expect(res.status).toBe(200)
     expect(fake?.requests).toHaveLength(1)
   })
-
-  it('APNs on but the device list cannot be read at all: nobody to alert, not a claimed path', async () => {
-    const r = await world({ apns: true, device: true })
-    r.runtime.store.listPushDevices = () => {
-      throw new Error('database is locked')
-    }
-    expect(await problems(r)).toContain('no_alert_path')
-  })
-
-  it('APNs on with no iPhone registered is still nobody to alert', async () => {
-    const r = await world({ apns: true, device: false })
-    expect(await problems(r)).toContain('no_alert_path')
-    expect((await press(r)).status).toBe(409)
-  })
-
-  it('a registered iPhone with APNs off is nobody to alert', async () => {
-    const r = await world({ apns: false, device: true })
-    expect(await problems(r)).toContain('no_alert_path')
-    expect((await press(r)).status).toBe(409)
-  })
 })

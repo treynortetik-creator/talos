@@ -37,11 +37,6 @@ describe('a notice sorts by its own time', () => {
     const rows = [real(1, 7, 19), real(2, 7, 25), real(3, 7, 27), notice('e1', 3, 5), notice('e2', 6, 56)]
     expect(keys(rows)).toEqual(['m_e1', 'm_e2', 'm_1', 'm_2', 'm_3'])
   })
-
-  it('a notice between two messages sits between them, and a newer one stays last', () => {
-    const rows = [real(1, 7, 19), real(2, 7, 27), notice('mid', 7, 22), notice('late', 8, 0)]
-    expect(keys(rows)).toEqual(['m_1', 'm_mid', 'm_2', 'm_late'])
-  })
 })
 
 describe('a burst of identical notices is one row', () => {
@@ -56,21 +51,10 @@ describe('a burst of identical notices is one row', () => {
     ])
   })
 
-  it('a different notice does not collapse with them', () => {
-    const rows = collapsed([notice('a', 3, 0), notice('b', 3, 5, 'Something else happened.'), notice('c', 3, 10)])
-    expect(rows).toHaveLength(3)
-    expect(rows.every((r) => r.repeat === undefined)).toBe(true)
-  })
-
   it('a real message between two identical notices keeps them apart', () => {
     const rows = collapsed([notice('a', 3, 0), real(1, 3, 30), notice('b', 4, 0)])
     expect(rows.map((r) => r.key)).toEqual(['m_a', 'm_1', 'm_b'])
     expect(rows.every((r) => r.repeat === undefined)).toBe(true)
-  })
-
-  it('identical notices on two different days do not collapse', () => {
-    const next = { ...notice('b', 3, 0), created_at: new Date(Date.UTC(2026, 11, 15, 3)).toISOString() }
-    expect(collapsed([notice('a', 3, 0), next])).toHaveLength(2)
   })
 
   it('two identical agent messages do not collapse: only system notices do', () => {

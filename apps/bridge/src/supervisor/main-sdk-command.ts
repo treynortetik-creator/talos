@@ -6,6 +6,7 @@ import type { SdkQuery } from '../sdk-thread/port.ts'
 import { bounded } from '../sdk-thread/runner-util.ts'
 import { answerSlash, slashSeat } from '../sdk-thread/slash.ts'
 import type { SlashReply } from '../sdk-thread/slash-reply.ts'
+import { askSupportedModels } from '../sdk-thread/supported-models.ts'
 import { commandsOfMessage } from '../session/sdk-main-inventory.ts'
 import type { MainMcpSignIn } from './main-sdk-mcp.ts'
 import type { MainMcpList } from './main-sdk-mcp-list.ts'
@@ -46,7 +47,7 @@ export function answerMainCommand(h: MainCommandHost, active: SdkQuery, text: st
 }
 
 /**
- * The commands the live query reports, handed to `keep` for the phone (sdk-main-inventory.ts), unless a newer list or another child
+ * The commands the live query reports (and the models its Claude Code supports), handed to `keep` for the phone (sdk-main-inventory.ts), unless a newer list or another child
  * came first. The relay and the phone hold the last list they were sent, so when the fetch fails and this child has `shared` none
  * yet, the fixed built-ins go out: the list of the child before it must not stay in the picker (#2030).
  */
@@ -61,11 +62,14 @@ export async function shareMainCommands(
     audit: (event: string) => void
   },
 ) {
-  const keep = (list: Parameters<typeof inventoryFromSdkCommands>[0]) =>
-    h.keep(inventoryFromSdkCommands(list, new Date(h.wallMs()).toISOString()))
+  const keep = (
+    list: Parameters<typeof inventoryFromSdkCommands>[0],
+    supported?: Awaited<ReturnType<typeof askSupportedModels>>,
+  ) => h.keep(inventoryFromSdkCommands(list, new Date(h.wallMs()).toISOString(), supported))
+  const within = <T>(p: Promise<T>) => bounded(realClock, p, 15_000)
   try {
-    const list = await commandsOfMessage(q, msg, (p) => bounded(realClock, p, 15_000))
-    if (h.current()) keep(list)
+    const [list, supported] = await Promise.all([commandsOfMessage(q, msg, within), askSupportedModels(q, within)])
+    if (h.current()) keep(list, supported)
   } catch {
     h.audit('main_commands_share_failed')
     if (h.current() && !h.shared()) keep([])

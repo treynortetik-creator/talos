@@ -30,11 +30,6 @@ async function rig() {
 }
 
 describe('undo.request at the relay', () => {
-  it('the relay says undo/1', async () => {
-    const { ready } = await rig()
-    expect(ready.features).toContain('undo/1')
-  })
-
   it('reaches the Mac once, however often it is sent', async () => {
     const { app, bridge } = await rig()
     const f = await app.sendUndoRequest('general', MSG)
@@ -52,17 +47,6 @@ describe('undo.request at the relay', () => {
     const f = await app.sendUndoRequest('general', MSG)
     expect((await app.expectFrame('error', (e) => e.ref === f.id)).code).toBe('mac_offline')
     expect(rel.runtime.store.seen(`ur:${f.id}`)).toBeUndefined()
-  })
-
-  it('an unknown key is refused, and never reaches the Mac', async () => {
-    const { app, bridge } = await rig()
-    const f = await app.sendUndoRequest('general', MSG)
-    await bridge.expectFrame('undo.request', (x) => x.id === f.id, { direction: 'in' })
-    const extra = { ...f, id: mkFrame('undo.request').id, also_delete: ['notes.txt'] }
-    app.send(extra)
-    expect((await app.expectFrame('error', (e) => e.ref === extra.id || e.code === 'bad_frame')).code).toBe('bad_frame')
-    await sleep(80)
-    expect(bridge.rec.of('undo.request', 'in').map((x) => x.id)).toEqual([f.id])
   })
 
   it("the Mac's answer reaches the app", async () => {

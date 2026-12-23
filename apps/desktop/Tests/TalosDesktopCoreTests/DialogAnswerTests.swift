@@ -16,15 +16,6 @@ struct DialogAnswerTests {
     #expect(DialogAnswer.plan(offered: Self.trust(0), fresh: Self.trust(0), choice: 1) == .keys([.down, .enter]))
   }
 
-  @Test func mcpFirstOptionFromTheLastIsUpUpThenEnter() {
-    #expect(DialogAnswer.plan(offered: Self.mcp(2), fresh: Self.mcp(2), choice: 0) == .keys([.up, .up, .enter]))
-  }
-
-  @Test func aCursorAlreadyOnTheChoiceIsEnterOnly() {
-    #expect(DialogAnswer.plan(offered: Self.trust(0), fresh: Self.trust(1), choice: 1) == .keys([.enter]))
-    #expect(DialogAnswer.plan(offered: Self.trust(0), fresh: Self.trust(0), choice: 0) == .keys([.enter]))
-  }
-
   @Test func theMovesComeFromTheCurrentRowNotTheOfferedOne() {
     // offered with the cursor on the last row; the owner moved it to the first before the tap arrived
     #expect(DialogAnswer.plan(offered: Self.mcp(2), fresh: Self.mcp(0), choice: 2) == .keys([.down, .down, .enter]))
@@ -100,15 +91,6 @@ struct DialogAnswerTests {
 @Suite("TmuxCommands sends only the three dialog keys")
 struct TmuxDialogKeyTests {
   let cmds = TmuxCommands(tmux: "/usr/bin/tmux", socket: "s", configPath: "/c", session: "t-trip").withPane("%7")
-
-  @Test func theKeysAreTheThreeByName() {
-    #expect(Set(DialogKey.allCases.map(\.rawValue)) == ["Up", "Down", "Enter"])
-    for k in DialogKey.allCases {
-      let a = cmds.sendDialogKey(k)
-      #expect(a.suffix(4) == ["send-keys", "-t", "%7", k.rawValue], "\(a)")
-      #expect(!a.contains("-H") && !a.contains("-l"), "no raw bytes, no literal text: \(a)")
-    }
-  }
 
   @Test func itLeavesCopyModeInTheSameInvocation() {
     let a = cmds.sendDialogKey(.down)

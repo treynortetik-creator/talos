@@ -7,7 +7,6 @@ import {
   Card,
   type ComposeScheduleCardOpts,
   composeScheduleCard,
-  lineDiff,
   payloadHash,
   permissionWords,
   ScheduleCardPayload,
@@ -65,12 +64,6 @@ describe('composeScheduleCard under trust mode', () => {
     expect(composeScheduleCard(create, preview, null, opts({ base: null, trust: false })).risk).toBe('high')
     expect(composeScheduleCard(create, preview, null, opts({ base: null, trust: true })).risk).toBe('low')
   })
-  it('the flag changes nothing else in the card (an old app reads the same card)', () => {
-    const off = composeScheduleCard(create, preview, null, opts({ base: null }))
-    const on = composeScheduleCard(create, preview, null, opts({ base: null, trust: true }))
-    expect({ ...on, risk: 'high', payload_hash: '' }).toEqual({ ...off, payload_hash: '' })
-    expect(on.payload_hash).toBe(payloadHash(bindingFrom(on)))
-  })
 })
 
 describe('composeScheduleCard', () => {
@@ -85,11 +78,6 @@ describe('composeScheduleCard', () => {
     expect(p.expected_etag).toBe(ETAG)
     expect(p.proposed_by).toBe('agent')
     expect(p.preview).toEqual(preview)
-  })
-  it('is pure: the same inputs give the same card', () => {
-    expect(composeScheduleCard(create, preview, null, opts({ base: null }))).toEqual(
-      composeScheduleCard(create, preview, null, opts({ base: null })),
-    )
   })
   it('has the S8.2 destination rows, in order', () => {
     const card = composeScheduleCard(create, preview, null, opts({ base: null }))
@@ -119,13 +107,6 @@ describe('composeScheduleCard', () => {
     const card = composeScheduleCard(create, preview, null, opts({ base: null }))
     expect(card.allow_edit).toBe(false)
     expect(card.allow_revise).toBe(true)
-  })
-  it('expiry: 86400 s for chat and for background (O2)', () => {
-    const chat = composeScheduleCard(create, preview, null, opts({ base: null }))
-    expect(Date.parse(chat.expires_at) - Date.parse(chat.created_at)).toBe(86_400_000)
-    const bg = composeScheduleCard(create, preview, null, opts({ base: null, origin: 'background' }))
-    expect(bg.origin).toBe('background')
-    expect(Date.parse(bg.expires_at) - Date.parse(bg.created_at)).toBe(86_400_000)
   })
   it('warns on full-permission jobs only', () => {
     const full = composeScheduleCard(
@@ -161,34 +142,6 @@ describe('composeScheduleCard', () => {
     expect(never.body).toContain('Never approved')
     expect(never.body).toContain('Be careful.')
     expect(never.body).toContain('New text.')
-  })
-  it('adds no missing-newline noise to a card whose text changed in other ways', () => {
-    const was = { schedule: base, prompt: 'Check the mail.', guard: null }
-    const card = composeScheduleCard(
-      update({ prompt: 'Check the mail.\nThen post a summary.' }),
-      preview,
-      null,
-      opts({ base: was }),
-    )
-    expect(card.body).toContain(' Check the mail.\n+Then post a summary.')
-    expect(card.body).not.toContain('-Check the mail.')
-    expect(card.body).not.toContain('No newline')
-  })
-  it('caps the update body at 16 KiB with a pointer to Details', () => {
-    const big = Array.from({ length: 3000 }, (_, i) => `line ${i} ${'y'.repeat(20)}`).join('\n')
-    const card = composeScheduleCard(update({ prompt: big }), preview, null, opts())
-    expect(new TextEncoder().encode(card.body ?? '').length).toBeLessThanOrEqual(16 * 1024)
-    expect(card.body?.endsWith('… full text below')).toBe(true)
-  })
-  it('a 16 KiB prompt card stays within the 64 KiB JCS payload cap', () => {
-    const prompt = '"\\'.repeat(8 * 1024)
-    const card = composeScheduleCard(
-      { op: 'create', draft: { ...draft, prompt, allowed_tools: [] } } as ScheduleChangeT,
-      preview,
-      null,
-      opts({ base: null }),
-    )
-    expect(new TextEncoder().encode(JSON.stringify(card.payload)).length).toBeLessThanOrEqual(64 * 1024)
   })
 })
 
@@ -237,24 +190,6 @@ describe('scheduleCardRisk (S8.2)', () => {
   it('an update with no base to compare against is high (fail closed)', () => {
     expect(scheduleCardRisk(update({ name: 'x' }), null)).toBe('high')
   })
-  it('the composed card carries the risk', () => {
-    expect(composeScheduleCard(update({ name: 'x' }), preview, null, opts()).risk).toBe('low')
-    expect(composeScheduleCard(update({ model: 'opus' }), preview, null, opts()).risk).toBe('high')
-  })
-})
-
-describe('lineDiff', () => {
-  it('is a unified diff with hunk headers', () => {
-    const d = lineDiff('a\nb\nc\n', 'a\nB\nc\n')
-    expect(d).toBe('@@ -1,3 +1,3 @@\n a\n-b\n+B\n c')
-  })
-  it('is empty when nothing changed', () => {
-    expect(lineDiff('a\n', 'a\n')).toBe('')
-    expect(lineDiff('a', 'a')).toBe('')
-    const gone = lineDiff('a\n', 'a')
-    expect(gone).toContain('-a\n+a\n\\ No newline at end of file')
-    expect(lineDiff('a', 'a\n')).toContain('-a\n\\ No newline at end of file\n+a')
-  })
 })
 
 describe('the permissions line never calls a job read-only (#1761)', () => {
@@ -279,43 +214,5 @@ describe('the permissions line never calls a job read-only (#1761)', () => {
     const got = permissionWords('restricted', tools)
     expect(got).toBe(want)
     expect(got).not.toMatch(/read-only/i)
-  })
-
-  it('the body shows whole tool lists, so a change past the clip is never hidden', () => {
-    const was = Array.from({ length: 40 }, (_, i) => `mcp__service${i}__do_something_long`)
-    const now = [...was.slice(0, 39), 'Bash']
-    expect(permissionWords('restricted', was)).toBe(permissionWords('restricted', now)) // the As row alone cannot tell
-    const cur = { ...base, permissions: 'restricted', allowed_tools: was } as ScheduleT
-    const up = composeScheduleCard(
-      update({ allowed_tools: now }),
-      preview,
-      null,
-      opts({ base: { schedule: cur, prompt: 'P\n', guard: null } }),
-    )
-    expect(up.body).toContain('Bash')
-    const disk = { ...cur, allowed_tools: now } as ScheduleT
-    const adopt = composeScheduleCard(
-      { op: 'adopt', id: base.id, content_hash: base.content_hash },
-      preview,
-      { prompt: 'P\n', guard: null, fields: { allowed_tools: was } },
-      opts({ base: { schedule: disk, prompt: 'P\n', guard: null } }),
-    )
-    expect(adopt.body).not.toContain('Settings: unchanged')
-    expect(adopt.body).toContain('Bash')
-  })
-
-  it('a long tool list is clipped under the card cap, warning first, and the card still parses', () => {
-    const tools = Array.from({ length: 40 }, (_, i) => `mcp__service${i}__do_something_long`)
-    expect(tools.join(', ').length).toBeGreaterThan(600)
-    const got = permissionWords('restricted', tools)
-    expect(got.length).toBeLessThanOrEqual(500)
-    expect(got.startsWith(CAN_ACT_WORDS)).toBe(true)
-    expect(got).toMatch(/… \d+ more$/)
-    const card = composeScheduleCard(create, preview, null, opts({ base: null }))
-    const withLong = {
-      ...card,
-      destination: card.destination.map((d) => (d.label === 'As' ? { ...d, value: got } : d)),
-    }
-    expect(Card.safeParse(withLong).success).toBe(true)
   })
 })

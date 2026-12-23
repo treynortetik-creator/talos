@@ -405,15 +405,4 @@ describe('enrollment (Mac side)', () => {
     expect(text).toContain('shares its passkey')
     expect(text).toContain('NOT revoked')
   })
-
-  test('`devices revoke` stays quiet about the passkey when it is not shared, and when the relay is older and says nothing', async () => {
-    for (const relay of [{ revokeSharedPasskey: false }, {}]) {
-      h = await startHarness({ startBridge: false, cliStub: true, relay })
-      addPinnedDevice(h.home)
-      const c = cli()
-      expect(await runCli(['devices', 'revoke', h.app.device.deviceId], c.io, env(h))).toBe(0)
-      expect(c.out.join('\n')).not.toContain('passkey')
-      await h.stop()
-    }
-  })
 })

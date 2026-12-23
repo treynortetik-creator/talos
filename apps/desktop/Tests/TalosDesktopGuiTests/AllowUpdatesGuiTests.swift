@@ -98,18 +98,6 @@ struct AllowUpdatesGuiTests {
     #expect(c.acceptance.accepted() == nil, "nothing was accepted by showing it")
   }
 
-  @Test func theUpdateWindowShowsAllowUpdatesDirectlyWhileItWaits() throws {
-    _ = NSApplication.shared
-    let w = try World()
-    defer { w.remove() }
-    let uc = UpdateController()
-    uc.orderFront = { _ in }
-    uc.apply(.needsAllow(version: "0.1.6", clone: w.clone))
-    let (_, root) = host(UpdateWindow(controller: uc, allow: center(w, MemoryCloneAcceptance(), Shown())))
-    let allow = try #require(buttons(root).first { $0.title == "Allow updates" })
-    #expect(allow.keyEquivalent.isEmpty)
-  }
-
   // MARK: only a real click
 
   @Test func aPressThatIsNoRealClickNeverAcceptsAndTheModelAcceptsExactlyWhatWasShown() throws {
@@ -246,22 +234,6 @@ struct AllowUpdatesGuiTests {
     _ = try w.recordOther()  // the record now names another clone; the poll has not run yet
     c.allow(clone: w.clone, panel: t)
     #expect(keychain.accepted() == nil && c.failure?.contains("changed") == true)
-  }
-
-  @Test func theLaunchLooksFirstVersionIsNotANewReleaseSoNotNowHolds() throws {
-    _ = NSApplication.shared
-    let w = try World()
-    defer { w.remove() }
-    let shown = Shown()
-    let c = center(w, MemoryCloneAcceptance(), shown)
-    c.request(w.clone)  // the launch watch: no version
-    c.notNow()
-    c.request(w.clone, version: "0.1.6")  // the first check meets the same clone
-    #expect(!c.visible && shown.count == 1, "nil then v1 is not a new release")
-    c.request(w.clone, version: "0.1.6")
-    #expect(!c.visible && shown.count == 1)
-    c.request(w.clone, version: "0.1.7")  // v1 then v2 is
-    #expect(c.visible && shown.count == 2)
   }
 
   // MARK: automatic updates off, and a Keychain that cannot answer

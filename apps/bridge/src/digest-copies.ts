@@ -3,8 +3,9 @@
 // digest), so the bridge keeps the event itself: title, summary, full text (#2060), sender, link. Work items are kept for
 // within a day while your computer is running (the cleanup runs every few hours, so a sleeping computer deletes late); your own
 // connections' items for seven days. At most 1,000, oldest first out.
-import { BODY_MAX_CHARS, EventId, type NormalizedEventT } from '@talos-app/protocol'
+import { BODY_MAX_CHARS, EventId, type NormalizedEventT, sanitizeExternal } from '@talos-app/protocol'
 import { z } from 'zod'
+import { eventText } from './event-text.ts'
 
 export const COPY_PREFIX = 'digest-event/'
 export const COPY_TTL_MS = 7 * 24 * 3600_000 // an owner copy (work false)
@@ -34,6 +35,7 @@ const Stored = z.object({
     title: z.string(),
     summary: z.string(),
     body: z.string().optional(),
+    body_info: z.object({ full_at: z.string(), cut_at: z.number().optional() }).optional(),
     url: z.string().optional(),
     actor: z.object({ name: z.string().optional(), id: z.string().optional(), email: z.string().optional() }),
     ts: z.string(),
@@ -72,7 +74,7 @@ export function keepDigestEvents(kv: Kv, now: number, events: NormalizedEventT[]
         kind: e.kind,
         title: e.title,
         summary: e.summary,
-        ...(e.body ? { body: e.body } : {}),
+        ...(e.body ? { body: e.body, ...(e.body_info ? { body_info: e.body_info } : {}) } : {}),
         ...(e.url ? { url: e.url } : {}),
         actor: e.actor,
         ts: e.ts,
@@ -153,17 +155,21 @@ export function findDigestCopy(kv: Kv, now: number, eventId: string): DigestCopy
   return r.event
 }
 
-/** A kept copy as plain labelled lines (not JSON, so newlines in the text stay newlines): title, sender, time, link, then the text. */
+/**
+ * A kept copy as plain labelled lines (not JSON, so newlines in the text stay newlines): title, sender, time, link, then the
+ * text. The header and the text are cleaned and capped here, each to its own share of COPY_RENDER_MAX_CHARS, so neither can push
+ * the other out. A text that was cut is said by `eventText(c).note`, which the caller gives to `wrapExternal`.
+ */
 export function renderDigestCopy(c: DigestCopy): string {
   // one line per label: a line break inside a field must not start a second, forged label
   const line = (v: string) => v.replace(/[\r\n\u2028\u2029]+/g, ' ')
   const who = [c.actor.name, c.actor.email ?? c.actor.id].filter(Boolean).map((v) => line(v as string))
-  return [
+  const header = [
     `Title: ${line(c.title)}`,
     `From: ${who.length ? who.join(' ') : 'unknown'}`,
     `When: ${line(c.ts)}`,
     ...(c.url ? [`Link: ${line(c.url)}`] : []),
-    '',
-    c.body ?? c.summary,
   ].join('\n')
+  const headerMax = COPY_RENDER_MAX_CHARS - BODY_MAX_CHARS - 2 // the blank line between them
+  return `${sanitizeExternal(header, headerMax)}\n\n${sanitizeExternal(eventText(c).text, BODY_MAX_CHARS)}`
 }

@@ -9,15 +9,6 @@ const cfg = (name: string): PushConfig => ({
 })
 
 describe('overnight push', () => {
-  it('says "1 item" for one overnight item', () => {
-    expect(buildPushPayload({ template: 'overnight', count: 1 }, cfg('Talos')).notification.body).toBe(
-      'Overnight: 1 item',
-    )
-    expect(buildPushPayload({ template: 'overnight', count: 2 }, cfg('Talos')).notification.body).toBe(
-      'Overnight: 2 items',
-    )
-  })
-
   it('is a body the Mac app lets through, for one item and for many', () => {
     const swift = readFileSync(
       new URL('../../../apps/desktop/Sources/TalosDesktopCore/NotificationPolicy.swift', import.meta.url),

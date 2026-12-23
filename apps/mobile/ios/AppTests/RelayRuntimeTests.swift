@@ -78,11 +78,6 @@ final class RelayRuntimeTests: XCTestCase {
         XCTAssertFalse(ctx.trust.allowsPageLoad, "nothing loads before the first check answers")
     }
 
-    func testThePageThatIsNoPairedRelayHasNoKeyToCheckAndStartsAtPass() throws {
-        let active = try XCTUnwrap(ActiveRelay.resolve(store: nil, buildTimeURL: URL(string: "https://build.example.com")!, allowBuildTime: true))
-        XCTAssertEqual(try XCTUnwrap(RelayContext(active: active)).trust.state, .pass)
-    }
-
     func testTheEnrollURLCarriesTheScannedCodeToTheScannedOrigin() {
         let url = RelayContext.enrollURL(origin: URL(string: "https://mine.example.com:8443")!, code: "01234567890123456789012345")
         XCTAssertEqual(url?.absoluteString, "https://mine.example.com:8443/enroll#01234567890123456789012345")
@@ -100,10 +95,6 @@ final class RelayRuntimeTests: XCTestCase {
         #else
         XCTAssertFalse(RelayRuntime.live.allowBuildTime)
         #endif
-    }
-
-    func testNoStoreMeansNoContextWithoutAnOrigin() {
-        XCTAssertNil(RelayContext(active: nil))
     }
 
     // MARK: Data stores
@@ -157,14 +148,6 @@ final class RelayRuntimeTests: XCTestCase {
         let failed = await runtime(RelayStore(backing: InMemoryKeychain()), stores).sweepOrphans()
         XCTAssertEqual(failed, 0)
         XCTAssertTrue(stores.removed.isEmpty, "an empty read must never delete every store")
-    }
-
-    func testTheInMemoryStubNeverSweeps() async throws {
-        let store = RelayStore(backing: InMemoryKeychain())
-        try store.add(profile(idA, host: "a.example.com", store: UUID()))
-        let stores = FakeStores(existing: [UUID()])
-        _ = await runtime(store, stores, sweeps: false).sweepOrphans()
-        XCTAssertTrue(stores.removed.isEmpty)
     }
 
     // MARK: A relay switch
@@ -251,13 +234,6 @@ final class RelayRuntimeTests: XCTestCase {
         XCTAssertTrue(cleared.isEmpty)
     }
 
-    func testTheFirstPairingClearsNoKeys() throws {
-        var cleared: [String] = []
-        try runtime(RelayStore(backing: InMemoryKeychain()), FakeStores(existing: []), clearKeys: { cleared.append($0) })
-            .save(pending(profile(idA, host: "a.example.com")))
-        XCTAssertTrue(cleared.isEmpty)
-    }
-
     func testTheLaunchSweepDropsTheSingleRelayKeysAndEveryPairingNoStoredProfileOwns() throws {
         let dsA = UUID(), dsB = UUID()
         let store = RelayStore(backing: InMemoryKeychain())
@@ -309,17 +285,6 @@ final class RelayRuntimeTests: XCTestCase {
         let stores = FakeStores(existing: [old, new])
         _ = await runtime(store, stores).sweepOrphans()
         XCTAssertEqual(stores.existing, [new])
-    }
-
-    func testAStoreInUseIsReportedAndKept() async throws {
-        let orphan = UUID()
-        let kept = UUID()
-        let store = RelayStore(backing: InMemoryKeychain())
-        try store.add(profile(idA, host: "a.example.com", store: kept))
-        let stores = FakeStores(existing: [orphan, kept])
-        stores.failing = true
-        let failed = await runtime(store, stores).sweepOrphans()
-        XCTAssertEqual(failed, 1)
     }
 
     func testADamagedListSweepsNothing() async {

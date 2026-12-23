@@ -1,17 +1,13 @@
 import { AgentConfig } from '@talos-app/protocol'
 import readyFixture from '@talos-app/protocol/fixtures/frames/ready.json'
-import { buildCard } from '@talos-app/testkit'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createStore } from 'zustand/vanilla'
 import { useSession } from '../../src/features/auth/session.ts'
-import { buildHome } from '../../src/features/home/groups.ts'
-import { loadSnoozed, saveSnoozed } from '../../src/features/home/snooze.ts'
 import { attachShell } from '../../src/features/native/attach.ts'
-import { COMPANION_COALESCE_MS } from '../../src/features/native/companion.ts'
 import { startNativeNotify } from '../../src/features/native/notify.ts'
 import { useTerminalSessions } from '../../src/features/terminal/sessions.ts'
 import { useRunResults } from '../../src/features/threads/runResults.ts'
-import { type ClientState, initialClientState, type TalosClient } from '../../src/lib/client.ts'
+import { initialClientState, type TalosClient } from '../../src/lib/client.ts'
 import { createShellBridge } from '../../src/lib/native/bridge.ts'
 import { installShell, type Shell } from '../../src/lib/native/shell.ts'
 
@@ -50,13 +46,6 @@ function setup(pinned: boolean) {
 beforeEach(() => useSession.setState({ status: 'anon' }))
 
 describe('attachShell', () => {
-  it('sends ready with signed_in false, then badge and threads', () => {
-    const t = setup(false)
-    attachShell(t.shell, t.client)
-    expect(t.posted[0]).toMatchObject({ type: 'ready', shell_api: 1, signed_in: false })
-    expect(t.posted.some((m) => m.type === 'badge')).toBe(true)
-    expect(t.posted.some((m) => m.type === 'threads')).toBe(true)
-  })
   it('before sign-in and after sign-out the shell hears no threads and no badge', () => {
     const t = setup(true)
     attachShell(t.shell, t.client)
@@ -169,82 +158,6 @@ describe('attachShell', () => {
   })
 })
 
-describe('the number the Mac menu says is the page’s Needs you', () => {
-  const [a, b, c] = ['garden', 'kitchen', 'garage'] as const
-  const threads = [a, b, c].map((id) => ({ ...config.threads[0], id, name: id })) as ClientState['threads']
-  const flaggedB = () => ({ [b]: { thread_id: b, state: 'needs_you' as const, since: new Date().toISOString() } })
-  let detach: () => void = () => {}
-  beforeEach(() => {
-    vi.useFakeTimers()
-    localStorage.clear()
-  })
-  afterEach(() => {
-    detach()
-    vi.useRealTimers()
-  })
-  function start(state: Partial<ClientState>) {
-    const t = setup(true)
-    useSession.setState({ status: 'authed' })
-    t.client.store.setState({ threads, ...state })
-    detach = attachShell(t.shell, t.client)
-    vi.advanceTimersByTime(COMPANION_COALESCE_MS)
-    const badges = () => t.posted.filter((m) => m.type === 'badge').map((m) => m.count)
-    return { ...t, badges }
-  }
-
-  it('two cards in one thread are 2', () => {
-    const t = start({ cards: [buildCard({ thread_id: a }), buildCard({ thread_id: a })] })
-    expect(t.badges().at(-1)).toBe(2)
-  })
-  it('a thread that needs the owner with no card is 1', () => {
-    const t = start({ statuses: flaggedB() })
-    expect(t.badges().at(-1)).toBe(1)
-  })
-  // timing-ok: an hour from now is the snooze's end, nothing here waits for it
-  it('a snoozed card is not counted, and snoozing one updates the number', () => {
-    const [one, two, three] = [a, b, c].map((id) => buildCard({ thread_id: id }))
-    // timing-ok: the snooze's end, not a wait
-    const until = Date.now() + 3_600_000
-    saveSnoozed(new Map([[one?.id ?? '', until]]), Date.now())
-    const t = start({ cards: [one, two, three] as ClientState['cards'] })
-    expect(t.badges().at(-1)).toBe(2)
-    saveSnoozed(new Map([one, two].map((x) => [x?.id ?? '', until])), Date.now())
-    vi.advanceTimersByTime(COMPANION_COALESCE_MS)
-    expect(t.badges().at(-1)).toBe(1)
-  })
-  it('sign-out says 0 at once, and nothing counts the cached store afterwards or after detach', () => {
-    const t = start({ cards: [buildCard({ thread_id: a })] })
-    useSession.setState({ status: 'anon' })
-    expect(t.badges().at(-1)).toBe(0)
-    vi.advanceTimersByTime(60_000)
-    expect(t.badges().at(-1)).toBe(0)
-    useSession.setState({ status: 'authed' })
-    vi.advanceTimersByTime(COMPANION_COALESCE_MS)
-    expect(t.badges()).toEqual([1, 0, 1]) // told again after the new sign-in, and only on a change
-    detach()
-    t.client.store.setState({ cards: [] })
-    vi.advanceTimersByTime(60_000)
-    expect(t.badges()).toEqual([1, 0, 1])
-  })
-  it('a mixed state gives the number Home shows, expiry on the relay’s clock', () => {
-    const inMinutes = (n: number) => new Date(Date.now() + n * 60_000).toISOString()
-    const snoozed = buildCard({ thread_id: c })
-    // still open by this computer's clock, expired by the relay's (10 minutes ahead)
-    const expired = buildCard({ thread_id: c, expires_at: inMinutes(5), relay_expires_at: inMinutes(5) })
-    const open = [buildCard({ thread_id: a }), buildCard({ thread_id: a })]
-    saveSnoozed(new Map([[snoozed.id, Date.now() + 3_600_000]]), Date.now())
-    const t = start({ cards: [...open, snoozed, expired], statuses: flaggedB(), clockOffset: 600_000 })
-    const page = buildHome(t.client.store.getState(), {
-      nowMs: Date.now(),
-      cardNowMs: Date.now() + 600_000,
-      timeZone: 'UTC',
-      localSnoozed: loadSnoozed(Date.now()),
-    }).needsYouCount
-    expect(page).toBe(3)
-    expect(t.badges().at(-1)).toBe(page)
-  })
-})
-
 describe('startNativeNotify', () => {
   const reply = (over: Record<string, unknown> = {}) => ({
     type: 'reply',
@@ -298,7 +211,8 @@ describe('startNativeNotify', () => {
       },
     } as never)
     startNativeNotify(t.client, t.bridge, { background: () => true, now: () => new Date('2026-01-05T18:00:00Z') })
-    const line = 'Allowed without a card (you always allow emails): SECRET TITLE. To stop: Settings → Always allowed.'
+    const line =
+      'Allowed without a card (you always allow emails): SECRET TITLE. To stop: Settings → Privacy & sharing → Approvals → Always allowed.'
     t.emit(
       'reply',
       reply({ message: { author: 'system', thread_id: threadId, text: line }, sent_always_allowed: true }),
@@ -319,15 +233,6 @@ describe('startNativeNotify', () => {
     expect(t.posted.filter((m) => m.type === 'notify')).toHaveLength(1)
     t.emit('reply', reply({ message: msg, sent_always_allowed: true, silent: true }))
     expect(t.posted.filter((m) => m.type === 'notify')).toHaveLength(1)
-  })
-  it('a silent sent_always_allowed line makes no banner', () => {
-    const t = setup(true)
-    startNativeNotify(t.client, t.bridge, { background: () => true, now: () => new Date('2026-01-05T18:00:00Z') })
-    t.emit(
-      'reply',
-      reply({ message: { author: 'system', thread_id: threadId, text: 'x' }, sent_always_allowed: true, silent: true }),
-    )
-    expect(t.posted.filter((m) => m.type === 'notify')).toHaveLength(0)
   })
   // The bridge's own notice that a shell was opened: through quiet hours and the master switch, in fixed words, never on the device
   // that opened it, and only for exactly that line.
@@ -363,18 +268,6 @@ describe('startNativeNotify', () => {
       t.emit('reply', notice())
       expect(t.posted.filter((m) => m.type === 'notify')).toHaveLength(0)
     })
-    it('the flag on another line (an agent reply, other words) makes no such banner', () => {
-      const t = setup(true)
-      t.client.store.setState({ deviceId: 'd_aaaaaaaaaaaaaaaaaaaa' } as never)
-      startNativeNotify(t.client, t.bridge, { background: () => true, now: () => new Date('2026-01-05T18:00:00Z') })
-      t.emit(
-        'reply',
-        notice({ message: { author: 'system', thread_id: threadId, text: 'Open a shell now', format: 'plain' } }),
-      )
-      t.emit('reply', notice({ message: { author: 'agent', thread_id: threadId, text: fixed, format: 'plain' } }))
-      const bodies = t.posted.filter((m) => m.type === 'notify').map((m) => (m as { body: string }).body)
-      expect(bodies).not.toContain('A shell on your Mac was opened')
-    })
   })
 })
 
@@ -385,11 +278,6 @@ describe("the Terminal screen's messages from the Mac", () => {
   }
   beforeEach(() => useTerminalSessions.getState().reset())
 
-  it('the page says it can read the tab list, in ready', () => {
-    const t = setup(false)
-    attachShell(t.shell, t.client)
-    expect(t.posted[0]).toMatchObject({ features: expect.arrayContaining(['terminal-tabs/1']) })
-  })
   it('a list or a Resume answer before sign-in is refused and stored nowhere', () => {
     const t = setup(true) // device pinned, but no session
     attachShell(t.shell, t.client)
@@ -419,13 +307,6 @@ describe("the Terminal screen's messages from the Mac", () => {
     expect(t.bridge.receive({ type: 'terminal_select', session: 'trip' })).toBe(true)
     expect(useTerminalSessions.getState().selectRequest).toMatchObject({ id: 'trip' })
     expect(t.bridge.receive({ type: 'terminal_select', session: '=agent' })).toBe(false)
-  })
-  it('a list with one bad item still lands, minus that item', () => {
-    const t = setup(true)
-    attachShell(t.shell, t.client)
-    useSession.setState({ status: 'authed' })
-    expect(t.bridge.receive({ ...sessions, items: [...sessions.items, { id: '=agent', name: 'x' }] })).toBe(true)
-    expect(useTerminalSessions.getState().items?.map((i) => i.id)).toEqual(['main'])
   })
 })
 

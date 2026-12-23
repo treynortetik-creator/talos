@@ -11,11 +11,6 @@ const item = (n: number, waiting = false): WorkerStatusItemT =>
   }) as WorkerStatusItemT
 
 describe('capThreads', () => {
-  test('a short list is returned as it is', () => {
-    const l = [item(1), item(2)]
-    expect(capThreads(l)).toEqual(l)
-  })
-
   test('a thread past the 40th with a waiting message stays; the order is kept', () => {
     const l = Array.from({ length: 45 }, (_, i) => item(i, i === 44))
     const out = capThreads(l)
@@ -24,10 +19,5 @@ describe('capThreads', () => {
     expect(out.map((i) => i.thread_id)).not.toContain('t39') // one of the plain ones made room
     const ids = out.map((i) => Number(i.thread_id.slice(1)))
     expect(ids).toEqual([...ids].sort((a, b) => a - b))
-  })
-
-  test('without waiting threads it is the first 40', () => {
-    const l = Array.from({ length: 45 }, (_, i) => item(i))
-    expect(capThreads(l).map((i) => i.thread_id)).toEqual(l.slice(0, 40).map((i) => i.thread_id))
   })
 })

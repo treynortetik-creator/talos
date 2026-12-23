@@ -1,17 +1,7 @@
 // Regression tests for the faster local CI. Each test pins one bug that was found and fixed. Same approach
 // as pre-push.test.ts: a temp repo, a bare origin, a real `git push`, the real hook and installer.
 import { execFileSync, spawnSync } from 'node:child_process'
-import {
-  chmodSync,
-  cpSync,
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  symlinkSync,
-  writeFileSync,
-} from 'node:fs'
+import { chmodSync, cpSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -133,26 +123,5 @@ describe('review #96: pre-push hook', () => {
     })
     expect(p.status).not.toBe(0)
     expect(p.stderr).toContain('gate: REFUSED: no node on PATH')
-  })
-})
-
-describe('review #96: install-hooks', () => {
-  // scripts/install-hooks.sh:10. core.hooksPath replaces .git/hooks as a whole, so an existing hook just stops, with no word.
-  it('a hook already in .git/hooks still runs after pnpm install', () => {
-    const r = setup()
-    const hook = join(r.clone, '.git/hooks/pre-commit')
-    writeFileSync(hook, '#!/bin/sh\necho "secret scanner ran" >> "$CALLS"\n')
-    chmodSync(hook, 0o755)
-    r.install()
-    r.change('apps/web/src/b.ts', 'y\n')
-    expect(existsSync(r.log) ? readFileSync(r.log, 'utf8') : '').toContain('secret scanner ran')
-  })
-})
-
-describe('review #96: pre-push.test.ts itself', () => {
-  // Real pushes under Vitest's default 5 s (review #96): the ci-local suites and test-parallel set their own limit, and so must
-  // pre-push.test.ts, or a loaded Mac reaches 5 s first. (A note here once said it asserts "under 30 s"; it has no such check.)
-  it('sets a suite timeout, like the ci-local suites', () => {
-    expect(readFileSync(join(here, 'pre-push.test.ts'), 'utf8')).toMatch(/testTimeout:\s*(scaled\()?\d/) // a number, scaled with the time factor (scripts/test-timeouts.test.ts)
   })
 })

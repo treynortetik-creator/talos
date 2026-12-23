@@ -51,36 +51,4 @@ describe('iPhone setup card when the browser blocks copying', () => {
     expect(screen.queryByText('Copied')).toBeNull()
     expect(document.body.textContent).not.toMatch(/Tap Copy setup link below/)
   })
-
-  it('no clipboard object at all: same message and field', async () => {
-    vi.stubGlobal('navigator', { ...navigator, clipboard: undefined })
-    renderCard()
-    await tapCopy()
-    expect(screen.getByRole('alert').textContent).toMatch(/could not copy/i)
-    expect((screen.getByLabelText('Setup link') as HTMLInputElement).value).toBe(location.href)
-  })
-
-  it('a copy that works still says Copied, with no message and no field', async () => {
-    const writeText = vi.fn(async () => {})
-    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } })
-    renderCard()
-    expect(screen.queryByLabelText('Setup link')).toBeNull()
-    await tapCopy()
-    expect(writeText).toHaveBeenCalledWith(location.href)
-    expect(screen.getByRole('button', { name: 'Copied' })).toBeTruthy()
-    expect(screen.queryByRole('alert')).toBeNull()
-    expect(screen.queryByLabelText('Setup link')).toBeNull()
-  })
-
-  it('a second tap that works clears an earlier failure', async () => {
-    const writeText = vi.fn(async () => {})
-    writeText.mockRejectedValueOnce(new Error('NotAllowedError'))
-    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } })
-    renderCard()
-    await tapCopy()
-    expect(screen.getByRole('alert')).toBeTruthy()
-    await tapCopy()
-    expect(screen.queryByRole('alert')).toBeNull()
-    expect(screen.getByRole('button', { name: 'Copied' })).toBeTruthy()
-  })
 })

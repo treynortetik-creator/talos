@@ -2,7 +2,7 @@
 import { type GreekTile, PUSH_TEXT_DEFAULT, type RouteRes } from '@talos-app/protocol'
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router'
-import { useTalos, useTalosClient } from '../../lib/client.ts'
+import { TalosClientError, useTalos, useTalosClient } from '../../lib/client.ts'
 import { deleteDeviceKey } from '../../lib/deviceKey.ts'
 import { capital, PHONE_LINK_STEP } from '../../lib/hostWords.ts'
 import { createHttp, HttpError } from '../../lib/http.ts'
@@ -10,6 +10,7 @@ import { detectShell } from '../../lib/native/detect.ts'
 import { type MacNotifyPermission, useMacNotifyPermission } from '../../lib/native/notifyPermission.ts'
 import { isNativeShell } from '../../lib/native.ts'
 import { onIphone } from '../../lib/onIphone.ts'
+import { setOriginalPhotos, useOriginalPhotos } from '../../lib/originalPhotos.ts'
 import { getPlatform, setChatSounds, useChatSounds } from '../../lib/platform.ts'
 import { useStorage } from '../../lib/storageContext.tsx'
 import {
@@ -47,6 +48,7 @@ import { ChatWidthRow } from './ChatWidthRow.tsx'
 import { DeviceRow } from './DeviceRow.tsx'
 import { ExtraLockSwitch } from './ExtraLockSwitch.tsx'
 import { RestoreDeviceDefaults } from './RestoreDeviceDefaults.tsx'
+import { SavedKeysSection } from './SavedKeysSection.tsx'
 import { SettingsLockSwitch } from './SettingsLockSwitch.tsx'
 import { ThemePicker } from './ThemePicker.tsx'
 import { TrustModeSwitch } from './TrustModeSwitch.tsx'
@@ -79,6 +81,7 @@ const SIGN_OUT_ALL_REFUSED = 'Your other devices are still signed in. Do this fr
 export function ApprovalsSection() {
   return (
     <section aria-label="Approvals" className="flex flex-col gap-4">
+      <h2 className="m-0 font-display text-xl font-semibold">Approvals</h2>
       <div>
         <h3 className="m-0 mb-1 text-base font-medium">Trust mode</h3>
         <TrustModeSwitch />
@@ -86,6 +89,7 @@ export function ApprovalsSection() {
       <SettingsLockSwitch />
       <ExtraLockSwitch />
       <AlwaysAllowedSection />
+      <SavedKeysSection />
     </section>
   )
 }
@@ -219,13 +223,15 @@ export function AccountSection(_props: SectionProps) {
   }
   return (
     <section aria-labelledby="acct" className="flex flex-col gap-4">
-      <H>
-        <span id="acct">Account</span>
-      </H>
       <div id="devices" ref={devicesBlock} className="scroll-mt-4">
-        <h3 ref={devicesHeading} tabIndex={-1} className="m-0 mb-1 text-base font-medium focus:outline-none">
+        <h2
+          id="acct"
+          ref={devicesHeading}
+          tabIndex={-1}
+          className="m-0 mb-3 font-display text-xl font-semibold focus:outline-none"
+        >
           Your devices
-        </h3>
+        </h2>
         {loadFailed && (
           <div>
             <p role="alert" className="m-0 text-danger">
@@ -378,6 +384,21 @@ export function AccountSection(_props: SectionProps) {
 // ---- Notifications ------------------------------------------------------------------------------------------------
 type NoteAt = 'master' | 'quiet' | 'names' | 'text' | 'push'
 
+const SAVE_FAILED = "Couldn't save. Try again."
+/**
+ * A failed save in plain words. The Mac's own reason stays only where it changes what to do next: its settings file must be
+ * repaired there first. Otherwise a refusal of one of these switches is nothing the owner can act on but by trying again.
+ */
+function saveFailed(e: unknown): string {
+  if (!(e instanceof TalosClientError)) return SAVE_FAILED
+  if (e.code === 'bad_frame')
+    return e.message.startsWith('config.json ') ? `Couldn't save. Your Mac said: ${e.message}` : SAVE_FAILED
+  return friendlyPatchError(e)
+}
+
+/** The Talos server took the change and keeps it for the Mac, which has not answered yet: nothing has failed. */
+const stillOnItsWay = (e: unknown) => e instanceof TalosClientError && e.code === 'mac_offline'
+
 export function NotificationsSection({ readOnly }: SectionProps) {
   const client = useTalosClient()
   const config = useTalos((s) => s.config)
@@ -391,23 +412,53 @@ export function NotificationsSection({ readOnly }: SectionProps) {
   const macPermission = useMacNotifyPermission()
   // A note is shown under the control it is about: a section-wide note at the bottom was off-screen on a phone, so a refused
   // switch looked like a tap that did nothing.
-  const [note, setNote] = useState<{ at: NoteAt; text: string } | null>(null)
+  const [note, setNote] = useState<{ at: NoteAt; text: string; bad?: boolean } | null>(null)
+  // The saves still waiting for the Mac, by control: a waiting control is dimmed and says it is busy. It is never disabled:
+  // a disabled control drops keyboard focus.
+  const [waiting, setWaiting] = useState<readonly NoteAt[]>([])
+  const busy = (at: NoteAt) => waiting.includes(at)
+  // The choice made in "Show thread names" while it is not saved yet. The box shows it, so a newer one never vanishes.
+  const [namesChoice, setNamesChoice] = useState<string | null>(null)
+  const namesWanted = useRef<string | null>(null)
   useEffect(() => {
     void resubscribeOnOpen()
   }, [])
   const patch = async (p: Record<string, unknown>, at: NoteAt) => {
     setNote(null)
+    setWaiting((w) => [...w, at])
     try {
       await client.patchConfig(p)
       return true
     } catch (e) {
-      setNote({ at, text: friendlyPatchError(e) })
+      setNote({ at, text: saveFailed(e), bad: !stillOnItsWay(e) })
       return false
+    } finally {
+      // one entry, not every one: two quiet-hours saves can overlap
+      setWaiting((w) => w.filter((_, i) => i !== w.indexOf(at)))
     }
+  }
+  // A choice made while one is being saved goes out when that one settles (only the newest): two at once would be signed
+  // against the same revision, and the Mac would refuse the second.
+  const chooseNames = async (choice: string) => {
+    const saving = namesWanted.current !== null
+    namesWanted.current = choice
+    setNamesChoice(choice)
+    if (saving) return
+    let sent: string
+    do {
+      sent = namesWanted.current
+      await patch({ notifications: { show_thread_names: sent } }, 'names')
+    } while (namesWanted.current !== sent)
+    namesWanted.current = null
+    setNamesChoice(null)
   }
   const noteFor = (at: NoteAt) =>
     note?.at === at ? (
-      <p role="status" data-testid="notifications-note" className="m-0 text-sm text-text-2">
+      <p
+        role={note.bad ? 'alert' : 'status'}
+        data-testid="notifications-note"
+        className={note.bad ? 'm-0 text-sm text-danger' : 'm-0 text-sm text-text-2'}
+      >
         {note.text}
       </p>
     ) : null
@@ -422,7 +473,7 @@ export function NotificationsSection({ readOnly }: SectionProps) {
             Chat sounds
           </label>
           <span className="block text-xs text-text-2">
-            A tap when you send and a pluck when Talos replies in your open thread.
+            On this device. A tap when you send and a pluck when Talos replies in your open thread.
           </span>
         </span>
         <Switch id="chat-sounds" checked={sounds} onCheckedChange={setChatSounds} />
@@ -446,11 +497,12 @@ export function NotificationsSection({ readOnly }: SectionProps) {
           id="master"
           checked={config?.notifications.master ?? true}
           disabled={readOnly || !config}
-          onCheckedChange={(v) => void patch({ notifications: { master: v } }, 'master')}
+          aria-busy={busy('master')}
+          onCheckedChange={(v) => !busy('master') && void patch({ notifications: { master: v } }, 'master')}
         />
       </Row>
       {noteFor('master')}
-      <QuietWindow readOnly={readOnly} onPatch={(p) => patch(p, 'quiet')} />
+      <QuietWindow readOnly={readOnly} saving={busy('quiet')} onPatch={(p) => patch(p, 'quiet')} />
       {noteFor('quiet')}
       <div>
         <h3 className="m-0 mb-1 text-base font-medium">Per thread</h3>
@@ -486,10 +538,11 @@ export function NotificationsSection({ readOnly }: SectionProps) {
         </span>
         <select
           id="names"
-          value={config?.notifications.show_thread_names ?? 'fixed_only'}
+          value={namesChoice ?? config?.notifications.show_thread_names ?? 'fixed_only'}
           disabled={readOnly || !config}
-          onChange={(e) => void patch({ notifications: { show_thread_names: e.target.value } }, 'names')}
-          className="min-h-11 rounded-button border border-line bg-surface px-2"
+          aria-busy={busy('names')}
+          onChange={(e) => void chooseNames(e.target.value)}
+          className="min-h-11 rounded-button border border-line bg-surface px-2 disabled:opacity-50 aria-busy:cursor-progress aria-busy:opacity-50"
         >
           <option value="fixed_only">Main threads</option>
           <option value="all">All threads</option>
@@ -519,7 +572,8 @@ export function NotificationsSection({ readOnly }: SectionProps) {
           id="message-text"
           checked={config?.notifications.web_message_text ?? PUSH_TEXT_DEFAULT}
           disabled={readOnly || !config}
-          onCheckedChange={(v) => void patch({ notifications: { web_message_text: v } }, 'text')}
+          aria-busy={busy('text')}
+          onCheckedChange={(v) => !busy('text') && void patch({ notifications: { web_message_text: v } }, 'text')}
         />
       </Row>
       {noteFor('text')}
@@ -557,14 +611,16 @@ export function NotificationsSection({ readOnly }: SectionProps) {
               ) : (
                 <Button
                   variant="outline"
-                  onClick={async () =>
+                  onClick={async () => {
+                    const sent = await sendTestPush()
                     setNote({
                       at: 'push',
-                      text: (await sendTestPush())
+                      bad: !sent,
+                      text: sent
                         ? 'Test sent. A test ignores the switch and thread rules above, so it can arrive while real notifications are off.'
                         : "Couldn't send the test.",
                     })
-                  }
+                  }}
                 >
                   Send a test notification
                 </Button>
@@ -588,9 +644,12 @@ export function NotificationsSection({ readOnly }: SectionProps) {
  */
 function QuietWindow({
   readOnly,
+  saving,
   onPatch,
 }: {
   readOnly: boolean
+  /** A change to quiet hours is waiting for the Mac. */
+  saving: boolean
   onPatch: (p: Record<string, unknown>) => Promise<boolean>
 }) {
   const quiet = useTalos((s) => s.config?.quiet_window ?? null)
@@ -638,10 +697,16 @@ function QuietWindow({
     })
   }
   const leave = () => times && commit(times)
+  // A second tap while the first one waits would send the same change again. A tap while a time is being saved still counts:
+  // leaving the box is what started that save.
+  const turning = useRef(false)
   const turn = async (on: boolean) => {
+    if (turning.current) return
+    turning.current = true
     setIssue(null)
     setTimes(null)
     await onPatch({ quiet_window: on ? { start, end } : null }) // refused: the note under quiet hours says why
+    turning.current = false
   }
   return (
     <div className="flex flex-col gap-2" data-testid="quiet-window">
@@ -651,9 +716,12 @@ function QuietWindow({
             Quiet hours
           </label>
           <span className="block text-xs text-text-2">
-            On all your devices. Holds back pushes and Mac alerts between these times ({zone}).{' '}
-            <Link to="/settings/agent-threads?section=agent" className="text-accent-text underline">
-              Change time zone
+            On all your devices. Holds back pushes and Mac alerts between these times ({zone}).
+            <Link
+              to="/settings/agent-threads?section=agent"
+              className="flex min-h-11 w-fit items-center text-accent-text underline"
+            >
+              Change timezone
             </Link>
           </span>
         </span>
@@ -661,6 +729,7 @@ function QuietWindow({
           id="quiet-on"
           checked={quiet !== null}
           disabled={readOnly || !ready}
+          aria-busy={saving}
           onCheckedChange={(v) => void turn(v)}
         />
       </Row>
@@ -790,6 +859,7 @@ export function AppearanceSection(p: SectionProps) {
   const size = useTextSize()
   const tile = useIconTile()
   const seasonal = useSeasonalLooks()
+  const original = useOriginalPhotos()
   // Offered only where a look can show: a season has real art, and not on a phone (no seasonal clip plays there).
   const phone = usePhoneLayout()
   const seasonalOffered = hasSeasonalArt() && !phone
@@ -816,7 +886,12 @@ export function AppearanceSection(p: SectionProps) {
       <ThemePicker readOnly={p.readOnly} />
       {seasonalOffered && (
         <Row>
-          <label htmlFor="seasonal-looks">Seasonal looks</label>
+          <span>
+            <label htmlFor="seasonal-looks" className="block">
+              Seasonal looks
+            </label>
+            <span className="block text-xs text-text-2">On this device.</span>
+          </span>
           <Switch id="seasonal-looks" checked={seasonal} onCheckedChange={setSeasonalLooks} />
         </Row>
       )}
@@ -842,8 +917,16 @@ export function AppearanceSection(p: SectionProps) {
         ))}
       </div>
       <p className="m-0 text-sm text-text-2">On this device. Makes the whole app bigger or smaller.</p>
-      <ChatWidthRow />
+      {!phone && <ChatWidthRow />}
       <CodeTypeRow />
+      <Row>
+        <label htmlFor="original-photos">Send photos at original size</label>
+        <Switch id="original-photos" checked={original} onCheckedChange={setOriginalPhotos} />
+      </Row>
+      <p className="m-0 text-sm text-text-2">
+        On this device. Off: large photos are made smaller before they are sent, so they go faster. Text in them stays
+        readable.
+      </p>
       <h3 className="m-0 mt-2 text-base font-medium">Icon tiles</h3>
       <div id="icon-tiles" role="radiogroup" aria-label="Icon tiles" className="flex flex-wrap gap-2">
         {TILES.map((t) => (

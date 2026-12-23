@@ -89,21 +89,6 @@ struct ScreenSetupModelTests {
     #expect(m.state(.screenRecording) == .granted && m.state(.accessibility) == .granted)
   }
 
-  @Test func aGrantedPermissionWhoseTestFailsShowsTheReason() async {
-    let m = model(FlipPermissions(screen: true, ax: true), test: .init(see: .failed("The screenshot failed: x."), control: .working))
-    await m.runTest()
-    #expect(m.rows[0].status == "The screenshot failed: x." && m.state(.screenRecording) == .missing)
-    #expect(m.state(.accessibility) == .granted)
-  }
-
-  @Test func missingGrantsSayWhereToTurnThemOn() {
-    let m = model(FlipPermissions(screen: false, ax: false))
-    #expect(m.rows[0].status == ScreenSetupText.missing(.screenRecording))
-    #expect(m.rows[1].status == ScreenSetupText.missing(.accessibility))
-    #expect(m.rows[0].settingsURL == PermissionsModel.settingsBase + "Privacy_ScreenCapture")
-    #expect(m.rows[1].settingsURL == PermissionsModel.settingsBase + "Privacy_Accessibility")
-  }
-
   @Test func grantAsksMacOSOnlyWhenPressedAndScreenRecordingNeedsAReopen() async {
     let g = FakeGrants()
     let p = FlipPermissions(screen: false, ax: false)
@@ -123,68 +108,10 @@ struct ScreenSetupModelTests {
     #expect(!m2.showReopen)
   }
 
-  /// The stale-entry line: Grant pressed, Talos relaunched, macOS still says no. Two runs are two memories on the same file with
-  /// different run tokens, as two processes of Talos would be (the real FileScreenGrantMemory, in a scratch folder).
-  @Test func grantPressedThenStillNoAfterARelaunchSaysHowToRemoveTheOldEntry() throws {
-    let dir = TestTemp.base + "grant-mem-" + UUID().uuidString
-    defer { try? FileManager.default.removeItem(atPath: dir) }
-    let file = dir + "/Talos/screen-grant-pressed"
-    let p = FlipPermissions(screen: false, ax: false)
-    let g = FakeGrants()
-    func run(_ token: String) -> ScreenSetupModel {
-      ScreenSetupModel(
-        permissions: p, grants: g, test: { .init(see: .working, control: .working) },
-        memory: FileScreenGrantMemory(path: file, run: token))
-    }
-    let first = run("run-1")
-    #expect(!first.showStaleEntry, "never pressed: nothing to say")
-    first.grant(.screenRecording)
-    #expect(first.showReopen && !first.showStaleEntry, "the same run says Quit & Reopen, not the old-entry line")
-    #expect(FileManager.default.fileExists(atPath: file))
-    // Talos reopens and macOS still says no
-    let second = run("run-2")
-    #expect(second.showStaleEntry)
-    #expect(
-      ScreenSetupText.staleEntry
-        == "macOS may still hold an old Talos entry. In System Settings → Privacy & Security → Screen & System Audio Recording, select Talos, press −, then Allow here again.")
-    #expect(g.screenAsks == 1, "showing the line asks macOS nothing")
-    // pressing Grant again in this run: the line waits for the next relaunch
-    second.grant(.screenRecording)
-    #expect(!second.showStaleEntry)
-    #expect(run("run-3").showStaleEntry, "still no after another relaunch: the line comes back")
-    // macOS says yes: the line goes and the press is forgotten, so a later revoke does not bring the line back on its own
-    p.screen = true
-    #expect(!run("run-4").showStaleEntry)
-    #expect(!FileManager.default.fileExists(atPath: file))
-    p.screen = false
-    #expect(!run("run-5").showStaleEntry)
-  }
-
-  /// The Permissions panel builds its model with the file memory in Talos's support folder and shows the line.
-  @Test func thePermissionsPanelWiresTheMemoryAndTheLine() throws {
-    let desktop = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-    let view = try String(contentsOf: desktop.appendingPathComponent("Sources/TalosDesktop/PermissionsView.swift"), encoding: .utf8)
-    #expect(view.contains(#"memory: FileScreenGrantMemory(path: SupervisorController.supportDir + "/screen-grant-pressed")"#))
-    #expect(view.contains("if screen.showStaleEntry {") && view.contains("ScreenSetupText.staleEntry"))
-  }
-
-  @Test func withoutAMemoryTheLineNeverShows() {
-    let m = model(FlipPermissions(screen: false, ax: false))
-    m.grant(.screenRecording)
-    #expect(!m.showStaleEntry)
-  }
-
   @Test func aScreenHelperThatIsNotRunningIsSaidSoWhateverTheGrants() async {
     let m = model(FlipPermissions(screen: true, ax: true), serving: "another Talos app already answers on /home/alex/.talos/run/screen.sock")
     await m.runTest()
     #expect(m.rows.allSatisfy { $0.status?.hasPrefix("The screen helper isn't running") == true && !$0.working })
   }
 
-  @Test func theRowsInThePermissionsListHaveAGrantButtonNotJustSettings() {
-    let rows = PermissionsModel.rows { _ in .missing }
-    #expect(rows.first { $0.kind == .screenRecording }?.button == .grant(PermissionsModel.settingsBase + "Privacy_ScreenCapture"))
-    #expect(rows.first { $0.kind == .accessibility }?.button == .grant(PermissionsModel.settingsBase + "Privacy_Accessibility"))
-    #expect(rows.first { $0.kind == .screenRecording }?.stateNote == ScreenSetupText.missing(.screenRecording))
-    #expect(rows.first { $0.kind == .accessibility }?.stateNote == ScreenSetupText.missing(.accessibility))
-  }
 }

@@ -8,6 +8,8 @@ extension WorkerManager {
   struct Published {
     var file: WorkersFile
     var needsYou: [String: String]
+    /// `needsYou` without the threads whose strange screen holds up no message of the owner's (`ownerMessageStuck`).
+    var needsYouSaid: [String: String]
     /// The dialogs a popup may show (WorkerDialogPopup.swift).
     var popup: [NeedsYouPopupItem]
     /// This copy holds `workers.lock`: it runs the thread sessions.
@@ -23,7 +25,9 @@ extension WorkerManager {
   /// Replaces what reads return. On the queue, after anything that changes it: the end of each tick, `tune`, `stopAll`.
   func publish() {
     refreshDeafFile()
-    let p = Published(file: fileModel(), needsYou: rt.compactMapValues { waitingOn($0) }, popup: popupItems(), active: lockFd >= 0)
+    let waiting = rt.compactMapValues { waitingOn($0) }
+    let said = waiting.filter { $0.value != WorkerNotice.refusedKind || ownerMessageStuck($0.key) }
+    let p = Published(file: fileModel(), needsYou: waiting, needsYouSaid: said, popup: popupItems(), active: lockFd >= 0)
     publishedLock.withLock { _published = p }
   }
 }

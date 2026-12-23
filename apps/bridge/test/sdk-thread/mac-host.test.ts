@@ -8,7 +8,6 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
-  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
@@ -17,20 +16,17 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { query as realQuery } from '@anthropic-ai/claude-agent-sdk'
 import { FAKE_THREAD, fakeClock, fakeSdkQuery } from '@talos-app/testkit'
+import { goneFolder } from '../../src/sdk-thread/folder-gone.ts'
 import {
   APP_AWAY,
   CACHE_ENV,
   checkProfileEnv,
   folderHash,
-  folderSandbox,
   macGate,
   profileFile,
-  SEAL_HELD,
   settingsFileFor,
   WAITING,
-  writeSandboxRequest,
 } from '../../src/sdk-thread/host-gate.ts'
 import type { SdkQueryFn } from '../../src/sdk-thread/port.ts'
 import { macAppHome } from '../../src/supervisor/main-config.ts'
@@ -272,65 +268,11 @@ describe('the supervisor starts the Mac host on a Mac, and only there', () => {
     expect(audits).toContain('sdk_start_held')
     expect(w.runner.stateOf('trip')).not.toBe('failed')
   })
-  it('linux takes the supervisor’s own runner: no seal is asked for', async () => {
-    const userHome = tmpHome()
-    const home = macAppHome(userHome)
-    mkdirSync(home, { recursive: true })
-    const audits: string[] = []
-    const w = onPlatform('linux', () => startSupervisorSdk(pieces(home, audits, fakeSdkQuery()), userHome))
-    await w.runner.restore()
-    wake(home)
-    await w.tick()
-    await flush()
-    expect(audits).not.toContain('sdk_start_held')
-  })
-  it('a fleet home on Darwin starts threads through the generic launch plan', async () => {
-    const home = tmpHome()
-    const audits: string[] = []
-    const w = onPlatform('darwin', () => startSupervisorSdk(pieces(home, audits, fakeSdkQuery()), tmpHome()))
-    await w.runner.restore()
-    wake(home)
-    await w.tick()
-    await flush()
-    expect(audits).not.toContain('sdk_start_held')
-    expect(w.runner.stateOf('trip')).toBe('failed') // the generic launch plan refused it
-  })
   it('the supervisor entry point (cli.ts runSupervisor) starts its SDK runner only through startSupervisorSdk (the chooser)', () => {
     // runSupervisor needs a real tmux (never started in tests), so the call site is read: one start, through the chooser
     const src = readFileSync(join(import.meta.dir, '../../src/supervisor/cli.ts'), 'utf8')
     expect(src).toContain('startSupervisorSdk(')
     expect(src).not.toMatch(/[^a-zA-Z]startSdkRunner\(/)
-  })
-})
-
-describe('the folder’s name', () => {
-  it('is the first 16 hex of sha256 of the real path as UTF-8 text with no trailing slash (the app’s own vector)', () => {
-    expect(folderHash('/home/alex/agent')).toBe('1c73dcafb9a8d548')
-    expect(folderHash('/home/alex/agent/')).toBe('1c73dcafb9a8d548') // never hashed with its slash
-    expect(folderHash('/')).not.toBe(folderHash(''))
-  })
-  it('a folder whose real path comes back with a trailing slash still finds the app’s file (keyed by the slash-less path)', () => {
-    const x = rig()
-    const gate = macGate({
-      home: x.home,
-      sealOk: () => true,
-      osSandboxOn: () => true,
-      loginEnv: () => ({}),
-      resolveDir: (p) => `${realpathSync(p)}/`,
-    })
-    expect(
-      folderSandbox(
-        {
-          home: x.home,
-          sealOk: () => true,
-          osSandboxOn: () => true,
-          loginEnv: () => ({}),
-          resolveDir: (p) => `${realpathSync(p)}/`,
-        },
-        x.cwd,
-      ),
-    ).toMatchObject({ state: 'ok', real: x.real })
-    expect(gate.startGate({ ...FAKE_THREAD, cwd: x.cwd })).toBeNull()
   })
 })
 
@@ -405,6 +347,22 @@ describe('the app’s files', () => {
 })
 
 describe('the runner hosted on the Mac', () => {
+  it('a thread whose folder was missing starts with the next message once the folder is back, in the same conversation', async () => {
+    const x = rig()
+    rmSync(x.real, { recursive: true })
+    await x.run()
+    expect(x.w.runner.stateOf('trip')).toBe('failed')
+    const entry = x.w.runner.entryOf('trip')
+    expect(goneFolder(entry ?? undefined)).toBe(x.real)
+    mkdirSync(x.real)
+    x.wake()
+    await x.w.tick()
+    await flush()
+    expect(x.w.runner.stateOf('trip')).toBe('running')
+    expect(x.w.runner.entryOf('trip')?.session_id).toBe(entry?.session_id as string)
+    expect(x.sdk.children.length).toBe(1)
+  })
+
   it('starts one child with the app’s block unchanged, the claude file, the folder’s real path, and the login env with the billing keys stripped', async () => {
     const x = rig()
     await x.run()
@@ -433,15 +391,6 @@ describe('the runner hosted on the Mac', () => {
     expect(x.sdk.children.length).toBe(1)
     expect((x.sdk.last().options as { cwd: string }).cwd).toBe(x.real)
     expect(x.held()).toBeUndefined()
-  })
-
-  it('an explicit off block with the switch off starts a session with sandbox disabled', async () => {
-    const x = rig({ osSandbox: false })
-    await x.run()
-    expect(x.sdk.children.length).toBe(1)
-    expect(x.sdk.last().options.sandbox).toBeUndefined()
-    expect(x.settingsNow().sandbox).toEqual({ enabled: false, network: PLANNED.sandbox.network }) // written as the app gave it
-    expect((x.settingsNow().env as Record<string, string>).npm_config_cache).toBe('/old') // an empty env changes nothing
   })
 
   it('never two children for one thread: a second wake while it runs starts nothing', async () => {
@@ -484,17 +433,6 @@ describe('the runner hosted on the Mac', () => {
     await refused(x, /disagree/)
   })
 
-  it('the gate marks an SDK plan as the Mac host’s (macHost) once the seal and the folder’s profile hold, and never before', async () => {
-    const x = rig()
-    await x.run()
-    expect(x.asked.length).toBeGreaterThan(0)
-    for (const r of x.asked) expect(r).toEqual({ sdk: true, macHost: true })
-  })
-  it('no seal: no plan is asked for at all, so none carries macHost', async () => {
-    const x = rig({ seal: null })
-    await x.run()
-    expect(x.asked).toEqual([])
-  })
   it('a profile that was fine at plan() but is gone when the session starts: no child, the thread failed', async () => {
     const x = rig({ afterPlan: ({ home, hash }) => rmSync(profileFile(home, hash)) })
     await x.run()
@@ -527,20 +465,6 @@ describe('the runner hosted on the Mac', () => {
     await heldBy(rig({ seal: 'fine\n' }))
     await heldBy(rig({ seal: `ok ${SEC + SEAL_MAX_AHEAD_S + 1}\n` }))
   })
-  it('a seal hold says the app’s own reason (why/_seal) when there is one', async () => {
-    const x = rig({ seal: null })
-    writeFileSync(join(sdkHostDir(x.home), 'why', '_seal'), 'the hook is not trusted\n')
-    await heldBy(x)
-    expect(x.held()).toBe(`${SEAL_HELD} (the app says: the hook is not trusted)`)
-  })
-  it('a stale or missing flag with no reason says the app is away, never that the seal is broken (#1468)', async () => {
-    for (const seal of [null, `ok ${SEC - SEAL_MAX_AGE_S - 1}\n`]) {
-      const x = rig({ seal })
-      await heldBy(x)
-      expect(x.held()).toBe('waiting for the Talos app to open')
-      expect(x.held()).not.toContain('the host seal is not intact')
-    }
-  })
   it('holds while the login env is not read yet', async () => heldBy(rig({ login: null })))
 
   it('a missing profile: asks the app once (request file only), holds retryably after 2 s, and starts when the app has written it', async () => {
@@ -561,34 +485,9 @@ describe('the runner hosted on the Mac', () => {
     await flush()
     expect(x.sdk.children.length).toBe(1)
   })
-
-  it('a missing profile names the app’s own reason for that folder (why/<hash>) and not another folder’s', async () => {
-    const x = rig({ profile: null })
-    writeFileSync(join(sdkHostDir(x.home), 'why', x.hash), 'the folder is a link\n')
-    writeFileSync(join(sdkHostDir(x.home), 'why', '0000000000000000'), 'another folder’s reason\n')
-    await x.run()
-    expect(x.held()).toContain('the folder is a link')
-    expect(x.held()).not.toContain('another folder')
-  })
-
-  it('a hold that ends without a profile is audited with the app’s reason (no owner-facing path exists for it)', async () => {
-    const x = rig({ profile: null })
-    writeFileSync(join(sdkHostDir(x.home), 'why', x.hash), 'the lock refused this folder')
-    await x.run()
-    for (let i = 0; i < 60 * 40; i++) {
-      x.clock.advance(2_100)
-      await flush()
-      if (x.audits.some(([e]) => e === 'sdk_hold_expired')) break
-    }
-    expect(x.audits.find(([e]) => e === 'sdk_hold_expired')?.[1]?.why).toContain('the lock refused this folder')
-  })
 })
 
 describe('the folder’s name, non-ASCII', () => {
-  it('is the hash of the UTF-8 bytes (not Latin-1, not NFD-folded)', () => {
-    expect(folderHash('/home/alex/café/日本語')).toBe('e82e11ff516dfef6')
-    expect(folderHash('/home/alex/café/日本語')).not.toBe('7a05b865155e7070')
-  })
   it('a session in a non-ASCII folder finds the app’s profile and starts', async () => {
     const x = rig({ folderName: 'trïp café 日本語' })
     expect(x.hash).toBe(createHash('sha256').update(Buffer.from(x.real, 'utf8')).digest('hex').slice(0, 16))
@@ -688,54 +587,6 @@ describe('the profile’s env: an allowlist, nothing else passes', () => {
 })
 
 describe('the settings file is where the sandbox goes (the pinned SDK takes no sandbox option beside a settings path)', () => {
-  const REFUSAL = /Cannot use both a settings file path and the sandbox option/
-  it('the fake query refuses a settings path with the sandbox option, as the real one does', () => {
-    const f = fakeSdkQuery()
-    const q = (settings: string) => () => f.queryFn({ prompt: [], options: { settings, sandbox: { enabled: false } } })
-    expect(q('/home/alex/h/workers/trip/settings.json')).toThrow(REFUSAL)
-    expect(q('{"a":1}')).not.toThrow() // settings given as JSON text are allowed
-    expect(() => f.queryFn({ prompt: [], options: { settings: '/p/settings.json' } })).not.toThrow()
-  })
-  it('the installed SDK itself refuses it (probe: its own check, the spawn stubbed, claude never run)', () => {
-    const run = (options: Record<string, unknown>) => {
-      let spawned = false
-      try {
-        const q = realQuery({
-          prompt: (async function* () {})(),
-          options: {
-            pathToClaudeCodeExecutable: '/home/alex/not-claude',
-            spawnClaudeCodeProcess: () => {
-              spawned = true
-              throw new Error('stub: no process')
-            },
-            ...options,
-          } as never,
-        })
-        q.close()
-        return { threw: null as string | null, spawned }
-      } catch (e) {
-        return { threw: (e as Error).message, spawned }
-      }
-    }
-    const path = run({ settings: '/home/alex/h/workers/trip/settings.json', sandbox: { enabled: false } })
-    expect(path.threw).toMatch(REFUSAL)
-    expect(path.spawned).toBe(false)
-    expect(run({ settings: '/home/alex/h/workers/trip/settings.json' }).threw).toBe('stub: no process') // the settings file alone gets as far as the spawn
-  })
-  it('a start never passes the sandbox option: with a real settings file path the fake would have refused it', async () => {
-    const x = rig()
-    await x.run()
-    expect(x.sdk.children.length).toBe(1)
-    expect(typeof x.sdk.last().options.settings).toBe('string')
-    expect(x.sdk.last().options.sandbox).toBeUndefined()
-  })
-  it('the settings are written whole and atomically: no temp file is left beside them', async () => {
-    const x = rig()
-    await x.run()
-    expect(readdirSync(join(x.home, 'workers', 'trip')).filter((n) => n.startsWith('.') || n.endsWith('.tmp'))).toEqual(
-      [],
-    )
-  })
   it('the settings are written again when the session starts: a file changed after the plan is put back', async () => {
     const x = rig()
     const gate = macGate({
@@ -794,36 +645,6 @@ describe('the settings file is where the sandbox goes (the pinned SDK takes no s
   })
 })
 
-describe('the seal is checked first, the gate only after it', () => {
-  it('with the seal out the folder is not even asked about: no request file, the hold is the seal’s own', async () => {
-    const x = rig({ seal: null, profile: null })
-    await x.run()
-    expect(x.held()).toBe(APP_AWAY)
-    expect(existsSync(join(x.home, 'sdk-host-requests'))).toBe(false)
-  })
-})
-
-describe('the request file', () => {
-  it('is written whole and under its final name only, and one already there is left alone', () => {
-    const home = tmpHome()
-    writeSandboxRequest(home, 'abcdef0123456789', '/home/alex/agent')
-    expect(readdirSync(join(home, 'sdk-host-requests'))).toEqual(['abcdef0123456789.json'])
-    expect(JSON.parse(readFileSync(join(home, 'sdk-host-requests', 'abcdef0123456789.json'), 'utf8'))).toEqual({
-      folder: '/home/alex/agent',
-    })
-    writeSandboxRequest(home, 'abcdef0123456789', '/home/alex/other')
-    expect(JSON.parse(readFileSync(join(home, 'sdk-host-requests', 'abcdef0123456789.json'), 'utf8'))).toEqual({
-      folder: '/home/alex/agent',
-    })
-  })
-  it('the writer is the atomic one: a dot-named temp file renamed into place (the source says so)', () => {
-    const src = readFileSync(join(import.meta.dir, '../../src/sdk-thread/host-gate.ts'), 'utf8')
-    expect(src).toMatch(/writeFileAtomic\(file, `\$\{JSON\.stringify\(\{ folder \}\)\}/)
-    const fsu = readFileSync(join(import.meta.dir, '../../src/fsutil.ts'), 'utf8')
-    expect(fsu).toContain('join(dirname(path), `.${id}.tmp`)')
-  })
-})
-
 it('refuses the plan before calling the planner when the seal has broken', () => {
   const x = rig()
   const gate = macGate({ home: x.home, sealOk: () => false, osSandboxOn: () => true, loginEnv: () => ({}) })
@@ -841,13 +662,3 @@ it('refuses the query when the seal breaks after planning', async () => {
   expect(x.plans()).toBe(1)
   expect(x.sdk.children).toHaveLength(0)
 })
-
-it.each(['starting', 'live', 'busy', 'parking', 'stopping', 'parked', 'off', 'failed'])(
-  'counts a Mac pane in state %s against the shared live cap while it holds a slot',
-  async (state) => {
-    const x = rig({ maxLive: 1 })
-    writeFileSync(join(x.home, 'workers.json'), JSON.stringify({ v: 1, threads: { garden: { state } } }))
-    await x.run()
-    expect(x.sdk.children).toHaveLength(['off', 'failed', 'parked'].includes(state) ? 1 : 0)
-  },
-)

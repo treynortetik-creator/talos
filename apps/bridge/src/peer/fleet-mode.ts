@@ -11,6 +11,7 @@ import type { BridgeContext } from '../context.ts'
 import { guardsFile, mainLaunchPath } from '../guards/main-launch.ts'
 import { bypassRuledOut, mainMode } from '../supervisor/main-mode.ts'
 import {
+  incomparable,
   lastFlagValue,
   mainSettings,
   managedSettings,
@@ -19,7 +20,7 @@ import {
   settingSources,
 } from '../supervisor/worker-policy.ts'
 
-/** How wide a mode is: plan and dontAsk are level at the bottom, bypassPermissions at the top. */
+/** How wide a mode is, bypassPermissions at the top. plan and dontAsk share the bottom rank but are not comparable (`incomparable`). */
 const RANK: Record<FleetModeT, number> = {
   plan: 0,
   dontAsk: 0,
@@ -37,13 +38,6 @@ export const parseFleetMode = (v: unknown): FleetModeT | undefined => {
   const r = FleetMode.safeParse(v)
   return r.success ? r.data : undefined
 }
-
-/**
- * plan (read-only) and dontAsk (runs every allowlisted tool, edits and commands included) are not comparable: neither is narrower
- * than the other. Every other pair is ordered.
- */
-export const incomparable = (a: FleetModeT, b: FleetModeT): boolean =>
-  (a === 'plan' && b === 'dontAsk') || (a === 'dontAsk' && b === 'plan')
 
 /** The narrower of two modes, never wider than either (equal ranks: the first one named; plan against dontAsk: plan, the narrowest). */
 export const narrower = (a: FleetModeT, b: FleetModeT): FleetModeT =>

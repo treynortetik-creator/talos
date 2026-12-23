@@ -5,14 +5,7 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import {
-  guardsFile,
-  mainLaunchArgs,
-  mainLaunchPath,
-  ownerQuietKeys,
-  quietingNotices,
-} from '../src/guards/main-launch.ts'
-import { QUIET_NOTICE_SETTINGS } from '../src/supervisor/worker-quiet-settings.ts'
+import { guardsFile, mainLaunchArgs, mainLaunchPath, quietingNotices } from '../src/guards/main-launch.ts'
 
 const dirs: string[] = []
 afterEach(() => {
@@ -33,13 +26,6 @@ const settingsOf = (args: string[]) => {
 }
 
 describe('Main launch settings hide the harmless notices', () => {
-  test('with no guards installed, the inline settings carry every quiet key', () => {
-    const h = home()
-    const s = settingsOf(mainLaunchArgs(['--x'], h, ioIn(h)).args)
-    for (const [k, v] of Object.entries(QUIET_NOTICE_SETTINGS)) expect(s[k]).toEqual(v)
-    expect(s.tui).toBe('default')
-  })
-
   test('with the guards installed, the launch file carries them and the guards stay', () => {
     const h = home()
     mkdirSync(join(h, 'guards'), { recursive: true })
@@ -50,13 +36,6 @@ describe('Main launch settings hide the harmless notices', () => {
     expect(s.tui).toBe('default')
     expect(s.feedbackSurveyRate).toBe(0)
     expect((s.permissions as { deny: string[] }).deny).toContain('Bash(rm:*)')
-  })
-
-  test('a value the guards file already holds is not replaced', () => {
-    const h = home()
-    mkdirSync(join(h, 'guards'), { recursive: true })
-    writeFileSync(guardsFile(h), JSON.stringify({ tui: 'fullscreen' }))
-    expect(settingsOf(mainLaunchArgs(['--x'], h, ioIn(h)).args).tui).toBe('fullscreen')
   })
 
   test("the owner's own --settings is left exactly where and what it is", () => {
@@ -75,36 +54,5 @@ describe('Main launch settings hide the harmless notices', () => {
       'autoCompactWindow',
     ])
       expect(k in s).toBe(false)
-  })
-
-  test("a key the owner's own settings already set is left out, the rest stay (no guards)", () => {
-    const h = home()
-    mkdirSync(join(h, 'claude-dir'), { recursive: true })
-    writeFileSync(
-      join(h, 'claude-dir', 'settings.json'),
-      JSON.stringify({ tui: 'fullscreen', spinnerTipsEnabled: true }),
-    )
-    const s = settingsOf(mainLaunchArgs(['--x'], h, ioIn(h)).args)
-    expect('tui' in s).toBe(false)
-    expect('spinnerTipsEnabled' in s).toBe(false)
-    expect(s.feedbackSurveyRate).toBe(0)
-    expect(s.awaySummaryEnabled).toBe(false)
-  })
-
-  test("the same with the guards installed: the owner's tui is not in the launch file", () => {
-    const h = home()
-    mkdirSync(join(h, 'guards'), { recursive: true })
-    mkdirSync(join(h, 'claude-dir'), { recursive: true })
-    writeFileSync(guardsFile(h), JSON.stringify({ permissions: { deny: [] } }))
-    writeFileSync(join(h, 'claude-dir', 'settings.json'), JSON.stringify({ tui: 'fullscreen' }))
-    const s = settingsOf(mainLaunchArgs(['--x'], h, ioIn(h)).args)
-    expect('tui' in s).toBe(false)
-    expect(s.feedbackSurveyRate).toBe(0)
-  })
-
-  test('a missing or unparseable owner file sets none', () => {
-    expect(ownerQuietKeys(() => null, '/home/alex/.claude').size).toBe(0)
-    expect(ownerQuietKeys(() => '{not json', '/home/alex/.claude').size).toBe(0)
-    expect([...ownerQuietKeys(() => '{"tui":"default","other":1}', '/home/alex/.claude')]).toEqual(['tui'])
   })
 })

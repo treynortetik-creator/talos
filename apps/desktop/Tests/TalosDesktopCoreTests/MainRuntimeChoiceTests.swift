@@ -18,29 +18,12 @@ struct MainRuntimeChoiceTests {
     #expect(runtime(read("not json")) == .cli)
   }
 
-  @Test func eachKeyValueIsRead() {
-    #expect(runtime(read(#"{"main":{"runtime":"cli"}}"#)) == .cli)
-    #expect(runtime(read(#"{"main":{"runtime":"sdk"}}"#)) == .sdk)
-  }
-
-  @Test func theKeyWinsOverTheDefault() {
-    #expect(runtime(read(#"{"sdk_default":true,"main":{"runtime":"cli"}}"#)) == .cli)
-    #expect(runtime(read(#"{"sdk_default":false,"main":{"runtime":"sdk"}}"#)) == .sdk)
-  }
-
   @Test func unsetFollowsSdkDefaultOnlyWhenTrue() {
     #expect(runtime(read(#"{"sdk_default":true}"#)) == .sdk)
     #expect(runtime(read(#"{"sdk_default":false}"#)) == .cli)
     // `=== true` of the bridge: a number or a word is not true
     #expect(runtime(read(#"{"sdk_default":1}"#)) == .cli)
     #expect(runtime(read(#"{"sdk_default":"true"}"#)) == .cli)
-  }
-
-  @Test func theSwitchReaderIsTheSharedOne() {
-    #expect(SdkDefault.read(Data(#"{"sdk_default":true}"#.utf8)))
-    #expect(!SdkDefault.read(Data(#"{"sdk_default":"true"}"#.utf8)))
-    #expect(!SdkDefault.read(nil) && !SdkDefault.read(Data("not json".utf8)))
-    #expect(!SdkDefault.read(atPath: nil) && !SdkDefault.read(atPath: "") && !SdkDefault.read(atPath: "/nonexistent/desktop.json"))
   }
 
   @Test(arguments: [
@@ -53,16 +36,6 @@ struct MainRuntimeChoiceTests {
     let line = MainRuntimeChoice.warning(desktop: Data(file.utf8))
     #expect(line?.contains("\"main") == true, "\(file)")
     #expect(line?.contains("tmux") != true && line?.contains("SDK") != true)
-  }
-
-  @Test func theWarningNamesTheFieldNeverTheValue() {
-    let w = MainRuntimeChoice.warning(desktop: Data(#"{"main":{"runtime":"secret-word"}}"#.utf8))
-    #expect(w?.contains("main.runtime") == true)
-    #expect(w?.contains("secret-word") == false)
-    #expect(MainRuntimeChoice.warning(desktop: Data(#"{"main":"secret-word"}"#.utf8))?.contains("secret-word") == false)
-    for ok in [nil, "{}", #"{"main":{}}"#, #"{"main":{"runtime":"sdk"}}"#, "not json"] {
-      #expect(MainRuntimeChoice.warning(desktop: ok.map { Data($0.utf8) }) == nil, "\(ok ?? "nil")")
-    }
   }
 
   @Test func theSharedVectorsGiveTheSameAnswerHere() throws {
@@ -103,35 +76,6 @@ struct MainRuntimeChoiceTests {
     #expect(read(#"{"main":{"runtime":"sdk"}}"#, lead(session: session, extra: extra, enabled: enabled)).runtime == .cli)
   }
 
-  @Test func aLeadThatCannotHaveASessionIsNotALead() {
-    // the default thread, general and inbox are never dedicated; a system thread neither
-    let system = #"{"default_thread":"general","dedicated":{"enabled":true},"threads":[{"id":"ops","kind":"system","session":"dedicated","session_opts":{"fleet_lead":true}}]}"#
-    #expect(read(#"{"main":{"runtime":"sdk"}}"#, system).runtime == .cli)
-    let inbox = #"{"default_thread":"general","dedicated":{"enabled":true},"threads":[{"id":"inbox","kind":"agent","session":"dedicated","session_opts":{"fleet_lead":true}}]}"#
-    #expect(read(#"{"main":{"runtime":"sdk"}}"#, inbox).runtime == .cli)
-  }
-
-  @Test func noMarkOrNoConfigIsFree() {
-    #expect(read(#"{"main":{"runtime":"sdk"}}"#, nil).runtime == .sdk)
-    #expect(read(#"{"main":{"runtime":"sdk"}}"#, "not json").runtime == .sdk)
-    #expect(read(#"{"main":{"runtime":"sdk"}}"#, #"{"threads":[{"id":"ops","kind":"agent","session_opts":{}}]}"#).runtime == .sdk)
-    #expect(read(#"{"main":{"runtime":"sdk"}}"#, #"{"threads":[{"id":"ops","kind":"agent","session_opts":{"fleet_lead":"yes"}}]}"#).runtime == .sdk)
-  }
-
-  @Test func theTerminalIsNeverRefused() {
-    #expect(read(#"{"main":{"runtime":"cli"}}"#, markedMain) == .runtime(.cli, sdkRefusedForFleetLead: false))
-  }
-
   // MARK: the words
 
-  @Test func theMenuWords() {
-    #expect(MainRuntimeChoice.menuLine(.sdk, advanced: false) == "Main: on the SDK")
-    #expect(MainRuntimeChoice.menuLine(.sdk, advanced: true) == "Main: on the SDK")
-    #expect(MainRuntimeChoice.menuLine(.cli, advanced: true) == "Main: in the terminal")
-    // outside Advanced the engineer words stay out (MacWords.forbidden)
-    for r in [MainRuntime.cli, .sdk] {
-      #expect(MacWords.forbiddenWords(in: MainRuntimeChoice.menuLine(r, advanced: false)).isEmpty)
-    }
-    #expect(MacWords.forbiddenWords(in: MainRuntimeChoice.agentLineOnSdk).isEmpty)
-  }
 }

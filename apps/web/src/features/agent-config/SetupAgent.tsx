@@ -44,7 +44,7 @@ export function SetupAgent() {
 
   return (
     <div className="space-y-2">
-      <p className="m-0 text-sm text-text-2">
+      <p className="text-sm text-text-2">
         Optional. Your agent already works. It asks a few short questions in the Setup thread, one wave at a time, and
         you can stop after any of them. Tap again later to pick up where you left off.
       </p>

@@ -10,7 +10,7 @@ import { ThreadIcon } from '../../ui/ThreadIcon.tsx'
 import { useMediaQuery } from '../settings/useMedia.ts'
 import { FilesPane } from './FilesPane.tsx'
 import { THREAD_FILES_TITLE, threadFilesPath, useFeaturesKnown, useThreadFilesOn } from './threadFilesLink.ts'
-import { shortRoot, useFilesBrowser } from './useFilesBrowser.ts'
+import { dirAt, shortRoot, useFilesBrowser } from './useFilesBrowser.ts'
 
 export const THREAD_FILES_TEXT = {
   title: THREAD_FILES_TITLE,
@@ -19,6 +19,7 @@ export const THREAD_FILES_TEXT = {
   off: 'Your Mac does not share thread folders. Update Talos on your Mac to look through them here.',
   none: 'No threads yet.',
   back: 'All thread files',
+  missing: (dir: string) => `There is no "${dir}" folder here yet.`,
   loading: 'Loading…',
 } as const
 
@@ -63,7 +64,13 @@ export function ThreadFilesScreen() {
             <IconBack width={18} height={18} aria-hidden="true" />
             {THREAD_FILES_TEXT.back}
           </Link>
-          <ThreadFolder key={t} threadId={t} cite={sp.get('path')} line={Number(sp.get('line')) || undefined} />
+          <ThreadFolder
+            key={t}
+            threadId={t}
+            cite={sp.get('path')}
+            line={Number(sp.get('line')) || undefined}
+            dir={sp.get('dir')}
+          />
         </>
       ) : (
         <ThreadFolderList />
@@ -130,15 +137,37 @@ function useThreadFolder(threadId: string, wide: boolean) {
 }
 
 /** One thread's folder: the tree and a file beside it on a wide screen, one at a time on a phone. */
-function ThreadFolder({ threadId, cite, line }: { threadId: string; cite: string | null; line: number | undefined }) {
+function ThreadFolder({
+  threadId,
+  cite,
+  line,
+  dir,
+}: {
+  threadId: string
+  cite: string | null
+  line: number | undefined
+  dir: string | null
+}) {
   const wide = useMediaQuery('(min-width: 768px)')
   const b = useThreadFolder(threadId, wide)
   // A reply's file citation (`?path=&line=`) opens that file once, at the cited line; a missing file shows the viewer's error.
-  const { view, available } = b
+  const { view, available, reveal } = b
   // biome-ignore lint/correctness/useExhaustiveDependencies: once per citation
   useEffect(() => {
     if (cite && available) void view(cite)
   }, [cite, available])
+  // A link to a folder in here (`?dir=`, the Memory link) opens it in the tree once; closing it by hand keeps it closed.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once per link
+  useEffect(() => {
+    if (dir && available) reveal(dir)
+  }, [dir, available])
+  // The tree has no row for a folder that is not there, so its error would show nowhere. One that is listed shows its own.
+  const listing = b.rootState?.state === 'ok' ? b.rootState.listing : null
+  const missing =
+    dir !== null &&
+    listing !== null &&
+    dirAt(b.dirs, dir)?.state === 'error' &&
+    !listing.entries.some((e) => e.kind === 'dir' && e.name === dir.split('/')[0])
   const name = useTalos((s) => s.threads.find((x) => x.id === threadId)?.name ?? threadId)
   const heading = useRef<HTMLHeadingElement>(null)
   useEffect(() => heading.current?.focus(), [])
@@ -157,6 +186,11 @@ function ThreadFolder({ threadId, cite, line }: { threadId: string; cite: string
           </span>
         ) : null}
       </p>
+      {missing && (
+        <p role="status" className="m-0 px-2 text-sm text-text-2" data-testid="folder-missing">
+          {THREAD_FILES_TEXT.missing(dir)}
+        </p>
+      )}
       <FilesPane b={b} layout={wide ? 'pane' : 'sheet'} line={cite && b.viewing?.path === cite ? line : undefined} />
     </div>
   )

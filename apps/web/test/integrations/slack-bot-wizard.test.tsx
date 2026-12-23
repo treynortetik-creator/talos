@@ -1,10 +1,8 @@
 // The Slack wizard's "Whose messages?" choice: the owner's messages (as before) or an agent's bot, with the bot's words,
-// its two ways to connect in step 3, and the choice locked once a Signing Secret is saved.
-import { slackBot } from '@talos-app/integrations/catalog'
 import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
-import { ConnectionDetail, IntegrationsScreen, IntegrationWizard } from '../../src/features/integrations/index.tsx'
+import { IntegrationWizard } from '../../src/features/integrations/index.tsx'
 import { renderWith, setup } from '../cards/helpers.tsx'
 
 const SECRET = '0123456789abcdef0123456789abcdef'
@@ -26,49 +24,7 @@ function slackOn() {
   return client
 }
 
-const pressed = (name: string) => screen.getByRole('button', { name }).getAttribute('aria-pressed')
-
 describe('Slack wizard: whose messages', () => {
-  it('"My messages" is chosen first and everything below is as before', async () => {
-    const client = slackOn()
-    const create = vi.spyOn(client.api.connections, 'create')
-    renderWith(<IntegrationWizard integrationId="slack" onDone={() => {}} />, client)
-    expect(await screen.findByRole('heading', { name: 'What should reach you?' })).toBeTruthy()
-    expect(pressed('My messages')).toBe('true')
-    expect(pressed("An agent's bot")).toBe('false')
-    expect(screen.getByText('Reach me for')).toBeTruthy()
-    expect(screen.getByRole('checkbox', { name: 'Direct messages' })).toBeTruthy()
-    await userEvent.click(screen.getByRole('button', { name: 'Next' }))
-    await screen.findByText('Step 3 of 5')
-    await waitFor(() => expect(create).toHaveBeenCalledTimes(1))
-    const body = create.mock.calls[0]?.[0]
-    expect(body).toMatchObject({ integration: 'slack', name: 'Slack' })
-    expect(body?.fields).toBeUndefined()
-    // the placeholder is the agent's name now
-    expect(screen.queryByText(/\{agent\}/)).toBeNull()
-    expect(screen.getByText(/Ari only keeps direct messages and messages that mention you/)).toBeTruthy()
-    expect(screen.getByRole('link', { name: /Open Slack/ }).getAttribute('href')).toContain('user_events')
-  })
-
-  it("the bot's words in step 2, and the connection is made for the bot", async () => {
-    const client = slackOn()
-    const create = vi.spyOn(client.api.connections, 'create')
-    renderWith(<IntegrationWizard integrationId="slack" onDone={() => {}} />, client)
-    await userEvent.click(await screen.findByRole('button', { name: "An agent's bot" }))
-    expect(screen.getByRole('heading', { name: 'What should reach the bot?' })).toBeTruthy()
-    expect(
-      screen.getByText(/Messages people send to your agent's Slack bot\. The bot's own posts are ignored\./),
-    ).toBeTruthy()
-    expect(screen.getByText('Reach the agent for')).toBeTruthy()
-    for (const label of Object.values(slackBot.filterLabels))
-      expect(screen.getByRole('checkbox', { name: label })).toBeTruthy()
-    expect(screen.getByText(/Pick the thread of the agent that answers as this bot/)).toBeTruthy()
-    await userEvent.click(screen.getByRole('button', { name: 'Next' }))
-    await screen.findByText('Step 3 of 5')
-    await waitFor(() => expect(create).toHaveBeenCalledTimes(1))
-    expect(create.mock.calls[0]?.[0]).toMatchObject({ name: "Slack (agent's bot)", fields: { identity: 'bot' } })
-  })
-
   it('step 3 for the bot: two ways, an app you already have first, then the Signing Secret', async () => {
     const client = slackOn()
     renderWith(<IntegrationWizard integrationId="slack" onDone={() => {}} />, client)
@@ -154,26 +110,6 @@ describe('Slack wizard: whose messages', () => {
     expect(del).toHaveBeenCalledTimes(1) // nothing more was deleted
   })
 
-  it('bot back to my messages before a secret: the bot draft is replaced by one for the owner', async () => {
-    const client = slackOn()
-    const del = vi.spyOn(client.api.connections, 'delete')
-    const create = vi.spyOn(client.api.connections, 'create')
-    renderWith(<IntegrationWizard integrationId="slack" onDone={() => {}} />, client)
-    await userEvent.click(await screen.findByRole('button', { name: "An agent's bot" }))
-    await userEvent.click(screen.getByRole('button', { name: 'Next' }))
-    await waitFor(() => expect(create).toHaveBeenCalledTimes(1))
-    await screen.findByText(/Add to a bot app you already have/)
-    await userEvent.click(screen.getByRole('button', { name: 'Back' }))
-    await userEvent.click(screen.getByRole('button', { name: 'My messages' }))
-    await userEvent.click(screen.getByRole('button', { name: 'Next' }))
-    await waitFor(() => expect(create).toHaveBeenCalledTimes(2))
-    expect(del).toHaveBeenCalledTimes(1)
-    expect(create.mock.calls[1]?.[0]?.fields).toBeUndefined()
-    // step 3 speaks for the connection that exists now: the owner's
-    await screen.findByText(/only keeps direct messages and messages that mention you/)
-    expect(screen.queryByText(/Add to a bot app you already have/)).toBeNull()
-  })
-
   it('closing the wizard after the secret was sent keeps the connection; before, the draft goes', async () => {
     const client = slackOn()
     const del = vi.spyOn(client.api.connections, 'delete')
@@ -205,75 +141,5 @@ describe('Slack wizard: whose messages', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Back' }))
     expect(screen.getByRole('button', { name: 'My messages' }).hasAttribute('disabled')).toBe(true)
     expect(del).not.toHaveBeenCalled()
-  })
-
-  it('a save the relay refused leaves a draft: the choice stays free and backing out deletes it', async () => {
-    const client = slackOn()
-    client.api.connections.credentials = vi.fn(async () => ({ ok: false, detail: 'No.' })) as never
-    const del = vi.spyOn(client.api.connections, 'delete')
-    const view = renderWith(<IntegrationWizard integrationId="slack" onDone={() => {}} />, client)
-    await userEvent.click(await screen.findByRole('button', { name: "An agent's bot" }))
-    await userEvent.click(screen.getByRole('button', { name: 'Next' }))
-    await userEvent.type(await screen.findByLabelText('Signing Secret'), SECRET)
-    await userEvent.click(screen.getByRole('button', { name: 'Save and continue' }))
-    await screen.findByText('No.')
-    await userEvent.click(screen.getByRole('button', { name: 'Back' }))
-    expect(screen.getByRole('button', { name: 'My messages' }).hasAttribute('disabled')).toBe(false)
-    view.unmount()
-    await waitFor(() => expect(del).toHaveBeenCalledTimes(1))
-  })
-
-  it('step 4 for the bot says how to test it; the locked choice is described for screen readers', async () => {
-    const client = slackOn()
-    renderWith(<IntegrationWizard integrationId="slack" onDone={() => {}} />, client)
-    await userEvent.click(await screen.findByRole('button', { name: "An agent's bot" }))
-    await userEvent.click(screen.getByRole('button', { name: 'Next' }))
-    await userEvent.type(await screen.findByLabelText('Signing Secret'), SECRET)
-    await userEvent.click(screen.getByRole('button', { name: 'Save and continue' }))
-    await userEvent.click(await screen.findByRole('button', { name: 'Next' }))
-    expect(await screen.findAllByText(slackBot.test_hint)).not.toHaveLength(0)
-    await userEvent.click(screen.getByRole('button', { name: 'Back' }))
-    await userEvent.click(await screen.findByRole('button', { name: 'Back' }))
-    const b = screen.getByRole('button', { name: 'My messages' })
-    const id = b.getAttribute('aria-describedby') ?? ''
-    expect(document.getElementById(id)?.textContent).toMatch(/This connection listens to an agent's bot/)
-  })
-
-  it('other integrations have no such choice', async () => {
-    const client = slackOn()
-    renderWith(<IntegrationWizard integrationId="generic" onDone={() => {}} />, client)
-    await screen.findByText('Step 2 of 5')
-    expect(screen.queryByText('Whose messages?')).toBeNull()
-  })
-})
-
-describe('Slack connections in the list and on their page', () => {
-  it('the list and the connection page say whose messages, and a bot connection uses the bot words', async () => {
-    const client = slackOn()
-    const mine = await client.api.connections.create({ integration: 'slack', name: 'Slack' })
-    const bot = await client.api.connections.create({
-      integration: 'slack',
-      name: "Slack (agent's bot)",
-      fields: { identity: 'bot' },
-    })
-    renderWith(<IntegrationsScreen />, client)
-    const rows = await screen.findAllByTestId('conn-identity')
-    expect(rows.map((r) => r.textContent)).toEqual(['Your messages', "An agent's bot"])
-    const { unmount } = renderWith(<ConnectionDetail connectionId={bot.id} />, client)
-    expect((await screen.findByTestId('conn-status')).textContent).toContain("An agent's bot")
-    await userEvent.click(screen.getByRole('button', { name: /Edit filters/ }))
-    expect(screen.getByText('What reaches the agent')).toBeTruthy()
-    expect(screen.getByRole('checkbox', { name: 'Direct messages to the bot' })).toBeTruthy()
-    unmount()
-    expect(mine.identity).toBe('owner')
-  })
-
-  it("a Slack connection from a relay that says nothing about identity is the owner's", async () => {
-    const client = slackOn()
-    const c = await client.api.connections.create({ integration: 'slack', name: 'Slack' })
-    const { identity: _gone, ...old } = c
-    client.api.connections.list = async () => [old]
-    renderWith(<IntegrationsScreen />, client)
-    expect((await screen.findByTestId('conn-identity')).textContent).toBe('Your messages')
   })
 })

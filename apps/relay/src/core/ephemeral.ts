@@ -43,7 +43,7 @@ type Pending = {
 
 export class EphemeralRouter {
   /** The Mac's last list for each SDK thread, for an app that connects later (thread-lists.ts). Held here because both app and bridge sides already share this router. */
-  readonly threadLists = new ThreadLists()
+  readonly threadLists: ThreadLists
   private routes = new Map<string, Route>()
   private responses = new Set<string>()
   private reqs = new Map<string, Pending>()
@@ -55,6 +55,7 @@ export class EphemeralRouter {
 
   constructor(private h: EphemeralHost) {
     this.limits = new RateLimiter(h.clock)
+    this.threadLists = new ThreadLists(h.clock)
   }
 
   /** `limit` names a per-socket bucket in auth/limits.ts (null = none); `ttlMs`, how long its answer may take. */

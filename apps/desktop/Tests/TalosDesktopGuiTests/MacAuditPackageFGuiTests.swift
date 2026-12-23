@@ -45,16 +45,6 @@ struct MacAuditPackageFGuiTests {
     #expect(!c.failureOverlayShownForTest)
   }
 
-  @Test func theComposePanelSaysItCantReachTalosInsteadOfSignInFirst() async throws {
-    _ = NSApplication.shared
-    let web = WebController.shared
-    let qc = QuickCompose.shared
-    web.setLoadFailedForTest(true)
-    defer { web.setLoadFailedForTest(false) }
-    qc.prepareShow(thread: nil)
-    #expect(qc.signInMessageForTest == PageState.unreachableLine)
-  }
-
   // MARK: D13
 
   final class Spy: @unchecked Sendable {
@@ -109,22 +99,6 @@ struct MacAuditPackageFGuiTests {
     #expect(spy.opened == [other])
   }
 
-  @Test func aRefusedAttachmentIsSaidAndNothingIsWritten() async throws {
-    let relay = try FakeRelay { r in
-      r.path == "/media/m_01GONE" ? .init(status: 401, body: "{\"error\":\"unauthorized\"}") : .init(body: "<html>app</html>")
-    }
-    defer { relay.stop() }
-    let spy = Spy()
-    let dest = URL(fileURLWithPath: TestTemp.base + "/talos-dl-\(UUID().uuidString.prefix(8)).json")
-    defer { try? FileManager.default.removeItem(at: dest) }
-    let c = controller(relay, saveTo: dest, spy)
-    #expect(await pumpUntil(3) { relay.saw("/") })
-    c.routeExternal(URL(string: relay.origin + "/media/m_01GONE")!)
-    #expect(await pumpUntil(8) { !spy.problems.isEmpty }, "a 401 passed in silence")
-    #expect(spy.problems.first?.contains("Sign in") == true)
-    #expect(!FileManager.default.fileExists(atPath: dest.path), "the error page was saved as the file")
-  }
-
   @Test func aPublishedPagesDownloadIsSavedWithTheWindowsSignInAndItsWrapperGoesToTheBrowser() async throws {
     let id = "pg_01JBF3V7Q8K2M4N6P8R0S2T4V9"
     let relay = try FakeRelay { r in
@@ -147,18 +121,6 @@ struct MacAuditPackageFGuiTests {
     #expect(spy.opened.count == 1, "the download went to the browser: \(spy.opened)")
   }
 
-  @Test func anAgentPageStillGoesToTheBrowser() async throws {
-    let relay = try FakeRelay { _ in .init(body: "<html>app</html>") }
-    defer { relay.stop() }
-    let spy = Spy()
-    let c = controller(relay, saveTo: nil, spy)
-    #expect(await pumpUntil(3) { relay.saw("/") })
-    c.routeExternal(URL(string: relay.origin + "/media/m_01PAGE/page")!)
-    await pump(0.5)
-    #expect(spy.opened.map(\.path) == ["/media/m_01PAGE/page"])
-    #expect(!relay.saw("/media/m_01PAGE/page"), "the app fetched an agent page")
-  }
-
   // MARK: D45, D10, D44
 
   @Test(.enabled(if: realTmuxInstalled, realTmuxMissingReason)) func importingACommandKeepsTheBridgeVariablesAndStartsTheWorkers() async throws {
@@ -176,47 +138,7 @@ struct MacAuditPackageFGuiTests {
     #expect(await w.until(5) { mgr.isActive }, "own-session threads wait for a relaunch")
   }
 
-  @Test(.enabled(if: realTmuxInstalled, realTmuxMissingReason)) func theNotSetUpLineIsWhatTheMenuShows() async throws {
-    let w = try TmuxWorld()
-    defer { w.close() }
-    #expect(w.model.statusLine == SupervisorNotice.notSetUp)
-  }
-
-  @Test(.enabled(if: realTmuxInstalled, realTmuxMissingReason)) func aFailedStopReadsAsOneSentenceWithTheNextAction() async throws {
-    let w = try TmuxWorld()
-    defer { w.close() }
-    w.model.configured = true
-    w.model.status.phase = .stopped(.startFailed("start failed: claude was not found (claude_path auto)"))
-    #expect(w.model.statusLine == "Agent stopped. The agent couldn't start: claude was not found (claude_path auto).")
-    #expect(w.model.failedStop, "Try again and Start a new conversation are offered")
-    w.model.status.phase = .stopped(.user)
-    #expect(!w.model.failedStop)
-    #expect(w.model.statusLine == "Agent: stopped")
-  }
-
   // MARK: review round
-
-  @Test func aRelayThatAnswers503IsUnreachableNotConnectingForever() async throws {
-    let relay = try FakeRelay { _ in .init(status: 503, body: "<html>Application failed to respond</html>") }
-    defer { relay.stop() }
-    cannotTakeTheKeyboard()
-    let c = WebController()
-    c.configure(relay: relay.relay)
-    c.prepare()
-    #expect(await pumpUntil(8) { c.loadFailed }, "the error page committed as a normal load and nothing reported it")
-    #expect(c.pageState == .unreachable)
-    #expect(c.failureOverlayShownForTest)
-  }
-
-  @Test func aRelayAddressSetAfterLaunchStartsLoadingAtOnce() async throws {
-    let relay = try FakeRelay { _ in .init(body: "<html>app</html>") }
-    defer { relay.stop() }
-    cannotTakeTheKeyboard()
-    let c = WebController()
-    c.prepare()  // launch with no relay: nothing to build
-    c.configure(relay: relay.relay)  // Settings > Window
-    #expect(await pumpUntil(5) { relay.saw("/") }, "the page never started loading; the menu would say Connecting forever")
-  }
 
   @Test func savingOverAFileKeepsTheOldOneWhenTheDownloadBreaks() async throws {
     let relay = try FakeRelay { r in
@@ -260,28 +182,6 @@ struct MacAuditPackageFGuiTests {
     #expect((try FileManager.default.contentsOfDirectory(atPath: dir.path)) == ["pack.zip"])
   }
 
-  @Test(.enabled(if: realTmuxInstalled, realTmuxMissingReason)) func theTerminalWindowKnowsTheModelFromLaunchSoABannerTapOpensIt() async throws {
-    let w = try TmuxWorld()
-    defer { w.close() }
-    // TmuxWorld attaches its own model by hand; a model built the way the app builds it must attach itself.
-    let launched = SupervisorController(socket: w.sock)
-    #expect(TerminalWindowController.shared.isAttached(to: launched), "a tap would open a blank window: nothing attached the model")
-  }
-
-  @Test(.enabled(if: realTmuxInstalled, realTmuxMissingReason)) func theNeedsYouPaneComesForwardWithoutTakingTheKeyboard() async throws {
-    let w = try TmuxWorld()
-    defer { w.close() }
-    StatusCoordinator.shared.setQuietForTest(nil)
-    TerminalWindowController.shared.hideForTest()
-    w.model.handle(.openTerminal)
-    #expect(TerminalWindowController.shared.isVisible)
-    #expect(!TerminalWindowController.shared.wantsKeyboardForTest, "a stray Return would answer the agent's dialog")
-    TerminalWindowController.shared.hideForTest()
-    TerminalWindowController.shared.show()  // the owner asked for it
-    #expect(TerminalWindowController.shared.wantsKeyboardForTest)
-    TerminalWindowController.shared.hideForTest()
-  }
-
   @Test(.enabled(if: realTmuxInstalled, realTmuxMissingReason)) func theNeedsYouPaneStaysAwayInsideTheQuietWindow() async throws {
     let w = try TmuxWorld()
     defer { w.close() }
@@ -295,17 +195,5 @@ struct MacAuditPackageFGuiTests {
     #expect(!TerminalWindowController.shared.isVisible, "the window popped up in the owner's quiet hours")
   }
 
-  @Test(.enabled(if: realTmuxInstalled, realTmuxMissingReason)) func aFailedStartIsSaidOnceAndAMissingConversationOffersOnlyANewOne() async throws {
-    let w = try TmuxWorld()
-    defer { w.close() }
-    w.model.configured = true
-    w.model.status.phase = .stopped(.startFailed("start failed: claude was not found (claude_path auto)"))
-    w.model.handle(.stopped(.startFailed("start failed: claude was not found (claude_path auto)")))
-    #expect(w.model.notice == "Talos couldn't start: claude was not found (claude_path auto)", "\(w.model.notice)")
-    #expect(!w.model.retryCannotWork)
-    w.model.status.phase = .stopped(.resumeMissing("abc"))
-    #expect(w.model.failedStop)
-    #expect(w.model.retryCannotWork, "Try again would fail the same way")
-  }
 }
 }

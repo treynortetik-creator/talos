@@ -35,6 +35,9 @@ struct OnboardingActions {
   var installClaude: () -> Void = {}
   /// "Try again" when Talos could not check Claude.
   var retryReadiness: () -> Void = {}
+  /// This Mac's recent Claude chats (folders and times; nil: they could not be looked for), and copying the ticked ones in (nil: it failed).
+  var listPastChats: @MainActor () async -> [PastChat]? = { [] }
+  var addPastChats: @MainActor ([String]) async -> PastChatsAdded? = { _ in nil }
   /// Start, lit only when the Claude row is Ready.
   var startTalos: () -> Void = {}
   var openSignInPage: () -> Void = {}
@@ -525,12 +528,17 @@ private struct PairScreen: View {
       HStack(spacing: 48) {
         VStack(spacing: 12) {
           QRBox(link: link, failed: failedPair).accessibilityLabel(OnboardingCopy.pairScanLabel)
-          Text(failedPair ? OnboardingCopy.pairNoCode : (link == nil ? OnboardingCopy.pairMaking : OnboardingCopy.pairPoint)).font(OB.body(13)).foregroundStyle(OB.muted)
+          Text(failedPair ? OnboardingCopy.pairNoCode : (link.map(OnboardingCopy.pairHint(link:)) ?? OnboardingCopy.pairMaking)).font(OB.body(13)).foregroundStyle(OB.muted)
+          if case .scan = flow.pair, let at = flow.pairExpires {
+            TimelineView(.periodic(from: .now, by: 1)) { t in
+              Text(PairingExpiry.label(until: at, now: t.date)).font(OB.body(13)).foregroundStyle(OB.muted)
+            }
+          }
         }
         VStack(alignment: .leading, spacing: 16) {
           Text(OnboardingCopy.pairTitle).font(OB.heading(28)).accessibilityAddTraits(.isHeader)
           VStack(alignment: .leading, spacing: 6) {
-            ForEach(Array(OnboardingCopy.pairSteps.enumerated()), id: \.offset) { i, t in
+            ForEach(Array(OnboardingCopy.pairSteps(link: link).enumerated()), id: \.offset) { i, t in
               HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text("\(i + 1).").font(OB.body(15)).foregroundStyle(OB.muted)
                 Text(t).font(OB.body(15)).lineSpacing(3).fixedSize(horizontal: false, vertical: true)

@@ -3,6 +3,7 @@
 import type { CardT } from '@talos-app/protocol'
 import type { Dispatch, SetStateAction } from 'react'
 import { Input, Textarea } from '../../ui/index.ts'
+import { FactRow } from './CardDestination.tsx'
 import type { EditDraft } from './logic.ts'
 import { revealHidden } from './util.ts'
 
@@ -22,12 +23,17 @@ export function splitDetailFields(card: CardT): { head: Field[]; detail: Field[]
 }
 
 export function CardFieldList({
+  card,
   fields,
+  stacked,
   editing,
   draft,
   setDraft,
 }: {
+  card: CardT
   fields: Field[]
+  /** Whole texts, not short facts: under their label on a phone, where a column beside it would be too narrow to read. */
+  stacked?: boolean | undefined
   editing: boolean
   draft: EditDraft
   setDraft: Dispatch<SetStateAction<EditDraft>>
@@ -38,10 +44,7 @@ export function CardFieldList({
       {fields.map((f, i) => (
         // by position: an older card may repeat a key, and two rows sharing a React key can swap what they show
         // biome-ignore lint/suspicious/noArrayIndexKey: the field list of a card never reorders
-        <div key={`${i}:${f.key}`} className="flex flex-col gap-1 sm:flex-row sm:gap-3">
-          <dt className="w-24 shrink-0 pt-0.5 text-xs font-semibold uppercase tracking-[var(--tracking-caps)] text-text-2 [overflow-wrap:anywhere]">
-            {revealHidden(f.label)}
-          </dt>
+        <FactRow key={`${i}:${f.key}`} card={card} label={f.label} stacked={stacked}>
           <dd className="min-w-0 flex-1 whitespace-pre-wrap break-words text-text">
             {editing && f.editable ? (
               f.multiline ? (
@@ -61,7 +64,7 @@ export function CardFieldList({
               <bdi>{revealHidden(f.value)}</bdi>
             )}
           </dd>
-        </div>
+        </FactRow>
       ))}
     </dl>
   )

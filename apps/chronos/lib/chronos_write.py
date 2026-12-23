@@ -8,6 +8,7 @@ paths, `disable`, `adopt`) goes through here, under one cross-process flock (`<j
 apart. Nothing else writes that record. With `approval_required` on, a job whose content differs from its record is held.
 """
 import datetime
+import errno
 import fcntl
 import json
 import os
@@ -27,7 +28,7 @@ WEEKDAYS = C.DAY_NAMES
 
 
 class WriteError(Exception):
-    """code: schedule_invalid | schedule_conflict | not_found | both_jobs_remain | bad_request. fields: [{path, message}]."""
+    """code: schedule_invalid | schedule_conflict | not_found | both_jobs_remain | bad_request | delete_failed. fields: [{path, message}]."""
 
     def __init__(self, code, message, fields=None):
         Exception.__init__(self, message)
@@ -145,28 +146,38 @@ def approved_tools_of(job):
     return [x for x in t if isinstance(x, str)] if isinstance(t, list) else []
 
 
+def approved_settings(job):
+    """The settings the approved record keeps next to the texts. `triggers_count` is there only for a job that has event triggers: the
+    review card then can say that the last one was removed (#2439). A record without it had none, or was written before it was kept."""
+    out = {"permissions": C.job_permissions(job), "allowed_tools": approved_tools_of(job)}
+    if isinstance(job.get("triggers"), list) and job["triggers"]:
+        out["triggers_count"] = len(job["triggers"])
+    return out
+
+
 def approve(cfg, job, via):
     """Write <state_dir>/approved/<id>.json for the job as it is on disk right now. Caller holds the lock."""
     jid = job["id"]
     pb, gb = C._read_bytes(C.prompt_file(cfg, jid)), C._read_bytes(C.guard_file(cfg, jid))
     rec = {"content_hash": C.record_content_hash(job, pb, gb), "prompt": pb.decode("utf-8", "replace"),
            "guard": gb.decode("utf-8", "replace") if os.path.isfile(C.guard_file(cfg, jid)) else None,
-           "permissions": C.job_permissions(job), "allowed_tools": approved_tools_of(job),
-           "approved_at": C.aware_iso(C.now()), "via": via}
+           **approved_settings(job), "approved_at": C.aware_iso(C.now()), "via": via}
     os.makedirs(cfg["approved_dir"], mode=0o700, exist_ok=True)
     atomic_write(C.approved_path(cfg, jid), json.dumps(rec, indent=2, ensure_ascii=False) + "\n", 0o600)
     return rec
 
 
 def backfill_tools(cfg, job, rec=None):
-    """An approved record made before the mode and tools were kept (#1765), for a job that has not changed since: its content_hash
-    still equals the job on disk, and that hash covers restricted and allowed_tools, so what is on disk IS what was approved.
-    Add `permissions` and `allowed_tools` from the job, atomically under the lock, leaving every other key as it was.
-    A job that changed since keeps its old record (tools stay unknown). Returns the record as it reads afterwards."""
+    """An approved record made before the mode and tools (#1765) or the number of triggers (#2439) were kept, for a job that has not
+    changed since: its content_hash still equals the job on disk, and that hash covers restricted, allowed_tools and triggers, so what
+    is on disk IS what was approved. Add what is missing from the job, atomically under the lock, leaving every other key as it was.
+    A job that changed since keeps its old record (they stay unknown). Returns the record as it reads afterwards."""
     rec = rec if rec is not None else C.read_approved(cfg, job["id"])
-    if rec is None or "allowed_tools" in rec:
+    if rec is None:
         return rec
     try:
+        if set(approved_settings(job)) <= set(rec):
+            return rec
         # another user (sudo with HOME kept) must not rewrite the owner's record: it would end up theirs, unreadable to the owner
         if os.geteuid() != os.stat(C.approved_path(cfg, job["id"])).st_uid:
             return rec
@@ -177,10 +188,12 @@ def backfill_tools(cfg, job, rec=None):
         with jobs_lock(cfg):
             cur = next((j for j in read_jobs(cfg) if isinstance(j, dict) and j.get("id") == job["id"]), None)
             rec = C.read_approved(cfg, job["id"])
-            if cur is None or rec is None or "allowed_tools" in rec or rec["content_hash"] != C.job_content_hash(cfg, cur):
+            if cur is None or rec is None or rec["content_hash"] != C.job_content_hash(cfg, cur):
                 return rec
-            rec["permissions"] = C.job_permissions(cur)
-            rec["allowed_tools"] = approved_tools_of(cur)
+            missing = {k: v for k, v in approved_settings(cur).items() if k not in rec}
+            if not missing:
+                return rec
+            rec.update(missing)
             atomic_write(C.approved_path(cfg, job["id"]), json.dumps(rec, indent=2, ensure_ascii=False) + "\n", 0o600)
             return rec
     except Exception:
@@ -540,11 +553,13 @@ def plan_change(cfg, change, jobs, ui=False):
 
 def preview(cfg, plan):
     rec = plan["new"] or plan["old"]
-    state = cfg if plan["old"] is not None else None      # a new job: publishing it retires whatever markers its id left
+    state, old, spent = cfg if plan["old"] is not None else None, plan["old"], None      # a new job: publishing it retires whatever markers its id left
     nf = []
     try:
         if rec is not None and C.clock_on(rec):
-            nf = [C.aware_iso(x) for x in C.next_fires(rec, C.now(), 3, cfg=state)]
+            if old is not None and C.once_moved(old.get("once"), rec):
+                spent = C.spent_after_move(cfg, plan["id"], old.get("once"), rec)
+            nf = [C.aware_iso(x) for x in C.next_fires(rec, C.now(), 3, cfg=state, spent=spent)]
     except Exception:
         nf = []
     return {"when_text": C.english(rec) if rec is not None else "", "next_runs": nf, "tz": C.zone_name()}
@@ -599,7 +614,8 @@ def execute(cfg, plan, jobs, via):
             snapshot_prompt(cfg, jid)
             atomic_write(C.prompt_file(cfg, jid), plan["prompt"], 0o644)
         out = [plan["new"] if j.get("id") == jid else j for j in jobs]
-        write_jobs(cfg, out)
+        with C.moving_once(cfg, jid, plan["old"].get("once"), plan["new"]):      # a one-shot moved within its date runs at its new time
+            write_jobs(cfg, out)
         if "when" in plan["set"] or plan["prompt"] is not None:
             C.clear_failed_today(cfg, jid)      # a changed schedule or task is a new job for today: the old one's failed marker must not lock it out
         # re-approve only a job that matched its record before this update: otherwise the update would approve outside
@@ -612,20 +628,115 @@ def execute(cfg, plan, jobs, via):
         delete_files(cfg, jid, jobs)
 
 
+def _short_path(p):
+    return p if len(p) <= 160 else "..." + p[-157:]
+
+
+def _why(e, tdir):
+    """One short line for a failed delete: what was wrong, and with which file. A card shows it, so no control characters and a bounded length."""
+    if isinstance(e, shutil.Error) and e.args and isinstance(e.args[0], list) and e.args[0]:
+        src, _dst, why = e.args[0][0]           # one entry per file that could not be copied
+        why = re.sub(r"^\[Errno \d+\] ", "", str(why)).split(": '")[0].replace("`%s` " % src, "")
+        rel = os.path.relpath(src, tdir)
+        text = "%s: %s" % (_short_path("the folder itself" if rel == "." else rel), why[:100])
+        if len(e.args[0]) > 1:
+            text += " (and %d more)" % (len(e.args[0]) - 1)
+    elif isinstance(e, OSError) and e.strerror:
+        text = "%s: %s" % (_short_path(os.fsdecode(e.filename)), e.strerror[:100]) if isinstance(e.filename, (str, bytes)) else e.strerror[:100]
+    else:
+        text = str(e)[:260]
+    return re.sub(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]", "?", text).encode("utf-8", "replace").decode("utf-8")
+
+
+def _same_disk(a, b):
+    return os.stat(a).st_dev == os.stat(b).st_dev
+
+
+def _linked_texts(tdir):
+    """{name: (text, mode)} of a prompt or guard that is a link: a relative link would point nowhere from the archive."""
+    out = {}
+    for nme in ("prompt.md", "guard.md"):
+        p = os.path.join(tdir, nme)
+        if os.path.islink(p) and os.path.isfile(p):
+            with open(p, "rb") as fh:
+                out[nme] = (fh.read(), os.stat(p).st_mode & 0o777)
+    return out
+
+
+def _put_texts(arch, linked):
+    for nme, (data, mode) in linked.items():
+        try:
+            atomic_write(os.path.join(arch, nme), data, mode)
+        except OSError:
+            pass                # the link itself was archived
+
+
+def _copy_folder(tdir, arch):
+    """Copy the whole job folder to arch. If this raises, arch does not exist."""
+    top, dst = os.path.realpath(tdir), os.path.realpath(arch)
+    if os.path.commonpath([top, dst]) == top:
+        raise OSError(errno.EINVAL, "the archive is inside this folder", top)       # a copy into itself would never end
+    try:
+        shutil.copytree(tdir, arch, symlinks=True)
+    except Exception:
+        shutil.rmtree(arch, ignore_errors=True)
+        raise
+
+
 def delete_files(cfg, jid, jobs):
-    """Archive the job folder under history/deleted/, drop the record, its approval, its pause flag, its usage-limit rest, its trigger state, webhook secret and queue."""
+    """Move the whole job folder to history/deleted/, drop the record, its approval, its pause flag, its usage-limit rest, its trigger state, webhook secret and queue.
+    If the folder cannot be archived, or jobs.json cannot be written, the job stays as it was: WriteError `delete_failed`, whose message says why
+    (a remaining record that is not valid keeps write_jobs' own code)."""
     import chronos_triggers as TR
     tdir = os.path.join(cfg["jobs_dir"], jid)
-    arch = os.path.join(cfg["history_dir"], "deleted", "%s-%s" % (jid, _stamp()))
-    if os.path.isdir(tdir):
-        os.makedirs(arch, exist_ok=True)
-        for nme in ("prompt.md", "guard.md"):
-            if os.path.isfile(os.path.join(tdir, nme)):
-                shutil.copy2(os.path.join(tdir, nme), os.path.join(arch, nme))
-    # the registry write validates every remaining record and can refuse; only remove the active folder once it has succeeded
-    write_jobs(cfg, [j for j in jobs if j.get("id") != jid])
-    if os.path.isdir(tdir):
-        shutil.rmtree(tdir)
+    ddir = os.path.join(cfg["history_dir"], "deleted")
+    arch = os.path.join(ddir, "%s-%s" % (jid, _stamp()))
+    has_folder, copied, linked = os.path.isdir(tdir), False, {}
+    again = "Nothing was removed. Fix that, then delete the job again"
+    what = "jobs.json could not be read"
+    try:
+        with open(cfg["jobs_file"], "rb") as fh:
+            before = fh.read()
+        if has_folder:
+            what = "its folder could not be archived"
+            arch = _unique(ddir, os.path.basename(arch), "")
+            linked = _linked_texts(tdir)
+            # another disk, or a folder that is a link (its target is not ours to move): copy it all while the job is still in place, so
+            # a call that is killed halfway has changed nothing
+            if os.path.islink(tdir) or not _same_disk(tdir, ddir):
+                _copy_folder(tdir, arch)
+                copied = True
+        what = "jobs.json could not be written"
+        write_jobs(cfg, [j for j in jobs if j.get("id") != jid])        # validates every remaining record and can refuse
+    except (OSError, WriteError) as e:
+        if copied:
+            shutil.rmtree(arch, ignore_errors=True)
+        code, fields = (e.code, e.fields) if isinstance(e, WriteError) else ("delete_failed", None)
+        raise WriteError(code, "the job was not deleted: %s: %s. %s" % (what, _why(e, tdir), again), fields)
+    if has_folder:
+        # a rename either happens whole or not at all. After a copy the old folder first gets a name that is no job id, so what
+        # cannot be removed from it does not keep the id taken.
+        old = _unique(cfg["jobs_dir"], ".deleted-" + os.path.basename(arch), "") if copied else arch
+        try:
+            os.rename(tdir, old)
+        except OSError as e:
+            if copied:
+                shutil.rmtree(arch, ignore_errors=True)
+            try:
+                atomic_write(cfg["jobs_file"], before)       # byte for byte: write_jobs could refuse the very record being deleted
+            except OSError as e2:
+                raise WriteError("delete_failed", "the job is off the schedule, but its folder is still in %s: it could not be archived: %s. "
+                                 "jobs.json could not be put back either: %s" % (_short_path(cfg["jobs_dir"]), _why(e, tdir)[:120], _why(e2, tdir)[:120]))
+            raise WriteError("delete_failed", "the job was not deleted: its folder could not be archived: %s. %s" % (_why(e, tdir), again))
+        if copied:
+            if os.path.islink(old):
+                try:
+                    os.remove(old)
+                except OSError:
+                    pass
+            else:
+                shutil.rmtree(old, ignore_errors=True)       # everything is in the archive by now
+        _put_texts(arch, linked)
     for p in (os.path.join(cfg["paused_dir"], jid), C.approved_path(cfg, jid), C.limit_hold_path(cfg, jid)):
         try:
             os.remove(p)

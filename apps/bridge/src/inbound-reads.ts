@@ -16,12 +16,15 @@ import {
   MEMORY_ROOTS_WORDING,
   Message,
   type MessageT,
+  RELAY_STORAGE_LOW,
   V2_READ_RESPONSE_FOR,
+  WAITING_WORDING,
 } from '@talos-app/protocol'
 import { appResponseFrame, errorFrame, historyPageFrame, readAnswerFrame } from './frames-out.ts'
 import type { Inbound } from './inbound.ts'
 import { type Item, type Of, READ_MAX_AGE_MS } from './inbound-shared.ts'
 import { say } from './owner-words.ts'
+import { RelayHttpError } from './relay-http.ts'
 import { frameBytes } from './transport.ts'
 import { ReadError } from './v2-seams.ts'
 
@@ -275,7 +278,7 @@ export const readsFrames = {
             return fail(
               'internal',
               say({
-                mac: 'Read aloud is not available on this Mac.',
+                mac: 'Read aloud is not available on your Mac.',
                 linux: 'Read aloud is not available on this computer.',
               }),
             )
@@ -289,7 +292,7 @@ export const readsFrames = {
             return fail(
               'internal',
               say({
-                mac: 'Voice on this Mac is not available right now.',
+                mac: 'Voice on your Mac is not available right now.',
                 linux: 'Local voice is not available on this computer.',
               }),
             )
@@ -358,6 +361,12 @@ export const readsFrames = {
           out = readAnswerFrame(now(), 'mcp_added.result', f.request_id, ma.handle(f))
           break
         }
+        case 'waiting.request': {
+          // messages nobody has read yet (src/waiting-messages.ts): the list, an edit, a withdrawal
+          if (!ctx.waiting) return fail('internal', WAITING_WORDING.notReady)
+          out = readAnswerFrame(now(), 'waiting.result', f.request_id, await ctx.waiting.handle(f))
+          break
+        }
         case 'nyx.read': {
           // Nyx for the Memory view (src/nyx-signin.ts): the grant stays on this Mac; only the answer goes back
           const nx = ctx.nyxRead
@@ -378,6 +387,24 @@ export const readsFrames = {
           }
           if (f.op === 'signout') await ctx.nyxAgents?.signOut() // the agents' grant goes with Memory's
           out = readAnswerFrame(now(), 'nyx.read_result', f.request_id, await nx.handle(f))
+          break
+        }
+        case 'secret.give': {
+          // a private card's sealed value (secrets/service.ts): the answer is words only, whatever happened to the value
+          const sc = ctx.secretCards
+          if (!sc?.available()) return fail('internal', 'Talos could not take the key right now. Nothing was saved.')
+          const a = await sc.give(f)
+          out = readAnswerFrame(now(), 'secret.result', f.request_id, {
+            card_id: f.card_id,
+            state: a.state,
+            text: a.text,
+          })
+          break
+        }
+        case 'secret.keys': {
+          const sc = ctx.secretCards
+          if (!sc) return fail('internal', 'Saved keys are not available here.')
+          out = readAnswerFrame(now(), 'secret.keys_result', f.request_id, await sc.keys(f))
           break
         }
         case 'bug.context': {
@@ -550,14 +577,14 @@ export const readsFrames = {
     // The app waits out a timeout of 20 s plus 2 s per MB for the upload. A Mac that cannot do it says so at once: the relay
     // sends an error{ref} for a media.fetch to the asker only (never into a thread), and the app moves to failed.
     const { ctx } = this
-    const refuse = (code: 'bad_frame' | 'internal' | 'media_removed', message: string) =>
+    const refuse = (code: 'bad_frame' | 'internal' | 'media_removed' | 'relay_storage_low', message: string) =>
       ctx.transport.sendEphemeral(errorFrame(ctx.clock.now(), code, message, f.id))
     // removed under the owner's retention setting: said as that, not as an error
     const removed = ctx.media.removedInfo(f.media_id)
     if (removed)
       return refuse(
         'media_removed',
-        `Removed from ${say({ mac: 'this Mac', linux: 'this computer' })} after ${removed.after_days} days.`,
+        `Removed from ${say({ mac: 'your Mac', linux: 'this computer' })} after ${removed.after_days} days.`,
       )
     try {
       if (!(await ctx.media.rehydrate(f.media_id))) {
@@ -569,6 +596,8 @@ export const readsFrames = {
       }
     } catch (e) {
       ctx.log.warn('media.fetch failed', { error: (e as Error).message })
+      if (e instanceof RelayHttpError && e.status === 507)
+        return refuse(RELAY_STORAGE_LOW.error, RELAY_STORAGE_LOW.message)
       refuse(
         'internal',
         say({ mac: 'Your Mac could not send that file.', linux: 'Your computer could not send that file.' }),

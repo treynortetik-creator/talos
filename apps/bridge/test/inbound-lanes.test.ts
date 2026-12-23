@@ -40,4 +40,14 @@ describe('lanePlan', () => {
       always: true,
     })
   })
+  test('an answer with files is always on its lane: fetching them never holds up the other sessions', () => {
+    const attachments = [{ media_id: 'md_1' }]
+    for (const kind of ['dialog', 'generic'])
+      expect(lanePlan(ctx(kind), item({ type: 'card.resolve', card_id: 'c_1', attachments }))).toEqual({
+        keys: ['trip'],
+        always: true,
+      })
+    // a card that waits for every lane still does
+    expect(lanePlan(ctx('config'), item({ type: 'card.resolve', card_id: 'c_1', attachments }))).toBe('barrier')
+  })
 })

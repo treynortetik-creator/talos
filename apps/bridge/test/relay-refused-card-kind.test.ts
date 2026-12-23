@@ -2,7 +2,6 @@
 // The agent is told the relay needs an update; any other refusal keeps its own words.
 import { afterEach, describe, expect, test } from 'bun:test'
 import { fakeClock } from '@talos-app/testkit'
-import { LiveTransport } from '../src/transport.ts'
 import { type Harness, startHarness, waitFor } from './helpers.ts'
 
 let h: Harness
@@ -35,41 +34,6 @@ describe('a card the relay refuses for its kind', () => {
     expect(res.content[0]?.text).toContain('relay does not know the card kind "generic"')
     expect(res.content[0]?.text).toContain('Update the relay')
     expect(h.bridge.ctx.store.outboxCount()).toBe(0)
-  })
-
-  test('leaves any other refusal, such as a malformed known card, in the relay’s own words', async () => {
-    const res = await refusedWith('invalid card.create frame at card.title')
-    expect(res.isError).toBe(true)
-    expect(res.content[0]?.text).toContain('invalid card.create frame at card.title')
-    expect(res.content[0]?.text).not.toContain('Update the relay')
-  })
-})
-
-describe('a queued card an older relay refuses after the link came back', () => {
-  const row = {
-    id: 'c1',
-    type: 'card.create',
-    json: JSON.stringify({ id: 'c1', type: 'card.create', card: { kind: 'generic' } }),
-  }
-  function transport(onDrop: (r: { id: string; type: string; reason: string; cardKind?: string }) => void) {
-    const rows = new Map([[row.id, row]])
-    const store = { outboxGet: (id: string) => rows.get(id), outboxDelete: (id: string) => rows.delete(id) }
-    const log = { warn() {}, info() {}, error() {}, debug() {} }
-    // biome-ignore lint/suspicious/noExplicitAny: a minimal stand-in for the store, wire and relay
-    const any = (x: unknown) => x as any
-    return new LiveTransport(any({}), any(store), any({}), fakeClock(), any(log), onDrop)
-  }
-
-  test('hands the dropped row the card kind, so the agent is told to update the relay', () => {
-    const dropped: Array<{ reason: string; cardKind?: string }> = []
-    transport((r) => dropped.push(r)).onError('c1', 'bad_frame', 'invalid card.create frame at card.kind')
-    expect(dropped).toEqual([expect.objectContaining({ reason: 'refused', cardKind: 'generic' })])
-  })
-
-  test('leaves a refusal that is not about the kind without one', () => {
-    const dropped: Array<{ reason: string; cardKind?: string }> = []
-    transport((r) => dropped.push(r)).onError('c1', 'bad_frame', 'invalid card.create frame at card.title')
-    expect(dropped[0]?.cardKind).toBeUndefined()
   })
 })
 

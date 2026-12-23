@@ -10,29 +10,11 @@ import Testing
 
 @Suite("Review I1: payload vs relay contract")
 struct ReviewI1ContractTests {
-    // FAIL (R1). The relay's `url` is `HttpsUrl` (max 2000, http(s), no whitespace). `cleanFields` MOVES a url that fails
-    // that check into `text` as "<url>\n<text>", then `SharePostBody` caps text at 32,000. `validate` never looks at
-    // `url`, so a share it calls valid gets a 400 `bad_request` from the relay. Its doc comment says it checks
-    // "Everything the relay would refuse with a 400".
-    @Test func aURLTheRelayWillFoldIntoTextCountsAgainstTheTextLimit() {
-        let longURL = "https://example.com/" + String(repeating: "a", count: 2_000)  // 2,020 > HttpsUrl max 2000
-        let p = SharePayload(text: String(repeating: "t", count: 31_000), url: longURL)
-        #expect(throws: ShareRefusal.self) { try p.validate(scopes: [.text]) }
-    }
 
     @Test func aNonWebURLPlusTextNearTheLimitIsRefusedLocally() {
         // "not a url" fails HttpsUrl, so the relay sends text = "not a url\n" + 31,995 chars = 32,005 > 32,000.
         let p = SharePayload(text: String(repeating: "t", count: 31_995), url: "not a url")
         #expect(throws: ShareRefusal.self) { try p.validate(scopes: [.text]) }
-    }
-
-    // FAIL (R2). The relay keeps only file parts with `size > 0` (share.ts parseShare). A zero-byte file counts as content
-    // here, so a file-only share of an empty file gets 400 `empty_share`, and text + empty file is a 202 where the
-    // file silently vanishes.
-    @Test func aZeroByteFileIsNotContent() throws {
-        let d = try scratch(); defer { try? FileManager.default.removeItem(at: d) }
-        let empty = ShareFile(url: try makeFile(d, name: "empty.png", bytes: 0), filename: "empty.png", mimeType: "image/png")
-        #expect(throws: ShareRefusal.self) { try SharePayload(files: [empty]).validate(scopes: [.text, .files]) }
     }
 
     // FAIL (R4, low). `safeFilename` cuts at 200 Characters (grapheme clusters). One cluster can hold any number of

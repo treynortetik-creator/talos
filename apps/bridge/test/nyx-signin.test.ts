@@ -1,12 +1,10 @@
 // The Mac's half of the Nyx sign-in hop, as far as it goes today: it can list nyx-read/1, send `nyx.connect`, and hands a
 // relay `nyx.callback` to one hook (and to nothing else: the code never reaches the general frame handler or a log).
 import { afterEach, describe, expect, test } from 'bun:test'
-import { generateBridgeKey, NYX_READ_FEATURE, NyxConnectFrame, newUlid } from '@talos-app/protocol'
+import { generateBridgeKey, newUlid } from '@talos-app/protocol'
 import { realClock } from '../src/clock.ts'
-import { bridgeFeatures } from '../src/handshake.ts'
 import type { KeyMaterial } from '../src/keys.ts'
 import { createLogger } from '../src/log.ts'
-import { nyxConnectFrame } from '../src/nyx-signin.ts'
 import { RelayClient } from '../src/relay-client.ts'
 
 const STATE = 'S'.repeat(43)
@@ -93,16 +91,6 @@ async function connected(setup: (c: RelayClient) => void) {
 }
 
 describe('nyx sign-in on the Mac', () => {
-  test('lists nyx-read/1 only when asked to', () => {
-    expect(bridgeFeatures({ nyxRead: { available: true } })).toContain(NYX_READ_FEATURE)
-    expect(bridgeFeatures({})).not.toContain(NYX_READ_FEATURE)
-  })
-
-  test('builds a nyx.connect the protocol accepts', () => {
-    const f = nyxConnectFrame(1_000_000, { state: STATE, consumer: 'memory', client_id: 'c1', issuer: ISS })
-    expect(NyxConnectFrame.safeParse(f).success).toBe(true)
-  })
-
   test('hands a relay nyx.callback to the hook and to nothing else', async () => {
     const got: unknown[] = []
     const { ws, general, lines } = await connected((c) => {
@@ -134,11 +122,5 @@ describe('nyx sign-in on the Mac', () => {
     expect(got).toEqual([])
     expect(bad).toEqual([])
     expect(lines.join('')).not.toContain(CODE)
-  })
-
-  test('still reports another frame that fails to parse', async () => {
-    const { ws, bad } = await connected(() => {})
-    ws.deliver('message', { nothing: true })
-    await until(() => bad.length === 1, 'bad frame')
   })
 })

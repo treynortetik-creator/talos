@@ -117,7 +117,7 @@ Railway signs a BAA only on its Enterprise plan [9]. A community answer puts it 
 - **Phase 4 hardening:** serve frames from a second hostname with a 60-second, single-use ticket in place of the cookie [1]. It must be an added host. Changing the relay's main domain voids every passkey (`docs/decisions/0001-domain-and-rp-id.md`).
 
 **Versioning**
-- Versions are immutable and named by SHA-256. A re-upload of the same bytes is a no-op.
+- Versions are immutable and named by SHA-256. A re-upload of the current version's bytes is a no-op; an older kept version's bytes make it current again, and the thread says so.
 - The link always shows the current version. The owner can view and restore old ones. Viewers see current only.
 
 ## 7. Security model

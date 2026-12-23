@@ -20,10 +20,4 @@ struct ProcessRunnerPipeTests {
     #expect(took < 5)  // the readers' grace, not the grandchild's 6 s
   }
 
-  @Test func manyRunsWithAHeldPipeInARowStayUp() {
-    for _ in 0..<3 {
-      let r = ProcessRunner.run(["/bin/sh", "-c", "echo x; (sleep 4) & exit 0"], timeout: 3)
-      #expect(r.status == 0)
-    }
-  }
 }

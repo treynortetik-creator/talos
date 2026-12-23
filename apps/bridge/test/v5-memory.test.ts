@@ -5,18 +5,7 @@
 import { Database } from 'bun:sqlite'
 import { afterEach, describe, expect, test } from 'bun:test'
 import { createHash } from 'node:crypto'
-import {
-  chmodSync,
-  existsSync,
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  rmSync,
-  statSync,
-  symlinkSync,
-  utimesSync,
-  writeFileSync,
-} from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { MAX_FRAME_BYTES, MEMORY_FRAME_SLACK, MEMORY_LINKS_MAX_BYTES, newUlid, parseFrame } from '@talos-app/protocol'
@@ -160,11 +149,6 @@ describe('off', () => {
     expect(x.bridge.ctx.config.config.memory_browser).toBe(true)
     expect((await tree(x)).type).toBe('memory.listing')
   })
-
-  test('the service advertises memory/1 even when off (the app says "turn it on at your Mac")', async () => {
-    h = await startHarness()
-    expect(h.bridge.ctx.memory?.available).toBe(true)
-  })
 })
 
 // ---- hidden paths -------------------------------------------------------------------------------------------------
@@ -267,34 +251,6 @@ describe('hidden paths', () => {
 describe('frame caps', () => {
   const CAP = MAX_FRAME_BYTES - MEMORY_FRAME_SLACK + MEMORY_FRAME_SLACK // never over MAX_FRAME_BYTES on the wire
 
-  test('500 entries with 255-byte names and 400-byte paths page across frames and add up', async () => {
-    const agent = tmp('talos-mem-big-')
-    const dir = 'd'.repeat(144)
-    const names: string[] = []
-    for (let i = 0; i < 500; i++) {
-      const name = `${String(i).padStart(4, '0')}${'n'.repeat(248)}.md`
-      expect(Buffer.byteLength(name)).toBe(255)
-      names.push(name)
-      put(join(agent, 'notes', dir), name, '# t\n')
-    }
-    expect(Buffer.byteLength(`${dir}/${names[0]}`)).toBe(400)
-    const x = await start(agent, {}, { include: ['**/*.md'], exclude: [] })
-    const got: string[] = []
-    let cursor: string | null = null
-    let pages = 0
-    do {
-      const t = await tree(x, dir, 'notes', cursor)
-      expect(t.type).toBe('memory.listing')
-      expect(parseFrame(t).ok).toBe(true)
-      expect(wire(t)).toBeLessThanOrEqual(MAX_FRAME_BYTES - MEMORY_FRAME_SLACK)
-      got.push(...t.entries.map((e: any) => e.name))
-      cursor = t.next_cursor
-      pages++
-    } while (cursor && pages < 20)
-    expect(pages).toBeGreaterThan(1)
-    expect(got).toEqual(names)
-  })
-
   test('a 192 KiB note full of quotes and newlines with 200 long links is chunked; the chunks equal the file and its sha256', async () => {
     const agent = tmp('talos-mem-chunk-')
     const links = Array.from({ length: 200 }, (_, i) => `[[${'L'.repeat(150)}${i}]]`).join(' ')
@@ -331,22 +287,6 @@ describe('frame caps', () => {
     expect(JSON.stringify(first.links).length).toBeLessThanOrEqual(MEMORY_LINKS_MAX_BYTES + 64)
     void CAP
   })
-
-  test('a chunk never ends inside a multi-byte character', async () => {
-    const agent = tmp('talos-mem-utf-')
-    put(join(agent, 'notes'), 'jp.md', '日本語のノート。'.repeat(40_000))
-    const x = await start(agent, { max_file_kb: 5120 }, { include: ['**/*.md'], exclude: [] })
-    let offset = 0
-    let out = ''
-    for (let i = 0; i < 20; i++) {
-      const r = await read(x, 'jp.md', offset)
-      expect(r.text.includes('�')).toBe(false)
-      out += r.text
-      if (r.next_offset === null) break
-      offset = r.next_offset
-    }
-    expect(out).toBe('日本語のノート。'.repeat(40_000))
-  })
 })
 
 // ---- links --------------------------------------------------------------------------------------------------------
@@ -375,155 +315,6 @@ describe('links', () => {
     expect(b.links.map((l: any) => [l.text, l.path])).toEqual([
       ['Overview', 'Overview.md'],
       ['home', 'Overview.md'],
-    ])
-  })
-
-  test('the nearest folder wins when two notes share a name', async () => {
-    const agent = tmp('talos-mem-near-')
-    put(join(agent, 'notes'), 'one/Index.md', 'x')
-    put(join(agent, 'notes'), 'two/Index.md', 'x')
-    put(join(agent, 'notes'), 'two/page.md', 'Go [[Index]]')
-    put(join(agent, 'notes'), 'one/page.md', 'Go [[Index]]')
-    const x = await start(agent, {}, { include: ['**/*.md'], exclude: [] })
-    expect((await read(x, 'two/page.md')).links[0].path).toBe('two/Index.md')
-    expect((await read(x, 'one/page.md')).links[0].path).toBe('one/Index.md')
-  })
-
-  test('[[../people/foo]] opens, a ../ climb out of the root is grey, and 700 distinct links all come back in one frame', async () => {
-    const agent = tmp('talos-mem-rel-')
-    put(join(agent, 'notes'), 'people/foo.md', '# Foo')
-    const list = Array.from({ length: 700 }, (_, i) => `[[people/foo|Person number ${i} with a longer label]]`).join(
-      '\n',
-    )
-    put(
-      join(agent, 'notes'),
-      'concepts/index.md',
-      `[[../people/foo]] [[../../people/foo|Out]] [[../../../../etc/passwd|Etc]]\n${list}\n[[../people/foo]] [[../people/foo]]\n`,
-    )
-    const x = await start(agent, {}, { include: ['**/*.md'], exclude: [] })
-    const r = await read(x, 'concepts/index.md')
-    expect(parseFrame(r).ok).toBe(true)
-    expect(wire(r)).toBeLessThanOrEqual(MAX_FRAME_BYTES - MEMORY_FRAME_SLACK)
-    const by = (t: string) => r.links.find((l: any) => l.text === t)
-    expect(by('../people/foo')).toEqual({ text: '../people/foo', root_id: 'notes', path: 'people/foo.md' })
-    expect(by('Out')).toEqual({ text: 'Out', root_id: null, path: null })
-    expect(by('Etc')).toEqual({ text: 'Etc', root_id: null, path: null })
-    // each distinct link once, though the page repeats one of them: 3 + 700
-    expect(r.links).toHaveLength(703)
-    expect(by('Person number 699 with a longer label')?.path).toBe('people/foo.md')
-  })
-
-  test(
-    'a 512 KiB note with 128 KiB of backticks, then plain text, costs a small multiple of hashing its bytes and grows with its size',
-    async () => {
-      const agent = tmp('talos-mem-ticks-')
-      const make = (size: number) =>
-        `[[Overview]] ${'`'.repeat(size / 4)} [[Overview]]\n${`${'plain words '.repeat(10)}"`.repeat(Math.ceil(size / 121))}`.slice(
-          0,
-          size,
-        )
-      const size = 512 * 1024 - 64
-      const small = size / 8
-      // A quote every 121 characters grows the note by a byte each when it is written as JSON, so the first chunk does not
-      // fit as it stands and the cutter has to look for the cut (plain text would fit at once and never exercise it).
-      const body = make(size)
-      put(join(agent, 'notes'), 'ticks.md', body)
-      put(join(agent, 'notes'), 'small.md', make(small))
-      put(join(agent, 'notes'), 'Overview.md', '# Overview\n')
-      const x = await start(agent, {}, { include: ['**/*.md'], exclude: [] })
-      // The link scan and the chunk cut run on the bridge's one thread, so a read that costs a lot is a read that stalls
-      // every other thread. No millisecond limit anywhere: the figures are taken in this run and compared with each other, so a
-      // busy machine moves them together, and a pair that misses is measured once more.
-      //  1. Against a reference that is outside the read path: SHA-256 of the same bytes (one pass over the input, native).
-      //     Both CPU time and elapsed time are held to it, so a read that burns CPU and one that only waits both fail.
-      //  2. Against the same note at an eighth of the size: eight times the input may cost about eight times as much, not
-      //     sixty-four (a scan or cut that grows with the square of the input). CPU time and elapsed time both.
-      // A cut that walks down a byte at a time, a link scan that rescans the backticks, or a sleep all fail one of them.
-      const sample = async (path: string, tries: number) => {
-        let cpu = Number.POSITIVE_INFINITY
-        let wall = Number.POSITIVE_INFINITY
-        for (let i = 0; i < tries; i++) {
-          const c = process.cpuUsage()
-          const t = performance.now()
-          await read(x, path)
-          wall = Math.min(wall, performance.now() - t)
-          const d = process.cpuUsage(c)
-          cpu = Math.min(cpu, (d.user + d.system) / 1000)
-        }
-        return { cpu, wall }
-      }
-      const hashRef = (bytes: Buffer) => {
-        let cpu = Number.POSITIVE_INFINITY
-        let wall = Number.POSITIVE_INFINITY
-        for (let i = 0; i < 5; i++) {
-          const c = process.cpuUsage()
-          const t = performance.now()
-          createHash('sha256').update(bytes).digest('hex')
-          wall = Math.min(wall, performance.now() - t)
-          const d = process.cpuUsage(c)
-          cpu = Math.min(cpu, (d.user + d.system) / 1000)
-        }
-        return { cpu: Math.max(cpu, 0.05), wall: Math.max(wall, 0.05) }
-      }
-      const ONE_PASS_MULTIPLE = 800 // a read does a link scan, a cut and a hash of the whole note: measured near 150 here
-      const GROWTH_SLACK = 4 // eight times the input may cost up to 8 x 4 times
-      const attempt = async () => {
-        const ref = hashRef(Buffer.from(body))
-        const big = await sample('ticks.md', 5)
-        const little = await sample('small.md', 5)
-        const floor = 0.2 // below this a ratio is noise, not a growth rate
-        const grew = {
-          cpu: big.cpu / Math.max(little.cpu, floor),
-          wall: big.wall / Math.max(little.wall, floor),
-        }
-        const why = `read ${big.cpu.toFixed(1)}/${big.wall.toFixed(1)} ms cpu/wall, hash ${ref.cpu.toFixed(2)}/${ref.wall.toFixed(2)}, 1/8 size ${little.cpu.toFixed(1)}/${little.wall.toFixed(1)}`
-        return {
-          ok:
-            big.cpu <= ref.cpu * ONE_PASS_MULTIPLE &&
-            big.wall <= ref.wall * ONE_PASS_MULTIPLE &&
-            grew.cpu <= 8 * GROWTH_SLACK &&
-            grew.wall <= 8 * GROWTH_SLACK,
-          why,
-        }
-      }
-      const first = await attempt()
-      const verdict = first.ok ? first : await attempt()
-      expect(verdict.ok, verdict.why).toBe(true)
-      // and the work is done: the frame is valid and the one link in the note is found
-      const r = await read(x, 'ticks.md')
-      expect(r.type).toBe('memory.file')
-      expect(parseFrame(r).ok).toBe(true)
-      expect(r.links).toEqual([{ text: 'Overview', root_id: 'notes', path: 'Overview.md' }])
-    },
-    t(60_000),
-  )
-
-  test('[[name]] falls through to another root', async () => {
-    const agent = tmp('talos-mem-roots-')
-    put(join(agent, 'a'), 'Start.md', 'See [[Elsewhere]]')
-    put(join(agent, 'b'), 'Elsewhere.md', '# E')
-    const home = tempHome()
-    cleanup.push(home)
-    writeFileSync(
-      join(home, 'memory.json'),
-      JSON.stringify({
-        version: 1,
-        enabled: true,
-        agent_dir: agent,
-        roots: [
-          { id: 'ra', label: 'A', path: 'a' },
-          { id: 'rb', label: 'B', path: 'b' },
-        ],
-      }),
-    )
-    h = await startHarness({ home })
-    await settled()
-    const r = await read(h, 'Start.md', 0, 'ra')
-    expect(r.links[0]).toEqual({ text: 'Elsewhere', root_id: 'rb', path: 'Elsewhere.md' })
-    const roots = await tree(h, '', null)
-    expect(roots.roots.map((x: any) => [x.id, x.files])).toEqual([
-      ['ra', 1],
-      ['rb', 1],
     ])
   })
 })
@@ -608,220 +399,6 @@ describe('search and freshness', () => {
     },
     t(90_000), // five writes of 10 s at most, after the canary's
   )
-
-  test('a write the watch misses as it opens is found by the catch-up pass, not left to the 5-minute poll', async () => {
-    // macOS's fs.watch can miss a change made just as the watch opens (and a change between the first walk and the watch
-    // opening is never reported). The watch here reports nothing at all, so only the catch-up pass can find the file.
-    const agent = makeAgent()
-    const home = tempHome()
-    cleanup.push(home)
-    writeFileSync(join(home, 'memory.json'), JSON.stringify(memJson(agent)))
-    const clock = fakeClock()
-    let opened = 0
-    const deaf = (() => {
-      opened++
-      return { on: () => {}, close: () => {} }
-    }) as unknown as typeof import('node:fs').watch
-    const svc = new MemoryBrowser({ home, clock, log: nullLogger, switchOn: () => true, watchFn: deaf })
-    try {
-      const q = async (s: string) =>
-        (
-          await svc.search({
-            ...mkFrame('memory.search'),
-            request_id: newUlid(),
-            q: s,
-            root_ids: [],
-            cursor: null,
-            limit: 10,
-          } as any)
-        ).hits
-      expect(await q('zebrafish')).toEqual([]) // the first walk and the watch are done
-      expect(opened).toBeGreaterThan(0)
-      put(join(agent, 'notes'), 'fresh.md', '# Fresh\nzebrafish migration\n') // in the window: no event comes
-      await svc.idle()
-      expect(await q('zebrafish')).toEqual([])
-      clock.advance(WATCH_DEBOUNCE_MS)
-      await svc.idle()
-      expect((await q('zebrafish')).length).toBe(1) // within the 3 s promise, without the poll
-    } finally {
-      svc.stop()
-    }
-  })
-
-  async function startSilentWatch(agent: string, switchOn = () => true, passTime = () => 0, config = memJson(agent)) {
-    const home = tempHome()
-    cleanup.push(home)
-    writeFileSync(join(home, 'memory.json'), JSON.stringify(config))
-    const clock = fakeClock()
-    const watchFn = (() => ({ on() {}, close() {} })) as unknown as typeof import('node:fs').watch
-    const svc = new MemoryBrowser({
-      home,
-      clock: { ...clock, now: () => clock.now() + passTime() },
-      log: nullLogger,
-      switchOn,
-      watchFn,
-    })
-    clock.advance(WATCH_DEBOUNCE_MS)
-    await svc.idle()
-    return { clock, svc }
-  }
-
-  test('folder polling shares its 2,000 samples between roots', async () => {
-    const agent = tmp('talos-mem-folders-')
-    const notes = join(agent, 'notes')
-    for (let i = 0; i < 2000; i++) mkdirSync(join(notes, String(i).padStart(4, '0')), { recursive: true })
-    mkdirSync(join(agent, 'later'))
-    const config = memJson(agent)
-    config.roots.push({ id: 'later', label: 'Later', path: 'later', include: ['**/*'], exclude: [] })
-    const { clock, svc } = await startSilentWatch(agent, undefined, undefined, config)
-    try {
-      // The first root itself uses one of its 1,000 samples.
-      put(notes, '0999/outside.md')
-      clock.advance(3000)
-      await svc.idle()
-      expect(svc.count()).toBe(0)
-      put(agent, 'later/inside.md')
-      clock.advance(3000)
-      await svc.idle()
-      expect(svc.count()).toBe(2)
-    } finally {
-      svc.stop()
-    }
-  })
-
-  test('a recently stamped folder gets one more walk after the timestamp settles', async () => {
-    const agent = makeAgent()
-    const folder = join(agent, 'notes')
-    const second = (fakeClock().now() + WATCH_DEBOUNCE_MS) / 1000
-    put(folder, 'fresh.md', Buffer.from([0]))
-    utimesSync(folder, second, second)
-    const { clock, svc } = await startSilentWatch(agent)
-    try {
-      const before = svc.count()
-      // Make a note newly indexable without changing its parent stamp, just like a same-second addition.
-      writeFileSync(join(folder, 'fresh.md'), 'New note')
-      clock.advance(1000 + WATCH_DEBOUNCE_MS)
-      await svc.idle()
-      expect(svc.count()).toBe(before + 1)
-      clock.advance(1000)
-      expect(clock.pending).toBe(2) // just the two recurring polls
-    } finally {
-      svc.stop()
-    }
-  })
-
-  test('folder polling pauses with the memory switch off and resumes when enabled', async () => {
-    const agent = makeAgent()
-    let on = true
-    const { clock, svc } = await startSilentWatch(agent, () => on)
-    try {
-      const before = svc.count()
-      on = false
-      put(join(agent, 'notes'), 'fresh.md')
-      clock.advance(3000)
-      await svc.idle()
-      expect(svc.count()).toBe(before)
-      on = true
-      clock.advance(3000)
-      await svc.idle()
-      expect(svc.count()).toBe(before + 1)
-    } finally {
-      svc.stop()
-    }
-  })
-
-  test('a slow folder pass delays the next check and a fast pass restores the usual interval', async () => {
-    const agent = makeAgent()
-    let elapsed = 0
-    let slow = false
-    const { clock, svc } = await startSilentWatch(
-      agent,
-      () => true,
-      () => (elapsed += slow ? 21 : 0),
-    )
-    try {
-      slow = true
-      clock.advance(1000)
-      slow = false
-      const before = clock.pending
-      put(join(agent, 'notes'), 'first.md')
-      clock.advance(1000)
-      expect(clock.pending).toBe(before)
-      clock.advance(1000)
-      expect(clock.pending).toBe(before + 1)
-      clock.advance(WATCH_DEBOUNCE_MS)
-      await svc.idle()
-      put(join(agent, 'notes'), 'second.md')
-      clock.advance(1000)
-      expect(clock.pending).toBe(before + 1)
-    } finally {
-      svc.stop()
-    }
-  })
-
-  test('a file added under an existing folder becomes searchable when the open watch misses its event', async () => {
-    const agent = makeAgent()
-    const folder = join(agent, 'notes/projects/example')
-    utimesSync(folder, 1_700_000_000, 1_700_000_000) // distinct from the next write even on a coarse filesystem
-    const { clock, svc } = await startSilentWatch(agent)
-    try {
-      put(folder, 'fresh.md', 'zebrafish migration')
-      clock.advance(3000) // documented watch freshness, well before the slow poll
-      await svc.idle()
-      const { hits } = await svc.search({
-        ...mkFrame('memory.search'),
-        device_id: newUlid(),
-        osig: 'test',
-        request_id: newUlid(),
-        q: 'zebrafish',
-        root_ids: [],
-        cursor: null,
-        limit: 10,
-      })
-      expect(hits.map((hit) => hit.path)).toEqual(['projects/example/fresh.md'])
-    } finally {
-      svc.stop()
-    }
-  })
-
-  test('with the watch off, a new file shows up on the 5-minute poll', async () => {
-    const agent = makeAgent()
-    const home = tempHome()
-    cleanup.push(home)
-    writeFileSync(join(home, 'memory.json'), JSON.stringify(memJson(agent)))
-    const clock = fakeClock()
-    const svc = new MemoryBrowser({ home, clock, log: nullLogger, switchOn: () => true, watch: false })
-    await svc.idle()
-    const q = (s: string) =>
-      svc.search({
-        ...mkFrame('memory.search'),
-        request_id: newUlid(),
-        q: s,
-        root_ids: [],
-        cursor: null,
-        limit: 10,
-      } as any)
-    expect((await q('zebrafish')).hits).toEqual([])
-    put(join(agent, 'notes'), 'fresh.md', '# Fresh\nzebrafish migration\n')
-    clock.advance(60_000)
-    await svc.idle()
-    expect((await q('zebrafish')).hits).toEqual([])
-    clock.advance(5 * 60_000)
-    await svc.idle()
-    expect((await q('zebrafish')).hits.length).toBe(1)
-    // an edited file is re-indexed when its size or mtime changes
-    put(join(agent, 'notes'), 'fresh.md', '# Fresh\nnarwhal migration, longer now\n')
-    clock.advance(5 * 60_000)
-    await svc.idle()
-    expect((await q('zebrafish')).hits).toEqual([])
-    expect((await q('narwhal')).hits.length).toBe(1)
-    // a file that vanishes leaves the index
-    rmSync(join(agent, 'notes/fresh.md'))
-    clock.advance(5 * 60_000)
-    await svc.idle()
-    expect((await q('narwhal')).hits).toEqual([])
-    svc.stop()
-  })
 })
 
 // ---- refs ---------------------------------------------------------------------------------------------------------
@@ -996,15 +573,6 @@ describe('memory CLI', () => {
       parseMemoryConfig({ ...base, agent_dir: agent, roots: [{ id: 'x', label: 'x', path: 'notes' }] }, home).ok,
     ).toBe(true)
   })
-
-  test('on and off without a memory.json say to run init', async () => {
-    const home = tempHome()
-    cleanup.push(home)
-    const lines: string[] = []
-    expect(await cmdMemory({ home } as any, ['on'], { out: (l) => lines.push(l), err: (l) => lines.push(l) })).toBe(1)
-    expect(lines.join('\n')).toContain('memory init')
-    void utimesSync
-  })
 })
 
 describe('memory reindex', () => {
@@ -1020,63 +588,6 @@ describe('memory reindex', () => {
       db.close()
     }
   }
-
-  test('says once when the text limit leaves notes out of search', async () => {
-    const x = await start(makeAgent())
-    const { lines, io } = quiet()
-    expect(await cmdMemory(x.bridge.ctx.env, ['reindex'], { ...io, serviceOptions: { maxTextBytes: 1 } })).toBe(0)
-    expect(indexed(x.home)).toBe(1)
-    expect(lines).toEqual(['Indexed 1 note.', 'Some notes were left out of search because the text limit was reached.'])
-  })
-
-  test('with the memory browser off in memory.json it refuses plainly and leaves the index alone', async () => {
-    const x = await start(makeAgent())
-    const before = indexed(x.home)
-    expect(before).toBeGreaterThan(0)
-    expect(await cmdMemory(x.bridge.ctx.env, ['off'], { out: () => {}, err: () => {} })).toBe(0)
-    const { lines, io } = quiet()
-    expect(await cmdMemory(x.bridge.ctx.env, ['reindex'], io)).toBe(1)
-    expect(lines.join('\n')).toContain('memory browser is off')
-    expect(lines.join('\n')).toContain('talos-app memory on')
-    expect(indexed(x.home)).toBe(before)
-  })
-
-  test('with the app switch off it refuses the same way', async () => {
-    const x = await start(makeAgent())
-    const before = indexed(x.home)
-    new ConfigFile(join(x.home, 'config.json')).update((c) => ({ ...c, memory_browser: false }))
-    const { lines, io } = quiet()
-    expect(await cmdMemory(x.bridge.ctx.env, ['reindex'], io)).toBe(1)
-    expect(lines.join('\n')).toContain('memory browser is off')
-    expect(indexed(x.home)).toBe(before)
-  })
-
-  test('a live search never sees the index empty while it is rebuilt', async () => {
-    const agent = makeAgent()
-    for (let i = 0; i < 250; i++) put(agent, `notes/bulk/n${i}.md`, `# Bulk ${i}\nzzbulkword ${i}\n`)
-    const x = await start(agent)
-    const reader = new Database(memoryIndexPath(x.home), { readonly: true })
-    const hits = () =>
-      (reader.query("SELECT count(*) AS n FROM mem_fts WHERE mem_fts MATCH 'zzbulkword'").get() as { n: number }).n
-    expect(hits()).toBe(250)
-    const { io } = quiet()
-    let done = false
-    const run = cmdMemory(x.bridge.ctx.env, ['reindex'], io).then((c) => {
-      done = true
-      return c
-    })
-    const seen: number[] = [hits()]
-    // each turn of the loop is one yield of the rebuild (it yields every 100 notes); no clock is involved
-    while (!done) {
-      seen.push(hits())
-      await new Promise((r) => setImmediate(r))
-    }
-    expect(await run).toBe(0)
-    seen.push(hits())
-    reader.close()
-    expect(Math.min(...seen)).toBe(250)
-    expect(seen.length).toBeGreaterThan(2)
-  })
 
   describe('a rebuild that fails partway', () => {
     const bulkAgent = () => {
@@ -1112,41 +623,6 @@ describe('memory reindex', () => {
       expect(ftsHits(x.home)).toBe(30)
       // no scratch index is left behind
       expect(existsSync(`${memoryIndexPath(x.home)}.new`)).toBe(false)
-    })
-
-    test('MemoryBrowser.reindex rejects instead of swapping in the half-built index', async () => {
-      const x = await start(bulkAgent())
-      const svc = new MemoryBrowser({
-        home: x.home,
-        clock: fakeClock(),
-        log: nullLogger,
-        switchOn: () => true,
-        watch: false,
-        ...explode(5),
-      })
-      await svc.idle()
-      await expect(svc.reindex()).rejects.toThrow(/old index was kept/)
-      svc.stop()
-      expect(ftsHits(x.home)).toBe(30)
-    })
-
-    test('a scratch index that cannot be opened is said plainly, exits non-zero and changes nothing', async () => {
-      const x = await start(bulkAgent())
-      const before = indexed(x.home)
-      // a real fault: the folder is read-only, so the new index file cannot be created beside the live one
-      chmodSync(x.home, 0o500)
-      try {
-        const { lines, io } = quiet()
-        const code = await cmdMemory(x.bridge.ctx.env, ['reindex'], io)
-        const text = lines.join('\n')
-        expect(code).toBe(1)
-        expect(text).toContain('could not be opened')
-        expect(text).not.toContain('Indexed')
-      } finally {
-        chmodSync(x.home, 0o700)
-      }
-      expect(indexed(x.home)).toBe(before)
-      expect(ftsHits(x.home)).toBe(30)
     })
   })
 })

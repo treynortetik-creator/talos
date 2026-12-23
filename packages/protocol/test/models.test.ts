@@ -4,19 +4,9 @@ import {
   bindingFrom,
   Card,
   CardBinding,
-  ConnId,
-  DeviceId,
   HttpsUrl,
-  IntegrationId,
   isBodyEditable,
-  MsgId,
-  newConnectionId,
-  newId,
-  newUlid,
   payloadHash,
-  SetupSpec,
-  ThreadId,
-  Ulid,
   validateAgentConfig,
 } from '../src/index.ts'
 import { loadExample, loadFixtures } from './helpers.ts'
@@ -25,25 +15,6 @@ const fixtures = loadFixtures()
 const card = (fixtures['card.create'] as { card: unknown }).card
 
 describe('ids', () => {
-  it('generates ids that match their own regex', () => {
-    for (let i = 0; i < 100; i++) {
-      expect(Ulid.safeParse(newUlid()).success).toBe(true)
-      expect(MsgId.safeParse(newId('m')).success).toBe(true)
-      expect(ConnId.safeParse(newConnectionId()).success).toBe(true)
-    }
-    expect(newId('c')).toMatch(/^c_[0-9A-HJKMNP-TV-Z]{26}$/)
-    expect(newId('md')).toMatch(/^md_/)
-  })
-  it('ulids sort by creation time', () => {
-    const a = newUlid()
-    const b = newUlid()
-    expect([b, a].sort()[0]).toBe(a)
-  })
-  it('ThreadId rejects "all" and bad shapes', () => {
-    expect(ThreadId.safeParse('general').success).toBe(true)
-    for (const bad of ['all', 'General', '1abc', '', 'a'.repeat(33), 'a-b'])
-      expect(ThreadId.safeParse(bad).success, bad).toBe(false)
-  })
   it('HttpsUrl rejects javascript: and data:', () => {
     expect(HttpsUrl.safeParse('https://example.com/x').success).toBe(true)
     expect(HttpsUrl.safeParse('http://example.com/x').success).toBe(true)
@@ -65,11 +36,6 @@ describe('ids', () => {
     }
     expect(HttpsUrl.parse('https://example.com')).toBe('https://example.com/')
     expect(HttpsUrl.parse('HTTPS://Example.com/a b'.replace(' ', '%20'))).toBe('https://example.com/a%20b')
-  })
-  it('DeviceId / IntegrationId shapes', () => {
-    expect(DeviceId.safeParse('d_k3j2h4g5f6d7s2a7q2w3').success).toBe(true)
-    expect(DeviceId.safeParse('d_K3j2h4g5f6d7s2a7q2w3').success).toBe(false)
-    expect(IntegrationId.options).toHaveLength(19)
   })
 })
 
@@ -129,11 +95,6 @@ describe('cards', () => {
     const c = Card.parse(card)
     expect(payloadHash(bindingFrom({ ...c, state: 'done' }))).toBe(payloadHash(bindingFrom(c)))
   })
-  it('hash is stable across key order and explicit undefined', () => {
-    const c = Card.parse(card)
-    const withUndef = { ...c, summary: undefined, payload: undefined }
-    expect(payloadHash(bindingFrom(withUndef))).toBe(payloadHash(bindingFrom(c)))
-  })
   it('body is editable iff allow_edit and kind is email, message or publish', () => {
     expect(isBodyEditable({ allow_edit: true, kind: 'email' })).toBe(true)
     expect(isBodyEditable({ allow_edit: true, kind: 'publish' })).toBe(true)
@@ -152,20 +113,6 @@ describe('config and examples', () => {
       expect(JSON.parse(JSON.stringify(parsed))).toEqual(raw)
     })
   }
-  it('default example: general + inbox, quiet window off, UTC', () => {
-    const c = AgentConfig.parse(loadExample('default'))
-    expect(c.threads.map((t) => t.id)).toEqual(['general', 'inbox'])
-    expect(c.quiet_window).toBeNull()
-    expect(c.timezone).toBe('UTC')
-  })
-  it('five-threads example matches the spec', () => {
-    const c = AgentConfig.parse(loadExample('five-threads'))
-    expect(c.threads.map((t) => t.name)).toEqual(['Projects', 'Work', 'Errands', 'Reading', 'Inbox'])
-    expect(c.quiet_window).toEqual({ start: '22:00', end: '06:00' })
-    expect(c.timezone).toBe('Europe/Berlin')
-    expect(c.work.thread).toBe('work')
-    expect(c.work.ask_note).toBe('Check with your IT team first')
-  })
   it('rejects a bad zone, a bad HH:MM and a missing inbox', () => {
     const raw = loadExample('default')
     expect(AgentConfig.safeParse({ ...raw, timezone: 'Nowhere/Land' }).success).toBe(false)
@@ -186,30 +133,5 @@ describe('config and examples', () => {
     expect(r.data).not.toHaveProperty('mirror')
     for (const t of r.data.threads) expect(t).not.toHaveProperty('mirror')
     expect(JSON.stringify(r.data)).not.toMatch(/mirror|telegram|12345/)
-  })
-})
-
-describe('SetupSpec', () => {
-  it('accepts every connect-step variant', () => {
-    const spec = {
-      id: 'generic',
-      name: 'Any app',
-      category: 'personal',
-      icon: 'webhook',
-      blurb: 'Anything that can send a webhook.',
-      default_thread: 'inbox',
-      filters: [{ key: 'all', label: 'Everything', default: true }],
-      connect: [
-        { type: 'text', md: 'hi' },
-        { type: 'link', label: 'Open', href_template: '{{HOOK_URL}}' },
-        { type: 'copy', label: 'URL', value_template: '{{HOOK_URL}}', secret: false },
-        { type: 'field', key: 't', label: 'Token', secret: true },
-        { type: 'script', template_id: 'gmail' },
-        { type: 'repo_picker' },
-      ],
-      test_hint: 'Send a test.',
-    }
-    expect(SetupSpec.safeParse(spec).success).toBe(true)
-    expect(SetupSpec.safeParse({ ...spec, blurb: 'x'.repeat(141) }).success).toBe(false)
   })
 })

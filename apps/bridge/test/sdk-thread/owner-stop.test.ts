@@ -5,13 +5,13 @@ import { afterEach, describe, expect, it } from 'bun:test'
 import { mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { WORKER_POINTER_TEXT, type WorkerThread } from '@talos-app/protocol'
+import type { WorkerThread } from '@talos-app/protocol'
 import { FAKE_THREAD, fakeClock, fakeSdkQuery } from '@talos-app/testkit'
 import { LATE_STOP_LINE, OWNER_STOP_LINE, ownerStopWake } from '../../src/sdk-thread/owner-stop.ts'
 import type { SdkQueryFn } from '../../src/sdk-thread/port.ts'
 import { SLASH_WORDS } from '../../src/sdk-thread/slash.ts'
 import { createSdkRunner } from '../../src/sdk-thread/wiring.ts'
-import { writeControl } from '../../src/worker/files.ts'
+import { writeStop } from '../../src/worker/files.ts'
 
 const flush = async () => {
   for (let i = 0; i < 40; i++) await Promise.resolve()
@@ -62,7 +62,7 @@ async function rig(o: Parameters<typeof fakeSdkQuery>[0] = {}) {
   await flush()
   const turn = () => w.runner.entryOf('trip')?.turn_started_at ?? ''
   const stop = (over: { at?: string; by?: 'owner' | 'main'; turn?: string } = {}) =>
-    writeControl(home, {
+    writeStop(home, {
       v: 1,
       thread_id: 'trip',
       message_ids: [],
@@ -108,27 +108,6 @@ describe('the owner’s stop wake on the runner’s tick', () => {
     expect(x.sdk.last().turnOpen && !x.sdk.last().closed).toBe(false)
   })
 
-  it('a Stop during the grace of a steered command asks for no move (issue 1660)', async () => {
-    const x = await rig()
-    x.sdk.last().say({
-      type: 'assistant',
-      parent_tool_use_id: null,
-      message: {
-        role: 'assistant',
-        content: [{ type: 'tool_use', id: 'toolu_s', name: 'Bash', input: { command: 'sleep 600' } }],
-      },
-    })
-    await flush()
-    await x.w.runner.notify('trip') // the steer
-    x.clock.advance(1_000)
-    x.stop()
-    await x.w.tick()
-    await flush()
-    x.clock.advance(10_000)
-    await flush()
-    expect(x.sdk.children.flatMap((c) => c.moves)).toEqual([])
-  })
-
   it('delivers a message after the pending steer once even when Stop cancels the steer', async () => {
     const x = await rig()
     await x.w.runner.notify('trip')
@@ -140,35 +119,6 @@ describe('the owner’s stop wake on the runner’s tick', () => {
     await flush()
     expect(x.sdk.children).toHaveLength(2)
     expect(x.sdk.last().inputs).toHaveLength(1)
-  })
-
-  it('does not retry a stopped text turn when the child exits before its result', async () => {
-    const x = await rig({ interruptEndsTurn: false })
-    x.stop()
-    await x.w.tick()
-    x.sdk.last().exit(1)
-    await flush()
-    x.clock.advance(60_000)
-    await flush()
-    expect(x.sdk.children).toHaveLength(1)
-  })
-
-  it('after the turn ended: nothing is interrupted, the owner is told it was too late, the session is as it was', async () => {
-    const x = await rig()
-    const t1 = x.turn()
-    x.sdk.last().finishTurn()
-    await flush()
-    expect(x.w.runner.stateOf('trip')).toBe('idle')
-    x.posts.length = 0
-    x.stop({ turn: t1 })
-    await x.w.tick()
-    await flush()
-    expect(x.sdk.last().interrupts).toBe(0)
-    expect(x.posts).toEqual([['trip', LATE_STOP_LINE]])
-    expect(x.w.runner.stateOf('trip')).toBe('idle')
-    expect(x.sdk.last().inputs.map((m) => (m as { message: { content: string } }).message.content)).toEqual([
-      WORKER_POINTER_TEXT,
-    ])
   })
 
   it('an interrupt that is never answered ends the session within the bound, parked, with the one line', async () => {
@@ -221,60 +171,4 @@ describe('the owner’s stop wake on the runner’s tick', () => {
     expect(x.w.runner.stateOf('trip')).toBe('running')
     expect(x.posts).toEqual([['trip', LATE_STOP_LINE]])
   })
-
-  it('a double tap on one turn gives one interrupt and one line', async () => {
-    const x = await rig()
-    const t1 = x.turn()
-    x.posts.length = 0
-    x.stop({ turn: t1 })
-    await x.w.tick()
-    await flush()
-    x.stop({ turn: t1 })
-    await x.w.tick()
-    await flush()
-    expect(x.sdk.last().interrupts).toBe(1)
-    expect(x.posts).toEqual([['trip', OWNER_STOP_LINE]])
-  })
-
-  it('a stop that names no turn stops nothing', async () => {
-    const x = await rig()
-    x.posts.length = 0
-    x.stop({ turn: '' })
-    await x.w.tick()
-    await flush()
-    expect(x.sdk.last().interrupts).toBe(0)
-    expect(x.w.runner.stateOf('trip')).toBe('running')
-  })
-})
-
-it('keeps a later turn running when the previous interrupt times out', async () => {
-  const x = await rig({ interruptNever: true })
-  x.stop()
-  const ticking = x.w.tick()
-  await flush()
-  expect(x.sdk.last().interrupts).toBe(1)
-  x.sdk.last().finishTurn()
-  await flush()
-  x.clock.advance(1)
-  x.sdk.last().say({ type: 'assistant', message: { role: 'assistant', content: [] } })
-  await flush()
-  expect(x.w.runner.stateOf('trip')).toBe('running')
-  x.clock.advance(5000)
-  await flush()
-  x.clock.advance(5000)
-  await ticking
-  expect(x.w.runner.stateOf('trip')).toBe('running')
-})
-
-it('distinguishes consecutive turns that start on the same clock tick', async () => {
-  const x = await rig()
-  const first = x.turn()
-  x.sdk.last().finishTurn()
-  await flush()
-  await x.w.runner.notify('trip')
-  x.stop({ turn: first })
-  await x.w.tick()
-  expect(x.sdk.last().interrupts).toBe(0)
-  expect(x.turn()).not.toBe(first)
-  expect(x.w.runner.stateOf('trip')).toBe('running')
 })

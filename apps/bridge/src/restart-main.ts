@@ -24,6 +24,8 @@ import {
   type MainRestartLastT,
   MainRestartReason,
   type MainRestartReasonT,
+  NEEDS_YOU_MAIN_SDK_LIMIT,
+  NEEDS_YOU_MAIN_SDK_SIGN_IN,
   NEEDS_YOU_MAIN_STUCK,
   needsYouStep,
   newUlid,
@@ -190,6 +192,13 @@ export const needsYouSentence = WORDS.needsYou
 export type RestartCheck = { yes: boolean; sentences: string[]; last?: string }
 export const lastSentence = WORDS.last
 
+/** Main's own waits that are for the phone to see and never hold a restart back. */
+const PHONE_ONLY: ReadonlySet<string> = new Set([
+  NEEDS_YOU_MAIN_STUCK,
+  NEEDS_YOU_MAIN_SDK_LIMIT,
+  NEEDS_YOU_MAIN_SDK_SIGN_IN,
+])
+
 /** Reads the Mac app's status file. Never writes, never throws: any doubt is a no with its own sentence. */
 export function readRestartCheck(home: string, nowMs: number): RestartCheck {
   const no = (s: string): RestartCheck => ({ yes: false, sentences: [s] })
@@ -212,7 +221,9 @@ export function readRestartCheck(home: string, nowMs: number): RestartCheck {
   if (nowMs - at > MAIN_RESTART_CHECK_STALE_MS) return { ...no(staleSentence(nowMs - at)), ...last }
   const sentences = [...new Set(p.data.reasons.map((r) => REASON_SENTENCES[r]))]
   // a stuck Main is for the phone to see (status-line.ts): it is what a restart is for, so it never holds one back (#1786)
-  const ny = p.data.needs_you?.kind === NEEDS_YOU_MAIN_STUCK ? undefined : p.data.needs_you
+  // the SDK's usage limit and refused sign-in are no screen a restart would land on again, with nothing to answer in a pane (#2165)
+  const wait = p.data.needs_you
+  const ny = wait && PHONE_ONLY.has(wait.kind) ? undefined : wait
   // the pane's own words for the dialog: one safe line before an agent reads them
   if (ny) sentences.unshift(needsYouSentence(cleanHandoffText(ny.kind) || 'a dialog', ny.since))
   if (p.data.will_return && !ny) return { yes: true, sentences, ...last }

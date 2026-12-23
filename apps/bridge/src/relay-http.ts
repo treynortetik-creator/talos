@@ -238,7 +238,12 @@ export class RelayHttp {
       { 'content-type': mime, 'x-talos-sha256': sha256, 'x-talos-name': encodeURIComponent(name), ...extraHeaders },
       { timeoutMs },
     )
-    if (!res.ok) throw new RelayHttpError(res.status, `media upload failed: ${res.status}`)
+    if (!res.ok) {
+      const why = await relayReason(res)
+      // no room at the relay (507): its own sentence is what the agent and the owner can act on
+      const plain = res.status === 507 && why ? why : `media upload failed: ${res.status}`
+      throw new RelayHttpError(res.status, plain, why)
+    }
   }
 
   /**

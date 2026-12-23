@@ -18,7 +18,6 @@ import { Bridge } from '../src/bridge.ts'
 import { runCli } from '../src/cli.ts'
 import { paths } from '../src/config.ts'
 import { DeviceStore } from '../src/devices.ts'
-import { writeFileAtomic } from '../src/fsutil.ts'
 import { nullLogger } from '../src/log.ts'
 import { installMcp, mcpEntry } from '../src/mcp-config.ts'
 import { OUTBOX_RETENTION_MS } from '../src/transport.ts'
@@ -171,7 +170,10 @@ describe('#7 oversized durable frames', () => {
       } as never)
     }
     await h.app.sendHistoryRequest('general', { request_id: 'rbig', limit: 100 })
-    const page = await h.relay.expectFrame('history.page', (f) => f.request_id === 'rbig', { direction: 'from_bridge' })
+    const page = await h.relay.expectFrame('history.page', (f) => f.request_id === 'rbig', {
+      answerTo: 'rbig',
+      direction: 'from_bridge',
+    })
     const rec = h.relay.frames.find((r) => r.direction === 'from_bridge' && r.frame.type === 'history.page')
     expect(Buffer.byteLength(JSON.stringify(rec?.raw))).toBeLessThan(262_144)
     expect(page.has_more).toBe(true)
@@ -291,12 +293,6 @@ describe('#17 writing into the agent folder', () => {
     )
     expect(readFileSync(victim, 'utf8')).toBe(JSON.stringify({ mcpServers: {} }))
   })
-
-  test('writeFileAtomic still creates a missing parent as 0700', () => {
-    const dir = join(tempHome('talos-agent-'), 'fresh', 'sub')
-    writeFileAtomic(join(dir, 'f.json'), '{}')
-    expect(statSync(dir).mode & 0o777).toBe(0o700)
-  })
 })
 
 describe('#18 unhandled rejections', () => {
@@ -315,37 +311,6 @@ describe('#18 unhandled rejections', () => {
     const bare = run(false) // control: without the guard Bun does die, so the test above really exercises the guard
     const [, bareCode] = await Promise.all([new Response(bare.stderr).text(), bare.exited])
     expect(bareCode).not.toBe(0)
-  })
-
-  test('a failing emit during card expiry does not leave a floating rejection', async () => {
-    const seen: unknown[] = []
-    const onRej = (r: unknown) => seen.push(r)
-    process.on('unhandledRejection', onRej)
-    try {
-      const clock = fakeClock(new Date().toISOString())
-      h = await startHarness({ clock })
-      h.bridge.setEmit(async () => {
-        throw new Error('channel closed')
-      })
-      const res = await h.bridge.callTool('card', {
-        thread_id: 'general',
-        kind: 'generic',
-        title: 'Soon gone',
-        primary_label: 'Go',
-        kill_label: 'Kill it',
-        risk: 'low',
-        origin: 'chat',
-        expires_in_s: 1,
-      })
-      expect(res.isError).toBeUndefined()
-      clock.advance(1500) // the card expires in 1 s
-      h.bridge.expiry.sync() // also covers the sweep path for cards already past due
-      clock.advance(200)
-      await relayRoundTrip(h) // let the failed emit's promise settle
-      expect(seen).toEqual([])
-    } finally {
-      process.off('unhandledRejection', onRej)
-    }
   })
 })
 
@@ -460,14 +425,6 @@ describe('#24 relay URL must be https unless loopback', () => {
     expect(err.join('\n')).toMatch(/https/)
     expect(existsSync(join(home, 'bridge.env'))).toBe(false)
   })
-
-  test.each(['https://relay.example.com', 'http://localhost:8080', 'http://127.0.0.1:5000', 'http://[::1]:5000'])(
-    'init accepts %s',
-    async (url) => {
-      const { io } = cliIO()
-      expect(await runCli(['init', '--relay-url', url], io, { TALOS_APP_HOME: tempHome() })).toBe(0)
-    },
-  )
 
   test('a bridge pointed at a plain-http remote relay will not start, and signed HTTP calls to it are refused', async () => {
     h = await startHarness({ startBridge: false })

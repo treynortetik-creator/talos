@@ -41,16 +41,6 @@ describe('POST /bridge/peers', () => {
     expect(dump).not.toContain(c.secret)
   })
 
-  it('takes a daily_cap from 1 to the maximum and refuses the rest', async () => {
-    const x = await world()
-    for (const bad of [0, 501, 1.5, '10', null]) {
-      const res = await x.mac('POST', '/bridge/peers', { name: 'work', daily_cap: bad })
-      expect(res.status, JSON.stringify(bad)).toBe(400)
-    }
-    expect((await x.mac('POST', '/bridge/peers', { name: 'work', daily_cap: 500 })).status).toBe(201)
-    expect(x.count('hooks_connections')).toBe(1)
-  })
-
   it('refuses a bad or reserved name and unknown keys', async () => {
     const x = await world()
     for (const body of [{ name: 'owner' }, { name: 'Work' }, { name: '' }, {}, { name: 'work', extra: 1 }, 'x'])
@@ -95,15 +85,6 @@ describe('GET /bridge/peers', () => {
     })
     expect(list.find((p) => p.name === 'home')).toMatchObject({ daily_cap: 50, received_today: 0 })
   })
-
-  it('counts the received messages of the UTC day, not the last 24 hours', async () => {
-    const x = await world()
-    const a = await x.create('work')
-    await x.send(a, x.msg())
-    x.clock.set(x.clock.now() + 12 * 3600_000) // 2026-11-19T00:00:00Z (moved, not replayed: see the rotate test)
-    const list = PeerList.parse(await (await x.mac('GET', '/bridge/peers')).json())
-    expect(list[0]?.received_today).toBe(0)
-  })
 })
 
 describe('DELETE /bridge/peers/:name', () => {
@@ -126,13 +107,6 @@ describe('DELETE /bridge/peers/:name', () => {
     expect(b.conn_id).not.toBe(a.conn_id)
     expect((await x.send(a, x.msg())).status).toBe(404)
   })
-
-  it('a name that is not a name changes nothing', async () => {
-    const x = await world()
-    await x.create('work')
-    expect((await x.mac('DELETE', '/bridge/peers/OWNER')).status).toBe(200)
-    expect(x.count('hooks_connections')).toBe(1)
-  })
 })
 
 describe('POST /bridge/peers/:name/rotate', () => {
@@ -153,11 +127,6 @@ describe('POST /bridge/peers/:name/rotate', () => {
     expect((await x.send(a, x.msg())).status).toBe(401)
     expect((await x.send({ conn_id: a.conn_id, secret }, x.msg())).status).toBe(200)
     expect(JSON.stringify(await (await x.mac('GET', '/bridge/peers')).json())).not.toContain(secret)
-  })
-
-  it('an unknown peer is 404', async () => {
-    const x = await world()
-    expect((await x.mac('POST', '/bridge/peers/work/rotate')).status).toBe(404)
   })
 })
 

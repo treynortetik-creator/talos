@@ -518,7 +518,10 @@ STAMP="$(date +%Y%m%d-%H%M%S)"
 # .git/objects after the backup copied them, and the check below then reports them as protected files DELETED (CI, 2026-11-11).
 _nogc=(-c gc.auto=0 -c gc.autoDetach=false -c maintenance.auto=false)
 if git -C "$DST" rev-parse --git-dir >/dev/null 2>&1; then
-  if [ -n "$(git -C "$DST" status --porcelain 2>/dev/null)" ]; then
+  # a git status that fails (a damaged index) prints nothing too: that is not a clean tree. No lock: a git that crashes on it leaves one
+  if ! _st="$(GIT_OPTIONAL_LOCKS=0 git -C "$DST" status --porcelain 2>/dev/null)"; then
+    echo "  git: no pre-upgrade snapshot, git status failed there; the full backup below still holds every file"
+  elif [ -n "$_st" ]; then
     git -C "$DST" "${_nogc[@]}" add -- memory wiki .learnings .claude CLAUDE.md hooks scripts templates >/dev/null 2>&1
     git -C "$DST" "${_nogc[@]}" -c user.email=talos@local -c user.name=talos commit -qm "pre-upgrade snapshot ($OLD_VERSION -> $NEW_VERSION)" >/dev/null 2>&1 \
       && echo "  git: committed a pre-upgrade snapshot"

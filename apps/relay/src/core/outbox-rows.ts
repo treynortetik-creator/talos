@@ -83,6 +83,7 @@ export function oldestUndelivered(
   withTaken: boolean,
   open: Open,
   skip?: (type: string, body: StoredFrame) => boolean,
+  readableOnly = false,
 ): number | null {
   const rows = db
     .prepare(
@@ -97,10 +98,12 @@ export function oldestUndelivered(
     body: Buffer
   }>
   for (const r of rows) {
-    // `skip` names a frame that is not really waiting. A row that no longer opens still counts (quarantined ones are not read).
+    // `skip` names a frame that is not really waiting. A row that no longer opens still counts, unless `readableOnly` (quarantined ones are not read).
     try {
       if (skip?.(r.type, open({ frame_id: r.frame_id, body: r.body }))) continue
-    } catch {}
+    } catch {
+      if (readableOnly) continue
+    }
     return r.created_at
   }
   return null

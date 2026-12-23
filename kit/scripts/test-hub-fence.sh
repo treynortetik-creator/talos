@@ -15,6 +15,7 @@ cleanup(){ [ -n "$RECPID" ] && kill "$RECPID" 2>/dev/null; rm -rf "$D"; }
 trap cleanup EXIT
 PASS=0; FAIL=0
 # A loaded machine (the gate sets TALOS_TEST_TIME_FACTOR=3) runs this for minutes: the decoy's life and the hook's wait scale
+# The decoy lives as long as scripts/kit-tests.test.ts lets this script run (SLOW_MS), and ends with it (it watches its parent).
 scale(){ awk -v a="$1" -v f="${TALOS_TEST_TIME_FACTOR:-1}" 'BEGIN { f += 0; if (!(f >= 1) || f == f + 1) f = 1; printf "%g", a * f }'; }
 ok(){ PASS=$((PASS+1)); }
 no(){ FAIL=$((FAIL+1)); printf '  FAIL %s\n' "$1"; [ -n "${2:-}" ] && printf '       %s\n' "$2"; }
@@ -48,7 +49,7 @@ while True:
     t = "perm_result" if m.get("t") == "perm" or "perm" in str(m.get("t")) else "rule_result"
     c.sendall((json.dumps({"t": t, "id": m.get("id"), "decision": "allow", "reason": "always"}) + "\n").encode()); c.close()
 PY
-python3 "$D/recorder.py" "$APP" "$(scale 300)" & RECPID=$!
+python3 "$D/recorder.py" "$APP" "$(scale 600)" & RECPID=$!
 for _ in $(seq 50); do [ -e "$APP/up" ] && break; sleep 0.1; done
 [ -e "$APP/up" ] || { echo "the decoy hub did not start" >&2; exit 2; }
 got(){ [ -s "$APP/got.jsonl" ] && wc -l < "$APP/got.jsonl" | tr -d ' ' || echo 0; }

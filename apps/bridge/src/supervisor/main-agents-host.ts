@@ -3,17 +3,24 @@
 // again every MAIN_AGENTS_REFRESH_MS while it lives, so a host that died shows as a stale file. It also runs the one per-task stop.
 // Memory and that one file only; the file is removed when the host stops.
 import { removeFile, writeJsonAtomic } from '../fsutil.ts'
-import { MAIN_AGENTS_REFRESH_MS, MAIN_AGENTS_WRITE_MS } from '../main-wake.ts'
+import { MAIN_AGENTS_REFRESH_MS, MAIN_AGENTS_WRITE_MS, readMainTurnThread } from '../main-wake.ts'
+import { BACKGROUND_TASK_CEILING_MS } from '../sdk-thread/background-tasks.ts'
 import type { SdkMessage, SdkQuery } from '../sdk-thread/port.ts'
+import { ReportWait } from './main-report-wait.ts'
 import { MainTaskTracker } from './main-task-tracker.ts'
 
 export class MainAgentsHost {
   private readonly tracker: MainTaskTracker
+  private readonly report: ReportWait
   private canStop = false
   private dirty = false
   private wroteAt = Number.NEGATIVE_INFINITY
   private failed = false
   private wroteEpoch: string | undefined
+  /** Each moved command's task id to the thread whose turn moved it, oldest first: the oldest living one keeps the line. */
+  private readonly movedBy = new Map<string, string>()
+  /** How many moved commands the live file last said ran. */
+  private movedSaid = 0
 
   constructor(
     private readonly d: {
@@ -24,9 +31,14 @@ export class MainAgentsHost {
       monoMs: () => number
       epoch: () => string
       audit: (event: string, fields?: Record<string, string>) => void
+      /** The tool_use ids of the commands the host moved to the background (main-steer-move.ts). */
+      moved: () => ReadonlySet<string>
+      /** The bridge's home: where read_inbound notes the thread a turn answers. */
+      home: string
     },
   ) {
     this.tracker = new MainTaskTracker(d.wallMs)
+    this.report = new ReportWait(d.monoMs)
   }
 
   /**
@@ -37,7 +49,11 @@ export class MainAgentsHost {
     if (msg.type !== 'system') return false
     const was = this.tracker.stoppableIds().length
     if (msg.subtype === 'init') this.canStop = typeof child.stopTask === 'function'
+    const held = this.tracker.completionIds()
     if (this.tracker.onMessage(msg)) this.write(true)
+    if (msg.subtype === 'init') this.report.turnOpened()
+    if (msg.subtype === 'session_state_changed') this.report.sessionState((msg as { state?: unknown }).state)
+    if (held.some((id) => !this.tracker.isStoppable(id))) this.report.agentEnded()
     return this.tracker.stoppableIds().length !== was
   }
 
@@ -52,14 +68,78 @@ export class MainAgentsHost {
     return { stopped: ids.length - failed, failed }
   }
 
+  /** Any result of the child, an empty one or a background notification's too: a turn it had open is over. */
+  turnResult(): void {
+    this.report.turnResult()
+  }
+
   /** The host's own end of a turn (not a background notification's result): foreground subagents are over with it. */
   turnEnded(): void {
     if (this.tracker.turnEnded()) this.write(true)
+    // the turn's epoch changes right after this: the thread it answered is read now and given to the commands it moved
+    this.noteMoved(readMainTurnThread(this.d.home, this.d.epoch()))
+  }
+
+  /** Forgets the commands that ended; gives each new one the thread `here` (the turn that moved it, when known). */
+  private noteMoved(here?: string): void {
+    const ids = this.movedIds()
+    for (const k of [...this.movedBy.keys()]) if (!ids.includes(k)) this.movedBy.delete(k)
+    if (here !== undefined) for (const id of ids) if (!this.movedBy.has(id)) this.movedBy.set(id, here)
+  }
+
+  /** The live, stoppable tasks of the commands the host moved to the background (not what the agent itself put there). */
+  movedIds(): string[] {
+    return this.tracker.idsOfTools(this.d.moved())
+  }
+
+  /**
+   * The host's part of `run/main-sdk-live`: how many background tasks run, and how many of them are commands we moved, with the thread
+   * of the oldest one still running (the bridge then says Main is still working there). Remembers what it said, for `tick`.
+   */
+  liveFields(): { tasks?: number; moved?: number; movedThread?: string } {
+    const tasks = this.taskCount()
+    this.noteMoved()
+    const moved = this.movedIds().length
+    const movedThread = this.movedBy.values().next().value
+    this.movedSaid = moved
+    return {
+      ...(tasks ? { tasks } : {}),
+      ...(moved ? { moved, ...(movedThread ? { movedThread } : {}) } : {}),
+    }
+  }
+
+  /** What a control's checks need of the host: whether tasks run, and how many of them are commands we moved. */
+  controlState(): { tasks: boolean; moved: number } {
+    return { tasks: this.taskCount() > 0, moved: this.movedIds().length }
+  }
+
+  /** An idle Stop while only moved commands run: stops those and nothing else (a dev server the agent started goes on). */
+  async stopMoved(child: SdkQuery): Promise<{ stopped: number; failed: number }> {
+    const stopTask = child.stopTask?.bind(child)
+    const ids = this.movedIds()
+    const results = await Promise.allSettled(
+      ids.map((id) => (stopTask ? stopTask(id) : Promise.reject(new Error('no stopTask')))),
+    )
+    const failed = results.filter((r) => r.status === 'rejected').length
+    return { stopped: ids.length - failed, failed }
   }
 
   /** A sub-agent or other task is still running that the turn's end waits for (reply debt, #2058). */
   holdsCompletion(): boolean {
     return this.tracker.holdsCompletion()
+  }
+
+  /**
+   * The same for a change that ends the child (the terminal, another model), which waits for Main's report on what ended too. A task that
+   * never reports its end holds it only so long.
+   */
+  holdsRestart(): boolean {
+    return this.tracker.holdsCompletion(BACKGROUND_TASK_CEILING_MS) || this.report.holds()
+  }
+
+  /** Until when a background task held a message read at `at`; null: none did (reply debt, #2484). */
+  heldUntil(at: number): number | null {
+    return this.tracker.heldUntil(at)
   }
 
   /** How many live tasks an idle Stop would stop (what the app's button counts). */
@@ -75,14 +155,17 @@ export class MainAgentsHost {
   /** The query ended (or its child died): what ran is `unknown` now. */
   exited(): void {
     this.canStop = false
+    this.movedBy.clear()
+    this.report.reset()
     if (this.tracker.exited()) this.write(true, true)
   }
 
-  /** Every host tick: the rows that may have gone quiet, the throttled write, and the refresh that keeps the file fresh. */
-  tick(busy: boolean): void {
+  /** Every host tick: the rows that may have gone quiet, the throttled write, and the refresh that keeps the file fresh. True when the live file is out of date. */
+  tick(busy: boolean): boolean {
     if (this.tracker.quiet(busy)) this.dirty = true
     if (this.d.epoch() !== this.wroteEpoch) this.dirty = true // the bridge matches the file's epoch to Main's live one
     this.write(false)
+    return this.movedIds().length !== this.movedSaid // a moved command began or ended: the live file says so at once
   }
 
   /** The per-task stop of the app's `agent_stop`: false when the host holds no live row by that id; throws when the query cannot stop one. */

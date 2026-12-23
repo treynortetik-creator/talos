@@ -33,6 +33,10 @@ public enum WebToNative: Equatable, Sendable {
   /// Where the page's open modal sheet is (`modal_view`), or nil when none is: the companion keeps off it.
   /// `composer`: the rectangle is the message composer's box, not a sheet (issue 1416): he stays off it but may walk clear of it.
   case modalView(TerminalViewRect?, composer: Bool)
+  /// Where the page's buttons, switches, links and fields on screen are (`controls_view`, issue 1581): the companion stands clear of them.
+  case controlsView([TerminalViewRect])
+  /// The most rectangles `controls_view` carries (`CONTROLS_VIEW_MAX`).
+  public static let controlsMax = 400
   /// Choose… next to a thread's folder (`pick_folder`): show the open panel, beginning at `start` when it is given.
   case pickFolder(req: String, start: String?)
   /// Where the page left room for a thread's Terminal pane, or nil while the slot is not showing (`shell_pane`). Geometry and a
@@ -165,6 +169,14 @@ public enum WebToNative: Equatable, Sendable {
       if o["rect"] is NSNull { return .modalView(nil, composer: false) }
       guard let r = rect(o["rect"]) else { return nil }
       return .modalView(r, composer: composer)
+    case "controls_view":
+      guard only(["rects"]), let raw = o["rects"] as? [Any], raw.count <= controlsMax else { return nil }
+      var out: [TerminalViewRect] = []
+      for i in raw {
+        guard let r = rect(i) else { return nil }
+        out.append(r)
+      }
+      return .controlsView(out)
     case "terminal_view":
       guard allowed(required: ["rect"], optional: ["session"]) else { return nil }
       // Absent = Main (a page that predates the tabs). Present and not "main" or a thread id = refused, the whole message.

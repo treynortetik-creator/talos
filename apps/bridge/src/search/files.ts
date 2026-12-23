@@ -1,6 +1,7 @@
-// Text attachment contents in the `files` column (docs/V2-FEATURES.md V3.1, P1). The LIVE bridge only, 20 files per 5 s
-// tick, never on the inbound queue. Only files in the bridge's own media folder are read: the sidecar `<media_id>.json`
-// names a path, and a path that resolves outside that folder (an agent upload from elsewhere on the Mac) is skipped.
+// Text attachment contents in the `files` column (docs/V2-FEATURES.md V3.1, P1). The LIVE bridge only, 20 files per tick
+// (every 5 s, sooner while a backlog moves), never on the inbound queue. Only files in the bridge's own media folder are
+// read: the sidecar `<media_id>.json` names a path, and a path that resolves outside that folder (an agent upload from
+// elsewhere on the Mac) is skipped.
 import type { Database } from 'bun:sqlite'
 import { createHash } from 'node:crypto'
 import { closeSync, constants, existsSync, fstatSync, readSync, realpathSync } from 'node:fs'
@@ -13,6 +14,10 @@ import { KV_HWM } from './schema.ts'
 
 export const FILES_PER_TICK = 20
 export const FILE_TICK_MS = 5000
+/** The shortest pause between two passes while a backlog is moving (a reindex, a first launch). */
+export const FILE_BUSY_TICK_MS = 250
+/** A pass runs on the bridge's one thread: a slow one (20 files of 1 MB take about a second) earns a rest this many times as long. */
+const FILE_REST = 4
 export const MAX_FILE_BYTES = 1024 * 1024
 export const READ_BYTES = 200 * 1024
 export const KV_FILES_HWM = 'search_files_hwm_v2'
@@ -37,34 +42,51 @@ export function queueFile(db: Database, ord: number, mediaId: string) {
   db.query("INSERT OR IGNORE INTO fts_files_v2 (media_id, ord, state) VALUES (?, ?, 'pending')").run(mediaId, ord)
 }
 
+/** The pause after a pass: the idle one, or a shorter one while passes still get something done. */
+export function nextFileTick(moving: boolean, tookMs: number, idleMs: number = FILE_TICK_MS): number {
+  return moving ? Math.min(idleMs, Math.max(FILE_BUSY_TICK_MS, tookMs * FILE_REST)) : idleMs
+}
+
 export class FileIndexer {
   constructor(
     private readonly store: HistoryStore,
     private readonly mediaDir: string,
   ) {}
 
-  /** Finds new text attachments (by message order) and indexes up to 20 pending ones. Returns true while more is pending. */
+  /**
+   * Finds new text attachments (by message order) and indexes up to 20 pending ones. Returns true while another pass now
+   * would get further: messages are left to look through, or files are pending and this pass settled at least one. Files
+   * that all wait for their message to be indexed return false (the indexer has to run first).
+   */
   tick(): boolean {
-    this.discover()
+    const more = this.discover()
     const db = this.store.db
     const rows = db
       .query("SELECT media_id, ord FROM fts_files_v2 WHERE state = 'pending' ORDER BY ord LIMIT ?")
       .all(FILES_PER_TICK) as Array<{ media_id: string; ord: number }>
-    const mark = db.query('UPDATE fts_files_v2 SET state = ? WHERE ord = ? AND media_id = ?')
+    const mark = db.query("UPDATE fts_files_v2 SET state = ? WHERE ord = ? AND media_id = ? AND state = 'pending'")
+    let settled = false
     for (const r of rows) {
       const hwm = Number(this.store.kvGet(KV_HWM) ?? 0) || 0
       const row = db.query('SELECT 1 FROM msg_fts_v2 WHERE rowid = ?').get(r.ord)
       if (!row) {
         // the message itself is not indexed yet: wait, unless it is gone for good
-        if (r.ord <= hwm) mark.run('skipped', r.ord, r.media_id)
+        if (r.ord <= hwm) {
+          mark.run('skipped', r.ord, r.media_id)
+          settled = true
+        }
         continue
       }
+      settled = true
       const text = this.read(r.media_id, this.ownRef(r.ord, r.media_id))
       if (text === null) {
         mark.run('skipped', r.ord, r.media_id)
         continue
       }
       db.transaction(() => {
+        // The file was read outside this transaction. Another process may have wiped the index or taken the file off the
+        // message since: then it is no longer queued, and its text must not go in (after a wipe it would go in twice).
+        if (mark.run('done', r.ord, r.media_id).changes === 0) return
         // A shared page's files are page material: their text goes where owner-only search cannot reach it. Read inside the
         // write transaction, so an edit that turns the message into a share cannot land between the read and the write.
         const shared = db
@@ -74,37 +96,51 @@ export class FileIndexer {
         db.query(
           `UPDATE msg_fts_v2 SET ${col} = CASE WHEN ${col} = '' THEN ? ELSE ${col} || char(10) || '${FILE_BREAK}' || char(10) || ? END WHERE rowid = ?`,
         ).run(text, text, r.ord)
-        mark.run('done', r.ord, r.media_id)
       }).immediate()
     }
-    const left = db.query("SELECT 1 FROM fts_files_v2 WHERE state = 'pending' LIMIT 1").get()
-    return left !== null
+    if (more) return true
+    return settled && db.query("SELECT 1 FROM fts_files_v2 WHERE state = 'pending' LIMIT 1").get() !== null
   }
 
-  private discover() {
+  /**
+   * Queues the text attachments of the next batch of messages. Returns true when more messages lie beyond it. The mark, the
+   * rows, the queue and the new mark are ONE write transaction (BEGIN IMMEDIATE), as in the indexer's reconcile: a reindex in
+   * another process that wipes the index either comes first (this pass starts over from message 1) or comes after and wipes
+   * this pass too. A stale mark saved over its wipe would leave every file below that mark out until the next rebuild.
+   */
+  private discover(): boolean {
     const db = this.store.db
-    const from = Number(this.store.kvGet(KV_FILES_HWM) ?? 0) || 0
-    const rows = db
-      .query('SELECT ord, json FROM messages WHERE ord > ? ORDER BY ord LIMIT ?')
-      .all(from, DISCOVER_BATCH) as Array<{ ord: number; json: string }>
-    if (!rows.length) return
-    db.transaction(() => {
-      for (const r of rows) {
-        let msg: MessageT
-        try {
-          msg = JSON.parse(r.json) as MessageT
-        } catch {
-          continue
-        }
-        for (const a of Array.isArray(msg?.attachments) ? msg.attachments : []) {
-          // one malformed stored attachment must not abort the batch or hold back the high-water mark
+    // one row past the batch, only to know whether there is more
+    const next = (limit: number) =>
+      db
+        .query('SELECT ord, json FROM messages WHERE ord > ? ORDER BY ord LIMIT ?')
+        .all(Number(this.store.kvGet(KV_FILES_HWM) ?? 0) || 0, limit) as Array<{ ord: number; json: string }>
+    // a cheap look with no lock: an idle pass takes no write lock
+    if (!next(1).length) return false
+    return db
+      .transaction((): boolean => {
+        const found = next(DISCOVER_BATCH + 1)
+        const rows = found.slice(0, DISCOVER_BATCH)
+        const last = rows[rows.length - 1]
+        if (!last) return false
+        for (const r of rows) {
+          let msg: MessageT
           try {
-            if (isTextAttachment(a) && typeof a.media_id === 'string') queueFile(db, r.ord, a.media_id)
-          } catch {}
+            msg = JSON.parse(r.json) as MessageT
+          } catch {
+            continue
+          }
+          for (const a of Array.isArray(msg?.attachments) ? msg.attachments : []) {
+            // one malformed stored attachment must not abort the batch or hold back the high-water mark
+            try {
+              if (isTextAttachment(a) && typeof a.media_id === 'string') queueFile(db, r.ord, a.media_id)
+            } catch {}
+          }
         }
-      }
-    })()
-    this.store.kvSet(KV_FILES_HWM, String((rows[rows.length - 1] as { ord: number }).ord))
+        this.store.kvSet(KV_FILES_HWM, String(last.ord))
+        return found.length > rows.length
+      })
+      .immediate()
   }
 
   /** The attachment's own hash and size from the bridge-owned history row (messages.json), or null when the row has none. */

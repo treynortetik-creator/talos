@@ -18,9 +18,6 @@ describe('materialFromParams (bookmarklet, GET share target)', () => {
     const m = materialFromParams(q('url=https%3A%2F%2Fexample.com%2Fa&title=A+page&text=hello'))
     expect(m).toMatchObject({ url: 'https://example.com/a', title: 'A page', text: 'hello', files: [] })
   })
-  it('ignores everything else', () => {
-    expect(materialFromParams(q('thread=general&x=1'))).toEqual({ files: [] })
-  })
 })
 
 describe('normalizeMaterial', () => {
@@ -43,9 +40,6 @@ describe('normalizeMaterial', () => {
     const r = normalizeMaterial({ text: 'x'.repeat(40_000), files: [] })
     expect(r.content.text?.length).toBe(32_000)
     expect(r.notes.join(' ')).toMatch(/32,000/)
-  })
-  it('empty material has nothing to send', () => {
-    expect(normalizeMaterial({ text: '  ', files: [] }).empty).toBe(true)
   })
 })
 

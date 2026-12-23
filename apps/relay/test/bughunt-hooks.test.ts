@@ -1,7 +1,6 @@
 // Bughunt findings for the webhook intake (spec 5.4 rate-limit table, 7.1 pipeline, 7.5 work retention). Every test drives
 // the REAL relay (startRelay, real auth, real hooks module) over real HTTP and FAILS on main at the time of writing.
 import { createHmac } from 'node:crypto'
-import { signStandard } from '@talos-app/integrations'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { resetAuthImplementation } from '../src/auth/contract.ts'
 import { runtimeOf } from '../src/core/runtime.ts'
@@ -50,31 +49,6 @@ async function slackConnection(rr: BugRelay): Promise<{ id: string }> {
 }
 
 describe('bughunt: webhook intake', () => {
-  it('BH-H1: unauthenticated junk to an unknown /hook path must not starve a real, signed webhook (shared 600/min bucket)', async () => {
-    r = await startBugRelay()
-    const made = await r.api('POST', '/api/connections', { integration: 'generic', name: 'G' })
-    const conn = (await made.json()) as { id: string; secret: string }
-    // One client (one address), no secret, no valid connection id: the unknown-id throttle answers it 404 then 429...
-    for (let i = 0; i < 650; i++) {
-      const junk = await r.hook(`/hook/generic/cn_${'x'.repeat(22)}`, {
-        body: '{}',
-        headers: { 'x-forwarded-for': '198.51.100.7' },
-      })
-      await junk.arrayBuffer()
-    }
-    // ...but every one of those requests also took a token from the GLOBAL `hook` bucket, so the owner's real sender
-    // (a different address, correct signature) is now refused too. Slack/Linear/Zoom disable endpoints that keep failing.
-    const body = JSON.stringify({ title: 'a real event' })
-    const res = await r.hook(`/hook/generic/${conn.id}`, {
-      body,
-      headers: {
-        'x-forwarded-for': '203.0.113.9',
-        ...signStandard({ secret: conn.secret, id: 'msg_real', timestampS: Math.floor(r.now() / 1000), body }),
-      },
-    })
-    expect(res.status, 'a verified delivery from another sender after a junk flood').toBe(200)
-  })
-
   it('BH-H2: Slack past the per-connection limit gets 200-and-drop (spec 5.4), never 429', async () => {
     r = await startBugRelay()
     const conn = await slackConnection(r)

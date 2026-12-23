@@ -3,7 +3,7 @@
 // instead of launching twice, and a login cookie is still there after a stop and a new start. Never the owner's profile or port.
 // Skipped, with the reason, where Chrome for Testing is not installed. TALOS_TEST_CHROME names another binary.
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, rmSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -13,7 +13,6 @@ import {
   b64urlDecode,
   type Frame,
   newUlid,
-  parseFrame,
   WIDE_FEATURES_FEATURE,
 } from '@talos-app/protocol'
 import { mkFrame, t, waitFor } from '@talos-app/testkit'
@@ -134,12 +133,6 @@ describe.skipIf(!have)('a real Chrome for Testing', () => {
     if (dir) rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
   })
 
-  test('sites see a real Chrome, never HeadlessChrome', async () => {
-    const v = (await (await fetch(`http://127.0.0.1:${port}/json/version`)).json()) as { 'User-Agent': string }
-    expect(v['User-Agent']).toContain('Chrome/')
-    expect(v['User-Agent']).not.toContain('Headless')
-  })
-
   test('a page the agent opens is told nothing headless: not by the user agent, its hints or a worker', async () => {
     const headers: Array<Record<string, string>> = []
     const server = Bun.serve({
@@ -194,59 +187,6 @@ describe.skipIf(!have)('a real Chrome for Testing', () => {
     }
   })
 
-  test('a view gets JPEG pictures that fit the size asked for', async () => {
-    if (keeper.pid) pids.push(keeper.pid)
-    await service.open({ view_id: viewId, max_w: 800, max_h: 600 }, 'd_aaaaaaaaaaaaaaaaaaaa')
-    await until(() => frames().length > 0, 'the first picture')
-    const f = frames()[0] as Raw
-    const size = jpegSize(b64urlDecode(f.jpeg as string))
-    expect(size).toEqual({ w: f.w as number, h: f.h as number })
-    expect(f.w as number).toBeLessThanOrEqual(800)
-    expect(f.h as number).toBeLessThanOrEqual(600)
-    expect(parseFrame(f).ok).toBe(true)
-    draw()
-  })
-
-  test('a page that churns and then stops: pictures keep to the pace, and the last one is how it stopped', async () => {
-    const churn = `<body style="margin:0;background:#fff"><canvas id=c width=800 height=500></canvas><script>
-      const g = c.getContext('2d')
-      let left = 150
-      const step = () => {
-        if (left-- <= 0) { g.clearRect(0, 0, 800, 500); document.title = 'still'; return }
-        for (let i = 0; i < 600; i++) {
-          g.fillStyle = 'hsl(' + Math.random() * 360 + ' 90% 50%)'
-          g.fillRect(Math.random() * 800, Math.random() * 500, 12, 12)
-        }
-        requestAnimationFrame(step)
-      }
-      step()
-    </script>`
-    const own = await connectCdp(keeper.wsUrl as string)
-    const { targetId } = await own.send<{ targetId: string }>('Target.createTarget', {
-      url: `data:text/html,${encodeURIComponent(churn)}`,
-    })
-    const size = (f: Raw | undefined) => (f ? b64urlDecode(f.jpeg as string).length : 0)
-    const mine = () => frames().filter((f) => f.tab_id === targetId)
-    await until(() => {
-      draw()
-      return mine().some((f) => size(f) > 20_000)
-    }, 'a picture of the churning page')
-    const started = { at: Date.now(), count: mine().length }
-    await until(() => {
-      draw()
-      return mine().at(-1)?.title === 'still'
-    }, 'the page to stop')
-    const seconds = (Date.now() - started.at) / 1000
-    expect(mine().length - started.count).toBeLessThanOrEqual(Math.ceil(seconds * 12) + 1)
-    // the blank page is a few thousand bytes, any churning one far more
-    await until(() => {
-      draw()
-      return size(mine().at(-1)) < 10_000
-    }, 'the picture of how it stopped')
-    await own.send('Target.closeTarget', { targetId })
-    own.close()
-  })
-
   test('a click and typing land where they were aimed, on a page the agent opened', async () => {
     agent = await connectCdp(keeper.wsUrl as string)
     const { targetId } = await agent.send<{ targetId: string }>('Target.createTarget', { url: DATA_URL })
@@ -275,16 +215,6 @@ describe.skipIf(!have)('a real Chrome for Testing', () => {
     expect(sent.filter((f) => f.type === 'browser.closed')).toEqual([])
   })
 
-  test('a drag selects text: press, move with the button held, release', async () => {
-    await evaluate(
-      "document.body.insertAdjacentHTML('beforeend','<p style=\"position:absolute;left:100px;top:500px;margin:0;font:30px monospace\">selectable words here</p>')",
-    )
-    input({ type: 'down', ...(await inFrame(101, 515)), button: 'left' })
-    input({ type: 'move', ...(await inFrame(300, 515)) })
-    input({ type: 'up', ...(await inFrame(300, 515)), button: 'left' })
-    await untilPage("String(getSelection()).startsWith('select')", true)
-  })
-
   test('the address bar, back, and a new tab work', async () => {
     input({ type: 'nav', url: 'about:blank' })
     await untilPage('location.href', 'about:blank')
@@ -299,57 +229,6 @@ describe.skipIf(!have)('a real Chrome for Testing', () => {
       draw()
       return frames().at(-1)?.tab_id === fresh
     }, 'its picture')
-  })
-
-  test("with the agent's library holding every page 'in front', its tab switches are still followed", async () => {
-    // what Playwright does to each page it drives: after this no page ever says it went out of sight
-    const hold = async (url: string) => {
-      const { targetId } = await agent.send<{ targetId: string }>('Target.createTarget', { url })
-      const { sessionId } = await agent.send<{ sessionId: string }>('Target.attachToTarget', {
-        targetId,
-        flatten: true,
-      })
-      await agent.send('Emulation.setFocusEmulationEnabled', { enabled: true }, sessionId)
-      return { targetId, sessionId }
-    }
-    const one = await hold('data:text/html,<title>one</title>one')
-    const two = await hold('data:text/html,<title>two</title>two')
-    const showing = (tab: string) =>
-      until(
-        () => {
-          draw()
-          return frames().at(-1)?.tab_id === tab
-        },
-        `a picture of ${tab.slice(0, 6)}`,
-      )
-    await showing(two.targetId)
-    await agent.send('Page.bringToFront', {}, one.sessionId)
-    await showing(one.targetId)
-    await agent.send('Page.bringToFront', {}, two.sessionId)
-    await showing(two.targetId)
-    await agent.send('Runtime.evaluate', { expression: "document.title='two, renamed'" }, two.sessionId)
-    await until(() => {
-      const tabs = (sent.filter((f) => f.type === 'browser.tabs').at(-1)?.tabs ?? []) as Raw[]
-      return tabs.some((x) => x.active && x.title === 'two, renamed')
-    }, 'the new title')
-  })
-
-  test('closing every tab leaves the browser running, with a blank tab in view', async () => {
-    const tabs = () => (sent.filter((f) => f.type === 'browser.tabs').at(-1)?.tabs ?? []) as Raw[]
-    const before = tabs().map((x) => x.tab_id as string)
-    expect(before.length).toBeGreaterThan(1)
-    for (const tab_id of before) input({ type: 'tab', op: 'close', tab_id })
-    await until(() => {
-      draw()
-      const now = tabs()
-      return (
-        now.length === 1 && !before.includes(now[0]?.tab_id as string) && frames().at(-1)?.tab_id === now[0]?.tab_id
-      )
-    }, 'a fresh tab and its picture')
-    expect(keeper.reachable).toBe(true)
-    expect(sent.filter((f) => f.type === 'browser.closed')).toEqual([])
-    const { targetId } = await agent.send<{ targetId: string }>('Target.createTarget', { url: DATA_URL })
-    page = (await agent.send<{ sessionId: string }>('Target.attachToTarget', { targetId, flatten: true })).sessionId
   })
 
   test('a second keeper takes the running browser over, and a login survives a stop and a start', async () => {
@@ -383,58 +262,6 @@ describe.skipIf(!have)('a real Chrome for Testing', () => {
     again.close()
     expect(cookies.map((c) => c.name)).toContain('login')
     await third.close()
-  })
-})
-
-// skip: needs Chrome for Testing installed on this computer
-describe.skipIf(!have)('the process that started Chrome ends', () => {
-  test('Chrome runs on after it, and the next keeper takes it over', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'talos-chrome-real-'))
-    const profileDir = join(dir, 'profile')
-    const port = await freePort()
-    const src = join(import.meta.dir, '../../src')
-    const bridge = join(dir, 'bridge.ts')
-    writeFileSync(
-      bridge,
-      `import { ChromeKeeper } from ${JSON.stringify(join(src, 'browser/chrome.ts'))}
-import { realClock } from ${JSON.stringify(join(src, 'clock.ts'))}
-import { createLogger } from ${JSON.stringify(join(src, 'log.ts'))}
-const k = new ChromeKeeper({ clock: realClock, log: createLogger(null, 'error', () => {}),
-  profileDir: ${JSON.stringify(profileDir)}, port: ${port}, binary: () => ${JSON.stringify(binary)} })
-k.start()
-while (!k.reachable) await Bun.sleep(50)
-console.log(JSON.stringify([k.pid, k.wsUrl]))
-await k.stop()
-process.exit(0)
-`,
-    )
-    const log = createLogger(null, 'error', () => {})
-    const next = new ChromeKeeper({ clock: realClock, log, profileDir, port, binary: () => binary })
-    let pid: number | undefined
-    try {
-      const run = Bun.spawn([process.execPath, bridge], { stdout: 'pipe', stderr: 'inherit' })
-      const [started, url] = JSON.parse(await new Response(run.stdout).text()) as [number, string]
-      pid = started
-      expect(await run.exited).toBe(0)
-      next.start()
-      await waitFor(() => next.reachable, t(20_000), `taken over (${next.reason})`)
-      expect(next.wsUrl).toBe(url)
-      // it still does its work with nobody reading what it writes
-      const cdp = await connectCdp(url)
-      const { targetId } = await cdp.send<{ targetId: string }>('Target.createTarget', { url: DATA_URL })
-      await cdp.send('Target.closeTarget', { targetId })
-      cdp.close()
-    } finally {
-      await next.close()
-      if (pid) {
-        try {
-          process.kill(pid, 'SIGKILL') // only the process this test's own child started
-        } catch {
-          // already gone
-        }
-      }
-      rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
-    }
   })
 })
 

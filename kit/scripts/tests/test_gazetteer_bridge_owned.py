@@ -35,7 +35,7 @@ class BridgeOwned(unittest.TestCase):
                                "--out", self.out, *args], capture_output=True, text=True, env=self.env, cwd=self.tmp)
 
     def put(self, **over):
-        d = {"version": 1, "format": 3, "source": "bridge", "notes": [{"p": "notes/x.md", "t": "X", "d": ""}],
+        d = {"version": 1, "format": 4, "source": "bridge", "notes": [{"p": "notes/x.md", "t": "X", "d": ""}],
              "alias": {}, "title": {}, "surname": {}, "given": {}}
         d.update(over)
         with open(self.out, "w") as fh:

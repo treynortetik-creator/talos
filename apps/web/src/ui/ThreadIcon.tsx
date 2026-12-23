@@ -1,6 +1,7 @@
 // Thread icons (docs/THREADS.md). A chosen glyph or the black-figure art for the thread; a chosen colour fills a roundel
 // behind it in black ink. `framed` sets the icon in a cream roundel when uncoloured, for black grounds (the sidebar
-// frieze) where black ink would vanish. Decorative: the thread name is always next to it.
+// frieze) where black ink would vanish. Unframed art gets the same disc in the dark look only (the --thread-art tokens).
+// Decorative: the thread name is always next to it.
 import { cn } from './cn.ts'
 import { GreekIcon } from './GreekIcon.tsx'
 import { INK, resolveThreadIcon, threadColorHex } from './threadIcons.ts'
@@ -52,7 +53,7 @@ export function ThreadIcon({
         height={inner}
         strokeWidth={2.1}
         color={ink ? INK : 'currentColor'}
-        className={cn('shrink-0', !roundel && className)}
+        className="shrink-0"
       />
     ) : (
       <img
@@ -62,10 +63,25 @@ export function ThreadIcon({
         width={inner}
         height={inner}
         draggable={false}
-        className={cn('inline-block shrink-0 object-contain', !roundel && className)}
+        style={roundel ? undefined : { width: 'var(--thread-art-size)', height: 'var(--thread-art-size)' }}
+        className="inline-block shrink-0 object-contain"
       />
     )
-  if (!roundel) return glyph
+  if (!roundel)
+    return (
+      <span
+        aria-hidden="true"
+        style={{
+          width: size,
+          height: size,
+          background: 'var(--thread-art-disc)',
+          boxShadow: 'inset 0 0 0 1.5px var(--thread-art-line)',
+        }}
+        className={cn('inline-grid shrink-0 place-items-center rounded-pill', className)}
+      >
+        {glyph}
+      </span>
+    )
   return (
     <span
       aria-hidden="true"

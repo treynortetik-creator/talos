@@ -4,17 +4,13 @@
 // saying how to get it. Failures show the result's own text; "pending" is not an error.
 import {
   backgroundStopCount,
-  DOCUMENTED_EFFORTS,
-  dedicatedSettings,
-  EFFORT_MAY_ASK_NOTE,
-  effortKeepsCache,
+  isLiveAgentStatus,
   leadThreadFor,
-  modelSwitchNotes,
   type SessionInventoryT,
   type SessionStateT,
-  THINKING_NOTE,
 } from '@talos-app/protocol'
 import { useEffect, useState } from 'react'
+import { useLocation } from 'react-router'
 import { useStore } from 'zustand'
 import { useTalos } from '../../lib/client.ts'
 import { placeWords, useHost } from '../../lib/hostWords.ts'
@@ -26,11 +22,11 @@ import { AgentStatusMark, AgentsList, OfflineBadge, useAgentsView } from '../age
 import { chipLabel, EMPTY_TEXT, STATUS_WORD } from '../agents/logic.ts'
 import { AddToolButton } from '../mcp-add/AddToolButton.tsx'
 import { useWriteBlock } from '../settings/offline.ts'
+import { AGENT_TOOLS_ANCHOR } from '../settings/settingsIndex.ts'
 import { PendingWakes } from '../thread-sessions/PendingWakes.tsx'
 import { useWorkersStatus, WORKER_STATE_TEXT } from '../thread-sessions/store.ts'
 import { connectionRefusalOf } from '../threads/manage/useThreadPatch.ts'
 import { AddPlugin } from './AddPlugin.tsx'
-import { favoritesFirst, toggleFavoriteModel, useFavoriteModels } from './favoriteModels.ts'
 import {
   CTX_LAST_KNOWN_TEXT,
   compactTokens,
@@ -40,12 +36,12 @@ import {
   resetWords,
   routeBadge,
   sdkMainControls,
-  titleCase,
   usageAge,
   usedPct,
   WARN_USED_PCT,
 } from './logic.ts'
 import { McpTab } from './McpTab.tsx'
+import { ModelRow } from './ModelRow.tsx'
 import { PLUGIN_WEB_WORDS } from './pluginWords.ts'
 import { spendAsOf, spendOf, spendWords } from './spend.ts'
 import { type Outcome, useSession, useSessionController, useStopInFlight, visibleAgents } from './store.ts'
@@ -53,25 +49,28 @@ import { useThreadContext } from './threadContext.ts'
 
 // ---- meters -------------------------------------------------------------------------------------------------------
 
+/** One sentence and its bar. */
 function Meter({
   label,
+  line,
   value,
   text,
-  detail,
   tone = 'accent',
   stale,
   aged,
   testId,
 }: {
+  /** What a screen reader calls the bar. */
   label: string
+  line: string
   /** 0-100 fill; undefined = no reading yet. */
   value: number | undefined
+  /** What a screen reader hears as the bar's value. */
   text: string
-  detail?: string
   tone?: 'accent' | 'warn'
   /** A last known reading from a session that is not running: dimmed. */
   stale?: boolean
-  /** A reading taken a while ago: the figure in the quieter text colour and the bar faded, the words still readable. */
+  /** A reading taken a while ago: the sentence in the quieter text colour and the bar faded, the words still readable. */
   aged?: boolean
   testId: string
 }) {
@@ -81,12 +80,7 @@ function Meter({
       {...(stale || aged ? { 'data-stale': 'true' } : {})}
       className={cn('flex flex-col gap-1.5', stale && 'opacity-60')}
     >
-      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
-        <span className="text-sm font-medium">{label}</span>
-        <span className={cn('font-mono text-sm', value === undefined || aged ? 'text-text-2' : 'text-text')}>
-          {text}
-        </span>
-      </div>
+      <span className={cn('text-sm', value === undefined || aged ? 'text-text-2' : 'text-text')}>{line}</span>
       <div
         role="progressbar"
         aria-label={label}
@@ -102,7 +96,6 @@ function Meter({
           />
         )}
       </div>
-      {detail ? <span className="text-xs text-text-2">{detail}</span> : null}
     </div>
   )
 }
@@ -116,6 +109,9 @@ function SectionTitle({ id, children }: { id: string; children: React.ReactNode 
   )
 }
 
+/** Fuller than this, the button also says what it does. */
+const ROOM_NOTE_PCT = 60
+
 function Context({ state, threadId, live }: { state: SessionStateT | undefined; threadId: string; live: boolean }) {
   const ctl = useSessionController()
   // a control can't be sent while this device is not connected or the Mac is offline: greyed (settings/offline.ts)
@@ -125,28 +121,18 @@ function Context({ state, threadId, live }: { state: SessionStateT | undefined; 
   const { kind, ctx } = useThreadContext(threadId)
   // Compact runs on main, so it is offered only where main is what the numbers describe
   const canCompact = kind === 'main' && live && state?.capabilities.includes('compact') === true
-  const tokens =
-    ctx?.tokens !== undefined && ctx.window
-      ? `${compactTokens(ctx.tokens)} of ${compactTokens(ctx.window)} used (this conversation's memory)`
-      : ''
-  const detail = [tokens, kind === 'last' ? CTX_LAST_KNOWN_TEXT : ''].filter(Boolean).join(' · ')
+  const text = kind === 'off' ? 'not running' : ctx === undefined ? 'no reading yet' : `${ctx.used}% full`
+  const line = ctx === undefined || kind === 'off' ? `This chat: ${text}` : `This chat is ${text}`
   return (
-    <section aria-labelledby="session-context-h" className="flex flex-col gap-3" data-testid="session-context">
-      <SectionTitle id="session-context-h">Context</SectionTitle>
+    <section aria-label="This chat" className="flex flex-col gap-3" data-testid="session-context">
       <Meter
         testId="meter-context"
-        label="Context window"
+        label="This chat"
+        line={kind === 'last' ? `${line} (${CTX_LAST_KNOWN_TEXT})` : line}
         value={ctx?.used}
-        text={
-          kind === 'off'
-            ? 'Not running'
-            : ctx === undefined
-              ? 'No reading yet'
-              : `${ctx.used}% used · ${100 - ctx.used}% left`
-        }
+        text={text}
         tone={ctx !== undefined && ctx.used >= WARN_USED_PCT ? 'warn' : 'accent'}
         {...(kind === 'last' ? { stale: true } : {})}
-        {...(detail ? { detail } : {})}
       />
       {canCompact && (
         <div className="flex flex-col gap-1">
@@ -156,9 +142,12 @@ function Context({ state, threadId, live }: { state: SessionStateT | undefined; 
             disabled={busyCtl}
             onClick={() => void ctl.compact(threadId)}
           >
-            Compact
+            Make room
           </Button>
-          {state?.busy && <p className="m-0 text-xs text-text-2">Compacts after this turn</p>}
+          {ctx !== undefined && ctx.used > ROOM_NOTE_PCT && (
+            <p className="m-0 text-xs text-text-2">Sums up the older part of this chat.</p>
+          )}
+          {state?.busy && <p className="m-0 text-xs text-text-2">Starts after this answer.</p>}
         </div>
       )}
     </section>
@@ -166,9 +155,6 @@ function Context({ state, threadId, live }: { state: SessionStateT | undefined; 
 }
 
 function Usage({ state, now }: { state: SessionStateT | undefined; now: number }) {
-  // Option C: the plan limits are one pool for main and every thread session, so say so when those can exist
-  const pooled = useTalos((s) => (s.config ? dedicatedSettings(s.config).enabled : false))
-  const all = pooled ? ' · all agents' : ''
   const week = usedPct(state, 'seven_day')
   const high = (n: number | undefined) => n !== undefined && n >= WARN_USED_PCT
   // `as_of` is the Mac's time: measured on the relay's clock (as card expiry is), not this device's, which may be minutes off
@@ -177,27 +163,29 @@ function Usage({ state, now }: { state: SessionStateT | undefined; now: number }
   // a company spend limit, when there is a reading, is shown instead of the weekly meter (spend.ts)
   const spend = spendOf(state)
   const asOf = spend ? spendAsOf(state, now + offset) : undefined
-  const spendReset = spend?.resetsAt ? resetWords(spend.resetsAt, now) : ''
+  const weekText = week === undefined ? 'no reading yet' : [`${week}% used`, age.words].filter(Boolean).join(', ')
+  const weekReset = week === undefined ? '' : resetWords(resetsAt(state, 'seven_day'), now, 'long')
+  const spendText = spend ? [spendWords(spend), asOf].filter(Boolean).join(', ') : ''
+  const spendReset = spend?.resetsAt ? resetWords(spend.resetsAt, now, 'long') : ''
   return (
-    <section aria-labelledby="session-usage-h" className="flex flex-col gap-3" data-testid="session-usage">
-      <SectionTitle id="session-usage-h">Usage</SectionTitle>
+    <section aria-label="Limits" className="flex flex-col gap-3" data-testid="session-usage">
       {spend ? (
         <Meter
           testId="meter-spend"
           label="Company limit"
+          line={`${spendText.startsWith('Company limit') ? '' : 'Company limit: '}${[spendText, spendReset].filter(Boolean).join(', ')}`}
           value={spend.pct}
-          text={`${spendWords(spend)}${asOf ? `, ${asOf}` : ''}`}
+          text={spendText}
           tone={spend.over || high(spend.pct) ? 'warn' : 'accent'}
-          {...(spendReset ? { detail: spendReset } : {})}
         />
       ) : (
         <Meter
           testId="meter-week"
-          label={`Weekly usage${all}`}
+          label="This week's limit"
+          line={`This week's limit: ${[weekText, weekReset].filter(Boolean).join(', ')}`}
           value={week}
-          text={week === undefined ? 'No reading yet' : `${week}% used${age.words ? `, ${age.words}` : ''}`}
+          text={weekText}
           tone={high(week) ? 'warn' : 'accent'}
-          detail={week === undefined ? undefined : resetWords(resetsAt(state, 'seven_day'), now)}
           {...(week !== undefined && age.dim ? { aged: true } : {})}
         />
       )}
@@ -208,7 +196,7 @@ function Usage({ state, now }: { state: SessionStateT | undefined; now: number }
 // ---- busy word ----------------------------------------------------------------------------------------------------
 
 function BusyWord({ state }: { state: SessionStateT }) {
-  const word = state.compacting ? 'Compacting' : state.busy ? 'Working' : 'Idle'
+  const word = state.compacting ? 'Making room' : state.busy ? 'Working' : 'Idle'
   return (
     <span
       data-testid="session-busy"
@@ -225,6 +213,13 @@ function BusyWord({ state }: { state: SessionStateT }) {
 
 // ---- outcome line -------------------------------------------------------------------------------------------------
 
+/** The Mac still answers "Make room" in Claude Code's own words. */
+const roomWords = (text: string): string =>
+  text
+    .replace(/^Compacts after this turn\.?$/, 'Starts after this answer.')
+    .replace(/^Compacting\.$/, 'Making room…')
+    .replace(/^Compacted\..*$/, 'Done. This chat has room again.')
+
 function OutcomeLine({ outcome, waiting }: { outcome: Outcome | undefined; waiting: boolean }) {
   const host = useHost()
   return (
@@ -239,7 +234,10 @@ function OutcomeLine({ outcome, waiting }: { outcome: Outcome | undefined; waiti
           )}
           data-kind={outcome.kind}
         >
-          {placeWords(outcome.kind === 'error' ? (connectionRefusalOf(outcome) ?? outcome.text) : outcome.text, host)}
+          {placeWords(
+            outcome.kind === 'error' ? (connectionRefusalOf(outcome) ?? outcome.text) : roomWords(outcome.text),
+            host,
+          )}
         </p>
       ) : null}
     </div>
@@ -248,40 +246,16 @@ function OutcomeLine({ outcome, waiting }: { outcome: Outcome | undefined; waiti
 
 // ---- controls -----------------------------------------------------------------------------------------------------
 
-// One selected value for the whole group: the exact ID wins; a recognized alias only counts when no exact ID is offered.
-function currentModelValue(offered: readonly string[], state: SessionStateT): string | undefined {
-  const id = state.model?.id ?? ''
-  if (offered.includes(id) && id !== 'default') return id
-  return offered.find((v) => v !== 'default' && id.includes(v))
-}
-
-function Controls({
-  state,
-  inventory,
-  threadId,
-}: {
-  state: SessionStateT
-  inventory: SessionInventoryT | undefined
-  threadId: string
-}) {
+function Controls({ state, threadId }: { state: SessionStateT; threadId: string }) {
   const ctl = useSessionController()
   // a control can't be sent while this device is not connected or the Mac is offline: greyed (settings/offline.ts)
   const blocked = useWriteBlock() !== null
   const busyCtl = useStore(ctl.store, (s) => Object.keys(s.pending).length > 0) || blocked
   // Stop waits only for its own session's Stop, never for another control (#1648)
   const stopping = useStopInFlight(threadId)
-  const [menu, setMenu] = useState(false)
   const [confirmClear, setConfirmClear] = useState(false)
   const caps = state.capabilities
   const can = (c: (typeof caps)[number]) => caps.includes(c)
-  const efforts: string[] = [...(inventory?.efforts.length ? inventory.efforts : DOCUMENTED_EFFORTS)]
-  if (!efforts.includes('auto')) efforts.push('auto')
-  const favorites = useFavoriteModels()
-  const models = favoritesFirst(ctl.allowedModels(), favorites)
-  const currentModel = currentModelValue(models, state)
-  const label = (v: string) => inventory?.models.find((m) => m.value === v)?.label ?? titleCase(v)
-  const note = (v: string) => inventory?.models.find((m) => m.value === v)?.note
-  const notes = modelSwitchNotes('default')
   // Stop is scoped to the session answering this thread: Main's, or its worker's own live turn; never a parked one
   const { kind } = useThreadContext(threadId)
   const config = useTalos((s) => s.config)
@@ -298,8 +272,6 @@ function Controls({
     workerState?.capabilities.includes('stop') === true &&
     workerState.busy === true &&
     Boolean(workerState.turn_id)
-  const modelOk = can('model') && can('command') && models.length > 0
-  const effortOk = can('effort') && can('command')
 
   return (
     <div className="flex flex-col gap-4" data-testid="session-controls">
@@ -352,113 +324,6 @@ function Controls({
               Cancel
             </Button>
           </div>
-        </div>
-      )}
-
-      {modelOk && (
-        <div className="flex flex-col gap-2">
-          <button
-            type="button"
-            aria-expanded={menu}
-            aria-controls="session-model-menu"
-            disabled={busyCtl}
-            onClick={() => setMenu((m) => !m)}
-            className="flex min-h-11 items-center justify-between gap-3 rounded-button border border-line px-4 text-sm font-medium hover:bg-surface-2 disabled:opacity-50"
-          >
-            <span>Model</span>
-            <span className="text-text-2">{state.model?.display ?? state.model?.id ?? 'Unknown'} ▾</span>
-          </button>
-          {menu && (
-            <div id="session-model-menu" className="flex flex-col gap-2">
-              <div role="radiogroup" aria-label="Model" className="flex flex-col gap-1">
-                {models.map((v) => {
-                  const credits = modelSwitchNotes(v).credits
-                  const current = v === currentModel
-                  return (
-                    <div key={v}>
-                      <div className="flex items-stretch">
-                        <button
-                          type="button"
-                          role="radio"
-                          aria-checked={current}
-                          disabled={busyCtl}
-                          onClick={() => {
-                            setMenu(false)
-                            void ctl.command(threadId, 'model', v)
-                          }}
-                          className={cn(
-                            'flex min-h-11 min-w-0 flex-1 items-center justify-between gap-3 rounded-button px-4 text-left text-sm hover:bg-surface-2 disabled:opacity-50',
-                            current && 'bg-surface-2 font-semibold',
-                          )}
-                        >
-                          <span>{label(v)}</span>
-                          {note(v) ? (
-                            <span className="text-xs text-text-2">{note(v)}</span>
-                          ) : current ? (
-                            <span className="text-xs text-text-2">Current</span>
-                          ) : null}
-                        </button>
-                        <button
-                          type="button"
-                          aria-pressed={favorites.includes(v)}
-                          aria-label={`${favorites.includes(v) ? 'Unstar' : 'Star'} ${label(v)}`}
-                          onClick={() => toggleFavoriteModel(v)}
-                          className="grid size-11 shrink-0 place-items-center rounded-button text-text-2 hover:bg-surface-2"
-                        >
-                          {favorites.includes(v) ? '★' : '☆'}
-                        </button>
-                      </div>
-                      {credits && <p className="m-0 px-4 pb-1 text-xs text-warn">{credits}</p>}
-                    </div>
-                  )
-                })}
-              </div>
-              <p data-testid="model-reread" className="m-0 text-xs text-text-2">
-                {notes.reread}
-              </p>
-              <p className="m-0 text-xs text-text-2">{notes.default_note}</p>
-            </div>
-          )}
-        </div>
-      )}
-
-      {effortOk && (
-        <div className="flex flex-col gap-2">
-          <span id="effort-label" className="text-sm font-medium">
-            Effort
-          </span>
-          <div
-            role="radiogroup"
-            aria-labelledby="effort-label"
-            className="flex flex-wrap overflow-hidden rounded-button border border-line"
-          >
-            {efforts.map((e) => (
-              <button
-                key={e}
-                type="button"
-                role="radio"
-                aria-checked={state.effort === e}
-                disabled={busyCtl}
-                onClick={() => void ctl.command(threadId, 'effort', e)}
-                className={cn(
-                  'min-h-11 min-w-12 flex-1 border-r border-line px-1 text-[0.8125rem] last:border-r-0 hover:bg-surface-2 disabled:opacity-50',
-                  state.effort === e && 'bg-accent font-semibold text-on-accent hover:bg-accent',
-                )}
-              >
-                {e}
-              </button>
-            ))}
-          </div>
-          <p className="m-0 text-xs text-text-2">
-            Applies from the next message
-            {!effortKeepsCache(state.model?.id) ? (
-              <>
-                {' '}
-                · <span data-testid="effort-may-ask">{EFFORT_MAY_ASK_NOTE}</span>
-              </>
-            ) : null}
-          </p>
-          <p className="m-0 text-xs text-text-2">{THINKING_NOTE}</p>
         </div>
       )}
     </div>
@@ -546,6 +411,27 @@ function AgentsSection({ threadId }: { threadId: string }) {
   )
 }
 
+/** The panel beside a chat: only what is at work right now, and nothing at all when nothing is. */
+function HelpersAtWork({ threadId }: { threadId: string }) {
+  const view = useAgentsView()
+  const status = useWorkersStatus()
+  const threads = useTalos((s) => s.threads)
+  const here = view.snap?.rows.some((a) => isLiveAgentStatus(a.status)) === true
+  const others = (status?.threads ?? []).filter((w) => w.state === 'busy' && w.thread_id !== threadId)
+  if (!here && others.length === 0) return null
+  return (
+    <section aria-labelledby="session-agents-h" data-testid="session-agents" className="flex flex-col gap-2">
+      <SectionTitle id="session-agents-h">Helpers at work</SectionTitle>
+      {here && <AgentsList threadId={threadId} view={view} />}
+      {others.map((w) => (
+        <Link key={w.thread_id} to={`/t/${w.thread_id}`} className="flex min-h-11 items-center text-sm font-medium">
+          <span className="min-w-0 truncate">{threads.find((t) => t.id === w.thread_id)?.name ?? w.thread_id}</span>
+        </Link>
+      ))}
+    </section>
+  )
+}
+
 // ---- tabs ---------------------------------------------------------------------------------------------------------
 
 function CommandsTab({ inventory }: { inventory: SessionInventoryT | undefined }) {
@@ -611,10 +497,11 @@ export function PluginsTab({ inventory }: { inventory: SessionInventoryT | undef
 // ---- the panel ----------------------------------------------------------------------------------------------------
 
 /**
- * `inline` is Settings > Session: it also lists the commands, MCP servers and plugins. The docked panel and the sheets
- * leave those out and link there instead.
+ * `inline` is Settings > Advanced > Models and tools: it also says which Claude Code runs, lists every agent with its state, and
+ * the commands, MCP servers and plugins. The docked panel and the sheets leave all of that out.
  */
 export function SessionPanel({ threadId, inline }: { threadId: string; inline?: boolean }) {
+  const toolsFirst = useLocation().hash === `#${AGENT_TOOLS_ANCHOR}`
   const ctl = useSessionController()
   const state = useStore(ctl.store, (s) => s.state)
   const inventory = useStore(ctl.store, (s) => s.inventory)
@@ -634,33 +521,17 @@ export function SessionPanel({ threadId, inline }: { threadId: string; inline?: 
   const surfaces = state?.surfaces ?? []
   return (
     <div className="flex flex-col gap-5" data-testid="session-panel" data-phase={phase}>
-      {state && (
-        <div className="flex flex-wrap items-center gap-2">
-          {state.model && (
-            <span
-              data-testid="session-model"
-              className="rounded-pill border border-line bg-surface-2 px-3 py-1 text-sm font-semibold"
-            >
-              {state.model.display ?? state.model.id}
-            </span>
+      <ModelRow key={threadId} threadId={threadId} />
+
+      {state && (phase === 'offline' || state.busy || state.compacting || (inline && state.busy !== undefined)) && (
+        <div className="flex justify-end">
+          {phase === 'offline' ? (
+            <Badge tone="neutral" data-testid="mod-offline">
+              Mod offline
+            </Badge>
+          ) : (
+            <BusyWord state={state} />
           )}
-          {state.effort && (
-            <span
-              data-testid="session-effort-pill"
-              className="font-mono text-xs uppercase tracking-[var(--tracking-mono)] text-text-2"
-            >
-              {state.effort}
-            </span>
-          )}
-          <span className="ml-auto">
-            {phase === 'offline' ? (
-              <Badge tone="neutral" data-testid="mod-offline">
-                Mod offline
-              </Badge>
-            ) : state.busy !== undefined || state.compacting ? (
-              <BusyWord state={state} />
-            ) : null}
-          </span>
         </div>
       )}
 
@@ -677,11 +548,11 @@ export function SessionPanel({ threadId, inline }: { threadId: string; inline?: 
 
       <Usage state={state} now={now} />
 
-      <AgentsSection threadId={threadId} />
+      {inline ? <AgentsSection threadId={threadId} /> : <HelpersAtWork threadId={threadId} />}
 
       <PendingWakes threadId={threadId} />
 
-      {state && (state.version || surfaces.length > 0) && (
+      {inline && state && (state.version || surfaces.length > 0) && (
         <p className="m-0 text-xs text-text-2" data-testid="session-facts">
           {state.version ? `Claude Code ${state.version}` : null}
           {state.version && surfaces.length > 0 ? ' · ' : null}
@@ -689,11 +560,11 @@ export function SessionPanel({ threadId, inline }: { threadId: string; inline?: 
         </p>
       )}
 
-      {phase === 'live' && state && <Controls key={threadId} state={state} inventory={inventory} threadId={threadId} />}
+      {phase === 'live' && state && <Controls key={threadId} state={state} threadId={threadId} />}
       <OutcomeLine outcome={last} waiting={waiting} />
 
-      {inline ? (
-        <Tabs defaultValue="commands">
+      {inline && (
+        <Tabs defaultValue={toolsFirst ? 'mcp' : 'commands'}>
           <TabsList className="flex w-full flex-wrap">
             <TabsTrigger value="commands">Commands</TabsTrigger>
             <TabsTrigger value="mcp">Tools</TabsTrigger>
@@ -704,20 +575,14 @@ export function SessionPanel({ threadId, inline }: { threadId: string; inline?: 
           </TabsContent>
           <TabsContent value="mcp">
             <McpTab inventory={inventory} threadId={threadId} />
-            <AddToolButton />
+            <div id={AGENT_TOOLS_ANCHOR}>
+              <AddToolButton />
+            </div>
           </TabsContent>
           <TabsContent value="plugins">
             <PluginsTab inventory={inventory} />
           </TabsContent>
         </Tabs>
-      ) : (
-        <Link
-          to="/settings/session"
-          className="min-h-11 text-sm text-accent-text underline"
-          data-testid="session-settings-link"
-        >
-          Commands, tools and plugins: Settings › Advanced › Models and tools
-        </Link>
       )}
     </div>
   )

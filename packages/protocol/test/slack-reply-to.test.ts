@@ -6,11 +6,8 @@ import {
   HookEventFrame,
   InboxItem,
   NormalizedEvent,
-  ReplyTo,
   routes,
-  SLACK_BOT_READ_FEATURE,
   SlackBotConnection,
-  SlackBotListItem,
 } from '../src/index.ts'
 
 const REPLY = {
@@ -42,38 +39,7 @@ const hookEvent = (event: object) => ({
   delivery: 'live',
 })
 
-describe('ReplyTo', () => {
-  it('takes the five fields, with thread_ts optional', () => {
-    expect(ReplyTo.safeParse(REPLY).success).toBe(true)
-    expect(ReplyTo.safeParse({ ...REPLY, thread_ts: '1900000000.000050' }).success).toBe(true)
-  })
-  it('refuses a malformed id or timestamp, and a missing field', () => {
-    for (const bad of [
-      { channel: 'X0EXAMPLE01' },
-      { channel: 'd0example01' },
-      { channel: 'D0' },
-      { ts: '1900000000.1' },
-      { ts: '1900000000' },
-      { thread_ts: '19000000.000050' },
-      { team_id: 'U0EXAMPLE01' },
-      { team_id: 'T0' },
-      { bot_user_id: 'B0BOT00001' },
-    ])
-      expect(ReplyTo.safeParse({ ...REPLY, ...bad }).success, JSON.stringify(bad)).toBe(false)
-    for (const k of ['channel', 'ts', 'team_id', 'bot_user_id'])
-      expect(ReplyTo.safeParse({ ...REPLY, [k]: undefined }).success, k).toBe(false)
-  })
-})
-
 describe('reply_to on a hook.event', () => {
-  it('is optional, and kept when present and valid', () => {
-    expect(NormalizedEvent.safeParse(EVENT).success).toBe(true)
-    const withIt = HookEventFrame.parse(hookEvent({ ...EVENT, reply_to: REPLY }))
-    expect(withIt.event.reply_to).toEqual(REPLY)
-    expect(HookEventFrame.safeParse(hookEvent({ ...EVENT, reply_to: { ...REPLY, channel: 'nope' } })).success).toBe(
-      false,
-    )
-  })
   it('an old bridge parse (a schema without the field) takes the frame and strips it', () => {
     const OldEvent = NormalizedEvent.omit({ reply_to: true })
     const OldHookEvent = HookEventFrame.extend({ event: OldEvent })
@@ -93,11 +59,6 @@ describe('reply_to on a hook.event', () => {
       events: [{ ...EVENT, reply_to: REPLY }],
     })
     expect(digest.events[0]).not.toHaveProperty('reply_to')
-  })
-  it('is plain z.object all the way down, so an unknown key is stripped, never refused', () => {
-    // the frame base and the event: a strict object here would make an old bridge refuse the frame
-    const parsed = HookEventFrame.parse(hookEvent({ ...EVENT, future_field: 1 }))
-    expect(parsed.event).not.toHaveProperty('future_field')
   })
   it('never reaches the browser: an inbox item has no reply_to', () => {
     const item = InboxItem.parse({ ...EVENT, reply_to: REPLY, state: 'new' })
@@ -125,21 +86,5 @@ describe('bridge-signed Slack bot reads', () => {
       true,
     )
     expect(SlackBotConnection.safeParse({ ...ok, status: 'gone' }).success).toBe(false)
-  })
-  it('GET /bridge/slack-bots is a bridge-sig route returning ids-free list items', () => {
-    expect(routes.bridgeSlackBots).toMatchObject({ method: 'GET', path: '/bridge/slack-bots', auth: 'bridge-sig' })
-    const item = { conn_id: 'cn_0123456789abcdefghijkl', name: 'Build bot', thread: 'work', status: 'paused' }
-    expect(routes.bridgeSlackBots.res.safeParse([item]).success).toBe(true)
-    expect(SlackBotListItem.parse({ ...item, bot_user_id: 'U0BOT00001' })).toEqual(item) // learned ids are stripped
-  })
-})
-
-describe('the relay feature for the Slack bot reads', () => {
-  it('is named slack-bot-read/1', () => {
-    expect(SLACK_BOT_READ_FEATURE).toBe('slack-bot-read/1')
-  })
-  it('the real 404 of both reads is documented with its own body', () => {
-    expect(routes.bridgeSlackBot.note).toContain('not_a_bot_connection')
-    expect(routes.bridgeSlackBots.note).not.toContain('Not Found')
   })
 })

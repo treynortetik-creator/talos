@@ -221,12 +221,6 @@ function pythonAnswers(cases: string[]): unknown[][] {
 
 describe('the kit address check answers exactly like address.ts', () => {
   const cases = generate()
-  it('the generated set is broad (every range edge, every wrapper, odd spellings)', () => {
-    expect(cases.length).toBeGreaterThan(50_000)
-    for (const c of ['169.254.170.2', '::ffff:a9fe:a9fe', '2002:a9fe:a9fe::1', '[::1]', '127.0.0.1.', '１２７.0.0.1']) {
-      expect(cases, c).toContain(c)
-    }
-  })
 
   it('isBlockedAddress, isBlockedHost, isLoopbackHost, normalizeHost, parseIPv6 and parseIPv4 agree on every case', () => {
     const py = pythonAnswers(cases)

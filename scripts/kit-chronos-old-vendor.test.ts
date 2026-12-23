@@ -1,4 +1,4 @@
-// gate-reads: kit/* scripts/*
+// gate-reads: kit/* scripts/install-*.sh
 // kit/install.sh says the Chronos clone an older install made (~/.local/share/talos/chronos) "is no longer used". A kit with no
 // apps/chronos beside it (inside an agent folder, or a plugin release) can be using exactly that clone, recorded in
 // ~/.config/talos/chronos-dir: then it must not say so.

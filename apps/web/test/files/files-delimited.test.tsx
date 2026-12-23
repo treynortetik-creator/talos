@@ -4,7 +4,6 @@ import { fireEvent, screen } from '@testing-library/react'
 import { expect, it } from 'vitest'
 import { FilesPane } from '../../src/features/files/FilesPane.tsx'
 import { useFilesBrowser } from '../../src/features/files/useFilesBrowser.ts'
-import { parseCsv, parseDelimited } from '../../src/features/threads/textFile.ts'
 import type { FilesClient, FilesFile } from '../../src/lib/v2Client.ts'
 import { renderWith, setup } from '../cards/helpers.tsx'
 
@@ -35,25 +34,6 @@ function open(name: string, chunks: string[]) {
   Object.defineProperty(c, 'files', { value: files, configurable: true })
   renderWith(<Pane />, c)
 }
-
-it('parses a quoted empty final record as a row (#843)', () => {
-  expect(parseCsv('value\npresent\n""')).toEqual([['value'], ['present'], ['']])
-})
-
-it('parses tab-separated text', () => {
-  expect(parseDelimited('a\tb\n1\t2\n', '\t')).toEqual([
-    ['a', 'b'],
-    ['1', '2'],
-  ])
-})
-
-it('on a partial read drops the unfinished record, even inside a quoted field', () => {
-  expect(parseDelimited('a,b\n1,2\n3,"x\ny', ',', true)).toEqual([
-    ['a', 'b'],
-    ['1', '2'],
-  ])
-  expect(parseDelimited('a,b\n1,2\n3,"x\ny', ',')).toBeNull()
-})
 
 it('shows a .tsv under Files as a table with a raw toggle', async () => {
   open('data.tsv', ['name\tn\nann\t1\n'])

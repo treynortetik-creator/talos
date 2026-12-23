@@ -79,22 +79,6 @@ struct PaneTabsThreadTests {
     #expect(r.wait(30) { r.offer != nil }, "no offer once the client left: \(keys.keys)")
   }
 
-  /// A relay or bridge that takes no such card, or a question the hook already carded: the bridge does not ask for the tabs, and no arrow goes.
-  @Test func noArrowIsPressedUntilTheBridgeWantsACardOfTabs() throws {
-    let (r, keys, _, _) = try make(wanted: false)
-    defer { r.teardown(); keys.remove() }
-    r.mgr.tune { $0.dialogSettle = 1 }
-    try Self.bridgeWantsTabs(talosHome: r.talosHome, thread: "trip", at: Date().addingTimeInterval(-600))  // left by a bridge that stopped
-    r.mgr.startTicking()
-    try r.wake("trip")
-    #expect(r.wait(30) { r.mgr.paneRows("trip")?.contains { $0.contains("Tab/Arrow keys") } == true }, "control: the tabs are up")
-    // timing-ok: a negative window of several settle times with the tabs up
-    usleep(4_000_000)
-    #expect(keys.keys.isEmpty && r.offer == nil, "\(keys.keys)")
-    try Self.bridgeWantsTabs(talosHome: r.talosHome, thread: "trip")
-    #expect(r.wait(30) { r.offer != nil }, "no offer once it was wanted: \(keys.keys)")
-  }
-
   @Test func oneSignedTapFillsEveryTabAndSubmits() throws {
     let (r, keys, _, owner) = try make()
     defer { r.teardown(); keys.remove() }

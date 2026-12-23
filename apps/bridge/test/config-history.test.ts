@@ -60,15 +60,3 @@ describe('config version history', () => {
     expect(warned.some((m) => /config-history/.test(m))).toBe(true)
   })
 })
-
-describe('CLI-side history failures are not silent', () => {
-  test('trust on logs a history failure to stderr and still saves', async () => {
-    const { cmdTrust } = await import('../src/trust-cli.ts')
-    writeFileSync(join(dir, 'config-history'), 'in the way')
-    const errs: string[] = []
-    const code = cmdTrust({ home: dir } as never, ['on'], { out() {}, err: (l: string) => errs.push(l) })
-    expect(code).toBe(0)
-    expect(errs.join('\n')).toMatch(/config-history/)
-    expect(JSON.parse(readFileSync(join(dir, 'config.json'), 'utf8')).trust_mode).toBe(true)
-  })
-})

@@ -61,6 +61,13 @@ export function effectiveDraft(
   return { draft: r.draft, conflicts: [...new Set([...s.conflicts, ...r.conflicts])], moved: true }
 }
 
+/** There are edits not saved, against the live config (or the one they started from, before it is known). */
+export function agentDraftUnsaved(config: AgentConfigT | null): boolean {
+  const { draft } = effectiveDraft(state, config)
+  const base = config ?? state.base
+  return draft !== null && base !== null && Object.keys(buildAgentPatch(base, draft)).length > 0
+}
+
 export function useEffectiveAgentDraft() {
   const s = useAgentDraftState()
   const config = useTalos((st) => st.config)

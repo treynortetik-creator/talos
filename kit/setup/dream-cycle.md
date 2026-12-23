@@ -121,6 +121,10 @@ A note that has not changed since is restored byte for byte from `memory/dream/<
 since only loses the one bullet. A revert row is added to `wiki/_changelog.md` (the original row stays) and the
 ledger is renamed `applied.reverted.json`. Queue items are left for you to tick or delete.
 
+Line endings are kept both ways. A note that is not saved as UTF-8 text never gets a link: the run says which one, and the digest
+counts it. If you saved a note that way after the night, the undo leaves it alone, says so, and takes no link out of any note. Save it
+as UTF-8 and run the undo again, or add `--leave-refused` to undo the rest without it.
+
 ## How a night runs
 
 One `claude -p` session, no sub-agents (a restricted job cannot start any), small on purpose:

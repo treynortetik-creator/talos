@@ -1,21 +1,9 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { forgetTokens, issue, peek, spend } from '#lib/server/formtoken.ts';
+import { forgetTokens, issue, spend } from '#lib/server/formtoken.ts';
 
 const S = 's'.repeat(64);
 const HOUR = 3_600_000;
 beforeEach(forgetTokens);
-describe('looking at a token without using it', () => {
-  it('says what spend would say, and spends nothing', () => {
-    const t = issue(S, 'ana', 'bring-x');
-    expect(peek(S, 'ana', 'bring-x', t)).toBe('ok');
-    expect(peek(S, 'ana', 'bring-x', t)).toBe('ok');
-    expect(spend(S, 'ana', 'bring-x', t)).toBe('ok');
-    expect(peek(S, 'ana', 'bring-x', t)).toBe('again');
-    expect(spend(S, 'ana', 'bring-x', t)).toBe('again');
-    for (const bad of [null, '', 'nope', issue(S, 'ben', 'bring-x'), issue(S, 'ana', 'other'), issue('t'.repeat(64), 'ana', 'bring-x')]) expect(peek(S, 'ana', 'bring-x', bad)).toBe('refused');
-    expect(peek(S, 'ana', 'bring-x', issue(S, 'ana', 'bring-x', Date.now() - 7 * HOUR))).toBe('refused');
-  });
-});
 
 describe('the signed, one-use token of a form that is sent once', () => {
   it('is signed for a person and a form, and never the same twice', () => {
@@ -52,11 +40,5 @@ describe('the signed, one-use token of a form that is sent once', () => {
     expect(spend(S, 'ana', 'new-team', t, 6 * HOUR - 1)).toBe('again');
     expect(spend(S, 'ana', 'new-team', issue(S, 'ana', 'new-team', 0), 6 * HOUR + 1)).toBe('refused');
     expect(spend(S, 'ana', 'new-team', issue(S, 'ana', 'new-team', 10 * HOUR), 0)).toBe('refused');
-  });
-  it('holds a bounded number of spent tokens', () => {
-    const first = issue(S, 'ana', 'new-team', 0);
-    expect(spend(S, 'ana', 'new-team', first, 0)).toBe('ok');
-    for (let i = 0; i < 5_001; i++) spend(S, 'ana', 'new-team', issue(S, 'ana', 'new-team', 0), 0);
-    expect(spend(S, 'ana', 'new-team', first, 0)).toBe('ok'); // the first was let go to make room
   });
 });

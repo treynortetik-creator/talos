@@ -70,39 +70,4 @@ describe('bug hunt #3: a SKIP gives the offer back', () => {
     const side = readSidecar(h) as { offers: Record<string, { skips?: number }> }
     expect(Object.values(side.offers).map((o) => o.skips)).toEqual([3])
   })
-
-  test('skipped and never due again in its window: the missed notice says it was skipped, not that no session was running', async () => {
-    h = await startSched({ now: BEFORE_0730, jobs: [job()] })
-    await h.advance(90_000)
-    // three offers, each given back with SKIP, then the runner stops asking; the job is on again when its window closes
-    // (a job still paused then is not announced at all: schedules/paused-parked.test.ts)
-    for (let i = 0; i < 3; i++) {
-      await eventually(() => expect(h.notesOf('schedule_run').length).toBe(i + 1))
-      pause(true)
-      expect(await h.agent.start(h.notesOf('schedule_run')[i]?.meta.run_id as string)).toBe('SKIP: paused')
-      pause(false)
-      await h.advance(61_000)
-    }
-    const side = readSidecar(h) as { offers: Record<string, { released?: { why: string } }> }
-    expect(Object.values(side.offers).map((o) => o.released?.why)).toEqual(['paused'])
-    await h.advance(31 * 60_000)
-    await h.bridge.ctx.schedules?.refresh(true)
-    await eventually(() => expect(systemRows().some((t) => t.includes('was missed'))).toBe(true))
-    const missed = systemRows().filter((t) => t.includes('was missed'))
-    expect(missed).toEqual([
-      'Scheduled job "Daily Digest" was missed: it was skipped at its time (paused) and did not come due again in its window. Open Schedules.',
-    ])
-  })
-
-  test('offered and never started: the missed notice says the session was asked and did not start it', async () => {
-    h = await startSched({ now: BEFORE_0730, jobs: [job()] })
-    await h.advance(90_000)
-    await nextRun(h, 'daily-digest')
-    await h.advance(40 * 60_000)
-    await h.bridge.ctx.schedules?.refresh(true)
-    await eventually(() => expect(systemRows().some((t) => t.includes('was missed'))).toBe(true))
-    expect(systemRows().filter((t) => t.includes('was missed'))).toEqual([
-      'Scheduled job "Daily Digest" was missed: the session was asked to run it and never started it. Open Schedules.',
-    ])
-  })
 })

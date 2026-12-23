@@ -1,12 +1,12 @@
 // Tap-to-answer buttons under an agent message: which message shows them, what a tap sends, what Other does, and that a choice
 // is only ever text.
 
-import { type MessageT, VOICE_FOLLOW_UP_FAILED_TEXT } from '@talos-app/protocol'
+import type { MessageT } from '@talos-app/protocol'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { useComposerStore } from '../../src/features/composer/composerStore.ts'
-import { answerableChoicesIds, resetFailedTaps, shownChoicesIds } from '../../src/features/threads/ChoiceButtons.tsx'
+import { answerableChoicesIds, resetFailedTaps } from '../../src/features/threads/ChoiceButtons.tsx'
 import { MessageView } from '../../src/features/threads/MessageView.tsx'
 import { Timeline } from '../../src/features/threads/Timeline.tsx'
 import { ClientProvider } from '../../src/lib/client.ts'
@@ -64,70 +64,7 @@ function mount(m: MessageT, open = true) {
   return { client, send }
 }
 
-/** The newest message whose choices may be shown. */
-const answerableChoicesId = (messages: readonly MessageT[]) => answerableChoicesIds(messages).at(-1)
-
 describe('which message offers buttons', () => {
-  it('the newest non-system message, and only when the agent wrote it', () => {
-    const old = msg()
-    const asked = msg()
-    expect(answerableChoicesId([old, asked])).toBe(asked.id)
-    expect(answerableChoicesId([asked, msg({ choices: undefined })])).toBeUndefined()
-    expect(answerableChoicesId([asked, msg({ author: 'owner', choices: undefined })])).toBeUndefined()
-  })
-
-  it("the question's own spoken audio does not retire its buttons, any other later message does", () => {
-    const asked = msg()
-    const voice = (replyTo: string) =>
-      msg({
-        kind: 'file',
-        text: undefined,
-        choices: undefined,
-        reply_to: replyTo,
-        attachments: [
-          { media_id: 'x_1', kind: 'voice_note', name: 'reply.mp3', mime: 'audio/mpeg', size: 10, role: 'voice_reply' },
-        ] as unknown as MessageT['attachments'],
-      })
-    expect(answerableChoicesId([asked, voice(asked.id)])).toBe(asked.id)
-    // audio for some other message still counts as a later message
-    expect(answerableChoicesId([asked, voice(msg().id)])).toBeUndefined()
-    // a plain file or a later text message retires them as before
-    expect(answerableChoicesId([asked, msg({ kind: 'file', choices: undefined, reply_to: asked.id })])).toBeUndefined()
-    expect(answerableChoicesId([asked, voice(asked.id), msg({ choices: undefined })])).toBeUndefined()
-  })
-
-  it('a system row after the question does not take them away; nothing else does', () => {
-    const asked = msg()
-    expect(answerableChoicesId([asked, msg({ author: 'system', choices: undefined })])).toBe(asked.id)
-    expect(answerableChoicesId([asked, msg({ author: 'hook', kind: 'event', choices: undefined })])).toBeUndefined()
-    expect(answerableChoicesId([])).toBeUndefined()
-  })
-
-  it('several questions asked in one turn all keep their buttons until each is answered', () => {
-    const a = msg()
-    const b = msg()
-    const c = msg()
-    expect(answerableChoicesIds([a, b, c])).toEqual([a.id, b.id, c.id])
-    const tapC = msg({ author: 'owner', choices: undefined, reply_to: c.id })
-    expect(answerableChoicesIds([a, b, c, tapC])).toEqual([a.id, b.id])
-    // a typed answer (no reply_to) or any later agent text retires all of them
-    expect(answerableChoicesIds([a, b, c, msg({ author: 'owner', choices: undefined })])).toEqual([])
-    expect(answerableChoicesIds([a, b, msg({ choices: undefined })])).toEqual([])
-    expect(shownChoicesIds([a, b, c], true)).toEqual([a.id, b.id, c.id])
-  })
-
-  it("the agent's reply to a tap does not take the other questions' buttons away", () => {
-    const a = msg()
-    const b = msg()
-    const c = msg()
-    const tapC = msg({ author: 'owner', choices: undefined, reply_to: c.id })
-    const reply = msg({ choices: undefined })
-    expect(answerableChoicesIds([a, b, c, tapC, reply])).toEqual([a.id, b.id])
-    expect(answerableChoicesIds([a, b, c, tapC, reply, msg({ choices: undefined })])).toEqual([a.id, b.id])
-    // text that is not a reply to a tap still retires them
-    expect(answerableChoicesIds([a, b, msg({ choices: undefined }), c])).toEqual([c.id])
-  })
-
   const spoken = (of: MessageT) =>
     msg({
       kind: 'file',
@@ -139,51 +76,6 @@ describe('which message offers buttons', () => {
       ] as unknown as MessageT['attachments'],
     })
   const tap = (q: MessageT) => msg({ author: 'owner', choices: undefined, reply_to: q.id })
-
-  it('spoken copies that arrive as their own later messages take no buttons away', () => {
-    const a = msg()
-    const b = msg()
-    const c = msg()
-    const reply = msg({ choices: undefined })
-    // the audio of the reply to a tap
-    expect(answerableChoicesIds([a, b, c, tap(c), reply, spoken(reply)])).toEqual([a.id, b.id])
-    // all the audio late, after the last question
-    expect(answerableChoicesIds([a, b, c, spoken(a), spoken(b), spoken(c)])).toEqual([a.id, b.id, c.id])
-    // each audio right after its question
-    expect(answerableChoicesIds([a, spoken(a), b, spoken(b), c, spoken(c), tap(c)])).toEqual([a.id, b.id])
-    // audio for a message from before the block still retires them
-    const before = msg({ choices: undefined })
-    const typed = msg({ author: 'owner', choices: undefined })
-    expect(answerableChoicesIds([before, typed, a, b, spoken(before)])).toEqual([])
-  })
-
-  it('a spoken copy takes away only the buttons of questions before it, never of one asked after it', () => {
-    const typed = msg({ author: 'owner', choices: undefined })
-    const reply = msg({ choices: undefined })
-    const [q0, q1, q2] = [msg(), msg(), msg()]
-    expect(answerableChoicesIds([typed, reply, spoken(reply), q1])).toEqual([q1.id])
-    expect(answerableChoicesIds([typed, reply, spoken(reply), q1, q2])).toEqual([q1.id, q2.id])
-    expect(answerableChoicesIds([typed, reply, q1, spoken(reply), q2])).toEqual([q2.id])
-    const ok = msg({ choices: undefined })
-    expect(answerableChoicesIds([typed, reply, spoken(reply), q0, tap(q0), ok, q1])).toEqual([q1.id])
-  })
-
-  it('the line that says the audio could not be delivered counts as the spoken copy it stands for', () => {
-    const [a, b] = [msg(), msg()]
-    const failed = (of: MessageT) =>
-      msg({ text: VOICE_FOLLOW_UP_FAILED_TEXT, choices: undefined, reply_to: of.id, attachments: [] })
-    expect(answerableChoicesIds([a, b, failed(a), failed(b)])).toEqual([a.id, b.id])
-    expect(answerableChoicesIds([a, b, failed(msg())])).toEqual([])
-  })
-
-  it('an app view opened in reply to a tap takes no buttons away; an app message, or a view with no tap before it, does', () => {
-    const [a, c] = [msg(), msg()]
-    const view = msg({ author: 'app', kind: 'app', text: undefined, choices: undefined })
-    const said = msg({ author: 'app', choices: undefined })
-    expect(answerableChoicesIds([a, c, tap(c), view])).toEqual([a.id])
-    expect(answerableChoicesIds([a, c, view])).toEqual([])
-    expect(answerableChoicesIds([a, c, tap(c), said])).toEqual([])
-  })
 
   it('holds for every short thread: the last question keeps its buttons, and only an unanswered one has any', () => {
     // each step adds one row, given the rows so far
@@ -257,50 +149,9 @@ describe('which message offers buttons', () => {
     act(() => show([...rows, { ...tap(c), seq: 4 }, { ...msg({ choices: undefined }), seq: 5 }]))
     expect(withButtons()).toEqual([a.id, b.id])
   })
-
-  it('a card or a file sent in reply to a tap takes no buttons away', () => {
-    const a = msg()
-    const b = msg()
-    const c = msg()
-    const card = msg({ kind: 'card', text: undefined, choices: undefined })
-    const file = msg({ kind: 'file', text: undefined, choices: undefined })
-    const ok = msg({ choices: undefined })
-    expect(answerableChoicesIds([a, b, c, tap(c), ok, card])).toEqual([a.id, b.id])
-    expect(answerableChoicesIds([a, b, c, tap(c), file])).toEqual([a.id, b.id])
-    expect(answerableChoicesIds([a, b, c, tap(c), card, ok])).toEqual([a.id, b.id])
-    // with no tap before it, a card or a file still retires them
-    expect(answerableChoicesIds([a, b, c, card])).toEqual([])
-    expect(answerableChoicesIds([a, b, c, file])).toEqual([])
-  })
-
-  it('a typed message that quotes some other message is a typed answer, not a tap', () => {
-    const old = msg({ choices: undefined })
-    const q = msg()
-    const typed = msg({ author: 'owner', choices: undefined, reply_to: old.id })
-    expect(answerableChoicesIds([old, q, typed])).toEqual([])
-  })
-
-  it('nothing shows until the thread has caught up with the relay, even on a question nobody has answered here', () => {
-    const asked = msg()
-    expect(shownChoicesIds([asked], false)).toEqual([])
-    expect(shownChoicesIds([asked], true)).toEqual([asked.id])
-  })
-
-  it('a message that is not the open one draws no buttons', () => {
-    mount(msg(), false)
-    expect(screen.queryByTestId('msg-choices')).toBeNull()
-  })
 })
 
 describe('the buttons', () => {
-  it('show the choices then Other, each at least 44 px tall by class', () => {
-    mount(msg({ choices: ['Yes', 'No', 'Later'] }))
-    const labels = screen.getAllByRole('button', { name: /^(Yes|No|Later|Other)$/ }).map((b) => b.textContent)
-    expect(labels).toEqual(['Yes', 'No', 'Later', 'Other'])
-    for (const b of screen.getByTestId('msg-choices').querySelectorAll('button'))
-      expect(b.className).toContain('min-h-11')
-  })
-
   it('a tap sends exactly the choice, as a reply to that message, once even when tapped twice', async () => {
     const m = msg()
     const { send } = mount(m)

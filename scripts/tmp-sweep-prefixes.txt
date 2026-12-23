@@ -80,6 +80,7 @@ talos-devch-ver-
 talos-dl-
 talos-dotenv-
 talos-emb-
+talos-fetch-
 talos-folder-
 talos-folder-trust-
 talos-guards-
@@ -240,6 +241,7 @@ talos-cutreap-
 talos-fence-
 talos-always-
 talos-unit-tabs-wanted-
+talos-unit-hook-card-
 talos-pane-swap-park-
 talos-generic-swap-
 talos-pane-swap-blink-
@@ -305,3 +307,7 @@ talos-quitmarker-
 
 # Slack bot token tests (a fake world: a home, a checkout and fake talos-app programs)
 talos-slackbot-
+
+# Stuck owner message tests (a scratch home, and a switch file; DeafThreadTests, DeafThreadIntegrationTests)
+talos-owner-waiting-
+talos-deaf-waits-

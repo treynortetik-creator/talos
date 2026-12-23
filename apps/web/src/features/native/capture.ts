@@ -5,7 +5,7 @@
 import type { NativeToWebT, WebToNativeT } from '@talos-app/protocol'
 import { MAX_MESSAGE_ATTACHMENTS, ownValue } from '@talos-app/protocol'
 import type { TalosClient } from '../../lib/client.ts'
-import { composerResets, useComposerStore } from '../composer/composerStore.ts'
+import { composerResets, takesSlot, useComposerStore } from '../composer/composerStore.ts'
 import { notAddedWords } from '../composer/uploadError.ts'
 
 type CaptureDrop = Extract<NativeToWebT, { type: 'capture_drop' }>
@@ -109,7 +109,8 @@ export function handleCaptureDrop(
   // A thread that already holds what one message carries would take the image out of the queue and leave it out. The Mac app
   // has no reason for that, so it is answered ok (the image was received) and the thread's composer says why it is not there.
   const waiting =
-    (ownValue(store.getState().chips, thread) ?? []).length + (ownValue(store.getState().dropped, thread) ?? []).length
+    (ownValue(store.getState().chips, thread) ?? []).filter(takesSlot).length +
+    (ownValue(store.getState().dropped, thread) ?? []).length
   if (waiting >= MAX_MESSAGE_ATTACHMENTS) {
     store.getState().setNotice(thread, notAddedWords(1))
     const path = `/t/${encodeURIComponent(thread)}`

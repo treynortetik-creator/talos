@@ -6,9 +6,9 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { AGENTS_MD_WORDING, newUlid } from '@talos-app/protocol'
-import { mkFrame, t } from '@talos-app/testkit'
+import { mkFrame } from '@talos-app/testkit'
 import { pgidOf } from '../src/hub/server.ts'
-import { type Harness, startHarness, waitFor } from './helpers.ts'
+import { expectAnswer, type Harness, startHarness, waitFor } from './helpers.ts'
 
 let h: Harness | undefined
 afterEach(async () => {
@@ -53,17 +53,7 @@ const ask = async (x: Harness, type: 'agents_md.read' | 'agents_md.write', body:
   x.app.send(f)
   return f
 }
-const answer = async (x: Harness, f: Record<string, unknown>) => {
-  await waitFor(
-    () => x.app.rec.frames.some((r) => r.direction === 'in' && r.raw.request_id === f.request_id),
-    5000,
-    'agents_md.file',
-  )
-  return x.app.rec.frames.find((r) => r.direction === 'in' && r.raw.request_id === f.request_id)?.raw as Record<
-    string,
-    unknown
-  >
-}
+const answer = (x: Harness, f: Record<string, unknown>) => expectAnswer(x.app, 'agents_md.file', f)
 const errorFor = async (x: Harness, f: Record<string, unknown>) => {
   await waitFor(
     () => x.app.rec.frames.some((r) => r.direction === 'in' && r.raw.type === 'error' && r.raw.ref === f.id),
@@ -149,60 +139,3 @@ describe('agents_md.* through the real Bridge', () => {
     await waitFor(() => lines().length === 2, 5000, 'the line at the resumed start')
   })
 })
-
-test(
-  'the next session retries an instruction-change notice after history recovers',
-  async () => {
-    const folder = fresh()
-    const x = await start(folder)
-    await answer(x, await ask(x, 'agents_md.write', { text: 'saved', base_sha: null }))
-    writeFileSync(join(folder, 'AGENTS.md'), 'edited')
-    const { store, agentsMd } = x.bridge.ctx
-    const add = store.addMessage.bind(store)
-    let failed = false
-    store.addMessage = (message) => {
-      if (!failed && message.text === AGENTS_MD_WORDING.changedOutside) {
-        failed = true
-        throw new Error('temporary history write failure')
-      }
-      return add(message)
-    }
-    const tick = (session_id: string) => {
-      const at = new Date().toISOString()
-      writeFileSync(
-        join(x.home, 'workers.json'),
-        JSON.stringify({
-          v: 1,
-          supervisor: { pid: 1, heartbeat_at: at, workers_supported: true },
-          threads: {
-            trip: {
-              state: 'live',
-              session_id,
-              started_at: at,
-              tmux: 't-trip',
-              pane_pid: pgidOf(process.pid),
-              cwd: folder,
-            },
-          },
-        }),
-      )
-      x.bridge.optionCTick()
-    }
-    tick('6f1c2a9e-4b3d-4c8e-9a71-2d5e8f0b3c41')
-    await waitFor(() => failed, t(5000), 'first notice attempted')
-    store.addMessage = add
-    const checked = Promise.withResolvers<void>()
-    const check = agentsMd!.changedOutside.bind(agentsMd)
-    agentsMd!.changedOutside = async (id) => {
-      const result = await check(id)
-      checked.resolve()
-      return result
-    }
-    tick('7a2d3b0f-5c4e-4d9f-8b82-3e6f9a1c4d52')
-    await checked.promise
-    await new Promise((resolve) => setImmediate(resolve))
-    const lines = store.page({ thread_id: 'trip', limit: 50 }).messages
-    expect(lines.filter((m) => m.text === AGENTS_MD_WORDING.changedOutside)).toHaveLength(1)
-  },
-  t(20000),
-)

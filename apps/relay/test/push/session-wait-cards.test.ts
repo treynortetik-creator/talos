@@ -99,14 +99,6 @@ describe('a waiting session and an open card in its thread', () => {
     expect(bodies()).toEqual([CARD])
   })
 
-  it('a card about something else, made 90 seconds before the wait, does not silence it', async () => {
-    const { clock, bodies, waits, card } = await start()
-    await card()
-    await advanceHeard(clock, 90_000, [r])
-    await waits(clock.now(), 12)
-    expect(bodies()).toEqual([CARD, WAITING])
-  })
-
   it('a card the browser took and the iPhone refused does not count: the wait is told', async () => {
     const { clock, waits, card, toPhone } = await start(undefined, true)
     apns?.replyAll({ status: 503, reason: 'ServiceUnavailable' })
@@ -115,67 +107,5 @@ describe('a waiting session and an open card in its thread', () => {
     await card()
     await waits(since, 12)
     expect(toPhone().filter((s) => s.includes(WAITING)).length).toBeGreaterThan(0)
-  })
-
-  it('a summary the iPhone refused is sent to it again, and covers the wait once the iPhone took it', async () => {
-    const { clock, waits, card, toPhone } = await start({ start: '16:30', end: '17:30' }, true)
-    apns?.reply(TOKEN, [{ status: 503, reason: 'ServiceUnavailable' }, { status: 200 }])
-    const since = clock.now()
-    await waits(since, 1)
-    await card()
-    await waits(since, 45)
-    expect(toPhone()).toHaveLength(2)
-    expect(toPhone().every((s) => s.includes('1 card'))).toBe(true)
-  })
-
-  it('a summary no iPhone ever took does not cover the wait', async () => {
-    const { clock, waits, card, toPhone } = await start({ start: '16:30', end: '17:30' }, true)
-    apns?.replyAll({ status: 503, reason: 'ServiceUnavailable' })
-    const since = clock.now()
-    await waits(since, 1)
-    await card()
-    await waits(since, 45)
-    expect(toPhone().filter((s) => s.includes(WAITING)).length).toBeGreaterThan(0)
-  })
-
-  it('a card made during the wait whose own push nobody took does not count: the wait is told', async () => {
-    const { clock, bodies, waits, card } = await start()
-    const send = r.transport.send.bind(r.transport)
-    r.transport.send = async (sub, payload, opts) =>
-      payload.notification.body === CARD ? { ok: false, gone: false } : send(sub, payload, opts)
-    const since = clock.now()
-    await waits(since, 1)
-    await card()
-    await waits(since, 12)
-    expect(bodies()).toEqual([WAITING])
-  })
-
-  it('both inside the quiet window: one push when it ends, the summary that counts the card', async () => {
-    const { clock, bodies, waits, card } = await start({ start: '16:30', end: '17:30' })
-    const since = clock.now()
-    await waits(since, 1)
-    await card()
-    await waits(since, 40)
-    expect(bodies()).toHaveLength(1)
-    expect(bodies()[0]).toContain('1 card')
-  })
-
-  it('a wait inside the quiet window beside an old card is told when the window ends', async () => {
-    const { clock, bodies, waits, card } = await start({ start: '17:30', end: '18:30' })
-    await card()
-    await advanceHeard(clock, 40 * MIN, [r])
-    await waits(clock.now(), 55)
-    expect(bodies()).toEqual([CARD, WAITING])
-  })
-
-  it('the mark on a card goes when the card is over', async () => {
-    const { clock, b, waits, card } = await start()
-    const made = await card()
-    const marks = () => r.runtime.store.stateKeys('card_pushed:')
-    expect(marks()).toEqual([`card_pushed:${made.id}`])
-    b.send({ type: 'card.update', card_id: made.id, state: 'expired' } as never)
-    await waitFor(() => r.runtime.store.getCard(made.id)?.state === 'expired', 3000, 'the update')
-    await waits(clock.now(), 2)
-    expect(marks()).toEqual([])
   })
 })

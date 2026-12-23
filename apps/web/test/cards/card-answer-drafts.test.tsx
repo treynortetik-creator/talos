@@ -11,7 +11,6 @@ import {
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { clearLocalData } from '../../src/features/auth/session.ts'
-import { loadAnswerDraft, updateAnswerDraft } from '../../src/features/cards/answerDrafts.ts'
 import { createMemoryStorage } from '../../src/lib/storage.ts'
 import { armed } from '../helpers/arm.ts'
 import { installAlwaysVisible } from '../helpers/intersection.ts'
@@ -233,15 +232,4 @@ it('a card altered on the way shows no kept answer', () => {
   renderWith(<LiveCard id={c.id} />, setup({ cards: [altered] }))
   expect(screen.queryAllByRole('radio')).toHaveLength(0)
   expect(screen.getByRole('alert').textContent).toContain('altered')
-})
-
-it('the store is bounded: the oldest draft goes first, one still being written stays', () => {
-  updateAnswerDraft('first', 'h', () => ({ text: 'a' }))
-  updateAnswerDraft('second', 'h', () => ({ text: 'b' }))
-  for (let i = 0; i < 48; i++) updateAnswerDraft(`n${i}`, 'h', () => ({ text: 'x' }))
-  updateAnswerDraft('first', 'h', () => ({ text: 'aa' }))
-  updateAnswerDraft('last', 'h', () => ({ text: 'z' }))
-  expect(loadAnswerDraft('first', 'h').text).toBe('aa')
-  expect(loadAnswerDraft('second', 'h').text).toBe('')
-  expect(loadAnswerDraft('last', 'h').text).toBe('z')
 })

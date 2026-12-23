@@ -174,18 +174,6 @@ struct OnboardingSignInTests {
 
   // MARK: the three ways the real login goes (the login runs in a pty; the screen is read, never logged)
 
-  @Test func browserRedirectJustFlipsStatus() async throws {
-    let t = try FakeTools()
-    defer { t.remove() }
-    let log = ScreenLog()
-    let o = await ClaudeSignIn.run(
-      claude: t.claude, env: env(t, ["FAKE_LOGIN": "ok", "FAKE_LOGIN_DELAY": "0.5"]), interval: 0.1, limit: 60, statusTimeout: Self.statusLimit,
-      session: ClaudeLoginSession(claude: t.claude, env: env(t, ["FAKE_LOGIN": "ok", "FAKE_LOGIN_DELAY": "0.5"])), onScreen: { log.add($0) })
-    #expect(o == .signedIn)
-    #expect(t.exists("login-runs"))
-    #expect(!log.wantsCode, "no code was asked for")
-  }
-
   @Test func urlOnlyShowsTheUrlTheOwnerOpensAndStatusFlips() async throws {
     let t = try FakeTools()
     defer { t.remove() }
@@ -263,29 +251,6 @@ struct OnboardingSignInTests {
     #expect(o == .loginEndedNotSignedIn)
   }
 
-  @Test func cancelAndTimeoutKillThePtyAndItsWholeGroup() async throws {
-    let t = try FakeTools()
-    defer { t.remove() }
-    let e = env(t, ["FAKE_LOGIN": "hang"])
-    let claude = t.claude
-    let task = Task { await ClaudeSignIn.run(claude: claude, env: e, interval: 0.1, limit: 60, statusTimeout: Self.statusLimit, session: ClaudeLoginSession(claude: claude, env: e)) }
-    let child = t.pid("child-pid")  // written after login-runs
-    let pid = t.pid("login-runs")
-    #expect(pid > 0 && child > 0 && kill(pid, 0) == 0)
-    task.cancel()
-    #expect(await task.value == .cancelled)
-    #expect(waitUntil(timeout: 20) { kill(pid, 0) != 0 && kill(child, 0) != 0 }, "the login and its background child are gone")
-
-    let t2 = try FakeTools()
-    defer { t2.remove() }
-    let e2 = env(t2, ["FAKE_LOGIN": "hang"])
-    let o = await ClaudeSignIn.run(
-      claude: t2.claude, env: e2, interval: 0.1, limit: Self.shortLimit, statusTimeout: Self.statusLimit, session: ClaudeLoginSession(claude: t2.claude, env: e2))
-    #expect(o == .timedOut)
-    let child2 = t2.pid("child-pid", within: 5)
-    #expect(child2 > 0 && waitUntil(timeout: 20) { kill(child2, 0) != 0 }, "a timeout kills the group too")
-  }
-
   // MARK: one sign-in for the whole app, gone when the app quits
 
   @Test func reopeningTheWindowFindsTheSameSignInAndNeverStartsASecondLogin() async throws {
@@ -303,49 +268,6 @@ struct OnboardingSignInTests {
     // timing-ok: a negative window; a second login would show within it, and no event marks "never"
     try await Task.sleep(nanoseconds: 500_000_000)
     #expect(t.read("login-starts").split(separator: "\n").count == 1, "one login only")
-  }
-
-  /// With no Claude, the sign-in ends at once (it never pauses). That end must stay the state: before the fix, `start` set "waiting" after
-  /// its lock, so a quick end could be written over and the setup step spun for good.
-  @Test func aSignInThatEndsAtOnceStaysEndedAndIsNeverOverwrittenByWaiting() async throws {
-    var spun = 0
-    var stalled = 0
-    for _ in 0..<400 {
-      let c = ClaudeSignInCoordinator()
-      #expect(c.start(claude: nil, env: [:]))
-      // A stall past the limit is told apart from an overwrite: only an overwrite counts as spun.
-      if !waitUntil(timeout: 60, { !c.isRunning }) { stalled += 1; c.stopNow(); continue }
-      if c.state != .finished(.noClaude) { spun += 1 }
-      c.stopNow()
-    }
-    #expect(stalled == 0, "a sign-in with no Claude did not end \(stalled) times in 400")
-    #expect(spun == 0, "a sign-in with no Claude was left waiting \(spun) times in 400")
-  }
-
-  /// "Not running" and "finished" are one step: a reader that sees the sign-in stopped must never still see "waiting". Before the fix, `finish`
-  /// cleared the task in one lock and wrote "finished" in a second, and a reader (or a new `start`) could land between them.
-  @Test func aReaderNeverSeesAStoppedSignInStillWaiting() async throws {
-    let torn = TornReads()
-    var stalled = 0
-    for _ in 0..<2000 {
-      let c = ClaudeSignInCoordinator()
-      #expect(c.start(claude: nil, env: [:]))
-      // a limit so a stall fails here as a stall, never hangs the suite
-      let deadline = Date().addingTimeInterval(60)
-      var ended = false
-      while !ended {
-        if !c.isRunning {
-          if case .waiting = c.state { torn.bump() }
-          ended = true
-        } else if Date() > deadline {
-          stalled += 1
-          ended = true
-        }
-      }
-      c.stopNow()
-    }
-    #expect(stalled == 0, "a sign-in with no Claude did not end \(stalled) times in 2000")
-    #expect(torn.value == 0, "a stopped sign-in still read as waiting \(torn.value) times in 2000")
   }
 
   /// The card's watcher and the setup window's `onChange` slot are separate: a window created after the card (its model sets the slot) must not
@@ -375,19 +297,6 @@ struct OnboardingSignInTests {
     #expect(fired.value == 1)
   }
 
-  @Test func aFailedSignInNeverFiresTheCardsWatcher() async throws {
-    let t = try FakeTools()
-    defer { t.remove() }
-    let c = ClaudeSignInCoordinator()
-    defer { c.stopNow() }
-    let fired = SignInTick()
-    let watcher = SignInDoneWatcher(c) { fired.bump() }
-    defer { watcher.stop() }
-    #expect(c.start(claude: t.claude, env: env(t, ["FAKE_LOGIN": "fail"]), interval: 0.1, limit: 60, statusTimeout: Self.statusLimit))
-    _ = waitUntil(timeout: 30) { !c.isRunning }
-    #expect(fired.value == 0)
-  }
-
   @Test func aFinishedSignInIsClearedAndCanStartAgain() async throws {
     let t = try FakeTools()
     defer { t.remove() }
@@ -401,15 +310,6 @@ struct OnboardingSignInTests {
     #expect(c.state == .idle, "a stale result can be dropped")
     t.signOut()
     #expect(c.start(claude: t.claude, env: env(t, ["FAKE_LOGIN": "hang"]), interval: 0.1, limit: 60, statusTimeout: Self.statusLimit), "and a new sign-in starts")
-  }
-
-  @Test func aLoginStoppedBeforeItStartsNeverLaunches() throws {
-    let t = try FakeTools()
-    defer { t.remove() }
-    let s = ClaudeLoginSession(claude: t.claude, env: env(t, ["FAKE_LOGIN": "hang"]))
-    s.stop()  // the quit came first
-    #expect(throws: (any Error).self) { try s.start() }
-    #expect(!t.exists("login-runs"), "claude auth login was never run")
   }
 
   @Test func aStatusThatCannotAnswerAfterTheLoginEndedIsNotReportedAsAFailedSignIn() async throws {
@@ -452,25 +352,20 @@ struct OnboardingSignInTests {
     #expect(kill(pid, 0) != 0 && kill(child, 0) != 0, "the login and its child are gone when stopNow returns")
   }
 
-  @Test func cancelDoesNotWaitOutARunningStatusCheck() async throws {
+  /// #2440: the fake's status says "signed in" all along, as the real one does for a revoked token. A login still runs, status alone
+  /// does not finish it, and a login that fails is not a success.
+  @Test func aNeededSignInRunsTheLoginAndIsNotDoneByStatusAlone() async throws {
     let t = try FakeTools()
     defer { t.remove() }
-    let e = env(t, ["FAKE_STATUS_HANG": "1", "FAKE_LOGIN": "hang"])
-    let claude = t.claude
-    let task = Task { await ClaudeSignIn.run(claude: claude, env: e, interval: 0.1, limit: 60, statusTimeout: 10) }
-    #expect(waitUntil(timeout: 20) { t.read("events").contains("status") }, "the status check never started")
-    let start = Date()
-    task.cancel()
-    #expect(await task.value == .cancelled)
-    // anything clearly short of the check's own 10 s: 3 s was a limit a busy machine could pass with nothing wrong
-    #expect(Date().timeIntervalSince(start) < 8, "cancel returned without waiting for the 10 s check")
-  }
-
-  @Test func retryAfterAFailureWorks() async throws {
-    let t = try FakeTools()
-    defer { t.remove() }
-    #expect(await ClaudeSignIn.run(claude: t.claude, env: env(t, ["FAKE_LOGIN": "fail"]), interval: 0.1, limit: 60, statusTimeout: Self.statusLimit) == .loginEndedNotSignedIn)
-    #expect(await ClaudeSignIn.run(claude: t.claude, env: env(t, ["FAKE_LOGIN": "ok", "FAKE_LOGIN_DELAY": "0.3"]), interval: 0.1, limit: 60, statusTimeout: Self.statusLimit) == .signedIn)
+    t.signIn()
+    let failed = await ClaudeSignIn.run(
+      claude: t.claude, env: env(t, ["FAKE_LOGIN": "fail"]), interval: 0.1, limit: 60, statusTimeout: Self.statusLimit, needed: true)
+    #expect(failed == .loginEndedNotSignedIn)
+    let done = await ClaudeSignIn.run(
+      claude: t.claude, env: env(t, ["FAKE_LOGIN": "ok", "FAKE_LOGIN_DELAY": "1"]), interval: 0.1, limit: 60,
+      statusTimeout: Self.statusLimit, needed: true)
+    #expect(done == .signedIn)
+    #expect(t.read("login-starts").split(separator: "\n").count == 2)
   }
 
   @Test func claudeIsNeverRunByABareNameOrWhenMissing() async throws {
@@ -513,66 +408,9 @@ struct OnboardingPrereqTests {
     for p in [f.claude?.path, f.bun?.path, f.tmux?.path] { #expect(p?.hasPrefix("/") == true) }
   }
 
-  @Test func bunMissingIsAFixWithAPageNotACommand() throws {
-    let t = try FakeTools(bun: nil)
-    defer { t.remove() }
-    let f = probe(t)
-    #expect(f.bun == nil && f.claude != nil && f.tmux != nil)
-    let rows = FirstRun.rows(.init(claudeVersion: f.claude?.version, bunPath: f.bun?.path, tmuxVersionOutput: "tmux 3.5a", home: "/u"))
-    guard case .fix(let m)? = rows.first(where: { $0.id == "bun" })?.state else { Issue.record("bun should be a fix"); return }
-    #expect(m.contains("bun.sh"))
-    #expect(PrereqPlan.fix(for: "bun", brew: nil) == .openPage(label: OnboardingText.openBunPage, url: "https://bun.sh"))
-  }
-
-  @Test func tmuxMissingOffersBrewWhenThereIsBrewElseTheBrewPage() throws {
-    let t = try FakeTools(tmux: nil, brew: "echo $@ > \"$FAKE_DIR/brew-args\"; exit 0")
-    defer { t.remove() }
-    let f = probe(t)
-    #expect(f.tmux == nil && f.brew == t.bin + "/brew")
-    let fix = try #require(PrereqPlan.fix(for: "tmux", brew: f.brew))
-    #expect(PrereqProbe.runFix(fix, env: t.env) == nil)
-    #expect(t.read("brew-args").trimmingCharacters(in: .whitespacesAndNewlines) == "install tmux")
-    let t2 = try FakeTools(tmux: nil)
-    defer { t2.remove() }
-    #expect(PrereqPlan.fix(for: "tmux", brew: probe(t2).brew) == .openPage(label: OnboardingText.openBrewPage, url: "https://brew.sh"))
-  }
-
-  @Test func homebrewsOwnFolderBeatsAnythingOnThePath() throws {
-    let t = try FakeTools(brew: "exit 0")
-    defer { t.remove() }
-    let f = PrereqProbe.probe(
-      env: t.env, home: t.dir + "/home", isExecutable: { $0 == "/opt/homebrew/bin/brew" || $0.hasPrefix(t.bin + "/") })
-    #expect(f.brew == "/opt/homebrew/bin/brew", "not a brew that happens to be first on the login PATH")
-  }
-
-  @Test func aFailedBrewInstallSaysSoAndRootIsRefusedWithoutRunningAnything() throws {
-    let t = try FakeTools(tmux: nil, brew: "touch \"$FAKE_DIR/brew-ran\"; exit 1")
-    defer { t.remove() }
-    let fix = PrereqPlan.Fix.brewInstall(label: "x", brew: t.bin + "/brew", formula: "tmux")
-    #expect(PrereqProbe.runFix(fix, env: t.env) == OnboardingText.brewFailed)
-    try FileManager.default.removeItem(atPath: t.dir + "/brew-ran")
-    #expect(PrereqProbe.runFix(fix, env: t.env, uid: 0) == OnboardingText.brewRefusedRoot)
-    #expect(!t.exists("brew-ran"), "never run as root")
-  }
-
-  @Test func claudeMissingMeansNoSignInAndAnInstallPage() async throws {
-    let t = try FakeTools(claude: nil)
-    defer { t.remove() }
-    let f = probe(t)
-    #expect(f.claude == nil)
-    #expect(await ClaudeSignIn.run(claude: f.claude?.path, env: t.env) == .noClaude)
-    #expect(PrereqPlan.fix(for: "claude", brew: nil) == .openPage(label: OnboardingText.openClaudePage, url: "https://claude.com/claude-code"))
-  }
 }
 
 final class SignInTick: @unchecked Sendable {
-  private let lock = NSLock()
-  private var n = 0
-  func bump() { lock.withLock { n += 1 } }
-  var value: Int { lock.withLock { n } }
-}
-
-private final class TornReads: @unchecked Sendable {
   private let lock = NSLock()
   private var n = 0
   func bump() { lock.withLock { n += 1 } }

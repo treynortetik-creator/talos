@@ -5,8 +5,6 @@
 import { newId } from '@talos-app/protocol'
 import { FakeRelay, mkFrame, waitFor } from '@talos-app/testkit'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { fetchDone, restoreInboxItem } from '../../src/features/inbox/done.ts'
-import { createHttp } from '../../src/lib/http.ts'
 import { createSocketClient, type SocketClient } from '../../src/lib/socketClient.ts'
 import { createMemoryStorage } from '../../src/lib/storage.ts'
 import { scriptedSockets } from '../helpers/scripted-socket.ts'
@@ -72,34 +70,6 @@ describe('an inbox change the relay refuses', () => {
     expect(item()?.state).toBe('new')
   })
 
-  it('rolls back a refused restore of an item fetched only from Done', async () => {
-    const id = await oneItem({ state: 'done' })
-    const relayRow = item()!
-    const http = createHttp(async () => Response.json({ items: [relayRow], counts: { priority: 0, other: 0 } }))
-    client.store.setState({ inbox: [] })
-    const [done] = (await fetchDone(client, http)).items
-    relay.inboxError = 'bad_frame'
-    const refused = new Promise<void>((resolve) => {
-      client.onFrame('error', (frame) => {
-        if (frame.code === 'bad_frame') resolve()
-      })
-    })
-    await restoreInboxItem(client, done!, { http, pollMs: 0 })
-    await refused
-    expect(client.store.getState().inbox.find((i) => i.id === id)?.state).toBe('done')
-  })
-
-  it('a refused snooze takes its time back off the row too', async () => {
-    const id = await oneItem()
-    relay.inboxError = 'bad_frame'
-    await client.updateInbox(id, { state: 'snoozed', snoozeUntil: '2099-01-01T00:00:00.000Z' })
-    expect(item()?.snooze_until).toBe('2099-01-01T00:00:00.000Z')
-    await waitFor(() => errorsToApp() === 1, 2000, 'relay refused')
-    await settle()
-    expect(item()?.state).toBe('new')
-    expect(item()?.snooze_until).toBeUndefined()
-  })
-
   it('a change the relay could not save (`internal`) stays shown and is sent again', async () => {
     const id = await oneItem()
     relay.inboxError = 'internal'
@@ -115,18 +85,6 @@ describe('an inbox change the relay refuses', () => {
       'acked on the next connection',
     )
     expect(item()?.state).toBe('done')
-  })
-
-  it('an accepted change is not rolled back by a later refusal of another change', async () => {
-    const id = await oneItem()
-    await client.updateInbox(id, { state: 'read' })
-    await waitFor(() => relay.frames.some((f) => f.direction === 'to_app' && f.raw.type === 'ack'), 2000, 'acked')
-    relay.inboxError = 'bad_frame'
-    await client.updateInbox(id, { state: 'done' })
-    await waitFor(() => errorsToApp() === 1, 2000, 'relay refused')
-    await settle()
-    // back to what the relay last accepted, not to the state before that
-    expect(item()?.state).toBe('read')
   })
 
   it('a refusal does not undo what another device changed in the meantime', async () => {

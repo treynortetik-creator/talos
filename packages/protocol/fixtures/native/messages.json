@@ -699,6 +699,70 @@
         "additionalProperties": false
       }
     },
+    "controls_view": {
+      "sample": {
+        "type": "controls_view",
+        "rects": [
+          {
+            "x": 900,
+            "y": 600,
+            "width": 60,
+            "height": 24
+          }
+        ]
+      },
+      "json_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "controls_view"
+          },
+          "rects": {
+            "maxItems": 400,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "x": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 20000
+                },
+                "y": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 20000
+                },
+                "width": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 20000
+                },
+                "height": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 20000
+                }
+              },
+              "required": [
+                "x",
+                "y",
+                "width",
+                "height"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "type",
+          "rects"
+        ],
+        "additionalProperties": false
+      }
+    },
     "pick_folder": {
       "sample": {
         "type": "pick_folder",

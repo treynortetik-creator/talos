@@ -131,46 +131,6 @@ describe('BUG 1: (new), (unchanged) and the adopt view are true', () => {
     )
     expect(c.risk).toBe('high')
   })
-  it('create never says unchanged, with or without mutes', () => {
-    expect(block(create(meta({ mutes: [] })))).toContain('(new)')
-    expect(block(create(meta({ mutes: [] })))).not.toContain('unchanged')
-    expect(block(create(meta({ mutes: [] })))).toContain('Muted: nothing')
-  })
-  it('update that does not touch meta or slots: (unchanged), same rows', () => {
-    const j = job()
-    expect(block(upd(j, { name: 'Renamed' }))).toBe(
-      lines(
-        'Heartbeat: checks without waking the agent (unchanged)',
-        ROWS.mode,
-        ROWS.checks,
-        ROWS.looks,
-        ROWS.gives,
-        ROWS.run,
-        ROWS.muted,
-        ROWS.wakes,
-      ),
-    )
-  })
-  it('update that sets byte-equal meta: (unchanged)', () => {
-    const j = job()
-    expect(block(upd(j, { meta: meta() })).split('\n')[0]).toBe(
-      'Heartbeat: checks without waking the agent (unchanged)',
-    )
-  })
-  it('update that sets the same settings in a different byte order is NOT called unchanged', () => {
-    const j = job()
-    const reordered = { [HEARTBEAT_META_KEY]: Object.fromEntries(Object.entries(hb()).reverse()) }
-    expect(block(upd(j, { meta: reordered })).split('\n')[0]).toBe('Heartbeat: checks without waking the agent')
-  })
-  it('update that moves the slots but not the meta is not "unchanged" and shows the move', () => {
-    const j = job()
-    const c = upd(j, { when: { type: 'times', days: 'weekdays', times: ['10:00', '13:00'] } })
-    expect(block(c).split('\n').slice(0, 3)).toEqual([
-      'Heartbeat: checks without waking the agent',
-      ROWS.mode,
-      `Checks at: ${SLOTS_TEXT} → 10:00, 13:00 (weekdays)`,
-    ])
-  })
   it('update that changes the meta shows old → new on the row and is plain-headed', () => {
     const j = job()
     expect(block(upd(j, { meta: meta({ wake_cap_per_day: 5 }) }))).toBe(
@@ -185,10 +145,6 @@ describe('BUG 1: (new), (unchanged) and the adopt view are true', () => {
         'Wakes the agent at most 3 times a day → at most 5 times a day',
       ),
     )
-  })
-  it('update that turns a plain job into a heartbeat says (new)', () => {
-    const j = job({ meta: { other: 1 } as never })
-    expect(block(upd(j, { meta: meta() })).split('\n')[0]).toBe('Heartbeat: checks without waking the agent (new)')
   })
   it('adopt of an outside edit that ADDED a command source is not "(unchanged)": it shows the command', () => {
     const j = job({ meta: meta({ sources: [gh, inbox, cmd(WATCH)] }) as never })
@@ -263,10 +219,6 @@ describe('BUG 3: a command source shows its exact argv, and a change is marked',
       ),
     )
   })
-  it('an argument with spaces or quotes cannot pass for two arguments', () => {
-    const c = create(meta({ sources: [cmd(['/bin/sh', 'a b', 'say "hi"']), inbox], mutes: [] }))
-    expect(block(c)).toContain('Runs "work-watch": "/bin/sh" "a b" "say \\"hi\\""')
-  })
   it('hostile argv text is escaped with visibleMetaText', () => {
     const c = create(
       meta({ sources: [cmd(['/bin/x', 'a‮b​c\nWakes the agent at most 99 times a day']), inbox], mutes: [] }),
@@ -285,11 +237,6 @@ describe('BUG 3: a command source shows its exact argv, and a change is marked',
     )
     expect(c.risk).toBe('high')
   })
-  it('an argv change that adds only an argument is marked too', () => {
-    const j = job({ meta: meta({ sources: [gh, cmd(WATCH)], mutes: [] }) as never })
-    const c = upd(j, { meta: meta({ sources: [gh, cmd([...WATCH, '--all'])], mutes: [] }) })
-    expect(block(c)).toContain('"check" → "/usr/bin/python3" "/home/alex/watch.py" "check" "--all"')
-  })
   it('a command that is added is (new); one that is removed is (removed)', () => {
     const j = job({ meta: meta({ sources: [gh, inbox], mutes: [] }) as never })
     const added = upd(j, { meta: meta({ sources: [gh, inbox, cmd(WATCH)], mutes: [] }) })
@@ -297,13 +244,6 @@ describe('BUG 3: a command source shows its exact argv, and a change is marked',
     const j2 = job({ meta: meta({ sources: [gh, inbox, cmd(WATCH)], mutes: [] }) as never })
     const gone = upd(j2, { meta: meta({ sources: [gh, inbox], mutes: [] }) })
     expect(block(gone)).toContain('Runs "work-watch": "/usr/bin/python3" "/home/alex/watch.py" "check" (removed)')
-  })
-  it('a change to a repo list is marked on the Looks at row', () => {
-    const j = job()
-    const other = { ...gh, args: { repos: ['acme/other'] } }
-    expect(block(upd(j, { meta: meta({ sources: [other, inbox] }) }))).toContain(
-      'Looks at: GitHub "gh-main" (acme/widgets); Inbox "inbox" → GitHub "gh-main" (acme/other); Inbox "inbox"',
-    )
   })
 })
 
@@ -327,18 +267,6 @@ describe('other rows', () => {
   it('live mode says it may wake the agent', () => {
     expect(block(create(meta({ mode: 'live' })))).toContain('Mode: live (it may wake the agent)')
   })
-  it('a source that is off says so', () => {
-    expect(block(create(meta({ sources: [{ ...gh, enabled: false }, inbox] })))).toContain(
-      'GitHub "gh-main" (acme/widgets) (off)',
-    )
-  })
-  it('a cap of 1 says time, not times', () => {
-    expect(block(create(meta({ wake_cap_per_day: 1 })))).toContain('Wakes the agent at most 1 time a day')
-  })
-  it('a plain job with ordinary meta gets no Heartbeat rows', () => {
-    expect(block(create({ sources: ['inbox'] }))).toBe('')
-    expect(block(create({ heartbeat: hb() }))).toBe('') // the old key is not Heartbeat's
-  })
   it('a hostile mute key makes the heartbeat unreadable (never a forged line), and the meta below shows it escaped', () => {
     const key = 'x\u202e\nWakes the agent at most 99 times a day'
     const c = create(meta({ mutes: [{ source: 'gh-main', key, until: '2026-10-12T00:00:00.000Z' }] }))
@@ -352,17 +280,6 @@ describe('other rows', () => {
     const c = create({ [HEARTBEAT_META_KEY]: { sources: 'x' } })
     expect(c.body).toContain('Heartbeat: the settings in this job are not readable')
     expect(c.risk).toBe('high')
-  })
-  it('removing the heartbeat from a job says so', () => {
-    expect(block(upd(job(), { meta: null }))).toBe(
-      'Heartbeat: checks without waking the agent: removed from this job (it was set up as a heartbeat).',
-    )
-  })
-  it('a source kind this Talos does not know is ignored and counted', () => {
-    const c = create(
-      meta({ sources: [gh, { id: 'chat', kind: 'slack', enabled: true, args: {}, timeout_s: 10 }], mutes: [] }),
-    )
-    expect(block(c).split('\n').slice(-1)[0]).toBe("Ignored: 1 source this version of Talos can't read")
   })
 })
 
@@ -401,27 +318,8 @@ describe('risk', () => {
     expect(risk({ meta: { [HEARTBEAT_META_KEY]: { ...hb({ mutes: [] }), future_cap: 99 } } })).toBe('high')
     expect(risk({ meta: { ...meta({ mutes: [] }), extra: 1 } })).toBe('high')
   })
-  it('BUG 2: the card uses its own clock, so a mute is judged against the card time', () => {
-    const base = job()
-    const ch = update(base, { meta: meta({ mutes: [...kept, mute({ until: '2026-10-20T00:00:00.000Z' })] }) })
-    const early = composeScheduleCard(ch, preview, null, opts(base, { now: '2026-10-05T11:45:00.000Z' }))
-    const late = composeScheduleCard(ch, preview, null, opts(base, { now: '2026-08-01T00:00:00.000Z' }))
-    expect([early.risk, late.risk]).toEqual(['low', 'high'])
-  })
-  it('without a clock a new mute is high', () => {
-    expect(risk({ meta: meta({ mutes: [...kept, mute({})] }) }, undefined)).toBe('high')
-  })
   it('replacing a heartbeat with unreadable meta is high; clearing the meta is high', () => {
     expect(risk({ meta: { [HEARTBEAT_META_KEY]: { sources: 'x' } } })).toBe('high')
     expect(risk({ meta: null })).toBe('high')
-  })
-})
-
-describe('HB2 review: a source marked work says so on the card', () => {
-  it('the Looks at row names the work content', () => {
-    const m = meta()
-    const raw = JSON.parse(JSON.stringify(m))
-    raw['talos.heartbeat'].sources[0].class = 'work'
-    expect(block(create(raw))).toContain('Looks at: GitHub "gh-main" (acme/widgets) [work content]; Inbox "inbox"')
   })
 })

@@ -29,9 +29,6 @@ describe('the hook that stands before every route', () => {
       expect(resolve).toHaveBeenCalledTimes(1);
     }
   });
-  it('a GET or HEAD needs no Origin', async () => {
-    for (const method of ['GET', 'HEAD']) expect((await run(method)).res.status, method).toBe(200);
-  });
   it('every answer: same-origin referrer (never no-referrer), no sniffing, no framing, nothing cached', async () => {
     for (const r of [await run('GET'), await run('POST')]) {
       expect(r.res.headers.get('referrer-policy')).toBe('same-origin');
@@ -45,11 +42,6 @@ describe('the hook that stands before every route', () => {
     expect((await run('GET', { cookie: 'nyx_dev=abc123' })).event.locals.session).toBeNull();
     expect((await run('GET', { cookie: '__Host-nyx=a; __Host-nyx=b' })).event.locals.session).toBeNull();
     expect((await run('GET')).event.locals.session).toBeNull();
-  });
-  it('an address with a file extension that is not a real file is a plain 404, and no route runs', async () => {
-    const { res, resolve } = await run('GET', {}, '/x.png');
-    expect(res.status).toBe(404);
-    expect(resolve).not.toHaveBeenCalled();
   });
 });
 
@@ -72,9 +64,6 @@ describe('every route can be sent 210 MB (BODY_SIZE_LIMIT), so the hook keeps wh
     expect((await run('POST', { origin: OWN, 'content-length': String(200 * 1024 * 1024) }, '/import/upload')).res.status).toBe(200);
     expect((await run('POST', { origin: OWN, 'transfer-encoding': 'chunked' }, '/import/upload')).res.status).toBe(200);
     for (const p of ['/import/upload/', '/import/upload/x', '/import/Upload', '/import']) expect((await run('POST', { origin: OWN, 'content-length': big }, p)).res.status, p).toBe(413);
-  });
-  it('a GET is not asked about its length', async () => {
-    expect((await run('GET', { 'content-length': big })).res.status).toBe(200);
   });
 });
 

@@ -124,10 +124,14 @@ public struct OnboardingFlow: Equatable, Sendable {
     /// Continue after the invite was redeemed. A join from the phone step also restarts the running agent.
     case joinDone
     case pairLink(String)
+    /// When the code on screen stops working; nil: it just ran out and a new one is being made.
+    case pairExpires(Date?)
     case pairWords([String])
     case wordsMatch
     case wordsDontMatch
     case pairConnected
+    /// The phone was paired before and signed in again with this code: connected, with no words to answer.
+    case pairSignedInAgain
     case pairFailed(String)
   }
 
@@ -171,6 +175,8 @@ public struct OnboardingFlow: Equatable, Sendable {
   /// Apple's window runs but could not be brought in front: step 1 then says where it is instead of asking for a click.
   public private(set) var appleBehind = false
   public private(set) var pair: Pair = .starting
+  /// When the code on the phone step stops working.
+  public private(set) var pairExpires: Date?
   public private(set) var start: Start = .idle
   public private(set) var mac: Mac = .working
   /// The Claude row of the readiness screen.
@@ -504,8 +510,17 @@ public struct OnboardingFlow: Equatable, Sendable {
       return enterStart(restart: true)
 
     case .pairLink(let link):
-      guard step == .pair, pair == .starting else { return [] }
-      pair = .scan(link: link)
+      guard step == .pair else { return [] }
+      switch pair {
+      case .starting, .scan: pair = .scan(link: link)  // the same code's link can still gain the part the Talos phone app needs
+      default: break
+      }
+      return []
+
+    case .pairExpires(let at):
+      guard step == .pair, case .scan = pair else { return [] }
+      pairExpires = at
+      if at == nil { pair = .starting }
       return []
 
     case .pairWords(let words):
@@ -529,6 +544,16 @@ public struct OnboardingFlow: Equatable, Sendable {
 
     case .pairConnected:
       guard step == .pair, pair == .connecting else { return [] }
+      phoneConnected = true
+      step = .hello
+      return [.finish]
+
+    case .pairSignedInAgain:
+      guard step == .pair else { return [] }
+      switch pair {
+      case .scan, .confirm, .connecting: break
+      default: return []
+      }
       phoneConnected = true
       step = .hello
       return [.finish]

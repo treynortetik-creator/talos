@@ -239,10 +239,29 @@ export class PeerService {
         return no(
           `Not sent: that message came from ${rec.peer}. Work a linked agent asked for goes back to ${rec.peer} only, never on to ${peer}.`,
         )
-      if (rec.label === 'RESULT') return no('Not sent: a RESULT expects no reply.')
-      chain = rec.chain + 1
-      if (chain > PEER_CHAIN_MAX)
-        return no(`Not sent: this exchange has gone back and forth ${rec.chain} times; ask the owner.`)
+      let reached = rec.chain
+      let limit = PEER_CHAIN_MAX
+      if (rec.label === 'RESULT') {
+        // a RESULT ends the reply chain; only the lead of the job it closes goes on, and only with a new TASK
+        const own = this.ledger.ownJobOf(rec)
+        if (!own)
+          return no(
+            `Not sent: a RESULT expects no reply, and this one closes no job this Talos has on record as its own peer_send TASK to ${peer}. ${taint ? 'If there is new work, ask the owner; once they answer here,' : 'If there is new work,'} send a TASK without in_reply_to.`,
+          )
+        if (a.label !== 'TASK')
+          return no(
+            'Not sent: a RESULT expects no reply. If there is more work on this job, send it as a new request with label TASK; otherwise send nothing.',
+          )
+        // counted from the furthest message received or sent on the whole job, so no RESULT, whichever message it names, starts it again
+        reached = Math.max(reached, own.chain)
+        limit = PEER_CHAIN_MAX - 1 // a new TASK has to leave a step for its answer
+      }
+      chain = reached + 1
+      // the owner's word ends the taint, and only then does a message without in_reply_to start a new exchange
+      if (chain > limit)
+        return no(
+          `Not sent: this exchange has gone back and forth ${reached} times; ask the owner; once they answer here, send ${rec.label === 'RESULT' ? 'a TASK' : 'it'} without in_reply_to.`,
+        )
       fromTask = true
     }
     const message = draft(chain, fromTask, id)

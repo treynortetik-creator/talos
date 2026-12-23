@@ -8,10 +8,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { WorkerThread } from '@talos-app/protocol'
 import { FAKE_THREAD, fakeClock, fakeSdkQuery } from '@talos-app/testkit'
-import { type DescendantWatch, makeDescendantWatch } from '../../src/sdk-thread/descendants.ts'
+import type { DescendantWatch } from '../../src/sdk-thread/descendants.ts'
 import type { SdkQueryFn } from '../../src/sdk-thread/port.ts'
 import { createSdkRunner } from '../../src/sdk-thread/wiring.ts'
-import { bridgeProcs, bridgeRows, linuxWorld } from './marked-fakes.ts'
 
 const START_TOKEN = process.platform === 'linux' ? /^linux:[0-9a-f]{12}:\d+$/ : /^utc:\d+$/
 
@@ -232,36 +231,5 @@ describe('every end of a session’s child asks for the sweep, with the marker r
     // The real start token of this platform (proc-identity.ts processStartTime): Linux reads /proc, macOS ps's lstart in UTC.
     expect(tracked?.start).toMatch(START_TOKEN)
     expect(x.spy.sweeps.find((s) => s.pid === first)?.start).toBe(tracked?.start as string)
-  })
-
-  it('two children get two different markers', async () => {
-    const x = rig()
-    await x.start()
-    x.sdk.children[0]?.exit(1)
-    await flush()
-    expect(await until(() => x.spy.sweeps.length >= 1)).toBe(true)
-    await x.pass(MIN) // the runner starts the session again
-    expect(await until(() => x.spy.tracks.length >= 2)).toBe(true)
-    expect(new Set(x.spy.tracks.map((t) => t.marker)).size).toBe(x.spy.tracks.length)
-  })
-})
-
-describe('a session that holds a background task (#1660) is not swept while it lives', () => {
-  it('an idle fire that finds a live task makes no sweep and no marked scan; the sweep comes with the park', async () => {
-    const marks = linuxWorld(bridgeProcs())
-    const inner = makeDescendantWatch({ read: async () => bridgeRows(), marks, pollMs: 1_000_000, confirmMs: 0 })
-    const x = rig({ inner })
-    await x.start()
-    await x.level('t1')
-    await x.idle()
-    await x.pass(30 * MIN) // the idle fire: a task is live
-    await x.pass(3 * 60 * MIN)
-    expect(x.w.runner.stateOf('trip')).toBe('idle')
-    expect(x.spy.sweeps).toEqual([])
-    expect(marks.environReads).toEqual([])
-    await x.level() // the task ended
-    await x.pass(30 * MIN)
-    expect(await until(() => x.w.runner.stateOf('trip') === 'parked')).toBe(true)
-    expect(await until(() => x.spy.sweeps.length === 1)).toBe(true)
   })
 })

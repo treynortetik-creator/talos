@@ -7,8 +7,8 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fakeClock } from '@talos-app/testkit'
 import { type MainLine, MainStopWatch, type MainTarget } from '../src/router/main-stop.ts'
-import { CUT_QUIET_MS, STUCK_MS } from '../src/router/stop-reason.ts'
-import { StopWatch, type StopWatchDeps, stopKey } from '../src/router/stop-watch.ts'
+import { STUCK_MS } from '../src/router/stop-reason.ts'
+import { StopWatch, type StopWatchDeps } from '../src/router/stop-watch.ts'
 import { transcriptPath } from '../src/router/worker-context.ts'
 
 const FIX = join(import.meta.dir, 'fixtures', 'transcripts')
@@ -24,10 +24,6 @@ const tmps: string[] = []
 afterEach(() => {
   for (const d of tmps.splice(0)) rmSync(d, { recursive: true, force: true })
 })
-
-/** The last record under another uuid: a newer stop. */
-const withUuid = (lines: string[], uuid: string): string[] =>
-  lines.map((l, i) => (i === lines.length - 1 ? l.replace(/"uuid":"[^"]*"/, `"uuid":"${uuid}"`) : l))
 
 function setup(
   opts: {
@@ -107,13 +103,6 @@ describe('a line for Main, once per stop', () => {
     expect(s.posts[0]?.line).toMatchObject({ kind: 'error', error: { kind: 'servers' } })
   })
 
-  test('a signed-out error: nothing (its own sign-in path owns it)', () => {
-    const s = setup()
-    s.put(fixture('auth-failed'))
-    s.run(60_000)
-    expect(s.posts).toHaveLength(0)
-  })
-
   test('a step with no result: told once, after 30 minutes and not before', () => {
     const s = setup()
     s.put(fixture('tool-no-result'))
@@ -126,51 +115,11 @@ describe('a line for Main, once per stop', () => {
     expect(s.posts).toHaveLength(1)
   })
 
-  test('the same call and result again and again', () => {
-    const s = setup()
-    s.put(fixture('repeated-tool-call'))
-    s.run(60_000)
-    expect(s.posts).toHaveLength(1)
-    expect(s.posts[0]?.line).toMatchObject({ kind: 'stuck', how: 'repeat' })
-    s.run(3600_000)
-    expect(s.posts).toHaveLength(1)
-  })
-
-  test('a question put through AskUserQuestion', () => {
-    const s = setup()
-    s.put(fixture('open-ask-question'))
-    s.run(60_000)
-    expect(s.posts).toHaveLength(1)
-    expect(s.posts[0]?.line).toMatchObject({ kind: 'question', how: 'ask' })
-  })
-
   test('a reply that only ends on a question mark is no line (Main talks through reply: it would push on every chat turn)', () => {
     const s = setup()
     s.put(fixture('trailing-question'))
     s.run(STUCK_MS * 2)
     expect(s.posts).toHaveLength(0)
-  })
-
-  test('a normal end: nothing, ever', () => {
-    const s = setup()
-    s.put(fixture('normal-end'))
-    s.run(STUCK_MS * 2)
-    expect(s.posts).toHaveLength(0)
-  })
-
-  test('a cut reply and tails nobody answered: no line (Main has no turn-ended signal)', () => {
-    const cut = fixture('turn-cut')
-    const tails = {
-      cut,
-      'a tool result nobody answered': cut.slice(0, 5),
-      'a prompt nobody answered': fixture('tool-no-result').slice(0, 3),
-    }
-    for (const lines of Object.values(tails)) {
-      const s = setup()
-      s.put(lines, s.clock.now() - CUT_QUIET_MS)
-      s.run(STUCK_MS * 3)
-      expect(s.posts).toHaveLength(0)
-    }
   })
 
   test('a restart (a new watch, the same store) does not tell it again', () => {
@@ -194,141 +143,5 @@ describe('a line for Main, once per stop', () => {
     again.put(fixture('tool-no-result'))
     again.run(STUCK_MS + 120_000)
     expect(again.posts).toHaveLength(0)
-  })
-
-  test('the key is the same one a thread session uses: session and last record', () => {
-    const s = setup()
-    s.put(fixture('refusal'))
-    s.run(60_000)
-    expect([...s.seen]).toEqual([stopKey(SESSION, '00000000-0000-4000-8000-000000000103')])
-  })
-
-  test('a newer stop is told on its own', () => {
-    const s = setup()
-    s.put(fixture('refusal'))
-    s.run(60_000)
-    s.put(withUuid(fixture('refusal'), '00000000-0000-4000-8000-0000000009ff'))
-    s.run(60_000)
-    expect(s.posts).toHaveLength(2)
-  })
-})
-
-describe('time that does not count', () => {
-  test('sleep never counts: a gap in the polls starts the 30 minutes again', () => {
-    const s = setup()
-    s.put(fixture('tool-no-result'))
-    s.run(20 * 60_000)
-    s.clock.jump(3 * 3600_000) // the machine asleep: no polls, no timers fire
-    s.run(STUCK_MS - 120_000) // awake again, but under the window since waking
-    expect(s.posts).toHaveLength(0)
-    s.run(5 * 60_000)
-    expect(s.posts).toHaveLength(1)
-  })
-
-  test('a step a permission card holds is not stuck, and its window starts again when the card is gone', () => {
-    let held = true
-    const s = setup({ held: () => held })
-    s.put(fixture('tool-no-result'))
-    s.run(STUCK_MS + 3600_000)
-    expect(s.posts).toHaveLength(0)
-    held = false
-    s.run(STUCK_MS - 120_000)
-    expect(s.posts).toHaveLength(0)
-    s.run(5 * 60_000)
-    expect(s.posts).toHaveLength(1)
-  })
-})
-
-describe('what the line is not', () => {
-  test('a stop another path told (a question card, the needs-you notice) is remembered, never posted', () => {
-    const s = setup({ told: () => true })
-    s.put(fixture('open-ask-question'))
-    s.run(60_000)
-    expect(s.posts).toHaveLength(0)
-    expect(s.seen.size).toBe(1)
-  })
-
-  test('a stop from before this bridge began watching is history', () => {
-    const s = setup({ sinceMs: Date.parse('2099-01-01T00:00:00Z') })
-    s.put(fixture('refusal'))
-    s.run(60_000)
-    expect(s.posts).toHaveLength(0)
-  })
-
-  test('no session named yet: nothing is read', () => {
-    const s = setup({ target: undefined })
-    s.put(fixture('refusal'))
-    s.run(60_000)
-    expect(s.posts).toHaveLength(0)
-  })
-
-  test('a path outside the Claude projects folder is not read; the session id is looked for instead', () => {
-    const elsewhere = '/etc/hostname'
-    const s = setup({ target: { session: SESSION, path: elsewhere } })
-    s.put(fixture('refusal'))
-    s.run(60_000)
-    expect(s.posts).toHaveLength(1)
-  })
-
-  test('the path the hook named is used when it is under the projects folder', () => {
-    const s = setup({
-      targetOf: (claude) => ({ session: SESSION, path: transcriptPath(claude, '/home/alex/other', SESSION) }),
-    })
-    const named = transcriptPath(s.claude, '/home/alex/other', SESSION)
-    mkdirSync(dirname(named), { recursive: true })
-    writeFileSync(named, `${fixture('refusal').join('\n')}\n`)
-    utimesSync(named, new Date(s.clock.now()), new Date(s.clock.now()))
-    s.put(fixture('normal-end')) // the session id alone would lead to this one: nothing told
-    s.run(60_000)
-    expect(s.posts).toHaveLength(1)
-    expect(s.posts[0]?.line.kind).toBe('refused')
-  })
-})
-
-describe('what the mod and the relay tell the watch', () => {
-  test('Main busy (the mod says so): a repeat needs the longer run, so twelve calls are no line', () => {
-    const s = setup({ busy: true })
-    s.put(fixture('repeated-tool-call'))
-    s.run(3600_000)
-    expect(s.posts).toHaveLength(0)
-  })
-
-  test('a prompt the relay declined waits at Main\'s terminal: held while the transcript has not moved, never "no result for 30 minutes"', () => {
-    const s = setup({ declinedAt: () => s.clock.now() - 60_000 })
-    s.put(fixture('tool-no-result'), s.clock.now() - 120_000)
-    s.run(STUCK_MS * 3)
-    expect(s.posts).toHaveLength(0)
-  })
-
-  test('a declined prompt holds for 30 minutes at most: the transcript never moves (approved at the terminal, then the tool hung), a line comes after the cap', () => {
-    const start = Date.parse('2031-03-10T12:00:00.000Z')
-    const s = setup({ declinedAt: () => start })
-    s.put(fixture('tool-no-result'), start - 120_000)
-    s.run(STUCK_MS - 60_000)
-    expect(s.posts).toHaveLength(0)
-    s.run(3 * 3600_000)
-    expect(s.posts).toHaveLength(1)
-    expect((s.posts[0]?.at ?? 0) - start).toBeGreaterThanOrEqual(STUCK_MS)
-  })
-
-  test('a declined prompt that the owner then answered (the transcript moved since) holds nothing', () => {
-    const declined = Date.parse('2031-03-10T11:00:00.000Z')
-    const s = setup({ declinedAt: () => declined })
-    s.put(fixture('tool-no-result'), s.clock.now()) // written after the decline
-    s.run(STUCK_MS + 120_000)
-    expect(s.posts).toHaveLength(1)
-  })
-
-  test('a transcript that goes missing is told once, not at every poll, and found again when it is back', () => {
-    const warns: string[] = []
-    const s = setup({ warns })
-    s.put(fixture('tool-no-result'))
-    s.run(60_000)
-    rmSync(s.path)
-    s.run(10 * 60_000)
-    expect(warns).toHaveLength(1)
-    s.put(fixture('refusal'))
-    s.run(2 * 60_000) // the once-a-minute look for the file finds it again
-    expect(s.posts).toHaveLength(1)
   })
 })

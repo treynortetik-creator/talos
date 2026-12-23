@@ -4,21 +4,17 @@ Talos Agent SessionStart hook — the continuity layer.
 
 WHAT THIS IS, AND WHY IT IS THE MOST IMPORTANT FILE IN THE KIT
 ---------------------------------------------------------------
-Claude Code has memory of its own (CLAUDE.md, and an auto memory that this kit turns off in the agent
-folder so there is exactly one memory, not two). What none of that does is put the CURRENT working state back in front
-of the agent: a new session starts without it, and its context gets destroyed mid-session by compaction. A handoff FILE does not fix that, because the agent
-has to remember to read it, and a compacted agent does not remember anything.
+Claude Code has memory of its own (CLAUDE.md, and an auto memory that this kit turns off in the agent folder so there is exactly one
+memory, not two). What none of that does is put the CURRENT working state back in front of the agent: a new session starts without it, and
+its context gets destroyed mid-session by compaction. A handoff FILE does not fix that, because the agent has to remember to read it, and a
+compacted agent does not remember anything.
 
-This hook fixes it structurally. It fires on FIVE events -- startup, resume,
-clear, compact, and fork -- and injects your current state directly into the
-agent's context as `additionalContext`. The `compact` matcher is the crux: at
-the exact moment the context window is destroyed, this re-feeds the state back
-in. (fork -- a forked session -- was added to Claude Code's SessionStart
-sources; docs checked 2026-08-27. An older install registering only the first
-four still works; it just starts forked sessions without the digest.)
+This hook fixes it structurally. It fires on FIVE events -- startup, resume, clear, compact, and fork -- and injects your current state
+directly into the agent's context as `additionalContext`. The `compact` matcher is the crux: at the exact moment the context window is
+destroyed, this re-feeds the state back in. (fork was added to Claude Code's SessionStart sources; docs checked 2026-08-27. An older
+install registering only the first four still works; it just starts forked sessions without the digest.)
 
-That is the difference between "I wrote a notes file" and "my agent wakes up
-knowing where things stood."
+That is the difference between "I wrote a notes file" and "my agent wakes up knowing where things stood."
 
 INSTALL
 -------
@@ -41,8 +37,7 @@ INSTALL
       }
     }
 
-   Note `$CLAUDE_PROJECT_DIR` -- do NOT hard-code an absolute path here. That is
-   the single most common thing that makes one of these non-portable.
+   Note `$CLAUDE_PROJECT_DIR` -- do NOT hard-code an absolute path here, the most common thing that makes one of these non-portable.
 
 DESIGN RULES THIS FILE FOLLOWS (copy them if you modify it)
 -----------------------------------------------------------
@@ -74,8 +69,8 @@ from datetime import datetime, timedelta
 # LINT_SCRIPT below). Point the hook at a project containing its own scripts/wiki-lint.py and that file ran, as the user,
 # at every session-start event.
 #
-# The hole is closed by splitting the two jobs, not by banning the variable. In the plugin layout this file sits in a
-# release outside the agent folder, so the agent folder can only come from CLAUDE_PROJECT_DIR:
+# The hole is closed by splitting the two jobs, not by banning the variable (in the plugin layout this file sits in a release outside
+# the agent folder, so the agent folder can only come from CLAUDE_PROJECT_DIR):
 #   CODE_ROOT   = where THIS FILE is (the release, or the agent folder in the old layout). Everything the hook executes or
 #                 imports (the linter, the indexer, hooks/_talos_*.py) is read from here, so the environment can never
 #                 choose what runs.
@@ -146,8 +141,7 @@ def wiki_dir(project_dir):
 
 PROJECT_DIR = _find_project_dir()
 if PROJECT_DIR is None:
-    # Valid, empty, harmless output and nothing touched. Say so on stderr: a silent no-op is indistinguishable from
-    # "the agent forgot everything", and that is a miserable thing to debug.
+    # Valid, empty, harmless output and nothing touched. Say so on stderr: a silent no-op looks like "the agent forgot everything".
     sys.stderr.write(
         "talos session-start: refusing to run. CLAUDE_PROJECT_DIR=%r is not an agent folder (it does not exist or it is a\n"
         "plugin release). Start claude inside the agent folder; if you did, something else set that variable.\n"
@@ -156,10 +150,9 @@ if PROJECT_DIR is None:
     sys.stdout.write("{}")
     sys.exit(0)
 
-# CONTAINMENT (v1.1.2-cli). Every path this hook reads, executes or writes goes through C.contained(): it must
-# resolve inside this folder AND have no symlink anywhere below the folder root. The older islink()/O_NOFOLLOW
-# checks only looked at the LAST component, so a symlinked PARENT (memory/ or wiki/ pointing at another folder)
-# still read, and could stamp, files outside the project.
+# CONTAINMENT (v1.1.2-cli). Every path this hook reads, executes or writes goes through C.contained(): it must resolve inside this folder
+# AND have no symlink anywhere below the folder root. The older islink()/O_NOFOLLOW checks only looked at the LAST component, so a
+# symlinked PARENT (memory/ or wiki/ pointing at another folder) still read, and could stamp, files outside the project.
 #
 # This file stays STANDALONE ("put this file at hooks/session-start.py"): the check below is a private copy of _talos_common.py
 # contained()/read_contained() (scripts/test-hooks.sh fails if they ever disagree), and the digest uses that helper's data_block
@@ -167,11 +160,10 @@ if PROJECT_DIR is None:
 #
 # ONE EXCEPTION, on purpose: identity_block() (in hooks/_talos_session.py, imported lazily inside a try so a missing copy
 # costs only the IDENTITY and SETUP blocks) reads the Talos app's config.json, which lives outside this folder
-# ($TALOS_APP_HOME, default ~/.config/talos/app). That is a single fixed file name, opened by _read_json_file():
-# O_RDONLY|O_NONBLOCK|O_NOFOLLOW (a FIFO cannot hang it, a symlink is refused), fstat on the open fd must be a
-# regular file, at most 1 MB is read, and only a handful of string fields are kept, each cleaned by _clean()
-# (one line, no control/zero-width/bidi characters, no heading, fence or === marks). It never writes there. Any
-# error means no identity block; the rest of the hook carries on.
+# ($TALOS_APP_HOME, default ~/.config/talos/app). That is a single fixed file name, opened by _read_json_file(): O_RDONLY|O_NONBLOCK|
+# O_NOFOLLOW (a FIFO cannot hang it, a symlink is refused), fstat on the open fd must be a regular file, at most 1 MB is read, and only a
+# handful of string fields are kept, each cleaned by _clean() (one line, no control/zero-width/bidi characters, no heading, fence or ===
+# marks). It never writes there. Any error means no identity block; the rest of the hook carries on.
 class C(object):
     @staticmethod
     def contained(path, root=None):
@@ -224,31 +216,29 @@ def _own_code(path):
 
 
 MEMORY_DIR = os.path.join(PROJECT_DIR, "memory")
-# A LIST on purpose: the first readable, non-empty one wins. Keep your own handoff first.
-# ⚠️ If you add a second path here, make sure YOU own it. Never point this at a file some
-# plugin regenerates -- a handoff written to a path you do not own is destroyed, not appended to.
+# A LIST on purpose: the first readable, non-empty one wins. Keep your own handoff first. ⚠️ If you add a second path here, make sure YOU
+# own it. Never point this at a file some plugin regenerates -- a handoff written to a path you do not own is destroyed, not appended to.
 HANDOFF_FILES = [os.path.join(MEMORY_DIR, "HANDOFF.md")]
 STATE_FILE = os.path.join(MEMORY_DIR, "STATE.md")
 
-# STATE.md is injected every session boundary, so a bloated one is paid for every time. The digest
-# only ever shows MAX_STATE_CHARS of it; past this ceiling (measured in characters, not bytes: the file is
-# usually emoji-dense) the unseen remainder is dead weight and the file needs pruning.
+# STATE.md is injected every session boundary, so a bloated one is paid for every time. The digest only ever shows MAX_STATE_CHARS of it;
+# past this ceiling (in characters, not bytes: the file is usually emoji-dense) the unseen remainder is dead weight and needs pruning.
 STATE_CEILING_CHARS = 30000
 
 DAILY_LOG_TAIL_LINES = 45              # how much of today's log to inject
-MAX_LOG_CHARS = 4000                   # the line cap alone lets 45 long lines inject the whole file
+MAX_LOG_CHARS = 4000                   # for all daily logs shown together; the line cap alone lets 45 long lines inject the whole file
 MAX_HANDOFF_CHARS = 2000               # cap per block
 MAX_STATE_CHARS = 3000
+MIN_LOG_CHARS = 40                     # less of a log than this is not worth showing
 HOOK_CAP = 9500   # ONE output cap in UTF-16 units (_talos_common.fit_blocks); Claude Code swaps a hook output over 10,000 characters for a file path
-# blocks are (rank, text), rank 0 kept first: reply owed, state, carry, handoff, state warning, nudges, log, wiki upkeep
+# blocks are (rank, text) or (rank, text, shorten), see fit_blocks. Rank 0 is kept first:
+#   reply owed, state, carry, handoff, state warning, nudges, log, wiki upkeep
 LOOK_BACK_DAYS = 3                     # if today's log is missing, walk back
 
 # --- wiki maintenance -------------------------------------------------------
-# The trigger for maintenance is deliberately not a clock. A wiki does not rot
-# on a calendar, it rots when it is WRITTEN TO -- so the trigger is writes, with
-# a slow calendar backstop. The lint runs at a session boundary, which is also
-# the only moment a human is reliably present to approve the fixes. (Chronos can
-# run a weekly read-only lint report as a job; that reports, this one nags.)
+# The trigger is deliberately not a clock: a wiki rots when it is WRITTEN TO, so the trigger is writes, with a slow calendar backstop. The
+# lint runs at a session boundary, the only moment a human is reliably present to approve the fixes. (Chronos can run a weekly read-only
+# lint report as a job; that reports, this one nags.)
 LEDGER_FILE       = os.path.join(MEMORY_DIR, "decisions-ledger.md")
 LEDGER_STAMP      = os.path.join(MEMORY_DIR, ".last-ledger-review")
 LEDGER_EVERY_DAYS = 7
@@ -269,8 +259,7 @@ LINT_TIMEOUT_SEC  = 10
 MAX_LINT_CHARS    = 1200
 
 # --- commit overdue ------------------------------------------------------------
-# The config tells the agent to commit memory/ and wiki/ weekly. Nothing fires weekly
-# (see ledger_nudge). Same stamp pattern: ask, then stay quiet for a cycle.
+# The config tells the agent to commit memory/ and wiki/ weekly. Nothing fires weekly (see ledger_nudge): ask, then stay quiet a cycle.
 COMMIT_STAMP            = os.path.join(MEMORY_DIR, ".last-commit-nudge")
 COMMIT_OVERDUE_DAYS     = 7      # dirty AND the last commit touching them is this old
 COMMIT_NUDGE_EVERY_DAYS = 7      # after asking, stay quiet this long
@@ -280,11 +269,8 @@ GIT_TIMEOUT_SEC         = 3      # a hung git must never hang session start
 def read_text(path):
     """Read a file, or return '' for any reason at all. Never raises."""
     try:
-        # 🔴 2026-08-26 adversarial review: isfile() FOLLOWS symlinks, so a symlinked
-        # HANDOFF.md or STATE.md silently read an arbitrary file on disk into the model's
-        # context. Everything this hook injects must be a real file inside the project.
-        # 2026-10 external review: that fix only saw the LAST component. A symlinked PARENT (memory/ -> elsewhere)
-        # passed it. C.read_contained resolves the path and refuses a link at any step below the project root.
+        # 🔴 2026-08-26 and 2026-10 reviews: everything injected must be a real file inside the project. isfile() follows a symlinked
+        # file or PARENT folder; C.read_contained refuses a link at any step below the project root.
         data = C.read_contained(path)
         if not data:
             return ""
@@ -311,40 +297,56 @@ def safe_stamp(path):
         return False
 
 
-def latest_daily_log():
-    """Today's log, or the most recent within LOOK_BACK_DAYS. ('', '') if none."""
-    try:
-        for offset in range(LOOK_BACK_DAYS + 1):
-            day = (datetime.now() - timedelta(days=offset)).strftime("%Y-%m-%d")
-            path = os.path.join(MEMORY_DIR, f"{day}.md")
-            if C.contained(path) and os.path.isfile(path):
-                text = read_text(path)
-                if text:
-                    lines = text.splitlines()
-                    tail = "\n".join(lines[-DAILY_LOG_TAIL_LINES:])
-                    if len(tail) > MAX_LOG_CHARS:
-                        tail = ("_(log tail truncated to its last %d chars -- read memory/%s.md in full)_\n"
-                                % (MAX_LOG_CHARS, day)) + tail[-MAX_LOG_CHARS:]
-                    label = "TODAY" if offset == 0 else f"{day} (most recent)"
-                    return label, tail
-    except Exception:
-        pass
-    return "", ""
+def n16(s):
+    return len(s.encode("utf-16-le", "surrogatepass")) // 2          # UTF-16 units, as Claude Code counts
 
 
-# STATE.md sections, most important first. When the budget runs out we drop from
-# the BOTTOM of this list, so the time-sensitive rows survive and the archive does
-# not. Naive tail-truncation does the exact opposite: it keeps RECENTLY CLOSED and
-# throws away FUSES. That was a measured failure, not a theoretical one.
-STATE_PRIORITY = [
-    "FUSES", "ACTIVE FIVE", "WAITING ON", "BLOCKERS", "HARD DATES", "RECENTLY CLOSED",
-]
+def daily_logs():
+    """[(day, heading, tail)]: today's log, or the most recent within LOOK_BACK_DAYS, and before it a log dated tomorrow: the Mac can
+    move west across midnight after the agent wrote it (#2204). Both, because the agent goes on writing under the date the Mac has now."""
+    found, now = [], datetime.now()
+    for offset in range(-1, LOOK_BACK_DAYS + 1):
+        day = (now - timedelta(days=offset)).strftime("%Y-%m-%d")
+        text = read_text(os.path.join(MEMORY_DIR, f"{day}.md"))      # '' for a missing file, a link or anything else it refuses
+        if text:
+            ahead = f"{day}, dated tomorrow: the Mac's date may have moved back since"
+            label = ahead if offset < 0 else "TODAY" if offset == 0 else f"{day} (most recent)"
+            found.append((day, f"--- DAILY LOG ({label}) ---\n", as_data("\n".join(text.splitlines()[-DAILY_LOG_TAIL_LINES:]))))
+            if offset >= 0:
+                break
+    return found
+
+
+def show_logs(logs, room):
+    """The logs as one block of at most `room` UTF-16 units, or '' when not even one fits. Each is cut at its START (the newest lines are
+    last) and gets an even share, plus what a shorter one leaves over. Too little room for two: the one under the Mac's own date."""
+    notes = [f"_(log tail truncated -- read memory/{day}.md in full)_\n" for day, _, _ in logs]
+    whole, room = room, min(room - 2 * (len(logs) - 1), MAX_LOG_CHARS + sum(n16(h + n) for (_, h, _), n in zip(logs, notes)))
+    sizes, out = [n16(h + tail) for _, h, tail in logs], []
+    for (day, head, tail), note, size in zip(logs, notes, sizes):
+        share = max(room // len(logs), room - (sum(sizes) - size))
+        if size > share:
+            left = share - n16(head + note)
+            if left < MIN_LOG_CHARS:
+                gone = f"\n\n_(no room for memory/{logs[0][0]}.md -- read it in full)_"
+                rest = show_logs(logs[1:], whole - n16(gone)) if len(logs) > 1 else ""
+                return rest + gone if rest else show_logs(logs[1:], whole) if len(logs) > 1 else ""
+            tail = note + tail.encode("utf-16-le", "surrogatepass")[-2 * left:].decode("utf-16-le", "ignore")
+        out.append(head + tail)
+    return "\n\n".join(out)
+
+
+# STATE.md sections, most important first. Room is given out from the TOP of this list, after some is held back for HARD DATES, so
+# the archive only gets what is left. Naive tail-truncation keeps RECENTLY CLOSED and throws away FUSES (a measured failure).
+STATE_PRIORITY = ["FUSES", "ACTIVE FIVE", "WAITING ON", "BLOCKERS", "HARD DATES", "RECENTLY CLOSED"]
+FUSES, DATES, CLOSED, OTHER = 0, 4, 5, 6        # places in STATE_PRIORITY; OTHER is any section it does not name
+SECTION_NAME = re.compile(r"^[\W\d_]*CLOSED|" + "|".join(STATE_PRIORITY))      # a heading that starts with "Closed" is closed too
+CUT_NOTE = "\n_(section truncated — read memory/STATE.md in full)_"
 
 
 def strip_teaching(text):
-    """Drop the instructional blockquotes and empty table rows the templates ship
-    with. They are there to teach the human, and re-injecting them at every single
-    session boundary is pure overhead."""
+    """Drop the instructional blockquotes and empty table rows the templates ship with. They are there to teach the human, and
+    re-injecting them at every single session boundary is pure overhead."""
     out = []
     for line in text.split("\n"):
         st = line.strip()
@@ -357,65 +359,70 @@ def strip_teaching(text):
     return re.sub(r"\n{3,}", "\n\n", "\n".join(out)).strip()
 
 
+def state_pieces(parts):
+    """[text, section] for each heading, by the HEADING alone: a closed row saying "was waiting on Bo" is not WAITING ON (#2194)."""
+    pieces, above = [], []                      # above: (level, section) of the headings this one sits under
+    for text in parts:
+        head = text.split("\n", 1)[0].upper()
+        level = len(head) - len(head.lstrip("#"))
+        name = SECTION_NAME.search(head)
+        leads = bool(name) and not re.search(r"[^\W\d_]", head[:name.start()])
+        section = OTHER if not name else CLOSED if name.group().endswith("CLOSED") else STATE_PRIORITY.index(name.group())
+        alone = level == 2 and section < CLOSED and (leads or section == DATES)      # a live ## is not part of the # above it
+        above = [] if alone else [a for a in above if a[0] < level]
+        parent = above[-1][1] if above else OTHER
+        if parent == CLOSED:                    # whatever it says, it is closed, and is never shown without the heading above it
+            pieces[-1][0] += "\n" + text
+            continue
+        section = parent if section == OTHER or (parent == DATES and section != CLOSED) else section
+        pieces.append([text, section])
+        above += [(level, section)] if level > 1 or leads else []          # a # that only mentions a name is the file's title
+    return pieces
+
+
+def share_out(sizes, room):
+    """Room for each size, in order. A later one is sure of an equal share (if that is enough to read), so a big early one is cut."""
+    given = []
+    for i, size in enumerate(sizes):
+        share = room // (len(sizes) - i)
+        later = sum(min(s, share) for s in sizes[i + 1:]) if share >= 200 else 0
+        given.append(min(size, room - later))
+        room -= given[-1]
+    return given
+
+
+def cut_to(text, room):
+    """text if it fits, else its whole lines that do (part of a row only when the first is too long), else ""."""
+    if len(text) + 2 <= room: return text
+    head, _, body = text[:max(0, room - 2 - len(CUT_NOTE))].partition("\n")
+    rows = body.rpartition("\n")[0]
+    return head + "\n" + (rows if len(rows) * 2 >= len(body) else body) + CUT_NOTE if len(body) >= 60 else ""
+
+
 def read_state(path, budget):
-    """Read STATE.md and fit it to budget by SECTION PRIORITY, not by tail-slicing."""
-    raw = read_text(path)
-    if not raw:
-        return ""
-    raw = strip_teaching(raw)
-    if len(raw) <= budget:
-        return raw
-
-    # split on markdown headings, keep each heading with its body
+    """Read STATE.md and fit it to budget by SECTION, not by tail-slicing."""
+    raw = strip_teaching(read_text(path))
+    if len(raw) <= budget: return raw
     parts = re.split(r"\n(?=#{1,3}\s)", raw)
-    header = parts[0] if parts and not parts[0].lstrip().startswith("#") else ""
-    # 🔴 2026-08-26, found by an adversarial review: the preamble above the FIRST heading
-    # was never capped and was always kept, so a bloated STATE.md injected whole -- and
-    # because `used` then started above budget, EVERY section was dropped, including FUSES.
-    # A high-priority section losing to a low-priority one is the tell. Cap it hard, and
-    # leave the priority walk below to do its job with a real budget to spend.
-    HEADER_BUDGET = max(200, budget // 4)
-    if len(header) > HEADER_BUDGET:
-        header = header[:HEADER_BUDGET] + "\n_(preamble truncated — read memory/STATE.md in full)_"
-    sections = [p for p in parts if p.lstrip().startswith("#")]
-
-    def rank(sec):
-        title = sec.lstrip("#").strip().upper()
-        for i, key in enumerate(STATE_PRIORITY):
-            if key in title:
-                return i
-        return len(STATE_PRIORITY)  # unknown sections sit just above the archive
-
-    # 🔴 2026-08-27: the 2026-08-26 truncation fix appended a synthetic
-    # "(section truncated)" string to `kept`, and the reorder below then looked each kept
-    # section up in `sections` BY CONTENT to restore document order. The synthetic string is
-    # not in `sections`, so .index() raised ValueError, read_state crashed on any STATE.md
-    # big enough to need truncation, and main()'s catch-all emitted {} -- the continuity
-    # layer died silently at exactly peak state size. Carry each section's original position
-    # through the pipeline instead; never recover order by content lookup.
-    kept, used, dropped = [], len(header), []
-    ranked = sorted(enumerate(sections), key=lambda pair: rank(pair[1]))
-    for i, (pos, sec) in enumerate(ranked):
-        if used + len(sec) + 2 <= budget:
-            kept.append((pos, sec))
-            used += len(sec) + 2
-        elif rank(sec) < len(STATE_PRIORITY) and budget - used > 300:
-            # 🔴 Same review: dropping a big FUSES block whole while a small low-priority
-            # section still fits is exactly backwards. A truncated fuse beats no fuse.
-            room = budget - used - 2
-            kept.append((pos, sec[:room] + "\n_(section truncated — read memory/STATE.md in full)_"))
-            used = budget
-            dropped.extend(s.lstrip("#").strip().split("\n")[0] for _, s in ranked[i + 1:])
-            break
-        else:
-            dropped.append(sec.lstrip("#").strip().split("\n")[0])
-
-    # restore original document order for readability
-    kept.sort(key=lambda pair: pair[0])
-    body = "\n\n".join(([header] if header else []) + [sec for _, sec in kept])
-    if dropped:
-        body += "\n\n_(omitted for space: " + ", ".join(dropped) + " — read memory/STATE.md in full if needed)_"
-    return body
+    header = parts.pop(0) if not parts[0].startswith("#") else ""
+    if len(header) > max(200, budget // 4):     # 🔴 2026-08-26: an uncapped preamble once left no room for any section
+        header = header[:max(200, budget // 4)] + "\n_(preamble truncated — read memory/STATE.md in full)_"
+    pieces = state_pieces(parts)
+    sizes = [[len(text) + 2 for text, section in pieces if section == n] for n in range(OTHER + 1)]
+    need, room = [sum(s) for s in sizes], budget - len(header)
+    # HARD DATES has room held back before anything else is placed, so no other section can push it out, whatever it says or holds.
+    held = min(need[DATES], room // 3)
+    fuses = min(need[FUSES], room - held)
+    given = [fuses] + share_out(need[FUSES + 1:DATES], room - held - fuses)
+    for n in (DATES, CLOSED, OTHER):            # the held room is still unspent here, and only what is left goes further down
+        given.append(min(need[n], room - sum(given)))
+    shares = [iter(share_out(s, g)) for s, g in zip(sizes, given)]
+    kept, dropped = [header] if header else [], []
+    for text, section in pieces:                # in the file's own order, for readability
+        shown = cut_to(text, next(shares[section]))
+        (kept if shown else dropped).append(shown or text.lstrip("#").strip().split("\n")[0])
+    if dropped: kept.append("_(omitted for space: " + ", ".join(dropped) + " — read memory/STATE.md in full if needed)_")
+    return "\n\n".join(kept)
 
 
 def state_size_warning():
@@ -458,9 +465,8 @@ def wiki_maintenance():
         if not (C.contained(WIKI_DIR) and _own_code(LINT_SCRIPT) and os.path.isdir(WIKI_DIR) and os.path.isfile(LINT_SCRIPT)):
             return None
 
-        # Real notes only: bookkeeping files (_index, _changelog, README) and the
-        # shipped examples are not the user's knowledge and must not make an empty
-        # wiki look populated enough to start nagging about.
+        # Real notes only: bookkeeping files (_index, _changelog, README) and the shipped examples must not make an empty wiki look
+        # populated enough to start nagging about.
         notes = [f for f in glob.glob(os.path.join(WIKI_DIR, "**", "*.md"), recursive=True)
                  if C.contained(f)          # glob follows a symlinked sub-folder; a note reached through a link is not ours
                  and os.sep + "examples" + os.sep not in f and not any(s.lower() == "personal" for s in os.path.relpath(f, WIKI_DIR).split(os.sep))
@@ -496,9 +502,7 @@ def wiki_maintenance():
                                timeout=LINT_TIMEOUT_SEC, cwd=PROJECT_DIR)
             out = (r.stdout or "").strip()
         except Exception:
-            # Could not run it. Say so and hand the job to the agent rather than
-            # swallowing it -- a maintenance check that fails silently is worse
-            # than no maintenance check.
+            # Could not run it: say so and hand the job to the agent. A maintenance check that fails silently is worse than none.
             return ("--- WIKI MAINTENANCE ---\n"
                     "The wiki lint is due (%s) but could not be run from the hook.\n"
                     "Run it yourself: python3 scripts/wiki-lint.py %s" % (why, WIKI_REL))
@@ -594,7 +598,8 @@ def commit_nudge():
             return None
         def git(*args):
             try:
-                r = subprocess.run([git_bin, "-C", PROJECT_DIR] + list(args),
+                # no optional lock: a git status that crashes on a damaged index, or is stopped at the timeout, leaves index.lock behind
+                r = subprocess.run([git_bin, "-C", PROJECT_DIR] + list(args), env=dict(os.environ, GIT_OPTIONAL_LOCKS="0"),
                                    capture_output=True, text=True, timeout=GIT_TIMEOUT_SEC)
             except Exception:
                 return None                   # no git, or it hung
@@ -631,11 +636,10 @@ def commit_nudge():
 
 
 # --- semantic search index refresh ------------------------------------------------------------------
-# If the opt-in memory search is installed (a venv from scripts/memory/setup.sh), a session start is a cheap
-# moment to bring its index up to date. The refresh is DETACHED and low-priority: this hook never waits for it,
-# never reads its output, and a failure to launch is silent. The indexer's own lock makes two racing sessions
-# harmless, and a run with nothing to do is a one-second no-op that does not even load the model. A headless
-# scheduled run skips it (the Chronos job and the brief's step 0 cover that path).
+# If the opt-in memory search is installed (a venv from scripts/memory/setup.sh), a session start is a cheap moment to bring its index up
+# to date. The refresh is DETACHED and low-priority: this hook never waits for it or reads its output, and a failure to launch is silent.
+# The indexer's own lock makes two racing sessions harmless; a run with nothing to do is a one-second no-op. A headless scheduled run
+# skips it (the Chronos job and the brief's step 0 cover that path).
 INDEX_REFRESH_HOURS = 6
 
 
@@ -741,10 +745,7 @@ def compaction_carry_note():
 
 
 def as_data(text):
-    """File text goes inside the trust-boundary wrapper, so it must not be able to CLOSE that
-    wrapper. Measured 2026-09-02: a HANDOFF line carrying a forged `=== end continuity ===` reached
-    the model byte for byte; the model caught it, but the hook did nothing. Rewriting `===` makes the
-    terminator unforgeable from inside a file."""
+    """File text must not be able to CLOSE the trust-boundary wrapper (a forged `=== end continuity ===` once did): `===` is rewritten."""
     return re.sub(r"(?:=[\u0300-\u036f\u1ab0-\u1aff\u1dc0-\u1dff\u20d0-\u20ff\ufe20-\ufe2f]*){3,}", lambda m: "\u200b".join(re.findall(r"=[\u0300-\u036f\u1ab0-\u1aff\u1dc0-\u1dff\u20d0-\u20ff\ufe20-\ufe2f]*", m.group(0))), text)
 
 
@@ -761,9 +762,8 @@ def collect_blocks(source="", session_id=""):
     worker = os.environ.get("TALOS_SESSION_ROLE") == "worker" and os.environ.get("TALOS_APP_THREAD_STATE") == "1"
 
     if not worker:
-        label, log_tail = latest_daily_log()
-        if log_tail:
-            blocks.append((6, f"--- DAILY LOG ({label}) ---\n{as_data(log_tail)}"))
+        logs = daily_logs()
+        if logs: blocks.append((6, show_logs(logs, HOOK_CAP), lambda room: show_logs(logs, room)))
 
         name, handoff = first_handoff()
         if handoff:
@@ -974,7 +974,7 @@ def main():
             return "\n\n".join([x for x in (integrity, notice, ident, wrap_blocks(texts)) if x] + ([setup] if setup else []))
 
         blocks = collect_blocks(source, str(_p.get("session_id") or ""))
-        context, n16 = compose([t for _, t in blocks]), lambda x: len(x.encode("utf-16-le", "surrogatepass")) // 2   # UTF-16 units, as Claude Code counts
+        context = compose([b[1] for b in blocks])
         if n16(context) > HOOK_CAP:
             try:
                 context = compose(_common().fit_blocks(blocks, HOOK_CAP - n16(compose(["x"])) + 1))

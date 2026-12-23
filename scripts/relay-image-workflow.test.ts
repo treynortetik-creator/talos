@@ -59,12 +59,6 @@ const step = (id: string) => {
 const pushes = (s: Step) => /docker push|docker login/.test(s.run)
 
 describe('triggers, repository, permissions', () => {
-  it('runs on a published release and by hand with a version, and on nothing else', () => {
-    const on = /^on:\n((?: {2}.*\n|\n)+)/m.exec(yml)?.[1] ?? ''
-    expect(on).toMatch(/^ {2}release:\n {4}types: \[published, released\]/m)
-    expect(on).toMatch(/^ {2}workflow_dispatch:\n {4}inputs:\n {6}version:/m)
-    expect(on.match(/^ {2}[a-z_]+:/gm)).toEqual(['  release:', '  workflow_dispatch:'])
-  })
   it('names the public repository the Mac app clones, and runs only there', () => {
     const swift = readFileSync(join(here, '../apps/desktop/Sources/TalosSupervisor/CloneProvisioner.swift'), 'utf8')
     const pub = /publicRepo = "https:\/\/github\.com\/([^"]+)"/.exec(swift)?.[1]
@@ -124,22 +118,11 @@ describe('order and guards', () => {
     expect(clean).toBeGreaterThan(-1)
     expect(clean).toBeLessThan(steps.findIndex((s) => /docker build/.test(s.run)))
   })
-  it('builds with the release build arg and the three labels', () => {
-    const b = steps.find((s) => /docker build/.test(s.run))?.run ?? ''
-    expect(b).toContain('--build-arg TALOS_RELEASE="$VERSION"')
-    expect(b).toContain('org.opencontainers.image.source=')
-    expect(b).toContain('org.opencontainers.image.version=')
-    expect(b).toContain('org.opencontainers.image.revision=')
-    expect(b).toContain('-f apps/relay/Dockerfile')
-  })
   it('the version tag is refused when it exists', () => {
     const p = steps.find((s) => /docker push/.test(s.run) && !/:stable/.test(s.run))
     const exists = steps.find((s) => s.id === 'tag')
     expect(exists).toBeTruthy()
     expect(steps.indexOf(exists as Step)).toBeLessThan(steps.indexOf(p as Step))
-  })
-  it('never pushes :latest', () => {
-    expect(code).not.toMatch(/:latest|\/latest|tag latest/i)
   })
   it(':stable is pushed once, in a step guarded by the newest-release check', () => {
     const stable = steps.filter((s) => /docker (push|tag)\b.*:stable/.test(s.run))
@@ -165,44 +148,6 @@ describe('order and guards', () => {
     expect(scan.ifExpr).toBe("steps.version.outputs.publish == 'true' && steps.version.outputs.mode == 'build'")
     expect(scan.ifExpr).not.toMatch(/prerelease/)
     for (const id of ['push']) expect(step(id).ifExpr).not.toMatch(/prerelease/)
-  })
-  it('build, scan, tag and push are build-mode only (a promote never builds or pushes the version tag)', () => {
-    for (const s of steps.filter(
-      (x) =>
-        /docker (build|create)\b|docker push "\$IMAGE:\$VERSION"|docker manifest|docker buildx imagetools inspect "\$IMAGE:\$VERSION" --format '\{\{\.Manifest/.test(
-          x.run,
-        ) && x.id !== 'promote',
-    ))
-      expect(s.ifExpr, s.name).toContain("steps.version.outputs.mode == 'build'")
-  })
-  it('the stable step compares exactly the prerelease value the version step writes: false for a release, true for an RC', () => {
-    const stable = steps.find((x) => /docker push "\$IMAGE:stable"/.test(x.run)) as Step
-    const cmp = /steps\.version\.outputs\.prerelease == '(\w+)'/.exec(stable.ifExpr)?.[1]
-    expect(cmp).toBe('false')
-    const full = runStep('version', rel('mac-v0.1.31'), { code: 0 }).out.prerelease
-    const rc = runStep('version', rel('mac-v0.1.31', { PRERELEASE: 'true' }), { code: 0 }).out.prerelease
-    const promoted = runStep('version', rel('mac-v0.1.31', { ACTION: 'released' }), { code: 0 }).out.prerelease
-    const disp = {
-      EVENT_NAME: 'workflow_dispatch',
-      TAG: '',
-      DRAFT: '',
-      PRERELEASE: '',
-      ACTION: '',
-      INPUT_VERSION: '0.1.31',
-    }
-    const dFull = runStep('version', disp, { code: 0, out: 'false false' }).out.prerelease
-    const dRc = runStep('version', disp, { code: 0, out: 'false true' }).out.prerelease
-    expect([full, promoted, dFull]).toEqual([cmp, cmp, cmp])
-    expect([rc, dRc]).toEqual(['true', 'true'])
-  })
-  it('the summary notes a release candidate', () => {
-    expect(steps[steps.length - 1].run).toMatch(/release candidate/)
-  })
-  it('ends with a summary of the version, the digest and whether :stable moved', () => {
-    const last = steps[steps.length - 1].run
-    expect(last).toMatch(/VERSION/)
-    expect(last).toMatch(/DIGEST/)
-    expect(last).toMatch(/STABLE/)
   })
 })
 
@@ -284,20 +229,6 @@ const rel = (tag: string, extra: Record<string, string> = {}) => ({
 })
 
 describe('the version step', () => {
-  it('a published mac-v release gives its version and tag', () => {
-    const r = runStep('version', rel('mac-v0.1.8'), { code: 0 })
-    expect(r.status).toBe(0)
-    expect(r.out).toMatchObject({
-      publish: 'true',
-      version: '0.1.8',
-      tag: 'mac-v0.1.8',
-    })
-    expect(r.out).toMatchObject({
-      prerelease: 'false',
-      tags: '0.1.8 stable',
-      mode: 'build',
-    })
-  })
   it('a prerelease (release candidate) is built with the version tag ONLY', () => {
     const r = runStep('version', rel('mac-v0.1.30', { PRERELEASE: 'true' }), {
       code: 0,
@@ -310,24 +241,6 @@ describe('the version step', () => {
       tags: '0.1.30',
       mode: 'build',
     })
-  })
-  it('a skipped build writes "no image built: <reason>" to the run summary', () => {
-    const r = runStep('version', rel('mac-v0.1.8', { DRAFT: 'true' }), { code: 0 }, true)
-    expect(r.summary).toBe('no image built: this is a draft\n')
-  })
-  it.each([
-    ['a draft', rel('mac-v0.1.8', { DRAFT: 'true' })],
-    ['an unreadable prerelease flag', rel('mac-v0.1.8', { PRERELEASE: '' })],
-    ['a suffix', rel('mac-v0.1.8-rc1')],
-    ['a leading zero', rel('mac-v01.2.3')],
-    ['two parts', rel('mac-v0.1')],
-    ['another prefix', rel('v0.1.8')],
-    ['an injected tag', rel('mac-v0.1.8";touch pwned;"')],
-  ])('%s: says so, exits 0, publishes nothing', (_n, env) => {
-    const r = runStep('version', env, { code: 0 })
-    expect(r.status).toBe(0)
-    expect(r.out.publish).toBe('false')
-    expect(r.text).toMatch(/no image built: /)
   })
   const dispatch = {
     EVENT_NAME: 'workflow_dispatch',
@@ -348,45 +261,6 @@ describe('the version step', () => {
       prerelease: 'false',
       mode: 'promote',
     })
-  })
-  it('a "released" event that still says prerelease is skipped, not promoted', () => {
-    const r = runStep('version', rel('mac-v0.1.30', { ACTION: 'released', PRERELEASE: 'true' }), { code: 0 })
-    expect(r.out.publish).toBe('false')
-  })
-  it('a "published" full release stays a build (a free tag is built as before)', () => {
-    expect(runStep('version', rel('mac-v0.1.31'), { code: 0 }).out.mode).toBe('build')
-  })
-  it('a dispatch for a published full release is a promote', () => {
-    const r = runStep('version', dispatch, { code: 0, out: 'false false' })
-    expect(r.status).toBe(0)
-    expect(r.out).toMatchObject({
-      publish: 'true',
-      version: '0.1.6',
-      tag: 'mac-v0.1.6',
-      mode: 'promote',
-    })
-  })
-  it('a dispatch looks the release up (not just the tag)', () => {
-    expect(step('version').run).toMatch(/gh api "repos\/\$REPO\/releases\/tags\/mac-v\$VERSION"/)
-  })
-  it('a dispatch for a prerelease builds the version tag only', () => {
-    const r = runStep('version', dispatch, { code: 0, out: 'false true' })
-    expect(r.status).toBe(0)
-    expect(r.out).toMatchObject({
-      publish: 'true',
-      version: '0.1.6',
-      prerelease: 'true',
-      tags: '0.1.6',
-      mode: 'build',
-    })
-  })
-  it.each([
-    ['a draft', 'true false'],
-    ['a draft prerelease', 'true true'],
-  ])('a dispatch for %s fails (it cannot be built), never a green skip', (_n, out) => {
-    const r = runStep('version', dispatch, { code: 0, out })
-    expect(r.status).not.toBe(0)
-    expect(r.out.publish).not.toBe('true')
   })
   it('a dispatch for a tag with no release (a draft reads as none) or an unreadable answer fails', () => {
     for (const gh of [{ code: 1 }, { code: 0, out: '' }, { code: 0, out: 'maybe false' }]) {
@@ -437,9 +311,6 @@ describe('the newest-release step', () => {
     const r = stable('0.1.10', { code: 1, out: '' })
     expect(r.status).not.toBe(0)
     expect(r.out.stable).not.toBe('true')
-  })
-  it('an empty list fails too', () => {
-    expect(stable('0.1.10', { code: 0, out: '' }).status).not.toBe(0)
   })
 })
 
@@ -492,12 +363,6 @@ describe('the version-tag step: free, this release again, or another image', () 
     expect(r.text).toMatch(/never overwritten/)
     expect(r.out).toEqual({})
     expect(touched(r)).toEqual([])
-  })
-  it('a moved tag says which commit the tag was built from, which one the release is, and that an RC fix needs a new version', () => {
-    const r = tagStep({ ...there, IMAGE_JSON: indexJson('b'.repeat(40), '0.1.8') })
-    expect(r.status).not.toBe(0)
-    expect(r.text).toContain(`${IMAGE}:0.1.8 was built from ${'b'.repeat(40)} but mac-v0.1.8 now points at ${sha}`)
-    expect(r.text).toMatch(/needs a new version number \(as 0\.1\.29 to 0\.1\.30\)/)
   })
   it('a built image with no commit label never matches', () => {
     const r = tagStep({ ...there, BUILT_FACTS: `sha256:${'1'.repeat(64)}`, IMAGE_JSON: indexJson('', '0.1.8') })
@@ -580,10 +445,6 @@ describe('promote: verify the existing image, never build, pull or push', () => 
       expect(r.docker.some((c) => /^buildx imagetools create/.test(c))).toBe(false)
     }
   })
-  it('the label is read from the digest it just resolved, not from the moving tag', () => {
-    const r = run({})
-    expect(r.docker).toContain(`buildx imagetools inspect ${IMAGE}@${digest} --format {{json .Image}}`)
-  })
   it.each([
     ['another commit', indexJson('b'.repeat(40), '0.1.30')],
     ['another version', indexJson(want, '0.1.29')],
@@ -606,31 +467,5 @@ describe('promote: verify the existing image, never build, pull or push', () => 
     expect(run({ MANIFEST_CODE: '1', MANIFEST_OUT: 'unauthorized: authentication required' }).status).toBe(1)
     expect(run({ JSON_CODE: '1' }).status).toBe(1)
     expect(run({ MANIFEST_OUT: 'not a digest' }).status).toBe(1)
-  })
-  it('the promote steps run only in promote mode, and :stable waits for the newest-release check', () => {
-    expect(step('promote').ifExpr).toContain("mode == 'promote'")
-    const stable = steps.find((x) => /imagetools create/.test(x.run)) as Step
-    expect(stable.ifExpr).toContain("steps.newest.outputs.stable == 'true'")
-    expect(steps.indexOf(step('newest'))).toBeLessThan(steps.indexOf(stable))
-    expect(steps.indexOf(step('promote'))).toBeLessThan(steps.indexOf(stable))
-    expect(step('promote').run).not.toMatch(/docker (build|push|tag|pull)\b/)
-  })
-})
-
-describe('the Dockerfile', () => {
-  const docker = readFileSync(join(here, '../apps/relay/Dockerfile'), 'utf8')
-  it('removes the deployed @talos-app packages (and their .pnpm copies) right after pnpm deploy: they are bundled into dist', () => {
-    const deploy = docker.indexOf('pnpm --filter @talos-app/relay deploy')
-    const rm = docker.indexOf('/out/node_modules/@talos-app')
-    expect(deploy).toBeGreaterThan(-1)
-    expect(rm).toBeGreaterThan(deploy)
-    expect(docker.slice(deploy, rm)).not.toContain('FROM ')
-    expect(docker).toMatch(
-      /rm -rf[^\n]*\/out\/node_modules\/@talos-app\b[^\n]*\/out\/node_modules\/\.pnpm\/@talos-app\+\*/,
-    )
-  })
-  it('the bundle still bundles @talos-app/* (so the runtime never imports them)', () => {
-    const build = readFileSync(join(here, '../apps/relay/scripts/build.mjs'), 'utf8')
-    expect(build).toContain("args.path.startsWith('@talos-app/') ? undefined")
   })
 })

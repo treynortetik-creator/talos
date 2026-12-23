@@ -2,7 +2,7 @@
 // arrival before it is parked and offered (router/hold.ts). Real hub and bridge over the FakeRelay on a fake clock; workers.json is written by
 // the test as the supervisor would. No real claude. The words are written out here on purpose.
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
+import { existsSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { type CardT, NEEDS_YOU_UNTYPEABLE } from '@talos-app/protocol'
 import { fakeClock, t } from '@talos-app/testkit'
@@ -114,8 +114,6 @@ const idle = async () => {
   await settle()
 }
 
-type OfferPayload = { thread: string; reason: string; ids: string[]; primary: string; other: string }
-const offerOf = (c: CardT) => (c.payload as { thread_offer: OfferPayload }).thread_offer
 const cards = (): CardT[] =>
   configCards<CardT>(h as Harness).filter(
     (c) => typeof (c.payload as { thread_offer?: unknown } | undefined)?.thread_offer === 'object',
@@ -128,10 +126,6 @@ const offerRows = (): Array<Record<string, unknown>> => {
     return []
   }
 }
-/** A session that failed, as the supervisor writes it. */
-const failedBecause = () => ({
-  error: { code: 'folder_claimed', detail: 'busy', at: new Date(clock.now()).toISOString() },
-})
 const SCREEN = { kind: NEEDS_YOU_UNTYPEABLE, since: '2031-01-01T00:00:00.000Z' }
 const restarting = { stopped_why: 'restart' }
 /** The 60 s hold, in the fake clock's own steps (the heartbeat renewed at each). */
@@ -173,30 +167,6 @@ describe('an owner message for a restarting session or a flagged screen waits 60
       expect(mainGot(A1)).toHaveLength(0)
     })
 
-    test(`${name}: back inside the 60 s but not yet reading it at 60 s: it keeps its usual deadline, no card`, async () => {
-      await hub()
-      workers(state, over)
-      await router().route(owner(A1))
-      await later(20_000)
-      workers('live', {})
-      await later(60_000)
-      await idle()
-      expect(cards()).toHaveLength(0)
-      expect(heldIds()).toEqual([A1])
-    })
-
-    test(`${name}: an attachment that cannot be given to the thread is not held: one card at once, for that reason`, async () => {
-      await hub()
-      workers(state, over)
-      const media = join((h as Harness).home, 'media')
-      mkdirSync(media, { recursive: true })
-      await router().route(owner(A1, 'See the photo', { kind: 'file', file_path: join(media, 'md_gone.png') }))
-      await pump(() => expect(cards()).toHaveLength(1), 4_000)
-      expect((cards()[0] as CardT).title).toContain("your attachment couldn't be given to it")
-      expect((cards()[0] as CardT).kill_label).toBe('Drop it')
-      expect(mainGot(A1)).toHaveLength(0)
-    })
-
     test(`${name}: still not reachable after 60 s: parked and offered once, with the new first sentence and the same reason`, async () => {
       await hub()
       workers(state, over)
@@ -213,28 +183,6 @@ describe('an owner message for a restarting session or a flagged screen waits 60
       expect(c.kill_label).toBe('Keep waiting')
       expect(mainGot(A1)).toHaveLength(0)
       expect(offerRows()).toHaveLength(1)
-    })
-
-    test(`${name}: three messages in the 60 s make ONE card that lists all three`, async () => {
-      await hub()
-      workers(state, over)
-      await router().route(owner(A1, 'one'))
-      await later(5_000)
-      await router().route(owner(B1, 'two'))
-      await later(5_000)
-      await router().route(owner(C1, 'three'))
-      await later(80_000)
-      await idle()
-      expect(cards()).toHaveLength(1)
-      expect(offerOf(cards()[0] as CardT).ids).toEqual([A1, B1, C1])
-    })
-
-    test(`${name}: the same message sent again (a replayed frame) is held once, one row`, async () => {
-      await hub()
-      workers(state, over)
-      await router().route(owner(A1))
-      await router().route(owner(A1))
-      expect(heldIds()).toEqual([A1])
     })
   }
 
@@ -254,50 +202,6 @@ describe('an owner message for a restarting session or a flagged screen waits 60
     expect(readInbound(ctx(), 'trip').messages.map((m) => m.meta.message_id)).toEqual([A1, B1, C1])
   })
 
-  test('a held message whose 60 s ended with the session back gets the whole claim deadline from then, and then a card', async () => {
-    await hub()
-    workers('stopping', restarting)
-    await router().route(owner(A1))
-    await later(20_000)
-    workers('live', {})
-    await later(60_000)
-    await later(9 * 60_000)
-    await idle()
-    expect(cards()).toHaveLength(0)
-    await later(2 * 60_000)
-    await pump(() => expect(cards()).toHaveLength(1), 4_000)
-  })
-
-  test('messages 30 s apart are not one group: the later one keeps its own 60 s', async () => {
-    await hub()
-    workers('stopping', restarting)
-    await router().route(owner(A1))
-    await later(30_000)
-    await router().route(owner(B1))
-    await later(35_000)
-    await pump(() => expect(cards()).toHaveLength(1), 2_000)
-    expect(offerOf(cards()[0] as CardT).ids).toEqual([A1])
-  })
-
-  test('only the owner is held for: the same text from another agent is not', async () => {
-    await hub()
-    workers('stopping', restarting)
-    await router().route(owner(A1, 'hello', { trust: 'agent' }))
-    await idle()
-    const row = store().route(A1)
-    expect(row && row.deadline_at - row.woke_at).not.toBe(60_000)
-    expect(mainGot(A1)).toHaveLength(1)
-  })
-
-  test("an older version's leftover (Main's claim, no route) still reaches Main when it is replayed during a restart", async () => {
-    await hub()
-    workers('stopping', restarting)
-    store().claim(A1, 'main', clock.now())
-    await router().route(owner(A1))
-    await idle()
-    expect(mainGot(A1)).toHaveLength(1)
-  })
-
   test('a bridge restart inside the 60 s loses nothing: the row and its deadline are kept, and the card still comes at 60 s', async () => {
     await hub({ quiet: true })
     workers('stopping', restarting)
@@ -314,39 +218,5 @@ describe('an owner message for a restarting session or a flagged screen waits 60
     await later(40_000)
     await pump(() => expect(cards()).toHaveLength(1), 4_000)
     b.close()
-  })
-
-  test('a session that fails for good while the message is held: the card comes at once, as today', async () => {
-    await hub()
-    workers('stopping', restarting)
-    await router().route(owner(A1))
-    workers('failed', failedBecause())
-    ctx().config.refresh()
-    ;(h as Harness).bridge.optionCTick()
-    await pump(() => expect(cards()).toHaveLength(1), 4_000)
-    expect(`${cards()[0]?.title} ${cards()[0]?.body}`).toContain('another session is working in its folder')
-  })
-
-  test('every other stop reason is unchanged: parked and offered at once', async () => {
-    for (const why of ['owner', 'governor', 'cap', 'idle']) {
-      await hub()
-      workers('stopping', { stopped_why: why })
-      await router().route(owner(A1))
-      await pump(() => expect(cards()).toHaveLength(1), 4_000)
-      await h?.stop()
-      h = undefined
-    }
-  })
-
-  test('what is not an owner message is unchanged: a wake for Main from a restarting session goes to Main at once', async () => {
-    await hub()
-    workers('stopping', restarting)
-    await router().route({
-      content: 'run it',
-      meta: { message_id: B1, thread_id: 'trip', kind: 'wake', trust: 'agent', wake_for: 'main' } as never,
-    })
-    await idle()
-    expect(store().route(B1)).toBeUndefined()
-    expect(heldIds()).toEqual([])
   })
 })

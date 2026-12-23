@@ -20,7 +20,7 @@ final class FirstRunView: UIView {
         title.accessibilityTraits = .header
 
         let body = UILabel()
-        body.text = "On your Mac, open Terminal and run:\n\ntalos-app enroll --label phone\n\nThen scan the QR code it prints."
+        body.text = "On your Mac, click Talos in the menu bar, choose Mac Permissions & Startup, then Phone & Mac, and press Connect a phone.\n\nThen scan the code it shows."
         body.font = UIFont.preferredFont(forTextStyle: .body)
         body.adjustsFontForContentSizeCategory = true
         body.textColor = cream.withAlphaComponent(0.75)

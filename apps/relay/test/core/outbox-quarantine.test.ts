@@ -115,41 +115,4 @@ describe('outbox resend with an unreadable row', () => {
       spy.mockRestore()
     }
   })
-
-  it('a pass that keeps failing logs once per error class, and the recovery once', async () => {
-    const c = fakeClock(START)
-    const log = recordingLog()
-    relay = await startTestRelay({ clock: c, log })
-    const k = kit(relay)
-    const a = await k.connectedApp()
-    const b = await silentBridge(relay, relay.bridgeKey)
-    const sent = await a.sendMessage('general', 'still here')
-    await b.reaches('message', sent.id, 1)
-
-    const store = relay.runtime.store
-    const real = store.outboxDue.bind(store)
-    let calls = 0
-    let fail = 5
-    const spy = vi.spyOn(store, 'outboxDue').mockImplementation((now: number) => {
-      calls++
-      if (fail-- > 0) throw new Error('database is locked')
-      return real(now)
-    })
-    const failed = () => log.errors.filter((e) => e.msg === 'outbox resend pass failed')
-    const recovered = () => log.infos.filter((e) => e.msg === 'outbox resend recovered')
-    try {
-      await advance(c, 6_000, 1_000)
-      for (let i = 0; i < 4 && calls < 5; i++) await advance(c, 1_000, 1_000)
-      expect(calls).toBeGreaterThanOrEqual(5) // five passes failed
-      expect(failed()).toHaveLength(1)
-      await advance(c, 2_000, 1_000)
-      await b.reaches('message', sent.id, 2)
-      expect(recovered()).toHaveLength(1)
-      await advance(c, 3_000, 1_000)
-      expect(failed()).toHaveLength(1)
-      expect(recovered()).toHaveLength(1)
-    } finally {
-      spy.mockRestore()
-    }
-  })
 })

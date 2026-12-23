@@ -10,10 +10,20 @@
     <link rel="manifest" href="/manifest.webmanifest" />
     <title>Talos</title>
     <link rel="icon" href="/brand/talos/favicon.ico" sizes="any" />
+    <!-- the launch screen's picture: asked for at once, not after the stylesheets -->
+    <link rel="preload" as="image" href="/brand/talos/talos-icon-512.png" />
     <link rel="apple-touch-icon" href="/brand/talos/apple-touch-icon.png" />
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <!-- The launch screen, on screen before any script runs: the same picture in the same place as the iPhone's native one
+           and as src/features/launch/BootScreen.tsx, which takes over from it. Change all three together. Style attributes
+           only: the page's Content-Security-Policy refuses a <style> block. -->
+      <div
+        data-boot-screen
+        style="position: fixed; inset: 0; z-index: 80; background: #141110 url('/brand/talos/talos-icon-512.png') center / 35.15625vmin no-repeat"
+      ></div>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

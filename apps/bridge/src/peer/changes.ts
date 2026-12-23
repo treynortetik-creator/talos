@@ -9,9 +9,9 @@
 // time). A `peer rotate` typed in a terminal changes nothing this bridge can see (the relay swaps the secret, the record stays the
 // same), so it has no row.
 import { createHash } from 'node:crypto'
-import { PeerName } from '@talos-app/protocol'
+import { ConnId, PeerName } from '@talos-app/protocol'
 import { type BridgeContext, postSystemNotice } from '../context.ts'
-import { readInboundPeersChecked } from './records.ts'
+import { hiddenByDamage, type InboundPeer, readInboundList } from './records.ts'
 
 const KEY = 'peer_changes_seen'
 type PeerSeen = { name: string; host: string; urlh?: string; cap: number; fleet?: true; legacy?: true; via?: true }
@@ -56,8 +56,8 @@ const byName = <T extends { name: string }>(xs: T[]): T[] =>
   )
 
 function read(ctx: BridgeContext, before: Seen | undefined): Seen {
-  const checked = readInboundPeersChecked(ctx.env.home)
-  const inbound = checked ?? []
+  const list = readInboundList(ctx.env.home)
+  const inbound = list?.peers ?? []
   // a one-paste link that finished: its rows are "Linked with <name>" (one per side), not "Linked peer added" and "Peer inbox created"
   // a link this install showed a code for, still open: the inbox row waits for "Linked with"
   const waiting = (name: string): boolean => {
@@ -66,6 +66,14 @@ function read(ctx: BridgeContext, before: Seen | undefined): Seen {
   }
   const via = (name: string): { via?: true } =>
     inbound.find((p) => p.name === name)?.link?.state === 'done' ? { via: true } : {}
+  const seen = normalizeInbox(before?.inbox)
+  const { hidden, unsure } = list ? hiddenByDamage(list, seen) : { hidden: [], unsure: false }
+  const whole = (id: string): boolean => ConnId.safeParse(id).success
+  // a good conn id that turned into one no relay makes is a damaged entry, not a replaced inbox: the last good one stands
+  const kept = (p: InboundPeer): string => {
+    const was = seen.find((x) => x.name === p.name)?.conn_id
+    return was !== undefined && whole(was) && !whole(p.conn_id) ? was : p.conn_id
+  }
   let devices = before?.devices ?? []
   try {
     // an unreadable devices.json is no news: nobody is told revoked until it can be read again
@@ -88,19 +96,25 @@ function read(ctx: BridgeContext, before: Seen | undefined): Seen {
         ...via(p.name),
       })),
     ),
-    // an inbox file that cannot be read now is unknown, not gone: the last readable list stands until a read succeeds
+    // an inbox file that cannot be read now is unknown, not gone: the last readable list stands until a read succeeds. The same for an
+    // inbox missing from the list that a damaged entry may stand for: it is told removed only once that entry is repaired or deleted,
+    // and the owner is told of the damage meanwhile (list-trouble.ts).
+    // Nor is such an entry told (or remembered) as a new inbox while it may be a missing one under a wrong name.
     inbox:
-      checked === undefined
+      list === undefined
         ? (before?.inbox ?? [])
-        : byName(
-            inbound.map((p) => ({
-              name: p.name,
-              conn_id: p.conn_id,
-              ...via(p.name),
-              ...(waiting(p.name) ? { waiting: true as const } : {}),
-              ...(p.secret_file?.kind === 'rotate' ? { rotated: p.secret_file.at } : {}),
-            })),
-          ),
+        : byName([
+            ...hidden,
+            ...inbound
+              .filter((p) => !unsure || whole(p.conn_id) || seen.some((x) => x.name === p.name))
+              .map((p) => ({
+                name: p.name,
+                conn_id: kept(p),
+                ...via(p.name),
+                ...(waiting(p.name) ? { waiting: true as const } : {}),
+                ...(p.secret_file?.kind === 'rotate' ? { rotated: p.secret_file.at } : {}),
+              })),
+          ]),
     devices,
   }
 }

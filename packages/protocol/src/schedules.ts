@@ -17,6 +17,8 @@ export const SCHEDULES_FEATURE = 'schedules/1'
 export const SCHEDULES_FEATURE_V2 = 'schedules/2'
 /** Listed by a relay that passes `schedule.control{restart_scheduler}` (#2039). Not by the bridge: its hello is full at 64. */
 export const RESTART_SCHEDULER_FEATURE = 'schedule-restart/1'
+/** Listed by a relay that passes `schedule.control{take_over}` (#1629). Not by the bridge, for the same reason. */
+export const TAKE_OVER_FEATURE = 'schedule-take-over/1'
 export const SCHEDULES_FEATURES = [SCHEDULES_FEATURE, SCHEDULES_FEATURE_V2] as const
 
 const utf8Bytes = (s: string) => new TextEncoder().encode(s).length
@@ -434,6 +436,8 @@ export const ScheduleDetail = z.strictObject({
     .string()
     .refine((s) => utf8Bytes(s) <= GUARD_MAX_BYTES, 'longer than 16 KiB')
     .nullable(), // read-only standing rules
+  /** Whether `guard` was cut (#2140); absent when not known. For the review card: the bridge leaves it out of the app's detail frame. */
+  guard_truncated: z.boolean().optional(),
   next_runs: z.array(IsoTs).max(3),
   runs: z.array(ScheduleLastRun).max(10),
 })
@@ -542,6 +546,8 @@ export const ScheduleControlAction = z.enum([
   'disable',
   'retry_headless',
   'restart_scheduler',
+  // Talos runs the jobs instead of Chronos's own session timers (S3.7). Approves nothing.
+  'take_over',
 ])
 /** Actions that name one job; the rest must send `schedule_id: null`. */
 export const SCHEDULE_CONTROL_NEEDS_ID = ['pause', 'resume', 'disable'] as const
@@ -656,4 +662,13 @@ export function parseScheduleSnapshot(
       unreadable: unreadable.slice(0, MAX_SCHEDULES_PER_SNAPSHOT),
     },
   }
+}
+
+/**
+ * Does this job run in a Claude session? Only a session-runner job with its permissions not restricted: a restricted job is
+ * always headless (read-only, no session), whatever its runner says. The one rule behind "own session" everywhere: which jobs a
+ * thread session may touch, which runs the router hands it, what its card says, and what the app shows.
+ */
+export function runsInSession(j: { runner: string; permissions: string }): boolean {
+  return j.runner === 'session' && j.permissions !== 'restricted'
 }

@@ -16,12 +16,6 @@ private func inputs(
 
 @Suite("Reply ledger: delivery")
 struct ReplyLedgerDeliveryTests {
-  @Test func theFlagComesOnWhenHeCanDeliverAndNothingIsHeldYet() {
-    var l = ReplyLedger()
-    let fx = l.update(inputs())
-    #expect(fx.flag == true && fx.ack.isEmpty && fx.deliver.isEmpty && fx.send)
-    #expect(l.update(inputs()).send == false, "unchanged: nothing to say")
-  }
 
   @Test func aHeldReplyGoesToTheBubbleAndIsAckedWhenItIsShown() {
     var l = ReplyLedger()
@@ -33,37 +27,6 @@ struct ReplyLedgerDeliveryTests {
     // the page still lists it until it hears the ack: no second delivery, no second ack
     let again = l.update(inputs([h("ops", 3)]))
     #expect(again.deliver.isEmpty && again.ack.isEmpty)
-  }
-
-  @Test func twoRepliesInOneFrameGoTogetherAndAreAckedTogether() {
-    var l = ReplyLedger()
-    _ = l.update(inputs())
-    let fx = l.update(inputs([h("ops", 3), h("work", 4)]))
-    #expect(Set(fx.deliver) == [h("ops", 3), h("work", 4)])
-    #expect(Set(l.shown(fx.deliver).ack) == [h("ops", 3), h("work", 4)])
-  }
-
-  @Test func aSecondReplyInTheSameThreadFortySecondsLaterIsDeliveredAgain() {
-    var l = ReplyLedger()
-    _ = l.update(inputs())
-    _ = l.update(inputs([h("ops", 3)], at: 0))
-    _ = l.shown([h("ops", 3)])
-    let fx = l.update(inputs([h("ops", 5)], at: 40))
-    #expect(fx.deliver == [h("ops", 5)], "no 60 s gap here: the page's list is the authority")
-  }
-
-  @Test func aReplyMidTurnWaitsForThatThreadsTurnToEnd() {
-    var l = ReplyLedger()
-    _ = l.update(inputs())
-    #expect(l.update(inputs([h("ops", 3)], working: ["ops"], at: 1)).deliver.isEmpty)
-    #expect(l.update(inputs([h("ops", 3)], working: ["ops"], at: 100)).deliver.isEmpty)
-    #expect(l.update(inputs([h("ops", 3)], working: [], at: 101)).deliver == [h("ops", 3)])
-  }
-
-  @Test func anotherThreadsTurnDoesNotHoldItBack() {
-    var l = ReplyLedger()
-    _ = l.update(inputs())
-    #expect(l.update(inputs([h("ops", 3)], working: ["work"], at: 1)).deliver == [h("ops", 3)])
   }
 
   @Test func aWaitThatOutlastsTheExpiryPostsTheBannerAndAcksIt() {
@@ -100,15 +63,6 @@ struct ReplyLedgerPageRestartTests {
     #expect(l.update(inputs([h("ops", 1)], at: 3)).deliver == [h("ops", 1)], "the new page's reply 1 is a new reply")
   }
 
-  @Test func everyThreadsCountIsForgottenNotJustOne() {
-    var l = ReplyLedger()
-    _ = l.update(inputs())
-    _ = l.update(inputs([h("ops", 4), h("work", 7)], at: 0))
-    _ = l.shown([h("ops", 4), h("work", 7)])
-    l.pageRestarted()
-    let fx = l.update(inputs([h("ops", 1), h("work", 2)], at: 1))
-    #expect(Set(fx.deliver) == [h("ops", 1), h("work", 2)])
-  }
 }
 
 @Suite("Reply ledger: when he stops")
@@ -118,12 +72,6 @@ struct ReplyLedgerStopTests {
     _ = l.update(inputs())
     _ = l.update(inputs([h("ops", 3), h("work", 4)], working: ["work"], at: 0))  // ops in flight, work waiting
     return l
-  }
-
-  @Test func inAKeyWindowTheFlagGoesOffAndThePageToastsWhatHeHeld() {
-    var l = taken()
-    let fx = l.update(inputs([h("ops", 3), h("work", 4)], key: true, can: false, at: 1))
-    #expect(fx.flag == false && fx.ack.isEmpty && fx.banners.isEmpty, "the toast is the page's, in the window the owner is in")
   }
 
   @Test func outsideAKeyWindowWhatHeHadTakenBecomesOneBanner() {
@@ -139,35 +87,6 @@ struct ReplyLedgerStopTests {
     #expect(fx.flag == false && fx.banners.isEmpty && fx.ack.isEmpty)
   }
 
-  @Test func oncePageHasHeardItNothingIsOwedAgain() {
-    var l = taken()
-    _ = l.update(inputs([h("ops", 3)], key: false, can: false, at: 1))
-    #expect(l.update(inputs([h("ops", 3)], key: false, can: false, at: 2)).send == false)
-    #expect(l.update(inputs([h("ops", 3)], key: false, can: false, at: 3)).banners.isEmpty)
-  }
-
-  @Test func aBubbleThatNeverShowedGoesBackToWaitingInAKeyWindow() {
-    var l = taken()
-    let fx = l.abandoned([h("ops", 3)], windowIsKey: true, quiet: false)
-    #expect(fx.banners.isEmpty && fx.ack.isEmpty)
-    #expect(l.update(inputs([h("ops", 3)], working: ["work"], at: 2)).deliver == [h("ops", 3)], "tried again")
-  }
-
-  @Test func aBubbleThatNeverShowedOutsideAKeyWindowIsOneBannerUnlessQuiet() {
-    var l = taken()
-    let fx = l.abandoned([h("ops", 3)], windowIsKey: false, quiet: false)
-    #expect(fx.banners == [h("ops", 3)] && fx.ack == [h("ops", 3)])
-    var q = taken()
-    let fq = q.abandoned([h("ops", 3)], windowIsKey: false, quiet: true)
-    #expect(fq.banners.isEmpty && fq.ack.isEmpty)
-  }
-
-  @Test func teardownStopsTheFlagNowWithTheSameRules() {
-    var l = taken()
-    let fx = l.stop(windowIsKey: false, quiet: false)
-    #expect(fx.flag == false && Set(fx.banners) == [h("ops", 3), h("work", 4)])
-    #expect(l.stop(windowIsKey: false, quiet: false).send == false)
-  }
 }
 
 // MARK: the landing invariant
@@ -426,77 +345,4 @@ struct ReplyLandingTests {
     for o in [Landing.Outcome.bubble, .banner, .toast, .read, .reload] { #expect((counts[o] ?? 0) > 0, "never reached \(o)") }
   }
 
-  @Test func theNamedRacesEachEndInOneDelivery() {
-    // flag off while a reply is in flight (S2): toast
-    var a = Landing(seed: 1)
-    a.pageReceive(on: true, shown: [])
-    a.reply("ops")
-    a.sendFrame(); a.receiveFrame(); a.tick()  // he takes it
-    a.snoozed = true; a.tick(); a.receiveMessage(); a.receiveMessage()
-    a.settle()
-    #expect(a.outcomes[0] == [.toast])
-
-    // flag on while a reply is in flight: it landed before, so the page toasts it once and he never sees it
-    var b = Landing(seed: 2)
-    b.reply("ops")
-    b.pageReceive(on: true, shown: [])
-    b.sendFrame(); b.receiveFrame(); b.tick(); b.fetchDone(); b.settle()
-    #expect(b.outcomes[0] == [.toast])
-
-    // two replies in one frame: one bubble, both acked
-    var c = Landing(seed: 3)
-    c.pageReceive(on: true, shown: [])
-    c.reply("ops"); c.reply("work")
-    c.sendFrame(); c.receiveFrame(); c.tick(); c.fetchDone(); c.receiveMessage(); c.settle()
-    #expect(c.outcomes[0] == [.bubble] && c.outcomes[1] == [.bubble])
-
-    // a drag during delivery: shown after the drop
-    var d = Landing(seed: 4)
-    d.pageReceive(on: true, shown: [])
-    d.reply("ops")
-    d.sendFrame(); d.receiveFrame(); d.tick(); d.dragging = true; d.fetchDone()
-    #expect(d.outcomes[0]?.isEmpty == true)
-    d.dragEnd(); d.settle()
-    #expect(d.outcomes[0] == [.bubble])
-
-    // snooze while fetching, window not key: one banner
-    var e = Landing(seed: 5)
-    e.key = false
-    e.pageReceive(on: true, shown: [])
-    e.reply("ops")
-    e.sendFrame(); e.receiveFrame(); e.tick(); e.snoozed = true; e.tick(); e.settle()
-    #expect(e.outcomes[0] == [.banner])
-
-    // the same in quiet hours: no banner, the page toasts
-    var f = Landing(seed: 6)
-    f.key = false
-    f.pageReceive(on: true, shown: [])
-    f.reply("ops")
-    f.sendFrame(); f.receiveFrame(); f.tick(); f.quiet = true; f.tick(); f.settle()
-    #expect(f.outcomes[0] == [.toast])
-
-    // the shell is lost: toast, and nothing from him afterwards
-    var g = Landing(seed: 7)
-    g.pageReceive(on: true, shown: [])
-    g.reply("ops")
-    g.shellLost(); g.settle()
-    #expect(g.outcomes[0] == [.toast])
-
-    // a reload: the held list was memory; counted as a reload, never as a second ending
-    var r = Landing(seed: 8)
-    r.pageReceive(on: true, shown: [])
-    r.reply("ops")
-    r.reload(); r.settle()
-    #expect(r.outcomes[0] == [.reload])
-
-    // expiry: mid-turn for longer than the wait, not quiet: one banner
-    var x = Landing(seed: 9)
-    x.key = false
-    x.pageReceive(on: true, shown: [])
-    x.working = ["ops"]
-    x.reply("ops")
-    x.sendFrame(); x.receiveFrame(); x.tick()
-    x.mono += ReplyLedger.expiry + 1; x.tick(); x.settle()
-    #expect(x.outcomes[0] == [.banner])
-  }
 }

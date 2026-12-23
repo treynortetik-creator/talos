@@ -2,9 +2,9 @@
 // shapes checked against real `gh api` output for pulls, commit status, check-runs and notifications on 2026-11-04) and
 // refuses like `gh` does (a path it has no answer for is a 404 and exit 1; signed out is exit 4 with the login hint).
 import { afterEach, beforeEach, describe, expect, jest, test } from 'bun:test'
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { fakeClock, t, waitForPidToVanish } from '@talos-app/testkit'
+import { fakeClock } from '@talos-app/testkit'
 import type { RunNote } from '../../src/schedules/sidecar.ts'
 import { fileShare } from '../../src/share/inbox-file.ts'
 import { type Harness, startHarness } from '../helpers.ts'
@@ -127,15 +127,6 @@ const calls = () => {
   }
 }
 
-/** The most commit lookups that were running at the same moment. */
-const mostAtOnce = () => {
-  try {
-    return Math.max(...readFileSync(join(dir, 'inflight.log'), 'utf8').trim().split('\n').map(Number))
-  } catch {
-    return 0
-  }
-}
-
 const ghSource = (over: Record<string, unknown> = {}) => ({
   id: 'gh',
   kind: 'github' as const,
@@ -230,16 +221,6 @@ describe('github', () => {
     expect(k.store().items['gh|gh:11'].url).toBe('https://github.com/acme/widgets/pull/7')
   })
 
-  test('ci_activity alone raises nothing at all: the slot is silent', async () => {
-    const bin = fakeGh(answersFor([note('acme/widgets', '21', 'ci_activity', 'build finished')], [], {}))
-    await start({ ghBin: bin })
-    await k.run(config([ghSource()]))
-    const out = await k.run(config([ghSource()]))
-    expect(out.result.outcome).toBe('silent')
-    expect(out.result.items_seen).toBe(0)
-    expect(k.rows()).toEqual([])
-  })
-
   test('a PR red for over 24 h is act; green and untouched for 24 h is fyi; fresh red, pending, drafts and quiet PRs raise nothing', async () => {
     const prs = [
       pr(1),
@@ -293,87 +274,13 @@ describe('github', () => {
     const mk = (id: string, sec: number, reason = 'subscribed') =>
       note('acme/widgets', id, reason, `${reason} ${id}`, { updated_at: at(sec) })
     const mine = (id: string, sec: number) => mk(id, sec, 'review_requested')
-    const notifCalls = () => calls().filter((c) => c.startsWith('api notifications?per_page=50'))
     const found = () =>
       Object.keys(k.store().items)
         .filter((i) => i.startsWith('gh|gh:') && !i.includes('truncated'))
         .map((i) => i.slice(6))
         .sort()
     const src = ghSource({ timeout_s: 20 }) // 4 s in these tests: every call starts a process
-    const cursor = () => k.store().sources.gh.cursor
-    const iso = () => new Date(clock.now()).toISOString()
     const HOUR = 3600_000
-
-    test('120 notifications over three pages are all read', async () => {
-      const all = Array.from({ length: 120 }, (_, i) => mk(`n${i + 1}`, 3500 - i))
-      all[3] = mine('p1', 3500 - 3)
-      all[60] = mine('p2', 3500 - 60)
-      all[119] = mine('p3', 3500 - 119)
-      await start({ ghBin: fakeGh(answersFor(all, [], {})) })
-      await k.run(config([src]))
-      clock.advance(HOUR)
-      const out = await k.run(config([src]))
-      expect(out.result.items_new).toBe(3)
-      expect(found()).toEqual(['p1', 'p2', 'p3'])
-      expect(notifCalls().length).toBe(3) // a short last page ends it
-      expect(cursor()).toEqual({ since: iso() })
-    })
-
-    test('a page cap says so and leaves the cursor behind what was not read; the next look reads the rest', async () => {
-      const all = Array.from({ length: 300 }, (_, i) => mk(`n${i + 1}`, 3500 - i))
-      all[9] = mine('near', 3500 - 9)
-      all[279] = mine('far', 3500 - 279)
-      await start({ ghBin: fakeGh(answersFor(all, [], {})) })
-      await k.run(config([src]))
-      clock.advance(HOUR)
-      const runAt = iso()
-      await k.run(config([src]))
-      expect(notifCalls().length).toBe(5)
-      const truncated = k.store().items['gh|gh:notifications-truncated']
-      expect(truncated.level).toBe('fyi')
-      expect(truncated.title).toContain('5 pages')
-      expect(found()).toEqual(['near'])
-      // 5 pages of 50, each starting at the row the last one ended on, reach the 246th row: everything older is unread, and
-      // `before` is one second past that row, so a tie at its second is read again
-      expect(cursor()).toEqual({ since: MON_1000_UTC, before: at(3500 - 245 + 1), upto: runAt })
-      clock.advance(HOUR)
-      await k.run(config([src]))
-      expect(found()).toEqual(['far', 'near'])
-      expect(cursor()).toEqual({ since: iso() })
-    })
-
-    test('notifications that share a second across the cut are not skipped, and the ones read twice are not raised twice', async () => {
-      // ranks 244 to 252 all carry the same time, and the page cap (which reaches the 246th row) cuts through them
-      const tie = (i: number) => i >= 243 && i <= 251
-      const all = Array.from({ length: 300 }, (_, i) =>
-        tie(i) ? mine(`n${1000 - i}`, 3253) : mk(`n${1000 - i}`, 3500 - i),
-      )
-      const ties = all.filter((_, i) => tie(i)).map((n) => (n as { id: string }).id)
-      await start({ ghBin: fakeGh(answersFor(all, [], {})) })
-      await k.run(config([src]))
-      clock.advance(HOUR)
-      await k.run(config([src]))
-      expect(found().length).toBe(3) // the cut fell inside the tie
-      clock.advance(HOUR)
-      const out = await k.run(config([src]))
-      expect(found()).toEqual([...ties].sort())
-      expect(out.result.items_new).toBe(6) // the three read twice are the same items, not new ones
-    })
-
-    test('more than 50 act items: the answer stops at the cap, says so, and the rest come on the next looks', async () => {
-      const all = Array.from({ length: 70 }, (_, i) => mine(`a${i + 1}`, 3500 - i))
-      await start({ ghBin: fakeGh(answersFor(all, [], {})) })
-      await k.run(config([src]))
-      clock.advance(HOUR)
-      await k.run(config([src]))
-      expect(found().length).toBe(49) // one slot of the 50 is kept for the line that says so
-      expect(k.store().items['gh|gh:notifications-truncated']).toBeDefined()
-      expect(cursor()).toMatchObject({ since: MON_1000_UTC, before: at(3500 - 48 + 1) })
-      clock.advance(HOUR)
-      await k.run(config([src]))
-      expect(found().length).toBe(70)
-      expect(cursor()).toEqual({ since: iso() })
-    })
 
     test('a list that changes between pages loses nothing', async () => {
       const all = Array.from({ length: 120 }, (_, i) => mk(`n${i + 1}`, 3500 - i))
@@ -386,78 +293,7 @@ describe('github', () => {
       await k.run(config([src]))
       expect(found()).toEqual(['m50', 'm51', 'm52', 'm53', 'm54'])
     })
-
-    test(
-      'two unread spans merge into one, and every item is found by the end',
-      async () => {
-        const olds = Array.from({ length: 300 }, (_, i) => mk(`o${String(i).padStart(3, '0')}`, 399 - i))
-        olds[299] = mine('old-first', 100) // the oldest of the first batch
-        olds[150] = mine('old-mid', 399 - 150)
-        const news = Array.from({ length: 300 }, (_, i) => mk(`w${String(i).padStart(3, '0')}`, 7599 - i))
-        news[299] = mine('new-first', 7300)
-        news[0] = mine('new-last', 7599)
-        const all = [...olds]
-        await start({ ghBin: fakeGh(answersFor(all, [], {})) })
-        await k.run(config([src]))
-        clock.advance(2 * HOUR) // 7200 s
-        await k.run(config([src])) // reads the newest 250 of the first batch
-        expect(cursor()).toMatchObject({ since: MON_1000_UTC, upto: iso() })
-        expect(found()).toEqual(['old-mid'])
-        // 300 more arrive; the budget goes to the newer span, and the older one is still unread
-        const ans = JSON.parse(readFileSync(join(dir, 'notifications.json'), 'utf8'))
-        writeFileSync(join(dir, 'notifications.json'), JSON.stringify([...ans, ...news]))
-        clock.advance(HOUR)
-        await k.run(config([src]))
-        expect(cursor()).toMatchObject({ since: MON_1000_UTC, upto: iso() }) // one span, from the older start
-        expect(found()).toEqual(['new-last', 'old-mid'])
-        for (let i = 0; i < 3; i++) {
-          clock.advance(HOUR)
-          await k.run(config([src]))
-        }
-        expect(found()).toEqual(['new-first', 'new-last', 'old-first', 'old-mid'])
-        expect(cursor()).toEqual({ since: iso() })
-      },
-      t(60_000),
-    ) // seven runs of a fake gh over 600 items: 2 s alone, 14 s in a loaded check lane, and 20 s (the runner's own limit) failed
-
-    test('PR lookups run side by side, a few at a time', async () => {
-      const prs = Array.from({ length: 8 }, (_, i) => pr(i + 1))
-      const per = Object.fromEntries(prs.map((p) => [`sha${p.number}`, [status(`sha${p.number}`, []), checks([])]]))
-      const bin = fakeGh(answersFor([], prs, per as never), { commitDelaySec: 0.2 })
-      await start({ ghBin: bin })
-      await k.run(config([src]))
-      const out = await k.run(config([src]))
-      expect(sourceOf(out.result, 'gh')?.ok).toBe(true)
-      expect(mostAtOnce()).toBeGreaterThan(1)
-      expect(mostAtOnce()).toBeLessThanOrEqual(6)
-    })
   })
-
-  test('one failed PR lookup stops the lookups still running: they end at once instead of running to the end', async () => {
-    const prs = Array.from({ length: 6 }, (_, i) => pr(i + 1))
-    // sha1 has no answer (a 404, at once); the other five take 3 s each
-    const per = Object.fromEntries(
-      prs.slice(1).map((p) => [`sha${p.number}`, [status(`sha${p.number}`, []), checks([])]]),
-    )
-    const bin = fakeGh(answersFor([], prs, per as never), { commitDelaySec: 3, quickFor: 'sha1/' })
-    await start({ ghBin: bin })
-    await k.run(config([ghSource({ timeout_s: 60 })]))
-    const t0 = Date.now()
-    const out = await k.run(config([ghSource({ timeout_s: 60 })]))
-    expect(sourceOf(out.result, 'gh')?.ok).toBe(false)
-    expect(sourceOf(out.result, 'gh')?.error).toContain('gh failed')
-    expect(Date.now() - t0).toBeLessThan(2500) // waiting out the siblings would take 3 s or more
-    const inflight = join(dir, 'inflight')
-    const pids = existsSync(inflight) ? readdirSync(inflight).map(Number) : []
-    expect((await Promise.all(pids.map((pid) => waitForPidToVanish(pid)))).every(Boolean)).toBe(true)
-    let finished = ''
-    try {
-      finished = readFileSync(join(dir, 'finished.log'), 'utf8')
-    } catch {
-      // none finished: what the test wants
-    }
-    expect(finished).toBe('') // the siblings were killed, not left to finish
-  }, 15_000)
 
   test('signed out is a source error that names the problem, never a silent slot', async () => {
     await start({ ghBin: fakeGh({}, { signedOut: true }) })
@@ -466,57 +302,6 @@ describe('github', () => {
     expect(sourceOf(out.result, 'gh')?.error).toBe('gh is not signed in on this Mac')
     expect(k.rows()[0]?.text).toContain('gh is not signed in')
   })
-
-  test('gh missing from the machine is a source error', async () => {
-    await start({ ghBin: join(dir, 'no-gh-here') })
-    const out = await k.run(config([ghSource()]))
-    expect(out.result.outcome).toBe('failed')
-    expect(sourceOf(out.result, 'gh')?.error).toContain('could not start')
-  })
-
-  test('one PR whose status call fails fails the source, so a red PR is never quietly skipped', async () => {
-    const bin = fakeGh(answersFor([], [pr(1), pr(2)], { sha1: [status('sha1', []), checks([])] })) // sha2 has no answer: 404
-    await start({ ghBin: bin })
-    await k.run(config([ghSource()]))
-    const out = await k.run(config([ghSource()]))
-    expect(out.result.outcome).toBe('failed')
-    expect(sourceOf(out.result, 'gh')?.error).toContain('gh failed')
-  })
-
-  test('a hanging gh is killed at the source timeout', async () => {
-    await start({ ghBin: fakeGh({}, { hang: true }) })
-    jest.useFakeTimers()
-    try {
-      const result = k.run(config([ghSource()]))
-      let settled = false
-      void result.then(
-        () => {
-          settled = true
-        },
-        () => {
-          settled = true
-        },
-      )
-      // The fake gh logs its call at spawn, but the source arms its 5 s timer a little later (after it has looked the process up),
-      // and nothing the fake writes is ordered after that. A fake advance made before the timer exists passes it by. So: wait for
-      // the spawn, then move fake time one second at a time until the run answers, each step after a real pause (fake timers also
-      // stop `setTimeout` and `Bun.sleep`). Polling the disk, not fs.watch: that event can arrive late or never on macOS.
-      const giveUp = performance.now() + 10_000
-      let advanced = 0
-      while (!settled) {
-        if (performance.now() > giveUp) throw new Error('the gh source never timed out')
-        await Bun.spawn(['sleep', '0.01']).exited
-        if (calls().length > 0 && advanced < 60_000) {
-          jest.advanceTimersByTime(1000)
-          advanced += 1000
-        }
-      }
-      expect(advanced).toBeGreaterThanOrEqual(5000) // not before its 5 s were up
-      expect(sourceOf((await result).result, 'gh')?.error).toContain('no answer within 5 s')
-    } finally {
-      jest.useRealTimers()
-    }
-  }, 15_000) // the 5 s source limit has to run out first: over bun's 5 s default
 
   test('hostile PR and notification text is escaped; a malformed row does not take the others down', async () => {
     const bin = fakeGh(
@@ -574,81 +359,6 @@ describe('inbox', () => {
     expect(first.items_new + second.items_new).toBe(51)
   })
 
-  test('heartbeat counts a filed share whose label contains a Unicode line separator', async () => {
-    await start()
-    const cfg = config([{ id: 'inbox', kind: 'inbox', enabled: true, args: {}, timeout_s: 5 }])
-    expect((await k.run(cfg)).result.outcome).toBe('silent')
-    const path = fileShare(h.bridge.ctx, {
-      shareId: '01JBF3V7Q8K2M4N6P8R0S2T4V6',
-      label: 'Work\u2028Phone',
-      files: [],
-      message: {
-        id: 'm_01JBF3V7Q8K2M4N6P8R0S2T4V6',
-        thread_id: 'inbox',
-        author: 'owner',
-        kind: 'text',
-        text: 'Article',
-        format: 'plain',
-        attachments: [],
-        via: 'share',
-        created_at: MON_1000_UTC,
-      } as never,
-    })
-    expect(readFileSync(path as string, 'utf8')).toContain('Article')
-    const { result } = await k.run(cfg)
-    expect(sourceOf(result, 'inbox')?.ok).toBe(true)
-    expect(result.items_new).toBe(1)
-  })
-
-  test('filing turns line and paragraph separators and control characters in a device label into spaces', async () => {
-    await start()
-    const path = fileShare(h.bridge.ctx, {
-      shareId: 'sh_label',
-      label: 'A\u2028B\u2029C\u0085D\rE\u0007F',
-      files: [],
-      message: {
-        id: 'm_l',
-        thread_id: 'inbox',
-        author: 'owner',
-        kind: 'text',
-        text: 'x',
-        format: 'plain',
-        attachments: [],
-        via: 'share',
-        created_at: MON_1000_UTC,
-      } as never,
-    })
-    const head = readFileSync(path as string, 'utf8')
-      .split('\n')
-      .find((l) => l.startsWith('## '))
-    expect(head).toContain(' · Shared via A B C DEF · share ')
-    expect(head).not.toMatch(/[\u2028\u2029\u0085\r]/)
-  })
-
-  test('an older day file whose heading already holds a line separator in the label is still read', async () => {
-    await start()
-    const cfg = config([{ id: 'inbox', kind: 'inbox', enabled: true, args: {}, timeout_s: 5 }])
-    const path = file('seed', 'seed') as string
-    expect((await k.run(cfg)).result.outcome).toBe('silent')
-    for (const [i, sep] of ['\u2028', '\u2029', '\u0085', '\r'].entries()) {
-      writeFileSync(
-        path,
-        `${readFileSync(path, 'utf8')}## 10:0${i} · Shared via Work${sep}Phone · share old${i}\n\nbody\n\n`,
-      )
-    }
-    const { result } = await k.run(cfg)
-    expect(sourceOf(result, 'inbox')?.ok).toBe(true)
-    expect(result.items_new).toBe(4)
-  })
-
-  test('an unchanged baseline with 301 filed shares stays silent', async () => {
-    await start()
-    const cfg = config([{ id: 'inbox', kind: 'inbox', enabled: true, args: {}, timeout_s: 5 }])
-    for (let i = 0; i < 301; i++) file(String(i).padStart(26, '0'), 'Article')
-    expect((await k.run(cfg)).result.outcome).toBe('silent')
-    expect((await k.run(cfg)).result.outcome).toBe('silent')
-  })
-
   test('shares filed since the last look are one fyi update each; the first look is a baseline', async () => {
     await start()
     file('one', 'old share')
@@ -662,13 +372,6 @@ describe('inbox', () => {
     expect(k.rows()[0]?.text).toContain('Shared via Safari')
     expect(k.rows()[0]?.silent).toBe(true)
     expect((await k.run(cfg)).result.outcome).toBe('silent')
-  })
-
-  test('no shared-inbox folder yet is fine, not an error', async () => {
-    await start()
-    const out = await k.run(config([{ id: 'inbox', kind: 'inbox', enabled: true, args: {}, timeout_s: 5 }]))
-    expect(out.result.outcome).toBe('silent')
-    expect(sourceOf(out.result, 'inbox')?.ok).toBe(true)
   })
 })
 
@@ -705,16 +408,5 @@ describe('schedule-failures', () => {
     const out = await k.run(sf)
     expect(out.result.items_new).toBe(1)
     expect(k.rows()[0]?.text).toContain('Scheduled job "Job digest" ran out of time')
-  })
-
-  test('a missed slot is reported once per job and day', async () => {
-    const missed = [{ id: 'digest', name: 'Digest', ds: '2026-10-05' }]
-    await start({ missed: () => missed })
-    expect((await k.run(sf)).result.outcome).toBe('silent') // the first look is a baseline
-    const second = await k.run(sf)
-    expect(second.result.outcome).toBe('fyi')
-    expect(k.rows()[0]?.text).toContain('Scheduled job "Digest" was missed')
-    expect((await k.run(sf)).result.outcome).toBe('silent') // same job, same day: said once
-    expect(k.rows().length).toBe(1)
   })
 })

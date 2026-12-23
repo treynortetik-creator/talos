@@ -50,8 +50,9 @@ snapshots directory counts toward `VOLUME_SOFT_CAP_MB`.
   the build that ran BEFORE the failed update, the one that matches the snapshot's last migration, not the build named in the file:
   that build would migrate the database again.
 - A restore changes only the database, not `media/`. At the next start, blobs the restored rows do not name move to
-  `<DATA_DIR>/media-orphans/`. They are deleted 14 days later; if you put the live database back before then, they return to
+  `<DATA_DIR>/media/orphans/`. They are deleted 14 days later; if you put the live database back before then, they return to
   `media/` at the next start. This holds only if the build you start has that change (it came after 0.1.43). An older build with
-  the media sweep deletes those blobs for good, so copy `media/` first.
+  the media sweep deletes those blobs for good, so copy `media/` first. Builds before #2190 used `<DATA_DIR>/media-orphans/`
+  instead: this build still returns or deletes what is in there, but those builds do not look in `media/orphans/`.
 - Design after T3 Code's service launcher (back up before an update, restore when the new version fails, drop the backup once it
   holds). Not built: a trial run of the new version after it listens.

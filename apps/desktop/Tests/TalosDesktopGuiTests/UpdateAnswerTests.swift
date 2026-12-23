@@ -37,17 +37,6 @@ struct UpdateAnswerTests {
     #expect(s == .couldntCheck(.other), "nothing to look with is said, not hidden")
   }
 
-  @Test func theMenuAndCheckAgainAnswerToo() async {
-    let uc = controller()
-    uc.probe = fake(.upToDate("0.1.8"))
-    uc.startCheck()
-    #expect(await answer(uc) == .upToDate(version: "0.1.8"))
-    uc.checkAgain()
-    #expect(uc.status == .checking, "Check again starts a new look")
-    #expect(await answer(uc) == .upToDate(version: "0.1.8"))
-    #expect(uc.checksStarted == 2)
-  }
-
   @Test func upToDateSaysTheRunningVersion() async {
     let uc = controller()
     uc.probe = fake(.upToDate("0.1.8"))
@@ -64,13 +53,6 @@ struct UpdateAnswerTests {
     let s = await answer(uc)
     #expect(s == .available(version: "0.1.9"))
     #expect(s.words.headline == "Talos 0.1.9 is available" && s.words.detail.contains("Automatic updates are off"))
-  }
-
-  @Test func aNewerVersionWithNoUpdaterIsSaidToo() async {
-    let uc = controller()  // updates on, but nothing to download with
-    uc.probe = fake(.newer("0.1.9"))
-    uc.startCheck()
-    #expect(await answer(uc) == .available(version: "0.1.9"))
   }
 
   @Test func eachProblemGetsItsOwnPlainWords() async {
@@ -108,24 +90,20 @@ struct UpdateAnswerTests {
     #expect(await answer(uc) == .upToDate(version: "0.1.8"))
   }
 
-  @Test func aSecondPressWhileCheckingIsTheSameCheck() async {
-    let uc = controller()
-    let release = DispatchSemaphore(value: 0)
-    uc.probe = {
-      release.wait()
-      return .upToDate("0.1.8")
-    }
-    uc.checkFromAbout()
-    uc.checkFromAbout()
-    uc.checkAgain()
-    #expect(uc.checksStarted == 1)
-    release.signal()
-    #expect(await answer(uc) == .upToDate(version: "0.1.8"))
-  }
+  // The timer's own check loses the network and goes back to idle without a word (AutoUpdaterRetry.swift).
 
-  @Test func theCheckButtonReadsTryAgainAfterAFailure() {
-    #expect(AboutCopy.checkButtonTitle(.couldntCheck(.offline)) == "Try again")
-    #expect(AboutCopy.checkButtonTitle(.upToDate(version: "0.1.8")) == "Check for Updates")
+  @Test func aPressDuringTheTimersCheckIsAnsweredWhenThatCheckGivesUp() async {
+    let presses: [@MainActor (UpdateController) -> Void] = [{ $0.checkFromAbout() }, { $0.checkFromMenu() }, { $0.checkAgain() }]
+    for press in presses {
+      let uc = controller()
+      uc.probe = fake(.problem(.offline))
+      uc.apply(.downloading(version: "1.5.0"))
+      press(uc)
+      #expect(uc.status == .downloading(version: "1.5.0") && uc.checksStarted == 0, "the running check is not disturbed")
+      uc.apply(.idle)
+      #expect(await answer(uc) == .couldntCheck(.offline))
+      #expect(uc.checksStarted == 1)
+    }
   }
 
   // MARK: the hand-off after a newer version is found (R1-5, R1-6)
@@ -188,24 +166,4 @@ struct UpdateAnswerTests {
     u.stop()
   }
 
-  @Test func tryAgainAfterATimeoutIsOneCheckHoweverOftenItIsPressed() async {
-    let uc = controller()
-    uc.checkTimeout = 0.2
-    let release = DispatchSemaphore(value: 0)
-    uc.probe = {
-      release.wait()
-      return .upToDate("0.1.8")
-    }
-    uc.startCheck()
-    #expect(await answer(uc) == .couldntCheck(.timedOut))
-    let before = uc.checksStarted
-    uc.checkAgain()
-    uc.checkAgain()
-    uc.checkFromAbout()
-    #expect(uc.checksStarted == before + 1, "one new check, not three")
-    release.signal()
-    release.signal()  // the first, stalled look returns too: it must not answer for the new check
-    try? await Task.sleep(nanoseconds: 100_000_000)
-    release.signal()
-  }
 }

@@ -27,16 +27,18 @@ import {
   unlinkSync,
   writeSync,
 } from 'node:fs'
-import { basename, join, resolve, sep } from 'node:path'
+import { basename, dirname, join, resolve, sep } from 'node:path'
 import { ThreadId } from '@talos-app/protocol'
 import { MORE_FILES_META, type Notification } from '../notify.ts'
 import { realFileSync } from '../real-file.ts'
 import { openResolvedNoFollow } from '../safe-open.ts'
 
-/** A copy older than this is removed (the routing rows that name it are pruned after the same time). */
+/** A copy older than this is removed, unless a routing row still names it (`FileUse`): a message that waits is kept however old, and so are its files. */
 const INBOX_MAX_AGE_MS = 7 * 24 * 3600_000
-/** One thread's inbox is cut back to this size, oldest files first. */
+/** One thread's inbox is cut back to this size, oldest files first. A file an unfinished message names does not go for this: past the size, no new message's files are taken in (`refuseWhenFull`). */
 const INBOX_MAX_BYTES = 1024 * 1024 * 1024
+type Limits = { maxAgeMs: number; maxBytes: number }
+const LIMITS: Limits = { maxAgeMs: INBOX_MAX_AGE_MS, maxBytes: INBOX_MAX_BYTES }
 /** The largest file copied (the same limit as a download). */
 const MAX_COPY_BYTES = 50 * 1024 * 1024
 const SAFE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,200}$/
@@ -51,6 +53,18 @@ const MORE_FILES = /\((\d+) more files? beyond file_path_10: [^)]*\)/
 export const INBOX_MARKER = '.talos-inbox-folder'
 const MARKER_TEXT =
   'Talos made this folder for the files of one thread. It deletes the folder when the thread leaves the config; the files of an archived thread age out as usual.\n'
+
+/**
+ * What a routing row still needs a copy for (store.ts `routedFiles`). `needed`: its message is not finished (unread, read but not answered, or
+ * on its way to Main), so the copy is never removed. `kept`: it is finished but the row is still there: not removed for age, only for size.
+ */
+export type FileUse = 'needed' | 'kept'
+
+/** The files a notification names: `file_path`, `file_path_2` ... in its meta. Throws when it has no meta. */
+export const namedFiles = (n: Notification): string[] =>
+  Object.entries(n.meta)
+    .filter(([k, v]) => FILE_KEY.test(k) && typeof v === 'string')
+    .map(([, v]) => v)
 
 export class InboxError extends Error {}
 
@@ -285,18 +299,71 @@ function leftOutLine(n: Notification): string {
   return n.content.slice(0, last.index) + text + n.content.slice(last.index + last[0].length)
 }
 
+const sizeOf = (path: string): number => {
+  try {
+    const st = lstatSync(path)
+    return st.isFile() ? st.size : 0
+  } catch {
+    return 0 // not there: it takes no room (a source that is missing is refused by the copy itself)
+  }
+}
+
+/**
+ * Files of unfinished messages are never pruned (`FileUse` 'needed'), so they alone could pass the size limit. They cannot: a message whose
+ * files do not fit beside them is refused here, before anything is copied. The caller hands the message to the main session with its files
+ * still in media/ (the router's `routeFallback`). Only a folder Talos made has a limit (`pruneInbox`); when what is in use cannot be read,
+ * the message is not refused (the prune after the copy is skipped for the same reason).
+ */
+function refuseWhenFull(
+  o: { root: string; thread: string; inUse?: () => ReadonlyMap<string, FileUse> },
+  sources: Iterable<string>,
+  maxBytes: number,
+): void {
+  const dir = inboxPath(o.root, o.thread)
+  if (!isOurs(dir)) return
+  let use: ReadonlyMap<string, FileUse> | undefined
+  try {
+    use = o.inUse?.()
+  } catch {
+    return
+  }
+  const needed = new Set([...(use ?? [])].filter(([p, u]) => u === 'needed' && dirname(p) === dir).map(([p]) => p))
+  let total = 0
+  for (const p of needed) total += sizeOf(p)
+  // a file that is already there for a waiting message is counted once: placing it again changes nothing
+  for (const src of new Set([...sources].map(realOrSame)))
+    if (!needed.has(join(dir, basename(src)))) total += sizeOf(src)
+  if (total > maxBytes) throw new InboxError(`the inbox of ${o.thread} is full of files still waiting to be read`)
+}
+
+/** The real path (the copy is named by it), or the path as given when it leads nowhere. */
+const realOrSame = (path: string): string => {
+  try {
+    return realFileSync(path)
+  } catch {
+    return path
+  }
+}
+
 /**
  * The same notification with every file path replaced by its copy in the thread's inbox. `file_path`, `file_path_2` ... are
  * read from meta (an owner message carries at most ten files); a line that names more files by their media path is replaced
  * by one that says they were left out. Throws `InboxError` when any file cannot be placed, so the caller can hand the whole
- * message to the main session instead of giving the thread a path it cannot read.
+ * message to the main session instead of giving the thread a path it cannot read. Also when the files do not fit beside those of
+ * messages still waiting (`refuseWhenFull`).
  */
 export function placeFilesInInbox(
   n: Notification,
-  o: { root: string; mediaDir: string; thread: string; now: number },
+  o: { root: string; mediaDir: string; thread: string; now: number; inUse?: () => ReadonlyMap<string, FileUse> },
+  limits: Limits = LIMITS,
 ): Notification {
   const keys = Object.keys(n.meta).filter((k) => FILE_KEY.test(k))
   if (!keys.length) return n
+  refuseWhenFull(
+    o,
+    keys.map((k) => n.meta[k] as string),
+    limits.maxBytes,
+  )
   const meta = { ...n.meta }
   const done = new Map<string, string>()
   for (const k of keys) {
@@ -309,16 +376,24 @@ export function placeFilesInInbox(
     meta[k] = copy
   }
   const content = leftOutLine(n)
-  pruneInbox(o.root, o.thread, o.now)
+  try {
+    // these copies have no routing row yet
+    const inUse = new Map(o.inUse?.())
+    for (const copy of done.values()) inUse.set(copy, 'needed')
+    pruneInbox(o.root, o.thread, o.now, limits, inUse)
+  } catch {
+    // what is in use could not be read: nothing is removed now; the message has its files, and the next pass tries again
+  }
   return { content, meta }
 }
 
-/** Removes copies past the age limit, then the oldest until the folder is within the size limit. Plain files only; never follows a link. */
+/** Removes copies past the age limit, then the oldest until the folder is within the size limit, but none still in use (`FileUse`). Plain files only; never follows a link. */
 export function pruneInbox(
   root: string,
   thread: string,
   now: number,
-  limits: { maxAgeMs: number; maxBytes: number } = { maxAgeMs: INBOX_MAX_AGE_MS, maxBytes: INBOX_MAX_BYTES },
+  limits: Limits = LIMITS,
+  inUse: ReadonlyMap<string, FileUse> = new Map(),
 ): void {
   let folder: Folder | undefined
   let names: string[]
@@ -349,7 +424,10 @@ export function pruneInbox(
   let total = files.reduce((s, f) => s + f.size, 0)
   files.sort((a, b) => a.at - b.at)
   for (const f of files) {
-    if (now - f.at <= limits.maxAgeMs && total <= limits.maxBytes) break
+    const use = inUse.get(f.path)
+    if (use === 'needed') continue
+    const aged = now - f.at > limits.maxAgeMs && use === undefined
+    if (!aged && total <= limits.maxBytes) continue
     try {
       folder.recheck('unlink')
       unlinkSync(f.path)
@@ -361,14 +439,19 @@ export function pruneInbox(
 }
 
 /** `pruneInbox` for every thread folder under the root that Talos made. */
-export function pruneInboxes(root: string, now: number, limits?: { maxAgeMs: number; maxBytes: number }): void {
+export function pruneInboxes(
+  root: string,
+  now: number,
+  limits?: { maxAgeMs: number; maxBytes: number },
+  inUse?: ReadonlyMap<string, FileUse>,
+): void {
   let threads: string[]
   try {
     threads = readdirSync(root)
   } catch {
     return
   }
-  for (const t of threads) if (ThreadId.safeParse(t).success) pruneInbox(root, t, now, limits)
+  for (const t of threads) if (ThreadId.safeParse(t).success) pruneInbox(root, t, now, limits, inUse)
 }
 
 /**

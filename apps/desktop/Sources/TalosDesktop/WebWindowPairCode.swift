@@ -17,7 +17,7 @@ extension WebController {
 }
 
 extension WebController {
-  /// The page's requests that are answered outside `nativeMessage` (kept apart so that file stays small). Every case here is one of the four
+  /// The page's requests that are answered outside `nativeMessage` (kept apart so that file stays small). Every case here is one of the five
   /// `nativeMessage` hands over; a message that is not one of them does nothing.
   func routeShellMessage(_ m: WebToNative) {
     switch m {
@@ -25,6 +25,7 @@ extension WebController {
     case .pickFolder(let req, let start): pickFolder(req: req, start: start)
     case .captureAck(let req, let ok, let reason): onCaptureAck?(req, ok, reason)
     case .newPairCode: newPairCodeAsked()
+    case .controlsView(let rects): controlRects = rects; applyModal()
     default: break
     }
   }

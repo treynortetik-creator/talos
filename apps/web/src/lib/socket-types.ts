@@ -6,6 +6,18 @@ import type { FetchLike } from './http.ts'
 import type { Storage } from './storage.ts'
 
 export type OutboxKind = 'message'
+/** A line about a message the owner wrote that did not get through (socket-dispatch.ts `addLostMessageRow`). */
+export type LostMessageRow = {
+  /** What happened. */
+  text: string
+  /** The row's id without its `m_`. `part` counts the rows of a message too long for one. */
+  id: (part: number) => string
+  threadId: string
+  /** The signed frame: what the owner wrote. */
+  bytes: string
+  at?: string
+}
+
 export type OutboxEntry = {
   /** Frame id (also the storage key). */
   id: string
@@ -23,10 +35,20 @@ export type OutboxEntry = {
   /** Offered to the owner as "Failed, tap to retry": a reload keeps it waiting for the tap instead of sending it. */
   held?: true
   /**
-   * The owner tapped retry on a message that may already be delivered and it could not go at once: the next send signs it
-   * again, which clears this. One tap, one send.
+   * The owner tapped retry on a message that may already be delivered: the next send signs it again, which
+   * clears this. One tap, one send.
    */
   tapped?: true
+}
+/** A message from the press of Send until the caller has its answer. Kept from before its row can be seen by a flush. */
+export type NewSend = {
+  /** It is in the queue, or has been: put there once, by its own save or by a reconnect that read the saved row first. */
+  queued: boolean
+  written: boolean
+  /** Its first write failed: that one is retried on a timer, the next failure waits for the owner's tap. */
+  retried: boolean
+  /** Set once the caller waits for a flush: ends that wait. */
+  answer?: () => void
 }
 export type SocketClientOptions = {
   storage: Storage

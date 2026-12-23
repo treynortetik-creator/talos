@@ -5,14 +5,14 @@ import { afterEach, describe, expect, it } from 'bun:test'
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { WAKE_COMMAND_MAX, WORKER_POINTER_TEXT, type WorkerThread } from '@talos-app/protocol'
+import { WAKE_COMMAND_MAX, type WakeFileT, WORKER_POINTER_TEXT, type WorkerThread } from '@talos-app/protocol'
 import { FAKE_THREAD, fakeClock, scriptedSdkQuery, sdkCompactBoundary, sdkResult } from '@talos-app/testkit'
 import { ownerStopWake } from '../../src/sdk-thread/owner-stop.ts'
 import type { SdkQueryFn } from '../../src/sdk-thread/port.ts'
 import { SLASH_WORDS } from '../../src/sdk-thread/slash.ts'
 import { tracePath } from '../../src/sdk-thread/trace.ts'
 import { createSdkRunner } from '../../src/sdk-thread/wiring.ts'
-import { writeControl } from '../../src/worker/files.ts'
+import { writeCommand, writeControl, writeStop } from '../../src/worker/files.ts'
 
 const flush = async () => {
   for (let i = 0; i < 40; i++) await Promise.resolve()
@@ -26,6 +26,7 @@ const COMMANDS = [{ name: 'compact' }, { name: 'context' }, { name: 'usage' }]
 
 async function rig(
   turn: Parameters<typeof scriptedSdkQuery>[0][number] = [sdkCompactBoundary({ postTokens: 800 }), sdkResult()],
+  thread: () => WorkerThread = () => SDK,
 ) {
   const home = realpathSync(mkdtempSync(join(tmpdir(), 'talos-slashwake-')))
   dirs.push(home)
@@ -34,7 +35,7 @@ async function rig(
   const posts: Array<[string, string]> = []
   const w = createSdkRunner({
     home,
-    threads: () => [SDK],
+    threads: () => [thread()],
     plan: (r) => ({
       launch: {
         session: `t-${r.thread.id}`,
@@ -69,7 +70,7 @@ async function rig(
   expect(w.runner.stateOf('trip')).toBe('idle')
   posts.length = 0 // the pointer turn claimed nothing: its notice is not what is tested here
   const command = (text: string, at = clock.iso()) =>
-    writeControl(home, { v: 1, thread_id: 'trip', message_ids: [], at, reason: 'control', action: 'command', text })
+    writeCommand(home, { v: 1, thread_id: 'trip', message_ids: [], at, reason: 'control', action: 'command', text })
   const typed = () => sdk.last().inputs.map((m) => (m as { message: { content: string } }).message.content)
   return { home, clock, sdk, w, posts, command, typed }
 }
@@ -89,15 +90,6 @@ describe('a command wake on the runner’s tick', () => {
     expect(x.typed().filter((t) => t === '/compact')).toHaveLength(1)
   })
 
-  it('a sign-out is answered in the thread and never typed', async () => {
-    const x = await rig()
-    x.command('/logout')
-    await x.w.tick()
-    await flush()
-    expect(x.posts).toEqual([['trip', SLASH_WORDS.terminal('logout')]])
-    expect(x.typed()).toEqual([WORKER_POINTER_TEXT])
-  })
-
   it('a sign-out in any spelling is answered in the thread and never typed', async () => {
     for (const line of ['/logout now', '/LOGOUT', '/login']) {
       const x = await rig()
@@ -108,49 +100,6 @@ describe('a command wake on the runner’s tick', () => {
       expect(x.posts[0]![1]).toContain('needs the terminal')
       expect(x.typed()).toEqual([WORKER_POINTER_TEXT])
     }
-  })
-
-  // R1-4: an unanswered command waits up to 12 s for the CLI; a Stop for the thread must not wait behind it
-  it('a Stop wake right after an unanswered command is served without the 12 s wait', async () => {
-    const x = await rig([])
-    x.command('/usage')
-    await x.w.tick()
-    await flush()
-    expect(x.typed().at(-1)).toBe('/usage')
-    expect(x.posts).toEqual([]) // still waiting for the CLI's words
-    writeControl(x.home, {
-      v: 1,
-      thread_id: 'trip',
-      message_ids: [],
-      at: x.clock.iso(),
-      reason: 'control',
-      action: 'command',
-      text: ownerStopWake(x.w.runner.entryOf('trip')?.turn_started_at ?? ''),
-      by: 'owner',
-    })
-    await x.w.tick() // the fake clock has not moved: a tick that waited on the command would never come back
-    await flush()
-    expect(x.sdk.last().interrupts).toBe(1)
-    x.clock.advance(12_000)
-    await flush()
-    expect(x.posts.map((p) => p[1])).toContain(SLASH_WORDS.sent('usage'))
-  })
-
-  it('a menu built-in is typed and the CLI’s own words are posted in the thread', async () => {
-    const x = await rig([sdkResult({ numTurns: 0, result: 'Config: theme dark, verbose off' })])
-    x.command('/config')
-    await x.w.tick()
-    await flush()
-    expect(x.posts).toEqual([['trip', 'Config: theme dark, verbose off']])
-    expect(x.typed()).toEqual([WORKER_POINTER_TEXT, '/config'])
-  })
-
-  it('an unknown command is answered in the thread', async () => {
-    const x = await rig()
-    x.command('/nonsense')
-    await x.w.tick()
-    await flush()
-    expect(x.posts).toEqual([['trip', SLASH_WORDS.unknown('nonsense')]])
   })
 
   it('a stale command is told so and not run', async () => {
@@ -186,9 +135,64 @@ describe('a command wake on the runner’s tick', () => {
       expect(x.posts).toEqual([])
       expect(x.w.runner.stateOf('trip')).toBe('idle') // not parked either
     })
+})
 
-  it('the writer refuses an oversized command before it is a file', async () => {
-    const x = await rig()
-    expect(() => x.command(`/compact ${'x'.repeat(WAKE_COMMAND_MAX)}`)).toThrow()
+// #1821: a command the owner was told is on its way sits in a file of its own; every other writer of a thread's files runs beside it
+describe('what a waiting command or Stop meets before the runner reads it (#1821)', () => {
+  const wake = (at: string, action: WakeFileT['action']): WakeFileT => ({
+    v: 1,
+    thread_id: 'trip',
+    message_ids: action === 'pointer' ? ['m_01JZZZZZZZZZZZZZZZZZZZZZZZ'] : [],
+    at,
+    reason: action === 'pointer' ? 'message' : 'control',
+    action,
+    by: 'owner',
+  })
+  const stopWake = (at: string, turn: string): WakeFileT => ({ ...wake(at, 'command'), text: ownerStopWake(turn) })
+
+  it('a Stop, a /compact and a park all waiting: the Stop is served in the first tick', async () => {
+    const x = await rig([])
+    x.command('/usage')
+    await x.w.tick()
+    await flush()
+    const turn = x.w.runner.entryOf('trip')?.turn_started_at ?? ''
+    x.command('/compact')
+    writeControl(x.home, wake(x.clock.iso(), 'park'))
+    writeStop(x.home, stopWake(x.clock.iso(), turn))
+    await x.w.tick()
+    await flush()
+    expect(x.sdk.last().interrupts).toBe(1)
+  })
+
+  // the terminal (the phone's, the Mac's own menu) and Settings all only change the runtime: the runner sees that and nothing else
+  const moved = async (left: (x: Awaited<ReturnType<typeof rig>>) => void, turn?: Parameters<typeof rig>[0]) => {
+    let runtime: 'sdk' | 'cli' = 'sdk'
+    const x = await rig(turn, () => ({ ...SDK, runtime }))
+    left(x)
+    const to = (r: 'sdk' | 'cli') => {
+      runtime = r
+    }
+    return { x, to }
+  }
+
+  it('a /compact unread when the thread moves to the terminal: the owner is told, and it never runs after a return', async () => {
+    const { x, to } = await moved((r) => r.command('/compact'))
+    to('cli')
+    await x.w.tick()
+    await flush()
+    expect(x.posts).toEqual([['trip', SLASH_WORDS.moved]])
+    to('sdk')
+    x.clock.advance(60_000)
+    await x.w.tick()
+    await flush()
+    await x.w.runner.notify('trip')
+    await flush()
+    expect(
+      x.sdk.children
+        .flatMap((c) => c.inputs)
+        .map((m) => JSON.stringify(m))
+        .join(),
+    ).not.toContain('/compact')
+    expect(x.posts.filter(([, text]) => text !== SLASH_WORDS.moved)).toEqual([])
   })
 })

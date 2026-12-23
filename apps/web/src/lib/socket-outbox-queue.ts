@@ -4,7 +4,7 @@
 import { type AttachmentRefT, type MessageT, newId } from '@talos-app/protocol'
 import { isArchivedVoice } from './archivedVoice.ts'
 import { type ClientState, TalosClientError } from './client.ts'
-import { placeCached } from './historyPlace.ts'
+import { type PlacedMessage, placeCached, placeSeqOf } from './historyPlace.ts'
 import { releaseAck } from './reloadHold.ts'
 import { ACKED_REFS_MAX, INBOX_QUEUE, SNAPSHOT } from './socket-constants.ts'
 import type { SocketCtx } from './socket-ctx.ts'
@@ -74,6 +74,10 @@ export function createOutboxQueue(c: SocketCtx) {
       added.push(e)
     }
     if (!added.length) return
+    for (const e of added) {
+      const send = c.newSends.get(e.clientMsgId)
+      if (send) send.queued = true // this tab's own row, read back before its save answered
+    }
     // Order counters are per tab. Break ties by the frame's creation id.
     c.outbox = c.outbox.concat(added).sort((a, b) => a.order - b.order || a.id.localeCompare(b.id))
     restoreRows(added)
@@ -180,12 +184,12 @@ export function createOutboxQueue(c: SocketCtx) {
     await storage.del('outbox', frameId)
   }
 
-  async function onAcked(frameId: string) {
-    if (c.inboxSettled(frameId)) return
+  async function onAcked(frameId: string, seq?: number) {
+    if (c.inboxSettled(frameId, 'acked', seq)) return
     const e = c.outbox.find((x) => x.id === frameId)
     // Before the storage write below: the Mac's refusal can be the very next frame, and must find the row.
     if (e) {
-      c.ackedRefs.set(frameId, { clientMsgId: e.clientMsgId, threadId: e.threadId })
+      c.ackedRefs.set(frameId, { clientMsgId: e.clientMsgId, threadId: e.threadId, bytes: e.bytes })
       // Oldest out first. Past this, or after a reload, the relay's own stored row is what tells the owner.
       for (const k of c.ackedRefs.keys()) {
         if (c.ackedRefs.size <= ACKED_REFS_MAX) break
@@ -198,6 +202,12 @@ export function createOutboxQueue(c: SocketCtx) {
       releaseAck(e.clientMsgId)
     }
     if (e) c.patchMessage(e.clientMsgId, (m) => (m.receipt ? m : { ...m, receipt: 'sent' }))
+    // One the relay already had, sent again after a snapshot jumped over it: it goes where it was said, not to the bottom.
+    // Its place only, not its number: the rows between it and the snapshot are not here yet (historyPlace.ts).
+    if (e && seq !== undefined && seq <= store.getState().lastSeq)
+      c.patchMessage(e.clientMsgId, (m) =>
+        placeSeqOf(m) === undefined ? ({ ...m, placeSeq: seq } as PlacedMessage) : m,
+      )
     await dropFromOutbox(frameId)
   }
 

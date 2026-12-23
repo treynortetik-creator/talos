@@ -13,6 +13,7 @@ import {
   alwaysToolRuleWarning,
   alwaysToolRuleWords,
   alwaysToolScopeWords,
+  SETTINGS_PLACES,
 } from '@talos-app/protocol'
 import { useState } from 'react'
 import { useTalos, useTalosClient } from '../../lib/client.ts'
@@ -21,7 +22,7 @@ import { Button } from '../../ui/index.ts'
 import { friendlyPatchError } from '../threads/manage/useThreadPatch.ts'
 import { NOT_CONNECTED_LINE, useWriteBlock } from './offline.ts'
 
-export const ALWAYS_ALLOWED_TITLE = 'Always allowed'
+export const ALWAYS_ALLOWED_TITLE = SETTINGS_PLACES.alwaysAllowed[2]
 /** What each kind's row says (the card button's words, without "Always allow"). */
 export const ALWAYS_ALLOWED_KIND: Record<AlwaysKind, string> = {
   email: 'Emails',
@@ -53,15 +54,10 @@ const toolRowWords = (e: AlwaysToolEntryT, threadName: string | undefined) => {
   }
 }
 
-function addedOn(at: string | undefined, timeZone: string | undefined): string | null {
+function addedOn(at: string | undefined): string | null {
   if (!at) return null
   const d = new Date(at)
-  if (Number.isNaN(d.getTime())) return null
-  try {
-    return d.toLocaleDateString(undefined, { dateStyle: 'medium', ...(timeZone ? { timeZone } : {}) })
-  } catch {
-    return d.toLocaleDateString(undefined, { dateStyle: 'medium' })
-  }
+  return Number.isNaN(d.getTime()) ? null : d.toLocaleDateString(undefined, { dateStyle: 'medium' })
 }
 
 export function AlwaysAllowedSection() {
@@ -113,7 +109,7 @@ export function AlwaysAllowedSection() {
           <ul className="m-0 list-none p-0">
             {list.map((e) => {
               const name = Object.hasOwn(ALWAYS_ALLOWED_KIND, e.kind) ? ALWAYS_ALLOWED_KIND[e.kind] : e.kind
-              const on = addedOn(e.added_at, config.timezone)
+              const on = addedOn(e.added_at)
               return (
                 <li
                   key={e.kind}
@@ -138,7 +134,7 @@ export function AlwaysAllowedSection() {
             })}
             {tools.map((e) => {
               const { what, where } = toolRowWords(e, config.threads.find((t) => t.id === e.scope)?.name)
-              const on = addedOn(e.added_at, config.timezone)
+              const on = addedOn(e.added_at)
               return (
                 <li
                   key={`${e.scope}\u0000${e.tool}\u0000${e.content}`}

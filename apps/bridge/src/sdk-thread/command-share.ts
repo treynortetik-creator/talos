@@ -10,6 +10,7 @@ import { sdkLiveSessionId } from '../worker/files.ts'
 import { commandsOfMessage, inventoryFromSdkCommands } from './command-inventory.ts'
 import type { Clock, SdkMessage, SdkQuery } from './port.ts'
 import { bounded } from './runner-util.ts'
+import { askSupportedModels } from './supported-models.ts'
 
 export const THREAD_INVENTORY_DIR = 'run/sdk-thread-inventory'
 /** The most the bridge reads of one thread's file (the runner writes far less: 400 rows of short text). */
@@ -58,7 +59,8 @@ const COMMANDS_ASK_MS = 10_000
 
 /**
  * Called with every message of a thread's query. At the session's start (`init`) and at each `commands_changed` push it writes the list
- * the session has: the SDK's own (`supportedCommands()`, or the push's whole list), skills and custom commands in it. The thread's own
+ * the session has: the SDK's own (`supportedCommands()`, or the push's whole list), skills and custom commands in it, and the models its
+ * Claude Code supports. The thread's own
  * messages only (a subagent's are not the thread's list). Never throws and never holds the turn: a list that cannot be made or written
  * leaves the app on the fixed one.
  */
@@ -67,17 +69,18 @@ export function shareCommandsOf(
   clock: Clock,
   threadId: string,
   m: SdkMessage,
-  q: Pick<SdkQuery, 'supportedCommands'> | null,
+  q: Pick<SdkQuery, 'supportedCommands' | 'supportedModels'> | null,
   heldSessionId: string,
 ): void {
   if (m.type !== 'system' || (m.subtype !== 'init' && m.subtype !== 'commands_changed')) return
   if (m.parent_tool_use_id != null || !q) return
-  commandsOfMessage(q, m, (p) => bounded(clock, p, COMMANDS_ASK_MS))
-    .then((cmds) =>
+  const within = <T>(p: Promise<T>) => bounded(clock, p, COMMANDS_ASK_MS)
+  Promise.all([commandsOfMessage(q, m, within), askSupportedModels(q, within)])
+    .then(([cmds, supported]) =>
       writeThreadInventory(
         home,
         threadId,
-        inventoryFromSdkCommands(cmds, new Date(clock.now()).toISOString()),
+        inventoryFromSdkCommands(cmds, new Date(clock.now()).toISOString(), supported),
         typeof m.session_id === 'string' && m.session_id !== '' ? m.session_id : heldSessionId, // the id the runner will hold after this message
       ),
     )

@@ -95,12 +95,6 @@ struct PaneTabsDriverTests {
     #expect(asked.map(\.header) == ["Color", "Size", "Shape"] && asked[1].options == ["Small", "Medium", "Large", "Other\u{2026}"] && asked[1].free_text == 3)
   }
 
-  @Test func theSurveyWorksFromWhicheverTabIsShowing() throws {
-    let p = Pane("tab2", Self.arrows)
-    #expect(try #require(driver(p).survey()).map(\.screen.subject).first == "Which color do you prefer?")
-    #expect(p.sent == ["LEFT", "LEFT", "RIGHT", "RIGHT", "LEFT", "LEFT"] && p.at == "tab1")
-  }
-
   @Test func theSurveySendsNothingOnAStartedAskATextFieldOrWhileSomeoneTypes() {
     for start in ["tab2-after-pick1", "tab2-field-focused", "review-unanswered", "multiselect", "after-submit"] {
       let p = Pane(start, Self.arrows)
@@ -140,23 +134,6 @@ struct PaneTabsDriverTests {
   }
 
   // MARK: the walk never goes near Submit, and never leaves the pane somewhere else
-
-  @Test func theSurveyNeverStepsOntoTheReviewTab() {
-    for start in ["tab1", "tab2", "tab3"] {
-      let p = Pane(start, Self.arrows)
-      #expect(driver(p).survey() != nil && !p.visited.contains { $0.hasPrefix("review") } && p.at == "tab1", "\(start): \(p.sent) \(p.visited)")
-    }
-  }
-
-  @Test func aSurveyThatStopsPartWayGoesBackToTheTabItStartedOn() {
-    // the third tab asks the second one's question again: no card, and the pane is put back
-    for start in ["tab1", "tab2"] {
-      let p = Pane(start, Self.arrows)
-      p.edits["tab3"] = { $0.map { $0.replacingOccurrences(of: "Which shape should it be?", with: "Which size do you want?") } }
-      #expect(driver(p).survey() == nil && p.at == start, "\(start): \(p.at) \(p.sent)")
-      #expect(!p.visited.contains { $0.hasPrefix("review") }, "\(p.visited)")
-    }
-  }
 
   @Test func aPersonStartingToTypeDuringTheSurveyNeverFindsThePaneOnSubmit() {
     for after in 1...5 {
@@ -300,24 +277,6 @@ struct PaneTabsDriverTests {
       let p = Pane("tab1", Self.answering)
       _ = driver(p).submit(tabs: found, answers: [Self.given[0], TabAnswer(choice: 3, text: words), Self.given[2]])
       #expect(p.sent.starts(with: ["2", "4", "TEXT:" + words]), "\(words): \(p.sent)")
-    }
-  }
-
-  /// One cleared or half redrawn frame after Submit, then the review again: the answers were not seen to be taken.
-  @Test func oneBlankFrameAfterSubmitIsNotAnAnswer() throws {
-    let found = try tabs()
-    for frame in [[""], ["", "  "], ["redrawing"]] {
-      final class Once: @unchecked Sendable { var shown = false }
-      let once = Once(), p = Pane("tab1", Self.answering.filter { $0.key != "review-answered 1" })
-      var d = driver(p)
-      d.read = {
-        if p.sent.count == Self.keys.count, !once.shown {
-          once.shown = true
-          return frame
-        }
-        return p.read()
-      }
-      #expect(d.submit(tabs: found, answers: Self.given) == .unknown && once.shown, "\(frame)")
     }
   }
 

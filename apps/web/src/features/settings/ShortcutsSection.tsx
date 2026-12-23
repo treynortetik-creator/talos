@@ -1,5 +1,4 @@
-// Adapted from t3code apps/web/src/components/settings/KeybindingsSettings.tsx, commit a154aa71.
-// MIT, Copyright (c) 2026 T3 Tools Inc. See THIRD_PARTY_NOTICES.md.
+// Ported from t3code apps/web/src/components/settings/KeybindingsSettings.tsx, commit a154aa71, MIT, Copyright (c) 2026 T3 Tools Inc., see THIRD_PARTY_NOTICES.md
 import { Ellipsis } from 'lucide-react'
 import { type KeyboardEvent, useCallback, useRef, useState } from 'react'
 import { captureChord, captureRefusal } from '../../lib/captureChord.ts'
@@ -14,6 +13,7 @@ import {
 } from '../../lib/keymap.ts'
 import { isImeKey } from '../../ui/keys.ts'
 import { Popover, PopoverContent, PopoverTrigger } from '../../ui/popover.tsx'
+import { SendShortcutRow } from './SendShortcutRow.tsx'
 import type { SectionProps } from './sections.tsx'
 
 const GROUPS: KeyEntry['group'][] = ['Go to', 'Threads', 'Panels', 'App']
@@ -167,6 +167,10 @@ export function ShortcutsSection({ mac = isMacPlatform() }: SectionProps & { mac
       <h2 id="shortcuts-h" className="m-0 mb-1 font-display text-xl font-semibold">
         Keyboard shortcuts
       </h2>
+      <SendShortcutRow mac={mac} />
+      <p className="mt-0 mb-4 text-sm text-text-2">
+        {mac ? '⌘S' : 'Ctrl+S'} in the message box saves the message for later.
+      </p>
       <p className="mt-0 mb-4 text-sm text-text-2">
         Select a shortcut to change it on this device. Esc cancels recording.
       </p>

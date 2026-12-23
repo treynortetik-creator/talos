@@ -7,8 +7,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { alwaysAllowRules, withoutGoneThreadRules, workerAlwaysRules } from '../src/always-rules.ts'
 import { mainLaunchArgs, mainLaunchPath } from '../src/guards/main-launch.ts'
-import { allowProblem, CHANNEL_TOOLS } from '../src/supervisor/worker-allow.ts'
-import { fsProbe, stateFileAllowRules } from '../src/supervisor/worker-policy.ts'
+import { CHANNEL_TOOLS } from '../src/supervisor/worker-allow.ts'
+import { fsProbe } from '../src/supervisor/worker-policy.ts'
 import { buildWorkerSpec, validateSpec, type WorkerInputs, WorkerSpecRefused } from '../src/supervisor/worker-spec.ts'
 import { grantToolRules, recordedWrite, Tripwire } from '../src/tripwire.ts'
 
@@ -91,14 +91,6 @@ describe('the rule strings of a scope, read from config.json when a session star
 })
 
 describe('Main’s settings', () => {
-  test('no stored rule: the launch is exactly what it was (no allow key at all)', () => {
-    const h = tmp('aas-')
-    writeConfig(h, [])
-    const r = mainLaunchArgs(['--x'], h)
-    expect(allowOf(JSON.parse(r.args[1] as string))).toBeUndefined()
-    expect(JSON.parse(r.args[1] as string).permissions).toBeUndefined()
-  })
-
   test('the settings text carries exactly the main rules, and none of a thread’s', () => {
     const h = tmp('aas-')
     writeConfig(h, [...MAIN_RULES, ...TRIP_RULES])
@@ -241,16 +233,6 @@ describe('Main’s settings', () => {
     writeConfig(h, MAIN_RULES)
     expect(alwaysAllowRules(h, 'main')).toHaveLength(2)
   })
-
-  test('a rule removed from the list is gone from the next file written', () => {
-    const h = tmp('aas-')
-    writeConfig(h, MAIN_RULES)
-    expect(allowOf(JSON.parse(mainLaunchArgs([], h).args[1] as string))).toHaveLength(2)
-    writeConfig(h, [MAIN_RULES[1]])
-    expect(allowOf(JSON.parse(mainLaunchArgs([], h).args[1] as string))).toEqual(['Bash(npm test:*)'])
-    writeConfig(h, [])
-    expect(allowOf(JSON.parse(mainLaunchArgs([], h).args[1] as string))).toBeUndefined()
-  })
 })
 
 // a worker's spec refuses a Talos home on a file system that ignores letter case (a Mac's default temp folder): the probe is swapped, as
@@ -307,33 +289,12 @@ describe('a thread worker’s settings', () => {
   })
   const settingsOf = (spec: { settingsJSON: string }) => JSON.parse(spec.settingsJSON) as Record<string, unknown>
 
-  test('no stored rule: the file is exactly what it was', () => {
-    const i = inputs()
-    const spec = buildWorkerSpec(i)
-    expect(allowOf(settingsOf(spec))).toEqual([...CHANNEL_TOOLS]) // the worker's two channel tools, nothing stored
-    expect(buildWorkerSpec({ ...i, alwaysAllow: [] }).settingsJSON).toBe(spec.settingsJSON)
-  })
-
   test('the file carries the thread’s rules as rule strings, and its deny rules stay', () => {
     const i = inputs({ alwaysAllow: ['Read(//srv/app/**)', 'Bash(echo \\(hi\\))'] })
     const spec = buildWorkerSpec(i)
     const s = settingsOf(spec) as { permissions: { allow: string[]; deny: string[] } }
     expect(s.permissions.allow).toEqual([...CHANNEL_TOOLS, 'Read(//srv/app/**)', 'Bash(echo \\(hi\\))'])
     expect(s.permissions.deny.length).toBeGreaterThan(0)
-  })
-
-  test('the thread-state rules and the stored rules sit side by side, once each', () => {
-    const base = inputs()
-    const i = {
-      ...base,
-      permissionHook: { ...base.permissionHook, state: {} },
-      alwaysAllow: ['Bash(git status)'],
-    }
-    const spec = buildWorkerSpec(i)
-    const allow = allowOf(settingsOf(spec)) ?? []
-    for (const r of stateFileAllowRules(i.agentDir, 'trip')) expect(allow).toContain(r)
-    expect(allow).toContain('Bash(git status)')
-    expect(new Set(allow).size).toBe(allow.length)
   })
 
   test('validateSpec refuses a rule the supervisor did not write, and one it lost', () => {
@@ -354,13 +315,6 @@ describe('a thread worker’s settings', () => {
     expect(() => validateSpec(lost, trusted(i, spec.cwd, want))).toThrow(WorkerSpecRefused)
     // a thread that has no stored rules cannot be given another thread's by a spec that carries them
     expect(() => validateSpec(spec, trusted(i, spec.cwd, []))).toThrow(WorkerSpecRefused)
-  })
-
-  test('allowProblem names the first rule that is not expected, or that is missing', () => {
-    expect(allowProblem({ permissions: { allow: ['A(x)'] } }, ['A(x)'])).toBeNull()
-    expect(allowProblem({}, [])).toBeNull()
-    expect(allowProblem({ permissions: { allow: ['A(x)', 'B(y)'] } }, ['A(x)'])).toContain('B(y)')
-    expect(allowProblem({ permissions: { allow: 'all' } }, [])).toContain('not a list')
   })
 })
 

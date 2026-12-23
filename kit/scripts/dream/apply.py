@@ -333,9 +333,14 @@ def _main(argv, lock):
         if nf.hits(ctx) or nf.hits(v["to"]) or nf.hits(v["from"]):
             skipped.append({"id": v["id"], "reason": "personal-name in context"})
             continue
-        s = C.read(path)
-        if C.is_frozen(C.rel(path), s):
+        s = C.read_exact(path)              # the note and its undo copy are written from this, so it has to be the note's exact text
+        if C.is_frozen(C.rel(path), C.read(path) if s is None else C.fold_endings(s)):
             skipped.append({"id": v["id"], "reason": "note is superseded/archived"})
+            continue
+        if s is None:
+            skipped.append({"id": v["id"], "code": "not-utf8", "file": C.rel(path), "reason": "note " + C.NOT_UTF8})
+            print("%s %s, so the link to [[%s]] was not added and the note was left as it is. Save the note as UTF-8 to let it get links."
+                  % (C.rel(path), C.NOT_UTF8, v["to"]))
             continue
         if has_link(s, v["to"]):
             skipped.append({"id": v["id"], "reason": "dup"})
@@ -344,7 +349,8 @@ def _main(argv, lock):
             queued.append((v, j, "over nightly cap"))
             continue
         bullet = "- [[%s]] - %s (dream %s)" % (v["to"], ctx, date)
-        s2, created = insert_related(s, bullet)
+        created = insert_related(C.fold_endings(s), bullet)[1]
+        s2 = C.edit_lines(s, lambda t: insert_related(t, bullet)[0])
         if a.dry_run:
             applied.append({"id": v["id"], "from": v["from"], "to": v["to"], "bullet": bullet})
             continue

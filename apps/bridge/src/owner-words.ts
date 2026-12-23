@@ -25,10 +25,14 @@ export function say(w: HostWords, host: Host = ownerHost()): string {
  * is left (Fable's follow-up: one cleaner for every place that names the machine).
  */
 export function machineName(raw: string = hostname()): string {
+  return oneLine(raw, 40) || 'this computer'
+}
+
+/** Outside text as one line: control characters and every kind of space become one space, at most `max` whole characters. */
+export function oneLine(raw: string, max: number): string {
   const kept = raw.replace(/[\p{Cc}\p{Cf}\p{Z}]+/gu, ' ').trim()
-  if (kept === '') return 'this computer'
   const cp = [...kept]
-  return cp.length > 40 ? `${cp.slice(0, 39).join('')}…` : kept
+  return cp.length > max ? `${cp.slice(0, max - 1).join('')}…` : kept
 }
 
 /** The Windows PC's tray, as its owner finds it (Titan): the Talos icon by the clock, maybe behind the ^ arrow. */
@@ -55,3 +59,12 @@ export const appsFix = (what = 'scan', tail = '.'): string =>
     linux: `Run talos-app apps ${what} on this computer${tail}`,
     windows: "MCP apps can't be set up on a Windows PC yet.",
   })
+
+/** Why a park that waited for the turn starts the session again: every other reason leaves it stopped. */
+const CUT_RESTARTS = ['restart', 'fresh', 'config', 'update']
+/** A turn cut because a park's wait for it ran out: the one sentence of the pane engine (worker-notices.ts) and the SDK threads (stop-reason.ts). */
+export const turnCutSentence = (why: string): string =>
+  `This thread's session was still in a turn when it had to ${CUT_RESTARTS.includes(why) ? 'restart' : 'stop'}, and the turn ran past its time limit, so Talos cut it.`
+/** `appsFix` for signing in to one server, its name quoted for the shell when it holds more than plain characters. */
+export const appsLogin = (server: string): string =>
+  appsFix(`login ${/^[\w.:@/-]+$/.test(server) ? server : `'${server.replaceAll("'", `'\\''`)}'`}`)

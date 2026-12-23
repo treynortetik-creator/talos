@@ -9,7 +9,7 @@
 // for the owner's signed frame) and a typed `/mcp` line (slash.ts, which refuses any other origin). The agent's own tools never reach it.
 // Neither the pasted address nor the sign-in page address is ever written to a log, an audit line or an error text: both carry a code or a
 // state.
-import { MCP_PASTED_WIRE_MAX } from '@talos-app/protocol'
+import { MCP_PASTED_TOO_LONG, MCP_PASTED_WIRE_MAX } from '@talos-app/protocol'
 import type { SdkMcpInfo } from './slash.ts'
 
 /** The one place the two operations are named. `/mcp <verb> ...` and the wire names the Tools tab uses both read these. */
@@ -43,10 +43,14 @@ export const MCP_SIGN_IN_WORDS = {
   notNeeded: (name: string) => `${name} does not need a sign-in.`,
   alreadyIn: (name: string) => `${name} is already signed in.`,
   startFailed: (name: string) => `Couldn't start the sign-in to ${name}. Try again.`,
+  secretNotGiven: (name: string) =>
+    `Couldn't give Claude the client secret for ${name}, so the sign-in was not started. Try again.`,
+  secretNotCleared: (name: string) =>
+    `Couldn't clear the client secret Claude had for ${name} before, so the sign-in was not started. Try again.`,
   cardRaised: (name: string) => `A card to sign in to ${name} is in this thread.`,
   cardOpen: (name: string) => `The card to sign in to ${name} is already in this thread.`,
   badUrl: 'That is not an address. Paste the whole address from your browser.',
-  tooLong: 'That address is too long to be the right one.',
+  tooLong: MCP_PASTED_TOO_LONG,
   noFlow: 'That sign-in was not started here, or it has run out of time. Start it again from the card.',
   wrongPage:
     'That address is not where this sign-in sends the browser back to. Paste the one your browser ended on after you approved.',
@@ -83,6 +87,8 @@ export type McpSignInDeps = {
   within: <T>(p: Promise<T>, ms?: number) => Promise<T>
   /** Only an event name and the server's name: never an address. */
   audit?: (event: string, fields?: Record<string, string>) => void
+  /** Gives Claude the client secret the owner typed for this server, or clears one left from before, or says why it could not. Absent: nothing to give. */
+  giveSecret?: (serverName: string) => Promise<{ ok: true } | { ok: false; why: string }>
 }
 
 export type McpSignInResult = { ok: boolean; text: string; url?: string; status?: string }
@@ -110,7 +116,8 @@ const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]'])
  * The address the owner pasted, as one this computer's sign-in callback can be: a URL (a browser's bar can hide its `http://`), on this
  * computer's own address, with no login in it and no fragment, carrying exactly one state and exactly one code or one error. With `flow`
  * (the redirect the started sign-in named) it must also be that redirect's origin and path with that state. `flow: null` is a sign-in
- * that was not started here or ran out of time. The reason never quotes the address.
+ * that was not started here or ran out of time. The length limit holds for the address as pasted and as normalized. The reason never
+ * quotes the address.
  */
 export function pastedCallback(
   value: unknown,
@@ -129,6 +136,8 @@ export function pastedCallback(
   } catch {
     return { ok: false, why: MCP_SIGN_IN_WORDS.badUrl }
   }
+  // the address handed on is this one: an added `http://` or an escaped character can take it over the limit
+  if (u.toString().length > MCP_PASTE_MAX) return { ok: false, why: MCP_SIGN_IN_WORDS.tooLong }
   if (u.protocol !== 'http:' && u.protocol !== 'https:') return { ok: false, why: MCP_SIGN_IN_WORDS.badUrl }
   if (!LOCAL_HOSTS.has(u.hostname)) return { ok: false, why: MCP_SIGN_IN_WORDS.foreignHost }
   if (u.username !== '' || u.password !== '') return { ok: false, why: MCP_SIGN_IN_WORDS.foreignHost }
@@ -173,6 +182,14 @@ export async function mcpSignInStart(d: McpSignInDeps, name: string): Promise<Mc
   }
   if (status === undefined) return { ok: false, text: MCP_SIGN_IN_WORDS.noServer(name) }
   if (status === 'connected') return { ok: true, text: MCP_SIGN_IN_WORDS.alreadyIn(name), status }
+  if (d.giveSecret) {
+    // without its secret the sign-in would only fail at the end, with nothing saying why: it is not started
+    const given = await d.within(d.giveSecret(name)).catch(() => null)
+    if (!given?.ok) {
+      note(d, 'mcp_signin_failed', name, { step: 'secret' })
+      return { ok: false, text: given?.why ?? MCP_SIGN_IN_WORDS.secretNotGiven(name), status }
+    }
+  }
   try {
     const reply = (await d.within(d.q.mcpAuthenticate(name))) as {
       requiresUserAction?: unknown

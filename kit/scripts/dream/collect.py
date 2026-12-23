@@ -82,7 +82,8 @@ def git(*args, timeout=60):
     if not g:
         return ""
     try:
-        r = subprocess.run([g, "-C", C.ROOT, "-c", "core.quotepath=off"] + list(args),
+        # no optional lock: a git status that crashes on a damaged index, or is stopped at the timeout, leaves index.lock behind
+        r = subprocess.run([g, "-C", C.ROOT, "-c", "core.quotepath=off"] + list(args), env=dict(os.environ, GIT_OPTIONAL_LOCKS="0"),
                            capture_output=True, text=True, timeout=timeout)
         return r.stdout if r.returncode == 0 else ""
     except Exception:

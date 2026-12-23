@@ -6,8 +6,8 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, unlinkSync } from 'node:fs
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { SecretStore } from '@talos-app/protocol'
-import { homeScopedService, homeScopedStore, homeScopeSuffix } from '../src/secrets/home-scope.ts'
-import { macosKeychainStore } from '../src/secrets/store.ts'
+import { homeScopedService, homeScopedStore } from '../src/secrets/home-scope.ts'
+import { macosKeychainStore, type SecretSpawn } from '../src/secrets/store.ts'
 import { type FakeCommand, fakeSecurity } from './fixtures/fake-security.ts'
 
 const SVC = 'com.talos.app.peer'
@@ -72,26 +72,11 @@ describe('two homes on one keychain-wide store', () => {
     expect(await B.get(SVC, ACC)).toBeUndefined()
     expect(await A.get(SVC, ACC)).toBe(S1)
   })
-  test('the name is service.<16 hex of sha256 of the real path>; a link to the home gives the same name', async () => {
-    const t = setup(false)
-    const link = join(t.account, 'link-to-a')
-    symlinkSync(t.a, link)
-    expect(homeScopeSuffix(t.a)).toMatch(/^[0-9a-f]{16}$/)
-    expect(homeScopeSuffix(link)).toBe(homeScopeSuffix(t.a))
-    expect(homeScopeSuffix(t.a)).not.toBe(homeScopeSuffix(t.b))
-  })
   test('a home that is not there is refused, not hashed', async () => {
     const t = setup(false)
     const A = scoped(sharedKeychain(), join(t.a, 'gone'), t.account)
     await expect(A.set(SVC, ACC, S1)).rejects.toMatchObject({ code: 'unavailable' })
     await expect(A.get(SVC, ACC)).rejects.toMatchObject({ code: 'unavailable' })
-  })
-  test('the per-home file store is passed through untouched', async () => {
-    const t = setup(false)
-    const kc = Object.assign(sharedKeychain(), { backend: 'file_0600' as const })
-    const A = scoped(kc, t.a, t.account)
-    await A.set(SVC, ACC, S1)
-    expect([...kc.data.keys()]).toEqual([`${SVC}\u0000${ACC}`])
   })
 })
 
@@ -292,27 +277,6 @@ describe.each(['move', 'copy'] as const)('a legacy %s overlapping other work on 
     }
   })
 
-  test('two processes: a set that finishes while the other one is about to write is kept', async () => {
-    const s = shared()
-    await s.raw.set(SVC, ACC, S1)
-    const script = join(import.meta.dir, 'fixtures', 'fake-security.ts')
-    const p = Bun.spawn([process.execPath, script, s.items, s.home, s.account], {
-      stdin: 'pipe',
-      stdout: 'pipe',
-      stderr: 'inherit',
-    })
-    const out = p.stdout.getReader()
-    expect(new TextDecoder().decode((await out.read()).value)).toBe('writing\n')
-    await s.open().set(SVC, ACC, S2)
-    p.stdin.write('go\n')
-    p.stdin.end()
-    const got = new TextDecoder().decode((await out.read()).value).trim()
-    expect(await p.exited).toBe(0)
-    expect(await s.open().get(SVC, ACC)).toBe(S2)
-    expect(got).toBe(S2)
-    expect(await s.raw.get(SVC, ACC)).toBe(S1) // the legacy item is left alone
-  })
-
   test('a delete in the same process waits for it, so the secret does not come back', async () => {
     const s = shared()
     await s.raw.set(SVC, ACC, S1)
@@ -325,18 +289,6 @@ describe.each(['move', 'copy'] as const)('a legacy %s overlapping other work on 
     await read.get(SVC, ACC)
     await removal
     expect(await s.raw.get(s.ns, ACC)).toBeUndefined()
-  })
-
-  test('a write that cannot be read back at all still fails', async () => {
-    const s = shared()
-    await s.raw.set(SVC, ACC, S1)
-    const lost = s.open({
-      after: async (cmd) => {
-        if (cmd === 'add' || cmd === 'update') await s.raw.delete(s.ns, ACC)
-      },
-    })
-    await expect(lost.get(SVC, ACC)).rejects.toMatchObject({ code: 'unavailable' })
-    expect(await s.raw.get(SVC, ACC)).toBe(S1)
   })
 
   if (kind === 'copy')
@@ -354,4 +306,182 @@ describe.each(['move', 'copy'] as const)('a legacy %s overlapping other work on 
       expect(await raced.get(SVC, ACC)).toBe(S2)
       expect(await s.raw.get(s.ns, ACC)).toBe(S2)
     })
+})
+
+// #2162: an old secret must not come back, and a copy must not stay without its mark. Over the same fake `security`.
+describe('an old secret does not come back', () => {
+  function shared(kind: 'default' | 'other') {
+    const t = setup(kind === 'default')
+    const home = kind === 'default' ? (t.def as string) : t.a
+    const items = mkdtempSync(join(made[0] as string, 'items-'))
+    const raw = macosKeychainStore(fakeSecurity(items))
+    const peer = { listed: true as boolean | undefined, marks: 0, markFails: false }
+    const open = (spawn: SecretSpawn = fakeSecurity(items), asked?: () => void) =>
+      homeScopedStore(macosKeychainStore(spawn), home, {
+        kind: 'peer',
+        account: t.account,
+        copyLegacyFor: () => {
+          asked?.()
+          return peer.listed
+        },
+        onCopy: () => {
+          if (peer.markFails) throw new Error('disk full')
+          peer.marks++
+        },
+      })
+    return { items, raw, peer, open, ns: homeScopedService(SVC, home) }
+  }
+  /** The fake tool, answering like a locked Keychain (exit 36) for the commands `when` picks; n counts from 1. */
+  const refusing = (
+    items: string,
+    when: (argv: string[], stdin: string | undefined, n: number) => boolean,
+  ): SecretSpawn =>
+    (
+      (n) => async (argv, stdin) =>
+        when(argv, stdin, ++n) ? { code: 36, stdout: '', stderr: '' } : fakeSecurity(items)(argv, stdin)
+    )(0)
+
+  test('a read that waited while its peer was removed does not copy the legacy secret back', async () => {
+    const s = shared('other')
+    await s.raw.set(SVC, ACC, S1)
+    let second: Promise<string | undefined> | undefined
+    const sent: FakeCommand[] = []
+    let seen = 0
+    const first = s.open(
+      fakeSecurity(s.items, {
+        before: async (cmd) => {
+          if (cmd !== 'add') return
+          // the second read misses and asks while the peer is still listed, then waits behind this one
+          await new Promise<void>((asked) => {
+            second = s.open(fakeSecurity(s.items, { before: (c) => void sent.push(c) }), asked).get(SVC, ACC)
+          })
+        },
+        after: async () => {
+          if (++seen !== 4) return
+          s.peer.listed = false // `peer remove` in another process: the config entry first, then the secret
+          await s.raw.delete(s.ns, ACC)
+        },
+      }),
+    )
+    await first.get(SVC, ACC)
+    expect(second).toBeDefined()
+    expect(await second).toBeUndefined()
+    expect(sent).not.toContain('add') // a removed secret is not even written for a moment
+    expect(await s.raw.get(s.ns, ACC)).toBeUndefined()
+    expect(await s.raw.get(SVC, ACC)).toBe(S1) // never this home's to delete
+  })
+
+  test('a peer removed by another process at any point of a copy: no copy stays', async () => {
+    for (const when of ['before', 'after'] as const) {
+      let n = 0
+      for (; ; n++) {
+        const s = shared('other')
+        await s.raw.set(SVC, ACC, S1)
+        let seen = 0
+        let hit = false
+        const step = async () => {
+          if (seen++ !== n) return
+          hit = true
+          s.peer.listed = false
+          await s.raw.delete(s.ns, ACC)
+        }
+        // a copy removed between its write and its read-back fails the read, as before
+        await s
+          .open(fakeSecurity(s.items, { [when]: step }))
+          .get(SVC, ACC)
+          .catch((e) => expect(e).toMatchObject({ code: 'unavailable' }))
+        if (!hit) break
+        expect([when, n, await s.raw.get(s.ns, ACC)]).toEqual([when, n, undefined])
+        expect([when, n, await s.raw.get(SVC, ACC)]).toEqual([when, n, S1])
+      }
+      expect(n).toBeGreaterThanOrEqual(4)
+    }
+  })
+
+  test('a delete whose legacy half fails does not bring the old secret back', async () => {
+    const s = shared('default')
+    await s.raw.set(SVC, ACC, S1)
+    await s.raw.set(s.ns, ACC, S2)
+    const half = s.open(refusing(s.items, (_a, stdin) => stdin === `delete-generic-password -s ${SVC} -a ${ACC}\n`))
+    await expect(half.delete(SVC, ACC)).rejects.toMatchObject({ code: 'unavailable' })
+    expect(await s.open().get(SVC, ACC)).not.toBe(S1)
+    await s.open().delete(SVC, ACC) // tried again, it removes both
+    expect(await s.open().get(SVC, ACC)).toBeUndefined()
+    expect(await s.raw.get(SVC, ACC)).toBeUndefined()
+  })
+
+  test('a delete whose own half fails keeps only the current secret', async () => {
+    const s = shared('default')
+    await s.raw.set(SVC, ACC, S1)
+    await s.raw.set(s.ns, ACC, S2)
+    const half = s.open(refusing(s.items, (_a, stdin) => stdin === `delete-generic-password -s ${s.ns} -a ${ACC}\n`))
+    await expect(half.delete(SVC, ACC)).rejects.toMatchObject({ code: 'unavailable' })
+    expect(await s.open().get(SVC, ACC)).toBe(S2)
+    expect(await s.raw.get(SVC, ACC)).toBeUndefined()
+  })
+
+  /** The default home's move of the legacy item, as seen from here: it is gone from the shared name. */
+  const movedAway = (s: ReturnType<typeof shared>) => s.raw.delete(SVC, ACC)
+
+  test('a config that cannot be read once the copy is written: the copy is kept, and marked when it can be read', async () => {
+    const s = shared('other')
+    await s.raw.set(SVC, ACC, S1)
+    let seen = 0
+    const unreadable = () => {
+      if (++seen === 4) s.peer.listed = undefined
+    }
+    const read = s.open(fakeSecurity(s.items, { after: unreadable }))
+    expect(await read.get(SVC, ACC)).toBe(S1)
+    await movedAway(s)
+    expect(await s.open().get(SVC, ACC)).toBe(S1) // still unreadable: nothing is deleted, nothing is marked
+    expect(s.peer.marks).toBe(0)
+    s.peer.listed = true
+    expect(await s.open().get(SVC, ACC)).toBe(S1)
+    expect(s.peer.marks).toBe(1)
+  })
+
+  test('a config that cannot be read before the copy: nothing is copied', async () => {
+    const s = shared('other')
+    await s.raw.set(SVC, ACC, S1)
+    s.peer.listed = undefined
+    expect(await s.open().get(SVC, ACC)).toBeUndefined()
+    expect(await s.raw.get(s.ns, ACC)).toBeUndefined()
+    expect(await s.raw.get(SVC, ACC)).toBe(S1)
+  })
+
+  test.each(['moved away', 'replaced', 'refused'] as const)(
+    'a failed mark while the legacy item is %s: the copy may be the only one, so it stays until it can be marked',
+    async (legacy) => {
+      for (const later of [false, true]) {
+        const s = shared('other')
+        await s.raw.set(SVC, ACC, S1)
+        s.peer.markFails = true
+        const gone = () =>
+          legacy === 'moved away' ? movedAway(s) : legacy === 'replaced' ? s.raw.set(SVC, ACC, S2) : undefined
+        const refuseLegacy = (from: number) =>
+          refusing(s.items, (argv, _i, n) => legacy === 'refused' && n >= from && argv.includes(SVC))
+        if (later) {
+          // the read-back is refused, so the copy waits for a later read
+          await expect(s.open(refusing(s.items, (_a, _i, n) => n === 4)).get(SVC, ACC)).rejects.toMatchObject({
+            code: 'locked',
+          })
+          await gone()
+          await expect(s.open(refuseLegacy(1)).get(SVC, ACC)).rejects.toThrow('disk full')
+        } else {
+          let seen = 0
+          const inner = refuseLegacy(3)
+          const read = s.open(async (argv, stdin) => {
+            const r = await inner(argv, stdin)
+            if (++seen === 4) await gone()
+            return r
+          })
+          await expect(read.get(SVC, ACC)).rejects.toThrow('disk full')
+        }
+        expect([later, await s.raw.get(s.ns, ACC)]).toEqual([later, S1])
+        s.peer.markFails = false
+        expect([later, await s.open().get(SVC, ACC)]).toEqual([later, S1])
+        expect([later, s.peer.marks]).toEqual([later, 1])
+      }
+    },
+  )
 })

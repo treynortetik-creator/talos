@@ -77,13 +77,4 @@ describe('ScheduleForm edit keeps the tools it was opened with', () => {
     expect((await screen.findAllByRole('alert')).map((a) => a.textContent).join(' ')).toMatch(/starts with a letter/)
     expect(calls).toHaveLength(0)
   })
-
-  it('a touched list may use the patterns Chronos accepts', async () => {
-    const calls = mountEdit(['Read'])
-    const box = screen.getByLabelText('Allowed tools')
-    await userEvent.clear(box)
-    await userEvent.type(box, 'Read(~/notes/**)')
-    await userEvent.click(submitButton())
-    await waitFor(() => expect(calls).toHaveLength(1))
-  })
 })

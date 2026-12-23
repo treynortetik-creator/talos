@@ -23,6 +23,7 @@ import { reapOrphans } from '../heartbeat/orphans.ts'
 import { HeartbeatRunner, type HeartbeatSeams, type HeartbeatWake, type RunnerDeps } from '../heartbeat/runner.ts'
 import { HeartbeatTester } from '../heartbeat/test-run.ts'
 import { makeWake, triageAvailable } from '../heartbeat/wake.ts'
+import { threadOfLane } from '../session-lane.ts'
 import { WakeMe } from '../wake-me/service.ts'
 import { WorkersReader } from '../worker/files.ts'
 import type { AdapterError, ChronosAdapter } from './chronos-adapter.ts'
@@ -31,6 +32,7 @@ import { InstanceRegistry } from './instances.ts'
 import { JobMemory } from './job-memory.ts'
 import { newBackgroundMemoryState } from './job-memory-background.ts'
 import { proposerKey, pruneScheduleKv, startedKey } from './kv-prune.ts'
+import { noteSleep } from './run-sleep.ts'
 import {
   applyCard,
   applyCardInner,
@@ -73,11 +75,11 @@ import {
   startHeartbeat,
   sweepOrphans,
 } from './service-runner.ts'
-import { MAIN_PROPOSER, NEEDS_V2 } from './service-shared.ts'
+import { NEEDS_V2 } from './service-shared.ts'
 import {
   degraded,
+  earlierMiss,
   markAll,
-  missedDay,
   missedJobs,
   missedSlot,
   missedWhy,
@@ -148,6 +150,8 @@ export class ScheduleService {
   readonly workers: WorkersReader
   disc: Discovered | null = null
   private unansweredAt = 0
+  /** The last look at the clock (run-sleep.ts). */
+  lookedAt: number | null = null
   private queueTail: Promise<unknown> = Promise.resolve()
   private started = false
   stopped = false
@@ -166,9 +170,11 @@ export class ScheduleService {
   wasStuck = false
   /** The health the app was last told (sendStatus), for an alert queued behind it. */
   statusHealth: SchedulerHealthT | null = null
-  /** Proposal times per lane: 'main', or a thread session's thread id. One looping lane cannot use up another's hour. */
+  /** Proposal times per session key (session-lane.ts). One looping lane cannot use up another's hour. */
   proposalAt = new Map<string, number[]>()
   probing = false
+  /** The put-off update of the scheduler's files (retryUpdate): one at a time, and later each time it is put off again. */
+  readonly updateRetry = { running: false, tries: 0, nextAt: 0 }
   /** Heartbeat jobs with a run in flight: one at a time per job, and never awaited by the runner tick (S3.1 own queue). */
   readonly hbRunning = new Set<string>()
   readonly heartbeat: HeartbeatRunner
@@ -390,6 +396,7 @@ export class ScheduleService {
       const tick = () => {
         this.timers[key] = this.ctx.clock.setTimeout(() => {
           if (this.stopped) return
+          this.noteSleep() // before the gate: offline is not asleep
           if (this.gate() && !queued.has(key)) {
             queued.add(key)
             void this.enqueue(fn)
@@ -539,14 +546,14 @@ export class ScheduleService {
   missedWhy(...a: Parameters<typeof missedWhy>) {
     return missedWhy.call(this, ...a)
   }
+  earlierMiss(...a: Parameters<typeof earlierMiss>) {
+    return earlierMiss.call(this, ...a)
+  }
   missedSlot(...a: Parameters<typeof missedSlot>) {
     return missedSlot.call(this, ...a)
   }
   sessionResting(...a: Parameters<typeof sessionResting>) {
     return sessionResting.call(this, ...a)
-  }
-  missedDay(...a: Parameters<typeof missedDay>) {
-    return missedDay.call(this, ...a)
   }
   quietMiss(...a: Parameters<typeof quietMiss>) {
     return quietMiss.call(this, ...a)
@@ -653,6 +660,10 @@ export class ScheduleService {
   limitsProblemLogged = false
   chronosLimits(...a: Parameters<typeof chronosLimits>) {
     return chronosLimits.call(this, ...a)
+  }
+
+  noteSleep() {
+    noteSleep.call(this)
   }
 
   expireRuns(...a: Parameters<typeof expireRuns>) {
@@ -776,7 +787,7 @@ export class ScheduleService {
   /** The thread session that proposed this card, or null when main (or the owner's form) did. */
   cardProposer(cardId: string): string | null {
     const v = this.ctx.store.kvGet(proposerKey(cardId))
-    return v === undefined || v === MAIN_PROPOSER ? null : v
+    return v === undefined ? null : threadOfLane(v)
   }
 
   /**

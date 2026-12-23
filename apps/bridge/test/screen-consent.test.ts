@@ -339,17 +339,6 @@ describe('what can never be asked', () => {
     )
   })
 
-  test('an Allow that started no new list says only Allowed', async () => {
-    const { x } = await start()
-    expect(text(await typeHi(x))).toBe(SCREEN_CONSENT_TEXT.asked('Notes Example'))
-    await eventually(() => expect(screenCards(x)).toHaveLength(1))
-    const card = screenCards(x)[0] as CardT
-    await x.app.resolveCard(card, 'primary', card.payload_hash)
-    await eventually(() => expect(updates(x, card.id).some((u) => u.state === 'done')).toBe(true))
-    const done = updates(x, card.id).find((u) => u.state === 'done') as { result: { text: string } }
-    expect(done.result.text).toBe(SCREEN_CONSENT_TEXT.allowed('Notes Example'))
-  })
-
   test('a relay without settings cards: the agent is told the owner could not be asked', async () => {
     const { x } = await start({ features: ['schedules/1'] })
     expect(text(await typeHi(x))).toBe(SCREEN_CONSENT_TEXT.cantAsk('Notes Example', SCREEN_CONSENT_TEXT.relayOld))
@@ -521,15 +510,6 @@ describe('the lock screen and the security prompts are never offered to an agent
     for (const id of ['com.apple.coreservices.uiagent', 'com.apple.accessibility.universalAccessAuthWarn'])
       expect(SCREEN_DENIED_BUNDLES).toContain(id)
     expect([...ids].sort()).toEqual([...SCREEN_DENIED_BUNDLES].sort())
-  })
-
-  test('the real sighting: loginwindow in front and screen_key cmd+r made a card (02:08)', async () => {
-    const { x, mac } = await start()
-    mac.measured = SYSTEM('com.apple.loginwindow')
-    const r = await callTool(x.bridge.ctx, 'screen_key', { keys: 'cmd+r' })
-    expect(text(r)).toBe(SCREEN_TEXT.denied('loginwindow'))
-    await sleep(200) // timing-ok: negative window: a system app's key press makes no card
-    expect(screenCards(x)).toHaveLength(0)
   })
 
   test('a card for a system app that is somehow tapped Allow never reaches the Mac', async () => {

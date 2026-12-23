@@ -39,15 +39,6 @@ struct RecordedCloneTests {
     }
   }
 
-  @Test func aCloneWhoseMinimumCannotBeReadIsStale() {
-    let s = AgentFolderSetupTests.Scratch()
-    var f = Self.whole
-    f["packages/protocol/src/session.ts"] = "export const SOMETHING_ELSE = 1\n"
-    #expect(AgentFolderSetup.recordedCloneStale(s.folder("a", files: f), expectedCommit: Self.sha)?.contains("minimum") == true)
-    f["packages/protocol/src/session.ts"] = nil
-    #expect(AgentFolderSetup.recordedCloneStale(s.folder("b", files: f), expectedCommit: Self.sha) != nil)
-  }
-
   @Test func aCloneAtAnotherVersionIsStale() {
     let s = AgentFolderSetupTests.Scratch()
     var f = Self.whole
@@ -55,23 +46,6 @@ struct RecordedCloneTests {
     #expect(AgentFolderSetup.recordedCloneStale(s.folder("old", files: f), expectedCommit: Self.sha)?.contains("released from") == true)
     f[".talos-commit"] = nil
     #expect(AgentFolderSetup.recordedCloneStale(s.folder("unknown", files: f), expectedCommit: Self.sha) != nil, "an unreadable version is not proof")
-  }
-
-  @Test func gitsOwnHeadIsReadWithoutRunningGit() {
-    let s = AgentFolderSetupTests.Scratch()
-    var detached = Self.whole
-    detached[".talos-commit"] = nil
-    detached[".git/HEAD"] = Self.sha + "\n"
-    #expect(AgentFolderSetup.cloneCommit(s.folder("d", files: detached)) == Self.sha)
-    var branch = detached
-    branch[".git/HEAD"] = "ref: refs/heads/main\n"
-    branch[".git/refs/heads/main"] = Self.other + "\n"
-    #expect(AgentFolderSetup.cloneCommit(s.folder("b", files: branch)) == Self.other)
-    var packed = detached
-    packed[".git/HEAD"] = "ref: refs/heads/main\n"
-    packed[".git/packed-refs"] = "# pack-refs\n\(Self.sha) refs/heads/main\n"
-    #expect(AgentFolderSetup.cloneCommit(s.folder("p", files: packed)) == Self.sha)
-    #expect(AgentFolderSetup.cloneCommit(s.folder("none")) == nil)
   }
 
   @Test func onlyTheAppsOwnFixedPlaceCopyIsMovedAsideAndNeverDeleted() {

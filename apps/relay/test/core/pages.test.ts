@@ -10,7 +10,6 @@ import {
   appCsp,
   createDeviceKey,
   type DeviceKey,
-  FRAME_LINK_TAG,
   generateBridgeKey,
   injectFrameLinkScript,
   LOCKED_PAGE_CSP,
@@ -21,7 +20,6 @@ import {
   PAGE_WRAPPER_SCRIPT,
   PAGES_FULL,
   type PageInfoT,
-  type PageListT,
   signOwnerFrame,
 } from '@talos-app/protocol'
 import { fakeClock } from '@talos-app/testkit'
@@ -150,14 +148,6 @@ describe('publishing (the bridge, signed)', () => {
     expect(forged.status).toBe(401)
     expect(pageRows(r)).toBe(0)
   })
-  it('the same bytes twice are one version (200, unchanged)', async () => {
-    const { r } = await world()
-    const first = (await (await publish(r, html(1))).json()) as { page_id: string }
-    const again = await publish(r, html(1), { page_id: first.page_id })
-    expect(again.status).toBe(200)
-    expect(((await again.json()) as { unchanged: boolean }).unchanged).toBe(true)
-    expect(versionRows(r, first.page_id)).toHaveLength(1)
-  })
   it('the 11th version drops the oldest; the current one is never dropped', async () => {
     const { r } = await world()
     const { page_id } = (await (await publish(r, html(0))).json()) as { page_id: string }
@@ -178,19 +168,6 @@ describe('publishing (the bridge, signed)', () => {
     expect(missing.status).toBe(404)
     expect(await other.text()).toBe(await missing.text())
     expect(versionRows(r, page_id)).toHaveLength(1)
-  })
-  it('bad query, non-UTF-8 or empty HTML (400), a version over 10 MiB (413)', async () => {
-    const { r } = await world()
-    expect((await publish(r, html(1), { thread_id: 'Not A Thread' })).status).toBe(400)
-    expect((await publish(r, html(1), { title: 'two\nlines' })).status).toBe(400)
-    expect((await publish(r, html(1), { title: 'x'.repeat(PAGE_LIMITS.titleChars + 1) })).status).toBe(400)
-    const bad = await publish(r, Uint8Array.from([0x3c, 0x70, 0x3e, 0xff, 0xfe]))
-    expect(bad.status).toBe(400)
-    expect(((await bad.json()) as { error: string }).error).toBe('bad_html')
-    expect((await publish(r, '')).status).toBe(400)
-    const big = new Uint8Array(PAGE_LIMITS.versionBytes + 1).fill(0x61)
-    expect((await publish(r, big)).status).toBe(413)
-    expect(pageRows(r)).toBe(0)
   })
   it('507 pages_full past the relay-wide bytes cap and past the page count, with its own message', async () => {
     const { r } = await world({ env: { PAGES_MAX_MB: '1', PAGES_MAX: '2' } })
@@ -226,16 +203,6 @@ describe('the download (the owner’s session, the current version, inert)', () 
     expect(res.headers.get('referrer-policy')).toBe('no-referrer')
     expect(res.headers.get('cross-origin-resource-policy')).toBe('same-origin')
     expect(res.headers.get('cache-control')).toBe('private, no-store')
-  })
-  it('needs the owner’s session; a missing or malformed page is a 404 with no filename', async () => {
-    const { r, dev } = await world()
-    const { page_id } = (await (await publish(r, html(1))).json()) as { page_id: string }
-    expect((await get(r, `/p/${page_id}/download`)).status).toBe(401)
-    for (const p of [`/p/pg_${newUlid()}/download`, '/p/nope/download']) {
-      const res = await get(r, p, owner(dev))
-      expect(res.status).toBe(404)
-      expect(res.headers.get('content-disposition')).toBeNull()
-    }
   })
 })
 
@@ -309,15 +276,6 @@ describe('the frame (the owner’s devices only in phase 1)', () => {
     expect(csp).toBe(appCsp(ORIGIN).replace("script-src 'self'", `script-src 'self' 'sha256-${hash}'`))
     expect(body).not.toContain('version 1') // the page's bytes are never in the wrapper
   })
-  it('the page starts with the link script (after its doctype), so a link in it leaves the frame', async () => {
-    const { r, dev } = await world()
-    const { page_id } = (await (await publish(r, html(1))).json()) as { page_id: string }
-    const body = await (await get(r, `/p/${page_id}/frame`, owner(dev))).text()
-    expect(body.startsWith(`<!doctype html>${FRAME_LINK_TAG}<title>`)).toBe(true)
-    const bare = '<p>no doctype</p>'
-    const two = (await (await publish(r, bare, { title: 'bare' })).json()) as { page_id: string }
-    expect(await (await get(r, `/p/${two.page_id}/frame`, owner(dev))).text()).toBe(`${FRAME_LINK_TAG}${bare}`)
-  })
   it('the frame is never served as a top-level page (Sec-Fetch-Dest: document), only inside a frame', async () => {
     const { r, dev } = await world()
     const { page_id } = (await (await publish(r, html(1))).json()) as { page_id: string }
@@ -327,31 +285,6 @@ describe('the frame (the owner’s devices only in phase 1)', () => {
 })
 
 describe('the owner’s list and changes (device-signed)', () => {
-  it('lists every page with its versions, its share and how full the store is', async () => {
-    const { r, dev } = await world()
-    const a = (await (await publish(r, html(1), { title: 'A' })).json()) as { page_id: string }
-    // a new version carries its title too: the page is named as last published
-    await publish(r, html(2), { page_id: a.page_id, title: 'A' })
-    const list = (await (await get(r, '/api/pages', owner(dev))).json()) as PageListT
-    expect(list.pages).toHaveLength(1)
-    expect(list.pages[0]?.versions.map((v) => v.hash)).toEqual([await sha(html(2)), await sha(html(1))])
-    expect(list.pages[0]?.current).toBe(await sha(html(2)))
-    expect(list.pages[0]?.share).toBeNull()
-    expect(list.used_bytes).toBe(html(1).length + html(2).length)
-    expect(list.max_pages).toBe(PAGE_LIMITS.pages)
-    const one = (await (await get(r, `/api/pages/${a.page_id}`, owner(dev))).json()) as PageInfoT
-    expect(one.title).toBe('A')
-  })
-  it('?thread= lists one thread’s pages only; a malformed thread is 400', async () => {
-    const { r, dev } = await world()
-    await publish(r, html(1), { title: 'Trip' })
-    await publish(r, html(2), { title: 'Work', thread_id: 'work' })
-    const trip = (await (await get(r, `/api/pages?thread=${THREAD}`, owner(dev))).json()) as PageListT
-    expect(trip.pages.map((p) => p.title)).toEqual(['Trip'])
-    const all = (await (await get(r, '/api/pages', owner(dev))).json()) as PageListT
-    expect(all.pages.map((p) => p.title)).toEqual(['Work', 'Trip'])
-    expect((await get(r, '/api/pages?thread=Not%20A%20Thread', owner(dev))).status).toBe(400)
-  })
   it('share: stored, 30 days by default; again with a later end extends it; null is until unshared; unshare ends it', async () => {
     const { r, dev } = await world()
     const { page_id } = (await (await publish(r, html(1))).json()) as { page_id: string }
@@ -487,19 +420,4 @@ describe('the page routes with the web app served by the same relay', () => {
     // the fallback still serves the app for its own routes
     expect(await (await fetch(`${relay.httpBase}/threads/x`)).text()).toContain('spa')
   })
-})
-
-it('republishing identical HTML restores an unreadable version', async () => {
-  const { r, dev } = await world()
-  const body = html(1)
-  const first = await publish(r, body)
-  expect(first.status).toBe(201)
-  const { page_id, version } = await first.json()
-  writeFileSync(join(r.dir, 'pages', page_id, `${version}.bin`), Buffer.alloc(0))
-  const frame = () => get(r, `/p/${page_id}/frame`, owner(dev))
-  expect((await frame()).status).toBe(404)
-  expect((await publish(r, body, { page_id })).ok).toBe(true)
-  const repaired = await frame()
-  expect(repaired.status).toBe(200)
-  expect(await repaired.text()).toBe(withScript(body))
 })

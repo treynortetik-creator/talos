@@ -3,11 +3,13 @@
 // that stops it. The rules themselves (a name, a web address, a variable name) are the protocol's own (packages/protocol/src/mcp-added.ts),
 // so the sheet and the Mac agree.
 import {
+  clientSecretBlock,
   hasControlChar,
   isEnvName,
   isHeaderName,
   isWebAddress,
   MCP_ADDED_ARGS_MAX,
+  MCP_ADDED_FIELD_MAX,
   MCP_ADDED_VARS_MAX,
   type McpAddedCandidateT,
   McpAddedName,
@@ -15,6 +17,7 @@ import {
   type McpAddedServerT,
   suggestMcpAddedName,
 } from '@talos-app/protocol'
+import { ADD_TOOL_TEXT } from './add-tool-text.ts'
 
 /** A header (a web address tool) or an environment variable (a command tool) being edited. */
 export type VarDraft = {
@@ -51,6 +54,14 @@ export const emptyDraft = (): Draft => ({
 /** The values still to type before a tool of Claude's own setup can be added (each name the Mac said is left behind). */
 export const missingValues = (c: McpAddedCandidateT, typed: Readonly<Record<string, string>>): string[] =>
   c.values_to_enter.filter((n) => !typed[n])
+
+/** Why a client secret typed for a tool of Claude's setup cannot be sent, in plain words. An empty one is fine: not every client has one. */
+export const clientSecretProblem = (secret: string): string | undefined =>
+  hasControlChar(secret)
+    ? ADD_TOOL_TEXT.clientSecretChars
+    : secret.length > MCP_ADDED_FIELD_MAX
+      ? ADD_TOOL_TEXT.clientSecretLong
+      : undefined
 
 /** One word per space, with "…" or '…' keeping spaces inside a word. Null when a quote is never closed. */
 export function splitCommand(text: string): string[] | null {
@@ -97,6 +108,7 @@ export type Problem =
   | { field: 'command'; reason: 'invalid' | 'long' }
   | { field: 'variable'; id: number; reason: 'name' | 'duplicate' | 'value' | 'many' | 'chars' }
   | { field: 'clientId'; reason: 'missing' }
+  | { field: 'clientSecret'; reason: 'unusable'; text: string }
 
 /** The first thing stopping an add, if any. `taken` holds the names already in the list. */
 export function draftProblem(d: Draft, taken: ReadonlySet<string>): Problem | undefined {
@@ -127,6 +139,11 @@ export function draftProblem(d: Draft, taken: ReadonlySet<string>): Problem | un
     if (v.mustEnter && v.value.length === 0) return { field: 'variable', id: v.id, reason: 'value' }
   }
   if (address && d.clientSecret && !d.clientId.trim()) return { field: 'clientId', reason: 'missing' }
+  if (address && d.clientSecret) {
+    const headers = Object.fromEntries(d.vars.map((v) => [v.name.trim(), v.value]))
+    const text = clientSecretProblem(d.clientSecret) ?? clientSecretBlock({ url: address, headers })
+    if (text) return { field: 'clientSecret', reason: 'unusable', text }
+  }
   return undefined
 }
 
@@ -159,6 +176,8 @@ export function problemText(p: Problem): string {
               : 'Type this value again. It was not copied from Claude.'
     case 'clientId':
       return 'A sign-in secret needs its client id.'
+    case 'clientSecret':
+      return p.text
   }
 }
 

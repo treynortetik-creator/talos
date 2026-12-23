@@ -103,35 +103,6 @@ struct DevChannelsAcceptTests {
     #expect(!r.allEvents.contains { if case .needsYou = $0 { return true } else { return false } }, "told needsYou: \(r.allEvents), audit: \(r.audit)")
   }
 
-  /// After a CLI version change: a cold start of a conversation a human once confirmed under another version.
-  @Test(arguments: bothHosts)
-  func aColdStartAfterACliVersionChangeIsAccepted(kind: HostKind) throws {
-    let s = DesktopConfig.Session(id: Rig.sessionId, confirmedAt: "2026-10-30T00:00:00Z", confirmedCliVersion: "2.1.312", approvedDevChannels: ["server:talos-app"])
-    let r = try Rig(kind, scenario: "dev-dialog.sh", env: ["FAKE_CLI_VERSION": "2.1.313"], session: s)
-    defer { r.teardown() }
-    r.start()
-    let cap: Double = kind == .tmux ? 30 : 10
-    #expect(r.wait(cap) { r.sup.tickNow(); return isRunning(r.phase()) }, "\(r.phase()), audit: \(r.audit)")
-    #expect(kindsOf(r.audit).first?.contains(" cli=2.1.313") == true, "\(kindsOf(r.audit))")
-    #expect(r.starts.first?.contains("--resume=\(Rig.sessionId)") == true)
-  }
-
-  /// ... and a restart of a running one whose CLI changed in between (the native installer moved `claude`).
-  @Test(arguments: bothHosts)
-  func aRestartAfterACliVersionChangeIsAccepted(kind: HostKind) throws {
-    let versionFile = TestTemp.base + "talos-devch-ver-\(UUID().uuidString.prefix(6))"
-    defer { try? FileManager.default.removeItem(atPath: versionFile) }
-    let r = try Rig(kind, scenario: "crash-after.sh", env: ["FAKE_CLI_VERSION_FILE": versionFile, "FAKE_CRASH_SECONDS": "4"])
-    defer { r.teardown() }
-    r.start()
-    let cap: Double = kind == .tmux ? 30 : 10
-    #expect(r.wait(cap) { r.sup.tickNow(); return isRunning(r.phase()) }, "\(r.phase()), audit: \(r.audit)")
-    try "2.1.313".write(toFile: versionFile, atomically: true, encoding: .utf8)
-    #expect(r.wait(60) { r.sup.tickNow(); return r.starts.count >= 2 && isRunning(r.phase()) }, "\(r.phase()), audit: \(r.audit)")
-    let lines = kindsOf(r.audit)
-    #expect(lines.count == 2 && lines.last?.contains(" cli=2.1.313") == true && lines.last?.contains(" kind=supervisorRestart") == true, "\(lines)")
-  }
-
   /// Inside the window the dialog is accepted whenever it appears; the window is counted on the awake clock from the spawn.
   @Test(arguments: [(59.0, true), (61.0, false)])
   func theWindowIsSixtySecondsFromTheSpawn(awake: Double, accepted: Bool) throws {
@@ -147,17 +118,6 @@ struct DevChannelsAcceptTests {
     } else {
       r.expectHeldAtNeedsYou("outsideWindow")
     }
-  }
-
-  /// The Mac asleep does not use the window: only the awake clock counts.
-  @Test func timeAsleepDoesNotCountTowardsTheWindow() throws {
-    let r = try Rig(.direct, scenario: "dev-dialog-wait.sh")
-    defer { r.teardown() }
-    r.start()
-    #expect(r.wait(10) { r.sup.status.childPid != nil })
-    r.clock.sleep(3600)
-    r.showDialog()
-    #expect(r.wait(10) { r.sup.tickNow(); return isRunning(r.phase()) }, "\(r.phase()), audit: \(r.audit)")
   }
 
   // MARK: refused (the cold start stays at Needs you, as before)

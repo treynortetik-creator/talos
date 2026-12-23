@@ -5,6 +5,7 @@ import { UNDO } from '@talos-app/protocol'
 import { type BridgeContext, postSystemNotice, threadRef } from '../context.ts'
 import type { RunAsync } from '../run-command.ts'
 import { firstWords } from '../worker/handoff.ts'
+import { notUndone } from './not-undone.ts'
 import { type UndoPointRow, UndoPoints } from './points.ts'
 import { applyRestore, type RestoreDone, type RestoreSeams } from './restore.ts'
 import { UNDO_OFF } from './switch.ts'
@@ -61,7 +62,9 @@ export async function undoTo(
   const tail = left
     ? ` ${left} ${left === 1 ? 'file was' : 'files were'} left as ${left === 1 ? 'it is' : 'they are'}.`
     : ''
-  await tell(ctx, row.thread_id, `Files were undone back to "${words()}".${tail}`)
+  // the session must not take the undo for more than it was
+  const rest = notUndone(done, 400)
+  await tell(ctx, row.thread_id, `Files were undone back to "${words()}".${tail}${rest ? ` ${rest}` : ''}`)
   return done
 }
 

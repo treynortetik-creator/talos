@@ -2,58 +2,22 @@
 import { INVISIBLE_OR_BIDI } from '@talos-app/protocol'
 import { useEffect, useState } from 'react'
 import { useTalos } from '../../lib/client.ts'
+import { calendarDays, clockTime, timeLabel } from '../../lib/format.ts'
 import { useNowTick } from '../agents/useNowTick.ts'
 
-/** Wall-clock `HH:MM` of an ISO timestamp in `timeZone` (the agent config's zone; UTC before the config arrives). */
-export function formatClock(iso: string, timeZone = 'UTC'): string {
-  const d = new Date(iso)
-  if (Number.isNaN(d.getTime())) return ''
-  try {
-    return new Intl.DateTimeFormat('en-GB', { timeZone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(
-      d,
-    )
-  } catch {
-    return new Intl.DateTimeFormat('en-GB', {
-      timeZone: 'UTC',
-      hour: '2-digit',
-      minute: '2-digit',
-      hourCycle: 'h23',
-    }).format(d)
-  }
+/** The clock time of an ISO timestamp as a message bubble shows it (this device's zone, 12 or 24 hours); empty when unreadable. */
+export function formatClock(iso: string): string {
+  return Number.isNaN(Date.parse(iso)) ? '' : clockTime(iso)
 }
 
 /**
- * When a card runs out, for a card that can live a day: the time alone only when it is today in `timeZone`, else with
- * "tomorrow" or the weekday, so "Expires 14:00" never reads as already past at 15:00 with 23 hours left.
+ * When a card runs out, for a card that can live a day: the time alone only when it is today on this device, else with
+ * "tomorrow", the weekday or the date, so "Expires 2:00 PM" never reads as already past at 3:00 PM with 23 hours left.
  */
-export function formatExpiry(iso: string, timeZone: string, nowMs: number): string {
-  const d = new Date(iso)
-  if (Number.isNaN(d.getTime())) return ''
-  // an empty or unknown zone (formatClock reads it as UTC) is UTC for the day and the weekday too: a clock alone would hide a week
-  const zone = usableZone(timeZone)
-  const clock = formatClock(iso, zone)
-  const day = (t: number) =>
-    new Intl.DateTimeFormat('en-CA', { timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(t)
-  const a = day(d.getTime())
-  const b = day(nowMs)
-  if (a === b) return clock
-  const days = Math.round((Date.parse(`${a}T00:00:00Z`) - Date.parse(`${b}T00:00:00Z`)) / 86_400_000)
-  if (days === 1) return `tomorrow ${clock}`
-  if (days > 1 && days < 7) {
-    const wd = new Intl.DateTimeFormat('en-GB', { timeZone: zone, weekday: 'short' }).format(d)
-    return `${wd} ${clock}`
-  }
-  return `${a} ${clock}`
-}
-
-/** `timeZone` when Intl knows it, else UTC. */
-function usableZone(timeZone: string): string {
-  try {
-    new Intl.DateTimeFormat('en-GB', { timeZone })
-    return timeZone
-  } catch {
-    return 'UTC'
-  }
+export function formatExpiry(iso: string, nowMs: number): string {
+  const ms = Date.parse(iso)
+  if (Number.isNaN(ms)) return ''
+  return calendarDays(ms, nowMs) === 1 ? `tomorrow ${clockTime(iso)}` : timeLabel(iso, nowMs)
 }
 
 /** "now", "4 min", "3 h", "2 d". */
@@ -192,13 +156,31 @@ function isOrdinary(text: string, at: number, c: string): boolean {
  * text. Overrides, embeds and isolates, and every other zero-width character, are always shown.
  */
 export function revealHidden(text: string): string {
-  return text.replace(HIDDEN, (m: string, flag: string | undefined, hidden: string | undefined, at: number) => {
-    if (flag) return m
-    const c = hidden ?? m
-    const show = (ch: string) => `⟦U+${(ch.codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(4, '0')}⟧`
+  return revealHiddenSlice(text, 0, text.length)
+}
+
+/**
+ * `text.slice(from, to)` with its hidden characters shown. Each is judged where it stands in the whole text, so a cut
+ * beside a joiner (a highlighted match) does not turn an ordinary one into a code.
+ */
+export function revealHiddenSlice(text: string, from: number, to: number): string {
+  const show = (ch: string) => `⟦U+${(ch.codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(4, '0')}⟧`
+  let out = ''
+  let done = from
+  for (const m of text.matchAll(HIDDEN)) {
+    const [all, flag, hidden] = m
+    if (flag) continue
+    const c = hidden ?? all
+    let at = m.index
     // a run of combining marks matches as one: every code point of it is shown, the same as visibleText does
-    if ([...c].length > 1) return [...c].map(show).join('')
-    if (isOrdinary(text, at, c)) return c
-    return show(c)
-  })
+    if ([...c].length === 1 && isOrdinary(text, at, c)) continue
+    for (const ch of c) {
+      if (at >= from && at < to) {
+        out += text.slice(done, at) + show(ch)
+        done = at + ch.length
+      }
+      at += ch.length
+    }
+  }
+  return out + text.slice(done, to)
 }

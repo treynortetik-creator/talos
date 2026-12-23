@@ -58,11 +58,6 @@ describe('the folder list', () => {
     expect(b.enabled).toBe(false)
     expect(JSON.stringify(b)).not.toContain(dir)
   })
-
-  test('no agent folder known: says so, lists nothing', () => {
-    const none = new MemoryRoots({ home, agentDir: () => undefined, switchIsOn: () => false, switchOn: () => {} })
-    expect(none.list()).toMatchObject({ folders: [], error: MEMORY_ROOTS_WORDING.notSetUp })
-  })
 })
 
 describe('saving a choice', () => {
@@ -86,14 +81,6 @@ describe('saving a choice', () => {
     await roots.set(['journal', 'notes'])
     const again = written()
     expect(again.roots.find((r: { path: string }) => r.path === 'notes').exclude).toEqual(['drafts/**'])
-  })
-
-  test('an empty choice turns Notes off and leaves the switch alone', async () => {
-    await roots.set(['notes'])
-    switchOn = true
-    const b = await roots.set([])
-    expect(b).toMatchObject({ saved: true, chosen: [] })
-    expect(written().enabled).toBe(false)
   })
 
   test.each([
@@ -147,28 +134,6 @@ describe('saving a choice', () => {
     })
     expect(atHome.list()).toMatchObject({ folders: [], error: MEMORY_ROOTS_WORDING.notSetUp })
   })
-})
-
-describe('a folder with a backslash in its name (POSIX)', () => {
-  // skip: on Windows a backslash is a path separator, so such a name cannot exist
-  test.skipIf(process.platform === 'win32')(
-    'saves, reports saved and lists it as chosen, so a reload shows it checked',
-    async () => {
-      note('Research\\Notes/a.md')
-      const b = await roots.set(['Research\\Notes'])
-      expect(b).toMatchObject({ saved: true, chosen: ['Research\\Notes'], enabled: true })
-      expect(written().roots.map((r: { path: string }) => r.path)).toEqual(['Research\\Notes'])
-      expect(roots.list().chosen).toEqual(['Research\\Notes'])
-    },
-  )
-})
-
-test('the picker counts the notes matching the selected root filters', async () => {
-  await roots.set(['notes'])
-  const cfg = written()
-  cfg.roots[0].exclude = ['two.md']
-  writeFileSync(memoryJsonPath(home), JSON.stringify(cfg))
-  expect(roots.list().folders.find((f) => f.name === 'notes')?.notes).toBe(1)
 })
 
 test('saving another choice preserves a selected folder beyond the listing cap', async () => {

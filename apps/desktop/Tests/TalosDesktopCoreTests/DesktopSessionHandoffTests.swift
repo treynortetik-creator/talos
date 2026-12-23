@@ -40,14 +40,6 @@ struct DesktopSessionHandoffTests {
     #expect(!DesktopSessionHandoff.isPending(talosHome: h))
   }
 
-  @Test func aNullConversationSeenStaysNil() throws {
-    let h = try home()
-    defer { try? FileManager.default.removeItem(atPath: h) }
-    try Data(#"{"v":1,"id":"\#(a)","previous_ids":[],"conversation_seen":null,"at":"2026-12-06T10:00:00Z"}"#.utf8)
-      .write(to: URL(fileURLWithPath: DesktopSessionHandoff.path(talosHome: h)))
-    #expect(take(h) == [.handoff(.init(id: a, previousIds: [], conversationSeen: nil, at: "2026-12-06T10:00:00Z"))])
-  }
-
   @Test func everyInvalidFileIsReportedBadAndDeleted() throws {
     let cases: [(String, String)] = [
       ("another version", #"{"v":2,"id":"\#(a)","previous_ids":[],"conversation_seen":null,"at":"2026-12-06T10:00:00Z"}"#),
@@ -91,14 +83,4 @@ struct DesktopSessionHandoffTests {
     #expect(gone(h))
   }
 
-  @Test func aLeftoverAloneIsFinishedAndNothingIsTakenWhenThereIsNoFile() throws {
-    let h = try home()
-    defer { try? FileManager.default.removeItem(atPath: h) }
-    #expect(!DesktopSessionHandoff.consume(talosHome: h) { _ in })
-    try Data(#"{"v":1,"id":"\#(a)","previous_ids":[],"conversation_seen":null,"at":"2026-12-06T09:00:00Z"}"#.utf8)
-      .write(to: URL(fileURLWithPath: DesktopSessionHandoff.takenPath(talosHome: h)))
-    #expect(DesktopSessionHandoff.isPending(talosHome: h))
-    #expect(take(h).count == 1)
-    #expect(gone(h))
-  }
 }

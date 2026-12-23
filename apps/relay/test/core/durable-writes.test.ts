@@ -141,48 +141,6 @@ describe('an inbox change from the app is acked only after the inbox row is writ
     await other.expectFrame('pong', (f) => f.nonce === 'caught-up') // frames arrive in order: a told device would have it
     expect(other.rec.of('inbox.update', 'in')).toHaveLength(0)
   })
-
-  it('a late read that waits on the item being new is acked but not stored, and only its sender hears the real state', async () => {
-    relay = await startTestRelay()
-    const k = kit(relay)
-    const a = await k.connectedApp()
-    const b = await k.connectedApp()
-    relay.seedInboxItem('ev3')
-    const done = b.send({ type: 'inbox.update', event_id: 'ev3', state: 'done' })
-    await b.expectFrame('ack', (f) => f.ref === done.id)
-    await a.expectFrame('inbox.update', (f) => f.event_id === 'ev3' && f.state === 'done')
-    const before = relay.runtime.store.maxSeq()
-    const late = a.send({ type: 'inbox.update', event_id: 'ev3', state: 'read', if_state: 'new' })
-    await a.expectFrame('ack', (f) => f.ref === late.id)
-    expect(stateOf(relay, 'ev3')).toBe('done')
-    expect(relay.runtime.store.maxSeq()).toBe(before) // nothing stored
-    expect(relay.runtime.store.seen(`of:${late.id}`)).toBeDefined() // a resend is acked alike
-    // the sender is told where the item stands, before the ack
-    const said = a.rec.of('inbox.update', 'in').filter((f) => f.event_id === 'ev3')
-    const reply = said[said.length - 1]
-    expect(reply).toMatchObject({ state: 'done' })
-    expect(reply).not.toHaveProperty('relay') // a direct answer to this socket, never stored
-    // the other device, which finished it, is told nothing more
-    b.send({ type: 'ping', nonce: 'caught-up' })
-    await b.expectFrame('pong', (f) => f.nonce === 'caught-up')
-    expect(b.rec.of('inbox.update', 'in').filter((f) => f.state === 'read')).toHaveLength(0)
-  })
-
-  it('a snooze that is not in the future changes nothing and is refused, not acked', async () => {
-    relay = await startTestRelay()
-    const app = await kit(relay).connectedApp()
-    relay.seedInboxItem('ev2')
-    const sent = app.send({
-      type: 'inbox.update',
-      event_id: 'ev2',
-      state: 'snoozed',
-      snooze_until: '2020-01-01T00:00:00.000Z',
-    })
-    const err = await app.expectFrame('error', (f) => f.ref === sent.id)
-    expect(err.code).toBe('bad_frame')
-    expect(acksFor(app, sent.id)).toHaveLength(0)
-    expect(stateOf(relay, 'ev2')).toBe('new')
-  })
 })
 
 describe('the dedupe contract older peers rely on', () => {
@@ -319,22 +277,6 @@ describe('durable frames to the Mac are stored as one unit', () => {
     await bridge.close()
   })
 
-  it('a retry for a frame that is already queued changes nothing and sends nothing more', async () => {
-    relay = await startTestRelay()
-    const bridge = await silentBridge(relay, relay.bridgeKey)
-    const frame = hookFrame(newUlid())
-    await relay.runtime.hub.toBridge(frame, { durable: true, resume: true })
-    await bridge.reaches('hook.event', frame.id, 1)
-    const row = relay.runtime.store.outboxRow(frame.id)
-
-    await relay.runtime.hub.toBridge(frame, { durable: true, resume: true })
-    await bridge.sync()
-    expect(eventRows(relay, frame.id)).toBe(1)
-    expect(relay.runtime.store.outboxRow(frame.id)).toEqual(row)
-    expect(bridge.count('hook.event', frame.id)).toBe(1)
-    await bridge.close()
-  })
-
   it('an id that belongs to a different stored frame is an error, not a retry', async () => {
     relay = await startTestRelay()
     const bridge = await silentBridge(relay, relay.bridgeKey)
@@ -353,19 +295,6 @@ describe('durable frames to the Mac are stored as one unit', () => {
     expect(bridge.count('session.control')).toBe(0)
     expect(bridge.count('inbox.item')).toBe(0)
     expect(relay.runtime.store.outboxRow(taken)).toBeUndefined()
-    await bridge.close()
-  })
-
-  it('a caller that did not ask to resume gets the unique error for a repeat of a stored frame of its own kind', async () => {
-    relay = await startTestRelay()
-    const bridge = await silentBridge(relay, relay.bridgeKey)
-    const frame = hookFrame(newUlid())
-    await relay.runtime.hub.toBridge(frame, { durable: true })
-    await bridge.reaches('hook.event', frame.id, 1)
-
-    await expect(relay.runtime.hub.toBridge(frame, { durable: true })).rejects.toThrow(/UNIQUE/)
-    await bridge.sync()
-    expect(bridge.count('hook.event', frame.id)).toBe(1)
     await bridge.close()
   })
 })

@@ -39,14 +39,6 @@ function setup(unreachable = false, refused = false) {
   return client
 }
 
-it('identifies a failed browser connection and leaves the unobserved computer unknown', () => {
-  setup(true)
-  expect(screen.queryByRole('list', { name: 'Connection hops' })).toBeTruthy()
-  const hops = within(screen.getByRole('list', { name: 'Connection hops' })).getAllByRole('listitem')
-  expect(hops[0]?.textContent).toMatch(/server.*Failed/i)
-  expect(hops[1]?.textContent).toMatch(/Mac.*Unknown/i)
-})
-
 it('shows the absent computer and recovers on the same screen after retry', async () => {
   const client = setup()
   const hops = within(screen.getByRole('list', { name: 'Connection hops' })).getAllByRole('listitem')

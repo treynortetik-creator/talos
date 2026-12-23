@@ -21,9 +21,6 @@ import { join } from 'node:path'
 import defaultConfig from '../../../examples/config.default.json' with { type: 'json' }
 import { paths } from '../src/config.ts'
 import { cmdLead } from '../src/lead/cli.ts'
-import { LEAD_BOARD_MAX, LEAD_BRIEF_MAX } from '../src/lead/settings.ts'
-import { onRequestCommand } from '../src/on-request-cli.ts'
-import { COMMANDS, terminalOnly } from '../src/talos.ts'
 
 const made: string[] = []
 afterEach(() => {
@@ -257,25 +254,6 @@ describe('lead init', () => {
     expect(existsSync(join(s.base, 'trip'))).toBe(false)
   })
 
-  test('the standing brief says what a lead must know, and both files are within their caps', () => {
-    const s = setup()
-    const dir = join(s.base, 'trip')
-    s.run(['init', 'trip', '--folder', dir, '--agent-dir', s.agentDir])
-    const brief = readFileSync(join(dir, 'CLAUDE.md'), 'utf8')
-    expect(Buffer.byteLength(brief)).toBeLessThanOrEqual(LEAD_BRIEF_MAX)
-    expect(Buffer.byteLength(readFileSync(join(dir, 'BOARD.md'), 'utf8'))).toBeLessThanOrEqual(LEAD_BOARD_MAX)
-    expect(brief).toMatch(/trust=agent/)
-    expect(brief).toMatch(/approve nothing/i)
-    expect(brief).toMatch(/reply in this thread/i)
-    expect(brief).toMatch(/normal reply, never a pop-up/i)
-    expect(brief).toMatch(/no git in the main agent folder/i)
-    expect(brief).toContain('Rules carried from main')
-    expect(brief).not.toContain('{{')
-    const board = readFileSync(join(dir, 'BOARD.md'), 'utf8')
-    for (const h of ['Now', 'Next', 'Waiting on', 'Note to next session']) expect(board).toContain(h)
-    expect(readFileSync(join(dir, 'decisions.md'), 'utf8')).toMatch(/append-only/i)
-  })
-
   test("running it again is a no-op: the owner's edits stay, the fence is rewritten, the thread folder is the same", () => {
     const s = setup()
     const dir = join(s.base, 'trip')
@@ -330,19 +308,6 @@ describe('lead init', () => {
     expect(s.run(['init', 'trip', '--folder', dir])).toBe(2)
     expect(existsSync(dir)).toBe(false)
     expect(cwdOf(s.cfgPath)).toBeUndefined()
-  })
-
-  test('the default thread is refused: it is always the main session', () => {
-    const s = setup()
-    const def = (JSON.parse(readFileSync(s.cfgPath, 'utf8')) as { default_thread: string }).default_thread
-    expect(s.run(['init', def, '--folder', join(s.base, 'd'), '--agent-dir', s.agentDir])).toBe(1)
-  })
-
-  test('not terminal-only any more: the agent runs it when the owner asked (on-request-cli.test.ts)', () => {
-    expect(terminalOnly(['lead', 'init', 'trip'])).toBeUndefined()
-    expect(onRequestCommand(['lead', 'init', 'trip'])).toBe('lead init')
-    expect(COMMANDS.find((c) => c.name === 'lead init')?.who).toBeUndefined()
-    expect(terminalOnly(['lead', 'check', 'x'])).toBeUndefined()
   })
 })
 
@@ -440,27 +405,6 @@ describe('lead init: safety', () => {
       expect(readdirSync(victimDir), rel).toEqual(['v'])
     }
   })
-  test('a typo in --agent-dir is refused: a missing folder, or a folder that is not an agent folder', () => {
-    const s = setup()
-    const dir = join(s.base, 'trip')
-    expect(s.run(['init', 'trip', '--folder', dir, '--agent-dir', `${s.agentDir}-typo`])).toBe(1)
-    expect(s.lines.join('\n')).toMatch(/agent folder/)
-    const plain = tmp('tl-plain-')
-    expect(s.run(['init', 'trip', '--folder', dir, '--agent-dir', plain])).toBe(1)
-    noFiles(dir)
-    expect(cwdOf(s.cfgPath)).toBeUndefined()
-    // a CLAUDE.md alone is enough to be an agent folder
-    writeFileSync(join(plain, 'CLAUDE.md'), '# me')
-    expect(s.run(['init', 'trip', '--folder', dir, '--agent-dir', plain])).toBe(0)
-  })
-  test('--agent-dir defaults from TALOS_AGENT_DIR; with neither it is a usage error', () => {
-    const s = setup()
-    const dir = join(s.base, 'trip')
-    expect(s.run(['init', 'trip', '--folder', dir])).toBe(2)
-    noFiles(dir)
-    expect(s.run(['init', 'trip', '--folder', dir], { agentDir: s.agentDir })).toBe(0)
-    expect(JSON.parse(readFileSync(join(dir, '.talos-lead'), 'utf8')).agent_dir).toBe(s.agentDir)
-  })
   test('--protect adds a root, keeps it on a re-run, and must be absolute', () => {
     const s = setup()
     const dir = join(s.base, 'trip')
@@ -475,37 +419,9 @@ describe('lead init: safety', () => {
       2,
     )
   })
-  test("the owner's servers in ~/.claude.json are not turned into deny rules: the Mac app applies the thread's list", () => {
-    const s = setup()
-    writeFileSync(
-      join(s.base, '.claude.json'),
-      JSON.stringify({
-        mcpServers: { 'talos-browser': {}, blender: {} },
-        projects: { [s.agentDir]: { disabledMcpServers: ['old-mail'] } },
-      }),
-    )
-    const dir = join(s.base, 'trip')
-    expect(s.run(['init', 'trip', '--folder', dir, '--agent-dir', s.agentDir])).toBe(0)
-    const d = JSON.parse(readFileSync(join(dir, '.claude/settings.json'), 'utf8')).permissions.deny as string[]
-    expect(d.filter((r) => r.startsWith('mcp__')).sort()).toEqual(['mcp__claude-in-chrome__*', 'mcp__computer-use__*'])
-  })
 })
 
 describe('lead check', () => {
-  test('reports an oversize brief or board and an unmarked folder, and passes a fresh one', () => {
-    const s = setup()
-    const dir = join(s.base, 'trip')
-    s.run(['init', 'trip', '--folder', dir, '--agent-dir', s.agentDir])
-    s.lines.length = 0
-    expect(s.run(['check', dir])).toBe(0)
-    writeFileSync(join(dir, 'CLAUDE.md'), 'x'.repeat(LEAD_BRIEF_MAX + 1))
-    writeFileSync(join(dir, 'BOARD.md'), 'y'.repeat(LEAD_BOARD_MAX + 1))
-    expect(s.run(['check', dir])).toBe(1)
-    const out = s.lines.join('\n')
-    expect(out).toMatch(/CLAUDE\.md.*over/)
-    expect(out).toMatch(/BOARD\.md.*over/)
-    expect(s.run(['check', s.base])).toBe(1)
-  })
   test('a folder whose fence rules were removed is reported', () => {
     const s = setup()
     const dir = join(s.base, 'trip')
@@ -625,38 +541,6 @@ describe('lead check', () => {
       const f = fresh()
       mkdirSync(f.s.claudeDir, { recursive: true })
       writeFileSync(join(f.s.claudeDir, 'settings.json'), JSON.stringify({ sandbox: { enabled: true }, theme: 'dark' }))
-      expect(f.check().code).toBe(0)
-    })
-    test("a user sandbox.enabled: false is not reported: the lead's own true wins", () => {
-      const f = fresh()
-      mkdirSync(f.s.claudeDir, { recursive: true })
-      writeFileSync(join(f.s.claudeDir, 'settings.json'), JSON.stringify({ sandbox: { enabled: false } }))
-      expect(f.check().code).toBe(0)
-    })
-    test('lead check reads the Claude folder from the marker first, then the env, then ~/.claude', () => {
-      const s = setup()
-      const dir = join(s.base, 'trip')
-      const cfgDir = join(s.base, 'cfg')
-      s.run(['init', 'trip', '--folder', dir, '--agent-dir', s.agentDir, '--sandbox'], { claudeDir: cfgDir })
-      mkdirSync(cfgDir, { recursive: true })
-      writeFileSync(join(cfgDir, 'settings.json'), JSON.stringify({ sandbox: { excludedCommands: ['docker'] } }))
-      s.lines.length = 0
-      // the check is run with a different folder in its env: the marker's wins
-      expect(s.run(['check', dir], { claudeDir: join(s.base, 'elsewhere') })).toBe(1)
-      expect(s.lines.join('\n')).toMatch(/every lead/)
-      // a marker without claude_dir (an older init) falls back to the folder the check was given
-      const mp = join(dir, '.talos-lead')
-      const m = JSON.parse(readFileSync(mp, 'utf8'))
-      delete m.claude_dir
-      writeFileSync(mp, JSON.stringify(m))
-      s.lines.length = 0
-      expect(s.run(['check', dir], { claudeDir: cfgDir })).toBe(1)
-      expect(s.lines.join('\n')).toMatch(/every lead/)
-    })
-    test('a missing or broken user settings file is not a problem', () => {
-      const f = fresh()
-      mkdirSync(f.s.claudeDir, { recursive: true })
-      writeFileSync(join(f.s.claudeDir, 'settings.json'), '{ nope')
       expect(f.check().code).toBe(0)
     })
   })

@@ -97,14 +97,21 @@ pull requests skip. The job-level gates in `job_desktop` and `job_mobile` are un
 **The install and kit tests inside `check`.** `scripts/root-install*.test.ts` (one suite in four files, so vitest runs them side
 by side: 155 s as one file, 56 s split) and `scripts/kit-tests.test.ts` (every `kit/scripts/test-*.sh`, and `kit/scripts/self-test.sh` itself, a required member run with its suites left out: a kit change cannot pass the gate or CI while it fails) are most of the vitest
 step. `kit/scripts/test-default-agent.sh` runs `self-test.sh` on a rendered agent folder, and `self-test.sh` runs 17 of those same
-suites again; `kit-tests.test.ts` sets `TALOS_SELF_TEST_SUITES=skip` so they run once (that script: 216 s before, 13 s after),
-except on a `--full` run, which sets `TALOS_KIT_FULL_SELF_TEST=1` and keeps the second run inside the rendered folder. Beyond
-that, `ci-affected.sh kit` says whether the change can reach these tests at all, and `plan` reports it as its third line. They are
-left out (`TALOS_VITEST_SKIP`, read by `vitest.config.ts`) only when the plan has a green base and every changed path is under `apps/web`, `apps/relay`,
-`apps/mobile`, `apps/desktop`, `docs`, `CHANGELOG.md` or `scripts/`, except their own files: `root-install*.ts`,
-`kit-tests.test.ts`, `kit-run.ts` and `size-report.ts` (a test fails if they import a helper not on that list). `install.sh`,
-`kit/`, `plugins/`, `apps/bridge` (the CLI they call), `packages/`, the lockfile, root config and any unlisted path run them. The
-check job still posts its own result, and its log says they were skipped. Everything in "When nothing is skipped" runs them too.
+suites again; `kit-tests.test.ts` sets `TALOS_SELF_TEST_SUITES=skip` so they run once, on every run (that script: 216 s before,
+13 s after). The whole self-test inside an agent folder, as an owner's upgrade runs it, is `scripts/root-install-v1-gate.test.ts`. Beyond
+that, a run that is not full leaves all of them out when `ci-affected.sh kit` says no installer or kit file changed (next section).
+
+**Test groups.** `scripts/test-groups.txt` sorts the tests of the `scripts` project; the gate, `step_vitest` and `ci-affected.sh kit` read it.
+
+| Group                                                             | Runs in the gate                                                                                                                     | Runs in CI's check                                                                                                                        |
+| ----------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `tool`: the gate, landing, CI runner, heavy lock, release helpers | when the gate's plan finds that the change reaches them                                                                              | never, only with `--full` by hand                                                                                                         |
+| `kit`: installer, update, uninstall, kit                          | all of them when `install.sh`, `kit/`, Chronos or `scripts/install-*.sh` changed (not for `kit/VERSION` or `kit/CHANGELOG.md` alone) | when one of those changed; a release run and the nightly take the core: `root-install`, `kit/scripts/test-update.sh`, `uninstall-bughunt` |
+| no group: leaks, tokens, private docs, security, docs             | when the change reaches them; always over 500 files                                                                                  | always                                                                                                                                    |
+
+A change of more than 500 files runs the whole suites of the areas it touches in the gate (`plan_areas` in `scripts/gate/plan.sh`), not every
+suite. `scripts/test-lines.txt` holds the most lines of tests there may be (`scripts/test-lines.sh`): the gate refuses a change that goes over
+it or raises it, and whoever lands lowers it. The gate's Vitest runs with at most 7 workers, as CI's; `VITEST_MAX_WORKERS` changes that.
 
 The earlier audit (`docs/CI-AUDIT-2026-10-31.md`) declined to skip beyond desktop and mobile because a skip is the one change that
 can turn a real failure green. This is the owner's call to take it; the red-base rule, the exact-words rule and the full-run
@@ -117,8 +124,8 @@ whole bridge suite (any change under `apps/bridge/` plans it: `bun-all`), the CI
 again: `step_bun_schedules` and `step_bun_rest` are one suite split in two (`--only` and `--skip` of `test/schedules/`), and the gate
 ran all of it. What the gate runs as a touched set (`vitest related`, the fast gate's few files, the planned e2e and browser specs)
 is not a CI job's suite, so it is never reused; neither are `typecheck` and `lint` (together 20 s of a 900 s `check`, not worth a
-rule), `contract`, Chronos, the Vitest suite and `browser`. `gate.sh --push` never runs the whole Vitest suite (only a hand-run
-`gate.sh --full` does), so there is no `vitest-all` record to take.
+rule), `contract`, Chronos, the Vitest suite and `browser`. `gate.sh --push` runs the whole Vitest suite only for a change of more
+than 500 files (else only a hand-run `gate.sh --full` does), and no `vitest-all` record is taken.
 
 **The record.** `gate.sh` writes `<cache>/gate-results/<sha>/bun-all` (key=value lines, `end` last) when the step passed with exit 0,
 no excuse (`GATE_EXCUSE_OUT` did not grow), the work tree exactly the commit before and after it (no change, no file git does not
@@ -326,7 +333,7 @@ The flow: work in a worktree, run the gate (below), rebase on `main`, push. Full
 
 ### The builder skill: `talos-build`
 
-The rules every builder follows (worktrees, tests first, heavy work and group time limits, the gate, handoffs, review tiers,
+The rules every builder follows (worktrees, no new test by default, heavy work and group time limits, the gate, handoffs, review tiers,
 what a landing note carries) are one Claude Code project skill, `.claude/skills/talos-build/SKILL.md`. A builder brief says
 "load talos-build" instead of pasting them. Claude Code loads project skills from `.claude/skills/` in the folder it starts
 in and each parent up to the repository root, so any builder started inside a checkout or worktree of this repository has
@@ -402,10 +409,9 @@ gates waited a median 19 minutes for the heavy lock behind CI, and any bridge ch
   (`step_corepack_install`, left out with the install tests when `KIT_SKIP` says nothing they run changed), and the macOS-only
   subset that Lemnos runs for check on Titan ends with it.
 
-  The two longest installer tests, `scripts/kit-tests.test.ts` (529 s) and `scripts/root-install-v1-gate.test.ts` (506 s), set the
-  length of check's Vitest run, so `step_vitest` leaves them out (`TALOS_VITEST_SKIP`, beside `KIT_SKIP`'s own) except in the nightly
-  (`CI_NIGHTLY=1`) and in a release dispatch (`-f release=true`, `CI_RELEASE=1`, part of the run's settings key so a reuse never
-  crosses it). Every other installer test stays in every run. A release dispatch marks `local-ci/check`'s text "(release)", and
+  A release dispatch (`-f release=true`, `CI_RELEASE=1`, part of the run's settings key so a reuse never crosses it) and the nightly
+  (`CI_NIGHTLY=1`) leave out our own tools' tests and all but the core of the installer's ("Test groups", above), and this corepack step.
+  A release dispatch marks `local-ci/check`'s text "(release)", and
   `release-publish.sh` and `publish-public.sh` accept a commit only with that mark or a green `nightly-ci/check` on it.
   `TALOS_RACE_DENSE=1` (`race_dense` in `jobs-check.sh`) is set on check's bun test runs only under `CI_NIGHTLY=1` or `CI_HOSTILE=1` (those two are not exported to tests); the unpaced TOCTOU race in `apps/bridge/test/review-memory.test.ts` skips without it.
 

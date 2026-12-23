@@ -1,6 +1,6 @@
 // The Needs-you home (spec 8.2). Tabs, grouped rows, long-press menu, "What did I miss?" chip, "Ask {agent}" FAB.
 import type { CardT, ThreadStatusT } from '@talos-app/protocol'
-import { LEGACY_TOO_LONG_BODY, ownValue, PERMISSION_TOO_LONG_BODY } from '@talos-app/protocol'
+import { LEGACY_TOO_LONG_BODY, PERMISSION_TOO_LONG_BODY } from '@talos-app/protocol'
 import { useEffect, useRef, useState } from 'react'
 import type { NavigateFunction } from 'react-router'
 import { useTalos, useTalosClient } from '../../lib/client.ts'
@@ -26,24 +26,25 @@ import { Meander } from '../../ui/Meander.tsx'
 import { ThreadIcon } from '../../ui/ThreadIcon.tsx'
 import { useFirstRun } from '../agent-config/firstRun.ts'
 import { BugHeaderButton } from '../bugreport/BugButton.tsx'
-import { awaitsOwner, isAltered, killedWord, resultOverdue } from '../cards/logic.ts'
+import { isAltered, killedWord, resultOverdue } from '../cards/logic.ts'
 import { NavScope } from '../cards/nav.tsx'
-import { talosToolWordsOf } from '../cards/talosToolWords.ts'
-import { revealHidden } from '../cards/util.ts'
 import type { HomeScreenProps } from '../contracts.ts'
 import { HealthBanner } from '../health/HealthBanner.tsx'
 import { useMacMascotState } from '../health/useMacMascotState.ts'
-import { snoozeUntil } from '../inbox/logic.ts'
+import { SnoozeUntil } from '../inbox/SnoozeUntil.tsx'
 import { offerUndo, UndoStrip } from '../inbox/undo.tsx'
-import { newestSeq } from '../threads/newestMessage.ts'
-import { readUpTo } from '../threads/readSeq.ts'
+import { readPoint } from '../threads/readSeq.ts'
+import { markThreadHandled } from './actions.ts'
+import { CardGoneNotice } from './CardGoneNotice.tsx'
 import type { HomeRow } from './groups.ts'
+import { askWhatDidIMiss, hasMissed } from './missed.ts'
+import { rowReason, rowTitle } from './rowWords.ts'
 import { SetupCard } from './SetupCard.tsx'
 import { loadSnoozed, saveSnoozed } from './snooze.ts'
 import { useHomeModel } from './useHomeModel.ts'
+import { useRowSnooze } from './useRowSnooze.ts'
 
 const LONG_PRESS_MS = 500
-const SNOOZE_MS = 60 * 60 * 1000
 
 export { loadSnoozed, saveSnoozed }
 
@@ -54,7 +55,7 @@ type Status = { word: string; tone: string }
 function rowStatus(row: HomeRow, nowMs: number): Status {
   if (row.kind === 'card') {
     const { card } = row
-    // Killed and revised read the same whether the Mac closed the card (done) or an older Mac left it resolved.
+    // Refused and revised read the same whether the Mac closed the card (done) or an older Mac left it resolved.
     const action = card.resolution?.action
     if ((card.state === 'done' || card.state === 'resolved') && (action === 'kill' || action === 'revise'))
       return { word: action === 'kill' ? killedWord(card) : 'Revised', tone: 'text-text-2' }
@@ -86,56 +87,6 @@ function rowStatus(row: HomeRow, nowMs: number): Status {
   return { word: 'Ready', tone: 'text-ok' }
 }
 
-/** "2 lines: " goes first, so a long first line cannot clip the flag off the row and let a harmless first line stand in for the whole call. */
-function withLineCount(lines: string[]): string | undefined {
-  const shown = lines.filter((l) => l.trim() !== '').map((l) => l.trim())
-  if (shown.length === 0) return undefined
-  return shown.length > 1 ? `${shown.length} lines: ${shown[0]}` : shown[0]
-}
-
-/** What a tool-permission card asks to run, on one line: the command when the call carries one, else the call's first line. More lines are counted up front. */
-function permissionCallLine(card: CardT): string | undefined {
-  if (card.kind !== 'permission') return undefined
-  const body = card.body ?? ''
-  if (body === '' || body === PERMISSION_TOO_LONG_BODY || body === LEGACY_TOO_LONG_BODY) return undefined
-  const words = talosToolWordsOf(card)
-  if (words) return withLineCount(words.lines)
-  let text = body
-  try {
-    const input = JSON.parse(body)
-    if (input && typeof input.command === 'string' && input.command.trim()) text = input.command
-  } catch {
-    // a shortened preview is not JSON: its own first line is the call
-  }
-  return withLineCount(text.split('\n'))
-}
-
-function rowReason(row: HomeRow): string {
-  if (row.kind === 'card') {
-    const { card } = row
-    const call = card.state === 'pending' && isAltered(card) ? undefined : permissionCallLine(card)
-    if (call && card.state === 'failed' && card.result?.text) return revealHidden(`${call}: ${card.result.text}`)
-    if (call) return revealHidden(call)
-    if (card.state === 'pending' && isAltered(card)) return 'Altered in transit. Do not approve.'
-    if (card.state === 'pending')
-      return revealHidden(card.summary ?? card.destination[0]?.value ?? `${card.primary_label}?`)
-    return revealHidden(card.result?.text ?? card.summary ?? card.title)
-  }
-  if (row.kind === 'snoozed') return row.item.agent_summary ?? row.item.summary
-  if (row.reason) return row.reason
-  if (row.status?.label) return row.status.label
-  if (row.unread > 0) return `${row.unread} new`
-  const st = row.status?.state
-  if (st === 'needs_you') return 'Waiting on you'
-  return st === 'working' ? 'Working…' : st === 'queued' ? 'Waiting its turn' : st === 'on_call' ? 'On a call' : 'Idle'
-}
-
-function rowTitle(row: HomeRow): string {
-  if (row.kind === 'card') return revealHidden(row.card.title)
-  if (row.kind === 'snoozed') return row.item.title
-  return row.thread.name
-}
-
 function RowIcon({ row }: { row: HomeRow }) {
   if (row.kind === 'snoozed')
     return (
@@ -148,23 +99,13 @@ function RowIcon({ row }: { row: HomeRow }) {
   return <ThreadIcon id={id} icon={t?.icon} color={t?.color} size={36} />
 }
 
-/** "Good morning" in the owner's time zone. */
-function greeting(nowMs: number, timeZone: string): string {
-  let h = 12
-  try {
-    h = Number(new Intl.DateTimeFormat('en-US', { hour: 'numeric', hourCycle: 'h23', timeZone }).format(nowMs))
-  } catch {
-    h = new Date(nowMs).getHours()
-  }
+/** "Good morning" by this device's clock, as the times in threads are. */
+function greeting(nowMs: number): string {
+  const h = new Date(nowMs).getHours()
   return h < 5 ? 'Good evening' : h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening'
 }
-function dateLine(nowMs: number, timeZone: string): string {
-  const o: Intl.DateTimeFormatOptions = { weekday: 'long', day: 'numeric', month: 'long' }
-  try {
-    return new Intl.DateTimeFormat('en-GB', { ...o, timeZone }).format(nowMs)
-  } catch {
-    return new Intl.DateTimeFormat('en-GB', o).format(nowMs)
-  }
+function dateLine(nowMs: number): string {
+  return new Intl.DateTimeFormat('en-GB', { weekday: 'long', day: 'numeric', month: 'long' }).format(nowMs)
 }
 
 /**
@@ -221,26 +162,29 @@ function HomeScreenInner({ navigate }: { navigate: NavigateFunction }) {
   const client = useTalosClient()
   const tipWaits = useTipWaits()
   const { model, now, relayNow, localSnoozed } = useHomeModel()
-  const cards = useTalos((s) => s.cards)
+  const { snoozeEnd, snooze, backAt, backWords, bringBack } = useRowSnooze({ now, relayNow, localSnoozed })
   const catchup = useTalos((s) => s.catchup)
   const config = useTalos((s) => s.config)
   const agent = config?.agent.name ?? 'Talos'
-  const timeZone = config?.timezone ?? 'UTC'
   const defaultThread = config?.default_thread ?? 'general'
 
   const [tab, setTab] = useState<'needs' | 'next'>('needs')
   const [query, setQuery] = useState('')
-  const [menuFor, setMenuFor] = useState<HomeRow | null>(null)
+  // The open menu's row, and what Mark done reads of its thread: taken as the menu opens, so a message that arrives while
+  // it is open stays unread (#2337).
+  const [menu, setMenu] = useState<{ row: HomeRow; upTo: number; unread: number } | null>(null)
+  const menuFor = menu?.row ?? null
+  const openMenu = (row: HomeRow) =>
+    setMenu({
+      row,
+      ...(row.kind === 'thread' ? readPoint(client.store.getState(), row.thread.id) : { upTo: 0, unread: 0 }),
+    })
 
   const q = query.trim().toLowerCase()
   const visible = (rows: HomeRow[]) =>
     q ? rows.filter((r) => `${rowTitle(r)} ${rowReason(r)}`.toLowerCase().includes(q)) : rows
 
-  const missed =
-    catchup !== null &&
-    (catchup.open_cards > 0 ||
-      catchup.threads.some((t) => t.unread > 0 || t.needs_you) ||
-      Object.values(catchup.overnight?.counts ?? {}).some((n) => n > 0))
+  const missed = hasMissed(catchup)
 
   const open = (row: HomeRow) => {
     if (row.kind === 'card') navigate(`/card/${row.card.id}`)
@@ -248,41 +192,17 @@ function HomeScreenInner({ navigate }: { navigate: NavigateFunction }) {
     else navigate('/t/inbox')
   }
 
-  const snooze = (row: HomeRow) => {
-    const next = new Map(localSnoozed)
-    if (row.kind === 'snoozed') {
-      // An inbox item: the same time goes to the relay (it refuses a snooze without one) and to the local view.
-      const until = snoozeUntil(new Date(now), timeZone, config?.quiet_window ?? null)
-      next.set(row.id, until.getTime())
-      void client.updateInbox(row.item.id, { state: 'snoozed', snoozeUntil: until.toISOString() })
-      offerUndo(row.item, 'snoozed')
-    } else next.set(row.id, now + SNOOZE_MS)
-    saveSnoozed(next, now)
-    setMenuFor(null)
+  const snoozeAndClose = (row: HomeRow, picked: number) => {
+    snooze(row, rowTitle(row), picked)
+    setMenu(null)
   }
-  const markDone = (row: HomeRow) => {
-    if (row.kind === 'thread') {
-      // Home holds the thread list, not its messages: the seq the relay reported stands in when none are loaded. A mark of
-      // 0 would clear the badge here and let the next `ready` put it back, so with nothing known nothing is sent.
-      const st = client.store.getState()
-      const upTo = Math.max(newestSeq(ownValue(st.messages, row.thread.id)), readUpTo(st))
-      if (upTo > 0) client.markThreadRead(row.thread.id, upTo)
-      // the row's own status, as the owner saw it: a mark the agent set while this menu was open stays
-      if (row.status?.state === 'needs_you') client.markThreadDone(row.thread.id, row.status.since)
-    }
+  const markDone = ({ row, upTo, unread }: { row: HomeRow; upTo: number; unread: number }) => {
+    if (row.kind === 'thread') markThreadHandled(client, row, { upTo, unread })
     if (row.kind === 'snoozed') {
       void client.updateInbox(row.item.id, { state: 'done' })
       offerUndo(row.item, 'done')
     }
-    setMenuFor(null)
-  }
-
-  // Snooze only holds back a card that still waits on the owner. The card is read live: it can be decided, or run out,
-  // while its menu is open.
-  const canSnooze = (row: HomeRow): boolean => {
-    if (row.kind !== 'card') return true
-    const card = cards.find((c) => c.id === row.id)
-    return card !== undefined && awaitsOwner(card, relayNow)
+    setMenu(null)
   }
 
   const allEmpty = model.groups.every((g) => g.rows.length === 0)
@@ -309,10 +229,17 @@ function HomeScreenInner({ navigate }: { navigate: NavigateFunction }) {
     model.upNext.some((r) => r.kind === 'thread' && r.status?.state === 'working')
   const mood = useMacMascotState(working)
 
-  const list = (rows: HomeRow[]) => (
+  const list = (rows: HomeRow[], back?: (row: HomeRow) => string | undefined) => (
     <ul className="incised m-0 list-none divide-y divide-line overflow-hidden rounded-card bg-surface p-1">
       {rows.map((r) => (
-        <HomeRowView key={r.id} row={r} nowMs={now} onOpen={() => open(r)} onMenu={() => setMenuFor(r)} />
+        <HomeRowView
+          key={r.id}
+          row={r}
+          nowMs={now}
+          back={back?.(r)}
+          onOpen={() => open(r)}
+          onMenu={() => openMenu(r)}
+        />
       ))}
     </ul>
   )
@@ -323,16 +250,15 @@ function HomeScreenInner({ navigate }: { navigate: NavigateFunction }) {
         <header className="flex items-center gap-4 px-4 pt-[max(1rem,env(safe-area-inset-top))] pb-3">
           {allEmpty ? null : <Mascot state={mood} size={56} name={agent} />}
           <div className="min-w-0 flex-1">
-            <h1 className="m-0 font-display text-xl font-semibold leading-tight sm:text-2xl">
-              {greeting(now, timeZone)}
-            </h1>
-            <p className="m-0 text-sm text-text-2">{dateLine(now, timeZone)}</p>
+            <h1 className="m-0 font-display text-xl font-semibold leading-tight sm:text-2xl">{greeting(now)}</h1>
+            <p className="m-0 text-sm text-text-2">{dateLine(now)}</p>
           </div>
           <BugHeaderButton />
         </header>
         <Meander />
       </div>
       <HealthBanner />
+      <CardGoneNotice />
 
       <div className="flex flex-col gap-3 px-4 pt-4">
         {tipWaits ? null : <FirstChatTip chatButton={allEmpty ? `Talk to ${agent}` : `Ask ${agent}`} />}
@@ -350,14 +276,7 @@ function HomeScreenInner({ navigate }: { navigate: NavigateFunction }) {
             <Button
               variant="outline"
               className="shrink-0"
-              onClick={() => {
-                void client.sendMessage({
-                  threadId: defaultThread,
-                  text: 'What did I miss?',
-                  intent: 'what_did_i_miss',
-                })
-                navigate(`/t/${defaultThread}`)
-              }}
+              onClick={() => askWhatDidIMiss(client, navigate, defaultThread)}
             >
               What did I miss?
             </Button>
@@ -418,30 +337,49 @@ function HomeScreenInner({ navigate }: { navigate: NavigateFunction }) {
             ) : visible(model.upNext).length === 0 ? (
               <div className="flex flex-col items-center gap-3 py-10 text-center">
                 <Mascot state="pleased" size={88} name={agent} decorative />
-                <p className="m-0 text-text-2">Nothing is waiting in the wings.</p>
+                <p className="m-0 text-text-2">Nothing is up next.</p>
               </div>
             ) : (
-              <div className="mt-4">{list(visible(model.upNext))}</div>
+              <div className="mt-4">{list(visible(model.upNext), backWords)}</div>
             )}
           </TabsContent>
         </Tabs>
       </div>
 
-      <Sheet open={menuFor !== null} onOpenChange={(o) => !o && setMenuFor(null)}>
-        {menuFor ? (
+      <Sheet open={menu !== null} onOpenChange={(o) => !o && setMenu(null)}>
+        {menu && menuFor ? (
           <SheetContent aria-describedby={undefined} className="space-y-1">
             <SheetTitle className="truncate text-sm text-text-2">Actions for {rowTitle(menuFor)}</SheetTitle>
-            {canSnooze(menuFor) ? (
-              <Button variant="outline" className="w-full" onClick={() => snooze(menuFor)}>
-                Snooze
+            {menuFor.kind === 'snoozed' || backAt(menuFor) !== undefined ? (
+              <Button
+                variant="outline"
+                className="w-full"
+                onClick={() => {
+                  bringBack(menuFor)
+                  setMenu(null)
+                }}
+              >
+                Bring back now
               </Button>
             ) : null}
-            {menuFor.kind !== 'card' ? (
-              <Button variant="outline" className="w-full" onClick={() => markDone(menuFor)}>
+            {snoozeEnd(menuFor, now) !== null ? (
+              <SnoozeUntil
+                key={menuFor.id}
+                className="w-full"
+                onPick={(until) => snoozeAndClose(menuFor, until)}
+                inbox={menuFor.kind === 'snoozed'}
+                // the card's own latest moment: what it gets when asked to stay away for good
+                backBy={
+                  menuFor.kind === 'card' ? (snoozeEnd(menuFor, now, Number.POSITIVE_INFINITY) ?? undefined) : undefined
+                }
+              />
+            ) : null}
+            {menuFor.kind === 'snoozed' || (menuFor.kind === 'thread' && !menuFor.mainWait) ? (
+              <Button variant="outline" className="w-full" onClick={() => markDone(menu)}>
                 Mark done
               </Button>
             ) : null}
-            <Button variant="ghost" className="w-full" onClick={() => setMenuFor(null)}>
+            <Button variant="ghost" className="w-full" onClick={() => setMenu(null)}>
               Close
             </Button>
           </SheetContent>
@@ -464,11 +402,14 @@ function HomeScreenInner({ navigate }: { navigate: NavigateFunction }) {
 function HomeRowView({
   row,
   nowMs,
+  back,
   onOpen,
   onMenu,
 }: {
   row: HomeRow
   nowMs: number
+  /** When a snoozed row comes back, in words; it takes the place of the row's age. */
+  back: string | undefined
   onOpen: () => void
   onMenu: () => void
 }) {
@@ -522,10 +463,11 @@ function HomeRowView({
           >
             {rowReason(row)}
           </span>
+          {back ? <span className="block text-sm text-text-2">{back}</span> : null}
         </span>
         <span className="flex shrink-0 flex-col items-end gap-1">
           <span className={cn(CAPS, status.tone)}>{status.word}</span>
-          <span className="font-mono text-xs tabular-nums text-text-2">{shortAge(row.at, nowMs)}</span>
+          {back ? null : <span className="font-mono text-xs tabular-nums text-text-2">{shortAge(row.at, nowMs)}</span>}
         </span>
       </button>
       <Button variant="ghost" aria-label={`More actions for ${rowTitle(row)}`} onClick={onMenu} className="text-text-2">

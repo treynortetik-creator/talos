@@ -29,23 +29,4 @@ struct WorkerUpdateCheckFileTests {
     #expect(Self.isUnreadable(out), "ENOTDIR read as no file: \(out)")
   }
 
-  @Test func aDanglingLinkIsUnreadableNotNoSessions() throws {
-    let r = try WorkerRig()
-    defer { r.teardown() }
-    let home = r.root + "/linked"
-    try FileManager.default.createDirectory(atPath: home, withIntermediateDirectories: true)
-    try FileManager.default.createSymbolicLink(atPath: home + "/workers.json", withDestinationPath: r.root + "/nowhere.json")
-    let out = Self.manager(r, home: home).updateCheck(loginEnvKnown: true)
-    #expect(Self.isUnreadable(out), "a dangling link read as no file: \(out)")
-  }
-
-  @Test func aMissingOrEmptyFileIsNoRows() throws {
-    let r = try WorkerRig()
-    defer { r.teardown() }
-    let home = r.root + "/plain"
-    try FileManager.default.createDirectory(atPath: home, withIntermediateDirectories: true)
-    if case .rows(let rows) = Self.manager(r, home: home).updateCheck(loginEnvKnown: true) { #expect(rows.isEmpty) } else { Issue.record("missing") }
-    FileManager.default.createFile(atPath: home + "/workers.json", contents: Data())
-    if case .rows(let rows) = Self.manager(r, home: home).updateCheck(loginEnvKnown: true) { #expect(rows.isEmpty) } else { Issue.record("empty") }
-  }
 }

@@ -101,3 +101,60 @@ export function lineDiff(before: string, after: string, context = 3): string {
   }
   return out.join('\n')
 }
+
+/** Past this many cells beforeUpToCut() compares line for line instead, as the diff itself does. 16 KiB of 32-byte rules is half a million. */
+const CUT_CELLS_MAX = 4_000_000
+
+/**
+ * `before` as far as `after` reaches, for an `after` whose end was cut off (its last line may be half a line). A plain diff would
+ * show every line of `before` past the cut as removed, and cutting `before` at the same length goes wrong as soon as a line was added or
+ * removed above. So: the start of `before` that turns into `after` with the fewest added and removed lines (the longest such start).
+ * `left` holds the lines it leaves out, whole or in part: past the cut, moved, or removed. Which one cannot be told from here, so
+ * a caller that shows the diff must show these too.
+ */
+export function beforeUpToCut(before: string, after: string): { text: string; left: string[] } {
+  const a = before.split('\n')
+  const b = after.split('\n')
+  const last = b.length - 1
+  const half = b[last] as string
+  const same = (i: number, j: number) => (j === last ? (a[i] as string).startsWith(half) : a[i] === b[j])
+  let pre = 0
+  while (pre < a.length && pre < last && a[pre] === b[pre]) pre++
+  const m = b.length - pre
+  const n = Math.min(a.length - pre, 2 * m) // a longer start costs more than adding every line
+  let end = Math.min(n, m)
+  let endsInHalf = end > 0 && same(pre + end - 1, last)
+  if (n * m <= CUT_CELLS_MAX) {
+    let prev = Uint32Array.from({ length: m + 1 }, (_, j) => j)
+    let best = m
+    end = 0
+    endsInHalf = false
+    for (let i = 1; i <= n; i++) {
+      const row = new Uint32Array(m + 1)
+      row[0] = i
+      for (let j = 1; j <= m; j++) {
+        const step = Math.min(prev[j] as number, row[j - 1] as number) + 1
+        row[j] = same(pre + i - 1, pre + j - 1) ? Math.min(step, prev[j - 1] as number) : step
+      }
+      const cost = row[m] as number
+      if (cost <= best) {
+        // a tie always ends on a line both have: the longer start then shows a changed line as removed and added
+        best = cost
+        end = i
+        endsInHalf = same(pre + i - 1, last) && cost === prev[m - 1]
+      }
+      prev = row
+    }
+  }
+  const kept = a.slice(0, pre + end)
+  const rest = a.slice(pre + end)
+  if (rest[rest.length - 1] === '') rest.pop() // the end of the last line, not a line
+  const left = rest
+  if (endsInHalf) {
+    const line = kept[kept.length - 1] as string
+    if (line !== half) left.unshift(line) // only its start was compared, or nothing of it
+    kept[kept.length - 1] = half
+  }
+  const text = kept.join('\n')
+  return { text: endsInHalf || kept.length === 0 || kept.length === a.length ? text : `${text}\n`, left }
+}

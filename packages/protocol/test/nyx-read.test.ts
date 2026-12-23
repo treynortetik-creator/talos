@@ -1,15 +1,7 @@
 // The Nyx sign-in relay hop: the capability name, the two frames and the one public route are registered where every other
 // frame and route is, and the frames refuse what the relay must never carry.
 import { describe, expect, it } from 'vitest'
-import {
-  FRAME_TABLE,
-  frameSchemas,
-  NYX_PENDING_TTL_MS,
-  NYX_READ_FEATURE,
-  NyxCallbackFrame,
-  NyxConnectFrame,
-  ROUTE_LIST,
-} from '../src/index.ts'
+import { FRAME_TABLE, NYX_PENDING_TTL_MS, NyxCallbackFrame, NyxConnectFrame, ROUTE_LIST } from '../src/index.ts'
 
 const env = { v: 1, id: '01HZX0000000000000000000A0', ts: '2026-12-09T10:00:00.000Z' }
 const STATE = 'A'.repeat(43)
@@ -24,12 +16,6 @@ const connect = {
 const callback = { ...env, type: 'nyx.callback', state: STATE, code: 'abc', iss: 'https://nyx.example.com' }
 
 describe('nyx sign-in registration', () => {
-  it('names the capability and registers both frame schemas', () => {
-    expect(NYX_READ_FEATURE).toBe('nyx-read/1')
-    expect(frameSchemas['nyx.connect']).toBe(NyxConnectFrame)
-    expect(frameSchemas['nyx.callback']).toBe(NyxCallbackFrame)
-  })
-
   it('lets nyx.connect travel only bridge to relay and nyx.callback only relay to bridge, never stored', () => {
     for (const [t, dir] of [
       ['nyx.connect', 'bridge_to_relay'],

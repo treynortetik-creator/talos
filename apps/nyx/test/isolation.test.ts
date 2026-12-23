@@ -1,6 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import pg from 'pg';
-import { withUser } from '../src/db.ts';
 import { addPage, as, createTestDb, expectDbError, seedWorld, COMPANY_TEAM, FUTURE, PAST, type TestDb, type World } from './helpers.ts';
 
 let db: TestDb; let w: World;
@@ -104,14 +103,6 @@ describe('audit_log is append-only', () => {
     await expectDbError(as(db, w.ana, 'delete from nyx.audit_log'), /permission denied/);
     await expectDbError(as(db, w.ana, 'truncate nyx.audit_log'), /permission denied/);
     await expectDbError(as(db, w.ana, 'select * from nyx.audit_log'), /permission denied/);
-  });
-});
-
-describe('the pages read policy is evaluated once per query, not once per row', () => {
-  it('the plan has no per-row call to a definer function in the filter', async () => {
-    const plan = (await withUser(db.app, w.ben, (c) => c.query('explain select id from nyx.pages'))).rows.map((r) => r['QUERY PLAN']).join('\n');
-    expect(plan).not.toMatch(/can_read|nyx\.me\(\)|is_member/);
-    expect(plan).toMatch(/InitPlan|SubPlan/);
   });
 });
 

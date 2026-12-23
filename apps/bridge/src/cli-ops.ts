@@ -27,6 +27,7 @@ import type { DeviceStore } from './devices.ts'
 import { workerReplyProblem } from './hub/worker-fence.ts'
 import type { PublicKeyInfo } from './keys.ts'
 import { MediaError } from './media.ts'
+import { RemovalOwedError } from './owed-removals.ts'
 import { type RelayHttp, RelayHttpError } from './relay-http.ts'
 import { isDoneSentence } from './slack-bots.ts'
 import { RelayRejectedError } from './transport.ts'
@@ -73,7 +74,6 @@ export type CliOpDeps = {
   http: Pick<
     RelayHttp,
     | 'getDigest'
-    | 'revokeDevice'
     | 'requeueBugReport'
     | 'createShareToken'
     | 'revokeShareToken'
@@ -92,6 +92,8 @@ export type CliOpDeps = {
   /** Set when the line carried a thread session's proof: its thread, and what the hub's fence says about a frame it sends. */
   caller?: { thread: string; frameProblem(f: Frame): { code: string; message: string } | undefined }
   now(): number
+  /** Tells the relay a device is removed; one it does not take now is remembered (owed-removals.ts). */
+  revokeDevice: RelayHttp['revokeDevice']
   /** The line said it came from a real terminal. */
   terminal?: boolean
   /** The process at the other end of the socket carries an agent session's environment (hub/peer-agent.ts); absent = not known. */
@@ -148,7 +150,7 @@ const op = <S extends z.ZodType>(
 /** The names, and nothing else, a `cli` line can ask for. A test pins this list: a new op is a decision, not an accident. */
 export const CLI_OPS: Record<string, Op> = {
   digest: op(z.strictObject({ since: Str(40).optional() }), (d, a) => d.http.getDigest(a.since)),
-  devices_revoke: op(z.strictObject({ id: DeviceId }), (d, a) => {
+  devices_revoke: op(z.strictObject({ id: DeviceId }), async (d, a) => {
     // the owner's command marks the device revoked in devices.json first; the relay is told only about a device that is
     const dev = d.devices.list().find((x) => x.id === a.id)
     if (!dev?.revoked_at)
@@ -159,7 +161,12 @@ export const CLI_OPS: Record<string, Op> = {
     // never the last approved device, whoever asks, lock or not: it would lock the owner out
     if (!d.devices.list().some((x) => x.id !== a.id && x.pinned_at && !x.revoked_at))
       throw new OpRefusal('last_device', LAST_DEVICE)
-    return d.http.revokeDevice(a.id)
+    try {
+      return await d.revokeDevice(a.id)
+    } catch (e) {
+      if (e instanceof RemovalOwedError) throw new OpRefusal('removal_owed', e.message)
+      throw e
+    }
   }),
   bug_requeue: op(z.strictObject({ id: Str(80) }), (d, a) => d.http.requeueBugReport(a.id)),
   share_mint: op(z.strictObject({ label: Str(120), device_id: DeviceId, files: z.boolean() }), async (d, a) => {

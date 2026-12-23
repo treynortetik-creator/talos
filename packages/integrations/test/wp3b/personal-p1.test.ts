@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest'
 import { createCalendlyWebhook } from '../../src/calendly/index.ts'
 import { getIntegration } from '../../src/index.ts'
 import { createLinearWebhook } from '../../src/linear/index.ts'
-import { createStripeDestination, parseSigHeader } from '../../src/stripe/index.ts'
+import { parseSigHeader } from '../../src/stripe/index.ts'
 import { conn, fixture, NOW, raw, stable } from '../wp3/helpers.ts'
 
 const enc = (s: string) => new TextEncoder().encode(s)
@@ -142,24 +142,6 @@ describe('stripe', () => {
     expect(o[0]).toMatchObject({ kind: 'stripe.event', priority: 'low' })
     expect(stable([...d, ...p, ...o])).toMatchSnapshot()
     for (const e of [...d, ...p, ...o]) expect(NormalizedEvent.safeParse(e).success).toBe(true)
-  })
-  it('createStripeDestination returns the signing secret and never throws', async () => {
-    const ok = await createStripeDestination({
-      fetch: (async () =>
-        new Response('{"webhook_endpoint":{"signing_secret":"whsec_abc"}}')) as unknown as typeof fetch,
-      restrictedKey: 'rk_x',
-      url: 'https://r.example.com/h',
-    })
-    expect(ok).toEqual({ ok: true, signingSecret: 'whsec_abc' })
-    expect(
-      (
-        await createStripeDestination({
-          fetch: (async () => new Response('{}', { status: 403 })) as unknown as typeof fetch,
-          restrictedKey: 'rk_x',
-          url: 'u',
-        })
-      ).error,
-    ).toBe('stripe_403')
   })
 })
 

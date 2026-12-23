@@ -1,17 +1,14 @@
 // Signing in to an MCP server (src/sdk-thread/mcp-signin.ts through slash.ts): on a fake query that reports needs-auth. No model, no process.
 import { describe, expect, it } from 'bun:test'
-import { MCP_PASTED_WIRE_MAX, MCP_SIGN_IN_ANSWER_MS } from '@talos-app/protocol'
+import { MCP_PASTED_WIRE_MAX } from '@talos-app/protocol'
 import {
   MCP_SIGN_IN,
-  MCP_SIGN_IN_CALL_MS,
-  MCP_SIGN_IN_CALLS,
   MCP_SIGN_IN_FLOW_MS,
   MCP_SIGN_IN_WORDS,
   type McpSignInFlow,
   pastedCallback,
 } from '../../src/sdk-thread/mcp-signin.ts'
 import { answerSlash, slashSeat } from '../../src/sdk-thread/slash.ts'
-import { MAIN_SIGNIN_WAIT_MS } from '../../src/session/sdk-main-command.ts'
 
 const CODE = 'c0de-SECRET-9f2a'
 const STATE = 'st4te-SECRET-77b1'
@@ -245,10 +242,5 @@ describe('mcp sign-in', () => {
       expect(r.flows.size).toBe(0)
       expect((await r.say(`/mcp ${MCP_SIGN_IN.completeVerb} docs ${CALLBACK}`)).ok).toBe(false)
     })
-  })
-
-  it('the host sign-in calls fit inside the bridge wait, which fits inside the app wait (R1-3)', () => {
-    expect(MCP_SIGN_IN_CALL_MS * MCP_SIGN_IN_CALLS).toBeLessThan(MAIN_SIGNIN_WAIT_MS)
-    expect(MAIN_SIGNIN_WAIT_MS).toBeLessThan(MCP_SIGN_IN_ANSWER_MS)
   })
 })

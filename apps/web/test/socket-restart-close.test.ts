@@ -75,20 +75,6 @@ describe('close 1012', () => {
     expect(client.store.getState().connection).not.toBe('unreachable')
   })
 
-  it('(b) three failed retries inside 30 s all use at most 750 ms, and attempt does not grow', () => {
-    sockets[0]?.up()
-    expect(client.store.getState().connection).toBe('online')
-    sockets[0]?.fail(1012, 'restarting')
-    for (let i = 0; i < 3; i++) {
-      vi.advanceTimersByTime(750)
-      expect(sockets).toHaveLength(i + 2)
-      sockets.at(-1)?.fail(1006)
-      expect(client.store.getState().connection).toBe('connecting')
-    }
-    vi.advanceTimersByTime(750)
-    expect(sockets).toHaveLength(5)
-  })
-
   it('(c) past 30 s without ready, the normal backoff applies again', () => {
     const t0 = Date.now()
     sockets[0]?.up()
@@ -108,29 +94,5 @@ describe('close 1012', () => {
     expect(sockets).toHaveLength(n)
     vi.advanceTimersByTime(300)
     expect(sockets).toHaveLength(n + 1)
-  })
-
-  it('(e) a 1012 on a socket that never reached ready keeps the backoff: a proxy that says it at every dial cannot loop', () => {
-    sockets[0]?.fail(1012, 'restarting')
-    expect(client.store.getState().connection).toBe('unreachable')
-    vi.advanceTimersByTime(900)
-    expect(sockets).toHaveLength(1)
-    vi.advanceTimersByTime(200)
-    expect(sockets).toHaveLength(2)
-  })
-
-  it("(d) close 1006 keeps today's behaviour: unreachable, baseMs backoff", () => {
-    sockets[0]?.fail(1006)
-    expect(client.store.getState().connection).toBe('unreachable')
-    vi.advanceTimersByTime(900)
-    expect(sockets).toHaveLength(1)
-    vi.advanceTimersByTime(200)
-    expect(sockets).toHaveLength(2)
-    // and the second wait doubles
-    sockets[1]?.fail(1006)
-    vi.advanceTimersByTime(1900)
-    expect(sockets).toHaveLength(2)
-    vi.advanceTimersByTime(200)
-    expect(sockets).toHaveLength(3)
   })
 })

@@ -1,14 +1,6 @@
 // The supervisor's run/main-state as one word (main-state.ts): its contract is Hestia's (apps/bridge/src/supervisor/main-state.ts).
 import { describe, expect, it } from 'vitest'
-import {
-  API_SOURCE_PROBE_LINE,
-  API_UNREACHABLE_LINE,
-  apiSourceOf,
-  HealthBeat,
-  MAIN_STATES,
-  mainBeatOf,
-  mainStateOf,
-} from '../src/index.ts'
+import { HealthBeat, MAIN_STATES, mainBeatOf, mainStateOf } from '../src/index.ts'
 
 describe('mainStateOf', () => {
   it('reads the first line: four states as themselves, any waiting kind as waiting', () => {
@@ -63,36 +55,5 @@ describe('mainStateOf', () => {
     for (const m of MAIN_STATES) expect(HealthBeat.parse({ ...b, main: m }).main).toBe(m)
     expect(HealthBeat.parse({ ...b, main: 'dreaming' }).main).toBeUndefined()
     expect(HealthBeat.parse(b).main).toBeUndefined()
-  })
-})
-
-describe('apiSourceOf', () => {
-  const probe = `main=running\n${API_UNREACHABLE_LINE}\n${API_SOURCE_PROBE_LINE}\n`
-  it('is probe only with the unreachable line and then exactly the probe line, and the beat word does not change', () => {
-    expect(apiSourceOf(probe)).toBe('probe')
-    expect(mainBeatOf(probe)).toBe('api_unreachable')
-    expect(mainStateOf(probe)).toBe('running')
-  })
-  it('is main when the third line is missing, another value, or the second line is not the unreachable line', () => {
-    expect(apiSourceOf(`main=running\n${API_UNREACHABLE_LINE}\n`)).toBe('main')
-    expect(apiSourceOf(`main=running\n${API_UNREACHABLE_LINE}\napi_source=main\n`)).toBe('main')
-    expect(apiSourceOf(`main=running\n${API_UNREACHABLE_LINE}\nsource=probe\n`)).toBe('main')
-    expect(apiSourceOf(`main=running\n${API_SOURCE_PROBE_LINE}\n`)).toBe('main')
-    expect(apiSourceOf(`main=running\n\n${API_SOURCE_PROBE_LINE}\n`)).toBe('main')
-  })
-  it('trims lines 2 and 3 the way mainBeatOf trims line 2', () => {
-    const padded = `main=running\n${API_UNREACHABLE_LINE} \n${API_SOURCE_PROBE_LINE}\n`
-    expect(mainBeatOf(padded)).toBe('api_unreachable')
-    expect(apiSourceOf(padded)).toBe('probe')
-    expect(apiSourceOf(`main=running\n${API_UNREACHABLE_LINE}\n${API_SOURCE_PROBE_LINE} \n`)).toBe('probe')
-    expect(apiSourceOf(`main=running\n ${API_UNREACHABLE_LINE}\n\t${API_SOURCE_PROBE_LINE}\n`)).toBe('probe')
-  })
-  it('is main for garbage or no text', () => {
-    for (const t of [undefined, '', '\n\n', 'garbage', '\x00\xff\n\n', `${API_SOURCE_PROBE_LINE}`])
-      expect(apiSourceOf(t), JSON.stringify(t)).toBe('main')
-  })
-  it('reads CRLF line endings the way mainBeatOf does', () => {
-    expect(apiSourceOf(probe.replaceAll('\n', '\r\n'))).toBe('probe')
-    expect(apiSourceOf(`main=running\r\n${API_UNREACHABLE_LINE}\r\napi_source=main\r\n`)).toBe('main')
   })
 })

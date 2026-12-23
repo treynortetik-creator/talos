@@ -126,7 +126,7 @@
           "ts": "2026-10-05T11:00:00.300Z",
           "type": "error",
           "code": "schedule_read_only",
-          "message": "Talos does not manage this scheduler yet. At the Mac run `talos-app schedules adopt`, then restart your session.",
+          "message": "Talos does not manage this scheduler yet. In Schedules, tap How to fix, then Let Talos run my jobs.",
           "ref": "00000000000000000000000005"
         }
       ],
@@ -175,7 +175,7 @@
           "ts": "2026-10-05T11:00:00.300Z",
           "type": "error",
           "code": "schedule_read_only",
-          "message": "Talos does not manage this scheduler yet. At the Mac run `talos-app schedules adopt`, then restart your session.",
+          "message": "Talos does not manage this scheduler yet. In Schedules, tap How to fix, then Let Talos run my jobs.",
           "ref": "00000000000000000000000007"
         }
       ],

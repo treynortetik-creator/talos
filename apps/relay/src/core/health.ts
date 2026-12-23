@@ -23,6 +23,7 @@ import { bridgeAuthRefusedAt } from '../auth/contract.ts'
 import type { RelayEnv } from '../env.ts'
 import type { Bus, Clock, Logger } from '../services.ts'
 import { RELEASE, VERSION } from '../version.ts'
+import { bridgeSeenAt } from './bridge-seen.ts'
 import { needsYouRefused } from './card-reminder.ts'
 import { DEFAULT_AGENT_CONFIG } from './default-config.ts'
 import { isBridgeSuperseded, registerRelayFeature } from './features.ts'
@@ -79,8 +80,8 @@ export type HealthDeps = {
   appWidth?: () => { wide: number; narrow: number }
   push: CorePush
   config: () => AgentConfigT | null
-  /** Media bytes + the database file: compared with VOLUME_SOFT_CAP_MB for `storage_full`. */
-  storageBytes: () => number
+  /** The volume is nearly full (core/volume.ts `storageProblem`): `storage_full`. */
+  storageLow: () => boolean
 }
 
 export class HealthWatch {
@@ -294,7 +295,7 @@ export class HealthWatch {
     return v === null ? null : Math.max(v, this.upSince)
   }
   private rawDownSince(): number | null {
-    const v = Number(this.d.store.getState('bridge_last_seen') ?? 0)
+    const v = bridgeSeenAt(this.d.store)
     return v > 0 ? v : null
   }
 
@@ -349,7 +350,7 @@ export class HealthWatch {
     const out = this.d.push.outcome()
     const iso = (t: number | null) => (t === null ? null : new Date(t).toISOString())
     const relayProblems: RelayProblemT[] = []
-    if (this.d.storageBytes() > this.d.env.VOLUME_SOFT_CAP_MB * 1024 * 1024) relayProblems.push('storage_full')
+    if (this.d.storageLow()) relayProblems.push('storage_full')
     if (subs === 0 && !ntfy && !this.d.push.hasApnsPath) relayProblems.push('no_alert_path')
     const beat = this.lastBeat()
     // clamped to this process' start, as the watchdog reads it: right after a redeploy the bridge is only waiting out its

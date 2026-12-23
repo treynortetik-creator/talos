@@ -13,7 +13,8 @@
 #
 # Length: a message past TALOS_NOTIFY_WORD_CAP words (default 150) still sends, but a warning goes to stderr.
 # A phone notification nobody finishes reading is a bad notification; put the long version in a file and
-# send that with --file and a short caption.
+# send that with --file and a short caption. Past 4,000 characters the message (with --file: the caption, never the path) is
+# cut, and a warning on stderr says so.
 set -u
 CFGDIR="${XDG_CONFIG_HOME:-$HOME/.config}/talos"
 BIN="${TALOS_APP_BIN:-}"
@@ -53,8 +54,19 @@ if [ "$words" -gt "$CAP" ]; then
   echo "talos.sh: warning: $words words is past the $CAP-word cap; consider --file with a short caption." >&2
 fi
 
+# The post is at most MAX characters. With --file the room for the path line is set aside first: the caption is cut, never the path.
+MAX=4000
+tail=""; what="message"
 if [ -n "$FILE" ]; then
-  msg="${msg:+$msg
-}(file on the Mac: $FILE)"
+  tail="(file on the Mac: $FILE)"; what="caption"
+  [ -z "$msg" ] || tail="
+$tail"
 fi
-exec "$BIN" post "$THREAD" "${msg:0:4000}"
+room=$((MAX - ${#tail})); [ "$room" -ge 0 ] || room=0
+if [ "${#msg}" -gt "$room" ]; then
+  hint="put the long version in a file and send it with --file and a short caption."
+  [ -z "$FILE" ] || hint="the file's path is sent whole; use a shorter caption."
+  echo "talos.sh: warning: the $what is too long (${#msg} characters) and is cut to its first $room; $hint" >&2
+  msg="${msg:0:$room}"
+fi
+exec "$BIN" post "$THREAD" "$msg$tail"

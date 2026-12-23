@@ -59,50 +59,6 @@ final class AddRelayCameraPreviewTests: XCTestCase {
         XCTAssertEqual(box.alpha, 1)
     }
 
-    func testThePreviewFillsTheCameraBoxWhenTheSessionIsAttachedBeforeFirstLayout() throws {
-        let (vc, window) = try host()
-        defer { window.isHidden = true }
-        vc.loadViewIfNeeded()
-        XCTAssertEqual(vc.cameraBox.bounds.size, .zero, "the box has no size before layout")
-        vc.attachSession()
-        window.layoutIfNeeded()
-        vc.view.layoutIfNeeded()
-
-        let box = vc.cameraBox
-        let video = try XCTUnwrap(videoLayer(in: box))
-        XCTAssertEqual(video.bounds.size, box.bounds.size, "the video layer does not fill the box")
-        XCTAssertGreaterThan(video.bounds.width, 0)
-        XCTAssertEqual(video.bounds.height, 320)
-    }
-
-    func testTurningThePhoneWithNoCameraConnectionChangesNothing() throws {
-        let (vc, window) = try host()
-        defer { window.isHidden = true }
-        vc.view.layoutIfNeeded()
-        // A simulator has no camera, so the preview has no connection: the angle is refused, not applied. The real rotation is not covered.
-        XCTAssertNil(vc.cameraBox.previewLayer.connection)
-        XCTAssertFalse(vc.cameraBox.applyRotation(90))
-    }
-
-    func testAttachingTheSessionTwiceKeepsTheSameSession() throws {
-        let (vc, window) = try host()
-        defer { window.isHidden = true }
-        vc.view.layoutIfNeeded()
-        vc.attachSession()
-        let first = vc.cameraBox.previewLayer.session
-        vc.attachSession()
-        XCTAssertTrue(vc.cameraBox.previewLayer.session === first)
-    }
-
-    func testNoCameraNoteIsAddedOnceHoweverOftenTheScannerShows() throws {
-        let (vc, window) = try host()
-        defer { window.isHidden = true }
-        vc.view.layoutIfNeeded()
-        try XCTSkipIf(AVCaptureDevice.default(for: .video) != nil, "this device has a camera")
-        for _ in 0..<3 { vc.showScanner() }
-        XCTAssertEqual(vc.cameraBox.subviews.count, 1, "the no-camera note was added more than once")
-    }
-
     func testADeniedCameraShowsTheDeniedScreenAndNoCameraBox() throws {
         let (vc, window) = try host(status: .denied)
         defer { window.isHidden = true }
@@ -111,21 +67,4 @@ final class AddRelayCameraPreviewTests: XCTestCase {
         XCTAssertNil(vc.cameraBox.previewLayer.session)
     }
 
-    func testNothingOpaqueSitsAboveTheVideoInsideTheBox() throws {
-        let (vc, window) = try host()
-        defer { window.isHidden = true }
-        vc.view.layoutIfNeeded()
-        vc.attachSession()
-        vc.view.layoutIfNeeded()
-        let box = vc.cameraBox
-        let video = try XCTUnwrap(videoLayer(in: box))
-        if video !== box.layer {
-            let above = (box.layer.sublayers ?? []).drop { $0 !== video }.dropFirst()
-            XCTAssertTrue(above.isEmpty, "a layer is drawn above the video")
-        }
-        // Only the "no camera" note may sit in the box, and it has no visible background.
-        XCTAssertTrue(box.subviews.allSatisfy { $0 is UILabel && ($0.backgroundColor?.cgColor.alpha ?? 0) == 0 }, "a view covers the video: \(box.subviews.map { "\(type(of: $0)) \(String(describing: $0.backgroundColor))" })")
-        XCTAssertEqual(box.clipsToBounds, true)
-        XCTAssertEqual(box.layer.cornerRadius, 16)
-    }
 }

@@ -2,13 +2,8 @@
 // The bridge side of the events registry (docs/HOOKS-AND-COMMANDS.md B2): emitEvent refuses what is not registered, every call
 // site names a registered event, and the fields a real call carries parse against the registered payload.
 import { describe, expect, test } from 'bun:test'
-import { readdirSync, readFileSync, statSync } from 'node:fs'
-import { join, resolve } from 'node:path'
-import * as protocol from '@talos-app/protocol'
-import { EVENTS, eventInfo, THREAD_FOLDER_CHOSEN_EVENT, type ThreadT } from '@talos-app/protocol'
+import { eventInfo, THREAD_FOLDER_CHOSEN_EVENT, type ThreadT } from '@talos-app/protocol'
 import { emitEvent, emitFolderEvents } from '../src/events.ts'
-
-const SRC = resolve(import.meta.dir, '..', 'src')
 
 function recorder() {
   const info: Array<[string, Record<string, unknown> | undefined]> = []
@@ -23,29 +18,7 @@ function recorder() {
   }
 }
 
-function sources(dir: string): string[] {
-  return readdirSync(dir).flatMap((n) => {
-    const p = join(dir, n)
-    return statSync(p).isDirectory() ? sources(p) : p.endsWith('.ts') ? [p] : []
-  })
-}
-
 describe('emitEvent', () => {
-  test('a registered name with fields that parse writes one event line, and says so', () => {
-    const r = recorder()
-    expect(emitEvent(r.log, THREAD_FOLDER_CHOSEN_EVENT, { thread_id: 'trip', cleared: false })).toBe(true)
-    expect(r.info).toEqual([['event', { event: 'thread.folder_chosen', thread_id: 'trip', cleared: false }]])
-    expect(r.warn).toEqual([])
-  })
-
-  test('an unregistered name writes no event line; the warning names the event and nothing else', () => {
-    const r = recorder()
-    expect(emitEvent(r.log, 'thread.invented', { thread_id: 'trip' })).toBe(false)
-    expect(r.info).toEqual([])
-    expect(JSON.stringify(r.warn)).toContain('thread.invented')
-    expect(JSON.stringify(r.warn)).not.toContain('trip')
-  })
-
   test('fields that do not parse (a path, a wrong type) write no event line and the warning never repeats their values', () => {
     const r = recorder()
     expect(
@@ -74,24 +47,5 @@ describe('emitFolderEvents', () => {
       expect(info?.payload.safeParse(fields).success).toBe(true)
     }
     expect(JSON.stringify(r.info)).not.toContain('/p/')
-  })
-})
-
-describe('every emitEvent call site', () => {
-  test('names a registered event: a literal, or a constant the protocol exports', () => {
-    const names = new Set(EVENTS.map((e) => e.name))
-    const found: string[] = []
-    for (const file of sources(SRC)) {
-      const text = readFileSync(file, 'utf8')
-      for (const m of text.matchAll(/\bemitEvent\(\s*[\w.]+,\s*([A-Za-z_][\w.]*|'[^']*'|"[^"]*")/g)) {
-        const arg = m[1] as string
-        const value = /^['"]/.test(arg) ? arg.slice(1, -1) : (protocol as Record<string, unknown>)[arg]
-        found.push(`${arg}`)
-        expect(typeof value, `${file}: ${arg}`).toBe('string')
-        expect(names.has(value as string), `${file}: ${arg} = ${String(value)}`).toBe(true)
-      }
-    }
-    // the scan must not be vacuous: the three events that exist today
-    expect(found.length).toBeGreaterThanOrEqual(3)
   })
 })

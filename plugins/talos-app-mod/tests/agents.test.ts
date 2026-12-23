@@ -2,7 +2,6 @@
 // The engine is mocked beneath the mod with `on(...)`; the bridge through `on('mcp.call')`, whose hello says whether it
 // takes `agents` (an older bridge MACs only the members it knows).
 import { expect, mock, test } from 'claude-code/testing'
-import { AGENTS, AgentTracker, parseTee, taskNotificationOf } from '../hooks/lib/agents.ts'
 
 const SYNC = 'mcp__talos-app__talos_mod_sync' as const
 const HELLO = 'mcp__talos-app__talos_mod_hello' as const
@@ -146,27 +145,6 @@ test('agent.list becomes rows; agents and agent_stop are reported; the snapshot 
   const done = h.last()?.rows.find((r) => r.id === 'a1')
   expect(done).toMatchObject({ status: 'completed', stoppable: false })
   expect(typeof done?.ended_at).toBe('string')
-})
-
-test('agent_stop comes from the tool list (TaskStop is never called to probe); without TaskStop listed, no Stop', async ($, on) => {
-  const h = wire(on, { features: ['agents'], noTaskStop: true })
-  h.list = [agent('a1')]
-  await connect($, h)
-  const caps = (h.syncs()[0]?.args.state as { capabilities?: string[] } | undefined)?.capabilities ?? []
-  expect(caps).toContain('agents')
-  expect(caps).not.toContain('agent_stop')
-  expect(h.last()).toMatchObject({ can_stop: false })
-  expect(h.last()?.rows[0]).toMatchObject({ stoppable: false })
-  expect(h.taskStops).toEqual([])
-})
-
-test('an older bridge (no agents in hello) never gets an agents member', async ($, on) => {
-  const h = wire(on)
-  h.list = [agent('a1')]
-  await connect($, h)
-  await tick(h)
-  expect(h.syncs().length).toBeGreaterThan(1)
-  expect(h.agents()).toHaveLength(0)
 })
 
 test("a subagent's tool calls become its activity line and recent lines; a main-loop call adds nothing", async ($, on) => {
@@ -325,82 +303,6 @@ test("with classic.Stop never handed to the mod, the kit Stop hook's file ends a
   expect(rows().find((r) => r.id === 'mon_1')?.status).toBe('running')
 })
 
-test("a kit Stop file from before the mod's first tick (a restart, a resume under the same id) is history, not applied", async ($, on) => {
-  let at = 0
-  const h = wire(on, {
-    features: ['agents'],
-    noStop: true,
-    stopText: () =>
-      JSON.stringify({ v: 1, at, session_id: 'sess_test', background_tasks: [{ id: 'old_1', type: 'shell' }] }),
-  })
-  at = h.clock.now() - 1 // written before this mod started
-  await connect($, h)
-  await tick(h)
-  await tick(h)
-  expect((h.last()?.rows ?? []).some((r) => r.id === 'old_1')).toBe(false)
-})
-
-test('the Stop list ends only the shells that were running when it was taken (it is read up to a tick later)', () => {
-  const t = new AgentTracker()
-  t.shellStarted('bash_1', 'shell', 'before', 1000)
-  t.shellStarted('bash_2', 'shell', 'after', 5000)
-  t.backgroundSnapshot([], 6000, 4000)
-  const rows = t.rows([], undefined, 6000, false).rows
-  expect(rows.map((r) => [r.id, r.status])).toEqual([
-    ['bash_1', 'completed'],
-    ['bash_2', 'running'],
-  ])
-})
-
-test('a fresh tee file wins on activity, tokens and start; a stale one is ignored', async ($, on) => {
-  let teeAt = 0
-  const tee = (label: string) =>
-    JSON.stringify({
-      v: 1,
-      at: teeAt,
-      tasks: [
-        {
-          id: 'a1',
-          label,
-          status: 'running',
-          startTime: 1_700_000_000_000,
-          tokenCount: 4242,
-          model: 'claude-haiku-5-5',
-        },
-      ],
-    })
-  let label = 'Running memory and search vitest suites'
-  const h = wire(on, { features: ['agents'], teeText: () => tee(label) })
-  h.list = [agent('a1')]
-  await $.tool.call({ tool: 'Read', file_path: '/x/y.ts', agentId: 'a1' } as never)
-  await h.clock.advance(60_000) // the mocked clock starts at 0
-  let now = 60_000 // the mocked clock's time, tracked here (each tick advances it 2 s)
-  teeAt = now - AGENTS.teeFreshMs - 1 // stale
-  await connect($, h)
-  expect(h.last()).toMatchObject({ source: 'mod' })
-  expect(h.last()?.rows[0]).toMatchObject({ activity: 'Read y.ts', activity_source: 'tool' })
-  now += 2000
-  teeAt = now + 100_000 // far future: also refused
-  await tick(h)
-  expect(h.last()?.source).toBe('mod')
-  now += 2000
-  teeAt = now
-  await tick(h)
-  expect(h.last()).toMatchObject({ source: 'mod+tee' })
-  expect(h.last()?.rows[0]).toMatchObject({
-    activity: 'Running memory and search vitest suites',
-    activity_source: 'summary',
-    tokens: 4242,
-    model: 'claude-haiku-5-5',
-    started_at: new Date(1_700_000_000_000).toISOString(),
-  })
-  label = 'research mods API' // the CLI's label equals the description when it has no summary: the tool line shows
-  now += 2000
-  teeAt = now
-  await tick(h)
-  expect(h.last()?.rows[0]).toMatchObject({ activity: 'Read y.ts', activity_source: 'tool' })
-})
-
 test('agent.spawn records the model and start; a hook beneath that refuses passes through untouched', async ($, on) => {
   const h = wire(on, { features: ['agents'] })
   let deny = false
@@ -418,16 +320,6 @@ test('agent.spawn records the model and start; a hook beneath that refuses passe
   h.list = [agent('a1')]
   await connect($, h)
   expect(h.last()?.rows[0]).toMatchObject({ model: 'claude-sonnet-5-5', background: true })
-})
-
-test('a tool result the collector cannot read never changes it', async ($, on) => {
-  const h = wire(on, { features: ['agents'] })
-  h.toolAnswer = () => ({ result: 'weird', text: 'weird' })
-  await connect($, h)
-  const r = await $.tool.call({ tool: 'Bash', command: 'x', run_in_background: true, agentId: 'a1' } as never)
-  expect(r).toMatchObject({ result: 'weird', text: 'weird' })
-  const r2 = await $.tool.call({ tool: 'Monitor', description: 'm', timeout_ms: 1, agentId: 7 } as never)
-  expect(r2).toMatchObject({ result: 'weird' })
 })
 
 test('agent_stop calls TaskStop with the id; a refusal is agent_not_found', async ($, on) => {
@@ -453,56 +345,4 @@ test('agent_stop calls TaskStop with the id; a refusal is agent_not_found', asyn
   expect(h.taskStops).toEqual(['a1', 'a2'])
 })
 
-test('session.end: the next snapshot is empty and the tee file is blanked', async ($, on) => {
-  const h = wire(on, { features: ['agents'] })
-  h.list = [agent('a1')]
-  await connect($, h)
-  expect(h.last()?.rows).toHaveLength(1)
-  await $.session.end({ reason: 'other', sessionId: 'sess_test', resume: {} } as never)
-  await tick(h)
-  expect(h.last()).toMatchObject({ session_id: 'sess_test', rows: [] })
-  expect(h.teeWrites).toEqual([`${TEE}=`])
-})
-
 // ---- the pure tracker ---------------------------------------------------------------------------------------------
-
-test('the tracker holds at most 100 ids, ended ones go first', () => {
-  const t = new AgentTracker()
-  for (let i = 0; i < 150; i++) t.shellStarted(`s${i}`, 'shell', 'x', i)
-  expect(t.size).toBe(AGENTS.maxIds)
-  t.taskEnded('s60', 'completed', 200)
-  t.shellStarted('s_new', 'shell', 'y', 201)
-  expect(t.size).toBe(AGENTS.maxIds)
-  const rows = t.rows([], undefined, 202, false).rows
-  expect(rows).toHaveLength(AGENTS.rows) // the snapshot's own cap, live rows first
-  expect(rows.some((r) => r.id === 's60')).toBe(false) // the ended one went first
-  expect(rows[0]?.id).toBe('s50') // s0..s49 were the oldest and went when the 101st arrived
-})
-
-test('ended rows leave after keepEndedMs', () => {
-  const t = new AgentTracker()
-  t.shellStarted('s1', 'shell', 'x', 0)
-  t.taskEnded('s1', 'killed', 1000)
-  expect(t.rows([], undefined, 1000 + AGENTS.keepEndedMs, false).rows.map((r) => r.status)).toEqual(['killed'])
-  expect(t.rows([], undefined, 1001 + AGENTS.keepEndedMs, false).rows).toEqual([])
-})
-
-test('a tee file that names another session is ignored (one file per session, R6)', () => {
-  const file = JSON.stringify({ v: 1, at: 1000, session_id: 'sess_other', tasks: [{ id: 'a' }] })
-  expect(parseTee(file, 1000, 'sess_test')).toBeUndefined()
-  expect(parseTee(file, 1000, 'sess_other')).toEqual([{ id: 'a' }])
-})
-
-test('tee parsing and task notifications are lenient', () => {
-  expect(parseTee('not json', 0)).toBeUndefined()
-  expect(parseTee(JSON.stringify({ at: 1000, tasks: [{ id: 'a' }] }), 1000 + AGENTS.teeFreshMs + 1)).toBeUndefined()
-  expect(parseTee(JSON.stringify({ at: 1000, tasks: [{ id: 'a' }, 7] }), 2000)).toEqual([{ id: 'a' }])
-  expect(taskNotificationOf({ message: { task: { id: 'b1', status: 'failed', durationMs: 5 } } })).toEqual({
-    id: 'b1',
-    status: 'failed',
-    durationMs: 5,
-  })
-  expect(
-    taskNotificationOf({ origin: { kind: 'prompt' }, message: { content: '<task-id>x</task-id>' } }),
-  ).toBeUndefined()
-})

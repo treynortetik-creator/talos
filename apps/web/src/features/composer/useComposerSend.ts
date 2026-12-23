@@ -27,7 +27,7 @@ import { dropStoredReply } from './useReplyQuote.ts'
 
 // Zero-width space, ZWNJ, ZWJ, word joiner and BOM: JS trim() keeps them, yet a draft of only these shows nothing.
 const INVISIBLE = /[\u200b-\u200d\u2060\ufeff]/g
-const hasWords = (s: string) => s.replace(INVISIBLE, '').trim().length > 0
+export const hasWords = (s: string) => s.replace(INVISIBLE, '').trim().length > 0
 
 /** How the note about a pick still on its way begins; it goes once the pick is over. */
 export const PICK_WAIT = 'Waiting for your'
@@ -91,6 +91,31 @@ export function useComposerSend(o: {
   const tooLong = text.trim().length > MAX_MESSAGE_CHARS
   const canSend = (hasWords(text) || ready.length > 0 || quotes.length > 0) && !uploading && !picking
 
+  // What only a message can take along. A failed upload is not in it: it cannot go, and is said instead (noteNotUploaded).
+  // Nor is a reply quote where skills are typed into the session: Send types them too, and the quote stays in the box.
+  const carries =
+    uploading ||
+    picking !== undefined ||
+    ready.length > 0 ||
+    quotes.length > 0 ||
+    (replyTarget !== undefined && !session.typesIntoSession(threadId))
+
+  /** A file that failed to upload was left behind: it stays in the box, with a line saying so. False when there is none. */
+  const noteNotUploaded = (): boolean => {
+    const left = (ownValue(useComposerStore.getState().chips, threadId) ?? []).filter((c) => c.state === 'error')
+    if (left.length === 0) return false
+    leftNote.current = true
+    setNote({
+      kind: 'error',
+      text:
+        left.length === 1
+          ? "A file didn't upload and was not sent. Remove it or add it again."
+          : `${left.length} files didn't upload and were not sent. Remove them or add them again.`,
+    })
+    return true
+  }
+
+  /** Resolves true when a message was accepted (sent or queued); not when it was refused, had to wait, or ran as a command. */
   // biome-ignore lint/correctness/useExhaustiveDependencies: refs and state setters are stable; the list is kept as it was
   const send = useCallback(async () => {
     const startedIn = generation.current
@@ -149,7 +174,7 @@ export function useComposerSend(o: {
           useComposerStore.getState().addSendFailure(threadId, sentText, o.text)
         return
       }
-      setNote(o)
+      if (o.kind === 'error' || !typed.skill || !noteNotUploaded()) setNote(o)
       if (o.kind === 'error' && (o.local || o.giveBack))
         setText((cur) => (cur.trim() ? `${sentText}\n\n${cur}` : sentText))
       return
@@ -160,18 +185,9 @@ export function useComposerSend(o: {
     setError(null)
     emptyBox()
     setText('')
-    setChips(left)
+    setChips(left.map((c) => ({ ...c, told: true as const })))
     if (sentQuotes.length > 0) useComposerStore.getState().clearQuotes(threadId)
-    if (left.length > 0) {
-      leftNote.current = true
-      setNote({
-        kind: 'error',
-        text:
-          left.length === 1
-            ? "A file didn't upload and was not sent. Remove it or add it again."
-            : `${left.length} files didn't upload and were not sent. Remove them or add them again.`,
-      })
-    }
+    noteNotUploaded()
     void clearDraftAfterSend(storage, threadId)
     unlockChatAudio()
     getPlatform().haptic('light')
@@ -179,6 +195,12 @@ export function useComposerSend(o: {
     // Until the send is answered those files are in no chip list: an open of the thread must not put their words back.
     const fileKeys = ready.filter((c) => c.fromText !== undefined).map((c) => c.key)
     const release = holdWords(threadId, fileKeys)
+    /** Nothing went out: the sent files are back in the box, and the ones left behind are part of its draft again. */
+    const giveBack = (cur: Chip[]): Chip[] => [
+      ...ready,
+      ...cur.filter((c) => !ready.some((s) => s.key === c.key)).map(({ told: _, ...c }) => c),
+    ]
+    let accepted = false
     try {
       const sent = await client.sendMessage({
         threadId,
@@ -186,6 +208,7 @@ export function useComposerSend(o: {
         attachments,
         ...(replyTarget ? { replyTo: replyTarget.id } : {}),
       })
+      accepted = true
       // The box just empties, which says nothing to a screen reader. A failure shows in the box's own alert instead.
       if (sent.state === 'sent') playChatSound('send')
       announce(sendResultWords(sent.state, ANNOUNCE.sent), SOURCE.sent)
@@ -206,7 +229,7 @@ export function useComposerSend(o: {
       if (generation.current !== startedIn) {
         // The owner left the thread while this was in flight: this box is gone. The words wait in the store for the
         // thread's box to take, with the failure line (see the effect that takes them).
-        setChips((cur) => [...ready, ...cur.filter((c) => !ready.some((s) => s.key === c.key))])
+        setChips(giveBack)
         useComposerStore.getState().addQuotes(threadId, sentQuotes)
         useComposerStore.getState().addSendFailure(threadId, sentText, message)
         return
@@ -215,13 +238,14 @@ export function useComposerSend(o: {
       // over the cap just stays in the box for the owner to trim.
       setText((cur) => (cur.trim() ? `${sentText}\n\n${cur}` : sentText))
       // Chips attached while the send was in flight stay too.
-      setChips((cur) => [...ready, ...cur.filter((c) => !ready.some((s) => s.key === c.key))])
+      setChips(giveBack)
       useComposerStore.getState().addQuotes(threadId, sentQuotes)
       setError(message)
     } finally {
       release()
     }
     if (generation.current === startedIn) keepFocus(false) // after the send settles: focus back on a computer, but never a second keyboard drop on a phone
+    return accepted
   }, [
     ready,
     uploading,
@@ -240,5 +264,5 @@ export function useComposerSend(o: {
     setReplyTo,
   ])
 
-  return { send, ready, uploading, tooLong, canSend }
+  return { send, carries, noteNotUploaded, uploading, tooLong, canSend }
 }

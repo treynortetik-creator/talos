@@ -25,11 +25,15 @@ const say = (e: unknown) =>
       ? e.message
       : SENT_TEXT.retry
 
-export function useSentFiles() {
+/**
+ * `start` sets what the list opens on (the phone's search: this thread, from both sides); Clear goes back to it. `kept`
+ * is what the owner had narrowed it to before the list was drawn again: set at first, and dropped by Clear.
+ */
+export function useSentFiles(start: Partial<SentFilterState> = {}, kept: Partial<SentFilterState> = {}) {
   const client = useTalosClient()
   const feature = useFeature(FILES_SENT_FEATURE)
   const macOnline = useTalos((s) => s.presence.bridge_online)
-  const [filters, setFilters] = useState<SentFilterState>(NO_FILTERS)
+  const [filters, setFilters] = useState<SentFilterState>({ ...NO_FILTERS, ...start, ...kept })
   // the name box as typed; the filter follows it a moment later, so each key does not ask the Mac
   const [nameInput, setNameInput] = useState('')
   const [files, setFiles] = useState<SentFileT[]>([])
@@ -150,7 +154,7 @@ export function useSentFiles() {
     set: (patch: Partial<SentFilterState>) => setFilters((f) => ({ ...f, ...patch })),
     clear: () => {
       setNameInput('')
-      setFilters((f) => ({ ...NO_FILTERS, from: f.from })) // the switch stays where it is
+      setFilters((f) => ({ ...NO_FILTERS, ...start, from: f.from })) // the switch stays where it is
     },
     files,
     /** Files and pages, one list newest first (pages wait for the files to reach back to their date). */

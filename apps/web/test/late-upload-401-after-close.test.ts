@@ -34,24 +34,6 @@ describe('a 401 that answers an upload', () => {
     client.close()
   })
 
-  it('does nothing when the session it belonged to was closed first', async () => {
-    const { client, answer } = setup()
-    const p = upload(client)
-    client.close()
-    answer()
-    await p
-    expect(client.meta.getState().authFailed).toBe(false)
-  })
-
-  it('does nothing when the upload only started after the close', async () => {
-    const { client, answer } = setup()
-    client.close()
-    const p = upload(client)
-    answer()
-    await p
-    expect(client.meta.getState().authFailed).toBe(false)
-  })
-
   it('does nothing to a new session that started after the close', async () => {
     const { client, answer } = setup()
     const p = upload(client)

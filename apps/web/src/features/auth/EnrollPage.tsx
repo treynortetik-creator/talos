@@ -1,5 +1,6 @@
 // `/enroll#code` (spec 8.2, 5.3). Two halves: passkey, then the device key bound to the code. The code lives in the URL
-// fragment only. On iOS outside the Home Screen app the code is NOT consumed: the page offers [Copy setup link].
+// fragment only, and a pasted one only in this page's memory (#2209). On iOS outside the Home Screen app the code is NOT
+// consumed: the page offers [Copy setup link].
 import { type RefObject, useCallback, useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router'
 import { useTalos, useTalosClient } from '../../lib/client.ts'
@@ -12,7 +13,7 @@ import { Button, Input } from '../../ui/index.ts'
 import { markFirstRun } from '../agent-config/firstRun.ts'
 import { Card, EnrollDeadEnd } from './EnrollCards.tsx'
 import { EnrollError, parseSetupLink, runEnrollment } from './passkeys.ts'
-import { CONFIRM_WAIT_MS, readPending, usePendingConfirm } from './pendingConfirm.ts'
+import { CONFIRM_WAIT_MS, dropOlderLink, pendingId, readPending, usePendingConfirm } from './pendingConfirm.ts'
 import { useSession } from './session.ts'
 import { useLeaveIfPaired } from './stillPaired.ts'
 
@@ -21,8 +22,8 @@ type Step =
   | { kind: 'paste'; error?: string }
   | { kind: 'ready' }
   | { kind: 'running' }
-  | { kind: 'confirm'; words: string[]; deviceId: string; deadline: number }
-  | { kind: 'timeout'; words: string[]; deviceId: string }
+  | { kind: 'confirm'; id: string; words: string[]; deviceId: string; deadline: number }
+  | { kind: 'timeout'; id: string; words: string[]; deviceId: string }
   | { kind: 'denied' }
   | { kind: 'expired' }
   | { kind: 'error'; message: string }
@@ -31,7 +32,7 @@ type Step =
 const http = createHttp()
 
 const toTimeout = (s: Step): Step =>
-  s.kind === 'confirm' ? { kind: 'timeout', words: s.words, deviceId: s.deviceId } : s
+  s.kind === 'confirm' ? { kind: 'timeout', id: s.id, words: s.words, deviceId: s.deviceId } : s
 
 export { CONFIRM_WAIT_MS }
 
@@ -61,6 +62,8 @@ function useFollowSetupLink({ ios, installed, run, codeNow, stepNow, homeTimer, 
       const c = parseSetupLink(location.hash)
       if (!c && codeNow.current && stepNow.current.kind === 'ready') return show(null, { kind: 'paste' })
       if (!c || c === codeNow.current) return
+      const s = stepNow.current // after a reload the page knows a pasted code only by its id
+      if ((s.kind === 'confirm' || s.kind === 'timeout') && s.id === pendingId(c)) return
       run.current++
       clearTimeout(homeTimer.current) // the redirect belongs to the pairing that scheduled it, not to this new link
       show(c, ios && !installed ? { kind: 'ios-install' } : { kind: 'ready' })
@@ -108,9 +111,14 @@ export function EnrollPage() {
   useFollowSetupLink({ ios, installed, run, codeNow, stepNow, homeTimer, show })
   useEffect(() => () => clearTimeout(homeTimer.current), [])
 
-  usePendingConfirm(step, code, client.start)
+  usePendingConfirm(step, client.start)
   // Not with a link in hand: pairing again with a new link is something the owner asked for.
-  useLeaveIfPaired(step.kind === 'paste' && !code, client.deviceKey, () => nav('/', { replace: true }))
+  useLeaveIfPaired(
+    step.kind === 'paste' && !code,
+    client.deviceKey,
+    () => nav('/', { replace: true }),
+    () => markPaired(client as SocketClient), // #2209: the pairing that finished may be this agent's first
+  )
 
   const start = async (c: string) => {
     if (!client.ensureDevice) return setStep({ kind: 'error', message: 'This build cannot enroll.' })
@@ -126,7 +134,7 @@ export function EnrollPage() {
         homeTimer.current = setTimeout(() => nav('/', { replace: true }), 1500)
         return void (client as SocketClient).start({ pinned: true })
       }
-      setStep({ kind: 'confirm', words, deviceId, deadline: Date.now() + CONFIRM_WAIT_MS })
+      setStep({ kind: 'confirm', id: pendingId(c), words, deviceId, deadline: Date.now() + CONFIRM_WAIT_MS })
       void (client as SocketClient).start({ pinned: false })
     } catch (e) {
       if (run.current !== mine) return
@@ -192,6 +200,7 @@ export function EnrollPage() {
     const c = text ? parseSetupLink(text) : null
     if (!c) return setStep({ kind: 'paste', error: "That doesn't look like a setup link." })
     setCode(c)
+    dropOlderLink(parseSetupLink(location.hash), c)
     await start(c)
   }
 

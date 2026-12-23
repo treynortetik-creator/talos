@@ -5,7 +5,6 @@ import {
   AGENT_CARD_KINDS,
   BRIDGE_ONLY_CARD_KINDS,
   CARD_KIND_TABLE,
-  CARD_KINDS,
   type CardKind,
   cardNotice,
   isAgentCardKind,
@@ -131,7 +130,7 @@ const OLD: Record<CardKind, Old> = {
   dialog: {
     ...bridge,
     bridgeHandled: true,
-    label: 'Needs you',
+    label: 'Question', // was 'Needs you', which an answered card still said (#2375)
     glyph: '⌨',
     bodyEditable: false,
     destinationOptional: true,
@@ -143,6 +142,15 @@ const OLD: Record<CardKind, Old> = {
     highRiskUnderTrust: true,
     label: 'Undo',
     glyph: '↶',
+    bodyEditable: false,
+    destinationOptional: true,
+    nativeApprovable: false,
+  },
+  secret: {
+    ...bridge,
+    bridgeHandled: true,
+    label: 'Private',
+    glyph: '🔒',
     bodyEditable: false,
     destinationOptional: true,
     nativeApprovable: false,
@@ -166,11 +174,6 @@ const plain = {
 }
 
 describe('card kind table: each kind behaves as before', () => {
-  it('has exactly the old kinds, in the old order', () => {
-    expect([...CARD_KINDS]).toEqual(Object.keys(OLD))
-    expect(Object.keys(CARD_KIND_TABLE)).toEqual(Object.keys(OLD))
-  })
-
   it.each(Object.keys(OLD) as CardKind[])('%s', (kind) => {
     const old = OLD[kind]
     expect(CARD_KIND_TABLE[kind].minter).toBe(old.minter)

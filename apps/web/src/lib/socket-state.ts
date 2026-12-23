@@ -1,8 +1,8 @@
 // Shared state helpers for the socket client: the persisted render cache (snapshot and its debounced save), and the small store writers every other part uses.
 
-import { type AgentConfigT, type CardT, type MessageT, ownValue } from '@talos-app/protocol'
+import { type AgentConfigT, type CardT, type MessageT, newId, ownValue } from '@talos-app/protocol'
 import { cardSeqOf, cardsToSave, withCardSeq } from './cardCache.ts'
-import type { ClientState } from './client.ts'
+import { type ClientState, TalosClientError } from './client.ts'
 import { byPlace, placeSeqOf } from './historyPlace.ts'
 import { SNAPSHOT, UNREAD_SEQ_THREADS, UNREAD_SEQS_PER_THREAD } from './socket-constants.ts'
 import type { SocketCtx } from './socket-ctx.ts'
@@ -49,10 +49,30 @@ export function pickSnapshot(snap: Partial<ClientState>): Partial<ClientState> {
     out.readUpto = Object.fromEntries(
       Object.entries(snap.readUpto).filter(([, n]) => Number.isInteger(n) && (n as number) >= 0),
     ) as Record<string, number>
+  if (isPlainObject(snap.lastUsed))
+    out.lastUsed = Object.fromEntries(Object.entries(snap.lastUsed).filter(([, at]) => Number.isFinite(at))) as Record<
+      string,
+      number
+    >
+  if (snap.missedBefore === null || Number.isFinite(snap.missedBefore))
+    out.missedBefore = snap.missedBefore as number | null
   if (isPlainObject(snap.statuses)) out.statuses = snap.statuses
   if (isPlainObject(snap.appStates)) out.appStates = snap.appStates
   if (typeof snap.lastSeq === 'number') out.lastSeq = snap.lastSeq
+  if (snap.catchingUp === true) out.catchingUp = true // the saved counts include rows the saved messages do not
   return out
+}
+
+/**
+ * The owner's message as it is after what they did while it waited (the Mac's system rows with `waiting_change`, the newest one counts):
+ * its new words, or undefined when it was withdrawn. Any other row is itself.
+ */
+function afterWaitingChange(m: MessageT, rows: readonly MessageT[]): MessageT | undefined {
+  if (m.author !== 'owner') return m
+  const row = rows.filter((x) => x.author === 'system' && x.waiting_change?.message_id === m.id).at(-1)
+  if (!row?.waiting_change) return m
+  const { text } = row.waiting_change
+  return text === undefined ? undefined : { ...m, text, edited_at: row.created_at }
 }
 
 export function createSocketState(c: SocketCtx) {
@@ -71,14 +91,18 @@ export function createSocketState(c: SocketCtx) {
     s.inbox,
     s.unread,
     s.readUpto,
+    s.lastUsed,
+    s.missedBefore,
     s.statuses,
     s.appStates,
     s.lastSeq,
+    s.catchingUp,
   ]
-  const writeSnapshot = (sync = false) => {
+  /** Settles when the write has landed; rejects when it could not (a timer's write ignores that). */
+  const writeSnapshot = async (sync = false, always = sync): Promise<void> => {
     const s = store.getState()
     const slices = persistedSlices(s)
-    if (!sync && lastWritten?.every((v, i) => v === slices[i])) return
+    if (!always && lastWritten?.every((v, i) => v === slices[i])) return
     lastWritten = slices
     lastWriteAt = Date.now()
     // fromEntries defines own keys, so a thread id such as `__proto__` cannot reach the prototype.
@@ -93,12 +117,15 @@ export function createSocketState(c: SocketCtx) {
       inbox: s.inbox,
       unread: s.unread,
       readUpto: s.readUpto,
+      lastUsed: s.lastUsed,
+      missedBefore: s.missedBefore,
       statuses: s.statuses,
       appStates: s.appStates,
       lastSeq: s.lastSeq,
+      catchingUp: s.catchingUp,
     }
     if (sync && storage.putSync) storage.putSync('cache', SNAPSHOT, body)
-    else void storage.put('cache', SNAPSHOT, body).catch(() => {})
+    else await storage.put('cache', SNAPSHOT, body)
   }
   const scheduleSave = () => {
     // The store outlives close(): a state change after a sign-out or a 401 wipe must not write the chats back.
@@ -110,7 +137,7 @@ export function createSocketState(c: SocketCtx) {
     c.saveTimer = setTimeout(() => {
       c.saveTimer = null
       if (c.closed) return
-      writeSnapshot()
+      writeSnapshot().catch(() => {})
     }, wait)
   }
   /**
@@ -123,7 +150,12 @@ export function createSocketState(c: SocketCtx) {
     if (c.closed || !c.saveTimer) return
     clearTimeout(c.saveTimer)
     c.saveTimer = null
-    writeSnapshot(true)
+    writeSnapshot(true).catch(() => {})
+  }
+  /** Saves the cache now, for a caller that lets go of the only other copy of something in it. Rejects when it was not saved. */
+  const saveCacheNow = async () => {
+    if (c.closed) throw new TalosClientError('internal', 'Closed') // after a sign-out nothing may be written back
+    await writeSnapshot(false, true)
   }
   const onPageHide = () => flushSave()
   const onHiddenFlush = () => {
@@ -138,9 +170,11 @@ export function createSocketState(c: SocketCtx) {
   /** A thread's rows. Own keys only: `constructor` or `__proto__` as a thread id must not find an inherited value. */
   const rowsOf = (messages: Record<string, MessageT[]>, threadId: string): MessageT[] =>
     Object.hasOwn(messages, threadId) ? (messages[threadId] as MessageT[]) : []
-  const upsertMessage = (m: MessageT) =>
+  const upsertMessage = (row: MessageT) =>
     set((s) => {
-      const list = rowsOf(s.messages, m.thread_id)
+      const list = rowsOf(s.messages, row.thread_id)
+      const m = afterWaitingChange(row, list)
+      if (!m) return {} // withdrawn: an older copy (a replay, a page) never brings it back
       const i = list.findIndex((x) => x.id === m.id)
       let next: MessageT[]
       if (i >= 0) {
@@ -156,6 +190,8 @@ export function createSocketState(c: SocketCtx) {
         next = [...list, m]
         if (placeSeqOf(m) !== undefined) next.sort(byPlace)
       }
+      const changed = m.author === 'system' ? m.waiting_change?.message_id : undefined
+      if (changed) next = next.flatMap((x) => (x.id === changed ? (afterWaitingChange(x, next) ?? []) : [x]))
       return { messages: { ...s.messages, [m.thread_id]: next } }
     })
   const patchMessage = (id: string, fn: (m: MessageT) => MessageT) =>
@@ -208,6 +244,17 @@ export function createSocketState(c: SocketCtx) {
     c.seqHold = { open: false, held: 0 }
     advanceSeq(held)
   }
+  /**
+   * `true` right after catch-up was asked for, `false` once it is all here. The relay sends nothing when it has nothing
+   * for this device (its newest seq can be a frame only the Mac gets), so a ping goes out behind each ask: the relay
+   * answers in order, and a pong with no page before it means there is none.
+   */
+  const awaitCatchup = (more: boolean) => {
+    // The whole id: its first characters are the time, and two asks can fall in one millisecond.
+    c.catchupNonce = more ? newId('m') : null
+    if ((store.getState().catchingUp === true) !== more) set(() => ({ catchingUp: more }))
+    if (c.catchupNonce !== null) c.send({ type: 'ping', nonce: c.catchupNonce })
+  }
   const bumpSeq = (frame: { relay?: { seq: number } }) => {
     const seq = frame.relay?.seq
     if (seq !== undefined) advanceSeq(seq)
@@ -253,6 +300,9 @@ export function createSocketState(c: SocketCtx) {
   const markFailed = (clientMsgId: string, kind: 'retry' | 'final') => {
     setMeta({ failed: { ...meta.getState().failed, [clientMsgId]: kind } })
     if (kind === 'retry') saveHeld(clientMsgId, true)
+    // The one place every failed send passes: in a deleted thread the failed row is on no screen.
+    const e = c.outbox.find((x) => x.clientMsgId === clientMsgId)
+    if (e) c.tellThreadGone(e)
     refreshQueued()
   }
   const clearFailed = (clientMsgId: string) => {
@@ -266,6 +316,7 @@ export function createSocketState(c: SocketCtx) {
   c.advanceSeq = advanceSeq
   c.bumpSeq = bumpSeq
   c.holdSeq = holdSeq
+  c.awaitCatchup = awaitCatchup
   c.bumpUnread = bumpUnread
   c.noteUnreadSeq = noteUnreadSeq
   c.forgetUnreadSeqs = forgetUnreadSeqs
@@ -277,6 +328,7 @@ export function createSocketState(c: SocketCtx) {
   c.patchMessage = patchMessage
   c.refreshQueued = refreshQueued
   c.rowsOf = rowsOf
+  c.saveCacheNow = saveCacheNow
   c.upsertCard = upsertCard
   c.upsertMessage = upsertMessage
   c.withSeq = withSeq

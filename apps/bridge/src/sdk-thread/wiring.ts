@@ -21,6 +21,7 @@ import { SdkUsageRecorder } from '../usage/sdk-usage-recorder.ts'
 import { TokenLedger } from '../usage/token-ledger.ts'
 import { createTurnUsageHook } from '../usage/turn-usage.ts'
 import { readNonce } from '../worker/files.ts'
+import { messageWaits } from '../worker/waiting.ts'
 import {
   decideControl,
   giveSession,
@@ -28,6 +29,7 @@ import {
   peekHandoff,
   quietWake,
   releaseWorkerFiles,
+  SDK_COMMAND_FILES,
   takeHandoff,
   takeWake,
   WakeNotices,
@@ -141,6 +143,7 @@ export function createSdkRunner(p: SdkWiringPieces) {
     ...(p.startGate ? { startGate: p.startGate } : {}),
     ...(p.sealWhy ? { sealWhy: p.sealWhy } : {}),
     post: p.post,
+    notice: (id, action, text) => notices.say(id, action, text, false), // a restart a session control asked for is never a quiet one
     sessionSaved: p.sessionSaved,
     newSessionId: p.newSessionId,
     nonce: (id) => {
@@ -152,10 +155,11 @@ export function createSdkRunner(p: SdkWiringPieces) {
     maxLive: p.maxLive,
     liveElsewhere: p.liveElsewhere,
     ...(p.paneHolds ? { paneHolds: p.paneHolds } : {}),
+    messageWaits: (id) => messageWaits(p.home, id, p.clock.now()),
     handoff: {
       peek: (id) => peekHandoff(p.home, id),
       take: (id) => takeHandoff(p.home, id),
-      give: (id, sessionId, owed) => giveSession(p.home, id, sessionId, owed),
+      give: (id, sessionId, owed, folder) => giveSession(p.home, id, sessionId, owed, folder),
     },
     store: fileSdkStore(p.home),
     trace: {
@@ -218,6 +222,11 @@ export function createSdkRunner(p: SdkWiringPieces) {
       await p.post?.(id, SLASH_WORDS.stale)?.catch(() => undefined)
       return
     }
+    // the thread left the SDK with the command unread: said now, so it can never run in a later SDK session
+    if (port.runtime(id) !== 'sdk') {
+      await p.post?.(id, SLASH_WORDS.moved)?.catch(() => undefined)
+      return
+    }
     // a command can wait for the CLI's answer (up to 12 s): it runs apart from the wake loop, so a Stop for this thread is not held behind it
     void runner
       .slash(id, wake.text ?? '', { owner: wake.by === 'owner' })
@@ -255,10 +264,11 @@ export function createSdkRunner(p: SdkWiringPieces) {
       if (!haveList()) return // no good thread list yet: nothing is started, and nothing is switched out on a guess
       const ids = new Set(mine().map((t) => t.id))
       if (!owedKicked) {
-        // the first good list: a message a restored record still owes (read before the list was known) is delivered, once
+        // the first good list: a message a restored record still owes (read before the list was known) is delivered, once. Not as
+        // a new message: nothing new came, so its wait for a slot is not begun again; nor as a Resume, which nobody asked for
         owedKicked = true
         for (const id of runner.owedIds())
-          if (ids.has(id)) void serve(id, () => runner.notify(id).then(() => undefined))
+          if (ids.has(id)) void serve(id, () => runner.notify(id, 'owed').then(() => undefined))
       }
       // the token ledger reads the sessions' transcripts: at the first good list (a restart keeps the totals) and every ten minutes
       if (p.clock.now() - backfilledAt >= BACKFILL_EVERY_MS) {
@@ -301,13 +311,26 @@ export function createSdkRunner(p: SdkWiringPieces) {
               }
             }
             if (wake.action === 'pointer') await runner.notify(id)
-            else if (wake.action === 'command') await command(id, wake)
-            else await carryOutControl(runner, notices, p.audit, { ...wake, action: wake.action })
+            else if (wake.action === 'command') {
+              await command(id, wake)
+              // a slash command is typed in a moment, not yet: a park, restart or message read now would end or fill the session under it
+              if (ownerStopTurn(wake.text) === undefined) break
+            } else await carryOutControl(runner, notices, p.audit, { ...wake, action: wake.action })
           }
         }),
       )
       // flipped back to cli (or no longer dedicated): handed over to the pane engine, at idle, in order (runner.switchOut)
-      for (const id of runner.recIds()) if (!ids.has(id)) work.push(serve(id, () => runner.switchOut(id)))
+      // what the owner left for the SDK session is answered first: a Stop still ends the turn that runs, a slash command is told it did not run.
+      // The pane's reader never takes those files.
+      const left = new Set([...all().map((t) => t.id), ...runner.recIds()].filter((id) => !ids.has(id)))
+      for (const id of left)
+        work.push(
+          serve(id, async () => {
+            for (let w = takeWake(p.home, id, SDK_COMMAND_FILES); w; w = takeWake(p.home, id, SDK_COMMAND_FILES))
+              await command(id, w)
+            await runner.switchOut(id)
+          }),
+        )
       await Promise.all(work)
     },
   }

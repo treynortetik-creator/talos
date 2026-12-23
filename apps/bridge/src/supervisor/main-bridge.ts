@@ -27,10 +27,10 @@ type Live = {
 }
 
 /**
- * Restart pacing for a hosted bridge that dies (#733): the wait doubles from `baseMs` to `maxMs` with each death or failed
- * relaunch in a row, the count clears once a bridge has stayed up `stableMs`, and after `giveUpAfter` in a row the supervisor
- * tries only every `slowMs`, for as long as it takes: without the bridge no message from the phone can reach Main, so nobody else
- * would bring it back while the owner is away (#2409).
+ * Restart pacing for a hosted bridge that dies (#733) or whose first launch fails: the wait doubles from `baseMs` to `maxMs`
+ * with each death or failed launch in a row, the count clears once a bridge has stayed up `stableMs`, and after `giveUpAfter`
+ * in a row the supervisor tries only every `slowMs`, for as long as it takes: without the bridge no message from the phone can
+ * reach Main, so nobody else would bring it back while the owner is away (#2409).
  */
 export const BRIDGE_RESTART = { baseMs: 1000, maxMs: 60_000, stableMs: 60_000, giveUpAfter: 8, slowMs: 15 * 60_000 }
 
@@ -40,22 +40,47 @@ class Cancelled extends Error {
   }
 }
 
+/** `work`, or a Cancelled as soon as the owner's Stop comes. The work itself goes on: whoever started it undoes it. */
+async function unlessStopped<T>(stop: AbortSignal, work: Promise<T>): Promise<T> {
+  const stopped = Promise.withResolvers<never>()
+  const onStop = () => stopped.reject(new Cancelled())
+  if (stop.aborted) onStop()
+  else stop.addEventListener('abort', onStop, { once: true })
+  try {
+    return await Promise.race([work, stopped.promise])
+  } finally {
+    stop.removeEventListener('abort', onStop)
+  }
+}
+
 const identityNow = async (home: string) => JSON.stringify(await bridgeIdentity(paths(home)))
 
 export class MainBridge {
   private live?: Live
   private session?: AbortController
   private restartTimer?: ReturnType<typeof setTimeout>
-  /** What a relaunch needs without a Main turn: the last launch parameters and the home whose lock proves we are the supervisor. */
-  private last?: { params: Params; build: string; launch: string; home: string }
+  /**
+   * What a relaunch needs without a Main turn: the last launch parameters and the home whose lock proves we are the supervisor.
+   * `ran`: a bridge came up with these parameters once.
+   */
+  private last?: { params: Params; build: string; launch: string; home: string; ran: boolean }
   /** Bumped by close(): a launch that sees it changed was cancelled and undoes itself. */
   private gen = 0
   private queue: Promise<void> = Promise.resolve()
+  /** Aborted by cancelStart() and then replaced: what runs or waits under it is over, what comes later is not. */
+  private stopping = new AbortController()
+  /** Starts of Main in attach() now, waiting their turn or launching. */
+  private starts = 0
+  /** The end of a launch that was undone: its process can take seconds to go, and close() waits for it. */
+  private undoing: Promise<void> = Promise.resolve()
   private streak = 0
   private waited = 0
   private readonly pace: typeof BRIDGE_RESTART
   private readonly lockStartOf?: (pid: number) => string | null
   private readonly makeTransport: (p: Params) => StdioClientTransport
+  /** Asked right before a relaunch of its own: false puts it off to the next try (a bridge that starts ends the one that runs). */
+  mayRelaunch?: () => boolean
+  private waitSaid = false
 
   constructor(
     private readonly build = () => resolveVersion(REPO_DIR).commit,
@@ -90,7 +115,18 @@ export class MainBridge {
     this.last = undefined
     const live = this.live
     this.live = undefined
-    await live?.client.close()
+    await Promise.all([live?.client.close(), this.undoing])
+  }
+
+  /**
+   * The owner's Stop (#2436): a start of Main in attach() ends at once, and so does the launch it runs or waits behind, which can
+   * hang for a minute. Main is not started, but the bridge is the phone's way to this Mac, so it is launched again on its own soon.
+   * With no start of Main here nobody waits, and a relaunch in progress goes on.
+   */
+  cancelStart() {
+    if (!this.starts) return
+    this.stopping.abort()
+    this.stopping = new AbortController()
   }
 
   /**
@@ -121,22 +157,30 @@ export class MainBridge {
 
   /**
    * Starts the stdio bridge and keeps a watch on its process: an exit we did not ask for schedules a relaunch. Failure closes
-   * only this launch's own client (Main's proxy session is not touched); a close() meanwhile cancels it quietly.
+   * only this launch's own client (Main's proxy session is not touched); a close() or the owner's Stop meanwhile cancels it quietly.
    */
-  private async launchBridge(params: Params, launch: string, build: string, home: string, gen: number) {
+  private async launchBridge(
+    params: Params,
+    launch: string,
+    build: string,
+    home: string,
+    gen: number,
+    stop: AbortSignal,
+  ) {
+    const identity = await identityNow(home)
+    if (this.gen !== gen || stop.aborted) throw new Cancelled() // nothing was started yet
     const client = new Client({ name: 'talos-supervisor', version: '1' })
     const transport = this.makeTransport(params)
     const live: Live = {
       client,
       transport,
       launch,
-      identity: await identityNow(home),
+      identity,
       start: null,
       since: Date.now(),
       ready: false,
     }
     this.live = live
-    this.last = { params, build, launch, home }
     client.onclose = () => {
       if (!live.ready || this.live !== live) return // still starting (the caller sees the error) or closed on purpose
       live.dead = true
@@ -144,18 +188,26 @@ export class MainBridge {
       this.scheduleRestart('exited')
     }
     try {
-      await client.connect(transport)
+      await unlessStopped(stop, client.connect(transport))
       live.start = transport.pid === null ? null : this.startOf(transport.pid)
       if (!live.start) throw new Error('The supervisor could not verify the bridge process.')
       if (live.identity.includes('"key":""')) live.identity = await identityNow(home) // a first start makes its key now
       if (this.gen !== gen) throw new Cancelled()
     } catch (error) {
       if (this.live === live) this.live = undefined
-      await client.close().catch(() => {})
+      this.undoing = client.close().catch(() => {})
+      await this.undoing
       throw this.gen !== gen ? new Cancelled() : error
     }
     live.ready = true
+    this.last = { params, build, launch, home, ran: true }
     return live
+  }
+
+  /** After a launch the owner's Stop cancelled: tried again soon. It did not fail, so it neither counts nor waits like a failure. */
+  private restartSoon(why: string) {
+    if (!this.last || this.restartTimer) return
+    this.relaunchIn(this.pace.baseMs, why)
   }
 
   private scheduleRestart(why: string) {
@@ -165,6 +217,10 @@ export class MainBridge {
       this.audit('main_bridge_restart_slowed', { why, attempts: String(this.streak) })
     const delay = slow ? this.pace.slowMs : Math.min(this.pace.baseMs * 2 ** this.streak, this.pace.maxMs)
     this.streak++
+    this.relaunchIn(delay, why)
+  }
+
+  private relaunchIn(delay: number, why: string) {
     this.waited = delay
     const gen = this.gen
     this.restartTimer = setTimeout(() => void this.relaunch(why, gen), delay)
@@ -174,6 +230,7 @@ export class MainBridge {
   private relaunch(why: string, gen: number) {
     this.restartTimer = undefined
     return this.serial(async () => {
+      const stop = this.stopping.signal
       const last = this.last
       // closed, replaced by an attach, or already relaunched while this waited its turn
       if (this.gen !== gen || !last || (this.live && !this.live.dead)) return
@@ -181,16 +238,24 @@ export class MainBridge {
         this.last = undefined // another supervisor owns the home now: it hosts its own bridge
         return
       }
+      if (this.mayRelaunch?.() === false) {
+        if (!this.waitSaid) this.audit('main_bridge_restart_waits', { why })
+        this.waitSaid = true
+        this.relaunchIn(this.pace.maxMs, why) // a wait is no failed try: it neither counts nor slows the next look
+        return
+      }
+      this.waitSaid = false
       const waited = this.waited
       const old = this.live
       this.live = undefined
       await old?.client.close().catch(() => {})
       if (this.gen !== gen) return
       try {
-        await this.launchBridge(last.params, last.launch, last.build, last.home, gen)
+        await this.launchBridge(last.params, last.launch, last.build, last.home, gen, stop)
         this.audit('main_bridge_restarted', { why, delay_ms: String(waited) })
       } catch (error) {
-        if (error instanceof Cancelled || this.gen !== gen) return
+        if (this.gen !== gen) return
+        if (error instanceof Cancelled) return this.restartSoon(why)
         this.audit('main_bridge_restart_failed', {
           why,
           delay_ms: String(waited),
@@ -201,7 +266,8 @@ export class MainBridge {
     })
   }
 
-  async attach(options: Options, home: string) {
+  /** `stopped`: the owner's Stop came before this call, so it ends at once like one a cancelStart() finds waiting. */
+  async attach(options: Options, home: string, stopped = false) {
     const entry = options.mcpServers?.['talos-app']
     // An explicit MCP file carries the owner's launch policy. It stays with the SDK.
     if (!entry || !('command' in entry) || !lockNotLost(home, this.lockStartOf)) return this.close()
@@ -215,7 +281,20 @@ export class MainBridge {
     }
     const build = this.build()
     const launch = JSON.stringify([params, build])
-    await this.serial(async () => {
+    const own = { params, build: build ?? '', launch, home, ran: false }
+    const stop = this.stopping.signal
+    const asked = this.gen
+    this.starts++
+    const turn = this.serial(async () => {
+      if (stop.aborted) {
+        // stopped before its turn: Main gets nothing, and a home with no bridge at all still gets one for the phone. Not after a
+        // close() or another start since: that one decided what is hosted.
+        if (this.gen === asked && !this.live) {
+          this.last ??= own
+          this.restartSoon('start_stopped')
+        }
+        throw new Cancelled()
+      }
       const live = this.live
       if (build && live?.ready && !live.dead && live.transport.pid && live.launch === launch) {
         if (live.identity === (await identityNow(home))) return
@@ -224,23 +303,34 @@ export class MainBridge {
       const waited = this.waited
       // the old bridge goes, and so does a timer that would relaunch it; Main's session ends below with the new one
       const gen = this.gen + 1
-      const before = this.last
-      await this.close()
+      const before = this.last?.ran ? this.last : undefined
+      const closed = this.close()
+      this.last = before ?? own // what a close() for a Restart keeps while this launch runs
+      await closed
       try {
-        await this.launchBridge(params, launch, build ?? '', home, gen)
+        await this.launchBridge(params, launch, own.build, home, gen, stop)
       } catch (error) {
-        await this.close()
-        // Main cannot start without its bridge, and only the bridge can bring the phone message that would try again. So the
-        // one that ran before, if any, is retried on its own (#2409). Not after a close(): that one was asked for.
-        if (!(error instanceof Cancelled)) {
-          this.last = before
-          this.scheduleRestart('start_failed')
-        }
+        // A close() meanwhile was asked for: it decided what is retried. launchBridge has undone its own launch.
+        if (this.gen !== gen) throw error
+        const ended = this.close()
+        // Main cannot start without its bridge, and only the bridge can bring the phone message that would try again. So it is
+        // retried on its own: the one that ran before (#2409), or this one when none ever ran (the first start after the Mac
+        // restarts, with nobody there). After the owner's Stop that is soon and not a failure.
+        this.last = before ?? own
+        if (error instanceof Cancelled) this.restartSoon('start_stopped')
+        else this.scheduleRestart('start_failed')
+        await ended
         throw error
       }
       this.streak = relaunching ? this.streak : 0
       if (relaunching) this.audit('main_bridge_restarted', { why: 'exited', delay_ms: String(waited) })
     })
+    if (stopped) this.cancelStart()
+    try {
+      await unlessStopped(stop, turn)
+    } finally {
+      this.starts--
+    }
     if (!this.live) throw new Error('The bridge is not running.')
     const { client } = this.live
     this.endSession()

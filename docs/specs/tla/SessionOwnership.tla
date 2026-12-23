@@ -64,7 +64,7 @@ Local(word) ==
     /\ UNCHANGED <<hosts, marker, phone>>
 
 \* One verified tap at a time. sent -> received splits device issue from
-\* min(relay receipt, bridge receipt); stale marks a receipt before Stop.
+\* receipt; stale marks a Start signed before Stop took effect (#720).
 Tap(word) ==
     /\ phone = "empty"
     /\ phone' = IF word = "start" THEN "sentStart" ELSE "sentStop"
@@ -87,7 +87,7 @@ ApplyStop ==
     /\ slot \in {"stop","agentStop"}
     /\ marker' = IF slot = "stop" \/ marker = "owner" THEN "owner" ELSE "agent"
     /\ wantStop' = (wantStop \/ slot = "stop")
-    /\ phone' = IF phone = "receivedStart" THEN "stale" ELSE phone
+    /\ phone' = IF phone \in {"sentStart","receivedStart"} THEN "stale" ELSE phone
     /\ slot' = "empty"
     /\ live' = [live EXCEPT ![Main] = {}]
     /\ holds' = [holds EXCEPT ![Main] = {}]

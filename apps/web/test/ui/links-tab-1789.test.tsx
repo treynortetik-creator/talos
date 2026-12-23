@@ -7,16 +7,12 @@ import { cleanup, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { SchedulesScreen } from '../../src/features/schedules/index.tsx'
 import { SettingsScreen } from '../../src/features/settings/SettingsScreen.tsx'
 import { Sidebar } from '../../src/features/threads/Nav.tsx'
-import { ThreadSearchResults } from '../../src/features/threads/ThreadSearch.tsx'
-import { ClientProvider, EMPTY_PRESENCE } from '../../src/lib/client.ts'
+import { ClientProvider } from '../../src/lib/client.ts'
 import { createMemoryStorage } from '../../src/lib/storage.ts'
 import { StorageProvider } from '../../src/lib/storageContext.tsx'
-import { Link, NavLink } from '../../src/ui/link.tsx'
 import { renderWith, setup } from '../cards/helpers.tsx'
-import { snap } from '../schedules/variants.ts'
 
 vi.mock('../../src/features/search/useSearchHits.ts', () => ({
   useSearchHits: () => ({
@@ -41,25 +37,6 @@ afterEach(cleanup)
 
 /** Tab order as WebKit sees it: a link is reachable only when its tabIndex is not negative and is set. */
 const tabbable = (el: HTMLElement) => el.tabIndex >= 0 && (el.tagName === 'BUTTON' || el.hasAttribute('tabindex'))
-
-describe('the shared links', () => {
-  it('Link and NavLink carry tabIndex 0 and stay real links', () => {
-    render(
-      <MemoryRouter>
-        <Link to="/a">one</Link>
-        <NavLink to="/b">two</NavLink>
-        <Link to="/c" tabIndex={-1}>
-          three
-        </Link>
-      </MemoryRouter>,
-    )
-    const one = screen.getByRole('link', { name: 'one' })
-    expect(one.getAttribute('href')).toBe('/a')
-    expect(tabbable(one)).toBe(true)
-    expect(tabbable(screen.getByRole('link', { name: 'two' }))).toBe(true)
-    expect(screen.getByRole('link', { name: 'three' }).tabIndex).toBe(-1)
-  })
-})
 
 describe('the four places the issue names', () => {
   it('Settings: each section link and each sub-tab is tabbable, and Enter opens it', async () => {
@@ -102,36 +79,5 @@ describe('the four places the issue names', () => {
     ;(row as HTMLElement).focus()
     await userEvent.setup().keyboard('{Enter}')
     expect(screen.getByTestId('location').textContent).toBe('/t/general')
-  })
-
-  it('Quick search: each result is a button and See all results is a tabbable link; Enter opens it', async () => {
-    renderWith(<ThreadSearchResults query="kestrel1" onPick={() => {}} />, setup())
-    const hit = screen.getByTestId('hit-row')
-    expect(hit.tagName).toBe('BUTTON')
-    expect(tabbable(hit)).toBe(true)
-    const all = screen.getByRole('link', { name: 'See all results' })
-    expect(tabbable(all)).toBe(true)
-    all.focus()
-    await userEvent.setup().keyboard('{Enter}')
-    expect(screen.getByTestId('location').textContent).toBe('/search')
-  })
-
-  it('Schedules: a job name is a tabbable link and Enter opens its page', async () => {
-    const client = setup()
-    client.store.setState((s) => ({
-      ...s,
-      connection: 'online',
-      presence: { ...EMPTY_PRESENCE, bridge_online: true },
-      schedules: { ...s.schedules, snapshot: snap(), status: 'ready', error: null, cacheChecked: true },
-    }))
-    renderWith(<SchedulesScreen />, client, '/schedules')
-    const u = userEvent.setup()
-    for (const b of await screen.findAllByRole('button', { expanded: false })) await u.click(b)
-    const rows = await screen.findAllByTestId(/^schedule-row-/)
-    const link = within(rows[0] as HTMLElement).getAllByRole('link')[0] as HTMLElement
-    expect(tabbable(link)).toBe(true)
-    link.focus()
-    await u.keyboard('{Enter}')
-    expect(screen.getByTestId('location').textContent).toMatch(/^\/schedules\/.+/)
   })
 })

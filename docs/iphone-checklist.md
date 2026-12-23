@@ -11,7 +11,7 @@ date and result next to each line.
 3. Turn on alerts with the button in Settings (never on load). The test notification arrives on the lock screen with no
    message text.
 4. Lock the phone and have the agent reply. A push arrives; tapping it opens the right thread. A card push opens that card.
-5. The badge number matches the number of things under "Needs you".
+5. The badge number is what waits for you plus your unread messages, so it can be higher than the number on the bell.
 6. (Archived 2026-11-19, voice notes removed: [archived/voice.md](archived/voice.md).) The composer has no microphone button and
    the app never asks for the microphone.
 7. An agent voice reply plays inline, seeks, plays at 1.5x, through the loudspeaker and through AirPods.

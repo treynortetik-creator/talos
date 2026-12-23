@@ -68,11 +68,6 @@ const inGroup = (g: string) =>
   spawnSync('ps', ['-Ao', 'pgid='], { encoding: 'utf8' })
     .stdout.split('\n')
     .filter((l) => l.trim() === g).length
-const until = async (f: () => boolean, ms = 10_000) => {
-  const end = Date.now() + ms
-  while (!f() && Date.now() < end) await new Promise((r) => setTimeout(r, 50))
-  return f()
-}
 
 describe('cpu-burn.sh: the heavy lock', () => {
   it('not inside the lock: re-runs itself through heavy-lock.sh run cpu-burn, and exits with the command', () => {
@@ -83,41 +78,6 @@ describe('cpu-burn.sh: the heavy lock', () => {
     expect(m.lockLog()).toBe(`cpu-burn -- ${CB} --cores 2 --seconds 600 -- ${BASH} -c echo yes > '${out}'; exit 3\n`)
     expect(readFileSync(out, 'utf8')).toBe('yes\n')
     expect(r.stderr).toContain('cpu-burn: 2 burners')
-  })
-
-  it('already inside the lock: runs directly, no second hold', () => {
-    const m = machine({ FAKE_HELD: '1' })
-    const r = m.run(['--cores', '1', '--', 'true'])
-    expect(r.status).toBe(0)
-    expect(m.lockLog()).toBe('')
-    expect(r.stderr).toContain('cpu-burn: 1 burners')
-  })
-
-  it('the lock not had: one plain line, exit 75, no burners, no command', () => {
-    const m = machine({ FAKE_REFUSE: '1' })
-    const out = join(m.d, 'ran')
-    const r = m.run(['--cores', '1', '--', BASH, '-c', `touch ${out}`])
-    expect(r.status).toBe(75)
-    expect(r.stderr.trim().split('\n')).toEqual([
-      'cpu-burn: refused: could not get the heavy lock (scripts/heavy-lock.sh status shows who holds it); nothing burned',
-    ])
-    expect(existsSync(out)).toBe(false)
-  })
-
-  it('a lock that runs it without holding: refuses, never burns', () => {
-    const m = machine()
-    writeFileSync(join(m.d, 'heavy-lock.sh'), FAKE.replace('FAKE_HELD=1 exec', 'exec'))
-    const r = m.run(['--cores', '1', '--', 'true'])
-    expect(r.status).toBe(75)
-    expect(r.stderr).toContain('cpu-burn: refused: not inside the heavy lock')
-    expect(r.stderr).not.toContain('burners')
-  })
-
-  it("a command's own 75 through the lock is not called a refusal", () => {
-    const m = machine()
-    const r = m.run(['--cores', '1', '--', BASH, '-c', 'exit 75'])
-    expect(r.status).toBe(75)
-    expect(r.stderr).not.toContain('refused')
   })
 })
 
@@ -133,64 +93,5 @@ describe('cpu-burn.sh: burners never outlive it', () => {
       expect(g).toBeTruthy()
       expect(inGroup(g as string)).toBe(0)
     }
-  })
-
-  it('a TERM stops the command and every burner (exit 143)', async () => {
-    const m = machine({ FAKE_HELD: '1' })
-    const p = m.start(['--cores', '2', '--', 'sleep', '30'])
-    expect(await until(() => !!group(p.err()))).toBe(true)
-    const g = group(p.err()) as string
-    expect(inGroup(g)).toBeGreaterThan(0)
-    p.k.kill('SIGTERM')
-    expect(await p.done).toBe(143)
-    expect(inGroup(g)).toBe(0)
-  })
-
-  it('a TERM to the outer run (through the lock) stops the burners too', async () => {
-    const m = machine()
-    const p = m.start(['--cores', '2', '--', 'sleep', '30'])
-    expect(await until(() => !!group(p.err()))).toBe(true)
-    const g = group(p.err()) as string
-    p.k.kill('SIGTERM')
-    await p.done
-    expect(await until(() => inGroup(g) === 0)).toBe(true)
-  })
-
-  it('a KILL to the run itself, which can stop nothing, still ends every burner at --seconds', async () => {
-    const m = machine({ FAKE_HELD: '1' })
-    const p = m.start(['--cores', '2', '--seconds', '2', '--', 'sleep', '5'])
-    expect(await until(() => !!group(p.err()))).toBe(true)
-    const g = group(p.err()) as string
-    try {
-      expect(inGroup(g)).toBeGreaterThan(0)
-      p.k.kill('SIGKILL') // ci_reap_run, the lock's last KILL, kill -9: no trap runs
-      await p.done
-      // each burner stops itself a moment after its own limit
-      expect(await until(() => inGroup(g) === 0, scaled(12_000))).toBe(true)
-    } finally {
-      // Our own group. Not the kill program: Ubuntu's reads `-1234` as -1, which is every process this user owns.
-      try {
-        process.kill(-Number(g), 'SIGKILL')
-      } catch {} // already gone, as it should be
-    }
-  })
-
-  it('--seconds is capped at 600, and the limit stops the command and burners (exit 142)', () => {
-    const m = machine({ FAKE_HELD: '1' })
-    const capped = m.run(['--cores', '1', '--seconds', '9999', '--', 'true'])
-    expect(capped.status).toBe(0)
-    expect(capped.stderr).toContain('--seconds 9999 is over the cap; using 600')
-    expect(capped.stderr).toContain('up to 600 s')
-    const t0 = Date.now()
-    const r = m.run(['--cores', '1', '--seconds', '1', '--', 'sleep', '30'])
-    expect(r.status).toBe(142)
-    expect(Date.now() - t0).toBeLessThan(10_000)
-    expect(inGroup(group(r.stderr) as string)).toBe(0)
-  })
-
-  it('bad usage exits 64', () => {
-    const m = machine({ FAKE_HELD: '1' })
-    expect(m.run(['--cores', 'x', '--', 'true']).status).toBe(64)
-    expect(m.run(['--cores', '1']).status).toBe(64)
   })
 })

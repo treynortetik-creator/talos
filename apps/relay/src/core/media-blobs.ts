@@ -28,6 +28,16 @@ export function mediaBlobName(db: Database.Database, id: string): string | null 
   return row ? row.blob_name : undefined
 }
 
+/** Uploads past the buffer (made before `cutoff`) whose bytes the sweep removes; `keep` = media ids a queued frame still needs. */
+export function expiredMedia(db: Database.Database, cutoff: number, keep: readonly string[]): string[] {
+  const rows = db
+    .prepare(
+      'select media_id from core_media where created_at < ? and evicted = 0 and media_id not in (select value from json_each(?))',
+    )
+    .all(cutoff, JSON.stringify(keep)) as Array<{ media_id: string }>
+  return rows.map((r) => r.media_id)
+}
+
 /** Every blob file name a live (not evicted) row points at, for the startup sweep. */
 export function liveMediaBlobs(db: Database.Database): Set<string> {
   const rows = db.prepare('select media_id, blob_name from core_media where evicted = 0').all() as Array<{

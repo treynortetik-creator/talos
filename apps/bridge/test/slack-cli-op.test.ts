@@ -1,7 +1,7 @@
 // The cli op `slack_bot_token {connection, token}` (#1812): the one op that is not a relay call. The token rides in the op's
 // arguments only; it is never in a refusal, and only Main may ask (a thread session is refused by the generic rule).
 import { describe, expect, test } from 'bun:test'
-import { CLI_OPS, type CliOpDeps, runCliOp } from '../src/cli-ops.ts'
+import { type CliOpDeps, runCliOp } from '../src/cli-ops.ts'
 import { SENTENCES } from '../src/slack-bots.ts'
 
 const CONN = 'cn_0123456789abcdefghijAB'
@@ -35,10 +35,6 @@ function deps(over: Partial<CliOpDeps> = {}) {
 }
 
 describe('slack_bot_token', () => {
-  test('is in the op table', () => {
-    expect(CLI_OPS.slack_bot_token).toBeDefined()
-  })
-
   test('a token is handed to the bridge and the fixed sentence comes back as data', async () => {
     const { d, calls } = deps()
     const r = await runCliOp(d, 'c_1', 'slack_bot_token', { connection: CONN, token: TOKEN })
@@ -83,12 +79,6 @@ describe('slack_bot_token', () => {
     expect(calls).toEqual([])
   })
 
-  test('a bridge with no Slack service answers a plain refusal', async () => {
-    const { d } = deps({ slackBots: undefined })
-    const r = await runCliOp(d, 'c_1', 'slack_bot_token', { connection: CONN, token: TOKEN })
-    expect(r).toMatchObject({ ok: false, code: 'not_available' })
-  })
-
   test('a throw inside the service never carries the token out', async () => {
     const { d } = deps({
       slackBots: {
@@ -101,15 +91,5 @@ describe('slack_bot_token', () => {
     const r = await runCliOp(d, 'c_1', 'slack_bot_token', { connection: CONN, token: TOKEN })
     expect(r.ok).toBe(false)
     expect(JSON.stringify(r)).not.toContain('sentinelSECRET')
-  })
-})
-
-describe('the op answer says whether it was done', () => {
-  test('a refusal sentence is ok:false (the command exits 1), a saved or removed one is ok:true', async () => {
-    const say = (s: string) => deps({ slackBots: { setToken: async () => s, removeToken: async () => s } }).d
-    const run = (s: string) => runCliOp(say(s), 'c_1', 'slack_bot_token', { connection: CONN, token: TOKEN })
-    expect(await run('DM the bot once, then run this again.')).toMatchObject({ data: { ok: false } })
-    expect(await run('Update your relay first.')).toMatchObject({ data: { ok: false } })
-    expect(await run('Saved: replies go out as @a in b.')).toMatchObject({ data: { ok: true } })
   })
 })

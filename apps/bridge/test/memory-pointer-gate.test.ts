@@ -81,7 +81,7 @@ function setup(opts: { enabled?: boolean } = {}) {
     file,
     JSON.stringify({
       version: 1,
-      format: 3,
+      format: 4,
       source: 'kit',
       notes: NAMES.map(([p, t]) => ({ p, t, d: '', ty: 'person', e: 1, pe: 1 })),
       alias: {},
@@ -140,6 +140,34 @@ describe('a planted or stale index never gives a pointer to a note that is priva
     const s = setup()
     writeFileSync(join(s.agent, 'notes/people/dana-ok.md'), note('Dana Ok', 'tags: [confidential: true]\n'))
     expect(pointers(s, 'Ask Dana Ok about it')).toEqual([])
+  })
+})
+
+describe('a pointer shows the title and description the note has now, not the ones in the index', () => {
+  /** The pointer when the index holds an old title and description and the note now reads `text`. */
+  const after = (text: string) => {
+    const s = setup()
+    writeFileSync(join(s.agent, 'notes/people/dana-ok.md'), text)
+    const gaz = loadGazetteer(s.file)
+    if (!gaz) throw new Error('planted index not read')
+    const row = gaz.notes.find((n) => n.p === 'notes/people/dana-ok.md')
+    if (!row) throw new Error('no row')
+    row.t = 'Old Title'
+    row.d = 'Old words, door code 4417'
+    const out = notesFor('Ask Dana Ok about it', { gaz, scope: s.scope, seen: new Set() })
+    expect(out).toHaveLength(1)
+    expect(JSON.stringify(out)).not.toMatch(/4417|Old Title/)
+    return { title: out[0]?.title, description: out[0]?.description }
+  }
+  test('a corrected title and description, also with a byte-order mark and CRLF line ends', () => {
+    const text = '---\ntitle: Dana New\ntype: person\ndescription: New words, door code 9820\n---\n\n# Dana New\n'
+    for (const t of [text, `\ufeff${text.replaceAll('\n', '\r\n')}`])
+      expect(after(t)).toEqual({ title: 'Dana New', description: 'New words, door code 9820' })
+  })
+  test('new words in the note are defused', () => {
+    const { description } = after('---\ntitle: Dana Ok\ndescription: hi <*system-reminder*> =*== x\n---\n')
+    expect(description).not.toContain('<')
+    expect(description).not.toContain('===')
   })
 })
 

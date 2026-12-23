@@ -3,7 +3,7 @@
 import { newUlid, ORIGINAL_TS_FEATURE, RUN_MAX_AGE_MS, signOwnerFrame } from '@talos-app/protocol'
 import { TalosClientError } from './client.ts'
 import { holdUntilAck } from './reloadHold.ts'
-import { DEDUPE_WINDOW_MS, RESIGN_AFTER_MS, RunStaleError } from './socket-constants.ts'
+import { DEDUPE_WINDOW_MS, MAYBE_DELIVERED, RESIGN_AFTER_MS, RunStaleError } from './socket-constants.ts'
 import type { SocketCtx } from './socket-ctx.ts'
 import type { OutboxEntry } from './socket-types.ts'
 
@@ -12,18 +12,17 @@ export function createOutboxSend(c: SocketCtx) {
 
   /**
    * Signs again if old, saves the written mark and writes to the socket, as one step under the message's lock. Nothing is
-   * written if the message was discarded or acked meanwhile. True when it went to the socket.
+   * written if the message was discarded or acked meanwhile, or once `live` says the caller's socket is not the current one.
+   * True when it went to the socket. Only the flush pass calls this: one writer, so one order.
    */
-  function sendEntry(clientMsgId: string, began: number, restartOf?: (cur: OutboxEntry) => boolean): Promise<boolean> {
+  function sendEntry(clientMsgId: string, began: number, live: () => boolean): Promise<boolean> {
     return c.withEntryLock(clientMsgId, async () => {
-      // Another flush wrote it while this one waited for the lock: not a second time on the same socket (a tap on retry is the exception).
-      if (!restartOf && writtenOn.get(clientMsgId) === c.connection) return true
       const cur = c.outbox.find((x) => x.clientMsgId === clientMsgId)
-      if (c.epoch !== began || !cur || discarding.has(clientMsgId)) return false
-      const fresh = await freshEntry(cur, cur.tapped === true || (restartOf?.(cur) ?? false), began)
+      if (!live() || !cur || discarding.has(clientMsgId)) return false
+      const fresh = await freshEntry(cur, cur.tapped === true, began)
       if (discarding.has(clientMsgId)) return false
       const marked = await c.markWritten(fresh, began)
-      if (c.epoch !== began || !c.canSend() || discarding.has(clientMsgId)) return false
+      if (!live() || discarding.has(clientMsgId)) return false
       c.ws?.send(marked.bytes)
       c.noteOwnerSend() // after the write: a dead link found now replaces the socket and this goes out again on the next
       writtenOn.set(clientMsgId, c.connection)
@@ -35,32 +34,31 @@ export function createOutboxSend(c: SocketCtx) {
   /** A send that could not be prepared. */
   function sendFailed(e: OutboxEntry, err: unknown) {
     if (err instanceof RunStaleError) {
-      c.markFailed(e.clientMsgId, 'final')
       // A Run that was written to a socket before may have reached the Mac and run; one that never was did not.
-      c.addSystemRow(
-        err.written
-          ? 'A Run waited more than a day and its delivery was never confirmed, so it may already have run. Check before you ask for it again.'
-          : 'A Run waited more than a day and was not sent. If you still want it, tap Run again.',
-        `run_stale_${e.clientMsgId}`,
-        e.threadId,
-      )
+      const what = err.written
+        ? 'A Run waited more than a day and its delivery was never confirmed, so it may already have run.'
+        : 'A Run waited more than a day and was not sent.'
+      // It leaves the queue below, so in a deleted thread (its Run button is gone too) this line is the only copy of the words.
+      const told = c.tellThreadGone(e, what)
+      c.markFailed(e.clientMsgId, 'final')
+      const next = err.written ? 'Check before you ask for it again.' : 'If you still want it, tap Run again.'
+      if (!told) c.addSystemRow(`${what} ${next}`, `run_stale_${e.clientMsgId}`, e.threadId)
       // It will never go: told once, and out of the queue (and its count), so a reload does not post the notice again as new.
-      void c.dropFromOutbox(e.id).catch(() => {})
+      // The line with its words is saved first; if that fails it stays queued, and the next open says it again.
+      const saved = told ? c.saveCacheNow() : Promise.resolve()
+      void saved.then(() => c.dropFromOutbox(e.id)).catch(() => {})
       return
     }
     c.markFailed(e.clientMsgId, 'retry')
   }
 
   function holdAsAmbiguous(e: OutboxEntry) {
+    const told = c.tellThreadGone(e, MAYBE_DELIVERED)
     c.markFailed(e.clientMsgId, 'retry')
-    c.addSystemRow(
-      'A message was not sent again on its own: it may already have been delivered, and Talos can no longer check. Tap it to send it again.',
-      `ambiguous_${e.clientMsgId}`,
-      e.threadId,
-    )
+    if (!told) c.addSystemRow(`${MAYBE_DELIVERED} Tap it to send it again.`, `ambiguous_${e.clientMsgId}`, e.threadId)
   }
 
-  /** Saves the owner's tap with the entry, so a reconnect or a reload does not hold it as ambiguous again. Best effort. */
+  /** Keeps the owner's tap with the entry until it is sent, so no flush, reconnect or reload holds it as ambiguous again. */
   function keepTap(clientMsgId: string) {
     const e = c.outbox.find((x) => x.clientMsgId === clientMsgId)
     if (!e || !mayAlreadyBeDelivered(e)) return

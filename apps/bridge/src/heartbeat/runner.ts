@@ -851,9 +851,8 @@ export class HeartbeatRunner {
   /**
    * A crash between the store write and the post leaves `pending`. The post is retried ONCE: if its history row already exists
    * the post is taken as made and nothing is sent; otherwise it is sent now. Either way its items are then marked shown. The row
-   * is made just before its frame goes to the outbox, so a crash in the few statements between the two leaves a row with no
-   * frame, and that digest is not sent (known gap). A second leftover (a crash during the retry) is dropped and its items go out
-   * in the next digest.
+   * and its outbox frame are one write (send.ts), so a row that exists was sent or is still on its way. A second leftover (a crash
+   * during the retry) is dropped and its items go out in the next digest.
    */
   private async recoverPending(
     store: HeartbeatStore,

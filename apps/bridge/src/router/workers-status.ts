@@ -11,6 +11,7 @@ import {
 } from '@talos-app/protocol'
 import type { BridgeContext } from '../context.ts'
 import { effectiveRuntime } from '../sdk-thread/default-runtime.ts'
+import { threadLane, threadOfLane } from '../session-lane.ts'
 import { pendingOf } from '../wake-me/service.ts'
 import type { WakeMeStore } from '../wake-me/store.ts'
 import { deafStatus } from './deaf.ts'
@@ -35,7 +36,7 @@ export function workersStatus(d: Deps, file: WorkersFileT | null, g: GovernorRea
     Object.assign(item, deaf?.get(t.id))
     const wl = parked.get(t.id)
     if (wl) item.waiting = { count: wl.count, ids_hash: wl.ids_hash, oldest_at: wl.oldest_at }
-    const w = pendingOf(d.wakes, t.id)
+    const w = pendingOf(d.wakes, threadLane(t.id))
     if (w.total > 0) Object.assign(item, { wakes: w.wakes, wakes_total: w.total })
     threads.push(item)
   }
@@ -43,12 +44,17 @@ export function workersStatus(d: Deps, file: WorkersFileT | null, g: GovernorRea
   const mainWakes = mainWakesOf(d.wakes, cfg)
   // Main's own wait (a prompt at the Mac), for the app and the relay's once-per-wait push
   const mainWait = mainNeedsYou(ctx.paths.home, now)
+  // What the Mac app can do, only in its own words and whatever the heartbeat's age (a closed app still has its Settings). No list is never
+  // a "none": apps up to 0.1.45 have fields and list nothing, and the command-line supervisor is not the Mac app.
+  const appFeatures = file?.supervisor.app_features
   return {
     supported: fresh && file?.supervisor.workers_supported === true,
     supervisor_online: fresh,
     threads: capThreads(threads),
     governor: g.resets_at ? { state: g.state, resets_at: g.resets_at } : { state: g.state },
     at: new Date(now).toISOString(),
+    rewind: true, // controls.ts rewindChat
+    ...(appFeatures ? { app_features: appFeatures } : {}),
     ...(mainWait ? { main_needs_you: mainWait } : {}),
     ...(mainWakes.total > 0 ? { main_wakes: mainWakes.wakes, main_wakes_total: mainWakes.total } : {}),
   }
@@ -72,7 +78,8 @@ function mainWakesOf(wakes: WakeMeStore, cfg: BridgeContext['config']['config'])
   const lanes = new Set(wakes.allOpen().map((r) => r.lane))
   const all: ReturnType<typeof pendingOf> = { wakes: [], total: 0 }
   for (const lane of lanes) {
-    if (lane !== 'main' && threadSessionMode(cfg, lane) === 'dedicated') continue
+    const thread = threadOfLane(lane)
+    if (thread !== null && threadSessionMode(cfg, thread) === 'dedicated') continue
     const p = pendingOf(wakes, lane)
     all.wakes.push(...p.wakes)
     all.total += p.total

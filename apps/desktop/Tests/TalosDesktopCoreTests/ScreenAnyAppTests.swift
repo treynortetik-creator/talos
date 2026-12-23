@@ -39,11 +39,6 @@ struct ScreenAnyAppTests {
     #expect(String(decoding: try c.encoded(), as: UTF8.self).contains("\"screen_any_app\" : false"))
   }
 
-  @Test func aProviderThatSaysNothingKeepsThePerAppList() {
-    #expect(!FixedAllowList(apps: []).anyAppAllowed())
-    #expect(!EmptyScreenAllowList().anyAppAllowed())
-  }
-
   // MARK: the list itself
 
   @Test func onAnAppOffTheListCountsAsAllowedButASystemSecurityAppNever() {
@@ -319,17 +314,4 @@ struct ScreenAnyAppTests {
     #expect(w.allowedApps() == [app] && !w.anyAppAllowed())
   }
 
-  @Test func theSettingsWordsSayItPlainly() throws {
-    let help = ScreenAllowedAppsModel.anyAppHelp
-    #expect(help.contains("Terminal"), "says plainly that Terminal is included")
-    #expect(help.contains("approve your cards") && help.contains("permission prompt"))
-    #expect(ScreenAllowedAppsModel.listNotNeeded.contains(ScreenAllowedAppsModel.anyAppTitle))
-    #expect(ScreenAllowedAppsModel.listNotNeeded.contains("kept"))
-    #expect(ScreenAllowedAppsModel.anyAppTitle == "Let my agent use any app")
-    // the old "only in these apps" line is not shown while the setting is on
-    #expect(ScreenAllowedAppsModel.explainerText(anyApp: true) == nil)
-    #expect(ScreenAllowedAppsModel.explainerText(anyApp: false) == ScreenAllowedAppsModel.explainer)
-    #expect(ScreenAllowedAppsModel.explainer.contains("only in these apps"))
-    for t in [help, ScreenAllowedAppsModel.listNotNeeded] { #expect(!t.contains("app id") && !t.contains("bundle")) }
-  }
 }

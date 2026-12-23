@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 # Builds the prebuilt Talos.app that a second Mac installs instead of building: Developer ID signed with the hardened runtime and a
 # secure timestamp, notarized by Apple, the ticket stapled, zipped, with a .sha256 file and a small manifest beside the zip.
+# The same stapled app also goes into a disk image (make-dmg.sh), signed, notarized and stapled too: a new user opens that and drags
+# Talos onto Applications. Updates and install.sh keep using the zip.
 #   release-app.sh [--out DIR] [--arch universal|arm64] [--no-notarize]
-#     --out          where the zip, its .sha256 and the manifest go (default: apps/desktop/.build/release)
+#     --out          where the zip, the disk image, their .sha256 files and the manifest go (default: apps/desktop/.build/release)
 #     --arch         universal (default: arm64 + x86_64, one binary) or arm64 (Apple Silicon only; an Intel Mac refuses to open it)
-#     --no-notarize  a local trial: signed and hardened, but not sent to Apple. The zip is named ...-UNNOTARIZED.zip and the
+#     --no-notarize  a local trial: signed and hardened, but not sent to Apple. The files are named ...-UNNOTARIZED and the
 #                    manifest says "notarized": false; install.sh --from-release refuses it (Gatekeeper does not accept it).
 # Env (read here, never printed):
 #   TALOS_RELEASE_SIGN_ID  the signing identity, as `security find-identity -v -p codesigning` lists it, e.g.
@@ -53,6 +55,8 @@ if [ "$NOTARIZE" = 1 ]; then
   # A release is a commit someone can look at: nothing uncommitted goes into a notarized build.
   [ -z "$(git -C "$REPO" status --porcelain 2>/dev/null)" ] || die "the working tree has uncommitted changes; commit them first (or --no-notarize for a trial)" 65
 fi
+# The disk image's window is drawn by Finder: ask now, not after Apple's wait.
+bash "$HERE/scripts/make-dmg.sh" --check || die "this Mac cannot make the disk image yet (see the line above)" 65
 
 # The public commit to pin: the public tag for this version must name it (checked against the public repository, https only).
 PUB_COMMIT="${TALOS_PUBLIC_COMMIT:-}"
@@ -151,15 +155,14 @@ GIT_SHA="$(git -C "$REPO" rev-parse HEAD 2>/dev/null || echo unknown)"
 BASE="Talos-$VERSION-$ARCH"
 [ "$NOTARIZE" = 1 ] || BASE="$BASE-UNNOTARIZED"
 ZIP="$OUT/$BASE.zip"
+DMG="$OUT/$BASE.dmg"
 
-STAPLED=false
-if [ "$NOTARIZE" = 1 ]; then
-  SUBMIT="$WORK/submit.zip"
-  ditto -c -k --keepParent "$APP" "$SUBMIT"
-  say "sending the build to Apple's notary service and waiting for its answer (usually a few minutes)"
+notarize() {  # notarize <file> <what it is>: sends it to Apple and waits; anything but Accepted stops the release
+  local RESULT STATUS SUB_ID
+  say "sending the $2 to Apple's notary service and waiting for its answer (usually a few minutes)"
   # Only the key's path, id and issuer go on the command line; its contents stay in the file.
-  RESULT="$WORK/notary.json"
-  if ! xcrun notarytool submit "$SUBMIT" --key "$ASC_KEY_PATH" --key-id "$ASC_KEY_ID" --issuer "$ASC_ISSUER_ID" \
+  RESULT="$WORK/notary-$2.json"
+  if ! xcrun notarytool submit "$1" --key "$ASC_KEY_PATH" --key-id "$ASC_KEY_ID" --issuer "$ASC_ISSUER_ID" \
       --wait --timeout 45m --output-format json > "$RESULT"; then
     die "notarytool submit failed (its answer is in $RESULT)"
   fi
@@ -167,11 +170,18 @@ if [ "$NOTARIZE" = 1 ]; then
   SUB_ID="$(node -e 'const r=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));process.stdout.write(String(r.id||""))' "$RESULT")"
   if [ "$STATUS" != Accepted ]; then
     if [[ "$SUB_ID" =~ ^[A-Za-z0-9-]+$ ]]; then
-      xcrun notarytool log "$SUB_ID" --key "$ASC_KEY_PATH" --key-id "$ASC_KEY_ID" --issuer "$ASC_ISSUER_ID" "$WORK/notary-log.json" >/dev/null 2>&1 || true
+      xcrun notarytool log "$SUB_ID" --key "$ASC_KEY_PATH" --key-id "$ASC_KEY_ID" --issuer "$ASC_ISSUER_ID" "$WORK/notary-log-$2.json" >/dev/null 2>&1 || true
     fi
-    die "Apple did not accept the build (status: ${STATUS:-none}); the reasons are in $WORK/notary-log.json"
+    die "Apple did not accept the $2 (status: ${STATUS:-none}); the reasons are in $WORK/notary-log-$2.json"
   fi
-  say "notarized (submission $SUB_ID)"
+  say "notarized the $2 (submission $SUB_ID)"
+}
+
+STAPLED=false
+if [ "$NOTARIZE" = 1 ]; then
+  SUBMIT="$WORK/submit.zip"
+  ditto -c -k --keepParent "$APP" "$SUBMIT"
+  notarize "$SUBMIT" build
   xcrun stapler staple "$APP" || die "stapler could not staple the ticket to the app"
   xcrun stapler validate "$APP" || die "the stapled ticket does not validate"
   STAPLED=true
@@ -181,17 +191,30 @@ if [ "$NOTARIZE" = 1 ]; then
   codesign --verify --strict --deep "$APP" || die "the app no longer verifies after stapling"
 fi
 
-rm -f "$ZIP" "$ZIP.sha256" "$OUT/$BASE.manifest.json"
+rm -f "$ZIP" "$ZIP.sha256" "$DMG" "$DMG.sha256" "$OUT/$BASE.manifest.json"
 ditto -c -k --keepParent "$APP" "$ZIP"
 SHA="$(shasum -a 256 "$ZIP" | awk '{print $1}')"
 printf '%s  %s\n' "$SHA" "$(basename "$ZIP")" > "$ZIP.sha256"
+
+# The disk image, around the same stapled app. (release-cut.sh takes what is printed after this line as the reason when it fails.)
+say "making the disk image"
+bash "$HERE/scripts/make-dmg.sh" "$APP" "$DMG" "$ID" || die "could not make the disk image (see the line above)"
+if [ "$NOTARIZE" = 1 ]; then
+  notarize "$DMG" disk-image
+  xcrun stapler staple "$DMG" || die "stapler could not staple the ticket to the disk image"
+  xcrun stapler validate "$DMG" || die "the disk image's stapled ticket does not validate"
+  ASSESS="$(spctl --assess --type open --context context:primary-signature --verbose=2 "$DMG" 2>&1)" || die "Gatekeeper refuses the disk image: $ASSESS"
+  case "$ASSESS" in *"source=Notarized Developer ID"*) ;; *) die "Gatekeeper accepted the disk image but not as notarized Developer ID: $ASSESS" ;; esac
+fi
+DMGSHA="$(shasum -a 256 "$DMG" | awk '{print $1}')"
+printf '%s  %s\n' "$DMGSHA" "$(basename "$DMG")" > "$DMG.sha256"
 NOTARIZED="$([ "$NOTARIZE" = 1 ] && echo true || echo false)"
-M_VERSION="$VERSION" M_BUILD="$BUILD_NUM" M_SHA="$GIT_SHA" M_ZIP="$(basename "$ZIP")" M_ZIPSHA="$SHA" M_ARCH="$ARCH" \
+M_VERSION="$VERSION" M_BUILD="$BUILD_NUM" M_SHA="$GIT_SHA" M_ZIP="$(basename "$ZIP")" M_ZIPSHA="$SHA" M_DMG="$(basename "$DMG")" M_DMGSHA="$DMGSHA" M_ARCH="$ARCH" \
 M_ARCHS="$GOT_ARCHS" M_TEAM="$TEAM" M_NOTARIZED="$NOTARIZED" M_STAPLED="$STAPLED" node -e '
 const e = process.env
 const m = {
   app: "Talos.app", bundle_id: "app.talos.desktop", version: e.M_VERSION, build: e.M_BUILD, git_sha: e.M_SHA, source_sha: e.M_SHA,
-  zip: e.M_ZIP, sha256: e.M_ZIPSHA, arch: e.M_ARCH, slices: e.M_ARCHS.split(/\s+/).filter(Boolean), team_id: e.M_TEAM,
+  zip: e.M_ZIP, sha256: e.M_ZIPSHA, dmg: e.M_DMG, dmg_sha256: e.M_DMGSHA, arch: e.M_ARCH, slices: e.M_ARCHS.split(/\s+/).filter(Boolean), team_id: e.M_TEAM,
   hardened_runtime: true, notarized: e.M_NOTARIZED === "true", stapled: e.M_STAPLED === "true",
   built_at: new Date().toISOString(),
 }
@@ -199,6 +222,7 @@ process.stdout.write(JSON.stringify(m, null, 2) + "\n")' > "$OUT/$BASE.manifest.
 rm -rf "$WORK"
 say "zip:      $ZIP"
 say "sha256:   $SHA"
+say "image:    $DMG (for a new user: open it, drag Talos onto Applications)"
 say "manifest: $OUT/$BASE.manifest.json"
 say "team:     $TEAM ($GOT_ARCHS; notarized: $NOTARIZED)"
 say "install on another Mac, from its own clone: bash apps/desktop/scripts/install.sh --from-release <https url of the zip> --sha256 $SHA --team $TEAM"

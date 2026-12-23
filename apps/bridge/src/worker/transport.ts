@@ -3,6 +3,7 @@
 // no longer does (R0754), so an agent's session never needs the bridge key to speak. It says so in plain words instead. Its files and
 // pages go through the hub too (worker/hub-files.ts), so a thread session loads no key at all.
 import type { Frame } from '@talos-app/protocol'
+import { HeldSeen } from '../held-seen.ts'
 import type { HubClient } from '../hub/client.ts'
 import type { Logger } from '../log.ts'
 import {
@@ -41,7 +42,13 @@ export class WorkerTransport implements Transport {
     private readonly log: Logger,
     private readonly now: () => number,
     private readonly statusAckWaitMs = STATUS_ACK_WAIT_MS,
-  ) {}
+  ) {
+    // Main was restarting when the agent read: the hub hears of it on the next welcome (and keeps it itself while the relay is away)
+    this.seen = new HeldSeen((f) => hub.fire(f))
+    hub.onWelcome = () => this.seen.flush()
+  }
+
+  private readonly seen: HeldSeen
 
   /** The connection (by welcome count) on which the hub gave no word on a status: no more waiting for one there. */
   private deafHubOn = -1
@@ -76,7 +83,7 @@ export class WorkerTransport implements Transport {
   }
 
   sendEphemeral(frame: Frame): boolean {
-    return this.hub.fire(frame)
+    return this.seen.offer(frame)
   }
 
   async sendEphemeralChecked(frame: Frame): Promise<boolean> {

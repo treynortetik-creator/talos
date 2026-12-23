@@ -20,6 +20,13 @@ export const isFollowing = (el: { scrollHeight: number; scrollTop: number; clien
   el.scrollHeight - el.scrollTop - el.clientHeight <
   (FOLLOW_NEW_TEXT ? Math.max(NEAR_BOTTOM_PX, el.clientHeight) : NEAR_BOTTOM_PX)
 
+/**
+ * This close to the end, the status line under the last row is still whole in view: the timeline's room under it (pb-4, 16 px)
+ * and the line's own bottom padding (py-1, 4 px). Less than a line of text. Px at the default text size: both paddings are
+ * rem, so scale it by TEXT_SIZE_PERCENT.
+ */
+export const LINE_IN_VIEW_PX = 20
+
 /** Allow a row the owner expanded to settle in place for this long. */
 export const OWN_CHANGE_MS = 600
 

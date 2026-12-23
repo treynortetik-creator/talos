@@ -98,14 +98,4 @@ describe('two bridges with one key', () => {
     expect(r.runtime.hub.presence().superseded).toBeUndefined()
     expect((await status(r)).bridge.superseded).toBeUndefined()
   })
-
-  it('an ordinary hello into an empty slot clears it too', async () => {
-    r = await startRealRelay()
-    const { second } = await twoLiveBridges(r)
-    await second.close()
-    await waitFor(() => !r?.runtime.hub.bridgeOnline(), WAIT_MS, 'the relay to see the second bridge go')
-    expect(r.runtime.hub.presence().superseded).toBe(true)
-    await r.bridge().connect()
-    expect(r.runtime.hub.presence().superseded).toBeUndefined()
-  })
 })

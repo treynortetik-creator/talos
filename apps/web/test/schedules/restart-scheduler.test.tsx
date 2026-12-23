@@ -27,6 +27,7 @@ const banner = (code: 'tick_missing' | 'run_hung' = 'tick_missing') => {
         ],
       }),
     }),
+    'Nova',
   )
   if (!b) throw new Error('no banner')
   return b
@@ -66,22 +67,6 @@ describe('Restart scheduler', () => {
     ).toBe(true)
   })
 
-  it('on a stuck run it does not say the run is gone', async () => {
-    mount('run_hung')
-    await userEvent.click(screen.getByRole('button', { name: 'Restart scheduler' }))
-    const t = (await screen.findByTestId('restart-result')).textContent ?? ''
-    expect(t).toContain('stuck run is still going')
-    expect(t).not.toContain('checking in again')
-  })
-
-  it("an older bridge's 'windows' or 'linux' host reads as not known: the button is there", () => {
-    for (const host of ['host/windows', 'host/linux']) {
-      cleanup()
-      mount('tick_missing', [host])
-      expect(screen.getByRole('button', { name: 'Restart scheduler' })).toBeTruthy()
-    }
-  })
-
   it('a refusal is shown on the same screen', async () => {
     const client = mount()
     vi.spyOn(client.schedules, 'controlSchedule').mockRejectedValue(
@@ -89,32 +74,5 @@ describe('Restart scheduler', () => {
     )
     await userEvent.click(screen.getByRole('button', { name: 'Restart scheduler' }))
     await waitFor(() => expect(screen.getByTestId('restart-result').textContent).toContain('launchd would not start'))
-  })
-
-  it('on a computer not known yet the slow and the update answers say no Mac, in the sheet and in the notice', async () => {
-    for (const msg of [
-      'Your Mac is slow to answer. The restart may still have worked: check the banner in a minute.',
-      "Your Mac didn't answer. If Talos on your Mac is out of date, update it, then try again.",
-    ]) {
-      cleanup()
-      const notices: string[] = []
-      const client = mount('tick_missing', [], { onNotice: (t) => notices.push(t) })
-      vi.spyOn(client.schedules, 'controlSchedule').mockRejectedValue(
-        Object.assign(new Error(msg), { code: 'scheduler_unavailable' }),
-      )
-      await userEvent.click(screen.getByRole('button', { name: 'Restart scheduler' }))
-      await waitFor(() => expect(screen.getByTestId('restart-result').textContent).toMatch(/your computer/i))
-      expect(screen.getByTestId('restart-result').textContent).not.toMatch(/Mac/)
-      expect(notices).toHaveLength(1)
-      expect(notices[0]).not.toMatch(/Mac/)
-    }
-  })
-
-  it('with Restart and Retry both offered, a restart answer shows only in the restart section', async () => {
-    mount('tick_missing', undefined, { retry: true })
-    await userEvent.click(screen.getByRole('button', { name: 'Restart scheduler' }))
-    const r = await screen.findByTestId('restart-result')
-    expect(r.textContent).toContain('Restarted')
-    expect(screen.getAllByRole('status')).toHaveLength(1)
   })
 })

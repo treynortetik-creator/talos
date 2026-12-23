@@ -16,6 +16,7 @@
 //  * Every service or every phone refused: tried again after 1, 2, 4 and 8 minutes, then hourly while the wait is on.
 import {
   type AgentConfigT,
+  MAC_AWAY_GRACE_MS,
   NEEDS_YOU_USAGE_LIMIT,
   type PushIntent,
   type StatusNeedsYouT,
@@ -71,6 +72,8 @@ export class SessionWait {
   private running: Promise<void> | null = null
   private again = false
   private status: WorkersStatusT | undefined
+  /** The last status before the Mac went away, and when it went (for `latest`). */
+  private before: { status: WorkersStatusT; goneAt: number } | undefined
   /** Keys absent from the latest status, and since when (in memory: a relay restart only waits a little longer). */
   private missing = new Map<string, number>()
 
@@ -100,8 +103,21 @@ export class SessionWait {
 
   /** The bridge's latest `workers.status`, or undefined when the Mac went away. Looks at once. */
   update(status: WorkersStatusT | undefined): void {
+    if (status) this.before = undefined
+    else if (this.status) this.before = { status: this.status, goneAt: this.d.clock.now() }
     this.status = status
     void this.tick()
+  }
+
+  /**
+   * What each session waits on, for the icon number. A Mac that drops keeps its last status for MAC_AWAY_GRACE_MS, as the app's
+   * screens do, or until it sends the next: a push in that gap (a reply over HTTP, one just after the reconnect) would else
+   * take a wait off the icon that is still on, and nothing would put it back. The watcher itself never reads the kept one.
+   */
+  latest(): WorkersStatusT | undefined {
+    if (this.status || !this.before) return this.status
+    const away = this.d.clock.now() - this.before.goneAt
+    return away >= 0 && away < MAC_AWAY_GRACE_MS ? this.before.status : undefined
   }
 
   private arm(): void {

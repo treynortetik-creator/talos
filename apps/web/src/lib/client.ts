@@ -24,9 +24,11 @@ import type {
 import { createContext, createElement, type ReactNode, useContext, useEffect, useRef } from 'react'
 import { type StoreApi, useStore } from 'zustand'
 import { shallow } from 'zustand/shallow'
+import { bindAgentRestart } from '../features/agent-config/agentRestart.ts'
 import type { BrowserClient } from './browserClient.ts'
 import { bindMcpSignInClient } from './mcpSignInBinding.ts'
 import { initialSchedulesSlice, type SchedulesClient, type SchedulesSlice } from './schedulesClient.ts'
+import type { SecretClient } from './secretClient.ts'
 import type { TermClient } from './termClient.ts'
 import type { TraceClient } from './traceClient.ts'
 import type {
@@ -41,6 +43,7 @@ import type {
   SearchClient,
   SpeakClient,
   VoiceLocalClient,
+  WaitingClient,
 } from './v2Client.ts'
 
 /** Rejections the relay or the Mac would send as `error{code}`; clients and the fake throw this. */
@@ -106,6 +109,13 @@ export type ClientState = {
   unread: Record<string, number>
   /** The relay's read mark per thread (`ready.read_upto`, then what this device marked). Absent from an older relay. */
   readUpto?: Record<string, number>
+  /** When each thread was last used (ms), noted as a `catchup.reset` takes its rows away (lastUsed.ts). Persisted with the cache. */
+  lastUsed?: Record<string, number>
+  /**
+   * After a `catchup.reset`: the relay's time (ms) of the oldest frame it still had. What this device missed for good is older
+   * than that, in any thread. Null until that frame arrives. Persisted with the cache.
+   */
+  missedBefore?: number | null
   /**
    * The relay's clock minus this device's, in ms, as learned from the last `ready` (0 or absent: the same, or not known
    * yet). Card expiry times are the relay's and the Mac's, so anything that asks "has this card run out" adds this to
@@ -121,6 +131,8 @@ export type ClientState = {
   inboxCountOffsets?: RouteRes<'inboxList'>['counts']
   catchup: CatchupSummary | null
   lastSeq: number
+  /** Per thread, the seq of the last `catchup.snapshot` that replaced its rows: what the timeline knew about older rows is void then. */
+  windowCuts?: Record<string, number>
   /** The relay's newest seq at the last `ready` (0 before one). `lastSeq` stays 0 on a device that has not caught up. */
   serverSeq?: number
   /** The last inbox load skipped items ("Some mail was skipped: more than 200 messages arrived at once"). */
@@ -131,6 +143,14 @@ export type ClientState = {
   relayFeatures: string[]
   /** Counts the `ready` frames applied. A screen that must not decide on a cached snapshot waits for it to move. */
   readySeq?: number
+  /**
+   * From a `ready` that says the relay and this device differ until the last page of the catch-up. Until then `unread` counts rows that
+   * are not loaded, so an open thread must not mark itself read (Timeline). It stays through a dropped link and is saved with the cache,
+   * because those rows are still missing then; the next `ready` decides again. The relay sends no page when all that is new is for the
+   * Mac only: a ping goes out behind each ask and its pong ends the wait (`awaitCatchup`), and a screen that waits on it still does
+   * so for a moment, not for ever.
+   */
+  catchingUp?: boolean
   /** MCP Apps: the last durable `app.update` per view id (superseded / closed / revoked). Persisted with the cache. */
   appStates: Record<string, { state: 'superseded' | 'closed' | 'revoked'; reason?: string }>
 }
@@ -147,6 +167,8 @@ export type CardResolveInput = {
   choice?: number
   /** The owner's own words for a dialog card's free-text option (signed in the frame). */
   text?: string
+  /** Photos and files that go with that option's answer, with `text` or alone (signed in the frame; ASK_FILES_FEATURE). */
+  attachments?: AttachmentRefT[]
   /** A dialog card of several questions: one answer for each, in order (signed in the frame). */
   answers?: Array<{ choice: number; text?: string | undefined }>
   /**
@@ -235,8 +257,11 @@ export interface TalosClient {
    * Marks a thread read through the relay. With `needConnection` it does nothing and returns false when it could not be sent
    * (offline, or this device not pinned yet), so a row cannot look read while the relay still counts it unread. Without it
    * (reading a thread that is open) the badge clears at once and the mark goes out when the socket is back.
+   * A message above `upToSeq` stays unread. A webhook item above it does too when `unreadThen` is given: the thread's count
+   * at the moment `upToSeq` was taken. A menu passes it, for what arrives while it is open. An open thread leaves it out: it
+   * has no row for the item, and its badge would stick.
    */
-  markThreadRead(threadId: string, upToSeq: number, opts?: { needConnection?: boolean }): boolean
+  markThreadRead(threadId: string, upToSeq: number, opts?: { needConnection?: boolean; unreadThen?: number }): boolean
   /**
    * Marks a thread unread (D36) through the relay, the only place the read mark can go down. False when it could not be
    * sent (offline, or this device is not pinned yet): nothing changes on screen then.
@@ -277,6 +302,8 @@ export interface TalosClient {
   readonly agentsMd?: AgentsMdClient
   /** Tools the owner adds from the app (the Mac must list `mcp-added/1`). Absent on a client that cannot ask the Mac. */
   readonly mcpAdded?: McpAddedClient
+  /** Edits and withdraws messages the agent has not read (the Mac must list `waiting-messages/1`). Absent on a client that cannot ask the Mac. */
+  readonly waiting?: WaitingClient
   /** Which folders Memory's Notes show, picked in Settings. Absent on a client that cannot ask the Mac. */
   readonly memoryFolders?: MemoryFoldersClient
   /** Memory > Nyx: sign-in, search and open through the Mac (the Mac must list `nyx-read/1`). Absent on a client that cannot ask the Mac. */
@@ -285,6 +312,8 @@ export interface TalosClient {
   readonly voiceLocal?: VoiceLocalClient
   /** The bug reporter (Mac's versions and logs, and the signed post to the relay). Absent in a fake that does not model it. */
   readonly bugs?: BugReportClient
+  /** The private card for a password or key, and Settings' Saved keys. Absent on a client that cannot ask the Mac. */
+  readonly secret?: SecretClient
   /** The read-only terminal view of the agent's pane (piece 1 of the remote terminal). Absent on a client that cannot ask the Mac. */
   readonly term?: TermClient
   /** The Browser panel's calls: the agent's own browser on the Mac, live. Absent on a client that cannot ask the Mac. */
@@ -313,6 +342,7 @@ const ClientContext = createContext<TalosClient | null>(null)
 
 export function ClientProvider({ client, children }: { client: TalosClient; children?: ReactNode }) {
   useEffect(() => bindMcpSignInClient(client), [client])
+  useEffect(() => bindAgentRestart(client), [client])
   return createElement(ClientContext.Provider, { value: client }, children)
 }
 
@@ -321,6 +351,9 @@ export function useTalosClient(): TalosClient {
   if (!client) throw new Error('useTalosClient must be used inside <ClientProvider>')
   return client
 }
+
+/** The client, or null outside <ClientProvider>: for a part of the shell that also works without one. */
+export const useOptionalTalosClient = (): TalosClient | null => useContext(ClientContext)
 
 /**
  * Select a slice of client state. Return primitives or existing references; a selector that builds a new array or

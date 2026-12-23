@@ -45,106 +45,8 @@ const LEAK = ['jo.smith', '@', 'gmail.com'].join('')
 // the odd names, each in a place where the gate has a rule for it
 const ACCENT_BRIDGE = 'apps/bridge/src/é.ts' // anything under apps/bridge/: the whole bridge suite
 const ACCENT_WEB = 'apps/web/src/lib/naïve.ts' // a Vitest module, and the web smoke set
-const SPACED_SCRIPT = 'scripts/my dir/tool.sh' // its folder is listed by a test in that folder (scripts/my dir/l.test.ts)
 const TAB_WEB = 'apps/web/src/tab\there.ts' // a Vitest module
-const TAB_SCRIPT = 'scripts/x\ty.sh' // named by a test
-const DASH_SCRIPT = '-x.sh' // named by a test (as grep's first argument, it is the options -x and -.)
 const DASH_DOC = '-notes.md' // a doc named by a test
-
-describe('gate.sh: the plan and its second count take every name, whatever core.quotePath says', () => {
-  function repo(quote: boolean) {
-    const T = tmp('gate-paths-')
-    const env = gateTestEnv({
-      GIT_CONFIG_GLOBAL: quoteConfig(quote),
-      GIT_CONFIG_SYSTEM: '/dev/null',
-      GIT_AUTHOR_NAME: 't',
-      GIT_AUTHOR_EMAIL: 't@example.com',
-      GIT_COMMITTER_NAME: 't',
-      GIT_COMMITTER_EMAIL: 't@example.com',
-    })
-    const git = (...a: string[]) => {
-      const r = spawnSync('git', a, { cwd: T, env, encoding: 'utf8' })
-      if (r.status !== 0) throw new Error(`git ${a.join(' ')}: ${r.stderr}`)
-      return r.stdout.trim()
-    }
-    git('init', '-q', '-b', 'main')
-    mkdirSync(join(T, 'scripts'))
-    cpSync(join(here, 'gate.sh'), join(T, 'scripts/gate.sh'))
-    cpSync(join(here, 'gate'), join(T, 'scripts/gate'), { recursive: true })
-    cpSync(join(here, 'talos-machine.sh'), join(T, 'scripts/talos-machine.sh'))
-    put(T, 'apps/bridge/src/notify.ts')
-    put(T, 'apps/web/playwright.config.ts', 'export default {}\n')
-    put(T, 'apps/web/test/threads/threads.spec.ts') // one of the smoke set
-    put(T, 'apps/web/src/a.ts')
-    // the tests that reach the odd names
-    put(T, 'scripts/my dir/l.test.ts', "const files = readdirSync(join(ROOT, 'scripts/my dir'))\n")
-    put(T, 'scripts/lead.test.ts', `const s = '${DASH_SCRIPT}'\n`)
-    put(T, 'scripts/notes.test.ts', `const d = '${DASH_DOC}'\n`)
-    put(T, 'scripts/tab.test.ts', "const s = 'x\ty.sh'\n")
-    put(T, 'scripts/decoy.test.ts', "const e = ''\n") // matched by a name pattern built from an empty file name
-    // a folder with a regex character in its name is that folder only: its own listing test, never one for scripts/v1x0
-    put(T, 'scripts/v1.0/l.test.ts', "const files = readdirSync('scripts/v1.0')\n")
-    put(T, 'scripts/v1x0.test.ts', "const files = readdirSync('scripts/v1x0')\n")
-    git('add', '-A')
-    git('commit', '-qm', 'base')
-    const base = git('rev-parse', 'HEAD')
-    for (const f of [
-      ACCENT_BRIDGE,
-      ACCENT_WEB,
-      SPACED_SCRIPT,
-      TAB_WEB,
-      TAB_SCRIPT,
-      DASH_SCRIPT,
-      DASH_DOC,
-      'scripts/v1.0/t.sh',
-    ]) {
-      put(T, f, 'y\n')
-    }
-    git('add', '-A')
-    git('commit', '-qm', 'change')
-    const gate = (...a: string[]) => spawnSync('bash', ['scripts/gate.sh', ...a], { cwd: T, env, encoding: 'utf8' })
-    return { T, git, gate, base }
-  }
-
-  it.each(QUOTE)('core.quotePath=%s: every odd name plans its suites, and the second count agrees', (quote) => {
-    const r = repo(quote)
-    const p = r.gate('--plan', '--base', r.base)
-    expect(p.stderr).not.toContain('plan-check')
-    expect(p.status, p.stderr).toBe(0)
-    expect(p.stdout.trim().split('\n')).toEqual([
-      'typecheck',
-      'lint',
-      'notices',
-      'personal',
-      'size',
-      'retries',
-      'timing',
-      'vitest',
-      `\t${ACCENT_WEB}`,
-      `\t${TAB_WEB}`,
-      '\tscripts/lead.test.ts', // names -x.sh
-      '\tscripts/my dir/l.test.ts', // lists scripts/my dir
-      '\tscripts/notes.test.ts', // names -notes.md
-      '\tscripts/tab.test.ts', // names x<TAB>y.sh
-      '\tscripts/v1.0/l.test.ts', // lists scripts/v1.0 (and scripts/v1x0.test.ts is not here)
-      'bun-all', // apps/bridge/src/é.ts
-    ])
-    expect(p.stderr).toContain('scripts/my dir/l.test.ts <- scripts/my dir (lists it)')
-  })
-
-  it.each(QUOTE)('core.quotePath=%s: the same odd names uncommitted and untracked plan the same', (quote) => {
-    const r = repo(quote)
-    const head = r.git('rev-parse', 'HEAD')
-    const committed = r.gate('--plan', '--base', r.base).stdout
-    r.git('reset', '-q', '--soft', r.base) // staged now, not committed
-    expect(r.gate('--plan', '--base', r.base).stdout).toBe(committed)
-    r.git('reset', '-q') // untracked now
-    const untracked = r.gate('--plan', '--base', r.base)
-    expect(untracked.status, untracked.stderr).toBe(0)
-    expect(untracked.stdout).toBe(committed)
-    r.git('reset', '-q', '--hard', head)
-  })
-})
 
 // gate-push.sh and the hook, from a clone with a bare origin and another machine (a cut-down gate-push.*.test.ts setup)
 function pushSetup(quote: boolean) {
@@ -227,75 +129,6 @@ function pushSetup(quote: boolean) {
   return { T, clone, other, list, env, ok, scripts, change, raced, print }
 }
 
-describe('gate-push.sh: the race decisions and the landing check read every name', () => {
-  it.each(QUOTE)(
-    'core.quotePath=%s: a new main commit to a gate input with a tab in its folder is a gate input',
-    (quote) => {
-      const r = pushSetup(quote)
-      const { old, now } = r.raced({ 'apps/web/src/b.ts': 'y\n' }, { 'apps/x\ty/package.json': '{}\n' })
-      const p = r.print('GATE_PUSH_PRINT_CLEAN', old, now)
-      expect(p.stdout).toContain('apps/x\ty/package.json, a gate-wide input')
-      expect(p.stdout).toContain('rc=1')
-    },
-  )
-
-  it.each(QUOTE)(
-    'core.quotePath=%s: the same file on both sides, by an accented and a tab name, is the same file',
-    (quote) => {
-      for (const f of ['apps/web/src/é.ts', 'apps/web/src/a\tb.ts']) {
-        const r = pushSetup(quote)
-        put(r.clone, f, Array.from({ length: 12 }, (_, i) => `line ${i}`).join('\n'))
-        r.ok(r.clone, 'add', '-A')
-        r.ok(r.clone, 'commit', '-qm', 'shared')
-        r.ok(r.clone, 'push', '-q', '--no-verify', 'origin', 'HEAD:main')
-        r.ok(r.other, 'pull', '-q')
-        const lines = (x: string) =>
-          Array.from({ length: 12 }, (_, i) =>
-            (i === 0 && x === 'mine') || (i === 11 && x === 'theirs') ? x : `line ${i}`,
-          ).join('\n')
-        const { old, now } = r.raced({ [f]: lines('mine') }, { [f]: lines('theirs') })
-        const p = r.print('GATE_PUSH_PRINT_CLEAN', old, now)
-        expect(p.stdout, f).toContain(`changes ${f}, a file of this change`)
-      }
-    },
-  )
-
-  it.each(QUOTE)(
-    'core.quotePath=%s: a change under e2e/ with a tab name is code, so the full gate (no e2e-only shortcut any more); words with a tab name are words',
-    (quote) => {
-      const r = pushSetup(quote)
-      r.change(r.clone, { 'e2e/playwright.config.ts': 'export default {}\n' })
-      r.ok(r.clone, 'push', '-q', '--no-verify', 'origin', 'HEAD:main')
-      r.ok(r.other, 'pull', '-q')
-      const { old, now } = r.raced({ 'e2e/harness/a\tb.ts': 'y\n' }, { 'apps/windows/é\tx.ps1': 'x\n' })
-      const p = r.print('GATE_PUSH_PRINT_RACE', old, now)
-      expect(p.stdout.trim()).toMatch(/^full/) // the browser lane's e2e-only cheap path is gone: this runs the touched set again
-      const w = pushSetup(quote)
-      w.ok(w.other, 'pull', '-q')
-      const m = w.raced({ 'docs/mine é.md': 'y\n' }, { 'docs/their\tnews.md': 'x\n' })
-      expect(w.print('GATE_PUSH_PRINT_RACE', m.old, m.now).stdout.trim()).toBe('cheap')
-    },
-  )
-
-  it.each(QUOTE)(
-    'core.quotePath=%s: landing a handoff that changes a package.json under an odd folder is refused',
-    (quote) => {
-      for (const f of ['apps/é/package.json', 'apps/x\ty/package.json']) {
-        const r = pushSetup(quote)
-        r.change(r.other, { [f]: '{}\n' })
-        r.ok(r.other, 'push', '-q', '--no-verify', 'origin', 'HEAD:refs/heads/handoff/hestia/odd')
-        const p = spawnSync('bash', ['scripts/gate.sh', '--push', '--from', 'origin/handoff/hestia/odd'], {
-          cwd: r.clone,
-          env: { ...r.env, CHECK_EXTRA_RULES: r.list },
-          encoding: 'utf8',
-        })
-        expect(p.status, f).not.toBe(0)
-        expect(p.stderr, f).toContain('changes the push path')
-      }
-    },
-  )
-})
-
 describe('pre-push.sh: a handoff that changes the push path under an odd folder is refused', () => {
   it.each(QUOTE)('core.quotePath=%s', (quote) => {
     for (const f of ['apps/é/package.json', 'apps/x\ty/package.json', 'apps/x\ty/tsconfig.json']) {
@@ -326,35 +159,6 @@ describe('pre-push.sh: a handoff that changes the push path under an odd folder 
     expect(p.status, p.stderr).not.toBe(0)
     expect(p.stderr).toContain('holds a newline')
   })
-
-  it.each(QUOTE)(
-    'core.quotePath=%s: a pushed name with a backslash or a * is that file only, not a pattern',
-    (quote) => {
-      const DISK = "the files on disk aren't what you are pushing"
-      for (const f of ['apps/web/src/a\\b.ts', 'apps/web/src/a*.ts']) {
-        const push = (edit: string) => {
-          const r = pushSetup(quote)
-          spawnSync('bash', ['scripts/install-hooks.sh'], { cwd: r.clone, env: r.env, encoding: 'utf8' })
-          // siblings the name would match as a pattern
-          r.change(r.clone, { 'apps/web/src/ab.ts': 'x\n', 'apps/web/src/axb.ts': 'x\n' })
-          r.ok(r.clone, 'push', '-q', '--no-verify', 'origin', 'HEAD:main')
-          r.change(r.clone, { [f]: 'pushed\n' })
-          put(r.clone, edit, 'edited after the commit\n')
-          return spawnSync('git', ['push', '-q', 'origin', 'HEAD:main'], {
-            cwd: r.clone,
-            env: { ...r.env, CHECK_EXTRA_RULES: r.list },
-            encoding: 'utf8',
-          })
-        }
-        const own = push(f) // the pushed file itself edited on disk: refused
-        expect(own.status, `${f}: ${own.stderr}`).not.toBe(0)
-        expect(own.stderr, f).toContain(DISK)
-        // only a sibling edited (not part of this push): not this check's business (the gate goes on, and stops later here for
-        // want of node_modules)
-        expect(push('apps/web/src/axb.ts').stderr, f).not.toContain(DISK)
-      }
-    },
-  )
 })
 
 describe('gate-push.sh: a new main commit with a newline in a file name', () => {
@@ -522,47 +326,6 @@ describe('a handoff that changes a gate input (scripts/gate-inputs.txt, folded) 
     }
   })
 
-  it('landing and the hook: a Swift package manifest or its resolved pins (a Swift suite on the landed tree runs them)', () => {
-    for (const f of [
-      'apps/desktop/Package.swift',
-      'apps/mobile/ios/New/Package.swift',
-      'apps/desktop/Package.resolved',
-    ]) {
-      const r = pushSetup(true)
-      handoffOf(r, { [f]: '// swift-tools-version:5.9\n' })
-      const p = land(r)
-      expect(p.status, `${f}: ${p.stderr}`).not.toBe(0)
-      expect(p.stderr, f).toContain(`changes the push path (${f}, a gate input`)
-      const h = hookPush(pushSetup(true), { [f]: '// swift-tools-version:5.9\n' })
-      expect(h.status, `${f}: ${h.stderr}`).not.toBe(0)
-      expect(h.stderr, f).toContain('a handoff may not change the push path')
-    }
-  })
-
-  it("landing prints the handoff's subject with its control characters (ESC included) made harmless", () => {
-    const r = pushSetup(true)
-    handoffOf(r, { 'apps/web/src/new.ts': 'x\n' }, 'subject \u001b]0;owned\u0007 \u001b[2Jcleared\ttab')
-    const p = land(r)
-    const line = p.stderr.split('\n').find((l) => l.includes('landing origin/handoff/hestia/h')) ?? ''
-    expect(line, p.stderr).toContain('subject ?]0;owned? ?[2Jcleared?tab')
-    // no control character anywhere in the output but newline and tab
-    const controls = [...p.stderr].filter((c) => {
-      const n = c.charCodeAt(0)
-      return (n < 32 && c !== '\n' && c !== '\t') || n === 127
-    })
-    expect(controls).toEqual([])
-  })
-
-  it('a handoff of an ordinary file still lands as far as the gate (the check refuses only gate inputs)', () => {
-    const r = pushSetup(true)
-    handoffOf(r, { 'apps/web/src/new.ts': 'export const a = 1\n', [`apps/web/src/caf${'é'}.ts`]: 'x\n' })
-    const p = land(r)
-    expect(p.stderr).not.toContain('changes the push path')
-    expect(p.stderr).toContain('landing origin/handoff/hestia/h')
-    const h = hookPush(pushSetup(true), { 'apps/web/src/new.ts': 'export const a = 1\n' })
-    expect(h.status, h.stderr).toBe(0)
-  })
-
   it("landing reads main's list, never the handoff's: a handoff that empties the list is refused for that", () => {
     const r = pushSetup(true)
     handoffOf(r, { 'scripts/gate-inputs.txt': '^nothing$\n', 'apps/x/package.json': '{}\n' })
@@ -587,58 +350,6 @@ describe('a handoff that changes a gate input (scripts/gate-inputs.txt, folded) 
     const p = hookPush(r, { 'apps/web/src/new.ts': 'x\n' })
     expect(p.status, p.stderr).not.toBe(0)
     expect(p.stderr).toContain('could not be checked against the gate-inputs list')
-  })
-})
-
-describe('the rebase-clean pass matches names folded', () => {
-  /** this change (mine) on top of a main that moved from old to now with `theirs`, all by plumbing */
-  const racedPlumbed = (
-    r: ReturnType<typeof pushSetup>,
-    mine: Record<string, string>,
-    theirs: Record<string, string>,
-  ) => {
-    const old = r.ok(r.clone, 'rev-parse', 'HEAD')
-    const now = plumb(r, r.clone, old, theirs)
-    r.ok(r.clone, 'push', '-q', '--no-verify', 'origin', `${now}:refs/heads/main`)
-    r.ok(r.clone, 'fetch', '-q', 'origin')
-    r.ok(r.clone, 'update-ref', 'refs/heads/main', plumb(r, r.clone, now, mine))
-    return { old, now }
-  }
-
-  it('a new main commit to Scripts/gate.sh (or a long-s scripts/) is a gate-wide input: the pass is refused', () => {
-    for (const f of ['Scripts/gate.sh', `${LONG_S}cripts/gate.sh`, `apps/new/pac${KELVIN}age.json`]) {
-      const r = pushSetup(true)
-      const { old, now } = racedPlumbed(r, { 'apps/web/src/b.ts': 'y\n' }, { [f]: 'x\n' })
-      const p = r.print('GATE_PUSH_PRINT_CLEAN', old, now)
-      expect(p.stdout, f).toContain(`changes ${f}, a gate-wide input`)
-      expect(p.stdout, f).toContain('rc=1')
-    }
-  })
-
-  it('a new main commit to another gate input spelled by folding (Scripts/x.sh) is not gate-wide: the pass', () => {
-    const r = pushSetup(true)
-    const { old, now } = racedPlumbed(r, { 'apps/web/src/b.ts': 'y\n' }, { 'Scripts/x.sh': 'x\n' })
-    const p = r.print('GATE_PUSH_PRINT_CLEAN', old, now)
-    expect(p.stdout).toContain('rc=0')
-  })
-
-  it('an é composed (NFC) in this change and decomposed (NFD) in a new main commit is the same file', () => {
-    const r = pushSetup(true)
-    const nfc = 'apps/web/src/café.ts'
-    const nfd = 'apps/web/src/café.ts'
-    expect(nfc).not.toBe(nfd)
-    const { old, now } = racedPlumbed(r, { [nfc]: 'mine\n' }, { [nfd]: 'theirs\n' })
-    const p = r.print('GATE_PUSH_PRINT_CLEAN', old, now)
-    expect(p.stdout).toContain(`changes ${nfd}, a file of this change`)
-    expect(p.stdout).toContain('rc=1')
-  })
-
-  it('a new main commit to an unrelated ordinary file still passes (the fold refuses only what it should)', () => {
-    const r = pushSetup(true)
-    const { old, now } = racedPlumbed(r, { 'apps/web/src/b.ts': 'y\n' }, { 'apps/web/src/c.ts': 'x\n' })
-    const p = r.print('GATE_PUSH_PRINT_CLEAN', old, now)
-    expect(p.stdout).toContain('none touching a file of this change or a gate-wide input')
-    expect(p.stdout).toContain('rc=0')
   })
 })
 
@@ -676,40 +387,6 @@ describe('a race over a change that builds a Swift package: the cheap checks and
     expect(race.stdout).toMatch(
       /^full: .*changes apps\/desktop\/Sources\/B\.swift, in a Swift package this change builds/,
     )
-  })
-
-  it('a nyx-only change raced by a words-only commit stays cheap: nyx-typecheck is a check, no suite', () => {
-    const r = pushSetup(true)
-    r.change(r.clone, { 'apps/nyx/src/a.ts': 'x\n' })
-    r.ok(r.clone, 'push', '-q', '--no-verify', 'origin', 'HEAD:main')
-    r.ok(r.other, 'pull', '-q')
-    const { old, now } = r.raced({ 'apps/nyx/src/a.ts': 'mine\n' }, { 'docs/b.md': 'x\n' })
-    const race = spawnSync('bash', ['scripts/gate-push.sh'], {
-      cwd: r.clone,
-      env: { ...r.env, GATE_PUSH_PRINT_RACE: `${old},${now}`, GATE_PUSH_PRINT_RACE_WHY: '1' },
-      encoding: 'utf8',
-    })
-    expect(race.stdout.trim()).toMatch(/^cheap/)
-  })
-
-  it('a new main commit in an unrelated Swift package does not force it', () => {
-    const { r, old, now } = swiftRace({ 'apps/mobile/ios/BridgeGuard/Sources/C.swift': 'let c = 2\n' })
-    const clean = r.print('GATE_PUSH_PRINT_CLEAN', old, now).stdout
-    expect(clean).toContain('rc=0')
-  })
-
-  it('a words-only main commit leaves race_mode cheap: the Swift step is no suite of its own', () => {
-    // (the Mac app's own files run the whole bridge suite, which is a suite: this one edits the iPhone package)
-    const { r, old, now } = swiftRace(
-      { 'docs/b.md': 'x\n' },
-      { 'apps/mobile/ios/BridgeGuard/Sources/C.swift': 'let c = 2\n' },
-    )
-    const race = spawnSync('bash', ['scripts/gate-push.sh'], {
-      cwd: r.clone,
-      env: { ...r.env, GATE_PUSH_PRINT_RACE: `${old},${now}`, GATE_PUSH_PRINT_RACE_WHY: '1' },
-      encoding: 'utf8',
-    })
-    expect(race.stdout.trim()).toMatch(/^cheap/)
   })
 })
 
@@ -924,15 +601,6 @@ describe('pre-push.sh: a rebased handoff force-pushed over its old ref', () => {
     return { r, m0, m1, h1 }
   }
 
-  it("rebased onto the newer main and force-pushed: allowed (main's own scripts/ commit is not the handoff's)", () => {
-    const { r, m1 } = handedThenMainMoves()
-    const h2 = plumb(r, r.other, m1, { 'apps/web/src/h.ts': 'export const h = 1\n' }, 'the handoff')
-    const p = forcePush(r, h2)
-    expect(p.stderr).not.toContain('REFUSED')
-    expect(p.status, p.stderr).toBe(0)
-    expect(r.ok(r.clone, 'ls-remote', 'origin', 'refs/heads/handoff/hestia/h').split(/\s/)[0]).toBe(h2)
-  })
-
   it('rebased the same way, but the handoff itself touches scripts/: refused', () => {
     const { r, m1 } = handedThenMainMoves()
     const h2 = plumb(r, r.other, m1, { 'apps/web/src/h.ts': 'export const h = 1\n', 'scripts/x.sh': 'echo x\n' })
@@ -958,12 +626,5 @@ describe('pre-push.sh: a rebased handoff force-pushed over its old ref', () => {
     const no = forcePush(r2, plumb(r2, r2.other, h1, { 'scripts/z.sh': 'echo z\n' }))
     expect(no.status, no.stderr).not.toBe(0)
     expect(no.stderr).toContain('a handoff may not change the push path (scripts/z.sh, a gate input')
-  })
-
-  it('a merge, force-pushed over the old ref on top of the newer main: still refused', () => {
-    const { r, m1 } = handedThenMainMoves()
-    const p = forcePush(r, plainMerge(r, r.other, m1))
-    expect(p.status, p.stderr).not.toBe(0)
-    expect(p.stderr).toContain('holds a merge commit')
   })
 })

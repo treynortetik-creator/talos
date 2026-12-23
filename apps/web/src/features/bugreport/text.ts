@@ -51,6 +51,7 @@ export const BUG_TEXT = {
   unavailable: 'Not available from this Mac yet',
   captureFailed: "Couldn't take a picture of this screen. You can still send the report without one.",
   noPicture: 'No screenshot',
+  noChatPicture: 'There is no picture of your last chat. You can add one.',
   capturing: 'Getting the screen…',
   /** WebKit (the iPhone app, Safari, the Mac app) cannot read back a drawn page, so no picture was attempted. */
   captureUnsupported:

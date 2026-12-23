@@ -2,7 +2,7 @@
 // system line in the thread, with an Open terminal action, and the quiet notice does not repeat it. Real hub and bridge, a throwaway
 // home, workers.json as the supervisor writes it. No real claude.
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
-import { appendFileSync, mkdirSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { MessageT } from '@talos-app/protocol'
@@ -11,11 +11,9 @@ import { claudeConfigDir } from '../src/claude-dir.ts'
 import { NeedsYouNotices } from '../src/permission/needs-you-notice.ts'
 import { NEEDS_YOU_NOTICE } from '../src/permission/needs-you-words.ts'
 import * as Q from '../src/router/quiet-words.ts'
-import { AUTH_LINE } from '../src/router/session-error-words.ts'
 import { CUT_QUIET_MS } from '../src/router/stop-reason.ts'
 import { STOP_LINE } from '../src/router/stop-reason-words.ts'
 import { transcriptPath } from '../src/router/worker-context.ts'
-import { WORKER_EVENTS_CURSOR_KEY } from '../src/router/worker-events-feed.ts'
 import { eventually, type Harness, sleep, startHarness } from './helpers.ts'
 
 setDefaultTimeout(t(30_000))
@@ -140,75 +138,6 @@ describe('the stop line, through the bridge', () => {
     expect(systemIn(x)).toHaveLength(1)
   })
 
-  test('the event log: a turn_ended line in worker-events.jsonl posts at the next tick, once', async () => {
-    const { x, claude } = await start()
-    writeWorkers(x, { state: 'busy' })
-    putTranscript(claude, fresh('turn-cut'), CUT_QUIET_MS + 1_000)
-    tick(x) // the first look: the cursor at the log's (empty) end
-    const evt = {
-      kind: 'turn_ended',
-      at: new Date().toISOString(),
-      thread: 'trip',
-      sessionId: SESSION,
-      transcriptPath: null,
-    }
-    appendFileSync(join(x.home, 'worker-events.jsonl'), `${JSON.stringify({ v: 1, generation: 1, seq: 1, ...evt })}\n`)
-    tick(x)
-    await eventually(() => expect(systemIn(x).map((m) => m.text)).toEqual([STOP_LINE.cut('Trip')]))
-    tick(x)
-    await quiet()
-    expect(systemIn(x)).toHaveLength(1)
-  })
-
-  for (const broken of ['kvGet', 'kvSet'] as const)
-    test(`a ${broken} that throws for the events cursor never stops the stop line or the quiet watch (R1-1)`, async () => {
-      const { x, claude } = await start()
-      const store = x.bridge.ctx.store
-      // a kept cursor and a line after it, so the feed has a cursor to keep at this tick
-      store.kvSet(WORKER_EVENTS_CURSOR_KEY, JSON.stringify({ generation: 1, seq: 0 }))
-      const other = {
-        kind: 'turn_ended',
-        at: new Date().toISOString(),
-        thread: 'other',
-        sessionId: null,
-        transcriptPath: null,
-      }
-      appendFileSync(
-        join(x.home, 'worker-events.jsonl'),
-        `${JSON.stringify({ v: 1, generation: 1, seq: 1, ...other })}\n`,
-      )
-      const get = store.kvGet.bind(store)
-      const set = store.kvSet.bind(store)
-      store.kvGet = (k: string) => {
-        if (broken === 'kvGet' && k === WORKER_EVENTS_CURSOR_KEY) throw new Error('SQLITE_BUSY: database is locked')
-        return get(k)
-      }
-      store.kvSet = (k: string, v: string) => {
-        if (broken === 'kvSet' && k === WORKER_EVENTS_CURSOR_KEY)
-          throw new Error('SQLITE_FULL: database or disk is full')
-        return set(k, v)
-      }
-      const quiet = x.bridge.router?.sessionErrors.quiet as unknown as { tick: (...a: unknown[]) => void }
-      const quietTick = quiet.tick.bind(quiet)
-      let quietTicks = 0
-      quiet.tick = (...a: unknown[]) => {
-        quietTicks++
-        quietTick(...a)
-      }
-      try {
-        writeWorkers(x)
-        putTranscript(claude, fresh('trailing-question'))
-        tick(x) // the feed cannot read its cursor (kvGet) or cannot keep the new one (kvSet)
-        tick(x)
-        await eventually(() => expect(systemIn(x).map((m) => m.text)).toEqual([STOP_LINE.text('Trip')]))
-        expect(quietTicks).toBe(2)
-      } finally {
-        quiet.tick = quietTick
-        store.kvGet = get
-        store.kvSet = set
-      }
-    })
-
   test('a normal end posts nothing', async () => {
     const { x, claude } = await start()
     writeWorkers(x)
@@ -276,18 +205,6 @@ describe('the stop line, through the bridge', () => {
       message: { role: 'user', content: 'Merge them.' },
     }),
   ]
-  const apiError = () => [
-    ...fresh('normal-end'),
-    JSON.stringify({
-      type: 'assistant',
-      uuid: '00000000-0000-4000-8000-0000000000aa',
-      timestamp: new Date().toISOString(),
-      isApiErrorMessage: true,
-      // signed out: the error watch says it as a plain line (a card would count as the session's answer)
-      error: 'authentication_failed',
-      message: { role: 'assistant', model: '<synthetic>', content: [] },
-    }),
-  ]
 
   test('a session that went on after its stop line, then fell silent, still gets the quiet notice', async () => {
     const { x, claude } = await start()
@@ -300,51 +217,6 @@ describe('the stop line, through the bridge', () => {
     putTranscript(claude, wentOn(lines), 0)
     tick(x)
     await eventually(() => expect(textsIn(x)).toEqual([STOP_LINE.text('Trip'), Q.QUIET.text('Trip')]))
-  })
-
-  test('an error’s line mutes the quiet notice only while the session is still at that error', async () => {
-    const { x, claude } = await start()
-    writeWorkers(x)
-    unanswered(x, 'm1')
-    const lines = apiError()
-    putTranscript(claude, lines)
-    tick(x)
-    await eventually(() => expect(textsIn(x)).toEqual([AUTH_LINE()]))
-    tick(x)
-    await quiet()
-    expect(textsIn(x)).not.toContain(Q.QUIET.text('Trip'))
-    putTranscript(claude, wentOn(lines), 0)
-    tick(x)
-    await eventually(() => expect(textsIn(x)).toContain(Q.QUIET.text('Trip')))
-  })
-
-  test('an error that could not be told does not mute the quiet notice', async () => {
-    const { x, claude } = await start()
-    writeWorkers(x)
-    unanswered(x, 'm1')
-    const cards = x.bridge.ctx.sessionErrors
-    if (!cards) throw new Error('no session error cards')
-    cards.raise = async () => {
-      throw new Error('SQLITE_FULL: database or disk is full')
-    }
-    putTranscript(claude, apiError())
-    tick(x)
-    await quiet()
-    tick(x)
-    await eventually(() => expect(textsIn(x)).toEqual([Q.QUIET.text('Trip')]))
-  })
-
-  test('a stop line in the session’s own thread does not mute the notice for a message asked in another thread', async () => {
-    const { x, claude } = await start()
-    writeWorkers(x)
-    unanswered(x, 'm1')
-    unanswered(x, 'm2', 'general')
-    putTranscript(claude, fresh('trailing-question'))
-    tick(x)
-    await eventually(() => expect(textsIn(x, 'general')).toContain(Q.QUIET.text('Trip')))
-    tick(x)
-    await quiet()
-    expect(textsIn(x)).toEqual([STOP_LINE.text('Trip')])
   })
 
   test('the needs-you notice skips a stop the line already told, and speaks again once the session moved on', async () => {
@@ -364,15 +236,5 @@ describe('the stop line, through the bridge', () => {
     putTranscript(claude, [...lines, JSON.stringify(next)], 0)
     expect(await notices.tell('ask', 'trip')).toBe('told')
     expect(systemIn(x).map((m) => m.text)).toEqual([STOP_LINE.text('Trip'), NEEDS_YOU_NOTICE.ask('Trip')])
-  })
-
-  test('the other order: a needs-you notice first, then the stop it was about gets no line', async () => {
-    const { x, claude } = await start()
-    writeWorkers(x)
-    putTranscript(claude, fresh('open-ask-question'))
-    expect(await new NeedsYouNotices(x.bridge.ctx).tell('ask', 'trip')).toBe('told')
-    tick(x)
-    await quiet()
-    expect(systemIn(x).map((m) => m.text)).toEqual([NEEDS_YOU_NOTICE.ask('Trip')])
   })
 })

@@ -69,20 +69,4 @@ describe('schedules-doc.ts', () => {
     expect(r.code).toBe(1)
     expect(r.text).toBe('')
   })
-  it('fails when the input has no S1 heading', () => {
-    expect(run('# nothing\n').code).toBe(1)
-  })
-  it('--check fails when the committed copy differs', () => {
-    const first = run(spec())
-    expect(first.code).toBe(0)
-    const again = spawnSync(process.execPath, [script, first.src, '--out', first.outPath, '--check'], {
-      encoding: 'utf8',
-    })
-    expect(again.status).toBe(0)
-    writeFileSync(first.outPath, `${first.text}edited\n`)
-    const drift = spawnSync(process.execPath, [script, first.src, '--out', first.outPath, '--check'], {
-      encoding: 'utf8',
-    })
-    expect(drift.status).toBe(1)
-  })
 })

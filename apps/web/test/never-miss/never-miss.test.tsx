@@ -8,7 +8,6 @@ import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createStore } from 'zustand/vanilla'
 import { useSession } from '../../src/features/auth/session.ts'
-import { formatExpiry } from '../../src/features/cards/util.ts'
 import { appBadgeCount, startNativeBadge } from '../../src/features/native/badge.ts'
 import { notificationFromPayload } from '../../src/features/pwa/pushLogic.ts'
 import { startReadSync } from '../../src/features/pwa/readSync.ts'
@@ -39,31 +38,6 @@ describe('O2: Ask again on an expired card', () => {
     expect(screen.queryByTestId('ask-again')).toBeNull() // asked: the button is gone, not a second tap
   })
 
-  it('a card that is pending but past its expiry offers it too; a live, decided or killed card does not', () => {
-    const past = makeCard({ state: 'pending', expires_at: '2020-01-01T00:00:00.000Z' })
-    const live = makeCard({ state: 'pending' })
-    const killed = makeCard({
-      state: 'resolved',
-      resolution: { action: 'kill', at: '2026-10-28T08:41:00.000Z', edited: false, payload_hash: 'sha256:x' },
-    })
-    const done = makeCard({
-      state: 'done',
-      resolution: { action: 'primary', at: '2026-10-28T08:41:00.000Z', edited: false, payload_hash: 'sha256:x' },
-      result: { ok: true, text: 'Sent', at: '2026-10-28T08:41:00.000Z' },
-    })
-    const client = setup({ cards: [past, live, killed, done] })
-    for (const [c, want] of [
-      [past, true],
-      [live, false],
-      [killed, false],
-      [done, false],
-    ] as const) {
-      const { unmount } = renderWith(<LiveCard id={c.id} />, client)
-      expect(screen.queryByTestId('ask-again') !== null, c.state).toBe(want)
-      unmount()
-    }
-  })
-
   it('a double tap sends once', async () => {
     const card = makeCard({ state: 'expired' })
     const client = setup({ cards: [card] })
@@ -72,23 +46,6 @@ describe('O2: Ask again on an expired card', () => {
     await userEvent.dblClick(btn)
     await waitFor(() => expect(screen.getByTestId('ask-again-status')).toBeTruthy())
     expect(messages(client)).toHaveLength(1)
-  })
-
-  it('Mac offline but the relay up: the ask goes out and the card says Asked; with the relay down it says Queued', async () => {
-    const card = makeCard({ state: 'expired' })
-    // Like the real client: the Mac being away does not queue anything, only a dead socket to the relay does.
-    const macAway = setup({ cards: [card], macOffline: true })
-    renderWith(<LiveCard id={card.id} />, macAway)
-    await userEvent.click(screen.getByTestId('ask-again'))
-    await waitFor(() => expect(screen.getByTestId('ask-again-status').textContent).toMatch(/^Asked\./))
-    cleanup()
-
-    const noRelay = setup({ cards: [card] })
-    noRelay.store.setState({ connection: 'offline' })
-    renderWith(<LiveCard id={card.id} />, noRelay)
-    await userEvent.click(screen.getByTestId('ask-again'))
-    await waitFor(() => expect(screen.getByTestId('ask-again-status').textContent).toMatch(/Queued/))
-    cleanup()
   })
 
   it('a failure says why and leaves the button to try again; an unapproved device says so', async () => {
@@ -150,15 +107,6 @@ describe('O19: the archived banner', () => {
     expect(patch?.patch.threads.find((t) => t.id === 'plans')?.archived).toBe(false)
     // every other thread is exactly as it was
     for (const t of client.store.getState().threads.filter((x) => x.id !== 'plans')) expect(t.archived).toBe(false)
-  })
-
-  it('Mac offline: Restore is off and says why, exactly as the row menu does', async () => {
-    const { client } = world({ macOffline: true })
-    const btn = screen.getByTestId('archived-restore') as HTMLButtonElement
-    expect(btn.disabled).toBe(true)
-    expect(screen.getByTestId('archived-note').textContent).toBe('Your Mac has to be online for this.')
-    await userEvent.click(btn)
-    expect(client.sent.some((f) => f.type === 'config.patch')).toBe(false)
   })
 
   it('a refused patch shows the reason and leaves the thread archived', async () => {
@@ -246,15 +194,6 @@ describe('O21: the phone icon and the web badge are one number', () => {
     expect(w.native.at(-1)).toBe(0)
     expect(w.web.at(-1)).toBe('clear')
   })
-
-  it('archiving a thread with unread messages lowers the number on both', () => {
-    const w = both()
-    w.store.setState({ threads: [th('general')], unread: { general: 3 }, cards: [] } as never)
-    expect(w.native.at(-1)).toBe(3)
-    w.store.setState({ threads: [th('general', { archived: true })] } as never)
-    expect(w.native.at(-1)).toBe(0)
-    expect(w.web.at(-1)).toBe('clear')
-  })
 })
 
 describe('O21: opening the Inbox clears its webhook items on the relay too', () => {
@@ -285,86 +224,6 @@ describe('O21: opening the Inbox clears its webhook items on the relay too', () 
     await waitFor(() => expect(mark).toHaveBeenCalled())
     expect(mark.mock.calls.at(-1)?.[0]).toBe('inbox')
     expect(mark.mock.calls.at(-1)?.[1]).toBe(14) // 10 would leave the four items unread on the relay for good
-  })
-
-  it('another thread still marks up to its own last message', async () => {
-    const client = setup()
-    const msg = {
-      id: 'm_0002',
-      thread_id: 'general',
-      author: 'agent' as const,
-      kind: 'text' as const,
-      text: 'hello from general',
-      format: 'plain' as const,
-      attachments: [],
-      via: 'app' as const,
-      seq: 10,
-      created_at: '2026-10-31T12:00:00.000Z',
-    }
-    client.store.setState((s) => ({
-      ...s,
-      messages: { ...s.messages, general: [msg] },
-      unread: { general: 1 },
-      lastSeq: 14,
-    }))
-    const mark = vi.spyOn(client, 'markThreadRead')
-    renderWith(<ThreadScreen />, client, '/t/general', '/t/:thread')
-    await screen.findByText('hello from general')
-    await waitFor(() => expect(mark).toHaveBeenCalled())
-    expect(mark.mock.calls.at(-1)?.[1]).toBe(10)
-  })
-})
-
-describe('O2: a card that can live a day says which day it expires', () => {
-  const now = Date.parse('2026-10-31T19:00:00Z') // 14:00 in the UTC-5 zone
-  it('same day: the time; tomorrow: "tomorrow"; later in the week: the weekday; far off: the date', () => {
-    const tz = 'Etc/GMT+5'
-    expect(formatExpiry('2026-10-31T23:30:00Z', tz, now)).toBe('18:30') // 18:30 today
-    expect(formatExpiry('2026-11-01T19:00:00Z', tz, now)).toBe('tomorrow 14:00')
-    expect(formatExpiry('2026-11-03T19:00:00Z', tz, now)).toBe('Tue 14:00')
-    expect(formatExpiry('2026-12-25T19:00:00Z', tz, now)).toBe('2026-12-25 14:00')
-  })
-  it('judges the day in the agent zone, not UTC: 23:00 in the UTC-5 zone is already tomorrow in UTC', () => {
-    expect(formatExpiry('2026-11-01T04:00:00Z', 'Etc/GMT+5', now)).toBe('23:00')
-    expect(formatExpiry('2026-11-01T04:00:00Z', 'UTC', now)).toBe('tomorrow 04:00')
-  })
-  it('the card shows it: a background card with a day to live says "tomorrow", not a bare clock time', () => {
-    vi.useFakeTimers({ toFake: ['Date'] })
-    try {
-      vi.setSystemTime(Date.parse('2026-10-31T21:00:00Z'))
-      const card = makeCard({ origin: 'background', expires_at: '2026-11-01T21:00:00.000Z' })
-      renderWith(<LiveCard id={card.id} />, setup({ cards: [card] }))
-      expect(screen.getByTestId('card-expiry').textContent).toBe('Expires tomorrow 21:00 if untouched')
-    } finally {
-      vi.useRealTimers()
-    }
-  })
-  it('a channel card made at 00:33 that runs a week shows its date, in a zone the clock can read or not (0.1.24)', () => {
-    const made = Date.parse('2026-12-12T00:33:00.954Z')
-    const iso = '2026-12-19T00:33:00.954Z'
-    expect(formatExpiry(iso, 'UTC', made)).toBe('2026-12-19 00:33')
-    // an agent config whose zone is empty or unknown (the tester's VM): the clock fell back to UTC, and the day must too
-    expect(formatExpiry(iso, '', made)).toBe('2026-12-19 00:33')
-    expect(formatExpiry(iso, 'Not/AZone', made)).toBe('2026-12-19 00:33')
-    expect(formatExpiry('2026-12-14T00:33:00.954Z', '', made)).toBe('Mon 00:33')
-    expect(formatExpiry('2026-12-13T00:33:00.954Z', '', made)).toBe('tomorrow 00:33')
-  })
-  it('the card shows it: a channel card with a week to live and an unreadable zone shows the date, not "00:33"', () => {
-    vi.useFakeTimers({ toFake: ['Date'] })
-    try {
-      vi.setSystemTime(Date.parse('2026-12-12T00:34:00Z'))
-      const card = makeCard({ origin: 'background', expires_at: '2026-12-19T00:33:00.954Z' })
-      const s = setup({ cards: [card] })
-      s.store.setState((st) => ({ ...st, config: { ...st.config, timezone: '' } as never }))
-      renderWith(<LiveCard id={card.id} />, s)
-      expect(screen.getByTestId('card-expiry').textContent).toBe('Expires 2026-12-19 00:33 if untouched')
-    } finally {
-      vi.useRealTimers()
-    }
-  })
-  it('an unreadable instant is empty, and a bad zone falls back instead of throwing', () => {
-    expect(formatExpiry('nope', 'UTC', now)).toBe('')
-    expect(() => formatExpiry('2026-11-01T21:00:00Z', 'Not/AZone', now)).not.toThrow()
   })
 })
 

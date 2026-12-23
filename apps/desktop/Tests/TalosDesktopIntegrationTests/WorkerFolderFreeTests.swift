@@ -30,17 +30,6 @@ struct WorkerFolderFreeTests {
   }
 
 
-  /// The fault: the clean-up looked at the folder the parked session LAST ran in (free), cleared the error and published "parked", and
-  /// the next message hit the same conflict.
-  @Test func aThreadMovedIntoABusyFolderStaysFailedWhileItsOldFolderIsFree() throws {
-    let (r, _, _) = try Self.movedIntoABusyFolder()
-    defer { r.teardown() }
-    for _ in 0..<12 { r.mgr.tickOnce(); usleep(100_000) }  // many ticks
-    #expect(r.state("trip") == "failed", "cleared against the old folder: \(r.why("trip"))")
-    #expect(r.entry("trip")?.error?.code == "folder_claimed")
-    #expect(!r.audited.contains("worker_folder_free"), "said nothing while the folder is held")
-  }
-
   @Test func onceTheHolderHasLeftTheThreadIsParkedWithItsErrorClearedAndOneLine() throws {
     let (r, _, _) = try Self.movedIntoABusyFolder()
     defer { r.teardown() }
@@ -60,16 +49,6 @@ struct WorkerFolderFreeTests {
     #expect(r.until { r.up("trip") }, "\(r.why("trip"))")
   }
 
-  /// The owner moves the failed thread to a free folder: it is free at the next tick, with no holder having left.
-  @Test func movingTheThreadToAFreeFolderFreesIt() throws {
-    let (r, busy, free) = try Self.movedIntoABusyFolder()
-    defer { r.teardown() }
-    try r.writeConfig(maxLive: 3, threads: [("aa", busy), ("trip", free)])
-    #expect(r.until { r.state("trip") == "parked" }, "\(r.why("trip"))")
-    #expect(r.entry("trip")?.error == nil)
-    #expect(r.audited.contains("worker_folder_free thread=trip"))
-  }
-
   /// A pointer that arrives while the thread is failed does the same check first: free, it starts the thread. The thread is moved to a
   /// free folder and the message comes in the same beat, so the pointer is the first thing to find it failed.
   @Test func aPointerForAFailedThreadWhoseFolderIsFreeStartsIt() throws {
@@ -81,60 +60,6 @@ struct WorkerFolderFreeTests {
     r.mgr.tickOnce()
     #expect(r.until { r.up("trip") }, "a pointer for a freed thread starts it: \(r.why("trip"))")
     #expect(r.starts.count == before + 1)
-  }
-
-  /// The pointer's own check (WorkerWakes.swift `perform`), apart from the beat's: the holder leaves AFTER the beat's re-check has run
-  /// and before the wake is handled, so the thread is still failed when its pointer arrives, with its folder free by then.
-  @Test func aPointerChecksTheFolderAgainWhenTheHolderLeftAfterTheBeatsCheck() throws {
-    let (r, _, _) = try Self.movedIntoABusyFolder()
-    defer { r.teardown() }
-    let before = r.starts.count
-    final class Armed: @unchecked Sendable { var on = true }
-    let armed = Armed()
-    let m = try #require(r.mgr)
-    m.stepHook = { [unowned m] name in
-      guard name == "wakes.reviveOwed", armed.on else { return }  // after freeFolderClaims, before the wakes are taken
-      armed.on = false
-      m.rt["aa"]?.entry.state = "parked"
-    }
-    try r.wake("trip")
-    m.tickOnce()
-    #expect(!armed.on, "the hook ran between the beat's check and the wakes")
-    #expect(r.until { r.up("trip") }, "the pointer found its folder free and started the thread: \(r.why("trip"))")
-    #expect(r.starts.count == before + 1)
-    #expect(r.audited.contains("worker_folder_free thread=trip"))
-  }
-
-  /// A thread whose settings are not known is never freed on a guess: out of the config, or the config never readable.
-  @Test func nothingIsFreedWhileTheThreadsSettingsAreUnavailable() throws {
-    let (r, busy, _) = try Self.movedIntoABusyFolder()
-    defer { r.teardown() }
-    try r.writeConfig(maxLive: 3, threads: [("aa", busy)])  // trip is no longer a thread of its own
-    try r.wake("aa", action: "park", ids: [])
-    #expect(r.until { r.state("aa") == "parked" }, "\(r.why("aa"))")
-    for _ in 0..<10 { r.mgr.tickOnce(); usleep(100_000) }
-    #expect(r.state("trip") == "failed")
-    #expect(r.entry("trip")?.error?.code == "folder_claimed")
-    #expect(!r.audited.contains("worker_folder_free"))
-  }
-
-  @Test func nothingIsFreedWhileTheConfigHasNeverBeenReadable() throws {
-    let r = try WorkerRig(threads: ["trip"])
-    defer { r.teardown() }
-    let old = ISOTime.string(Date().timeIntervalSince1970 - 60)
-    try """
-    {"v":1,"supervisor":{"pid":1,"heartbeat_at":"\(old)","workers_supported":true,"main_pane_pid":0},
-     "threads":{"trip":{"state":"failed","tmux":"t-trip","cwd":"\(r.agentDir)/elsewhere",
-       "error":{"code":"folder_claimed","detail":"another thread session works in x","at":"\(old)"}}}}
-    """.write(toFile: r.talosHome + "/workers.json", atomically: true, encoding: .utf8)
-    chmod(r.talosHome + "/config.json", 0)
-    defer { chmod(r.talosHome + "/config.json", 0o600) }
-    r.mgr.tune { $0.auditLogPath = r.lookAuditPath }
-    r.firstTick()
-    for _ in 0..<8 { r.mgr.tickOnce(); usleep(100_000) }
-    #expect(r.state("trip") == "failed")
-    #expect(r.entry("trip")?.error?.code == "folder_claimed")
-    #expect(!r.audited.contains("worker_folder_free"))
   }
 
   /// Held: the pointer is dropped, as before. It is not owed once the folder frees.

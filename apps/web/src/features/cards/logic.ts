@@ -7,11 +7,13 @@ import {
   type CardKind,
   type CardT,
   cardExpiryMs,
+  dialogOf,
   type Host,
   isAgentCardKind,
   isBodyEditable,
   payloadHash,
   editedHash as protocolEditedHash,
+  ScheduleCardPayload,
 } from '@talos-app/protocol'
 import { placeWords } from '../../lib/hostWords.ts'
 import { formatClock } from './util.ts'
@@ -24,6 +26,11 @@ export function renderedHash(card: CardT): string {
 /** A pending card whose render no longer matches the hash the Mac signed is never approvable. */
 export function isAltered(card: CardT): boolean {
   return card.state === 'pending' && renderedHash(card) !== card.payload_hash
+}
+
+/** Approving this card deletes a scheduled job. Colours only: a payload this build can't read keeps the ordinary look. */
+export function isDeleteCard(card: Pick<CardT, 'kind' | 'payload'>): boolean {
+  return card.kind === 'schedule' && ScheduleCardPayload.safeParse(card.payload).data?.change.op === 'delete'
 }
 
 /** Still waiting on the owner: pending, approvable and not past its expiry. The one rule behind every "Needs you" count. */
@@ -100,6 +107,7 @@ const DONE_VERB: Record<CardT['kind'], string> = {
   config: 'Changed',
   dialog: 'Answered',
   undo: 'Undone',
+  secret: 'Saved',
 }
 const FAIL_VERB: Record<CardT['kind'], string> = {
   email: 'send',
@@ -116,16 +124,53 @@ const FAIL_VERB: Record<CardT['kind'], string> = {
   config: 'change it',
   dialog: 'answer',
   undo: 'undo it',
+  secret: 'save it',
 }
 
-/** The word for a card the owner killed: "Cancelled" when the button they tapped said Cancel, else "Killed" (#1623). */
+/** What a refusing button did, by how its label starts (#1623): "Kill draft" reads Killed, "Deny" reads Denied. */
+const REFUSED_WORDS: ReadonlyArray<readonly [RegExp, string]> = [
+  [/^(?:kill\b|$)/i, 'Killed'],
+  [/^cancel/i, 'Cancelled'],
+  [/^deny\b/i, 'Denied'],
+  [/^decline\b/i, 'Declined'],
+  [/^reject\b/i, 'Rejected'],
+  [/^dismiss\b/i, 'Dismissed'],
+  [/^stop\b/i, 'Stopped'],
+  [/^abort\b/i, 'Aborted'],
+  [/^(?:don['\u2019]t|do not) send\b/i, 'Not sent'],
+]
+/** Labels that refuse but have no word of their own: "Not now", "Don't show", "No". */
+const PLAIN_REFUSAL = /^(?:no|not now|not yet|don['\u2019]t|do not)\b/i
+
+const refusedWord = (label: string) => REFUSED_WORDS.find(([re]) => re.test(label))?.[1]
+
+/**
+ * Whether the card's second button says no. On a card the bridge made it can be an action of its own ("Retry", "Keep waiting"):
+ * nothing is stopped or refused then.
+ */
+export function killRefuses(card: Pick<CardT, 'kill_label'>): boolean {
+  const label = card.kill_label.trim()
+  return refusedWord(label) !== undefined || PLAIN_REFUSAL.test(label)
+}
+
+/** One short word for a card ended with its second button, for a small status label (Home). */
 export function killedWord(card: Pick<CardT, 'kill_label'>): string {
-  return /^cancel/i.test(card.kill_label.trim()) ? 'Cancelled' : 'Killed'
+  return refusedWord(card.kill_label.trim()) ?? (killRefuses(card) ? 'Declined' : 'Answered')
 }
 
-/** The done word of an approved card: the button's own verb when it saved (a publish card that only writes a file). */
+const youChose = (label: string) => `You chose: ${label.replace(/\s+/g, ' ').trim()}`
+
+/** The done word of an approved card: what the button the owner pressed meant, else the kind's own verb. */
 function doneWord(card: CardT): string {
-  return /^save\b/i.test(card.primary_label.trim()) ? 'Saved' : verbFor(DONE_VERB, card.kind)
+  const label = card.primary_label.trim()
+  if (/^save\b/i.test(label)) return 'Saved'
+  // only a tap on record says what the owner chose: a prompt answered at the terminal has none
+  if (card.resolution?.action === 'primary') {
+    // also the bridge's "Allow once" card for a deploy or publish command: the tap let it run, nothing says it deployed
+    if (card.kind === 'permission' || /^allow\b/i.test(label)) return 'Allowed'
+    if (card.kind === 'decision' && label !== '' && !/^approve\b/i.test(label)) return youChose(label)
+  }
+  return verbFor(DONE_VERB, card.kind)
 }
 
 /** The verb for a kind, or the generic card's verb for a kind this build does not know (own keys only: "constructor" is unknown). */
@@ -138,11 +183,53 @@ export function isExpiredNow(card: CardT, nowMs: number): boolean {
   return card.state === 'pending' && cardExpiryMs(card) <= nowMs
 }
 
+/** The card's line says that what was approved did not work: the Mac or the agent reported a failure. */
+export function isFailure(card: CardT): boolean {
+  if (card.state === 'failed') return true
+  const action = card.resolution?.action
+  return card.state === 'done' && card.result?.ok === false && (action === undefined || action === 'primary')
+}
+
+/** A failed card's line, and whether that line already gives the reason (the Mac's own words, or our rewrite of them). */
+function failureLine(card: CardT, agent: string): { line: string; saysWhy: boolean } {
+  // The Mac says nothing ran (the request was gone, Apps were off), or that it cannot tell whether the agent got the
+  // decision ('unknown'): "ask it to retry" would be wrong either way. Show the Mac's own words.
+  if (card.result?.ran === false || card.result?.ran === 'unknown')
+    return { line: `⚠ ${card.result.text}`, saysWhy: true }
+  // an older bridge may say it in another host's words ("your computer", "your PC"); the line below is the Mac's,
+  // turned into the host's by collapseLine
+  if (card.kind === 'schedule' && /changed on your (?:Mac|computer|PC)\b/i.test(card.result?.text ?? ''))
+    return { line: '⚠ The job changed on your Mac before you approved. Nothing was saved.', saysWhy: true }
+  return { line: `⚠ Couldn't ${verbFor(FAIL_VERB, card.kind)} · Ask ${agent} to retry`, saysWhy: false }
+}
+
+/** The reason to show under a failed card's line. Null when there is none, or when the line itself already says it. */
+export function failureReason(card: CardT): string | null {
+  if (!isFailure(card) || failureLine(card, '').saysWhy) return null
+  return card.result?.text.trim() || null
+}
+
+/**
+ * Whether a failed card offers Try again. Only a card of a kind the agent makes (it can make a new one), never one the owner
+ * refused, and never when the Mac cannot tell whether it ran (`ran: 'unknown'`): the owner checks first. When nothing ran
+ * (`ran: false`: the agent never got the approval) asking again is safe, and the card's own words tell the owner to.
+ */
+export function canTryAgain(card: CardT): boolean {
+  const action = card.resolution?.action
+  return (
+    isFailure(card) &&
+    isAgentCardKind(card.kind) &&
+    (action === undefined || action === 'primary') &&
+    card.result?.ran !== 'unknown'
+  )
+}
+
 /** A needs-you dialog card that is no longer waiting: the words its result already carries (the bridge wrote them). */
 function dialogLine(card: CardT, expired: boolean): string | null {
   if (card.state === 'pending') return expired ? '⌛ Expired' : null
   if (card.state === 'expired') return '⌛ Expired'
-  if (card.state === 'resolved') return '… Pressing the key on your Mac'
+  if (card.state === 'resolved')
+    return dialogOf(card)?.dialog_kind === 'agent_question' ? '… Sending your answer' : '… Pressing the key on your Mac'
   const text = card.result?.text
   return text ? `${card.result?.ok ? '✓' : '⚠'} ${text}` : '✓ Answered'
 }
@@ -195,18 +282,15 @@ export function expiredDialogReasonLine(card: Pick<CardT, 'state' | 'reason'>, h
 /**
  * The one-line summary shown after a decision (8.4 / 8.7). Null for a live pending card.
  */
-export function collapseLine(
-  card: CardT,
-  o: { agent: string; timeZone?: string; nowMs: number; host?: Host | null },
-): string | null {
+export function collapseLine(card: CardT, o: { agent: string; nowMs: number; host?: Host | null }): string | null {
   // the Mac's words (the default), or only their place words for another host (lib/hostWords.ts)
   const line = macCollapseLine(card, o)
   return o.host === undefined || o.host === 'mac' || line === null ? line : placeWords(line, o.host)
 }
 
-function macCollapseLine(card: CardT, o: { agent: string; timeZone?: string; nowMs: number }): string | null {
+function macCollapseLine(card: CardT, o: { agent: string; nowMs: number }): string | null {
   if (card.kind === 'dialog') return dialogLine(card, isExpiredNow(card, o.nowMs))
-  const at = (iso: string | undefined) => (iso ? ` ${formatClock(iso, o.timeZone)}` : '')
+  const at = (iso: string | undefined) => (iso ? ` ${formatClock(iso)}` : '')
   // Only that it expired: a card the relay left out of `ready`, or one past its time, may still have been decided here or
   // on another device, so the phone does not say what ran.
   const expired = () => '⌛ Expired'
@@ -219,25 +303,19 @@ function macCollapseLine(card: CardT, o: { agent: string; timeZone?: string; now
       // an agent's card is a draft; a card the bridge made (the busy-thread offer, a session error) is replaced by a card
       return isAgentCardKind(card.kind) ? '↻ Replaced by a newer draft' : '↻ Replaced by the newer card below'
     case 'failed':
-      // The Mac says nothing ran (the request was gone, Apps were off), or that it cannot tell whether the agent got the
-      // decision ('unknown'): "ask it to retry" would be wrong either way. Show the Mac's own words.
-      if (card.result?.ran === false || card.result?.ran === 'unknown') return `⚠ ${card.result.text}`
-      // an older bridge may say it in another host's words ("your computer", "your PC"); the line below is the Mac's,
-      // turned into the host's by collapseLine
-      if (card.kind === 'schedule' && /changed on your (?:Mac|computer|PC)\b/i.test(card.result?.text ?? ''))
-        return '⚠ The job changed on your Mac before you approved. Nothing was saved.'
-      return `⚠ Couldn't ${verbFor(FAIL_VERB, card.kind)} · Ask ${o.agent} to retry`
+      return failureLine(card, o.agent).line
     case 'resolved':
     case 'done': {
       const r = card.resolution
-      if (r?.action === 'kill') return `✕ ${killedWord(card)}${at(r.at)}`
+      if (r?.action === 'kill')
+        return `${killRefuses(card) ? '✕' : '✓'} ${refusedWord(card.kill_label.trim()) ?? youChose(card.kill_label)}${at(r.at)}`
       if (r?.action === 'revise') return `↻ Asked ${o.agent} to change it${at(r.at)}`
       if (r?.action === 'expired') return expired()
       if (card.state === 'resolved') {
         if (resultOverdue(card, o.nowMs)) return `⚠ No result reported yet · Ask ${o.agent} how it went`
         return `… Working on it${at(r?.at)}`
       }
-      if (card.result && !card.result.ok) return `⚠ Couldn't ${verbFor(FAIL_VERB, card.kind)} · Ask ${o.agent} to retry`
+      if (card.result && !card.result.ok) return failureLine(card, o.agent).line
       // Nothing says it was approved (no approval on record, no result): never claim it was sent.
       if (r?.action !== 'primary' && !card.result) return '✓ Finished'
       return `✓ ${doneWord(card)}${at(card.result?.at ?? r?.at)}`

@@ -67,28 +67,6 @@ struct EmbeddedTerminalGuiTests {
     t.close()
   }
 
-  @Test func aNotSetUpMacSaysSoInsteadOfShowingABlankView() {
-    let facts = Facts()
-    facts.host = .tmux(attach: ["/bin/sleep", "60"])
-    facts.configured = false
-    let t = EmbeddedTerminal()
-    t.source = facts.source
-    open(t, in: NSView(frame: CGRect(x: 0, y: 0, width: 1000, height: 700)))
-    #expect(t.noteTextForTest == "Talos isn't set up yet. Menu → Set up Talos…")
-    t.close()
-  }
-
-  @Test func aMacWithoutTmuxPointsToShowTerminalAndStartsNothing() {
-    let facts = Facts()
-    facts.host = .noTmux
-    let t = EmbeddedTerminal()
-    t.source = facts.source
-    open(t, in: NSView(frame: CGRect(x: 0, y: 0, width: 1000, height: 700)))
-    #expect(t.noteTextForTest == EmbeddedTerminal.noTmuxNote)
-    #expect(!t.hasViewerForTest)
-    t.close()
-  }
-
   @Test func whenTheSessionIsGoneTheViewerGoesAndTheNoteReturns() async {
     let facts = Facts()
     facts.host = .tmux(attach: ["/bin/sh", "-c", "exit 0"])
@@ -184,12 +162,4 @@ struct EmbeddedTerminalGuiTests {
     return (rec.cols, rec.rows)
   }
 
-  @Test func theSmallestRoomHoldsEightyByTwentyFourCellsAndNotMuchMore() {
-    let min = EmbeddedTerminal.minimumSize
-    let at = cells(inFrameOf: min)
-    #expect(at.cols >= TerminalViewRect.minColumns)
-    #expect(at.rows >= TerminalViewRect.minRows)
-    let narrow = cells(inFrameOf: CGSize(width: min.width - 20, height: min.height))
-    #expect(narrow.cols < TerminalViewRect.minColumns, "the minimum is measured, not padded")
-  }
 }

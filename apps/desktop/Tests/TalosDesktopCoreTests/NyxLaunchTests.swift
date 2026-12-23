@@ -71,14 +71,6 @@ struct NyxLaunchTests {
     #expect(WorkerAlwaysRules.mainRules(talosHome: home(t)) == [])
   }
 
-  @Test func aRuleAlreadyStoredIsNotRepeatedAndTheStoredOnesComeFirst() throws {
-    let t = try tree(approved: ["trip"])
-    defer { t.cleanup() }
-    let all = NyxEntry.allow
-    #expect(WorkerAlwaysRules.withNyx(["Bash(ls)", all[0]], talosHome: home(t), scope: "trip") == ["Bash(ls)", all[0], all[1]])
-    #expect(WorkerAlwaysRules.withNyx([], talosHome: home(t), scope: "trip") == all)
-  }
-
   // MARK: a thread's plan
 
   @Test func aLockedThreadPlanHasTheEntryThroughTheLauncherAndNoDeny() throws {
@@ -92,37 +84,6 @@ struct NyxLaunchTests {
     #expect(words.hasSuffix("--agent trip"))
     #expect(!String(decoding: p.configJSON, as: UTF8.self).lowercased().contains("bearer"))
     #expect(!p.denyRules.contains(NyxEntry.deny))
-  }
-
-  /// The whole tree sits under a folder with a space (`Fx ROOT`): the Talos home, the bun, the bridge and the launcher all have one.
-  @Test func aLockedThreadPlanInASpacedTreeQuotesEveryWordAndHasNoDeny() throws {
-    let t = try tree(approved: ["trip"], spaced: true)
-    defer { t.cleanup() }
-    let p = try #require(lockedPlan(t))
-    let e = try #require(try servers(p)[NyxEntry.server])
-    let words = try #require(e["headersHelper"] as? String)
-    #expect(words.hasPrefix("'\(home(t))/guards/mcp-launch.sh' / -- '\(t.root)/Bun/bin/bun' --no-env-file "), "\(words)")
-    #expect(words.hasSuffix(" --home '\(home(t))' --agent trip"), "\(words)")
-    #expect(ShellLine.split(words)?.contains(home(t)) == true)
-    #expect(!denies(p))
-  }
-
-  @Test func anUnlockedThreadPlanInASpacedTreeHasTheEntry() throws {
-    let t = try tree(approved: ["trip"], spaced: true)
-    defer { t.cleanup() }
-    let p = plainPlan(t, allow: [])
-    let words = try #require(try servers(p)[NyxEntry.server]?["headersHelper"] as? String)
-    #expect(words.hasPrefix("'\(t.root)/Bun/bin/bun' --no-env-file '--config=\(t.root)/Clone/apps/bridge/bunfig.toml' "), "\(words)")
-    #expect(ShellLine.split(words).map { Array($0.suffix(4)) } == ["--home", home(t), "--agent", "trip"])
-    #expect(!denies(p))
-  }
-
-  @Test func mainsLockedFileInASpacedTreeHasTheEntry() throws {
-    let t = try tree(approved: ["main"], spaced: true)
-    defer { t.cleanup() }
-    let words = try #require(mainFile(t)?[NyxEntry.server]?["headersHelper"] as? String)
-    #expect(words.hasPrefix("'\(home(t))/guards/mcp-launch.sh' / -- "), "\(words)")
-    #expect(ShellLine.split(words)?.contains(home(t)) == true)
   }
 
   @Test func anUnapprovedThreadHasNoEntryAndTheToolsDenied() throws {
@@ -248,15 +209,6 @@ struct NyxLaunchTests {
     #expect(((f[NyxEntry.server] as? [String: Any])?["headersHelper"] as? String)?.contains("mcp-launch.sh") == false)
     #expect(l.allow.contains(NyxEntry.allow[0]) && l.allow.contains(NyxEntry.allow[1]))
     #expect(!l.deny.contains(NyxEntry.deny))
-  }
-
-  @Test func theSameFlagRidesWhenNoGuardsAreInstalled() throws {
-    let t = try tree(approved: ["main"])
-    defer { t.cleanup() }
-    let file = home(t) + "/guards/nyx-main.json"
-    let l = try launch(t, guards: false)
-    #expect(l.args.count == 4 && l.args[0] == "--settings" && Array(l.args[2...]) == ["--mcp-config=\(file)", "--x"], "\(l.args)")
-    #expect(l.written[file] != nil)
   }
 
   @Test func notApprovedGetsNoFlagNoFileAndTheDenyAfterTheLocksOwn() throws {

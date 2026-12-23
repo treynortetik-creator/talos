@@ -10,19 +10,24 @@ import { useStorage } from '../../lib/storageContext.tsx'
 import { SlashPicker, useSlashPicker } from '../session/SlashPicker.tsx'
 import { useSessionController } from '../session/store.ts'
 import { PHONE_QUERY, useMediaQuery } from '../settings/useMedia.ts'
+import { WaitingMessages } from '../threads/WaitingMessages.tsx'
+import { AsideDrafts } from './AsideDrafts.tsx'
 import { ChipList, useChipUpkeep } from './ComposerChips.tsx'
 import { ErrorLine, NoteLine, PickingBar, ReplyBar, TooLongBar } from './ComposerNotices.tsx'
 import { QuoteList } from './ComposerQuotes.tsx'
 import { ComposerToolbar } from './ComposerToolbar.tsx'
-import { type Chip, EMPTY_CHIPS, EMPTY_PICKS, EMPTY_QUOTES, useComposerStore } from './composerStore.ts'
+import { type Chip, EMPTY_ASIDES, EMPTY_CHIPS, EMPTY_PICKS, EMPTY_QUOTES, useComposerStore } from './composerStore.ts'
+import { ThreadMentionPicker, useThreadMentionPicker } from './ThreadMentionPicker.tsx'
+import { useAsideDrafts } from './useAsideDrafts.ts'
 import { useChipRefs } from './useChipRefs.ts'
 import { useComposerAttachments } from './useComposerAttachments.ts'
 import { useComposerDraft } from './useComposerDraft.ts'
 import { useComposerKeyboard } from './useComposerKeyboard.ts'
-import { type Note, PICK_WAIT, useComposerSend } from './useComposerSend.ts'
+import { hasWords, type Note, PICK_WAIT, useComposerSend } from './useComposerSend.ts'
 import { useComposerStop } from './useComposerStop.ts'
 import { useComposerTextBox } from './useComposerTextBox.ts'
 import { useReplyQuote } from './useReplyQuote.ts'
+import { useWaitingEdit } from './useWaitingEdit.ts'
 
 export function Composer({ threadId, placeholder }: { threadId: string; placeholder?: string }) {
   const client = useTalosClient()
@@ -40,6 +45,7 @@ export function Composer({ threadId, placeholder }: { threadId: string; placehol
   const picks = useComposerStore((s) => ownValue(s.picks, threadId)) ?? EMPTY_PICKS
   const picking = picks[0]?.what
   const quotes = useComposerStore((s) => ownValue(s.quotes, threadId)) ?? EMPTY_QUOTES
+  const asides = useComposerStore((s) => ownValue(s.asides, threadId)) ?? EMPTY_ASIDES
   const removeQuote = useComposerStore((s) => s.removeQuote)
   const setLastBox = useComposerStore((s) => s.setLastBox)
   useEffect(() => setLastBox(threadId), [setLastBox, threadId])
@@ -54,11 +60,11 @@ export function Composer({ threadId, placeholder }: { threadId: string; placehol
   const chipsRef = useRef<HTMLUListElement>(null)
   const leftNote = useRef(false) // the "not sent" note below is showing
 
-  useComposerDraft({ storage, threadId, text, setText, setError, taRef })
+  const loaded = useComposerDraft({ storage, threadId, text, setText, setError, taRef })
   useChipRefs({ storage, threadId, chips })
   useReplyQuote({ storage, threadId, target: replyTarget })
   const { syncFromDom, keepFocus, emptyBox } = useComposerTextBox({ taRef, text, setText })
-  const { send, uploading, tooLong, canSend } = useComposerSend({
+  const { send, carries, noteNotUploaded, uploading, tooLong, canSend } = useComposerSend({
     client,
     storage,
     threadId,
@@ -78,15 +84,52 @@ export function Composer({ threadId, placeholder }: { threadId: string; placehol
     keepFocus,
     emptyBox,
   })
+  const aside = useAsideDrafts({
+    storage,
+    threadId,
+    taRef,
+    setText,
+    setError,
+    setNote,
+    leftNote,
+    emptyBox,
+    keepFocus,
+  })
+  const waitingEdit = useWaitingEdit({
+    storage,
+    threadId,
+    loaded,
+    taRef,
+    text,
+    setText,
+    hasBox: hasWords(text) || chips.length > 0 || quotes.length > 0,
+    stashBox: aside.stashBox,
+    putBack: aside.putBack,
+    emptyBox,
+    keepForLater: aside.keep,
+    send,
+  })
+  // While a waiting message is edited the box holds its words: saving them for later would let them be sent twice
+  const editingWaiting = waitingEdit.editing !== undefined
+  const canSetAside = !editingWaiting && (hasWords(text) || chips.length > 0 || quotes.length > 0)
   const stop = useComposerStop(threadId)
-  const { choose, onKeyDown } = useComposerKeyboard({
+  const mentions = useThreadMentionPicker({ threadId, text, setText, taRef })
+  const { choose, submit, onKeyDown } = useComposerKeyboard({
     picker,
+    mentions,
     storage,
     threadId,
     taRef,
     setText,
     setNote,
-    send,
+    setError,
+    send: waitingEdit.submit,
+    saveForLater: () => {
+      if (!editingWaiting) void aside.setAside()
+    },
+    cancelEdit: editingWaiting ? waitingEdit.cancel : undefined,
+    carries,
+    noteNotUploaded,
     stop,
   })
   const att = useComposerAttachments({ client, storage, threadId, text, taRef, setText, setError })
@@ -120,6 +163,26 @@ export function Composer({ threadId, placeholder }: { threadId: string; placehol
       data-inline={inline || undefined}
     >
       <SlashPicker picker={picker} onChoose={(it) => void choose(it)} />
+      <ThreadMentionPicker picker={mentions} threadId={threadId} />
+      {/* the shelf: one strip joined to the message box, waiting messages first; on an iPhone, then what is saved for later */}
+      <div className="composer-shelf -mb-px mx-3 max-h-[min(10.75rem,40dvh)] divide-y divide-line overflow-y-auto rounded-t-card border border-b-0 border-line bg-surface empty:hidden">
+        <WaitingMessages
+          key={`waiting-${threadId}`}
+          threadId={threadId}
+          onEdit={(id, words) => void waitingEdit.start(id, words)}
+          onCancel={waitingEdit.cancel}
+          onWithdrawn={(words) => void waitingEdit.takeBack(words)}
+        />
+        {att.iosWeb && !editingWaiting && (
+          <AsideDrafts
+            key={threadId}
+            drafts={asides}
+            text={text}
+            onPutBack={(id) => void aside.putBack(id)}
+            onDelete={(id) => void aside.remove(id)}
+          />
+        )}
+      </div>
       {/* biome-ignore lint/a11y/noStaticElementInteractions: the card extends the textarea's pointer target */}
       {/* biome-ignore lint/a11y/useKeyWithClickEvents: the textarea itself remains the keyboard target */}
       <div
@@ -163,6 +226,7 @@ export function Composer({ threadId, placeholder }: { threadId: string; placehol
             att.onPaste(e)
           }}
           picker={picker}
+          mentions={mentions}
           menuOpen={att.menuOpen}
           setMenuOpen={att.setMenuOpen}
           choseOnce={att.choseOnce}
@@ -170,11 +234,16 @@ export function Composer({ threadId, placeholder }: { threadId: string; placehol
           onPick={att.onPick}
           choosePicker={att.choosePicker}
           iosWeb={att.iosWeb}
+          canSetAside={canSetAside}
+          onSetAside={() => void aside.setAside()}
+          saved={att.iosWeb || editingWaiting ? EMPTY_ASIDES : asides}
+          onPutBack={(id) => void aside.putBack(id)}
+          onDeleteSaved={(id) => void aside.remove(id)}
           canSend={canSend}
           waiting={picking ? `Waiting for your ${picking}` : uploading ? 'Waiting for the upload' : undefined}
           tooLong={tooLong}
           stop={stop}
-          onSend={() => void send()}
+          onSend={submit}
         />
       </div>
     </div>

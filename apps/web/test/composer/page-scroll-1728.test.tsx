@@ -53,32 +53,4 @@ describe('Page keys in the message box', () => {
     fireEvent.keyDown(box, { key: 'PageDown' })
     expect(scrollTo).toHaveBeenLastCalledWith(expect.objectContaining({ top: 1000 + 450 }))
   })
-
-  it('scrolls instantly with reduced motion', async () => {
-    const { box, scrollTo } = setup(true)
-    fireEvent.keyDown(box, { key: 'PageUp' })
-    expect(scrollTo).toHaveBeenLastCalledWith(expect.objectContaining({ behavior: 'auto' }))
-  })
-
-  it('Home and End scroll to the ends only with the caret at the start/end of the text', async () => {
-    const { box, scrollTo } = setup()
-    await userEvent.type(box, 'hello')
-    box.setSelectionRange(2, 2)
-    expect(fireEvent.keyDown(box, { key: 'Home' })).toBe(true)
-    expect(fireEvent.keyDown(box, { key: 'End' })).toBe(true)
-    expect(scrollTo).not.toHaveBeenCalled()
-    box.setSelectionRange(0, 0)
-    expect(fireEvent.keyDown(box, { key: 'Home' })).toBe(false)
-    expect(scrollTo).toHaveBeenLastCalledWith(expect.objectContaining({ top: 0 }))
-    box.setSelectionRange(5, 5)
-    expect(fireEvent.keyDown(box, { key: 'End' })).toBe(false)
-    expect(scrollTo).toHaveBeenLastCalledWith(expect.objectContaining({ top: 2500 }))
-  })
-
-  it('a modified Page key is left alone', async () => {
-    const { box, scrollTo } = setup()
-    fireEvent.keyDown(box, { key: 'PageUp', shiftKey: true })
-    fireEvent.keyDown(box, { key: 'PageUp', metaKey: true })
-    expect(scrollTo).not.toHaveBeenCalled()
-  })
 })

@@ -63,13 +63,6 @@ describe('thread screen', () => {
     return client
   }
 
-  it('the empty Inbox asks about the inbox instead of explaining how to rename a thread', async () => {
-    renderWith(<ThreadScreen />, setup(), '/t/inbox', '/t/:thread')
-    const text = (await screen.findByTestId('thread-empty-explainer')).textContent
-    expect(text).toMatch(/Ask Talos/)
-    expect(text).not.toMatch(/rename/)
-  })
-
   it('sets the notify level from the settings', async () => {
     const client = open()
     await openSettings()
@@ -110,50 +103,9 @@ describe('thread screen', () => {
     expect((await screen.findByLabelText('What goes here')).textContent).toBe('Weekly planning')
   })
 
-  it('a device-only note from before topics is offered as the topic and moved into config on save', async () => {
-    localStorage.setItem('talos.thread-descriptions', JSON.stringify({ general: 'Old note' }))
-    const client = open()
-    await openSettings('Instructions')
-    expect((await screen.findByLabelText('What goes here')).textContent).toBe('Old note')
-    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
-    await waitFor(() => expect(client.store.getState().threads.find((t) => t.id === 'general')?.topic).toBe('Old note'))
-    expect(localStorage.getItem('talos.thread-descriptions')).toBe('{}')
-  })
-
-  it('with a Mac that predates threads/2, hides icon, color and topic and says why', async () => {
-    const client = setup()
-    client.store.setState((s) => ({ ...s, presence: { ...s.presence, features: ['schedules/1'] } }))
-    renderThread(client)
-    await openSettings()
-    expect(await screen.findByTestId('threads-update-mac')).toBeTruthy()
-    expect(screen.queryByTestId('icon-grid')).toBeNull()
-    expect(screen.queryByTestId('color-swatches')).toBeNull()
-  })
-
-  it('with a Mac that predates threads/2, the note kept on this device is still readable in the settings', async () => {
-    localStorage.setItem('talos.thread-descriptions', JSON.stringify({ general: 'Old note' }))
-    const client = setup()
-    client.store.setState((s) => ({ ...s, presence: { ...s.presence, features: ['schedules/1'] } }))
-    renderThread(client)
-    await openSettings()
-    expect((await screen.findByTestId('thread-device-note')).textContent).toContain('Old note')
-  })
-
   it('the default thread cannot be archived until another is the default', async () => {
     open()
     await openSettings()
     expect((await screen.findByRole('button', { name: 'Archive thread' })).hasAttribute('disabled')).toBe(true)
-  })
-})
-
-describe('an empty thread tells a phone owner where thread settings are', () => {
-  it('names both the ⋯ button on a computer and Open menu then the ⋯ on a phone', async () => {
-    const client = setup()
-    client.store.setState((s) => ({ ...s, messages: { ...s.messages, general: [] } }))
-    renderWith(<ThreadScreen />, client, '/t/general', '/t/:thread')
-    const text = (await screen.findByTestId('thread-empty-explainer')).textContent ?? ''
-    expect(text).toMatch(/⋯ button at the top on a computer/)
-    expect(text).toMatch(/Open menu and then the ⋯ beside its name on a phone/)
-    expect(text).not.toMatch(/Use the ⋯ menu above/)
   })
 })

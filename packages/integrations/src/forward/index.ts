@@ -1,14 +1,11 @@
-// Forwarded email (personal): a Gmail filter applies the label `Talos/Inbound`; this connection's own Apps Script sends
-// ONLY labelled mail, with the full body (up to 4,000 characters), as `email.forwarded` at high priority. It is the Gmail
-// script with the inbox query step removed, so the transport, signing and claim flow are the ones the Gmail module owns.
+// Forwarded email (personal), no longer offered (see setup.ts): a Gmail filter applies the label `Talos/Inbound`; the script the
+// owner once pasted sends ONLY labelled mail, with the full body (up to 4,000 characters), as `email.forwarded` at high priority.
+// The transport, signing and claim flow are the ones the Gmail module owns.
 import type { ModuleExtras } from '../generic/common.ts'
 import { normalizeGmail } from '../gmail/normalize.ts'
 import { verifyStandard } from '../standard-webhooks.ts'
 import type { IntegrationModule } from '../types.ts'
-import { renderForwardScript } from './apps-script.ts'
 import { forwardSetup } from './setup.ts'
-
-export { renderForwardScript }
 
 export const integration: IntegrationModule & ModuleExtras = {
   id: 'forward',

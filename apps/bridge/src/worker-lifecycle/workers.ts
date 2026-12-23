@@ -18,7 +18,7 @@ import { detectPrompt } from '../supervisor/dialog-reader.ts'
 import { auditPointerLook } from '../supervisor/enter-check.ts'
 import { liveScreen, type Screen } from '../supervisor/screen.ts'
 import { USAGE_LIMIT_KIND } from '../supervisor/usage-limit.ts'
-import { type CeilingAxis, subThreadCheck } from '../supervisor/worker-policy.ts'
+import type { CeilingAxis } from '../supervisor/worker-policy.ts'
 import { takeLook, workersJsonPath } from '../worker/files.ts'
 import { CutTurns } from './cut-turn-wiring.ts'
 import type { WorkerAsked } from './interface.ts'
@@ -33,7 +33,15 @@ import { declinedTrustText, forgetDeclined, type OfferTarget, WorkerDialogs } fr
 import { askedOf, exitedEvent, turnEndedEvent } from './worker-events.ts'
 import { folderHeldBy, freedClaims } from './worker-folder.ts'
 import { activeNow, NEW_BUSY_WATCH, noteScreen } from './worker-idle.ts'
-import { folderMoved, folderOf, lastFolder, launchedRecord, stuck, unread } from './worker-launch.ts'
+import {
+  folderMoved,
+  folderOf,
+  lastFolder,
+  launchedRecord,
+  stuck,
+  subThreadFolderProblem,
+  unreadFolder,
+} from './worker-launch.ts'
 import { askLiveSession, keepLiveSession } from './worker-live-session.ts'
 import { promptName, stateAfterSignin, WorkerNotices } from './worker-notices.ts'
 import { offerTargetOf } from './worker-offer-target.ts'
@@ -482,28 +490,17 @@ export class WorkerManager {
     if (await this.look(w, 'start')) return opts.fresh ? this.restartNow(threadId, opts) : undefined
     // a sub-thread that cannot start says so before it is asked about folders (it never shares its parent's, and the parent's
     // own folder is not a subfolder: never a wait for it), as the Mac's requestStart
-    if (t.sub?.refusal) return this.fail(w, 'start_failed', t.sub.refusal)
-    if (t.sub?.ownCwd && t.parentCwd !== null) {
-      const why = subThreadCheck(t.cwd, t.parentCwd)
-      if (why) return this.fail(w, 'start_failed', `sub-thread folder: ${why}`)
-    }
+    const noFolder = subThreadFolderProblem(t)
+    if (noFolder) return this.fail(w, 'start_failed', noFolder)
     // never a launch on a bare PATH: with no login environment read yet, the start waits for the next ask
     const baseEnv = this.d.loginEnv.current()
     if (!baseEnv) return this.d.audit('worker_start_held', { thread: threadId, why: 'no login environment yet' })
     // a conversation is resumed only in the folder it was in: a folder changed since its launch starts a fresh one (worker-launch.ts)
     const last = lastFolder(w.entry)
     const moved = folderMoved(last, folderOf(t, this.d.realFolder))
-    // session options that cannot be read give the default folder: neither a resume there (its transcript is not there) nor a
-    // fresh conversation for a setting the owner never made; the start fails with the reason and the conversation is kept
-    // (a thread with no conversation yet is held to it too: its first session would work in the wrong folder)
-    if (unread(t, 'cwd') && (moved || last === null)) {
-      const what = t.optsUnread?.includes('session_opts') ? 'session_opts' : 'session_opts.cwd'
-      return this.fail(
-        w,
-        'start_failed',
-        `the thread's ${what} cannot be read, so its folder is not known; fix it in config.json`,
-      )
-    }
+    // a folder setting that cannot be read starts nothing, and the conversation is kept (worker-launch.ts)
+    const unknown = unreadFolder(t, last, moved)
+    if (unknown) return this.fail(w, 'start_failed', unknown)
     const other = folderHeldBy(this, t, w)
     if (other) return this.fail(w, 'folder_claimed', `the session of ${other} works in ${t.cwd}`)
     // a fresh start someone asked for and the cap held stays fresh, whoever asks for the start that finally runs (the pointer's)
@@ -587,10 +584,7 @@ export class WorkerManager {
     this.cuts.started(w, resumeTurn, plan.launch.argv) // any start uses the cut turn up: asked for once, or never
     this.d.audit('worker_start', { thread: w.id, pid: String(pid), session: sessionId, resume: resume ? 'yes' : 'no' })
     this.slots.afterStart(w) // a start over the limit says so (one line, kept for retry)
-    // a server the owner listed that the session started without is said, never a silent difference
-    if (plan.mcpLeftOut) this.notices.mcpLeftOut(w.id, w.notes, plan.mcpLeftOut.missing, plan.mcpLeftOut.refused)
-    if (plan.lockNote) this.notices.lockNote(w.id, w.notes, plan.lockNote)
-    if (plan.settingsIgnored) this.notices.settingsIgnored(w.id, w.notes, plan.settingsIgnored)
+    this.notices.launched(w.id, w.notes, plan) // servers left out, the lock's line, settings not loaded
     // told only of a new conversation in a folder other than the last launch's (a change back to the same folder is none)
     if (retire && last !== null && last !== plan.cwd) this.notices.folderChanged(w.id, w.notes, plan.cwd)
     this.dirty = true

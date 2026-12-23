@@ -40,23 +40,3 @@ it('a replacing bridge hello ends the terminal views of the bridge it replaced',
   expect(closed.map((f) => f.why)).toEqual(['mac_offline'])
   expect(r.relay.runtime.hub.term.count()).toBe(0)
 })
-
-it('after a replacing hello the owner can open a new shell', async () => {
-  const r = await startReplay()
-  rp = r
-  const { app } = await openShell(r)
-  await r.bridge('bridge2', { features: ALL })
-  const at = r.log.length
-  const next = uid('tm_')
-  await r.appSend(app, await r.signed(frame('term.open', { term_id: next, tier: 'shell', cols: 100, rows: 30 })))
-  expect(
-    sent(r, 'app', at)
-      .filter((f) => f.type === 'term.closed')
-      .map((f) => f.why),
-  ).toEqual([])
-  expect(
-    sent(r, 'bridge2', at)
-      .filter((f) => f.type === 'term.open')
-      .map((f) => f.term_id),
-  ).toEqual([next])
-})

@@ -4,7 +4,6 @@
 // Fixed fake secrets only.
 import { afterEach, describe, expect, test } from 'bun:test'
 import {
-  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -144,17 +143,6 @@ describe('a non-default home copies a legacy peer secret it has a peer entry for
     expect(kc.data.get(`${homeScopedService('com.talos.app.railway', t.custom)}\u0000token`)).toBeUndefined()
   })
 
-  test('a newer namespaced item is kept and the legacy item left alone', async () => {
-    const t = setup()
-    const kc = keychain()
-    kc.data.set(`${SVC}\u0000${ACC}`, S1)
-    kc.data.set(`${homeScopedService(SVC, t.custom)}\u0000${ACC}`, S2)
-    setPeers(t.custom, ['atlas'])
-    expect(await store(kc, t.custom, t.account).get(SVC, ACC)).toBe(S2)
-    expect(legacy(kc)).toBe(S1)
-    expect(peerSecretWasCopied(t.custom, 'atlas')).toBe(false)
-  })
-
   test('a secret that appears just before the write is not overwritten', async () => {
     const t = setup()
     const kc = keychain()
@@ -207,70 +195,56 @@ describe('a non-default home copies a legacy peer secret it has a peer entry for
     expect(kc2.data.get(`${homeScopedService(SVC, t.def)}\u0000${ACC}`)).toBeUndefined()
     expect(legacy(kc2)).toBe(S1)
   })
+})
 
-  test('a new secret or a removal drops the mark', async () => {
+// #2162: only a config that was read and has no such peer says the peer is gone. One that cannot be read says nothing.
+describe('the config changes between the copy and its mark', () => {
+  const cfg = (home: string) => join(home, 'config.json')
+  const broken: [string, (home: string) => void][] = [
+    ['missing', (home) => unlinkSync(cfg(home))],
+    ['empty', (home) => writeFileSync(cfg(home), '')],
+    ['cut short', (home) => writeFileSync(cfg(home), readFileSync(cfg(home), 'utf8').slice(0, 40))],
+    ['null', (home) => writeFileSync(cfg(home), 'null')],
+    ['not a config', (home) => writeFileSync(cfg(home), '{"peers":[]}')],
+    [
+      'a folder',
+      (home) => {
+        unlinkSync(cfg(home))
+        mkdirSync(cfg(home))
+      },
+    ],
+  ]
+  /** `change` runs once, right after the copy is written. */
+  async function changing(change: (home: string) => void) {
     const t = setup()
     const kc = keychain()
-    kc.data.set(`${SVC}\u0000${ACC}`, S1)
+    await kc.set(SVC, ACC, S1)
     setPeers(t.custom, ['atlas'])
-    const s = store(kc, t.custom, t.account)
-    await s.get(SVC, ACC)
-    expect(peerSecretWasCopied(t.custom, 'atlas')).toBe(true)
-    await s.set(SVC, ACC, S2)
-    expect(peerSecretWasCopied(t.custom, 'atlas')).toBe(false)
-    expect(own(kc, t.custom)).toBe(S2)
-    expect(legacy(kc)).toBe(S1)
-  })
-
-  test('the config and the mark are read at the one real path of the call: a link swapped mid-call cannot make another config approve a copy', async () => {
-    const t = setup()
-    const kc = keychain()
-    kc.data.set(`${SVC}\u0000${ACC}`, S1)
-    const noPeer = t.custom // home-b: no atlas
-    mkdirSync(join(t.root, 'home-c'), { recursive: true })
-    const withPeer = join(t.root, 'home-c')
-    setPeers(noPeer, ['work'])
-    setPeers(withPeer, ['atlas'])
-    const link = join(t.root, 'swap-link')
-    symlinkSync(noPeer, link)
-    let first = true
-    const swapping: SecretStore = {
+    const racing: SecretStore = {
       ...kc,
-      get: async (s, ac) => {
-        if (first) {
-          first = false
-          unlinkSync(link)
-          symlinkSync(withPeer, link) // after the home was resolved, the link now leads to a home whose config lists atlas
-        }
-        return kc.get(s, ac)
+      set: async (s, ac, v) => {
+        await kc.set(s, ac, v)
+        change(t.custom)
       },
     }
-    expect(await store(swapping as SecretStore, link, t.account).get(SVC, ACC)).toBeUndefined()
-    expect(kc.data.size).toBe(1) // nothing was written under any name
-    expect(existsSync(join(withPeer, PEER_COPIED_FILE))).toBe(false)
-    expect(existsSync(join(noPeer, PEER_COPIED_FILE))).toBe(false)
-  })
+    return { t, kc, racing }
+  }
 
-  test('a mark that cannot be dropped never fails a set or a delete: one log line', async () => {
-    const t = setup()
-    const kc = keychain()
-    kc.data.set(`${SVC}\u0000${ACC}`, S1)
-    setPeers(t.custom, ['atlas'])
-    const logs: string[] = []
-    const s = store(kc, t.custom, t.account, (l) => logs.push(l))
-    await s.get(SVC, ACC)
-    expect(peerSecretWasCopied(t.custom, 'atlas')).toBe(true)
-    logs.length = 0
-    chmodSync(t.custom, 0o500) // the mark file cannot be rewritten now
-    try {
-      await s.set(SVC, ACC, S2)
-    } finally {
-      chmodSync(t.custom, 0o700)
-    }
-    expect(own(kc, t.custom)).toBe(S2)
-    expect(logs).toHaveLength(1)
-    expect(logs[0]).not.toContain(S2)
-  })
+  test.each(broken)(
+    '%s: the secret is still there after the default home moved the legacy item',
+    async (_n, breakIt) => {
+      const { t, kc, racing } = await changing(breakIt)
+      expect(await store(racing, t.custom, t.account).get(SVC, ACC)).toBe(S1)
+      expect(await store(kc, t.def, t.account).get(SVC, ACC)).toBe(S1)
+      expect(legacy(kc)).toBeUndefined()
+      expect(await store(kc, t.custom, t.account).get(SVC, ACC)).toBe(S1)
+      rmSync(cfg(t.custom), { recursive: true, force: true })
+      setPeers(t.custom, ['atlas'])
+      expect(await store(kc, t.custom, t.account).get(SVC, ACC)).toBe(S1)
+      expect(own(kc, t.custom)).toBe(S1)
+      expect(peerSecretWasCopied(t.custom, 'atlas')).toBe(true)
+    },
+  )
 })
 
 describe('peer list on a custom home after a copy', () => {
@@ -338,24 +312,5 @@ describe('a send rejected after a copy', () => {
     await new Promise((r) => setTimeout(r, t(150)))
     expect(h1.calls).toHaveLength(1)
     expect(relinkRows(h1)).toHaveLength(1)
-  })
-
-  test('401 for a peer that was not copied is the plain refusal, as before', async () => {
-    const h1 = await pair()
-    h1.secrets.data.set(key, wrong) // a file store: no copy, no mark
-    await sendWork(h1)
-    await waitFor(() => rowsOf(h1).some((x) => x.includes('refused a message (unauthorized)')), 1000, 'the row')
-    expect(rowsOf(h1).some((x) => x.includes('needs re-linking'))).toBe(false)
-    expect(h1.calls).toHaveLength(1)
-  })
-
-  test('a send that lands clears the copy mark', async () => {
-    const h1 = await pair() // the right secret sits under the plain name; a keychain store makes it a legacy item
-    ;(h1.secrets as { backend: string }).backend = 'macos_keychain'
-    await sendWork(h1)
-    await waitFor(() => h1.calls.length === 1, 700, 'the try')
-    expect(h1.calls[0]?.status).toBe(200)
-    await waitFor(() => !peerSecretWasCopied(h1.home, 'work'), 700, 'the mark cleared')
-    expect(rowsOf(h1).some((x) => x.includes('needs re-linking'))).toBe(false)
   })
 })

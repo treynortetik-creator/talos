@@ -112,6 +112,14 @@ const SnapshotHead = {
   jobs_file: z.string(),
   state_dir: z.string(),
   registry_synced_folder: z.boolean(),
+  /**
+   * Each job's latest miss: today's, or that of its last scheduled day before today (Chronos after 0.5.1). `quiet`: nobody expected
+   * the run (the job was paused or held when the window closed, or changed since). Unreadable reads as "none".
+   */
+  misses: z
+    .array(z.strictObject({ id: ScheduleId, ds: RunKey, quiet: z.boolean() }))
+    .optional()
+    .catch(undefined),
 }
 /** The whole answer, every row typed (what the goldens are checked against). */
 export const ChronosSnapshot = z.strictObject({ ...SnapshotHead, schedules: z.array(ChronosJobRow) })
@@ -123,6 +131,10 @@ export const ChronosDetail = z.strictObject({
   prompt: z.string(), // Chronos allows 200 KB; the adapter truncates to 64 KiB
   prompt_truncated: z.boolean(),
   guard: z.string().nullable(),
+  guard_truncated: z.boolean().optional(), // sent only for a guard that was cut, or is as long as a cut one; never by an older Chronos
+  // the job's event triggers as Chronos reads them, only when it has some (#2395). Read one by one where they are shown: one of an
+  // unknown shape is counted on the card, never a refused answer. For the card only: never in the ScheduleDetail the phone gets
+  triggers: z.array(z.unknown()).optional(),
   next_runs: z.array(IsoTs).max(3),
   runs: z.array(ChronosLastRun),
 })
@@ -164,6 +176,8 @@ export const ChronosApproved = z
     // the mode and tools as approved (#1765); a record from before Chronos kept them has neither. A bad value is dropped, never a refusal
     permissions: z.enum(['command', 'restricted', 'full']).optional().catch(undefined),
     allowed_tools: z.array(z.string()).optional().catch(undefined),
+    // how many event triggers the approved job had (#2439); left out when it had none, and in a record from before Chronos kept it
+    triggers_count: z.number().int().positive().optional().catch(undefined),
   })
   .nullable()
 export const ChronosConfigSetOk = z.strictObject({

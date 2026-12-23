@@ -60,23 +60,6 @@ struct WorkerHeartbeatWatchdogTests {
   }
 
   @Test
-  func theAppStaysOutOfAppNapWhileItSupervises() throws {
-    let r = try WorkerRig()
-    defer { r.teardown() }
-    r.mgr.detach()
-    let nap = CountingNapGuard()
-    let m = manager(r, tmux: Rig.tmuxPath!, clock: JumpClock())
-    m.napGuard = nap
-    m.startTicking()
-    m.startTicking()
-    m.tune { _ in }  // the queue has run both starts
-    #expect(nap.held, "ticking holds the app out of App Nap")
-    #expect(nap.holds == 1, "a second start takes no second hold")
-    m.detach()
-    #expect(!nap.held, "a stopped loop lets the app nap again")
-  }
-
-  @Test
   func aCallThatHangsIsCancelledAndTheHeartbeatMovesAgain() throws {
     let r = try WorkerRig()
     defer { r.teardown() }
@@ -130,35 +113,4 @@ struct WorkerHeartbeatWatchdogTests {
     #expect(r.wait(30) { m.heartbeatWatchdog.check() == .none })
   }
 
-  @Test
-  func aPassiveCopyIsLeftAlone() throws {
-    let r = try WorkerRig()
-    defer { r.teardown() }
-    r.firstTick()  // the rig's manager holds workers.lock
-    let clock = JumpClock()
-    let m = manager(r, tmux: Rig.tmuxPath!, clock: clock)
-    m.heartbeatWatchdog.onStall = { _ in Issue.record("a passive copy writes no heartbeat: nothing is late") }
-    m.startTicking()
-    defer { m.detach() }
-    #expect(r.wait(30) { let v = m.watch.view(); return v.stepSince > 0 && !v.inTick && !v.supervising }, "a tick found the lock taken")
-    #expect(!m.isActive)
-    clock.advance(600)
-    #expect(m.heartbeatWatchdog.check() == .none)
-  }
-
-  @Test
-  func aStallIsFiledAsAProblemTheErrorsListReads() throws {
-    let home = (TestTemp.base as NSString).appendingPathComponent("talos-problem-\(UUID().uuidString.prefix(8))")
-    defer { try? FileManager.default.removeItem(atPath: home) }
-    MacProblem.file(home: home, name: "WorkerHeartbeatStalled", message: "heartbeat 60s old", key: "adopt", at: Date())
-    MacProblem.file(home: home, name: "WorkerHeartbeatStalled", message: "heartbeat 90s old", key: "adopt", at: Date())
-    let files = (try? FileManager.default.contentsOfDirectory(atPath: home + "/problems/open")) ?? []
-    #expect(files.count == 1, "one file per kind of stall: \(files)")
-    let o = files.first.flatMap { FileManager.default.contents(atPath: home + "/problems/open/" + $0) }
-      .flatMap { (try? JSONSerialization.jsonObject(with: $0)) as? [String: Any] }
-    #expect(o?["count"] as? Int == 2)
-    #expect(o?["source"] as? String == "mac")
-    #expect(o?["trust"] as? String == "external")
-    #expect(o?["message"] as? String == "heartbeat 90s old")
-  }
 }

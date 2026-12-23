@@ -2,10 +2,14 @@
 // pane start finds nobody holding the channel, the SDK host does not retry beside the pane, and the bridge tells the owner when the app that
 // said it would speak did not. Fake SDK, fake bridge spies, fake app signals; nothing real runs.
 import { expect, it } from 'bun:test'
-import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { fakeSdkQuery } from '@talos-app/testkit'
-import { MAIN_APP_PANE_FILE, MAIN_SDK_FELLBACK_FILE, raiseMainWake } from '../../src/main-wake.ts'
+import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
+import { FakeRelay, fakeSdkQuery, t, waitFor } from '@talos-app/testkit'
+import { runCli } from '../../src/cli.ts'
+import { MAIN_APP_PANE_FILE, MAIN_LIVE_FILE, raiseMainWake } from '../../src/main-wake.ts'
+import { releaseLock, takeLock } from '../../src/supervisor/lock.ts'
+import { MainBridge } from '../../src/supervisor/main-bridge.ts'
 import { macMainWiring } from '../../src/supervisor/main-mac-wiring.ts'
 import { MainRuntime } from '../../src/supervisor/main-runtime.ts'
 import { macOf, world } from './config-dir-world.ts'
@@ -158,38 +162,6 @@ for (const [name, running, quitAt, told] of [
     if (told) expect((stoppedTells(w)[0] as { reason?: string }).reason).toBe('crash_loop')
   })
 
-it('R1-4: a heartbeat with no follow-up (no fell-back mark, the app still says sdk): the stop is told after one heartbeat, not before', async () => {
-  const { w, main } = macWorld()
-  await crashUntilGaveUp(w, main)
-  expect(stoppedTells(w)).toHaveLength(0) // the app said it would speak
-  await w.advance(main, 20)
-  beat(w)
-  expect(stoppedTells(w)).toHaveLength(0) // inside the interval
-  for (let i = 0; i < 3; i++) {
-    beat(w)
-    await w.advance(main, 6)
-  }
-  expect(stoppedTells(w).map((e) => (e as { reason?: string }).reason)).toEqual(['crash_loop'])
-  for (let i = 0; i < 3; i++) await w.advance(main, 6)
-  expect(stoppedTells(w)).toHaveLength(1) // once
-})
-
-for (const [name, act] of [
-  ['the fell-back mark appears', (w: W) => writeFileSync(join(w.home, MAIN_SDK_FELLBACK_FILE), '1')],
-  ['the heartbeat turns to cli', (w: W) => beat(w, 'cli')],
-] as const)
-  it(`R1-4: when ${name} within the interval, the bridge stays silent`, async () => {
-    const { w, main } = macWorld()
-    await crashUntilGaveUp(w, main)
-    mkdirSync(join(w.home, 'run'), { recursive: true })
-    act(w)
-    for (let i = 0; i < 8; i++) {
-      await w.advance(main, 6)
-      if (name.startsWith('the heartbeat')) beat(w, 'cli')
-    }
-    expect(stoppedTells(w)).toHaveLength(0)
-  })
-
 it('R2-1: a signed-out start is the sign-in flow’s: Main stays on the SDK with its bridge, and no stopped tell comes after a heartbeat', async () => {
   const w = world({ login: { HOME: '/home/alex' } })
   w.deps.macSdk = macOf({ HOME: '/home/alex' })
@@ -211,17 +183,175 @@ it('R2-1: a signed-out start is the sign-in flow’s: Main stays on the SDK with
   expect(stoppedTells(w)).toHaveLength(0)
 })
 
-it('R2-2: a start_failed whose note was already sent as a line is not told again after the heartbeat interval', async () => {
-  const { w, main, bridge } = macWorld()
-  bridge.state.attachFails = true
+/** A Mac whose Talos app comes and goes: `here` is its process, `beat()` its heartbeat, `paneUp` a pane that still runs. */
+function awayWorld() {
+  const w = world({ login: { HOME: '/home/alex' } })
+  w.deps.macSdk = macOf({ HOME: '/home/alex' })
+  const published: Array<{ phase: string; paneRunBy?: string }> = []
+  w.deps.publish = (s) => published.push(s)
+  const app = { here: false, paneUp: false, otherBridge: false }
+  const main = new MainRuntime(w.home, w.deps, w.sdk.queryFn, undefined, {
+    paneGone: async () => !app.paneUp,
+    appHere: async () => app.here,
+    otherBridge: () => app.otherBridge,
+  })
+  const live = join(w.home, MAIN_LIVE_FILE)
+  const claim = () =>
+    existsSync(live) ? (JSON.parse(readFileSync(live, 'utf8')) as { pid: number; at: number }) : null
+  return { w, main, app, published, claim }
+}
+
+it('#2426: the app opens later: the bridge is closed for good before the claim goes, then the pane is the app’s', async () => {
+  const { w, main, app, claim } = awayWorld()
+  const bridge = hostedBridge(w, main)
+  await crashUntilGaveUp(w, main)
+  expect(bridge.state.live).toBe(true)
+  app.here = true
+  await w.advance(main, 100) // open, and has not said yet that it takes Main: nothing is handed over to nobody
+  expect(bridge.state.live).toBe(true)
   beat(w)
-  await main.attachOrStart(true)
-  for (let i = 0; i < 9; i++) {
-    beat(w)
-    await w.advance(main, 6)
-    await flush()
+  let claimedAtClose = false
+  const inner = (main as unknown as { sdk: { bridge: { close: () => Promise<void> } } }).sdk.bridge
+  const close = inner.close
+  inner.close = async () => {
+    claimedAtClose = claim()?.pid === process.pid
+    await close()
   }
-  expect(main.status()).toMatchObject({ phase: 'stopped', stopReason: 'start_failed' })
-  expect(w.lines()).toHaveLength(1) // the note, once
-  expect(stoppedTells(w)).toHaveLength(0)
+  await main.tick()
+  expect(claimedAtClose).toBe(true)
+  expect(bridge.state.live).toBe(false)
+  expect(claim()).toBeNull()
+  expect(main.status()).toMatchObject({ phase: 'stopped', stopReason: 'crash_loop', paneRunBy: 'app' })
+  // it changed its setting to Terminal instead: the claim must not hold its pane either (below); here nothing starts beside it
+  const children = w.sdk.children.length
+  raiseMainWake(w.home)
+  for (let i = 0; i < 5; i++) {
+    beat(w, 'cli')
+    await w.advance(main, 20)
+  }
+  expect(w.sdk.children).toHaveLength(children)
+  expect(bridge.state.live).toBe(false)
 })
+
+it('#2426: an app that leaves after it was handed Main gives it back, but not while its pane runs or the owner’s Stop stands', async () => {
+  for (const held of ['nothing', 'pane', 'stop'] as const) {
+    const { w, main, app, claim } = awayWorld()
+    const bridge = hostedBridge(w, main)
+    let retries = 0
+    ;(main as unknown as { sdk: { bridge: { retryIfDown: () => void } } }).sdk.bridge.retryIfDown = () => {
+      retries++
+    }
+    app.here = true
+    await crashUntilGaveUp(w, main)
+    expect(bridge.state.live).toBe(false)
+    expect(main.status().paneRunBy).toBe('app')
+    app.here = false
+    app.paneUp = held === 'pane'
+    if (held === 'stop') await main.stop()
+    for (let i = 0; i < 8; i++) await w.advance(main, 20)
+    expect(retries).toBe(held === 'nothing' ? 1 : 0)
+    expect(claim()?.pid).toBe(held === 'nothing' ? process.pid : undefined)
+    if (held === 'nothing') {
+      expect(main.status()).toMatchObject({ phase: 'stopped', stopReason: 'crash_loop' })
+      expect(main.status().paneRunBy).toBeUndefined()
+    } else expect(main.status().paneRunBy).toBe('app')
+    main.halt()
+    await main.idle()
+    expect(claim()).toBeNull()
+  }
+})
+
+it('#2426: a supervisor that quits closes its bridge first, then lets go of the claim; nothing is taken back while it quits', async () => {
+  const { w, main, claim } = awayWorld()
+  const bridge = hostedBridge(w, main)
+  await crashUntilGaveUp(w, main)
+  expect(claim()?.pid).toBe(process.pid)
+  main.halt()
+  expect(claim()?.pid).toBe(process.pid) // the bridge is still closing: an app that waits must not start its pane yet
+  await main.idle()
+  expect(bridge.state.live).toBe(false)
+  expect(claim()).toBeNull()
+
+  const b = awayWorld()
+  hostedBridge(b.w, b.main)
+  b.app.here = true
+  await crashUntilGaveUp(b.w, b.main)
+  b.app.here = false
+  for (let i = 0; i < 5; i++) await b.w.advance(b.main, 20)
+  const looking = (b.main as unknown as { takeBackFromApp(): Promise<void> }).takeBackFromApp()
+  b.main.halt() // while it looks for the app
+  await looking
+  await b.main.idle()
+  expect(b.claim()).toBeNull()
+})
+
+it(
+  '#2426: a real bridge whose restart fails with the app closed comes back by itself, stays away while another bridge runs, and goes when the app opens',
+  async () => {
+    const { w, main, app } = awayWorld()
+    const login = w.deps.loginEnv
+    w.deps.loginEnv = () => ({ ...login(), PATH: process.env.PATH ?? '', TALOS_APP_POLL_MS: '300' })
+    const relay = await new FakeRelay({ bridgeAuth: 'off' }).start()
+    const quiet = {
+      out: () => {},
+      err: () => {},
+      prompt: async () => 'n',
+      sleep: async () => {},
+      now: () => Date.now(),
+    }
+    let fault = false
+    let launches = 0
+    const events: string[] = []
+    const bridge = new MainBridge(undefined, undefined, (e) => events.push(e), {
+      baseMs: 20,
+      maxMs: 200,
+      slowMs: 200,
+      makeTransport: (p) => {
+        launches++
+        return new StdioClientTransport(fault ? { ...p, command: 'false', args: [] } : p)
+      },
+    })
+    const inner = (main as unknown as { sdk: { bridge: MainBridge } }).sdk
+    bridge.mayRelaunch = inner.bridge.mayRelaunch
+    inner.bridge = bridge
+    expect(takeLock(w.home)).toBe(true)
+    try {
+      expect(await runCli(['init', '--relay-url', relay.httpUrl], quiet, { TALOS_APP_HOME: w.home })).toBe(0)
+      await main.start()
+      expect(main.status().phase).toBe('running')
+      await waitFor(() => relay.bridgeConnected, t(20_000), 'the bridge is connected')
+      // the owner's Restart of a broken bridge, with a start that fails
+      fault = true
+      await main.stop({ quiet: true })
+      await main.closeBridge()
+      await main.start()
+      await main.reviveBridge()
+      expect(main.status()).toMatchObject({ phase: 'stopped', stopReason: 'start_failed' })
+      await main.tick()
+      await waitFor(() => events.includes('main_bridge_restart_failed'), t(10_000), 'it is retried')
+      app.otherBridge = true // someone started Claude by hand meanwhile: its bridge is not taken down
+      await waitFor(() => events.includes('main_bridge_restart_waits'), t(10_000), 'it stays away')
+      const before = launches
+      fault = false
+      await new Promise((r) => setTimeout(r, t(700))) // timing-ok: negative window: several retry delays with another bridge up
+      expect(launches).toBe(before)
+      app.otherBridge = false
+      await waitFor(() => relay.bridgeConnected, t(20_000), 'the bridge is back without a tap')
+      app.here = true
+      beat(w)
+      await main.tick()
+      await waitFor(() => !relay.bridgeConnected, t(10_000), 'the bridge went when the app took over')
+      const after = launches
+      await new Promise((r) => setTimeout(r, t(700))) // timing-ok: negative window: a closed bridge must not come back
+      expect(launches).toBe(after)
+      expect(main.status().paneRunBy).toBe('app')
+    } finally {
+      main.halt()
+      await main.idle()
+      await bridge.close()
+      releaseLock(w.home)
+      await relay.stop()
+    }
+  },
+  t(90_000),
+)

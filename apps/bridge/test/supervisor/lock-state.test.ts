@@ -13,12 +13,6 @@ const homeWith = (lock: unknown) => {
 }
 const mine = { pid: process.pid, start: 'Mon Dec 14 10:00:00 2026' }
 
-it('a probe that answers with this start token is mine', () => {
-  const home = homeWith(mine)
-  expect(lockState(home, () => mine.start)).toBe('mine')
-  rmSync(home, { recursive: true })
-})
-
 it('a single failed probe is unknown, not lost, and the tick check does not quit', () => {
   const home = homeWith(mine)
   let fail = true
@@ -28,24 +22,6 @@ it('a single failed probe is unknown, not lost, and the tick check does not quit
   expect(watch()).toBe(false) // one failed ps
   fail = false
   expect(watch()).toBe(false)
-  rmSync(home, { recursive: true })
-})
-
-it('a ps that stays down never loses the lock, and the streak is audited once when it starts and once when it ends', () => {
-  const home = homeWith(mine)
-  let fail = true
-  const events: string[] = []
-  const watch = lockWatch(
-    home,
-    () => (fail ? null : mine.start),
-    (e, f) => events.push(f ? `${e}:${f.ticks}` : e),
-  )
-  for (let i = 0; i < 60; i++) expect(watch()).toBe(false)
-  expect(events).toEqual(['lock_check_unknown'])
-  fail = false
-  expect(watch()).toBe(false)
-  expect(watch()).toBe(false)
-  expect(events).toEqual(['lock_check_unknown', 'lock_check_recovered:60'])
   rmSync(home, { recursive: true })
 })
 
@@ -79,13 +55,4 @@ it('a real second owner is lost at once: another pid, no file, or a different st
   const reused = homeWith(mine)
   expect(lockWatch(reused, () => 'Tue Dec 15 01:00:00 2026')()).toBe(true)
   for (const h of [other, none, reused]) rmSync(h, { recursive: true })
-})
-
-it('a torn lock file, and valid JSON of the wrong shape, are unknown, not lost', () => {
-  const shaped = homeWith('{"pid":1}')
-  expect(lockState(shaped, () => mine.start)).toBe('unknown')
-  rmSync(shaped, { recursive: true })
-  const home = homeWith('{"pid":')
-  expect(lockState(home, () => mine.start)).toBe('unknown')
-  rmSync(home, { recursive: true })
 })

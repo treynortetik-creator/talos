@@ -179,7 +179,7 @@ A call runs **with no tap** only when all of these hold:
 - Talos is not forcing that tool to ask (see below);
 - Talos's call-time label check passes, or the server cannot be checked and strict mode is off.
 
-**Everything else becomes an `app_action` card** in the thread: "{label} wants to run {tool}". It names the server and
+**Everything else becomes an `app_action` card** in the thread: "{label} wants to do something for you". It names the server and
 tool, shows the exact arguments, warns "Asked for by an app, not by you or the agent.", and offers `Run {tool}` or
 `Kill app request`. It expires in 10 minutes. The card is low risk only when the server marks the tool both non-destructive and not
 open-world; any other card is high risk (a label: no card asks for Face ID).
@@ -243,7 +243,7 @@ direct call is run by the bridge when you tap, and the agent is not told.
 Claude Code hides app-only tools from the agent, and the Agent SDK cannot call a tool, so the bridge needs its own MCP
 connection. It makes one only for remote servers (http or sse). It connects when first needed, reuses the connection,
 closes it after 5 idle minutes, and holds at most 3 at once. It advertises the same capabilities Claude Code does, so the
-server shows it the same tools. Calls time out after 60 seconds. It starts no child process.
+server shows it the same tools. Calls time out after 60 seconds. The server is told to cancel a call that timed out, and the call is never sent again, even if a sign-in refresh or a redirect it was waiting for ends later. Other calls on the connection go on. It starts no child process.
 
 Where the server settings come from, and where they live:
 
@@ -279,9 +279,9 @@ approved a local server (`localhost` or a loopback address such as `127.0.0.1` o
 The MCP traffic itself is not sent through this guard; that gap is listed in SECURITY.md ("No address check on the MCP
 connection itself"). If it stops, it prints the exact reason and host and nothing to open.
 
-Tokens and the client registration go to the Keychain. A server without dynamic client registration cannot be used for
-app-only buttons. `apps logout <server>` deletes the server's Keychain items. Afterward its app-only buttons fail with
-`direct_auth` and its no-tap calls become cards until the next scan.
+Tokens and the client registration go to the Keychain. A server without dynamic client registration cannot be used for app-only buttons. `apps logout <server>` deletes the server's Keychain items. A running bridge closes its connection to that server within seconds, or when a call already sent ends. Afterward its app-only buttons fail with `direct_auth` and its no-tap calls become cards until the
+next scan, and no token refresh brings the sign-in back. If the Keychain fails while a token refresh is being saved, Talos keeps the new tokens in memory and uses them only after it has read that you are still signed in. If the bridge stops before it could save them, you may have to sign in again. If the server no longer accepts the stored sign-in, `apps login` offers the sign-in page again. The
+old sign-in stays in the Keychain until the new one succeeds.
 On a Mac, a value over about 2,200 characters is stored as several Keychain items; saves are read back, and logout removes every piece, leftovers too.
 
 ## The three hooks
@@ -386,8 +386,8 @@ Other things you may see:
 - **`app_show` says the apps were scanned with another Claude Code.** Run `talos-app apps scan`.
 - **A card says "Talos couldn't check this tool's current labels."** The label check failed once; it is a card instead of
   a silent run. Check the server and the Keychain.
-- **A note in the thread: "{label}: app-only buttons need sign-in."** Run `talos-app apps login <server>`.
-- **A note: "{label} changed how it labels its tools."** Run `talos-app apps scan` and review.
+- **A note in the thread: "{label} needs you to sign in again before its buttons work."** Run `talos-app apps login <server>`.
+- **A note: "{label} changed what it says its actions do, so Talos closed it."** Run `talos-app apps scan` and review.
 - **`doctor` prints `FAIL apps hooks`.** Run `talos-app install-app-hooks --agent-dir <dir>`.
 - **Nothing is found at scan.** The server may offer apps only to clients that announce MCP Apps support.
 - **A polling app-only tool that is not marked read-only** asks for a card on every poll and stops at

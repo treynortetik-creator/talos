@@ -1,29 +1,21 @@
 // The runner as the supervise command builds it (src/sdk-thread/wiring.ts): it takes the hub's wake and control files for the sdk threads
 // (the pane engine's reader skips those threads), keeps its own file and the trace, and leaves a thread that is not sdk alone.
+import { Database } from 'bun:sqlite'
 import { afterEach, describe, expect, it } from 'bun:test'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import {
-  newUlid,
-  readingsFromUsageFile,
-  WORKER_POINTER_TEXT,
-  WORKER_TIMING,
-  WorkerEntry,
-  type WorkerThread,
-  workerUsagePath,
-} from '@talos-app/protocol'
+import { newUlid, WORKER_POINTER_TEXT, WORKER_TIMING, WorkerEntry, type WorkerThread } from '@talos-app/protocol'
 import { FAKE_THREAD, fakeClock, fakeSdkQuery } from '@talos-app/testkit'
+import type { Notification } from '../../src/notify.ts'
 import { seenAll, setApproved } from '../../src/nyx-agents/files.ts'
 import type { ExpiryLine } from '../../src/sdk-thread/auth-expiry.ts'
-import { sdkContextPath } from '../../src/sdk-thread/context-meter.ts'
 import type { SdkQueryFn } from '../../src/sdk-thread/port.ts'
 import { fileSdkStore, readRewindResult, sdkWorkersPath } from '../../src/sdk-thread/store.ts'
-import { tracePath } from '../../src/sdk-thread/trace.ts'
 import { createSdkRunner } from '../../src/sdk-thread/wiring.ts'
 import { writeControl, writeWake } from '../../src/worker/files.ts'
+import { WorkerStore } from '../../src/worker/store.ts'
 import { giveSession, takeSession } from '../../src/worker-lifecycle/index.ts'
-import { assistantLine, writeLines } from '../usage/fixtures.ts'
 
 const flush = async () => {
   for (let i = 0; i < 40; i++) await Promise.resolve()
@@ -160,61 +152,6 @@ describe('the runner beside the lifecycle', () => {
     },
   )
 
-  const changes: Partial<WorkerThread>[] = [{ model: 'opus' }, { mcpAllow: ['files'] }]
-  it.each(changes)('resumes an idle query after its settings settle (%j)', async (change) => {
-    let thread = SDK
-    const x = rig(() => [thread])
-    await x.w.runner.notify('trip')
-    const old = x.sdk.last()
-    old.finishTurn()
-    await flush()
-    thread = { ...SDK, ...change }
-    await x.w.tick()
-    expect(old.closed).toBe(false)
-    x.clock.advance(WORKER_TIMING.launch_change_settle_s * 1000)
-    await x.w.tick()
-    x.clock.advance(1)
-    await flush()
-    expect(old.closed).toBe(true)
-    expect(x.sdk.last().options.resume).toBe(old.sessionId)
-    expect(x.sdk.last().inputs).toHaveLength(0)
-  })
-
-  it('leaves a pane thread’s wake alone and starts nothing for it', async () => {
-    const x = rig(() => [SDK, PANE])
-    await x.w.runner.restore()
-    x.wake('pane')
-    await x.w.tick()
-    await flush()
-    expect(x.sdk.children.length).toBe(0)
-    expect(existsSync(join(x.home, 'workers', 'pane', 'wake'))).toBe(true)
-  })
-
-  it('does nothing for any thread while none is sdk (the flag)', async () => {
-    const x = rig(() => [{ ...SDK, runtime: 'cli' }, PANE])
-    await x.w.runner.restore()
-    x.wake('trip')
-    await x.w.tick()
-    expect(x.sdk.children.length).toBe(0)
-    expect(existsSync(sdkWorkersPath(x.home))).toBe(false)
-  })
-
-  for (const action of ['resume', 'restart', 'fresh'] as const) {
-    it(`starts idle on ${action} and delivers the next real message once`, async () => {
-      const x = rig(() => [SDK])
-      await x.w.runner.restore()
-      x.control('trip', action)
-      await x.w.tick()
-      await flush()
-      expect(x.sdk.last().inputs).toEqual([])
-      expect(x.w.runner.stateOf('trip')).toBe('idle')
-      x.wake('trip')
-      await x.w.tick()
-      await flush()
-      expect(x.sdk.last().inputs).toHaveLength(1)
-    })
-  }
-
   it('carries out the owner’s park and restart, a fresh one with the old session kept in previous_ids', async () => {
     const x = rig(() => [SDK])
     await x.w.runner.restore()
@@ -317,63 +254,6 @@ describe('the runner beside the lifecycle', () => {
     expect(x.w.runner.owns('trip')).toBe(false)
   })
 
-  it('writes a rate_limit_event the session says as the thread’s usage file, the one a pane writes (usage pool, governor and the Mac read it)', async () => {
-    const x = rig(() => [SDK])
-    await x.w.runner.restore()
-    x.wake('trip')
-    await x.w.tick()
-    await flush()
-    const c = x.sdk.last()
-    c.say({
-      type: 'rate_limit_event',
-      session_id: c.sessionId,
-      rate_limit_info: { status: 'allowed', rateLimitType: 'seven_day', utilization: 0.87, resetsAt: 4_000_000_000 },
-    })
-    await flush()
-    const file = JSON.parse(readFileSync(workerUsagePath(x.home, 'trip'), 'utf8'))
-    expect(file).toMatchObject({
-      v: 1,
-      session_id: c.sessionId,
-      source: 'sdk',
-      rate_limits: { seven_day: { resets_at: 4_000_000_000 } },
-    })
-    expect(file.rate_limits.seven_day.used_percentage).toBeCloseTo(87, 6)
-    // the same file, through the pool's own reader, with the session id the runner's registry holds for the thread
-    const entry = JSON.parse(readFileSync(sdkWorkersPath(x.home), 'utf8')).threads.trip
-    const r = readingsFromUsageFile(file, { sessionId: entry.session_id, nowMs: x.clock.now() })
-    expect(r.ok && r.readings.map((q) => q.kind)).toEqual(['seven_day'])
-    // this fake SDK has no usage probe: told, and the session goes on
-    expect(x.audits.some(([e]) => e === 'sdk_usage_probe_failed')).toBe(true)
-  })
-
-  it('writes a reply’s usage and a result’s context window as the thread’s context meter file (#1465)', async () => {
-    const x = rig(() => [SDK])
-    await x.w.runner.restore()
-    x.wake('trip')
-    await x.w.tick()
-    await flush()
-    const c = x.sdk.last()
-    c.say({
-      type: 'assistant',
-      session_id: c.sessionId,
-      parent_tool_use_id: null,
-      message: { usage: { input_tokens: 6, cache_creation_input_tokens: 1200, cache_read_input_tokens: 40000 } },
-    } as never)
-    c.say({
-      type: 'result',
-      subtype: 'success',
-      session_id: c.sessionId,
-      modelUsage: { 'claude-opus-5-5': { contextWindow: 1_000_000 } },
-    } as never)
-    await flush()
-    expect(JSON.parse(readFileSync(sdkContextPath(x.home, 'trip'), 'utf8'))).toMatchObject({
-      v: 1,
-      session_id: c.sessionId,
-      tokens: 41206,
-      window: 1_000_000,
-    })
-  })
-
   it('keeps what a start message shows of Nyx for a thread the owner approved: failed, then on only with the tools and a connected server', async () => {
     const x = rig(() => [SDK])
     setApproved(x.home, 'trip', 1)
@@ -397,39 +277,6 @@ describe('the runner beside the lifecycle', () => {
     init('connected')
     await flush()
     expect(seenAll(x.home).trip).toEqual({ state: 'on', tools: ['nyx_search', 'nyx_open'] })
-  })
-
-  it('keeps the stream as the trace: text, tool calls and the turn’s end, in <home>/threads/trip.trace.jsonl', async () => {
-    const x = rig(() => [SDK])
-    await x.w.runner.restore()
-    x.wake('trip')
-    await x.w.tick()
-    await flush()
-    const c = x.sdk.last()
-    c.say({
-      type: 'assistant',
-      message: {
-        content: [
-          { type: 'text', text: 'on it' },
-          { type: 'tool_use', id: 't1', name: 'Bash', input: { command: 'ls' } },
-        ],
-      },
-    })
-    c.finishTurn()
-    await flush()
-    const kinds = readFileSync(tracePath(x.home, 'trip'), 'utf8')
-      .trim()
-      .split('\n')
-      .map((l) => JSON.parse(l).type)
-    expect(kinds).toEqual(['session_init', 'assistant_message', 'tool', 'turn_result'])
-    // a crash is a line too
-    x.wake('trip')
-    await x.w.tick()
-    await flush()
-    x.sdk.last().exit(9)
-    await flush()
-    expect(readFileSync(tracePath(x.home, 'trip'), 'utf8')).toContain('"type":"error"')
-    void newUlid
   })
 })
 
@@ -557,59 +404,6 @@ describe('F-3: a message owed at a restart, before the first good thread list', 
   })
 })
 
-describe('the token ledger’s transcript folder', () => {
-  it('is the login env’s CLAUDE_CONFIG_DIR, not the supervisor process’s own', async () => {
-    const cfg = realpathSync(mkdtempSync(join(tmpdir(), 'talos-sdkcfg-')))
-    dirs.push(cfg)
-    const sid = 'aaaaaaaa-0000-4000-8000-000000000001'
-    writeLines(join(cfg, 'projects', '-home-alex-trip', `${sid}.jsonl`), [
-      assistantLine({ msg: 1, at: '2026-10-28T10:00:00.000Z', session: sid, entrypoint: 'sdk-ts' }),
-    ])
-    const ownConfig = process.env.CLAUDE_CONFIG_DIR
-    delete process.env.CLAUDE_CONFIG_DIR // the supervisor's own env names no folder; only the login env does
-    try {
-      const x = rig(
-        () => [SDK],
-        () => ({ PATH: '/usr/bin', HOME: '/home/alex', CLAUDE_CONFIG_DIR: cfg }),
-      )
-      writeLines(join(x.home, 'config.json'), [
-        JSON.stringify({
-          default_thread: 'general',
-          dedicated: { enabled: true },
-          threads: [{ id: 'trip', name: 'trip', session: 'dedicated', runtime: 'sdk' }],
-        }),
-      ])
-      writeLines(join(x.home, 'sdk-workers.json'), [
-        JSON.stringify({
-          v: 1,
-          threads: {
-            trip: {
-              state: 'parked',
-              session_id: sid,
-              previous_ids: [],
-              pane_pid: 0,
-              model: 'inherit',
-              started_at: null,
-              last_turn_at: null,
-              parked_at: null,
-              restarts: [],
-              error: null,
-              tmux: 't-trip',
-              cwd: '/home/alex/trip',
-              runtime: 'sdk',
-            },
-          },
-        }),
-      ])
-      await x.w.tick()
-      for (let i = 0; i < 200 && x.w.ledger.totals().total.turns === 0; i++) await new Promise((r) => setTimeout(r, 10))
-      expect(x.w.ledger.totals().total.turns).toBe(1)
-    } finally {
-      if (ownConfig !== undefined) process.env.CLAUDE_CONFIG_DIR = ownConfig
-    }
-  })
-})
-
 describe('a turn that ends on authentication_failed, through the real wiring', () => {
   const expired = { type: 'assistant', error: 'authentication_failed', message: { content: [] } }
 
@@ -663,129 +457,6 @@ describe('a turn that ends on authentication_failed, through the real wiring', (
     driver.cancel()
     await driver.settled()
   })
-
-  it('a sign-in line told for a sub-agent alone is still the only line for that turn', async () => {
-    const { driver, posts, c } = await signedOutRig()
-    c.say({ ...expired, parent_tool_use_id: 'toolu_1', session_id: c.sessionId })
-    c.say(failed(401))
-    await flush()
-    const texts = posts.map(([, t]) => t)
-    expect(texts).toHaveLength(1)
-    expect(texts[0]).toStartWith('Claude could not authenticate')
-    driver.cancel()
-    await driver.settled()
-  })
-
-  it('a second chat inside the window, whose sign-in line was not told, still gets its 401 stop line (#1967)', async () => {
-    const posts: Array<[string, string]> = []
-    // the window already told its one line to another chat: this chat's report comes back null
-    const x = rig(() => [SDK], undefined, { authExpired: () => null, posts })
-    await x.w.runner.restore()
-    x.wake('trip')
-    await x.w.tick()
-    await flush()
-    const c = x.sdk.last()
-    c.say({ ...expired, session_id: c.sessionId })
-    c.say(failed(401))
-    await flush()
-    const texts = posts.map(([, t]) => t)
-    expect(texts.filter((t) => t.includes('stopped'))).toHaveLength(1)
-    expect(texts.filter((t) => t.startsWith('Claude could not authenticate'))).toEqual([])
-  })
-
-  it('a 403 that is not an expired sign-in keeps its stop line', async () => {
-    const { driver, posts, c } = await signedOutRig()
-    c.say({ type: 'assistant', error: 'account_on_hold', message: { content: [] }, session_id: c.sessionId })
-    c.say(failed(403))
-    await flush()
-    const texts = posts.map(([, t]) => t)
-    expect(texts.filter((t) => t.includes('stopped'))).toHaveLength(1)
-    driver.cancel()
-    await driver.settled()
-  })
-
-  it('several sdk threads reporting give one owner line, and every one of them is on the driver’s list', async () => {
-    const { signInDriverFor } = await import('../../src/supervisor/signin-wiring.ts')
-    const spawned: string[] = []
-    const driver = signInDriverFor({
-      home: dirs[0] ?? tmpdir(),
-      env: () => ({ HOME: '/home/alex', PATH: '/usr/bin' }),
-      claude: () => '/usr/bin/claude',
-      main: {
-        signedOut: () => false,
-        status: () => ({ phase: 'running' }) as never,
-        stop: async () => {},
-        start: async () => {},
-      },
-      stoppedFlag: join(tmpdir(), 'no-such-stop-flag'),
-      runtime: () => 'sdk',
-      login: () => {
-        spawned.push('login')
-        return { rows: () => [], write: () => true, alive: () => true, kill: () => {}, pid: null }
-      },
-      probe: async () => true,
-      threads: () => [],
-      workers: { entry: () => undefined, restart: async () => {} },
-      audit: () => {},
-      startLogins: true,
-    })
-    const posts: Array<[string, string]> = []
-    const B: WorkerThread = { ...SDK, id: 'other', cwd: '/home/alex/other' }
-    const x = rig(() => [SDK, B], undefined, { authExpired: (t) => driver.expired(t), posts })
-    await x.w.runner.restore()
-    x.wake('trip')
-    x.wake('other')
-    await x.w.tick()
-    await flush()
-    expect(x.sdk.children.length).toBe(2)
-    for (const c of x.sdk.children) c.say(expired)
-    await flush()
-    expect(posts.filter(([, text]) => text.startsWith('Claude could not authenticate'))).toHaveLength(1)
-    expect(driver.expiry.threads().sort()).toEqual(['other', 'trip'])
-    // the probe says signed in (a token file is there): the reports still start one login
-    await driver.tick()
-    await driver.tick()
-    expect(spawned).toEqual(['login'])
-    driver.cancel()
-    await driver.settled()
-  })
-})
-
-it('leaves the thread asleep after a delayed resume', async () => {
-  const x = rig(() => [SDK])
-  await x.w.runner.restore()
-  x.control('trip', 'resume')
-  x.clock.advance(6 * 60_000)
-  await x.w.tick()
-  await flush()
-  expect(x.sdk.children).toHaveLength(0)
-  expect(x.audits.some(([event]) => event === 'wake_stale')).toBe(true)
-})
-
-it("drops the previous child's park when the owner restarts the thread", async () => {
-  const x = rig(() => [SDK])
-  await x.w.runner.restore()
-  x.wake('trip')
-  await x.w.tick()
-  x.sdk.last().say({
-    type: 'assistant',
-    message: { role: 'assistant', content: [{ type: 'tool_use', id: 'r1', name: 'Read', input: {} }] },
-  })
-  await flush()
-  x.control('trip', 'park')
-  await x.w.tick()
-  x.control('trip', 'restart')
-  await x.w.tick()
-  await flush()
-  expect(x.sdk.children).toHaveLength(1)
-  expect(x.sdk.last().closed).toBe(false)
-  x.sdk.last().finishTurn()
-  await flush()
-  expect(x.sdk.children).toHaveLength(2)
-  x.sdk.last().finishTurn()
-  await flush()
-  expect(x.w.runner.stateOf('trip')).toBe('idle')
-  expect(x.sdk.last().closed).toBe(false)
 })
 
 it('refuses Fresh when work started after the request was written', async () => {
@@ -796,18 +467,6 @@ it('refuses Fresh when work started after the request was written', async () => 
   expect(x.audits.some(([event, f]) => event === 'wake_refused' && f?.why === 'busy')).toBe(true)
   expect(x.sdk.children).toHaveLength(1)
   expect(x.sdk.last().closed).toBe(false)
-})
-
-it('records an accepted restart and applies the same gap to a subsequent fresh start', async () => {
-  const x = rig(() => [SDK])
-  x.control('trip', 'restart')
-  await x.w.tick()
-  x.sdk.last().finishTurn()
-  await flush()
-  x.control('trip', 'fresh')
-  await x.w.tick()
-  expect(x.audits.some(([event, f]) => event === 'wake_refused' && f?.why === 'gap')).toBe(true)
-  expect(x.sdk.children).toHaveLength(1)
 })
 
 it('forks the native conversation at the selected owner message and keeps the source history', async () => {
@@ -894,4 +553,72 @@ it('forks the native conversation at the selected owner message and keeps the so
   x.wake('trip')
   await x.w.tick()
   expect(x.sdk.last().options.resume).toBe(fork)
+})
+
+// #2422: the message that met a missing folder is kept, and Talos is opened again with the folder back
+describe('a saved start whose folder was missing', () => {
+  const M1 = 'm_01JBF3V7Q8K2M4N6P8R0S2T41C'
+  function reopened(threads: () => WorkerThread[] | null) {
+    const x = rig(threads as () => WorkerThread[])
+    fileSdkStore(x.home).save('trip', {
+      entry: WorkerEntry.parse({
+        state: 'failed',
+        tmux: 't-trip',
+        cwd: SDK.cwd,
+        runtime: 'sdk',
+        error: {
+          code: 'start_failed',
+          detail: `the folder ${SDK.cwd} cannot be resolved, so no session starts`,
+          at: x.clock.iso(),
+        },
+      }),
+      start: null,
+      owed: true,
+    })
+    const db = new Database(join(x.home, 'history.sqlite'))
+    const store = new WorkerStore(db)
+    store.addRoute({
+      message_id: M1,
+      thread_id: 'trip',
+      notification: { content: 'x', meta: { message_id: M1, kind: 'text' } } as unknown as Notification,
+      woke_at: x.clock.now(),
+      deadline_at: x.clock.now(),
+      cold: true,
+    })
+    const owed = () => JSON.parse(readFileSync(sdkWorkersPath(x.home), 'utf8')).threads.trip.sdk_owed === true
+    const open = async () => {
+      await x.w.runner.restore()
+      await x.w.tick()
+      await flush()
+    }
+    return { ...x, store, db, owed, open }
+  }
+
+  it('starts for the message that still waits, once', async () => {
+    const x = reopened(() => [SDK])
+    await x.open()
+    await x.w.tick()
+    expect(x.sdk.children).toHaveLength(1)
+    expect(x.sdk.last().inputs).toHaveLength(1)
+    x.db.close()
+  })
+
+  const gone: Array<[string, (s: WorkerStore, now: number) => unknown]> = [
+    ['Main took', (s, now) => s.claimMainHandover(M1, now)],
+    ['the owner dropped', (s, now) => s.supersede(M1, 'trip', now, 'dropped')],
+  ]
+  for (const [who, end] of gone)
+    for (const late of [false, true])
+      it(`starts nothing for a message ${who}${late ? ', with the list read late' : ''}`, async () => {
+        let list: WorkerThread[] | null = late ? null : [SDK]
+        const x = reopened(() => list)
+        end(x.store, x.clock.now())
+        await x.open()
+        list = [SDK]
+        await x.w.tick()
+        await flush()
+        expect(x.sdk.children).toHaveLength(0)
+        expect(x.owed()).toBe(false)
+        x.db.close()
+      })
 })

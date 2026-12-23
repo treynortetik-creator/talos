@@ -104,14 +104,21 @@ INSTALL_DIR="$SRC"
 if [ "$COPY" = yes ]; then
   INSTALL_DIR="$HOME/.local/share/chronos"
   [ "$PROTECTED" = 1 ] && say "note: this checkout is in a macOS-protected folder, so the runtime is copied to $INSTALL_DIR (see README, TCC)."
-  # a git checkout in the runtime's place is a Chronos someone cloned there: its folders are never replaced (-e, not -d: in a
-  # git worktree or a submodule .git is a file)
-  if [ -e "$INSTALL_DIR/.git" ]; then
-    echo "$INSTALL_DIR is a git checkout of a Chronos you cloned yourself, so this installer will not replace its folders. Move it aside (for example: mv $INSTALL_DIR $INSTALL_DIR.mine), or run that checkout's own install.sh. Nothing was changed." >&2
+  # only a folder that is provably this installer's own copy is ever replaced (runtime-copy.sh, the one rule; uninstall.sh asks it too)
+  if [ ! -f "$SRC/runtime-copy.sh" ]; then
+    echo "$SRC/runtime-copy.sh is missing, so this installer cannot tell whether $INSTALL_DIR is its own copy. Get a complete Chronos and run its install.sh. Nothing was changed." >&2
+    exit 1
+  fi
+  . "$SRC/runtime-copy.sh"
+  if ! WHY="$(chronos_runtime_ours "$INSTALL_DIR")"; then
+    OR=""; case "$WHY" in "is a git checkout"*) OR=", or run that checkout's own install.sh" ;; esac
+    echo "$INSTALL_DIR $WHY, so this installer will not replace it. Move it aside (for example: mv $(printf '%q %q' "$INSTALL_DIR" "$INSTALL_DIR.mine")), then run this installer again$OR. Nothing was changed." >&2
     exit 1
   fi
   mkdir -p "$INSTALL_DIR"
-  for d in bin lib ui hooks examples; do rm -rf "$INSTALL_DIR/$d"; cp -R "$SRC/$d" "$INSTALL_DIR/$d"; done
+  # the mark goes first, so a copy that is cut short is still known as ours; a whole one is not written again (a full disk would empty it)
+  [ "$(chronos_copy_mark "$INSTALL_DIR")" = whole ] || printf '%s\n' "$CHRONOS_COPY_MARK_LINE" > "$INSTALL_DIR/$CHRONOS_COPY_MARK"
+  for d in $CHRONOS_COPY_DIRS; do rm -rf "$INSTALL_DIR/$d"; { [ "$d" = systemd ] && [ ! -d "$SRC/$d" ]; } || cp -R "$SRC/$d" "$INSTALL_DIR/$d"; done   # systemd/ is no longer shipped: it is not copied, and one an older copy has is cleared
   find "$INSTALL_DIR" -name __pycache__ -prune -exec rm -rf {} + 2>/dev/null || true
   say "re-run ./install.sh after you pull updates to refresh the copy."
 fi
@@ -241,6 +248,7 @@ else
   say "--no-load: nothing loaded."
 fi
 STAGE=""; rm -rf "$BK"; BK=""
+rm -f "$HOME_DIR/timer-removed"   # uninstall.sh's note that the owner took the timer out: it is in again
 
 CHVER="$("$PY" "$SRC/bin/chronos" --version 2>/dev/null || echo chronos)"
 if [ "$LOAD" = 1 ]; then SCHED_NOTE="scheduler loaded"; UI_NOTE="UI http://127.0.0.1:$PORT/"

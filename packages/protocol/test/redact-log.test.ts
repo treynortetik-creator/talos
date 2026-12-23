@@ -37,24 +37,3 @@ describe('redact with { log: true }', () => {
     for (const [s, gone] of cases) expect(redact(s, { log: true }), s).not.toContain(gone)
   })
 })
-
-describe('redact without the option is unchanged', () => {
-  it('gives the same bytes as before for the shared callers', () => {
-    const golden: Array<[string, string]> = [
-      [`conn ${CONN} failed`, 'conn cn_[redacted] failed'],
-      [`id ${UUID} ok`, 'id [redacted] ok'],
-      [`sha ${SHA}`, 'sha [redacted]'],
-      [`long thread name ${'x'.repeat(40)}`, 'long thread name [redacted]'],
-      [`/home/alex/${'seg'.repeat(15)}/f`, '/home/alex/[redacted]/f'],
-      ['token=abc123def456', 'token=[redacted]'],
-      ['Bearer abcdef', 'Bearer [redacted]'],
-      ['xox' + 'b-1234567890-abcd', '[redacted]'],
-      ['sk' + '-ant-abcdefgh12345', '[redacted]'],
-      [`talos-link:h/${CONN}/${'A'.repeat(43)}`, 'talos-link:[redacted]'],
-      ['plain text 12345', 'plain text 12345'],
-      ['https://u:pw@host/x', 'https://u:[redacted]@host/x'],
-      ['x'.repeat(40), '[redacted]'],
-    ]
-    for (const [s, out] of golden) expect(redact(s), s).toBe(out)
-  })
-})

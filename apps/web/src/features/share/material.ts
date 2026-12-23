@@ -1,7 +1,7 @@
 // What a share is on the signed /share page (docs/V2-FEATURES.md V4.3, V4.7). Pure functions, no DOM.
 // The shared title, text and URL are DATA: they travel in `share_content` and never enter the message `text`, which is
 // only what the owner typed. The bridge wraps the content as untrusted on the way to the agent.
-import { type AttachmentRefT, OwnerAttachmentRef, type ShareContentT } from '@talos-app/protocol'
+import { type AttachmentRefT, clipUnits, HttpsUrl, OwnerAttachmentRef, type ShareContentT } from '@talos-app/protocol'
 
 /** Where the manifest `share_target` POSTs. The service worker answers it; the relay only redirects a stray one. */
 export const SHARE_TARGET_PATH = '/share-target'
@@ -41,7 +41,8 @@ const webUrl = (s: string): string | null => {
   if (s.length > 2000 || /[\s\u0000-\u001f\u007f]/.test(s)) return null
   try {
     const u = new URL(s)
-    return u.protocol === 'https:' || u.protocol === 'http:' ? u.href : null
+    // the canonical form is what is sent, and it can be longer than what was typed
+    return HttpsUrl.safeParse(u.href).success ? u.href : null
   } catch {
     return null
   }
@@ -57,7 +58,7 @@ export function normalizeMaterial(m: SharedMaterial): Normalized {
   if (m.url) {
     const u = webUrl(m.url.trim())
     if (u) url = u
-    else text = text ? `${m.url.trim()}\n${text}` : m.url.trim() // not a web link: still the owner's material
+    else text = text ? `${m.url.trim()}\n${text}` : m.url.trim() // not a web link, or too long for one: still the owner's material
   }
   if (!url && text && !/\s/.test(text)) {
     const u = webUrl(text)
@@ -67,7 +68,7 @@ export function normalizeMaterial(m: SharedMaterial): Normalized {
     }
   }
   if (text && text.length > TEXT_MAX) {
-    text = text.slice(0, TEXT_MAX)
+    text = clipUnits(text, TEXT_MAX)
     notes.push('The shared text was trimmed to 32,000 characters.')
   }
   if (m.leftOut && m.leftOut > 0) {
@@ -77,7 +78,7 @@ export function normalizeMaterial(m: SharedMaterial): Normalized {
     )
   }
   let title = clean(m.title)
-  if (title && title.length > TITLE_MAX) title = title.slice(0, TITLE_MAX)
+  if (title && title.length > TITLE_MAX) title = clipUnits(title, TITLE_MAX)
   const content: ShareContentT = {
     ...(text ? { text } : {}),
     ...(url ? { url } : {}),

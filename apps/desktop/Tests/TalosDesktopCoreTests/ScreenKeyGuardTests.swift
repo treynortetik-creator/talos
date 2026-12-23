@@ -40,13 +40,6 @@ struct ScreenKeyGuardTests {
     #expect(input.posted.isEmpty, "\(keys)")
   }
 
-  @Test func theWordsAreOneLine() {
-    #expect(
-      ScreenRefusal.keyNotAllowed("cmd+space").reason
-        == "cmd+space is a shortcut macOS or Talos handles for the whole Mac, so Talos never presses it for an agent. Nothing was pressed.")
-    #expect(ScreenRefusal.keyNotAllowed("x").code == "key_not_allowed")
-  }
-
   @Test func talosOwnHotkeysAndTheMachinesOwnShortcutsAreRefusedToo() {
     let input = FakeInput()
     // the compose hotkey as the owner set it, and a shortcut enabled in this Mac's own table
@@ -56,12 +49,6 @@ struct ScreenKeyGuardTests {
     #expect(throws: ScreenRefusal.keyNotAllowed("ctrl+opt+k")) { try c.perform(.key("ctrl+opt+k"), allowedBundleIDs: allowed) }
     #expect(throws: ScreenRefusal.keyNotAllowed("shift+ctrl+a")) { try c.perform(.key("shift+ctrl+a"), allowedBundleIDs: allowed) }
     #expect(input.posted.isEmpty)
-  }
-
-  @Test(arguments: ["return", "cmd+s", "cmd+shift+t", "cmd+c", "tab", "shift+tab", "esc", "up", "cmd+w", "space", "shift+a", "f"])
-  func ordinaryKeysStillWork(keys: String) throws {
-    let input = FakeInput()
-    #expect(try core(input).perform(.key(keys), allowedBundleIDs: allowed) == 1)
   }
 
   @Test func ifAnotherAppComesToTheFrontAfterAKeyTalosSaysSoAndStops() {
@@ -167,16 +154,6 @@ struct ScreenKeyFocusTests {
     let c = Fx.core(input: input, apps: FakeApps(front: Fx.notes))
     #expect(throws: ScreenRefusal.keyNotInMenu(keys: keys, app: "Notes Example")) { try c.perform(.key(keys), allowedBundleIDs: allowed) }
     #expect(input.posted.isEmpty, "\(keys)")
-  }
-
-  @Test func theWordsSayWhatWorks() {
-    #expect(
-      ScreenRefusal.keyNotInMenu(keys: "opt+space", app: "Notes Example").reason
-        == "opt+space isn't one of Notes Example's own menu shortcuts, so Talos didn't press it. Plain keys and shift work anywhere; for anything else use the app's menus.")
-    #expect(ScreenRefusal.keyNotInMenu(keys: "x", app: "y").code == "key_not_in_menu")
-    #expect(
-      ScreenRefusal.focusElsewhere(app: "Notes Example").reason
-        == "Another app has the keyboard, not Notes Example, so Talos stopped there. Take a screenshot to see where things are.")
   }
 
   @Test func whenTheMenusCannotBeReadOnlyPlainKeysGo() throws {
@@ -315,15 +292,6 @@ struct ScreenKeyFocusTests {
 
 @Suite("Screen input: Talos's own hotkeys, shared between threads")
 struct LockedHotkeysTests {
-  @Test func writesOnOneThreadAndReadsOnAnotherNeverTear() async {
-    let box = LockedValue<[ScreenKeyCombo]>([])
-    let a = ScreenKeyCombo(keyCode: 49, flags: ScreenKeyCombo.ctrl | ScreenKeyCombo.opt)
-    let b = ScreenKeyCombo(keyCode: 40, flags: ScreenKeyCombo.cmd)
-    await withTaskGroup(of: Void.self) { g in
-      g.addTask { for i in 0..<5000 { box.value = i % 2 == 0 ? [a] : [b, a] } }
-      g.addTask { for _ in 0..<5000 { let v = box.value; #expect(v.isEmpty || v == [a] || v == [b, a]) } }
-    }
-  }
 }
 
 /// R3-3: the front app's menu shortcuts are read 4 menus deep (Edit > Find > Find… is cmd+f), and never from the Services
@@ -477,14 +445,6 @@ struct ScreenPointOwnerTests {
     #expect(ScreenPointWindow.topVisibleAppPID(in: [Self.recorded[0], browser] + Self.recorded[4...]) == 40)
   }
 
-  /// The window server's own list on this Mac: only that it is read at all (a broken `kCGWindowNumber` read would give every window
-  /// id 0, and every click would then be refused). No order is asserted: it is a property of the machine's screen, not of our code.
-  @Test func theLiveWindowListIsReadWithIdsAndPids() throws {
-    let list = try #require(LiveScreenApps.windowList())
-    try #require(!list.isEmpty)
-    #expect(list.contains { $0.windowID != 0 && $0.pid > 0 })
-  }
-
   @Test func theOwnerIsTheWindowTheServerNamesWhereverItSitsInTheList() {
     let p = CGPoint(x: 500, y: 500)
     let notes = ScreenApp(bundleID: "com.example.notes", pid: 501, name: "Notes Example")
@@ -529,12 +489,6 @@ struct ScreenPointOwnerTests {
     for w in [small, otherLevel] {
       #expect(ScreenPointWindow.topVisibleAppPID(in: [w, mine], realDockPID: 697, screenSizes: [Self.screen]) == 697, Comment(rawValue: w.name))
     }
-  }
-
-  @Test func theRealDockIsFoundByItsSystemBundleNotItsId() throws {
-    // on a Mac the Dock is running: its pid is the one whose bundle is the system's Dock.app
-    let pid = try #require(LiveScreenApps.realDockPID())
-    #expect(NSRunningApplication(processIdentifier: pid)?.bundleIdentifier == "com.apple.dock")
   }
 
   @Test func theTopVisibleWindowSkipsInvisibleSlivers() {

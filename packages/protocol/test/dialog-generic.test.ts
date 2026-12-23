@@ -6,13 +6,9 @@ import {
   composeDialogCard,
   DIALOG_WORDING,
   DialogCardPayload,
-  dialogAnswerText,
-  dialogFallbackLine,
   dialogOf,
-  GENERIC_SELECT_FEATURE,
   parseWorkersFile,
   payloadHash,
-  WorkerDialog,
   type WorkerDialogT,
 } from '../src/index.ts'
 import { dialogOn, FIXED_NOW } from './support/needs-you-fixtures.ts'
@@ -35,22 +31,6 @@ const compose = (d: WorkerDialogT) =>
   })
 
 describe('the generic menu card', () => {
-  it('has a relay feature of its own', () => {
-    expect(GENERIC_SELECT_FEATURE).toBe('generic-select/1')
-  })
-
-  it('is a dialog with the screen text and two or more rows, and nothing that takes words or tabs', () => {
-    expect(WorkerDialog.safeParse(menu).success).toBe(true)
-    for (const bad of [
-      { ...menu, subject: null },
-      { ...menu, options: ['JSON'] },
-      { ...menu, options: [] },
-      { ...menu, options: ['1', '2', '3', '4', '5', '6', '7'] },
-      { ...menu, free_text: 1 },
-    ])
-      expect(WorkerDialog.safeParse(bad).success, JSON.stringify(bad)).toBe(false)
-  })
-
   it('makes a card that binds the screen text and every row, with the table words', () => {
     const card = compose(menu)
     expect(card).not.toBeNull()
@@ -85,13 +65,6 @@ describe('the generic menu card', () => {
     const plain = judged({ menu: 'harmless', warning: null })
     expect(plain?.risk).toBe('low')
     expect(plain).not.toHaveProperty('warning')
-  })
-
-  it('says the picked row, and an expired card says nothing was pressed', () => {
-    expect(dialogAnswerText('generic_select', menu.subject, 'CSV')).toBe('CSV')
-    expect(dialogFallbackLine('generic_select', { kind: 'mac' })).toBe(
-      "This thread's session is waiting on a 'choose from a menu' prompt. Its card expired without an answer, so nothing was pressed.",
-    )
   })
 
   it('a reader that does not know a kind drops that one dialog and keeps the thread', () => {

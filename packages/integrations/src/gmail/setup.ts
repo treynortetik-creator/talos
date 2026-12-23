@@ -1,10 +1,15 @@
 import type { IntegrationIdT, SetupSpecT } from '@talos-app/protocol'
+import { retired } from '../retired.ts'
+import { MAX_FORWARD_LABEL, MAX_QUERY } from './apps-script.ts'
 
+/** The Gmail spec both accounts share. `steps` come before the optional settings, `after` after them (the script is made from what they hold). */
 export function gmailSetup(args: {
   id: IntegrationIdT
   name: string
   blurb: string
   category: 'personal' | 'work'
+  steps: SetupSpecT['connect']
+  after?: SetupSpecT['connect']
 }): SetupSpecT {
   return {
     id: args.id,
@@ -19,16 +24,7 @@ export function gmailSetup(args: {
       { key: 'forwarded', label: 'Mail you forward to {agent}', default: true },
     ],
     connect: [
-      {
-        type: 'text',
-        md: 'About 3 minutes. **1.** Open Google Apps Script and choose **New project**. **2.** Delete what is there and paste the script below. It holds a one-time code, not your secret, and stops working after the first run. **3.** Choose `install` and tap **Run**. Google asks for permission: tap **Allow**. **4.** Done. New mail shows up within 5 minutes.',
-      },
-      {
-        type: 'link',
-        label: 'Open Google Apps Script',
-        href_template: 'https://script.google.com/home/projects/create',
-      },
-      { type: 'script', template_id: 'gmail' },
+      ...args.steps,
       {
         type: 'field',
         key: 'vips',
@@ -41,23 +37,32 @@ export function gmailSetup(args: {
         key: 'query',
         label: 'Gmail search (optional)',
         secret: false,
-        help: 'Optional. Default: in:inbox category:primary',
+        pattern: `^.{1,${MAX_QUERY}}$`,
+        help: 'Optional. Default: in:inbox category:primary. It goes into the script below: fill it in before you copy.',
       },
       {
         type: 'field',
         key: 'forward_label',
         label: 'Forward label (optional)',
         secret: false,
-        help: 'Optional. Default: Talos/Inbound. Mail with this label arrives in full.',
+        pattern: `^.{1,${MAX_FORWARD_LABEL}}$`,
+        help: 'Optional. Default: Talos/Inbound. Mail with this label arrives in full. It goes into the script below: fill it in before you copy.',
       },
+      ...(args.after ?? []),
     ],
     test_hint: 'Send yourself an email. It should show up within 5 minutes.',
   }
 }
 
-export const gmailPersonalSetup: SetupSpecT = gmailSetup({
-  id: 'gmail',
-  name: 'Gmail',
-  blurb: 'New mail in your Primary inbox, within 5 minutes.',
-  category: 'personal',
-})
+const personal = retired('Gmail', 'new mail')
+
+export const gmailPersonalSetup: SetupSpecT = {
+  ...gmailSetup({
+    id: 'gmail',
+    name: 'Gmail',
+    blurb: 'New mail in your Primary inbox, within 5 minutes.',
+    category: 'personal',
+    steps: personal.connect,
+  }),
+  retired: personal.retired,
+}

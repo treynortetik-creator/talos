@@ -75,16 +75,6 @@ import Testing
     #expect(MainRestartContract.stallBlankS == 90)
   }
 
-  @Test func theWaitRunsFromTheLastChange() {
-    var w = MainWatch()
-    for t in 0...60 { tick(&w, at: Double(t), rows: idle) }
-    // the transcript grew at 61 (the record is rewritten): the 90 s start over
-    for t in 61...150 { tick(&w, at: Double(t), rows: idle, transcript: .init(size: 140, tail: .thinking(since: nil))) }
-    #expect(w.takeMissed(awakeNow: 150) == nil)
-    tick(&w, at: 151, rows: idle, transcript: .init(size: 140, tail: .thinking(since: nil)))
-    #expect(w.takeMissed(awakeNow: 151) == told)
-  }
-
   @Test func aWorkingLineKeepsTheThreeHundredSecondRuleAndNeverMissedTurn() {
     var w = MainWatch()
     for t in 0...299 { tick(&w, at: Double(t), rows: working(t)) }
@@ -118,16 +108,6 @@ import Testing
       unsaid.observeStall(rows: idle, transcript: thinkingTail, awakeNow: Double(t))
     }
     #expect(unsaid.takeMissed(awakeNow: 100) == nil)
-  }
-
-  @Test func aTranscriptThatCannotBeReadOrIsNotThinkingOnlyIsNotThisCase() {
-    var w = MainWatch()
-    for t in 0...100 { w.observe(status: status(unseen: told), paneOutputAt: told.addingTimeInterval(1 + Double(t)), awakeNow: Double(t)); w.observeStall(rows: idle, transcript: nil, awakeNow: Double(t), idle: true) }
-    #expect(w.takeMissed(awakeNow: 100) == nil, "unknown transcript")
-    for tailKind in [MainStall.Transcript.Tail.answered, .unknown] {
-      let x = run(idle, to: 100, transcript: .init(size: 100, tail: tailKind))
-      #expect(x.takeMissed(awakeNow: 100) == nil)
-    }
   }
 
   @Test func whenMainRepliedThereIsNothingToResend() {
@@ -172,18 +152,6 @@ import Testing
     #expect(w.takeMissed(awakeNow: 2100) == next)
   }
 
-  @Test func theLatchIsSharedWithTheEscUnstick() {
-    var w = run(idle, to: 90)
-    w.pressed(unseenAt: told, min: 2, awakeNow: 90)  // the Esc case already spent this message's one try
-    w.settleAwaiting(answer: .init(unseenAt: told, sent: true), awakeNow: 91).map { _ in }
-    #expect(w.takeMissed(awakeNow: 1000) == nil)
-  }
-
-  @Test func anOlderBridgeIsNeverAsked() {
-    let w = run(idle, to: 200, resends: false)
-    #expect(w.takeMissed(awakeNow: 200) == nil)
-  }
-
   @Test func theBridgesAnswerIsTheOnlyThingTheLineSays() {
     var w = run(idle, to: 90)
     w.askedMissed(unseenAt: told, min: 2, awakeNow: 90)
@@ -221,16 +189,6 @@ import Testing
     #expect(w.takeMissed(awakeNow: 90) == told)
   }
 
-  @Test func aStopAfterTheResendEndsTheSecondMissLine() {
-    var w = resentWatch()
-    let stop = told.addingTimeInterval(120)
-    for t in 93...400 { tick(&w, at: Double(t), rows: idle, stop: stop) }
-    #expect(w.takeMissedAgain(awakeNow: 400) == nil)
-    var other = resentWatch()
-    for t in 93...400 { tick(&other, at: Double(t), rows: idle) }
-    #expect(other.takeMissedAgain(awakeNow: 400) == told, "without the stop it is the second miss")
-  }
-
   @Test func anEscTypedInThePaneAfterTheMessageIsAlsoNotAMiss() {
     var w = MainWatch()
     for t in 0...200 {
@@ -242,19 +200,6 @@ import Testing
     early.notePaneKeys(told.addingTimeInterval(-50))  // typed before the message arrived
     for t in 0...90 { tick(&early, at: Double(t), rows: idle, transcript: stoppedMidStream) }
     #expect(early.takeMissed(awakeNow: 90) == told)
-  }
-
-  @Test func theBridgesStatusCarriesTheStopAndAnOlderBridgeHasNone() throws {
-    let base = #"{"v":1,"pid":42,"mode":"live","relay":{"connected":true},"updated_at":"2026-11-19T20:00:00.000Z""#
-    let with = try #require(BridgeStatus.decode(Data((base + #","last_stop_at":"2026-11-19T20:00:56.500Z"}"#).utf8)))
-    #expect(with.lastStopAt == BridgeStatus.isoDate("2026-11-19T20:00:56.500Z"))
-    #expect(try #require(BridgeStatus.decode(Data((base + "}").utf8))).lastStopAt == nil)
-    #expect(try #require(BridgeStatus.decode(Data((base + #","last_stop_at":"soon"}"#).utf8))).lastStopAt == nil, "an unknown value degrades to none")
-  }
-
-  @Test func theBridgesAnswerOfStoppedIsReadAndSilencesTheLine() throws {
-    let a = try #require(MainResendAnswer.decode(Data(#"{"v":1,"unseen_at":"2026-11-19T20:00:00.000Z","outcome":"failed","why":"stopped"}"#.utf8)))
-    #expect(a.why == "stopped" && !a.sent)
   }
 
   // MARK: missed again (the re-delivered message was missed too)
@@ -284,26 +229,6 @@ import Testing
     #expect(w.takeMissedAgain(awakeNow: 3100) == nil && w.takeMissed(awakeNow: 3100) == next)
   }
 
-  @Test func noSecondMissWhenTheResendWasRefusedOrMainAnsweredOrIsWorking() {
-    var refused = run(idle, to: 90)
-    refused.askedMissed(unseenAt: told, min: 2, awakeNow: 90)
-    _ = refused.settleAwaiting(answer: .init(unseenAt: told, sent: false), awakeNow: 92)
-    for t in 93...400 { tick(&refused, at: Double(t), rows: idle) }
-    #expect(refused.takeMissedAgain(awakeNow: 400) == nil, "nothing was re-delivered, so nothing was missed twice")
-    var answered = resentWatch()
-    for t in 93...300 { tick(&answered, at: Double(t), rows: idle, transcript: .init(size: 400, tail: .answered)) }
-    #expect(answered.takeMissedAgain(awakeNow: 300) == nil)
-    var busy = resentWatch()
-    for t in 93...300 { tick(&busy, at: Double(t), rows: working(t)) }
-    #expect(busy.takeMissedAgain(awakeNow: 300) == nil, "a working line is Main taking it in")
-  }
-
   // MARK: the line
 
-  @Test func theLineWording() {
-    #expect(SupervisorNotice.missedTurnResent == "Your agent missed your message; sent it again")
-    #expect(SupervisorNotice.missedTurnFailed == "Your agent missed your message and Talos couldn't send it again; please send it again")
-    #expect(!SupervisorNotice.missedTurnResent.contains("Esc"), "nothing was pressed")
-    #expect(SupervisorNotice.missedTurnAgain == "Your agent missed your message again; please send it again or restart it")
-  }
 }

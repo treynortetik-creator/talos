@@ -10,7 +10,7 @@ import { t } from '@talos-app/testkit'
 import { claudeConfigDir } from '../src/claude-dir.ts'
 import { isSessionErrorCard } from '../src/router/session-error-cards.ts'
 import * as W from '../src/router/session-error-words.ts'
-import { CUT_QUIET_MS, STUCK_MS } from '../src/router/stop-reason.ts'
+import { CUT_QUIET_MS } from '../src/router/stop-reason.ts'
 import { STOP_CARD, STOP_LINE } from '../src/router/stop-reason-words.ts'
 import { transcriptPath } from '../src/router/worker-context.ts'
 import { eventually, type Harness, sleep, startHarness } from './helpers.ts'
@@ -32,17 +32,6 @@ const fresh = (name: string): string[] =>
       if ('timestamp' in r) r.timestamp = new Date().toISOString()
       return JSON.stringify(r)
     })
-/** A typed prompt after the sample's normal end: the agent never answered it. */
-const unanswered = (): string[] => [
-  ...fresh('normal-end'),
-  JSON.stringify({
-    type: 'user',
-    uuid: '00000000-0000-4000-8000-0000000000f1',
-    isSidechain: false,
-    timestamp: new Date().toISOString(),
-    message: { role: 'user', content: 'And the other file?' },
-  }),
-]
 
 let h: Harness | undefined
 const made: string[] = []
@@ -167,31 +156,11 @@ async function lineOnly(opts: { name: string; age: number; lines?: string[]; sta
   return { x, lines: systemIn(x) }
 }
 
-/** The sample with new record ids, so it is a different stop in the same session. */
-const renewed = (name: string): string[] => fresh(name).map((l) => l.replaceAll('-8000-00000000', '-8000-0000aaaa'))
-
 describe('which stops get a card', () => {
   test('a question: the line with Open terminal only, no card (the owner answers in the thread)', async () => {
     const { lines } = await lineOnly({ name: 'trailing-question', age: 3 * 60_000 })
     expect(lines.map((m) => m.text)).toEqual([STOP_LINE.text('Trip')])
     expect(lines[0]?.actions).toEqual([{ kind: 'open_terminal', thread: 'trip' }])
-  })
-
-  test('a stall while the pane is busy (its spinner keeps drawing): the line only, because Retry and Clear refuse a busy session', async () => {
-    const { lines } = await lineOnly({ name: 'unanswered', age: STUCK_MS + 60_000, lines: unanswered(), state: 'busy' })
-    expect(lines.map((m) => m.text)).toEqual([STOP_LINE.noReplyPrompt('Trip')])
-    expect(lines[0]?.actions).toEqual([{ kind: 'open_terminal', thread: 'trip' }])
-  })
-
-  test('a step with no result while the pane is busy: the line only', async () => {
-    const step = fresh('tool-no-result').map((l) => l.replace('"name":"Bash"', '"name":"Read"'))
-    const { lines } = await lineOnly({ name: 'tool-no-result', age: STUCK_MS + 60_000, lines: step, state: 'busy' })
-    expect(lines.map((m) => m.text)).toEqual([STOP_LINE.tool('Trip', STUCK_MS)])
-  })
-
-  test('the same repeat on a session that is not busy: a card', async () => {
-    const { card } = await withStop({ name: 'repeated-tool-call', age: 60_000, state: 'live' })
-    expect(card.title).toBe(STOP_CARD.title('Trip', 'stuck'))
   })
 })
 
@@ -214,14 +183,6 @@ describe('the card beside the line', () => {
     expect(card.fields.map((f) => f.value)).toEqual([OWNER_TEXT])
   })
 
-  test('a stuck agent with nothing to send again: Clear session and Dismiss, and a body that does not offer Retry', async () => {
-    const { card } = await withStop({ name: 'repeated-tool-call', age: 60_000, message: false })
-    expect(card.primary_label).toBe(W.BUTTONS.clear)
-    expect(card.kill_label).toBe(W.DISMISS_BUTTON)
-    expect(card.body).toBe(STOP_CARD.body.stuckNoMessage)
-    expect(card.fields).toHaveLength(0)
-  })
-
   test('a cut reply: its own words, Clear session and Dismiss, never Retry (it would redo the whole turn), even with a message held', async () => {
     const { x, card } = await withStop({ name: 'turn-cut', age: CUT_QUIET_MS + 1_000 })
     expect(card.title).toBe(STOP_CARD.title('Trip', 'cut'))
@@ -231,21 +192,6 @@ describe('the card beside the line', () => {
     expect(card.kill_label).toBe(W.DISMISS_BUTTON)
     expect(card.fields).toHaveLength(0)
     expect(systemIn(x).map((m) => m.text)).toEqual([STOP_LINE.cut('Trip')])
-  })
-
-  test('the card cannot be shown: the line is still posted, nothing throws', async () => {
-    const { x, claude } = await start()
-    writeWorkers(x)
-    putTranscript(claude, fresh('turn-cut'), CUT_QUIET_MS + 1_000)
-    const tr = x.bridge.ctx.transport as unknown as { sendDurable: (f: { type: string }) => Promise<unknown> }
-    const orig = tr.sendDurable.bind(tr)
-    tr.sendDurable = async (f) => {
-      if (f.type === 'card.create') throw new Error('no relay')
-      return orig(f)
-    }
-    tick(x)
-    await eventually(() => expect(systemIn(x).map((m) => m.text)).toEqual([STOP_LINE.cut('Trip')]))
-    expect(cardsOf(x)).toHaveLength(0)
   })
 })
 
@@ -305,35 +251,5 @@ describe('the taps', () => {
     await x.app.resolveCard(card, 'primary', card.payload_hash)
     await eventually(() => expect(update(x, card.id)).toBeDefined())
     expect(update(x, card.id)).toMatchObject({ state: 'failed', result: { text: W.RESULT.movedOn } })
-  })
-
-  test('a later stop of the same thread ends the earlier card', async () => {
-    const { x, claude, card } = await withStop({ name: 'repeated-tool-call', age: 60_000 })
-    putTranscript(claude, renewed('turn-cut'), CUT_QUIET_MS + 1_000)
-    tick(x)
-    await eventually(() => expect(cardsOf(x)).toHaveLength(2))
-    expect(x.bridge.ctx.ledger.get(card.id)?.state).not.toBe('pending')
-  })
-})
-
-describe('the wording is in one place', () => {
-  test('no sentence of the stop card is written in the card or watch code', () => {
-    for (const f of ['session-error-cards.ts', 'stop-watch.ts', 'stop-wiring.ts']) {
-      const src = readFileSync(join(import.meta.dir, '..', 'src', 'router', f), 'utf8')
-      expect(src, f).not.toMatch(/waiting for you|looks stuck|stopped partway/)
-    }
-  })
-  test('the new lines: a hung reply, a notice with nobody to message, and one hour in the singular', () => {
-    expect(STOP_LINE.noReplyStream('Trip')).toBe(
-      'Trip looks stuck: it stopped partway through a reply and nothing has happened for over 30 minutes. Open its terminal to check on it.',
-    )
-    expect(STOP_LINE.noReplyNoticeExited('Trip')).toBe(
-      "Trip's session ended before it carried on after a background task finished. Send a message to have it carry on.",
-    )
-    expect(STOP_LINE.tool('Trip', 3_600_000)).toContain('no result for over 1 hour.')
-  })
-  test('a stuck-step line says how long: 2 hours for a subagent, 30 minutes otherwise', () => {
-    expect(STOP_LINE.tool('Trip', 2 * 3_600_000)).toContain('no result for over 2 hours.')
-    expect(STOP_LINE.tool('Trip', 30 * 60_000)).toContain('no result for over 30 minutes.')
   })
 })

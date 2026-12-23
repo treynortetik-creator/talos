@@ -1,4 +1,4 @@
-// gate-reads: install.sh kit/* apps/chronos/* scripts/*
+// gate-reads: install.sh kit/* apps/chronos/* scripts/install-*.sh
 // The review's reproductions (~/cf-out/review.md) for the scheduler work, driven through the root ./install.sh on the Mac of stubs:
 // B1 state that cannot be written never fails a new install after the scheduler was refused; B3 a Chronos that was working before a
 // run is never unloaded by that run's failure; S1 a failed move keeps the previous record, so the next run repoints the hook; S2 a

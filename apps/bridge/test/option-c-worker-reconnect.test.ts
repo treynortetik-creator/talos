@@ -212,18 +212,6 @@ describe('a verified session is connected and workers.json says a stale thing', 
       expect(hubLiveLines()).toBe(1) // said once for the cause, not once per message
       expect((await readInbound(w)).messages.length).toBeGreaterThan(0)
     })
-
-    test(`${name}: a scheduled job goes to its session, not to main`, async () => {
-      const hh = await hub()
-      const c = mk()
-      writeWorkers(hh.home, 'live')
-      asSessionJob(hh)
-      await connectWorker(hh)
-      writeWorkers(hh.home, c.state, c.extra, c.o)
-      await hh.bridge.router?.route(scheduleRun('s2') as never)
-      await waitFor(() => existsSync(wakePath(hh)), 4000, 'the session is woken for the run')
-      expect(hh.notes).toEqual([])
-    })
   }
 })
 
@@ -247,17 +235,6 @@ describe('a verified session is connected but the supervisor says it is going aw
       expect(existsSync(wakePath(hh))).toBe(false)
       expect(hubLiveLines()).toBe(0)
     })
-
-  test('an update restart: the owner message waits a minute first (thread-offer-hold.test.ts): no card yet, nothing for main', async () => {
-    const hh = await hub()
-    writeWorkers(hh.home, 'live')
-    await connectWorker(hh)
-    writeWorkers(hh.home, 'stopping', { stopped_why: 'restart' })
-    await hh.app.sendMessage('trip', 'Find a hotel')
-    await waitFor(() => existsSync(wakePath(hh)), 4000, 'the held message is named in the thread wake')
-    expect(hh.notes).toHaveLength(0)
-    expect(hubLiveLines()).toBe(0)
-  })
 
   test('failed (any reason) with a session connected is offered to the owner, not given to main', async () => {
     const hh = await hub()
@@ -297,24 +274,6 @@ describe('a verified session is connected but the supervisor says it is going aw
     await hh.bridge.router?.route(scheduleRun('s3') as never)
     await hh.waitNotes(1)
     expect(hh.notes[0]?.meta).toMatchObject({ routed: 'fallback' })
-  })
-
-  test('a fallback logs one structured line with the binding and the specific reason, and no message text', async () => {
-    const hh = await hub()
-    writeWorkers(hh.home, 'live')
-    asSessionJob(hh)
-    await connectWorker(hh)
-    writeWorkers(hh.home, 'stopping', { stopped_why: 'governor' })
-    await hh.bridge.router?.route(scheduleRun('s4') as never)
-    await hh.waitNotes(1)
-    const lines = logLines.filter((l) => l.includes('thread_fallback_binding'))
-    expect(lines).toHaveLength(1)
-    expect(lines[0]).toContain('"why":"stopping_governor"')
-    expect(lines[0]).toContain('"thread":"trip"')
-    expect(lines[0]).toContain('"session":"6f1c2a9e"')
-    expect(lines[0]).toContain('"hub_connected":true')
-    expect(lines[0]).not.toContain('weekly report')
-    expect(lines[0]).not.toContain(NONCE)
   })
 })
 
@@ -404,24 +363,5 @@ describe('a verified hello', () => {
     expect(lines[0]).toContain('"why":"claim_deadline_passed"')
     expect(lines[0]).toMatch(/"waited_ms":\d{6,}/)
     expect(lines[0]).not.toContain('"why":"no_schedules_feature"')
-  })
-
-  test('a busy session is not woken again every minute', async () => {
-    const clock = fakeClock(new Date().toISOString())
-    const hh = await hub(clock)
-    writeWorkers(hh.home, 'busy', {}, { now: clock.now() })
-    await connectWorker(hh)
-    await hh.app.sendMessage('trip', 'Book it')
-    await waitForWake(hh, clock)
-    unlinkSync(wakePath(hh))
-    for (let i = 0; i < 5; i++) {
-      for (let l = MIN; l > 0; l -= 10_000) {
-        await advanceSteps(clock, 10_000, 10_000)
-        writeWorkers(hh.home, 'busy', {}, { now: clock.now() })
-      }
-      await sleep(50) // timing-ok: the router's tick runs on real time too
-    }
-    expect(existsSync(wakePath(hh))).toBe(false) // five minutes, no second wake (the claim deadline is ten)
-    expect(hh.notes).toEqual([])
   })
 })

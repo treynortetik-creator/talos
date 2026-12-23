@@ -35,12 +35,28 @@ export function clockTime(iso: string): string {
 
 /** "YYYY-MM-DD" of an instant in `tz`, or in the device's own zone when there is none (or it cannot be read). */
 function dayKeyIn(ms: number, tz?: string): string {
-  const opts = { year: 'numeric', month: '2-digit', day: '2-digit' } as const
-  try {
-    return new Intl.DateTimeFormat('en-CA', tz ? { ...opts, timeZone: tz } : opts).format(ms)
-  } catch {
-    return new Intl.DateTimeFormat('en-CA', opts).format(ms)
+  const inZone = tz ? dayFormatOf(tz) : null
+  if (inZone) return inZone.format(ms)
+  // straight from the date: quick (a long thread asks this for every message), and right after the device has changed zones
+  const d = new Date(ms)
+  const two = (n: number) => String(n).padStart(2, '0')
+  return `${String(d.getFullYear()).padStart(4, '0')}-${two(d.getMonth() + 1)}-${two(d.getDate())}`
+}
+
+/** Making one of these is slow, so each named zone's is kept. Null: a zone that cannot be read. */
+const dayFormats = new Map<string, Intl.DateTimeFormat | null>()
+function dayFormatOf(tz: string): Intl.DateTimeFormat | null {
+  let format = dayFormats.get(tz)
+  if (format === undefined) {
+    try {
+      const opts = { year: 'numeric', month: '2-digit', day: '2-digit', timeZone: tz } as const
+      format = new Intl.DateTimeFormat('en-CA', opts)
+    } catch {
+      format = null
+    }
+    dayFormats.set(tz, format)
   }
+  return format
 }
 
 /** Whole calendar days from `nowMs` to `ms` in `tz` (the device's zone when absent): 0 today, -1 yesterday, 1 tomorrow. */

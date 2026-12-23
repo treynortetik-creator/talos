@@ -3,12 +3,11 @@
 // is kept per thread on this device (panesStore.ts). Library is the pages and files sent in Talos, every thread (features/files,
 // SentFiles). Terminal is the Mac app's own (only there; a remote shell over the relay is never offered). Browser is the agent's
 // own browser on the Mac, live (features/browser), once the Mac lists browser-view/1.
-import { lazy, type ReactNode, Suspense, useEffect, useState } from 'react'
+import { lazy, type ReactNode, Suspense, useEffect } from 'react'
 import { getShell } from '../../lib/native/shell.ts'
 import { cn } from '../../ui/cn.ts'
 import { IconBook, IconBrowser, IconClose, IconTerminal } from '../../ui/icons.tsx'
 import { useBrowserViewListed } from '../browser/listed.ts'
-import { FilesSheet as LibrarySheet } from '../files/FilesSheet.tsx'
 import { SentFiles } from '../files/SentFiles.tsx'
 import { SENT_TEXT } from '../files/sentLogic.ts'
 import { useMediaQuery } from '../settings/useMedia.ts'
@@ -38,7 +37,7 @@ export function availablePanes(browserListed = false): PaneId[] {
     ...(browserListed ? (['browser'] as const) : []),
   ]
 }
-const useAvailablePanes = () => availablePanes(useBrowserViewListed())
+export const useAvailablePanes = () => availablePanes(useBrowserViewListed())
 
 const ICONS: Record<PaneId, (p: { width?: number; height?: number }) => ReactNode> = {
   library: (p) => <IconBook {...p} aria-hidden="true" />,
@@ -50,11 +49,20 @@ const ICONS: Record<PaneId, (p: { width?: number; height?: number }) => ReactNod
 export const PANES_QUERY = '(min-width: 1024px)'
 
 /** The toolbar in the thread header: one button per pane (pressed while open), and + for a menu of them. */
-export function PaneToolbar({ threadId, cramped = false }: { threadId: string; cramped?: boolean }) {
+export function PaneToolbar({
+  threadId,
+  cramped = false,
+  onLibrary,
+}: {
+  threadId: string
+  cramped?: boolean
+  /** Opens the Library sheet on a tablet. The sheet is the screen's own: this toolbar goes away when the header is short of room. */
+  onLibrary: () => void
+}) {
   const wide = useMediaQuery(PANES_QUERY)
   // a header too narrow to name its panes shows none here: they are rows in the thread menu (usePaneMenuItems)
   if (wide && cramped) return null
-  return wide ? <WideToolbar threadId={threadId} /> : <NarrowFiles threadId={threadId} iconOnly={cramped} />
+  return wide ? <WideToolbar threadId={threadId} /> : <NarrowFiles iconOnly={cramped} onOpen={onLibrary} />
 }
 
 /** The panes as rows of the thread menu, for a header too narrow to show them by name (owner, 2026-11-15). */
@@ -72,25 +80,22 @@ export function usePaneMenuItems(
 }
 
 /** A tablet: no room for a column beside the chat, so the Library is a sheet, as on a phone. */
-function NarrowFiles({ threadId, iconOnly }: { threadId: string; iconOnly: boolean }) {
-  const [open, setOpen] = useState(false)
+function NarrowFiles({ iconOnly, onOpen }: { iconOnly: boolean; onOpen: () => void }) {
   const button =
     'inline-flex h-9 items-center gap-1.5 rounded-button border border-line px-2.5 text-sm text-text-2 hover:bg-surface-2 hover:text-text'
   return (
-    <>
-      <button
-        type="button"
-        aria-haspopup="dialog"
-        aria-label={iconOnly ? TITLES.library : undefined}
-        title={iconOnly ? TITLES.library : undefined}
-        onClick={() => setOpen(true)}
-        className={button}
-      >
-        {ICONS.library({ width: 15, height: 15 })}
-        {iconOnly ? null : TITLES.library}
-      </button>
-      <LibrarySheet threadId={threadId} open={open} onOpenChange={setOpen} />
-    </>
+    <button
+      type="button"
+      aria-haspopup="dialog"
+      aria-label={iconOnly ? TITLES.library : undefined}
+      title={iconOnly ? TITLES.library : undefined}
+      data-opens="library"
+      onClick={onOpen}
+      className={button}
+    >
+      {ICONS.library({ width: 15, height: 15 })}
+      {iconOnly ? null : TITLES.library}
+    </button>
   )
 }
 

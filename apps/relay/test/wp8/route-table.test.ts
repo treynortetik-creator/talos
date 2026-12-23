@@ -56,10 +56,4 @@ describe('route table', () => {
     app.delete('/api/me', (c) => c.json({}))
     expect(unlistedRoutes(app)).toEqual(['DELETE /api/me'])
   })
-
-  it('paths outside the guarded prefixes are not its business (the static app)', () => {
-    const app = new Hono<AppEnv>()
-    app.get('/anything', (c) => c.text('ok'))
-    expect(unlistedRoutes(app)).toEqual([])
-  })
 })

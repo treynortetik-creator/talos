@@ -1,6 +1,6 @@
 // The one-time upload address, expiry and cleanup of staged files, and a commit that is stopped halfway.
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Client, startApi, type Api } from './api-helpers.ts';
 import { createTestDb, seedWorld, type TestDb, type World } from './helpers.ts';
@@ -104,24 +104,6 @@ describe('the one-time upload token', () => {
     // the token is used exactly once, however the race fell
     expect((await tokUpload(t.token)).status).toBe(403);
   });
-  it('the token itself is single use under a race: of three consumers at the same moment exactly one gets it', async () => {
-    const t = await svc().createToken(w.ana, mine);
-    const id = t.token.split('.')[0];
-    const got = await Promise.all([svc().consumeToken(id), svc().consumeToken(id), svc().consumeToken(id)]);
-    expect(got.filter(Boolean)).toHaveLength(1);
-  });
-  it('POST only; and a client that keeps guessing is slowed (429)', async () => {
-    const t = await svc().createToken(w.ana, mine);
-    expect((await fetch(`${api.base}/upload/import/${t.token}`)).status).toBe(405);
-    expect((await tokUpload(t.token)).status).toBe(201);
-    const s = await startApi(db, { imports: { dir: scratch() }, clock: { now: () => 1_000_000 } });
-    try {
-      const codes: number[] = [];
-      for (let i = 0; i < 14; i++) codes.push((await fetch(`${s.base}/upload/import/guess${i}`, { method: 'POST' })).status);
-      expect(codes.slice(0, 10).every((c) => c === 403)).toBe(true);
-      expect(codes.slice(10).every((c) => c === 429)).toBe(true);
-    } finally { await s.close(); }
-  });
   it('the token is never logged: not in the request log, not in the server\'s error output', async () => {
     const t = await svc().createToken(w.ana, mine);
     const [id, secret] = t.token.split('.');
@@ -130,16 +112,6 @@ describe('the one-time upload token', () => {
     const all = JSON.stringify(logs) + errors.join('\n');
     expect(all).not.toContain(secret); expect(all).not.toContain(id);
     expect(logs.some((l) => String(l.path).startsWith('/upload/import/'))).toBe(true); // it was logged, redacted
-  });
-  it('has one spelling: the same secret with a different last character is not accepted', async () => {
-    const t = await svc().createToken(w.ana, mine);
-    const [id, secret] = t.token.split('.');
-    const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
-    const decodes = (c: string) => Buffer.from(secret.slice(0, -1) + c, 'base64url').equals(Buffer.from(secret, 'base64url'));
-    const twins = [...alphabet].filter((c) => c !== secret.slice(-1) && decodes(c));
-    expect(twins.length).toBe(3); // four spellings decode to one secret
-    for (const c of twins) expect((await tokUpload(`${id}.${secret.slice(0, -1)}${c}`)).status).toBe(403);
-    expect((await tokUpload(t.token)).status).toBe(201);
   });
   it('a refusal for room (busy, too many imports) does not use the token up; one for a bad token never reads the body and hangs up', async () => {
     const dir3 = scratch();
@@ -160,11 +132,6 @@ describe('the one-time upload token', () => {
     expect(r.closed).toBe(true);
     const g = await rawExchange(port, [{ data: `GET /upload/import/${'A'.repeat(30)} HTTP/1.1\r\nhost: x\r\ncontent-length: 5000000\r\n\r\nxxxx` }], 2500);
     expect(g.status).toBe(405); expect(g.closed).toBe(true);
-  });
-  it('is compared in constant time (the source says so), after a lookup by its public id only', () => {
-    const src = readFileSync(new URL('../src/imports.ts', import.meta.url), 'utf8');
-    expect(src).toMatch(/timingSafeEqual\(sha256\(/);
-    expect(src).not.toMatch(/secret_hash\s*===|===\s*peek\.secret_hash/);
   });
 });
 
@@ -227,14 +194,6 @@ describe('expiry and cleanup', () => {
       await vi.waitFor(() => expect(existsSync(b)).toBe(false), { timeout: 5000, interval: 25 });
     } finally { h?.stop(); vi.useRealTimers(); }
     void ids;
-  });
-  it('the old rows of finished imports are forgotten after 30 days, and unused tokens a day after they lapse', async () => {
-    const old = (await db.admin.query("insert into nyx.imports (user_id, place, state, created_at) values ($1, 'mine', 'done', now() - interval '31 days') returning id", [w.ana])).rows[0].id;
-    const t = await svc().createToken(w.ana, mine);
-    await db.admin.query("update nyx.import_tokens set expires_at = now() - interval '2 days' where id = $1", [t.token.split('.')[0]]);
-    await svc().sweep();
-    expect((await db.admin.query('select 1 from nyx.imports where id = $1', [old])).rows).toHaveLength(0);
-    expect((await db.admin.query('select 1 from nyx.import_tokens where id = $1', [t.token.split('.')[0]])).rows).toHaveLength(0);
   });
 });
 

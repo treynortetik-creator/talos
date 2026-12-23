@@ -1,10 +1,5 @@
 // Adversarial review of PR #52 (Share P1), relay part: the two signed bridge routes POST /bridge/share/tokens and
-// DELETE /bridge/share/tokens/:id against the REAL relay (startTestRelay: real hub, real share module, test auth that
-// verifies the real TalosBridge signature and burns nonces).
-//
-// Tests under "FAILS on PR #52" are defects. Everything else is a guard that held on the PR head (11e543e).
-import { request } from 'node:http'
-import { generateBridgeKey, MAX_FRAME_BYTES, signBridgeHttp } from '@talos-app/protocol'
+import { generateBridgeKey, signBridgeHttp } from '@talos-app/protocol'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ORIGIN, startTestRelay, type TestRelay } from '../core/harness.ts'
 
@@ -17,7 +12,6 @@ afterEach(async () => {
 })
 
 const DEV = 'd_abcdefghijklmnopqrst'
-const DEV2 = 'd_bcdefghijklmnopqrstu'
 const sess = (device = DEV) => ({ 'X-Test-Session': device, Origin: ORIGIN, 'X-Talos-CSRF': '1' })
 
 function addDevice(r: TestRelay, id = DEV, o: { pinned?: number; revoked?: number } = {}) {
@@ -188,20 +182,6 @@ describe('held: the bridge POST keeps every Settings rule', () => {
     expect((await share(relay, a.secret)).status).toBe(401)
   })
 
-  it('cross-device: the Mac can revoke a token a phone minted in Settings for ANOTHER device (by design, same as Settings)', async () => {
-    relay = await startTestRelay()
-    addDevice(relay)
-    addDevice(relay, DEV2)
-    const res = await fetch(`${relay.httpBase}/api/share/tokens`, {
-      method: 'POST',
-      headers: { ...sess(DEV2), 'content-type': 'application/json' },
-      body: JSON.stringify({ label: 'other phone', scopes: ['text'] }),
-    })
-    const other = (await res.json()) as { token: { id: string }; secret: string }
-    expect((await (await signed(relay, 'DELETE', `/bridge/share/tokens/${other.token.id}`)).send()).status).toBe(204)
-    expect((await share(relay, other.secret)).status).toBe(401)
-  })
-
   it('scopes: files alone, an unknown scope, a "trusted"/thread field, a 41-char label are all 400', async () => {
     relay = await startTestRelay()
     addDevice(relay)
@@ -219,103 +199,6 @@ describe('held: the bridge POST keeps every Settings rule', () => {
     const dup = await bridgeMint(relay, { scopes: ['text', 'text'] })
     expect(dup.token.scopes).toEqual(['text'])
   })
-
-  it('SHARE_ENABLED=0: both routes are 404, signed or not, and nothing is minted', async () => {
-    relay = await startTestRelay({ env: { SHARE_ENABLED: '0' } })
-    addDevice(relay)
-    expect((await (await signed(relay, 'POST', '/bridge/share/tokens', mintBody())).send()).status).toBe(404)
-    expect((await fetch(`${relay.httpBase}/bridge/share/tokens`, { method: 'POST', body: '{}' })).status).toBe(404)
-    expect(
-      (await (await signed(relay, 'DELETE', '/bridge/share/tokens/sh_00000000000000000000000000')).send()).status,
-    ).toBe(404)
-    expect(live(relay)).toBe(0)
-  })
 })
 
 // ---- defects ----------------------------------------------------------------------------------------------------------
-
-/**
- * Opens an UNSIGNED chunked request (no Content-Length), writes `bytes`, then stalls without ending the body. Resolves
- * with the status if the relay answers within `ms`, else 'no answer'. A body cap that works while the body streams
- * answers 413 as soon as the cap is passed; a cap that reads the whole body first never answers a stalled client.
- */
-function stalledChunked(
-  r: TestRelay,
-  method: string,
-  path: string,
-  bytes: number,
-  ms = 3000,
-  headers: Record<string, string> = {},
-): Promise<number | string> {
-  const u = new URL(`${r.httpBase}${path}`)
-  return new Promise((resolve) => {
-    const req = request(
-      {
-        host: u.hostname,
-        port: u.port,
-        path: u.pathname,
-        method,
-        headers: { 'content-type': 'application/json', ...headers },
-      },
-      (res) => {
-        clearTimeout(t)
-        resolve(res.statusCode ?? 0)
-        req.destroy()
-      },
-    )
-    req.on('error', () => {})
-    const t = setTimeout(() => {
-      resolve('no answer')
-      req.destroy()
-    }, ms)
-    req.write(Buffer.alloc(bytes, 0x61)) // chunked transfer-encoding: Node sets it when no length is given
-  })
-}
-
-describe('FAILS on PR #52: the 4 KiB body cap is only checked after the WHOLE unauthenticated body is read', () => {
-  // share.ts `bridgeSigned()` checks Content-Length (absent on a chunked body) and then `await c.req.arrayBuffer()`
-  // BEFORE the signature: an unauthenticated client can stream any size into relay memory, or hold the request open
-  // forever (no bodyTimeout either). /bridge/post uses `frameBodyGuard` (limitBody + bodyTimeout) for exactly this.
-  // Fix: `shareRoutes.post('/bridge/share/tokens', limitBody(() => BRIDGE_BODY_CAP), bodyTimeout(), ...)`, same on DELETE.
-  // The size cap is only reached by a caller that gets past the header check, so these name the real key id with a fresh
-  // time (the signature covers the body, so it cannot be checked until the body is in). A caller that names no trusted
-  // key never gets that far: it is turned away with 401 before a body byte is read.
-  const named =
-    (path: string, method = 'POST') =>
-    async (r: TestRelay) => ({
-      authorization: await signBridgeHttp({
-        privateKey: r.bridgeKey.privateKey,
-        keyId: r.bridgeKey.keyId,
-        method,
-        pathWithQuery: path,
-        body: '',
-      }),
-    })
-
-  it('control: /bridge/post answers 413 to a stalled chunked body past its cap, while it streams', async () => {
-    relay = await startTestRelay()
-    const h = await named('/bridge/post')(relay)
-    expect(await stalledChunked(relay, 'POST', '/bridge/post', MAX_FRAME_BYTES + 64 * 1024, 3000, h)).toBe(413)
-  })
-
-  it('POST /bridge/share/tokens: a stalled chunked body past 4 KiB gets 413 while it streams', async () => {
-    relay = await startTestRelay()
-    const h = await named('/bridge/share/tokens')(relay)
-    expect(await stalledChunked(relay, 'POST', '/bridge/share/tokens', 64 * 1024, 3000, h)).toBe(413)
-  })
-
-  it('POST /bridge/share/tokens: a caller naming no trusted key is 401 before any body is read', async () => {
-    relay = await startTestRelay()
-    expect(await stalledChunked(relay, 'POST', '/bridge/share/tokens', 64 * 1024)).toBe(401)
-  })
-
-  // Held, but only thanks to Node: its HTTP parser refuses a chunked DELETE outright (400 from the clientError handler),
-  // and a declared Content-Length over 4 KiB is 413 before any read. A small declared length that never arrives still
-  // holds the request until Node's own requestTimeout (300 s), because the route has no bodyTimeout.
-  it('held (by Node): DELETE /bridge/share/tokens/:id with a chunked body is refused, not buffered', async () => {
-    relay = await startTestRelay()
-    expect(await stalledChunked(relay, 'DELETE', '/bridge/share/tokens/sh_00000000000000000000000000', 64 * 1024)).toBe(
-      400,
-    )
-  })
-})

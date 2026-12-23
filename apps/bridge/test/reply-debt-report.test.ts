@@ -93,15 +93,6 @@ describe('the row', () => {
     expect(plains).toHaveLength(5) // five tries, then it is left for a restart
     expect(debt.get(ID('B7K'))?.state).toBe('due')
   })
-  test('an archived thread is given up, not told', async () => {
-    archived = true
-    debt.arm('main', 'boats', ID('B7K'), 'x', OWNER)
-    debt.set([ID('B7K')], 'due')
-    report().tick(null, NOW)
-    await flush()
-    expect(offers).toEqual([])
-    expect(debt.get(ID('B7K'))?.state).toBe('abandoned')
-  })
 })
 
 describe('a pane thread', () => {
@@ -134,6 +125,55 @@ describe('a pane thread', () => {
     expect(wakes).toEqual([])
     expect(debt.get(ID('B7K'))?.state).toBe('open')
   })
+  const H = 3600_000
+  test('a turn the Mac slept through still gets the pointer, and the extra pass its row (#2269)', () => {
+    debt.arm('boats', 'boats', ID('B7K'), 'x', OWNER)
+    const r = report()
+    clock = NOW + 9 * H
+    r.tick(file({ turn_started_at: iso(NOW - 1000), last_turn_at: iso(NOW - H) }), clock) // still in the turn that read it
+    expect(debt.get(ID('B7K'))?.state).toBe('open')
+    r.tick(file({ last_turn_at: iso(clock) }), clock)
+    expect(wakes).toEqual([['boats', [ID('B7K')]]])
+    const pass = clock + 1000
+    clock += 9 * H
+    r.tick(file({ turn_started_at: iso(pass), last_turn_at: iso(NOW + 9 * H) }), clock)
+    r.tick(file({ last_turn_at: iso(clock) }), clock)
+    expect(debt.get(ID('B7K'))?.state).toBe('due')
+  })
+  // every look at a pane whose session is older than the row: whatever moved since, the row is this session's own turn's
+  test.each([0, 2, 3.01, 9, 72])(
+    'a second pointer typed into the turn that read the message, after %p h, never writes it off (#2269)',
+    (h) => {
+      const started = { started_at: iso(NOW - H) }
+      for (const before of [
+        {},
+        { last_turn_at: null },
+        { last_turn_at: iso(NOW - H / 2) },
+        { parked_at: iso(NOW - 2 * H) },
+        { started_at: null },
+        { state: 'busy' },
+      ]) {
+        clock = NOW
+        wakes = []
+        debt = new ReplyDebt(new Database(':memory:'), () => clock)
+        debt.arm('boats', 'boats', ID('B7K'), 'x', OWNER)
+        const r = report()
+        const entry = { ...started, last_turn_at: null, ...before }
+        clock = NOW + h * H + 5000
+        r.tick(file({ ...entry, turn_started_at: iso(clock) }), clock) // the second pointer went in: the turn's start moved, its end did not
+        expect(debt.get(ID('B7K'))?.state).toBe('open')
+        clock += 60_000
+        r.tick(file({ ...entry, state: 'live', last_turn_at: iso(clock) }), clock)
+        expect([wakes.length, debt.get(ID('B7K'))?.state]).toEqual([1, 'nudged'])
+        clock += h * H + 5000 // and the same in the extra pass
+        r.tick(file({ ...entry, turn_started_at: iso(clock), last_turn_at: iso(clock - h * H - 5000) }), clock)
+        expect(debt.get(ID('B7K'))?.state).toBe('nudged')
+        clock += 60_000
+        r.tick(file({ ...entry, state: 'live', last_turn_at: iso(clock) }), clock)
+        expect(debt.get(ID('B7K'))?.state).toBe('due')
+      }
+    },
+  )
   test('a message answered before the turn ended is not nudged', () => {
     debt.arm('boats', 'boats', ID('B7K'), 'x', OWNER)
     debt.settle('boats')

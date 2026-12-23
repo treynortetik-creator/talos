@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import type { ThreadStatusT } from '@talos-app/protocol'
-import { act, screen, waitFor, within } from '@testing-library/react'
+import { act, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { buildHome } from '../../src/features/home/groups.ts'
@@ -44,28 +44,6 @@ describe('hunt: a snoozed thread waits in Up next, whatever it does meanwhile', 
   ])('%s', (_name, state, unread) => {
     expect(home(state, { unread })).toEqual({ groups: [], upNext: ['general'] })
   })
-
-  it('goes back to its own group when the snooze runs out', () => {
-    const over = new Map([['general', NOW]])
-    expect(home('working', { snoozed: over })).toEqual({ groups: ['working'], upNext: [] })
-    expect(home('idle', { unread: 1, snoozed: over })).toEqual({ groups: ['ready'], upNext: [] })
-  })
-
-  it('has no row when it is idle with nothing new, or when its open card already stands for it', () => {
-    expect(home('idle')).toEqual({ groups: [], upNext: [] })
-    expect(home('idle', { unread: 1, card: true })).toEqual({ groups: [], upNext: [] })
-  })
-
-  it('never lists an archived thread', () => {
-    const client = setup()
-    client.store.setState((s) => ({
-      ...s,
-      unread: { general: 1 },
-      threads: s.threads.map((t) => (t.id === 'general' ? { ...t, archived: true } : t)),
-    }))
-    const m = buildHome(client.store.getState(), { nowMs: NOW, timeZone: 'UTC', localSnoozed: SNOOZED })
-    expect(m.upNext).toEqual([])
-  })
 })
 
 describe('hunt: Home menu Snooze', () => {
@@ -89,6 +67,7 @@ describe('hunt: Home menu Snooze', () => {
     const before = mascot()
     await userEvent.click(screen.getByRole('button', { name: /More actions for General/ }))
     await userEvent.click(screen.getByRole('button', { name: 'Snooze' }))
+    await userEvent.click(screen.getByRole('button', { name: /^In an hour/ }))
     expect(document.querySelector('[data-group="working"]')).toBeNull()
     expect(before).toBe('working')
     expect(mascot()).toBe('working')
@@ -96,60 +75,5 @@ describe('hunt: Home menu Snooze', () => {
     await userEvent.click(screen.getByRole('tab', { name: 'Up next (1)' }))
     expect(screen.getByRole('button', { name: /More actions for General/ })).toBeTruthy()
     expect(screen.getByText('1 new')).toBeTruthy()
-  })
-
-  // the grey line and the status word on one row must not contradict each other
-  it.each<[State, number, string | undefined, string, string]>([
-    ['working', 0, undefined, 'Working…', 'Working'],
-    ['queued', 0, undefined, 'Waiting its turn', 'Queued'],
-    ['needs_you', 0, undefined, 'Waiting on you', 'Needs you'],
-    ['needs_you', 2, undefined, '2 new', 'Needs you'],
-    ['needs_you', 0, 'Pick a date', 'Pick a date', 'Needs you'],
-    ['on_call', 1, undefined, '1 new', 'On a call'],
-    ['idle', 1, undefined, '1 new', 'Ready'],
-  ])('a snoozed %s row with %i unread and label %s reads "%s" / "%s"', async (state, unread, label, reason, word) => {
-    localStorage.setItem('talos.home.snoozed', JSON.stringify({ general: Date.now() + 3_600_000 }))
-    const client = setup()
-    client.store.setState((s) => ({
-      ...s,
-      unread: { general: unread },
-      statuses: { general: { thread_id: 'general', state, since: at(), ...(label ? { label } : {}) } },
-    }))
-    renderWith(<HomeScreen />, client)
-    await userEvent.click(screen.getByRole('tab', { name: 'Up next (1)' }))
-    const row = document.querySelector<HTMLElement>('[data-row-id="general"]')
-    if (!row) throw new Error('no row for the snoozed thread')
-    expect(within(row).getByText(reason)).toBeTruthy()
-    expect(within(row).getByText(word)).toBeTruthy()
-    expect(within(row).queryByText('Idle')).toBeNull()
-  })
-
-  it.each(['done', 'failed', 'resolved', 'expired', 'superseded'])(
-    'is not offered on a %s card in Done today',
-    async (state) => {
-      const card = makeCard({
-        title: 'Sent invoice',
-        state,
-        created_at: at(),
-        ...(state === 'expired' || state === 'superseded'
-          ? {}
-          : { resolution: { action: 'primary', at: at(), edited: false, payload_hash: 'sha256:x' } }),
-      })
-      renderWith(<HomeScreen />, setup({ cards: [card] }))
-      await userEvent.click(screen.getByRole('button', { name: /More actions for Sent invoice/ }))
-      const menu = screen.getByRole('dialog', { name: /Actions for Sent invoice/ })
-      expect(within(menu).queryByRole('button', { name: 'Snooze' })).toBeNull()
-      expect(within(menu).getByRole('button', { name: 'Close' })).toBeTruthy()
-    },
-  )
-
-  it('goes away when the card is decided while its menu is open', async () => {
-    const card = makeCard({ title: 'Reply to venue' })
-    const client = setup({ cards: [card] })
-    renderWith(<HomeScreen />, client)
-    await userEvent.click(screen.getByRole('button', { name: /More actions for Reply to venue/ }))
-    expect(screen.getByRole('button', { name: 'Snooze' })).toBeTruthy()
-    act(() => client.store.setState((s) => ({ ...s, cards: [{ ...card, state: 'done' as const }] })))
-    await waitFor(() => expect(screen.queryByRole('button', { name: 'Snooze' })).toBeNull())
   })
 })

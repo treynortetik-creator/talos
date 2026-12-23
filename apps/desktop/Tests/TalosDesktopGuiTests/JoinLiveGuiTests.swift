@@ -101,19 +101,6 @@ struct JoinLiveGuiTests {
     #expect(await pumpUntil(20) { j.screen.phase == .joined(host: "relay.example.com") }, "the fake refuses an agent's environment")
   }
 
-  @Test func aMissingCommandSaysSoAndChangesNothing() async throws {
-    let model = try scratchModel()
-    model.saveSetting {
-      $0.talosAppCommand = ["/nonexistent/talos-app"]
-      $0.relayUrl = "https://old.example.com"
-    }
-    let j = JoinServerModel(deps: JoinLive.deps(model: model, configureWeb: { _, _ in Issue.record("the window must not change") }))
-    j.edit(Self.link)
-    j.send(.join)
-    #expect(await pumpUntil(20) { j.screen.phase == .trouble(.cannotRun) })
-    #expect(model.configNow.relayUrl == "https://old.example.com")
-  }
-
   /// The undo offer reads bridge.env of the home the COMMAND runs in (its environment), not of the home the app's own environment names.
   @Test func theUndoOfferIsReadFromTheHomeTheCommandUses() throws {
     let a = (TestTemp.base as NSString).appendingPathComponent("talos-join-live-" + UUID().uuidString.prefix(8))

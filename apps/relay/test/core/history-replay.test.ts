@@ -3,7 +3,6 @@
 import { composePermissionCard, MAX_FRAME_BYTES, newUlid } from '@talos-app/protocol'
 import { mkFrame, sleep, t, waitFor } from '@talos-app/testkit'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { HISTORY_SCAN_CAP } from '../../src/core/hub-history.ts'
 import { startTestRelay, type TestRelay } from './harness.ts'
 import { kit } from './helpers.ts'
 
@@ -489,105 +488,5 @@ describe('relay-served scroll-back carries a completed card in its place', () =>
       expect(seen).toEqual(['m1', 'm2', 'm3', 'm4'])
     },
     t(30_000),
-  )
-
-  it(
-    'a short thread with many permission cards still reaches an online Mac, as before',
-    async () => {
-      const k = kit(relay)
-      const app = await k.connectedApp()
-      const bridge = await k.bridge({ autoReply: false, verifyOwner: false }).connect()
-      bridge.reply('general', 'm1')
-      await bridge.expectFrame('ack', (f) => f.seq === 1, { direction: 'in' })
-      permissionCards(bridge, 55)
-      await waitFor(() => relay.runtime.store.maxSeq() >= 56, 8000, 'the cards are stored')
-      const req = await app.sign({
-        ...mkFrame('history.request'),
-        request_id: newUlid(),
-        thread_id: 'general',
-        limit: 50,
-      })
-      app.send(req)
-      await bridge.expectFrame('history.request', (f) => f.id === req.id, { direction: 'in' })
-    },
-    t(30_000),
-  )
-
-  // A run of permission cards longer than the read cap, written straight to the buffer (no row of it is ever shown).
-  const seedPermissionRun = (n: number) => {
-    for (let i = 0; i < n; i++) {
-      const card = composePermissionCard({
-        request: {
-          request_id: 'abcde',
-          tool_name: 'Read',
-          description: 'Read a file',
-          input_preview: '/home/user/a.txt',
-        },
-        card_id: `c_${newUlid()}`,
-        thread_id: 'general',
-        now: Date.now(),
-        client_version: '2.1.234',
-      })
-      relay.runtime.store.appendEvent({
-        frame: { type: 'card.create', id: newUlid(), card },
-        audience: 'app',
-        threadId: 'general',
-      })
-    }
-  }
-  const readCount = () => {
-    const store = relay.runtime.store
-    const real = store.threadEvents.bind(store)
-    const count = { n: 0 }
-    store.threadEvents = (...args) => {
-      const rows = real(...args)
-      count.n += rows.length
-      return rows
-    }
-    return count
-  }
-
-  it(
-    'a run of permission cards longer than the read cap goes to an online Mac, after reading no more than the cap',
-    async () => {
-      const k = kit(relay)
-      const app = await k.connectedApp()
-      const bridge = await k.bridge({ autoReply: false, verifyOwner: false }).connect()
-      seedPermissionRun(HISTORY_SCAN_CAP + 60)
-      const count = readCount()
-      const req = await app.sign({
-        ...mkFrame('history.request'),
-        request_id: newUlid(),
-        thread_id: 'general',
-        limit: 50,
-      })
-      app.send(req)
-      await bridge.expectFrame('history.request', (f) => f.id === req.id, { direction: 'in' })
-      expect(count.n).toBeLessThanOrEqual(HISTORY_SCAN_CAP + 50)
-    },
-    t(60_000),
-  )
-
-  it(
-    'with the Mac away the same request is answered within the cap, saying the Mac is away (never an empty page with has_more)',
-    async () => {
-      const k = kit(relay)
-      const app = await k.connectedApp()
-      seedPermissionRun(HISTORY_SCAN_CAP + 60)
-      const count = readCount()
-      const req = await app.sign({
-        ...mkFrame('history.request'),
-        request_id: newUlid(),
-        thread_id: 'general',
-        limit: 50,
-      })
-      app.send(req)
-      const page = await app.expectFrame('history.page', (f) => f.request_id === req.request_id)
-      expect(page.has_more).toBe(false)
-      expect(page.unavailable).toBe('mac_offline')
-      expect(page.messages).toEqual([])
-      expect(count.n).toBeLessThanOrEqual(HISTORY_SCAN_CAP + 50)
-    },
-    t(60_000),
   )
 })

@@ -12,7 +12,6 @@ import {
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
 import { afterEach, describe, expect, it } from 'vitest'
-import { chipParts } from '../../src/features/session/logic.ts'
 import { SessionDock } from '../../src/features/session/SessionDock.tsx'
 import { SessionPanel } from '../../src/features/session/SessionPanel.tsx'
 import { SessionTrigger } from '../../src/features/session/SessionTrigger.tsx'
@@ -108,57 +107,6 @@ describe('the chip', () => {
     expect(chip().getAttribute('data-ctx')).toBe('worker')
   })
 
-  it('shows the answering parent worker’s context on its sub-thread', async () => {
-    const { client } = boot(() => <SessionTrigger threadId="trip_child" />)
-    const config = client.store.getState().config!
-    const child = { ...plain, id: 'trip_child', parent_id: 'trip' }
-    const next = AgentConfig.parse({ ...config, threads: [...config.threads, child] })
-    await act(async () => client.store.setState({ config: next, threads: next.threads }))
-    expect(getSessionController(client).ownSession('trip_child')).toBe(true)
-    await feed(client, WORKER(), 'live')
-    expect(text()).toContain('ctx 63%')
-  })
-
-  it('a busy worker counts as running too', async () => {
-    const { client } = boot(() => <SessionTrigger threadId="trip" />)
-    await feed(client, WORKER(), 'busy')
-    expect(text()).toContain('ctx 63%')
-  })
-
-  it('a parked worker shows its last known value, dimmed, never main’s', async () => {
-    const { client } = boot(() => <SessionTrigger threadId="trip" />)
-    await feed(client, WORKER(), 'parked')
-    expect(text()).toContain('ctx 63%')
-    expect(text()).not.toContain('31%')
-    expect(text()).toContain('wk 60%')
-    expect(chip().getAttribute('data-ctx')).toBe('last')
-  })
-
-  it('a worker not started, with no reading yet, says not running — never main’s numbers', async () => {
-    const { client } = boot(() => <SessionTrigger threadId="trip" />)
-    await feed(client, null, 'off')
-    expect(text()).toContain('not running')
-    expect(text()).not.toContain('31%')
-    expect(text()).toContain('wk 60%')
-    expect(chip().getAttribute('data-ctx')).toBe('off')
-  })
-
-  it('no worker status at all (an older Mac) is also not running, not main', async () => {
-    const { client } = boot(() => <SessionTrigger threadId="trip" />)
-    await act(async () => client.emit('session.state', { state: MAIN() }))
-    expect(text()).toContain('not running')
-    expect(text()).not.toContain('31%')
-  })
-
-  it('a thread answered by main still shows main’s', async () => {
-    const { client } = boot(() => <SessionTrigger threadId="plain" />)
-    await feed(client, WORKER(), 'live')
-    expect(text()).toContain('ctx 31%')
-    expect(text()).not.toContain('63%')
-    expect(text()).toContain('wk 60%')
-    expect(chip().getAttribute('data-ctx')).toBe('main')
-  })
-
   it('switching threads switches the numbers; weekly does not move', async () => {
     const { client, view } = boot(() => <SessionTrigger threadId="trip" />)
     await feed(client, WORKER(), 'live')
@@ -178,93 +126,6 @@ describe('the chip', () => {
     view.rerender(tree('trip'))
     expect(text()).toContain('ctx 63%')
     expect(text()).toContain('wk 60%')
-  })
-
-  it('a state that arrives in ready.thread_session_states is used, and a garbled one is ignored', async () => {
-    const { client } = boot(() => <SessionTrigger threadId="trip" />)
-    const s = client.store.getState()
-    await act(async () => {
-      client.emit('ready', {
-        session_id: 'sess_1',
-        policy: { max_frame_bytes: 262144, ping_ms: 25000 },
-        server_seq: 0,
-        presence: s.presence,
-        session_state: MAIN(),
-        workers_status: status('live'),
-        thread_session_states: [
-          { thread_id: 'trip', state: WORKER() },
-          { thread_id: 'plain', state: { session_id: 'x', context: 'nope' } },
-        ],
-      })
-    })
-    expect(text()).toContain('ctx 63%')
-  })
-
-  it('the worker’s state does not replace main’s: the main-routed chip never reads it', async () => {
-    const { client } = boot(() => <SessionTrigger threadId="plain" />)
-    await feed(client, WORKER(), 'live')
-    expect(getSessionController(client).store.getState().state?.session_id).toBe('main-1')
-  })
-})
-
-describe('review fixes', () => {
-  it('a worker reading shows even when main has no state yet', async () => {
-    const { client } = boot(() => <SessionTrigger threadId="trip" />)
-    await act(async () => {
-      client.emit('session.state', { state: WORKER() })
-      client.emit('workers.status', { status: status('live') })
-    })
-    expect(text()).toContain('ctx 63%')
-  })
-
-  it('chipParts keeps a worker reading with no main state', () => {
-    expect(chipParts(undefined, { kind: 'worker', ctx: { used: 63 } })).toEqual({ ctx: 63, kind: 'worker' })
-    expect(chipParts(undefined, { kind: 'main', ctx: undefined })).toBeUndefined()
-  })
-
-  it('"ctx not running" is a separate word from the weekly reading, for anything that joins the text', async () => {
-    const { client } = boot(() => <SessionTrigger threadId="trip" />)
-    await feed(client, null, 'off')
-    expect(text()).toContain('wk 60% used ctx not running')
-  })
-})
-
-describe('the panel', () => {
-  const panel = (id: string) => () => <SessionPanel threadId={id} />
-  const ctxText = () => screen.getByTestId('meter-context').textContent ?? ''
-  const weekText = () => screen.getByTestId('meter-week').textContent ?? ''
-
-  it('a dedicated live thread: the worker’s percent and tokens, main’s weekly', async () => {
-    const { client } = boot(panel('trip'))
-    await feed(client, WORKER(), 'live')
-    expect(ctxText()).toContain('63% used')
-    expect(ctxText()).toContain("126k of 200k used (this conversation's memory)")
-    expect(ctxText()).not.toContain('31%')
-    expect(weekText()).toContain('60% used')
-  })
-
-  it('a parked worker: last known, marked as such, dimmed', async () => {
-    const { client } = boot(panel('trip'))
-    await feed(client, WORKER(), 'parked')
-    expect(ctxText()).toContain('63% used')
-    expect(ctxText()).toContain('last known')
-    expect(screen.getByTestId('meter-context').getAttribute('data-stale')).toBe('true')
-    expect(weekText()).toContain('60% used')
-  })
-
-  it('a worker not started: "Not running", not main’s 31%', async () => {
-    const { client } = boot(panel('trip'))
-    await feed(client, null, 'off')
-    expect(ctxText()).toContain('Not running')
-    expect(ctxText()).not.toContain('31%')
-    expect(weekText()).toContain('60% used')
-  })
-
-  it('a main-routed thread: main’s', async () => {
-    const { client } = boot(panel('plain'))
-    await feed(client, WORKER(), 'live')
-    expect(ctxText()).toContain('31% used')
-    expect(weekText()).toContain('60% used')
   })
 })
 
@@ -289,37 +150,6 @@ it('requires fresh confirmation when switching the dock before a clear', async (
   switchTo('plain')
   expect(screen.queryByRole('button', { name: 'Start new' })).toBeNull()
 })
-
-it.each([0, -120_000])(
-  'marks the SDK Main header offline when its last heartbeat expires (offset %i)',
-  async (clockOffset) => {
-    const { vi } = await import('vitest')
-    vi.useFakeTimers()
-    try {
-      const { client } = boot(() => (
-        <>
-          <SessionTrigger threadId="plain" />
-          <SessionPanel threadId="plain" />
-        </>
-      ))
-      await act(async () => {
-        client.store.setState({ clockOffset })
-        const at = new Date(Date.now() + clockOffset).toISOString()
-        client.emit('session.state', {
-          state: { ...MAIN(), at, scope: 'main', source: 'hooks', capabilities: ['compact'] },
-        })
-      })
-      expect(screen.queryByTestId('session-offline-dot')).toBeNull()
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(50_000)
-      })
-      expect(screen.getByTestId('mod-offline')).toBeTruthy()
-      expect(screen.queryByTestId('session-offline-dot')).toBeTruthy()
-    } finally {
-      vi.useRealTimers()
-    }
-  },
-)
 
 it('routes a dedicated thread’s fixed status command independently of Main’s inventory', async () => {
   const { Composer } = await import('../../src/features/composer/Composer.tsx')

@@ -11,6 +11,8 @@ final class OnboardingModel: ObservableObject {
   @Published var checking = false
   /// Whether Claude is signed in, from the last check (nil = couldn't tell). Create, Adopt and Choose start nothing when false.
   @Published var auth: Bool?
+  /// The agent was seen signed out, whatever `auth` says (the sign-in card sets it; the setup window never does).
+  @Published var signInNeeded = false
 
   /// The tools as found (absolute paths, versions), and the login environment they were found with. The sign-in step and the fixes use these.
   @Published var found: PrereqProbe.Found?
@@ -93,7 +95,7 @@ final class OnboardingModel: ObservableObject {
         self.mainOnSdk = sdk.onSdk
         self.sdkMainUp = sdk.up
         self.auth = auth
-        if case .finished(let o) = ClaudeSignInCoordinator.shared.state, ClaudeSignInPlan.isStale(outcome: o, authSignedIn: auth) {
+        if !self.signInNeeded, case .finished(let o) = ClaudeSignInCoordinator.shared.state, ClaudeSignInPlan.isStale(outcome: o, authSignedIn: auth) {
           ClaudeSignInCoordinator.shared.reset()
         }
         self.found = found

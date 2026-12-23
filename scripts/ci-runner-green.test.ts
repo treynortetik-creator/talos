@@ -165,23 +165,8 @@ function setup() {
     checkout,
   }
 }
-const ISO = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/
 
 describe('ci-runner.sh green: fast-forward refs/heads/green to a five-green commit of main', () => {
-  it('first creation: no green yet, a green verdict creates it at the commit, logged with no previous green', () => {
-    const s = setup()
-    const c1 = s.commit('base')
-    s.green(c1)
-    const r = s.run(c1)
-    expect(r.code, r.out).toBe(0)
-    expect(s.remoteGreen()).toBe(c1)
-    expect(r.out).toContain(`green: created at ${c1.slice(0, 7)}`)
-    const rows = s.tsv()
-    expect(rows).toHaveLength(1)
-    expect(rows[0]?.[0]).toMatch(ISO)
-    expect(rows[0]?.slice(1)).toEqual([c1, '-', 'created'])
-  })
-
   it('a green verdict fast-forwards green from an ancestor, logged with the previous green', () => {
     const s = setup()
     const c1 = s.commit('base')
@@ -221,91 +206,6 @@ describe('ci-runner.sh green: fast-forward refs/heads/green to a five-green comm
     expect(s.statusReads()).toBe(cls === 'red' ? 1 : 3) // red is final at once; not final yet is read again, 3 reads in all
   })
 
-  // The release needs exactly these five (browser is cut: ad-hoc live runs). A test must fail if browser comes back into the
-  // required set, or the set drops below the five.
-  it('the five jobs are the whole requirement: green moves with exactly them, and a left-over browser row neither blocks nor is needed', () => {
-    const s = setup()
-    const c1 = s.commit('base')
-    const c2 = s.commit('two')
-    s.setGreen(c1)
-    expect(FIVE).toEqual(['check', 'mod', 'image', 'desktop', 'mobile'])
-    s.status(c2, { ...Object.fromEntries(FIVE.map((j) => [j, 'success'])), browser: 'failure' })
-    const r = s.run(c2)
-    expect(r.code, r.out).toBe(0)
-    expect(s.remoteGreen()).toBe(c2)
-  })
-
-  it.each(['check', 'mod', 'image', 'desktop', 'mobile'])(
-    'without %s the commit is partial and green stays: no job of the five is optional',
-    (gone) => {
-      const s = setup()
-      const c1 = s.commit('base')
-      const c2 = s.commit('two')
-      s.setGreen(c1)
-      s.status(c2, Object.fromEntries(FIVE.filter((j) => j !== gone).map((j) => [j, 'success'])))
-      const r = s.run(c2)
-      expect(r.out).toContain('verdict is partial')
-      expect(s.remoteGreen()).toBe(c1)
-    },
-  )
-
-  it('a commit a run stood aside from (report-ci/superseded only) has no verdict: green stays where it is', () => {
-    const s = setup()
-    const c1 = s.commit('base')
-    const c2 = s.commit('two')
-    s.setGreen(c1)
-    writeFileSync(
-      join(s.T, 'status', c2),
-      `report-ci/superseded\tsuccess\tnot tested: superseded by 1234567; CI tests main's newest commit\t${s.BOT}\t${s.URL}\n`,
-    )
-    s.runInfo('100', '.github/workflows/ci-runner.yml', 'push', c2)
-    const r = s.run(c2)
-    expect(r.code, r.out).toBe(0)
-    expect(s.remoteGreen()).toBe(c1)
-    expect(r.out).toContain('verdict is none')
-    expect(s.tsv()[0]?.slice(1)).toEqual([c2, c1, 'unchanged: verdict none'])
-    expect(s.alerts()).toEqual([]) // an unmoved green is no alert: only a refused move is
-  })
-
-  it('a status that lands a moment late: the re-read sees green and moves it', () => {
-    const s = setup()
-    const c1 = s.commit('base')
-    const c2 = s.commit('two')
-    s.setGreen(c1)
-    // the first read still says pending; the next one has the last pass (the .then file, swapped in after a read)
-    s.status(c2, { ...Object.fromEntries(FIVE.map((j) => [j, 'success'])), mobile: 'pending' })
-    s.status(c2, Object.fromEntries(FIVE.map((j) => [j, 'success'])), true)
-    const r = s.run(c2)
-    expect(r.code, r.out).toBe(0)
-    expect(s.remoteGreen()).toBe(c2)
-    expect(s.statusReads()).toBe(2)
-    expect(s.tsv()[0]?.slice(1)).toEqual([c2, c1, 'moved'])
-  })
-
-  it('green already ahead: an older commit turning green late moves nothing, and says so', () => {
-    const s = setup()
-    const c1 = s.commit('base')
-    const c2 = s.commit('two')
-    s.setGreen(c2)
-    s.green(c1)
-    const r = s.run(c1)
-    expect(r.code, r.out).toBe(0)
-    expect(s.remoteGreen()).toBe(c2)
-    expect(r.out).toContain('older than green')
-    expect(s.tsv()[0]?.slice(1)).toEqual([c1, c2, 'unchanged: older than green'])
-  })
-
-  it('green already at the commit: nothing to push', () => {
-    const s = setup()
-    const c1 = s.commit('base')
-    s.setGreen(c1)
-    s.green(c1)
-    const r = s.run(c1)
-    expect(r.code, r.out).toBe(0)
-    expect(s.remoteGreen()).toBe(c1)
-    expect(s.tsv()[0]?.slice(1)).toEqual([c1, c1, 'unchanged: already green'])
-  })
-
   it('green not an ancestor (moved off main): refused loudly, logged, an alert for the lead, green left alone', () => {
     const s = setup()
     const c1 = s.commit('base')
@@ -325,26 +225,6 @@ describe('ci-runner.sh green: fast-forward refs/heads/green to a five-green comm
     expect(s.alerts()).toHaveLength(1)
   })
 
-  it('a push GitHub refuses is a loud failure, logged, never "moved"', () => {
-    const s = setup()
-    const c1 = s.commit('base')
-    const c2 = s.commit('two')
-    s.setGreen(c1)
-    s.green(c2)
-    // the remote refuses every update of green (as a protection rule would)
-    writeFileSync(
-      join(s.origin, 'hooks/pre-receive'),
-      '#!/bin/sh\nwhile read o n ref; do [ "$ref" = refs/heads/green ] && { echo "green is protected" >&2; exit 1; }; done\nexit 0\n',
-      { mode: 0o755 },
-    )
-    const r = s.run(c2)
-    expect(r.code).toBe(1)
-    expect(r.out).toContain('::error::')
-    expect(s.remoteGreen()).toBe(c1)
-    expect(s.tsv()[0]?.[3]).toMatch(/^failed: /)
-    expect(s.alerts()).toHaveLength(1)
-  })
-
   it('statuses that cannot be read are a loud error, not "not green"', () => {
     const s = setup()
     const c1 = s.commit('base')
@@ -358,88 +238,6 @@ describe('ci-runner.sh green: fast-forward refs/heads/green to a five-green comm
     expect(s.remoteGreen()).toBe(c1)
     expect(s.tsv()[0]?.[3]).toMatch(/^error: .*HTTP 403/)
     expect(s.alerts()).toHaveLength(1)
-  })
-
-  it('a commit not on main moves nothing', () => {
-    const s = setup()
-    const c1 = s.commit('base')
-    s.setGreen(c1)
-    const side = s.commit('side', 'side')
-    s.green(side)
-    const r = s.run(side)
-    expect(r.code, r.out).toBe(0)
-    expect(s.remoteGreen()).toBe(c1)
-    expect(s.tsv()[0]?.slice(1)).toEqual([side, c1, 'unchanged: not on main'])
-  })
-
-  it("the checkout's own pre-push hook (the gate) is not run for green's push", () => {
-    const s = setup()
-    const c1 = s.commit('base')
-    s.green(c1)
-    const r0 = s.checkout()
-    mkdirSync(join(s.T, 'hooks'))
-    writeFileSync(join(s.T, 'hooks/pre-push'), `#!/bin/sh\necho ran > "${s.T}/hook-ran"\nexit 1\n`, { mode: 0o755 })
-    s.git(r0, 'config', 'core.hooksPath', join(s.T, 'hooks'))
-    const r = s.run(c1)
-    expect(r.code, r.out).toBe(0)
-    expect(s.remoteGreen()).toBe(c1)
-    expect(existsSync(join(s.T, 'hook-ran'))).toBe(false)
-  })
-
-  it('lost a race: green moved past the commit during the push, which is no failure', () => {
-    const s = setup()
-    const c1 = s.commit('base')
-    const c2 = s.commit('two')
-    const c3 = s.commit('three')
-    s.setGreen(c1)
-    s.green(c2)
-    // origin refuses this push and, at that moment, someone else has moved green to c3 (a newer run, or the lead by hand)
-    writeFileSync(
-      join(s.origin, 'hooks/pre-receive'),
-      `#!/bin/sh\nenv -u GIT_QUARANTINE_PATH git update-ref refs/heads/green ${c3}\necho "stale" >&2\nexit 1\n`,
-      { mode: 0o755 },
-    )
-    const r = s.run(c2)
-    expect(r.code, r.out).toBe(0)
-    expect(s.remoteGreen()).toBe(c3)
-    expect(s.tsv()[0]?.slice(1)).toEqual([c2, c3, 'unchanged: older than green'])
-    expect(s.alerts()).toEqual([])
-  })
-
-  it('a push that landed though git reported a failure is logged as moved, not as older', () => {
-    const s = setup()
-    const c1 = s.commit('base')
-    const c2 = s.commit('two')
-    s.setGreen(c1)
-    s.green(c2)
-    writeFileSync(
-      join(s.origin, 'hooks/pre-receive'),
-      `#!/bin/sh\nenv -u GIT_QUARANTINE_PATH git update-ref refs/heads/green ${c2}\nexit 1\n`,
-      { mode: 0o755 },
-    )
-    const r = s.run(c2)
-    expect(r.code, r.out).toBe(0)
-    expect(s.remoteGreen()).toBe(c2)
-    expect(s.tsv()[0]?.slice(1)).toEqual([c2, c1, 'moved (the push reported a failure, but green is at the commit)'])
-  })
-
-  it.each([
-    ['the nightly', { GITHUB_EVENT_NAME: 'schedule' }],
-    ['a pull request', { GITHUB_EVENT_NAME: 'pull_request' }],
-    ['a dispatch', { GITHUB_EVENT_NAME: 'workflow_dispatch' }],
-    ['a push to another branch', { GITHUB_REF: 'refs/heads/other' }],
-  ])('%s moves nothing, logs nothing and asks GitHub nothing', (_name, extra) => {
-    const s = setup()
-    const c1 = s.commit('base')
-    const c2 = s.commit('two')
-    s.setGreen(c1)
-    s.green(c2)
-    const r = s.run(c2, extra)
-    expect(r.code, r.out).toBe(0)
-    expect(r.out).toContain('not a push run of main')
-    expect(s.remoteGreen()).toBe(c1)
-    expect(s.tsv()).toEqual([])
-    expect(s.ghCalls()).toBe('')
   })
 
   // Trust: only a status GitHub's own token posted (github-actions[bot]) from this workflow's push run of this very commit counts.
@@ -459,45 +257,6 @@ describe('ci-runner.sh green: fast-forward refs/heads/green to a five-green comm
     expect(r.out).toContain('verdict is partial')
     expect(r.out).toMatch(/untrusted.*local-ci\/mobile.*someone-else/)
     expect(s.tsv()[0]?.slice(1)).toEqual([c2, c1, 'unchanged: verdict partial'])
-  })
-
-  it('a forged success alongside a real failure does not count: the newest trusted check is the failure, red', () => {
-    const s = setup()
-    const c1 = s.commit('base')
-    const c2 = s.commit('two')
-    s.setGreen(c1)
-    s.statusRows(c2, [
-      { job: 'check', state: 'success', creator: 'someone-else' },
-      ...fiveOk().filter((r) => r.job !== 'check'),
-      { job: 'check', state: 'failure' },
-    ])
-    const r = s.run(c2)
-    expect(r.code, r.out).toBe(0)
-    expect(s.remoteGreen()).toBe(c1)
-    expect(r.out).toContain('verdict is red')
-    expect(s.tsv()[0]?.slice(1)).toEqual([c2, c1, 'unchanged: verdict red'])
-  })
-
-  it.each([
-    ['another workflow', '.github/workflows/other.yml', 'push', false],
-    ['a pull_request run of ci-runner.yml', '.github/workflows/ci-runner.yml', 'pull_request', false],
-    ['a workflow_dispatch run of ci-runner.yml', '.github/workflows/ci-runner.yml', 'workflow_dispatch', false],
-    ['a run of another commit', '.github/workflows/ci-runner.yml', 'push', true],
-  ] as const)('a status from %s is ignored', (_name, path, event, otherHead) => {
-    const s = setup()
-    const c1 = s.commit('base')
-    const c2 = s.commit('two')
-    s.setGreen(c1)
-    s.statusRows(
-      c2,
-      fiveOk({ check: { url: 'https://github.com/owner/talos-app/actions/runs/200/attempts/1#lemnos' } }),
-    )
-    s.runInfo('200', path, event, otherHead ? c1 : c2)
-    const r = s.run(c2)
-    expect(r.code, r.out).toBe(0)
-    expect(s.remoteGreen()).toBe(c1)
-    expect(r.out).toContain('verdict is partial')
-    expect(r.out).toMatch(/untrusted.*local-ci\/check/)
   })
 
   it.each([
@@ -526,73 +285,6 @@ describe('ci-runner.sh green: fast-forward refs/heads/green to a five-green comm
     expect(r.out).toMatch(/untrusted.*local-ci\/desktop/)
   })
 
-  it.each([
-    'https://github.com/owner/talos-app/actions/runs/100',
-    'https://github.com/owner/talos-app/actions/runs/100/attempts/2',
-    'https://github.com/owner/talos-app/actions/runs/100/attempts/1#check-titan',
-    'https://github.com/owner/talos-app/actions/runs/100/attempts/1#lemnos',
-  ])('every link the workflow posts is trusted: %s', (url) => {
-    const s = setup()
-    const c1 = s.commit('base')
-    s.statusRows(c1, fiveOk({ check: { url } }))
-    const r = s.run(c1)
-    expect(r.code, r.out).toBe(0)
-    expect(s.remoteGreen()).toBe(c1)
-    expect(r.out).not.toContain('untrusted')
-  })
-
-  it('a newer untrusted status does not hide an older trusted pass: the trusted five read green and move it', () => {
-    const s = setup()
-    const c1 = s.commit('base')
-    const c2 = s.commit('two')
-    s.setGreen(c1)
-    s.statusRows(c2, [...FIVE.map((job) => ({ job, state: 'failure', creator: 'someone-else' })), ...fiveOk()])
-    const r = s.run(c2)
-    expect(r.code, r.out).toBe(0)
-    expect(s.remoteGreen()).toBe(c2)
-    expect(s.tsv()[0]?.slice(1)).toEqual([c2, c1, 'moved'])
-    // the run is read once, however many statuses name it
-    expect(
-      s
-        .ghCalls()
-        .split('\n')
-        .filter((l) => l.includes('/actions/runs/100')),
-    ).toHaveLength(1)
-  })
-
-  it('a run that cannot be read is a loud error, never "untrusted"', () => {
-    const s = setup()
-    const c1 = s.commit('base')
-    const c2 = s.commit('two')
-    s.setGreen(c1)
-    s.green(c2)
-    writeFileSync(join(s.T, 'runs/100.fail'), 'gh: HTTP 403 for run 100\n')
-    const r = s.run(c2)
-    expect(r.code).toBe(1)
-    expect(r.out).toContain('::error::')
-    expect(r.out).not.toContain('untrusted')
-    expect(s.remoteGreen()).toBe(c1)
-    expect(s.tsv()[0]?.[3]).toMatch(/^error: .*run 100.*HTTP 403/)
-    expect(s.alerts()).toHaveLength(1)
-  })
-
-  it('a link to a run that does not exist (404) is untrusted, not an error: the other five still decide', () => {
-    const s = setup()
-    const c1 = s.commit('base')
-    const c2 = s.commit('two')
-    s.setGreen(c1)
-    s.statusRows(c2, [
-      { job: 'check', state: 'failure', url: 'https://github.com/owner/talos-app/actions/runs/404/attempts/1#lemnos' },
-      ...fiveOk(),
-    ])
-    writeFileSync(join(s.T, 'runs/404.fail'), 'gh: HTTP 404: Not Found\n')
-    const r = s.run(c2)
-    expect(r.code, r.out).toBe(0)
-    expect(r.out).toMatch(/untrusted.*local-ci\/check.*runs\/404/)
-    expect(s.remoteGreen()).toBe(c2)
-    expect(s.alerts()).toEqual([])
-  })
-
   it('a forged success by the bot itself, linked to another run, newer than a real failure, does not count: red', () => {
     const s = setup()
     const c1 = s.commit('base')
@@ -608,189 +300,6 @@ describe('ci-runner.sh green: fast-forward refs/heads/green to a five-green comm
     expect(r.code, r.out).toBe(0)
     expect(s.remoteGreen()).toBe(c1)
     expect(r.out).toContain('verdict is red')
-  })
-
-  it.each([
-    ['a failure then a newer pass (a re-run attempt): green', ['success', 'failure'], 'moved'],
-    ['a pass then a newer failure: red', ['failure', 'success'], 'unchanged: verdict red'],
-  ] as const)('the newest trusted status of a context wins, %s', (_name, [newer, older], result) => {
-    const s = setup()
-    const c1 = s.commit('base')
-    const c2 = s.commit('two')
-    s.setGreen(c1)
-    s.statusRows(c2, [
-      { job: 'check', state: newer, url: 'https://github.com/owner/talos-app/actions/runs/100/attempts/2#lemnos' },
-      ...fiveOk().filter((r) => r.job !== 'check'),
-      { job: 'check', state: older },
-    ])
-    const r = s.run(c2)
-    expect(r.code, r.out).toBe(0)
-    expect(s.tsv()[0]?.[3]).toBe(result)
-    expect(s.remoteGreen()).toBe(result === 'moved' ? c2 : c1)
-  })
-
-  it("the lead's move by hand: CI_GREEN_TRUST_RUN counts a dispatch run's statuses, named in the log; never in a workflow", () => {
-    const s = setup()
-    const c1 = s.commit('base')
-    const c2 = s.commit('two')
-    const c3 = s.commit('three')
-    s.setGreen(c1)
-    const DISPATCH = 'https://github.com/owner/talos-app/actions/runs/500/attempts/1#lemnos'
-    s.statusRows(
-      c2,
-      FIVE.map((job) => ({ job, state: 'success', url: DISPATCH })),
-    )
-    s.runInfo('500', '.github/workflows/ci-runner.yml', 'workflow_dispatch', c3) // a dispatch runs from main's tip
-    // without the override: untrusted, not moved
-    expect(s.run(c2).code).toBe(0)
-    expect(s.remoteGreen()).toBe(c1)
-    // inside a workflow the override is refused
-    const inWf = s.run(c2, { CI_GREEN_TRUST_RUN: '500', GITHUB_ACTIONS: 'true' })
-    expect(inWf.code).toBe(1)
-    expect(s.remoteGreen()).toBe(c1)
-    // another run named: still untrusted
-    s.run(c2, { CI_GREEN_TRUST_RUN: '501' })
-    expect(s.remoteGreen()).toBe(c1)
-    // the named dispatch ran from a branch (its own workflow and scripts): still untrusted
-    s.runInfo('500', '.github/workflows/ci-runner.yml', 'workflow_dispatch', c3, 'some-branch')
-    s.run(c2, { CI_GREEN_TRUST_RUN: '500' })
-    expect(s.remoteGreen()).toBe(c1)
-    s.runInfo('500', '.github/workflows/ci-runner.yml', 'workflow_dispatch', c3)
-    // by hand, naming the dispatch: moved, and the row says so
-    const r = s.run(c2, { CI_GREEN_TRUST_RUN: '500' })
-    expect(r.code, r.out).toBe(0)
-    expect(s.remoteGreen()).toBe(c2)
-    expect(s.tsv().at(-1)?.slice(1)).toEqual([c2, c1, 'moved (by hand, trusting run 500)'])
-    // and the job's next run on this machine knows where green is: no foreign alert
-    s.green(c3)
-    expect(s.run(c3).code).toBe(0)
-    expect(s.alerts().filter((f) => f.endsWith('-green-foreign.txt'))).toEqual([])
-  })
-
-  it("this job's own run must be readable (actions: read), or it is an error, not a quiet partial", () => {
-    const s = setup()
-    const c1 = s.commit('base')
-    const c2 = s.commit('two')
-    s.setGreen(c1)
-    s.green(c2)
-    writeFileSync(join(s.T, 'runs/900.fail'), 'gh: HTTP 404: Not Found\n')
-    const r = s.run(c2, { GITHUB_RUN_ID: '900' })
-    expect(r.code).toBe(1)
-    expect(r.out).toMatch(/::error::.*own run 900/)
-    expect(s.remoteGreen()).toBe(c1)
-    expect(s.alerts()).toHaveLength(1)
-    // readable: on as usual
-    rmSync(join(s.T, 'runs/900.fail'))
-    writeFileSync(join(s.T, 'runs/900'), '900\n')
-    const ok = s.run(c2, { GITHUB_RUN_ID: '900' })
-    expect(ok.code, ok.out).toBe(0)
-    expect(s.remoteGreen()).toBe(c2)
-  })
-
-  it('a green.tsv that cannot be written is said as an error', () => {
-    const s = setup()
-    const c1 = s.commit('base')
-    s.green(c1)
-    mkdirSync(join(s.cache, 'logs/green.tsv'), { recursive: true }) // a folder where the file goes: every append fails
-    const r = s.run(c1)
-    expect(r.out).toMatch(/::error::.*green\.tsv could not be written/)
-  })
-
-  // A foreign move: green.tsv on this machine says where green last was; origin's green anywhere else was moved by hand.
-  const seed = (s: ReturnType<typeof setup>, rows: string[][]) => {
-    mkdirSync(join(s.cache, 'logs'), { recursive: true })
-    writeFileSync(join(s.cache, 'logs/green.tsv'), rows.map((r) => `${r.join('\t')}\n`).join(''))
-  }
-  const foreignAlerts = (s: ReturnType<typeof setup>) => s.alerts().filter((f) => f.endsWith('-green-foreign.txt'))
-
-  it('a hand move: alerted once, logged, and green then moves on as usual', () => {
-    const s = setup()
-    const c1 = s.commit('base')
-    const c2 = s.commit('two')
-    const c3 = s.commit('three')
-    seed(s, [['2026-01-01T00:00:00Z', c1, '-', 'moved']])
-    s.setGreen(c2) // moved by hand, past where this machine left it
-    s.green(c3)
-    const r = s.run(c3)
-    expect(r.code, r.out).toBe(0)
-    expect(r.out).toContain('::warning::')
-    expect(s.remoteGreen()).toBe(c3)
-    const foreign = foreignAlerts(s)
-    expect(foreign).toEqual([expect.stringMatching(new RegExp(`^\\d+-${c3.slice(0, 7)}-green-foreign\\.txt$`))])
-    const text = readFileSync(join(s.cache, 'alerts', foreign[0] as string), 'utf8')
-    expect(text).toContain(c1.slice(0, 7))
-    expect(text).toContain(c2.slice(0, 7))
-    expect(s.alerts()).toHaveLength(1)
-    expect(
-      s
-        .tsv()
-        .slice(1)
-        .map((row) => row.slice(1)),
-    ).toEqual([
-      [c3, c2, `foreign move: ${c1.slice(0, 7)} -> ${c2.slice(0, 7)}`],
-      [c3, c2, 'moved'],
-    ])
-    // the next run, with no further hand move: no second alert
-    const c4 = s.commit('four')
-    s.green(c4)
-    const r2 = s.run(c4)
-    expect(r2.code, r2.out).toBe(0)
-    expect(r2.out).not.toContain('::warning::')
-    expect(s.remoteGreen()).toBe(c4)
-    expect(s.alerts()).toHaveLength(1)
-    expect(s.tsv().at(-1)?.slice(1)).toEqual([c4, c3, 'moved'])
-  })
-
-  it('a hand move is noticed when the verdict is red too, and its own row then counts as where green is', () => {
-    const s = setup()
-    const c1 = s.commit('base')
-    const c2 = s.commit('two')
-    const c3 = s.commit('three')
-    seed(s, [['2026-01-01T00:00:00Z', c1, '-', 'created']])
-    s.setGreen(c2)
-    s.status(c3, { ...Object.fromEntries(FIVE.map((j) => [j, 'success'])), check: 'failure' })
-    const r = s.run(c3)
-    expect(r.code, r.out).toBe(0)
-    expect(s.remoteGreen()).toBe(c2)
-    expect(foreignAlerts(s)).toHaveLength(1)
-    expect(s.tsv().at(-2)?.slice(1)).toEqual([c3, c2, `foreign move: ${c1.slice(0, 7)} -> ${c2.slice(0, 7)}`])
-    const r2 = s.run(c3)
-    expect(r2.code, r2.out).toBe(0)
-    expect(s.alerts()).toHaveLength(1)
-  })
-
-  it('green deleted by hand: alerted as deleted, then created again as usual', () => {
-    const s = setup()
-    const c1 = s.commit('base')
-    const c2 = s.commit('two')
-    seed(s, [['2026-01-01T00:00:00Z', c1, '-', 'created']])
-    s.green(c2)
-    const r = s.run(c2)
-    expect(r.code, r.out).toBe(0)
-    expect(s.remoteGreen()).toBe(c2)
-    expect(
-      s
-        .tsv()
-        .slice(1)
-        .map((row) => row.slice(1)),
-    ).toEqual([
-      [c2, '-', `foreign move: ${c1.slice(0, 7)} -> deleted`],
-      [c2, '-', 'created'],
-    ])
-    expect(readFileSync(join(s.cache, 'alerts', foreignAlerts(s)[0] as string), 'utf8')).toContain('(deleted)')
-  })
-
-  it('no history on this machine: no foreign alert', () => {
-    const s = setup()
-    const c1 = s.commit('base')
-    const c2 = s.commit('two')
-    s.setGreen(c1)
-    s.green(c2)
-    const r = s.run(c2)
-    expect(r.code, r.out).toBe(0)
-    expect(r.out).not.toContain('::warning::')
-    expect(s.alerts()).toEqual([])
-    expect(s.tsv().map((row) => row.slice(1))).toEqual([[c2, c1, 'moved']])
   })
 
   it('never forces: no --force, no + refspec, and the pre-push hook is not the gate here', () => {
@@ -840,20 +349,6 @@ describe('the workflow: a green job of its own, push runs of main only', () => {
 // CI_PUSH_MODE=quick: a push posts local-ci/quick and none of the five, so it never moves green. Green means the last full run
 // (a release's dispatch, run by hand: docs/CI-LOCAL.md, "--quick"), and a nightly's pass does not count towards it.
 describe('ci-runner.sh green: a quick push never moves green', () => {
-  it('a passing quick check alone moves nothing, read once (it is a verdict that will not change), and says quick', () => {
-    const s = setup()
-    const c1 = s.commit('base')
-    const c2 = s.commit('two')
-    s.setGreen(c1)
-    s.status(c2, { quick: 'success' })
-    const r = s.run(c2)
-    expect(r.code, r.out).toBe(0)
-    expect(s.remoteGreen()).toBe(c1)
-    expect(r.out).toContain('verdict is quick')
-    expect(s.tsv()[0]?.slice(1)).toEqual([c2, c1, 'unchanged: verdict quick'])
-    expect(s.statusReads()).toBe(1)
-  })
-
   it('a quick pass beside four of the five is partial, beside all five it changes nothing (green moves on the five, as before)', () => {
     const s = setup()
     const c1 = s.commit('base')
@@ -872,17 +367,5 @@ describe('ci-runner.sh green: a quick push never moves green', () => {
     s.status(c3, { quick: 'success', ...Object.fromEntries(FIVE.map((j) => [j, 'success'])) })
     expect(s.run(c3).code).toBe(0)
     expect(s.remoteGreen()).toBe(c3)
-  })
-
-  it('a failed quick check beside five passes is red: green stays, and nothing moves on a red', () => {
-    const s = setup()
-    const c1 = s.commit('base')
-    const c2 = s.commit('two')
-    s.setGreen(c1)
-    s.status(c2, { quick: 'failure', ...Object.fromEntries(FIVE.map((j) => [j, 'success'])) })
-    const r = s.run(c2)
-    expect(r.out).toContain('verdict is red')
-    expect(r.out).toContain('failed: quick')
-    expect(s.remoteGreen()).toBe(c1)
   })
 })

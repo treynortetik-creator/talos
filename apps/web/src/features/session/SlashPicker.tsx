@@ -16,6 +16,8 @@ export type PickerItem = {
   warning: string
   id: string
 }
+/** A picked skill whose words are in the box but have not gone out: which row it was, as the words alone may name several. */
+type HeldPick = { threadId: string; words: string; item: PickerItem }
 export type PickResult = { clearText: boolean; fillText?: string; note?: Outcome }
 
 const rowKey = (it: PickerItem) => `${it.cmd.source}:${it.cmd.name}`
@@ -26,14 +28,15 @@ export function useSlashPicker(text: string, threadId: string) {
   const inventory = useStore(ctl.store, (s) => s.inventory)
   // the mod is Main's: a thread with its own session types its commands (the badge says so)
   const modOnline = useStore(ctl.store, (s) => s.modOnline) && !ctl.ownSession(threadId)
-  // with no inventory yet the fixed list of Claude Code's built-ins stands in for it
+  // with no inventory yet the fixed list of Claude Code's built-ins stands in for it: on an SDK session, only the ones it runs
   const own = ctl.ownSession(threadId)
   // an SDK thread's own session sends its own list (skills and custom commands in it); the rest of the own sessions keep the fixed one
   const threadInv = useStore(ctl.store, () => ctl.threadInventory(threadId))
   const mainControls = useStore(ctl.store, (s) => sdkMainControls(s.state)) && !own
+  const host = useStore(ctl.store, () => ctl.sdkHost(threadId)) ? 'sdk' : 'terminal'
   const commands = useMemo(
-    () => (own ? threadInv?.commands : inventory?.commands) ?? fixedBuiltinCommands(),
-    [inventory, own, threadInv],
+    () => (own ? threadInv?.commands : inventory?.commands) ?? fixedBuiltinCommands(host),
+    [inventory, own, threadInv, host],
   )
   const [dismissedFor, setDismissedFor] = useState<string | null>(null)
   // the highlighted row is kept by identity, so an inventory update that reorders or drops rows keeps it when it survives
@@ -42,8 +45,14 @@ export function useSlashPicker(text: string, threadId: string) {
   useEffect(() => {
     if (dismissedFor !== null && dismissedFor !== text) setDismissedFor(null)
   }, [dismissedFor, text])
+  // Kept while the box is empty (a send in flight, which may give the words back); any other words end it.
+  const [heldPick, setHeldPick] = useState<HeldPick | null>(null)
+  useEffect(() => {
+    if (heldPick !== null && text !== '' && text !== heldPick.words) setHeldPick(null)
+  }, [heldPick, text])
+  const held = heldPick?.threadId === threadId && heldPick.words === text ? heldPick.item : null
   const m = SLASH.exec(text)
-  const open = m !== null && dismissedFor !== text
+  const open = m !== null && dismissedFor !== text && held === null
   const query = m?.[1] ?? ''
 
   const items: PickerItem[] = useMemo(() => {
@@ -116,7 +125,12 @@ export function useSlashPicker(text: string, threadId: string) {
     [open, items, active, text, setActive],
   )
 
-  return { open, items, active, setActive, pick, onKey, query }
+  /** `item` was picked and `words` stand for it in the box: the list stays closed on them, and sending them runs that row. */
+  const hold = (item: PickerItem, words: string) => setHeldPick({ threadId, words, item })
+  /** The pick went out: the same words written again are a new choice. */
+  const release = (item: PickerItem) => setHeldPick((h) => (h?.item === item ? null : h))
+
+  return { open, items, active, setActive, pick, onKey, held, hold, release, query }
 }
 
 export type SlashPickerState = ReturnType<typeof useSlashPicker>

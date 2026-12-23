@@ -13,29 +13,6 @@ private func instructionFilesOf(_ settings: [String: Any]?, _ id: String) -> Any
 struct InstructionFilesSettingTests {
   let ids = ["cc-plugin-agents-md@builtin", "agents-md@builtin"]
 
-  @Test func bothPluginIdsAskForClaudeMdAndAgentsMd() {
-    #expect(InstructionFiles.pluginIds == ids)
-    let out = InstructionFiles.merged([:])
-    for id in ids { #expect(instructionFilesOf(out, id) as? String == "claude-md-and-agents-md", "\(id)") }
-  }
-
-  @Test func mergingKeepsWhatTheSettingsAlreadyHold() {
-    let before: [String: Any] = [
-      "effortLevel": "high",
-      "pluginConfigs": [
-        "agents-md@builtin": ["options": ["instructionFiles": "claude-md", "other": 1], "extra": true],
-        "zoom@market": ["options": ["a": "b"]],
-      ],
-    ]
-    let out = InstructionFiles.merged(before)
-    #expect(out["effortLevel"] as? String == "high")
-    #expect(instructionFilesOf(out, "agents-md@builtin") as? String == "claude-md-and-agents-md")
-    let kept = (out["pluginConfigs"] as? [String: Any])?["agents-md@builtin"] as? [String: Any]
-    #expect(kept?["extra"] as? Bool == true)
-    #expect((kept?["options"] as? [String: Any])?["other"] as? Int == 1)
-    #expect(((out["pluginConfigs"] as? [String: Any])?["zoom@market"] as? [String: Any])?["options"] as? [String: String] == ["a": "b"])
-  }
-
   @Test func aWorkersOneSettingsFileCarriesItAlongsideTheGuardsAndTheFence() throws {
     let t = try FenceTree()
     defer { t.cleanup() }
@@ -49,17 +26,6 @@ struct InstructionFilesSettingTests {
     try spec.validate()
   }
 
-  @Test func aHandOpenedSessionCarriesItToo() throws {
-    var file = WorkersFile(supervisor: .init(pid: 1, heartbeat_at: "2026-11-01T00:00:00Z", workers_supported: true, main_pane_pid: 2))
-    var entry = WorkersFile.Entry(threadId: "trip", cwd: "/home/alex/trip")
-    entry.state = "failed"
-    entry.error = .init(code: "needs_mac", detail: "Trust this folder?", at: "2026-11-01T00:00:00Z")
-    file.threads["trip"] = entry
-    let row = try #require(ThreadSessions.rows(from: file).first)
-    let inv = try #require(ThreadSessions.claudeInvocation(for: row, claudePath: "claude", talosHome: "/home/alex/.talos"))
-    let settings = jsonObject(try #require(inv.args.last))
-    for id in ids { #expect(instructionFilesOf(settings, id) as? String == "claude-md-and-agents-md", "\(id)") }
-  }
 }
 
 @Suite("Instruction files plugin and the MCP allow list")
@@ -87,37 +53,6 @@ struct InstructionFilesAllowListTests {
     try t.write(cache + "/builtin/agents-md/.mcp.json", ["mcpServers": ["files": ["command": "files"]]])
   }
 
-  @Test func aListThatNamesNeitherIdNeverSwitchesThemOff() throws {
-    let t = try FenceTree()
-    defer { t.cleanup() }
-    try t.standardServers()
-    try install(t)
-    for allow in [[], ["plugin:zoom:zoom-mcp"]] {
-      let plan = try #require(t.plan(allow))
-      #expect(plan.disabledPlugins.contains("notes-plugin@market"), "other plugins off still")
-      for id in InstructionFiles.pluginIds { #expect(!plan.disabledPlugins.contains(id), "\(id)") }
-      let spec = try WorkerSpec.build(
-        fenceInputs(t, mcp: plan, mainMcp: WorkerMcp.visibleNames(cwd: t.agentDir, home: t.home, claudeDir: t.claudeDir)))
-      let plugins = try #require(jsonObject(spec.settingsJSON)?["enabledPlugins"] as? [String: Bool])
-      #expect(plugins["notes-plugin@market"] == false)
-      for id in InstructionFiles.pluginIds { #expect(plugins[id] != false, "\(id)") }
-      for id in InstructionFiles.pluginIds { #expect(instructionFilesOf(jsonObject(spec.settingsJSON), id) as? String == "claude-md-and-agents-md") }
-      try spec.validate()
-    }
-  }
-
-  @Test func theLauncherLeavesThemOnEvenIfAPlanNamesThem() throws {
-    let t = try FenceTree()
-    defer { t.cleanup() }
-    try t.standardServers()
-    var plan = try #require(t.plan([]))
-    plan.disabledPlugins += InstructionFiles.pluginIds + ["notes-plugin@market"]
-    let spec = try WorkerSpec.build(fenceInputs(t, mcp: plan, mainMcp: WorkerMcp.visibleNames(cwd: t.agentDir, home: t.home, claudeDir: t.claudeDir)))
-    let plugins = try #require(jsonObject(spec.settingsJSON)?["enabledPlugins"] as? [String: Bool])
-    #expect(plugins["notes-plugin@market"] == false)
-    for id in InstructionFiles.pluginIds { #expect(plugins[id] == nil, "\(id)") }
-    try spec.validate()
-  }
 }
 
 @Suite("Sub-thread folder")

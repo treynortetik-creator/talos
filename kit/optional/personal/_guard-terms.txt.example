@@ -3,4 +3,6 @@
 #   a family members first name
 #   a clinic or a doctor
 #   a hometown
+# A list mark (- or *) in front of a name, quotes around it and a comma after it are ignored. An accented name is also found typed without its
+# accents, unless that makes an ordinary word: then add the plain spelling on a line of its own if you want it guarded too.
 # hooks/check-vault.py asks before any of these terms is written outside the vault.

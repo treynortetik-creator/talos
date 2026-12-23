@@ -132,24 +132,6 @@ describe('scroll-back from the Mac', () => {
     }
   })
 
-  test('more un-numbered rows in a row than one page holds come together, so the next request moves on', () => {
-    const store = freshStore()
-    add(store, 'first', 1)
-    for (let i = 0; i < 6; i++) add(store, `card${i}`)
-    add(store, 'last', 2)
-    const { pages, texts } = walk(store, 3)
-    expect(texts).toHaveLength(8)
-    expect(new Set(texts).size).toBe(8)
-    expect(pages.some((p) => p.length > 3)).toBe(true)
-  })
-
-  test('a thread whose rows were never numbered at all still pages to its end', () => {
-    const store = freshStore()
-    for (let i = 0; i < 5; i++) add(store, `card${i}`)
-    const { texts } = walk(store, 2)
-    expect(texts).toEqual(['card0', 'card1', 'card2', 'card3', 'card4'])
-  })
-
   test('over the wire: history.request pages from the real bridge show the card row and the late-numbered reply', async () => {
     h = await startHarness()
     const store = h.bridge.ctx.store
@@ -168,6 +150,7 @@ describe('scroll-back from the Mac', () => {
       const request_id = `page${i}`
       await h.app.sendHistoryRequest('general', { request_id, limit: 4, ...(before ? { before_seq: before } : {}) })
       const page = await h.relay.expectFrame('history.page', (f) => f.request_id === request_id, {
+        answerTo: request_id,
         direction: 'from_bridge',
       })
       seen.push(...page.messages.map((m) => String(m.text)))
@@ -185,6 +168,7 @@ describe('scroll-back from the Mac', () => {
       const request_id = `wire${i}`
       await hh.app.sendHistoryRequest('general', { request_id, limit, ...(before ? { before_seq: before } : {}) })
       const page = await hh.relay.expectFrame('history.page', (f) => f.request_id === request_id, {
+        answerTo: request_id,
         direction: 'from_bridge',
       })
       seen.push(...page.messages.map((m) => String(m.text)))

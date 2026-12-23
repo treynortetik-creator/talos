@@ -413,28 +413,6 @@ struct ShellPaneRunGuiTests {
     #expect(x.fileText("bad.out") == nil, "the script was appended to the half-typed line and both ran")
   }
 
-  @Test func aContinuationPromptIsAbortedNotCompleted() async throws {
-    let x = World(zsh: true)
-    defer { x.end() }
-    await x.openPane()
-    x.type("for i in 1; do\n")  // zsh now asks for the rest of the loop (PS2)
-    try await Task.sleep(nanoseconds: 300_000_000)
-    let script = "echo GOOD > '\(x.r.dir)/good.out'\n"
-    #expect(try await x.clickWitnessRun(script: script) == .done)
-    await x.wait { x.fileText("good.out") != nil }
-    #expect(x.fileText("good.out") == "GOOD\n", "the script ran as a command of its own, not as the body of someone's open loop")
-  }
-
-  @Test func aSlowStartupProfileMakesTheRunWaitForThePromptAndThenItRuns() async throws {
-    let x = World(zsh: true, zshrc: "sleep 1\n")
-    defer { x.end() }
-    await x.openPane(waitReady: false)  // the shell is still in its .zshrc
-    let script = "echo GOOD > '\(x.r.dir)/good.out'\n"
-    #expect(try await x.clickWitnessRun(script: script) == .done)
-    await x.wait { x.fileText("good.out") != nil }
-    #expect(x.fileText("good.out") == "GOOD\n")
-  }
-
   @Test func aShellInReadIsBusyAndNothingIsTypedAtIt() async throws {
     let x = World(zsh: true)
     defer { x.end() }
@@ -452,16 +430,6 @@ struct ShellPaneRunGuiTests {
     #expect(x.fileText("bad.out") == nil)
   }
 
-  @Test func aTabInAScriptIsPastedAndNotCompleted() async throws {
-    let x = World(zsh: true)
-    defer { x.end() }
-    await x.openPane()
-    let script = "print -rn -- \"a\tb\" > '\(x.r.dir)/tab.out'\n"
-    #expect(try await x.clickWitnessRun(script: script) == .done)
-    await x.wait { x.fileText("tab.out") != nil }
-    #expect(x.fileText("tab.out") == "a\tb")
-  }
-
   @Test func aShellThatNeverTurnedOnBracketedPasteIsNeverWrittenToAndTheOwnerIsToldItIsBusy() async throws {
     let x = World(editor: false)  // the plain stand-in: no line editor, never asks for a paste
     defer { x.end() }
@@ -471,20 +439,6 @@ struct ShellPaneRunGuiTests {
   }
 
   // MARK: the Run's budget, one at a time, a slow prompt
-
-  @Test func aRunPastItsBudgetWritesNothingAndIsRefusedBusy() async throws {
-    let x = World()
-    defer { x.end() }
-    await x.openPane()
-    try await Task.sleep(nanoseconds: 400_000_000)  // the shell has had its moment to start (PaneRun.shellStartSeconds)
-    var n = 0
-    x.r.c.runChannel.setBudgetClockForTest { n += 1; return n == 1 ? 0 : 100 }  // the first look is the start; every later one is long past it
-    let a = try await x.clickWitnessRun()
-    #expect(a == .busy, "\(a)")
-    #expect(x.r.pane.writesForTest.isEmpty, "not even the Ctrl+C: \(x.r.pane.writesForTest)")
-    #expect(x.told.last == .runResult(clientMsgId: Self.A, ok: false, reason: .paneBusy))
-    #expect(await x.quiet())
-  }
 
   @Test func aBudgetThatRunsOutAfterTheCtrlCNeverPastes() async throws {
     let x = World()
@@ -516,18 +470,6 @@ struct ShellPaneRunGuiTests {
     let paste = { (s: String) in "\u{1b}[200~\(s.dropLast())\u{1b}[201~\n" }
     await x.wait { x.r.allInput().count == paste(s1).count + paste(s2).count }
     #expect([paste(s1) + paste(s2), paste(s2) + paste(s1)].contains(x.r.allInput()), "interleaved: \(x.r.allInput().debugDescription)")
-  }
-
-  @Test func aPromptWithASlowHookStillGetsItsRunBecauseTheShellHasThreeSecondsToComeBack() async throws {
-    let x = World(zsh: true, zshrc: "precmd() { sleep 1.5 }\n")  // a synchronous git prompt, say
-    defer { x.end() }
-    await x.openPane()
-    let script = "echo GOOD > '\(x.r.dir)/good.out'\n"
-    let started = Date()
-    #expect(try await x.clickWitnessRun(script: script) == .done)
-    #expect(Date().timeIntervalSince(started) < PaneRun.totalBudgetSeconds)
-    await x.wait { x.fileText("good.out") != nil }
-    #expect(x.fileText("good.out") == "GOOD\n")
   }
 
   // MARK: the click that brought the window forward

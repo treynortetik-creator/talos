@@ -1,8 +1,18 @@
 // The attachment chips above the box, and the two effects that keep the list tidy.
-import { type Dispatch, type MutableRefObject, type RefObject, type SetStateAction, useEffect, useState } from 'react'
+import {
+  type Dispatch,
+  type MutableRefObject,
+  type RefObject,
+  type SetStateAction,
+  useEffect,
+  useId,
+  useState,
+} from 'react'
 import type { TalosClient } from '../../lib/client.ts'
-import { IconClose } from '../../ui/icons.tsx'
-import { type Chip, uploadChip } from './composerStore.ts'
+import { IconClose, IconPencil } from '../../ui/icons.tsx'
+import { type Chip, replaceChipFile, uploadChip, useComposerStore } from './composerStore.ts'
+import { ImageAnnotationDialog } from './ImageAnnotationDialog.tsx'
+import { canDrawOn } from './ImageAnnotationOverlay.tsx'
 import { isTooBigNote } from './uploadError.ts'
 import type { Note } from './useComposerSend.ts'
 
@@ -78,9 +88,16 @@ export function ChipList({
   keepAndClear: (key: string, body: string) => Promise<void>
   removeFileChip: (c: Chip) => void
 }) {
+  const nameId = useId()
+  const drawnIndex = chips.findIndex((c) => c.drawing)
+  const drawn = chips[drawnIndex]
+  const setDrawing = (key: string, next: (cur: Chip['drawing']) => Chip['drawing']) =>
+    useComposerStore
+      .getState()
+      .setChips(threadId, (cur) => cur.map((c) => (c.key === key ? { ...c, drawing: next(c.drawing) } : c)))
   return (
     <ul ref={chipsRef} className="composer-chips m-0 mb-2 flex list-none flex-wrap gap-2 p-0">
-      {chips.map((c) => (
+      {chips.map((c, index) => (
         <li
           key={c.key}
           data-testid="chip"
@@ -88,12 +105,16 @@ export function ChipList({
           className="flex min-h-9 items-center gap-2 rounded-pill border border-line bg-surface px-3 text-sm"
         >
           {c.file?.type.startsWith('image/') && c.file.size <= THUMB_MAX_BYTES ? <ChipThumb file={c.file} /> : null}
-          <span className="max-w-40 truncate">{c.name}</span>
+          <span id={`${nameId}-${index}`} className="max-w-40 truncate">
+            {c.name}
+          </span>
           <span className="text-text-2" data-testid="chip-status">
             {c.state === 'uploading'
-              ? c.progress && c.progress > 0
-                ? `Uploading ${Math.round(c.progress * 100)}%`
-                : 'Uploading…'
+              ? c.preparing
+                ? 'Getting ready…'
+                : c.progress && c.progress > 0
+                  ? `Uploading ${Math.round(c.progress * 100)}%`
+                  : 'Uploading…'
               : c.state === 'error'
                 ? (c.note ?? "Couldn't upload")
                 : ''}
@@ -113,6 +134,19 @@ export function ChipList({
               Retry
             </button>
           )}
+          {c.file && canDrawOn(c.file) && (
+            <button
+              type="button"
+              data-draw
+              aria-label="Draw on this picture"
+              aria-describedby={`${nameId}-${index}`}
+              title="Draw on this picture"
+              className="grid size-8 place-items-center"
+              onClick={() => setDrawing(c.key, () => [])}
+            >
+              <IconPencil width={16} height={16} />
+            </button>
+          )}
           <button
             type="button"
             aria-label={c.state === 'uploading' ? `Cancel upload of ${c.name}` : `Remove ${c.name}`}
@@ -123,6 +157,18 @@ export function ChipList({
           </button>
         </li>
       ))}
+      {drawn?.file && drawn.drawing && (
+        <ImageAnnotationDialog
+          key={drawn.key}
+          file={drawn.file}
+          marks={drawn.drawing}
+          setMarks={(next) => setDrawing(drawn.key, (cur) => cur && next(cur))}
+          onSave={(file) => void replaceChipFile(client, threadId, drawn.key, file)}
+          onClose={() => setDrawing(drawn.key, () => undefined)}
+          // the chip is a new one after Done: focus goes to the pencil now in its place
+          returnFocus={() => chipsRef.current?.children[drawnIndex]?.querySelector<HTMLElement>('[data-draw]')?.focus()}
+        />
+      )}
     </ul>
   )
 }

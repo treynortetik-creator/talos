@@ -9,6 +9,12 @@ export function mkFrame<T extends string>(type: T, fields: Record<string, unknow
   return { v: 1 as const, type, id: newUlid(), ts, ...fields }
 }
 
+/** A frame a test wrote in part: the envelope is filled in, and what the test gave stays. */
+export const completeFrame = (frame: Record<string, unknown>): Record<string, unknown> => ({
+  ...mkFrame(String(frame.type)),
+  ...frame,
+})
+
 /**
  * How much longer a test waits for something it EXPECTS to happen (a frame, a notification, a condition). A pass is never
  * slower; only a failure takes longer to report. Real Chronos/bun/tmux child processes start 5-10x slower on a loaded CI box

@@ -9,6 +9,7 @@ import { receiptFrame } from './frames-out.ts'
 import type { Inbound } from './inbound.ts'
 import { BACKLOG_PART_BYTES, backlogRowBytes, type Item, type Of, oneLine } from './inbound-shared.ts'
 import { type BacklogItem, backlogNotification, shownName, textNotification, wrapShared } from './notify.ts'
+import { threadLinks } from './thread-links.ts'
 
 /**
  * The owner's last message time ("what did I miss" counts from it). Sessions deliver side by side (inbound-lanes.ts), so
@@ -83,7 +84,7 @@ export const messagesFrames = {
   async messageExtras(this: Inbound, f: Of<'message'>) {
     const { files, notes } = await this.fetchAttachments(f.attachments, f.thread_id, f.share_content ? 'page' : 'owner')
     // [Ask {agent}] on a memory note (docs/V2-FEATURES.md V5.2): re-checked here; a ref no longer allowed is dropped
-    let refMeta: Record<string, string> | undefined
+    let refMeta: Record<string, string> = {}
     if (f.refs?.length) {
       const m = this.ctx.memory
       if (m?.available && m.enabled()) {
@@ -92,7 +93,9 @@ export const messagesFrames = {
         notes.push(...r.notes)
       } else notes.push("(A note was attached, but the memory browser is off, so it wasn't shared.)")
     }
-    return { files, notes, refMeta }
+    const links = threadLinks(this.ctx, f)
+    notes.push(...links.notes)
+    return { files, notes, refMeta: { ...refMeta, ...links.meta } }
   },
 
   /** The history row for an owner message: everything the frame carried, whichever path delivers it. */
@@ -114,6 +117,7 @@ export const messagesFrames = {
 
   async onMessage(this: Inbound, it: Item, f: Of<'message'>) {
     const { ctx } = this
+    it.message = f // before anything that can fail: a failure is counted against this message (inbound-give-up.ts)
     if (this.isSeen(f.client_msg_id)) return this.done(it) // a replay under a new frame id: consumed, not notified twice
     if (!ctx.config.thread(f.thread_id))
       return this.reject(it, 'bad_frame', `unknown thread ${f.thread_id}`, [f.client_msg_id])
@@ -124,6 +128,13 @@ export const messagesFrames = {
     const prev = ctx.store.kvGet('last_owner_ts')
     const replyTo = this.replyContext(f)
     this.record(this.messageRow(it, f))
+    // An earlier message of this thread failed and is still to come: wait behind it for a limited time (inbound-reask.ts). Not seen and
+    // not consumed, so the relay still holds it. A Run never waits: it is judged on its own age (onRun), and what waited before it
+    // goes first (Inbound.releaseHeld).
+    if (!it.release && this.reAsk.mustWait(it)) {
+      this.inflight.delete(it.frame.id)
+      return
+    }
     await ctx.emit(
       textNotification({
         thread,
@@ -173,7 +184,12 @@ export const messagesFrames = {
     if (!f.reply_to) return undefined
     const q = this.ctx.store.getMessage(f.reply_to)
     if (!q || q.thread_id !== f.thread_id) return { id: f.reply_to }
-    return { id: f.reply_to, author: q.author, text: q.text ?? q.transcript?.text ?? undefined }
+    return {
+      id: f.reply_to,
+      author: q.author,
+      text: q.text ?? q.transcript?.text ?? undefined,
+      ...(q.imported ? { imported: true as const } : {}),
+    }
   },
 
   afterOwnerNotify(this: Inbound, threadId: string, messageId: string) {
@@ -200,12 +216,13 @@ export const messagesFrames = {
         this.reject(it, 'bad_frame', `unknown thread ${f.thread_id}`, [f.client_msg_id])
         continue
       }
+      it.message = f
       noteOwnerDevice(ctx, it) // the backlog is only messages not seen before
       const thread = threadRef(ctx, f.thread_id)
       const { files: fs, notes, refMeta } = await this.messageExtras(f)
       const replyTo = this.replyContext(f)
       this.record(this.messageRow(it, f))
-      if (refMeta?.memory_path)
+      if (refMeta.memory_path)
         notes.push(
           `(attached note: ${oneLine(refMeta.memory_path)}${refMeta.memory_changed ? ', changed since you opened it' : ''})`,
         )

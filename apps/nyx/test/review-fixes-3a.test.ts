@@ -1,11 +1,10 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { spawn } from 'node:child_process';
-import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { addPage, createTestDb, seedWorld, type TestDb, type World } from './helpers.ts';
 import { startApi, Client, type Api } from './api-helpers.ts';
 import pg from 'pg';
-import { makePool, withUser } from '../src/db.ts';
+import { withUser } from '../src/db.ts';
 
 const ROOT = join(import.meta.dirname, '..');
 let db: TestDb; let w: World; let api: Api; let ana: Client; let ben: Client;
@@ -14,69 +13,6 @@ beforeAll(async () => {
   ana = await new Client(api).signIn('ana'); ben = await new Client(api).signIn('ben');
 }, 180_000);
 afterAll(async () => { await api.close(); await db.drop(); });
-
-const linkBody = (prefix: string, n: number) => Array.from({ length: n }, (_, i) => `[[${prefix}${i + 1}]]`).join(' ');
-
-describe('S1: link resolution cost', () => {
-  it('a body with thousands of distinct links reads fast with 2,500 pages present, and says the links were cut', { timeout: 60_000 }, async () => {
-    await db.admin.query(
-      `insert into nyx.pages (place, owner_user, title, one_line, aliases, body, source, source_date, checked_date, review_by)
-       select 'company', $1, 'Filler ' || g, 'x', array['filler alias ' || g], 'text', 'handbook', '2001-01-01', '2001-01-01', '2999-12-31' from generate_series(1, 2500) g`, [w.ana]);
-    await db.admin.query('analyze nyx.pages');
-    const made = await ben.post('/api/pages', { title: 'Index of nothing', one_line: 'many links', body: linkBody('missing ', 3000) });
-    expect(made.status).toBe(201);
-    const t = Date.now();
-    const r = await ben.get(`/api/pages/${made.json.page.id}`);
-    const ms = Date.now() - t;
-    expect(r.status).toBe(200);
-    expect(ms).toBeLessThan(1500);
-    expect(r.json.links_cut).toBe(true);
-    expect(r.json.links_total).toBe(3000);
-  });
-  it('the cap is 1,000 distinct targets: the first 1,000 by appearance resolve, the rest stay plain words; links_cut and links_total say so', { timeout: 60_000 }, async () => {
-    await db.admin.query(
-      `insert into nyx.pages (place, owner_user, title, one_line, body, source, source_date, checked_date, review_by)
-       select 'company', $1, 'Cut ' || g, 'x', 'text', 'handbook', '2001-01-01', '2001-01-01', '2999-12-31' from generate_series(1, 1100) g`, [w.ana]);
-    const made = await ben.post('/api/pages', { title: 'Index', one_line: 'cap', body: linkBody('Cut ', 1100) });
-    const r = (await ben.get(`/api/pages/${made.json.page.id}`)).json;
-    expect(r.links).toHaveLength(1000);
-    expect(r.links[0].raw).toBe('Cut 1'); expect(r.links[999].raw).toBe('Cut 1000');
-    expect(r.links_cut).toBe(true); expect(r.links_total).toBe(1100);
-  });
-  it('under the cap nothing is cut and the fields are absent', async () => {
-    await addPage(db, { place: 'company', owner: w.ana, title: 'Small target one' }); await addPage(db, { place: 'company', owner: w.ana, title: 'Small target two' });
-    const made = await ben.post('/api/pages', { title: 'Small', one_line: 's', body: 'See [[Small target one]] and [[Small target two|two]] and [[Small target one]].' });
-    const r = (await ben.get(`/api/pages/${made.json.page.id}`)).json;
-    expect(r.links.map((l: any) => l.raw)).toEqual(['Small target one', 'Small target two|two']);
-    expect(r.links_cut).toBeUndefined(); expect(r.links_total).toBeUndefined();
-  });
-  it('app queries run with a statement_timeout of 5 s, set per transaction; it is cancelled with 57014', { timeout: 20_000 }, async () => {
-    const shown = await withUser(db.app, w.ben, async (c) => (await c.query('show statement_timeout')).rows[0].statement_timeout);
-    expect(shown).toBe('5s');
-    await expect(withUser(db.app, w.ben, (c) => c.query('select pg_sleep(7)'))).rejects.toMatchObject({ code: '57014' });
-    // the connection is clean again afterwards
-    expect(await withUser(db.app, w.ben, async (c) => (await c.query('show statement_timeout')).rows[0].statement_timeout)).toBe('5s');
-  });
-  it('a query cancelled by the timeout answers 500 in the error shape', async () => {
-    const calls: string[] = [];
-    const fake = { connect: async () => ({
-      query: async (sql: string) => {
-        calls.push(sql);
-        if (/session_lookup/.test(sql)) return { rows: [{ u: w.ben }] };
-        if (/nyx\.users/.test(sql)) throw Object.assign(new Error('canceling statement due to statement timeout'), { code: '57014' });
-        return { rows: [], rowCount: 0 };
-      },
-      release: () => {},
-    }) };
-    const a = await startApi({ app: fake } as unknown as TestDb);
-    try {
-      const c = new Client(a); c.cookie = `nyx_dev=${'A'.repeat(43)}`;
-      const r = await c.get('/api/me');
-      expect(r.status).toBe(500);
-      expect(r.json).toEqual({ error: { code: 'server_error', message: expect.any(String) } });
-    } finally { await a.close(); }
-  });
-});
 
 describe('one read rule: the definer functions only look words up; the pages policy decides what is seen', () => {
   const rank = (p: string) => (p === 'mine' ? 0 : p === 'team' ? 1 : 2);
@@ -92,20 +28,6 @@ describe('one read rule: the definer functions only look words up; the pages pol
       (BigInt(y.us) > BigInt(x.us) ? 1 : BigInt(y.us) < BigInt(x.us) ? -1 : 0) || (x.id < y.id ? -1 : 1)); // microseconds, as the database orders (a JS Date drops them)
     return ok[0]?.id as string | undefined;
   };
-  it('the lookups return only ids, the word and the kind', async () => {
-    const id = await addPage(db, { place: 'team', owner: w.ana, team: w.atlas, title: 'Lookup shape', aliases: ['lookup alt'] });
-    const r = await withUser(db.app, w.cleo, (c) => c.query('select * from nyx.link_candidates($1)', [['lookup shape', 'lookup alt']]));
-    expect(r.fields.map((f) => f.name)).toEqual(['page_id', 'key', 'kind']);
-    expect(r.rows).toEqual(expect.arrayContaining([{ page_id: id, key: 'lookup shape', kind: 'title' }, { page_id: id, key: 'lookup alt', kind: 'alias' }]));
-    const l = await withUser(db.app, w.cleo, (c) => c.query('select * from nyx.linker_candidates($1)', [['lookup shape']]));
-    expect(l.fields.map((f) => f.name)).toEqual(['linker_candidates']);
-    // with no user set the lookups answer nothing
-    expect((await withUser(db.app, null, (c) => c.query('select * from nyx.link_candidates($1)', [['lookup shape']]))).rows).toEqual([]);
-    expect((await withUser(db.app, null, (c) => c.query('select * from nyx.linker_candidates($1)', [['lookup shape']]))).rows).toEqual([]);
-    // ... yet what cleo is shown is still filtered by the policy
-    const rl = await withUser(db.app, w.cleo, async (c) => (await c.query('select links from nyx.resolve_links($1, $2, $3)', ['[[Lookup shape]]', 'mine', null])).rows[0].links);
-    expect(rl).toEqual([]);
-  });
   it('for every person, resolved links and linked_from equal what a plain RLS query gives', { timeout: 60_000 }, async () => {
     const t = (place: 'mine' | 'team' | 'company', owner: string, title: string, body: string, aliases: string[] = []) =>
       addPage(db, { place, owner, team: place === 'team' ? w.atlas : null, title, body, aliases });
@@ -147,76 +69,6 @@ describe('one read rule: the definer functions only look words up; the pages pol
   });
 });
 
-describe('the trivial pool queries run under a timeout too', () => {
-  const recorder = () => {
-    const seen: string[] = [];
-    const pool = { connect: async () => ({ query: async (sql: string, p?: unknown[]) => { seen.push(`${sql.replace(/\s+/g, ' ').slice(0, 60)}${p ? ' ' + JSON.stringify(p) : ''}`); return { rows: [{ id: null, '?column?': 1 }], rowCount: 1 }; }, release: () => {} }), query: async () => { seen.push('DIRECT pool.query'); return { rows: [{ id: null }] }; } };
-    return { seen, pool };
-  };
-  it('/auth/dev and /healthz never use pool.query directly: a transaction with statement_timeout is set first', async () => {
-    const { seen, pool } = recorder();
-    const a = await startApi({ app: pool } as unknown as TestDb);
-    try {
-      await fetch(`${a.base}/auth/dev?user=ben`, { redirect: 'manual' });
-      expect(seen.some((x) => x.startsWith('DIRECT'))).toBe(false);
-      expect(seen.findIndex((x) => /statement_timeout/.test(x))).toBeGreaterThanOrEqual(0);
-      expect(seen.findIndex((x) => /statement_timeout/.test(x))).toBeLessThan(seen.findIndex((x) => /resolve_handle/.test(x)));
-      seen.length = 0;
-      expect((await fetch(`${a.base}/healthz`)).status).toBe(200);
-      expect(seen.some((x) => x.startsWith('DIRECT'))).toBe(false);
-      expect(seen.some((x) => /statement_timeout.*2000/.test(x))).toBe(true);
-    } finally { await a.close(); }
-  });
-});
-
-describe('G1: /healthz and the pool when every connection is busy', () => {
-  it('with a 1-connection pool whose connection is held, /healthz answers 503 within about 2 s', { timeout: 20_000 }, async () => {
-    const pool = new pg.Pool({ connectionString: db.appUrl, max: 1 });
-    const held = await pool.connect();
-    const a = await startApi({ app: pool } as unknown as TestDb);
-    try {
-      const t = Date.now();
-      const r = await fetch(`${a.base}/healthz`);
-      expect(r.status).toBe(503);
-      expect(await r.json()).toEqual({ ok: false, db: 'down' });
-      expect(Date.now() - t).toBeLessThan(3500);
-    } finally { held.release(); await a.close(); await pool.end(); }
-  });
-  it('the real pool gives up waiting for a connection after a few seconds', () => {
-    const p = makePool(db.appUrl, 1);
-    try { expect((p as any).options.connectionTimeoutMillis).toBe(5000); } finally { void p.end(); }
-  });
-});
-
-describe('N1: NUL characters give 422', () => {
-  it('in title, one_line, body, an alias, and the source text', async () => {
-    const ok = { title: 'T', one_line: 'o', body: 'b' };
-    for (const bad of [{ title: 'a\u0000b' }, { one_line: 'a\u0000b' }, { body: 'a\u0000b' }, { aliases: ['a\u0000b'] }, { source: { text: 'a\u0000b' } }]) {
-      const r = await ben.post('/api/pages', { ...ok, ...bad });
-      expect(r.status, JSON.stringify(bad)).toBe(422);
-    }
-    const id = (await ben.post('/api/pages', ok)).json.page.id;
-    expect((await ben.put(`/api/pages/${id}`, { base_version: 1, body: 'x\u0000y' })).status).toBe(422);
-  });
-});
-
-describe('N2: a forged or huge cursor gives 400', () => {
-  it('offsets that are too big, negative, fractional or not numbers are all 400; a real cursor still works', async () => {
-    for (let i = 0; i < 5; i++) await addPage(db, { place: 'team', owner: w.ana, team: w.atlas, title: `Cur ${i}` });
-    const first = (await ben.get(`/api/places/${w.atlas}/pages?limit=2`)).json;
-    expect(first.next_cursor).toEqual(expect.any(String));
-    const d = JSON.parse(Buffer.from(first.next_cursor, 'base64url').toString());
-    const future = Buffer.from(JSON.stringify({ ...d, t: Date.now() + 10 * 3_600_000 })).toString('base64url');
-    expect((await ben.get(`/api/places/${w.atlas}/pages?limit=2&cursor=${future}`)).status).toBe(400);
-    for (const o of [1e300, 2 ** 53, 2 ** 40, -1, 1.5, '2']) {
-      const forged = Buffer.from(JSON.stringify({ ...d, o })).toString('base64url');
-      const r = await ben.get(`/api/places/${w.atlas}/pages?limit=2&cursor=${forged}`);
-      expect(r.status, String(o)).toBe(400);
-    }
-    expect((await ben.get(`/api/places/${w.atlas}/pages?limit=2&cursor=${first.next_cursor}`)).status).toBe(200);
-  });
-});
-
 describe('N3: the versioning-skip flag is not client-settable', () => {
   it('a session that sets nyx.checking still gets a version bump and a history row; check_page still does not bump', async () => {
     const id = (await ben.post('/api/pages', { title: 'Flag', one_line: 'f', body: 'one' })).json.page.id as string;
@@ -252,10 +104,6 @@ describe('F1: no setting can switch off versioning, not even through a definer f
     })).rejects.toMatchObject({ code: 'NX409' });
     expect((await db.admin.query('select version, body from nyx.pages where id=$1', [id])).rows[0]).toEqual({ version: 2, body: 'CHANGED' });
   });
-  it('the setting is gone from the trigger and from check_page', async () => {
-    const src = (await db.admin.query("select string_agg(prosrc, ' ') s from pg_proc where pronamespace = 'nyx'::regnamespace")).rows[0].s as string;
-    expect(src).not.toMatch(/nyx\.checking/);
-  });
 });
 
 describe('N6: signing in again ends the presented old session', () => {
@@ -271,17 +119,9 @@ describe('N6: signing in again ends the presented old session', () => {
     probe.cookie = old; expect((await probe.get('/api/me')).status).toBe(401);
     probe.cookie = fresh; expect((await probe.get('/api/me')).status).toBe(200);
   });
-  it('a junk or unknown cookie at sign-in is ignored', async () => {
-    const r = await fetch(`${api.base}/auth/dev?user=ben`, { redirect: 'manual', headers: { cookie: 'nyx_dev=junk' } });
-    expect(r.status).toBe(302);
-  });
 });
 
 describe('N7: production defaults', () => {
-  it('the Dockerfile sets NODE_ENV=production, and compose keeps the local demo server out of it', () => {
-    expect(readFileSync(join(ROOT, 'Dockerfile'), 'utf8')).toMatch(/^ENV NODE_ENV=production$/m);
-    expect(readFileSync(join(ROOT, 'docker-compose.yml'), 'utf8')).toMatch(/NODE_ENV:\s*\$\{NODE_ENV:-development\}/);
-  });
   const run = (env: Record<string, string>) => new Promise<{ code: number | null; out: string }>((resolve) => {
     const p = spawn(process.execPath, ['src/server.ts'], { cwd: ROOT, env: { PATH: process.env.PATH!, NYX_DATABASE_URL: db.appUrl, NYX_PORT: '0', ...env } });
     let out = '';

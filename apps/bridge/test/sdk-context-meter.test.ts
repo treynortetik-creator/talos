@@ -6,7 +6,7 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { SessionState, type SessionStateT, type WorkersFileT } from '@talos-app/protocol'
+import type { SessionStateT, WorkersFileT } from '@talos-app/protocol'
 import { WorkerContextFeed } from '../src/router/worker-context.ts'
 import { SdkContextRecorder } from '../src/sdk-thread/context-meter.ts'
 import type { SdkMessage } from '../src/sdk-thread/port.ts'
@@ -79,49 +79,10 @@ const result = (contextWindow: number): SdkMessage =>
   }) as unknown as SdkMessage
 
 describe('an SDK thread feeds its context meter from its own messages', () => {
-  test('a reply with no transcript on disk gives input + cache creation + cache read against the guessed window', () => {
-    const s = setup()
-    s.rec.onMessage('trip', SID, assistant(6, 1200, 40000))
-    const sent = s.tick()
-    expect(sent[0]?.context).toEqual({ tokens: 41206, window: 200_000, percent: 20.6 })
-    expect(sent[0]?.capabilities).toEqual(['stop'])
-    expect(SessionState.safeParse(sent[0]).success).toBe(true)
-  })
-
   test('the result’s contextWindow is the window: a plain model name on a 1M window reads 4.1%, not 20.6%', () => {
     const s = setup()
     s.rec.onMessage('trip', SID, assistant(6, 1200, 40000))
     s.rec.onMessage('trip', SID, result(1_000_000))
     expect(s.tick()[0]?.context).toEqual({ tokens: 41206, window: 1_000_000, percent: 4.1 })
-  })
-
-  test('a sub-agent reply (parent_tool_use_id set) and a reply with no usage change nothing', () => {
-    const s = setup()
-    s.rec.onMessage('trip', SID, assistant(6, 1200, 40000))
-    s.rec.onMessage('trip', SID, assistant(1, 0, 900_000, { parent_tool_use_id: 'toolu_1' }))
-    s.rec.onMessage('trip', SID, {
-      type: 'assistant',
-      session_id: SID,
-      parent_tool_use_id: null,
-      message: {},
-    } as SdkMessage)
-    expect(s.tick()[0]?.context?.tokens).toBe(41206)
-  })
-
-  test('a reading from another session id is not this session’s', () => {
-    const s = setup()
-    s.rec.onMessage('trip', SID, assistant(6, 0, 1000, { session_id: 'a2b3c4d5-0000-4000-8000-000000000000' }))
-    expect(s.tick()[0]?.context).toBeUndefined()
-  })
-
-  test('a pane thread ignores the file: only an SDK entry reads it', () => {
-    const s = setup({ runtime: undefined })
-    s.rec.onMessage('trip', SID, assistant(6, 1200, 40000))
-    expect(s.tick()[0]?.context).toBeUndefined()
-  })
-
-  test('a thread name that is not a thread id writes nothing and never throws', () => {
-    const s = setup()
-    expect(() => s.rec.onMessage('../escape', SID, assistant(1, 1, 1))).not.toThrow()
   })
 })

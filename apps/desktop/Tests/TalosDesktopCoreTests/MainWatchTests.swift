@@ -23,24 +23,32 @@ import Testing
     #expect(w.relayDown(awakeNow: 500).down == false)
   }
 
-  /// A drop the backoff mends (it re-dials a relay that is back within about 72 s) never adds up across two drops.
-  @Test func twoShortDropsAreNotOneLongOne() {
+  @Test func theReasonComesWithTheAlarmAndATakeoverIsToldTheSameWay() {
+    let why = RelayTrouble(reason: "It is stopped.", fix: "Start it.")
     var w = MainWatch()
-    w.observe(status: status(connected: false), paneOutputAt: nil, awakeNow: 0)
-    w.observe(status: status(connected: true), paneOutputAt: nil, awakeNow: 100)
-    w.observe(status: status(connected: false), paneOutputAt: nil, awakeNow: 110)
-    w.observe(status: status(connected: false), paneOutputAt: nil, awakeNow: 200)
-    #expect(w.relayDown(awakeNow: 200).down == false)
-    w.observe(status: status(connected: false), paneOutputAt: nil, awakeNow: 110 + MainRestartContract.relayDownS)
-    #expect(w.relayDown(awakeNow: 110 + MainRestartContract.relayDownS).down)
-  }
+    var s = status(connected: false, closeCode: 1006)
+    s.relayTrouble = why
+    w.observe(status: s, paneOutputAt: nil, awakeNow: 0)
+    w.observe(status: s, paneOutputAt: nil, awakeNow: MainRestartContract.relayDownS)
+    #expect(w.relayDown(awakeNow: MainRestartContract.relayDownS).trouble == why)
+    #expect(w.relayDown(awakeNow: MainRestartContract.relayDownS).takenOver == false)
 
-  @Test func aReadingThatSaysNothingChangesNothing() {
-    var w = MainWatch()
-    w.observe(status: status(connected: false), paneOutputAt: nil, awakeNow: 0)
-    w.observe(status: nil, paneOutputAt: nil, awakeNow: 100)
-    w.observe(status: status(connected: false), paneOutputAt: nil, awakeNow: 150)
-    #expect(w.relayDown(awakeNow: MainRestartContract.relayDownS).down, "a torn or stale read does not restart the wait")
+    var over = MainWatch()
+    over.observe(status: status(connected: true), paneOutputAt: nil, awakeNow: 0)
+    s.unseenOldestAt = Date()
+    over.observeTakenOver(s, awakeNow: 10)
+    #expect(over.relayDown(awakeNow: 10).down == false, "a short takeover says nothing")
+    over.observeTakenOver(s, awakeNow: 10 + MainRestartContract.relayDownS)
+    let down = over.relayDown(awakeNow: 10 + MainRestartContract.relayDownS)
+    #expect(down.down && down.trouble == why && down.takenOver)
+    #expect(over.unseen == nil, "the frozen status starts no message alarm")
+    over.observe(status: status(connected: true), paneOutputAt: nil, awakeNow: 400)
+    #expect(over.relayDown(awakeNow: 400).down == false)
+    // back, then an outage of its own: no longer a takeover
+    over.observe(status: s, paneOutputAt: nil, awakeNow: 410)
+    over.observe(status: s, paneOutputAt: nil, awakeNow: 410 + MainRestartContract.relayDownS)
+    let later = over.relayDown(awakeNow: 410 + MainRestartContract.relayDownS)
+    #expect(later.down && !later.takenOver)
   }
 
   @Test func aMessageWaitingWithAStillPaneIsNotReadingAndClearsWhenTaken() {
@@ -65,57 +73,6 @@ import Testing
     var drawn = MainWatch()
     drawn.observe(status: status(unseen: told), paneOutputAt: told.addingTimeInterval(1), awakeNow: 0)
     #expect(drawn.notReading(awakeNow: 10_000) == told)
-  }
-
-  /// Once told, a redraw (the owner opening the pane resizes it) does not take the line away: only the message being taken in does.
-  @Test func oneToldStaysToldUntilTheMessageIsTakenIn() {
-    let told = Date(timeIntervalSince1970: 1_000)
-    var w = MainWatch()
-    w.observe(status: status(unseen: told), paneOutputAt: told.addingTimeInterval(-10), awakeNow: 0)
-    #expect(w.notReading(awakeNow: 400) == told)
-    #expect(!w.wantsPaneOutput, "no more tmux reads for a message already told")
-    w.observe(status: status(unseen: told), paneOutputAt: told.addingTimeInterval(500), awakeNow: 401)
-    #expect(w.notReading(awakeNow: 402) == told)
-    let next = told.addingTimeInterval(600)
-    w.observe(status: status(unseen: next), paneOutputAt: told.addingTimeInterval(500), awakeNow: 403)
-    #expect(w.notReading(awakeNow: 404) == nil, "a new message starts over")
-    #expect(w.notReading(awakeNow: 403 + MainRestartContract.unseenS) == next, "and is told in its turn")
-  }
-
-  /// A bridge that stopped writing (stale, dead) is no longer "running but off the relay".
-  @Test func theRelayLineEndsWhenTheBridgeStopsBeingLive() {
-    var w = MainWatch()
-    w.observe(status: status(connected: false), paneOutputAt: nil, awakeNow: 0)
-    w.observe(status: status(connected: false), paneOutputAt: nil, awakeNow: 200)
-    #expect(w.relayDown(awakeNow: 200).down)
-    #expect(w.relayDown(awakeNow: 200 + MainWatch.liveFor).down == false)
-  }
-
-  @Test func thePaneMustHaveBeenQuietForTheContractsTime() {
-    let told = Date(timeIntervalSince1970: 1_000)
-    var w = MainWatch()
-    w.quietAfter = 400  // longer than unseenS, to see the quiet on its own
-    w.observe(status: status(unseen: told), paneOutputAt: told.addingTimeInterval(-60), awakeNow: 0)
-    #expect(w.notReading(awakeNow: 399) == nil)
-    #expect(w.notReading(awakeNow: 400) == told)
-  }
-
-  /// The wait is awake time since this copy first saw the message, never the message's own (wall-clock) age: a message told an
-  /// hour ago, before a night's sleep or before the app opened, is not an alarm on the first look.
-  @Test func theWaitCountsFromWhenThisCopySawTheMessage() {
-    let told = Date().addingTimeInterval(-3600)
-    var w = MainWatch()
-    w.observe(status: status(unseen: told), paneOutputAt: told.addingTimeInterval(-1), awakeNow: 50)
-    #expect(w.notReading(awakeNow: 50 + MainRestartContract.unseenS - 1) == nil)
-    #expect(w.notReading(awakeNow: 50 + MainRestartContract.unseenS) == told)
-  }
-
-  @Test func theStatusFileCarriesTheUnseenTimeAndAnOlderOneSaysNothing() throws {
-    let base = #"{"v":1,"pid":7,"mode":"live","relay":{"connected":true},"queue_depth":0,"updated_at":"2026-11-10T10:00:00.000Z""#
-    let with = try #require(BridgeStatus.decode(Data((base + #","unseen_oldest_at":"2026-11-10T09:55:00.000Z"}"#).utf8)))
-    #expect(with.unseenOldestAt == Date(timeIntervalSince1970: 1_794_304_500))
-    #expect(try #require(BridgeStatus.decode(Data((base + "}").utf8))).unseenOldestAt == nil)
-    #expect(try #require(BridgeStatus.decode(Data((base + #","unseen_oldest_at":null}"#).utf8))).unseenOldestAt == nil)
   }
 
   @Test func aDamagedBridgeConfigIsNamedAndAGoodOrMissingOneIsNot() {

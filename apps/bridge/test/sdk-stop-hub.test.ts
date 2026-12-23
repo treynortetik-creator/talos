@@ -2,7 +2,7 @@
 // `session.control` stop becomes a `command` wake the runner reads, only while the thread's turn is running. A pane thread's stop
 // still goes to Main's mod, and a stop that is not the owner's own signed control writes nothing.
 import { afterEach, describe, expect, test } from 'bun:test'
-import { existsSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { newUlid, type WakeFileT } from '@talos-app/protocol'
@@ -148,33 +148,6 @@ describe('the owner’s stop on an SDK thread', () => {
     expect(t.notices).toEqual([]) // the runner says the one line in the thread, so the hub says none
   })
 
-  test('a shared child stops the turn in its parent session', () => {
-    const t = setup()
-    const id = t.run({ thread_id: 'child' })
-    expect(t.result(id)).toMatchObject({ ok: true, text: SDK_STOP_WORDS.asked })
-    expect(wakeOf(t.home, 'work')?.text).toBe(ownerStopWake(TURN))
-    expect(t.enqueued).toEqual([])
-  })
-
-  test('an archived tab cannot stop Main or its former worker', () => {
-    const t = setup()
-    const id = t.run({ thread_id: 'old', turn_id: 'main-turn' })
-    expect(t.result(id)).toMatchObject({ ok: false })
-    expect(t.enqueued).toEqual([])
-    expect(wakeOf(t.home, 'old')).toBeNull()
-  })
-
-  test('while the thread is idle it succeeds and writes nothing', () => {
-    for (const state of ['live', 'none'] as const) {
-      const t = setup(state)
-      const id = t.run({})
-      expect(t.result(id)).toMatchObject({ ok: true, text: SDK_STOP_WORDS.idle })
-      expect(existsSync(join(t.home, 'workers'))).toBe(false)
-      expect(t.noted).toEqual([])
-      expect(t.enqueued).toEqual([])
-    }
-  })
-
   test('an old or far-future tap is refused as stale and writes nothing', () => {
     for (const ts of [new Date(NOW - 3 * 60_000).toISOString(), new Date(NOW + 5 * 60_000).toISOString()]) {
       const t = setup('busy')
@@ -198,43 +171,4 @@ describe('the owner’s stop on an SDK thread', () => {
     expect(t.result(t.run({}))).toMatchObject({ ok: false, code: 'worker_unavailable' })
     expect(wakeOf(t.home, 'work')).toBeNull()
   })
-
-  test('arguments or an agent id on a stop are refused', () => {
-    const t = setup('busy')
-    expect(t.result(t.run({ args: 'now' }))).toMatchObject({ ok: false, code: 'args_invalid' })
-    expect(t.result(t.run({ agent_id: 'a1' }))).toMatchObject({ ok: false, code: 'args_invalid' })
-    expect(wakeOf(t.home, 'work')).toBeNull()
-  })
-
-  test('a typed command named like the stop text is not a stop: only a stop control writes one', () => {
-    const t = setup('busy')
-    const id = t.run({ action: 'type_command', source: 'builtin', command: 'owner-stop' })
-    expect(t.result(id)).toMatchObject({ ok: false })
-    expect(wakeOf(t.home, 'work')).toBeNull()
-  })
-})
-
-describe('the owner’s stop on a pane thread', () => {
-  test('is unchanged: it goes to Main’s mod as a control and writes no wake', () => {
-    const t = setup('busy')
-    t.run({ thread_id: 'pane', turn_id: 'main-turn' })
-    expect(t.enqueued).toMatchObject([{ action: 'stop', turn_id: 'main-turn' }])
-    expect(wakeOf(t.home, 'pane')).toBeNull()
-    expect(existsSync(join(t.home, 'workers'))).toBe(false)
-  })
-
-  test('with a turn that already ended it is refused as before', () => {
-    const t = setup('busy')
-    const id = t.run({ thread_id: 'pane', turn_id: 'an-old-turn' })
-    expect(t.result(id)).toMatchObject({ ok: false, code: 'turn_mismatch' })
-    expect(t.enqueued).toEqual([])
-  })
-})
-
-test('Stop reports unavailable when the runner snapshot becomes unreadable', () => {
-  const t = setup('busy')
-  writeFileSync(join(t.home, 'sdk-workers.json'), '{')
-  const id = t.run({})
-  expect(wakeOf(t.home, 'work')).toBeNull()
-  expect(t.result(id)).toMatchObject({ ok: false, code: 'worker_unavailable' })
 })

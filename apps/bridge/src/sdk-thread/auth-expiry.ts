@@ -7,13 +7,25 @@
 export const SIGNED_OUT_LINE =
   'Claude could not authenticate. A sign-in card is on its way to your phone; once you have signed in, this session starts again.'
 
-/** The line when no card can follow (no phone to take a code, or sign-in has been tried and given up): T3's message, as it words it. */
+/** The line when nobody took the earlier cards: the next one waits until the owner is heard from, which may be a moment away. */
+export const SIGN_IN_CARD_ONCE_HEARD_LINE =
+  'Claude could not authenticate. Nobody used the earlier sign-in cards, so a new card can follow on your phone only once Talos has seen a message from you. If none comes within a few minutes of your message, write again. You can also sign in on the computer: run `claude auth login` there, then start a new thread.'
+
+/** The line when no card can follow (no phone to take a code, or a sign-in that is backing off or did not help): T3's message, as it words it. */
 export const SIGN_IN_ON_COMPUTER_LINE =
   "Claude could not authenticate. For subscription login, run `claude auth login` on this environment's machine, then start a new thread. For API-key authentication, check this instance's configured credentials."
 
-/** Which line a report earns: `card` (a sign-in card follows) or `computer` (the owner signs in on the computer). */
-export type ExpiryLine = 'card' | 'computer'
-export const expiryText = (k: ExpiryLine): string => (k === 'card' ? SIGNED_OUT_LINE : SIGN_IN_ON_COMPUTER_LINE)
+/**
+ * Which line a report earns: `card` (a sign-in card follows), `card_once_heard` (one follows once the owner is heard from) or
+ * `computer` (the owner signs in on the computer).
+ */
+export type ExpiryLine = 'card' | 'card_once_heard' | 'computer'
+const LINES: Record<ExpiryLine, string> = {
+  card: SIGNED_OUT_LINE,
+  card_once_heard: SIGN_IN_CARD_ONCE_HEARD_LINE,
+  computer: SIGN_IN_ON_COMPUTER_LINE,
+}
+export const expiryText = (k: ExpiryLine): string => LINES[k]
 
 /** What `AuthExpiry.take` hands back: the reports to act on, as of one moment. */
 export type ExpirySnapshot = { seq: number; main: boolean; threads: string[] }

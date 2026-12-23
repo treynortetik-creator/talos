@@ -1,21 +1,35 @@
 import type { MessageT } from '@talos-app/protocol'
+import { useLayoutEffect } from 'react'
 import { useTalosClient } from '../../lib/client.ts'
+import { usePlaceWords } from '../../lib/hostWords.ts'
 import { cn } from '../../ui/cn.ts'
 import { IconPause, IconPlay } from '../../ui/icons.tsx'
+import { Link } from '../../ui/link.tsx'
 import { AudioLine, useAudioLine } from './AudioLines.tsx'
 import { audioPlayer, useAudio } from './audioPlayer.ts'
 import { REVEAL } from './messageRow.ts'
-import { cancelSpeak, speakKey, startSpeak, useSpeak } from './speak.ts'
+import { cancelSpeak, forgetNoVoice, speakKey, startSpeak, useSpeak } from './speak.ts'
+
+const SETTINGS_VOICE = '/settings/notifications-voice?section=voice'
+const ACTION =
+  'inline-flex min-h-11 items-center gap-1.5 rounded-pill px-2.5 font-sans text-xs text-text-2 hover:bg-surface-2 hover:text-text focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px]'
 
 /**
- * The play button under an agent message: Listen -> (Preparing…) -> Pause/Resume in the app-level player. A failure or a
- * Mac with no voice set up says so in words under the message and the button turns into Try again. The audio is made by the
- * Mac's own voice command (see speak.ts); nothing is spoken until this button is tapped.
+ * The play button under an agent message: Listen -> (Preparing…) -> Pause/Resume in the app-level player. A failure says so in
+ * words under the message and the button turns into Try again; a Mac with no voice says that, and a link to Settings > Voice
+ * takes the button's place until the row is left (then it is Listen again). The audio is made by the Mac's own voice command
+ * (see speak.ts); nothing is spoken until this button is tapped.
  */
 export function SpeakButton({ m }: { m: MessageT }) {
   const client = useTalosClient()
   const key = speakKey(m.id)
   const view = useSpeak(m.id)
+  const place = usePlaceWords()
+  // On the way in too: the answer may have come after the row was left. Before paint, so the old words never show.
+  useLayoutEffect(() => {
+    forgetNoVoice(m.id)
+    return () => forgetNoVoice(m.id)
+  }, [m.id])
   const mine = useAudio((s) => s.item?.key === key)
   const playing = useAudio((s) => s.item?.key === key && s.playing)
   const dockFailed = useAudio((s) => s.item?.key === key && s.failed)
@@ -36,36 +50,39 @@ export function SpeakButton({ m }: { m: MessageT }) {
     if (mine && !dockFailed) return playing ? audioPlayer.pause() : audioPlayer.resume()
     startSpeak(client, m)
   }
+  const setUp = Boolean(view.noVoice) && label === 'Try again'
   const shown = loading ? 'Preparing audio…' : label
   return (
     <>
-      <button
-        type="button"
-        data-testid="speak"
-        data-state={
-          loading ? 'loading' : playing ? 'playing' : mine && !dockFailed ? 'paused' : failed ? 'failed' : 'idle'
-        }
-        aria-label={`${label}${label === 'Listen' || label === 'Try again' ? ' to this message' : ''}`}
-        aria-busy={loading}
-        onClick={onClick}
-        className={cn(
-          'inline-flex min-h-11 items-center gap-1.5 rounded-pill px-2.5 font-sans text-xs text-text-2',
-          'hover:bg-surface-2 hover:text-text focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px]',
-          REVEAL,
-        )}
-      >
-        {loading ? (
-          <span
-            aria-hidden="true"
-            className="size-3.5 rounded-full border-2 border-line border-t-text-2 motion-safe:animate-spin"
-          />
-        ) : playing ? (
-          <IconPause width={14} height={14} />
-        ) : (
-          <IconPlay width={14} height={14} />
-        )}
-        <span>{shown}</span>
-      </button>
+      {setUp ? (
+        <Link to={SETTINGS_VOICE} className={ACTION}>
+          Set up a voice
+        </Link>
+      ) : (
+        <button
+          type="button"
+          data-testid="speak"
+          data-state={
+            loading ? 'loading' : playing ? 'playing' : mine && !dockFailed ? 'paused' : failed ? 'failed' : 'idle'
+          }
+          aria-label={`${label}${label === 'Listen' || label === 'Try again' ? ' to this message' : ''}`}
+          aria-busy={loading}
+          onClick={onClick}
+          className={cn(ACTION, REVEAL)}
+        >
+          {loading ? (
+            <span
+              aria-hidden="true"
+              className="size-3.5 rounded-full border-2 border-line border-t-text-2 motion-safe:animate-spin"
+            />
+          ) : playing ? (
+            <IconPause width={14} height={14} />
+          ) : (
+            <IconPlay width={14} height={14} />
+          )}
+          <span>{shown}</span>
+        </button>
+      )}
       {/* A refusal says so in the hint when the first start was refused; every other refusal and a wait for data say it here. */}
       <AudioLine
         line={audioLine === 'refused' && view.hint ? null : audioLine}
@@ -78,7 +95,8 @@ export function SpeakButton({ m }: { m: MessageT }) {
           className={cn('m-0 w-full font-sans text-sm', failed ? 'text-danger' : 'text-text-2')}
         >
           {failed
-            ? (view.message ?? "The audio couldn't be played. Tap to make it again.")
+            ? ((view.noVoice ? place(view.message ?? '') : view.message) ??
+              "The audio couldn't be played. Tap to make it again.")
             : [view.note, playing ? undefined : view.hint].filter(Boolean).join(' ')}
         </p>
       ) : null}

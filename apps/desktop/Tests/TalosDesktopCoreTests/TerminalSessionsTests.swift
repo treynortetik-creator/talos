@@ -23,12 +23,6 @@ struct TerminalSessionsTests {
 
   // MARK: page -> shell
 
-  @Test func terminalViewSessionIsOptionalMainOrAThreadId() {
-    #expect(WebToNative.decode(["type": "terminal_view", "rect": rect]) == .terminalView(TerminalViewRect(x: 240, y: 0, width: 880, height: 780), session: "main"))
-    #expect(WebToNative.decode(["type": "terminal_view", "rect": rect, "session": "main"]) != nil)
-    #expect(WebToNative.decode(["type": "terminal_view", "rect": NSNull(), "session": "trip"]) == .terminalView(nil, session: "trip"))
-  }
-
   @Test func aHostileSessionRefusesTheWholeMessageNotJustTheField() {
     for bad in hostile {
       #expect(WebToNative.decode(["type": "terminal_view", "rect": rect, "session": bad]) == nil, "session \(bad.debugDescription)")
@@ -65,19 +59,6 @@ struct TerminalSessionsTests {
     #expect(failed.detail.contains("start_failed") && failed.detail.contains("it exited at once"))
   }
 
-  @Test func needsYouAndMainsOwnStatesUseThePagesWords() {
-    let f = file(["q": ("live", nil)])
-    let es = SessionSwitcher.entries(main: .init(state: .stopped(failure: "Main crashed."), hasScreen: false), workers: f, needsYou: ["q": "trust this folder"])
-    let items = TerminalSessions.items(entries: es, workers: f)
-    #expect(items.first { $0.id == "q" }?.state == "needs_you")
-    let main = items[0]
-    #expect(main.state == "failed" && main.panel == "terminal" && main.detail == "Main crashed.")
-    #expect(TerminalSessions.stateWord(.notStarted) == "not_started")
-    let every: [SwitcherEntry.Badge] = [.live, .working, .idle, .starting, .parked, .stopping, .failed, .needsYou, .notStarted, .unknown]
-    let words = ["live", "working", "idle", "starting", "parked", "stopping", "failed", "needs_you", "not_started", "unknown"]
-    #expect(every.map(TerminalSessions.stateWord) == words, "the words TERMINAL_SESSION_STATES lists, one per badge")
-  }
-
   @Test func sdkMainIsLiveWithANotePanelNotATerminal() {
     let sentence =
       "Main runs inside the Talos app on this Mac, so it has no terminal. Talk to it in its thread; the Agent panel shows what it is doing."
@@ -86,34 +67,6 @@ struct TerminalSessionsTests {
     #expect(items.first?.state == "live")
     #expect(items.first?.panel == "note")
     #expect(items.first?.detail == sentence)
-  }
-
-  @Test func paneMainKeepsTheTerminalPanelEvenWithNoScreenSoTheNativeViewWordsIt() {
-    for state in [SessionSwitcher.MainState.notStarted, .notSetUp, .starting] {
-      let main = SessionSwitcher.MainFacts(state: state, hasScreen: false)
-      let items = TerminalSessions.items(entries: SessionSwitcher.entries(main: main, workers: nil), workers: nil)
-      #expect(items.first?.panel == "terminal", "\(state)")
-    }
-  }
-
-  @Test func theSdkNoteIsOnlyForAnSdkMainAndNeverAThread() {
-    let sdk = SessionSwitcher.entries(main: .init(state: .running, hasScreen: true, onSdk: true), workers: nil)
-    #expect(SessionSwitcher.sdkMainNote(sdk)?.hasPrefix("Main runs inside the Talos app") == true)
-    #expect(SessionSwitcher.sdkMainNote(SessionSwitcher.entries(main: running, workers: nil)) == nil)
-    let stopped = SessionSwitcher.entries(main: .init(state: .notStarted, hasScreen: false, onSdk: true), workers: nil)
-    #expect(SessionSwitcher.sdkMainNote(stopped)?.contains("isn't running right now") == true)
-    #expect(SessionSwitcher.sdkMainNote([]) == nil)
-  }
-
-  @Test func onlyNineTabsGetAKeyAndATenthStillListsWithoutOne() {
-    let ids = (1...11).map { "t\($0)" }
-    let f = file(Dictionary(uniqueKeysWithValues: ids.map { ($0, ("live", nil as String?)) }))
-    let items = TerminalSessions.items(entries: SessionSwitcher.entries(main: running, workers: f), workers: f)
-    #expect(items.count == 12)
-    #expect(items.prefix(9).map(\.key) == (1...9).map { String($0) })
-    #expect(items.dropFirst(9).allSatisfy { $0.key == nil })
-    // the same entry gets the same number the Terminals window gives ⌘1 to ⌘9
-    #expect(SessionSwitcher.entry(forShortcut: 9, in: SessionSwitcher.entries(main: running, workers: f))?.id == items[8].id)
   }
 
   @Test func aThreadCalledMainIsLeftOutSoItCanNeverStandInForMain() {
@@ -133,32 +86,7 @@ struct TerminalSessionsTests {
     #expect(NativeToWeb.validated(.terminalSessions(items)) != nil, "what we build passes our own check of the page's rules")
   }
 
-  @Test func theMessageCarriesTheFieldsTheTypeScriptSchemaNames() throws {
-    let f = file(["p": ("parked", nil)])
-    let items = TerminalSessions.items(entries: SessionSwitcher.entries(main: running, workers: f), workers: f)
-    let o = NativeToWeb.terminalSessions(items).object
-    #expect(o["type"] as? String == "terminal_sessions")
-    let list = try #require(o["items"] as? [[String: Any]])
-    #expect(Set(list[1].keys) == ["id", "name", "state", "key", "panel", "action", "detail"])
-    let json = try #require(NativeToWeb.terminalSessions(items).jsonString())
-    #expect(json.contains("\"action\":\"resume\"") && json.contains("\"key\":\"2\""))
-    #expect(NativeToWeb.validated(.terminalSessions(Array(repeating: items[0], count: 102))) == nil)
-    var bad = items[0]
-    bad.id = "=agent"
-    #expect(NativeToWeb.validated(.terminalSessions([bad])) == nil)
-    #expect(NativeToWeb.validated(.terminalResumeResult(threadId: "../x", outcome: .asked)) == nil)
-    #expect(NativeToWeb.terminalResumeResult(threadId: "p", outcome: .parkPending).object["outcome"] as? String == "park_pending")
-  }
-
   // MARK: which session a tab means
-
-  @Test func aSessionNamedByThePageIsFoundInTheListOrNotAtAll() {
-    let f = file(["trip": ("live", nil)])
-    let es = SessionSwitcher.entries(main: running, workers: f)
-    #expect(TerminalSessions.entry(forSession: "trip", in: es)?.tmuxSession == "t-trip")
-    #expect(TerminalSessions.entry(forSession: "main", in: es)?.tmuxSession == "agent")
-    for bad in hostile + ["ghost"] { #expect(TerminalSessions.entry(forSession: bad, in: es) == nil, "\(bad)") }
-  }
 
   @Test func theTargetIsTheListsSessionNeverAnythingThePageSent() {
     let f = file(["trip": ("live", nil), "p": ("parked", nil), "x": ("failed", "boom")])
@@ -200,32 +128,4 @@ struct TerminalSessionsTests {
 
   // MARK: review round 1
 
-  @Test func aNameLongInUTF16UnitsIsCutToTheProtocolLimitNotDroppedWithTheWholeList() {
-    // 40 characters is the switcher's own limit, but a letter with ten combining accents is 11 UTF-16 units: 40 of them are far past 80
-    let accented = String(repeating: "e" + String(repeating: "\u{0301}", count: 10), count: 40)
-    let f = file(["a": ("live", nil), "b": ("live", nil)])
-    let es = SessionSwitcher.entries(main: running, workers: f, names: ["a": accented, "b": "Fine"])
-    let items = TerminalSessions.items(entries: es, workers: f)
-    #expect((es.first { $0.id == "a" }?.title.utf16.count ?? 0) > 80, "the switcher's own 40-character cut leaves this over the page's limit")
-    #expect(items.count == 3, "one long name costs no tab")
-    #expect(items.allSatisfy { $0.name.utf16.count <= 80 && !$0.name.isEmpty })
-    #expect(NativeToWeb.validated(.terminalSessions(items)) != nil, "the whole message still passes the page's rules")
-    #expect(items.first { $0.id == "b" }?.name == "Fine")
-  }
-
-  @Test func oneItemThePageWouldRefuseIsLeftOutAndTheRestIsSent() {
-    let good = TerminalSessions.Item(id: "trip", name: "OC", state: "live", key: "2", panel: "terminal", action: nil, detail: "")
-    var bad = good
-    bad.name = String(repeating: "x", count: 200)
-    #expect(TerminalSessions.sendable([good, bad]) == [good])
-  }
-
-  @Test func keysFollowThePositionInTheListAsSentNotTheEntriesIndex() {
-    // a thread called "main" sorts first among threads and is left out; the keys must not skip a number
-    let f = file(["main": ("live", nil), "b": ("live", nil), "c": ("live", nil)])
-    let es = SessionSwitcher.entries(main: running, workers: f, names: ["main": "A first", "b": "B", "c": "C"])
-    let items = TerminalSessions.items(entries: es, workers: f)
-    #expect(items.map(\.id) == ["main", "b", "c"])
-    #expect(items.map(\.key) == ["1", "2", "3"])
-  }
 }

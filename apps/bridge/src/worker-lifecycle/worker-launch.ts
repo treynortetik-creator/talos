@@ -4,8 +4,8 @@
 // session through the normal park after its turn: a new folder starts a fresh conversation there, the rest resume the same one.
 // Pure but for the folder's realpath; workers.ts acts on what this decides.
 import { realpathSync } from 'node:fs'
-import { WORKER_TIMING, WorkerLaunched, type WorkerLaunchedT } from '@talos-app/protocol'
-import { subThreadFence, subThreadTarget } from '../supervisor/worker-policy.ts'
+import { AbsolutePath, WORKER_TIMING, WorkerLaunched, type WorkerLaunchedT } from '@talos-app/protocol'
+import { subThreadCheck, subThreadFence, subThreadTarget } from '../supervisor/worker-policy.ts'
 import type { UnreadOpt, WorkerRuntime, WorkerThread } from './worker-types.ts'
 
 /**
@@ -162,6 +162,11 @@ export function lastFolder(entry: {
   return entry.launched?.cwd ?? entry.cwd
 }
 
+/** The entry of a conversation that ran in `folder`, as `lastFolder` reads it back (a hand-over from the other engine). */
+export function ranIn<E extends { launched?: WorkerLaunchedT | undefined; cwd: string }>(entry: E, folder: string): E {
+  return { ...entry, cwd: folder, ...(entry.launched ? { launched: { ...entry.launched, cwd: folder } } : {}) }
+}
+
 /**
  * A start that resumes would resume in a folder other than the one its conversation was in (the folder changed while the session
  * was not running, or the change was seen only now): its transcript is not there, so the start is a fresh one in the new folder.
@@ -169,6 +174,34 @@ export function lastFolder(entry: {
  */
 export function folderMoved(last: string | null, folder: string | null): boolean {
   return last !== null && folder !== null && last !== folder
+}
+
+/**
+ * Why a start may not go on because the thread's folder setting cannot be read (null: it may). The default folder then stands in:
+ * neither a resume there (the conversation ran elsewhere) nor a new conversation for a setting the owner never made, nor a first
+ * one in the wrong folder. A conversation that already runs in the default folder goes on.
+ */
+export function unreadFolder(t: WorkerThread, last: string | null, moved: boolean): string | null {
+  if (!unread(t, 'cwd') || (!moved && last !== null)) return null
+  return folderUnread("the thread's", t.optsUnread?.includes('session_opts') ? 'session_opts' : 'session_opts.cwd')
+}
+
+const folderUnread = (whose: string, what: string) =>
+  `${whose} ${what} cannot be read, so its folder is not known; fix it in config.json`
+
+/**
+ * Why a sub-thread's settings give it no folder (null: they do, or it is no sub-thread). The reader hands its folder, and its
+ * parent's, on as config.json has them, so text that is no path is caught here, before it is taken for a folder or recorded as one.
+ */
+export function subThreadFolderProblem(t: WorkerThread): string | null {
+  if (!t.sub) return null
+  if (t.sub.refusal) return t.sub.refusal
+  const isPath = (p: string) => AbsolutePath.safeParse(p).success
+  if (!isPath(t.cwd)) return folderUnread(t.sub.shares ? "the parent thread's" : "the thread's", 'session_opts.cwd')
+  if (!t.sub.ownCwd || t.parentCwd === null) return null
+  if (!isPath(t.parentCwd)) return folderUnread("the parent thread's", 'session_opts.cwd')
+  const why = subThreadCheck(t.cwd, t.parentCwd)
+  return why ? `sub-thread folder: ${why}` : null
 }
 
 /**

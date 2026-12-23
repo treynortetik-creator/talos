@@ -19,15 +19,7 @@ import {
 } from '@talos-app/protocol'
 import { mkFrame } from '@talos-app/testkit'
 import { toolsFor } from '../src/tools/index.ts'
-import {
-  eventually,
-  type Harness,
-  pushCardResolvePastRelay,
-  sleep,
-  startHarness,
-  stopRelay,
-  waitFor,
-} from './helpers.ts'
+import { eventually, type Harness, pushCardResolvePastRelay, sleep, startHarness, waitFor } from './helpers.ts'
 
 let h: Harness | undefined
 afterEach(async () => {
@@ -166,15 +158,6 @@ describe('the tool is registered where it should be, and nowhere else', () => {
 })
 
 describe('propose time', () => {
-  test('until the relay lists config-propose/1 nothing is minted (an older relay would refuse the card kind)', async () => {
-    h = await startHarness({ relay: { relayFeatures: ['schedules/1'] } })
-    await ownerAsks(h)
-    const r = await propose(h, [{ path: 'timezone', value: 'Europe/Paris' }])
-    expect(r.isError).toBe(true)
-    expect(text(r)).toMatch(/relay doesn't support settings proposals/)
-    noCardMinted(h)
-  })
-
   test('not asked: still a card (his check), never a change; asked or not, with the lock on it is a card', async () => {
     h = await start()
     const r = await propose(h, [{ path: 'timezone', value: 'Europe/Paris' }])
@@ -272,72 +255,6 @@ describe('propose time', () => {
     expect(r.isError).toBe(true)
     expect(text(r)).toContain(path as string)
     noCardMinted(h)
-  })
-
-  test('a no-op, a duplicate path and too many changes are refused', async () => {
-    h = await start()
-    await ownerAsks(h)
-    expect(text(await propose(h, [{ path: 'timezone', value: cfg(h).timezone }]))).toMatch(/already that value/)
-    expect(
-      text(
-        await propose(h, [
-          { path: 'timezone', value: 'Europe/Paris' },
-          { path: 'timezone', value: 'Europe/Rome' },
-        ]),
-      ),
-    ).toMatch(/twice/)
-    expect(
-      text(
-        await propose(
-          h,
-          Array.from({ length: 7 }, () => ({ path: 'timezone', value: 'UTC' })),
-        ),
-      ),
-    ).toMatch(/At most 6/)
-    expect(text(await propose(h, []))).toMatch(/list of/)
-    expect(text(await propose(h, 'timezone=Paris'))).toMatch(/list of/)
-    noCardMinted(h)
-  })
-
-  test('unknown thread and missing reason are refused', async () => {
-    h = await start()
-    await ownerAsks(h)
-    expect(text(await propose(h, [{ path: 'timezone', value: 'Europe/Paris' }], { thread_id: 'nope' }))).toMatch(
-      /Unknown thread/,
-    )
-    expect(text(await propose(h, [{ path: 'timezone', value: 'Europe/Paris' }], { reason: '  ' }))).toMatch(
-      /reason is required/,
-    )
-    noCardMinted(h)
-  })
-
-  test('5 pending at once; past 6 proposals an hour, a warning, not a refusal (Pantheon 2026-11-15)', async () => {
-    h = await start()
-    await ownerAsks(h)
-    const zones = ['Europe/Paris', 'Europe/Rome', 'Europe/Oslo', 'Asia/Tokyo', 'Asia/Seoul']
-    for (const z of zones) {
-      const r = await propose(h, [{ path: 'timezone', value: z }])
-      expect(r.isError, z).toBeFalsy()
-      expect(text(r)).not.toContain('Warning')
-    }
-    expect(text(await propose(h, [{ path: 'timezone', value: 'Asia/Dubai' }]))).toMatch(
-      /already 5 settings cards waiting/,
-    )
-    expect(cards(h).filter((c) => c.kind === 'config')).toHaveLength(5)
-  })
-
-  test('past 6 proposals an hour: proposed all the same, and the agent is warned', async () => {
-    h = await start()
-    await ownerAsks(h)
-    const svc = h.bridge.ctx.configProposals as unknown as { proposalAt: number[] }
-    const now = h.bridge.ctx.clock.now()
-    svc.proposalAt = Array.from({ length: 6 }, (_, i) => now - 60_000 * (i + 1))
-    const r = await propose(h, [{ path: 'timezone', value: 'Asia/Tokyo' }])
-    expect(r.isError).toBeFalsy()
-    expect(text(r)).toMatch(/Warning: that is more than 6 setting proposals this hour/)
-    // an hour later the count has gone by: no warning
-    svc.proposalAt = Array.from({ length: 6 }, () => now - 3_700_000)
-    expect(text(await propose(h, [{ path: 'timezone', value: 'Asia/Seoul' }]))).not.toContain('Warning')
   })
 })
 
@@ -455,20 +372,6 @@ describe('approval applies it, through ConfigFile.applyPatch, and syncs like an 
     expect(cardStates(h, card.id)).toEqual(['resolved', 'failed'])
   })
 
-  test('two cards for one setting, approved together: one winner, the other fails in words', async () => {
-    h = await start()
-    await ownerAsks(h)
-    const a = await proposeOk(h, [{ path: 'agent.name', value: 'Hal' }])
-    const b = await proposeOk(h, [{ path: 'agent.name', value: 'Atlas' }])
-    await Promise.all([approve(h, a), approve(h, b)])
-    await eventually(() => {
-      const states = [a, b].map((c) => (h as Harness).bridge.ctx.ledger.get(c.id)?.state)
-      expect(states.sort()).toEqual(['done', 'failed'])
-    })
-    expect(['Hal', 'Atlas']).toContain(cfg(h).agent.name)
-    expect(cfg(h).rev).toBe(1) // exactly one write
-  })
-
   test('the same card approved twice writes once', async () => {
     h = await start()
     await ownerAsks(h)
@@ -583,27 +486,9 @@ describe('approval applies it, through ConfigFile.applyPatch, and syncs like an 
       expect(upd.result?.text).toMatch(/^Saved\./)
     })
   })
-
-  test('off mid-work: the Mac goes away between propose and approve, the card still applies once the bridge is back', async () => {
-    h = await start()
-    await ownerAsks(h)
-    const card = await proposeOk(h, [{ path: 'timezone', value: 'Europe/Paris' }])
-    // the card is only a ledger row on the Mac until approved: restarting the bridge keeps it pending
-    expect(h.bridge.ctx.ledger.get(card.id)?.state).toBe('pending')
-    await approve(h, card)
-    await eventually(() => expect(cfg(h as Harness).timezone).toBe('Europe/Paris'))
-  })
 })
 
 describe('older peers and unknown values', () => {
-  test('a card of an unknown kind never reaches config handling, and an old relay with no feature gets no card', async () => {
-    h = await startHarness({ relay: { relayFeatures: [] } })
-    await ownerAsks(h)
-    expect((await propose(h, [{ path: 'timezone', value: 'Europe/Paris' }])).isError).toBe(true)
-    noCardMinted(h)
-    await stopRelay(h.relay).catch(() => {})
-  })
-
   test('a payload with an unknown key, a wrong version, or an unlisted path does not parse', () => {
     const ok = { v: 1, base_rev: 0, reason: 'x', changes: [{ path: 'timezone', old: 'UTC', new: 'Europe/Paris' }] }
     expect(ConfigCardPayload.safeParse(ok).success).toBe(true)

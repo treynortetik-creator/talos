@@ -4,12 +4,9 @@
 import {
   ALWAYS_ALLOW_TOOLS_FEATURE,
   type AlwaysKind,
+  type AttachmentRefT,
   alwaysKindOffered,
   alwaysToolHash,
-  CARD_KIND_TABLE,
-  CARD_KINDS,
-  type CardIconKey,
-  type CardKind,
   type CardT,
   cardExpiryMs,
   cardOffersAlways,
@@ -24,100 +21,63 @@ import {
   sessionAllowWords,
   sessionRulesHash,
 } from '@talos-app/protocol'
-import { type ComponentType, type SVGProps, useEffect, useId, useMemo, useRef, useState } from 'react'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import { useInRouterContext } from 'react-router'
 import { announce } from '../../lib/announce.ts'
 import { ANNOUNCE, SOURCE } from '../../lib/announceText.ts'
 import { NoAnswerError, NotSentError, TalosClientError, useTalos, useTalosClient } from '../../lib/client.ts'
 import { placeWords, useHost } from '../../lib/hostWords.ts'
 import { HttpError } from '../../lib/http.ts'
+import { startTyping } from '../../lib/keyboardViewport.ts'
 import { claimNativeApprove } from '../../lib/nativePush.ts'
 import { AnswerButton } from '../../ui/AnswerButton.tsx'
 import { cn } from '../../ui/cn.ts'
-import {
-  IconAlert,
-  IconCardPay,
-  IconChat,
-  IconClip,
-  IconClock,
-  IconDiamond,
-  IconKeyboard,
-  IconMail,
-  IconMegaphone,
-  IconPush,
-  IconRocket,
-  IconScale,
-  IconSettings,
-  IconUndo,
-} from '../../ui/icons.tsx'
+import { IconAlert, IconClip } from '../../ui/icons.tsx'
 import { Button, Textarea } from '../../ui/index.ts'
 import { StatusDot } from '../../ui/StatusDot.tsx'
 import type { CardViewProps } from '../contracts.ts'
 import { answeredSaid, choiceSaid } from './announceAnswer.ts'
 import { forgetAnswerDraft, useAnswerDraft } from './answerDrafts.ts'
+import { macApproved, PushApprovedLine, primaryLook } from './approveParts.tsx'
 import { armToken, spendArm, takeArm, useArmedCard } from './arm.tsx'
+import { CardBody } from './CardBody.tsx'
 import { DestinationRows } from './CardDestination.tsx'
 import { CardFieldList, splitDetailFields } from './CardFieldList.tsx'
-import { CardMarkdown } from './CardMarkdown.tsx'
 import { MenuItem, OverflowMenu } from './CardOverflowMenu.tsx'
-import { DialogCard } from './DialogCard.tsx'
+import { DialogCard, dialogFolded } from './DialogCard.tsx'
 import { loadEditDraft, saveEditDraft } from './editDrafts.ts'
+import { KindIcon } from './KindIcon.tsx'
 import {
   COUNTDOWN_WINDOW_MS,
+  canTryAgain,
   collapseLine,
   countdown,
   type EditDraft,
   editedHashFor,
   editsFromDraft,
   expiredReasonLine,
+  failureReason,
   isAltered,
+  isDeleteCard,
   isExpiredNow,
+  isFailure,
   KIND_LABEL,
+  killRefuses,
   renderedHash,
 } from './logic.ts'
 import { alwaysToolShown, PermissionCardLive, sessionRulesShown } from './PermissionCard.tsx'
+import { isPlainYes, PhoneCardButtons, usePhoneCard } from './phoneCard.tsx'
 import { pushApproveFallbackLine, runPushApprove } from './pushApprove.ts'
+import { sendWithFiles, useQuestionFiles } from './QuestionFiles.tsx'
+import { SecretCard } from './SecretCard.tsx'
 import { ThemePreview, themeOfCard } from './ThemePreview.tsx'
 import { talosToolWordsOf } from './talosToolWords.ts'
 import { useClearUnsentOnReconnect } from './useClearUnsentOnReconnect.ts'
 import { useFocusStatusOnResolve } from './useFocusStatusOnResolve.ts'
 import { type PermissionReview, useDismissUnavailableReview, usePermissionReview } from './usePermissionReview.ts'
+import { usePutBack } from './usePutBack.ts'
 import { copyText, formatExpiry, prefersReducedMotion, revealHidden, useRelayNow } from './util.ts'
-
-const BODY_PREVIEW_LINES = 6
-
-type CardIcon = ComponentType<SVGProps<SVGSVGElement>>
-
-/** One drawing per icon key the kind table names: a key missing here fails the type check. */
-const ICON_BY_KEY = {
-  mail: IconMail,
-  chat: IconChat,
-  rocket: IconRocket,
-  'arrow-up': IconPush,
-  megaphone: IconMegaphone,
-  'card-pay': IconCardPay,
-  scale: IconScale,
-  diamond: IconDiamond,
-  clock: IconClock,
-  alert: IconAlert,
-  settings: IconSettings,
-  keyboard: IconKeyboard,
-  undo: IconUndo,
-} satisfies Record<CardIconKey, CardIcon>
-
-/** One icon per card kind, read from the kind table (CARD_KIND_TABLE), so a kind cannot lack one. */
-export const KIND_ICON = Object.fromEntries(CARD_KINDS.map((k) => [k, ICON_BY_KEY[CARD_KIND_TABLE[k].icon]])) as Record<
-  CardKind,
-  CardIcon
->
-
-function KindIcon({ kind }: { kind: CardT['kind'] }) {
-  // A kind this build does not know falls back rather than crashing. Strict parsing drops a newer peer's card; the
-  // way one gets here is a cached snapshot (for example after rolling back to an older build). Own keys only, so a
-  // kind named like an Object.prototype member ("constructor") is unknown too.
-  const I: ComponentType<SVGProps<SVGSVGElement>> = Object.hasOwn(KIND_ICON, kind) ? KIND_ICON[kind] : IconDiamond
-  return <I width={18} height={18} className="shrink-0 text-text" />
-}
 
 const NO_ANSWER_COPY = "Didn't hear back. Check whether it ran before trying again."
 
@@ -213,6 +173,7 @@ export { CardViewWithReview as CardView }
 
 function CardViewWithReview(props: CardViewProps) {
   const inRouter = useInRouterContext()
+  if (props.card.kind === 'secret') return <SecretCard key={props.card.id} {...props} />
   // keyed: another card in the same place gets buttons, drafts and state of its own
   return inRouter && props.card.kind === 'permission' ? (
     <RoutedPermissionCard key={props.card.id} {...props} />
@@ -232,24 +193,28 @@ function CardView({
   highlighted,
   armPrimary,
   inline = true,
+  onAnswering,
+  ownThread = false,
   permissionReview,
 }: CardViewProps & { permissionReview?: PermissionReview }) {
   const host = useHost()
   const client = useTalosClient()
   const agent = useTalos((s) => s.config?.agent.name ?? 'Talos')
-  const timeZone = useTalos((s) => s.config?.timezone ?? 'UTC')
   // The relay's clock: `expires_at` is its time, and a phone clock minutes off must not expire a live card (or keep a dead one).
   const now = useRelayNow(card.state === 'pending' ? 1000 : 30_000)
   const rootRef = useRef<HTMLElement>(null)
   const titleId = useId()
+  const phone = usePhoneCard()
+  const plainYes = phone && isPlainYes(card.kind)
 
   const altered = useMemo(() => isAltered(card), [card])
   const hash = useMemo(() => renderedHash(card), [card])
   const expired = isExpiredNow(card, now)
   const reasonLine = expiredReasonLine(card, host)
-  const line = collapseLine(card, { agent, timeZone, nowMs: now, host })
+  const line = collapseLine(card, { agent, nowMs: now, host })
   const live = card.state === 'pending' && !altered && !expired
-  useFocusStatusOnResolve(rootRef, Boolean(line) && !altered)
+  // a dialog card has a line from the tap on, but its status button only once it is answered
+  useFocusStatusOnResolve(rootRef, (card.kind === 'dialog' ? dialogFolded(card) : Boolean(line)) && !altered)
 
   const [editing, setEditing] = useState(() => loadEditDraft(card.id) !== undefined)
   const [draft, setDraft] = useState<EditDraft>(() => loadEditDraft(card.id) ?? { fields: {}, body: undefined })
@@ -260,17 +225,20 @@ function CardView({
   // the unsent revision note, kept like a question card's answers: for this card as it reads now, until an answer went
   const [{ open: reviseOpen, text: note }, onAnswerDraft] = useAnswerDraft(card.id, hash)
   const setReviseOpen = (open: boolean) => onAnswerDraft(() => ({ open }))
+  const noteRef = useRef<HTMLTextAreaElement>(null)
   const settled = card.state !== 'pending'
   useEffect(() => {
     if (settled) forgetAnswerDraft(card.id)
   }, [card.id, settled])
   const [menuOpen, setMenuOpen] = useState(false)
   const [detailsOpen, setDetailsOpen] = useState(false)
-  const [showAll, setShowAll] = useState(false)
   const [expanded, setExpanded] = useState(false)
   const [busy, setBusy] = useState(false)
-  // Set once the Mac has been sent a decision; the card stays buttonless until `card.state` leaves 'pending'.
-  const [decided, setDecided] = useState(false)
+  useQuestionFiles(client, card)
+  // The button that was pressed, set once the Mac has been sent the decision; the card stays buttonless until `card.state`
+  // leaves 'pending' or the relay puts it back (usePutBack).
+  const [pressed, setPressed] = useState<'primary' | 'kill' | 'revise' | null>(null)
+  const decided = pressed !== null
   const [error, setError] = useState<string | null>(null)
   useDismissUnavailableReview(
     permissionReview,
@@ -283,11 +251,15 @@ function CardView({
   // "Approved" and its title. Until then it reads "Sending…" like any other tap (the relay taking the frame is not the yes).
   // No card approval has an Undo today, so none is offered here.
   const [pushApproved, setPushApproved] = useState(false)
+  usePutBack(card.id, () => {
+    setPressed(null)
+    setPushApproved(false)
+  })
   // Asks for focus on the primary button once it is enabled again (after a notification Approve that only arms the card).
   const [focusAsk, setFocusAsk] = useState(0)
   // A notification Approve is waiting for the page to be able to sign (a tap that launched the app).
   const [pushWaiting, setPushWaiting] = useState(false)
-  // Ask again on an expired card (owner call O2): one ordinary message to the card's thread, no new frame.
+  // Ask again on an expired card (owner call O2), Try again on a failed one: one ordinary message to the card's thread, no new frame.
   const [ask, setAsk] = useState<
     { kind: 'idle' } | { kind: 'sending' } | { kind: 'sent' } | { kind: 'queued' } | { kind: 'failed'; text: string }
   >({ kind: 'idle' })
@@ -341,8 +313,8 @@ function CardView({
   const hasEditable = card.allow_edit && (card.fields.some((f) => f.editable) || bodyEditable)
 
   // An answer went. The unsent words go with it, also when the owner left the thread while it was on its way.
-  const sent = () => {
-    setDecided(true)
+  const sent = (action: 'primary' | 'kill' | 'revise') => {
+    setPressed(action)
     forgetAnswerDraft(card.id, hash)
   }
 
@@ -350,9 +322,12 @@ function CardView({
   const run = async (said: string, fn: () => Promise<unknown>) => {
     setBusy(true)
     setError(null)
+    onAnswering?.(true)
     try {
       if ((await fn()) !== false) announce(said, SOURCE.card(card.id))
+      else onAnswering?.(false)
     } catch (e) {
+      onAnswering?.(false)
       setError(errorCopy(e, agent, host))
     } finally {
       setBusy(false)
@@ -405,7 +380,7 @@ function CardView({
             : {}),
         })
         setEditing(false)
-        sent()
+        sent('primary')
       },
     )
   latest.current = { live: live && !decided, busy }
@@ -417,6 +392,7 @@ function CardView({
     setBusy(true)
     setPushWaiting(true)
     setError(null)
+    onAnswering?.(true)
     const o = await runPushApprove(nonce, card.id, {
       claim: (n, id) => claimNativeApprove(n, id),
       card: () => store.getState().cards.find((c) => c.id === card.id),
@@ -430,18 +406,19 @@ function CardView({
     setPushWaiting(false)
     setBusy(false)
     if (o.kind === 'sent') {
-      sent()
+      sent('primary')
       setPushApproved(true)
       announce(answeredSaid(revealHidden(card.primary_label)), SOURCE.card(card.id))
       return
     }
+    onAnswering?.(false)
     // never left the phone (not ready in time, the shell could not be asked, offline, not confirmed, the key could not be
     // read or used): armed for a manual tap, with a line saying so
     const unsent =
       o.kind === 'fallback' ||
       (o.kind === 'failed' && (o.error instanceof NotSentError || !(o.error instanceof TalosClientError)))
     if (o.kind === 'failed' && !unsent) return setError(errorCopy(o.error, agent, host))
-    if (unsent) setError(pushApproveFallbackLine(revealHidden(card.primary_label)))
+    if (unsent) setError(pushApproveFallbackLine(plainYes ? 'Allow' : revealHidden(card.primary_label)))
     setFocusAsk((n) => n + 1)
   }
   const pushApproveRef = useRef(approveFromPush)
@@ -449,25 +426,28 @@ function CardView({
   const kill = () =>
     run(answeredSaid(revealHidden(card.kill_label)), async () => {
       await client.resolveCard(card.id, { action: 'kill', payloadHash: hash })
-      sent()
+      sent('kill')
     })
   // "Deny with a note" on a permission card: the same kill, with the owner's words signed in `note` (none: a plain kill)
   const killWithNote = (note: string | undefined) =>
     run(answeredSaid(revealHidden(card.kill_label)), async () => {
       await client.resolveCard(card.id, { action: 'kill', payloadHash: hash, ...(note ? { note } : {}) })
-      sent()
+      sent('kill')
     })
   // a button of a needs-you dialog card; the login card's one button carries no index
-  const choose = (choice: number | null, text?: string) =>
+  const choose = (choice: number | null, text?: string, files?: AttachmentRefT[]) =>
     run(choiceSaid(card, choice), async () => {
-      await client.resolveCard(card.id, {
-        action: 'primary',
-        payloadHash: hash,
-        ...(choice === null ? {} : { choice }),
-        // a question's free-text option: the owner's words, signed with the rest of the frame
-        ...(text === undefined ? {} : { text }),
-      })
-      sent()
+      await sendWithFiles(client, card, files ?? [], () =>
+        client.resolveCard(card.id, {
+          action: 'primary',
+          payloadHash: hash,
+          ...(choice === null ? {} : { choice }),
+          // a question's free-text option: the owner's words, signed with the rest of the frame
+          ...(text === undefined ? {} : { text }),
+          ...(files?.length ? { attachments: files } : {}),
+        }),
+      )
+      sent('primary')
     })
   // a sign-in card's Send: the code is the card's one edit, so it is inside what the owner's key signs
   const signIn = (code: string) =>
@@ -479,13 +459,13 @@ function CardView({
         edited,
         editedHash: editedHashFor(card, edited),
       })
-      sent()
+      sent('primary')
     })
   // a card of several questions: every choice in one signed resolve
   const answerAll = (answers: DialogTabAnswerT[]) =>
     run(answeredSaid('your answers'), async () => {
       await client.resolveCard(card.id, { action: 'primary', payloadHash: hash, answers })
-      sent()
+      sent('primary')
     })
   const revise = () => {
     if (note.trim().length > REVISE_NOTE_MAX) {
@@ -494,7 +474,7 @@ function CardView({
     }
     return run(ANNOUNCE.revisionSent, async () => {
       await client.resolveCard(card.id, { action: 'revise', payloadHash: hash, note: note.trim() })
-      sent()
+      sent('revise')
     })
   }
 
@@ -503,12 +483,12 @@ function CardView({
     <div className="flex items-center gap-2 text-sm text-text-2">
       <KindIcon kind={card.kind} />
       <span className="text-xs font-semibold uppercase tracking-[var(--tracking-caps)]">
-        {kindInfo.label} · {threadName}
+        {ownThread ? kindInfo.label : `${kindInfo.label} · ${threadName}`}
       </span>
       <span className="ml-auto flex items-center gap-1">
-        {live && card.kind !== 'dialog' ? (
+        {live && !decided ? (
           // A solid accent pill rather than a warn-coloured Badge, so the card that needs you stands out from a status badge.
-          <span className="inline-flex items-center gap-1.5 rounded-pill bg-accent px-2 py-0.5 text-xs font-semibold uppercase tracking-[var(--tracking-caps)] text-on-accent">
+          <span className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-pill bg-accent px-2 py-0.5 text-xs font-semibold uppercase tracking-[var(--tracking-caps)] text-on-accent">
             <StatusDot shape="solid" size={8} />
             Needs you
           </span>
@@ -521,6 +501,9 @@ function CardView({
   // Ask again only on a card the agent itself minted: it can re-issue that one. A card the bridge made has no agent behind it.
   const lapsed =
     isAgentCardKind(card.kind) && (expired || card.state === 'expired' || card.resolution?.action === 'expired')
+  const failure = isFailure(card)
+  const reason = failureReason(card)
+  const retry = !lapsed && canTryAgain(card)
   const askAgain = async () => {
     if (ask.kind === 'sending') return
     setAsk({ kind: 'sending' })
@@ -529,7 +512,9 @@ function CardView({
       // content) and this message goes out signed as the owner's own words.
       const r = await client.sendMessage({
         threadId: card.thread_id,
-        text: `Please ask me again about card ${card.id}. It expired before I saw it.`,
+        text: retry
+          ? `Card ${card.id} failed. Check whether any of it ran, then show me a new card to try again.`
+          : `Please ask me again about card ${card.id}. It expired before I saw it.`,
       })
       if (r.state === 'held_unpinned')
         setAsk({ kind: 'failed', text: `This device is not approved yet, so nothing was sent to ${agent}.` })
@@ -543,7 +528,7 @@ function CardView({
   }
 
   // ---- needs-you dialog card (docs/OPTION-C.md): draws every state itself, so it comes before the collapsed line --------
-  const shared = { card, header, titleId, rootRef, pulse, hash, now, busy, error, timeZone }
+  const shared = { card, header, titleId, rootRef, pulse, hash, now, busy, error }
   if (card.kind === 'dialog')
     return (
       <DialogCard
@@ -577,7 +562,11 @@ function CardView({
           aria-expanded={expanded}
           onClick={() => setExpanded((v) => !v)}
         >
-          <span data-testid="collapse-line" className="text-sm text-text" aria-live="polite">
+          <span
+            data-testid="collapse-line"
+            className={cn('text-sm', failure ? 'text-danger' : 'text-text')}
+            aria-live="polite"
+          >
             {revealHidden(line)}
           </span>
           <span id={titleId} className="min-w-0 flex-1 truncate text-sm text-text-2">
@@ -589,28 +578,42 @@ function CardView({
             {revealHidden(reasonLine)}
           </p>
         ) : null}
+        {reason ? (
+          <p data-testid="failure-reason" className="mt-1 text-sm text-text-2 [overflow-wrap:anywhere]">
+            {revealHidden(reason)}
+          </p>
+        ) : null}
         {pushApproved && macApproved(card) ? <PushApprovedLine title={card.title} /> : null}
         {expanded ? (
           <div className="mt-2 space-y-2 border-t border-line pt-2 text-sm text-text-2">
             {header}
-            {card.result ? <p>{revealHidden(card.result.text)}</p> : null}
+            {card.result && !reason ? <p>{revealHidden(card.result.text)}</p> : null}
             {card.resolution?.note ? (
               <p className="[overflow-wrap:anywhere]">Note: {revealHidden(card.resolution.note)}</p>
             ) : null}
             <DestinationRows card={card} />
           </div>
         ) : null}
-        {lapsed ? (
+        {lapsed || retry ? (
           <div className="mt-1 flex flex-wrap items-center gap-2">
             {ask.kind === 'sent' || ask.kind === 'queued' ? (
               <p role="status" data-testid="ask-again-status" className="text-sm text-text-2">
-                {ask.kind === 'queued'
-                  ? placeWords(`Queued. ${agent} will ask again when your Mac is back.`, host)
-                  : `Asked. ${agent} will send it again.`}
+                {retry
+                  ? ask.kind === 'queued'
+                    ? "Queued. It sends when you're back online."
+                    : `Asked ${agent} to try again.`
+                  : ask.kind === 'queued'
+                    ? placeWords(`Queued. ${agent} will ask again when your Mac is back.`, host)
+                    : `Asked. ${agent} will send it again.`}
               </p>
             ) : (
-              <Button variant="outline" data-testid="ask-again" disabled={ask.kind === 'sending'} onClick={askAgain}>
-                {ask.kind === 'sending' ? 'Asking…' : 'Ask again'}
+              <Button
+                variant="outline"
+                data-testid={retry ? 'try-again' : 'ask-again'}
+                disabled={ask.kind === 'sending'}
+                onClick={askAgain}
+              >
+                {ask.kind === 'sending' ? 'Asking…' : retry ? 'Try again' : 'Ask again'}
               </Button>
             )}
             {ask.kind === 'failed' ? (
@@ -635,7 +638,14 @@ function CardView({
         className="incised rounded-card bg-surface p-3"
       >
         <p data-testid="collapse-line" role="status" aria-live="polite" className="text-sm text-text">
-          Sending… waiting for {agent} to confirm.
+          {pressed === 'revise'
+            ? 'Asking for changes…'
+            : pressed !== 'kill'
+              ? 'Sending…'
+              : killRefuses(card)
+                ? 'Stopping…'
+                : 'Sending your answer…'}{' '}
+          waiting for {agent} to confirm.
         </p>
         <span id={titleId} className="block truncate text-sm text-text-2">
           {revealHidden(card.title)}
@@ -677,6 +687,7 @@ function CardView({
         onAlwaysAllow={() => primary({ tool: true })}
         alwaysWords={tool?.words}
         alwaysWarning={tool?.warning}
+        alwaysShown={tool}
         onDeny={kill}
         onDenyWithNote={killWithNote}
       />
@@ -684,14 +695,18 @@ function CardView({
 
   // ---- live pending card ----------------------------------------------------------------------------------------
   const body = card.body ?? ''
-  const bodyLines = body.split('\n')
-  const longBody = bodyLines.length > BODY_PREVIEW_LINES || body.length > 600
   // the whole text a cut schedule body points to reads after the body it continues, so a phone owner reaches the guard and
   // prompt diff first (#1763)
   const { head: headFields, detail: detailFields } = splitDetailFields(card)
   const msLeft = cardExpiryMs(card) - now
   const showCountdown = msLeft <= COUNTDOWN_WINDOW_MS
   const primaryText = edits ? `${card.primary_label} edited` : card.primary_label
+  const toggleEdit = () => {
+    if (editing) {
+      setEditing(false)
+      setDraft({ fields: {}, body: undefined })
+    } else setEditing(true)
+  }
 
   return (
     <article
@@ -719,14 +734,16 @@ function CardView({
           onToggle={() => setMenuOpen((v) => !v)}
           onClose={() => setMenuOpen(false)}
         >
-          <MenuItem
-            onClick={() => {
-              setDetailsOpen(true)
-              setMenuOpen(false)
-            }}
-          >
-            View details
-          </MenuItem>
+          {card.payload !== undefined ? (
+            <MenuItem
+              onClick={() => {
+                setDetailsOpen(true)
+                setMenuOpen(false)
+              }}
+            >
+              View details
+            </MenuItem>
+          ) : null}
           <MenuItem
             onClick={async () => {
               setMenuOpen(false)
@@ -745,8 +762,11 @@ function CardView({
           {card.allow_revise ? (
             <MenuItem
               onClick={() => {
-                setReviseOpen(true)
-                setMenuOpen(false)
+                flushSync(() => {
+                  setReviseOpen(true)
+                  setMenuOpen(false)
+                })
+                startTyping(noteRef.current)
               }}
             >
               Tell {agent} what to change
@@ -757,7 +777,7 @@ function CardView({
       {card.summary ? <p className="mt-1 text-sm text-text-2">{revealHidden(card.summary)}</p> : null}
       <DestinationRows card={card} />
 
-      <CardFieldList fields={headFields} editing={editing} draft={draft} setDraft={setDraft} />
+      <CardFieldList card={card} fields={headFields} editing={editing} draft={draft} setDraft={setDraft} />
 
       {card.body !== undefined || (editing && bodyEditable) ? (
         <div className="mt-2 border-t border-line pt-2">
@@ -769,42 +789,12 @@ function CardView({
               onChange={(e) => setDraft((d) => ({ ...d, body: e.target.value }))}
             />
           ) : (
-            <>
-              {card.body_format === 'markdown' ? (
-                // the app's own sanitising renderer (no raw HTML, links leave only through the platform); hidden characters
-                // are turned into visible tokens first, like every other line of a card
-                <div
-                  data-testid="card-body"
-                  className={cn('break-words text-md text-text', !showAll && longBody && 'max-h-36 overflow-hidden')}
-                >
-                  <CardMarkdown text={body} />
-                </div>
-              ) : (
-                <p
-                  data-testid="card-body"
-                  className={cn(
-                    'whitespace-pre-wrap break-words text-md text-text',
-                    !showAll && longBody && 'line-clamp-6',
-                  )}
-                >
-                  {revealHidden(body)}
-                </p>
-              )}
-              {longBody ? (
-                <button
-                  type="button"
-                  className="mt-1 min-h-11 text-sm text-accent-text underline"
-                  onClick={() => setShowAll((v) => !v)}
-                >
-                  {showAll ? 'Show less' : 'Show all'}
-                </button>
-              ) : null}
-            </>
+            <CardBody text={body} markdown={card.body_format === 'markdown'} />
           )}
         </div>
       ) : null}
 
-      <CardFieldList fields={detailFields} editing={editing} draft={draft} setDraft={setDraft} />
+      <CardFieldList card={card} stacked fields={detailFields} editing={editing} draft={draft} setDraft={setDraft} />
 
       {card.attachments.length > 0 ? (
         <ul className="mt-2 flex flex-wrap gap-2" aria-label="Attachments">
@@ -831,7 +821,7 @@ function CardView({
         </p>
       ) : null}
 
-      {detailsOpen || card.payload !== undefined ? (
+      {card.payload !== undefined ? (
         <div className="mt-2">
           <button
             type="button"
@@ -842,25 +832,20 @@ function CardView({
             Details
           </button>
           {detailsOpen ? (
-            card.payload === undefined ? (
-              <p data-testid="card-details" className="text-sm text-text-2">
-                This card has no additional details.
-              </p>
-            ) : (
-              <pre
-                data-testid="card-details"
-                className="max-h-64 overflow-auto rounded-button bg-surface-2 p-2 font-mono text-xs text-text"
-              >
-                {revealHidden(JSON.stringify(card.payload, null, 2))}
-              </pre>
-            )
+            <pre
+              data-testid="card-details"
+              className="max-h-64 overflow-auto rounded-button bg-surface-2 p-2 font-mono text-xs text-text"
+            >
+              {revealHidden(JSON.stringify(card.payload, null, 2))}
+            </pre>
           ) : null}
         </div>
       ) : null}
 
       {reviseOpen ? (
-        <div className="mt-2 space-y-2">
+        <div className="mt-2 space-y-2" data-reveal-whole="">
           <Textarea
+            ref={noteRef}
             aria-label={`What should ${agent} change?`}
             placeholder={`What should ${agent} change?`}
             value={note}
@@ -897,67 +882,57 @@ function CardView({
         </p>
       ) : null}
 
-      <div className="mt-3 flex flex-wrap items-center gap-2">
-        <AnswerButton variant="danger" disabled={busy} onClick={kill}>
-          {revealHidden(card.kill_label)}
-        </AnswerButton>
-        {hasEditable ? (
-          <Button
-            variant="outline"
-            disabled={busy}
-            aria-pressed={editing}
-            onClick={() => {
-              if (editing) {
-                setEditing(false)
-                setDraft({ fields: {}, body: undefined })
-              } else setEditing(true)
-            }}
-          >
-            {editing ? 'Cancel edit' : 'Edit'}
-          </Button>
-        ) : null}
-        {alwaysLabel ? (
-          <AnswerButton
-            variant="outline"
-            className="ml-auto"
-            disabled={busy}
-            onClick={() => primary({ always: true })}
-            data-card-always=""
-          >
-            {alwaysLabel}
+      {plainYes ? (
+        <PhoneCardButtons
+          card={card}
+          busy={busy}
+          editing={editing}
+          edited={edits !== null}
+          canEdit={hasEditable}
+          alwaysKind={alwaysLabel && isAlwaysKind(card.kind) ? card.kind : null}
+          onKill={kill}
+          onToggleEdit={toggleEdit}
+          onAllow={() => primary()}
+          onAlways={() => primary({ always: true })}
+        />
+      ) : (
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          <AnswerButton variant={isDeleteCard(card) ? 'outline' : 'danger'} disabled={busy} onClick={kill}>
+            {revealHidden(card.kill_label)}
           </AnswerButton>
-        ) : null}
-        <AnswerButton
-          className={alwaysLabel ? undefined : 'ml-auto'}
-          disabled={busy}
-          onClick={() => primary()}
-          data-card-primary=""
-        >
-          {revealHidden(primaryText)}
-        </AnswerButton>
-      </div>
+          {hasEditable ? (
+            <Button variant="outline" disabled={busy} aria-pressed={editing} onClick={toggleEdit}>
+              {editing ? 'Cancel edit' : 'Edit'}
+            </Button>
+          ) : null}
+          {alwaysLabel ? (
+            <AnswerButton
+              variant="outline"
+              className="ml-auto"
+              disabled={busy}
+              onClick={() => primary({ always: true })}
+              data-card-always=""
+            >
+              {alwaysLabel}
+            </AnswerButton>
+          ) : null}
+          <AnswerButton
+            {...primaryLook(card, !alwaysLabel)}
+            disabled={busy}
+            onClick={() => primary()}
+            data-card-primary=""
+          >
+            {revealHidden(primaryText)}
+          </AnswerButton>
+        </div>
+      )}
       <p className="mt-2 font-mono text-xs text-text-2" data-testid="card-expiry">
         {showCountdown
           ? `Expires in ${countdown(msLeft)}`
           : card.origin === 'background'
-            ? `Expires ${formatExpiry(new Date(cardExpiryMs(card)).toISOString(), timeZone, now)} if untouched`
+            ? `Expires ${formatExpiry(new Date(cardExpiryMs(card)).toISOString(), now)} if untouched`
             : null}
       </p>
     </article>
-  )
-}
-
-/** The Mac's own answer says the card was approved (only its card.update carries a resolution), and nothing since failed. */
-function macApproved(card: CardT): boolean {
-  if (card.state !== 'resolved' && card.state !== 'done') return false
-  return card.resolution?.action === 'primary' && card.result?.ok !== false
-}
-
-/** The one line after a notification Approve went: "Approved" and the card's title. No Undo: no card approval has one today. */
-function PushApprovedLine({ title }: { title: string }) {
-  return (
-    <p data-testid="push-approved" role="status" aria-live="polite" className="truncate text-sm font-medium text-text">
-      Approved · {revealHidden(title)}
-    </p>
   )
 }

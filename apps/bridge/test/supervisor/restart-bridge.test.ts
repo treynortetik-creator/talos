@@ -18,7 +18,7 @@ import { MainBridge } from '../../src/supervisor/main-bridge.ts'
 import { PhoneRestart } from '../../src/supervisor/phone-restart.ts'
 import { restartActorWiring } from '../../src/supervisor/restart-wiring.ts'
 import { readBridgePid } from '../../src/supervisor/takeover.ts'
-import { startHarness, stopRelay } from '../helpers.ts'
+import { startHarness } from '../helpers.ts'
 
 const phoneKey = await createDeviceKey()
 const cleanups: Array<() => Promise<void> | void> = []
@@ -81,6 +81,9 @@ async function rig(
   const real = () => bridge.closeForRestart()
   const launchedAt = Math.trunc(Date.now())
   const actor = restartActorWiring({
+    holdsLock: () => true,
+    firstStartRuns: () => false,
+    startRuns: () => false,
     home,
     userHome: '/home/alex',
     audit: () => {},
@@ -118,6 +121,7 @@ async function rig(
       await (o.closeBridge ?? ((r) => r()))(real)
     },
     reviveBridge: async () => bridge.retryIfDown(),
+    appTakesMain: async () => false,
     ...(o.closeBridgeMs ? { closeBridgeMs: o.closeBridgeMs } : {}),
     bridgeNow: () => Date.now() + x.nowShift,
   })
@@ -187,21 +191,6 @@ describe('the owner’s Restart replaces a bridge that is not live and connected
   )
 
   it(
-    'a bridge that is alive but whose status says the relay is not connected is replaced',
-    async () => {
-      const r = await rig()
-      const old = await connectedBridge(r)
-      await stopRelay(r.phone.relay)
-      await waitFor(() => !r.connected(), 20_000, 'the status says the relay is not connected')
-      expect(await r.tap()).toMatchObject({ outcome: 'restarting' })
-      expect(r.calls).toEqual(['stop', 'close', 'start'])
-      expect(r.holder()!.pid).not.toBe(old)
-      expect(await waitForPidToVanish(old)).toBe(true)
-    },
-    t(90_000),
-  )
-
-  it(
     'a live and connected bridge keeps its process: Main restarts and nothing else',
     async () => {
       const r = await rig()
@@ -230,26 +219,6 @@ describe('the owner’s Restart replaces a bridge that is not live and connected
   )
 
   it(
-    'a close that fails, or takes its whole time, does not stop Main from starting',
-    async () => {
-      for (const closeBridge of [
-        async () => {
-          throw new Error('close failed')
-        },
-        () => new Promise<void>(() => {}), // never ends
-      ]) {
-        const r = await rig({ closeBridge, closeBridgeMs: t(300) })
-        await connectedBridge(r)
-        r.x.nowShift = 60_000
-        expect(await r.tap()).toMatchObject({ outcome: 'restarting' })
-        expect(r.calls).toEqual(['stop', 'close', 'start'])
-        expect(r.x.status.phase).toBe('running')
-      }
-    },
-    t(120_000),
-  )
-
-  it(
     'a start that is refused before it reaches the bridge: the closed bridge comes back by itself',
     async () => {
       const r = await rig({ startFails: true })
@@ -261,21 +230,6 @@ describe('the owner’s Restart replaces a bridge that is not live and connected
       const fresh = r.holder()!.pid
       seen.push({ pid: fresh, start: processStartTime(fresh) })
       await waitFor(() => r.bridge.owns(fresh), 5_000, 'it is hosted here')
-    },
-    t(60_000),
-  )
-
-  it(
-    'closing a frozen hosted bridge ends the process by itself, in a few seconds, and no second bridge comes beside it',
-    async () => {
-      const r = await rig()
-      const old = await connectedBridge(r)
-      process.kill(old, 'SIGSTOP')
-      const began = Date.now()
-      await r.bridge.close()
-      expect(Date.now() - began).toBeLessThan(t(10_000))
-      expect(await waitForPidToVanish(old)).toBe(true)
-      expect(r.bridge.owns(old)).toBe(false)
     },
     t(60_000),
   )

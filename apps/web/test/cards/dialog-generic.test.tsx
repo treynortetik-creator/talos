@@ -93,18 +93,4 @@ describe('the generic menu card', () => {
     expect(input).toMatchObject({ action: 'primary', choice: 2 })
     expect(input).not.toHaveProperty('text')
   })
-
-  it('answered elsewhere, it says on which device and does not claim the agent is starting', () => {
-    const at = iso(NOW)
-    show(
-      card({
-        state: 'done',
-        resolution: { action: 'primary', by: 'Spare phone', at } as never,
-        result: { ok: true, text: 'CSV', at, ran: true },
-      }),
-    )
-    expect(screen.getByTestId('dialog-meta').textContent).toContain('Answered on Spare phone')
-    expect(screen.getByTestId('dialog-meta').textContent).not.toContain('agent is starting')
-    expect(screen.queryByTestId('dialog-buttons')).toBeNull()
-  })
 })

@@ -11,6 +11,7 @@ import type {
   InboxItemT,
   MessageT,
   OwnerAttachmentRef,
+  ThreadT,
 } from '@talos-app/protocol'
 import type { StoreApi } from 'zustand/vanilla'
 import { createBatchedStore } from './batchedStore.ts'
@@ -29,6 +30,8 @@ import { netKey } from './socket-network.ts'
 import type {
   InboxOutcome,
   InboxPatch,
+  LostMessageRow,
+  NewSend,
   OutboxEntry,
   OutboxKind,
   Pending,
@@ -80,9 +83,15 @@ export type SocketCtx = {
   settleConfig: (id: string, err?: TalosClientError) => boolean
   /**
    * Set once any `config.sync` carried `applied`: this bridge answers a save by naming it, so a sync without `applied` (an
-   * agent card, a poll, the conflict path) settles no save. Dropped when presence says the bridge is offline (the next one may be an older build or another Mac).
+   * agent card, a poll, the conflict path) settles no save. The bridge's features can say the same before any save (namesSaves
+   * in socket-frames-threads.ts). Dropped when presence says the bridge is offline (the next one may be an older build or another Mac).
    */
   appliedSync: { seen: boolean }
+  /**
+   * The thread list of the newest config the relay gave this connection outside a replay (`ready`, then every live `config.sync`), or null
+   * when its `ready` carried no config. Never the cached one. A replayed `config.sync` is older than it, whatever its `rev` says.
+   */
+  listed: { threads: ThreadT[] | null }
   contextRequests: Set<string>
   historyGen: Map<string, number>
   latestRequests: Set<string>
@@ -103,11 +112,14 @@ export type SocketCtx = {
   mediaFetchIds: Map<string, string>
   /** Message ids the relay reported as never taken by the Mac (receipt `not_delivered`, or `ready.not_delivered`). */
   lostIds: Set<string>
+  /** Message ids that stay on the relay until their device is paired with the Mac (receipt `waiting`, or `ready.waiting`). */
+  waitingIds: Set<string>
   /**
    * Messages the relay acked on this run (frame id -> its row), newest last, at most ACKED_REFS_MAX. The
    * signed frame is dropped at the ack, so this is the only way a later refusal by the Mac (`error{ref}`) finds its row.
+   * `bytes` is that frame: the words, for a refusal that comes after the thread and its rows are gone. Emptied by `close`.
    */
-  ackedRefs: Map<string, { clientMsgId: string; threadId: string }>
+  ackedRefs: Map<string, { clientMsgId: string; threadId: string; bytes: string }>
 
   /**
    * The relay's clock minus ours, learned from each `ready`. Owner frames are signed with the corrected time, so a phone
@@ -122,6 +134,8 @@ export type SocketCtx = {
    * yet, so it waits in `held` and `lastSeq` stays at the last page: a drop mid-way then resumes from there.
    */
   seqHold: { open: boolean; held: number }
+  /** The ping sent behind the last ask for catch-up (socket-state.ts `awaitCatchup`). null: no catch-up is awaited. */
+  catchupNonce: string | null
   key: DeviceKey | null
   ws: WebSocket | null
   ready: boolean
@@ -146,11 +160,16 @@ export type SocketCtx = {
   outboxOrder: number
   /** Sends still being signed and saved: no queued entry with a higher order is sent ahead of one of these. */
   unsaved: Set<{ order: number; done: Promise<void> }>
+  /** Sends whose caller has no answer yet, by client message id. */
+  newSends: Map<string, NewSend>
   inboxQueue: Map<string, InboxPatch>
   /** Items whose queued change this tab saw settled: another tab's saved copy of them is not kept. */
   inboxSettledIds: Set<string>
-  /** What an inbox row held before the changes still queued for it, so a change the relay refuses can be taken back. */
-  inboxBefore: Map<string, { state: InboxItemT['state']; snooze_until?: string }>
+  /**
+   * What the relay last held for an item with a change still queued, so a change it refuses can be taken back. `seq` is
+   * the relay's number for the frame that said so (absent: it came from the row itself).
+   */
+  inboxBefore: Map<string, { state: InboxItemT['state']; snooze_until?: string; seq?: number }>
   /**
    * Read marks made while the socket could not carry them, per thread: how far the owner read, and how many unread the
    * mark cleared here, and the relay's mark as this device knew it before. Sent at the next `ready` (once this device
@@ -159,6 +178,11 @@ export type SocketCtx = {
   readQueue: Map<string, { upTo: number; cleared: number; known?: number }>
   /** Threads marked done while the socket could not carry it: the `since` of the `needs_you` it was made on. Sent as `readQueue` is. */
   doneQueue: Map<string, string>
+  /**
+   * Read marks written to a socket that the relay is not yet known to have (it answers none), oldest first: a link can be
+   * dead long before it closes. Dropped once it answers a ping sent after them; otherwise the next `ready` judges them.
+   */
+  readSent: Array<{ threadId: string; upTo: number; cleared: number; known: number; at: number }>
   /** Per thread, the seqs of the rows this device counted (or would count) as unread, for a read mark that stops short. */
   unreadSeqs: Map<string, Set<number>>
   flushing: boolean
@@ -229,6 +253,7 @@ export type SocketCtx = {
   bumpSeq: (frame: { relay?: { seq: number } }) => void
   advanceSeq: (seq: number) => void
   holdSeq: (open: boolean) => void
+  awaitCatchup: (more: boolean) => void
   bumpUnread: (threadId: string, seq?: number) => void
   noteUnreadSeq: (threadId: string, seq: number | undefined) => void
   forgetUnreadSeqs: (threadId: string, upTo: number) => number
@@ -236,18 +261,27 @@ export type SocketCtx = {
   markFailed: (clientMsgId: string, kind: 'retry' | 'final') => void
   clearFailed: (clientMsgId: string) => void
   onPageHide: () => void
+  saveCacheNow: () => Promise<void>
   onHiddenFlush: () => void
   // socket-dispatch.ts
   dispatch: (frame: Frame, isCatchup?: boolean) => void
   addSystemRow: (text: string, id: string, threadId?: string, at?: string) => void
+  addLostMessageRow: (row: LostMessageRow) => void
+  tellThreadGone: (e: OutboxEntry, text?: string) => boolean
   noteUnknown: ReturnType<typeof createUnknownNotes>
   // socket-inbox.ts
   applyInboxPatch: (eventId: string, patch: InboxPatch) => void
+  /** After a relay frame set a row's state: a change still queued for that item goes back on top of it. */
+  keepQueuedInbox: (
+    eventId: string,
+    theirs: { state?: InboxItemT['state']; snooze_until?: string },
+    seq: number | undefined,
+  ) => void
   saveInboxQueue: () => Promise<void>
   /** An `inbox.update` for an item not listed here: asks the relay for the lists when it may belong in one. */
   refreshUnlisted: (state: InboxItemT['state'] | undefined) => Promise<void>
   flushInbox: () => void
-  inboxSettled: (frameId: string, outcome?: InboxOutcome) => boolean
+  inboxSettled: (frameId: string, outcome?: InboxOutcome, seq?: number) => boolean
   inboxSocketGone: (sock: WebSocket | null) => void
   inboxSocketClosed: (sock: WebSocket) => void
   /** Lets go of `sock`, keeping it open while inbox changes sent on it wait for their answer; false: close it now. */
@@ -256,6 +290,10 @@ export type SocketCtx = {
   inboxAnswerOnOld: (sock: WebSocket, frame: Frame) => void
   queueRead: (threadId: string, upTo: number, cleared: number, known: number | undefined) => void
   flushReads: () => void
+  /** The relay answered a ping sent at `sentAt`: it has every read mark written before that. */
+  readsHeard: (sentAt: number) => void
+  /** The thread was marked unread: a read mark sent before that must not go out again. */
+  forgetSentReads: (threadId: string) => void
   /** After a `ready` is applied: squares the read marks still waiting with the relay's counts, then sends them. */
   readsOnReady: (frame: FrameOf<'ready'>) => void
   // socket-outbox-queue.ts
@@ -264,18 +302,18 @@ export type SocketCtx = {
   noticeRemoved: (n: number) => string
   removeUnsentRows: (ids: Set<string>, noticeId?: string) => Promise<void>
   dropFromOutbox: (frameId: string) => Promise<void>
-  onAcked: (frameId: string) => Promise<void>
+  onAcked: (frameId: string, seq?: number) => Promise<void>
   withEntryLock: <T>(clientMsgId: string, fn: () => Promise<T>) => Promise<T>
   signedAtOf: (bytes: string) => number
   markWritten: (e: OutboxEntry, began: number) => Promise<OutboxEntry>
   // socket-outbox-send.ts
-  sendEntry: (clientMsgId: string, began: number, restartOf?: (cur: OutboxEntry) => boolean) => Promise<boolean>
+  sendEntry: (clientMsgId: string, began: number, live: () => boolean) => Promise<boolean>
   sendFailed: (e: OutboxEntry, err: unknown) => void
   holdAsAmbiguous: (e: OutboxEntry) => void
   keepTap: (clientMsgId: string) => void
   mayAlreadyBeDelivered: (e: OutboxEntry) => boolean
   // socket-outbox-flush.ts
-  flushNewEntry: (clientMsgId: string) => Promise<boolean>
+  flushNewSend: (send: NewSend) => Promise<void>
   flushOutbox: () => Promise<void>
   // socket-outbox-enqueue.ts
   signAndStore: (
@@ -283,7 +321,8 @@ export type SocketCtx = {
     threadId: string,
     clientMsgId: string,
     fields: Record<string, unknown>,
-    order?: number,
+    order: number,
+    send: NewSend,
   ) => Promise<OutboxEntry>
   ensureKey: () => Promise<DeviceKey>
   ownerAttachment: (a: AttachmentRefT) => ReturnType<typeof OwnerAttachmentRef.parse>
@@ -333,10 +372,13 @@ export type SocketCtx = {
       | 'nyx.read_result'
       | 'voice.local_result'
       | 'mcp_added.result'
+      | 'waiting.result'
       | 'readiness.response'
       | 'mcp_sign_in_started'
       | 'mcp_sign_in_completed'
-      | 'thread.trace.response',
+      | 'thread.trace.response'
+      | 'secret.result'
+      | 'secret.keys_result',
     timeoutMs?: number,
   ) => Promise<Record<string, unknown>>
   // socket-upload.ts
@@ -394,6 +436,7 @@ export function createSocketCtx(opts: SocketClientOptions): SocketCtx {
     historyErrors: new Map(),
     configWaiters,
     appliedSync: { seen: false },
+    listed: { threads: null },
     contextRequests: new Set(),
     historyGen: new Map(),
     latestRequests: new Set(),
@@ -405,10 +448,12 @@ export function createSocketCtx(opts: SocketClientOptions): SocketCtx {
     inboxInFlight: new Map(),
     mediaFetchIds: new Map(),
     lostIds: new Set(),
+    waitingIds: new Set(),
     ackedRefs: new Map(),
     clockOffset: 0,
     resetGen: 0,
     seqHold: { open: false, held: 0 },
+    catchupNonce: null,
     key: null,
     ws: null,
     ready: false,
@@ -428,11 +473,13 @@ export function createSocketCtx(opts: SocketClientOptions): SocketCtx {
     outbox: [],
     outboxOrder: 0,
     unsaved: new Set(),
+    newSends: new Map(),
     inboxQueue: new Map(),
     inboxSettledIds: new Set(),
     inboxBefore: new Map(),
     readQueue: new Map(),
     doneQueue: new Map(),
+    readSent: [],
     unreadSeqs: new Map(),
     flushing: false,
     flushAgain: false,

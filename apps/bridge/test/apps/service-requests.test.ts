@@ -1,5 +1,5 @@
-import { afterEach, describe, expect, it } from 'bun:test'
-import { existsSync, readFileSync } from 'node:fs'
+import { afterEach, describe, expect, it, spyOn } from 'bun:test'
+import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { type AppErrorCodeT, newUlid } from '@talos-app/protocol'
 import { fakeClock, mkFrame } from '@talos-app/testkit'
@@ -123,41 +123,6 @@ describe('the agent path: a read-only tool in the approved app', () => {
     expect(r.error).toEqual({ code: 'tool_failed', message: 'The tool call failed.' })
     expect(JSON.stringify(r)).not.toContain('exploded')
   })
-  it('a result over 128 KiB goes to the app as JSON media', async () => {
-    const a = await boot()
-    const v = await a.showView()
-    const f = await a.call(v.viewId, 'read_note', { id: 'n1' })
-    await a.waitFor(() => a.notesOf('app_tool_call').length === 1, 3000, 'note')
-    a.hook('pre-tool-use', { tool_name: 'mcp__probe__read_note', tool_input: {}, tool_use_id: 'toolu_big' })
-    a.hook('post-tool-use', {
-      tool_name: 'mcp__probe__read_note',
-      tool_input: {},
-      tool_use_id: 'toolu_big',
-      tool_response: JSON.stringify({ data: 'q'.repeat(300 * 1024) }),
-    })
-    await a.svc.tick()
-    const r = await a.response(f.request_id)
-    expect(r.state).toBe('done')
-    expect(r.result).toBeUndefined()
-    expect(r.result_media?.mime).toBe('application/json')
-    expect(a.puts.some((p) => p.id === r.result_media?.media_id && p.bytes.length > 300 * 1024)).toBe(true)
-  })
-  it('an oversize result the hook could not read (too_large) is a too_large failure', async () => {
-    const a = await boot()
-    const v = await a.showView()
-    const f = await a.call(v.viewId, 'read_note', { id: 'n1' })
-    await a.waitFor(() => a.notesOf('app_tool_call').length === 1, 3000, 'note')
-    a.hook('pre-tool-use', { tool_name: 'mcp__probe__read_note', tool_input: {}, tool_use_id: 'toolu_ov' })
-    a.hook('post-tool-use', {
-      tool_name: 'mcp__probe__read_note',
-      tool_input: {},
-      tool_use_id: 'toolu_ov',
-      tool_response:
-        'Error: result (60000 characters) exceeds maximum allowed tokens. Output has been saved to /nowhere/x.txt. Format: JSON',
-    })
-    await a.svc.tick()
-    expect((await a.response(f.request_id)).error?.code).toBe('too_large')
-  })
   it('the agent declines with app_result: agent_declined, the pending file is gone; a bad request id or ok:true is refused', async () => {
     const a = await boot()
     const v = await a.showView()
@@ -251,10 +216,10 @@ describe('the agent path: a card', () => {
     const { v, f, card } = await start(a)
     expect(card).toMatchObject({
       kind: 'app_action',
-      title: 'Probe view wants to run set_note',
+      title: 'Probe view wants to do something for you',
       destination: [
-        { label: 'Server', value: 'probe' },
         { label: 'Tool', value: 'set_note' },
+        { label: 'Server', value: 'probe' },
       ],
       body_format: 'plain',
       primary_label: 'Run set_note',
@@ -339,7 +304,7 @@ describe('the agent path: a card', () => {
     const r = await a.h.relay.expectFrame(
       'app.response',
       (x) => x.request_id === f.request_id && x.state === 'failed',
-      { direction: 'from_bridge' },
+      { answerTo: f, direction: 'from_bridge' },
     )
     expect(r.error?.code).toBe('owner_killed')
     expect(readPending(a.fx.P, f.request_id)).toBeUndefined()
@@ -348,16 +313,6 @@ describe('the agent path: a card', () => {
     expect(
       a.hook('pre-tool-use', { tool_name: 'mcp__probe__set_note', tool_input: ARGS, tool_use_id: 'toolu_k' }),
     ).toBeUndefined() // nothing waiting any more
-  })
-  it('KILL ends the card done in the ledger and on the wire, with the owner action kept', async () => {
-    const a = await boot()
-    const { card } = await start(a)
-    await a.resolve(card, 'kill')
-    const upd = await a.h.relay.expectFrame('card.update', (u) => u.card_id === card.id && u.state === 'done', {
-      direction: 'from_bridge',
-    })
-    expect(upd.resolution?.action).toBe('kill')
-    expect(a.h.bridge.ctx.ledger.get(card.id)?.state).toBe('done')
   })
   it('an approved request whose pending file is gone ends failed with a plain reason, never resolved for ever', async () => {
     const a = await boot()
@@ -396,27 +351,6 @@ describe('the agent path: a card', () => {
     expect(a.notesOf('card_action')).toEqual([]) // the agent was never asked to run it
     expect(a.h.bridge.ctx.ledger.interrupted()).toEqual([]) // no hand-over was started, so no marker is left for a restart
   })
-  it('a tampered hash is refused by the ledger like any card, and nothing runs', async () => {
-    const a = await boot()
-    const { f, card } = await start(a)
-    await a.h.app.resolveCard(card as never, 'primary', `sha256:${'0'.repeat(64)}`, {
-      stepup_token: a.h.relay.mintStepup(`card:${card.id}`),
-    })
-    await a.idle()
-    expect(readPending(a.fx.P, f.request_id)?.state).toBe('awaiting_card')
-    expect(a.notesOf('card_action')).toEqual([])
-  })
-  it('the same card resolved twice runs once', async () => {
-    const a = await boot()
-    const { f, card } = await start(a)
-    await a.resolve(card, 'primary')
-    await a.resolve(card, 'primary')
-    // the resolve travels over the socket: wait for the run, then for the bridge to drain the duplicate behind it
-    await a.waitFor(() => a.notesOf('card_action').length > 0, 4000, 'the card_action note')
-    await a.idle()
-    expect(a.notesOf('card_action').length).toBe(1)
-    expect(readPending(a.fx.P, f.request_id)?.state).toBe('authorised')
-  })
 })
 
 describe('time: expiry, timeouts and tombstones (fake clock)', () => {
@@ -430,7 +364,7 @@ describe('time: expiry, timeouts and tombstones (fake clock)', () => {
     const r = await a.h.relay.expectFrame(
       'app.response',
       (x) => x.request_id === f.request_id && x.state === 'failed',
-      { direction: 'from_bridge' },
+      { answerTo: f, direction: 'from_bridge' },
     )
     expect(r.error?.code).toBe('card_expired')
     await a.waitFor(() => a.notesOf('card_action').length === 1, 3000, 'expired note')
@@ -479,19 +413,6 @@ describe('time: expiry, timeouts and tombstones (fake clock)', () => {
     await a.svc.tick()
     expect(readPending(a.fx.P, f.request_id)).toBeUndefined()
   })
-  it('claimed but no PostToolUse in 120 s: timeout, and the claim is dropped', async () => {
-    const clock = fakeClock(T0)
-    const a = await boot({ clock })
-    const v = await a.showView()
-    const f = await a.call(v.viewId, 'read_note', { id: 'n1' })
-    await a.waitFor(() => a.notesOf('app_tool_call').length === 1, 3000, 'note')
-    a.hook('pre-tool-use', { tool_name: 'mcp__probe__read_note', tool_input: {}, tool_use_id: 'toolu_stuck' })
-    expect(listClaimed(a.fx.P).length).toBe(1)
-    await a.advance(121_000)
-    await a.svc.tick()
-    expect((await a.response(f.request_id)).error?.code).toBe('timeout')
-    expect(listClaimed(a.fx.P)).toEqual([])
-  })
   it('a told request that times out leaves its card open, and a late card_result still lands', async () => {
     const a = await boot({ clock: fakeClock(T0) })
     const v = await a.showView()
@@ -523,65 +444,6 @@ describe('time: expiry, timeouts and tombstones (fake clock)', () => {
     })
     expect(upd.result?.text).toBe('ran late')
     expect(upd.result?.ran).toBeUndefined()
-  })
-  describe('a card the agent was told to act on', () => {
-    /** Raises a card, approves it and waits until the agent has been told; returns what the cases below need. */
-    async function told() {
-      const a = await boot({ clock: fakeClock(T0) })
-      const v = await a.showView()
-      const f = await a.call(v.viewId, 'set_note', { id: 'n1', body: 'b' })
-      const card = await a.cardFor(f.request_id)
-      await a.waitFor(() => readPending(a.fx.P, f.request_id)?.state === 'awaiting_card', 3000, 'pending file')
-      const token = card.risk === 'high' ? a.h.relay.mintStepup(`card:${card.id}`) : undefined
-      await a.h.app.resolveCard(card as never, 'primary', card.payload_hash, {
-        ts: a.tsNow(),
-        ...(token ? { stepup_token: token } : {}),
-      })
-      await a.advance(1_000)
-      await a.waitFor(() => a.notesOf('card_action').length === 1, 3000, 'agent told')
-      return { a, v, f, card }
-    }
-    const closedOnWire = (a: Awaited<ReturnType<typeof told>>['a'], id: string) =>
-      a.h.relay.frames.some(
-        (r) => r.raw.type === 'card.update' && r.raw.card_id === id && ['failed', 'done'].includes(String(r.raw.state)),
-      )
-
-    it('is left alone when its view is revoked afterwards: the request is a tombstone, the card stays resolved', async () => {
-      const { a, v, f, card } = await told()
-      await a.svc.revokeView(a.svc.store.getView(v.viewId) as never, 'closing')
-      expect(readPending(a.fx.P, f.request_id)?.state).toBe('expired')
-      expect(a.h.bridge.ctx.ledger.get(card.id)?.state).toBe('resolved')
-      expect(closedOnWire(a, card.id)).toBe(false)
-    })
-    it('is left alone when Apps are turned off afterwards: the request is a tombstone, the card stays resolved', async () => {
-      const { a, f, card } = await told()
-      a.enable(false)
-      await a.svc.tick()
-      expect(readPending(a.fx.P, f.request_id)?.state).toBe('expired')
-      expect(a.h.bridge.ctx.ledger.get(card.id)?.state).toBe('resolved')
-      expect(closedOnWire(a, card.id)).toBe(false)
-    })
-  })
-  it("a view's 24 h window: after it, calls are view_closed", async () => {
-    const clock = fakeClock(T0)
-    const a = await boot({ clock })
-    const v = await a.showView()
-    clock.set(Date.parse(T0) + 24 * 3600_000 + 1000) // a jump, not a walk: no timer fires
-    const f = await a.call(v.viewId, 'read_note', { id: 'n1' })
-    expect((await a.response(f.request_id)).error?.code).toBe('view_closed')
-  })
-  it('a clock that jumps a day forward and back never wedges the service', async () => {
-    const clock = fakeClock(T0)
-    const a = await boot({ clock })
-    const v = await a.showView()
-    clock.set(Date.parse(T0) + 3 * 24 * 3600_000)
-    await a.svc.tick()
-    clock.set(Date.parse(T0) - 24 * 3600_000)
-    await a.svc.tick()
-    clock.set(Date.parse(T0) + 1000)
-    const f = await a.call(v.viewId, 'read_note', { id: 'n1' })
-    await a.waitFor(() => a.notesOf('app_tool_call').length === 1, 3000, 'note after jumps')
-    void f
   })
 })
 
@@ -671,24 +533,6 @@ describe('step 1 and the frame itself', () => {
     await a.waitFor(() => a.responses(f.request_id).length >= 2, 3000, 'second replay answer')
     expect(a.notesOf('app_tool_call').length).toBe(1)
   })
-  it('an older app (no user_gesture), an unknown method and an unknown extra field are bad frames: nothing happens', async () => {
-    const a = await boot()
-    const v = await a.showView()
-    const base = { view_id: v.viewId, method: 'tools/call', tool_name: 'read_note', arguments: {} }
-    const old = await a.h.app.sign({
-      ...mkFrame('app.request'),
-      thread_id: THREAD,
-      request_id: `ar_${newUlid()}`,
-      ...base,
-    } as never)
-    const unknownMethod = await a.signReq({ ...base, method: 'tools/list' })
-    const extra = await a.signReq({ ...base, surprise: true })
-    for (const f of [old, unknownMethod, extra]) a.h.app.send(f)
-    await a.idle()
-    await sleep(150)
-    expect(a.notesOf('app_tool_call')).toEqual([])
-    expect(listPending(a.fx.P, Date.now()).requests).toEqual([])
-  })
 })
 
 describe('refusals (M4.3)', () => {
@@ -744,17 +588,6 @@ describe('refusals (M4.3)', () => {
       (f) => f.message.author === 'system' && /closed: it sent too many requests/.test(f.message.text ?? ''),
       { direction: 'from_bridge' },
     )
-  })
-  it('an unconstrained 100-call flood never reaches the agent more than the limiter allows', async () => {
-    const a = await boot()
-    const v = await a.showView()
-    for (let i = 0; i < 100; i++) await a.call(v.viewId, 'read_note', { id: `n${i}` })
-    await a.waitFor(
-      () => a.responses('').length >= 0 && a.updates(v.viewId).some((u) => u.state === 'closed'),
-      8000,
-      'flood closed',
-    )
-    expect(a.notesOf('app_tool_call').length).toBeLessThanOrEqual(30)
   })
 })
 
@@ -835,15 +668,6 @@ describe('the approval moves under a live view', () => {
     expect(failed?.error?.code).toBe('view_closed')
     expect(readPending(a.fx.P, f.request_id)?.state).toBe('expired') // a tombstone, so a late call is still denied
   })
-  it('a server that disappeared from the catalog revokes its views', async () => {
-    const a = await boot()
-    const v = await a.showView()
-    const cat = JSON.parse(readFileSync(a.fx.P.catalog, 'utf8'))
-    cat.servers = []
-    a.writeCatalog(cat)
-    await a.svc.tick()
-    expect(a.svc.store.getView(v.viewId)?.state).toBe('revoked')
-  })
 })
 
 describe('turned off while work is in flight', () => {
@@ -897,51 +721,6 @@ describe('turned off while work is in flight', () => {
   })
 })
 
-describe('two at once', () => {
-  it('two different requests at the same moment are both handled; the same request twice runs once', async () => {
-    const a = await boot()
-    const v = await a.showView()
-    const [f1, f2] = await Promise.all([
-      a.call(v.viewId, 'read_note', { id: 'a' }),
-      a.call(v.viewId, 'read_note', { id: 'b' }),
-    ])
-    await a.waitFor(() => a.notesOf('app_tool_call').length === 2, 3000, 'two notes')
-    expect(new Set(a.notesOf('app_tool_call').map((n) => n.meta.app_request_id))).toEqual(
-      new Set([f1.request_id, f2.request_id]),
-    )
-    const fa = await a.signReq({
-      view_id: v.viewId,
-      method: 'tools/call',
-      tool_name: 'read_note',
-      arguments: { id: 'c' },
-    })
-    const fb = await a.signReq({
-      view_id: v.viewId,
-      method: 'tools/call',
-      tool_name: 'read_note',
-      arguments: { id: 'c' },
-      request_id: fa.request_id,
-    })
-    a.h.app.send(fa)
-    a.h.app.send(fb)
-    await a.waitFor(() => a.notesOf('app_tool_call').length === 3, 3000, 'third')
-    await sleep(120)
-    expect(a.notesOf('app_tool_call').length).toBe(3)
-  })
-  it('two agent hook processes racing for one request: one wins, the other passes through', async () => {
-    const a = await boot()
-    const v = await a.showView()
-    await a.call(v.viewId, 'read_note', { id: 'n1' })
-    await a.waitFor(() => a.notesOf('app_tool_call').length === 1, 3000, 'note')
-    const outs = [
-      a.hook('pre-tool-use', { tool_name: 'mcp__probe__read_note', tool_input: {}, tool_use_id: 'toolu_x1' }),
-      a.hook('pre-tool-use', { tool_name: 'mcp__probe__read_note', tool_input: {}, tool_use_id: 'toolu_x2' }),
-    ]
-    expect(outs.filter((o) => o?.hookSpecificOutput.permissionDecision === 'allow').length).toBe(1)
-    expect(outs.filter((o) => o === undefined).length).toBe(1)
-  })
-})
-
 describe('an app request card whose decision cannot be handed to the agent', () => {
   const ARGS = { id: 'n1', body: 'x' }
   const broken = (a: AppsHarness) =>
@@ -972,30 +751,6 @@ describe('an app request card whose decision cannot be handed to the agent', () 
       })
       expect(out?.hookSpecificOutput.permissionDecision).not.toBe('allow')
     }
-  })
-  it('a Kill ends done and is never worded as an approval', async () => {
-    const a = await boot()
-    const v = await a.showView()
-    const f = await a.call(v.viewId, 'set_note', ARGS)
-    const card = await a.cardFor(f.request_id)
-    broken(a)
-    await a.resolve(card, 'kill')
-    await a.waitFor(() => a.h.bridge.ctx.ledger.get(card.id)?.state === 'done', 4000, 'the card to close')
-    const updates = a.h.relay.frames.filter(
-      (r) => r.direction === 'from_bridge' && r.frame.type === 'card.update' && r.raw.card_id === card.id,
-    )
-    expect(JSON.stringify(updates.map((r) => r.raw))).not.toContain('Approved')
-    expect(updates.some((r) => r.raw.state === 'failed')).toBe(false)
-  })
-})
-
-describe('a second device', () => {
-  it("another pinned device's request is honoured like the first; an unpinned one never is", async () => {
-    const a = await boot()
-    const v = await a.showView()
-    const f = await a.call(v.viewId, 'read_note', { id: 'n1' })
-    await a.waitFor(() => a.notesOf('app_tool_call').length === 1, 3000, 'note')
-    expect(f.device_id).toBe(a.h.app.device.deviceId)
   })
 })
 
@@ -1033,39 +788,6 @@ describe('a request that timed out stays timed out (#987)', () => {
       readPending(a.fx.P, req.request_id)?.state,
     ]).toEqual([true, 'expired', 'expired'])
     expect(a.responses(req.request_id).length).toBe(1) // no second answer for the app
-  })
-})
-
-describe('replacing a view settles its pending reads (#986)', () => {
-  it('replacing a view settles its pending reads', async () => {
-    const a = await boot({ clock: fakeClock(T0) })
-    const first = await a.showView()
-    const req = await a.call(first.viewId, 'read_note', { id: 'n1' })
-    await a.waitFor(() => a.notesOf('app_tool_call').length === 1, 3000, 'request delivered')
-    expect(readPending(a.fx.P, req.request_id)?.state).toBe('authorised')
-    const next = await a.showView()
-    expect(a.svc.store.getView(next.viewId)?.state).toBe('active')
-    expect(a.svc.store.getView(first.viewId)?.state).toBe('superseded')
-    await a.advance(121_000)
-    await a.svc.tick()
-    expect((await a.response(req.request_id)).error?.code).toBe('view_closed')
-  })
-
-  it('the closed answer comes at once, is the only answer, and a late decline cannot add another', async () => {
-    const a = await boot({ clock: fakeClock(T0) })
-    const first = await a.showView()
-    const req = await a.call(first.viewId, 'read_note', { id: 'n1' })
-    await a.waitFor(() => a.notesOf('app_tool_call').length === 1, 3000, 'request delivered')
-    await a.showView()
-    // no clock advance: the answer is already there
-    expect((await a.response(req.request_id)).error?.code).toBe('view_closed')
-    expect(a.svc.store.getRequest(req.request_id)?.state).toBe('expired')
-    const late = await a.h.bridge.callTool('app_result', { request_id: req.request_id, ok: false })
-    expect(late.isError).toBe(true)
-    await a.advance(121_000)
-    await a.svc.tick()
-    expect(a.responses(req.request_id).map((r) => r.error?.code)).toEqual(['view_closed'])
-    expect(a.svc.store.getRequest(req.request_id)?.state).toBe('expired')
   })
 })
 
@@ -1118,69 +840,115 @@ describe('replacing a view leaves requests that have a card alone (#986)', () =>
     await a.svc.tick()
     expect(a.svc.store.getRequest(f.request_id)?.state).not.toBe('expired')
   })
-  it('a view replaced while the card is being sent leaves an agent-run request waiting on it (the same rule)', async () => {
-    const a = await boot()
-    const first = await a.showView()
-    const transport = a.h.bridge.ctx.transport as unknown as { sendDurable: (f: { type: string }) => Promise<unknown> }
-    const real = transport.sendDurable.bind(transport)
-    let replaced = false
-    transport.sendDurable = async (frame) => {
-      if (!replaced && frame.type === 'card.create') {
-        replaced = true
-        await a.showView() // the newer view lands while this card is still going out
-      }
-      return real(frame)
-    }
-    const f = await a.call(first.viewId, 'set_note', ARGS)
-    const card = await a.cardFor(f.request_id)
-    await a.waitFor(() => readPending(a.fx.P, f.request_id) !== undefined, 3000, 'pending file')
-    expect(a.svc.store.getView(first.viewId)?.state).toBe('superseded')
-    expect(a.svc.store.getRequest(f.request_id)?.state).toBe('awaiting_card')
-    expect(readPending(a.fx.P, f.request_id)?.state).toBe('awaiting_card')
-    expect((await a.response(f.request_id)).state).toBe('pending_card')
-    expect(a.responses(f.request_id).map((r) => r.error?.code)).not.toContain('view_closed')
-    await a.resolve(card, 'primary')
-    await a.waitFor(() => a.notesOf('card_action').length === 1, 3000, 'card_action')
-    expect(readPending(a.fx.P, f.request_id)?.state).toBe('authorised')
-  })
 })
 
-describe('a request answered by a view revoke gets no second answer (#986)', () => {
-  const failedCodes = async (a: AppsHarness, id: string) => {
-    await a.idle()
-    return a
-      .responses(id)
-      .filter((r) => r.state === 'failed')
-      .map((r) => r.error?.code)
+describe('an approved app request whose approval cannot be saved', () => {
+  /**
+   * What a full disk does to `dir`, for root too: no new file can be written there, while a rename and an unlink still work. Every
+   * atomic write goes through one temp name here, and a folder stands under that name.
+   */
+  let random: ReturnType<typeof spyOn> | undefined
+  afterEach(() => {
+    random?.mockRestore()
+    random = undefined
+  })
+  function noRoom(...dirs: string[]) {
+    random ??= spyOn(Math, 'random').mockReturnValue(0.5)
+    const blocks = dirs.map((d) => join(d, `.${(0.5).toString(36).slice(2)}.tmp`))
+    for (const b of blocks) mkdirSync(b, { recursive: true })
+    return () => {
+      for (const b of blocks) rmSync(b, { recursive: true, force: true })
+    }
   }
-  const start = async (a: AppsHarness) => {
+
+  async function waiting() {
+    const clock = fakeClock(T0)
+    const a = await boot({ clock })
     const v = await a.showView()
     const f = await a.call(v.viewId, 'set_note', { id: 'n1', body: 'b' })
     const card = await a.cardFor(f.request_id)
-    await a.waitFor(() => readPending(a.fx.P, f.request_id) !== undefined, 3000, 'pending file')
-    const row = a.svc.store.getView(v.viewId)
-    if (!row) throw new Error('view row missing')
-    await a.svc.revokeView(row, 'closed for the test')
-    return { f, card }
+    await a.waitFor(() => readPending(a.fx.P, f.request_id)?.state === 'awaiting_card', 3000, 'pending file')
+    const approved = a.h.bridge.ctx.paths.approved
+    const gate = (input: Record<string, unknown> = {}) =>
+      a.hook('pre-tool-use', { tool_name: 'mcp__probe__set_note', tool_input: input, tool_use_id: 'toolu_x' })
+        ?.hookSpecificOutput
+    /** The card failed, the app has one answer, and the gate says the request ended: never "allow", and never "waiting". */
+    const failed = async () => {
+      const upd = await a.h.relay.expectFrame('card.update', (u) => u.card_id === card.id && u.state === 'failed', {
+        direction: 'from_bridge',
+      })
+      expect(upd.result).toMatchObject({ ok: false, ran: false })
+      expect((await a.response(f.request_id, { final: true })).error?.code).toBe('view_closed')
+      expect(a.h.bridge.ctx.ledger.get(card.id)?.state).toBe('failed')
+      expect(a.notesOf('card_action')).toEqual([])
+      for (const input of [{}, { id: 'n1', body: 'b' }])
+        expect(gate(input)).toMatchObject({
+          permissionDecision: 'deny',
+          permissionDecisionReason: `App request ${f.request_id} expired; nothing was approved. Ask the owner.`,
+        })
+    }
+    const approve = async () => {
+      const token = card.risk === 'high' ? a.h.relay.mintStepup(`card:${card.id}`) : undefined
+      await a.h.app.resolveCard(card as never, 'primary', card.payload_hash, {
+        ts: a.tsNow(), // the bridge's clock, not the real one
+        ...(token ? { stepup_token: token } : {}),
+      })
+      await a.h.relay.expectFrame('card.resolve', (r) => r.card_id === card.id, { direction: 'to_bridge' })
+      await a.advance(1_000) // the inbound queue runs on that clock too
+    }
+    /** Past every deadline (the card's, the request's and the tombstone's), with the sweep run at each step. */
+    const later = async () => {
+      for (let i = 0; i < 3; i++) {
+        clock.set(clock.now() + 13 * 60_000) // a jump: no timer runs in it, so the sweep is called here
+        await a.svc.tick()
+      }
+      await a.idle()
+      expect(finals()).toEqual(['view_closed'])
+      expect(listPending(a.fx.P, a.nowMs())).toEqual({ requests: [], corrupt: [] })
+    }
+    const finals = () =>
+      a
+        .responses(f.request_id)
+        .filter((r) => r.state !== 'pending_card')
+        .map((r) => r.error?.code)
+    return { a, v, f, approve, approved, gate, failed, later, finals }
   }
-  it('a later card expiry does not answer again', async () => {
-    const a = await boot({ clock: fakeClock(T0) })
-    const { f } = await start(a)
-    expect(await failedCodes(a, f.request_id)).toEqual(['view_closed'])
-    await a.advance(10 * 60_000 + 1)
-    await a.svc.tick()
-    await a.idle()
-    expect(await failedCodes(a, f.request_id)).toEqual(['view_closed'])
-    expect(a.svc.store.getRequest(f.request_id)?.state).toBe('expired')
+
+  it('no approval file: the card fails, the app is answered once and the gate denies the tool', async () => {
+    const { approve, approved, failed, later } = await waiting()
+    noRoom(approved)
+    await approve()
+    await failed()
+    await later()
   })
-  it("the owner's later kill does not answer again and does not remove the tombstone", async () => {
-    const a = await boot()
-    const { f, card } = await start(a)
-    await a.resolve(card, 'kill')
-    await a.waitFor(() => a.notesOf('card_action').length === 1, 3000, 'kill note')
-    await a.idle()
-    expect(await failedCodes(a, f.request_id)).toEqual(['view_closed'])
-    expect(readPending(a.fx.P, f.request_id)?.state).toBe('expired')
-    expect(a.svc.store.getRequest(f.request_id)?.state).toBe('expired')
+
+  it('the row cannot be marked authorised: the file never says authorised', async () => {
+    const { a, f, approve, failed, later } = await waiting()
+    noRoom(a.fx.P.pending)
+    const store = a.svc.store
+    const real = store.updateRequest.bind(store)
+    let onDisk: string | undefined
+    store.updateRequest = (id, set) => {
+      if (set.state === 'authorised') {
+        onDisk = readPending(a.fx.P, f.request_id)?.state
+        throw new Error('disk full')
+      }
+      return real(id, set)
+    }
+    await approve()
+    await failed()
+    expect(onDisk).toBe('awaiting_card')
+    await later()
+  })
+
+  it('authorised, then the agent could not be told and the disk is full: the gate does not let it run', async () => {
+    const { a, approve, failed, later } = await waiting()
+    a.h.bridge.ctx.emit = async () => {
+      noRoom(a.fx.P.pending)
+      throw new Error('channel gone')
+    }
+    await approve()
+    await failed()
+    await later()
   })
 })

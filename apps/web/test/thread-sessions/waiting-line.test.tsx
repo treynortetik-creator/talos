@@ -136,13 +136,4 @@ describe('the waiting line', () => {
     await emit(client, { waiting: { ...waiting, count: 1, ids_hash: 'fedcba9876543210' } }) // the Mac's next picture
     expect(button().disabled).toBe(false)
   })
-
-  it('wraps on a phone: the words may break and the row may wrap, nothing forces it wider than the screen', async () => {
-    const client = setup()
-    mount(client)
-    await emit(client, { waiting })
-    const line = screen.getByTestId('waiting-line')
-    expect(line.className).toContain('flex-wrap')
-    expect(line.firstElementChild?.className).toContain('min-w-0')
-  })
 })

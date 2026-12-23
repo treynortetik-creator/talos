@@ -57,6 +57,21 @@ the secret is present. A's copy of the secret file is deleted when B's first mes
 whoever did it. The secret is kept in the Keychain (the key store on Linux), the inbox connection in
 `peers-inbound.json` in the Talos home (0600), the peer's name, URL and cap in config.json `peers`.
 
+If `peers-inbound.json` cannot be read, or an entry in it is damaged, a message whose connection is not in the readable part is held,
+not dropped. You get one notice, also when no message is waiting. An entry is damaged when its `name` is missing or is not one a linked
+agent can have (lower-case letters, digits and hyphens, starting with a letter, at most 32 characters, and not a word Talos keeps for
+itself such as `owner`), when its `conn_id` is missing or cut short, or when two entries with different names have the same `conn_id`.
+Repair the file and the held messages arrive by themselves, in order. Before a held message is shown, Talos asks your relay whether
+that agent's inbox is still there: if you removed the agent meanwhile, the message is dropped and never shown, and if the relay cannot
+be reached it stays held until a later check. `peer remove <name>` says so and ends with an error when a damaged entry that may be that
+agent stays in the file, because its held messages would otherwise count as valid after the repair. Up to 500 messages are kept in
+memory; past that only their ids are kept and asked for again once their agent can be told, and a newer message of that agent waits
+behind them. Past 1000 held messages the oldest are forgotten until the next reconnect, and Talos logs that once. If you change the file and something in it is still damaged, you
+are told again. While an entry is damaged, "Peer inbox removed" is told only for an inbox that the damaged entry cannot be. Adding or
+removing another agent keeps a damaged entry as it is; while the whole file cannot be read, `peer link` and `peer accept` refuse and
+nothing overwrites it. A link being finished at that moment waits in the bridge's memory and goes on after the repair (a bridge restart
+in between ends it with "didn't finish").
+
 ## What the agent can do
 
 `peer_send` (main session only; never a thread's own session, never a scheduled job): `peer`, `text` (at most 8 KB), `label`
@@ -92,6 +107,7 @@ over the same signed route as `peer_send`, with the same outbox, retries, 8 KB l
 
 - A TASK gets a job id (`fj_...`), made on the sender, kept in the outbox row, signed into the message and the same on every retry.
   A RESULT or BLOCK carries the id of the job it answers (`task`; left out, the oldest open job from that machine).
+- More work after a RESULT is a new TASK with a job id of its own: leave `task` out and name the earlier job in the text.
 - The receiver keeps one job per id (`fleet_jobs` in history.sqlite: who sent it, which thread, whether it was answered). A TASK that
   comes again with an id it holds is one job and is not handed over twice, and a second machine cannot take over an id another one used.
   The stored job is what a later job-status read looks up.
@@ -154,8 +170,13 @@ one `fleet_send` from the lead.
 All of them are enforced by the Mac from its OWN records of what it received and sent, never from what a peer claims.
 
 - `in_reply_to` must be a message this Mac received from that same peer. A reply to a `RESULT` is refused: a RESULT ends the
-  exchange. A reply to a message from one peer cannot be sent on to another peer.
-- Each reply is one step further along the chain than the message it answers; more than 6 steps is refused ("ask the owner").
+  exchange. The one message that may name a RESULT is a new `TASK` from the job's lead, the Talos whose own `peer_send` TASK that RESULT
+  closes. It is one step further than the furthest message received or sent on the whole job (every follow-up and branch since its first
+  message), so neither naming an older RESULT nor a RESULT that names an older TASK holds the count back. It has to leave a step for
+  its own answer (so it is refused past 5), and the daily cap counts it. A fleet job's RESULT is not open to `peer_send`. A reply to a
+  message from one peer cannot be sent on to another peer.
+- Each reply is one step further along the chain than the message it answers; more than 6 steps is refused ("ask the owner"). Once the
+  owner has spoken to main, a message without `in_reply_to` starts a new exchange at 0.
 - At most the `peers[].daily_cap` messages a UTC day to a peer; the other relay also caps what it takes (429 `daily_cap`).
 - Text is at most 8192 bytes; control and bidi characters are refused.
 - A message that arrives gets the chain this Mac computes (never lower than the sender's claim), and "from a peer" is set here.
@@ -173,7 +194,7 @@ reached main the bridge remembers which peers have spoken (kept across restarts)
   is kept on purpose: both messages are in main's context, so a send to either could carry the other's words to it, and peers are
   other people's installs. Main answers, or asks the owner.
 - A send to the speaking peer without `in_reply_to` counts as the reply to its latest message: one step further along the chain,
-  the RESULT rule and the cap of 6 apply. An explicit `in_reply_to` keeps the plain rules.
+  the RESULT rule (only a new TASK from the job's lead) and the cap of 6 apply. An explicit `in_reply_to` keeps the plain rules.
 - The taint ends when the owner speaks to main: a typed message, a file. A card decision, a Run tap (an
   approval) and a share with no typed words do not end it; a share with the owner's own comment does.
 

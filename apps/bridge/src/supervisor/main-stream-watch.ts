@@ -17,7 +17,7 @@ function claudeAnswered(msg: SdkMessage): boolean {
 }
 
 export class MainStreamWatch {
-  /** Wall-clock ms of the first connection failure the SDK is retrying, while Claude has not answered since. */
+  /** Wall-clock ms of the first connection failure the SDK is retrying (or of the last wake since), while Claude has not answered since. */
   private apiDownSince: number | undefined
   /** The owner was told of this outage. Only an answer from Claude or the end of the foreground turn ends it (see `api`). */
   private apiTold = false
@@ -105,6 +105,14 @@ export class MainStreamWatch {
     this.apiDownSince = wall
     this.apiProbed = true
     return true
+  }
+  /**
+   * The computer woke from sleep: a mark stays, but the time asleep is not time without Claude, so the 60 s to the notice start again (#2023).
+   * What earlier stretches of this outage counted (`lostMs`) goes too: Wi-Fi is still coming back, and a notice now would be a false alarm.
+   */
+  woke(wall: number) {
+    if (this.apiDownSince !== undefined) this.apiDownSince = wall
+    this.lostMs = 0
   }
   /** The connect check succeeded, or local work explains the silence: takes back only a mark the check made. True when the state changed. */
   probeUp(wall: number): boolean {

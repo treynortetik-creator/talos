@@ -3,6 +3,7 @@
 // and only then does the paste box appear: for the phone's case (the page ends on localhost, which the phone cannot reach, so its address
 // bar holds the code). Built like the Claude sign-in card's fields (cards/SignInFields.tsx). The pasted address is sent in a signed frame,
 // never shown or kept; a start or finish that fails shows in plain words on this card (onMcpSignInNote).
+import { MCP_PASTED_TOO_LONG, MCP_PASTED_WIRE_MAX } from '@talos-app/protocol'
 import { useEffect, useState } from 'react'
 import { Button } from '../../ui/button.tsx'
 import { completeMcpSignIn, onMcpSignInNote, startMcpSignIn } from './index.ts'
@@ -51,10 +52,16 @@ export function McpSignInCard({ server, host, fromThread }: { server: string; ho
   }
   const send = async () => {
     if (busy) return
+    const pasted = text.trim()
+    // refused here in words: a `maxLength` on the box would cut the address without a sign, and the relay refuses a longer frame
+    if (pasted.length > MCP_PASTED_WIRE_MAX) {
+      setNote(MCP_PASTED_TOO_LONG)
+      return
+    }
     setBusy(true)
     setNote(MCP_SIGN_IN_UI.working)
     try {
-      const r = await completeMcpSignIn(server, text.trim() === '' ? undefined : text.trim())
+      const r = await completeMcpSignIn(server, pasted === '' ? undefined : pasted)
       setNote(r.ok ? MCP_SIGN_IN_UI.connected(server) : (r.why ?? MCP_SIGN_IN_UI.notConnected(server, r.status)))
       if (r.ok) {
         setText('')
@@ -112,7 +119,6 @@ export function McpSignInCard({ server, host, fromThread }: { server: string; ho
               data-testid="mcp-signin-paste"
               type="text"
               value={text}
-              maxLength={2000}
               autoComplete="off"
               autoCapitalize="none"
               autoCorrect="off"

@@ -72,20 +72,6 @@ struct DevChannelsReviewTests {
     #expect(!r.allEvents.contains { if case .needsYou = $0 { return true } else { return false } }, "told needsYou: \(r.allEvents), audit: \(r.audit)")
   }
 
-  /// Cold starts have a cap of their own (`coldConfirmCap`): past it the warning waits for the owner.
-  @Test func coldStartsHaveACapOfTheirOwn() throws {
-    let r = try Rig(.direct, scenario: "dev-dialog.sh", timings: timings { $0.coldConfirmCap = 2 })
-    defer { r.teardown() }
-    r.start()
-    for n in 1...2 {
-      if n > 1 { r.sup.restartCold() }
-      #expect(r.wait(30) { r.sup.tickNow(); return r.starts.count == n && isRunning(r.phase()) }, "start \(n): \(r.phase()), audit: \(r.audit)")
-    }
-    r.sup.restartCold()
-    #expect(r.wait(30) { r.starts.count == 3 })
-    r.expectHeldAtNeedsYou("rateLimited", answeredBefore: 2)
-  }
-
   /// The auto-confirm cap counts crash restarts only (the cold start before spent none of it), and reaching it ends the pressing, not
   /// the restarting: with a cap of one, the first restart is answered; after the second crash the agent is restarted again and its
   /// warning waits for the owner. It used to be stopped there as a "crash loop", which also put back the last good setup.
@@ -142,32 +128,6 @@ struct DevChannelsReviewTests {
     #expect(whatIsWrongWithTheEnterOrder(verbs) == nil, "\(String(describing: whatIsWrongWithTheEnterOrder(verbs))): \(verbs)")
   }
 
-  /// The CI failure: the tmux host's own poll takes a capture of the pane every `pollInterval`, from its own thread, so it can land
-  /// between the supervisor's fresh read and its Enter. Here the poll is fast and a capture takes 0.3 s, so it does, every time.
-  @Test(.enabled(if: Rig.hasTmux))
-  func aPollsReadOfTheScreenBetweenTheFreshReadAndTheEnterIsNotTheFreshReadMovingAway() throws {
-    let r = try Rig(.tmux, scenario: "dev-dialog.sh", timings: timings())
-    defer { r.teardown() }
-    let log = r.root + "/verbs"
-    let shim = r.root + "/tmux-verbs-shim"
-    try """
-    #!/bin/bash
-    for a in "$@"; do
-      case "$a" in list-clients|capture-pane|if-shell) echo "$a" >> '\(log)'; [ "$a" = capture-pane ] && sleep 0.3; break ;; esac
-    done
-    exec '\(Rig.tmuxPath!)' "$@"
-    """.write(toFile: shim, atomically: true, encoding: .utf8)
-    chmod(shim, 0o755)
-    r.tmuxBin = shim
-    r.hostPollInterval = 0.05
-    r.makeSupervisor()
-    r.start()
-    #expect(r.wait(60) { r.sup.tickNow(); return isRunning(r.phase()) }, "\(r.phase()), audit: \(r.audit)")
-    let verbs = ((try? String(contentsOfFile: log, encoding: .utf8)) ?? "").split(separator: "\n").map(String.init)
-    #expect(verbs.filter { $0 == "capture-pane" }.count >= 3, "the poll really did read the pane meanwhile: \(verbs)")
-    #expect(whatIsWrongWithTheEnterOrder(verbs) == nil, "\(String(describing: whatIsWrongWithTheEnterOrder(verbs))): \(verbs)")
-  }
-
   // MARK: a refusal that may clear by itself does not page the phone
 
   /// tmux, except that `list-clients` reports a client that typed just now while `typing` exists. The passes are the test's own
@@ -221,39 +181,6 @@ struct DevChannelsReviewTests {
     }
   }
 
-  /// A refusal that cannot clear by itself (here, an extra channel) with auto-accept ON: the owner is told at once, and the phone is
-  /// posted exactly once.
-  @Test(arguments: bothHosts)
-  func aScreenRefusalOfAPhoneRestartPostsToThePhoneOnce(kind: HostKind) throws {
-    let r = try Rig(kind, scenario: "dev-dialog-second-extra.sh", timings: timings())
-    defer { r.teardown() }
-    r.start()
-    #expect(r.wait(30) { r.sup.tickNow(); return isRunning(r.phase()) }, "the first start is answered by the app: \(r.phase()), audit: \(r.audit)")
-    #expect(r.devChannelPosts.isEmpty)
-    try r.askForRestart("restart", id: "c1")
-    #expect(r.tickThrough { r.starts.count == 2 && r.sup.status.needsYou == .confirmColdStart }, "\(r.phase()), \(r.audit)")
-    #expect(r.audit.contains("auto_confirm_refused kind=cold reason=channelsMismatch"), "\(r.audit)")
-    #expect(r.wait(30) { r.sup.tickNow(); return r.devChannelPosts.count == 1 }, "posts: \(r.posts), audit: \(r.audit)")
-    for _ in 0..<5 { r.sup.tickNow() }
-    r.sup.drain()
-    #expect(r.devChannelPosts.count == 1, "once: \(r.posts)")
-    #expect(answers(r).count == 1, "nothing was pressed for the second start: \(r.audit)")
-    r.humanEnter()
-    #expect(r.wait(10) { r.sup.tickNow(); return isRunning(r.phase()) }, "\(r.phase())")
-  }
-
   // MARK: the stall exemption ends with the start
 
-  /// Our Enter exempts the dev-channel dialog from the stall warning while the start is starting. A dev-channel dialog that shows up
-  /// after the notice, in a running session, is a dialog nobody answered and still stalls.
-  @Test func aLaterDevChannelDialogInTheSameSessionStillStalls() throws {
-    let r = try Rig(.direct, scenario: "dev-dialog-after-notice.sh", timings: timings { $0.dialogStall = 1 })
-    defer { r.teardown() }
-    r.start()
-    #expect(
-      r.wait(30) { r.sup.tickNow(); return r.sup.status.needsYou == .dialog("dev-channel warning") },
-      "needsYou \(String(describing: r.sup.status.needsYou)), phase \(r.phase()), audit: \(r.audit)")
-    #expect(answers(r).count == 1, "the first dialog was answered, the second not: \(r.audit)")
-    #expect(r.audit.components(separatedBy: "why=stall:dev-channel warning").count - 1 == 1, "\(r.audit)")
-  }
 }

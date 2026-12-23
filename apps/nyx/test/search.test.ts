@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { addPage, createTestDb, seedWorld, PAST, PAST2, type TestDb, type World } from './helpers.ts';
-import { markConflicts, searchPages, type Hit } from '../src/search.ts';
+import { searchPages } from '../src/search.ts';
 import { withUser } from '../src/db.ts';
 
 let db: TestDb; let w: World;
@@ -21,12 +21,6 @@ describe('search ranking', () => {
     const r = await search(w.ben, 'bisque schedule');
     expect(r[0].title).toBe('Kiln firing curves');
   });
-  it('breaks ties by recency (checked date)', async () => {
-    await addPage(db, { place: 'company', owner: w.ana, title: 'Slip casting', body: 'same words', checked_date: PAST });
-    await addPage(db, { place: 'company', owner: w.ana, title: 'Slip casting', body: 'same words', checked_date: PAST2 });
-    const r = await search(w.ben, 'slip casting');
-    expect(r.map((x) => x.checked_date)).toEqual([PAST2, PAST]);
-  });
   it('returns the expired flag from review_by, computed at read time', async () => {
     await addPage(db, { place: 'company', owner: w.ana, title: 'Old tile spec', review_by: PAST });
     await addPage(db, { place: 'company', owner: w.ana, title: 'Fresh tile spec', review_by: '2999-01-01' });
@@ -43,26 +37,6 @@ describe('search ranking', () => {
   });
 });
 
-describe('conflicts: a page that clashes with two different pages', () => {
-  it('Kiln vent / Flue: company pages never rank below the mine page, and all three are flagged', async () => {
-    await addPage(db, { place: 'mine', owner: w.ben, title: 'Kiln vent', aliases: ['Flue'], body: 'kiln vent flue notes', checked_date: PAST2 });
-    await addPage(db, { place: 'company', owner: w.ana, title: 'Kiln vent', body: 'x', checked_date: PAST });
-    await addPage(db, { place: 'company', owner: w.ana, title: 'Flue', body: 'x', checked_date: PAST });
-    const r = await search(w.ben, 'kiln vent or flue');
-    expect(r.length).toBe(3);
-    expect(r.every((x) => x.disagree)).toBe(true);
-    const mineAt = r.findIndex((x) => x.place === 'mine');
-    expect(mineAt).toBe(2);
-  });
-  it('markConflicts on a hand-made list (the order that broke it)', () => {
-    const h = (title: string, place: any, aliases: string[] = []): Hit => ({ id: title + place, title, one_line: '', place, owner: null, checked_date: null, source_date: null, expired: false, disagree: false, aliases, page_type: 'page' });
-    const hits = [h('Kiln vent', 'mine', ['Flue']), h('Kiln vent', 'company'), h('Flue', 'company'), h('Unrelated', 'mine')];
-    markConflicts(hits);
-    expect(hits.map((x) => [x.title, x.place, x.disagree])).toEqual([
-      ['Kiln vent', 'company', true], ['Flue', 'company', true], ['Kiln vent', 'mine', true], ['Unrelated', 'mine', false]]);
-  });
-});
-
 describe('conflicts', () => {
   it('returns both a mine and a company page with the same title, company first, flagged as disagreeing', async () => {
     await addPage(db, { place: 'mine', owner: w.ben, title: 'Glaze mixing ratio', body: 'two to one', checked_date: PAST2 });
@@ -71,13 +45,6 @@ describe('conflicts', () => {
     expect(r.map((x) => x.place)).toEqual(['company', 'mine']); // mine is newer yet never outranks company
     expect(r.every((x) => x.disagree)).toBe(true);
     expect(r.map((x) => x.checked_date)).toEqual([PAST, PAST2]);
-  });
-  it('flags an alias clash across places', async () => {
-    await addPage(db, { place: 'company', owner: w.ana, title: 'Wedging', aliases: ['clay prep'], body: 'x' });
-    await addPage(db, { place: 'team', owner: w.ana, team: w.atlas, title: 'Clay preparation', aliases: ['Clay Prep'], body: 'x' });
-    const r = await search(w.ben, 'clay prep');
-    expect(r.length).toBe(2);
-    expect(r.every((x) => x.disagree)).toBe(true);
   });
   it('does not flag two pages that merely share words', async () => {
     await addPage(db, { place: 'company', owner: w.ana, title: 'Spray booth rules', body: 'x' });

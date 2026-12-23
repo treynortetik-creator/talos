@@ -45,6 +45,31 @@ class Base(unittest.TestCase):
         time.tzset()
 
 
+class TheRepeatedHour(Base):
+    """2026-11-01: 01:59 EDT is followed by 01:00 EST. A fire that has come stays come while the wall clock shows the hour again."""
+
+    def test_the_tick_starts_a_job_whose_grace_ends_in_the_second_pass(self):
+        e = self.env(job("fall", time="01:55", days="daily", catchup_min=60, in_session=True))       # grace 10 min: 01:05 EST; window closes 01:55 EST
+        self.assertEqual(self.due(e, "2026-11-01T01:58:00-04:00"), [])
+        self.assertEqual(self.due(e, "2026-11-01T01:02:00-05:00"), [])
+        self.assertEqual(self.due(e, "2026-11-01T01:07:00-05:00"), ["fall|2026-11-01"])
+        self.assertEqual(self.due(e, "2026-11-01T01:52:00-05:00"), ["fall|2026-11-01"])
+        self.assertEqual(self.due(e, "2026-11-01T01:55:00-05:00"), [])
+
+    def test_a_waiting_session_job_is_still_offered_and_claimable(self):
+        e = self.env(job("fall", time="01:30", days="daily", catchup_min=45, in_session=True, headless=False), session_runner="talos")
+        now = "2026-11-01T01:05:00-05:00"                                            # 35 real minutes after 01:30 EDT
+        self.assertEqual([d["id"] for d in api(e, ["due", "--for", "session"], now=now)[0]["due"]], ["fall"])
+        self.assertEqual(api(e, ["snapshot"], now=now)[0]["schedules"][0]["today"], "waiting")
+        out, _ = api(e, ["claim", "fall"], claim_req(RID1, ds="2026-11-01", fire_at="2026-11-01T01:30:00-04:00"), now=now)
+        self.assertTrue(out["ok"], out)
+
+    def test_a_slot_of_a_times_job_keeps_its_place(self):
+        e = self.env(job("fall", time="01:15", times=["01:15", "01:45"], days="daily", catchup_min=120))
+        e.touch(e.cfg["state_dir"], "ran-fall-2026-11-01T0145")
+        self.assertEqual(self.due(e, "2026-11-01T01:26:00-05:00"), [])               # 01:45 EDT ran and covers 01:15 EDT
+
+
 class SpringForward(Base):
     """01:30 EST + 60 real minutes closes at 03:30 EDT."""
 

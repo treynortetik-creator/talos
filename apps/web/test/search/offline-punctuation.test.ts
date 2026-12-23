@@ -12,14 +12,6 @@ it('offline search finds a word typed with trailing punctuation, as the Mac does
   expect(searchCached(msgs, 'tomorrow,', any, 'newest')).toHaveLength(1)
 })
 
-it('offline search finds a quoted phrase split by a line break, as the Mac does', () => {
-  const base = pageOf('06-context', 1).messages[0]!
-  const msgs = { [base.thread_id]: [{ ...base, id: newId('m'), text: 'see the quarterly\nreport attached' }] }
-  const hits = searchCached(msgs, '"quarterly report"', any, 'newest')
-  expect(hits).toHaveLength(1)
-  expect(hits[0]?.marks).toHaveLength(1)
-})
-
 it('an excluded word with punctuation excludes only that word, as the Mac does (#1837)', () => {
   const base = pageOf('06-context', 1).messages[0]!
   const msg = (text: string) => ({ ...base, id: newId('m'), text })

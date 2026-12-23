@@ -49,6 +49,7 @@ export type FrameFamily =
   | 'plugin_add'
   | 'quiet_lines'
   | 'thread_commands'
+  | 'reply_partial'
   | 'v2_read'
   | 'app'
   | 'term'
@@ -141,6 +142,7 @@ export const FRAME_TABLE = {
   'catchup.reset': row({ dirs: [R2A] }),
   'catchup.request': row({ dirs: [A2R] }),
   'catchup.summary': row({ dirs: [R2A] }),
+  'catchup.snapshot': row({ dirs: [R2A] }),
   'history.request': row({ dirs: [A2R, R2B], signed: 'owner_read', ephemeral: 'read' }),
   'history.page': row({ dirs: [R2A, B2R], ephemeral: 'read' }),
   'media.fetch': row({ dirs: [A2R, R2B], signed: 'owner_read', ephemeral: 'read' }),
@@ -202,6 +204,8 @@ export const FRAME_TABLE = {
   }),
   'plugin.add.result': row({ dirs: [R2A, B2R], durable: true, family: 'plugin_add', toApps: true }),
   'quiet.lines': row({ dirs: [R2A, B2R], family: 'quiet_lines' }),
+  // the agent's reply so far: sent live to the visible apps that listed reply-partial/1 (core/hub-bridge-frames.ts), never stored or replayed
+  'reply.partial': row({ dirs: [R2A, B2R], family: 'reply_partial' }),
   'workers.status': row({ dirs: [R2A, B2R], family: 'thread_session', toApps: true }),
   'session.agents': row({ dirs: [R2A, B2R], family: 'session', toApps: true }),
   'session.mcp_servers': row({ dirs: [R2A, B2R], family: 'session', toApps: true }),
@@ -252,8 +256,17 @@ export const FRAME_TABLE = {
   'mcp_added.request': row({ dirs: [A2R, R2B], signed: 'owner', ephemeral: 'read', family: 'v2_read' }),
   'mcp_added.result': row({ dirs: [R2A, B2R], ephemeral: 'read', family: 'v2_read' }),
   'memory.folders_result': row({ dirs: [R2A, B2R], ephemeral: 'read', family: 'v2_read' }),
+  // the owner's sealed password or key for a private card (secret-card.ts): to the Mac and the answer back to the asking socket only,
+  // never stored, queued or replayed; the page sends it only while connected
+  'secret.give': row({ dirs: [A2R, R2B], signed: 'owner', ephemeral: 'read', family: 'v2_read' }),
+  'secret.result': row({ dirs: [R2A, B2R], ephemeral: 'read', family: 'v2_read' }),
+  // Settings -> Saved keys: the list, a one-time private field for a replacement, a delete; names and dates only, never a value
+  'secret.keys': row({ dirs: [A2R, R2B], signed: 'owner', ephemeral: 'read', family: 'v2_read' }),
+  'secret.keys_result': row({ dirs: [R2A, B2R], ephemeral: 'read', family: 'v2_read' }),
   'voice.local': row({ dirs: [A2R, R2B], signed: 'owner', ephemeral: 'read', family: 'v2_read' }),
   'voice.local_result': row({ dirs: [R2A, B2R], ephemeral: 'read', family: 'v2_read' }),
+  'waiting.request': row({ dirs: [A2R, R2B], signed: 'owner', ephemeral: 'read', family: 'v2_read' }),
+  'waiting.result': row({ dirs: [R2A, B2R], ephemeral: 'read', family: 'v2_read' }),
   'files.sent_list': row({ dirs: [R2A, B2R], ephemeral: 'read', family: 'v2_read' }),
   'share.item': row({ dirs: [R2B], durable: true, consume: 'delivery' }),
   'problem.item': row({ dirs: [R2B], durable: true, consume: 'delivery' }),

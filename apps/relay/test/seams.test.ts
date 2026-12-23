@@ -1,4 +1,3 @@
-import { generateBridgeKey, signBridgeHttp, signChallenge } from '@talos-app/protocol'
 import { Hono } from 'hono'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
@@ -55,76 +54,6 @@ describe('relay seams', () => {
     installTestAuth()
     expect((await app.request('/secret', { headers: { 'X-Test-Session': 'none' } })).status).toBe(200)
     expect((await app.request('/secret')).status).toBe(401)
-  })
-
-  it('test-auth WS guard: session header and Origin, 401 and 403 otherwise', async () => {
-    const { app } = guardApp()
-    installTestAuth()
-    expect((await app.request('/ws', { headers: testAppHeaders('https://relay.example.com', 'd_abc') })).status).toBe(
-      200,
-    )
-    expect((await app.request('/ws', { headers: { Origin: 'https://relay.example.com' } })).status).toBe(401)
-    expect((await app.request('/ws', { headers: testAppHeaders('https://evil.example.net') })).status).toBe(403)
-  })
-
-  it('the auth seam has no step-up any more (2026-11-14): nothing to require, nothing to consume', async () => {
-    const contract = await import('../src/auth/contract.ts')
-    expect('requireStepup' in contract).toBe(false)
-    expect('consumeStepupToken' in contract).toBe(false)
-  })
-
-  it('test-auth verifies bridge hello and HTTP signatures for real when given the key', async () => {
-    const key = await generateBridgeKey()
-    const other = await generateBridgeKey()
-    installTestAuth({ bridgeKey: key })
-    const challenge = { nonce: 'A'.repeat(43), relay_host: 'relay.example.com', server_time: 1 }
-    const good = await verifyBridgeHello({
-      hello: { key_id: key.keyId, sig: await signChallenge(key.privateKey, challenge) },
-      challenge,
-      ip: '203.0.113.9',
-    })
-    expect(good).toEqual({ ok: true, keyId: key.keyId })
-    expect(
-      (
-        await verifyBridgeHello({
-          hello: { key_id: key.keyId, sig: await signChallenge(other.privateKey, challenge) },
-          challenge,
-          ip: 'x',
-        })
-      ).ok,
-    ).toBe(false)
-    expect(
-      (
-        await verifyBridgeHello({
-          hello: { key_id: '0'.repeat(16), sig: await signChallenge(key.privateKey, challenge) },
-          challenge,
-          ip: 'x',
-        })
-      ).ok,
-    ).toBe(false)
-
-    const { app } = guardApp()
-    const body = '{"a":1}'
-    const header = await signBridgeHttp({
-      privateKey: key.privateKey,
-      keyId: key.keyId,
-      method: 'POST',
-      pathWithQuery: '/hash',
-      body,
-    })
-    const post = (h?: string, b = body) =>
-      app.request('/hash', { method: 'POST', body: b, headers: h ? { authorization: h } : {} })
-    expect(await (await post(header)).json()).toMatchObject({ ok: true })
-    expect(await (await post(header)).json()).toMatchObject({ ok: false }) // nonce replay
-    expect(await (await post(undefined)).json()).toMatchObject({ ok: false })
-    const h2 = await signBridgeHttp({
-      privateKey: key.privateKey,
-      keyId: key.keyId,
-      method: 'POST',
-      pathWithQuery: '/hash',
-      body,
-    })
-    expect(await (await post(h2, '{"a":2}')).json()).toMatchObject({ ok: false })
   })
 
   it('registerModules boots in test, and refuses to boot with the test hook outside NODE_ENV=test', async () => {

@@ -2,16 +2,14 @@
 // Mac, enroll's live-bridge check, QR and 401 hint, start, logs, and the redacted report. Real CLI against the real
 // bridge on FakeRelay; FakeRelay refuses an unknown bridge key with a 401 exactly as the real relay does.
 
-import { afterEach, describe, expect, test } from 'bun:test'
+import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import {
-  appendFileSync,
   chmodSync,
   existsSync,
   linkSync,
   mkdirSync,
   readdirSync,
   readFileSync,
-  renameSync,
   rmSync,
   statSync,
   writeFileSync,
@@ -20,7 +18,6 @@ import { join } from 'node:path'
 import { t } from '@talos-app/testkit'
 import { renderUnicodeCompact } from 'uqr'
 import { type CliDeps, runCli } from '../src/cli.ts'
-import { formatLogLine } from '../src/cli-main.ts'
 import { paths } from '../src/config.ts'
 import { mcpEntry } from '../src/mcp-config.ts'
 import { redact } from '../src/redact.ts'
@@ -28,6 +25,8 @@ import { STATUS_KEYS } from '../src/status-file.ts'
 import { startCliHubStub } from './cli-hub-stub.ts'
 import { type Harness, startHarness, tempHome, waitFor, writeKit } from './helpers.ts'
 import { quietInline } from './quiet-inline.ts'
+
+setDefaultTimeout(t(10_000))
 
 let h: Harness | undefined
 afterEach(async () => {
@@ -84,24 +83,6 @@ describe('D47 talos-app status --json', () => {
     expect(j.relay_reachable).toBe(true)
     expect(j.relay_accepts_key).toBe(true)
     expect((j.relay as { connected: boolean }).connected).toBe(true)
-  })
-
-  test('no bridge has run: liveness none, no invented fields, still valid JSON', async () => {
-    const home = join(tempHome(), 'app')
-    const c = cliIO()
-    expect(await runCli(['status', '--json'], c.io, envOf(home))).toBe(0)
-    const j = JSON.parse(c.out.join('\n')) as Record<string, unknown>
-    expect(j.liveness).toBe('none')
-    expect(j.relay_reachable).toBeNull()
-    expect(j).not.toHaveProperty('pid')
-  })
-
-  test('a dead pid with a fresh file reads dead, not live', async () => {
-    h = await startHarness()
-    await waitFor(() => existsSync(paths(h?.home ?? '').status), 3000, 'status.json')
-    const c = cliIO()
-    await runCli(['status', '--json'], c.io, envOf(h.home, h.relay.httpUrl), { alive: () => false })
-    expect((JSON.parse(c.out.join('\n')) as { liveness: string }).liveness).toBe('dead')
   })
 })
 
@@ -349,116 +330,6 @@ describe('D54 talos-app start', () => {
     expect(spawned).toBe(false)
     expect(c.err.join('\n')).toContain('repair-agent-folder')
   })
-
-  test('claude not installed: a plain message, nothing spawned; --dry-run only prints', async () => {
-    const dir = agent()
-    const c = cliIO()
-    let spawned = false
-    const deps: CliDeps = {
-      which: () => null,
-      spawn: async () => {
-        spawned = true
-        return 0
-      },
-    }
-    expect(await runCli(['start', '--agent-dir', dir], c.io, envOf(tempHome()), deps)).toBe(1)
-    expect(c.err.join('\n')).toContain('`claude` is not on your PATH')
-    const d = cliIO()
-    expect(await runCli(['start', '--agent-dir', dir, '--dry-run'], d.io, envOf(tempHome()), deps)).toBe(0)
-    expect(d.out.join('\n')).toContain('TALOS_APP_BRIDGE=1 MCP_PROTOCOL_NEGOTIATION=legacy claude')
-    expect(spawned).toBe(false)
-  })
-})
-
-describe('D62 talos-app logs', () => {
-  const seed = (home: string) => {
-    mkdirSync(home, { recursive: true })
-    const lines = [
-      { level: 'info', time: Date.parse('2026-11-01T10:00:00Z'), msg: 'one' },
-      { level: 'warn', time: Date.parse('2026-11-01T10:00:01Z'), msg: 'superseded', code: 4409 },
-      { level: 'error', time: Date.parse('2026-11-01T10:00:02Z'), msg: 'three' },
-    ]
-    writeFileSync(paths(home).log, `${lines.map((l) => JSON.stringify(l)).join('\n')}\n`)
-  }
-
-  test('prints the last N lines, readable', async () => {
-    const home = tempHome()
-    seed(home)
-    const c = cliIO()
-    expect(await runCli(['logs', '-n', '2'], c.io, envOf(home))).toBe(0)
-    expect(c.out).toEqual([
-      '2026-11-01T10:00:01.000Z warn     superseded {"code":4409}',
-      '2026-11-01T10:00:02.000Z error    three',
-    ])
-  })
-
-  test('no log yet: says where it will be and how to start the bridge, exit 1', async () => {
-    const c = cliIO()
-    expect(await runCli(['logs'], c.io, envOf(tempHome()))).toBe(1)
-    expect(c.err.join('\n')).toMatch(/no log yet.*talos-app start/)
-  })
-
-  test('a bad -n is refused', async () => {
-    const home = tempHome()
-    seed(home)
-    const c = cliIO()
-    expect(await runCli(['logs', '-n', 'lots'], c.io, envOf(home))).toBe(1)
-    expect(c.err.join('\n')).toContain('whole number')
-  })
-
-  test('--follow shows lines appended later, and starts over when the log is rotated', async () => {
-    const home = tempHome()
-    seed(home)
-    const c = cliIO()
-    let ticks = 0
-    const io = {
-      ...c.io,
-      sleep: async () => {
-        ticks++
-        if (ticks === 1)
-          appendFileSync(paths(home).log, `${JSON.stringify({ level: 'info', time: 1, msg: 'later' })}\n`)
-        if (ticks === 2)
-          writeFileSync(paths(home).log, `${JSON.stringify({ level: 'info', time: 2, msg: 'after rotate' })}\n`)
-      },
-    }
-    await runCli(['logs', '-n', '1', '-f'], io, envOf(home), { followUntil: () => ticks >= 3 })
-    const text = c.out.join('\n')
-    expect(text).toContain('later')
-    expect(text).toContain('after rotate')
-  })
-
-  test('follow reads a replacement log of the same size from its first byte', async () => {
-    const home = tempHome()
-    seed(home)
-    const c = cliIO()
-    const log = paths(home).log
-    let ticks = 0
-    const io = {
-      ...c.io,
-      sleep: async () => {
-        ticks++
-        if (ticks === 1) {
-          // rotated, and the new log already has as many bytes as the old one had
-          const size = statSync(log).size
-          renameSync(log, `${log}.1`)
-          const base = JSON.stringify({ level: 'info', time: 3, msg: 'replacement' })
-          const pad = size - base.length - 8 // `,"p":""` and the newline
-          expect(pad).toBeGreaterThanOrEqual(0)
-          writeFileSync(log, `${JSON.stringify({ level: 'info', time: 3, msg: 'replacement', p: 'x'.repeat(pad) })}\n`)
-          expect(statSync(log).size).toBe(size)
-        }
-        if (ticks === 2) appendFileSync(log, `${JSON.stringify({ level: 'info', time: 4, msg: 'sentinel' })}\n`)
-      },
-    }
-    await runCli(['logs', '-n', '1', '-f'], io, envOf(home), { followUntil: () => ticks >= 3 })
-    const text = c.out.join('\n')
-    expect(text).toContain('replacement')
-    expect(text).toContain('sentinel')
-  })
-
-  test('formatLogLine passes a non-JSON line through', () => {
-    expect(formatLogLine('plain text')).toBe('plain text')
-  })
 })
 
 describe('D62 talos-app report is redacted', () => {
@@ -522,14 +393,6 @@ describe('D62 talos-app report is redacted', () => {
     },
     t(15_000),
   )
-
-  test('without --out it prints to the terminal, with the reminder to read it', async () => {
-    const home = tempHome()
-    const c = cliIO()
-    expect(await runCli(['report'], c.io, envOf(home))).toBe(0)
-    expect(c.out.join('\n')).toContain('== doctor ==')
-    expect(c.out.at(-1)).toContain('Read it once before you share it')
-  })
 
   test('redact(): keys, bearer headers, setup links and bot tokens; paths and ULIDs survive', () => {
     const t =

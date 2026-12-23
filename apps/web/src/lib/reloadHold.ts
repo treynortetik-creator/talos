@@ -42,6 +42,18 @@ export function releaseAllAcks(): void {
   ackHolds.clear()
 }
 
+// Edits not saved yet that only a mounted screen holds, some behind another tab of it, where no text field shows them. Unlike
+// holdReload there is no cap: they wait for the owner, however long that takes, and only an automatic reload waits for them.
+const unsaved = new Set<symbol>()
+/** Marks unsaved edits until the returned function is called (saved, dropped, or the screen is gone). */
+export function holdUnsaved(): () => void {
+  const key = Symbol('unsaved')
+  unsaved.add(key)
+  return () => void unsaved.delete(key)
+}
+/** A mounted screen holds edits the owner has not saved. */
+export const unsavedEdits = (): boolean => unsaved.size > 0
+
 // Media that plays aloud (the message player's element, Drive's): a reply being listened to is not idle, however long the owner
 // has not touched the screen, and a reload would cut it off and iOS would not start it again without a tap.
 const media = new Set<HTMLMediaElement>()
@@ -82,6 +94,7 @@ export function resetReloadHolds(): void {
   media.clear()
   speaking.clear()
   reading.clear()
+  unsaved.clear()
   releaseAllAcks()
   reloadHolds.setState({ holds: 0 })
 }

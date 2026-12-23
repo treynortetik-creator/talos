@@ -16,6 +16,7 @@ extension Supervisor {
     // (from the tick after the message is first seen; the quiet counts from that first read)
     let out = l.mainWatch.wantsPaneOutput ? host.lastOutputAt() : nil
     l.mainWatch.observe(status: status, paneOutputAt: out, awakeNow: awake)
+    if status == nil, let over = takenOverBridgeStatus(l) { l.mainWatch.observeTakenOver(over, awakeNow: awake) }
     let relay = l.mainWatch.relayDown(awakeNow: awake)
     let notReading = l.mainWatch.notReading(awakeNow: awake) != nil
     // the pane's rows and the end of Main's transcript, only while a message waits and its stall is still to be told (or is up)
@@ -27,7 +28,7 @@ extension Supervisor {
     unstickTick(&l, awake: awake)
     missedTurnTick(&l, awake: awake)
     let stalled = l.mainWatch.stalled()
-    settle(relay.down ? .relayUnreachable(relay.closeCode) : nil, key: "relay", launch: &l)
+    settle(relay.down ? .relayUnreachable(relay.closeCode, relay.trouble, takenOver: relay.takenOver) : nil, key: "relay", launch: &l)
     settle(notReading ? .notReading : nil, key: "unseen", launch: &l)
     settle(stalled.map { .stalled($0, l.mainWatch.unstick) }, key: "stall", launch: &l)
   }
@@ -71,7 +72,7 @@ extension Supervisor {
       l.notifiedScreens.remove(key)
       return
     }
-    if let n = needsYou, Self.watchKey(n) == key, n != alarm { needsYou = alarm }  // a newer close code
+    if let n = needsYou, Self.watchKey(n) == key, n != alarm { needsYou = alarm }  // a newer close code or reason
     guard needsYou == nil else { return }
     if l.notifiedScreens.contains(key) { needsYou = alarm } else { raiseNeedsYou(alarm, key: key, launch: &l) }
   }

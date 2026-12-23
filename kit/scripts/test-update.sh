@@ -19,6 +19,8 @@
 # 11  R2-6 hook reconcile (add, rename, remove, owner-edited), R2-8 down re-run byte-exact, R2-9 non-guard hooks never exit 2
 # 12  app merge (conflict stops, clean merge goes), relay skew only prints, newest three releases kept
 # 13  the installed Chronos is refreshed when its copy differs from the checkout (not when current, uninstalled, mid-run or foreign; options kept; a failed refresh keeps the update)
+#     (test-update-undo.sh: what a failed update puts back in the agent folder)
+# 14  several agent folders on one kit; a stop by signal while one is brought along: its undo always runs to the end
 unset PYTHONDONTWRITEBYTECODE      # run the way an owner's machine does: a stray .pyc in a staged release would change its content hash
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -838,6 +840,8 @@ outA="$(runtty -- "$(BIN)" update --agent "$A" --source "$SRC14" 2>&1)"; rcA=$?;
 out="$(runtty -- "$(BIN)" update --agent "$B" --source "$SRC14" 2>&1)"; rc=$?
 { [ "$rc" = 4 ] && <<<"$out" grep -qi 'undoing it failed' && ! <<<"$out" grep -q 'as it was'; } && ok "R2-3: a catch-up whose undo fails exits 4 (HALF) and does not claim the folder is as it was" || no "R2-3: failed undo reported as success (rc=$rc)" "$out"
 
+. "$HERE/_test-update-folders.sh"      # `talos-update folders`, and a stop while a folder is brought along
+
 # ================================================================ 13. the update refreshes the installed Chronos when its copy differs from the checkout
 # A tiny "app" repo whose apps/chronos holds the real bin lib ui hooks examples, the real refresh-live.sh and a STUB install.sh that logs
 # (and copies those folders like the real one, unless it is told to fail before its copy); the live copy, the tick plist, the record and the
@@ -886,7 +890,7 @@ live_current(){ for d in $CHD; do diff -rq -x __pycache__ "$CH/mine/apps/chronos
 ownerline(){ <<<"$out" grep -i '^The scheduler '; }
 LOGF="$XDG_CONFIG_HOME/talos/chronos-refresh.log"      # where the refresh writes the detail the owner's one line leaves out
 LA='The scheduler was updated too.'
-LB(){ printf "The scheduler wasn't updated this time (%s). It'll try again on the next update." "$1"; }
+LB(){ local w=soon; [ "$1" != "couldn't read its settings" ] || w="on the next update"; printf "The scheduler wasn't updated this time (%s). It'll try again %s." "$1" "$w"; }
 LC(){ printf "The scheduler didn't finish updating (%s). Your Talos update is fine. Details: %s." "$1" "$LOGF"; }
 chron_world 1 1; due0="$(cd "$CH/mine" && CHRONOS_NOW=2026-10-05T09:30 python3 apps/chronos/bin/chronos due)"; out="$(chron_upd)"; rc=$?
 { [ "$rc" = 0 ] && [ "$(installs)" = 1 ] && grep -qx 'install --copy --quiet' "$CH_LOG" && [ "$(ownerline)" = "$LA" ] && [ "$(cur)" = "releases/$V2" ] && live_current; } \

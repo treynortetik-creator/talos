@@ -1,7 +1,10 @@
 // A button that answers for the owner works once it has been in view, uncovered and still for ARM_MS; the owner's own scrolling
 // does not count as moving. So a tap already on its way never lands on something the owner has not read. Nothing shows it and
 // nothing is queued. The wait is a clock check made at the press, never a timer that a background tab may not run.
+// Enter and Space count only while the owner can read the button, else its card comes into view (inSight.ts).
 // HostChip uses the press rule; AnswerButton uses both halves; the thread uses the places to keep a waiting card still.
+
+import { bringIntoSight, inSight } from './inSight.ts'
 
 export const ARM_MS = 600
 /** The clock the wait is measured on. Its own object, so that a test can move it without moving anything else's. */
@@ -23,9 +26,9 @@ const MOVE_PX = 8
 /**
  * The press rule. `ready` says which wait was over `lag` ms ago, when the press was made: the time it started, or null while the
  * button was not armed. A pointer press counts only when that was the same, finished wait at pointerdown and at click; a keyboard or screen-reader click
- * (detail 0) when it is finished at click.
+ * (detail 0) when it is finished at click. `button`: the one whose keys have to be pressed in sight of it.
  */
-export function pressRule(ready: (lag: number) => number | null) {
+export function pressRule(ready: (lag: number) => number | null, button?: () => HTMLElement | null) {
   let down: number | null = null
   return {
     down(e: { timeStamp: number }) {
@@ -37,9 +40,18 @@ export function pressRule(ready: (lag: number) => number | null) {
       const now = ready(armClock.lag(e))
       return now !== null && (e.detail === 0 || pressed === now)
     },
-    /** Enter and Space on a button that is not armed make no click at all. */
-    key(e: { key: string; timeStamp: number; preventDefault: () => void }) {
-      if ((e.key === 'Enter' || e.key === ' ') && ready(armClock.lag(e)) === null) e.preventDefault()
+    /**
+     * Enter and Space on a button that is not armed, or out of sight, make no click at all, and neither does a key that is held down.
+     * Only keys on the button itself: a screen reader and Switch Control click it, and Enter in a field of the card sends the form.
+     */
+    key(e: { key: string; repeat: boolean; timeStamp: number; preventDefault: () => void }) {
+      if (e.key !== 'Enter' && e.key !== ' ') return
+      const el = button?.()
+      const hidden = el && !inSight(el)
+      if (hidden || e.repeat || ready(armClock.lag(e)) === null) e.preventDefault()
+      if (!hidden) return
+      bringIntoSight(el)
+      sweepPlaces(true)
     },
   }
 }
@@ -59,8 +71,19 @@ type Place = {
   covered: boolean
 }
 
-/** `passed`: the owner went on past it with Jump, so the thread no longer keeps it in place. */
-export type Placed = { el: HTMLElement; since: number; fresh: boolean; passed: boolean; at: Place }
+/**
+ * `at`: the place its moves are measured from. `seen`: where it was at the last look, and `still`: since when it has been there.
+ * `passed`: the owner went on past it with Jump, so the thread no longer keeps it in place.
+ */
+export type Placed = {
+  el: HTMLElement
+  since: number
+  fresh: boolean
+  passed: boolean
+  at: Place
+  seen: Place
+  still: number
+}
 
 const placed = new Set<Placed>()
 
@@ -114,9 +137,20 @@ function shiftOf(before: Place, now: Place, ours: boolean): number {
   return Math.abs(unexplained) < Math.abs(moved) ? unexplained : moved
 }
 
+/**
+ * A button that has stayed in one place for ARM_MS is measured from there. Without this, the few pixels a card slides as it
+ * appears would count for as long as it is on screen, and the next shift of half a pixel would make it wait again.
+ */
+function settle(unit: Placed) {
+  if (armClock.now() - unit.still >= ARM_MS) unit.at = unit.seen
+}
+
 function look(unit: Placed, ours: boolean) {
+  settle(unit)
   const before = unit.at
   const now = placeOf(unit.el)
+  if (now.top !== unit.seen.top || now.left !== unit.seen.left) unit.still = armClock.now()
+  unit.seen = now
   if (now.view !== before.view) viewChanged = armClock.now()
   const keyboard = armClock.now() - viewChanged < KEYBOARD_MS // only for the wait: the thread is never scrolled back for it
   unit.fresh = false
@@ -148,6 +182,7 @@ export function heldShift(box: HTMLElement): number | null {
   const view = box.getBoundingClientRect()
   let held: Placed | undefined
   for (const unit of placed) {
+    settle(unit)
     const { fresh, passed, at } = unit
     if (fresh || passed || !at.drawn || at.top >= view.bottom || at.bottom <= view.top || !box.contains(unit.el))
       continue
@@ -211,7 +246,9 @@ function watch(): () => void {
 
 /** Start the wait for a button that has just appeared and keep watching its place. */
 export function placeButton(el: HTMLElement): { unit: Placed; remove: () => void } {
-  const unit: Placed = { el, since: armClock.now(), fresh: true, passed: false, at: placeOf(el) }
+  const at = placeOf(el)
+  const now = armClock.now()
+  const unit: Placed = { el, since: now, fresh: true, passed: false, at, seen: at, still: now }
   placed.add(unit)
   unwatch ??= watch()
   return {

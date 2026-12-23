@@ -1,6 +1,7 @@
 # Sourced by the root install.sh (step 4): whose Chronos is on this Mac, and so what the kit may do to it.
 # The kit's record (~/.config/talos/chronos-dir) names the Chronos Talos set up:
-#   - this clone's apps/chronos: Talos's own and current, nothing to install again (CHRONOS_ADD=0);
+#   - this clone's apps/chronos: Talos's own and current, nothing to install again (CHRONOS_ADD=0), unless its launchd timer is not on
+#     this Mac (a Mac restored from a copy): then the timer is installed again, but never one the owner took out (chronos_timer_restore_due);
 #   - the clone an older kit made (~/.local/share/talos/chronos): Talos's own, moved to apps/chronos (config and jobs kept) when nobody
 #     changed it. A changed one is never moved: it is left as it is and the owner is told once (apps/chronos/old-clone.sh decides, for
 #     this file, kit/install.sh and apps/chronos/refresh-live.sh alike);
@@ -73,6 +74,102 @@ chronos_timer_needs_enable() {
   # already on (the owner turned it on by hand, as the installer's words say): the marker has done its job
   if systemctl --user is-enabled chronos-tick.timer >/dev/null 2>&1; then rm -f "$HOME/.chronos/timer-deferred"; return 1; fi
 }
+# The Mac's timer: a config and a record can come back with a copy of the owner's folders while the launchd file does not.
+# chronos_timer_missing: 0 on a Mac with no tick file in LaunchAgents.
+chronos_timer_missing() {
+  local p="${CHRONOS_LAUNCHAGENTS_DIR:-$HOME/Library/LaunchAgents}/io.github.chronos.tick.plist"
+  [ "$(uname -s)" = Darwin ] && [ ! -e "$p" ] && [ ! -L "$p" ]
+}
+# chronos_timer_kept_out: prints why a missing timer is the owner's choice, or returns 1 when nothing says so. It is one when
+#   - Chronos's uninstaller took it out (apps/chronos/uninstall.sh leaves ~/.chronos/timer-removed; its installer removes that file),
+#   - the tick is turned off in launchd (launchctl disable), or
+#   - something else of the owner's starts the tick: another file in LaunchAgents, or a line in the crontab.
+# launchctl and crontab answer for the real login, so with a pretend HOME (apps/chronos/launchd-guard.sh) they are not asked.
+chronos_timer_kept_out() {
+  local ag="${CHRONOS_LAUNCHAGENTS_DIR:-$HOME/Library/LaunchAgents}" f g
+  if [ -e "$HOME/.chronos/timer-removed" ]; then echo "it was taken out with Chronos's uninstaller"; return 0; fi
+  for f in "$ag"/*.plist; do
+    case "${f##*/}" in io.github.chronos.*) continue ;; esac
+    if [ -f "$f" ] && grep -q 'chronos-tick\.sh' "$f" 2>/dev/null; then echo "your own $f runs the scheduler"; return 0; fi
+  done
+  g="$(dirname "${BASH_SOURCE[0]}")/../../apps/chronos/launchd-guard.sh"
+  if [ -f "$g" ] && . "$g" && chronos_launchd_refused; then return 1; fi
+  # (read whole, never `grep -q` at the end of a pipe: under pipefail an early exit there would read as "no")
+  if [ -n "$(crontab -l 2>/dev/null | grep -v '^[[:space:]]*#' | grep 'chronos-tick\.sh')" ]; then echo "your crontab runs the scheduler"; return 0; fi
+  if [ -n "$(launchctl print-disabled "gui/$(id -u)" 2>/dev/null | grep -E '"io\.github\.chronos\.tick" => (disabled|true)')" ]; then
+    echo "it is turned off in launchd"; return 0
+  fi
+  return 1
+}
+# A run that puts back only the timer leaves the empty file ~/.chronos/timer-restoring until launchd has the tick. Chronos's installer writes the
+# timer's file before it loads it, so after a kill or a power cut in between the file alone would look like a finished install. (The marker of
+# install-chronos-marker.sh is not used for this: it has the next run register Talos's jobs too, also one the owner deleted.)
+# chronos_timer_unfinished: 0 on a Mac while that file is there.
+chronos_timer_unfinished() { [ "$(uname -s)" = Darwin ] && [ -e "$HOME/.chronos/timer-restoring" ]; }
+# chronos_timer_note: leaves the file; sets TIMER_NOTE_NEW=1 when it was not there before
+chronos_timer_note() {
+  TIMER_NOTE_NEW=0
+  [ ! -e "$HOME/.chronos/timer-restoring" ] || return 0
+  if ( umask 077; mkdir -p "$HOME/.chronos" && : > "$HOME/.chronos/timer-restoring" ) 2>/dev/null; then TIMER_NOTE_NEW=1
+  else say "   (could not write $HOME/.chronos/timer-restoring: if this run is cut short, use ./install.sh --reinstall-chronos to put the timer back)"; fi
+}
+# chronos_timer_restore_due: 0 when the timer is missing, or a run that put it back did not finish, and nothing says the owner wants it so
+chronos_timer_restore_due() { { chronos_timer_missing || chronos_timer_unfinished; } && ! chronos_timer_kept_out >/dev/null; }
+# chronos_timer_kept_out_words WHY: what the owner is told when the timer stays out
+chronos_timer_kept_out_words() {
+  case "$1" in
+    your\ *) echo "Chronos: its background timer is not on this Mac and $1, so Talos did not add a second one. To use Talos's own timer: remove yours, then ./install.sh --reinstall-chronos" ;;
+    *turned\ off*) echo "Chronos: its background timer is not on this Mac and $1, so Talos left it out and scheduled jobs do not run by themselves. To put it back: launchctl enable gui/$(id -u)/io.github.chronos.tick, then ./install.sh --reinstall-chronos" ;;
+    *) echo "Chronos: its background timer is not on this Mac ($1), so Talos left it out and scheduled jobs do not run by themselves. To put it back: ./install.sh --reinstall-chronos" ;;
+  esac
+}
+
+# What a run that puts the timer back may say about the owner's jobs is read from the jobs list itself, before and after: other parts of the
+# same run can change it (a new agent folder gets Talos's missing jobs, and so do --full-access-jobs and the memory search's setup).
+# chronos_jobs_snapshot: prints the jobs list as one line, [[id, on or off, fingerprint of the rest], ...]; [] for no list, ? when it cannot be read.
+chronos_jobs_snapshot() {
+  python3 - "${CHRONOS_CONFIG:-$HOME/.config/chronos/config.json}" 2>/dev/null <<'PYEOF' || echo '?'
+import hashlib, json, os, sys
+with open(sys.argv[1], encoding="utf-8") as fh:
+    path = os.path.expanduser(str(json.load(fh).get("jobs_file") or "~/.config/chronos/jobs.json"))
+jobs = []
+if os.path.lexists(path):
+    with open(path, encoding="utf-8") as fh:
+        jobs = json.load(fh)
+if not isinstance(jobs, list) or not all(isinstance(j, dict) for j in jobs):
+    sys.exit(1)
+def row(j):
+    rest = {k: v for k, v in j.items() if k not in ("enabled", "updated")}   # "updated" is only the date of the last save
+    return [str(j.get("id")), bool(j.get("enabled")), hashlib.sha256(json.dumps(rest, sort_keys=True).encode()).hexdigest()[:16]]
+print(json.dumps(sorted(row(j) for j in jobs)))
+PYEOF
+}
+# chronos_jobs_words BEFORE: what became of the jobs since that snapshot, in words. "As they were" only when both lists were read and are the same.
+chronos_jobs_words() {
+  python3 - "${1:-?}" "$(chronos_jobs_snapshot)" 2>/dev/null <<'PYEOF' || echo "your jobs list could not be compared with the one before this run, so look at which jobs are on (SETUP.md, step 9.1)"
+import json, re, sys
+before, after = (json.loads(a) for a in sys.argv[1:3])   # "?" is no JSON: nothing is claimed
+if before == after:
+    print("your jobs are as they were")
+    sys.exit(0)
+was, now = ({r[0]: r[1:] for r in rows} for rows in (before, after))
+name = lambda i: re.sub(r"[^A-Za-z0-9_.-]", "?", i)
+both = [i for i in now if i in was]
+said = [
+    ("added", ["%s (%s)" % (name(i), "on" if now[i][0] else "off") for i in now if i not in was]),
+    ("turned on", [name(i) for i in both if now[i][0] and not was[i][0]]),
+    ("turned off", [name(i) for i in both if was[i][0] and not now[i][0]]),
+    ("changed", [name(i) for i in both if was[i][1] != now[i][1]]),
+    ("removed", [name(i) for i in was if i not in now]),
+]
+said = ["%s: %s" % (what, ", ".join(ids)) for what, ids in said if ids]
+if not said:
+    sys.exit(1)
+rest = "; your other jobs are as they were" if any(was[i] == now[i] for i in both) else ""
+print("the jobs list changed in this run (%s)%s" % ("; ".join(said), rest))
+PYEOF
+}
+
 # chronos_no_load_asked: 0 when --no-load is among the kit flags given (the owner wants the files written and nothing started)
 chronos_no_load_asked() {
   local _a
@@ -80,17 +177,25 @@ chronos_no_load_asked() {
   return 1
 }
 
-# Needs: CHRONOS, REPO, KIT_ARGS, KIT_CHRONOS_ONLY, KARGS, and the installer's `say` and `fail`. Sets: _rec, CHRONOS_ADD, CHRONOS_FOREIGN.
+# Needs: CHRONOS, REPO, KIT_ARGS, KIT_CHRONOS_ONLY, KARGS, and the installer's `say` and `fail`. Sets: _rec, CHRONOS_ADD, CHRONOS_FOREIGN,
+# CHRONOS_TIMER_BACK (1: this run puts the missing or unfinished timer back), CHRONOS_JOBS_BEFORE (the jobs list before that) and CHRONOS_TIMER_OUT (why a missing timer stays out).
 chronos_scope() {
   local _a _explicit=0 _whose _path=0 _vendor _st=""
-  CHRONOS_ADD="$CHRONOS"; CHRONOS_FOREIGN=0; CHRONOS_KEPT=0; CHRONOS_UNKNOWN=0
+  CHRONOS_ADD="$CHRONOS"; CHRONOS_FOREIGN=0; CHRONOS_KEPT=0; CHRONOS_UNKNOWN=0; CHRONOS_TIMER_BACK=0; CHRONOS_JOBS_BEFORE=""; CHRONOS_TIMER_OUT=""
   _rec="$(cat "${XDG_CONFIG_HOME:-$HOME/.config}/talos/chronos-dir" 2>/dev/null || true)"
   for _a in ${KIT_ARGS[@]+"${KIT_ARGS[@]}"}; do case "$_a" in --reinstall-chronos|--chronos-path) _explicit=1 ;; esac; [ "$_a" != --chronos-path ] || _path=1; done
   if [ "$CHRONOS" = 1 ] && [ -f "${CHRONOS_CONFIG:-$HOME/.config/chronos/config.json}" ]; then
     if [ "$_rec" = "$REPO/apps/chronos" ]; then
       if chronos_marker_present; then :   # Talos's own, not finished: its installer runs again
       elif chronos_timer_needs_enable && ! chronos_no_load_asked; then :   # Linux: the timer's files are written and systemd answers now: it runs again, and turns it on
-      else CHRONOS_ADD=0; fi   # a rerun changes nothing
+      elif chronos_timer_restore_due; then CHRONOS_TIMER_BACK=1; CHRONOS_JOBS_BEFORE="$(chronos_jobs_snapshot)"   # a Mac restored from a copy: its installer writes the timer again, --no-load or not
+      else
+        CHRONOS_ADD=0   # a rerun changes nothing
+        if [ "$_explicit" != 1 ] && chronos_timer_missing; then
+          CHRONOS_TIMER_OUT="$(chronos_timer_kept_out)" || true
+          say "   $(chronos_timer_kept_out_words "$CHRONOS_TIMER_OUT")"
+        fi
+      fi
     elif chronos_record_is_ours "$_rec" "$REPO/apps/chronos" "${TALOS_VENDOR_DIR:-$HOME/.local/share/talos}/chronos"; then   # moves to this copy ...
       # ... but only the clone an older kit made AND nobody changed (apps/chronos/old-clone.sh: the one rule, shared with kit/install.sh and
       # refresh-live.sh). A changed one is never moved, by any run; a folder that is gone has nothing to protect.
@@ -115,6 +220,8 @@ chronos_scope() {
   [ ${#KIT_CHRONOS_ONLY[@]} -gt 0 ] && fail 2 "this computer's Chronos $_whose, so Talos leaves it alone and ${KIT_CHRONOS_ONLY[*]} would change it. To let Talos take it over (it moves to this clone's copy; its config and jobs are kept), add --reinstall-chronos. Nothing was changed."
   say "   Chronos: this computer's Chronos $_whose, so Talos left it alone (no jobs registered, none turned on, no session hook)."
   say "   To let Talos take it over (it moves to this clone's copy; its config and jobs are kept): ./install.sh --reinstall-chronos"
+  # (only the missing file is looked at: launchd is never asked about a Chronos that is not Talos's)
+  if chronos_timer_missing; then say "   Its background timer is not on this Mac. If you set this Mac up from a copy of your folders, its scheduled jobs do not run by themselves until that command puts the timer back."; fi
 }
 
 # chronos_not_moved_yet: 0 after a run that meant to add Chronos while the record still names the old clone (the move was refused: a job was
@@ -133,6 +240,11 @@ chronos_closing_line() {
   elif chronos_not_moved_yet; then echo "not moved yet: a scheduled job was running (or it could not be checked). Run ./install.sh again when it has finished"
   elif [ "$CHRONOS_FOREIGN" = 1 ]; then echo "left alone: this computer's Chronos is not Talos's, so no jobs were added to it. ./install.sh --reinstall-chronos moves it to this clone's copy (config and jobs kept)"
   elif [ "$CHRONOS" = 1 ] && chronos_marker_present; then echo "not added: the agent is complete but the scheduler is not in place yet. ./install.sh (the same command, again) finishes it; $(chronos_log_path) says what stopped it (SETUP.md, step 9.1)"
+  elif [ "$CHRONOS" = 1 ] && [ -n "${CHRONOS_TIMER_OUT:-}" ]; then echo "its background timer is not on this Mac, and Talos left it so: $CHRONOS_TIMER_OUT (step 4 above says how to change that)"
+  elif [ "$CHRONOS" = 1 ] && [ "${CHRONOS_TIMER_BACK:-0}" = 1 ] && [ "${DRY:-0}" = 1 ]; then
+    if chronos_timer_missing; then echo "its background timer is not on this Mac; it would be put back"; else echo "its background timer is not finished; it would be put back"; fi
+  elif [ "$CHRONOS" = 1 ] && [ "${CHRONOS_TIMER_BACK:-0}" = 1 ] && chronos_no_load_asked; then echo "its background timer's files are written again, not started (--no-load); $(chronos_jobs_words "${CHRONOS_JOBS_BEFORE:-}")"
+  elif [ "$CHRONOS" = 1 ] && [ "${CHRONOS_TIMER_BACK:-0}" = 1 ]; then echo "installed; its background timer is back on this Mac; $(chronos_jobs_words "${CHRONOS_JOBS_BEFORE:-}")"
   elif [ "$CHRONOS" = 1 ]; then echo 'installed; its jobs are off until you enable them (SETUP.md, step 9.1)'
   else echo 'not with this install (--no-chronos, a switch for the tests); ./install.sh adds it (SETUP.md, step 9.1)'; fi
 }

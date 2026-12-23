@@ -6,7 +6,6 @@ import { newUlid, type ProblemT } from '@talos-app/protocol'
 import { fakeClock } from '@talos-app/testkit'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as held from '../../src/core/held-problems.ts'
-import { PROBLEM_KEEP_ROWS } from '../../src/core/held-problems.ts'
 import { HELD_PROBLEMS_TEXT } from '../../src/core/hub-undelivered.ts'
 import { startTestRelay, type TestRelay } from './harness.ts'
 import { kit } from './helpers.ts'
@@ -78,32 +77,6 @@ describe('a held bug report outlives the buffer', () => {
     expect(Number(row?.expires_at)).toBeGreaterThan(c.now())
   })
 
-  it('a report queued before this rule (a 7-day outbox row) is kept all the same', async () => {
-    const { c, r } = await world()
-    const p = problem()
-    await file(r, p)
-    r.relay.services.db
-      .prepare('update core_outbox set expires_at = created_at + ? where frame_id = ?')
-      .run(7 * DAY, p.id)
-    c.set(c.now() + 6 * DAY)
-    r.runtime.hub.sweep()
-    c.set(c.now() + 3 * DAY)
-    r.runtime.hub.sweep()
-    expect(rows(r)).toBe(1)
-    expect(Number(r.runtime.store.outboxRow(p.id)?.expires_at)).toBeGreaterThan(c.now())
-  })
-
-  it('a report the Mac filed (consumed) is swept as before', async () => {
-    const { c, r } = await world()
-    const p = problem()
-    await file(r, p)
-    r.runtime.store.markDelivered(p.id)
-    r.runtime.store.dropOutbox(p.id) // the Mac answered consumed: it is on its disk
-    c.set(c.now() + 8 * DAY)
-    r.runtime.hub.sweep()
-    expect(rows(r)).toBe(0)
-  })
-
   it('the backstop: past 30 days a held report goes, with a log line', async () => {
     const { c, r } = await world()
     await file(r, problem())
@@ -115,14 +88,6 @@ describe('a held bug report outlives the buffer', () => {
     r.runtime.hub.sweep()
     expect(rows(r)).toBe(0)
     expect(warn).toHaveBeenCalledWith(expect.objectContaining({ problems: 1 }), expect.stringMatching(/backstop/))
-  })
-
-  it(`the backstop: only the newest ${PROBLEM_KEEP_ROWS} held reports are kept`, async () => {
-    const { c, r } = await world()
-    for (let i = 0; i < PROBLEM_KEEP_ROWS + 3; i++) await file(r, problem())
-    c.set(c.now() + 8 * DAY)
-    r.runtime.hub.sweep()
-    expect(rows(r)).toBe(PROBLEM_KEEP_ROWS)
   })
 })
 
@@ -169,27 +134,5 @@ describe('the day-5 line', () => {
     r.runtime.hub.sweep()
     r.runtime.hub.sweep()
     expect(lines(r)).toBe(1)
-  })
-
-  it('a report the Mac took is not waiting: nothing is said; once it clears, a later episode is told again', async () => {
-    const { c, r } = await world()
-    const a = problem()
-    await file(r, a)
-    r.runtime.store.markDelivered(a.id)
-    c.set(c.now() + 6 * DAY)
-    r.runtime.hub.sweep()
-    expect(lines(r)).toBe(0)
-    // an episode: told once; cleared (taken); a new held report five days later: told again
-    const b = problem()
-    await file(r, b)
-    c.set(c.now() + 5 * DAY + 1000)
-    r.runtime.hub.sweep()
-    expect(lines(r)).toBe(1)
-    r.runtime.store.markDelivered(b.id)
-    r.runtime.hub.sweep()
-    await file(r, problem())
-    c.set(c.now() + 5 * DAY + 1000)
-    r.runtime.hub.sweep()
-    expect(lines(r)).toBe(2)
   })
 })

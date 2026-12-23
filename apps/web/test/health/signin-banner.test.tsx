@@ -14,7 +14,8 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-const GENERIC = 'Claude needs you to sign in on your computer: open Claude Code there and sign in.'
+const GENERIC =
+  'Claude needs you to sign in: use the sign-in card in this app. If there is no card, sign in to Claude on your computer.'
 
 function mount(features: string[]) {
   vi.stubGlobal(
@@ -60,19 +61,6 @@ describe('the sign-in banner', () => {
     await waitFor(() => expect(screen.getByTestId('signin-banner')).toBeTruthy())
     presence(undefined) // the bridge sent no state (a stale file): no banner
     await waitFor(() => expect(screen.queryByTestId('signin-banner')).toBeNull())
-  })
-
-  it("an older bridge's 'windows' or 'linux' reads as an unknown computer, and a Mac says nothing (its supervisor sends no state yet)", async () => {
-    for (const host of ['host/windows', 'host/linux']) {
-      const old = mount([host])
-      old.presence('signin')
-      await waitFor(() => expect(screen.getByTestId('signin-banner').textContent).toBe(GENERIC))
-      cleanup()
-    }
-    const mac = mount(['host/mac'])
-    mac.presence('signin')
-    await new Promise((r) => setTimeout(r, 50))
-    expect(screen.queryByTestId('signin-banner')).toBeNull()
   })
 
   it('only from a live bridge, and other states show nothing', async () => {

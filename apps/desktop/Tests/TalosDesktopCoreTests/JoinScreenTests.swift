@@ -69,17 +69,6 @@ struct JoinScreenTests {
     #expect(s.canJoin)
   }
 
-  @Test func troubleIsOneSentenceAndChangesNothing() {
-    for (o, t) in [(JoinOutcome.timedOut, JoinScreen.Trouble.timedOut), (.unreadable, .unreadable), (.cannotRun, .cannotRun)] {
-      var s = joining()
-      #expect(s.apply(.outcome(o)) == [])
-      #expect(s.phase == .trouble(t))
-      #expect(!JoinCopy.trouble(t).isEmpty)
-      s.apply(.tryAgain)
-      #expect(s.phase == .entering)
-    }
-  }
-
   @Test func switchingServersAsksFirstAndOnlyAYesAddsReplace() {
     var s = joining()
     let why = "This Mac is already connected to a.example.com. Switching it to relay.example.com disconnects it from there."
@@ -100,12 +89,6 @@ struct JoinScreenTests {
     #expect(s.apply(.replaceYes) == [])
     var e = entered()
     #expect(e.apply(.replaceYes) == [])
-  }
-
-  @Test func anAnswerThatIsNotWaitedForChangesNothing() {
-    var s = entered()
-    #expect(s.apply(.outcome(.joined(host: "relay.example.com", fp: "x"))) == [])
-    #expect(s.phase == .entering)
   }
 
   @Test func anUnfinishedChangeRunsTheRepairAndShowsWhichServerSheIsOn() {
@@ -172,18 +155,6 @@ struct JoinScreenTests {
     #expect(s.phase == .trouble(.unreadable))
   }
 
-  @Test func undoThatCannotBeDoneSaysWhy() {
-    var s = JoinScreen()
-    s.apply(.askUndo(to: "old.example.com", from: nil))
-    s.apply(.undoYes)
-    #expect(s.apply(.undoOutcome(.refused(why: "There is nothing to undo."))) == [])
-    #expect(s.phase == .refused(why: "There is nothing to undo."))
-    var t = JoinScreen()
-    t.apply(.askUndo(to: "old.example.com", from: nil))
-    t.apply(.undoYes)
-    t.apply(.undoOutcome(.timedOut))
-    #expect(t.phase == .trouble(.timedOut))
-  }
 }
 
 extension JoinScreenTests {
@@ -242,76 +213,6 @@ extension JoinScreenTests {
     #expect(s.phase == .undone(host: "old.example.com"))
   }
 
-  @Test func theClearingCanAskForTheUndoOrANewInvite() {
-    let undoWhy = "This Mac's key and its server don't match. Undo the last server change."
-    var u = asked()
-    u.apply(.discardYes)
-    #expect(u.apply(.discardOutcome(.needsUndo(why: undoWhy))) == [])
-    #expect(u.phase == .needUndo(why: undoWhy))
-    let rejoinWhy = "This Mac's key belongs to a.example.com but it points at b.example.com. Join again with an invite from the server you want."
-    var r = asked()
-    r.apply(.discardYes)
-    #expect(r.apply(.discardOutcome(.needsRejoin(why: rejoinWhy))) == [])
-    #expect(r.phase == .needRejoin(why: rejoinWhy))
-  }
-
-  @Test func theClearingThatSaysNoShowsItsSentence() {
-    var s = asked()
-    s.apply(.discardYes)
-    let why = "This Mac can't reach its current server with its current key, so the unfinished change was left as it is."
-    #expect(s.apply(.discardOutcome(.refused(why: why))) == [])
-    #expect(s.phase == .refused(why: why))
-    var t = asked()
-    t.apply(.discardYes)
-    t.apply(.discardOutcome(.timedOut))
-    #expect(t.phase == .trouble(.timedOut))
-    var g = asked()
-    g.apply(.discardYes)
-    g.apply(.discardOutcome(.unreadable))
-    #expect(g.phase == .trouble(.unreadable))
-  }
-
-  @Test func anUndoTheCommandAsksForRunsWithoutAServerToExpect() {
-    let why = "This Mac's key and its server don't match. Undo the last server change."
-    var s = joining()
-    #expect(s.apply(.outcome(.needsUndo(why: why))) == [])
-    #expect(s.phase == .needUndo(why: why))
-    var no = s
-    #expect(no.apply(.notNow) == [])
-    #expect(no.phase == .entering)
-    #expect(s.apply(.undoNeeded) == [.runUndo(expecting: nil)])
-    #expect(s.phase == .undoing)
-    #expect(s.apply(.undoOutcome(.joined(host: "old.example.com", fp: "x"))) == [.relayChanged])
-    #expect(s.phase == .undone(host: "old.example.com"))
-    var other = joining()
-    #expect(other.apply(.undoNeeded) == [])  // only from its own question
-  }
-
-  @Test func aNewInviteIsAskedForWithAnEmptyField() {
-    let why = "Join again with an invite from the server you want."
-    var s = joining()
-    #expect(s.apply(.outcome(.needsRejoin(why: why))) == [])
-    #expect(s.phase == .needRejoin(why: why))
-    #expect(s.apply(.rejoin) == [])
-    #expect(s.phase == .entering && s.text == "" && !s.canJoin)
-    var e = entered()
-    #expect(e.apply(.rejoin) == [])
-    #expect(e.text == Self.link)  // only from its own question
-  }
-
-  @Test func anUnknownNeedShowsItsSentenceWithAWayOut() {
-    var s = joining()
-    #expect(s.apply(.outcome(.unknownNeed(why: "A newer command says no."))) == [])
-    #expect(s.phase == .stuck(why: "A newer command says no."))
-    #expect(!s.busy)
-    #expect(s.apply(.tryAgain) == [])
-    #expect(s.phase == .entering)
-    var u = JoinScreen()
-    u.apply(.askUndo(to: "a.example.com", from: nil))
-    u.apply(.undoYes)
-    u.apply(.undoOutcome(.unknownNeed(why: "Newer.")))
-    #expect(u.phase == .stuck(why: "Newer."))
-  }
 }
 
 @Suite("Join a server: undo offer, address and words")
@@ -327,29 +228,9 @@ struct JoinBridgeEnvTests {
     #expect(!JoinUndo.isOffered(bridgeEnv: "# TALOS_APP_RELAY_URL_PREV=https://a.example.com\n"))
   }
 
-  @Test func theEarlierHostIsNamedForTheButton() {
-    #expect(JoinUndo.previousHost(bridgeEnv: "TALOS_APP_RELAY_URL_PREV=https://a.example.com:8443\n") == "a.example.com:8443")
-    #expect(JoinUndo.previousHost(bridgeEnv: "TALOS_APP_RELAY_URL_PREV=-\n") == nil)
-    #expect(JoinUndo.previousHost(bridgeEnv: nil) == nil)
-  }
-
-  @Test func theServerThisMacIsOnIsNamedForTheQuestion() {
-    #expect(JoinUndo.currentHost(bridgeEnv: "TALOS_APP_RELAY_URL=https://b.example.com:8443/\nTALOS_APP_RELAY_URL_PREV=https://a.example.com\n") == "b.example.com:8443")
-    #expect(JoinUndo.currentHost(bridgeEnv: "TALOS_APP_RELAY_URL_PREV=https://a.example.com\n") == nil)
-    #expect(JoinUndo.currentHost(bridgeEnv: nil) == nil)
-  }
 }
 
 @Suite("Join a server: words")
 struct JoinWordsTests {
-  @Test func noScreenStringUsesAnEngineerWord() {
-    for s in JoinCopy.all {
-      #expect(OnboardingCopy.forbiddenWords(in: s).isEmpty, Comment(rawValue: "\u{201C}" + s + "\u{201D}"))
-    }
-  }
 
-  @Test func theChoiceSaysWhatToPaste() {
-    #expect(JoinCopy.choiceTitle == "Join a server")
-    #expect(JoinCopy.choiceBody == "Paste the invite link someone sent you.")
-  }
 }

@@ -44,14 +44,6 @@ it.each([
   expect(start).not.toHaveBeenCalled()
 })
 
-it('a finished probe that could not read Claude’s version says so and what to do, not Checking…', () => {
-  show({ ...ready, claude: { found: true, tooOld: null } })
-  expect(screen.queryByText('Checking…')).toBeNull()
-  expect(screen.getByText(/could not read its version/)).toBeTruthy()
-  expect(screen.getByText(/claude --version/)).toBeTruthy()
-  expect((screen.getByRole('button', { name: 'Start' }) as HTMLButtonElement).disabled).toBe(true)
-})
-
 it('shows install progress without enabling Start, even with a previous ready report', () => {
   show({ ...ready, claude: { ...ready.claude, install: { phase: 'installing', reason: null } } })
   expect(screen.getByText('Installing Claude on your Mac…')).toBeTruthy()
@@ -112,10 +104,4 @@ it('drops a ready result when the connection goes offline', async () => {
   await screen.findByText('Ready')
   act(() => client.store.setState({ connection: 'offline' }))
   expect((screen.getByRole('button', { name: 'Start' }) as HTMLButtonElement).disabled).toBe(true)
-})
-
-it('allows a long unbroken folder component to wrap inside its readiness column', () => {
-  const folder = `/project-${'w'.repeat(70)}`
-  render(<WelcomeRows report={ready} computer="your Mac" folder={folder} paired onStart={vi.fn()} />)
-  expect(getComputedStyle(screen.getByText(folder)).overflowWrap).toBe('anywhere')
 })

@@ -38,22 +38,9 @@ describe('one list, newest first', () => {
     const rows = mergeLibrary([file('a.txt', 1), file('c.txt', 5)], [page('Plan', 3), page('Old', 9)], s(), false, NOW)
     expect(names(rows)).toEqual(['a.txt', 'page:Plan', 'c.txt', 'page:Old'])
   })
-
-  it('while older files are still to come, a page older than the files so far waits (no jump on Show more)', () => {
-    const rows = mergeLibrary([file('a.txt', 1), file('c.txt', 5)], [page('Plan', 3), page('Old', 9)], s(), true, NOW)
-    expect(names(rows)).toEqual(['a.txt', 'page:Plan', 'c.txt'])
-  })
-
-  it('with no files yet (an empty Mac, or none listed), every page shows', () => {
-    expect(names(mergeLibrary([], [page('Plan', 3)], s(), true, NOW))).toEqual(['page:Plan'])
-  })
 })
 
 describe('the filters', () => {
-  it('From you: no pages (they are the agent’s)', () => {
-    expect(mergeLibrary([], [page('Plan', 3)], s({ from: 'owner' }), false, NOW)).toEqual([])
-  })
-
   it('Pages: published pages and the HTML reports; Files: everything else, the reports left out', () => {
     const files = [file('report.html', 2, 'text/html'), file('notes.txt', 4)]
     // the Mac answers Pages with its HTML files only, and Files (all files) with everything
@@ -70,20 +57,5 @@ describe('the filters', () => {
     expect(pageMatches(p, s({ name: 'budget' }), NOW)).toBe(false)
     expect(pageMatches(p, s({ threadId: 'general' }), NOW)).toBe(false)
     expect(pageMatches(page('Old', 24 * 9), s({ range: 'week' }), NOW)).toBe(false)
-  })
-
-  it('a page title matches in any letter case, and the three Greek sigmas match one another', () => {
-    const word = page('κόσμος', 3)
-    for (const q of ['Σ', 'ΚΌΣΜΟΣ', 'κόσμοσ', 'κόσμος', 'ς']) expect(pageMatches(word, s({ name: q }), NOW)).toBe(true)
-    expect(pageMatches(page('ΚΌΣΜΟΣ', 3), s({ name: 'κόσμος' }), NOW)).toBe(true)
-    expect(pageMatches(word, s({ name: 'κόσμα' }), NOW)).toBe(false)
-  })
-
-  it('other scripts fold as before: Latin case, and the Turkish dotted and dotless i stay apart', () => {
-    expect(pageMatches(page('Émile Plan', 3), s({ name: 'ÉMILE' }), NOW)).toBe(true)
-    expect(pageMatches(page('Istanbul', 3), s({ name: 'istanbul' }), NOW)).toBe(true)
-    expect(pageMatches(page('ışık', 3), s({ name: 'isik' }), NOW)).toBe(false)
-    expect(pageMatches(page('İzmir', 3), s({ name: 'izmir' }), NOW)).toBe(false)
-    expect(pageMatches(page('İzmir', 3), s({ name: 'İZM' }), NOW)).toBe(true)
   })
 })

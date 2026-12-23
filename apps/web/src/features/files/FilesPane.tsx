@@ -1,5 +1,5 @@
 // The Files pane: a look at the thread's folder on the Mac, which can add a file (FilesUpload.tsx) but never change one. A tree (folders open in place; a filter keeps the matches
-// in every folder listed so far) and a viewer: Markdown rendered, any other text with line numbers, an image previewed, a PDF opened in the page viewer, and
+// in every folder listed so far) and a viewer: Markdown rendered, any other text with line numbers, an image previewed, a PDF opened in the page viewer, a ZIP's files listed, a Word, Excel or PowerPoint file read as text and tables, and
 // anything else named for what it is. In the pane column the two sit side by side; in the phone's sheet one shows at a time.
 import { type AttachmentRefT, FILES_TEXT_CHUNK, FILES_TEXT_MAX, FILES_WORDING } from '@talos-app/protocol'
 import {
@@ -25,11 +25,14 @@ import { MediaStatus } from '../threads/MediaStatus.tsx'
 import { MD_TEXT } from '../threads/markdownViewerText.ts'
 import { mediaUrl, removedAfterDays, useMediaGate, useMediaSrc } from '../threads/media.ts'
 import { PdfPreview } from '../threads/PdfPreview.tsx'
+import { useLinkableThreads } from '../threads/ThreadMentionText.tsx'
 import { parseDelimited } from '../threads/textFile.ts'
 import { CodeView } from './CodeView.tsx'
 import { type FilesUploader, UploadBar, useFilesUpload } from './FilesUpload.tsx'
 import { MENTION_TEXT, mentionText } from './mention.ts'
-import { dirAt, FILES_TEXT, type FilesBrowser, type Row } from './useFilesBrowser.ts'
+import { OfficePreview } from './OfficePreview.tsx'
+import { allListed, dirAt, FILES_TEXT, type FilesBrowser, type Row } from './useFilesBrowser.ts'
+import { ZipView } from './ZipView.tsx'
 
 const isMarkdown = (path: string) => /\.(md|markdown|mdx)$/i.test(path)
 const delimiter = (path: string) => (/\.tsv$/i.test(path) ? '\t' : /\.csv$/i.test(path) ? ',' : null)
@@ -106,6 +109,7 @@ function Tree({
 }) {
   const list = useRef<HTMLDivElement>(null)
   const inRouter = useInRouterContext()
+  const threads = useLinkableThreads(b.threadId)
   const st = b.rootState
   if (!st || st.state === 'loading') return <p className="m-0 p-2 text-sm text-text-2">{FILES_TEXT.loading}</p>
   if (st.state === 'error')
@@ -143,7 +147,7 @@ function Tree({
     e.preventDefault()
   }
   const mention = (r: Row) => {
-    prefillComposer(b.threadId, mentionText(r.path), 'mention')
+    prefillComposer(b.threadId, mentionText(r.path, threads), 'mention')
     setAdded((a) => (a.includes(r.path) ? a : [...a, r.path]))
   }
   const activate = (r: Row) => (r.kind === 'dir' ? b.toggle(r.path) : void b.view(r.path))
@@ -158,7 +162,9 @@ function Tree({
         className={cn('min-h-0 flex-1 overflow-y-auto rounded-button', u.over === '' && 'outline-2 outline-focus')}
       >
         {rows.length === 0 ? (
-          <p className="m-0 p-2 text-sm text-text-2">{b.filter.trim() ? FILES_TEXT.noMatch : FILES_TEXT.empty}</p>
+          <p className="m-0 p-2 text-sm text-text-2">
+            {!b.filter.trim() ? FILES_TEXT.empty : allListed(b.dirs) ? FILES_TEXT.noMatch : FILES_TEXT.noMatchInOpened}
+          </p>
         ) : (
           <div ref={list} role="tree" aria-label={FILES_TEXT.title}>
             {rows.map((r, i) => {
@@ -396,6 +402,10 @@ function Viewer({ b, line }: { b: FilesBrowser; line?: number }) {
             <ImagePreview key={v.file.media.media_id} att={v.file.media} />
           ) : v.file.kind === 'pdf' && v.file.media ? (
             <PdfFile key={v.file.media.media_id} att={v.file.media} />
+          ) : v.file.kind === 'zip' && v.file.entries ? (
+            <ZipView key={`${v.path} ${v.file.mtime}`} entries={v.file.entries} more={v.file.more ?? 0} />
+          ) : v.file.kind === 'office' && v.file.media ? (
+            <OfficeFile key={v.file.media.media_id} att={v.file.media} />
           ) : (
             <p className="m-0 text-text-2">{v.file.message ?? FILES_TEXT.pick}</p>
           )}
@@ -553,11 +563,29 @@ function Breadcrumbs({ b, path }: { b: FilesBrowser; path: string }) {
 
 /** A PDF from the folder: probed like any attachment (a file the relay dropped comes back from the Mac, or says so with Retry), then opened in the page viewer. */
 function PdfFile({ att }: { att: AttachmentRefT }) {
-  const { state, retry, load, url } = useMediaGate(att, mediaUrl(att.media_id))
-  if (state === 'ready') return <PdfPreview url={url} id={att.media_id} name={att.name} size={att.size} />
+  const { state, relayFull, retry, load, url } = useMediaGate(att, mediaUrl(att.media_id))
+  if (state === 'ready') return <PdfPreview url={url} id={att.media_id} name={att.name} size={att.size} fill />
   if (state === 'checking') return <span role="status">Loading {att.name}…</span>
   return (
     <MediaStatus
+      relayFull={relayFull}
+      what={att.name}
+      state={state}
+      removedDays={removedAfterDays(att.media_id)}
+      onRetry={retry}
+      onLoad={load}
+    />
+  )
+}
+
+/** A Word, Excel or PowerPoint file, probed the same way, then read and drawn by the app itself. */
+function OfficeFile({ att }: { att: AttachmentRefT }) {
+  const { state, relayFull, retry, load, url } = useMediaGate(att, mediaUrl(att.media_id))
+  if (state === 'ready') return <OfficePreview url={url} name={att.name} size={att.size} />
+  if (state === 'checking') return <span role="status">Loading {att.name}…</span>
+  return (
+    <MediaStatus
+      relayFull={relayFull}
       what={att.name}
       state={state}
       removedDays={removedAfterDays(att.media_id)}
@@ -568,7 +596,7 @@ function PdfFile({ att }: { att: AttachmentRefT }) {
 }
 
 function ImagePreview({ att }: { att: AttachmentRefT }) {
-  const { src, onError, onLoad, state, retry } = useMediaSrc(att)
+  const { src, onError, onLoad, state, relayFull, retry } = useMediaSrc(att)
   return (
     <>
       {state !== 'removed' && (
@@ -582,7 +610,13 @@ function ImagePreview({ att }: { att: AttachmentRefT }) {
       )}
       {state !== 'ok' && (
         <div className="flex flex-wrap items-center gap-2">
-          <MediaStatus what={att.name} state={state} removedDays={removedAfterDays(att.media_id)} onRetry={retry} />
+          <MediaStatus
+            what={att.name}
+            relayFull={relayFull}
+            state={state}
+            removedDays={removedAfterDays(att.media_id)}
+            onRetry={retry}
+          />
           {state === 'fetching' && (
             <button type="button" onClick={retry} className="min-h-11 text-accent-text underline">
               Retry

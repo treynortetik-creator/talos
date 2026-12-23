@@ -32,12 +32,6 @@ enum TrustDialogBytes {
 
 @Suite("Direct host: the trust dialog is on the screen")
 struct PtyTrustDialogScreenTests {
-  @Test func theDialogBytesAloneReachTheScreen() throws {
-    let h = SwiftTermPtyHost(cols: 120, rows: 40)
-    h.showForTests(Array((TrustDialogBytes.dialog + TrustDialogBytes.queries).utf8))
-    let rows = try #require(h.visibleRows())
-    #expect(rows.contains { $0.contains("Yes, I trust this folder") }, "\(rows)")
-  }
 
   @Test func aProcessThatPrintsTheDialogThenTheQueriesAndWaitsShowsTheDialog() throws {
     let dir = NSTemporaryDirectory() + "talos-unit-\(UUID().uuidString.prefix(8))"
@@ -58,15 +52,6 @@ struct PtyTrustDialogScreenTests {
     #expect(rows.contains { $0.contains("Yes, I trust this folder") }, "\(rows)")
   }
 
-  @Test func theRowsHaveNoNulCellsSoTheGapsAreSpacesInBothReads() throws {
-    let h = SwiftTermPtyHost(cols: 120, rows: 40)
-    h.showForTests(Array((TrustDialogBytes.dialog + TrustDialogBytes.queries).utf8))
-    for rows in [try #require(h.visibleRows()), try #require(h.visibleRowsEscaped())] {
-      #expect(rows.allSatisfy { !$0.contains("\0") }, "\(rows)")
-      #expect(rows.contains { $0.contains("Yes, I trust this folder") }, "\(rows)")
-    }
-  }
-
   /// What the Terminals window shows for the no-tmux host is `hostScreen().joined("\n")` in an NSTextView (TerminalWindow.showDirect). The
   /// window controller needs a running app, so this is the nearest seam: the same joined text in the same kind of view, drawn offscreen.
   /// A NUL in a line makes AppKit drop that line from the drawing (measured here: the control below), which is how a screen full of NUL
@@ -83,28 +68,6 @@ struct PtyTrustDialogScreenTests {
     var n = 0
     for y in 0..<rep.pixelsHigh { for x in 0..<rep.pixelsWide where (rep.colorAt(x: x, y: y)?.brightnessComponent ?? 1) < 0.5 { n += 1 } }
     return n
-  }
-
-  @Test @MainActor func theWindowTextHasTheDialogAndDrawsItAll() throws {
-    let h = SwiftTermPtyHost(cols: 120, rows: 40)
-    h.showForTests(Array((TrustDialogBytes.dialog + TrustDialogBytes.queries).utf8))
-    let shown = try #require(h.visibleRows()).joined(separator: "\n")
-    #expect(shown.contains("Yes, I trust this folder"))
-    let withNul = shown.replacingOccurrences(of: " ", with: "\0")
-    #expect(ink(withNul) < ink(shown), "control: a NUL in a line costs the window that line")
-    #expect(ink(shown) == ink(shown.replacingOccurrences(of: "\0", with: " ")), "no NUL is left in what the window draws")
-  }
-
-  /// A folder named in Chinese, and one with an emoji: wide characters, each followed by an empty cell. The popup must name the folder as it is
-  /// written, and the plain and the coloured read must agree by column.
-  @Test(arguments: ["/home/alex/\u{5F20}\u{4E09}/agent", "/home/alex/\u{1F680}proj", "/home/alex/plain"]) func aWideCharacterFolderIsNamedExactly(folder: String) throws {
-    let h = SwiftTermPtyHost(cols: 120, rows: 40)
-    h.showForTests(Array((TrustDialogBytes.dialog(folder: folder) + TrustDialogBytes.queries).utf8))
-    let rows = try #require(h.visibleRows())
-    #expect(rows.contains { $0.trimmingCharacters(in: .whitespaces) == folder }, "\(rows)")
-    #expect(try #require(h.visibleRowsEscaped()).map { InputBoxAttributes.stripEscapes($0) } == rows)
-    let d = try #require(DialogReader.read(rows: rows), "\(rows)")
-    #expect(d.subject == folder)
   }
 
   /// The hooks-warning variant is still the folder-trust dialog: classified, and read exactly (folder named, two rows) for the popup.

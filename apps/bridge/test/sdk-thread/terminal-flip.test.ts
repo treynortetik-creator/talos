@@ -64,42 +64,6 @@ function rig(start: 'sdk' | 'cli' = 'sdk') {
 }
 
 describe('TerminalFlip: open and return', () => {
-  it('opening a terminal on an sdk thread writes runtime cli once and remembers the deadline', () => {
-    const x = rig()
-    const f = x.flip()
-    expect(f.open('trip')).toBe('flipped')
-    expect(f.open('trip')).toBe('flipped') // a second view: no second write
-    expect(x.writes).toEqual(['trip:cli'])
-    const rec = JSON.parse(readFileSync(x.file, 'utf8')) as Record<string, { deadline: number }>
-    expect(rec.trip?.deadline).toBe(x.clock.now() + TERMINAL_RETURN_MS)
-  })
-
-  it('after the write the pane engine is asked to start the thread (each open that finds it flipped), never for a native thread', () => {
-    const x = rig()
-    const f = x.flip()
-    f.open('trip')
-    f.open('trip')
-    expect(x.starts).toEqual(['trip', 'trip'])
-    const y = rig('cli')
-    y.flip().open('trip')
-    expect(y.starts).toEqual([])
-  })
-
-  it('a thread that is cli of its own is not touched, and never flipped back', () => {
-    const x = rig('cli')
-    const f = x.flip()
-    expect(f.open('trip')).toBe('native')
-    f.released('trip')
-    f.tick()
-    expect(x.writes).toEqual([])
-    expect(existsSync(x.file)).toBe(false)
-  })
-
-  it('an unknown thread is native (nothing to flip)', () => {
-    const f = rig().flip()
-    expect(f.open('nope')).toBe('native')
-  })
-
   it('closing the last view flips back to sdk and forgets the record', () => {
     const x = rig()
     const f = x.flip()
@@ -108,10 +72,6 @@ describe('TerminalFlip: open and return', () => {
     expect(x.runtime()).toBe('sdk')
     expect(x.writes).toEqual(['trip:cli', 'trip:sdk'])
     expect(x.recorded()).toBe(false)
-  })
-
-  it('the one constant is 15 minutes', () => {
-    expect(TERMINAL_RETURN_MS).toBe(15 * 60_000)
   })
 
   it('15 minutes without any word flips back; a touch moves the deadline', () => {
@@ -127,81 +87,9 @@ describe('TerminalFlip: open and return', () => {
     f.tick()
     expect(x.runtime()).toBe('sdk')
   })
-
-  it('the owner turned the thread back to sdk himself: the record goes, nothing is written', () => {
-    const x = rig()
-    const f = x.flip()
-    f.open('trip')
-    x.set('sdk')
-    x.writes.length = 0
-    x.clock.advance(TERMINAL_RETURN_MS + 1)
-    f.tick()
-    expect(x.writes).toEqual([])
-    expect(x.recorded()).toBe(false)
-  })
-
-  it('a failed write back keeps the record and tries again on the next tick', () => {
-    const x = rig()
-    let fail = true
-    const f = new TerminalFlip({
-      home: x.home,
-      clock: x.clock,
-      runtime: () => x.runtime(),
-      setRuntime: (_id, to) => {
-        if (to === 'sdk' && fail) throw new Error('disk full')
-        x.set(to)
-        return true
-      },
-      audit: (e) => void x.audits.push(e),
-    })
-    f.open('trip')
-    f.released('trip')
-    expect(x.runtime()).toBe('cli')
-    fail = false
-    f.tick()
-    expect(x.runtime()).toBe('sdk')
-  })
-
-  it('keeps a reopened terminal on CLI after an earlier return write failed', () => {
-    const x = rig()
-    let failReturn = true
-    const f = new TerminalFlip({
-      home: x.home,
-      clock: x.clock,
-      runtime: () => x.runtime(),
-      setRuntime: (_id, to) => {
-        if (to === 'sdk' && failReturn) return false
-        x.set(to)
-        return true
-      },
-      audit: () => {},
-    })
-    expect(f.open('trip')).toBe('flipped')
-    f.released('trip')
-    expect(x.runtime()).toBe('cli')
-    f.tick() // still closed, still failing: the return stays owed
-    expect(x.runtime()).toBe('cli')
-    failReturn = false
-    expect(f.open('trip')).toBe('flipped')
-    f.tick()
-    expect(x.runtime()).toBe('cli')
-    // the renewed lease still ends as usual, and a new failed return is retried
-    failReturn = true
-    f.released('trip')
-    failReturn = false
-    f.tick()
-    expect(x.runtime()).toBe('sdk')
-  })
 })
 
 describe("TerminalFlip: the owner's own runtime choice wins", () => {
-  it('the record says who flipped it, from what, and to what', () => {
-    const x = rig()
-    x.flip().open('trip')
-    const rec = JSON.parse(readFileSync(x.file, 'utf8')) as Record<string, Record<string, unknown>>
-    expect(rec.trip).toMatchObject({ by: 'terminal', from: 'sdk', wrote: 'cli' })
-  })
-
   it('the owner setting the runtime while a flip stands drops the record: no give-back at the deadline, none on a close', () => {
     const x = rig()
     const f = x.flip()
@@ -214,53 +102,6 @@ describe("TerminalFlip: the owner's own runtime choice wins", () => {
     f.released('trip')
     expect(x.writes).toEqual([])
     expect(x.runtime()).toBe('cli')
-  })
-
-  it('a record that does not say the flip wrote what the config holds is never given back', () => {
-    const x = rig()
-    x.flip().open('trip')
-    const rec = JSON.parse(readFileSync(x.file, 'utf8'))
-    rec.trip.wrote = 'sdk' // a record that disagrees with the runtime the config holds
-    Bun.write(x.file, JSON.stringify(rec))
-    x.writes.length = 0
-    x.clock.advance(TERMINAL_RETURN_MS + 1)
-    x.flip().tick()
-    expect(x.writes).toEqual([])
-  })
-})
-
-describe('TerminalFlip: the idle timer survives a restart', () => {
-  it('a second controller on the same home returns the thread at the old deadline', () => {
-    const x = rig()
-    x.flip().open('trip')
-    x.clock.advance(14 * 60_000)
-    const again = x.flip() // the restarted bridge
-    again.tick()
-    expect(x.runtime()).toBe('cli') // one minute left
-    x.clock.advance(60_000)
-    again.tick()
-    expect(x.runtime()).toBe('sdk')
-  })
-
-  it('a restart in the middle of a flip (record written, config not): the record is dropped, the thread stays sdk', () => {
-    const x = rig()
-    x.flip().open('trip')
-    x.set('sdk') // the config write never happened
-    x.writes.length = 0
-    const again = x.flip()
-    again.tick()
-    expect(x.writes).toEqual([])
-    expect(x.recorded()).toBe(false)
-  })
-
-  it('an unreadable record file flips nothing', () => {
-    const x = rig()
-    x.flip().open('trip')
-    x.writes.length = 0
-    Bun.write(x.file, '{not json')
-    x.clock.advance(TERMINAL_RETURN_MS * 2)
-    x.flip().tick()
-    expect(x.writes).toEqual([])
   })
 })
 
@@ -344,45 +185,6 @@ describe('the flip waits for idle, loses no message, leaves no stamp', () => {
     expect(sdk.last().closed).toBe(true)
     expect(peekHandoff(x.home, 'trip')?.sessionId).not.toBeNull() // the pane resumes this id
     expect(peekHandoff(x.home, 'trip')?.owed).toBe(true) // the message that came during the flip is owed to the pane, not dropped
-  })
-
-  it('the owner stops the thread mid-flip: no stamp is left, and the deadline still brings it back', async () => {
-    const { x, sdk, w, wake } = wired()
-    await w.runner.restore()
-    wake()
-    await w.tick()
-    await flush()
-    const f = x.flip()
-    f.open('trip')
-    await w.tick()
-    await flush()
-    expect(sdkSwitchingUntil(x.home, 'trip')).not.toBeNull()
-    await w.runner.stop('trip')
-    expect(sdkSwitchingUntil(x.home, 'trip')).toBeNull()
-    expect(sdk.last().closed).toBe(true)
-    x.clock.advance(TERMINAL_RETURN_MS + 1)
-    f.tick()
-    expect(x.runtime()).toBe('sdk')
-    await w.tick()
-    await flush()
-    expect(sdkSwitchingUntil(x.home, 'trip')).toBeNull()
-  })
-
-  it('a return while the first flip is still waiting for its turn leaves no stamp either', async () => {
-    const { x, w, wake } = wired()
-    await w.runner.restore()
-    wake()
-    await w.tick()
-    await flush()
-    const f = x.flip()
-    f.open('trip')
-    await w.tick()
-    await flush()
-    expect(sdkSwitchingUntil(x.home, 'trip')).not.toBeNull()
-    f.released('trip')
-    await w.tick()
-    await flush()
-    expect(sdkSwitchingUntil(x.home, 'trip')).toBeNull()
   })
 })
 

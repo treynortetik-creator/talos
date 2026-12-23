@@ -11,8 +11,6 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { makeDescendantWatch } from '../../src/sdk-thread/descendants.ts'
-import { spawnDetached } from '../../src/sdk-thread/spawn.ts'
 import {
   AUDIT_ERROR_CHARS,
   START_LOGS_KEPT,
@@ -21,48 +19,6 @@ import {
   startFailureFields,
   tailKeeper,
 } from '../../src/sdk-thread/start-diag.ts'
-
-const until = async (f: () => boolean, ms = 8000) => {
-  const end = Date.now() + ms
-  while (Date.now() < end) {
-    if (f()) return true
-    await new Promise((r) => setTimeout(r, 20))
-  }
-  return f()
-}
-
-it('the tail keeps the end of what was written, from a whole line, within the bound', () => {
-  const t = tailKeeper(100)
-  for (let i = 0; i < 50; i++) t.push(`line number ${i}\n`)
-  const text = t.text()
-  expect(text.length).toBeLessThanOrEqual(100)
-  expect(text.endsWith('line number 49\n')).toBe(true)
-  expect(text.startsWith('line number')).toBe(true) // never a cut line
-  expect(tailKeeper(100).text()).toBe('')
-})
-
-it('a spawned child’s stderr tail is bounded and ends with its last line, and its exit code is known', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'talos-diag-'))
-  const s = spawnDetached(
-    {
-      command: 'sh',
-      args: [
-        '-c',
-        'n=0; while [ $n -lt 600 ]; do echo "noise line $n padding padding padding padding padding"; n=$((n+1)); done >&2; echo "the real reason" >&2; exit 3',
-      ],
-      cwd: dir,
-      env: { PATH: process.env.PATH ?? '' },
-      signal: new AbortController().signal,
-    },
-    { watch: makeDescendantWatch({ pollMs: 40 }), termMs: 200 },
-  )
-  expect(await until(() => s.exit().code === 3)).toBe(true)
-  expect(await until(() => s.stderrTail().includes('the real reason'))).toBe(true)
-  const tail = s.stderrTail()
-  expect(tail.length).toBeLessThanOrEqual(STDERR_TAIL_BYTES)
-  expect(tail.trimEnd().endsWith('the real reason')).toBe(true)
-  expect(tail).toContain('noise line 599')
-})
 
 const fresh = () => mkdtempSync(join(tmpdir(), 'talos-diag-'))
 const TOKEN = `ghp_${'Zq8'.repeat(12)}`

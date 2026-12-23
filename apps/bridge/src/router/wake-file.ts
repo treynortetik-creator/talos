@@ -1,5 +1,6 @@
 // The thread's wake file, as the router writes it (a pure move out of router.ts, which has a size limit).
 import type { BridgeContext } from '../context.ts'
+import { originalId } from '../sent-again-id.ts'
 import { writeWake } from '../worker/files.ts'
 import type { WorkerStore } from '../worker/store.ts'
 
@@ -11,13 +12,15 @@ export function writeThreadWake(
   reason: 'message' | 'card_action',
   fleetIds: string[] = [],
 ) {
+  // a copy sent again is named by its original: the wake file takes plain ids only, and one it refuses stops the whole write, so the session would
+  // not be started for that copy nor for any other message waiting beside it
   // a message whose files are not in the thread's inbox yet is not named: its session could not read it (router/thread-offers.ts)
   const ids = [
     ...new Set([
       ...store
         .unclaimed(thread)
         .filter((r) => !r.held_files)
-        .map((r) => r.message_id),
+        .map((r) => originalId(r.message_id)),
       ...fleetIds,
     ]),
   ].slice(-50)

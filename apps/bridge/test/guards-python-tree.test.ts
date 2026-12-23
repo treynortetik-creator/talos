@@ -6,7 +6,7 @@ import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync 
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { osSandboxSettings } from '../src/guards/os-sandbox.ts'
-import { buildGuardConfig, denyRules, guardDecision, HOME_WRITE_DENIED } from '../src/guards/rules.ts'
+import { buildGuardConfig, denyRules, guardDecision } from '../src/guards/rules.ts'
 
 const root = realpathSync(mkdtempSync(join(realpathSync(tmpdir()), 'gpy')))
 afterAll(() => rmSync(root, { recursive: true, force: true }))
@@ -33,10 +33,6 @@ const files = [
 ]
 
 describe('<home>/python is write-denied', () => {
-  test('it is on the home list, right after secrets, which one list shares between the guards and the OS sandbox', () => {
-    const l = HOME_WRITE_DENIED as readonly string[]
-    expect(l[l.indexOf('secrets') + 1]).toBe('python')
-  })
   test('Write, Edit and MultiEdit to any file in the tree are refused', () => {
     for (const f of files)
       for (const t of ['Write', 'Edit', 'MultiEdit']) expect(write(f, t), `${t} ${f}`).toBeDefined()

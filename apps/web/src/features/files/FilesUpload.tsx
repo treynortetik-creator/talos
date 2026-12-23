@@ -2,11 +2,14 @@
 // path (POST /api/media, as an attachment does), then the Mac is asked to put it in a folder of the thread's folder: the
 // folder of the file on view, else the thread's folder itself; a drop on a folder row puts it in that folder. The Mac never
 // overwrites: a taken name comes back as "name (2).ext", and the line says so.
-import { FILES_PUT_FEATURE, FILES_PUT_MAX_BYTES } from '@talos-app/protocol'
+import { FILES_PUT_FEATURE, FILES_PUT_MAX_BYTES, type Host } from '@talos-app/protocol'
 import { type DragEvent, useEffect, useRef, useState } from 'react'
 import { TalosClientError, useTalos, useTalosClient } from '../../lib/client.ts'
+import { hostFrom } from '../../lib/hostWords.ts'
+import { UploadStalledError, uploadWithStallLimit } from '../../lib/uploadStall.ts'
 import { useFeature } from '../../lib/v2Client.ts'
 import { cn } from '../../ui/cn.ts'
+import { uploadFailureNote } from '../composer/uploadError.ts'
 import type { FilesBrowser } from './useFilesBrowser.ts'
 
 /** The longest file name the Mac takes (files.put's own limit). */
@@ -29,8 +32,20 @@ export const UPLOAD_TEXT = {
   offline: "Your Mac is offline, so files can't be put in its folders.",
 } as const
 
+/** Why the bytes did not go up: the client's or the relay's reason (no room, a limit, too big), else that they never got there. */
+const uploadWords = (e: unknown, host: Host | null): string =>
+  (e instanceof TalosClientError ? e.message : uploadFailureNote(e, host)) || UPLOAD_TEXT.relay
+
 const where = (dir: string) => (dir === '' ? UPLOAD_TEXT.root : dir)
 const dirOf = (path: string) => (path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '')
+
+/** Why a file can't be uploaded at all, known before anything is sent; null when it can. */
+function refusal(file: File): string | null {
+  if (file.size === 0) return `${file.name} is empty. Choose a file with content.`
+  if (file.name.length > NAME_MAX) return UPLOAD_TEXT.nameTooLong(`${file.name.slice(0, 40)}…`)
+  if (file.size > FILES_PUT_MAX_BYTES) return UPLOAD_TEXT.tooLarge(file.name)
+  return null
+}
 
 export type FilesUploader = {
   on: boolean
@@ -82,25 +97,27 @@ export function useFilesUpload(b: FilesBrowser): FilesUploader {
     let last: string | null = null
     const here = () => live.current === thread
     try {
-      for (const file of [...list]) {
-        if (file.size === 0) {
-          failed.push(`${file.name} is empty. Choose a file with content.`)
-          continue
-        }
-        if (file.name.length > NAME_MAX) {
-          failed.push(UPLOAD_TEXT.nameTooLong(`${file.name.slice(0, 40)}…`))
-          continue
-        }
-        if (file.size > FILES_PUT_MAX_BYTES) {
-          failed.push(UPLOAD_TEXT.tooLarge(file.name))
+      const files = [...list]
+      for (const [i, file] of files.entries()) {
+        const no = refusal(file)
+        if (no) {
+          failed.push(no)
           continue
         }
         if (here()) setLine({ text: UPLOAD_TEXT.sending(file.name), tone: 'ok' })
         let ref: Awaited<ReturnType<typeof client.uploadMedia>>
         try {
-          ref = await client.uploadMedia(file, { name: file.name })
+          ref = await uploadWithStallLimit(client, file, { name: file.name })
         } catch (e) {
-          failed.push(`${file.name}: ${e instanceof TalosClientError && e.message ? e.message : UPLOAD_TEXT.relay}`)
+          if (e instanceof UploadStalledError) {
+            // the link passes nothing: the files after this one would each wait as long, so the batch ends here
+            const rest = files.slice(i + 1)
+            failed.push(...rest.map(refusal).filter((no) => no !== null))
+            const unsent = [file, ...rest.filter((f) => refusal(f) === null)]
+            failed.push(`${unsent.map((f) => f.name).join(', ')}: ${e.message}`)
+            break
+          }
+          failed.push(`${file.name}: ${uploadWords(e, hostFrom(client.store.getState().presence.features))}`)
           continue
         }
         try {

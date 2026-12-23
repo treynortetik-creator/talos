@@ -5,7 +5,7 @@ import { type AttachmentRefT, newId } from '@talos-app/protocol'
 import { act, cleanup, render, screen } from '@testing-library/react'
 import type { ReactElement } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { FileChip, VideoAttachment } from '../../src/features/threads/Attachments.tsx'
+import { FileChip } from '../../src/features/threads/Attachments.tsx'
 import { ClientProvider, type TalosClient } from '../../src/lib/client.ts'
 
 const mk = (over: Partial<AttachmentRefT>): AttachmentRefT => ({
@@ -42,16 +42,5 @@ describe('download names keep an extension', () => {
   it('an html attachment named without an extension downloads as .html', async () => {
     await show(<FileChip att={mk({})} />)
     expect(screen.getByTestId('attachment-share').getAttribute('download')).toBe('WaterCooler Go full send (v2).html')
-  })
-
-  it('the undecodable-video fallback link also gets the extension', async () => {
-    await show(<VideoAttachment att={mk({ kind: 'video', mime: 'video/mp4', name: 'clip' })} />)
-    const v = document.querySelector('video') as HTMLVideoElement
-    Object.defineProperty(v, 'error', { value: { code: 4 } })
-    await act(async () => {
-      v.dispatchEvent(new Event('error'))
-    })
-    const link = screen.getByTestId('video-undecodable').querySelector('a') as HTMLAnchorElement
-    expect(link.getAttribute('download')).toBe('clip.mp4')
   })
 })

@@ -166,26 +166,64 @@ export function chunkLines(text: string, max: number): string[] {
   return out
 }
 
-/** Chronos sends a detail's prompt up to 64 KiB and its guard up to 16 KiB, then trims it (the guard with no flag). */
+/** Chronos sends a detail's prompt up to 64 KiB and its guard up to 16 KiB, then trims it. */
 export const PROMPT_LIMIT_BYTES = 64 * 1024
 export const GUARD_LIMIT_BYTES = 16 * 1024
 /**
- * Whether the base's prompt or guard was cut before it reached the card (#1763). The prompt carries Chronos's own flag; the guard has
- * none, so a guard that fills its limit (a cut can drop up to 3 bytes of a character) is treated as possibly cut.
+ * Whether the base's prompt or guard was cut before it reached the card (#1763). Both carry Chronos's own flag; an older
+ * Chronos sends none for the guard, so one that fills its limit (a cut can drop up to 3 bytes of a character) is then treated as
+ * possibly cut (#2140).
  */
-export function baseCuts(base: { prompt_truncated?: boolean | undefined; guard: string | null } | null | undefined): {
+export function baseCuts(
+  base:
+    | { prompt_truncated?: boolean | undefined; guard: string | null; guard_truncated?: boolean | undefined }
+    | null
+    | undefined,
+): {
   prompt: boolean
   guard: boolean
 } {
   return {
     prompt: base?.prompt_truncated === true,
-    guard: base?.guard != null && utf8Len(base.guard) >= GUARD_LIMIT_BYTES - 3,
+    guard: base?.guard != null && (base.guard_truncated ?? utf8Len(base.guard) >= GUARD_LIMIT_BYTES - 3),
   }
 }
 export const PROMPT_CUT_NOTE =
   'The prompt is longer than 64 KiB: only its first 64 KiB reach this card, so the end is not shown. Read the end of it at the Mac before approving.'
+/** The guard was cut: Chronos said so (#2140). */
 export const GUARD_CUT_NOTE =
+  'The standing rules are longer than 16 KiB: at most their first 16 KiB reach this card, so the end is not shown. Approving covers all of them. Read the end of them at the Mac before approving.'
+/** The guard fills the limit and an older Chronos does not say whether it was cut. */
+export const GUARD_MAYBE_CUT_NOTE =
   'The standing rules are 16 KiB or longer: only the first 16 KiB reach this card, so the end may not be shown. Read the end of them at the Mac before approving.'
+
+const LEFT_RULES_HEAD = 'Approved rules not matched in the first 16 KiB (removed, moved, or past the cut):'
+/** The body's list of those rules is held to about this many UTF-8 bytes, and one rule to this many characters. */
+const LEFT_RULES_BYTES_MAX = 2048
+const LEFT_RULE_MAX = 400
+/**
+ * The approved rules a comparison with cut rules leaves out (#2140). Nothing on the card can tell a removed one from one past the
+ * cut, so the owner sees their text: `short` for the body, `whole` for Details, `bounded` when the two differ. Null when there are none.
+ */
+export function leftRules(left: readonly string[]): { short: string; whole: string; bounded: boolean } | null {
+  const rules = left.filter((l) => l.trim() !== '')
+  if (rules.length === 0) return null
+  const whole = [LEFT_RULES_HEAD, ...rules.map((l) => `  ${l}`)].join('\n')
+  const shown: string[] = []
+  let used = 0
+  let clipped = false
+  for (const l of rules) {
+    const row = l.length > LEFT_RULE_MAX ? `  ${clipUnits(l, LEFT_RULE_MAX)}…` : `  ${l}`
+    used += utf8Len(row) + 1
+    if (used > LEFT_RULES_BYTES_MAX) break // the first always fits: a character is at most 3 bytes a unit
+    shown.push(row)
+    clipped ||= l.length > LEFT_RULE_MAX
+  }
+  const more = rules.length - shown.length
+  if (more === 0 && !clipped) return { short: whole, whole, bounded: false }
+  const note = more > 0 ? `… and ${more} more (full list below)` : '(full list below)'
+  return { short: [LEFT_RULES_HEAD, ...shown, note].join('\n'), whole, bounded: true }
+}
 
 /** True when the app clipped this job's tool list on the way in (200 tools, 200 characters each): a tool past the cut is not on the card. */
 export function toolListCut(s: { permissions: ScheduleT['permissions']; allowed_tools: readonly string[] }): boolean {
@@ -203,7 +241,7 @@ export const CARD_FIELDS_MAX = 12
 /** All Details fields together are held to this many JSON-encoded UTF-8 bytes, so the whole card passes the 256 KiB frame limit. */
 export const DETAILS_JSON_BYTES_MAX = 180_000
 /** Fields each part may use at most; the prompt gets whatever the others leave (1 + 4 + 2 + 5 = 12). */
-const PART_FIELDS = { tools_full: 4, meta_full: 2, guard_full: 2, prompt_full: 6 } as const
+const PART_FIELDS = { tools_full: 4, triggers_full: 1, meta_full: 2, guard_full: 2, prompt_full: 6 } as const
 const CUT_NOTE = '… cut here: the rest is on the Mac'
 const PIECE_CHARS = 19_000
 
@@ -237,16 +275,22 @@ export function detailFields(
   deps: {
     words: PermissionWords
     diff: (before: string, after: string) => string
+    /** The approved rules against the ones on disk, and in whole any approved rules that comparison leaves out. */
+    guardText: string
+    /** The body lists only some of the approved rules left out: the whole list goes below even when the body is not cut (#2140). */
+    guardBounded: boolean
     toolsBounded: boolean
     /** The body points to the tool list below although no tool changed (the "As" row clips it). */
     toolsPointer?: boolean
     /** The Heartbeat rows and the whole meta, as the body shows them (null when the job has none). */
     metaText: string | null
+    /** The job's event triggers as the body lists them ('' when it has none, or the card does not list them). */
+    triggersText: string
     /** JSON bytes all Details fields may use together, and how many field slots are free. */
     budget: { bytes: number; slots: number }
   },
 ): { fields: CardT['fields']; cutParts: string[] } {
-  const { words, diff, toolsBounded, toolsPointer, metaText, budget } = deps
+  const { words, diff, guardText, guardBounded, toolsBounded, toolsPointer, metaText, triggersText, budget } = deps
   const base = opts.base
   const cuts = baseCuts(base)
   const fields: CardT['fields'] = []
@@ -316,6 +360,7 @@ export function detailFields(
         ? { permissions: change.draft.permissions, allowed_tools: change.draft.allowed_tools }
         : base?.schedule
   const addAfterTools = () => {
+    add('triggers_full', 'Event triggers', triggersText)
     // the Heartbeat rows and meta (a heartbeat's program is approved with the job) come ahead of the guard and prompt
     if (metaText) add('meta_full', 'Heartbeat and meta (full)', metaText)
   }
@@ -351,12 +396,13 @@ export function detailFields(
     const name = (l: string) => (cutParts.includes(l) ? undefined : cutParts.push(l))
     if (cuts.guard) name('Standing rules (first 16 KiB)')
     if (cuts.prompt && base?.schedule.kind !== 'command') name(`Prompt ${approved ? 'changes ' : ''}(first 64 KiB)`)
-    if (base && cut) {
+    if (base && (cut || guardBounded))
       add(
         'guard_full',
         cuts.guard ? 'Standing rules (first 16 KiB)' : 'Standing rules (full)',
-        approved ? diff(approved.guard ?? '', base.guard ?? '') : (base.guard ?? ''),
+        approved ? guardText : (base.guard ?? ''),
       )
+    if (base && cut) {
       if (base.schedule.kind !== 'command') {
         const pl = cuts.prompt ? 'first 64 KiB' : 'full'
         if (!approved) add('prompt_full', `Prompt (${pl})`, base.prompt)

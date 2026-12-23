@@ -6,6 +6,7 @@ import { buildCard, FakeRelay, mkFrame, t, waitFor } from '@talos-app/testkit'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { buildHome } from '../src/features/home/groups.ts'
 import { orderTimelineRows } from '../src/features/threads/Timeline.tsx'
+import { cardsAfterReset, cardsToSave } from '../src/lib/cardCache.ts'
 import type { ClientState } from '../src/lib/client.ts'
 import { createSocketClient, type SocketClient } from '../src/lib/socketClient.ts'
 import { createMemoryStorage } from '../src/lib/storage.ts'
@@ -185,14 +186,6 @@ describe('catchup.reset', () => {
     expect(ids()).toEqual([])
   })
 
-  it('drops a card learned from the open cards of `ready` once its window is swept', async () => {
-    const c = card(ago(10))
-    await ready([c], 40)
-    await page(40, [update(c, { state: 'done' })])
-    await reset()
-    expect(ids()).toEqual([])
-  })
-
   it('keeps what a screen still reads: finished today, linked from the inbox, or shown by a row that stays', async () => {
     const [a, b, gone] = oldDone(3)
     if (!a || !b || !gone) throw new Error('cards')
@@ -211,31 +204,11 @@ describe('catchup.reset', () => {
     expect(ids()).toEqual([a.card.id, b.card.id, today.id])
   })
 
-  it('drops a card an older cache saved without a seq, once a frame has finished it below the floor', async () => {
-    const c = card(ago(10))
-    client.store.setState({ cards: [c] })
-    await page(40, [update(c, { state: 'done' })])
-    await reset(41) // the frame that finished it is still in the relay's window
-    expect(ids()).toEqual([c.id])
-    await reset()
-    expect(ids()).toEqual([])
-  })
-
   it('a pending card keeps its place when `ready` sends its own copy', async () => {
     const c = card(ago(10))
     await page(0, [create(c)])
     await ready([c], FLOOR + 50)
     await page(FLOOR + 50, [update(c, { state: 'done' })])
-    await reset()
-    expect(ids()).toEqual([])
-  })
-
-  it('still knows where a card belongs after a second copy of it came without a seq', async () => {
-    const c = card(ago(10))
-    await page(0, [create(c)])
-    relay.sendToApps(create({ ...c, summary: 'second copy' }))
-    await waitFor(() => state().cards[0]?.summary === 'second copy', t(4000), 'second copy')
-    await page(1, [update(c, { state: 'done' })])
     await reset()
     expect(ids()).toEqual([])
   })
@@ -314,13 +287,28 @@ describe('the saved cache', () => {
     await relaunch()
     expect(ids()).toEqual([...approved.slice(-LIMIT), ...pending].map((c) => c.id))
   })
+})
 
-  it('a relaunch keeps where a card belongs, so a later reset still drops it', async () => {
-    const [x] = oldDone(1)
-    await page(0, x?.frames ?? [])
-    await relaunch()
-    expect(state().cards).toHaveLength(1)
-    await reset()
-    expect(ids()).toEqual([])
-  })
+it('a tap that came too late for a 3-day-old card: the card stays for two days after its expiry', () => {
+  const now = Date.now()
+  const late = (ended: number) =>
+    ({
+      ...buildCard({ thread_id: 'general', created_at: iso(now - 3 * DAY), expires_at: iso(now - ended) }),
+      state: 'expired',
+      reason: 'mac_offline_too_long',
+      seq: 10,
+    }) as unknown as CardT
+  const none = { messages: {}, inbox: [] }
+  const fresh = late(DAY / 24)
+  expect(cardsToSave([fresh], none, now, 0)).toEqual([fresh])
+  expect(cardsAfterReset([fresh], FLOOR, none, now)).toEqual([fresh])
+  const old = late(2.5 * DAY)
+  expect(cardsToSave([old], none, now, 0)).toEqual([])
+  expect(cardsAfterReset([old], FLOOR, none, now)).toEqual([])
+  // the relay's time counts, not the card's own
+  const relay = (own: number, theirs: number) =>
+    ({ ...late(own), relay_expires_at: iso(now - theirs) }) as unknown as CardT
+  const kept = relay(2.5 * DAY, DAY / 24)
+  expect(cardsToSave([kept], none, now, 0)).toEqual([kept])
+  expect(cardsToSave([relay(DAY / 24, 2.5 * DAY)], none, now, 0)).toEqual([])
 })

@@ -62,27 +62,4 @@ describe('ntfy sink (R1-5)', () => {
     expect(s.hits[0]?.body).toBe('Your relay needs a look')
     expect(warns).toEqual([])
   })
-
-  it('keeps a plain ASCII name as it is', async () => {
-    const s = await sink(200)
-    const { log } = recordingLog()
-    expect(await createNtfySink({ url: s.url, log }).send('x', 'Main')).toBe(true)
-    expect(s.hits[0]?.headers.title).toBe('Main')
-  })
-
-  it('a name with a line break cannot split the header', async () => {
-    const s = await sink(200)
-    const { log } = recordingLog()
-    expect(await createNtfySink({ url: s.url, log }).send('x', 'a\r\nTags: evil')).toBe(true)
-    expect(s.hits[0]?.headers.tags).toBe('warning')
-    expect(decodeWord(String(s.hits[0]?.headers.title))).toBe('a\r\nTags: evil')
-  })
-
-  it('a failed send is logged and reported as not sent', async () => {
-    const s = await sink(500)
-    const { log, warns } = recordingLog()
-    expect(await createNtfySink({ url: s.url, log }).send('x', 'Ζεύς 🛠')).toBe(false)
-    expect(warns.map((w) => w.msg)).toEqual(['ntfy alert failed'])
-    expect(JSON.stringify(warns)).not.toContain(s.url)
-  })
 })

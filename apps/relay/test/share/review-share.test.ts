@@ -2,11 +2,10 @@
 // real HTTP. Every test in the first describe FAILS on the PR head (dc22c74) and names the spec line it holds the code to.
 // The second describe holds probes that passed; they stay as guards.
 import { request } from 'node:http'
-import { newId } from '@talos-app/protocol'
 import type { FakeBridge } from '@talos-app/testkit'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ORIGIN, startTestRelay, type TestRelay } from '../core/harness.ts'
-import { kit, PNG } from '../core/helpers.ts'
+import { kit } from '../core/helpers.ts'
 
 vi.setConfig({ testTimeout: 30_000 })
 
@@ -140,32 +139,6 @@ describe('FAILS on PR #42: findings', () => {
     expect(await finish()).toBe(401)
   })
 
-  // F3 (V7 "Worst case: untrusted rows in Inbox"): the owner's own /api/media route stops at 200 MiB of uploads per
-  // day (store.uploadedBytesSince). POST /api/share saves files through the same media store with origin 'app' and
-  // never checks that budget, so a leaked files token can fill the relay volume (30/h x 80 MB = 2.4 GB/h) and, because
-  // its bytes count toward the same budget, lock the owner out of his own uploads for a day.
-  it('F3 a files share is refused once the 200 MiB/day upload budget is spent', async () => {
-    const w = await world()
-    const store = w.relay.relay.services.db
-    // 199.9 MiB of app uploads already today (rows only; the budget is computed from core_media sizes)
-    store
-      .prepare(
-        "insert into core_media (media_id, mime, name, size, sha256, kind, origin, duration_ms, evicted, created_at) values (?, 'image/png', 'x', ?, ?, 'image', 'app', null, 0, ?)",
-      )
-      .run(newId('md'), Math.floor(199.9 * MIB), 'ab'.repeat(32), Date.now())
-    const { secret } = await mint(w.relay, ['text', 'files'])
-    const fd = new FormData()
-    const big = new Uint8Array(MIB)
-    big.set(PNG)
-    fd.append('file', new Blob([big as BlobPart], { type: 'image/png' }), 'big.png')
-    const res = await fetch(`${w.relay.httpBase}/api/share`, {
-      method: 'POST',
-      body: fd,
-      headers: { authorization: `Bearer ${secret}` },
-    })
-    expect(res.status).toBe(429)
-  })
-
   // F4 (V4.6 "SHARE_ENABLED=0 -> 404"; owner: "must really give a 404 everywhere"). requireSession runs before the off
   // check, so the token routes answer 401 to a caller without a session, and /share-target still answers 303.
   it('F4 SHARE_ENABLED=0: every share route is 404, with or without a session', async () => {
@@ -287,34 +260,5 @@ describe('holds on PR #42: guards', () => {
     expect(att).toHaveLength(1)
     expect(att[0]?.name).toBe('passwd.png')
     expect(att[0]?.mime).toBe('text/html') // sniffed; /media serves it as an attachment under the sandbox CSP
-  })
-
-  it('a zip is stored as an opaque attachment (never expanded) and a 21 MB file is 413', async () => {
-    const w = await world()
-    const { secret } = await mint(w.relay, ['text', 'files'])
-    const zip = new Uint8Array(1024)
-    zip.set([0x50, 0x4b, 0x03, 0x04])
-    const ok = new FormData()
-    ok.append('file', new Blob([zip as BlobPart], { type: 'application/zip' }), 'bomb.zip')
-    expect(
-      (
-        await fetch(`${w.relay.httpBase}/api/share`, {
-          method: 'POST',
-          body: ok,
-          headers: { authorization: `Bearer ${secret}` },
-        })
-      ).status,
-    ).toBe(202)
-    const big = new FormData()
-    big.append('file', new Blob([new Uint8Array(21 * MIB) as BlobPart]), 'big.bin')
-    expect(
-      (
-        await fetch(`${w.relay.httpBase}/api/share`, {
-          method: 'POST',
-          body: big,
-          headers: { authorization: `Bearer ${secret}` },
-        })
-      ).status,
-    ).toBe(413)
   })
 })

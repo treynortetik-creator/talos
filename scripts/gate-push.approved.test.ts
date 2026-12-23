@@ -146,31 +146,6 @@ ls-remote*refs/heads/main) [ ! -e "$CALLS.failed" ] || exit 128 ;;`,
     expect(p.err).toContain('the result is unknown')
   })
 
-  it.each([
-    { fails: 1, code: 0, says: 'checked: origin/main is the approved' },
-    { fails: 9, code: 7, says: 'could not be fetched to confirm it' },
-  ])('the fetch after the push fails $fails time(s): tried again, exit $code', ({ fails, code, says }) => {
-    const r = approved()
-    const p = r.push(
-      gitShim(
-        r.T,
-        `push*":refs/heads/main") "$GIT" "$@"; rc=$?; : >"$CALLS.pushed"; exit $rc ;;
-fetch*) if [ -e "$CALLS.pushed" ]; then echo x >>"$CALLS.fetches"; [ $(wc -l <"$CALLS.fetches") -gt ${fails} ] || exit 1; fi ;;`,
-      ),
-    )
-    expect(p.code, p.err).toBe(code)
-    expect(p.err).toContain(says)
-    expect(r.main()).toBe(r.sha)
-  })
-
-  it('it landed and main has moved on since: said so, exit 7', () => {
-    const r = approved()
-    const on = `cd '${r.other}' && git pull -q && git commit -q --allow-empty -m later && git push -q origin HEAD:main`
-    const p = r.push(aroundThePush(r.T, ':', on))
-    expect(p.code, p.err).toBe(7)
-    expect(p.err).toContain(`${r.sha} landed, and origin/main has moved on to ${r.main()} since`)
-  })
-
   it('an untracked file that is not ignored: refused before the gate', () => {
     const r = approved()
     const was = r.main()

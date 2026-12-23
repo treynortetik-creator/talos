@@ -10,7 +10,7 @@ reply that is still owed.
 ROLES (argv[1])
   save   PreCompact: write <state>/compaction-carry.md. Contents, each only if there is something to say:
            - recent corrections, newest first, capped (a line saying how many older ones did not fit when the cap cuts): entries of
-             .learnings/LEARNINGS.md (and a root LEARNINGS.md) dated in the last 3 days, as a `## date` section or a one-line bullet
+             .learnings/LEARNINGS.md (and a root LEARNINGS.md) dated in the last 3 days (or tomorrow, after a move west across midnight), as a `## date` section or a one-line bullet
              that starts with a date, and this project's own auto memories of `type: feedback` changed in the last 3 days;
            - an open hands-free window (minutes left);
            - a note that a chat reply was owed for THIS session.
@@ -278,7 +278,8 @@ def feedback_memories(days):
 
 def corrections():
     today = datetime.date.fromtimestamp(time.time())     # calendar days, not 24 h steps: a DST day is 23 or 25 hours long
-    days = {(today - datetime.timedelta(days=i)).isoformat() for i in range(CORR_DAYS)}
+    # -1 is tomorrow: an entry written after midnight carries that date once the Mac has moved west to the day before (#2204)
+    days = {(today - datetime.timedelta(days=i)).isoformat() for i in range(-1, CORR_DAYS)}
     items = []                                  # (day, mtime, position, text); newest first after the sort
     pos = 0
     for rel in LEARNINGS:

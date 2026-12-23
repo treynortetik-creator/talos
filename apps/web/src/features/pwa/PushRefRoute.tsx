@@ -1,6 +1,6 @@
 import { ThreadId } from '@talos-app/protocol'
 import { useEffect, useRef, useState } from 'react'
-import { useNavigate, useParams } from 'react-router'
+import { useLocation, useNavigate, useParams } from 'react-router'
 import { createHttp, HttpError } from '../../lib/http.ts'
 import { Button } from '../../ui/index.ts'
 import { onAppFront } from '../auth/reread.ts'
@@ -23,12 +23,27 @@ const isNo = (e: unknown) => e instanceof HttpError && (e.status === 404 || e.st
  */
 export function PushRefRoute() {
   const { ref = '' } = useParams()
-  return <OpenRef key={ref} pushRef={ref} />
+  const { pathname } = useLocation()
+  /**
+   * A new tap on the same notification starts over, also when the way out was taken and this page is only still up. The router may
+   * not tell: such a tap adds a history entry with no key (main.tsx), so its location looks the same as the first tap's.
+   */
+  const [tap, setTap] = useState(0)
+  useEffect(() => {
+    const again = () => {
+      if (window.location.pathname === pathname) setTap((n) => n + 1)
+    }
+    window.addEventListener('popstate', again)
+    return () => window.removeEventListener('popstate', again)
+  }, [pathname])
+  return <OpenRef key={`${tap} ${ref}`} pushRef={ref} />
 }
 
 function OpenRef({ pushRef }: { pushRef: string }) {
   const nav = useNavigate()
   const [trouble, setTrouble] = useState(false)
+  /** The way out was taken: nothing is asked any more, so the page does not say it keeps trying. The button stays. */
+  const [left, setLeft] = useState(false)
   /** Ends the asking. The way out calls it itself: this page stays up until the thread list's code has loaded. */
   const stop = useRef(() => {})
 
@@ -90,7 +105,7 @@ function OpenRef({ pushRef }: { pushRef: string }) {
     <div className="flex flex-col items-start gap-3 p-6 text-text-2">
       <p className="m-0">Opening…</p>
       <div role="status">
-        {trouble && (
+        {trouble && !left && (
           <p className="m-0">
             Talos couldn't open this thread yet. Check your internet connection. Talos keeps trying while this page is
             open.
@@ -102,6 +117,7 @@ function OpenRef({ pushRef }: { pushRef: string }) {
           variant="ghost"
           onClick={() => {
             stop.current()
+            setLeft(true)
             nav('/threads', { replace: true })
           }}
         >

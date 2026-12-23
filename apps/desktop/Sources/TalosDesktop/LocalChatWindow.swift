@@ -180,6 +180,11 @@ extension WebController {
     configure(relay: nil)
   }
 
+  /// Reads the server's address again while there is none: it can be set from outside the app (`talos-app init`) after launch.
+  func findRelay() {
+    if !hasRelay, let r = refreshRelay?() { configure(relay: r) }
+  }
+
   func showLocalChat() {
     if let r = refreshRelay?() {
       configure(relay: r)

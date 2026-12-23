@@ -11,12 +11,13 @@ import Foundation
 /// - a pointer click (`detail` above 0) needs a human mouse release, a press needs a press, a release a release;
 /// - a click made by the keyboard (`detail` 0) needs a human key press or release whose Enter or Space the page has just seen as a
 ///   key event of its own; a click with no such key event before it (an Accessibility press) is refused, whatever stamps are fresh;
-/// - an Enter or Space key event needs a human key stamp of its own phase and key code.
+/// - an Enter or Space key event needs a human key stamp of its own phase and key code. A Space whose target is a text box
+///   (`TEXT_BOX`: a textarea or an `<input type="text">`) always passes: there it only types a space and never presses a button.
 /// A human stamp is spent by the click it allowed, and a key stamp ends with the key event's own turn of the event loop, so an
 /// event that comes later never rides it. After each event of a request the window asks the script to answer its token
 /// (`__talosGuardAck`): the app is told "handled" after every drop of that token was reported, never before.
 ///
-/// The text between the `begin` and `end` markers is what the window injects, and what apps/web/test/protected-input.test.ts runs.
+/// The text between the `begin` and `end` markers is what the window injects, and what apps/web/test/protected-input.test.tsx runs.
 public enum ProtectedInputScript {
   /// Name of the content world and of the script message handler.
   public static let worldName = "talos-input-guard"
@@ -29,6 +30,7 @@ public enum ProtectedInputScript {
       const REQUIRE_TRUSTED = true;
       const FRESH_MS = 700;
       const PROTECTED = '[data-talos-protected]';
+      const TEXT_BOX = 'textarea, input[type="text"], input:not([type])';
       const DOWN = ['leftMouseDown', 'rightMouseDown', 'otherMouseDown'];
       const UP = ['leftMouseUp', 'rightMouseUp', 'otherMouseUp'];
       const KEY_NAME = { 36: 'Enter', 76: 'Enter', 49: ' ' };
@@ -75,6 +77,7 @@ public enum ProtectedInputScript {
           s.keySeen = true;
           setTimeout(() => { if (stamp === s) stamp = null; }, 0);
         }
+        if (name === ' ' && e.target && e.target.matches && e.target.matches(TEXT_BOX)) return;
         guard(e);
       };
       for (const t of ['click', 'auxclick', 'dblclick', 'mousedown', 'mouseup', 'pointerdown', 'pointerup', 'submit'])

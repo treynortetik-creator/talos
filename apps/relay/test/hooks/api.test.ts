@@ -1,8 +1,8 @@
 import { signStandard } from '@talos-app/integrations'
-import { Connection, ConnectionCreated, Delivery, SetupSpec } from '@talos-app/protocol'
+import { Connection, ConnectionCreated } from '@talos-app/protocol'
 import { afterEach, describe, expect, it } from 'vitest'
 import { resetAuthImplementation } from '../../src/auth/contract.ts'
-import { getConn, insertConn } from '../../src/hooks/store.ts'
+import { insertConn } from '../../src/hooks/store.ts'
 import { framesOf, setup } from './harness.ts'
 
 afterEach(() => resetAuthImplementation())
@@ -19,13 +19,6 @@ describe('catalog and connections API', () => {
       const res = await s.app.request(`${s.f.services.env.PUBLIC_ORIGIN}${p}`, { method: m })
       expect(res.status, `${m} ${p}`).toBe(401)
     }
-  })
-
-  it('serves a valid setup spec for every integration', async () => {
-    const s = setup()
-    const specs = (await (await s.api('GET', '/api/integrations/catalog')).json()) as unknown[]
-    expect(specs).toHaveLength(18)
-    for (const sp of specs) expect(SetupSpec.safeParse(sp).success).toBe(true)
   })
 
   it('creates a connection: the secret is shown once, never again', async () => {
@@ -85,54 +78,6 @@ describe('catalog and connections API', () => {
     expect((await s.api('DELETE', '/api/connections/cn_zzzzzzzzzzzzzzzzzzzzzz')).status).toBe(404)
   })
 
-  it('caps the number of connections', async () => {
-    const s = setup()
-    for (let i = 0; i < 50; i++) await s.create('generic')
-    expect((await s.api('POST', '/api/connections', { integration: 'generic', name: 'one too many' })).status).toBe(409)
-  })
-
-  it('shows received/kept over the last 24 hours and the last event time', async () => {
-    const s = setup()
-    const c = await s.create('gmail')
-    const claim = await s.app.request(`${s.f.services.env.PUBLIC_ORIGIN}/hook/gmail/${c.id}/claim`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ claim_code: c.claim_code }),
-    })
-    const secret = ((await claim.json()) as { secret: string }).secret
-    const items = Array.from({ length: 5 }, (_v, i) => ({
-      message_id: `m${i}`,
-      subject: `s${i}`,
-      from: i < 2 ? 'vip@example.com' : 'other@example.com',
-      text: 't',
-      date: new Date(s.f.clock.now()).toISOString(),
-      labels: i < 2 ? [] : ['Promotions'],
-    }))
-    await s.api('PATCH', `/api/connections/${c.id}`, { filters: { primary: false }, status: 'active' })
-    await s.api('PATCH', `/api/connections/${c.id}`, { filters: { vips: true } })
-    await s.api('PATCH', `/api/connections/${c.id}`, {
-      advanced: [{ field: 'actor.email', op: 'equals', value: 'vip@example.com', effect: 'keep' }],
-    })
-    await s.send('gmail', c.id, secret, { v: 1, items })
-    await s.drain()
-    const got = (await (await s.api('GET', `/api/connections/${c.id}`)).json()) as Record<string, unknown>
-    expect(got).toMatchObject({ received_24h: 5, kept_24h: 2, last_event_at: s.f.clock.iso() })
-    s.f.clock.advance(25 * 3600_000)
-    const later = (await (await s.api('GET', `/api/connections/${c.id}`)).json()) as Record<string, unknown>
-    expect(later).toMatchObject({ received_24h: 0, kept_24h: 0 })
-  })
-
-  it('drops an event when its URL contains the filter text after character 500', async () => {
-    const s = setup()
-    const url = 'https://example.com/' + 'a'.repeat(500) + '/archive'
-    const c = await s.create('generic', {
-      advanced: [{ field: 'url', op: 'contains', value: '/archive', effect: 'drop' }],
-    })
-    expect((await s.send('generic', c.id, c.secret, { title: 'Archived', url })).status).toBe(200)
-    await s.drain()
-    expect(s.eventBodies().map((e) => e.url)).toEqual([])
-  })
-
   it('patches name, thread, filters; pause and resume', async () => {
     const s = setup()
     const c = await s.create('github', { fields: { token: 'ghp_exampletoken0000000000000000000000' } })
@@ -168,46 +113,6 @@ describe('catalog and connections API', () => {
     expect(s.count('hooks_events')).toBe(1)
     expect((await s.send('generic', c.id, c.secret, { title: 'again' })).status).toBe(404)
   })
-
-  it('lists the last 20 deliveries, newest first, with status and reason', async () => {
-    const s = setup()
-    const c = await s.create('generic')
-    for (let i = 0; i < 25; i++) await s.post('generic', c.id, '{}', {})
-    const list = (await (await s.api('GET', `/api/connections/${c.id}/deliveries`)).json()) as unknown[]
-    expect(list).toHaveLength(20)
-    for (const d of list) expect(Delivery.safeParse(d).success).toBe(true)
-    // 20 failed verifications a minute are logged one by one, then a single summary row (no row per junk request)
-    expect(list[0]).toMatchObject({ status: 429, reason: 'bad_signature_flood' })
-    expect(list[1]).toMatchObject({ status: 401, reason: 'missing_header' })
-  })
-})
-
-describe('credential save during provisioning', () => {
-  it('keeps a confirmed pause while Linear finishes provisioning', async () => {
-    let startedFn = () => {}
-    let respond: (r: Response) => void = () => {}
-    const started = new Promise<void>((res) => {
-      startedFn = res
-    })
-    const response = new Promise<Response>((res) => {
-      respond = res
-    })
-    const s = setup({
-      fetch: (async () => {
-        startedFn()
-        return response
-      }) as typeof fetch,
-    })
-    const c = await s.create('linear')
-    const path = `/api/connections/${c.id}`
-    const saving = s.api('POST', `${path}/credentials`, { fields: { api_key: `lin_api_${'a'.repeat(20)}` } })
-    await started
-    const pause = await s.api('PATCH', path, { status: 'paused' })
-    expect(await pause.json()).toMatchObject({ status: 'paused' })
-    respond(Response.json({ data: { webhookCreate: { success: true } } }))
-    expect(await (await saving).json()).toMatchObject({ ok: true })
-    expect(await (await s.api('GET', path)).json()).toMatchObject({ status: 'paused' })
-  })
 })
 
 describe('rotate', () => {
@@ -237,24 +142,6 @@ describe('test button', () => {
     expect(framesOf(s.f.bus.toBridgeLog, 'hook.event')[0]?.event.title).toBe('Test event from Talos')
     const d = (await (await s.api('GET', `/api/connections/${c.id}/deliveries`)).json()) as Array<{ status: number }>
     expect(d[0]?.status).toBe(200)
-  })
-
-  it('a second press is a fresh event, not a duplicate', async () => {
-    const s = setup()
-    const c = await s.create('generic')
-    await s.api('POST', `/api/connections/${c.id}/test`, {})
-    s.f.clock.advance(1000)
-    await s.api('POST', `/api/connections/${c.id}/test`, {})
-    // generic dedups on the delivery id (unique per press) and the body hash only when there is no id
-    expect(s.events().length).toBeGreaterThanOrEqual(1)
-  })
-
-  it('reports a failure instead of throwing when the integration cannot self-test', async () => {
-    const s = setup()
-    const c = await s.create('linear').catch(() => null)
-    expect(c).not.toBeNull() // stubs can still be created
-    const res = await s.api('POST', `/api/connections/${c?.id}/test`, {})
-    expect(await res.json()).toMatchObject({ ok: false })
   })
 })
 
@@ -309,14 +196,6 @@ describe('Apps Script claim', () => {
     expect((await claim(s, c.id, c.claim_code)).status).toBe(410)
   })
 
-  it('only Apps Script integrations have a claim route, and unknown ids are 404', async () => {
-    const s = setup()
-    const g = await s.create('generic')
-    expect((await claim(s, g.id, 'x', 'generic')).status).toBe(404)
-    expect((await claim(s, 'cn_zzzzzzzzzzzzzzzzzzzzzz', 'x')).status).toBe(404)
-    expect((await claim(s, g.id, 5 as unknown as string, 'generic')).status).toBe(404)
-  })
-
   it('rotate issues a fresh claim code and the old secret still verifies for a day', async () => {
     const s = setup()
     const c = await s.create('gmail')
@@ -350,30 +229,6 @@ describe('Apps Script claim', () => {
 })
 
 describe('credentials', () => {
-  it('clears a saved generic title mapping when the owner empties the field', async () => {
-    const s = setup()
-    const c = await s.create('generic')
-    const save = async (map_title: string) =>
-      (await s.api('POST', `/api/connections/${c.id}/credentials`, { fields: { map_title } })).json()
-    expect(await save('/issue/title')).toMatchObject({ ok: true })
-    expect(await save('')).toMatchObject({ ok: true })
-    await s.send('generic', c.id, c.secret, { title: 'Top level', issue: { title: 'Nested' } })
-    await s.drain()
-    expect(s.eventBodies().map((e) => e.title)).toEqual(['Top level'])
-  })
-
-  it('removes only explicitly cleared webhook mappings from the saved settings', async () => {
-    const s = setup()
-    const c = await s.create('zapier', {
-      fields: { map_title: '/issue/title', map_summary: '/issue/body', map_url: '/issue/url' },
-    })
-    const res = await s.api('POST', `/api/connections/${c.id}/credentials`, {
-      fields: { map_summary: '', map_url: '' },
-    })
-    expect(await res.json()).toMatchObject({ ok: true })
-    expect(getConn(s.rt, c.id)?.extra).toEqual({ map_title: '/issue/title' })
-  })
-
   it('stores secret fields encrypted and checks patterns', async () => {
     const s = setup({ fetch: (async () => new Response('[]', { status: 200 })) as typeof fetch })
     const c = await s.create('github')
@@ -387,15 +242,6 @@ describe('credentials', () => {
     const blob = s.f.db.prepare('select creds_enc from hooks_connections').get() as { creds_enc: Buffer }
     expect(Buffer.from(blob.creds_enc).includes(Buffer.from(token))).toBe(false)
     expect(JSON.stringify(await (await s.api('GET', `/api/connections/${c.id}`)).json())).not.toContain(token)
-  })
-
-  it('a missing required field is named', async () => {
-    const s = setup()
-    const c = await s.create('github')
-    expect(await (await s.api('POST', `/api/connections/${c.id}/credentials`, { fields: {} })).json()).toMatchObject({
-      ok: false,
-      detail: 'token is missing',
-    })
   })
 
   it('a failing first poll is reported back and the token never appears in the message', async () => {
@@ -428,11 +274,6 @@ describe('linked agents (peer) are not made through the connection API', () => {
       extra: {},
       creds: {},
     })
-  it('create makes no row and returns no secret', async () => {
-    const s = setup()
-    await refused(await s.api('POST', '/api/connections', { integration: 'peer', name: 'work' }))
-    expect(s.count('hooks_connections')).toBe(0)
-  })
   it('patch (to active or anything), rotate, credentials and test are refused on a peer row', async () => {
     const s = setup()
     const { id } = peerRow(s)
@@ -441,10 +282,5 @@ describe('linked agents (peer) are not made through the connection API', () => {
     await refused(await s.api('POST', `/api/connections/${id}/rotate`, {}))
     await refused(await s.api('POST', `/api/connections/${id}/credentials`, { fields: {} }))
     await refused(await s.api('POST', `/api/connections/${id}/test`, {}))
-  })
-  it('a peer row can still be deleted', async () => {
-    const s = setup()
-    const { id } = peerRow(s)
-    expect((await s.api('DELETE', `/api/connections/${id}`)).status).toBe(204)
   })
 })

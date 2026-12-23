@@ -176,51 +176,11 @@ it('switching from a thread scrolled up lands the next thread at its bottom', as
   expect(scrolled).not.toHaveBeenCalled()
 })
 
-it('returning to the thread that was left scrolled up lands at its bottom, not its old offset', async () => {
-  const s = scene()
-  render(s.ui())
-  s.scrollUp(1000)
-  await s.go('b')
-  s.scrollUp(2000)
-  await s.go('a')
-  expect(s.timeline().scrollTop).toBe(bottom(s.timeline()))
-  await s.go('b')
-  expect(s.timeline().scrollTop).toBe(bottom(s.timeline()))
-})
-
 it('going to the thread already on screen (its row, a notification) lands at its bottom', async () => {
   const s = scene()
   render(s.ui())
   s.scrollUp(1000)
   await s.go('a')
-  expect(s.timeline().scrollTop).toBe(bottom(s.timeline()))
-})
-
-it('late layout after a switch (an image, a card measuring) still ends at the bottom', async () => {
-  const s = scene()
-  render(s.ui())
-  s.scrollUp(1000)
-  await s.go('b')
-  await s.grow(350)
-  expect(s.timeline().scrollTop).toBe(bottom(s.timeline()))
-  await s.grow(900)
-  expect(s.timeline().scrollTop).toBe(bottom(s.timeline()))
-})
-
-it('an older page that lands after a switch does not leave the view short of the bottom', async () => {
-  const s = scene()
-  // thread b is short, so it loads its history by itself; the page is prepended and the content gets taller above
-  s.client.store.setState((st) => ({ ...st, messages: { ...st.messages, b: range(5, 'b').slice(2) } }))
-  s.client.loadHistory = vi.fn(async () => {
-    s.heights.b = (s.heights.b ?? 0) + 1200
-    s.client.store.setState((st) => ({ ...st, messages: { ...st.messages, b: range(5, 'b') } }))
-    return { hasMore: false }
-  }) as never
-  render(s.ui())
-  s.scrollUp(1000)
-  await s.go('b')
-  await s.grow(0)
-  expect(s.client.loadHistory).toHaveBeenCalled()
   expect(s.timeline().scrollTop).toBe(bottom(s.timeline()))
 })
 

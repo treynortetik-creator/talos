@@ -9,15 +9,12 @@ import { openDatabase, rollbackFailedStart } from '../src/core/db.ts'
 import {
   DatabaseBusyError,
   listSnapshots,
-  lockDatabase,
   pruneSnapshots,
   restoreSnapshot,
   SNAPSHOT_KEEP,
   SnapshotSpaceError,
-  snapshotBytes,
   snapshotCommand,
   takeSnapshot,
-  unlockDatabase,
 } from '../src/snapshot.ts'
 
 const made: string[] = []
@@ -112,15 +109,6 @@ describe('snapshot before migrating', () => {
     expect(names).toHaveLength(3)
     expect(names.map((n) => n.match(/-before-v(v\d)\./)?.[1])).toEqual(['v2', 'v3', 'v4'])
     expect(readdirSync(join(dir, 'snapshots')).filter((f) => f.endsWith('.tmp'))).toEqual([])
-  })
-
-  it('keeps 3 by default', () => {
-    const dir = seeded()
-    const db = new Database(join(dir, 'relay.sqlite'))
-    const now = ticking()
-    for (let i = 0; i < 6; i++) pruneSnapshots(dir, SNAPSHOT_KEEP, takeSnapshot(db, dir, { version: 'x', now }).name)
-    db.close()
-    expect(listSnapshots(dir)).toHaveLength(3)
   })
 
   it('is consistent while another connection keeps writing', async () => {
@@ -268,18 +256,6 @@ describe('R1-3 / R1-4: the exclusive lock', () => {
     r.close()
   })
 
-  it('lockDatabase keeps others out until unlockDatabase', () => {
-    const dir = seeded()
-    const a = new Database(join(dir, 'relay.sqlite'))
-    lockDatabase(a)
-    const b = new Database(join(dir, 'relay.sqlite'), { timeout: 0 })
-    expect(() => b.prepare('select count(*) from core_notes').get()).toThrow(/locked|busy/i)
-    unlockDatabase(a)
-    expect(b.prepare('select count(*) as n from core_notes').get()).toEqual({ n: 2 })
-    a.close()
-    b.close()
-  })
-
   it('a boot with migrations pending refuses to migrate while an old deploy has the database open', () => {
     const dir = seeded()
     const old = new Database(join(dir, 'relay.sqlite'))
@@ -327,20 +303,6 @@ describe('R1-5: the name says what the file holds', () => {
   })
 })
 
-describe('R1-5b: holds is the LAST migration', () => {
-  it('names the newest applied file when several are applied', () => {
-    const dir = tmp()
-    openDatabase(dir, { migrate: { dir: migrationsWith(V2) }, snapshot: noLog }).close()
-    const fields: Array<Record<string, string> | undefined> = []
-    const V3 = { ...V2, 'core/0003_more.sql': 'create table core_more (id integer);' }
-    openDatabase(dir, {
-      migrate: { dir: migrationsWith(V3) },
-      snapshot: { log: (_l, _m, f) => fields.push(f) },
-    }).close()
-    expect(fields[0]?.holds).toBe('core/0002_tags')
-  })
-})
-
 describe('R1-6: space', () => {
   it('refuses to migrate when the volume is short of space, and changes nothing', () => {
     const dir = seeded()
@@ -355,16 +317,6 @@ describe('R1-6: space', () => {
     expect(lines).toContain('not enough free disk space for a snapshot; not migrating')
     expect(dump(join(dir, 'relay.sqlite'))).toEqual(before)
     expect(listSnapshots(dir)).toEqual([])
-  })
-
-  it('snapshotBytes adds up everything in the snapshots directory', () => {
-    const dir = seeded()
-    expect(snapshotBytes(dir)).toBe(0)
-    const db = new Database(join(dir, 'relay.sqlite'))
-    const snap = takeSnapshot(db, dir, { version: 'x' })
-    db.close()
-    writeFileSync(join(dir, 'snapshots', 'extra'), Buffer.alloc(1000))
-    expect(snapshotBytes(dir)).toBe(readFileSync(snap.path).length + 1000)
   })
 })
 

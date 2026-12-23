@@ -319,9 +319,9 @@ public enum RichPush {
     ) -> QuickActRun.Transport {
         guard let cert else { return transport }
         return { body, reply in
-            transport(body) { status, code in
+            transport(body) { status, code, neverLeft in
                 if dropsActCert(status: status, code: code) { drop(cert) }
-                reply(status, code)
+                reply(status, code, neverLeft)
             }
         }
     }
@@ -484,6 +484,25 @@ public enum RichPush {
         case failed(String)
     }
 
+    static let tookTooLongMessage = "That took too long. Open Talos and try again."
+    static let couldNotSendMessage = "Talos couldn't send that. Open Talos and try again."
+
+    /// Whether a refusal's words tell the owner to send again, which is wrong when an earlier try may have arrived.
+    static func saysSendAgain(_ message: String) -> Bool { message == tookTooLongMessage || message == couldNotSendMessage }
+
+    /// Whether a request that ended with `error` provably never left the phone: iOS says no connection was made, and none of the
+    /// body was sent. The byte count matters because iOS can also report "not connected" when the signal drops mid-request.
+    /// A timeout, a dropped connection and any error not listed are unsure, so false.
+    public static func neverLeft(error: Error?, bodyBytesSent: Int64) -> Bool {
+        guard bodyBytesSent == 0, let code = (error as? URLError)?.code else { return false }
+        switch code {
+        case .notConnectedToInternet, .cannotFindHost, .dnsLookupFailed, .cannotConnectToHost, .internationalRoamingOff,
+             .dataNotAllowed, .callIsActive:
+            return true
+        default: return false
+        }
+    }
+
     /// `status` is the HTTP status (nil when no answer came), `code` the relay's `error` field if it sent one.
     public static func outcome(status: Int?, code: String?) -> Outcome {
         guard let status else { return .retry }
@@ -492,7 +511,7 @@ public enum RichPush {
         switch code ?? "" {
         case "mac_update_needed": return .failed("Update Talos on your Mac to use notification buttons.")
         case "stepup_required", "open_in_app", "card_hash_mismatch": return .failed("This one needs you to open Talos.")
-        case "act_stale", "act_future", "expired": return .failed("That took too long. Open Talos and try again.")
+        case "act_stale", "act_future", "expired": return .failed(tookTooLongMessage)
         case "grant_not_current", "device_not_trusted", "scope", "bad_grant", "bad_signature", "bad_act_signature", "grant_mismatch",
              "bad_cert", "cert_mismatch":
             return .failed("Notification buttons need Talos opened once to renew. Open Talos.")
@@ -501,7 +520,7 @@ public enum RichPush {
         default:
             return (code ?? "").hasPrefix("card_")
                 ? .failed("That card was already handled or has changed. Open Talos.")
-                : .failed("Talos couldn't send that. Open Talos and try again.")
+                : .failed(couldNotSendMessage)
         }
     }
 

@@ -401,6 +401,8 @@ if [ "$SHIPPED" = 1 ]; then
   # (on Linux an installed Chronos runs from its copy in ~/.local/share/chronos, which its installer made when it ran before)
   [ "$(uname -s)" != Linux ] || { mkdir -p "$HOME/.local/share"; cp -R "$HOME/clone-x/apps/chronos" "$HOME/.local/share/chronos"; }
   printf '{"workspace": "%s", "notify": ""}\n' "$A" > "$CHRONOS_CONFIG"; printf '%s\n' "$HOME/clone-x/apps/chronos" > "$HOME/.config/talos/chronos-dir"
+  # (on a Mac a complete Chronos has its timer's file too: without it the installer puts the timer back, which is another case)
+  [ "$(uname -s)" != Darwin ] || : > "$CHRONOS_LAUNCHAGENTS_DIR/io.github.chronos.tick.plist"
   out="$(bash "$KIT/install.sh" --agent-dir "$A" --add-to-existing 2>&1)"; rc=$?
   b_jobs="$(cat "$HOME/.config/chronos/jobs.json" 2>/dev/null)"; b_set="$(cat "$A/.claude/settings.json")"
   out2="$(bash "$KIT/install.sh" --agent-dir "$A" --add-to-existing 2>&1)"; rc2=$?
@@ -752,6 +754,10 @@ grep -v 'needs a real terminal' "$A/uninstall.sh" > "$A/unguarded-uninstall.sh"
 yes purge-app | bash "$A/unguarded-uninstall.sh" --purge-app --yes --agent-dir "$A" >/dev/null 2>&1
 rm -f "$A/unguarded-uninstall.sh"
 [ ! -e "$XDG_CONFIG_HOME/talos/app" ] && ok "[mutation] with the guard line removed the piped word purges the app, so the test above really proves the guard" || no "[mutation] the guard test cannot fail: piped input did not purge even without the guard"
+# --purge-app asks launchd whether a Talos login job runs, and the installer whether the owner turned the tick off (print and print-disabled,
+# which only read); nothing here is loaded, so nothing may be changed
+{ [ -s "$SB/launchctl.calls" ] && ! grep -Eqv '^launchctl print(-disabled)? ' "$SB/launchctl.calls"; } && ok "--purge-app with no Talos login job only asks launchctl, and changes nothing there" || no "launchctl was not asked, or was asked to change something" "$(cat "$SB/launchctl.calls" 2>&1)"
+rm -f "$SB/launchctl.calls"
 
 # ---- 7c. --remove-memory-search removes what memory search put there, and keeps what the voice setup shares
 fresh_home h7c; DT="$HOME/.local/share/talos"

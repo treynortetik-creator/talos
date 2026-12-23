@@ -4,6 +4,8 @@
 import { cycleChatWidth } from '../../lib/chatWidth.ts'
 import { type ActionSpec, numberedThreads } from '../../lib/keymap.ts'
 import { noteOpen } from '../../lib/threadOpens.ts'
+import { openFind } from '../find/openFind.ts'
+import { openBell } from '../start/arrival.ts'
 import type { PaletteMode } from './store.ts'
 
 export type ActionCtx = {
@@ -50,7 +52,8 @@ export function runAction(act: ActionSpec, ctx: ActionCtx): boolean {
         case 'palette':
           return ctx.togglePalette('palette')
         case 'needs':
-          return ctx.togglePalette('needs')
+          openBell()
+          return true
         case 'newThread':
           return ctx.togglePalette('new')
         case 'topCard':
@@ -59,6 +62,8 @@ export function runAction(act: ActionSpec, ctx: ActionCtx): boolean {
           return true
         case 'findInThread':
           if (!ctx.currentThreadId) return false
+          // in the open conversation itself; a screen of the thread with no chat on it goes to the search screen
+          if (openFind(ctx.currentThreadId)) return true
           ctx.nav(`/search?thread=${encodeURIComponent(ctx.currentThreadId)}`)
           return true
         case 'sessionPanel':
@@ -88,6 +93,9 @@ export const DIALOG_GUARDED: ReadonlySet<string> = new Set([
   'newThread',
   'reportBug',
 ])
+
+/** An open box holds work that a route change would take off the screen (a drawing): it marks its dialog `data-holds-work`. */
+export const dialogHoldsWork = (): boolean => document.querySelector('[data-holds-work][data-state="open"]') !== null
 
 /** A dialog other than the palette's own is open, or the approval sheet owns the screen. */
 export function dialogOpen(approving: boolean): boolean {

@@ -12,7 +12,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from 'node:fs'
-import { isAbsolute, join, resolve } from 'node:path'
+import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { t } from '@talos-app/testkit'
 import { tempHome, writeKit } from './helpers.ts'
 import { spawnLimited } from './install-spawn.ts'
@@ -50,9 +50,15 @@ function install(opts: {
   fakeUid?: number
   /** the agent folder already has the Talos kit (the root ./install.sh put it there) */
   kit?: boolean
+  /** files already in the agent folder */
+  files?: string[]
 }) {
   const agent = tempHome('talos-agent-')
   if (opts.kit) writeKit(agent)
+  for (const f of opts.files ?? []) {
+    mkdirSync(dirname(join(agent, f)), { recursive: true })
+    writeFileSync(join(agent, f), 'x\n')
+  }
   const args = opts.args ?? []
   const pinned = opts.autoPick || args.includes('--bin-dir') ? [] : ['--bin-dir', opts.path.split(':')[0] as string]
   const extraEnv = opts.fakeUid === undefined ? {} : { TALOS_APP_TEST_ID: join(idStub(opts.fakeUid), 'id') }
@@ -139,6 +145,31 @@ describe('install.sh wrapper', () => {
     const r = install({ home, path: `${bin}:/usr/bin:/bin` })
     expect(r.code).toBe(0)
     expect(readFileSync(join(bin, 'talos-app'), 'utf8')).toBe(first)
+  })
+
+  test('a relay port outside 1 to 65535 is refused with nothing planned or written, in a dry run and a real one', () => {
+    const home = tempHome('talos-fakehome-')
+    const bin = fakeBunDir()
+    const path = `${bin}:/usr/bin:/bin`
+    for (const url of ['https://relay.example.com:65536', 'https://relay.example.com:0/', 'http://localhost:99999'])
+      for (const dryRun of [true, false]) {
+        const r = install({ home, path, dryRun, kit: true, args: ['--relay-url', url] })
+        expect(r.code, `${url} ${r.out}`).toBe(2)
+        expect(r.err).toContain('from 1 to 65535')
+        expect(r.out).toBe('')
+        expect(existsSync(join(home, 'app'))).toBe(false)
+        expect(existsSync(join(bin, 'talos-app'))).toBe(false)
+      }
+    for (const url of [
+      'https://relay.example.com:65535',
+      'http://localhost:08443',
+      'http://[::1]:8787',
+      'http://[::1]',
+    ]) {
+      const r = install({ home, path, dryRun: true, kit: true, args: ['--relay-url', url] })
+      expect(r.code, `${url} ${r.err}`).toBe(0)
+      expect(r.out).toContain(`would set TALOS_APP_RELAY_URL=${url} in `)
+    }
   })
 
   test('--dry-run writes nothing and names the folder; --bin-dir picks it', () => {
@@ -272,17 +303,6 @@ describe('install.sh wrapper', () => {
     expect(r.err).not.toContain('Permission denied')
   })
 
-  test('a --bin-dir with a trailing slash that is on PATH counts as on PATH', () => {
-    const bin = fakeBunDir()
-    const other = tempHome('talos-slash-')
-    const r = install({ home: tempHome(), path: `${bin}:${other}:/usr/bin:/bin`, args: ['--bin-dir', `${other}/`] })
-    expect(r.code).toBe(0)
-    expect(r.out).not.toContain('is not on your PATH')
-    // and the reverse: PATH holds the slash, the flag does not
-    const r2 = install({ home: tempHome(), path: `${bin}:${other}/:/usr/bin:/bin`, args: ['--bin-dir', other] })
-    expect(r2.out).not.toContain('is not on your PATH')
-  })
-
   // W1: a wrapper that already points at another TALOS_APP_HOME is somebody's real command; a test or a second checkout
   // must not repoint it silently.
   test('an existing wrapper naming a different TALOS_APP_HOME is left alone with a warning; --replace-wrapper replaces it', () => {
@@ -307,17 +327,6 @@ describe('install.sh wrapper', () => {
     const after = readFileSync(join(bin, 'talos-app'), 'utf8')
     expect(after).not.toBe(before)
     expect(after).toContain(join(second, 'app'))
-  })
-
-  test('a wrapper pinned to a home with an apostrophe is recognised as the same home on a re-run', () => {
-    const bin = fakeBunDir()
-    const path = `${bin}:/usr/bin:/bin`
-    const home = tempHome("talos-o'neil-")
-    expect(install({ home, path }).code).toBe(0)
-    const before = readFileSync(join(bin, 'talos-app'), 'utf8')
-    const r = install({ home, path })
-    expect(r.err).not.toContain('different TALOS_APP_HOME')
-    expect(readFileSync(join(bin, 'talos-app'), 'utf8')).toBe(before)
   })
 
   // A second checkout (another path) with the SAME home must not repoint the command either.

@@ -127,11 +127,17 @@ export function outcomeOfRun(run: Pick<ScheduleLastRunT, 'status' | 'summary'> |
   return { key: 'unknown', word: 'Unknown', tone: 'muted' }
 }
 
-/** The one status line for the row: the job's state first, then how the last check went. */
-export function rowOutcome(s: ScheduleT, pausedAll: boolean): OutcomeView {
-  if (!s.enabled) return { key: 'none', word: 'Off', tone: 'muted' }
-  if (s.today === 'held' || s.changed_outside)
-    return { key: 'stopped', word: 'On hold: review the change', tone: 'warn' }
+/** The one status line for the row: the job's state first, then how the last check went. `held`: see `onHold`. */
+export function rowOutcome(
+  s: ScheduleT,
+  pausedAll: boolean,
+  held = s.today === 'held' || s.changed_outside,
+): OutcomeView {
+  if (!s.enabled)
+    return held
+      ? { key: 'stopped', word: 'Off. On hold: review the change', tone: 'warn' }
+      : { key: 'none', word: 'Off', tone: 'muted' }
+  if (held) return { key: 'stopped', word: 'On hold: review the change', tone: 'warn' }
   if (pausedAll || s.paused) return { key: 'stopped', word: 'Paused', tone: 'muted' }
   return outcomeOfRun(s.last_run)
 }
@@ -160,7 +166,7 @@ export const KIND_WORDS = {
   github: 'GitHub',
   'schedule-failures': 'Failed scheduled jobs',
   inbox: 'Inbox',
-  command: 'Command',
+  command: 'Fixed task',
 } as const
 
 export type SourceConfig = HeartbeatConfigT['sources'][number]

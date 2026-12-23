@@ -3,7 +3,8 @@
 // all read the same words. `short` fits one line of a phone row; `long` is the sheet's sentence; `step` is what to do at the Mac.
 import type { Host, WorkerStatusItemT } from '@talos-app/protocol'
 import { placeWords } from '../../lib/hostWords.ts'
-import { workerErrorText } from './store.ts'
+import { needsYouWhy } from '../../lib/plainWords.ts'
+import { workerErrorText, workerFailureText } from './store.ts'
 
 export type SessionTone = 'needs' | 'working' | 'long' | 'idle' | 'parked' | 'failed' | 'offline' | 'none'
 
@@ -12,6 +13,8 @@ export type SessionWords = {
   short: string
   long: string
   step?: string
+  /** Stopped at the usage limit: the full line above the message box. Only while it is live, never for a last known picture. */
+  limit?: string
   /** A permission request for this thread waits as a card: the row and sheet offer to open it. */
   openCard?: true
 }
@@ -35,10 +38,15 @@ export type SessionWordsInput = {
   timeZone?: string
   /** The agent's computer (lib/hostWords.ts): the Mac's words on a Mac (the default), that host's own elsewhere. */
   host?: Host | null
+  /** The agent's own name, for a sentence in `long`; its default name when absent. */
+  agent?: string
 }
 
 /** A turn longer than this reads amber: still working, but long enough that the owner should know. */
 export const LONG_TURN_MS = 2 * 60 * 60_000
+
+/** Stands for the agent's name until the host's place words are done, so they never change a name. */
+const NAME = '{agent}'
 
 const USAGE_LIMIT = 'usage limit'
 /** The deaf-thread alarm's kind (protocol NEEDS_YOU_UNTYPEABLE): Talos cannot type into the session, so its messages wait, and the owner can have Main take them. */
@@ -86,6 +94,21 @@ function restartsLine(n: number | undefined): string {
     : ` It restarted after a crash ${n} times in the last hour.`
 }
 
+/**
+ * "Usage limit reached. It resets at 8:52 PM." Never when the agent starts again: this state is Claude Code's limit menu, unanswered, and
+ * Talos's answer to it (Stop and wait) resumes nothing. The "Continue at the usage limit" switch is no evidence either: a session reads
+ * it only when it starts.
+ */
+function limitLine(i: SessionWordsInput, exact: string | undefined): string {
+  const reset = exact ?? i.aboutResetsAt
+  const at = reset ? Date.parse(reset) : Number.NaN
+  // no time, or one already past, says nothing true
+  if (!(at > i.now)) return 'Usage limit reached.'
+  const when = clockWords(reset, i.now, i.timeZone)
+  if (!exact) return `Usage limit reached. It resets about ${when}.`
+  return `Usage limit reached. It resets ${when.includes(',') ? 'on' : 'at'} ${when}.`
+}
+
 function live(i: SessionWordsInput, item: WorkerStatusItemT): SessionWords {
   const at = (iso: string | undefined) => clockWords(iso, i.now, i.timeZone)
   const n = item.needs_you
@@ -97,6 +120,7 @@ function live(i: SessionWordsInput, item: WorkerStatusItemT): SessionWords {
       tone: 'needs',
       short: when ? `Usage limit · resets ${when}` : 'Usage limit reached',
       long: `${sinceWords(at(n.since))}it reached the usage limit${when ? `, which resets ${when}` : ''}.`,
+      limit: limitLine(i, exact),
       ...(n.step ? { step: n.step } : {}),
     }
   }
@@ -110,19 +134,22 @@ function live(i: SessionWordsInput, item: WorkerStatusItemT): SessionWords {
     }
   }
   if (n) {
+    // the label is the Mac's own name for a screen: only its everyday words are shown, never the label
+    const why = needsYouWhy(n.kind)
     return {
       tone: 'needs',
-      short: `Needs you at the Mac · ${n.kind}`,
-      long: `${at(n.since) ? `Waiting since ${at(n.since)} on` : 'Waiting on'} “${n.kind}” in its window at the Mac.`,
+      short: why ? `Needs you at the Mac · ${why}` : 'Needs you at the Mac',
+      long: `${sinceWords(at(n.since))}it needs you at the Mac ${why ?? 'because of something on its screen'}.`,
       ...(n.step ? { step: n.step } : {}),
     }
   }
   if (item.state === 'failed') {
     const code = item.error ?? 'unknown'
+    const why = (c: string) => workerErrorText(c, i.host ?? null, NAME) // `sessionWords` puts the name in
     return {
       tone: 'failed',
-      short: `Failed · ${SHORT_ERROR[code] ?? SHORT_ERROR.unknown}`,
-      long: `${workerErrorText(code, i.host ?? null) ?? workerErrorText('unknown', i.host ?? null)}${item.error_at ? ` (${at(item.error_at)})` : ''}.`,
+      short: `Failed · ${code === 'start_failed' && item.folder_missing ? 'folder missing' : (SHORT_ERROR[code] ?? SHORT_ERROR.unknown)}`,
+      long: `${workerFailureText(item, i.host ?? null, NAME) ?? why('unknown')}${item.error_at ? ` (${at(item.error_at)})` : ''}.`,
     }
   }
   if (i.pendingCard) {
@@ -222,7 +249,8 @@ export function sessionWords(i: SessionWordsInput): SessionWords {
   // the Mac's words, then only their place words for another host (a failed worker's reason is already that host's own)
   const host = i.host === undefined ? 'mac' : i.host
   const w = macSessionWords({ ...i, host })
-  return host === 'mac' ? w : { ...w, short: placeWords(w.short, host), long: placeWords(w.long, host) }
+  const long = placeWords(w.long, host).replace(NAME, () => i.agent ?? 'Talos')
+  return { ...w, short: placeWords(w.short, host), long }
 }
 
 function macSessionWords(i: SessionWordsInput): SessionWords {

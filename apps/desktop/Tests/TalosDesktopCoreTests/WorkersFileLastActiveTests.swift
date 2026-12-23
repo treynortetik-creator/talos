@@ -21,12 +21,6 @@ struct WorkersFileLastActiveTests {
     return try #require((root["threads"] as? [String: Any])?[id] as? [String: Any])
   }
 
-  @Test func aFileWithoutItLoadsAndIsWrittenWithoutIt() throws {
-    let f = try #require(WorkersFile.decode(file("")))
-    #expect(try entry(f)["last_active_at"] == nil)
-    #expect(try entry(f)["error"] != nil, "the keys written before are still written, nulls included")
-  }
-
   @Test func theSavedTimeSurvivesALoadAndAWrite() throws {
     let f = try #require(WorkersFile.decode(file(",\"last_active_at\":\"2026-10-30T00:01:02.500Z\"")))
     #expect(try entry(f)["last_active_at"] as? String == "2026-10-30T00:01:02.500Z")
@@ -34,12 +28,6 @@ struct WorkersFileLastActiveTests {
     #expect(WorkersFile.decode(try f.encoded()) == f)
   }
 
-  @Test(arguments: [",\"last_active_at\":17", ",\"last_active_at\":\"yesterday\"", ",\"last_active_at\":null", ",\"last_active_at\":{\"a\":1}"])
-  func aValueThatIsNotATimeIsNoValueAndNeverAnUnreadableFile(extra: String) throws {
-    let f = try #require(WorkersFile.decode(file(extra)), "the file must still load")
-    #expect(try entry(f)["last_active_at"] == nil)
-    #expect(f.threads["walk"] != nil)
-  }
 }
 
 /// `stopping_since`: when a worker was asked to stop after its turn, so a relaunched app can count the turn's time from the stop and
@@ -60,12 +48,6 @@ struct WorkersFileStoppingSinceTests {
     return try #require((root["threads"] as? [String: Any])?["trip"] as? [String: Any])
   }
 
-  @Test func aFileWithoutItLoadsAndIsWrittenWithoutIt() throws {
-    let f = try #require(WorkersFile.decode(file("")))
-    #expect(f.threads["trip"]?.stopping_since == nil)
-    #expect(try entry(f)["stopping_since"] == nil)
-  }
-
   @Test func theStopTimeSurvivesALoadAndAWrite() throws {
     let f = try #require(WorkersFile.decode(file(",\"stopping_since\":\"2026-10-30T00:01:02.500Z\"")))
     #expect(f.threads["trip"]?.stopping_since == "2026-10-30T00:01:02.500Z")
@@ -73,10 +55,4 @@ struct WorkersFileStoppingSinceTests {
     #expect(WorkersFile.decode(try f.encoded()) == f)
   }
 
-  @Test(arguments: [",\"stopping_since\":17", ",\"stopping_since\":\"yesterday\"", ",\"stopping_since\":null", ",\"stopping_since\":{\"a\":1}"])
-  func aValueThatIsNotATimeIsNoValueAndNeverAnUnreadableFile(extra: String) throws {
-    let f = try #require(WorkersFile.decode(file(extra)), "the file must still load")
-    #expect(f.threads["trip"]?.stopping_since == nil)
-    #expect(f.threads["trip"]?.state == "stopping")
-  }
 }

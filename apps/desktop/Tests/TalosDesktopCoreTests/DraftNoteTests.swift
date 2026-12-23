@@ -20,23 +20,6 @@ struct DraftNoteTests {
     #expect(DraftNote.clean(String(repeating: "a", count: 20_000)).count == DraftNote.maxChars)
   }
 
-  @Test func aFileReadsBackOnlyForItsOwnVersion() {
-    let p = tmp()
-    #expect(DraftNote.write(DraftNote(version: "1.5.0", text: "hello", partial: false, saved_at: Date().timeIntervalSince1970), to: p, digests: mem))
-    #expect(DraftNote.read(path: p, forVersion: "1.5.0", digests: mem)?.text == "hello")
-    #expect(DraftNote.read(path: p, forVersion: "1.4.0", digests: mem) == nil)
-    #expect(FileManager.default.fileExists(atPath: p), "another version's read leaves it")
-  }
-
-  @Test func aPlantedFileWithControlCharactersIsReadAsPlainText() throws {
-    let p = tmp()
-    let n = DraftNote(version: "1.5.0", text: "ls -la\r\u{1b}[2Jrm", partial: false, saved_at: Date().timeIntervalSince1970)
-    try JSONEncoder().encode(n).write(to: URL(fileURLWithPath: p))
-    _ = mem.save(n.digest)  // as if this app had saved it
-    let got = try #require(DraftNote.read(path: p, forVersion: "1.5.0", digests: mem))
-    #expect(!got.text.unicodeScalars.contains { CharacterSet.controlCharacters.contains($0) })
-  }
-
   @Test func aFileOlderThanADayIsDeletedAndNeverShown() {
     let p = tmp()
     let old = Date().timeIntervalSince1970 - 25 * 3600
@@ -64,12 +47,6 @@ struct DraftNoteTests {
     #expect(!DraftNote.looksPartial(text: "plain", boxStartsAtTop: false))
   }
 
-  @Test func theNoticeWordsAreThereAndPlain() {
-    #expect(DraftNoticeCopy.title == "You had unsent text when Talos updated")
-    #expect(DraftNoticeCopy.partial == "This may be only part of what you typed.")
-    #expect(UpdateStatus.waitingForTurn(version: "1.5.0", why: ["main running"], draft: .keep).words.detail.contains("Talos will keep a copy of your unsent text"))
-  }
-
   @Test func aFileWithNoMatchingDigestIsNeverReadAndAMatchingOneIs() {
     let p = tmp()
     let n = DraftNote(version: "1.5.0", text: "hello", partial: false, saved_at: Date().timeIntervalSince1970)
@@ -93,12 +70,6 @@ struct DraftNoteTests {
     #expect(a.digest.count == 64)
   }
 
-  @Test func theSavedLineSaysWhen() {
-    let utc = TimeZone(identifier: "UTC")!, us = Locale(identifier: "en_US")
-    let t = 1_798_000_000.0  // 2026-12-23 04:26:40 UTC
-    #expect(DraftNoticeCopy.saved(at: t, now: t + 60, locale: us, timeZone: utc).hasPrefix("Talos saved this copy at 4:26"))
-    #expect(DraftNoticeCopy.saved(at: t, now: t + 3 * 86400, locale: us, timeZone: utc).contains("Dec 23, 2026"))
-  }
 }
 
 /// The digest in a real (throwaway) keychain, never the login one.

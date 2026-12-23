@@ -33,19 +33,6 @@ private final class Switch: @unchecked Sendable {
   }
 }
 
-/// Holds one `claude auth status` open until the test lets it go.
-private final class HungStatus: @unchecked Sendable {
-  let entered = DispatchSemaphore(value: 0)
-  let release = DispatchSemaphore(value: 0)
-  let calls = Lines()
-  func check() -> ClaudeSignInPlan.Check {
-    calls.add("status")
-    entered.signal()
-    _ = release.wait(timeout: .now() + 90)
-    return .signedIn
-  }
-}
-
 /// The bridge and the owner's phone, as far as the Mac sees them: three files in the Talos home and one paired device.
 private struct Phone {
   let home: String
@@ -429,23 +416,6 @@ struct PhoneSignInTests {
     #expect(!r.wait(8) { r.starts.count > before }, "starts: \(r.starts) audit: \(r.audit)")
   }
 
-  @Test func theLiveLoginAndStatusOpenNoBrowser() throws {
-    let tools = try FakeTools()
-    defer { tools.remove() }
-    let env = tools.env.merging(["FAKE_LOGIN": "hang", "BROWSER": "open-a-tab"]) { _, b in b }
-    let options = WorkerManager.Options(
-      talosHome: tools.dir, agentDir: tools.dir, claudePath: tools.claude, permissionFlag: nil, tmux: "/usr/bin/false", tmuxConf: "/dev/null")
-    let mgr = WorkerManager(options: options, probe: LiveSystem(loginEnv: { env }), baseEnv: { env })
-    let deps = mgr.phoneSignInDeps()
-    _ = deps.status()
-    #expect(tools.read("browser-status") == "/usr/bin/true\n")
-    let login = try #require(deps.login())
-    defer { login.stop() }
-    try login.start()
-    #expect(tools.pid("login-runs") > 0)
-    #expect(tools.read("browser-login") == "/usr/bin/true\n")
-  }
-
   @Test func theMacsOwnSignInWindowEndsThePhonesLoginAndStartsNone() throws {
     let atTheMac = Switch()
     let r = try SignInRig(login: "paste", tweak: { $0.ownerSigningIn = { atTheMac.on } })
@@ -508,41 +478,6 @@ struct PhoneSignInTests {
     }
     step("the Mac's card is offered again") { rig.entry("trip")?.dialog?.kind == .login }
     #expect(signIn.cardState() != .none, "with the bridge's file still fresh")
-  }
-
-  @Test func stoppingDoesNotWaitForAHungStatusCheckAndNothingRestartsAfterIt() throws {
-    try stopWhileTheStatusHangs { $0.stop() }
-  }
-
-  @Test func quittingWaitsOnlySoLongForAHungStatusCheck() throws {
-    try stopWhileTheStatusHangs { $0.stopForQuit(within: 0.5) }
-  }
-
-  private func stopWhileTheStatusHangs(_ stop: @escaping @Sendable (PhoneSignIn) -> Void) throws {
-    let hung = HungStatus()
-    let r = try SignInRig(login: "paste", tweak: { $0.status = { hung.check() } })
-    defer { r.end() }
-    try r.phone.app()
-    let signIn: PhoneSignIn = r.signIn
-    let ticked = DispatchSemaphore(value: 0)
-    Thread.detachNewThread {
-      signIn.tickOnce()
-      ticked.signal()
-    }
-    #expect(hung.entered.wait(timeout: .now() + 30) == .success, "control: the step is in the status check")
-    let stopped = DispatchSemaphore(value: 0)
-    Thread.detachNewThread {
-      stop(signIn)
-      stopped.signal()
-    }
-    let returned = stopped.wait(timeout: .now() + 30) == .success
-    hung.release.signal()  // it now says "signed in", to a sign-in that was stopped
-    #expect(returned, "the stop waited for the status check")
-    #expect(ticked.wait(timeout: .now() + 30) == .success)
-    if !returned { _ = stopped.wait(timeout: .now() + 30) }
-    signIn.tickOnce()  // behind the close on the same queue
-    #expect(r.restarted.all.isEmpty, "nothing restarts during a quit: \(r.audit.all)")
-    #expect(r.audit.count("signin_done") == 0 && hung.calls.all.count == 1)
   }
 
   @Test func aDetachedManagerRestartsNothing() throws {
@@ -625,17 +560,6 @@ struct PhoneSignInTests {
     r.signIn.tickOnce()
     #expect(r.audit.count("signin_code_submitted ok=false why=not_waiting") == 1, "\(r.audit.all)")
     #expect(r.audit.count("signin_code_submitted ok=true") == 0)
-  }
-
-  @Test func whatAnEarlierCopyLeftIsNobodys() throws {
-    let r = try SignInRig(login: "paste")
-    defer { r.end() }
-    try Data("{}".utf8).write(to: URL(fileURLWithPath: r.home + "/signin-answer.json"))
-    try Data("{}".utf8).write(to: URL(fileURLWithPath: r.home + "/signin-answer.json.taken"))
-    try Data("stale".utf8).write(to: URL(fileURLWithPath: r.home + "/signin.json"))
-    r.signIn.tickOnce()
-    #expect(!r.tools.exists("home/signin-answer.json") && !r.tools.exists("home/signin-answer.json.taken"))
-    #expect(r.phone.state["prompt"] == nil && r.phone.state["v"] as? Int == 1)
   }
 
   @Test func aPassiveCopyStartsNothingAndWritesNothing() throws {

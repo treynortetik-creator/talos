@@ -5,6 +5,7 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./event-loop-stall": "./src/event-loop-stall.ts",
     "./guarded-fetch": "./src/guarded-fetch.ts",
     "./release-manifest": "./src/release-manifest.ts",
     "./fixtures/*": "./fixtures/*"

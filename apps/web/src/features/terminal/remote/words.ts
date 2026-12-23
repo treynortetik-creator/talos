@@ -25,7 +25,7 @@ export const TERM_WORDS = {
   typeCardTitle: "Type into your agent's terminal",
   typeCardLine: "Your keys go to the agent's session.",
   open: 'Open',
-  typeFooterWatch: 'You\'re watching. To type, close this and open "Type into your agent\'s terminal".',
+  typeFooterWatch: "You're watching.",
   switchToTyping: 'Switch to typing',
   watchOnly: 'Watch only',
   terminalLabelTyping: 'Terminal output. Click it to type.',

@@ -13,6 +13,7 @@ import { dirname, join } from 'node:path'
 import type { WorkerThread } from '@talos-app/protocol'
 import { writeFileAtomic } from '../fsutil.ts'
 import { realFileSync } from '../real-file.ts'
+import { folderGoneText } from './folder-gone.ts'
 import type { SdkQueryFn, SdkThreadPort } from './port.ts'
 
 export type FolderSandbox =
@@ -150,7 +151,7 @@ export function folderSandbox(d: MacGateDeps, cwd: string): FolderSandbox {
   try {
     real = bare(resolveDir(cwd))
   } catch {
-    return { state: 'refused', reason: `the folder ${cwd} cannot be resolved, so no session starts` }
+    return { state: 'refused', reason: folderGoneText(cwd) }
   }
   const hash = folderHash(real)
   const ask = () => (d.request ?? writeSandboxRequest)(d.home, hash, real)

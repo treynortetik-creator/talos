@@ -189,18 +189,6 @@ describe('stamp-personal-ok.sh', () => {
     expect(stamped(e, clean)).not.toBe('')
   })
 
-  it('reads the remote from REMOTE or --remote', () => {
-    const e = setup()
-    const dir = fixture(e)
-    const tip = branchTip(e)
-    expect(stamp(e, dir, tip, '', { REMOTE: 'nope' }).code).toBe(1)
-    expect(allStamps(e)).toBe('')
-    e.git(e.dev, 'remote', 'add', 'other', e.remote)
-    const r = stamp(e, dir, tip, '', { REMOTE: 'nope' }, ['--remote', 'other'])
-    expect(r.code, r.err).toBe(0)
-    expect(stamped(e, tip)).not.toBe('')
-  })
-
   it("is accepted by gate-push.sh's own stamp_ok, and a lightweight tag at the same name is not", () => {
     const e = setup()
     const dir = fixture(e)

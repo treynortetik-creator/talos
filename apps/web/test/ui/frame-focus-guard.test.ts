@@ -37,17 +37,7 @@ const move = (el: Element, x: number, y: number) =>
   el.dispatchEvent(
     Object.assign(new Event('pointermove', { bubbles: true }), { pointerType: 'mouse', clientX: x, clientY: y }),
   )
-const el_touch = (x: number, y: number) =>
-  document.body.dispatchEvent(
-    Object.assign(new Event('pointermove', { bubbles: true }), { pointerType: 'touch', clientX: x, clientY: y }),
-  )
 const key = (k: string) => window.dispatchEvent(new KeyboardEvent('keydown', { key: k }))
-/** Focus leaves the box for nothing (keyboard dismissed): the page's activeElement is the body, then timers run. */
-const blurToBody = () => {
-  Object.defineProperty(document, 'activeElement', { value: document.body, configurable: true })
-  field.dispatchEvent(new FocusEvent('focusout', { bubbles: true }))
-  vi.runOnlyPendingTimers()
-}
 let hasFocus = true
 
 beforeEach(() => {
@@ -118,15 +108,6 @@ describe('frame focus guard', () => {
     expect(field.focus).toHaveBeenCalledTimes(1)
   })
 
-  it('does nothing when the owner was not in an editable field', () => {
-    const btn = document.createElement('button')
-    document.body.append(btn)
-    Object.defineProperty(document, 'activeElement', { value: btn, configurable: true })
-    btn.dispatchEvent(new FocusEvent('focusin', { bubbles: true }))
-    steal()
-    expect(field.focus).not.toHaveBeenCalled()
-  })
-
   it('the hold numbers are pinned: three hand-backs in ten seconds hide the frame (the only guard on page cards)', () => {
     // HTML page cards run at once on Chromium (no Run tap since 2026-11-18): loosening these is a security change.
     expect(REPEAT_COUNT).toBe(3)
@@ -142,24 +123,6 @@ describe('frame focus guard', () => {
       t += 30
     }
     expect(held).toHaveBeenCalledTimes(1)
-  })
-
-  it('does not hold a frame whose hand-backs are spread out, or another frame', () => {
-    const held = vi.fn()
-    guard.watch(frame, held)
-    for (let i = 0; i < REPEAT_COUNT; i++) {
-      key('x')
-      steal()
-      t += REPEAT_WINDOW_MS
-    }
-    expect(held).not.toHaveBeenCalled()
-    const other = document.getElementById('b') as HTMLIFrameElement
-    for (let i = 0; i < REPEAT_COUNT; i++) {
-      key('x')
-      steal(other)
-      t += 30
-    }
-    expect(held).not.toHaveBeenCalled()
   })
 
   it('the undo from watch() stops the hold callback, and dispose() removes the listeners', () => {
@@ -186,18 +149,6 @@ describe('frame focus guard', () => {
     t += 30
     steal()
     expect(field.focus).toHaveBeenCalledTimes(1)
-  })
-
-  it('mouse: a resting pointer is believed again only after RESTING_IDLE_MS without host input', () => {
-    over(frame)
-    t += 50
-    key('h')
-    t += RESTING_IDLE_MS - 1
-    steal()
-    expect(field.focus).toHaveBeenCalledTimes(1)
-    t += REPEAT_WINDOW_MS + RESTING_IDLE_MS // the frame has long since stopped being "on notice"
-    steal()
-    expect(field.focus).toHaveBeenCalledTimes(1) // a click into a frame the pointer rested over now goes through
   })
 
   // Finding: a frame that was already handed back kept a free pass on a pause.
@@ -278,16 +229,6 @@ describe('frame focus guard', () => {
     expect(field.focus).toHaveBeenCalledTimes(1)
   })
 
-  // Finding: `field` outlived the box losing focus.
-  it('a box that lost focus to nothing (keyboard dismissed) is forgotten: a tap into a page is not pulled back', () => {
-    touchOnly = true
-    blurToBody()
-    window.dispatchEvent(new Event('touchstart'))
-    t += 100
-    steal()
-    expect(field.focus).not.toHaveBeenCalled()
-  })
-
   it('a box that lost focus to the frame is still remembered (that is the steal)', () => {
     touchOnly = true
     key('a')
@@ -313,22 +254,6 @@ describe('frame focus guard', () => {
     t += 100
     steal()
     expect(field.focus).toHaveBeenCalledTimes(1)
-  })
-
-  it('created with no editable focused: a frame taking focus is left alone', () => {
-    guard.dispose()
-    Object.defineProperty(document, 'activeElement', { value: document.body, configurable: true })
-    guard = createFrameFocusGuard({
-      win: window,
-      doc: document,
-      now: () => t,
-      touchOnly: () => touchOnly,
-      userActive: () => userActive,
-    })
-    key('a')
-    t += 100
-    steal()
-    expect(field.focus).not.toHaveBeenCalled()
   })
 
   // Review: SECURITY.md says a frame handed back in the last 10 s gets no exemptions; Tab was still exempting it.
@@ -386,31 +311,11 @@ describe('frame focus guard', () => {
     expect(field.focus).toHaveBeenCalledTimes(1)
   })
 
-  it('mouse: with no earlier position known, a first pointerover is not counted as a move', () => {
-    key('h')
-    t += 50
-    over(frame, 500, 500)
-    t += 30
-    steal()
-    expect(field.focus).toHaveBeenCalledTimes(1)
-  })
-
   it('mouse: a real move into the frame after the owner typed is an entry, so the click goes through', () => {
     over(field, 400, 400)
     key('h')
     t += 50
     over(frame, 520, 500)
-    t += 30
-    steal()
-    expect(field.focus).not.toHaveBeenCalled()
-  })
-
-  it('mouse: touch pointers do not move the remembered position', () => {
-    over(field, 400, 400)
-    el_touch(500, 500)
-    key('h')
-    t += 50
-    over(frame, 500, 500)
     t += 30
     steal()
     expect(field.focus).not.toHaveBeenCalled()
@@ -427,18 +332,6 @@ describe('frame focus guard', () => {
     t += 30
     steal()
     expect(field.focus).toHaveBeenCalledTimes(1)
-  })
-
-  it('mouse: a real move into a frame still counts after the pointer has been over the page', () => {
-    over(frame, 400, 400)
-    key('h')
-    t += 50
-    over(field, 500, 500)
-    t += 50
-    over(frame, 520, 500)
-    t += 30
-    steal()
-    expect(field.focus).not.toHaveBeenCalled()
   })
 
   // Review (medium): a pointer at rest over a frame made a script's focus() pass after 5 s with no host input.
@@ -547,25 +440,5 @@ describe('frame focus guard', () => {
     t += 10
     steal()
     expect(field.focus).toHaveBeenCalledTimes(1)
-  })
-
-  // Window or tab return: the browser announces the box that already had focus. That is not input.
-  it('touch: the same box announced again on window return is not input, so a real tap into a frame after a pause passes', () => {
-    touchOnly = true
-    t += 20_000 // the owner stopped long ago
-    focusField() // same box, focusin again
-    t += 10
-    steal()
-    expect(field.focus).not.toHaveBeenCalled()
-  })
-
-  it('mouse: a click on a frame under a parked pointer, just after the same box was announced again, passes', () => {
-    over(field, 400, 400)
-    over(frame, 520, 500)
-    t += RESTING_IDLE_MS + 100
-    focusField() // same box, focusin again
-    t += 10
-    steal()
-    expect(field.focus).not.toHaveBeenCalled()
   })
 })

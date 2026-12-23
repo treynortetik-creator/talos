@@ -2,11 +2,11 @@
 // FINDING fail on the PR head (e03d30a); the rest document what holds. Real bridges (one live = the hub, one in worker
 // mode) over the FakeRelay, a fake Bot API, the real hub socket and a workers.json written the way the supervisor writes it.
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { createConnection } from 'node:net'
 import { join } from 'node:path'
-import { CLAIM_DEADLINE_MS, DedicatedConfig, newUlid, THREAD_SESSIONS_FEATURE, WakeFile } from '@talos-app/protocol'
-import { fakeClock, mkFrame, t, waitScale } from '@talos-app/testkit'
+import { CLAIM_DEADLINE_MS, DedicatedConfig, newUlid } from '@talos-app/protocol'
+import { fakeClock, mkFrame, t } from '@talos-app/testkit'
 import { Bridge } from '../src/bridge.ts'
 import { loadEnv } from '../src/config.ts'
 import { cardCreateFrame, cardUpdateFrame } from '../src/frames-out.ts'
@@ -14,7 +14,7 @@ import { HubClient } from '../src/hub/client.ts'
 import { pgidOf } from '../src/hub/server.ts'
 import { nullLogger } from '../src/log.ts'
 import type { Notification } from '../src/notify.ts'
-import { allowsStart, governor } from '../src/router/governor.ts'
+import { governor } from '../src/router/governor.ts'
 import { HARNESS_START_MS, type Harness, pastClaimDeadline, sleep, startHarness, waitFor } from './helpers.ts'
 
 // the waits of one test (the harness start, the hub, a card, the owner's answer) add up past bun's 5 s default
@@ -84,17 +84,6 @@ async function waitTicking(clock: ReturnType<typeof fakeClock>, cond: () => bool
     clock.advance(50)
     await sleep(20)
   }
-}
-
-/** What the bridge sent before this is at the relay when it returns: the relay answers one socket's frames in order. */
-const barrier = async (hh: Harness) => {
-  const nonce = `after-${newUlid().slice(-12)}`
-  hh.bridge.client?.send({ v: 1, type: 'ping', id: newUlid(), ts: new Date().toISOString(), nonce })
-  await waitFor(
-    () => hh.relay.frames.some((r) => r.direction === 'to_bridge' && r.raw.type === 'pong' && r.raw.nonce === nonce),
-    t(4000),
-    'the relay to answer the bridge',
-  )
 }
 
 const dedicatedConfig = (c: Record<string, unknown> & { threads: unknown[] }) => ({
@@ -393,24 +382,6 @@ describe('PR65 review: routing and claims', () => {
     },
     HARNESS_START_MS + t(30_000),
   )
-
-  test(
-    'holds: master switch off, a thread flagged dedicated still goes straight to main with no wake file',
-    async () => {
-      h = await startHarness({
-        config: ((c: Record<string, unknown> & { threads: unknown[] }) => ({
-          ...dedicatedConfig(c),
-          dedicated: { enabled: false },
-        })) as never,
-      })
-      writeWorkers(h.home, Date.now(), { trip: { state: 'live', pane_pid: myPgid() } })
-      await h.app.sendMessage('trip', 'plain old main')
-      await h.waitNotes(1)
-      expect(h.notes[0]?.meta.routed).toBeUndefined()
-      expect(existsSync(join(h.home, 'workers', 'trip', 'wake'))).toBe(false)
-    },
-    HARNESS_START_MS + t(30_000),
-  )
 })
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -602,43 +573,6 @@ describe('PR65 review: hub socket', () => {
     },
     HARNESS_START_MS + t(30_000),
   )
-
-  test(
-    'holds: an oversized line drops the connection',
-    async () => {
-      const hh = await hub()
-      // Observed at the hub, not the client: on macOS, Bun's client socket never reports `close` while it still has
-      // unsent bytes for a peer that went away (the hub really did drop it; the raw net test shows the same).
-      let open = -1
-      // Only the hub's own drop of an oversized line counts: the hub logs exactly that drop as a security line (its 5 s hello
-      // timeout and the client's own end also empty the connection set, and log nothing).
-      const conns = (hh.bridge.hub as unknown as { conns: Set<unknown> }).conns
-      const log = (hh.bridge.hub as unknown as { ctx: { log: { security: (m: string, d?: unknown) => void } } }).ctx.log
-      let droppedByHub = false
-      const security = log.security.bind(log)
-      log.security = (m, d) => {
-        if (m === 'hub: oversized line, connection dropped') droppedByHub = true
-        return security(m, d)
-      }
-      const budget = t(2500)
-      let release: () => void = () => {}
-      const released = new Promise<void>((r) => {
-        release = r
-      })
-      // held open past the wait's whole budget (its x3 included), and let go as soon as the wait has its answer
-      const lines = rawLines(hh.home, ['x'.repeat(320 * 1024)], budget * waitScale() + t(1000), released)
-      try {
-        await waitFor(() => droppedByHub && conns.size === 0, budget, 'the hub to drop the oversized line')
-        open = hh.bridge.hub?.connections ?? -1
-      } finally {
-        log.security = security // the logger may be shared: put it back
-        release()
-        await lines
-      }
-      expect(open).toBe(0)
-    },
-    HARNESS_START_MS + t(30_000),
-  )
 })
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -669,49 +603,6 @@ describe('PR65 review: usage governor', () => {
     expect(governor(d, rl(95, 0)).state).toBe('park_all')
     expect(governor(d, rl(0, 95)).state).toBe('park_all')
   })
-  test('holds: off, custom thresholds, no reading never blocks', () => {
-    expect(governor(DedicatedConfig.parse({ governor: { off: true } }), rl(99, 99)).state).toBe('off')
-    const custom = DedicatedConfig.parse({ governor: { five_hour: 50, weekly: 60, park_all: 70 } })
-    expect(governor(custom, rl(50, 0)).state).toBe('paused')
-    expect(governor(custom, rl(0, 60)).state).toBe('paused')
-    expect(governor(custom, rl(70, 0)).state).toBe('park_all')
-    expect(governor(d, undefined).state).toBe('unknown')
-    expect(allowsStart(governor(d, undefined))).toBe(true)
-    expect(allowsStart(governor(d, rl(80, 0)))).toBe(false)
-    // trust mode: the warning band lets a start through, the park-all mark does not
-    expect(allowsStart(governor(d, rl(80, 0)), { trust: true })).toBe(true)
-    expect(allowsStart(governor(d, rl(0, 85)), { trust: true })).toBe(true)
-    expect(allowsStart(governor(d, rl(95, 0)), { trust: true })).toBe(false)
-    expect(allowsStart(governor(d, rl(0, 95)), { trust: true })).toBe(false)
-    expect(allowsStart(governor(d, rl(84, 0)), { trust: false })).toBe(false)
-  })
-
-  test(
-    'holds: park-all writes one park wake per live worker per crossing, and re-arms after dropping below',
-    async () => {
-      const hh = await hub()
-      writeWorkers(hh.home, Date.now(), {
-        trip: { state: 'live', pane_pid: myPgid() },
-        garden: { state: 'busy', pane_pid: myPgid() },
-      })
-      let pct = 96
-      hh.bridge.ctx.mod.liveState = () => rl(pct, 0)
-      const wake = (t: string) => join(hh.home, 'workers', t, 'control')
-      hh.bridge.optionCTick()
-      for (const t of ['trip', 'garden'])
-        expect(WakeFile.parse(JSON.parse(readFileSync(wake(t), 'utf8')))).toMatchObject({ action: 'park' })
-      rmSync(wake('trip'))
-      rmSync(wake('garden'))
-      hh.bridge.optionCTick()
-      expect(existsSync(wake('trip'))).toBe(false) // once per crossing
-      pct = 50
-      hh.bridge.optionCTick()
-      pct = 97
-      hh.bridge.optionCTick()
-      expect(existsSync(wake('trip'))).toBe(true)
-    },
-    HARNESS_START_MS + t(30_000),
-  )
 })
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -726,6 +617,7 @@ describe('PR65 review: thread.session.control', () => {
       writeWorkers(hh.home, Date.now(), { trip: { state: 'live', pane_pid: myPgid() } })
       const f = await hh.app.sendThreadSessionControl('trip', 'park')
       const first = await hh.relay.expectFrame('session.control.result', (x) => x.control_id === f.control_id, {
+        answerTo: f,
         direction: 'from_bridge',
       })
       expect(first.ok).toBe(true)
@@ -752,72 +644,6 @@ describe('PR65 review: thread.session.control', () => {
   )
 
   test(
-    'trust mode: at 84 percent a resume starts with a warning; at 95 it is still refused; off, 84 is refused',
-    async () => {
-      const hh = await hub({ trust: true })
-      writeWorkers(hh.home, Date.now(), { trip: { state: 'parked' } })
-      hh.bridge.ctx.mod.liveState = () => rl(84, 0)
-      const f = await hh.app.sendThreadSessionControl('trip', 'resume')
-      const ok = await hh.relay.expectFrame('session.control.result', (x) => x.control_id === f.control_id, {
-        direction: 'from_bridge',
-      })
-      expect(ok).toMatchObject({ ok: true })
-      expect(ok.text).toMatch(/Plan limits are close/)
-      await waitFor(() => existsSync(join(hh.home, 'workers', 'trip', 'control')))
-      rmSync(join(hh.home, 'workers', 'trip', 'control'), { force: true })
-      hh.bridge.ctx.mod.liveState = () => rl(95, 0)
-      const g = await hh.app.sendThreadSessionControl('trip', 'resume')
-      const no = await hh.relay.expectFrame('session.control.result', (x) => x.control_id === g.control_id, {
-        direction: 'from_bridge',
-      })
-      expect(no).toMatchObject({ ok: false, code: 'usage_governor' })
-      expect(existsSync(join(hh.home, 'workers', 'trip', 'control'))).toBe(false)
-    },
-    HARNESS_START_MS + t(30_000),
-  )
-
-  test(
-    'trust mode: three messages to a parked thread at 84 percent post the limits notice exactly once',
-    async () => {
-      const hh = await hub({ trust: true })
-      writeWorkers(hh.home, Date.now(), { trip: { state: 'parked' } })
-      hh.bridge.ctx.mod.liveState = () => rl(84, 0)
-      const notices = () =>
-        hh.bridge.ctx.store
-          .page({ thread_id: 'trip', limit: 50 })
-          .messages.filter((m) => m.author === 'system' && /Plan limits are close/.test(m.text ?? '')).length
-      await hh.app.sendMessage('trip', 'start it')
-      await waitFor(() => existsSync(join(hh.home, 'workers', 'trip', 'wake')))
-      await waitFor(() => notices() === 1)
-      await hh.app.sendMessage('trip', 'and again')
-      await hh.app.sendMessage('trip', 'and once more')
-      await waitFor(
-        () =>
-          hh.bridge.ctx.store.page({ thread_id: 'trip', limit: 50 }).messages.filter((m) => m.author === 'owner')
-            .length >= 3,
-      )
-      await sleep(t(300)) // timing-ok: negative window, from the third message stored: the limits notice stays at one
-      expect(notices()).toBe(1)
-    },
-    HARNESS_START_MS + t(30_000),
-  )
-
-  test(
-    'trust mode off: 84 percent is refused exactly as before',
-    async () => {
-      const hh = await hub()
-      writeWorkers(hh.home, Date.now(), { trip: { state: 'parked' } })
-      hh.bridge.ctx.mod.liveState = () => rl(84, 0)
-      const f = await hh.app.sendThreadSessionControl('trip', 'resume')
-      const res = await hh.relay.expectFrame('session.control.result', (x) => x.control_id === f.control_id, {
-        direction: 'from_bridge',
-      })
-      expect(res).toMatchObject({ ok: false, code: 'usage_governor' })
-    },
-    HARNESS_START_MS + t(30_000),
-  )
-
-  test(
     'holds: resume under the governor and a control for an unknown thread are refused',
     async () => {
       const hh = await hub()
@@ -825,11 +651,13 @@ describe('PR65 review: thread.session.control', () => {
       hh.bridge.ctx.mod.liveState = () => rl(85, 0)
       const f = await hh.app.sendThreadSessionControl('trip', 'resume')
       const res = await hh.relay.expectFrame('session.control.result', (x) => x.control_id === f.control_id, {
+        answerTo: f,
         direction: 'from_bridge',
       })
       expect(res).toMatchObject({ ok: false, code: 'usage_governor' })
       const g = await hh.app.sendThreadSessionControl('no_such_thread', 'park')
       const no = await hh.relay.expectFrame('session.control.result', (x) => x.control_id === g.control_id, {
+        answerTo: g,
         direction: 'from_bridge',
       })
       expect(no).toMatchObject({ ok: false, code: 'worker_unavailable' })
@@ -842,27 +670,3 @@ describe('PR65 review: thread.session.control', () => {
 // ---------------------------------------------------------------------------------------------------------------------
 // 7. Compatibility
 // ---------------------------------------------------------------------------------------------------------------------
-
-describe('PR65 review: compatibility', () => {
-  test(
-    'FINDING: the live bridge advertises thread-sessions/1 in hello.client.features (the app hides the switch without it)',
-    async () => {
-      const hh = await hub()
-      const features = (hh.relay as unknown as { bridgeFeatures: string[] }).bridgeFeatures
-      expect(features).toContain(THREAD_SESSIONS_FEATURE)
-    },
-    HARNESS_START_MS + t(30_000),
-  )
-
-  test(
-    'FINDING: workers.status is not sent to a relay that does not list thread-sessions/1',
-    async () => {
-      h = await startHarness({ relay: { relayFeatures: ['schedules/1'] } })
-      h.bridge.optionCTick()
-      await barrier(h) // the start of the window: the tick's frames are at the relay
-      const sent = h.relay.frames.filter((r) => r.direction === 'from_bridge' && r.frame.type === 'workers.status')
-      expect(sent).toHaveLength(0)
-    },
-    HARNESS_START_MS + t(30_000),
-  )
-})

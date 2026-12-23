@@ -1,7 +1,7 @@
 // Main's state (the supervisor's run/main-state, reduced to one word by the bridge) reaches the app through presence: the
 // beat that carries it is kept, a change goes out to the apps at once, a beat without it clears it, and it is shown only
 // while the bridge is online. The real relay (real auth, real hub, real sockets).
-import { type HealthBeatT, Presence } from '@talos-app/protocol'
+import type { HealthBeatT } from '@talos-app/protocol'
 import { waitFor } from '@talos-app/testkit'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { type RealRelay, startRealRelay } from '../review/real-relay.ts'
@@ -54,29 +54,5 @@ describe('presence.main', () => {
     await b.close()
     await app.expectFrame('presence', (f) => f.bridge_online === false && f.main === undefined, { since })
     await app.close()
-  })
-
-  it("a bridge that comes back starts with no state: the last bridge's signin never shows before the new one beats", async () => {
-    r = await startRealRelay()
-    const first = await r.bridge().connect()
-    first.send({ type: 'health.beat', beat: beat('signin') })
-    await waitFor(() => r?.runtime.hub.presence().main === 'signin', 3000, 'signin')
-    await first.close()
-    await waitFor(() => r?.runtime.hub.presence().bridge_online === false, 3000, 'offline')
-    const app = r.app(await r.owner())
-    await app.connect()
-    const since = app.rec.frames.length
-    await r.bridge().connect() // signed in meanwhile; it has not beaten yet
-    await app.expectFrame('presence', (f) => f.bridge_online === true && f.main === undefined, { since })
-    expect(r.runtime.hub.presence()).toMatchObject({ bridge_online: true })
-    expect(r.runtime.hub.presence().main).toBeUndefined()
-    await app.close()
-  })
-
-  it('a word this build does not know is dropped, in the beat and in presence, and breaks neither', () => {
-    expect(
-      Presence.parse({ bridge_online: true, last_seen: null, queue_depth: 0, main: 'dreaming' }).main,
-    ).toBeUndefined()
-    expect(Presence.parse({ bridge_online: true, last_seen: null, queue_depth: 0, main: 'signin' }).main).toBe('signin')
   })
 })

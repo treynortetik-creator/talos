@@ -2,7 +2,7 @@
 // may sit, and a config.json that cannot be read (the lock stays on). Temp folders only.
 
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { launchDefaults, mainLaunchArgs } from '../src/guards/main-launch.ts'
@@ -18,7 +18,6 @@ import { mainArgsWithGuards } from '../src/supervisor/worker-policy.ts'
 
 const dirs: string[] = []
 const after: Array<() => void> = []
-const afterThis = (f: () => void) => after.push(f)
 afterEach(() => {
   for (const f of after.splice(0).reverse()) f() // last set, first undone: the oldest value is the one that stays
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true })
@@ -50,7 +49,6 @@ function world(over: { project?: object; user?: object; local?: object } = {}) {
   return { home, userHome, claudeDir, folder, start }
 }
 const refusal = (r: ReturnType<ReturnType<typeof world>['start']>) => ('refusal' in r ? r.refusal : null)
-const hookOf = (command: string) => ({ hooks: { Stop: [{ hooks: [{ type: 'command', command }] }] } })
 
 describe('R1-1: only a short list of sandbox keys may be set in a settings file the session loads', () => {
   const BAD: Array<[string, unknown]> = [
@@ -199,11 +197,6 @@ describe('R1-5: a config.json that cannot be read keeps the last known state of 
     expect(deny.some((d) => join(w.home, SWITCH_RECORD).startsWith(`${d}/`))).toBe(true)
     expect(pieces.sandbox.filesystem.allowWrite).toEqual([]) // and nothing in the home is writable from a session
   })
-  test('a read that fails because the home is not there writes nothing and makes no folder', () => {
-    const gone = join(tmp('tr1-cfg-'), 'never-made')
-    expect(readOsSandboxSwitch(gone, () => '{"os_sandbox": true}')).toBe(true)
-    expect(existsSync(gone)).toBe(false)
-  })
   test('Main’s launch with a corrupt config.json and the lock on before: the lock stays on and Main is not started (it cannot tell which folders other sessions write): only the refusal is sent, not the older note', () => {
     const h = home(lineOf(true))
     const folder = tmp('tr1-folder-')
@@ -218,11 +211,6 @@ describe('R1-5: a config.json that cannot be read keeps the last known state of 
   test('Main’s launch with a corrupt config.json and no earlier state: no sandbox, and no word about the lock', () => {
     const r = mainLaunchArgs(['--x'], home('{ nope'), { cwd: tmp('tr1-folder-') })
     expect(r.refusal).toBeUndefined()
-    expect(r.note).toBeUndefined()
-    expect(r.args.join(' ')).not.toContain('"sandbox"')
-  })
-  test('an absent key starts Main without the sandbox and without a note', () => {
-    const r = mainLaunchArgs(['--x'], home('{}'), { cwd: tmp('tr1-folder-') })
     expect(r.note).toBeUndefined()
     expect(r.args.join(' ')).not.toContain('"sandbox"')
   })

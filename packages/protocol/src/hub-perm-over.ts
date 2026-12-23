@@ -20,11 +20,13 @@ export type HubPermOverT = z.infer<typeof HubPermOver>
  * the call's tool_use id, the subagent's id when the call is a subagent's, and the transcript path Claude Code gave the hook. The bridge
  * checks the path's shape itself before it reads anything (`safeTranscriptPath`). Each is optional and reads as none when it is not text of a
  * sane size, so an older hook, or a newer one, never breaks the line.
+ * `answer_files`: an AskUserQuestion's hook that passes on an answer long enough to name photos and files; an older hook cuts it, and sends none.
  */
 export const HubPermToolUse = {
   tool_use_id: z.string().max(100).optional().catch(undefined),
   agent_id: z.string().max(100).optional().catch(undefined),
   transcript_path: z.string().max(1000).optional().catch(undefined),
+  answer_files: z.literal(true).optional().catch(undefined),
 }
 
 /**

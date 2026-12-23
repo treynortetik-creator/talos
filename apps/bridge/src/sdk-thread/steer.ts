@@ -13,6 +13,7 @@ import type { SDKResultMessage, SDKUserMessage } from '@anthropic-ai/claude-agen
 import type { SdkInput } from './input.ts'
 import { userText } from './input.ts'
 import type { SdkMessage } from './port.ts'
+import type { Rec } from './rec.ts'
 import { terminalStatusFromResult } from './stop-reason.ts'
 
 /** What the record keeps of steering. `after`: a message came while the steer was in flight (still owed once the steer is taken). `held`: a result is held for the steer's own turn; `started`: that turn has begun (its first frame came), so the silence bound is off: it is an ordinary turn. */
@@ -134,8 +135,38 @@ export function steerEcho<R extends SteerSeat>(
   return { changed: true, dropped: false, started } // a first frame that also names the uuid still starts that turn (it is opened and saved)
 }
 
+/** Is this the result of a turn a background job's end started (its origin is the task notification)? */
+const fromJob = (m: SdkMessage): boolean => (m as { origin?: { kind?: unknown } }).origin?.kind === 'task-notification'
+
+/** A root frame that names the message that opened our turn: Claude has taken it, so the turn that runs is ours and its result ends it, also a failed one that names nothing. */
+export function noteTaken(rec: { sentUuid: string | null }, m: SdkMessage): void {
+  if (rec.sentUuid !== null && m.parent_tool_use_id == null && echoedUuids(m).includes(rec.sentUuid))
+    rec.sentUuid = null
+}
+
 /**
- * Only a completed, echoing result can wait for the queued steer. On failure the native queue may still contain it:
+ * The result of a turn a background job started, while the message that opened our turn still waits in the CLI's queue (no frame has
+ * named it, `noteTaken`): the CLI runs that message next, so this result ends nothing of ours. SDK Main has the same rule (supervisor/main-sdk.ts).
+ */
+export function jobResult(rec: { sentUuid: string | null }, m: SdkMessage): boolean {
+  return rec.sentUuid !== null && fromJob(m)
+}
+
+/** A job's turn ended while the steer still waits for its own: its frames looked like the steer's start, so the steer is held and owed again. */
+export function holdAgain<R extends SteerSeat & Pick<Rec, 'turn' | 'entry'>>(
+  rec: R,
+  clock: SteerClock,
+  late: (rec: R) => void,
+): void {
+  rec.turn = null
+  rec.entry = { ...rec.entry, turn_started_at: null }
+  rec.steer.started = false
+  rec.owed = true
+  armHeld(rec, clock, late)
+}
+
+/**
+ * Only a completed, echoing result (or a background job's, which has no message to name) can wait for the queued steer. On failure the native queue may still contain it:
  * retire that query before delivering the unread message again.
  */
 export function steerResult<R extends SteerSeat>(
@@ -149,7 +180,7 @@ export function steerResult<R extends SteerSeat>(
   if (rec.steer.pending === null) return 'finish'
   if (ending && rec.steer.started) rec.owed = rec.steer.after
   const completed = terminalStatusFromResult(m as unknown as SDKResultMessage) === 'completed'
-  if (!rec.steer.held && completed && echoedUuids(m).length > 0 && !ending) {
+  if (!rec.steer.held && completed && (echoedUuids(m).length > 0 || fromJob(m)) && !ending) {
     rec.steer.held = true
     armHeld(rec, clock, late)
     return 'hold'

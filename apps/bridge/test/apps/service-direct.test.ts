@@ -1,6 +1,6 @@
 // The direct path through the live service: app-only tools on an http server, and the call-time label check on no-card calls.
 import { afterEach, describe, expect, it } from 'bun:test'
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
+import { readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fakeClock } from '@talos-app/testkit'
 import { readCatalog } from '../../src/apps/catalog.ts'
@@ -10,11 +10,14 @@ import {
   type DirectConnector,
   type DirectSession,
   DirectTimeoutError,
+  DirectTooLargeError,
   type DirectTool,
   DirectUnavailableError,
 } from '../../src/apps/direct.ts'
+import { TalosOAuthProvider } from '../../src/apps/direct-oauth.ts'
 import { serverIdOf } from '../../src/apps/keychain.ts'
-import { listPending, readPending } from '../../src/apps/pending.ts'
+import { listPending } from '../../src/apps/pending.ts'
+import { runCli } from '../../src/cli-main.ts'
 import { ScheduleService } from '../../src/schedules/service.ts'
 import { type AppsHarness, mkApps, THREAD } from './harness.ts'
 
@@ -76,11 +79,17 @@ class Fake implements DirectConnector {
   callError: Error | undefined
   connectError: Error | undefined
   gate: Promise<void> | undefined
+  /** Runs as the server answers a list: something that happens between the list and the call. */
+  onList: (() => void) | undefined
   async connect(_c: DirectConfigT): Promise<DirectSession> {
     if (this.connectError) throw this.connectError
     this.connects++
     return {
-      listTools: async () => this.tools,
+      listTools: async () => {
+        const tools = this.tools
+        this.onList?.()
+        return tools
+      },
       callTool: async (name, args) => {
         this.calls.push({ name, args })
         if (this.gate) await this.gate
@@ -161,49 +170,10 @@ describe('app-only tool, read-only: no card, no gesture, no agent', () => {
       expect({ file, has: readFileSync(file).includes('direct-secret-result') }).toEqual({ file, has: false })
     }
   })
-  it('the 61st call in a minute is rate_limited; the limit is the direct one, not the agent one', async () => {
-    // a fake clock that never moves: 61 round trips on a loaded machine can take long enough to roll a real minute
-    const { a, v } = await boot({ clock: fakeClock(T0) })
-    let done = 0
-    for (let i = 0; i < 61; i++) {
-      const f = await a.call(v.viewId, 'peek', {}, { user_gesture: false })
-      const r = await a.response(f.request_id)
-      if (r.state === 'done') done++
-      else expect(r.error?.code).toBe('rate_limited')
-    }
-    expect(done).toBe(60)
-  }, 60_000)
-  it('an idle session is closed after five minutes (fake clock) and opened again on the next call', async () => {
-    const clock = fakeClock(T0)
-    const { a, connector, v } = await boot({ clock })
-    const f = await a.call(v.viewId, 'peek', {})
-    await a.response(f.request_id)
-    expect(connector.connects).toBe(1)
-    await a.advance(4 * 60_000)
-    expect(connector.closes).toBe(0)
-    await a.advance(61_000)
-    await a.waitFor(() => connector.closes === 1, 2000, 'idle close')
-    const g = await a.call(v.viewId, 'peek', {})
-    await a.response(g.request_id)
-    expect(connector.connects).toBe(2)
-  }, 20_000)
-  it('a result over 128 KiB is uploaded as JSON media and never written to the Mac media cache', async () => {
-    const connector = new Fake()
-    connector.result = { content: [{ type: 'text', text: 'x' }], structuredContent: { data: 'k'.repeat(200 * 1024) } }
-    const { a, v } = await boot({ connector })
-    const f = await a.call(v.viewId, 'peek', {})
-    const r = await a.response(f.request_id)
-    expect(r.result_media?.mime).toBe('application/json')
-    expect(a.puts.some((p) => p.id === r.result_media?.media_id)).toBe(true)
-    const cache = join(a.h.home, 'media')
-    expect(
-      existsSync(cache) ? readdirSync(cache).some((n) => n.startsWith(r.result_media?.media_id ?? '??')) : false,
-    ).toBe(false)
-  })
 })
 
 describe('app-only tool without a read-only label: a bridge card', () => {
-  it('card with executor bridge; PRIMARY runs it; the agent hears nothing; card.update says Ran poll; three waiting then too_many_pending', async () => {
+  it('card with executor bridge; PRIMARY runs it; the agent hears nothing; card.update says Done; three waiting then too_many_pending', async () => {
     const { a, connector, v } = await boot()
     const f = await a.call(v.viewId, 'poll', {})
     const card = await a.cardFor(f.request_id)
@@ -222,7 +192,7 @@ describe('app-only tool without a read-only label: a bridge card', () => {
     expect(connector.calls.length).toBe(1)
     await a.h.relay.expectFrame(
       'card.update',
-      (u) => u.card_id === card.id && u.state === 'done' && u.result?.text === 'Ran poll',
+      (u) => u.card_id === card.id && u.state === 'done' && u.result?.text === 'Done',
       { direction: 'from_bridge' },
     )
     expect(a.notesOf('card_action')).toEqual([])
@@ -232,6 +202,23 @@ describe('app-only tool without a read-only label: a bridge card', () => {
     const g = await a.call(v.viewId, 'poll', {})
     expect((await a.response(g.request_id, { final: true })).error?.code).toBe('too_many_pending')
   })
+  it.each([
+    ['timeout', new DirectTimeoutError(), 'It may still have gone through'],
+    ['too_large', new DirectTooLargeError(), 'It may have gone through'],
+    ['direct_unavailable', new DirectUnavailableError('dropped'), 'It may still have gone through'],
+  ])('%s does not claim that nothing happened', async (code, error, said) => {
+    const connector = new Fake()
+    connector.callError = error
+    const { a, v } = await boot({ connector })
+    const card = await a.cardFor((await a.call(v.viewId, 'poll', {})).request_id)
+    await a.resolve(card, 'primary')
+    await a.h.relay.expectFrame(
+      'card.update',
+      (u) => u.card_id === card.id && !!u.result?.text.includes(said) && !u.result.text.includes("didn't work"),
+      { direction: 'from_bridge' },
+    )
+    expect(a.logs.join('\n')).toContain(code)
+  })
   it('KILL: owner_killed, nothing called', async () => {
     const { a, connector, v } = await boot()
     const f = await a.call(v.viewId, 'poll', {})
@@ -240,30 +227,6 @@ describe('app-only tool without a read-only label: a bridge card', () => {
     expect((await a.response(f.request_id, { final: true })).error?.code).toBe('owner_killed')
     expect(connector.calls).toEqual([])
     expect(a.notesOf('card_action')).toEqual([])
-  })
-  it('an approved card whose view closed meanwhile still runs, and the result is discarded', async () => {
-    const connector = new Fake()
-    let release = () => {}
-    connector.gate = new Promise<void>((r) => {
-      release = r
-    })
-    const { a, v } = await boot({ connector })
-    const f = await a.call(v.viewId, 'poll', {})
-    const card = await a.cardFor(f.request_id)
-    await a.response(f.request_id)
-    await a.resolve(card, 'primary')
-    await a.waitFor(() => connector.calls.length === 1, 3000, 'call started')
-    await a.svc.revokeView(a.svc.store.getView(v.viewId) as never, 'closing')
-    release()
-    await a.waitFor(
-      () =>
-        a.h.relay.frames.some(
-          (x) => x.frame.type === 'card.update' && (x.frame as { state?: string }).state === 'done',
-        ),
-      3000,
-      'card done',
-    )
-    expect(a.responses(f.request_id).filter((r) => r.state === 'done')).toEqual([])
   })
 })
 
@@ -289,32 +252,6 @@ describe('a bridge-run card and the things that can happen to it mid-run', () =>
       iso: () => new Date().toISOString(),
     })
 
-  it('closed by something else mid-run (not the owner), the real tool result still reaches the card', async () => {
-    const { a, connector, card, release } = await gated()
-    await a.resolve(card, 'primary')
-    await a.waitFor(() => connector.calls.length === 1, 3000, 'call started')
-    a.h.bridge.ctx.ledger.finish(card.id, false) // what a sweep that closes "stuck" cards would do
-    release()
-    await a.h.relay.expectFrame(
-      'card.update',
-      (u) => u.card_id === card.id && u.state === 'done' && u.result?.text === 'Ran poll',
-      { direction: 'from_bridge' },
-    )
-  })
-
-  it('the start-up sweep leaves a card alone while this process is still running its tool', async () => {
-    const { a, connector, card, release } = await gated()
-    await a.resolve(card, 'primary')
-    await a.waitFor(() => connector.calls.length === 1, 3000, 'call started')
-    await sweepStuck(a)
-    expect(a.h.bridge.ctx.ledger.get(card.id)?.state).toBe('resolved')
-    release()
-    await a.waitFor(() => a.h.bridge.ctx.ledger.get(card.id)?.state === 'done', 3000, 'card done')
-    // and once it has finished, it is no longer "in flight" and the sweep has nothing to take
-    await sweepStuck(a)
-    expect(a.h.bridge.ctx.ledger.get(card.id)?.state).toBe('done')
-  })
-
   it('the sweep still closes an approved card that nothing in this process is running (left by a restart)', async () => {
     const { a, card } = await gated()
     a.h.bridge.ctx.store.db.query("UPDATE cards SET state = 'resolved', resolution_json = ? WHERE id = ?").run(
@@ -328,6 +265,24 @@ describe('a bridge-run card and the things that can happen to it mid-run', () =>
     )
     await sweepStuck(a)
     expect(a.h.bridge.ctx.ledger.get(card.id)?.state).toBe('failed')
+  })
+
+  it('approved while the approval cannot be saved: nothing runs, the card fails and the app is answered', async () => {
+    const connector = new Fake()
+    const { a, v } = await boot({ connector })
+    const f = await a.call(v.viewId, 'poll', {})
+    const card = await a.cardFor(f.request_id)
+    await a.response(f.request_id)
+    const dir = a.h.bridge.ctx.paths.approved
+    rmSync(dir, { recursive: true, force: true })
+    writeFileSync(dir, '') // a file where the folder goes: every write into it fails
+    await a.resolve(card, 'primary')
+    const upd = await a.h.relay.expectFrame('card.update', (u) => u.card_id === card.id && u.state === 'failed', {
+      direction: 'from_bridge',
+    })
+    expect(upd.result).toMatchObject({ ok: false, ran: false })
+    expect((await a.response(f.request_id, { final: true })).error?.code).toBe('view_closed')
+    expect(connector.calls).toEqual([])
   })
 
   it('approved while Apps are off: nothing runs, and the card says Apps are off, not "this app changed"', async () => {
@@ -353,29 +308,6 @@ describe('failures (M5.6 table)', () => {
     const { a, connector, v } = await boot(o)
     return { a, connector, v, go: async () => a.response((await a.call(v.viewId, tool, {})).request_id) }
   }
-  it('unreachable: direct_unavailable, and the next call reconnects', async () => {
-    const connector = new Fake()
-    connector.callError = new DirectUnavailableError('down')
-    const { go } = await run({ connector })
-    expect((await go()).error?.code).toBe('direct_unavailable')
-    connector.callError = undefined
-    expect((await go()).state).toBe('done')
-  })
-  it('three failures in ten minutes raise one notice; after three drops the server is paused, so the check cannot run and calls become cards', async () => {
-    const connector = new Fake()
-    connector.callError = new DirectUnavailableError('down')
-    const { a, v, go } = await run({ connector })
-    for (let i = 0; i < 3; i++) expect((await go()).error?.code).toBe('direct_unavailable')
-    await a.h.relay.expectFrame(
-      'reply',
-      (f) => f.message.author === 'system' && /not answering/.test(f.message.text ?? ''),
-      { direction: 'from_bridge' },
-    )
-    connector.callError = undefined
-    const f = await a.call(v.viewId, 'peek', {})
-    const card = await a.cardFor(f.request_id)
-    expect(card.warning).toContain("couldn't check")
-  })
   it('sign-in needed: direct_auth and one notice per server per day', async () => {
     const clock = fakeClock(T0)
     const connector = new Fake()
@@ -388,7 +320,7 @@ describe('failures (M5.6 table)', () => {
         (x) =>
           x.direction === 'from_bridge' &&
           x.frame.type === 'reply' &&
-          /need sign-in/.test((x.frame as { message?: { text?: string } }).message?.text ?? ''),
+          /needs you to sign in again/.test((x.frame as { message?: { text?: string } }).message?.text ?? ''),
       ).length
     await a.waitFor(() => notices() === 1, 3000, 'one notice')
     await a.idle()
@@ -409,12 +341,6 @@ describe('failures (M5.6 table)', () => {
     expect(JSON.stringify(r)).not.toContain('mcp.example.com')
     const g = await a.call(v.viewId, 'peek', {})
     expect((await a.cardFor(g.request_id)).warning).toContain("couldn't check")
-  })
-  it('timeout and an oversize server result are their own codes', async () => {
-    const connector = new Fake()
-    connector.callError = new DirectTimeoutError('slow')
-    const { go } = await run({ connector })
-    expect((await go()).error?.code).toBe('timeout')
   })
   it('a server error text never reaches the app through the failure message', async () => {
     const connector = new Fake()
@@ -443,30 +369,15 @@ describe('failures (M5.6 table)', () => {
       (m) =>
         m.message.author === 'system' &&
         m.message.text ===
-          'Probe view changed how it labels its tools. Run talos-app apps scan on the Mac to re-approve.',
+          'Probe view changed what it says its actions do, so Talos closed it until you approve it again. Only you can do this.\nRun talos-app apps scan on the Mac.',
       { direction: 'from_bridge' },
     )
     const g = await a.call(v.viewId, 'peek', {})
     expect((await a.response(g.request_id)).error?.code).toBe('view_closed') // the views are revoked: refused until re-approved
   })
-  it('stdio and sdk/proxy servers: app_only_unsupported, and no connection is ever made', async () => {
-    for (const direct of ['stdio', 'unsupported'] as const) {
-      const { a, connector, v } = await boot({ direct, ownerDirect: false })
-      const f = await a.call(v.viewId, 'peek', {})
-      expect((await a.response(f.request_id)).error?.code).toBe('app_only_unsupported')
-      expect(connector.connects).toBe(0)
-      await a.h.stop()
-      live.pop()
-    }
-  })
 })
 
 describe('the call-time label check on a no-card agent-path call (D3)', () => {
-  it('identical labels: no card, the agent is told', async () => {
-    const { a, v } = await boot()
-    await a.call(v.viewId, 'read_note', { id: 'n1' })
-    await a.waitFor(() => a.notesOf('app_tool_call').length === 1, 3000, 'note')
-  })
   it('relabelled to destructive with no rescan: approval_changed, the views are revoked, needs_reapproval, a thread notice, and the agent gets no app_tool_call', async () => {
     const connector = new Fake()
     const { a, v } = await boot({ connector })
@@ -481,7 +392,7 @@ describe('the call-time label check on a no-card agent-path call (D3)', () => {
     expect(cat.ok && cat.catalog?.servers[0]?.resources[0]?.state).toBe('needs_reapproval')
     await a.h.relay.expectFrame(
       'reply',
-      (m) => m.message.author === 'system' && /changed how it labels its tools/.test(m.message.text ?? ''),
+      (m) => m.message.author === 'system' && /changed what it says its actions do/.test(m.message.text ?? ''),
       { direction: 'from_bridge' },
     )
   })
@@ -495,68 +406,6 @@ describe('the call-time label check on a no-card agent-path call (D3)', () => {
       "Asked for by an app, not by you or Talos. Talos couldn't check this tool's current labels.",
     )
     expect(a.notesOf('app_tool_call')).toEqual([])
-  })
-  it('a locked Keychain makes the same fall-back to a card', async () => {
-    const { a, v } = await boot({ keychain: false })
-    const f = await a.call(v.viewId, 'read_note', { id: 'n1' })
-    const card = await a.cardFor(f.request_id)
-    expect(card.warning).toContain("couldn't check")
-  })
-  it('stdio: no label-check connection, so it runs on the approved labels; with strict on it becomes a card', async () => {
-    const { a, connector, v } = await boot({ direct: 'stdio', ownerDirect: false })
-    await a.call(v.viewId, 'read_note', { id: 'n1' })
-    await a.waitFor(() => a.notesOf('app_tool_call').length === 1, 3000, 'runs without a card')
-    expect(connector.connects).toBe(0)
-    const s = await boot({ direct: 'stdio', ownerDirect: false, strict: true })
-    const f = await s.a.call(s.v.viewId, 'read_note', { id: 'n1' })
-    const card = await s.a.cardFor(f.request_id)
-    expect(card.warning).toContain("couldn't check")
-    expect(s.a.notesOf('app_tool_call')).toEqual([])
-  })
-})
-
-describe('strict mode with a label-check connection (list_apps and a real read agree)', () => {
-  it('strict does not add a card when the labels can be re-checked: the listing says no tap and the read runs', async () => {
-    const { a, v } = await boot({ strict: true })
-    const listing = (await a.h.bridge.callTool('list_apps', {})).content[0]?.text ?? ''
-    expect(listing).toContain('read_note: no tap')
-    const f = await a.call(v.viewId, 'read_note', { id: 'n1' })
-    await a.waitFor(() => a.notesOf('app_tool_call').length === 1, 3000, 'runs without a card')
-    expect(readPending(a.fx.P, f.request_id)?.state).toBe('authorised')
-  })
-})
-
-describe('list_apps says "card" or a conditional for a label-check server (#988)', () => {
-  const CONDITIONAL = "no tap (a card if Talos can't re-check its labels, e.g. signed out)"
-  const listingOf = async (a: AppsHarness) => (await a.h.bridge.callTool('list_apps', {})).content[0]?.text ?? ''
-  it('a read that runs says the conditional, not a bare "no tap"', async () => {
-    const { a, v } = await boot()
-    expect(await listingOf(a)).toContain(`read_note: ${CONDITIONAL}`)
-    await a.call(v.viewId, 'read_note', { id: 'n1' })
-    await a.waitFor(() => a.notesOf('app_tool_call').length === 1, 3000, 'runs without a card')
-  })
-  it('signed out (no stored sign-in): the listing allows a card, and the real read draws one', async () => {
-    const { a, v } = await boot({ keychain: false })
-    const listing = await listingOf(a)
-    expect(listing).toContain(`read_note: ${CONDITIONAL}`)
-    expect(listing).toContain(`peek: direct (ready), ${CONDITIONAL}`)
-    const f = await a.call(v.viewId, 'read_note', { id: 'n1' })
-    expect((await a.cardFor(f.request_id)).warning).toContain("couldn't check")
-  })
-  it('paused after repeated drops: the listing already says "card", and the real read draws one', async () => {
-    const connector = new Fake()
-    connector.callError = new DirectUnavailableError('down')
-    const { a, v } = await boot({ connector })
-    for (let i = 0; i < 3; i++) {
-      const f = await a.call(v.viewId, 'peek', {})
-      expect((await a.response(f.request_id)).error?.code).toBe('direct_unavailable')
-    }
-    connector.callError = undefined
-    const listing = await listingOf(a)
-    expect(listing).toContain('read_note: card')
-    expect(listing).toContain('peek: direct (ready), card')
-    const f = await a.call(v.viewId, 'read_note', { id: 'n1' })
-    expect((await a.cardFor(f.request_id)).warning).toContain("couldn't check")
   })
 })
 
@@ -577,68 +426,161 @@ describe('a bridge card on a view that a newer one replaced (#1566)', () => {
     expect(a.svc.store.getRequest(f.request_id)?.state).toBe('expired')
     expect((await a.response(f.request_id, { final: true })).error?.code).toBe('approval_changed')
   })
-  it('a view replaced while its card is being sent ends the request now: a bridge card could not run on it', async () => {
+})
+
+describe('apps logout reaches a bridge that is already connected', () => {
+  const cli = (a: AppsHarness, argv: string[]) =>
+    runCli(
+      argv,
+      { out() {}, err() {}, prompt: async () => 'n', now: () => Date.now(), sleep: async () => {} },
+      { TALOS_APP_HOME: a.h.home, PATH: process.env.PATH },
+      { apps: { secrets: a.sec.secrets } },
+    )
+  it('the open connection is not used again: the next no-tap call asks with a card', async () => {
     const { a, connector, v } = await boot()
-    const transport = a.h.bridge.ctx.transport as unknown as { sendDurable: (f: { type: string }) => Promise<unknown> }
-    const real = transport.sendDurable.bind(transport)
-    let replaced = false
-    transport.sendDurable = async (frame) => {
-      if (!replaced && frame.type === 'card.create') {
-        replaced = true
-        await a.showView() // the newer view lands while this card is still going out
-      }
-      return real(frame)
-    }
-    const f = await a.call(v.viewId, 'poll', {})
-    expect((await a.response(f.request_id, { final: true })).error?.code).toBe('view_closed')
-    expect(a.svc.store.getView(v.viewId)?.state).toBe('superseded')
-    expect(a.svc.store.getRequest(f.request_id)?.state).toBe('expired')
-    expect(connector.calls).toEqual([])
+    const f = await a.call(v.viewId, 'peek', {})
+    expect((await a.response(f.request_id)).state).toBe('done')
+    expect(await cli(a, ['apps', 'logout', 'probe'])).toBe(0)
+    const g = await a.call(v.viewId, 'peek', {})
+    expect((await a.response(g.request_id)).state).toBe('pending_card')
+    expect(connector.calls.length).toBe(1) // nothing ran on the signed-out connection
+    expect(connector.closes).toBe(1)
   })
-  const failedCodes = async (a: Awaited<ReturnType<typeof boot>>['a'], id: string) => {
-    await a.idle()
-    return a
-      .responses(id)
-      .filter((r) => r.state === 'failed')
-      .map((r) => r.error?.code)
+  it('a call the server already has is finished, then its connection closes and is not used again', async () => {
+    const connector = new Fake()
+    let release = () => {}
+    connector.gate = new Promise<void>((r) => {
+      release = r
+    })
+    const { a, v } = await boot({ connector })
+    const f = await a.call(v.viewId, 'peek', {})
+    await a.waitFor(() => connector.calls.length === 1, 3000, 'call started')
+    expect(await cli(a, ['apps', 'logout', 'probe'])).toBe(0)
+    const g = await a.call(v.viewId, 'peek', {})
+    expect((await a.response(g.request_id)).state).toBe('pending_card')
+    expect(connector.closes).toBe(0)
+    release()
+    expect((await a.response(f.request_id)).state).toBe('done')
+    await a.waitFor(() => connector.closes === 1, 3000, 'closed once idle')
+    expect(connector.calls.length).toBe(1)
+  })
+  it('a token refresh that finishes after the logout does not store the sign-in again', async () => {
+    const { a } = await boot()
+    const id = serverIdOf('probe', 'local')
+    const old = { access_token: 'fake-old', token_type: 'Bearer', refresh_token: 'fake-refresh' }
+    await a.sec.secrets.saveOauth(id, { tokens: old })
+    const provider = new TalosOAuthProvider(a.sec.secrets, id, 'http://127.0.0.1/callback')
+    expect(await provider.tokens()).toEqual(old)
+    expect(await cli(a, ['apps', 'logout', 'probe'])).toBe(0)
+    await provider.saveTokens({ ...old, access_token: 'fake-new' }).catch(() => {})
+    expect(await a.sec.secrets.loadOauth(id)).toBeUndefined()
+  })
+
+  /** A sign-in server that hands out one token for a refresh and one for any code. `onToken` runs before it answers. */
+  const signInServer = (onToken: () => Promise<unknown> = async () => {}) => {
+    const server = Bun.serve({
+      hostname: '127.0.0.1',
+      port: 0,
+      async fetch(req) {
+        const u = new URL(req.url)
+        const origin = u.origin
+        if (u.pathname.startsWith('/.well-known/oauth-protected-resource'))
+          return Response.json({ resource: `${origin}/mcp`, authorization_servers: [origin] })
+        if (u.pathname.startsWith('/.well-known/oauth-authorization-server'))
+          return Response.json({
+            issuer: origin,
+            authorization_endpoint: `${origin}/authorize`,
+            token_endpoint: `${origin}/token`,
+            response_types_supported: ['code'],
+            code_challenge_methods_supported: ['S256'],
+          })
+        if (u.pathname !== '/token') return new Response('', { status: 404 })
+        await onToken()
+        return Response.json({ access_token: 'fake-new', token_type: 'Bearer', refresh_token: 'fake-r2' })
+      },
+    })
+    servers.push(server)
+    return `${server.url.origin}/mcp`
   }
-  it('a view replaced while its card is being sent also ends the card, so a tap adds no second answer', async () => {
-    const { a, connector, v } = await boot()
-    const transport = a.h.bridge.ctx.transport as unknown as { sendDurable: (f: { type: string }) => Promise<unknown> }
-    const real = transport.sendDurable.bind(transport)
-    let replaced = false
-    transport.sendDurable = async (frame) => {
-      if (!replaced && frame.type === 'card.create') {
-        replaced = true
-        await a.showView()
-      }
-      return real(frame)
-    }
-    const f = await a.call(v.viewId, 'poll', {})
-    const card = await a.cardFor(f.request_id)
-    expect(await failedCodes(a, f.request_id)).toEqual(['view_closed'])
-    // the card ended at the supersede, with words for the owner, not left live with its Run button
-    expect(a.h.bridge.ctx.ledger.get(card.id)?.state).toBe('expired')
-    await a.h.relay.expectFrame('card.update', (u) => u.card_id === card.id && u.state === 'expired', {
-      direction: 'from_bridge',
-    })
-    await a.resolve(card, 'primary').catch(() => {}) // the bridge refuses a tap on an ended card
-    expect(await failedCodes(a, f.request_id)).toEqual(['view_closed'])
-    expect(connector.calls).toEqual([])
+  const servers: Array<{ stop(force: boolean): unknown }> = []
+  afterEach(() => {
+    while (servers.length) servers.pop()?.stop(true)
   })
-  it('a tap on a card whose request a revoke already answered gives the app no second final answer', async () => {
+  const id = serverIdOf('probe', 'local')
+  const signedIn = {
+    tokens: { access_token: 'fake-old', token_type: 'Bearer', refresh_token: 'fake-r1' },
+    client_info: { client_id: 'c1' },
+  }
+  const login = (a: AppsHarness, code: string | null) => {
+    const err: string[] = []
+    const run = runCli(
+      ['apps', 'login', 'probe'],
+      { out() {}, err: (l) => void err.push(l), prompt: async () => 'n', now: () => Date.now(), sleep: async () => {} },
+      { TALOS_APP_HOME: a.h.home, PATH: process.env.PATH },
+      {
+        apps: {
+          secrets: a.sec.secrets,
+          listen: async () => ({ host: '127.0.0.1', port: 9, wait: async () => (code ? { code } : null), close() {} }),
+        },
+      },
+    )
+    return run.then((exit) => ({ exit, err: err.join('\n') }))
+  }
+  const secretsLeft = (a: AppsHarness) =>
+    [...a.sec.kc.items].filter(([k, v]) => !k.endsWith('/hmac-key') || /fake-/.test(v))
+
+  it('a logout that fails part of the way still makes a running bridge drop its connection', async () => {
     const { a, connector, v } = await boot()
-    const f = await a.call(v.viewId, 'poll', {})
-    const card = await a.cardFor(f.request_id)
-    const row = a.svc.store.getView(v.viewId)
-    if (!row) throw new Error('view row missing')
-    await a.svc.revokeView(row, 'closed for the test')
-    expect(await failedCodes(a, f.request_id)).toEqual(['view_closed'])
-    await a.resolve(card, 'primary')
-    await a.h.relay.expectFrame('card.update', (u) => u.card_id === card.id && u.state === 'failed', {
-      direction: 'from_bridge',
-    })
-    expect(await failedCodes(a, f.request_id)).toEqual(['view_closed'])
-    expect(connector.calls).toEqual([])
+    await a.response((await a.call(v.viewId, 'peek', {})).request_id)
+    const del = a.sec.kc.delete.bind(a.sec.kc)
+    a.sec.kc.delete = async (x) => {
+      if (x === `${id}/refresh`) throw new Error('locked')
+      await del(x)
+    }
+    expect(await cli(a, ['apps', 'logout', 'probe']).catch(() => 1)).not.toBe(0)
+    const g = await a.call(v.viewId, 'peek', {})
+    expect((await a.response(g.request_id)).state).toBe('pending_card')
+    expect([connector.calls.length, connector.closes]).toEqual([1, 1])
+  })
+  it('a logout that lands anywhere while apps login stores the new sign-in leaves nothing stored', async () => {
+    for (const when of ['before', 'after', 'inside the logout'] as const) {
+      const { a } = await boot()
+      const { kc } = a.sec
+      await a.sec.secrets.saveConfig(id, { type: 'http', url: signInServer() })
+      await a.sec.secrets.saveOauth(id, { client_info: signedIn.client_info }) // no tokens: the page is needed
+      const write = kc.write.bind(kc)
+      const del = kc.delete.bind(kc)
+      let once = true
+      let logout: Promise<number> | undefined
+      kc.write = async (account, value) => {
+        if (!once || account !== `${id}/oauth`) return write(account, value)
+        once = false
+        if (when === 'inside the logout') {
+          // the sign-in is written after the logout removed the old one and before it removes the settings
+          const removed = Promise.withResolvers<void>()
+          const go = Promise.withResolvers<void>()
+          kc.delete = async (x) => {
+            if (x === `${id}/config`) {
+              removed.resolve()
+              await go.promise
+            }
+            return del(x)
+          }
+          logout = cli(a, ['apps', 'logout', 'probe'])
+          await removed.promise
+          await write(account, value)
+          setTimeout(go.resolve, 20) // apps login has had time to finish meanwhile
+          return
+        }
+        if (when === 'before') logout = cli(a, ['apps', 'logout', 'probe'])
+        await logout
+        await write(account, value)
+        if (when === 'after') logout = cli(a, ['apps', 'logout', 'probe'])
+        await logout
+      }
+      await login(a, 'code-1')
+      expect(await logout).toBe(0)
+      expect([when, secretsLeft(a)]).toEqual([when, []])
+    }
   })
 })

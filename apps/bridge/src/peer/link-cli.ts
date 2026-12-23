@@ -148,11 +148,20 @@ export async function cmdPeerLink(e: LinkEnv, name: string, cap: number | undefi
     }
     throw err
   }
-  addInboundPeer(env.home, {
-    name,
-    conn_id: connId as string,
-    link: { by: 'link', state: 'open', until: Date.now() + PEER_LINK_TTL_MS, ...(cap ? { cap } : {}) },
-  })
+  try {
+    addInboundPeer(env.home, {
+      name,
+      conn_id: connId as string,
+      link: { by: 'link', state: 'open', until: Date.now() + PEER_LINK_TTL_MS, ...(cap ? { cap } : {}) },
+    })
+  } catch (err) {
+    // no record, so no code is shown: the bridge would never collect what comes back for it
+    if (made) await http.deletePeer(name).catch(() => undefined)
+    return fail(
+      io,
+      `the link could not be recorded here (${(err as Error).message}), so there is no code to use. Once that is fixed, run talos-app peer remove ${name} and link again.`,
+    )
+  }
   io.out(code)
   io.out('Give this code to your other Talos; it works once, for 15 minutes.')
   return 0

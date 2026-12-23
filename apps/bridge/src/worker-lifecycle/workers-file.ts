@@ -149,15 +149,27 @@ export function releaseWorkerFiles(home: string, threadId: string): void {
   for (const f of [WORKER_FILES.nonce, WORKER_FILES.ready]) rmSync(join(workerDir(home, threadId), f), { force: true })
 }
 
+/** What only the SDK runner takes, in its order: the owner's Stop never waits behind a slash command. */
+export const SDK_COMMAND_FILES = [WORKER_FILES.stop, WORKER_FILES.command] as const
+
 /**
- * Takes this thread's pending request, once: the `control` file first, else the `wake` file (the reader takes both in a tick,
- * wake-reader.ts; this one-at-a-time form is what the tests use). Renamed aside first (one the hub writes meanwhile is a new
+ * Takes this thread's pending request, once, from the first of `files` that has one: the SDK runner's own two, then `control`, then
+ * `wake` (the pane's reader is wake-reader.ts, which takes the last two only). Renamed aside first (one the hub writes meanwhile is a new
  * file, kept for the next take), then read and deleted. One that does not parse or names another thread is dropped, never acted on.
  */
-export function takeWake(home: string, threadId: string): WakeFileT | null {
+export function takeWake(
+  home: string,
+  threadId: string,
+  files: ReadonlyArray<(typeof SDK_COMMAND_FILES)[number] | 'control' | 'wake'> = [
+    ...SDK_COMMAND_FILES,
+    WORKER_FILES.control,
+    WORKER_FILES.wake,
+  ],
+): WakeFileT | null {
   if (!isThread(threadId)) return null
   const dir = workerDir(home, threadId)
-  for (const file of [WORKER_FILES.control, WORKER_FILES.wake]) {
+  for (const file of files) {
+    const own = (SDK_COMMAND_FILES as readonly string[]).includes(file)
     const taken = join(dir, `${file}.taken`)
     try {
       renameSync(join(dir, file), taken)
@@ -168,7 +180,10 @@ export function takeWake(home: string, threadId: string): WakeFileT | null {
     try {
       const r = WakeFile.safeParse(JSON.parse(smallText(taken, 4096, true) ?? 'null'))
       got =
-        r.success && r.data.thread_id === threadId && !(file === WORKER_FILES.control && r.data.action === 'pointer')
+        r.success &&
+        r.data.thread_id === threadId &&
+        !(file === WORKER_FILES.control && r.data.action === 'pointer') &&
+        !(own && r.data.action !== 'command')
           ? r.data
           : null
     } catch {
@@ -176,7 +191,7 @@ export function takeWake(home: string, threadId: string): WakeFileT | null {
     } finally {
       rmSync(taken, { force: true })
     }
-    if (got) return got // a dropped control goes on to the wake, as the real reader does
+    if (got) return got // a dropped one goes on to the next file, as the pane's reader does
   }
   return null
 }

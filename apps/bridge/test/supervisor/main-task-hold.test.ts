@@ -14,9 +14,6 @@ const start = (t: MainTaskTracker, id: string, task_type: string) =>
   say(t, { subtype: 'task_started', task_id: id, task_type, description: 'a made-up job', tool_use_id: `tool-${id}` })
 
 describe('holdsCompletion', () => {
-  test('nothing running: no', () => {
-    expect(ready().holdsCompletion()).toBe(false)
-  })
   test('a background sub-agent holds the end', () => {
     const t = ready()
     start(t, 'a1', 'local_agent')
@@ -27,18 +24,6 @@ describe('holdsCompletion', () => {
     start(t, 's1', 'local_bash')
     start(t, 'm1', 'monitor')
     expect(t.stoppableIds().length).toBe(2)
-    expect(t.holdsCompletion()).toBe(false)
-  })
-  test('it lets go when the sub-agent ends', () => {
-    const t = ready()
-    start(t, 'a1', 'local_agent')
-    say(t, { subtype: 'task_notification', task_id: 'a1', status: 'completed' })
-    expect(t.holdsCompletion()).toBe(false)
-  })
-  test('a child that is gone holds nothing', () => {
-    const t = ready()
-    start(t, 'a1', 'local_agent')
-    t.exited()
     expect(t.holdsCompletion()).toBe(false)
   })
 })

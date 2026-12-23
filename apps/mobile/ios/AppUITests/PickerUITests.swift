@@ -42,37 +42,7 @@ final class PickerUITests: XCTestCase {
         element.tap()
     }
 
-    /// After a picker is dismissed the composer must be usable: + opens the menu again and the box takes typing.
-    private func assertComposerUsable(_ message: String) {
-        // The page refocuses the box once the picker is over, which raises the keyboard; type into it.
-        XCTAssertTrue(box.waitForExistence(timeout: 10), "\(message): no message box")
-        box.tap()
-        let word = "hello\(Int.random(in: 100...999))"
-        box.typeText(word)
-        XCTAssertEqual(box.value as? String, word, "\(message): the box did not take input")
-        // + works again: its menu opens, then it is closed with a second tap.
-        openMenu()
-        XCTAssertEqual(app.descendants(matching: .any).matching(identifier: "Attach menu").count, 1, "\(message): + did not give exactly one menu")
-        plus.tap()
-        XCTAssertTrue(app.buttons["Photo library"].waitForNonExistence(timeout: 5), "\(message): + did not close the menu")
-    }
-
     // MARK: 1. the + menu
-
-    func testPlusShowsExactlyOneMenuWithThreeChoices() {
-        XCTAssertFalse(any("Photo library").exists, "the menu is open before + was tapped")
-        openMenu()
-        XCTAssertEqual(app.descendants(matching: .any).matching(identifier: "Attach menu").count, 1, "more or fewer than one menu")
-        for label in ["Photo library", "Camera", "Files"] {
-            XCTAssertEqual(app.buttons.matching(identifier: label).count, 1, "\(label) should appear exactly once")
-        }
-        XCTAssertEqual(app.buttons.matching(NSPredicate(format: "label IN {'Photo library','Camera','Files'}")).count, 3)
-        // iOS's own attach sheet (Take Photo or Video / Choose File) must not sit on top of ours.
-        XCTAssertEqual(app.sheets.count, 0)
-        XCTAssertEqual(app.popovers.count, 0)
-        XCTAssertFalse(app.buttons["Take Photo or Video"].exists)
-        XCTAssertFalse(app.buttons["Choose File"].exists)
-    }
 
     // MARK: 2. photos
 
@@ -113,30 +83,6 @@ final class PickerUITests: XCTestCase {
 
     // MARK: 4. dismissing leaves the composer usable
 
-    func testDismissingThePhotoPickerLeavesTheComposerUsable() {
-        openMenu()
-        any("Photo library").tap()
-        tapWhenReady(app.buttons["Cancel"].firstMatch, "the photo picker's Cancel")
-        XCTAssertTrue(app.buttons["Cancel"].waitForNonExistence(timeout: 10), "the photo picker is still up")
-        XCTAssertEqual(attachmentCount.label, "Attachments: 0")
-        assertComposerUsable("after cancelling the photo picker")
-    }
-
-    func testDismissingTheDocumentPickerLeavesTheComposerUsable() {
-        openMenu()
-        any("Files").tap()
-        tapWhenReady(app.buttons["Cancel"].firstMatch, "the document picker's Cancel")
-        XCTAssertTrue(app.buttons["Browse"].waitForNonExistence(timeout: 10), "the document picker is still up")
-        XCTAssertEqual(attachmentCount.label, "Attachments: 0")
-        assertComposerUsable("after cancelling the document picker")
-    }
-
     // MARK: 5. camera
 
-    func testCameraButtonExists() {
-        // A simulator has no camera, so the button is only checked to be there (and to say so rather than crash when tapped
-        // is the shell's job, covered by the page's error line, not asserted here).
-        openMenu()
-        XCTAssertTrue(app.buttons["Camera"].exists)
-    }
 }

@@ -1,16 +1,15 @@
 // The other readers of the one-name rule against a name that changes around the open (#2118). An agent links a file it
 // may not read to a place Talos reads and takes the link away once the bridge has the file open, so the open handle alone
 // shows one name. Each race is forced through the open seam of the reader under test. All names and bytes are made up.
+// gate-reads: docs/SECURITY.md
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import {
   linkSync,
   mkdirSync,
   mkdtempSync,
-  readFileSync,
   realpathSync,
   renameSync,
   rmSync,
-  statSync,
   symlinkSync,
   unlinkSync,
   writeFileSync,
@@ -54,16 +53,6 @@ afterEach(() => {
   rmSync(top, { recursive: true, force: true })
 })
 
-/** A link and an unlink of a spare name, until the change time has really moved (some file systems stamp it coarsely). */
-function touchNames(path: string) {
-  const was = statSync(path, { bigint: true }).ctimeNs
-  const spare = join(top, 'spare')
-  do {
-    linkSync(path, spare)
-    unlinkSync(spare)
-  } while (statSync(path, { bigint: true }).ctimeNs === was)
-}
-
 /** `name` is a second name of the outside file, taken away after the handle check: the handle then shows one name. */
 function linkTakenAway(name: string) {
   at = join(root, name)
@@ -72,29 +61,6 @@ function linkTakenAway(name: string) {
     if (p !== at) return
     openSeam.afterVerified = undefined
     unlinkSync(at)
-  }
-}
-
-/** An ordinary save by rename, once, between the look and the open. */
-function savedOnce(name: string, text: string) {
-  at = join(root, name)
-  writeFileSync(at, 'before\n')
-  openSeam.beforeOpen = (p) => {
-    if (p !== at) return
-    openSeam.beforeOpen = undefined
-    writeFileSync(`${at}.new`, text)
-    renameSync(`${at}.new`, at)
-  }
-}
-
-/** The file's names change at every open: never settles. */
-function neverStill(name: string) {
-  at = join(root, name)
-  writeFileSync(at, 'own\n')
-  openSeam.beforeOpen = (p) => {
-    if (p !== at) return
-    opens++
-    touchNames(at)
   }
 }
 
@@ -234,60 +200,23 @@ describe('a link made while the path of the handle is asked (#2118)', () => {
   })
 })
 
-describe('an ordinary save at that moment is not an error to the owner', () => {
-  test('file viewer', async () => {
-    savedOnce('note.txt', 'after\n')
-    expect(await view('note.txt')).toBe('after\n')
-  })
-  test('memory note', () => {
-    savedOnce('note.md', 'after\n')
-    expect(memoryRead('note.md')).toBe('after\n')
-  })
-  test('AGENTS.md', async () => {
-    savedOnce('AGENTS.md', 'after\n')
-    expect(await agentsMdRead()).toBe('after\n')
-  })
-  test('settings file', () => {
-    at = join(root, 'settings.json')
-    writeFileSync(at, '{}\n')
-    safeSeams.afterResolve = () => {
-      safeSeams.afterResolve = undefined
-      writeFileSync(`${at}.new`, '{"a":1}\n')
-      renameSync(`${at}.new`, at)
-    }
-    safeSeams.afterOpen = () => {
-      safeSeams.afterOpen = undefined
-      touchNames(at)
-    }
-    expect(settings(true).text).toBe('{"a":1}\n')
-    expect(readFileSync(at, 'utf8')).toBe('{"a":1}\n')
-  })
-})
-
-describe('a file whose names never settle is refused after three tries', () => {
-  test('file viewer', async () => {
-    neverStill('note.txt')
-    await expect(view('note.txt')).rejects.toThrow()
-    expect(opens).toBe(3)
-  })
-  test('memory note', () => {
-    neverStill('note.md')
-    expect(memoryRead('note.md')).toBeNull()
-    expect(opens).toBe(3)
-  })
-  test('AGENTS.md', async () => {
-    neverStill('AGENTS.md')
-    await expect(agentsMdRead()).rejects.toThrow()
-    expect(opens).toBe(3)
-  })
-  test('settings file', () => {
-    at = join(root, 'settings.json')
-    writeFileSync(at, '{}\n')
-    safeSeams.afterOpen = () => {
-      opens++
-      touchNames(at)
-    }
-    expect(settings(false).problem).toContain('changed while it was being checked')
-    expect(opens).toBe(3)
+// A limit, not a rule we want: link counts cannot tell this file from an ordinary one, so docs/SECURITY.md has to say it. If a
+// reader starts to refuse it, change the document too.
+describe('an old link, after the outside file was saved by replacing it (#2139)', () => {
+  const readers: [string, string, () => unknown][] = [
+    ['thread upload', 'note.txt', () => Buffer.from(send()).toString('utf8')],
+    ['file viewer', 'note.txt', () => view('note.txt')],
+    ['memory note', 'note.md', () => memoryRead('note.md')],
+    ['AGENTS.md', 'AGENTS.md', () => agentsMdRead()],
+    ['settings file', 'settings.json', () => settings(false).text],
+  ]
+  test.each(readers)('%s: refused before the save, the old text is read after it', async (_reader, name, read) => {
+    at = join(root, name)
+    linkSync(outside, at)
+    const before = await (async () => read())().catch(() => 'refused')
+    expect(String(before)).not.toContain(SECRET)
+    writeFileSync(`${outside}.new`, 'saved again\n')
+    renameSync(`${outside}.new`, outside)
+    expect(await read()).toBe(`${SECRET}\n`)
   })
 })

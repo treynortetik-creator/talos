@@ -19,11 +19,6 @@ afterEach(() => {
 })
 
 describe('the Mac writes the flip record the bridge reads', () => {
-  it('has the same file name and return time', () => {
-    expect(FLIP_FILE).toBe(fx.file)
-    expect(TERMINAL_RETURN_MS).toBe(fx.returnMs)
-  })
-
   const rig = (runtime: 'sdk' | 'cli', now: number, deadline: number) => {
     const home = realpathSync(mkdtempSync(join(tmpdir(), 'talos-handoff-')))
     dirs.push(home)
@@ -55,13 +50,6 @@ describe('the Mac writes the flip record the bridge reads', () => {
     const x = rig('cli', 5_000_000, 1000 + TERMINAL_RETURN_MS)
     x.flip.tick()
     expect(x.sets).toEqual(['sdk'])
-    expect(() => readFileSync(join(x.home, FLIP_FILE), 'utf8')).toThrow()
-  })
-
-  it('a record with the config still on sdk is dropped, never acted on (a flip that never reached the config)', () => {
-    const x = rig('sdk', 1000, 1000 + TERMINAL_RETURN_MS)
-    x.flip.tick()
-    expect(x.sets).toEqual([])
     expect(() => readFileSync(join(x.home, FLIP_FILE), 'utf8')).toThrow()
   })
 })

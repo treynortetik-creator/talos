@@ -2,7 +2,7 @@
 // kit/install.sh. Each test states the correct behaviour.
 // Same sandbox as root-install.test.ts: a temp HOME, a private PATH of real tools plus stubs, TALOS_INSTALL_OS=Darwin.
 // mac-list: it drives the installers as a Mac (TALOS_INSTALL_OS=Darwin), so CI's Macs run it too.
-// gate-reads: install.sh kit/* scripts/*
+// gate-reads: install.sh kit/* scripts/install-*.sh
 import { spawnSync } from 'node:child_process'
 import {
   appendFileSync,
@@ -248,6 +248,7 @@ describe('installers: the 2026-11-10 bug hunt (P-C1)', () => {
     copyFileSync(join(REPO, 'scripts', 'install-js.sh'), join(clone, 'scripts', 'install-js.sh'))
     copyFileSync(join(REPO, 'scripts', 'install-old-kit.sh'), join(clone, 'scripts', 'install-old-kit.sh'))
     copyFileSync(join(REPO, 'scripts', 'install-kit-release.sh'), join(clone, 'scripts', 'install-kit-release.sh'))
+    copyFileSync(join(REPO, 'scripts', 'install-first-commit.sh'), join(clone, 'scripts', 'install-first-commit.sh'))
     symlinkSync(KIT, join(clone, 'kit'))
     // --no-chronos: this fake clone has no apps/chronos, and the finding is about pnpm
     const r = sh(sb, ['bash', join(clone, 'install.sh'), '--no-app', '--dry-run', '--no-chronos'], { cwd: clone })

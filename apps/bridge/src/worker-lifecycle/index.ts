@@ -7,6 +7,9 @@ export {
   launchCheck,
   launchedRecord,
   NO_CHANGE_PENDING,
+  ranIn,
+  subThreadFolderProblem,
+  unreadFolder,
   wantedLaunch,
 } from './worker-launch.ts'
 // The thread-session lifecycle: one deep module, three operations. See interface.ts.
@@ -19,6 +22,7 @@ export {
   logWorkerEvents,
   readWorkerEvents,
   WORKER_EVENTS_AHEAD_MS,
+  WORKER_EVENTS_FILE,
   WORKER_EVENTS_READ_CAP,
   WorkerEventsReader,
 } from './event-log.ts'
@@ -39,10 +43,26 @@ export const createWorkerLifecycle: typeof import('./lifecycle.ts').createWorker
   return lifecycle.createWorkerLifecycle(...args)
 }
 // and the shared files the runner keeps beside the pane engine (nonce, wake and control)
-export { giveSession, type Handoff, peekHandoff, SDK_HOLD_S, takeHandoff, takeSession } from './switch.ts'
+export { giveSession, HANDOFF_FILE, type Handoff, peekHandoff, SDK_HOLD_S, takeHandoff, takeSession } from './switch.ts'
 export { quietWake, WakeNotices } from './wake-notices.ts'
 export { decideControl } from './wake-reader.ts'
 export { SLOT_STATES } from './worker-cap.ts'
-// two small helpers the host and the thread list share with the lifecycle's notices
-export { cleanTitle, postOutcome } from './worker-notices.ts'
-export { crashLooping, newNonce, releaseWorkerFiles, takeWake, writeNonce } from './workers-file.ts'
+// the clock check the connect check (supervisor/main-reach.ts) shares with the slots' tick
+export { wallJump } from './worker-idle.ts'
+// two small helpers the host and the thread list share with the lifecycle's notices, and what the SDK runner needs to say a launch's notices
+export {
+  cleanTitle,
+  closeNoticeRecords,
+  type LaunchTold,
+  newNoticeRuntime,
+  postOutcome,
+  WorkerNotices,
+} from './worker-notices.ts'
+export {
+  crashLooping,
+  newNonce,
+  releaseWorkerFiles,
+  SDK_COMMAND_FILES,
+  takeWake,
+  writeNonce,
+} from './workers-file.ts'

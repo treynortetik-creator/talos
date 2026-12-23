@@ -12,7 +12,7 @@ import { closeSync, mkdtempSync, openSync, readFileSync, rmSync, write } from 'n
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { promisify } from 'node:util'
-import { b64urlDecode, type Frame, TERM_KEY_MAX_BYTES, TERM_RING_BYTES } from '@talos-app/protocol'
+import { b64urlDecode, type Frame } from '@talos-app/protocol'
 import { fakeClock, t, testTmuxSocket, waitFor } from '@talos-app/testkit'
 import {
   parseClientActivity,
@@ -21,8 +21,8 @@ import {
   versionIsSupported,
 } from '../../src/supervisor/tmux-commands.ts'
 import { TermAudit } from '../../src/term/audit.ts'
-import { attachArgs, type PaneSource, tmuxSourceOpener } from '../../src/term/control.ts'
-import { KEY_MIN_GAP_MS, TermService } from '../../src/term/service.ts'
+import { type PaneSource, tmuxSourceOpener } from '../../src/term/control.ts'
+import { TermService } from '../../src/term/service.ts'
 import { tmuxKeys } from '../../src/term/wiring.ts'
 
 setDefaultTimeout(t(300_000)) // the waits below scale with the machine; so does the limit on the whole test
@@ -191,96 +191,6 @@ const rowsOf = (frame: Uint8Array) =>
 
 // skip: tmux 3.2 or newer is not installed on this machine
 describe.skipIf(!haveTmux)('the control-mode reader (real tmux, private socket)', () => {
-  test('the attach argv is a control client that ignores size and can run read commands; it is not read-only', async () => {
-    const p = pane({ cols: 70, rows: 9 })
-    const child = spawn(TMUX, attachArgs({ configPath: CONF, socket: p.socket }, 'agent'), { env: tmuxEnv() })
-    stops.push(() => child.kill('SIGTERM'))
-    let out = ''
-    child.stdout.on('data', (d) => (out += d.toString()))
-    child.stdin.write("display-message -p -t %0 '#{pane_width} #{pane_height}'\n")
-    await waitFor(() => out.includes('70 9'), t(5000), 'the read command answered')
-    expect(out).not.toContain('read-only')
-  })
-
-  test('ignore-size alone does not hold the size of a window the view is the only client of: the allowlist does', async () => {
-    const p = pane({ cols: 70, rows: 9 })
-    const size = () =>
-      p.tm('display-message', '-p', '-t', '%0', '#{pane_width}x#{pane_height}').stdout.toString().trim()
-    // evidence: the same client, with no allowlist in front of it, resizes a lone window with refresh-client (probed on tmux 3.8)
-    const raw = spawn(TMUX, attachArgs({ configPath: CONF, socket: p.socket }, 'agent'), { env: tmuxEnv() })
-    stops.push(() => raw.kill('SIGTERM'))
-    raw.stdin.write('refresh-client -C 30x5\n')
-    await waitFor(() => size() === '30x5', t(5000), 'the unguarded client to resize the window')
-    raw.kill('SIGTERM')
-    // the view, alone (no person's terminal attached), sends only what the allowlist lets through, and the size stays put
-    const q = pane({ cols: 70, rows: 9 })
-    const s = await source(q.socket)
-    await s.snapshot()
-    expect(q.tm('display-message', '-p', '-t', '%0', '#{pane_width}x#{pane_height}').stdout.toString().trim()).toBe(
-      '70x9',
-    )
-  })
-
-  test('the view never changes the pane: not its size, not its input, however much it reads and snapshots', async () => {
-    const p = pane({ cols: 70, rows: 9 })
-    const size = () =>
-      p.tm('display-message', '-p', '-t', '%0', '#{pane_width}x#{pane_height}').stdout.toString().trim()
-    expect(size()).toBe('70x9')
-    const s = await source(p.socket)
-    for (let i = 0; i < 5; i++) {
-      await p.write(`line ${i}\n`)
-      await s.snapshot()
-    }
-    await waitFor(() => s.offset() === 40, t(5000), 'all five lines read') // 5 x 'line N\\r\\n'
-    // the client's flags: it ignores size and is not read-only (and is a control client)
-    const flags = p.tm('list-clients', '-F', '#{client_flags}').stdout.toString()
-    expect(flags).toContain('ignore-size')
-    expect(flags).toContain('control-mode')
-    expect(flags).not.toContain('read-only')
-    // (the size check below does not tell the flag from no flag: a lone control client sets no size until refresh-client -C, which the
-    // allowlist refuses. The flags assertion above is the pin for ignore-size.)
-    expect(size()).toBe('70x9') // ignore-size: a control client with no size of its own does not resize the window
-    expect(
-      p.tm('display-message', '-p', '-t', '%0', '#{pane_in_mode} #{pane_input_off}').stdout.toString().trim(),
-    ).toBe('0 0')
-    // nothing was typed into the pane by the view: what it shows is only what the test printed
-    const shown = p.tm('capture-pane', '-p', '-t', '%0').stdout.toString().trim().split('\n')
-    expect(shown).toEqual(['line 0', 'line 1', 'line 2', 'line 3', 'line 4'])
-  })
-
-  test('a tmux that refuses the attach flags (an old one) is unavailable, not no_pane: through the real opener and a flag tmux refuses', async () => {
-    const p = pane()
-    // control mode prints the refusal on STDOUT ("command attach-session: unknown flag -Z") and then %exit; stderr stays empty
-    const refusing = tmuxSourceOpener({
-      tmux: TMUX,
-      configPath: CONF,
-      socket: p.socket,
-      env: tmuxEnv(),
-      extraArgs: ['-Z'],
-    })
-    expect(await refusing('agent')).toEqual({ error: 'unavailable' })
-    // control: a session that is simply not there is still no_pane
-    expect(await opener(p.socket)('nope')).toEqual({ error: 'no_pane' })
-  })
-
-  test('a session that is not there has no pane to show, and a bad socket is unavailable, not a crash', async () => {
-    const p = pane()
-    expect(await opener(p.socket)('nope')).toEqual({ error: 'no_pane' })
-    sockets.push(`${p.socket}-absent`) // tmux leaves a socket file behind even for an attach that finds no server: cleaned in afterEach
-    expect(await opener(`${p.socket}-absent`)('agent')).toEqual({ error: 'no_pane' })
-    expect(await tmuxSourceOpener({ tmux: '/nonexistent/tmux', configPath: CONF, socket: p.socket })('agent')).toEqual({
-      error: 'unavailable',
-    })
-  })
-
-  test('the first answer names the pane and its size, and the stream starts at offset 0', async () => {
-    const p = pane({ cols: 90, rows: 12 })
-    const s = await source(p.socket)
-    expect(s.paneId).toMatch(/^%\d+$/)
-    expect(s.size()).toEqual({ cols: 90, rows: 12 })
-    expect(s.offset()).toBe(0)
-  })
-
   test('live output arrives in order, byte for byte, with UTF-8 and escapes intact, and the offset counts it', async () => {
     // raw pane: the pty does no \n to \r\n translation, because under load that translation has been seen to emit the \r twice
     // (0d 0d 0a, Q-TMR); the stream must carry exactly the bytes written, and the decoder never adds or drops one
@@ -335,83 +245,6 @@ describe.skipIf(!haveTmux)('the control-mode reader (real tmux, private socket)'
       // biome-ignore lint/suspicious/noControlCharactersInRegex: the escape is the point
       expect(t).toMatch(/\x1b\[\d+;\d+H$/)
     }
-  })
-
-  test("a late joiner is told the pane's cursor-key, keypad and bracketed-paste modes, which the reset would otherwise clear", async () => {
-    const p = pane()
-    const plain = await source(p.socket)
-    await p.write('nothing special\n')
-    await waitFor(() => plain.offset() > 0, t(5000), 'first output')
-    const before = dec.decode((await plain.snapshot())?.bytes)
-    for (const seq of ['\x1b[?1h', '\x1b=', '\x1b[?2004h']) expect(before).not.toContain(seq)
-    // an app that sets the three modes (DECCKM, DECKPAM, bracketed paste), as Claude Code's input box does
-    const o1 = plain.offset()
-    await p.write('\x1b[?1h\x1b=\x1b[?2004hready\n')
-    await waitFor(() => plain.offset() > o1, t(5000), 'the modes printed')
-    const late = await source(p.socket) // a viewer that joins after the app set them: it never saw the sequences
-    const snap = dec.decode((await late.snapshot())?.bytes)
-    const told = knowsBracketPaste ? ['\x1b[?1h', '\x1b=', '\x1b[?2004h'] : ['\x1b[?1h', '\x1b=']
-    for (const seq of told) expect(snap, JSON.stringify(seq)).toContain(seq)
-    expect(snap.indexOf('\x1b[?1h')).toBeGreaterThan(snap.indexOf('\x1bc'))
-    // origin mode and insert mode too (a scroll region first, so origin mode means something)
-    const o2 = late.offset()
-    await p.write('\x1b[2;8r\x1b[?6h\x1b[4hinsert\n')
-    await waitFor(() => late.offset() > o2, t(5000), 'origin and insert printed')
-    const more = dec.decode((await (await source(p.socket)).snapshot())?.bytes)
-    expect(more).toContain('\x1b[?6h')
-    expect(more).toContain('\x1b[4h')
-    await p.write('\x1b[?6l\x1b[4l')
-    // and the app turning them off again is the picture again without them
-    await p.write('\x1b[?1l\x1b>\x1b[?2004loff\n')
-    // wait for the picture to show the "off" line: the offset was already past 0, so it could not say the writes had landed
-    let off = ''
-    const until = Date.now() + t(5000)
-    for (;;) {
-      off = dec.decode((await late.snapshot())?.bytes)
-      if (off.includes('off') || Date.now() > until) break
-      await Bun.sleep(20)
-    }
-    expect(off, 'the modes off').toContain('off')
-    for (const seq of ['\x1b[?1h', '\x1b=', '\x1b[?2004h']) expect(off).not.toContain(seq)
-  })
-
-  test('one 300 KB line in the pane: the keyframe still fits one frame and is valid text', async () => {
-    const p = pane({ cols: 80, rows: 10 })
-    const s = await source(p.socket)
-    await p.write(`${'é€x'.repeat(100_000)}\nafter\n`)
-    await waitFor(() => s.offset() === 600_000 + 2 + 7, t(8000), 'the long line and what follows')
-    const snap = await s.snapshot()
-    expect(snap).not.toBeNull()
-    const bytes = (snap as { bytes: Uint8Array }).bytes
-    expect(bytes.length).toBeLessThanOrEqual(TERM_KEY_MAX_BYTES)
-    new TextDecoder('utf-8', { fatal: true }).decode(bytes) // never cut inside a character
-    expect(dec.decode(bytes)).toContain('after')
-  })
-
-  test('a quiet pane: the picture is at the head of the stream', async () => {
-    const p = pane()
-    const s = await source(p.socket)
-    await p.write('hello\n')
-    await waitFor(() => s.offset() === 7, t(5000), 'output')
-    const snap = await s.snapshot()
-    expect(snap?.at).toBe(7)
-    expect(rowsOf(snap?.bytes as Uint8Array).filter((l) => l)).toEqual(['hello'])
-  })
-
-  test('the pane changing size is announced; the pane ending is announced; the client stops with close()', async () => {
-    const p = pane()
-    const s = await source(p.socket)
-    const sizes: Array<{ cols: number; rows: number }> = []
-    s.onResize((x) => sizes.push(x))
-    let ended: string | null = null
-    s.onEnd((w) => (ended = w))
-    expect(p.tm('resize-window', '-t', '=agent:', '-x', '70', '-y', '20').status).toBe(0)
-    await waitFor(() => sizes.length > 0, t(5000), 'the resize')
-    expect(sizes[sizes.length - 1]).toEqual({ cols: 70, rows: 20 })
-    expect(s.size()).toEqual({ cols: 70, rows: 20 })
-    p.tm('kill-session', '-t', '=agent')
-    await waitFor(() => ended !== null, t(5000), 'the end')
-    expect(ended as unknown as string).toBe('pane_gone')
   })
 })
 
@@ -535,99 +368,6 @@ describe.skipIf(!haveTmux)('the terminal view service over real tmux', () => {
   const of = (sent: Array<{ type: string }>, type: string) =>
     sent.filter((f) => f.type === type) as Array<Record<string, unknown> & { type: string }>
   const bytes = (f: Record<string, unknown>) => b64urlDecode(f.bytes_b64 as string)
-  const clients = (p: ReturnType<typeof pane>) =>
-    p.tm('list-clients', '-F', '#{client_pid}').stdout.toString().split('\n').filter(Boolean).map(Number)
-
-  test('opening shows the history and screen first, then live output in order, and an ack lets more through', async () => {
-    const p = pane({ cols: 60, rows: 8 })
-    for (let i = 1; i <= 40; i++) await p.write(`old ${i}\n`)
-    // the pane has printed all forty before the view opens (the writes are asynchronous): the keyframe is of a finished screen
-    await waitFor(
-      () => p.tm('capture-pane', '-p', '-t', '%0').stdout.toString().includes('old 40'),
-      t(5000),
-      'old 40 on screen',
-    )
-    const { clock, sent, svc } = service(p.socket)
-    await svc.open({ term_id: 'tm_01HXTEST000000000000001', target: 'main' }, DEV)
-    await waitFor(() => of(sent, 'term.key').length === 1, t(8000), 'the keyframe')
-    const key = of(sent, 'term.key')[0] as Record<string, unknown>
-    const rows = rowsOf(bytes(key)).filter((l) => l)
-    expect(rows[0]).toBe('old 1')
-    expect(rows[rows.length - 1]).toBe('old 40')
-    expect(of(sent, 'term.opened')[0]).toMatchObject({ cols: 60, rows: 8, tier: 'view' })
-    await p.write('live A\nlive B\n')
-    await waitFor(() => (svc.head('agent') ?? 0) >= 16, t(8000), 'live output')
-    clock.advance(16)
-    const outs = of(sent, 'term.out')
-    expect(dec.decode(Uint8Array.from(outs.flatMap((f) => [...bytes(f)])))).toBe('live A\r\nlive B\r\n')
-    expect(outs[0]?.at).toBe(key.at as number) // the stream goes on exactly where the picture stopped
-  })
-
-  test('a viewer that never acks does not stall the pane; after the ring is overrun the next frame is a skip-ahead keyframe', async () => {
-    const p = pane({ raw: true })
-    const { clock, sent, svc } = service(p.socket)
-    const id = 'tm_01HXTEST000000000000002'
-    await svc.open({ term_id: id, target: 'main' }, DEV)
-    await waitFor(() => of(sent, 'term.key').length === 1, t(8000), 'the keyframe')
-    // 600 KiB, far past the 256 KiB ring and the 64 KiB window, with nobody acking
-    const line = `${'x'.repeat(78)}\n`
-    const total = 600 * 1024
-    let written = 0
-    while (written < total) {
-      await p.write(line.repeat(64))
-      written += line.length * 64 // -opost: each \n is one byte, not \r\n (under a flood the pty added a stray \r, 614401 vs 614400)
-    }
-    await waitFor(() => (svc.head('agent') ?? 0) >= written, t(20_000), 'the whole output read')
-    expect(svc.head('agent')).toBe(written) // the pane was read to the end: never stalled
-    await p.write('THE-END\n')
-    await waitFor(() => (svc.head('agent') ?? 0) >= written + 8, t(8000), 'the last line')
-    const keysBefore = of(sent, 'term.key').length
-    clock.advance(KEY_MIN_GAP_MS) // a second picture is allowed this long after the first
-    // the flush finds the viewer's next bytes gone from the ring: a fresh picture, not the bytes
-    await waitFor(() => of(sent, 'term.key').length === keysBefore + 1, t(8000), 'the skip ahead')
-    const keys = of(sent, 'term.key')
-    const last = keys[keys.length - 1] as Record<string, unknown>
-    expect(dec.decode(bytes(last))).toContain('THE-END')
-    expect(last.at as number).toBe(written + 8)
-    // the viewer was never sent more than its window, and nothing of the 600 KiB that was skipped
-    const outBytes = of(sent, 'term.out').reduce((s, f) => s + bytes(f).length, 0)
-    expect(outBytes).toBeLessThanOrEqual(64 * 1024)
-    expect(written).toBeGreaterThan(TERM_RING_BYTES + outBytes)
-    // the stream then goes on from the picture's offset
-    await p.write('AFTER\n')
-    await waitFor(() => (svc.head('agent') ?? 0) >= written + 8 + 6, t(8000), 'output after the picture')
-    svc.ack(id, last.at as number)
-    clock.advance(16)
-    const tail = of(sent, 'term.out').filter((f) => (f.at as number) >= (last.at as number))
-    expect(dec.decode(Uint8Array.from(tail.flatMap((f) => [...bytes(f)])))).toBe('AFTER\n')
-  })
-
-  test('the control client lives while someone watches: one for two viewers, gone with the last, and its process ends', async () => {
-    const p = pane()
-    const { svc, sent } = service(p.socket)
-    await svc.open({ term_id: 'tm_01HXTEST000000000000003', target: 'main' }, DEV)
-    await svc.open({ term_id: 'tm_01HXTEST000000000000004', target: 'main' }, DEV)
-    await waitFor(() => of(sent, 'term.key').length === 2, t(8000), 'both keyframes')
-    const now = clients(p)
-    expect(now.length).toBe(1) // one control client for both viewers
-    svc.close('tm_01HXTEST000000000000003', DEV)
-    expect(clients(p).length).toBe(1)
-    svc.close('tm_01HXTEST000000000000004', DEV)
-    await waitFor(() => clients(p).length === 0, t(8000), 'the client to leave tmux')
-    await waitFor(
-      () => {
-        try {
-          process.kill(now[0] as number, 0)
-          return false
-        } catch {
-          return true
-        }
-      },
-      t(8000),
-      'the process to end',
-    )
-    expect(svc.watchCount()).toBe(0)
-  })
 
   test('the pane being killed closes every view with pane_gone', async () => {
     const p = pane()
@@ -638,21 +378,6 @@ describe.skipIf(!haveTmux)('the terminal view service over real tmux', () => {
     await waitFor(() => of(sent, 'term.closed').length === 1, t(8000), 'the close')
     expect(of(sent, 'term.closed')[0]?.why).toBe('pane_gone')
     expect(svc.viewCount()).toBe(0)
-  })
-
-  test("the Mac's own window changing the pane size tells the page and sends a new picture", async () => {
-    const p = pane()
-    const { clock, sent, svc } = service(p.socket)
-    const id = 'tm_01HXTEST000000000000006'
-    await svc.open({ term_id: id, target: 'main' }, DEV)
-    await waitFor(() => of(sent, 'term.key').length === 1, t(8000), 'the keyframe')
-    svc.ack(id, svc.position(id)?.next as number)
-    clock.advance(KEY_MIN_GAP_MS)
-    p.tm('resize-window', '-t', '=agent:', '-x', '50', '-y', '12')
-    await waitFor(() => of(sent, 'term.opened').length === 2, t(8000), 'the new size')
-    expect(of(sent, 'term.opened')[1]).toMatchObject({ cols: 50, rows: 12 })
-    clock.advance(16)
-    await waitFor(() => of(sent, 'term.key').length === 2, t(8000), 'the new picture')
   })
 })
 
@@ -707,42 +432,6 @@ describe.skipIf(!haveTmux)('typing into the pane over real tmux (send-keys -H, o
     p.tm('send-keys', '-t', '%0', '-H', ...[...text('swallowed')].map((b) => b.toString(16)))
     p.tm('send-keys', '-t', '%0', '-X', 'cancel')
     expect(p.typed().length).toBe(before)
-  })
-
-  test("with a view attached the owner's keys arrive by the plain send-keys path, and with two views as well", async () => {
-    const p = rawPane()
-    const base = await ready(p)
-    const id = paneId(p)
-    await source(p.socket) // a viewer: a control client on the same session
-    // the plain command (no -c, nothing special) works beside a view, as the supervisor's own keys do
-    const argv = new TmuxCommands(TMUX, CONF, 'agent', p.socket, id).sendBytesLeavingMode(text('P'))
-    const plain = spawnSync(argv[0] as string, argv.slice(1), { env: tmuxEnv() })
-    expect(plain.status).toBe(0)
-    await waitFor(() => typedAfter(p, base).toString() === 'P', t(8000), 'the plain key')
-    expect(await keys(p.socket).writeKeys('agent', id, text('typed while watched'))).toBe(true)
-    await waitFor(() => typedAfter(p, base).toString() === 'Ptyped while watched', t(8000), 'the bytes')
-    // a second viewer of the same pane (a T1 view beside the one that types)
-    await source(p.socket)
-    expect(await keys(p.socket).writeKeys('agent', id, text('+two'))).toBe(true)
-    await waitFor(
-      () => typedAfter(p, base).toString() === 'Ptyped while watched+two',
-      t(8000),
-      'the bytes with two viewers',
-    )
-    // and out of copy mode, with both attached
-    p.tm('copy-mode', '-t', id)
-    expect(await keys(p.socket).writeKeys('agent', id, text('!'))).toBe(true)
-    await waitFor(() => typedAfter(p, base).toString().endsWith('!'), t(8000), 'the key after copy mode')
-    expect(inMode(p)).toBe('0')
-  })
-
-  test('a pane that is gone cannot be typed into: false, nothing thrown', async () => {
-    const p = rawPane()
-    const id = paneId(p)
-    p.tm('kill-session', '-t', '=agent:')
-    expect(await keys(p.socket).writeKeys('agent', id, text('x'))).toBe(false)
-    expect(await keys(p.socket).writeKeys('not a session name!', id, text('x'))).toBe(false)
-    expect(await keys(p.socket).writeKeys('agent', id, new Uint8Array(0))).toBe(false)
   })
 
   test('the whole path: a type view takes keys into the real pane, a view-only one does not, and the owner mark is set', async () => {

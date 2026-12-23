@@ -162,7 +162,12 @@ export function sandbox(opts: { claude?: boolean; spaceFree?: boolean } = {}): S
   wrap('tar', '*-xf*', 'fail-tar', `"${toolPaths.get('tar')}" "$@"; exit 137`)
   wrap('python3', '*render-default.py*', 'fail-render', 'exit 1')
   recordPnpmInstall(bin, log)
-  stub(desktop, 'build-app.sh', record('build-app.sh'))
+  // --check-identity only reads (the pre-flight asks it): an identity is there, and the call is not recorded
+  stub(
+    desktop,
+    'build-app.sh',
+    `case "$1" in --check-identity) echo "Talos Local Signing"; exit 0 ;; esac\n${record('build-app.sh')}`,
+  )
   stub(desktop, 'install.sh', record('app-install.sh'))
   return { home, bin, log, desktop, agent: join(home, 'talos-agent'), root }
 }

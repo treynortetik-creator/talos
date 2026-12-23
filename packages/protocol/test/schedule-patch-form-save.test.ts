@@ -46,13 +46,3 @@ describe('schedule.patch form_save', () => {
     expect(ownerSignedString(withField)).toContain('"form_save":true')
   })
 })
-
-describe('ack applied', () => {
-  it('is optional on an ack, and only true is accepted', async () => {
-    const { AckFrame } = await import('../src/index.ts')
-    const ack = { v: 1, type: 'ack', id: newUlid(), ts: new Date().toISOString(), ref: newUlid() }
-    expect(AckFrame.safeParse(ack).success).toBe(true)
-    expect(AckFrame.safeParse({ ...ack, applied: true }).success).toBe(true)
-    expect(AckFrame.safeParse({ ...ack, applied: false }).success).toBe(false)
-  })
-})

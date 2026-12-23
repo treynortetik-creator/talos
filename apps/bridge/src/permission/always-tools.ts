@@ -15,12 +15,13 @@ import {
   MAIN_SCOPE,
   redact,
   type SessionRuleT,
+  settingsPath,
 } from '@talos-app/protocol'
 import { type BridgeContext, postSystemNotice, threadRef } from '../context.ts'
 import { configSyncFrame } from '../frames-out.ts'
 import { grantToolRules } from '../tripwire.ts'
 
-const STOP = 'To stop: Settings → Always allowed (a running session keeps it until it ends).'
+const STOP = `To stop: ${settingsPath('alwaysAllowed')} (a running session keeps it until it ends).`
 
 /** The parent of a pid, or undefined when `ps` cannot say. */
 export function ppidViaPs(pid: number): number | undefined {
@@ -159,7 +160,7 @@ export async function storeFromOwnerTap(
   if (res.outcome === 'full') {
     await postSystemNotice(
       ctx,
-      `Always allow is full (${ALWAYS_TOOLS_MAX} rules), so this was allowed for this session only. Remove some in Settings → Always allowed.`,
+      `Always allow is full (${ALWAYS_TOOLS_MAX} rules), so this was allowed for this session only. Remove some in ${settingsPath('alwaysAllowed')}.`,
       { thread },
     ).catch(() => {})
     return 'full'

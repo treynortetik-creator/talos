@@ -1,0 +1,232 @@
+// Is the scheduler that runs on this Mac the one that comes with this Talos? launchd runs Chronos from a copy (~/.local/share/chronos)
+// or from a checkout's own apps/chronos, and only apps/chronos/refresh-live.sh brings it up to date after an update. This file says
+// when it is behind (`talos-app doctor`, the health of the schedules), and runs that script again: when the owner asks, and by itself
+// once no job is running after a refresh that had to be put off (the script's note, chronos-refresh-pending). Reading changes nothing.
+import { spawn } from 'node:child_process'
+import { lstatSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { isAbsolute, join } from 'node:path'
+import type { HealthIssueT } from '@talos-app/protocol'
+import { waitChild } from '../child-wait.ts'
+import type { Check } from '../doctor-checks.ts'
+import { notOwnHome } from '../own-home.ts'
+import { REPO_DIR } from '../version.ts'
+import { TICK_LABEL } from './restart-tick.ts'
+import { testRootOf } from './test-root.ts'
+
+/** The folders install.sh copies; the script's own comparison (copy_differs) reads the same ones. */
+const FOLDERS = ['bin', 'lib', 'ui', 'hooks', 'examples']
+/** Fits, with Restart's own tool calls after it, inside what the app waits for an answer (RESTART_SCHEDULER_ANSWER_MS). */
+export const UPDATE_ANSWER_MS = 18_000
+
+export type CopyEnv = {
+  userHome: string
+  /** This Talos's checkout. Tests pass their own. */
+  repo?: string
+  /** CHRONOS_CONFIG, when the bridge was given one. */
+  config?: string
+  /** Where XDG_CONFIG_HOME, CHRONOS_LAUNCHAGENTS_DIR and TALOS_VENDOR_DIR are read. */
+  raw?: Record<string, string | undefined>
+}
+/**
+ * `current`: it runs this Talos's files. `behind`: it does not, since `since` (when its files were last written).
+ * `gone` names the recorded folder when that is not there any more: then nobody can tell whose it was, so an update leaves it alone.
+ */
+export type SchedulerCopy = { state: 'current' } | { state: 'behind'; since: string; gone?: string }
+
+const text = (p: string): string => {
+  try {
+    return readFileSync(p, 'utf8').trim()
+  } catch {
+    return ''
+  }
+}
+const real = (p: string): string | undefined => {
+  try {
+    return realpathSync(p)
+  } catch {
+    return undefined
+  }
+}
+const isFile = (p: string) => statSync(p, { throwIfNoEntry: false })?.isFile() === true
+
+/** Both folders hold the same files with the same bytes, Python's cache aside. */
+function sameTree(a: string, b: string): boolean {
+  const names = (d: string) =>
+    readdirSync(d)
+      .filter((n) => n !== '__pycache__')
+      .sort()
+  try {
+    const list = names(a)
+    if (list.join('\0') !== names(b).join('\0')) return false
+    return list.every((n) => {
+      const [x, y] = [join(a, n), join(b, n)]
+      const [s, t] = [statSync(x), statSync(y)]
+      if (s.isDirectory() || t.isDirectory()) return s.isDirectory() && t.isDirectory() && sameTree(x, y)
+      return s.size === t.size && readFileSync(x).equals(readFileSync(y))
+    })
+  } catch {
+    return false
+  }
+}
+
+const where = (e: CopyEnv) => {
+  const raw = e.raw ?? process.env
+  const xdg = raw.XDG_CONFIG_HOME
+  const home = e.userHome || homedir()
+  return {
+    home,
+    raw,
+    shipped: join(e.repo ?? REPO_DIR, 'apps', 'chronos'),
+    talos: join(xdg && isAbsolute(xdg) ? xdg : join(home, '.config'), 'talos'),
+  }
+}
+
+/** undefined: nothing to say. No Chronos under launchd, or one that is not Talos's (the kit's rule, chronos_record_is_ours). */
+export function schedulerCopy(e: CopyEnv): SchedulerCopy | undefined {
+  const { home, raw, shipped, talos } = where(e)
+  const plist = text(join(raw.CHRONOS_LAUNCHAGENTS_DIR || join(home, 'Library', 'LaunchAgents'), `${TICK_LABEL}.plist`))
+  const runs = /<string>([^<]+)\/bin\/chronos-tick\.sh<\/string>/.exec(plist)?.[1]
+  const record = text(join(talos, 'chronos-dir'))
+  if (!runs || !isAbsolute(record)) return undefined
+
+  const ours = real(shipped)
+  const recorded = real(record)
+  const vendor = join(raw.TALOS_VENDOR_DIR || join(home, '.local', 'share', 'talos'), 'chronos')
+  const gone = recorded === undefined && record.endsWith('/apps/chronos')
+  const talosCheckout =
+    recorded?.endsWith('/apps/chronos') === true && isFile(join(recorded, '..', '..', 'kit', 'install.sh'))
+  // the clone an older kit made; one the owner changed is theirs to keep, and they were told so (old-clone.sh)
+  const oldClone =
+    recorded !== undefined && recorded === real(vendor) && text(join(talos, 'chronos-old-clone-told')) === ''
+  if (!(gone || talosCheckout || oldClone || (recorded !== undefined && recorded === ours))) return undefined
+
+  const at = real(runs)
+  if (at === undefined) return undefined // the tick has nothing to run: the health check on its beat says that
+  if (at !== real(join(home, '.local', 'share', 'chronos')) && at !== recorded && at !== ours) return undefined
+  if (at === ours || FOLDERS.every((d) => sameTree(join(shipped, d), join(at, d)))) return { state: 'current' }
+  const since = statSync(join(at, 'lib', 'chronoslib.py'), { throwIfNoEntry: false }) ?? lstatSync(at)
+  return { state: 'behind', since: since.mtime.toISOString(), ...(gone ? { gone: record } : {}) }
+}
+
+const behindWords = (c: { since: string }) =>
+  `Your scheduler is behind: it did not get the last Talos update. Its files are from ${c.since.slice(0, 10)}.`
+/** An update never takes over a scheduler whose folder is gone; the owner can say so. */
+const TAKE_OVER = './install.sh --reinstall-chronos'
+
+/**
+ * The health issue. It goes under `version_unsupported`, a code every relay and app already reads (a new one would cost an older
+ * relay the whole snapshot). No `fix` means the app offers its Update button, which sends `restart_scheduler`.
+ */
+export function behindIssue(c: SchedulerCopy | undefined): HealthIssueT | null {
+  if (c?.state !== 'behind') return null
+  return {
+    code: 'version_unsupported',
+    severity: 'warn',
+    text: behindWords(c),
+    fix: c.gone
+      ? `The folder it was set up from is gone, so Talos leaves it alone. At the Mac, run \`${TAKE_OVER}\` in your Talos folder. Your jobs are kept.`
+      : null,
+    schedule_id: null,
+    since: c.since,
+  }
+}
+
+/** `talos-app doctor`'s row, or undefined when there is nothing to say. */
+export function schedulerVersionCheck(e: CopyEnv, platform: NodeJS.Platform): Check | undefined {
+  if (platform !== 'darwin') return undefined
+  const c = schedulerCopy(e)
+  if (!c) return undefined
+  const name = 'scheduler version'
+  if (c.state === 'current') return { level: 'ok', name, detail: 'the one that comes with this Talos' }
+  const detail = c.gone
+    ? `${behindWords(c)} It was set up from ${c.gone}, which is gone, so updates leave it alone. Let this Talos take it over (jobs kept) with: ${TAKE_OVER} in your Talos folder`
+    : `${behindWords(c)} Update it with: bash "${join(where(e).shipped, 'refresh-live.sh')}"`
+  return { level: 'warn', name, detail }
+}
+
+/** The script put a refresh off and it was this checkout's: it wants to be run again once no job is running. */
+export function updatePending(e: CopyEnv): boolean {
+  const { shipped, talos } = where(e)
+  const note = text(join(talos, 'chronos-refresh-pending'))
+  return note !== '' && note === real(shipped)
+}
+
+/** refresh-live.sh takes over a lock older than this: the run that made it is dead. */
+const LOCK_STALE_MS = 10 * 60_000
+
+/** A refresh holds the script's lock right now (`refresh.lock` in Chronos's home), whoever started it: the tick must be left alone. */
+export function updateRunning(e: CopyEnv): boolean {
+  const { home } = where(e)
+  let dir = ''
+  try {
+    const v = JSON.parse(text(e.config ?? join(home, '.config', 'chronos', 'config.json')))?.home_dir
+    if (typeof v === 'string') dir = v
+  } catch {
+    // no config, or not JSON: Chronos's own folder
+  }
+  const at = dir ? dir.replace(/^~(?=\/|$)/, () => home) : join(home, '.chronos')
+  try {
+    return Date.now() - statSync(join(at, 'refresh.lock')).mtimeMs < LOCK_STALE_MS
+  } catch {
+    return false
+  }
+}
+
+/** Runs the script and gives the one line it said, or null when it was still going after `answerMs` (it then finishes by itself). */
+export type RefreshRun = (script: string, env: Record<string, string>, answerMs: number) => Promise<string | null>
+
+/** In a session of its own and never killed from here: it has its own deadlines, and a stop halfway would leave half a copy. */
+export const runRefresh: RefreshRun = async (script, env, answerMs) => {
+  const child = spawn('/bin/bash', [script], { env, stdio: ['ignore', 'pipe', 'ignore'], detached: true })
+  let out = ''
+  child.stdout.setEncoding('utf8').on('data', (d: string) => {
+    out += d
+  })
+  const end = await waitChild(child, { deadlineMs: answerMs })
+  child.unref()
+  if (end.how === 'deadline') return null
+  return end.how === 'error' ? 'The scheduler update could not be started.' : out.trim()
+}
+
+/**
+ * `updated`: the script finished, its installer too. `current`: it had nothing to do, or stopped without a word, and the files are this
+ * Talos's. `busy`: a refresh is still going, so the tick must not be touched. `not`: put off, failed or left alone; `text` says which.
+ */
+export type UpdateResult = { how: 'updated' | 'current' | 'busy' | 'not'; text: string }
+
+/** The lines that say the script went all the way (line A, and the older kit's clone that was moved). Any other line is not success. */
+const DONE = /^(The scheduler was updated too\.|Your scheduler now runs from the copy that comes with Talos\.)/
+const OTHER_RUN = "The scheduler wasn't updated this time (another update was doing it)."
+export const STILL_UPDATING = 'The scheduler is still updating. Check again in a minute.'
+
+/**
+ * Brings the scheduler up to this checkout. Success needs both: the script says it finished, and the files that run are this Talos's.
+ * The files alone prove nothing: the installer copies them first, and can then fail to load the tick.
+ */
+export async function updateScheduler(
+  e: CopyEnv,
+  o: { env: Record<string, string>; answerMs?: number; unseen?: boolean; run?: RefreshRun },
+): Promise<UpdateResult> {
+  const { home, raw, shipped } = where(e)
+  // the real script only for this user's own scheduler: never from a test, never for a pretend home
+  if (!o.run && (testRootOf(undefined) !== undefined || notOwnHome(home)))
+    return { how: 'not', text: "Talos won't update the scheduler here: this bridge's home folder is not your own." }
+  const env = { ...o.env, HOME: home, ...(o.unseen ? { CHRONOS_OLD_CLONE_UNSEEN: '1' } : {}) }
+  for (const k of ['XDG_CONFIG_HOME', 'CHRONOS_LAUNCHAGENTS_DIR', 'TALOS_VENDOR_DIR', 'TALOS_PYTHON']) {
+    const v = raw[k]
+    if (v) (env as Record<string, string>)[k] = v
+  }
+  const said = await (o.run ?? runRefresh)(join(shipped, 'refresh-live.sh'), env, o.answerMs ?? UPDATE_ANSWER_MS)
+  if (said === null || said.startsWith(OTHER_RUN)) return { how: 'busy', text: STILL_UPDATING }
+  const current = schedulerCopy(e)?.state === 'current'
+  if (current && DONE.test(said)) return { how: 'updated', text: 'The scheduler was updated.' }
+  if (current && !said) return { how: 'current', text: 'The scheduler is up to date.' }
+  return {
+    how: 'not',
+    text:
+      said && !DONE.test(said)
+        ? said
+        : "The scheduler wasn't updated. ~/.config/talos/chronos-refresh.log on your Mac says why.",
+  }
+}

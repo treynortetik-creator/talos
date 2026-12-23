@@ -10,10 +10,9 @@ import type { Notification } from '../notify.ts'
 import { offerReason } from '../worker/busy-line.ts'
 import type { RouteRow } from '../worker/store.ts'
 import type { Decision } from './reach.ts'
-import { failureReason } from './reasons.ts'
 import type { ThreadRouter } from './router.ts'
 import { codeReason } from './thread-offer-words.ts'
-import { WORKER_KINDS } from './thread-offers.ts'
+import { failedWhy, WORKER_KINDS } from './thread-offers.ts'
 
 /** How long an owner message waits for a restarting or flagged session before it is parked. */
 export const HOLD_MS = 60_000
@@ -111,7 +110,7 @@ export function heldDeadline(r: Host, row: RouteRow): boolean {
   const entry = file?.threads[row.thread_id]
   const reason =
     entry?.state === 'failed'
-      ? codeReason(failureReason(entry))
+      ? failedWhy(r, row.thread_id)
       : offerReason(file, row.thread_id, codeReason(d.to === 'fallback' ? d.reason : 'worker_unavailable'))
   for (const w of r.store.waiting(row.thread_id))
     if (w.message_id === row.message_id || (isHeld(w) && w.deadline_at <= now + HOLD_GROUP_MS)) r.offers.park(w, reason)

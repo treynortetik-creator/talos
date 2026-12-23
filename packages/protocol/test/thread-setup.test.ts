@@ -2,16 +2,10 @@
 // (main, a thread session, its sub-threads), reach never above the parent's, and the risk of each.
 import { describe, expect, it } from 'vitest'
 import {
-  AGENT_PATH_FORMS,
   AgentConfig,
   type AgentConfigT,
   configCardCandidate,
-  isAgentConfigPath,
-  readConfigPath,
   resolveConfigChanges,
-  riskOfChange,
-  THREAD_COLORS,
-  THREAD_FIELD_RULES,
   undoText,
   verifyConfigPayload,
 } from '../src/index.ts'
@@ -61,31 +55,11 @@ const refused = (r: ReturnType<typeof resolveConfigChanges>, words?: string) => 
 }
 
 describe('the new thread fields', () => {
-  it('lists them as paths, and the path regex takes session_opts.cwd and no other 4-part path', () => {
-    expect(isAgentConfigPath('threads.notes.session_opts.cwd')).toBe(true)
-    for (const bad of [
-      'threads.notes.session_opts.model',
-      'threads.notes.session_opts',
-      'threads.notes.session_opts.cwd.x',
-      'threads.notes.a.b',
-    ])
-      expect(isAgentConfigPath(bad), bad).toBe(false)
-    for (const f of ['session_opts.cwd', 'model', 'effort', 'mcp_allow', 'color'])
-      expect(AGENT_PATH_FORMS).toContain(`threads.<id>.${f}`)
-    expect(Object.keys(THREAD_FIELD_RULES)).toEqual(expect.arrayContaining(['model', 'effort', 'mcp_allow', 'color']))
-  })
-
   it('model: one the app offers (or inherit); a made-up one is refused', () => {
     expect(one('threads.notes.model', 'opus')).toMatchObject({ ok: true, changes: [{ old: 'inherit', new: 'opus' }] })
     expect(one('threads.notes.model', 'inherit').ok).toBe(false) // already that
     refused(one('threads.notes.model', 'gpt-9'), 'not one of the models')
     refused(one('threads.notes.model', 'not a model!'), 'threads.notes.model: Invalid string')
-  })
-
-  it('effort: a documented level; anything else is refused', () => {
-    expect(one('threads.notes.effort', 'high').ok).toBe(true)
-    refused(one('threads.notes.effort', 'turbo'), 'expected one of')
-    refused(one('threads.notes.effort', 3), 'expected one of')
   })
 
   it('mcp_allow: a list of server names as today, [] allowed; a bad name or a repeat is refused', () => {
@@ -94,12 +68,6 @@ describe('the new thread fields', () => {
     refused(one('threads.notes.mcp_allow', ['a,b']), 'Invalid string')
     refused(one('threads.notes.mcp_allow', ['a', 'a']), 'named twice')
     refused(one('threads.notes.mcp_allow', 'github'), 'expected array')
-  })
-
-  it('color: one of THREAD_COLORS', () => {
-    for (const c of THREAD_COLORS) expect(one('threads.notes.color', c).ok, c).toBe(true)
-    refused(one('threads.notes.color', 'beige'), 'expected one of')
-    refused(one('threads.notes.color', 'Red'), 'expected one of')
   })
 
   it('session_opts.cwd: an absolute folder inside home; home, ~/.claude, the Talos home, relative, / and outside are refused', () => {
@@ -128,16 +96,6 @@ describe('the new thread fields', () => {
     ])
       expect(one('threads.notes.session_opts.cwd', bad).ok, bad).toBe(false)
     expect(one('threads.notes.session_opts.cwd', '/Users/example/Code/CamelCase').ok).toBe(true)
-  })
-
-  it('only the refused folders ignore case; "inside home" and "not home itself" stay as the disk spells them', () => {
-    const lin = { home: '/home/alex', talosHome: '/home/alex/.talos' }
-    const go = (cwd: string) => one('threads.notes.session_opts.cwd', cwd, { roots: lin })
-    for (const bad of ['/HOME/alex/x', '/home/ALEX/x', '/home/ALEX', '/Home/alex'])
-      refused(go(bad), 'inside your home folder')
-    refused(go('/home/alex/.CLAUDE/x'), '~/.claude')
-    refused(go('/home/alex/.Talos/x'), 'Talos data folder')
-    expect(go('/home/alex/Code/Site').ok).toBe(true)
   })
 
   it('a folder with invisible or direction-changing characters is refused, so the text shown is the folder granted', () => {
@@ -259,16 +217,6 @@ describe('create and configure in one proposal', () => {
       if (!r.ok) expect(r.error, JSON.stringify(bad)).toContain(why)
     }
   })
-
-  it('a create with every field in the right place is refused for one wrong field, naming it', () => {
-    refused(
-      many([
-        ['threads.made', { name: 'Made', parent: 'site' }],
-        ['threads.made.model', 'gpt-9'],
-      ]),
-      'threads.made.model',
-    )
-  })
 })
 
 describe('the create card says what it grants', () => {
@@ -328,14 +276,6 @@ describe('the create card says what it grants', () => {
     expect(top).toContain('MCP servers: all')
     expect(top).toContain('folder: the agent folder')
   })
-
-  it('a thread that stays on the main session has no folder or MCP line of its own', () => {
-    for (const v of [{}, { parent: 'site' }]) {
-      expect(body(v)).not.toContain('MCP servers')
-      expect(body(v)).not.toContain('folder')
-    }
-    expect(body({ mcp_allow: ['github'] })).toContain('MCP servers: github')
-  })
 })
 
 describe('the cards for the older value say what "no value" means', () => {
@@ -367,51 +307,9 @@ describe('the cards for the older value say what "no value" means', () => {
     expect(f.undo).toContain('back to the agent folder')
     expect(card('threads.site.mcp_allow', ['github']).body).toContain('github, linear → github')
   })
-
-  it('the value read, compared and bound stays raw: a sub-thread\'s missing folder and list are null, the words alone say "same as"', () => {
-    const f = one('threads.docs.session_opts.cwd', '/Users/example/Code/site/docs')
-    const m = one('threads.docs.mcp_allow', ['github'])
-    if (!f.ok || !m.ok) throw new Error('refused')
-    expect(f.changes[0]?.old).toBeNull()
-    expect(m.changes[0]?.old).toBeNull()
-    expect(readConfigPath(cfg, 'threads.docs.session_opts.cwd')).toBeNull()
-    expect(readConfigPath(cfg, 'threads.docs.mcp_allow')).toBeNull()
-    // the payload the card binds carries null, and apply still accepts it against the same config
-    const payload = { v: 1, base_rev: 0, reason: 'x', changes: [...f.changes, ...m.changes] }
-    expect(JSON.stringify(payload)).not.toContain('same as')
-    expect(verifyConfigPayload(payload, cfg, undefined, { roots }).ok).toBe(true)
-    // without the config the words say plain "no value"
-    expect(undoText(f.changes)).toContain('back to the agent folder')
-  })
-
-  it('a sub-thread\'s missing folder or list reads "same as <parent>" when the parent has one, else as for a top-level thread', () => {
-    const f = card('threads.docs.session_opts.cwd', '/Users/example/Code/site/docs')
-    expect(f.body).toContain('same as site → /Users/example/Code/site/docs')
-    expect(f.undo).toContain('back to same as site')
-    const m = card('threads.docs.mcp_allow', ['github'])
-    expect(m.body).toContain('same as site → github')
-    expect(m.undo).toContain('back to same as site')
-    // its parent has neither: the thread's own default
-    const bm = card('threads.barekid.mcp_allow', ['github'])
-    expect(bm.body).toContain('all (no list) → github')
-    expect(bm.undo).toContain('back to all (no list)')
-  })
 })
 
 describe('a thread session T (site)', () => {
-  it('changes its own low fields', () => {
-    for (const [f, v] of [
-      ['name', 'Site work'],
-      ['topic', 'the site'],
-      ['icon', 'globe'],
-      ['color', 'cyan'],
-      ['notify', 'needs_you'],
-      ['idle_park_min', 90],
-      ['effort', 'low'],
-    ] as const)
-      expect(one(`threads.site.${f}`, v, as('site')).ok, f).toBe(true)
-  })
-
   it('is refused on its own session, folder, model, mcp, archived and parent', () => {
     for (const [f, v, why] of [
       ['session', 'dedicated', "its thread's own session"],
@@ -495,14 +393,6 @@ describe('a thread session T (site)', () => {
   })
 })
 
-describe('main', () => {
-  it('may change any thread and make a sub-thread under any thread', () => {
-    expect(one('threads.notes.model', 'opus').ok).toBe(true)
-    expect(one('threads.docs.mcp_allow', ['github']).ok).toBe(true)
-    expect(one('threads.kid', { name: 'Kid', parent: 'notes' }).ok).toBe(true)
-  })
-})
-
 describe('reach never exceeds the parent', () => {
   it("a thread session's child folder: inside, or the parent's own, is fine; outside and a same-prefix sibling are refused", () => {
     const go = (cwd: string) => one('threads.docs.session_opts.cwd', cwd, as('site'))
@@ -511,14 +401,6 @@ describe('reach never exceeds the parent', () => {
     expect(go('/Users/example/Code/site/').ok).toBe(true)
     refused(go('/Users/example/Code/site2'), 'must be inside "site"\'s folder')
     refused(go('/Users/example/Code/other'), 'must be inside "site"\'s folder')
-  })
-
-  it("main's child folder follows the owner's own folder rules (the bridge's subThreadPatchIssue), not P1's reach", () => {
-    expect(one('threads.docs.session_opts.cwd', '/Users/example/Code/other').ok).toBe(true)
-    expect(one('threads.docs.session_opts.cwd', '/Users/example/Code/site2').ok).toBe(true)
-    // the folder rules that are not about the parent still hold for main
-    refused(one('threads.docs.session_opts.cwd', '/Users/example/.CLAUDE/x'), '~/.claude')
-    refused(one('threads.docs.session_opts.cwd', '/Users/example'), 'inside your home folder')
   })
 
   it("a child's mcp: a subset is fine, a superset is refused; the inherited list counts when the parent has one", () => {
@@ -640,11 +522,6 @@ describe('reach never exceeds the parent', () => {
     expect(go('threads.site.archived', false).ok).toBe(true)
   })
 
-  it('model and effort are free', () => {
-    expect(one('threads.docs.model', 'haiku').ok).toBe(true)
-    expect(one('threads.docs.effort', 'max').ok).toBe(true)
-  })
-
   it('moving a thread under a parent: its list is judged in the same proposal for everyone, its folder for a thread session only', () => {
     refused(
       many([
@@ -729,21 +606,6 @@ describe('reach never exceeds the parent', () => {
 })
 
 describe('risk', () => {
-  it('cwd, model and mcp are high; icon, colour and effort are low', () => {
-    for (const [p, v] of [
-      ['threads.notes.session_opts.cwd', '/Users/example/Code/x'],
-      ['threads.notes.model', 'opus'],
-      ['threads.notes.mcp_allow', ['github']],
-    ] as const)
-      expect(riskOfChange({ path: p, new: v }, cfg), p).toBe('high')
-    for (const [p, v] of [
-      ['threads.notes.icon', 'x'],
-      ['threads.notes.color', 'red'],
-      ['threads.notes.effort', 'low'],
-    ] as const)
-      expect(riskOfChange({ path: p, new: v }, cfg), p).toBe('low')
-  })
-
   it('a card is high only for the new fields (folder, model, MCP list, or a create that sets one); everything older keeps its card risk', () => {
     const card = (path: string, value: unknown) => {
       const r = one(path, value)

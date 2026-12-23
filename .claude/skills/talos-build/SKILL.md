@@ -3,7 +3,7 @@
 name: talos-build
 description: The shared rules for building, reviewing and landing changes to this repository (Talos), on any machine. Use for every Talos build, fix, test run, review or landing - before writing code, before running a suite or a time-limited command, and before any push, handoff or worktree removal. A builder brief can say "load talos-build" instead of pasting these rules.
 disable-model-invocation: true
-version: 1.5.0
+version: 1.6.0
 ---
 
 # talos-build: how every builder works in this repo
@@ -41,18 +41,18 @@ Words used below: **the lead** is the machine (or session) that lands other mach
 - **No new CI or tooling projects** unless they pay off in something the owner can see.
 - Read `AGENTS.md` (the project guide) once per session. Its size, safety and testing rules apply here too.
 
-## 2. Prove the fix, keep few tests
+## 2. Prove the change, add no test by default
 
-- Prove every fix: show it failing before and passing after. That proof can be a throwaway test or a command; put it in the
-  report.
-- Keep a test only if it guards one of these: a bug the owner reported, lost data or messages, sign-in or pairing, approvals,
-  private data, or a feature that would otherwise have no test at all.
-- Before you keep one, search for a test that already fails on the same fault. If there is one, add a row to it or keep nothing.
-- Never keep a test of wording, colours, spacing, log lines, or the messages of our own tools.
-- At most one kept test per fault. More cases of one rule are rows in a table.
-- A review finding is proven the same way. It does not earn a kept test by itself.
+- Prove every change by running it: the existing tests it touches, a look in the real app, a picture, a command. For a fix, show
+  it failing before and passing after. Put what you ran in the report.
+- Add no new test (`docs/TESTING.md`). Allowed only for a fault the owner reported, and for approvals, sign-in and pairing, private
+  data and secrets, lost data or messages, installing and updating.
+- Before you add one, search for a test that already fails on the same fault. If there is one, add a row to it or keep nothing.
+- Never add a test of wording, colours, spacing, counts, log lines, or our own tools.
+- At most one test per fault. More cases of one rule are rows in a table. Make room by deleting a weaker test.
+- A review finding is proven the same way. It does not earn a test by itself.
 - A kept test must fail when the code breaks; a fake must refuse what the real thing refuses.
-- **A test that answers a review finding is shown red first:** break the code on purpose, watch that test fail, restore the
+- **A test you may add is shown red first:** break the code on purpose, watch that test fail, restore the
   code, watch it pass. Say in the report that you did.
 - **Fixtures for terminal pane parsing are byte copies of real captures**, never hand-typed approximations.
 - No fixed millisecond limits and no wall-clock waits in tests: use the fake clock in `packages/testkit` or measure growth.
@@ -187,7 +187,7 @@ session.
 - **The builder and the reviewer are never the same model.**
 - Every landing note says how many review rounds the change had.
 - **Third strike becomes a check.** When a reviewer raises the same finding class a third time, it turns into an automatic
-  check, cheapest first: a type or schema, then a Biome rule, then a gate step, then a test. It runs as a warning for a day
+  check, cheapest first: a type or schema, then a Biome rule, then a gate step; a test only where section 2 allows one. It runs as a warning for a day
   before it can fail anything. Keep the tally per class in the follow-ups list.
 
 ## 8. Landing and reporting
@@ -210,6 +210,7 @@ newest copy.
 
 ## Changelog
 
+- 1.6.0: section 2: no new test by default; only the two cases `docs/TESTING.md` allows (the owner's rule, 2026-12-23).
 - 1.5.0: section 2: every fix is proven, but a test is kept only for the harms `docs/TESTING.md` names.
 - 1.4.0: section 4: T3 Code (MIT) files may be taken or ported with T3's wording, a one-line header and a notices row.
 - 1.3.2: the failure classes moved to `CODING_STANDARDS.md`; section 2 points there.

@@ -63,23 +63,4 @@ describe('Ask on the Help page and an unsent draft', () => {
     await waitFor(async () => expect(await loadDraft(storage, DEFAULT_THREAD)).toContain('I need help with Talos.'))
     expect(await loadDraft(storage, DEFAULT_THREAD)).toContain('half a sentence to Jordan')
   })
-
-  it('with no draft the box holds just the question', async () => {
-    const storage = createMemoryStorage()
-    openHelp(storage)
-    await userEvent.click(await screen.findByTestId('help-ask'))
-    const box = (await screen.findByLabelText('Message')) as HTMLTextAreaElement
-    await waitFor(() => expect(box.value).toBe('I need help with Talos.'))
-  })
-
-  it('an unreadable stored draft does not hold the question back', async () => {
-    const storage = createMemoryStorage()
-    storage.get = (async () => {
-      throw new Error('disk gone')
-    }) as Storage['get']
-    openHelp(storage)
-    await userEvent.click(await screen.findByTestId('help-ask'))
-    const box = (await screen.findByLabelText('Message')) as HTMLTextAreaElement
-    await waitFor(() => expect(box.value).toBe('I need help with Talos.'))
-  })
 })

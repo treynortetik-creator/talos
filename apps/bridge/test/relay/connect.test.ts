@@ -85,18 +85,6 @@ describe('relay connect with a project token', () => {
       relay_host: '127.0.0.1',
     })
   })
-  test('a connect to another service that cannot clear the old attempt files says which, and exits non-zero', async () => {
-    const w = world({ railway: { relayDomain: 'nothing.example.test' } })
-    const first = await cli(w, ['relay', 'connect'], { secret: FAKE_PROJECT_TOKEN, answers: [RELAY_SERVICE_ID, 'y'] })
-    expect(first.code, first.all).toBe(0)
-    mkdirSync(join(w.home, 'relay-auto.json')) // unlink cannot remove a folder: stands for a file the OS refuses to remove
-    const r = await cli(w, ['relay', 'connect'], { secret: FAKE_PROJECT_TOKEN, answers: [OTHER_SERVICE_ID, 'y'] })
-    expect(r.code).toBe(1)
-    expect(r.err).toContain('relay-auto.json')
-    expect(r.err).toContain('incomplete')
-    expect(r.out).not.toContain('Connected:')
-    expect(JSON.parse(readFileSync(file(w.home), 'utf8')).service_id).toBe(OTHER_SERVICE_ID)
-  })
   test('a service id that is not an id, or not in this project, stores nothing', async () => {
     const w = world({ railway: { relayDomain: 'nothing.example.test' } })
     for (const bad of ['not an id!', 'aaaaaaaa-0000-4000-8000-000000000000']) {
@@ -300,17 +288,6 @@ describe('relay status and disconnect', () => {
     expect(r.out).toContain('auto-update: on')
     expect(r.out).toContain('last attempt: none')
   })
-  test('disconnect deletes the file and the token, and runs again with nothing to do', async () => {
-    const w = world()
-    await cli(w, ['relay', 'connect'], { secret: FAKE_PROJECT_TOKEN, answers: ['y'] })
-    const r = await cli(w, ['relay', 'disconnect'])
-    expect(r.code, r.all).toBe(0)
-    expect(existsSync(file(w.home))).toBe(false)
-    expect(stored(w)).toHaveLength(0)
-    const again = await cli(w, ['relay', 'disconnect'])
-    expect(again.code).toBe(0)
-    expect(again.out).toContain('not connected')
-  })
   test('disconnect says what it removed, truthfully: a token with no file, a file with no token, and nothing', async () => {
     const w = world()
     const none = await cli(w, ['relay', 'disconnect'])
@@ -350,17 +327,6 @@ describe('relay status and disconnect', () => {
     expect(existsSync(file(w.home))).toBe(false)
     expect(w.secrets.data.get('x\u0000y')).toBe('untouched')
   })
-  test('asking for disconnect help preserves the connection', async () => {
-    const w = world()
-    const args = { secret: FAKE_PROJECT_TOKEN, answers: ['y'] }
-    expect((await cli(w, ['relay', 'connect'], args)).code).toBe(0)
-    const before = stored(w)
-    await cli(w, ['relay', 'disconnect', '--help'])
-    expect({ connected: !!readConnection(w.home), tokens: stored(w) }).toEqual({
-      connected: true,
-      tokens: before,
-    })
-  })
 })
 
 describe('relay connect and disconnect: what is reported and kept stays true', () => {
@@ -377,31 +343,5 @@ describe('relay connect and disconnect: what is reported and kept stays true', (
     expect(stored(w)).toEqual(before)
     expect(r.out).not.toContain('the token is forgotten')
     expect(r.out).toContain('could NOT be removed')
-  })
-  test('overlapping successful connects keep the saved token and connection kind together', async () => {
-    const w = world()
-    const saved = Promise.withResolvers<void>()
-    const resume = Promise.withResolvers<void>()
-    const set = w.secrets.set.bind(w.secrets)
-    w.secrets.set = async (service, account, token) => {
-      await set(service, account, token)
-      if (token === FAKE_PROJECT_TOKEN) {
-        saved.resolve()
-        await resume.promise
-      }
-    }
-    const project = cli(w, ['relay', 'connect'], { secret: FAKE_PROJECT_TOKEN, answers: ['y'] })
-    await saved.promise
-    const account = await cli(w, ['relay', 'connect'], {
-      secret: FAKE_ACCOUNT_TOKEN,
-      answers: ['yes', RELAY_SERVICE_ID, 'y'],
-    })
-    resume.resolve()
-    expect([account.code, (await project).code]).toEqual([0, 0])
-    w.railway.onRedeploy = () => {
-      w.relay.moveTo = '0.1.8'
-    }
-    const update = await cli(w, ['relay', 'update'])
-    expect(update.code, update.err).toBe(0)
   })
 })

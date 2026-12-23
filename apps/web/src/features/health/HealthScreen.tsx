@@ -6,15 +6,18 @@ import { ago } from '../../lib/format.ts'
 import { computerLabel, useHost, useHostWords } from '../../lib/hostWords.ts'
 import { createHttp, HttpError } from '../../lib/http.ts'
 import { useShownConnection } from '../../lib/linkShown.ts'
+import { getShell } from '../../lib/native/shell.ts'
 import { useFeature } from '../../lib/v2Client.ts'
 import { cn } from '../../ui/cn.ts'
 import { Button } from '../../ui/index.ts'
 import { Mascot } from '../../ui/Mascot.tsx'
 import { StatusDot } from '../../ui/StatusDot.tsx'
 import { ReportProblem } from '../problems/ReportProblem.tsx'
+import { Ticks } from '../schedules/shared.tsx'
+import { behindIssueOf, UpdateSchedulerButton } from '../schedules/UpdateScheduler.tsx'
 import { NOT_CONNECTED_LINE, useAgentRestartable } from '../settings/offline.ts'
 import { useWorkersStatus } from '../thread-sessions/store.ts'
-import { AGENT_AWAY_CAUSE, agentAwayNext, RestartLink, useAgentAway } from './agentAway.tsx'
+import { AGENT_AWAY_CAUSE, AgentAwayNext, RestartLink, useAgentAway } from './agentAway.tsx'
 import { gatherDiagnosticsText } from './gather.ts'
 import { limitsLine } from './limits.ts'
 import { PermissionRelaySwitch } from './PermissionRelaySwitch.tsx'
@@ -64,7 +67,9 @@ function ConnectionBlock({ agentAway }: { agentAway: boolean }) {
         ? `${word} online`
         : presence.restart_helper
           ? `${word} on, agent disconnected`
-          : `${word} offline`
+          : getShell() !== null
+            ? 'Not connected to your server' // the Mac app's own window: this Mac is on, only its link is down
+            : `${word} offline`
   const seen = presence.last_seen ? ` · last seen ${ago(presence.last_seen, now)}` : ''
   const line = 'flex min-h-11 items-center justify-between gap-3 border-b border-line px-4 py-2 text-sm'
   return (
@@ -94,16 +99,14 @@ function ConnectionBlock({ agentAway }: { agentAway: boolean }) {
         <div data-testid="health-agent-away" role="status" className={line}>
           <span className="flex min-w-0 flex-1 flex-col gap-1">
             <span>{AGENT_AWAY_CAUSE}</span>
-            <span className="text-text-2">{agentAwayNext(words)}</span>
+            <AgentAwayNext />
           </span>
           <RestartLink />
         </div>
       ) : null}
       <div className={line}>
         <span>Server</span>
-        <span>
-          {connection === 'online' ? 'Connected' : connection === 'connecting' ? 'Connecting…' : 'Not connected'}
-        </span>
+        <span>{connection === 'online' ? 'Connected' : 'Not connected'}</span>
       </div>
       <div className={line}>
         <span>Waiting to deliver</span>
@@ -137,6 +140,8 @@ export function HealthScreen() {
   const { state, refresh } = useHealthStatus()
   const schedules = useFeature(SCHEDULES_FEATURE)
   const cached = useTalos((s) => s.schedules.snapshot?.health.state ?? null)
+  const behind = useTalos((s) => behindIssueOf(s.schedules.snapshot?.health))
+  const [updated, setUpdated] = useState('')
   const host = useHost()
   const [test, setTest] = useState<{ kind: 'idle' | 'sending' | 'sent' | 'failed'; text: string }>({
     kind: 'idle',
@@ -171,9 +176,10 @@ export function HealthScreen() {
   const rows = status
     ? [
         ...healthRows(status, {
-          scheduler: schedules === 'off' ? undefined : { state: cached },
+          scheduler: schedules === 'off' ? undefined : { state: cached, behind: behind?.text },
           host,
           agentAway: restartable && !keyRefused,
+          ownMac: getShell() !== null,
         }),
         ...typingRows(workers?.threads, nameOf),
       ]
@@ -195,10 +201,10 @@ export function HealthScreen() {
   const notes = status ? healthNotes(status, host) : []
 
   return (
-    <section className="mx-auto flex w-full max-w-2xl flex-col gap-4 p-4" aria-labelledby="health-h">
-      <div className="flex items-center gap-3">
+    <section className="mx-auto flex w-full max-w-2xl flex-col gap-4" aria-labelledby="health-h">
+      <div className="flex flex-wrap items-center gap-3">
         <h2 id="health-h" className="m-0 flex-1 font-display text-xl font-semibold">
-          Health
+          Connection details
         </h2>
         <Button variant="outline" onClick={sendTest} disabled={test.kind === 'sending'}>
           Send test alert
@@ -252,6 +258,17 @@ export function HealthScreen() {
             <Row key={r.id} row={r} />
           ))}
         </ul>
+      )}
+
+      {schedules !== 'off' && behind && (
+        <div data-testid="scheduler-behind" className="flex flex-wrap items-center gap-3 text-sm">
+          {behind.fix ? <Ticks text={behind.fix} /> : <UpdateSchedulerButton onResult={setUpdated} />}
+        </div>
+      )}
+      {updated && (
+        <p role="status" className="m-0 text-sm text-text-2">
+          {updated}
+        </p>
       )}
 
       <ReadOnlySettings limits={status ? limitsLine(status.limits) : null} />

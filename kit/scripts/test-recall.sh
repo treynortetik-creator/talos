@@ -184,6 +184,114 @@ printf '%s' "$out" | python3 -c 'import json,sys; c=json.load(sys.stdin)["covera
 }
 runmodes unicode_checks
 
+# (#2198) two-letter words (HR, QA, Q3) are searched, as whole words; a query with nothing to search for says that
+short_checks() {
+local F="$SB/agent-s"; mkfixture "$F"
+printf -- '---\ntitle: HR\ntype: team\n---\n# HR\nHR contact is Dana Ruiz.\n' > "$F/wiki/hr.md"
+printf -- '---\ntitle: Release checks\ntype: concept\n---\n# Release checks\nThe (QA) sign-off comes before every launch.\n' > "$F/wiki/concepts/checks.md"
+printf -- '# Goals\nThe Q3-goals list and hr_forms folder; route 66 is closed.\n' > "$F/wiki/concepts/goals.md"
+printf -- '# Dates\nThree chrome shelves arrived through Chris on 2026-66-66. Aqaba is far.\n' > "$F/wiki/concepts/decoy.md"
+printf -- '# घर\nघर की मरम्मत का काम चल रहा है।\n' > "$F/wiki/concepts/ghar.md"
+printf -- '# Other\nघरों की पूरी सूची यहाँ रखी है।\n' > "$F/wiki/concepts/other.md"
+out="$(R --batch "HR" "hr" "the HR contact" "QA" "Q3" "66" "घर" "md" "zq")"
+printf '%s' "$out" | python3 -c '
+import json, sys
+d = json.load(sys.stdin); b = d["batch"]
+want = {"HR": ["goals", "hr"], "hr": ["goals", "hr"], "QA": ["checks"], "Q3": ["goals"], "66": ["goals"], "घर": ["ghar"], "md": [], "zq": []}
+bad = ["%s -> %s" % (q, [r["file"] for r in b[q]]) for q, n in want.items() if sorted(r["file"].rsplit("/", 1)[-1][:-3] for r in b[q]) != n]
+bad += ["%s: no snippet" % q for q, n in want.items() if n and not all(r["snippet"] for r in b[q])]
+assert not bad, "; ".join(bad)
+assert b["HR"][0]["file"] == "wiki/hr.md" and b["the HR contact"][0]["file"] == "wiki/hr.md", b["HR"]
+assert d["coverage"]["HR"]["unmatched_terms"] == [] and d["coverage"]["zq"]["unmatched_terms"] == ["zq"], d["coverage"]
+assert d["empty_verdict"]["verdict"] == "empty" and d["empty_verdict"]["queries"] == ["md", "zq"], d["empty_verdict"]
+' 2>"$SB/s.err" && ok "two-letter words find the notes that hold them as whole words, and only those (#2198)" || no "two-letter recall wrong (#2198)" "$(tail -1 "$SB/s.err")"
+out="$(R "HR")"
+<<<"$out" grep -q 'wiki/hr.md' && ! <<<"$out" grep -q 'NO RESULTS' && ok "recall HR lists the note titled HR (#2198)" || no "recall HR missed the note (#2198)" "$out"
+bad=""
+for q in "what is it" "IT" "C" "we'll" "🙂"; do
+  o="$(R "$q")"
+  { <<<"$o" grep -q 'NO USABLE WORD' && ! <<<"$o" grep -qE 'NO RESULTS|Nothing matched|search verified'; } || bad="$bad [$q]"
+done
+[ -z "$bad" ] && ok "a query with only common or one-letter words says no word could be searched, never NO RESULTS (#2198)" || no "unsearchable query misreported (#2198):$bad" "$o"
+out="$(R --batch "what is it" "xylophone")"
+printf '%s' "$out" | python3 -c '
+import json, sys
+v = json.load(sys.stdin)["empty_verdict"]
+assert v["queries"] == ["xylophone"] and v["no_usable_word"] == ["what is it"] and v["verdict"] == "empty", v' 2>"$SB/s.err" \
+  && ok "--batch keeps unsearchable queries apart from the ones that matched nothing (#2198)" || no "batch verdict wrong (#2198)" "$(tail -1 "$SB/s.err")"
+out="$(R "what is it" --json)"
+printf '%s' "$out" | python3 -c '
+import json, sys
+v = json.load(sys.stdin)["empty_verdict"]
+assert v["verdict"] == "no-usable-word" and v["queries"] == [] and v["no_usable_word"] == ["what is it"], v' 2>"$SB/s.err" \
+  && ok "--json gives the verdict no-usable-word (#2198)" || no "json verdict wrong (#2198)" "$(tail -1 "$SB/s.err")"
+rm -rf "$F/wiki" "$F/memory"; mkdir -p "$F/wiki"
+out="$(R "what is it")"
+<<<"$out" grep -q 'SEARCH DEGRADED' && ok "an empty corpus still says SEARCH DEGRADED for such a query (#2198)" || no "empty corpus hidden (#2198)" "$out"
+}
+runmodes short_checks
+
+# (#2198) a two-letter word the notes do not hold must not turn a found note into "likely NOT recorded", with meaning search live
+filler_checks() {
+local F="$SB/agent-w" SAVE="$XDG_DATA_HOME" W o bad=""; mkfixture "$F"
+printf -- '# Acme\nAcme sent the pricing email on Monday.\n' > "$F/wiki/concepts/acme.md"
+printf -- '# Hiring\nHuman resources is run by Dana Ruiz.\n' > "$F/wiki/concepts/hiring.md"
+printf -- '# Chat\nThey told us, as we go: ok, vs. them, hi, oh, um, ah, me and he, no, so, if, up, am.\n' > "$F/wiki/concepts/chat.md"
+for o in "did Zebra tell us" "Zebra vs Yak" "ok Zebra" "hi Zebra" "um Zebra" "ah Zebra" "Zebra and me"; do
+  W="$(R "$o")"; <<<"$W" grep -q 'NO RESULTS' || bad="$bad [$o]"
+done
+[ -z "$bad" ] && ok "a note that shares only a filler word with the query is not a match (#2198)" || no "a filler word alone matched a note (#2198):$bad" "$W"
+W="$(R --batch "us" "vs" "ok" "hi" "US" "Zebra HR- list" "Dana HR-")"
+printf '%s' "$W" | python3 -c '
+import json, sys
+d = json.load(sys.stdin)
+assert d["empty_verdict"]["no_usable_word"] == ["us", "vs", "ok", "hi", "US"], d["empty_verdict"]
+assert d["coverage"]["Dana HR-"]["unmatched_terms"] == ["hr"], d["coverage"]["Dana HR-"]' 2>"$SB/w.err" \
+  && ok "filler words are not searched, and a hyphen left at the end of a word is not part of it (#2198)" || no "filler words searched (#2198)" "$(tail -1 "$SB/w.err")"
+export XDG_DATA_HOME="$SB/xdg-w"; mkdir -p "$XDG_DATA_HOME/talos/venv/bin" "$F/.index"; touch "$XDG_DATA_HOME/talos/venv/.talos-memory-ok"
+python3 - "$F/.index/memory.db" <<'PY'
+import sqlite3, sys
+c = sqlite3.connect(sys.argv[1]); c.execute("CREATE TABLE chunks(id INTEGER PRIMARY KEY, path TEXT, heading TEXT, text TEXT)")
+c.execute("INSERT INTO chunks(path,heading,text) VALUES('wiki/concepts/acme.md','Acme','t')"); c.commit(); c.close()
+PY
+touch "$F/.index/.last-index-ok"
+cat > "$XDG_DATA_HOME/talos/venv/bin/python" <<'FAKE'
+#!/bin/bash
+python3 -c '
+import json, sys
+qs = json.load(sys.stdin)
+def hit(q):
+    n = "acme" if "Acme" in q else "hiring"
+    return {"path": "wiki/concepts/%s.md" % n, "heading": n, "score": 0.65, "distance": 0.5, "snippet": "x"}
+print(json.dumps({"model": "fake", "batch": {q: [hit(q)] for q in qs}}))'
+FAKE
+chmod +x "$XDG_DATA_HOME/talos/venv/bin/python"
+o="$(R "did Acme email us")"
+{ <<<"$o" grep -q 'semantic: live' && <<<"$o" grep -q 'wiki/concepts/acme.md' && ! <<<"$o" grep -qE 'likely NOT recorded|WEAK MATCH'; } \
+  && ok "did Acme email us: the note is listed with no 'likely NOT recorded' (#2198)" || no "a recorded fact was called not recorded (#2198)" "$o"
+# every two-letter word there is, listed as filler or not: the note holds all the longer words, so it is never denied
+W="$(cd "$F" && python3 -c '
+import itertools, string, subprocess, sys
+qs = ["Acme pricing %s" % "".join(p) for p in itertools.product(string.ascii_lowercase, repeat=2)] + ["Acme pricing Q3", "Acme fr de", "HR", "HR contact Zebra Yak"]
+sys.exit(subprocess.run([sys.executable, "scripts/recall.py", "--batch"] + qs).returncode)' 2>&1)"
+printf '%s' "$W" | python3 -c '
+import json, sys
+c = json.load(sys.stdin)["coverage"]
+assert len(c) == 680, len(c)
+assert c.pop("HR contact Zebra Yak")["likely_not_recorded"], "a query whose longer words are missing is no longer reported"
+bad = [q for q, v in c.items() if v["likely_not_recorded"] or v["confidence"] == "low" and q != "HR" or any("Most query terms" in g for g in v["gaps"]) and q != "HR"]
+assert not bad, "%d denied: %s" % (len(bad), bad[:8])
+assert c["Acme pricing hr"]["unmatched_terms"] == ["hr"], c["Acme pricing hr"]' 2>"$SB/w.err" \
+  && ok "no two-letter word makes a note that holds the rest of the query 'likely NOT recorded' (#2198)" || no "a two-letter word denied a found note (#2198)" "$(tail -1 "$SB/w.err")"
+# nor does one that no note holds lower the keyword share, which would push the note down the list
+( cd "$F/scripts/memory" && python3 -c '
+import recall_rank as r
+f = lambda ws: r.keyword_shares(ws, {"acme": {"a"}, "hr": {"b"}}, 9).get("a")
+assert f(["acme", "qx"]) == f(["acme"]) == 1.0 and f(["acme", "qxy"]) < 1.0 and f(["acme", "hr"]) < 1.0' ) 2>"$SB/w.err" \
+  && ok "a two-letter word found in no note leaves the keyword share alone (#2198)" || no "keyword share lowered (#2198)" "$(tail -1 "$SB/w.err")"
+export XDG_DATA_HOME="$SAVE"
+}
+runmodes filler_checks
 
 
 # ---- fallback banners, with a FAKE semantic backend (a shell script that stands in for the venv's python)
@@ -413,6 +521,8 @@ cases = [
     ("<&MediumSpace;system>", K + "&MediumSpace;system>"), ("<&NegativeVeryThinSpace;system>", K + "&NegativeVeryThinSpace;system>"),
     ("<&ic;system>", K + "&ic;system>"), ("&lt;&Tab;&NewLine;system", K + "&Tab;&NewLine;system"),
     ("<&nbsp system", K + "&nbsp system"),
+    ("<\uffffsystem>", K + "\uffffsystem>"), ("</\ufdd0channel>", K + "/\ufdd0channel>"),
+    ("<\U0010fffesystem>", K + "\U0010fffesystem>"), ("<&#xffff;system>", K + "&#xffff;system>"),
     ("<\u2800system>", K + "\u2800system>"), ("<\u3164system>", K + "\u3164system>"),
     ("<\u115fsystem>", K + "\u115fsystem>"), ("<\u1160system>", K + "\u1160system>"),
     ("<&#x2800;system>", K + "&#x2800;system>"),

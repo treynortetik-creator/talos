@@ -1,7 +1,8 @@
-// The post-commit indexer (docs/V2-FEATURES.md V3.1 isolation rules). It listens to HistoryStore.onWrite, so every write
-// has ALREADY committed when it runs. It applies each change in its own transaction inside try/catch; on any error that
-// transaction rolls back alone and `search_dirty=1` is set (in its own try), so a message write can never fail because
-// of search. A reconcile pass (live bridge, 30 s) catches whatever the listener missed.
+// The history indexer (docs/V2-FEATURES.md V3.1 isolation rules). It listens to HistoryStore.onWrite, so the message row is
+// already written when it runs: committed, or inside the writer's own transaction, which then keeps or drops the index row with
+// it. It applies each change in its own transaction (a savepoint in that case) inside try/catch; on any error that rolls back
+// alone and `search_dirty=1` is set (in its own try), so a message write can never fail because of search. A reconcile pass
+// (live bridge, 30 s) catches whatever the listener missed.
 import type { Database } from 'bun:sqlite'
 import type { MessageT } from '@talos-app/protocol'
 import type { HistoryStore, HistoryWrite } from '../history-store.ts'
@@ -32,7 +33,7 @@ export class SearchIndexer {
         this.afterPrune()
         return
       }
-      // The row as it is stored now, not the message this write carried: another connection may have changed it between the
+      // The row as it is stored now, not the message this write carried: another connection may have changed it between a
       // commit and this callback, and an older copy would replace the newer one in the index.
       const row = this.db.query('SELECT ord, json FROM messages WHERE ord = ?').get(ev.ord) as {
         ord: number

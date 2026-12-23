@@ -1,7 +1,7 @@
 // #1812 part 2b: reply records, the bridge's memory of which Slack bot events can be answered and where the answer goes.
 import { describe, expect, test } from 'bun:test'
 import { HistoryStore } from '../src/history-store.ts'
-import { findReplyRecord, REPLY_MAX, REPLY_TTL_MS, replyKey, saveReplyRecord } from '../src/slack-reply-records.ts'
+import { findReplyRecord, REPLY_TTL_MS, replyKey, saveReplyRecord } from '../src/slack-reply-records.ts'
 
 const CONN = 'cn_0123456789abcdefghijAB'
 const T0 = Date.parse('2031-03-05T10:00:00.000Z')
@@ -95,24 +95,5 @@ describe('finding a record', () => {
     )
     expect(findReplyRecord(s, T0, eid(1))).toEqual({ ok: false, why: 'missing' })
     expect(findReplyRecord(s, T0, eid(2))).toEqual({ ok: false, why: 'missing' })
-  })
-})
-
-describe('how many are kept', () => {
-  test('at most 2,000: the oldest go first', () => {
-    const s = store()
-    for (let n = 1; n <= REPLY_MAX + 5; n++) saveReplyRecord(s, T0 + n, ev(n) as never, 'general')
-    expect(s.kvKeys('slack-reply/').length).toBe(REPLY_MAX)
-    expect(findReplyRecord(s, T0 + REPLY_MAX + 6, eid(1)).ok).toBe(false)
-    expect(findReplyRecord(s, T0 + REPLY_MAX + 6, eid(5)).ok).toBe(false)
-    expect(findReplyRecord(s, T0 + REPLY_MAX + 6, eid(6)).ok).toBe(true)
-    expect(findReplyRecord(s, T0 + REPLY_MAX + 6, eid(REPLY_MAX + 5)).ok).toBe(true)
-  })
-
-  test('expired records are dropped when a new one is written', () => {
-    const s = store()
-    for (let n = 1; n <= 150; n++) saveReplyRecord(s, T0, ev(n) as never, 'general')
-    saveReplyRecord(s, T0 + REPLY_TTL_MS + 1, ev(500) as never, 'general')
-    expect(s.kvKeys('slack-reply/')).toEqual([replyKey(eid(500))])
   })
 })

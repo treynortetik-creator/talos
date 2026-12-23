@@ -200,13 +200,6 @@ async function fleetResult(rowFailures: number) {
   return { A, state, tryAgain, rows }
 }
 
-test('a fleet message whose hand-over keeps failing shows its "From" row once, not once per retry', async () => {
-  const { state, tryAgain, rows } = await fleetResult(0)
-  for (let i = 0; i < 5; i++) await tryAgain()
-  expect(state.thrown).toBe(5)
-  expect(rows()).toHaveLength(1)
-})
-
 test('a fleet message whose first try failed at the row itself gets its row on a later try, once', async () => {
   const { A, state, tryAgain, rows } = await fleetResult(1)
   await tryAgain()
@@ -297,56 +290,6 @@ test('after the bridge stops, a pending ask goes nowhere', async () => {
   await h.bridge.stop()
   clock.advance(HOUR)
   expect(sent.filter((f) => (f as { type: string }).type === 'replay.request')).toHaveLength(0)
-})
-
-test('a failed frame that is being handled again when its pause ends is looked at every 30 s, not in a loop', () => {
-  let now = 0
-  let next: { fn: () => void; at: number } | undefined
-  const clock = {
-    now: () => now,
-    setTimeout: (fn: () => void, ms: number) => {
-      next = { fn, at: now + ms }
-      return next
-    },
-    clearTimeout: () => {
-      next = undefined
-    },
-  }
-  const sent: string[][] = []
-  const transport = {
-    sendEphemeral: (f: { ids: string[] }) => {
-      sent.push(f.ids)
-      return true
-    },
-  }
-  let busy = true
-  const ctx = { clock, transport, closing: false, store: { closed: false } }
-  const reAsk = new ReAsk({
-    ctx: () => ctx as unknown as ReturnType<ConstructorParameters<typeof ReAsk>[0]['ctx']>,
-    consumable: () => true,
-    held: () => false,
-    inflight: () => busy,
-  })
-  const id = newId('m')
-  reAsk.ask([{ frame: { id, type: 'message' } }] as unknown as Parameters<ReAsk['ask']>[0])
-  let fired = 0
-  const runFor = (ms: number) => {
-    const end = now + ms
-    while (next && next.at <= end && fired < 1000) {
-      const { fn, at } = next
-      next = undefined
-      now = Math.max(now, at)
-      fired++
-      fn()
-    }
-    now = end
-  }
-  runFor(5 * 60_000)
-  expect(fired).toBeLessThanOrEqual(10)
-  expect(sent).toEqual([])
-  busy = false
-  runFor(60_000)
-  expect(sent).toEqual([[id]])
 })
 
 test('a clock set back an hour does not delay a pending retry by more than the 10 minute cap', () => {

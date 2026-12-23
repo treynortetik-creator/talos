@@ -3,14 +3,24 @@ import Foundation
 import TalosDesktopCore
 
 extension WebController {
-  /// Tells the companion where the page's open sheet is on the screen, or that none is (`modal_view`). Needs a signed-in page that is
-  /// on screen; the page's rectangle is cut to the web view. A window that moves or resizes asks again, since the sheet goes with it.
+  /// Tells the companion where the page's open sheet is on the screen, or that none is (`modal_view`), and where its controls are
+  /// (`controls_view`). Needs a signed-in page that someone can see (`pageCanBeSeen`); the page's rectangle is cut to the web view.
+  /// A window that moves or resizes asks again, since the sheet goes with it.
   func applyModal() {
     var keepOut: CGRect?
-    if signedIn, pageReady, let r = modalRect, let wv = webView, let w = window, windowVisibleForTest ?? (w.isVisible && !w.isMiniaturized && !NSApp.isHidden) {
-      keepOut = CompanionPlacement.screenRect(of: r, in: w.convertToScreen(wv.convert(wv.bounds, to: nil)))
+    var controls: [CGRect] = []
+    if signedIn, pageReady, modalRect != nil || !controlRects.isEmpty, let wv = webView, let w = window, windowVisibleForTest ?? pageCanBeSeen(w) {
+      let web = w.convertToScreen(wv.convert(wv.bounds, to: nil))
+      keepOut = modalRect.flatMap { CompanionPlacement.screenRect(of: $0, in: web) }
+      controls = controlRects.compactMap { CompanionPlacement.screenRect(of: $0, in: web) }
     }
-    onModalKeepOut?(keepOut, modalIsComposer)
+    onModalKeepOut?(keepOut, modalIsComposer, controls)
+  }
+
+  /// On screen, and not wholly behind other windows (`isVisible` stays true there): he floats above every app, and must not step
+  /// aside for a button nobody can see (issue 1581). The same rule as `viewedThread`.
+  private func pageCanBeSeen(_ w: NSWindow) -> Bool {
+    w.isVisible && !w.isMiniaturized && !NSApp.isHidden && (w.isKeyWindow || w.occlusionState.contains(.visible))
   }
 
   /// The page sends the new room a moment after a resize. Until then the terminal is cut to what the window has left.
@@ -32,4 +42,8 @@ extension WebController {
   func windowDidMiniaturize(_ notification: Notification) { applyModal() }
   func windowDidDeminiaturize(_ notification: Notification) { applyModal() }
   func windowDidMove(_ notification: Notification) { applyModal() }
+  func windowDidChangeOcclusionState(_ notification: Notification) { applyModal() }
+  // The key window counts as seen, and the cover may be reported before the window stops being key: ask again on both.
+  func windowDidBecomeKey(_ notification: Notification) { applyModal() }
+  func windowDidResignKey(_ notification: Notification) { applyModal() }
 }

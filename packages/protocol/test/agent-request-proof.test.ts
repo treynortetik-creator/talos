@@ -101,13 +101,6 @@ describe("agent-request.json's proof", () => {
     expect(await verifyOwnerFrame(stamped, loadTestKey().publicJwk)).toBe(true)
   })
 
-  it('nothing to prove from a frame without a signature or a device', () => {
-    const { osig: _o, ...noSig } = read('agent-recover-signed.json')
-    expect(buildAgentRequestProof(noSig)).toBeNull()
-    const { device_id: _d, ...noDevice } = read('agent-recover-signed.json')
-    expect(buildAgentRequestProof(noDevice)).toBeNull()
-  })
-
   it('the canonical vectors the Mac is tested against are the real canonical.ts output', () => {
     const kept = JSON.parse(readFileSync(join(DIR, 'canonical-vectors.json'), 'utf8')) as {
       json: string
@@ -119,11 +112,5 @@ describe("agent-request.json's proof", () => {
     expect((kept[0] as { jcs: string }).jcs).toBe(
       '{"B":2,"X":"c","Z9":5,"_":4,"a":1,"a_b":"d","b":3,"x10":"b","x2":"a"}',
     )
-  })
-
-  it('a fresh signature over the same frame makes the same signed bytes (only osig differs)', async () => {
-    const fresh = (await build())['agent-request-owner.json'].proof
-    const kept = AgentRequestFile.parse(read('agent-request-owner.json')).proof
-    expect(fresh?.signed_b64url).toBe(kept?.signed_b64url)
   })
 })

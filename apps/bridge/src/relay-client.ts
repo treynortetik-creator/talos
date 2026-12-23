@@ -11,6 +11,8 @@ import {
   helloNeedsResend,
   newUlid,
   parseFrameText,
+  seqSeenIn,
+  type WentBackT,
   WIDE_FEATURES_FEATURE,
   WS_CLOSE,
 } from '@talos-app/protocol'
@@ -20,6 +22,7 @@ import { buildHello, challengeHostOk } from './handshake.ts'
 import type { KeyMaterial } from './keys.ts'
 import type { Logger } from './log.ts'
 import type { RelayFeaturesMemo } from './relay-features-memo.ts'
+import type { RelaySeqMemo } from './relay-seq-memo.ts'
 
 /** 1, 2, 5, 10 s, then every 15 s, each with +/-20% jitter (spec 4.1), so a phone sees the link back soon after the relay is. `random` returns [0, 1). */
 export function backoffMs(attempt: number, random: () => number = Math.random): number {
@@ -45,13 +48,36 @@ const ASSUME_WIDE: readonly string[] = [WIDE_FEATURES_FEATURE]
 
 export type ReadyFrame = Extract<Frame, { type: 'ready' }>
 
+/** Why this bridge itself hung up on a server before `ready`: it names another host, or its first frame could not be read. */
+export type DialRefusal = 'other_address' | 'unreadable'
+
+/** How a socket ended. The flags say what the close code alone can't: this end chose it, and why. */
+export type DialEnd = {
+  code: number
+  /** The connection had been up (`ready` came). */
+  authed: boolean
+  /** This dial was given up on because no `ready` came in time. */
+  timedOut?: true
+  refused?: DialRefusal
+  /** This bridge closed it on purpose: a stop, or a redial at once. Not an outage. */
+  own?: true
+}
+
 export type RelayClientEvents = {
   onReady(ready: ReadyFrame): void
+  /**
+   * Right after `onReady`, when the relay's database went back in time since this Mac last heard from it (a backup was put
+   * back): what the relay took in since then is gone there, though the Mac was told it was stored. Told again on the next
+   * `ready`, also after a restart, if this throws or rejects, or the socket ends first: a handler must be safe to run twice.
+   */
+  onRelayWentBack?(wentBack: WentBackT): unknown
   /** Every authenticated frame that parsed as relay->bridge. `raw` is the JSON.parse of the text, untouched. */
   onFrame(raw: Record<string, unknown>, frame: Frame): void
   /** An authenticated frame that did not parse. `raw` is whatever JSON came in (undefined when it was not JSON). */
   onBadFrame(raw: Record<string, unknown> | undefined, message: string): void
-  onDisconnect(info: { code: number; authed: boolean }): void
+  onDisconnect(info: DialEnd): void
+  /** A dial that never opened a socket, so no `onDisconnect` follows. `no_key`: this bridge's key could not be read. */
+  onNoDial?(why: 'no_key' | 'other'): void
   onSuperseded(): void
 }
 
@@ -74,6 +100,8 @@ export type RelayClientOptions = {
    * one this relay takes, and a start does not dial twice. Absent: the first hello is the one any relay takes.
    */
   featuresMemo?: RelayFeaturesMemo
+  /** The highest event number seen from this relay, kept across restarts (relay-seq-memo.ts). Absent: the hello names none. */
+  seqMemo?: RelaySeqMemo
 }
 
 export class RelayClient {
@@ -105,6 +133,8 @@ export class RelayClient {
   private lastRx = 0
   private closeWaiters: Array<() => void> = []
   private restarting = false
+  /** Why this bridge hung up on the current dial, if it did. */
+  private refused: DialRefusal | undefined
   /** Bumped by every connect(); a connect that finds it changed while loading keys is stale and gives up. */
   private connectGen = 0
   /** Replaced by another bridge (4409) and not connected since: asks back in as a standby, or stays down on an older relay. */
@@ -124,7 +154,7 @@ export class RelayClient {
   /** The current dial's hello went out wider than any relay takes. */
   private helloWide = false
   /** The features the last hello listed. */
-  private sentFeatures: readonly string[] = []
+  sentFeatures: readonly string[] = []
   /** The `ready.features` that last made this client redial for a better hello: the same list never makes a second one. */
   private resentFor: string | null = null
   /** The close code of the last socket that ended (null before the first). Written to status.json for the menu bar. */
@@ -237,23 +267,30 @@ export class RelayClient {
     const gen = ++this.connectGen
     this.authed = false
     this.helloWide = false
+    this.refused = undefined
     let keys: KeyMaterial[]
     try {
       keys = await this.o.loadKeys()
     } catch (e) {
       this.o.log.error('bridge key unreadable', { error: (e as Error).message })
+      // a newer connect() that took over tells its own story
+      if (gen === this.connectGen && !this.stopped) this.o.events.onNoDial?.('no_key')
       this.scheduleReconnect()
       return
     }
     if (gen !== this.connectGen || this.stopped) return // a newer connect() took over
     this.lastKeyCount = keys.length
     const key = keys.length ? keys[this.keyIndex % keys.length] : undefined
-    if (!key) return this.scheduleReconnect()
+    if (!key) {
+      this.o.events.onNoDial?.('no_key')
+      return this.scheduleReconnect()
+    }
     let ws: WebSocket
     try {
       ws = new WebSocket(relayWsUrl(this.o.relayUrl))
     } catch (e) {
       this.o.log.error('websocket construction failed', { error: (e as Error).message })
+      this.o.events.onNoDial?.('other')
       return this.scheduleReconnect()
     }
     this.ws = ws
@@ -289,7 +326,7 @@ export class RelayClient {
       const wasAuthed = this.authed
       this.authed = false
       if (this.restarting) {
-        this.o.events.onDisconnect({ code: ev.code, authed: wasAuthed })
+        this.o.events.onDisconnect({ code: ev.code, authed: wasAuthed, own: true })
         return
       }
       this.onClose(ev.code, wasAuthed)
@@ -319,11 +356,17 @@ export class RelayClient {
       // already gone
     }
     this.lastCloseCode = 1006
-    this.onClose(1006, false)
+    this.onClose(1006, false, true)
   }
 
-  private onClose(code: number, wasAuthed: boolean) {
-    this.o.events.onDisconnect({ code, authed: wasAuthed })
+  private onClose(code: number, wasAuthed: boolean, timedOut = false) {
+    this.o.events.onDisconnect({
+      code,
+      authed: wasAuthed,
+      ...(timedOut ? { timedOut } : {}),
+      ...(this.refused ? { refused: this.refused } : {}),
+      ...(this.stopped ? { own: true } : {}),
+    })
     if (this.stopped) return
     if (code === WS_CLOSE.SUPERSEDED) {
       const first = !this.superseded
@@ -388,6 +431,7 @@ export class RelayClient {
     const parsed = parseFrameText(text, { authenticated: this.authed, direction: 'relay_to_bridge' })
     if (!parsed.ok) {
       if (!this.authed) {
+        this.refused = 'unreadable'
         ws.close(WS_CLOSE.BAD_FRAME)
         return
       }
@@ -406,6 +450,7 @@ export class RelayClient {
       if (frame.type === 'challenge' && !hello()) {
         if (!challengeHostOk(this.o.relayUrl, frame)) {
           this.o.log.security('challenge names a different relay host; refusing to sign', {})
+          this.refused = 'other_address'
           ws.close(1008)
           return
         }
@@ -417,6 +462,7 @@ export class RelayClient {
           ...(this.o.features ? { features: this.helloList() } : {}),
           agentConfigRev: this.o.agentConfigRev(),
           ...(this.superseded ? { standby: true } : {}),
+          seenSeq: this.o.seqMemo?.load() ?? 0,
           now: () => this.o.clock.now(),
         })
         ws.send(JSON.stringify(h))
@@ -443,7 +489,9 @@ export class RelayClient {
           this.attempt = 0
         }, STABLE_MS)
         this.startPing(frame.policy.ping_ms)
+        this.o.seqMemo?.note(seqSeenIn(frame), frame.went_back) // first: whatever fails below, the news is kept
         this.o.events.onReady(frame)
+        void this.tellWentBack(ws)
         // The hello was chosen from this relay's previous `ready` (none: what any relay takes). When this one says the relay
         // takes more, or no longer reads the retired-features marker, it goes again, once: only the relay's word, no timer.
         const relayList = JSON.stringify(took)
@@ -458,6 +506,7 @@ export class RelayClient {
       }
       return
     }
+    this.o.seqMemo?.note(seqSeenIn(frame))
     if (frame.type === 'ping') {
       this.send({
         v: 1,
@@ -478,6 +527,20 @@ export class RelayClient {
       return
     }
     this.o.events.onFrame(raw, frame)
+  }
+
+  /** Tells the kept news, and drops it only once it was taken in while this socket still stands. Never throws. */
+  private async tellWentBack(ws: WebSocket): Promise<void> {
+    const due = this.o.seqMemo?.due()
+    if (!due || !this.o.events.onRelayWentBack) return
+    try {
+      await this.o.events.onRelayWentBack(due)
+      if (ws === this.ws && ws.readyState === WebSocket.OPEN) this.o.seqMemo?.told(due)
+    } catch (e) {
+      this.o.log.warn('the relay went back in time, and handling it failed; it is tried again on the next connection', {
+        error: (e as Error).message,
+      })
+    }
   }
 
   private async answerAttest(ws: WebSocket, req: { id: string; nonce: string }) {

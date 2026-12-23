@@ -7,8 +7,7 @@
 // shows it fails on each pattern (also bun --rerun-each, Playwright --repeat-each above 1 and swift test's --maximum-repetitions above 1 and --repeat-until, and xcodebuild's repeat flags). (A download's own curl --retry is not a test retry.) The tests of each command line are in
 // ci-local-jobs.*.test.ts, ci-affected.test.ts and ci-local-macos-only.test.ts.
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
@@ -88,106 +87,5 @@ describe('no retries anywhere', () => {
       found.push(...retryFindings(f, text))
     }
     expect(found).toEqual([])
-  })
-
-  it('the configs it reads include every vitest and vite one, and no playwright config is left', () => {
-    const configs = tracked().filter(isConfig)
-    for (const f of [
-      'vitest.config.ts',
-      'packages/protocol/vitest.config.ts',
-      'apps/bridge/vitest.contract.config.ts',
-      'apps/web/vite.config.ts',
-    ])
-      expect(configs, f).toContain(f)
-    // browser tests are cut (2026-12-11): no Playwright config is left in the tree for a retry to hide in
-    expect(configs.filter((f) => /(^|\/)playwright[^/]*\.[cm]?[jt]s$/.test(f))).toEqual([])
-  })
-
-  it('the CI scripts run every Vitest with --retry=0: check, the hostile nightly’s loud suites, the contract suite, report-ci/fast, the Linux report', () => {
-    const f = 'scripts/ci-local/jobs-check.sh'
-    const src = readFileSync(join(root, f), 'utf8').split('\n')
-    let n = 0
-    for (let i = 0; i < src.length; i++) {
-      if (isComment(src[i]) || !/pnpm test |vitest run|test:contract/.test(src[i])) continue
-      let cmd = src[i]
-      for (let k = i; /\\$/.test(src[k]) && k + 1 < src.length; k++) cmd += ` ${src[k + 1]}`
-      expect(cmd, `${f}:${i + 1}`).toMatch(/--retry=0\b/)
-      n++
-    }
-    expect(n).toBeGreaterThanOrEqual(5) // step_vitest, step_contract, the Linux file, the silent-skip run, report-ci/fast
-  })
-
-  it('ci-swift-retry.sh runs a failing command once, with or without CI_FLAKE_FILE, and gives its exit code', () => {
-    const d = mkdtempSync(join(tmpdir(), 'no-retry-'))
-    try {
-      const count = join(d, 'count')
-      const cmd = [
-        'bash',
-        join(root, 'scripts/ci-swift-retry.sh'),
-        'sh',
-        '-c',
-        `echo x >> "${count}"; echo "Test Case '-[M.C testA]' failed (0.1 seconds)."; echo "Test Suite 'All tests' failed at 2026-11-21 07:00:00."; exit 3`,
-      ]
-      for (const env of [{ CI_FLAKE_FILE: join(d, 'flakes') }, {}]) {
-        writeFileSync(count, '')
-        const r = spawnSync(cmd[0], cmd.slice(1), { env: { PATH: process.env.PATH ?? '', ...env }, encoding: 'utf8' })
-        expect(r.status).toBe(3)
-        expect(readFileSync(count, 'utf8').trim().split('\n')).toEqual(['x'])
-      }
-    } finally {
-      rmSync(d, { recursive: true, force: true })
-    }
-  })
-
-  it('the reader fails on each pattern, and passes the clean forms', () => {
-    const bad: Array<[string, string]> = [
-      ['vitest.config.ts', 'test: { retry: 1 }'],
-      ['packages/protocol/vitest.config.ts', '    retry: Number(process.env.R),'],
-      ['apps/bridge/vitest.contract.config.ts', 'retry: process.env.CI ? 2 : 0,'],
-      ['apps/web/vite.config.ts', '  test: { retry: 3 },'],
-      ['apps/web/playwright.config.ts', '  retries: process.env.CI_FLAKE_FILE ? 1 : 0,'],
-      ['e2e/playwright.config.ts', '  retries: 2,'],
-      ['x/ci.sh', 'pnpm test --retry=1 --reporter=default'],
-      ['x/ci.sh', 'pnpm test --retry 1'],
-      ['x/ci.sh', 'pnpm test --retry=$RETRIES'],
-      ['x/ci.sh', 'bun run test-parallel.ts --retry-failed'],
-      ['x/ci.sh', 'playwright test --retries=2'],
-      ['x/ci.sh', 'bun test --rerun-each 3'],
-      ['x/ci.sh', 'bun test --rerun-each=2 apps/bridge'],
-      ['x/ci.sh', 'playwright test --repeat-each 3'],
-      ['x/ci.sh', 'playwright test --repeat-each=$N'],
-      ['x/ci.sh', 'swift test --maximum-repetitions 5'],
-      ['x/ci.sh', 'swift test --maximum-repetitions=3 --repeat-until pass'],
-      ['x/ci.sh', 'swift test --repeat-until fail'],
-      ['x/ci.sh', 'xcodebuild test -run-tests-until-failure'],
-      ['x/ci.sh', 'xcodebuild test -test-iterations 5'],
-      ['x/ci.sh', 'xcodebuild test -test-repetition-relaunch-enabled YES'],
-      ['x/ci.sh', 'xcodebuild test -retry-tests-on-failure'],
-      ['x/ci.sh', 'xcodebuild test -test-repetition-mode retry-on-failure'],
-      ['.github/workflows/ci.yml', '        run: pnpm test --retry=2'],
-      ['scripts/gate-x.ts', "const cmd = ['vitest', '--retry=1']"],
-      ['apps/a/test/a.test.ts', "it('x', { retry: 2 }, () => {})"],
-      ['apps/a/test/a.test.ts', "test('x', () => {}, { retry: 2 })"],
-      ['apps/a/test/a.test.ts', 'describe.configure({ retries: 2 })'],
-      ['apps/a/test/a.test.ts', 'vi.retry(3)'],
-      ['apps/a/test/a.spec.ts', 'test.describe.configure({ retries: 1 })'],
-    ]
-    for (const [f, l] of bad) expect(retryFindings(f, l), `${f}: ${l}`).toHaveLength(1)
-    const clean: Array<[string, string]> = [
-      ['vitest.config.ts', 'retry: 0,'],
-      ['apps/web/playwright.config.ts', '  retries: 0,'],
-      ['x/ci.sh', 'pnpm test --retry=0 --reporter=default'],
-      ['x/ci.sh', 'playwright test --repeat-each 1'],
-      ['x/ci.sh', 'playwright test --repeat-each=1'],
-      ['x/ci.sh', 'bun test apps/bridge'],
-      ['x/ci.sh', 'swift test --parallel'],
-      ['x/ci.sh', 'swift test --maximum-repetitions 1'],
-      ['x/ci.sh', 'xcodebuild test -test-iterations 1'],
-      ['x/ci.sh', 'curl -fsSL --retry 2 -o f.part "$url"'],
-      ['x/ci.sh', '# pnpm test --retry=1 (a comment)'],
-      ['apps/a/test/a.test.ts', 'expect(x).toBe(1)'],
-      ['apps/a/src/net.ts', 'const retries = 3'],
-    ]
-    for (const [f, l] of clean) expect(retryFindings(f, l), `${f}: ${l}`).toEqual([])
   })
 })

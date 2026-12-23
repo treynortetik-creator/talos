@@ -35,13 +35,14 @@ import { wakeNotification } from '../notify.ts'
 import type { ClosedAdapter } from '../schedules/closed-adapter.ts'
 import type { ScheduleService } from '../schedules/service.ts'
 import { fail, type ToolOut, yes } from '../schedules/service-shared.ts'
+import { MAIN_LANE, threadLane } from '../session-lane.ts'
 import { wakeAsShown } from './shown.ts'
 import { OPEN_WAKE_STATES, WakeMeStore, type WakeRow } from './store.ts'
 import { afterRepeat, askedInstant, wallOf } from './time.ts'
 
 /** Whose wake: the main session's own, or the thread session of `thread` (proven by the hub, never named by the caller). */
 export type WakeLane = { kind: 'main' } | { kind: 'thread'; thread: string }
-export const laneKey = (l: WakeLane): string => (l.kind === 'main' ? 'main' : l.thread)
+export const laneKey = (l: WakeLane): string => (l.kind === 'main' ? MAIN_LANE : threadLane(l.thread))
 
 const MIN = 60_000
 const DAY = 24 * 3600_000
@@ -86,6 +87,11 @@ export class WakeMe {
 
   constructor(private readonly svc: ScheduleService) {
     this.store = new WakeMeStore(svc.ctx.store.db)
+    // An older bridge kept the wakes of a thread whose id is `main` under Main's key. The sidecar names a thread only for a wake a
+    // thread session set, so it tells them apart: those go back to their thread.
+    for (const row of [...this.store.open(MAIN_LANE), ...this.store.inState('firing')])
+      if (row.lane === MAIN_LANE && svc.sidecar.threadOf(row.id) === MAIN_LANE)
+        this.store.setLane(row.id, threadLane(MAIN_LANE))
   }
 
   private get ctx() {
@@ -323,7 +329,7 @@ export class WakeMe {
   private async deliver(row: WakeRow, late: boolean): Promise<boolean> {
     const now = this.svc.now()
     if (row.state === 'pending' && !this.store.move(row.id, ['pending'], 'firing', now)) return false
-    const forMain = row.lane === 'main'
+    const forMain = row.lane === MAIN_LANE
     // a thread session's wake keeps its own thread whatever became of it: the router drops one that session can't take
     const thread =
       !forMain || this.ctx.config.thread(row.thread_id) ? row.thread_id : this.ctx.config.config.default_thread
@@ -380,9 +386,9 @@ export class WakeMe {
     const key = `wake_paused_told:${row.lane}`
     if (Number(this.ctx.store.kvGet(key)) >= until) return
     this.ctx.store.kvSet(key, String(until))
-    const where = row.lane === 'main' ? this.ctx.config.config.default_thread : row.thread_id
+    const where = row.lane === MAIN_LANE ? this.ctx.config.config.default_thread : row.thread_id
     const who =
-      row.lane === 'main' ? 'The main session' : `The "${threadRef(this.ctx, row.thread_id).name}" thread's session`
+      row.lane === MAIN_LANE ? 'The main session' : `The "${threadRef(this.ctx, row.thread_id).name}" thread's session`
     try {
       await postSystemNotice(
         this.ctx,

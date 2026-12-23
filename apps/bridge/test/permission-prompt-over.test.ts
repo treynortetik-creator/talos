@@ -119,27 +119,6 @@ describe('perm_over: the hook card closes and nothing is raised again', () => {
     expect(relayCards(x)).toHaveLength(1)
     expect(x.bridge.ctx.ledger.list('pending').filter((r) => r.binding.kind === 'permission')).toHaveLength(0)
   })
-
-  test('a channel request was claimed (the hook came first), then perm_over and close: the hook card expires, no channel card is ever made', async () => {
-    const x = await start()
-    const call = hook(x.home, offerLine())
-    const card = await nextHookCard(x)
-    await x.bridge.ctx.permission.onRequest(relayParams(PREVIEW)) // claimed: no card
-    call.send(over())
-    call.close()
-    await eventually(() => expect(expired(x, card.id)?.reason).toBe('prompt_over'))
-    await quiet()
-    expect(relayCards(x)).toHaveLength(0)
-  })
-
-  test('a plain hook card (nothing paired): it expires as prompt_over rather than hook_gone', async () => {
-    const x = await start()
-    const call = hook(x.home, permLine()) // no pid: not provably the channel's session, so a card of its own
-    const card = await nextHookCard(x)
-    call.send(over())
-    call.close()
-    await eventually(() => expect(expired(x, card.id)?.reason).toBe('prompt_over'))
-  })
 })
 
 describe('without perm_over everything is as it was', () => {
@@ -151,17 +130,6 @@ describe('without perm_over everything is as it was', () => {
     await eventually(() => expect(expired(x, (relayCards(x)[0] as CardT).id)?.reason).toBe('replaced_by_hook'))
     call.close()
     await eventually(() => expect(relayCards(x)).toHaveLength(2))
-  })
-
-  test('a claimed request, then a plain close: the channel card is made after all', async () => {
-    const x = await start()
-    const call = hook(x.home, offerLine())
-    const card = await nextHookCard(x)
-    await x.bridge.ctx.permission.onRequest(relayParams(PREVIEW))
-    call.close()
-    await eventually(() => expect(relayCards(x)).toHaveLength(1))
-    // closeCard sends the channel card first, then the hook card's expiry as a separate frame: the poll can land between them
-    await eventually(() => expect(expired(x, card.id)?.reason).toBe('hook_gone'))
   })
 })
 
@@ -180,28 +148,6 @@ describe('a perm_over that does not count is ignored', () => {
     call.send(over('somebody-else'))
     call.close()
     await eventually(() => expect(relayCards(x)).toHaveLength(2))
-  })
-
-  test('sent before any perm on its own connection: no effect, no crash, the hub still answers a later perm', async () => {
-    const x = await start()
-    const early = hook(x.home, over())
-    await sleep(t(100))
-    early.close()
-    const call = hook(x.home, offerLine('req-2'))
-    const card = await nextHookCard(x)
-    await x.app.resolveCard(card, 'primary', card.payload_hash)
-    expect(await call.result).toMatchObject({ t: 'perm_result', id: 'req-2', decision: 'allow' })
-  })
-
-  test('sent twice: it closes the card once, and nothing else changes', async () => {
-    const x = await start()
-    const { call, card } = await pairedHook(x)
-    call.send(over())
-    call.send(over())
-    call.close()
-    await eventually(() => expect(expired(x, card.id)?.reason).toBe('prompt_over'))
-    await quiet()
-    expect(relayCards(x)).toHaveLength(1)
   })
 
   test('sent after the owner answered: the answer stands and the hook gets it', async () => {

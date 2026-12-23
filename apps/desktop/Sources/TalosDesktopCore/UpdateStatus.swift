@@ -9,7 +9,10 @@ public enum UpdateStatus: Equatable, Sendable {
   case upToDate(version: String)
   /// desktop.json has automatic updates off: a check is not made.
   case off
-  case downloading(version: String)
+  /// `progress`: how much has arrived; nil before anything is known.
+  case downloading(version: String, progress: DownloadProgress? = nil)
+  /// The whole file is here and is being checked; nothing is installed yet.
+  case verifying(version: String)
   /// Downloaded and verified; waiting for its moment. The menu offers it.
   case ready(version: String)
   /// Ready, but a session is working or someone is typing. `why` is the raw look (`UpdateWaitReason` log tokens); the window says it plainly.
@@ -131,10 +134,16 @@ public enum UpdateStatus: Equatable, Sendable {
   /// What the window says when a check was refused because the finish is pending (updates off).
   public static let finishFirstNote = "Finish the pending update first; Talos looks for newer versions after it."
 
+  /// How full the window's download bar is, 0 to 1; nil when there is no bar (no download, or its size is not known).
+  public var downloadFraction: Double? {
+    if case .downloading(_, let p) = self { return p?.fraction }
+    return nil
+  }
+
   /// Still working: the window shows it is live.
   public var isBusy: Bool {
     switch self {
-    case .checking, .downloading, .preparing, .restarting, .fetching: return true
+    case .checking, .downloading, .verifying, .preparing, .restarting, .fetching: return true
     default: return false
     }
   }
@@ -156,8 +165,13 @@ public enum UpdateStatus: Equatable, Sendable {
       return Words(
         headline: "Automatic updates are off",
         detail: "Turn on \(MacSettingsText.autoUpdateTitle) in \(MacWords.path(MacWords.tabGeneral)), then check again.")
-    case .downloading(let v):
-      return Words(headline: "Downloading Talos \(UpdateStatus.one(v))", detail: "Talos checks the download is genuine before it uses it.")
+    case .downloading(let v, let progress):
+      let amount = progress.map { $0.line + " " } ?? ""
+      return Words(headline: "Downloading Talos \(UpdateStatus.one(v))", detail: amount + "Talos checks the download is genuine before it uses it.")
+    case .verifying(let v):
+      return Words(
+        headline: "Checking Talos \(UpdateStatus.one(v))",
+        detail: "The download is finished. Talos is making sure it is genuine; nothing is installed yet.")
     case .ready(let v):
       return Words(
         headline: "Talos \(UpdateStatus.one(v)) is ready",

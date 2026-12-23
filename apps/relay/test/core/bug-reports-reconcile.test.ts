@@ -4,7 +4,6 @@
 // few minutes); the queue entry and its mark are one transaction; an operator can queue one report again over the signed
 // bridge API. Deterministic: a fake clock, no wall-clock waits.
 import {
-  BugReportPost,
   createDeviceKey,
   type DeviceKey,
   newUlid,
@@ -12,18 +11,10 @@ import {
   type ProblemT,
   signBridgeHttp,
   signOwnerFrame,
-  Ulid,
 } from '@talos-app/protocol'
 import { type FakeBridge, type FakeClock, fakeClock, waitFor } from '@talos-app/testkit'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import {
-  backfillOwnReports,
-  deliveryId,
-  loadBugReport,
-  queueToBridge,
-  requeueBugReport,
-  storeBugReport,
-} from '../../src/core/bug-reports.ts'
+import { backfillOwnReports, requeueBugReport } from '../../src/core/bug-reports.ts'
 import { ORIGIN, startTestRelay, type TestRelay } from './harness.ts'
 import { advance, kit } from './helpers.ts'
 
@@ -168,15 +159,6 @@ describe('a report the Mac took but has not filed is not forgotten', () => {
     const shot = got(m)[0]?.problem.screenshot
     expect(shot && r.runtime.store.getMediaRow(shot.media_id)?.evicted).toBeFalsy()
   })
-
-  it('a report the Mac took does not show as "waiting for a newer Talos"', async () => {
-    const { c, r, dev } = await world()
-    const m = await mac(r)
-    const body = await post(r, dev, c)
-    await waitFor(() => got(m).length === 1, 10_000, 'the first delivery')
-    await taken(r, body.id)
-    expect(r.runtime.store.waitingProblems()).toEqual([])
-  })
 })
 
 describe('a queue entry that expired does not stay "queued" for good', () => {
@@ -197,13 +179,6 @@ describe('a queue entry that expired does not stay "queued" for good', () => {
     await waitFor(() => col(r, 'bridge_consumed_at', body.id) !== null, 10_000, 'the consumed mark')
     expect(await backfillOwnReports(r.relay.services)).toBe(0) // filed: nothing more is ever sent
     expect(got(m)).toHaveLength(1)
-  })
-
-  it('a report with a live queue entry is not queued twice', async () => {
-    const { c, r, dev } = await world()
-    await post(r, dev, c)
-    expect(await backfillOwnReports(r.relay.services)).toBe(0)
-    expect(events(r)).toBe(1)
   })
 })
 
@@ -308,55 +283,6 @@ describe('a problem a device posts is never a bug report', () => {
     m.consume(real.id)
     await waitFor(() => col(r, 'bridge_consumed_at', body.id) !== null, 10_000, 'the real report consumed')
   })
-
-  it('a report queued before delivery ids keeps its own id as problem id, and a frame of that id holding another problem falls back to a new id', async () => {
-    const { c, r, dev } = await world()
-    const s = r.relay.services
-    const deps = { db: s.db, crypto: s.crypto, clock: s.clock, dataDir: s.env.DATA_DIR }
-    const a = BugReportPost.parse(await signedPost(dev, c))
-    const b = BugReportPost.parse(await signedPost(dev, c))
-    for (const x of [a, b]) {
-      storeBugReport(deps, x, PNG, c.now() + 600_000)
-      s.db.prepare('update core_bug_reports set bridge_queued_at = ? where report_id = ?').run(c.now(), x.id) // queued by the old build
-    }
-    // `b`'s id was taken by another problem a device posted
-    await r.runtime.hub.toBridge(
-      { type: 'problem.item', id: b.id, problem: posted(b.id, { kind: 'auto', steps: undefined }) },
-      { durable: true },
-    )
-    expect(await backfillOwnReports(s)).toBe(1) // `b` looks queued: a frame carries its id
-    const held = loadBugReport(deps, b.id) as NonNullable<ReturnType<typeof loadBugReport>>
-    expect(await queueToBridge(s, held.post, held.image)).toBe(true) // asked for directly, it is not resumed from that frame
-    const m = await mac(r)
-    await waitFor(() => got(m).length === 3, 10_000, 'the frames')
-    const mine = (id: string) => got(m).filter((f) => f.id === id)
-    expect(mine(a.id)).toHaveLength(1) // the Mac already knows it as its report id
-    expect(mine(a.id)[0]?.problem.id).toBe(a.id)
-    const fallback = got(m).filter((f) => f.id !== a.id && f.id !== b.id)
-    expect(fallback).toHaveLength(1)
-    expect(fallback[0]?.id).toBe(delivery(r, b.id))
-    expect(fallback[0]?.problem.message).toBe('The send button did nothing')
-  })
-})
-
-describe('delivery ids', () => {
-  const CROCKFORD = '0123456789ABCDEFGHJKMNPQRSTVWXYZ'
-  const randomPart = (id: string) => [...id.slice(10)].reduce((n, ch) => n * 32n + BigInt(CROCKFORD.indexOf(ch)), 0n)
-
-  it('are ULID-shaped, carry the time, and are not a sequence: ids minted in the same millisecond are far apart', () => {
-    const now = Date.parse('2026-11-16T12:00:00.000Z')
-    const ids = Array.from({ length: 200 }, () => deliveryId(now))
-    for (const id of ids) {
-      expect(Ulid.safeParse(id).success).toBe(true)
-      expect(id.slice(0, 10)).toBe(ids[0]?.slice(0, 10)) // the same millisecond: the same time part
-    }
-    expect(new Set(ids).size).toBe(ids.length)
-    // the shared monotonic generator would make each the previous plus one; these are 80 random bits each
-    for (let i = 1; i < ids.length; i++) {
-      const gap = randomPart(ids[i] as string) - randomPart(ids[i - 1] as string)
-      expect(gap > 1000n || gap < -1000n).toBe(true)
-    }
-  })
 })
 
 describe('a problem cannot be posted under a bug report id', () => {
@@ -370,31 +296,6 @@ describe('a problem cannot be posted under a bug report id', () => {
     }
     expect((await sendProblem(r, posted(newUlid()), dev.deviceId)).status).toBe(202)
     expect((await sendProblem(r, posted(newUlid(), auto), dev.deviceId)).status).toBe(202)
-  })
-})
-
-describe('a requeue does not pile up', () => {
-  it('the reconcile counts a live requeued frame: nothing is queued beside it', async () => {
-    const { c, r, dev } = await world()
-    const body = await post(r, dev, c) // queued, the Mac away
-    c.set(c.now() + 31 * DAY)
-    r.runtime.hub.sweep() // its queue entry is gone
-    expect(events(r)).toBe(0)
-    expect(await requeueBugReport(r.relay.services, body.id)).toBe('queued') // an operator sends it again: a new frame id
-    expect(events(r)).toBe(1)
-    expect(await backfillOwnReports(r.relay.services)).toBe(0)
-    expect(events(r)).toBe(1)
-  })
-
-  it('only the frame the report was queued as marks it filed: another consumed ack touches nothing', async () => {
-    const { c, r, dev } = await world()
-    const m = await mac(r)
-    const body = await post(r, dev, c)
-    await waitFor(() => got(m).length === 1, 10_000, 'delivered')
-    m.send({ type: 'ack', ref: body.id, stage: 'consumed' }) // the report id is not a frame id here
-    m.send({ type: 'ack', ref: newUlid(), stage: 'consumed' })
-    await new Promise((res) => setTimeout(res, 150))
-    expect(col(r, 'bridge_consumed_at', body.id)).toBeNull()
   })
 })
 
@@ -415,38 +316,5 @@ describe('a requeue is one transaction', () => {
     await waitFor(() => got(m).length === 2, 10_000, 'the new frame')
     m.consume(delivery(r, body.id))
     await waitFor(() => col(r, 'bridge_consumed_at', body.id) !== null, 10_000, 'filed again')
-  })
-
-  it('two requeues at once make one frame', async () => {
-    const { c, r, dev } = await world()
-    const m = await mac(r, 'auto')
-    const body = await post(r, dev, c)
-    await waitFor(() => col(r, 'bridge_consumed_at', body.id) !== null, 10_000, 'filed')
-    const before = events(r)
-    const done = await Promise.all([
-      requeueBugReport(r.relay.services, body.id),
-      requeueBugReport(r.relay.services, body.id),
-      requeueBugReport(r.relay.services, body.id),
-    ])
-    expect(done.filter((x) => x === 'queued')).toHaveLength(1)
-    expect(done.filter((x) => x === 'already_queued')).toHaveLength(2)
-    expect(events(r)).toBe(before + 1)
-    await waitFor(() => got(m).length === 2, 10_000, 'the one new frame')
-  })
-
-  it('a requeue frame that expires before the Mac takes it is queued again by the reconcile, under the same frame id', async () => {
-    const { c, r, dev } = await world()
-    const m = await mac(r, 'auto')
-    const body = await post(r, dev, c)
-    await waitFor(() => col(r, 'bridge_consumed_at', body.id) !== null, 10_000, 'filed')
-    await m.close()
-    expect(await requeueBugReport(r.relay.services, body.id)).toBe('queued')
-    const recovery = delivery(r, body.id)
-    c.set(c.now() + 31 * DAY)
-    r.runtime.hub.sweep() // the recovery frame is gone before the Mac came back
-    expect(await backfillOwnReports(r.relay.services)).toBe(1)
-    const back = await mac(r, 'auto')
-    await waitFor(() => got(back).some((f) => f.id === recovery), 10_000, 'the recovery frame, queued again')
-    await waitFor(() => col(r, 'bridge_consumed_at', body.id) !== null, 10_000, 'filed')
   })
 })

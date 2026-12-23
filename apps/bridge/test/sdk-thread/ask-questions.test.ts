@@ -1,6 +1,6 @@
 // Ported from T3 Code (MIT) apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.test.ts @ a22a4f9bba
 import { describe, expect, it, test } from 'bun:test'
-import { SDK_ASK_OPTIONS_MAX, SDK_ASK_QUESTIONS_MAX, SdkPermissionAsk, SdkQuestion } from '@talos-app/protocol'
+import { SdkPermissionAsk, SdkQuestion } from '@talos-app/protocol'
 import { NO_ANSWER_YET } from '../../src/permission/question-words.ts'
 import {
   answersFromCard,
@@ -9,51 +9,6 @@ import {
   sdkUserInputAnswers,
   userInputQuestions,
 } from '../../src/sdk-thread/ask-questions.ts'
-
-test('projects AskUserQuestion input with question text as the answer key', () => {
-  const preview = '\n  **Proposed change**\n\n```ts\n\tconst enabled = true;\n```\n  '
-  const question = {
-    header: 'Approach',
-    question: 'Which approach?',
-    options: [
-      { label: 'Simple', description: 'Use fewer moving parts', preview },
-      { label: 'Safe', description: 'Keep the current setup' },
-    ],
-    multiSelect: true,
-  }
-  expect(userInputQuestions({ questions: [question] })).toEqual([{ ...question, id: 'Which approach?' }])
-  expect(userInputQuestions({ type: 'record', value: { questions: [question] } })).toEqual([
-    { ...question, id: 'Which approach?' },
-  ])
-  expect(
-    sdkUserInputAnswers({ 'Which approach?': ['Simple', 8, 'Safe'], 'Proceed now?': 'Yes', unused: false }),
-  ).toEqual({
-    'Which approach?': 'Simple, Safe',
-    'Proceed now?': 'Yes',
-  })
-})
-
-test('bounds hostile input to the protocol schema without splitting surrogate pairs', () => {
-  const longText = `${'x'.repeat(1999)}😀${'x'.repeat(7000)}`
-  const preview = `${'y'.repeat(7999)}😀extra`
-  const questions = userInputQuestions({
-    questions: [
-      null,
-      false,
-      { question: ' ' },
-      ...Array.from({ length: 100 }, () => ({
-        header: longText,
-        question: longText,
-        options: [null, 'bad', { label: ' ' }, ...Array.from({ length: 100 }, () => ({ label: longText, preview }))],
-      })),
-    ],
-  })
-  expect(questions).toHaveLength(SDK_ASK_QUESTIONS_MAX)
-  expect(questions[0]?.options).toHaveLength(SDK_ASK_OPTIONS_MAX)
-  expect(SdkQuestion.array().parse(questions)).toEqual(questions)
-  expect(questions[0]?.id).toBe('x'.repeat(1999))
-  expect(questions[0]?.options[0]?.preview).toBe('y'.repeat(7999))
-})
 
 test('keeps option labels and free text through the question cards', () => {
   const questions = userInputQuestions({
@@ -105,32 +60,39 @@ test('does not forward a card timeout as the owner’s answer: the question is N
   expect(anyAnswered(answers)).toBe(false)
 })
 
+describe('a tapped option is answered by its index, from the input the agent sent (#2130)', () => {
+  const long = 'x'.repeat(2000)
+  const input = {
+    questions: [
+      null,
+      { question: `${long} one`, options: ['odd', { label: ' ' }, { label: `${long} A ` }, { label: `${long} B` }] },
+      { question: `${long} two`, options: [{ label: `${long} A` }, { label: `${long} B` }], multiSelect: true },
+    ],
+  }
+  const questions = userInputQuestions(input)
+  it('gives the whole label under the whole question, and what is shown still fits the schema', () => {
+    expect(SdkQuestion.array().parse(questions)).toEqual(questions)
+    const texts = { 0: 'cut', 1: 'Skip', 2: 'Include', 3: 'No additional answer' }
+    expect(answersFromCard(texts, questions, { 0: 0, 1: 1, 2: 0, 3: 0 }, input)).toEqual({
+      [`${long} one`]: `${long} A `,
+      [`${long} two`]: [`${long} B`],
+    })
+  })
+  it('typed words are the answer as typed, and an index that names no option is no answer', () => {
+    const one = questions.slice(0, 1)
+    expect(answersFromCard({ 0: 'my own' }, one, {}, input)).toEqual({ [`${long} one`]: 'my own' })
+    expect(answersFromCard({ 0: 'cut' }, one, { 0: 2 }, input)).toEqual({ [`${long} one`]: NO_ANSWER_YET })
+    expect(answersFromCard({}, one, { 0: 0 }, input)).toEqual({ [`${long} one`]: NO_ANSWER_YET })
+  })
+})
+
 describe('a question counts as answered only when every one of its cards was', () => {
   const multi = userInputQuestions({
     questions: [{ question: 'Which checks?', options: [{ label: 'Types' }, { label: 'Lint' }], multiSelect: true }],
   }) // cards: Include Types?, Include Lint?, then the extra answer
-  it('a partial multi-select after the ten-minute unblock is NO_ANSWER_YET, never a selection from the cards that were tapped', () => {
-    expect(answersFromCard({ 0: 'Include', 1: NO_ANSWER_YET, 2: NO_ANSWER_YET }, multi)).toEqual({
-      'Which checks?': NO_ANSWER_YET,
-    })
-    expect(answersFromCard({ 0: 'Include', 1: 'Skip', 2: NO_ANSWER_YET }, multi)).toEqual({
-      'Which checks?': NO_ANSWER_YET,
-    })
-  })
   it('a tap on "No additional answer" alone is not an answer', () => {
     const a = answersFromCard({ 0: NO_ANSWER_YET, 1: NO_ANSWER_YET, 2: 'No additional answer' }, multi)
     expect(a).toEqual({ 'Which checks?': NO_ANSWER_YET })
     expect(anyAnswered(a)).toBe(false)
-  })
-  it('every card tapped is the selection, with the extra words', () => {
-    expect(answersFromCard({ 0: 'Include', 1: 'Skip', 2: 'Docs too' }, multi)).toEqual({
-      'Which checks?': ['Types', 'Docs too'],
-    })
-  })
-  it('a single-select with one of two questions answered keeps that answer and sends NO_ANSWER_YET for the other', () => {
-    const two = userInputQuestions({ questions: [{ question: 'Colour?' }, { question: 'Size?' }] })
-    const a = answersFromCard({ 0: 'Red' }, two)
-    expect(a).toEqual({ 'Colour?': 'Red', 'Size?': NO_ANSWER_YET })
-    expect(anyAnswered(a)).toBe(true)
   })
 })

@@ -4,10 +4,11 @@ import { createServer } from 'node:http'
 import { pathToFileURL } from 'node:url'
 import { serve } from '@hono/node-server'
 import { MAX_FRAME_BYTES, WS_CLOSE } from '@talos-app/protocol'
+import type { LoopWatchSeams } from '@talos-app/protocol/event-loop-stall'
 import { WebSocketServer } from 'ws'
 import { rollbackFailedStart } from './core/db.ts'
 import { installConsoleScrub, logHashKeyFor, scrubError } from './core/log.ts'
-import { fileFatalProblem, installFatalHandlers } from './core/problems.ts'
+import { fileFatalProblem, installFatalHandlers, watchRelayLoop } from './core/problems.ts'
 import { type CreateOptions, createRelayServices, findRuntime, runtimeOf } from './core/runtime.ts'
 import { loadEnv, type RelayEnv } from './env.ts'
 import { registerModules } from './modules.ts'
@@ -38,6 +39,8 @@ export async function startRelay(
     host?: string
     /** Overrides env.PORT; 0 picks a free port (the env schema's minimum is 1, so tests use this). */
     port?: number
+    /** Tests: the event-loop watch's readings and timer. */
+    loopWatch?: LoopWatchSeams
   },
 ): Promise<RunningRelay> {
   const services = createRelayServices(opts)
@@ -90,6 +93,7 @@ export async function startRelay(
   const addr = server.address()
   const port = typeof addr === 'object' && addr ? addr.port : services.env.PORT
   services.log.info({ port }, 'relay listening')
+  const stopLoopWatch = watchRelayLoop(services, opts.loopWatch)
   return {
     services,
     port,
@@ -100,6 +104,7 @@ export async function startRelay(
       // no new connection while this one drains: a client coming straight back must reach the next relay, not this one (a
       // dropped dial is retried within the client's restart window)
       stopping = true
+      stopLoopWatch()
       runtimeOf(services).stop()
       // Say "restarting" (1012) so clients come straight back, give them up to 500 ms to finish closing, then terminate what
       // is left: a client that never finished its handshake, or a phone that went half-open, would otherwise keep close()

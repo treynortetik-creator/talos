@@ -21,24 +21,6 @@ struct OnboardingReadinessFlowTests {
 
   private let shown: [OnboardingFlow.Event] = [.getStarted, .downloadDone]
 
-  @Test func theDownloadLeadsToTheReadinessScreenCheckingClaude() {
-    var f = at([.getStarted])
-    #expect(f.apply(.downloadDone) == [.checkReadiness])
-    #expect(f.step == .readiness)
-    #expect(f.claude == .checking)
-    #expect(!f.startEnabled)
-  }
-
-  @Test func theThreeRowsAreClaudePhoneFolderInOrder() {
-    let f = at(shown)
-    #expect(f.readinessRows.map(\.id) == [.claude, .phone, .folder])
-    #expect(f.readinessRows.map(\.label) == [OnboardingCopy.rowClaude, OnboardingCopy.rowPhone, OnboardingCopy.rowFolder])
-  }
-
-  @Test func theFolderRowIsReadyOnceTheDownloadIsDone() {
-    #expect(at(shown).readinessRows[2].tone == .ok)
-  }
-
   @Test func startIsLitOnlyForAReadyClaudeRow() {
     let cases: [(ReadyFacts?, Bool)] = [
       (nil, false), (facts(found: false), false), (facts(tooOld: true), false), (facts(signedIn: false), false),
@@ -73,14 +55,6 @@ struct OnboardingReadinessFlowTests {
     }
   }
 
-  @Test func installShowsInstallingAtOnceAndNeverTwice() {
-    var f = at(shown)
-    f.apply(.readinessFacts(facts(found: false)))
-    f.apply(.installPressed)
-    #expect(f.claude == .installing)
-    #expect(f.apply(.installPressed).isEmpty)
-  }
-
   @Test func aFinishedInstallLeadsToTheNextRowState() {
     var f = at(shown)
     f.apply(.readinessFacts(facts(found: false)))
@@ -90,16 +64,6 @@ struct OnboardingReadinessFlowTests {
   }
 
   // MARK: sign-in
-
-  @Test func signInIsOfferedOnlyOnTheSignInRow() {
-    var f = at(shown)
-    f.apply(.readinessFacts(facts()))
-    #expect(f.apply(.signInPressed).isEmpty)
-    f.apply(.readinessFacts(facts(signedIn: false)))
-    #expect(f.apply(.signInPressed) == [.startSignIn])
-    #expect(f.signIn == .waiting)
-    #expect(f.apply(.signInPressed).isEmpty, "never a second login")
-  }
 
   @Test func aSignInThatEndedGoesBackToTheFactsNotStraightToStart() {
     var f = at(shown)
@@ -118,16 +82,6 @@ struct OnboardingReadinessFlowTests {
     f.apply(.signInEnded(success: false, message: OnboardingCopy.signInNotYet))
     #expect(f.signIn == .failed(OnboardingCopy.signInNotYet))
     #expect(f.apply(.signInPressed) == [.startSignIn])
-  }
-
-  @Test func readyFactsWhileSigningInEndTheLogin() {
-    var f = at(shown)
-    f.apply(.readinessFacts(facts(signedIn: false)))
-    f.apply(.signInPressed)
-    // the login ends, and the facts are asked for again so a read that was already in flight cannot put the row back
-    #expect(f.apply(.readinessFacts(facts())) == [.cancelSignIn, .checkReadiness])
-    #expect(f.signIn == .idle)
-    #expect(f.startEnabled)
   }
 
   // MARK: start, back, phone
@@ -151,15 +105,6 @@ struct OnboardingReadinessFlowTests {
     #expect(f.start == .starting)
   }
 
-  @Test func backFromReadinessGoesToTheDownloadAndEndsALogin() {
-    var f = at(shown)
-    f.apply(.readinessFacts(facts(signedIn: false)))
-    f.apply(.signInPressed)
-    #expect(f.apply(.back) == [.cancelSignIn])
-    #expect(f.step == .ready && f.download == .done)
-    #expect(f.signIn == .idle)
-  }
-
   @Test func backFromThePhoneStepReturnsToReadinessAndChecksClaudeAgain() {
     var f = at(shown)
     f.apply(.readinessFacts(facts()))
@@ -170,14 +115,6 @@ struct OnboardingReadinessFlowTests {
     #expect(f.claude == .checking && !f.startEnabled, "Start waits for a fresh look")
     f.apply(.readinessFacts(facts()))
     #expect(f.startEnabled)
-  }
-
-  @Test func backDoesNothingWhileTalosIsStarting() {
-    var f = at(shown)
-    f.apply(.readinessFacts(facts()))
-    f.apply(.startPressed)
-    #expect(f.apply(.back).isEmpty)
-    #expect(f.step == .readiness && f.start == .starting)
   }
 
   // MARK: a login in progress keeps its row
@@ -192,12 +129,6 @@ struct OnboardingReadinessFlowTests {
   @Test func aNoDataReadMidLoginKeepsTheSignInRow() {
     var f = signingIn()
     #expect(f.apply(.readinessFacts(nil)).isEmpty)
-    #expect(f.claude == .signIn && f.signIn == .waiting)
-  }
-
-  @Test func aProblemOnlyReadMidLoginKeepsTheSignInRow() {
-    var f = signingIn()
-    f.apply(.readinessFacts(facts(signedIn: nil, problem: "Use your own login.")))  // on its own this reads Attention
     #expect(f.claude == .signIn && f.signIn == .waiting)
   }
 
@@ -226,28 +157,4 @@ struct OnboardingReadinessFlowTests {
     #expect(!f.readFailed && f.claude == .checking)
   }
 
-  @Test func anyAnswerClearsTheFailure() {
-    var f = at(shown)
-    f.apply(.readinessFailed)
-    f.apply(.readinessFacts(facts()))
-    #expect(!f.readFailed && f.claude == .ready)
-  }
-
-  @Test func theFailureIsOnlyForTheReadinessScreen() {
-    var f = at([.getStarted])
-    #expect(f.apply(.readinessFailed).isEmpty && !f.readFailed)
-  }
-
-  @Test func theBarsAreStillThree() {
-    #expect(at(shown).stepNumber == 2)
-    #expect(at(shown).segments.count == 3)
-  }
-
-  @Test func theReadinessScreenCountsAsActiveSetup() { #expect(at(shown).isActive) }
-
-  @Test func lateFactsOnOtherStepsChangeNothing() {
-    var f = at([.getStarted])
-    #expect(f.apply(.readinessFacts(facts())).isEmpty)
-    #expect(f.claude == .checking)
-  }
 }

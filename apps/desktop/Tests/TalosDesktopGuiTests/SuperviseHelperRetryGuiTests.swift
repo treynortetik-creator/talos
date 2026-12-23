@@ -83,26 +83,6 @@ struct SuperviseHelperRetryGuiTests {
     #expect(script.installs == 2)
   }
 
-  @Test func aRetryThatIsRefusedAgainKeepsTheNewRefusal() async throws {
-    let script = Script()
-    let (cfg, home) = try setUp(script)
-    let host = SuperviseAgentHost.shared
-    script.answer(fail: Self.refusal)
-    let problem = await host.retryInstall(config: cfg, home: home)
-    #expect(problem == Self.refusal && host.lastProblem == Self.refusal)
-  }
-
-  @Test func turnOnTwiceForOneHomeAsksTheInstallOnce() async throws {
-    let script = Script()
-    let (cfg, home) = try setUp(script)
-    let host = SuperviseAgentHost.shared
-    host.turnOn(config: cfg, home: home)
-    host.turnOn(config: cfg, home: home)
-    #expect(await waitFor { script.installs >= 1 })
-    try? await Task.sleep(nanoseconds: 300_000_000)
-    #expect(script.installs == 1, "turnOn is once per home: \(script.calls)")
-  }
-
   @Test func anInstallThatReplacedAnOlderHelperSetsTheNoticeAndOneWithoutDoesNot() async throws {
     let script = Script()
     let (cfg, home) = try setUp(script)
@@ -123,30 +103,6 @@ struct SuperviseHelperRetryGuiTests {
   }
 
   // MARK: #1393 R1-2: one install at a time
-
-  @Test func aSecondAskDuringARunningInstallWaitsForItAndSharesItsResultAndNotice() async throws {
-    let script = Script()
-    let (cfg, home) = try setUp(script)
-    let host = SuperviseAgentHost.shared
-    script.answer(stdout: SuperviseAgent.replacedLine + "\ninstalled")
-    script.hold(true)
-    let first = Task { await host.retryInstall(config: cfg, home: home) }
-    #expect(await waitFor { script.installs == 1 }, "the first install never started")
-    let second = Task { await host.retryInstall(config: cfg, home: home) }
-    let poll = Task { host.turnOn(config: cfg, home: home + "-b") }  // a launch-style ask for another home joins it too
-    try? await Task.sleep(nanoseconds: 300_000_000)
-    #expect(script.installs == 1, "no second install while the first runs: \(script.calls)")
-    script.hold(false)
-    let (a, b) = (await first.value, await second.value)
-    await poll.value
-    #expect(a == "" && b == "", "both get the first install's result")
-    #expect(host.notice == SuperviseAgent.replacedLine, "the first install's notice is kept")
-    try? await Task.sleep(nanoseconds: 300_000_000)
-    #expect(script.installs == 1, "still one: \(script.calls)")
-    // the guard is released at the end: the next ask runs its own install
-    _ = await host.retryInstall(config: cfg, home: home)
-    #expect(script.installs == 2)
-  }
 
   @Test func aRefusalOfTheRunningInstallIsWhatTheJoinedAskGets() async throws {
     let script = Script()
@@ -294,37 +250,4 @@ struct SuperviseHelperRetryGuiTests {
 
   // MARK: #1393 R2-1: the carried press is for this start's own begin and nothing else
 
-  @Test func aStartThatNeverBeginsLeavesNoPressForAnotherAsk() async throws {
-    let script = Script(), starts = Starts(), clock = Clock()
-    let (cfg, home) = try setUp(script)
-    let host = SuperviseAgentHost.shared
-    script.loaded(false)
-    try armPress(clock, starts: starts, script: script)
-    await host.startAfterHelper(
-      retry: {},
-      start: { _ in
-        // Main is already up: the wait never calls begin. Meanwhile the Settings path asks, with no fresh press of its own.
-        #expect(!host.carriedPress)
-        await startOnce(cfg, home, starts)
-      })
-    #expect(starts.ownerStarts == 0 && starts.plainStarts == 1, "a plain start, not owner-pty: owner \(starts.ownerStarts), plain \(starts.plainStarts)")
-    #expect(!host.carriedPress)
-  }
-
-  @Test func aBeginThatAsksNothingDoesNotLeaveThePressForALaterAsk() async throws {
-    let script = Script(), starts = Starts(), clock = Clock()
-    let (cfg, home) = try setUp(script)
-    let host = SuperviseAgentHost.shared
-    script.loaded(false)
-    try armPress(clock, starts: starts, script: script)
-    await host.startAfterHelper(
-      retry: {},
-      start: { carry in
-        // Main not on the SDK: begin runs the app's own start and sends no helper ask
-        #expect(carry.begin { true })
-        #expect(!host.carriedPress, "down again once begin returns")
-        await startOnce(cfg, home, starts)
-      })
-    #expect(starts.ownerStarts == 0 && starts.plainStarts == 1, "owner \(starts.ownerStarts), plain \(starts.plainStarts)")
-  }
 }

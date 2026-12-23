@@ -15,7 +15,8 @@ is ABOUT (a daily-log name, a dated name, frontmatter, the file time last). Ever
 origin, and the output has a `today:` line (rules and settings: scripts/memory/recall_rank.py):
 
   lexical   every query term is looked for in every note under wiki/, memory/ and .learnings/ (the corpus rules
-            are in scripts/memory/corpus.py); a term in the file name or title weighs more. Needs nothing.
+            are in scripts/memory/corpus.py); a term in the file name or title weighs more. A two-letter term (HR, QA)
+            has to be a whole word. Needs nothing.
   semantic  nearest-neighbour search over an sqlite-vec index with a local embedding model. OPT-IN: install it
             with `bash scripts/memory/setup.sh` (or ./install.sh --with-memory-search). This script calls it as a
             subprocess in its own venv, so nothing here needs a single third-party package.
@@ -28,7 +29,8 @@ When the semantic arm is not available the output SAYS WHY on its first line, an
 
 A weak or empty result prints a diagnosis, because "nothing recorded" and "the search is broken" must not look
 alike: a control query for a term that has to exist (the title of wiki/me.md) separates `broken` from `stale`
-from `empty`. Absence is a claim about the query, not about the world.
+from `empty`. Absence is a claim about the query, not about the world. A query made only of one-letter and common words has
+nothing to look up: it says NO USABLE WORD instead of NO RESULTS.
 
 Link menu: --expand lists, under each top hit, the notes it links to with their `type` and one-line `description` (from
 frontmatter; "(no description)" when absent). Hubs (the top 1% of wiki notes by inbound links, never fewer than 30) are left
@@ -61,7 +63,6 @@ and paste the results into their briefs.
 import json
 import os
 import re
-import shutil
 import sqlite3
 import subprocess
 import sys
@@ -84,6 +85,8 @@ except ImportError:       # a lone copy of this file: the same shapes, by patter
 import recall_rank  # noqa: E402  (dating, recency, keyword share, confidence: scripts/memory/recall_rank.py)
 import recall_entity  # noqa: E402  (the entity arm: scripts/memory/recall_entity.py)
 import recall_lock  # noqa: E402  (one search at a time: scripts/memory/recall_lock.py)
+from recall_inbound import _LINK_RE, link_slug, load_inbound  # noqa: E402  (the inbound-link index for --expand: scripts/memory/recall_inbound.py)
+from recall_rg import RG_TIMEOUT, _RG_CACHE, find_rg, once_a_day  # noqa: E402,F401  (finding ripgrep, the once-a-day note stamp: scripts/memory/recall_rg.py)
 
 ROOT = corpus.ROOT
 INDEX_DB = os.path.join(ROOT, ".index", "memory.db")
@@ -102,7 +105,10 @@ STALE_HOURS = 48
 SEM_TIMEOUT = 60
 STOP = {"the", "a", "an", "of", "to", "in", "on", "for", "and", "or", "is", "are", "what", "did", "we", "about",
         "how", "why", "i", "do", "does", "with", "our", "my", "was", "were", "who", "when", "where", "which", "that",
-        "this", "it", "be", "as", "at", "by", "from", "have", "has", "had", "not", "you", "your"}
+        "this", "it", "be", "as", "at", "by", "from", "have", "has", "had", "not", "you", "your",
+        "me", "he", "us", "if", "so", "up", "no", "am", "go", "vs", "ok", "ye",      # two letters, but grammar and not a name
+        "oh", "ah", "aw", "eh", "er", "ha", "hi", "hm", "ho", "ow", "uh", "um", "ya", "yo",
+        "ll", "ve", "re"}                                          # what is left of "we'll", "we've", "we're"
 
 
 def venv_python():
@@ -110,8 +116,6 @@ def venv_python():
     return os.path.join(base, "talos", "venv", "bin", "python")
 
 
-# Chinese, Japanese and Korean names are often two characters, so those words count from two.
-_SHORT_OK = re.compile("[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]")
 # rg matches raw bytes-as-text and cannot fold accents, so a note holding any accented Latin letter, combining mark or
 # compatibility letter is always read; the Python match on folded text then decides.
 _RG_MAY_FOLD = (r"[\x{00C0}-\x{024F}\x{0300}-\x{036F}\x{1100}-\x{11FF}\x{1E00}-\x{1EFF}\x{212A}\x{212B}"
@@ -119,8 +123,9 @@ _RG_MAY_FOLD = (r"[\x{00C0}-\x{024F}\x{0300}-\x{036F}\x{1100}-\x{11FF}\x{1E00}-\
 
 
 def terms(query):
-    return [w for w in recall_rank.words(query)
-            if w not in STOP and (len(w) > 2 or (len(w) == 2 and _SHORT_OK.search(w)))]
+    """The words of the query that are searched for: two characters or more (HR, QA, Q3) and not a stop word. A two-character
+    word only matches as a whole word (recall_rank.holds). Empty when the query holds nothing to look up."""
+    return [w for w in recall_rank.words(query) if w not in STOP and len(w) >= 2]
 
 
 # ------------------------------------------------------------------------------------------- lexical arm
@@ -150,58 +155,7 @@ def text_of(path):
 # Fast arm: when ripgrep is installed, ONE `rg -l` pass over the raw notes (all query words at once, no keyword index) names
 # the notes that contain at least one word; only those are read and scored. Scoring is the same loop either way, so the
 # ranked list (and its tie order: -score, then path) is identical. No rg, or an rg that fails: every note is read, as before.
-RG_TIMEOUT = 20
-_RG_CACHE = []          # [path-or-None] once resolved
 _RG_NOTED = False
-
-
-def _in_claude_code_install(real):
-    """True when a real path sits inside a Claude Code install: a folder named claude-code, a .claude folder, or
-    node_modules/@anthropic-ai/. A user or folder that merely has 'claude' in its name is not."""
-    parts = real.split(os.sep)
-    return "claude-code" in parts or ".claude" in parts or any(
-        a == "node_modules" and b == "@anthropic-ai" for a, b in zip(parts, parts[1:]))
-
-
-def find_rg():
-    """A real ripgrep binary or None. Order: $TALOS_RG (when set it is the only candidate, so a missing file there forces
-    the fallback), PATH, /opt/homebrew/bin/rg, /usr/local/bin/rg. A binary bundled inside Claude Code is never used (its
-    path changes with every update, and the PATH entry may be a shell function's target)."""
-    if _RG_CACHE:
-        return _RG_CACHE[0]
-    env = os.environ.get("TALOS_RG")
-    cands = [env] if env else [shutil.which("rg"), "/opt/homebrew/bin/rg", "/usr/local/bin/rg"]
-    found = None
-    for c in cands:
-        if not c or not os.path.isfile(c) or not os.access(c, os.X_OK):
-            continue
-        if not env and _in_claude_code_install(os.path.realpath(c)):
-            continue
-        found = c
-        break
-    _RG_CACHE.append(found)
-    return found
-
-
-def once_a_day(path):
-    """True when the day-stamp file at `path` is not today's, and stamps it. Fail-soft: a folder that cannot be read or
-    written (read-only install) just means the line may print again, never an error."""
-    today = time.strftime("%Y-%m-%d")
-    try:
-        with open(path) as fh:
-            if fh.read().strip() == today:
-                return False
-    except OSError:
-        pass
-    try:
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        with open(path, "w") as fh:
-            fh.write(today + "\n")
-    except OSError:
-        pass
-    return True
-
-
 QUIET_NOTES = False     # set by main() for --json / --batch: machine-read output carries no human notes
 
 
@@ -255,16 +209,16 @@ def lexical_rank(query):
         low = recall_rank.fold(text_of(f))
         if not low:
             continue
-        name = recall_rank.fold(os.path.basename(f))
+        name = recall_rank.fold(os.path.splitext(os.path.basename(f))[0])       # without .md, or "md" is in every name
         title = ""
         m = re.search(r"^title:\s*(.+)$", low, re.M)
         if m:
             title = m.group(1)
         for w in ws:
-            if w in low:
+            if recall_rank.holds(w, low):
                 score[f] += 1.0
                 held[w].add(f)
-                if w in name or w in title:
+                if recall_rank.holds(w, name) or recall_rank.holds(w, title):
                     score[f] += 1.5
     recall_rank.SHARE[query] = recall_rank.keyword_shares(ws, held, len(corpus_files()))
     return sorted(score, key=lambda f: (-score[f], f))
@@ -368,7 +322,7 @@ def snippet(path, query, n=140):
         s = line.strip()
         if re.match(r"^(title|type|tags|created|updated|source|status|stale_after|---)", s):
             continue
-        if len(s) > 15 and any(w in recall_rank.fold(s) for w in ws):
+        if len(s) > 15 and any(recall_rank.holds(w, recall_rank.fold(s)) for w in ws):
             return s[:n]
     return ""
 
@@ -403,84 +357,9 @@ def links_of(path):
 # A hub (a note that very many notes link to: the top 1% by inbound links, never fewer than HUB_FLOOR) tells you nothing
 # about the hit, so it is left out and counted ("skipped N hubs"); --hubs keeps them. Computed AFTER ranking from plain
 # file reads: it cannot change a score or an order.
-INBOUND_CACHE = os.path.join(ROOT, ".index", "wiki-inbound.json")
-HUB_PCTL = 0.01
-HUB_FLOOR = 30
 MENU_MAX = 12
 DESC_MAX = 110
 INCLUDE_HUBS = False        # --hubs
-_LINK_RE = re.compile(r"\[\[([^\]]+)\]\]")
-_MENU = {}                  # per-process copy of the inbound index
-
-
-def link_slug(raw):
-    """[[slug]] / [[slug|Shown]] / [[dir/slug]] / [[slug#heading]] / [[slug.md]] -> lowercase slug."""
-    t = os.path.basename(raw.split("|")[0].split("#")[0].strip()).lower()
-    return t[:-3] if t.endswith(".md") else t
-
-
-def hub_threshold(counts, n_notes):
-    """The inbound count at the top HUB_PCTL position over ALL wiki notes (zeros included), but never below HUB_FLOOR."""
-    allv = sorted(list(counts.values()) + [0] * max(0, n_notes - len(counts)), reverse=True)
-    if not allv:
-        return HUB_FLOOR
-    return max(HUB_FLOOR, allv[min(len(allv) - 1, int(len(allv) * HUB_PCTL))])
-
-
-def _wiki_notes():
-    """{slug: path relative to the agent folder} for every searchable note under the wiki folder (the layout resolver's)."""
-    wiki = os.path.realpath(corpus.WIKI)
-    out = {}
-    for f in corpus_files():
-        if os.path.realpath(f).startswith(wiki + os.sep):
-            out.setdefault(os.path.splitext(os.path.basename(f))[0].lower(), os.path.relpath(f, ROOT).replace(os.sep, "/"))
-    return out
-
-
-def build_inbound(paths):
-    """slug -> inbound count: the number of DISTINCT other notes that link to it."""
-    inb = defaultdict(set)
-    for slug, rel in paths.items():
-        for raw in _LINK_RE.findall(text_of(os.path.join(ROOT, rel))):
-            t = link_slug(raw)
-            if t in paths and t != slug:
-                inb[t].add(slug)
-    counts = dict((s, len(v)) for s, v in inb.items())
-    return {"built": time.time(), "paths": paths, "counts": counts, "threshold": hub_threshold(counts, len(paths))}
-
-
-def load_inbound():
-    """The inbound-link index, from .index/wiki-inbound.json while no wiki note is newer than it (and none was added or
-    removed), else rebuilt and saved. The cache is only a speed-up: a read or write failure just rebuilds."""
-    if "idx" in _MENU:
-        return _MENU["idx"]
-    paths = _wiki_notes()
-    newest = 0.0
-    for rel in paths.values():
-        try:
-            newest = max(newest, os.path.getmtime(os.path.join(ROOT, rel)))
-        except OSError:
-            pass
-    idx = None
-    try:
-        with open(INBOUND_CACHE) as fh:
-            idx = json.load(fh)
-        if idx.get("built", 0) < newest or idx.get("paths") != paths:
-            idx = None
-    except Exception:  # noqa: BLE001
-        idx = None
-    if idx is None:
-        idx = build_inbound(paths)
-        try:
-            os.makedirs(os.path.dirname(INBOUND_CACHE), exist_ok=True)
-            tmp = "%s.%d.tmp" % (INBOUND_CACHE, os.getpid())
-            with open(tmp, "w") as fh:
-                json.dump(idx, fh)
-            os.replace(tmp, INBOUND_CACHE)
-        except OSError:
-            pass
-    _MENU["idx"] = idx
-    return idx
 
 
 def note_card(path):
@@ -554,7 +433,7 @@ def _mark(info):
 def link_menu(path, include_hubs=None):
     """-> {"links": [{slug, path, type, description, inbound, hub}], "hubs_skipped": [{slug, inbound}], "unresolved": [raw]}.
     In order of first appearance, one entry per linked note; the note's own name is skipped."""
-    idx = load_inbound()
+    idx = load_inbound(corpus_files(), text_of)
     include_hubs = INCLUDE_HUBS if include_hubs is None else include_hubs
     me = os.path.splitext(os.path.basename(path))[0].lower()
     links, hubs, unresolved, seen = [], [], [], set()
@@ -781,6 +660,21 @@ def diagnose_empty(sem_state):
     return "empty", lines
 
 
+def empty_verdict(queries, sem_state):
+    """The --json / --batch verdict for the queries that returned nothing. `queries` were searched and matched nothing;
+    `no_usable_word` could not be searched by keyword at all, so their zero says nothing about the notes."""
+    unusable = [q for q in queries if not terms(q)]
+    verdict, why = diagnose_empty(sem_state)
+    if verdict != "broken" and len(unusable) == len(queries):
+        verdict, why = "no-usable-word", NO_USABLE_WORD + (why[1:] if verdict == "stale" else [])
+    out = {"verdict": verdict, "why": why, "queries": [q for q in queries if q not in unusable]}
+    if unusable:
+        out["no_usable_word"] = unusable
+    return out
+
+
+NO_USABLE_WORD = ["keyword search skips one-letter words and common words such as 'what', 'is' and 'it', and this query has no others.",
+                  "Add a name or a more specific word and search again. Do not tell the user 'nothing recorded'."]
 BANNERS = {"broken": "SEARCH DEGRADED -- this is NOT evidence of absence",
            "stale": "INDEX STALE -- recent material is not searchable semantically yet"}
 
@@ -924,8 +818,7 @@ def main(argv):
             payload["degraded"] = deg
         zero = [q for q in queries if not results[q]]
         if zero:
-            verdict, why = diagnose_empty(state)
-            payload["empty_verdict"] = {"verdict": verdict, "why": why, "queries": zero}
+            payload["empty_verdict"] = empty_verdict(zero, state)
         if batch:
             payload["batch"] = {q: _public(results[q]) for q in queries}
         else:
@@ -961,8 +854,14 @@ def main(argv):
     cov = coverage(q, res)
     note_gap(q, cov, res, state == "live")
     if (not res) or cov.get("confidence") in ("none", "low"):
-        verdict, why = diagnose_empty(state)
-        if verdict == "empty":
+        if res:
+            verdict, why = diagnose_empty(state)
+        else:
+            v = empty_verdict([q], state)
+            verdict, why = v["verdict"], v["why"]
+        if verdict == "no-usable-word":
+            banner = "NO USABLE WORD -- nothing in this query can be looked up, so this is NOT evidence of absence"
+        elif verdict == "empty":
             banner = "NO RESULTS -- search verified working, nothing matched" if not res else \
                 "WEAK MATCH -- search verified working, but nothing scored well"
         else:
@@ -972,7 +871,7 @@ def main(argv):
             print("    %s" % line)
         if verdict == "empty":
             print("    Absence is a claim about the QUERY, not the world: try other phrasings before concluding it is not recorded.")
-        else:
+        elif verdict != "no-usable-word":
             print("    Do not tell the user 'nothing recorded'. Say the search is degraded and name the cause above.")
     if cov["gaps"] or cov.get("notes"):
         print("\n  confidence: %s" % cov["confidence"])

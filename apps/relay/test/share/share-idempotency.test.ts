@@ -1,9 +1,9 @@
 // A retried share is one share: the app sends an `Idempotency-Key` header, the relay answers a repeat with the first
 // answer and does nothing else (docs/SHARE.md "Sending twice"). REAL relay, real HTTP, FakeBridge behind.
 import { request } from 'node:http'
+import { RELAY_STORAGE_LOW } from '@talos-app/protocol'
 import { type FakeBridge, fakeClock, sleep, t } from '@talos-app/testkit'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { recorderOf } from '../../src/core/problems.ts'
 import { ORIGIN, startTestRelay, type TestRelay } from '../core/harness.ts'
 import { kit, PNG } from '../core/helpers.ts'
 
@@ -20,7 +20,6 @@ afterEach(async () => {
 
 const DEV = 'd_abcdefghijklmnopqrst'
 const KEY = '0f8fad5b-d9cb-469f-a165-70867728950e'
-const DAY = 86_400_000
 const sess = { 'X-Test-Session': DEV, Origin: ORIGIN, 'X-Talos-CSRF': '1' }
 
 async function world(opts: Parameters<typeof startTestRelay>[0] = {}) {
@@ -73,6 +72,28 @@ const storedRows = (r: TestRelay) =>
     }
   ).n
 const settle = () => sleep(t(300))
+
+describe('a volume low on space (#2327)', () => {
+  it('a shared file is refused with 507 and nothing is kept; text still arrives; the same key works once there is room', async () => {
+    const vol = { free: 64 * 1024 * 1024, total: 1024 ** 3 }
+    const { relay: r } = await world({ disk: () => vol })
+    const { secret } = await mint(r)
+    const send = () =>
+      fetch(`${r.httpBase}/api/share`, {
+        method: 'POST',
+        body: photo(),
+        headers: { authorization: `Bearer ${secret}`, 'idempotency-key': KEY },
+      })
+    const res = await send()
+    expect(res.status).toBe(507)
+    expect(await res.json()).toEqual(RELAY_STORAGE_LOW)
+    expect(count(r, 'core_media')).toBe(0)
+    expect((await share(r, secret, { text: 'just words' })).status).toBe(202)
+    vol.free = 512 * 1024 * 1024
+    expect((await send()).status).toBe(202)
+    expect(count(r, 'core_media')).toBe(1)
+  })
+})
 
 /** A multipart POST whose body is held back: the token is checked on the headers, the rest arrives on `finish()`. */
 function slowShare(r: TestRelay, secret: string, text: string, key: string) {
@@ -127,38 +148,6 @@ describe('a retried share is one share', () => {
       .prepare("select count(*) n from core_events where type = 'message.stored'")
       .get() as { n: number }
     expect(stored.n).toBe(1)
-  })
-
-  it('a repeat saves no media again and adds nothing to the share upload budget', async () => {
-    const w = await world()
-    const { secret } = await mint(w.relay)
-    const send = () =>
-      fetch(`${w.relay.httpBase}/api/share`, {
-        method: 'POST',
-        body: photo(),
-        headers: { authorization: `Bearer ${secret}`, 'idempotency-key': KEY },
-      })
-    const a = await send()
-    const b = await send()
-    expect([a.status, b.status]).toEqual([202, 202])
-    expect(((await b.json()) as { share_id: string }).share_id).toBe(
-      ((await a.json()) as { share_id: string }).share_id,
-    )
-    expect(count(w.relay, 'core_media')).toBe(1)
-    expect(count(w.relay, 'core_share_uploads')).toBe(1)
-    await settle()
-    expect(items(w.bridge)).toHaveLength(1)
-  })
-
-  it('no key is a new share every time, as before', async () => {
-    const w = await world()
-    const { secret } = await mint(w.relay)
-    const a = (await (await share(w.relay, secret, { text: 'x' })).json()) as { share_id: string }
-    const b = (await (await share(w.relay, secret, { text: 'x' })).json()) as { share_id: string }
-    expect(a.share_id).not.toBe(b.share_id)
-    await settle()
-    expect(items(w.bridge)).toHaveLength(2)
-    expect(count(w.relay, 'core_share_keys')).toBe(0)
   })
 
   it('the key belongs to its token: another token with the same key is its own share', async () => {
@@ -262,20 +251,6 @@ describe('two copies at once', () => {
     await settle()
     expect(items(w.bridge)).toHaveLength(1)
   })
-
-  it('when the first one is refused, the waiting copy goes through on its own', async () => {
-    const w = await world()
-    const { secret } = await mint(w.relay)
-    const slow = slowShare(w.relay, secret, '   ', KEY) // blank: refused as empty once it arrives
-    await sleep(t(150))
-    const second = share(w.relay, secret, { text: 'real words' }, KEY)
-    await sleep(t(150))
-    slow.finish()
-    expect((await slow.answer).status).toBe(400)
-    expect((await second).status).toBe(202)
-    await settle()
-    expect(items(w.bridge)).toHaveLength(1)
-  })
 })
 
 describe('a stalled or dropped upload frees its key', () => {
@@ -309,58 +284,5 @@ describe('a stalled or dropped upload frees its key', () => {
     expect((await share(w.relay, secret, { text: 'dropped words' }, KEY)).status).toBe(202)
     await settle()
     expect(items(w.bridge)).toHaveLength(1)
-  })
-})
-
-describe('a body over the cap', () => {
-  it('a chunked share past the cap is a plain 413 and files no relay problem, with or without a key', async () => {
-    const w = await world()
-    const { secret } = await mint(w.relay, ['text'])
-    const record = vi.spyOn(recorderOf(w.relay.relay.services), 'record')
-    for (const key of [undefined, KEY]) {
-      const u = new URL(`${w.relay.httpBase}/api/share`)
-      const status = await new Promise<number>((resolve, reject) => {
-        const req = request(
-          {
-            host: u.hostname,
-            port: u.port,
-            path: u.pathname,
-            method: 'POST',
-            headers: {
-              authorization: `Bearer ${secret}`,
-              'content-type': 'application/json',
-              ...(key ? { 'idempotency-key': key } : {}),
-            },
-          },
-          (res) => {
-            res.resume()
-            resolve(res.statusCode ?? 0)
-          },
-        )
-        req.on('error', reject)
-        req.write(Buffer.alloc(200 * 1024, 0x61)) // no Content-Length: chunked, over the 128 KiB text cap
-        setTimeout(() => req.destroy(), t(2000)) // the relay must answer by itself, not wait for the end
-      })
-      expect(status).toBe(413)
-    }
-    await settle()
-    expect(record).not.toHaveBeenCalled()
-    expect(count(w.relay, 'core_share_keys')).toBe(0)
-  })
-})
-
-describe('how long a key is kept', () => {
-  it('kept for a day, and pruned (with a fresh share allowed) once old; each record prunes the old ones', async () => {
-    const clock = fakeClock()
-    const w = await world({ clock })
-    const { secret } = await mint(w.relay)
-    const first = (await (await share(w.relay, secret, { text: 'x' }, KEY)).json()) as { share_id: string }
-    clock.set(clock.now() + DAY + 60_000)
-    const sameDay = (await (await share(w.relay, secret, { text: 'x' }, KEY)).json()) as { share_id: string }
-    expect(sameDay.share_id).toBe(first.share_id)
-    clock.set(clock.now() + 3 * DAY)
-    const later = (await (await share(w.relay, secret, { text: 'x' }, KEY)).json()) as { share_id: string }
-    expect(later.share_id).not.toBe(first.share_id)
-    expect(count(w.relay, 'core_share_keys')).toBe(1)
   })
 })

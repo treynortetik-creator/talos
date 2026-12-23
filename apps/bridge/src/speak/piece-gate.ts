@@ -28,9 +28,14 @@ export class PieceGate {
     this.chars = chunks.map((c) => Array.from(c).length)
   }
 
-  /** Piece `i` began to be made (it holds a place now). */
+  /** Piece `i` began to be made (it holds a place now), perhaps again after `cut`. */
   started(i: number): void {
-    this.startAt[i] ??= this.now()
+    this.startAt[i] = this.now()
+  }
+
+  /** Piece `i` was stopped before it was made and waits for a place again: that time is no cost of the voice. */
+  cut(i: number): void {
+    this.startAt[i] = undefined
   }
 
   /** Piece `i` is made and uploaded (listed in order): the pieces the app may have now, none while they are held. */

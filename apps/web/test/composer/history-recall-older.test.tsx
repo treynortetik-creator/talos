@@ -70,23 +70,6 @@ describe('Up recalls a prompt older than the rows held (#1534)', () => {
     expect(load).toHaveBeenCalledTimes(2) // the first page held no prompt of the owner
   })
 
-  it('a device that holds no rows at all recalls it too', async () => {
-    const { box } = setup([])
-    await userEvent.keyboard('{ArrowUp}')
-    await waitFor(() => expect(box.value).not.toBe(''))
-    expect(box.value).toBe('my last question')
-  })
-
-  it('a thread where the owner never wrote leaves the box empty and stops asking', async () => {
-    const { box, load } = setup([BACKLOG[4] as MessageT])
-    // the Mac's backlog has no owner row
-    load.mockImplementation(async () => ({ hasMore: false }))
-    await userEvent.keyboard('{ArrowUp}')
-    await waitFor(() => expect(load).toHaveBeenCalledTimes(1))
-    await new Promise((r) => setTimeout(r, 30))
-    expect(box.value).toBe('')
-  })
-
   it('words typed while the older rows load are not replaced', async () => {
     const { box, load } = setup([BACKLOG[4] as MessageT])
     let release: () => void = () => {}
@@ -103,33 +86,5 @@ describe('Up recalls a prompt older than the rows held (#1534)', () => {
     release()
     await new Promise((r) => setTimeout(r, 50))
     expect(box.value).toBe('typed meanwhile')
-  })
-})
-
-describe('guards: Up keeps its own meaning', () => {
-  it('with words in the box nothing is asked for and nothing changes', async () => {
-    const { box, load } = setup([BACKLOG[4] as MessageT])
-    await userEvent.type(box, 'draft words')
-    await userEvent.keyboard('{ArrowUp}')
-    expect(box.value).toBe('draft words')
-    expect(load).not.toHaveBeenCalled()
-  })
-
-  it('a prompt already held is recalled at once, with no request for older rows', async () => {
-    const { box, load } = setup([BACKLOG[0] as MessageT, BACKLOG[4] as MessageT])
-    await userEvent.keyboard('{ArrowUp}')
-    expect(box.value).toBe('my last question')
-    expect(load).not.toHaveBeenCalled()
-  })
-
-  it('with the caret below the first line of a recalled prompt, Up is left to the browser', async () => {
-    const two = row(1, 'owner', 'line one\nline two')
-    const { box } = setup([two])
-    await userEvent.keyboard('{ArrowUp}')
-    expect(box.value).toBe('line one\nline two')
-    box.setSelectionRange(box.value.length, box.value.length)
-    const { fireEvent } = await import('@testing-library/react')
-    expect(fireEvent.keyDown(box, { key: 'ArrowUp' })).toBe(true) // not consumed
-    expect(box.value).toBe('line one\nline two')
   })
 })

@@ -1,7 +1,8 @@
 // Library pins (#1819): documents and files the owner pinned from a chat card. They are kept in config.json (`library_pins`), the
 // same store every device already syncs, so a pin made on the Mac shows on the phone. Pins are the owner's: the agent reads them
 // through the `library_pinned` tool and never writes them. Read leniently: an entry that is not valid is dropped (the other pins
-// and the whole config survive), a repeated id keeps its first entry, and entries past LIBRARY_PINS_MAX are ignored.
+// and the whole config survive), a repeated id keeps its first entry, and entries past LIBRARY_PINS_MAX are ignored. What is dropped
+// here is only not shown: a save leaves it in config.json (apps/bridge/src/keep-unknown.ts).
 import { z } from 'zod'
 import { IsoTs, MediaId, PageId } from './ids.ts'
 

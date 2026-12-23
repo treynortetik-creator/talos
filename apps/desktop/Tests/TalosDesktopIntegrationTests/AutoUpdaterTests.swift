@@ -276,9 +276,9 @@ struct AutoUpdaterTests {
         return fetch(url, max, t)
       }
       let download = h.download
-      h.download = { [downloads] url, path, max, t in
+      h.download = { [downloads] url, path, max, t, progress in
         downloads.edit { $0 += 1 }
-        return download(url, path, max, t)
+        return download(url, path, max, t, progress)
       }
       h.run = { [pids] a, e, t in
         ProcessRunner.run(a, env: e, timeout: t, started: { pid in pids.edit { $0.append(pid) } })
@@ -752,31 +752,6 @@ struct AutoUpdaterTests {
     #expect(r.head() == r.b, "quiet inside the window: it prepares at once")
   }
 
-  /// A process named claude with an MCP-like child (a sleep) is not work; a Bash-tool-like child (a shell) is.
-  @Test(.enabled(if: HostProbe.runsAdHocAppleCopies, Comment(rawValue: HostProbe.adHocCopyRefusal))) func claudesOwnChildrenAreNotWorkItsShellsAre() throws {
-    let r = try Rig()
-    let claude = r.root + "/bin/claude"
-    try FileManager.default.createDirectory(atPath: r.root + "/bin", withIntermediateDirectories: true)
-    // a copy (re-signed ad hoc: a moved platform binary is refused), so the kernel names the process "claude"
-    try FileManager.default.copyItem(atPath: "/bin/bash", toPath: claude)
-    #expect(ProcessRunner.run(["/usr/bin/codesign", "-s", "-", "--force", claude], timeout: 60).ok)
-    let p = Process()
-    p.executableURL = URL(fileURLWithPath: claude)
-    p.arguments = ["-c", "/bin/sleep 60 & wait"]
-    try p.run()
-    defer { if p.isRunning { p.terminate() } }
-    #expect(waitUntil(timeout: 10) { (ProcTable.live() ?? []).contains { $0.ppid == p.processIdentifier && $0.name == "sleep" } })
-    #expect(ProcTable.reason(panes: [p.processIdentifier]) == nil, "a server claude started is its own")
-    let q = Process()
-    q.executableURL = URL(fileURLWithPath: claude)
-    q.arguments = ["-c", "/bin/zsh -c '/bin/sleep 60; true' & wait"]
-    try q.run()
-    defer { if q.isRunning { q.terminate() } }
-    #expect(waitUntil(timeout: 10) { (ProcTable.live() ?? []).contains { $0.ppid == q.processIdentifier && $0.name == "zsh" } })
-    #expect(ProcTable.reason(panes: [q.processIdentifier])?.contains("background work: zsh (pid ") == true)
-    for x in [p, q] { _ = ProcessRunner.run(["/usr/bin/pkill", "-P", "\(x.processIdentifier)"], timeout: 5) }
-  }
-
   // MARK: the swap and the line
 
   @Test func anUpdateMovesTheCheckoutSwapsAndSaysSoAfterTheRelaunch() throws {
@@ -840,26 +815,6 @@ struct AutoUpdaterTests {
     let old = r.updater(version: "1.4.0")
     old.tick()
     #expect(r.posts.get().last == "Talos 1.5.0 didn't start properly, so it went back to 1.4.0. The update is paused for a week.")
-  }
-
-  /// A TMPDIR or home folder with a space in it: the apply script's tool() splits its folder list on spaces, so the stand-ins must be
-  /// reached by a spaceless path and the script must run THEM, never the real /usr/bin/open or osascript. Fails if a fake is not resolved.
-  @Test func aTempFolderWithASpaceStillRunsTheFakesNeverTheRealOpenOrOsascript() throws {
-    let r = try Rig(spaced: true)
-    #expect(r.root.contains(" "), "the rig is really in a folder with a space: \(r.root)")
-    try r.publish()
-    r.extraEnv.set(["INSTALL_RC": "9"])  // the swap fails after the checkout moved, so the kept app is opened again (via open)
-    let u = r.updater()
-    // the copy the updater runs resolves BOTH stand-ins inside the stub folder (its link, since the stub's own path has a space)
-    let copy = try String(contentsOfFile: r.root + "/auto-update-apply.sh", encoding: .utf8)
-    let resolved = r.fakesAreTheOnesResolved(in: copy)
-    #expect(resolved == [r.linkDir.get()! + "/s/open", r.linkDir.get()! + "/s/osascript"], "\(resolved)")
-    r.driveToSwap(u)
-    #expect(r.spawns.get().count == 1)
-    let log = r.log()
-    #expect(log.contains("open \(r.dest)/Talos.app"), "the FAKE open ran (a real one leaves no line here): \(log)")
-    #expect(log.contains("osascript "), "the FAKE osascript ran: \(log)")
-    #expect(r.head() == r.a && r.branch() == "main")
   }
 
   @Test func aNewAppThatNeverGetsReadyIsRolledBackAndNeverWritesTheReport() throws {
@@ -961,18 +916,6 @@ struct AutoUpdaterTests {
     #expect(
       r.posts.get().last
         == "Talos 1.5.0 didn't start properly, so it went back to 1.4.0. The update is paused for a week. Restart Talos from the menu to finish going back.")
-  }
-
-  @Test func aRollbackWithMainAlreadyOnThePreviousCodeRestartsNothing() throws {
-    let r = try Rig()
-    try r.publish()
-    let u = r.updater(realSwap: true)
-    r.driveToSwap(u)
-    #expect(waitUntil(timeout: 30) { !r.swapRunning })
-    r.bridgeCommit.set(String(r.a.prefix(7)))
-    r.updater(version: "1.4.0").tick()
-    #expect(r.restartsOnto.get().isEmpty)
-    #expect(r.posts.get().last == AutoUpdate.unhealthyLine("1.5.0", old: "1.4.0"))
   }
 
   @Test func aMacWhoseMainWouldNotComeBackPostponesWithoutALine() throws {

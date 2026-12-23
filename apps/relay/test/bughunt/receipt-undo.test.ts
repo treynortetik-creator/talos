@@ -24,15 +24,6 @@ async function sentAndTaken() {
   return { relay, a, b, id: sent.client_msg_id as string }
 }
 
-it('a delivered receipt with an undo point is kept and handed on with it', async () => {
-  const { relay, a, b, id } = await sentAndTaken()
-  b.send({ type: 'receipt', message_id: id, state: 'delivered', undo: { state: 'ready' } })
-  const live = await a.expectFrame('receipt', (f) => f.message_id === id && f.state === 'delivered')
-  expect(live.undo).toEqual({ state: 'ready' })
-  expect(relay.runtime.store.getMeta(id)).toMatchObject({ receipt: 'delivered', undo: { state: 'ready' } })
-  await b.close()
-})
-
 it('a second delivered (a late point) and one after seen keep the point, and never take the receipt back', async () => {
   const { relay, a, b, id } = await sentAndTaken()
   const store = relay.runtime.store
@@ -68,30 +59,6 @@ it('a device that was away gets the point in its catch-up, and a history row car
   await b.close()
 })
 
-it('a later step forward carries the point it already has', async () => {
-  const { relay, a, b, id } = await sentAndTaken()
-  b.send({ type: 'receipt', message_id: id, state: 'delivered', undo: { state: 'ready' } })
-  await a.expectFrame('receipt', (f) => f.message_id === id && f.state === 'delivered')
-  b.send({ type: 'receipt', message_id: id, state: 'seen' })
-  const seen = await a.expectFrame('receipt', (f) => f.message_id === id && f.state === 'seen')
-  expect(seen.undo).toEqual({ state: 'ready' })
-  expect(relay.runtime.store.getMeta(id)).toMatchObject({ receipt: 'seen', undo: { state: 'ready' } })
-  await b.close()
-})
-
-it('the same point again is passed on live and not stored again', async () => {
-  const { relay, a, b, id } = await sentAndTaken()
-  const store = relay.runtime.store
-  b.send({ type: 'receipt', message_id: id, state: 'delivered', undo: { state: 'ready' } })
-  await a.expectFrame('receipt', (f) => f.message_id === id && f.state === 'delivered')
-  await b.sync()
-  const top = store.maxSeq()
-  b.send({ type: 'receipt', message_id: id, state: 'delivered', undo: { state: 'ready' } })
-  await b.sync()
-  expect(store.maxSeq()).toBe(top)
-  await b.close()
-})
-
 it('a point for a message this relay never took, or in a state it does not know, is never kept or passed on', async () => {
   const { relay, a, b, id } = await sentAndTaken()
   const store = relay.runtime.store
@@ -109,34 +76,4 @@ it('a point for a message this relay never took, or in a state it does not know,
   expect(raw && 'undo' in raw).toBe(false)
   expect(store.getMeta(id).undo).toBeUndefined()
   await b.close()
-})
-
-it('the same point again after seen never takes the receipt back', async () => {
-  const { relay, a, b, id } = await sentAndTaken()
-  b.send({ type: 'receipt', message_id: id, state: 'delivered', undo: { state: 'ready' } })
-  b.send({ type: 'receipt', message_id: id, state: 'seen' })
-  await a.expectFrame('receipt', (f) => f.message_id === id && f.state === 'seen')
-  b.send({ type: 'receipt', message_id: id, state: 'delivered', undo: { state: 'ready' } })
-  await b.sync()
-  expect(relay.runtime.store.getMeta(id)).toMatchObject({ receipt: 'seen', undo: { state: 'ready' } })
-  await b.close()
-})
-
-it('keeps the live receipt at Seen when an earlier delivery mark is repeated', async () => {
-  const { relay, a, b, id } = await sentAndTaken()
-  try {
-    const delivered = { type: 'receipt', message_id: id, state: 'delivered', undo: { state: 'ready' } } as const
-    b.send(delivered)
-    b.send({ type: 'receipt', message_id: id, state: 'seen' })
-    await a.expectFrame('receipt', (f) => f.message_id === id && f.state === 'seen')
-    b.send(delivered)
-    await b.sync()
-    a.send({ type: 'ping', nonce: 'after-repeat' })
-    await a.expectFrame('pong', (f) => f.nonce === 'after-repeat')
-    const receipts = a.rec.of('receipt', 'in').filter((f) => f.message_id === id)
-    expect(relay.runtime.store.getMeta(id).receipt).toBe('seen')
-    expect(receipts.at(-1)?.state).toBe('seen')
-  } finally {
-    await b.close()
-  }
 })

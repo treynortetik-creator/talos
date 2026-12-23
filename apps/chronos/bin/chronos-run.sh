@@ -81,7 +81,15 @@ POLL="${CHRONOS_POLL_S:-10}"   # watchdog poll interval (tests shorten it)
 export CHRONOS_JOB="$id" CHRONOS_LOG="$LOG" CHRONOS_REPORT="$REPORT"
 
 notify() { CHRONOS_EVENT="$1" ch_step "${CH_STEP_DEADLINE_S:-60}" notify "$DIR/chronos-notify" "$2" >/dev/null 2>&1 || true; }     # a notify command is a network call: bounded, from outside
-release_claim() { rm -f "$CLAIM.owner.json"; rmdir "$CLAIM" 2>/dev/null; }     # the sibling owner file goes before the directory
+# A clock run's claim goes through `chronos release`: when the owner moved the one-shot to a later time today meanwhile, it also clears this
+# run's markers. From that moment another run may hold a claim of the same name, so nothing here touches it again (CLAIM_ENDED). The plain
+# removal (the sibling owner file before the directory) is only for an event run and a step that could not run.
+CLAIM_ENDED=""
+release_claim() {
+  [ -n "$CLAIM_ENDED" ] && return 0
+  if [ -z "$EVENT" ] && [ -e "$CLAIM.owner.json" ] && chx release "$id" "$D" >/dev/null 2>&1; then CLAIM_ENDED=1; return 0; fi
+  rm -f "$CLAIM.owner.json"; rmdir "$CLAIM" 2>/dev/null
+}
 # After a launch stall, something must stop the tick starting the same job again: the `stalled-` marker or headless.blocked. With neither
 # (a clock run only: an event is never replayed), the claim is kept for one hour. It loses its owner file, or the next claim sweeps it as a
 # dead run's. Its sticky bit says its date is when the hold ends (chronoslib.held_claim_over), and it is dated one hour ahead: then the tick
@@ -98,12 +106,12 @@ end_stalled_claim() {
 }
 # The stall write is what blocks headless, so a failure is never swallowed: its stderr goes to the run's log, it is tried twice, then the
 # block file is written directly (the same fields chx writes). True only when headless.blocked exists afterwards.
-stall_write() { local out; out="$(chx runlog stall --id "$id" --ds "$D" --run-id "${RUN_ID:-}" ${EVENT:+--hash "$EHASH"} 2>&1)" && return 0
+stall_write() { local out; out="$(chx runlog stall --id "$id" --ds "$D" --run-id "${RUN_ID:-}" ${EVENT:+--hash "$EHASH"} 2>&1)" && { CLAIM_ENDED=1; return 0; }
   printf '%s STALL-WRITE-FAILED %s: %s\n' "$(date '+%F %T')" "$id" "$out" >> "$LOG"; return 1; }
 block_headless() {
   local since rid_json
-  stall_write || { sleep 1; stall_write; } || true
-  [ -n "$EVENT" ] || touch "$CH_STATE/stalled-$id-$D" 2>/dev/null
+  # (a stall write that worked made the marker itself, or left it out because the owner moved the one-shot to a later time meanwhile)
+  stall_write || { sleep 1; stall_write; } || [ -n "$EVENT" ] || touch "$CH_STATE/stalled-$id-$D" 2>/dev/null
   if [ ! -e "$CH_HOME/headless.blocked" ]; then
     since="$(date '+%Y-%m-%dT%H:%M:%S%z')"; since="${since%??}:${since: -2}"
     case "${RUN_ID:-}" in r_[0-9A-HJKMNP-TV-Z]*) rid_json="\"$RUN_ID\"" ;; *) rid_json=null ;; esac

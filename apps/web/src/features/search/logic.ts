@@ -38,6 +38,34 @@ export function segments(snippet: string, marks: ReadonlyArray<readonly [number,
   return out
 }
 
+/**
+ * An agent's words without their Markdown signs (`**bold**`, `` `code` ``, a leading `#`), as the chat shows them, with
+ * the marks moved along. What the owner typed is plain text and stays as it is.
+ */
+export function plainHit(h: Pick<SearchHitT, 'author' | 'snippet' | 'marks'>): {
+  snippet: string
+  marks: Array<[number, number]>
+} {
+  const marks = h.marks.map(([s, e]): [number, number] => [s, e])
+  if (h.author !== 'agent') return { snippet: h.snippet, marks }
+  // where each kept piece of the old text starts, and how much was dropped before it
+  const drop: Array<[number, number]> = []
+  for (const m of h.snippet.matchAll(/^…?#{1,6} |\*\*|`([^`]+)`/g)) {
+    const at = m.index
+    if (m[1] !== undefined) drop.push([at, at + 1], [at + m[0].length - 1, at + m[0].length])
+    else if (m[0].startsWith('…')) drop.push([at + 1, at + m[0].length])
+    else drop.push([at, at + m[0].length])
+  }
+  const moved = (i: number) => i - drop.reduce((n, [s, e]) => n + Math.max(0, Math.min(i, e) - s), 0)
+  let snippet = ''
+  let at = 0
+  for (const [s, e] of drop) {
+    snippet += h.snippet.slice(at, s)
+    at = e
+  }
+  return { snippet: snippet + h.snippet.slice(at), marks: marks.map(([s, e]) => [moved(s), moved(e)]) }
+}
+
 export type TimeRange = 'any' | 'day' | 'week' | 'month'
 export const RANGE_LABEL: Record<TimeRange, string> = {
   any: 'Any time',

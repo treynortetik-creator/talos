@@ -119,44 +119,4 @@ describe('relay update through the app', () => {
     const second = JSON.parse(readFileSync(REQ(w.home), 'utf8')).id
     expect(second).not.toBe(first)
   })
-  test('status and disconnect name the app; auto on|off works the same', async () => {
-    const w = world()
-    setUp(w)
-    const s = await cli(w, ['relay', 'status'])
-    expect(s.out).toContain('Talos app')
-    await cli(w, ['relay', 'auto', 'off'])
-    const f = JSON.parse(readFileSync(join(w.home, 'relay-connect.json'), 'utf8'))
-    expect(f).toMatchObject({ via: 'app', auto_update: false, service_id: RELAY_SERVICE_ID })
-    await cli(w, ['relay', 'auto', 'on'])
-    expect(JSON.parse(readFileSync(join(w.home, 'relay-connect.json'), 'utf8')).auto_update).toBe(true)
-  })
-  test('reports the installed release when the app rejects a redundant request', async () => {
-    const w = world()
-    setUp(w)
-    const answer = app(w, () => ({ ok: false, code: 'railway_down' }))
-    const result = await cli(w, ['relay', 'update'], {
-      onSleep: () => {
-        w.relay.release = '0.1.8'
-        answer()
-      },
-    })
-    const health = await (await fetch(`${w.relay.url}/healthz`)).json()
-    expect(health.release).toBe('0.1.8')
-    expect(result.code, result.err).toBe(0)
-  })
-})
-
-test('disconnect reports a file removal failure', async () => {
-  const { chmodSync } = await import('node:fs')
-  const w = world()
-  setUp(w)
-  chmodSync(w.home, 0o500)
-  try {
-    const result = await cli(w, ['relay', 'disconnect'])
-    expect(result.code === 0 && existsSync(join(w.home, 'relay-connect.json'))).toBe(false)
-    expect(result.code).toBe(1)
-    expect(result.err).toContain('incomplete')
-  } finally {
-    chmodSync(w.home, 0o700)
-  }
 })

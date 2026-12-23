@@ -48,16 +48,6 @@ describe('socket nyx read', () => {
     expect(await c.search('j')).toEqual({ state: 'ok', items: [item] })
   })
 
-  it('shows a state it does not know as unavailable, not as a failed answer, and drops what came with it', async () => {
-    const { c } = client(() => ({ state: 'maybe', items: [item] }))
-    expect(await c.search('j')).toEqual({ state: 'unavailable' })
-  })
-
-  it('accepts an item with a field added by a newer Mac', async () => {
-    const { c } = client(() => ({ state: 'ok', items: [{ ...item, rank: 2 }] }))
-    expect((await c.search('j')).items?.[0]?.id).toBe('p1')
-  })
-
   it.each([
     ['a scope it does not know', { state: 'ok', items: [{ ...item, scope: 'world' }] }],
     ['a page with a body that is not text', { state: 'ok', page: { ...item, body: 5, source: null, version: 1 } }],

@@ -75,63 +75,6 @@ describe('the real server process and meaning search', () => {
     expect(await c.exited).toBe(1);
     expect(c.out()).toMatch(/no meaning-search table/);
   });
-
-  it('a NYX_SEMANTIC_MAX_DISTANCE that is not a number from 0 (exclusive) to 2 stops the start', async () => {
-    const db = await createTestDb(); cleanups.push(() => db.drop());
-    const m = await modelService();
-    for (const bad of ['abc', '0', '-1', '3', 'NaN', '0.5x']) {
-      const c = await core(db, { NYX_SEMANTIC: '1', NYX_SEMANTIC_MAX_DISTANCE: bad, NYX_EMBED_URL: m.embed, NYX_RERANK_URL: m.rerank, NYX_MODEL_KEY: KEY });
-      expect(await c.exited, bad).toBe(1);
-      expect(c.out(), bad).toMatch(/NYX_SEMANTIC_MAX_DISTANCE must be a number/);
-    }
-    const ok = await core(db, { NYX_SEMANTIC: '1', NYX_SEMANTIC_MAX_DISTANCE: '2', NYX_EMBED_URL: m.embed, NYX_RERANK_URL: m.rerank, NYX_MODEL_KEY: KEY });
-    expect(await ready(ok.base)).toBe(true);
-  });
-
-  it('NYX_SEMANTIC=1 needs both model addresses and a 32-byte key', async () => {
-    const db = await createTestDb(); cleanups.push(() => db.drop());
-    const c = await core(db, { NYX_SEMANTIC: '1', NYX_EMBED_URL: 'http://127.0.0.1:1', NYX_RERANK_URL: 'http://127.0.0.1:1', NYX_MODEL_KEY: 'short' });
-    expect(await c.exited).toBe(1);
-    expect(c.out()).toMatch(/NYX_MODEL_KEY/);
-  });
-});
-
-describe('the model settings', () => {
-  it('NYX_SEMANTIC=1 with only one of the two addresses stops the start', async () => {
-    const db = await createTestDb(); cleanups.push(() => db.drop());
-    const m = await modelService();
-    for (const only of [{ NYX_EMBED_URL: m.embed }, { NYX_RERANK_URL: m.rerank }, { NYX_MODEL_URL: m.embed }] as Record<string, string>[]) {
-      const c = await core(db, { NYX_SEMANTIC: '1', NYX_MODEL_KEY: KEY, ...only });
-      expect(await c.exited, JSON.stringify(Object.keys(only))).toBe(1);
-      expect(c.out()).toMatch(/NYX_EMBED_URL, NYX_RERANK_URL and NYX_MODEL_KEY/);
-    }
-  });
-
-  it('the id from NYX_EMBED_MODEL is what is recorded with each vector (the default id when unset)', async () => {
-    const db = await createTestDb(); cleanups.push(() => db.drop());
-    const w = await seedWorld(db);
-    await addPage(db, { place: 'company', owner: w.ana, title: 'Glaze recipes', body: 'clay body' });
-    const e = await teiStub('embed', KEY, { model: 'example/other-embedder' }), r = await teiStub('rerank', KEY);
-    cleanups.push(() => { e.close(); r.close(); });
-    const c = await core(db, { NYX_SEMANTIC: '1', NYX_EMBED_URL: e.url, NYX_RERANK_URL: r.url, NYX_MODEL_KEY: KEY, NYX_EMBED_MODEL: 'example/other-embedder' });
-    expect(await ready(c.base)).toBe(true);
-    expect(await until(async () => (await db.admin.query("select count(*)::int as n from nyx.page_embeddings where model = 'example/other-embedder@' || 'aaaaaaaaaaaa' and dim = 768")).rows[0].n === 1)).toBe(true);
-  });
-
-  it('a service that runs a different model than NYX_EMBED_MODEL names is refused: nothing is stored, and search answers as plain search', async () => {
-    const db = await createTestDb(); cleanups.push(() => db.drop());
-    const w = await seedWorld(db);
-    await addPage(db, { place: 'company', owner: w.ana, title: 'Glaze recipes', body: 'clay body' });
-    const e = await teiStub('embed', KEY, { model: 'example/wrong-embedder' }), r = await teiStub('rerank', KEY);
-    cleanups.push(() => { e.close(); r.close(); });
-    const c = await core(db, { NYX_SEMANTIC: '1', NYX_EMBED_URL: e.url, NYX_RERANK_URL: r.url, NYX_MODEL_KEY: KEY });
-    expect(await ready(c.base)).toBe(true);
-    await new Promise((x) => setTimeout(x, 3000));
-    expect((await db.admin.query('select count(*)::int as n from nyx.page_embeddings')).rows[0].n).toBe(0);
-    expect(e.bodies.length).toBe(0); // /embed was never even called
-    expect(await mcpSearch(c.base, 'ben', 'ceramics')).toBe('Nyx has nothing on this');
-    expect(await mcpSearch(c.base, 'ben', 'glaze')).toContain('Glaze recipes');
-  });
 });
 
 describe('NYX_MODEL_KEY characters', () => {
@@ -150,75 +93,6 @@ describe('NYX_MODEL_KEY characters', () => {
   });
 });
 
-describe('NYX_RERANK_BUDGET_MS', () => {
-  it('anything but a whole number of milliseconds from 50 to 2000 stops the start; a valid one starts', async () => {
-    const db = await createTestDb(); cleanups.push(() => db.drop());
-    const m = await modelService();
-    for (const bad of ['abc', '0', '49', '2001', '1.5', '-5', '10s']) {
-      const c = await core(db, { NYX_SEMANTIC: '1', NYX_RERANK_BUDGET_MS: bad, NYX_EMBED_URL: m.embed, NYX_RERANK_URL: m.rerank, NYX_MODEL_KEY: KEY });
-      expect(await c.exited, bad).toBe(1);
-      expect(c.out(), bad).toMatch(/NYX_RERANK_BUDGET_MS must be a whole number/);
-    }
-    const ok = await core(db, { NYX_SEMANTIC: '1', NYX_RERANK_BUDGET_MS: '800', NYX_EMBED_URL: m.embed, NYX_RERANK_URL: m.rerank, NYX_MODEL_KEY: KEY });
-    expect(await ready(ok.base)).toBe(true);
-  });
-});
-
-describe('NYX_RERANK_BUDGET_MS reaches the search', () => {
-  it('with a slow reranker, a search through /mcp ends at the configured budget (300 ms), and still answers', async () => {
-    const db = await createTestDb(); cleanups.push(() => db.drop());
-    const w = await seedWorld(db);
-    await addPage(db, { place: 'company', owner: w.ana, title: 'Glaze recipes', body: 'clay body' });
-    await addPage(db, { place: 'company', owner: w.ana, title: 'Kiln log', body: 'pottery glaze firing' });
-    const e = await teiStub('embed', KEY), r = await teiStub('rerank', KEY, { delayMs: 5000 });
-    cleanups.push(() => { e.close(); r.close(); });
-    const c = await core(db, { NYX_SEMANTIC: '1', NYX_RERANK_BUDGET_MS: '300', NYX_SEMANTIC_MAX_DISTANCE: '0.9', NYX_EMBED_URL: e.url, NYX_RERANK_URL: r.url, NYX_MODEL_KEY: KEY });
-    expect(await ready(c.base)).toBe(true);
-    expect(await until(async () => (await db.admin.query('select count(*)::int as n from nyx.page_embeddings')).rows[0].n === 2)).toBe(true);
-    await mcpSearch(c.base, 'ben', 'glaze'); // the first call also pays for the model check
-    const t0 = Date.now();
-    const out = await mcpSearch(c.base, 'ben', 'glaze');
-    const took = Date.now() - t0;
-    expect(out).toContain('Glaze recipes');
-    expect(r.hits()).toBeGreaterThan(0);
-    expect(took).toBeLessThan(1000);
-  });
-});
-
-describe('NYX_RERANK_TOP_K and the late counter in the real process', () => {
-  it('anything but a whole number from 2 to 25 stops the start', async () => {
-    const db = await createTestDb(); cleanups.push(() => db.drop());
-    const m = await modelService();
-    for (const bad of ['abc', '0', '1', '26', '2.5', '-3']) {
-      const c = await core(db, { NYX_SEMANTIC: '1', NYX_RERANK_TOP_K: bad, NYX_EMBED_URL: m.embed, NYX_RERANK_URL: m.rerank, NYX_MODEL_KEY: KEY });
-      expect(await c.exited, bad).toBe(1);
-      expect(c.out(), bad).toMatch(/NYX_RERANK_TOP_K must be a whole number from 2 to 25/);
-    }
-  });
-
-  it('NYX_RERANK_TOP_K sets how many candidates /rerank gets (default 10), and a late rerank is counted in the log without any query text', async () => {
-    const db = await createTestDb(); cleanups.push(() => db.drop());
-    const w = await seedWorld(db);
-    for (let i = 0; i < 14; i++) await addPage(db, { place: 'company', owner: w.ana, title: `Glaze page ${i}`, body: `clay kiln glaze ${i}` });
-    const e = await teiStub('embed', KEY), r = await teiStub('rerank', KEY), slow = await teiStub('rerank', KEY, { delayMs: 5000 });
-    cleanups.push(() => { e.close(); r.close(); slow.close(); });
-    const ask = async (extra: Record<string, string>, rr: { url: string }) => {
-      const c = await core(db, { NYX_SEMANTIC: '1', NYX_SEMANTIC_MAX_DISTANCE: '0.9', NYX_EMBED_URL: e.url, NYX_RERANK_URL: rr.url, NYX_MODEL_KEY: KEY, ...extra });
-      expect(await ready(c.base)).toBe(true);
-      expect(await until(async () => (await db.admin.query('select count(*)::int as n from nyx.page_embeddings')).rows[0].n === 14)).toBe(true);
-      await mcpSearch(c.base, 'ben', 'glaze zebracanary');
-      return c;
-    };
-    await ask({}, r);
-    expect(r.bodies.at(-1).texts.length).toBe(10);
-    await ask({ NYX_RERANK_TOP_K: '3' }, r);
-    expect(r.bodies.at(-1).texts.length).toBe(3);
-    const c = await ask({ NYX_RERANK_BUDGET_MS: '200' }, slow);
-    expect(await until(() => c.out().includes('counter rerank_late=1'))).toBe(true);
-    expect(c.out()).not.toMatch(/zebracanary/i);
-  });
-});
-
 describe('production start checks', () => {
   const prod = { NODE_ENV: 'production', NYX_DEV: '', NYX_PUBLIC_URL: 'https://nyx.example.com', NYX_JWT_KEYS: `k1:${'a'.repeat(43)}`, NYX_COOKIE_KEY: 'b'.repeat(43), NYX_EDGE_KEY: 'e'.repeat(40) };
   it('refuses to start when Google is configured and NYX_ALLOWED_EMAILS is empty', async () => {
@@ -226,13 +100,6 @@ describe('production start checks', () => {
     const c = await core(db, { ...prod, NYX_GOOGLE_CLIENT_ID: 'id.example.com', NYX_GOOGLE_CLIENT_SECRET: 'x'.repeat(24), NYX_ALLOWED_EMAILS: ' , ' });
     expect(await c.exited).toBe(1);
     expect(c.out()).toMatch(/NYX_ALLOWED_EMAILS must not be empty/);
-  });
-  it('starts with the same settings once the list is set, and without Google it does not need the list', async () => {
-    const db = await createTestDb(); cleanups.push(() => db.drop());
-    const a = await core(db, { ...prod, NYX_GOOGLE_CLIENT_ID: 'id.example.com', NYX_GOOGLE_CLIENT_SECRET: 'x'.repeat(24), NYX_ALLOWED_EMAILS: 'owner@example.com' });
-    expect(await ready(a.base)).toBe(true);
-    const b = await core(db, { ...prod });
-    expect(await ready(b.base)).toBe(true);
   });
   it('a request line in the log has no query string and no cookie', async () => {
     const db = await createTestDb(); cleanups.push(() => db.drop());

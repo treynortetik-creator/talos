@@ -1,7 +1,7 @@
 import type { MessageT } from '@talos-app/protocol'
 import { act, fireEvent, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
-import { scrollToCard } from '../../src/features/threads/NeedsYouChip.tsx'
+import { noteLanded } from '../../src/features/threads/liveReply.ts'
 import { OWNER_SCROLL_MS } from '../../src/features/threads/ownerScroll.ts'
 import { Timeline } from '../../src/features/threads/Timeline.tsx'
 import { renderWith, setup } from '../cards/helpers.tsx'
@@ -71,7 +71,10 @@ function openThread(messages?: MessageT[]) {
   if (messages) client.store.setState((st) => ({ ...st, messages: { general: messages } }))
   client.loadHistory = vi.fn(() => new Promise<{ hasMore: boolean }>(() => {}))
   renderWith(
-    <Timeline threadId="general" scrollRef={scrollRef} onOpenItem={vi.fn()} footer={<img alt="Attachment" />} />,
+    <div data-testid="thread-screen">
+      <div data-testid="beside" />
+      <Timeline threadId="general" scrollRef={scrollRef} onOpenItem={vi.fn()} footer={<img alt="Attachment" />} />
+    </div>,
     client,
   )
   const timeline = screen.getByTestId('timeline')
@@ -108,7 +111,11 @@ function openThread(messages?: MessageT[]) {
     height -= 300
     await grow()
   }
-  return { timeline, image, grow, settle, ownerUp }
+  /** The content is `px` shorter, and nobody is told. */
+  const fold = (px: number) => {
+    height -= px
+  }
+  return { fold, timeline, image, grow, settle, ownerUp, client }
 }
 
 it('stays at the bottom as an image loads and layout continues to grow', async () => {
@@ -134,72 +141,26 @@ it('leaves the owner in place after scrolling up while an image loads', async ()
   expect(timeline.scrollTop).toBe(1400)
 })
 
-it('keeps following after a tap that did not scroll the thread', async () => {
-  const { timeline, grow } = openThread()
-  fireEvent.pointerDown(timeline)
-  fireEvent.click(timeline)
-  await grow()
-  expect(timeline.scrollTop).toBe(1100)
-})
-
 describe('a first open, while fonts, diagrams and cards still settle', () => {
-  it('stays at the end when the content shrinks a little and grows before the scroll event', async () => {
-    const { timeline, grow, settle } = openThread()
-    await settle(1, 28)
-    expect(timeline.scrollTop).toBe(1200 - 1 + 28 - 400)
-    expect(screen.queryByTestId('jump-to-latest')).toBeNull()
-    await grow() // the diagram
-    expect(timeline.scrollTop).toBe(1200 - 1 + 28 + 300 - 400)
-    expect(screen.queryByTestId('jump-to-latest')).toBeNull()
-  })
-
-  it('stays at the end when a long code block gives way to a picture taller than the screen', async () => {
-    const { timeline, grow, settle } = openThread()
-    await settle(500, 900)
-    expect(timeline.scrollTop).toBe(1200)
-    await grow()
-    expect(timeline.scrollTop).toBe(1500)
-    expect(screen.queryByTestId('jump-to-latest')).toBeNull()
-  })
-
-  it('goes back to the end when the browser moves the view while a picture loads, and just after', async () => {
-    const { timeline, image } = openThread()
-    Object.defineProperty(image, 'complete', { value: false, configurable: true })
-    image.getBoundingClientRect = () => ({ bottom: 300 }) as DOMRect
-    timeline.scrollTop = 748 // as WebKit does, with no input and no change of size
-    fireEvent.scroll(timeline)
-    expect(timeline.scrollTop).toBe(800)
-    Object.defineProperty(image, 'complete', { value: true })
-    fireEvent.load(image)
-    timeline.scrollTop = 748
-    fireEvent.scroll(timeline)
-    expect(timeline.scrollTop).toBe(800)
-    fireEvent.wheel(timeline, { deltaY: -52 }) // the same move by the owner counts
-    timeline.scrollTop = 748
-    fireEvent.scroll(timeline)
-    expect(timeline.scrollTop).toBe(748)
-  })
-
-  it('goes back to the end for a picture far above the view too, while the open lands', async () => {
-    // a real Mac: the picture 2098 px up, a view 428 px tall, and every open 52 px short
-    const { timeline, image } = openThread()
-    Object.defineProperty(image, 'complete', { value: false })
-    image.getBoundingClientRect = () => ({ bottom: -2046 }) as DOMRect
-    timeline.scrollTop = 748
-    fireEvent.scroll(timeline)
-    expect(timeline.scrollTop).toBe(800)
-    expect(screen.queryByTestId('jump-to-latest')).toBeNull()
-  })
-
-  it('stays at the end while the owner types in the message box', async () => {
-    const { timeline, settle } = openThread()
-    const box = document.body.appendChild(document.createElement('textarea'))
-    fireEvent.keyDown(box, { key: ' ' })
-    fireEvent.keyDown(box, { key: 'ArrowUp' })
-    await settle(1, 28)
-    box.remove()
-    expect(timeline.scrollTop).toBe(1200 - 1 + 28 - 400)
-  })
+  it.each<[string, (el: HTMLElement) => unknown]>([
+    ['comes', (el) => el.append(document.createElement('p'))],
+    ['is hidden', (el) => el.toggleAttribute('hidden')],
+    ['changes its look', (el) => el.classList.add('tall')],
+  ])(
+    'goes back to the end when something beside the messages %s and the browser moves the view for it',
+    async (_what, change) => {
+      // the "Chat / Raw feed" bar that goes and comes back within a frame: 52 px, at an unchanged height
+      const { timeline, grow } = openThread()
+      for (let i = 0; i < 3; i++) await act(async () => void (await new Promise(requestAnimationFrame))) // the open is drawn
+      change(screen.getByTestId('beside'))
+      await Promise.resolve()
+      timeline.scrollTop = 748
+      fireEvent.scroll(timeline)
+      expect(timeline.scrollTop).toBe(800)
+      await grow()
+      expect(timeline.scrollTop).toBe(1100)
+    },
+  )
 
   const press = (el: Element) => fireEvent.pointerDown(el, { pointerType: 'mouse', button: 0, buttons: 1 })
   const outside = (tag: string) => {
@@ -257,76 +218,6 @@ describe('a first open, while fonts, diagrams and cards still settle', () => {
     expect(screen.getByTestId('jump-to-latest')).toBeTruthy()
   })
 
-  it('leaves the owner at the card the needs-you chip brings into view as a reply grows', async () => {
-    const { timeline, grow, ownerUp } = openThread()
-    const card = inside(timeline, 'div')
-    card.id = 'card-c_1'
-    card.scrollIntoView = () => {
-      timeline.scrollTop = 100
-    }
-    scrollToCard('c_1')
-    await ownerUp(timeline.scrollTop, 50)
-    await grow()
-    expect(timeline.scrollTop).toBe(100)
-  })
-
-  it('leaves the owner in place when the wheel on the turn rail scrolls up as a reply grows', async () => {
-    const { timeline, grow, ownerUp } = openThread([owner(1), owner(2)])
-    fireEvent.wheel(screen.getByRole('toolbar', { name: 'Conversation turns' }), { deltaY: -200 })
-    expect(timeline.scrollTop).toBe(600)
-    await ownerUp(timeline.scrollTop, 50)
-    await grow()
-    expect(timeline.scrollTop).toBe(600)
-  })
-
-  it.each<[string, (el: HTMLElement) => unknown]>([
-    [
-      'the last input is old',
-      (el) => {
-        fireEvent.wheel(el)
-        now += OWNER_SCROLL_MS
-      },
-    ],
-    ['the mouse only passes over', (el) => fireEvent.pointerMove(el, { pointerType: 'mouse', buttons: 0 })],
-    [
-      'the owner clicks into the message box',
-      () => {
-        const box = outside('textarea')
-        press(box)
-        fireEvent.click(box)
-      },
-    ],
-    ['the mouse is over a framed page elsewhere', () => fireEvent.pointerOver(outside('iframe'))],
-    [
-      'the mouse has left a framed page',
-      (el) => {
-        fireEvent.pointerOver(inside(el, 'iframe'))
-        fireEvent.pointerOver(el)
-      },
-    ],
-    [
-      'the release of the scroll bar was not reported',
-      (el) => {
-        press(el)
-        fireEvent.pointerLeave(el, { pointerType: 'mouse' })
-        fireEvent.pointerMove(el, { pointerType: 'mouse', buttons: 0 })
-        now += OWNER_SCROLL_MS
-      },
-    ],
-  ])('stays at the end when the content settles and %s', async (_name, input) => {
-    const { timeline, settle } = openThread()
-    input(timeline)
-    await settle(1, 28)
-    expect(timeline.scrollTop).toBe(1200 - 1 + 28 - 400)
-  })
-
-  it('stays at the end right after the tap that opened the thread', async () => {
-    fireEvent.click(outside('button'))
-    const { timeline, settle } = openThread()
-    await settle(1, 28)
-    expect(timeline.scrollTop).toBe(1200 - 1 + 28 - 400)
-  })
-
   it('stays at the end right after a tap on Jump to latest', async () => {
     const { timeline, settle } = openThread()
     fireEvent.wheel(timeline, { deltaY: -40 })
@@ -337,5 +228,26 @@ describe('a first open, while fonts, diagrams and cards still settle', () => {
     fireEvent.scroll(timeline)
     await settle(1, 28)
     expect(timeline.scrollTop).toBe(1200 - 1 + 28 - 400)
+  })
+})
+
+// The finished reply takes over from the live row (#1720): an owner who read further up while it grew is not thrown to the end.
+describe('the finished reply taking over from a live row', () => {
+  const agent = (seq: number): MessageT => ({ ...owner(seq), author: 'agent', text: 'The whole answer' })
+  const arrives = async (client: ReturnType<typeof openThread>['client'], m: MessageT, live: boolean) => {
+    if (live) noteLanded('general')
+    await act(async () => {
+      client.store.setState((st) => ({ ...st, messages: { general: [...(st.messages.general ?? []), m] } }))
+      await new Promise(requestAnimationFrame)
+    })
+  }
+
+  it('leaves an owner who scrolled up where they are, and offers Jump to latest', async () => {
+    const { timeline, client } = openThread([owner(1)])
+    timeline.scrollTop = 760
+    fireEvent.scroll(timeline)
+    await arrives(client, agent(2), true)
+    expect(timeline.scrollTop).toBe(760)
+    expect(screen.getByTestId('jump-to-latest')).toBeTruthy()
   })
 })

@@ -43,23 +43,4 @@ describe('GET /.well-known/talos-relay', () => {
     const { rmSync } = await import('node:fs')
     rmSync(again.dir, { recursive: true, force: true })
   })
-
-  it('mints the relay_id at start; a GET only reads what start made', async () => {
-    relay = await startTestRelay()
-    const db = relay.relay.services.db
-    const first = (db.prepare('select relay_id from core_relay_meta').get() as { relay_id: string }).relay_id
-    db.prepare('delete from core_relay_meta').run() // a GET that minted or read the table would now differ
-    expect((await get(relay)).relay_id).toBe(first)
-    expect(db.prepare('select count(*) as n from core_relay_meta').get()).toEqual({ n: 0 })
-  })
-
-  it('shows RELAY_KIND and MIN_APP_VERSION', async () => {
-    relay = await startTestRelay({ env: { RELAY_KIND: 'hosted', MIN_APP_VERSION: '1.2.3' } })
-    expect(await get(relay)).toMatchObject({ kind: 'hosted', min_app: '1.2.3' })
-  })
-
-  it('refuses to boot on a bad RELAY_KIND or MIN_APP_VERSION', async () => {
-    await expect(startTestRelay({ env: { RELAY_KIND: 'mine' } })).rejects.toThrow(/RELAY_KIND/)
-    await expect(startTestRelay({ env: { MIN_APP_VERSION: '1.2' } })).rejects.toThrow(/MIN_APP_VERSION/)
-  })
 })

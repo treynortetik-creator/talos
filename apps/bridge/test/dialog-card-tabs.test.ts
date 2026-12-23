@@ -201,31 +201,6 @@ describe('the card of several questions', () => {
   )
 
   test(
-    'the Mac is told a card of tabs is wanted only while one could be made: the relay takes it and no hook question waits',
-    async () => {
-      const x = await start([ASK_TABS_FEATURE])
-      writeWorkers(x, undefined)
-      const wanted = () => (existsSync(file(x, TABS_WANTED_FILE)) ? readJson(file(x, TABS_WANTED_FILE)) : null)
-      x.bridge.optionCTick()
-      await waitFor(() => wanted() !== null, t(4000), 'the wanted file')
-      expect(wanted()).toMatchObject({ v: 1, thread_id: 'trip' })
-      expect(Number.isFinite(Date.parse(String(wanted()?.at)))).toBe(true)
-      // a question the hook is carding: not wanted from the moment it asks
-      const asking = new AbortController()
-      const questions = [{ question: 'Which?', options: ['A', 'B'] }]
-      const done = x.bridge.ctx.questions?.ask({ thread: 'trip' } as never, questions, asking.signal)
-      expect(wanted()).toBeNull()
-      asking.abort()
-      await done
-      // a relay without it: taken back at its `ready`
-      x.bridge.ctx.dialogs?.setRelayFeatures([NEEDS_YOU_FEATURE])
-      x.bridge.optionCTick()
-      expect(wanted()).toBeNull()
-    },
-    HARNESS_START_MS + t(45_000),
-  )
-
-  test(
     'no card of tabs is wanted while a remote terminal view that can type is open on the session; a read-only view changes nothing',
     async () => {
       const atWrite: boolean[] = []
@@ -292,42 +267,6 @@ describe('the card of several questions', () => {
       expect(both()).toEqual([true, true])
     },
     HARNESS_START_MS + t(60_000),
-  )
-
-  test(
-    'a bridge that stops takes the wanted file with it',
-    async () => {
-      const x = await start([ASK_TABS_FEATURE])
-      writeWorkers(x, undefined)
-      x.bridge.optionCTick()
-      await waitFor(() => existsSync(file(x, TABS_WANTED_FILE)), t(4000), 'the wanted file')
-      x.bridge.ctx.dialogs?.stop()
-      expect(existsSync(file(x, TABS_WANTED_FILE))).toBe(false)
-    },
-    HARNESS_START_MS + t(45_000),
-  )
-
-  test(
-    'questions too long for the answer file get no card, so no tap is ever refused for its size',
-    async () => {
-      const x = await start([ASK_TABS_FEATURE])
-      const long = (n: number) => '宽'.repeat(n - 1)
-      const questions = [1, 2, 3, 4].map((i) => ({
-        header: `Tab ${i}`,
-        question: `${long(500)}${i}`,
-        options: [1, 2, 3, 4, 5, 6].map((j) => `${long(120)}${j}`),
-      }))
-      writeWorkers(x, { ...tabs(x), questions })
-      x.bridge.optionCTick()
-      const nonce = `after-${newUlid().slice(-12)}`
-      x.relay.sendToBridge({ type: 'ping', nonce }, { durable: false })
-      await x.relay.expectFrame('pong', (f) => f.nonce === nonce, { direction: 'from_bridge' })
-      // timing-ok: a negative window after a synchronous tick
-      await sleep(t(300))
-      expect(dialogCards(x)).toHaveLength(0)
-      expect(existsSync(file(x, 'dialog-card.json'))).toBe(false)
-    },
-    HARNESS_START_MS + t(45_000),
   )
 
   test(

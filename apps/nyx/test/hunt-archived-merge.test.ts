@@ -43,28 +43,4 @@ describe('a suggestion on a team page that was taken down (archived)', () => {
     await db.admin.query("update nyx.pages set status = 'archived' where id = $1", [page]);
     await expect(db.admin.query("update nyx.proposals set state = 'merged' where id = $1", [id])).rejects.toThrow(/no longer current/);
   });
-
-  const propose = (page: string, place: 'team' | 'mine' = 'team') => runTool(db.app, w.ben, (c) => nyxPropose(c, w.ben, {
-    place, page_id: page, changes: { body: 'new words' }, reason: 'fix', source: 'notes', source_date: PAST2,
-  }));
-  const proposalsOn = async (page: string) => (await db.admin.query('select count(*)::int as n from nyx.proposals where page_id = $1', [page])).rows[0].n;
-
-  it('a page that was deleted is refused with nothing saved', async () => {
-    const page = await addPage(db, { place: 'team', owner: w.ana, team: w.atlas, title: 'Gone rules', body: 'old words' });
-    await db.admin.query("update nyx.pages set status = 'archived', deleted_at = now() where id = $1", [page]);
-    const p = await propose(page);
-    expect({ isError: p.isError === true, saved: await proposalsOn(page) }).toEqual({ isError: true, saved: 0 });
-    const never = await propose('00000000-0000-4000-8000-000000000000');
-    expect(never.isError).toBe(true);
-  });
-
-  it('a brief is refused with nothing saved, and the current page beside it still works', async () => {
-    const brief = (await db.admin.query(
-      "insert into nyx.pages (place, owner_user, title, page_type, brief_state) values ('mine', $1, 'Morning brief', 'brief', 'arrived') returning id", [w.ben])).rows[0].id as string;
-    const p = await propose(brief);
-    expect({ isError: p.isError === true, saved: await proposalsOn(brief) }).toEqual({ isError: true, saved: 0 });
-    const page = await addPage(db, { place: 'team', owner: w.ana, team: w.atlas, title: 'Live rules', body: 'old words' });
-    const ok = await propose(page);
-    expect({ isError: ok.isError === true, saved: await proposalsOn(page) }).toEqual({ isError: false, saved: 1 });
-  });
 });

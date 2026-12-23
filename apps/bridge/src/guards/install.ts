@@ -97,7 +97,7 @@ export function hookCommand(bun: string, checkout: string, rulesFile: string, sh
 }
 
 /** The tools the hook is registered for (the PreToolUse matcher). */
-export const HOOK_MATCHER = ['Bash', ...WRITE_TOOLS].join('|')
+export const HOOK_MATCHER = ['Bash', ...WRITE_TOOLS, 'Read', 'Grep'].join('|')
 
 /**
  * The exact bytes of both guard files for these rules and this bun: the one builder `install-guards` and `guards refresh` share,

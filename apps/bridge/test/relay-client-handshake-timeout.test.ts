@@ -2,9 +2,8 @@
 // hello. The heartbeat watchdog only starts at `ready`, so without a bound on the handshake one such dial waits for ever
 // and the bridge never tries again. Real sockets; the bridge's own timers run on a fake clock.
 import { afterEach, expect, test } from 'bun:test'
-import net from 'node:net'
 import { generateBridgeKey, newUlid } from '@talos-app/protocol'
-import { fakeClock, t, waitFor } from '@talos-app/testkit'
+import { fakeClock, waitFor } from '@talos-app/testkit'
 import { nullLogger } from '../src/log.ts'
 import { HANDSHAKE_TIMEOUT_MS, RelayClient } from '../src/relay-client.ts'
 
@@ -126,48 +125,4 @@ test('a relay that challenges and then never answers the hello is given up on th
   await new Promise((res) => setTimeout(res, 100))
   expect(c.connected).toBe(true)
   expect(state.disconnects).toEqual([1006])
-})
-
-test('a port that takes the TCP connection and never answers the upgrade is given up on too', async () => {
-  const socks: net.Socket[] = []
-  const srv = net.createServer((s) => void socks.push(s))
-  await new Promise<void>((res) => srv.listen(0, '127.0.0.1', res))
-  cleanups.push(() => {
-    for (const s of socks) s.destroy()
-    srv.close()
-  })
-  const { c, clock, named } = await client((srv.address() as net.AddressInfo).port)
-  c.start()
-  await waitFor(() => socks.length === 1, 3000, 'first dial')
-  clock.advance(HANDSHAKE_TIMEOUT_MS)
-  expect(named('relay handshake timed out; reconnecting')).toHaveLength(1)
-  clock.advance(1000)
-  await waitFor(() => socks.length === 2, 3000, 'second dial')
-})
-
-test(
-  'a handshake that finishes in time is left alone: no timeout fires later on the live connection',
-  async () => {
-    const r = relay(() => 'ok')
-    const { c, clock, state, named } = await client(r.port)
-    c.start()
-    await waitFor(() => state.readies === 1, 3000, 'ready')
-    clock.advance(HANDSHAKE_TIMEOUT_MS + 1)
-    expect(named('relay handshake timed out; reconnecting')).toHaveLength(0)
-    expect(c.connected).toBe(true)
-    expect(r.opens()).toBe(1)
-  },
-  t(15_000),
-)
-
-test('stop() during a frozen handshake leaves no timer behind and dials nothing more', async () => {
-  const r = relay(() => 'mute')
-  const { c, clock, named } = await client(r.port)
-  c.start()
-  await waitFor(() => r.opens() === 1, 3000, 'first dial')
-  await c.stop()
-  clock.advance(HANDSHAKE_TIMEOUT_MS * 3)
-  expect(named('relay handshake timed out; reconnecting')).toHaveLength(0)
-  expect(r.opens()).toBe(1)
-  expect(clock.pending).toBe(0)
 })

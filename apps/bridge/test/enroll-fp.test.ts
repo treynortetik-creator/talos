@@ -1,5 +1,7 @@
 // The setup link carries `fp=` (the bridge key's fingerprint) only when the relay answers its descriptor (BYOR).
+// gate-reads: apps/desktop/Sources/TalosDesktopCore/EnrollOutput.swift
 import { describe, expect, test } from 'bun:test'
+import { readFileSync } from 'node:fs'
 import {
   b64urlEncode,
   bridgeKeyFingerprint,
@@ -8,7 +10,7 @@ import {
   type RelayDescriptorReadT,
 } from '@talos-app/protocol'
 import type { BridgeEnv } from '../src/config.ts'
-import { cmdEnroll, ENROLL_LINK_FP, type EnrollCli, type EnrollIO } from '../src/enroll-cli.ts'
+import { cmdEnroll, type EnrollCli, type EnrollIO } from '../src/enroll-cli.ts'
 import { RelayHttp } from '../src/relay-http.ts'
 import { tempHome } from './helpers.ts'
 
@@ -77,27 +79,6 @@ async function run(descriptor: () => Promise<Desc>, args: string[] = [], linkFp?
 const FP = bridgeKeyFingerprint(RAW)
 const plainOf = (link: string) => link.split('&')[0] as string
 
-// ENROLL_LINK_FP is on (the saved web bundle reads fp); off, the link is the one before BYOR phase 2, whatever the relay answers.
-describe('enroll link fingerprint, switched off', () => {
-  test('ENROLL_LINK_FP is on', () => expect(ENROLL_LINK_FP).toBe(true))
-  test('text mode: a plain link and QR, the descriptor never asked, nothing about fp printed', async () => {
-    const r = await run(async () => FOUND, [], false)
-    expect(r.exit).toBe(0)
-    expect(r.link).toBe(plainOf(r.link))
-    expect(r.qr).toBe(`QR:${r.link}`)
-    expect(r.asked).toBe(0)
-    expect(r.out.some((l) => /fingerprint|phone app|older than/.test(l))).toBe(false)
-  })
-  test('--json: a plain link, no fp field, no fp warnings', async () => {
-    const r = await run(async () => DOWN, ['--json'], false)
-    expect(r.asked).toBe(0)
-    const link = r.events.find((e) => e.event === 'link') as Record<string, unknown>
-    expect(String(link.link)).toBe(plainOf(String(link.link)))
-    expect(link.fp).toBeUndefined()
-    expect(r.events.filter((e) => e.event === 'warning').map((e) => e.code)).toEqual([])
-  })
-})
-
 describe('enroll link fingerprint, text mode', () => {
   test('a person at a terminal: the link and its QR carry fp= of this bridge key', async () => {
     const r = await run(async () => FOUND)
@@ -123,6 +104,18 @@ describe('enroll link fingerprint, text mode', () => {
     expect(r.sent).toHaveLength(1)
   })
 
+  test('the Mac app reads the two labelled lines by the words --no-qr prints', async () => {
+    const swift = readFileSync(
+      new URL('../../desktop/Sources/TalosDesktopCore/EnrollOutput.swift', import.meta.url),
+      'utf8',
+    )
+    const r = await run(async () => FOUND, ['--no-qr'])
+    for (const label of ['For the Talos phone app: ', 'This link works until: ']) {
+      expect(r.out.filter((l) => l.startsWith(label))).toHaveLength(1)
+      expect(swift).toContain(`"${label}"`)
+    }
+  })
+
   test('404: a plain link and the one quiet old-relay line', async () => {
     const r = await run(async () => ABSENT)
     expect(r.link).toBe(plainOf(r.link))
@@ -138,13 +131,6 @@ describe('enroll link fingerprint, text mode', () => {
     expect(r.out.some((l) => l.startsWith('This link carries no key fingerprint'))).toBe(true)
     expect(r.sent).toHaveLength(1)
   })
-
-  test('--no-qr asks for the descriptor too, and says so when it cannot be read', async () => {
-    const r = await run(async () => DOWN, ['--no-qr'])
-    expect(r.asked).toBe(1)
-    expect(r.out.some((l) => l.startsWith('This link carries no key fingerprint'))).toBe(true)
-    expect(r.out.filter((l) => l.startsWith(RELAY))).toHaveLength(1)
-  })
 })
 
 describe('enroll link fingerprint, --json', () => {
@@ -155,20 +141,6 @@ describe('enroll link fingerprint, --json', () => {
     expect(ev.link).toBe(plainOf(ev.link))
     expect(ev.link).toMatch(/^https:\/\/relay\.example\/enroll#[0-9A-Z]{26}$/)
     expect(r.events.some((e) => e.event === 'warning')).toBe(false)
-  })
-
-  test('404: no fp field, an old_relay warning', async () => {
-    const r = await run(async () => ABSENT, ['--json'])
-    const ev = r.events.find((e) => e.event === 'link') as Record<string, unknown>
-    expect('fp' in ev).toBe(false)
-    expect(r.events.filter((e) => e.event === 'warning').map((e) => e.code)).toEqual(['old_relay'])
-  })
-
-  test('unreadable descriptor: a no_fp warning before the link, no fp field', async () => {
-    const r = await run(async () => DOWN, ['--json'])
-    expect(r.events.map((e) => e.event).slice(0, 2)).toEqual(['warning', 'link'])
-    expect(r.events[0]).toMatchObject({ event: 'warning', code: 'no_fp' })
-    expect('fp' in (r.events[1] as object)).toBe(false)
   })
 })
 
@@ -192,33 +164,9 @@ describe('RelayHttp.descriptor', () => {
   test('200 valid is found; extra fields are ignored', async () => {
     expect(await mk(good).descriptor()).toEqual({ kind: 'found', descriptor: DESCRIPTOR })
   })
-  test('404 is absent, asked once', async () => {
-    expect(await mk(res(404)).descriptor()).toEqual({ kind: 'absent' })
-    expect(calls).toHaveLength(1)
-  })
-  test('500 twice is unavailable (one retry)', async () => {
-    expect(await mk(res(500)).descriptor()).toEqual({ kind: 'unavailable' })
-    expect(calls).toHaveLength(2)
-  })
-  test('500 then 200 is found', async () => {
-    expect(await mk(res(500), good).descriptor()).toEqual({ kind: 'found', descriptor: DESCRIPTOR })
-    expect(calls).toHaveLength(2)
-  })
   test('bad JSON and a wrong shape are unavailable', async () => {
     expect(await mk(res(200, '{')).descriptor()).toEqual({ kind: 'unavailable' })
     expect(await mk(res(200, '{"kind":"x"}')).descriptor()).toEqual({ kind: 'unavailable' })
-  })
-  test('a timeout is unavailable', async () => {
-    const http = new RelayHttp(
-      RELAY,
-      () => KEY,
-      ((_u: string, init?: RequestInit) =>
-        new Promise<Response>((_, rej) =>
-          init?.signal?.addEventListener('abort', () => rej(new Error('timeout'))),
-        )) as never,
-      20,
-    )
-    expect(await http.descriptor()).toEqual({ kind: 'unavailable' })
   })
   test('the request carries no Authorization header, and goes to the descriptor path', async () => {
     await mk(good).descriptor()

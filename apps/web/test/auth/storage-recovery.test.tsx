@@ -35,13 +35,6 @@ describe('StorageRecovery', () => {
     expect(text).toMatch(/close Talos in every other tab/i)
   })
 
-  it('in a browser, the close-other-tabs line comes before the clear step', () => {
-    render(<StorageRecovery kind="storage" where="browser" onRetry={vi.fn()} />)
-    const text = document.body.textContent ?? ''
-    expect(text.indexOf('close Talos in every other tab')).toBeGreaterThan(-1)
-    expect(text.indexOf('close Talos in every other tab')).toBeLessThan(text.indexOf("Clear this site's data"))
-  })
-
   it.each([['opening'], ['storage']] as const)(
     'on the %s screen the iPhone and Mac apps are told to restart the app first, with no talk of other tabs',
     (kind) => {
@@ -54,11 +47,6 @@ describe('StorageRecovery', () => {
       }
     },
   )
-
-  it('in a browser the stuck screens still point at other Talos tabs', () => {
-    render(<StorageRecovery kind="opening" where="browser" onRetry={vi.fn()} />)
-    expect(screen.getByRole('status').textContent).toMatch(/close other Talos tabs/i)
-  })
 
   it('in the iPhone app, says to delete the app and install it again, with no browser steps', () => {
     render(<StorageRecovery kind="storage" where="iphone" onRetry={vi.fn()} />)

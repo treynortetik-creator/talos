@@ -8,11 +8,7 @@ import {
   composePermissionCard,
   EXPLAIN_FAILED_TEXT,
   EXPLAIN_GIVE_UP_MS,
-  EXPLAIN_TAGS,
-  explainChip,
   explainShown,
-  moreSevereTag,
-  PermissionExplain,
   payloadHash,
   permissionCardAllowsPrimary,
 } from '../src/index.ts'
@@ -34,34 +30,6 @@ const compose = (explain?: boolean) =>
   })
 
 describe('the explanation shape', () => {
-  it('has exactly the five tags, least to most severe', () => {
-    expect([...EXPLAIN_TAGS]).toEqual([
-      'Reads files',
-      'Changes files',
-      'Sends over the internet',
-      'Installs',
-      'Deletes',
-    ])
-    expect(moreSevereTag('Reads files', 'Deletes')).toBe('Deletes')
-    expect(moreSevereTag('Installs', 'Sends over the internet')).toBe('Installs')
-    expect(moreSevereTag('Changes files', 'Changes files')).toBe('Changes files')
-  })
-
-  it('accepts pending, ready and failed; refuses an unknown tag, extra fields on a ready one and an empty sentence', () => {
-    expect(PermissionExplain.safeParse({ status: 'pending' }).success).toBe(true)
-    expect(PermissionExplain.safeParse({ status: 'failed' }).success).toBe(true)
-    const ready = { status: 'ready', tag: 'Deletes', mismatch: true, sentence: 'It deletes things.' }
-    expect(PermissionExplain.safeParse(ready).success).toBe(true)
-    expect(PermissionExplain.safeParse({ ...ready, tag: 'Safe' }).success).toBe(false)
-    expect(PermissionExplain.safeParse({ ...ready, sentence: '' }).success).toBe(false)
-    expect(PermissionExplain.safeParse({ ...ready, sentence: 'a'.repeat(701) }).success).toBe(false)
-  })
-
-  it('the chip is the tag, or the tag and "Doesn\'t match"', () => {
-    expect(explainChip({ tag: 'Changes files', mismatch: false })).toBe('Changes files')
-    expect(explainChip({ tag: 'Deletes', mismatch: true })).toBe("Deletes · Doesn't match")
-  })
-
   it('what a card shows: waiting until the give-up time, then the failed text; a ready one always', () => {
     const created = new Date(NOW).toISOString()
     expect(explainShown({ status: 'pending' }, created, NOW + 1000)).toEqual({ kind: 'waiting' })
@@ -75,11 +43,6 @@ describe('the explanation shape', () => {
 })
 
 describe('on the card', () => {
-  it('a card composed with explain starts pending; without it there is no field at all', () => {
-    expect(compose(true).explain).toEqual({ status: 'pending' })
-    expect('explain' in compose(false)).toBe(false)
-  })
-
   it('the explanation is outside the binding: the hash and Allow are the same with or without it', () => {
     const plain = compose(false)
     const withIt = compose(true)

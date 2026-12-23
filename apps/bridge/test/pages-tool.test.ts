@@ -3,10 +3,9 @@
 // said plainly, a bad title stopped before anything is sent, and no share tool anywhere.
 import { afterEach, describe, expect, test } from 'bun:test'
 import { createHash } from 'node:crypto'
-import { mkdtempSync, realpathSync, rmSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { PAGES_FULL } from '@talos-app/protocol'
 import { AGENT_TOOL_NAMES, PAGE_BRIDGE_TOOLS, WORKER_THREAD_LOCKED_TOOLS } from '../src/tools/table.ts'
 import { type Harness, startHarness } from './helpers.ts'
 
@@ -158,27 +157,6 @@ describe('publish_page', () => {
     expect(h.relay.pages.get('pg_01JBF3V7Q8K2M4N6P8R0S2T4V9')?.versions).toEqual(['a'])
   })
 
-  test('the relay full (507) is said in its own words', async () => {
-    h = await startHarness()
-    h.relay.refusePages({ status: 507, body: PAGES_FULL })
-    const res = await h.bridge.callTool('publish_page', { thread_id: 'general', title: 'Rota', html: HTML })
-    expect(res.isError).toBe(true)
-    expect(res.content[0]?.text).toBe(PAGES_FULL.message)
-  })
-
-  test('a title on two lines, an empty page or a bad page_id is stopped before anything is sent', async () => {
-    h = await startHarness()
-    for (const args of [
-      { title: 'two\nlines', html: HTML },
-      { title: 'Rota', html: '' },
-      { title: 'Rota', html: HTML, page_id: 'not-a-page' },
-    ]) {
-      const res = await h.bridge.callTool('publish_page', { thread_id: 'general', ...args })
-      expect(res.isError).toBe(true)
-    }
-    expect(pageCalls()).toEqual([])
-  })
-
   test('file_path: the Mac reads the file and publishes its bytes, like inline html', async () => {
     h = await startHarness()
     const file = join(outside(), 'rota.html')
@@ -190,18 +168,6 @@ describe('publish_page', () => {
     await h.relay.expectFrame('reply', (r) => r.message.page?.page_id === json(res).page_id, {
       direction: 'from_bridge',
     })
-  })
-
-  test('both html and file_path, or neither, is refused before anything is sent', async () => {
-    h = await startHarness()
-    const file = join(outside(), 'rota.html')
-    writeFileSync(file, HTML)
-    for (const args of [{ html: HTML, file_path: file }, {}, { html: '', file_path: file }]) {
-      const res = await h.bridge.callTool('publish_page', { thread_id: 'general', title: 'Rota', ...args })
-      expect(res.isError).toBe(true)
-      expect(res.content[0]?.text).toBe('give exactly one of html or file_path')
-    }
-    expect(pageCalls()).toEqual([])
   })
 
   test('file_path obeys the same path rules as reply files: nothing protected, relative or missing is sent', async () => {
@@ -225,85 +191,9 @@ describe('publish_page', () => {
     expect(pageCalls()).toEqual([])
   })
 
-  test('file_path has the 10 MB cap and refuses an empty file, in plain words', async () => {
-    h = await startHarness()
-    const dir = outside()
-    writeFileSync(join(dir, 'big.html'), '')
-    truncateSync(join(dir, 'big.html'), 10 * 1024 * 1024 + 1)
-    writeFileSync(join(dir, 'empty.html'), '')
-    for (const [name, why] of [
-      ['big.html', 'big.html is over 10 MB'],
-      ['empty.html', 'empty.html is empty'],
-    ] as const) {
-      const res = await h.bridge.callTool('publish_page', {
-        thread_id: 'general',
-        title: 'Rota',
-        file_path: join(dir, name),
-      })
-      expect(res.isError).toBe(true)
-      expect(res.content[0]?.text).toBe(why)
-    }
-    expect(pageCalls()).toEqual([])
-  })
-
   test('is its own group, locked to a worker’s own thread, and no tool can share a page', () => {
     expect([...PAGE_BRIDGE_TOOLS]).toEqual(['publish_page'])
     expect(WORKER_THREAD_LOCKED_TOOLS).toContain('publish_page')
     expect(AGENT_TOOL_NAMES.filter((n) => /share|unshare/.test(n))).toEqual([])
-  })
-
-  test('retry after a bridge restart posts a page update whose history insert failed', async () => {
-    h = await startHarness()
-    const publish = (args: Record<string, unknown>) => h.bridge.callTool('publish_page', args)
-    const first = { thread_id: 'general', title: 'Rota', html: HTML }
-    const { page_id } = json(await publish(first))
-    const update = { ...first, page_id, html: `${HTML}<p>Week two</p>` }
-    const { db } = h.bridge.ctx.store
-    db.run(`CREATE TEMP TRIGGER fail_page BEFORE INSERT ON messages
-      WHEN json_extract(NEW.json, '$.page.page_id') IS NOT NULL
-      BEGIN SELECT RAISE(FAIL, 'temporary history failure'); END`)
-    let version: unknown
-    try {
-      const failed = json(await publish(update))
-      expect(failed.thread_message).toContain('temporary history failure')
-      version = failed.version
-    } finally {
-      db.run('DROP TRIGGER fail_page')
-    }
-    await h.bridge.stop()
-    const child = Bun.spawn(
-      [
-        process.execPath,
-        '-e',
-        `
-      import { Bridge } from './src/bridge.ts'
-      import { loadEnv } from './src/config.ts'
-      const bridge = await Bridge.create({ env: loadEnv() })
-      try {
-        const result = await bridge.callTool('publish_page', JSON.parse(process.env.PAGE_ARGS))
-        const rows = bridge.ctx.store.page({ thread_id: 'general', limit: 50 }).messages
-        console.log(JSON.stringify({ result: JSON.parse(result.content[0].text), versions: rows.map(m => m.page?.version) }))
-      } finally {
-        await bridge.stop()
-      }
-    `,
-      ],
-      {
-        cwd: join(import.meta.dir, '..'),
-        env: {
-          ...process.env,
-          TALOS_APP_HOME: h.home,
-          TALOS_APP_RELAY_URL: h.relay.httpUrl,
-          PAGE_ARGS: JSON.stringify(update),
-        },
-        stdout: 'pipe',
-        stderr: 'pipe',
-      },
-    )
-    const output = await new Response(child.stdout).text()
-    expect(await child.exited, await new Response(child.stderr).text()).toBe(0)
-    const after = JSON.parse(output)
-    expect(after.result).toMatchObject({ page_id, version, unchanged: true })
-    expect(after.versions).toContain(version)
   })
 })

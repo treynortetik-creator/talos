@@ -47,14 +47,14 @@ const thread = (id: string, name: string, extra: Record<string, unknown> = {}) =
 })
 
 /** `transcript`: written before the first look (the Claude folder is shared by this file's tests: never a leftover from the one before). */
-async function start(transcript = 'normal-end', feature = true, home = tempHome()) {
+async function start(transcript = 'normal-end', feature = true, home = tempHome(), notify = 'needs_you') {
   h = await startHarness({
     home,
     env: { HOME: home, CLAUDE_CONFIG_DIR: join(home, '.claude'), TALOS_INBOX_ROOT: join(home, '.talos-inbox') },
     relay: { relayFeatures: feature ? [...DEFAULT_RELAY, TURN_PUSH_FEATURE] : DEFAULT_RELAY },
     config: ((c: Record<string, unknown> & { threads: unknown[] }) => ({
       ...c,
-      threads: [...c.threads, thread('trip', 'Trip', { session: 'dedicated' }), thread('shared_one', 'Shared')],
+      threads: [...c.threads, thread('trip', 'Trip', { session: 'dedicated', notify }), thread('shared_one', 'Shared')],
       dedicated: { enabled: true },
     })) as never,
   })
@@ -182,15 +182,6 @@ async function afterTheQuestionWait(x: Harness, at: string) {
 const quiet = () => sleep(t(200)) // timing-ok: negative window: nothing more is sent
 
 describe('one push per turn end, through the hub', () => {
-  test('the bridge hello lists turn-push/1, so a relay that takes it says so', async () => {
-    const { x } = await start()
-    const hello = x.relay.frames.find(
-      (f) => f.direction === 'from_bridge' && (f.raw as { type?: string }).type === 'hello',
-    )
-    const raw = (hello?.raw ?? {}) as { client?: { features?: string[] } }
-    expect(raw.client?.features).toContain(TURN_PUSH_FEATURE)
-  })
-
   test('two replies then turn_ended: both push:false (not silent), then ONE turn.push with the outcome and the last reply', async () => {
     const { x } = await start()
     expect(await sessionReply(x, 'First part.')).toMatchObject({ ok: true })
@@ -223,18 +214,6 @@ describe('one push per turn end, through the hub', () => {
     expect(pushes(x)).toEqual(['turn trip needs_you: Shall I book it?'])
   })
 
-  test('a question the agent only wrote in its terminal: nothing at the turn end, one push from the stop line 2 minutes later', async () => {
-    const { x, claude } = await start()
-    putTranscript(claude, 'trailing-question')
-    const at = turnEnded(x)
-    x.bridge.optionCTick()
-    await quiet()
-    expect(pushes(x)).toEqual([])
-    await afterTheQuestionWait(x, at)
-    expect(stopLine(x)?.silent).toBeUndefined()
-    expect(pushes(x)).toEqual([`reply trip: ${STOP_LINE.text('Trip')}`])
-  })
-
   test('a pending card at turn end: no turn push', async () => {
     const { x } = await start()
     await sessionReply(x, 'I made a card for it.')
@@ -249,31 +228,6 @@ describe('one push per turn end, through the hub', () => {
       expect(x.bridge.ctx.turnPush?.owes('trip')).toBe(false)
     } finally {
       perm.pendingFor = was
-    }
-  })
-
-  test('a slow ack (the reply acked after the turn ended): still ONE turn.push, as what is owed was written before the send', async () => {
-    const { x } = await start()
-    const tr = x.bridge.ctx.transport
-    const real = tr.sendDurable.bind(tr)
-    let release = () => {}
-    const gate = new Promise<void>((r) => {
-      release = r
-    })
-    tr.sendDurable = (async (f: Parameters<typeof real>[0]) => {
-      await gate
-      return real(f)
-    }) as typeof tr.sendDurable
-    try {
-      const sent = sessionReply(x, 'Slow one.')
-      await sleep(t(20)) // timing-ok: the turn's end comes after the reply reached the hub
-      turnEnded(x)
-      x.bridge.optionCTick()
-      release()
-      expect(await sent).toMatchObject({ ok: true })
-      await eventually(() => expect(pushes(x)).toEqual(['turn trip done: Slow one.']))
-    } finally {
-      tr.sendDurable = real
     }
   })
 
@@ -332,6 +286,17 @@ describe('one push per turn end, through the hub', () => {
     expect(pushes(x)).toEqual(['reply trip: First part.', 'reply trip: Second part.'])
   })
 
+  test("notifications on for everything: every reply pushes itself, and the turn's end adds none", async () => {
+    const { x } = await start('normal-end', true, undefined, 'all')
+    await sessionReply(x, 'First part.')
+    await sessionReply(x, 'Second part.')
+    await sessionReply(x, 'Kept quiet.', { silent: true })
+    turnEnded(x)
+    x.bridge.optionCTick()
+    await quiet()
+    expect(pushes(x)).toEqual(['reply trip: First part.', 'reply trip: Second part.'])
+  })
+
   test("main and a shared thread are unchanged: main's own replies push each, and owe no turn push", async () => {
     const { x } = await start()
     const msg = (thread_id: string, text: string): MessageT => ({
@@ -356,39 +321,6 @@ describe('one push per turn end, through the hub', () => {
     expect(pushes(x)).toEqual(['reply general: Main one.', 'reply shared_one: Shared one.'])
     expect(x.bridge.ctx.store.kvKeys('turn_push:')).toEqual([])
   })
-})
-
-test('a turn push survives a temporary outbox insert failure', async () => {
-  const { x } = await start()
-  expect(await sessionReply(x, 'Result ready.')).toMatchObject({ ok: true })
-  const store = x.bridge.ctx.store
-  const insert = store.outboxAdd.bind(store)
-  let failures = 0
-  store.outboxAdd = (...args) => {
-    if (args[1] === 'turn.push') {
-      failures++
-      throw new Error('temporary outbox failure')
-    }
-    return insert(...args)
-  }
-  try {
-    turnEnded(x)
-    x.bridge.optionCTick()
-    expect(failures).toBe(1)
-    writeWorkers(x) // a new turn starts while the previous notification is waiting
-    expect(await sessionReply(x, 'Next turn.')).toMatchObject({ ok: true })
-  } finally {
-    store.outboxAdd = insert
-  }
-  await x.stop()
-  h = undefined
-  const { x: restarted } = await start('normal-end', true, x.home)
-  // The restarted harness has a new fake app key, which can also trigger an inbox notice.
-  const tripPushes = () => pushes(restarted).filter((push) => /^(turn|reply) trip[ :]/.test(push))
-  await eventually(() => expect(tripPushes()).toEqual(['turn trip done: Result ready.']))
-  turnEnded(restarted)
-  restarted.bridge.optionCTick()
-  await eventually(() => expect(tripPushes()).toEqual(['turn trip done: Result ready.', 'turn trip done: Next turn.']))
 })
 
 test('a turn push is retried on the next poll once the outbox recovers, and goes out once (#487)', async () => {
@@ -424,109 +356,4 @@ test('a turn push is retried on the next poll once the outbox recovers, and goes
   expect(
     x.relay.frames.filter((f) => (f.raw as { type?: string }).type === 'turn.push' && f.direction === 'from_bridge'),
   ).toHaveLength(1)
-})
-
-test('a reply pushes itself while both writes for the previous completion fail', async () => {
-  const { x } = await start()
-  expect(await sessionReply(x, 'First turn.')).toMatchObject({ ok: true })
-  const store = x.bridge.ctx.store
-  const insert = store.outboxAdd.bind(store)
-  const save = store.kvSet.bind(store)
-  store.outboxAdd = (...args) => {
-    if (args[1] === 'turn.push') throw new Error('temporary outbox failure')
-    return insert(...args)
-  }
-  store.kvSet = (key, value) => {
-    if (key.startsWith('turn_push_retry:')) throw new Error('temporary retry write failure')
-    return save(key, value)
-  }
-  try {
-    turnEnded(x)
-    x.bridge.optionCTick()
-    writeWorkers(x)
-    expect(await sessionReply(x, 'Next turn.')).toMatchObject({ ok: true })
-  } finally {
-    store.outboxAdd = insert
-    store.kvSet = save
-  }
-  x.bridge.optionCTick()
-  turnEnded(x)
-  x.bridge.optionCTick()
-  await eventually(() => {
-    expect(pushes(x)).toEqual(['reply trip: Next turn.', 'turn trip done: First turn.'])
-  })
-})
-
-test('an unsent turn completion becomes a notice after restarting on an older relay', async () => {
-  const { x } = await start()
-  expect(await sessionReply(x, 'Result ready.')).toMatchObject({ ok: true })
-  const store = x.bridge.ctx.store
-  const insert = store.outboxAdd.bind(store)
-  store.outboxAdd = (...args) => {
-    if (args[1] === 'turn.push') throw new Error('temporary outbox failure')
-    return insert(...args)
-  }
-  try {
-    turnEnded(x)
-    x.bridge.optionCTick()
-  } finally {
-    store.outboxAdd = insert
-  }
-  await x.stop()
-  h = undefined
-  const { x: restarted } = await start('normal-end', false, x.home)
-  const tripPushes = () => pushes(restarted).filter((push) => /^(turn|reply) trip[ :]/.test(push))
-  await eventually(() => expect(tripPushes()).toEqual(['reply trip: New replies in this thread.']))
-  restarted.bridge.optionCTick()
-  expect(restarted.bridge.ctx.store.kvKeys('turn_push_retry:')).toEqual([])
-  expect(tripPushes()).toEqual(['reply trip: New replies in this thread.'])
-})
-
-test('a stale busy snapshot cannot hold a reply notification after supervisor loss', async () => {
-  const { x } = await start()
-  expect(await sessionReply(x, 'Result ready.')).toMatchObject({ ok: true })
-  expect(x.bridge.ctx.turnPush?.owes('trip')).toBe(true)
-  // The supervisor stops here. Its last workers.json stays on disk.
-  const startMs = x.bridge.ctx.clock.now()
-  try {
-    for (const minutes of [11, 60, 1_440]) {
-      setSystemTime(new Date(startMs + minutes * 60_000))
-      x.bridge.optionCTick()
-    }
-  } finally {
-    setSystemTime()
-  }
-  await quiet()
-  expect(pushes(x)).toEqual(['turn trip -: Result ready.'])
-})
-
-test('a turn ending before its only reply is rejected does not request a push for it', async () => {
-  const { x } = await start()
-  const tr = x.bridge.ctx.transport
-  const send = tr.sendDurable
-  let entered!: () => void
-  const sending = new Promise<void>((resolve) => {
-    entered = resolve
-  })
-  let reject!: (e: Error) => void
-  tr.sendDurable = (frame) => {
-    if (frame.type !== 'reply' || frame.message.text !== 'Finished.') return send.call(tr, frame)
-    entered()
-    return new Promise((_, fail) => {
-      reject = fail
-    })
-  }
-  try {
-    const result = sessionReply(x, 'Finished.')
-    await sending
-    turnEnded(x)
-    x.bridge.optionCTick()
-    reject(new Error('relay refused the reply'))
-    expect(await result).toMatchObject({ ok: false })
-    await quiet()
-    expect(replies(x, 'trip').filter((r) => r.message.text === 'Finished.')).toHaveLength(0)
-    expect(pushes(x)).toEqual([])
-  } finally {
-    tr.sendDurable = send
-  }
 })

@@ -7,13 +7,12 @@
 // relay's, never the message's. A page the relay no longer has says so (without the message's title). A version that is no
 // longer the current one says this message is about an older one; the card still shows the current page, inline and full screen, in the
 // sandboxed frame the relay serves at /p/<id>/frame (an opaque origin, no network), with Open in new tab (/p/<id>, the relay's
-// wrapper) and Download (/p/<id>/download, only where the relay has that route). The drawing is HtmlFrameCard, the same card a reply's .html file gets. Share stays
-// off until coworker sign-in exists (phase 3).
+// wrapper) and Download (/p/<id>/download, only where the relay has that route). The drawing is HtmlFrameCard, the same card a reply's .html file gets. There is
+// no Share button until sharing exists.
 import type { PageInfoT, PageRefT } from '@talos-app/protocol'
 import { useCallback, useEffect, useState } from 'react'
 import { useTalos, useTalosClient } from '../../lib/client.ts'
 import { cn } from '../../ui/cn.ts'
-import { Button } from '../../ui/index.ts'
 import { HtmlFrameCard } from './HtmlFrameCard.tsx'
 import {
   fetchPage,
@@ -32,8 +31,6 @@ export const PAGE_CARD_TEXT = {
   version: (kept: number, newest: boolean) =>
     `${newest ? 'Newest version' : 'Earlier version restored'} \u00b7 ${kept} kept`,
   older: 'This message is about an older version. The card shows the current one.',
-  share: 'Share',
-  shareLater: 'Coworker sharing comes later.',
   noDownload: 'Downloading this page needs a relay update.',
 } as const
 
@@ -117,7 +114,6 @@ function Card({
 }) {
   const downloadable = useDownloadable(page.id)
   const older = version !== page.current
-  const shareId = `share-later-${page.id}`
   return (
     <article
       aria-label={`${PAGE_CARD_TEXT.kicker}: ${page.title}`}
@@ -154,14 +150,6 @@ function Card({
           {PAGE_CARD_TEXT.older}
         </p>
       )}
-      <div className="flex flex-wrap items-center gap-2">
-        <Button variant="outline" disabled aria-describedby={shareId}>
-          {PAGE_CARD_TEXT.share}
-        </Button>
-        <span id={shareId} className="text-xs text-text-2">
-          {PAGE_CARD_TEXT.shareLater}
-        </span>
-      </div>
     </article>
   )
 }

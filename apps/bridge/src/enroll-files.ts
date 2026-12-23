@@ -3,7 +3,10 @@
 //   <code_id>.json          {code, label, created_at, expires_at}     written by `talos-app enroll`
 //   <code_id>.confirm.json  {device_id, name, fingerprint, ...}       written by the live bridge on device.enrolled
 //   <code_id>.answer.json   {yes, device_id}                                   written by the CLI after the y/N prompt
-import { readdirSync } from 'node:fs'
+//   <code_id>.again.json    {device_id, at}   written by the live bridge when a device it already pinned used the code, or when a
+//                                             question is closed because its device got paired by another code: a waiting CLI
+//                                             says so. It only picks words; it pins nothing.
+import { existsSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import type { JwkP256T } from '@talos-app/protocol'
 import { readJsonFile, removeFile, writeJsonAtomic } from './fsutil.ts'
@@ -19,6 +22,7 @@ export type ConfirmFile = {
   pubkey_jwk: JwkP256T
   created_at: string
 }
+export type AgainFile = { device_id: string; at: string }
 /** The CLI binds the answer to the device whose fingerprint the owner saw; the bridge pins only a matching `device_id`
  * (an answer without one is accepted only because a second enrollment on a code withdraws the confirm and answer). */
 export type AnswerFile = { yes: boolean; device_id?: string }
@@ -53,15 +57,59 @@ export class EnrollFiles {
     const a = readJsonFile<AnswerFile>(this.file(codeId, '.answer'))
     return a && typeof a.yes === 'boolean' ? a : undefined
   }
+  writeAgain(codeId: string, a: AgainFile) {
+    writeJsonAtomic(this.file(codeId, '.again'), a, 0o600)
+  }
+  readAgain(codeId: string): AgainFile | undefined {
+    const a = readJsonFile<AgainFile>(this.file(codeId, '.again'))
+    return a && typeof a.device_id === 'string' ? a : undefined
+  }
+  /** Removes the `.again` notes no waiting CLI can still want (a code is waited on for ten minutes). */
+  sweepAgain(now: number) {
+    for (const codeId of this.idsOf(/^([0-9a-f]{16})\.again\.json$/)) {
+      const at = Date.parse(this.readAgain(codeId)?.at ?? '')
+      if (!(Math.abs(now - at) <= PENDING_KEEP_MS)) removeFile(this.file(codeId, '.again'))
+    }
+  }
   removeAll(codeId: string) {
     for (const s of ['', '.confirm', '.answer']) removeFile(this.file(codeId, s))
   }
 
+  /**
+   * The program that made this code was cancelled or ended, or its time ran out. An answer already given stands. An open question is
+   * answered no, so the live bridge tells the device. Otherwise only the code's own file goes: the bridge may be writing the question
+   * for a device that came this very moment, and a question left without its code (`orphans`) is how the bridge knows to refuse it.
+   */
+  cancel(codeId: string) {
+    if (this.readAnswer(codeId)) return
+    const c = this.readConfirm(codeId)
+    try {
+      if (c) return this.writeAnswer(codeId, { yes: false, device_id: c.device_id })
+    } catch {
+      // a no that cannot be written (a full disk): without its code the question is refused just the same
+    }
+    removeFile(this.file(codeId))
+  }
+
+  /** Code ids with a question or an answer but no code file: the code is gone, so nothing may be pinned from them. */
+  orphans(): string[] {
+    try {
+      const ids = readdirSync(this.dir).map((f) => /^([0-9a-f]{16})\.(?:confirm|answer)\.json$/.exec(f)?.[1])
+      return [...new Set(ids)].filter((id): id is string => id !== undefined && !existsSync(this.file(id)))
+    } catch {
+      return []
+    }
+  }
+
   /** Every code id that has a pending file. */
   codeIds(): string[] {
+    return this.idsOf(/^([0-9a-f]{16})\.json$/)
+  }
+
+  private idsOf(name: RegExp): string[] {
     try {
       return readdirSync(this.dir)
-        .map((f) => /^([0-9a-f]{16})\.json$/.exec(f)?.[1])
+        .map((f) => name.exec(f)?.[1])
         .filter((x): x is string => Boolean(x))
     } catch {
       return []

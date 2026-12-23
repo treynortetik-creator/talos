@@ -78,7 +78,7 @@ final class AddRelayViewController: UIViewController, AVCaptureMetadataOutputObj
         handled = false
         pending = nil
         reset(title: "Add your Talos server")
-        content.addArrangedSubview(label("On your Mac, open Terminal and run talos-app enroll --label phone. Then scan the QR code it prints.", style: .body, color: .secondaryLabel))
+        content.addArrangedSubview(label("On your Mac, click Talos in the menu bar, choose Mac Permissions & Startup, then Phone & Mac, and press Connect a phone. Then scan the code it shows.", style: .body, color: .secondaryLabel))
         cameraBox.backgroundColor = .secondarySystemBackground
         cameraBox.layer.cornerRadius = 16
         cameraBox.clipsToBounds = true

@@ -22,8 +22,8 @@ amount of plumbing that makes scheduled Claude runs boring and reliable:
 - **Runs once.** An atomic claim (`mkdir`) plus a done-marker per job per day. A live interactive
   session, the launchd runner and a manual "Run now" can all race; exactly one wins.
 - **Catches up.** Each job has a catch-up window. Asleep at 09:00, awake at 09:40: it still runs.
-- **Lets a live session go first.** The headless runner waits a grace period (default 10 minutes)
-  so an interactive session that armed its own timer can take the job with full context.
+- **Lets a live session go first.** For an `in_session` job the headless runner waits a grace period (default 10 minutes)
+  so an interactive session that armed its own timer can take the job with full context. A background-only job does not wait.
 - **Cannot hang forever.** A watchdog kills a run after 40 minutes (configurable).
 - **Tells you when it fails.** A pluggable `notify` command (Telegram, a macOS banner, anything).
 - **One-shot jobs.** "Remind me at 15:00" runs once, then switches itself off.
@@ -85,7 +85,7 @@ You need macOS and a Claude Code CLI that is already logged in (run `claude` onc
    Claude wrote is `~/.chronos/state/reports/hello-<date>.md` and the full run log is
    `~/.chronos/logs/hello-<date>-<HHMM>.log`. The UI shows both under **Runs**.
 
-From then on launchd runs it every day shortly after 09:00 (the 10 minute grace period plus up to one 5 minute tick).
+From then on launchd runs it every day shortly after 09:00 (at the next 5 minute tick).
 A second `chronos run hello` on the same day is refused ("This job already ran today") unless you add `--again`.
 
 ## Features
@@ -186,7 +186,10 @@ Two mitigations, both used here:
 
 1. **Install outside those folders.** If you run `install.sh` from a checkout under Desktop, Documents
    or Downloads, it automatically copies the runtime to `~/.local/share/chronos` and points the plists
-   there (re-run it after `git pull` to refresh the copy). `--no-copy` overrides this.
+   there (re-run it after `git pull` to refresh the copy). `--no-copy` overrides this. It only replaces a
+   copy it made itself: a link, a git checkout or any other folder at that path is left alone, and the
+   installer stops and says what is there. So is a copy with a git checkout inside it. `./uninstall.sh --purge`
+   keeps such a folder too, and any file you put beside the copied folders.
 2. **A bash wrapper.** The UI plist starts `/bin/bash -c 'exec "$0" "$1"' python3 server.py` rather than Python
    directly. In the author's setup bash was permitted where the system Python was not. If your UI log
    (`~/.chronos/logs/ui.err`) shows `PermissionError`, use `--copy`.
@@ -242,7 +245,7 @@ A JSON list of objects:
 | `times` | list of `"HH:MM"` | Optional. Several fire times a day instead of one, see [Several times a day](#several-times-a-day). A job has `time` or `times`, never two different schedules. |
 | `meta` | object | Optional. Opaque JSON a client keeps on the job (at most 4 KiB as canonical JSON). Chronos never reads it, but an edit to it holds the job for approval like a prompt edit. |
 | `days` | string | `daily`, `weekdays`, a list like `mon,wed,fri`, or `dom:1,15` (days of month). |
-| `once` | `"YYYY-MM-DDTHH:MM"` or `null` | Makes it a one-shot. `time` and `days` are then ignored. The job disables itself after a successful run. |
+| `once` | `"YYYY-MM-DDTHH:MM"` or `null` | Makes it a one-shot. `time` and `days` are then ignored. The job disables itself after a successful run. Moved (in the app, the web page or the API) to a later time the same day, it runs again at that time; a time that already ran never does. |
 | `catchup_min` | int 15-1440 | How long after the fire time Chronos may still start it. Default 180. |
 | `enabled` | bool | Only `true` jobs run. |
 | `in_session` | bool | Also arm in an interactive session (needs the optional hook). |
@@ -281,7 +284,9 @@ plain `time` keeps the date as its key, exactly as before.
   never uses up a slot. It shows as `running` in the snapshot and the UI, refuses to start while another run of the job is live, and a successful one
   settles the job's stalled slot markers once it has finished (not when it starts, so a failed Run now leaves the stall as it was): a stalled slot whose
   window is still open counts as run, so the tick does not run it again straight after; an older one is just cleared. A failed slot marker is run history and stays.
-- Switching a job between `time` and `times` the same day does not run it twice: the first slot counts as done when the date key ran, and a plain job
+- Switching a job between `time` and `times` the same day does not run it twice: when the date key ran, every slot whose time had come when that run ended
+  counts as done (a 17:00 job that ran, then given 09:00 as well, does not run 17:00 again) and a later slot still runs, also when it is the first of the
+  list. The end is the file date of the `ran-` marker; when that is not from that day or the next (a restored folder), only the first slot counts as done. A plain job
   counts as done when the slot of its own time ran. `chronos done <id>` with no key closes the run that is going, else the latest slot that has started.
 - `chronos claim <id> <key>`, `chronos done <id> [key]`, `chronos release <id> [key]` take the slot key; without one a job with `times` uses its current slot.
 - A job with `times` cannot be armed as one in-session timer: the SessionStart hook skips it, and the API refuses `runner: session` for it unless
@@ -296,7 +301,7 @@ plain `time` keeps the date as its key, exactly as before.
 - The API `when` for it is `{"type": "times", "days": "weekdays", "times": ["09:45", "12:15"]}`. `chronos api version` lists `"features": ["times", "meta", "memory"]`
   so a client can tell whether this install understands them.
 
-A job is **due** when it is enabled, scheduled today, past `time + grace_min`, inside `catchup_min`, not
+A job is **due** when it is enabled, scheduled today, past its `time` (plus `grace_min` when it is `in_session`), inside `catchup_min`, not
 paused, has a `prompt.md` (a command job needs none), and has no `ran-`, `claim-` or `failed-` marker for the day. Event runs use their own `claim-<id>-<date>-<hash>` and
 `ran-<id>-<date>-<hash>` markers and never touch the clock run's. A failed day is
 not retried automatically; press Run now (or delete `failed-<id>-<date>`).
@@ -367,7 +372,7 @@ it never falls back to the defaults.
 | `workspace` | `~/chronos-workspace` | Directory headless runs start in. Point it at your code. |
 | `state_dir` | `~/.chronos/state` | Done-markers, claims, `reports/`, `notices/`. |
 | `logs_dir` | `~/.chronos/logs` | One log per run, plus `chronos.log`. |
-| `home_dir` | `~/.chronos` | `PAUSED`, `paused-jobs/`, heartbeat, `ui-token`, `history/`, `runs.jsonl`, `trigger-state/`, `hook-secrets/`, `headless.blocked`. |
+| `home_dir` | `~/.chronos` | `PAUSED`, `paused-jobs/`, `pauses.json` (your last week's ended pauses), heartbeat, `ui-token`, `history/`, `runs.jsonl`, `trigger-state/`, `hook-secrets/`, `headless.blocked`. |
 | `jobs_file` | `~/.config/chronos/jobs.json` | The schedule. |
 | `jobs_dir` | `~/.config/chronos/jobs` | `<id>/prompt.md` folders. |
 | `ui_port` | `4747` | Web UI port (127.0.0.1). |
@@ -377,7 +382,7 @@ it never falls back to the defaults.
 | `disable_plugins` | telegram + imessage official plugins | Plugins turned off in the child (the 409 fix). |
 | `notify` | `""` | Command run as `<notify> "<message>"`. Empty means no notifications. |
 | `timeout_min` | `40` | Watchdog limit per run. Keep it below `stale_claim_min`. |
-| `grace_min` | `10` | Delay before the headless runner takes a job. |
+| `grace_min` | `10` | Delay before the headless runner takes an `in_session` job, so a live session can go first. Background-only jobs and one-shots do not wait. |
 | `stale_claim_min` | `45` | A claim older than this belongs to a run that died and is swept. |
 | `require_marker` | `false` | Count a run only if the job wrote the done-marker. |
 | `path` | `~/.local/bin`, `/opt/homebrew/bin`, `/usr/local/bin` | Prepended to `PATH` for runs (launchd's PATH is minimal). |
@@ -518,8 +523,8 @@ echo '{"scope": {"id": "daily-digest"}, "paused": true}' | chronos api pause
 | Verb | In | Out |
 |---|---|---|
 | `version` | none | `api` (the major; the same major is compatible), `chronos`, `session_runner`, `approval_required`, `features` (`times`, `meta`, `memory`) |
-| `snapshot` | none | `tz`, `as_of`, `session_runner`, `approval_required`, `paused_all`, `session_beat_age_s`, `tick_age_s`, `schedules[]`. Each schedule has `ds` (the day Chronos is showing: today, or yesterday while yesterday's window is open) and `date_key` (the date its claim and markers are stored under: always equal to `ds` for a recurring job, including after midnight while yesterday's window is open; for a one-shot, the date it was set for, even when that is not today or has passed) |
-| `detail <id>` | none | `schedule`, `prompt` (at most 64 KiB, `prompt_truncated`), `guard`, `next_runs`, `runs` (the 20 most recent, newest first: `run_id`, `ds`, `status`, `runner`, `trigger`, `started_at`, `ended_at`, `duration_s`, `has_report`; a day with only a failed/stalled marker has `run_id: null`) |
+| `snapshot` | none | `tz`, `as_of`, `session_runner`, `approval_required`, `paused_all`, `session_beat_age_s`, `tick_age_s`, `misses[]` (`id`, `ds`, `quiet`: each job's latest miss, today's or that of its last scheduled day in the two days before; `quiet` when nobody expected the run: the job was paused or held when the window closed, or changed since), `schedules[]`. Each schedule has `ds` (the day Chronos is showing: today, or yesterday while yesterday's window is open) and `date_key` (the date its claim and markers are stored under: always equal to `ds` for a recurring job, including after midnight while yesterday's window is open; for a one-shot, the date it was set for, even when that is not today or has passed) |
+| `detail <id>` | none | `schedule`, `prompt` (at most 64 KiB, `prompt_truncated`), `guard` (at most 16 KiB), `guard_truncated` (`true` when the guard was cut; `false` when one of that length was not; otherwise left out), `next_runs`, `runs` (the 20 most recent, newest first: `run_id`, `ds`, `status`, `runner`, `trigger`, `started_at`, `ended_at`, `duration_s`, `has_report`; a day with only a failed/stalled marker has `run_id: null`); for a job with event triggers also `triggers` (as the trigger pass reads them, at most 100; one it would refuse is `{"type": "unreadable"}`) |
 | `validate` | a change (below) | `ok`, `normalized`, `preview` (`when_text`, `next_runs`, `tz`), `expected_etag`. Never writes |
 | `apply` | `{"change": ..., "expected_etag": ...}` | `{"ok": true, "etag": ...}` |
 | `pause` | `{"scope": "all" \| {"id": ...}, "paused": true\|false}` | the new pause state |
@@ -537,7 +542,7 @@ echo '{"scope": {"id": "daily-digest"}, "paused": true}' | chronos api pause
 
 | Verb | In | Out |
 |---|---|---|
-| `claim <id>` | `{run_id, ds, fire_at, manual, again, runner, bridge_instance}` | `{"ok": true, run_id, ds}` or `{"ok": false, "reason": already_done \| running_elsewhere \| not_due \| window_passed \| held \| paused \| failed_today}`. Writes the claim's sibling `claim-<id>-<ds>.owner.json`. `manual` (Run now) skips the window and clears `failed-`/`stalled-` (and `ran-` with `again`) |
+| `claim <id>` | `{run_id, ds, fire_at, manual, again, runner, bridge_instance}` | `{"ok": true, run_id, ds}` or `{"ok": false, "reason": already_done \| running_elsewhere \| not_due \| window_passed \| held \| paused \| failed_today}`. Writes the claim's sibling `claim-<id>-<ds>.owner.json`. `manual` (Run now) skips the window and clears `failed-`/`stalled-` (and `ran-` with `again`). With no `ds`, a Run now just after midnight goes under yesterday's date (when that day was scheduled and today's fire is more than 12 hours away), so it never uses up tonight's run. It is refused (`running_elsewhere`) while any run of the job is going, also a session run older than `stale_claim_min` |
 | `finish <id>` | `{run_id, status: ok\|failed\|timed_out\|session_ended, report}` | `{"ok": true}` or `{"ok": false, "reason": "not_owner" \| "late"}`. Writes `reports/<id>-<ds>-<run_id>.md` and keeps `reports/<id>-<ds>.md` as a copy of the latest |
 | `orphans --bridge-instance <x>` | none | `orphans[]` of `{id, ds, run_id}`: session claims owned by another instance |
 | `start <id>` | `{"again": bool}` | run now in the background: `{"ok": true, run_id, ds}` or `{"ok": false, code: already_running\|headless_blocked\|held\|schedule_invalid, message}` |
@@ -554,7 +559,7 @@ session notifies once per `(id, ds)`, with `CHRONOS_JOB` exported. Each run keep
 
 **Errors** are `{"error": {"code": "...", "message": "...", "fields": [{"path": "...", "message": "..."}]}}` with exit 1. Codes:
 `schedule_invalid` (the `fields` say which input), `schedule_conflict` (stale etag, the id already exists), `not_found`,
-`both_jobs_remain`, `bad_request`, `unknown_verb`. `report` returns `not_found` for an unknown job, run or date, or a run with no stored report, and `bad_request` for a malformed id, date or flag.
+`both_jobs_remain`, `bad_request`, `unknown_verb`, `delete_failed` (the job's folder could not be archived or `jobs.json` could not be written; the message says why). `report` returns `not_found` for an unknown job, run or date, or a run with no stored report, and `bad_request` for a malformed id, date or flag.
 
 **Times.** Every instant is RFC 3339 with an offset (`2026-07-15T09:00:00-04:00`), and `tz` is an IANA zone name: `$TZ` if it
 names one, otherwise the zone `/etc/localtime` points at. A local time that does not exist (spring forward) fires at the next
@@ -591,9 +596,10 @@ command, restricted, allowed tools, model, `in_session`, `headless`, prompt, gua
 ### Approval and `approval_required`
 
 Every save through the single writer, including each save in the web UI (it is token-gated, at your Mac), writes
-`<state_dir>/approved/<id>.json` (mode 0600): `{content_hash, prompt, guard, permissions, allowed_tools, approved_at, via}`, with `via` one of `api_apply`,
+`<state_dir>/approved/<id>.json` (mode 0600): `{content_hash, prompt, guard, permissions, allowed_tools, triggers_count, approved_at, via}`, with `via` one of `api_apply`,
 `ui`, `adopt`, `migrate`. `permissions` (`command`, `restricted` or `full`) and `allowed_tools` are the mode and tools as approved, so a
-review can show what an outside edit added; a record written before they were kept has neither, which means "tools unknown". `snapshot` reports `changed_outside: true` for a job whose files no longer match that record, or that
+review can show what an outside edit added; a record written before they were kept has neither, which means "tools unknown". `triggers_count` is
+there only when the approved job had event triggers, so a review can say that the last one was removed. `snapshot` reports `changed_outside: true` for a job whose files no longer match that record, or that
 has none.
 
 With `approval_required: false` (the default) that is information only: a hand-written job, or a hand-edited `prompt.md`, runs
@@ -716,7 +722,7 @@ real `claude`: the CLI is replaced by `tests/fake-claude.sh`.
 
 - The background tick is launchd. The scripts use `/bin/bash` 3.2-compatible syntax.
 - Needs a logged-in Claude Code CLI. Chronos does not manage authentication.
-- The tick runs every 5 minutes, so jobs start up to 5 minutes (plus the grace period) after their time.
+- The tick runs every 5 minutes, so jobs start up to 5 minutes after their time (plus the grace period for an `in_session` job).
 - A sleeping laptop runs nothing; catch-up windows cover the gap after wake, not a day-long absence.
 - One run per fire time. A job that should run several times a day lists them in `times` (see [Several times a day](#several-times-a-day)); there is no "every N minutes".
 - Success is judged by marker or exit code, not by reading Claude's answer. (Event runs also fail on an error result.)

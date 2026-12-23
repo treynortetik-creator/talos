@@ -5,6 +5,15 @@ import type { ErrorCodeT } from './errors.ts'
 import { argsWellFormed, checkControlFresh } from './session.ts'
 import { type AgentsSnapshotT, stoppableAgentRow } from './session-agents.ts'
 
+/**
+ * SDK Main is idle, but a command the host moved to the background (#1660) still runs. The session state then says busy with this turn id
+ * (`moved:` and the host's epoch, 42 of the 64 characters), so an older app shows its working line and Stop, and sends the id back as it
+ * would a turn's. A newer app reads the prefix and says "Still working on it" instead of the agent's name.
+ */
+export const MOVED_TURN_PREFIX = 'moved:'
+export const movedTurnId = (epoch: string): string => `${MOVED_TURN_PREFIX}${epoch}`
+export const isMovedTurnId = (id: string | undefined): boolean => id?.startsWith(MOVED_TURN_PREFIX) === true
+
 type Fail = { ok: false; code: ErrorCodeT; message: string }
 const fail = (code: ErrorCodeT, message: string): Fail => ({ ok: false, code, message })
 

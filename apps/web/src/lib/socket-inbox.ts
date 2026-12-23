@@ -27,6 +27,32 @@ export function createSocketInbox(c: SocketCtx) {
       ),
     }))
   }
+  /**
+   * A frame from the relay just set this item's state. While a change made here is still unanswered, the relay will hold
+   * that change after whatever the frame says (a catch-up replays older changes, this device's own among them), so it goes
+   * back on the row. What the frame said is what a refusal goes back to.
+   */
+  function keepQueuedInbox(
+    eventId: string,
+    theirs: { state?: InboxItemT['state']; snooze_until?: string },
+    seq: number | undefined,
+  ) {
+    const patch = c.inboxQueue.get(eventId)
+    if (!patch) return
+    if (theirs.state)
+      c.inboxBefore.set(eventId, {
+        state: theirs.state,
+        ...(theirs.snooze_until ? { snooze_until: theirs.snooze_until } : {}),
+        ...(seq !== undefined ? { seq } : {}),
+      })
+    applyInboxPatch(eventId, patch)
+    if (theirs.state) recordState(eventId, patch.state)
+  }
+  /** Sets the Done view's record of an item's state. An item no relay frame has spoken of has none, and gets none here. */
+  function recordState(eventId: string, state: InboxItemT['state'] | undefined) {
+    if (state && ownValue(store.getState().inboxStates, eventId) !== undefined)
+      set((s) => ({ inboxStates: { ...s.inboxStates, [eventId]: state } }))
+  }
   const refreshUnlisted = createInboxRefresh(c)
   /**
    * Saves the queue so a change made offline survives a closed tab. A save the storage refuses is not forgotten: the queue
@@ -81,13 +107,15 @@ export function createSocketInbox(c: SocketCtx) {
     }
   }
   /**
-   * Puts a row back to what it held before a change the relay refused. Only while the row still shows that change: one
-   * that another device (or the Mac) has moved on since is left alone. After a reload the earlier state is not known,
-   * and the row then waits for the next inbox load to correct it.
+   * Puts a row (and the Done view's record) back to what the relay holds, under a change made here that does not stand:
+   * refused, or taken and then replaced by a newer change from another device. Only while the row still shows that
+   * change: one that another device (or the Mac) has moved on since is left alone. After a reload the earlier state is
+   * not known until a frame says it, and the row then waits for the next inbox load to correct it.
    */
   function takeBack(eventId: string, patch: InboxPatch) {
     const before = c.inboxBefore.get(eventId)
     if (!before) return
+    recordState(eventId, before.state)
     set((st) => ({
       inbox: st.inbox.map((i): InboxItemT => {
         if (i.id !== eventId) return i
@@ -102,11 +130,11 @@ export function createSocketInbox(c: SocketCtx) {
    * The relay answered a queued change. `retry`: it could not save it (worth another try), so the change stays queued
    * and goes out at the next flush. `refused`: it will never apply, so it leaves the queue and the row goes back.
    */
-  function inboxSettled(frameId: string, outcome: InboxOutcome = 'acked'): boolean {
+  function inboxSettled(frameId: string, outcome: InboxOutcome = 'acked', seq?: number): boolean {
     const f = inboxInFlight.get(frameId)
     if (!f) return false
     inboxInFlight.delete(frameId)
-    settle(f, outcome)
+    settle(f, outcome, seq)
     // A socket kept open for its answers closes once the last one is in.
     if (f.sock !== c.ws && !onWire(f.sock)) {
       const timer = graceTimers.get(f.sock)
@@ -116,22 +144,31 @@ export function createSocketInbox(c: SocketCtx) {
     }
     return true
   }
-  function settle(f: { eventId: string; patch: InboxPatch; sock: WebSocket | null }, outcome: InboxOutcome) {
+  function settle(
+    f: { eventId: string; patch: InboxPatch; sock: WebSocket | null },
+    outcome: InboxOutcome,
+    seq: number | undefined,
+  ) {
     if (outcome === 'retry') {
       // Came on a socket let go of: the current one skipped it while it was on the wire there, so it goes out now. On the
       // current socket it waits for the next connection, not a resend loop.
       if (f.sock !== c.ws) flushInbox()
       return
     }
+    // An ack that arrives late on a socket let go of: the current one may already have brought a change the relay stored
+    // after it. (On the current socket frames come in the relay's order, so an ack there is always the newest word.)
+    const held = c.inboxBefore.get(f.eventId)?.seq
+    const replaced = f.sock !== c.ws && outcome === 'acked' && held !== undefined && seq !== undefined && held > seq
     // Only the change that was sent leaves the queue: a newer one for the same item stays.
     const newest = c.inboxQueue.get(f.eventId) === f.patch
     if (newest) {
       c.inboxQueue.delete(f.eventId)
       c.inboxSettledIds.add(f.eventId)
       void saveInboxQueue()
-      if (outcome === 'refused') takeBack(f.eventId, f.patch)
+      if (outcome === 'refused' || replaced) takeBack(f.eventId, f.patch)
+      else recordState(f.eventId, f.patch.state)
       c.inboxBefore.delete(f.eventId)
-    } else if (outcome === 'acked') {
+    } else if (outcome === 'acked' && !replaced) {
       // A newer change waits on top of this one. The relay now holds this one, so that is what a refusal goes back to.
       const before = c.inboxBefore.get(f.eventId)
       if (before)
@@ -142,6 +179,7 @@ export function createSocketInbox(c: SocketCtx) {
             : before.snooze_until
               ? { snooze_until: before.snooze_until }
               : {}),
+          ...(seq !== undefined ? { seq } : {}),
         })
     }
   }
@@ -189,7 +227,8 @@ export function createSocketInbox(c: SocketCtx) {
     if (frame.type !== 'ack' && frame.type !== 'error') return
     const ref = frame.ref
     if (typeof ref !== 'string' || inboxInFlight.get(ref)?.sock !== sock) return
-    inboxSettled(ref, frame.type === 'ack' ? 'acked' : frame.code === 'internal' ? 'retry' : 'refused')
+    if (frame.type === 'ack') inboxSettled(ref, 'acked', frame.seq)
+    else inboxSettled(ref, frame.code === 'internal' ? 'retry' : 'refused')
   }
   /**
    * `sock` is no longer the current socket. What was sent on it stays on the wire until it closes: frames the relay sent
@@ -218,9 +257,44 @@ export function createSocketInbox(c: SocketCtx) {
    */
   function flushReads() {
     if (!c.canSend() || !store.getState().devicePinned) return
-    for (const [threadId, q] of c.readQueue) c.send({ type: 'thread.read', thread_id: threadId, up_to_seq: q.upTo })
+    for (const [threadId, q] of c.readQueue) {
+      c.send({ type: 'thread.read', thread_id: threadId, up_to_seq: q.upTo })
+      // Kept until the relay is known to have it. Without its mark (an older relay), or with one already there, a later
+      // `ready` could not tell a lost mark from one that arrived.
+      if (q.known !== undefined && q.upTo > q.known)
+        c.readSent.push({ threadId, upTo: q.upTo, cleared: q.cleared, known: q.known, at: now() })
+    }
     c.readQueue.clear()
     flushDone(c)
+  }
+  function readsHeard(sentAt: number) {
+    if (c.readSent.length > 0) c.readSent = c.readSent.filter((r) => r.at >= sentAt)
+  }
+  function forgetSentReads(threadId: string) {
+    c.readSent = c.readSent.filter((r) => r.threadId !== threadId)
+  }
+  /**
+   * Marks written to the last socket that may have died with it. The `ready` says how far the relay got: the marks past that
+   * go back in front of the ones still waiting, if the first of them was made on the very mark the relay holds. Anything
+   * else means another device spoke, and they are dropped (`readsOnReady` has the reasons).
+   */
+  function requeueLostReads(marks: Record<string, number>) {
+    const lost = new Map<string, typeof c.readSent>()
+    for (const r of c.readSent) {
+      if (r.upTo <= (ownValue(marks, r.threadId) ?? 0)) continue
+      lost.set(r.threadId, [...(lost.get(r.threadId) ?? []), r])
+    }
+    c.readSent = []
+    for (const [threadId, rows] of lost) {
+      const known = ownValue(marks, threadId) ?? 0
+      if (rows[0]?.known !== known) continue
+      const q = c.readQueue.get(threadId)
+      c.readQueue.set(threadId, {
+        upTo: Math.max(q?.upTo ?? 0, ...rows.map((r) => r.upTo)),
+        cleared: rows.reduce((n, r) => n + r.cleared, q?.cleared ?? 0),
+        known,
+      })
+    }
   }
   /**
    * The owner read `threadId` up to `upTo`, which cleared `cleared` unread here. `known` is the relay's mark for the
@@ -255,6 +329,7 @@ export function createSocketInbox(c: SocketCtx) {
   function readsOnReady(frame: FrameOf<'ready'>) {
     // An unpinned device gets the handshake part of `ready` only (no counts, no marks): nothing to square yet.
     if (!store.getState().devicePinned) return
+    if (frame.read_upto) requeueLostReads(frame.read_upto)
     for (const [threadId, q] of [...c.readQueue]) {
       const held = frame.read_upto ? (ownValue(frame.read_upto, threadId) ?? 0) : undefined
       if (held !== undefined && held !== (q.known ?? 0)) {
@@ -273,6 +348,7 @@ export function createSocketInbox(c: SocketCtx) {
   }
 
   c.applyInboxPatch = applyInboxPatch
+  c.keepQueuedInbox = keepQueuedInbox
   c.refreshUnlisted = refreshUnlisted
   c.flushInbox = flushInbox
   c.inboxSettled = inboxSettled
@@ -284,5 +360,7 @@ export function createSocketInbox(c: SocketCtx) {
   c.saveInboxQueue = saveInboxQueue
   c.queueRead = queueRead
   c.flushReads = flushReads
+  c.readsHeard = readsHeard
+  c.forgetSentReads = forgetSentReads
   c.readsOnReady = readsOnReady
 }

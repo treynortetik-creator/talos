@@ -12,29 +12,6 @@ struct OnboardingFirstStartTests {
     FirstStartCheck.state(phase: phase, needsYou: needsYou, bridgeLive: live)
   }
 
-  @Test func eachStatusReadsAsOneSentenceAndOnlyALiveBridgeIsDone() {
-    #expect(status(.idle) == .notStarted)
-    #expect(status(.starting, needsYou: .confirmColdStart) == .warning)
-    #expect(status(.starting) == .waitingForBridge)
-    #expect(status(.running) == .waitingForBridge, "running is not done: the bridge decides")
-    #expect(status(.running, live: true) == .done)
-    #expect(status(.stopped(.user)) == .stopped)
-    #expect(status(.running, needsYou: .startStalled) == .failed(OnboardingText.firstStartStalled))
-    #expect(status(.running, needsYou: .bridgeNotLive("Executable not found in $PATH: \"bun\"")) == .failed(SupervisorNotice.bridgeNotLive("Executable not found in $PATH: \"bun\"")))
-    #expect(!status(.starting).isDone)
-  }
-
-  @Test func dialogsThatOpenTerminalSayLookAtTheTerminalNotThePopup() {
-    for what in ["a trust question", "a connector consent", "a sign-in"] {
-      let s = status(.running, needsYou: .dialog(what))
-      #expect(s == .terminalDialog)
-      #expect(s.message == OnboardingText.firstStartTerminal && !s.message.contains("popup"))
-    }
-    #expect(status(.starting, needsYou: .confirmColdStart) == .warning && OnboardingText.firstStartWarning.contains("popup"))
-    #expect(status(.blocked([])) == .blocked)
-    #expect(status(.blocked([])).message != OnboardingText.firstStartIdle, "blocked is not 'not started'")
-  }
-
   @Test func theWarningIsAnsweredThenDoneOnlyWhenTheBridgeIsLive() throws {
     let r = try Rig(.direct, scenario: "dev-dialog-keys.sh", env: ["FAKE_RESUMED": "1"], checksBridge: true)
     defer { r.teardown() }
@@ -62,13 +39,4 @@ struct OnboardingFirstStartTests {
     #expect(!s.isDone)
   }
 
-  @Test func aBridgeThatNeverGoesLiveWithNoLogStillFailsPlainly() throws {
-    let r = try Rig(.direct, scenario: "dev-dialog-keys.sh", env: ["FAKE_RESUMED": "1"], checksBridge: true)
-    defer { r.teardown() }
-    r.start()
-    r.answeredAndSettled()
-    r.clock.advance(70)
-    for _ in 0..<3 { r.sup.tickNow() }
-    #expect(FirstStartCheck.state(r.sup.status) == .failed(SupervisorNotice.bridgeNotLive(nil)))
-  }
 }

@@ -1,4 +1,4 @@
-import { leadPostThreads, leadReadThreads, threadSessionMode } from '@talos-app/protocol'
+import { canBeDedicated, leadPostThreads, leadReadThreads, threadSessionMode } from '@talos-app/protocol'
 import type { BridgeContext } from '../context.ts'
 import { fail, type Tool, type ToolResult } from './common.ts'
 import { AGENT_TOOL_GROUPS, type AgentToolGroup, READ_THREAD_TOOLS, SUB_THREAD_POST_TOOLS } from './define.ts'
@@ -64,7 +64,7 @@ const SUB_POSTERS = new Set<string>(SUB_THREAD_POST_TOOLS)
 
 /**
  * A worker may only touch its own thread, plus, as a parent's lead, the sub-threads it answers (posting) or every
- * sub-thread under it (reading). The error names the threads it may use and no other.
+ * sub-thread under it (reading) and a thread the owner linked (reading; read_thread then notes outside text). The error names the threads it may use and no other.
  */
 function workerRefusal(ctx: BridgeContext, name: string, args: Record<string, unknown>): ToolResult | undefined {
   const own = ctx.worker?.thread
@@ -80,7 +80,14 @@ function workerRefusal(ctx: BridgeContext, name: string, args: Record<string, un
       ? leadPostThreads(ctx.config.config, own)
       : [own]
   const subs = valid.length > 1 ? ` and in its sub-threads (${reads ? 'to read' : 'to answer the owner'})` : ''
-  if (LOCKED.has(name) && asked !== undefined && !valid.includes(String(asked)))
+  // a thread the owner linked in a message this session read is open to it for reading; main's front doors never are
+  const linked =
+    reads &&
+    typeof asked === 'string' &&
+    !valid.includes(asked) &&
+    canBeDedicated(ctx.config.config, asked) &&
+    workerStoreOf(ctx).ownerLinkedThread(own, asked)
+  if (LOCKED.has(name) && asked !== undefined && !linked && !valid.includes(String(asked)))
     return fail(
       `This session belongs to thread "${own}" and can only post there${subs}. Valid thread ids: ${valid.join(', ')}`,
     )

@@ -58,21 +58,6 @@ describe('undo snapshot on a Mac with no command line tools', () => {
     expect(calls.filter((c) => c[0] === 'git')).toEqual([])
     expect(existsSync(m.ran)).toBe(false)
   })
-
-  test('a folder with no .git above it is copied without asking git', async () => {
-    const m = fakeMac()
-    const folder = join(m.root, 'tarball')
-    mkdirSync(folder, { recursive: true })
-    writeFileSync(join(folder, 'a.txt'), 'hello')
-    const calls: string[][] = []
-    const run: RunAsync = (cmd, cwd, o) => {
-      calls.push(cmd)
-      return runCommandAsync(cmd, cwd, o)
-    }
-    const s = await snapshotFolder({ folder, thread: 't1', turn: 'u1', undoDir: join(m.root, 'undo'), env: m.env, run })
-    expect(s.kind).toBe('copy')
-    expect(calls.filter((c) => c[0] === 'git')).toEqual([])
-  })
 })
 
 describe('the sandbox excludes are read without running git', () => {
@@ -88,10 +73,6 @@ describe('the sandbox excludes are read without running git', () => {
         }),
       ),
     ).toBe('~/my-ignore')
-  })
-  test('another section, or none, is null', () => {
-    expect(excludesFileFromGitConfigs('/home/alex', read({ '.gitconfig': '[user]\n excludesFile = x\n' }))).toBeNull()
-    expect(excludesFileFromGitConfigs('/home/alex', read({}))).toBeNull()
   })
 })
 

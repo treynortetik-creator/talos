@@ -1,25 +1,37 @@
 // One thread's record in the SDK thread runner (runner.ts): its state, its entry, its query and input, and the timers and flags a start,
 // a turn and an end keep. Kept apart so the runner stays within its size budget.
 
-import { WORKER_TIMING, type WorkerEntryT, type WorkerThread } from '@talos-app/protocol'
+import { AbsolutePath, WORKER_TIMING, type WorkerEntryT, type WorkerThread } from '@talos-app/protocol'
 import type { UsageLimitHit } from '../router/stop-reason-words.ts'
 import { type LaunchDebounce, NO_CHANGE_PENDING, type WorkerAsked } from '../worker-lifecycle/index.ts'
 import { createToolAsks, type ToolAskSink, type ToolAsks } from './can-use-tool.ts'
+import { saysFolderGone } from './folder-gone.ts'
 import type { SdkInput } from './input.ts'
 import type { Clock, RewindResult, SdkMessage, SdkQuery, StoredSdk } from './port.ts'
 import type { TurnRecord } from './rerun.ts'
 import { isoOf, SDK_HOLD_S } from './runner-util.ts'
 import { SlashReply } from './slash-reply.ts'
 import type { StartDiag } from './start-diag.ts'
-import { type SdkState, stateFromFile } from './states.ts'
+import { FILE_STATE, type SdkState, stateFromFile } from './states.ts'
 import { clearMoves, noSteer, releaseSteer, type SteerState } from './steer.ts'
 import type { TurnSeen } from './unclaimed.ts'
+
+/**
+ * The entry's own words for a conversation: its id, the ids before it, the folder it ran in and the launch record there (named, even when
+ * none: put back, it replaces the other folder's record), and whether that folder was written down at all.
+ */
+export type Conversation = Pick<WorkerEntryT, 'previous_ids' | 'cwd' | 'launched'> & {
+  session_id: string
+  folderUnknown: boolean
+}
 
 export type Rec = {
   id: string
   state: SdkState
   entry: WorkerEntryT
   rewindResult: RewindResult | undefined
+  /** The entry's conversation ran in a folder nobody wrote down (a hand-over without one): its `cwd` does not say where. */
+  folderUnknown: boolean
   q: SdkQuery | null
   input: SdkInput | null
   /** The child's process (its pid is its group's id) and its start time, from the spawn until its group is proved gone; null: none. */
@@ -41,9 +53,16 @@ export type Rec = {
   /** The session's own cron jobs (/loop, CronCreate) as the last Stop hook reported them: while any is live, an idle session is not parked (they live only in the child). */
   hasCrons: boolean
   holdTimer: unknown
+  /** When the wait of a start that is held began, whoever asked first. */
   holdSince: number | null
+  /** When the newest message for a session that was not up came (ms): a wait for a free slot is timed from it when it is the later one. */
+  messageAt: number | null
   /** What held the last start that was held, or kept the conversation a fresh start could not set aside. */
   holdWhy: string | null
+  /** The control that asked for the start that waits (held-start.ts), until a session is up or the wait is over. */
+  startAsked: 'resume' | 'restart' | 'fresh' | null
+  /** A park cancelled the start of the message still owed (held-start.ts): no bridge starts for it until the next ask. Kept in the file. */
+  startCancelled: boolean
   /** While the thread has left `sdk` and this runner still ends its turn: when the hold ends (ms), in the file for the router (R2-1). */
   switchingUntil: number | null
   /** The pointer turn that runs: has it called a tool, and is it a re-run (rerun.ts). Kept in the file, so a restart knows. */
@@ -60,12 +79,18 @@ export type Rec = {
   retryTries: number
   /** A start is under way, from whoever asked (start-retry.ts `guardedBegin`). */
   beginning: boolean
+  /** The conversation a start that may change the folder left (or that a plan may refuse), until that start's session has had a turn (settleMove). Kept in the file. */
+  movedFrom: Conversation | null
+  /** The generation each start under way began at: one of an older generation was cancelled, and only winds down. */
+  beginGens: number[]
   /** The failure the thread is in can clear by itself: kept in the file, so a restart arms the retry again. */
   retryable: boolean
   exitedTold: boolean
   /** The tools the turn that runs has called so far, and whether it is the one a pointer started (unclaimed.ts). */
   seen: TurnSeen
   pointerTurn: boolean
+  /** The uuid of the message that opened the turn, while it still waits in the CLI's queue (null: Claude has taken it, or began the turn by itself): a job's result does not end the turn then (steer.ts `jobResult`). */
+  sentUuid: string | null
   /** The plan limit a rejected event named, kept past the turn (the CLI sends it once; later results still need its reset): unclaimed.ts. */
   lastLimit?: UsageLimitHit
   /** The turn the owner stopped (its `turn_started_at`): its result is not judged as a lost message (owner-stop.ts). */
@@ -84,6 +109,34 @@ export type Rec = {
   steer: SteerState
 }
 
+/** The conversation the entry holds, for a start that may have to give it back (session-launch.ts `prepareSession`); null: it has none. */
+export function conversationOf(rec: Pick<Rec, 'entry' | 'folderUnknown'>): Conversation | null {
+  const { session_id, previous_ids, cwd, launched } = rec.entry
+  return session_id === null ? null : { session_id, previous_ids, cwd, launched, folderUnknown: rec.folderUnknown }
+}
+
+/**
+ * Only a turn in the new folder makes a folder change real: a session that failed or ended without one leaves the entry's conversation as
+ * it was, so the old folder set back resumes it, and the next start in the new one leaves it again.
+ */
+function settleMove(rec: Rec, to: SdkState): void {
+  if (to === 'failed' || to === 'parked' || to === 'off') {
+    if (rec.movedFrom) {
+      const { folderUnknown, ...was } = rec.movedFrom
+      rec.entry = { ...rec.entry, ...was }
+      rec.folderUnknown = folderUnknown // with the conversation it belongs to
+    }
+  } else if (to !== 'running') return
+  rec.movedFrom = null
+}
+
+/** What every state move does to the record (runner.ts `go`): the asks and what was noted of the turn, the conversation a folder change left, and the file's word. */
+export function enterState(rec: Rec, to: SdkState): void {
+  if (to !== 'running') forgetTurn(rec) // a turn that ended, a park, a stop or a child that left: no ask outlives it, nor what was noted of it
+  settleMove(rec, to)
+  rec.entry = { ...rec.entry, state: FILE_STATE[to] }
+}
+
 /** A fresh record: nothing running, no timers, no turn. */
 export function makeRec(id: string, entry: WorkerEntryT, state: SdkState, start: string | null, asks: ToolAsks): Rec {
   const rec: Rec = {
@@ -91,6 +144,7 @@ export function makeRec(id: string, entry: WorkerEntryT, state: SdkState, start:
     state,
     entry,
     rewindResult: undefined,
+    folderUnknown: false,
     q: null,
     input: null,
     // a pid the file still names whose group could not be ended: the next start ends it first
@@ -107,7 +161,10 @@ export function makeRec(id: string, entry: WorkerEntryT, state: SdkState, start:
     hasCrons: false,
     holdTimer: null,
     holdSince: null,
+    messageAt: null,
     holdWhy: null,
+    startAsked: null,
+    startCancelled: false,
     switchingUntil: null,
     turn: null,
     rerunNext: false,
@@ -118,10 +175,13 @@ export function makeRec(id: string, entry: WorkerEntryT, state: SdkState, start:
     requestRetry: null,
     retryTries: 0,
     beginning: false,
+    movedFrom: null,
+    beginGens: [],
     retryable: false,
     exitedTold: false,
     seen: { tools: [] },
     pointerTurn: false,
+    sentUuid: null,
     initCommands: [],
     asks,
     reply: new SlashReply(undefined, () => rec.q),
@@ -191,7 +251,7 @@ export function freshEntry(thread: WorkerThread): WorkerEntryT {
     previous_ids: [],
     tmux: `t-${thread.id}`,
     pane_pid: 0,
-    cwd: thread.cwd,
+    cwd: AbsolutePath.safeParse(thread.cwd).success ? thread.cwd : '/', // text that is no path would make the saved entry unreadable
     model: thread.model,
     started_at: null,
     last_turn_at: null,
@@ -224,6 +284,14 @@ export function forgetChild(rec: Rec): void {
   rec.child = null
   rec.reaping = null
   rec.entry = { ...rec.entry, pane_pid: 0 }
+}
+
+/** The turn is over: its open asks are withdrawn and what was noted of it is dropped, also when it was cut and no result came (the next session's turn must not be judged by it). */
+export function forgetTurn(rec: Rec): void {
+  rec.asks.withdrawAll()
+  rec.seen = { tools: [] }
+  rec.pointerTurn = false
+  rec.sentUuid = null
 }
 
 /** Lets go of a child that never came up. */
@@ -266,7 +334,9 @@ export function recordFailure(rec: Rec, clock: Clock, code: string, detail: stri
   dropChild(rec)
   clearTimers(rec, clock)
   releaseSteer(rec, clock)
-  if (!keepOwed) {
+  // a folder that is not there is the owner's to put back: the message waits for the next start (folder-gone.ts)
+  const gone = saysFolderGone(detail, rec.entry.cwd)
+  if (!keepOwed && !gone) {
     rec.owed = false
     rec.rerunNext = false
   }
@@ -274,19 +344,51 @@ export function recordFailure(rec: Rec, clock: Clock, code: string, detail: stri
   rec.holdSince = null // a failed start waits for nothing: the next hold is timed from its own start
   rec.entry = {
     ...rec.entry,
-    error: { code: code as 'start_failed', detail, at: isoOf(clock.now()) },
+    error: {
+      code: code as 'start_failed',
+      detail,
+      ...(gone ? { folder: rec.entry.cwd } : {}), // now: the entry may get its old folder back
+      at: isoOf(clock.now()),
+    },
     turn_started_at: null,
   }
 }
 
+/** When the wait for the pane engine began, from the end the router was told. */
+const paneWaitStart = (until: number): number => until - SDK_HOLD_S * 1000
+
+/**
+ * Sets the time a held start is judged from; true when it changed. The wait for the pane engine is timed from its own start. When the pane
+ * lets go, the short wait for a slot (or the seal, the login) begins then, not when the message came (#2274). `switchingUntil` stays on
+ * through it, so the router keeps the message. Once that end has passed the router's last wait runs, so no new wait is given.
+ */
+export function stampHold(rec: Rec, now: number, paneHeld: boolean): boolean {
+  const was = rec.holdSince
+  const until = rec.switchingUntil
+  rec.holdSince ??= now
+  if (until !== null) {
+    if (paneHeld) rec.holdSince = paneWaitStart(until)
+    else if (rec.holdSince <= paneWaitStart(until) && now <= until) rec.holdSince = now
+  }
+  return rec.holdSince !== was
+}
+
 export function restoreRec(rec: Rec, s: StoredSdk): void {
+  // the bridge went away before a turn in the new folder; settled here, on every path, as its session is never taken up again
+  rec.folderUnknown = s.folderUnknown === true // first: a conversation given back brings its own word on the folder
+  rec.movedFrom = s.movedFrom ?? null
+  settleMove(rec, 'parked')
   rec.rewindResult = s.rewindResult
   rec.switchingUntil = s.switchingUntil ?? null
   rec.owed = s.owed // on every path (an old group that will not end too): a later save must not drop the message
+  rec.startCancelled = s.owed && s.startCancelled === true
   rec.rerunNext = s.owed && s.rerunNext === true
   rec.retryable = rec.state === 'failed' && s.retryable === true
   rec.holdSince = s.owed ? (s.holdSince ?? null) : null // nothing owed, nothing waiting: an old stamp is dropped
-  if (s.owed && rec.switchingUntil !== null) rec.holdSince = rec.switchingUntil - SDK_HOLD_S * 1000 // the pane wait ends with the stamp
+  rec.messageAt = s.owed ? (s.messageAt ?? null) : null
+  // the pane wait ends with the stamp; a later time is the slot wait's own, begun when the pane let go (stampHold)
+  if (s.owed && rec.switchingUntil !== null)
+    rec.holdSince = Math.max(paneWaitStart(rec.switchingUntil), rec.holdSince ?? 0)
   rec.turn = stateFromFile(s.entry.state) === 'running' ? (s.turn ?? null) : null // by the file: a stuck group forces `failed`
 }
 

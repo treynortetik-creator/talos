@@ -14,6 +14,7 @@ import {
 } from '@talos-app/protocol'
 import type { BridgeContext } from '../context.ts'
 import { configuredRuntime } from '../sdk-thread/default-runtime.ts'
+import { folderIsBack } from '../sdk-thread/folder-gone.ts'
 import { allowsStart, type GovernorReading } from './governor.ts'
 import { heldDeadline, tryHold } from './hold.ts'
 import { failureReason } from './reasons.ts'
@@ -79,7 +80,9 @@ export function reachThread(
   if (file.unavailable.includes(thread)) return d.hears ? warm('entry_unavailable') : goneBecause('entry_unavailable')
   const entry = file.threads[thread]
   const state = entry?.state ?? 'off'
-  if (state === 'failed' && entry) return { to: 'fallback', thread, reason: failureReason(entry), why: 'failed' }
+  // (a start that only missed its folder is tried again by the next message once the folder is there: folder-gone.ts)
+  if (state === 'failed' && entry && !folderIsBack(ctx, thread, entry))
+    return { to: 'fallback', thread, reason: failureReason(entry), why: 'failed' }
   // The Mac has flagged this pane as one it will not type into (the deaf-thread alarm's Needs you, after 5 minutes of refusals; issue
   // 2105): a pointer would be refused, so the work does not wait out its claim deadline: it falls back now. An owner message is parked
   // and offered, a run goes to Main. Typing works again, the flag goes, and the next arrival is routed to the session as before.

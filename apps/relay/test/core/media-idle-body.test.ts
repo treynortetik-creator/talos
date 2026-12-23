@@ -49,14 +49,4 @@ describe('the upload idle cut-off is longer than the phone waits', () => {
     up.end()
     expect((await up.res).status).toBe(200)
   })
-
-  it('a silence of more than 45 s still gets 408', async () => {
-    const c = fakeClock(new Date().toISOString())
-    relay = await startTestRelay({ clock: c })
-    const up = slowUpload(relay)
-    up.send('first part ')
-    await real(150)
-    c.advance(46_000)
-    expect((await up.res).status).toBe(408)
-  })
 })

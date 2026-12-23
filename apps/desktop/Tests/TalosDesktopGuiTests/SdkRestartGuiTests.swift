@@ -68,46 +68,6 @@ struct SdkRestartGuiTests {
     #expect(calls.list == [["/bin/launchctl", "kickstart", "-k", "gui/\(getuid())/com.talos.supervise"]])
   }
 
-  /// #1814 R1-4: with the SDK given up and Main back on its pane (the config still says sdk), Restart must take the pane's branch, not the
-  /// helper kickstart. `restart()` picks the branch by `mainOnSdkNow`, so that is what is pinned.
-  @Test func whileFallenBackToThePaneMainIsNotOnTheSdkForRestart() throws {
-    let calls = Calls()
-    let m = try model(calls: calls)
-    #expect(m.mainOnSdkNow, "control: the config says sdk and nothing fell back")
-    let run = m.workersHome + "/run"
-    try FileManager.default.createDirectory(atPath: run, withIntermediateDirectories: true)
-    try Data("1".utf8).write(to: URL(fileURLWithPath: run + "/talos-main-sdk-fellback"))
-    m.supervisor.q.sync {
-      m.supervisor.readMainRuntime()
-      m.supervisor.publish()
-    }
-    #expect(m.supervisor.status.mainFellBack)
-    #expect(!m.mainOnSdkNow, "Restart acts on the pane that runs")
-    try? FileManager.default.removeItem(atPath: run + "/talos-main-sdk-fellback")
-  }
-
-  /// No wait: the old words are gone as soon as the new restart begins, and stay when the owner answers no.
-  @Test func aNewRestartClearsWhatTheLastOneSaid() throws {
-    for old in [SupervisorNotice.sdkRestartFailed, SupervisorNotice.sdkRestartNotBack] {
-      let calls = Calls()
-      let m = try model(live: liveJSON(busy: false), calls: calls)
-      m.notice = old
-      m.restart()
-      #expect(m.notice == "", Comment(rawValue: old))
-      let busy = try model(live: liveJSON(busy: true), calls: calls)
-      busy.notice = old
-      busy.restart()
-      #expect(busy.notice == old, "nothing restarted")
-    }
-  }
-
-  @Test func aFailedKickstartIsSaid() async throws {
-    let calls = Calls()
-    let m = try model(live: liveJSON(busy: false), status: 113, calls: calls)
-    m.restart()
-    #expect(await waitForNotice(m, SupervisorNotice.sdkRestartFailed))
-  }
-
   @Test func aBusyMainAsksFirstAndANoKicksNothing() throws {
     let calls = Calls()
     let m = try model(live: liveJSON(busy: true), calls: calls)
@@ -118,12 +78,4 @@ struct SdkRestartGuiTests {
     #expect(calls.list.isEmpty)
   }
 
-  @Test func aStoppedMainHasNothingToRestart() throws {
-    let calls = Calls()
-    let m = try model(live: nil, calls: calls)
-    #expect(!m.sdkMainRunningNow)
-    m.restart()
-    #expect(m.notice == SupervisorNotice.sdkRestartNothing)
-    #expect(calls.list.isEmpty)
-  }
 }

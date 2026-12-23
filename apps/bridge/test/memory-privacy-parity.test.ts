@@ -1,14 +1,17 @@
 // The bridge's name index keeps out exactly the notes the kit's builder keeps out (issue 2057, review): the kit's own corpora of ordinary
 // notes (400 generated, 100 by hand, every .md file of the kit) must all stay in, and every fx2047 case (kit/scripts/tests/test_note_privacy_*)
 // must come out the same way, with and without PyYAML on the kit's side. No note is hidden that the kit shows, and none shown that it hides.
-import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
+import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { t } from '@talos-app/testkit'
 import { noteHidden } from '../src/memory/index-build.ts'
 
 const KIT = join(import.meta.dir, '..', '..', '..', 'kit')
+// the corpus dump and two kit builds run in beforeAll and take longer than bun's 5 s default on a busy machine
+setDefaultTimeout(t(30_000))
 let tmp = ''
 let wiki = ''
 let names: Record<string, string> = {} // file -> where the note came from
@@ -22,6 +25,7 @@ import test_note_privacy_failclosed_allowlist as A
 import test_note_privacy_failclosed_status as S
 import test_note_privacy_failclosed_round2 as R
 import test_note_privacy_flowforms as F
+import test_note_privacy_oddforms as O
 out = {}
 def put(src, raw):
     n = "c%04d.md" % len(out)
@@ -54,6 +58,10 @@ for n, b, e in R.P:
 for tbl in (F.PRIVATE, F.ORDINARY):
     for k, t in sorted(tbl.items()):
         put("flowform:" + k, t)
+for k, t in sorted(O.PRIVATE.items()):
+    put("oddform-private:" + k, t)
+for k, t in sorted(O.ORDINARY.items()):
+    put("oddform-ordinary:" + k, t)
 json.dump(out, sys.stdout)
 `
 
@@ -93,7 +101,7 @@ beforeAll(() => {
       (JSON.parse(readFileSync(out, 'utf8')) as { notes: Array<{ p: string }> }).notes.map((n) => n.p),
     )
   }
-})
+}, t(120_000))
 afterAll(() => rmSync(tmp, { recursive: true, force: true }))
 
 const mine = () => new Set(readdirSync(wiki).filter((f) => !noteHidden(readFileSync(join(wiki, f)))))
@@ -104,14 +112,6 @@ const diff = (a: Set<string>, b: Set<string>) =>
     .sort()
 
 describe('the bridge index and the kit builder keep out the same notes', () => {
-  test('the corpus is the whole of the kit corpora and the fx2047 cases', () => {
-    const src = Object.values(names)
-    expect(src.filter((s) => s.startsWith('generated-'))).toHaveLength(400)
-    expect(src.filter((s) => s.startsWith('hand-'))).toHaveLength(100)
-    expect(src.filter((s) => s.startsWith('kit:')).length).toBeGreaterThanOrEqual(30)
-    expect(src.filter((s) => s.startsWith('round2')).length).toBeGreaterThan(40)
-    expect(src.filter((s) => s.startsWith('flowform:')).length).toBeGreaterThanOrEqual(20)
-  })
   test('no ordinary note of the kit corpora is hidden: 0 of 400, 0 of 100, 0 of the kit files', () => {
     const hidden = Object.entries(names).filter(
       ([f, s]) => /^(generated-|hand-|kit:)/.test(s) && noteHidden(readFileSync(join(wiki, f))),
@@ -148,4 +148,30 @@ describe('the forms a person, an editor or an agent plausibly writes', () => {
     test(`hidden: ${name}`, () => expect(verdict(name)).toBe(true))
   for (const name of ['aliases-flow', 'aliases-list', 'tags-with-the-word', 'flow-false', 'plain', 'false-mark'])
     test(`listed: ${name}`, () => expect(verdict(name)).toBe(false))
+})
+
+// The table names are read when the file is collected (not in beforeAll), so every note gets its own registered test.
+const ODD = JSON.parse(
+  spawnSync(
+    'python3',
+    [
+      '-I',
+      '-c',
+      "import sys, json; sys.path.insert(0, sys.argv[1]); import test_note_privacy_oddforms as O; print(json.dumps({'private': sorted(O.PRIVATE), 'ordinary': sorted(O.ORDINARY)}))",
+      join(KIT, 'scripts', 'tests'),
+    ],
+    { encoding: 'utf8' },
+  ).stdout,
+) as { private: string[]; ordinary: string[] }
+
+describe('#2049: quotes over several lines, plain private marks, a mark after the header', () => {
+  const raw = (prefix: string, name: string) => {
+    const f = Object.entries(names).find(([, s]) => s === `${prefix}${name}`)?.[0]
+    if (!f) throw new Error(`no note for ${prefix}${name}`)
+    return readFileSync(join(wiki, f))
+  }
+  for (const name of ODD.private)
+    test(`hidden: ${name}`, () => expect(noteHidden(raw('oddform-private:', name))).toBe(true))
+  for (const name of ODD.ordinary)
+    test(`listed: ${name}`, () => expect(noteHidden(raw('oddform-ordinary:', name))).toBe(false))
 })

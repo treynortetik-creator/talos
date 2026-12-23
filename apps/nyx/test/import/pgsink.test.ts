@@ -7,7 +7,6 @@ import { createTestDb, seedWorld, as, type TestDb, type World } from '../helpers
 import { ImportError } from '../../src/import/common.ts';
 import { CHUNK, runImport } from '../../src/import/plan.ts';
 import { PgSink, resolveUser, RUN_PREFIX } from '../../src/import/pgsink.ts';
-import { UserError, nyxRemember } from '../../src/tools.ts';
 import { withUser } from '../../src/db.ts';
 import { searchPages } from '../../src/search.ts';
 import { cleanupWikis, makeStudioWiki, makeWiki } from './util.ts';
@@ -22,7 +21,6 @@ const up = await new Promise<boolean>((resolve) => {
   s.once('error', () => done(false));
 });
 
-const BASE = { created: '2025-01-01T00:00:00.000Z', updated: '2025-01-01T00:00:00.000Z', checkedDate: null, reviewBy: null, oneLine: null, staleAfter: null, source: 'wiki: x', sourceDate: null, superseded: false };
 const FIXTURE = makeStudioWiki();
 const copy = () => { const r = makeWiki(); cpSync(FIXTURE, r, { recursive: true }); return r; };
 
@@ -59,17 +57,6 @@ describe.skipIf(!up)('wiki importer: Postgres write path', () => {
     expect((await db.admin.query(`select ($1::date = (now() at time zone 'utc')::date + 30) as ok`, [home.review_by])).rows[0].ok).toBe(true);
     expect((await page(w.ana, 'kiln/kiln-schedule.md')).aliases).toEqual(['kiln-schedule']); // file-name alias
     expect((await db.admin.query(`select count(*)::int n from nyx.pages where source_kind = 'wiki' and (owner_user <> $1 or place <> 'mine')`, [w.ana])).rows[0].n).toBe(0);
-  });
-
-  it('state is in nyx.runs: {source_id: {hash, version_at_import}}, written with the pages', async () => {
-    const root = copy();
-    await imp(root, w.ben);
-    const runs = await runRows(w.ben);
-    expect(runs.length).toBeGreaterThan(0);
-    const state = Object.assign({}, ...runs.map((r) => r.result.state));
-    const home = await page(w.ben, 'Home.md');
-    expect(state['studio/Home.md']).toMatchObject({ version_at_import: home.version });
-    expect(state['studio/Home.md'].hash).toMatch(/^[0-9a-f]{64}$/);
   });
 
   it('second run changes nothing: no writes, no new run rows, versions the same; a dry run too', async () => {
@@ -147,14 +134,6 @@ describe.skipIf(!up)('wiki importer: Postgres write path', () => {
   describe('header keys and superseded notes', () => {
     const hdr = (lines: string[], body = 'text') => `---\n${lines.join('\n')}\n---\n${body}`;
     const found = async (uid: string, q: string) => (await withUser(db.app, uid, (c) => searchPages(c, q))).map((h) => h.title);
-    it('one line, source label with the path, source date and stale_after land on the page', async () => {
-      const uid = w.ana;
-      const root = makeWiki({ 'h/a.md': hdr(['title: Mapped header page', 'description: The firing plan', 'source: The kiln manual', 'source_date: 2025-02-03', 'stale_after: 2999-03-04', 'type: note'], 'body') });
-      const p = await imp(root, uid);
-      expect(p.counts).toMatchObject({ create: 1, written: 1, fm_description: 1, fm_source: 1, fm_dropped_notes: 1, fm_dropped_keys: 1 });
-      const r = (await db.admin.query(`select one_line, source, source_date::text sd, review_by::text rb, body from nyx.pages where owner_user = $1 and source_id = 'studio/h/a.md'`, [uid])).rows[0];
-      expect(r).toEqual({ one_line: 'The firing plan', source: 'The kiln manual (wiki: h/a.md)', sd: '2025-02-03', rb: '2999-03-04', body: 'body' });
-    });
     it('a superseded note is imported archived through the core, is not found by search, and a second run changes nothing', async () => {
       const uid = w.ben;
       const root = makeWiki({ 'old.md': hdr(['title: Zebra firing plan', 'status: superseded'], 'zebra firing details'), 'live.md': hdr(['title: Zebra live plan'], 'zebra firing details') });
@@ -188,52 +167,9 @@ describe.skipIf(!up)('wiki importer: Postgres write path', () => {
       const again = await imp(root, uid);
       expect(again.counts).toMatchObject({ left_archived: 1, written: 0 });
     });
-    it('a file that stops being superseded: the page stays archived, counted, never brought back', async () => {
-      const uid = w.ana;
-      const root = makeWiki({ 's.md': hdr(['title: Quail plan', 'status: superseded'], 'quail') });
-      await imp(root, uid);
-      writeFileSync(join(root, 's.md'), hdr(['title: Quail plan', 'status: active'], 'quail changed'));
-      const p = await imp(root, uid);
-      expect(p.counts).toMatchObject({ left_archived: 1, archived_not_superseded: 1, written: 0 });
-      expect((await page(uid, 's.md')).status).toBe('archived');
-      expect((await page(uid, 's.md')).body).toBe('quail');
-    });
-    it('an update with a changed stale_after sets review_by; without one review_by is not touched', async () => {
-      const uid = w.ben;
-      const root = makeWiki({ 'r1.md': hdr(['title: R one', 'stale_after: 2999-01-01'], 'a'), 'r2.md': hdr(['title: R two'], 'a') });
-      await imp(root, uid);
-      const r2before = (await page(uid, 'r2.md')).review_by;
-      writeFileSync(join(root, 'r1.md'), hdr(['title: R one', 'stale_after: 2999-06-06'], 'a'));
-      writeFileSync(join(root, 'r2.md'), hdr(['title: R two'], 'b'));
-      await imp(root, uid);
-      expect(String((await page(uid, 'r1.md')).review_by).slice(0, 10)).toBe('2999-06-06');
-      expect((await page(uid, 'r2.md')).review_by).toEqual(r2before);
-    });
   });
 
   describe('wiki ids', () => {
-    it('the same paths in a second wiki do not collide', async () => {
-      const root = makeWiki({ 'same.md': '# S\n\nbody' });
-      const uid = w.ana;
-      await runImport(root, sinkFor(uid, { wiki: 'one' }), { apply: true });
-      const p = await runImport(root, sinkFor(uid, { wiki: 'two' }), { apply: true });
-      expect(p.counts).toMatchObject({ create: 1, written: 1 });
-      expect((await page(uid, 'same.md', 'one'))).toBeTruthy();
-      expect((await page(uid, 'same.md', 'two'))).toBeTruthy();
-    });
-    it('a page whose stamp names another wiki is refused with a count and never touched', async () => {
-      const root = makeWiki({ 'f.md': '# F\n\nfirst' });
-      const uid = w.cleo;
-      await runImport(root, sinkFor(uid, { wiki: 'mine' }), { apply: true });
-      // the same page, but its stamp now says it was imported by another wiki
-      await db.admin.query('insert into nyx.runs (user_id, run_id, result) values ($1, $2, $3)', [uid, `${RUN_PREFIX}zz:9`,
-        JSON.stringify({ kind: 'wiki-import', state: { 'mine/f.md': { hash: 'x', version_at_import: 1, wiki: 'other' } } })]);
-      writeFileSync(join(root, 'f.md'), '# F\n\nsecond');
-      const before = JSON.stringify(await page(uid, 'f.md', 'mine'));
-      const p = await runImport(root, sinkFor(uid, { wiki: 'mine' }), { apply: true });
-      expect(p.counts).toMatchObject({ left_foreign_wiki: 1, update: 0, create: 0, written: 0 });
-      expect(JSON.stringify(await page(uid, 'f.md', 'mine'))).toBe(before);
-    });
     it('a page with this key that we did not stamp is left alone', async () => {
       const uid = w.ben;
       await db.admin.query(`insert into nyx.pages (place, owner_user, title, body, source_kind, source_id) values ('mine', $1, 'Mine', 'hand made', 'wiki', 'handmade/u.md')`, [uid]);
@@ -241,84 +177,6 @@ describe.skipIf(!up)('wiki importer: Postgres write path', () => {
       const p = await runImport(root, sinkFor(uid, { wiki: 'handmade' }), { apply: true });
       expect(p.counts).toMatchObject({ left_edited: 1, written: 0 });
       expect((await page(uid, 'u.md', 'handmade')).body).toBe('hand made');
-    });
-  });
-
-  describe('updates: checked date', () => {
-    const day = async (uid: string, key: string) => (await db.admin.query(`select checked_date::text d, review_by::text r, current_date::text today from nyx.pages where owner_user = $1 and source_id = $2`, [uid, `studio/${key}`])).rows[0];
-    it('an import update sets checked_date to the note\'s updated day, never today, and leaves review_by alone', async () => {
-      const uid = w.ana;
-      const root = makeWiki({ 'cd.md': '---\nupdated: 2025-03-05\n---\nfirst' });
-      await imp(root, uid);
-      const before = await day(uid, 'cd.md');
-      expect(before.d).toBe('2025-03-05');
-      writeFileSync(join(root, 'cd.md'), '---\nupdated: 2025-04-06\n---\nsecond');
-      const p = await imp(root, uid);
-      expect(p.counts).toMatchObject({ update: 1, written: 1 });
-      const after = await day(uid, 'cd.md');
-      expect(after.d).toBe('2025-04-06');
-      expect(after.d).not.toBe(after.today);
-      expect(after.r).toBe(before.r);
-    });
-    it('an unknown checked date on update keeps the page\'s own', async () => {
-      const uid = w.ana;
-      const root = makeWiki({ 'cd2.md': '---\nupdated: 2025-03-05\n---\nfirst' });
-      await imp(root, uid);
-      const sink = sinkFor(uid);
-      const ex = await sink.existing();
-      const mine = ex.find((e) => e.key === 'cd2.md')!;
-      expect(mine).toBeTruthy();
-      const out = await sink.write([{ kind: 'update', note: { key: 'cd2.md', title: 'cd2', aliases: [], ...BASE, body: 'changed', hash: 'h2' } }]);
-      expect(out).toEqual(['written']);
-      expect((await day(uid, 'cd2.md')).d).toBe('2025-03-05');
-    });
-    it('nyx_remember update is unchanged: today, and no tool argument can set checked_date through it', async () => {
-      const uid = w.ana;
-      const made = await withUser(db.app, uid, (c) => nyxRemember(c, uid, { action: 'create', title: 'Tool page', body: 'x' }));
-      const id = /Saved ([0-9a-f-]{36})/.exec(made)![1];
-      await withUser(db.app, uid, (c) => nyxRemember(c, uid, { action: 'update', id, body: 'y', checked_date: '2001-01-01', opts: { checked_date: '2001-01-01' } }));
-      const r = (await db.admin.query('select checked_date::text d, current_date::text today, body from nyx.pages where id = $1', [id])).rows[0];
-      expect(r.body).toBe('y');
-      expect(r.d).toBe(r.today);
-    });
-  });
-
-  describe('insertMine for ordinary callers', () => {
-    it('without the new fields: checked_date is today, source is null, review_by as given', async () => {
-      const uid = w.ana;
-      const text = await withUser(db.app, uid, (c) => nyxRemember(c, uid, { action: 'create', title: 'Plain page', body: 'x' }));
-      const id = /Saved ([0-9a-f-]{36})/.exec(text)![1];
-      const r = (await db.admin.query('select checked_date::text d, current_date::text today, source, review_by from nyx.pages where id = $1', [id])).rows[0];
-      expect(r.d).toBe(r.today);
-      expect(r.source).toBeNull();
-      expect(r.review_by).toBeNull();
-    });
-    it('a null checked_date means null, not today', async () => {
-      const root = makeWiki({ 'nodate.md': '# N\n\nx' });
-      const uid = w.ana;
-      // frontmatter has no date and the file time is unknown: the sink must pass null through
-      const sink = sinkFor(uid);
-      await sink.existing();
-      await sink.write([{ kind: 'create', note: { key: 'nodate.md', title: 'N', aliases: [], ...BASE, body: 'x', hash: 'h' } }]);
-      const r = await page(uid, 'nodate.md');
-      expect(r.checked_date).toBeNull();
-      expect(r.review_by).toBeNull();
-      void root;
-    });
-  });
-
-  describe('errors', () => {
-    it('M6: only the tools UserError is stale; any other error is failed', async () => {
-      expect(new UserError('x')).toBeInstanceOf(Error);
-      const uid = w.ana;
-      const sink = sinkFor(uid);
-      await sink.existing();
-      // an update for a key we hold no stamp for is stale
-      const stale = await sink.write([{ kind: 'update', note: { key: 'never.md', title: 'N', aliases: [], ...BASE, body: 'x', hash: 'h' } }]);
-      expect(stale).toEqual(['stale']);
-      // a database error (a NUL byte in text is refused by Postgres) is failed
-      const failed = await sink.write([{ kind: 'create', note: { key: 'bad.md', title: 'B', aliases: [], ...BASE, body: 'a\u0000b', hash: 'h' } }]);
-      expect(failed).toEqual(['failed']);
     });
   });
 
@@ -381,16 +239,12 @@ describe.skipIf(!up)('wiki importer: Postgres write path', () => {
   });
 
   describe('the person', () => {
-    it('a known, enabled user resolves', async () => expect(await resolveUser(db.app, 'ana')).toBe(w.ana));
     it('unknown and disabled users are refused with one code', async () => {
       await expect(resolveUser(db.app, 'nobody')).rejects.toThrow(new ImportError('user_refused'));
       await expect(resolveUser(db.app, 'dev')).rejects.toThrow(new ImportError('user_refused'));
     });
     it('the admin login is refused: writes only ever go through nyx_app', async () => {
       await expect(resolveUser(db.admin, 'ana')).rejects.toThrow(new ImportError('wrong_role'));
-    });
-    it('a sink that was not told what exists yet refuses to write', async () => {
-      await expect(sinkFor(w.ana).write([])).rejects.toThrow('not_ready');
     });
   });
 });

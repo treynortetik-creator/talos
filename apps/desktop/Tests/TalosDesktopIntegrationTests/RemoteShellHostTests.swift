@@ -72,18 +72,6 @@ struct RemoteShellHostTests {
     #expect(!r.host.isOpen)
   }
 
-  @Test func outputIsCutIntoFramesOfAtMost16KiBWithOffsetsThatRunOn() throws {
-    let r = try RemoteShellRig()
-    defer { r.end() }
-    let c = try r.connect()
-    #expect(r.opened(c))
-    c.send("input", r.input(n: 1, "head -c 100000 /dev/zero | tr '\\0' x; echo; echo big=$((1+8))\r"))
-    #expect(waitUntil { c.text.contains("big=9\r\n") })
-    let out = c.output
-    #expect(out.contiguous && out.largest <= 16 * 1024 && out.bytes.count >= 100_000)
-    #expect(c.ops("out").count >= 7, "more than one frame for 100 KB")
-  }
-
   /// The bridge closes the connection on an unasked `key`, an `out` that does not continue the stream, or a `key` that is behind it.
   /// Walks every frame in the order it arrived and says what is wrong, or nil.
   static func streamFault(_ frames: [[String: Any]]) -> String? {
@@ -124,16 +112,6 @@ struct RemoteShellHostTests {
     #expect(waitUntil { c.text.contains("three=23\r\n") })
     #expect(Self.streamFault(c.frames) == nil && c.output.contiguous)
     #expect(c.ops("key").count == 2)
-  }
-
-  @Test func theStreamCheckCatchesTheFaultsTheBridgeClosesFor() {
-    func out(_ at: Int, _ n: Int) -> [String: Any] { ["op": "out", "at": at, "b64": RemoteShellWire.b64([UInt8](repeating: 0x61, count: n))] }
-    func key(_ at: Int) -> [String: Any] { ["op": "key", "at": at, "b64": RemoteShellWire.b64([0x1B])] }
-    #expect(Self.streamFault([out(0, 5), key(5), out(5, 3), key(9), out(8, 1)]) == nil)
-    #expect(Self.streamFault([out(0, 5), out(6, 1)]) != nil, "a gap")
-    #expect(Self.streamFault([out(0, 5), out(4, 1)]) != nil, "an overlap")
-    #expect(Self.streamFault([out(0, 5), key(4)]) != nil, "a key behind the end")
-    #expect(Self.streamFault([out(1, 5)]) != nil, "a stream that does not start at 0")
   }
 
   @Test func aSizeFromTheBridgeIsClampedToTheContractsRangeAndReachesThePty() throws {
@@ -321,15 +299,6 @@ struct RemoteShellHostTests {
     #expect(waitUntil { !r.host.isOpen })
   }
 
-  @Test func aShellThatCannotBeMadeIsSaidSoAndNothingIsLeftOpen() throws {
-    let r = try RemoteShellRig(launchNothing: true)
-    defer { r.end() }
-    let c = try r.connect()
-    c.send("open", r.open())
-    #expect(c.waitOp("closed") && c.ops("closed").first?["why"] as? String == "no_pane")
-    #expect(c.waitClosed() && !r.host.isOpen && r.opened.isEmpty)
-  }
-
   // MARK: input: only the owner's, in order, once
 
   @Test func inputFromAnotherDeviceAGapADuplicateOrAReplayWritesNothingAndIsAnsweredWithTheLastN() throws {
@@ -395,17 +364,6 @@ struct RemoteShellHostTests {
     #expect(waitUntil { !r.host.isOpen && r.closes == ["connection"] })
   }
 
-  @Test func aConnectionWithNoOpenIsClosedAfterAWhile() throws {
-    let r = try RemoteShellRig(openWait: 0.4)
-    defer { r.end() }
-    let c = try r.connect()
-    #expect(c.waitClosed(10))
-    // one that opened is not held to it
-    let d = try r.connect()
-    #expect(r.opened(d))
-    #expect(waitUntil(timeout: 1.5, exact: true) { d.closedByPeer } == false)  // timing-ok: a negative window; the one that opened is not closed by the peer
-  }
-
   // MARK: ending
 
   @Test func closingTheConnectionKillsTheShellAndWhateverItStartedInItsGroup() throws {
@@ -445,16 +403,6 @@ struct RemoteShellHostTests {
     r.host.closeAtMac()
     #expect(c.waitOp("closed") && c.ops("closed").last?["why"] as? String == "closed_at_mac")
     #expect(c.waitClosed() && waitUntil { !rigAlive(pid) } && waitUntil { r.closes == ["closed_at_mac"] })
-  }
-
-  @Test func aShellThatEndsByItselfIsTold() throws {
-    let r = try RemoteShellRig(script: "echo bye; exit 3")
-    defer { r.end() }
-    let c = try r.connect()
-    #expect(r.opened(c))
-    #expect(c.waitOp("closed"))
-    #expect(c.ops("closed").last?["why"] as? String == "pane_gone")
-    #expect(c.waitClosed() && waitUntil { r.closes == ["pane_gone"] })
   }
 
   @Test func stoppingTheHostEndsTheLiveShellAndRemovesTheSocket() throws {

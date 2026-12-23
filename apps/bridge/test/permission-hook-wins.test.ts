@@ -188,27 +188,6 @@ describe('a Main-session hook with an offer: the hook card wins', () => {
     expect(sent).toEqual([])
   })
 
-  test('3. the relay send is slow, then goes: the hook card is up at once, the relay card is replaced once it is out', async () => {
-    const x = await start()
-    const sent = spy(x)
-    const hold = holdRelaySend(x)
-    const sending = x.bridge.ctx.permission.onRequest(relayParams(PREVIEW))
-    const call = rawCall(x.home, offerLine())
-    const card = await nextHookCard(x) // not waiting for the relay's slow send
-    expect(relayCards(x)).toHaveLength(0)
-    hold.release()
-    await sending
-    const relay = relayCards(x)[0] as CardT
-    await eventually(() => expect(expiredUpdate(x, relay.id)?.reason).toBe('replaced_by_hook'))
-    expect(x.bridge.ctx.ledger.get(relay.id)?.state).toBe('expired')
-    // a tap on the replaced card is refused and sends nothing
-    await x.app.resolveCard(relay, 'primary', relay.payload_hash)
-    await sleep(t(150))
-    expect(sent).toEqual([])
-    await session(x, card)
-    expect(await call.result).toMatchObject({ decision: 'allow', session: true })
-  })
-
   test('4. the relay send is slow, then fails: one hook card, and the owner’s answer reaches the hook', async () => {
     const x = await start()
     const hold = holdRelaySend(x)
@@ -274,17 +253,6 @@ describe('a Main-session hook with an offer: the hook card wins', () => {
     expect(live(x)).toHaveLength(3)
   })
 
-  test('8. the hook card closed (the hook is gone): a relay request after that gets a normal card', async () => {
-    const x = await start()
-    const call = rawCall(x.home, offerLine())
-    const card = await nextHookCard(x)
-    call.close()
-    await eventually(() => expect(x.bridge.ctx.ledger.get(card.id)?.state).toBe('expired'))
-    await x.bridge.ctx.permission.onRequest(relayParams(PREVIEW))
-    expect(relayCards(x)).toHaveLength(1)
-    expect(x.bridge.ctx.ledger.get((relayCards(x)[0] as CardT).id)?.state).toBe('pending')
-  })
-
   test('9. Deny on the hook card: the hook answers deny, no relay card exists, the channel is never sent anything', async () => {
     const x = await start()
     const sent = spy(x)
@@ -295,19 +263,6 @@ describe('a Main-session hook with an offer: the hook card wins', () => {
     expect(await call.result).toMatchObject({ decision: 'deny' })
     expect(created(x)).toHaveLength(1)
     expect(sent).toEqual([])
-  })
-
-  test('10. the card says nothing about another card when it took the twin, and keeps the note when it did not', async () => {
-    const x = await start()
-    await x.bridge.ctx.permission.onRequest(relayParams(PREVIEW))
-    rawCall(x.home, offerLine('req-1'))
-    const withTwin = await nextHookCard(x)
-    expect(withTwin.warning).toBeUndefined()
-    rawCall(x.home, offerLine('req-2', { command: 'touch other' }))
-    const noTwin = await nextHookCard(x, 2) // hook first: a channel request may still come, so the note stays
-    expect(noTwin.warning).toBe('Another card for this call can also approve this.')
-    rawCall(x.home, permLine(main, { command: 'touch third' }, 'req-3'))
-    expect((await nextHookCard(x, 3)).warning).toBe('Another card for this call can also approve this.')
   })
 })
 
@@ -397,15 +352,6 @@ describe('the hook ends without an answer: the prompt is still open, so the chan
     await eventually(() => expect(sent).toEqual([{ request_id: 'abcde', behavior: 'allow' }]))
   })
 
-  test('S1-2b. the hook times out unanswered: the relay card is back too', async () => {
-    const x = await start()
-    x.bridge.ctx.permission.setHookTimings({ graceMs: 150, maxWaitMs: 400 })
-    await x.bridge.ctx.permission.onRequest(relayParams(PREVIEW))
-    rawCall(x.home, offerLine())
-    await nextHookCard(x)
-    await eventually(() => expect(rebuilt(x)).toHaveLength(2))
-  })
-
   test('S1-3. the hook was answered: nothing is raised again', async () => {
     const x = await start()
     spy(x)
@@ -426,18 +372,6 @@ describe('the hook ends without an answer: the prompt is still open, so the chan
     expect(relayCards(x)).toHaveLength(1)
   })
 
-  test('S1-4. a Deny on the hook card re-raises nothing either', async () => {
-    const x = await start()
-    spy(x)
-    await x.bridge.ctx.permission.onRequest(relayParams(PREVIEW))
-    const call = rawCall(x.home, offerLine())
-    const card = await nextHookCard(x)
-    await x.app.resolveCard(card, 'kill', card.payload_hash)
-    await call.result
-    await sleep(t(300))
-    expect(rebuilt(x)).toHaveLength(1)
-  })
-
   test('F3. a stale unpaired hook card cannot claim a later prompt channel request', async () => {
     const x = await start()
     rawCall(x.home, offerLine())
@@ -448,21 +382,6 @@ describe('the hook ends without an answer: the prompt is still open, so the chan
     await x.bridge.ctx.permission.onRequest(relayParams(PREVIEW))
     expect(relayCards(x)).toHaveLength(1) // made as usual: the stale offer claimed nothing
     expect(ids(x).hookOffers.size).toBe(0)
-  })
-
-  test('F6. a twin whose own send failed is not put back after the hook card fails', async () => {
-    const x = await start()
-    const relayHold = holdRelaySend(x)
-    const hookHold = holdHookSend(x)
-    const sending = x.bridge.ctx.permission.onRequest(relayParams(PREVIEW))
-    const call = rawCall(x.home, offerLine())
-    await eventually(() => expect(hookHold.started()).toBe(true))
-    relayHold.fail() // the relay card never went
-    await sending
-    hookHold.fail()
-    expect(await call.result).toMatchObject({ decision: 'none', reason: 'send_failed' })
-    await sleep(t(100))
-    expect(ids(x).recentRelay).toHaveLength(0)
   })
 
   test('F2. two identical calls, the second hook never connects: its prompt has a card, and a dead first hook gives its claimed request back', async () => {

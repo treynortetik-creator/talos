@@ -39,6 +39,7 @@ import { INSTRUCTIONS_ENTRY, instructionsDigest, type LaunchSpecInputs, launchSp
 import { writeLockedMcp } from './locked-mcp.ts'
 import { mainAutoMemory } from './main-auto-memory.ts'
 import { bypassRuledOut, mainMode } from './main-mode.ts'
+import { settingsFilesProblem } from './settings-files.ts'
 import { strictlyInside } from './sub-thread-folder.ts'
 import { workerAllowRules } from './worker-allow.ts'
 import { prepareWorkerFolder, stateWhere } from './worker-folder-prep.ts'
@@ -47,6 +48,7 @@ import { threadHook } from './worker-hook-start.ts'
 import { unreadOpts, workerLaunch } from './worker-launch-plan.ts'
 import {
   claudeJsonHome,
+  globalConfigFiles,
   pluginServers,
   threadPluginSplit,
   visibleMcpNames,
@@ -600,6 +602,11 @@ export function workerPlanner(given: PlannerInputs) {
     const sources = isAgentFolder ? (mainSources === null ? null : [...mainSources].sort().join(',') || null) : 'user'
     if (isAgentFolder && mainSources !== null && mainSources.size === 0)
       return refuse("Main's --setting-sources loads no settings at all, which a thread session cannot be held to")
+    const unread = limitFilesProblem(i, read)
+    if (unread) {
+      audit?.('worker_start_refused', { thread: p.thread.id, why: 'settings_not_plain' })
+      return refuse(unread)
+    }
     const hook = threadHook(i, p, fences)
     if ('problem' in hook) {
       audit?.('worker_hook_missing', { thread: p.thread.id, why: hook.problem })
@@ -944,6 +951,19 @@ function sessionSettingsRules(
     { fenceOff, home: i.userHome },
   )
   return { deny: [...agentScriptDenyRules(i.agentDir), ...rules.deny], ask: rules.ask }
+}
+
+/** Why a file the ceiling and the session's rules are read from cannot be read as one (settings-files.ts), or null. */
+function limitFilesProblem(i: PlannerInputs, read: MainRead): string | null {
+  const mainDir = i.claudeDirOf?.(read.env) ?? i.claudeDir
+  const dirs = [join(i.userHome, '.claude'), i.claudeDir, mainDir, join(i.agentDir, '.claude')]
+  return settingsFilesProblem(
+    dirs.flatMap((d) => [join(d, 'settings.json'), join(d, 'settings.local.json')]),
+    [
+      ...globalConfigFiles(i.configHome ?? i.userHome, i.claudeDir),
+      ...globalConfigFiles(mainJsonHome(i, read), mainDir),
+    ],
+  )
 }
 
 function mainJsonHome(i: PlannerInputs, read: MainRead): string {

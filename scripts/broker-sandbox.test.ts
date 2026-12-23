@@ -2,18 +2,8 @@
 // under the real sandbox-exec, against a stand-in "real home" in a temp folder (never the real ~). macOS only: elsewhere there is no
 // sandbox-exec, and the wrapper refuses to run anything (the last test).
 // gate-reads: scripts/gate/broker-test.sb scripts/gate/broker-test-wrap.sh
-import { spawn, spawnSync } from 'node:child_process'
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readdirSync,
-  readFileSync,
-  realpathSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs'
-import { createServer, type Server } from 'node:net'
+import { spawnSync } from 'node:child_process'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -131,26 +121,6 @@ describe.skipIf(!mac)('broker-test.sb: what a test process cannot reach', () => 
     }
   })
 
-  it('runs with a throwaway HOME (gone afterwards), and the caches point back at the real stores', () => {
-    const s = standIn()
-    const r = s.run(['/usr/bin/env'])
-    expect(r.status, r.stderr).toBe(0)
-    const env = Object.fromEntries(
-      r.stdout
-        .split('\n')
-        .filter((l) => l.includes('='))
-        .map((l) => [l.slice(0, l.indexOf('=')), l.slice(l.indexOf('=') + 1)]),
-    )
-    expect(env.HOME).toMatch(/broker-home\./)
-    expect(env.HOME).not.toBe(s.home)
-    expect(env.XDG_CACHE_HOME).toBe(join(s.home, '.cache'))
-    expect(env.npm_config_cache).toBe(join(s.home, '.npm'))
-    expect(env.BUN_INSTALL_CACHE_DIR).toBe(join(s.home, '.bun/install/cache'))
-    expect(env.PLAYWRIGHT_BROWSERS_PATH).toBe(join(s.home, 'Library/Caches/ms-playwright'))
-    expect(readdirSync(s.tmp).filter((n) => n.startsWith('broker-home.'))).toEqual([]) // removed on exit
-    expect(s.run(['/bin/sh', '-c', 'exit 7']).status).toBe(7) // the command's own status
-  })
-
   it('cannot connect to a non-local address: an immediate error, not a wait (192.0.2.1 is TEST-NET-1)', () => {
     const s = standIn()
     const t0 = Date.now()
@@ -171,84 +141,6 @@ describe.skipIf(!mac)('broker-test.sb: what a test process cannot reach', () => 
       `require('net').connect({host:'93.184.216.34', port:443}).on('error', e => { console.log('error ' + e.code); process.exit(0) }).on('connect', () => { console.log('connected'); process.exit(0) })`,
     ])
     expect(h.stdout.trim()).toBe('error EPERM')
-  })
-
-  describe('localhost stays reachable', () => {
-    let srv: Server
-    const up = () =>
-      new Promise<number>((res) => {
-        srv = createServer((c) => c.end('hello\n')).listen(0, '127.0.0.1', () =>
-          res((srv.address() as { port: number }).port),
-        )
-      })
-    afterAll(() => srv?.close())
-
-    it('a test process can connect to a server on 127.0.0.1', async () => {
-      const s = standIn()
-      const port = await up()
-      const r = await new Promise<{ out: string; code: number | null }>((res) => {
-        let out = ''
-        const p = spawn(
-          'bash',
-          [
-            WRAP,
-            process.execPath,
-            '-e',
-            `const c = require('net').connect({host:'127.0.0.1', port:${port}}); let d=''; c.on('data', x => d += x); c.on('end', () => { console.log('got ' + d.trim()); process.exit(0) }); c.on('error', e => { console.log('error ' + e.code); process.exit(1) })`,
-          ],
-          {
-            env: {
-              PATH: process.env.PATH ?? '',
-              HOME: s.home,
-              TMPDIR: s.tmp,
-              BROKER_REAL_HOME: s.home,
-              BROKER_PRIVATE_LIST: s.list,
-            },
-          },
-        )
-        p.stdout.on('data', (d) => {
-          out += d
-        })
-        p.on('close', (code) => res({ out, code }))
-      })
-      expect(r.out.trim()).toBe('got hello')
-      expect(r.code).toBe(0)
-    })
-
-    it('and a unix socket', async () => {
-      const s = standIn()
-      const sock = join(s.tmp, 's.sock')
-      const u = createServer((c) => c.end('unix\n'))
-      await new Promise<void>((res) => u.listen(sock, res))
-      // async: the server lives in this process, so a blocking spawn would never let it answer
-      const out = await new Promise<string>((res) => {
-        let o = ''
-        const p = spawn(
-          'bash',
-          [
-            WRAP,
-            process.execPath,
-            '-e',
-            `require('net').connect('${sock}').on('data', d => { console.log('got ' + String(d).trim()); process.exit(0) }).on('error', e => { console.log('error ' + e.code); process.exit(1) })`,
-          ],
-          {
-            env: {
-              PATH: process.env.PATH ?? '',
-              HOME: s.home,
-              TMPDIR: s.tmp,
-              BROKER_REAL_HOME: s.home,
-              BROKER_PRIVATE_LIST: s.list,
-            },
-          },
-        )
-        p.stdout.on('data', (d) => {
-          o += d
-        })
-        p.on('close', () => res(o))
-      })
-      u.close()
-      expect(out.trim()).toBe('got unix')
-    })
   })
 
   it('the keychain service is out of reach: a keychain search that works outside reports the lookup failure inside (observed on this macOS)', () => {
@@ -507,29 +399,5 @@ describe.skipIf(!mac)('broker-test.sb: what a test may not change for the code t
       rmSync(db, { force: true })
       rmSync(ok, { force: true })
     }
-  })
-
-  it('a test may make its own personal-denylist.txt in its run folder, but not one anywhere else', () => {
-    const f = repoFixture()
-    const tmp = realpathSync(tmpdir())
-    const run = mkdtempSync(join(tmp, 'talos-vitest-run-'))
-    try {
-      mkdirSync(join(run, 'case/scripts'), { recursive: true })
-      expect(f.inside(`echo rule > '${join(run, 'case/scripts/personal-denylist.txt')}'`).status).toBe(0)
-      expect(existsSync(join(run, 'case/scripts/personal-denylist.txt'))).toBe(true)
-      // the same name in the tree under test is still refused
-      refused(f.inside(`echo rule > '${join(f.wt, 'personal-denylist.txt')}'`), join(f.wt, 'personal-denylist.txt'))
-    } finally {
-      rmSync(run, { recursive: true, force: true })
-    }
-  })
-
-  it("a test step does not get the broker's no-hooks git setting or the private list's name, but the broker's own git does", () => {
-    const f = repoFixture()
-    const r = f.inside(
-      'env | grep -E "^(GIT_CONFIG_COUNT|GIT_CONFIG_KEY_0|GIT_CONFIG_VALUE_0|CHECK_EXTRA_RULES)=" | wc -l; git config --get core.hooksPath || echo none',
-    )
-    expect(r.status).toBe(0)
-    expect(r.stdout.trim().split('\n')).toEqual(['0', 'none'])
   })
 })

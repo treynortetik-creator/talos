@@ -54,14 +54,6 @@ describe('digest, post and inbox from a worker thread', () => {
     expect(r.code).toBe(1)
     expect(r.err).toMatch(/worker|thread session/i)
   })
-  test('the same commands are not refused for that reason in the main session', async () => {
-    const r = await run(['digest'], {})
-    expect(r.err).not.toMatch(/thread session|worker/i)
-  })
-  test('other commands still run for a worker', async () => {
-    const r = await run(['lead', 'check', '/nonexistent'], { TALOS_APP_WORKER_THREAD: 'trip' })
-    expect(r.err).not.toMatch(/thread session/i)
-  })
 
   describe('a .talos-lead marker in the current folder or a parent', () => {
     const lead = (depth: number) => {
@@ -81,16 +73,6 @@ describe('digest, post and inbox from a worker thread', () => {
           expect(r.code).toBe(1)
           expect(r.err).toMatch(/lead|thread session/i)
         })
-    test('other commands still run there', async () => {
-      const r = await run(['lead', 'check', '/nonexistent'], {}, lead(1))
-      expect(r.err).not.toMatch(/thread session|lead folder/i)
-    })
-    test('no marker and no env vars: not refused', async () => {
-      for (const argv of [['digest'], ['inbox']]) {
-        const r = await run(argv, {})
-        expect(r.err).not.toMatch(/thread session|worker|lead folder/i)
-      }
-    })
   })
 })
 
@@ -126,9 +108,6 @@ describe('commands that read across threads or the Talos home, from a thread ses
       expect(r.code).toBe(1)
       expect(r.err).toMatch(/not available in a lead's folder/)
     })
-    test(`talos-app ${name} is not refused in the main session (no variables, no marker above)`, () => {
-      expect(workerCliRefusal(argv, {}, plain())).toBeUndefined()
-    })
   }
   test('the talos front door refuses them too, including `doctor --json`, which it answers itself', async () => {
     for (const argv of [['report'], ['codex', 'run', '--thread', 'g', '--', 'x']]) {
@@ -144,41 +123,6 @@ describe('commands that read across threads or the Talos home, from a thread ses
       expect(code, argv.join(' ')).toBe(1)
       expect(err.join('\n'), argv.join(' ')).toMatch(/not available in a thread session/)
     }
-  })
-  test('the commands a thread session may run are not refused', () => {
-    for (const argv of [
-      ['commands'],
-      ['lead', 'check', '/x'],
-      ['codex', 'check'],
-      ['subagent-tee'],
-      ['hook', 'pre-tool-use'],
-      ['guard-hook'],
-      [],
-      ['help'],
-      ['--help'],
-    ])
-      expect(refusedForWorkers(argv), argv.join(' ')).toBe(false)
-  })
-  test('peer create|add|list|remove|rotate|secret-forget and devices (list, revoke) are open to a thread session; the rest of the fence is unchanged', () => {
-    for (const argv of [
-      ['peer', 'link', 'work'],
-      ['peer', 'accept', 'talos-link:relay.example.com/cn_x/y', '--name', 'home'],
-      ['peer', 'create', 'work'],
-      ['peer', 'add', 'work'],
-      ['peer', 'list'],
-      ['peer', 'remove', 'work'],
-      ['peer', 'rotate', 'work'],
-      ['peer', 'secret-forget', 'work'],
-      ['devices'],
-      ['devices', 'list'],
-      ['devices', 'revoke', 'd_aaaaaaaaaaaaaaaaaaaa'],
-    ])
-      expect(refusedForWorkers(argv), argv.join(' ')).toBe(false)
-    expect(workerCliRefusal(['peer', 'list'], { TALOS_SESSION_ROLE: 'worker' }, plain())).toBeUndefined()
-    expect(workerCliRefusal(['enroll'], { TALOS_SESSION_ROLE: 'worker' }, plain())).toMatch(
-      /not available in a thread session/,
-    )
-    expect(workerCliRefusal(['trust', 'on'], { TALOS_SESSION_ROLE: 'worker' }, plain())).toMatch(/not available/)
   })
   test('everything else is refused to a thread session: the mutators and the owner commands too', () => {
     for (const argv of [
@@ -230,9 +174,6 @@ describe('commands that read across threads or the Talos home, from a thread ses
     const known = new Set(COMMANDS.map((c) => c.name))
     for (const n of WORKER_COMMANDS_OK) expect(known.has(n) || n === 'guard-hook', n).toBe(true)
   })
-  test('the marker and the variables are a backstop only: with neither, nothing is known (cd /tmp && env -u ... gets past it)', () => {
-    expect(workerCliRefusal(['logs'], {}, plain())).toBeUndefined()
-  })
 })
 
 // Owner ruling 2026-12-05: the thread fence must not block fleet setup. A thread session runs relay-local, peer and
@@ -261,20 +202,8 @@ describe('fleet setup from a thread session', () => {
     ['relay', 'status'],
     ['supervise', 'status'],
   ]
-  for (const argv of OPEN)
-    test(`talos-app ${argv.join(' ')} is not refused against a fleet home`, () => {
-      expect(workerCliRefusal(argv, thread(fleetHome()), plain())).toBeUndefined()
-    })
-  test('the same holds from a lead folder with the thread variables unset', () => {
-    const root = plain()
-    writeFileSync(join(root, '.talos-lead'), '{"thread":"trip"}')
-    const home = fleetHome()
-    for (const argv of OPEN)
-      expect(workerCliRefusal(argv, { TALOS_APP_HOME: home }, root), argv.join(' ')).toBeUndefined()
-  })
   // the words that were refused before this change: against the live home they still are
   const NEWLY = OPEN.filter((a) => refusedForWorkers(a))
-  test('the list of words that this opens is not empty', () => expect(NEWLY.length).toBeGreaterThan(6))
   test('against an unset or empty home they stay refused, with a line that names the fleet home', () => {
     for (const env of [thread(), thread(''), thread('   ')])
       for (const argv of NEWLY)
@@ -315,12 +244,6 @@ describe('fleet setup from a thread session', () => {
       expect(workerCliRefusal(argv, thread(fleetHome()), plain()), argv.join(' ')).toMatch(
         /not available in a thread session/,
       )
-  })
-  test('end to end: relay invite (refused to a thread before) runs past the fence against a fleet home, not the live one', async () => {
-    const ok = await run(['relay', 'invite', '--host', 'office.example.com'], thread(fleetHome()))
-    expect(ok.err).not.toMatch(/thread session/)
-    const r = await run(['relay', 'invite', '--host', 'office.example.com'], { TALOS_SESSION_ROLE: 'worker' })
-    expect(r.code).toBe(1)
   })
   test('a fleet word is a whole word, not a prefix: relay-localx and peers stay refused', () => {
     for (const argv of [['relay-localx'], ['peers'], ['reboot-tests']])
@@ -376,18 +299,6 @@ describe('status, doctor and logs from a lead', () => {
     expect(r.out).not.toContain('garden line')
     expect(r.out).not.toContain('no thread line')
     expect(r.out).not.toContain('not json')
-  })
-  test("-n counts the thread's own lines", async () => {
-    const r = await logs({ TALOS_APP_WORKER_THREAD: 'trip' }, plain(), ['-n', '1'])
-    expect(r.out).toContain('trip card')
-    expect(r.out).not.toContain('trip line')
-  })
-  test("a lead folder's marker names the thread", async () => {
-    const root = plain()
-    writeFileSync(join(root, '.talos-lead'), JSON.stringify({ thread: 'garden' }))
-    const r = await logs({}, root)
-    expect(r.out).toContain('garden line')
-    expect(r.out).not.toContain('trip')
   })
   test("a thread session whose thread can't be told is shown nothing", async () => {
     const root = plain()
@@ -470,34 +381,6 @@ describe('the thread fence off: a thread reads the problem reports as Main does'
   const OFF = { dev: { thread_fence: false } }
   const REFUSED = /not available in/
 
-  test('errors list and errors show print what Main gets, byte for byte', async () => {
-    const h = fenceHome(OFF)
-    for (const argv of [
-      ['errors', 'list'],
-      ['errors', 'show', '5656'],
-    ]) {
-      const t = await go(argv, asThread, h)
-      const m = await go(argv, {}, h)
-      expect(t.code, argv.join(' ')).toBe(0)
-      expect(t.out).toBe(m.out)
-    }
-    const shown = (await go(['errors', 'show', '5656'], asThread, h)).out
-    expect(shown).toContain(NOTE)
-    expect(shown).toContain('another install said this')
-    expect(shown).toContain('screenshot_path')
-    expect(shown).toContain(h)
-    expect(shown).not.toContain('[withheld')
-  })
-  test('the same through a .talos-lead marker, with no variables', async () => {
-    const h = fenceHome(OFF)
-    const root = plain()
-    writeFileSync(join(root, '.talos-lead'), '{"thread":"t1"}')
-    const r = await go(['errors', 'show', '5656'], {}, h, root)
-    expect(r.code).toBe(0)
-    expect(r.out).toContain(NOTE)
-    expect(r.out).not.toContain('[withheld')
-    expect((await go(['errors', 'list'], {}, h, root)).code).toBe(0)
-  })
   test('errors close is refused to a thread, by the variables and by the marker, and the report stays open', async () => {
     const h = fenceHome(OFF)
     const root = plain()

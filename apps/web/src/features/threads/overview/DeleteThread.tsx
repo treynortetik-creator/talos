@@ -82,8 +82,14 @@ export function DeleteThread({
         <Button ref={cancel} variant="outline" onClick={() => setAsked(false)}>
           Cancel
         </Button>
-        <Button variant="danger" disabled={!macOnline || busy || blocked} onClick={() => void remove()}>
-          Delete “{thread.name}” for good
+        {/* px-2: with the largest text on a phone the two still share a row */}
+        <Button
+          variant="danger"
+          className="px-2"
+          disabled={!macOnline || busy || blocked}
+          onClick={() => void remove()}
+        >
+          Delete for good
         </Button>
       </div>
     </fieldset>

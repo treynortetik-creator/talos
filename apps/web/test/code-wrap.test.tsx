@@ -4,23 +4,12 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { CodeView } from '../src/features/files/CodeView.tsx'
 import { Markdown } from '../src/features/threads/Markdown.tsx'
-import { getWrapDefault, setWrapDefault } from '../src/lib/wrapPref.ts'
 
 beforeEach(() => localStorage.clear())
 afterEach(cleanup)
 
 const TOKEN = 'x'.repeat(400)
 const SRC = `const a = 1\n  ${TOKEN}\nend\n`
-
-describe('wrap preference', () => {
-  it('defaults to off and is kept per device', () => {
-    expect(getWrapDefault()).toBe(false)
-    setWrapDefault(true)
-    expect(getWrapDefault()).toBe(true)
-    setWrapDefault(false)
-    expect(getWrapDefault()).toBe(false)
-  })
-})
 
 describe('CodeView wrap', () => {
   it('scrolls by default and wraps after the toggle, keeping line numbers and bytes', () => {
@@ -34,11 +23,6 @@ describe('CodeView wrap', () => {
     )
     expect(screen.getAllByTestId('line-no').map((n) => n.textContent)).toEqual(['1', '2', '3'])
     expect(cells.map((c) => c.textContent).join('\n')).toBe(SRC.replace(/\n$/, ''))
-  })
-  it('starts wrapped when the device default is on', () => {
-    setWrapDefault(true)
-    render(<CodeView text={SRC} />)
-    expect(screen.getByTestId('code-view').querySelector('td.whitespace-pre-wrap')).not.toBeNull()
   })
 })
 

@@ -1,16 +1,25 @@
 // After a stop: "Stopped <agent>. Your message is kept." with Undo, above the message box for 8 seconds. Undo sends the
 // owner's message again, but only when it plainly started this turn (stopUndo.ts); otherwise the strip says only "Stopped
-// <agent>.". A stop that failed shows its error here too, in the same place: the working line goes with the turn, and an
-// error that lands as the turn ends must outlive it. A separate strip from the inbox's UndoStrip (that one is inbox items).
+// <agent>.". After the answer is out it says what was stopped, never the agent's name (#2486), and when the Mac found nothing
+// running it says that, with no Undo. A stop that failed shows its error here too, in the same place: the working line goes
+// with the turn, and an error that lands as the turn ends must outlive it. A separate strip from the inbox's UndoStrip (that
+// one is inbox items).
 // The strip goes on its own, when the owner sends anything else, when they leave the thread, and after one Undo.
 import { type AttachmentRefT, ownValue } from '@talos-app/protocol'
 import { useCallback, useEffect, useLayoutEffect, useRef } from 'react'
 import { create } from 'zustand'
 import { announce } from '../../lib/announce.ts'
-import { ANNOUNCE, SOURCE, sendResultWords, stopped } from '../../lib/announceText.ts'
+import {
+  ANNOUNCE,
+  nothingStopped,
+  SOURCE,
+  sendResultWords,
+  stopped,
+  stoppedAfterAnswer,
+} from '../../lib/announceText.ts'
 import { type TalosClient, useTalos, useTalosClient } from '../../lib/client.ts'
 import { Button } from '../../ui/index.ts'
-import { type UndoTarget, undoTarget } from './stopUndo.ts'
+import { answerIsOut, type UndoTarget, undoTarget } from './stopUndo.ts'
 import { useAgentName } from './useThreads.ts'
 
 export const STOPPED_MS = 8000
@@ -20,6 +29,7 @@ export const RESEND_FAILED = "Couldn't send it again. Your message is still in t
 type Offer = {
   threadId: string
   kind: 'stopped' | 'error'
+  /** An error's words; for a stop, what was stopped when that is not the agent itself (no full stop). */
   text?: string
   target: UndoTarget | null
   /** Stop had keyboard focus when it was pressed: it is gone now, so focus moves here. */
@@ -32,15 +42,31 @@ const useStopped = create<{ offer: Offer | null; mounted: Record<string, number>
 }))
 const onThread = (threadId: string) => (useStopped.getState().mounted[threadId] ?? 0) > 0
 
-/** Show the strip for `threadId`. Does nothing when the owner is not on that thread (no strip is mounted for it). */
-export function offerStopped(client: Pick<TalosClient, 'store'>, threadId: string, opts: { focus?: boolean } = {}) {
+/**
+ * Show the strip for `threadId`. Does nothing when the owner is not on that thread (no strip is mounted for it).
+ * `answer`: the Mac's words for the stop.
+ */
+export function offerStopped(
+  client: Pick<TalosClient, 'store'>,
+  threadId: string,
+  opts: { focus?: boolean; answer?: string } = {},
+) {
   if (!onThread(threadId)) return
   const messages = ownValue(client.store.getState().messages, threadId) ?? []
+  const answer = opts.answer ?? ''
+  const nothing = nothingStopped(answer)
+  const text = nothing
+    ? ANNOUNCE.nothingStopped
+    : answerIsOut(messages, Date.now())
+      ? stoppedAfterAnswer(answer)
+      : undefined
   useStopped.setState({
     offer: {
       threadId,
       kind: 'stopped',
-      target: undoTarget(messages, Date.now(), client.store.getState().clockOffset ?? 0),
+      ...(text !== undefined ? { text } : {}),
+      // nothing was cut off, so sending the message again would only double it
+      target: nothing ? null : undoTarget(messages, Date.now(), client.store.getState().clockOffset ?? 0),
       focus: opts.focus === true,
       failed: false,
     },
@@ -126,7 +152,8 @@ export function StoppedStrip({ threadId }: { threadId: string }) {
 
   // The strip appears already filled, which a screen reader skips: the announcer says it instead (so the strip has no live role).
   useEffect(() => {
-    if (offer?.kind === 'stopped' && !offer.failed) announce(stopped(agent, offer.target !== null), SOURCE.stop)
+    if (offer?.kind === 'stopped' && !offer.failed)
+      announce(offer.text ?? stopped(agent, offer.target !== null), SOURCE.stop)
   }, [offer, agent])
 
   if (!offer) return null
@@ -170,7 +197,9 @@ export function StoppedStrip({ threadId }: { threadId: string }) {
   }
   return (
     <div key="stopped" ref={root} data-testid="stopped-strip" className={box}>
-      <span className="min-w-0 flex-1">{target ? `Stopped ${agent}. Your message is kept.` : `Stopped ${agent}.`}</span>
+      <span className="min-w-0 flex-1">
+        {offer.text ? `${offer.text}.` : target ? `Stopped ${agent}. Your message is kept.` : `Stopped ${agent}.`}
+      </span>
       {target && (
         <Button ref={undoButton} variant="outline" onClick={() => void undo()}>
           Undo

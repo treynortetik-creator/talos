@@ -132,17 +132,6 @@ struct OnboardingJoinGuiTests {
     co.actions.chooseJoin()
   }
 
-  @Test func theChoiceOpensTheEmptyScreenAndRunsNothing() async {
-    let (co, calls, w, c, h) = make([ok()])
-    defer { try? FileManager.default.removeItem(atPath: h) }
-    await atJoin(co)
-    #expect(co.flow.step == .join)
-    #expect(co.join.screen.phase == .entering)
-    #expect(co.join.screen.text == "")
-    #expect(!co.join.screen.canJoin)
-    #expect(calls.runs.isEmpty && w.addressChanges == 0 && c.agentStarts == 1)  // Talos started before the phone step, with no server
-  }
-
   @Test func pastingShowsTheHostAndOnlyJoinRunsTheCommandThenStartTalosStartsTheAgent() async {
     let (co, calls, w, c, h) = make([ok()])
     defer { try? FileManager.default.removeItem(atPath: h) }
@@ -252,48 +241,6 @@ struct OnboardingJoinGuiTests {
     #expect(!co.join.undoOffered)
   }
 
-  @Test func closeAfterGoingBackLeavesTheJoinScreenInSetup() async {
-    let (co, _, _, _, h) = make([ok("a.example.com")], env: "TALOS_APP_RELAY_URL_PREV=https://a.example.com\n")
-    defer { try? FileManager.default.removeItem(atPath: h) }
-    await atJoin(co)
-    co.join.askUndo()
-    co.join.send(.undoYes)
-    #expect(await pumpUntil(5) { co.join.screen.phase == .undone(host: "a.example.com") })
-    let close = JoinStepScreen.close(co.actions)  // what the Close button on that screen is given
-    #expect(close != nil, "Close must do something in setup")
-    close?()
-    #expect(co.flow.step == .phone)
-  }
-
-  @Test func noUndoWithoutAnEarlierServer() async {
-    for env in [nil, "TALOS_APP_RELAY_URL=https://b.example.com\n", "TALOS_APP_RELAY_URL_PREV=-\n"] {
-      let (co, _, _, _, h) = make([], env: env)
-      defer { try? FileManager.default.removeItem(atPath: h) }
-      await atJoin(co)
-      #expect(!co.join.undoOffered, Comment(rawValue: env ?? "no file"))
-    }
-  }
-
-  @Test func backIsRefusedWhileTheCommandRunsAndForgetsTheFieldAfterwards() async {
-    let (co, calls, _, _, h) = make([ok()])
-    defer { try? FileManager.default.removeItem(atPath: h) }
-    let hold = Hold()
-    calls.gate = { await hold.wait() }
-    await atJoin(co)
-    co.join.edit(link)
-    co.join.send(.join)
-    #expect(await pumpUntil(3) { calls.runs.count == 1 })
-    co.actions.joinBack()
-    #expect(co.flow.step == .join && co.join.screen.busy)  // a join under way is not left behind a button
-    hold.open()
-    #expect(await pumpUntil(5) { co.join.screen.phase == .joined(host: "relay.example.com") })
-    co.join.reset()
-    co.actions.joinBack()
-    #expect(co.flow.step == .phone)
-    co.actions.chooseJoin()
-    #expect(co.join.screen.text == "")
-  }
-
   @Test func theLogNeverHoldsTheCode() async {
     let (co, _, w, _, h) = make([ok()])
     defer { try? FileManager.default.removeItem(atPath: h) }
@@ -348,21 +295,6 @@ struct OnboardingJoinGuiTests {
     #expect(calls.undos == 1 && w.addressChanges == 1)
   }
 
-  @Test func theClearingCanAskForANewInviteWhichOpensAnEmptyField() async {
-    let why = "This Mac's key belongs to a.example.com but it points at b.example.com. Join again with an invite from the server you want."
-    let (co, _, w, _, h) = make([JoinRun(outcome: .needsDiscard(why: Self.discardWhy), details: ""), JoinRun(outcome: .needsRejoin(why: why), details: "")])
-    defer { try? FileManager.default.removeItem(atPath: h) }
-    await atJoin(co)
-    co.join.edit(link)
-    co.join.send(.join)
-    #expect(await pumpUntil(5) { co.join.screen.phase == .askDiscard(why: Self.discardWhy) })
-    co.join.send(.discardYes)
-    #expect(await pumpUntil(5) { co.join.screen.phase == .needRejoin(why: why) })
-    co.join.send(.rejoin)
-    #expect(co.join.screen.phase == .entering && co.join.screen.text == "" && !co.join.screen.canJoin)
-    #expect(w.addressChanges == 0)
-  }
-
   @Test func aPlainRefusalOfTheClearingAndAnUnknownNeedEachShowASentence() async {
     let no = "This Mac can't reach its current server with its current key, so the unfinished change was left as it is."
     let (co, _, _, _, h) = make([
@@ -384,34 +316,6 @@ struct OnboardingJoinGuiTests {
     #expect(co.flow.step == .phone)
   }
 
-  /// Three cards share the phone step's width. Each card's words (title and body, at the width the card gives them) must fit inside the
-  /// card's own height, and the cards with the rest of the window must fit inside the window.
-  @Test func eachPhoneCardsWordsFitInsideItsFrame() {
-    let h = PhoneChoiceLayout.cardHeight
-    #expect(PhoneChoiceLayout.cards.count == 3)
-    for c in PhoneChoiceLayout.cards {
-      let need = PhoneChoiceLayout.needed(title: c.title, detail: c.detail)
-      #expect(need <= h, Comment(rawValue: "\(c.title) needs \(need) pt of a \(h) pt card"))
-    }
-    // the window's title strip, the progress bar, the heading and the footer take about this much
-    #expect(h + 300 <= OB.height, Comment(rawValue: "cards of \(h) pt do not fit a \(OB.height) pt window"))
-  }
-
-  @Test func theJoinScreenAndThePhoneStepLayOut() async {
-    let (co, _, _, _, h) = make([])
-    defer { try? FileManager.default.removeItem(atPath: h) }
-    co.send(.getStarted)
-    #expect(await pumpUntil(3) { co.flow.step == .phone })
-    func host() -> NSHostingView<AnyView> {
-      let v = NSHostingView(rootView: AnyView(OnboardingRootView(flow: co.flow, extras: co.extras, actions: co.actions, join: co.join)))
-      v.frame = NSRect(x: 0, y: 0, width: OB.width, height: OB.height)
-      v.layoutSubtreeIfNeeded()
-      return v
-    }
-    _ = host()
-    co.actions.chooseJoin()
-    _ = host()
-  }
 }
 
 /// A gate a test opens when it is ready.

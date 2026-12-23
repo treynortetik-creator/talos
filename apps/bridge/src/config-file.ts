@@ -16,6 +16,7 @@ import {
   HIGH_RISK_SETTING_PATHS,
   isInheritedName,
   jcs,
+  LibraryPinList,
   MAX_THREADS,
   newThreadNameIssue,
   phoneValueIssue,
@@ -204,18 +205,22 @@ export class ConfigFile {
 
   /**
    * While the Mac still counts archived threads (BRIDGE_TOTAL_CAP_ENFORCED, lifted by #1825) a hand-edited file with more than 40
-   * threads in all is not taken, as the old 40-thread schema bound refused it: the last good config stays and the owner is told in the
-   * log. Web bundles from before #1816 cannot read such a list.
+   * threads in all is not taken, as the old 40-thread schema bound refused it: the last good config stays, the owner is told in the
+   * log, and `write` leaves the file alone. Web bundles from before #1816 cannot read such a list. Judged as every write is
+   * (`activeThreadsIssue`): a config that was over the limit when it was loaded still takes a file that adds no thread to it.
+   * Why the file is not taken, or null.
    */
-  private overTotalCap(c: AgentConfigT): boolean {
-    if (!BRIDGE_TOTAL_CAP_ENFORCED || c.threads.length <= MAX_THREADS) return false
-    this.log?.warn(
-      `config.json not loaded: it has ${c.threads.length} threads and at most ${MAX_THREADS} are taken for now; the last good config stays`,
-      {
-        path: this.path,
-      },
-    )
-    return true
+  private overTotalCap(c: AgentConfigT): string | null {
+    if (!BRIDGE_TOTAL_CAP_ENFORCED || !activeThreadsIssue(this.current ?? { threads: [] }, c)) return null
+    const most = Math.max(MAX_THREADS, this.current?.threads.length ?? 0)
+    return `it has ${c.threads.length} threads and at most ${most}, archived ones included, are taken for now`
+  }
+
+  /** `overTotalCap` for a file just read, said in the log. */
+  private refusedOverCap(c: AgentConfigT): boolean {
+    const over = this.overTotalCap(c)
+    if (over) this.log?.warn(`config.json not loaded: ${over}; the last good config stays`, { path: this.path })
+    return over !== null
   }
 
   private reloadConfig(): boolean {
@@ -224,6 +229,9 @@ export class ConfigFile {
     const pending = this.refreshedFromRev
     if (m === this.seenMtime && pending === undefined) return false
     if (pending !== undefined && this.current && m === this.seenMtime) {
+      // the file changed again after that write and `refresh()` did not take it: nothing to write over, and the bump stays pending
+      const now = parseConfig(readJsonFile(this.path), this.schema)
+      if (now.ok && this.overTotalCap(now.config)) return false
       this.refreshedFromRev = undefined
       const cur = this.current
       const unswitched = clearUnswitchedSessions(cur)
@@ -238,7 +246,7 @@ export class ConfigFile {
     const r = raw === undefined ? undefined : parseConfig(raw, this.schema)
     this.seenMtime = m
     if (!r?.ok) return false // keep the last good config (and the pending bump); the owner is probably mid-edit
-    if (this.overTotalCap(r.config)) return false
+    if (this.refusedOverCap(r.config)) return false
     this.refreshedFromRev = undefined
     if (jcs(r.config) === before && pending === undefined) return false
     const prevRev = pending ?? (this.current ? this.current.rev : -1)
@@ -269,7 +277,7 @@ export class ConfigFile {
     const raw = readJsonFile(this.path)
     const r = raw === undefined ? undefined : parseConfig(raw, this.schema)
     this.seenMtime = m
-    const ok = !!r?.ok && !this.overTotalCap(r.config)
+    const ok = !!r?.ok && !this.refusedOverCap(r.config)
     if (r?.ok && ok) {
       // the live poll must still see this write (rev bump + config.sync): remember the rev it replaced
       if (base && this.refreshedFromRev === undefined && jcs(r.config) !== jcs(base)) this.refreshedFromRev = base.rev
@@ -283,6 +291,10 @@ export class ConfigFile {
 
   markSynced(config: AgentConfigT) {
     this.syncedKey = jcs(config)
+  }
+  /** The relay must get the config again, changed or not. */
+  markUnsynced() {
+    this.syncedKey = ''
   }
   needsSync(): boolean {
     return jcs(this.config) !== this.syncedKey
@@ -336,7 +348,8 @@ export class ConfigFile {
 
   /**
    * Told the id of a thread whose `runtime` someone other than the terminal flip (sdk-thread/terminal-flip.ts) just set: a patch that
-   * NAMES `runtime` for it (even to the value it has: that is the owner's choice), or an update that changed it. The flip drops its record.
+   * NAMES `runtime` for it (even to the value it has: that is the owner's choice; not an agent's patch, which carries every thread
+   * whole), or a write that changed it. The flip drops its record.
    */
   onRuntimeSet: ((threadId: string) => void) | undefined
 
@@ -503,11 +516,13 @@ export class ConfigFile {
         )
       } else this.write(next, false, clearedPaths(patch))
     } catch (e) {
-      // the file on disk cannot be read, so nothing was written (see `write`)
+      // the file on disk cannot be read or has too many threads, so nothing was written (see `write`)
       return { ok: false, code: 'bad_frame', message: (e as Error).message }
     }
+    // The agent has no way to choose a runtime, and its patch carries every thread whole, stored `runtime` included: a key in it says
+    // nothing, only a runtime that really changed counts (runtimeSetBy). The app names just the keys the owner set.
     const named = new Set(
-      Array.isArray(patch.threads)
+      !opts.agent && Array.isArray(patch.threads)
         ? (patch.threads as Array<Record<string, unknown> | null>).flatMap((t) =>
             t && typeof t === 'object' && 'runtime' in t && typeof t.id === 'string' ? [t.id] : [],
           )
@@ -528,7 +543,7 @@ export class ConfigFile {
     const raw = readJsonFile(this.path)
     let onDisk: unknown = c // what goes into the file; `this.current` stays what this build reads
     if (existsSync(this.path)) {
-      // A file this build cannot read (invalid JSON, or a newer value, too many threads, an owner typo) is not replaced with
+      // A file this build cannot read (invalid JSON, or a newer value, an owner typo) is not replaced with
       // the copy in memory: that would erase what the owner has there. The caller gets the error; the file is left alone.
       const readable = raw === undefined ? undefined : parseConfig(raw, this.schema)
       if (!readable?.ok) {
@@ -539,6 +554,17 @@ export class ConfigFile {
         })
         throw new Error(
           `config.json was not written: the file on disk cannot be read (${why}); fix or restore it first`,
+        )
+      }
+      // One that reads but is not taken for its number of threads is left alone too: the copy in memory lacks the ones added there.
+      const over = this.overTotalCap(readable.config)
+      if (over) {
+        this.log?.warn('config.json not written: the file on disk has too many threads, so it was left as it is', {
+          path: this.path,
+          why: over,
+        })
+        throw new Error(
+          `config.json was not written: ${over}; take threads out of the file or restore an earlier copy first`,
         )
       }
       if (!fromMemory) {
@@ -565,6 +591,10 @@ export class ConfigFile {
               this.log?.warn('config.json: kept a value this build cannot read in a high-risk setting', { path })
         },
       })
+      // Pins past the most that are read stay in the file, so an unpin can bring the next one into the list: `current` says what
+      // the file now reads as.
+      if (c.library_pins)
+        c = { ...c, library_pins: LibraryPinList.parse((onDisk as { library_pins?: unknown }).library_pins) }
     }
     onDisk = stripRetired(quarantineArchivedSessions(onDisk))
     // the file as it is now becomes a version first; this never throws and never stops the save

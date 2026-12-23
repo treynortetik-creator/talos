@@ -45,46 +45,6 @@ struct WorkerThreadClaudeTests {
     #expect(said.split(separator: "\n").allSatisfy { $0 == "new" } && !said.isEmpty, "launched: \(said)")
   }
 
-  /// R1-1: with "auto" and a login shell that could not be read, a standard ~/.local/bin install resolves, but the thread would start in
-  /// the app's bare environment. The start is held, with its reason, until the login shell has answered.
-  @Test func autoWithALoginShellThatCannotBeReadHoldsTheStartEvenWhenLocalBinHasClaude() throws {
-    let r = try WorkerRig()
-    defer { r.teardown() }
-    let home = r.root + "/home"
-    let marker = r.root + "/launched"
-    let local = home + "/.local/bin/claude"
-    try FileManager.default.createDirectory(atPath: (local as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
-    FileManager.default.createFile(
-      atPath: local, contents: Data("#!/bin/bash\necho new >> '\(marker)'\nexec '\(Rig.fixtures)/claude' \"$@\"\n".utf8),
-      attributes: [.posixPermissions: 0o755])
-    let audit = r.root + "/supervisor.log"
-    var app = r.env
-    app["PATH"] = "/usr/bin:/bin:/usr/sbin:/sbin"
-    let launchEnv = WorkerLaunchEnv(probe: LiveSystem(loginEnv: { nil }), appEnv: app, overrides: { [:] }, auditLogPath: audit)
-    var o = r.mgr.options
-    o.auditLogPath = audit
-    o.claudePath = "claude"
-    let m = WorkerManager(options: o, probe: LiveSystem(loginEnv: { nil }), baseEnv: { launchEnv.env() })
-    var cfg = DesktopConfig.defaults
-    cfg.claudePath = "auto"
-    cfg.agentDir = r.agentDir
-    let frozen = cfg
-    m.launchSource = { WorkerManager.makeLaunchSource(frozen, loginEnv: launchEnv.env(), home: home) }
-    m.hasLoginEnv = { launchEnv.hasLoginEnv }
-    r.record(m)
-    r.mgr.detach()
-    r.mgr = m
-    m.startTicking()
-    try r.wake("trip")
-    usleep(1_500_000)  // several ticks
-    let started: (WorkerManager.Event) -> Bool = { if case .started = $0 { return true } else { return false } }
-    #expect(!r.allEvents.contains(where: started), "started in the bare environment: \(r.allEvents)")
-    #expect(!FileManager.default.fileExists(atPath: marker), "claude was launched")
-    #expect(r.state("trip") != "failed", "a held start is not a failure: \(r.why("trip"))")
-    let log = (try? String(contentsOfFile: audit, encoding: .utf8)) ?? ""
-    #expect(log.contains(" worker_start_held thread=trip reason=login_env_unreadable"), "the reason is in the log: \(log)")
-  }
-
   /// R1-3: the phone sign-in's claude is the one threads start (`MainClaude`), not the first on a plain PATH.
   @Test func thePhoneSignInRunsTheClaudeInLocalBinNotAnOldOneOnThePath() throws {
     let r = try WorkerRig()

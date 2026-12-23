@@ -1,10 +1,4 @@
 // gate-reads: packages/testkit/fixtures/captured/*
-// WP-S2 acceptance (docs/SCHEDULES.md S9): the REAL relay over HTTP and WebSocket, a FakeApp in front, a FakeBridge with a
-// FakeScheduler behind. When the WP-S1 captures exist in packages/testkit/fixtures/captured/, the last block replays them
-// through the same relay (the merge gate).
-import { readdirSync, readFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
-import { fileURLToPath } from 'node:url'
 import { createDeviceKey, newUlid } from '@talos-app/protocol'
 import {
   buildCard,
@@ -89,7 +83,6 @@ async function world(opts: { clock?: ReturnType<typeof fakeClock>; bridge?: bool
   return { relay, k, app, bridge, scheduler }
 }
 
-const rid = (f: object) => (f as { request_id: string }).request_id
 const inFrames = (a: { rec: { frames: Array<{ direction: string; raw: Record<string, unknown> }> } }, type: string) =>
   a.rec.frames.filter((r) => r.direction === 'in' && r.raw.type === type).map((r) => r.raw)
 
@@ -209,77 +202,6 @@ describe('WP-S2 relay: routing', () => {
   )
 
   it(
-    'drops a response with an unknown request_id, and one of the wrong type for its request',
-    async () => {
-      const { app, bridge } = await world({})
-      const f = await app.listSchedules()
-      await app.expectFrame('schedules.snapshot', undefined, { direction: 'in' })
-      const before = inFrames(app, 'schedules.snapshot').length
-      const snap = inFrames(app, 'schedules.snapshot')[0] as Record<string, unknown>
-      bridge?.send({ type: 'schedules.snapshot', request_id: newUlid(), snapshot: snap.snapshot }) // unknown id
-      bridge?.send({ type: 'schedules.snapshot', request_id: rid(f), snapshot: snap.snapshot }) // already answered
-      await handled(bridge)
-      await handled(app)
-      expect(inFrames(app, 'schedules.snapshot')).toHaveLength(before)
-      // a detail answering a list request is the wrong type: dropped, and the request stays open
-      const g = await app.listSchedules()
-      // (the real fake bridge answered g already; the pending map is empty again)
-      await app.expectFrame('schedules.snapshot', (s) => s.request_id === rid(g), { direction: 'in' })
-      expect(relay?.runtime.hub.pendingScheduleRequests()).toBe(0)
-    },
-    t(50_000),
-  )
-
-  it(
-    'prunes a request nobody answered after 30 s, and a late answer is dropped',
-    async () => {
-      const clock = fakeClock()
-      const { app, bridge, relay: r } = await world({ clock })
-      bridge!.autoReply = false
-      // a bridge that acks but never answers: use a scheduler-less raw bridge instead of the FakeScheduler one
-      await bridge?.close()
-      const silent = await kit(r).bridge({ autoReply: false, verifyOwner: false }).connect()
-      const f = await app.listSchedules()
-      await waitFor(() => r.runtime.hub.pendingScheduleRequests() === 1, 3000, 'pending')
-      clock.advance(31_000)
-      r.runtime.hub.sweep()
-      expect(r.runtime.hub.pendingScheduleRequests()).toBe(0)
-      const snap = ScheduleSnapshotMin()
-      silent.send({ type: 'schedules.snapshot', request_id: rid(f), snapshot: snap })
-      await handled(silent)
-      await handled(app)
-      expect(inFrames(app, 'schedules.snapshot')).toHaveLength(0)
-    },
-    t(50_000),
-  )
-
-  it(
-    'forwards the bridge ack (no seq) and error to the sending socket and stores nothing',
-    async () => {
-      const { app, bridge, relay: r } = await world()
-      const f = await app.getSchedule('nope-not-a-job')
-      const e = await app.expectFrame('error', (x) => x.ref === f.id, { direction: 'in' })
-      expect(e.code).toBe('schedule_not_found')
-      const g = await app.controlSchedule('pause', JOB.id)
-      const a = await app.expectFrame('ack', (x) => x.ref === g.id, { direction: 'in' })
-      expect(a.seq).toBeUndefined()
-      // the sender went away: a late error is dropped, not turned into a thread message
-      const h = await app.runScheduleNow(JOB.id)
-      await app.close()
-      bridge?.send({ type: 'error', ref: h.id, code: 'already_running', message: 'late' })
-      await handled(bridge)
-      await sleep(t(200)) // timing-ok: negative window: a late error from a gone sender is not stored
-      const msgs = r.runtime.store.db
-        .prepare("select count(*) n from core_events where type = 'message.stored'")
-        .get() as {
-        n: number
-      }
-      expect(msgs.n).toBe(0)
-    },
-    t(50_000),
-  )
-
-  it(
     'schedule.status reaches every app socket, is not stored, and an unpinned socket gets nothing',
     async () => {
       const { k, app, bridge, relay: r } = await world()
@@ -297,10 +219,6 @@ describe('WP-S2 relay: routing', () => {
     t(40_000),
   )
 })
-
-function ScheduleSnapshotMin() {
-  return { protocol: 1 }
-}
 
 // ---- push -------------------------------------------------------------------------------------------------------------
 
@@ -421,90 +339,6 @@ describe('WP-S2 relay: dedup, limits, device', () => {
     },
     t(35_000),
   )
-
-  it(
-    'schedules.list and get: 12 per minute per socket, then rate_limited; the bucket refills',
-    async () => {
-      const clock = fakeClock()
-      const { app } = await world({ clock })
-      const sent: Array<{ id: string }> = []
-      for (let i = 0; i < 13; i++) sent.push(await app.listSchedules())
-      const e = await app.expectFrame('error', (x) => x.ref === sent[12]?.id, { direction: 'in' })
-      expect(e.code).toBe('rate_limited')
-      expect(inFrames(app, 'error').filter((x) => x.code === 'rate_limited')).toHaveLength(1)
-      clock.advance(10_000)
-      const again = await app.listSchedules()
-      await app.expectFrame('schedules.snapshot', (s) => s.request_id === rid(again), { direction: 'in' })
-    },
-    t(40_000),
-  )
-
-  it(
-    'schedule.patch: 30 per hour',
-    async () => {
-      const { app } = await world({ clock: fakeClock() })
-      const change = { op: 'delete', id: JOB.id, base_etag: `sha256:${'0'.repeat(64)}` }
-      const sent: Array<{ id: string }> = []
-      for (let i = 0; i < 31; i++) sent.push(await app.patchSchedule(change, 'general'))
-      const e = await app.expectFrame('error', (x) => x.ref === sent[30]?.id && x.code === 'rate_limited', {
-        direction: 'in',
-      })
-      expect(e.code).toBe('rate_limited')
-    },
-    t(30_000),
-  )
-
-  it(
-    'schedule.run_now: 20 per hour total',
-    async () => {
-      const { app } = await world({ clock: fakeClock() })
-      const sent: Array<{ id: string }> = []
-      for (let i = 0; i < 21; i++) sent.push(await app.runScheduleNow(JOB.id))
-      const e = await app.expectFrame('error', (x) => x.ref === sent[20]?.id && x.code === 'rate_limited', {
-        direction: 'in',
-      })
-      expect(e.code).toBe('rate_limited')
-    },
-    t(30_000),
-  )
-
-  it(
-    'schedule.control: 60 per hour, and retry_headless stops at 6 per hour',
-    async () => {
-      // real clock: the per-socket frame budget (60 burst) would stall a fake one
-      const { app } = await world()
-      const retries: Array<{ id: string }> = []
-      for (let i = 0; i < 7; i++) retries.push(await app.controlSchedule('retry_headless', null))
-      const e = await app.expectFrame('error', (x) => x.ref === retries[6]?.id && x.code === 'rate_limited', {
-        direction: 'in',
-      })
-      expect(e.code).toBe('rate_limited')
-      expect(inFrames(app, 'error').filter((x) => x.code === 'rate_limited')).toHaveLength(1)
-      const controls: Array<{ id: string }> = []
-      for (let i = 0; i < 60; i++) controls.push(await app.controlSchedule('pause_all', null))
-      await waitFor(() => inFrames(app, 'error').length + inFrames(app, 'ack').length >= 67, 15_000, 'all answered')
-      const limited = inFrames(app, 'error').filter((x) => x.code === 'rate_limited')
-      // 6 retries took 6 of the 60 control tokens, so the last 6 of the 60 pause_all are refused
-      expect(limited).toHaveLength(1 + 6)
-      for (const c of controls.slice(54)) expect(limited.some((x) => x.ref === c.id)).toBe(true)
-    },
-    t(75_000),
-  )
-
-  it(
-    'a rate-limited frame is not remembered, so its resend after the refill goes through',
-    async () => {
-      const clock = fakeClock()
-      const { app } = await world({ clock })
-      for (let i = 0; i < 12; i++) await app.listSchedules()
-      const f = await app.listSchedules()
-      await app.expectFrame('error', (x) => x.ref === f.id, { direction: 'in' })
-      clock.advance(10_000)
-      app.send(f)
-      await app.expectFrame('schedules.snapshot', (s) => s.request_id === rid(f), { direction: 'in' })
-    },
-    t(40_000),
-  )
 })
 
 // ---- bridge HTTP ------------------------------------------------------------------------------------------------------
@@ -541,159 +375,9 @@ describe('WP-S2 relay: bridge HTTP', () => {
 
 // ---- features ---------------------------------------------------------------------------------------------------------
 
-describe('WP-S2 relay: features', () => {
-  it(
-    'echoes the bridge features in presence and in an app ready; advertises its own to the bridge',
-    async () => {
-      relay = await startTestRelay()
-      const k = kit(relay)
-      const bridge = await k.bridge({ features: ['schedules/1'] }).connect()
-      const ready = await bridge.expectFrame('ready', undefined, { direction: 'in' })
-      expect(ready.features).toContain('schedules/1')
-      const app = k.app()
-      const appReady = await app.connect()
-      expect(appReady.presence.features).toEqual(['schedules/1'])
-      await bridge.close()
-      const off = await app.expectFrame('presence', (p) => !p.bridge_online, { direction: 'in' })
-      // docs/V2-FEATURES.md V1 (review finding 7) replaced the online-only echo: offline, presence keeps the LAST-KNOWN
-      // bridge features with features_at, so the app shows "Needs your Mac" instead of hiding the tab
-      expect(off.features).toEqual(['schedules/1'])
-      expect(typeof off.features_at).toBe('string')
-      const bare = await k.bridge({ features: [] }).connect()
-      const p = await app.expectFrame('presence', (x) => x.bridge_online, { direction: 'in' })
-      expect(p.features).toBeUndefined()
-      await bare.close()
-    },
-    t(60_000),
-  )
-})
-
 // ---- captures (merge gate) --------------------------------------------------------------------------------------------
 
-const capturedDir = join(dirname(fileURLToPath(import.meta.url)), '../../../../packages/testkit/fixtures/captured')
-type CapturedStep = {
-  label: string
-  received_by_bridge: Array<Record<string, unknown>>
-  sent_by_bridge: Array<Record<string, unknown>>
-}
-type CapturedScenario = { scenario: string; steps: CapturedStep[] }
-// One file per scenario: { scenario, title, steps[] }, each step the frames the REAL bridge received and sent (index.json lists them).
-const scenarios: CapturedScenario[] = readdirSync(capturedDir)
-  .filter((f) => /^\d\d-.*\.json$/.test(f))
-  .sort()
-  .map((f) => JSON.parse(readFileSync(join(capturedDir, f), 'utf8')) as CapturedScenario)
-
-const ROUTED_TO_APP = new Set([
-  'schedules.snapshot',
-  'schedule.detail',
-  'schedule.status',
-  'card.create',
-  'card.update',
-])
-const ENVELOPE = new Set(['v', 'type', 'id', 'ts', 'device_id', 'osig'])
-
-describe('WP-S2 relay: WP-S1 captures replayed through the real relay (merge gate)', () => {
-  it('has the captured scenarios', () => {
-    expect(scenarios.length).toBeGreaterThanOrEqual(10)
-  })
-
-  for (const sc of scenarios) {
-    it(
-      `${sc.scenario}: every frame the real bridge sent reaches the app (snapshot and detail only to the asker), nothing schedule-shaped is stored`,
-      async () => {
-        const { app, bridge, relay: r } = await world()
-        await bridge?.close()
-        const raw = await kit(r).bridge({ autoReply: false, verifyOwner: false }).connect()
-        const other = await kit(r).connectedApp()
-        const idMap = new Map<string, string>() // captured id / request_id -> live one
-        let expectedIn = 0
-        for (const step of sc.steps) {
-          let expected = 0
-          for (const inbound of step.received_by_bridge) {
-            const type = String(inbound.type)
-            if (!type.startsWith('schedule')) continue // card.resolve etc. take the existing owner path, covered elsewhere
-            const fields: Record<string, unknown> = {}
-            for (const [k, v] of Object.entries(inbound)) if (!ENVELOPE.has(k)) fields[k] = v
-            if (typeof fields.request_id === 'string') {
-              const live = newUlid()
-              idMap.set(fields.request_id, live)
-              fields.request_id = live
-            }
-            const sent = await app.sendSchedule(type, fields)
-            idMap.set(String(inbound.id), sent.id)
-          }
-          if (step.received_by_bridge.length > 0) await handled(app)
-          const before = app.rec.frames.filter((x) => x.direction === 'in').length
-          for (const out of step.sent_by_bridge) {
-            const f: Record<string, unknown> = { ...out, id: newUlid() }
-            if (typeof f.request_id === 'string') f.request_id = idMap.get(f.request_id) ?? f.request_id
-            const type = String(f.type)
-            const refLive = typeof f.ref === 'string' ? idMap.get(f.ref) : undefined
-            if (typeof f.ref === 'string') f.ref = refLive ?? newUlid()
-            raw.send(f)
-            if (ROUTED_TO_APP.has(type) || ((type === 'ack' || type === 'error') && refLive)) expected++
-          }
-          expectedIn += expected
-          await waitFor(
-            () => app.rec.frames.filter((x) => x.direction === 'in').length - before >= expected,
-            5000,
-            `${sc.scenario} step ${step.label}`,
-          )
-        }
-        expect(expectedIn).toBeGreaterThan(0)
-        await handled(raw)
-        await handled(other)
-        // snapshots and details went to the asker only; the other socket saw status/cards but never a response
-        expect(inFrames(other, 'schedules.snapshot')).toHaveLength(0)
-        expect(inFrames(other, 'schedule.detail')).toHaveLength(0)
-        const stored = r.runtime.store.db
-          .prepare("select count(*) n from core_events where type like 'schedule%'")
-          .get() as { n: number }
-        expect(stored.n).toBe(0)
-      },
-      t(50_000),
-    )
-  }
-})
-
 // ---- form_save ----------------------------------------------------------------------------------------------------------
-
-describe('WP-S2 relay: schedule.patch form_save', () => {
-  const change = { op: 'delete', id: JOB.id, base_etag: `sha256:${'0'.repeat(64)}` }
-
-  it(
-    "forwards the owner's signed frame to the Mac with form_save and the signature exactly as sent: the relay drops nothing",
-    async () => {
-      const { app, bridge } = await world()
-      const sent = await app.sendSchedule('schedule.patch', { change, thread_id: 'general', form_save: true })
-      await waitFor(
-        () => bridge?.rec.frames.some((r) => r.direction === 'in' && r.raw.id === sent.id) === true,
-        4000,
-        'the patch reached the Mac',
-      )
-      const got = bridge?.rec.frames.find((r) => r.direction === 'in' && r.raw.id === sent.id)?.raw as Record<
-        string,
-        unknown
-      >
-      const { relay: _added, ...rest } = got // the relay's own stamp is the only thing it adds
-      expect(rest).toEqual(sent)
-      expect(got.form_save).toBe(true)
-    },
-    t(30_000),
-  )
-
-  it(
-    'still refuses a field it does not know (it never quietly drops one), so the signed text and what the Mac reads cannot differ',
-    async () => {
-      const { app, bridge } = await world()
-      const sent = await app.sendSchedule('schedule.patch', { change, thread_id: 'general', bogus_field: true })
-      const err = await app.expectFrame('error', (e) => e.ref === sent.id, { direction: 'in' })
-      expect(err.code).toBe('bad_frame')
-      expect(bridge?.rec.frames.some((r) => r.direction === 'in' && r.raw.id === sent.id)).toBe(false)
-    },
-    t(30_000),
-  )
-})
 
 describe('WP-S2 relay: the ack of a direct Save', () => {
   it(

@@ -88,7 +88,7 @@ export function ConnectionDiagnosis({
         <p className="m-0 text-text-2">{step}</p>
         {keyDetail && (
           <details>
-            <summary>Send this to whoever runs your server</summary>
+            <summary>How to get the key your server needs</summary>
             <p>{keyDetail}</p>
           </details>
         )}

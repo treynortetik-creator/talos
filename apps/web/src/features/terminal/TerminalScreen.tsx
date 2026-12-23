@@ -146,7 +146,7 @@ function Tab({
       data-state={item.state}
       onClick={onPick}
       className={cn(
-        '-mb-px flex min-h-11 shrink-0 items-center gap-2 border-b-2 px-4 text-sm text-text transition-colors duration-[var(--dur-1)] ease-talos hover:bg-surface-2 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus',
+        'flex min-h-11 shrink-0 items-center gap-2 border-b-2 px-4 text-sm text-text transition-colors duration-[var(--dur-1)] ease-talos hover:bg-surface-2 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus',
         selected ? 'border-accent bg-bg font-semibold' : 'border-transparent',
       )}
     >
@@ -303,7 +303,7 @@ function Screen({ bridge }: { bridge: ShellBridge }) {
           aria-label="Agents"
           data-testid="terminal-tabs"
           onKeyDown={onTabKeys}
-          className="flex h-11 shrink-0 items-stretch overflow-x-auto border-b border-line bg-surface"
+          className="flex shrink-0 items-stretch overflow-x-auto overflow-y-hidden border-b border-line bg-surface"
         >
           {items.map((i) => (
             <Tab

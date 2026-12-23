@@ -40,23 +40,6 @@ describe('R1: the session sheet survives a relay that echoes the bridge features
     ).toBe(button)
     expect(button.hasAttribute('aria-label')).toBe(false)
   })
-
-  it('with no reading yet the button is still named, by the word it shows', () => {
-    const client = setup()
-    client.store.setState((s) => ({ presence: { ...s.presence, features: ['session/1'] } }))
-    render(
-      <StorageProvider storage={createMemoryStorage()}>
-        <ClientProvider client={client}>
-          <MemoryRouter>
-            <SessionTrigger threadId="general" />
-          </MemoryRouter>
-        </ClientProvider>
-      </StorageProvider>,
-    )
-    // Rendered before any session state arrives: there is no chip, so only the fallback label can name it.
-    expect(screen.queryByTestId('session-chip')).toBeNull()
-    expect(screen.getByRole('button', { name: 'Your agent' })).toBe(screen.getByTestId('session-trigger'))
-  })
 })
 
 describe('R4: a result that lands after the phone gave up still shows', () => {

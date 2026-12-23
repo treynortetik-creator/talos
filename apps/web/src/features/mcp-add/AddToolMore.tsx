@@ -5,6 +5,35 @@ import { type Draft, newVar } from './form-logic.ts'
 
 const label = 'text-sm font-medium text-text'
 
+/** The sign-in client secret: typed by hand here, and for a tool copied from Claude's setup (AddToolFromClaude.tsx). */
+export function ClientSecretField({
+  id,
+  value,
+  onChange,
+  describedBy,
+}: {
+  id: string
+  value: string
+  onChange: (value: string) => void
+  describedBy?: string
+}) {
+  return (
+    <div className="flex flex-col gap-1">
+      <label htmlFor={id} className={label}>
+        {ADD_TOOL_TEXT.clientSecret}
+      </label>
+      <Input
+        id={id}
+        value={value}
+        type="password"
+        autoComplete="off"
+        aria-describedby={describedBy}
+        onChange={(e) => onChange(e.target.value)}
+      />
+    </div>
+  )
+}
+
 export function AddToolMore({
   draft,
   set,
@@ -68,18 +97,11 @@ export function AddToolMore({
               onChange={(e) => set({ clientId: e.target.value })}
             />
           </div>
-          <div className="flex flex-col gap-1">
-            <label htmlFor={ids.clientSecret} className={label}>
-              {ADD_TOOL_TEXT.clientSecret}
-            </label>
-            <Input
-              id={ids.clientSecret}
-              value={draft.clientSecret}
-              type="password"
-              autoComplete="off"
-              onChange={(e) => set({ clientSecret: e.target.value })}
-            />
-          </div>
+          <ClientSecretField
+            id={ids.clientSecret}
+            value={draft.clientSecret}
+            onChange={(clientSecret) => set({ clientSecret })}
+          />
         </>
       )}
     </div>

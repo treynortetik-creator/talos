@@ -429,6 +429,18 @@ out="$(CLAUDE_PROJECT_DIR="$W" bash "$W/scripts/weekly-wiki-check.sh" 2>&1)"; rc
 after="$(find "$W" -type f -exec sha256sum {} + 2>/dev/null || find "$W" -type f -exec shasum -a 256 {} +)"
 { [ "$rc" = 0 ] && <<<"$out" head -1 | grep -q '^needs attention: the wiki lint found problems' && <<<"$out" grep -q 'nowhere-at-all' && [ "$before" = "$after" ]; } \
   && ok "a broken link: the first line says what needs attention, the lint output names it, and no file changed" || no "wiki check on a broken wiki wrong (rc=$rc)" "$out"
+# the count of uncommitted lines: right on a good repository, and never "0" when git could not read a damaged one
+( cd "$W" && git init -q . ); out="$(CLAUDE_PROJECT_DIR="$W" bash "$W/scripts/weekly-wiki-check.sh" 2>&1)"
+<<<"$out" head -1 | grep -q '; 1 uncommitted lines$' && ok "weekly-wiki-check.sh counts the uncommitted lines" || no "uncommitted count wrong" "$out"
+: > "$W/.git/index"; out="$(CLAUDE_PROJECT_DIR="$W" bash "$W/scripts/weekly-wiki-check.sh" 2>&1)"; rc=$?
+{ [ "$rc" = 0 ] && <<<"$out" head -1 | grep -q 'uncommitted changes unknown: git status failed' && ! <<<"$out" grep -q '0 uncommitted lines'; } && ok "weekly-wiki-check.sh with a damaged git index says the count is unknown, not 0" || no "damaged index counted as 0 (rc=$rc)" "$out"
+# a git that crashes on the entry of a file outside the folders asked about leaves its index.lock behind, which would stop the snapshot: this report takes no lock
+( cd "$W" && rm -f .git/index && echo x > 0.md && git add 0.md wiki && printf '\0\0\0\0' | dd of=.git/index bs=1 seek=36 conv=notrunc 2>/dev/null ); out="$(CLAUDE_PROJECT_DIR="$W" bash "$W/scripts/weekly-wiki-check.sh" 2>&1)"
+[ ! -e "$W/.git/index.lock" ] && ok "weekly-wiki-check.sh leaves no index.lock when git crashes on the index" || no "wiki check left an index.lock" "$out"
+rm -f "$W/0.md" "$W/.git/index.lock"
+: > "$W/.git/HEAD"; out="$(CLAUDE_PROJECT_DIR="$W" bash "$W/scripts/weekly-wiki-check.sh" 2>&1)"; rc=$?
+{ [ "$rc" = 0 ] && <<<"$out" head -1 | grep -q 'uncommitted changes unknown: git cannot read' && ! <<<"$out" grep -q 'not a git repository'; } && ok "weekly-wiki-check.sh with a damaged repository says the count is unknown, not that there is no repository" || no "damaged repository read as none (rc=$rc)" "$out"
+rm -rf "$W/.git"
 rm -rf "$W/wiki"
 out="$(CLAUDE_PROJECT_DIR="$W" bash "$W/scripts/weekly-wiki-check.sh" 2>&1)"; rc=$?
 { [ "$rc" = 1 ] && <<<"$out" grep -q 'not a Talos agent folder'; } && ok "a folder with no wiki/ is refused with exit 1 (the job fails and notifies)" || no "wiki check on a non-agent folder wrong (rc=$rc)" "$out"
@@ -628,6 +640,117 @@ out="$(sn)"; { [ $? = 0 ] && <<<"$out" grep -q 'nothing to commit'; } && ok "sna
 # a parent repository must not be committed into: the repository has to BE the agent folder
 PAR="$SB/par"; rm -rf "$PAR"; mkdir -p "$PAR/agent/scripts" "$PAR/agent/memory"; cp "$KIT/scripts/weekly-snapshot.sh" "$PAR/agent/scripts/"; ( cd "$PAR" && git init -q . && git config user.email t@t && git config user.name t && echo a > agent/memory/a.md && git add -A && git commit -q -m b && echo b >> agent/memory/a.md )
 out="$( cd "$PAR/agent" && bash scripts/weekly-snapshot.sh 2>&1 )"; rc=$?; { [ "$rc" = 1 ] && <<<"$out" grep -q 'not this agent folder'; } && ok "snapshot script: refuses when the git repository is a PARENT folder, not the agent folder" || no "parent repo accepted (rc=$rc)" "$out"
+# a git status that fails is not "no changes": a damaged index (a power cut) must fail the job with git's reason, or new notes stop being committed unseen.
+# Every kind gets the repair steps, whatever git's own wording is, and those steps, run exactly as printed, must work and lose no note.
+SD="$SB/snap damaged"; SNX="$SD"
+sdmake() { rm -rf "$SD"; mkdir -p "$SD/scripts" "$SD/memory" "$SD/wiki"; cp "$KIT/scripts/weekly-snapshot.sh" "$SD/scripts/"
+  ( cd "$SD" && git init -q . && git config user.email t@t && git config user.name t && for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do echo "$i" > "wiki/n$i.md"; done && git add wiki && git commit -q -m base && echo new > wiki/new.md ); }
+sdfix() { <<<"$1" sed -n "s/^snapshot: .*rebuild it in .*: \(mv .* && git reset\), then run this again\$/\1/p"; }
+for kind in empty garbage zero zerohead zerotail version mode half; do
+  sdmake; before="$(git -C "$SD" rev-parse HEAD)"; X="$SD/.git/index"; n="$(wc -c < "$X" | tr -d ' ')"
+  case "$kind" in
+    empty) : > "$X" ;;
+    garbage) printf 'DIRC\0\0\0\2garbage-garbage-garbage' > "$X" ;;
+    zero) head -c "$n" /dev/zero > "$X" ;;
+    zerohead) dd if=/dev/zero of="$X" bs=1 count=64 conv=notrunc 2>/dev/null ;;
+    zerotail) dd if=/dev/zero of="$X" bs=1 seek=$((n / 2)) count=$((n - n / 2)) conv=notrunc 2>/dev/null ;;
+    version) printf '\0\0\0\11' | dd of="$X" bs=1 seek=4 conv=notrunc 2>/dev/null ;;
+    mode) printf '\0\0\0\0' | dd of="$X" bs=1 seek=36 conv=notrunc 2>/dev/null ;;   # the first entry's file mode: git crashes on it, and must not leave an index.lock that blocks the repair
+    half) head -c $((n / 2)) "$X" > "$SD/x" && mv "$SD/x" "$X" ;;
+  esac
+  out="$(sn)"; rc=$?; fix="$(sdfix "$out")"
+  why='git status failed, so nothing was committed \((fatal|BUG): '; [ "$kind" != half ] || why="git's index file does not match its own checksum"   # half an index can pass git status
+  { [ "$rc" = 1 ] && <<<"$out" grep -qE "^snapshot: $why" && [ -n "$fix" ] && ! <<<"$out" grep -q 'nothing to commit' && [ "$(git -C "$SD" rev-parse HEAD)" = "$before" ]; } \
+    && ok "snapshot script: a damaged git index ($kind) fails the job, says why and how to repair it" || no "damaged index ($kind) not reported (rc=$rc)" "$out"
+  ( cd "$SD" && eval "${fix:-false}" ) >/dev/null 2>&1; out="$(sn)"; rc=$?
+  { [ "$rc" = 0 ] && <<<"$out" grep -q 'committed 1 file' && [ "$(git -C "$SD" show HEAD:wiki/new.md)" = new ] && [ "$(git -C "$SD" show HEAD:wiki/n7.md)" = 7 ]; } \
+    && ok "snapshot script: the repair it printed ($kind) works and the waiting note is committed" || no "the printed repair did not work ($kind, rc=$rc)" "$out"
+done
+# the index of a real agent folder also holds .claude/ and CLAUDE.md, which the snapshot does not ask about: damage there passes a git status of the
+# notes and then crashes git add, which leaves an index.lock that stops the repair. Whoever left a lock, the printed steps must work as printed.
+mkdir -p "$SB/snap-nopy"; printf '#!/bin/bash\nexit 127\n' > "$SB/snap-nopy/python3"; chmod +x "$SB/snap-nopy/python3"
+sdother() { sdmake; ( cd "$SD" && mkdir .claude && echo '{}' > .claude/settings.json && echo x > CLAUDE.md && git add .claude CLAUDE.md && git commit -qm other ); }
+sdpoke() { printf "$2" | dd of="$SD/.git/index" bs=1 seek="$1" conv=notrunc 2>/dev/null; }   # overwrite bytes of the index at an offset
+for kind in "outside the notes" "outside the notes, no python3" "a lock already there" "a lock already there, no python3"; do
+  sdother; before="$(git -C "$SD" rev-parse HEAD)"; sdpoke 36 '\0\0\0\0'; P="$PATH"; locked=no
+  case "$kind" in *"no python3"*) P="$SB/snap-nopy:$PATH" ;; esac
+  case "$kind" in "a lock"*) : > "$SD/.git/index.lock"; locked=yes ;; esac
+  out="$(PATH="$P" sn)"; rc=$?; fix="$(sdfix "$out")"; lock=no; [ ! -e "$SD/.git/index.lock" ] || lock=yes
+  { [ "$rc" = 1 ] && [ -n "$fix" ] && [ "$lock" = "$locked" ] && [ "$(git -C "$SD" rev-parse HEAD)" = "$before" ]; } \
+    && ok "snapshot script: damage to another file's index entry ($kind) fails the job, says how to repair it and leaves no lock of its own" || no "damage to another file's entry ($kind) wrong (rc=$rc, lock=$lock)" "$out"
+  ( cd "$SD" && eval "${fix:-false}" ) >/dev/null 2>&1; out="$(PATH="$P" sn)"; rc=$?
+  { [ "$rc" = 0 ] && <<<"$out" grep -q 'committed 1 file' && [ "$(git -C "$SD" show HEAD:wiki/new.md)" = new ] && [ "$(git -C "$SD" show HEAD:CLAUDE.md)" = x ]; } \
+    && ok "snapshot script: the repair it printed ($kind) works and the waiting note is committed" || no "the printed repair did not work ($kind, rc=$rc)" "$out"
+done
+# damage git does not notice: one flipped bit marks a note "assume unchanged", so git status passes and its edits would never be committed. The index's own checksum tells.
+sdmake; rm "$SD/wiki/new.md"; echo edited > "$SD/wiki/n1.md"; sdpoke 72 '\200'; out="$(sn)"; rc=$?; fix="$(sdfix "$out")"
+{ [ "$rc" = 1 ] && <<<"$out" grep -q '^snapshot: git.s index file does not match its own checksum' && [ -n "$fix" ]; } && ok "snapshot script: index damage that hides an edited note from git status fails the job" || no "an edited note was hidden (rc=$rc)" "$out"
+( cd "$SD" && eval "${fix:-false}" ) >/dev/null 2>&1; out="$(sn)"; rc=$?
+{ [ "$rc" = 0 ] && [ "$(git -C "$SD" show HEAD:wiki/n1.md)" = edited ]; } && ok "snapshot script: the repair brings the hidden edit back into the snapshot" || no "the hidden edit is still not committed (rc=$rc)" "$out"
+# healthy indexes that carry another checksum are not called damaged: none at all (index.skipHash) and SHA-256
+sdmake; ( cd "$SD" && git config index.skipHash true && echo y >> wiki/n2.md && git add wiki/n2.md ); out="$(sn)"; rc=$?
+{ [ "$rc" = 0 ] && <<<"$out" grep -q 'committed 2 file'; } && ok "snapshot script: an index written without a checksum (index.skipHash) is not called damaged" || no "skipHash index refused (rc=$rc)" "$out"
+sdmake; rm -rf "$SD/.git"
+if ( cd "$SD" && git init -q --object-format=sha256 . && git config user.email t@t && git config user.name t && git add wiki/n1.md && git commit -qm base ) 2>/dev/null; then out="$(sn)"; rc=$?
+  { [ "$rc" = 0 ] && <<<"$out" grep -q 'committed 20 file'; } && ok "snapshot script: a SHA-256 repository is not called damaged" || no "sha256 repository refused (rc=$rc)" "$out"; fi
+# the other kit code that asks git status in the agent folder must not leave that lock either: the session-start hook, the dream cycle and the upgrade
+for who in session-start dream upgrade; do
+  sdother; echo "version=1.2.0-cli" > "$SD/.talos-version"; sdpoke 36 '\0\0\0\0'
+  case "$who" in
+    session-start) mkdir -p "$SD/hooks"; cp "$KIT"/hooks/*.py "$SD/hooks/"; out="$(printf '{"source":"startup"}' | ( cd "$SD" && CLAUDE_PROJECT_DIR="$SD" python3 hooks/session-start.py 2>&1 ))" ;;
+    dream) cp -R "$KIT/scripts/dream" "$SD/scripts/"; cp "$KIT"/scripts/_*.py "$SD/scripts/"; out="$( cd "$SD/scripts/dream" && python3 -c 'import collect; print(sorted(collect.changed_paths(1)))' 2>&1 )" ;;
+    upgrade) out="$(bash "$KIT/scripts/upgrade.sh" --into "$SD" --backup-dir "$SB/snap-lock-bak" --no-gate 2>&1)" ;;
+  esac
+  case "$who" in session-start) ran='hookSpecificOutput' ;; dream) ran='wiki/new\.md' ;; upgrade) ran='git status failed there' ;; esac
+  { <<<"$out" grep -q "$ran" && [ ! -e "$SD/.git/index.lock" ]; } && ok "$who: leaves no index.lock when git crashes on the index" || no "$who left an index.lock, or did not run" "$(<<<"$out" tail -5)"
+done
+# a broken repository nested elsewhere in the folder is not the notes' business: the check of the whole index does not trip over it
+sdmake; ( cd "$SD" && git init -q nested && cd nested && git config user.email t@t && git config user.name t && echo a > a && git add a && git commit -qm n && cd .. && git add nested 2>/dev/null && git commit -qm nested && echo garbage > nested/.git/index ); out="$(sn)"; rc=$?
+{ [ "$rc" = 0 ] && <<<"$out" grep -q 'committed 1 file' && ! git -C "$SD" status --porcelain >/dev/null 2>&1; } && ok "snapshot script: a broken nested repository outside the notes does not stop the snapshot" || no "a nested repository stopped the snapshot (rc=$rc)" "$out"
+# a commit that fails says why too, and gets no repair steps that would commit again
+sdmake; printf '#!/bin/bash\necho "hook: not today" >&2\nexit 1\n' > "$SD/.git/hooks/pre-commit"; chmod +x "$SD/.git/hooks/pre-commit"; before="$(git -C "$SD" rev-parse HEAD)"; out="$( cd "$SD" && bash scripts/weekly-snapshot.sh 2>/dev/null )"; rc=$?
+{ [ "$rc" = 1 ] && <<<"$out" grep -q '^snapshot: git commit failed.*(hook: not today)' && ! <<<"$out" grep -q 'git reset' && [ "$(git -C "$SD" rev-parse HEAD)" = "$before" ]; } && ok "snapshot script: a git commit that fails gives its reason" || no "failed commit gave no reason (rc=$rc)" "$out"
+# no repair steps where the index is not what is wrong: a leftover lock
+sdmake; : > "$SD/.git/index.lock"; out="$(sn)"; rc=$?
+{ [ "$rc" = 1 ] && <<<"$out" grep -q '^snapshot: git add failed' && ! <<<"$out" grep -q 'probably damaged'; } && ok "snapshot script: a leftover index.lock fails the job and is not called a damaged index" || no "index.lock wrong (rc=$rc)" "$out"
+# on some damage git fails once and passes when asked again (seen with random bytes in an index): the reason and the repair steps must not need a second failure
+REALGIT="$(command -v git)"; mkdir -p "$SB/snap-once"; printf '#!/bin/bash\ncase " $* " in *" status "*) [ -e "%s" ] || { : > "%s"; echo "error: a detail" >&2; echo "fatal: only once" >&2; exit 128; } ;; esac\nexec "%s" "$@"\n' "$SB/snap-once/done" "$SB/snap-once/done" "$REALGIT" > "$SB/snap-once/git"; chmod +x "$SB/snap-once/git"
+sdmake; out="$(PATH="$SB/snap-once:$PATH" sn)"; rc=$?
+{ [ "$rc" = 1 ] && <<<"$out" grep -q '^snapshot: git status failed.*(fatal: only once)' && <<<"$out" grep -q 'probably damaged'; } && ok "snapshot script: a git status that fails only the first time still gives that failure's reason and the repair steps" || no "a failure that does not repeat lost its reason (rc=$rc)" "$out"
+# git's reason can hold bytes of a damaged file name that are not text: it is still shown, not "binary file matches"
+mkdir -p "$SB/snap-raw"; printf '#!/bin/bash\ncase " $* " in *" status "*) printf "fatal: bad name \\377\\376 here\\n" >&2; exit 128 ;; esac\nexec "%s" "$@"\n' "$REALGIT" > "$SB/snap-raw/git"; chmod +x "$SB/snap-raw/git"
+sdmake; out="$(PATH="$SB/snap-raw:$PATH" LC_ALL="$(locale -a 2>/dev/null | grep -iE '^(C|en_US)\.utf-?8$' | head -1)" sn)"; rc=$?
+{ [ "$rc" = 1 ] && <<<"$out" LC_ALL=C grep -aq '^snapshot: git status failed.*(fatal: bad name .* here)'; } && ok "snapshot script: a reason with bytes that are not text is still shown" || no "a reason that is not text was lost (rc=$rc)" "$out"
+# a warning from a git command that worked (a folder it could not open) is still shown, not swallowed with the kept reason
+mkdir -p "$SB/snap-warn"; printf '#!/bin/bash\ncase " $* " in *" status "*|*" add "*) echo "warning: stub on $1" >&2 ;; esac\nexec "%s" "$@"\n' "$REALGIT" > "$SB/snap-warn/git"; chmod +x "$SB/snap-warn/git"
+sdmake; out="$(PATH="$SB/snap-warn:$PATH" sn)"; rc=$?
+{ [ "$rc" = 0 ] && <<<"$out" grep -q 'committed 1 file' && <<<"$out" grep -q '^warning: stub on status' && <<<"$out" grep -q '^warning: stub on add'; } && ok "snapshot script: git's warnings are still shown when the snapshot works" || no "git's warnings were swallowed (rc=$rc)" "$out"
+# a repository git cannot read is not "no repository": exit 1, and no second history is started beside the old one
+for kind in "HEAD empty" "HEAD gone" "config garbage"; do for agent in yes no; do
+  sdmake; [ "$agent" = no ] || echo "version=1" > "$SD/.talos-version"; cp -R "$SD/.git" "$SB/snap-good-git"
+  case "$kind" in "HEAD empty") : > "$SD/.git/HEAD" ;; "HEAD gone") rm -f "$SD/.git/HEAD" ;; *) echo '[[x' > "$SD/.git/config" ;; esac
+  out="$(sn)"; rc=$?; cp "$SB/snap-good-git/HEAD" "$SB/snap-good-git/config" "$SD/.git/"
+  { [ "$rc" = 1 ] && <<<"$out" grep -q "^snapshot: git cannot read this folder's repository.*(fatal: " && ! <<<"$out" grep -q "made this agent folder's git repository" && [ "$(git -C "$SD" rev-list --count --all)" = 1 ]; } \
+    && ok "snapshot script: a damaged repository ($kind, .talos-version: $agent) fails the job and no new history is started" || no "damaged repository ($kind, .talos-version: $agent) not reported (rc=$rc)" "$out"
+  rm -rf "$SB/snap-good-git"
+done; done
+sdmake; echo "version=1" > "$SD/.talos-version"; rm -rf "$SD/.git"; mkdir "$SD/.git"; out="$(sn)"; rc=$?
+{ [ "$rc" = 0 ] && <<<"$out" grep -q 'committed 21 file'; } && ok "snapshot script: a git init that was cut off (nothing in it yet) is still finished in an agent folder" || no "unfinished git init wrong (rc=$rc)" "$out"
+# upgrade.sh reads the same git status before its own snapshot commit: a failed one is not "already clean"
+for kind in good damaged; do
+  UPD="$SB/snap-up-$kind"; mkdir -p "$UPD/memory" "$UPD/wiki" "$UPD/hooks"; echo "version=1.2.0-cli" > "$UPD/.talos-version"; echo x > "$UPD/CLAUDE.md"
+  ( cd "$UPD" && git init -q . && git config user.email t@t && git config user.name t && git add -A && git commit -q -m base ); [ "$kind" = good ] || { echo new > "$UPD/wiki/new.md"; : > "$UPD/.git/index"; }
+  out="$(bash "$KIT/scripts/upgrade.sh" --into "$UPD" --backup-dir "$SB/snap-up-$kind-bak" --no-gate 2>&1)"; rc=$?; line="$(<<<"$out" grep '^  git: ')"
+  if [ "$kind" = good ]; then { [ "$rc" = 0 ] && <<<"$line" grep -q 'already clean'; } && ok "upgrade.sh: a clean repository is still said to be clean" || no "upgrade on a clean repository wrong (rc=$rc)" "$line"
+  else { [ "$rc" = 0 ] && <<<"$line" grep -q 'no pre-upgrade snapshot, git status failed' && ! <<<"$line" grep -q 'clean' && [ "$(cat "$SB/snap-up-$kind-bak/tree/wiki/new.md")" = new ]; } && ok "upgrade.sh: a damaged git index is said, never 'already clean', the backup holds the uncommitted note" || no "upgrade on a damaged index ($kind) wrong (rc=$rc)" "$line"; fi
+done
+sdmake
+# the list the .env and personal/ check reads must not be taken as empty when git fails: nothing may be staged or committed unchecked
+mkdir -p "$SB/snap-git"; printf '#!/bin/bash\ncase " $* " in *" status "*" -z "*) echo "fatal: stub failure" >&2; exit 128 ;; esac\nexec "%s" "$@"\n' "$REALGIT" > "$SB/snap-git/git"; chmod +x "$SB/snap-git/git"
+echo "SECRET=1" > "$SD/memory/.env"; before="$(git -C "$SD" rev-parse HEAD)"
+out="$(PATH="$SB/snap-git:$PATH" sn)"; rc=$?
+{ [ "$rc" = 1 ] && <<<"$out" grep -q '^snapshot: git status failed' && [ "$(git -C "$SD" rev-parse HEAD)" = "$before" ] && [ -z "$(git -C "$SD" diff --cached --name-only)" ]; } && ok "snapshot script: when git cannot list the changes for the .env and personal/ check, nothing is staged or committed" || no "an unchecked .env was committed (rc=$rc)" "$out"
+unset SNX
 if grep -v '^[[:space:]]*#' "$KIT/scripts/weekly-snapshot.sh" | grep -v 'echo ' | grep -v 'git init -q || { echo' | grep -qE 'git (push|pull|fetch|reset|clean|checkout|remote|init)|git add (-A|--all|\.)'; then no "the snapshot script contains a command that touches a remote or history"; else ok "snapshot script: contains no push, pull, fetch, reset, clean, checkout, remote, init or sweeping add"; fi
 
 # 8j. a malformed `restricted` is INVALID (never "unrestricted"); harden refuses to write anything invalid

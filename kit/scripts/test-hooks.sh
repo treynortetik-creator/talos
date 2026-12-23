@@ -203,6 +203,7 @@ for c in 'bash notify/talos.sh "done"' "$XDG_CONFIG_HOME/talos/notify/talos.sh \
   [ ! -e "$SD/channel-debt-LIVE.json" ] || { no "running talos.sh did not pay the debt: $c"; rm -f "$SD/channel-debt-LIVE.json"; }
 done
 ok "channel debt: actually running notify/talos.sh (bare, via bash/sh, by path, after cd) pays it"
+out="$(python3 -I "$KIT/scripts/tests/test_channel_debt_sleep.py" 2>&1)"; [ "$?" = 0 ] && ok "channel debt: a turn the Mac slept through still owes its reply, a dead session's leftover does not (#2269)" || no "channel debt sleep tests failed" "$(tail -5 <<<"$out")"
 
 # a debt survives a compaction: session-start re-injects the obligation on source=compact, and only then
 cp "$KIT/hooks/session-start.py" "$A/hooks/"; mkdir -p "$A/wiki"
@@ -341,6 +342,8 @@ grep -q 'dana ruiz' "$SD/gazetteer.json" 2>/dev/null && ok "session start rebuil
 
 # a long HANDOFF.md keeps its start and names the file (#2195)
 out="$(python3 -I "$KIT/scripts/tests/test_session_handoff.py" 2>&1)"; [ "$?" = 0 ] && ok "session start: a long HANDOFF keeps In flight, and its cut names the file (#2195)" || no "session-start handoff tests failed" "$(tail -5 <<<"$out")"
+# a log or correction dated tomorrow, after the Mac moved west across midnight (#2204)
+out="$(python3 -I "$KIT/scripts/tests/test_log_after_moving_west.py" 2>&1)"; [ "$?" = 0 ] && ok "session start and compaction guard: what was written after midnight still shows after moving west (#2204)" || no "moved-west tests failed" "$(tail -5 <<<"$out")"
 
 # ================================================================ v1.1.2: symlink containment (a symlinked PARENT is as bad as a symlinked file)
 OUT="$SB/outside"; rm -rf "$OUT"; mkdir -p "$OUT/memory" "$OUT/scripts"
@@ -708,6 +711,9 @@ out="$(printf '{"hook_event_name":"PreModelSwitch","source":"command","to_model"
 <<<"$out" grep -q allow && ok "mod-fallback PreModelSwitch: without requested_model, an alias ticket matches the resolved id (the mod's ticketMatches)" || no "the alias did not match the resolved id" "$out"
 rm -f "$T"
 
+out="$(python3 "$KIT/scripts/tests/test_vault_guard_terms.py" 2>&1)" && ok "vault guard: a term is found over a line break, with a curly apostrophe, a two-part accent or a byte order mark in the list" || no "test_vault_guard_terms.py failed" "$out"
+out="$(python3 "$KIT/scripts/tests/test_vault_guard_spellings.py" 2>&1)" && ok "vault guard: a bulleted or quoted list line guards its name, and a term is found in italics, over a wrapped comment and without its accent" || no "test_vault_guard_spellings.py failed" "$out"
+out="$(python3 "$KIT/scripts/tests/test_channel_debt_threads.py" 2>&1)" && ok "channel debt: a reply in one thread does not pay for a message in another" || no "test_channel_debt_threads.py failed" "$out"
 export HOME="$REALHOME"
 echo "  hooks: PASS $PASS FAIL $FAIL"
 [ "$FAIL" -eq 0 ]

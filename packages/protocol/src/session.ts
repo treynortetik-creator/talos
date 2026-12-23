@@ -7,7 +7,11 @@ import { ModelValue } from './config.ts'
 import { ErrorCode, type ErrorCodeT } from './errors.ts'
 import { IsoTs, Sha256Ref, ThreadId, Ulid } from './ids.ts'
 import { AgentsSnapshot, type AgentsSnapshotT, isLiveAgentStatus } from './session-agents.ts'
+import { MAX_SUPPORTED_MODELS, SupportedModel } from './supported-models.ts'
 import { typedModelRefusal } from './typed-model.ts'
+
+export * from './session-list.ts'
+export * from './session-model.ts'
 
 export const CLAUDE_CODE_MIN_VERSION = '2.1.304'
 /** Bridge `hello.client.features` entries (echoed in `presence.features`); the app shows nothing without them. */
@@ -235,6 +239,11 @@ export const SessionInventory = z.strictObject({
   codex: z
     .strictObject({ installed: z.boolean(), version: z.string().max(24).optional(), logged_in: z.boolean().optional() })
     .optional(),
+  /**
+   * What the installed Claude Code says it supports (sent only to a relay that lists SESSION_SUPPORTED_MODELS_FEATURE). For showing: it
+   * never narrows the owner's own `session_models`, unlike `models`. Absent: not known.
+   */
+  supported_models: z.array(SupportedModel).max(MAX_SUPPORTED_MODELS).optional(),
   at: IsoTs,
 })
 export type SessionInventoryT = z.infer<typeof SessionInventory>
@@ -490,6 +499,14 @@ export function planPaletteRun(pick: { source: string; name: string; args: strin
   const listed = ctx.inventory
     ? ctx.inventory.commands.find((c) => c.name === pick.name && c.source === pick.source)
     : pick.source === 'builtin' && isFixedBuiltin(pick.name)
+  // A built-in Claude Code has, but not in this session (an SDK session has no /status): the list will not grow it.
+  if (!listed && ctx.inventory && pick.source === 'builtin' && isKnownBuiltin(pick.name))
+    return fail(
+      'command_changed',
+      pick.name === 'login' || pick.name === 'logout'
+        ? `/${pick.name} needs the terminal. Open the terminal for this.`
+        : `/${pick.name} isn't available in this session. Type / to see the commands it has.`,
+    )
   if (!listed)
     return fail(
       'command_changed',
@@ -707,9 +724,51 @@ export const FIXED_BUILTINS: ReadonlyArray<{ name: string; description: string }
   { name: 'vim', description: 'Toggle vim keys' },
 ]
 export const isFixedBuiltin = (name: string): boolean => FIXED_BUILTINS.some((c) => c.name === name)
-/** The fixed list as inventory rows (route as routeFor says), for a `/` list with no inventory yet. */
-export const fixedBuiltinCommands = (): InventoryCommandT[] =>
-  FIXED_BUILTINS.map((c) => ({
+/**
+ * The fixed built-ins that only a terminal runs. An SDK session answers each one with "/status isn't available in this environment."
+ * and leaves it out of its own command list (checked on Claude Code 2.1.x; `login` and `logout` Talos refuses by itself).
+ */
+const TERMINAL_ONLY_BUILTINS: ReadonlySet<string> = new Set([
+  'add-dir',
+  'bug',
+  'export',
+  'help',
+  'hooks',
+  'ide',
+  'login',
+  'logout',
+  'memory',
+  'permissions',
+  'plugin',
+  'release-notes',
+  'resume',
+  'rewind',
+  'status',
+  'statusline',
+  'terminal-setup',
+  'theme',
+  'vim',
+])
+/**
+ * Built-ins an SDK session lists as its own and yet does nothing for (each was typed into one, Claude Code 2.1.x): `/focus` says it "isn't
+ * available here yet", `/agents` that it was removed, and the other two are the host's own plumbing.
+ */
+const SDK_LISTS_BUT_NEVER_RUNS: ReadonlySet<string> = new Set([
+  '__remote-workflow',
+  'agents',
+  'focus',
+  'workflow-launch-exec',
+])
+export const sdkNeverRuns = (name: string): boolean => SDK_LISTS_BUT_NEVER_RUNS.has(name.toLowerCase())
+/** A name that is Claude Code's own, whether or not this session has it: typed by hand it is never text for the agent. */
+export const isKnownBuiltin = (name: string): boolean => isFixedBuiltin(name) || SDK_LISTS_BUT_NEVER_RUNS.has(name)
+/** What runs the session: a terminal takes every built-in, an SDK session only some. */
+export type CommandHost = 'terminal' | 'sdk'
+/** The fixed list as inventory rows (route as routeFor says), for a `/` list with no inventory yet: only what `host` runs. */
+export const fixedBuiltinCommands = (host: CommandHost = 'terminal'): InventoryCommandT[] =>
+  FIXED_BUILTINS.filter(
+    (c) => host === 'terminal' || !(TERMINAL_ONLY_BUILTINS.has(c.name) || sdkNeverRuns(c.name)),
+  ).map((c) => ({
     ...c,
     source: 'builtin' as const,
     route: routeFor({ source: 'builtin', name: c.name }),
@@ -779,40 +838,6 @@ export function typedCommandLine(name: string, args: string | undefined): string
   const clean = out.trim()
   return clean ? `/${name} ${clean}` : `/${name}`
 }
-
-// ---- model and effort (C4.4) --------------------------------------------------------------------------------------
-
-/** The short names the engine's own model row lists. Anything else in the picker list is a full model id the owner typed. */
-const MODEL_ALIAS = /^(default|best|opusplan|opus|sonnet|haiku|fable)(\[[^\]]*\])?$/
-
-/**
- * The picker list: the configured models. An alias is narrowed to the `/config` model row's options when the engine shows
- * them (that row only ever lists aliases). A model id the owner typed is never narrowed away: the row cannot know about it,
- * and the owner chose it.
- */
-export function effectiveModelList(configured: readonly string[], rowOptions: readonly string[] | undefined): string[] {
-  return rowOptions === undefined
-    ? [...configured]
-    : configured.filter((m) => !MODEL_ALIAS.test(m) || rowOptions.includes(m))
-}
-
-const CREDIT_MODELS = /^(best|fable)(\[|$)|^claude-fable-/
-export function modelSwitchNotes(value: string): { reread: string; default_note: string; credits?: string } {
-  return {
-    reread: 'Switching re-reads the whole conversation: the next turn is slower and uses more of your limits.',
-    default_note: 'Also becomes the default for new sessions.',
-    ...(CREDIT_MODELS.test(value)
-      ? { credits: 'May use usage credits. The consent prompt appears only at the Mac.' }
-      : {}),
-  }
-}
-
-/** Effort changes keep the cache without asking only on these models (prompt-caching docs); anything else may ask. */
-export function effortKeepsCache(modelId: string | undefined): boolean {
-  return typeof modelId === 'string' && /^claude-((opus|sonnet|haiku)-5-5|fable-5-1)(?![0-9])/.test(modelId)
-}
-export const EFFORT_MAY_ASK_NOTE = 'May ask at the Mac'
-export const THINKING_NOTE = 'This model always thinks; effort sets how much.'
 
 // ---- the mod link (C2.3) ------------------------------------------------------------------------------------------
 
@@ -919,59 +944,6 @@ export const STOPPED_AT_MAC_TEXT = 'Stopped at the Mac. Send a message to contin
 export function isStoppedAtMacReason(text: string): boolean {
   return typeof text === 'string' && text.includes(STOPPED_AT_MAC_REASON)
 }
-
-// ---- Sessions view (C4.6) ------------------------------------------------------------------------------------------
-
-/** https://claude.ai/… only: an agent-supplied link must not become a phishing door. */
-export function isClaudeAiUrl(u: string): boolean {
-  // biome-ignore lint/suspicious/noControlCharactersInRegex: rejecting control characters is the point
-  if (typeof u !== 'string' || u.length > 2000 || /[\s\u0000-\u001f\u007f]/.test(u)) return false
-  try {
-    const p = new URL(u)
-    return (
-      p.protocol === 'https:' && p.hostname === 'claude.ai' && p.port === '' && p.username === '' && p.password === ''
-    )
-  } catch {
-    return false
-  }
-}
-
-// `thread`: a thread's own worker session (docs/OPTION-C.md 9.4), parked ones included
-export const SessionKind = z.enum(['subagent', 'interactive', 'background', 'cloud', 'headless', 'thread'])
-export const SessionStatus = z.enum(['pending', 'working', 'blocked', 'done', 'failed', 'stopped', 'killed', 'unknown'])
-export const SpawnKind = z.enum(['subagent', 'background', 'cloud'])
-
-export const SessionListItem = z
-  .strictObject({
-    id: z.string().min(1).max(80),
-    kind: SessionKind,
-    title: z.string().max(120),
-    status: SessionStatus,
-    waiting_for: z.string().max(120).optional(),
-    thread_id: ThreadId.optional(),
-    url: z.string().refine(isClaudeAiUrl).optional(),
-    /** "Show output" (`claude logs <id>`) exists for background sessions only. */
-    output: z.enum(['available', 'not_available']),
-    updated_at: IsoTs,
-  })
-  .refine((s) => s.output === 'not_available' || s.kind === 'background', {
-    path: ['output'],
-    message: 'only background sessions have output',
-  })
-export type SessionListItemT = z.infer<typeof SessionListItem>
-
-/** `session_report` tool input (C4.6). A url that is not https://claude.ai/… is dropped, never shown. */
-export const SessionReportInput = z.object({
-  kind: z.enum(['cloud', 'scheduled', 'headless', 'background', 'subagent']),
-  title: z.string().min(1).max(120),
-  url: z
-    .string()
-    .optional()
-    .transform((u) => (u !== undefined && isClaudeAiUrl(u) ? new URL(u).href : undefined)),
-  status: z.string().max(40).optional(),
-  thread_id: ThreadId,
-})
-export type SessionReportInputT = z.infer<typeof SessionReportInput>
 
 // ---- threads (C7.2, C7.3, C8.1) -----------------------------------------------------------------------------------
 

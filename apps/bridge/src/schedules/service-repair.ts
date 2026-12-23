@@ -63,6 +63,8 @@ export type JobFailure = {
   runId?: string | undefined
   /** Post the "didn't finish" row in the job's thread (the heartbeat paths post their own line). */
   row: boolean
+  /** The run key of a missed slot: its row says why from that slot's own offers. */
+  slot?: string | undefined
 }
 
 /**
@@ -91,7 +93,7 @@ export async function jobFailed(this: ScheduleService, a: JobFailure): Promise<'
   if (!eligible || used || open) {
     // the repair is spent: a failure that follows it is the owner's now (one alert), and the deadline has nothing left to say
     if (open) this.sidecar.setRepair(open[0], { ...open[1], state: 'alerted' })
-    if (a.row) await this.postFailure(a.id, a.name, a.status, a.ds)
+    if (a.row) await this.postFailure(a.id, a.name, a.status, a.ds, false, a.slot)
     return alert()
   }
   const now = this.now()

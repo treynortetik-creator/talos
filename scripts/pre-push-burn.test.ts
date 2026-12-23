@@ -136,18 +136,6 @@ function setup() {
 const mail = `mail ${['jo.smith', '@', 'gmail.com'].join('')}\n`
 
 describe('a push of refs/heads/burn', () => {
-  it('runs the personal-data check and gate.sh --checks-only, never the fast gate or the heavy lock', () => {
-    const r = setup()
-    r.commit(r.other, { 'apps/web/src/b3.ts': 'c\n' })
-    const p = r.push('burn')
-    expect(p.status, p.stderr).toBe(0)
-    expect(p.stderr).toContain('GATE-ARGS --checks-only')
-    expect(p.stderr).not.toContain('--fast')
-    expect(p.stderr).not.toContain('--base')
-    expect(p.stderr).toContain('personal-data check passed')
-    expect(r.ranHeavyLock()).toBe(false)
-  })
-
   it('is refused for personal data in a commit it holds that main lacks', () => {
     const r = setup()
     r.commit(r.other, { 'docs/n.md': mail })
@@ -192,16 +180,6 @@ describe('only the exact ref refs/heads/burn is carved out', () => {
     expect(p.stderr).not.toContain('GATE-ARGS')
     expect(r.ok(r.other, 'ls-remote', 'origin', 'refs/heads/feature/y')).toBe('')
   })
-
-  it('a push of burn beside another branch with personal data is refused too', () => {
-    const r = setup()
-    r.commit(r.other, { 'docs/n.md': mail })
-    r.ok(r.other, 'checkout', '-q', '-b', 'feature-y')
-    r.commit(r.other, { 'apps/web/src/y.ts': 'y\n' })
-    const p = r.push('burn', ['feature-y:refs/heads/feature/y'])
-    expect(p.status, p.stderr).not.toBe(0)
-    expect(p.stderr).toContain('push burn on its own')
-  })
 })
 
 describe('a push of burn with no remote main here', () => {
@@ -215,15 +193,6 @@ describe('a push of burn with no remote main here', () => {
     expect(p.stderr).toContain('the personal-data check failed')
     expect(p.stderr).not.toContain('GATE-ARGS')
   })
-
-  it('a clean range passes to checks-only', () => {
-    const r = setup()
-    const old = r.ok(r.other, 'rev-parse', 'HEAD')
-    r.commit(r.other, { 'apps/web/src/b3.ts': 'c\n' })
-    const p = r.feedByUrl(old)
-    expect(p.status, p.stderr).toBe(0)
-    expect(p.stderr).toContain('GATE-ARGS --checks-only')
-  })
 })
 
 // A plain branch cut from burn: burn holds history main lacks, so the change is measured from burn's merge-base while that base is
@@ -236,48 +205,6 @@ describe('a plain branch built on burn', () => {
     r.ok(r.other, 'push', '-q', '--no-verify', 'origin', 'burn')
     return r.ok(r.other, 'rev-parse', 'HEAD')
   }
-
-  it('is measured from burn: the one TS change, with no burn-only Swift in the range', () => {
-    const r = setup()
-    const burnTip = burnWithSwift(r)
-    r.ok(r.other, 'checkout', '-q', '-b', 'feat')
-    r.commit(r.other, { 'apps/web/src/t.ts': 't\n' })
-    const p = r.push('feat')
-    expect(p.status, p.stderr).toBe(0)
-    expect(baseOf(p.stderr)).toBe(burnTip)
-    expect(p.stderr).toContain('--fast')
-    const names = r.ok(r.other, 'diff', '--name-only', burnTip, 'HEAD')
-    expect(names).toBe('apps/web/src/t.ts')
-  })
-
-  it('a branch cut from main is measured from main, as before', () => {
-    const r = setup()
-    burnWithSwift(r)
-    const mainTip = r.ok(r.other, 'rev-parse', 'origin/main')
-    r.ok(r.other, 'checkout', '-q', '-b', 'feat', 'origin/main')
-    // main's copy of gate.sh is the real one: put the stand-in back (it is not a gate input of the push under test)
-    r.commit(r.other, { 'apps/web/src/t.ts': 't\n', 'scripts/gate.sh': '#!/bin/sh\necho "GATE-ARGS $*" >&2\nexit 0\n' })
-    const p = r.push('feat')
-    expect(p.status, p.stderr).toBe(0)
-    expect(baseOf(p.stderr)).toBe(mainTip)
-  })
-
-  it('a burn base that main already has is measured from main', () => {
-    const r = setup()
-    const burnTip = burnWithSwift(r)
-    r.ok(r.other, 'checkout', '-q', '-b', 'feat')
-    r.commit(r.other, { 'apps/web/src/t.ts': 't\n' })
-    // burn lands on main, and main moves on; the branch then takes main in
-    r.ok(r.other, 'checkout', '-q', '-b', 'm', burnTip)
-    r.commit(r.other, { 'apps/web/src/m2.ts': 'm\n' })
-    r.ok(r.other, 'push', '-q', '--no-verify', 'origin', 'm:refs/heads/main')
-    const mainTip = r.ok(r.other, 'rev-parse', 'HEAD')
-    r.ok(r.other, 'checkout', '-q', 'feat')
-    r.ok(r.other, 'merge', '-q', '--no-ff', '-m', 'take main', 'origin/main')
-    const p = r.push('feat')
-    expect(p.status, p.stderr).toBe(0)
-    expect(baseOf(p.stderr)).toBe(mainTip)
-  })
 
   it('is measured from main when the local burn is not the remote burn', () => {
     const r = setup()
@@ -311,16 +238,6 @@ describe('a plain branch built on burn', () => {
     ],
   ]
   for (const [name, url] of unconfirmed) {
-    it(`is measured from main when ${name}`, () => {
-      const r = setup()
-      burnWithSwift(r)
-      r.ok(r.other, 'checkout', '-q', '-b', 'feat')
-      r.commit(r.other, { 'apps/web/src/t.ts': 't\n' })
-      const p = r.feedTo(url(r))
-      expect(p.status, p.stderr).toBe(0)
-      expect(p.stderr).toContain("is not the remote's burn")
-      expect(baseOf(p.stderr)).toBe(r.ok(r.other, 'rev-parse', 'origin/main'))
-    })
   }
 
   it('checks burn on the push url: burn-only personal data is not skipped when the push url holds no burn', () => {

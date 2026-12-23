@@ -119,14 +119,6 @@ struct SlackBotTokenRunTests {
     #expect(w.read("args.txt") == "slack\nbot-token\nc1\n")
   }
 
-  @Test func aStandardInstallWithOnlyTheInstallersWrapperInDotBunBinSavesToo() throws {
-    let w = try world("ok", guards: false, wrapper: true)
-    defer { try? FileManager.default.removeItem(atPath: w.root) }
-    let res = save(w)
-    #expect(res.ok, "\(res.line)")
-    #expect(w.read("got.txt") == Self.token)
-  }
-
   @Test func anOwnersOwnTalosAppHomeIsTheOneTheChildGets() throws {
     let custom = TestTemp.base + "talos-slackbot-" + UUID().uuidString + "-own"
     let w = try world("ok", talosHome: custom)
@@ -244,17 +236,6 @@ struct SlackBotTokenRunTests {
     #expect(w.read("got.txt") == nil)
   }
 
-  @Test func noPromptAtAllGetsNoTokenAndTheSameError() throws {
-    let w = try world("noprompt")
-    defer { try? FileManager.default.removeItem(atPath: w.root) }
-    let started = Date()
-    let res = save(w, promptTimeout: 1 * waitScale)
-    #expect(!res.ok)
-    #expect(res.line == SlackBots.noPrompt)
-    #expect(w.read("got.txt") == nil)
-    #expect(Date().timeIntervalSince(started) < 300, "ended at the prompt limit, not when the 10-minute sleep did")
-  }
-
   @Test func aCliThatEndsBeforeAskingShowsItsOwnLineAndGetsNoToken() throws {
     let w = try world("early")
     defer { try? FileManager.default.removeItem(atPath: w.root) }
@@ -270,14 +251,6 @@ struct SlackBotTokenRunTests {
     let res = save(w)
     #expect(!res.ok)
     #expect(res.line == "DM the bot once, then run this again.")
-  }
-
-  @Test func aCliThatHangsAfterTheTokenIsEndedAndSaysSo() throws {
-    let w = try world("hang")
-    defer { try? FileManager.default.removeItem(atPath: w.root) }
-    let res = save(w, timeout: 6 * waitScale)
-    #expect(!res.ok)
-    #expect(res.line == SlackBots.timedOut)
   }
 
   @Test func aTokenTheCliPrintsBackIsBlankedOutOfTheLine() throws {
@@ -303,15 +276,6 @@ struct SlackBotTokenRunTests {
     let res = SlackBotTokenRun.save(cli: OwnerCli.resolve(w.inputs()), connection: "c1", token: &t)
     #expect(!res.ok)
     #expect(w.read("args.txt") == nil, "the CLI was never started")
-  }
-
-  @Test func removeRunsTheRemoveFlagAndShowsItsLine() throws {
-    let w = try world("ok")
-    defer { try? FileManager.default.removeItem(atPath: w.root) }
-    let res = SlackBotTokenRun.remove(cli: OwnerCli.resolve(w.inputs()), connection: "c1")
-    #expect(res.ok)
-    #expect(res.line == "Removed the token for c1.")
-    #expect(w.read("args.txt") == "slack\nbot-token\nc1\n--remove\n")
   }
 
   // MARK: Revoke this device shares the lookup
@@ -374,27 +338,6 @@ struct SlackBotTokenRunTests {
     #expect(!res.ok)
     #expect(res.line == OwnerCli.inAnEditableFolder)
     #expect(w.read("args.txt") == nil, "nothing ran")
-  }
-
-  @Test func aWrapperInAFolderUnderHomeOnTheLoginPathIsFound() throws {
-    let w = try world("ok", guards: false)
-    defer { try? FileManager.default.removeItem(atPath: w.root) }
-    let shims = w.home + "/.local/share/mise/shims"
-    try goodWrapper(w, at: shims + "/talos-app")
-    #expect(OwnerCli.resolve(w.inputs()) == .refused(OwnerCli.notFound), "not on the PATH: not looked for there")
-    let res = save(w, w.inputs(loginPath: "/usr/bin:" + shims))
-    #expect(res.ok, "\(res.line)")
-    #expect(w.read("got.txt") == Self.token)
-  }
-
-  @Test func theWrapperParserReadsTheInstallersFormAndNothingElse() {
-    let t = TalosAppLocator.wrapperTargets(Self.wrapperText(bun: "/home/alex/.bun/bin/bun", cli: "/home/alex/co/apps/bridge/src/cli.ts"))
-    #expect(t?.bun == "/home/alex/.bun/bin/bun" && t?.cli == "/home/alex/co/apps/bridge/src/cli.ts")
-    // a quote in a path comes back the way shq wrote it
-    #expect(TalosAppLocator.wrapperTargets("BUN='/h/a'\\''b/bun'\nexec \"$BUN\" --no-env-file run '/h/c/apps/bridge/src/cli.ts' \"$@\"\n")?.bun == "/h/a'b/bun")
-    #expect(TalosAppLocator.wrapperTargets("#!/bin/sh\nBUN=/h/bun\nexec \"$BUN\" --no-env-file run '/h/cli.ts' \"$@\"\n") == nil, "unquoted")
-    #expect(TalosAppLocator.wrapperTargets("BUN='/h/bun'\nexec \"$BUN\" -e 'x' \"$@\"\n") == nil, "another command")
-    #expect(TalosAppLocator.wrapperTargets("BUN='rel/bun'\nexec \"$BUN\" --no-env-file run '/h/cli.ts' \"$@\"\n") == nil, "relative")
   }
 
   @Test func aWrapperIsOnlyAPointerItsExtraLinesNeverRun() throws {

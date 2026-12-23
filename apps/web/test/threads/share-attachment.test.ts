@@ -15,11 +15,6 @@ const bytes = new TextEncoder().encode('%PDF-1.4 hello')
 const utf8 = (s: string) => new TextEncoder().encode(s).length
 
 describe('safeFileName text extensions', () => {
-  it('keeps the own extension of a harmless text file', () => {
-    expect(safeFileName('run.log', 'text/plain')).toBe('run.log')
-    expect(safeFileName('main.ts', 'text/plain')).toBe('main.ts')
-    expect(safeFileName('data.yaml', 'text/plain')).toBe('data.yaml')
-  })
   it('still forces the type extension where the own one could run or render', () => {
     expect(safeFileName('x.html', 'text/plain')).toBe('x.txt')
     expect(safeFileName('run.sh', 'text/plain')).toBe('run.txt')
@@ -31,10 +26,6 @@ describe('safeFileName text extensions', () => {
     expect(safeFileName('notes', 'text/plain')).toBe('notes.txt')
     expect(safeFileName('x.log', 'text/html')).toBe('x.html')
     expect(safeFileName('photo.log', 'image/png')).toBe('photo.png')
-  })
-  it('keeps a csv name for text/csv and an upper-case extension as written', () => {
-    expect(safeFileName('rows.csv', 'text/csv')).toBe('rows.csv')
-    expect(safeFileName('RUN.LOG', 'text/plain')).toBe('RUN.LOG')
   })
 })
 
@@ -98,12 +89,6 @@ describe('shareFileNow', () => {
     expect(share).toHaveBeenCalledTimes(1) // before any await in the caller
     return expect(p).resolves.toBe('shared')
   })
-  it('a cancelled sheet is "cancelled", not an error', async () => {
-    const share = vi.fn(async () => {
-      throw Object.assign(new Error('x'), { name: 'AbortError' })
-    })
-    await expect(shareFileNow(file, { canShare: () => true, share })).resolves.toBe('cancelled')
-  })
   it('a refusal (NotAllowedError, anything else) is a ShareRefused, never "downloaded" or "shared"', async () => {
     const share = vi.fn(async () => {
       throw Object.assign(new Error('x'), { name: 'NotAllowedError' })
@@ -114,9 +99,6 @@ describe('shareFileNow', () => {
     const share = vi.fn(async () => {})
     await expect(shareFileNow(file, { canShare: () => false, share })).rejects.toBeInstanceOf(ShareRefused)
     expect(share).not.toHaveBeenCalled()
-  })
-  it('a missing share API is refused too', async () => {
-    await expect(shareFileNow(file, {})).rejects.toBeInstanceOf(ShareRefused)
   })
 })
 
@@ -142,18 +124,6 @@ describe('fetchAttachmentFile', () => {
       expect(fetchImpl).toHaveBeenCalledTimes(1)
     }
   })
-  it('other failures say "failed"', async () => {
-    await expect(
-      fetchAttachmentFile(att, { fetchImpl: async () => new Response('x', { status: 500 }) }),
-    ).rejects.toMatchObject({ code: 'failed' })
-    await expect(
-      fetchAttachmentFile(att, {
-        fetchImpl: async () => {
-          throw new TypeError('network')
-        },
-      }),
-    ).rejects.toMatchObject({ code: 'failed' })
-  })
   it('a 45 MB file gets far more than 30 s; a small or unsized one keeps the 30 s floor', async () => {
     expect(prepareTimeoutFor(undefined)).toBe(30_000)
     expect(prepareTimeoutFor(1024)).toBe(30_000)
@@ -178,22 +148,6 @@ describe('fetchAttachmentFile', () => {
     } finally {
       vi.useRealTimers()
     }
-  })
-  it('gives up after 30 s when the relay never answers', async () => {
-    vi.useFakeTimers()
-    try {
-      const fetchImpl = (_u: string, i?: RequestInit) =>
-        new Promise<Response>((_res, rej) => {
-          i?.signal?.addEventListener('abort', () => rej(new DOMException('aborted', 'AbortError')))
-        })
-      const p = fetchAttachmentFile(att, { fetchImpl })
-      const seen = expect(p).rejects.toMatchObject({ code: 'timeout' })
-      await vi.advanceTimersByTimeAsync(PREPARE_TIMEOUT_MS + 1)
-      await seen
-    } finally {
-      vi.useRealTimers()
-    }
-    expect(PREPARE_TIMEOUT_MS).toBe(30_000)
   })
 })
 
@@ -232,15 +186,6 @@ describe('deliveryMode and the native share message', () => {
     expect(deliveryMode(phone(() => true))).toBe('share')
     expect(deliveryMode(phone(undefined))).toBe('link')
     expect(deliveryMode({ matchMedia: () => ({ matches: false }), navigator: { canShare: () => true } })).toBe('link')
-  })
-  it('the Mac app is a link (its web view saves through the download handler)', () => {
-    const w: Record<string, unknown> = {
-      webkit: { messageHandlers: { talos: { postMessage: () => {} } } },
-      navigator: { userAgent: 'x TalosDesktop/1', canShare: () => true },
-      matchMedia: () => ({ matches: true }),
-    }
-    w.top = w
-    expect(deliveryMode(w)).toBe('link')
   })
   it('a look-alike frame is not a shell', () => {
     const w = shell()

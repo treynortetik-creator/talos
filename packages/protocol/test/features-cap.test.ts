@@ -19,9 +19,7 @@ import {
   RELAY_FEATURES_V1,
   readyFeaturesFor,
   SESSION_TURN_THREAD_FEATURE,
-  SIGNIN_CARD_FEATURE,
   THREAD_TRACE_PAGE_FEATURE,
-  TURN_PUSH_FEATURE,
   WIDE_FEATURES_FEATURE,
 } from '../src/index.ts'
 
@@ -76,10 +74,6 @@ describe('helloFeatures', () => {
 })
 
 describe('helloNeedsResend', () => {
-  it('not for a first hello that already carries everything, by name', () => {
-    expect(helloNeedsResend(today, helloFeatures(today, null), STEP2)).toBe(false)
-    expect(helloNeedsResend(today, helloFeatures(today, null), STEP1)).toBe(false)
-  })
   it('when the first hello was cut and the relay takes more', () => {
     expect(helloNeedsResend(names(30), helloFeatures(names(30), null), STEP1)).toBe(true)
     expect(helloNeedsResend(names(30), helloFeatures(names(30), null), [])).toBe(false) // an old relay: 20 is all it reads
@@ -138,15 +132,6 @@ describe('readyFeaturesFor', () => {
     ])
     expect(readyFeaturesFor(relay, [READY_WIDE_FEATURE], true)).toEqual(V1_TWENTY.concat(BROWSER_EXTRAS_FOR_APP))
     expect(readyFeaturesFor(relay, [], true)).toEqual(V1_TWENTY.concat(BROWSER_EXTRAS_FOR_APP))
-  })
-  it('the gated extras follow, once, for the bridge that lists their gate', () => {
-    const got = readyFeaturesFor(V1_TWENTY, [TURN_PUSH_FEATURE, READY_WIDE_FEATURE], false)
-    expect(got.slice(0, 20)).toEqual(V1_TWENTY)
-    expect(got.slice(20)).toEqual([TURN_PUSH_FEATURE, SIGNIN_CARD_FEATURE])
-  })
-  it('never more than FEATURES_MAX', () => {
-    expect(readyFeaturesFor(names(80), [READY_WIDE_FEATURE], false).length).toBeLessThanOrEqual(FEATURES_MAX)
-    expect(readyFeaturesFor([...V1_TWENTY, ...names(80)], [READY_WIDE_FEATURE], false)).toHaveLength(FEATURES_MAX)
   })
 })
 

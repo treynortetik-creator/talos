@@ -13,7 +13,12 @@ export function AnswerButton({
 }: Omit<ButtonProps, 'ref' | 'asChild'> & { means?: string | undefined }) {
   const ref = useRef<HTMLButtonElement>(null)
   const unit = useRef<Placed | null>(null)
-  const [press] = useState(() => pressRule((lag) => (unit.current ? armedSince(unit.current, lag) : null)))
+  const [press] = useState(() =>
+    pressRule(
+      (lag) => (unit.current ? armedSince(unit.current, lag) : null),
+      () => ref.current,
+    ),
+  )
   // biome-ignore lint/correctness/useExhaustiveDependencies: a new meaning is a new button
   useLayoutEffect(() => {
     if (!ref.current) return

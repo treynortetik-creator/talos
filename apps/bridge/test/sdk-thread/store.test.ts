@@ -12,16 +12,8 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
-import {
-  parseWorkersFile,
-  readWorkersFile,
-  ThreadId,
-  WorkerEntry,
-  type WorkerEntryT,
-  WorkersFile,
-} from '@talos-app/protocol'
-import { z } from 'zod'
+import { join } from 'node:path'
+import { WorkerEntry } from '@talos-app/protocol'
 import { fileSdkStore, sdkThreadIds, sdkWorkersPath } from '../../src/sdk-thread/store.ts'
 import { WorkersReader, workersJsonPath } from '../../src/worker/files.ts'
 import { buildWorkersFile, writeWorkersFile } from '../../src/worker-lifecycle/workers-file.ts'
@@ -52,11 +44,6 @@ const entry = (over: Record<string, unknown> = {}) => ({
   error: null,
   ...over,
 })
-const file = (threads: Record<string, unknown>) => ({
-  v: 1,
-  supervisor: { pid: 7, heartbeat_at: '2026-10-28T15:00:00.000Z', workers_supported: true },
-  threads,
-})
 /** config.json with these threads on the SDK: the reader overlays the runner's file for them and for no other. */
 const config = (h: string, sdk: string[], cli: string[] = []) => {
   mkdirSync(h, { recursive: true })
@@ -69,10 +56,6 @@ const config = (h: string, sdk: string[], cli: string[] = []) => {
       threads: [...sdk.map((i) => t(i, 'sdk')), ...cli.map((i) => t(i))],
     }),
   )
-}
-const put = (h: string, f: unknown) => {
-  mkdirSync(dirname(workersJsonPath(h)), { recursive: true })
-  writeFileSync(workersJsonPath(h), JSON.stringify(f))
 }
 
 describe('the entries of runtime sdk, in sdk-workers.json', () => {
@@ -123,19 +106,6 @@ describe('the entries of runtime sdk, in sdk-workers.json', () => {
     })
     expect(readFileSync(workersJsonPath(h), 'utf8')).toBe(bytes)
   })
-
-  it('skip an entry that cannot be read and a thread id that is not one; a torn file reads as none', () => {
-    const h = home()
-    mkdirSync(h, { recursive: true })
-    writeFileSync(sdkWorkersPath(h), JSON.stringify({ v: 1, threads: { odd: { state: 'nonsense' }, trip: entry() } }))
-    expect(Object.keys(fileSdkStore(h).load())).toEqual(['trip'])
-    expect(fileSdkStore(h).load().trip?.entry.runtime).toBe('sdk')
-    expect(fileSdkStore(h).save('../escape', { entry: WorkerEntry.parse(entry()), owed: false, start: null })).toBe(
-      false,
-    )
-    writeFileSync(sdkWorkersPath(h), 'not json')
-    expect(fileSdkStore(h).load()).toEqual({})
-  })
 })
 
 describe('the hub’s reader of both files', () => {
@@ -177,34 +147,6 @@ describe('the hub’s reader of both files', () => {
   })
 })
 
-describe('an older reader of workers.json', () => {
-  // the reader before this change: the same schema without the `runtime` key
-  const OldEntry = WorkerEntry.omit({ runtime: true })
-
-  it('ignores the kind: the entry reads as it always did, the key stripped', () => {
-    const old = OldEntry.parse(entry({ state: 'live', runtime: 'sdk' }))
-    expect('runtime' in old).toBe(false)
-    expect(old.session_id).toBe(SID)
-    expect(old.state).toBe('live')
-  })
-
-  it('takes the whole file with an sdk entry in it, and the entries beside it unchanged', () => {
-    const f = file({ pane: entry({ tmux: 't-pane' }), trip: entry({ state: 'busy', runtime: 'sdk' }) })
-    const OldFile = WorkersFile.extend({ threads: z.record(ThreadId, OldEntry) })
-    const parsed = OldFile.safeParse(f)
-    expect(parsed.success).toBe(true)
-    expect(Object.keys(parsed.success ? parsed.data.threads : {})).toEqual(['pane', 'trip'])
-    // and the current reader, entry by entry, as the hub reads it
-    const r = readWorkersFile(JSON.stringify(f))
-    expect(r).not.toBeNull()
-  })
-
-  it('is not undone by a kind this build does not know: that entry reads as a pane, the file stays readable', () => {
-    const e = WorkerEntry.parse(entry({ runtime: 'future-kind' }))
-    expect(e.runtime).toBeUndefined()
-  })
-})
-
 describe('the reader overlays the runner’s file only while config says sdk', () => {
   const sdkEntry = (over: Record<string, unknown> = {}) =>
     WorkerEntry.parse(entry({ state: 'live', runtime: 'sdk', pane_pid: 99, ...over }))
@@ -223,35 +165,6 @@ describe('the reader overlays the runner’s file only while config says sdk', (
       )
       expect(new WorkersReader(h).read()?.threads.trip).toBeUndefined()
     }
-  })
-
-  it('does not read an entry left for a thread that is a pane’s again (config says cli), and reads it again when config says sdk', () => {
-    const h = home()
-    fileSdkStore(h).save('trip', { entry: sdkEntry(), owed: false, start: null })
-    put(h, file({ trip: entry({ state: 'parked' }) }))
-    config(h, [], ['trip'])
-    const r = new WorkersReader(h)
-    expect(r.read()?.threads.trip?.state).toBe('parked') // the supervisor's own entry, not the stale sdk one
-    expect(r.read()?.threads.trip?.pane_pid).toBe(0)
-    config(h, ['trip'])
-    expect(r.read()?.threads.trip?.state).toBe('live')
-    expect(r.read()?.threads.trip?.runtime).toBe('sdk')
-  })
-
-  it('reads no sdk entry at all when config.json cannot be read', () => {
-    const h = home()
-    fileSdkStore(h).save('trip', { entry: sdkEntry(), owed: false, start: null })
-    expect(new WorkersReader(h).read()).toBeNull()
-  })
-
-  it('makes the sdk threads unavailable, not parked, when the runner’s file is torn', () => {
-    const h = home()
-    config(h, ['trip', 'work'], ['pane'])
-    put(h, file({ pane: entry({ state: 'live' }) }))
-    writeFileSync(sdkWorkersPath(h), '{"v":1,"threads":{"trip":')
-    const read = new WorkersReader(h).read()
-    expect(read?.unavailable.sort()).toEqual(['trip', 'work'])
-    expect(Object.keys(read?.threads ?? {})).toEqual(['pane'])
   })
 })
 

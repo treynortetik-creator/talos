@@ -18,7 +18,12 @@ import type { Clock, CryptoService } from '../services.ts'
 // ---- storage ----------------------------------------------------------------------------------------------------------
 
 export type Deps = { db: Database.Database; crypto: CryptoService; clock: Clock; dataDir: string }
-export type Caps = { maxBytes: number; maxPages: number }
+export type Caps = {
+  maxBytes: number
+  maxPages: number
+  /** False when the volume has no room for this many bytes more (core/volume.ts). */
+  roomFor?: (bytes: number) => boolean
+}
 
 const rootOf = (dataDir: string) => join(dataDir, 'pages')
 const dirOf = (dataDir: string, id: string) => join(rootOf(dataDir), id)
@@ -92,11 +97,13 @@ export type Published =
   | { kind: 'ok'; status: 200 | 201; page_id: string; version: string; unchanged: boolean }
   | { kind: 'not_found' }
   | { kind: 'full' }
+  | { kind: 'no_room' }
 
 /**
- * One publish. A new page, or (with `page_id`) a version of a page THIS thread published; the same bytes as a kept version add
- * nothing (that version becomes current again). The file is written first, then the rows in one transaction; a failed
- * transaction removes the file again. Past the caps (counted after the oldest version a full page drops) nothing is written.
+ * One publish. A new page, or (with `page_id`) a version of a page THIS thread published. The bytes of a kept version add
+ * nothing: that version becomes current again, and `unchanged` is true only when it already was (the bridge posts a thread row
+ * for every publish that changed the page). The file is written first, then the rows in one transaction; a failed transaction
+ * removes the file again. Past the caps (counted after the oldest version a full page drops) nothing is written.
  */
 export function publishPage(d: Deps, q: PagePublishQueryT, html: Uint8Array, caps: Caps): Published {
   const hash = createHash('sha256').update(html).digest('hex')
@@ -115,7 +122,7 @@ export function publishPage(d: Deps, q: PagePublishQueryT, html: Uint8Array, cap
       d.db
         .prepare('update core_pages set current_hash = ?, title = ?, updated_at = ? where page_id = ?')
         .run(hash, q.title, now, p.page_id)
-      return { kind: 'ok', status: 200, page_id: p.page_id, version: hash, unchanged: true }
+      return { kind: 'ok', status: 200, page_id: p.page_id, version: hash, unchanged: p.current_hash === hash }
     }
     // the version a full page drops to make room: the oldest one that is not current
     const drop =
@@ -123,6 +130,7 @@ export function publishPage(d: Deps, q: PagePublishQueryT, html: Uint8Array, cap
         ? [...kept].reverse().find((v) => v.hash !== p.current_hash)
         : undefined
     if (pagesBytes(d) - (drop?.bytes ?? 0) + html.length > caps.maxBytes) return { kind: 'full' }
+    if (caps.roomFor?.(html.length) === false) return { kind: 'no_room' }
     mkdirSync(dirOf(d.dataDir, p.page_id), { recursive: true, mode: 0o700 })
     const path = fileOf(d.dataDir, p.page_id, hash)
     writeAtomic(path, d.crypto.encrypt(html, aad(p.page_id, hash)))
@@ -145,6 +153,7 @@ export function publishPage(d: Deps, q: PagePublishQueryT, html: Uint8Array, cap
     return { kind: 'ok', status: 201, page_id: p.page_id, version: hash, unchanged: false }
   }
   if (pageCount(d.db) >= caps.maxPages || pagesBytes(d) + html.length > caps.maxBytes) return { kind: 'full' }
+  if (caps.roomFor?.(html.length) === false) return { kind: 'no_room' }
   const id = newId('pg')
   mkdirSync(dirOf(d.dataDir, id), { recursive: true, mode: 0o700 })
   const path = fileOf(d.dataDir, id, hash)

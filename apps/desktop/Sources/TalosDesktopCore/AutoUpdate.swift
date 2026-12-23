@@ -7,8 +7,10 @@ import Foundation
 /// restarts them anyway (#1827), and hands the
 /// rest to `auto-update-apply.sh`, which moves the bridge checkout to the release's commit and swaps the app through install.sh.
 public enum AutoUpdate {
+  /// The public repo's releases, where release-publish.sh puts each one with its notes.
+  public static let releasesPage = "https://github.com/treynortetik-creator/talos/releases"
   /// The feed when `update_feed_url` is not set: the public repo's newest release. The trust check never looks at it.
-  public static let defaultFeed = "https://github.com/treynortetik-creator/talos/releases/latest/download/"
+  public static let defaultFeed = releasesPage + "/latest/download/"
   public static let manifestName = "latest.json"
   public static let sigName = "latest.json.sig"
   /// How often a Mac looks for a release: every hour, so a release waits at most about an hour, not six. Each look moves by up to
@@ -75,11 +77,19 @@ public enum AutoUpdate {
     "Talos updated to \(oneLine(version)). The relay updates separately."
   }
 
+  /// How the apply script's warnings about agent folders begin (`folders_warn` in auto-update-apply.sh). The script puts a warning about the kit
+  /// release itself first, so a `kit_warning` that begins with this holds nothing else.
+  public static let foldersWarningStart = "not every agent folder"
+
   /// The update went through but the apply script's kit step said something (`kit_warning`, #1893): a second plain line, so the owner knows the
   /// agent still has the tools it had. The raw reason ("sealed with other content; bump kit/VERSION", "no python3 for the kit release", ...) is
-  /// for the audit row only: every reason, known or not, is this one line, and the update tries the kit again at the next update.
-  public static func kitWarningLine(_ version: String) -> String {
-    "Updated to \(oneLine(version)), but your agent's tools could not be updated, so it keeps the previous ones. Talos will try again with the next update."
+  /// for the audit row only. When the only thing said is that an agent folder did not follow, the tools ARE the new ones and the line says what is not;
+  /// every other reason, known or not, is the first line, and the update tries the kit again at the next update.
+  public static func kitWarningLine(_ version: String, warning: String) -> String {
+    if warning.hasPrefix(foldersWarningStart) {
+      return "Updated to \(oneLine(version)), but some of your agent's own files could not be updated. Talos will try again with the next update."
+    }
+    return "Updated to \(oneLine(version)), but your agent's tools could not be updated, so it keeps the previous ones. Talos will try again with the next update."
   }
 
   /// Automatic updates are off and this app is newer than the agent's code (#1458): said once; the update window offers Finish update.

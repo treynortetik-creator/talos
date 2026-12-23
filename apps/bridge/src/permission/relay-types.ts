@@ -14,6 +14,7 @@ export type ChannelRequest = Parameters<typeof composePermissionCard>[0]['reques
 export type Pending = {
   card: CardT
   requestId: string
+  /** Raised for a PermissionRequest hook (kit/hooks/permission-relay.py), answered to that hook and not over MCP. */
   hook?: true
   /** The scope an "Always allow" tap on this hook card would keep its rules in: the proven thread, or `main` (always-tools.ts). */
   scope?: string
@@ -25,6 +26,8 @@ export type Pending = {
   carriedKey?: string
   /** An SDK card's ack (see HookRequest.ack): an allow marks the card done only when this says the ask took it. */
   ack?: () => Promise<boolean>
+  /** Tells the supervisor this hook card is over (hook-card-file.ts). */
+  ended?: (() => void) | undefined
 }
 
 /**
@@ -41,6 +44,8 @@ export type HookRequest = {
   cwd?: string
   /** The session's permission mode as the hook's input names it (`permission_mode`); used only for the "why it asked" line. */
   mode?: string
+  /** The hook passes on an answer that names photos and files whole (an older one cuts it). An SDK ask always does. */
+  answer_files?: true
   /** The rule Claude Code offered for "Allow for this session", as the hook kept it (checked again by `cleanSessionRules` when the card is made). */
   suggest?: { rules: unknown }
   /**
@@ -66,6 +71,8 @@ export type HookDecision = {
   reason: string
   /** With `answer` only (an AskUserQuestion, permission/question.ts): the question text to its answer, which the hook hands back as `updatedInput.answers`. */
   answers?: Record<string, string>
+  /** With `answers`: question position -> the index of the option the owner tapped (none for typed words or no answer). The asker maps it to its own label. */
+  choices?: Record<string, number>
   /** The owner's own words with a `deny` (cleaned, capped): signed in the card.resolve, so no program wrote them. Never logged. */
   note?: string
   /** With an `allow` only: the owner's signed tap chose "Allow for this session". The hook prints its own stored rule; nothing here names one. */
@@ -100,3 +107,8 @@ export type HookOffer = { tool: string; json: string; at: number }
 export const HOOK_MAX_WAIT_MS = 3_700_000
 /** The backstop fires this much before the card's own expiry, so the two never tie. */
 export const HOOK_BACKSTOP_LEAD_MS = 10
+
+/** Why a hook card closed with no answer from the owner (relay.ts `drop`): the prompt is still open, so a channel card it replaced comes back. */
+export const HOOK_ENDED_UNANSWERED = new Set(['hook_gone', 'timeout', 'send_failed'])
+/** The tools whose allow rules name a path: with the extra lock on they are allowed once only. */
+export const PATH_EDIT_TOOLS: ReadonlySet<string> = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit'])

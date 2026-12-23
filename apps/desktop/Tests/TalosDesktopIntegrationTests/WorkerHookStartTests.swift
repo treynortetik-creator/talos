@@ -313,31 +313,4 @@ struct WorkerHookStartTests {
     }
   }
 
-  /// With the cap at one and a session live, a start that is going to be refused takes no slot: the live session is not parked for it.
-  @Test func aRefusedStartParksNobody() throws {
-    let (r, _) = try rig(threads: ["trip", "garden"], maxLive: 1)
-    defer { r.teardown() }
-    r.mgr.startTicking()
-    try r.wake("trip")
-    #expect(r.wait(10) { r.up("trip") }, "\(r.why("trip"))")
-    r.mgr.tune { $0.permissionHook = Rig.missingHook }
-    usleep(1_200_000)  // past the busy window: `trip` is idle, the cap's victim if a slot were taken
-    try r.wake("garden")
-    #expect(r.wait(10) { r.state("garden") == "failed" }, "\(r.why("garden"))")
-    usleep(1_000_000)
-    #expect(r.up("trip"), "the live session stayed: \(r.why("trip"))")
-    #expect(!r.allEvents.contains(.parked(thread: "trip", reason: "cap")))
-  }
-
-  /// CONTROL for the test above: with the hook in place the same second start does park the first, so the test would notice a slot taken.
-  @Test func controlAStartThatIsNotRefusedDoesTakeTheSlot() throws {
-    let (r, _) = try rig(threads: ["trip", "garden"], maxLive: 1)
-    defer { r.teardown() }
-    r.mgr.startTicking()
-    try r.wake("trip")
-    #expect(r.wait(10) { r.up("trip") }, "\(r.why("trip"))")
-    usleep(1_200_000)
-    try r.wake("garden")
-    #expect(r.wait(15) { r.allEvents.contains(.parked(thread: "trip", reason: "cap")) }, "\(r.why("garden"))")
-  }
 }

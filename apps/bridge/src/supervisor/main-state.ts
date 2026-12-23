@@ -39,6 +39,10 @@ export interface MainStateExtras {
   apiUnreachable?: boolean
   /** SDK Main only: Main is running but silent past its stuck limit with Claude reachable (the phone's "not answering"; a pane's stuck is not this). */
   sdkStuck?: boolean
+  /** SDK Main only: its last turn ended at the plan's usage limit and it has not answered since; the reset when Claude named one. */
+  sdkLimit?: { resets_at?: string }
+  /** SDK Main only: Claude refused its sign-in while it runs and it has not answered since. Not `signin`: that one holds a restart back. */
+  sdkSignIn?: boolean
   /** Who said so: `probe` when only the supervisor's own connect check did (written as a third line); otherwise Main (the SDK's connection error). */
   apiSource?: 'main' | 'probe'
   /** A first-start screen the supervisor saw and did not answer, by kind. */

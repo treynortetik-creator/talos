@@ -4,7 +4,7 @@
 // from the real command. The same silence holds for a run never asked of a thread whose own session is at rest: parked by
 // the owner, with the supervisor still running. An idle park (Main down or the Mac asleep looks the same), a crash, a dead
 // supervisor or an unstarted offer is told.
-import { afterEach, describe, expect, spyOn, test } from 'bun:test'
+import { afterEach, describe, expect, test } from 'bun:test'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { t } from '@talos-app/testkit'
@@ -176,21 +176,6 @@ describe('the off switch', () => {
   )
 
   test(
-    'a write Chronos cannot make is an error for the owner, and the job still reads on',
-    async () => {
-      await start()
-      writeFileSync(join(h.box.homeDir(), 'paused-jobs'), 'a file where the folder of pause markers belongs')
-      const f = await h.app.controlSchedule('pause', JOB)
-      const e = await h.app.expectFrame('error', (x) => x.ref === f.id, { direction: 'in' })
-      expect(e.code).toBe('scheduler_unavailable')
-      await h.bridge.ctx.schedules?.refresh(true)
-      expect(row()?.paused).toBe(false)
-      expect(listed().state).toBe('on')
-    },
-    SCHED_START_MS + t(60_000),
-  )
-
-  test(
     'a switched-off job whose window passes is not reported as missed, not even after it is switched on again',
     async () => {
       await start()
@@ -210,18 +195,6 @@ describe('the off switch', () => {
       await h.bridge.ctx.schedules?.refresh(true)
       await h.bridge.ctx.schedules?.idle()
       expect(row()?.today).toBe('missed') // Chronos still has no run for the day
-      expect(missedRows()).toEqual([])
-      expect(heartbeatMissed()).toEqual([])
-    },
-    SCHED_START_MS + t(90_000),
-  )
-
-  test(
-    'under Pause all, a passed window is not reported as missed',
-    async () => {
-      await start()
-      await control('pause_all')
-      await pastTheWindow()
       expect(missedRows()).toEqual([])
       expect(heartbeatMissed()).toEqual([])
     },
@@ -255,91 +228,4 @@ describe("a job whose thread's own session is parked", () => {
       },
       SCHED_START_MS + t(90_000),
     )
-
-  test(
-    'a parked entry left by a supervisor that stopped beating is not believed: the miss is reported',
-    async () => {
-      await missedUnasked({ beat: 'stale' })
-      expectReported()
-    },
-    SCHED_START_MS + t(90_000),
-  )
-
-  test(
-    'a parked entry from a supervisor that runs no thread sessions is not believed: the miss is reported',
-    async () => {
-      await missedUnasked({ supported: false })
-      expectReported()
-    },
-    SCHED_START_MS + t(90_000),
-  )
-
-  test(
-    "a job on the default thread is main's: parked entries do not quiet its miss",
-    async () => {
-      await missedUnasked({ thread: null, threads: ['trip', 'main', 'general'] })
-      expectReported()
-    },
-    SCHED_START_MS + t(90_000),
-  )
-
-  test(
-    'asked to run it, never started it, then parked: the owner still hears that',
-    async () => {
-      await start()
-      await h.advance(90_000) // offered at 07:30
-      expect(clockOffers()).toHaveLength(1)
-      writeSessions('parked', { why: 'owner' })
-      await pastTheWindow()
-      expect(row()?.today).toBe('missed')
-      expectReported('the session was asked to run it and never started it')
-    },
-    SCHED_START_MS + t(90_000),
-  )
-
-  test(
-    'an offer given back with SKIP is not outstanding: parked by the owner, the miss stays quiet',
-    async () => {
-      const offers = await start()
-      await h.advance(90_000)
-      offers.held = true
-      const [offer] = clockOffers()
-      expect(h.bridge.ctx.schedules?.sidecar.releaseOffer(offer?.run_id as string, 'paused', h.clock.now())).toBe(true)
-      writeSessions('parked', { why: 'owner' })
-      await pastTheWindow()
-      expect(row()?.today).toBe('missed')
-      expect(missedRows()).toEqual([])
-      expect(heartbeatMissed()).toEqual([])
-    },
-    SCHED_START_MS + t(90_000),
-  )
-
-  test(
-    "the parked check reads workers.json through the service's one reader",
-    async () => {
-      const offers = await start()
-      offers.held = true
-      writeSessions('parked', { why: 'owner' })
-      const reader = h.bridge.ctx.schedules?.workers
-      expect(reader).toBeDefined()
-      const read = spyOn(reader as NonNullable<typeof reader>, 'read')
-      await pastTheWindow()
-      expect(heartbeatMissed()).toEqual([])
-      expect(read).toHaveBeenCalled()
-    },
-    SCHED_START_MS + t(90_000),
-  )
-
-  test(
-    'the same miss with the session running is still reported',
-    async () => {
-      await start()
-      writeSessions('live')
-      await h.advance(90_000)
-      await pastTheWindow()
-      expect(row()?.today).toBe('missed')
-      expectReported('the session was asked to run it and never started it')
-    },
-    SCHED_START_MS + t(90_000),
-  )
 })

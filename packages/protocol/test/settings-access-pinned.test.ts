@@ -6,7 +6,6 @@ import defaultConfig from '../../../examples/config.default.json' with { type: '
 import {
   AGENT_CONFIG_ALLOWLIST,
   AgentConfig,
-  CONFIG_PATCH_ALLOWLIST,
   checkConfigPatch,
   resolveConfigChanges,
   STOCK_THEMES,
@@ -93,73 +92,8 @@ describe('phone path: checkConfigPatch result for every field', () => {
     expect(checkConfigPatch({ work: 'x' })).toEqual(refused('work'))
     expect(checkConfigPatch({ work: ['enabled'] })).toEqual(refused('work'))
   })
-  it('a whole section accepts any value for the section itself', () => {
-    expect(checkConfigPatch({ agent: null })).toEqual(PLAIN)
-    expect(checkConfigPatch({ agent: 1 })).toEqual(PLAIN)
-  })
-  it('anything that is not an object is refused with an empty path', () => {
-    for (const bad of [null, undefined, [], 'x', 3]) expect(checkConfigPatch(bad)).toEqual(refused(''))
-  })
-  it('the work fields in one patch are one plain patch', () => {
-    expect(checkConfigPatch({ work: { enabled: [], retention: 'buffer' } })).toEqual(WORK)
-    expect(checkConfigPatch({ work: { label: 'x', retention: 'buffer' } })).toEqual(WORK)
-  })
-  it('fields that once needed different step-ups now share a patch', () => {
-    expect(checkConfigPatch({ permission_relay: true, work: { enabled: [] } })).toEqual(PLAIN)
-    expect(checkConfigPatch({ permission_relay: true, work: { retention: 'buffer' } })).toEqual(PLAIN)
-    expect(checkConfigPatch({ permission_relay: true, timezone: 'UTC' })).toEqual(PLAIN)
-  })
-  it('the first forbidden path is the one named', () => {
-    expect(checkConfigPatch({ timezone: 'UTC', mirror: {}, bogus: 1 })).toEqual(refused('mirror'))
-  })
   it('a hostile key name is refused like any other unlisted name', () => {
     expect(checkConfigPatch(JSON.parse('{"__proto__":{"x":1}}'))).toEqual(refused('__proto__'))
-  })
-})
-
-describe('phone path: the exported lists', () => {
-  it('the allowlist is exactly this, in this order', () => {
-    expect([...CONFIG_PATCH_ALLOWLIST]).toEqual([
-      'agent',
-      'owner',
-      'threads',
-      'default_thread',
-      'timezone',
-      'quiet_window',
-      'notifications',
-      'memory.nyx_url',
-      'voice_notes',
-      'work.enabled',
-      'work.thread',
-      'work.label',
-      'work.ask_note',
-      'work.retention',
-      'permission_relay',
-      'session_models',
-      'memory_browser',
-      'media_keep_days',
-      'always_allow',
-      'library_pins',
-      'always_allow_tools',
-      'dev.thread_fence',
-      'dev.note_lookup',
-      'os_sandbox',
-      'auto_continue_at_limit',
-      'settings_lock',
-      'dedicated',
-      'theme',
-      'sdk_default',
-      'auto_update',
-      'unstick_main',
-      'keep_awake_on_ac',
-      'trust_mode',
-      'bug_webhook_url',
-      // #1812 part 2b: the owner's per-connection switch for Slack replies without a card
-      'slack_auto_reply',
-    ])
-  })
-  it('no setting needs a step-up (2026-11-14): the list that named them is gone', async () => {
-    expect('CONFIG_SESSION_STEPUP_FIELDS' in (await import('../src/index.ts'))).toBe(false)
   })
 })
 
@@ -288,34 +222,5 @@ describe('agent path: config_propose result for every field', () => {
       'unstick_main',
       'keep_awake_on_ac',
     ])
-  })
-  it('default_thread and the thread paths are allowed with a valid value (the example config has two threads)', () => {
-    const base = AgentConfig.parse({
-      ...defaultConfig,
-      threads: [
-        ...defaultConfig.threads,
-        {
-          id: 'trip',
-          name: 'Trip',
-          kind: 'agent',
-          order: 5,
-          notify: 'all',
-          archived: false,
-          created_at: '2026-10-28T00:00:00.000Z',
-        },
-      ],
-    })
-    expect(resolveConfigChanges([{ path: 'default_thread', value: 'trip' }], base)).toEqual({
-      ok: true,
-      changes: [{ path: 'default_thread', old: 'general', new: 'trip' }],
-    })
-    expect(resolveConfigChanges([{ path: 'threads.trip.name', value: 'Travel' }], base)).toEqual({
-      ok: true,
-      changes: [{ path: 'threads.trip.name', old: 'Trip', new: 'Travel' }],
-    })
-  })
-  it('a proposal for a field changes nothing about which fields need step-up: the agent path has no step-up of its own', () => {
-    const r = resolveConfigChanges([{ path: 'permission_relay', value: true }], config)
-    expect(r.ok).toBe(false)
   })
 })

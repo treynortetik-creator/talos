@@ -38,8 +38,8 @@ it('opens Inbox settings from the desktop sidebar and thread header', async () =
     render(<App client={createFakeClient()} storage={createMemoryStorage()} />)
 
     const sidebar = await screen.findByRole('complementary', { name: 'Sidebar' })
-    await user.hover(within(sidebar).getByTestId('utility-trigger'))
-    await user.click(within(sidebar).getByRole('menuitem', { name: /^Inbox/ }))
+    const threads = within(sidebar).getByRole('navigation', { name: 'Primary' })
+    await user.click(within(threads).getByRole('link', { name: /Inbox/ }))
     expect(window.location.pathname).toBe('/t/inbox')
 
     await user.click(screen.getByTestId('thread-settings-trigger'))

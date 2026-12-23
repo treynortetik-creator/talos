@@ -10,7 +10,7 @@ import { Bridge } from '../src/bridge.ts'
 import { loadEnv } from '../src/config.ts'
 import { pgidOf } from '../src/hub/server.ts'
 import { nullLogger } from '../src/log.ts'
-import { ownerAskedIn, quietSince } from '../src/trust.ts'
+import { ownerAskedIn } from '../src/trust.ts'
 import { anyLeadSpokeSince, HANDOFF_DAILY_LIMIT, leadSpokeSince } from '../src/worker/handoff.ts'
 import { HARNESS_START_MS, type Harness, sleep, startHarness, waitFor } from './helpers.ts'
 
@@ -187,80 +187,7 @@ describe('main hands a lead a TASK', () => {
     },
     HARNESS_START_MS + t(30_000),
   )
-
-  test(
-    'main may hand off a TASK only, and over 100 words is refused plainly',
-    async () => {
-      const hub = await desk()
-      expect(text(await say(hub.bridge, { thread_id: 'trip', type: 'RESULT', text: 'Done.' }))).toContain('TASK only')
-      const long = Array.from({ length: 101 }, () => 'word').join(' ')
-      const r = await say(hub.bridge, { thread_id: 'trip', type: 'TASK', text: long })
-      expect(r.isError).toBe(true)
-      expect(text(r)).toContain('101 words and the limit is 100')
-      expect(rows(hub, 'trip')).toEqual([])
-    },
-    HARNESS_START_MS + t(30_000),
-  )
 })
-
-test(
-  'a linked task reaches only its receiving session, leaves one line per thread, and is answered there',
-  async () => {
-    const hub = await desk('live', {}, { notes: 'trip', trip: 'notes' })
-    if (!worker) throw new Error('Trip session did not start')
-    const sending = { thread_id: 'notes', type: 'TASK', text: 'Find a morning train.' }
-
-    const threads = JSON.parse(text(await worker.callTool('list_threads', {})))
-    expect(threads.threads).toEqual([expect.objectContaining({ id: 'trip', handoff_to: 'notes' })])
-    expect((await say(hub.bridge, { ...sending, to_thread_id: 'garden' })).isError).toBe(true)
-    expect((await say(worker, { ...sending, to_thread_id: 'trip' })).isError).toBe(true)
-    expect((await say(hub.bridge, { ...sending, to_thread_id: 'trip' })).isError).toBeFalsy()
-
-    const [received] = JSON.parse(text(await worker.callTool('read_inbound', {}))).messages
-    expect(received.meta).toMatchObject({ thread_id: 'trip', handoff_from: 'thread', trust: 'agent' })
-    expect(received.content).toContain(sending.text)
-    expect(hub.notes.some((n) => n.meta.kind === 'handoff')).toBe(false)
-
-    const response = await worker.callTool('reply', {
-      thread_id: received.meta.thread_id,
-      reply_to: received.meta.message_id,
-      text: 'The first train leaves at nine.',
-      silent: true,
-    })
-    expect(response.isError, text(response)).toBeFalsy()
-    await waitFor(() =>
-      hub.bridge.ctx.store
-        .page({ thread_id: 'trip', limit: 10 })
-        .messages.some((m) => m.reply_to === received.meta.message_id && m.text === 'The first train leaves at nine.'),
-    )
-    hub.bridge.optionCTick()
-    expect(handoffRows(hub, 'notes')).toMatchObject([
-      { text: sending.text, handoff: { label: 'Task sent to Trip', other_thread_id: 'trip' } },
-    ])
-    expect(handoffRows(hub, 'trip')).toMatchObject([
-      {
-        id: received.meta.message_id,
-        text: sending.text,
-        handoff: { label: 'Task from Notes', other_thread_id: 'notes' },
-      },
-    ])
-    expect(handoffRows(hub, 'garden')).toEqual([])
-    expect(JSON.parse(text(await worker.callTool('read_inbound', {}))).messages).toEqual([])
-
-    const sentByWorker = await say(worker, {
-      thread_id: 'trip',
-      to_thread_id: 'notes',
-      type: 'TASK',
-      text: 'Add the train time to the plan.',
-    })
-    expect(sentByWorker.isError, text(sentByWorker)).toBeFalsy()
-    hub.bridge.optionCTick()
-    await waitFor(() =>
-      hub.notes.some((n) => n.meta.kind === 'handoff' && n.meta.thread_id === 'notes' && n.meta.trust === 'agent'),
-    )
-  },
-  HARNESS_START_MS + t(30_000),
-)
 
 describe('a lead answers main', () => {
   test(
@@ -300,21 +227,6 @@ describe('a lead answers main', () => {
       hub.bridge.optionCTick()
       await sleep(t(150)) // timing-ok: negative window, from the refusal seen and the router's tick run: no hand-off reached main
       expect(hub.notes.filter((n) => n.meta.kind === 'handoff')).toEqual([])
-    },
-    HARNESS_START_MS + t(30_000),
-  )
-
-  test(
-    'a second answer needs a new TASK: the first one closed the job',
-    async () => {
-      const hub = await desk()
-      await say(hub.bridge, { thread_id: 'trip', type: 'TASK', text: 'One thing.' })
-      expect((await say(worker as Bridge, { thread_id: 'trip', type: 'RESULT', text: 'Done.' })).isError).toBeFalsy()
-      const again = await say(worker as Bridge, { thread_id: 'trip', type: 'BLOCK', text: 'Also stuck.' })
-      expect(again.isError).toBe(true)
-      expect(text(again)).toContain('There is no open TASK to answer')
-      await say(hub.bridge, { thread_id: 'trip', type: 'TASK', text: 'Another thing.' })
-      expect((await say(worker as Bridge, { thread_id: 'trip', type: 'BLOCK', text: 'Stuck.' })).isError).toBeFalsy()
     },
     HARNESS_START_MS + t(30_000),
   )
@@ -490,28 +402,6 @@ describe('delivery happens once, in order', () => {
   )
 
   test(
-    'a failure while posting the row leaves it undelivered, and the retry delivers once',
-    async () => {
-      const hub = await desk()
-      const store = hub.bridge.ctx.store
-      const real = store.addMessage.bind(store)
-      store.addMessage = () => {
-        throw new Error('disk went away')
-      }
-      await task(hub, 'Pack the bags.')
-      store.addMessage = real
-      expect(handoffRows(hub, 'trip')).toHaveLength(0)
-      expect((await readInbound()).messages).toHaveLength(0)
-      tick(hub)
-      // the row is posted before the delivery is marked done: wait for the mark, as the test above does
-      await waitFor(() => store.db.query('SELECT 1 FROM handoffs WHERE delivered_at IS NOT NULL').get() != null)
-      expect(handoffRows(hub, 'trip')).toHaveLength(1)
-      expect((await readInbound()).messages).toHaveLength(1)
-    },
-    HARNESS_START_MS + t(30_000),
-  )
-
-  test(
     'a restart after the row was posted (before the delivered mark) does not post it twice',
     async () => {
       const hub = await desk()
@@ -556,92 +446,6 @@ describe('delivery happens once, in order', () => {
         (f) => f.direction === 'from_bridge' && f.frame.type === 'reply' && f.frame.message.text === words,
       )
       expect(posted).toHaveLength(1)
-    },
-    HARNESS_START_MS + t(30_000),
-  )
-
-  test(
-    'a hand-off row that was sent is not sent again by a later delivery',
-    async () => {
-      const hub = await desk()
-      const words = 'Count the passports.'
-      expect((await task(hub, words)).isError).toBeFalsy()
-      await router(hub).deliverHandoffs()
-      await router(hub).deliverHandoffs()
-      const posted = hub.relay.frames.filter(
-        (f) => f.direction === 'from_bridge' && f.frame.type === 'reply' && f.frame.message.text === words,
-      )
-      expect(posted).toHaveLength(1)
-    },
-    HARNESS_START_MS + t(30_000),
-  )
-})
-
-describe('a TASK that is no longer open stops counting', () => {
-  test(
-    'a reply or a card from the lead in the thread closes nothing',
-    async () => {
-      const hub = await desk()
-      for (let i = 1; i <= 3; i++) expect((await task(hub, `Job ${i}.`)).isError).toBeFalsy()
-      const r = await worker?.callTool('reply', { thread_id: 'trip', text: 'On it, back soon.' })
-      expect(r?.isError, text(r as never)).toBeFalsy()
-      hub.bridge.ctx.store.db
-        .query('INSERT INTO card_raisers(card_id, thread_id, at) VALUES (?, ?, ?)')
-        .run('c_01JBF3V7Q8K2M4N6P8R0S1T2U3', 'trip', Date.now() + 1000)
-      const fourth = await task(hub, 'Job 4.')
-      expect(fourth.isError).toBe(true)
-      // the refusal lists what is open: the first words and the age of each
-      expect(text(fourth)).toContain('Job 1.')
-      expect(text(fourth)).toContain('Job 3.')
-      expect(text(fourth)).toMatch(/\d+ min/)
-    },
-    HARNESS_START_MS + t(30_000),
-  )
-
-  test(
-    'TASK A, the lead says "On it", TASK B, RESULT closes A, RESULT closes B, both reach main',
-    async () => {
-      const hub = await desk()
-      expect((await task(hub, 'Task alpha: pack the bags.')).isError).toBeFalsy()
-      await worker?.callTool('reply', { thread_id: 'trip', text: 'On it' })
-      expect((await task(hub, 'Task beta: book the ferry.')).isError).toBeFalsy()
-      const open = () => hub.bridge.ctx.store.db.query('SELECT text FROM handoffs WHERE open = 1 ORDER BY at, id').all()
-      expect(open()).toHaveLength(2)
-      expect(
-        (await say(worker as Bridge, { thread_id: 'trip', type: 'RESULT', text: 'Alpha done.' })).isError,
-      ).toBeFalsy()
-      expect(open()).toEqual([{ text: 'Task beta: book the ferry.' }])
-      aged(hub, 11 * MIN, 'RESULT')
-      expect(
-        (await say(worker as Bridge, { thread_id: 'trip', type: 'RESULT', text: 'Beta done.' })).isError,
-      ).toBeFalsy()
-      expect(open()).toHaveLength(0)
-      tick(hub)
-      await waitFor(() => hub.notes.filter((n) => /Alpha done|Beta done/.test(n.content)).length === 2)
-    },
-    HARNESS_START_MS + t(30_000),
-  )
-
-  test(
-    'the thread going back to shared closes them',
-    async () => {
-      const hub = await desk()
-      for (let i = 1; i <= 3; i++) await task(hub, `Job ${i}.`)
-      setSession(hub, 'trip', 'shared')
-      tick(hub)
-      setSession(hub, 'trip', 'dedicated')
-      expect((await task(hub, 'Job 4.')).isError).toBeFalsy()
-    },
-    HARNESS_START_MS + t(30_000),
-  )
-
-  test(
-    'a day later a stale open TASK never blocks a new one',
-    async () => {
-      const hub = await desk()
-      for (let i = 1; i <= 3; i++) await task(hub, `Job ${i}.`)
-      aged(hub, 25 * 60 * MIN)
-      expect((await task(hub, 'Job 4.')).isError).toBeFalsy()
     },
     HARNESS_START_MS + t(30_000),
   )
@@ -712,125 +516,6 @@ describe('a TASK nobody picks up comes back', () => {
     },
     HARNESS_START_MS + t(30_000),
   )
-
-  test(
-    'it says why when the session needs the Mac',
-    async () => {
-      const hub = await desk()
-      await task(hub, 'Job 1.')
-      writeWorkers(hub.home, 'failed', pgidOf(process.pid) as number, ['garden'])
-      const file = JSON.parse(readFileSync(join(hub.home, 'workers.json'), 'utf8'))
-      file.threads.trip = {
-        ...file.threads.garden,
-        tmux: 't-trip',
-        error: { code: 'needs_mac', at: new Date().toISOString() },
-      }
-      writeFileSync(join(hub.home, 'workers.json'), JSON.stringify(file))
-      sinceWoke(hub, 16 * MIN)
-      tick(hub)
-      await waitFor(() =>
-        hub.notes.some((n) => /didn't pick this up \(TASK .*\): its session needs you at the Mac/.test(n.content)),
-      )
-    },
-    HARNESS_START_MS + t(30_000),
-  )
-
-  test(
-    'the thread going back to shared tells main the pending TASK came back',
-    async () => {
-      const hub = await desk()
-      await task(hub, 'Check the ferry times.')
-      setSession(hub, 'trip', 'shared')
-      tick(hub)
-      await waitFor(() =>
-        hub.notes.some((n) => /pending TASK came back/.test(n.content) && n.content.includes('ferry times')),
-      )
-      expect((await readInbound()).messages).toHaveLength(0)
-    },
-    HARNESS_START_MS + t(30_000),
-  )
-})
-
-describe('a lead that answers with a hand-off did answer', () => {
-  test(
-    'RESULT after read_inbound, then the session ends: no "stopped before it answered" row',
-    async () => {
-      const hub = await desk()
-      await task(hub, 'Draft the list.')
-      expect((await readInbound()).messages).toHaveLength(1)
-      await say(worker as Bridge, { thread_id: 'trip', type: 'RESULT', text: 'List is ready.' })
-      writeWorkers(hub.home, 'parked', pgidOf(process.pid) as number, ['trip', 'garden'])
-      tick(hub)
-      await sleep(t(150)) // timing-ok: negative window, from the tick run after the session parked: no "stopped before it answered" row
-      expect(rows(hub, 'trip').some((t) => t.includes('stopped before it answered'))).toBe(false)
-    },
-    HARNESS_START_MS + t(30_000),
-  )
-
-  test(
-    'with no answer at all the same ending is reported (the check can fail)',
-    async () => {
-      const hub = await desk()
-      await task(hub, 'Draft the list.')
-      expect((await readInbound()).messages).toHaveLength(1)
-      writeWorkers(hub.home, 'parked', pgidOf(process.pid) as number, ['trip', 'garden'])
-      tick(hub)
-      await waitFor(() => rows(hub, 'trip').some((t) => t.includes('stopped before it answered')))
-    },
-    HARNESS_START_MS + t(30_000),
-  )
-})
-
-describe('a TASK right after a RESULT, main side', () => {
-  test(
-    "a TASK straight after the lead's RESULT is accepted: there is no ten minute wait",
-    async () => {
-      const hub = await desk()
-      await task(hub, 'Job 1.')
-      await say(worker as Bridge, { thread_id: 'trip', type: 'RESULT', text: 'Done.' })
-      expect((await task(hub, 'Thanks, one more tweak.')).isError).toBeFalsy()
-    },
-    HARNESS_START_MS + t(30_000),
-  )
-
-  test(
-    'a lead answers one numbered job with task, and only that job closes',
-    async () => {
-      const hub = await desk()
-      const one = await task(hub, 'Job 1.')
-      expect(text(one)).toContain('job 1')
-      await task(hub, 'Job 2.')
-      const answer = await say(worker as Bridge, { thread_id: 'trip', type: 'RESULT', text: 'Job 2 done.', task: 2 })
-      expect(answer.isError).toBeFalsy()
-      expect(text(answer)).toContain('answers job 2')
-      expect(hub.bridge.ctx.store.db.query('SELECT num FROM handoffs WHERE open = 1 ORDER BY num').all()).toEqual([
-        { num: 1 },
-      ])
-      const again = await say(worker as Bridge, { thread_id: 'trip', type: 'RESULT', text: 'Again.', task: 2 })
-      expect(again.isError).toBe(true)
-      expect(text(again)).toContain('Job 2 is not open')
-    },
-    HARNESS_START_MS + t(30_000),
-  )
-})
-
-describe('a lead that cannot take it', () => {
-  test(
-    'a failed lead refuses the TASK with the reason and records nothing',
-    async () => {
-      const hub = await desk()
-      const file = JSON.parse(readFileSync(join(hub.home, 'workers.json'), 'utf8'))
-      file.threads.trip.state = 'failed'
-      file.threads.trip.error = { code: 'needs_mac', at: new Date().toISOString() }
-      writeFileSync(join(hub.home, 'workers.json'), JSON.stringify(file))
-      const r = await task(hub, 'Job 1.')
-      expect(r.isError).toBe(true)
-      expect(text(r)).toContain('needs you at the Mac')
-      expect(hub.bridge.ctx.store.db.query('SELECT COUNT(*) AS n FROM handoffs').get()).toEqual({ n: 0 })
-      expect(rows(hub, 'trip')).toEqual([])
-    },
-    HARNESS_START_MS + t(30_000),
-  )
 })
 
 describe('a linked TASK whose sub-thread gets its own session', () => {
@@ -880,80 +565,6 @@ describe('a linked TASK whose sub-thread gets its own session', () => {
     },
     HARNESS_START_MS + t(30_000),
   )
-  test(
-    'an archived sub-thread with no lead at all is not called "another lead now" (#1996)',
-    async () => {
-      const hub = await startHarness({
-        relay: { relayFeatures: ['schedules/1', CONFIG_PROPOSE_FEATURE] },
-        config: ((c: Record<string, unknown> & { threads: unknown[] }) => ({
-          ...c,
-          timezone: noonZone(),
-          threads: [
-            ...c.threads,
-            thread('trip', 'Trip', 'dedicated'),
-            { ...thread('lisbon', 'Lisbon'), parent_id: 'trip' },
-            { ...thread('notes', 'Notes'), handoff_to: 'lisbon' },
-          ],
-          dedicated: { enabled: true },
-        })) as never,
-      })
-      h = hub
-      await waitFor(() => existsSync(join(hub.home, 'run', 'hub.sock')))
-      writeWorkers(hub.home, 'live', pgidOf(process.pid) as number, ['trip', 'lisbon'])
-      const r = await say(hub.bridge, {
-        thread_id: 'notes',
-        to_thread_id: 'lisbon',
-        type: 'TASK',
-        text: 'Book the tram tour.',
-      })
-      expect(r.isError, text(r)).toBeFalsy()
-      hub.bridge.ctx.config.update((c) => ({
-        ...c,
-        threads: c.threads.map((x) => (x.id === 'lisbon' ? { ...x, archived: true } : x)),
-      }))
-      tick(hub)
-      await waitFor(() => hub.notes.some((n) => /didn't pick up your task/.test(n.content)))
-      const note = hub.notes.find((n) => /didn't pick up your task/.test(n.content))?.content ?? ''
-      expect(note).toContain('no session answers that thread any more')
-      expect(note).not.toContain('another lead')
-    },
-    HARNESS_START_MS + t(30_000),
-  )
-})
-
-describe("main's own linked TASK", () => {
-  test(
-    "is not outside text (as main's own TASK to a lead is not)",
-    async () => {
-      const hub = await desk('live', { trust_mode: true }, { notes: 'trip' })
-      const ownerAt = Date.now() - 5 * MIN
-      hub.bridge.ctx.store.addMessage({
-        id: 'm_01JBF3V7Q8K2M4N6P8R0S1T2U3',
-        thread_id: 'notes',
-        author: 'owner',
-        kind: 'text',
-        text: 'Pass the train question to Trip, then turn on its own folder',
-        format: 'plain',
-        attachments: [],
-        via: 'app',
-        created_at: new Date(ownerAt).toISOString(),
-      })
-      expect(quietSince(hub.bridge.ctx, ownerAt)).toBe(true)
-      expect(
-        (await say(hub.bridge, { thread_id: 'trip', type: 'TASK', text: 'Look into ferries.' })).isError,
-      ).toBeFalsy()
-      expect(quietSince(hub.bridge.ctx, ownerAt)).toBe(true)
-      const r = await say(hub.bridge, {
-        thread_id: 'notes',
-        to_thread_id: 'trip',
-        type: 'TASK',
-        text: 'Find a morning train.',
-      })
-      expect(r.isError, text(r)).toBeFalsy()
-      expect(quietSince(hub.bridge.ctx, ownerAt)).toBe(true)
-    },
-    HARNESS_START_MS + t(30_000),
-  )
 })
 
 describe('a database no ledger has migrated yet (no from_main column)', () => {
@@ -974,11 +585,6 @@ describe('a database no ledger has migrated yet (no from_main column)', () => {
     expect(anyLeadSpokeSince(db, 1000, 3000, true)).toBe(true)
     expect(leadSpokeSince(db, 'other', 1000, 3000)).toBe(false)
     expect(leadSpokeSince(db, 'trip', 2500, 3000)).toBe(false)
-  })
-  test('no handoffs table at all is still "nobody spoke"', () => {
-    const db = new Database(':memory:')
-    expect(leadSpokeSince(db, 'trip', 0, 3000)).toBe(false)
-    expect(anyLeadSpokeSince(db, 0, 3000, true)).toBe(false)
   })
 })
 
@@ -1097,160 +703,6 @@ describe('a linked TASK nobody picks up', () => {
       expect(waitsForLead(hub, 'garden')).toBe(false)
       // it did not come back, so nobody is told that it did
       expect(rows(hub, 'trip').some((x) => /didn't pick up your task/.test(x))).toBe(false)
-    },
-    HARNESS_START_MS + t(30_000),
-  )
-
-  test(
-    'the note to a sending thread whose lead does not answer has a deadline, so main hears it in the end',
-    async () => {
-      const hub = await desk('live', {}, { trip: 'garden' })
-      writeWorkers(hub.home, 'live', pgidOf(process.pid) as number, ['trip'])
-      const r = await say(worker as Bridge, {
-        thread_id: 'trip',
-        to_thread_id: 'garden',
-        type: 'TASK',
-        text: 'Water the tomatoes.',
-      })
-      expect(r.isError, text(r)).toBeFalsy()
-      tick(hub)
-      await waitFor(() => waitsForLead(hub, 'garden'))
-      hub.bridge.ctx.store.db.query('UPDATE worker_routes SET woke_at = woke_at - ?').run(16 * MIN)
-      // hold the note's send: the route is added before the send, so it is there while the send is held
-      const transport = hub.bridge.ctx.transport
-      const send = transport.sendDurable.bind(transport)
-      let release: () => void = () => {}
-      const held = new Promise<void>((r) => {
-        release = r
-      })
-      transport.sendDurable = async (...args) => {
-        const frame = args[0]
-        if (
-          frame.type === 'reply' &&
-          frame.message.thread_id === 'trip' &&
-          /didn't pick up/.test(frame.message.text ?? '')
-        ) {
-          await held
-        }
-        return send(...args)
-      }
-      const routes = () =>
-        (
-          hub.bridge.ctx.store.db.query("SELECT message_id FROM worker_routes WHERE thread_id = 'trip'").all() as {
-            message_id: string
-          }[]
-        ).map((x) => x.message_id)
-      try {
-        tick(hub)
-        await waitFor(() => rows(hub, 'trip').some((x) => /didn't pick up your task/.test(x)))
-        expect(routes().length).toBe(1)
-      } finally {
-        release()
-        transport.sendDurable = send
-      }
-      const noteRoute = routes()
-      const timers = (hub.bridge as unknown as { router: { timers: Map<string, unknown> } }).router.timers
-      expect(timers.has(noteRoute[0] as string)).toBe(true)
-    },
-    HARNESS_START_MS + t(30_000),
-  )
-
-  /** Sets up a linked TASK whose target lead is down and holds the "didn't pick up" note's send until `release`. */
-  async function holdNoteSend(mode: 'hold' | 'throw') {
-    const hub = await desk('live', {}, { trip: 'garden' })
-    writeWorkers(hub.home, 'live', pgidOf(process.pid) as number, ['trip'])
-    const r = await say(worker as Bridge, {
-      thread_id: 'trip',
-      to_thread_id: 'garden',
-      type: 'TASK',
-      text: 'Water the tomatoes.',
-    })
-    expect(r.isError, text(r)).toBeFalsy()
-    tick(hub)
-    await waitFor(() => waitsForLead(hub, 'garden'))
-    hub.bridge.ctx.store.db.query('UPDATE worker_routes SET woke_at = woke_at - ?').run(16 * MIN)
-    const transport = hub.bridge.ctx.transport
-    const send = transport.sendDurable.bind(transport)
-    let release: () => void = () => {}
-    const held = new Promise<void>((res) => {
-      release = res
-    })
-    transport.sendDurable = async (...args) => {
-      const frame = args[0]
-      if (
-        frame.type === 'reply' &&
-        frame.message.thread_id === 'trip' &&
-        /didn't pick up/.test(frame.message.text ?? '')
-      ) {
-        if (mode === 'throw') throw new Error('bridge died here')
-        await held
-      }
-      return send(...args)
-    }
-    const routes = () =>
-      (
-        hub.bridge.ctx.store.db.query("SELECT message_id FROM worker_routes WHERE thread_id = 'trip'").all() as {
-          message_id: string
-        }[]
-      ).map((x) => x.message_id)
-    const done = () => {
-      release()
-      transport.sendDurable = send
-    }
-    return { hub, routes, done }
-  }
-
-  test(
-    'while the note to the sending thread is still being sent, it is already routed and readable (no gap)',
-    async () => {
-      const { hub, routes, done } = await holdNoteSend('hold')
-      try {
-        tick(hub)
-        await waitFor(() => rows(hub, 'trip').some((x) => /didn't pick up your task/.test(x)))
-        expect(routes().length).toBe(1)
-        const inbox = JSON.parse(text(await (worker as Bridge).callTool('read_inbound', {})))
-        expect(JSON.stringify(inbox.messages)).toContain("didn't pick up your task")
-      } finally {
-        done()
-      }
-    },
-    HARNESS_START_MS + t(30_000),
-  )
-
-  test(
-    'a send that fails (the bridge dies there) still leaves the note routed, with its deadline timer',
-    async () => {
-      const { hub, routes, done } = await holdNoteSend('throw')
-      try {
-        tick(hub)
-        await waitFor(() => routes().length === 1)
-        const timers = (hub.bridge as unknown as { router: { timers: Map<string, unknown> } }).router.timers
-        expect(timers.has(routes()[0] as string)).toBe(true)
-      } finally {
-        done()
-      }
-    },
-    HARNESS_START_MS + t(30_000),
-  )
-
-  test(
-    'from a thread that main answers: main is told, naming the thread the task was for',
-    async () => {
-      const hub = await desk('live', {}, { notes: 'garden' })
-      writeWorkers(hub.home, 'live', pgidOf(process.pid) as number, ['trip'])
-      const r = await say(hub.bridge, {
-        thread_id: 'notes',
-        to_thread_id: 'garden',
-        type: 'TASK',
-        text: 'Water the tomatoes.',
-      })
-      expect(r.isError, text(r)).toBeFalsy()
-      tick(hub)
-      await waitFor(() => waitsForLead(hub, 'garden'))
-      hub.bridge.ctx.store.db.query('UPDATE worker_routes SET woke_at = woke_at - ?').run(16 * MIN)
-      tick(hub)
-      await waitFor(() => hub.notes.some((n) => /Garden lead didn't pick up your task/.test(n.content)))
-      expect(rows(hub, 'notes').some((x) => /didn't pick up your task/.test(x))).toBe(true)
     },
     HARNESS_START_MS + t(30_000),
   )

@@ -62,16 +62,6 @@ final class WebViewLivenessTests: XCTestCase {
         XCTAssertEqual(pulse(), .answered)
     }
 
-    func testAnEmptyDocumentIsBlank() {
-        load("")
-        XCTAssertEqual(pulse(), .blank)
-    }
-
-    /// A web view that never loaded anything: the first version's `1` came back from it with no error.
-    func testAWebViewWithNoDocumentIsNeverALivePage() {
-        XCTAssertNotEqual(pulse(), .answered)
-    }
-
     func testAKilledProcessIsNeverALivePage() throws {
         load("<!doctype html><body><main>hello</main></body>")
         XCTAssertEqual(pulse(), .answered)
@@ -84,24 +74,6 @@ final class WebViewLivenessTests: XCTestCase {
         wait(for: [noticed], timeout: 20)
         poll.invalidate()
         XCTAssertEqual(pulse(), .failed, "a dead page must lead to a load")
-    }
-
-    /// What WebKit really says for that page, so a change in it is seen here first. It is not the "process terminated" code.
-    func testAKilledProcessAnswersWithAnErrorAndNoResult() throws {
-        load("<!doctype html><body><main>hello</main></body>")
-        XCTAssertEqual(kill(try processID(), SIGKILL), 0)
-        let noticed = expectation(description: "WebKit reported the death")
-        let poll = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [quiet] t in
-            if quiet!.terminated > 0 { t.invalidate(); noticed.fulfill() }
-        }
-        wait(for: [noticed], timeout: 20)
-        poll.invalidate()
-        let answered = expectation(description: "answer")
-        var got: (Any?, Error?) = (nil, nil)
-        webView.evaluateJavaScript("1") { got = ($0, $1); answered.fulfill() }
-        wait(for: [answered], timeout: 20)
-        XCTAssertNil(got.0)
-        XCTAssertNotNil(got.1, "the first version asked for 1 and took any answer but two error codes as a live page")
     }
 
     func testAFrozenProcessIsSilentWithinTheTimeout() throws {

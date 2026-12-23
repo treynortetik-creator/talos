@@ -5,27 +5,34 @@
 // (`dialogVisibleText`: the marker brackets are marked too, so a label cannot print a marker of its own), never markdown and
 // never HTML. The bridge writes its sentences with the same function, so they arrive already marked.
 import {
+  ASK_FILES_FEATURE,
+  type AttachmentRefT,
+  askTakesFiles,
   type CardT,
   cardExpiryMs,
-  cleanDialogText,
+  DIALOG_ANSWERING_TEXT,
   DIALOG_FOOTNOTE,
   DIALOG_NOTHING_PRESSED_TITLE,
   DIALOG_PRESSING_TEXT,
-  DIALOG_TEXT_MAX,
+  type DialogCardPayloadT,
   type DialogTabAnswerT,
+  dialogAnswerText,
   dialogOf,
   dialogVisibleText,
+  isChromeImportDialog,
   SIGNIN_CLOSED_TEXT,
   SIGNIN_FOOTNOTE,
   SIGNIN_SENDING_TEXT,
 } from '@talos-app/protocol'
-import type { ReactNode, Ref } from 'react'
+import { type ReactNode, type Ref, useState } from 'react'
+import { useTalos } from '../../lib/client.ts'
 import { hostSteps, useHost } from '../../lib/hostWords.ts'
 import { AnswerButton } from '../../ui/AnswerButton.tsx'
 import { cn } from '../../ui/cn.ts'
 import { useAnswerDraft } from './answerDrafts.ts'
 import { DialogQuestions } from './DialogQuestions.tsx'
 import { expiredDialogReasonLine, expiredReasonLine, isExpiredNow } from './logic.ts'
+import { OwnAnswer } from './QuestionFiles.tsx'
 import { SignInFields } from './SignInFields.tsx'
 import { formatClock, formatExpiry, revealHidden } from './util.ts'
 
@@ -42,13 +49,12 @@ export type DialogCardProps = {
   now: number
   busy: boolean
   error: string | null
-  timeZone: string
   /** The rendered hash no longer matches the card the Mac signed. */
   altered: boolean
   /** A tap was sent from this device and the card has not changed yet. */
   decided: boolean
-  /** The index of the pressed option, or null for the login card's one button. `text` is the owner's own words, for a question's free-text option only. */
-  onChoose: (choice: number | null, text?: string) => void
+  /** The index of the pressed option, or null for the login card's one button. `text` and `files` are the owner's own answer, for a question's free-text option only. */
+  onChoose: (choice: number | null, text?: string, files?: AttachmentRefT[]) => void
   /** A sign-in card's Send, with the code from its box. */
   onSignIn: (code: string) => void
   /** A card of several questions: one answer for each, sent together. */
@@ -58,6 +64,23 @@ export type DialogCardProps = {
 const STARTUP_KINDS: readonly string[] = ['trust', 'mcp_consent', 'dev_channels', 'bypass']
 /** The answered text of an exit: the option's own label ("No, exit", "Exit") or the bypass line ("Exited: ..."). */
 const EXIT_ANSWER = /^\s*(no\b|exit)/i
+
+/**
+ * The folded line of an answered card, without its time. "You answered: X" only when the result IS the answer: the words the bridge
+ * writes for one of this card's own buttons. A sign-in, the usage limit and the Chrome import say what came of the tap instead, so
+ * their result stands alone, as does any result that is none of the buttons. A question whose result does not name the answer (it
+ * was sent, several were, or it was the owner's own words) still says that it was answered.
+ */
+function foldedWords(d: DialogCardPayloadT, result: string): string {
+  const importCard = isChromeImportDialog(d.dialog_id)
+  const saysOutcome = d.dialog_kind === 'login' || d.dialog_kind === 'usage_limit' || importCard
+  const named =
+    !saysOutcome &&
+    d.options.some((o, i) => i !== d.free_text && dialogAnswerText(d.dialog_kind, d.subject, o) === result)
+  const words = revealHidden(result.replace(/\.$/, ''))
+  if (named) return `You answered: ${words}`
+  return words === '' || (d.dialog_kind === 'agent_question' && !importCard) ? 'You answered' : words
+}
 
 type Phase = 'waiting' | 'pressing' | 'answered' | 'nothing' | 'failed' | 'closed' | 'expired'
 
@@ -70,6 +93,10 @@ function phaseOf(card: CardT, expired: boolean, decided: boolean): Phase {
   return card.result?.ran === false ? 'nothing' : 'failed'
 }
 
+/** Whether the card has folded to its one answered line. */
+export const dialogFolded = (card: CardT): boolean =>
+  dialogOf(card) !== null && phaseOf(card, false, false) === 'answered'
+
 export function DialogCard({
   card,
   header,
@@ -80,7 +107,6 @@ export function DialogCard({
   now,
   busy,
   error,
-  timeZone,
   altered,
   decided,
   onChoose,
@@ -91,9 +117,12 @@ export function DialogCard({
   // by the card and what it asks: another card, or this one with other questions, starts empty
   const [draft, onDraft] = useAnswerDraft(card.id, hash)
   const text = draft.text
+  const [expanded, setExpanded] = useState(false)
+  // an older relay refuses an answer with files whole; whether the Mac takes them, the card says (askTakesFiles)
+  const filesOffered = useTalos((s) => s.relayFeatures.includes(ASK_FILES_FEATURE))
   const d = dialogOf(card)
   const phase = phaseOf(card, isExpiredNow(card, now), decided)
-  const shell = (children: ReactNode, tone = 'border-warn') => (
+  const shell = (children: ReactNode, tone = 'border-warn', folded = false) => (
     <article
       ref={rootRef}
       aria-labelledby={titleId}
@@ -102,9 +131,14 @@ export function DialogCard({
       data-card-kind="dialog"
       data-talos-protected=""
       data-payload-hash={hash}
-      className={cn('incised rounded-card border bg-surface p-4', tone, pulse && 'ring-2 ring-accent')}
+      className={cn(
+        'incised rounded-card border bg-surface',
+        folded ? 'p-3' : 'p-4',
+        tone,
+        pulse && 'ring-2 ring-accent',
+      )}
     >
-      {header}
+      {folded ? null : header}
       {children}
     </article>
   )
@@ -136,7 +170,7 @@ export function DialogCard({
   const done = phase !== 'waiting' && phase !== 'pressing'
   const result = card.result?.text
   const by = card.resolution?.by
-  const when = formatClock(card.result?.at ?? card.resolution?.at ?? '', timeZone)
+  const when = formatClock(card.result?.at ?? card.resolution?.at ?? '')
   // what the card says under the title once it is no longer waiting
   const expiredText = signInUrl === undefined ? hostSteps(host).dialogExpired : SIGNIN_CLOSED_TEXT
   const reasonOf = signInUrl === undefined ? expiredDialogReasonLine : expiredReasonLine
@@ -145,20 +179,23 @@ export function DialogCard({
   const endedText = reasonLine && signInUrl === undefined ? 'Expired.' : expiredText
   const resultText = phase === 'expired' ? endedText : (result ?? '')
 
-  return shell(
+  // an answered card folds to one line, like every other decided card (CardView's collapsed line); a tap opens the rest
+  const answered = phase === 'answered'
+  const inWords = d.dialog_kind === 'usage_limit' || d.dialog_kind === 'agent_question'
+  const details = (
     <>
-      <h3 id={titleId} className="mt-1 text-lg font-medium text-text">
+      <h3 id={answered ? undefined : titleId} className="mt-1 text-lg font-medium text-text">
         {revealHidden(title)}
       </h3>
       {d.subject !== null && phase !== 'nothing' ? (
         <p
           data-testid="dialog-subject"
-          // a command or a path is monospace; the usage limit's subject is a sentence (which limit, when it resets), set as words
+          // a command or a path is monospace; the usage limit's subject (which limit, when it resets) and a question are sentences, set as words
           className={cn(
             'mt-2 whitespace-pre-wrap rounded-button bg-surface-2 p-2 text-sm text-text [overflow-wrap:anywhere]',
-            d.dialog_kind === 'usage_limit' ? 'font-sans' : 'font-mono',
+            inWords ? 'font-sans' : 'font-mono',
             // a menu is mostly words: they wrap between words, and only a word wider than the card breaks
-            d.dialog_kind !== 'usage_limit' && d.dialog_kind !== 'generic_select' && 'break-all',
+            !inWords && d.dialog_kind !== 'generic_select' && 'break-all',
           )}
         >
           {d.dialog_kind === 'generic_select'
@@ -172,7 +209,8 @@ export function DialogCard({
           ⚠ {revealHidden(card.warning)}
         </p>
       ) : null}
-      {phase === 'waiting' || phase === 'pressing' ? (
+      {/* a question says it all itself: its title, the question and the choices */}
+      {(phase === 'waiting' || phase === 'pressing') && d.dialog_kind !== 'agent_question' ? (
         <p data-testid="dialog-body" className="mt-2 text-sm text-text-2">
           {revealHidden(card.body ?? '')}
         </p>
@@ -202,7 +240,11 @@ export function DialogCard({
       ) : null}
       {phase === 'pressing' ? (
         <p role="status" aria-live="polite" className="mt-3 text-sm text-text-2">
-          {signInUrl === undefined ? DIALOG_PRESSING_TEXT : SIGNIN_SENDING_TEXT}
+          {signInUrl !== undefined
+            ? SIGNIN_SENDING_TEXT
+            : d.dialog_kind === 'agent_question'
+              ? DIALOG_ANSWERING_TEXT
+              : DIALOG_PRESSING_TEXT}
         </p>
       ) : null}
       {phase === 'waiting' ? (
@@ -231,45 +273,19 @@ export function DialogCard({
               ) : (
                 d.options.map((label, i) =>
                   i === d.free_text ? (
-                    // the question's free-text option: the owner's own words, typed here and sent in the signed answer
-                    <form
+                    // the question's free-text option: the owner's own words and files, sent in the signed answer
+                    <OwnAnswer
                       // biome-ignore lint/suspicious/noArrayIndexKey: options are fixed for the life of the card
                       key={i}
-                      data-testid="dialog-free-text"
-                      className="flex w-full min-w-0 flex-col gap-2"
-                      onSubmit={(e) => {
-                        e.preventDefault()
-                        const words = cleanDialogText(text)
-                        if (words !== null && !busy) onChoose(i, words)
-                      }}
-                    >
-                      <label htmlFor={`${titleId}-text`} className="text-sm text-text-2">
-                        {dialogVisibleText(label)}
-                      </label>
-                      <input
-                        id={`${titleId}-text`}
-                        type="text"
-                        value={text}
-                        maxLength={DIALOG_TEXT_MAX}
-                        autoComplete="off"
-                        disabled={busy}
-                        aria-invalid={text !== '' && cleanDialogText(text) === null}
-                        aria-describedby={`${titleId}-text-hint`}
-                        className="min-h-11 min-w-0 rounded-button border border-line bg-surface-2 px-3 py-2 text-base text-text"
-                        onChange={(e) => {
-                          const words = e.target.value
-                          onDraft(() => ({ text: words }))
-                        }}
-                      />
-                      <p id={`${titleId}-text-hint`} className="text-xs text-text-2">
-                        {text !== '' && cleanDialogText(text) === null
-                          ? 'Use plain text on one line.'
-                          : 'Typed to your agent exactly as you write it.'}
-                      </p>
-                      <AnswerButton type="submit" variant="outline" disabled={busy || cleanDialogText(text) === null}>
-                        Send your answer
-                      </AnswerButton>
-                    </form>
+                      cardId={card.id}
+                      label={dialogVisibleText(label)}
+                      titleId={titleId}
+                      text={text}
+                      onText={(words) => onDraft(() => ({ text: words }))}
+                      busy={busy}
+                      takesFiles={filesOffered && askTakesFiles(d)}
+                      onSend={(words, files) => onChoose(i, words, files)}
+                    />
                   ) : (
                     <AnswerButton
                       // the screen order is the identity: two options may read the same
@@ -292,15 +308,49 @@ export function DialogCard({
               {error}
             </p>
           ) : null}
-          <p data-testid="dialog-footnote" className="mt-3 text-xs text-text-2">
-            {signInUrl === undefined ? DIALOG_FOOTNOTE : SIGNIN_FOOTNOTE}
-          </p>
+          {d.dialog_kind === 'agent_question' ? null : (
+            <p data-testid="dialog-footnote" className="mt-3 text-xs text-text-2">
+              {signInUrl === undefined ? DIALOG_FOOTNOTE : SIGNIN_FOOTNOTE}
+            </p>
+          )}
           <p className="mt-1 font-mono text-xs text-text-2" data-testid="card-expiry">
-            Expires {formatExpiry(new Date(cardExpiryMs(card)).toISOString(), timeZone, now)} if nobody answers
+            Expires {formatExpiry(new Date(cardExpiryMs(card)).toISOString(), now)} if nobody answers
           </p>
         </>
       ) : null}
-    </>,
-    phase === 'waiting' || phase === 'pressing' ? 'border-warn' : 'border-line',
+    </>
   )
+  if (answered) {
+    return shell(
+      <>
+        <button
+          type="button"
+          className="flex min-h-11 w-full items-center gap-2 text-left"
+          data-card-status=""
+          aria-expanded={expanded}
+          onClick={() => setExpanded((v) => !v)}
+        >
+          {/* one line high: a title with under 6rem left wraps to a second line, which is cut off, instead of showing one letter */}
+          <span className="flex h-[1lh] min-w-0 flex-1 flex-wrap gap-x-2 overflow-hidden text-sm">
+            <span data-testid="collapse-line" className="flex min-w-0 max-w-full text-text" aria-live="polite">
+              <span className="truncate">{foldedWords(d, result ?? '')}</span>
+              {when ? <span className="shrink-0 whitespace-pre">{`, ${when}`}</span> : null}
+            </span>
+            <span id={titleId} className="min-w-0 flex-1 basis-24 truncate text-text-2">
+              {revealHidden(title)}
+            </span>
+          </span>
+        </button>
+        {expanded ? (
+          <div className="mt-2 border-t border-line pt-2">
+            {header}
+            {details}
+          </div>
+        ) : null}
+      </>,
+      'border-line',
+      true,
+    )
+  }
+  return shell(details, phase === 'waiting' || phase === 'pressing' ? 'border-warn' : 'border-line')
 }

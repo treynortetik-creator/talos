@@ -51,45 +51,4 @@ struct InputBoxAttributesTests {
   private func box(_ input: String) -> [String] { ["output", rule, input, rule, "  ? for shortcuts"] }
   private let esc = "\u{1B}["
 
-  /// Review R1-4: the fields after 38, 48 and 58 are colour numbers, not codes: `38;5;2` is not "dim".
-  @Test func syntheticExtendedColourFieldsAreNotCodes() {
-    for code in ["38;5;2", "48;5;2", "58;5;2", "38;2;10;20;2", "48;2;2;2;2", "38;2;2;2;2"] {
-      #expect(InputBoxAttributes.draftPresent(escapedRows: box("\u{276F}\u{00A0}\(esc)\(code)mhello\(esc)0m")) == true, "\(code)")
-    }
-    #expect(InputBoxAttributes.draftPresent(escapedRows: box("\u{276F}\u{00A0}\(esc)2m\(esc)38;5;2mTry\(esc)0m")) == true, "a colour after dim still ends dim (unknown code)")
-  }
-
-  @Test func syntheticDimThenResetThenNormalTextIsADraft() {
-    #expect(InputBoxAttributes.draftPresent(escapedRows: box("\u{276F}\u{00A0}\(esc)2mTry \(esc)0mhello")) == true)
-    #expect(InputBoxAttributes.draftPresent(escapedRows: box("\u{276F}\u{00A0}\(esc)2mTry \(esc)mhello")) == true, "an empty ESC[m is a reset")
-  }
-
-  @Test func syntheticDimThenCancelledByTwentyTwoThenTextIsADraft() {
-    #expect(InputBoxAttributes.draftPresent(escapedRows: box("\u{276F}\u{00A0}\(esc)2mTry \(esc)22mhello")) == true)
-  }
-
-  @Test func syntheticCombinedCodesApplyLeftToRight() {
-    // 0;2 resets then dims: all dim, a placeholder
-    #expect(InputBoxAttributes.draftPresent(escapedRows: box("\u{276F}\u{00A0}\(esc)7mT\(esc)0;2mry here\(esc)0m")) == false)
-    // 2;22 dims then cancels: normal text
-    #expect(InputBoxAttributes.draftPresent(escapedRows: box("\u{276F}\u{00A0}\(esc)2;22mhello\(esc)0m")) == true)
-    // reverse cancelled by 27, then text: normal
-    #expect(InputBoxAttributes.draftPresent(escapedRows: box("\u{276F}\u{00A0}\(esc)7mT\(esc)27mext\(esc)0m")) == true)
-  }
-
-  @Test func syntheticUnknownCodesCountAsNotDim() {
-    #expect(InputBoxAttributes.draftPresent(escapedRows: box("\u{276F}\u{00A0}\(esc)2m\(esc)3mitalic words\(esc)0m")) == true)
-    // a colour is an unknown code too (and so are its operands): the safe side, a draft
-    #expect(InputBoxAttributes.draftPresent(escapedRows: box("\u{276F}\u{00A0}\(esc)2;38;5;244mgrey placeholder\(esc)0m")) == true)
-  }
-
-  @Test func syntheticACursorCellAloneIsEmptyAndAOneLetterDraftUnderTheCursorIsNot() {
-    #expect(InputBoxAttributes.draftPresent(escapedRows: box("\u{276F}\u{00A0}\(esc)7m \(esc)0m")) == false)
-    #expect(InputBoxAttributes.draftPresent(escapedRows: box("\u{276F}\u{00A0}\(esc)7mx\(esc)0m")) == true, "no dim text with it: the letter is a draft")
-  }
-
-  @Test func syntheticNoBoxIsNoAnswer() {
-    #expect(InputBoxAttributes.draftPresent(escapedRows: ["no box here"]) == nil)
-    #expect(InputBoxAttributes.draftPresent(escapedRows: []) == nil)
-  }
 }

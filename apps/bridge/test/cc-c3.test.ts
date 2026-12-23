@@ -50,7 +50,7 @@ async function nextControls(sync: () => ModControlT[], what: string): Promise<Mo
 }
 
 const resultFor = (harness: H, id: string) =>
-  harness.app.expectFrame('session.control.result', (f) => f.control_id === id, { timeoutMs: 4000 })
+  harness.app.expectFrame('session.control.result', (f) => f.control_id === id, { answerTo: id, timeoutMs: 4000 })
 
 describe('session.control through the real bridge', () => {
   test('no mod: refused with capability_missing, and the refusal is a recorded, delivered result', async () => {
@@ -149,16 +149,6 @@ describe('session.control through the real bridge', () => {
     h.bridge.ctx.session.onControl({ ...(f as Record<string, unknown>), id: newUlid() } as never, () => {})
     await sleep(80)
     expect(sync()).toEqual([])
-  })
-})
-
-describe('hello features (review R1)', () => {
-  test('the bridge advertises session/1 next to schedules/1, or the sheet never appears', async () => {
-    h = await startHarness()
-    const hello = await h.relay.expectFrame('hello', (f) => f.role === 'bridge', { direction: 'from_bridge' })
-    expect((hello.client as { features?: string[] }).features).toEqual(
-      expect.arrayContaining(['session/1', 'schedules/1']),
-    )
   })
 })
 

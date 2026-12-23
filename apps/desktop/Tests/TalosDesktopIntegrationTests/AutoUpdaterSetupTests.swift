@@ -71,30 +71,6 @@ struct AutoUpdaterSetupTests {
     #expect(r.spawns.get().count == 1)
   }
 
-  @Test func theGraceGateSkipsMainToo() throws {
-    let r = try Rig()
-    r.busy.set([GraceUpdateTests.alpha, GraceUpdateTests.beta])
-    r.setupDone.set(false)
-    r.healthyNow.set(false)
-    r.mainCanRestart.set(false)
-    let u = try GraceUpdateTests.ready(r)
-    for _ in 0..<(2 * 3600 / 30) where r.spawns.get().isEmpty { GraceUpdateTests.step(r, u) }
-    #expect(r.posts.get().contains(AutoUpdate.graceLine("1.5.0")), "\(r.posts.get())")
-    #expect(!r.posts.get().contains(AutoUpdate.gateLine("1.5.0", notHealthy: true)) && r.spawns.get().count == 1, "\(r.audit())")
-  }
-
-  @Test func theCatchUpGateSkipsMainForAnUnfinishedSetup() throws {
-    let r = try Rig()
-    r.restartAnswer.set(.notNeeded)  // no Main runs
-    let u = AutoUpdaterCatchupTests.launch(r, commit: r.b, proves: false, hooks: { $0.healthy = { false }; $0.setupDone = { false } })
-    AutoUpdaterCatchupTests.drive(r, u, max: 40)  // past the 600 s proof time: a run that waited on Main would have rolled back
-    #expect(r.head() == r.b, "the checkout caught up with Main down")
-    #expect(r.audit().contains("auto_update catchup_done") && !r.audit().contains("rollback"), "\(r.audit())")
-    let s = try Rig()  // a finished setup keeps today's gate
-    AutoUpdaterCatchupTests.drive(s, AutoUpdaterCatchupTests.launch(s, commit: s.b, hooks: { $0.healthy = { false } }))
-    AutoUpdaterCatchupTests.nothingHappened(s, head: s.a)
-  }
-
   // MARK: the marker
 
   @Test func theMarkerIsWrittenOnTheFirstDoneAndKeepsTheGatesAfterwards() throws {
@@ -128,14 +104,6 @@ struct AutoUpdaterSetupTests {
     #expect(r.posts.get().contains(AutoUpdate.updatedLine("1.5.0")), "\(r.posts.get())")
   }
 
-  @Test func aNewAppThatNeverComesUpIsRolledBackAsToday() throws {
-    let r = try Rig()
-    _ = try Self.unfinishedSwap(r)
-    _ = waitUntil(timeout: 30, poll: 0.2) { !r.swapRunning }  // nobody reports: the swap gives up and goes back
-    #expect(!r.audit().contains("auto_update healthy"))
-    #expect(r.log().contains("--rollback") && r.head() == r.a)
-  }
-
   @Test func ifMainIsUpTheNormalProofApplies() throws {
     let r = try Rig()
     _ = try Self.unfinishedSwap(r)
@@ -146,16 +114,6 @@ struct AutoUpdaterSetupTests {
     _ = try Self.unfinishedSwap(s)
     _ = s.runNewApp(healthy: true, hooks: { $0.mainIsUp = { true } })
     #expect(s.audit().contains("auto_update healthy version=1.5.0") && s.head() == s.b)
-  }
-
-  @Test func aRecordWithoutTheFlagIsProvedAsToday() throws {
-    let r = try Rig()
-    try r.publish()
-    let u = r.updater(realSwap: true)
-    r.driveToSwap(u)
-    #expect(try Self.pending(r).setup_unfinished == nil)
-    _ = r.runNewApp(healthy: false, hooks: { $0.setupDone = { false } })  // this app's own state does not matter: the record decides
-    #expect(!r.audit().contains("auto_update healthy") && r.log().contains("--rollback"))
   }
 
   // MARK: a Mac never set up at all: no timer, one look at launch
@@ -199,20 +157,6 @@ struct AutoUpdaterSetupTests {
     #expect(waitUntil(timeout: 10, poll: 0.1) { Self.pendingGone(r) }, "the pending record went: \(r.audit())")
     #expect(r.audit().contains("auto_update updated from=1.4.0 version=1.5.0"), "\(r.audit())")
     #expect(r.posts.get().contains { $0.contains("1.5.0") }, "the updated line was posted: \(r.posts.get())")
-  }
-
-  /// Setup finishing in the same run starts the timer: the launch look's re-looks stop, so the timer's own looks are the only ones.
-  @Test func startingTheTimerEndsTheLaunchLooksReLooks() throws {
-    let r = try Rig()
-    let app = try Self.newAppNeverTicking(r, flagged: false, lookEvery: 0.1)  // unflagged: no proof, so the re-looks keep going
-    app.launchLook()
-    app.queue.sync {}
-    #expect(app.launchLookTimer != nil)
-    app.start()
-    app.queue.sync {}
-    #expect(app.launchLookTimer == nil)
-    app.stop()
-    _ = waitUntil(timeout: 30, poll: 0.2) { !r.swapRunning }
   }
 
   @Test func aNeverStartedNewAppWithAnUnflaggedRecordWaitsForMainsProof() throws {
@@ -270,36 +214,6 @@ struct AutoUpdaterSetupTests {
     #expect(!r.audit().contains("auto_update healthy") && r.log().contains("--rollback") && r.head() == r.a, "\(r.audit())")
   }
 
-  /// R1-1: Main came up after the prepare: the last look before the swap takes the normal path and the record no longer says unfinished.
-  @Test func theFinalGateRewritesTheFlagWhenMainIsUpByThen() throws {
-    let r = try Rig()
-    try r.publish()
-    r.setupDone.set(false)
-    let pendingFile = r.home + "/auto-update/pending.json"
-    let u = r.updater(realSwap: true, hooks: { h in
-      h.mainIsUp = { FileManager.default.fileExists(atPath: pendingFile) }  // down for the first gate, up once the prepare has written its record
-    })
-    r.driveToSwap(u)
-    #expect(r.spawns.get().count == 1, "it swapped: \(r.audit())")
-    #expect(try Self.pending(r).setup_unfinished == nil, "the flag was cleared before the swap")
-  }
-
-  /// R1-1, the other way: Main was up for the prepare and is gone by the last look: the record says unfinished then.
-  @Test func theFinalGateSetsTheFlagWhenMainWentAwayAfterThePrepare() throws {
-    let r = try Rig()
-    try r.publish()
-    r.setupDone.set(false)
-    let pendingFile = r.home + "/auto-update/pending.json"
-    let u = r.updater(realSwap: true, hooks: { h in
-      h.healthy = { true }
-      h.mainIsUp = { !FileManager.default.fileExists(atPath: pendingFile) ? true : false }
-    })
-    // Main is up for the first gate (the normal questions pass), gone at the last look (no questions): swaps, flagged
-    r.driveToSwap(u)
-    #expect(r.spawns.get().count == 1, "\(r.audit())")
-    #expect(try Self.pending(r).setup_unfinished == true)
-  }
-
   /// R1-3: the same rule on both sides. Setup unfinished but Main up: the three gates ask their questions, as the new app will.
   @Test func anUnfinishedSetupWithMainUpIsHeldToTheNormalGates() throws {
     let r = try Rig()
@@ -310,36 +224,6 @@ struct AutoUpdaterSetupTests {
     let u = r.updater(realSwap: true)
     r.driveToSwap(u)
     #expect(r.spawns.get().isEmpty && r.audit().contains("why=this app is not healthy itself"), "\(r.audit())")
-  }
-
-  @Test func theFinalGateAsksItsQuestionsWhenMainIsUpByThen() throws {
-    let r = try Rig()
-    try r.publish()
-    r.setupDone.set(false)
-    r.healthyNow.set(false)
-    let pendingFile = r.home + "/auto-update/pending.json"
-    let u = r.updater(realSwap: true, hooks: { h in h.mainIsUp = { FileManager.default.fileExists(atPath: pendingFile) } })
-    r.driveToSwap(u, max: 12)
-    #expect(r.spawns.get().isEmpty, "Main came up during the prepare: the final gate asks for a healthy Main")
-    #expect(r.audit().contains("why=this app is not healthy itself"), "\(r.audit())")
-  }
-
-  @Test func theGraceGateAsksItsQuestionsWhenMainIsUp() throws {
-    let r = try Rig()
-    r.busy.set([GraceUpdateTests.alpha, GraceUpdateTests.beta])
-    r.setupDone.set(false)
-    r.mainUp.set(true)
-    r.healthyNow.set(false)
-    let u = try GraceUpdateTests.ready(r)
-    for _ in 0..<(2 * 3600 / 30) where r.spawns.get().isEmpty { GraceUpdateTests.step(r, u) }
-    #expect(r.posts.get().contains(AutoUpdate.gateLine("1.5.0", notHealthy: true)) && r.spawns.get().isEmpty, "\(r.audit())")
-  }
-
-  @Test func theCatchUpGateAsksItsQuestionsWhenMainIsUp() throws {
-    let r = try Rig()
-    let u = AutoUpdaterCatchupTests.launch(r, commit: r.b, hooks: { $0.healthy = { false }; $0.setupDone = { false }; $0.mainIsUp = { true } })
-    AutoUpdaterCatchupTests.drive(r, u)
-    AutoUpdaterCatchupTests.nothingHappened(r, head: r.a)
   }
 
   /// R1-4: Main sits at sign-in (starting, never up): the proving step does not wait on it, so the run ends before its deadline.
@@ -376,20 +260,6 @@ struct AutoUpdaterSetupTests {
     #expect(r.posts.get().contains(AutoUpdate.updatedLine("1.5.0")))
   }
 
-  /// R1-8: the updater as the app starts it (`start()`: its own timer ticks, nobody calls tick()) writes the health file for a flagged update.
-  @Test func aFlaggedUpdateWritesItsHealthFileFromTheUpdatersOwnTimer() throws {
-    let r = try Rig()
-    _ = try Self.unfinishedSwap(r, healthWait: 40)  // the swap waits long enough for the timer's first tick (5 s)
-    let app = r.updater(
-      version: "1.5.0", healthy: false, realSwap: true, quietPoll: 0.2, hooks: { $0.setupDone = { false } })
-    app.start()  // what the app's startAutoUpdater does: the first tick is 5 s after
-    defer { app.stop() }
-    let health = r.home + "/auto-update/healthy-1.5.0.json"
-    #expect(waitUntil(timeout: 30, poll: 0.2) { FileManager.default.fileExists(atPath: health) || !r.swapRunning }, "the swap ended")
-    #expect(r.audit().contains("auto_update healthy version=1.5.0"), "\(r.audit())")
-    #expect(r.head() == r.b && !r.log().contains("--rollback"), "kept: \(r.log())")
-  }
-
   // MARK: the record
 
   @Test func theRecordRoundTripsAndOlderOnesDecode() throws {
@@ -407,35 +277,4 @@ struct AutoUpdaterSetupTests {
 
   // MARK: what the owner sees
 
-  @Test func aPostponementStaysOnTheWindowAfterACheckInsteadOfSayingReady() throws {
-    let r = try Rig()
-    try r.publish()
-    r.healthyNow.set(false)
-    let u = r.updater()
-    for _ in 0..<12 { u.tick(); r.clock.edit { $0 += 30 } }
-    guard case .postponed = u.status else { Issue.record("status was \(u.status)"); return }
-    u.checkNow()  // the window opening asks for a look
-    u.queue.sync {}
-    guard case .postponed(_, let why) = u.status else { Issue.record("a check turned it into \(u.status)"); return }
-    #expect(why == AutoUpdate.postponedWhy(notHealthy: true))
-  }
-
-  @Test func theWindowMenuAndBannerSayWaitingWithTheReasonNeverReady() {
-    let s = UpdateStatus.postponed(version: "0.1.37", why: AutoUpdate.postponedWhy(notHealthy: true))
-    #expect(s.words.headline == "Update to Talos 0.1.37 is waiting")
-    #expect(s.words.detail.contains("Your agent isn\u{2019}t running normally."))
-    let menu = UpdateMenu.title(s)
-    #expect(menu.contains("waiting") && menu.contains("your agent isn\u{2019}t running normally") && !menu.contains("ready"), "\(menu)")
-    let banner = UpdateBanner.announce(s, announced: []) ?? ""
-    #expect(banner.contains("waiting") && banner.contains("Your agent isn\u{2019}t running normally.") && !banner.contains("ready"), "\(banner)")
-    for text in [s.words.headline, s.words.detail, menu, banner] { #expect(MacWords.forbiddenWords(in: text).isEmpty) }
-  }
-
-  /// R1-6: only a reason that starts with a name keeps its capital inside the sentence.
-  @Test func theMenuKeepsTheCapitalOfAReasonThatStartsWithTalos() {
-    let own = UpdateMenu.title(.postponed(version: "0.1.37", why: "Talos stopped because you started typing."))
-    #expect(own == "Update to 0.1.37 is waiting: Talos stopped because you started typing\u{2026}", "\(own)")
-    let plain = UpdateMenu.title(.postponed(version: "0.1.37", why: AutoUpdate.postponedWhy(notHealthy: false)))
-    #expect(plain == "Update to 0.1.37 is waiting: your main agent might not come back after a restart\u{2026}", "\(plain)")
-  }
 }

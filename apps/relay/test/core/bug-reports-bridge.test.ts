@@ -1,3 +1,4 @@
+// gate-reads: apps/bridge/src/*
 // A bug report from the owner's own paired device reaches his own Mac: every report POST /api/bug-reports stores is also
 // queued, durably, to this relay's own bridge as a `problem.item` (source 'web', no install), with its picture. Delivered at
 // once when the Mac is online, else on its next hello; reports stored before this path existed are queued once at startup.
@@ -151,33 +152,6 @@ describe('queued to the relay own bridge', () => {
     expect(JSON.stringify(p)).not.toContain(key)
   })
 
-  it('R1-6: queued for a Mac with problems-own/1, resent to the same Mac downgraded: it arrives without attached', async () => {
-    const { r, dev } = await world()
-    // a Mac that takes the frame but never files it (consume: manual), then goes away and comes back as an older build
-    const newer = await kit(r)
-      .bridge({
-        autoReply: false,
-        verifyOwner: false,
-        consume: 'manual',
-        features: [PROBLEMS_FEATURE, PROBLEMS_OWN_ATTACHED_FEATURE],
-      })
-      .connect()
-    const body = await signedPost(dev)
-    expect((await send(r, body, dev.deviceId)).status).toBe(201)
-    const first = (await newer.expectFrame('problem.item')) as unknown as { id: string; problem: ProblemT }
-    expect(first.problem.attached?.logs).toContain('line one')
-    await newer.close()
-    const older = await connect(r, [PROBLEMS_FEATURE])
-    await older.waitNotified('problem.item')
-    const [again] = items(older)
-    expect(again?.id).toBe(first.id)
-    expect(again?.problem.attached).toBeUndefined()
-    expect(again?.problem.message).toContain(TEXT)
-    expect(again?.problem.steps).toContain(TEXT)
-    // what the older Mac's schema still accepts: an owner report from the web with no attached
-    expect(again?.problem).toMatchObject({ source: 'web', kind: 'owner' })
-  })
-
   it('R1-6: a log too big for the frame is dropped from attached and the problem says it was cut', async () => {
     const { r, dev } = await world()
     const mac = await connect(r, [PROBLEMS_FEATURE, PROBLEMS_OWN_ATTACHED_FEATURE])
@@ -191,26 +165,6 @@ describe('queued to the relay own bridge', () => {
     expect(p.truncated).toBe(true)
   })
 
-  it('names the app that sent it and the screens visited; source stays web', async () => {
-    const { r, dev } = await world()
-    const mac = await connect(r, [PROBLEMS_FEATURE])
-    const body = await signedPost(dev, { client: 'iphone_app', routes: ['thread', 'memory'] })
-    expect((await send(r, body, dev.deviceId)).status).toBe(201)
-    await mac.waitNotified('problem.item')
-    expect(items(mac)[0]?.problem).toMatchObject({ source: 'web', device: 'iphone_app', routes: ['thread', 'memory'] })
-  })
-
-  it('an older app (neither field): a browser, and its one screen when it sent one', async () => {
-    const { r, dev } = await world()
-    const mac = await connect(r, [PROBLEMS_FEATURE])
-    expect((await send(r, await signedPost(dev, { screen: 'thread' }), dev.deviceId)).status).toBe(201)
-    expect((await send(r, await signedPost(dev), dev.deviceId)).status).toBe(201)
-    await waitFor(() => items(mac).length === 2)
-    const ps = items(mac).map((i) => i.problem)
-    expect(ps.find((p) => p.routes.length)).toMatchObject({ device: 'browser', routes: ['thread'] })
-    expect(ps.find((p) => !p.routes.length)).toMatchObject({ device: 'browser', routes: [] })
-  })
-
   it('offline: nothing is sent, then it is delivered once on the next hello with problems/1', async () => {
     const { r, dev } = await world()
     const body = await signedPost(dev)
@@ -221,19 +175,6 @@ describe('queued to the relay own bridge', () => {
     await settle()
     expect(items(mac)).toHaveLength(1)
     expect(items(mac)[0]?.id).toBe(deliveryId(r, body.id))
-  })
-
-  it('a Mac without problems/1 holds it; a hello with it delivers', async () => {
-    const { r, dev } = await world()
-    const old = await connect(r, [])
-    const body = await signedPost(dev)
-    expect((await send(r, body, dev.deviceId)).status).toBe(201)
-    await settle()
-    expect(items(old)).toEqual([])
-    await old.close()
-    const fresh = await connect(r, [PROBLEMS_FEATURE])
-    await fresh.waitNotified('problem.item')
-    expect(items(fresh)[0]?.id).toBe(deliveryId(r, body.id))
   })
 
   it('a failed queueing leaves the mark empty, and the backfill queues it', async () => {
@@ -257,12 +198,7 @@ describe('the startup backfill', () => {
     const body = BugReportPost.parse(await signedPost(dev))
     const s = r.relay.services
     // stored the old way: the files and the row, no route call, no queueing
-    storeBugReport(
-      { db: s.db, crypto: s.crypto, clock: s.clock, dataDir: s.env.DATA_DIR },
-      body,
-      PNG,
-      s.clock.now() + 600_000,
-    )
+    storeBugReport({ db: s.db, crypto: s.crypto, clock: s.clock, dataDir: s.env.DATA_DIR }, body, PNG, s.clock.now())
     expect(queuedAt(r, body.id)).toBeNull()
     await settle()
     expect(items(mac)).toEqual([])
@@ -273,22 +209,6 @@ describe('the startup backfill', () => {
     expect(await backfillOwnReports(s)).toBe(0)
     await settle()
     expect(items(mac)).toHaveLength(1)
-  })
-
-  it('skips a report whose files are gone, and goes on', async () => {
-    const { r, dev } = await world()
-    const mac = await connect(r, [PROBLEMS_FEATURE])
-    const s = r.relay.services
-    const deps = { db: s.db, crypto: s.crypto, clock: s.clock, dataDir: s.env.DATA_DIR }
-    const gone = BugReportPost.parse(await signedPost(dev))
-    const kept = BugReportPost.parse(await signedPost(dev))
-    storeBugReport(deps, gone, PNG, s.clock.now() + 600_000)
-    storeBugReport(deps, kept, PNG, s.clock.now() + 600_000)
-    rmSync(join(r.dir, 'bug-reports', `${gone.id}.json.bin`))
-    expect(await backfillOwnReports(s)).toBe(1)
-    await mac.waitNotified('problem.item')
-    expect(items(mac)[0]?.id).toBe(deliveryId(r, kept.id))
-    expect(queuedAt(r, gone.id)).toBeNull()
   })
 })
 

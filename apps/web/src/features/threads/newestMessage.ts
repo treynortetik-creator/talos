@@ -3,6 +3,8 @@ import type { MessageT } from '@talos-app/protocol'
 import { placeSeqOf } from '../../lib/historyPlace.ts'
 import { orderTimelineRows } from './Timeline.tsx'
 
+export { newestSeq } from './readSeq.ts'
+
 /**
  * A row of the app's own (a notice, an unsent message) has no seq and sits last in the store, however old it is. The
  * thread view places it by time through `orderTimelineRows`; this takes the last row of that same order. When every row
@@ -17,11 +19,4 @@ export function newestMessage(list: readonly MessageT[] | undefined): MessageT |
     if (m) return m
   }
   return undefined
-}
-
-/** The highest seq the thread holds: what a "mark read" reaches, whatever sits last in the list. */
-export function newestSeq(list: readonly MessageT[] | undefined): number {
-  let n = 0
-  for (const m of list ?? []) if (m.seq !== undefined && m.seq > n) n = m.seq
-  return n
 }

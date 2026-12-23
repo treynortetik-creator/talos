@@ -66,3 +66,84 @@ test('an event seen at 17:00 is not reported cancelled at 18:30 local', () => {
   expect(run('2026-12-17T17:00:00-06:00', false).status).toBe(0)
   expect(run('2026-12-17T18:30:00-06:00').stdout).not.toContain('Cancelled: Dinner')
 })
+
+// The osascript back end cannot run here, so a fake one runs the adapter's own script in node with a made-up Calendar that
+// applies the date query the script sends, as Calendar does.
+function fakeCalendar() {
+  const bin = mkdtempSync(join(tmpdir(), 'wf-jxa-'))
+  writeFileSync(
+    join(bin, 'fake.cjs'),
+    `const ev = (title, start, allDay) => ({ summary: () => title, uid: () => title, startDate: () => new Date(start), alldayEvent: () => allDay })
+const list = [ev('Yesterday', '2026-10-06T00:00:00', true), ev('Late last night', '2026-10-06T14:59:00Z', false),
+  ev('Rent due', '2026-10-07T00:00:00', true), ev('Board call', '2026-10-07T18:00:00Z', false),
+  ev('Late call', '2026-10-08T01:30:00Z', false), ev('Last day', '2026-10-14T00:00:00', true), ev('Too late', '2026-10-15T00:00:00', true)]
+const ops = { _greaterThan: (a, b) => a > b, _greaterThanEquals: (a, b) => a >= b, _lessThan: (a, b) => a < b, _lessThanEquals: (a, b) => a <= b }
+const meets = (e, { startDate }) => Object.entries(startDate).every(([op, at]) => ops[op](e.startDate().getTime(), at.getTime()))
+const events = { whose: (q) => () => list.filter((e) => q._and.every((c) => meets(e, c))) }
+const script = require('node:fs').readFileSync(0, 'utf8')
+const run = new Function('Application', script + '; return run')(() => ({ calendars: () => [{ events }] }))
+console.log(run(process.argv.slice(-2)))
+`,
+  )
+  writeFileSync(
+    join(bin, 'osascript'),
+    `#!/usr/bin/env bash\nexec "${process.execPath}" "${join(bin, 'fake.cjs')}" "$@"\n`,
+  )
+  writeFileSync(join(bin, 'uname'), '#!/usr/bin/env bash\necho Darwin\n')
+  for (const f of ['osascript', 'uname']) chmodSync(join(bin, f), 0o755)
+  return `${bin}:/usr/bin:/bin`
+}
+const ADAPTER = join(KIT, 'scripts/watcher-adapters/macos-calendar.sh')
+
+test('the osascript back end prints a timed event as an instant and an all-day event as its local date', () => {
+  const PATH = fakeCalendar()
+  const out = (TZ: string) => {
+    const r = spawnSync('bash', [ADAPTER], {
+      encoding: 'utf8',
+      env: { ...process.env, PATH, TZ, WATCHER_FROM: '2026-10-06', WATCHER_TO: '2026-10-15' },
+    })
+    expect(r.stderr).toBe('')
+    return JSON.parse(r.stdout).map((e: { start: string; all_day: boolean }) => [e.start, e.all_day])
+  }
+  expect(out('America/Chicago')).toEqual([
+    ['2026-10-06T14:59:00Z', false],
+    ['2026-10-07', true],
+    ['2026-10-07T18:00:00Z', false],
+    ['2026-10-08T01:30:00Z', false],
+    ['2026-10-14', true],
+  ])
+  expect(out('Asia/Tokyo')).toEqual([
+    ['2026-10-06T14:59:00Z', false],
+    ['2026-10-07', true],
+    ['2026-10-07T18:00:00Z', false],
+    ['2026-10-08T01:30:00Z', false],
+    ['2026-10-14', true],
+  ])
+})
+
+test('an all-day event of today, first seen today, is not new after a flight west (osascript back end)', () => {
+  const PATH = fakeCalendar()
+  const home = mkdtempSync(join(tmpdir(), 'wf-west-'))
+  const config = join(home, 'watcher.json')
+  writeFileSync(
+    config,
+    JSON.stringify({ calendar: { type: 'command', command: `bash '${ADAPTER}'` }, deadlines: false }),
+  )
+  const checkIn = (now: string, TZ: string) => {
+    const r = spawnSync('python3', [join(KIT, 'scripts/watcher.py'), '--job', 'am'], {
+      encoding: 'utf8',
+      env: {
+        PATH,
+        HOME: home,
+        TZ,
+        XDG_STATE_HOME: home,
+        TALOS_HOME: home,
+        TALOS_WATCHER_CONFIG: config,
+        TALOS_WATCHER_NOW: now,
+      },
+    })
+    return r.stdout + r.stderr
+  }
+  expect(checkIn('2026-10-07T01:00:00Z', 'Asia/Tokyo')).toBe('')
+  expect(checkIn('2026-10-07T04:30:00Z', 'America/Chicago')).toBe('') // 23:30 on the 6th there
+})

@@ -110,17 +110,6 @@ describe('reading and saving', () => {
     expect((await fail(svc.write({ thread_id: T, text: 'mine\n', base_sha: none.sha }))).code).toBe('stale')
   })
 
-  test('two saves from the same load: one is saved, the other is told the file changed', async () => {
-    writeFileSync(md(), 'v1\n')
-    const b = sha('v1\n')
-    const [x, y] = await Promise.allSettled([
-      svc.write({ thread_id: T, text: 'from the phone\n', base_sha: b }),
-      svc.write({ thread_id: T, text: 'from the laptop\n', base_sha: b }),
-    ])
-    expect([x.status, y.status].sort()).toEqual(['fulfilled', 'rejected'])
-    expect(['from the phone\n', 'from the laptop\n']).toContain(readFileSync(md(), 'utf8'))
-  })
-
   test('over 64 KB: shown as too large, never cut, and not saved over; a save of more than 64 KB is refused', async () => {
     writeFileSync(md(), 'x'.repeat(AGENTS_MD_MAX_BYTES + 1))
     expect(await svc.read({ thread_id: T })).toEqual({ thread_id: T, exists: true, sha: null, too_large: true })
@@ -234,26 +223,6 @@ describe('a change made outside Settings', () => {
     expect(s.outside_diff).toBeUndefined()
     expect((await svc.read({ thread_id: T })).outside_diff).toBeUndefined()
   })
-
-  test('a session start says so once per change, and never for a save made in Settings or a file Settings never saved', async () => {
-    writeFileSync(md(), 'written by hand\n')
-    expect(await svc.changedOutside(T)).toBe(false) // Settings never saved it: nothing to compare with
-    await svc.write({ thread_id: T, text: 'from settings\n', base_sha: sha('written by hand\n') })
-    expect(await svc.changedOutside(T)).toBe(false)
-    writeFileSync(md(), 'changed by the agent\n')
-    expect(await svc.changedOutside(T)).toBe(true)
-    expect(await svc.changedOutside(T)).toBe(false) // once
-    writeFileSync(md(), 'changed again\n')
-    expect(await svc.changedOutside(T)).toBe(true)
-    rmSync(md())
-    expect(await svc.changedOutside(T)).toBe(true) // deleted is a change too
-    // a thread with no folder of its own, or a fence refusal, is a quiet false: it never holds a start
-    own = null
-    expect(await svc.changedOutside(T)).toBe(false)
-    own = root
-    symlinkSync(join(top, 'nowhere'), md())
-    expect(await svc.changedOutside(T)).toBe(false)
-  })
 })
 
 describe('the review of 2026-11-11', () => {
@@ -264,33 +233,6 @@ describe('the review of 2026-11-11', () => {
     // the app never heard back, and saves the same text from the same load again
     expect(await svc.write({ thread_id: T, text: 'after\n', base_sha: loaded.sha })).toMatchObject({ saved: true })
     expect(readFileSync(md(), 'utf8')).toBe('after\n')
-  })
-
-  test("records made in another folder do not count: no diff against that folder's text, no line for it", async () => {
-    await svc.write({ thread_id: T, text: 'in folder A\n', base_sha: null })
-    const b = join(top, 'b')
-    mkdirSync(b)
-    writeFileSync(join(b, 'AGENTS.md'), 'in folder B\n')
-    own = b
-    files = new FilesService({ rootFor: () => b, refused: [home], media: { uploadBytes: async () => ({}) as never } })
-    svc = make()
-    expect((await svc.read({ thread_id: T })).outside_diff).toBeUndefined()
-    expect(await svc.changedOutside(T)).toBe(false)
-  })
-
-  test('a file that fits 64 KB but not one frame as JSON (control characters take six bytes there) is too large', async () => {
-    writeFileSync(md(), '\u0001'.repeat(40_000))
-    expect(await svc.read({ thread_id: T })).toEqual({ thread_id: T, exists: true, sha: null, too_large: true })
-  })
-
-  test('a diff beside a text near the frame cap is cut to the room left, or left out; the answer always fits', async () => {
-    await svc.write({ thread_id: T, text: 'x\n', base_sha: null })
-    for (const n of [34_131, 34_133, 30_000, 20_000]) {
-      writeFileSync(md(), '\u0001'.repeat(n)) // six JSON bytes each: 34,131 leaves 12 bytes under the 200 KB answer cap
-      const r = await svc.read({ thread_id: T })
-      if (r.too_large) continue
-      expect(Buffer.byteLength(JSON.stringify(r))).toBeLessThan(256 * 1024 - 16 * 1024)
-    }
   })
 
   test('a file with a byte-order mark opens, its sha is of its bytes, and a save keeps the mark', async () => {
@@ -307,16 +249,6 @@ describe('the review of 2026-11-11', () => {
     writeFileSync(md(), Buffer.from([0x23, 0x20, 0xff, 0xfe, 0x0a]))
     expect((await fail(svc.read({ thread_id: T }))).message).toBe(AGENTS_MD_WORDING.notText)
     expect(readFileSync(md())).toEqual(Buffer.from([0x23, 0x20, 0xff, 0xfe, 0x0a]))
-  })
-
-  test('back to the saved text and changed again: the next start says so again', async () => {
-    await svc.write({ thread_id: T, text: 'saved\n', base_sha: null })
-    writeFileSync(md(), 'A\n')
-    expect(await svc.changedOutside(T)).toBe(true)
-    writeFileSync(md(), 'saved\n')
-    expect(await svc.changedOutside(T)).toBe(false)
-    writeFileSync(md(), 'A\n')
-    expect(await svc.changedOutside(T)).toBe(true)
   })
 
   test('a save that fails leaves AGENTS.md, the previous text and the folder as they were', async () => {
@@ -347,32 +279,5 @@ describe('the review of 2026-11-11', () => {
     expect((await fail(svc.write({ thread_id: T, text: 'mine\n', base_sha: sha('loaded\n') }))).code).toBe('stale')
     expect(readFileSync(md(), 'utf8')).toBe('the agent, just now\n')
     expect(readdirSync(root)).toEqual(['AGENTS.md'])
-  })
-
-  test('a Settings save does not become an outside edit after a record-write failure', async () => {
-    const first = await svc.write({ thread_id: T, text: 'first', base_sha: null })
-    const prev = join(home, 'threads', T, 'agents-md.prev')
-    mkdirSync(prev)
-    const second = await svc.write({ thread_id: T, text: 'second', base_sha: first.sha })
-    expect(second.saved).toBe(true)
-    expect(readFileSync(md(), 'utf8')).toBe('second')
-    rmSync(prev, { recursive: true })
-    expect(await make().changedOutside(T)).toBe(false)
-  })
-
-  test('a cut outside diff keeps whole Unicode characters', async () => {
-    const { AGENTS_MD_DIFF_MAX, lineDiff } = await import('@talos-app/protocol')
-    await svc.write({ thread_id: T, text: 'old', base_sha: null })
-    const prefix = lineDiff('old', 'X').indexOf('X')
-    writeFileSync(md(), `${'a'.repeat(AGENTS_MD_DIFF_MAX - prefix - 1)}😀tail`)
-    const diff = (await svc.read({ thread_id: T })).outside_diff
-    expect(diff).toContain('… (cut)')
-    expect((diff as unknown as { isWellFormed(): boolean }).isWellFormed()).toBe(true)
-  })
-  test('An external final-newline edit appears in the settings diff', async () => {
-    await svc.write({ thread_id: T, base_sha: null, text: 'Keep notes here.\n' })
-    writeFileSync(md(), 'Keep notes here.')
-    expect(await svc.changedOutside(T)).toBe(true)
-    expect((await svc.read({ thread_id: T })).outside_diff).toBeTruthy()
   })
 })

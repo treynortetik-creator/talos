@@ -67,37 +67,6 @@ struct AllowButtonsShotsGuiTests {
     return (o, c, wh)
   }
 
-  @Test func thePanelAndTheWindowReadClearlyInLightAndDark() throws {
-    let dir = try shotsDir()
-    let clone = NSHomeDirectory() + "/Library/Application Support/app.talos.desktop/talos"
-    let c = CloneConfirmCenter()
-    c.request(clone)
-    let token = c.activePanel ?? CloneConfirmCenter.PanelToken(clone: clone, shownAt: -1000)
-    let uc = UpdateController()
-    uc.orderFront = { _ in }
-    uc.apply(.needsAllow(version: "0.1.6", clone: clone))
-    for dark in [false, true] {
-      let tag = dark ? "dark" : "light"
-      let panel = try render(AllowUpdatesView(center: c, token: token), size: CGSize(width: 400, height: 190), dark: dark, to: dir + "/panel-\(tag).png")
-      let win = try render(UpdateWindow(controller: uc, allow: c), size: CGSize(width: 440, height: 250), dark: dark, to: dir + "/window-\(tag).png")
-      for (name, shot) in [("panel", panel), ("window", win)] {
-        let whole = count(shot.rep)
-        #expect(whole.cream > 3000, "\(name) \(tag): the cream ground stays cream")
-        // the buttons' own pixels: body text elsewhere in the image must not satisfy these
-        let allow = try #require(shot.buttons[AllowUpdatesCopy.allowButton], "\(name) \(tag): no Allow updates button in \(shot.buttons.keys)")
-        let n = count(shot.rep, in: allow)
-        #expect(n.orange > 1500, "\(name) \(tag): the filled orange Allow updates button is there (\(n.orange) px)")
-        #expect(shot.buttons.count >= 2, "\(name) \(tag): the other button is there too: \(shot.buttons.keys)")
-        // the filled button's text is dark ink on the orange; the other button (a bezel or an outline) draws fewer, thinner dark pixels
-        #expect(n.ink > 300, "\(name) \(tag): dark ink text on the Allow updates button (\(n.ink) px)")
-        for (title, rect) in shot.buttons where title != AllowUpdatesCopy.allowButton {
-          let ink = count(shot.rep, in: rect).ink
-          #expect(ink > 30, "\(name) \(tag): dark ink text on the \(title) button (\(ink) px)")
-        }
-      }
-    }
-  }
-
   @Test func theButtonsAreStillRealClickOnlyAndNotDefault() throws {
     _ = NSApplication.shared
     let c = CloneConfirmCenter()

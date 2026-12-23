@@ -35,24 +35,6 @@ final class ReconnectNoticeTests: XCTestCase {
         return controller
     }
 
-    func testAPlainLaunchShowsNoNotice() throws {
-        let (_, window) = try makeWindow()
-        let controller = try shown(window)
-        XCTAssertFalse(controller.isShowingReconnectNotice)
-        window.isHidden = true
-    }
-
-    func testTheControllerThatReplacesAStuckOneSaysReconnectingUntilAPageIsUp() throws {
-        let (delegate, window) = try makeWindow()
-        _ = try shown(window)
-        delegate.replaceBridgeViewController()
-        let second = try XCTUnwrap(window.rootViewController as? TalosBridgeViewController)
-        second.loadViewIfNeeded()
-        XCTAssertTrue(second.isShowingReconnectNotice)
-        XCTAssertTrue(waitUntil(30) { !second.isShowingReconnectNotice }, "the notice comes down when a page (here the offline page) is up")
-        window.isHidden = true
-    }
-
     func testARealWebProcessDeathPutsTheNoticeUpAndAPageTakesItDown() throws {
         let (_, window) = try makeWindow()
         let controller = try shown(window)

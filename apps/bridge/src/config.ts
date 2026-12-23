@@ -52,8 +52,6 @@ export type BridgeEnv = {
   inboxRoot: string
   /** False only in tests: never probe PATH or ~/.local/share for a real Chronos. */
   chronosAutoDiscover: boolean
-  /** Passed through to Chronos so it computes in the owner's zone. */
-  tz: string | undefined
   /**
    * How many days of message history the Mac keeps, and so how far back search reaches (docs/V2-FEATURES.md V3.1, V10
    * Q1). Default 90; `0` = keep message text forever (TALOS_APP_HISTORY_DAYS).
@@ -189,7 +187,6 @@ export function loadEnv(processEnv: Record<string, string | undefined> = process
     // read from the process too, like the Chronos switch above: a test's hand-built env still gets the test root (test/preload.ts)
     inboxRoot:
       merged.TALOS_INBOX_ROOT || process.env.TALOS_INBOX_ROOT || join(merged.HOME || homedir(), '.talos-inbox'),
-    tz: merged.TZ || undefined,
     nodeEnv: merged.NODE_ENV || undefined,
     historyDays: historyDays(merged.TALOS_APP_HISTORY_DAYS),
     chronosJob: merged.CHRONOS_JOB || undefined,

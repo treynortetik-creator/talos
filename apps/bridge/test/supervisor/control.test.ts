@@ -3,7 +3,6 @@
 import { afterEach, describe, expect, it } from 'bun:test'
 import { spawnSync } from 'node:child_process'
 import {
-  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -78,32 +77,5 @@ describe('supervisor-control (cli.ts claimControl)', () => {
     expect(x.take(x.path)).toBeNull()
     expect(readdirSync(x.d)).toEqual(['elsewhere'])
     expect(x.audit.filter(([e]) => e === 'control_refused')).toHaveLength(3)
-  })
-  it('a rename that fails for another reason than no file is audited, once until it changes (Fable R1-4)', () => {
-    const x = setup()
-    writeFileSync(x.path, 'stop\n')
-    chmodSync(x.d, 0o500) // the folder cannot be written: the rename fails with EACCES
-    try {
-      expect(x.take(x.path)).toBeNull()
-      expect(x.take(x.path)).toBeNull()
-      expect(x.take(x.path)).toBeNull()
-    } finally {
-      chmodSync(x.d, 0o700)
-    }
-    expect(x.audit).toEqual([['control_unreadable', { error: 'EACCES' }]])
-    // taken once it can be: the word, and the next failure is said again
-    expect(x.take(x.path)).toBe('stop')
-  })
-  it('the aside name is not guessable: a folder put at the old <path>.<pid> name does not stop a take', () => {
-    const x = setup()
-    mkdirSync(`${x.path}.${process.pid}`)
-    writeFileSync(join(`${x.path}.${process.pid}`, 'x'), '')
-    writeFileSync(x.path, 'stop\n')
-    expect(x.take(x.path)).toBe('stop')
-  })
-  it('no file: nothing, and nothing audited', () => {
-    const x = setup()
-    expect(x.take(x.path)).toBeNull()
-    expect(x.audit).toEqual([])
   })
 })

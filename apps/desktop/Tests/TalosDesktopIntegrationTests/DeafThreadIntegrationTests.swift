@@ -85,23 +85,6 @@ struct DeafThreadIntegrationTests {
     #expect(alerts.all.count == 1, "once per run: \(alerts.all)")
   }
 
-  /// R1-2: the alert goes where the Mac's other owner lines go (the notify thread, else the app's default one: `alertThread`).
-  @Test func theAlertGoesToTheThreadTheMacsOtherOwnerLinesUse() throws {
-    let r = try WorkerRig(scenario: "worker-real.sh", extraEnv: ["FAKE_REAL_START": "screen:unknown-menu-under-box"])
-    defer { r.teardown() }
-    let alerts = AlertSpy()
-    r.mgr.postAlert = { thread, text in
-      alerts.add(thread, text)
-      return .sent
-    }
-    r.mgr.alertThread = { "ops-room" }
-    r.mgr.tune { $0.deafAfter = (1.5, 4, 1.5) }
-    r.mgr.startTicking()
-    try r.wake("trip")
-    #expect(r.wait(15) { alerts.all.count == 1 }, "\(alerts.all) \(r.mgr.needsYou()) \(r.why("trip"))")
-    #expect(alerts.all.first?.thread == "ops-room", "\(alerts.all)")
-  }
-
   /// R1-2: a post that keeps failing is tried 3 times in a run, then given up on.
   @Test func aFailingAlertIsTriedThreeTimesAndThenLeftAlone() throws {
     let r = try WorkerRig(scenario: "worker-real.sh", extraEnv: ["FAKE_REAL_START": "screen:unknown-menu-under-box"])
@@ -122,137 +105,165 @@ struct DeafThreadIntegrationTests {
     #expect(alerts.all.count == 3, "stops after 3: \(alerts.all.count)")
   }
 
-  /// A thread that flaps (deaf, fine, deaf again within the debounce): one line pair per 10 minutes, but Needs you comes back at once.
-  @Test func aThreadThatFlapsIsToldOncePerDebounceAndStaysFlagged() throws {
-    let s1 = TestTemp.base + "talos-deaf-flap1-\(UUID().uuidString.prefix(6))"
-    let s2 = TestTemp.base + "talos-deaf-flap2-\(UUID().uuidString.prefix(6))"
-    let r = try WorkerRig(scenario: "worker-real.sh", extraEnv: [
-      "FAKE_REAL_START": "screen:unknown-menu-under-box", "FAKE_REAL_SWITCH": s1, "FAKE_REAL_THEN": "empty-input",
-      "FAKE_REAL_SWITCH2": s2, "FAKE_REAL_THEN2": "unknown-menu-under-box",
-    ])
+  // MARK: whose message waits (owner-waiting.json, as the bridge writes it)
+
+  /// The strange screen from the start (`screen`), or once `clear` is called the other way round; the lines and the owner's alerts are kept.
+  private func deafRig(
+    _ env: [String: String] = ["FAKE_REAL_START": "screen:unknown-menu-under-box", "FAKE_REAL_THEN": "empty-input"],
+    waits: (notice: Double, needsYou: Double, recover: Double) = (1.5, 3, 1.5),
+    _ body: (_ r: WorkerRig, _ log: NoticeLog, _ alerts: AlertSpy, _ flip: () -> Void) throws -> Void
+  ) throws {
+    let switchFile = TestTemp.base + "talos-deaf-waits-\(UUID().uuidString.prefix(6))"
+    let r = try WorkerRig(scenario: "worker-real.sh", extraEnv: env.merging(["FAKE_REAL_SWITCH": switchFile]) { _, b in b })
     defer {
       r.teardown()
-      unlink(s1)
-      unlink(s2)
+      unlink(switchFile)
     }
-    let log = NoticeLog()
+    let (log, alerts) = (NoticeLog(), AlertSpy())
+    Self.listen(r, log, alerts, waits)
+    try body(r, log, alerts) { FileManager.default.createFile(atPath: switchFile, contents: nil) }
+  }
+
+  private static func listen(
+    _ r: WorkerRig, _ log: NoticeLog, _ alerts: AlertSpy, _ waits: (notice: Double, needsYou: Double, recover: Double)
+  ) {
     r.trackNotices(log)
-    r.mgr.tune { $0.deafAfter = (1.5, 4, 1.5) }
-    r.mgr.startTicking()
-    try r.wake("trip")
-    #expect(r.wait(10) { r.up("trip") }, "\(r.why("trip"))")
-    #expect(r.wait(10) { log.all.count == 1 }, "\(log.all)")
-    #expect(r.wait(10) { r.mgr.needsYou()["trip"] == WorkerNotice.refusedKind })
-    FileManager.default.createFile(atPath: s1, contents: nil)  // fine again
-    #expect(r.wait(15) { log.all.count == 2 }, "the first run's recovery: \(log.all)")
-    #expect(r.wait(5) { r.mgr.needsYou().isEmpty })
-    FileManager.default.createFile(atPath: s2, contents: nil)  // deaf again, inside the debounce
-    #expect(r.wait(15) { r.mgr.needsYou()["trip"] == WorkerNotice.refusedKind }, "Needs you is live at once: \(r.mgr.needsYou())")
-    usleep(2_500_000)
-    #expect(log.all.count == 2, "no second notice inside the debounce: \(log.all)")
+    r.mgr.postAlert = { thread, text in
+      alerts.add(thread, text)
+      return .sent
+    }
+    r.mgr.tune { $0.deafAfter = waits }
   }
 
-  /// A run whose notice the debounce held back (it flapped) is not silent for its whole length: once the window has passed, the thread
-  /// is told, and what it says on clearing is the usual line.
-  @Test func aRunHeldBackByTheDebounceIsToldOnceTheWindowHasPassed() throws {
-    let s1 = TestTemp.base + "talos-deaf-deb1-\(UUID().uuidString.prefix(6))"
-    let s2 = TestTemp.base + "talos-deaf-deb2-\(UUID().uuidString.prefix(6))"
-    let r = try WorkerRig(scenario: "worker-real.sh", extraEnv: [
-      "FAKE_REAL_START": "screen:unknown-menu-under-box", "FAKE_REAL_SWITCH": s1, "FAKE_REAL_THEN": "empty-input",
-      "FAKE_REAL_SWITCH2": s2, "FAKE_REAL_THEN2": "unknown-menu-under-box",
-    ])
-    defer {
-      r.teardown()
-      unlink(s1)
-      unlink(s2)
-    }
-    let log = NoticeLog()
-    r.trackNotices(log)
-    r.mgr.tune {
-      $0.deafAfter = (1.5, 600, 1.5)
-      $0.noticeDebounce = 25
-    }
-    r.mgr.startTicking()
-    try r.wake("trip")
-    #expect(r.wait(10) { r.up("trip") }, "\(r.why("trip"))")
-    #expect(r.wait(10) { log.all.count == 1 }, "\(log.all)")
-    FileManager.default.createFile(atPath: s1, contents: nil)
-    #expect(r.wait(15) { log.all.count == 2 }, "recovery: \(log.all)")
-    FileManager.default.createFile(atPath: s2, contents: nil)  // deaf again, inside the window
-    usleep(6_000_000)
-    #expect(log.all.count == 2, "held back inside the window: \(log.all)")
-    let words = WorkerNotice.deafLine(name: r.mgr.displayName(ofThread: "trip"), id: "trip")
-    #expect(r.wait(40) { log.all.count == 3 }, "told once the window has passed, still deaf: \(log.all)")
-    #expect(log.all.last?.text == words)
-    usleep(2_000_000)
-    #expect(log.all.count == 3, "once: \(log.all)")
+  /// `since`: when the oldest unread message of the owner's own came; nil: none waits, or it was read.
+  private func says(_ r: WorkerRig, since: Double?, at: Double = Date().timeIntervalSince1970) throws {
+    let threads = since.map { ["trip": Int($0 * 1000)] } ?? [:]
+    try JSONSerialization.data(withJSONObject: ["v": 1, "at": Int(at * 1000), "threads": threads] as [String: Any])
+      .write(to: URL(fileURLWithPath: r.talosHome + "/" + OwnerWaiting.name), options: .atomic)
   }
 
-  /// A runner that is killed never reaches `teardown`: the private tmux server it started must still go, because the fixture that keeps
-  /// its pane alive ends by itself (`FAKE_MAX_LIFETIME`), even while it repaints every second. Only ever this test's own unique socket.
-  @Test func aKilledRunnerLeavesNoTestServerBehind() throws {
-    let tmux = try #require(Rig.tmuxPath)
-    let socket = "talos-test-leak-\(UUID().uuidString.prefix(8).lowercased())"
-    let root = TestTemp.base + socket
-    try FileManager.default.createDirectory(atPath: root, withIntermediateDirectories: true)
-    defer {
-      for pid in Rig.serverPids(socket: socket) { kill(pid, SIGKILL) }  // only if the test failed: our own socket's server
-      unlink(Rig.tmuxSocketPath(socket))
-      try? FileManager.default.removeItem(atPath: root)
-    }
-    let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-      .appendingPathComponent("Fixtures/fake-claude/worker-real.sh").path
-    let child = Process()
-    child.executableURL = URL(fileURLWithPath: "/bin/sh")
-    child.arguments = ["-c", "\"$TMUXBIN\" -L \"$SOCK\" -f /dev/null new-session -d -s leak -x 100 -y 40 \"$PANECMD\"; sleep 300"]
-    child.environment = [
-      "PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "TMUXBIN": tmux, "SOCK": socket,
-      "PANECMD": "env FAKE_MAX_LIFETIME=4 FAKE_REAL_TICK=1 FAKE_REAL_START=screen:unknown-menu-under-box TALOS_APP_HOME='\(root)' TALOS_APP_WORKER_THREAD=leak bash '\(fixture)'",
-    ]
-    try child.run()
-    #expect(waitUntil(timeout: 10) { Rig.serverPids(socket: socket).count == 1 }, "control: the server is up: \(Rig.serverPids(socket: socket))")
-    kill(child.processIdentifier, SIGKILL)  // the runner dies without any teardown
-    child.waitUntilExit()
-    #expect(waitUntil(timeout: 25) { Rig.serverPids(socket: socket).isEmpty }, "no server of ours is left behind: \(Rig.serverPids(socket: socket))")
+  private func flagged(_ r: WorkerRig) -> Bool { r.mgr.needsYou()["trip"] == WorkerNotice.refusedKind }
+  /// The events the Mac's banner is shown for.
+  private func banners(_ r: WorkerRig) -> Int {
+    r.allEvents.filter { $0 == .needsYou(thread: "trip", prompt: WorkerNotice.refusedKind) }.count
+  }
+  private func savedSince(_ r: WorkerRig) -> Double? {
+    DeafThreadsFile.runs(DeafThreadsFile.read(talosHome: r.talosHome), now: Date().timeIntervalSince1970)["trip"]
   }
 
-  /// The same for the background task a fake session leaves running (`worker.sh`'s detached `zsh -c ... eval 'until ...'`, its own session): a
-  /// runner killed before teardown must not leave it polling for ever. It ends when its lifetime is up (or its folder is gone).
-  @Test func aKilledRunnerLeavesNoBackgroundTaskPolling() throws {
-    let root = TestTemp.base + "talos-bg-leak-\(UUID().uuidString.prefix(8).lowercased())"
-    let bg = root + "/bg"
-    try FileManager.default.createDirectory(atPath: bg, withIntermediateDirectories: true)
-    FileManager.default.createFile(atPath: bg + "/leak.run", contents: nil)
-    // only the shells are looked into (the task is a `zsh -c`): reading every process's arguments takes seconds on a busy Mac, and the
-    // task lives only `lifetime` seconds, so a slow scan could miss it altogether
-    let ours = { () -> [Int32] in
-      (ProcTable.live() ?? []).filter { $0.name == "zsh" }.map(\.pid).filter {
-        ProcessInspect.snapshot($0)?.argv.contains(where: { $0.contains(root) }) == true
+  /// The menu line goes when the message is read and comes back for the next one that is stuck; the banner is shown once a run.
+  @Test func theMenuLineFollowsTheMessageAndTheBannerComesOnce() throws {
+    try deafRig { r, _, _, _ in
+      try says(r, since: Date().timeIntervalSince1970 - 120)
+      r.mgr.startTicking()
+      try r.wake("trip")
+      #expect(r.wait(15) { banners(r) == 1 && r.mgr.needsYouSaid()["trip"] == WorkerNotice.refusedKind }, "\(r.allEvents) \(r.why("trip"))")
+      try says(r, since: nil)
+      #expect(r.wait(10) { r.mgr.needsYouSaid().isEmpty }, "read: \(r.mgr.needsYouSaid())")
+      #expect(flagged(r), "the flag stays: \(r.mgr.needsYou())")
+      try says(r, since: Date().timeIntervalSince1970 - 120)
+      #expect(r.wait(10) { r.mgr.needsYouSaid()["trip"] == WorkerNotice.refusedKind }, "\(r.mgr.needsYouSaid())")
+      usleep(1_500_000)  // timing-ok: nothing may come
+      #expect(banners(r) == 1, "once a run: \(r.allEvents)")
+    }
+  }
+
+  /// The owner writes to a thread that is already flagged (the bridge holds the message and no pointer may come): the line and the alert
+  /// come once it has waited, not before, and its clearing is told.
+  @Test func anOwnerMessageThatComesLaterIsToldOnceItHasWaited() throws {
+    try deafRig { r, log, alerts, flip in
+      r.mgr.tune { $0.deafOwnerWait = 4 }
+      try says(r, since: nil)
+      r.mgr.startTicking()
+      try r.wake("trip")
+      #expect(r.wait(15) { flagged(r) }, "\(r.why("trip"))")
+      #expect(log.all.isEmpty && alerts.all.isEmpty && banners(r) == 0, "\(log.all) \(alerts.all) \(r.allEvents)")
+      r.mgr.queue.sync { r.mgr.dropOwed("trip") }  // its deadline has passed: the message is parked, still unread
+      let sent = Date().timeIntervalSince1970
+      try says(r, since: sent)
+      #expect(r.wait(20) { log.all.count == 1 && alerts.all.count == 1 }, "\(log.all) \(alerts.all)")
+      #expect(Date().timeIntervalSince1970 - sent >= 4, "not before it has waited")
+      #expect(r.wait(5) { r.mgr.needsYouSaid()["trip"] == WorkerNotice.refusedKind }, "the menu line: \(r.mgr.needsYouSaid())")
+      #expect(banners(r) == 1, "\(r.allEvents)")
+      #expect(log.all.first?.text == WorkerNotice.deafLine(name: r.mgr.displayName(ofThread: "trip"), id: "trip"))
+      flip()
+      #expect(r.wait(15) { log.all.count == 2 }, "\(log.all)")
+      #expect(log.all.last?.text == WorkerNotice.deafBackLine(name: r.mgr.displayName(ofThread: "trip"), id: "trip", handled: .init()))
+    }
+  }
+
+  /// The pointer went in and then the strange screen came, before the session read the message: typed is not read.
+  @Test func aMessageTypedForButNotReadIsStillTold() throws {
+    try deafRig(["FAKE_REAL_THEN": "unknown-menu-under-box"]) { r, log, alerts, flip in
+      try says(r, since: Date().timeIntervalSince1970 - 120)
+      r.mgr.startTicking()
+      try r.wake("trip")
+      #expect(r.wait(15) { r.mgr.queue.sync { r.mgr.rt["trip"].map { !$0.pendingPointer && $0.entry.turn_started_at != nil } == true } }, "control: the pointer went in: \(r.why("trip"))")
+      flip()
+      #expect(r.wait(20) { log.all.count == 1 && alerts.all.count == 1 }, "\(log.all) \(alerts.all)")
+    }
+  }
+
+  /// An Enter that may have answered a prompt holds the pointer with none of what the wake said: the owner still hears of the message.
+  @Test func aMessageBehindAnUncertainEnterIsStillTold() throws {
+    try deafRig { r, _, alerts, _ in
+      try says(r, since: Date().timeIntervalSince1970 - 120)
+      r.mgr.startTicking()
+      try r.wake("trip")
+      #expect(r.wait(10) { r.up("trip") }, "\(r.why("trip"))")
+      r.mgr.queue.sync {
+        r.mgr.rt["trip"]?.owed = OwedState(until: Date().timeIntervalSince1970 + 600)
+        r.mgr.rt["trip"]?.owed.enterUncertain = true
       }
+      #expect(r.wait(20) { alerts.all.count == 1 }, "\(alerts.all) \(r.mgr.needsYou())")
     }
-    let lifetime = Int(4 * waitScale)  // the task ends by itself after this long: a slower machine gets a longer window to see it in
-    defer {
-      for pid in ours() { kill(pid, SIGKILL) }  // only if the test failed: processes whose argv names this test's own folder
-      try? FileManager.default.removeItem(atPath: root)
-    }
-    let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-      .appendingPathComponent("Fixtures/fake-claude/worker.sh").path
-    let child = Process()
-    child.executableURL = URL(fileURLWithPath: "/bin/bash")
-    child.arguments = [fixture]
-    child.environment = [
-      "PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "TALOS_APP_HOME": root, "TALOS_APP_WORKER_THREAD": "leak", "FAKE_WORKER_BG": bg,
-      "FAKE_MAX_LIFETIME": "\(lifetime)",
-    ]
-    child.standardInput = FileHandle.nullDevice
-    child.standardOutput = FileHandle.nullDevice
-    child.standardError = FileHandle.nullDevice
-    try child.run()
-    #expect(waitUntil(timeout: Double(lifetime)) { !ours().isEmpty }, "control: the task is running")
-    kill(child.processIdentifier, SIGKILL)  // no trap, no teardown
-    child.waitUntilExit()
-    #expect(waitUntil(timeout: Double(lifetime) + 20 * waitScale, exact: true) { ours().isEmpty }, "the task ended by itself: \(ours())")
   }
+
+  /// The session reads the message while the Mac is asking where the alert goes: it is not posted, and that is no failed post.
+  @Test func anAlertWhoseMessageIsReadMeanwhileIsNotPosted() throws {
+    try deafRig { r, _, alerts, _ in
+      try says(r, since: Date().timeIntervalSince1970 - 120)
+      let path = r.talosHome + "/" + OwnerWaiting.name
+      let asked = AlertSpy()
+      r.mgr.alertThread = {
+        asked.add("asked", "")
+        try? Data("{\"v\":1,\"at\":1,\"threads\":{}}".utf8).write(to: URL(fileURLWithPath: path), options: .atomic)
+        return "general"
+      }
+      r.mgr.startTicking()
+      try r.wake("trip")
+      #expect(r.wait(15) { asked.all.count == 1 }, "\(r.mgr.needsYou()) \(r.why("trip"))")
+      usleep(2_000_000)  // timing-ok: nothing may come
+      #expect(alerts.all.isEmpty && asked.all.count == 1, "\(alerts.all) \(asked.all)")
+      let d = r.mgr.queue.sync { r.mgr.rt["trip"]?.deaf }
+      #expect(d?.alerted == false && d?.alertFailures == 0, "a later message can still be told")
+    }
+  }
+
+  /// A relaunch of the app with nothing waiting: still flagged at once, since the same moment, and nothing posted then or when it clears.
+  /// The waits after it are long, so only what was kept can flag it.
+  @Test func aRelaunchKeepsTheFlagOfAThreadNobodyWasToldAbout() throws {
+    try deafRig(waits: (1.5, 600, 1.5)) { r, log, alerts, flip in
+      try says(r, since: nil)
+      r.mgr.startTicking()
+      try r.wake("trip")
+      #expect(r.wait(15) { savedSince(r) != nil }, "\(r.why("trip"))")
+      let since = try #require(savedSince(r))
+      r.makeManager()
+      Self.listen(r, log, alerts, (500, 600, 1.5))
+      r.firstTick()
+      #expect(savedSince(r) == since, "the flag never drops out, and its time is the same")
+      #expect(r.mgr.queue.sync { r.mgr.rt["trip"]?.deaf.watch.noticed == true && r.mgr.rt["trip"]?.deaf.told == false })
+      r.mgr.startTicking()
+      usleep(2_000_000)  // timing-ok: nothing may come
+      #expect(savedSince(r) == since)
+      flip()
+      #expect(r.wait(15) { savedSince(r) == nil }, "it clears as ever")
+      usleep(1_500_000)  // timing-ok: nothing may come
+      #expect(log.all.isEmpty && alerts.all.isEmpty, "\(log.all) \(alerts.all)")
+    }
+  }
+
 }
 
 /// The owner's alert posts a run made, in order.

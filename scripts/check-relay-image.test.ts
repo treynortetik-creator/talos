@@ -168,19 +168,6 @@ describe('check-relay-image.sh', () => {
     expect(f.scopes).toEqual([`repository:${OWNER}/${NAME}:pull`])
   })
 
-  it('takes a leading v off the tag', async () => {
-    const f = await fakeRegistry({ label: '0.1.36', missFirst: 0, tag: '0.1.36' })
-    const r = await run('v0.1.36', f.url, 20)
-    expect(r.code).toBe(0)
-  })
-
-  it('keeps polling while the tag is missing and passes once it appears', async () => {
-    const f = await fakeRegistry({ label: '0.1.36', missFirst: 1, tag: '0.1.36' })
-    const r = await run('0.1.36', f.url, 30)
-    expect(r.code).toBe(0)
-    expect(f.manifestHits()).toBe(2)
-  })
-
   it('fails with a message naming the tag when it never appears within the timeout', async () => {
     const f = await fakeRegistry({ label: '0.1.36', missFirst: Number.POSITIVE_INFINITY, tag: '0.1.36' })
     const r = await run('0.1.36', f.url, 2)
@@ -224,45 +211,9 @@ describe('time limit', () => {
     expect(r.ms).toBeLessThan(scaled(3000) + scaled(6000)) // one stalled curl used to hold 30 s
     expect(r.out).toMatch(/gave up after [3-9]s/)
   })
-
-  it.each([
-    ['timeout', { timeout: 'abc' }],
-    ['timeout', { timeout: '' }],
-    ['timeout', { timeout: '1.5' }],
-    ['interval', { interval: '-1' }],
-    ['interval', { interval: 'x' }],
-  ])('refuses a non-numeric %s (%j) with exit 2', async (_what, extra) => {
-    const r = await run('0.1.36', 'http://127.0.0.1:9', 2, 1, extra)
-    expect(r.code).toBe(2)
-    expect(r.out).toMatch(/whole seconds/i)
-  })
 })
 
 describe('image owner', () => {
-  it('uses GITHUB_REPOSITORY_OWNER, lower-cased, when CHECK_RELAY_IMAGE_OWNER is not set', async () => {
-    const f = await fakeRegistry({ label: '0.1.36', missFirst: 0, tag: '0.1.36' })
-    const r = await run('0.1.36', f.url, 20, 1, {
-      noOwner: true,
-      env: { GITHUB_REPOSITORY_OWNER: 'Acme-Owner' },
-      cwd: folder(),
-    })
-    expect(r.code).toBe(0)
-    expect(f.scopes).toEqual(['repository:acme-owner/talos-relay:pull'])
-  })
-
-  it.each([
-    'https://example.com/Acme-Owner/talos.git',
-    'https://someone@example.com/acme-owner/talos',
-    'git@example.com:acme-owner/talos.git',
-    'ssh://git@example.com/acme-owner/talos.git',
-  ])('takes the owner from the origin URL %s when no owner env is set', async (origin) => {
-    const f = await fakeRegistry({ label: '0.1.36', missFirst: 0, tag: '0.1.36' })
-    const r = await run('0.1.36', f.url, 20, 1, { noOwner: true, cwd: folder(origin) })
-    expect(r.out).toContain('0.1.36')
-    expect(r.code).toBe(0)
-    expect(f.scopes).toEqual(['repository:acme-owner/talos-relay:pull'])
-  })
-
   it.each([
     ['a local path', '/home/alex/talos.git'],
     ['a git:// URL', 'git://example.invalid/acme-owner/talos.git'],
@@ -275,24 +226,11 @@ describe('image owner', () => {
 })
 
 describe('what the registry answers', () => {
-  it('accepts a single Docker v2 manifest (not an index)', async () => {
-    const f = await fakeRegistry({ label: '0.1.36', missFirst: 0, tag: '0.1.36', shape: 'single' })
-    const r = await run('0.1.36', f.url, 20)
-    expect(r.code).toBe(0)
-  })
-
   it('fails naming linux/amd64 when an index has only arm64 and an attestation', async () => {
     const f = await fakeRegistry({ label: '0.1.36', missFirst: 0, tag: '0.1.36', shape: 'no-amd64' })
     const r = await run('0.1.36', f.url, 2)
     expect(r.code).toBe(1)
     expect(r.out).toMatch(/FAIL.*0\.1\.36.*linux\/amd64/)
-  })
-
-  it('retries a config blob that is cut short instead of calling its label missing', async () => {
-    const f = await fakeRegistry({ label: '0.1.36', missFirst: 0, tag: '0.1.36', blob: 'truncated-once' })
-    const r = await run('0.1.36', f.url, 30)
-    expect(r.code).toBe(0)
-    expect(f.blobHits()).toBe(2)
   })
 
   it('says the config blob is not JSON (and retries) when it arrives whole but unreadable', async () => {

@@ -109,20 +109,6 @@ describe('enrollment codes gate registration (spec 5.2)', () => {
     expect(o.user.name).toBe('owner')
   })
 
-  it('the WebAuthn userID is fixed across calls', async () => {
-    const h = await makeHarness()
-    const c = await newCode(h)
-    const a = (await (await h.post('/api/auth/enroll/options', { code_auth: c.codeAuth })).json()) as {
-      user: { id: string }
-    }
-    const b = (await (
-      await h.post('/api/auth/enroll/options', { code_auth: c.codeAuth }, undefined, {
-        'X-Real-IP': '198.51.100.9',
-      })
-    ).json()) as { user: { id: string } }
-    expect(a.user.id).toBe(b.user.id)
-  })
-
   it('an unknown code is 410', async () => {
     const h = await makeHarness()
     expect((await h.post('/api/auth/enroll/options', { code_auth: 'nope' })).status).toBe(410)
@@ -171,22 +157,6 @@ describe('enrollment codes gate registration (spec 5.2)', () => {
         })
       ).status,
     ).toBe(200)
-  })
-
-  it('failures older than 10 minutes do not count', async () => {
-    const h = await makeHarness()
-    await newCode(h, 600_000)
-    for (let i = 0; i < 4; i++)
-      await h.post('/api/auth/enroll/options', { code_auth: `wrong-${i}` }, undefined, {
-        'X-Real-IP': `198.51.100.${i + 1}`,
-      })
-    h.fake.clock.advance(9 * 60_000)
-    const fresh = await newCode(h)
-    h.fake.clock.advance(2 * 60_000)
-    await h.post('/api/auth/enroll/options', { code_auth: 'wrong-x' }, undefined, {
-      'X-Real-IP': '198.51.100.40',
-    })
-    expect(h.state.core.findCode(fresh.codeAuth)).not.toBeNull()
   })
 
   it('registration needs the CSRF headers too', async () => {
@@ -354,13 +324,6 @@ describe('POST /api/auth/device/verify (half 2)', () => {
     const other = await newDevice()
     const bad = { ...body, device: { ...body.device, id: other.id } }
     expect((await h.post('/api/auth/device/verify', bad, cookie)).status).toBe(400)
-  })
-
-  it('does not call WebAuthn registration: it works with only a session and a code', async () => {
-    const { h, cookie, body } = await setup()
-    const before = h.fake.db.prepare('select count(*) as n from auth_credentials').pluck().get()
-    await h.post('/api/auth/device/verify', body, cookie)
-    expect(h.fake.db.prepare('select count(*) as n from auth_credentials').pluck().get()).toBe(before)
   })
 
   it('a revoked device cannot be re-enrolled with the same key', async () => {

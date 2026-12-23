@@ -28,7 +28,8 @@ export function OverflowMenu({
     return () => document.removeEventListener('pointerdown', away)
   }, [open, onClose])
   return (
-    <div className="relative" ref={root}>
+    // the 44 px button is centred on the title's first line (28 px) and adds no height under it
+    <div className="relative -my-2" ref={root}>
       <Button
         variant="ghost"
         aria-label={`More actions for ${title}`}

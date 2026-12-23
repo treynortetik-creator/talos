@@ -11,7 +11,7 @@ import { appManagedMessage } from './app-managed.ts'
 import { certifyRotation, rotationsProblem } from './attest.ts'
 import { Bridge } from './bridge.ts'
 import { CHANNEL_OFF_TEXT, launchEnv } from './claude-env.ts'
-import { BridgeRelay, proofFromEnv, type RelayCalls } from './cli-link.ts'
+import { BridgeRefusedError, BridgeRelay, proofFromEnv, type RelayCalls } from './cli-link.ts'
 import { LAST_DEVICE } from './cli-ops.ts'
 import { cloneInstallArgv, cloneInstallWords } from './clone-install.ts'
 import { checkCodex, runCodex } from './codex.ts'
@@ -34,7 +34,7 @@ import {
   prepareRotation,
   readKeyPublic,
 } from './keys.ts'
-import { hasTalosKit, isPlainFolder, noKitMessage, recordPlainFolder } from './kit-marker.ts'
+import { hasTalosKit, isOwnFourNames, isPlainFolder, noKitMessage, recordPlainFolder } from './kit-marker.ts'
 import { formatLogLine, tailLines } from './log-tail.ts'
 import { installMcp, mcpEntry, mcpProtectedRoots, readMcpEntry } from './mcp-config.ts'
 import { hookDigestNotification } from './notify.ts'
@@ -162,7 +162,7 @@ export function describeBridge(l: BridgeLiveness): { level: Level; text: string 
           }
         : {
             level: 'warn',
-            text: `live (pid ${l.status.pid}) but not connected to the relay${l.status.relay.last_close_code != null ? ` (last close code ${l.status.relay.last_close_code})` : ''}. It retries on its own; if this stays, run: talos-app doctor`,
+            text: `live (pid ${l.status.pid}) but not connected to the relay${l.status.relay.last_close_code != null ? ` (last close code ${l.status.relay.last_close_code})` : ''}. ${l.status.relay.trouble ? `${l.status.relay.trouble.reason} ${l.status.relay.trouble.fix}` : 'It retries on its own; if this stays, run: talos-app doctor'}`,
           }
     case 'stale':
       return {
@@ -174,11 +174,19 @@ export function describeBridge(l: BridgeLiveness): { level: Level; text: string 
         level: 'warn',
         text: `the bridge is not running (pid ${l.status.pid} is gone; last wrote ${ago(l.ageMs)} ago). Start it with: talos-app start`,
       }
-    case 'superseded':
+    case 'superseded': {
+      const why = l.status.relay.trouble
+      // still held by the other one: the row has said why. Anything else is why this one can't take its place back.
+      const more = !why
+        ? ''
+        : why.cause === 'superseded'
+          ? `. ${why.fix}`
+          : `. This one can't connect to the relay now. ${why.reason} ${why.fix}`
       return {
         level: 'warn',
-        text: `pid ${l.status.pid} was replaced by another bridge with the same key. Only the newest one receives app messages`,
+        text: `pid ${l.status.pid} was replaced by another bridge with the same key. Only the newest one receives app messages${more}`,
       }
+    }
   }
 }
 
@@ -393,6 +401,7 @@ async function cmdDevices(env: BridgeEnv, args: string[], io: CliIO) {
         throw new CliError(
           "This device is marked removed here, but Talos isn't running, so the server hasn't been told yet. Start Talos and run this again to finish.",
         )
+      if (e instanceof BridgeRefusedError && e.code === 'removal_owed') throw new CliError(e.message)
       throw new CliError(
         `revoked locally, but the relay call failed: ${(e as Error).message}. Run it again when the relay is reachable.`,
       )
@@ -654,6 +663,8 @@ export type CliDeps = {
   codexTimeoutMs?: number
   /** status and doctor: how long to wait for the bridge's answer to the relay check (default 20 s); tests shorten it. */
   bridgeAnswerMs?: number
+  /** `doctor`: stands in for the real launchctl (the scheduler timer row); tests inject it. */
+  launchctl?: import('./schedules/restart-tick.ts').ToolRun
   /** `share shortcut`: the OS (default `process.platform`) and the signer (default `shortcuts sign`); tests inject both. */
   platform?: NodeJS.Platform
   sign?: (input: string, output: string) => Promise<{ ok: true } | { ok: false; error: string }>
@@ -776,13 +787,15 @@ async function cmdStart(
   // --no-kit says that is the point: a plain Claude Code folder, connected to the app (SETUP.md step 3). Once said (or once
   // adopt connected it) the bridge home remembers it, so doctor warns instead of failing and the flag is not needed again.
   const kit = hasTalosKit(agentDir)
-  if (!kit && !values['no-kit'] && !isPlainFolder(home, agentDir)) throw new CliError(noKitMessage(agentDir))
+  const ownFolder = !kit && isOwnFourNames(agentDir) // connected before it counted as plain: it must still start
+  if (!kit && !ownFolder && !values['no-kit'] && !isPlainFolder(home, agentDir))
+    throw new CliError(noKitMessage(agentDir))
   if (!readMcpEntry(agentDir))
     throw new CliError(
       `no talos-app server in ${join(agentDir, '.mcp.json')}. Fix it with: talos-app repair-agent-folder ${agentDir} --yes`,
     )
-  if (!kit && values['no-kit'] && !values['dry-run']) {
-    // bookkeeping only: a home it cannot write to never stops the start (the next one just needs --no-kit again)
+  if (!kit && (ownFolder || values['no-kit']) && !values['dry-run']) {
+    // bookkeeping only: a home it cannot write to never stops the start (the next one just tries again, or needs --no-kit again)
     try {
       recordPlainFolder(home, agentDir)
     } catch (e) {
@@ -1568,6 +1581,8 @@ export async function runCli(
         return await (await import('./claude-install.ts')).cmdClaude(rest, io, env, raw)
       case 'ready':
         return await (await import('./readiness.ts')).cmdReady(rest, io, env, raw)
+      case 'chats':
+        return await (await import('./past-chats/cli.ts')).cmdChats(rest, io, env, raw)
       case 'facts':
         return await (await import('./facts.ts')).cmdFacts(env, rest, io, deps.facts)
       case 'start':

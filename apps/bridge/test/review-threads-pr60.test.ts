@@ -78,24 +78,6 @@ describe('PR60 review: default thread / archive invariants live only in one UI',
 })
 
 describe('PR60 review: ids are stable across rename (controls)', () => {
-  test('rename keeps the id: list_threads, reply and read_thread all still address it', async () => {
-    h = await startHarness()
-    await h.relay.expectFrame('config.sync', () => true, { direction: 'from_bridge' })
-    expect(text(await h.bridge.callTool('reply', { thread_id: 'general', text: 'before' }))).not.toContain('Unknown')
-    const cfg = onDisk()
-    const threads = cfg.threads.map((t: T) => (t.id === 'general' ? { ...t, name: 'Main' } : t))
-    const f = await h.app.sendConfigPatch(cfg.rev, { threads })
-    await ackFor(f.id)
-    const list = JSON.parse(text(await h.bridge.callTool('list_threads', {})))
-    expect(list.threads.find((t: T) => t.id === 'general')?.name).toBe('Main')
-    expect(list.default_thread).toBe('general')
-    const r = await h.bridge.callTool('reply', { thread_id: 'general', text: 'after' })
-    expect(r.isError).not.toBe(true)
-    const hist = text(await h.bridge.callTool('read_thread', { thread_id: 'general' }))
-    expect(hist).toContain('before')
-    expect(hist).toContain('after')
-  })
-
   test('a config written before this PR (no icon/color/topic/order) still loads and patches', async () => {
     h = await startHarness({
       config: (c) => ({

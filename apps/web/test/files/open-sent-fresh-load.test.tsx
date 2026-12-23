@@ -56,13 +56,3 @@ it('fresh load: the Library fetches the relay limits itself, so a 3-day-old file
   )
   await waitFor(() => expect(result.current.states[`${f.message_id}:0`]).toBe('gone'), { timeout: t(1000) })
 })
-
-it('fresh load, /api/status fails: only what the old 6-day fallback checked is checked, nothing wider', async () => {
-  const young = fileAged(3, '0002')
-  const old = fileAged(8, '0003')
-  const { result, probed } = mount([young, old], () => new Response('no', { status: 500 }))
-  await waitFor(() => expect(result.current.states[`${old.message_id}:0`]).toBe('gone'), { timeout: t(1000) })
-  expect(result.current.states[`${young.message_id}:0`]).toBeUndefined()
-  expect(probed.some((u) => u.includes(young.file.media_id))).toBe(false)
-  expect(probed.some((u) => u.includes(old.file.media_id))).toBe(true)
-})

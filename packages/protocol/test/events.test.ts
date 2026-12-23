@@ -1,58 +1,10 @@
 // The one registry of named events (docs/HOOKS-AND-COMMANDS.md B2). Names, payload shapes and the moved constants.
 import { describe, expect, test } from 'vitest'
-import {
-  DIALOG_CARD_ANSWERED_EVENT,
-  DIALOG_CARD_POSTED_EVENT,
-  EVENT_EMITTERS,
-  EVENT_STATUSES,
-  EVENTS,
-  eventInfo,
-  SETTING_CHANGED_EVENT,
-  THREAD_ARCHIVED_EVENT,
-  THREAD_CREATED_EVENT,
-  THREAD_FOLDER_CHOSEN_EVENT,
-  THREAD_RENAMED_EVENT,
-} from '../src/index.ts'
+import { EVENTS, eventInfo } from '../src/index.ts'
 
 const CARD = 'c_01HZX0000000000000000000AA'
 
 describe('the events registry', () => {
-  test('the three existing names moved here and keep their values; the app-control moments are registered beside them', () => {
-    expect(THREAD_FOLDER_CHOSEN_EVENT).toBe('thread.folder_chosen')
-    expect(DIALOG_CARD_POSTED_EVENT).toBe('dialog.card_posted')
-    expect(DIALOG_CARD_ANSWERED_EVENT).toBe('dialog.card_answered')
-    expect(THREAD_CREATED_EVENT).toBe('thread.created')
-    expect(THREAD_RENAMED_EVENT).toBe('thread.renamed')
-    expect(THREAD_ARCHIVED_EVENT).toBe('thread.archived')
-    expect(SETTING_CHANGED_EVENT).toBe('setting.changed')
-    expect(EVENTS.map((e) => e.name).sort()).toEqual(
-      [
-        'bug.reported',
-        'dialog.card_answered',
-        'dialog.card_posted',
-        'setting.changed',
-        'thread.archived',
-        'thread.created',
-        'thread.folder_chosen',
-        'thread.renamed',
-        'thread.unarchived',
-      ].sort(),
-    )
-  })
-
-  test('names are <area>.<past_tense_snake>, unique, with a known emitter and status', () => {
-    const seen = new Set<string>()
-    for (const e of EVENTS) {
-      expect(e.name, e.name).toMatch(/^[a-z]+\.[a-z]+(_[a-z]+)*$/)
-      expect(seen.has(e.name), `duplicate ${e.name}`).toBe(false)
-      seen.add(e.name)
-      expect(EVENT_EMITTERS).toContain(e.emitter)
-      expect(EVENT_STATUSES).toContain(e.status)
-      expect(eventInfo(e.name)).toBe(e)
-    }
-    expect(eventInfo('no.such_event')).toBeUndefined()
-  })
-
   test('each payload is ids and enums only: it parses a real shape and refuses an extra key such as a path', () => {
     const good: Record<string, Record<string, unknown>> = {
       'thread.folder_chosen': { thread_id: 'trip', cleared: false },

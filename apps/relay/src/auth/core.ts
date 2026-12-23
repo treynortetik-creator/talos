@@ -69,12 +69,16 @@ export type TrustedKey = { keyId: string; publicKeyB64: string }
 export const DEVICE_USE_INTERVAL_MS = 5 * 60_000
 /** After a failed last-used write, that device is not tried again (or logged again) for this long. */
 export const DEVICE_USE_RETRY_MS = 60_000
+/** The same failed session bookkeeping is logged at most this often, not once per request. */
+const SESSION_WRITE_LOG_MS = 60_000
 
 export class AuthCore {
   /** When this process last wrote each device's last-used time, so a busy socket does not ask the database every frame. */
   private deviceUseSeen = new Map<string, number>()
   /** When each device's last-used write last failed, so a broken database is logged and retried once a minute, not per frame. */
   private deviceUseFailed = new Map<string, number>()
+  /** When each kind of failed session bookkeeping was last logged, by its message. */
+  private sessionWriteLogged = new Map<string, number>()
   readonly db: Database.Database
   private readonly ttlMs: number
   private readonly idleMs: number
@@ -376,7 +380,30 @@ export class AuthCore {
     return token
   }
 
-  /** Valid, unexpired, not idle past SESSION_IDLE_DAYS. Slides the SESSION_TTL_DAYS expiry forward. */
+  /**
+   * Runs a write that only keeps a session's record tidy. A failure (a full disk) is logged and answered with false, never
+   * thrown. Only for a write the caller's yes or no does not depend on: decide who gets in from what was read, before this.
+   */
+  private sessionBookkeeping(write: () => void, failed: string): boolean {
+    try {
+      write()
+      return true
+    } catch (e) {
+      const now = this.now()
+      const last = this.sessionWriteLogged.get(failed)
+      if (last === undefined || Math.abs(now - last) >= SESSION_WRITE_LOG_MS) {
+        this.sessionWriteLogged.set(failed, now)
+        this.services.log.warn({ err: String(e) }, failed)
+      }
+      return false
+    }
+  }
+
+  /**
+   * Valid, unexpired, not idle past SESSION_IDLE_DAYS. Slides the SESSION_TTL_DAYS expiry forward. The answer comes from the
+   * stored times alone: when the relay cannot write, a live session stays good until its stored limits (it does not slide),
+   * and one past them is refused although its row is still there.
+   */
   lookupSession(token: string | null): SessionRow | null {
     if (!token || !/^[A-Za-z0-9_-]{43}$/.test(token)) return null
     const id = sha256(token)
@@ -386,14 +413,21 @@ export class AuthCore {
     if (!r) return null
     const now = this.now()
     if (now >= r.expires_at || now - r.last_seen_at > this.idleMs) {
-      this.endSessions('id = ?', [id], 'expired')
+      this.sessionBookkeeping(
+        () => this.endSessions('id = ?', [id], 'expired'),
+        'could not record that a session expired',
+      )
       return null
     }
     if (now - r.last_seen_at > 60_000) {
-      this.db
-        .prepare('update auth_sessions set last_seen_at = ?, expires_at = ? where id = ?')
-        .run(now, now + this.ttlMs, id)
-      return { id, credentialId: r.credential_id, deviceId: r.device_id, slid: true }
+      const slid = this.sessionBookkeeping(
+        () =>
+          this.db
+            .prepare('update auth_sessions set last_seen_at = ?, expires_at = ? where id = ?')
+            .run(now, now + this.ttlMs, id),
+        'could not record when a session was last used',
+      )
+      if (slid) return { id, credentialId: r.credential_id, deviceId: r.device_id, slid }
     }
     return { id, credentialId: r.credential_id, deviceId: r.device_id }
   }
@@ -426,12 +460,16 @@ export class AuthCore {
   attachDevice(sessionId: string, deviceId: string): void {
     this.db.prepare('update auth_sessions set device_id = ? where id = ?').run(deviceId, sessionId)
   }
-  /** True while the session row exists and has not expired. Does not slide the expiry. */
+  /**
+   * True while the session row exists, has not expired and is not idle past its limit. Does not slide the expiry. The idle
+   * check matters when the clean-up could not delete the row: an open socket must end with its session all the same.
+   */
   sessionExists(sessionId: string): boolean {
-    const r = this.db.prepare('select expires_at from auth_sessions where id = ?').get(sessionId) as
-      | { expires_at: number }
+    const r = this.db.prepare('select last_seen_at, expires_at from auth_sessions where id = ?').get(sessionId) as
+      | { last_seen_at: number; expires_at: number }
       | undefined
-    return Boolean(r && r.expires_at > this.now())
+    const now = this.now()
+    return Boolean(r && r.expires_at > now && now - r.last_seen_at <= this.idleMs)
   }
 
   /** Ends sessions and remembers why, in one step: the app asks (`endedReason`) when its cookie stops working. */
@@ -586,7 +624,7 @@ export class AuthCore {
 
   /**
    * Inserts a device, or re-enrolls an existing unrevoked one (an unpinned one stays unpinned; a pinned one stays pinned).
-   * Returns how many sessions a change of passkey ended.
+   * A change of passkey also drops the device's web push addresses. Returns how many sessions it ended.
    */
   upsertDevice(d: {
     id: string
@@ -609,7 +647,12 @@ export class AuthCore {
              binding = excluded.binding, code_id = excluded.code_id, pinned = auth_devices.pinned, declined = 0`,
         )
         .run(d.id, d.name, JSON.stringify(d.pubkeyJwk), d.credentialId, d.binding, d.codeId, this.now())
-      if (!old || old === d.credentialId) return 0
+      // `old` is undefined for a device seen for the first time, null for one that had no passkey (a setup code).
+      if (old === undefined || old === d.credentialId) return 0
+      // Its browser and Home Screen push addresses go: a session cookie alone can add one, so whoever stole a session may have.
+      // The app sends its own again on its next open. The iPhone app's Apple token stays: only the device key can register it.
+      this.db.prepare('delete from core_push_subs where device_id = ?').run(d.id)
+      if (old === null) return 0
       // A re-pair under a new passkey leaves the old one behind. This device's sessions that carry it end either way. The
       // passkey itself, and its other sessions, go once no other unrevoked device uses it: one still waiting for the Mac's y
       // counts, one the Mac declined does not (declineDevice marks it).
@@ -686,24 +729,33 @@ export class AuthCore {
           "update auth_session_ends set reason = 'revoked' where reason in ('expired', 'signed_in_again') and device_id = ?",
         )
         .run(id)
-      if (d.credentialId) {
-        const { n } = this.db
-          .prepare(
-            'select count(*) as n from auth_devices where credential_id = ? and (pinned = 1 or ever_pinned = 1) and revoked = 0',
-          )
-          .get(d.credentialId) as { n: number }
-        if (n === 0) {
-          this.db.prepare('delete from auth_credentials where credential_id = ?').run(d.credentialId)
-          this.endSessions('credential_id = ?', [d.credentialId], 'revoked')
-          this.db
-            .prepare(
-              "update auth_session_ends set reason = 'revoked' where reason in ('expired', 'signed_in_again') and credential_id = ?",
-            )
-            .run(d.credentialId)
-        }
-      }
+      if (d.credentialId) this.dropUnpairedPasskey(d.credentialId)
     })()
     return true
+  }
+
+  /**
+   * Deletes a passkey and ends its sessions, unless an unrevoked device that is pinned, or once was, still uses it. Part of
+   * every revoke; device/verify also calls it for the passkey a device was moving to when the owner revoked it. Returns how
+   * many sessions it ended.
+   */
+  dropUnpairedPasskey(credentialId: string): number {
+    return this.db.transaction(() => {
+      const { n } = this.db
+        .prepare(
+          'select count(*) as n from auth_devices where credential_id = ? and (pinned = 1 or ever_pinned = 1) and revoked = 0',
+        )
+        .get(credentialId) as { n: number }
+      if (n > 0) return 0
+      this.db.prepare('delete from auth_credentials where credential_id = ?').run(credentialId)
+      const ended = this.endSessions('credential_id = ?', [credentialId], 'revoked')
+      this.db
+        .prepare(
+          "update auth_session_ends set reason = 'revoked' where reason in ('expired', 'signed_in_again') and credential_id = ?",
+        )
+        .run(credentialId)
+      return ended
+    })()
   }
 
   /**
@@ -720,6 +772,11 @@ export class AuthCore {
       if (r.changes === 0) return 0
       return this.endSessions('device_id = ? and id != ?', [id, keepSessionId ?? ''], 'replaced')
     })()
+  }
+
+  /** Ends every session of this device but the one given. Returns how many ended. */
+  endOtherDeviceSessions(id: string, keepSessionId: string): number {
+    return this.endSessions('device_id = ? and id != ?', [id, keepSessionId], 'replaced')
   }
 
   /** True when another pinned (or once-pinned), unrevoked device uses the same passkey, so revoking this one leaves that passkey valid. */

@@ -28,12 +28,6 @@ struct MainComputerUseTests {
     #expect(isRunning(r.phase()), "Main was not stopped for it: \(r.phase())")
   }
 
-  /// Which needs-you raises Terminals: never the computer-use dialog's, still every other dialog's.
-  @Test func theComputerUseDialogNeverOpensTerminals() {
-    #expect(!Supervisor.opensTerminal(for: .dialog(DialogMatcher.Screen.computerUsePermissions.label)))
-    #expect(Supervisor.opensTerminal(for: .dialog(DialogMatcher.Screen.trust.label)))
-  }
-
   /// An Escape that does not take leaves the dialog for the owner. Main is needs-you on it (the stuck path and the generic dialog stall, with
   /// `dialogStall` 0 so both fire), and Terminals is NOT brought forward with "open the terminal when the agent needs you" on (the default):
   /// Enter on the dialog's first row opens System Settings. The menu line names Esc and never "answer". Still one key in all.

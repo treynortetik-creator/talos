@@ -14,6 +14,8 @@ export type Loss =
   | { path: Step[]; kind: 'altered'; raw: unknown; read: unknown }
   /** The parse kept only some items of a list of plain values (a newer peer's id). Written back with the new list, in raw order. */
   | { path: Step[]; kind: 'extras'; raw: unknown[]; read: unknown[] }
+  /** The parse skipped some entries of a list of objects (KEPT_ENTRY_LISTS). They stay in the file when the list is changed. */
+  | { path: Step[]; kind: 'entries'; raw: unknown[]; read: unknown[] }
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 const idOf = (v: unknown) => (isObj(v) && typeof v.id === 'string' ? v.id : undefined)
@@ -29,6 +31,12 @@ function byUniqueId(a: unknown[]): boolean {
 /** Lists the schema filters item by item (it drops ids it does not know), so an empty read still means "all dropped". */
 const FILTERED_LISTS = ['work.enabled']
 
+/**
+ * Lists of objects the schema reads entry by entry, skipping the ones it cannot read (#2018). The consent lists that read the same way
+ * (`always_allow_tools`, `peers`) are left out on purpose: an entry skipped there only means "ask again" or "not linked".
+ */
+const KEPT_ENTRY_LISTS = ['library_pins']
+
 /** Everything in `raw` that `read` (the parse of `raw`) lost or changed. */
 export function lossesOf(raw: unknown, read: unknown, path: Step[] = []): Loss[] {
   if (isObj(raw) && isObj(read)) {
@@ -39,6 +47,8 @@ export function lossesOf(raw: unknown, read: unknown, path: Step[] = []): Loss[]
     )
   }
   if (Array.isArray(raw) && Array.isArray(read)) {
+    if (KEPT_ENTRY_LISTS.includes(path.join('.')))
+      return isDeepStrictEqual(raw, read) ? [] : [{ path, kind: 'entries', raw, read }]
     if (byUniqueId(raw) && byUniqueId(read)) {
       return raw.flatMap((el) => {
         const id = idOf(el) as string
@@ -113,6 +123,35 @@ function child(node: unknown, s: Step): { found: boolean; value?: unknown } {
   return hit === undefined ? { found: false } : { found: true, value: hit }
 }
 
+/**
+ * The changed list `now` with what the parse of `raw` lost: the keys it dropped from an entry go back into that entry, and the entries
+ * it skipped go after the ones it read, so they never push a readable one out. A list the write did not touch is `raw` as it was. A
+ * skipped entry goes when the write added or removed an entry with its id: that was the owner's decision about the same thing.
+ */
+function withSkippedEntries(now: unknown[], raw: unknown[], read: unknown[]): unknown[] {
+  if (isDeepStrictEqual(now, read)) return structuredClone(raw)
+  const byId = (list: unknown[], id: string | undefined) =>
+    id === undefined ? undefined : list.find((x) => idOf(x) === id)
+  // the raw entry each read one came from: the first with its id that holds every value that was read
+  const sources = new Map<unknown, unknown>()
+  for (const r of read) {
+    const from = raw.find(
+      (x) => isObj(x) && isObj(r) && idOf(x) === idOf(r) && Object.keys(r).every((k) => isDeepStrictEqual(x[k], r[k])),
+    )
+    if (from !== undefined) sources.set(r, from)
+  }
+  const kept = now.map((item) => {
+    const was = byId(read, idOf(item))
+    const from = sources.get(was)
+    return from === undefined ? item : restoreLosses(item, lossesOf(from, was))
+  })
+  const used = new Set(sources.values())
+  const skipped = raw.filter(
+    (x) => !used.has(x) && (byId(read, idOf(x)) === undefined) === (byId(now, idOf(x)) === undefined),
+  )
+  return [...kept, ...structuredClone(skipped)]
+}
+
 /** True when it put something back. */
 function put(node: unknown, path: Step[], loss: Loss): boolean {
   const [head, ...rest] = path
@@ -134,6 +173,12 @@ function put(node: unknown, path: Step[], loss: Loss): boolean {
     return true
   }
   if (!Array.isArray(now)) return false
+  if (loss.kind === 'entries') {
+    const list = withSkippedEntries(now, loss.raw, loss.read)
+    if (isDeepStrictEqual(list, now)) return false
+    node[head] = list
+    return true
+  }
   // raw order: what this write kept, the items the parse dropped, then what this write added
   const out: unknown[] = []
   for (const item of loss.raw) if (!has(loss.read, item) || has(now, item)) out.push(structuredClone(item))

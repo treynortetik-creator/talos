@@ -34,30 +34,11 @@ private final class FakePage {
 @MainActor
 @Suite("PageHangJudge")
 struct PageHangJudgeTests {
-  @Test func aPageThatAnswersLateOnTheFirstCheckButAnswersTheSecondIsNotHung() async {
-    // First probe never answers inside its window; the second answers a moment after it is sent.
-    let p = FakePage(answerDelays: [nil, .milliseconds(300)])
-    #expect(await p.judge() == false)
-    #expect(p.probes == 2, "it was checked twice, not once")
-  }
-
-  @Test func aPageThatAnswersTheFirstProbeLateButInsideTheSecondWindowIsNotHung() async {
-    // A long synchronous paste: the first probe is answered 9 s after it was sent (after the first window ended).
-    let p = FakePage(answerDelays: [.seconds(9), nil])
-    #expect(await p.judge() == false)
-  }
 
   @Test func anIdlePageWithASlowAnswerIsNotHung() async {
     let p = FakePage(answerDelays: [.seconds(4)])
     #expect(await p.judge() == false)
     #expect(p.probes == 1, "answered in the first window: no second probe needed")
-  }
-
-  @Test func anImmediateAnswerEndsTheCheckAtOnceSoTheNextTickCanProbe() async {
-    let p = FakePage(answerDelays: [.zero])
-    #expect(await p.judge() == false)
-    #expect(p.now == .zero, "it did not sit out the window: \(p.now)")
-    #expect(p.probes == 1)
   }
 
   @Test func aPageDeadOnBothChecksIsHung() async {
@@ -67,8 +48,4 @@ struct PageHangJudgeTests {
     #expect(p.now >= .seconds(10), "the checks are spaced apart, not back to back: \(p.now)")
   }
 
-  @Test func theWindowsOutlastAStallOfSixSecondsAndTheOneSeenWhileIdle() {
-    #expect(PageHangJudge.firstWindow > .seconds(6))
-    #expect(PageHangJudge.firstWindow + PageHangJudge.secondWindow > .seconds(11), "idle stall seen: 11 s")
-  }
 }

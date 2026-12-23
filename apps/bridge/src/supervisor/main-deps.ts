@@ -1,8 +1,10 @@
 // What MainSupervisor (main.ts) is given: the host, the clock, the settings and every outside effect, so tests can stand in for each.
+
 import type { MainLaunchConfig, MainStatus, PtyHost } from '@talos-app/protocol'
 import type { ExpiryLine } from '../sdk-thread/auth-expiry.ts'
 import type { ConnectFn } from './api-reach.ts'
 import type { MacMainHost } from './main-mac-host.ts'
+import type { MainSignInNeed } from './main-sign-in-need.ts'
 import type { MainStateExtras } from './main-state.ts'
 import type { MainEvent } from './notices.ts'
 import type { ProcIdentity } from './proc.ts'
@@ -43,6 +45,8 @@ export type MainDeps = {
   reachConnect?: ConnectFn
   /** Main (SDK) read `authentication_failed`: the line the owner is to be told, or null (sdk-thread/auth-expiry.ts). */
   authExpired?: () => ExpiryLine | null
+  /** Main (SDK) needs a sign-in, as the status file says it (main-sign-in-need.ts). */
+  signInNeed?: MainSignInNeed
   /** Who else holds Telegram, the bridge or the Talos channel (takeover.ts), given our own process groups; none = []. */
   takeover?: (ourPgids: Set<number>, mainEnv: Record<string, string>) => Promise<Blocker[]>
   /** `claude agents --json` with Main's environment; null when it could not be read. */

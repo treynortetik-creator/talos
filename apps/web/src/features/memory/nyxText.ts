@@ -20,6 +20,8 @@ export const NYX_TEXT = {
   agentsIntro:
     "Adds Nyx's two read tools, search and open, to the agent. It can read what you can read, and nothing else.",
   agentsOldMac: 'This needs a newer Talos on your Mac.',
+  agentsMacOffline: 'Your Mac is offline. This comes back when it does.',
+  agentsNotConnected: 'This device is not connected. This comes back when it is.',
   agentsCheck: 'Check again',
   agentsSignIn: 'Sign in to Nyx to finish',
   agentState: {
@@ -47,7 +49,7 @@ export const NYX_TEXT = {
   signedInDone: 'I have signed in',
   notYet: 'Not signed in yet.',
   waiting: 'Finish signing in in the Nyx page that opened, then come back.',
-  signInLink: 'Open the Nyx sign-in page',
+  signInLink: 'Open the page again',
   signOut: 'Sign out of Nyx',
   expired: 'Your Nyx sign-in ended. Sign in again.',
   slow: 'Nyx did not answer in time, or could not be reached. Open Nyx still works.',

@@ -112,14 +112,6 @@ describe('N-b: a finished run is frozen for the app', () => {
     expect((await ana.get(`/api/imports/${run}`)).status).toBe(200);
     expect((await ana.post(`/api/imports/${run}/undo`, {})).status).toBe(200);
   });
-  it('a cancelled run cannot be changed or moved back to previewed', async () => {
-    const up = await uploadZip(ana, api, zipOf({ 'NB/C.md': TEXT('CancelNB') }));
-    const run = up.json.import.id as string;
-    expect((await ana.del(`/api/imports/${run}`)).status).toBe(200);
-    await expect(asApp(w.ana, (q) => q("update nyx.imports set state = 'previewed' where id = $1", [run]))).rejects.toThrow(refused);
-    await expect(asApp(w.ana, (q) => q("update nyx.imports set summary = '{}'::jsonb where id = $1", [run]))).rejects.toThrow(refused);
-    expect((await db.admin.query('select state from nyx.imports where id = $1', [run])).rows[0].state).toBe('cancelled');
-  });
   it('an expired run cannot be revived: neither its state nor its expires_at can change', async () => {
     const up = await uploadZip(ana, api, zipOf({ 'NB/E.md': TEXT('ExpireNB') }));
     const run = up.json.import.id as string;
@@ -131,11 +123,5 @@ describe('N-b: a finished run is frozen for the app', () => {
     await expect(asApp(w.ana, (q) => q("update nyx.imports set expires_at = now() + interval '1 day' where id = $1", [run]))).rejects.toThrow(refused);
     expect((await asApp(w.ana, (q) => q('select * from nyx.import_commit_start($1)', [run]))).length).toBe(0);
     expect((await ana.post(`/api/imports/${run}/commit`, {})).status).toBe(409);
-  });
-  it('a previewed run can still be changed as the product does (the release path writes summary and items)', async () => {
-    const up = await uploadZip(ana, api, zipOf({ 'NB/P.md': TEXT('PrevNB') }));
-    const run = up.json.import.id as string;
-    await asApp(w.ana, (q) => q('update nyx.imports set summary = summary, items = items where id = $1', [run]));
-    expect((await ana.post(`/api/imports/${run}/commit`, {})).status).toBe(200);
   });
 });

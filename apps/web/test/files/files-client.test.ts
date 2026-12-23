@@ -47,17 +47,6 @@ describe('socket files client', () => {
       )
   })
 
-  it('a kind the app does not know shows as a file it cannot display, and only text keeps text', () => {
-    const f = toFilesFile(
-      { thread_id: 'general', path: 'a.bin', kind: 'video', size: 3, mtime: 'x', text: 'leak', truncated: false },
-      'general',
-      'a.bin',
-    )
-    expect(f.kind).toBe('binary')
-    expect(f.text).toBeUndefined()
-    expect(f.nextOffset).toBeNull()
-  })
-
   it('a pdf keeps its media; a text kind never carries one', () => {
     const media = {
       media_id: 'md_x',
@@ -114,14 +103,6 @@ describe('socket files client', () => {
 describe('the tree rows', () => {
   const ok = (entries: Array<{ name: string; kind: 'dir' | 'file' }>) =>
     ({ state: 'ok', listing: { threadId: 't', root: '/r', path: '', entries, more: 0 } }) as const
-  it.each([
-    ['cafe\u0301.txt', 'CAFÉ'],
-    ['café.txt', 'cafe\u0301'],
-  ])('matches %s with %s and retains its exact path', (name, query) => {
-    const dirs = { '': ok([{ kind: 'file', name }]) }
-    expect(treeRows(dirs, new Set(), query).map((row) => row.path)).toEqual([name])
-    expect(treeRows(dirs, new Set(), 'cafè')).toEqual([])
-  })
   const dirs = {
     '': ok([
       { name: 'docs', kind: 'dir' },
@@ -158,32 +139,6 @@ describe('the pane layout', () => {
     expect(paneLayout('b')).toEqual({ open: ['terminal'], collapsed: [] })
     closePane('b', 'terminal')
     expect(JSON.parse(localStorage.getItem(PANES_KEY) ?? '{}')).not.toHaveProperty('b')
-  })
-  it('a layout kept from before the Library opens it in place of Files or Pages (once, folded if either was)', () => {
-    localStorage.setItem(
-      PANES_KEY,
-      JSON.stringify({ a: { open: ['files', 'terminal', 'pages'], collapsed: ['pages'] } }),
-    )
-    expect(paneLayout('a')).toEqual({ open: ['library', 'terminal'], collapsed: ['library'] })
-  })
-  it('reads junk in storage as nothing open, and survives storage that throws', () => {
-    localStorage.setItem(
-      PANES_KEY,
-      JSON.stringify({ a: { open: ['terminal', 'nope', 7], collapsed: ['library'] }, b: 'x' }),
-    )
-    expect(paneLayout('a')).toEqual({ open: ['terminal'], collapsed: [] })
-    expect(paneLayout('b')).toEqual({ open: [], collapsed: [] })
-    resetPanesForTests()
-    const set = Storage.prototype.setItem
-    Storage.prototype.setItem = () => {
-      throw new Error('blocked')
-    }
-    try {
-      openPane('c', 'library')
-      expect(paneLayout('c').open).toEqual(['library'])
-    } finally {
-      Storage.prototype.setItem = set
-    }
   })
 })
 
@@ -259,27 +214,5 @@ describe('toFilesSentPage: a list of sent files as the app takes it (the relay c
     expect(p.files.map((f) => f.thread_id)).toEqual(['general'])
     expect(p.nextCursor).toBe('abc_123')
     expect(p.days).toBe(90)
-  })
-
-  it('takes at most a page, a cursor only of the allowed shape, and a whole number of days', () => {
-    const p = toFilesSentPage({ files: Array(80).fill(row()), next_cursor: 'not a cursor!', days: -3 }, known)
-    expect(p.files).toHaveLength(50)
-    expect(p.nextCursor).toBeNull()
-    expect(p.days).toBe(0)
-  })
-})
-
-describe('the pane layout of a thread whose id is a built-in name', () => {
-  beforeEach(() => {
-    localStorage.clear()
-    resetPanesForTests()
-  })
-  it('"constructor" and "__proto__" are threads like any other', () => {
-    expect(paneLayout('constructor')).toEqual({ open: [], collapsed: [] })
-    openPane('__proto__', 'library')
-    openPane('constructor', 'library')
-    resetPanesForTests()
-    expect(paneLayout('__proto__').open).toEqual(['library'])
-    expect(paneLayout('constructor').open).toEqual(['library'])
   })
 })

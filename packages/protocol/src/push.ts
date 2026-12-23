@@ -3,6 +3,7 @@ import { payloadHash } from './canonical.ts'
 import { CardId, DeviceId, IsoTs, ThreadId } from './ids.ts'
 import { bindingFrom, type CardT, cardExpiryMs } from './models.ts'
 import { clipUnits } from './untrusted.ts'
+import { mainWaitThreadId, threadsWaitingWithoutCard, type WaitingThreadsInput } from './waiting-threads.ts'
 
 // The action identifiers already understood by the phone.
 export const CARD_PUSH_ACTIONS = { approve: 'TALOS_ACT_APPROVE', reply: 'TALOS_ACT_REPLY' } as const
@@ -50,6 +51,7 @@ export type PushTemplate =
   // Relay-sent: the relay told the phone a notification button worked, then the Mac refused it.
   | 'action_failed' // A tap on a notification did not go through
   | 'messages_waiting' // Messages for {agent}'s Mac will be dropped soon
+  | 'pairing_waiting' // The same warning for messages the Mac cannot take until their device is paired with it (receipt `waiting`)
   // Never-miss (owner calls O2, O7): both are fixed text. Neither can carry a title, a name or a message.
   | 'card_expiring' // A card in {thread} is about to expire (sent once, about an hour before). A needs-you push for per-thread rules.
   | 'quiet_summary' // What the quiet window held back: "3 replies, 1 card waiting". Counts only.
@@ -96,6 +98,7 @@ const PUSH_TEMPLATE_FLAGS: Record<PushTemplate, true> = {
   disk_low: true,
   action_failed: true,
   messages_waiting: true,
+  pairing_waiting: true,
   card_expiring: true,
   quiet_summary: true,
   session_waiting: true,
@@ -255,11 +258,15 @@ function isFullCard(c: BadgeCard): c is CardT {
   return typeof x.payload_hash === 'string' && Array.isArray(x.fields) && Array.isArray(x.attachments)
 }
 /** The slice of a thread the app badge looks at. */
-export type BadgeThread = { id: string; archived?: boolean; notify?: string }
+export type BadgeThread = { id: string; archived?: boolean; notify?: string; kind?: string }
 
 /**
  * The number on the app icon, on the relay (in each push) and on the phone and web app (between pushes). One function so
- * they cannot disagree: open (pending, unexpired) cards plus unread messages. Unread leaves out archived threads and threads
+ * they cannot disagree: open (pending, unexpired) cards, plus the threads that wait on the owner without a card (Home's rule,
+ * `threadsWaitingWithoutCard`), plus unread messages. A waiting thread is one thing to do: it counts 1 and its unread is not
+ * added while it waits. Like a card it counts whatever its notify setting. What the owner snoozed on Home still counts, cards
+ * and threads alike: a snooze is kept on that device only, so the relay cannot see it, and the app must give the relay's
+ * number or the icon would jump at each push. Unread leaves out archived threads and threads
  * whose notifications are off. An open card counts whatever its thread's notify setting, because it waits on the owner; only a
  * card altered on the way is left out, as Needs you does. (A card pushed from an archived thread
  * must count.) (Owner call O21. To go back to open
@@ -270,16 +277,21 @@ export function badgeCount(
     cards: ReadonlyArray<BadgeCard>
     unread: Readonly<Record<string, number>>
     threads: ReadonlyArray<BadgeThread>
-  },
+  } & Pick<WaitingThreadsInput, 'statuses' | 'workers' | 'mac_online' | 'default_thread'>,
   nowMs: number,
 ): number {
   const quiet = new Set(s.threads.filter((t) => t.archived === true || t.notify === 'off').map((t) => t.id))
   const cards = s.cards.filter(
     (c) => c.state === 'pending' && cardExpiryMs(c) > nowMs && !(isFullCard(c) && isAlteredCard(c)),
   ).length
+  const waiting = threadsWaitingWithoutCard(s, nowMs)
+  // an altered card is not counted above, so it must not cover Main's wait either (Home shows that wait)
+  const unaltered = s.cards.filter((c) => !(isFullCard(c) && isAlteredCard(c)))
+  const main = mainWaitThreadId({ ...s, cards: unaltered }, nowMs) // Main's own wait is one more thing to do, on the thread Main answers in (Home's row, #2165)
+  if (main) waiting.add(main)
   let unread = 0
-  for (const [id, n] of Object.entries(s.unread)) if (!quiet.has(id) && n > 0) unread += n
-  return cards + unread
+  for (const [id, n] of Object.entries(s.unread)) if (!quiet.has(id) && !waiting.has(id) && n > 0) unread += n
+  return cards + waiting.size + unread
 }
 
 const MESSAGES_WAITING_ROOM = 80 - 'Your messages have not reached  yet. Wake its Mac today.'.length
@@ -323,6 +335,10 @@ export function buildPushPayload(intent: PushIntent, config: PushConfig, openOnl
       body: `Your messages have not reached ${fitName(agent, MESSAGES_WAITING_ROOM)} yet. Wake its Mac today.`,
       kind: 'system',
     },
+    pairing_waiting: {
+      body: 'Messages are waiting for a device to be paired with your Mac. Pair it today.',
+      kind: 'system',
+    },
     card_expiring: { body: `A card in ${thread} expires soon`, kind: 'card' },
     quiet_summary: { body: quietSummaryBody(intent.replies, intent.cards), kind: 'digest' },
     session_waiting: {
@@ -339,6 +355,7 @@ export function buildPushPayload(intent: PushIntent, config: PushConfig, openOnl
   if (intent.template === 'schedule_failed' || intent.template === 'scheduler_stuck') navigate = '/schedules'
   else if ((HEALTH_TEMPLATES as readonly string[]).includes(intent.template)) navigate = '/settings/health'
   else if (intent.template === 'messages_waiting') navigate = '/settings/health'
+  else if (intent.template === 'pairing_waiting') navigate = '/settings/account#devices'
   else if (intent.template === 'quiet_summary') navigate = '/'
   else if (intent.template === 'session_waiting' && n > 1) navigate = '/'
   else if (entry.kind === 'digest') navigate = '/t/inbox'
@@ -380,7 +397,7 @@ export const APNS_ENVS = ['sandbox', 'production'] as const
 export type ApnsEnvT = (typeof APNS_ENVS)[number]
 /** A device token as the shell reports it: lowercase hex, 32 bytes today (Apple may lengthen it). */
 export const ApnsToken = z.string().regex(/^[0-9a-f]{64,200}$/)
-/** A signed registration may be at most this far from the relay's clock (and a nonce is remembered this long). */
+/** A signed registration may be at most this far from the relay's clock (its nonce is remembered twice as long: `burnNonce` in the relay). */
 export const APNS_REGISTRATION_SKEW_MS = 120_000
 
 /**

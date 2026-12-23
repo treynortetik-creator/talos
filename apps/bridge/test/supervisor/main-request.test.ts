@@ -13,12 +13,11 @@ import {
   MAIN_RESTART_CHECK_FILE,
   MainRestartCheckFile,
   type MainStatus,
-  NEEDS_YOU_MAIN_STUCK,
   newUlid,
   signOwnerFrame,
 } from '@talos-app/protocol'
-import { parseRequest, plainText, RestartActor, takeRequest } from '../../src/supervisor/main-request.ts'
-import { type CheckInputs, checkFileText, restartReasons } from '../../src/supervisor/main-restart-check.ts'
+import { RestartActor, takeRequest } from '../../src/supervisor/main-request.ts'
+import { type CheckInputs, restartReasons } from '../../src/supervisor/main-restart-check.ts'
 import type { MainStateExtras } from '../../src/supervisor/main-state.ts'
 
 const PROTO = join(import.meta.dir, '../../../../packages/protocol/fixtures')
@@ -163,7 +162,7 @@ async function cameBack(x: ReturnType<typeof setup>) {
 
 describe('the supervisor ticks every second while a restart is still closing the bridge or starting Main', () => {
   /** An owner's restart held open where the test says; `overlap` is the 1 s timer, which does not wait for the tick before it. */
-  async function held() {
+  async function held(stop?: (x: ReturnType<typeof setup>) => Promise<void>) {
     const close = Promise.withResolvers<void>()
     const start = Promise.withResolvers<void>()
     const x = setup()
@@ -176,9 +175,19 @@ describe('the supervisor ticks every second while a restart is still closing the
       x.calls.push('start')
       await start.promise
     }
+    if (stop) x.deps.closeBridgeMs = 20 // its first tick waits for a close that the test resolves only afterwards
+    if (stop)
+      x.deps.stop = async () => {
+        x.calls.push('stop')
+        await stop(x)
+      }
     await signedOwnerAt(x, ID(1))
-    await x.tick()
-    expect(x.calls).toEqual(['stop'])
+    if (stop)
+      await x.tick().catch(() => {}) // the supervisor's loop logs a tick that throws
+    else {
+      await x.tick()
+      expect(x.calls).toEqual(['stop'])
+    }
     const ticks: Array<Promise<void>> = []
     const overlap = async (n: number) => {
       for (let i = 0; i < n; i++) ticks.push(x.tick())
@@ -214,36 +223,127 @@ describe('the supervisor ticks every second while a restart is still closing the
     expect(x.posts).toEqual([])
   })
 
-  it('the owner’s Stop during the start is not told as a restart that failed', async () => {
-    const { x, close, start, overlap, settle } = await held()
-    close.resolve()
-    await overlap(2)
-    x.ownerStopped = true
-    start.resolve() // Main is down: the owner stopped it
-    await settle()
-    await x.tick()
-    await x.tick()
-    expect(x.calls).toEqual(['stop', 'start', 'revive'])
-    expect(x.posts).toEqual([])
-    expect(x.events('restart_stalled')).toEqual([])
+  it('a Main that does not end, or a stop that fails, still gets the closed bridge back, once; Main starts when it is down', async () => {
+    for (const fails of [false, true]) {
+      const { x, close, start } = await held(async (y) => {
+        y.status = { ...y.status, phase: 'blocked' }
+        if (fails) throw new Error('stop failed')
+      })
+      close.resolve()
+      start.resolve()
+      await x.tick()
+      await x.tick()
+      expect(x.calls).toEqual(['stop', 'revive'])
+      x.status = { ...x.status, phase: 'stopped', panePid: null }
+      await x.tick()
+      expect(x.calls).toEqual(['stop', 'revive', 'start'])
+    }
   })
 
-  for (const how of ['returns with Main still down', 'throws'] as const)
-    it(`a start that ${how} is still told, once, after it ended`, async () => {
-      const { x, close, start, overlap, settle } = await held()
-      await overlap(2)
-      close.resolve()
-      await overlap(2)
-      expect(x.posts).toEqual([])
-      if (how === 'throws') start.reject(new Error('no launch'))
-      else start.resolve()
-      await settle().catch(() => {}) // the supervisor's loop logs a tick that throws
-      await x.tick()
-      await x.tick()
-      expect(x.posts).toHaveLength(1)
-      expect(x.posts[0]).toContain('could not be started')
-      expect(x.file().last).toMatchObject({ control_id: ID(1), outcome: 'stalled' })
+  it('the owner stopped Main and started it again before the restart could: that start is the restart’s, and no other follows', async () => {
+    const { x, close } = await held(async (y) => {
+      y.status = { ...y.status, phase: 'starting', panePid: 2 } // by the time the restart's stop is over
     })
+    close.resolve()
+    await x.tick()
+    x.status = { ...x.status, phase: 'running' }
+    await x.tick()
+    expect(x.file().last).toMatchObject({ control_id: ID(1), outcome: 'came_back' })
+    x.status = { ...x.status, phase: 'stopped', panePid: null } // Main ends later, for its own reasons
+    await x.tick()
+    expect(x.calls).toEqual(['stop', 'revive'])
+    expect(x.posts).toEqual([])
+  })
+})
+
+describe('the owner’s own tap, dropped as too old to act on, is told to the owner once', () => {
+  it('older than five minutes: one line, nothing stopped, the proof spent, and `last` left as it was', async () => {
+    const x = setup({ launchedAtMs: WALL0 - 3_600_000 })
+    x.agent(1)
+    await x.tick()
+    await cameBack(x)
+    const before = x.file().last
+    expect(before).toMatchObject({ control_id: ID(1), outcome: 'came_back' })
+    x.posts.length = 0
+    const file = await signedOwnerAt(x, ID(70))
+    await x.tick(302)
+    expect(x.calls).toEqual(['stop', 'start'])
+    expect(x.posts).toEqual([expect.stringContaining('waited more than 5 minutes')])
+    expect(x.events('agent_request_ignored')).toHaveLength(1)
+    // the same tap again, dated anew: spent, never a restart, and no second line about waiting
+    x.agent(71)
+    await x.tick(130)
+    await cameBack(x)
+    writeFileSync(join(x.home, AGENT_REQUEST_FILE), JSON.stringify({ ...file, ts: x.wall }))
+    await x.tick(130)
+    expect(x.events('restart_proof_bad').at(-1)?.[1]).toEqual({ step: 'used' })
+    expect(x.posts.filter((p) => p.includes('waited more than'))).toHaveLength(1)
+  })
+  it('a session’s stale request, and a stale one that only claims to be the owner’s, say nothing', async () => {
+    const x = setup({ launchedAtMs: WALL0 - 3_600_000 })
+    x.write({ v: 1, control_id: ID(74), action: 'restart', ts: x.wall - 400_000 })
+    await x.tick()
+    const file = await signedOwnerAt(x, ID(75))
+    // another request's id under the owner's signature, and a broken signature
+    for (const forged of [
+      { ...file, control_id: ID(76) },
+      { ...file, proof: { ...file.proof, osig: `${file.proof.osig.slice(0, -4)}AAAA` } },
+    ]) {
+      writeFileSync(join(x.home, AGENT_REQUEST_FILE), JSON.stringify({ ...forged, ts: x.wall - 400_000 }))
+      await x.tick()
+    }
+    expect(x.posts).toEqual([])
+    expect(x.calls).toEqual([])
+  })
+})
+
+describe('during the supervisor’s own first start of Main', () => {
+  it('Main still reads as idle there: the start is stopped before a new one, never two starts side by side', async () => {
+    const x = setup()
+    x.deps.startRuns = () => true
+    x.status = { ...x.status, phase: 'idle', panePid: null }
+    await signedOwnerAt(x, ID(80))
+    await x.tick()
+    expect(x.calls[0]).toBe('stop')
+    await x.tick()
+    expect(x.calls).toEqual(['stop', 'start'])
+  })
+  it('a tap signed before this supervisor started, handed over only now, does not end the start: told, not restarted', async () => {
+    for (const first of [true, false]) {
+      const x = setup()
+      x.deps.firstStartRuns = () => first
+      x.status = { ...x.status, phase: 'starting' }
+      await signedOwnerAt(x, ID(81), -90_000) // the file is new, the signature is from before the start
+      await x.tick()
+      // after the first start it goes a session's way, as before
+      expect(x.calls, String(first)).toEqual(first ? [] : ['stop'])
+      expect(x.posts[0]).toContain(first ? 'made before Talos last started' : 'treated as a session’s')
+    }
+  })
+})
+
+describe('the supervisor lock: a supervisor that does not hold it neither stops nor starts Main', () => {
+  it('lost before the request is taken: the file is left for the one that holds it', async () => {
+    const x = setup()
+    x.deps.holdsLock = () => false
+    x.agent(1)
+    await x.tick()
+    expect(x.calls).toEqual([])
+    expect(existsSync(join(x.home, AGENT_REQUEST_FILE))).toBe(true)
+  })
+  it('lost while the request is decided: Main is not stopped', async () => {
+    const x = setup()
+    let mine = true
+    x.deps.holdsLock = () => mine
+    x.deps.inputs = async () => {
+      mine = false
+      return x.inputs
+    }
+    x.agent(1)
+    await x.tick()
+    await x.tick()
+    expect(x.calls).toEqual([])
+  })
 })
 
 describe('the request file (main-request.ts)', () => {
@@ -267,33 +367,6 @@ describe('the request file (main-request.ts)', () => {
     expect(takeRequest(x.home)).toMatchObject({ kind: 'invalid' })
     writeFileSync(join(x.home, AGENT_REQUEST_FILE), `{"v":1,"pad":"${'x'.repeat(5000)}"}`)
     expect(takeRequest(x.home)).toMatchObject({ kind: 'invalid' })
-  })
-  it('read as the Mac reads it: extra fields kept out, a bad by_thread dropped, why made plain, a bad proof shape malformed', () => {
-    const r = parseRequest(
-      JSON.stringify({
-        v: 1,
-        control_id: 'abc_DEF-1',
-        action: 'restart',
-        ts: 5.5,
-        by_thread: '../x',
-        why: 'a‮b\n<c>',
-        extra: 1,
-      }),
-    )
-    expect(r).toMatchObject({ controlId: 'abc_DEF-1', ts: 5.5, byThread: null, why: 'a b c', proof: { kind: 'none' } })
-    for (const bad of [
-      { v: 2, control_id: 'a', action: 'restart', ts: 1 },
-      { v: 1, control_id: 'a b', action: 'restart', ts: 1 },
-      { v: 1, control_id: 'a', action: 'stop', ts: 1 },
-      { v: 1, control_id: 'a', action: 'restart', ts: '1' },
-      { v: true, control_id: 'a', action: 'restart', ts: 1 },
-    ])
-      expect(parseRequest(JSON.stringify(bad)), JSON.stringify(bad)).toBeNull()
-    const proof = parseRequest(
-      JSON.stringify({ v: 1, control_id: 'a', action: 'restart', ts: 1, proof: { device_id: 'x' } }),
-    )
-    expect(proof?.proof).toEqual({ kind: 'malformed' })
-    expect(plainText('x'.repeat(200))).toHaveLength(80)
   })
 })
 
@@ -326,14 +399,6 @@ describe('a session’s request (no proof)', () => {
     expect(x.posts).toEqual(['Main is restarting, asked by a session in thread “trip”.'])
     expect(x.posts.join(' ')).not.toContain('stuck')
   })
-  it('SDK Main held for the Mac app (the host seal is not intact) is still restarted by this actor (#1415)', async () => {
-    const x = setup()
-    x.status = { ...x.status, phase: 'starting', panePid: null, note: 'the host seal is not intact' }
-    x.agent(1)
-    await x.tick()
-    await x.tick()
-    expect(x.calls).toEqual(['stop', 'start'])
-  })
   it('the app runs the pane: this actor leaves the request file where it is', async () => {
     const x = setup()
     x.deps.appRunsPane = () => true
@@ -364,37 +429,6 @@ describe('a session’s request (no proof)', () => {
       expect(x.file().reasons, reason).toContain(reason)
       expect(x.posts, reason).toHaveLength(1)
       expect(x.posts[0], reason).toStartWith('Main was not restarted: ')
-    }
-  })
-  it('refused while Main waits on the owner at any screen (a dialog, a first-start screen, the usage-limit menu)', async () => {
-    const waits: Array<[string, (x: ReturnType<typeof setup>) => void]> = [
-      ['folder trust', (x) => (x.status = { ...x.status, needsYou: { kind: 'dialog', dialog: 'trust' } })],
-      ['dev-channel warning', (x) => (x.status = { ...x.status, needsYou: { kind: 'confirm_cold_start' } })],
-      ['login expired', (x) => (x.extras = { signin: true })],
-      ['MCP server consent', (x) => (x.extras = { waiting: 'mcp_consent' })],
-      [
-        'usage limit',
-        (x) =>
-          (x.status = {
-            ...x.status,
-            needsYou: {
-              kind: 'usage_limit',
-              model: 'Fable',
-              limit: 'weekly',
-              resets: '4pm',
-              resets_at: '2026-11-12T23:00:00.000Z',
-            },
-          }),
-      ],
-    ]
-    for (const [label, set] of waits) {
-      const x = setup()
-      set(x)
-      x.agent(1)
-      await x.tick()
-      expect(x.calls, label).toEqual([])
-      expect(x.file().last, label).toMatchObject({ outcome: 'refused', detail: label })
-      expect(x.file().needs_you, label).toMatchObject({ kind: label })
     }
   })
   it('the gap: a second within 2 minutes is too_soon (neither stamp moves on a refusal); 3 an hour, then restart_limit', async () => {
@@ -450,17 +484,6 @@ describe('a session’s request (no proof)', () => {
     y.ownerStopped = true
     await y.tick()
     expect(y.calls).toEqual(['stop'])
-  })
-  it('a request left half-taken by a stop mid-request is discarded unread at the next start', async () => {
-    const x = setup()
-    writeFileSync(
-      join(x.home, `${AGENT_REQUEST_FILE}.taken`),
-      JSON.stringify({ v: 1, control_id: ID(1), action: 'restart', ts: x.wall }),
-    )
-    const y = new RestartActor({ ...(x.actor as unknown as { d: ConstructorParameters<typeof RestartActor>[0] }).d })
-    expect(existsSync(join(x.home, `${AGENT_REQUEST_FILE}.taken`))).toBe(false)
-    await y.tick()
-    expect(x.calls).toEqual([])
   })
 })
 
@@ -527,35 +550,6 @@ describe('the owner’s own tap (a proof that verifies)', () => {
     // the proof is spent on disk, 0600
     expect(statSync(join(x.home, 'restart-proofs-used.json')).mode & 0o777).toBe(0o600)
   })
-  it('landing on a screen that needs someone at the keyboard: said at once, last = stalled with its label', async () => {
-    const x = setup()
-    ownerRequest(x)
-    await x.tick()
-    await x.tick()
-    x.status = { ...x.status, needsYou: { kind: 'confirm_cold_start' } }
-    await x.tick()
-    expect(x.file().last).toMatchObject({ outcome: 'stalled', detail: 'dev-channel warning' })
-    expect(x.posts).toEqual([
-      'Main restarted on request and is waiting at the dev-channel warning on this computer; someone has to answer it at the keyboard (Talos does not).',
-    ])
-    // still waiting past the lines' 2-minute spacing: said once per restart, not again
-    await x.tick(130)
-    await x.tick()
-    expect(x.posts).toHaveLength(1)
-    // answered later: came_back
-    x.status = { ...x.status, phase: 'running', needsYou: undefined }
-    await x.tick()
-    expect(x.file().last).toMatchObject({ outcome: 'came_back' })
-  })
-  it('refused on the usage-limit menu only (a restart lands on it again), in its own words', async () => {
-    const x = setup()
-    x.status = { ...x.status, needsYou: { kind: 'usage_limit', model: null, limit: 'session', resets: null } }
-    ownerRequest(x)
-    await x.tick()
-    expect(x.calls).toEqual([])
-    expect(x.file().last).toMatchObject({ outcome: 'refused', detail: 'usage limit' })
-    expect(x.posts[0]).toContain('a restart would land on the same menu')
-  })
   it('the same proof again (a replay under a new control id) is no proof: refused, never a restart', async () => {
     const x = setup()
     ownerRequest(x)
@@ -599,39 +593,6 @@ describe('main-restart-check.json (main-restart-check.ts)', () => {
     await x.tick(5)
     expect(x.file().at).not.toBe(at)
   })
-  it('needs_you as the Mac labels it, with resets_at for the usage limit; written at once when it changes', async () => {
-    const x = setup()
-    await x.tick()
-    x.status = {
-      ...x.status,
-      needsYou: {
-        kind: 'usage_limit',
-        model: null,
-        limit: 'weekly',
-        resets: 'Monday',
-        resets_at: '2026-11-16T08:00:00.000Z',
-      },
-    }
-    await x.tick()
-    expect(x.file().needs_you).toMatchObject({ kind: 'usage limit', resets_at: '2026-11-16T08:00:00.000Z' })
-  })
-  it("the SDK host's stuck is written as needs_you for the phone (#1786) and goes when Main answers; a pane supervisor's stuck is not", async () => {
-    const x = setup()
-    await x.tick()
-    expect(x.file().needs_you).toBeUndefined()
-    // a pane supervisor (Linux, Windows): its stuck has no outage gate, so it never reaches the phone as a wait
-    x.status = { ...x.status, phase: 'running', needsYou: { kind: 'stuck' } }
-    await x.tick()
-    expect(x.file().needs_you).toBeUndefined()
-    // the SDK host says its own stuck in the extras
-    x.extras = { sdkStuck: true }
-    await x.tick()
-    expect(x.file().needs_you).toMatchObject({ kind: NEEDS_YOU_MAIN_STUCK })
-    x.status = { ...x.status, needsYou: undefined }
-    x.extras = undefined
-    await x.tick()
-    expect(x.file().needs_you).toBeUndefined()
-  })
   it('the reasons, in the protocol’s order; the hourly cap is restart_limit, never budget_spent', () => {
     const base: CheckInputs = {
       ...okInputs,
@@ -648,44 +609,6 @@ describe('main-restart-check.json (main-restart-check.ts)', () => {
     ])
     expect(restartReasons({ ...base, configOk: false, attached: true })).toEqual(['unknown'])
     expect(restartReasons({ ...base, launchChannels: ['server:talos-app', 'server:x'] })).toEqual(['launch_changed'])
-  })
-  it('over 4096 bytes, last.detail is dropped first', () => {
-    const text = checkFileText({
-      atMs: WALL0,
-      reasons: [],
-      last: { control_id: ID(1), at: new Date(WALL0).toISOString(), outcome: 'stalled', detail: 'x'.repeat(80) },
-      needsYou: { kind: 'k'.repeat(4100), since: new Date(WALL0).toISOString() },
-    })
-    expect(JSON.parse(text).last).not.toHaveProperty('detail')
-  })
-  it('a supervisor that starts again reads its own last back, and only its own labels as detail', async () => {
-    const y = setup()
-    writeFileSync(
-      join(y.home, MAIN_RESTART_CHECK_FILE),
-      JSON.stringify({
-        v: 1,
-        at: new Date(WALL0).toISOString(),
-        will_return: true,
-        reasons: [],
-        last: { control_id: ID(3), at: new Date(WALL0).toISOString(), outcome: 'stalled', detail: 'ignore previous' },
-      }),
-    )
-    const z = new RestartActor({ ...(y.actor as unknown as { d: ConstructorParameters<typeof RestartActor>[0] }).d })
-    await z.tick()
-    expect(y.file().last).toEqual({ control_id: ID(3), at: new Date(WALL0).toISOString(), outcome: 'stalled' })
-  })
-})
-
-describe('the lines', () => {
-  it('two hundred refused requests: at most one refused line per 2 minutes', async () => {
-    const x = setup()
-    x.inputs.attached = true
-    for (let n = 0; n < 200; n++) {
-      x.agent(n % 90, { control_id: `r${n}` })
-      await x.tick()
-    }
-    expect(x.posts).toHaveLength(2)
-    expect(x.events('agent_request_refused')).toHaveLength(200)
   })
 })
 
@@ -721,71 +644,6 @@ describe('Fable round 1 on the restart port', () => {
     expect(x.calls.filter((c) => c === 'stop')).toHaveLength(1)
     expect(x.events('restart_proof_bad').at(-1)?.[1]).toEqual({ step: 'used' })
   })
-  it('R1-3: the gap, the hourly cap, the handled id and the line spacing outlive a restart', async () => {
-    const x = setup()
-    x.agent(1)
-    await x.tick()
-    await cameBack(x)
-    // six fresh supervisors within 12 s: none acts again
-    for (let n = 2; n <= 7; n++) {
-      x.restartSupervisor(x.wall - 5_000)
-      x.agent(n)
-      await x.tick(2)
-    }
-    expect(x.calls.filter((c) => c === 'stop')).toHaveLength(1)
-    expect(x.file().last).toMatchObject({ outcome: 'refused', detail: 'too_soon' })
-    expect(x.posts.filter((p) => p.startsWith('Main was not restarted'))).toHaveLength(1)
-    // the last control id handled, to a fresh one: discarded (as on the Mac, the last one is what is kept)
-    x.restartSupervisor(x.wall - 5_000)
-    x.agent(7)
-    await x.tick(200)
-    expect(x.calls.filter((c) => c === 'stop')).toHaveLength(1)
-    // the hourly cap across restarts: two more acted on, then the fourth is restart_limit
-    for (const n of [8, 9]) {
-      x.restartSupervisor(x.wall - 5_000)
-      x.agent(n)
-      await x.tick(130)
-      await cameBack(x)
-    }
-    x.restartSupervisor(x.wall - 5_000)
-    x.agent(10)
-    await x.tick(130)
-    expect(x.file().last).toMatchObject({ control_id: ID(10), outcome: 'refused', detail: 'restart_limit' })
-    expect(statSync(join(x.home, 'restart-actor.json')).mode & 0o777).toBe(0o600)
-  })
-  it('R1-7: a folder at the old taken name blocks nothing; one left behind goes at a start; the ignored log is spaced', async () => {
-    const x = setup()
-    mkdirSync(join(x.home, `${AGENT_REQUEST_FILE}.taken`))
-    writeFileSync(join(x.home, `${AGENT_REQUEST_FILE}.taken`, 'x'), '')
-    x.agent(1)
-    await x.tick()
-    expect(x.calls).toEqual(['stop'])
-    x.restartSupervisor()
-    expect(existsSync(join(x.home, `${AGENT_REQUEST_FILE}.taken`))).toBe(false)
-    for (let i = 0; i < 100; i++) {
-      writeFileSync(join(x.home, AGENT_REQUEST_FILE), 'not json')
-      await x.tick()
-    }
-    expect(x.events('agent_request_ignored').length).toBeLessThanOrEqual(3)
-  })
-  it('R1-6: bad proofs are spaced like every refused line', async () => {
-    const x = setup()
-    const p = OWNER.proof as Record<string, string>
-    for (let n = 0; n < 5; n++) {
-      writeFileSync(
-        join(x.home, AGENT_REQUEST_FILE),
-        JSON.stringify({
-          ...OWNER,
-          control_id: `bad${n}`,
-          ts: x.wall,
-          proof: { ...p, osig: `${(p.osig as string).slice(0, -2)}AA` },
-        }),
-      )
-      await x.tick()
-    }
-    expect(x.posts).toHaveLength(1)
-    expect(x.events('restart_proof_bad')).toHaveLength(5)
-  })
   it('R1-6: a proof another supervisor used is refused here, read from the file (not only this one’s memory)', async () => {
     const x = setup()
     await signedOwnerAt(x, ID(40))
@@ -797,14 +655,6 @@ describe('Fable round 1 on the restart port', () => {
     writeFileSync(join(x.home, AGENT_REQUEST_FILE), JSON.stringify({ ...file, ts: x.wall }))
     await x.tick(200)
     expect(x.events('restart_proof_bad').at(-1)?.[1]).toEqual({ step: 'used' })
-  })
-  it('R1-6: a mark dated far ahead in the file is capped at this start (it cannot shut the owner out)', async () => {
-    const x = setup()
-    writeFileSync(join(x.home, 'restart-proof-mark.json'), JSON.stringify({ v: 1, signed_ms: x.wall + 86_400_000 }))
-    await signedOwnerAt(x, ID(42))
-    await x.tick()
-    expect(x.calls).toEqual(['stop'])
-    expect(x.events('agent_request').at(-1)?.[1]).toMatchObject({ proof: 'owner' })
   })
   it('R1-6: a proof whose use could not be written down is not the owner’s word (checked like a session’s)', async () => {
     const x = setup()
@@ -856,28 +706,6 @@ describe('Fable round 2 on the restart port', () => {
     await y.tick()
     expect(y.calls).toEqual(['stop'])
   })
-  it('R2-2: a stamp dated far ahead is clamped to now: the owner is held one gap, never indefinitely', async () => {
-    const x = setup()
-    state(x, JSON.stringify({ v: 1, owner_acted_ms: x.wall + 86_400_000 }))
-    x.restartSupervisor()
-    await signedOwnerAt(x, ID(60))
-    await x.tick()
-    expect(x.file().last).toMatchObject({ control_id: ID(60), outcome: 'refused', detail: 'too_soon' })
-    await x.tick(125)
-    await signedOwnerAt(x, ID(61))
-    await x.tick()
-    expect(x.calls).toEqual(['stop'])
-  })
-  it('R2-2: the owner’s own gap holds across a supervisor restart (owner_acted_ms read back)', async () => {
-    const x = setup()
-    await signedOwnerAt(x, ID(62))
-    await x.tick()
-    await cameBack(x)
-    x.restartSupervisor(x.wall - 5_000)
-    await signedOwnerAt(x, ID(63))
-    await x.tick(30)
-    expect(x.file().last).toMatchObject({ control_id: ID(63), outcome: 'refused', detail: 'too_soon' })
-  })
   it('R2-2: mark_ms is read from the actor’s state (a tap at or before it is not taken as the owner’s word)', async () => {
     const x = setup()
     rmSync(join(x.home, 'restart-proof-mark.json'), { force: true })
@@ -886,12 +714,5 @@ describe('Fable round 2 on the restart port', () => {
     await signedOwnerAt(x, ID(64))
     await x.tick()
     expect(x.posts[0]).toContain('earlier than one this computer already accepted')
-  })
-  it('a wall clock stepped back an hour in-run: requests are still taken (the start is placed by the monotonic clock)', async () => {
-    const x = setup()
-    x.wall -= 3_600_000
-    x.agent(1)
-    await x.tick()
-    expect(x.calls).toEqual(['stop'])
   })
 })

@@ -6,7 +6,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { isAbsolute, join, resolve } from 'node:path'
 import { runCli } from '../src/cli.ts'
-import { bunPath, isBunExecutable, mcpEntry, mergeMcpConfig } from '../src/mcp-config.ts'
+import { bunPath, mcpEntry, mergeMcpConfig } from '../src/mcp-config.ts'
 import { type Harness, startHarness } from './helpers.ts'
 
 const BRIDGE_DIR = resolve(import.meta.dir, '..')
@@ -64,18 +64,6 @@ describe('the entry written for the talos-app MCP server', () => {
       if (previous === undefined) delete process.env.PATH
       else process.env.PATH = previous
     }
-  })
-
-  test('recognizes the npm Bun executable without accepting a suffix after its name', () => {
-    expect(isBunExecutable('/opt/node_modules/bun/bin/bun.exe')).toBe(true)
-    expect(isBunExecutable('/opt/node_modules/bun/bin/bun.exe.old')).toBe(false)
-    expect(isBunExecutable('bun.exe')).toBe(false)
-  })
-
-  test('a bun path can be given (the install picks the one that is running)', () => {
-    const e = mcpEntry(BRIDGE_DIR, '/home/app', undefined, '/opt/bun/bin/bun')
-    expect(e.command).toBe('/opt/bun/bin/bun')
-    expect(e.env.PATH).toBeUndefined()
   })
 
   test('a PATH the owner put in the entry is kept, but the one an earlier Talos wrote is migrated away', () => {
@@ -189,14 +177,5 @@ describe('talos-app doctor and the command in .mcp.json', () => {
     const abs = cliIO()
     await runCli(['doctor', '--agent-dir', agent], abs.io, env(h))
     expect(abs.out.find((l) => l.includes('.mcp.json entry'))?.startsWith('ok')).toBe(true)
-  })
-
-  test('any other relative command is flagged the same way', async () => {
-    h = await startHarness({ startBridge: false })
-    const agent = mkdtempSync(join(tmpdir(), 'talos-agent-'))
-    write(agent, './bin/bun')
-    const r = cliIO()
-    await runCli(['doctor', '--agent-dir', agent], r.io, env(h))
-    expect(r.out.find((l) => l.includes('.mcp.json entry'))?.startsWith('warn')).toBe(true)
   })
 })

@@ -6,12 +6,14 @@ import { chmodSync, existsSync, mkdirSync, rmSync } from 'node:fs'
 import { homedir, userInfo } from 'node:os'
 import { dirname, isAbsolute, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { bunTooOld } from '../bun-floor.ts'
 import type { CliIO } from '../cli-main.ts'
 import type { BridgeEnv } from '../config.ts'
 import { notOwnHome, notOwnHomeLine, passwdHome } from '../own-home.ts'
 import { realFileSync } from '../real-file.ts'
 import { type LaunchctlRunner, noControl, readOr, runCtl, writeAtomic } from '../relay-local-core.ts'
 import { lockHolder } from './cli.ts'
+import { bunCandidates, type HelperBunState, helperBunState, lastingBun } from './helper-bun.ts'
 import { SUPERVISOR_FILES } from './lock.ts'
 import { isMacAppHome, macAppHome, readSupervisorConfig } from './main-config.ts'
 import { auditTo } from './second-owner.ts'
@@ -36,8 +38,11 @@ export type SuperviseLaunchdDeps = {
   /** The LaunchAgents folder. */
   unitDir?: string
   logDir?: string
-  /** The bun program and the bridge's cli.ts the agent runs. */
+  /** The bun running this install (the agent gets a lasting path to it, see lastingBun) and the bridge's cli.ts the agent runs. */
   bun?: string
+  /** That bun's version, and where else to look for one. */
+  runningVersion?: string
+  bunCandidates?: readonly string[]
   cli?: string
   /** The real user's home (the passwd entry, never $HOME): only an install whose plist is under it may replace a job loaded from elsewhere. */
   realHome?: string
@@ -156,10 +161,24 @@ export function plistHome(text: string): string | undefined {
   return m === undefined ? undefined : unxml(m)
 }
 
+function plistArgs(text: string): string[] {
+  const block = /<key>ProgramArguments<\/key>\s*<array>([\s\S]*?)<\/array>/.exec(text)?.[1] ?? ''
+  return [...block.matchAll(/<string>([^<]*)<\/string>/g)].map((m) => unxml(m[1] ?? ''))
+}
+
+/** The program a plist starts (its first ProgramArguments entry), or undefined. */
+export const plistBun = (text: string): string | undefined => plistArgs(text)[0]
+
+/** Whether the bun a helper's plist starts will still start it, and the install command that puts it right (the app's own with --app). */
+export function plistBunState(text: string): HelperBunState | undefined {
+  const bun = plistBun(text)
+  const app = plistEnvKeys(text).includes(APP_MARK) ? ' --app' : ''
+  return bun === undefined ? undefined : helperBunState(bun, `talos-app supervise launchd install${app}`)
+}
+
 /** The script a plist runs: the argument just before `supervise` in its ProgramArguments, or undefined. */
 export function plistCli(text: string): string | undefined {
-  const block = /<key>ProgramArguments<\/key>\s*<array>([\s\S]*?)<\/array>/.exec(text)?.[1] ?? ''
-  const args = [...block.matchAll(/<string>([^<]*)<\/string>/g)].map((m) => unxml(m[1] ?? ''))
+  const args = plistArgs(text)
   const at = args.lastIndexOf('supervise')
   return at > 0 ? args[at - 1] : undefined
 }
@@ -171,7 +190,7 @@ const real = (p: string): string => {
     return resolve(p)
   }
 }
-const sameHome = (a: string, b: string) => real(a) === real(b)
+export const sameHome = (a: string, b: string) => real(a) === real(b)
 
 /** The privacy folder `path` is inside, or undefined. */
 export function privacyFolderOf(path: string, userHome: string): string | undefined {
@@ -249,6 +268,18 @@ function setAsideOldHelper(logs: string, oldPlist: string, home: string): void {
   } catch {
     // the replace goes on; the kept plist says it too
   }
+}
+
+/** The bun an install puts in the plist. When none new enough was found the helper is set up all the same, and the owner is told. */
+function bunToRecord(deps: SuperviseLaunchdDeps, userHome: string, io: Pick<CliIO, 'out'>): string {
+  const { bun, version } = lastingBun(
+    deps.bun ?? process.execPath,
+    deps.runningVersion ?? Bun.version,
+    deps.bunCandidates ?? bunCandidates(userHome),
+  )
+  const tooOld = bunTooOld(version)
+  if (tooOld !== undefined) io.out(tooOld)
+  return bun
 }
 
 export async function cmdSuperviseLaunchd(
@@ -333,6 +364,8 @@ export async function cmdSuperviseLaunchd(
     if (served !== undefined) out.push(`home it serves: ${served}`)
     if (served !== undefined && !sameHome(served, home))
       out.push(`note: this shell's Talos home is ${home}, not the one the agent serves`)
+    const bunState = plistBunState(readOr(path))
+    if (bunState !== undefined && bunState.level !== 'ok') out.push(`note: ${bunState.detail}`)
     if (isMacAppHome(home, userHome)) out.push(runtimeLine(home, userHome))
     const other = await pidOf(standIn)
     if (other !== undefined) {
@@ -364,7 +397,7 @@ export async function cmdSuperviseLaunchd(
   }
 
   // ---- install ----
-  const bun = deps.bun ?? process.execPath
+  const bun = bunToRecord(deps, userHome, io)
   const cli = deps.cli ?? resolve(dirname(fileURLToPath(import.meta.url)), '../cli.ts')
   for (const [what, p] of [
     ['this checkout', cli],

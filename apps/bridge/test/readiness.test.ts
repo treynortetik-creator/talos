@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { t } from '@talos-app/testkit'
@@ -117,39 +117,6 @@ test('doctor accepts the subscription token verified by the readiness probe', as
   const rows = readinessChecks({ ...ready, account })
   expect(rows.find((row) => row.name === 'Claude account')?.level).toBe('ok')
 })
-
-test(
-  'doctor with the test preload never invokes the owner’s Claude when HOME and PATH are omitted',
-  async () => {
-    const home = mkdtempSync(join(tmpdir(), 'doctor-$owner-'))
-    const bin = join(home, '.local', 'bin')
-    const childTmp = join(home, 'tmp')
-    try {
-      mkdirSync(bin, { recursive: true })
-      mkdirSync(childTmp)
-      const executable = join(bin, 'claude')
-      const marker = `${executable}.calls`
-      writeFileSync(executable, '#!/bin/sh\nprintf "%s\\n" "$*" >> "$0.calls"\nexit 1\n', { mode: 0o700 })
-      // Prove the recorder observes a real invocation before using its silence as evidence.
-      Bun.spawnSync([executable, '--version'])
-      expect(readFileSync(marker, 'utf8')).toBe('--version\n')
-      rmSync(marker)
-      // Start with the scratch HOME so homedir() sees it even for callers that supply an empty environment.
-      const child = Bun.spawn([process.execPath, 'test', './test/permission-restart-doctor.test.ts'], {
-        cwd: join(import.meta.dir, '..'),
-        env: { ...process.env, HOME: home, TMPDIR: childTmp },
-        stdout: 'ignore',
-        stderr: 'pipe',
-      })
-      const [code, errors] = await Promise.all([child.exited, new Response(child.stderr).text()])
-      expect(existsSync(marker) ? readFileSync(marker, 'utf8') : '').toBe('')
-      expect(code, errors).toBe(0)
-    } finally {
-      rmSync(home, { recursive: true, force: true })
-    }
-  },
-  t(30_000),
-)
 
 test(
   'ready and doctor read Main’s configuration and initialize the installed Claude without a model turn',

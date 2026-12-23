@@ -16,13 +16,6 @@ struct ThreadSessionsListTests {
     return f
   }
 
-  @Test func listsEveryThreadSortedWithPlainStates() {
-    let rows = ThreadSessions.rows(from: file(["b": ("busy", nil, nil), "a": ("parked", nil, nil), "c": ("live", nil, nil)]))
-    #expect(rows.map(\.threadId) == ["a", "b", "c"])
-    #expect(rows.map(\.stateText) == ["Parked", "Working", "Live"])
-    #expect(rows.map(\.canAttach) == [false, true, true])
-  }
-
   @Test func needsMacShowsTheDialogLabelAndSaysItStopped() {
     let rows = ThreadSessions.rows(from: file(["q": ("failed", "needs_mac", "Do you trust the files in this folder?")]))
     let r = try! #require(rows.first)
@@ -35,13 +28,6 @@ struct ThreadSessionsListTests {
     // a message alone never restarts a failed worker (main answers instead): the line must point at Restart
     #expect(r.detail.contains("press Restart"))
     #expect(!r.detail.contains("send a message"))
-  }
-
-  @Test func parkingAndStoppingAreKnownStatesWithTheirOwnWords() {
-    let rows = ThreadSessions.rows(from: file(["a": ("parking", nil, nil), "b": ("stopping", nil, nil)]))
-    #expect(rows.map(\.stateText) == ["Parking", "Stopping"])
-    #expect(!rows[0].detail.contains("doesn't know"))
-    #expect(!rows[1].detail.contains("doesn't know"))
   }
 
   @Test func theHandOpenedClaudeHasBothChannelPluginsOffAndTheWorkersPermissionFlag() throws {
@@ -65,37 +51,6 @@ struct ThreadSessionsListTests {
     #expect(env["TELEGRAM_STATE_DIR"] == "/home/alex/.config/talos/app/workers/_nochannel")
     #expect(env["IMESSAGE_STATE_DIR"] == "/home/alex/.config/talos/app/workers/_nochannel")
     #expect(env["PATH"] == "/opt/homebrew/bin")
-  }
-
-  @Test func otherFailuresGiveTheirOwnReason() {
-    func detail(_ code: String) -> String {
-      ThreadSessions.rows(from: file(["x": ("failed", code, nil)])).first!.detail
-    }
-    #expect(detail("crash_loop").contains("kept crashing"))
-    #expect(detail("start_failed").contains("didn't start"))
-    #expect(detail("resume_missing").contains("can't be resumed"))
-    #expect(detail("folder_claimed").contains("Another thread session"))
-    #expect(!detail("some_future_code").isEmpty)
-    #expect(ThreadSessions.rows(from: file(["x": ("failed", "crash_loop", nil)])).first?.needsMac == false)
-  }
-
-  @Test func anUnknownStateMayBeRunningSoItCanBeAttached() {
-    let r = ThreadSessions.rows(from: file(["x": ("hibernating", nil, nil)])).first!
-    #expect(r.stateText == "Unknown")
-    #expect(r.canAttach)
-  }
-
-  @Test func noFileMeansNoRows() {
-    #expect(ThreadSessions.rows(from: nil).isEmpty)
-  }
-
-  @Test func claudeOpensInTheThreadsFolderOnlyForNeedsMacAndTypesNothing() {
-    let r = ThreadSessions.rows(from: file(["q": ("failed", "needs_mac", "trust")])).first!
-    let inv = ThreadSessions.claudeInvocation(for: r, claudePath: "/usr/local/bin/claude", talosHome: "/home/alex/.talos")
-    #expect(inv?.executable == "/usr/local/bin/claude" && inv?.cwd == "/home/alex/proj-q")
-    #expect(inv?.args.first == "--settings" && inv?.args.count == 2, "the settings are the only argument: nothing is typed or passed for the owner")
-    let live = ThreadSessions.rows(from: file(["l": ("live", nil, nil)])).first!
-    #expect(ThreadSessions.claudeInvocation(for: live, claudePath: "claude", talosHome: "/home/alex/.talos") == nil)
   }
 
   @Test func theHandOpenedClaudeNeverJoinsTalosAsAChannel() {

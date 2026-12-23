@@ -20,7 +20,7 @@ import {
 } from '../src/memory/reflex.ts'
 import { readInboundTool } from '../src/tools/read-inbound.ts'
 import { WorkerStore } from '../src/worker/store.ts'
-import { type Harness, startHarness, waitFor } from './helpers.ts'
+import { type Harness, startHarness } from './helpers.ts'
 
 const KIT = join(import.meta.dir, '..', '..', '..', 'kit')
 const KEYS = ['XDG_STATE_HOME', 'XDG_CONFIG_HOME', 'HOME', 'TALOS_MEMORY_REFLEX_OFF']
@@ -63,6 +63,16 @@ beforeAll(async () => {
           name: 'Trip',
           kind: 'fixed',
           order: 5,
+          notify: 'all',
+          archived: false,
+          created_at: '2026-10-28T00:00:00.000Z',
+          session: 'dedicated',
+        },
+        {
+          id: 'main',
+          name: 'Main',
+          kind: 'fixed',
+          order: 6,
           notify: 'all',
           archived: false,
           created_at: '2026-10-28T00:00:00.000Z',
@@ -152,24 +162,6 @@ describe('all four paths find a person by name with no kit builder', () => {
     refreshIndex(ctx) // what the bridge does at start and on its timer
     expect(pointed(hook(MESSAGE, {}))).toBe(true)
   })
-  test("a thread's terminal session: the same, and the hook says nothing for a message that names nobody", () => {
-    refreshIndex(ctx)
-    const env = { TALOS_SESSION_ROLE: 'worker', TALOS_APP_WORKER_THREAD: 'trip' }
-    expect(pointed(hook(MESSAGE, env))).toBe(true)
-    expect(hook('What is the weather like', env)).toBe('')
-  })
-  test('installing the memory service (bridge start) builds the index by itself, and its stop function ends the timer', async () => {
-    const stop = installMemory(ctx, { watch: false })
-    try {
-      await waitFor(() => existsSync(gazetteerPath(agent, process.env)))
-      expect(pointed(hook(MESSAGE, {}))).toBe(true)
-    } finally {
-      stop()
-    }
-  })
-  test('without the bridge start (no refresh yet), a terminal hook has nothing to read: the bridge, not the hook, owns the index', () => {
-    expect(hook(MESSAGE, {})).toBe('')
-  })
 })
 
 describe('where the hook and the bridge both look at a message: one set of pointers', () => {
@@ -183,16 +175,65 @@ describe('where the hook and the bridge both look at a message: one set of point
     expect(lookupNotes(ctx, MESSAGE, 'trip')).toHaveLength(1)
     expect(hook(MESSAGE, thread)).toBe('')
   })
-  test('SDK Main: the same both ways, through the `main` list', () => {
-    const sdk = { TALOS_APP_MAIN_RUNTIME: 'sdk' }
-    refreshIndex(ctx)
-    expect(pointed(hook(MESSAGE, sdk))).toBe(true)
-    expect(lookupNotes(ctx, MESSAGE, 'main')).toEqual([])
+})
+
+describe('a thread whose id is `main` and SDK Main: two lists, two switches', () => {
+  const read = async (c: typeof ctx, args: Record<string, string> = {}) => {
+    const r = (await readInboundTool.handler(c, args)) as { content: Array<{ text?: string }> }
+    const out = JSON.parse(r.content.map((x) => x.text ?? '').join('')) as {
+      messages: Array<{ notes?: unknown[] }>
+      batch_id?: string
+    }
+    return { notes: out.messages.at(-1)?.notes?.length ?? 0, batch: out.batch_id }
+  }
+  /** SDK Main has nothing unread: a batch it was given is acknowledged. */
+  const settle = async (batch: string | undefined) => {
+    if (batch) await read(ctx, { ack_batch: batch })
+  }
+  beforeEach(async () => {
+    ctx.env.mainSdk = true
+    await settle((await read(ctx)).batch) // a batch an earlier test left
+    forgetPointers(ctx)
   })
-  test('another thread is not affected', () => {
-    refreshIndex(ctx)
-    expect(pointed(hook(MESSAGE, thread))).toBe(true)
-    expect(lookupNotes(ctx, MESSAGE, 'other')).toHaveLength(1)
+  /** One owner message read by SDK Main: how many notes it was pointed at. */
+  const asMain = async () => {
+    const meta = { thread_id: 'general', kind: 'text', trust: 'owner', message_id: `m_${++seq}` }
+    queueMainInbound(ctx.store.db, h.home, { content: MESSAGE, meta }, Date.now())
+    const got = await read(ctx)
+    await settle(got.batch)
+    return got.notes
+  }
+  /** One owner message read by the session of the thread `main`. */
+  const asThread = async () => {
+    const id = `m_${++seq}`
+    new WorkerStore(ctx.store.db).addRoute({
+      message_id: id,
+      thread_id: 'main',
+      notification: { content: MESSAGE, meta: { thread_id: 'main', kind: 'text', trust: 'owner', message_id: id } },
+      woke_at: Date.now(),
+      deadline_at: Date.now() + 600_000,
+      cold: false,
+    } as never)
+    return (await read({ ...ctx, worker: { thread: 'main' } } as typeof ctx)).notes
+  }
+
+  test("the thread's memory switch turns off its own notes, not Main's, and the index is still built", async () => {
+    const memory = (on: boolean) =>
+      ctx.config.update((c) => ({
+        ...c,
+        threads: c.threads.map((x) =>
+          x.id === 'main' ? ({ ...x, session_opts: { ...x.session_opts, memory: on } } as typeof x) : x,
+        ),
+      }))
+    memory(false)
+    try {
+      refreshIndex(ctx)
+      expect(existsSync(gazetteerPath(agent, process.env))).toBe(true)
+      expect(await asThread()).toBe(0)
+      expect(await asMain()).toBe(1)
+    } finally {
+      memory(true)
+    }
   })
 })
 

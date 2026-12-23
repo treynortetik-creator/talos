@@ -1,10 +1,11 @@
 // The agents list (docs/SUBAGENTS.md 6.2): rows like the CLI's agent panel, grouped Agents, then Shells & monitors.
 // Tap a row for its detail (it replaces the list, with a way back) with the last activity lines and, only when
 // canStopAgent says so, Stop. Drawn by the Session panel's Agents section.
-import type { AgentRowT, AgentRunStatusT, AgentsSnapshotT } from '@talos-app/protocol'
+import type { AgentRowT, AgentRunStatusT, AgentsSnapshotT, Host } from '@talos-app/protocol'
 import { useEffect, useRef, useState } from 'react'
 import { useStore } from 'zustand'
 import { placeWords, useHost } from '../../lib/hostWords.ts'
+import { toolPhrase, WORKING } from '../../lib/plainWords.ts'
 import { cn } from '../../ui/cn.ts'
 import { IconBack, IconChevron } from '../../ui/icons.tsx'
 import { Badge, Button } from '../../ui/index.ts'
@@ -115,9 +116,25 @@ function Figures({ row, now, snapAt }: { row: AgentRowT; now: number; snapAt: st
   )
 }
 
+const LIVE: ReadonlySet<AgentRunStatusT> = new Set(['pending', 'running', 'waiting'])
+
+/**
+ * A row's last step. Only a summary the agent wrote is shown as it is. Anything else is a tool line, said in everyday words by
+ * its whole text or its first word, and only while the agent is live: the phrase says what is happening now.
+ */
+const activityWords = (row: AgentRowT, host: Host | null): string | undefined => {
+  if (!row.activity || row.activity_source === 'summary') return row.activity
+  if (!LIVE.has(row.status)) return undefined
+  const whole = toolPhrase(row.activity)
+  return placeWords(whole === WORKING ? toolPhrase(row.activity.split(' ')[0] ?? '') : whole, host)
+}
+
 function RowLines({ node, now, snapAt }: { node: AgentNode; now: number; snapAt: string | undefined }) {
   const { row } = node
   const { who, title } = rowLabel(row)
+  const host = useHost()
+  const said = activityWords(row, host)
+  const summary = row.activity_source === 'summary'
   return (
     <>
       <span className="flex min-w-0 items-center gap-2">
@@ -133,16 +150,13 @@ function RowLines({ node, now, snapAt }: { node: AgentNode; now: number; snapAt:
         </span>
         <Figures row={row} now={now} snapAt={snapAt} />
       </span>
-      {row.activity ? (
+      {said ? (
         <span
           data-testid="agent-activity"
-          data-source={row.activity_source ?? 'summary'}
-          className={cn(
-            'block truncate pl-5 text-xs text-text-2',
-            row.activity_source === 'tool' && 'font-mono italic tracking-tight',
-          )}
+          data-source={summary ? 'summary' : 'tool'}
+          className={cn('block truncate pl-5 text-xs text-text-2', !summary && 'italic')}
         >
-          {row.activity}
+          {said}
         </span>
       ) : null}
     </>
@@ -216,6 +230,7 @@ function AgentDetail({
   headingRef?: React.Ref<HTMLHeadingElement>
 }) {
   const canSend = useWriteBlock() === null // a Stop can't go while this device is not connected or the Mac is offline
+  const host = useHost()
   const started = row.started_at ? new Date(row.started_at) : undefined
   const facts: Array<[string, string]> = [
     ['Task', row.title],
@@ -246,7 +261,7 @@ function AgentDetail({
       <div>
         <h4 className="m-0 mb-1 text-xs font-semibold uppercase tracking-[var(--tracking-caps)] text-text-2">Recent</h4>
         {recent.length === 0 ? (
-          <p className="m-0 text-xs text-text-2">{row.activity ?? 'Nothing yet.'}</p>
+          <p className="m-0 text-xs text-text-2">{activityWords(row, host) ?? 'Nothing yet.'}</p>
         ) : (
           <ol data-testid="agent-recent" className="m-0 flex list-none flex-col gap-1 p-0">
             {recent.map((l) => (

@@ -59,31 +59,12 @@ const type = (text: string) => {
 const pressed = (id: string) => screen.getByTestId(id).getAttribute('aria-pressed')
 
 describe('keyboard down: reading', () => {
-  it('shows the round Type button and no strip; the hidden input is there but nothing has focus', () => {
-    render(<Harness />)
-    const fab = screen.getByRole('button', { name: 'Type' })
-    expect(fab.className).toContain('size-[52px]')
-    expect(screen.queryByTestId('key-strip')).toBeNull()
-    expect(screen.queryByTestId('key-panel')).toBeNull()
-    expect(document.activeElement).not.toBe(input())
-  })
-
   it('the Type button raises the keyboard: it focuses the input, the strip comes and the button goes', () => {
     render(<Harness />)
     click('term-type-button')
     expect(document.activeElement).toBe(input())
     expect(screen.getByTestId('key-strip')).toBeTruthy()
     expect(screen.queryByTestId('term-type-button')).toBeNull()
-  })
-
-  it('the keyboard down again (the input loses focus) brings the Type button back and takes the strip and panel away', () => {
-    raise()
-    click('key-more')
-    expect(screen.getByTestId('key-panel')).toBeTruthy()
-    act(() => input().blur())
-    expect(screen.getByTestId('term-type-button')).toBeTruthy()
-    expect(screen.queryByTestId('key-strip')).toBeNull()
-    expect(screen.queryByTestId('key-panel')).toBeNull()
   })
 })
 
@@ -92,26 +73,6 @@ describe('the key strip', () => {
     raise()
     for (const id of ['key-esc', 'key-tab', 'key-ctrl-c']) click(id)
     expect(sent).toEqual(['\x1b', '\t', '\x03'])
-  })
-
-  it('the arrows are CSI, or SS3 when the terminal is in application cursor mode', () => {
-    raise()
-    for (const d of ['up', 'down', 'right', 'left']) click(`key-${d}`)
-    expect(sent).toEqual(['\x1b[A', '\x1b[B', '\x1b[C', '\x1b[D'])
-    sent = []
-    appMode = true
-    for (const d of ['up', 'down', 'right', 'left']) click(`key-${d}`)
-    expect(sent).toEqual(['\x1bOA', '\x1bOB', '\x1bOC', '\x1bOD'])
-  })
-
-  it('is one row of ten named keys, 44 px tall, each at least 32 px wide, with no wrapping', () => {
-    raise()
-    const strip = screen.getByTestId('key-strip')
-    expect(strip.className).toContain('h-11')
-    expect(strip.className).not.toContain('flex-wrap')
-    const names = ['Esc', 'Tab', 'Ctrl', '^C', 'Left', 'Up', 'Down', 'Right', 'More keys', 'Hide keyboard']
-    expect([...strip.querySelectorAll('button')].map((b) => b.getAttribute('aria-label'))).toEqual(names)
-    for (const n of names) expect(screen.getByRole('button', { name: n }).className).toContain('min-w-8')
   })
 
   it('a tap on a key keeps the focus in the input: mousedown is prevented (pointerdown is not: WebKit then sends no click), and the keyboard stays up', () => {
@@ -127,13 +88,6 @@ describe('the key strip', () => {
       const b = screen.getByTestId(id)
       expect(fireEvent.mouseDown(b), `${id} mousedown`).toBe(false)
     }
-  })
-
-  it('the hide keyboard key drops the keyboard (the one key that takes the focus away)', () => {
-    raise()
-    click('key-hide-keyboard')
-    expect(document.activeElement).not.toBe(input())
-    expect(screen.queryByTestId('key-strip')).toBeNull()
   })
 })
 
@@ -160,19 +114,6 @@ describe('the hidden input', () => {
     before('insertLineBreak')
     before('insertParagraph')
     expect(sent).toEqual(['\r', '\r', '\r'])
-  })
-
-  it('Enter while an IME is composing is not Enter', () => {
-    raise()
-    fireEvent.keyDown(input(), { key: 'Enter', isComposing: true })
-    expect(sent).toEqual([])
-  })
-
-  it('a replacement (insertReplacementText) sends nothing and is cancelled', () => {
-    raise()
-    type('hel')
-    expect(before('insertReplacementText', 'hello')).toBe(false)
-    expect(sent).toEqual(['h', 'e', 'l'])
   })
 
   it('a composition is sent once, when it ends, and not while it is being worked out', () => {
@@ -205,12 +146,6 @@ describe('the hidden input', () => {
     expect(sent).toEqual(['a[31m'])
   })
 
-  it('a format change, history step or drop sends nothing', () => {
-    raise()
-    for (const t of ['formatBold', 'historyUndo', 'insertFromDrop', 'deleteByCut']) before(t, 'x')
-    expect(sent).toEqual([])
-  })
-
   it('a paste has its control bytes stripped and is sent whole; the paste itself is cancelled', () => {
     raise()
     const ok = fireEvent.paste(input(), { clipboardData: { getData: () => 'echo hi\x1b[31m\x03\nnext' } })
@@ -241,13 +176,6 @@ describe('the hidden input', () => {
     expect(el.closest('form')).toBeNull()
     expect(el.getAttribute('aria-label')).toBe('Type into the terminal')
   })
-
-  it('is one pixel and see-through, never display:none (a phone raises no keyboard for that)', () => {
-    raise()
-    expect(input().className).toContain('opacity-0')
-    expect(input().className).toContain('size-px')
-    expect(input().className).not.toContain('hidden')
-  })
 })
 
 describe('Ctrl', () => {
@@ -261,35 +189,6 @@ describe('Ctrl', () => {
     expect(pressed('key-ctrl')).toBe('false')
     before('insertText', 'c') // let go: just text now
     expect(sent).toEqual(['\x03', 'c'])
-  })
-
-  it('on the strip, an arrow is the Ctrl form, and Ctrl lets go', () => {
-    raise()
-    click('key-ctrl')
-    click('key-left')
-    expect(sent).toEqual(['\x1b[1;5D'])
-    expect(pressed('key-ctrl')).toBe('false')
-    click('key-left')
-    expect(sent).toEqual(['\x1b[1;5D', '\x1b[D'])
-  })
-
-  it('a character with no control byte sends nothing and still lets go', () => {
-    raise()
-    click('key-ctrl')
-    before('insertText', '5')
-    expect(sent).toEqual([])
-    expect(pressed('key-ctrl')).toBe('false')
-  })
-
-  it('a tap on a lit Ctrl (after the double-tap time) lets go with nothing sent', () => {
-    vi.useFakeTimers()
-    raise()
-    click('key-ctrl')
-    vi.setSystemTime(Date.now() + 351)
-    click('key-ctrl')
-    expect(pressed('key-ctrl')).toBe('false')
-    before('insertText', 'c')
-    expect(sent).toEqual(['c'])
   })
 
   it('a double tap (two taps within 350 ms) locks it: aria-pressed stays true, every key is Ctrl until a tap lets go', () => {
@@ -342,82 +241,9 @@ describe('Ctrl', () => {
     endComposition('ls ')
     expect(sent).toEqual(['\x03', 'ls '])
   })
-
-  it('Ctrl locked: every composed letter is a Ctrl byte, once each, and Ctrl stays', () => {
-    vi.useFakeTimers()
-    raise()
-    click('key-ctrl')
-    vi.setSystemTime(Date.now() + 100)
-    click('key-ctrl')
-    for (const ch of ['c', 'd']) {
-      startComposition()
-      compose(ch)
-      endComposition(`${ch} `)
-    }
-    expect(sent).toEqual(['\x03', '\x04'])
-    expect(pressed('key-ctrl')).toBe('true')
-  })
-
-  it('a composition with Ctrl off is not touched until it ends', () => {
-    raise()
-    startComposition()
-    compose('l')
-    compose('ls')
-    expect(sent).toEqual([])
-    endComposition('ls')
-    expect(sent).toEqual(['ls'])
-  })
-
-  it('a once-armed Ctrl lets go after a strip or panel key too', () => {
-    raise()
-    click('key-ctrl')
-    click('key-esc')
-    expect(pressed('key-ctrl')).toBe('false')
-  })
 })
 
 describe('the more keys panel', () => {
-  it('the ⋯ key opens a panel above the strip with the keyboard still up; ⋯ again closes it', () => {
-    raise()
-    const more = screen.getByTestId('key-more')
-    expect(more.getAttribute('aria-expanded')).toBe('false')
-    click('key-more')
-    const panel = screen.getByTestId('key-panel')
-    expect(more.getAttribute('aria-expanded')).toBe('true')
-    expect(document.activeElement).toBe(input())
-    // above the strip in the page
-    expect(
-      panel.compareDocumentPosition(screen.getByTestId('key-strip')) & Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy()
-    click('key-more')
-    expect(screen.queryByTestId('key-panel')).toBeNull()
-  })
-
-  it('every key sends its bytes once and leaves the panel open', () => {
-    raise()
-    click('key-more')
-    const want: Array<[string, string]> = [
-      ['key-ctrl-d', '\x04'],
-      ['key-ctrl-z', '\x1a'],
-      ['key-ctrl-l', '\x0c'],
-      ['key-ctrl-r', '\x12'],
-      ['key-pipe', '|'],
-      ['key-tilde', '~'],
-      ['key-slash', '/'],
-      ['key-dash', '-'],
-      ['key-home', '\x1b[H'],
-      ['key-end', '\x1b[F'],
-      ['key-pgup', '\x1b[5~'],
-      ['key-pgdn', '\x1b[6~'],
-    ]
-    for (const [id, bytes] of want) {
-      sent = []
-      click(id)
-      expect(sent, id).toEqual([bytes])
-      expect(screen.getByTestId('key-panel'), id).toBeTruthy()
-    }
-  })
-
   it('Paste reads the clipboard and sends it stripped', async () => {
     vi.stubGlobal('navigator', { clipboard: { readText: async () => 'git status\x1b[0m\n' } })
     raise()

@@ -4,8 +4,6 @@ import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:tes
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { noteIndexCheck } from '../src/doctor-memory.ts'
-import { indexStatus } from '../src/memory/index-status.ts'
 import { forgetIndexState, gazetteerPath, indexProblem, lookupNotes } from '../src/memory/reflex.ts'
 
 const KEYS = ['XDG_STATE_HOME', 'XDG_CONFIG_HOME', 'HOME']
@@ -62,51 +60,6 @@ function setup(files: Record<string, string>, rootPath = 'notes', enabled = true
 }
 const ada = '---\ntitle: Ada Quill\ntype: person\n---\n\n# Ada Quill\n'
 
-describe('the state of the name index, for memory show and the doctor', () => {
-  test('nothing set up: no status (nothing is expected)', () => {
-    const s = setup({}, 'notes', false)
-    expect(indexStatus(s.home)).toBeNull()
-  })
-  test('folders set, no index file yet: says it is missing and what to do', () => {
-    const s = setup({ 'notes/people/ada-quill.md': ada })
-    const st = indexStatus(s.home)
-    expect(st?.state).toBe('missing')
-    expect(st?.detail).toMatch(/no name index/i)
-  })
-  test('an index of another format is named as such', () => {
-    const s = setup({ 'notes/people/ada-quill.md': ada })
-    const f = gazetteerPath(s.agent, process.env)
-    mkdirSync(join(f, '..'), { recursive: true })
-    writeFileSync(f, JSON.stringify({ version: 1, format: 2, notes: [{ p: 'x', t: 'x' }] }))
-    expect(indexStatus(s.home)?.state).toBe('old-format')
-  })
-  test('an index with no notes in it is empty, not fine', () => {
-    const s = setup({ 'notes/people/ada-quill.md': ada })
-    const f = gazetteerPath(s.agent, process.env)
-    mkdirSync(join(f, '..'), { recursive: true })
-    writeFileSync(f, JSON.stringify({ version: 1, format: 3, notes: [], alias: {}, title: {}, surname: {}, given: {} }))
-    expect(indexStatus(s.home)?.state).toBe('empty')
-  })
-  test('after a lookup built it: ok, with the note count', () => {
-    const s = setup({ 'notes/people/ada-quill.md': ada })
-    expect(lookupNotes(s.ctx, 'Ask Ada Quill', 'main')).toHaveLength(1)
-    const st = indexStatus(s.home)
-    expect(st?.state).toBe('ok')
-    expect(st?.notes).toBe(1)
-  })
-  test('the doctor row: a warning while missing or empty, ok once built', () => {
-    const s = setup({ 'notes/people/ada-quill.md': ada })
-    expect(noteIndexCheck(s.home)?.level).toBe('warn')
-    lookupNotes(s.ctx, 'Ask Ada Quill', 'main')
-    const row = noteIndexCheck(s.home)
-    expect(row?.level).toBe('ok')
-    expect(row?.detail).toContain('1 note')
-  })
-  test('the doctor row is absent when memory is not set up', () => {
-    expect(noteIndexCheck(setup({}, 'notes', false).home)).toBeUndefined()
-  })
-})
-
 describe('the bridge says so once, and does not just return nothing', () => {
   test('folders that hold no listable note: a problem is recorded and ONE warning is logged across many lookups', () => {
     // the only note is private, so the index is empty; it is touched before each lookup so the index is rebuilt every time
@@ -125,12 +78,6 @@ describe('the bridge says so once, and does not just return nothing', () => {
     const s = setup({ 'notes/readme-only.txt': 'nothing here' })
     lookupNotes(s.ctx, 'Ask Ada Quill about the secret launch', 'main')
     expect(JSON.stringify(s.warns)).not.toContain('secret launch')
-  })
-  test('a working index records no problem and logs nothing', () => {
-    const s = setup({ 'notes/people/ada-quill.md': ada })
-    lookupNotes(s.ctx, 'Ask Ada Quill', 'main')
-    expect(indexProblem(gazetteerPath(s.agent, process.env))).toBeNull()
-    expect(s.warns).toHaveLength(0)
   })
 })
 

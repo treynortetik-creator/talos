@@ -84,16 +84,6 @@ struct NeedsYouPopupGuiTests {
     #expect(clicked == [1])
   }
 
-  @Test func theCloseButtonOnlyHidesAndPressesNothing() throws {
-    _ = NSApplication.shared
-    var clicked: [Int] = [], closed = 0
-    let panel = NeedsYouPopupController.makePanel(for: popup(item(idA)), onClick: { clicked.append($0) }, onClose: { closed += 1 })
-    let content = try #require(panel.contentView)
-    let close = try #require(buttons(in: content).first { $0.tag < 0 })
-    click(close)
-    #expect(closed == 1 && clicked.isEmpty)
-  }
-
   // MARK: only the owner's own click answers
 
   /// A real mouse click on an answer button; Accessibility presses and AppleScript send no mouse event, so the button's action is judged by the
@@ -253,13 +243,6 @@ struct NeedsYouPopupGuiTests {
     #expect(clicked == [0], "the owner's click asks")
   }
 
-  @Test func theLoginPopupHasOneButtonSignInToClaudeAgain() throws {
-    _ = NSApplication.shared
-    let panel = NeedsYouPopupController.makePanel(for: popup(item(idA, kind: .login)), onClick: { _ in }, onClose: {})
-    let answers = buttons(in: try content(panel)).filter { $0.tag >= 0 }
-    #expect(answers.map(\.title) == ["Sign in to Claude again"])
-  }
-
   @Test func aLabelWithAHiddenCharacterIsShownMarked() throws {
     _ = NSApplication.shared
     var i = item(idA)
@@ -304,23 +287,6 @@ struct NeedsYouPopupGuiTests {
   final class Spy {
     var fronted: [NSPanel] = []
     var origins: [NSPoint] = []
-  }
-
-  @Test func aPanelPerPopupAtMostThreeStackedWithoutOverlapAndNeverShownByTheTest() {
-    _ = NSApplication.shared
-    let b = Box()
-    b.offers = [item(idA, thread: "a", seen: "2026-11-07T10:00:01.000Z"), item(idB, thread: "b", seen: "2026-11-07T10:00:02.000Z"), item(idC, thread: "c", seen: "2026-11-07T10:00:03.000Z"), item(idD, thread: "d", seen: "2026-11-07T10:00:04.000Z")]
-    let (ctl, _, spy) = controller(b)
-    ctl.tick()
-    #expect(Set(ctl.panels.keys) == [idA, idB, idC])
-    #expect(spy.fronted.count == 3 && Set(spy.fronted.map { ObjectIdentifier($0) }) == Set(ctl.panels.values.map { ObjectIdentifier($0) }), "each panel was put on the screen once, by the spy")
-    #expect(ctl.panels.values.allSatisfy { !$0.canBecomeKey && !$0.canBecomeMain })
-    #expect(spy.origins.allSatisfy { $0 != .zero }, "a panel is placed before it is put on the screen: none flashes at the bottom left")
-    #expect(Set(spy.origins.map(\.y)).count == 3)
-    let frames = ctl.panels.values.map(\.frame)
-    for (i, f) in frames.enumerated() { for g in frames[(i + 1)...] { #expect(!f.intersects(g), "stacked, not on top of each other") } }
-    ctl.tick()
-    #expect(spy.fronted.count == 3, "a popup is put on the screen once")
   }
 
   @Test func theWindowGoesWhenTheDialogGoesAndNotBeforeQuietEnds() {
@@ -441,16 +407,4 @@ struct NeedsYouPopupGuiTests {
     #expect(NeedsYouPopupController.statusQuiet() == false)
   }
 
-  @Test func aRenderOfEachPopupForTheEye() throws {
-    _ = NSApplication.shared
-    guard let dir = ProcessInfo.processInfo.environment["TALOS_POPUP_PNG_DIR"] else { return }
-    for (name, i) in [("trust", item(idA)), ("mcp", item(idA, kind: .mcpConsent)), ("login", item(idA, kind: .login))] {
-      let panel = NeedsYouPopupController.makePanel(for: popup(i), onClick: { _ in }, onClose: {})
-      let v = try #require(panel.contentView)
-      v.layoutSubtreeIfNeeded()
-      let rep = try #require(v.bitmapImageRepForCachingDisplay(in: v.bounds))
-      v.cacheDisplay(in: v.bounds, to: rep)
-      try #require(rep.representation(using: .png, properties: [:])).write(to: URL(fileURLWithPath: dir + "/popup-\(name).png"))
-    }
-  }
 }

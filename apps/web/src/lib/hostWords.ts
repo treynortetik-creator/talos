@@ -37,8 +37,9 @@ export function hostWords(host: Host | null): HostWords {
     computer: 'your computer',
     app: 'Talos',
     offline: 'Your computer is offline.',
-    restart: 'On your computer, restart Talos (or quit and restart Claude Code in its terminal).',
-    signin: 'Claude needs you to sign in on your computer: open Claude Code there and sign in.',
+    restart: 'On your computer, restart Talos, or quit Claude Code and start it again if you run it yourself.',
+    signin:
+      'Claude needs you to sign in: use the sign-in card in this app. If there is no card, sign in to Claude on your computer.',
     restore: 'To put back the last good setup, do it on your computer, not from here.',
   }
 }
@@ -106,8 +107,9 @@ export function placeWords(text: string, host: Host | null): string {
  * the app's sentences as they were, byte for byte.
  */
 export type HostSteps = {
-  /** The bridge's key was refused by the server: how to get the key line. */
+  /** The bridge's key was refused by the server: the owner's own step to get the key and send it to whoever runs the server. */
   keyDetail: string
+  /** The same problem, first: who to ask. */
   keyFix: string
   /** A second bridge took over and both are gone: what to do. */
   superseded: string
@@ -129,19 +131,24 @@ export type HostSteps = {
   dialogExpired: string
 }
 
-/** Marks the one place a command may still stand for a Mac: the person who runs the server, until the app can do it. */
+/** Marks a command shown for a Mac: a step for the person who runs the server, until the app can do it. */
 const ADVANCED_STEP = 'An Advanced step for whoever runs your server:'
+
+/** The same mark on a step only the owner can do: whoever runs the server is not at the owner's computer. */
+const OWNER_ADVANCED_STEP = 'An Advanced step:'
+const SEND_KEY_LINE =
+  'run talos-app doctor --key-details and send the BRIDGE_PUBKEY= line it prints to whoever runs your server.'
 
 const MAC_STEPS: HostSteps = {
   keyFix: "Your server turned away this Mac's key. Ask whoever runs your server to check the key.",
-  keyDetail: 'On this Mac, run talos-app doctor --key-details for the public key your server needs.',
+  keyDetail: `${OWNER_ADVANCED_STEP} on your Mac, ${SEND_KEY_LINE}`,
   superseded: `Talos on the older computer reconnects on its own within a minute or two. If it does not, this Mac’s key is probably in use elsewhere, so it needs a new one. ${ADVANCED_STEP} on this Mac, run talos-app rotate.`,
   asleep: (days) =>
     `Wake the Mac and open Talos on it: if your agent has stopped, choose Start my agent in the Talos menu bar. Your messages wait on the server for up to ${days}.`,
   modQuiet: 'Check that Claude is still running on your Mac with the Talos mod loaded.',
   loginProof: "This device couldn't prove its key. Open Talos on your Mac and connect this device again.",
   answerThere:
-    'It stopped at a question only the Mac can answer. On your Mac, open Mac Permissions & Startup from the Talos menu bar, go to Advanced and press Show my agent’s screen. In Talos Terminal, pick this thread under Thread agents, and answer it there. Then press Restart here to start it again',
+    'It stopped at a question only the Mac can answer. On your Mac, open Mac Permissions & Startup from the Talos menu bar, go to Advanced and press Show my agent’s screen. In the window that opens, pick this thread under Thread agents, and answer it there. Then press Restart here to start it again',
   lookThere:
     "It stopped for a reason this version doesn't know. On your Mac, open Mac Permissions & Startup from the Talos menu bar, go to Advanced and press Show my agent’s screen, to see what happened",
   rotate: `If you did not start Talos on a second computer on purpose, this Mac needs a new key. ${ADVANCED_STEP} on this Mac, run talos-app rotate.`,
@@ -169,7 +176,7 @@ export function hostSteps(host: Host | null): HostSteps {
   // still say 'windows' or 'linux'): the same talos-app commands, run on the computer itself.
   const unknownSteps: HostSteps = {
     keyFix: "Your server turned away this computer's key. Ask whoever runs your server to check the key.",
-    keyDetail: 'On this computer, run talos-app doctor --key-details for the public key your server needs.',
+    keyDetail: `On your computer, ${SEND_KEY_LINE}`,
     superseded:
       'Talos on the older computer reconnects on its own within a minute or two. If it does not, restart Talos on your computer. If you did not start Talos on a second computer, run talos-app rotate on your computer.',
     asleep: (days) =>
@@ -186,7 +193,8 @@ export function hostSteps(host: Host | null): HostSteps {
   }
   return {
     ...unknownSteps,
-    // a computer not known yet may be a Mac: no command, the app's own way
+    // a computer not known yet may be a Mac: no command, the app's own way, or one marked as an Advanced step
+    keyDetail: `${OWNER_ADVANCED_STEP} on your computer, ${SEND_KEY_LINE}`,
     superseded: `Talos on the older computer reconnects on its own within a minute or two. If it does not, that computer’s key is probably in use elsewhere, so it needs a new one. ${ADVANCED_STEP} on that computer, run talos-app rotate.`,
     loginProof: `This device couldn't prove its key. Set it up again: ${PAIR_WAYS}.`,
     answerThere:

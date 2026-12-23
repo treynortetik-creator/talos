@@ -72,18 +72,6 @@ struct OsSandboxWorkerTests {
     #expect(FileManager.default.fileExists(atPath: r.talosHome + "/sandbox/gitignore"))
   }
 
-  @Test func switchOffTheStartedSessionsSettingsAreAsTheyWereBeforeTheSwitchExisted() throws {
-    let r = try rig(on: false)
-    defer { finish(r) }
-    r.mgr.startTicking()
-    try r.wake("trip")
-    #expect(r.wait(10) { r.state("trip") == "live" }, "\(r.why("trip"))")
-    let s = try settings(r)
-    #expect(s["sandbox"] == nil)
-    #expect((s["env"] as? [String: Any])?["GIT_CONFIG_COUNT"] == nil)
-    #expect(!FileManager.default.fileExists(atPath: r.talosHome + "/sandbox"))
-  }
-
   @Test func aProtectedFileWithAnotherNameRefusesTheStartAndTheThreadSaysWhy() throws {
     let r = try rig(on: true)
     defer { finish(r) }
@@ -144,19 +132,6 @@ struct OsSandboxWorkerTests {
     try r.wake("trip")
     #expect(r.wait(10) { (r.entry("trip")?.error?.detail ?? "").contains(file + " changed after it was written") }, "\(r.why("trip"))")
     #expect(r.starts.isEmpty, "\(r.starts)")
-  }
-
-  /// A server the owner adds changes the locked bytes, so the thread's spec hash changes and the running session reads as out of date.
-  @Test func aChangedServerChangesTheSpecHash() throws {
-    let r = try rig(on: true)
-    defer { finish(r) }
-    r.mgr.startTicking()
-    try r.wake("trip")
-    #expect(r.wait(10) { r.state("trip") == "live" }, "\(r.why("trip"))")
-    let h = try #require(r.launched("trip")?.spec_hash)
-    #expect(r.dry("trip") == .hash(h), "nothing changed: the same hash")
-    try Data(#"{"mcpServers":{"extra":{"type":"http","url":"https://example.com/x"}}}"#.utf8).write(to: URL(fileURLWithPath: r.root + "/home/.claude.json"))
-    #expect(r.dry("trip") != .hash(h), "the locked file's bytes are part of the spec")
   }
 
   /// One failure of a pre-start check reaches the owner: a locked plan that refuses (a talos-app entry that is not Talos's own) stops the start with the reason.

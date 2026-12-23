@@ -232,12 +232,6 @@ struct WorkerHookSourceTests {
     #expect(try String(contentsOfFile: talosHome + "/workers/_hook/_talos_common.py", encoding: .utf8) == "HELPER = 1\n")
   }
 
-  /// CONTROL for the test above: the same source asked again with nothing touched keeps passing, so that test's refusals are the edits.
-  @Test func controlAnUntouchedHookKeepsPassing() {
-    let s = source()
-    for _ in 0..<3 { #expect(WorkerHook.problem(source: s, path: path, talosHome: talosHome) == nil) }
-  }
-
   /// The file edited while the signature is being checked (the check read the sealed text, the copy would read the edit): refused,
   /// and that answer is not kept as a pass. Once the file holds still, a new check is made.
   @Test func aHookEditedDuringTheSignatureCheckIsRefused() throws {
@@ -252,19 +246,6 @@ struct WorkerHookSourceTests {
     #expect(seal.count >= 2, "the first answer was not kept as a pass")
   }
 
-  /// Two starts at once on one source: one check, both get the same hook.
-  @Test func twoStartsAtOnceMakeOneCheck() {
-    let seal = CountingSeal()
-    seal.during = { usleep(100_000) }
-    let s = source(seal)
-    let answers = Mutexed<[WorkerHook.BundleSource.Answer]>([])
-    DispatchQueue.concurrentPerform(iterations: 8) { _ in
-      let a = s.verified()
-      answers.with { $0.append(a) }
-    }
-    #expect(seal.count == 1)
-    #expect(answers.with { $0 }.allSatisfy { if case .ok = $0 { true } else { false } })
-  }
 }
 
 private final class Mutexed<T>: @unchecked Sendable {

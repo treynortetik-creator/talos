@@ -502,10 +502,10 @@ const isDashedBox = (row: string) => {
 }
 const startsWith = (t: string[], s: string) => t.join('').startsWith(s)
 
-/** The tab header of the agent's questions: `☐ Color`, or `← ☐ Color  ☐ Size  ✔ Submit →` for several. */
+/** The tab header of the agent's questions: `☐ Color`, or `← ☐ Color  ☒ Size  ✔ Submit →` for several (`☒`: answered, and every tab may be). */
 function isQuestionHeader(row: string): boolean {
   const t = lead(row).text
-  return t[0] === '☐' || (t[0] === '←' && t.includes('☐'))
+  return t[0] === '☐' || (t[0] === '←' && (t.includes('☐') || t.includes('☒')))
 }
 
 /** `❯ label`: the cursor column and the label's column; null when it is not a cursor row with something after it. */

@@ -93,6 +93,24 @@ t = t.replace("SUMMARY:Folded long", "SUMMARY:Folded\r\n  long")
 check("line folding", [e["title"] for e in w.expand_ics(t, w.ZoneInfo("UTC"), lo, hi)], ["Folded long"])
 t = ics("UID:m\nSUMMARY:Last day\nDTSTART:20261029T090000Z\nRRULE:FREQ=MONTHLY;BYMONTHDAY=-1")
 check("a BYMONTHDAY the reader cannot expand keeps the first occurrence (it does not vanish)", starts(t), ["10-29 09:00"])
+# a nested component (an alarm) has its own UID, SUMMARY and so on: none of them are the event's (#2197)
+def named(text): return [(e["key"].split("|")[0], e["title"], e["start"].strftime("%m-%d %H:%M")) for e in w.expand_ics(text, w.ZoneInfo("UTC"), lo, hi)]
+mail = "BEGIN:VALARM\nUID:alarm-1\nACTION:EMAIL\nSUMMARY:Alarm notification\nSTATUS:CANCELLED\nDTSTART:20260101T000000Z\nTRIGGER:-PT30M\nEND:VALARM"
+t = ics("UID:n\nDTSTART:20261028T100000Z\nSUMMARY:Board call\n" + mail)
+check("an email alarm's title, id, status and time are not the event's", named(t), [("n", "Board call", "10-28 10:00")])
+t = ics(mail + "\n" + mail + "\nUID:n\nDTSTART:20261028T100000Z\nSUMMARY:Board call")
+check("...nor when alarms come before the event's own lines", named(t), [("n", "Board call", "10-28 10:00")])
+t = ics("UID:n\nDTSTART:20261028T100000Z\n" + mail)
+check("an event without a title does not borrow its alarm's", named(t), [("n", "(no title)", "10-28 10:00")])
+t = ics("UID:n\nBEGIN:X-BOX\n" + mail + "\nSUMMARY:Box\nEND:X-BOX\nDTSTART:20261028T100000Z\nSUMMARY:Board call")
+check("a component inside a nested component is left out too", named(t), [("n", "Board call", "10-28 10:00")])
+t = ics("UID:n\nBEGIN:X-BOX\nBEGIN:X-BOX\nSUMMARY:Inner\nEND:X-BOX\nUID:box\nSUMMARY:Outer\nEND:X-BOX\nDTSTART:20261028T100000Z")
+check("...also when both have the same name", named(t), [("n", "(no title)", "10-28 10:00")])
+t = ics("UID:n\nBEGIN:VALARM\nTRIGGER:-PT30M\nDTSTART:20261028T100000Z\nSUMMARY:Board call", "UID:o\nDTSTART:20261029T100000Z\nSUMMARY:Next\n" + mail)
+check("an alarm that is never closed does not lose its event or the next one", named(t), [("n", "Board call", "10-28 10:00"), ("o", "Next", "10-29 10:00")])
+def alarmed(extra, start, uid): return "UID:p\n%sDTSTART:%s\nSUMMARY:Standup\nBEGIN:VALARM\nX-WR-ALARMUID:%s\nUID:%s\nTRIGGER:-PT15M\nDESCRIPTION:Reminder\nACTION:DISPLAY\nEND:VALARM" % (extra, start, uid, uid)
+t = ics(alarmed("RRULE:FREQ=DAILY;COUNT=2\n", "20261028T100000Z", "AAA"), alarmed("RECURRENCE-ID:20261029T100000Z\n", "20261029T160000Z", "BBB"))
+check("a moved occurrence is matched to its series when each alarm has its own UID", starts(t), ["10-28 10:00", "10-29 16:00"])
 bad = 0
 for name, okk, got, want in res:
     print(("OK   " if okk else "FAIL ") + name + ("" if okk else "  got %r want %r" % (got, want)))
@@ -245,9 +263,10 @@ FAKE
 chmod +x "$FB/icalBuddy"
 out=$(PATH="$FB" "$FB/bash" "$AD" 2>&1); rc=$?
 python3 - "$out" <<'PY' && ok "adapter: icalBuddy output becomes JSON (timed and all-day)" || no "icalBuddy parse" "rc=$rc $out"
-import json, sys
+import datetime, json, sys
 d = json.loads(sys.argv[1])
-assert d[0] == {"title": "Dentist visit", "start": "2026-10-28T17:30:00", "all_day": False}, d
+at = datetime.datetime(2026, 10, 28, 17, 30).astimezone().isoformat()          # with this machine's offset
+assert d[0] == {"title": "Dentist visit", "start": at, "all_day": False}, d
 assert d[1] == {"title": "Company holiday", "start": "2026-10-30", "all_day": True}, d
 PY
 printf '{"timezone":"UTC","deadlines":false,"calendar":{"type":"command","command":"'"'"'%s/bash'"'"' '"'"'%s'"'"'"}}\n' "$FB" "$AD" > "$CFG"
@@ -444,6 +463,92 @@ printf '{"timezone":"UTC","deadlines":false,"calendar":{"type":"command","comman
 run >/dev/null 2>"$SB/err.txt"
 grep -q "The calendar command's answer stopped early, so nothing was changed." "$LOG" && ! grep -q "could not be parsed" "$LOG" && ok "a command whose calendar stops early: the plain line, not 'could not be parsed (SourceError)'" || no "command wording" "$(cat "$LOG")"
 grep -q "END:VCALENDAR" "$SB/err.txt" && ok "...with the END:VCALENDAR detail in the log line" || no "no detail in the log line" "$(cat "$SB/err.txt")"
+
+# ---------------------------------------------------------------- the Mac changes time zone between two check-ins (#2203)
+out="$(python3 -I "$KIT/scripts/tests/test_watcher_zone_change.py" 2>&1)" && ok "a time zone change moves, adds and cancels nothing (unit tests)" || no "time zone change tests failed" "$(tail -8 <<<"$out")"
+
+# ---------------------------------------------------------------- 15. an alarm's own lines are not the event's (#2197)
+cfg_ics; reset
+mkics <<'E'
+e1|Board call|DTSTART:20261028T170000Z|BEGIN:VALARM;;ACTION:EMAIL;;SUMMARY:Alarm notification;;DESCRIPTION:This is an event reminder;;TRIGGER:-PT30M;;END:VALARM
+E
+out=$(run --dry-run 2>/dev/null)
+<<<"$out" grep -q "Board call" && ! <<<"$out" grep -q "Alarm notification" && ok "a check-in names the event, not its email alarm" || no "alarm title in the check-in" "$out"
+# A version before the fix saved the alarm's lines as the event's. The first run after the update must not report any of that.
+# old_state: the seen-state such a version leaves for the calendar in $ICS. It read an alarm's lines as if they stood in the event
+# itself, so a calendar with only the BEGIN/END lines of the alarms taken out gives the same events; and it wrote no digest.
+nodigest(){ python3 - "$(seenfile)" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1])); d.pop("events_digest", None); json.dump(d, open(sys.argv[1], "w"))
+PY
+}
+old_state(){ reset; cp "$ICS" "$SB/real.ics"; grep -v ':VALARM' "$SB/real.ics" > "$ICS"; run >/dev/null 2>&1; nodigest; cp "$SB/real.ics" "$ICS"; : > "$LOG"; }
+AL='BEGIN:VALARM;;TRIGGER:-PT15M;;ACTION:DISPLAY;;'
+quiet_update(){ # name; the calendar on stdin
+  mkics; old_state
+  grep -q '"title"' "$(seenfile)" || no "$1: the old state is empty, so this proves nothing"
+  run >/dev/null 2>&1; run >/dev/null 2>&1
+  [ "$(nlines)" = 0 ] && ok "first run after the update, unchanged calendar, silent: $1" || no "false message after the update: $1" "$(cat "$LOG")"
+}
+quiet_update "a moved occurrence, each alarm with its own UID" <<E
+e1|Standup|DTSTART:20261027T190000Z|RRULE:FREQ=DAILY;;${AL}UID:AAA;;END:VALARM
+e1|Standup|DTSTART:20261028T210000Z|RECURRENCE-ID:20261028T190000Z;;${AL}UID:BBB;;END:VALARM
+E
+quiet_update "an alarm with a UID and a SUMMARY" <<E
+e1|Board call|DTSTART:20261028T200000Z|${AL}UID:AAA;;SUMMARY:Alarm notification;;END:VALARM
+E
+quiet_update "an alarm with a SUMMARY only" <<E
+e1|Board call|DTSTART:20261028T200000Z|${AL}SUMMARY:Alarm notification;;END:VALARM
+E
+quiet_update "an alarm with a UID only" <<E
+e1|Board call|DTSTART:20261028T200000Z|${AL}UID:AAA;;END:VALARM
+E
+quiet_update "an alarm that hid its event (STATUS:CANCELLED)" <<E
+e0|Other|DTSTART:20261028T220000Z
+e1|Board call|DTSTART:20261028T200000Z|${AL}STATUS:CANCELLED;;END:VALARM
+E
+quiet_update "two events whose alarms share a UID" <<E
+e1|Board call|DTSTART:20261028T200000Z|${AL}UID:AAA;;END:VALARM
+e2|Lunch|DTSTART:20261028T200000Z|${AL}UID:AAA;;END:VALARM
+E
+quiet_update "an event already announced as soon by the same title and time" <<E
+e1|Board call|DTSTART:20261028T170000Z|${AL}UID:AAA;;END:VALARM
+E
+grep -q '"soon|e1|' "$(seenfile)" && ok "...and that is remembered under the event's own id" || no "the soon mark was not carried over" "$(cat "$(seenfile)")"
+moved_later(){ mkics <<E
+e1|Board call|DTSTART:20261028T213000Z|${AL}UID:AAA;;SUMMARY:Alarm notification;;END:VALARM
+E
+}
+mkics <<E
+e1|Board call|DTSTART:20261028T200000Z|${AL}UID:AAA;;SUMMARY:Alarm notification;;END:VALARM
+E
+old_state; run >/dev/null 2>&1; moved_later; run >/dev/null 2>&1
+[ "$(cat "$LOG")" = "Talos check-in. Moved: Board call to today 21:30." ] && ok "a real move after that first run is announced" || no "a real move was lost" "$(cat "$LOG")"
+# the announced title was the alarm's: the owner has not been told which event it is
+mkics <<E
+e1|Board call|DTSTART:20261028T170000Z|${AL}UID:AAA;;SUMMARY:Alarm notification;;END:VALARM
+E
+old_state; run >/dev/null 2>&1
+grep -q "17:00 Board call" "$LOG" && ok "a soon event that was announced by its alarm's title is announced by its own" || no "soon event lost" "$(cat "$LOG")"
+# going back to the older version for a while: it saves its own events and leaves the digest it does not know
+mkics <<E
+e1|Board call|DTSTART:20261028T200000Z|${AL}UID:AAA;;SUMMARY:Alarm notification;;END:VALARM
+E
+old_state; cp "$(seenfile)" "$SB/seen.old"; run >/dev/null 2>&1
+python3 - "$(seenfile)" "$SB/seen.old" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1])); assert d["events_digest"]; d["events"] = json.load(open(sys.argv[2]))["events"]; json.dump(d, open(sys.argv[1], "w"))
+PY
+run >/dev/null 2>&1
+[ "$(nlines)" = 0 ] && ok "the same after a rollback to the older version and a second update" || no "false message after a rollback" "$(cat "$LOG")"
+# a failed read on the first run after the update leaves the old events: the run after it must still not compare with them
+old_state; : > "$ICS"; run >/dev/null 2>&1; cp "$SB/real.ics" "$ICS"; : > "$LOG"; run >/dev/null 2>&1
+[ "$(nlines)" = 0 ] && ok "the same when the first read after the update fails" || no "false message after a failed read" "$(cat "$LOG")"
+# a JSON source never had the bug: a change across the update is still announced
+reset; printf '{"timezone":"UTC","deadlines":false,"calendar":{"type":"command","command":"cat %s"}}\n' "$SB/ev.json" > "$CFG"
+echo '[{"uid":"j1","title":"Dentist","start":"2026-10-28T20:00:00+00:00"}]' > "$SB/ev.json"; run >/dev/null 2>&1; nodigest
+echo '[{"uid":"j1","title":"Dentist","start":"2026-10-28T21:00:00+00:00"}]' > "$SB/ev.json"; run >/dev/null 2>&1
+grep -q "Moved: Dentist to today 21:00" "$LOG" && ok "a JSON source keeps its remembered events across the update" || no "JSON change lost" "$(cat "$LOG")"
 
 echo "watcher: PASS $PASS FAIL $FAIL"
 [ "$FAIL" -eq 0 ]

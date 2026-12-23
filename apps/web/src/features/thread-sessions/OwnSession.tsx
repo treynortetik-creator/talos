@@ -5,20 +5,25 @@
 // off here): the same change the bridge makes (writeSwitchOnFirstUse), sent here too for a Mac with an older bridge.
 import {
   DEFAULT_IDLE_PARK_MIN,
-  DOCUMENTED_EFFORTS,
   effectiveSessionOpts,
   parentThread,
   type ThreadSessionActionT,
   type ThreadT,
-  WorkerModel,
 } from '@talos-app/protocol'
 import { useId, useState } from 'react'
 import { useTalos } from '../../lib/client.ts'
 import { placeWords, useHost } from '../../lib/hostWords.ts'
 import { Button, Input, Switch } from '../../ui/index.ts'
 import { useThreadPatch } from '../threads/manage/useThreadPatch.ts'
+import { useAgentName } from '../threads/useThreads.ts'
 import { FolderField } from './FolderField.tsx'
-import { type ControlOutcome, useThreadSessionsController, useThreadSessionView, workerLine } from './store.ts'
+import {
+  type ControlOutcome,
+  canRestartFailed,
+  useThreadSessionsController,
+  useThreadSessionView,
+  workerLine,
+} from './store.ts'
 
 export function costNote(idleMin: number): string {
   return `Its own memory and context. Uses your plan limits on each start; parks after ${idleMin} min idle.`
@@ -26,6 +31,7 @@ export function costNote(idleMin: number): string {
 
 export function OwnSession({ thread }: { thread: ThreadT }) {
   const host = useHost()
+  const agent = useAgentName()
   const { macOnline, err, busy: saving, apply } = useThreadPatch()
   const view = useThreadSessionView(thread.id)
   const unwritten = useTalos((s) => s.config != null && s.config.dedicated === undefined)
@@ -80,8 +86,8 @@ export function OwnSession({ thread }: { thread: ThreadT }) {
         <>
           <p className="m-0 pt-1 text-xs" data-testid="own-session-state">
             {view.unsupported
-              ? placeWords("Your Mac isn't running thread agents right now, so the main agent answers.", host)
-              : workerLine(w, host)}
+              ? `${placeWords("Your Mac isn't running thread agents right now, so", host)} ${agent} answers.`
+              : workerLine(w, host, agent)}
           </p>
           {!view.unsupported && (
             <div className="flex flex-wrap gap-1 pt-2">
@@ -90,7 +96,7 @@ export function OwnSession({ thread }: { thread: ThreadT }) {
                   Park now
                 </Button>
               )}
-              {(live || w?.state === 'parked' || (w?.state === 'failed' && w.error === 'needs_mac')) && (
+              {(live || w?.state === 'parked' || (w && canRestartFailed(w))) && (
                 <Button variant="outline" disabled={busy || !macOnline} onClick={() => void run('restart')}>
                   Restart
                 </Button>
@@ -141,27 +147,21 @@ export function saveSessionOpts(
 }
 
 /**
- * Model, effort, folder and idle time of one thread's own session (the tool list is the Tools tab's) (`threads[].session_opts`). Each saves at once through
+ * Folder and idle time of one thread's own session (the tool list is the Tools tab's) (`threads[].session_opts`). Each saves at once through
  * the same owner-signed thread patch as the switch above: the latest list, never a stale copy. A change applies when the
  * thread's session next starts, so the row says so. A refusal from the Mac (a folder that is not there, a value out of
  * range) shows under the controls in the Mac's own words and the control goes back to the saved value.
  */
 function SessionOptions({ thread, locked, apply }: { thread: ThreadT; locked: boolean; apply: Apply }) {
-  const models = useTalos((s) => s.config?.session_models ?? [])
   const opts = thread.session_opts
   // a sub-thread's session runs on its parent's value for what it did not set: show that, and say whose it is
   const config = useTalos((s) => s.config)
   const eff = config ? effectiveSessionOpts(config, thread.id) : undefined
   const parentName = config ? parentThread(config, thread.id)?.name : undefined
-  const from = (k: 'cwd' | 'model' | 'effort') => (eff?.inherited.includes(k) ? parentName : undefined)
-  const modelFrom = opts?.model === undefined ? from('model') : undefined
-  const effortFrom = opts?.effort === undefined ? from('effort') : undefined
-  const cwdFrom = opts?.cwd === undefined ? from('cwd') : undefined
-  const model = opts?.model ?? (modelFrom ? eff?.model : undefined) ?? 'inherit'
-  const effort = opts?.effort ?? (effortFrom ? eff?.effort : undefined) ?? ''
+  const cwdFrom = opts?.cwd === undefined && eff?.inherited.includes('cwd') ? parentName : undefined
   const cwd = opts?.cwd ?? ''
   const idle = opts?.idle_park_min ?? DEFAULT_IDLE_PARK_MIN
-  const ids = { model: useId(), effort: useId(), cwd: useId(), idle: useId() }
+  const ids = { cwd: useId(), idle: useId() }
   const [idleText, setIdleText] = useState<string | null>(null)
   const [local, setLocal] = useState<string | null>(null)
 
@@ -169,11 +169,6 @@ function SessionOptions({ thread, locked, apply }: { thread: ThreadT; locked: bo
     setLocal(null)
     return saveSessionOpts(apply, thread.id, change, drop)
   }
-  const modelOptions = ['inherit', ...models.filter((m) => m !== 'inherit')]
-  if (!modelOptions.includes(model)) modelOptions.push(model)
-  const efforts: string[] = [...DOCUMENTED_EFFORTS]
-  if (effort && !efforts.includes(effort)) efforts.push(effort)
-
   const commitIdle = async () => {
     const n = Number(idleText ?? idle)
     if (idleText === null || n === idle) return setIdleText(null)
@@ -183,44 +178,8 @@ function SessionOptions({ thread, locked, apply }: { thread: ThreadT; locked: bo
     setIdleText(null)
   }
   const field = 'flex flex-col gap-1 text-xs text-text-2'
-  const selectCls = 'min-h-11 rounded-button border border-line bg-surface px-2 text-sm text-text disabled:opacity-50'
   return (
     <div className="mt-2 flex flex-col gap-2" data-testid="own-session-options">
-      <div className={field}>
-        <label htmlFor={ids.model}>Model</label>
-        <select
-          id={ids.model}
-          className={selectCls}
-          disabled={locked}
-          value={model}
-          onChange={(e) => {
-            if (WorkerModel.safeParse(e.target.value).success) void save({ model: e.target.value })
-          }}
-        >
-          {modelOptions.map((m) => (
-            <option key={m} value={m}>
-              {m === 'inherit' ? 'Same as the main agent' : m === model && modelFrom ? `${m} (from ${modelFrom})` : m}
-            </option>
-          ))}
-        </select>
-      </div>
-      <div className={field}>
-        <label htmlFor={ids.effort}>Effort</label>
-        <select
-          id={ids.effort}
-          className={selectCls}
-          disabled={locked}
-          value={effort}
-          onChange={(e) => void (e.target.value ? save({ effort: e.target.value }) : save({}, 'effort'))}
-        >
-          <option value="">Default</option>
-          {efforts.map((m) => (
-            <option key={m} value={m}>
-              {m === effort && effortFrom ? `${m} (from ${effortFrom})` : m}
-            </option>
-          ))}
-        </select>
-      </div>
       {cwdFrom && eff?.cwd && (
         <p className="m-0 text-xs text-text-2">
           Folder: {eff.cwd} (from {cwdFrom}) until you choose one.

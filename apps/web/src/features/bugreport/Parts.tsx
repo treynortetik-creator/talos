@@ -172,7 +172,11 @@ export function PicturePane({ r, fit }: { r: Reporter; fit?: boolean }) {
         </div>
       ) : r.capture && !r.capture.ok ? (
         <p className="text-sm text-text-2">
-          {r.capture.unsupported ? BUG_TEXT.captureUnsupported : BUG_TEXT.captureFailed}
+          {r.capture.noChat
+            ? BUG_TEXT.noChatPicture
+            : r.capture.unsupported
+              ? BUG_TEXT.captureUnsupported
+              : BUG_TEXT.captureFailed}
         </p>
       ) : null}
       {unreadable ? (

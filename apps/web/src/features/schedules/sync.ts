@@ -1,12 +1,12 @@
 // Keeps the Schedules slice fresh (docs/SCHEDULES.md S5.2): loads the cached snapshot from IndexedDB, asks the Mac for the
-// real one, applies `schedule.status` (health directly, rows by one re-fetch), and caches every new snapshot. One
+// real one, applies `schedule.status` (health directly, rows and new job names by one re-fetch), and caches every new snapshot. One
 // in-flight `schedules.list` per client and at most one queued behind it, however many components ask.
 import type { ScheduleSnapshotT } from '@talos-app/protocol'
 import { useEffect, useMemo } from 'react'
 import { type ClientState, type TalosClient, TalosClientError, useTalos, useTalosClient } from '../../lib/client.ts'
 import type { Storage } from '../../lib/storage.ts'
 import { useStorage } from '../../lib/storageContext.tsx'
-import { navDot, needsRefetch, revsOf } from './logic.ts'
+import { healthFromStatus, navDot, needsRefetch, revsOf } from './logic.ts'
 
 const CACHE_KEY = 'snapshot'
 /** The `schedules.list` running now, per client; `token` tells a request apart from one started after it was abandoned, and
@@ -132,8 +132,9 @@ export function useSchedulesSync(): void {
   useEffect(() => {
     return client.onFrame('schedule.status', (f) => {
       const s = client.store.getState().schedules
-      if (s.snapshot) setSlice(client, { snapshot: { ...s.snapshot, health: f.health } })
-      if (needsRefetch(f, s.revs)) void refreshSchedules(client)
+      const now = s.snapshot && healthFromStatus(f.health, s.snapshot.health)
+      if (s.snapshot && now) setSlice(client, { snapshot: { ...s.snapshot, health: now.health } })
+      if (now?.ask || needsRefetch(f, s.revs)) void refreshSchedules(client)
     })
   }, [client])
 

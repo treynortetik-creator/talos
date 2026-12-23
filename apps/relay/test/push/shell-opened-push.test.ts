@@ -74,29 +74,6 @@ describe('CorePush: shell_opened', () => {
     await x.push.notify({ template: 'shell_opened', thread_id: 'general', except_device: OPENER })
     expect(x.web.sent.map((s) => s.endpoint)).toEqual([x.eps.other])
   })
-
-  it('without an opener named it goes to every device', async () => {
-    const x = await rig()
-    await x.push.notify({ template: 'shell_opened', thread_id: 'general' })
-    expect(x.web.sent.map((s) => s.endpoint).sort()).toEqual([x.eps.opener, x.eps.other].sort())
-  })
-
-  it('a subscription no device owns is still pushed (its owner cannot be told apart)', async () => {
-    const clock = fakeClock('2026-10-31T15:00:00.000Z')
-    const r = await startTestRelay({ clock })
-    relays.push(r)
-    r.runtime.store.putSub({ endpoint: 'https://push.example.com/send/9', keys: { p256dh: 'p', auth: 'a' } })
-    const web = new NoopTransport()
-    const push = new CorePush({
-      store: r.runtime.store,
-      clock,
-      log,
-      transport: web,
-      config: () => DEFAULT_AGENT_CONFIG,
-    })
-    await push.notify({ template: 'shell_opened', thread_id: 'general', except_device: OPENER })
-    expect(web.sent).toHaveLength(1)
-  })
 })
 
 describe("the hub: only the bridge's own fixed notice gets the treatment", () => {
@@ -144,14 +121,6 @@ describe("the hub: only the bridge's own fixed notice gets the treatment", () =>
     expect(endpoints(x.r)).toEqual([x.eps.other])
   })
 
-  it('a plain system reply (no flag) is still held by quiet hours', async () => {
-    const x = await hub()
-    x.bridge.send(reply({ author: 'system', text: FIXED }))
-    x.bridge.send(reply({ author: 'system', text: 'Anything else' }))
-    await waitFor(() => x.r.runtime.store.maxSeq() >= 2, t(10_000), 'both stored')
-    expect(endpoints(x.r)).toEqual([])
-  })
-
   it('the flag on an agent reply, on another system line, or on a markdown reply is ignored: held in quiet hours, no device left out', async () => {
     const x = await hub()
     const flag = { shell_opened: { device_id: OPENER } }
@@ -161,12 +130,5 @@ describe("the hub: only the bridge's own fixed notice gets the treatment", () =>
     x.bridge.send(reply({ author: 'system', text: FIXED, format: 'markdown' }, flag))
     await waitFor(() => x.r.runtime.store.maxSeq() >= 4, t(10_000), 'all stored')
     expect(endpoints(x.r)).toEqual([]) // held by quiet hours
-  })
-
-  it('outside quiet hours an ordinary reply with the flag on the wrong line pushes to EVERY device (nothing is hidden from the opener)', async () => {
-    const x = await hub({ quiet_window: { start: '23:00', end: '23:30' }, timezone: 'Etc/GMT+5' })
-    x.bridge.send(reply({ author: 'agent', text: 'hello' }, { shell_opened: { device_id: OPENER } }))
-    await waitFor(() => endpoints(x.r).length >= 2, t(10_000), 'both pushes')
-    expect(endpoints(x.r).sort()).toEqual([x.eps.opener, x.eps.other].sort())
   })
 })

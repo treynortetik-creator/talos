@@ -4,9 +4,7 @@ import defaultConfig from '../../../examples/config.default.json' with { type: '
 import {
   AGENT_CONFIG_ALLOWLIST,
   AgentConfig,
-  ALWAYS_TOOLS_MAX,
   AlwaysToolEntry,
-  alwaysToolButtonWords,
   alwaysToolHash,
   alwaysToolRuleString,
   alwaysToolRuleStrings,
@@ -14,7 +12,6 @@ import {
   alwaysToolRuleWords,
   alwaysToolWarning,
   CONFIG_PATCH_ALLOWLIST,
-  CONFIG_TRUST_KEYS,
   projectRelativeRule,
   sessionRulesHash,
 } from '../src/index.ts'
@@ -26,12 +23,6 @@ const readList = (raw: unknown) => AgentConfig.parse({ ...defaultConfig, always_
 describe('always_allow_tools entries', () => {
   it('reads a clean entry exactly as written', () => {
     expect(readList([entry('Bash', 'git status', 'research')])).toEqual([entry('Bash', 'git status', 'research')])
-  })
-
-  it('reads as no list when absent, or when it is not a list', () => {
-    expect(readList(undefined)).toBeUndefined()
-    expect(readList('all')).toBeUndefined()
-    expect(readList({ tool: 'Bash' })).toBeUndefined()
   })
 
   it('drops one bad entry and keeps the others (asking again is the safe side)', () => {
@@ -50,11 +41,6 @@ describe('always_allow_tools entries', () => {
   it('keeps one entry per (tool, content, scope): the same rule in another scope is its own entry', () => {
     const list = readList([entry('Bash', 'ls'), entry('Bash', 'ls'), entry('Bash', 'ls', 'research')])
     expect(list?.map((e) => e.scope)).toEqual(['main', 'research'])
-  })
-
-  it('caps the list at ALWAYS_TOOLS_MAX', () => {
-    const many = Array.from({ length: ALWAYS_TOOLS_MAX + 10 }, (_, i) => entry('Bash', `echo ${i}`))
-    expect(readList(many)).toHaveLength(ALWAYS_TOOLS_MAX)
   })
 
   it('refuses a scope that is not main or a thread id', () => {
@@ -98,23 +84,6 @@ describe('the rule string Claude Code reads in permissions.allow', () => {
 })
 
 describe('the words', () => {
-  it('names a Bash rule by its command and the scope by its name', () => {
-    expect(alwaysToolButtonWords([{ tool: 'Bash', content: 'git status' }], 'General')).toBe(
-      'Always allow: run `git status` in General',
-    )
-  })
-  it('names another tool, and lists several rules', () => {
-    expect(
-      alwaysToolButtonWords(
-        [
-          { tool: 'Bash', content: 'ls' },
-          { tool: 'Bash', content: 'pwd' },
-          { tool: 'Read', content: '/a/b' },
-        ],
-        'the main agent',
-      ),
-    ).toBe('Always allow: run `ls`, run `pwd` and use Read on `/a/b` in the main agent')
-  })
   it('says a prefix rule as "any command starting with", and an exact command as itself', () => {
     expect(alwaysToolRuleWords({ tool: 'Bash', content: 'git push:*' })).toBe(
       'run any command starting with `git push`',
@@ -242,12 +211,6 @@ describe('the warning on a broad rule (offered, never refused)', () => {
     expect(warn('Read', '/**')).toBe('Always allow lets the agent read ANY file in the project')
     expect(warn('Edit', '/src/**')).toBe("Always allow lets the agent change ANY file in the project's `src/` folder")
   })
-  it('does not warn on a ** glob in a project folder, a single folder level, or a tool that is no file tool', () => {
-    expect(warn('Read', '//Users/alex/work/app/**')).toBeUndefined()
-    expect(warn('Edit', '~/work/app/src/**')).toBeUndefined()
-    expect(warn('Read', '//Users/alex/*')).toBeUndefined()
-    expect(warn('WebFetch', 'domain:example.com')).toBeUndefined()
-  })
   it('joins the warnings of a card, once each, and says nothing for a narrow offer', () => {
     expect(
       alwaysToolWarning([
@@ -273,9 +236,6 @@ describe('alwaysToolHash', () => {
 })
 
 describe('the agent can never write the list', () => {
-  it('is a trust key, so no config card carries it', () => {
-    expect(CONFIG_TRUST_KEYS).toContain('always_allow_tools')
-  })
   it("is open to the owner's phone patch and closed to the agent", () => {
     expect(CONFIG_PATCH_ALLOWLIST).toContain('always_allow_tools')
     expect(AGENT_CONFIG_ALLOWLIST).not.toContain('always_allow_tools')

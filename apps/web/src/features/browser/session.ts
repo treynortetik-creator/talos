@@ -4,7 +4,9 @@
 // one is held while it waits its turn to be drawn, and it is dropped the moment it is drawn.
 //
 // The Mac has no separate "opened" frame: the view is open when its first `browser.frame` or `browser.tabs` arrives. A view that
-// ends (`browser.closed`, a dropped connection, a refused input) is over; opening again is a new tap and a new view_id.
+// ends (`browser.closed`, a dropped connection, a refused input) is over; opening again is a new view_id, and a new tap. One
+// exception: a view the Mac ended or refused because its browser is not running (`browser.closed{reason}`). The Mac cannot tell a
+// closed view that the browser came up, so the page asks again by itself, now and then, keeping the words it shows until it opens.
 import {
   BROWSER_JPEG_MAX_BYTES,
   BROWSER_SIZE_MAX,
@@ -44,6 +46,10 @@ type FrameIn = FrameOf<'browser.frame'>
 
 /** How long a frame that failed to draw waits before it is tried again. */
 export const REDRAW_MS = 1000
+/** How soon the page asks again for a browser that was not running, for the first AGAIN_SOON times; then every AGAIN_SLOW_MS. */
+export const AGAIN_MS = 5000
+export const AGAIN_SLOW_MS = 30_000
+const AGAIN_SOON = 12
 /** The longest a close waits for the keyups that go before it. */
 const KEYS_WAIT_MS = 2000
 
@@ -55,6 +61,8 @@ export type BrowserSessionDeps = {
   sink: FrameSink
   onView(v: BrowserViewState): void
   onInput?(s: BrowserInputState): void
+  /** The box to ask again for a browser that was not running with, or null while the page may not (hidden, offline). Absent: never. */
+  againBox?(): { maxW: number; maxH: number } | null
   now?: () => number
   /** The timers (injected so a test can move them); default setTimeout and clearTimeout. */
   setTimer?: (fn: () => void, ms: number) => unknown
@@ -88,6 +96,10 @@ export class BrowserSession {
   /** The tab of the picture last drawn, and the tab strip as the Mac last said it. */
   private drawnTab: string | null = null
   private strip: BrowserTab[] = []
+  /** An open the page sent by itself is unanswered: the screen still shows why the last view ended. */
+  private quiet = false
+  private again: unknown = null
+  private asked = 0
 
   constructor(private d: BrowserSessionDeps) {}
 
@@ -107,6 +119,33 @@ export class BrowserSession {
   /** The owner opened the panel, or tapped Open again: one open, one view. `maxW` and `maxH` are the box the picture is shown in. */
   async start(maxW: number, maxH: number, install = false): Promise<void> {
     if (this.view.phase === 'opening' || this.view.phase === 'watching' || this.view.phase === 'installing') return
+    this.asked = 0
+    if (this.quiet) {
+      // the page is asking already: that view is the owner's now, not a second one beside it
+      this.quiet = false
+      this.openingLost = 0
+      this.setInput({ waiting: 0, notSent: 0 })
+      this.set({ phase: 'opening' })
+      return
+    }
+    return this.begin(maxW, maxH, install, false)
+  }
+
+  /** The Mac's browser was not running: asks again in a while. */
+  private askLater(ms = this.asked < AGAIN_SOON ? AGAIN_MS : AGAIN_SLOW_MS): void {
+    if (!this.d.againBox) return
+    this.clear(this.again)
+    this.again = this.timer(() => {
+      this.again = null
+      const box = this.d.againBox?.()
+      if (!box) return this.askLater(AGAIN_MS)
+      this.asked++
+      void this.begin(box.maxW, box.maxH, false, true)
+    }, ms)
+  }
+
+  /** One open, one new view. `quiet`: the page's own ask, which changes nothing on the screen until it is answered. */
+  private async begin(maxW: number, maxH: number, install: boolean, quiet: boolean): Promise<void> {
     const browser = this.d.client.browser
     const viewId = `bv_${newUlid()}`
     const gen = ++this.gen
@@ -114,11 +153,13 @@ export class BrowserSession {
     this.viewId = viewId
     this.lastSeq = 0
     this.waiting = null
-    this.openingLost = 0
+    // what the ended view did not send is still said while the page asks, and by the view that opens
+    this.openingLost = quiet ? this.inputState.notSent : 0
     this.offerMb = undefined
     this.input = null
-    this.setInput({ waiting: 0, notSent: 0 })
-    this.set({ phase: 'opening' })
+    this.quiet = quiet
+    this.setInput({ waiting: 0, notSent: this.openingLost })
+    if (!quiet) this.set({ phase: 'opening' })
     if (!browser) return this.fail(BROWSER_WORDS.needsUpdate)
     const client = this.d.client
     this.offs = [
@@ -140,7 +181,12 @@ export class BrowserSession {
       })
     } catch (e) {
       if (gen !== this.gen) return
-      this.fail(openErrorWords(e))
+      if (!this.quiet) return this.fail(openErrorWords(e))
+      // no answer says nothing new about the browser: the words stay, and a late view is not left open at the Mac
+      this.teardown()
+      this.viewId = null
+      void browser.close(viewId).catch(() => {})
+      this.askLater()
     }
   }
 
@@ -157,7 +203,8 @@ export class BrowserSession {
   /** Leaving the screen ends the view (the Mac is told). */
   dispose(): void {
     const id = this.viewId
-    const live = this.view.phase === 'watching' || this.view.phase === 'opening' || this.view.phase === 'installing'
+    const live =
+      this.quiet || this.view.phase === 'watching' || this.view.phase === 'opening' || this.view.phase === 'installing'
     this.gen++
     this.finish(id, live)
     this.teardown()
@@ -273,7 +320,9 @@ export class BrowserSession {
   }
 
   private onAnswered() {
-    if (this.view.phase !== 'opening' && this.view.phase !== 'installing') return
+    if (this.view.phase !== 'opening' && this.view.phase !== 'installing' && !this.quiet) return
+    this.quiet = false
+    this.asked = 0
     this.startInput()
     this.set({ phase: 'watching', url: '', title: '', tabs: [], w: 0, h: 0 })
   }
@@ -382,7 +431,7 @@ export class BrowserSession {
   }
 
   private onClosed(why: string, reason?: string, installableMb?: number) {
-    if (this.view.phase === 'ended' || this.view.phase === 'idle') return
+    if ((this.view.phase === 'ended' && !this.quiet) || this.view.phase === 'idle') return
     // a Mac that closed on a missing number right after the relay held one back closed over the speed
     const words =
       why === 'refused' && this.input?.slowed() ? BROWSER_WORDS.tooFast : closedWords(why, reason, installableMb)
@@ -395,6 +444,8 @@ export class BrowserSession {
       words: [words, notSentWords(lost.notSent)].filter(Boolean).join(' '),
       ...(installableMb ? { installMb: installableMb } : {}),
     })
+    // the Mac gives a reason only when it has no browser to show; one that must be installed first is the owner's to ask for
+    if (reason && !installableMb) this.askLater()
   }
 
   private fail(words: string) {
@@ -458,6 +509,9 @@ export class BrowserSession {
   private teardown() {
     for (const o of this.offs) o()
     this.offs = []
+    this.quiet = false
+    this.clear(this.again)
+    this.again = null
     this.waiting = null
     this.dropRedraw()
     this.lastDrawnSeq = 0

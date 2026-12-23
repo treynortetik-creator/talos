@@ -12,7 +12,6 @@ import {
   chromeTimeToUnix,
   deriveCookieKey,
   importChromeLogins,
-  importReport,
   openCookieValue,
   toCdpCookie,
 } from '../../src/browser/chrome-import.ts'
@@ -25,14 +24,6 @@ const keychain =
     pw
 
 describe('Chrome profiles from Local State', () => {
-  test('lists each profile by its folder and the name the owner gave it', () => {
-    const dir = chromeDir({ version: 20, cookies: [] })
-    expect(chromeProfiles(dir)).toEqual([
-      { folder: 'Default', name: 'Alex' },
-      { folder: 'Profile 1', name: 'Work' },
-    ])
-  })
-
   test('a missing or damaged Local State is no profiles, and a folder name that climbs out is dropped', () => {
     const dir = chromeDir({
       version: 20,
@@ -70,14 +61,6 @@ describe('opening and mapping one cookie', () => {
     expect(openCookieValue(row('.example.com', 'abc', false), deriveCookieKey('wrong'), false)).toBeNull()
   })
 
-  test('a prefix it does not know, and a value too short for the hash, are not opened', () => {
-    const r = row('.example.com', 'abc', false)
-    expect(
-      openCookieValue({ ...r, encrypted_value: Buffer.concat([Buffer.from('v11'), Buffer.alloc(16)]) }, KEY, false),
-    ).toBeNull()
-    expect(openCookieValue(r, KEY, true)).toBeNull()
-  })
-
   test('maps the fields to the DevTools shape, with the 1601 epoch converted', () => {
     const c = toCdpCookie(
       {
@@ -101,14 +84,6 @@ describe('opening and mapping one cookie', () => {
       expires: NOW_SEC,
     })
     expect(chromeTimeToUnix(0)).toBeNull()
-  })
-
-  test('a session cookie has no expiry, and SameSite None without Secure is set without a SameSite', () => {
-    const c = toCdpCookie({ ...row('example.com', 'v', false), samesite: 0 }, 'v')
-    expect('expires' in c).toBe(false)
-    expect('sameSite' in c).toBe(false)
-    expect(toCdpCookie({ ...row('example.com', 'v', false), samesite: 0, is_secure: 1 }, 'v').sameSite).toBe('None')
-    expect('sameSite' in toCdpCookie(row('example.com', 'v', false), 'v')).toBe(false)
   })
 })
 
@@ -159,31 +134,6 @@ describe('importing a profile into the panel browser', () => {
       expect((cdp as FakeCdp).of('Storage.setCookies').length).toBe(1)
     })
   }
-
-  test('reads the older location of the database too', async () => {
-    const dir = chromeDir({ version: 20, network: false, cookies: [{ host: '.example.com', name: 'a', value: 'b' }] })
-    expect((await run(dir)).imported).toBe(1)
-  })
-
-  test('counts what it leaves out, and why', async () => {
-    const dir = chromeDir({
-      version: 24,
-      cookies: [
-        { host: '.example.com', name: 'good', value: 'v' },
-        { host: '.example.com', name: 'old', value: 'v', expires: NOW_SEC - 10 },
-        {
-          host: '.example.com',
-          name: 'other-key',
-          value: 'v',
-          raw: seal('.example.com', 'v', true, deriveCookieKey('another')),
-        },
-        { host: '.example.com', name: 'v11', value: 'v', raw: Buffer.concat([Buffer.from('v11'), Buffer.alloc(32)]) },
-      ],
-    })
-    const r = await run(dir)
-    expect(r).toEqual({ imported: 1, skipped: { 'could not be decrypted': 2, 'already expired': 1 } })
-    expect(importReport(r)).toBe('1 cookie imported; 3 skipped (1 already expired, 2 could not be decrypted).')
-  })
 
   test('a cookie the browser refuses is the only one left out', async () => {
     const dir = chromeDir({

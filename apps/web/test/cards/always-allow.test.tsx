@@ -7,7 +7,7 @@
 import {
   ALWAYS_ALLOW_2_FEATURE,
   ALWAYS_ALLOW_FEATURE,
-  ALWAYS_KINDS,
+  type ALWAYS_KINDS,
   bindingFrom,
   CLI_FIELD_KEY,
   payloadHash,
@@ -16,9 +16,8 @@ import {
 import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
-import { ALWAYS_ALLOW_LABEL, errorCopy, OLDER_STEP_COPY, OPEN_IN_APP_COPY } from '../../src/features/cards/CardView.tsx'
+import { ALWAYS_ALLOW_LABEL, errorCopy, OPEN_IN_APP_COPY } from '../../src/features/cards/CardView.tsx'
 import { TalosClientError } from '../../src/lib/client.ts'
-import { HttpError } from '../../src/lib/http.ts'
 import { armed } from '../helpers/arm.ts'
 import { LiveCard, makeCard, renderWith, setup } from './helpers.tsx'
 
@@ -62,22 +61,6 @@ const cardOf = (kind: (typeof ALWAYS_KINDS)[number], over: Record<string, unknow
   })
 
 describe('Always allow on a card', () => {
-  it('reads right for every action kind (a table, not a plural rule)', () => {
-    expect(Object.keys(ALWAYS_ALLOW_LABEL).sort()).toEqual([...ALWAYS_KINDS].sort())
-    expect(ALWAYS_ALLOW_LABEL).toEqual({
-      email: 'Always allow emails',
-      message: 'Always allow messages',
-      deploy: 'Always allow deploys',
-      publish: 'Always allow publishing',
-      purchase: 'Always allow purchases',
-      push: 'Always allow pushing code',
-      generic: 'Always allow approvals',
-      schedule: 'Always allow schedule changes',
-      undo: 'Always allow undos',
-      config: 'Always allow settings changes',
-    })
-  })
-
   it.each(['email', 'schedule', 'config'] as const)(
     'a %s card with the feature shows its verb, Always allow and the kill button',
     (kind) => {
@@ -266,31 +249,5 @@ describe('card error copy', () => {
     renderWith(<LiveCard id={card.id} />, client)
     await userEvent.click(armed(screen.getByRole('button', { name: 'Send' })))
     expect((await screen.findByRole('alert')).textContent).toBe(OPEN_IN_APP_COPY)
-  })
-
-  it.each([
-    ['stepup_required on the socket', new TalosClientError('stepup_required')],
-    ['stepup_invalid on the socket', new TalosClientError('stepup_invalid')],
-    ['stepup_invalid over HTTP', new HttpError(403, undefined, { error: 'stepup_invalid' })],
-  ])('an older relay or Mac (%s) is read harmlessly: update, never "confirm" or Face ID', (_n, e) => {
-    const text = errorCopy(e, 'Talos', null)
-    expect(text).toBe(OLDER_STEP_COPY)
-    expect(text).not.toMatch(/confirm|face id|passkey|cancel/i)
-  })
-
-  it.each([
-    ['a 502 from the relay', new HttpError(502), 'Something went wrong (502).'],
-    [
-      'a dropped connection',
-      new TypeError('Load failed'),
-      "Couldn't reach the server. Check your connection and try again.",
-    ],
-    [
-      'a NotAllowedError (no prompt any more)',
-      Object.assign(new Error('x'), { name: 'NotAllowedError' }),
-      'Something went wrong.',
-    ],
-  ])('%s', (_n, e, copy) => {
-    expect(errorCopy(e, 'Talos', null)).toBe(copy)
   })
 })

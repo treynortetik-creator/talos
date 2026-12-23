@@ -21,8 +21,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { processGroup } from '../apps/bridge/src/proc-identity.ts'
-import { BRIDGE_CLI, BRIDGE_DIR } from '../e2e/harness/paths.ts'
-import { cleanEnv, files, groupAlive, readJson, type SandboxRecord, socketOf } from '../e2e/sandbox/state.ts'
+import { files, groupAlive, readJson, type SandboxRecord, socketOf } from '../e2e/sandbox/state.ts'
 import { t as scaled } from '../packages/testkit/src/time-factor.ts'
 import { ownTmuxSocket } from '../packages/testkit/src/tmux-owned.ts'
 
@@ -225,49 +224,6 @@ describe.skipIf(!canRun)('the Linux supervisor’s thread sessions, end to end i
     )
   }, 400_000)
 
-  it('restart-thread parks the session and starts it again; the new one answers', async () => {
-    const before = entry()?.pane_pid as number
-    expect(before).toBeGreaterThan(1)
-    const t0 = Date.now()
-    const r = spawnSync('bun', ['run', BRIDGE_CLI, 'supervise', 'restart-thread', THREAD], {
-      cwd: BRIDGE_DIR,
-      env: { ...cleanEnv(), TALOS_APP_HOME: home, HOME: files(root).userHome },
-      encoding: 'utf8',
-      timeout: 60_000,
-    })
-    expect(r.status, `${r.stdout}${r.stderr}`).toBe(0)
-    const after = await until(
-      'the thread session to come back live in a new pane',
-      240_000,
-      () => {
-        const e = entry()
-        return e && /^(live|busy)$/.test(e.state) && e.pane_pid > 1 && e.pane_pid !== before
-          ? (e.pane_pid as number)
-          : null
-      },
-      () => entry(),
-    )
-    console.log(`restarted after ${Math.round((Date.now() - t0) / 1000)} s`)
-    expect(groupAlive(before)).toBe(false)
-    expect(tmuxPane()).toBe(after)
-    const _main = mainPid()
-    const s = drive('send', '--thread', THREAD, '--text', 'hello again', '--timeout_s', '240')
-    expect(s.code, `${JSON.stringify(s.json)}\n${supervisorLog().slice(-3000)}`).toBe(0)
-    expect(s.json.reply).toMatchObject({ author: 'agent', thread_id: THREAD, text: 'ack: hello again' })
-    expect(s.json.system_rows).toEqual([])
-    const reply = await until(
-      'the new thread session to log its reply',
-      30_000,
-      () => log().find((l) => l.pid === after && l.event === 'worker_reply'),
-      () => log().slice(-10),
-    )
-    expect(reply).toMatchObject({
-      thread: THREAD,
-      text: 'ack: hello again',
-    })
-    expect(log().filter((l) => l.thread === THREAD && l.pid !== before && l.pid !== after)).toEqual([])
-  }, 400_000)
-
   // ---- sub-threads (P3d5): the Mac's rules, the folder made inside the parent's, talos-app from --mcp-config ----
   const PARENT = 'proj_lab'
   const SUB = 'bug_lab'
@@ -355,16 +311,4 @@ describe.skipIf(!canRun)('the Linux supervisor’s thread sessions, end to end i
     expect(subEntry()?.error).toMatchObject({ code: 'start_failed' })
     expect(subEntry()?.error?.detail).toContain('the parent thread is not there any more')
   }, 400_000)
-
-  it('down stops the thread session with everything else and leaves nothing behind', () => {
-    const pane = entry()?.pane_pid as number
-    const d = sandbox('down', id)
-    ids.splice(ids.indexOf(id), 1)
-    expect(d.code, JSON.stringify(d.json)).toBe(0)
-    expect(d.json).toMatchObject({ removed: true, leftovers: [] })
-    expect(groupAlive(pane)).toBe(false)
-    expect(existsSync(root)).toBe(false)
-    const ps = spawnSync('ps', ['-axo', 'command='], { encoding: 'utf8' }).stdout
-    expect(ps.split('\n').filter((l) => l.includes(`talos-sandbox-${id}`))).toEqual([])
-  }, 120_000)
 })

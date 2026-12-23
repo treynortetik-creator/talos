@@ -18,6 +18,8 @@ final class UpdateController: ObservableObject {
   @Published private(set) var banner: String?
   /// Said under the status when a check was refused because the catch-up's Finish update is pending (automatic updates off).
   @Published private(set) var checkNote: String?
+  /// What's new in the release that waits (`ReleaseNotesButton`).
+  let notes = ReleaseNotesCenter()
   weak var updater: AutoUpdater?
   var openWindow: () -> Void = {}
   /// Tests replace this so no panel is shown.
@@ -33,7 +35,14 @@ final class UpdateController: ObservableObject {
 
   func apply(_ s: UpdateStatus) {
     status = s
+    notes.windowNames(s)
     if !s.offersFinishUpdate { checkNote = nil }
+    if !s.isBusy {
+      let asked = ownerWaits
+      ownerWaits = false
+      // the timer's own check lost the network and took its status back without a word: whoever asked meanwhile still gets an answer
+      if s == .idle, asked { return startCheck() }
+    }
     // the owner pressed Update now before the app was replaced: this (new) app shows them the restart and the end, without taking focus
     if let u = updater, let made = (try? FileManager.default.attributesOfItem(atPath: u.ownerAskedPath))?[.modificationDate] as? Date {
       let fresh = Date().timeIntervalSince(made) < 3600
@@ -75,12 +84,18 @@ final class UpdateController: ObservableObject {
   /// "Check for Updates…" (or "Update to x…" when one is waiting): the window opens, and a check runs unless one is already waiting.
   func menuChoice() {
     show()
+    checkFromMenu()
+  }
+
+  func checkFromMenu() {
     // a failed update waiting for Try again: its line is shown first (the window's Try again does the repair), no new check starts
     if let u = updater, u.needsRepair() {
       u.showRepairLine()
       return
     }
-    if status.pendingVersion == nil, !status.isBusy {
+    if status.isBusy {
+      ownerWaits = true
+    } else if status.pendingVersion == nil {
       if status.allowClone != nil { updater?.checkNow() } else { startCheck() }
     }
   }
@@ -106,6 +121,7 @@ final class UpdateController: ObservableObject {
 
   /// The About window's Check for Updates: the same check as the menu item, once. Ignored while one is running or an update is waiting.
   func checkFromAbout() {
+    if status.isBusy { ownerWaits = true }
     guard !status.isBusy, status.pendingVersion == nil, status.allowClone == nil else { return }
     aboutChecks += 1
     if let f = checkOverride { f() } else { ownerTry { self.startCheck() } }
@@ -125,6 +141,8 @@ final class UpdateController: ObservableObject {
   /// How many checks `startCheck` really began.
   private(set) var checksStarted = 0
   private var checkGen = 0
+  /// The owner asked for a check and has had no answer yet: their own check runs, or the updater was busy when they pressed.
+  private var ownerWaits = false
   private var watchdog: Task<Void, Never>?
 
   /// Check for Updates and Check again: "Checking...", then ONE of: up to date, an update (ready, or downloading), or a plain reason it
@@ -132,13 +150,14 @@ final class UpdateController: ObservableObject {
   /// `checkTimeout` seconds.
   func startCheck() {
     guard status.allowsNewCheck(updatesOn: updatesAreOn()) else {
-      if status.offersFinishUpdate, !status.isBusy { checkNote = UpdateStatus.finishFirstNote }
+      if status.isBusy { ownerWaits = true } else if status.offersFinishUpdate { checkNote = UpdateStatus.finishFirstNote }
       return
     }
     checkGen += 1
     checksStarted += 1
     let gen = checkGen
     apply(.checking)
+    ownerWaits = true
     watchdog?.cancel()
     let limit = checkTimeout
     watchdog = Task { [weak self] in
@@ -331,10 +350,12 @@ final class UpdateFaceButton: NSButton {
 }
 
 /// A plain (not real-click) action button for the update window: Later, Close, Check again. The same pinned-light system bezel as
-/// `RealClickButton`'s secondary look, so it reads the same in light and dark appearance. `escape` makes Esc press it.
+/// `RealClickButton`'s secondary look, so it reads the same in light and dark appearance. `escape` makes Esc press it;
+/// `commandKey` makes Command and that letter press it.
 struct UpdateTextButton: NSViewRepresentable {
   var title: String
   var escape = false
+  var commandKey: String?
   var width: CGFloat?
   var action: () -> Void
 
@@ -350,6 +371,10 @@ struct UpdateTextButton: NSViewRepresentable {
     b.bezelStyle = .rounded
     b.controlSize = .large
     b.keyEquivalent = escape ? "\u{1b}" : ""
+    if let commandKey {
+      b.keyEquivalent = commandKey
+      b.keyEquivalentModifierMask = .command
+    }
     return b
   }
 
@@ -439,12 +464,13 @@ struct UpdateWindow: View {
     let w = s.words
     VStack(alignment: .leading, spacing: 14) {
       HStack(spacing: 10) {
-        if s.isBusy { ProgressView().controlSize(.small).tint(UpdatePalette.accent) }
+        if s.isBusy, s.downloadFraction == nil { ProgressView().controlSize(.small).tint(UpdatePalette.accent) }
         Text(w.headline)
           .font(.custom("Cinzel", size: 21).weight(.bold))
           .foregroundStyle(UpdatePalette.ink)
           .accessibilityAddTraits(.isHeader)
       }
+      if let f = s.downloadFraction { UpdateDownloadBar(fraction: f) }
       Text(w.detail)
         .font(.custom("Inter", size: 14))
         .foregroundStyle(UpdatePalette.ink)
@@ -458,6 +484,7 @@ struct UpdateWindow: View {
       }
       Spacer(minLength: 4)
       HStack {
+        ReleaseNotesButton(center: controller.notes, status: s)
         Spacer()
         buttons(s)
       }
@@ -468,7 +495,10 @@ struct UpdateWindow: View {
     // when the folder the window names changes, the owner has not read the new one yet (`CloneConfirmCenter.windowShows`)
     .onAppear { allow.windowShows(controller.status.allowClone) }
     .onChange(of: controller.status.allowClone) { _, new in allow.windowShows(new) }
-    .onDisappear { allow.windowShows(nil) }
+    .onDisappear {
+      allow.windowShows(nil)
+      controller.notes.forget()
+    }
   }
 
   /// No button here is the default: Return does nothing. Esc closes.

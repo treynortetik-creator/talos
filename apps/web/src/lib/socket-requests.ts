@@ -183,10 +183,13 @@ export function createSocketRequests(c: SocketCtx) {
       | 'nyx.read_result'
       | 'voice.local_result'
       | 'mcp_added.result'
+      | 'waiting.result'
       | 'readiness.response'
       | 'mcp_sign_in_started'
       | 'mcp_sign_in_completed'
-      | 'thread.trace.response',
+      | 'thread.trace.response'
+      | 'secret.result'
+      | 'secret.keys_result',
     timeoutMs = 20_000,
   ): Promise<Record<string, unknown>> {
     if (!c.canSend()) throw new TalosClientError('mac_offline', "You're offline.")

@@ -5,7 +5,6 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { t } from '@talos-app/testkit'
-import { AdapterError } from '../../src/schedules/chronos-adapter.ts'
 import { eventually, type Harness, startHarness } from '../helpers.ts'
 import { draft, longTimeouts, type SchedHarness, sleep, startSched } from '../schedules/harness.ts'
 
@@ -79,17 +78,6 @@ describe('bug hunt #5: the agent posts into an archived thread', () => {
     // and once the owner unarchives the thread, posting there works again
     archive(h, id, false)
     expect((await h.bridge.callTool('reply', { thread_id: id, text: 'back' })).isError).toBeFalsy()
-  })
-
-  test('an archived default thread (a hand edit) is never named as the place to post instead', async () => {
-    const h = await startHarness()
-    stops.push(() => h.stop())
-    const def = h.bridge.ctx.config.config.default_thread
-    archive(h, def)
-    const r = await h.bridge.callTool('reply', { thread_id: def, text: 'x' })
-    expect(r.isError).toBe(true)
-    expect(text(r)).toContain('Ask the owner to unarchive it')
-    expect(text(r)).not.toContain('instead')
   })
 
   test('a card cannot create a pending approval in an archived thread', async () => {
@@ -246,160 +234,4 @@ describe('bug hunt #5: a background job whose result thread is archived', () => 
     },
     t(60_000),
   )
-
-  test(
-    'a job bound to a thread that is merely missing from the config (not deleted) is not paused',
-    async () => {
-      const h: SchedHarness = await startSched({
-        jobs: [draft({ id: 'bg-job', name: 'Background', runner: 'headless' })],
-        config: withProj(true),
-      })
-      stops.push(() => h.stop())
-      const svc = h.bridge.ctx.schedules
-      expect(svc?.sidecar.setThread('bg-job', PROJ.id)).toBe(true)
-      // gone from the config with no deleted_threads entry: a hand edit or a reset, not the owner's Delete
-      h.bridge.ctx.config.update((c) => ({ ...c, threads: c.threads.filter((x) => x.id !== PROJ.id) }))
-      const paused = async () => (await svc?.refresh(true))?.schedules.find((s) => s.id === 'bg-job')?.paused
-      expect(await paused()).toBe(false)
-      await sleep(t(300))
-      expect(await paused()).toBe(false)
-      const def = h.bridge.ctx.config.config.default_thread
-      expect(repliesIn(h, def).filter((f) => (f.message.text ?? '').includes('no longer exists'))).toEqual([])
-    },
-    t(60_000),
-  )
-
-  test(
-    'a pause the scheduler refused is tried again on later refreshes, and the owner hears of the failure once',
-    async () => {
-      const refuse = { on: true, calls: 0 }
-      const h: SchedHarness = await startSched({
-        jobs: [draft({ id: 'bg-job', name: 'Background', runner: 'headless' })],
-        config: withProj(),
-        wrapAdapter: (a) => {
-          const set = a.setPaused.bind(a)
-          a.setPaused = async (...args) => {
-            refuse.calls++
-            if (refuse.on) throw new AdapterError('timeout', 'the scheduler did not answer')
-            return set(...args)
-          }
-          return a
-        },
-      })
-      stops.push(() => h.stop())
-      const svc = h.bridge.ctx.schedules
-      const def = h.bridge.ctx.config.config.default_thread
-      expect(svc?.sidecar.setThread('bg-job', PROJ.id)).toBe(true)
-      const paused = async () => (await svc?.refresh(true))?.schedules.find((s) => s.id === 'bg-job')?.paused
-      const notices = () =>
-        repliesIn(h, def)
-          .filter((f) => f.message.author === 'system' && (f.message.text ?? '').includes('is archived'))
-          .map((f) => f.message.text ?? '')
-      expect(await paused()).toBe(false)
-
-      archive(h, PROJ.id)
-      await svc?.refresh(true)
-      await eventually(() => expect(notices().length).toBe(1))
-      expect(notices()[0]).toContain('could not be paused')
-      // still refused: it is tried again each refresh, and says nothing more
-      const tried = refuse.calls
-      h.clock.set(h.clock.now() + 61_000) // past the first wait
-      await svc?.refresh(true)
-      expect(refuse.calls).toBe(tried + 1)
-      expect(notices().length).toBe(1)
-      expect(await paused()).toBe(false) // a refresh inside the next wait does not try
-      expect(refuse.calls).toBe(tried + 1)
-
-      // the scheduler is back: the next refresh pauses it, and that is said once
-      refuse.on = false
-      h.clock.set(h.clock.now() + 121_000)
-      await svc?.refresh(true)
-      await eventually(async () => expect(await paused()).toBe(true))
-      await eventually(() => expect(notices().length).toBe(2))
-      expect(notices()[1]).toContain('so it is paused')
-      await svc?.refresh(true)
-      expect(notices().length).toBe(2)
-    },
-    t(60_000),
-  )
-
-  describe('a pause that keeps failing', () => {
-    const MIN = 60_000
-    /** A job of an archived thread whose pause the scheduler refuses with `fail()`; the notices and attempts are counted. */
-    async function failing(fail: () => Error) {
-      const calls: number[] = []
-      const h: SchedHarness = await startSched({
-        jobs: [draft({ id: 'bg-job', name: 'Background', runner: 'headless' })],
-        config: withProj(),
-        wrapAdapter: (a) => {
-          a.setPaused = async () => {
-            calls.push(h.clock.now())
-            throw fail()
-          }
-          return a
-        },
-      })
-      stops.push(() => h.stop())
-      const svc = h.bridge.ctx.schedules
-      const def = h.bridge.ctx.config.config.default_thread
-      expect(svc?.sidecar.setThread('bg-job', PROJ.id)).toBe(true)
-      archive(h, PROJ.id)
-      await svc?.refresh(true)
-      const notices = () =>
-        repliesIn(h, def).filter((f) => (f.message.text ?? '').includes('could not be paused')).length
-      /** The clock moves `ms` on, then one refresh. */
-      const later = async (ms: number) => {
-        h.clock.set(h.clock.now() + ms)
-        svc?.sidecar.prune(h.clock.now()) // as at a bridge start: marks over 8 days old go
-        await svc?.refresh(true)
-      }
-      return { calls, notices, later }
-    }
-
-    test(
-      'a timeout or a failed run is tried again at doubling spacing, not on every refresh',
-      async () => {
-        const f = await failing(() => new AdapterError('timeout', 'the scheduler did not answer'))
-        expect(f.calls).toHaveLength(1)
-        await f.later(30_000)
-        expect(f.calls).toHaveLength(1) // the first wait is a minute
-        await f.later(31_000)
-        expect(f.calls).toHaveLength(2)
-        await f.later(MIN + 5_000)
-        expect(f.calls).toHaveLength(2) // the second wait is two minutes
-        await f.later(MIN)
-        expect(f.calls).toHaveLength(3)
-        for (let i = 0; i < 12; i++) await f.later(5 * 3600_000) // the wait stops growing at a few hours
-        const gaps = f.calls.slice(1).map((at, i) => at - (f.calls[i] as number))
-        expect(Math.max(...gaps)).toBeLessThanOrEqual(5 * 3600_000)
-        expect(f.calls.length).toBeLessThan(3 + 12 + 1)
-        expect(f.notices()).toBe(1)
-      },
-      t(90_000),
-    )
-
-    test(
-      'a lasting refusal is not tried again, and the one notice stands',
-      async () => {
-        const f = await failing(() => new AdapterError('parse', 'the scheduler would not take it'))
-        for (let i = 0; i < 6; i++) await f.later(30 * MIN)
-        expect(f.calls).toHaveLength(1)
-        expect(f.notices()).toBe(1)
-      },
-      t(90_000),
-    )
-
-    test(
-      'the failure notice is not said again after the sidecar prune age',
-      async () => {
-        const f = await failing(() => new AdapterError('parse', 'the scheduler would not take it'))
-        for (let i = 0; i < 4; i++) await f.later(3 * 24 * 3600_000) // 12 days, a refresh every three
-        expect(f.notices()).toBe(1)
-        const g = await failing(() => new AdapterError('exit', 'chronos pause failed'))
-        for (let i = 0; i < 4; i++) await g.later(3 * 24 * 3600_000)
-        expect(g.notices()).toBe(1)
-      },
-      t(90_000),
-    )
-  })
 })

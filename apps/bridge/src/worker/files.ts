@@ -1,7 +1,7 @@
 // The files the hub and the desktop supervisor share under $TALOS_APP_HOME (docs/OPTION-C.md "Files"). The supervisor
-// writes workers.json and each worker's nonce; the hub writes wake, control and ready. All 0600 in 0700 folders.
+// writes workers.json and each worker's nonce; the hub writes wake, control, command, stop and ready. All 0600 in 0700 folders.
 import { randomBytes } from 'node:crypto'
-import { readFileSync, renameSync, rmSync, statSync } from 'node:fs'
+import { linkSync, readFileSync, renameSync, rmSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import {
   readWorkersFile,
@@ -251,10 +251,52 @@ export function supervisorReadsControl(home: string): boolean {
  * restarts the bridge only), the control goes to `wake` exactly as before, so a tap is never left in a file nobody reads. So this
  * is safe to land before the Mac's reader: the old Swift supervisor never sets the flag, and the Mac keeps today's behaviour until
  * its reader ships and sets it.
+ *
+ * A slash command or a Stop is not a control: those have files of their own (writeCommand, writeStop), which nothing here can replace.
  */
 export function writeControl(home: string, wake: WakeFileT, warn: WakeWarn = () => {}): void {
   if (wake.action === 'pointer') throw new Error('writeControl carries controls only; a pointer goes through writeWake')
+  if (wake.action === 'command') throw new Error('writeControl carries no command; writeCommand and writeStop do')
   writeWakeShape(supervisorReadsControl(home) ? WORKER_FILES.control : WORKER_FILES.wake, home, wake, warn)
+}
+
+/** One `command` wake as text, in the thread's folder (made when missing). */
+function commandFile(home: string, wake: WakeFileT): { dir: string; text: string } {
+  if (wake.action !== 'command') throw new Error('only a command goes through writeCommand and writeStop')
+  const text = `${JSON.stringify(WakeFile.parse(wake))}\n`
+  const dir = workerDir(home, wake.thread_id)
+  ensureDir(join(home, 'workers'))
+  ensureDir(dir)
+  return { dir, text }
+}
+
+/**
+ * Leaves a slash command for a thread on the SDK, in a file of its own that only the runner takes away. False: an earlier one is still
+ * unread, and nothing was written. The file is linked into place, which fails when the name exists, so not even two writers at once can
+ * replace a command the owner was told is on its way (#1821).
+ */
+export function writeCommand(home: string, wake: WakeFileT): boolean {
+  const { dir, text } = commandFile(home, wake)
+  const tmp = join(dir, `.${randomBytes(8).toString('hex')}.tmp`)
+  try {
+    writeFileAtomic(tmp, text, 0o600)
+    linkSync(tmp, join(dir, WORKER_FILES.command))
+    return true
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'EEXIST') return false
+    throw e
+  } finally {
+    rmSync(tmp, { force: true })
+  }
+}
+
+/**
+ * Leaves the owner's Stop for a thread on the SDK, apart from everything else, so nothing holds it back and nothing replaces it. A newer
+ * Stop does replace an unread one: it names the turn that runs now, so the older one is the same stop or is for a turn that has ended.
+ */
+export function writeStop(home: string, wake: WakeFileT): void {
+  const { dir, text } = commandFile(home, wake)
+  writeFileAtomic(join(dir, WORKER_FILES.stop), text, 0o600)
 }
 
 /**

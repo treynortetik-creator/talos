@@ -7,11 +7,10 @@ import { type LookMemory, lookMemory } from './memory.ts'
 import type { Slot } from './slots.ts'
 import type { Endpoint, Mode } from './types.ts'
 
-export type View = { kind: 'thread'; id: string } | { kind: 'home' } | { kind: 'list' } | { kind: 'other' }
+export type View = { kind: 'thread'; id: string } | { kind: 'list' } | { kind: 'other' }
 
 /** What a path shows. `/card/<id>` shows the thread of that card (`threadOfCard`, null when the card is not known). */
 export function viewOf(pathname: string, threadOfCard: (cardId: string) => string | null): View {
-  if (pathname === '/') return { kind: 'home' }
   if (pathname === '/threads') return { kind: 'list' }
   const t = /^\/t\/([^/]+)\/?$/.exec(pathname)
   if (t) return { kind: 'thread', id: t[1] as string }
@@ -43,8 +42,8 @@ function endpoint(v: View, title: string, slotOf: PlanInput['slotOf']): Endpoint
 }
 
 /**
- * The switch to show, or null for none. Only an in-app tap (a push) that lands on a thread, from a thread or from Home
- * or the thread list. First load (no earlier view), back and forward, a replace (such as a notification's /open/<ref>) and
+ * The switch to show, or null for none. Only an in-app tap (a push) that lands on a thread, from a thread or from
+ * the thread list. First load (no earlier view), back and forward, a replace (such as a notification's /open/<ref>) and
  * the same thread again are not switches. Plain shows none; a reduced-motion setting or a session that has seen 3D fail gets
  * the crossfade.
  */

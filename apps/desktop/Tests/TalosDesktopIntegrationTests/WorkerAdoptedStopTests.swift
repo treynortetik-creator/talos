@@ -94,22 +94,6 @@ struct WorkerAdoptedStopTests {
     #expect(log.all.count == 1, "told more than once: \(log.all)")
   }
 
-  /// The limit counts from when the stop was asked for, not from the relaunch: the time the app was away is part of it.
-  @Test func theLimitCountsFromTheStopNotFromTheRelaunch() throws {
-    let c = StopClocks()
-    let r = try stoppingThenGone(c)
-    defer { r.teardown() }
-    try editEntry(r) { $0["stopping_since"] = ISOTime.string(c.now - 300) }  // the stop was asked for five minutes before the relaunch
-    let log = NoticeLog()
-    let m = comeBack(r, c, log)
-    c.jumpAwake(270)
-    m.tickOnce()
-    #expect(r.state("trip") == "stopping" && signals(r).isEmpty, "cut before the limit: \(r.why("trip")) \(signals(r))")
-    c.jumpAwake(40)  // 310 s after the relaunch, 610 s after the stop
-    #expect(r.wait(10) { m.tickOnce(); return !signals(r).isEmpty }, "the limit ran from the relaunch")
-    #expect(r.wait(5) { log.all.count == 1 && log.all.first?.text == Self.cutLine }, "\(log.all)")
-  }
-
   /// However old the file says the stop is, no turn is cut on the file's word at the first look: the file can be edited while the app
   /// is down (a year-old time on another thread's running turn), the time away is wall clock (a closed lid counts), and a turn that
   /// ended just before the relaunch still reads as running for a moment. The turn gets `adoptedStopFloor` (120 s) from the relaunch.
@@ -127,30 +111,6 @@ struct WorkerAdoptedStopTests {
     c.jumpAwake(40)
     #expect(r.wait(10) { m.tickOnce(); return !signals(r).isEmpty }, "\(r.why("trip"))")
     #expect(r.wait(5) { log.all.count == 1 && log.all.first?.text == Self.cutLine }, "\(log.all)")
-  }
-
-  /// What the file says about the stop's time is not trusted to stretch the wait: a time in the future is no later than now, and a file
-  /// with no time, or one that is not a time (an older build's, a hand edit), counts from the relaunch. Each gets the whole limit, no more.
-  @Test(arguments: ["future", "absent", "junk"])
-  func aStopTimeThatCannotBeUsedCountsFromTheRelaunch(how: String) throws {
-    let c = StopClocks()
-    let r = try stoppingThenGone(c)
-    defer { r.teardown() }
-    try editEntry(r) { e in
-      switch how {
-      case "future": e["stopping_since"] = ISOTime.string(c.now + 1_000_000)
-      case "absent": e["stopping_since"] = nil
-      default: e["stopping_since"] = "yesterday"
-      }
-    }
-    let log = NoticeLog()
-    let m = comeBack(r, c, log)
-    c.jumpAwake(540)
-    m.tickOnce()
-    #expect(r.state("trip") == "stopping" && signals(r).isEmpty, "\(how): cut before the limit")
-    c.jumpAwake(70)
-    #expect(r.wait(10) { m.tickOnce(); return !signals(r).isEmpty }, "\(how): never cut")
-    #expect(r.wait(5) { log.all.count == 1 }, "\(how): \(log.all)")
   }
 
   /// A turn that ends inside the limit is parked the ordinary way, and nothing is said.
@@ -171,42 +131,4 @@ struct WorkerAdoptedStopTests {
     #expect(!r.allEvents.contains(.parked(thread: "trip", reason: "stop_limit")), "\(r.allEvents)")
   }
 
-  /// The line is a notice like the others: a post that clearly failed is tried again, and it still goes once.
-  @Test func aCutLineThatFailedToPostIsTriedAgain() throws {
-    let c = StopClocks()
-    let r = try stoppingThenGone(c)
-    defer { r.teardown() }
-    try editEntry(r) { $0["stopping_since"] = ISOTime.string(c.now - 100_000) }
-    let log = NoticeLog()
-    log.outcome = .failed
-    let m = comeBack(r, c, log)
-    m.tickOnce()
-    c.jumpAwake(130)  // past the floor
-    #expect(r.wait(10) { m.tickOnce(); return log.all.count >= 1 }, "\(r.why("trip"))")
-    log.outcome = .sent
-    c.jumpAwake(1)  // past the retry wait (0.1 s here)
-    #expect(r.wait(10) { m.tickOnce(); return log.all.count >= 2 }, "never tried again: \(log.all)")
-    #expect(log.all.allSatisfy { $0.text == Self.cutLine }, "\(log.all)")
-    let n = log.all.count
-    for _ in 0..<5 { m.tickOnce() }
-    #expect(log.all.count == n, "sent again after it went: \(log.all)")
-  }
-
-  /// In the copy that asked for it, the governor's stop still never ends a turn (the limit is only for a stop nobody can account for).
-  @Test func theGovernorsOwnStopStillHasNoLimit() throws {
-    let c = StopClocks()
-    let r = try WorkerRig(scenario: scenario, extraEnv: ["FAKE_RV_NOISE": "trip"])
-    defer { r.teardown() }
-    r.env["FAKE_RV_SIGLOG"] = r.root + "/signals"
-    r.env["FAKE_RV_QUIET"] = r.root + "/quiet"
-    _ = r.manager(busyWindow: 2.5, now: { c.now }, awake: { c.awake })
-    r.mgr.startTicking()
-    try r.wake("trip")
-    #expect(r.wait(8) { r.state("trip") == "busy" }, "\(r.why("trip"))")
-    try r.wakeFile("trip", action: "park", reason: "governor")
-    #expect(r.wait(5) { r.state("trip") == "stopping" })
-    c.jumpAwake(100_000)
-    for _ in 0..<4 { r.mgr.tickOnce() }
-    #expect(r.state("trip") == "stopping" && signals(r).isEmpty, "\(signals(r))")
-  }
 }

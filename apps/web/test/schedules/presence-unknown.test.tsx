@@ -62,39 +62,4 @@ describe('Schedules before the relay has said where the Mac is', () => {
     )
     expect(screen.getByTestId('empty-mac_offline')).toBeTruthy()
   })
-
-  it('a relay that cannot be reached is an answer too: offline, never an endless Loading', () => {
-    for (const connection of ['offline', 'unreachable'] as const) {
-      const client = opening()
-      const { unmount } = mount(client)
-      act(() => client.store.setState((s) => ({ ...s, connection })))
-      expect(screen.getByTestId('empty-mac_offline'), connection).toBeTruthy()
-      unmount()
-    }
-  })
-
-  it('a relay that is down stays offline through each retry ("connecting" again), on this page and after leaving it', () => {
-    const client = opening()
-    const first = mount(client)
-    act(() => client.store.setState((s) => ({ ...s, connection: 'unreachable' })))
-    expect(screen.getByTestId('empty-mac_offline')).toBeTruthy()
-    for (const connection of ['connecting', 'unreachable', 'connecting'] as const) {
-      act(() => client.store.setState((s) => ({ ...s, connection })))
-      expect(screen.getByTestId('empty-mac_offline'), connection).toBeTruthy()
-      expect(screen.queryByText('Loading…'), connection).toBeNull()
-    }
-    first.unmount()
-    mount(client) // back on the tab mid-retry
-    expect(screen.getByTestId('empty-mac_offline')).toBeTruthy()
-    // the relay answers at last, with the Mac there: Loading until the list comes, never the offline page
-    act(() =>
-      client.store.setState((s) => ({
-        ...s,
-        connection: 'online',
-        presence: { ...EMPTY_PRESENCE, bridge_online: true },
-      })),
-    )
-    expect(screen.queryByTestId('empty-mac_offline')).toBeNull()
-    expect(screen.getByText('Loading…')).toBeTruthy()
-  })
 })

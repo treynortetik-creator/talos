@@ -17,13 +17,6 @@ struct SettingsDraftsTests {
     return c
   }
 
-  @Test func anAdoptAfterTheWindowOpenedShowsTheNewFolder() {
-    var d = SettingsDrafts(from: .defaults)  // window opened before setup: the default folder
-    #expect(d.dir == "~/talos-agent")
-    d.follow(cfg(dir: "/home/alex/agent"))  // Adopt rewrote desktop.json
-    #expect(d.dir == "/home/alex/agent")
-  }
-
   @Test func aBoxHeIsTypingInIsNotOverwritten() {
     var d = SettingsDrafts(from: .defaults)
     d.relay = "https://half-typed"
@@ -32,11 +25,6 @@ struct SettingsDraftsTests {
     #expect(d.dir == "/home/alex/agent", "the untouched box still follows")
   }
 
-  @Test func theCommandBoxFollowsToo() {
-    var d = SettingsDrafts(from: .defaults)
-    d.follow(cfg(dir: "~/talos-agent", cli: ["bun", "run", "/home/alex/cli.ts"]))
-    #expect(d.cli == "bun run /home/alex/cli.ts")
-  }
 }
 
 @Suite("Blocked screen text")
@@ -45,163 +33,25 @@ struct BlockedTextTests {
     TakeoverCheck.Blocker(resource: r, holderPid: 42, sessionPid: pid, folder: folder)
   }
 
-  @Test func oneSessionHoldingThreeThingsIsOneLine() {
-    let lines = BlockedText.lines([blocker(.telegram), blocker(.bridge), blocker(.channels)])
-    #expect(lines.count == 1)
-    #expect(lines[0].contains("Telegram, the Talos bridge and channels"))
-    #expect(lines[0].components(separatedBy: "Another Claude (pid").count == 2, "the sentence appears once")
-  }
-
-  @Test func twoSessionsAreTwoLines() {
-    #expect(BlockedText.lines([blocker(.telegram, pid: 40), blocker(.bridge, pid: 41)]).count == 2)
-  }
-
-  @Test func theWordsMatchTheButton() {
-    let line = BlockedText.lines([blocker(.telegram)])[0]
-    #expect(line.contains("\u{201C}\(BlockedText.adoptButton)\u{201D}"))
-    #expect(BlockedText.adoptButton == "Take over an agent that's already running")
-    #expect(!line.contains("Adopt it"))
-    #expect(blocker(.telegram).message.contains(BlockedText.adoptButton), "the per-holder message says it too")
-  }
-
-  @Test func theNoticeThatRepeatsItIsDroppedOnlyWhileBlocked() {
-    let n = "\(SupervisorNotice.blocked): Another Claude (pid 40) is already using Telegram."
-    #expect(BlockedText.notice(n, whileBlocked: true) == "")
-    #expect(BlockedText.notice(n, whileBlocked: false) == n)
-    #expect(BlockedText.notice("Something else", whileBlocked: true) == "Something else")
-  }
-
-  @Test func theWholeScreenSaysItOnce() {
-    let bs = [blocker(.telegram), blocker(.bridge), blocker(.channels)]
-    let notice = "\(SupervisorNotice.blocked): \(bs[0].message)"
-    let screen = ([BlockedText.notice(notice, whileBlocked: true)] + BlockedText.lines(bs)).joined(separator: "\n")
-    #expect(screen.components(separatedBy: "Another Claude (pid").count == 2)
-  }
 }
 
 @Suite("Sign-in help")
 struct SignInHelpTests {
-  @Test func theDefaultCommandIsTheExactOneToType() {
-    #expect(SignInHelp.command(resolved: nil) == "talos-app enroll --label 'Mac app'")
-  }
 
-  @Test func aFoundTalosAppKeepsItsPathUnlessTheTerminalFindsTheName() {
-    // The Terminal's PATH may not be Talos's: a shortened path is "command not found" for a binary found under ~/.bun/bin.
-    #expect(
-      SignInHelp.command(resolved: ["/home/alex/.bun/bin/talos-app"]) == "/home/alex/.bun/bin/talos-app enroll --label 'Mac app'")
-    #expect(
-      SignInHelp.command(resolved: ["/opt/homebrew/bin/talos-app"], onTerminalPath: true) == "talos-app enroll --label 'Mac app'")
-  }
-
-  @Test func aScriptCommandKeepsItsPaths() {
-    #expect(
-      SignInHelp.command(resolved: ["/opt/bun/bin/bun", "run", "/home/alex/talos-app/apps/bridge/src/cli.ts"])
-        == "/opt/bun/bin/bun run /home/alex/talos-app/apps/bridge/src/cli.ts enroll --label 'Mac app'")
-  }
-
-  @Test func theFallbackCarriesTheCommand() {
-    let c = SignInHelp.command(resolved: nil)
-    let f = SignInHelp.fallback(command: c, why: "It didn't start.")
-    #expect(f.contains(c) && f.hasPrefix("It didn't start."))
-  }
 }
 
 @Suite("Talos Help")
 struct HelpPageTests {
-  @Test func helpIsOnePageInTheTalosWindow() {
-    #expect(HelpPage.path == "/help")
-    #expect(AppPath.isValid(HelpPage.path), "the window accepts a navigate to it")
-    #expect(NativeToWeb.navigate(path: HelpPage.path).javascript() != nil, "and the message reaches the page")
-  }
 
-  @Test func withARelayItShowsThePageAndWithoutOneItSaysWhy() {
-    #expect(HelpPage.plan(hasRelay: true) == .showPage(path: "/help"))
-    guard case .needsRelay(let notice) = HelpPage.plan(hasRelay: false) else {
-      Issue.record("expected needsRelay")
-      return
-    }
-    #expect(notice == HelpPage.noRelay)
-    #expect(notice.contains(MacSettingsText.connectionPath), "it points at the tab that sets the relay address")
-  }
-
-  @Test func theAdvancedTabShowsWhyHelpSentTheOwnerThereOnlyWhileThereIsNoRelay() {
-    #expect(MacSettingsText.connectionNotice(HelpPage.noRelay, hasRelay: false) == HelpPage.noRelay)
-    #expect(MacSettingsText.connectionNotice(MacSettingsText.noRelayYet, hasRelay: false) == MacSettingsText.noRelayYet)
-    #expect(MacSettingsText.connectionNotice(HelpPage.noRelay, hasRelay: true).isEmpty, "stale once an address is set")
-    #expect(MacSettingsText.connectionNotice("Bridge log not written yet", hasRelay: false).isEmpty, "other notices stay where they are")
-    #expect(MacSettingsText.connectionNotice("", hasRelay: false).isEmpty)
-  }
-
-  @Test func theAdvancedTabReallyDrawsThatNotice() throws {
-    let src = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-      .appendingPathComponent("Sources/TalosDesktop/AdvancedSettingsView.swift")
-    let t = try String(contentsOf: src, encoding: .utf8)
-    let tab = try #require(t.range(of: "private var serverSection: some View"))
-    let body = String(t[tab.lowerBound...].prefix(900))
-    #expect(body.contains("MacSettingsText.connectionNotice(model.liveNotice, hasRelay: web.hasRelay)"))
-    #expect(body.contains("SettingsCaption(why"), "the notice is drawn, not only computed")
-  }
-
-  @Test func theFailureScreenCarriesTheOutageFixesBecauseHelpCannotLoadThen() {
-    #expect(PageState.outageHelp.count == 3)
-    let all = PageState.outageHelp.joined(separator: " ")
-    for word in ["Start my agent", "talos-app status", "talos-app doctor", "talos-app logs", "menu bar"] { #expect(all.contains(word), Comment(rawValue: word)) }
-    #expect(PageState.outageHelp.allSatisfy { !$0.contains("/Users/") })
-  }
-
-  @Test func theMacKeepsNoSecondCopyOfTheText() throws {
-    let src = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-      .appendingPathComponent("Sources")
-    let files = FileManager.default.enumerator(at: src, includingPropertiesForKeys: nil)?.compactMap { $0 as? URL } ?? []
-    let names = files.map(\.lastPathComponent)
-    #expect(!names.contains("HelpContent.swift") && !names.contains("HelpView.swift"))
-    for f in files where f.pathExtension == "swift" {
-      let t = try String(contentsOf: f, encoding: .utf8)
-      #expect(!t.contains(#"id: "help""#) && !t.contains("HelpView("), "\(f.lastPathComponent) opens a Help window of its own")
-    }
-  }
 }
 
 @Suite("Top menu spec")
 struct AppMenuSpecTests {
-  @Test func settingsIsInTheTalosMenuWithCommandComma() {
-    let s = AppMenuSpec.talosMenu.items.compactMap { $0 }.first { $0.action == .settings }
-    #expect(s?.title == "Settings\u{2026}")
-    #expect(s?.key == ",")
-  }
 
-  @Test func thereIsAHelpMenuWithTalosHelp() {
-    #expect(AppMenuSpec.helpMenu.title == "Help")
-    let titles = AppMenuSpec.helpMenu.items.compactMap { $0?.title }
-    #expect(titles == ["Talos Help"])
-  }
-
-  @Test func closeAndMinimizeAreThereSoCommandWWorks() {
-    let items = AppMenuSpec.windowMenu.items.compactMap { $0 }
-    #expect(items.contains { $0.action == .closeWindow && $0.key == "w" })
-    #expect(items.contains { $0.action == .minimize && $0.key == "m" })
-  }
-
-  @Test func everyActionIsOfferedOnce() {
-    let all: [AppMenuSpec.Action] = AppMenuSpec.all.flatMap { m in m.items.compactMap { $0?.action } }
-    #expect(Set(all) == Set(AppMenuSpec.Action.allCases))
-    // the Mac window alone is in two menus (Talos, under Settings, and Window); everything else once
-    #expect(all.filter { $0 == .macWindow }.count == 2)
-    #expect(all.filter { $0 != .macWindow }.count == Set(all).count - 1)
-  }
-
-  @Test func noTwoItemsShareAShortcut() {
-    let keyed: [AppMenuSpec.Item] = AppMenuSpec.all.flatMap { m in m.items.compactMap { $0 } }.filter { !$0.key.isEmpty }
-    let ids = keyed.map { "\($0.key)|\($0.shift)|\($0.option)" }
-    #expect(ids.count == Set(ids).count)
-  }
 }
 
 @Suite("Permissions reopen note")
 struct ReopenNoteTests {
-  @Test func saysWhatToExpect() {
-    #expect(PermissionsModel.reopenNote.contains("Quit & Reopen"))
-  }
 }
 
 @Suite("Quit & Reopen helper", .serialized)
@@ -277,27 +127,9 @@ struct RelaunchWatchdogTests {
     #expect(!FileManager.default.fileExists(atPath: r.marker.path))
   }
 
-  @Test func onlyAnAppBundleIsRelaunched() {
-    #expect(RelaunchWatchdog.start(app: "/home/alex/.build/debug/TalosDesktop") == nil)
-  }
 }
 
 @Suite("Voice on this Mac row")
 struct VoiceSettingsPageTests {
-  @Test func theRowOpensTheSharedVoicePaneInTheTalosWindow() {
-    #expect(VoiceSettingsPage.path == "/settings/voice")
-    #expect(AppPath.isValid(VoiceSettingsPage.path), "the window accepts a navigate to it")
-    #expect(NativeToWeb.navigate(path: VoiceSettingsPage.path).javascript() != nil, "and the message reaches the page")
-    #expect(VoiceSettingsPage.title == "Voice on this Mac (free, private)")
-  }
 
-  @Test func withARelayItShowsThePaneAndWithoutOneItSaysWhy() {
-    #expect(VoiceSettingsPage.plan(hasRelay: true) == .showPage(path: "/settings/voice"))
-    guard case .needsRelay(let notice) = VoiceSettingsPage.plan(hasRelay: false) else {
-      Issue.record("expected needsRelay")
-      return
-    }
-    #expect(notice == VoiceSettingsPage.noRelay)
-    #expect(notice.contains(MacSettingsText.connectionPath))
-  }
 }

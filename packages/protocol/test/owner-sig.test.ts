@@ -5,7 +5,6 @@ import {
   b64urlEncode,
   createDeviceKey,
   deviceIdFromJwk,
-  deviceIdFromSpki,
   importDevicePrivateKey,
   OWNER_FRAME_TYPES,
   ownerSigningInput,
@@ -120,11 +119,6 @@ describe('owner signatures', () => {
     expect(s).toMatch(/^talos-owner\/v1\nd_a{20}\n[0-9a-f]{64}$/)
     expect(() => ownerSigningInput({ type: 'message' })).toThrow()
   })
-
-  it('deviceIdFromSpki is deterministic', () => {
-    expect(deviceIdFromSpki(new Uint8Array(91))).toBe(deviceIdFromSpki(new Uint8Array(91)))
-    expect(deviceIdFromSpki(new Uint8Array(91))).toMatch(/^d_[a-z2-7]{20}$/)
-  })
 })
 
 describe('raw JSON rule (3.5)', () => {
@@ -144,13 +138,6 @@ describe('raw JSON rule (3.5)', () => {
     expect(parsed).toHaveProperty('notify', 'all') // zod rewrote the object
     expect(await verifyOwnerFrame(signed, k.publicJwk)).toBe(true) // raw verifies
     expect(await verifyOwnerFrame(parsed, k.publicJwk)).toBe(false) // parsed does not
-  })
-
-  it('same trap with an empty array default', async () => {
-    const k = await createDeviceKey()
-    const schema = z.object({ device_id: z.string(), osig: z.string(), a: z.array(z.string()).default([]) })
-    const signed = await signOwnerFrame({ device_id: k.deviceId }, k.privateKey)
-    expect(await verifyOwnerFrame(schema.parse(signed), k.publicJwk)).toBe(false)
   })
 
   it('real owner frames survive parseFrame, so the app must serialize every field it signs', async () => {

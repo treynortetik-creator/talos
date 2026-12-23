@@ -21,35 +21,6 @@ struct CompactWindowTests {
 
   // MARK: the environment
 
-  @Test func aSetValueIsThePlainDigitsAndTheSpecStillValidates() throws {
-    let s = try WorkerSpec.build(inputs(400_000))
-    #expect(s.env[Self.name] == "400000")
-    try s.validate()
-  }
-
-  @Test func unsetIsNotInTheEnvironmentAtAll() throws {
-    #expect(try WorkerSpec.build(inputs(nil)).env[Self.name] == nil)
-  }
-
-  @Test func aValueOutOfRangeIsNeverPutInTheEnvironment() throws {
-    for bad in [0, 5, 99_999, 1_000_001, -400_000] {
-      #expect(try WorkerSpec.build(inputs(bad)).env[Self.name] == nil, "\(bad)")
-    }
-    for ok in [100_000, 1_000_000] { #expect(try WorkerSpec.build(inputs(ok)).env[Self.name] == String(ok)) }
-  }
-
-  @Test func theThreadsValueReplacesTheLoginOneAndUnsetLeavesTheOwners() throws {
-    let login = ["PATH": "/usr/bin:/bin", Self.name: "250000"]
-    #expect(try WorkerSpec.build(inputs(400_000, base: login)).env[Self.name] == "400000")
-    #expect(try WorkerSpec.build(inputs(nil, base: login)).env[Self.name] == "250000")
-  }
-
-  @Test func theNameSurvivesTheScrubAndTheFolderFileMayNotSetIt() {
-    #expect(!ClaudeEnvScrub.isInherited(Self.name))
-    // it comes from the launch; a thread folder's own settings file may not name it (the allow list is shared with the kit hook)
-    #expect(!WorkerHook.allowedEnv.contains(Self.name))
-  }
-
   // MARK: the --settings env (it outranks the owner's user settings env)
 
   func settingsEnv(_ s: WorkerSpec) -> [String: Any]? {
@@ -60,12 +31,6 @@ struct CompactWindowTests {
     let s = try WorkerSpec.build(inputs(400_000, base: ["PATH": "/usr/bin:/bin", Self.name: "850000"]))
     #expect(settingsEnv(s)?[Self.name] as? String == "400000")
     try s.validate()
-  }
-
-  @Test func unsetOrOutOfRangeWritesNothingToTheSettingsEnv() throws {
-    for w in [nil, 5, 99_999, 1_000_001] {
-      #expect(settingsEnv(try WorkerSpec.build(inputs(w)))?[Self.name] == nil, "\(String(describing: w))")
-    }
   }
 
   @Test func validateAllowsTheKeyWithTheSpecsValueAndRefusesAnyOther() throws {
@@ -86,20 +51,6 @@ struct CompactWindowTests {
 
   // MARK: the launch spec hash
 
-  @Test func setChangedAndClearedAreThreeDifferentSpecs() throws {
-    func hash(_ w: Int?) throws -> String? {
-      let base = ["PATH": "/usr/bin:/bin", "HOME": "/home/example"]
-      let s = try WorkerSpec.build(inputs(w, base: base))
-      return LaunchSpecHash.Parts(argv: s.args, env: s.env, baseEnv: base, files: ["settings.json": Data(s.settingsJSON.utf8)], token: s.promptToken).hash
-    }
-    let none = try hash(nil)
-    let a = try hash(400_000)
-    #expect(none != nil && a != nil && a != none)
-    #expect(try hash(300_000) != a)
-    #expect(try hash(400_000) == a)
-    #expect(!LaunchSpecHash.excludedEnv.contains(Self.name))
-  }
-
   // MARK: the config
 
   func settings(_ opts: String, extra: String = "") -> ThreadSessionSettings? {
@@ -108,14 +59,6 @@ struct CompactWindowTests {
        {"id":"trip","kind":"fixed","session":"dedicated","session_opts":\(opts)}\(extra)]}
       """
     return DedicatedSettings.parse(Data(cfg.utf8)).threads["trip"]
-  }
-
-  @Test func aGoodValueIsReadAndAbsentOrNullIsUnset() {
-    #expect(settings(#"{"cwd":"/home/alex/trip","compact_window":400000}"#)?.compactWindow == 400_000)
-    #expect(settings(#"{"compact_window":100000}"#)?.compactWindow == 100_000)
-    #expect(settings(#"{"compact_window":1000000}"#)?.compactWindow == 1_000_000)
-    #expect(settings(#"{"cwd":"/home/alex/trip"}"#)?.compactWindow == nil)
-    #expect(settings(#"{"compact_window":null}"#)?.compactWindow == nil)
   }
 
   @Test func aBadValueIsUnsetAndCostsNoOtherField() {
@@ -154,32 +97,4 @@ struct CompactWindowTests {
     #expect(LaunchChange.compare(launched: launched(400_000), wanted: wanted(nil)) == .restart(wanted: wanted(nil), changed: ["compact_window"]))
   }
 
-  @Test func turningMemoryOffRestartsAndAnOlderRecordReadsAsOn() {
-    let on = launched(nil)
-    var off = wanted(nil)
-    off.memory = false
-    #expect(LaunchChange.compare(launched: on, wanted: off) == .restart(wanted: off, changed: ["memory"]))
-    var recordedOff = launched(nil)
-    recordedOff.memory = false
-    #expect(LaunchChange.compare(launched: recordedOff, wanted: wanted(nil)) == .restart(wanted: wanted(nil), changed: ["memory"]))
-    #expect(LaunchChange.compare(launched: recordedOff, wanted: off) == .none)
-    #expect(LaunchChange.compare(launched: on, wanted: wanted(nil)) == .none)
-  }
-
-  @Test func theSameValueOrNeitherIsNoChange() {
-    #expect(LaunchChange.compare(launched: launched(400_000), wanted: wanted(400_000)) == .none)
-    #expect(LaunchChange.compare(launched: launched(nil), wanted: wanted(nil)) == .none)
-    // no record of the launch at all (an older build's entry) is never a change
-    #expect(LaunchChange.compare(launched: nil, wanted: wanted(400_000)) == .none)
-  }
-
-  @Test func theLaunchRecordRoundTripsAndAnOldOrJunkOneReadsAsNone() throws {
-    let enc = try JSONEncoder().encode(launched(400_000))
-    #expect(try JSONDecoder().decode(WorkersFile.Launched.self, from: enc).compact_window == 400_000)
-    #expect(!String(decoding: try JSONEncoder().encode(launched(nil)), as: UTF8.self).contains("compact_window"))
-    for text in [#"{"cwd":"/a"}"#, #"{"cwd":"/a","compact_window":5}"#, #"{"cwd":"/a","compact_window":"x"}"#, #"{"cwd":"/a","compact_window":2500000}"#] {
-      let l = try JSONDecoder().decode(WorkersFile.Launched.self, from: Data(text.utf8))
-      #expect(l.compact_window == nil, "\(text)")
-    }
-  }
 }

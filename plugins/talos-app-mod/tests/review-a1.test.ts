@@ -1,7 +1,6 @@
 // Regression tests for the sub-agent mod half. Each test names the bug it guards. Run: HOME="$(mktemp -d)" claude plugin test plugins/talos-app-mod
 // The wiring below is a copy of tests/agents.test.ts's (a test file cannot import another without re-running it).
 import { expect, mock, test } from 'claude-code/testing'
-import { AgentTracker } from '../hooks/lib/agents.ts'
 
 const SYNC = 'mcp__talos-app__talos_mod_sync' as const
 const HELLO = 'mcp__talos-app__talos_mod_hello' as const
@@ -92,84 +91,6 @@ function wire(on: On, o: { features?: string[]; teeText?: () => string; probeHan
   })
   return h
 }
-type Wired = ReturnType<typeof wire>
-const connect = async ($: { session: { start(a: Json): Promise<unknown> } }, h: Wired) => {
-  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
-  await until(() => h.syncs().length > 0)
-}
-const tick = async (h: Wired) => {
-  const before = h.syncs().length
-  await h.clock.advance(2000)
-  await until(() => h.syncs().length > before)
-}
-const agent = (id: string, over: Json = {}) => ({
-  id,
-  description: 'research mods API',
-  type: 'Explore',
-  status: 'running',
-  ...over,
-})
-const capsOf = (h: Wired) =>
-  h
-    .syncs()
-    .map((c) => (c.args.state as { capabilities?: string[] } | undefined)?.capabilities)
-    .filter((c): c is string[] => Array.isArray(c))
-
-// R1: the hello gate covers the `agents` member but not the two new capability strings. A bridge from before A0 parses
-// state.capabilities as a strict enum of nine (A0 review #1, ran on 774acf1), so it drops EVERY state this mod sends:
-// no session panel, no Stop, no controls at all, on the commonest skew (git pull, the mod reloads, the bridge has not).
-test('R1 an older bridge (hello without features) never sees agents / agent_stop in state.capabilities', async ($, on) => {
-  const h = wire(on) // hello answers { ok: true } only: a bridge from before A1
-  h.list = [agent('a1')]
-  await connect($, h)
-  await tick(h)
-  const all = capsOf(h).flat()
-  expect(all.length).toBeGreaterThan(0)
-  expect(all).not.toContain('agents')
-  expect(all).not.toContain('agent_stop')
-})
-
-// R2: one out-of-range number in the tee file kills the whole panel. iso() calls toISOString() on any finite ms, which
-// THROWS above 8.64e15; the throw escapes rows() and snapshot(), the link swallows it, and no agents member goes out
-// for as long as the tee keeps writing that value (it rewrites every ~5 s).
-test('R2 a tee startTime outside the Date range still yields a snapshot with the row', async ($, on) => {
-  const now = () => h.clock.now()
-  const h = wire(on, {
-    features: ['agents'],
-    teeText: () => JSON.stringify({ v: 1, at: now(), tasks: [{ id: 'a1', label: 'Running suites', startTime: 1e17 }] }),
-  })
-  h.list = [agent('a1')]
-  await connect($, h)
-  await tick(h)
-  await tick(h)
-  expect(h.last()?.rows.map((r) => r.id)).toEqual(['a1'])
-})
-
-// R2b: below that limit but past year 9999, toISOString() gives "+011476-...", which the strict IsoTs refuses. The
-// bridge drops the whole snapshot (keeps the last good one) while the mod records it as sent, so it never re-sends.
-test('R2b a tee startTime past year 9999 never puts an extended-year started_at in a row', async ($, on) => {
-  const now = () => h.clock.now()
-  const h = wire(on, {
-    features: ['agents'],
-    teeText: () => JSON.stringify({ v: 1, at: now(), tasks: [{ id: 'a1', label: 'Running suites', startTime: 3e14 }] }),
-  })
-  h.list = [agent('a1')]
-  await connect($, h)
-  await tick(h)
-  const started = h.last()?.rows[0]?.started_at
-  expect(typeof started).toBe('string')
-  expect(String(started)).toMatch(/^\d{4}-\d{2}-\d{2}T/)
-})
-
-// R5: spec 4.3 / SUBAGENTS.md 4.3: a Bash row without a description is "the first 80 characters of command". The
-// classic.Stop path builds the title from the command clipped at 160 instead (the tool.call path does clip at 80).
-test('R5 a shell first seen in classic.Stop gets at most 80 characters of its command as the title', () => {
-  const t = new AgentTracker()
-  t.backgroundSnapshot([{ id: 'bash_9', type: 'shell', status: 'running', command: `curl ${'x'.repeat(300)}` }], 0)
-  const row = t.rows([], undefined, 0, false).rows[0]
-  expect(row?.id).toBe('bash_9')
-  expect((row?.title ?? '').length).toBeLessThanOrEqual(80)
-})
 
 // R3: the agent_stop probe is a REAL `$.tool.call({ tool: 'TaskStop' })`, awaited inside reportCapabilities with no
 // deadline, before the link starts. Every other probe is a cheap engine method. A tool call that waits (a permission

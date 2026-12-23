@@ -2,6 +2,7 @@
 import { Database } from 'bun:sqlite'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import type { Clock } from '../clock.ts'
 import { seedConfig } from '../config-seed.ts'
 import { isDirectory } from '../fsutil.ts'
 import type { MainDeps } from './main-deps.ts'
@@ -47,4 +48,24 @@ export function readyMainHome(bridgeHome: string, d: Pick<MainDeps, 'audit' | 'w
   }
   if (seedConfig(join(bridgeHome, 'config.json'), { sdkDefault: true, nowMs: d.wallMs() }))
     d.audit('main_config_seeded', { file: 'config.json' })
+}
+
+/**
+ * Waits for `p` and calls `beat` every `ms` meanwhile. Main's start can wait minutes for a long conversation to load, and the runtime's queue
+ * holds every tick back until it is over: without this nothing would refresh the live file, and the Mac app would take Main for gone.
+ */
+export async function beatWhile<T>(clock: Clock, ms: number, beat: () => void, p: Promise<T>): Promise<T> {
+  let timer: unknown
+  const arm = () => {
+    timer = clock.setTimeout(() => {
+      beat()
+      arm()
+    }, ms)
+  }
+  arm()
+  try {
+    return await p
+  } finally {
+    clock.clearTimeout(timer)
+  }
 }

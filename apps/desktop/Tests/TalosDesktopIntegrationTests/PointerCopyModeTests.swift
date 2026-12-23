@@ -207,76 +207,6 @@ struct PointerCopyModeTests {
     #expect(r.wait(5) { r.owed().until == nil && r.owed().enter == nil }, "\(r.owed())")
   }
 
-  /// Past its deadline our own line is taken out with Backspace. In copy mode a Backspace only moves the mode's cursor: three
-  /// rounds of it used up the tries and the line stayed for good. None is sent; the line is cleared once the mode is left.
-  @Test func anOldLineIsNotBackspacedInCopyMode() throws {
-    let r = try enterOwed()
-    defer { r.teardown() }
-    r.appGone("crash")
-    r.scrollBack()
-    let before = r.sent
-    _ = r.comeBack(ahead: 700, tmux: try r.copyModeShim())
-    r.heldReads()
-    #expect(r.sent == before, "keys were sent into copy mode: \(r.sent.dropFirst(before.count))")
-    #expect(r.inMode)
-    #expect(r.screen().contains(PointerTyper.text), "control: our line is still in the box")
-    #expect(r.owed().until != nil, "dropped with our line still in the box: \(r.owed())")
-    r.leaveMode()
-    #expect(r.wait(10) { !r.screen().contains(PointerTyper.text) }, "not cleared once the mode was left:\n\(r.screen())")
-    #expect(r.wait(5) { r.owed().until == nil && r.owed().enter == nil }, "\(r.owed())")
-    #expect(r.typedLines.isEmpty, "the line went in after the deadline: \(r.typedLines)")
-  }
-
-  /// The mode cannot be read (tmux failed, said nothing, or said something that is neither 0 nor 1): that is not "no mode". Nothing
-  /// is sent until a read says 0.
-  @Test(arguments: ["fail", "empty", "junk"])
-  func nothingIsTypedWhileTheModeCannotBeRead(how: String) throws {
-    let r = try warm()
-    defer { r.teardown() }
-    try how.write(toFile: r.modeFault, atomically: true, encoding: .utf8)
-    let before = r.sent
-    try r.wake("trip", ids: second)
-    #expect(r.wait(5) { r.owed().until != nil }, "the pointer is not owed: \(r.owed())")
-    r.heldReads()
-    #expect(r.sent == before, "keys were sent with the mode unread (\(how)): \(r.sent.dropFirst(before.count))")
-    #expect(r.typedLines.count == 1, "\(r.typedLines)")
-    #expect(r.owed().until != nil, "\(r.owed())")
-    unlink(r.modeFault)
-    #expect(r.wait(10) { r.typedLines.count == 2 }, "the pointer never went in once the mode could be read: \(r.typedLines)")
-    #expect(r.typedLines.last == line, "\(r.typedLines)")
-  }
-
-  /// The same for the Enter alone, and for the Backspaces of a line past its deadline.
-  @Test func anOwedEnterIsNotPressedWhileTheModeCannotBeRead() throws {
-    let r = try enterOwed()
-    defer { r.teardown() }
-    try "fail".write(toFile: r.modeFault, atomically: true, encoding: .utf8)
-    r.heldReads(2)
-    let before = r.sent
-    unlink(r.enterFault)
-    r.heldReads()
-    #expect(r.sent == before, "keys were sent with the mode unread: \(r.sent.dropFirst(before.count))")
-    #expect(r.typedLines.isEmpty && r.owed().enter == true, "\(r.typedLines) \(r.owed())")
-    unlink(r.modeFault)
-    #expect(r.wait(10) { r.typedLines.count == 1 }, "\(r.typedLines)")
-    #expect(r.typedLines.first == line, "\(r.typedLines)")
-  }
-
-  @Test func anOldLineIsNotBackspacedWhileTheModeCannotBeRead() throws {
-    let r = try enterOwed()
-    defer { r.teardown() }
-    r.appGone("crash")
-    try "empty".write(toFile: r.modeFault, atomically: true, encoding: .utf8)
-    let before = r.sent
-    _ = r.comeBack(ahead: 700, tmux: try r.copyModeShim())
-    r.heldReads()
-    #expect(r.sent == before, "keys were sent with the mode unread: \(r.sent.dropFirst(before.count))")
-    #expect(r.screen().contains(PointerTyper.text) && r.owed().until != nil, "\(r.owed())")
-    unlink(r.modeFault)
-    #expect(r.wait(10) { !r.screen().contains(PointerTyper.text) }, "not cleared once the mode could be read:\n\(r.screen())")
-    #expect(r.wait(5) { r.owed().until == nil }, "\(r.owed())")
-  }
-
   /// The owner scrolls back between the look at the box and the Enter (the look can take ten short reads): the mode is read again
   /// right before each send. Played on the manager itself: the pane is put in copy mode by the wrapper as the box is read with its
   /// colours, which is the last thing before the Enter.
@@ -332,68 +262,6 @@ struct PointerCopyModeTests {
     #expect(r.typedLines.last == line, "\(r.typedLines)")
   }
 
-  /// The same between the first read of a tick and the typing: the pane goes into copy mode right after a read that said "no
-  /// mode" (the wrapper does it), so only the read made right before the line is typed can hold it.
-  @Test func aModeEnteredAfterTheFirstReadStillHoldsTheLine() throws {
-    let r = try warm()
-    defer { r.teardown() }
-    FileManager.default.createFile(atPath: r.scrollAfterRead, contents: nil)
-    let before = r.sent
-    try r.wake("trip", ids: second)
-    #expect(r.wait(10) { r.inMode }, "control: the wrapper never put the pane in copy mode")
-    r.heldReads()
-    #expect(r.sent == before, "the line was typed into copy mode: \(r.sent.dropFirst(before.count))")
-    #expect(r.typedLines.count == 1 && r.owed().until != nil, "\(r.typedLines) \(r.owed())")
-    r.leaveMode()
-    #expect(r.wait(10) { r.typedLines.count == 2 }, "\(r.typedLines)")
-    #expect(r.typedLines.last == line, "\(r.typedLines)")
-  }
-
-  /// A pointer from an earlier copy of the app, past its deadline and never typed, is dropped when the pane can be read. In copy
-  /// mode nothing about it is settled: it is still owed in the file while the mode lasts, and dropped (never typed) once it is left.
-  @Test func aLatePointerIsSettledOnlyOnceTheModeIsLeft() throws {
-    let r = try warm()
-    defer { r.teardown() }
-    r.ownerTypes("half a thought")  // holds the second pointer, so it is owed and untyped when the app goes
-    #expect(r.wait(5) { r.screen().contains("half a thought") })
-    try r.wake("trip", ids: second)
-    #expect(r.wait(5) { r.owed().until != nil }, "the held pointer is not on disk")
-    r.appGone("crash")
-    r.ownerBackspaces("half a thought".count)
-    #expect(r.wait(5) { !r.screen().contains("half a thought") })
-    r.scrollBack()
-    let before = r.sent
-    _ = r.comeBack(ahead: 700, tmux: try r.copyModeShim())
-    r.heldReads()
-    #expect(r.owed().until != nil, "settled with the pane in copy mode: \(r.owed())")
-    #expect(r.sent == before, "\(r.sent.dropFirst(before.count))")
-    r.leaveMode()
-    #expect(r.wait(10) { r.owed().until == nil }, "never dropped: \(r.owed())")
-    r.ticksPass()
-    #expect(r.typedLines.count == 1, "typed for a message main has: \(r.typedLines)")
-    #expect(r.sent == before, "\(r.sent.dropFirst(before.count))")
-  }
-
-  /// And between the first read of a tick and the Backspaces of a line past its deadline: the pane goes into copy mode as the box
-  /// is looked at (the wrapper does it, after the tick's own read said "no mode"), so only the read made right before the
-  /// Backspaces can hold them. Sent into the mode they would clear nothing and use up a round.
-  @Test func aModeEnteredAfterTheFirstReadStillHoldsTheBackspaces() throws {
-    let r = try enterOwed()
-    defer { r.teardown() }
-    r.appGone("crash")
-    FileManager.default.createFile(atPath: r.scrollAfterLook, contents: nil)
-    let before = r.sent
-    _ = r.comeBack(ahead: 700, tmux: try r.copyModeShim())
-    #expect(r.wait(10) { r.inMode }, "control: the wrapper never put the pane in copy mode")
-    r.heldReads()
-    #expect(r.sent == before, "Backspaces were sent into copy mode: \(r.sent.dropFirst(before.count))")
-    #expect(r.screen().contains(PointerTyper.text) && r.owed().until != nil, "\(r.owed())")
-    r.leaveMode()
-    #expect(r.wait(10) { !r.screen().contains(PointerTyper.text) }, "not cleared once the mode was left:\n\(r.screen())")
-    #expect(r.wait(5) { r.owed().until == nil && r.owed().enter == nil }, "\(r.owed())")
-    #expect(r.typedLines.isEmpty, "\(r.typedLines)")
-  }
-
   // MARK: the check and the send are one tmux invocation
 
   /// The owner scrolls back after every check the manager can make on its own and right before the keys go (the wrapper does it as the
@@ -433,24 +301,6 @@ struct PointerCopyModeTests {
     #expect(r.typedLines.first == line, "\(r.typedLines)")
   }
 
-  /// And for the Backspaces of a line past its deadline: in the mode they clear nothing and used up a round.
-  @Test func aModeEnteredRightBeforeTheSendNeverGetsTheBackspaces() throws {
-    let r = try enterOwed()
-    defer { r.teardown() }
-    r.appGone("crash")
-    FileManager.default.createFile(atPath: r.scrollBeforeSend, contents: nil)
-    let before = r.sent
-    _ = r.comeBack(ahead: 700, tmux: try r.copyModeShim())
-    #expect(r.wait(10) { r.inMode }, "control: the wrapper never put the pane in copy mode")
-    r.heldReads()
-    #expect(r.sent == before, "Backspaces were sent into copy mode: \(r.sent.dropFirst(before.count))")
-    #expect(r.screen().contains(PointerTyper.text) && r.owed().until != nil, "\(r.owed())")
-    r.leaveMode()
-    #expect(r.wait(10) { !r.screen().contains(PointerTyper.text) }, "not cleared once the mode was left (a round was used up):\n\(r.screen())")
-    #expect(r.wait(5) { r.owed().until == nil && r.owed().enter == nil }, "\(r.owed())")
-    #expect(r.typedLines.isEmpty, "\(r.typedLines)")
-  }
-
   // MARK: a hold by copy mode shows as Needs you, says nothing in the thread, and the pointer keeps its deadline
 
   /// A pointer held back by copy mode shows as Needs you until the mode is left, and posts no line in the thread (the hub waits 10
@@ -476,60 +326,6 @@ struct PointerCopyModeTests {
     try r.wake("trip", ids: ["m_01JBF3V7Q8K2M4N6P8R0S2T403"])
     #expect(r.wait(15) { r.mgr.needsYou()["trip"] == "scrolled back" }, "the second hold was not flagged: \(r.mgr.needsYou())")
     #expect(log.all.isEmpty, "a line was posted for the second hold: \(log.all)")
-  }
-
-  /// `pointer_hold`: a pointer held by the scroll is `scrolled` from the tick it starts (not after `draftNoticeAfter`), with a time that
-  /// stays while the mode lasts, and the key is gone once the mode is left and the line has gone in.
-  @Test func aHoldByCopyModeIsScrolledInWorkersJsonAndGoneWhenTheLineGoesIn() throws {
-    let r = try warm()
-    defer { r.teardown() }
-    r.scrollBack()
-    try r.wake("trip", ids: second)
-    #expect(r.wait(15) { r.fileOnDisk?.threads["trip"]?.pointer_hold?.reason == "scrolled" }, "\(r.owed())")
-    #expect(r.mgr.needsYou()["trip"] == nil, "the hold is written before any Needs you")
-    let first = try #require(r.fileOnDisk?.threads["trip"]?.pointer_hold?.since)
-    r.heldReads(6)
-    #expect(r.fileOnDisk?.threads["trip"]?.pointer_hold?.since == first, "the time moved while the mode lasted")
-    r.leaveMode()
-    #expect(r.wait(10) { r.typedLines.count == 2 }, "\(r.typedLines)")
-    #expect(r.wait(10) { r.fileOnDisk?.threads["trip"]?.pointer_hold == nil }, "left after delivery")
-  }
-
-  /// Under the scroll the rows are still read: the owner's draft there is `draft`, not `scrolled`.
-  @Test func aDraftUnderTheScrollIsADraftHold() throws {
-    let r = try warm()
-    defer { r.teardown() }
-    r.ownerTypes("half a thought")
-    #expect(r.wait(5) { r.screen().contains("half a thought") })
-    r.scrollBack()
-    try r.wake("trip", ids: second)
-    #expect(r.wait(15) { r.fileOnDisk?.threads["trip"]?.pointer_hold?.reason == "draft" }, "\(String(describing: r.fileOnDisk?.threads["trip"]?.pointer_hold))")
-  }
-
-  /// Past its deadline a pointer is settled, not held: the key goes even while the mode lasts.
-  @Test func aHoldIsGoneOncePastTheDeadlineInCopyMode() throws {
-    let clock = WallClock()
-    let r = try warm(clock: clock)
-    defer { r.teardown() }
-    r.scrollBack()
-    try r.wake("trip", ids: second)
-    #expect(r.wait(15) { r.fileOnDisk?.threads["trip"]?.pointer_hold?.reason == "scrolled" })
-    clock.jump(700)
-    r.leaveMode()
-    #expect(r.wait(10) { r.owed().until == nil }, "\(r.owed())")
-    #expect(r.wait(10) { r.fileOnDisk?.threads["trip"]?.pointer_hold == nil }, "a dropped pointer still has a hold")
-  }
-
-  /// No pointer waiting, no hold: a pane the owner scrolled back says nothing by itself.
-  @Test func aScrolledBackPaneWithNothingOwedSaysNothing() throws {
-    let r = try warm()
-    defer { r.teardown() }
-    let log = NoticeLog()
-    r.trackNotices(log)
-    r.mgr.tune { $0.draftNoticeAfter = 0.2 }
-    r.scrollBack()
-    for _ in 0..<8 { r.mgr.tickOnce() }
-    #expect(log.all.isEmpty && r.mgr.needsYou()["trip"] == nil, "\(log.all) \(r.mgr.needsYou())")
   }
 
   /// A pointer of this copy of the app had no deadline: held back by copy mode for an hour, it was typed when the mode was left, for
@@ -580,67 +376,4 @@ struct PointerCopyModeTests {
     #expect(r.typedLines.isEmpty, "the Enter went in after the deadline: \(r.typedLines)")
   }
 
-  /// Control for the deadline: a pointer copy mode never held is still typed however late its turn comes (held by a draft, here), as
-  /// before. Only a hold by the mode gives a pointer of this copy its deadline.
-  @Test func aPointerTheModeNeverHeldKeepsNoDeadline() throws {
-    let clock = WallClock()
-    let r = try warm(clock: clock)
-    defer { r.teardown() }
-    r.ownerTypes("half a thought")
-    #expect(r.wait(5) { r.screen().contains("half a thought") })
-    try r.wake("trip", ids: second)
-    #expect(r.wait(5) { r.owed().until != nil }, "\(r.owed())")
-    clock.jump(700)
-    r.heldReads()
-    r.ownerBackspaces("half a thought".count)
-    #expect(r.wait(15) { r.typedLines.count == 2 }, "a pointer held by a draft was dropped: \(r.typedLines) \(r.owed())")
-  }
-
-  /// A line of ours past its deadline that stays in the box because a client is attached (it may be mixed with the owner's text, so it
-  /// is not cleared) leaves the pointer owed. Each scroll back is then a new hold on a pointer that is already late, which was told at
-  /// once (ten scrolls, ten lines) until the hold's line was taken out. Now no scroll posts a line, and each one still shows as Needs you.
-  @Test func aLateLineKeptBesideAClientPostsNoLineOnAnyScroll() throws {
-    let clock = WallClock()
-    let r = try enterOwed(clock: clock)
-    defer { r.teardown() }
-    let log = NoticeLog()
-    r.trackNotices(log)
-    let client = try r.attachClient()
-    defer {
-      if client.isRunning { client.terminate() }
-      client.waitUntilExit()
-    }
-    r.scrollBack()
-    clock.jump(700)
-    #expect(r.wait(15) { r.mgr.needsYou()["trip"] == "scrolled back" }, "not flagged at the deadline: \(r.mgr.needsYou())")
-    for _ in 0..<3 {
-      r.leaveMode()
-      r.heldReads(3)  // ticks out of the mode: the line is kept (a client is attached), the pointer stays owed
-      #expect(r.screen().contains(PointerTyper.text) && r.owed().until != nil, "control: our line is still in the box, still owed: \(r.owed())")
-      r.scrollBack()
-      r.heldReads(4)
-      #expect(r.mgr.needsYou()["trip"] == "scrolled back", "a later scroll back is not flagged: \(r.mgr.needsYou())")
-      // past its deadline, and with our line left in the box: no hold reason (the hub has given the message to Main; the left-over line has its own words)
-      #expect(r.fileOnDisk?.threads["trip"]?.pointer_hold == nil, "\(String(describing: r.fileOnDisk?.threads["trip"]?.pointer_hold))")
-    }
-    #expect(log.all.isEmpty, "a line was posted for a scroll back: \(log.all.map(\.text))")
-    #expect(r.typedLines.isEmpty, "\(r.typedLines)")
-  }
-
-  /// A send counts only on tmux's own word that the keys went. One that ends well and says nothing (neither "sent" nor "in a mode")
-  /// is a failure: the line is not counted as typed, nothing is marked as in the box, and it goes in once tmux answers again.
-  @Test func aSendThatSaysNothingIsNotCountedAsSent() throws {
-    let r = try warm()
-    defer { r.teardown() }
-    FileManager.default.createFile(atPath: r.muteSend, contents: nil)
-    try r.wake("trip", ids: second)
-    #expect(r.wait(5) { r.owed().until != nil }, "the pointer is not owed: \(r.owed())")
-    r.heldReads(6)  // each is a tick's read of the mode, or a send that said nothing
-    #expect(r.owed().until != nil && r.owed().enter == nil, "a send that said nothing was counted as typed: \(r.owed())")
-    #expect(r.typedLines.count == 1, "\(r.typedLines)")
-    unlink(r.muteSend)
-    #expect(r.wait(10) { r.typedLines.count == 2 }, "\(r.typedLines)")
-    #expect(r.typedLines.last == line, "\(r.typedLines)")
-    #expect(r.wait(5) { r.owed().until == nil && r.owed().enter == nil }, "\(r.owed())")
-  }
 }

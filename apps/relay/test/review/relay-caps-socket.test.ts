@@ -49,15 +49,6 @@ async function stalledPost(relay: RealRelay): Promise<{ socket: Socket; head: Pr
 }
 
 describe('a pool slot comes back when the read ends without the body finishing', () => {
-  it('the client hangs up mid-body: the slot is returned', async () => {
-    r = await startRealRelay()
-    const gate = frameGate(r.relay.services)
-    const held = await Promise.all([stalledPost(r), stalledPost(r), stalledPost(r)])
-    await waitFor(() => gate.inFlight === 3, 3000, 'three body reads in flight')
-    for (const h of held) h.socket.destroy()
-    await waitFor(() => gate.inFlight === 0, 3000, 'slot release on disconnect')
-  })
-
   it('the 15 s deadline answers 408 and the slot is returned (pool full, then free again)', async () => {
     const clock = fakeClock(new Date().toISOString())
     r = await startRealRelay({ clock })

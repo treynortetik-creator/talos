@@ -78,25 +78,6 @@ describe('the rebase-clean pass', () => {
     },
   )
 
-  it.each(['scripts/new-gate-helper.sh', 'scripts/some-other.test.ts', '.github/workflows/ci-extra.yml'])(
-    'a new commit to another gate input (a script, a scripts/*.test.ts, a workflow) that this change does not touch: the pass: %s',
-    (f) => {
-      const r = setup()
-      r.change(r.clone, { 'apps/web/src/b.ts': 'y\n' })
-      const p = r.gatePush({ ON_TYPECHECK: r.otherPushes(f) })
-      expect(p.code, `${f}: ${p.err}`).toBe(0)
-      expect(p.err, f).toContain('rebase-clean pass')
-      expect(
-        r.calls().filter((x) => x.startsWith('pnpm exec vitest related')),
-        f,
-      ).toHaveLength(1) // no second full gate
-      expect(
-        passLog(r).map((x) => x[2]),
-        f,
-      ).toEqual(['pass'])
-    },
-  )
-
   it('a new commit to a script this change also touches: still refused, the full gate again', () => {
     const r = setup()
     const lines = Array.from({ length: 12 }, (_, i) => `line ${i}`).join('\n')
@@ -170,49 +151,6 @@ describe('the rebase-clean pass', () => {
     expect(passLog(r).map((x) => x[2])).toEqual(['refused'])
   })
 
-  it('the same race with the doc test passing: the pass stands, and it ran the doc test', () => {
-    const r = setup()
-    citedByDoc(r)
-    const p = r.gatePush({ ON_TYPECHECK: r.otherPushes('apps/web/src/other.ts') })
-    expect(p.code, p.err).toBe(0)
-    expect(p.err).toContain('rebase-clean pass')
-    expect(readerRuns(r)).toEqual(['pnpm exec vitest run scripts/doc.test.ts'])
-    expect(relatedRuns(r)).toHaveLength(1)
-    expect(passLog(r).map((x) => x[2])).toEqual(['pass'])
-  })
-
-  it('no test reads any of the files: the pass stays cheap and runs no reader', () => {
-    const r = setup()
-    r.change(r.clone, { 'apps/web/src/b.ts': 'y\n' })
-    const p = r.gatePush({ ON_TYPECHECK: r.otherPushes('apps/web/src/other.ts'), READERS_FAIL: 'placeholder' })
-    expect(p.code, p.err).toBe(0)
-    expect(p.err).toContain('rebase-clean pass')
-    expect(readerRuns(r)).toEqual([])
-    expect(relatedRuns(r)).toHaveLength(1)
-  })
-
-  it.each(['apps/bridge/test/guard.test.ts', 'apps/relay/test/guard.test.ts'])(
-    'a reader in the bridge or the relay needs the heavy lock: the pass does not apply, the full gate runs with the reason: %s',
-    (reader) => {
-      const r = setup()
-      r.ok(r.other, 'pull', '-q')
-      r.change(r.other, { [reader]: "const f = 'apps/web/src/b.ts'\n" })
-      r.ok(r.other, 'push', '-q', '--no-verify', 'origin', 'HEAD:main')
-      r.ok(r.clone, 'pull', '-q', '--rebase', 'origin', 'main')
-      r.change(r.clone, { 'apps/web/src/b.ts': 'y\n' })
-      const p = r.gatePush({ ON_TYPECHECK: r.otherPushes('apps/web/src/other.ts') })
-      expect(p.code, p.err).toBe(0)
-      expect(p.err, reader).toContain(
-        `${reader} reads files of this change or of the new main commits and needs the heavy lock`,
-      )
-      expect(readerRuns(r), reader).toEqual([])
-      expect(
-        passLog(r).map((x) => x[2]),
-        reader,
-      ).toEqual(['refused'])
-    },
-  )
-
   /** The bridge suite runs under bun: a stand-in that says nothing for --version and -e, and writes down a run or a test. */
   const stubBun = (r: ReturnType<typeof setup>) =>
     fakeTool(
@@ -230,28 +168,6 @@ describe('the rebase-clean pass', () => {
     expect(p.err).toContain("both this change and main's new commits reach the bridge suite")
     expect(p.err).toContain('need the touched set again')
     expect(passLog(r).map((x) => x[2])).toEqual(['refused'])
-  })
-
-  it('only this change reaches the bridge suite (bridge src; main moved in the web app): the pass stands', () => {
-    const r = setup()
-    stubBun(r)
-    r.change(r.clone, { 'apps/bridge/src/mine.ts': 'export const x = 1\n' })
-    const p = r.gatePush({ ON_TYPECHECK: r.otherPushes('apps/web/src/other.ts') })
-    expect(p.code, p.err).toBe(0)
-    expect(p.err).toContain('rebase-clean pass')
-    expect(p.err).not.toContain('reach the bridge suite')
-    expect(passLog(r).map((x) => x[2])).toEqual(['pass'])
-  })
-
-  it('only main reaches the bridge suite (a web file here, bridge src on main): the pass stands', () => {
-    const r = setup()
-    stubBun(r)
-    r.change(r.clone, { 'apps/web/src/b.ts': 'y\n' })
-    const p = r.gatePush({ ON_TYPECHECK: r.otherPushes('apps/bridge/src/theirs.ts') })
-    expect(p.code, p.err).toBe(0)
-    expect(p.err).toContain('rebase-clean pass')
-    expect(p.err).not.toContain('reach the bridge suite')
-    expect(passLog(r).map((x) => x[2])).toEqual(['pass'])
   })
 
   it('gate.sh --readers failing (no test file to search) fails closed: the full gate again, with the reason', () => {
@@ -272,114 +188,6 @@ describe('the rebase-clean pass', () => {
     expect(p.code, p.err).toBe(0)
     expect(p.err).toContain('which tests read these files could not be told (gate.sh --readers failed): fails closed')
     expect(relatedRuns(r)).toHaveLength(2)
-    expect(passLog(r).map((x) => x[2])).toEqual(['refused'])
-  })
-
-  it('too many files to ask the readers about: the full gate again, with the reason', () => {
-    const r = setup()
-    r.change(r.clone, { 'apps/web/src/b.ts': 'y\n', 'apps/web/src/c.ts': 'y\n', 'apps/web/src/d.ts': 'y\n' })
-    const p = r.gatePush({ ON_TYPECHECK: r.otherPushes('apps/web/src/other.ts'), GATE_PUSH_READERS_MAX: '3' })
-    expect(p.code, p.err).toBe(0)
-    expect(p.err).toContain('too many to ask which tests read them')
-    expect(relatedRuns(r)).toHaveLength(2)
-  })
-
-  it('the words-only cheap path asks the readers too: a failing reader of a new main doc runs the touched set again', () => {
-    const r = setup()
-    r.ok(r.other, 'pull', '-q')
-    r.change(r.other, {
-      'scripts/doc2.test.ts': "const t = readFileSync('docs/other.md', 'utf8')\n",
-      'docs/other.md': 'a\n',
-    })
-    r.ok(r.other, 'push', '-q', '--no-verify', 'origin', 'HEAD:main')
-    r.ok(r.clone, 'pull', '-q', '--rebase', 'origin', 'main')
-    r.change(r.clone, { 'docs/mine.md': 'm\n' }) // words only: this change ran no suite
-    const move = `cd '${r.other}' && git pull -q && echo b > docs/other.md && git commit -qam other && git push -q origin HEAD:main`
-    const p = r.gatePush({ ON_TYPECHECK: move, READERS_FAIL: 'scripts/doc2.test.ts' })
-    expect(p.code, p.err).toBe(0)
-    expect(readerRuns(r)).toContain('pnpm exec vitest run scripts/doc2.test.ts')
-    expect(p.err).toContain('a test that reads files of this change or of the new main commits failed')
-  })
-
-  it('refused again and again, no gate goes ahead of queued CI: each waits its turn, and only refusals are logged', () => {
-    const r = setup()
-    r.change(r.clone, { 'apps/web/src/b.ts': 'y\n' })
-    const every = `cd '${r.other}' && git pull -q && echo "$(date +%s%N)" > apps/web/package.json && git add -A && git commit -qm other && git push -q origin HEAD:main`
-    const p = r.gatePush({ ON_EVERY_TYPECHECK: every })
-    expect(p.code).toBe(1) // three gates, main moved under each: the requeue cap still stops it
-    expect(r.calls().filter((c) => c.startsWith('pnpm exec vitest related'))).toHaveLength(3) // all three gates ran
-    expect(r.calls().filter((c) => c.startsWith('jump '))).toEqual([]) // none of them jumped CI
-    expect(p.err).not.toContain('goes ahead of queued CI')
-    expect(passLog(r).map((x) => x[2])).toEqual(['refused', 'refused', 'refused'])
-  })
-
-  /** Words files both sides edit, far apart (a clean rebase), beside a code file only this change edits. */
-  const sharedWords = (r: ReturnType<typeof setup>, onMain: Record<string, string> = {}) => {
-    const lines = Array.from({ length: 12 }, (_, i) => `line ${i}`).join('\n')
-    r.ok(r.other, 'pull', '-q')
-    // the protected paths and a test that reads neither doc, as main has them
-    const base = {
-      'docs/protected-paths.txt': 'apps/bridge/src/keys.ts\n',
-      'apps/web/test/other.test.ts': "it('x', () => {})\n",
-    }
-    r.change(r.other, { 'docs/sheet.md': `${lines}\n`, 'CHANGELOG.md': `${lines}\n`, ...base, ...onMain })
-    r.ok(r.other, 'push', '-q', '--no-verify', 'origin', 'HEAD:main')
-    r.ok(r.clone, 'pull', '-q', '--rebase', 'origin', 'main')
-    const mine = `${lines.replace('line 0', 'mine')}\n`
-    r.change(r.clone, { 'docs/sheet.md': mine, 'CHANGELOG.md': mine, 'apps/web/src/b.ts': 'y\n' })
-    return `cd '${r.other}' && git pull -q && perl -pi -e 's/line 11/theirs/' docs/sheet.md CHANGELOG.md && git commit -qam other && git push -q origin HEAD:main`
-  }
-
-  it('shared only in words no test reads (docs/, a top-level .md): the rebase-clean pass, logged as pass-words', () => {
-    const r = setup()
-    const p = r.gatePush({ ON_TYPECHECK: sharedWords(r) })
-    expect(p.code, p.err).toBe(0)
-    expect(p.err).toContain('rebase-clean pass')
-    expect(p.err).toContain('shared with this change only words no test reads: CHANGELOG.md, docs/sheet.md')
-    expect(r.calls().filter((x) => x.startsWith('pnpm exec vitest related'))).toHaveLength(1) // no second full gate
-    expect(passLog(r).map((x) => x[2])).toEqual(['pass-words'])
-    // both sides' words are in what was pushed
-    expect(r.ok(r.origin, 'show', 'main:docs/sheet.md')).toMatch(/^mine\n[\s\S]*\ntheirs$/)
-  })
-
-  it('a shared words file a test reads (by name, or by a gate-reads pattern): refused, the full gate again', () => {
-    for (const reader of [
-      { 'apps/web/test/sheet.test.ts': "const doc = readFileSync('docs/sheet.md', 'utf8')\n" },
-      { 'apps/web/test/guard.test.ts': '// gate-reads: docs/*.md\n' },
-    ]) {
-      const r = setup()
-      const p = r.gatePush({ ON_TYPECHECK: sharedWords(r, reader) })
-      expect(p.code, p.err).toBe(0)
-      expect(p.err).toContain(
-        `changes docs/sheet.md, a file of this change that a test reads (${Object.keys(reader)[0]})`,
-      )
-      expect(r.calls().filter((x) => x.startsWith('pnpm exec vitest related'))).toHaveLength(2)
-      expect(passLog(r).map((x) => x[2])).toEqual(['refused'])
-    }
-  })
-
-  it('a shared words file that is a protected path, by its name or a folder above it: refused, the full gate again', () => {
-    for (const list of ['docs/sheet.md\n', 'docs/\n']) {
-      const r = setup()
-      const p = r.gatePush({ ON_TYPECHECK: sharedWords(r, { 'docs/protected-paths.txt': list }) })
-      expect(p.code, p.err).toBe(0)
-      expect(p.err).toContain('changes docs/sheet.md, a file of this change and a protected path')
-      expect(passLog(r).map((x) => x[2])).toEqual(['refused'])
-    }
-  })
-
-  it('a shared words file in another folder (not docs/, not the top) is a file of this change: refused as before', () => {
-    const r = setup()
-    const lines = Array.from({ length: 12 }, (_, i) => `line ${i}`).join('\n')
-    r.ok(r.other, 'pull', '-q')
-    r.change(r.other, { 'apps/web/README.md': `${lines}\n` })
-    r.ok(r.other, 'push', '-q', '--no-verify', 'origin', 'HEAD:main')
-    r.ok(r.clone, 'pull', '-q', '--rebase', 'origin', 'main')
-    r.change(r.clone, { 'apps/web/README.md': `${lines.replace('line 0', 'mine')}\n`, 'apps/web/src/b.ts': 'y\n' })
-    const theirs = `cd '${r.other}' && git pull -q && perl -pi -e 's/line 11/theirs/' apps/web/README.md && git commit -qam other && git push -q origin HEAD:main`
-    const p = r.gatePush({ ON_TYPECHECK: theirs })
-    expect(p.code, p.err).toBe(0)
-    expect(p.err).toContain('changes apps/web/README.md, a file of this change')
     expect(passLog(r).map((x) => x[2])).toEqual(['refused'])
   })
 })

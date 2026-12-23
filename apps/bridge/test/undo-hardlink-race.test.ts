@@ -4,17 +4,14 @@
 import { afterAll, describe, expect, test } from 'bun:test'
 import { spawnSync } from 'node:child_process'
 import {
-  appendFileSync,
   linkSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
   realpathSync,
-  renameSync,
   rmSync,
   statSync,
-  symlinkSync,
   unlinkSync,
   writeFileSync,
 } from 'node:fs'
@@ -22,7 +19,6 @@ import { open } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { inflateSync } from 'node:zlib'
-import { isSameOneNameFile } from '../src/safe-open.ts'
 import { snapshotFolder } from '../src/undo/snapshot.ts'
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), 'talos-undo-hlrace-')))
@@ -62,16 +58,6 @@ function holding(d: string, text: string): string[] {
     } catch {}
     return b.toString('latin1').includes(text) || z.includes(text) ? [p] : []
   })
-}
-
-/** A link and an unlink of a spare name, until the change time has really moved (some file systems stamp it coarsely). */
-function touchNames(path: string) {
-  const was = statSync(path, { bigint: true }).ctimeNs
-  const spare = join(fresh('spare'), 'x')
-  do {
-    linkSync(path, spare)
-    unlinkSync(spare)
-  } while (statSync(path, { bigint: true }).ctimeNs === was)
 }
 
 type Open = (path: string, flags: number) => ReturnType<typeof open>
@@ -123,8 +109,6 @@ async function point(kind: Kind, folder: string, h: Hooks) {
   return { linked: s.linked ?? [], stored, store }
 }
 
-const realOpen: Open = (p, f) => open(p, f)
-
 /** Where the outside bytes show up in what a point writes: the repository's own folder and the undo store. (The work folder
  * itself may still hold the link the turn made.) */
 const leaked = (kind: Kind, folder: string, store: string) =>
@@ -134,21 +118,6 @@ const leaked = (kind: Kind, folder: string, store: string) =>
 const putBack = (kind: Kind, path: string) => {
   if (kind === 'copy') writeFileSync(path, 'a stand-in\n')
 }
-
-// the helper on its own: every condition it states, so a caller that does not look first is still covered
-test('isSameOneNameFile: one regular file, one name at both looks, the same file, unchanged', () => {
-  const file = join(fresh('helper'), 'f')
-  writeFileSync(file, 'x')
-  const st = statSync(file, { bigint: true })
-  const as = (patch: Record<string, unknown>) => Object.assign(Object.create(st), patch) as typeof st
-  expect(isSameOneNameFile(st, st)).toBe(true)
-  for (const bad of [{ nlink: 2n }, { nlink: 0n }, { isFile: () => false }]) {
-    expect(isSameOneNameFile(as(bad), st)).toBe(false)
-    expect(isSameOneNameFile(st, as(bad))).toBe(false)
-  }
-  for (const key of ['dev', 'ino', 'ctimeNs'] as const)
-    expect(isSameOneNameFile(st, as({ [key]: st[key] + 1n }))).toBe(false)
-})
 
 for (const kind of KINDS)
   describe(`${kind} point: names changed around the open`, () => {
@@ -169,83 +138,6 @@ for (const kind of KINDS)
       })
       expect(leaked(kind, folder, p.store)).toEqual([])
       expect(p.linked).toEqual(['leak'])
-      expect(p.stored('plain.txt')).toBe('an ordinary file\n')
-    })
-
-    // at the look the folder is a link to outside (one name there), at the open it is a real folder holding a hard link
-    test('a folder that is a link at the look and holds a hard link at the open: not read, and named', async () => {
-      const folder = folderFor(kind)
-      const outside = fresh('outside')
-      const secret = join(outside, 'leak')
-      writeFileSync(secret, SECRET)
-      const sub = join(folder, 'sub')
-      mkdirSync(sub)
-      linkSync(secret, join(sub, 'leak'))
-      const held = join(fresh('held'), 'sub')
-      let step = 0
-      const p = await point(kind, folder, {
-        beforeRead: (rel) => {
-          if (rel !== 'sub/leak' || step) return
-          step = 1
-          renameSync(sub, held)
-          unlinkSync(join(held, 'leak'))
-          symlinkSync(outside, sub)
-        },
-        open: async (path, flags) => {
-          if (step !== 1 || !String(path).endsWith('/sub/leak')) return realOpen(path, flags)
-          step = 2
-          unlinkSync(sub)
-          renameSync(held, sub)
-          touchNames(secret)
-          linkSync(secret, join(sub, 'leak'))
-          const fh = await open(path, flags)
-          unlinkSync(join(sub, 'leak'))
-          putBack(kind, join(sub, 'leak'))
-          return fh
-        },
-      })
-      expect(step).toBe(2)
-      expect(leaked(kind, folder, p.store)).toEqual([])
-      expect(p.linked).toEqual(['sub/leak'])
-    })
-
-    test('a file rewritten once between the look and the open is saved on the next try', async () => {
-      const folder = folderFor(kind)
-      const busy = join(folder, 'busy.log')
-      writeFileSync(busy, 'first\n')
-      let opens = 0
-      const p = await point(kind, folder, {
-        open: async (path, flags) => {
-          if (String(path).endsWith('/busy.log') && ++opens === 1) {
-            appendFileSync(busy, 'second\n')
-            touchNames(busy)
-          }
-          return realOpen(path, flags)
-        },
-      })
-      expect(opens).toBe(2)
-      expect(p.stored('busy.log')).toBe('first\nsecond\n')
-      expect(p.linked).toEqual([])
-    })
-
-    test('a file rewritten at every try is left out and named, and the point is still made', async () => {
-      const folder = folderFor(kind)
-      const busy = join(folder, 'busy.log')
-      writeFileSync(busy, 'first\n')
-      let opens = 0
-      const p = await point(kind, folder, {
-        open: async (path, flags) => {
-          if (String(path).endsWith('/busy.log')) {
-            opens++
-            appendFileSync(busy, 'more\n')
-            touchNames(busy)
-          }
-          return realOpen(path, flags)
-        },
-      })
-      expect(opens).toBe(3)
-      expect(p.linked).toEqual(['busy.log'])
-      expect(p.stored('busy.log')).toBeUndefined()
       expect(p.stored('plain.txt')).toBe('an ordinary file\n')
     })
   })

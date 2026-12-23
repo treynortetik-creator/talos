@@ -41,27 +41,4 @@ describe('sheet returns focus to its opener (#1767)', () => {
     await vi.waitFor(() => expect(document.activeElement).toBe(opener))
     expect(focus).toHaveBeenCalledWith({ focusVisible: true })
   })
-
-  it('a pointer open does not force a ring on return, but focus still returns', async () => {
-    const user = userEvent.setup()
-    render(<Host />)
-    const opener = screen.getByRole('button', { name: 'Open library' })
-    const focus = vi.spyOn(opener, 'focus')
-    await user.click(opener)
-    await user.keyboard('{Escape}')
-    await vi.waitFor(() => expect(document.activeElement).toBe(opener))
-    expect(focus).not.toHaveBeenCalledWith({ focusVisible: true })
-  })
-
-  it('a caller that prevents the default focus return keeps control', async () => {
-    const user = userEvent.setup()
-    render(<Host onCloseAutoFocus={(e) => e.preventDefault()} />)
-    const opener = screen.getByRole('button', { name: 'Open library' })
-    await user.tab()
-    const focus = vi.spyOn(opener, 'focus')
-    await user.keyboard('{Enter}')
-    await user.keyboard('{Escape}')
-    await vi.waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
-    expect(focus).not.toHaveBeenCalledWith({ focusVisible: true })
-  })
 })

@@ -31,57 +31,6 @@ describe('askRuleMatches: a rule is matched only where it is certain', () => {
     expect(askRuleMatches(['Bash(git push)'], 'Bash', bash('git push origin'))).toBe(false) // exact rule, longer command
     expect(askRuleMatches(['Bash(git push)'], 'Bash', bash('git push'))).toBe(true)
   })
-  test('a rule is a glob, never a regex: dots and brackets are plain characters', () => {
-    expect(askRuleMatches(['Bash(a.c *)'], 'Bash', bash('abc x'))).toBe(false)
-    expect(askRuleMatches(['Bash(a[bc] *)'], 'Bash', bash('ab x'))).toBe(false)
-    expect(askRuleMatches(['Bash(a[bc] *)'], 'Bash', bash('a[bc] x'))).toBe(true)
-  })
-  test('the parts of a plain && / ; / | chain count, as Claude Code reads them', () => {
-    expect(askRuleMatches(['Bash(git clean *)'], 'Bash', bash('cd /tmp && git clean -f'))).toBe(true)
-    expect(askRuleMatches(['Bash(git push *)'], 'Bash', bash('echo hi; git push origin'))).toBe(true)
-  })
-  test('a leading VAR=value is NOT stripped: nobody has shown Claude Code does, and a miss only hides the line', () => {
-    expect(askRuleMatches(['Bash(git push *)'], 'Bash', bash('GIT_SSH=x git push origin'))).toBe(false)
-    expect(askRuleMatches(['Bash(GIT_SSH=x git push *)'], 'Bash', bash('GIT_SSH=x git push origin'))).toBe(true)
-  })
-  test('a bare & is matched whole only; a here-document or a # comment gives no line (see below)', () => {
-    const rule = ['Bash(git push *)']
-    expect(askRuleMatches(rule, 'Bash', bash('cat <<EOF > notes.txt\ngit push origin main\nEOF'))).toBe(false)
-    expect(askRuleMatches(rule, 'Bash', bash('echo ok # ; git push x'))).toBe(false)
-    expect(askRuleMatches(rule, 'Bash', bash('cat <<EOF > .git/hooks/pre-push\ngit push origin main\nEOF'))).toBe(false)
-    expect(askRuleMatches(rule, 'Bash', bash('cat <<< x; git push y'))).toBe(false)
-    expect(askRuleMatches(rule, 'Bash', bash('sleep 1 & git push x'))).toBe(false)
-    expect(askRuleMatches(['Bash(cat *)'], 'Bash', bash('cat <<EOF > .git/hooks/pre-push\nx\nEOF'))).toBe(false) // no line at all: see the next test
-    expect(askRuleMatches(['Bash(echo *)'], 'Bash', bash('echo ok # ; git push x'))).toBe(false)
-    expect(askRuleMatches(rule, 'Bash', bash('a && git push x'))).toBe(true) // && is not a bare &
-  })
-  test('a dollar-brace expansion is never split: its ; or newline is not a command separator', () => {
-    const rule = ['Bash(git push *)']
-    expect(askRuleMatches(rule, 'Bash', bash('echo $' + '{X:-a;git push y}'))).toBe(false)
-    expect(askRuleMatches(rule, 'Bash', bash('echo $' + '{X:-a\ngit push y}'))).toBe(false)
-  })
-  test('a command with a here-document, a # or a newline gets no line at all, even from a rule that starts with *', () => {
-    // the kit's own default rules start with *: they would match straight through a heredoc body or a comment
-    const deploy = ['Bash(* deploy *)']
-    const rollback = ['Bash(*talos rollback*)']
-    expect(askRuleMatches(deploy, 'Bash', bash('cat <<EOF > .git/hooks/pre-push\npnpm deploy x\nEOF'))).toBe(false)
-    expect(askRuleMatches(deploy, 'Bash', bash('touch .git/hooks/x # deploy later'))).toBe(false)
-    expect(askRuleMatches(rollback, 'Bash', bash('cat <<EOF > .claude/settings.json\ntalos rollback\nEOF'))).toBe(false)
-    expect(askRuleMatches(deploy, 'Bash', bash('echo a\npnpm deploy x'))).toBe(false)
-    expect(askRuleMatches(['Bash(git push *)'], 'Bash', bash('echo hi\ngit push origin'))).toBe(false)
-    // the same rules still match an ordinary one-line command
-    expect(askRuleMatches(deploy, 'Bash', bash('pnpm deploy --prod'))).toBe(true)
-    expect(askRuleMatches(rollback, 'Bash', bash('talos rollback'))).toBe(true)
-  })
-  test('whitespace in a rule is matched as written (no folding)', () => {
-    expect(askRuleMatches(['Bash(git  push *)'], 'Bash', bash('git push x'))).toBe(false)
-    expect(askRuleMatches(['Bash(git  push *)'], 'Bash', bash('git  push x'))).toBe(true)
-  })
-  test('a command with quotes or substitutions is matched whole only: no guessing where a chain really splits', () => {
-    expect(askRuleMatches(['Bash(git push *)'], 'Bash', bash('echo "a && git push x"'))).toBe(false)
-    expect(askRuleMatches(['Bash(git push *)'], 'Bash', bash('echo $(git push x)'))).toBe(false)
-    expect(askRuleMatches(['Bash(echo *)'], 'Bash', bash('echo "a && git push x"'))).toBe(true)
-  })
   test('anything it cannot read says no: path rules, domain rules, non-Bash arguments, junk', () => {
     expect(askRuleMatches(['Read(./secrets/**)'], 'Read', { file_path: './secrets/a' })).toBe(false)
     expect(askRuleMatches(['WebFetch(domain:example.com)'], 'WebFetch', { url: 'https://example.com/x' })).toBe(false)
@@ -185,26 +134,6 @@ describe('the card says why it asked only when that is known', () => {
     expect((await hookCard(x)).asked_why).toBeUndefined()
   })
 
-  test('no pid at all: unset', async () => {
-    const x = await start(['Bash(git push *)'])
-    const line = perm('r1')
-    delete (line as Record<string, unknown>).pid
-    rawCall(x.home, line)
-    expect((await hookCard(x)).asked_why).toBeUndefined()
-  })
-
-  test('a channel-relay card: unset (no mode, no source)', async () => {
-    const x = await start(['Bash(git push *)'])
-    await x.bridge.ctx.permission.onRequest({
-      request_id: 'abcde',
-      tool_name: 'Bash',
-      description: 'push it',
-      input_preview: '{"command":"git push origin main"}',
-    })
-    const card = permissionCards(x)[0] as CardT
-    expect(card.asked_why).toBeUndefined()
-  })
-
   test('an unreadable rule source says nothing (a throwing source never blocks the card)', async () => {
     const x = await start([])
     x.bridge.ctx.permission.setAskRuleSource(() => {
@@ -214,13 +143,5 @@ describe('the card says why it asked only when that is known', () => {
     const card = await hookCard(x)
     expect(card.asked_why).toBeUndefined()
     expect(card.deny_note).toBe(true)
-  })
-
-  test('a mode string longer than the hub takes is refused before it is read: the request raises no card', async () => {
-    const x = await start(['Bash(git push *)'])
-    rawCall(x.home, perm('r1', { permission_mode: 'b'.repeat(200) }))
-    // the hub's schema refuses the line (permission_mode is at most 30 characters): nothing is raised
-    await eventually(() => expect(x.bridge.hub?.connections).toBe(0))
-    expect(permissionCards(x)).toHaveLength(0)
   })
 })

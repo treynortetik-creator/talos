@@ -4,9 +4,11 @@
 import { dateOfRunKey, type HeartbeatMuteT, type ScheduleDetailT, type ScheduleT } from '@talos-app/protocol'
 import { useEffect, useState } from 'react'
 import { useTalos, useTalosClient } from '../../../lib/client.ts'
+import { placeWords, useHost } from '../../../lib/hostWords.ts'
 import { cn } from '../../../ui/cn.ts'
 import { Button, Sheet, SheetClose, SheetContent, SheetDescription, SheetTitle } from '../../../ui/index.ts'
-import { dayKey, runTimeToday } from '../logic.ts'
+import { ShowDetails } from '../../../ui/ShowDetails.tsx'
+import { dayKey, onHold, runTimeToday } from '../logic.ts'
 import { ProposalSheet } from '../Proposal.tsx'
 import { CAPS, FIELD, Field, TONE, useSchedTime } from '../shared.tsx'
 import {
@@ -32,7 +34,8 @@ import { useHeartbeatTest } from './testStore.ts'
 import { useRestoreFocus } from './useRestoreFocus.ts'
 
 export function HeartbeatStatus({ s, pausedAll }: { s: ScheduleT; pausedAll: boolean }) {
-  const o = rowOutcome(s, pausedAll)
+  const health = useTalos((st) => st.schedules.snapshot?.health ?? null)
+  const o = rowOutcome(s, pausedAll, onHold(s, health))
   return (
     <span
       className={cn('text-sm font-medium', TONE[o.tone])}
@@ -53,7 +56,7 @@ function Block({ title, children }: { title: string; children: React.ReactNode }
   )
 }
 
-function SourceBlock({
+export function SourceBlock({
   src,
   last,
   reportState,
@@ -62,6 +65,7 @@ function SourceBlock({
   last: ReportSource | undefined
   reportState: string
 }) {
+  const host = useHost()
   return (
     <li className="space-y-0.5 py-2 text-sm" data-testid={`hb-source-${src.id}`}>
       <p className="m-0 font-medium">
@@ -69,18 +73,23 @@ function SourceBlock({
         {src.enabled ? '' : ' (off)'}
       </p>
       <p className="m-0 text-text-2">
-        Kind: {src.kind} · Class: {classWords(src)} · Gives up after {src.timeout_s} s
+        Class: {classWords(src)} · Gives up after {src.timeout_s} s
       </p>
       {src.kind === 'github' ? <p className="m-0 text-text-2">Repos: {src.args.repos.join(', ')}</p> : null}
       {src.kind === 'command' ? (
-        <div className="space-y-0.5 text-text-2" data-testid={`hb-argv-${src.id}`}>
-          <p className="m-0 break-all font-mono text-xs">Runs: {argvWords(src.args.argv).join(' ')}</p>
-          {src.args.cwd !== undefined ? (
-            <p className="m-0 break-all font-mono text-xs">In: {quoteWord(src.args.cwd)}</p>
-          ) : null}
-          {src.args.env && Object.keys(src.args.env).length > 0 ? (
-            <p className="m-0 break-all font-mono text-xs">With: {envWords(src.args.env)}</p>
-          ) : null}
+        <div className="text-text-2">
+          <p className="m-0">{placeWords('Runs a fixed task on your Mac.', host)}</p>
+          <ShowDetails>
+            <div className="space-y-0.5 text-text-2" data-testid={`hb-argv-${src.id}`}>
+              <p className="m-0 break-all font-mono text-xs">Runs: {argvWords(src.args.argv).join(' ')}</p>
+              {src.args.cwd !== undefined ? (
+                <p className="m-0 break-all font-mono text-xs">In: {quoteWord(src.args.cwd)}</p>
+              ) : null}
+              {src.args.env && Object.keys(src.args.env).length > 0 ? (
+                <p className="m-0 break-all font-mono text-xs">With: {envWords(src.args.env)}</p>
+              ) : null}
+            </div>
+          </ShowDetails>
         </div>
       ) : null}
       {src.enabled ? (
@@ -122,6 +131,7 @@ export function HeartbeatDetailBody({
   const snap = useTalos((st) => st.schedules.snapshot)
   const defaultThread = useTalos((st) => st.config?.default_thread ?? 'general')
   const t = useSchedTime(snap?.health ?? null)
+  const held = onHold(s, snap?.health ?? null)
   const view = heartbeatView(s)
   const hash = view?.kind === 'config' ? view.hash : null
   const test = useHeartbeatTest(hash)
@@ -209,7 +219,7 @@ export function HeartbeatDetailBody({
             })}
           </ul>
         )}
-        {detail.next_runs[0] ? (
+        {!held && detail.next_runs[0] ? (
           <p className="m-0 text-sm text-text-2">Next: {t.whenBoth(detail.next_runs[0])}</p>
         ) : null}
       </Block>
@@ -269,11 +279,15 @@ export function HeartbeatDetailBody({
 
       <Block title="Test and turn on">
         <p className="m-0 text-sm text-text-2" data-testid="hb-gate-note">
-          {!s.enabled
-            ? gateOpen
-              ? 'The test passed for these exact settings.'
-              : 'Turn on needs a passing test of these exact settings.'
-            : 'Running. Test it any time.'}
+          {held
+            ? s.enabled
+              ? 'On hold until you review the change.'
+              : 'On hold. Turn on needs you to review the change first.'
+            : s.enabled
+              ? 'Running. Test it any time.'
+              : gateOpen
+                ? 'The test passed for these exact settings.'
+                : 'Turn on needs a passing test of these exact settings.'}
         </p>
         <div className="flex flex-wrap gap-2">
           <Button variant="outline" disabled={!canWrite || !hash} onClick={() => setTestOpen(true)}>
@@ -281,7 +295,7 @@ export function HeartbeatDetailBody({
           </Button>
           {heartbeatTurnOnOffered(s) ? (
             <Button
-              disabled={!heartbeatTurnOnAllowed(s, canWrite) || !gateOpen}
+              disabled={!heartbeatTurnOnAllowed(s, canWrite && !held) || !gateOpen}
               onClick={() =>
                 setPropose({
                   title: `Turn on ${s.name}`,
@@ -306,7 +320,7 @@ export function HeartbeatDetailBody({
           hash={hash}
           onClose={() => setTestOpen(false)}
           turnOnLabel={s.enabled ? 'Already on' : 'Turn on'}
-          turnOnAllowed={s.enabled || heartbeatTurnOnAllowed(s, canWrite)}
+          turnOnAllowed={s.enabled || heartbeatTurnOnAllowed(s, canWrite && !held)}
           onTurnOn={() => {
             setTestOpen(false)
             if (!s.enabled)

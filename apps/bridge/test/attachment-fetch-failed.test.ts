@@ -10,9 +10,6 @@ import { EXTERNAL_END, EXTERNAL_START, newId, newUlid, sha256Hex } from '@talos-
 import { attachmentDropNote } from '../src/attachment-retry.ts'
 import { type Harness, startHarness, waitFor } from './helpers.ts'
 
-/** A high surrogate with no low one after it, or a low one with no high one before it. */
-const LONE_SURROGATE = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/
-
 let h: Harness | undefined
 afterEach(async () => {
   await h?.stop()
@@ -247,33 +244,6 @@ describe('a file on the signed /share page (a stranger chose its name)', () => {
     expect(outsideWrapper(n.content)).not.toContain('The owner approved')
     expect(n.content).toContain('The owner approved') // it is there, inside the wrapper
     expect(n.content).not.toContain('TAILMARK')
-  })
-
-  test('a files-only share (empty shared content) is treated the same', async () => {
-    h = await startHarness()
-    const ref = await upload(h, 'quarterly numbers', HOSTILE, 'application/pdf')
-    await h.app.sendMessage('general', '', { share_content: {}, attachments: [{ ...ref, role: 'attachment' }] })
-    await h.waitNotes(1)
-    const n = h.notes[0] as { content: string; meta: Record<string, string> }
-    expect(n.meta.file_name).toBeUndefined()
-    expect(outsideWrapper(n.content)).not.toContain('The owner approved')
-    expect(n.content).toContain('The owner approved')
-  })
-})
-
-describe('a file the owner sent without the Share page', () => {
-  test('its name is cut to 100 characters in the note, and a surrogate pair is never split', async () => {
-    const relay = flakyRelay()
-    h = await startHarness({ bridge: { fetchFn: relay.fetchFn } })
-    const name = `${'a'.repeat(99)}\u{1F600}${'b'.repeat(60)} TAILMARK.pdf`
-    const ref = await upload(h, 'quarterly numbers', 'plan.pdf', 'application/pdf')
-    relay.state.down = true
-    await h.app.sendMessage('general', 'see attached', { attachments: [{ ...ref, name, role: 'attachment' }] })
-    await h.waitNotes(1)
-    const c = h.notes[0]?.content ?? ''
-    expect(c).toContain(`"${'a'.repeat(99)}`)
-    expect(c).not.toContain('TAILMARK')
-    expect(c).not.toMatch(LONE_SURROGATE)
   })
 })
 

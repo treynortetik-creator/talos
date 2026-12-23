@@ -827,6 +827,13 @@ export class FakeScheduler implements SchedulerAdapter {
     return { ok: true, text: 'Restarted. The scheduler is checking in again.' }
   }
 
+  /** `schedule.control{take_over}`: Talos runs the session jobs and approval is enforced. */
+  takeOver() {
+    this.calls.push('takeOver')
+    this.sessionRunner = 'talos'
+    this.approvalRequired = true
+  }
+
   watchPaths(): string[] {
     return []
   }

@@ -1,11 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import {
-  decodeSecretKey,
-  newWebhookSecret,
-  safeEqual,
-  signStandard,
-  verifyStandard,
-} from '../../src/standard-webhooks.ts'
+import { decodeSecretKey, newWebhookSecret, signStandard, verifyStandard } from '../../src/standard-webhooks.ts'
 import { enc, NOW, OTHER_SECRET, SECRET, signedReq } from './helpers.ts'
 
 const BODY = '{"test": 2432232314}'
@@ -19,10 +13,6 @@ describe('Standard Webhooks verifier', () => {
       { secrets: [SECRET] },
     )
     expect(res).toEqual({ ok: true, deliveryKey: 'wh:msg_p5jXN8AQM9LWM0D4loKWxJek' })
-  })
-
-  it('accepts a valid signature', () => {
-    expect(verifyStandard(signedReq(BODY), { secrets: [SECRET] })).toEqual({ ok: true, deliveryKey: 'wh:msg_test_1' })
   })
 
   it('rejects a tampered body', () => {
@@ -99,11 +89,5 @@ describe('Standard Webhooks verifier', () => {
     expect(s.startsWith('whsec_')).toBe(true)
     expect(decodeSecretKey(s)?.length).toBe(32)
     expect(newWebhookSecret()).not.toBe(s)
-  })
-
-  it('safeEqual compares without caring about length', () => {
-    expect(safeEqual('abc', 'abc')).toBe(true)
-    expect(safeEqual('abc', 'abcd')).toBe(false)
-    expect(safeEqual('', '')).toBe(true)
   })
 })

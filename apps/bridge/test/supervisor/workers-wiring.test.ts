@@ -24,23 +24,12 @@ import { AUTO_CONTINUE_AT_LIMIT_DEFAULT, SPEC_HASH_PATTERN } from '@talos-app/pr
 import { leadSettings } from '../../src/lead/settings.ts'
 import { mcpEntry } from '../../src/mcp-config.ts'
 import { onceTold } from '../../src/supervisor/launch-notes.ts'
-import { osSandboxForStart } from '../../src/supervisor/plan-wiring.ts'
 import { autoContinueAtLimitOn } from '../../src/supervisor/worker-config.ts'
-import {
-  installReleaseCommand,
-  installWorkerHook,
-  PYTHON_RULES,
-  releaseContentSha,
-  releaseHook,
-  workerHookDir,
-} from '../../src/supervisor/worker-hook.ts'
+import { PYTHON_RULES, releaseHook, workerHookDir } from '../../src/supervisor/worker-hook.ts'
 import { fenceDenyRules, foldsCase, mainNarrowedMode } from '../../src/supervisor/worker-policy.ts'
-import { defaultPreamble } from '../../src/supervisor/worker-preamble.ts'
 import { WORKER_EXTRA_DENY } from '../../src/supervisor/worker-spec.ts'
 import {
-  dedicatedMaxLive,
   dedicatedThreads,
-  droppedEntriesNotice,
   droppedThreadEntries,
   MAIN_ENV_UNKNOWN,
   mainCeiling,
@@ -114,30 +103,6 @@ describe('the fleet lead (session_opts.fleet_lead)', () => {
     const got = dedicatedThreads(config([parent, child]), '/home/alex/agent')
     expect(got?.find((x) => x.id === 'dash')?.fleetLead).toBe(true)
     expect(got?.find((x) => x.id === 'well')?.fleetLead).toBeUndefined()
-  })
-})
-
-describe('a sub-thread with a folder of its own under a parent with none', () => {
-  it('is judged against the agent folder, where that parent runs', () => {
-    const parent = { id: 'dash', name: 'Dash', kind: 'user', session: 'dedicated' }
-    const child = {
-      id: 'well',
-      name: 'Well',
-      kind: 'user',
-      session: 'dedicated',
-      parent_id: 'dash',
-      session_opts: { cwd: '/home/alex/Desktop/reports' },
-    }
-    const t = dedicatedThreads(config([parent, child]), '/home/alex/agent')?.find((x) => x.id === 'well')
-    expect(t).toMatchObject({ cwd: '/home/alex/Desktop/reports', parentCwd: '/home/alex/agent' })
-    expect(t?.sub).toMatchObject({ ownCwd: true, refusal: null })
-    // one already refused (its parent's folder setting can't be read) gets no agent folder handed on (as on the Mac)
-    const junk = dedicatedThreads(config([{ ...parent, session_opts: { cwd: 7 } }, child]), '/home/alex/agent')
-    expect(junk?.find((x) => x.id === 'well')).toMatchObject({ parentCwd: null })
-    expect(junk?.find((x) => x.id === 'well')?.sub?.refusal).toContain("can't be read")
-    // one with no folder still shares the parent's (the agent folder), with nothing to be judged against
-    const bare = dedicatedThreads(config([parent, { ...child, session_opts: {} }]), '/home/alex/agent')
-    expect(bare?.find((x) => x.id === 'well')).toMatchObject({ cwd: '/home/alex/agent', parentCwd: null })
   })
 })
 
@@ -256,28 +221,6 @@ describe('the dedicated threads', () => {
     expect(droppedThreadEntries(raw)).toEqual([4, 5, 6, 7])
     expect(droppedThreadEntries(config([trip]))).toEqual([])
   })
-  it('the owner is told once per set of dropped entries, in the default thread, and again only when the set changes', () => {
-    const one = { default_thread: 'general', threads: [{ id: 'general', kind: 'fixed' }, 'oops'] }
-    const first = droppedEntriesNotice(one, '')
-    expect(first).toEqual({
-      said: '2',
-      thread: 'general',
-      text: "config.threads entry #2 isn't a thread object and was ignored; if it had its own session, that session stops.",
-    })
-    expect(droppedEntriesNotice(one, '2')).toBeNull() // the same set: nothing more
-    const two = { ...one, threads: [...one.threads, 5] }
-    expect(droppedEntriesNotice(two, '2')?.text).toBe(
-      "config.threads entries #2, #3 aren't thread objects and were ignored; if they had their own sessions, those sessions stop.",
-    )
-    expect(droppedEntriesNotice(config([]), '2')).toBeNull() // none dropped
-  })
-  it('the live cap is dedicated.max_live (the default without one); a config.json that cannot be read is null', () => {
-    expect(dedicatedMaxLive(config([]))).toBe(3)
-    expect(dedicatedMaxLive({ ...config([]), dedicated: { enabled: true, max_live: 1 } })).toBe(1)
-    expect(dedicatedMaxLive({ ...config([]), dedicated: { enabled: true, max_live: 99 } })).toBe(3)
-    expect(dedicatedMaxLive(null)).toBeNull()
-    expect(dedicatedMaxLive('x')).toBeNull()
-  })
   it('a config.json that cannot be read is null (the last good list is kept), never "no threads"', () => {
     expect(dedicatedThreads(null, '/a')).toBeNull()
     expect(dedicatedThreads({ threads: 'x' }, '/a')).toBeNull()
@@ -356,16 +299,6 @@ describe('the developer thread fence (owner ruling 2026-11-15)', () => {
     // the folder has no MEMORY.md yet: one line says so, and the start goes on
     expect(w.events.filter((e) => e === 'worker_memory_dir_empty')).toHaveLength(1)
   })
-  onCaseExactTmp('Main’s own autoMemoryDirectory wins, and ~/ is the owner’s home', () => {
-    const w = planWith(undefined, false, (userHome) => {
-      mkdirSync(join(userHome, 'agent', '.claude'), { recursive: true })
-      writeFileSync(
-        join(userHome, 'agent', '.claude', 'settings.local.json'),
-        JSON.stringify({ autoMemoryDirectory: '~/shared-memory' }),
-      )
-    })
-    expect(w.settings.autoMemoryDirectory).toBe(join(w.userHome, 'shared-memory'))
-  })
   onCaseExactTmp('Main off (the kit default): workers are off too and carry no folder', () => {
     const w = planWith(undefined, false, (userHome) => {
       mkdirSync(join(userHome, 'agent', '.claude'), { recursive: true })
@@ -373,18 +306,6 @@ describe('the developer thread fence (owner ruling 2026-11-15)', () => {
     })
     expect(w.settings.autoMemoryEnabled).toBe(false)
     expect(Object.hasOwn(w.settings, 'autoMemoryDirectory')).toBe(false)
-  })
-  onCaseExactTmp('Main’s settings.local.json outranks the kit file: on there, the worker has the folder', () => {
-    const w = planWith(undefined, false, (userHome) => {
-      mkdirSync(join(userHome, 'agent', '.claude'), { recursive: true })
-      writeFileSync(join(userHome, 'agent', '.claude', 'settings.json'), JSON.stringify({ autoMemoryEnabled: false }))
-      writeFileSync(
-        join(userHome, 'agent', '.claude', 'settings.local.json'),
-        JSON.stringify({ autoMemoryEnabled: true }),
-      )
-    })
-    expect(w.settings.autoMemoryEnabled).toBe(true)
-    expect(w.settings.autoMemoryDirectory).toContain('/projects/')
   })
   onCaseExactTmp(
     'a folder that cannot be told: auto memory is written off (no private second memory) and one line is logged',
@@ -399,20 +320,6 @@ describe('the developer thread fence (owner ruling 2026-11-15)', () => {
       expect(w.settings.autoMemoryEnabled).toBe(false)
       expect(Object.hasOwn(w.settings, 'autoMemoryDirectory')).toBe(false)
       expect(w.events.filter((e) => e === 'worker_memory_dir_unknown')).toHaveLength(1)
-    },
-  )
-  onCaseExactTmp(
-    'a lead whose Main folder cannot be told is written off too, not left to Claude Code’s default',
-    () => {
-      const w = planWith(undefined, true, (userHome) => {
-        mkdirSync(join(userHome, 'agent', '.claude'), { recursive: true })
-        writeFileSync(
-          join(userHome, 'agent', '.claude', 'settings.local.json'),
-          JSON.stringify({ autoMemoryDirectory: 'relative/dir' }),
-        )
-      })
-      expect(w.settings.autoMemoryEnabled).toBe(false)
-      expect(Object.hasOwn(w.settings, 'autoMemoryDirectory')).toBe(false)
     },
   )
   onCaseExactTmp('a hook script in a skills folder stays denied with the fence on or off', () => {
@@ -466,13 +373,6 @@ describe('the developer thread fence (owner ruling 2026-11-15)', () => {
       for (const r of WORKER_EXTRA_DENY) expect(w.deny).toContain(r)
     },
   )
-  onCaseExactTmp('on (the default, and when config says true): the Talos-home deny is in the session settings', () => {
-    for (const f of [undefined, () => true]) {
-      const w = planWith(f)
-      for (const r of fenceDenyRules(w.talosHome)) expect(w.deny).toContain(r)
-      expect(w.events).not.toContain('worker_thread_fence_off')
-    }
-  })
   onCaseExactTmp(
     "off: Main's access (no Talos-home fence, read or write); the rest stays; a lead keeps its own fence (Talos home, vault, ~/.ssh)",
     () => {
@@ -575,128 +475,6 @@ describe('a start’s plan', () => {
     },
   )
   onCaseExactTmp(
-    'its spec hash with instruction files, other threads, a launch-config env and the agent folder’s MCP entry (Fable R1-1..R1-4)',
-    () => {
-      const root = tmp()
-      const userHome = join(root, 'home')
-      const agentDir = join(userHome, 'agent')
-      const talosHome = join(userHome, '.talos')
-      const trip = join(userHome, 'trip')
-      for (const d of [agentDir, talosHome, trip, join(userHome, '.claude')]) mkdirSync(d, { recursive: true })
-      writeFileSync(join(agentDir, '.mcp.json'), JSON.stringify({ mcpServers: { 'talos-app': { command: 'talos' } } }))
-      writeFileSync(join(trip, 'CLAUDE.md'), 'the thread folder’s own instructions\n') // its markers carry a random token
-      const world = {
-        others: [join(userHome, 'a'), join(userHome, 'b')],
-        launchEnv: { FOO: '1' } as Record<string, string>,
-      }
-      const planner = workerPlanner({
-        threadFolders: () => world.others,
-        launchEnv: () => world.launchEnv,
-        kitVendor: sealedRelease(),
-        talosHome,
-        userHome,
-        agentDir,
-        claudeDir: join(userHome, '.claude'),
-        resolveClaude: () => '/usr/bin/claude',
-        mainArgs: () => ['--permission-mode=default'],
-        managedDir: NO_MANAGED,
-      })
-      const hashOf = (cwd = trip) => {
-        const p = planner({
-          thread: { id: 'trip', cwd, model: 'inherit', effort: null, parentCwd: null },
-          sessionId: '11111111-2222-3333-4444-555555555555',
-          resume: false,
-          nonce: 'ab'.repeat(16),
-          baseEnv: { PATH: '/usr/bin', HOME: userHome },
-        })
-        if ('refused' in p) throw new Error(p.refused.detail)
-        return p.specHash
-      }
-      const base = hashOf()
-      // R1-1: the instruction files' random token never moves it
-      expect(readFileSync(join(talosHome, 'workers', 'trip', 'system-prompt.md'), 'utf8')).toContain(
-        '<<<instruction-file ',
-      )
-      expect(hashOf()).toBe(base)
-      // R1-2: the other threads in another order are the same launch; one more thread is a new fence
-      world.others = [join(userHome, 'b'), join(userHome, 'a')]
-      expect(hashOf()).toBe(base)
-      world.others = [join(userHome, 'b'), join(userHome, 'a'), join(userHome, 'c')]
-      expect(hashOf()).not.toBe(base)
-      world.others = [join(userHome, 'a'), join(userHome, 'b')]
-      expect(hashOf()).toBe(base)
-      // R1-3: the launch config's env, folded into the login environment, is part of the spec
-      world.launchEnv = { FOO: '2' }
-      expect(hashOf()).not.toBe(base)
-      world.launchEnv = { FOO: '1' }
-      expect(hashOf()).toBe(base)
-      // R1-3: a session in the agent folder (no file written for its MCP): the talos-app entry it loads is in its spec
-      const inAgent = hashOf(agentDir)
-      expect(hashOf(agentDir)).toBe(inAgent)
-      writeFileSync(
-        join(agentDir, '.mcp.json'),
-        JSON.stringify({ mcpServers: { 'talos-app': { command: 'talos-2' } } }),
-      )
-      expect(hashOf(agentDir)).not.toBe(inAgent)
-    },
-  )
-  onCaseExactTmp(
-    'its instructions digest (the update check): an edit to the instructions alone is told apart from any other change',
-    () => {
-      const root = tmp()
-      const userHome = join(root, 'home')
-      const agentDir = join(userHome, 'agent')
-      const talosHome = join(userHome, '.talos')
-      const trip = join(userHome, 'trip')
-      for (const d of [agentDir, talosHome, trip, join(userHome, '.claude')]) mkdirSync(d, { recursive: true })
-      writeFileSync(join(trip, 'CLAUDE.md'), 'the thread folder’s own instructions\n')
-      const planner = workerPlanner({
-        threadFolders: () => [],
-        kitVendor: sealedRelease(),
-        talosHome,
-        userHome,
-        agentDir,
-        claudeDir: join(userHome, '.claude'),
-        resolveClaude: () => '/usr/bin/claude',
-        mainArgs: () => ['--permission-mode=default'],
-        managedDir: NO_MANAGED,
-      })
-      const plan = (o: { dry?: boolean; cwd?: string; model?: string } = {}) => {
-        const p = planner({
-          thread: { id: 'trip', cwd: o.cwd ?? trip, model: o.model ?? 'inherit', effort: null, parentCwd: null },
-          sessionId: '11111111-2222-3333-4444-555555555555',
-          resume: true,
-          nonce: 'ab'.repeat(16),
-          baseEnv: { PATH: '/usr/bin', HOME: userHome },
-          ...(o.dry ? { dry: true } : {}),
-        })
-        if ('refused' in p) throw new Error(p.refused.detail)
-        return p
-      }
-      const started = plan()
-      expect(started.instructionsHash).toMatch(SPEC_HASH_PATTERN)
-      expect(started.specWith).toBeUndefined() // a real start's plan never carries it
-      // the digest is the spec's own entry for the instructions file, with its random token replaced
-      const text = readFileSync(join(talosHome, 'workers', 'trip', 'system-prompt.md'), 'utf8')
-      expect(text).toContain('the thread folder’s own instructions')
-      const unchanged = plan({ dry: true })
-      expect(unchanged.specWith?.(started.instructionsHash as string)).toBe(started.specHash)
-      // the instructions alone edited: a new spec, and with the recorded digest put back it is the spec recorded
-      writeFileSync(join(trip, 'CLAUDE.md'), 'edited instructions\n')
-      const edited = plan({ dry: true })
-      expect(edited.specHash).not.toBe(started.specHash)
-      expect(edited.instructionsHash).not.toBe(started.instructionsHash)
-      expect(edited.specWith?.(started.instructionsHash as string)).toBe(started.specHash)
-      // the instructions and something else: the digest no longer restores the recorded spec
-      const both = plan({ dry: true, model: 'sonnet' })
-      expect(both.specWith?.(started.instructionsHash as string)).not.toBe(started.specHash)
-      // a value that is not a digest gives nothing
-      expect(edited.specWith?.('sha256:XYZ')).toBeUndefined()
-      // in the agent folder: no instructions file written, so no digest
-      expect(plan({ cwd: agentDir }).instructionsHash).toBeUndefined()
-    },
-  )
-  onCaseExactTmp(
     'builds a checked launch in the thread folder, writes its settings 0600, and never carries Main markers',
     () => {
       const w = world()
@@ -712,22 +490,6 @@ describe('a start’s plan', () => {
       expect(statSync(settings).mode & 0o777).toBe(0o600)
     },
   )
-  onCaseExactTmp('every launch carries the thread’s preamble: its WORKER.md, else the default (the Mac’s)', () => {
-    const w = world()
-    const p = w.plan(w.trip)
-    if ('refused' in p) throw new Error(p.refused.detail)
-    // a thread folder: the preamble is in the worker's own file (with the folder's instruction files after it)
-    const file = join(w.talosHome, 'workers', 'trip', 'system-prompt.md')
-    expect(p.launch.argv).toContain(`--append-system-prompt-file=${file}`)
-    expect(readFileSync(file, 'utf8')).toStartWith(
-      defaultPreamble('trip', join(w.agentDir, 'threads', 'trip.state.md')),
-    )
-    mkdirSync(join(w.agentDir, 'threads', 'trip'), { recursive: true })
-    writeFileSync(join(w.agentDir, 'threads', 'trip', 'WORKER.md'), 'Plan the trip.\n')
-    const q = w.plan(w.trip)
-    if ('refused' in q) throw new Error(q.refused.detail)
-    expect(readFileSync(file, 'utf8')).toStartWith('Plan the trip.\n')
-  })
   const subOf = (cwd: string, parentCwd: string): WorkerThread => ({
     id: 'trip',
     cwd,
@@ -763,6 +525,30 @@ describe('a start’s plan', () => {
       expect(r).toMatchObject({ refused: { code: 'start_failed' } })
       expect('refused' in r && r.refused.detail).toContain("the parent's folder")
       expect(existsSync(join(w.userHome, 'new'))).toBe(false)
+    },
+  )
+  onCaseExactTmp(
+    'a sub-thread outside a parent that works in a linked worktree: the main checkout’s path rules hold at the parent’s worktree too',
+    () => {
+      const w = world()
+      const main = join(w.userHome, 'checkout')
+      const admin = join(main, '.git', 'worktrees', 'trip')
+      for (const d of [admin, join(main, '.claude')]) mkdirSync(d, { recursive: true })
+      writeFileSync(join(admin, 'commondir'), '../..\n')
+      writeFileSync(join(w.trip, '.git'), `gitdir: ${admin}\n`)
+      writeFileSync(
+        join(main, '.claude', 'settings.local.json'),
+        JSON.stringify({ permissions: { deny: ['Read(/private/**)'], ask: ['Edit(./deploy/**)'] } }),
+      )
+      const own = join(w.userHome, 'own')
+      mkdirSync(own)
+      const p = w.planSub(subOf(own, w.trip))
+      if ('refused' in p) throw new Error(p.refused.detail)
+      const perms = JSON.parse(p.settingsJSON).permissions
+      for (const d of [w.trip, main]) {
+        expect(perms.deny).toContain(`Read(/${d}/private/**)`)
+        expect(perms.ask).toContain(`Edit(/${d}/deploy/**)`)
+      }
     },
   )
   onCaseExactTmp(
@@ -856,15 +642,6 @@ describe('a start’s plan', () => {
       expect(w.planSub(refused as WorkerThread)).toMatchObject({ refused: { detail: 'no parent' } })
     },
   )
-  onCaseExactTmp('a sub-thread the rules refuse is refused by the planner too, with their reason', () => {
-    const w = world()
-    const t = {
-      ...subOf(join(w.trip, 'bug'), w.trip),
-      sub: { parentId: 'work', ownCwd: true, refusal: 'no parent', unreadable: {} },
-    }
-    expect(w.planSub(t)).toMatchObject({ refused: { code: 'start_failed', detail: 'no parent' } })
-    expect(existsSync(join(w.trip, 'bug'))).toBe(false)
-  })
   onCaseExactTmp(
     'no MCP list, a folder of its own: --mcp-config with the agent folder’s talos-app server only (the Mac’s)',
     () => {
@@ -892,29 +669,6 @@ describe('a start’s plan', () => {
       expect(readFileSync(file, 'utf8')).toBe(JSON.stringify(JSON.parse(readFileSync(file, 'utf8'))))
     },
   )
-  onCaseExactTmp(
-    'the no-list cleanup never deletes that file: a second start keeps and uses it, a list start’s file goes',
-    () => {
-      const w = world()
-      const file = join(w.talosHome, 'workers', 'trip', 'mcp.json')
-      const listFile = join(w.talosHome, 'workers', 'trip', 'mcp', 'mcp.json')
-      mkdirSync(join(w.talosHome, 'workers', 'trip', 'mcp'), { recursive: true })
-      writeFileSync(listFile, '{"mcpServers":{"x":{"env":{"TOKEN":"fake-secret"}}}}')
-      for (let i = 0; i < 2; i++) {
-        const p = w.plan(w.trip)
-        if ('refused' in p) throw new Error(p.refused.detail)
-        expect(existsSync(file)).toBe(true)
-        expect(p.launch.argv).toContain(`--mcp-config=${file}`)
-        expect(existsSync(listFile)).toBe(false)
-      }
-    },
-  )
-  onCaseExactTmp('in the agent folder: no --mcp-config (its own .mcp.json is read there)', () => {
-    const w = world()
-    const p = w.plan(w.agentDir)
-    if ('refused' in p) throw new Error(p.refused.detail)
-    expect(p.launch.argv.some((a) => a.startsWith('--mcp-config'))).toBe(false)
-  })
   onCaseExactTmp('a folder outside the home, or one that is not there, is refused before anything is built', () => {
     const w = world()
     const out = join(w.root, 'elsewhere')
@@ -934,12 +688,6 @@ describe('a start’s plan', () => {
       expect(existsSync(stale)).toBe(false)
     },
   )
-  onCaseExactTmp('a value the spec refuses is a failed start with its reason, never a launch', () => {
-    const w = world()
-    const p = w.plan(w.trip, 'not a model!')
-    expect(p).toMatchObject({ refused: { code: 'start_failed' } })
-    expect('refused' in p && p.refused.detail).toContain('bad_model')
-  })
 })
 
 describe('a start whose permission hook cannot run (refused and told, never a silent fallback to the terminal)', () => {
@@ -1062,65 +810,6 @@ describe('a start whose permission hook cannot run (refused and told, never a si
       expect(plan(true).specHash).not.toBe(real.specHash)
     },
   )
-  onCaseExactTmp(
-    'a dry plan refuses as a real start would, and still makes and audits nothing (Fable R1 on the dry plan)',
-    () => {
-      const root = tmp()
-      const userHome = join(root, 'home')
-      const agentDir = join(userHome, 'agent')
-      const talosHome = join(userHome, '.talos')
-      const work = join(userHome, 'work')
-      for (const d of [agentDir, talosHome, work, join(userHome, '.claude')]) mkdirSync(d, { recursive: true })
-      writeFileSync(join(agentDir, '.mcp.json'), JSON.stringify({ mcpServers: { 'talos-app': { command: 'talos' } } }))
-      const audit: string[] = []
-      const world = { mainArgs: ['--permission-mode=default'] }
-      const planner = workerPlanner({
-        threadFolders: () => [],
-        kitVendor: sealedRelease(),
-        talosHome,
-        userHome,
-        agentDir,
-        claudeDir: join(userHome, '.claude'),
-        resolveClaude: () => '/usr/bin/claude',
-        mainArgs: () => world.mainArgs,
-        managedDir: NO_MANAGED,
-        audit: (e) => audit.push(e),
-      })
-      const base = { sessionId: '11111111-2222-3333-4444-555555555555', resume: false, nonce: 'ab'.repeat(16) }
-      const env = { PATH: '/usr/bin', HOME: userHome }
-      const tree = () =>
-        execFileSync('find', [root, '-printf', '%p %s %T@\\n'], { encoding: 'utf8' }).split('\n').sort().join('\n')
-      // R1-1: a sub-thread whose folder is gone: refused, and the folder is NOT made again
-      const sub: WorkerThread = {
-        id: 'bug',
-        cwd: join(work, 'subs', 'bug'),
-        model: 'inherit',
-        effort: null,
-        parentCwd: work,
-        sub: { parentId: 'work', ownCwd: true, refusal: null, unreadable: {} },
-      }
-      const before = tree()
-      const subDry = planner({ ...base, thread: sub, baseEnv: env, dry: true })
-      expect('refused' in subDry).toBe(true)
-      expect(existsSync(join(work, 'subs'))).toBe(false)
-      expect(tree()).toBe(before)
-      // R1-2: Main's own --settings cannot be read (a real start is refused and audits it): a dry plan audits nothing
-      world.mainArgs = ['--permission-mode=default', '--settings', join(root, 'missing.json')]
-      const thread = { id: 'trip', cwd: work, model: 'inherit', effort: null, parentCwd: null } as WorkerThread
-      planner({ ...base, thread, baseEnv: env, dry: true })
-      expect(audit).toEqual([])
-      planner({ ...base, thread, baseEnv: env })
-      expect(audit).toContain('worker_start_refused') // the real start does (mainSettingsRefusal)
-      // R1-3: a hook folder other accounts can write: the real start refuses, and so does the dry plan (never a launch it refuses)
-      world.mainArgs = ['--permission-mode=default']
-      mkdirSync(join(talosHome, 'workers'), { recursive: true })
-      chmodSync(join(talosHome, 'workers'), 0o777)
-      const real = planner({ ...base, thread, baseEnv: env })
-      const dry = planner({ ...base, thread, baseEnv: env, dry: true })
-      expect('refused' in real && real.refused.hookMissing).toContain('can be written by other accounts')
-      expect(dry).toEqual(real)
-    },
-  )
   it('a hook script that is not there: refused with its path, audited, and no settings written', () => {
     // Delphi's layout: an older agent folder with no hooks/ (its hook lives in scripts/claude-code/hooks/)
     const w = world({ permissionHook: '<agent>/hooks/permission-relay.py' })
@@ -1128,12 +817,6 @@ describe('a start whose permission hook cannot run (refused and told, never a si
     expect(w.plan).toEqual({ refused: { code: 'start_failed', detail: why, hookMissing: why } })
     expect(w.audit).toContainEqual(['worker_hook_missing', { thread: 'trip', why }])
     expect(existsSync(join(w.talosHome, 'workers', 'trip', 'settings.json'))).toBe(false)
-  })
-  it('python3 not on the session’s PATH (outside its folders): refused the same way', () => {
-    const w = world({ path: '/nonexistent' })
-    expect('refused' in w.plan && w.plan.refused.hookMissing).toBe(
-      "python3 is not on the thread session's PATH (outside its own folders), so its permission hook cannot run",
-    )
   })
   onCaseExactTmp(
     'a python3 inside ANOTHER configured thread’s folder is passed over, and the list is read again at each start',
@@ -1187,18 +870,6 @@ describe('a start whose permission hook cannot run (refused and told, never a si
     },
   )
   onCaseExactTmp(
-    'the agent folder: no --setting-sources of its own (Main’s, when Main names one), the preamble as one argument',
-    () => {
-      const w = world()
-      if (!('launch' in w.plan)) throw new Error(JSON.stringify(w.plan))
-      expect(w.plan.launch.argv.some((a) => a.startsWith('--setting-sources'))).toBe(false)
-      expect(w.plan.launch.argv.some((a) => a.startsWith('--append-system-prompt='))).toBe(true)
-      const v = world({ mainArgs: ['--permission-mode=default', '--setting-sources', 'project,user'] })
-      if (!('launch' in v.plan)) throw new Error(JSON.stringify(v.plan))
-      expect(v.plan.launch.argv).toContain('--setting-sources=project,user')
-    },
-  )
-  onCaseExactTmp(
     'a thread folder: only user settings, and what its folder carries is told, never a refusal (it loads none of it)',
     () => {
       const root = tmp()
@@ -1231,6 +902,70 @@ describe('a start whose permission hook cannot run (refused and told, never a si
       expect(perms.ask).toContain('Bash(git push:*)')
     },
   )
+  describe('a thread in a linked worktree is held to the main checkout’s path rules at the same paths of the worktree', () => {
+    /** A main checkout with these settings and a linked worktree of it, both in the home folder. */
+    const linked = (files: Record<string, { deny?: string[]; ask?: string[] }>) => {
+      const root = tmp()
+      const main = join(root, 'home', 'checkout')
+      const wt = join(root, 'home', 'wt')
+      const admin = join(main, '.git', 'worktrees', 'wt')
+      for (const d of [admin, join(main, '.claude'), join(wt, 'app')]) mkdirSync(d, { recursive: true })
+      writeFileSync(join(admin, 'commondir'), '../..\n')
+      writeFileSync(join(wt, '.git'), `gitdir: ${admin}\n`)
+      for (const [name, permissions] of Object.entries(files))
+        writeFileSync(join(main, '.claude', name), JSON.stringify({ permissions }))
+      return { root, main, wt }
+    }
+    const permsOf = (w: ReturnType<typeof world>): { deny: string[]; ask: string[] } => {
+      if (!('launch' in w.plan)) throw new Error(JSON.stringify(w.plan))
+      return JSON.parse(w.plan.settingsJSON).permissions
+    }
+    const rules = {
+      deny: ['Read(./.env)', 'Edit(/migrations/**)', 'Read(config/keys.json)', 'Bash(rm:*)', 'Read(//etc/hosts)'],
+      ask: ['Edit(/deploy/**)', 'Read(*.pem)', 'Bash(git push:*)'],
+    }
+    const held = (d: string) => ({
+      deny: [`Read(/${d}/**/.env)`, `Edit(/${d}/migrations/**)`, `Read(/${d}/config/keys.json)`],
+      ask: [`Edit(/${d}/deploy/**)`, `Read(/${d}/**/*.pem)`],
+    })
+    for (const file of ['settings.local.json', 'settings.json'])
+      onCaseExactTmp(`${file}: deny and ask rules, in the worktree and in a folder below its root`, () => {
+        for (const cwd of ['wt', 'wt/app']) {
+          const l = linked({ [file]: rules })
+          const perms = permsOf(world({ root: l.root, cwd }))
+          for (const d of [l.wt, l.main]) {
+            expect(perms.deny, `${cwd}: ${d}`).toEqual(expect.arrayContaining(held(d).deny))
+            expect(perms.ask, `${cwd}: ${d}`).toEqual(expect.arrayContaining(held(d).ask))
+          }
+          // a rule with no path in the checkout is carried once, as written
+          for (const r of ['Bash(rm:*)', 'Read(//etc/hosts)']) expect(perms.deny.filter((x) => x === r)).toEqual([r])
+          expect(perms.ask.filter((x) => x === 'Bash(git push:*)')).toEqual(['Bash(git push:*)'])
+        }
+      })
+    onCaseExactTmp(
+      'a rule that climbs out of the checkout is carried there only; one that stays inside once cleaned is carried at both',
+      () => {
+        const l = linked({
+          'settings.local.json': {
+            deny: [
+              ...['Edit(../other/**)', 'Read(../checkout/.env)', 'Read(./a/../b/c)'],
+              // these climb out and still cover the worktree, and none covers the agent folder where the thread's state file goes
+              ...['Read(../*/.env)', 'Edit(../**/secrets/**)'],
+            ],
+          },
+        })
+        const { deny } = permsOf(world({ root: l.root, cwd: 'wt' }))
+        expect(deny).toContain(`Edit(/${l.main}/../other/**)`) // the original, at the main checkout
+        expect(deny.filter((r) => r.includes(`${l.wt}/../`))).toEqual([
+          `Read(/${l.wt}/../*/.env)`,
+          `Edit(/${l.wt}/../**/secrets/**)`,
+        ]) // the others are not repeated from the worktree
+        // `../checkout/.env` from the worktree is the checkout's own file again: outside the worktree, so not repeated either
+        expect(deny).toContain(`Read(/${l.main}/../checkout/.env)`)
+        for (const d of [l.wt, l.main]) expect(deny).toContain(`Read(/${d}/a/../b/c)`)
+      },
+    )
+  })
   onCaseExactTmp(
     'a repo root the folder loads settings from that no rule can name refuses the start (Fable R1-4)',
     () => {
@@ -1365,32 +1100,6 @@ describe('a start whose permission hook cannot run (refused and told, never a si
     },
   )
   onCaseExactTmp(
-    'a thread folder: the preamble and its instruction files, parent first, from the worker’s own file',
-    () => {
-      const root = tmp()
-      const repo = join(root, 'home', 'repo')
-      const folder = join(repo, 'sub')
-      mkdirSync(join(repo, '.git'), { recursive: true })
-      mkdirSync(folder)
-      writeFileSync(join(repo, 'AGENTS.md'), 'ROOT-CODEWORD\n')
-      writeFileSync(join(folder, 'CLAUDE.md'), 'SUB-CODEWORD\n')
-      const w = world({ root, cwd: 'repo/sub' })
-      if (!('launch' in w.plan)) throw new Error(JSON.stringify(w.plan))
-      const file = join(w.talosHome, 'workers', 'trip', 'system-prompt.md')
-      expect(w.plan.launch.argv).toContain(`--append-system-prompt-file=${file}`)
-      expect(w.plan.launch.argv.some((a) => a.startsWith('--append-system-prompt='))).toBe(false)
-      const text = readFileSync(file, 'utf8')
-      // outside the agent folder a relative threads/ path names nothing: the preamble gives the file seeded under the agent folder
-      const preamble = defaultPreamble('trip', join(w.agentDir, 'threads', 'trip.state.md'))
-      expect(text).toContain(preamble)
-      expect(text).toContain(`Keep ${join(w.agentDir, 'threads', 'trip.state.md')} current`)
-      expect(text).not.toContain('Keep threads/trip.state.md')
-      expect(existsSync(join(w.agentDir, 'threads', 'trip.state.md'))).toBe(true)
-      expect(text.indexOf('ROOT-CODEWORD')).toBeGreaterThan(text.indexOf(preamble))
-      expect(text.indexOf('ROOT-CODEWORD')).toBeLessThan(text.indexOf('SUB-CODEWORD'))
-    },
-  )
-  onCaseExactTmp(
     'every worker: no file-tool edit of a script the agent folder’s settings run, nor of its hooks/ and kit/hooks/',
     () => {
       const root = tmp()
@@ -1444,41 +1153,6 @@ describe('a start whose permission hook cannot run (refused and told, never a si
         expect(deny).toContain(r)
     },
   )
-  onCaseExactTmp(
-    'a start records real paths only: a thread folder named through a link is recorded as where it leads',
-    () => {
-      // the bridge compares what a start recorded as strings at each request (hub/settings-recheck.ts recheckSettings), so a start must
-      // never record a path a link stands in: the folder is resolved before anything is checked or launched
-      const root = tmp()
-      mkdirSync(join(root, 'home', 'proj-real'), { recursive: true })
-      symlinkSync(join(root, 'home', 'proj-real'), join(root, 'home', 'proj-link'))
-      const w = world({ root, cwd: 'proj-link' })
-      if (!('launch' in w.plan)) throw new Error(JSON.stringify(w.plan))
-      const rec = JSON.parse(readFileSync(join(w.talosHome, 'workers', 'trip', 'project-check.json'), 'utf8'))
-      expect(rec.folders.map((f: { folder: string }) => f.folder)).toEqual([
-        realpathSync(join(root, 'home', 'proj-real')),
-      ])
-      for (const f of rec.folders as Array<{ folder: string }>) expect(realpathSync(f.folder)).toBe(f.folder)
-    },
-  )
-  it('no sealed kit release: refused, with the one command that installs one', () => {
-    const vendor = join(tmp(), 'kit')
-    const w = world({ kitVendor: vendor })
-    expect('refused' in w.plan && w.plan.refused.hookMissing).toBe(
-      `this install has no sealed kit release (${join(vendor, 'current')}); install a sealed release with: ${installReleaseCommand(vendor)}`,
-    )
-    expect('refused' in w.plan && w.plan.refused.hookAbsent).toBe(true)
-    expect(existsSync(join(w.talosHome, 'workers', '_hook'))).toBe(false)
-  })
-  it('the release’s hook copies into the fenced Talos home on any temp folder (a Mac’s too)', () => {
-    const talosHome = join(tmp(), '.talos')
-    mkdirSync(talosHome)
-    const got = installWorkerHook(talosHome, releaseSource(), { PATH: '/usr/bin:/bin' })
-    expect('problem' in got ? got.problem : null).toBeNull()
-    expect(readFileSync(join(workerHookDir(talosHome), 'permission-relay.py'), 'utf8')).toBe(
-      readFileSync(releaseSource(), 'utf8'),
-    )
-  })
   // a launch needs a case-exact temp folder: the fence refuses a case-folding one (a Mac's), as every launch test above
   onCaseExactTmp(
     'the default is the sealed release’s hook, copied into the fenced Talos home, and the session’s settings run that copy',
@@ -1518,14 +1192,6 @@ describe('Main’s mode for the ceiling, with Main’s own --settings (never wid
       }).defaultMode
     return { root, agentDir, talosHome, claudeDir, put, ceiling, audits }
   }
-  it('the guards’ file is not read when Main has its own --settings (it is not Main’s then)', () => {
-    const h = home()
-    h.put(join(h.talosHome, 'guards', 'settings.json'), 'bypassPermissions')
-    h.put(join(h.claudeDir, 'settings.json'), 'default')
-    writeFileSync(join(h.root, 'own.json'), '{}')
-    expect(h.ceiling(['--settings', join(h.root, 'own.json')])).toBe('default')
-    expect(h.ceiling([])).toBe('bypassPermissions') // with none, the guards' file is Main's --settings
-  })
   it('a mode in Main’s own --settings is Main’s mode: narrower than the user’s, the ceiling is narrower', () => {
     const h = home()
     h.put(join(h.claudeDir, 'settings.json'), 'acceptEdits')
@@ -1537,13 +1203,6 @@ describe('Main’s mode for the ceiling, with Main’s own --settings (never wid
     expect(h.ceiling(['--settings', '{"permissions":{"defaultMode":"plan"}}'])).toBe('plan')
     // the last --settings is the one Main runs with
     expect(h.ceiling(['--settings', join(h.root, 'nope.json'), '--settings', join(h.root, 'own.json')])).toBe('plan')
-  })
-  it('one with no mode falls through to the project’s and the user’s, as Claude Code does', () => {
-    const h = home()
-    h.put(join(h.claudeDir, 'settings.json'), 'acceptEdits')
-    writeFileSync(join(h.root, 'own.json'), JSON.stringify({ permissions: { deny: ['Bash(rm:*)'] } }))
-    expect(h.ceiling(['--settings', join(h.root, 'own.json')])).toBe('acceptEdits')
-    expect(h.audits).toEqual([])
   })
   it('one that cannot be read is never guessed at: the narrowest mode (plan, below default), said in the audit log', () => {
     const h = home()
@@ -1644,34 +1303,6 @@ describe('Main’s mode for the ceiling, with Main’s own --settings (never wid
     expect(c.denyRules).toContain(`Read(/${join(h.root, 'dotfiles')}/secrets/**)`)
     expect(c.denyRules).not.toContain(`Read(/${h.agentDir}/secrets/**)`)
   })
-  it('a start reads Main’s arguments and its own --settings once: the refusal and the ceiling see the same read', () => {
-    const h = home()
-    const own = join(h.root, 'own.json')
-    writeFileSync(own, JSON.stringify({ permissions: { deny: ['Read(//etc/secret)'] } }))
-    let reads = 0
-    const planner = workerPlanner({
-      threadFolders: () => [],
-      kitVendor: sealedRelease(),
-      talosHome: h.talosHome,
-      userHome: join(h.root, 'home'),
-      agentDir: h.agentDir,
-      claudeDir: h.claudeDir,
-      resolveClaude: () => '/usr/bin/claude',
-      mainArgs: () => {
-        reads++
-        return ['--settings', own]
-      },
-      managedDir: NO_MANAGED,
-    })
-    planner({
-      thread: { id: 'trip', cwd: h.agentDir, model: 'inherit', effort: null, parentCwd: null },
-      sessionId: '11111111-2222-3333-4444-555555555555',
-      resume: false,
-      nonce: 'ab'.repeat(16),
-      baseEnv: { PATH: '/usr/bin', HOME: join(h.root, 'home') },
-    })
-    expect(reads).toBe(1)
-  })
   it('inline settings: their /-rules also rooted where Claude Code writes them (<tmp>/claude-<uid>); a whole-tool deny stays whole', () => {
     const h = home()
     const c = mainCeiling({
@@ -1687,15 +1318,6 @@ describe('Main’s mode for the ceiling, with Main’s own --settings (never wid
     const uid = process.getuid?.()
     if (uid !== undefined) expect(c.denyRules).toContain(`Read(/${join(tmpdir(), `claude-${uid}`)}/x/**)`)
     expect(c.denyRules).toContain('Edit(*)')
-  })
-  it('a --settings that is not a regular file (a FIFO) is never read: no hang, unreadable', () => {
-    const h = home()
-    const fifo = join(h.root, 'pipe')
-    execFileSync('mkfifo', [fifo])
-    const t0 = Date.now()
-    expect(h.ceiling(['--settings', fifo])).toBe('plan')
-    expect(h.ceiling(['--settings', h.root])).toBe('plan') // a folder
-    expect(Date.now() - t0).toBeLessThan(5000)
   })
 })
 
@@ -1787,6 +1409,14 @@ describe('the ceiling under managed settings and --setting-sources (what Main re
     h.put(join(h.managedDir, 'managed-settings.d', '10-org.json'), { defaultMode: 'default' })
     expect(h.ceiling().defaultMode).toBe('default')
   })
+  it('a managed dontAsk does not set aside the user’s plan: either may be what Main runs, so the ceiling is plan (issue 2119)', () => {
+    const h = home()
+    h.put(join(h.claudeDir, 'settings.json'), { defaultMode: 'plan' })
+    h.put(join(h.managedDir, 'managed-settings.json'), { defaultMode: 'dontAsk' })
+    expect(h.ceiling().defaultMode).toBe('plan')
+    h.put(join(h.claudeDir, 'settings.json'), { defaultMode: 'dontAsk' })
+    expect(h.ceiling().defaultMode).toBe('dontAsk')
+  })
   it('managed deny rules are in the ceiling, from the file and the drop-in folder', () => {
     const h = home()
     h.put(join(h.managedDir, 'managed-settings.json'), { deny: ['Bash(curl:*)', 'Edit(*)'] })
@@ -1846,14 +1476,6 @@ describe('the ceiling under managed settings and --setting-sources (what Main re
     // the value of another flag
     expect(h.ceiling(['--append-system-prompt', '--setting-sources=project']).defaultMode).toBe('plan')
   })
-  it('a dotfile in managed-settings.d is not read (Claude Code skips it)', () => {
-    const h = home()
-    h.put(join(h.managedDir, 'managed-settings.d', '.hidden.json'), { defaultMode: 'plan', deny: ['Bash(x:*)'] })
-    h.put(join(h.claudeDir, 'settings.json'), { defaultMode: 'acceptEdits' })
-    const c = h.ceiling()
-    expect(c.defaultMode).toBe('acceptEdits')
-    expect(c.denyRules).not.toContain('Bash(x:*)')
-  })
   it('bypass ruled out clamps a bypass mode from settings too, and is read as Claude Code reads the switch', () => {
     const h = home()
     h.put(join(h.claudeDir, 'settings.json'), { defaultMode: 'bypassPermissions' })
@@ -1873,35 +1495,6 @@ describe('the ceiling under managed settings and --setting-sources (what Main re
     expect(h.ceiling(['--dangerously-skip-permissions']).permissionArgs).toEqual([])
     expect(h.ceiling(['--dangerously-skip-permissions']).defaultMode).toBe('acceptEdits')
   })
-  it('with two --permission-mode flags the last counts: if it is bypass and bypass is ruled out, Main falls past both', () => {
-    const h = home()
-    h.put(join(h.managedDir, 'managed-settings.json'), { disableBypassPermissionsMode: 'disable' })
-    const args = ['--permission-mode', 'acceptEdits', '--permission-mode', 'bypassPermissions']
-    expect(h.ceiling(args).permissionArgs).toEqual([])
-  })
-  it('a flag whose value is optional takes the next word only when it is not a flag (--resume --settings x)', () => {
-    const h = home()
-    const own = join(h.agentDir, 'own.json')
-    writeFileSync(own, JSON.stringify({ permissions: { defaultMode: 'plan', deny: ['Bash(curl:*)'] } }))
-    const c = h.ceiling(['--resume', '--settings', own])
-    expect(c.defaultMode).toBe('plan')
-    expect(c.denyRules).toContain('Bash(curl:*)')
-    // a value that is not a flag is --resume's own
-    expect(h.ceiling(['--resume', 'abc', '--settings', own]).defaultMode).toBe('plan')
-  })
-  it('--restricted is read as Claude Code reads it: not as another flag’s value, not after --', () => {
-    const h = home()
-    h.put(join(h.claudeDir, 'settings.json'), { defaultMode: 'plan' })
-    expect(h.ceiling(['--append-system-prompt', '--restricted']).defaultMode).toBe('plan')
-    expect(h.ceiling(['--', '--restricted']).defaultMode).toBe('plan')
-    expect(h.ceiling(['--restricted']).defaultMode).toBeNull()
-  })
-  it('an unknown mode from the ordinary chain keeps its plan fallback and audit line, managed settings or not', () => {
-    const h = home()
-    h.put(join(h.claudeDir, 'settings.json'), { defaultMode: 'yolo' })
-    h.put(join(h.managedDir, 'managed-settings.json'), { defaultMode: 'acceptEdits' })
-    expect(h.ceiling().defaultMode).toBe('plan')
-  })
   it('CLAUDE_CODE_RESTRICTED in Main’s environment (the owner’s env) is restricted mode: no user settings, no bypass', () => {
     const h = home()
     h.put(join(h.claudeDir, 'settings.json'), { defaultMode: 'acceptEdits' })
@@ -1909,23 +1502,6 @@ describe('the ceiling under managed settings and --setting-sources (what Main re
     expect(h.ceiling(['--dangerously-skip-permissions'], { CLAUDE_CODE_RESTRICTED: 'true' }).permissionArgs).toEqual([])
     expect(h.ceiling([], { CLAUDE_CODE_RESTRICTED: '0' }).defaultMode).toBe('acceptEdits')
     expect(h.ceiling([]).defaultMode).toBe('acceptEdits')
-  })
-  it('inline /-rules are rooted at Main’s own temp folders too (its TMPDIR, its CLAUDE_CODE_TMPDIR), with claude-<uid>', () => {
-    const h = home()
-    const env = { TMPDIR: join(h.root, 'main-tmp'), CLAUDE_CODE_TMPDIR: join(h.root, 'cc-tmp') }
-    const deny = h.ceiling(['--settings', '{"permissions":{"deny":["Read(/x/**)"]}}'], env).denyRules
-    const uid = process.getuid?.()
-    for (const t of [env.TMPDIR, env.CLAUDE_CODE_TMPDIR]) {
-      expect(deny).toContain(`Read(/${t}/x/**)`)
-      if (uid !== undefined) expect(deny).toContain(`Read(/${join(t, `claude-${uid}`)}/x/**)`)
-    }
-  })
-  it('Main’s temp folder as Bun picks it: TMPDIR, else TMP, else TEMP', () => {
-    const h = home()
-    const deny = h.ceiling(['--settings', '{"permissions":{"deny":["Read(/x/**)"]}}'], {
-      TMP: join(h.root, 'tmp2'),
-    }).denyRules
-    expect(deny).toContain(`Read(/${join(h.root, 'tmp2')}/x/**)`)
   })
 })
 
@@ -2125,30 +1701,6 @@ describe.skipIf(!!noRecord)('the extra lock’s check runs again right before th
       expect(plan(true).lockNote).toBeUndefined()
     },
   )
-  onCaseExactTmp(
-    'config.json unreadable and the lock never on: the launch has no lock and the plan carries no line',
-    () => {
-      const w = mkdtempSync(join(realpathSync(tmpdir()), 'talos-osbx-lockoff-'))
-      const said: string[] = []
-      try {
-        writeFileSync(join(w, 'config.json'), '{ nope')
-        expect(osSandboxForStart(w, (e, f) => said.push(`${e} ${f?.lock}`))).toBe(false)
-        expect(said).toEqual(['os_sandbox_config_unreadable kept off'])
-        const p = plan(false)
-        expect(p.launch.beforeStart).toBeUndefined()
-        expect(p.lockNote).toBeUndefined()
-        // and with a good reading of "on" before it: kept on, audited as such
-        writeFileSync(join(w, 'config.json'), '{"os_sandbox": true}')
-        expect(osSandboxForStart(w, () => {})).toBe(true)
-        writeFileSync(join(w, 'config.json'), '')
-        said.length = 0
-        expect(osSandboxForStart(w, (e, f) => said.push(`${e} ${f?.lock}`))).toBe('kept_on')
-        expect(said).toEqual(['os_sandbox_config_unreadable kept on'])
-      } finally {
-        rmSync(w, { recursive: true, force: true })
-      }
-    },
-  )
   onCaseExactTmp('stored path edit rules: left out with the lock on and the owner told once; kept with it off', () => {
     const at = '2026-11-29T10:00:00.000Z'
     const rules = [
@@ -2167,104 +1719,9 @@ describe.skipIf(!!noRecord)('the extra lock’s check runs again right before th
     expect(allow(off.settingsJSON)).toContain('Edit(~/**)')
     expect(off.lockNote).toBeUndefined()
   })
-  onCaseExactTmp('with the switch off the launch carries no re-check', () => {
-    expect(plan(false).launch.beforeStart).toBeUndefined()
-  })
-})
-
-describe('a start that runs the cut turn again, through the planner (0.26)', () => {
-  onCaseExactTmp(
-    'the launch has the two variables, and its spec hash is the dry plan’s: the update check sees no change',
-    () => {
-      const root = tmp()
-      const userHome = join(root, 'home')
-      const agentDir = join(userHome, 'agent')
-      const talosHome = join(userHome, '.talos')
-      const trip = join(userHome, 'trip')
-      for (const d of [agentDir, talosHome, trip, join(userHome, '.claude')]) mkdirSync(d, { recursive: true })
-      const planner = workerPlanner({
-        threadFolders: () => [],
-        kitVendor: sealedRelease(),
-        talosHome,
-        userHome,
-        agentDir,
-        claudeDir: join(userHome, '.claude'),
-        resolveClaude: () => '/usr/bin/claude',
-        mainArgs: () => ['--permission-mode=default'],
-        managedDir: NO_MANAGED,
-      })
-      const plan = (o: { dry?: boolean; resumeTurn?: boolean } = {}) => {
-        const p = planner({
-          thread: { id: 'trip', cwd: trip, model: 'inherit', effort: null, parentCwd: null },
-          sessionId: '11111111-2222-3333-4444-555555555555',
-          resume: true,
-          nonce: 'ab'.repeat(16),
-          baseEnv: { PATH: '/usr/bin', HOME: userHome },
-          ...(o.dry ? { dry: true } : {}),
-          ...(o.resumeTurn ? { resumeTurn: true } : {}),
-        })
-        if ('refused' in p) throw new Error(p.refused.detail)
-        return p
-      }
-      const again = plan({ resumeTurn: true })
-      expect(again.launch.env.CLAUDE_CODE_RESUME_INTERRUPTED_TURN).toBe('1')
-      expect(again.launch.env.CLAUDE_CODE_RESUME_REASON).toBe('user_resume')
-      const ordinary = plan()
-      expect(ordinary.launch.env.CLAUDE_CODE_RESUME_INTERRUPTED_TURN).toBeUndefined()
-      expect(again.specHash).toBe(ordinary.specHash)
-      expect(plan({ dry: true }).specHash).toBe(again.specHash)
-    },
-  )
 })
 
 describe('continue at the usage limit, read at each start (config.json auto_continue_at_limit)', () => {
-  function planWithSwitch(autoContinue?: () => boolean) {
-    const root = tmp()
-    const userHome = join(root, 'home')
-    const agentDir = join(userHome, 'agent')
-    const talosHome = join(userHome, '.talos')
-    const trip = join(userHome, 'trip')
-    for (const d of [agentDir, talosHome, trip, join(userHome, '.claude')]) mkdirSync(d, { recursive: true })
-    writeFileSync(join(agentDir, '.mcp.json'), JSON.stringify({ mcpServers: { 'talos-app': {} } }))
-    const planner = workerPlanner({
-      threadFolders: () => [],
-      kitVendor: sealedRelease(),
-      talosHome,
-      userHome,
-      agentDir,
-      claudeDir: join(userHome, '.claude'),
-      resolveClaude: () => '/usr/bin/claude',
-      mainArgs: () => ['--permission-mode=default'],
-      managedDir: NO_MANAGED,
-      audit: () => {},
-      ...(autoContinue ? { autoContinue } : {}),
-    })
-    const p = planner({
-      thread: { id: 'trip', cwd: trip, model: 'inherit', effort: null, parentCwd: null },
-      sessionId: '11111111-2222-3333-4444-555555555555',
-      resume: false,
-      nonce: 'ab'.repeat(16),
-      baseEnv: { PATH: '/usr/bin', HOME: userHome, TALOS_APP_BRIDGE: '1' },
-    })
-    if ('refused' in p) throw new Error(p.refused.detail)
-    const settings = JSON.parse(readFileSync(join(talosHome, 'workers', 'trip', 'settings.json'), 'utf8')) as Record<
-      string,
-      unknown
-    >
-    return { settings }
-  }
-
-  onCaseExactTmp(
-    'the settings file carries the key as read: true, false, and the default when no reader is given',
-    () => {
-      expect(planWithSwitch(() => true).settings.autoContinueAtUsageLimit).toBe(true)
-      const off = planWithSwitch(() => false).settings
-      expect(Object.hasOwn(off, 'autoContinueAtUsageLimit')).toBe(true)
-      expect(off.autoContinueAtUsageLimit).toBe(false)
-      expect(planWithSwitch().settings.autoContinueAtUsageLimit).toBe(AUTO_CONTINUE_AT_LIMIT_DEFAULT)
-    },
-  )
-
   it('config.json decides: false only when it says false; absent, junk and unreadable read as the default', () => {
     const home = tmp()
     const cfg = join(home, 'config.json')

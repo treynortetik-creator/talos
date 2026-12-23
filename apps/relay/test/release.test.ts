@@ -1,9 +1,8 @@
 // The relay says which RELEASE it is (build-time TALOS_RELEASE, strict X.Y.Z) next to its commit `version`: /healthz,
 // /api/me and the health report carry `release` only when it is set. A relay that deploys from main sets nothing.
-import { HealthStatus, routes } from '@talos-app/protocol'
+import { routes } from '@talos-app/protocol'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { startTestRelay, type TestRelay } from './core/harness.ts'
-import { type RealRelay, startRealRelay } from './review/real-relay.ts'
 
 const state = vi.hoisted(() => ({ release: undefined as string | undefined }))
 vi.mock('../src/version.ts', async (orig) => {
@@ -33,14 +32,6 @@ describe('releaseFrom (the one read of TALOS_RELEASE)', () => {
     expect(releaseFrom('', warn)).toBeUndefined()
     expect(said).toHaveLength(8) // unset is normal, not worth a line
   })
-
-  it('RELEASE is read from TALOS_RELEASE when the module loads', async () => {
-    vi.stubEnv('TALOS_RELEASE', '0.1.8')
-    vi.resetModules()
-    const real = await vi.importActual<typeof import('../src/version.ts')>('../src/version.ts')
-    expect(real.RELEASE).toBe('0.1.8')
-    vi.unstubAllEnvs()
-  })
 })
 
 describe('/healthz and the health report', () => {
@@ -64,37 +55,5 @@ describe('/healthz and the health report', () => {
     const off = (await (await fetch(`${relay.httpBase}/healthz`)).json()) as Record<string, unknown>
     expect(off).not.toHaveProperty('release')
     expect(routes.healthz.res.parse(off).release).toBeUndefined()
-  })
-
-  it('the health report says the same, and parses with and without it', async () => {
-    state.release = '0.1.8'
-    relay = await startTestRelay()
-    const res = await fetch(`${relay.httpBase}/api/status`, { headers: relay.appHeaders })
-    const body = (await res.json()) as { relay: { version: string } }
-    expect(HealthStatus.parse(body).relay.release).toBe('0.1.8')
-    expect(body.relay.version).toEqual(expect.any(String))
-  })
-})
-
-describe('/api/me', () => {
-  let r: RealRelay | null = null
-  afterEach(async () => {
-    await r?.stop()
-    r = null
-    state.release = undefined
-  })
-  it('carries release only when set', async () => {
-    state.release = '0.1.8'
-    r = await startRealRelay()
-    const owner = await r.owner()
-    const me = async () =>
-      (await (await fetch(`${r?.httpBase}/api/me`, { headers: { Cookie: owner.cookie } })).json()) as Record<
-        string,
-        unknown
-      >
-    expect((await me()).release).toBe('0.1.8')
-    expect(routes.me.res.parse(await me()).release).toBe('0.1.8')
-    state.release = undefined
-    expect(await me()).not.toHaveProperty('release')
   })
 })

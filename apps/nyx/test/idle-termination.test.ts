@@ -26,25 +26,6 @@ async function killIdle(pool: pg.Pool, role: string): Promise<void> {
 }
 
 describe('an idle connection ended by the server', () => {
-  it('the test database app pool survives it and serves the next query on a new connection', async () => {
-    expect(db.app.listenerCount('error')).toBeGreaterThan(0);
-    await killIdle(db.app, 'nyx_app');
-    expect((await db.app.query('select 1 as n')).rows[0].n).toBe(1);
-  });
-
-  it('the test database admin pool survives it too', async () => {
-    expect(db.admin.listenerCount('error')).toBeGreaterThan(0);
-    const victim = await db.admin.connect();
-    const killer = await db.admin.connect();
-    const pid = (await victim.query('select pg_backend_pid() p')).rows[0].p as number;
-    victim.release();
-    const total = db.admin.totalCount;
-    await killer.query('select pg_terminate_backend($1)', [pid]);
-    killer.release();
-    await until('the pool to drop the dead connection', () => db.admin.totalCount < total);
-    expect((await db.admin.query('select 2 as n')).rows[0].n).toBe(2);
-  });
-
   it('the app pool (makePool) survives it and serves the next query on a new connection', async () => {
     const pool = makePool(db.appUrl, 2);
     try {

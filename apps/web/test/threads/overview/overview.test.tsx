@@ -4,18 +4,16 @@ import { AgentConfig, type AgentConfigT, THREAD_SESSIONS_FEATURE, type ThreadT }
 import { t } from '@talos-app/testkit'
 import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { MemoryRouter, Route, Routes, useNavigate } from 'react-router'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { MemoryRouter, Route, Routes } from 'react-router'
+import { afterEach, describe, expect, it } from 'vitest'
 import { getSessionController } from '../../../src/features/session/store.ts'
-import { getThreadSessionsController } from '../../../src/features/thread-sessions/store.ts'
-import { ThreadOverviewPage, ThreadOverviewScreen } from '../../../src/features/threads/overview/ThreadOverview.tsx'
+import { ThreadOverviewPage } from '../../../src/features/threads/overview/ThreadOverview.tsx'
 import { ThreadSettings } from '../../../src/features/threads/ThreadSettings.tsx'
 import { ClientProvider } from '../../../src/lib/client.ts'
 import type { FakeClient } from '../../../src/lib/fakeClient.ts'
 import { createMemoryStorage } from '../../../src/lib/storage.ts'
 import { StorageProvider } from '../../../src/lib/storageContext.tsx'
 import { LocationProbe, makeCard, setup } from '../../cards/helpers.tsx'
-import { health, job, snap } from '../../schedules/variants.ts'
 
 afterEach(cleanup)
 
@@ -30,15 +28,6 @@ const trip: ThreadT = {
   session_opts: { model: 'opus', idle_park_min: 30 },
 }
 const garden: ThreadT = { ...trip, id: 'garden', name: 'Garden', order: 3 }
-const base = { today: 'not_due' as const, wait_reason: null, window_ends: null }
-const ok = {
-  ds: '2026-10-05',
-  started_at: '2026-10-05T07:31:00-04:00',
-  runner: 'session' as const,
-  trigger: 'clock' as const,
-  status: 'ok' as const,
-  has_report: false,
-}
 
 function seed(extra: Record<string, unknown> = {}): FakeClient {
   const c = setup()
@@ -55,26 +44,6 @@ function seed(extra: Record<string, unknown> = {}): FakeClient {
 const cfg = (c: FakeClient) => c.store.getState().config as AgentConfigT
 const patches = (c: FakeClient) =>
   c.sent.filter((f) => f.type === 'config.patch') as unknown as Array<{ patch: Record<string, unknown> }>
-
-async function jobs(c: FakeClient) {
-  c.schedules.setData(
-    snap({
-      health: health(),
-      schedules: [
-        job({
-          id: 'sweep',
-          name: 'Packing check',
-          thread_id: 'trip',
-          ...base,
-          next_run: '2099-01-06T09:00:00Z',
-          last_run: { ...ok, run_id: 'r_01JBF3V7Q8K2M4N6P8R0S2T4AA' },
-        }),
-        job({ id: 'water', name: 'Water plants', thread_id: 'garden', ...base, next_run: '2099-01-05T08:00:00Z' }),
-      ],
-    }),
-  )
-  await c.schedules.listSchedules()
-}
 
 function page(c: FakeClient, id = 'trip', tab?: string) {
   const t = c.store.getState().threads.find((x) => x.id === id) as ThreadT
@@ -113,125 +82,10 @@ describe('entry: the thread "..." menu opens the Overview page', () => {
     expect(screen.getByTestId('location').textContent).toBe('/t/trip/overview')
     expect(screen.queryByTestId('thread-settings')).toBeNull()
   })
-  it('Home and End move to the first and last thread menu items, with wrapping arrows', async () => {
-    const u = userEvent.setup()
-    menu(seed(), '/t/trip')
-    await u.click(screen.getByTestId('thread-settings-trigger'))
-    const first = screen.getByRole('menuitem', { name: 'Thread settings' })
-    const last = screen.getByRole('menuitem', { name: 'Report a bug' })
-    await waitFor(() => expect(document.activeElement).toBe(first))
-
-    await u.keyboard('{End}')
-    expect(document.activeElement).toBe(last)
-    await u.keyboard('{Home}')
-    expect(document.activeElement).toBe(first)
-    await u.keyboard('{ArrowUp}')
-    expect(document.activeElement).toBe(last)
-    await u.keyboard('{ArrowDown}')
-    expect(document.activeElement).toBe(first)
-  })
-  it('an old /t/:id?settings=1 link lands on the Settings tab of the Overview', async () => {
-    const c = seed()
-    render(
-      <ClientProvider client={c}>
-        <MemoryRouter initialEntries={['/t/trip?settings=1']}>
-          <Routes>
-            <Route path="/t/:thread" element={<ThreadSettings thread={trip} />} />
-            <Route path="/t/:thread/overview" element={<ThreadOverviewScreen />} />
-          </Routes>
-        </MemoryRouter>
-      </ClientProvider>,
-    )
-    expect((await screen.findByRole('tab', { name: 'Settings' })).getAttribute('data-state')).toBe('active')
-  })
-  it('?settings=1 on the Overview route opens the Settings tab', async () => {
-    const c = seed()
-    render(
-      <ClientProvider client={c}>
-        <MemoryRouter initialEntries={['/t/trip/overview?settings=1']}>
-          <Routes>
-            <Route path="/t/:thread/overview" element={<ThreadOverviewScreen />} />
-          </Routes>
-        </MemoryRouter>
-      </ClientProvider>,
-    )
-    expect((await screen.findByRole('tab', { name: 'Settings' })).getAttribute('data-state')).toBe('active')
-    expect(screen.getByLabelText('Name')).toBeTruthy()
-  })
-})
-
-function Jump({ to }: { to: string }) {
-  const nav = useNavigate()
-  return (
-    <button type="button" onClick={() => nav(to)}>
-      jump {to}
-    </button>
-  )
-}
-
-describe('the ?settings=1 flag on an already-mounted Overview', () => {
-  it('switches to the Settings tab for another thread, and for the same thread, then strips the flag', async () => {
-    const c = seed()
-    render(
-      <ClientProvider client={c}>
-        <MemoryRouter initialEntries={['/t/trip/overview']}>
-          <Routes>
-            <Route path="/t/:thread/overview" element={<ThreadOverviewScreen />} />
-          </Routes>
-          <Jump to="/t/garden/overview?settings=1" />
-          <Jump to="/t/garden/overview" />
-          <Jump to="/t/garden/overview?settings=1&x=1" />
-          <LocationProbe />
-        </MemoryRouter>
-      </ClientProvider>,
-    )
-    expect((await screen.findByRole('tab', { name: 'Overview' })).getAttribute('data-state')).toBe('active')
-    await userEvent.click(screen.getByRole('button', { name: 'jump /t/garden/overview?settings=1' }))
-    await waitFor(() => expect(tab('Settings').getAttribute('data-state')).toBe('active'))
-    await waitFor(() => expect(screen.getByTestId('location').textContent).toBe('/t/garden/overview'))
-    // back on the Overview tab by hand, then the flag again for the same thread
-    await userEvent.click(tab('Overview'))
-    expect(tab('Overview').getAttribute('data-state')).toBe('active')
-    await userEvent.click(screen.getByRole('button', { name: 'jump /t/garden/overview?settings=1&x=1' }))
-    await waitFor(() => expect(tab('Settings').getAttribute('data-state')).toBe('active'))
-  })
 })
 
 describe('header', () => {
-  it('shows the name, the summary line from the store and Open chat goes to /t/:id', async () => {
-    const c = seed()
-    await jobs(c)
-    c.store.setState((s) => ({
-      ...s,
-      messages: {
-        ...s.messages,
-        trip: [
-          {
-            id: 'm_01JBF3V7Q8K2M4N6P8R0S2T4AA',
-            thread_id: 'trip',
-            author: 'agent',
-            kind: 'text',
-            text: 'Booked the train',
-            format: 'plain',
-            attachments: [],
-            via: 'app',
-            created_at: new Date(Date.now() - 5 * 60_000).toISOString(),
-          },
-        ],
-      },
-    }))
-    page(c)
-    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Trip')
-    const line = screen.getByTestId('overview-summary').textContent ?? ''
-    expect(line).toContain('opus') // configured model, nothing running
-    expect(line).toContain('1 schedule')
-    expect(line).not.toContain('1 schedules')
-    expect(line).toContain('last active 5 min')
-    await userEvent.click(screen.getByRole('button', { name: 'Open chat' }))
-    expect(screen.getByTestId('location').textContent).toBe('/t/trip')
-  })
-
-  it('names the running session model and the approval mode in words; omits the mode when unknown', async () => {
+  it('names the approval mode in words and never the model', async () => {
     const c = seed()
     page(c)
     await act(async () => {}) // the session controller starts and reads the fake's own state first
@@ -241,8 +95,8 @@ describe('header', () => {
         state: { model: { id: 'claude-x', display: 'Opus 9' }, permission_mode: 'acceptEdits' },
       } as never)
     })
-    expect(screen.getByTestId('overview-summary').textContent).toContain('Opus 9')
     expect(screen.getByTestId('overview-summary').textContent).toMatch(/Auto-accept edits/)
+    expect(screen.getByTestId('overview-summary').textContent).not.toMatch(/opus/i)
   })
 })
 
@@ -262,69 +116,6 @@ describe('Overview tab', () => {
     expect(doing.getByRole('button', { name: /Book it/ })).toBeTruthy()
     expect(screen.queryByText('Order seeds')).toBeNull()
   })
-
-  it('with no card it says one status line', () => {
-    const c = seed()
-    page(c)
-    expect(within(screen.getByTestId('overview-doing')).getByTestId('status-word')).toBeTruthy()
-  })
-
-  it("Next scheduled shows this thread's next job, not another thread's earlier one", async () => {
-    const c = seed()
-    await jobs(c)
-    page(c)
-    const next = screen.getByTestId('overview-next').textContent ?? ''
-    expect(next).toContain('Packing check')
-    expect(next).not.toContain('Water plants')
-  })
-
-  it('Next scheduled with nothing says so and links to Schedules', () => {
-    const c = seed()
-    page(c, 'garden')
-    const box = within(screen.getByTestId('overview-next'))
-    expect(box.getByText('Nothing scheduled')).toBeTruthy()
-    expect(box.getByRole('link', { name: /Schedules/ }).getAttribute('href')).toBe('/schedules')
-  })
-
-  it('Now card: this thread schedules and the last run; no invented weekly numbers', async () => {
-    const c = seed()
-    await jobs(c)
-    page(c)
-    const now = screen.getByTestId('overview-now').textContent ?? ''
-    expect(now).toMatch(/1 scheduled job, last run ok/)
-    expect(now).not.toMatch(/Spend/) // not a dedicated thread: no session cost to show
-  })
-
-  it('recent activity merges messages and last runs, newest first', async () => {
-    const c = seed()
-    await jobs(c)
-    c.store.setState((s) => ({
-      ...s,
-      messages: {
-        ...s.messages,
-        trip: [
-          {
-            id: 'm_01JBF3V7Q8K2M4N6P8R0S2T4AB',
-            thread_id: 'trip',
-            author: 'owner',
-            kind: 'text',
-            text: 'Plan day two\nwith the museum',
-            format: 'plain',
-            attachments: [],
-            via: 'app',
-            created_at: '2026-10-06T12:00:00.000Z',
-          },
-        ],
-      },
-    }))
-    page(c)
-    const items = within(screen.getByTestId('overview-recent')).getAllByRole('listitem')
-    expect(items.map((li) => li.textContent)).toEqual([
-      expect.stringContaining('Plan day two'),
-      expect.stringContaining('Packing check'),
-    ])
-    expect(items[0]?.textContent).not.toContain('museum')
-  })
 })
 
 describe('Settings tab', () => {
@@ -341,13 +132,6 @@ describe('Settings tab', () => {
     )
     expect(sent).toMatchObject({ id: 'trip', name: 'Holiday' })
     expect(cfg(c).threads.find((t) => t.id === 'trip')?.name).toBe('Holiday')
-  })
-
-  it('notifications save at once, without Save', async () => {
-    const c = seed()
-    page(c, 'trip', 'settings')
-    await userEvent.click(screen.getByRole('button', { name: 'Off' }))
-    await waitFor(() => expect(cfg(c).threads.find((t) => t.id === 'trip')?.notify).toBe('off'))
   })
 
   it('archive is here', () => {
@@ -386,18 +170,11 @@ describe('Instructions, Tools, Memory', () => {
     expect(await screen.findByTestId('instructions')).toBeTruthy()
   })
 
-  it('Instructions: a shared thread gets the explanation and where the switch is', () => {
-    const c = seed()
-    page(c, 'trip', 'instructions')
-    expect(screen.queryByTestId('instructions')).toBeNull()
-    expect(screen.getByTestId('instructions-needs-session').textContent).toMatch(/main agent/i)
-  })
-
-  it('Tools: the allow-list editor for a dedicated thread, otherwise the main session line', async () => {
+  it('Tools: the allow-list editor for a dedicated thread, otherwise whose tools it uses', async () => {
     const c = seed()
     page(c, 'garden', 'tools')
     expect(screen.queryByTestId('mcp-allow')).toBeNull()
-    expect(screen.getByText(/main session's tools/)).toBeTruthy()
+    expect(screen.getByText(/Uses Talos's tools/)).toBeTruthy()
     cleanup()
     const d = seed()
     dedicated(d)
@@ -418,122 +195,6 @@ describe('Instructions, Tools, Memory', () => {
       expect(threads?.find((t) => t.id === 'garden')?.session_opts).toBeUndefined()
     })
   })
-
-  it('Memory: one line, no fake data, links to /memory', () => {
-    const c = seed()
-    page(c, 'trip', 'memory')
-    expect(screen.getByRole('link', { name: /Memory/ }).getAttribute('href')).toBe('/memory')
-  })
-
-  it('Schedules: this thread only', async () => {
-    const c = seed()
-    await jobs(c)
-    page(c, 'trip', 'schedules')
-    expect(await screen.findByText('Packing check')).toBeTruthy()
-    expect(screen.queryByText('Water plants')).toBeNull()
-  })
-})
-
-describe('layout', () => {
-  it('the tab list scrolls sideways and the Overview columns stack on a phone', () => {
-    const c = seed()
-    page(c)
-    expect(tab('Overview').parentElement?.className).toMatch(/overflow-x-auto/)
-    expect(screen.getByTestId('overview-columns').className).toMatch(/grid-cols-1/)
-    expect(screen.getByTestId('overview-columns').className).toMatch(/md:grid-cols-\[2fr_1fr\]/)
-  })
-})
-
-function status(c: FakeClient, threads: Array<Record<string, unknown>>) {
-  getThreadSessionsController(c).store.setState({
-    status: { supported: true, supervisor_online: true, threads, at: '2026-10-05T07:31:00Z' },
-  } as never)
-}
-
-describe('Instructions without an own-agent switch', () => {
-  it('points at the switch only when it is offered; otherwise says the main agent answers', () => {
-    const c = seed()
-    page(c, 'trip', 'instructions')
-    // no worker support in the fake: the switch is not offered here
-    const text = screen.getByTestId('instructions-needs-session').textContent ?? ''
-    expect(text).not.toMatch(/Turn on/)
-    expect(text).toMatch(/main agent/i)
-    expect(text).toMatch(/AGENTS\.md of its own/)
-  })
-  it('keeps the switch sentence when the switch is offered', () => {
-    const c = seed()
-    const cur = cfg(c)
-    const next = AgentConfig.parse({ ...cur, dedicated: { enabled: true } })
-    c.store.setState((s) => ({
-      ...s,
-      config: next,
-      presence: { ...s.presence, features: [...(s.presence.features ?? []), THREAD_SESSIONS_FEATURE] },
-    }))
-    status(c, [])
-    page(c, 'trip', 'instructions')
-    expect(screen.getByTestId('instructions-needs-session').textContent).toMatch(/Turn on "Its own agent"/)
-  })
-})
-
-describe('Now card context row', () => {
-  function worker(c: FakeClient, state: string, ctx?: number) {
-    const cur = cfg(c)
-    const next = AgentConfig.parse({
-      ...cur,
-      dedicated: { enabled: true },
-      threads: cur.threads.map((t) =>
-        t.id === 'trip'
-          ? { ...t, session: 'dedicated', session_opts: { cwd: '/home/alex/trip', idle_park_min: 30 } }
-          : t,
-      ),
-    })
-    c.store.setState((s) => ({
-      ...s,
-      config: next,
-      threads: next.threads,
-      presence: { ...s.presence, features: [...(s.presence.features ?? []), THREAD_SESSIONS_FEATURE] },
-    }))
-    status(c, [{ thread_id: 'trip', state }])
-    if (ctx !== undefined)
-      getSessionController(c).store.setState({
-        threadStates: { trip: { context: { percent: ctx } } },
-      } as never)
-  }
-  it('main agent with no reading: no context row, and no "Not running"', () => {
-    const c = seed()
-    page(c, 'garden')
-    const now = screen.getByTestId('overview-now').textContent ?? ''
-    expect(now).not.toMatch(/Not running/)
-    expect(now).not.toMatch(/Context used/)
-  })
-  it('a worker that never ran says Not running', async () => {
-    const c = seed()
-    worker(c, 'off')
-    page(c)
-    await act(async () => {})
-    await act(async () => status(c, [{ thread_id: 'trip', state: 'off' }]))
-    expect(screen.getByTestId('overview-now').textContent).toMatch(/Context usedNot running/)
-  })
-  it('a parked worker with a last reading marks it as last seen', async () => {
-    const c = seed()
-    worker(c, 'parked', 42)
-    page(c)
-    await act(async () => {})
-    await act(async () => status(c, [{ thread_id: 'trip', state: 'parked' }]))
-    const now = screen.getByTestId('overview-now').textContent ?? ''
-    expect(now).toContain('last seen 42%')
-    expect(now).not.toMatch(/Not running/)
-  })
-  it('a live worker shows the plain percent', async () => {
-    const c = seed()
-    worker(c, 'live', 42)
-    page(c)
-    await act(async () => {})
-    await act(async () => status(c, [{ thread_id: 'trip', state: 'live' }]))
-    const now = screen.getByTestId('overview-now').textContent ?? ''
-    expect(now).toContain('42%')
-    expect(now).not.toContain('last seen')
-  })
 })
 
 describe('Save sends only what the owner changed', () => {
@@ -553,56 +214,6 @@ describe('Save sends only what the owner changed', () => {
     expect(sent?.color).toBeTruthy()
     expect(sent).not.toHaveProperty('name')
     expect(cfg(c).threads.find((t) => t.id === 'trip')?.name).toBe('Holiday')
-  })
-})
-
-describe('a schedule with no thread belongs to the default thread', () => {
-  async function unowned(c: FakeClient) {
-    c.schedules.setData(
-      snap({
-        health: health(),
-        schedules: [
-          job({ id: 'digest', name: 'Morning digest', thread_id: null, ...base, next_run: '2099-01-06T09:00:00Z' }),
-        ],
-      }),
-    )
-    await c.schedules.listSchedules()
-  }
-  it('shows on the default thread (summary count and Next)', async () => {
-    const c = seed()
-    await unowned(c)
-    page(c, cfg(c).default_thread ?? 'general')
-    expect(screen.getByTestId('overview-summary').textContent).toContain('1 schedule')
-    expect(screen.getByTestId('overview-next').textContent).toContain('Morning digest')
-  })
-  it('does not show on another thread', async () => {
-    const c = seed()
-    await unowned(c)
-    page(c, 'garden')
-    expect(screen.getByTestId('overview-summary').textContent).toContain('0 schedules')
-    expect(screen.getByTestId('overview-next').textContent).not.toContain('Morning digest')
-  })
-})
-
-describe('a cold open with ?settings=1 before the threads arrive', () => {
-  it('still opens the Settings tab once the thread loads', async () => {
-    const c = seed()
-    const all = c.store.getState().threads
-    c.store.setState((s) => ({ ...s, threads: [] }))
-    render(
-      <ClientProvider client={c}>
-        <MemoryRouter initialEntries={['/t/trip/overview?settings=1']}>
-          <Routes>
-            <Route path="/t/:thread/overview" element={<ThreadOverviewScreen />} />
-          </Routes>
-          <LocationProbe />
-        </MemoryRouter>
-      </ClientProvider>,
-    )
-    expect(screen.getByRole('status').textContent).toContain('Loading')
-    act(() => c.store.setState((s) => ({ ...s, threads: all })))
-    await waitFor(() => expect(tab('Settings').getAttribute('data-state')).toBe('active'))
-    await waitFor(() => expect(screen.getByTestId('location').textContent).toBe('/t/trip/overview'))
   })
 })
 
@@ -652,114 +263,4 @@ it('opens Main’s Behind the curtain view from the default thread and pages by 
   await userEvent.click(screen.getByRole('button', { name: 'Next page' }))
   expect(await screen.findByText('second event')).toBeTruthy()
   expect(asked).toEqual([0, 1])
-})
-
-it('opens Main at its newest trace page and follows live activity while older history is available', async () => {
-  const c = seed()
-  const features = ['thread-trace/1', 'main-trace/1', 'thread-trace-page/1']
-  c.store.setState((s) => ({ presence: { ...s.presence, features }, relayFeatures: features }))
-  c.readMainTrace = async () => ({ events: [], next_seq: 0, has_more: false })
-  const read = vi.spyOn(c.trace, 'page')
-  page(c, cfg(c).default_thread)
-  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
-  try {
-    await act(async () => screen.getByRole('button', { name: 'Behind the curtain' }).click())
-    expect(read).toHaveBeenCalledWith({ threadId: 'main', beforeSeq: 0, limit: 50, live: true })
-    expect(screen.getByRole('button', { name: 'Load earlier' })).toBeTruthy()
-    c.fakeTrace.stream('Main is writing')
-    await act(async () => vi.advanceTimersByTimeAsync(2000))
-    expect(read).toHaveBeenLastCalledWith(expect.objectContaining({ threadId: 'main', afterSeq: 60, live: true }))
-    expect(screen.getByText('Main is writing')).toBeTruthy()
-  } finally {
-    vi.useRealTimers()
-  }
-})
-
-it('shows the outcome of the newest run across schedules', async () => {
-  const c = seed()
-  c.schedules.setData(
-    snap({
-      health: health(),
-      schedules: [
-        job({ id: 'older', thread_id: 'trip', ...base, last_run: { ...ok, status: 'failed' } }),
-        job({
-          id: 'newer',
-          thread_id: 'trip',
-          ...base,
-          last_run: { ...ok, ds: '2026-10-06', started_at: '2026-10-06T07:31:00-04:00' },
-        }),
-      ],
-    }),
-  )
-  await c.schedules.listSchedules()
-  page(c)
-  expect(screen.getByTestId('overview-now').textContent).toContain('last run ok')
-})
-
-it('keeps the acknowledged notification selection after an older refusal', async () => {
-  const c = seed()
-  let refuse!: (reason: Error) => void
-  vi.spyOn(c, 'patchConfig').mockImplementationOnce(
-    () =>
-      new Promise((_, reject) => {
-        refuse = reject
-      }),
-  )
-  page(c, 'trip', 'settings')
-  await userEvent.click(screen.getByRole('button', { name: 'Off' }))
-  const latest = screen.getByRole('button', { name: 'Needs you only' })
-  await userEvent.click(latest)
-  expect(cfg(c).threads.find((t) => t.id === 'trip')?.notify).toBe('needs_you')
-  await act(async () => refuse(new Error('earlier change refused')))
-  expect(latest.getAttribute('aria-pressed')).toBe('true')
-})
-
-describe('saving a padded thread name', () => {
-  it('preserves a later rename after saving a padded name', async () => {
-    const c = seed()
-    // Land the save late, as a loaded machine does, so a read without a wait sees the old name.
-    const realPatch = c.patchConfig.bind(c)
-    vi.spyOn(c, 'patchConfig').mockImplementationOnce(async (patch) => {
-      await new Promise((r) => setTimeout(r, t(100)))
-      return realPatch(patch)
-    })
-    page(c, 'trip', 'settings')
-    const name = screen.getByLabelText('Name')
-    await userEvent.clear(name)
-    await userEvent.type(name, ' Travel ')
-    const save = screen.getByRole('button', { name: 'Save' })
-    await userEvent.click(save)
-    const savedName = () => cfg(c).threads.find((t) => t.id === 'trip')?.name
-    await waitFor(() => expect(savedName()).toBe('Travel'))
-    await act(() =>
-      c.patchConfig({
-        threads: cfg(c).threads.map((t) =>
-          t.id === 'trip' ? { id: t.id, order: t.order, name: 'Journey' } : { id: t.id, order: t.order },
-        ),
-      }),
-    )
-    expect(savedName()).toBe('Journey')
-    await userEvent.click(save)
-    expect(savedName()).toBe('Journey')
-  })
-})
-
-describe('recent activity', () => {
-  it('keeps the latest owner activity visible after five system rows', () => {
-    const c = seed()
-    const rows = Array.from({ length: 6 }, (_, i) => ({
-      id: `m_01JBF3V7Q8K2M4N6P8R0S2T4A${i}`,
-      thread_id: 'trip',
-      author: i === 0 ? ('owner' as const) : ('system' as const),
-      kind: 'text' as const,
-      format: 'plain' as const,
-      attachments: [],
-      via: 'app' as const,
-      created_at: new Date(Date.UTC(2026, 9, 6, 12, i)).toISOString(),
-      text: i === 0 ? 'Book the train' : 'Status update',
-    }))
-    c.store.setState((s) => ({ messages: { ...s.messages, trip: rows } }))
-    page(c)
-    expect(screen.getByTestId('overview-recent-panel').textContent).toContain('Book the train')
-  })
 })

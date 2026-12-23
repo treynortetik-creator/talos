@@ -23,7 +23,7 @@ public enum OsSandbox {
   /// Names under the Talos home that are unwritable in the sandbox (HOME_WRITE_DENIED, HOME_READ_ONLY, the excludes folder, `workers`,
   /// `workers.json`, `sdk-workers.json`, `threads` (the traces) in guards/os-sandbox.ts): the order is the TypeScript list's, since the settings text is compared byte for byte.
   public static let denyWriteNames = [
-    "bridge.env", "mod.key", "apps/catalog.json", "auto-update", "enroll-pending", "bridge.key", "bridge.key.next", "bridge.key.prev",
+    "bridge.env", "keys", "mod.key", "apps/catalog.json", "auto-update", "enroll-pending", "bridge.key", "bridge.key.next", "bridge.key.prev",
     "bridge.key.replaced", "bridge.key.undone", "join-keys", "guards", "tripwire.json", "tripwire.writing", "devices.json", "screen", "config.json", "owner-folders.json", "agent-request.json", "mcp-added.json",
     "permission-mode-request.json", "main-restart-check.json", "nyx-agents.json", "nyx-agents-seen.json", "last-good", "config-history", "relay-connect.json", "relay-auto.json",
     "relay-connect-refs", "relay-redeploy-request.json", "relay-redeploy-result.json", "join.swap", "join.lock", "run/shell.sock", "run/shell-seen.json", "run/chat.sock", "run/chat-token", "run/chat-device.json", "secret-backend", "secrets", "python", "undo",
@@ -48,8 +48,9 @@ public enum OsSandbox {
   /// The files in each `workers/<thread>/` that pass between the supervisor and the bridge or configure the session (WORKER_FILES and the
   /// session's own settings, MCP config, project check and prompt, and the `session-handoff` between the SDK and the pane engine).
   public static let workerControlNames = [
-    "wake", "control", "nonce", "ready", "look", "dialog-card.json", "dialog-answer.json", "main-dialog-answer.json", "dialog-result.json",
+    "wake", "control", "command", "stop", "nonce", "ready", "look", "dialog-card.json", "dialog-answer.json", "main-dialog-answer.json", "dialog-result.json",
     "dialog-proofs-used.json", "main-dialog-proofs-used.json", "wake-written.json", "wake-state.json", "tabs-wanted.json",
+    "hook-card.json",
     "settings.json", "mcp.json", "project-check.json", "live.json", "system-prompt.md", "session-handoff",
   ]
   /// The cache folders a sandboxed session uses instead of the shared ones, which are outside the sandbox's writable area (CACHE_ENV).

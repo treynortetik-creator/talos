@@ -1,6 +1,6 @@
 // The bridge's own name index (issue 2057). The kit's hook builds `gazetteer.json` from the kit's wiki/ folder; an agent folder
 // without the kit hooks, or one whose notes sit in other memory roots, never got one, so no message ever brought up a note. This
-// module builds the same file (the kit's `format` 3, kit/scripts/wiki-gazetteer.py) from the memory roots the owner set in Talos:
+// module builds the same file (the kit's `format` 4, kit/scripts/wiki-gazetteer.py) from the memory roots the owner set in Talos:
 // the files come through the memory browser's scope (denylist, include and exclude globs, `.talos-private` marks, link rules), and
 // the privacy rule is the kit's (kit/hooks/_talos_noteprivacy.py), ported (note-privacy.ts), not a stricter one of its own: an
 // unreadable mark stays hidden exactly where the kit hides it, and no ordinary note is hidden that the kit shows.
@@ -13,7 +13,7 @@ import { judgeNote, READ_LIMIT } from './note-privacy.ts'
 import { norm } from './reflex-fold.ts'
 import { type MemoryScope, readCapped } from './scope.ts'
 
-export const INDEX_FORMAT = 3
+export const INDEX_FORMAT = 4
 const MAX_NOTES = 20000
 const NEVER_NOTES = new Set(['index.md', 'README.md'])
 const ENTITY_TYPES = new Set([
@@ -51,6 +51,14 @@ const asStr = (v: string | undefined): string | null => {
     .split(/\s+/)
     .join(' ')
   return s || null
+}
+/**
+ * What a note is called and its one line, from its own frontmatter: no title means the file name, no description means none. The index is built
+ * with it, and a pointer asks it again about the note as it is then (the kit hook's `text_now`).
+ */
+export function titleAndDescription(fields: Map<string, string>, path: string): { t: string; d: string } {
+  const slug = path.slice(path.lastIndexOf('/') + 1).replace(/\.md$/, '')
+  return { t: asStr(fields.get('title')) ?? slug.replace(/-/g, ' '), d: asStr(fields.get('description')) ?? '' }
 }
 /** The aliases a note names: `aliases: [a, b]`, `aliases: a, b`, or `- item` lines under the key. */
 function aliasesOf(fields: Map<string, string>, block: string[]): string[] {
@@ -151,6 +159,62 @@ export function notesFingerprint(scope: MemoryScope): string {
   return fingerprintOf(seen)
 }
 
+/**
+ * The note's text with one space in place of every link, path, code span and [[link]] (the kit's `prose_of`,
+ * kit/scripts/wiki-gazetteer.py: change both together). From the left, a word with a slash, backslash or dot before its last
+ * character goes whole; in any other word a code span or a [[link]] may start, also in the middle, and run on over later words.
+ * What follows it in the same word is judged on its own. Each part of the text is looked at a fixed number of times, so one very
+ * long word costs no more than ordinary words: this runs on the bridge's only thread.
+ */
+export function proseOf(text: string): string {
+  const word = /\S+/g
+  const mark = /`|\[\[/g
+  let out = ''
+  let copied = 0 // the text before this is in `out` already
+  let i = 0
+  let end = 0 // where the word at `i` ends; it is known to be no link and no path
+  let next = -1 // the first mark at or after `i`
+  let bracket = -1 // the first "]" that can close a [[link]]
+  while (true) {
+    if (i >= end) {
+      word.lastIndex = i
+      const m = word.exec(text)
+      if (!m) return out + text.slice(copied)
+      i = m.index
+      end = word.lastIndex
+      if (/[/\\.]\S/.test(m[0])) {
+        out += `${text.slice(copied, i)} `
+        copied = i = end
+        continue
+      }
+    }
+    if (next < i) {
+      mark.lastIndex = i
+      next = mark.exec(text)?.index ?? text.length
+    }
+    if (next >= end) {
+      i = end
+      continue
+    }
+    let stop = -1
+    if (text[next] === '`') {
+      stop = text.indexOf('`', next + 1)
+    } else {
+      if (bracket < next + 2) {
+        bracket = text.indexOf(']', next + 2)
+        if (bracket < 0) bracket = text.length
+      }
+      if (text[bracket + 1] === ']') stop = bracket + 1
+    }
+    if (stop < 0) {
+      i = next + 1 // never closed: an ordinary character
+    } else {
+      out += `${text.slice(copied, next)} `
+      copied = i = stop + 1
+    }
+  }
+}
+
 export function buildIndex(scope: MemoryScope, opts: BuildOpts): BuiltIndex {
   const configDir = opts.configDir ?? process.env.XDG_CONFIG_HOME ?? join(homedir(), '.config')
   const ignore = new Set(IGNORE)
@@ -203,15 +267,14 @@ export function buildIndex(scope: MemoryScope, opts: BuildOpts): BuiltIndex {
       seen.add(p)
       const fields = facts.fields
       const slug = name.slice(0, -3)
-      const title = asStr(fields.get('title')) ?? slug.replace(/-/g, ' ')
-      const desc = asStr(fields.get('description'))
+      const { t: title, d: desc } = titleAndDescription(fields, name)
       const ntype = (asStr(fields.get('type')) ?? '').toLowerCase()
       const top = segs.length > 1 ? (segs[0] as string) : ''
       const dirs = segs.slice(0, -1)
       const isPerson = ntype === 'person' || dirs.includes('people')
       const entity = isPerson || ENTITY_TYPES.has(ntype) || dirs.some((d) => ENTITY_DIRS.has(d))
       const idx = notes.length
-      notes.push({ p, t: title, d: desc ?? '', ty: ntype || top || 'note', e: entity ? 1 : 0, pe: isPerson ? 1 : 0 })
+      notes.push({ p, t: title, d: desc, ty: ntype || top || 'note', e: entity ? 1 : 0, pe: isPerson ? 1 : 0 })
       bodies.push({ text: raw.toString('utf8') })
       for (const a of aliasesOf(fields, facts.block)) add(alias, norm(a), idx)
       add(tit, norm(title), idx)
@@ -286,7 +349,7 @@ export function buildIndex(scope: MemoryScope, opts: BuildOpts): BuiltIndex {
     let text = b.text
     const m = /^﻿?---[ \t]*\r?\n[\s\S]*?\r?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/.exec(text)
     if (m) text = text.slice(m[0].length)
-    text = text.replace(/https?:\/\/\S+|\S*[/\\.]\S+|`[^`]*`|\[\[[^\]]*\]\]/g, ' ')
+    text = proseOf(text)
     for (const w of text.match(/[A-Za-z][A-Za-z'’]*/g) ?? []) {
       const k = norm(w)
       if (singles.has(k)) {

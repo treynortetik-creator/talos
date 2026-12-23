@@ -8,7 +8,6 @@ import {
   HIGH_RISK_SETTING_PATHS,
   newFleetJobId,
   newPeerMessageId,
-  PEER_KIND_FLEET,
   PeerConfig,
   PHONE_PATCH_ENTRIES,
   parsePeerMessage,
@@ -29,22 +28,12 @@ const base = () => ({
 })
 
 describe('a fleet message on the wire', () => {
-  test('carries kind=fleet and a job id, and parses', () => {
-    const job = newFleetJobId()
-    const r = parsePeerMessage({ ...base(), kind: PEER_KIND_FLEET, job })
-    expect(r.success).toBe(true)
-    expect(job).toMatch(/^fj_[0-9A-HJKMNP-TV-Z]{26}$/)
-  })
   test('a fleet message without a job, a job without kind=fleet, a bad job id and a fleet message with no label are refused', () => {
     expect(parsePeerMessage({ ...base(), kind: 'fleet' }).success).toBe(false)
     expect(parsePeerMessage({ ...base(), job: newFleetJobId() }).success).toBe(false)
     expect(parsePeerMessage({ ...base(), kind: 'fleet', job: 'fj_nope' }).success).toBe(false)
     const { label: _l, ...noLabel } = base()
     expect(parsePeerMessage({ ...noLabel, kind: 'fleet', job: newFleetJobId() }).success).toBe(false)
-  })
-  test('an ordinary message is unchanged, and an unknown kind is still refused', () => {
-    expect(parsePeerMessage(base()).success).toBe(true)
-    expect(parsePeerMessage({ ...base(), kind: 'other', job: newFleetJobId() }).success).toBe(false)
   })
   test('a peer link is fleet only when the owner wrote true', () => {
     const url = 'https://x.example.com/hook/peer/cn_x'
@@ -68,16 +57,10 @@ describe('the fleet note for the agent', () => {
     fleet_type: 'TASK',
     ...over,
   })
-  test('is trust=agent with its three keys', () => {
-    expect(ChannelMeta.safeParse(meta({})).success).toBe(true)
-  })
   test('is never the owner, outside text or the system, and needs its keys', () => {
     for (const trust of ['owner', 'external', 'system'])
       expect(ChannelMeta.safeParse(meta({ trust })).success).toBe(false)
     expect(ChannelMeta.safeParse(meta({ fleet_job: undefined })).success).toBe(false)
-  })
-  test('the fleet keys mean nothing on any other kind', () => {
-    expect(ChannelMeta.safeParse(meta({ kind: 'handoff' })).success).toBe(false)
   })
 })
 

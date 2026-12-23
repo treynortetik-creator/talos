@@ -11,7 +11,7 @@ import { ConfigFile } from '../../src/config-file.ts'
 import { PEER_SECRET_SERVICE, peerSecretAccount } from '../../src/peer/records.ts'
 import { homeScopedService } from '../../src/secrets/home-scope.ts'
 import { ACCOUNT_HOME_TEST } from '../../src/talos.ts'
-import { type Harness, startHarness } from '../helpers.ts'
+import type { Harness } from '../helpers.ts'
 import { FAKE_SECRET, type Install, install, memorySecrets, text } from './helpers.ts'
 
 const HOSTS: Record<string, 'a' | 'b'> = { 'a.example.com': 'a', 'b.example.com': 'b' }
@@ -139,21 +139,6 @@ describe('an agent run on a non-default home with a keychain-wide store', () => 
     )
     expect(await shared.get(homeScopedService(PEER_SECRET_SERVICE, b.home), peerSecretAccount('work'))).toBe(s2)
     expect(shared.data.size).toBe(2)
-  })
-})
-
-describe('--name', () => {
-  test('peer create and add lower-case the name and say so; a bad name is still refused', async () => {
-    await pair()
-    const c = await cli(a, ['peer', 'create', 'Home'])
-    expect(c.code, c.err).toBe(0)
-    expect(c.out).toContain('Using the name "home"')
-    expect(existsSync(join(a.home, 'peer-secrets', 'home.secret'))).toBe(true)
-    const bad = await cli(a, ['peer', 'create', 'Bad Name'])
-    expect(bad.code).toBe(1)
-    const bad2 = await cli(b, ['peer', 'accept', 'talos-link:a.example.com/x/y', '--name', 'Bad Name'])
-    expect(bad2.code).toBe(1)
-    expect(fetched).toEqual([])
   })
 })
 

@@ -6,13 +6,17 @@
 // again here.
 import { homedir } from 'node:os'
 import {
+  clientSecretBlock,
+  hasControlChar,
   MCP_ADDED_CANDIDATES_MAX,
   MCP_ADDED_WORDING,
   McpAddedCallbackPort,
   type McpAddedCandidateT,
+  McpAddedClientId,
   McpAddedServer,
   type McpAddedServerT,
 } from '@talos-app/protocol'
+
 import { claudeConfigFile, mainClaudeDir } from '../claude-dir.ts'
 import { readSmallFile } from '../small-file.ts'
 import { claudeJsonHome } from '../supervisor/worker-mcp.ts'
@@ -43,6 +47,13 @@ function variables(record: unknown, toEnter: string[]): Record<string, string> {
   return out
 }
 
+/** The id of a pre-registered OAuth client, trimmed; one that is empty, too long or holds a control character is ignored, and the server still imports. */
+function clientIdOf(oauth: unknown): string | undefined {
+  if (!isRecord(oauth)) return undefined
+  const id = McpAddedClientId.safeParse(stringOf(oauth.clientId)?.trim())
+  return id.success && !hasControlChar(id.data) ? id.data : undefined
+}
+
 /** The redirect port a web address server was set up with (`claude mcp add --callback-port`) comes along; an unusable one is ignored. */
 function withCallbackPort(server: McpAddedServerT, oauth: unknown): McpAddedServerT {
   if (server.type !== 'http' || !isRecord(oauth)) return server
@@ -69,7 +80,7 @@ function entry(name: string, e: unknown, project: string | undefined): Found | '
     // a streaming-events (sse) server is a kind Talos does not add
     if (e.type === 'sse') return 'left_out'
     // A pre-registered OAuth client (`claude mcp add --client-id`) comes along: the id is not a secret. A client secret is never read from the file.
-    const clientId = isRecord(e.oauth) ? stringOf(e.oauth.clientId) : undefined
+    const clientId = clientIdOf(e.oauth)
     raw = {
       name,
       type: 'http',
@@ -117,6 +128,35 @@ export function parseClaudeJson(text: string, shortFolder: (p: string) => string
 
 export type ClaudeSetup = { ok: true; candidates: McpAddedCandidateT[]; leftOut: number } | { ok: false; error: string }
 
+/**
+ * Whether Claude's own setup (the user's servers or any project's) has a tool of this name at this address, switched off or not. Claude
+ * keeps its sign-in under the same key as Talos's copy of it. Undefined: the file could not be read, so nobody knows.
+ */
+export function claudeSetupHas(
+  o: { env: Record<string, string | undefined>; userHome: string },
+  tool: { name: string; url: string },
+): boolean | undefined {
+  const claudeDir = mainClaudeDir(o.env as Record<string, string>, o.userHome)
+  const raw = readSmallFile(claudeConfigFile(claudeJsonHome(o.env, o.userHome, claudeDir), claudeDir), MAX_CONFIG_BYTES)
+  if (raw.kind === 'absent') return false
+  if (raw.kind !== 'data') return undefined
+  let file: unknown
+  try {
+    file = JSON.parse(raw.text)
+  } catch {
+    return undefined
+  }
+  if (!isRecord(file)) return undefined
+  const has = (table: unknown) => {
+    const e = isRecord(table) && Object.hasOwn(table, tool.name) ? table[tool.name] : undefined
+    return isRecord(e) && [e.url, e.serverUrl, e.httpUrl].includes(tool.url)
+  }
+  return (
+    has(file.mcpServers) ||
+    (isRecord(file.projects) && Object.values(file.projects).some((p) => isRecord(p) && has(p.mcpServers)))
+  )
+}
+
 type ClaudeRead = { ok: true; parsed: ParsedClaudeJson } | { ok: false; error: string }
 
 /** Reads Claude Code's global config (never writes it). */
@@ -151,6 +191,8 @@ export function claudeSetupCandidates(o: {
       target: row?.target ?? '',
       ...(f.project ? { project: f.project.slice(0, 500) } : {}),
       values_to_enter: f.toEnter.slice(0, 60),
+      // only that there is one: whether Claude also holds a secret for it is not looked at
+      ...(f.server.type === 'http' && f.server.oauth?.client_id ? { has_client_id: true } : {}),
       added: o.added.has(f.server.name),
     }
   })
@@ -160,12 +202,14 @@ export function claudeSetupCandidates(o: {
 /**
  * The tool named `name` as Claude's own setup has it, read again here. A written value was left behind: `values` (what the owner typed
  * again, by header or variable name) fills each blank, and a blank left unfilled is refused. A value for any other name is ignored.
+ * `clientSecret` (typed by the owner, never read from the file) joins the tool's own client id, and is refused when the tool has none.
  */
 export function importFromClaude(o: {
   env: Record<string, string | undefined>
   userHome?: string
   name: string | undefined
   values: Record<string, string> | undefined
+  clientSecret?: string | undefined
 }): { ok: true; server: McpAddedServerT } | { ok: false; error: string } {
   const r = readClaudeSetup(o)
   if (!r.ok) return r
@@ -177,7 +221,20 @@ export function importFromClaude(o: {
     return out
   }
   const s = f.server
-  const server = s.type === 'stdio' ? { ...s, env: fill(s.env) } : { ...s, headers: fill(s.headers) }
+  const client = s.type === 'http' && s.oauth?.client_id ? s.oauth : undefined
+  // the setup may have changed since it was shown: a typed secret is never dropped without a word
+  if (o.clientSecret && !client) return { ok: false, error: MCP_ADDED_WORDING.importNoClient }
+  // nor kept where it could never reach Claude
+  const block = o.clientSecret && s.type === 'http' ? clientSecretBlock(s) : undefined
+  if (block) return { ok: false, error: block }
+  const server =
+    s.type === 'stdio'
+      ? { ...s, env: fill(s.env) }
+      : {
+          ...s,
+          headers: fill(s.headers),
+          ...(client && o.clientSecret ? { oauth: { ...client, client_secret: o.clientSecret } } : {}),
+        }
   const filled = server.type === 'stdio' ? server.env : server.headers
   if (f.toEnter.some((n) => !filled[n])) return { ok: false, error: MCP_ADDED_WORDING.importValues }
   const ok = McpAddedServer.safeParse(server)

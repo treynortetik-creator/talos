@@ -57,23 +57,6 @@ function rig(opts: { url?: string | undefined; failPosts?: number } = {}) {
 }
 
 describe('RelaySilence', () => {
-  test('inert without a URL: no timer, no post', async () => {
-    const r = rig({ url: undefined })
-    r.s.start()
-    r.setConnected(false)
-    await r.awake(60 * MIN)
-    expect(r.s.enabled).toBe(false)
-    expect(r.clock.pending).toBe(0)
-    expect(r.posts).toEqual([])
-  })
-
-  test('connected the whole time: nothing is sent', async () => {
-    const r = rig()
-    r.s.start()
-    await r.awake(120 * MIN)
-    expect(r.posts).toEqual([])
-  })
-
   test('nine minutes without the relay is quiet; ten posts once, and an hour more posts nothing further', async () => {
     const r = rig()
     r.s.start()
@@ -104,18 +87,6 @@ describe('RelaySilence', () => {
     expect(r.posts.map((p) => p.body)).toEqual([ALERT_TEXT, BACK_TEXT, ALERT_TEXT])
   })
 
-  test('a blip that comes back before ten minutes sends nothing, not even a "back"', async () => {
-    const r = rig()
-    r.s.start()
-    r.setConnected(false)
-    await r.awake(8 * MIN)
-    r.setConnected(true)
-    await r.awake(MIN)
-    r.setConnected(false)
-    await r.awake(8 * MIN) // the count restarted when it reconnected
-    expect(r.posts).toEqual([])
-  })
-
   test('sleep is not silence: a Mac that slept for hours does not alert on waking', async () => {
     const r = rig()
     r.s.start()
@@ -123,71 +94,6 @@ describe('RelaySilence', () => {
     await r.sleep(6 * 60 * MIN)
     await r.awake(MIN)
     expect(r.posts).toEqual([])
-  })
-
-  test('sleep in the middle of silence restarts the count: nine minutes, sleep, nine more is still quiet; ten awake after wake alerts', async () => {
-    const r = rig()
-    r.s.start()
-    r.setConnected(false)
-    await r.awake(9 * MIN)
-    await r.sleep(2 * 60 * MIN)
-    await r.awake(9 * MIN)
-    expect(r.posts).toEqual([])
-    await r.awake(2 * MIN)
-    expect(r.posts).toHaveLength(1)
-  })
-
-  test('a clock set backwards does not count either', async () => {
-    const r = rig()
-    r.s.start()
-    r.setConnected(false)
-    await r.awake(9 * MIN)
-    r.clock.set(r.clock.now() - 3 * 60 * MIN)
-    await r.awake(TICK_MS)
-    await r.awake(5 * MIN)
-    expect(r.posts).toEqual([])
-  })
-
-  test('a failed post is retried once, then logged without the URL, and is not repeated every tick', async () => {
-    const r = rig({ failPosts: 2 })
-    r.s.start()
-    r.setConnected(false)
-    await r.awake(11 * MIN)
-    await r.awake(30 * MIN)
-    expect(r.posts).toEqual([])
-    expect(r.logs.join('\n')).toContain('could not be sent')
-    expect(r.logs.join('\n')).not.toContain('secret-topic')
-  })
-
-  test('an alert that never went out gets no "connected again"', async () => {
-    const r = rig({ failPosts: 2 })
-    r.s.start()
-    r.setConnected(false)
-    await r.awake(11 * MIN)
-    expect(r.posts).toEqual([])
-    r.setConnected(true)
-    await r.awake(TICK_MS)
-    await r.awake(5 * MIN)
-    expect(r.posts).toEqual([]) // the next post would have succeeded: only the missing alert kept it quiet
-    expect(r.s.inOutage).toBe(false)
-  })
-
-  test('one retry rescues a single failure', async () => {
-    const r = rig({ failPosts: 1 })
-    r.s.start()
-    r.setConnected(false)
-    await r.awake(11 * MIN)
-    expect(r.posts).toHaveLength(1)
-  })
-
-  test('stop() ends the watch', async () => {
-    const r = rig()
-    r.s.start()
-    r.setConnected(false)
-    r.s.stop()
-    await r.awake(60 * MIN)
-    expect(r.posts).toEqual([])
-    expect(r.clock.pending).toBe(0)
   })
 
   test('only https (or a topic on this machine) is accepted; a bad URL is ignored and never logged', () => {

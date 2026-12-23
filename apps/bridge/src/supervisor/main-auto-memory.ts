@@ -2,6 +2,7 @@
 
 import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { isAbsolute, join, resolve } from 'node:path'
+import { regularText } from '../fsutil.ts'
 import { projectSlug } from '../router/worker-context.ts'
 import { gitRoots } from '../worker/project-settings.ts'
 import { lastFlagValue, settingSources } from './worker-policy.ts'
@@ -20,7 +21,7 @@ function flagSettings(args: readonly string[], folder: string): Json | null {
   try {
     const t = v.trim()
     const j = JSON.parse(
-      t.startsWith('{') && t.endsWith('}') ? t : readFileSync(isAbsolute(v) ? v : join(folder, v), 'utf8'),
+      t.startsWith('{') && t.endsWith('}') ? t : (regularText(isAbsolute(v) ? v : join(folder, v)) ?? ''),
     )
     return j && typeof j === 'object' && !Array.isArray(j) ? (j as Json) : null
   } catch {
@@ -80,7 +81,7 @@ export function mainAutoMemory(
           ? join(claudeDir, 'settings.json')
           : join(folder, '.claude', `settings.${s === 'local' ? 'local.' : ''}json`)
       try {
-        return [JSON.parse(readFileSync(f, 'utf8')) as Json, s !== 'project']
+        return [JSON.parse(regularText(f) ?? '') as Json, s !== 'project']
       } catch {
         return [null, false] // missing or not JSON: Claude Code skips it too
       }

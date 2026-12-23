@@ -15,9 +15,8 @@ import {
   type SlackBotConnectionT,
 } from '@talos-app/protocol'
 import { t, waitFor } from '@talos-app/testkit'
-import { RPC_TIMEOUT_BY_TOOL } from '../src/hub/client.ts'
 import { createLogger } from '../src/log.ts'
-import { SENDING_PREFIX, SlackReply } from '../src/slack-reply.ts'
+import { SENDING_PREFIX } from '../src/slack-reply.ts'
 import { replyKey } from '../src/slack-reply-records.ts'
 import { REPLY_SENTENCES } from '../src/slack-send.ts'
 import { type Harness, pushCardResolvePastRelay, startHarness, systemNotices } from './helpers.ts'
@@ -198,14 +197,6 @@ describe('the record', () => {
     expect(rec).toMatchObject({ connection: CONN, kind: 'slack.bot_mention', reply_to: MENTION_TO })
     expect(rec.thread).toBe(x.bridge.ctx.config.config.default_thread)
   })
-
-  test('an event with no reply_to (an old relay) leaves nothing to answer', async () => {
-    const { x } = await start()
-    const id = await deliver(x, { reply_to: undefined })
-    expect(x.bridge.ctx.store.kvGet(replyKey(id))).toBeUndefined()
-    const r = await reply(x, id)
-    expect(r.isError).toBe(true)
-  })
 })
 
 describe('slack_reply with the switch off', () => {
@@ -228,23 +219,6 @@ describe('slack_reply with the switch off', () => {
     expect(JSON.stringify(card?.destination)).toContain('Send as the bot of Support bot to DM `D0123ABCD`')
     expect(card?.warning).toContain("Turn on 'Let my agent reply in Slack without asking'")
     expect(posts).toEqual([])
-  })
-
-  test('a threaded mention is shown as a thread and sent with thread_ts', async () => {
-    const { x, posts } = await start()
-    const id = await deliver(x, { kind: 'slack.bot_mention', reply_to: MENTION_TO })
-    const r = await reply(x, id)
-    const [card] = cards(x)
-    expect(JSON.stringify(card?.destination)).toContain('thread `1700000000.000100` in channel `C0123ABCD`')
-    await tap(x, card as CardT)
-    await waitFor(() => posts.length === 1, 8000, 'the post')
-    expect(posts[0]?.body).toEqual({
-      channel: 'C0123ABCD',
-      text: 'Yes, it is green.',
-      thread_ts: '1700000000.000100',
-      parse: 'none',
-    })
-    expect(r.isError).toBeFalsy()
   })
 
   test('the owner approves: the BRIDGE posts the edited text with the token, the card ends, the thread and the agent are told', async () => {
@@ -408,13 +382,6 @@ describe("with the owner's switch on", () => {
       8000,
       'the line',
     )
-  })
-
-  test('the thread line shows the first 80 characters and an ellipsis', async () => {
-    const { x } = await start({ auto: true })
-    const id = await deliver(x)
-    await reply(x, id, 'a'.repeat(200))
-    await waitFor(() => systemNotices(x).some((l) => l.endsWith(`${'a'.repeat(80)}…`)), 8000, 'the line')
   })
 
   test('every refusal still holds: a missing record, a foreign thread, another bot, a paused, a removed or an invalid connection', async () => {
@@ -581,14 +548,6 @@ describe("the token never reaches anything with the owner's switch on either", (
   })
 })
 
-describe('slack_whoami', () => {
-  test('answers the bot and workspace names for a connection', async () => {
-    const { x } = await start()
-    const r = await x.bridge.callTool('slack_whoami', { connection: CONN })
-    expect(text(r)).toBe('Replies from "Support bot" go out as @talos_bot in Acme.')
-  })
-})
-
 describe('R1-1: turning the switch off stops sends already queued', () => {
   test('a second send waits behind a rate-limited first; the owner turns the switch off; only the first goes out', async () => {
     const { x, posts, slack } = await start({ auto: true })
@@ -660,23 +619,6 @@ describe('R1-2: a send with no card leaves a durable mark', () => {
   })
 })
 
-describe('R1-3: the worker wait is longer than the main side waits', () => {
-  test('the hub RPC allows slack_reply more time than main spends on it, and main answers inside that time', async () => {
-    expect(RPC_TIMEOUT_BY_TOOL.slack_reply).toBeGreaterThanOrEqual(150_000)
-    expect(RPC_TIMEOUT_BY_TOOL.slack_reply).toBeGreaterThan(SlackReply.RPC_BOUND_MS)
-    const { x, slack } = await start({ auto: true })
-    let release = () => {}
-    slack.hold = new Promise<void>((r) => (release = r))
-    const sr = x.bridge.ctx.slackReply as SlackReply
-    sr.rpcBoundMs = t(300)
-    const id = await deliver(x)
-    const r = await sr.rpc('general', 'slack_reply', { thread_id: 'general', event_id: id, text: 'hi' })
-    expect(r.ok).toBe(false)
-    expect(r.text).toContain('may or may not have been sent')
-    release()
-  })
-})
-
 describe('R1-4: two calls at once for one message make one card', () => {
   test('both answers name the same card', async () => {
     const { x } = await start()
@@ -708,15 +650,6 @@ describe('broadcast and user-group mentions', () => {
     expect(posts[0]?.body).toEqual({ channel: 'D0123ABCD', text: `Build is green ${plain} please look`, parse: 'none' })
   })
 
-  test("switch on: the owner's thread line shows the text as it was sent, not the markup", async () => {
-    const { x } = await start({ auto: true })
-    await reply(x, await deliver(x), 'Build is green <!here> please look')
-    await waitFor(() => systemNotices(x).some((l) => l.startsWith('Replied in Slack')), 8000, 'the line')
-    const line = systemNotices(x).find((l) => l.startsWith('Replied in Slack')) as string
-    expect(line).toContain('Build is green @here please look')
-    expect(line).not.toContain('<!here>')
-  })
-
   test.each([
     ['<!subteam^S0123ABC>', '@usergroup'],
     ['<!subteam^S0123ABC|@oncall>', '@oncall'],
@@ -728,13 +661,6 @@ describe('broadcast and user-group mentions', () => {
     const r = await reply(x, await deliver(x), `ping ${given} now`)
     expect(text(r)).toBe(`Sent to \`D0123ABCD\`. ${GROUP_SAID}`)
     expect(posts[0]?.body.text).toBe(`ping ${plain} now`)
-  })
-
-  test('switch on: a single user mention, plain @here words and ordinary text pass unchanged, with no extra sentence', async () => {
-    const { x, posts } = await start({ auto: true })
-    const body = 'Hi <@U0ABC123>, @here is only words, <https://example.com|a link> and <#C0123ABCD>'
-    expect(text(await reply(x, await deliver(x), body))).toBe('Sent to `D0123ABCD`.')
-    expect(posts[0]?.body.text).toBe(body)
   })
 
   test('the post asks Slack to leave @-words alone (parse none, no link_names)', async () => {

@@ -3,8 +3,10 @@
 // first, the worker (`read_inbound`) or main (the hub's deadline). Nothing here is ever copied to the relay.
 import type { Database } from 'bun:sqlite'
 import type { Notification } from '../notify.ts'
+import { addColumnIfMissing } from '../sqlite-add-column.ts'
 import { leadAnsweredSince } from './handoff.ts'
 import { INBOUND_CLAIMS_SCHEMA } from './inbound-claims-schema.ts'
+import { type FileUse, namedFiles } from './inbox.ts'
 
 // Tables the Telegram mirror used; databases written before its removal still hold them.
 const MIGRATIONS = `
@@ -20,7 +22,8 @@ CREATE TABLE IF NOT EXISTS worker_routes (
   woke_at INTEGER NOT NULL,
   deadline_at INTEGER NOT NULL,
   cold INTEGER NOT NULL DEFAULT 0,
-  held_files INTEGER NOT NULL DEFAULT 0
+  held_files INTEGER NOT NULL DEFAULT 0,
+  switch_held INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS worker_routes_thread ON worker_routes(thread_id, woke_at);
 CREATE TABLE IF NOT EXISTS route_offers (
@@ -48,7 +51,8 @@ CREATE TABLE IF NOT EXISTS claim_settled (
 CREATE TABLE IF NOT EXISTS main_handover (
   message_id TEXT PRIMARY KEY,
   at INTEGER NOT NULL,
-  attempts INTEGER NOT NULL DEFAULT 0
+  attempts INTEGER NOT NULL DEFAULT 0,
+  told_at INTEGER
 );
 CREATE TABLE IF NOT EXISTS route_rewake (
   message_id TEXT PRIMARY KEY,
@@ -86,6 +90,8 @@ export type RouteRow = {
   cold: boolean
   /** The message's files could not be copied into the thread's inbox: `read_inbound` skips the row until they are (router/thread-offers.ts). */
   held_files?: boolean
+  /** The message's deadline passed in a switch hold and the new session's time has not begun (router/switch-hold.ts): kept for a restart. */
+  switch_held?: boolean
 }
 
 /**
@@ -104,8 +110,36 @@ export type OfferRow = {
   kept_at: number | null
 }
 
-/** Rows older than this are pruned (claimed or not: the deadline is minutes, not days). */
+/** A finished route is pruned this long after it was finished (`prune`); an unfinished one is kept, however old. */
 const ROUTE_RETENTION_MS = 7 * 24 * 3600_000
+
+/** The owner's tap on a card is not given to a thread session once it is this old: what was approved may no longer be what he wants. */
+export const CARD_TAP_LIMIT_MS = 24 * 60 * 60 * 1000
+
+/** Each route (`r`) with its claim (`c`) and its settled mark (`s`), for the two conditions below. */
+const ROUTES_WITH_STATE = `worker_routes r LEFT JOIN inbound_claims c ON c.message_id = r.message_id
+  LEFT JOIN claim_settled s ON s.message_id = r.message_id`
+
+/** The notification is one `toRoute` and its readers can use: an object with text and a meta object. */
+const READABLE = `COALESCE(CASE WHEN json_valid(r.notification_json) THEN json_type(r.notification_json, '$.content') = 'text'
+  AND json_type(r.notification_json, '$.meta') = 'object' END, 0)`
+
+/**
+ * The route is the owner's own message: not a run, a fleet job, a wake, a card tap or a hand-off task, which have their own time window and
+ * must not reach Main long after it (router/handover-retry.ts). A notification that cannot be read counts as the owner's.
+ */
+const OWNERS_WORDS = `COALESCE(CASE WHEN json_valid(r.notification_json) THEN json_extract(r.notification_json, '$.meta.kind') END, '')
+  NOT IN ('schedule_run', 'fleet', 'wake', 'card_action', 'handoff')`
+
+/**
+ * Something is still to happen with the message, and it needs the route: nobody claimed it (it waits for its deadline, the owner or its
+ * session); a session read it and has neither answered nor been reported (`openClaims`); or main claimed it and the hand-over of the owner's message did not end
+ * (its row, or a take whose row could not be written, thread-offers.ts finishLostTakes). Never null.
+ */
+const UNFINISHED = `(c.message_id IS NULL
+  OR (c.claimed_by LIKE 'worker:%' AND s.message_id IS NULL)
+  OR (c.claimed_by = 'main' AND ((r.message_id IN (SELECT message_id FROM main_handover) AND ${OWNERS_WORDS})
+    OR r.message_id IN (SELECT message_id FROM route_offers WHERE taken_at IS NOT NULL))))`
 
 /** `addRoute` with `supersedes`: the main session took the original first, so the copy is not queued (it would be answered twice). */
 export class SupersededByMain extends Error {}
@@ -115,38 +149,21 @@ export class WorkerStore {
     db.exec(SCHEMA)
     db.exec(MIGRATIONS)
     // A table made before `confirmed_at` holds rows from when a raised card counted as an answer at once: keep them counted.
-    this.addColumn(
+    addColumnIfMissing(
+      db,
       'card_raisers',
       'confirmed_at',
       'INTEGER',
       'UPDATE card_raisers SET confirmed_at = at WHERE confirmed_at IS NULL',
     )
     // A routing table made before `held_files` has no row waiting for its files.
-    this.addColumn('worker_routes', 'held_files', 'INTEGER NOT NULL DEFAULT 0')
+    addColumnIfMissing(db, 'worker_routes', 'held_files', 'INTEGER NOT NULL DEFAULT 0')
+    // Nor one that waited for a switch hold.
+    addColumnIfMissing(db, 'worker_routes', 'switch_held', 'INTEGER NOT NULL DEFAULT 0')
     // A settled mark from before `retired` does not say why: it reads as the session's own claim, as it did then.
-    this.addColumn('claim_settled', 'retired', 'TEXT')
-  }
-
-  /**
-   * Adds a column an older database lacks. The hub and every worker open this one file. The check, the ALTER and the backfill are one write
-   * transaction: a crash between them leaves neither, and a second opener waits for the first and then finds the column.
-   * A plain read first: an open that finds the column (every open after the first) takes no write lock.
-   */
-  private addColumn(table: string, column: string, ddl: string, backfill?: string): void {
-    const { db } = this
-    const hasCol = () =>
-      (db.query(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).some((c) => c.name === column)
-    if (hasCol()) return
-    db.transaction(() => {
-      if (hasCol()) return
-      try {
-        db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${ddl}`)
-      } catch (e) {
-        // an opener that added it first: carry on to the backfill, which only touches rows with no value
-        if (!/duplicate column name/i.test((e as Error).message)) throw e
-      }
-      if (backfill) db.exec(backfill)
-    }).immediate()
+    addColumnIfMissing(db, 'claim_settled', 'retired', 'TEXT')
+    // A hand-over row from before `told_at` has not told the owner.
+    addColumnIfMissing(db, 'main_handover', 'told_at', 'INTEGER')
   }
 
   // ---- routes and claims -----------------------------------------------------------------------------------------
@@ -208,15 +225,18 @@ export class WorkerStore {
   supersede(messageId: string, thread: string, now: number, why: Retired): boolean {
     return this.db.transaction(() => {
       const took = this.claim(messageId, `worker:${thread}`, now)
-      if (took)
-        this.db
-          .query(
-            `INSERT INTO claim_settled(message_id, at, retired) VALUES (?, ?, ?)
-             ON CONFLICT(message_id) DO UPDATE SET retired = excluded.retired`,
-          )
-          .run(messageId, now, why)
+      if (took) this.retire(messageId, now, why)
       return took
     })()
+  }
+
+  private retire(messageId: string, now: number, why: Retired): void {
+    this.db
+      .query(
+        `INSERT INTO claim_settled(message_id, at, retired) VALUES (?, ?, ?)
+         ON CONFLICT(message_id) DO UPDATE SET retired = excluded.retired`,
+      )
+      .run(messageId, now, why)
   }
 
   /** Why nobody read this message although its session holds the claim (`supersede`); undefined when the session took it itself. */
@@ -232,6 +252,27 @@ export class WorkerStore {
       claimed_by: Claimer
     } | null
     return r?.claimed_by
+  }
+
+  /**
+   * Did the owner link `linked` (an `@Name`, thread-links.ts) in a message the session of `thread` took? That is the owner's leave
+   * for it to read that thread. Only the owner's own typed message counts, one the session really read (a copy retired or dropped
+   * unread does not), and only while its route is kept (ROUTE_RETENTION_MS).
+   */
+  ownerLinkedThread(thread: string, linked: string): boolean {
+    const row = this.db
+      .query(
+        `SELECT 1 FROM worker_routes r
+         JOIN inbound_claims c ON c.message_id = r.message_id AND c.claimed_by = ?
+         LEFT JOIN claim_settled s ON s.message_id = r.message_id
+         WHERE r.thread_id = ? AND s.retired IS NULL
+           AND json_extract(r.notification_json, '$.meta.trust') = 'owner'
+           AND json_extract(r.notification_json, '$.meta.kind') IN ('text', 'file')
+           AND instr(',' || json_extract(r.notification_json, '$.meta.linked_threads') || ',', ?) > 0
+         LIMIT 1`,
+      )
+      .get(`worker:${thread}`, thread, `,${linked},`)
+    return row !== null
   }
 
   /** Routed messages of a thread nobody claimed yet, oldest first. */
@@ -325,6 +366,13 @@ export class WorkerStore {
     })()
   }
 
+  /** The relay refused this card, so the owner never saw it: its messages are free to be offered again (a Keep waiting noted when it ran out goes too). */
+  freeOfferCard(cardId: string): void {
+    this.db
+      .query('UPDATE route_offers SET card_id = NULL, kept_at = NULL WHERE card_id = ? AND taken_at IS NULL')
+      .run(cardId)
+  }
+
   /** Keep waiting (or the card ran out): the message stays parked and gets no new card until another one parks. */
   markKept(ids: readonly string[], now: number): void {
     const set = this.db.query('UPDATE route_offers SET kept_at = COALESCE(kept_at, ?) WHERE message_id = ?')
@@ -365,11 +413,25 @@ export class WorkerStore {
     return this.db.transaction(() => {
       if (this.claimedBy(messageId) !== undefined) return false
       this.db
-        .query('UPDATE worker_routes SET thread_id = ?, woke_at = ?, deadline_at = ?, cold = ? WHERE message_id = ?')
+        .query(
+          'UPDATE worker_routes SET thread_id = ?, woke_at = ?, deadline_at = ?, cold = ?, switch_held = 0 WHERE message_id = ?',
+        )
         .run(thread, now, deadline, cold ? 1 : 0, messageId)
       this.db.query('DELETE FROM route_offers WHERE message_id = ?').run(messageId)
       return true
     })()
+  }
+
+  /** The message's deadline waits for its thread's switch hold: a restart must know it, or it would find only a deadline long past. */
+  markSwitchHeld(messageId: string): void {
+    this.db.query('UPDATE worker_routes SET switch_held = 1 WHERE message_id = ?').run(messageId)
+  }
+
+  /** The hold ended: the message waits until `deadline` for the new session. One statement, so a crash never gives that time twice or not at all. */
+  endSwitchHold(messageId: string, deadline: number): void {
+    this.db
+      .query('UPDATE worker_routes SET deadline_at = ?, switch_held = 0 WHERE message_id = ?')
+      .run(deadline, messageId)
   }
 
   /** The files of a held message were placed: it is the session's to read now. */
@@ -408,21 +470,45 @@ export class WorkerStore {
     })()
   }
 
-  /** Main has the message (or the repeat was given up): the hand-over row goes, and so does the parked message's offer, in one step. */
-  endMainHandover(messageId: string): void {
+  /**
+   * Main has the message (or the repeat was given up): the hand-over row goes, and so does the parked message's offer, in one step. Main's claim
+   * is marked settled at `now`: a hand-over a stop cut short ends long after its claim, and `prune` counts from the end.
+   */
+  endMainHandover(messageId: string, now: number): void {
     this.db.transaction(() => {
+      this.db
+        .query(
+          `INSERT OR IGNORE INTO claim_settled(message_id, at)
+           SELECT message_id, ? FROM inbound_claims WHERE message_id = ? AND claimed_by = 'main'`,
+        )
+        .run(now, messageId)
       this.db.query('DELETE FROM main_handover WHERE message_id = ?').run(messageId)
       this.db.query('DELETE FROM route_offers WHERE message_id = ?').run(messageId)
     })()
   }
 
-  /** A repeat that failed for a reason of its own: the number of failures so far for this message. */
+  /** A hand-over that failed for a reason of its own: the number of failures so far for this message. */
   failMainHandover(messageId: string): number {
     this.db.query('UPDATE main_handover SET attempts = attempts + 1 WHERE message_id = ?').run(messageId)
     const r = this.db.query('SELECT attempts FROM main_handover WHERE message_id = ?').get(messageId) as {
       attempts: number
     } | null
     return r?.attempts ?? 0
+  }
+
+  /** Was the owner told that this message has not reached main yet? Kept with the row, so a restart does not tell again. */
+  handoverTold(messageId: string): boolean {
+    return (
+      this.db.query('SELECT 1 FROM main_handover WHERE message_id = ? AND told_at IS NOT NULL').get(messageId) !== null
+    )
+  }
+
+  /** `at` null: the line was refused after all, so a later failure tells. */
+  markHandoverTold(messageIds: readonly string[], at: number | null): void {
+    const mark = this.db.query('UPDATE main_handover SET told_at = ? WHERE message_id = ?')
+    this.db.transaction(() => {
+      for (const id of messageIds) mark.run(at, id)
+    })()
   }
 
   /**
@@ -449,12 +535,13 @@ export class WorkerStore {
     return rows.map(toRoute)
   }
 
-  /** Routed messages of a thread that main claimed at or after `since` (the worker hears "already handled by main"). */
+  /** Routed messages of a thread that main claimed at or after `since` (the worker hears "already handled by main"), without the ones the owner took back. */
   handledByMainSince(threadId: string, since: number): Array<{ message_id: string; at: number }> {
     return this.db
       .query(
         `SELECT r.message_id, c.at FROM worker_routes r JOIN inbound_claims c ON c.message_id = r.message_id
          WHERE r.thread_id = ? AND c.claimed_by = 'main' AND c.at >= ?
+         AND r.message_id NOT IN (SELECT message_id FROM claim_settled WHERE retired = 'dropped')
          AND COALESCE(json_extract(r.notification_json, '$.meta.fleet_type'), '') != 'TASK' ORDER BY c.at`,
       )
       .all(threadId, since) as Array<{ message_id: string; at: number }>
@@ -528,6 +615,60 @@ export class WorkerStore {
     })()
   }
 
+  /** A routed message that may be sent again: never one the owner dropped or withdrew. */
+  resendable(messageId: string): Notification | undefined {
+    return this.retiredAs(messageId) === 'dropped' ? undefined : this.route(messageId)?.notification
+  }
+
+  /** The owner withdraws a message its session has not read: retired as `dropped`, and its offer goes. False: someone has it. */
+  withdraw(messageId: string, now: number): boolean {
+    return this.db
+      .transaction(() => {
+        const route = this.route(messageId)
+        // stamped: the owner already gave it to Main, and that hand-over is under way
+        if (!route || (this.offer(messageId)?.taken_at ?? null) !== null) return false
+        if (!this.supersede(messageId, route.thread_id, now, 'dropped')) return false
+        this.dropOffer(messageId)
+        return true
+      })
+      .immediate()
+  }
+
+  /** New content for a message its session has not read. False: someone has it. One statement, so a claim lands before it or after it. */
+  rewrite(messageId: string, notification: Notification): boolean {
+    const res = this.db
+      .query(
+        `UPDATE worker_routes SET notification_json = ? WHERE message_id = ?
+         AND message_id NOT IN (SELECT message_id FROM inbound_claims)
+         AND message_id NOT IN (SELECT message_id FROM route_offers WHERE taken_at IS NOT NULL)`,
+      )
+      .run(JSON.stringify(notification), messageId)
+    return res.changes === 1
+  }
+
+  /** Main holds this routed message and its hand-over is over: nothing repeats it from the route row (the INVARIANT at router.ts `claimForMain`). */
+  handedToMain(messageId: string): boolean {
+    return (
+      this.claimedBy(messageId) === 'main' &&
+      !this.hasMainHandover(messageId) &&
+      (this.offer(messageId)?.taken_at ?? null) === null
+    )
+  }
+
+  /**
+   * The route row of a message handed to Main is what a card sends again and what a thread's last message is read from. The owner changed
+   * the message in Main's inbox (waiting-messages.ts): the row gets the same words, or (null) is retired as `dropped`. False: not handed over.
+   */
+  changeHanded(messageId: string, n: Notification | null, now: number): boolean {
+    if (!this.handedToMain(messageId)) return false
+    if (n)
+      this.db
+        .query('UPDATE worker_routes SET notification_json = ? WHERE message_id = ?')
+        .run(JSON.stringify(n), messageId)
+    else this.retire(messageId, now, 'dropped')
+    return true
+  }
+
   route(messageId: string): RouteRow | undefined {
     const r = this.db.query('SELECT * FROM worker_routes WHERE message_id = ?').get(messageId) as Record<
       string,
@@ -536,10 +677,14 @@ export class WorkerStore {
     return r ? toRoute(r) : undefined
   }
 
-  /** The newest routes of a thread, newest first (at most `limit`): what the owner last sent it (router/session-error-cards.ts picks the one to send again). */
+  /** The newest routes of a thread, newest first (at most `limit`), without the ones the owner took back: what the owner last sent it (router/session-error-cards.ts picks the one to send again). */
   latestRoutes(threadId: string, limit = 5): RouteRow[] {
     const rows = this.db
-      .query('SELECT * FROM worker_routes WHERE thread_id = ? ORDER BY woke_at DESC, rowid DESC LIMIT ?')
+      .query(
+        `SELECT * FROM worker_routes WHERE thread_id = ?
+         AND message_id NOT IN (SELECT message_id FROM claim_settled WHERE retired = 'dropped')
+         ORDER BY woke_at DESC, rowid DESC LIMIT ?`,
+      )
       .all(threadId, limit) as Record<string, unknown>[]
     return rows.map(toRoute)
   }
@@ -631,15 +776,40 @@ export class WorkerStore {
     })()
   }
 
+  /**
+   * The inbox copies the retained routes name, for the inbox's own clean-up (inbox.ts `pruneInbox`): `needed` while the message is unfinished,
+   * `kept` once it is done. A row that cannot be read names nothing.
+   */
+  routedFiles(): Map<string, FileUse> {
+    const rows = this.db
+      .query(
+        `SELECT r.notification_json AS json, ${UNFINISHED} AS unfinished FROM ${ROUTES_WITH_STATE}
+         WHERE r.notification_json LIKE '%"file_path%'`,
+      )
+      .all() as Array<{ json: string; unfinished: number }>
+    const out = new Map<string, FileUse>()
+    for (const r of rows) {
+      let files: string[]
+      try {
+        files = namedFiles(JSON.parse(r.json) as Notification)
+      } catch {
+        continue
+      }
+      for (const f of files) if (out.get(f) !== 'needed') out.set(f, r.unfinished ? 'needed' : 'kept')
+    }
+    return out
+  }
+
   prune(now: number): void {
     const cut = now - ROUTE_RETENTION_MS
-    // a thread session's own wake that nobody has claimed is HELD for its session (wake-me/drop.ts): it is never pruned, or the
-    // reminder would vanish silently. It goes when the session claims it, or the thread is deleted or switched off (the router).
+    // Only a finished route goes (`UNFINISHED` says which are not), a week after the last thing that happened to it: a session, Main or an offer
+    // card given the message a moment ago still needs it and its files. This runs at start before the router looks at what waits, and the Mac
+    // may have been off for a week. A row whose notification cannot be read names nothing anyone could deliver: it goes by age alone.
     this.db
       .query(
-        `DELETE FROM worker_routes WHERE woke_at < ? AND NOT (COALESCE(json_extract(notification_json, '$.meta.kind'), '') = 'wake'
-           AND message_id NOT IN (SELECT message_id FROM inbound_claims))
-           AND NOT (message_id IN (SELECT message_id FROM route_offers) AND message_id NOT IN (SELECT message_id FROM inbound_claims))`,
+        `DELETE FROM worker_routes WHERE message_id IN (
+           SELECT r.message_id FROM ${ROUTES_WITH_STATE} WHERE r.woke_at < ?1
+           AND (NOT ${READABLE} OR (NOT ${UNFINISHED} AND MAX(c.at, COALESCE(s.at, c.at)) < ?1)))`,
       )
       .run(cut)
     // a parked message is the owner's to decide, however old: its route (and its re-wake and told marks) stay while its offer does. An offer
@@ -657,7 +827,10 @@ export class WorkerStore {
     this.db
       .query('DELETE FROM main_handover WHERE at < ? AND message_id NOT IN (SELECT message_id FROM worker_routes)')
       .run(cut)
-    this.db.query('DELETE FROM card_raisers WHERE at < ?').run(cut)
+    // the raiser of a card whose answer still waits (a card's message id is its card id): the result is taken only from the session that raised it
+    this.db
+      .query('DELETE FROM card_raisers WHERE at < ? AND card_id NOT IN (SELECT message_id FROM worker_routes)')
+      .run(cut)
     this.db.query('DELETE FROM wake_told WHERE message_id NOT IN (SELECT message_id FROM worker_routes)').run()
     this.db.query('DELETE FROM route_rewake WHERE message_id NOT IN (SELECT message_id FROM worker_routes)').run()
   }
@@ -672,5 +845,6 @@ function toRoute(r: Record<string, unknown>): RouteRow {
     deadline_at: Number(r.deadline_at),
     cold: Number(r.cold) === 1,
     ...(Number(r.held_files) === 1 ? { held_files: true } : {}),
+    ...(Number(r.switch_held) === 1 ? { switch_held: true } : {}),
   }
 }

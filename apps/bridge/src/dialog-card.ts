@@ -114,7 +114,7 @@ type Rec = {
   /** When the answer was recorded (ms). The Mac has DIALOG_RESULT_WAIT_MS from here. */
   answered_at?: number
   /** The owner pressed an option on the Mac popup (the Mac says so in a result); display only, applied once the dialog is gone. */
-  mac?: { choice: number | null; label: string | null }
+  mac?: { choice: number | null; label: string | null; at?: string }
   /** The thread line for an expired dialog was posted (or tried: at most once). */
   line?: true
   /** The dialog is Main's own (`supervisor.main_dialog`), answered through Main's answer file; any other is the thread session's. */
@@ -763,7 +763,7 @@ export class DialogCards {
         : r.outcome === 'pressed' && r.choice !== undefined && d.options[r.choice] === r.label
           ? { choice: r.choice, label: r.label ?? null }
           : undefined
-    if (mac) this.save(id, { ...rec, mac })
+    if (mac) this.save(id, { ...rec, mac: { ...mac, at: r.at } })
   }
 
   /** The owner answered on the Mac popup and the dialog is gone: the card reads "Answered on this Mac" (display only). */
@@ -772,15 +772,12 @@ export class DialogCards {
     const row = ctx.ledger.get(rec.card_id)
     const d = row ? dialogOf(row.binding) : null
     if (!row || !d || !rec.mac) return
+    // Dated at the press: the agent may have gone on since, and the relay tells a newer `needs_you` from an older one by this time
+    const pressedAt = rec.mac.at ?? new Date(ctx.clock.now()).toISOString()
     const out = ctx.ledger.resolve(
-      {
-        card_id: row.id,
-        action: 'primary',
-        payload_hash: row.payload_hash,
-        ts: new Date(ctx.clock.now()).toISOString(),
-      },
+      { card_id: row.id, action: 'primary', payload_hash: row.payload_hash, ts: pressedAt },
       ctx.clock.now(),
-      { by: PRESSED_BY() },
+      { by: PRESSED_BY(), ageAtMs: Date.parse(pressedAt) }, // it waited for nobody: only the card's own expiry counts
     )
     if (!out.ok || !ctx.ledger.finish(row.id, true)) {
       this.close(id, rec)

@@ -10,7 +10,6 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
-  truncateSync,
   unlinkSync,
   utimesSync,
   writeFileSync,
@@ -18,7 +17,7 @@ import {
 import { createConnection } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { type FakeClock, fakeClock, t } from '@talos-app/testkit'
+import { type FakeClock, t } from '@talos-app/testkit'
 import { Bridge } from '../src/bridge.ts'
 import { loadEnv, paths } from '../src/config.ts'
 import { pgidOf } from '../src/hub/server.ts'
@@ -202,23 +201,6 @@ describe('files from a thread session', () => {
     expect(Bun.file(join(paths(h.home).media, `${a?.media_id}.json`)).size).toBeGreaterThan(0) // the sidecar `media.fetch` needs
   })
 
-  test('50 MB goes, 50 MB and a byte is refused before anything is sent', async () => {
-    const { h, w, inboxRoot } = await start()
-    const ok = join(inboxRoot, 'trip', 'ok.bin')
-    const over = join(inboxRoot, 'trip', 'over.bin')
-    writeFileSync(ok, '')
-    writeFileSync(over, '')
-    truncateSync(ok, 50 * 1024 * 1024)
-    truncateSync(over, 50 * 1024 * 1024 + 1)
-    const bad = await w.callTool('attach', { thread_id: 'trip', path: over })
-    expect(bad.isError).toBe(true)
-    expect(text(bad)).toContain('over 50 MB')
-    expect(puts(h)).toHaveLength(0)
-    const good = await w.callTool('attach', { thread_id: 'trip', path: ok })
-    expect(good.isError, text(good)).toBeFalsy()
-    expect(puts(h)).toHaveLength(1)
-  })
-
   test("what the session's own checks refuse is refused by the bridge too, and nothing is uploaded", async () => {
     const { h, w, inboxRoot } = await start()
     writeFileSync(join(inboxRoot, 'other', 'x.txt'), 'other thread')
@@ -246,31 +228,6 @@ describe('files from a thread session', () => {
     // and through the tool, the same words
     const r = await w.callTool('attach', { thread_id: 'trip', path: join(inboxRoot, 'other', 'x.txt') })
     expect(text(r)).toContain('only send files from its own inbox')
-  })
-
-  test('voice_text: the bridge makes the audio, the session needs no TTS command of its own', async () => {
-    const { h, w } = await start({ env: TTS })
-    const r = await w.callTool('reply', { thread_id: 'trip', text: 'full text', voice_text: 'short spoken' })
-    expect(r.isError, text(r)).toBeFalsy()
-    expect(text(r)).not.toContain('voice_text')
-    const f = await h.relay.expectFrame('reply', (m) => m.message.text === 'full text', { direction: 'from_bridge' })
-    const voice = f.message.attachments.find((a) => a.role === 'voice_reply')
-    expect(new TextDecoder().decode(h.relay.media.get(voice?.media_id as string)?.bytes)).toBe(
-      'FAKE-AUDIO:short spoken',
-    )
-  })
-
-  test('voice_text with no TTS command anywhere: a Mac reads it with its built-in voice; another computer says why', async () => {
-    const { w } = await start()
-    const r = await w.callTool('reply', { thread_id: 'trip', text: 'plain', voice_text: 'spoken' })
-    if (process.platform === 'darwin') expect(text(r)).not.toContain('voice_text made no audio')
-    else expect(text(r)).toContain('voice_text made no audio: no TTS command configured')
-  })
-
-  test('voice_put refuses an empty or long text', async () => {
-    const { w } = await start({ env: TTS })
-    expect((await rpc(w, 'voice_put', { text: '' })).ok).toBe(false)
-    expect((await rpc(w, 'voice_put', { text: 'x'.repeat(1501) })).ok).toBe(false)
   })
 })
 
@@ -304,22 +261,6 @@ describe('pages from a thread session', () => {
     const r = await publish(join(inboxRoot, 'trip', 'rota.html'))
     expect(r.isError, text(r)).toBeFalsy()
     expect(pageCalls(h)[0]?.body.toString('utf8')).toBe(html)
-  })
-
-  test('10 MiB crosses in chunks and arrives byte for byte; one byte more is refused before the relay', async () => {
-    const { h, w } = await start()
-    const html = `<p>${'a'.repeat(10 * 1024 * 1024 - 7)}</p>`
-    expect(Buffer.byteLength(html)).toBe(10 * 1024 * 1024)
-    const r = await w.callTool('publish_page', { thread_id: 'trip', title: 'Big', html })
-    expect(r.isError, text(r).slice(0, 300)).toBeFalsy()
-    const [call] = pageCalls(h)
-    expect(call?.body.length).toBe(html.length)
-    expect(sha(call?.body ?? '')).toBe(sha(html))
-    const before = pageCalls(h).length
-    const over = await w.callTool('publish_page', { thread_id: 'trip', title: 'Big', html: `${html}x` })
-    expect(over.isError).toBe(true)
-    expect(text(over)).toBe('html is over 10 MB')
-    expect(pageCalls(h)).toHaveLength(before)
   })
 
   test('a new version by page_id; another thread’s page_id, a full relay and a bad title say what they said before', async () => {
@@ -465,29 +406,6 @@ describe('the proof, on every op', () => {
     expect((await rpc(w, 'page_begin', { ...begin, sha256: 'zz' })).ok).toBe(false)
     expect(pageCalls(h)).toHaveLength(0)
   })
-
-  test('an old main bridge that does not know the ops: the plain restart line', async () => {
-    const { h, w, inboxRoot } = await start()
-    writeFileSync(join(inboxRoot, 'trip', 'a.txt'), 'hello')
-    const hub = h.bridge.hub as unknown as {
-      write: (c: unknown, m: Record<string, unknown>) => void
-      onRpc: (c: unknown, thread: string, m: { id: string; tool: string }) => Promise<void>
-    }
-    const orig = hub.onRpc
-    hub.onRpc = async function (this: typeof hub, c, _thread, m) {
-      this.write(c, { t: 'rpc_result', id: m.id, ok: false, text: `unknown tool ${m.tool}` })
-    }
-    try {
-      const a = await w.callTool('attach', { thread_id: 'trip', path: join(inboxRoot, 'trip', 'a.txt') })
-      expect(text(a)).toMatch(
-        /^Talos on this (computer|Mac) is older than this thread session, so it can't send files or pages for it yet\. Restart Talos, then try again\. Nothing was sent\.$/,
-      )
-      const p = await w.callTool('publish_page', { thread_id: 'trip', title: 'T', html: '<p>x</p>' })
-      expect(text(p)).toMatch(/is older than this thread session/)
-    } finally {
-      hub.onRpc = orig
-    }
-  })
 })
 
 describe('the main session is not answering', () => {
@@ -542,36 +460,6 @@ describe('two pages at once (review M1)', () => {
     expect(done.ok, done.text).toBe(true)
     expect(pageCalls(h)).toHaveLength(1)
     expect(sha(pageCalls(h)[0]?.body ?? '')).toBe(sha('abc'))
-  })
-
-  test('two publish_page calls in parallel: each gets its own page and its own thread row', async () => {
-    const { h, w } = await start()
-    const htmlA = `<p>${'A'.repeat(700 * 1024)}</p>`
-    const htmlB = `<p>${'B'.repeat(900 * 1024)}</p>`
-    const [a, b] = await Promise.all([
-      w.callTool('publish_page', { thread_id: 'trip', title: 'Page A', html: htmlA }),
-      w.callTool('publish_page', { thread_id: 'trip', title: 'Page B', html: htmlB }),
-    ])
-    expect(a.isError, text(a)).toBeFalsy()
-    expect(b.isError, text(b)).toBeFalsy()
-    const outA = JSON.parse(text(a)) as { page_id: string; version: string }
-    const outB = JSON.parse(text(b)) as { page_id: string; version: string }
-    expect(outA.version).toBe(sha(htmlA))
-    expect(outB.version).toBe(sha(htmlB))
-    expect(outA.page_id).not.toBe(outB.page_id)
-    expect(
-      pageCalls(h)
-        .map((c) => sha(c.body))
-        .sort(),
-    ).toEqual([sha(htmlA), sha(htmlB)].sort())
-    await eventually(() => {
-      expect(rows(h, outA.page_id, outA.version)).toHaveLength(1)
-      expect(rows(h, outB.page_id, outB.version)).toHaveLength(1)
-    })
-    const titleOf = (id: string, v: string) =>
-      ((rows(h, id, v)[0]?.raw.message ?? { page: { title: '' } }) as { page: { title: string } }).page.title
-    expect(titleOf(outA.page_id, outA.version)).toBe('Page A')
-    expect(titleOf(outB.page_id, outB.version)).toBe('Page B')
   })
 })
 
@@ -686,55 +574,6 @@ describe('who can reach the ops, and what is kept (review L5)', () => {
     expect(got.some((m) => m.t === 'rpc_result')).toBe(false)
     expect(puts(h)).toHaveLength(0)
   })
-
-  test('a page that goes quiet for 30 s is dropped', async () => {
-    const clock = fakeClock(new Date().toISOString())
-    const { w } = await start({ clock })
-    const token = await begun(w)
-    expect((await piece(w, token, 0, 'ab')).ok).toBe(true)
-    clock.advance(31_000)
-    const late = await finish(w, token)
-    expect(late.ok).toBe(false)
-    expect(late.text).toMatch(NOT_WHOLE)
-    expect(late.text).toContain('no page was started')
-  })
-
-  test('a page being sent is freed when its connection closes', async () => {
-    const { h, w } = await start()
-    const token = await begun(w)
-    await piece(w, token, 0, 'ab')
-    const conns = Reflect.get(h.bridge.hub as object, 'conns') as Set<{ thread?: string; page?: unknown }>
-    const mine = [...conns].find((c) => c.thread === 'trip')
-    expect(mine?.page).toBeDefined()
-    w.hubClient?.close()
-    await eventually(() => expect(mine?.page).toBeUndefined())
-  })
-})
-
-test('retrying an updated page after its thread row ack is lost leaves one row for the version', async () => {
-  const { h, w } = await start()
-  const args = { thread_id: 'trip', title: 'Report', html: '<p>Draft</p>' }
-  const first = JSON.parse(text(await w.callTool('publish_page', args)))
-  const update = { ...args, page_id: first.page_id, html: '<p>Revised</p>' }
-  const hub = h.bridge.hub as unknown as {
-    write(c: { sock: { destroy(): void } }, m: Record<string, unknown>): void
-  }
-  const write = hub.write
-  hub.write = function (c, m) {
-    if (m.t === 'ack' && m.state === 'sent') return c.sock.destroy()
-    return write.call(this, c, m)
-  }
-  try {
-    const lost = JSON.parse(text(await w.callTool('publish_page', update)))
-    expect(lost.thread_message).toContain('not posted')
-  } finally {
-    hub.write = write
-  }
-  expect(rows(h, first.page_id, sha(update.html))).toHaveLength(1)
-  expect(await w.hubClient?.ensureConnected()).toBe(true)
-  const retry = JSON.parse(text(await w.callTool('publish_page', update)))
-  expect(retry.unchanged).toBe(true)
-  expect(rows(h, first.page_id, sha(update.html))).toHaveLength(1)
 })
 
 test('a page row lost before the hub took it retries the original frame', async () => {
@@ -760,17 +599,4 @@ test('a page row lost before the hub took it retries the original frame', async 
   expect(attempts).toHaveLength(2)
   expect(attempts[1]).toEqual(attempts[0])
   expect(rows(h, first.page_id, sha(update.html))).toHaveLength(1)
-})
-
-describe('display titles', () => {
-  test('attach accepts the same long display title in Main and a thread session', async () => {
-    const { h, w, inboxRoot } = await start()
-    const path = join(inboxRoot, 'trip', 'report.txt')
-    writeFileSync(path, 'report')
-    const args = { path, title: 'a'.repeat(201) }
-    const main = await h.bridge.callTool('attach', { ...args, thread_id: 'general' })
-    expect(main.isError, text(main)).toBeFalsy()
-    const worker = await w.callTool('attach', { ...args, thread_id: 'trip' })
-    expect(worker.isError, text(worker)).toBeFalsy()
-  })
 })

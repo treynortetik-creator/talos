@@ -161,12 +161,29 @@ class DueLogic(unittest.TestCase):
         return [l.split("|")[0] for l in lines]
 
     def test_grace_and_catchup_window(self):
+        self.e.set_jobs([job("alpha", in_session=True)])              # a live session may take it, so the background run waits
         self.assertEqual(self.due_ids("2026-10-05T09:00"), [])       # at fire time: the live session gets first shot
         self.assertEqual(self.due_ids("2026-10-05T09:09"), [])       # still inside the 10-minute grace
         self.assertEqual(self.due_ids("2026-10-05T09:10"), ["alpha"])
         self.assertEqual(self.due_ids("2026-10-05T11:59"), ["alpha"])
         self.assertEqual(self.due_ids("2026-10-05T12:00"), [])       # catch-up window (180 min) is over
         self.assertEqual(self.due_ids("2026-10-05T08:59"), [])
+
+    def test_a_background_only_job_is_due_at_its_time(self):
+        self.assertEqual(self.due_ids("2026-10-05T08:59"), [])
+        self.assertEqual(self.due_ids("2026-10-05T09:00"), ["alpha"])   # no session can take it: nothing to wait for (#2480)
+        self.assertEqual(self.due_ids("2026-10-05T11:59"), ["alpha"])
+        self.assertEqual(self.due_ids("2026-10-05T12:00"), [])
+        self.e.set_jobs([job("cmd", kind="command", command="true"), job("reader", restricted=True, allowed_tools=["Read"]),
+                         job("explicit", headless=True), job("sess-only", in_session=True, headless=False)])
+        self.assertEqual(self.due_ids("2026-10-05T09:00"), ["cmd", "reader", "explicit"])
+        self.assertEqual(self.due_ids("2026-10-05T09:30"), ["cmd", "reader", "explicit"])     # a session-only job is never the tick's
+
+    def test_a_usage_limit_retry_waits_only_for_a_session_job(self):
+        at = datetime.datetime(2026, 10, 5, 9, 0)
+        verdict = lambda j: RL.retry_verdict(self.e.cfg, j, "2026-10-05", "schedule", 300, at)
+        self.assertEqual(verdict(job("alpha")), "retry")               # the tick takes it at 09:05, so the notice must say so
+        self.assertEqual(verdict(job("alpha", in_session=True)), "late")
 
     def test_days(self):
         self.assertEqual(self.due_ids("2026-10-03T09:30"), ["sat-job"])      # Saturday: not 'weekdays'
@@ -279,6 +296,56 @@ class Runner(unittest.TestCase):
             outcome = os.path.exists(os.path.join(self.st, "ran-alpha-" + self.D)) or os.path.exists(os.path.join(self.st, "failed-alpha-" + self.D))
             return outcome and not os.path.isdir(os.path.join(self.st, "claim-alpha-" + self.D))
         self.assertTrue(self.e.wait_for(done), "run did not finish")
+
+    def at(self, hhmm):
+        return self.e.run(["/bin/bash", TICK], CHRONOS_NOW=self.D + "T" + hhmm)
+
+    def runs(self):
+        return open(self.e.fake_log).read().count("ARGS:") if os.path.exists(self.e.fake_log) else 0
+
+    def test_a_background_only_job_starts_at_the_next_tick_and_once(self):
+        self.at("08:59")
+        self.assertEqual(self.runs(), 0)
+        self.at("09:00")                                               # #2480: this tick, not the one after a 10 minute wait
+        self.settle()
+        for hhmm in ("09:05", "09:10", "09:15"):
+            self.at(hhmm)
+        self.assertEqual(self.runs(), 1)
+
+    def test_a_job_a_session_may_take_still_waits_for_it(self):
+        self.e.set_jobs([job("alpha", in_session=True)])
+        self.at("09:05")
+        self.assertEqual(self.runs(), 0)
+        self.at("09:10")
+        self.settle()
+        self.assertEqual(self.runs(), 1)
+
+    def test_a_tick_and_a_session_that_meet_run_the_job_once(self):
+        for rec, hhmm in ((job("alpha"), "09:00"), (job("alpha", in_session=True), "09:10")):
+            with self.subTest(in_session=rec["in_session"]):
+                self.e.set_jobs([rec])
+                for p in glob.glob(os.path.join(self.st, "ran-alpha-*")) + glob.glob(self.e.fake_log):
+                    os.remove(p)
+                env = self.e.env(CHRONOS_NOW=self.D + "T" + hhmm)
+                self.assertEqual(self.e.due(self.D + "T" + hhmm)[1], ["alpha|" + self.D])
+                tick = subprocess.Popen(["/bin/bash", TICK], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                said = subprocess.run([sys.executable, CLI, "claim", "alpha", "--unattended"], env=env, capture_output=True, text=True, timeout=60).stdout.strip()
+                tick.wait(60)
+                if said == "CLAIMED":                                  # the session has it: the tick must have left it alone
+                    self.assertEqual(self.runs(), 0)
+                    self.e.run([sys.executable, CLI, "done", "alpha", self.D], CHRONOS_NOW=self.D + "T" + hhmm)
+                else:
+                    self.assertIn(said, ("RUNNING_ELSEWHERE", "ALREADY_DONE"))
+                    self.settle()
+                self.at("09:15")
+                self.assertEqual(self.runs(), 0 if said == "CLAIMED" else 1)
+
+    def test_the_tick_leaves_a_background_job_a_session_already_claimed(self):
+        r = self.e.run([sys.executable, CLI, "claim", "alpha", "--unattended"], CHRONOS_NOW=self.D + "T09:00")
+        self.assertEqual(r.stdout.strip(), "CLAIMED")
+        self.assertEqual(self.e.due(self.D + "T09:00")[1], ["alpha|" + self.D])
+        self.at("09:00")
+        self.assertEqual(self.runs(), 0)
 
     def test_success_path(self):
         self.tick()
@@ -2558,6 +2625,20 @@ class Installer(unittest.TestCase):
         self.assertTrue(os.path.isfile(keep))
         self.assertFalse(os.path.exists(os.path.join(home, ".chronos")))
         self.assertIn("is not a chronos folder", u.stdout)
+
+    @unittest.skipUnless(sys.platform == "darwin", "the note is for the Mac's timer")
+    def test_purge_that_keeps_the_jobs_also_notes_that_the_timer_was_taken_out(self):
+        """The jobs in a git checkout stay, so Talos's next install must not put the timer back and start them again (#2254)."""
+        home, env = self.throwaway()
+        cfg = os.path.join(home, ".config", "chronos")
+        os.makedirs(os.path.join(cfg, ".git"))
+        for name, text in (("config.json", "{}"), ("jobs.json", "[]")):
+            with open(os.path.join(cfg, name), "w") as fh:
+                fh.write(text)
+        u = self.script(os.path.join(ROOT, "uninstall.sh"), env, "--purge", "--yes")
+        self.assertEqual(u.returncode, 0, u.stdout + u.stderr)
+        self.assertTrue(os.path.isfile(os.path.join(cfg, "jobs.json")))
+        self.assertEqual(os.listdir(os.path.join(home, ".chronos")), ["timer-removed"])
 
     def throwaway(self):
         """A pretend HOME and an environment for install.sh and uninstall.sh that never asks launchctl anything."""

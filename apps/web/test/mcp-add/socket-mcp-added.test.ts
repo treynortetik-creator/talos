@@ -61,6 +61,14 @@ describe('the requests', () => {
       code: 'bad_frame',
     })
   })
+  it('a client secret typed for an import travels in its own field, and only when there is one (#2121)', async () => {
+    const { client, sent } = rig({ ok: true, servers: [row] })
+    await client.importTool('example-notes', {}, 'typed-secret')
+    await client.importTool('example-notes', {}, '')
+    expect(sent[0]).toMatchObject({ op: 'import', name: 'example-notes', client_secret: 'typed-secret' })
+    expect(sent[0]).not.toHaveProperty('values')
+    expect(sent[1]).not.toHaveProperty('client_secret')
+  })
   it('an add the answer does not show, and a remove it still shows, are refused', async () => {
     await expect(rig({ ok: true, servers: [] }).client.add(server)).rejects.toMatchObject({ code: 'bad_frame' })
     await expect(rig({ ok: true, servers: [row] }).client.remove('example-notes')).rejects.toMatchObject({

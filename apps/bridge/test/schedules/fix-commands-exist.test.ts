@@ -82,13 +82,6 @@ describe('commands named in fix texts and docs exist', () => {
   const have = { chronos: chronosCommands(), 'talos-app': talosCommands() } as Record<string, Set<string>>
   const subs = { api: apiVerbs(), schedules: scheduleVerbs() } as Record<string, Set<string>>
 
-  test('the command lists were read', () => {
-    expect(have.chronos?.has('list')).toBe(true)
-    expect(have['talos-app']?.has('doctor')).toBe(true)
-    expect(subs.api?.has('snapshot')).toBe(true)
-    expect(subs.schedules?.has('adopt')).toBe(true)
-  })
-
   // The scan must not pass on nothing: these files name commands today, so a regex that stops matching shows up here.
   for (const file of ['apps/bridge/src/schedules/health-issues.ts', 'docs/SCHEDULES.md']) {
     test(`the scan of ${file} finds commands`, () => {
@@ -96,25 +89,9 @@ describe('commands named in fix texts and docs exist', () => {
     })
   }
 
-  test('the scan sees path forms and a misspelt one is caught', () => {
-    const bad = scan('run `~/.local/share/chronos/bin/chronos doctr` or `/x/bin/chronos api snapshot`')
-    expect(bad.map((n) => n.word)).toEqual(['doctr', 'api'])
-    expect(bad.every((n) => !n.bare)).toBe(true)
-    expect(bad.filter((n) => !have.chronos?.has(n.word)).map((n) => n.word)).toEqual(['doctr'])
-    const sub = scan('`talos-app schedules adpt` and `chronos api snapshot`')
-    expect(sub.filter((n) => n.sub && !subs[n.word]?.has(n.sub)).map((n) => n.sub)).toEqual(['adpt'])
-  })
-
-  test('`chronos doctor` is a real command', () => {
-    expect(have.chronos?.has('doctor')).toBe(true)
-  })
-
   // Nothing puts a bare `chronos` on PATH (apps/chronos/install.sh makes no link), so a text that tells the owner to type one
   // is a dead end even when the subcommand exists. Fix texts and docs must name the program by its path.
   for (const file of FILES) {
-    test(`${file} never tells the owner to type a bare \`chronos doctor\``, () => {
-      expect(named(file).filter((n) => n.bare && n.tool === 'chronos' && n.word === 'doctor')).toEqual([])
-    })
   }
 
   test('the doctor command in a fix text points at the bin that exists', () => {

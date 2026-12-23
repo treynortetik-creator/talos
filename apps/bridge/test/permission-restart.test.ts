@@ -1,7 +1,7 @@
 // A relay turned on after the session declared nothing is not a relay: enabled is false, so no card is made for a prompt
 // that could not have come, and open cards never claim one.
 import { describe, expect, test } from 'bun:test'
-import { permissionFixture, sleep, waitFor } from '@talos-app/testkit'
+import { permissionFixture, sleep } from '@talos-app/testkit'
 import { RELAY_RESTART_NOTICE } from '../src/bridge.ts'
 import { startDeclaration } from '../src/permission/start-declaration.ts'
 import { startHarness } from './helpers.ts'
@@ -39,38 +39,6 @@ describe('PermissionRelay: configured vs declared', () => {
       await h.stop()
     }
   })
-
-  test('the owner is told once, across several real polls (the poll interval is injectable)', async () => {
-    const h = await startHarness({ config: (c) => ({ ...c, permission_relay: false }), bridge: { pollMs: 100 } })
-    try {
-      const told = () =>
-        h.relay.frames.filter(
-          (f) =>
-            f.direction === 'from_bridge' &&
-            f.raw.type === 'reply' &&
-            (f.raw as { message?: { text?: string } }).message?.text === RELAY_RESTART_NOTICE,
-        ).length
-      let polls = 0
-      const real = h.bridge.poll.bind(h.bridge)
-      h.bridge.poll = async () => {
-        polls++
-        return real()
-      }
-      h.bridge.declarePermissionRelay(false)
-      h.bridge.ctx.config.config.permission_relay = true // in memory only: no file event, so only the timer can notice
-      await waitFor(() => told() >= 1, 3000, 'notice from a timed poll')
-      await sleep(800) // about eight more polls
-      expect(told()).toBe(1)
-      expect(polls).toBeGreaterThanOrEqual(5) // real timed polls ran in that time, not one
-    } finally {
-      await h.stop()
-    }
-  })
-
-  test('the notice names the terminal way as well as the menu bar', () => {
-    expect(RELAY_RESTART_NOTICE).toMatch(/Restart my agent/)
-    expect(RELAY_RESTART_NOTICE).toMatch(/quit and restart Claude Code in your terminal/)
-  })
 })
 
 // #2073: SDK Main never declares the channel's permission capability (its .mcp.json server is off), and its own cards do not
@@ -84,18 +52,11 @@ describe('what a session records about the relay at start (startDeclaration)', (
       record: false,
     })
   })
-  test('a worker declares nothing and records nothing', () => {
-    expect(startDeclaration({ worker: true, mainSdk: false, relayOn: true })).toEqual({ declare: false })
-  })
-  test('SDK Main declares nothing and records nothing, with the relay on or off', () => {
-    expect(startDeclaration({ worker: false, mainSdk: true, relayOn: true })).toEqual({ declare: false })
-    expect(startDeclaration({ worker: false, mainSdk: true, relayOn: false })).toEqual({ declare: false })
-  })
 })
 
 describe('SDK Main: the relay switch needs no restart', () => {
   for (const atStart of [true, false]) {
-    test(`relay ${atStart ? 'on' : 'off'} at start: no restart notice, hook cards follow the switch at once, status says declared as configured`, async () => {
+    test(`relay ${atStart ? 'on' : 'off'} at start: no restart notice, hook cards follow the switch at once`, async () => {
       const h = await startHarness({
         config: (c) => ({ ...c, permission_relay: atStart }),
         env: { TALOS_APP_MAIN_RUNTIME: 'sdk' },

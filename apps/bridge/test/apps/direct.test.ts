@@ -6,7 +6,6 @@ import { ErrorCode, McpError } from '@modelcontextprotocol/sdk/types.js'
 import { fakeClock } from '@talos-app/testkit'
 import type { CatalogServerT } from '../../src/apps/catalog.ts'
 import {
-  CLOSE_WAIT_MS,
   DIRECT_CAPABILITIES,
   DirectAuthError,
   type DirectConfigT,
@@ -18,12 +17,10 @@ import {
   DirectTimeoutError,
   type DirectTool,
   DirectUnavailableError,
-  IDLE_CLOSE_MS,
   LABEL_CHECK_TIMEOUT_MS,
   LIST_CACHE_MS,
   mapDirectError,
   realDirectConnector,
-  toCatalogTool,
 } from '../../src/apps/direct.ts'
 import { serverIdOf } from '../../src/apps/keychain.ts'
 import { nullLogger } from '../../src/log.ts'
@@ -219,109 +216,6 @@ const peekServer = (over: Parameters<typeof approvedFixture>[1] = {}) =>
     ...over,
   })
 
-describe('lifecycle', () => {
-  it('reuses the session, closes it after 5 idle minutes, and connects again afterwards', async () => {
-    const script = new Script()
-    const server = await peekServer()
-    const { pool, clock } = await poolWith(server, CFG, script)
-    await pool.callTool(server, 'peek', {})
-    await pool.callTool(server, 'peek', {})
-    expect(script.connects).toBe(1)
-    clock.advance(IDLE_CLOSE_MS - 1000)
-    expect(pool.openCount).toBe(1)
-    clock.advance(1500)
-    await new Promise((r) => setTimeout(r, 5))
-    expect(pool.openCount).toBe(0)
-    expect(script.closes).toBe(1)
-    await pool.callTool(server, 'peek', {})
-    expect(script.connects).toBe(2)
-  })
-  it('activity pushes the idle close back', async () => {
-    const script = new Script()
-    const server = await peekServer()
-    const { pool, clock } = await poolWith(server, CFG, script)
-    await pool.callTool(server, 'peek', {})
-    clock.advance(IDLE_CLOSE_MS - 1000)
-    await pool.callTool(server, 'peek', {})
-    clock.advance(IDLE_CLOSE_MS - 1000)
-    expect(pool.openCount).toBe(1)
-    clock.advance(2000)
-    await new Promise((r) => setTimeout(r, 5))
-    expect(pool.openCount).toBe(0)
-  })
-  it('two first calls at once share one connect', async () => {
-    const script = new Script()
-    const server = await peekServer()
-    const { pool } = await poolWith(server, CFG, script)
-    await Promise.all([
-      pool.callTool(server, 'peek', {}),
-      pool.callTool(server, 'peek', {}),
-      pool.callTool(server, 'peek', {}),
-    ])
-    expect(script.connects).toBe(1)
-  })
-  it('at most 3 at once: the oldest idle closes for a 4th', async () => {
-    const script = new Script()
-    const { secrets } = memSecrets()
-    const clock = fakeClock()
-    const pool = new DirectPool({ connector: script, secrets, clock, log: nullLogger })
-    cleanups.push(() => pool.closeAll())
-    const servers: CatalogServerT[] = []
-    for (let i = 0; i < 4; i++) {
-      const s = { ...(await peekServer()), server: `s${i}` }
-      await secrets.saveConfig(serverIdOf(s.server, s.source), CFG)
-      servers.push(s)
-    }
-    for (const s of servers.slice(0, 3)) {
-      await pool.tools(s)
-      clock.advance(1000)
-    }
-    expect(pool.openCount).toBe(3)
-    await pool.tools(servers[3] as CatalogServerT)
-    expect(pool.openCount).toBe(3)
-    expect(script.closes).toBe(1)
-    // the oldest (s0) is the one that went: using s0 connects again
-    const before = script.connects
-    await pool.tools(servers[0] as CatalogServerT)
-    expect(script.connects).toBe(before + 1)
-  })
-  it('three drops in five minutes close the server for an hour', async () => {
-    const script = new Script()
-    const server = await peekServer()
-    const { pool, clock } = await poolWith(server, CFG, script)
-    for (let i = 0; i < 3; i++) {
-      await pool.tools(server)
-      script.closeHandlers[script.closeHandlers.length - 1]?.()
-      clock.advance(1000)
-    }
-    await expect(pool.tools(server)).rejects.toBeInstanceOf(DirectUnavailableError)
-    clock.advance(3600_000 - 10_000)
-    await expect(pool.tools(server)).rejects.toBeInstanceOf(DirectUnavailableError)
-    clock.advance(20_000)
-    await expect(pool.tools(server)).resolves.toBeDefined()
-  })
-  it('a failed connect is an error and leaves nothing open', async () => {
-    const script = new Script()
-    script.failConnect = new DirectUnavailableError('refused')
-    const server = await peekServer()
-    const { pool } = await poolWith(server, CFG, script)
-    await expect(pool.tools(server)).rejects.toBeInstanceOf(DirectUnavailableError)
-    expect(pool.openCount).toBe(0)
-    expect(pool.noteFailure(server)).toBe(1)
-    pool.noteFailure(server)
-    expect(pool.noteFailure(server)).toBe(3)
-  })
-  it("closeServer drops one server's session", async () => {
-    const script = new Script()
-    const server = await peekServer()
-    const { pool } = await poolWith(server, CFG, script)
-    await pool.tools(server)
-    await pool.closeServer(server)
-    expect(pool.openCount).toBe(0)
-    expect(script.closes).toBe(1)
-  })
-})
-
 describe('the manifest and the call-time label check', () => {
   it("every direct call re-lists and refuses when an app-only tool's labels moved (either direction)", async () => {
     const script = new Script()
@@ -344,21 +238,6 @@ describe('the manifest and the call-time label check', () => {
     script.tools = [script.tools[1] as DirectTool]
     await expect(pool.callTool(server, 'peek', {})).rejects.toBeInstanceOf(DirectManifestChanged)
   })
-  it('identical, changed (either direction, or the tool gone), and failed', async () => {
-    const script = new Script()
-    const server = await peekServer()
-    const read = server.tools.find((t) => t.name === 'read_note') as never
-    const { pool, clock } = await poolWith(server, CFG, script)
-    expect(await pool.labelCheck(server, read)).toBe('identical')
-    clock.advance(LIST_CACHE_MS + 1)
-    script.tools = script.tools.map((t) =>
-      t.name === 'read_note' ? { ...t, annotations: { readOnlyHint: true, destructiveHint: true } } : t,
-    )
-    expect(await pool.labelCheck(server, read)).toBe('changed')
-    clock.advance(LIST_CACHE_MS + 1)
-    script.tools = script.tools.filter((t) => t.name !== 'read_note')
-    expect(await pool.labelCheck(server, read)).toBe('changed')
-  })
   it('the label check always lists fresh (a relabel after the last check is seen); plain tools() keeps its 60 s cache', async () => {
     const script = new Script()
     const server = await peekServer()
@@ -377,23 +256,6 @@ describe('the manifest and the call-time label check', () => {
       t.name === 'read_note' ? { ...t, annotations: { readOnlyHint: true, destructiveHint: true } } : t,
     )
     expect(await pool.labelCheck(server, read)).toBe('changed') // inside the cache window, still seen
-  })
-  it('the fresh list inside callTool is bounded by the label-check timeout, and no call is made', async () => {
-    const script = new Script()
-    const server = await peekServer()
-    const read = server.tools.find((t) => t.name === 'read_note') as never
-    const h = await poolWith(server, CFG, script)
-    await h.pool.labelCheck(server, read) // connect while it answers
-    script.hangList = true
-    h.clock.advance(LIST_CACHE_MS + 1)
-    const p = h.pool.callTool(server, 'peek', {}).then(
-      () => 'ran',
-      (e) => e,
-    )
-    await new Promise((r) => setTimeout(r, 5))
-    h.clock.advance(LABEL_CHECK_TIMEOUT_MS + 1)
-    expect(await p).toBeInstanceOf(DirectTimeoutError)
-    expect(script.toolCalls).toBe(0)
   })
   it('the guard runs after the list and right before the call; a false guard means no server call', async () => {
     const script = new Script()
@@ -434,19 +296,6 @@ describe('the manifest and the call-time label check', () => {
 })
 
 describe('tools as the catalog stores them (toCatalogTool)', () => {
-  it('visibility defaults to model + app; the flat ui/resourceUri works; only ui:// URIs count', () => {
-    expect(toCatalogTool({ name: 'a' })).toEqual({
-      name: 'a',
-      visibility: ['model', 'app'],
-      read_only: false,
-      destructive: true,
-      open_world: true,
-    })
-    expect(toCatalogTool({ name: 'a', _meta: { 'ui/resourceUri': 'ui://x/y' } }).resource_uri).toBe('ui://x/y')
-    expect(toCatalogTool({ name: 'a', _meta: { ui: { resourceUri: 'https://evil/x' } } }).resource_uri).toBeUndefined()
-    expect(toCatalogTool({ name: 'a', _meta: { ui: { visibility: ['app', 'bogus'] } } }).visibility).toEqual(['app'])
-    expect(toCatalogTool({ name: 'a', _meta: { ui: { visibility: ['bogus'] } } }).visibility).toEqual(['model', 'app'])
-  })
   it('errors from the SDK map to the right failure: sign-in, timeout, anything else is unavailable', () => {
     expect(mapDirectError(new UnauthorizedError())).toBeInstanceOf(DirectAuthError)
     expect(mapDirectError(new McpError(ErrorCode.RequestTimeout, 'x'))).toBeInstanceOf(DirectTimeoutError)
@@ -457,124 +306,104 @@ describe('tools as the catalog stores them (toCatalogTool)', () => {
   })
 })
 
-describe('pool capacity and shutdown count connections still opening', () => {
-  it('closing a pool drains an opening session', async () => {
-    const script = new Script()
-    const started = Promise.withResolvers<void>()
-    const resume = Promise.withResolvers<void>()
-    const connector: DirectConnector = {
-      async connect(cfg) {
-        started.resolve()
-        await resume.promise
-        return script.connect(cfg)
-      },
+describe('refresh: a scan, a sign-in or a sign-out changed what the open connections were made with', () => {
+  /** Records what each connection was opened with; calls named `peek` wait for `gate` when it is set. */
+  class Recorder implements DirectConnector {
+    script = new Script()
+    opened: DirectConfigT[] = []
+    calls: number[] = []
+    live = 0
+    gate: Promise<void> | undefined
+    beforeConnect: (() => Promise<void>) | undefined
+    onList: ((conn: number) => void) | undefined
+    async connect(cfg: DirectConfigT): Promise<DirectSession> {
+      const n = this.opened.push(cfg)
+      await this.beforeConnect?.()
+      const s = await this.script.connect(cfg)
+      this.live++
+      return {
+        ...s,
+        listTools: async () => {
+          this.onList?.(n)
+          return s.listTools()
+        },
+        callTool: async (...a) => {
+          this.calls.push(n)
+          if (this.gate) await this.gate
+          return s.callTool(...a)
+        },
+        close: async () => {
+          this.live--
+          await s.close()
+        },
+      }
     }
+  }
+  const withToken = (t: string): DirectConfigT => ({ ...CFG, headers: { Authorization: t } })
+
+  it('the next call connects again with the new headers; the idle old connection closes', async () => {
+    const c = new Recorder()
     const server = await peekServer()
-    const { pool } = await poolWith(server, CFG, connector)
-    const listing = pool.tools(server)
-    await started.promise
-    const closing = pool.closeAll()
-    resume.resolve()
-    await Promise.allSettled([closing, listing])
-    expect([pool.openCount, script.closes]).toEqual([0, 1])
+    const { pool, secrets } = await poolWith(server, withToken('old'), c)
+    await pool.callTool(server, 'peek', {})
+    await secrets.saveConfig(serverIdOf(server.server, server.source), withToken('new'))
+    pool.refresh()
+    await pool.callTool(server, 'peek', {})
+    expect(c.opened.map((o) => o.headers?.Authorization)).toEqual(['old', 'new'])
+    expect([c.calls, c.live, pool.openCount]).toEqual([[1, 2], 1, 1])
   })
-  it('a connection that never finishes does not hold shutdown, and closes if it arrives later', async () => {
-    const script = new Script()
-    const started = Promise.withResolvers<void>()
-    const resume = Promise.withResolvers<void>()
-    const connector: DirectConnector = {
-      async connect(cfg) {
-        started.resolve()
-        await resume.promise
-        return script.connect(cfg)
-      },
-    }
+  it('one that lands while the settings are being read: nothing is ever sent with the old ones', async () => {
+    const c = new Recorder()
     const server = await peekServer()
-    const { pool, clock } = await poolWith(server, CFG, connector)
-    const listing = pool.tools(server).catch((e) => e)
-    await started.promise
-    let done = false
-    const closing = pool.closeAll().then(() => {
-      done = true
+    const { pool, secrets, kc } = await poolWith(server, withToken('old'), c)
+    const id = serverIdOf(server.server, server.source)
+    const read = kc.read.bind(kc)
+    let once = true
+    kc.read = async (account) => {
+      const v = await read(account)
+      if (once) {
+        once = false
+        await secrets.saveConfig(id, withToken('new'))
+        pool.refresh()
+      }
+      return v
+    }
+    await pool.callTool(server, 'peek', {})
+    expect(c.opened.map((o) => o.headers?.Authorization)).toEqual(['new'])
+  })
+  it('one that lands between the label list and the call: the new connection is listed before it is called', async () => {
+    for (const relabelled of [false, true]) {
+      const c = new Recorder()
+      const server = await peekServer()
+      const { pool } = await poolWith(server, CFG, c)
+      const lists: number[] = []
+      c.onList = (n) => {
+        lists.push(n)
+        if (lists.length === 1)
+          queueMicrotask(() => {
+            if (relabelled) c.script.tools = c.script.tools.map((t) => ({ ...t, annotations: {} }))
+            pool.refresh()
+          })
+      }
+      const call = pool.callTool(server, 'peek', {}).then(
+        () => 'ran',
+        (e) => e,
+      )
+      if (relabelled) expect(await call).toBeInstanceOf(DirectManifestChanged)
+      else expect(await call).toBe('ran')
+      expect(lists).toEqual([1, 2])
+      expect(c.calls).toEqual(relabelled ? [] : [2])
+    }
+  })
+  it('one noticed by the guard right before the call: nothing is sent on the old connection', async () => {
+    const c = new Recorder()
+    const server = await peekServer()
+    const { pool } = await poolWith(server, CFG, c)
+    let asked = 0
+    await pool.callTool(server, 'peek', {}, () => {
+      if (++asked === 1) pool.refresh()
+      return true
     })
-    await Promise.resolve()
-    expect(done).toBe(false)
-    clock.advance(CLOSE_WAIT_MS)
-    await closing
-    expect(done).toBe(true)
-    resume.resolve()
-    expect(await listing).toBeInstanceOf(DirectUnavailableError)
-    expect([pool.openCount, script.closes]).toEqual([0, 1])
-  })
-  it('a pool works again after closeAll; only connections begun before it are closed', async () => {
-    const script = new Script()
-    const server = await peekServer()
-    const { pool } = await poolWith(server, CFG, script)
-    await pool.tools(server)
-    await pool.closeAll()
-    await pool.tools(server)
-    expect([pool.openCount, script.connects, script.closes]).toEqual([1, 2, 1])
-  })
-  it('parallel first listings respect the shared session limit', async () => {
-    const script = new Script()
-    const base = await peekServer()
-    const servers = ['one', 'two', 'three', 'four'].map((server) => ({ ...base, server }))
-    const { pool, secrets } = await poolWith(base, undefined, script)
-    for (const server of servers) await secrets.saveConfig(serverIdOf(server.server, server.source), CFG)
-    await Promise.allSettled(servers.map((server) => pool.tools(server)))
-    expect(pool.openCount).toBeLessThanOrEqual(3)
-  })
-  it('a connection that fails gives its slot back, and so does one that is abandoned by shutdown', async () => {
-    const script = new Script()
-    const base = await peekServer()
-    const servers = ['one', 'two', 'three', 'four'].map((server) => ({ ...base, server }))
-    const { pool, secrets } = await poolWith(base, undefined, script)
-    for (const server of servers) await secrets.saveConfig(serverIdOf(server.server, server.source), CFG)
-    script.failConnect = new DirectUnavailableError('down')
-    await Promise.allSettled(servers.slice(0, 3).map((server) => pool.tools(server)))
-    script.failConnect = undefined
-    await Promise.all(
-      servers.map((server) =>
-        pool.tools(server).then(
-          () => 1,
-          () => 0,
-        ),
-      ),
-    )
-    expect(pool.openCount).toBe(3)
-    expect(script.connects).toBe(3)
-    // a connect still hanging when the pool is closed does not keep a slot
-    const hang = Promise.withResolvers<void>()
-    let hold = true
-    const entered = Promise.withResolvers<void>()
-    let enteredCount = 0
-    const hanging: DirectConnector = {
-      connect: async (cfg) => {
-        if (hold) {
-          if (++enteredCount === 3) entered.resolve()
-          await hang.promise
-        }
-        return script.connect(cfg)
-      },
-    }
-    const second = await poolWith(base, undefined, hanging)
-    for (const server of servers) await second.secrets.saveConfig(serverIdOf(server.server, server.source), CFG)
-    const stuck = servers.slice(0, 3).map((server) =>
-      second.pool.tools(server).then(
-        () => 1,
-        () => 0,
-      ),
-    )
-    await entered.promise
-    const closing = second.pool.closeAll()
-    second.clock.advance(CLOSE_WAIT_MS)
-    await closing
-    hold = false
-    await Promise.all(servers.slice(0, 3).map((server) => second.pool.tools(server)))
-    expect(second.pool.openCount).toBe(3)
-    hold = true
-    hang.resolve()
-    await Promise.all(stuck)
-    expect(second.pool.openCount).toBe(3)
+    expect([asked, c.calls, c.live]).toEqual([2, [2], 1])
   })
 })

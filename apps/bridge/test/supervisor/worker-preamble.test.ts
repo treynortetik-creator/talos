@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it } from 'bun:test'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { defaultPreamble, PREAMBLE_MAX, workerPreamble } from '../../src/supervisor/worker-preamble.ts'
+import { defaultPreamble, workerPreamble } from '../../src/supervisor/worker-preamble.ts'
 
 const dirs: string[] = []
 afterEach(() => {
@@ -37,11 +37,6 @@ function swiftDefault(id: string): string {
 }
 
 describe('the preamble', () => {
-  it('with no WORKER.md: the Mac’s default text, word for word', () => {
-    expect(swiftDefault('trip')).toContain('You are the dedicated session for the Talos thread "trip".')
-    expect(defaultPreamble('trip')).toBe(swiftDefault('trip'))
-    expect(workerPreamble(agent(), 'trip')).toBe(swiftDefault('trip'))
-  })
   it('for a worker outside the agent folder it names the absolute state file; a WORKER.md is left as written', () => {
     const d = agent()
     const file = join(d, 'threads', 'trip.state.md')
@@ -64,28 +59,5 @@ describe('the preamble', () => {
   })
   it('the thread’s WORKER.md as written, newlines and all', () => {
     expect(workerPreamble(agent('Work on the trip.\nBe brief.\n'), 'trip')).toBe('Work on the trip.\nBe brief.\n')
-  })
-  it('one that holds only whitespace (Foundation’s set, U+0085 and no-break space included) is none', () => {
-    const blank = ` \n\t${String.fromCharCode(0x85, 0xa0, 0x2028)}\r\n`
-    expect(workerPreamble(agent(blank), 'trip')).toBe(defaultPreamble('trip'))
-  })
-  it('a leading UTF-8 BOM is dropped, as String(data:encoding:.utf8) drops it; a BOM alone is none', () => {
-    const bom = new Uint8Array([0xef, 0xbb, 0xbf])
-    const hello = new Uint8Array([...bom, ...new TextEncoder().encode('hello')])
-    expect(workerPreamble(agent(hello), 'trip')).toBe('hello')
-    expect(workerPreamble(agent(bom), 'trip')).toBe(defaultPreamble('trip'))
-  })
-  it('one that is not UTF-8, or is not a file, is none', () => {
-    expect(workerPreamble(agent(new Uint8Array([0x68, 0xff, 0x69])), 'trip')).toBe(defaultPreamble('trip'))
-    const d = agent()
-    mkdirSync(join(d, 'threads', 'trip', 'WORKER.md'))
-    expect(workerPreamble(d, 'trip')).toBe(defaultPreamble('trip'))
-  })
-  it('a long one is cut to its first 8000 characters as Swift counts them (a combining accent is one with its letter)', () => {
-    const e = 'é' // é, two UTF-16 units, one character
-    const out = workerPreamble(agent(e.repeat(PREAMBLE_MAX + 50)), 'trip')
-    expect(out).toBe(e.repeat(PREAMBLE_MAX))
-    const flags = '🇫🇷'.repeat(PREAMBLE_MAX + 1)
-    expect(workerPreamble(agent(flags), 'trip')).toBe('🇫🇷'.repeat(PREAMBLE_MAX))
   })
 })

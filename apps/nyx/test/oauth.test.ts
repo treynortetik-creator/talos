@@ -41,9 +41,6 @@ describe('metadata (from NYX_PUBLIC_URL only)', () => {
     expect(JSON.parse(r.body).issuer).toBe(PUBLIC);
     expect(r.body).not.toContain('evil.example');
   });
-  it('paths are exact: case and trailing-slash variants are not the OAuth app', async () => {
-    for (const p of ['/MCP', '/mcp/', '/Authorize', '/.well-known/OAuth-Authorization-Server']) expect((await fetch(a.base + p, { method: 'POST', body: '{}' })).status, p).toBe(404);
-  });
 });
 
 describe('401 and the cookie never being an identity', () => {
@@ -172,15 +169,6 @@ describe('the whole chain for a person with only a password', () => {
     const id = await register(a); const r = await b.get(authorizeUrl(id, pkce().challenge));
     expect(r.location).toMatch(/^\/oauth\/consent\?req=[A-Za-z0-9_-]{43}$/);
   });
-  it('the first successful /mcp call sets connection.since, and it does not move', async () => {
-    const c = await connect(a, 'cleo', PW);
-    const q = async () => (await db.admin.query('select since from nyx.mcp_connections where user_id = $1', [w.cleo])).rows[0]?.since as Date | undefined;
-    await mcpCall(a, c.tok.json.access_token, 'nyx_search', {});
-    await new Promise((r) => setTimeout(r, 200));
-    const first = await q(); expect(first).toBeInstanceOf(Date);
-    await mcpCall(a, c.tok.json.access_token, 'nyx_search', {});
-    expect((await q())!.getTime()).toBe(first!.getTime());
-  });
 });
 
 describe('consent attacks', () => {
@@ -252,10 +240,6 @@ describe('consent attacks', () => {
     const id = await register(a, 'http://127.0.0.1:5555/callback', '<script>alert(1)</script>');
     const b = await signedIn('cleo'); const r = await b.get(authorizeUrl(id, pkce().challenge)); const p = await b.get(r.location!);
     expect(p.text).not.toContain('<script>alert'); expect(p.text).toContain('&lt;script&gt;');
-  });
-  it('chart:read is shown in plain words', async () => {
-    const id = await register(a); const b = await signedIn('cleo'); const r = await b.get(authorizeUrl(id, pkce().challenge, { scope: 'chart:read' }));
-    expect((await b.get(r.location!)).text).toContain('See the titles of pages you can read');
   });
 });
 

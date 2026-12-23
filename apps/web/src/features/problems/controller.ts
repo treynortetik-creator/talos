@@ -6,6 +6,7 @@
 import type { ProblemT } from '@talos-app/protocol'
 import type { TalosClient } from '../../lib/client.ts'
 import type { Storage } from '../../lib/storage.ts'
+import { uploadWithStallLimit } from '../../lib/uploadStall.ts'
 import { type CaptureEnv, CaptureThrottle, problemFromError, skipReason } from './capture.ts'
 import { drainCrashes } from './crashDrain.ts'
 import { deviceKind, versionsNow } from './environment.ts'
@@ -95,7 +96,7 @@ export class ProblemController {
       const r = await this.queue.flush({
         post: (p) => (this.o.post ?? postProblem)(p),
         upload: (blob, name) =>
-          this.o.client.uploadMedia(blob, { name }) as Promise<NonNullable<ProblemT['screenshot']>>,
+          uploadWithStallLimit(this.o.client, blob, { name }) as Promise<NonNullable<ProblemT['screenshot']>>,
       })
       this.lastFlush = r
       this.emit()

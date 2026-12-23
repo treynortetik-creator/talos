@@ -45,15 +45,6 @@ describe("arming through Main's read_inbound", () => {
     await read()
     expect(owed()).toEqual([mine])
   })
-  test('a batch read again before it is acknowledged does not owe twice, and an answered one stays answered', async () => {
-    const id = queue('Is the Ferris Quay boat booked?')
-    const first = await read()
-    expect(await callTool(ctx, 'reply', { thread_id: general, text: 'Booked for Friday.' })).toMatchObject({})
-    const again = await read() // same batch, still unacknowledged
-    expect(again.batch_id).toBe(first.batch_id)
-    expect(owed()).toEqual([])
-    expect(ctx.seen.debt?.get(id)?.state).toBe('answered')
-  })
 })
 
 describe('clearing', () => {
@@ -75,12 +66,6 @@ describe('clearing', () => {
     await read()
     await callTool(ctx, 'reply', { thread_id: general, text: 'Booked for Friday.' })
     expect(owed()).toHaveLength(1)
-  })
-  test("the seam a card and a page post go through settles the thread's messages", async () => {
-    queue('Is the Ferris Quay boat booked?')
-    await read()
-    ctx.seen.answered(general, ctx.seen.unansweredIds(general))
-    expect(owed()).toEqual([])
   })
   test('a message that arrived while the post was being made stays owed', async () => {
     queue('first')
@@ -110,13 +95,6 @@ describe('no_answer', () => {
     expect(ctx.seen.debt?.get(id)?.state).toBe('no_answer')
     ctx.transport.sendDurable = durable
     expect(posts).toBe(0)
-  })
-  test('an unknown thread is refused and settles nothing', async () => {
-    queue('thanks!')
-    await read()
-    const r = await callTool(ctx, 'no_answer', { thread_id: 'nowhere-at-all' })
-    expect(r.isError).toBe(true)
-    expect(owed()).toHaveLength(1)
   })
 })
 

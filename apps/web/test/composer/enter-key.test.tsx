@@ -6,9 +6,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Composer } from '../../src/features/composer/Composer.tsx'
 import { ClientProvider } from '../../src/lib/client.ts'
 import { createFakeClient } from '../../src/lib/fakeClient.ts'
+import { type SendShortcut, setSendShortcut } from '../../src/lib/sendShortcut.ts'
 
 afterEach(() => {
   cleanup()
+  localStorage.clear()
   vi.unstubAllGlobals()
 })
 
@@ -64,19 +66,6 @@ describe('Enter in the message box', () => {
     expect(box.value).toBe('some words\n')
   })
 
-  it.each([
-    { coarse: false, keys: '{Shift>}{Enter}{/Shift}' },
-    { coarse: true, keys: '{Enter}' },
-  ])('keeps a newline with slash suggestions open ($keys, coarse=$coarse)', async ({ coarse, keys }) => {
-    const { box, send } = await setup(coarse)
-    await userEvent.clear(box)
-    await userEvent.type(box, '/comp')
-    expect(screen.getByRole('listbox', { name: 'Commands' })).toBeTruthy()
-    await userEvent.keyboard(keys)
-    expect(box.value).toBe('/comp\n')
-    expect(send).not.toHaveBeenCalled()
-  })
-
   it('does not send with Shift held, on a computer', async () => {
     const { box, send } = await setup(false)
     await userEvent.keyboard('{Shift>}{Enter}{/Shift}')
@@ -99,20 +88,29 @@ describe('Enter in the message box', () => {
   })
 })
 
-it('lets Safari confirm IME text with the Commands list open', async () => {
-  const { getSessionController } = await import('../../src/features/session/store.ts')
-  pointer(false)
-  const client = createFakeClient()
-  const run = vi.spyOn(getSessionController(client), 'runPalette')
-  render(
-    <ClientProvider client={client}>
-      <Composer threadId="ime-test" />
-    </ClientProvider>,
-  )
-  const box = screen.getByLabelText('Message')
-  await userEvent.type(box, '/comp')
-  expect(screen.getByRole('listbox', { name: 'Commands' })).toBeTruthy()
-  const allowed = fireEvent.keyDown(box, { key: 'Enter', keyCode: 229, isComposing: false })
-  expect.soft(allowed).toBe(true)
-  expect(run).not.toHaveBeenCalled()
+const NEWLINE = '{Shift>}{Enter}{/Shift}'
+const COMMAND_ENTER = '{Meta>}{Enter}{/Meta}'
+
+describe('the "Send messages with" setting', () => {
+  // which key, on a message of one line or two, sends or starts a new line
+  it.each<[SendShortcut, 'one' | 'two', string, 'sends' | 'new line']>([
+    ['enter', 'one', '{Enter}', 'sends'],
+    ['enter', 'two', '{Enter}', 'sends'],
+    ['enter', 'two', COMMAND_ENTER, 'sends'],
+    ['mod-enter-multiline', 'one', '{Enter}', 'sends'],
+    ['mod-enter-multiline', 'two', '{Enter}', 'new line'],
+    ['mod-enter-multiline', 'two', COMMAND_ENTER, 'sends'],
+    ['mod-enter', 'one', '{Enter}', 'new line'],
+    ['mod-enter', 'two', '{Enter}', 'new line'],
+    ['mod-enter', 'one', COMMAND_ENTER, 'sends'],
+    ['mod-enter', 'one', '{Control>}{Enter}{/Control}', 'sends'],
+  ])('%s, %s line(s), %s: %s', async (mode, lines, keys, expected) => {
+    setSendShortcut(mode)
+    const { box, send } = await setup(false)
+    if (lines === 'two') await userEvent.keyboard(`${NEWLINE}more`)
+    const before = box.value
+    await userEvent.keyboard(keys)
+    expect(send).toHaveBeenCalledTimes(expected === 'sends' ? 1 : 0)
+    expect(box.value).toBe(expected === 'sends' ? '' : `${before}\n`)
+  })
 })

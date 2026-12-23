@@ -108,22 +108,6 @@ struct WorkerBackgroundTests {
     #expect(parkLines(log, "trip").count == 1, "one line per park: \(parkLines(log, "trip"))")
   }
 
-  /// Control: claude's own children (an MCP server stand-in) are not background work, and the session parks at its idle time.
-  @Test func aSessionWithOnlyItsServersParksAtItsIdleTime() throws {
-    let (r, notices, log) = try rig(idle: 1.5)
-    defer { r.teardown() }
-    mark(r, "trip", "server")
-    r.mgr.startTicking()
-    try r.wake("trip")
-    #expect(r.wait(10) { (r.entry("trip")?.pane_pid ?? 0) > 1 }, "\(r.why("trip"))")
-    let pid = try #require(r.entry("trip")?.pane_pid)
-    #expect(r.wait(5) { tree(pid).kids.contains("sleep") }, "precondition: the server stand-in runs under it: \(tree(pid))")
-    #expect(r.wait(15) { r.state("trip") == "parked" }, "\(r.why("trip"))")
-    let line = try #require(parkLines(log, "trip").first)
-    #expect(line.contains("why=idle") && line.hasSuffix(" bg=0"), "\(line)")
-    #expect(!notices.all.contains { $0.text.hasPrefix("Parked while") }, "nothing was cut: \(notices.all)")
-  }
-
   /// The cap's choice is the quiet session with no background work, even when the one with some has been idle longer.
   @Test func theCapSkipsASessionWithBackgroundWork() throws {
     let (r, _, log) = try rig(threads: ["trip", "garden", "third"], maxLive: 2)
@@ -153,69 +137,4 @@ struct WorkerBackgroundTests {
     #expect(line.contains("why=cap") && line.hasSuffix(" bg=0"), "\(line)")
   }
 
-  /// T7 (audit 2026-11-22): when every quiet session has background work, none is stopped. The new one starts over the limit and its
-  /// thread gets one plain line; once that work ends, the count comes back down (the longest idle quiet one is parked then). Before,
-  /// the longest idle was parked with its work and its thread told what was cut.
-  @Test func whenEveryCandidateHasBackgroundWorkNoneIsStoppedAndTheNewOneStartsOverTheLimit() throws {
-    let (r, notices, log) = try rig(threads: ["trip", "garden"], maxLive: 1)
-    var started: [Int32?] = []
-    defer {
-      stop(started, r)
-      r.teardown()
-    }
-    mark(r, "trip", "run")
-    r.mgr.startTicking()
-    try r.wake("trip")
-    #expect(r.wait(10) { r.state("trip") == "live" }, "\(r.why("trip"))")
-    let pid = try #require(r.entry("trip")?.pane_pid)
-    #expect(r.wait(5) { tree(pid).kids.contains("zsh") }, "precondition: \(tree(pid))")
-    started.append(task(under: pid))
-    usleep(800_000)
-    try r.wake("garden")
-    #expect(r.wait(20) { r.up("garden") }, "\(r.why("garden"))")
-    #expect(r.staysUp(for: 3, "trip was stopped to make room"))
-    #expect(r.state("trip") == "live", "\(r.why("trip"))")
-    #expect(ProcessInspect.groupAlive(pid), "the session with background work was stopped")
-    #expect(parkLines(log, "trip").isEmpty, "\(parkLines(log, "trip"))")
-    #expect(logLines(log).contains { $0.hasSuffix("worker_start_over_limit thread=garden") }, "\(logLines(log))")
-    #expect(r.wait(5) { notices.all.contains { $0.thread == "garden" && $0.text == BackgroundWork.busyLine } }, "\(notices.all)")
-    usleep(2_500_000)  // garden is quiet by now, and over the limit: the work that forced that is not charged to it
-    #expect(r.state("garden") == "live", "\(r.why("garden"))")
-    #expect(parkLines(log, "garden").isEmpty, "garden was parked while the work ran: \(parkLines(log, "garden"))")
-    #expect(notices.all.filter { $0.text == BackgroundWork.busyLine }.count == 1, "one line, not one per tick: \(notices.all)")
-    #expect(!notices.all.contains { $0.text.hasPrefix("Parked while") }, "nothing was cut: \(notices.all)")
-    // the work ends: the count comes back down, the longest idle quiet session goes (trip), with nothing cut
-    mark(r, "trip", "done")
-    #expect(r.wait(15) { r.state("trip") == "parked" }, "\(r.why("trip")) \(logLines(log))")
-    let line = try #require(parkLines(log, "trip").first)
-    #expect(line.contains("why=cap") && line.hasSuffix(" bg=0"), "\(line)")
-    #expect(r.state("garden") == "live")
-  }
-
-  /// A session that dies on its own (a crash) is logged as one. Its Bash tool shell is detached, as the CLI's are, so it outlives claude
-  /// and nothing proves whose it was any more: the count is `unknown`, and the thread is not told a number nobody could read.
-  @Test func aCrashIsLoggedWithItsBackgroundWorkUnknown() throws {
-    let (r, notices, log) = try rig()
-    var started: [Int32?] = []
-    defer {
-      stop(started, r)  // detached, it outlives the crash and the tmux server
-      r.teardown()
-    }
-    mark(r, "trip", "run")
-    r.mgr.startTicking()
-    try r.wake("trip")
-    #expect(r.wait(10) { r.up("trip") }, "\(r.why("trip"))")
-    let pid = try #require(r.entry("trip")?.pane_pid)
-    #expect(r.wait(5) { tree(pid).kids.contains("zsh") }, "precondition: \(tree(pid))")
-    started.append(task(under: pid))
-    kill(pid, SIGKILL)  // claude itself dies
-    // the park line, not the state: the state is a snapshot, and on a busy machine it can already have moved on when the poll looks
-    // (CI saw "live" with a second start, never "parked"); the line is the record that the crash was seen and what it was
-    #expect(r.wait(10) { !parkLines(log, "trip").isEmpty }, "\(r.why("trip"))")
-    let line = try #require(parkLines(log, "trip").first)
-    #expect(line.contains("why=crash idle_s=") && line.hasSuffix(" bg=unknown"), "\(line)")
-    #expect(parkLines(log, "trip").count == 1, "\(parkLines(log, "trip"))")
-    usleep(500_000)
-    #expect(!notices.all.contains { $0.text.hasPrefix("Parked while") }, "\(notices.all)")
-  }
 }

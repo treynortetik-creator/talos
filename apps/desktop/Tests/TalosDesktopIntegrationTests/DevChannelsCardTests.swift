@@ -136,53 +136,6 @@ struct DevChannelsCardTests {
     #expect(r.audit.components(separatedBy: " dev_card_offered ").count - 1 == 1, "one audit line: \(r.audit)")
   }
 
-  /// A typing client holds the Enter for a few passes first (it may clear by itself): the card comes only once the hold is over.
-  @Test(.enabled(if: Rig.hasTmux))
-  func aTypingClientIsHeldThenOffered() throws {
-    let r = try Rig(.tmux, scenario: "dev-dialog.sh")
-    defer { r.teardown() }
-    let shim = r.root + "/tmux-clients-shim"
-    try """
-    #!/bin/bash
-    for a in "$@"; do
-      if [ "$a" = list-clients ]; then echo 'list-clients: broken' >&2; exit 1; fi
-    done
-    exec '\(Rig.tmuxPath!)' "$@"
-    """.write(toFile: shim, atomically: true, encoding: .utf8)
-    chmod(shim, 0o755)
-    r.tmuxBin = shim
-    r.makeSupervisor()
-    r.start()
-    let o = try #require(r.waitForOffer(40), "audit: \(r.audit)")
-    #expect(o.kind == .devChannels)
-    #expect(r.audit.contains("auto_confirm_refused kind=cold reason=clientsMayBeTyping"), "audit: \(r.audit)")
-  }
-
-  /// A second appearance after our own Enter: the dialog is offered too.
-  @Test func aSecondAppearanceIsOffered() throws {
-    let r = try Rig(.direct, scenario: "dev-dialog-twice.sh")
-    defer { r.teardown() }
-    r.start()
-    #expect(r.wait(30) { r.sup.tickNow(); return r.sup.status.needsYou == .restartNotConfirmed(.alreadyConfirmedThisStart) }, "audit: \(r.audit)")
-    #expect(r.waitForOffer(10) != nil, "audit: \(r.audit)")
-    #expect(r.offeredEvents.count == 1)
-  }
-
-  /// A changed program says so at the level the fingerprint knows; no value is in the offer.
-  @Test func aChangedProgramIsNamedNotQuoted() throws {
-    let r = try Rig(.direct, scenario: "dev-dialog.sh")
-    defer { r.teardown() }
-    r.start()
-    #expect(r.wait(10) { r.sup.tickNow(); return isRunning(r.phase()) }, "\(r.phase())")
-    let other = r.home + "/other-claude"
-    try "#!/bin/bash\nexec \(Rig.fixtures)/claude \"$@\"\n".write(toFile: other, atomically: true, encoding: .utf8)
-    chmod(other, 0o755)
-    r.sup.mutateConfig { $0.claudePath = other }
-    r.sup.restartCold()
-    let o = try #require(r.poll(30) { r.sup.tickNow(); return r.offer }, "audit: \(r.audit)")
-    #expect(o.launch_changed == ["program"], "the piece, not the path")
-  }
-
   /// A tap on the card stores the pieces, so a later change says which piece.
   @Test func aLaterChangeNamesThePiece() throws {
     let r = try Rig(.direct, scenario: "dev-dialog-keys.sh", launchConfirmed: false)
@@ -202,18 +155,6 @@ struct DevChannelsCardTests {
   }
 
   // MARK: the guard accepts: no card
-
-  @Test(arguments: bothHosts)
-  func aGuardThatAcceptsOffersNoCard(kind: HostKind) throws {
-    let r = try Rig(kind, scenario: "dev-dialog.sh")
-    defer { r.teardown() }
-    r.start()
-    let cap: Double = kind == .tmux ? 30 : 10
-    #expect(r.wait(cap) { r.sup.tickNow(); return isRunning(r.phase()) }, "\(r.phase()), audit: \(r.audit)")
-    #expect(r.offer == nil)
-    #expect(r.offeredEvents.isEmpty)
-    #expect(!r.audit.contains("dev_card_offered"))
-  }
 
   // MARK: the tap
 

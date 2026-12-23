@@ -8,7 +8,7 @@ Layout (all of it configurable, see config.example.json):
   config   ~/.config/chronos/config.json
   jobs     ~/.config/chronos/jobs.json            the schedule
            ~/.config/chronos/jobs/<id>/prompt.md  what the job does (guard.md is optional, see build_prompt)
-  state    ~/.chronos/state/                      ran-<id>-<date>, claim-<id>-<date>/, failed-<id>-<date>, reports/, notices/
+  state    ~/.chronos/state/                      ran-<id>-<date>, claim-<id>-<date>/, failed-<id>-<date>, moved-<id>.json, reports/, notices/
   logs     ~/.chronos/logs/
   home     ~/.chronos/                            PAUSED, paused-jobs/, chronos.beat, ui-token, history/,
                                                   trigger-state/, trigger-queue/, hook-secrets/, runs.jsonl, rate-limits.json
@@ -83,7 +83,7 @@ DEFAULTS = {
     "disable_plugins": ["telegram@claude-plugins-official", "imessage@claude-plugins-official"],
     "notify": "",                                # command run as: <notify> "<message>"; empty = no notifications
     "timeout_min": 40,                           # watchdog: kill a run after this long
-    "grace_min": 10,                             # let a live interactive session take the job first
+    "grace_min": 10,                             # let a live interactive session take an in_session job first
     "stale_claim_min": 45,                       # a claim older than this belongs to a run that died
     "require_marker": False,                     # True: a run only counts if the job itself wrote the done-marker
     "path": ["~/.local/bin", "/opt/homebrew/bin", "/usr/local/bin"],  # prepended to PATH for headless runs
@@ -175,6 +175,7 @@ def load_config():
     cfg["history_dir"] = os.path.join(cfg["home_dir"], "history")
     cfg["paused_dir"] = os.path.join(cfg["home_dir"], "paused-jobs")  # not "paused": APFS is case-insensitive and PAUSED is a file
     cfg["pause_all"] = os.path.join(cfg["home_dir"], "PAUSED")
+    cfg["pauses_file"] = os.path.join(cfg["home_dir"], "pauses.json")  # the owner's pauses of the last days that have ended
     cfg["beat_file"] = os.path.join(cfg["home_dir"], "chronos.beat")
     cfg["token_file"] = os.path.join(cfg["home_dir"], "ui-token")
     cfg["trigger_state_dir"] = os.path.join(cfg["home_dir"], "trigger-state")
@@ -608,6 +609,13 @@ def is_due_day(job, d):
     return d.weekday() in vals
 
 
+def before_created(job, d, at):
+    """True for a recurring job's day `d` that is over at `at` and lies before the day the job was created: a job made at 00:30 for 23:30 has
+    no fire last night to catch up on. A one-shot names its own date, and a job without a readable `created` is never held back."""
+    born = str(job.get("created") or "")[:10]
+    return not job.get("once") and d < at.date() and DATE_RE.match(born) is not None and day_str(d) < born
+
+
 def fire_dt(job, d):
     """The naive local fire time for date d. A time that does not exist (spring forward) is the first valid minute after it, so
     the catch-up window starts when the clock actually reaches it."""
@@ -650,14 +658,25 @@ def _utc(dt):
     return dt.astimezone(datetime.timezone.utc)
 
 
+def reached(f, at, minutes=0):
+    """True once `minutes` real minutes have passed since the fire `f` at the naive local `at`, compared as instants. The one "has it come"
+    test, as window_open is the one "is it still open" test: by wall clock, a 01:55 fire would be in the future again at 01:05 in the
+    second pass of a fall-back hour."""
+    return _utc(localize(at)) >= _utc(localize(f)) + datetime.timedelta(minutes=minutes)
+
+
 def key_spent(cfg, job, ds):
     """True once the tick will never take run key `ds` again: it ran, failed or stalled (Run now on a plain job spends today's date key)."""
     jid = job["id"]
     return any(os.path.exists(p(cfg, jid, ds)) for p in (ran_path, failed_path, stalled_path)) or prior_form_done(cfg, job, ds)
 
 
-def next_fires(job, after, count=3, horizon_days=800, cfg=None):
-    """The next fire times after `after`. With `cfg`, a fire whose run key is already spent is left out, as the tick would."""
+def next_fires(job, after, count=3, horizon_days=800, cfg=None, spent=None):
+    """The next fire times after `after`. With `cfg`, a fire whose run key is already spent is left out, as the tick would. `spent(key)`
+    replaces that test (the preview of an edit)."""
+    if spent is None:
+        def spent(key):
+            return cfg is not None and key_spent(cfg, job, key)
     out = []
     after_u = _utc(after)
     if not clock_on(job):
@@ -667,13 +686,13 @@ def next_fires(job, after, count=3, horizon_days=800, cfg=None):
             dt = parse_once(job["once"])
         except ValueError:
             return out
-        if cfg is not None and key_spent(cfg, job, day_str(dt.date())):
+        if spent(day_str(dt.date())):
             return out
         return [dt] if _utc(localize(dt)) > after_u else []
     day = after.date()
     for _ in range(horizon_days):
         for key, f in slots(job, day):
-            if _utc(f) > after_u and not (cfg is not None and key_spent(cfg, job, key)):
+            if _utc(f) > after_u and not spent(key):
                 out.append(f)
                 if len(out) >= count:
                     return out
@@ -770,7 +789,7 @@ def current_slot_key(job, at):
     weekday job on a weekend), or the first slot of today when none has."""
     for back in range(8):
         d = at.date() - datetime.timedelta(days=back)
-        past = [k for k, f in slots(job, d) if f <= at]
+        past = [k for k, f in slots(job, d) if reached(f, at)]
         if past:
             return past[-1]
     return "%sT%02d%02d" % ((day_str(at.date()),) + parse_times(job["times"])[0])
@@ -778,8 +797,8 @@ def current_slot_key(job, at):
 
 def open_fire_key(cfg, job, at, any_marker=False):
     """A plain job (no `times`, not a one-shot): yesterday's date key while yesterday's fire is still open, the key the tick's `due` lists
-    (a 23:50 job with a 180 minute window is `waiting` at 00:30). Run now takes it while yesterday is `waiting` or `running` (a failed
-    yesterday is not taken). With `any_marker` (an unattended claim) it is taken whatever yesterday's markers say, so `claim` answers
+    (a 23:50 job with a 180 minute window is `waiting` at 00:30). Run now takes it while yesterday is `waiting` or `running`; a yesterday that failed, was done or is past its
+    window is `last_night_key`'s (#2129). With `any_marker` (an unattended claim) it is taken whatever yesterday's markers say, so `claim` answers
     ALREADY_DONE / RUNNING_ELSEWHERE / FAILED_TODAY for yesterday instead of starting a second run on tonight's key. Not when today's own
     fire has already started, and not for a job that is switched off. Else None."""
     if not isinstance(job, dict) or job.get("once") or is_times(job) or not job.get("id"):
@@ -797,9 +816,9 @@ def open_fire_key(cfg, job, at, any_marker=False):
         return None
 
 
-def run_now_key(job, at, cfg=None):
-    """The key a manual Run now uses. A plain job: its date key (with `cfg`, the open fire's date while yesterday's fire has not run). A job with `times`: an ad-hoc key (today and the minute), which is
-    not one of its slots, so a manual run never consumes a slot."""
+def run_now_key(job, at, cfg=None, last_night=True):
+    """The key a manual Run now uses. A plain job: its date key, or yesterday's just after midnight (`open_fire_key`, `last_night_key`: both need `cfg`; the second only with `last_night`). A job
+    with `times`: an ad-hoc key (today and the minute), which is not one of its slots, so a manual run never consumes a slot."""
     if is_times(job) and not job.get("once"):
         t = at.replace(second=0, microsecond=0)
         for _ in range(60):                  # a manual run in a slot's own minute would BE that slot: step to the next minute that is not one
@@ -807,7 +826,58 @@ def run_now_key(job, at, cfg=None):
                 break
             t += datetime.timedelta(minutes=1)
         return t.strftime("%Y-%m-%dT%H%M")
-    return (open_fire_key(cfg, job, at) if cfg else None) or date_key(job, at)
+    if cfg is None:
+        return date_key(job, at)
+    return open_fire_key(cfg, job, at) or (last_night_key(cfg, job, at) if last_night else None) or date_key(job, at)
+
+
+NEARER_RUN = datetime.timedelta(hours=12)
+
+
+def last_night_key(cfg, job, at):
+    """Yesterday's date key when a Run now at `at` belongs to yesterday's run of a plain recurring job and not to today's: yesterday was a
+    scheduled day and its fire is the nearer one (today's is over 12 hours away, or there is none and yesterday's was under 12 hours ago). A
+    23:50 job at 00:30, whatever became of its run. Else None: the run counts as today's. So also when today's key is spent already: there is
+    no run of today left to keep. A run that was done is still only repeated with `again`. The app's confirm text (runNowAsk in
+    apps/web/src/features/schedules/logic.ts) follows the same rule."""
+    if not clock_on(job) or job.get("once") or is_times(job):
+        return None
+    today = at.date()
+    y = today - datetime.timedelta(days=1)
+    try:
+        if not is_due_day(job, y) or key_spent(cfg, job, day_str(today)):
+            return None
+        if is_due_day(job, today):
+            near = _utc(localize(fire_dt(job, today))) - _utc(localize(at)) > NEARER_RUN
+        else:
+            near = _utc(localize(at)) - _utc(localize(fire_dt(job, y))) < NEARER_RUN
+    except ValueError:
+        return None             # an unreadable time: the plain date key, as ever
+    return day_str(y) if near else None
+
+
+def run_now_blocked(cfg, jid, at=None):
+    """True while a run of this job is going under ANY of its keys: a Run now never starts beside it. Asked under the claim lock, before anything
+    is swept. A session run has no pid and may outlast stale_claim_min and its window ("running long"), so its age does not end it until
+    `claim_abandoned` does; any other claim counts until it is stale. A claim that only holds the job after a launch stall is no run."""
+    at = at or now()
+    for k in live_claims(cfg, jid, at):
+        cp = claim_path(cfg, jid, k)
+        if held_claim(cp) is not None:
+            continue
+        if not claim_stale(cfg, cp, at):
+            return True
+        if _session_claim(cp) and not claim_abandoned(cfg, cp, at):
+            return True
+    return False
+
+
+def _session_claim(cp):
+    try:
+        with open(cp + ".owner.json", encoding="utf-8") as fh:
+            return json.load(fh).get("runner") == "session"
+    except (OSError, ValueError, AttributeError):
+        return False
 
 
 def live_claims(cfg, jid, at=None):
@@ -938,19 +1008,140 @@ def _pause_marker_lock(cfg):
         yield
 
 
+def _write_pause(p):
+    """The marker of an owner's pause: when it began, unless one is there already (a second tap does not move the start)."""
+    if not os.path.exists(p) or _read_bytes(p).decode("utf-8", "replace") == HOLD_NOTE:
+        with open(p, "w", encoding="utf-8") as fh:
+            fh.write(aware_iso(now()) + "\n")
+
+
 def pause_all_by_owner(cfg):
-    """The owner's Pause all, from the api or the web UI. The marker is left empty, also over a hold: `unhold_all` and the stale-hold
-    takeover only touch a marker that carries the hold's note, so the owner's pause stays until the owner resumes."""
+    """The owner's Pause all, from the api or the web UI. It replaces a hold's marker: `unhold_all` and the stale-hold takeover only
+    touch a marker that carries the hold's note, so the owner's pause stays until the owner resumes."""
     os.makedirs(cfg["home_dir"], exist_ok=True)
     with _pause_marker_lock(cfg):
-        open(cfg["pause_all"], "w").close()
+        _write_pause(cfg["pause_all"])
+
+
+def resume_all_by_owner(cfg):
+    """The owner's Resume all."""
+    os.makedirs(cfg["home_dir"], exist_ok=True)
+    with _pause_marker_lock(cfg):
+        _end_pause(cfg, EVERY_JOB, cfg["pause_all"])
+
+
+def set_job_paused(cfg, jid, paused):
+    """The owner's switch of one job, from the api or the web UI."""
+    os.makedirs(cfg["paused_dir"], exist_ok=True)
+    with _pause_marker_lock(cfg):
+        p = os.path.join(cfg["paused_dir"], jid)
+        if paused:
+            _write_pause(p)
+        else:
+            _end_pause(cfg, jid, p)
+
+
+EVERY_JOB = "*"              # no job id can be this
+PAUSES_KEEP_DAYS = 7         # longer than any window `last_miss` asks about
+
+
+def _aware_utc(text):
+    """Raises ValueError on a bad string, one out of a date's range included."""
+    try:
+        t = parse_beat(text)
+        return (localize(t) if t.tzinfo is None else t).astimezone(datetime.timezone.utc)
+    except OverflowError as e:
+        raise ValueError(str(e))
+
+
+def _utc_now():
+    return localize(now()).astimezone(datetime.timezone.utc)
+
+
+def _read_pauses(cfg):
+    """{job id or "*": [(began or None when that is unknown, ended)]}, in UTC. What cannot be read is left out."""
+    try:
+        with open(cfg["pauses_file"], encoding="utf-8") as fh:
+            raw = json.load(fh)
+    except (OSError, ValueError):
+        return {}
+    out = {}
+    for key, spans in (raw.items() if isinstance(raw, dict) else ()):
+        for x in (spans if isinstance(spans, list) else ()):
+            try:
+                began, ended = x
+                out.setdefault(key, []).append((None if began is None else _aware_utc(began), _aware_utc(ended)))
+            except (ValueError, TypeError, AttributeError):
+                continue
+    return out
+
+
+def _pause_on(p):
+    """(is the owner's pause marker `p` there, when it began in UTC or None when that is unknown). An update's own hold is no pause."""
+    try:
+        text = _read_bytes(p).decode("utf-8", "replace")
+        mtime = os.path.getmtime(p)
+    except OSError:
+        return False, None
+    if text == HOLD_NOTE:
+        return False, None
+    try:
+        began = _aware_utc(text)
+    except ValueError:               # made by hand (`touch`), or before the marker carried its time
+        began = datetime.datetime.fromtimestamp(mtime, datetime.timezone.utc)
+    return True, began if began <= _utc_now() else None
+
+
+def _end_pause(cfg, key, p):
+    """Remove an owner's pause marker, and first note from when to when it was on: a run missed under it was not expected, and once
+    the marker is gone nothing else says so. The note never stops a resume. Caller holds the marker lock."""
+    try:
+        on, began = _pause_on(p)
+        if on:
+            end = _utc_now()
+            pauses = _read_pauses(cfg)
+            pauses.setdefault(key, []).append((began, end))
+            keep = end - datetime.timedelta(days=PAUSES_KEEP_DAYS)
+            stamp = lambda t: t and t.isoformat(timespec="seconds")
+            data = dict((k, [[stamp(b), stamp(e)] for b, e in v if e >= keep]) for k, v in pauses.items())
+            tmp = "%s.tmp.%d" % (cfg["pauses_file"], os.getpid())
+            with open(tmp, "w", encoding="utf-8") as fh:
+                json.dump(dict((k, v) for k, v in data.items() if v), fh)
+            os.replace(tmp, cfg["pauses_file"])
+    except OSError as e:
+        sys.stderr.write("the pause could not be noted: %s\n" % e)
+    try:
+        os.remove(p)
+    except FileNotFoundError:
+        pass
+
+
+def was_paused(cfg, jid, instant):
+    """True when the job, or everything, was paused by the owner at that UTC instant, in a pause that is still on or has ended since."""
+    # The markers first: a resume notes the pause before it removes the marker, so one that comes in between is seen in the notes.
+    for p in (os.path.join(cfg["paused_dir"], jid), cfg["pause_all"]):
+        on, began = _pause_on(p)
+        if on and (began is None or began <= instant):
+            return True
+    pauses = _read_pauses(cfg)
+    return any((began is None or began <= instant) and instant <= ended for k in (jid, EVERY_JOB) for began, ended in pauses.get(k, ()))
+
+
+def _unlink_quiet(p):
+    try:
+        os.remove(p)
+    except OSError:
+        pass
 
 
 def hold_all(cfg, at_s=None):
     """Stop new starts for the length of a file copy, with the PAUSED marker the tick, the triggers and `claim --unattended` already honour.
     -> "HELD" (made here; `unhold_all` removes it) or "ALREADY" (the owner's own pause: never touched). A hold left by a killed refresh
-    (our note, over an hour old) is taken over, so one crash cannot leave the scheduler paused."""
+    (our note, older than HOLD_STALE_S) is taken over, so one crash cannot leave the scheduler paused. The marker appears with its note in it
+    or not at all: an empty one reads as the owner's pause, so a full disk or a kill half way would pause the scheduler for good. Raises
+    OSError, with nothing held, when the note cannot be written."""
     p = cfg["pause_all"]
+    new = p + ".new"
     os.makedirs(os.path.dirname(p), exist_ok=True)
     with _pause_marker_lock(cfg):
         try:
@@ -958,12 +1149,20 @@ def hold_all(cfg, at_s=None):
                 os.remove(p)
         except OSError:
             pass
-        try:
-            fd = os.open(p, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
-        except FileExistsError:
+        if os.path.lexists(p):
             return "ALREADY"
-        with os.fdopen(fd, "w") as fh:
-            fh.write(HOLD_NOTE)
+        _unlink_quiet(new)                            # left by a hold that was killed; removed, not reused: it may be the same file as a marker
+        try:
+            with os.fdopen(os.open(new, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "w") as fh:
+                fh.write(HOLD_NOTE)
+                fh.flush()
+                os.fsync(fh.fileno())
+            try:
+                os.link(new, p)                       # unlike a rename, never replaces a pause made by hand (no lock) a moment ago
+            except FileExistsError:
+                return "ALREADY"
+        finally:
+            _unlink_quiet(new)
     return "HELD"
 
 
@@ -982,6 +1181,15 @@ def unhold_all(cfg, older_than_s=None):
         return False
 
 
+def _drop_claim(cfg, cp):
+    """Remove a dead run's claim. The caller holds the job's claim lock. A clock run's claim ends as any other: an edit made while it was going is settled."""
+    m = re.match(r"^claim-(.+)-(\d{4}-\d{2}-\d{2}(?:T\d{4})?)\Z", os.path.basename(cp))
+    if m:
+        end_claim(cfg, m[1], m[2], locked=True)
+    else:
+        remove_claim(cp)
+
+
 def sweep_dead_claims(cfg, jid):
     """Called by an actual claim (never a read): remove this job's claims, of any key, whose recorded pid is dead or whose hold has ended."""
     try:
@@ -992,7 +1200,7 @@ def sweep_dead_claims(cfg, jid):
     for n in names:
         cp = os.path.join(cfg["state_dir"], n)
         if rx.match(n) and os.path.isdir(cp) and claim_gone(cp):
-            remove_claim(cp)
+            _drop_claim(cfg, cp)
 
 
 @contextlib.contextmanager
@@ -1063,7 +1271,7 @@ def settle_run_now(cfg, job, ds, at=None, own=None):
     except (KeyError, ValueError, TypeError):
         t = at or now()
     days = [t.date() - datetime.timedelta(days=back) for back in (1, 0)]
-    started = [(k, f) for d in days for k, f in slots(job, d) if f <= t]
+    started = [(k, f) for d in days for k, f in slots(job, d) if reached(f, t)]
     newest = started[-1] if started else None
     for d in days:
         for k, f in slots(job, d):
@@ -1089,23 +1297,36 @@ def newer_slot_started(job, ds, at):
         return False
     while d <= at.date():
         for k, f in slots(job, d):
-            if k > ds and f <= at:
+            if k > ds and reached(f, at):
                 return True
         d += datetime.timedelta(days=1)
     return False
 
 
+def date_run_covers(cfg, jid, d, fire, first):
+    """True when the plain (date key) run of `d` covers the slot that fires at `fire`: the slot's time had come when that run ended. The end is
+    the done-marker's file date. A date that is neither `d` nor the day after was not left by that run (a copied or restored folder) and
+    does not say when it ended: then only the day's first slot is covered, so the day's run still counts once."""
+    try:
+        ended = os.path.getmtime(ran_path(cfg, jid, day_str(d)))
+    except OSError:
+        return False
+    if datetime.datetime.fromtimestamp(ended, zone_info()).date() not in (d, d + datetime.timedelta(days=1)):
+        return first
+    return localize(fire).timestamp() <= ended
+
+
 def prior_form_done(cfg, job, ds):
-    """Switching a job between `time` and `times` must not run it twice the same day: the first slot of a `times` job counts as done when the
-    plain date key ran, and a plain job counts as done when the slot of its own time ran."""
+    """Switching a job between `time` and `times` must not run it twice the same day: a slot of a `times` job counts as done when the plain
+    date key ran and the slot's time had come when that run ended (a later slot still runs), and a plain job counts as done when the
+    slot of its own time ran."""
     try:
         jid = job["id"]
         if job.get("once"):
             return False
         if is_times(job):
             d = datetime.date.fromisoformat(ds[:10])
-            sl = slots(job, d)
-            return len(ds) > 10 and bool(sl) and sl[0][0] == ds and os.path.exists(ran_path(cfg, jid, day_str(d)))
+            return any(k == ds and date_run_covers(cfg, jid, d, f, i == 0) for i, (k, f) in enumerate(slots(job, d)))
         if len(ds) == 10:
             hh, mm = parse_time(job["time"])
             return os.path.exists(ran_path(cfg, jid, "%sT%02d%02d" % (ds, hh, mm)))
@@ -1229,7 +1450,7 @@ def sweep_stale_claim(cfg, cp, at=None):
     """Remove a claim (and its owner file) that belongs to a run that died (see `claim_stale`). True when it swept."""
     if not claim_stale(cfg, cp, at):
         return False
-    remove_claim(cp)
+    _drop_claim(cfg, cp)
     return not os.path.isdir(cp)
 
 
@@ -1265,10 +1486,16 @@ def guard_file(cfg, jid):
 
 
 # --------------------------------------------------------------------------- due logic
+def session_wait_min(cfg, job):
+    """Minutes the tick leaves a due job for a live session: grace_min for a repeating in_session job, else 0. No session is ever
+    offered a background-only job, so there is nothing to wait for."""
+    return cfg["grace_min"] if job.get("in_session") is True and not job.get("once") else 0
+
+
 def due_jobs(cfg, at=None):
     """Jobs the tick should start right now: [(id, date_key), ...].
 
-    Due means: enabled, scheduled today, past fire time + grace, still inside the catch-up window, and not
+    Due means: enabled, scheduled today, past fire time (+ grace for an in_session job), still inside the catch-up window, and not
     already ran / claimed / failed for that date, not paused, and the prompt file exists.
     """
     at = at or now()
@@ -1294,10 +1521,12 @@ def due_jobs(cfg, at=None):
                 due_slots.append((fire_dt(j, at.date()), 0, date_key(j, at)))
             else:
                 for d in (at.date() - datetime.timedelta(days=1), at.date()):
+                    if before_created(j, d, at):
+                        continue
                     for ds_, f_ in slots(j, d):
-                        due_slots.append((f_, cfg["grace_min"], ds_))
+                        due_slots.append((f_, session_wait_min(cfg, j), ds_))
             for f, grace, ds in due_slots:
-                if not (f + datetime.timedelta(minutes=grace) <= at and window_open(f, at, j)):
+                if not (reached(f, at, grace) and window_open(f, at, j)):
                     continue
                 if _due_ds(cfg, j, jid, ds, at):
                     out.append((jid, ds))
@@ -1377,9 +1606,9 @@ def job_in_fire_window(job, at):
     if job.get("once"):
         fires = [fire_dt(job, parse_once(job["once"]).date())]
     else:
-        days = (at.date() - datetime.timedelta(days=1), at.date())
+        days = [d for d in (at.date() - datetime.timedelta(days=1), at.date()) if not before_created(job, d, at)]
         fires = [f for d in days for _k, f in slots(job, d)] if is_times(job) else [fire_dt(job, d) for d in days if is_due_day(job, d)]
-    return any(f <= at and window_open(f, at, job) for f in fires)
+    return any(reached(f, at) and window_open(f, at, job) for f in fires)
 
 
 # --------------------------------------------------------------------------- claim / done
@@ -1464,15 +1693,49 @@ def _default_ds(cfg, jid):
     raise ValueError("ambiguous run: %s has live claims for %s; pass the date" % (jid, ", ".join(dates)))
 
 
+def _read_obj(path):
+    """The JSON object in a file, or {} (missing, unreadable, or something else)."""
+    try:
+        with open(path, encoding="utf-8") as fh:
+            d = json.load(fh)
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def end_claim(cfg, jid, ds, locked=False):
+    """Release a finished run's claim. When the owner changed the one-shot while the run was going, its markers are settled now (`settle_moved`).
+    The claim goes first and the registry is read after it; an edit writes the registry first and looks at the claim after it, so an edit made
+    at this very moment is seen by one of the two. Only then is the claim lock needed (`locked`: the caller holds it)."""
+    cp = claim_path(cfg, jid, ds)
+    own = _read_obj(cp + ".owner.json")
+    started = own.get("claimed_at")
+    if isinstance(started, str) and len(ds) == 10:
+        _stamp_ran(cfg, jid, ds, own.get("once"), started)
+    remove_claim(cp)
+    if "once" not in own:
+        return
+    try:
+        job = next((j for j in load_jobs(cfg) if isinstance(j, dict) and j.get("id") == jid), None)
+        if not once_moved(own["once"], job) or (job.get("once") and date_key(job, now()) != ds):
+            return          # not moved, or to another day: that day's markers were settled by the edit and are not this run's to touch
+        with contextlib.nullcontext() if locked else claim_lock(cfg, jid):
+            settle_moved(cfg, jid, own["once"], job, started=started)
+    except (OSError, ValueError) as e:
+        sys.stderr.write("chronos: could not check whether %s was moved during its run: %s\n" % (jid, e))      # the markers stay
+
+
 def release(cfg, jid, ds=None):
+    if not ID_RE.match(jid or ""):
+        raise ValueError("bad job id")
     ds = ds or _default_ds(cfg, jid)
     if not SLOT_RE.match(ds):
         raise ValueError("bad run key")
-    remove_claim(claim_path(cfg, jid, ds))
+    end_claim(cfg, jid, ds)
 
 
 def mark_done(cfg, jid, ds=None):
-    """Touch the ran-marker and release the claim."""
+    """Touch the ran-marker and release the claim. A background run that is still going keeps its claim: its script ends it, after the run."""
     if not ID_RE.match(jid or ""):
         raise ValueError("bad job id")
     ds = ds or _default_ds(cfg, jid)
@@ -1480,7 +1743,9 @@ def mark_done(cfg, jid, ds=None):
         raise ValueError("bad run key")
     os.makedirs(cfg["state_dir"], exist_ok=True)
     open(ran_path(cfg, jid, ds), "a").close()
-    release(cfg, jid, ds)
+    cp = claim_path(cfg, jid, ds)
+    if not claim_has_pid(cp) or claim_gone(cp):
+        release(cfg, jid, ds)
 
 
 # --------------------------------------------------------------------------- event runs (triggers)
@@ -1509,10 +1774,156 @@ def clear_failed_today(cfg, jid, at=None):
     return gone
 
 
+# A one-shot's run key is only its date, so its `ran-` marker alone cannot say WHICH time ran. The marker's text does (`{"once", "started"}`), and
+# when the owner moves the one-shot to a time that has not run, the marker goes but its text is kept in moved-<id>.json, by run key. So a move
+# back to a time that did run (or back to a recurring job) puts the marker back: a finished run is never forgotten, only set aside.
+def once_moved(old_once, job):
+    """Did an edit change the one-shot: its date and time, or whether the job is one at all?"""
+    return isinstance(job, dict) and (job.get("once") or None) != (old_once or None)
+
+
+def moved_path(cfg, jid):
+    return os.path.join(cfg["state_dir"], "moved-%s.json" % jid)
+
+
+def _moved_runs(cfg, jid):
+    """{run key: [{"once", "started"}]}: the finished runs whose marker was set aside."""
+    return {k: [r for r in v if isinstance(r, dict)] for k, v in _read_obj(moved_path(cfg, jid)).items() if DATE_RE.match(k) and isinstance(v, list)}
+
+
+def _write_private(path, obj):
+    tmp = "%s.tmp.%d" % (path, os.getpid())
+    with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8") as fh:
+        json.dump(obj, fh)
+    os.replace(tmp, path)
+
+
+def _mtime_iso(path):
+    return datetime.datetime.fromtimestamp(os.path.getmtime(path), datetime.timezone.utc).isoformat()
+
+
+def _stamp_ran(cfg, jid, ds, once, started=None):
+    """Write into an empty ran- marker which one-shot ran (None: a recurring job) and when it started. A marker with a text keeps it."""
+    p = ran_path(cfg, jid, ds)
+    try:
+        if os.path.getsize(p) == 0:
+            _write_private(p, {"once": once or None, "started": started or _mtime_iso(p)})
+    except OSError:
+        pass
+
+
+def _ran_run(cfg, jid, ds, old_once):
+    """The run that the ran- marker of `ds` records, or None. An empty marker (older Chronos) is the current schedule's, as old as the file."""
+    p = ran_path(cfg, jid, ds)
+    d = _read_obj(p)
+    if "started" in d:
+        return {"once": d.get("once"), "started": d["started"]}
+    try:
+        return {"once": old_once if (old_once or "")[:10] == ds else None, "started": _mtime_iso(p)}
+    except OSError:
+        return None
+
+
+def _covers(started, fire, at):
+    """Did something that started at `started` come at or after the fire time `fire`? An unreadable time counts as yes: never run twice."""
+    try:
+        return _utc(fire) <= _utc(at) and elapsed_s(fire, started) <= 0
+    except (ValueError, TypeError):
+        return True
+
+
+def _spent_by(runs, job, at):
+    """The first of `runs` that already did the one-shot `job`: it ran as this very one-shot, or it started at or after its time."""
+    fire = fire_dt(job, None)
+    return next((r for r in runs if r.get("once") == job["once"] or _covers(r.get("started"), fire, at)), None)
+
+
+def spent_after_move(cfg, jid, old_once, job, at=None):
+    """For the preview of an edit that changes the one-shot: a test of whether a run key will be spent once the edit is applied."""
+    at = at or now()
+    kept = _moved_runs(cfg, jid)
+    if job.get("once"):
+        def spent(ds):
+            run = _ran_run(cfg, jid, ds, old_once)
+            return _spent_by(kept.get(ds, []) + ([run] if run else []), job, at) is not None
+        return spent
+
+    def spent(ds):
+        if key_spent(cfg, job, ds) or ds in kept:
+            return True
+        if len(ds) == 10 or ds[:10] not in kept:
+            return False
+        return slots(job, datetime.date.fromisoformat(ds[:10]))[0][0] == ds      # the first slot counts as the date's run (prior_form_done)
+    return spent
+
+
+def settle_moved(cfg, jid, old_once, job, at=None, started=None):
+    """The one-shot of `jid` was changed from `old_once` to what `job` says: make its markers say what ran for the NEW schedule. A time that has
+    not run is freed; one that has (the owner undid a move, or picked a time before the run) is spent again, and so is a day whose run was
+    set aside when the job is recurring again. `started`: when the run that is ending now began. The caller holds the claim lock; a run that
+    is still going is left alone, and settles when its claim ends."""
+    if not once_moved(old_once, job):
+        return
+    at = at or now()
+    kept = _moved_runs(cfg, jid)
+    if old_once:
+        _stamp_ran(cfg, jid, old_once[:10], old_once)
+
+    def going(ds):
+        cp = claim_path(cfg, jid, ds)
+        return os.path.isdir(cp) and not claim_gone(cp)
+
+    if not job.get("once"):
+        for ds, runs in kept.items():
+            if runs and not going(ds) and not os.path.exists(ran_path(cfg, jid, ds)):
+                _write_private(ran_path(cfg, jid, ds), runs[-1])
+        return
+    ds, fire = date_key(job, at), fire_dt(job, None)
+    if going(ds):
+        return
+    run, runs = _ran_run(cfg, jid, ds, old_once), kept.get(ds, [])
+    if run and run not in runs:
+        runs = runs + [run]
+    by = _spent_by(runs, job, at)
+    if by is not None:
+        if run is None:
+            _write_private(ran_path(cfg, jid, ds), by)
+        return
+    if run:                 # the record first, then the marker: a crash between the two forgets nothing
+        oldest = day_str(at.date() - datetime.timedelta(days=PRUNE_DAYS))
+        _write_private(moved_path(cfg, jid), dict([(k, v) for k, v in kept.items() if k >= oldest] + [(ds, runs)]))
+        os.unlink(ran_path(cfg, jid, ds))
+    for kind in ("failed", "stalled", "usagelimit", "waitnotified"):
+        p = os.path.join(cfg["state_dir"], "%s-%s-%s" % (kind, jid, ds))
+        try:
+            if not _covers(started or _mtime_iso(p), fire, at):
+                os.unlink(p)
+        except FileNotFoundError:
+            pass
+
+
+@contextlib.contextmanager
+def moving_once(cfg, jid, old_once, job):
+    """Around the registry write of an edit: the write and the markers change together, so no claim can fall between the two."""
+    if not once_moved(old_once, job):
+        yield
+        return
+    with claim_lock(cfg, jid):
+        yield
+        try:
+            settle_moved(cfg, jid, old_once, job)
+        except (OSError, ValueError) as e:
+            sys.stderr.write("chronos: the run markers of %s could not be changed, so it may not run at its new time: %s\n" % (jid, e))
+
+
 def retire_schedule_markers(cfg, jid):
     """Before publishing a new job, remove the usage-limit rest and the run and notification markers left by an earlier use of its ID."""
     try:
         os.unlink(limit_hold_path(cfg, jid))
+    except FileNotFoundError:
+        pass
+    try:
+        os.unlink(moved_path(cfg, jid))
     except FileNotFoundError:
         pass
     try:
@@ -2219,11 +2630,13 @@ def start_run(cfg, jid, again=False):
     ds = run_now_key(job, now(), cfg)
     ran = ran_path(cfg, jid, ds)
     if os.path.exists(ran) and not again:
-        raise RunError(409, "This job already ran today. Run it again?", need_confirm=True)
+        raise RunError(409, "This job already ran %s. Run it again?" % ("today" if ds[:10] == day_str(now().date()) else "for " + ds), need_confirm=True)
     os.makedirs(cfg["state_dir"], exist_ok=True)
     os.makedirs(cfg["logs_dir"], exist_ok=True)
     cp = claim_path(cfg, jid, ds)
     with claim_lock(cfg, jid):
+        if run_now_blocked(cfg, jid):
+            raise RunError(409, "This job is already running (claim held).", running=True)
         sweep_stale_claim(cfg, cp)
         sweep_dead_claims(cfg, jid)
         if other_run_live(cfg, job, ds):
@@ -2306,9 +2719,10 @@ def approved_path(cfg, jid):
 
 
 def read_approved(cfg, jid):
-    """The approved record {content_hash, prompt, guard, permissions, allowed_tools, approved_at, via}, or None (missing or unreadable).
+    """The approved record {content_hash, prompt, guard, permissions, allowed_tools, triggers_count, approved_at, via}, or None (missing or unreadable).
     `permissions` (command | restricted | full) and `allowed_tools` (a list of strings) are the mode and tools as approved. A record written
-    before they were kept has neither, and one with a malformed pair loses both: absent means "the approved tools are unknown", never "unchanged"."""
+    before they were kept has neither, and one with a malformed pair loses both: absent means "the approved tools are unknown", never "unchanged".
+    `triggers_count` (a whole number over 0) is how many event triggers the approved job had; absent means none, or unknown."""
     try:
         with open(approved_path(cfg, jid), encoding="utf-8") as fh:
             d = json.load(fh)
@@ -2320,6 +2734,9 @@ def read_approved(cfg, jid):
     if d.get("permissions") not in ("command", "restricted", "full") or not (isinstance(tools, list) and all(isinstance(t, str) for t in tools)):
         d.pop("permissions", None)
         d.pop("allowed_tools", None)
+    n = d.get("triggers_count")
+    if type(n) is not int or n < 1:
+        d.pop("triggers_count", None)
     return d
 
 
@@ -2437,12 +2854,12 @@ def day_state(cfg, job, d, at=None):
     if job.get("once"):
         if parse_once(job["once"]).date() != d:
             return "not_due"
-    elif not is_due_day(job, d) or d > at.date():
+    elif not is_due_day(job, d) or d > at.date() or before_created(job, d, at):
         return "not_due"
     if is_held(cfg, job):
         return "held"
     f = fire_dt(job, d)
-    if at < f:
+    if not reached(f, at):
         return "pending"
     if window_open(f, at, job):
         return "waiting"
@@ -2471,9 +2888,9 @@ def slot_state(cfg, job, d, ds, f, at):
         return "stalled"
     if os.path.isdir(claim_path(cfg, jid, ds)) and not claim_abandoned(cfg, claim_path(cfg, jid, ds), at):
         return "running"
-    if job.get("enabled") is not True or not clock_on(job) or d > at.date():
+    if job.get("enabled") is not True or not clock_on(job) or d > at.date() or before_created(job, d, at):
         return "not_due"
-    if at < f:
+    if not reached(f, at):
         st = "pending"
     elif window_open(f, at, job):
         st = "waiting"
@@ -2532,6 +2949,88 @@ def current_day(cfg, job, at=None):
         if ys in ("waiting", "running"):
             return y, ys
     return at.date(), day_state(cfg, job, at.date(), at)
+
+
+MISS_LOOKBACK_DAYS = 2           # an older miss is history, not news
+
+
+def last_miss(cfg, job, at=None):
+    """The job's latest miss, {"ds": run key, "quiet": bool}, or None. Today's when `today` reads missed; otherwise that of its last
+    scheduled day BEFORE today, which `current_day` no longer shows by the time a late window (or one the Mac slept through) has closed.
+    `quiet`: nobody expected that run (see `_not_expected`)."""
+    at = at or now()
+    if job.get("enabled") is not True or not clock_on(job):
+        return None
+    several = is_times(job) and not job.get("once")
+    if several:
+        ds, _d, f, state = current_slot(cfg, job, at)
+    else:
+        d, state = current_day(cfg, job, at)
+        ds, f = next(iter(slots(job, d)), (None, None))
+    if state == "missed":
+        return {"ds": ds, "quiet": _not_expected(cfg, job, _window_end_utc(f, job), at)}
+    for back in range(1, MISS_LOOKBACK_DAYS + 1):
+        d = at.date() - datetime.timedelta(days=back)
+        day = slots(job, d)
+        if not day:
+            continue
+        ds, f = day[-1]                  # the day of a job with `times` is told by its last slot
+        state = slot_state(cfg, job, d, ds, f, at) if several else day_state(cfg, job, d, at)
+        if state == "held" and not window_open(f, at, job):
+            state = _closed_without_running(cfg, job["id"], ds)          # held or not, nothing can run it now
+        if state != "missed":
+            return None
+        end = _window_end_utc(f, job)
+        if several:
+            end = _missed_until(cfg, job, d, ds, end, at)
+        return None if end is None else {"ds": ds, "quiet": _not_expected(cfg, job, end, at)}
+    return None
+
+
+def _missed_until(cfg, job, d, ds, end, at):
+    """When the last window closed that could have done the missed slot `ds` of date `d` (its own closes at `end`), or None when a later slot
+    covers it. A slot that starts while the window is open takes it over, so it covers the miss if it ran, failed or stalled, runs, or can
+    still run. If it was missed too it covers nothing, and the slot that took IT over is asked."""
+    while d <= at.date():
+        for k, f in slots(job, d):
+            if k <= ds or f > at:
+                continue
+            if localize(f).astimezone(datetime.timezone.utc) >= end:
+                return end
+            if slot_state(cfg, job, d, k, f, at) != "missed":
+                return None
+            end = max(end, _window_end_utc(f, job))
+        d += datetime.timedelta(days=1)
+    return end
+
+
+def _not_expected(cfg, job, end, at):
+    """True when nobody expected the run whose window closed at `end` (UTC): the job was made or changed since, was paused then, or is or
+    was held for the owner's approval. Its state now does not say: it may have been resumed or approved a minute ago."""
+    try:
+        if _aware_utc(job.get("updated") or job.get("created")) >= end:
+            return True
+    except (ValueError, TypeError, AttributeError):
+        pass
+    if was_paused(cfg, job["id"], end):
+        return True
+    if not cfg.get("approval_required"):
+        return False
+    if is_held(cfg, job):
+        return True
+    try:
+        if _aware_utc(read_approved(cfg, job["id"])["approved_at"]) >= end:
+            return True
+    except (ValueError, TypeError, KeyError, AttributeError):
+        pass
+    # held, then put back as it was approved: only the file's own time tells. A time still to come is a wrong clock and tells nothing.
+    for p in (prompt_file(cfg, job["id"]), guard_file(cfg, job["id"])):
+        try:
+            if end <= datetime.datetime.fromtimestamp(os.path.getmtime(p), datetime.timezone.utc) <= localize(at).astimezone(datetime.timezone.utc):
+                return True
+        except OSError:
+            continue
+    return False
 
 
 def session_eligible(cfg, job):

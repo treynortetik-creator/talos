@@ -28,7 +28,10 @@ export function VoiceSettingsSection({ readOnly }: SettingsSectionProps) {
   )
 }
 
-/** Whether a reply is also spoken (`voice_notes.reply_with_voice`). Saves at once. The words say what each choice really does. */
+/**
+ * Whether a reply also comes with audio (`voice_notes.reply_with_voice`). Saves at once. The words say what each choice really
+ * does: outside Driving mode the audio waits for a tap, so nothing here may promise speech that starts by itself.
+ */
 function SpokenReplies({ readOnly }: { readOnly: boolean }) {
   const client = useTalosClient()
   const saved = useTalos((s) => spokenRepliesChoice(s.config?.voice_notes.reply_with_voice))
@@ -62,10 +65,12 @@ function SpokenReplies({ readOnly }: { readOnly: boolean }) {
         ))}
       </select>
       <p className="m-0 text-sm text-text-2">
-        When a reply is spoken, your Mac reads it with its speech command. Always still sends text if your Mac has no
-        speech command set. Never is overridden by Driving mode, which speaks every reply until it ends. Replies that
-        come with a spoken version always include audio.
+        Always: every reply comes with audio you can play. The text still comes if your Mac can't make it.
       </p>
+      <p className="m-0 text-sm text-text-2">
+        Never: replies come as text. Driving mode still reads every reply to you until it ends.
+      </p>
+      <p className="m-0 text-sm text-text-2">Replies that come with a spoken version always include audio.</p>
       {error && (
         <p role="alert" className="m-0 text-sm text-danger">
           {error}

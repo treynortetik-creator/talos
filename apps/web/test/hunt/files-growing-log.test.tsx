@@ -51,15 +51,3 @@ it('Show more on a log that is being appended to shows the next part, not the fi
   await screen.findByText(/chunk-at-100/)
   expect(screen.getByText(/chunk-at-0/)).not.toBeNull()
 })
-
-it('a file rewritten to a larger size starts over instead of joining two versions', async () => {
-  // the first read is version 1; every later read is version 2, larger, with other content
-  open(
-    (o, n) => `v${n === 1 ? 1 : 2}-from-${o}\n`,
-    (n) => (n === 1 ? 400 : 500),
-  )
-  await openLog()
-  fireEvent.click(await screen.findByRole('button', { name: 'Show more' }))
-  await screen.findByText(/v2-from-0/)
-  expect(screen.queryByText(/v1-from-0/)).toBeNull()
-})

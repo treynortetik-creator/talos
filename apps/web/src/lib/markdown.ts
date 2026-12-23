@@ -1,5 +1,6 @@
 // Markdown for agent and owner text only (spec 5.4): markdown-it {html:false, linkify:true} -> DOMPurify; links are
 // http/https/mailto, open outside the app through `platform.openExternal` and carry rel="noopener noreferrer".
+// In an answer (`appLinks`) a link to one of Talos's own pages (appLink.ts) is marked for the app to open in place.
 // Hook-origin text never comes through here (it renders as plain text).
 //
 // Task lists (`- [x] done`) render as a glyph and the text, never an <input>. Math (`$x^2$`, `$$...$$`) renders as MathML
@@ -8,6 +9,7 @@
 import DOMPurify, { type Config } from 'dompurify'
 import MarkdownIt from 'markdown-it'
 import type * as TemmlModule from 'temml'
+import { parseAppLink } from './appLink.ts'
 import shortcodes from './emoji-shortcodes.json' with { type: 'json' }
 import { type FileRef, parseFileRef } from './fileRef.ts'
 
@@ -94,9 +96,17 @@ function loadTemml(): void {
 
 const escapeHtml = (s: string) => md.utils.escapeHtml(s)
 
-/** Each formula sits in its own box that scrolls sideways: WebKit lets a wide <math> push the whole timeline, and `overflow` on <math> itself is ignored there. */
-const boxed = (html: string, display: boolean) =>
-  `<span class="md-math${display ? ' md-math-display' : ''}">${html}</span>`
+const dollars = (tex: string, display: boolean) => (display ? `$$${tex}$$` : `$${tex}$`)
+
+/** Each formula sits in its own box that scrolls sideways: WebKit lets a wide <math> push the whole timeline, and `overflow` on <math> itself is ignored there. `data-tex` is what was written, for copying a table (`writtenTex` reads it). It is percent-encoded because DOMPurify drops an attribute whose value has `]>`, `-->` or `</style` in it. */
+const boxed = (html: string, tex: string, display: boolean) =>
+  `<span class="md-math${display ? ' md-math-display' : ''}" data-tex="${encodeURIComponent(dollars(tex, display))}">${html}</span>`
+
+/** The source of a drawn formula, dollars included, or null when `element` is not one. */
+export function writtenTex(element: Element): string | null {
+  const encoded = element.getAttribute('data-tex')
+  return encoded === null ? null : decodeURIComponent(encoded)
+}
 
 function renderTex(tex: string, display: boolean): string {
   if (tex.length > MAX_TEX) return source(tex, display)
@@ -114,6 +124,7 @@ function renderTex(tex: string, display: boolean): string {
         maxExpand: 200,
         maxSize: [20, 20],
       }),
+      tex,
       display,
     )
   } catch {
@@ -122,7 +133,7 @@ function renderTex(tex: string, display: boolean): string {
 }
 
 const source = (tex: string, display: boolean) =>
-  `<code class="md-math-src${display ? ' md-math-block' : ''}">${escapeHtml(display ? `$$${tex}$$` : `$${tex}$`)}</code>`
+  `<code class="md-math-src${display ? ' md-math-block' : ''}">${escapeHtml(dollars(tex, display))}</code>`
 
 /** `$...$` and `$$...$$` inside a paragraph. Pandoc's rules, tightened: no space just inside the `$`, and no letter or digit right after the closing one, so "$5 and $10" is money and "$HOME/$USER" is a path. */
 md.inline.ruler.after('escape', 'math_inline', (state, silent) => {
@@ -391,11 +402,11 @@ const SANITIZE: Config = {
     'span',
     ...MATHML_TAGS,
   ],
-  ALLOWED_ATTR: ['href', 'title', 'target', 'rel', 'class', 'style', ...MATHML_ATTRS],
+  ALLOWED_ATTR: ['href', 'title', 'target', 'rel', 'class', 'style', 'data-tex', ...MATHML_ATTRS],
   // MathML attributes hold lengths, keywords and booleans, never URLs: without this DOMPurify tests each value against the
   // link pattern below and drops `display="block"` and the like.
-  ADD_URI_SAFE_ATTR: [...MATHML_ATTRS, 'style'],
-  // markdown-it emits no data-* attributes; none are wanted from anywhere else either.
+  ADD_URI_SAFE_ATTR: [...MATHML_ATTRS, 'style', 'data-tex'],
+  // `data-tex` above is the one data-* attribute we write; none are wanted from anywhere else.
   ALLOW_DATA_ATTR: false,
   ALLOWED_URI_REGEXP: /^(?:https?:|mailto:)/i,
   RETURN_DOM_FRAGMENT: false,
@@ -405,6 +416,8 @@ const SANITIZE: Config = {
 export type MdImages = ReadonlyMap<string, string>
 // Set only for the duration of one synchronous `renderMarkdown(source, { images })` call.
 let activeImages: MdImages | null = null
+// The same, for one `renderMarkdown(source, { appLinks: true })` call.
+let activeAppLinks = false
 
 /** The sibling URL a relative image `src` names: a bare file name (optionally `./name`), never a path, a scheme or `..`. */
 export function resolveSiblingImage(images: MdImages, src: string): string | undefined {
@@ -452,6 +465,8 @@ function hookOnce() {
     if (node.tagName !== 'A') return
     const ref = parseFileRef(node.getAttribute('href') ?? '')
     if (ref) fileRefs.set(node, ref)
+    const page = activeAppLinks ? parseAppLink(node.getAttribute('href') ?? '') : null
+    if (page) appPages.set(node, page)
   })
   DOMPurify.addHook('afterSanitizeAttributes', (node) => {
     // `href` is only a link on <a>. MathML elements take one too, and a formula must never become a link.
@@ -485,6 +500,12 @@ function hookOnce() {
           node.setAttribute('role', 'link')
           node.setAttribute('tabindex', '0')
         }
+        const page = appPages.get(node)
+        if (page) {
+          node.setAttribute('data-md-page', page)
+          node.setAttribute('role', 'link')
+          node.setAttribute('tabindex', '0')
+        }
         return
       }
       node.setAttribute('target', '_blank')
@@ -494,6 +515,7 @@ function hookOnce() {
 }
 
 const fileRefs = new WeakMap<Element, FileRef>()
+const appPages = new WeakMap<Element, string>()
 
 /** The allow-list pass on its own, for tests that feed it hostile HTML directly. */
 export function sanitizeMarkdownHtml(html: string): string {
@@ -511,16 +533,18 @@ const SANITIZE_DOC: Config = {
 
 /**
  * Renders markdown to sanitized HTML. Safe to hand to `dangerouslySetInnerHTML`. With `images` (a .md attachment's sibling
- * attachments) a relative image shows that attachment; every other image stays a link chip.
+ * attachments) a relative image shows that attachment; every other image stays a link chip. With `appLinks` (an agent's answer)
+ * a link to one of Talos's own pages can be opened; anywhere else, such as a file's text, it stays plain text.
  */
-export function renderMarkdown(source: string, opts?: { images?: MdImages }): string {
-  if (!opts?.images) return sanitizeMarkdownHtml(md.render(source))
+export function renderMarkdown(source: string, opts?: { images?: MdImages; appLinks?: boolean }): string {
   hookOnce()
-  activeImages = opts.images
+  activeImages = opts?.images ?? null
+  activeAppLinks = opts?.appLinks ?? false
   try {
-    return String(DOMPurify.sanitize(md.render(source), SANITIZE_DOC))
+    return String(DOMPurify.sanitize(md.render(source), activeImages ? SANITIZE_DOC : SANITIZE))
   } finally {
     activeImages = null
+    activeAppLinks = false
   }
 }
 

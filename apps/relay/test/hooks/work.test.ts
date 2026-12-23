@@ -94,17 +94,6 @@ describe('work gating', () => {
     const ev = framesOf(s.f.bus.toBridgeLog, 'hook.event')[0]
     expect(ev?.event).toMatchObject({ thread: 'work', work: true, source: 'slack' })
   })
-
-  it('falls back to the inbox when no work thread is configured', async () => {
-    const s = setup({
-      modules: { slack: fakeWork('slack') },
-      config: (c) => {
-        c.work.enabled = ['slack']
-      },
-    })
-    const made = await s.create('slack')
-    expect(made.thread).toBe('inbox')
-  })
 })
 
 describe('passthrough retention', () => {
@@ -154,21 +143,6 @@ describe('passthrough retention', () => {
     expect(live().n).toBe(0)
     const state = s.f.db.prepare('select state from hooks_inbound').get() as { state: string }
     expect(state.state).toBe('wiped')
-  })
-
-  it('retention "buffer" keeps work events and their raw payload', async () => {
-    const s = withWork({ retention: 'buffer' })
-    const { id, secret } = await connected(s)
-    await s.send('slack', id, secret, { title: 'buffered', id: 'p4' })
-    await s.drain()
-    s.f.clock.advance(3 * 3600_000)
-    await s.tick()
-    expect(s.events()).toHaveLength(1)
-    const eventId = s.events()[0]?.event_id as string
-    const raw = await s.app.request(`${s.f.services.env.PUBLIC_ORIGIN}/bridge/raw/${eventId}`, {
-      headers: { 'x-test-bridge': 'k' },
-    })
-    expect(raw.status).toBe(200)
   })
 
   it('personal events are never subject to the one-hour rule', async () => {

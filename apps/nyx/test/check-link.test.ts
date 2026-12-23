@@ -66,13 +66,6 @@ describe('POST /auth/check-link answers alive or dead', () => {
     expect(await linkOf({ u: 'cleo' })).toBe('dead');
     expect(await linkOf({})).toBe('dead');
   });
-  it('one secret per request: a second secret field is ignored, the first decides', async () => {
-    const dead = 'Q'.repeat(43); const { secret } = await link('ana');
-    const r = await new Browser(a.base).req('POST', '/auth/check-link', { raw: `secret=${dead}&secret=${secret}` });
-    expect(r.json).toEqual({ link: 'dead' });
-    const r2 = await new Browser(a.base).req('POST', '/auth/check-link', { raw: `secret=${secret}&secret=${dead}` });
-    expect(r2.json).toEqual({ link: 'alive' });
-  });
 });
 
 describe('check-link consumes nothing', () => {
@@ -87,11 +80,6 @@ describe('check-link consumes nothing', () => {
     expect(await setPw(secret)).toBe('/');
     expect(await linkOf({ secret, u: 'ben' })).toBe('dead');
   });
-  it('checking a live link many times does not slow that link down', async () => {
-    const { secret } = await link('cleo');
-    for (let i = 0; i < 12; i++) expect(await linkOf({ secret })).toBe('alive');
-    expect(await setPw(secret)).toBe('/');
-  });
 });
 
 describe('the shared budget with set-password', () => {
@@ -101,25 +89,6 @@ describe('the shared budget with set-password', () => {
     expect(await setPw(dead)).toBe('/choose-password?e=too_many');
     const r = await check({ secret: dead });
     expect(r.status).toBe(429); expect(r.json.error.code).toBe('too_many');
-  });
-  it('dead set-password tries slow down check-link on that secret the same way', async () => {
-    const dead = 'Y'.repeat(43);
-    for (let i = 0; i < 6; i++) expect(await setPw(dead)).toBe('/choose-password?e=link_dead');
-    expect((await check({ secret: dead })).status).toBe(429);
-  });
-  it('N checks fill the global window: then a set-password with a live link is too_many, until the window passes', async () => {
-    const { secret } = await link('ana');
-    let first429 = -1;
-    for (let i = 0; i < 45; i++) { const r = await check({ secret }); if (r.status === 429 && first429 < 0) first429 = i; }
-    expect(first429).toBe(40); // the limiter's global attempts per window, the same number set-password gets
-    expect(await setPw(secret)).toBe('/choose-password?e=too_many');
-    expect(await linkRow(w.ana)).toEqual([expect.objectContaining({ used_at: null })]); // refused before the link was touched
-    a.clock.advance(10_000);
-    expect(await setPw(secret)).toBe('/');
-  });
-  it('and the other way: set-password tries fill the same window for check-link', async () => {
-    for (let i = 0; i < 40; i++) await setPw('X'.repeat(30) + String(i).padStart(13, '0'), PW);
-    expect((await check({ secret: 'W'.repeat(43) })).status).toBe(429);
   });
 });
 

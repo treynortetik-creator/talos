@@ -187,12 +187,14 @@ export function createQuery(d: QueryDeps) {
 
   function candidates(plan: QueryPlan, f: Filters, order: 'bm' | 'ord', after: number | null, limit: number): Cand[] {
     const fs = filterSql(f)
-    // without a word in the index there is nothing to rank by: the newest come first
-    const bm = plan.match === null ? '-1.0' : `bm25(msg_fts_v2, ${BM25_WEIGHTS})`
+    // Without a word in the index there is nothing to rank by: the newest come first. Newest needs no score at all, and
+    // `rowid DESC` is the order the index is read in, so it stops at the limit. Scoring there (or sorting by m.ord) would
+    // visit every match, and a common word matches most of a long history.
+    const bm = order === 'ord' || plan.match === null ? '-1.0' : `bm25(msg_fts_v2, ${BM25_WEIGHTS})`
     const sql = `SELECT msg_fts_v2.rowid AS ord, ${bm} AS bm, m.created_at AS created_at
       FROM msg_fts_v2 JOIN messages m ON m.ord = msg_fts_v2.rowid
-      WHERE ${plan.where}${fs.sql}${after !== null ? ' AND m.ord < ?' : ''}
-      ORDER BY ${order === 'bm' ? 'bm ASC, julianday(m.created_at) DESC, m.ord DESC' : 'm.ord DESC'} LIMIT ?`
+      WHERE ${plan.where}${fs.sql}${after !== null ? ' AND msg_fts_v2.rowid < ?' : ''}
+      ORDER BY ${order === 'bm' ? 'bm ASC, julianday(m.created_at) DESC, m.ord DESC' : 'msg_fts_v2.rowid DESC'} LIMIT ?`
     const args: Array<string | number> = [...plan.args, ...fs.args, ...(after !== null ? [after] : []), limit]
     return db.query(sql).all(...args) as Cand[]
   }

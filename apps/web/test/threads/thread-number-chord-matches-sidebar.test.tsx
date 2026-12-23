@@ -7,7 +7,6 @@ import type { ThreadT } from '@talos-app/protocol'
 import { screen } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { type ActionCtx, runAction } from '../../src/features/palette/actions.ts'
-import { buildItems } from '../../src/features/palette/items.ts'
 import { Sidebar } from '../../src/features/threads/Nav.tsx'
 import { useVisibleThreads } from '../../src/features/threads/useThreads.ts'
 import { DEFAULT_KEYMAP } from '../../src/lib/keymap.ts'
@@ -51,34 +50,5 @@ describe('thread number chords', () => {
     expect(entry).toBeTruthy()
     if (entry) runAction(entry.act, ctx)
     expect(nav).toHaveBeenCalledWith('/t/work')
-  })
-
-  it('the palette shows the same chord for a thread as the sidebar announces', async () => {
-    const client = setup({ cards: [] })
-    client.store.setState((s) => ({ ...s, threads: [...s.threads, work] }))
-    renderWith(
-      <>
-        <Sidebar />
-        <Probe />
-      </>,
-      client,
-    )
-    const row = await screen.findByRole('link', { name: /Work/ })
-    const announced = /Ctrl\+\d/.exec(row.textContent ?? '')?.[0]
-    const items = buildItems({
-      mode: 'palette',
-      query: '',
-      keymap: DEFAULT_KEYMAP,
-      macApp: false,
-      mac: false,
-      showKeys: true,
-      threads: visible.map((t) => ({ id: t.id, name: t.name })),
-      cards: [],
-      currentThreadId: null,
-      commands: [],
-      hasSession: false,
-      hasSidebar: true,
-    })
-    expect(items.find((i) => i.id === 'thread-work')?.shortcut).toBe(announced)
   })
 })

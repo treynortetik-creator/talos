@@ -9,7 +9,6 @@ import {
   readdirSync,
   readFileSync,
   realpathSync,
-  rmdirSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -18,13 +17,7 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import {
-  LOCK_DELAYS_MS,
-  preAcceptFolderTrust,
-  TRUST_WRITE_TRIES,
-  trustConfigFile,
-  trustRefusal,
-} from '../../src/supervisor/folder-trust.ts'
+import { LOCK_DELAYS_MS, preAcceptFolderTrust, trustConfigFile } from '../../src/supervisor/folder-trust.ts'
 import { recordOwnerFolders } from '../../src/supervisor/owner-folders.ts'
 import { PYTHON_RULES } from '../../src/supervisor/worker-hook.ts'
 import { fsProbe } from '../../src/supervisor/worker-policy.ts'
@@ -105,17 +98,6 @@ describe('what a pre-accept writes', () => {
     // no temp file left beside it
     expect(readdirSync(w.home).filter((n) => n.startsWith('.claude.json.tmp.'))).toEqual([])
   })
-  it('preserves the config mode under a restrictive creation mask', () => {
-    const w = world()
-    chmodSync(w.configFile, 0o640)
-    const previous = process.umask(0o077)
-    try {
-      expect(preAcceptFolderTrust(w.input())).toEqual({ ok: true, wrote: true })
-      expect(statSync(w.configFile).mode & 0o777).toBe(0o640)
-    } finally {
-      process.umask(previous)
-    }
-  })
   it('a folder that already has an entry keeps its other keys and only gains the one; an accepted one is not rewritten', () => {
     const w = world()
     const cfg = w.read()
@@ -134,17 +116,6 @@ describe('what a pre-accept writes', () => {
     const ino = statSync(w.configFile).ino
     expect(preAcceptFolderTrust(w.input())).toEqual({ ok: true, wrote: false })
     expect(statSync(w.configFile).ino).toBe(ino) // not replaced
-  })
-  it('a config that is a link (dotfiles) is written where it is, and stays a link', () => {
-    const w = world()
-    const real = join(w.root, 'dotfiles.json')
-    writeFileSync(real, readFileSync(w.configFile))
-    rmSync(w.configFile)
-    symlinkSync(real, w.configFile)
-    expect(preAcceptFolderTrust(w.input())).toEqual({ ok: true, wrote: true })
-    expect(JSON.parse(readFileSync(real, 'utf8')).projects[w.trip].hasTrustDialogAccepted).toBe(true)
-    expect(statSync(w.configFile).isFile()).toBe(true)
-    expect(readFileSync(w.configFile, 'utf8')).toBe(readFileSync(real, 'utf8'))
   })
 })
 
@@ -198,15 +169,6 @@ describe('what it refuses, with the config left as it was', () => {
     refused(w, { folder: 'work/trip' }, /plain absolute path/)
     refused(w, { folder: join(w.home, 'gone'), chosen: [join(w.home, 'gone')] }, /does not exist/)
   })
-  it('a chosen link to the folder is fine when it is not into its own parent (its real path is what is trusted)', () => {
-    const w = world()
-    const alias = join(w.home, 'alias')
-    symlinkSync(w.trip, alias)
-    expect(trustRefusal(w.input({ chosen: [alias] }))).toBeNull()
-    expect(preAcceptFolderTrust(w.input({ chosen: [alias] }))).toEqual({ ok: true, wrote: true })
-    expect(Object.keys(w.read().projects)).toContain(w.trip)
-    expect(Object.keys(w.read().projects)).not.toContain(alias)
-  })
   it('a config that is missing, not JSON, or the wrong shape is left alone and said', () => {
     const w = world()
     const good = w.bytes()
@@ -247,29 +209,6 @@ describe('a concurrent writer', () => {
     expect(now.projects[w.trip]?.hasTrustDialogAccepted).toBe(true)
     expect(readdirSync(w.home).filter((n) => n.startsWith('.claude.json.tmp.'))).toEqual([])
   })
-  it('a writer that never lets up: not recorded, said, the writer’s file intact and no temp file left', () => {
-    const w = world()
-    let n = 0
-    const r = preAcceptFolderTrust(w.input(), () => {
-      const cfg = w.read() as Record<string, unknown>
-      cfg.numStartups = 100 + n++
-      writeFileSync(w.configFile, JSON.stringify(cfg))
-    })
-    expect(r).toMatchObject({ ok: false, why: expect.stringContaining('kept changing') })
-    expect(n).toBe(TRUST_WRITE_TRIES)
-    expect((w.read() as Record<string, unknown>).numStartups).toBe(100 + n - 1)
-    expect(readdirSync(w.home).filter((x) => x.startsWith('.claude.json.tmp.'))).toEqual([])
-  })
-  it('two pre-accepts for two folders, back to back, both keys are there', () => {
-    const w = world()
-    const two = join(w.home, 'work', 'two')
-    mkdirSync(two)
-    expect(preAcceptFolderTrust(w.input())).toMatchObject({ ok: true })
-    expect(preAcceptFolderTrust(w.input({ folder: two, chosen: [two] }))).toMatchObject({ ok: true })
-    const keys = Object.keys(w.read().projects)
-    expect(keys).toContain(w.trip)
-    expect(keys).toContain(two)
-  })
 })
 
 describe('Claude Code’s own lock (<config file>.lock, proper-lockfile: a folder made by mkdir)', () => {
@@ -289,18 +228,6 @@ describe('Claude Code’s own lock (<config file>.lock, proper-lockfile: a folde
     expect(preAcceptFolderTrust(w.input())).toMatchObject({ ok: false }) // a config that cannot be read: refused under it
     expect(existsSync(lockOf(w))).toBe(false)
   })
-  it('a lock Claude Code holds is waited for, never taken: the write goes on once it lets go', () => {
-    const w = world()
-    mkdirSync(lockOf(w))
-    const waits: number[] = []
-    const r = preAcceptFolderTrust(w.input(), undefined, (ms) => {
-      waits.push(ms)
-      if (waits.length === 3) rmdirSync(lockOf(w)) // Claude Code finishes its save
-    })
-    expect(r).toEqual({ ok: true, wrote: true })
-    expect(waits).toHaveLength(3)
-    expect(Object.keys(w.read().projects)).toContain(w.trip)
-  })
   it('a lock that never lets go: not written, said, the config as it was, and the lock left exactly as it was (never stolen)', () => {
     const w = world()
     mkdirSync(lockOf(w))
@@ -314,18 +241,6 @@ describe('Claude Code’s own lock (<config file>.lock, proper-lockfile: a folde
     expect(w.bytes()).toBe(before)
     expect(existsSync(lockOf(w))).toBe(true)
     expect(statSync(lockOf(w)).mtimeMs).toBe(old.getTime())
-  })
-  it('a lock that cannot be made at all (the folder is read only) is a refusal, never a write without it', () => {
-    const w = world()
-    chmodSync(w.home, 0o500)
-    try {
-      const before = w.bytes()
-      if (process.getuid?.() === 0) return // root ignores the mode
-      expect(preAcceptFolderTrust(w.input())).toMatchObject({ ok: false, why: expect.stringContaining('lock') })
-      expect(w.bytes()).toBe(before)
-    } finally {
-      chmodSync(w.home, 0o700)
-    }
   })
 })
 

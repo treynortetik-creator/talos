@@ -6,7 +6,7 @@
 import { createHash } from 'node:crypto'
 import { readFileSync, rmSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { jcs } from '@talos-app/protocol'
+import { jcs, SETTINGS_PLACES } from '@talos-app/protocol'
 import { writeFileAtomic, writeJsonAtomic } from './fsutil.ts'
 
 export type WatchedFile = 'config' | 'devices'
@@ -213,7 +213,7 @@ const entryOf = (cur: ReturnType<typeof securityState>, hist: string[]): Entry =
   ...(cur.meta ? { meta: cur.meta } : {}),
 })
 
-const WHAT_TO_DO = "If that wasn't you, revoke it in Settings › Account & devices."
+const WHAT_TO_DO = `If that wasn't you, revoke it in Settings › ${SETTINGS_PLACES.devices[0]}.`
 
 /** One notice per device added, removed, revoked or given a new key. Label and id only, never a key. */
 function deviceNotices(was: Entry, now: Entry): string[] {

@@ -7,6 +7,7 @@ import { useTalos, useTalosClient } from '../../../lib/client.ts'
 import { cn } from '../../../ui/cn.ts'
 import { Switch } from '../../../ui/index.ts'
 import { Link } from '../../../ui/link.tsx'
+import { onHold } from '../logic.ts'
 import { CAPS, refusalWords, TONE, useSchedTime } from '../shared.tsx'
 import { heartbeatView, rowOutcome } from './logic.ts'
 
@@ -17,19 +18,24 @@ function HeartbeatRow({ s, onNotice }: { s: ScheduleT; onNotice: (t: string) => 
   const [busy, setBusy] = useState(false)
   const view = heartbeatView(s)
   const pausedAll = snap?.health.paused_all ?? false
+  const held = onHold(s, snap?.health ?? null)
   const o =
     view?.kind === 'problem'
-      ? { key: 'failed', word: "Can't be read", tone: 'danger' as const }
-      : rowOutcome(s, pausedAll)
+      ? {
+          key: 'failed',
+          word: held ? "Can't be read. On hold: review the change" : "Can't be read",
+          tone: 'danger' as const,
+        }
+      : rowOutcome(s, pausedAll, held)
   const cap = view?.kind === 'config' ? view.config.wake_cap_per_day : null
   const sub = [
     s.when_text,
-    s.enabled && !s.paused && !pausedAll && s.next_run ? `next ${t.when(s.next_run)}` : null,
+    s.enabled && !s.paused && !pausedAll && !held && s.next_run ? `next ${t.when(s.next_run)}` : null,
     cap !== null ? `up to ${cap} ${cap === 1 ? 'wake' : 'wakes'} a day` : null,
   ]
     .filter(Boolean)
     .join(' · ')
-  const canPause = s.enabled && !pausedAll && s.today !== 'held' && t.macOnline
+  const canPause = t.macOnline
   const toggle = async () => {
     setBusy(true)
     try {
@@ -62,7 +68,7 @@ function HeartbeatRow({ s, onNotice }: { s: ScheduleT; onNotice: (t: string) => 
         </span>
         <span className="line-clamp-2 text-sm text-text-2">{sub}</span>
       </Link>
-      {s.enabled && !pausedAll ? (
+      {s.enabled && !pausedAll && !held ? (
         <Switch
           aria-label={`${s.name} runs on schedule`}
           checked={!s.paused}

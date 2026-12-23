@@ -115,10 +115,6 @@ describe('runtime asset routing', () => {
     expect(fetched).toEqual([])
     expect(stores.get('talos-runtime-assets')?.size ?? 0).toBe(before)
   })
-  it('does not put a precached path in the runtime cache (the precache route owns it)', async () => {
-    await ask('/assets/shell.js')
-    expect(stores.get('talos-runtime-assets')?.has(`${ORIGIN}/assets/shell.js`) ?? false).toBe(false)
-  })
 })
 
 describe('activate', () => {

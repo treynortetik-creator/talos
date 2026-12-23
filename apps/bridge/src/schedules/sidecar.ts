@@ -32,14 +32,16 @@ export type Offer = {
    * older bridge wrote, which reads as "still offered", the old behaviour.
    */
   released?: { at: number; why: string }
-  /** How many offers of this job and slot have ended in SKIP so far, this one included. Caps the re-offers. */
+  /** How many offers of this job and slot were given back so far (a SKIP or a failed try), this one included. Caps the re-offers. */
   skips?: number
+  /** How many of those were tries that failed (a refused send, a claim that threw), not SKIPs: the count the owner is told. */
+  fails?: number
   /** When its approved text changed and a new offer was made in its place: this run id starts nothing any more (#1616). */
   replaced?: number
   /** The owner was told this run did not start (every send threw): a session that did receive it must not claim it later. */
   given_up?: boolean
 }
-/** After this many SKIPs of one job and slot the runner stops offering it: a job that always skips must not ask once a minute. */
+/** After this many given-back offers of one job and slot the runner stops offering it: a job that always skips must not ask once a minute. */
 export const MAX_SKIPS_PER_SLOT = 3
 export type Inflight = {
   id: string
@@ -47,6 +49,8 @@ export type Inflight = {
   fire_at: string | null
   instance: string
   claimed_at: number
+  /** How much of the time since `claimed_at` the Mac was asleep: it does not count towards the run's time-out (run-sleep.ts). */
+  asleep_ms?: number
   /** Set when the run was closed (finished, timed out, or ended by a restart); kept so a late done can still be answered. */
   closed?: string
 }
@@ -269,9 +273,13 @@ export class Sidecar {
     })
   }
 
-  /** The clock offer for (id, ds), if any. */
-  offerFor(id: string, ds: string): Offer | undefined {
-    return this.data.offers[`${id}|${ds}`]
+  /**
+   * The clock offer for (id, ds), if any. With `fireAt`, only one made for that fire time: a job moved to a later time the
+   * same day keeps its `ds`, and the offer of the old time must not stand in for the new one.
+   */
+  offerFor(id: string, ds: string, fireAt?: string | null): Offer | undefined {
+    const o = this.data.offers[`${id}|${ds}`]
+    return fireAt && o?.fire_at && o.fire_at !== fireAt ? undefined : o
   }
   offerByRun(runId: string): Offer | undefined {
     return Object.values(this.data.offers).find((o) => o.run_id === runId)
@@ -291,16 +299,22 @@ export class Sidecar {
   }
 
   /**
-   * The session answered the offer of `runId` with SKIP and nothing was claimed: mark it released, with the reason. False
-   * when there is no such offer or the save was refused (the offer then still stands, as before this existed).
+   * The offer of `runId` ended and nothing was claimed: mark it released, with the reason. `failed` says the try itself
+   * failed (a refused send, a claim that threw); without it the session answered SKIP. False when there is no such offer
+   * or the save was refused (the offer then still stands, as before this existed).
    */
-  releaseOffer(runId: string, why: string, now: number): boolean {
+  releaseOffer(runId: string, why: string, now: number, failed = false): boolean {
     if (!this.canWrite()) return false
     const entry = Object.entries(this.data.offers).find(([, o]) => o.run_id === runId)
     if (!entry) return false
     const [key, before] = entry
     if (before.released) return true
-    this.data.offers[key] = { ...before, released: { at: now, why }, skips: (before.skips ?? 0) + 1 }
+    this.data.offers[key] = {
+      ...before,
+      released: { at: now, why },
+      skips: (before.skips ?? 0) + 1,
+      ...(failed ? { fails: (before.fails ?? 0) + 1 } : {}),
+    }
     return this.commit(() => {
       this.data.offers[key] = before
     })
@@ -359,6 +373,14 @@ export class Sidecar {
   }
   inflightOf(runId: string): Inflight | undefined {
     return this.data.inflight[runId]
+  }
+  /** The Mac slept for `ms`: every open run of this bridge gets that much longer. */
+  addAsleep(instance: string, ms: number): void {
+    // No gate before the memory change, as for setInflight: the Mac wakes with the socket down.
+    const open = Object.values(this.data.inflight).filter((f) => !f.closed && f.instance === instance)
+    if (!open.length) return
+    for (const f of open) f.asleep_ms = (f.asleep_ms ?? 0) + ms
+    this.save()
   }
   closeInflight(runId: string, status: string): boolean {
     // No gate before the memory change: run state must keep moving while the socket is down, or a finished run stays open

@@ -386,7 +386,7 @@
                 {
                   "code": "missed_recently",
                   "severity": "info",
-                  "text": "Jobs were missed in the last day: missed-job.",
+                  "text": "Jobs were missed in the last day: Missed Job.",
                   "fix": "Missed jobs don't re-run on their own. Use Run now.",
                   "schedule_id": "missed-job",
                   "since": "2026-10-05T07:40:00-04:00"
@@ -516,7 +516,7 @@
               {
                 "code": "missed_recently",
                 "severity": "info",
-                "text": "Jobs were missed in the last day: missed-job.",
+                "text": "Jobs were missed in the last day: Missed Job.",
                 "fix": "Missed jobs don't re-run on their own. Use Run now.",
                 "schedule_id": "missed-job",
                 "since": "2026-10-05T07:40:00-04:00"
@@ -605,7 +605,7 @@
                 {
                   "code": "missed_recently",
                   "severity": "info",
-                  "text": "Jobs were missed in the last day: missed-job.",
+                  "text": "Jobs were missed in the last day: Missed Job.",
                   "fix": "Missed jobs don't re-run on their own. Use Run now.",
                   "schedule_id": "missed-job",
                   "since": "2026-10-05T07:40:05-04:00"
@@ -735,7 +735,7 @@
               {
                 "code": "missed_recently",
                 "severity": "info",
-                "text": "Jobs were missed in the last day: missed-job.",
+                "text": "Jobs were missed in the last day: Missed Job.",
                 "fix": "Missed jobs don't re-run on their own. Use Run now.",
                 "schedule_id": "missed-job",
                 "since": "2026-10-05T07:40:05-04:00"
@@ -835,7 +835,7 @@
                 {
                   "code": "missed_recently",
                   "severity": "info",
-                  "text": "Jobs were missed in the last day: missed-job.",
+                  "text": "Jobs were missed in the last day: Missed Job.",
                   "fix": "Missed jobs don't re-run on their own. Use Run now.",
                   "schedule_id": "missed-job",
                   "since": "2026-10-05T07:40:08-04:00"

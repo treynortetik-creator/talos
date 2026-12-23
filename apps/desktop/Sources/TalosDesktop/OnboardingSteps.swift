@@ -22,7 +22,9 @@ final class ClaudeSignInModel: ObservableObject {
     }
   }
 
-  func start(claude: String?, env: [String: String]) { ClaudeSignInCoordinator.shared.start(claude: claude, env: env) }
+  func start(claude: String?, env: [String: String], needed: Bool) {
+    ClaudeSignInCoordinator.shared.start(claude: claude, env: env, needed: needed)
+  }
   func cancel() { ClaudeSignInCoordinator.shared.cancel() }
   @discardableResult func submit(code: String) -> Bool { ClaudeSignInCoordinator.shared.submit(code: code) }
 
@@ -67,7 +69,7 @@ struct SignInClaudePanel: View {
         if let o = sign.outcome, !o.isSuccess {
           Text(o.message).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
         }
-        if ClaudeSignInPlan.showsButton(authSignedIn: ob.auth, outcome: sign.outcome, running: sign.running)
+        if ClaudeSignInPlan.showsButton(authSignedIn: ob.auth, outcome: sign.outcome, running: sign.running, needed: ob.signInNeeded)
           || (sign.outcome.map { !$0.isSuccess } ?? false)
         {
           Button(sign.outcome == nil ? OnboardingText.signInButton : OnboardingText.signInRetry) { begin() }
@@ -91,7 +93,7 @@ struct SignInClaudePanel: View {
 
   private func begin() {
     copied = false
-    sign.start(claude: ob.found?.claude?.path, env: ob.loginEnv)
+    sign.start(claude: ob.found?.claude?.path, env: ob.loginEnv, needed: ob.signInNeeded)
   }
 }
 

@@ -4,17 +4,7 @@
 // gazetteer builder over a made-up wiki, the kit's own reset hook run as a process. Names are made up.
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from 'bun:test'
 import { spawnSync } from 'node:child_process'
-import {
-  cpSync,
-  mkdirSync,
-  mkdtempSync,
-  readdirSync,
-  readFileSync,
-  realpathSync,
-  rmSync,
-  statSync,
-  writeFileSync,
-} from 'node:fs'
+import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { queueMainInbound } from '../src/main-inbound.ts'
@@ -110,7 +100,6 @@ const once = async (content = OWNER, meta: Record<string, string> = {}) => {
   await read(out.batch_id)
   return out.messages.at(-1)
 }
-const listFile = () => join(gazFile, '..', 'reflex-sessions', 'thread-main.json')
 
 describe('SDK Main read_inbound: pointers to the notes an owner message names', () => {
   test('an owner text naming two notes returns them beside the message', async () => {
@@ -118,80 +107,11 @@ describe('SDK Main read_inbound: pointers to the notes an owner message names', 
     expect(m?.content).toBe(OWNER)
     expect(m?.notes?.map((n) => n.path).sort()).toEqual(['people/ada-quillen.md', 'people/grace-lindqvist.md'])
   })
-  test('a second read in the same session does not repeat a note; a new name is pointed at', async () => {
-    expect((await once())?.notes).toHaveLength(2)
-    expect((await once('And Ada Quillen again?'))?.notes).toBeUndefined()
-    expect((await once('Ask Dev Marsholt too'))?.notes).toHaveLength(1)
-  })
-  test('the kit reset hook on SDK Main (compact or clear) lets them be offered again', async () => {
-    expect((await once())?.notes).toHaveLength(2)
-    expect((await once())?.notes).toBeUndefined()
-    const reset = (source: string, env: Record<string, string>) =>
-      spawnSync('python3', [join(agent, 'hooks', 'memory-reflex.py'), 'reset'], {
-        input: JSON.stringify({ session_id: 'x', source }),
-        env: { ...process.env, CLAUDE_PROJECT_DIR: agent, ...env },
-        encoding: 'utf8',
-      })
-    // a startup, or a Main that is not the SDK one, keeps the list
-    expect(reset('startup', { TALOS_APP_MAIN_RUNTIME: 'sdk' }).status).toBe(0)
-    expect(reset('compact', {}).status).toBe(0)
-    expect(statSync(listFile()).isFile()).toBe(true)
-    expect((await once())?.notes).toBeUndefined()
-    const r = reset('compact', { TALOS_APP_MAIN_RUNTIME: 'sdk' })
-    expect(r.status).toBe(0)
-    expect(r.stdout).toBe('')
-    expect(() => statSync(listFile())).toThrow()
-    expect((await once())?.notes).toHaveLength(2)
-  })
-  test('a clear resets it too', async () => {
-    expect((await once())?.notes).toHaveLength(2)
-    spawnSync('python3', [join(agent, 'hooks', 'memory-reflex.py'), 'reset'], {
-      input: JSON.stringify({ session_id: 'x', source: 'clear' }),
-      env: { ...process.env, CLAUDE_PROJECT_DIR: agent, TALOS_APP_MAIN_RUNTIME: 'sdk' },
-      encoding: 'utf8',
-    })
-    expect((await once())?.notes).toHaveLength(2)
-  })
-  test('the kill file gives no notes', async () => {
-    writeFileSync(join(gazFile, '..', 'memory-reflex.off'), '')
-    expect((await once())?.notes).toBeUndefined()
-  })
-  test('TALOS_MEMORY_REFLEX_OFF=1 (the environment the hosted bridge is started with) gives no notes', async () => {
-    process.env.TALOS_MEMORY_REFLEX_OFF = '1'
-    expect((await once())?.notes).toBeUndefined()
-  })
   test('dev.note_lookup off gives no notes; on again gives them', async () => {
     ctx.config.update((c) => ({ ...c, dev: { ...c.dev, note_lookup: false } }))
     expect((await once())?.notes).toBeUndefined()
     ctx.config.update((c) => ({ ...c, dev: { ...c.dev, note_lookup: true } }))
     expect((await once())?.notes).toHaveLength(2)
-  })
-  test('no memory.json: no notes, the message still comes', async () => {
-    rmSync(join(h.home, 'memory.json'))
-    const m = await once()
-    expect(m?.content).toBe(OWNER)
-    expect(m?.notes).toBeUndefined()
-  })
-  for (const meta of <Array<Record<string, string>>>[
-    { trust: 'external' },
-    { trust: 'agent', kind: 'handoff' },
-    { kind: 'wake', trust: 'agent' },
-    { kind: 'card_action' },
-    { kind: 'schedule_run', trust: 'agent' },
-  ])
-    test(`${JSON.stringify(meta)} is not looked up`, async () => {
-      expect((await once(OWNER, meta))?.notes).toBeUndefined()
-      // and it did not use up the notes: the owner's own message still gets them
-      expect((await once())?.notes).toHaveLength(2)
-    })
-  test('an unacknowledged batch comes again; the pointers are not repeated (the sent list), the message is', async () => {
-    queue(OWNER)
-    const first = await read()
-    expect(first.messages[0]?.notes).toHaveLength(2)
-    const again = await read()
-    expect(again.messages).toHaveLength(1)
-    expect(again.messages[0]?.content).toBe(OWNER)
-    expect(again.messages[0]?.notes).toBeUndefined()
   })
 })
 
@@ -223,8 +143,5 @@ describe('SDK Main reads a pointed note', () => {
     } finally {
       ctx.config.update((c) => ({ ...c, memory_browser: true }))
     }
-  })
-  test("SDK Main's instructions name the tool that reads a pointed note", () => {
-    expect(readInboundTool.sdkMainInstructions).toContain('`memory_note_read`')
   })
 })

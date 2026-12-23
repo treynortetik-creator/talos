@@ -6,6 +6,7 @@ import { Button, Sheet, SheetClose, SheetContent, SheetTitle, SheetTrigger } fro
 
 import { CURTAIN_TITLE, CurtainSheet } from '../../curtain/CurtainSheet.tsx'
 import { useCurtainListed } from '../../curtain/useCurtain.ts'
+import { useAgentName } from '../useThreads.ts'
 
 function EventRow({ event }: { event: TraceEventT }) {
   const { at, kind, seq: _, ...fields } = event
@@ -27,6 +28,7 @@ function EventRow({ event }: { event: TraceEventT }) {
 }
 
 function TracePage({ read }: { read: NonNullable<TalosClient['readMainTrace']> }) {
+  const agent = useAgentName()
   const [history, setHistory] = useState([0])
   const [events, setEvents] = useState<TraceEventT[]>([])
   const [next, setNext] = useState<number | null>(null)
@@ -66,10 +68,10 @@ function TracePage({ read }: { read: NonNullable<TalosClient['readMainTrace']> }
   }, [read, history])
   return (
     <>
-      {loading && <p role="status">Reading Main’s trace…</p>}
+      {loading && <p role="status">Reading {agent}’s trace…</p>}
       {error && (
         <p role="status">
-          Main’s trace could not be read.{' '}
+          {agent}’s trace could not be read.{' '}
           <Button onClick={() => setHistory((current) => [...current])}>Try again</Button>
         </p>
       )}
@@ -93,6 +95,7 @@ export function MainTrace({ threadId }: { threadId: string }) {
   const available = useFeature(MAIN_TRACE_FEATURE)
   const [open, setOpen] = useState(false)
   const paged = useCurtainListed()
+  const agent = useAgentName()
   if (threadId !== main || available !== 'on') return null
   const trigger = <Button variant="outline">{CURTAIN_TITLE}</Button>
   if (paged && client.trace)
@@ -103,7 +106,7 @@ export function MainTrace({ threadId }: { threadId: string }) {
       <SheetTrigger asChild>{trigger}</SheetTrigger>
       <SheetContent aria-describedby={undefined} side="right">
         <div className="flex items-center justify-between gap-2">
-          <SheetTitle>Main’s trace</SheetTitle>
+          <SheetTitle>{agent}’s trace</SheetTitle>
           <SheetClose asChild>
             <Button variant="outline">Close</Button>
           </SheetClose>

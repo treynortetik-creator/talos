@@ -59,6 +59,8 @@ enum OnboardingLive {
     deps.checkSignIn = { await signInCheck(model: model) }
     deps.readFacts = { await readFacts(model: model) }
     deps.installClaude = { await installClaude(model: model) }
+    deps.listPastChats = { await pastChats(model: model, ["list", "--json"]).flatMap(PastChat.parseList) }
+    deps.addPastChats = { ids in await pastChats(model: model, ["add"] + ids).flatMap(PastChatsAdded.parse) }
     // read when asked: desktop.json can change while setup is open
     deps.isSdkRuntime = {
       isSdkRuntime(
@@ -299,6 +301,17 @@ enum OnboardingLive {
     }.value
   }
 
+  /// `talos-app chats ...`: its one JSON object, or nil when it did not run or refused.
+  static func pastChats(model: SupervisorController, _ args: [String]) async -> Data? {
+    let config = model.configNow
+    return await Task.detached { () -> Data? in
+      guard let r = TalosAppCLI.resolve(config: config), let out = TalosAppCLI.run(r, ["chats"] + args, timeout: 300), out.status == 0,
+        let start = out.text.firstIndex(of: "{")
+      else { return nil }
+      return Data(out.text[start...].utf8)
+    }.value
+  }
+
   /// `talos-app claude install`: the one command behind the Install Claude button. true when it exited 0 (done, or already there).
   static func installClaude(model: SupervisorController) async -> Bool {
     let config = model.configNow
@@ -386,9 +399,15 @@ final class LivePhonePairing: PhonePairing {
     self.web = web
     self.controller = controller
     controller.$link.removeDuplicates().compactMap { $0 }.sink { [weak self] l in self?.onEvent?(.pairLink(l)) }.store(in: &bag)
+    controller.$expiresAt.removeDuplicates().sink { [weak self] at in
+      guard let self, at != nil || self.controller.renewing else { return }  // a code taken away for good is told by the phase
+      self.onEvent?(.pairExpires(at))
+    }.store(in: &bag)
     controller.$phase.sink { [weak self] p in self?.phaseChanged(p) }.store(in: &bag)  // every set, so a second failure is told again
     controller.$confirmedExit.compactMap { $0 }.sink { [weak self] code in
-      self?.onEvent?(code == 0 ? .pairConnected : .pairFailed(OnboardingCopy.pairFailed))
+      guard let self else { return }
+      let connected: OnboardingFlow.Event = self.controller.signedInAgain ? .pairSignedInAgain : .pairConnected
+      self.onEvent?(code == 0 ? connected : .pairFailed(OnboardingCopy.pairFailed))
     }.store(in: &bag)
   }
 

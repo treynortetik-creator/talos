@@ -1,15 +1,19 @@
 #!/usr/bin/env python3
 """WP-C1: validate/apply, the single writer under the jobs flock, conflicts, byte-exact prompts, disable, pause."""
+import errno
 import fcntl
 import os
+import shutil
 import sys
 import threading
 import unittest
 import warnings
+from unittest.mock import patch
 
 warnings.simplefilter("ignore", ResourceWarning)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from api_helpers import *  # noqa: E402,F401,F403
+import chronos_write as W  # noqa: E402
 
 
 def jobs_bytes(e):
@@ -279,6 +283,268 @@ class Apply(unittest.TestCase):
         self.assertEqual(len(arch), 1)
         _, r = api(self.e, ["validate"], {"op": "delete", "id": "alpha", "base_etag": base["etag"]}, expect=1)
         self.assertEqual(err(r)["code"], "not_found")
+
+
+class DeleteKeepsTheWholeFolder(unittest.TestCase):
+    """#2220: deleting a job lost every file in its folder except prompt.md and guard.md."""
+
+    def setUp(self):
+        self.e = Env([job("alpha"), job("beta")])
+        self.dir = os.path.join(self.e.cfg["jobs_dir"], "alpha")
+        self.deleted = os.path.join(self.e.cfg["history_dir"], "deleted")
+        self.put("guard.md", "guard\n")
+        self.put("collect.py", "print('collect')\n", 0o700)
+        self.put(".settings", "hidden\n", 0o600)
+        self.put("data/deep/rows.csv", "a,b\n")
+        os.makedirs(os.path.join(self.dir, "empty"))
+        os.symlink("collect.py", os.path.join(self.dir, "latest"))
+        self.before = self.tree(self.dir)
+
+    def tearDown(self):
+        self.e.cleanup()
+
+    def put(self, rel, text, mode=0o644):
+        p = os.path.join(self.dir, rel)
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, "w") as fh:
+            fh.write(text)
+        os.chmod(p, mode)
+
+    def tree(self, top):
+        """{relative path: (kind or mode, content)} of everything under top."""
+        out = {}
+        for d, dirs, files in os.walk(top):
+            for n in dirs + files:
+                p = os.path.join(d, n)
+                rel = os.path.relpath(p, top)
+                if os.path.islink(p):
+                    out[rel] = ("link", os.readlink(p))
+                elif os.path.isdir(p):
+                    out[rel] = ("dir", None)
+                else:
+                    with open(p, "rb") as fh:
+                        out[rel] = (os.stat(p).st_mode & 0o777, fh.read())
+        return out
+
+    def delete(self):
+        with W.jobs_lock(self.e.cfg):
+            return W.delete_files(self.e.cfg, "alpha", C.load_jobs(self.e.cfg))
+
+    def ids(self):
+        return [j["id"] for j in C.load_jobs(self.e.cfg)]
+
+    def assert_refused_and_intact(self, *words, code="delete_failed"):
+        """The delete is refused with a message a person can act on, and the job, its folder and the archive are as they were."""
+        with open(self.e.cfg["jobs_file"], "rb") as fh:
+            registry = fh.read()
+        with self.assertRaises(W.WriteError) as cm:
+            self.delete()
+        e = cm.exception
+        self.assertEqual(e.code, code)
+        self.assertTrue(e.message.startswith("the job was not deleted: "), e.message)
+        for w in words:
+            self.assertIn(w, e.message)
+        self.assertNotIn("Errno", e.message)
+        self.assertLessEqual(len(e.message), 480)                   # a card holds 500
+        self.assertEqual(self.tree(self.dir), self.before)
+        with open(self.e.cfg["jobs_file"], "rb") as fh:
+            self.assertEqual(fh.read(), registry)
+        self.assertEqual(os.listdir(self.deleted) if os.path.isdir(self.deleted) else [], [])
+        self.assertEqual([n for n in os.listdir(self.e.cfg["jobs_dir"]) if n.startswith(".")], [])
+        return e.message
+
+    def other_disk(self):
+        return patch.object(W, "_same_disk", return_value=False)
+
+    def link_the_folder(self):
+        real = os.path.join(self.e.cfg["home_dir"], "my-job")
+        os.rename(self.dir, real)
+        os.symlink(real, self.dir)
+        return real
+
+    def put_a_file_at(self, p):
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        if os.path.isdir(p):
+            shutil.rmtree(p)
+        with open(p, "w") as fh:
+            fh.write("in the way\n")
+
+    def test_api_delete_archives_every_file(self):
+        apply_ok(self.e, {"op": "delete", "id": "alpha", "base_etag": sched(self.e, "alpha")["etag"]})
+        (name,) = os.listdir(self.deleted)
+        self.assertEqual(self.tree(os.path.join(self.deleted, name)), self.before)
+        self.assertFalse(os.path.exists(self.dir))
+        self.assertEqual(self.ids(), ["beta"])
+
+    def test_web_ui_delete_archives_every_file(self):
+        ui = UIServer(self.e)
+        try:
+            status, body = ui.req("DELETE", "/api/jobs/alpha")[:2]
+        finally:
+            ui.stop()
+        self.assertEqual(status, 200, body)
+        self.assertEqual(self.tree(body["archive"]), self.before)
+        self.assertFalse(os.path.exists(self.dir))
+
+    def test_two_deletes_of_one_id_in_the_same_second_keep_both(self):
+        with patch.object(W, "_stamp", return_value="20261005-090000"):
+            rec = C.load_jobs(self.e.cfg)[0]
+            first = self.delete()
+            with W.jobs_lock(self.e.cfg):
+                W.execute(self.e.cfg, {"op": "create", "id": "alpha", "new": rec, "prompt": b"second\n"}, C.load_jobs(self.e.cfg), "ui")
+            second = self.delete()
+        self.assertEqual(self.tree(first), self.before)
+        self.assertEqual(self.tree(second), {"prompt.md": (0o644, b"second\n")})
+
+    def test_an_archive_on_another_disk_gets_a_full_copy(self):
+        with self.other_disk():
+            arch = self.delete()
+        self.assertEqual(self.tree(arch), self.before)
+        self.assertFalse(os.path.exists(self.dir))
+        self.assertEqual(self.ids(), ["beta"])
+        self.assertEqual(sorted(os.listdir(self.e.cfg["jobs_dir"])), ["beta"])
+
+    def test_a_copy_runs_while_the_job_is_still_in_place(self):
+        """The app kills a call that takes too long: a copy cut off halfway must not have dropped the job already."""
+        real, seen = shutil.copytree, []
+
+        def copy(*a, **kw):                 # copytree calls itself for each folder
+            if not seen:
+                seen.append((self.ids(), self.tree(self.dir)))
+            return real(*a, **kw)
+        with self.other_disk(), patch.object(W.shutil, "copytree", side_effect=copy):
+            self.delete()
+        self.assertEqual(seen, [(["alpha", "beta"], self.before)])
+
+    def test_an_old_folder_that_cannot_be_removed_after_a_copy_does_not_keep_the_id(self):
+        rec = C.load_jobs(self.e.cfg)[0]
+        with self.other_disk(), patch.object(W.shutil, "rmtree"):
+            arch = self.delete()
+        self.assertEqual(self.tree(arch), self.before)
+        with W.jobs_lock(self.e.cfg):
+            W.execute(self.e.cfg, {"op": "create", "id": "alpha", "new": rec, "prompt": b"second\n"}, C.load_jobs(self.e.cfg), "ui")
+        self.assertEqual(self.tree(self.dir), {"prompt.md": (0o644, b"second\n")})
+
+    def test_a_folder_that_cannot_be_moved_refuses_the_delete(self):
+        for name, disk in (("same disk", True), ("another disk", False)):
+            with self.subTest(name), patch.object(W, "_same_disk", return_value=disk), \
+                    patch.object(W.os, "rename", side_effect=PermissionError(errno.EACCES, "Permission denied", self.dir)):
+                self.assert_refused_and_intact("could not be archived", "Permission denied")
+
+    def test_a_copy_that_cannot_be_complete_refuses_the_delete(self):
+        os.mkfifo(os.path.join(self.dir, "data", "feed"))
+        self.before = None
+        fifo, tree = os.path.join(self.dir, "data", "feed"), self.tree
+
+        def without_fifo(top):              # reading a pipe would wait for ever
+            hidden = os.path.join(top, "data", "feed")
+            self.assertTrue(os.path.lexists(hidden))
+            with patch.object(os, "walk", side_effect=lambda t, w=os.walk: ((d, ds, [f for f in fs if f != "feed"]) for d, ds, fs in w(t))):
+                return tree(top)
+        self.tree = without_fifo
+        self.before = self.tree(self.dir)
+        with self.subTest("another disk"), self.other_disk():
+            self.assert_refused_and_intact("could not be archived: ", os.path.join("data", "feed") + ": is a named pipe")
+        with self.subTest("a linked folder"):
+            self.link_the_folder()
+            self.assert_refused_and_intact("could not be archived: ", os.path.join("data", "feed") + ": is a named pipe")
+        self.assertTrue(os.path.lexists(fifo))
+
+    def test_a_long_list_of_files_that_cannot_be_copied_stays_one_short_line(self):
+        def partial(src, dst, **kw):
+            os.makedirs(dst)
+            shutil.copy2(os.path.join(src, "prompt.md"), dst)
+            raise shutil.Error([(os.path.join(src, "n" * 200, "%d\n\x1b\udcff.csv" % i), "x", "[Errno 28] No space left on device: '/a/b'") for i in range(400)])
+        with self.other_disk(), patch.object(W.shutil, "copytree", side_effect=partial):
+            m = self.assert_refused_and_intact("No space left on device (and 399 more)")
+        self.assertNotRegex(m, r"[\x00-\x1f]")
+        m.encode("utf-8")
+
+    def test_an_archive_or_history_folder_that_cannot_be_made_refuses_the_delete(self):
+        h = self.e.cfg["history_dir"]
+        for blocked, names in ((self.deleted, "deleted"), (os.path.join(h, "jobs"), "jobs"), (h, "history")):
+            for linked in (False, True):
+                with self.subTest(names, linked=linked):
+                    self.put_a_file_at(blocked)
+                    if linked:
+                        self.link_the_folder()
+                    self.assert_refused_and_intact(names)
+                    if linked:
+                        os.remove(self.dir)
+                        os.rename(os.path.join(self.e.cfg["home_dir"], "my-job"), self.dir)
+                    os.remove(blocked)
+
+    def test_the_api_and_the_web_ui_say_why_when_history_deleted_is_a_file(self):
+        self.put_a_file_at(self.deleted)
+        ch = {"op": "delete", "id": "alpha", "base_etag": sched(self.e, "alpha")["etag"]}
+        e = err(api(self.e, ["apply"], {"change": ch, "expected_etag": None}, expect=1)[1])
+        self.assertEqual(e["code"], "delete_failed")
+        self.assertIn("the job was not deleted: its folder could not be archived: ", e["message"])
+        ui = UIServer(self.e)
+        try:
+            status, body = ui.req("DELETE", "/api/jobs/alpha")[:2]
+        finally:
+            ui.stop()
+        self.assertEqual(status, 400, body)
+        self.assertIn("the job was not deleted: its folder could not be archived: ", body["error"])
+        self.assertEqual(self.tree(self.dir), self.before)
+        self.assertEqual(self.ids(), ["alpha", "beta"])
+
+    def test_a_job_without_a_folder_needs_no_archive(self):
+        shutil.rmtree(self.dir)
+        self.put_a_file_at(self.deleted)
+        self.delete()
+        self.assertEqual(self.ids(), ["beta"])
+
+    def test_a_refused_registry_write_leaves_everything_as_it_was(self):
+        for name, disk in (("same disk", True), ("another disk", False)):
+            for ex in (W.WriteError("schedule_invalid", "bad record in beta"), OSError(errno.ENOSPC, "No space left on device")):
+                with self.subTest(name, ex=str(ex)), patch.object(W, "_same_disk", return_value=disk), patch.object(W, "write_jobs", side_effect=ex):
+                    self.assert_refused_and_intact("jobs.json", getattr(ex, "message", None) or ex.strerror, code=getattr(ex, "code", "delete_failed"))
+
+    def test_a_registry_that_cannot_be_put_back_is_not_called_not_deleted(self):
+        real, calls = W.atomic_write, []
+
+        def once(p, *a):
+            calls.append(p)
+            if len(calls) > 1:
+                raise OSError(errno.ENOSPC, "No space left on device")
+            return real(p, *a)
+        with patch.object(W, "atomic_write", side_effect=once), patch.object(W.os, "rename", side_effect=PermissionError(errno.EACCES, "Permission denied")):
+            with self.assertRaises(W.WriteError) as cm:
+                self.delete()
+        self.assertEqual(cm.exception.code, "delete_failed")
+        self.assertNotIn("not deleted", cm.exception.message)
+        self.assertIn("off the schedule", cm.exception.message)
+        self.assertEqual(self.tree(self.dir), self.before)
+
+    def test_a_linked_folder_that_holds_the_archive_itself_is_refused(self):
+        shutil.rmtree(self.dir)
+        os.symlink(self.e.cfg["home_dir"], self.dir)
+        with self.assertRaises(W.WriteError) as cm:
+            self.delete()
+        self.assertIn("the archive is inside this folder", cm.exception.message)
+        self.assertEqual(self.ids(), ["alpha", "beta"])
+        self.assertEqual(os.listdir(self.deleted), [])
+
+    def test_a_linked_prompt_is_archived_as_its_text(self):
+        shared = os.path.join(self.e.cfg["jobs_dir"], "shared.md")
+        with open(shared, "w") as fh:
+            fh.write("shared task\n")
+        os.chmod(shared, 0o600)
+        os.remove(prompt_path(self.e, "alpha"))
+        os.symlink("../shared.md", prompt_path(self.e, "alpha"))
+        arch = self.delete()
+        self.assertEqual(self.tree(arch)["prompt.md"], (0o600, b"shared task\n"))
+        self.assertTrue(os.path.exists(shared))
+
+    def test_a_linked_job_folder_is_copied_and_its_target_stays(self):
+        real = self.link_the_folder()
+        arch = self.delete()
+        self.assertFalse(os.path.islink(arch))
+        self.assertEqual(self.tree(arch), self.before)
+        self.assertEqual(self.tree(real), self.before)
+        self.assertFalse(os.path.lexists(self.dir))
 
 
 class DisableAndPause(unittest.TestCase):

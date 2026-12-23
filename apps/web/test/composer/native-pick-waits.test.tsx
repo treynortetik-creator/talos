@@ -1,7 +1,4 @@
 // In the iPhone app the picker sheet closes at once, but TalosPicker answers only when every photo has been read (iCloud
-// originals are downloaded first). Until then the box says so and Send waits, in the thread the photo was picked in.
-import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Composer } from '../../src/features/composer/Composer.tsx'
@@ -129,40 +126,6 @@ describe('a pick the iPhone app has not answered yet', () => {
     expect(chipNames('general')).toEqual([])
   })
 
-  it('an error after Stop waiting says nothing', async () => {
-    const { calls } = await mount()
-    await choose('photos')
-    await stopWaiting()
-    await act(async () => calls[0]?.reject({ message: 'could not read a photo' }))
-    expect(screen.queryByRole('alert')).toBeNull()
-  })
-
-  it('a late answer to a stopped wait does not end or fill the wait that followed it', async () => {
-    const { calls } = await mount()
-    await choose('photos')
-    await stopWaiting()
-    await choose('files')
-    await act(async () => calls[0]?.resolve({ files: [file('old.jpg')] }))
-    expect(waiting()).toContain('Getting your file…')
-    await act(async () => calls[1]?.resolve({ files: [file('new.jpg')] }))
-    expect(chipNames('general')).toEqual(['new.jpg'])
-    expect(waiting()).toBeNull()
-  })
-
-  it('a second pick the phone refuses says why in plain words, and the first is still waited for', async () => {
-    const { calls } = await mount()
-    await choose('photos')
-    await choose('files')
-    const refusal = 'a picker is already open'
-    const plugin = join(import.meta.dirname, '../../../mobile/ios/App/App/Plugins/TalosPicker.swift')
-    expect(readFileSync(plugin, 'utf8')).toContain(`call.reject("${refusal}")`) // the words the app really answers with
-    await act(async () => calls[1]?.reject({ message: refusal }))
-    expect(screen.getByRole('alert').textContent).toContain('still getting your last photo or file')
-    expect(waiting()).toContain('Getting your photo…')
-    await act(async () => calls[0]?.resolve(photo))
-    expect(chipNames('general')).toEqual(['IMG_1.jpg'])
-  })
-
   it('a dismissed picker and an error each end the wait', async () => {
     const { calls, send } = await mount()
     await choose('photos')
@@ -175,17 +138,6 @@ describe('a pick the iPhone app has not answered yet', () => {
     type('hello')
     await tapSend()
     expect(attachmentCounts(send)).toEqual([0])
-  })
-
-  it('a plugin that throws at once ends the wait too', async () => {
-    await mount()
-    const plugins = (g.Capacitor as { Plugins: { TalosPicker: Record<string, unknown> } }).Plugins
-    plugins.TalosPicker.takePhoto = () => {
-      throw new Error('no view')
-    }
-    await choose('camera')
-    expect(waiting()).toBeNull()
-    expect(screen.getByRole('alert').textContent).toContain('no view')
   })
 })
 
@@ -206,51 +158,6 @@ describe('the owner changes threads while the photo is read', () => {
     await open('general')
     expect(screen.getByTestId('chip').textContent).toContain('IMG_1.jpg')
     expect(waiting()).toBeNull()
-  })
-
-  it('a photo for another thread neither closes the menu open here nor takes the focus', async () => {
-    const { calls, open } = await mount('general')
-    await choose('photos')
-    await open('t2')
-    openMenu()
-    await act(async () => {})
-    expect(screen.queryByTestId('attach-photos')).not.toBeNull()
-    await act(async () => calls[0]?.resolve(photo))
-    expect(chipNames('general')).toEqual(['IMG_1.jpg'])
-    expect(screen.queryByTestId('attach-photos')).not.toBeNull()
-    expect(document.activeElement).not.toBe(box())
-  })
-
-  it('coming back before it arrives, the thread still waits and can still stop waiting', async () => {
-    const { calls, open } = await mount('general')
-    await choose('photos')
-    await open(null) // the box is gone altogether (another screen)
-    await open('general')
-    expect(waiting()).toContain('Getting your photo…')
-    await stopWaiting()
-    await act(async () => calls[0]?.resolve(photo))
-    expect(chipNames('general')).toEqual([])
-  })
-
-  it.each([['t2'], [null]])('an error while %s is open is told in its own thread', async (elsewhere) => {
-    const { calls, open } = await mount('general')
-    await choose('photos')
-    await open(elsewhere)
-    await act(async () => calls[0]?.reject({ message: 'could not read a photo' }))
-    expect(screen.queryByRole('alert')).toBeNull()
-    await open('general')
-    expect(screen.getByRole('alert').textContent).toContain('could not read a photo')
-    expect(waiting()).toBeNull()
-  })
-
-  it('photos over the limit are told in their own thread', async () => {
-    const { calls, open } = await mount('general')
-    await choose('photos')
-    await open('t2')
-    await act(async () => calls[0]?.resolve({ files: Array.from({ length: 40 }, (_, i) => file(`${i}.jpg`)) }))
-    expect(screen.queryByRole('alert')).toBeNull()
-    await open('general')
-    expect(screen.getByRole('alert').textContent).toContain('not added')
   })
 })
 

@@ -361,6 +361,7 @@ export const ScheduleDetail = z.strictObject({
   prompt: z.string(), // ≤ 64 KiB UTF-8 (refined); longer → truncated + prompt_truncated
   prompt_truncated: z.boolean(),
   guard: z.string().nullable(), // ≤ 16 KiB, read-only standing rules
+  guard_truncated: z.boolean().optional(), // whether the guard was cut; for the review card, never in the app's detail frame
   next_runs: z.array(IsoTs).max(3),
   runs: z.array(ScheduleRun).max(10),
 })
@@ -430,9 +431,14 @@ the documented maximum, is about 280 characters), so the bridge cuts its validat
 | `state_rev`    | `sha256` over (`ds`, day state, claim owner run id, last run id, paused, held, `session_beat_age_s` bucket: under 3 min or over) plus, added by the adapter, `wait_reason`                                                                     | runs, pauses, stalls, holds, session coming or going. Drives re-fetch                                                                                                  |
 
 **The approved record (N1; Chronos-owned, the only source of truth for "what the owner approved").** It lives at
-`<state_dir>/approved/<id>.json` with mode 0600: `{content_hash, prompt, guard, permissions, allowed_tools, approved_at, via}`, where `via` is one
+`<state_dir>/approved/<id>.json` with mode 0600: `{content_hash, prompt, guard, permissions, allowed_tools, triggers_count, approved_at, via}`, where `via` is one
 of `api_apply`, `ui`, `adopt` or `migrate`. `permissions` and `allowed_tools` are the mode and tools as approved (#1765); a record
 written before they were kept has neither, which the review card reads as "approved tools unknown", never "unchanged".
+`triggers_count` is how many event triggers the approved job had, kept only when it had some (#2439): when the job on disk has none, the
+review card and `schedules adopt` say that it no longer starts on events. For a job that runs a command, or only in the live
+session, which no event can start as it is now, they say what the approved version had, that this one has none, and that as it is now an
+event could not start it; they make no claim about how the job was started before. A record without it makes
+them say nothing.
 
 - **Writer.** Only `apply_change` writes it, inside the same flock as the record and the prompt, so a write and its
   approval can't come apart. The Chronos UI calls `apply_change` too, and a UI save is an approval: it's token-gated
@@ -441,7 +447,7 @@ written before they were kept has neither, which the review card reads as "appro
   - With `false`, Chronos behaves as 0.2 for plain Chronos users: hand-written and hand-edited jobs run. `apply_change`
     still writes records, and `snapshot` still reports `changed_outside`, but nothing is held.
   - With `true`, the enforcement below applies.
-  - Only `talos-app schedules adopt` (or `chronos api config set approval_required true` at the Mac) turns it on.
+  - Only the owner's **Let Talos run my jobs** in the app (S3.7), `talos-app schedules adopt` (or `chronos api config set approval_required true` at the Mac) turns it on.
     Turning it off again is a Mac-side config edit, after which Talos stops managing the registry (S3.7).
 - **Enforcement (when `approval_required` is true).** The tick, `claim`, `start` and `due --for session` all compute
   the current `content_hash` and compare it with the record. If they differ, or if the record is missing, the job is
@@ -464,19 +470,20 @@ None of these frames are durable or consumable. They need the Mac now, so the re
 If the Mac is offline, the relay answers `error{ref, code:'mac_offline'}` at once. If the app gets no answer within
 20 s (40 s for `restart_scheduler`, which runs three tool calls), it shows "Your Mac didn't answer."
 
-| type                  | direction        | fields (beyond envelope)                                                                                                                                                                                       |
-| --------------------- | ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `schedules.list` 🔏   | app→relay→bridge | `request_id` (Ulid), `device_id`, `osig`                                                                                                                                                                       |
-| `schedules.snapshot`  | bridge→relay→app | `request_id`, `snapshot` (ScheduleSnapshot). Routed only to the asking socket                                                                                                                                  |
-| `schedule.get` 🔏     | app→relay→bridge | `request_id`, `schedule_id`, `report_run_id` (RunId or null), `device_id`, `osig`                                                                                                                              |
-| `schedule.detail`     | bridge→relay→app | `request_id`, `detail` (ScheduleDetail), `report` (`{run_id, text}` or null; text ≤ 4 KiB, plain). Not found → `error{code:'schedule_not_found'}` (one way only)                                               |
-| `schedule.patch` 🔏   | app→relay→bridge | `change` (ScheduleChange), `thread_id` (where the card goes), `device_id`, `osig`.**Writes nothing.** The bridge validates and answers with `card.create` (kind `schedule`, `origin:'chat'`)                   |
-| `schedule.run_now` 🔏 | app→relay→bridge | `schedule_id`, `again` (bool), `where` (one of `default`, `session`; `session` is only allowed for a non-restricted `headless` job, S5.3), `device_id`, `osig`                                                 |
-| `schedule.control` 🔏 | app→relay→bridge | `action` (one of `pause`, `resume`, `pause_all`, `resume_all`, `disable`, `retry_headless`, `restart_scheduler`), `schedule_id` (ScheduleId or null; required for pause, resume, disable), `device_id`, `osig` |
-| `schedule.status`     | bridge→relay→app | `health` (SchedulerHealth), `changed` (≤200 items, each `{id, etag, state_rev}`), `removed` (ScheduleId[]), `alert` (`{kind, key}` or null; `kind` one of `job_failed`, `scheduler_stuck`; `key` ≤ 80 chars)   |
+| type                  | direction        | fields (beyond envelope)                                                                                                                                                                                                    |
+| --------------------- | ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `schedules.list` 🔏   | app→relay→bridge | `request_id` (Ulid), `device_id`, `osig`                                                                                                                                                                                    |
+| `schedules.snapshot`  | bridge→relay→app | `request_id`, `snapshot` (ScheduleSnapshot). Routed only to the asking socket                                                                                                                                               |
+| `schedule.get` 🔏     | app→relay→bridge | `request_id`, `schedule_id`, `report_run_id` (RunId or null), `device_id`, `osig`                                                                                                                                           |
+| `schedule.detail`     | bridge→relay→app | `request_id`, `detail` (ScheduleDetail), `report` (`{run_id, text}` or null; text ≤ 4 KiB, plain). Not found → `error{code:'schedule_not_found'}` (one way only)                                                            |
+| `schedule.patch` 🔏   | app→relay→bridge | `change` (ScheduleChange), `thread_id` (where the card goes), `device_id`, `osig`.**Writes nothing.** The bridge validates and answers with `card.create` (kind `schedule`, `origin:'chat'`)                                |
+| `schedule.run_now` 🔏 | app→relay→bridge | `schedule_id`, `again` (bool), `where` (one of `default`, `session`; `session` is only allowed for a non-restricted `headless` job, S5.3), `device_id`, `osig`                                                              |
+| `schedule.control` 🔏 | app→relay→bridge | `action` (one of `pause`, `resume`, `pause_all`, `resume_all`, `disable`, `retry_headless`, `restart_scheduler`, `take_over`), `schedule_id` (ScheduleId or null; required for pause, resume, disable), `device_id`, `osig` |
+| `schedule.status`     | bridge→relay→app | `health` (SchedulerHealth), `changed` (≤200 items, each `{id, etag, state_rev}`), `removed` (ScheduleId[]), `alert` (`{kind, key}` or null; `kind` one of `job_failed`, `scheduler_stuck`; `key` ≤ 80 chars)                |
 - **`schedule.status` is an invalidation signal, not data.** It carries ids and hashes only. The app re-fetches with
   `schedules.list` when any `etag` or `state_rev` differs from its cache. A relay that only watches traffic learns job
-  ids and health, but not prompts or names.
+  ids and health, but not prompts or names. A health issue that names jobs (on hold, missed, background backup) goes out in its
+  plain wording; the app keeps the names it has and re-fetches when such an issue is new to it.
 - **Acks.** The bridge answers every 🔏 schedule frame with `ack{ref}` (no seq) or `error{ref, code, message,
   fields?}`. The relay forwards either to the sending socket.
 - **`ErrorFrame` gains `fields`.** It's optional: an array of up to 20 `{path ≤ 80, message ≤ 200}` entries, so the
@@ -512,24 +519,25 @@ No card asks for a passkey, high risk or not: the owner's signed tap approves it
 
 ### S2.4 Limits (bytes are UTF-8)
 
-| Thing                                                                 | Limit                                                                                                            | Enforced by               |
-| --------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- | ------------------------- |
-| schedules per snapshot                                                | 200 (more → `truncated` issue; the least recently updated are dropped)                                           | bridge + schema           |
-| prompt in a card / draft                                              | 16 KiB; no C0 controls except `\n` `\t`                                                                          | schema refine, `validate` |
-| prompt in a detail                                                    | 64 KiB, then truncated with `prompt_truncated:true`                                                              | adapter                   |
-| prompt over 16 KiB on disk (Chronos allows 200 KB, `ui/server.py:71`) | job is `editable:false` with "Prompt is longer than the app can edit. Edit it at the Mac"                        | adapter                   |
-| update card body                                                      | line diff (Before/After of changed fields; prompt as a unified diff), capped at 16 KiB, then "… full text below" | bridge                    |
-| card payload                                                          | ≤ 64 KiB after JCS (SPEC 3.3), guaranteed by the 16 KiB prompt cap (JCS at most doubles `"` and `\`)             | bridge assert             |
-| report excerpt                                                        | 4 KiB, plain text, control chars stripped                                                                        | bridge                    |
-| `schedules.list` / `get`                                              | 12/min per socket                                                                                                | relay                     |
-| `schedule.patch`                                                      | 30/hour                                                                                                          | relay                     |
-| `schedule.run_now`                                                    | 20/hour total                                                                                                    | relay / bridge            |
-| `schedule.control`                                                    | 60/hour, of which `retry_headless` and `restart_scheduler` 6/hour together                                       | relay                     |
-| `schedule_propose` (agent)                                            | 10/hour, ≤ 20 pending schedule cards                                                                             | bridge                    |
-| job memory notepad                                                    | 2,048 bytes; a longer one is cut and the next prompt says so                                                     | bridge                    |
-| job memory results                                                    | the last 3 per job, 280 characters each                                                                          | bridge                    |
-| adapter call                                                          | `TALOS_APP_SCHEDULER_TIMEOUT_S` (15 s), then killed                                                              | bridge                    |
-| pending request map (relay)                                           | 30 s TTL, 100 entries per socket                                                                                 | relay                     |
+| Thing                                                                 | Limit                                                                                                                                   | Enforced by               |
+| --------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- | ------------------------- |
+| schedules per snapshot                                                | 200 (more → `truncated` issue; the least recently updated are dropped)                                                                  | bridge + schema           |
+| prompt in a card / draft                                              | 16 KiB; no C0 controls except `\n` `\t`                                                                                                 | schema refine, `validate` |
+| prompt in a detail                                                    | 64 KiB, then truncated with `prompt_truncated:true`                                                                                     | adapter                   |
+| standing rules in a detail                                            | 16 KiB, then cut with `guard_truncated:true`; the review card then says "first 16 KiB" and lists the approved rules not matched in them | Chronos                   |
+| prompt over 16 KiB on disk (Chronos allows 200 KB, `ui/server.py:71`) | job is `editable:false` with "Prompt is longer than the app can edit. Edit it at the Mac"                                               | adapter                   |
+| update card body                                                      | line diff (Before/After of changed fields; prompt as a unified diff), capped at 16 KiB, then "… full text below"                        | bridge                    |
+| card payload                                                          | ≤ 64 KiB after JCS (SPEC 3.3), guaranteed by the 16 KiB prompt cap (JCS at most doubles `"` and `\`)                                    | bridge assert             |
+| report excerpt                                                        | 4 KiB, plain text, control chars stripped                                                                                               | bridge                    |
+| `schedules.list` / `get`                                              | 12/min per socket                                                                                                                       | relay                     |
+| `schedule.patch`                                                      | 30/hour                                                                                                                                 | relay                     |
+| `schedule.run_now`                                                    | 20/hour total                                                                                                                           | relay / bridge            |
+| `schedule.control`                                                    | 60/hour, of which `retry_headless` and `restart_scheduler` 6/hour together                                                              | relay                     |
+| `schedule_propose` (agent)                                            | 10/hour, ≤ 20 pending schedule cards                                                                                                    | bridge                    |
+| job memory notepad                                                    | 2,048 bytes; a longer one is cut and the next prompt says so                                                                            | bridge                    |
+| job memory results                                                    | the last 3 per job, 280 characters each                                                                                                 | bridge                    |
+| adapter call                                                          | `TALOS_APP_SCHEDULER_TIMEOUT_S` (15 s), then killed                                                                                     | bridge                    |
+| pending request map (relay)                                           | 30 s TTL, 100 entries per socket                                                                                                        | relay                     |
 
 ### S2.5 HTTP routes
 
@@ -562,7 +570,10 @@ export interface SchedulerAdapter {
     reason?: string
   }>
   snapshot(): Promise<ScheduleSnapshotT>
-  detail(id: string, reportRunId: string | null): Promise<{ detail: ScheduleDetailT; report: string | null } | null>
+  detail(
+    id: string,
+    reportRunId: string | null,
+  ): Promise<{ detail: ScheduleDetailT; report: string | null; triggers?: unknown[] } | null>
   /** Dry run: strip nothing (caller already stripped Talos fields), normalize, validate, preview, expected etag. Never writes. */
   validate(
     change: ChronosChangeT,
@@ -574,7 +585,8 @@ export interface SchedulerAdapter {
   apply(
     change: ChronosChangeT,
   ): Promise<
-    { ok: true; etag: string | null } | { ok: false; code: 'schedule_conflict' | 'schedule_invalid'; message: string }
+    | { ok: true; etag: string | null }
+    | { ok: false; code: 'schedule_conflict' | 'schedule_invalid' | 'delete_failed'; message: string }
   >
   setPaused(scope: { id: string } | 'all', paused: boolean): Promise<void>
   disable(id: string): Promise<{ etag: string }>
@@ -613,7 +625,8 @@ Rules:
 - **The scheduler owns its files.** The Chronos adapter never reads or writes Chronos markers, claims or `jobs.json`.
   - It spawns `chronos api <verb>` with an argv array (never a shell, SPEC 4.2).
   - Input goes in as **JSON on stdin**, the report text included, and output comes back as JSON on stdout.
-  - `CHRONOS_CONFIG` is passed through.
+  - `CHRONOS_CONFIG` is passed through. `TZ` is not, whether from `bridge.env` or the bridge's own environment: the tick runs in
+    the Mac's zone, and both must name a slot the same way.
   - Locking, atomic replace and history snapshots stay Chronos's: one writer, `apply_change` (WP-C1).
 - **There's no schedule maths in TypeScript.** The bridge never compares fire times itself. It asks `dueForSession`
   and `claim`.
@@ -654,11 +667,12 @@ Rules:
   the claim. After `GO`, the sidecar mirrors it as `inflight[run_id]` for display only; the owner file is the source of
   truth.
   - At live-bridge start, `orphanedSessionClaims(current_instance)` lists every session claim left by an earlier
-    instance, including one that crashed between `GO` and the sidecar write. Each is finished as `session_ended`.
-  - On live-bridge start, every in-flight run from an earlier `bridge_instance` is finished with status
+    instance, including one that crashed between `GO` and the sidecar write. Each is finished as `session_ended`, except
+    a run that a thread's own session still has: the new bridge takes that over (docs/OPTION-C.md "Thread schedules").
+  - On live-bridge start, every other in-flight run from an earlier `bridge_instance` is finished with status
     `session_ended`. Chronos writes `failed-<id>-<ds>` for it, so nothing re-runs automatically. Run now is the
     recovery path.
-  - A run with no `schedule_run_done` within Chronos's `timeout_min` (read from its config file, since the snapshot does not carry it; 40 minutes if the file cannot be read; held under `stale_claim_min`) is finished as `timed_out`, before Chronos itself would report `run_hung` at `timeout_min + 5`.
+  - A run with no `schedule_run_done` within Chronos's `timeout_min` (read from its config file, since the snapshot does not carry it; 40 minutes if the file cannot be read; held under `stale_claim_min`) is finished as `timed_out`, before Chronos itself would report `run_hung` at `timeout_min + 5`. Time the Mac spent asleep does not count (`run-sleep.ts`): the schedule loops look at the clock at least every 30 seconds, and when two looks are more than a minute apart all of the time between them is taken off the age of every open run, however many times the Mac slept. A `run_hung` that Chronos reports only because of that sleep is left out.
 - **Ownership.** `finish` checks the claim's sibling owner file against `run_id`.
   - A different owner → `not_owner`; nothing changes.
   - An already-closed run → `late`, and the summary is saved as `late_note` on the run without changing its status.
@@ -743,12 +757,12 @@ Chronos 0.2 can already put jobs into a session. Its SessionStart hook arms Cron
 - **Fail closed.** Talos manages a registry (offers, edits, cards, Run now) **only** when `chronos api version`
   reports both `session_runner: "talos"` and `approval_required: true` (B1).
   - Anything else means no offers and no edits. Jobs are listed read-only, with a `session_runner_conflict` health
-    error and the fix "At the Mac run `talos-app schedules adopt`."
+    error, whose fix sheet offers **Let Talos run my jobs** and the command `talos-app schedules adopt`, named by its path.
   - Talos never runs jobs on an install that doesn't enforce approval, because there the hold that protects
     `trust=owner` (S6.3) wouldn't exist.
 - **`talos-app schedules adopt`** is a bridge CLI command (SPEC 4.8). It runs at the Mac, in the foreground, with
-  y/N prompts like device pinning (SPEC 4.10). It is the only way to switch `session_runner` to `talos`, and the only
-  way to baseline an install that has no approved records (N1, N2).
+  y/N prompts like device pinning (SPEC 4.10). It is the only way to
+  baseline an install that has no approved records (N1, N2).
 
   **Adopt semantics:**
   1. **List.** It reads `chronos api snapshot` and prints every job with its runner, permissions, schedule, `held`
@@ -774,6 +788,10 @@ Chronos 0.2 can already put jobs into a session. Its SessionStart hook arms Cron
      restart the Claude session, because timers the hook armed earlier live until the session ends.
 
   Running it again is safe. Jobs already approved and converted aren't asked about again.
+- **Let Talos run my jobs** (`schedule.control{take_over}`, signed by the owner's device, behind a confirm) does step 4 alone
+  from the app. It approves nothing and converts nothing: a job with no matching approved record goes on hold until the owner
+  reviews it in the app, and Chronos still refuses while a `both` job remains. The app sends it only to a relay that lists
+  `schedule-take-over/1`.
 - **The agent rule.** The agent instructions (S6.2) forbid arming in-session timers for jobs in the scheduler.
 
 
@@ -960,7 +978,7 @@ The existing look, tokens, components, motion and copy rules apply (SPEC 8.1, 8.
 
 ### S5.1 Placement (owner decision d)
 
-- **Phone:** a fourth bottom-bar item, **Schedules** (clock icon), between **Needs you** and **Settings**
+- **Phone:** a fourth bottom-bar item, **Schedules** (clock icon), before **Settings**
   (`features/threads/Nav.tsx:28-50`).
   - It gets a dot in `--danger` when health is `stuck`/`error`, a job failed in the last 24 h, or a job is waiting with
     `no_session`.
@@ -990,7 +1008,7 @@ The existing look, tokens, components, motion and copy rules apply (SPEC 8.1, 8.
 
 Times and plain words come from the real Chronos output (golden fixtures, S9), not from these illustrations.
 
-- **Rows** are 64 px, like the SPEC 8.2 home rows. Each status word is paired with a colour, and the words come from
+- **Rows** are 64 px. Each status word is paired with a colour, and the words come from
   `today` + `wait_reason`:
 
   | Word                                 | Colour / extra                        |
@@ -1012,6 +1030,10 @@ Times and plain words come from the real Chronos output (golden fixtures, S9), n
   - **Off:** disabled, paused-all, event-only and command jobs.
 - **The row switch is Pause**, not `enabled`. Pausing is reversible, writes nothing to the registry and needs no card.
   A disabled job shows "Off" and a [Turn on] text button, which goes through a card.
+- **On a phone** (under 768 px) Pause all is in the header's `…` menu beside New. A row's name takes up to two lines, when it
+  runs has a line of its own, and Edit is on the job page only. The job page's title wraps, up to two lines.
+- **A held row** says "On hold" and has no switch, on any day: `today` is `held` only on a day the job is due, so on other
+  days the app reads `changed_outside` (`onHold` in `logic.ts`). Its group opens by itself.
 - **Time zones.** Times are in the scheduler's zone (`health.tz`, the Mac's clock). When the device in the owner's hand shows a
   different time at that instant, each time gets a zone suffix ("3:00 PM EST"). The zones' real offsets are compared, not their
   names, so two names for one clock count as a match; `config.timezone` plays no part. Where a job's time is set or read in full
@@ -1059,16 +1081,21 @@ and `workers.status`, both already sent.
    - the guard under "Standing rules (edited on the Mac)";
    - "Prompt is longer than the app can edit" when it's over the cap.
 4. **Recent runs:** the last 10, each with time, Session/Background, result word, duration and cost (background
-   only). Tapping one opens a report sheet (plain text, `schedule.get{report_run_id}`). Late notes are shown under the
+   only). Tapping one opens a report sheet (formatted like a chat reply, `schedule.get{report_run_id}`). Late notes are shown under the
    run.
-5. **Hold banner** when `today = 'held'`: "This job's instructions were changed outside the app. It won't run until
-   you review the change." [Review change] opens the Adopt card (S8.2).
+5. **Hold banner** when `today = 'held'` or `changed_outside`: "This job's instructions were changed outside the app. It won't run until
+   you review the change." [Review change] opens the Adopt card (S8.2). When the scheduler does not require approval the job
+   still runs, so the banner says only "Review the change." and the page keeps its next runs.
 
 **Action bar:**
 
-- **[Run now]** opens a confirm sheet:
+- **[Run now]** opens a confirm sheet when the run repeats one, replaces one or has full permissions (or there is a blocked
+  background run to get round). Any other Run now is one tap, such as trying last night's failed run again. The sheet says:
   - "Run <name> now? It runs with full permissions." when permissions are full.
   - "This counts as today's run; the 9:00 AM run won't happen." before the fire time.
+  - "This counts as yesterday's run; today's 11:50 PM run still happens." when the job was scheduled yesterday and today's time
+    is more than 12 hours away (just after midnight, for a nightly job). With "It already ran yesterday at 11:50 PM. Run
+    again?" → `again:true` when that run was done.
   - "It already ran today at 7:31 AM. Run again?" → `again:true`.
   - For a non-restricted headless job while background runs are blocked, the sheet offers
     **[Run in your session instead]** (`where:'session'`). The owner chooses; it's never automatic.
@@ -1098,7 +1125,7 @@ and `workers.status`, both already sent.
     component), matched by `payload.client_ref`.
   - Approve sends `card.resolve`. No Face ID, high risk or not.
   - `error{code:'schedule_invalid', fields}` errors appear under the field each one names.
-- **From chat**, the agent's `schedule_propose` card appears in the thread and in **Needs you** like any other card.
+- **From chat**, the agent's `schedule_propose` card appears in the thread and in the bell like any other card.
   After approval the list updates through `schedule.status`.
 - **Delete:** overflow → Delete → card (always `risk:'high'`).
 
@@ -1120,7 +1147,10 @@ One banner shows the worst issue first, with the mascot `worried` at 24 px, plai
 | `registry_synced_folder`      | "Your scheduler's files are in a synced folder. Two Macs could run the same job."                   | [How to fix]           |
 | `legacy_both_runner`          | "<n> jobs still have a background backup."                                                          | [How to fix]           |
 | `missed_recently`             | "<n> jobs were missed in the last day."                                                             | [Show]                 |
-- **[How to fix]** opens a sheet with `issue.fix` as numbered plain-text steps.
+- **[How to fix]** opens a sheet with `issue.fix` as numbered plain-text steps. The sheet stays on the problem it was opened
+  for: when another problem takes over the banner it does not change, and when the scheduler no longer reports its own, it
+  says so and keeps the answer of a Restart or Retry on screen until the owner closes it. A scheduler that did not answer is
+  not a problem gone, and neither is a group of jobs that got smaller or a problem another banner hides.
 - For `headless_blocked` the sheet also has [Retry background runs] (`schedule.control{retry_headless}`). Its confirm
   sheet says it "starts one tiny Claude run in the background to test it", and the result is shown in words.
 
@@ -1307,6 +1337,8 @@ Anything less (a warning, an older record, another tool's rate-limit text) is no
 
 **Restart scheduler** (`restart_scheduler`, shares the 6/hour with Retry; the owner's signed `schedule.control`, like the rest) is offered in the fix sheet of `tick_missing` and `run_hung`. The bridge runs `launchctl kickstart -k gui/<uid>/io.github.chronos.tick` (bootstrapping the plist first only when launchd says the tick is not loaded; any other kickstart failure is shown as it is) on a Mac, or `systemctl --user enable --now chronos-tick.timer` then `systemctl --user start --no-block chronos-tick.service` on Linux (a plain `start` would wait for the whole tick), each tool call with a 6 s limit, and answers in the same request: an ack when it worked, `scheduler_unavailable` with the tool's reason when not. The screen shows the answer in the sheet. Both tools are behind `ToolRun` (`restart-tick.ts`), so the tests run on Linux. The text still names the doctor command as the fallback. A relay without the `schedule-restart/1` feature is told to update, in plain words, and the frame is not sent. The bridge hello is full at 64 features, so it has no flag for this: an older Mac does not know the action and answers `bad_frame`, and the sheet then says to update it. Silence past `RESTART_SCHEDULER_ANSWER_MS` (40 s, longer than the bridge's three 6 s tool calls) is a different case: the sheet says the computer is slow to answer and the restart may still land, so check the banner in a minute. An offline app (the frame never left) keeps its offline words and is never told the restart may have worked. With no systemd user session on Linux, the bridge answers with the WSL and linger steps instead. The button is hidden on a Windows PC, where the bridge cannot restart the scheduler. The words the sheet shows name the owner's own computer, not a Mac, on Linux and Windows.
 
+**Update scheduler.** launchd runs Chronos from a copy (or a checkout) that only `apps/chronos/refresh-live.sh` brings up to date after a Talos update. When what runs differs from this Talos's `apps/chronos`, and Talos set it up, `health` carries the issue `version_unsupported` with `severity: 'warn'` and `since` = when its files were last written (`scheduler-copy.ts`; the code is an existing one on purpose, so an older relay still passes the snapshot). With no `fix`, Schedules and Health show one button, **Update scheduler**, which sends `restart_scheduler`: a scheduler that is behind is first updated by that script. It counts as updated only when the script says it finished, the files are this Talos's and launchd lists the tick (one that was not loaded is loaded then). When the update is put off or fails, the tick is restarted all the same and the answer says both (`Restarted. The scheduler wasn't updated this time (a job was running). …`). While any refresh holds `refresh.lock` in Chronos's home, the tick is left alone and the answer is that the scheduler is still updating. When the folder it was set up from is gone, nobody can tell whose it was: the issue's `fix` names `./install.sh --reinstall-chronos` instead of the button. A refresh that had to wait (a job was running) leaves `~/.config/talos/chronos-refresh-pending`; the bridge of that checkout runs it again from its runner tick once no job runs, then 5 to 30 minutes apart while it keeps being put off. `talos-app doctor` has the same as its `scheduler version` row.
+
 **Retry background runs** (`retry_headless`, 6/hour) calls `chronos api probe`:
 
 1. It clears `headless.blocked`.
@@ -1373,9 +1405,14 @@ Why this and not the alternatives:
    next comes up, and Run now is the recovery path. The row says why from what the bridge did that day: "no session was
    running in its window" only when the job was never offered; "it was skipped at its time (paused) and did not come due
    again in its window" when the session answered the offer with SKIP; "the session was asked to run it and never started
-   it" when an offer went out and no `schedule_run_start` claimed it.
+   it" when an offer went out and no `schedule_run_start` claimed it. A window that closes at midnight or later, or while the
+   computer sleeps past midnight, is told the next day from the snapshot's `misses` (the job's `today` is then the next run). That looks back two days: a Friday
+   evening miss first seen on Monday is not told. The day of a job with several times is told by its last slot, unless a slot
+   that started while its window was open took it over and ran, failed, stalled or can still run.
    **No row** (and nothing for the heartbeat's schedule failures) when nobody expected the run: the job is off or paused
-   (the app's row switch is a pause) or everything is paused. Nor when the owner stopped the thread's own session and it was not
+   (the app's row switch is a pause) or everything is paused. What counts is the close of the window: a job that was paused or
+   held then and is resumed or approved by the time the bridge looks is quiet too, and so is one made or changed since
+   (`quiet` in `misses`; Chronos keeps the owner's ended pauses of the last week in `pauses.json`). Nor when the owner stopped the thread's own session and it was not
    left owing the run: `workers.json` has it `parked` with `stopped_why` `owner`, the supervisor's heartbeat is
    fresh with `workers_supported`, and no clock offer of that slot is still outstanding (one given back with SKIP is
    not). Chronos still calls such a day `missed`; the bridge marks it as handled, so it is not announced later, after a
@@ -1386,7 +1423,9 @@ Why this and not the alternatives:
    (the owner resumed it inside the window), the runner offers it again under a new run id; the old id is dead. At most
    three offers of one job and slot end in SKIP before the runner stops asking. A heartbeat slot whose claim call throws
    (the scheduler did not answer) is given back the same way and tried again on the next ticks; after three failed tries
-   the owner gets one system row, the run list shows a failed entry and `schedule.status` carries the alert.
+   the owner gets one system row, the run list shows a failed entry and `schedule.status` carries the alert. A
+   notification the agent channel refuses is handled the same way, under the same run id. All of these share the limit of
+   three offers, but "(tried N times)" in the row counts only the tries that failed, never a SKIP.
 6. **A background job whose result thread is archived.** Its run posts to the default thread (an archived thread is in
    no list and no badge). The live bridge pauses the job once and says so in the default thread; if the owner resumes it
    without changing the thread, it runs and keeps posting to the default thread. The job counts as handled only once the pause went in: a pause the scheduler refused is tried again
@@ -1427,7 +1466,11 @@ Edge rules that every implementation and both fakes must pass (contract cases, S
   next valid minute. An ambiguous one (fall back) fires at its first occurrence. `fire_at` is always emitted with its
   offset.
 - **Run now** (`claim --manual [--again]`) claims `(id, today's ds)`. Under the claim it removes `failed-`/`stalled-`,
-  and with `again` also `ran-`. It counts as that day's run.
+  and with `again` also `ran-`. It counts as that day's run. Just after midnight it claims **yesterday's** `ds` instead:
+  when yesterday was a scheduled day and today's fire is more than 12 hours away (or there is none today and yesterday's was
+  under 12 hours ago). Tonight's run is untouched, whatever became of yesterday's; one that `ran` still needs `again`. A Run
+  now is refused (`running_elsewhere`) while any run of the job is going, under any `ds`. A session run counts as going until
+  it finishes or its claim is a day old, also past `stale_claim_min`.
 
 ### S7.6 Owner-side fix for headless stalls
 
@@ -1472,6 +1515,9 @@ card shows the **normalized** record exactly as it will be written.
   - update: the capped line diff (S2.4);
   - adopt: a diff from the approved text in Chronos's record (`adapter.approved()`, N7) to what's on disk. A job with no
     record shows the full current prompt and guard, marked "Never approved".
+  - adopt, for a job with event triggers (#2395): one line per trigger (its folder, search, repository or "webhook"), quoted and escaped like
+    `meta`, then how many are not shown. **Runs** says that events start the job too. Chronos sends the triggers in `detail` only, and they
+    go on the card only, never in the `ScheduleDetail` frame.
 - **Warning** for full-permission jobs: "Runs unattended with full permissions: it can do anything you can on this
   Mac."
 - **Card options:** `allow_edit:false` (the owner edits through the form or Revise, so what's approved is always what

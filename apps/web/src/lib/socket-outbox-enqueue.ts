@@ -6,7 +6,7 @@ import { ensureDeviceKey } from './deviceKey.ts'
 import { holdReload } from './reloadHold.ts'
 import { overFrameLimit } from './socket-constants.ts'
 import type { SocketCtx } from './socket-ctx.ts'
-import type { OutboxEntry, OutboxKind } from './socket-types.ts'
+import type { NewSend, OutboxEntry, OutboxKind } from './socket-types.ts'
 
 export function createOutboxEnqueue(c: SocketCtx) {
   const { queueKeptAt, set, signedTs, storage, store } = c
@@ -16,7 +16,8 @@ export function createOutboxEnqueue(c: SocketCtx) {
     threadId: string,
     clientMsgId: string,
     fields: Record<string, unknown>,
-    order = ++c.outboxOrder,
+    order: number,
+    send: NewSend,
   ): Promise<OutboxEntry> {
     const began = c.epoch
     const k = await ensureKey()
@@ -42,6 +43,8 @@ export function createOutboxEnqueue(c: SocketCtx) {
     try {
       await storage.put('outbox', entry.id, entry)
     } catch (e) {
+      // A reconnect read the row back, so it was saved and may be sent already.
+      if (send.queued && c.epoch === began) return entry
       await storage.del('outbox', entry.id).catch(() => {}) // a write that failed late must not come back after a reload
       throw e
     }
@@ -53,6 +56,8 @@ export function createOutboxEnqueue(c: SocketCtx) {
       await storage.del('outbox', entry.id).catch(() => {})
       throw new TalosClientError('internal', 'Signed out')
     }
+    if (send.queued) return entry // a reconnect read the row back first: it may even be sent and acked by now
+    send.queued = true
     c.outbox.push(entry)
     c.outbox.sort((a, b) => a.order - b.order)
     c.refreshQueued()
@@ -122,16 +127,22 @@ export function createOutboxEnqueue(c: SocketCtx) {
     const release = holdReload()
     const order = ++c.outboxOrder
     const turn = takeTurn(order)
+    // Known before its row can be seen, so whichever flush pass writes it reports to this send.
+    const send: NewSend = { queued: false, written: false, retried: false }
+    c.newSends.set(clientMsgId, send)
     try {
-      await signAndStore(kind, threadId, clientMsgId, fields, order)
+      await signAndStore(kind, threadId, clientMsgId, fields, order, send)
       // Saves can finish in any order; the sends go out in the order they were pressed.
       if (turn.earlier.length) await Promise.all(turn.earlier)
       const state = sendState()
-      const flushed = state === 'sent' && c.epoch === began ? c.flushNewEntry(clientMsgId) : undefined
-      turn.done() // only after joining the flush: a later send must not reach it first
-      if (state === 'sent' && !(await flushed)) return { clientMsgId, state: 'queued' }
-      return { clientMsgId, state }
+      const untried = !send.written && !send.retried // a pass may have had it already
+      const flushed = untried && state === 'sent' && c.epoch === began ? c.flushNewSend(send) : undefined
+      turn.done() // only after asking for the flush: a later send must not reach it first
+      await flushed
+      if (send.written) return { clientMsgId, state: 'sent' }
+      return { clientMsgId, state: state === 'sent' ? 'queued' : state }
     } finally {
+      c.newSends.delete(clientMsgId)
       turn.done()
       release()
     }

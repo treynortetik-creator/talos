@@ -12,6 +12,7 @@ import {
   PagePublished,
   type PagePublishedT,
   PageTitle,
+  RELAY_STORAGE_LOW,
 } from '@talos-app/protocol'
 import type { BridgeContext } from '../context.ts'
 import { replyFrame } from '../frames-out.ts'
@@ -47,6 +48,11 @@ function storedMessageId(ctx: BridgeContext, kvKey: string): string | undefined 
   }
 }
 
+/** The row is with the hub or relay: forget its stored id, unless a newer row for the same version has taken its place. */
+function forgetStored(ctx: BridgeContext, kvKey: string, messageId: string) {
+  if (storedMessageId(ctx, kvKey) === messageId) ctx.store.kvDelete(kvKey)
+}
+
 async function announcePage(
   ctx: BridgeContext,
   row: PendingRow,
@@ -58,7 +64,7 @@ async function announcePage(
     // we store it before sending. A relay sequence number or a queued frame means the hub took it.
     if (ctx.store.outboxGet(row.frame.id) || ctx.store.getMessage(row.frame.message.id)?.seq !== undefined) {
       ctx.seen.answered(threadId, row.settles)
-      ctx.store.kvDelete(pendingKey(threadId, page.page_id, page.version))
+      forgetStored(ctx, pendingKey(threadId, page.page_id, page.version), row.frame.message.id)
       return
     }
   } else {
@@ -80,7 +86,7 @@ async function announcePage(
     })
   }
   await deliverAgentFrame(ctx, row.frame, row.settles)
-  ctx.store.kvDelete(pendingKey(threadId, page.page_id, page.version))
+  forgetStored(ctx, pendingKey(threadId, page.page_id, page.version), row.frame.message.id)
 }
 
 /** The page's bytes: the inline `html`, or the file at `file_path` under the path rules of `reply`'s `files`. */
@@ -158,7 +164,10 @@ export const publishPage: ToolRecord = {
         throw new ToolError(
           `No page ${pageId} was published from this thread. Publish without page_id to make a new page.`,
         )
-      if (res.status === 507) throw new ToolError(PAGES_FULL.message)
+      if (res.status === 507) {
+        const low = (res.body as { error?: unknown } | null)?.error === RELAY_STORAGE_LOW.error
+        throw new ToolError(low ? RELAY_STORAGE_LOW.message : PAGES_FULL.message)
+      }
       if (res.status === 413) throw new ToolError('html is over 10 MB')
       if (res.status === 400)
         throw new ToolError('The relay refused the page: the title or the HTML is not valid UTF-8 text.')
@@ -167,9 +176,14 @@ export const publishPage: ToolRecord = {
       const out = PagePublished.safeParse(res.body)
       if (!out.success) throw new ToolError('The relay answered with something that is not a published page.')
       const key = `${threadId}:${out.data.page_id}:${out.data.version}`
-      const pending =
-        pendingRows.get(key) ??
-        (storedMessageId(ctx, pendingKey(threadId, out.data.page_id, out.data.version)) ? { settles } : undefined)
+      const kvKey = pendingKey(threadId, out.data.page_id, out.data.version)
+      // The page just changed to this version, so a row built when it was current before (it may have been posted already) is not
+      // this change's row: a new one is built, with its own id (issue 2158).
+      if (!out.data.unchanged) {
+        if (pendingRows.get(key)?.frame) pendingRows.delete(key)
+        ctx.store.kvDelete(kvKey)
+      }
+      const pending = pendingRows.get(key) ?? (storedMessageId(ctx, kvKey) ? { settles } : undefined)
       if (!out.data.unchanged || pending) {
         const row: PendingRow = pending ?? { settles }
         pendingRows.set(key, row)
@@ -178,7 +192,7 @@ export const publishPage: ToolRecord = {
           postThreadArg(ctx, args)
           row.sending ??= announcePage(ctx, row, out.data, { threadId, title, pageId })
           await row.sending
-          pendingRows.delete(key)
+          if (pendingRows.get(key) === row) pendingRows.delete(key)
         } catch (e) {
           delete row.sending
           // the page is published either way: say so, so the agent does not publish it again

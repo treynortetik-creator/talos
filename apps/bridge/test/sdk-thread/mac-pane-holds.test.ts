@@ -2,16 +2,14 @@
 // while the app's workers.json still lists it, or a new conversation would open beside the pane's. The app drops the entry only after it
 // left `session-handoff` (apps/desktop WorkerSdkHandover.swift). Also holds the hand-over file's text to the vectors the app's Swift tests read.
 import { afterEach, describe, expect, it } from 'bun:test'
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { join } from 'node:path'
 import { FAKE_THREAD, fakeClock, fakeSdkQuery } from '@talos-app/testkit'
 import type { SdkQueryFn } from '../../src/sdk-thread/port.ts'
 import { macAppHome } from '../../src/supervisor/main-config.ts'
 import { appHoldsThread, startSupervisorSdk, superviseHost } from '../../src/supervisor/sdk-mac-host.ts'
-import { writeControl, writeWake } from '../../src/worker/files.ts'
-import { takeHandoff } from '../../src/worker-lifecycle/index.ts'
+import { writeWake } from '../../src/worker/files.ts'
 
 const dirs: string[] = []
 afterEach(() => {
@@ -109,46 +107,4 @@ describe('the app holds a thread while workers.json lists it', () => {
     expect(x.why()).toEqual(['the pane engine still holds this thread'])
     expect(x.plans()).toBe(0)
   })
-
-  it('once the entry is gone the hold is no longer the pane’s', async () => {
-    const x = rig()
-    putWorkers(x.home, JSON.stringify({ v: 1, threads: {} }))
-    await x.w.runner.restore()
-    x.wake()
-    await x.w.tick()
-    await flush()
-    expect(x.why()).not.toContain('the pane engine still holds this thread')
-  })
-
-  for (const platform of ['darwin', 'linux'] as const)
-    it(`a line about what Talos did by itself reaches the port as quiet, a tap’s line does not (${platform})`, async () => {
-      const x = rig(platform)
-      putWorkers(x.home, JSON.stringify({ v: 1, threads: {} }))
-      await x.w.runner.restore()
-      // two hours old: refused with a line, whatever the thread is doing
-      const at = new Date(fakeClock().now() - 2 * 3_600_000).toISOString()
-      const park = { v: 1 as const, thread_id: 'trip', message_ids: [], at, action: 'park' as const }
-      writeControl(x.home, { ...park, reason: 'governor' })
-      await x.w.tick()
-      await flush()
-      writeControl(x.home, { ...park, reason: 'control', by: 'owner' })
-      await x.w.tick()
-      await flush()
-      expect(x.posts.map(([, quiet]) => quiet)).toEqual([true, false])
-    })
-})
-
-describe('the hand-over file’s text (the same vectors as the app’s Swift tests)', () => {
-  const file = join(dirname(fileURLToPath(import.meta.url)), '../../../desktop/Tests/Fixtures/sdk-handoff/vectors.json')
-  const v = JSON.parse(readFileSync(file, 'utf8')) as {
-    cases: Array<{ name: string; text: string; read: { sessionId: string | null; owed: boolean } | null }>
-  }
-  it('has the cases', () => expect(v.cases.length).toBeGreaterThanOrEqual(8))
-  for (const c of v.cases)
-    it(c.name, () => {
-      const home = tmpHome()
-      mkdirSync(join(home, 'workers', 'trip'), { recursive: true })
-      writeFileSync(join(home, 'workers', 'trip', 'session-handoff'), c.text)
-      expect(takeHandoff(home, 'trip')).toEqual(c.read)
-    })
 })

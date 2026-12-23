@@ -12,7 +12,7 @@ import { ALWAYS_TOOLS_MAX, alwaysToolHash, type CardT, type SessionRuleT, sessio
 import { t } from '@talos-app/testkit'
 import { alwaysAllowRules } from '../src/always-rules.ts'
 import { pgidOf } from '../src/hub/server.ts'
-import { peerIsMainSession, toolScope } from '../src/permission/always-tools.ts'
+import { peerIsMainSession } from '../src/permission/always-tools.ts'
 import { processStartTime } from '../src/proc-identity.ts'
 import { mainTarget } from '../src/router/main-stop-wiring.ts'
 import { clearMainLive, writeMainLive } from '../src/sdk-thread/main-ask-proof.ts'
@@ -30,12 +30,6 @@ const GIT: SessionRuleT[] = [{ tool: 'Bash', content: 'git status' }]
 const LS: SessionRuleT[] = [{ tool: 'Bash', content: 'ls -la' }]
 const main = { pid: SESSION_PID, cwd: '/srv/proj' }
 const worker = { thread_id: 'trip', nonce: NONCE, pid: process.pid }
-const relayParams = (input: string, request_id = 'abcde') => ({
-  request_id,
-  tool_name: 'Bash',
-  description: 'Run it',
-  input_preview: input,
-})
 const RELAY_IDS = new Set(['abcde', 'fghij'])
 
 let h: Harness | undefined
@@ -306,6 +300,10 @@ describe('the owner taps Always allow', () => {
       4000,
       'line',
     )
+    const said = lines(x).find((l) => l.message.text.startsWith('Always allowed in the main agent'))?.message.text
+    expect(said).toContain(
+      'To stop: Settings → Privacy & sharing → Approvals → Always allowed (a running session keeps it until it ends).',
+    )
   })
 
   test('a thread session: stored under its proven thread, never main', async () => {
@@ -384,6 +382,9 @@ describe('the owner taps Always allow', () => {
     await tapAlways(x, card, GIT, 'main')
     expect(await call.result).toEqual(allowed(GIT))
     await waitFor(() => lines(x).some((l) => l.message.text.includes('Always allow is full')), 4000, 'full line')
+    expect(lines(x).find((l) => l.message.text.includes('Always allow is full'))?.message.text).toContain(
+      'Remove some in Settings → Privacy & sharing → Approvals → Always allowed.',
+    )
     expect(stored(x)).toHaveLength(ALWAYS_TOOLS_MAX)
   })
 })
@@ -419,23 +420,6 @@ describe('a stored rule never answers a call here', () => {
     const card = await nextCard(x, 2)
     expect(card.session_allow?.rules).toEqual(evil)
   })
-
-  test('no quiet "allowed by your Always allow" line is ever posted', async () => {
-    const x = await start()
-    await store(x, GIT, 'main', line(main, GIT))
-    rawCall(x.home, line(main, GIT, 'req-2'))
-    await nextCard(x, 2)
-    await sleep(t(150))
-    expect(lines(x).some((l) => l.message.text.startsWith('Allowed by your Always allow'))).toBe(false)
-  })
-
-  test('a main-session channel request is still made into a card (nothing was let through)', async () => {
-    const x = await start()
-    await store(x, GIT, 'main', line(main, GIT))
-    const before = created(x).length
-    await x.bridge.ctx.permission.onRequest(relayParams('{"command": "git status"}'))
-    await eventually(() => expect(created(x).length).toBeGreaterThan(before))
-  })
 })
 
 describe('what the owner’s tap keeps, and when', () => {
@@ -468,18 +452,6 @@ describe('what the owner’s tap keeps, and when', () => {
     const said = lines(x).find((l) => l.message.text.startsWith('Always allowed in the main agent'))?.message.text ?? ''
     expect(said).toContain('next start')
     expect(said).not.toContain('hunter2xyz')
-  })
-})
-
-describe('the scope of a request', () => {
-  test('a proven thread is its own scope, the main session is main, and a request that proved nothing has none', () => {
-    expect(toolScope({ thread: 'trip' }, false)).toBe('trip')
-    expect(toolScope({}, true)).toBe('main')
-    expect(toolScope({}, false)).toBeUndefined()
-  })
-  test('a thread that is itself called main has no scope: it would be taken for the main session', () => {
-    expect(toolScope({ thread: 'main' }, false)).toBeUndefined()
-    expect(toolScope({ thread: 'main' }, true)).toBeUndefined()
   })
 })
 

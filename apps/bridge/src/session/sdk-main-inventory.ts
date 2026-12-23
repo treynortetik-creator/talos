@@ -59,16 +59,24 @@ export class MainInventoryFeed {
   private sent = ''
   private sentAt = Number.NEGATIVE_INFINITY
 
+  private features: readonly string[] = []
+
   constructor(private readonly ctx: BridgeContext) {}
+
+  /** The relay's `ready.features`: whether it reads `supported_models`. */
+  setRelayFeatures(features: readonly string[]): void {
+    this.features = features
+  }
 
   tick(): void {
     const { ctx } = this
     if (ctx.mode !== 'live' || !ctx.env?.mainSdk) return
     try {
       const now = ctx.clock.now()
-      const inv = readMainInventory(ctx.paths.home, sdkMainState(ctx.paths.home, now)?.epoch)
-      if (!inv) return
-      const key = JSON.stringify(inv.commands)
+      const read = readMainInventory(ctx.paths.home, sdkMainState(ctx.paths.home, now)?.epoch)
+      if (!read) return
+      const inv = frames.wireInventory(read, this.features)
+      const key = JSON.stringify([inv.commands, inv.supported_models])
       if (key === this.sent && now - this.sentAt < MAIN_INVENTORY_BEAT_MS) return
       this.sent = key
       this.sentAt = now

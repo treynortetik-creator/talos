@@ -3,6 +3,7 @@ import type { PDFDocumentLoadingTask, PDFDocumentProxy, RenderTask } from 'pdfjs
 import { type KeyboardEvent, useEffect, useRef, useState } from 'react'
 import { useParams, useSearchParams } from 'react-router'
 import { isNativeShell } from '../../lib/native.ts'
+import { IconBack, IconChevron, IconMinus, IconPlus } from '../../ui/icons.tsx'
 import { isImeKey } from '../../ui/keys.ts'
 import { Link } from '../../ui/link.tsx'
 import { FrameOverlay } from '../../ui/SandboxedFrame.tsx'
@@ -13,6 +14,8 @@ import { AUTO_REHYDRATE_MAX_BYTES, fetchTimeoutFor, mediaUrl, pdfViewerUrl, useM
 import { useInView } from './ShareButton.tsx'
 
 const control = 'min-h-11 rounded-pill px-3 text-sm text-text hover:bg-surface-2 disabled:opacity-50'
+const iconControl =
+  'grid size-11 shrink-0 place-items-center rounded-pill text-text hover:bg-surface-2 disabled:opacity-50'
 const status = 'block p-3 text-sm text-text-2'
 
 function PdfPage({
@@ -21,6 +24,7 @@ function PdfPage({
   name,
   zoom,
   full,
+  fill,
   timeoutMs,
 }: {
   pdf: PDFDocumentProxy
@@ -28,6 +32,7 @@ function PdfPage({
   name: string
   zoom: number
   full: boolean
+  fill: boolean
   timeoutMs: number
 }) {
   const canvas = useRef<HTMLCanvasElement>(null)
@@ -81,7 +86,13 @@ function PdfPage({
         ref={canvas}
         role="img"
         aria-label={`${name}, page ${page}`}
-        className={full ? 'block h-auto max-w-none bg-white' : 'block h-auto max-h-80 max-w-full object-contain'}
+        className={
+          full
+            ? 'block h-auto max-w-none bg-white'
+            : fill
+              ? 'block h-auto w-full'
+              : 'block h-auto max-h-80 max-w-full object-contain'
+        }
         style={full ? { width: `${zoom}%` } : undefined}
         hidden={state !== 'ready'}
       />
@@ -89,7 +100,20 @@ function PdfPage({
   )
 }
 
-export function PdfPreview({ url, name, id, size = 0 }: { url: string; name: string; id?: string; size?: number }) {
+export function PdfPreview({
+  url,
+  name,
+  id,
+  size = 0,
+  fill = false,
+}: {
+  url: string
+  name: string
+  id?: string
+  size?: number
+  /** The page takes the box's whole width (Files); in a chat it keeps a height limit. */
+  fill?: boolean
+}) {
   const standalone = id === undefined
   // The iPhone shell hands new windows to Safari, which has a separate sign-in.
   const linkTarget = isNativeShell() ? '_self' : '_blank'
@@ -145,7 +169,16 @@ export function PdfPreview({ url, name, id, size = 0 }: { url: string; name: str
   const pageNumber = full ? page : 1
   const preview =
     pdf && pdf !== 'failed' ? (
-      <PdfPage key={pageNumber} pdf={pdf} page={pageNumber} name={name} zoom={zoom} full={full} timeoutMs={timeoutMs} />
+      <PdfPage
+        key={pageNumber}
+        pdf={pdf}
+        page={pageNumber}
+        name={name}
+        zoom={zoom}
+        full={full}
+        fill={fill}
+        timeoutMs={timeoutMs}
+      />
     ) : (
       <span role={load ? 'status' : undefined} className={status}>
         {pdf === 'failed' ? 'Preview unavailable' : load ? 'Loading PDF…' : 'Preview PDF'}
@@ -168,21 +201,49 @@ export function PdfPreview({ url, name, id, size = 0 }: { url: string; name: str
   const viewer = (
     <>
       {pdf && pdf !== 'failed' && (
-        <div className="flex flex-wrap items-center justify-center gap-1 border-b border-line">
-          <button type="button" className={control} disabled={page === 1} onClick={() => setPage(page - 1)}>
-            Previous page
+        <div className="flex items-center justify-center gap-1 border-b border-line">
+          <button
+            type="button"
+            aria-label="Previous page"
+            title="Previous page"
+            className={iconControl}
+            disabled={page === 1}
+            onClick={() => setPage(page - 1)}
+          >
+            <IconBack />
           </button>
-          <span aria-live="polite">
+          <span aria-live="polite" className="whitespace-nowrap">
             {page} / {pdf.numPages}
           </span>
-          <button type="button" className={control} disabled={page === pdf.numPages} onClick={() => setPage(page + 1)}>
-            Next page
+          <button
+            type="button"
+            aria-label="Next page"
+            title="Next page"
+            className={iconControl}
+            disabled={page === pdf.numPages}
+            onClick={() => setPage(page + 1)}
+          >
+            <IconChevron />
           </button>
-          <button type="button" className={control} disabled={zoom === 100} onClick={() => setZoom(zoom - 25)}>
-            Zoom out
+          <button
+            type="button"
+            aria-label="Zoom out"
+            title="Zoom out"
+            className={iconControl}
+            disabled={zoom === 100}
+            onClick={() => setZoom(zoom - 25)}
+          >
+            <IconMinus />
           </button>
-          <button type="button" className={control} disabled={zoom === 200} onClick={() => setZoom(zoom + 25)}>
-            Zoom in
+          <button
+            type="button"
+            aria-label="Zoom in"
+            title="Zoom in"
+            className={iconControl}
+            disabled={zoom === 200}
+            onClick={() => setZoom(zoom + 25)}
+          >
+            <IconPlus />
           </button>
         </div>
       )}
@@ -248,37 +309,54 @@ export function PdfPreview({ url, name, id, size = 0 }: { url: string; name: str
   )
 }
 
+/** The bar of the full page viewer. `url` is the file to download, once it is there. */
+function PdfBar({ name, url }: { name: string; url?: string }) {
+  return (
+    <header className="flex flex-wrap items-center gap-2 border-b border-line bg-surface-2 px-3 py-1">
+      <Link to="/" className={`${control} inline-flex shrink-0 items-center`}>
+        Back to Talos
+      </Link>
+      <h1 title={name} className="min-w-0 flex-1 basis-32 truncate text-center">
+        {name}
+      </h1>
+      {url && (
+        <a href={url} download className={`${control} inline-flex shrink-0 items-center`}>
+          Download
+        </a>
+      )}
+    </header>
+  )
+}
+
 function PdfViewerPage({ id }: { id: string }) {
   // The size from the link (the thread or Library knew it), else what an earlier probe of this file learned.
   const linked = Number(useSearchParams()[0].get('size'))
   const [learned, setLearned] = useState(0)
   const known = Math.max(Number.isSafeInteger(linked) && linked > 0 ? linked : 0, learned)
-  const { state, retry, load, url, bytes } = useMediaGate({ media_id: id, size: known }, mediaUrl(id), undefined, false)
+  const {
+    state,
+    relayFull,
+    retry,
+    load,
+    url,
+    bytes,
+    name = 'PDF',
+  } = useMediaGate({ media_id: id, size: known }, mediaUrl(id), undefined, false)
   useEffect(() => {
     if (bytes) setLearned(bytes)
   }, [bytes])
   return (
     <main className="flex h-dvh flex-col bg-surface">
-      <header className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-surface-2 px-3 py-1">
-        <Link to="/" className={`${control} inline-flex items-center`}>
-          Back to Talos
-        </Link>
-        <h1>PDF</h1>
-        {state === 'ready' && (
-          <a href={url} download className={`${control} inline-flex items-center`}>
-            Download
-          </a>
-        )}
-      </header>
+      <PdfBar name={name} url={state === 'ready' ? url : undefined} />
       {state === 'ready' ? (
-        <PdfPreview url={url} name="PDF" size={bytes} />
+        <PdfPreview url={url} name={name} size={bytes} />
       ) : state === 'checking' ? (
         <p role="status" className={status}>
           Loading PDF…
         </p>
       ) : (
         <div className={status}>
-          <MediaStatus what="PDF" state={state} onRetry={retry} onLoad={load} />
+          <MediaStatus what="PDF" relayFull={relayFull} state={state} onRetry={retry} onLoad={load} />
         </div>
       )}
     </main>
@@ -290,8 +368,11 @@ export function PdfRoute() {
   return id.success ? (
     <PdfViewerPage key={id.data} id={id.data} />
   ) : (
-    <p role="status" className={status}>
-      PDF unavailable
-    </p>
+    <main className="flex h-dvh flex-col bg-surface">
+      <PdfBar name="PDF" />
+      <p role="status" className={status}>
+        PDF unavailable
+      </p>
+    </main>
   )
 }

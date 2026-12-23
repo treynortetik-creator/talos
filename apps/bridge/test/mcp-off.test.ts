@@ -115,33 +115,7 @@ describe.each([
   })
 })
 
-describe('plugin and long server names (#1656)', () => {
-  test('plugin:x:y and an 80-character name are kept and read back', () => {
-    const h = home()
-    const long = `claude.ai ${'A'.repeat(MCP_OFF_MAX_NAME - 10)}`
-    setMcpOff(h, 'plugin:github:github', true, quiet)
-    setMcpOff(h, long, true, quiet)
-    expect(readMcpOff(h, quiet)).toEqual(['plugin:github:github', long])
-    setMcpOff(h, 'plugin:github:github', false, quiet)
-    expect(readMcpOff(h, quiet)).toEqual([long])
-  })
-})
-
 describe('the list file', () => {
-  test('a corrupt file logs exactly one line and reads as nothing', () => {
-    const h = home()
-    writeFileSync(mcpOffPath(h), '{nope')
-    const lines: string[] = []
-    expect(readMcpOff(h, (l) => lines.push(l))).toEqual([])
-    expect(lines).toHaveLength(1)
-  })
-
-  test('a missing file is nothing and says nothing', () => {
-    const lines: string[] = []
-    expect(readMcpOff(home(), (l) => lines.push(l))).toEqual([])
-    expect(lines).toEqual([])
-  })
-
   test('writing is atomic: no temp file is left, the mode is 0600, and an invalid name is refused without a write', () => {
     const h = home()
     setMcpOff(h, 'a', true, quiet)

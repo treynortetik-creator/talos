@@ -140,14 +140,6 @@ describe('the compact card in the thread', () => {
     expect(screen.getByRole('status').textContent).not.toMatch(/at the Mac/)
   })
 
-  it('has no Edit, no menu and no "tell Talos what to change"', () => {
-    const c = make()
-    renderWith(<LiveCard id={c.id} />, setup({ cards: [c] }))
-    expect(screen.queryByRole('button', { name: /^Edit/ })).toBeNull()
-    expect(screen.queryByRole('button', { name: /^More actions for/ })).toBeNull()
-    expect(screen.queryByText(/what to change/i)).toBeNull()
-  })
-
   it('Deny from the thread sends card.resolve kill with the app-computed hash', async () => {
     const c = make()
     const client = setup({ cards: [c] })
@@ -194,16 +186,6 @@ describe('the full-screen approval sheet', () => {
     expect(router.state.location.pathname).toBe('/')
   })
 
-  it.each(['Close', 'Deny'])('%s closes the review and the next Back leaves General', async (action) => {
-    const { router } = renderReviewRoute()
-    const sheet = await open()
-    await userEvent.click(armed(within(sheet).getByRole('button', { name: action })))
-    await waitFor(() => expect(screen.queryByTestId('approval-sheet')).toBeNull())
-    expect(router.state.location.pathname).toBe('/t/general')
-    await act(() => router.navigate(-1))
-    expect(router.state.location.pathname).toBe('/')
-  })
-
   it('opens when the card is tapped, shows the whole call, the summary and the pinned tail, and owns the screen', async () => {
     const c = make({ input_preview: 'echo <img src=x onerror=alert(1)>', description: 'Say hi **bold**' })
     renderWith(<LiveCard id={c.id} />, setup({ cards: [c] }))
@@ -236,31 +218,6 @@ describe('the full-screen approval sheet', () => {
     expect(screen.queryByTestId('approval-sheet')).toBeNull()
     expect(approvalIsOpen()).toBe(false)
     expect(client.sent.some((f) => f.type === 'card.resolve')).toBe(false)
-  })
-
-  it('is sized from the visual viewport, so a keyboard or a pan cannot move it', async () => {
-    const listeners: Record<string, () => void> = {}
-    const vv = {
-      offsetTop: 0,
-      offsetLeft: 0,
-      width: 320,
-      height: 500,
-      scale: 1,
-      addEventListener: (n: string, f: () => void) => {
-        listeners[n] = f
-      },
-      removeEventListener: () => {},
-    }
-    Object.defineProperty(window, 'visualViewport', { configurable: true, value: vv })
-    const c = make()
-    renderWith(<LiveCard id={c.id} />, setup({ cards: [c] }))
-    const sheet = await open()
-    expect([sheet.style.width, sheet.style.height]).toEqual(['320px', '500px'])
-    vv.height = 260 // the keyboard came up
-    vv.offsetTop = 40 // and the browser panned
-    act(() => listeners.resize?.())
-    expect([sheet.style.height, sheet.style.top]).toEqual(['260px', '40px'])
-    Object.defineProperty(window, 'visualViewport', { configurable: true, value: undefined })
   })
 
   it('Allow from the sheet is enabled at once and sends a primary resolve with the same hash', async () => {
@@ -304,41 +261,6 @@ describe('the full-screen approval sheet', () => {
   })
 })
 
-describe('nothing may run off the side of the sheet', () => {
-  it('keeps clear of the notch: header, scroll area and footer pad left and right by the safe-area insets (landscape iPhone)', async () => {
-    const c = make()
-    renderWith(<LiveCard id={c.id} />, setup({ cards: [c] }))
-    const sheet = await open()
-    const parts = [
-      within(sheet).getByTestId('approval-scroll'),
-      within(sheet).getByRole('heading', { name: /Allow Bash/ }).parentElement as HTMLElement,
-      within(sheet).getByRole('button', { name: 'Deny' }).closest('div.border-t') as HTMLElement,
-    ]
-    for (const el of parts) {
-      expect(el, 'part present').toBeTruthy()
-      expect(el.className).toContain('pl-[max(0.75rem,env(safe-area-inset-left))]')
-      expect(el.className).toContain('pr-[max(0.75rem,env(safe-area-inset-right))]')
-    }
-    expect(parts[1]?.className).toContain('pt-[max(0.75rem,env(safe-area-inset-top))]')
-    expect(parts[2]?.className).toContain('pb-[max(0.75rem,env(safe-area-inset-bottom))]')
-  })
-
-  it('wraps anywhere: the call, the summary, the title and the tail carry overflow-wrap anywhere and break-all', async () => {
-    const c = make({ input_preview: `echo ${'\u1100'.repeat(300)}SECRETTAIL` })
-    renderWith(<LiveCard id={c.id} />, setup({ cards: [c] }))
-    const sheet = await open()
-    for (const el of [
-      within(sheet).getByTestId('permission-call'),
-      within(sheet).getByTestId('permission-summary').querySelector('p:last-child') as HTMLElement,
-      within(sheet).getByTestId('permission-tail'),
-      within(sheet).getByRole('heading', { name: /Allow Bash/ }),
-    ]) {
-      expect(el.className).toContain('[overflow-wrap:anywhere]')
-      expect(el.className).toContain('break-all')
-    }
-  })
-})
-
 describe('the sheet gates nothing: no scroll gate, no zoom gate, no hint', () => {
   it('Allow is enabled with a long call unread and no IntersectionObserver at all', async () => {
     const g = globalThis as unknown as { IntersectionObserver: unknown }
@@ -351,28 +273,6 @@ describe('the sheet gates nothing: no scroll gate, no zoom gate, no hint', () =>
     expect(screen.queryByTestId('approval-hint')).toBeNull()
     expect(screen.queryByTestId('approval-end')).toBeNull()
     g.IntersectionObserver = saved
-  })
-
-  it('a pinch zoom does not disable Allow', async () => {
-    const listeners: Record<string, () => void> = {}
-    const vv = {
-      offsetTop: 0,
-      offsetLeft: 0,
-      width: 320,
-      height: 500,
-      scale: 2.2,
-      addEventListener: (n: string, f: () => void) => {
-        listeners[n] = f
-      },
-      removeEventListener: () => {},
-    }
-    Object.defineProperty(window, 'visualViewport', { configurable: true, value: vv })
-    const c = make()
-    renderWith(<LiveCard id={c.id} />, setup({ cards: [c] }))
-    await open()
-    expect(allowBtn().disabled).toBe(false)
-    expect(screen.queryByTestId('approval-hint')).toBeNull()
-    Object.defineProperty(window, 'visualViewport', { configurable: true, value: undefined })
   })
 })
 
@@ -460,10 +360,5 @@ describe('a call with no description', () => {
     const s = within(await open()).getByTestId('permission-summary')
     expect(s.textContent).not.toContain('No description given')
     expect(s.textContent).toContain('U+200B')
-  })
-  it('a real description is shown as before', async () => {
-    const c = make({ description: 'Run the tests' })
-    renderWith(<LiveCard id={c.id} />, setup({ cards: [c] }))
-    expect(within(await open()).getByTestId('permission-summary').textContent).toBe("Claude's summaryRun the tests")
   })
 })

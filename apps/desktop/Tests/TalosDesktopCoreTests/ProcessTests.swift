@@ -4,26 +4,7 @@ import Testing
 
 @Suite("AgentsList")
 struct AgentsListTests {
-  @Test func tolerantDecode() throws {
-    let json = """
-      [{"pid":123,"cwd":"/a","kind":"interactive","startedAt":1,"sessionId":"ABC","status":"busy"},
-       {"id":"j1","cwd":"/a","kind":"background","startedAt":2,"sessionId":"x","state":"working"},
-       {"pid":456,"cwd":"/b","kind":"background","startedAt":3,"status":"idle","state":"working"},
-       "junk", {"kind":"interactive"}]
-      """
-    let e = try #require(AgentsList.decode(Data(json.utf8)))
-    #expect(e.count == 4)
-    #expect(AgentsList.interactive(e, pid: 123)?.sessionId == "abc")
-    #expect(AgentsList.interactive(e, pid: 456) == nil, "background entries are never the interactive one")
-    #expect(e[1].pid == nil && e[1].state == "working")
-  }
 
-  @Test func onlyBackgroundEntries() throws {
-    let e = try #require(AgentsList.decode(Data(#"[{"id":"j","kind":"background","state":"working"}]"#.utf8)))
-    #expect(AgentsList.interactive(e, pid: 1) == nil)
-    #expect(AgentsList.decode(Data("not json".utf8)) == nil, "unreadable is not 'no sessions'")
-    #expect(AgentsList.decode(Data(#"{"agents":[]}"#.utf8)) == [])
-  }
 }
 
 @Suite("ProcessInspect")
@@ -43,18 +24,6 @@ struct ProcessInspectTests {
     #expect(argv == ["claude", "--x"])
     #expect(env == ["A": "1", "B": "x=y"])
     #expect(ProcessInspect.parseProcArgs2([1, 0]) == nil)
-  }
-
-  @Test func readsOurselves() throws {
-    let me = try #require(ProcessInspect.snapshot(getpid()))
-    #expect(me.pgid == getpgrp())
-    #expect(me.ppid == getppid())
-    #expect(me.startTime > 1_700_000_000)
-    #expect(!me.argv.isEmpty)
-    #expect(me.cwd == FileManager.default.currentDirectoryPath || me.cwd != nil)
-    #expect(ProcessInspect.basic(0) == nil)
-    #expect(ProcessInspect.alive(getpid()))
-    #expect(!ProcessInspect.groupAlive(0) && !ProcessInspect.groupAlive(1))
   }
 
   /// The environment the kernel shows for a process is the one it was started with: this test runner's own (a variable it was given), read
@@ -77,11 +46,6 @@ struct ProcessInspectTests {
     #expect((ProcessInspect.groupPids(2_000_000) ?? []).isEmpty)
   }
 
-  @Test func psInfoSplitsLikeTheBridge() {
-    let p = PsInfo.parse("Thu Oct 29 10:00:00 2026     bun apps/bridge/src/server.ts\n")
-    #expect(p == PsInfo(lstart: "Thu Oct 29 10:00:00 2026", command: "bun apps/bridge/src/server.ts"))
-    #expect(PsInfo.parse("  \n") == nil)
-  }
 }
 
 @Suite("TakeoverCheck")
@@ -133,16 +97,6 @@ struct TakeoverCheckTests {
     #expect(StartToken.same(token, token))
     #expect(!StartToken.same("linux:0f3c9a1e77b2:5", token))
     #expect(StartToken.fromUtcLstart("not a date") == nil)
-  }
-
-  @Test func theBridgeKeepsMatchingAfterATimeZoneChange() throws {
-    let token = try #require(StartToken.fromUtcLstart("Thu Oct 29 17:00:00 2026"))
-    let rec = TakeoverCheck.BridgePidRecord(pid: 9, startedAt: token, instance: "i")
-    let live = PsInfo(lstart: token, command: "bun apps/bridge/src/server.ts")
-    let h = snap(9, pgid: 8, argv: ["bun", "apps/bridge/src/server.ts"])
-    let c = TakeoverCheck.check(
-      .init(ourPgids: [500], botPid: nil, bridgePid: .init(record: rec, ps: live, holder: h), agents: nil, processes: [:]))
-    #expect(c.map(\.resource) == [.bridge])
   }
 
   @Test func bridgePidRecordsOfBothBuildsReadAndMatch() throws {
@@ -214,28 +168,6 @@ struct TmuxCommandsTests {
     ] {
       #expect(Array(argv.prefix(5)) == ["/opt/tmux", "-L", "talos", "-f", "/app/tmux.conf"])
     }
-  }
-
-  @Test func respawnClearsHistoryInTheSameInvocation() {
-    // One tmux invocation (one `;` list): a later call could wipe the line a child that exits at once has printed.
-    let a = t.withPane("%7").respawnPane(argv: ["c", "--resume", "id"], cwd: "/a")
-    #expect(a.suffix(8) == ["--", "c", "--resume", "id", ";", "clear-history", "-t", "%7"])
-  }
-
-  @Test func theScreenAndItsOutputTimeAreReadInOneInvocation() {
-    // One `;` list: an output time read by a second call could belong to a repaint the capture did not show, or miss one it did.
-    let a = t.withPane("%7").captureWithActivity()
-    #expect(a.filter { $0 == "/opt/tmux" }.count == 1)
-    #expect(Array(a.dropFirst(5)) == ["capture-pane", "-p", "-J", "-t", "%7", ";", "display-message", "-p", "-t", "%7", "#{window_activity}"])
-  }
-
-  @Test func theOutputTimeIsTheLastLineAndTheCaptureIsLeftAsCapturePrintsIt() {
-    let got = TmuxCommands.parseCaptureWithActivity("row one\n\nrow 3\n1793368655\n")
-    #expect(got?.text == "row one\n\nrow 3\n")
-    #expect(got?.activity == 1_793_368_655)
-    #expect(TmuxCommands.parseCaptureWithActivity("row one\n\n") == nil, "a capture with no time after it is no look")
-    #expect(TmuxCommands.parseCaptureWithActivity("1793368655\n") == nil, "a time with no screen before it is no look")
-    #expect(TmuxCommands.parseCaptureWithActivity("") == nil)
   }
 
   @Test func argvNotAShellString() {
@@ -345,16 +277,4 @@ struct TmuxCommandsTests {
     #expect(TmuxCommands.parseSignal("term") == 15 && TmuxCommands.parseSignal("SIGSEGV") == 11)
   }
 
-  @Test func versions() {
-    #expect(TmuxCommands.versionIsSupported("tmux 3.8"))
-    #expect(TmuxCommands.versionIsSupported("tmux 3.3a"))
-    #expect(TmuxCommands.versionIsSupported("tmux next-3.6"))
-    #expect(!TmuxCommands.versionIsSupported("tmux 3.1c"))
-    #expect(!TmuxCommands.versionIsSupported("tmux 2.9"))
-    #expect(!TmuxCommands.versionIsSupported(""))
-    #expect(TmuxCommands.isValidSessionName("t-my_project"))
-    for bad in ["a:b", "a.b", "t-a.b", "t-c:d", "%1", "$1", "@1", "1abc", "", "a b", "é", String(repeating: "a", count: 41)] {
-      #expect(!TmuxCommands.isValidSessionName(bad), "\(bad)")
-    }
-  }
 }

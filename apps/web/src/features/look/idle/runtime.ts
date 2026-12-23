@@ -110,9 +110,7 @@ export function startIdle(d: IdleDeps): IdleRuntime {
     delayMs: d.delayMs,
     allowed: () => {
       const k = d.view().kind
-      return (
-        d.look() === 'amphora' && !d.reducedMotion() && !d.doc.hidden && !d.broken() && (k === 'home' || k === 'thread')
-      )
+      return d.look() === 'amphora' && !d.reducedMotion() && !d.doc.hidden && !d.broken() && k === 'thread'
     },
     // looked at again right before covering, after any late loads: news the watch has not told us of yet, a dialog, a thread not loaded
     blocked: () => {

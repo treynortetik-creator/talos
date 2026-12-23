@@ -72,6 +72,9 @@ export function createSocketBugs(d: SocketBugsDeps): BugReportClient {
         throw new TalosClientError('internal', "You're offline.")
       }
       if (res.status === 429) throw new TalosClientError('rate_limited')
+      // no room at the relay: its own sentence says what to do
+      const full = res.status === 507 ? ((await res.json().catch(() => null)) as { message?: unknown } | null) : null
+      if (typeof full?.message === 'string') throw new TalosClientError('internal', full.message)
       if (!res.ok) throw new TalosClientError('internal', `Talos refused the report (${res.status}).`)
       return { id: frame.id }
     },

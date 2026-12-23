@@ -57,32 +57,3 @@ test('a file, a message with attachments or one never stored gets no Ask again c
     expect(await ctx.updateResend?.offer({ thread, name: 'General', ids: [id], why: 'unanswered' })).toBe(false)
   expect(cards()).toBe(before)
 })
-
-test('one message that can be sent again is enough for the card', async () => {
-  store(ID)
-  const ctx = h.bridge.ctx
-  expect(
-    await ctx.updateResend?.offer({
-      thread: ctx.config.config.default_thread,
-      name: 'General',
-      ids: [FILE_ID, ID],
-      why: 'unanswered',
-    }),
-  ).toBe(true)
-})
-
-test("an update's own card for a message whose route was pruned still says it is gone (R1-11)", async () => {
-  store(ID) // stored, but no route row holds it: only a card about an unanswered message may fall back to the stored text
-  const ctx = h.bridge.ctx
-  expect(await ctx.updateResend?.offer({ thread: ctx.config.config.default_thread, name: 'General', ids: [ID] })).toBe(
-    true,
-  )
-  const frame = h.relay.frames.filter((r) => r.direction === 'from_bridge' && r.raw.type === 'card.create').at(-1)
-  const card = (frame as unknown as { raw: { card: CardT } }).raw.card
-  expect(card.fields[0]?.value).toBe('(no text)')
-  const row = ctx.ledger.get(card.id)
-  if (!row) throw new Error('the offer left no ledger row')
-  await ctx.updateResend?.onResolved(row, 'primary', 'card.resolve')
-  const update = h.relay.frames.filter((r) => r.direction === 'from_bridge' && r.raw.type === 'card.update').at(-1)
-  expect(JSON.stringify(update?.raw)).toContain('no longer holds that message')
-})

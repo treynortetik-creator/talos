@@ -39,7 +39,7 @@ import {
 /** Connection `extra` key listing the setup secrets the relay used once and then deleted. */
 const PROVISIONED = 'provisioned_forgot'
 
-type ProvisionResult = { ok: true; forgot: string[] } | { ok: false; error: string }
+type ProvisionResult = { ok: true; forgot: string[]; extra: Record<string, string> } | { ok: false; error: string }
 
 /** Runs the module's one-time vendor provisioning when setup secrets were just supplied. Returns the secret fields to forget. */
 async function provisionOnce(
@@ -50,7 +50,7 @@ async function provisionOnce(
   extra: Record<string, string>,
 ): Promise<ProvisionResult> {
   const provision = moduleExtras(mod).provision
-  if (!provision || Object.keys(secrets).length === 0) return { ok: true, forgot: [] }
+  if (!provision || Object.keys(secrets).length === 0) return { ok: true, forgot: [], extra: {} }
   const done = await provision({
     fetch: r.opts.fetch ?? globalThis.fetch,
     hookUrl: `${r.services.env.PUBLIC_ORIGIN}/hook/${conn.integration}/${conn.id}`,
@@ -58,7 +58,9 @@ async function provisionOnce(
     secrets,
     extra,
   })
-  return done.ok ? { ok: true, forgot: done.forget } : { ok: false, error: done.error ?? 'failed' }
+  return done.ok
+    ? { ok: true, forgot: done.forget, extra: done.extra ?? {} }
+    : { ok: false, error: done.error ?? 'failed' }
 }
 
 function connectionJson(rt: HooksRuntime, c: ConnRow) {
@@ -158,6 +160,9 @@ async function pollAndCount(r: HooksRuntime, conn: ConnRow, opts: { join?: boole
 export function apiRoutes(): Hono<AppEnv> {
   const app = new Hono<AppEnv>()
   const rt = (c: { get(k: 'services'): AppEnv['Variables']['services'] }) => runtimeFor(c.get('services'))
+  // Credentials saves in the order they were sent, and the last one that wrote each setting (`<connection>:<setting>`).
+  let saves = 0
+  const writtenBy = new Map<string, number>()
 
   for (const path of ['/api/integrations/*', '/api/connections', '/api/connections/*', '/api/inbox'])
     app.use(path, requireSession)
@@ -233,7 +238,7 @@ export function apiRoutes(): Hono<AppEnv> {
       const kept = { ...split.secrets }
       for (const k of done.forgot) delete kept[k]
       saveCreds(r, made.id, kept)
-      updateConn(r, made.id, { extra: { ...split.extra, [PROVISIONED]: done.forgot.join(',') } })
+      updateConn(r, made.id, { extra: { ...split.extra, ...done.extra, [PROVISIONED]: done.forgot.join(',') } })
     }
     const claims = claimsSecret(r, input.integration)
     const out: RouteRes<'connectionCreate'> = {
@@ -345,21 +350,34 @@ export function apiRoutes(): Hono<AppEnv> {
     const already = (extra[PROVISIONED] ?? '').split(',').filter(Boolean) // keys the relay used once and then forgot
     const missing = missingRequired(mod.setup, new Set([...Object.keys(creds), ...Object.keys(extra), ...already]))
     if (missing) return c.json({ ok: false, detail: `${missing} is missing` })
+    const order = ++saves
     // Linear and Calendly: use the pasted key once to register the webhook with the vendor, then drop it (spec 7.5).
     const done = await provisionOnce(r, conn, mod, split.secrets, extra)
     if (!done.ok) return c.json({ ok: false, detail: `Could not set up the webhook (${done.error}).` })
     for (const k of done.forgot) delete creds[k]
-    if (done.forgot.length) extra[PROVISIONED] = [...new Set([...already, ...done.forgot])].join(',')
     const priorCreds = credsFor(r, conn.id)
     const priorState = stateOf(r, conn.id)
     saveCreds(r, conn.id, creds)
-    // provisionOnce awaited: keep what the relay learned meanwhile (Slack's bot ids), then this save on top.
+    // provisionOnce awaited: keep what is stored now (Slack's bot ids learned meanwhile, a Linear user id typed
+    // meanwhile), then only what this save brought on top, never the settings it started from. A setting that a save
+    // sent after this one already wrote stays: the owner's last word wins, whichever vendor answer lands last.
     const previous = getConn(r, conn.id)?.extra
-    const latest = { ...previous, ...extra }
-    // Clear explicitly emptied webhook mappings after the merge so the stored pointer cannot come back.
-    for (const [key, value] of Object.entries(body.data.fields)) {
-      if (key.startsWith('map_') && value === '') delete latest[key]
+    const latest: Record<string, string> = { ...previous }
+    const put = (key: string, value: string | undefined) => {
+      const slot = `${conn.id}:${key}`
+      if ((writtenBy.get(slot) ?? 0) > order) return
+      writtenBy.set(slot, order)
+      if (value === undefined) delete latest[key]
+      else latest[key] = value
     }
+    for (const [key, value] of Object.entries({ ...split.extra, ...done.extra })) put(key, value)
+    // Clear explicitly emptied webhook mappings so the stored pointer cannot come back. An emptied Linear user id
+    // means "the account the API key belongs to" again.
+    for (const [key, value] of Object.entries(body.data.fields)) {
+      if (value === '' && (key.startsWith('map_') || (mod.setup.id === 'linear' && key === 'user_id')))
+        put(key, undefined)
+    }
+    if (done.forgot.length) latest[PROVISIONED] = [...new Set([...already, ...done.forgot])].join(',')
     // Slack: a new signing secret or bot id may be another app's bot. What was learned from events is learned again
     // (an id set in this save stays); a stale id would refuse every event as other_bot.
     if (

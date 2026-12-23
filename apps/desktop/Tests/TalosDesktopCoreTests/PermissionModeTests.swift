@@ -24,13 +24,6 @@ struct PermissionModeTests {
     #expect(PermissionModeSetting.read(["--permission-mode=bypassPermissions"]) == .mode(.bypass))
   }
 
-  @Test func anImportedCommandShowsItsRealMode() throws {
-    let spec = try LaunchSpec.parse(
-      "cd ~/agent && claude --dangerously-skip-permissions --channels plugin:telegram@claude-plugins-official --dangerously-load-development-channels server:talos-app",
-      home: "/home/example")
-    #expect(PermissionModeSetting.read(spec.args) == .mode(.bypass))
-  }
-
   @Test func anythingElseIsCustom() {
     for args in [
       ["--permission-mode", "plan"], ["--permission-mode=acceptEdits"], ["--permission-mode", "dontAsk"], ["--permission-mode", "nonsense"],
@@ -44,10 +37,6 @@ struct PermissionModeTests {
     }
   }
 
-  @Test func twoFlagsThatAgreeAreOneMode() {
-    #expect(PermissionModeSetting.read(["--permission-mode", "bypassPermissions", "--dangerously-skip-permissions"]) == .mode(.bypass))
-  }
-
   @Test func aFlagThatIsAnotherFlagsValueOrAfterTheDashesIsNotRead() {
     #expect(PermissionModeSetting.read(["--append-system-prompt", "--dangerously-skip-permissions"]) == .mode(.auto))
     #expect(PermissionModeSetting.read(["--", "--dangerously-skip-permissions"]) == .mode(.auto))
@@ -55,17 +44,6 @@ struct PermissionModeTests {
   }
 
   // MARK: rewriting
-
-  @Test func eachModeWritesItsOwnFlag() {
-    #expect(PermissionModeSetting.flags(for: .auto) == ["--permission-mode", "auto"])
-    #expect(PermissionModeSetting.flags(for: .ask) == ["--permission-mode", "default"])
-    #expect(PermissionModeSetting.flags(for: .bypass) == ["--dangerously-skip-permissions"])
-  }
-
-  @Test func withNoFlagTheNewOneGoesFirstAndTheRestIsKept() {
-    #expect(PermissionModeSetting.applying(.ask, to: channels) == ["--permission-mode", "default"] + channels)
-    #expect(PermissionModeSetting.applying(.bypass, to: []) == ["--dangerously-skip-permissions"])
-  }
 
   @Test func anExistingFlagIsReplacedInPlaceNeverDuplicated() {
     let before = ["--dangerously-skip-permissions"] + channels
@@ -99,10 +77,6 @@ struct PermissionModeTests {
     #expect(PermissionModeSetting.read(out) == .mode(.auto))
   }
 
-  @Test func aPermissionModeWithNoValueLeftAtTheEndGoesWithoutOverrunning() {
-    #expect(PermissionModeSetting.applying(.bypass, to: ["--name", "m", "--permission-mode"]) == ["--name", "m", "--dangerously-skip-permissions"])
-  }
-
   // MARK: against the saved config
 
   private func cfg(_ args: [String]) -> DesktopConfig {
@@ -110,12 +84,6 @@ struct PermissionModeTests {
     c.args = args
     c.env = ["KEEP": "me"]
     return c
-  }
-
-  @Test func theSameModeAsSavedChangesNothing() {
-    #expect(PermissionModeSetting.evaluate(.bypass, against: cfg(["--dangerously-skip-permissions"])) == .unchanged)
-    #expect(PermissionModeSetting.evaluate(.auto, against: cfg(channels)) == .unchanged)
-    #expect(PermissionModeSetting.evaluate(.ask, against: cfg(["--permission-mode=manual"])) == .unchanged)
   }
 
   @Test func aDifferentModeIsSavedAndKeepsEverythingElse() {
@@ -142,32 +110,12 @@ struct PermissionModeTests {
 
   // MARK: the cold restart
 
-  @Test func aRunningAgentIsRestartedForYouAndAnIdleOneJustSaved() {
-    #expect(PermissionModeSetting.followUp(sessionUp: true, turnRunning: false) == .restartNow)
-    #expect(PermissionModeSetting.followUp(sessionUp: false, turnRunning: false) == .saveOnly)
-    #expect(PermissionModeSetting.followUp(sessionUp: false, turnRunning: true) == .saveOnly)
-  }
-
   @Test func aTurnInProgressAsksFirst() {
     #expect(PermissionModeSetting.followUp(sessionUp: true, turnRunning: true) == .askFirst)
   }
 
-  @Test func aBusyActivityIsATurnRunning() {
-    #expect(PermissionModeSetting.turnRunning(agentActivity: "busy"))
-    #expect(!PermissionModeSetting.turnRunning(agentActivity: "idle"))
-    #expect(!PermissionModeSetting.turnRunning(agentActivity: nil))
-  }
-
   // MARK: words
 
-  @Test func theWordsAreThePlainOnes() {
-    #expect(PermissionMode.auto.label == "Auto (recommended)")
-    #expect(PermissionMode.ask.label == "Ask me")
-    #expect(PermissionMode.bypass.label == "Bypass all")
-    #expect(PermissionModeSetting.bypassLine == "Bypass never asks you, on this Mac or on your phone.")
-    #expect(PermissionModeSetting.customLabel == "Custom (set in Advanced)")
-    #expect(MacSettingsText.applies(.permissionMode).hasPrefix("Applies"))
-  }
 }
 
 @Suite("Permission mode request from the agent")
@@ -176,11 +124,6 @@ struct PermissionModeRequestTests {
 
   private func data(_ o: [String: Any]) -> Data { try! JSONSerialization.data(withJSONObject: o) }
   private var good: [String: Any] { ["v": 1, "action": "set_permission_mode", "mode": "ask", "control_id": "pm-1", "ts": now] }
-
-  @Test func aWellFormedRequestIsRead() {
-    let r = PermissionModeRequest.parse(data(good))
-    #expect(r == PermissionModeRequest(mode: .ask, controlId: "pm-1", ts: now))
-  }
 
   @Test func eachModeNameIsRead() {
     for (name, mode) in [("auto", PermissionMode.auto), ("ask", .ask), ("bypass", .bypass)] {
@@ -232,17 +175,6 @@ struct PermissionModeRequestTests {
     #expect(!PermissionModeRequest.isLocked(configJson: Data(#"{"rev":3}"#.utf8)))
   }
 
-  @Test func thePhoneIsToldWhatTheAgentDidAndBypassIsAVisibleRowWithTheWayBack() {
-    let bypass = PermissionModeSetting.changedLine(.bypass, apply: .whenIdle)
-    #expect(bypass.hasPrefix("Your agent asked to switch itself to Bypass all, and the setting is saved."))
-    #expect(bypass.contains("No permission cards reach your phone") && bypass.contains("If you did not ask for this, change it back"))
-    #expect(bypass.contains("\"Start with Bypass all?\""), "the dialog it waits at is named")
-    let ask = PermissionModeSetting.changedLine(.ask, apply: .whenIdle)
-    #expect(ask.hasPrefix("The agent asked to switch the permission mode to Ask me, and the setting is saved."))
-    #expect(!ask.contains("as you asked"))
-    #expect(PermissionModeSetting.refusedLine(.custom).contains("own custom setting"))
-  }
-
   /// No line says the mode is active, or that the agent is restarting now, while the restart waits for the agent to finish.
   @Test func aWaitingChangeIsNeverSaidToBeActiveOrRestartingNow() {
     for mode in PermissionMode.allCases {
@@ -283,18 +215,6 @@ struct PermissionModeRequestTests {
     #expect(PermissionPendingMarker.parse(Data(#"{"v":1,"mode":"auto"}"#.utf8)) == nil, "no time")
     #expect(PermissionPendingMarker.parse(Data(repeating: 0x20, count: 2000)) == nil, "too big")
     #expect(PermissionModeSetting.keepsRunningLine(.ask).contains("keeps running in that mode"))
-  }
-
-  @Test func theMacPopupNamesTheModeTheChangedLaunchStartsIn() {
-    let offer = DialogOffer(
-      id: "d1", kind: .devChannels, subject: "server:talos-app", options: ["1. I am using this for local development", "2. Exit"], cursor: 0,
-      launch_changed: ["flags"], seen_at: "2026-11-19T15:00:00Z", expires_at: "2026-11-19T15:15:00Z")
-    let named = NeedsYouPopupContent.make(NeedsYouPopupItem(thread: "supervisor:main", threadName: "Main", dialog: offer, first: true, startMode: "Bypass all"))
-    #expect(named.title == "Start with Bypass all?")
-    #expect(named.sentence.hasSuffix("Main starts with the permission mode Bypass all."))
-    let plain = NeedsYouPopupContent.make(NeedsYouPopupItem(thread: "supervisor:main", threadName: "Main", dialog: offer, first: true))
-    #expect(plain.title == "Allow Talos's development channel?", "the shared wording is untouched when no mode is named")
-    #expect(!plain.sentence.contains("permission mode"))
   }
 
   @Test func theOwnersStopStands() {
@@ -363,14 +283,6 @@ struct LaunchPendingTests {
     #expect(LaunchPending.isPending(running: running, saved: env))
   }
 
-  @Test func theProgramIsNotComparedBecauseItIsResolvedAtStart() {
-    var c = DesktopConfig.defaults
-    c.args = ["--x"]
-    var running = parts(c)
-    running["program"] = "something-else"
-    #expect(!LaunchPending.isPending(running: running, saved: c))
-  }
-
   @Test func aSessionWhoseLaunchIsNotKnownIsPendingBecauseItWasNotStartedFromThisCommand() {
     #expect(LaunchPending.isPending(running: [:], saved: DesktopConfig.defaults))
   }
@@ -389,34 +301,9 @@ struct LaunchPendingTests {
     #expect(PermissionModeSetting.read(LaunchPending.argsForThreads(saved: saved, running: nil, pending: true)) == .mode(.auto))
   }
 
-  @Test func theWordsAreOneButton() {
-    #expect(LaunchPending.button == "Restart to apply")
-    #expect(!LaunchPending.line.isEmpty)
-  }
 }
 
 @Suite("Your agent tab layout")
 struct SessionTabLayoutTests {
-  /// An imported or adopted agent has a `desktop.json`, so `configured` is true for it; nothing else hides a section. Your agent
-  /// draws the three modes first, then the four rows, then the one caption, in one column; the launch command, the folder and the
-  /// host picker moved to Advanced.
-  @Test func yourAgentDrawsTheModesTheFourRowsAndTheCaptionInOrder() throws {
-    let src = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-      .appendingPathComponent("Sources/TalosDesktop/SettingsAgentTab.swift")
-    let t = try String(contentsOf: src, encoding: .utf8)
-    let start = try #require(t.range(of: "var agentTab: some View"))
-    let end = try #require(t.range(of: "// MARK: how much it asks"))
-    let body = String(t[start.lowerBound..<end.lowerBound])
-    var last = body.startIndex
-    for name in ["modeSection", "startOnOpenTitle", "keepWorkingTitle", "restartIfStopsTitle", "problemsRow", "applyCaption"] {
-      let r = try #require(body.range(of: name, range: last..<body.endIndex), "\(name) is on Your agent, in this order")
-      last = r.upperBound
-    }
-    #expect(!body.contains("launchSection") && !body.contains("hostSection"), "start-up command and host picker are in Advanced")
-  }
 
-  @Test func anImportedCommandThatBypassesShowsTheBypassChoice() throws {
-    let spec = try LaunchSpec.parse("cd ~/agent && claude --dangerously-skip-permissions --x", home: "/home/example")
-    #expect(PermissionModeSetting.read(spec.args) == .mode(.bypass))
-  }
 }

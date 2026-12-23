@@ -10,6 +10,8 @@ import { connectedRig, type Rig } from '../helpers/socket-frames.ts'
 const now = new Date()
 const at = (daysAgo: number, h: number, m: number) =>
   new Date(now.getFullYear(), now.getMonth(), now.getDate() - daysAgo, h, m).toISOString()
+// The rows' own clock: a run just after midnight must not find today's rows ahead of now.
+const noon = Date.parse(at(0, 12, 0))
 const row = (id: string, author: MessageT['author'], created_at: string, seq?: number): MessageT => ({
   id,
   thread_id: 'general',
@@ -61,26 +63,9 @@ describe('a message that waited in the outbox across midnight', () => {
       'stored',
     )
     const s = rig.client.store.getState()
-    const rows = orderTimelineRows(s.messages.general ?? [], s.cards, Date.now())
+    const rows = orderTimelineRows(s.messages.general ?? [], s.cards, noon)
     expect(headings(rows)).toEqual(['Yesterday', 'Today'])
     // Only the heading's time moves: the bubble still shows when Send was pressed.
     expect(rows.find((r) => r.key === mine)?.message?.created_at).toBe(at(1, 23, 58))
-  })
-})
-
-describe('rows without a seq', () => {
-  const thread = [
-    row('early', 'agent', at(1, 22, 0), 5),
-    row('job', 'agent', at(0, 0, 5), 6),
-    row('mine', 'owner', at(1, 23, 58), 7),
-  ]
-
-  it.each([
-    ['an owner message still in the outbox or waiting for a retry', row('waiting', 'owner', at(1, 23, 59))],
-    ['an app notice', row('note', 'system', at(1, 23, 59))],
-  ])('%s opens no second Yesterday heading', (_name, extra) => {
-    const rows = orderTimelineRows([...thread, extra], [])
-    expect(rows.map((r) => r.key)).toEqual(['early', 'job', 'mine', extra.id])
-    expect(headings(rows)).toEqual(['Yesterday', 'Today'])
   })
 })

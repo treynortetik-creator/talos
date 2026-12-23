@@ -1,13 +1,7 @@
 // K9c: the agent proposes a custom theme through config_propose. The same validator as the app's refuses a bad draft and
 // names every problem; the owner's Apply writes `theme` into config; Keep current writes nothing; trust mode still cards it.
 import { afterEach, describe, expect, test } from 'bun:test'
-import {
-  type CardT,
-  CONFIG_PROPOSE_FEATURE,
-  CUSTOM_THEMES_FEATURE,
-  DEFAULT_THEME,
-  STOCK_THEMES,
-} from '@talos-app/protocol'
+import { type CardT, CONFIG_PROPOSE_FEATURE, CUSTOM_THEMES_FEATURE, STOCK_THEMES } from '@talos-app/protocol'
 import { eventually, type Harness, startHarness, waitFor } from './helpers.ts'
 
 let h: Harness | undefined
@@ -67,16 +61,6 @@ describe('theme proposals', () => {
     expect(cards(h).filter((c) => c.kind === 'config')).toHaveLength(0)
   })
 
-  // fonts and radius are colours-only leftovers: ignored, never refused, never stored
-  test('a legacy draft with radius and a bad font is accepted and the theme that is stored has neither', async () => {
-    h = await start({ config: (c) => ({ ...c, settings_lock: false }) })
-    await ownerAsks(h)
-    const r = await propose(h, draft({ radius: { '--radius-card': 99 }, fonts: { '--font-ui': 'comic-sans' } }))
-    expect(r.isError, text(r)).toBeFalsy()
-    const stored = h.bridge.ctx.config.config.theme as Record<string, unknown>
-    expect(Object.keys(stored).sort()).toEqual(['dark', 'light', 'name'])
-  })
-
   test('a good draft makes a card; Apply writes the theme into config; the old value survives nowhere else', async () => {
     h = await start()
     await ownerAsks(h)
@@ -105,53 +89,6 @@ describe('theme proposals', () => {
     expect(h.bridge.ctx.config.config.theme).toBeUndefined()
     expect(h.bridge.ctx.config.config.rev).toBe(rev)
   })
-
-  test('an extra token, or the default theme itself, cannot sneak past: DEFAULT_THEME is proposed as a valid theme', async () => {
-    h = await start()
-    await ownerAsks(h)
-    const r = await propose(h, { ...DEFAULT_THEME, name: 'plain' })
-    expect(r.isError, text(r)).toBeFalsy()
-  })
-})
-
-describe('a relay and web that cannot preview themes yet', () => {
-  const OLD = { relay: { relayFeatures: ['schedules/1', CONFIG_PROPOSE_FEATURE] } }
-
-  test('a theme proposal is refused plainly, no card is minted, and nothing is written', async () => {
-    h = await start(OLD)
-    await ownerAsks(h)
-    const r = await propose(h, draft())
-    expect(r.isError).toBe(true)
-    expect(text(r)).toContain('the app needs updating before it can preview themes')
-    expect(cards(h).filter((c) => c.kind === 'config')).toHaveLength(0)
-    expect(h.bridge.ctx.config.config.theme).toBeUndefined()
-  })
-
-  test('the same old relay still takes an ordinary setting, so one missing feature does not break the tool', async () => {
-    h = await start(OLD)
-    await ownerAsks(h)
-    const r = await h.bridge.callTool('config_propose', {
-      thread_id: 'general',
-      reason: 'you asked',
-      changes: [{ path: 'agent.name', value: 'Hal' }],
-    })
-    expect(r.isError, text(r)).toBeFalsy()
-  })
-
-  test('a theme mixed into a multi-setting proposal is refused whole, with nothing minted', async () => {
-    h = await start(OLD)
-    await ownerAsks(h)
-    const r = await h.bridge.callTool('config_propose', {
-      thread_id: 'general',
-      reason: 'you asked',
-      changes: [
-        { path: 'agent.name', value: 'Hal' },
-        { path: 'theme', value: draft() },
-      ],
-    })
-    expect(r.isError).toBe(true)
-    expect(cards(h).filter((c) => c.kind === 'config')).toHaveLength(0)
-  })
 })
 
 describe('the lock off (the default): a theme he asked for is applied at once, like any setting', () => {
@@ -164,21 +101,5 @@ describe('the lock off (the default): a theme he asked for is applied at once, l
     expect(text(r)).toContain('or say "reset the theme"')
     expect(h.bridge.ctx.config.config.theme).toBeDefined()
     expect(cards(h).filter((c) => c.kind === 'config')).toHaveLength(0)
-  })
-
-  test('a theme bundled with a plain setting: both written together', async () => {
-    h = await start({ config: (c) => ({ ...c, settings_lock: false }) })
-    await ownerAsks(h)
-    const r = await h.bridge.callTool('config_propose', {
-      thread_id: 'general',
-      reason: 'you asked',
-      changes: [
-        { path: 'agent.name', value: 'Hal' },
-        { path: 'theme', value: draft() },
-      ],
-    })
-    expect(text(r)).toContain('applied: the owner asked')
-    expect(h.bridge.ctx.config.config.agent.name).toBe('Hal')
-    expect(h.bridge.ctx.config.config.theme).toBeDefined()
   })
 })

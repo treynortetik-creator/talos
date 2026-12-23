@@ -37,17 +37,6 @@ describe('isChromiumEngine', () => {
       expect(isChromiumEngine({ userAgent: UA[k] })).toBe(false)
     },
   )
-
-  it('trusts the Chromium brand when the user agent is reduced or odd, but never on an iPhone', () => {
-    const brands = [{ brand: 'Not.A/Brand' }, { brand: 'Chromium' }]
-    expect(isChromiumEngine({ userAgent: 'Mozilla/5.0 (X11; Linux x86_64)', userAgentData: { brands } })).toBe(true)
-    expect(isChromiumEngine({ userAgent: UA.iphoneSafari, userAgentData: { brands } })).toBe(false)
-  })
-
-  it('an unknown or missing navigator is not Chromium, so nothing breaks outside a browser', () => {
-    expect(isChromiumEngine({ userAgent: '' })).toBe(false)
-    expect(isChromiumEngine(undefined)).toBe(false)
-  })
 })
 
 afterEach(() => {
@@ -55,15 +44,6 @@ afterEach(() => {
 })
 
 describe('isWebKitEngine (where the frame focus guard stays out of the way)', () => {
-  it.each(['macSafari', 'iphoneSafari', 'iphoneChrome', 'iphoneEdge', 'ipadChrome'] as const)('%s is WebKit', (k) => {
-    expect(isWebKitEngine({ userAgent: UA[k] })).toBe(true)
-  })
-
-  it('the Mac app web view, which has no Safari token, is WebKit', () => {
-    const wk = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)'
-    expect(isWebKitEngine({ userAgent: wk })).toBe(true)
-  })
-
   it.each(['desktopChrome', 'headless', 'edge', 'androidChrome', 'samsung', 'firefox'] as const)(
     '%s is not WebKit, so it is guarded',
     (k) => {
@@ -76,9 +56,5 @@ describe('isWebKitEngine (where the frame focus guard stays out of the way)', ()
     vi.stubGlobal('navigator', undefined) // no navigator at all (not a browser): the default argument sees nothing
     expect(isWebKitEngine()).toBe(false)
     expect(frameFocusGuardNeeded()).toBe(true)
-  })
-
-  it('frameFocusGuardNeeded follows the real navigator', () => {
-    expect(frameFocusGuardNeeded()).toBe(!isWebKitEngine())
   })
 })

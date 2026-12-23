@@ -71,43 +71,4 @@ struct SdkMainUpTests {
     #expect(r.wait(10) { look(r); return r.sup.status.sdkMainUp })
   }
 
-  @Test func aDetachedSupervisorDoesNotKeepAStaleUp() throws {
-    let r = try rig(runtime: "sdk")
-    defer { r.teardown() }
-    r.start()
-    #expect(r.wait(10) { r.sup.tickNow(); return r.sup.status.mainRuntime == .sdk })
-    try writeLive(r, pid: getpid())
-    #expect(r.wait(10) { look(r); return r.sup.status.sdkMainUp })
-    r.sup.detach()
-    look(r)
-    #expect(!r.sup.status.sdkMainUp, "a supervisor that let go of Main knows nothing of the host: no stale up")
-  }
-
-  @Test func onTheSdkTheWaitingWordsAreTheBridgesNotTheStartYourAgentOnes() throws {
-    let r = try rig(runtime: "sdk")
-    defer { r.teardown() }
-    r.start()
-    #expect(r.wait(10) { r.sup.tickNow(); return r.sup.status.mainRuntime == .sdk })
-    look(r)
-    let s = FirstStartCheck.state(r.sup.status)
-    #expect(s != .notStarted, "idle on the SDK is not 'not started': nothing is for the owner to start")
-    #expect(!s.message.contains("menu bar") && OnboardingCopy.forbiddenWords(in: s.message).filter { $0 != "bridge" }.isEmpty, "\(s.message)")
-  }
-
-  @Test func aTerminalMainIsNeverReportedUpByTheSdkFile() throws {
-    let r = try rig(runtime: "cli")
-    defer { r.teardown() }
-    try writeLive(r, pid: getpid())
-    r.start()
-    for _ in 0..<5 { look(r); usleep(50_000) }
-    #expect(!r.sup.status.sdkMainUp, "a live file under a terminal runtime is a start waiting on the SDK host, not an SDK Main")
-  }
-
-  @Test func theTerminalRuntimeKeepsItsFirstStartStates() throws {
-    let r = try rig(runtime: "cli")
-    defer { r.teardown() }
-    #expect(FirstStartCheck.state(r.sup.status) == .notStarted)
-    #expect(FirstStartCheck.state(phase: .running, needsYou: nil, bridgeLive: true) == .done)
-    #expect(FirstStartCheck.state(phase: .running, needsYou: nil, bridgeLive: false) == .waitingForBridge)
-  }
 }

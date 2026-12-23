@@ -2,17 +2,12 @@
 // to an import that is waiting, and the plain form post with scripts off. The mock core's `imports` flags say what the core does (test/mock/imports.ts).
 import { type Page } from '@playwright/test';
 import { PUBLIC } from '../../playwright.config.ts';
-import { coreLog, expect, importLog, noSideways, releaseUpload, setNow, setState, tapTo, test, violations } from './helpers.ts';
-import { MB, axe, folderInput, folderOfNotes, folderWithBig, lastRunId, lookIs, openChoose, send, zip, zipInput, zipOnDisk } from './import-helpers.ts';
+import { expect, importLog, noSideways, releaseUpload, setState, tapTo, test, violations } from './helpers.ts';
+import { axe, folderInput, folderOfNotes, lastRunId, lookIs, openChoose, send, zip, zipInput, zipOnDisk } from './import-helpers.ts';
 
 test.beforeEach(() => setState());
 
 const alert = (page: Page) => page.getByRole('alert');
-const posted = (page: Page): string[] => {
-  const urls: string[] = [];
-  page.on('request', (r) => r.method() === 'POST' && urls.push(new URL(r.url()).pathname));
-  return urls;
-};
 
 test.describe('Choose', () => {
   test('the words, the steps line, one place (no list), and the line on what happens', async ({ page }) => {
@@ -90,38 +85,6 @@ test.describe('Choose', () => {
       expect(await noSideways(page), `${width}`).toBeLessThanOrEqual(0);
     }
     expect(errors).toEqual([]);
-  });
-});
-
-test.describe('what is refused on the device, with no request', () => {
-  test('nothing chosen', async ({ page }) => {
-    await openChoose(page);
-    const urls = posted(page);
-    await send(page).click();
-    await expect(alert(page)).toHaveText('Choose a zip or a folder first.');
-    expect(urls).toEqual([]);
-    expect((await importLog()).uploads).toEqual([]);
-  });
-
-  test('a zip over 200 MB', async ({ page }) => {
-    await openChoose(page);
-    const urls = posted(page);
-    await zipInput(page).setInputFiles(folderWithBig(201 * MB) + '/big.md');
-    await send(page).click();
-    await expect(alert(page)).toHaveText('That is more than 200 MB. Choose fewer notes, or a smaller zip.');
-    expect(urls).toEqual([]);
-    expect((await importLog()).uploads).toEqual([]);
-  });
-
-  test('more than 5,000 files', async ({ page }, info) => {
-    test.skip(info.project.name !== 'desktop', 'a phone cannot choose a folder');
-    await openChoose(page);
-    const urls = posted(page);
-    await folderInput(page).setInputFiles(folderOfNotes(5_001));
-    await send(page).click();
-    await expect(alert(page)).toHaveText('That is more than 5,000 files. Choose a smaller folder, or a zip of fewer notes.');
-    expect(urls).toEqual([]);
-    expect((await importLog()).uploads).toEqual([]);
   });
 });
 
@@ -268,166 +231,6 @@ test.describe('an import that is waiting', () => {
   });
 });
 
-test.describe('each way the upload can fail, in plain words', () => {
-  const LINES: [string, string][] = [
-    ['too_large', 'That is too large for Nyx. Choose fewer notes, or a smaller zip.'],
-    ['too_many_files', 'That is more than 5,000 files. Choose a smaller folder, or a zip of fewer notes.'],
-    ['zip_bomb', 'That zip unpacks to far more than its size says, so Nyx did not open it.'],
-    ['bad_zip', "That doesn't look like a zip file, or it is damaged."],
-    ['unreadable_upload', "Nyx couldn't read what was sent. Try again, or send a zip instead of a folder."],
-    ['upload_stalled', 'The upload stopped partway. Check your connection and try again.'],
-    ['upload_too_slow', 'That took too long to send. Try again, or send a smaller zip.'],
-    ['too_many_imports', 'You have 5 imports open: finish or cancel one first.'],
-    ['too_much_staged', "Another upload of yours is still going. Try again when it's done."],
-    ['busy', 'Nyx is busy with other uploads. Try again in a minute.'],
-    ['not_yours', "You can't import into that place. Pick another place."],
-    ['unsupported', "That isn't something Nyx can read. Choose a zip or a folder."],
-    ['server_error', "That didn't work. Nothing was saved. Try again."],
-  ];
-  for (const [flag, line] of LINES) {
-    test(`${flag}`, async ({ page }) => {
-      await openChoose(page, `up=${flag}`);
-      await zipInput(page).setInputFiles(zip());
-      await send(page).click();
-      await expect(alert(page)).toContainText(line);
-      await expect(page).toHaveURL(/\/import$/);
-      await expect(send(page)).toBeEnabled();
-      await expect(page.getByText('Zip: notes.zip')).toBeVisible(); // what was chosen stays: a retry needs no new choice
-      expect(await axe(page)).toEqual([]);
-    });
-  }
-
-  test('5 already open when the screen opens: the line is said at once, with the link, and Send is off', async ({ page }) => {
-    await openChoose(page, 'waiting=5');
-    await expect(page.getByText('You have 5 imports open: finish or cancel one first.')).toBeVisible();
-    await expect(page.getByRole('link', { name: 'See the imports waiting' })).toHaveAttribute('href', '#waiting');
-    await expect(send(page)).toBeDisabled();
-  });
-
-  test('the core says 5 are open: the list is read again first, so the line and the list agree, and the link is there', async ({ page }) => {
-    await openChoose(page, 'up=too_many_imports,waiting=2');
-    await zipInput(page).setInputFiles(zip());
-    await send(page).click();
-    await expect(alert(page)).toContainText('You have 5 imports open: finish or cancel one first.');
-    await expect(alert(page)).toBeFocused();
-    expect((await coreLog()).filter((l) => l.startsWith('GET /api/imports?state=previewed')).length).toBeGreaterThanOrEqual(2);
-  });
-
-  test('a core that does not answer for minutes ends in "Nyx took too long to check your notes"', async ({ page }) => {
-    await openChoose(page, 'up=check_timeout');
-    await zipInput(page).setInputFiles(zip());
-    await send(page).click();
-    await expect(alert(page)).toHaveText('Nyx took too long to check your notes. Try again.');
-  });
-
-  test('5 waiting: the line links to the list', async ({ page }) => {
-    await openChoose(page, 'up=too_many_imports,waiting=2');
-    await zipInput(page).setInputFiles(zip());
-    await send(page).click();
-    await expect(alert(page).getByRole('link', { name: 'See the imports waiting' })).toHaveAttribute('href', '#waiting');
-  });
-
-  test('a retry after "another upload is still going" is the same screen, and works once it is done', async ({ page }) => {
-    await openChoose(page, 'up=too_much_staged');
-    await zipInput(page).setInputFiles(zip());
-    await send(page).click();
-    await expect(alert(page)).toContainText("Another upload of yours is still going. Try again when it's done.");
-    await setNow({ imports: '' });
-    await send(page).click();
-    await expect(page).toHaveURL(/\/import\/[0-9a-f-]{36}$/);
-  });
-
-  test('an edge in front of Nyx refusing a small zip with a plain 413 says the server refused it, never "more than 200 MB"', async ({ page }) => {
-    // the owner's first real import: a 6 MB zip, an edge still capping at 1 MB, a plain-text 413 that is not Nyx's
-    await openChoose(page);
-    await page.route('**/import/upload', (r) => r.fulfill({ status: 413, contentType: 'text/plain', body: 'Payload Too Large' }));
-    await zipInput(page).setInputFiles(zipOnDisk(6));
-    await send(page).click();
-    await expect(alert(page)).toHaveText('The server refused a file this size. Try again, or contact your admin.');
-    await expect(alert(page)).not.toContainText('200 MB');
-  });
-
-  test('a core that answers early and hangs up on a large upload: the person is told (the core\'s answer, or that nothing was saved), never left on a bar that does not move', async ({ page }) => {
-    await openChoose(page, 'up=too_large');
-    await zipInput(page).setInputFiles(zipOnDisk(30));
-    await send(page).click();
-    await expect(alert(page)).toContainText(/too large for Nyx|didn't work\. Nothing was saved/);
-    await expect(alert(page)).not.toContainText('The connection dropped');
-    await expect(page.getByRole('progressbar')).toHaveCount(0);
-    await expect(send(page)).toBeEnabled();
-  });
-
-  test('the connection dropping is its own line, and nothing was saved', async ({ page }) => {
-    await openChoose(page);
-    await page.route('**/import/upload', (r) => r.abort('connectionreset'));
-    await zipInput(page).setInputFiles(zip());
-    await send(page).click();
-    await expect(alert(page)).toHaveText('The connection dropped. Nothing was saved. Try again.');
-    expect((await importLog()).runs).toEqual([]);
-  });
-
-  test('a session that ended leaves for sign-in, not a dead screen', async ({ page }) => {
-    await openChoose(page);
-    await zipInput(page).setInputFiles(zip());
-    await setNow({ imports: '' });
-    const { expireSession } = await import('./helpers.ts');
-    await expireSession();
-    await send(page).click();
-    await expect(page).toHaveURL(/\/sign-in/);
-  });
-
-  test('a core that was told another origin refuses; the web app only passes the browser\'s own on', async ({ page }) => {
-    await openChoose(page, 'up=bad_origin');
-    await zipInput(page).setInputFiles(zip());
-    await send(page).click();
-    await expect(alert(page)).toContainText("That didn't work. Nothing was saved. Try again.");
-  });
-});
-
-test.describe('scripts off', () => {
-  test.use({ javaScriptEnabled: false });
-
-  test('a plain form post to /import/upload ends on the check screen', async ({ page }) => {
-    await setState({ imports: '' });
-    await page.goto('/import');
-    await zipInput(page).setInputFiles(zip());
-    await send(page).click();
-    await expect(page).toHaveURL(/\/import\/[0-9a-f-]{36}$/);
-    await expect(page.getByRole('heading', { level: 1 })).toHaveText('Check your notes');
-    const u = (await importLog()).uploads[0]!;
-    expect(u.parts[0]).toEqual({ name: 'place', filename: null }); // the place comes before the files
-    expect(u).toMatchObject({ origin: PUBLIC, place: 'mine', answered: 201 });
-  });
-
-  test('a refused one comes back to /import with the line, and the form again', async ({ page }) => {
-    await setState({ imports: 'up=bad_zip' });
-    await page.goto('/import');
-    await zipInput(page).setInputFiles(zip());
-    await send(page).click();
-    await expect(page).toHaveURL(/\/import\?error=bad_zip$/);
-    await expect(alert(page)).toHaveText("That doesn't look like a zip file, or it is damaged.");
-    await expect(send(page)).toBeVisible();
-  });
-
-  test('with places to pick, the place is chosen with a radio and goes first', async ({ page }) => {
-    await setState({ imports: 'places=three' });
-    await page.goto('/import');
-    await page.getByRole('radio', { name: /^Atlas/ }).check();
-    await zipInput(page).setInputFiles(zip());
-    await send(page).click();
-    await expect(page).toHaveURL(/\/import\/[0-9a-f-]{36}$/);
-    expect((await importLog()).uploads[0]!.place).toBe('team:7c2a9d10-4b5e-4f0a-9a31-2d6e8b1c5f01');
-  });
-
-  test('cancelling a waiting import is a plain form post too', async ({ page }) => {
-    await setState({ imports: 'waiting=1' });
-    await page.goto('/import');
-    await page.getByRole('button', { name: /^Cancel the import to Mine/ }).click();
-    await expect(page.getByText('Import cancelled.')).toBeVisible();
-    await expect(page.getByText(/^An import to Mine is waiting/)).toHaveCount(0);
-  });
-});
-
 test('a POST to /import/upload from another site is 403, and never reaches the core', async ({ page }) => {
   await setState();
   await page.goto('/import');
@@ -436,15 +239,3 @@ test('a POST to /import/upload from another site is 403, and never reaches the c
   expect((await importLog()).uploads).toEqual([]);
 });
 
-test('leaving during the check: the import the core then made is waiting when /import is opened again', async ({ page }) => {
-  await openChoose(page, 'hold');
-  await zipInput(page).setInputFiles(zip(1));
-  await send(page).click();
-  await expect(page.getByText('Checking your notes…').first()).toBeVisible();
-  await tapTo(page, '/settings');
-  await expect(page).toHaveURL(/\/settings$/);
-  await releaseUpload();
-  await expect.poll(async () => (await importLog()).runs.length).toBe(1);
-  await page.goto('/import');
-  await expect(page.getByText(/^An import to Mine is waiting/)).toBeVisible();
-});

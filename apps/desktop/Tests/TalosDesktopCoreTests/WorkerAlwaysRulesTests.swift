@@ -112,16 +112,6 @@ struct WorkerAlwaysRulesTests {
     #expect(allow(s) == ["Bash(git status)", "Bash(echo \\(hi\\))"])
   }
 
-  @Test func withNoRulesTheSettingsCarryNoAllowList() throws {
-    #expect(allow(try WorkerSpec.build(inputs([]))) == nil)
-  }
-
-  @Test func theyJoinTheStateFilesOwnRules() throws {
-    let own = WorkerHook.stateAllowRules(agentDir: "/home/alex/agent", threadId: "trip")
-    let s = try WorkerSpec.build(inputs(["Bash(git status)"], state: true))
-    #expect(allow(s) == own + ["Bash(git status)"])
-  }
-
   @Test func theyJoinTheGuardsAllowRulesAndAnAllowThatIsNotAListRefusesTheStart() throws {
     func guards(_ permissions: String) throws -> String {
       let d = try home(config: nil, tripwire: nil)

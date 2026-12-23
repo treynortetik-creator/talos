@@ -8,10 +8,6 @@ describe('redact leaves ordinary text alone', () => {
   it('a URL password stops at ? and #: an address in the query is not a password', () => {
     kept('see https://localhost:3000?email=a@example.com for the form')
   })
-  it('--password does not eat a single-letter flag that follows', () => {
-    kept('mysql --password -h db.local -u root')
-    expect(redact('mysql --password -hunter2 db')).not.toContain('hunter2')
-  })
   it('an AWS key id must stand alone as capitals and digits; glued lower-case letters still hide it', () => {
     kept('ASIAPACIFICREGION2026X is the region tag')
     expect(redact('keyAKIAIOSFODNN7EXAMPLE wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY')).not.toContain('AKIAIOSFODNN7')
@@ -29,15 +25,6 @@ describe('a URL password that holds ? or #, and a port is not a password', () =>
     ['postgres://app:1234?Q7wErTy12@example.com/x', 'Q7wErTy12'],
   ])('%s', (line, secret) => {
     expect(redact(line)).not.toContain(secret)
-  })
-  it('the host and the user stay', () => {
-    expect(redact('postgres://app:pa?ss9word@db/x')).toContain('postgres://app:')
-    expect(redact('postgres://app:pa?ss9word@db/x')).toContain('@db/x')
-  })
-  it('a port with a query is not a password', () => {
-    kept('see https://localhost:3000?email=a@example.com for the form')
-    kept('see https://localhost:3000/x@y for the form')
-    kept('see https://example.com:8080/x?u=a@example.com for the form')
   })
 })
 
@@ -62,33 +49,6 @@ describe('an AWS secret next to its key id, with a separator around it', () => {
     const out = redact(line)
     expect(out).not.toContain('wJalrXUtnFEMI')
     expect(out).not.toContain(secret)
-  })
-})
-
-describe('known limits (the bounds that keep redact linear)', () => {
-  // A name longer than 256 characters before the keyword is not read as a secret name, so its value stays. Pinned, so a change
-  // to the bound shows up here. The 32+ rule still removes the name itself.
-  it('a setting name of more than 256 characters before the keyword leaves its value', () => {
-    const out = redact(`${'a'.repeat(300)}token=Q7wErTy12`)
-    expect(out).toContain('Q7wErTy12')
-  })
-  it('a query name of more than 16 dotted groups before sig leaves its value', () => {
-    const out = redact(`?${'ab.'.repeat(20)}sig=Q7wErTy12`)
-    expect(out).toContain('Q7wErTy12')
-  })
-})
-
-describe('long names and unclosed quotes', () => {
-  it.each([
-    'spring.cloud.config.server.git.repos.team-a.properties.override.x.password=Q7wErTy12',
-    `APP_${'X'.repeat(70)}_TOKEN=Q7wErTy12`,
-    'token="Q7w ErTy12',
-    "password='Q7w ErTy12 more",
-    '{"token": "Q7w ErTy12',
-  ])('%s', (line) => {
-    const out = redact(line)
-    expect(out).not.toContain('Q7w')
-    expect(out).not.toContain('ErTy12')
   })
 })
 

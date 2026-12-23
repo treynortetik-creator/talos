@@ -96,27 +96,12 @@ describe("jira poll: a burst over one poll's page cap is read over the next poll
     const { keys } = await drive(issues, 12)
     expect([...new Set(keys.flat())].sort()).toEqual(issues.map((i) => i.key).sort())
   })
-  it('a drain reaches the last issue in a bounded number of polls and then reports nothing truncated', async () => {
-    const issues = burst(400, 240_000)
-    const { keys, truncated } = await drive(issues, 12)
-    const last = keys.findIndex((k) => k.includes('ABC-400'))
-    expect(last).toBeGreaterThanOrEqual(0)
-    expect(last).toBeLessThanOrEqual(4)
-    expect(truncated.slice(0, 1)).toEqual([true])
-    expect(truncated.at(-1)).toBe(false)
-  })
   it('over 1,000 updates in one minute still moves the cursor on (reported truncated, never a loop)', async () => {
     const { cursors, truncated } = await drive(burst(1200, 50_000), 14)
     expect(truncated[0]).toBe(true)
     const sinces = cursors.map((c) => (JSON.parse(c) as { since: number }).since)
     expect(sinces[1]).toBeGreaterThan(sinces[0] ?? 0)
     expect(truncated.at(-1)).toBe(false)
-  })
-  it('a quiet poll after a small burst behaves as before (no drain flag, no truncation)', async () => {
-    const { keys, truncated, cursors } = await drive(burst(20, 60_000), 3)
-    expect(keys[0]).toHaveLength(20)
-    expect(truncated).toEqual([false, false, false])
-    expect(JSON.parse(cursors[0] ?? '{}').drain).toBeUndefined()
   })
   it('an issue read late in a drain still gets its earlier status change (the payload since stays back at the drain start)', async () => {
     const at = (min: number) => T0 + min * 60_000

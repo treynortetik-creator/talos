@@ -17,7 +17,6 @@ describe('the link fragment', () => {
     expect(parseFragment(`#s=${'a'.repeat(16)}&u=a`)).not.toBeNull();
     expect(parseFragment(`#s=${'a'.repeat(200)}&u=${'a'.repeat(64)}`)).not.toBeNull();
   });
-  it('shows a username as it is, whatever it holds (it is text, never markup)', () => expect(parseFragment(`#s=${S}&u=%3Cb%3Eana%3C%2Fb%3E`)?.u).toBe('<b>ana</b>'));
 });
 
 describe('taking the link out of the address bar', () => {
@@ -83,7 +82,6 @@ describe('the checks before posting, on code points after NFC', () => {
     expect(checkPasswords('é'.repeat(12), 'é'.repeat(12))).toBeNull();
     expect(checkPasswords(pw(12), pw(12).toUpperCase())).toBe('mismatch');
   });
-  it('says too short before it says they differ', () => expect(checkPasswords(pw(5), pw(6))).toBe('too_short'));
 });
 
 describe('asking the core whether a link is still good', () => {

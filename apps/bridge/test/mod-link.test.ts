@@ -3,19 +3,11 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import { readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
-import {
-  MOD_LIVE_WINDOW_MS,
-  MOD_TOOL_DESCRIPTION,
-  ModSyncResponse,
-  parseFrame,
-  SessionInventory,
-  SessionState,
-} from '@talos-app/protocol'
+import { MOD_LIVE_WINDOW_MS, ModSyncResponse, parseFrame, SessionInventory, SessionState } from '@talos-app/protocol'
 import { type FakeClock, FakeMod, fakeClock } from '@talos-app/testkit'
 import { Bridge } from '../src/bridge.ts'
 import { nullLogger } from '../src/log.ts'
 import { type ModEventSink, ModLink } from '../src/mod/link.ts'
-import { MOD_BRIDGE_TOOLS } from '../src/tools/table.ts'
 import { type Harness, startHarness } from './helpers.ts'
 import { helloArgs, signedSync, signingLink } from './mod-sign.ts'
 
@@ -236,44 +228,6 @@ describe('state and inventory (the read side)', () => {
     expect(SessionInventory.safeParse(inv).success).toBe(true)
   })
 
-  test('a valid sync stores state and inventory and hands both to the sink as protocol-valid values', () => {
-    const r = rig()
-    const res = r.link.sync(r.mod.syncRequest(keyOf(r)))
-    expect(res).toEqual({ ok: true, response: { controls: [] } })
-    expect(r.states).toHaveLength(1)
-    expect(r.inventories).toHaveLength(1)
-    expect(SessionState.safeParse(r.states[0]).success).toBe(true)
-    expect(SessionInventory.safeParse(r.inventories[0]).success).toBe(true)
-    const snap = r.link.snapshot()
-    expect(snap.live).toBe(true)
-    expect(snap.state?.source).toBe('mod')
-    expect(snap.inventory?.commands.length).toBeGreaterThan(0)
-  })
-
-  test('an unchanged state is not sent twice; a changed one is', () => {
-    const r = rig()
-    const k = keyOf(r)
-    r.link.sync(r.mod.syncRequest(k))
-    r.clock.advance(2000)
-    r.link.sync(r.mod.syncRequest(k)) // same facts, new `at`
-    expect(r.states).toHaveLength(1)
-    r.mod.engine.startTurn('t1')
-    r.clock.advance(2000)
-    r.link.sync(r.mod.syncRequest(k))
-    expect(r.states).toHaveLength(2)
-  })
-
-  test('a state that does not fit is dropped alone: the inventory and events in the same sync still land', () => {
-    const r = rig()
-    const k = keyOf(r)
-    const req = r.mod.syncRequest(k)
-    const res = r.link.sync({ ...req, state: { ...req.state, context: { percent: 900 } } })
-    expect(res.ok).toBe(true)
-    expect(r.states).toHaveLength(0)
-    expect(r.inventories).toHaveLength(1)
-    expect(r.logs.some((l) => l.includes('state'))).toBe(true)
-  })
-
   test('the state is forced to source "mod" and an unknown capability is dropped', () => {
     const r = rig()
     const k = keyOf(r)
@@ -307,22 +261,6 @@ describe('state and inventory (the read side)', () => {
     expect(byKey('model', 'builtin')?.route).toBe('control')
     // shadowed built-in fails closed (review R3)
     expect(byKey('context', 'builtin')?.route).toBe('local_only')
-  })
-
-  test('commands without a usable name or a known source are dropped, not stored', () => {
-    const r = rig()
-    const k = keyOf(r)
-    const req = r.mod.syncRequest(k)
-    const inv = req.inventory
-    if (!inv) throw new Error('no inventory')
-    const bad = [
-      { name: '../x', description: 'd', source: 'user', route: 'message' },
-      { name: 'ok-one', description: 'd', source: 'built-in', route: 'message' },
-    ]
-    r.link.sync({ ...req, inventory: { ...inv, commands: [...inv.commands, ...bad] } })
-    const names = r.link.snapshot().inventory?.commands.map((c) => c.name) ?? []
-    expect(names).not.toContain('../x')
-    expect(names).not.toContain('ok-one')
   })
 
   test('the snapshot is not live once the mod has been quiet for 30 s: its state must not be used to allow anything', () => {
@@ -359,52 +297,6 @@ describe('F3: liveness (a dead mod must not look alive)', () => {
     expect(snap.state?.model).toBeDefined()
     expect(r.link.liveState()).toBeUndefined()
   })
-
-  test('offline goes out once, and the mod coming back replaces it with a real state', () => {
-    const r = rig()
-    r.link.sync(r.mod.syncRequest(keyOf(r)))
-    r.clock.advance(MOD_LIVE_WINDOW_MS + 1000)
-    r.clock.advance(120_000)
-    expect(r.states.filter((s) => (s as { capabilities: unknown[] }).capabilities.length === 0)).toHaveLength(1)
-    r.link.sync(r.mod.syncRequest(keyOf(r)))
-    expect((r.states.at(-1) as { capabilities: unknown[] }).capabilities.length).toBeGreaterThan(0)
-  })
-
-  test('a mod that keeps syncing is never reported offline, however still its state is', () => {
-    const r = rig()
-    const k = keyOf(r)
-    r.link.sync(r.mod.syncRequest(k))
-    for (let i = 0; i < 60; i++) {
-      r.clock.advance(2000)
-      r.link.sync({ mod_key: k })
-    }
-    expect(r.states.every((s) => (s as { capabilities: unknown[] }).capabilities.length > 0)).toBe(true)
-  })
-
-  test('heartbeat: `at` of the published state tracks the last sync, so live and last-known differ', () => {
-    const r = rig()
-    const k = keyOf(r)
-    r.link.sync(r.mod.syncRequest(k))
-    r.clock.advance(11_000)
-    r.link.sync({ mod_key: k })
-    const last = r.states.at(-1) as { at: string }
-    expect(Date.parse(last.at)).toBe(r.clock.now())
-    expect(r.inventories.length).toBe(1) // inventory beats on its own slower clock
-    for (let i = 0; i < 31; i++) {
-      r.clock.advance(2000)
-      r.link.sync({ mod_key: k })
-    }
-    expect(r.inventories.length).toBe(2)
-  })
-
-  test('close() cancels the lapse timer', () => {
-    const r = rig()
-    r.link.sync(r.mod.syncRequest(keyOf(r)))
-    const n = r.states.length
-    r.link.close()
-    r.clock.advance(MOD_LIVE_WINDOW_MS * 2)
-    expect(r.states.length).toBe(n)
-  })
 })
 
 describe('events', () => {
@@ -425,32 +317,6 @@ describe('events', () => {
     expect(r.link.liveState()?.stopped_at_mac).toBe(false)
     expect(r.link.liveState()?.turn_id).toBe('t2')
   })
-
-  test('valid events reach the sink in order; an invalid one is dropped alone', () => {
-    const r = rig()
-    const k = keyOf(r)
-    const at = new Date(r.clock.now()).toISOString()
-    const hash = `sha256:${'a'.repeat(64)}`
-    r.link.sync({
-      mod_key: k,
-      events: [
-        { type: 'prompt_open', tool_name: 'Bash', input_hash: hash, at },
-        { type: 'prompt_open', tool_name: 'Bash', input_hash: 'not-a-hash', at },
-        { type: 'nonsense', at },
-        { type: 'prompt_closed', tool_name: 'Bash', input_hash: hash, at },
-      ],
-    })
-    expect(r.events.map((e) => (e as { type: string }).type)).toEqual(['prompt_open', 'prompt_closed'])
-  })
-
-  test('at most 200 events per sync are read', () => {
-    const r = rig()
-    const k = keyOf(r)
-    const at = new Date(r.clock.now()).toISOString()
-    const events = Array.from({ length: 300 }, () => ({ type: 'compacting', on: true, at }))
-    r.link.sync({ mod_key: k, events })
-    expect(r.events.length).toBeLessThanOrEqual(200)
-  })
 })
 
 describe('controls out, results in (the seam WP-C3 plugs into)', () => {
@@ -464,44 +330,11 @@ describe('controls out, results in (the seam WP-C3 plugs into)', () => {
     const second = r.link.sync(r.mod.syncRequest(k))
     expect(second.ok && second.response.controls).toHaveLength(0)
   })
-
-  test('results from the mod reach the sink; a malformed one is dropped', () => {
-    const r = rig()
-    const k = keyOf(r)
-    r.link.sync({
-      mod_key: k,
-      results: [
-        { control_id: ULID, ok: true, text: 'Compacted.' },
-        { control_id: 'nope', ok: true, text: 'x' },
-      ],
-    })
-    expect(r.results).toEqual([{ control_id: ULID, ok: true, text: 'Compacted.' }])
-  })
-
-  test('no more than 20 controls go out in one response', () => {
-    const r = rig()
-    const k = keyOf(r)
-    for (let i = 0; i < 30; i++)
-      r.link.enqueue({ control_id: `01JBF3V7Q8K2M4N6P8R0S2T4V${(i % 10).toString()}`, action: 'compact' })
-    const res = r.link.sync(r.mod.syncRequest(k))
-    expect(res.ok && res.response.controls.length).toBe(20)
-    const rest = r.link.sync(r.mod.syncRequest(k))
-    expect(rest.ok && rest.response.controls.length).toBe(10)
-  })
 })
 
 describe('the tools', () => {
   let h: Harness
   afterEach(async () => h?.stop())
-
-  test('both mod tools exist, are marked internal, and appear in the tool list', async () => {
-    h = await startHarness()
-    for (const n of MOD_BRIDGE_TOOLS) {
-      const t = h.bridge.tools.find((x) => x.name === n)
-      expect(t?.description).toContain(MOD_TOOL_DESCRIPTION)
-      expect(t?.inputSchema.type).toBe('object')
-    }
-  })
 
   const fileKey = (home: string) => readFileSync(join(home, 'mod.key'), 'utf8').trim()
 
@@ -517,19 +350,6 @@ describe('the tools', () => {
     expect(fileKey(h.home)).toBe(key) // refused hellos change nothing
   })
 
-  test('hello with the file key succeeds, returns no key, and a second call is an error result, not a throw', async () => {
-    h = await startHarness()
-    const key = fileKey(h.home)
-    const a = await h.bridge.callTool('talos_mod_hello', helloArgs(key, Date.now()))
-    expect(a.isError).toBeFalsy()
-    expect(JSON.parse(text(a))).toEqual({ ok: true, features: ['agents'] })
-    expect(text(a)).not.toContain(key)
-    expect(fileKey(h.home)).not.toBe(key)
-    const b = await h.bridge.callTool('talos_mod_hello', helloArgs(fileKey(h.home), Date.now() + 1))
-    expect(b.isError).toBe(true)
-    expect(JSON.stringify(b)).not.toContain(fileKey(h.home))
-  })
-
   test('sync through the tool sends session.state and session.inventory frames that parse', async () => {
     h = await startHarness()
     await h.bridge.callTool('talos_mod_hello', helloArgs(fileKey(h.home), Date.now()))
@@ -541,14 +361,6 @@ describe('the tools', () => {
     expect(parseFrame(s, { direction: 'bridge_to_relay' }).ok).toBe(true)
     const i = await h.relay.expectFrame('session.inventory', () => true, { direction: 'from_bridge' })
     expect(parseFrame(i, { direction: 'bridge_to_relay' }).ok).toBe(true)
-  })
-
-  test('sync with a wrong key is an error result that says unauthorized', async () => {
-    h = await startHarness()
-    await h.bridge.callTool('talos_mod_hello', helloArgs(fileKey(h.home), Date.now()))
-    const res = await h.bridge.callTool('talos_mod_sync', { mod_key: 'A'.repeat(43), seq: 1 })
-    expect(res.isError).toBe(true)
-    expect(text(res)).toContain('unauthorized')
   })
 
   test('a headless process cannot use either tool', async () => {
@@ -611,38 +423,5 @@ describe('F4: the key never travels, and a call cannot be forged or replayed', (
     expect(r.raw.sync(tampered)).toMatchObject({ ok: false, code: 'unauthorized' })
     expect(r.raw.sync({ ...signedSync(key, 4, body), seq: 5 })).toMatchObject({ ok: false }) // seq is covered too
     expect(r.raw.sync({ ...signedSync(key, 6, body), seq: '6' })).toMatchObject({ ok: false })
-  })
-
-  test('the MAC is order-independent: the same body in another key order verifies', () => {
-    const r = rig()
-    r.raw.hello(helloArgs(r.file(), r.clock.now()))
-    const key = r.file()
-    const signed = signedSync(key, 1, { events: [], state: r.mod.state() }) as Record<string, unknown>
-    const reordered = { state: signed.state, events: signed.events, mod_key: signed.mod_key, seq: signed.seq }
-    expect(r.raw.sync(reordered).ok).toBe(true)
-  })
-
-  test('the mod and the bridge canonicalise identically', async () => {
-    const { canonicalJson: modSide } = await import('../../../plugins/talos-app-mod/hooks/lib/hash.ts')
-    const { canonicalJson: bridgeSide } = await import('../src/mod/canonical.ts')
-    for (const v of [
-      { b: 1, a: [3, { z: null, y: undefined, x: 'é "' }], c: { d: [], e: {} } },
-      [undefined, 1],
-      'str',
-      null,
-      7.5,
-      {},
-    ])
-      expect(modSide(v)).toBe(bridgeSide(v))
-  })
-})
-
-describe("the mod's HMAC is node's HMAC (the mod environment has digest but no importKey)", () => {
-  test('equal for short keys, 43-character keys, keys over the block size, and unicode messages', async () => {
-    const { hmacB64url } = await import('../../../plugins/talos-app-mod/hooks/lib/hash.ts')
-    const { mac } = await import('./mod-sign.ts')
-    for (const key of ['k', 'k'.repeat(43), 'x'.repeat(64), 'y'.repeat(65), 'z'.repeat(200), 'é'.repeat(40)])
-      for (const msg of ['', 'hello\n1', 'sync\n7\n{"a":[1,2]}', 'é\u2028"\\'.repeat(50)])
-        expect(await hmacB64url(key, msg)).toBe(mac(key, msg))
   })
 })

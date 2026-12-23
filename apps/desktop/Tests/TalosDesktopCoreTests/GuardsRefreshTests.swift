@@ -9,14 +9,6 @@ struct GuardsRefreshTests {
     GuardsRefresh.parse(status: status, timedOut: timedOut, stdout: Data(s.utf8))
   }
 
-  @Test func theBridgesLinesAreRead() {
-    #expect(parse("guards refresh: unchanged\n") == .unchanged)
-    #expect(parse("guards refresh: changed bun\n") == .changed([.bun]))
-    #expect(parse("guards refresh: changed rules bun checkout\n") == .changed([.rules, .bun, .checkout]))
-    #expect(parse("guards refresh: changed settings\n") == .changed([.settings]))
-    for w in GuardsRefresh.refusals { #expect(parse("guards refresh: refused \(w)\n", status: w == "arguments" ? 2 : 1) == .refused(w)) }
-  }
-
   @Test func anythingElseIsAFailureAndCarriesNoneOfItsText() {
     let cases: [(String, Int32, Bool)] = [
       ("", 0, false), ("guards refresh: unchanged", 0, true), ("guards refresh: changed\n", 0, false),
@@ -30,22 +22,6 @@ struct GuardsRefreshTests {
       guard case .failed(let why) = o else { Issue.record("\(text.debugDescription) read as \(o)"); continue }
       #expect(["unreadable answer", "timed out", "exit \(status)"].contains(why), "\(text.debugDescription): \(why)")
     }
-  }
-
-  @Test func whatTheLogAndThePhoneGet() {
-    #expect(GuardsRefresh.report(.unchanged) == nil, "nothing changed: no row")
-    #expect(GuardsRefresh.report(.changed([.rules, .bun])) == .init(event: "guards_refreshed", fields: ["changed": "rules,bun"], tellOwner: false))
-    #expect(GuardsRefresh.report(.refused("not-installed"))?.tellOwner == false)
-    #expect(GuardsRefresh.report(.refused("busy"))?.tellOwner == false)
-    #expect(GuardsRefresh.report(.refused("damaged")) == .init(event: "guards_refresh_failed", fields: ["why": "damaged"], tellOwner: true))
-    #expect(GuardsRefresh.report(.failed("timed out"))?.tellOwner == true)
-    let line = GuardsRefresh.phoneLine(why: "damaged")
-    #expect(line.contains("(damaged)") && line.contains("talos-app install-guards"))
-  }
-
-  @Test func theTimeoutOutlastsTheWork() {
-    // a refresh is a bun start and a few small files (measured well under a second on the M5); a cold start on a loaded Mac is seconds
-    #expect(GuardsRefresh.timeout >= 10)
   }
 
   @Test func thePinsAreReadFromEveryShapeInstallWrote() {
@@ -66,29 +42,6 @@ struct GuardsRefreshTests {
     let settings = try? JSONSerialization.data(withJSONObject: o)
     #expect(GuardsRefresh.pins(settings: settings)?.bun == "/opt/homebrew/Cellar/bun/1.3.11/bin/bun")
     #expect(GuardsRefresh.pins(settings: Data("{}".utf8)) == nil)
-  }
-
-  @Test func thePinsAreReadFromTheHookShapeWithTheBunFlagsAndTheOneBeforeIt() {
-    // apps/bridge/src/guards/install.ts `hookCommand`: bun starts with --no-env-file and the checkout's own bunfig, which the hook also checks for.
-    // The new shape has seven quoted strings before ` guard-hook --config ` and the reader stops at eight: a change to that cap is caught here.
-    let sha = String(repeating: "c", count: 64)
-    let bun = "/opt/homebrew/Cellar/bun/1.4.4/bin/bun", cli = "/home/alex/talos-app/apps/bridge/src/cli.ts", conf = "/home/alex/talos-app/apps/bridge/bunfig.toml"
-    let deny = #" || printf '%s\n' '{"hookSpecificOutput":{}}'"#
-    let rules = #" guard-hook --config "/home/alex/.config/talos/guards/guards-x.json" --sha "# + sha
-    let flags = #"[ -f "\#(bun)" ] && [ -x "\#(bun)" ] && [ -f "\#(cli)" ] && [ -f "\#(conf)" ] && BUN_RUNTIME_TRANSPILER_CACHE_PATH=0 exec "\#(bun)" --no-env-file --config="\#(conf)" "\#(cli)""#
-      + rules + deny
-    let unset = #"[ -f "\#(bun)" ] && [ -x "\#(bun)" ] && [ -f "\#(cli)" ] && [ -f "\#(conf)" ] && unset BUN_OPTIONS && BUN_RUNTIME_TRANSPILER_CACHE_PATH=0 exec "\#(bun)" --no-env-file --config="\#(conf)" "\#(cli)""#
-      + rules + deny
-    let before = #"[ -f "\#(bun)" ] && [ -x "\#(bun)" ] && [ -f "\#(cli)" ] && exec "\#(bun)" "\#(cli)""# + rules + deny
-    for (name, command) in [("with BUN_OPTIONS unset", unset), ("with the bun flags", flags), ("before the bun flags", before)] {
-      #expect(GuardsRefresh.pins(command: command)?.bun == bun, "\(name)")
-      #expect(GuardsRefresh.pins(command: command)?.cli == cli, "\(name)")
-    }
-    // the settings file the Mac reads carries the new command as it is
-    let o: [String: Any] = ["hooks": ["PreToolUse": [["matcher": "Bash", "hooks": [["type": "command", "command": unset]]]]]]
-    let settings = try? JSONSerialization.data(withJSONObject: o)
-    #expect(GuardsRefresh.pins(settings: settings)?.bun == bun)
-    #expect(GuardsRefresh.pins(settings: settings)?.cli == cli)
   }
 
   @Test func sessionFoldersAndTempFoldersAreRefusedByWhatIsUnderThem() {

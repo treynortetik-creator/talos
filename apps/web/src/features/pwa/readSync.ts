@@ -16,13 +16,13 @@
 //    `thread:<opaque ref>` for every other (relay `forApple`), so a named thread is cleared by its ref, which the relay tells a
 //    signed-in session. Cards keep `card:<id>`.
 //
-// The badge is open cards plus unread, archived threads and threads set to off left out (`appBadgeCount`, the same number
-// the iPhone icon and the relay's pushes use; owner call O21).
+// The badge is open cards, threads that wait on the owner without one, and unread (`badgeSource`, the same number the iPhone
+// icon and the relay's pushes use; owner call O21).
 import type { WorkersStatusT } from '@talos-app/protocol'
 import type { TalosClient } from '../../lib/client.ts'
 import { appleThreadKey, clearNativeDelivered, nativePushAvailable, retryNativeViewing } from '../../lib/nativePush.ts'
 import { useSession } from '../auth/session.ts'
-import { appBadgeCount } from '../native/badge.ts'
+import { badgeSource } from '../native/badge.ts'
 
 type Notif = { tag?: string; data?: { kind?: string } | null; close: () => void }
 const FIXED_THREADS = ['general', 'inbox']
@@ -181,8 +181,10 @@ export function startReadSync(
       return
     }
     if (status !== 'authed' || s.connection !== 'online' || s.readySeq === undefined) return
-    setBadge(appBadgeCount(s, now() + (s.clockOffset ?? 0)))
+    const count = source.count(now() + (s.clockOffset ?? 0))
+    if (count !== undefined) setBadge(count)
   }
+  const source = badgeSource(client, () => sync())
 
   const setBadge = (badge: number) => {
     if (badge !== lastBadge) {
@@ -205,6 +207,7 @@ export function startReadSync(
   const offSession = useSession.subscribe(sync)
   if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVisible)
   return () => {
+    source.stop()
     offReady?.()
     offWorkers?.()
     offStore()

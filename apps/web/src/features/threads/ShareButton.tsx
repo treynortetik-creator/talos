@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react'
 import { isNativeShell } from '../../lib/native.ts'
 import { cn } from '../../ui/cn.ts'
 import { IconArrowDown, IconShare } from '../../ui/icons.tsx'
+import { failedText, relayFullText, unopenedText } from './MediaStatus.tsx'
 import { mediaUrl, pdfViewerUrl, useMediaGate } from './media.ts'
 import { type DeliveryNote, useDelivery } from './useDelivery.ts'
 
@@ -113,7 +114,7 @@ export function ShareButton({
         <span>Get {att.name}</span>
       </button>
     )
-  } else if (gate.state === 'failed') {
+  } else if (gate.state === 'failed' || gate.state === 'unopened') {
     control = (
       <>
         <button ref={ref} type="button" onClick={gate.retry} data-testid={testId} className={look}>
@@ -121,7 +122,11 @@ export function ShareButton({
           <span>Try again</span>
         </button>
         <span role="alert" className={floating ? 'sr-only' : 'text-sm text-text-2'}>
-          This file has expired; ask your agent to send it again.
+          {gate.state === 'unopened'
+            ? unopenedText(att.name)
+            : gate.relayFull
+              ? relayFullText(att.name)
+              : `${failedText(att.name)} Try again, or ask your agent to send it again.`}
         </span>
       </>
     )
@@ -135,7 +140,8 @@ export function ShareButton({
   }
   return (
     <>
-      {control}
+      {/* The row stays while the button turns into a link: without it the thread was a row shorter for an instant, on every open. */}
+      {floating ? control : <div className="flex min-h-11 flex-wrap items-center gap-x-2 self-start">{control}</div>}
       <DeliveryNoteView note={d.note} att={att} floating={floating} />
     </>
   )

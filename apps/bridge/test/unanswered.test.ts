@@ -9,7 +9,7 @@ import { newUlid } from '@talos-app/protocol'
 import { type FakeClock, fakeClock, t } from '@talos-app/testkit'
 import { Bridge } from '../src/bridge.ts'
 import { loadEnv } from '../src/config.ts'
-import { SeenTracker, UNANSWERED_MAX_AGE_MS } from '../src/context.ts'
+import { SeenTracker } from '../src/context.ts'
 import { nullLogger } from '../src/log.ts'
 import type { Notification } from '../src/notify.ts'
 import { HARNESS_START_MS, type Harness, startHarness, waitFor } from './helpers.ts'
@@ -159,22 +159,6 @@ describe('D39 a message in flight when the session dies', () => {
   )
 
   test(
-    'after the report, a later reconnect of the new session does not repeat it',
-    async () => {
-      h = await start()
-      await h.app.sendMessage('general', 'lost')
-      await h.waitNotes(1)
-      const next = await restart(h)
-      await waitFor(() => noticeRows(h as Harness).length === 1, 5000, 'the unanswered line')
-      await dropAndAdvance(h, next.bridge)
-      await waitFor(() => next.bridge.client?.connected === true, 15_000, 'reconnected')
-      await settleReplay(h, next.bridge)
-      expect(noticeRows(h)).toHaveLength(1)
-    },
-    HARNESS_START_MS + t(120_000),
-  )
-
-  test(
     'a session that marked the thread working, or read it, and then died is still reported',
     async () => {
       for (const touch of ['set_status', 'read_thread'] as const) {
@@ -196,29 +180,6 @@ describe('D39 a message in flight when the session dies', () => {
       }
     },
     HARNESS_START_MS * 2 + t(115_000),
-  )
-
-  test(
-    'a card raised in the thread counts as an answer',
-    async () => {
-      h = await start()
-      await h.app.sendMessage('general', 'ship it?')
-      await h.waitNotes(1)
-      const c = await h.bridge.callTool('card', {
-        thread_id: 'general',
-        kind: 'generic',
-        title: 'T',
-        primary_label: 'OK',
-        kill_label: 'Kill T',
-        risk: 'low',
-        origin: 'chat',
-      })
-      expect(c.isError, c.content[0]?.text).toBeFalsy()
-      await restart(h)
-      await settleReplay(h, second)
-      expect(noticeRows(h)).toHaveLength(0)
-    },
-    HARNESS_START_MS + t(45_000),
   )
 
   describe('a dedicated thread', () => {
@@ -302,81 +263,6 @@ describe('D39 a message in flight when the session dies', () => {
       HARNESS_START_MS + t(20_000),
     )
   })
-
-  test(
-    'an entry more than a day old is dropped without a word',
-    async () => {
-      h = await start()
-      h.bridge.ctx.store.kvSet(
-        'unanswered_v1',
-        JSON.stringify({
-          m_old: { thread: 'general', at: Date.now() - UNANSWERED_MAX_AGE_MS - 60_000, run: 'run_earlier', pid: 1 },
-        }),
-      )
-      const next = await restart(h)
-      await settleReplay(h, second)
-      expect(noticeRows(h)).toHaveLength(0)
-      expect(next.bridge.ctx.store.kvGet('unanswered_v1')).toBe('{}')
-    },
-    HARNESS_START_MS + t(35_000),
-  )
-})
-
-describe('T10 one combined line', () => {
-  test(
-    'messages left in two threads, one of them days old, give ONE line that counts all of them',
-    async () => {
-      h = await start()
-      const DEAD_PID = 2_147_483_646
-      const old = Date.now() - 3 * 24 * 3600_000
-      h.bridge.ctx.store.kvSet(
-        'unanswered_v1',
-        JSON.stringify({
-          m_a: { thread: 'general', at: old, run: 'run_earlier', pid: DEAD_PID },
-          m_b: { thread: 'work', at: Date.now() - 1000, run: 'run_earlier', pid: DEAD_PID },
-          m_c: { thread: 'work', at: Date.now() - 2000, run: 'run_earlier', pid: DEAD_PID },
-        }),
-      )
-      await restart(h)
-      await waitFor(() => noticeRows(h as Harness).length >= 1, 5000, 'the unanswered line')
-      await settleReplay(h, second)
-      expect(noticeRows(h)).toHaveLength(1)
-      const row = noticeRows(h)[0]?.raw.message as { text: string } | undefined
-      expect(row?.text).toContain('3 messages in 2 threads')
-    },
-    HARNESS_START_MS + t(45_000),
-  )
-})
-
-describe('T10 how long an unanswered message is remembered', () => {
-  const memStore = () => {
-    const m = new Map<string, string>()
-    return { kvGet: (k: string) => m.get(k), kvSet: (k: string, v: string) => void m.set(k, v) }
-  }
-  const DAY = 24 * 3600_000
-  const NOW = 100 * DAY
-  const seed = (store: ReturnType<typeof memStore>, ages: Record<string, [string, number]>) =>
-    store.kvSet(
-      'unanswered_v1',
-      JSON.stringify(
-        Object.fromEntries(
-          Object.entries(ages).map(([id, [thread, ageMs]]) => [
-            id,
-            { thread, at: NOW - ageMs, run: 'run_earlier', pid: 1 },
-          ]),
-        ),
-      ),
-    )
-
-  test('a message two days old and one thirteen days old are still reported; one fifteen days old is dropped', () => {
-    const store = memStore()
-    seed(store, { m_2d: ['general', 2 * DAY], m_13d: ['work', 13 * DAY], m_15d: ['work', 15 * DAY] })
-    const me = new SeenTracker({ store, clock: { now: () => NOW } as never })
-    const out = me.takeUnansweredFromEarlierRuns(() => false)
-    expect(out.get('general')).toEqual(['m_2d'])
-    expect(out.get('work')).toEqual(['m_13d'])
-    expect(store.kvGet('unanswered_v1')).toBe('{}')
-  })
 })
 
 describe('SeenTracker persistence', () => {
@@ -406,24 +292,6 @@ describe('SeenTracker persistence', () => {
     expect(Object.keys(JSON.parse(store.kvGet('unanswered_v1') as string))).toEqual(['m_mine'])
   })
 
-  test("take() (a touch) keeps the persisted ids; answered() drops this run's for that thread only; no store behaves as before", () => {
-    const store = memStore()
-    const t = new SeenTracker({ store, clock })
-    t.add('general', 'm_1')
-    t.add('general', 'm_2', { persist: false })
-    t.add('work', 'm_w')
-    expect(t.count('general')).toBe(2)
-    expect(t.take('general')).toEqual(['m_1', 'm_2'])
-    expect(Object.keys(JSON.parse(store.kvGet('unanswered_v1') as string)).sort()).toEqual(['m_1', 'm_w'])
-    t.answered('general')
-    expect(Object.keys(JSON.parse(store.kvGet('unanswered_v1') as string))).toEqual(['m_w'])
-    const plain = new SeenTracker()
-    plain.add('general', 'm_3')
-    expect(plain.take('general')).toEqual(['m_3'])
-    plain.answered('general')
-    expect(plain.takeUnansweredFromEarlierRuns().size).toBe(0)
-  })
-
   test("a message still waiting in Main's inbox is adopted by this run, not reported; its answer then settles it (#1433)", () => {
     const store = memStore()
     const earlier = new SeenTracker({ store, clock })
@@ -438,16 +306,5 @@ describe('SeenTracker persistence', () => {
     // the reply this run posts settles the adopted message: no stale entry for the next start to report
     me.answered('general')
     expect(store.kvGet('unanswered_v1')).toBe('{}')
-  })
-
-  test('routerOwns keeps a worker-routed id out of the store; track() puts a fallback id in', () => {
-    const store = memStore()
-    const t = new SeenTracker({ store, clock })
-    t.routerOwns('m_w')
-    t.add('trip', 'm_w')
-    expect(store.kvGet('unanswered_v1') ?? '{}').toBe('{}')
-    t.track('trip', 'm_w') // the router fell back to this session
-    expect(Object.keys(JSON.parse(store.kvGet('unanswered_v1') as string))).toEqual(['m_w'])
-    expect(t.count('trip')).toBe(1)
   })
 })

@@ -29,6 +29,7 @@ import { firstWords } from '../worker/handoff.ts'
 import { overlaps, refreshSchedules, sessionActivity, sessionsInFolder } from './busy.ts'
 import { otherWriters, sharedFolderLine } from './isolation.ts'
 import { hasBadBytes, showName } from './names.ts'
+import { isPkg, lineName, notUndone, pkgCount, wholeNames } from './not-undone.ts'
 import { type UndoPointRow, UndoPoints } from './points.ts'
 import { planRestore, type RestoreSeams, UNDO_DELETES } from './restore.ts'
 import { NAMES_DIFFER } from './snapshot.ts'
@@ -141,20 +142,24 @@ export class UndoCards {
       !plan.blocked.length &&
       !plan.unreadable.length
     ) {
+      // what the point never held was not compared, so with any of it here nothing is said to match, whatever else is told
+      const rest = notUndone(plan, 400)
+      const matches = (files: string) =>
+        rest ? `the files this undo point holds already match. ${rest}` : `${files} already match.`
       // new files that Talos may not remove here are not "nothing happened": say what the turn did, and why they stay
       if (plan.noDeletes && plan.leftInPlace.length) {
         const n = plan.leftInPlace.length
         if (plan.noDeletes.why === 'off')
           return {
             ok: false,
-            why: `Nothing to put back: the files already match. ${n} new ${n === 1 ? 'file stays' : 'files stay'}: ${UNDO_KEEPS}`,
+            why: `Nothing to put back: ${matches('the files')} ${n} new ${n === 1 ? 'file stays' : 'files stay'}: ${UNDO_KEEPS}`,
           }
         return {
           ok: false,
-          why: `Nothing to put back: the tracked files already match. ${n} untracked ${n === 1 ? 'file' : 'files'} here may be new, but Talos can't be sure (${noDeletesReason(plan.noDeletes)}), so it leaves them.`,
+          why: `Nothing to put back: ${matches('the tracked files')} ${n} untracked ${n === 1 ? 'file' : 'files'} here may be new, but Talos can't be sure (${noDeletesReason(plan.noDeletes)}), so it leaves them.`,
         }
       }
-      return { ok: false, why: 'Nothing to undo: the files already match.' }
+      return { ok: false, why: `Nothing to ${rest ? 'put back' : 'undo'}: ${matches('the files')}` }
     }
     const now = ctx.clock.now()
     const words = firstWords(ctx.store.getMessage(messageId)?.text ?? '', 8) || 'this message'
@@ -192,7 +197,7 @@ export class UndoCards {
         ? "Talos can't tell whether this session is working right now. If it is, stop it before you approve."
         : '',
       plan.kind === 'git'
-        ? `This undoes the whole repository at ${plan.root}, not only this session's folder: every edit made there since then goes back, whoever made it.`
+        ? `This undoes the whole repository at ${plan.root}, not only this session's folder: every edit made there since then goes back, whoever made it${plan.nested?.length || plan.nestedUnknown ? ', except in a Git repository of its own inside it' : ''}.`
         : `This undoes the folder ${plan.root}.`,
       sharedLine,
       // every explanation comes before the lists, so a long list can never push one past the body's limit
@@ -207,6 +212,12 @@ export class UndoCards {
               : ''
           }`
         : '',
+      list(
+        'Not undone: a Git repository of its own inside this folder. Any change in it stays',
+        (plan.nested ?? []).map(lineName),
+        LEFT_SHOWN,
+      ),
+      plan.nestedUnknown ? notUndone({ nestedUnknown: true }, 0) : '',
       notSavedBlock(plan.notSaved ?? [], list),
       list('Comes back as it was', plan.rewrite),
       list('Comes back (deleted since)', plan.recreate),
@@ -371,13 +382,14 @@ export class UndoCards {
     const left = done.blocked.length + done.unreadable.length + done.failed.length + done.notDeleted.length
     // a file that could not be copied back is untouched, and a new file that could not be deleted stays: say which of
     // the two, so the card never reads as if either had been done
-    const names = (paths: string[]) =>
-      `${clipUnits(paths.slice(0, 5).map(showName).join(', '), 200)}${paths.length > 5 ? ` and ${paths.length - 5} more` : ''}`
+    const names = (paths: string[]) => wholeNames(paths, 200)
     const notBack = `${done.unreadable.length ? ` Folder Talos can't read, left as it is: ${names(done.unreadable)}.` : ''}${done.failed.length ? ` Not put back: ${names(done.failed)}.` : ''}${done.notDeleted.length ? ` Not deleted: ${names(done.notDeleted)}.` : ''}`
+    // short lists: the whole result is cut at 500 characters
+    const rest = notUndone(done, 120)
     return this.end(
       cardId,
       true,
-      `${moved} ${moved === 1 ? 'file' : 'files'} back, ${done.deleted.length} deleted${left ? `, ${left} left as they are` : ''}.${asked}${notBack}`,
+      `${moved} ${moved === 1 ? 'file' : 'files'} back, ${done.deleted.length} deleted${left ? `, ${left} left as they are` : ''}.${asked}${rest ? ` ${rest}` : ''}${notBack}`,
     )
   }
 
@@ -443,12 +455,9 @@ export function notSavedBlock(
 ): string {
   const title =
     'Not saved (a second name for a file elsewhere, or a file Talos could not check; it does not read these), so left as it is'
-  const isPkg = (p: string) => /(^|\/)node_modules\//.test(p)
   const own = paths.filter((p) => !isPkg(p))
   const pkgs = paths.length - own.length
-  const line = pkgs
-    ? `${pkgs} ${pkgs === 1 ? 'file' : 'files'} under node_modules (installed packages, put back by an install)`
-    : ''
+  const line = pkgs ? `${pkgCount(pkgs)} (installed packages, put back by an install)` : ''
   if (!pkgs) return list(title, own, LEFT_SHOWN)
   if (!own.length) return `${title} (${paths.length}):\n  ${line}`
   return `${list(title, own, LEFT_SHOWN).replace(` (${own.length}):`, ` (${paths.length}):`)}\n  ${line}`

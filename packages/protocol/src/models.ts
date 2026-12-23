@@ -189,6 +189,14 @@ export const Message = z
     format: z.enum(['markdown', 'plain']).default('plain'),
     reply_to: MsgId.optional(),
     rewind_after_seq: z.number().int().positive().optional().catch(undefined),
+    /**
+     * On a system row the Mac writes when the owner changed a message the agent had not read (frames-waiting.ts): the message, and its new
+     * words, or no `text` when it was withdrawn. The app applies it to its copy of that message. An unreadable value reads as absent.
+     */
+    waiting_change: z
+      .object({ message_id: MsgId, text: z.string().min(1).max(32_000).optional() })
+      .optional()
+      .catch(undefined),
     attachments: z.array(AttachmentRef).max(MAX_MESSAGE_ATTACHMENTS).default([]),
     transcript: z
       .object({ text: z.string(), engine: z.string().max(40), status: z.enum(['pending', 'done', 'failed']) })
@@ -200,8 +208,9 @@ export const Message = z
     call: z
       .object({ voice_session_id: VoiceId, duration_s: z.number().int(), delegations: z.number().int() })
       .optional(),
-    // 'not_delivered' (D38): the relay gave up on a message the Mac never took. An unknown value reads as no receipt.
-    receipt: z.enum(['sent', 'delivered', 'seen', 'not_delivered']).optional().catch(undefined),
+    // 'not_delivered' (D38): the relay gave up on a message the Mac never took. 'waiting': it stays on the relay until the
+    // device it came from is paired with the Mac (WAITING_FEATURE). An unknown value reads as no receipt.
+    receipt: z.enum(['sent', 'waiting', 'delivered', 'seen', 'not_delivered']).optional().catch(undefined),
     created_at: IsoTs,
     edited_at: IsoTs.optional(),
     /** Notes the owner attached from the memory browser (docs/V2-FEATURES.md V5.3). */
@@ -240,6 +249,11 @@ export const Message = z
      * the app draws it under a fixed "Heartbeat" label as a quote, never as a Talos notice. Anything but `true` reads as absent.
      */
     heartbeat: z.literal(true).optional().catch(undefined),
+    /**
+     * A row copied from an earlier Claude chat during setup (written by the Mac only). Its `author` is who is shown as speaking;
+     * it is never proof that the owner said it, so every check on the owner's words skips it.
+     */
+    imported: z.literal(true).optional().catch(undefined),
     /** An owner message's undo point (undo.ts), from a bridge that can undo: the "Undo to here" action reads it. */
     undo: UndoMark,
     /** Buttons this row offers (system rows the live bridge writes): see MessageAction. An older reader ignores the field; an unreadable value reads as absent. */
@@ -266,6 +280,7 @@ export type CardIconKey =
   | 'settings'
   | 'keyboard'
   | 'undo'
+  | 'lock'
 
 /** What the table records for one kind. Every field is required, so a new kind that leaves one out fails to compile. */
 type CardKindFacts = {
@@ -434,7 +449,7 @@ export const CARD_KIND_TABLE = {
   // a known Claude Code dialog in a thread session (trust, MCP consent, login) answered with a tap (dialog-card.ts); relay feature needs-you/1
   dialog: {
     minter: 'bridge',
-    label: 'Needs you',
+    label: 'Question',
     glyph: '⌨',
     icon: 'keyboard',
     bodyEditable: false,
@@ -453,6 +468,19 @@ export const CARD_KIND_TABLE = {
     destinationOptional: true,
     nativeApprovable: false, // it rewrites and may delete files: approved in the app only
     highRiskUnderTrust: true,
+    bridgeHandled: true,
+  },
+  // a private card for a password or key (secret-card.ts, #2464): the value goes from the owner's device to the Mac as a sealed
+  // `secret.give`, never through this card's own resolve; No thanks is the one thing card.resolve may say. Relay feature secret-card/1
+  secret: {
+    minter: 'bridge',
+    label: 'Private',
+    glyph: '🔒',
+    icon: 'lock',
+    bodyEditable: false,
+    destinationOptional: true,
+    nativeApprovable: false, // a notification opens the app and says nothing of what is asked
+    highRiskUnderTrust: false,
     bridgeHandled: true,
   },
 } as const satisfies Record<string, CardKindFacts>
@@ -541,7 +569,8 @@ export const Card = z.object({
     .optional(),
   /**
    * `ran: false` = the Mac knows nothing ran (the request was gone, Apps were off), so "ask the agent to retry" is wrong.
-   * `ran: 'unknown'` = the Mac stopped while handing the decision to the agent and cannot say: check before asking again.
+   * `ran: 'unknown'` = the Mac cannot say: it stopped while handing the decision to the agent, or an app's server had the call
+   * and gave no usable answer. Check before asking again.
    * Anything else a reader does not know reads as unset.
    */
   result: z
@@ -697,6 +726,10 @@ export function isBodyEditable(card: Pick<CardT, 'allow_edit' | 'kind'>): boolea
 /** Longest `NormalizedEvent.body`: the 4,000 characters of text an integration keeps, and room for the line that says it was cut. */
 export const BODY_MAX_CHARS = 4500
 
+/** The line that tells the agent it read only part of a message. One wording for the integrations and the bridge. */
+export const bodyCutLine = (cutAt: number, fullAt: string): string =>
+  `(message cut at ${cutAt} characters; the full text is in ${fullAt})`
+
 export const NormalizedEvent = z.object({
   id: EventId,
   source: IntegrationId,
@@ -707,6 +740,10 @@ export const NormalizedEvent = z.object({
   // The message or comment text itself, for the agent only (#2060): up to 4,000 characters of text plus the "message cut" line
   // when it was cut. Absent when the summary already holds it all. Old readers drop it; the apps never get it.
   body: z.string().max(BODY_MAX_CHARS).optional(),
+  // About `body` (#2063), so the bridge can write the "message cut" line itself, after the text is cleaned: where the full
+  // text is, and the length it was cut at when it was. `body` still ends with that line, for a bridge that does not know this
+  // field. `full_at` may hold a sender's words (a mail subject): for the agent only, like `body`.
+  body_info: z.object({ full_at: z.string().max(160), cut_at: z.number().int().nonnegative().optional() }).optional(),
   url: HttpsUrl.optional(),
   actor: z.object({
     name: z.string().max(120).optional(),
@@ -722,7 +759,19 @@ export const NormalizedEvent = z.object({
   reply_to: ReplyTo.optional(), // Slack bot events only (#1812); for the bridge, never the apps; old bridges strip it
 })
 
-export const InboxItem = NormalizedEvent.omit({ dedup_key: true, raw_ref: true, reply_to: true, body: true }).extend({
+/**
+ * The longest one snooze of an inbox item may last. The relay cuts a later time to this, and the app offers none later.
+ * A snoozed item is not deleted by the clean-up, so this is what keeps it from staying for ever.
+ */
+export const MAX_SNOOZE_MS = 30 * 86_400_000
+
+export const InboxItem = NormalizedEvent.omit({
+  dedup_key: true,
+  raw_ref: true,
+  reply_to: true,
+  body: true,
+  body_info: true,
+}).extend({
   state: z.enum(['new', 'read', 'done', 'snoozed']),
   snooze_until: IsoTs.optional(),
   agent_summary: z.string().max(140).optional(), // set by the agent via inbox_triage
@@ -835,6 +884,11 @@ export type ThreadStatusT = z.infer<typeof ThreadStatus>
 export type PresenceT = z.infer<typeof Presence>
 export type DeviceT = z.infer<typeof Device>
 export type JwkP256T = z.infer<typeof JwkP256>
+/** A device key's signature over a relay nonce (device-proof.ts says what is signed). */
+export const DeviceProof = z.object({
+  nonce: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
+  sig: z.string().regex(/^[A-Za-z0-9_-]{86}$/),
+})
 export type CardActionT = z.infer<typeof CardAction>
 
 /** True for any row that only the live bridge may mint: an app view, or an echo row of one. */

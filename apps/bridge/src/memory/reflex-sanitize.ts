@@ -5,7 +5,7 @@ import { neutralizeControlTags } from '@talos-app/protocol'
 // test/memory-reflex-parity.test.ts keeps them equal. One line goes through, in this order, and the result is the same when it goes
 // through again:
 //   1. white space collapsed to single spaces (so no order hides across a line break), then invisible characters removed (control,
-//      zero-width, bidi, tag-block, ...), then white space collapsed again;
+//      zero-width, bidi, tag-block, noncharacters, ...), then white space collapsed again;
 //   2. fake control tags neutralised (their `<` becomes `‹`): the harness's own tags, tool-call and role tags, `<name-with-dash/>`;
 //   3. a line that reads like an order to the model gets the FLAG prefix (the text is kept: it is evidence, not a command);
 //   4. the protocol's own neutralizeControlTags over the result, which also sees a bracket look-alike, a homoglyph or a hidden
@@ -18,7 +18,7 @@ const LT = '\u2039'
 const WS = String.raw`\t\n\v\f\r \x1c-\x1f\x85\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000`
 const INVISIBLE = new RegExp(
   '[\\x00-\\x1f\\x7f-\\x9f\\u00ad\\u034f\\u061c\\u115f\\u1160\\u17b4\\u17b5\\u180b-\\u180f\\u200b-\\u200f\\u202a-\\u202e\\u2060-\\u206f' +
-    '\\u3164\\ufe00-\\ufe0f\\ufeff\\uffa0\\ufff0-\\ufffb\\u{1bca0}-\\u{1bca3}\\u{1d173}-\\u{1d17a}\\u{e0000}-\\u{e0fff}]',
+    '\\u3164\\ufe00-\\ufe0f\\ufeff\\uffa0\\ufff0-\\ufffb\\u{1bca0}-\\u{1bca3}\\u{1d173}-\\u{1d17a}\\u{e0000}-\\u{e0fff}\\p{Noncharacter_Code_Point}]',
   'gu',
 )
 const TAG_NAMES = [

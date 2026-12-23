@@ -71,41 +71,4 @@ struct WorkerHeldControlTests {
     #expect(posts.texts.filter { $0.contains("did not") }.isEmpty, "\(posts.texts)")
   }
 
-  /// A hold that ended some other way (a start that failed, the thread left the list, an adopted pane) leaves the Restart that began it
-  /// behind. A message's own held start that is dropped later must not say "did not restart": hold() starts the record afresh.
-  @Test func aRestartLeftBehindByAnEarlierHoldIsNotWhatALaterMessagesDropSays() throws {
-    let r = try WorkerRig(threads: ["aa", "bb"], maxLive: 1, scenario: "review-worker.sh", extraEnv: ["FAKE_RV_NOISE": "aa"])
-    defer { r.teardown() }
-    r.env["FAKE_RV_QUIET"] = r.root + "/quiet"
-    let clock = Clock()
-    let posts = Posts()
-    r.manager(capHold: 1, busyWindow: 2.5, now: { clock.now })
-    r.mgr.postNotice = { thread, text in
-      posts.add(thread, text)
-      return .sent
-    }
-    r.firstTick()
-    try r.wake("aa")
-    #expect(r.wait(8) { r.mgr.tickOnce(); return r.state("aa") == "busy" })
-    var stale = WorkerManager.Runtime(entry: .init(threadId: "bb", cwd: r.agentDir))
-    stale.controlHold.action = "restart"  // what the earlier hold left (nothing has cleared it)
-    r.mgr.rt["bb"] = stale
-    try r.wake("bb", action: "pointer")
-    let wake = r.talosHome + "/workers/bb/wake"
-    #expect(r.wait(5) { r.mgr.tickOnce(); return !FileManager.default.fileExists(atPath: wake) }, "bb's wake was taken, and held")
-    clock.skip(2)
-    for _ in 0..<6 { r.mgr.tickOnce() }
-    #expect(posts.texts.filter { $0.contains("did not") }.isEmpty, "a message's drop said restart: \(posts.texts)")
-  }
-
-  /// Control: a Restart that gets its slot before the hold runs out starts, and nothing is said about a drop afterwards.
-  @Test func aRestartThatGetsItsSlotInTimeSaysNothingAboutADrop() throws {
-    let (r, clock, posts) = try held("restart", hold: 60)  // long enough for the busy thread to go quiet
-    defer { r.teardown() }
-    FileManager.default.createFile(atPath: r.root + "/quiet", contents: nil)
-    #expect(r.wait(20) { r.mgr.tickOnce(); return r.up("bb") }, "bb never got the slot: \(r.why("bb"))")
-    clock.skip(2)
-    for _ in 0..<6 { r.mgr.tickOnce() }
-    #expect(posts.texts.filter { $0.contains("did not") }.isEmpty, "\(posts.texts)")
-  }
 }

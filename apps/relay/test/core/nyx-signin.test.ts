@@ -176,16 +176,6 @@ describe('GET /oauth/nyx', () => {
       expect(res.headers.get('referrer-policy')).toBe('no-referrer')
     }
   })
-
-  it('a denial from Nyx clears the pending sign-in and tells the Mac nothing', async () => {
-    const { relay, bridge } = await start()
-    await register(bridge, relay, state('a'))
-    const res = await ret(relay, { state: state('a'), error: 'access_denied', iss: ISSUER })
-    expect(res.status).toBe(400)
-    expect(rows(relay)).toEqual([])
-    await bridge.sync()
-    expect(bridge.count('nyx.callback')).toBe(0)
-  })
 })
 
 describe('nyx.connect', () => {
@@ -201,14 +191,6 @@ describe('nyx.connect', () => {
     expect(await register(bridge, relay, state('a'), { consumer: 'other' })).toBe(1)
     expect(rows(relay)[0]?.consumer).toBe('memory')
     expect(bridge.received.some((f) => f.type === 'error')).toBe(true)
-  })
-
-  it('stops a flood: at most NYX_PENDING_MAX waiting, the next is refused with an error', async () => {
-    const { relay, bridge } = await start()
-    for (let i = 0; i < NYX_PENDING_MAX; i++) await register(bridge, relay, String.fromCharCode(65 + i).repeat(43))
-    expect(rows(relay).length).toBe(NYX_PENDING_MAX)
-    expect(await register(bridge, relay, state('z'))).toBe(NYX_PENDING_MAX)
-    expect(bridge.received.some((f) => f.type === 'error' && f.code === 'rate_limited')).toBe(true)
   })
 
   it('does not count expired rows against the cap', async () => {

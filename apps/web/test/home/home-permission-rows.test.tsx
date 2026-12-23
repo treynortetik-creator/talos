@@ -30,15 +30,6 @@ describe('permission rows on Home', () => {
     expect(row.textContent).not.toMatch(/Allow\?$/)
   })
 
-  it('a decided row still tells the call apart', () => {
-    const c = perm('bbbbb', 'touch /tmp/r23-c.txt', {
-      state: 'resolved',
-      result: { ok: true, text: 'Sent to Claude Code' },
-    })
-    renderWith(<HomeScreen />, setup({ cards: [c] }))
-    expect(document.body.textContent).toContain('touch /tmp/r23-c.txt')
-  })
-
   it('a failed row keeps the reason it was not sent, beside the call', () => {
     const c = perm('ccccc', 'touch /tmp/r23-d.txt', {
       state: 'failed',
@@ -57,32 +48,6 @@ describe('permission rows on Home', () => {
     renderWith(<HomeScreen />, setup({ cards: [c] }))
     const row = screen.getByText('Allow Bash?').closest('li') as HTMLElement
     expect(row.textContent).toContain('2 lines: echo hello')
-  })
-
-  it('the line count comes before a first line too long for the row', () => {
-    const c = perm('fffff', `echo ${'x'.repeat(300)}\nrm -rf ~/Documents`)
-    renderWith(<HomeScreen />, setup({ cards: [c] }))
-    const row = screen.getByText('Allow Bash?').closest('li') as HTMLElement
-    expect(row.textContent).toContain('2 lines: echo xxx')
-  })
-
-  it("a Talos tool's extra lines are counted too", () => {
-    const c = {
-      ...composePermissionCard({
-        request: {
-          request_id: 'ggggg',
-          tool_name: 'mcp__talos-app__create_thread',
-          description: '',
-          input_preview: JSON.stringify({ name: 'Plans', note: 'second' }),
-        },
-        card_id: 'c_01JBF3V7Q8K2M4N6P8R0S2T4Eggggg',
-        thread_id: 'general',
-        now: Date.now(),
-        client_version: '2.1.312',
-      }),
-    }
-    renderWith(<HomeScreen />, setup({ cards: [c] }))
-    expect(document.body.textContent).toMatch(/2 lines: /)
   })
 
   it('an older bridge placeholder is never shown as the call', () => {

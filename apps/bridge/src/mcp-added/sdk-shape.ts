@@ -18,7 +18,9 @@ export function toSdkMcpServers(servers: readonly McpAddedServerT[]): Record<str
       continue
     }
     // The CLI reads a pre-registered OAuth client and a fixed redirect port from `oauth` (`claude mcp add --client-id` and
-    // `--callback-port` write the same shape), though the SDK's config type does not list it yet.
+    // `--callback-port` write the same shape), though the SDK's config type does not list it yet. The client secret is NOT put here: the
+    // CLI ignores it in this shape and takes one only from its own credential store (supervisor/main-mcp-client-secret.ts puts it there),
+    // and this shape is also written to files, a thread's mcp.json among them.
     out[s.name] = {
       type: 'http',
       url: s.url,
@@ -27,7 +29,6 @@ export function toSdkMcpServers(servers: readonly McpAddedServerT[]): Record<str
         ? {
             oauth: {
               ...(s.oauth.client_id ? { clientId: s.oauth.client_id } : {}),
-              ...(s.oauth.client_secret ? { clientSecret: s.oauth.client_secret } : {}),
               ...(s.oauth.callback_port ? { callbackPort: s.oauth.callback_port } : {}),
             },
           }

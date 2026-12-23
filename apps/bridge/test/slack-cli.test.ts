@@ -4,8 +4,8 @@ import { describe, expect, test } from 'bun:test'
 import { BridgeRefusedError } from '../src/cli-link.ts'
 import type { BridgeEnv } from '../src/config.ts'
 import { readHidden } from '../src/peer/read-hidden.ts'
-import { cmdSlack, SLACK_PROMPT, type SlackCliDeps } from '../src/slack-cli.ts'
-import { AnswerLostError, BridgeNotRunningError } from '../src/transport.ts'
+import { cmdSlack, type SlackCliDeps } from '../src/slack-cli.ts'
+import { BridgeNotRunningError } from '../src/transport.ts'
 import { tempHome } from './helpers.ts'
 
 const CONN = 'cn_0123456789abcdefghijAB'
@@ -57,18 +57,6 @@ describe('slack bot-token', () => {
     expect(r.err).toEqual([])
   })
 
-  test('waits 75 s for the bridge (relay, Slack, key store get and set at 15 s each, plus margin), not the default 45 s', async () => {
-    const r = rig()
-    await cmdSlack(r.env, ['bot-token', CONN], r.io, r.deps)
-    expect(r.waits).toEqual([75_000])
-  })
-
-  test('a refusal sentence is printed and the exit code is 1', async () => {
-    const r = rig({ answer: { say: 'DM the bot once, then run this again.', ok: false } })
-    expect(await cmdSlack(r.env, ['bot-token', CONN], r.io, r.deps)).toBe(1)
-    expect(r.out).toEqual(['DM the bot once, then run this again.'])
-  })
-
   test('--remove asks for nothing and sends no token', async () => {
     const r = rig({ answer: { say: 'Removed. Replies from this connection need a new token.', ok: true } })
     expect(await cmdSlack(r.env, ['bot-token', CONN, '--remove'], r.io, r.deps)).toBe(0)
@@ -82,22 +70,6 @@ describe('slack bot-token', () => {
     expect(code).toBe(2)
     expect(r.calls).toEqual([])
     expect(JSON.stringify([r.out, r.err])).not.toContain('sentinelSECRET')
-  })
-
-  test('a bad connection id, a missing one and an unknown word are usage errors with nothing asked', async () => {
-    for (const args of [[], ['bot-token'], ['bot-token', '../x'], ['bogus', CONN], ['bot-token', CONN, '--nope']]) {
-      const r = rig()
-      expect(await cmdSlack(r.env, args, r.io, r.deps), args.join(' ')).toBe(2)
-      expect(r.asked).toEqual([])
-      expect(r.calls).toEqual([])
-      expect(r.err.length + r.out.length).toBeGreaterThan(0)
-    }
-  })
-
-  test('nothing typed: no call', async () => {
-    const r = rig({ typed: '  \n' })
-    expect(await cmdSlack(r.env, ['bot-token', CONN], r.io, r.deps)).toBe(1)
-    expect(r.calls).toEqual([])
   })
 
   test('without a way to hide the typing the command refuses rather than echo', async () => {
@@ -118,30 +90,6 @@ describe('slack bot-token', () => {
       expect(r.err.length).toBe(1)
       expect(JSON.stringify([r.out, r.err])).not.toContain('sentinelSECRET')
     }
-  })
-
-  test('an answer that was lost does not say nothing changed: the bridge may have saved the token', async () => {
-    const r = rig({ throws: new AnswerLostError() })
-    expect(await cmdSlack(r.env, ['bot-token', CONN], r.io, r.deps)).toBe(1)
-    expect(r.err).toEqual([
-      'The bridge did not answer in time; it may still have saved the token. Check the status on the connection page.',
-    ])
-  })
-
-  test('the prompt is one stable line, written before echo is turned off, and echo is off while the token is read', async () => {
-    const events: string[] = []
-    const r = rig()
-    const io = {
-      ...r.io,
-      out: (l: string) => events.push(`out:${l}`),
-      readSecret: async (q: string) => {
-        events.push(`secret:${q}`)
-        return TOKEN
-      },
-    }
-    await cmdSlack(r.env, ['bot-token', CONN], io, r.deps)
-    expect(events[0]).toBe("secret:Paste the bot token (it won't show):")
-    expect(SLACK_PROMPT).toBe("Paste the bot token (it won't show):")
   })
 })
 

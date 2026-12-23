@@ -413,14 +413,14 @@ class ReflexFormat(unittest.TestCase):
         good = open(gaz, encoding="utf-8").read()
         self.assertIn("mara-quill.md", ask("s-1"))                      # a current file is read
         g = json.loads(good)
-        for i, fmt in enumerate((2, None, "3")):
+        for i, fmt in enumerate((2, 3, None, "4")):
             g["format"] = fmt
             if fmt is None:
                 del g["format"]
             with open(gaz, "w", encoding="utf-8") as fh:
                 json.dump(g, fh)
             self.assertEqual(ask("s-old-%d" % i), "", "format %r" % (fmt,))
-            g["format"] = 3
+            g["format"] = 4
 
 
 if __name__ == "__main__":

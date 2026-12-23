@@ -1,7 +1,6 @@
 // BYOR phase 4: the attest frames and the route. Not durable, not consumable, never in an outbox; the relay asks, the Mac answers.
 import { describe, expect, test } from 'vitest'
 import {
-  ATTEST_FEATURE,
   CONSUMABLE_FRAME_TYPES,
   DIRECTION_TYPES,
   DURABLE_FRAME_TYPES,
@@ -17,7 +16,6 @@ const env = { v: 1, id: '01JBBTS4M3N5PXYZ0123456789', ts: '2026-11-17T10:00:00.0
 const cert = { relay_id: 'r_abcdefghijklmnopqrst', old_pubkey: KEY, new_pubkey: KEY, sig: SIG }
 
 describe('attest frames', () => {
-  test('the feature name', () => expect(ATTEST_FEATURE).toBe('attest/1'))
   test('attest.request: a 43-character base64url nonce, nothing else', () => {
     expect(parseFrame({ ...env, type: 'attest.request', nonce: NONCE }, { direction: 'relay_to_bridge' }).ok).toBe(true)
     for (const nonce of ['A'.repeat(42), 'A'.repeat(44), `${'A'.repeat(42)}+`, 7])

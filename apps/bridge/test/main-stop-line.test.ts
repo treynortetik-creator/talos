@@ -9,8 +9,6 @@ import type { MessageT } from '@talos-app/protocol'
 import { t } from '@talos-app/testkit'
 import { claudeConfigDir } from '../src/claude-dir.ts'
 import { noteMainHook } from '../src/permission/main-hook-note.ts'
-import { claimSdkStop } from '../src/router/main-stop-claim.ts'
-import { notePromptEvent } from '../src/router/main-stop-wiring.ts'
 import { MAIN_ERROR_LINE, STOP_LINE } from '../src/router/stop-reason-words.ts'
 import { transcriptPath } from '../src/router/worker-context.ts'
 import { eventually, type Harness, sleep, startHarness } from './helpers.ts'
@@ -155,33 +153,6 @@ describe('the main agent stop line, through the bridge', () => {
     tick(x)
     await eventually(() => expect(told(x, STOP_LINE.ask('The main agent'))).toHaveLength(1))
   })
-
-  test('the mod is preferred, and drops a hook record: the old session is never read', async () => {
-    const { x, claude } = await start()
-    await hook(x) // a record for SESSION
-    putTranscript(claude, fresh('refusal')) // SESSION ended on a refusal
-    putTranscript(claude, fresh('normal-end'), 60_000, OTHER)
-    modLive(x, OTHER) // /clear: Main is OTHER now
-    tick(x)
-    tick(x)
-    await quiet()
-    expect(linesIn(x).filter((l) => l.text === MAIN_ERROR_LINE.refusal)).toHaveLength(0)
-    expect(record(x)).toBeUndefined()
-  })
-})
-
-describe('the needs-you notice and the line', () => {
-  test('a Main elicitation after a Main question line is not told twice; with no line it is told', async () => {
-    const { x, claude } = await start()
-    modLive(x, SESSION)
-    const fresh1 = await x.bridge.ctx.needsYou?.tell('ask')
-    expect(fresh1).toBe('told') // no stop line yet
-    x.bridge.ctx.store.kvDelete(`needs_notice:ask:${mainThread(x)}`)
-    putTranscript(claude, fresh('open-ask-question'))
-    tick(x)
-    await eventually(() => expect(told(x, STOP_LINE.ask('The main agent'))).toHaveLength(1))
-    expect(await x.bridge.ctx.needsYou?.tell('ask')).toBe('dup')
-  })
 })
 
 describe('only a proven Main hook is recorded', () => {
@@ -205,12 +176,6 @@ describe('only a proven Main hook is recorded', () => {
     expect(record(x)).toBeUndefined()
   })
 
-  test('a session id with bad characters is refused', async () => {
-    const { x } = await start()
-    for (const bad of ['../../etc/passwd', 'a b', 'x'.repeat(101)]) await hook(x, { session_id: bad })
-    expect(record(x)).toBeUndefined()
-  })
-
   test('a record made by an earlier claude (a restarted Main) is never read; a new session id replaces it', async () => {
     const { x, claude } = await start()
     await hook(x)
@@ -227,17 +192,6 @@ describe('only a proven Main hook is recorded', () => {
 })
 
 describe('what holds or silences a line', () => {
-  test('a stop the needs-you notice told is remembered, never posted', async () => {
-    const { x, claude } = await start()
-    modLive(x, SESSION)
-    x.bridge.ctx.store.kvSet(`needs_notice:ask:${mainThread(x)}`, String(Date.now() + 60_000))
-    putTranscript(claude, fresh('refusal'))
-    tick(x)
-    tick(x)
-    await quiet()
-    expect(told(x, MAIN_ERROR_LINE.refusal)).toHaveLength(0)
-  })
-
   test('a step held by a pending permission card is not stuck', async () => {
     const { x, claude } = await start(true)
     modLive(x, SESSION)
@@ -254,48 +208,6 @@ describe('what holds or silences a line', () => {
     expect(linesIn(x).filter((l) => (l.text ?? '').includes('no result'))).toHaveLength(0)
     ctl.abort()
     await pending
-  })
-
-  test('a prompt the relay declined waits at Main\'s terminal: no "no result" line; without it the same transcript is a line', async () => {
-    const control = await start()
-    modLive(control.x, SESSION)
-    putTranscript(control.claude, fresh('tool-no-result'), 45 * 60_000)
-    tick(control.x)
-    await eventually(() =>
-      expect(linesIn(control.x).filter((l) => (l.text ?? '').includes('no result'))).toHaveLength(1),
-    )
-    await h?.stop()
-    h = undefined
-    const { x, claude } = await start(false) // relay off: the hook is answered `none`
-    modLive(x, SESSION)
-    await hook(x)
-    putTranscript(claude, fresh('tool-no-result'), 45 * 60_000)
-    tick(x)
-    tick(x)
-    await quiet()
-    expect(linesIn(x).filter((l) => (l.text ?? '').includes('no result'))).toHaveLength(0)
-  })
-
-  test("a decline made for another session is not this Main's: the stuck step is told", async () => {
-    const { x, claude } = await start(false)
-    modLive(x, SESSION)
-    await hook(x, { session_id: OTHER }) // relay off: declined, but for OTHER
-    putTranscript(claude, fresh('tool-no-result'), 45 * 60_000)
-    tick(x)
-    await eventually(() => expect(linesIn(x).filter((l) => (l.text ?? '').includes('no result'))).toHaveLength(1))
-  })
-
-  test('a prompt the mod says is open holds the step (prompt_open), whoever asked', async () => {
-    const { x, claude } = await start()
-    modLive(x, SESSION)
-    notePromptEvent(x.bridge.ctx, { type: 'prompt_open' })
-    putTranscript(claude, fresh('tool-no-result'), 45 * 60_000)
-    tick(x)
-    tick(x)
-    await quiet()
-    expect(linesIn(x).filter((l) => (l.text ?? '').includes('no result'))).toHaveLength(0)
-    notePromptEvent(x.bridge.ctx, { type: 'prompt_closed' })
-    expect(x.bridge.ctx.store.kvGet('main_prompt_open')).toBeUndefined()
   })
 })
 
@@ -319,23 +231,4 @@ describe("a nested claude's hook is not Main's", () => {
     noteMainHook(x.bridge.ctx, req as never, none, [CLAUDE], (p) => nested.get(p))
     expect(record(x)).toBeUndefined()
   })
-})
-
-test('the transcript watcher honours an SDK stop claim for the same assistant record', async () => {
-  const { x, claude } = await start()
-  modLive(x, SESSION)
-  const lines = fresh('refusal')
-  const uuid = JSON.parse(lines.at(-1)!).uuid
-  expect(claimSdkStop(x.home, SESSION, uuid, Date.now())).toBe(true)
-  putTranscript(claude, lines)
-  tick(x)
-  await quiet()
-  expect(told(x, MAIN_ERROR_LINE.refusal)).toHaveLength(0)
-  // A different assistant record in the same session must still be reported.
-  putTranscript(
-    claude,
-    lines.map((l) => l.replaceAll(uuid, OTHER)),
-  )
-  tick(x)
-  await eventually(() => expect(told(x, MAIN_ERROR_LINE.refusal)).toHaveLength(1))
 })

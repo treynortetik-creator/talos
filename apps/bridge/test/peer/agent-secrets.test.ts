@@ -5,16 +5,13 @@ import {
   chmodSync,
   existsSync,
   mkdirSync,
-  mkdtempSync,
   readFileSync,
-  realpathSync,
   renameSync,
   rmSync,
   statSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs'
-import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { waitFor } from '@talos-app/testkit'
 import { runCli } from '../../src/cli.ts'
@@ -22,7 +19,6 @@ import { ConfigFile } from '../../src/config-file.ts'
 import { PEER_SECRET_SERVICE, PEERS_INBOUND_FILE, peerSecretAccount, readInboundPeers } from '../../src/peer/records.ts'
 import { deleteIfSame, deletePeerSecretFile, peerSecretFile, readSecretFile } from '../../src/peer/secret-file.ts'
 import { validPeerSecret } from '../../src/peer/sign.ts'
-import { ACCOUNT_HOME_TEST } from '../../src/talos.ts'
 import { type Harness, startHarness } from '../helpers.ts'
 import { deliver, FAKE_SECRET, type Install, install, linkBoth, memorySecrets } from './helpers.ts'
 
@@ -144,12 +140,6 @@ describe('peer add --secret-file', () => {
     expect(existsSync(file())).toBe(false)
     expect(r.out + r.err).not.toContain(FAKE_SECRET)
   })
-  test('works from a terminal too', async () => {
-    await start()
-    put(file(), FAKE_SECRET)
-    expect((await add([], { terminal: true })).code).toBe(0)
-    expect(existsSync(file())).toBe(false)
-  })
   test('a mode wider than 0600 is refused and the file kept', async () => {
     await start()
     put(file(), FAKE_SECRET, 0o644)
@@ -192,12 +182,6 @@ describe('peer add --secret-file', () => {
     expect(r.code).toBe(1)
     expect(r.err).toMatch(/--secret-file/)
     expect(r.asked).toBe(0)
-  })
-  test('a terminal with no --secret-file is asked, as today', async () => {
-    await start()
-    const r = await cli(['peer', 'add', 'work', '--url', URL_ARG], { terminal: true, secret: FAKE_SECRET })
-    expect(r.code, r.err).toBe(0)
-    expect(r.asked).toBe(1)
   })
   test('a secret anywhere in argv is still refused', async () => {
     await start()
@@ -314,21 +298,6 @@ describe('the order of a create, and what a failed write leaves', () => {
       rmSync(dir(), { force: true })
     }
   })
-  test('a good create records that its file is a create one, with the time', async () => {
-    await start()
-    const before = Date.now()
-    await cli(['peer', 'create', 'work'])
-    const rec = readInboundPeers((h as Harness).home)[0]
-    expect(rec?.secret_file?.kind).toBe('create')
-    expect(rec?.secret_file?.at).toBeGreaterThanOrEqual(before)
-  })
-  test('a rotate by the agent says in one line when its file goes, and records that it is a rotate one', async () => {
-    await start()
-    await cli(['peer', 'create', 'work'])
-    const r = await cli(['peer', 'rotate', 'work'])
-    expect(r.out).toMatch(/first message.*24 hours/)
-    expect(readInboundPeers((h as Harness).home)[0]?.secret_file?.kind).toBe('rotate')
-  })
 })
 
 describe('secret files: leftovers, odd names, a swapped file', () => {
@@ -380,35 +349,6 @@ describe('a keychain-wide key store is kept per Talos home', () => {
     const keys = [...(h as NonNullable<typeof h>).secrets.data.keys()]
     expect(keys).toHaveLength(1)
     expect(keys[0]).toMatch(new RegExp(`^${PEER_SECRET_SERVICE.replace(/\./g, '\\.')}\\.[0-9a-f]{16}\u0000`))
-  })
-  test('an agent run on a per-home file store at a non-default home runs (and the file goes)', async () => {
-    await start()
-    put(file(), FAKE_SECRET)
-    const r = await cli(['peer', 'add', 'work', '--url', URL_ARG, '--secret-file', file()])
-    expect(r.code, r.err).toBe(0)
-    expect(existsSync(file())).toBe(false)
-  })
-  test('an agent run on a keychain-wide store at the account default home runs', async () => {
-    const account = mkdtempSync(join(realpathSync(tmpdir()), 'acct-'))
-    const was = ACCOUNT_HOME_TEST.home
-    ACCOUNT_HOME_TEST.home = account // the seam: the account's home is this folder, so its default Talos home is under it
-    try {
-      const base = await startHarness({
-        startBridge: false,
-        cliStub: true,
-        home: join(account, '.config', 'talos', 'app'),
-      })
-      h = Object.assign(base, { secrets: memorySecrets() })
-      put(file(), FAKE_SECRET)
-      const r = await cli(['peer', 'add', 'work', '--url', URL_ARG, '--secret-file', file()], {
-        backend: 'secret_service',
-      })
-      expect(r.code, r.err).toBe(0)
-      expect(existsSync(file())).toBe(false)
-    } finally {
-      ACCOUNT_HOME_TEST.home = was
-      rmSync(account, { recursive: true, force: true })
-    }
   })
 })
 

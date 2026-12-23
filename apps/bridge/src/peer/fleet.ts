@@ -113,7 +113,10 @@ export async function queueFleetSend(ctx: BridgeContext, a: FleetSendArgs): Prom
   const now = ctx.clock.now()
   const id = newPeerMessageId()
   if (a.type === 'TASK') {
-    if (a.task !== undefined) return no('Not sent: task is only for a RESULT or BLOCK that answers a job.')
+    if (a.task !== undefined)
+      return no(
+        'Not sent: task is only for a RESULT or BLOCK that answers a job. For more work on an earlier job, send the TASK without task and name that job in its text; it gets a job id of its own.',
+      )
     // A TASK sent while working on a fleet message carries that message's chain plus one: the latest one that reached this thread
     // since the owner last spoke in it. One past FLEET_CHAIN_MAX is refused, so an A to B to A loop stops.
     const ownerAt = Number(ctx.store.kvGet(`${OWNER_AT_PREFIX}${a.thread}`))

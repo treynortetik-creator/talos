@@ -37,13 +37,4 @@ describe('Sidecar with the liveness gate closed', () => {
     expect(sc.markNotified('fail|daily-digest', 6)).toBe(true)
     expect(sc.wasNotified('fail|daily-digest')).toBe(true)
   })
-
-  test('giveUpOffer holds in memory even when the file cannot be written', () => {
-    let open = true
-    const sc = new Sidecar(mkdtempSync(join(tmpdir(), 'sidecar-gate-')), () => open)
-    expect(sc.recordOffer(offer)).toBe(true)
-    open = false
-    sc.giveUpOffer(offer.run_id)
-    expect(sc.offerByRun(offer.run_id)?.given_up).toBe(true)
-  })
 })

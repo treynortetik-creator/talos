@@ -4,9 +4,11 @@ import Foundation
 ///
 ///     Open this link on the device you want to add (it works once, for 10 minutes):
 ///     https://<relay>/enroll#<code>
+///     For the Talos phone app: https://<relay>/enroll#<code>&fp=<this Mac's key fingerprint>   (when the relay can check it)
+///     This link works until: <ISO time>
 ///     Waiting for the device… (Ctrl-C to stop; …)
 ///
-/// then, once the page registers the device, `Pin "Mac app" [four words]? [y/N]` for the owner to answer in the pane.
+/// then, once the page registers the device, `Pin "<the device's own name>" [four words]? [y/N]` for the owner to answer in the pane.
 public struct EnrollOutput: Sendable {
   public enum Result: Equatable, Sendable {
     case none
@@ -17,10 +19,35 @@ public struct EnrollOutput: Sendable {
 
   private var buffer = ""
   private var seen = Set<String>()
+  private var fingerprints = Set<String>()
+  /// The labels in front of the two extra lines, exactly as the program prints them (enroll-cli.ts).
+  static let phoneLabel = "For the Talos phone app: "
+  static let expiryLabel = "This link works until: "
+  /// When the program says the link stops working. nil: an older program that does not say.
+  public private(set) var expiresAt: Date?
   public private(set) var result: Result = .none
   public let relay: RelayOrigin?
 
   public init(relay: RelayOrigin?) { self.relay = relay }
+
+  /// The Mac's key fingerprint the iPhone app needs in the QR. nil: the program gave none (the code still works in a browser).
+  public var fingerprint: String? {
+    guard case .code = result else { return nil }
+    return fingerprints.first
+  }
+
+  /// Exactly 43 base64url characters (packages/protocol/src/enroll-link.ts ENROLL_FP); anything else never reaches a QR.
+  static func isFingerprint(_ s: String) -> Bool {
+    s.utf8.count == 43 && s.utf8.allSatisfy {
+      ($0 >= 65 && $0 <= 90) || ($0 >= 97 && $0 <= 122) || ($0 >= 48 && $0 <= 57) || $0 == 45 || $0 == 95
+    }
+  }
+
+  static func date(_ s: String) -> Date? {
+    let f = ISO8601DateFormatter()
+    f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+    return f.date(from: s)
+  }
 
   /// Feed raw pty bytes as text. Escape sequences are stripped; a link split across chunks is joined.
   public mutating func feed(_ chunk: String) {
@@ -39,6 +66,14 @@ public struct EnrollOutput: Sendable {
   private mutating func scan() {
     for raw in buffer.split(whereSeparator: \.isNewline) {
       let line = String(raw).trimmingCharacters(in: .whitespaces)
+      if line.hasPrefix(Self.expiryLabel) {
+        if expiresAt == nil { expiresAt = Self.date(String(line.dropFirst(Self.expiryLabel.count))) }
+        continue
+      }
+      if line.hasPrefix(Self.phoneLabel) {
+        readPhoneLink(String(line.dropFirst(Self.phoneLabel.count)))
+        continue
+      }
       guard let r = line.range(of: "/enroll#") else { continue }
       // the link must start the line: scheme://host[:port]/enroll#<code>
       let head = String(line[..<r.lowerBound])
@@ -47,7 +82,17 @@ public struct EnrollOutput: Sendable {
       if let relay, origin != relay { continue }  // a link for another relay is not ours
       seen.insert(code)
     }
-    if seen.count > 1 { result = .ambiguous } else if let c = seen.first, result == .none { result = .code(c) }
+    if seen.count > 1 || fingerprints.count > 1 { result = .ambiguous } else if let c = seen.first, result == .none { result = .code(c) }
+  }
+
+  /// `<our relay>/enroll#<code>&fp=<fingerprint>`, whole and nothing else (a line still being printed is not whole yet). Its code counts
+  /// like the plain link's, so two lines that disagree send nothing.
+  private mutating func readPhoneLink(_ text: String) {
+    guard let relay, let r = text.range(of: "/enroll#"), RelayOrigin(String(text[..<r.lowerBound])) == relay else { return }
+    let parts = String(text[r.upperBound...]).components(separatedBy: "&fp=")
+    guard parts.count == 2, let code = EnrollCode.normalize(parts[0]), Self.isFingerprint(parts[1]) else { return }
+    seen.insert(code)
+    fingerprints.insert(parts[1])
   }
 
   public static func stripEscapes(_ s: String) -> String {
@@ -105,36 +150,59 @@ public enum DevicesList {
   }
 }
 
-/// The question `talos-app enroll` asks once the device has used the link: `Pin "Mac app" [four words]? [y/N] `
+/// The question `talos-app enroll` asks once the device has used the link: `Pin "<its name>" [four words]? [y/N] `
 /// (apps/bridge/src/enroll-cli.ts promptPending). Read from the process's own output, nowhere else.
 public enum PinPrompt: Equatable, Sendable {
   /// Nothing like the question yet.
   case none
   /// The line has started but is not whole (no four words, or no `[y/N]` yet): never confirmable.
   case partial
-  /// The whole question, for our own device name, with exactly four plain words.
+  /// The whole question, for a device name we take, with exactly four plain words.
   case ready([String])
   /// The program said the question was withdrawn (another device used the code, or it timed out): nothing to answer.
   case withdrawn
   /// The program already took an answer (typed in the details pane, or ours).
   case answered
+  /// The device was paired before and proved its key: it signed in again, nothing was asked and nothing is to be answered.
+  case signedInAgain
+
+  /// How that line starts (apps/bridge/src/enroll-cli.ts SIGNED_IN_AGAIN_TEXT).
+  public static let signedInAgainHead = "Already paired: "
+
+  /// How every question starts, whatever the name (enroll-cli.ts promptPending).
+  private static let start = "Pin \"".unicodeScalars
+
+  private static func lines(_ screen: String) -> [String] {
+    EnrollOutput.stripEscapes(screen).split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }
+  }
+
+  /// Whether the program has asked about any device at all, readable or not: some device used the code.
+  public static func asked(screen: String) -> Bool {
+    lines(screen).contains { $0.unicodeScalars.starts(with: start) }
+  }
 
   /// The newest `Pin "<name>" [...]` line on the screen decides; what follows it can withdraw or close it.
-  public static func read(screen: String, name: String = SignInHelp.label) -> PinPrompt {
-    let lines = EnrollOutput.stripEscapes(screen).split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }
-    let head = "Pin \"\(name)\" ["
-    guard let at = lines.lastIndex(where: { $0.hasPrefix("Pin \"") }) else { return .none }
-    let line = lines[at]
+  /// `name`: the only device name that counts. nil: any name, for a phone, which chooses its own ("iPhone (Home Screen)"). The name is a
+  /// stranger's text, but the program lets no quote into it (enrollment.ts cleanDeviceName), so the first quote ends it and nothing inside it
+  /// can pose as the words. Read by Unicode scalar: a combining mark next to a quote is one Character with it and would hide the quote.
+  public static func read(screen: String, name: String? = SignInHelp.label) -> PinPrompt {
+    let lines = Self.lines(screen)
+    guard let at = lines.lastIndex(where: { $0.unicodeScalars.starts(with: start) }) else {
+      return lines.contains { $0.hasPrefix(signedInAgainHead) } ? .signedInAgain : .none
+    }
     for after in lines[(at + 1)...] {
+      if after.hasPrefix(signedInAgainHead) { return .signedInAgain }
       if after.contains("was withdrawn") { return .withdrawn }
       if after.hasPrefix("Answered ") { return .answered }
     }
-    guard line.hasPrefix(head) else { return line.hasPrefix("Pin \"") && !line.contains("]") ? .partial : .none }
+    let named = lines[at].unicodeScalars.dropFirst(start.count)
+    guard let quote = named.firstIndex(of: "\"") else { return .partial }
+    if let name, !named[..<quote].elementsEqual(name.unicodeScalars) { return .none }
+    let line = String(named[quote...].dropFirst())  // ` [four words]? [y/N]`, all of it the program's own
+    guard line.hasPrefix(" [") else { return " [".hasPrefix(line) ? .partial : .none }
     // the line may carry the answer typed after the question
-    guard let close = line.range(of: "]? [y/N]", range: line.index(line.startIndex, offsetBy: head.count)..<line.endIndex) else {
-      return .partial
-    }
-    let inner = line[line.index(line.startIndex, offsetBy: head.count)..<close.lowerBound]
+    guard let close = line.range(of: "]? [y/N]") else { return .partial }
+    let inner = line[..<close.lowerBound].dropFirst(2)
     let words = inner.split(separator: " ", omittingEmptySubsequences: false).map(String.init)
     // only real PGP words, each from its own list by position (enroll-cli.ts plainWords): anything else is no question of ours
     guard PgpWords.isPlain(words) else { return .none }
@@ -167,26 +235,46 @@ public struct PairingSession: Sendable {
   public var readDelay = PairingSession.defaultReadDelay
   public var pinWait = PairingSession.defaultPinWait
 
-  /// The device name the program asks about (`Pin "<name>" [...]`): "Mac app" for this Mac, "Phone" for the setup's phone step.
-  public let deviceName: String
+  /// The program asked about a device at some point, readable or not: the code is used, so it is never replaced by itself.
+  public private(set) var asked = false
 
-  public init(relay: RelayOrigin?, deviceName: String = SignInHelp.label) {
+  /// The device name the program must ask about (`Pin "<name>" [...]`): "Mac app" for this Mac. nil: any, for a phone (it names itself).
+  public let deviceName: String?
+
+  public init(relay: RelayOrigin?, deviceName: String? = SignInHelp.label) {
     output = EnrollOutput(relay: relay)
     self.deviceName = deviceName
   }
 
-  /// The one-use link a device opens (`https://<relay>/enroll#<code>`), once the program has printed exactly one.
+  /// When the code was first read off the screen.
+  private var codeSeenAt: Date?
+  /// A code lives 10 minutes from when it was made, a moment before it was read here (enroll-cli.ts CODE_MS).
+  static let codeLife: TimeInterval = 10 * 60
+
+  /// When the code stops working: what the program printed, and never later than a code can live. A program that prints no time made
+  /// the code up to a few seconds before it was read here, so then it is called over a little early, never late.
+  public var expiresAt: Date? {
+    guard let codeSeenAt else { return nil }
+    let latest = codeSeenAt.addingTimeInterval(Self.codeLife)
+    return output.expiresAt.map { min($0, latest) } ?? latest.addingTimeInterval(-5)
+  }
+
+  /// The one-use link a device opens (`https://<relay>/enroll#<code>`), once the program has printed exactly one. With the Mac's key
+  /// fingerprint (`&fp=`) when the program gave it: the iPhone app takes no link without it, and a browser ignores it.
   public var link: String? {
     guard let relay = output.relay, case .code(let c) = output.result else { return nil }
     return relay.url.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/")) + "/enroll#" + c
+      + (output.fingerprint.map { "&fp=" + $0 } ?? "")
   }
 
   /// The code to send to the page now, or nil (nothing yet, already sent, or two different links were seen).
   public mutating func update(screen: String, now: Date = Date()) -> String? {
     output.replace(screen: screen)
+    if PinPrompt.asked(screen: screen) { asked = true }
     var out: String?
     if !sent, case .code(let c) = output.result {
       sent = true
+      codeSeenAt = now
       out = c
     }
     if sent, answered == nil {

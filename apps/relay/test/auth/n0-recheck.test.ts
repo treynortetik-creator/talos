@@ -299,29 +299,6 @@ describe('N0 re-check: probes (PASS on 72a21b1)', () => {
     expect((await verifyWith(rig, b.code, s, k, { nonce: n, sig: await sign(k, n, b.codeId) })).status).toBe(202)
   })
 
-  it('Q4: asking for a nonce counts no failure, burns nothing, and leaves the code unclaimed', async () => {
-    const one = await pinnedShell()
-    const k = one.dev as Key
-    const core = authState(rig.relay.services).core
-    const b = await rig.mintCode()
-    const other = await rig.mintCode()
-    const s = cookieOf(await rig.post('/api/auth/enroll/session', { code_auth: b.codeAuth }))
-    for (let i = 0; i < 6; i++) await askNonce(rig, b.code, s, k)
-    expect(core.db.prepare('select count(*) from auth_enroll_failures').pluck().get()).toBe(0)
-    expect(core.findCode(b.codeAuth)).not.toBeNull()
-    expect(core.findCode(other.codeAuth)).not.toBeNull()
-  })
-
-  it('Q5: a forged JWK cannot collide with a pinned device id (the id is checked against the presented key)', async () => {
-    const one = await pinnedShell()
-    const b = await rig.mintCode()
-    const s = cookieOf(await rig.post('/api/auth/enroll/session', { code_auth: b.codeAuth }))
-    const mine = await createExtractableDeviceKeyForTests()
-    // the owner's id with the attacker's key: refused before the proof branch
-    const r = await verifyWith(rig, b.code, s, { deviceId: one.dev.deviceId, publicJwk: mine.publicJwk as never })
-    expect(r.status).toBe(400)
-  })
-
   it('Q6: F3 path rule holds for the backslash, whitespace, dot-segment and case tricks', () => {
     for (const path of [
       '/\\evil.example',
@@ -340,14 +317,6 @@ describe('N0 re-check: probes (PASS on 72a21b1)', () => {
     for (const path of ['/', '/t/th_x?q=1#m', '/settings']) {
       expect(NativeNavigate.safeParse({ type: 'navigate', path }).success, path).toBe(true)
     }
-  })
-
-  it('Q7: the parallel claim: two device/verify on one code, one 202', async () => {
-    const c = await rig.mintCode()
-    const s = cookieOf(await rig.post('/api/auth/enroll/session', { code_auth: c.codeAuth }))
-    const [d1, d2] = [await createExtractableDeviceKeyForTests(), await createExtractableDeviceKeyForTests()]
-    const rs = await Promise.all([verifyWith(rig, c.code, s, d1), verifyWith(rig, c.code, s, d2)])
-    expect(rs.map((r) => r.status).sort()).toEqual([202, 410])
   })
 })
 

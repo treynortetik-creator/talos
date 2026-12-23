@@ -18,6 +18,9 @@ export const HELPER_TAP_SETTLE_MS = 15_000
 /** After a restart was started, no other tap is taken for this long: the Mac's own gap between two restarts. */
 export const HELPER_RESTART_GAP_MS = AGENT_REQUEST_MIN_GAP_MS
 
+/** The relay's own answer to a tap inside that gap, or while one is held: the app knows it by its text, and shows it as a wait. */
+export const HELPER_RESTART_BUSY_TEXT = 'A restart is already under way. Give it 2 minutes, then try again.'
+
 /** What came of a tap, each with the words the phone shows. `restarting` is the only one that restarted anything. */
 export const HELPER_RESTART_TEXT = {
   restarting: 'Your Mac is restarting the agent.',

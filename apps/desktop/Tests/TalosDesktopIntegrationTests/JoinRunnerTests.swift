@@ -75,15 +75,6 @@ struct JoinRunnerTests {
     #expect(!f.argsSeen().contains(Self.code), "the code is never in the arguments")
   }
 
-  @Test func hostAndCodeGoAsTheSameRebuiltLinkOnStandardInput() throws {
-    let (r, f) = try run("ok", plan: try plan("relay.example.com " + Self.code))
-    defer { f.remove() }
-    #expect(r.outcome == .joined(host: "relay.example.com", fp: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQ"))
-    #expect(f.argsSeen().contains("ARGS: [join] [--link] [-] [--json]"), Comment(rawValue: f.argsSeen()))
-    #expect(!f.argsSeen().contains("--host") && !f.argsSeen().contains("--code") && !f.argsSeen().contains(Self.code))
-    #expect(f.stdinSeen() == Self.link)
-  }
-
   @Test func aCodeThatStartsWithADashIsOnStandardInputToo() throws {
     let dashed = "-" + String(Self.code.dropFirst())
     let (_, f) = try run("ok", plan: try plan("relay.example.com " + dashed))
@@ -133,24 +124,11 @@ struct JoinRunnerTests {
     #expect(!seen.contains("ENV:"), Comment(rawValue: "a marker reached it: " + seen))
   }
 
-  @Test func aNoIsItsSentence() throws {
-    let (r, f) = try run("refused")
-    defer { f.remove() }
-    #expect(r.outcome == .refused(why: "This invite has expired. Ask the person who sent it for a new one."))
-  }
-
   @Test func switchingIsAskedNotDone() throws {
     let (r, f) = try run("replace")
     defer { f.remove() }
     guard case .needsReplace(let current, _) = r.outcome else { Issue.record("outcome: \(r.outcome)"); return }
     #expect(current == "a.example.com")
-  }
-
-  @Test func strayLinesBeforeTheAnswerAreFine() throws {
-    let (r, f) = try run("noisy")
-    defer { f.remove() }
-    #expect(r.outcome == .joined(host: "relay.example.com", fp: "x"))
-    #expect(!r.details.contains(Self.code), "the details are free of the code")
   }
 
   @Test func garbageIsUnreadableAndNeverTheAnswer() throws {

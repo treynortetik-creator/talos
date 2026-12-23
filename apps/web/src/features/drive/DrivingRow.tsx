@@ -1,12 +1,12 @@
 // Settings -> Voice: the driving mode toggle and its preferences (docs/V2-FEATURES.md V4.1).
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useInRouterContext } from 'react-router'
 import { useFeature } from '../../lib/v2Client.ts'
 import { Switch } from '../../ui/index.ts'
 import { Link } from '../../ui/link.tsx'
 import { useWriteBlock } from '../settings/offline.ts'
 import { useDrivingState, useDrivingToggle } from './driving.ts'
-import { loadPhoneVoiceFallback, savePhoneVoiceFallback } from './prefs.ts'
+import { loadPhoneVoiceFallback, onPhoneVoiceFallbackStored, savePhoneVoiceFallback } from './prefs.ts'
 
 const Row = ({ children }: { children: React.ReactNode }) => (
   <div className="flex min-h-11 items-center justify-between gap-3">{children}</div>
@@ -18,6 +18,7 @@ export function DrivingRow({ readOnly }: { readOnly: boolean }) {
   const { set, busy, error } = useDrivingToggle()
   const { active, until } = useDrivingState()
   const [phoneVoice, setPhoneVoice] = useState(loadPhoneVoiceFallback)
+  useEffect(() => onPhoneVoiceFallbackStored(() => setPhoneVoice(loadPhoneVoiceFallback())), [])
   const inRouter = useInRouterContext()
   const off = feature === 'off'
   const disabled = readOnly || busy || block !== null || off

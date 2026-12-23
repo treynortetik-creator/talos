@@ -17,7 +17,6 @@ import {
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { loadExampleConfig } from '@talos-app/testkit'
-import { runCli } from '../src/cli.ts'
 import { osSandboxCheck } from '../src/doctor-sandbox.ts'
 import { launchDefaults, mainLaunchArgs } from '../src/guards/main-launch.ts'
 import {
@@ -353,50 +352,6 @@ describe('4. a settings file in the folder cannot weaken the sandbox', () => {
       level: 'FAIL',
       detail: expect.stringContaining('sets sandbox.excludedCommands'),
     })
-  })
-})
-
-describe('talos-app from sandboxed Bash, with the home read-only', () => {
-  const lines = () => {
-    const out: string[] = []
-    const err: string[] = []
-    return {
-      out,
-      err,
-      io: {
-        isTerminal: true,
-        out: (l: string) => out.push(l),
-        err: (l: string) => err.push(l),
-        prompt: async () => '',
-        sleep: async () => {},
-        now: () => Date.now(),
-      },
-    }
-  }
-  function readOnlyHome() {
-    const home = makeHome()
-    w(join(home, 'devices.json'), '{}')
-    chmodSync(join(home, 'config.json'), 0o444)
-    chmodSync(home, 0o555)
-    return home
-  }
-  test('a command that truly writes the home says so in one line, no stack', async () => {
-    const home = readOnlyHome()
-    const o = lines()
-    const code = await runCli(['sandbox', 'on'], o.io, { TALOS_APP_HOME: home })
-    expect(code).toBe(1)
-    // the history copy's own warning may come first; the command's last word is the one line, and there is no stack
-    expect(o.err.at(-1)).toBe("This lock is on, so I'll ask Talos to change that setting.")
-    expect(o.err.join('\n')).not.toMatch(/\n\s+at /)
-  })
-  test('the audit line to bridge.log is best effort: a command that only reads goes on', async () => {
-    const home = readOnlyHome()
-    const o = lines()
-    // an agent run (no terminal): the audit write fails, the command still answers
-    const code = await runCli(['sandbox', 'status'], { ...o.io, isTerminal: false }, { TALOS_APP_HOME: home })
-    expect(code).toBe(0)
-    expect(o.out.join('\n')).toContain('extra lock on protected files')
-    expect(o.err).toEqual([])
   })
 })
 

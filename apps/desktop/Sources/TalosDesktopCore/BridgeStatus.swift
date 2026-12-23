@@ -1,5 +1,30 @@
 import Foundation
 
+/// `relay.trouble` in `status.json`: why the bridge can't reach the Talos server and what the owner can do, in the bridge's own fixed
+/// sentences (apps/bridge/src/relay-reachability.ts).
+public struct RelayTrouble: Equatable, Sendable {
+  public var reason: String
+  public var fix: String
+
+  public init(reason: String, fix: String) {
+    self.reason = reason
+    self.fix = fix
+  }
+
+  /// nil from an older bridge, and for anything that is not two short single lines: the menu then says only that it can't reach the server.
+  static func decode(_ raw: Any?) -> RelayTrouble? {
+    guard let o = raw as? [String: Any], let reason = line(o["reason"]), let fix = line(o["fix"]) else { return nil }
+    return RelayTrouble(reason: reason, fix: fix)
+  }
+
+  private static func line(_ raw: Any?) -> String? {
+    guard let s = raw as? String, !s.isEmpty, s.count <= 200,
+      !s.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) || CharacterSet.newlines.contains($0) })
+    else { return nil }
+    return s
+  }
+}
+
 /// `$TALOS_APP_HOME/status.json`, written by the live bridge (DESKTOP-SPEC 6.2). Content-free by design: pid, mode and
 /// relay connection, never message text, ids of content or tokens. The bridge half (the writer) lands after WP-V6; until
 /// the file exists every reader treats it as "unknown", not "down".
@@ -32,6 +57,8 @@ public struct BridgeStatus: Equatable, Sendable {
   public var lastStopAt: Date? = nil
   /// `started_at`: when this bridge process started; nil when unreadable.
   public var startedAt: Date? = nil
+  /// `relay.trouble`: why the relay is out of reach; nil while connected, while not known yet, and from an older bridge.
+  public var relayTrouble: RelayTrouble? = nil
   public static let governorStates: Set<String> = ["ok", "paused", "park_all", "off", "unknown"]
 
   /// Strict about shape, tolerant of extra fields. A torn or half-written file (invalid JSON) is nil, never a guess.
@@ -54,6 +81,7 @@ public struct BridgeStatus: Equatable, Sendable {
       startedAt: (o["started_at"] as? String).flatMap(isoDate))
     status.mainResend = JSONValue.bool(o["main_resend"]) == true
     status.lastStopAt = (o["last_stop_at"] as? String).flatMap(isoDate)
+    status.relayTrouble = RelayTrouble.decode(relay["trouble"])
     return status
   }
 

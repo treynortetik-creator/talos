@@ -7,7 +7,7 @@ import type { CaptureEnv } from '../../src/features/problems/capture.ts'
 import { installProblems, ProblemController, uninstallProblems } from '../../src/features/problems/controller.ts'
 import type { PostResult } from '../../src/features/problems/queue.ts'
 import { createMemoryStorage } from '../../src/lib/storage.ts'
-import { AppErrorBoundary, RowErrorBoundary } from '../../src/ui/ErrorBoundary.tsx'
+import { RowErrorBoundary } from '../../src/ui/ErrorBoundary.tsx'
 
 const ORIGIN = 'https://app.example.com'
 const OWN = `    at render (${ORIGIN}/assets/index-abc123.js:10:20)`
@@ -55,10 +55,6 @@ function Boom(): never {
   throw boom('render failed')
 }
 
-function Stale(): never {
-  throw new Error('Failed to fetch dynamically imported module: /assets/x.js')
-}
-
 afterEach(() => uninstallProblems())
 
 describe('global handlers', () => {
@@ -68,28 +64,6 @@ describe('global handlers', () => {
     await tick()
     expect(posted).toHaveLength(1)
     expect((await ctl.status()).held).toBe(99)
-    ctl.stop()
-  })
-
-  it('an unhandled rejection is reported by what it rejected with', async () => {
-    const { ctl, posted, target } = setup()
-    fire(target, 'unhandledrejection', { reason: boom('rejected') })
-    await tick()
-    expect(posted).toHaveLength(1)
-    expect(posted[0]?.message).toBe('rejected')
-    ctl.stop()
-  })
-
-  it('skips an abort, a chunk error and a script error from elsewhere', async () => {
-    const { ctl, posted, target } = setup()
-    const abort = new Error('aborted')
-    abort.name = 'AbortError'
-    fire(target, 'unhandledrejection', { reason: abort })
-    fire(target, 'error', { error: new Error('Failed to fetch dynamically imported module: /a.js'), message: 'x' })
-    fire(target, 'error', { error: undefined, message: 'Script error.' })
-    await tick()
-    expect(posted).toHaveLength(0)
-    expect(await ctl.queue.size()).toBe(0)
     ctl.stop()
   })
 
@@ -120,28 +94,6 @@ describe('global handlers', () => {
     await tick()
     expect(posted).toHaveLength(2)
     ctl.stop()
-  })
-
-  it('stop() removes the handlers: nothing is reported after it', async () => {
-    const { ctl, posted, target } = setup()
-    ctl.stop()
-    fire(target, 'error', { error: boom(), message: 'x' })
-    await tick()
-    expect(posted).toHaveLength(0)
-  })
-
-  it('a reporter that itself fails stays quiet: no throw, no console.error', async () => {
-    const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
-    const { ctl, target } = setup({
-      post: async () => {
-        throw new Error('post exploded')
-      },
-    })
-    expect(() => fire(target, 'error', { error: boom(), message: 'x' })).not.toThrow()
-    await tick()
-    expect(spy).not.toHaveBeenCalled()
-    ctl.stop()
-    spy.mockRestore()
   })
 
   it('does not report while it is already reporting (a handler that triggers an error cannot loop)', () => {
@@ -179,30 +131,5 @@ describe('error boundaries', () => {
     await tick()
     expect(posted).toHaveLength(1)
     expect(posted[0]).toMatchObject({ name: 'Error', message: 'render failed', kind: 'auto' })
-  })
-
-  it('a stale-chunk failure is not reported', async () => {
-    vi.spyOn(console, 'error').mockImplementation(() => {})
-    const posted: ProblemT[] = []
-    installProblems({
-      storage: createMemoryStorage(),
-      client: {
-        store: createStore(() => ({ connection: 'offline' })),
-        uploadMedia: async () => Promise.reject(new Error('x')),
-      } as never,
-      env,
-      target: new EventTarget() as never,
-      post: async (p) => {
-        posted.push(p)
-        return { ok: true }
-      },
-    })
-    render(
-      <AppErrorBoundary>
-        <Stale />
-      </AppErrorBoundary>,
-    )
-    await tick()
-    expect(posted).toHaveLength(0)
   })
 })

@@ -40,7 +40,7 @@ import {
   workerContextPath,
 } from '@talos-app/protocol'
 import { claudeConfigDir } from '../claude-dir.ts'
-import { removeFile, writeJsonAtomic } from '../fsutil.ts'
+import { regularText, removeFile, writeJsonAtomic } from '../fsutil.ts'
 import { realFileSync } from '../real-file.ts'
 import { SDK_CONTEXT_FILE, type SdkContextFile } from '../sdk-thread/context-meter.ts'
 
@@ -123,7 +123,7 @@ export function configuredModel(claudeDir: string, cwd: string): string | undefi
     join(claudeDir, 'settings.json'),
   ]) {
     try {
-      const m = (JSON.parse(readFileSync(f, 'utf8')) as { model?: unknown }).model
+      const m = (JSON.parse(regularText(f) ?? '') as { model?: unknown }).model
       if (typeof m === 'string' && m) return m
     } catch {
       // missing or not JSON: Claude Code skips it too

@@ -6,7 +6,7 @@ import type { RelayHttp } from './relay-http.ts'
 
 export type PagePost = { status: number; body: unknown }
 
-/** The relay's answer to a page: its status, and its JSON body when it took the page (200 or 201). Network failures throw. */
+/** The relay's answer to a page: its status, and its JSON body when it took the page (200 or 201) or had no room for it (507: the body says which). Network failures throw. */
 export async function postPage(
   http: Pick<RelayHttp, 'request'>,
   a: { threadId: string; title: string; pageId?: string; html: Uint8Array },
@@ -22,7 +22,8 @@ export async function postPage(
     },
     { timeoutMs: 15_000 + 2_000 * Math.ceil(a.html.length / (1024 * 1024)) },
   )
-  const body = res.status === 200 || res.status === 201 ? await res.json().catch(() => null) : null
+  const body =
+    res.status === 200 || res.status === 201 || res.status === 507 ? await res.json().catch(() => null) : null
   return { status: res.status, body }
 }
 

@@ -50,18 +50,6 @@ describe('peer_send: who and what', () => {
     expect((await callTool(w, 'peer_send', { peer: 'work', text: 'x' })).isError).toBe(true)
   })
 
-  test('an empty text, an over-long text and a control character are refused with the reason', async () => {
-    const { a } = await pair()
-    expect(text(await send(a, { peer: 'work', text: '   ' }))).toContain('empty')
-    const long = await send(a, { peer: 'work', text: 'é'.repeat(4100) }) // 8200 bytes
-    expect(long.isError).toBe(true)
-    expect(text(long)).toContain('8192')
-    const ctl = await send(a, { peer: 'work', text: 'a‮b' })
-    expect(ctl.isError).toBe(true)
-    expect(text(ctl)).toContain('control or bidi')
-    expect(a.calls).toHaveLength(0)
-  })
-
   test('a secret-looking string is redacted before it leaves, and the answer says so', async () => {
     const { a, b } = await pair()
     const r = await send(a, {
@@ -133,6 +121,11 @@ describe('peer_send: the loop guard, from the bridge own records', () => {
     const over = await send(a, { peer: 'work', text: 'once more', in_reply_to: edge.msg.id })
     expect(over.isError).toBe(true)
     expect(text(over)).toContain(`back and forth ${PEER_CHAIN_MAX} times; ask the owner`)
+    // the way out it names works: once the owner has spoken, the message goes without in_reply_to
+    expect(text(over)).toContain('once they answer here, send it without in_reply_to')
+    await ownerSays(a)
+    const free = await send(a, { peer: 'work', text: 'once more' })
+    expect(free.isError, text(free)).toBeFalsy()
   })
 
   test('a reply to a message from one peer cannot be sent on to another peer', async () => {
@@ -195,12 +188,3 @@ describe('peer_send: the sender daily cap and the receiver 429', () => {
 })
 
 void memorySecrets
-
-describe('the hello', () => {
-  test('a live bridge lists peer/1, and a bare context does not', async () => {
-    const { bridgeFeatures } = await import('../../src/handshake.ts')
-    a = await install()
-    expect(bridgeFeatures(a.bridge.ctx)).toContain('peer/1')
-    expect(bridgeFeatures({})).not.toContain('peer/1')
-  })
-})

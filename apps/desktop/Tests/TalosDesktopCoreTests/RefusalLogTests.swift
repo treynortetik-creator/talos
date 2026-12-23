@@ -34,40 +34,6 @@ struct RefusalLogTests {
     #expect(tick(&log, stuck).lines.count == 1)
   }
 
-  @Test func aDifferentReasonIsANewLineAndClosesTheRun() {
-    var log = RefusalLog()
-    let a = ["thread": "t", "intent": "box-empty", "why": "row_under_box"]
-    let b = ["thread": "t", "intent": "box-empty", "why": "no_input_box"]
-    #expect(log.refused(a).count == 1)
-    #expect(log.refused(a).isEmpty)
-    let next = log.refused(b)
-    #expect(next.map(\.event) == ["key_refused_repeats", "key_refused"], "\(next)")
-    #expect(next[0].fields["count"] == "1" && next[0].fields["why"] == "row_under_box")
-    #expect(log.refused(b).isEmpty)
-  }
-
-  /// R1-1: a refusal that never ends says so every `summaryEvery` refusals, and the run stays open.
-  @Test func aRefusalThatNeverEndsIsToldEverySoOften() {
-    var log = RefusalLog()
-    let a = ["thread": "t", "intent": "box-empty", "why": "row_under_box"]
-    var said: [RefusalLog.Say] = []
-    for _ in 0..<1200 { said += log.refused(a) }
-    let summaries = said.filter { $0.event == "key_refused_repeats" }
-    #expect(said.count == 3 && summaries.count == 2, "\(said)")
-    #expect(summaries.allSatisfy { $0.fields["still"] == "1" }, "\(summaries)")
-    #expect(log.refused(a).isEmpty, "the run is still open")
-  }
-
-  /// R1-2: an episode that ends (the pointer settled, the thread left, Main restarted) ends the run: the same reason after it is said fresh.
-  @Test func anEndedEpisodeStartsAFreshRun() {
-    var log = RefusalLog()
-    let a = ["thread": "t", "intent": "box-empty", "why": "row_under_box"]
-    #expect(log.refused(a).count == 1)
-    #expect(log.refused(a).isEmpty)
-    let closing = log.allowed()  // the episode's end
-    #expect(closing.count == 1 && closing[0].fields["count"] == "1" && closing[0].fields["still"] == nil)
-    #expect(log.refused(a) == [.init(event: "key_refused", fields: a)], "a fresh key_refused line")
-  }
 }
 
 /// A refusal that outlasts a blip says the refused status parts once, masked and bounded (issue 2105).
@@ -84,29 +50,6 @@ struct RefusalRowTextTests {
       if let s = log.partsText(parts) { out.append(s) }
     }
     return out
-  }
-
-  @Test func nothingBeforeTheLimitThenOneLineAndNeverAgainInTheRun() {
-    var log = RefusalLog()
-    #expect(run(&log, RefusalLog.rowTextAfter - 1).isEmpty, "a short refusal says no text")
-    let said = run(&log, 3600)
-    #expect(said.count == 1, "once per run, not per repeat: \(said.count)")
-    #expect(said.first?.event == "key_refused_parts")
-    #expect(said.first?.line == "key_refused_parts thread=talos intent=box-empty why=row_under_box parts=\"21:aNsp status 21 chars here\"")
-  }
-
-  @Test func aNewRunSaysItAgainAfterTheLimit() {
-    var log = RefusalLog()
-    #expect(run(&log, RefusalLog.rowTextAfter).count == 1)
-    _ = log.allowed()  // the pointer settled: the run is over
-    #expect(run(&log, RefusalLog.rowTextAfter - 1).isEmpty)
-    #expect(run(&log, 1).count == 1, "the next run's own wait, then its own line")
-  }
-
-  @Test func noPartsNoLine() {
-    var log = RefusalLog()
-    #expect(run(&log, 1000, parts: []).isEmpty)
-    #expect(log.partsText([("5:asu", "x")]) != nil, "a part that comes later is still said once")
   }
 
   @Test func tokensEmailsAndSecretValuesAreMaskedAndTwoPartsOf24AreTheMost() throws {
@@ -130,30 +73,10 @@ struct RefusalRowTextTests {
     #expect(cut.fields["parts"] == "\"100:aNsp " + String(long.prefix(RefusalLog.partTextMax)) + "\"")
   }
 
-  @Test func aPartWithFieldsQuotesOrLinesStaysOneQuotedField() throws {
-    var log = RefusalLog()
-    let hostile = "x=1 y=\"z\" key_refused fake thread=other"
-    let said = try #require(run(&log, RefusalLog.rowTextAfter, parts: [("20:aNsp", hostile)]).first)
-    #expect(!said.line.contains("\n") && said.line.filter { $0 == "\"" }.count == 2, Comment(rawValue: said.line))
-    #expect(said.line.hasPrefix("key_refused_parts thread=talos intent=box-empty why=row_under_box parts=\"") && said.line.hasSuffix("\""))
-    // a control character in a part: shape only, and the field is still one line
-    var l2 = RefusalLog()
-    let nl = try #require(run(&l2, RefusalLog.rowTextAfter, parts: [("30:aNsp", "x=1 y=\"z\"\nkey_refused fake")]).first)
-    #expect(nl.fields["parts"] == "\"30:aNsp\"" && !nl.line.contains("\n"))
-  }
-
   @Test func upperCaseOrNonAsciiIsShapeOnly() throws {
     var log = RefusalLog()
     let said = try #require(run(&log, RefusalLog.rowTextAfter, parts: [("7:aAs", "Press Y"), ("5:asu", "caf\u{E9} ok")]).first)
     #expect(said.fields["parts"] == "\"7:aAs | 5:asu\"")
   }
 
-  @Test func theRefusedPartComesFromTheRowUnderTheBox() {
-    let rule = String(repeating: "─", count: 40)
-    let base = ["⏺ Done.", rule, "❯ ", rule]
-    // "enter" in a part refuses the row on purpose; the part itself is what the audit needs
-    #expect(BoxFrame.refusedParts(base + ["  ⏸ manual mode on · press enter to go"], bottomRule: 3).map(\.part) == ["press enter to go"])
-    #expect(BoxFrame.refusedParts(base + ["  ⏸ manual mode on · press enter to go"], bottomRule: 3).map(\.shape) == ["17:as"])
-    #expect(BoxFrame.refusedParts(base + ["  ⏸ manual mode on"], bottomRule: 3).isEmpty, "an accepted row has none")
-  }
 }

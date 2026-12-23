@@ -2,7 +2,7 @@
 // snoozed items wake up on their own.
 import type { FrameOf, InboxItemT } from '@talos-app/protocol'
 import { frame, stripInternal } from './route.ts'
-import { type EventRow, eventOf, type HooksRuntime } from './types.ts'
+import { type EventRow, eventOf, type HooksRuntime, MAX_SNOOZE_MS } from './types.ts'
 
 const LIST_LIMIT = 200
 
@@ -112,6 +112,11 @@ export async function applyInboxUpdate(
     } else {
       sets.push('state = ?', 'snooze_until = ?')
       args.push(f.state, null)
+      if (row.state === 'snoozed') {
+        // Taken out of its snooze by hand: retention starts again, as when it wakes by itself.
+        sets.push('woke_at = ?')
+        args.push(rt.now())
+      }
       out.state = f.state
     }
   }
@@ -138,7 +143,10 @@ export async function applyInboxUpdate(
   return true
 }
 
-/** Snoozed items whose time has come become `new` again. */
+/**
+ * Snoozed items whose time has come become `new` again, and retention (`purge`) counts from then. A snooze that ends later than
+ * MAX_SNOOZE_MS from now is cut to that, and the apps are told the new time.
+ */
 export async function wakeSnoozed(rt: HooksRuntime): Promise<number> {
   const { db, bus } = rt.services
   const due = db.prepare("select event_id, snooze_until from hooks_events where state = 'snoozed'").all() as Array<{
@@ -147,22 +155,31 @@ export async function wakeSnoozed(rt: HooksRuntime): Promise<number> {
   }>
   let n = 0
   for (const r of due) {
-    if (r.snooze_until && Date.parse(r.snooze_until) > rt.now()) continue
+    const until = r.snooze_until ? Date.parse(r.snooze_until) : Number.NaN
+    if (until > rt.now() && until <= rt.now() + MAX_SNOOZE_MS) continue
     // Tell the apps first (once per deadline), then wake the row. A failed durable send leaves the row snoozed, so the next tick
     // sends it again; the once key makes a send that did commit a no-op. The broadcast awaits between the check and the update; an app change there leaves the update a no-op.
     const still = db
       .prepare("select 1 from hooks_events where event_id = ? and state = 'snoozed' and snooze_until is ?")
       .get(r.event_id, r.snooze_until)
     if (!still) continue // the app changed it meanwhile
+    if (until > rt.now()) {
+      const latest = rt.iso(rt.now() + MAX_SNOOZE_MS)
+      db.prepare('update hooks_events set snooze_until = ? where event_id = ?').run(latest, r.event_id)
+      await bus.toApps(frame(rt, 'inbox.update', { event_id: r.event_id, state: 'snoozed', snooze_until: latest }), {
+        durable: true,
+      })
+      continue
+    }
     await bus.toApps(frame(rt, 'inbox.update', { event_id: r.event_id, state: 'new' }), {
       durable: true,
       once: `snooze-wake:${r.event_id}:${r.snooze_until ?? ''}`,
     })
     const res = db
       .prepare(
-        "update hooks_events set state = 'new', snooze_until = null where event_id = ? and state = 'snoozed' and snooze_until is ?",
+        "update hooks_events set state = 'new', snooze_until = null, woke_at = ? where event_id = ? and state = 'snoozed' and snooze_until is ?",
       )
-      .run(r.event_id, r.snooze_until)
+      .run(rt.now(), r.event_id, r.snooze_until)
     if (!res.changes) continue
     n++
   }

@@ -3,8 +3,9 @@
 // ids of content or tokens.
 //
 // Only the LIVE bridge writes it. A worker or a headless process (`talos-app post`, `codex run`) never constructs a
-// StatusWriter, so it cannot overwrite the live file. A bridge that was superseded (4409) writes one last `superseded`
-// snapshot and pauses until it rejoins, and even that write is skipped when a newer, living bridge has already written its own file.
+// StatusWriter, so it cannot overwrite the live file. A bridge that was superseded (4409) writes one `superseded` snapshot, writes
+// it again only when `relay.trouble` changes, and pauses the rest until it rejoins. Both writes are skipped while the file belongs to
+// a newer, living bridge (the second kind: to any other living bridge).
 import { existsSync, statSync } from 'node:fs'
 import { isAbsolute } from 'node:path'
 import { sessionMarkerInherited, startupTalosChannel } from './claude-env.ts'
@@ -12,6 +13,7 @@ import type { Clock } from './clock.ts'
 import { readJsonFile, writeJsonAtomic } from './fsutil.ts'
 import type { Logger } from './log.ts'
 import { realFileSync } from './real-file.ts'
+import { RELAY_TROUBLE_CAUSES, type RelayTrouble } from './relay-reachability.ts'
 
 export type StatusMode = 'live' | 'headless' | 'superseded'
 
@@ -21,14 +23,20 @@ export type BridgeStatusFile = {
   instance: string
   started_at: string
   mode: StatusMode
-  relay: { connected: boolean; last_connect_at: string | null; last_close_code: number | null }
+  relay: {
+    connected: boolean
+    last_connect_at: string | null
+    last_close_code: number | null
+    /** Why it is not connected and what the owner can do, in fixed sentences (relay-reachability.ts); null while connected or not known yet. */
+    trouble?: RelayTrouble | null
+  }
   queue_depth: number
   /** The oldest owner message this session was told about and has not touched yet (ISO), null for none (packages/protocol supervisor.ts, MAIN_START). */
   unseen_oldest_at: string | null
   /** What the owner saved. */
   permission_relay: boolean
-  /** What this session told Claude Code at start. Differs from `permission_relay` after a switch: on needs a restart. */
-  permission_relay_declared: boolean
+  /** What this session told Claude Code at start. Differs from `permission_relay` after a switch: on needs a restart. Left out on SDK Main, which declares nothing (#2076). */
+  permission_relay_declared?: boolean
   /** The 7-character commit the running process was started from (D61); null for a bridge that can't tell. */
   bridge_commit: string | null
   /** The session this bridge runs under carries CLAUDE_CODE_CHILD_SESSION, so Claude Code is not saving its transcript. */
@@ -67,7 +75,7 @@ export type BridgeStatusFile = {
   updated_at: string
 }
 
-/** The one key a writer may leave out; `STATUS_KEYS` are the ones always there. */
+/** A key any writer may leave out; `STATUS_KEYS` are the ones always there (but see `permission_relay_declared`). */
 export const STATUS_OPTIONAL_KEYS = ['app_path'] as const
 
 /**
@@ -88,7 +96,10 @@ export function validAppPath(raw: unknown): string | undefined {
 export const GOVERNOR_STATES = ['ok', 'paused', 'park_all', 'off', 'unknown'] as const
 export type GovernorStateT = (typeof GOVERNOR_STATES)[number]
 
-/** The keys a reader may rely on (a test pins them). Nothing else is ever written. */
+/**
+ * The keys a reader may rely on (a test pins them), except that SDK Main leaves out `permission_relay_declared`. Beyond these and
+ * `STATUS_OPTIONAL_KEYS` nothing is ever written.
+ */
 export const STATUS_KEYS = [
   'v',
   'pid',
@@ -109,7 +120,7 @@ export const STATUS_KEYS = [
   'talos_channel',
   'updated_at',
 ] as const
-export const STATUS_RELAY_KEYS = ['connected', 'last_connect_at', 'last_close_code'] as const
+export const STATUS_RELAY_KEYS = ['connected', 'last_connect_at', 'last_close_code', 'trouble'] as const
 
 /** The readers (menu bar) call a file older than this stale: heartbeat well inside it. */
 export const STATUS_HEARTBEAT_MS = 15_000
@@ -127,6 +138,14 @@ const defaultAlive = (pid: number) => {
   } catch (e) {
     return (e as NodeJS.ErrnoException).code === 'EPERM' // alive, just not ours
   }
+}
+
+/** An older bridge never wrote it, and a cause this build does not know is not trusted: null, "not known". */
+function parseTrouble(raw: unknown): RelayTrouble | null {
+  const o = raw as { cause?: unknown; reason?: unknown; fix?: unknown } | null | undefined
+  const cause = RELAY_TROUBLE_CAUSES.find((c) => c === o?.cause)
+  if (!cause || typeof o?.reason !== 'string' || typeof o.fix !== 'string') return null
+  return { cause, reason: o.reason, fix: o.fix }
 }
 
 /** A file that parses as a status file of version 1, else undefined (torn, wrong shape, unknown version). */
@@ -148,6 +167,7 @@ export function parseStatusFile(raw: unknown): BridgeStatusFile | undefined {
       connected: relay.connected,
       last_connect_at: typeof relay.last_connect_at === 'string' ? relay.last_connect_at : null,
       last_close_code: typeof relay.last_close_code === 'number' ? relay.last_close_code : null,
+      trouble: parseTrouble(relay.trouble),
     },
     queue_depth: typeof o.queue_depth === 'number' ? o.queue_depth : 0,
     // an older bridge never wrote it: null, which a reader takes as "nothing known", never as a stalled session
@@ -156,9 +176,10 @@ export function parseStatusFile(raw: unknown): BridgeStatusFile | undefined {
         ? o.unseen_oldest_at
         : null,
     permission_relay: o.permission_relay === true,
-    // an older bridge never wrote it: it declared whatever it had configured
-    permission_relay_declared:
-      typeof o.permission_relay_declared === 'boolean' ? o.permission_relay_declared : o.permission_relay === true,
+    // SDK Main leaves it out and an older bridge never wrote it: absent stays absent, never guessed from the switch (#2076)
+    ...(typeof o.permission_relay_declared === 'boolean'
+      ? { permission_relay_declared: o.permission_relay_declared }
+      : {}),
     bridge_commit: typeof o.bridge_commit === 'string' && o.bridge_commit ? o.bridge_commit : null,
     // an older bridge never wrote it: absent reads as "not flagged"; an unrecognised value is not trusted as a clean answer
     claude_session_marker_inherited:
@@ -249,7 +270,7 @@ export type StatusWriterOptions = {
 export class StatusWriter {
   private timer: unknown = null
   private last = ''
-  private done = false
+  private state: 'on' | 'superseded' | 'stopped' = 'on'
   private readonly startedAt: string
   private readonly pid: number
 
@@ -260,35 +281,52 @@ export class StatusWriter {
 
   /** Writes now, then every 15 s. */
   start() {
-    if (this.done) return
+    if (this.state !== 'on') return
     this.write(true)
     this.schedule()
   }
 
   /** Something changed (connected, closed, config): write now if the content differs from the last write. */
   poke() {
-    if (this.done) return
-    this.write(false)
+    if (this.state === 'on') this.write(false)
+    else if (this.state === 'superseded') this.restateTrouble()
   }
 
-  /** The bridge lost its live role (4409): one last `superseded` snapshot, then no writes until `resume`. */
+  /** The bridge lost its live role (4409): one `superseded` snapshot and no heartbeat until `resume`; `poke` only keeps its reason true. */
   supersede() {
-    if (this.done) return
+    if (this.state !== 'on') return
     this.stopTimer()
-    this.done = true
+    this.state = 'superseded'
+    this.writeNow('superseded')
+  }
+
+  /**
+   * A replaced bridge keeps asking the relay, so why it is off can change (the other copy gone, then the server stopped). Judged by the
+   * file, not by this bridge's last write: another bridge may have written it since, and have died.
+   */
+  private restateTrouble() {
+    try {
+      const file = readStatusFile(this.o.path)
+      if (file && file.instance !== this.o.instance) {
+        if ((this.o.alive ?? defaultAlive)(file.pid)) return
+      } else if (file && file.relay.trouble?.cause === this.o.snapshot().relay.trouble?.cause) return
+    } catch (e) {
+      this.o.log.warn('status.json not written', { error: (e as Error).message })
+      return
+    }
     this.writeNow('superseded')
   }
 
   /** The bridge took its place again after `supersede`: writes and the heartbeat start over. */
   resume() {
-    if (!this.done) return
-    this.done = false
+    if (this.state !== 'superseded') return
+    this.state = 'on'
     this.start()
   }
 
   stop() {
     this.stopTimer()
-    this.done = true
+    this.state = 'stopped'
   }
 
   private stopTimer() {
@@ -297,7 +335,7 @@ export class StatusWriter {
   }
 
   private schedule() {
-    if (this.done) return
+    if (this.state !== 'on') return
     this.timer = this.o.clock.setTimeout(() => {
       this.write(true)
       this.schedule()
@@ -334,7 +372,9 @@ export class StatusWriter {
         queue_depth: body.queue_depth,
         unseen_oldest_at: body.unseen_oldest_at,
         permission_relay: body.permission_relay,
-        permission_relay_declared: body.permission_relay_declared,
+        ...(body.permission_relay_declared === undefined
+          ? {}
+          : { permission_relay_declared: body.permission_relay_declared }),
         bridge_commit: this.o.commit ?? null,
         claude_session_marker_inherited: this.o.sessionMarkerInherited ?? false,
         governor: body.governor ?? null,

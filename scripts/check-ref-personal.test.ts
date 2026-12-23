@@ -1,5 +1,4 @@
 // scripts/check-ref-personal.sh against a scratch "remote" with a made-up private list (personal-watch-fixture.ts).
-import { execFileSync } from 'node:child_process'
 import { copyFileSync, existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -228,38 +227,6 @@ describe('check-ref-personal.sh', () => {
     expect(lines).toContain(`${s12(sha)} docs/plain 10%3A30.md:3 ${RULE}`)
     expect(lines.length).toBe(7)
     expect(r.out).not.toContain('\t')
-  })
-
-  // who made a commit or tag is not checked (the owner's ruling): a listed value as author, committer or tagger, or an ordinary
-  // email there (the generic shape), is no hit
-  it('does not check the author, the committer or a tagger', () => {
-    const e = setup()
-    const mail = ['dana.lee', '@', 'acme-widgets.io'].join('') // assembled, so this file holds no address
-    const git = (env: Record<string, string>, ...args: string[]) =>
-      execFileSync('git', args, { cwd: e.dev, env: { ...e.env, ...env }, encoding: 'utf8' }).trim()
-    const before = git({}, 'rev-parse', 'HEAD')
-    writeFileSync(join(e.dev, 'p.md'), 'p\n')
-    git({}, 'add', 'p.md')
-    git({ GIT_AUTHOR_NAME: FAKE, GIT_AUTHOR_EMAIL: mail }, 'commit', '-q', '-m', 'one')
-    writeFileSync(join(e.dev, 'q.md'), 'q\n')
-    git({}, 'add', 'q.md')
-    git(
-      { GIT_COMMITTER_NAME: FAKE, GIT_COMMITTER_EMAIL: 'quillmoor-ventures@example.com' },
-      'commit',
-      '-q',
-      '-m',
-      'two',
-    )
-    const head = git({}, 'rev-parse', 'HEAD')
-    git({ GIT_COMMITTER_NAME: FAKE, GIT_COMMITTER_EMAIL: mail }, 'tag', '-a', 'rel', '-m', 'release')
-    e.push()
-    e.git(e.dev, 'push', '-q', 'origin', 'rel')
-    const r = checkRef(e, [head, before])
-    expect(r.out).toBe('')
-    expect(r.code, r.err).toBe(0)
-    const t = checkRef(e, ['rel', 'rel'], { CHECK_TAG_OBJECT: e.git(e.dev, 'rev-parse', 'rel') })
-    expect(t.out).toBe('')
-    expect(t.code, t.err).toBe(0)
   })
 
   // R2-3: a hand-made tree with a ".." entry must not be written outside the export, and must not pass

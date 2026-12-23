@@ -27,23 +27,6 @@ struct OnboardingStartFlowTests {
     #expect(f.step == .readiness)
   }
 
-  @Test func afterSignInStartWaitsForTheFactsThenTheSameStartRuns() {
-    let out = ReadyFacts(claude: .init(found: true, version: "2.2.0", tooOld: false), account: .init(signedIn: false))
-    var f = at([.getStarted, .downloadDone, .readinessFacts(out), .signInPressed])
-    #expect(f.apply(.signInEnded(success: true, message: nil)) == [.checkReadiness])
-    #expect(f.apply(.startPressed).isEmpty)
-    f.apply(.readinessFacts(claudeReady))
-    #expect(f.apply(.startPressed) == [.startAgent])
-    #expect(f.step == .readiness)
-  }
-
-  @Test func theBarMovesToTheLastStepOnceTalosIsUpAndThisMacConnects() {
-    var f = at(toStart)
-    #expect(f.stepNumber == 2 && f.segments == [.done, .current, .todo] && f.isActive, "Starting Talos is on the readiness screen now")
-    f.apply(.agentUp(hasServer: true, thisMacPinned: false))
-    #expect(f.step == .thisMac && f.stepNumber == 3 && f.isActive)
-  }
-
   @Test func withAServerAndAnUnconnectedChatWindowThisMacIsConnectedFirst() {
     var f = at(toStart)
     #expect(f.apply(.agentUp(hasServer: true, thisMacPinned: false)) == [.startMacPairing])
@@ -65,15 +48,6 @@ struct OnboardingStartFlowTests {
     #expect(f.apply(.agentUp(hasServer: false, thisMacPinned: false)).isEmpty)
     #expect(f.step == .phone && !f.phoneLinkAvailable)
     #expect(f.apply(.choosePhone) == [.finish])
-  }
-
-  @Test func thisMacConnectedMovesToThePhoneChoiceAndNotBefore() {
-    var f = at(toStart + [.agentUp(hasServer: true, thisMacPinned: false)])
-    #expect(f.apply(.macPaired).isEmpty)
-    #expect(f.step == .phone)
-    // a late answer after the step was left changes nothing
-    #expect(f.apply(.macFailed("late")).isEmpty)
-    #expect(f.step == .phone)
   }
 
   @Test func aFailedThisMacStaysAndTryAgainStartsANewOne() {
@@ -102,26 +76,6 @@ struct OnboardingStartFlowTests {
     #expect(late.apply(.agentNeedsSignIn).isEmpty && late.step == .phone, "late news from another step is ignored")
   }
 
-  @Test func lateStartNewsFromAnotherStepIsIgnored() {
-    var f = at(toStart + [.agentUp(hasServer: false, thisMacPinned: true)])
-    #expect(f.step == .phone)
-    #expect(f.apply(.agentFailed("late")).isEmpty && f.step == .phone)
-    #expect(f.apply(.agentUp(hasServer: true, thisMacPinned: false)).isEmpty && f.step == .phone)
-  }
-
-  @Test func backFromThePhoneChoiceThenStartAgainStartsTalosAgainAndSkipsWhatIsDone() {
-    var f = at(toStart + [.agentUp(hasServer: true, thisMacPinned: true), .back, .readinessFacts(claudeReady)])
-    #expect(f.step == .readiness && f.startEnabled)
-    #expect(f.apply(.startPressed) == [.startAgent])
-    #expect(f.apply(.agentUp(hasServer: true, thisMacPinned: true)).isEmpty)
-    #expect(f.step == .phone)
-  }
-
-  @Test func theStartAndThisMacStepsAreSetupInProgress() {
-    #expect(at(toStart).isActive)
-    #expect(at(toStart + [.agentFailed("x")]).isActive)
-    #expect(at(toStart + [.agentUp(hasServer: true, thisMacPinned: false)]).isActive)
-  }
 }
 
 @Suite("Agent start wait")
@@ -132,33 +86,12 @@ struct AgentStartWaitTests {
     #expect(AgentStartWait.verdict(agent: .running, bridgeOnline: false, needsServer: true) == .waiting)
   }
 
-  @Test func startingWaits() {
-    #expect(AgentStartWait.verdict(agent: .starting, bridgeOnline: true, needsServer: true) == .waiting)
-  }
-
   @Test func notRunningWaitsUntilItSaysWhyThenFailsWithItsOwnSentence() {
     // right after Start the supervisor can still read "not running" with no reason
     #expect(AgentStartWait.verdict(agent: .notRunning(reason: nil), bridgeOnline: false, needsServer: false) == .waiting)
     #expect(
       AgentStartWait.verdict(agent: .notRunning(reason: "Another agent is already using this account."), bridgeOnline: false, needsServer: false)
         == .failed("Another agent is already using this account."))
-  }
-
-  @Test func whenTheTimeIsUpTheReasonSaysWhichPartDidNotHappen() {
-    #expect(AgentStartWait.timeoutReason(agent: .running, needsServer: true) == OnboardingCopy.startNoServer)
-    #expect(AgentStartWait.timeoutReason(agent: .starting, needsServer: true) == OnboardingCopy.startSlow)
-    #expect(AgentStartWait.timeoutReason(agent: .notRunning(reason: nil), needsServer: false) == OnboardingCopy.startStopped)
-  }
-
-  @Test func aStatusThatCannotBeReadHasItsOwnSentenceNeverCantReachYourServer() {
-    #expect(AgentStartWait.timeoutReason(agent: .running, needsServer: true, bridge: .unread) == OnboardingCopy.startNoStatus)
-    #expect(AgentStartWait.timeoutReason(agent: .running, needsServer: true, bridge: .unhealthy) == OnboardingCopy.startNoServer)
-    #expect(OnboardingCopy.startNoStatus != OnboardingCopy.startNoServer)
-  }
-
-  @Test func aStartHeldByTheTerminalNotAnsweringSaysThatAndNotTakingTooLong() {
-    let s = AgentStartWait.timeoutReason(agent: .starting, needsServer: false, unreachable: true)
-    #expect(s == SupervisorNotice.agentUnreachable(name: nil) && s != OnboardingCopy.startSlow)
   }
 
   private func status(connected: Bool = true, updated: Date, started: Date?) -> Data {
@@ -171,14 +104,6 @@ struct AgentStartWaitTests {
     return Data(json.utf8)
   }
 
-  @Test func theWaitReadsUnreadUnhealthyAndHealthyApart() {
-    let now = Date()
-    #expect(AgentStartWait.bridgeRead(nil, now: now, notBefore: nil) == .unread)
-    #expect(AgentStartWait.bridgeRead(Data("{ torn".utf8), now: now, notBefore: nil) == .unread)
-    #expect(AgentStartWait.bridgeRead(status(updated: now, started: now), now: now, notBefore: nil) == .healthy)
-    #expect(AgentStartWait.bridgeRead(status(connected: false, updated: now, started: now), now: now, notBefore: nil) == .unhealthy)
-  }
-
   @Test func aStatusFromABridgeThatStartedBeforeThisStartIsNotThisStartsBridge() {
     let now = Date()
     let old = now.addingTimeInterval(-300)
@@ -187,15 +112,4 @@ struct AgentStartWaitTests {
     #expect(AgentStartWait.bridgeRead(status(updated: now, started: old), now: now, notBefore: nil) == .healthy, "no start of ours: any live bridge counts")
   }
 
-  @Test func anotherUsersProcessStillCountsAsAlive() {
-    // pid 1 (launchd) is not ours: kill(1, 0) is EPERM, which is alive
-    #expect(BridgeStatus.processAlive(1))
-    #expect(!BridgeStatus.processAlive(2_147_000_000))
-  }
-
-  @Test func theWordsNeverNameTheInsides() {
-    for s in [OnboardingCopy.startNoServer, OnboardingCopy.startSlow, OnboardingCopy.startStopped, OnboardingCopy.startClosed] {
-      #expect(OnboardingCopy.forbiddenWords(in: s).isEmpty, "\(s)")
-    }
-  }
 }

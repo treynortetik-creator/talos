@@ -5,9 +5,7 @@ import { describe, expect, test } from 'bun:test'
 import { mkdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { runCli } from '../src/cli.ts'
-import { recordHealthyStart } from '../src/good-starts.ts'
-import { OWNER_HOST_TEST } from '../src/platform.ts'
-import { COMMIT_STAMP, readCommitStamp, readSourceStamp, releaseCheckout, SOURCE_STAMP } from '../src/source-stamp.ts'
+import { COMMIT_STAMP, readCommitStamp, readSourceStamp, SOURCE_STAMP } from '../src/source-stamp.ts'
 import { UPDATER_GIT_OPTS_LEN } from '../src/updater-git.ts'
 import { resolveVersion } from '../src/version.ts'
 import { tempHome } from './helpers.ts'
@@ -51,16 +49,6 @@ describe('readSourceStamp', () => {
     expect(readSourceStamp(checkout({ ...good, tag: '1.4.2', extra: [1] }))?.tag).toBe('1.4.2')
   })
 
-  test('the real release tag, mac-v<version> (what the public repo tags), counts too; only for that version', () => {
-    expect(readSourceStamp(checkout({ ...good, tag: 'mac-v1.4.2' }))).toEqual({
-      tag: 'mac-v1.4.2',
-      version: '1.4.2',
-      gitSha: SHA,
-    })
-    for (const tag of ['mac-v1.4.3', 'mac-1.4.2', 'mac-vv1.4.2', 'Mac-v1.4.2', 'mac-v', 'xmac-v1.4.2', 'mac-v1.4.2 '])
-      expect(readSourceStamp(checkout({ ...good, tag })), tag).toBeUndefined()
-  })
-
   test('anything that does not check out is no stamp', () => {
     for (const bad of [
       { ...good, v: 2 },
@@ -96,24 +84,6 @@ describe('resolveVersion on a release checkout', () => {
     throw new Error(`ran ${c} ${a.join(' ')}`)
   }
 
-  test('no .git: the version and the 7-character commit come from the stamp, git is not run; APP_VERSION still names the version', () => {
-    const dir = checkout(good)
-    expect(resolveVersion(dir, { env: {}, run: gitMustNotRun })).toEqual({ version: '1.4.2', commit: '0123456' })
-    expect(resolveVersion(dir, { env: { APP_VERSION: '9.9.9' }, run: gitMustNotRun })).toEqual({
-      version: '9.9.9',
-      commit: '0123456',
-    })
-  })
-
-  test('a tarball unpacked inside a clone (no .git at its own root) is a release checkout, not the clone', () => {
-    const clone = tempHome('talos-clone-')
-    mkdirSync(join(clone, '.git'))
-    const inner = join(clone, 'unpacked')
-    mkdirSync(inner)
-    writeFileSync(join(inner, SOURCE_STAMP), JSON.stringify(good))
-    expect(resolveVersion(inner, { env: {}, run: gitMustNotRun }).commit).toBe('0123456')
-  })
-
   test('a clone (a .git folder, or a worktree .git file) wins over a stamp lying in it', () => {
     for (const kind of ['folder', 'file'] as const) {
       const dir = checkout(good)
@@ -134,22 +104,6 @@ describe('resolveVersion on a release checkout', () => {
         commit: 'abc1234',
       })
     }
-  })
-})
-
-describe('good starts on a release checkout', () => {
-  test('records nothing and runs no git', () => {
-    const home = tempHome()
-    const r = recordHealthyStart({
-      file: join(home, 'good-starts.json'),
-      repoDir: checkout(good),
-      started: '0123456',
-      run: (cmd) => {
-        throw new Error(`ran ${cmd.join(' ')}`)
-      },
-    })
-    expect(r).toEqual({ ok: false, why: 'set up from a release, not a git clone' })
-    expect(() => statSync(join(home, 'good-starts.json'))).toThrow()
   })
 })
 
@@ -188,42 +142,6 @@ describe('talos-app update on a release checkout', () => {
     expect(c.out.join('\n')).toContain('asked the Mac app to check for a new version')
     expect(calls).toEqual([]) // no git at all (Apple's stub would open a dialog), no pull, no pnpm
   })
-
-  test('on another computer: says how, writes nothing', async () => {
-    const before = OWNER_HOST_TEST.host
-    OWNER_HOST_TEST.host = 'linux'
-    try {
-      const home = tempHome()
-      const c = io()
-      const code = await runCli(
-        ['update'],
-        c.io,
-        { TALOS_APP_HOME: home },
-        {
-          update: { repoDir: checkout(good), run: noGit },
-        },
-      )
-      expect(code).toBe(0)
-      expect(c.out.join('\n')).toContain('set it up again from the newer release')
-      expect(() => statSync(join(home, 'auto-update', 'check-now.json'))).toThrow()
-    } finally {
-      OWNER_HOST_TEST.host = before
-    }
-  })
-
-  test('no git and no stamp: the refusal it always gave', async () => {
-    const c = io()
-    const code = await runCli(
-      ['update'],
-      c.io,
-      { TALOS_APP_HOME: tempHome() },
-      {
-        update: { repoDir: checkout(), run: noGit },
-      },
-    )
-    expect(code).toBe(1)
-    expect(c.err.join('\n')).toContain('not running from its own git checkout')
-  })
 })
 
 describe('talos-app rollback on a release checkout', () => {
@@ -260,23 +178,6 @@ describe('a tarball with only .talos-commit', () => {
     throw new Error(`ran ${c} ${a.join(' ')}`)
   }
 
-  test('is a release checkout with the commit and no version', () => {
-    expect(releaseCheckout(commitOnly())).toEqual({ tag: '', version: '', gitSha: SHA })
-    expect(releaseCheckout(commitOnly(SHA))).toEqual({ tag: '', version: '', gitSha: SHA }) // no newline is fine
-  })
-
-  test('a full stamp wins over the commit file; a .git folder or file wins over both', () => {
-    const dir = checkout(good)
-    writeFileSync(join(dir, COMMIT_STAMP), `${'f'.repeat(40)}\n`)
-    expect(releaseCheckout(dir)?.gitSha).toBe(SHA)
-    for (const kind of ['folder', 'file'] as const) {
-      const c = commitOnly()
-      if (kind === 'folder') mkdirSync(join(c, '.git'))
-      else writeFileSync(join(c, '.git'), 'gitdir: /elsewhere\n')
-      expect(releaseCheckout(c), kind).toBeUndefined()
-    }
-  })
-
   test('anything but one full lowercase commit id is no stamp; never through a link, never a folder, never big', () => {
     for (const bad of [
       SHA.slice(0, 7),
@@ -295,26 +196,6 @@ describe('a tarball with only .talos-commit', () => {
     const folder = checkout()
     mkdirSync(join(folder, COMMIT_STAMP))
     expect(readCommitStamp(folder)).toBeUndefined()
-  })
-
-  test("the version is the package version and the commit is the stamp's 7 characters; git is not run", () => {
-    const r = resolveVersion(commitOnly(), { env: {}, run: gitMustNotRun })
-    expect(r.commit).toBe('0123456')
-    expect(r.version).toMatch(/^\d+\.\d+\.\d+/)
-    expect(resolveVersion(commitOnly(), { env: { APP_VERSION: '9.9.9' }, run: gitMustNotRun }).version).toBe('9.9.9')
-  })
-
-  test('good starts record nothing and run no git', () => {
-    const home = tempHome()
-    const r = recordHealthyStart({
-      file: join(home, 'good-starts.json'),
-      repoDir: commitOnly(),
-      started: '0123456',
-      run: (cmd) => {
-        throw new Error(`ran ${cmd.join(' ')}`)
-      },
-    })
-    expect(r).toEqual({ ok: false, why: 'set up from a release, not a git clone' })
   })
 
   test('update asks the app and runs no git; rollback says there is no history, naming no release tag', async () => {

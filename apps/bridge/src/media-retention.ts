@@ -320,7 +320,7 @@ export class MediaRetention {
           this.ctx.store.kvSet('media_keep_surge_told', String(now))
           void postSystemNotice(
             this.ctx,
-            `Attachments were not removed: an hourly cleanup would have removed ${would.files} of ${all} files at once, which usually means ${say({ mac: "this Mac's", linux: "this computer's" })} clock jumped. Check the date and time, then set the storage time again to go on.`,
+            `Attachments were not removed: an hourly cleanup would have removed ${would.files} of ${all} files at once, which usually means ${say({ mac: "your Mac's", linux: "this computer's" })} clock jumped. Check the date and time, then set the storage time again to go on.`,
           ).catch(() => {})
         }
         return
@@ -352,7 +352,7 @@ export class MediaRetention {
       // the counts cannot be had: the change is still told, without them; tick logs the error
       this.post(
         say({
-          mac: `Attachments are now kept on this Mac for ${days} days: in an hour, older ones nothing needs will be removed from this Mac. They can't be downloaded again. Change the setting back within the hour to keep them.`,
+          mac: `Attachments are now kept on your Mac for ${days} days: in an hour, older ones nothing needs will be removed from your Mac. They can't be downloaded again. Change the setting back within the hour to keep them.`,
           linux: `Attachments are now kept on this computer for ${days} days: in an hour, older ones nothing needs will be removed from this computer. They can't be downloaded again. Change the setting back within the hour to keep them.`,
         }),
       )
@@ -361,11 +361,11 @@ export class MediaRetention {
     const text =
       r.files === 0
         ? say({
-            mac: `Attachments are now kept on this Mac for ${days} days. Nothing is old enough to be removed yet.`,
+            mac: `Attachments are now kept on your Mac for ${days} days. Nothing is old enough to be removed yet.`,
             linux: `Attachments are now kept on this computer for ${days} days. Nothing is old enough to be removed yet.`,
           })
         : say({
-            mac: `Attachments are now kept on this Mac for ${days} days: in an hour, about ${r.files} file${r.files === 1 ? '' : 's'} (${gb(r.bytes)}, the oldest from ${day(r.oldest as number)}) will be removed from this Mac. They can't be downloaded again. Change the setting back within the hour to keep them.`,
+            mac: `Attachments are now kept on your Mac for ${days} days: in an hour, about ${r.files} file${r.files === 1 ? '' : 's'} (${gb(r.bytes)}, the oldest from ${day(r.oldest as number)}) will be removed from your Mac. They can't be downloaded again. Change the setting back within the hour to keep them.`,
             linux: `Attachments are now kept on this computer for ${days} days: in an hour, about ${r.files} file${r.files === 1 ? '' : 's'} (${gb(r.bytes)}, the oldest from ${day(r.oldest as number)}) will be removed from this computer. They can't be downloaded again. Change the setting back within the hour to keep them.`,
           })
     this.post(text)

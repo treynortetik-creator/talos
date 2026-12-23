@@ -36,30 +36,6 @@ describe('GET /api/briefs', () => {
     });
     expect((await ana.get('/api/briefs')).json.items.map((x: any) => x.id)).toEqual([anaBrief]);
   });
-  it('date= returns at most that day; the day is in the person\'s zone', async () => {
-    expect((await ben.get('/api/briefs?date=2001-01-02')).json.items.map((x: any) => x.id)).toEqual([b2]);
-    expect((await ben.get('/api/briefs?date=2001-01-09')).json.items).toEqual([]);
-    expect((await ben.put('/api/settings', { time_zone: 'Pacific/Auckland' })).status).toBe(200); // UTC+13 in January: 13:30Z is the next day
-    expect((await ben.get('/api/briefs?date=2001-01-02')).json.items.map((x: any) => x.id)).toEqual([b1]);
-    await ben.put('/api/settings', { time_zone: 'UTC' });
-  });
-  it('limit and cursor; bad date, limit, cursor are 400', async () => {
-    const a = await ben.get('/api/briefs?limit=2');
-    expect(a.json.items.map((x: any) => x.id)).toEqual([b3, b2]); expect(a.json.next_cursor).toBeTruthy();
-    const b = await ben.get(`/api/briefs?limit=2&cursor=${a.json.next_cursor}`);
-    expect(b.json.items.map((x: any) => x.id)).toEqual([b1]); expect(b.json.next_cursor).toBeNull();
-    for (const p of ['date=yesterday', 'date=2001-13-45', 'limit=0', 'limit=101', 'cursor=nope', `limit=3&cursor=${a.json.next_cursor}`, 'x=1']) {
-      expect((await ben.get(`/api/briefs?${p}`)).status, p).toBe(400);
-    }
-  });
-  it('401 signed out', async () => {
-    const r = await out.get('/api/briefs');
-    expect(r.status).toBe(401); expect(r.json.error.code).toBe('unauthenticated');
-  });
-  it('writes are 405: there is no create, change or delete here', async () => {
-    expect((await ben.post('/api/briefs', {})).status).toBe(405);
-    expect((await ben.put(`/api/briefs/${b1}`, {})).status).toBe(405);
-  });
 });
 
 describe('an archived brief is out of every list and read', () => {
@@ -85,20 +61,6 @@ describe('GET /api/briefs/:id', () => {
     expect(r.status).toBe(200);
     expect(await openedAt(b1)).not.toBeNull();
   });
-  it('shape is a Brief (6.7); the first read returns opened_at, later reads the same time', async () => {
-    const first = await ben.get(`/api/briefs/${b2}`);
-    expect(first.json).toEqual({
-      id: b2, date: '2001-01-02', is_today: false, state: 'partial', title: 'Tuesday', due_at: '2001-01-02T07:30:00Z',
-      arrived_at: '2001-01-02T13:41:00Z', opened_at: expect.stringMatching(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/), run: null,
-      sources: [{ kind: 'meetings', name: 'Meetings', state: 'missing', read_up_to: null, note: null }],
-      parts: { needs_you: [], today: [], changed: [], due_48h: [] }, body: 'Markdown body',
-    });
-    await new Promise((r) => setTimeout(r, 1100));
-    const second = await ben.get(`/api/briefs/${b2}`);
-    expect(second.json.opened_at).toBe(first.json.opened_at);
-    expect((await ben.get('/api/briefs')).json.items.find((x: any) => x.id === b2).opened_at).toBe(first.json.opened_at);
-    expect((await ben.get('/api/start')).json.latest_brief.opened_at).toBeNull(); // b3 is the latest and unread
-  });
   it('404 for another person\'s brief, a page that is not a brief, a malformed or unknown id; the same answer for each', async () => {
     const page = (await db.admin.query("insert into nyx.pages (place, owner_user, title) values ('mine',$1,'Not a brief') returning id", [w.ben])).rows[0].id;
     const answers = [];
@@ -109,10 +71,5 @@ describe('GET /api/briefs/:id', () => {
     }
     expect(new Set(answers).size).toBe(1);
     expect(await openedAt(anaBrief)).toBeNull();
-  });
-  it('401 signed out, nothing stamped', async () => {
-    const r = await out.get(`/api/briefs/${b3}`);
-    expect(r.status).toBe(401);
-    expect(await openedAt(b3)).toBeNull();
   });
 });

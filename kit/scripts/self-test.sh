@@ -54,7 +54,7 @@ for f in START-HERE.md BOOTSTRAP.md SETUP-INTERVIEW.md HOMEWORK.md SEED-WIKI.md 
          templates/_onboarding-progress.md.tmpl \
          scripts/seed-quotecheck.py scripts/deep-dive-select.py scripts/apple-notes-pull.py \
          templates/CLAUDE.md.tmpl templates/rules-ledger.md.tmpl scripts/claude-md-lint.sh \
-          scripts/recall.py scripts/test-recall.sh scripts/test-recall-rank.sh scripts/test-recall-entity.sh scripts/memory/recall_entity.py scripts/memory/recall_lock.py scripts/gap_log.py scripts/test-gap-log.sh scripts/memory/corpus.py scripts/memory/recall_defuse.py scripts/memory/recall_rank.py scripts/memory/rerank_when.py scripts/memory/mem_common.py \
+          scripts/recall.py scripts/test-recall.sh scripts/test-recall-rank.sh scripts/test-recall-entity.sh scripts/memory/recall_entity.py scripts/memory/recall_lock.py scripts/gap_log.py scripts/test-gap-log.sh scripts/memory/corpus.py scripts/memory/recall_defuse.py scripts/memory/recall_rank.py scripts/memory/recall_rg.py scripts/memory/recall_inbound.py scripts/memory/rerank_when.py scripts/memory/mem_common.py \
           scripts/memory/mem_index.py scripts/test-mem-index.sh scripts/memory/mem_search.py scripts/memory/setup.sh \
          scripts/memory/refresh-index.sh scripts/weekly-snapshot.sh \
          .claude/skills/talos-memory-recall/SKILL.md .claude/skills/talos-meeting-prep/SKILL.md \
@@ -398,6 +398,11 @@ suite "$KIT/scripts/test-recall.sh" \
 suite "$KIT/scripts/test-gap-log.sh" \
   "gap log: CLI, 0600 file, skip rules, kill switch, pruning and cap, defused fields, silent recall hook, leads handed once" \
   "the gap log suite fails -- run scripts/test-gap-log.sh to see which check"
+
+# The scheduler's timer on a Mac restored from a copy: installed again, unless the owner took it out or runs one of their own
+suite "$KIT/scripts/test-chronos-timer.sh" \
+  "scheduler timer: a missing one is installed again, one taken out on purpose or the owner's own is left and said" \
+  "the scheduler timer suite fails -- run scripts/test-chronos-timer.sh to see which check"
 
 suite "$KIT/scripts/test-mem-index.sh" \
   "memory indexer: re-embeds only changed chunks, --rescan, chunker-version rescan, old-index upgrade, link-only sections dropped, timeline split (no venv, no model)" \

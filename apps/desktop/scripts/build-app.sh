@@ -7,12 +7,15 @@
 #                          records that Mac's own clone instead (release-app.sh)
 #     --bundle-tools       put the pinned bun and tmux (and their licences) inside the app: Contents/Helpers, Contents/Resources/licenses
 #                          (bundle-tools.sh; release-app.sh turns it on). A debug build leaves them out: it runs on a dev Mac.
+#     --check-identity     build nothing: print the identity a build would sign with ("-" is ad hoc) and exit 0, or refuse as the build
+#                          would (exit 65). The root install.sh asks this before its first step.
 #     --hardened           sign with the hardened runtime and a secure timestamp (needs a real identity; release-app.sh)
 #     --release builds carry no path of this Mac (no /Users/<name>, no checkout path); release-app.sh checks (path-leak-check.sh).
 # Signs with $TALOS_SIGN_ID if set, else the "Talos Local Signing" identity if present (scripts/make-signing-identity.sh).
 # With neither it stops before building: an ad hoc build looks like a new app to macOS after every rebuild, so privacy grants
 # reset and the launch seal cannot be read. TALOS_SIGN_ID=- asks for ad hoc on purpose (tests and CI). TALOS_REQUIRE_SIGN_ID=1
 # also refuses the local identity: only the one named in TALOS_SIGN_ID is used (release-app.sh sets it).
+# TALOS_SIGN_ID is a certificate's name, a part of it, or its SHA-1; one that is not on this Mac, or that fits several, stops it before building.
 # Ends with `codesign --verify --strict` and `Talos --selftest`; either failing makes this script fail.
 # Env: TALOS_COMPANION_SRC, TALOS_MENUBAR_SRC, TALOS_HOOKS_SRC (other folders for the bundled art and hooks; guards-test.sh only).
 # The hooks are otherwise taken from the checked-out commit, never the working tree, and a working tree that differs fails the build.
@@ -22,7 +25,7 @@ HERE="$(cd "$(dirname "$0")/.." && pwd)"
 REPO="$(cd "$HERE/../.." && pwd)"
 cd "$HERE"
 
-CONFIG=debug OUT="$HERE/.build/app" UNIVERSAL=0 STAMP_CHECKOUT=1 HARDENED=0 BUNDLE_TOOLS=0
+CONFIG=debug OUT="$HERE/.build/app" UNIVERSAL=0 STAMP_CHECKOUT=1 HARDENED=0 BUNDLE_TOOLS=0 CHECK_IDENTITY=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --release) CONFIG=release; shift ;;
@@ -30,6 +33,7 @@ while [ $# -gt 0 ]; do
     --universal) UNIVERSAL=1; shift ;;
     --no-checkout-stamp) STAMP_CHECKOUT=0; shift ;;
     --hardened) HARDENED=1; shift ;;
+    --check-identity) CHECK_IDENTITY=1; shift ;;
     --bundle-tools) BUNDLE_TOOLS=1; shift ;;
     *) echo "build-app: unknown argument $1" >&2; exit 64 ;;
   esac
@@ -37,15 +41,15 @@ done
 
 # Signing identity, decided before anything is built: explicit, then the local self-signed one, never a silent ad hoc.
 IDENTITY_NAME="${TALOS_IDENTITY_NAME:-Talos Local Signing}"
-ID="${TALOS_SIGN_ID:-}"
+ID="${TALOS_SIGN_ID:-}" IDS=""
+# The list is read whole, then matched: `security ... | grep -q` under pipefail fails when grep stops early and security dies
+# writing the rest (SIGPIPE), which read as "no identity" now and then.
+[ "$ID" = "-" ] || IDS="$(security find-identity -v -p codesigning 2>/dev/null || true)"
 if [ -z "$ID" ]; then
   if [ -n "${TALOS_REQUIRE_SIGN_ID:-}" ]; then
     echo "build-app: stopped before building: TALOS_REQUIRE_SIGN_ID is set, so only the identity named in TALOS_SIGN_ID is used, and TALOS_SIGN_ID is empty" >&2
     exit 65
   fi
-  # The list is read whole, then matched: `security ... | grep -q` under pipefail fails when grep stops early and security dies
-  # writing the rest (SIGPIPE), which read as "no identity" now and then.
-  IDS="$(security find-identity -v -p codesigning 2>/dev/null || true)"
   if case "$IDS" in *"\"$IDENTITY_NAME\""*) true ;; *) false ;; esac; then
     ID="$IDENTITY_NAME"
   else
@@ -57,6 +61,31 @@ if [ "$HARDENED" = 1 ] && [ "$ID" = "-" ]; then
   echo "build-app: --hardened needs a real signing identity in TALOS_SIGN_ID, not ad hoc" >&2
   exit 65
 fi
+# codesign looks the identity up only after the whole Swift build, so its answer is worked out here by its own rules (man codesign): 40 hex
+# digits are a certificate's SHA-1; anything else is a certificate's name or a part of it, case counts, and a whole name wins over
+# a part. Several certificates are an error to codesign too. One certificate listed twice (two keychains) counts once.
+matching() {  # how many of the certificates in $IDS the identity $ID means
+  printf '%s\n' "$IDS" | WANT="$ID" LC_ALL=C awk '
+    BEGIN { want = ENVIRON["WANT"]; sha = (length(want) == 40 && want !~ /[^0-9A-Fa-f]/) }
+    /^ *[0-9]+\) [0-9A-F]+ ".*"/ {
+      hash = $2; name = $0; sub(/^[^"]*"/, "", name); sub(/"[^"]*$/, "", name)
+      if (sha) { if (hash == toupper(want)) whole[hash] = 1 }
+      else if (name == want) whole[hash] = 1
+      else if (index(name, want)) part[hash] = 1
+    }
+    END { for (h in whole) w++; for (h in part) p++; print (w ? w : p) + 0 }'
+}
+if [ "$ID" != "-" ]; then
+  MATCHES="$(matching)"
+  if [ "$MATCHES" = 0 ]; then
+    echo "build-app: stopped before building: TALOS_SIGN_ID names an identity that is not on this Mac: $ID (security find-identity -v -p codesigning lists the ones that are)" >&2
+    exit 65
+  elif [ "$MATCHES" != 1 ]; then
+    echo "build-app: stopped before building: more than one identity on this Mac matches \"$ID\", and codesign signs with none of them then. Set TALOS_SIGN_ID to the SHA-1 of the one to use (security find-identity -v -p codesigning lists them)" >&2
+    exit 65
+  fi
+fi
+[ "$CHECK_IDENTITY" = 0 ] || { printf '%s\n' "$ID"; exit 0; }
 command -v swift >/dev/null || { echo "build-app: swift is not installed" >&2; exit 127; }
 
 ARGS=(-c "$CONFIG")
@@ -117,11 +146,12 @@ if [ -n "${TALOS_SOURCE_SHA256:-}" ]; then
 fi
 plutil -lint "$APP/Contents/Info.plist" >/dev/null
 
-# Icon: committed .icns if present, else made from the brand PNG with sips + iconutil.
+# Icon: committed .icns if present, else made with sips + iconutil from the Mac's own picture: the brand icon in the shape, size and
+# margins of Apple's Mac icons, because macOS before 26 rounds nothing itself. The iPhone and web icons stay square.
 if [ -f Resources/Talos.icns ]; then
   cp Resources/Talos.icns "$APP/Contents/Resources/Talos.icns"
 else
-  SRC="$REPO/assets/brand/talos-icon-1024.png"
+  SRC="Resources/talos-icon-mac-1024.png"
   SET="$(mktemp -d)/Talos.iconset"; mkdir -p "$SET"
   for s in 16 32 128 256 512; do
     sips -z $s $s "$SRC" --out "$SET/icon_${s}x${s}.png" >/dev/null

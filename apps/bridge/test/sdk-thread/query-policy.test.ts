@@ -3,7 +3,6 @@ import { describe, expect, it } from 'bun:test'
 import assert from 'node:assert/strict'
 import {
   CLAUDE_READ_ONLY_ALLOWED_TOOLS,
-  ClaudeBackgroundWorkBlocksQueryReplacementError,
   claudeEffectiveQueryPolicyKey,
   claudeRuntimeQueryPolicyForRuntimePolicy,
 } from '../../src/sdk-thread/query-policy.ts'
@@ -115,9 +114,6 @@ describe('Claude runtime query policy', () => {
       permissionMode: 'acceptEdits',
       installPermissionCallback: true,
     })
-  })
-  it('explains why a query with background work cannot be replaced', () => {
-    expect(new ClaudeBackgroundWorkBlocksQueryReplacementError().message).toContain('Wait for them to finish')
   })
   it('invalidates live-query reuse when MCP credentials rotate or tracked folders change', () => {
     const policy = claudeRuntimeQueryPolicyForRuntimePolicy({

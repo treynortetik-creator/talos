@@ -38,10 +38,6 @@ final class PushCoreTests: XCTestCase {
         XCTAssertFalse(PushCore.openButton.requiresAuthentication)
     }
 
-    func testAnOpenReferenceIsAnInAppPath() {
-        XCTAssertEqual(PushCore.navigatePath(["talos": ["navigate": "/open/r_AbC-123_xYz45678"]]), "/open/r_AbC-123_xYz45678")
-    }
-
     func testOnlyAMissingEntitlementIsReportedAsUnavailable() {
         XCTAssertEqual(PushCore.registrationFailureCode(domain: "NSCocoaErrorDomain", code: 3000), "unavailable")
         XCTAssertEqual(PushCore.registrationFailureCode(domain: "NSCocoaErrorDomain", code: 3010), "failed")
@@ -101,11 +97,6 @@ final class PushCoreTests: XCTestCase {
         XCTAssertNil(PushCore.navigatePath([:]))
         XCTAssertNil(PushCore.navigatePath(["talos": "nope"]))
         XCTAssertNil(PushCore.navigatePath(["aps": ["alert": "x"]]))
-    }
-
-    func testPathsThatMerelyStartWithABlockedWordAreFine() {
-        XCTAssertEqual(PushCore.navigatePath(info("/apiary")), "/apiary")
-        XCTAssertEqual(PushCore.navigatePath(info("/t/media")), "/t/media")
     }
 
     func testAPushForTheThreadOnScreenStaysQuietInTheOpenApp() {

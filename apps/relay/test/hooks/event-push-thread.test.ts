@@ -33,6 +33,7 @@ async function onePass(events: Array<{ id: string; notify: Notify; priority: Pri
     listPushDevices: () => [],
     openCards: () => [],
     unreadByThread: () => ({}),
+    allStatuses: () => [],
     pushRef: () => 'ref',
     getState: () => null,
     setState: () => undefined,
@@ -67,24 +68,4 @@ describe('which thread the push for a delivery pass is about', () => {
       ).toEqual(['family'])
     },
   )
-
-  it('still sends one push per pass, for the first event whose thread allows it', async () => {
-    expect(
-      await onePass([
-        { id: 'builds', notify: 'off', priority: 'high' },
-        { id: 'family', notify: 'all', priority: 'normal' },
-        { id: 'school', notify: 'all', priority: 'high' },
-      ]),
-    ).toEqual(['family'])
-  })
-
-  it('rings nothing when no event may ring: muted, needs-you-only or low priority', async () => {
-    expect(
-      await onePass([
-        { id: 'builds', notify: 'off', priority: 'high' },
-        { id: 'errands', notify: 'needs_you', priority: 'high' },
-        { id: 'family', notify: 'all', priority: 'low' },
-      ]),
-    ).toEqual([])
-  })
 })

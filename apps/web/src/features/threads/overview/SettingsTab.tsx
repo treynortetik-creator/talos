@@ -67,7 +67,7 @@ export function SettingsTab({ thread, form }: { thread: ThreadT; form: ThreadFor
       {!live.archived && pendingCards > 0 && (
         <p className="m-0 text-xs text-warn" data-testid="archive-cards-note">
           {pendingCards === 1 ? '1 card here still needs you.' : `${pendingCards} cards here still need you.`} They stay
-          in Needs you if you archive this thread.
+          under the bell if you archive this thread.
         </p>
       )}
       {isDefault && !live.archived && (
@@ -76,7 +76,7 @@ export function SettingsTab({ thread, form }: { thread: ThreadT; form: ThreadFor
       {!system && (
         <div className="flex flex-col items-start gap-0.5 border-t border-line pt-3">
           <Button
-            variant="danger"
+            variant="outline"
             disabled={!macOnline || busy || archiveBlocked}
             onClick={() => void toggleArchive()}
             title={archiveBlocked && isDefault ? 'Pick another default thread first' : undefined}

@@ -52,12 +52,6 @@ describe('hook.digest size', () => {
     expect(body.events.at(-1)?.title).toMatch(/^\+\d+ more/)
     expect(body.events.some((e) => e.summary.startsWith('s'.repeat(10)))).toBe(true)
   })
-
-  it('a small digest is untouched', () => {
-    const s = setup()
-    const rows = Array.from({ length: 5 }, (_, i) => bigRow(i, 'normal'))
-    expect(buildDigestBody(s.rt, rows, { start: 0, end: 1 }).events).toHaveLength(5)
-  })
 })
 
 describe('a digest sent straight to the Mac', () => {

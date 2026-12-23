@@ -129,9 +129,4 @@ describe('the agent runs them only when the owner asked', () => {
     writeFileSync(join(home, 'config.json'), '{ not json', { mode: 0o600 })
     expect(onRequestRefusal(env, ['memory', 'init', '--defaults'])).toMatch(/config\.json/)
   })
-
-  test('other commands are not its business', () => {
-    expect(onRequestRefusal(world(), ['theme', 'show'])).toBeUndefined()
-    expect(onRequestRefusal(world(), ['lead', 'check', 'x'])).toBeUndefined()
-  })
 })

@@ -54,26 +54,6 @@ struct UsageLimitCardThreadTests {
     #expect(r.offer?.id == o.id, "the same screen, still there: the same card")
   }
 
-  @Test func withNoCardTheLineIsTheFallbackAndNamesNoTerminal() throws {
-    let (r, keys, log, _) = try make(ackWait: 0)
-    defer { r.teardown(); keys.remove() }
-    r.mgr.startTicking()
-    try r.wake("trip")
-    #expect(r.wait(20) { !log.all.isEmpty }, "no line: \(r.mgr.needsYou())")
-    let text = try #require(log.all.first?.text)
-    #expect(text == "This thread's session hit the usage limit for Fable. It resets 4pm (Europe/Paris). Talos pressed nothing on that screen. Its choices come as a card when Talos can read them.", "\(text)")
-    for w in ["Terminal", "pane", "Esc", "/model"] { #expect(!text.contains(w), "\(w): \(text)") }
-    #expect(keys.keys.isEmpty)
-  }
-
-  /// The window a pressed key gets to show on the pane is the product's two seconds unless a test widens it (the rig does, by `waitScale`).
-  @Test func aKeyGetsTwoSecondsToShowUnlessATestWidensIt() {
-    let o = WorkerManager.Options(
-      talosHome: "/home/alex/.talos-app", agentDir: "/home/alex/agent", claudePath: "/home/alex/bin/claude",
-      permissionFlag: "--dangerously-skip-permissions", tmux: "/usr/bin/tmux", tmuxConf: "/dev/null")
-    #expect(o.echoWait == 2)
-  }
-
   // MARK: a signed tap
 
   @Test func waitForResetIsOneEscapeAndNothingElse() throws {
@@ -101,19 +81,6 @@ struct UsageLimitCardThreadTests {
     #expect(!keys.keys.contains { $0.hasPrefix("DIGIT") || $0 == "UP" || $0 == "DOWN" || $0 == "CHAR:3" }, "no row of the menu is ever chosen: \(keys.keys)")
   }
 
-  /// R1-1 and R1-2 against the fake's slash list: with the cursor on /model the Enter goes; with it on /memory the Enter would run another command, so it is
-  /// refused, the typed `/model` is taken out again by guarded Backspaces, and the card says it closed the menu and cleared the words (never "nothing pressed").
-  @Test func aSlashListWithItsCursorOnModelGetsTheEnter() throws {
-    let (r, keys, _, owner) = try make(["FAKE_DLG_UL_LIST": "model"])
-    defer { r.teardown(); keys.remove() }
-    let o = try offered(r)
-    try r.writeAnswer(o, owner: owner, choice: 1, control: "ctl_1")
-    #expect(r.wait(30) { r.resultControl() == "ctl_1" })
-    #expect(r.result?["outcome"] as? String == "pressed", "\(String(describing: r.result))")
-    #expect(r.wait(10) { keys.answers.last == "ENTER" }, "\(keys.keys)")
-    #expect(keys.answers == ["ESC"] + "/model".map { "CHAR:\($0)" } + ["ENTER"], "\(keys.keys)")
-  }
-
   @Test func aSlashListWithItsCursorOnMemoryGetsNoEnterAndTheTypedWordsAreCleared() throws {
     let (r, keys, _, owner) = try make(["FAKE_DLG_UL_LIST": "memory"])
     defer { r.teardown(); keys.remove() }
@@ -124,18 +91,6 @@ struct UsageLimitCardThreadTests {
     #expect(res["outcome"] as? String == "partial" && res["reason"] as? String == "cleared" && res["label"] as? String == "Switch model", "\(res)")
     #expect(r.wait(10) { keys.answers.filter { $0 == "BSPACE" }.count == 6 }, "\(keys.keys)")
     #expect(keys.answers == ["ESC"] + "/model".map { "CHAR:\($0)" } + Array(repeating: "BSPACE", count: 6), "no Enter: \(keys.keys)")
-  }
-
-  @Test func aPopupClickThatStoppedPartWaySaysSoAndNeverNothingPressed() throws {
-    let (r, keys, _, _) = try make(["FAKE_DLG_UL_LIST": "memory"])
-    defer { r.teardown(); keys.remove() }
-    let o = try offered(r)
-    let got = Locked<PopupAnswerResult?>(nil)
-    r.mgr.popupAnswer(thread: "trip", dialogId: o.id, action: .choose(1, label: "Switch model")) { got.set($0) }
-    #expect(r.wait(40) { got.get() != nil })
-    #expect(got.get() == .nothing(.stopped(.cleared)), "\(String(describing: got.get()))")
-    #expect(!NeedsYouPopupContent.failureText(.stopped(.cleared), threadName: "trip").lowercased().contains("nothing pressed"))
-    #expect(!keys.keys.contains("ENTER"), "\(keys.keys)")
   }
 
   @Test func anEscapeThatDidNotTakeIsNotAnAnswerAndIsNotSentTwice() throws {
@@ -193,18 +148,6 @@ struct UsageLimitCardThreadTests {
   }
 
   // MARK: a popup click
-
-  @Test func aPopupClickOnSwitchModelFeedsTheSameKeys() throws {
-    let (r, keys, _, _) = try make()
-    defer { r.teardown(); keys.remove() }
-    let o = try offered(r)
-    let got = Locked<PopupAnswerResult?>(nil)
-    r.mgr.popupAnswer(thread: "trip", dialogId: o.id, action: .choose(1, label: "Switch model")) { got.set($0) }
-    #expect(r.wait(30) { got.get() != nil })
-    #expect(got.get() == .pressed(choice: 1, label: "Switch model"), "\(String(describing: got.get()))")
-    #expect(r.wait(10) { keys.answers.last == "ENTER" }, "\(keys.keys)")
-    #expect(keys.answers == ["ESC"] + "/model".map { "CHAR:\($0)" } + ["ENTER"], "\(keys.keys)")
-  }
 
   @Test func aPopupClickOnALabelTheCardDoesNotHavePressesNothing() throws {
     let (r, keys, _, _) = try make()

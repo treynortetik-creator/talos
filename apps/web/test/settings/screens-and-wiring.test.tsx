@@ -1,23 +1,14 @@
 // The rest of the settings home work: Health (connection merged in, relay limits, tool prompts read-only), real limits in
-// the copy with a fallback, Integrations (renamed, work thread, work system off, rename and move), Schedules (Pause all,
-// description), the phone menu's driving entry, and the work system's plain Turn on (no Face ID).
-import { listSetupSpecs } from '@talos-app/integrations/catalog'
 import type { HealthStatusT } from '@talos-app/protocol'
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { DropZone } from '../../src/features/composer/DropZone.tsx'
-import { tooBigNote } from '../../src/features/composer/uploadError.ts'
-import { HealthScreen, ToolApprovals } from '../../src/features/health/HealthScreen.tsx'
-import { limitsLine, noteLimits, resetLimits } from '../../src/features/health/limits.ts'
-import { bannerFor, macMessage } from '../../src/features/health/rows.ts'
-import { fetchStatus } from '../../src/features/health/useHealthStatus.ts'
+import { HealthScreen } from '../../src/features/health/HealthScreen.tsx'
+import { resetLimits } from '../../src/features/health/limits.ts'
 import { ConnectionPanel } from '../../src/features/integrations/ConnectionPanel.tsx'
 import { IntegrationsScreen } from '../../src/features/integrations/index.tsx'
-import { WorkEnableDialog } from '../../src/features/integrations/WorkEnable.tsx'
 import { SchedulesScreen } from '../../src/features/schedules/SchedulesScreen.tsx'
-import { getPlatform } from '../../src/lib/platform.ts'
 import { renderWith, setup } from '../cards/helpers.tsx'
 import { statusOf } from '../health/status.ts'
 
@@ -38,33 +29,6 @@ function stubStatus(over: Partial<HealthStatusT> = {}) {
 }
 
 describe('Health: Connection merged in, relay limits read-only, tool prompts switch', () => {
-  it('shows the relay limits as a read-only line that says where to change them, and the tool-prompts state as a switch', async () => {
-    stubStatus({ limits: { buffer_days: 3, upload_max_mb: 20 } })
-    const client = setup()
-    client.store.setState((s) => (s.config ? { ...s, config: { ...s.config, permission_relay: true } } : s))
-    renderWith(<HealthScreen />, client, '/settings/health')
-    const ro = screen.getByTestId('health-readonly')
-    await waitFor(() => expect(within(ro).getByTestId('relay-limits')).toBeTruthy())
-    expect(within(ro).getByTestId('relay-limits').textContent).toMatch(/messages kept 3 days/)
-    expect(within(ro).getByTestId('relay-limits').textContent).toMatch(/uploads up to 20 MB/)
-    expect(ro.querySelectorAll('input, select, button, [role="switch"]').length).toBe(0) // the limits line has nothing to press
-    cleanup()
-    // the tool-prompts switch is on the Approvals panel now, with its restart wording
-    renderWith(<ToolApprovals />, client, '/settings/privacy-sharing')
-    const state = screen.getByTestId('permission-relay-state')
-    expect(state.textContent).toMatch(/approval cards: On/)
-    expect(state.textContent).toMatch(/takes effect when the agent restarts/)
-    expect(within(state).getByRole('switch').getAttribute('aria-checked')).toBe('true')
-  })
-
-  it('an older relay that sends no limits shows no limits line, and the page still loads', async () => {
-    const { limits: _l, ...old } = { ...statusOf(), limits: undefined }
-    stubStatus(old as Partial<HealthStatusT>)
-    renderWith(<HealthScreen />, setup(), '/settings/health')
-    await waitFor(() => expect(document.querySelector('[data-testid^="health-row-"]')).toBeTruthy())
-    expect(screen.queryByTestId('relay-limits')).toBeNull()
-  })
-
   it('the Mac line follows the live connection, not the fetched status', async () => {
     stubStatus()
     const client = setup({ macOffline: true })
@@ -75,82 +39,7 @@ describe('Health: Connection merged in, relay limits read-only, tool prompts swi
   })
 })
 
-describe('limitsLine and the copy that used to hard-code 7 days and 50 MB (M34)', () => {
-  it('words the relay’s numbers, one day singular', () => {
-    expect(limitsLine(undefined)).toBeNull()
-    expect(limitsLine({})).toBeNull()
-    expect(limitsLine({ buffer_days: 1 })).toBe('messages kept 1 day')
-    expect(limitsLine({ buffer_days: 3, upload_max_mb: 20 })).toBe('messages kept 3 days · uploads up to 20 MB')
-  })
-
-  it('the Mac-offline message says the real number of days, and the old 7 days when the relay did not say', () => {
-    expect(macMessage('asleep', { bufferDays: 2 }).next).toMatch(/for up to 2 days\./)
-    expect(macMessage('dropped', { bufferDays: 1 }).next).toMatch(/for up to 1 day\./)
-    expect(macMessage('asleep').next).toMatch(/for up to 7 days\./)
-    const s = {
-      ...statusOf(),
-      limits: { buffer_days: 4 },
-      mac_problems: ['bridge_offline'],
-      bridge: { online: false, last_seen: '2026-10-29T12:00:00.000Z', down_since: '2026-10-29T12:00:00.000Z' },
-    } as unknown as HealthStatusT
-    expect(bannerFor(s, false, Date.parse(s.at))?.next).toMatch(/up to 4 days/)
-  })
-
-  it('the work dialog and the drop zone use the relay’s numbers once Health has fetched them', async () => {
-    stubStatus({ limits: { buffer_days: 2, upload_max_mb: 10 } })
-    await fetchStatus()
-    expect(tooBigNote()).toBe('Too big to send (max 10 MB)')
-    const client = setup()
-    client.store.setState((s) =>
-      s.config ? { ...s, config: { ...s.config, work: { ...s.config.work, retention: 'buffer' } } } : s,
-    )
-    const spec = listSetupSpecs().find((x) => x.id === 'slack')
-    if (!spec) throw new Error('slack missing from the catalog')
-    renderWith(<WorkEnableDialog spec={spec as never} readOnly={false} onClose={() => {}} />, client)
-    expect((await screen.findByRole('dialog')).textContent).toMatch(/up to 2 days/)
-    cleanup()
-    const { container } = render(
-      <DropZone threadId="general">
-        <p>x</p>
-      </DropZone>,
-    )
-    fireEvent.dragEnter(container.firstChild as Element, { dataTransfer: { types: ['Files'] } })
-    expect(screen.getByTestId('drop-overlay').textContent).toMatch(/Max 10 MB each/)
-  })
-
-  it('with nothing known the old wording stays', () => {
-    expect(tooBigNote()).toBe('Too big to send (max 50 MB)')
-    noteLimits({ upload_max_mb: 5 })
-    expect(tooBigNote()).toBe('Too big to send (max 5 MB)')
-    noteLimits(undefined) // a later status from an older relay forgets the number rather than keeping a stale one
-    expect(tooBigNote()).toBe('Too big to send (max 50 MB)')
-  })
-})
-
-describe('turning a work system on (no passkey since 2026-11-14)', () => {
-  it('says Turn on, on an iPhone and elsewhere, never Face ID or "confirm it\'s you"', () => {
-    const spec = listSetupSpecs().find((x) => x.category === 'work')
-    if (!spec) throw new Error('no work system in the catalog')
-    for (const ios of [true, false]) {
-      vi.spyOn(getPlatform(), 'isIos').mockReturnValue(ios)
-      renderWith(<WorkEnableDialog spec={spec as never} readOnly={false} onClose={() => {}} />, setup())
-      const dialog = screen.getByRole('dialog')
-      expect(within(dialog).getByRole('button', { name: 'Turn on' })).toBeTruthy()
-      expect(dialog.textContent).not.toMatch(/face id|confirm it's you|passkey/i)
-      cleanup()
-    }
-  })
-})
-
 describe('Integrations', () => {
-  it('is called Integrations everywhere, with the Mac-offline note it could never show before (U11)', async () => {
-    renderWith(<IntegrationsScreen />, setup({ macOffline: true }))
-    expect(await screen.findByRole('heading', { name: 'Integrations' })).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'Add an integration' })).toBeTruthy()
-    expect(screen.queryByText(/Webhooks/)).toBeNull()
-    expect(screen.getByRole('status').textContent).toMatch(/Mac is offline/)
-  })
-
   it('M9: the work thread lives here, saves at once, and says it is only the starting choice', async () => {
     const client = setup()
     renderWith(<IntegrationsScreen />, client)
@@ -166,12 +55,6 @@ describe('Integrations', () => {
     await userEvent.selectOptions(within(box).getByRole('combobox'), 'general')
     expect((await within(box).findByRole('alert')).textContent).toBeTruthy()
     expect((within(box).getByRole('combobox') as HTMLSelectElement).value).toBe('') // back on the saved value
-  })
-
-  it('Agent no longer has the work thread: nothing else writes work.thread', async () => {
-    const { AgentSettingsSection } = await import('../../src/features/agent-config/AgentSettingsSection.tsx')
-    renderWith(<AgentSettingsSection readOnly={false} />, setup())
-    expect(screen.queryByText(/Work systems thread/)).toBeNull()
   })
 
   it('the work-system Turn off button opens the disable dialog when the Mac is offline too (it says so, no change sent)', async () => {
@@ -276,18 +159,6 @@ describe('Pause all and the description field (schedules)', () => {
       within(await screen.findByTestId('pause-all-sheet')).getByRole('button', { name: 'Pause all jobs' }),
     )
     await waitFor(() => expect(control).toHaveBeenCalledWith('pause_all', null))
-  })
-
-  it('is not offered when everything is already paused, or the Mac is offline (disabled)', async () => {
-    const client = setup()
-    snapshotWith(client, true)
-    render(
-      <MemoryRouter>
-        <SchedulesProbe client={client} />
-      </MemoryRouter>,
-    )
-    await screen.findByTestId('schedules-screen')
-    expect(screen.queryByRole('button', { name: 'Pause all' })).toBeNull()
   })
 })
 

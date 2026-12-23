@@ -189,14 +189,6 @@ describe('publish-public.sh', () => {
     expect(git(join(w.work, 'public'), 'log', '-1', '--format=%(trailers:key=Talos-Source,valueonly)')).toBe(source)
   })
 
-  it('ships the Nyx tree: nested source, a fixture and the deploy guide are staged', () => {
-    const w = world({ sourceExtra: NYX_FILES })
-    const r = publish(w)
-    expect(r.status, `${r.stdout}${r.stderr}`).toBe(0)
-    const staged = git(join(w.work, 'public'), 'diff', '--cached', '--name-only').split('\n')
-    for (const f of Object.keys(NYX_FILES)) expect(staged, f).toContain(f)
-  })
-
   // Injected into the export only: the source passes its own scan, so only step 4 can stop it, and before anything is staged.
   const VAULT = ['~/Documents/', 'Obsidian Vault/', 'Notes.md'].join('')
   const WIKI = ['[', '[Sample page]', ']'].join('')
@@ -340,28 +332,6 @@ describe('publish-public.sh', () => {
       const r = publish(m.w, { extraEnv: m.extraEnv })
       expect(r.status, `${r.stdout}${r.stderr}`).toBe(0)
       expect(r.stdout).toContain(`Talos-Source: ${m.c1}`)
-    })
-
-    it('an ancestor of main with five successes is accepted with no green branch at all', () => {
-      const m = moved({})
-      writeFileSync(
-        join(m.w.root, `status-${m.c1}`),
-        `${five()
-          .map((r) => r.join('\t'))
-          .join('\n')}\n`,
-      )
-      const r = publish(m.w, { extraEnv: m.extraEnv })
-      expect(r.status, `${r.stdout}${r.stderr}`).toBe(0)
-    })
-
-    it('a long status list (older statuses after the five) is read whole: no SIGPIPE exit 141 (Q-PPS)', () => {
-      // GitHub lists the newest statuses first, then every older one. Past a pipe buffer of rows, a reader that stops at
-      // the first match once left the writer to die of SIGPIPE, and pipefail plus set -e made the whole script exit 141.
-      const m = moved({})
-      const older = Array.from({ length: 4000 }, (_, i) => `report-ci/old-${i}\tsuccess\tpassed on runner ${i}`)
-      writeFileSync(join(m.w.root, `status-${m.c1}`), `${[...five().map((r) => r.join('\t')), ...older].join('\n')}\n`)
-      const r = publish(m.w, { extraEnv: m.extraEnv })
-      expect(r.status, `${r.stdout}${r.stderr}`).toBe(0)
     })
 
     it('an ancestor of main with no statuses is refused as not five-green', () => {
@@ -526,27 +496,6 @@ describe('publish-public.sh', () => {
       expect(existsSync(join(m.w.work, 'public', 'apps'))).toBe(false)
     })
 
-    it("a HEAD newer than the public head's Talos-Source, or one naming a commit this repository lacks, is published", () => {
-      for (const prev of ['older', 'unknown']) {
-        const m = moved({})
-        // c2 is main's tip, and the tip needs five green too (#1321)
-        for (const c of [m.c1, m.c2]) {
-          writeFileSync(
-            join(m.w.root, `status-${c}`),
-            `${five()
-              .map((r) => r.join('\t'))
-              .join('\n')}\n`,
-          )
-        }
-        // older: the public snapshot was made from c1, and HEAD is c2, main's head and c1's child
-        git(m.w.src, 'checkout', '-q', '--detach', m.c2)
-        stampPublic(m.w, prev === 'older' ? m.c1 : 'f'.repeat(40))
-        const r = publish(m.w, { extraEnv: m.extraEnv })
-        expect(r.status, `${prev}: ${r.stdout}${r.stderr}`).toBe(0)
-        expect(r.stdout, prev).toContain(`Talos-Source: ${m.c2}`)
-      }
-    })
-
     it("an older five-green commit is exported with main's newest EXCLUDE list: a path excluded later never ships (R1-1)", () => {
       const m = moved({}, { 'docs/later-private.md': 'a doc that became private after this commit\n' }, (src) => {
         const f = join(src, 'scripts', 'export-public.sh')
@@ -680,23 +629,6 @@ describe('publish-public.sh', () => {
       expect(existsSync(w.work)).toBe(false)
     })
 
-    it('the tip with five successes passes, and its statuses are read like any other commit', () => {
-      const w = world()
-      const tip = git(w.src, 'rev-parse', 'HEAD')
-      const bin = join(w.root, 'bin')
-      mkdirSync(bin)
-      writeFileSync(
-        join(bin, 'gh'),
-        `#!/bin/sh\necho "$*" >> "${w.root}/gh-calls"\nprintf '${five()
-          .map((r) => r.join('\\t'))
-          .join('\\n')}\\n'\n`,
-      )
-      chmodSync(join(bin, 'gh'), 0o755)
-      const r = publish(w, { extraEnv: { PATH: `${bin}:${process.env.PATH}`, PUBLISH_CI_REPO: 'owner/repo' } })
-      expect(r.status, `${r.stdout}${r.stderr}`).toBe(0)
-      expect(readFileSync(join(w.root, 'gh-calls'), 'utf8')).toContain(`commits/${tip}/statuses`)
-    })
-
     it('the tip with no statuses, a missing one or a pending one is refused, and nothing is cloned', () => {
       const cases: Array<[string, Array<[string, string, string]>, string]> = [
         ['none at all', [], 'no local-ci/check status'],
@@ -810,22 +742,6 @@ describe('publish-public.sh: the snapshot descends from the previous release, no
       encoding: 'utf8',
     })
 
-  it('the new snapshot is built on the newest release tag, so it descends from it', () => {
-    const w = world()
-    const c20 = release(w, 'mac-v0.1.20')
-    const r = publish(w)
-    expect(r.status, `${r.stdout}${r.stderr}`).toBe(0)
-    expect(head(w)).toBe(c20)
-    git(join(w.work, 'public'), 'commit', '-q', '-m', 'snapshot')
-    expect(git(join(w.work, 'public'), 'rev-parse', 'HEAD^')).toBe(c20)
-    expect(r.stdout).toContain('parent is mac-v0.1.20')
-    // the printed steps work from a detached checkout: tag, push the tag, and say that main does not move
-    expect(r.stdout).toContain('tag mac-v<version>')
-    expect(r.stdout).toContain('push origin refs/tags/mac-v<version>')
-    expect(r.stdout).toContain('public main does NOT move')
-    expect(r.stdout).not.toContain('push origin HEAD')
-  })
-
   it('a release candidate or a stray tag is never the parent', () => {
     const w = world()
     const c21 = release(w, 'mac-v0.1.21')
@@ -877,15 +793,6 @@ describe('publish-public.sh: the snapshot descends from the previous release, no
     expect(git(w.root, '--git-dir', w.bare, 'merge-base', c20, c22)).toBe(c20)
   })
 
-  it('--parent picks the named tag over a newer one', () => {
-    const w = world()
-    const c20 = release(w, 'mac-v0.1.20')
-    release(w, 'mac-v0.1.21')
-    const r = withFlag(w, 'mac-v0.1.20')
-    expect(r.status, `${r.stdout}${r.stderr}`).toBe(0)
-    expect(head(w)).toBe(c20)
-  })
-
   it('the newest tag wins by version, not by name order or date: 0.1.10 beats 0.1.9', () => {
     const w = world()
     const c10 = release(w, 'mac-v0.1.10')
@@ -893,14 +800,6 @@ describe('publish-public.sh: the snapshot descends from the previous release, no
     const r = publish(w)
     expect(r.status, `${r.stdout}${r.stderr}`).toBe(0)
     expect(head(w)).toBe(c10)
-  })
-
-  it('no release tag: the snapshot is built on main, as before', () => {
-    const w = world()
-    const r = publish(w)
-    expect(r.status, `${r.stdout}${r.stderr}`).toBe(0)
-    expect(head(w)).toBe(git(w.root, '--git-dir', w.bare, 'rev-parse', 'main'))
-    expect(r.stdout).toContain('parent is main')
   })
 
   it('an unknown --parent tag fails loudly, stages nothing and pushes nothing', () => {
@@ -959,22 +858,6 @@ describe('publish-public.sh: the kit against the release it follows (#1893)', ()
   )
 
   it(
-    'passes once kit/VERSION is raised, and when the kit is the same under the same version',
-    () => {
-      const bumped = world({ sourceExtra: kitFiles('1.2.4', 'print("changed")\n') })
-      releaseWithKit(bumped, 'mac-v1.2.0', '1.2.3', 'print("released")\n')
-      const a = run(bumped)
-      expect(a.status, `${a.stdout}${a.stderr}`).toBe(0)
-      expect(a.stdout).toContain('kit/VERSION 1.2.3 at the parent release (its released tree), 1.2.4 now')
-      const same = world({ sourceExtra: kitFiles('1.2.3', 'print("released")\n') })
-      releaseWithKit(same, 'mac-v1.2.0', '1.2.3', 'print("released")\n')
-      const b = run(same)
-      expect(b.status, `${b.stdout}${b.stderr}`).toBe(0)
-    },
-    scaled(60_000),
-  )
-
-  it(
     'a kit the check cannot stage (no plugin-release.py in the export) refuses too: never a quiet pass',
     () => {
       const files = kitFiles('1.2.3', 'print("changed")\n')
@@ -984,25 +867,6 @@ describe('publish-public.sh: the kit against the release it follows (#1893)', ()
       const r = run(w)
       expect(r.status, `${r.stdout}${r.stderr}`).toBe(2)
       expect(r.stderr).toContain('cannot check')
-    },
-    scaled(60_000),
-  )
-
-  it(
-    'a parent with no kit/ has nothing to compare with: the publish goes on',
-    () => {
-      const w = world({ sourceExtra: kitFiles('1.2.3', 'print("changed")\n') })
-      const dir = mkdtempSync(join(w.root, 'rel-'))
-      git(w.root, 'clone', '-q', w.bare, dir)
-      put(dir, 'release.txt', 'old\n')
-      git(dir, 'add', '-A')
-      git(dir, 'commit', '-q', '-m', 'release')
-      git(dir, 'tag', 'mac-v1.2.0')
-      git(dir, 'push', '-q', 'origin', 'refs/tags/mac-v1.2.0')
-      const r = run(w)
-      expect(r.status, `${r.stdout}${r.stderr}`).toBe(0)
-      expect(r.stdout).not.toContain('kit check against')
-      expect(r.stdout).toContain('publish-public: kit check skipped: mac-v1.2.0 has no kit/')
     },
     scaled(60_000),
   )

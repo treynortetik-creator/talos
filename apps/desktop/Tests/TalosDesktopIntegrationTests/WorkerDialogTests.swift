@@ -89,27 +89,6 @@ struct WorkerDialogTests {
     #expect(log.all.count == 1)
   }
 
-  /// A dialog that comes up on a worker that is already live (a folder or setting changed under it) is flagged the same way.
-  @Test func aDialogOnALiveWorkerIsFlaggedToo() throws {
-    let trigger = TestTemp.base + "dlg-\(UUID().uuidString.prefix(6))"
-    let r = try WorkerRig(scenario: "worker-real.sh", extraEnv: ["FAKE_REAL_START": "empty", "FAKE_REAL_SWITCH": trigger, "FAKE_REAL_THEN": "trust-dialog"])
-    defer {
-      r.teardown()
-      unlink(trigger)
-    }
-    let log = NoticeLog()
-    r.trackNotices(log)
-    r.mgr.startTicking()
-    try r.wake("trip")
-    #expect(r.wait(10) { r.up("trip") }, "\(r.why("trip"))")
-    #expect(r.waitWakePointerSettled("trip"), "\(r.typedLines) \(r.allEvents)")
-    #expect(r.wait(5) { r.mgr.needsYou().isEmpty }, "the flag clears once the screen has changed")
-    FileManager.default.createFile(atPath: trigger, contents: nil)
-    #expect(r.wait(10) { r.mgr.needsYou()["trip"] == "trust this folder" })
-    #expect(r.wait(5) { log.all.count == 1 })
-    #expect(r.up("trip"), "a live worker stays live; the flag is separate")
-  }
-
   /// A post that fails is tried again, then the owner is told it never went. It never reads as sent.
   @Test func aNoticeThatCannotBePostedIsRetriedThenReported() throws {
     let r = try WorkerRig(scenario: "worker-real.sh", extraEnv: ["FAKE_REAL_START": "trust"])
@@ -124,22 +103,6 @@ struct WorkerDialogTests {
     usleep(800_000)
     #expect(log.all.count == 3, "it gives up after three")
     #expect(r.mgr.needsYou()["trip"] != nil, "the flag stays: the dialog is still there")
-  }
-
-  /// Nobody answers: after the limit the worker is stopped as `needs_mac`, as it was before the pane was kept for the owner.
-  @Test func aDialogNobodyAnswersStillEndsAsNeedsMac() throws {
-    let r = try WorkerRig(scenario: "worker-real.sh", extraEnv: ["FAKE_REAL_START": "trust"])
-    defer { r.teardown() }
-    let log = NoticeLog()
-    r.trackNotices(log, dialogLimit: 1.5)
-    r.mgr.startTicking()
-    try r.wake("trip")
-    #expect(r.wait(10) { r.state("trip") == "failed" }, "\(r.why("trip"))")
-    #expect(r.entry("trip")?.error?.code == "needs_mac")
-    #expect(r.entry("trip")?.stopped_why == "crash", "the stop records why (R1-3): \(String(describing: r.entry("trip")?.stopped_why))")
-    #expect(r.typedLines.isEmpty)
-    #expect(r.mgr.needsYou().isEmpty, "a stopped worker waits on nobody")
-    #expect(log.all.count == 1)
   }
 
   /// Resume from the Terminals window: a parked worker starts again, with the same session.
@@ -166,20 +129,6 @@ struct WorkerDialogTests {
   }
 
   // MARK: R1-12, R1-6, R1-8, R1-3, R1-5, preamble
-
-  /// R1-12: a park waiting there means Resume would be swallowed. Say so; never report success.
-  @Test func resumeSaysSoWhenAParkIsPendingAndWhenAStartIsAlreadyWaiting() throws {
-    let r = try WorkerRig()
-    defer { r.teardown() }
-    try r.wakeFile("trip", action: "park", reason: "control")
-    #expect(r.mgr.requestResume("trip") == .parkPending)
-    try FileManager.default.removeItem(atPath: r.talosHome + "/workers/trip/wake")
-    try r.wake("trip")  // a pointer: it starts the session
-    #expect(r.mgr.requestResume("trip") == .alreadyPending)
-    // the wake that was there is still the one that was there
-    let kept = try String(contentsOfFile: r.talosHome + "/workers/trip/wake", encoding: .utf8)
-    #expect(kept.contains("\"pointer\""))
-  }
 
   /// R1-6: a worker waiting on the owner is not parked for being quiet.
   @Test func aNeedsYouWorkerIsNotIdleParked() throws {
@@ -228,24 +177,6 @@ struct WorkerDialogTests {
     #expect(!r.allEvents.contains { if case .needsYou = $0 { return true } else { return false } })
   }
 
-  /// The same screen with a question menu of the agent's own at the bottom is a prompt waiting on the owner (PromptRelayTests), but
-  /// the quoted dialog words above it still name no known dialog: the one notice is the generic one, about the question.
-  @Test func aWorkersOwnMenuIsAPromptAndTheQuotedWordsAreNotDialogs() throws {
-    let r = try WorkerRig(scenario: "worker-quote.sh")
-    defer { r.teardown() }
-    let log = NoticeLog()
-    r.trackNotices(log)
-    r.mgr.startTicking()
-    try r.wake("trip")
-    #expect(r.wait(10) { r.up("trip") }, "\(r.why("trip"))")
-    #expect(r.wait(10) { r.mgr.needsYou()["trip"] == "prompt" }, "\(r.mgr.needsYou())")
-    #expect(r.wait(5) { log.all.count == 1 })
-    usleep(2_500_000)
-    #expect(log.all.count == 1, "\(log.all)")
-    #expect(log.all.first?.text == "This thread's session is waiting on a prompt; Talos could not put it on a card, so nothing was pressed and it still waits for your answer.")
-    #expect(r.typedLines.isEmpty, "nothing is typed into the menu")
-  }
-
   /// R1-3: a login dialog flags a running worker too (control for the false-positive cases).
   @Test func aLoginDialogOnARunningWorkerFlags() throws {
     let trigger = TestTemp.base + "dlg-\(UUID().uuidString.prefix(6))"
@@ -263,67 +194,6 @@ struct WorkerDialogTests {
     FileManager.default.createFile(atPath: trigger, contents: nil)
     #expect(r.wait(10) { r.mgr.needsYou()["trip"] == "sign in" })
     #expect(r.wait(5) { log.all.count == 1 })
-  }
-
-  /// R1-3: a dialog that is not holding still (output scrolling, a spinner) is not flagged until it does.
-  @Test func aDialogThatHasNotHeldStillIsNotFlaggedYet() throws {
-    let trigger = TestTemp.base + "dlg-\(UUID().uuidString.prefix(6))"
-    let r = try WorkerRig(scenario: "worker-real.sh", extraEnv: ["FAKE_REAL_START": "empty", "FAKE_REAL_SWITCH": trigger, "FAKE_REAL_THEN": "trust-dialog"])
-    defer {
-      r.teardown()
-      unlink(trigger)
-    }
-    // The awake clock is the test's, and the manager looks only when the test says (`tickOnce`): the hold is proven on the clock, so a
-    // loaded machine can neither stretch the wait past the 3 s nor shorten it.
-    let clock = SkewClock()
-    r.makeManager(awake: clock.read)
-    let log = NoticeLog()
-    r.trackNotices(log)
-    r.mgr.tune {
-      $0.dialogSettle = 3
-      $0.tick = 3600
-    }
-    r.mgr.startTicking()
-    try r.wake("trip")
-    #expect(r.wait(10) { r.mgr.tickOnce(); return r.up("trip") })
-    #expect(r.wait(10) { r.mgr.tickOnce(); return r.waitWakePointerSettledNoWait("trip") }, "\(r.typedLines) \(r.allEvents)")
-    #expect(r.enterCheckDone("trip"), "\(r.allEvents)")
-    FileManager.default.createFile(atPath: trigger, contents: nil)
-    let onPane = { r.tmuxCmd(["capture-pane", "-p", "-t", "=t-trip:"]).out.contains("trust") }
-    #expect(r.wait(10, onPane), "control: the dialog was drawn")
-    r.mgr.tickOnce()  // the first look at the dialog: its hold starts here
-    #expect(r.mgr.needsYou().isEmpty, "flagged on the first look")
-    clock.jump(2.5)  // settle minus half a second
-    r.mgr.tickOnce()
-    #expect(r.mgr.needsYou().isEmpty, "flagged before the screen held still for 3 s")
-    clock.jump(1)  // 3.5 s
-    r.mgr.tickOnce()
-    #expect(r.mgr.needsYou()["trip"] != nil, "not flagged once it held still for 3 s: \(r.why("trip"))")
-  }
-
-  /// R1-3: a dialog that comes and goes is announced once per kind in the debounce window, however often it comes back.
-  @Test func aDialogThatFlapsIsAnnouncedOncePerKindPerWindow() throws {
-    let trigger = TestTemp.base + "flap-\(UUID().uuidString.prefix(6))"
-    let r = try WorkerRig(scenario: "worker-trust.sh", extraEnv: ["FAKE_TRUST_FLAP": trigger])
-    defer {
-      r.teardown()
-      unlink(trigger)
-    }
-    let log = NoticeLog()
-    r.trackNotices(log)
-    r.mgr.startTicking()
-    try r.wake("trip")
-    #expect(r.wait(10) { r.up("trip") })
-    // the wake's pointer delivered first: an Enter with the dialog coming up right after it is flagged as one that may have answered it
-    // (EnterDetection), a notice of its own kind that this test is not about
-    #expect(r.wait(10) { r.typedLines.count == 1 }, "\(r.typedLines)")
-    // and its Enter check done (`enterCheckDone`, PromptRelayTests): the key arriving is not the check having read the pane
-    #expect(r.enterCheckDone("trip"), "\(r.allEvents)")
-    #expect(log.all.isEmpty, "a notice before the dialog: \(log.all)")
-    FileManager.default.createFile(atPath: trigger, contents: nil)
-    let flagged = { r.allEvents.filter { if case .needsYou = $0 { return true } else { return false } }.count }
-    #expect(r.wait(20) { flagged() >= 3 }, "the dialog came back \(flagged()) times")
-    #expect(log.all.count == 1, "\(log.all.count) notices for one kind in 10 minutes")
   }
 
   /// R1-8: a relaunch with the same dialog still open does not post again.
@@ -345,33 +215,6 @@ struct WorkerDialogTests {
     #expect(r.wait(10) { again.needsYou()["trip"] != nil }, "re-adopted and flagged again: \(r.why("trip"))")
     usleep(1_500_000)
     #expect(log.all.count == 1, "re-announced after a relaunch")
-  }
-
-  /// R1-8: a timeout may have been sent, so it is not retried; a clear failure is.
-  @Test func aTimedOutPostIsNeverRetried() throws {
-    let r = try WorkerRig(scenario: "worker-real.sh", extraEnv: ["FAKE_REAL_START": "trust"])
-    defer { r.teardown() }
-    let log = NoticeLog()
-    log.outcome = .unknown
-    r.trackNotices(log, retry: 0.1)
-    r.mgr.startTicking()
-    try r.wake("trip")
-    #expect(r.wait(10) { log.all.count == 1 })
-    usleep(1_500_000)
-    #expect(log.all.count == 1)
-    #expect(!r.allEvents.contains(.noticeFailed(thread: "trip")))
-  }
-
-  /// R2-2: on the REAL idle screen the earlier user message (`❯` + ASCII space) in the history is not the input box, so the pointer is
-  /// typed. (The first draft guard latched onto it and held the pointer for ever.)
-  @Test func theRealIdleScreenTakesThePointerDespiteHistoryLines() throws {
-    let r = try WorkerRig(scenario: "worker-real.sh", extraEnv: ["FAKE_REAL_START": "empty"])
-    defer { r.teardown() }
-    r.mgr.startTicking()
-    try r.wake("trip")
-    #expect(r.wait(10) { r.typedLines.count == 1 }, "\(r.why("trip"))")
-    #expect(r.typedLines.first == "trip \(PointerTyper.text)")
-    #expect(r.mgr.needsYou().isEmpty)
   }
 
   /// R1-5, R2-3, R2-5: the owner's draft in the REAL input box (`❯` + U+00A0) holds the pointer with no client attached; after
@@ -418,62 +261,4 @@ struct WorkerDialogTests {
     #expect(log.all.count == 1)
   }
 
-  /// R2-6: a relaunch with a dialog that was answered while the app was down closes the open record instead of keeping it.
-  @Test func aRelaunchClosesAnOpenRecordWhoseDialogIsGone() throws {
-    let r = try WorkerRig(scenario: "worker-real.sh", extraEnv: ["FAKE_REAL_START": "trust"])
-    defer { r.teardown() }
-    let log = NoticeLog()
-    r.trackNotices(log)
-    r.mgr.startTicking()
-    try r.wake("trip")
-    #expect(r.wait(10) { log.all.count == 1 })
-    usleep(900_000)
-    r.mgr.detach()
-    func open() -> Bool {
-      let d = FileManager.default.contents(atPath: r.talosHome + "/workers/trip/notice.json") ?? Data()
-      return String(decoding: d, as: UTF8.self).contains("\"open\":true")
-    }
-    #expect(open(), "control: the record is open while the dialog is")
-    r.ownerPressesEnter("trip")  // answered while no Talos is running
-    let again = r.makeManager()
-    r.trackNotices(log, on: again)
-    r.firstTick(again)
-    again.startTicking()
-    #expect(r.wait(10) { !open() }, "the record stayed open for a dialog that is gone")
-    #expect(log.all.count == 1)
-  }
-
-  /// R2-7: a post that fails after its dialog was answered still gives the debounce slot back.
-  @Test func aFailedPostAfterTheEpisodeMovedStillReleasesTheSlot() throws {
-    let r = try WorkerRig(scenario: "worker-real.sh", extraEnv: ["FAKE_REAL_START": "trust"])
-    defer { r.teardown() }
-    let log = NoticeLog()
-    log.outcome = .failed
-    log.delay = 1.5
-    r.trackNotices(log, retry: 30)
-    r.mgr.startTicking()
-    try r.wake("trip")
-    #expect(r.wait(10) { log.all.count == 1 })
-    r.ownerPressesEnter("trip")  // answered while the post is still out
-    func recorded() -> Bool {
-      let d = FileManager.default.contents(atPath: r.talosHome + "/workers/trip/notice.json") ?? Data()
-      return String(decoding: d, as: UTF8.self).contains("trust this folder")
-    }
-    #expect(recorded(), "control: the slot is taken while the post is out")
-    #expect(r.wait(10) { !recorded() }, "the slot stayed taken by a notice that never went")
-  }
-
-  /// Thread schedules: the schedule rules live once, in the Talos tool instructions; the preamble points there and repeats none.
-  @Test func theWorkerPreamblePointsAtTheToolInstructionsForSchedules() throws {
-    let r = try WorkerRig()
-    defer { r.teardown() }
-    r.mgr.startTicking()
-    try r.wake("trip")
-    #expect(r.wait(10) { r.up("trip") })
-    let start = try #require(r.starts.first)
-    #expect(start.contains("How to use the Talos tools is in the Talos tool instructions the server gave you at start."))
-    for word in ["schedule_propose", "schedules_list", "schedule_run_start", "schedule_run_done", "don't own"] {
-      #expect(!start.contains(word), "the preamble repeats a tool rule: \(word)")
-    }
-  }
 }

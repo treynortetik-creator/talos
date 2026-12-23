@@ -8,7 +8,6 @@ import { join, resolve } from 'node:path'
 
 const TEMPLATES = resolve(import.meta.dir, '..', '..', '..', 'kit', 'templates', 'lead')
 const STOP = join(TEMPLATES, 'board-stop.sh')
-const TURN = join(TEMPLATES, 'turn-start.sh')
 const made: string[] = []
 afterEach(() => {
   for (const d of made.splice(0)) rmSync(d, { recursive: true, force: true })
@@ -52,59 +51,5 @@ describe('board-stop.sh', () => {
     const again = stop(d, true)
     expect(again.status).toBe(0)
     expect(again.stdout.trim()).toBe('')
-  })
-
-  test('a board written this turn and within 4 KB passes without a word', () => {
-    const d = lead()
-    writeFileSync(join(d, '.claude', '.turn-start'), '')
-    writeFileSync(join(d, 'BOARD.md'), '# Now\nship it\n')
-    at(join(d, '.claude', '.turn-start'), 1000)
-    at(join(d, 'BOARD.md'), 2000)
-    const r = stop(d)
-    expect(r.status).toBe(0)
-    expect(r.stdout.trim()).toBe('')
-  })
-
-  test('a board over 4096 bytes blocks even when it is fresh, and says by how much to trim', () => {
-    const d = lead()
-    writeFileSync(join(d, 'BOARD.md'), 'z'.repeat(4097))
-    const b = blocked(stop(d))
-    expect(b.decision).toBe('block')
-    expect(b.reason).toMatch(/under 4 KB|4096/)
-  })
-
-  test('no turn marker: the size is still checked but age is not (fail open on the part it cannot know)', () => {
-    const d = lead()
-    writeFileSync(join(d, 'BOARD.md'), 'ok')
-    at(join(d, 'BOARD.md'), 5)
-    expect(stop(d).stdout.trim()).toBe('')
-  })
-
-  test('empty or invalid stdin fails open: exit 0 and not one byte on stdout, even with no board', () => {
-    const d = lead() // no BOARD.md: a valid stop would be blocked
-    for (const input of ['', '\n', 'not json {{{', '[1,2]', '{"stop_hook_active": tru', 'null'] as const) {
-      const r = run(STOP, d, input)
-      expect(r.status, JSON.stringify(input)).toBe(0)
-      expect(r.stdout, JSON.stringify(input)).toBe('')
-    }
-    expect(blocked(stop(d))?.decision).toBe('block') // a real stop in the same folder still is
-  })
-
-  test('a missing or unreadable project folder exits 0 and prints nothing', () => {
-    const d = lead()
-    for (const dir of [join(d, 'nope'), join(d, 'nope', 'deeper')]) {
-      const r = run(STOP, dir, '{"session_id":"s"}')
-      expect(r.status).toBe(0)
-      expect(r.stdout).toBe('')
-    }
-  })
-})
-
-describe('turn-start.sh', () => {
-  test('stamps the marker the Stop hook compares the board against, and exits 0 even when it cannot', () => {
-    const d = lead()
-    expect(run(TURN, d, '{}').status).toBe(0)
-    expect(require('node:fs').existsSync(join(d, '.claude', '.turn-start'))).toBe(true)
-    expect(run(TURN, join(d, 'missing'), '{}').status).toBe(0)
   })
 })

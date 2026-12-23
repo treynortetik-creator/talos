@@ -1,6 +1,6 @@
 // `talos-app schedules`, `schedules adopt` and `schedules notify` (docs/SCHEDULES.md S1.4, S3.7, S7.4). These run at the
 // Mac, in the foreground. They never open the bridge socket (SPEC 4.10) and write nothing in $TALOS_APP_HOME.
-import { safeLine } from '@talos-app/protocol'
+import { safeLine, triggerLines } from '@talos-app/protocol'
 import { Bridge } from '../bridge.ts'
 import type { CliIO } from '../cli.ts'
 import type { BridgeEnv } from '../config.ts'
@@ -8,6 +8,7 @@ import { testGate, untestedLine } from '../heartbeat/tested.ts'
 import { ClosedAdapter } from './closed-adapter.ts'
 import { discover } from './discovery.ts'
 import { listText } from './format.ts'
+import { removedTriggersLine } from './removed-triggers.ts'
 
 class SchedulesCliError extends Error {}
 
@@ -85,8 +86,12 @@ async function adopt(env: BridgeEnv, rawIo: CliIO, all = false) {
       .slice(0, 6)
       .map((l) => safeLine(l))
       .join('\n    ')
+    // the answer below approves these too: a file, a mail or a webhook that starts the job (#2395)
+    const triggers = triggerLines({ list: x?.triggers, count: j.triggers_count }, j.runner, j.kind)
+      .map((l) => `  ${l}\n`)
+      .join('')
     io.out(
-      `\n${j.id} | ${JSON.stringify(j.name)}\n  runs: ${j.runner} | permissions: ${j.permissions} | ${safeLine(j.when_text)} | ${j.today === 'held' ? 'ON HOLD' : j.changed_outside ? 'not approved yet' : 'approved'}\n    ${head}`,
+      `\n${j.id} | ${JSON.stringify(j.name)}\n  runs: ${j.runner} | permissions: ${j.permissions} | ${safeLine(j.when_text)} | ${j.today === 'held' ? 'ON HOLD' : j.changed_outside ? 'not approved yet' : 'approved'}\n${triggers}    ${head}`,
     )
   }
 
@@ -95,6 +100,8 @@ async function adopt(env: BridgeEnv, rawIo: CliIO, all = false) {
   let left = 0
   for (const j of snap.schedules) {
     if (!j.changed_outside) continue
+    const removed = await removedTriggersLine(chronos, j)
+    if (removed) io.out(`\n${j.id}: ${removed}`)
     const a = await io.prompt(`Approve ${JSON.stringify(j.name)} as it is on disk now? [y/N] `)
     if (!yes(a)) {
       left++

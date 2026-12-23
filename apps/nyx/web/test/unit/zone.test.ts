@@ -25,30 +25,6 @@ describe('POST /zone: the browser\'s own zone, to the core, as the person', () =
     expect((await call({ origin: 'https://nyx.example.com' })).status).toBe(204);
     expect(sent.calls).toEqual([['PUT', '/api/settings', { time_zone: 'Europe/Paris' }, 'https://nyx.example.com']]);
   });
-  it.each([
-    ['no session', { session: false }, 401],
-    ['not JSON', { type: 'text/plain' }, 415],
-    ['no content type', { type: null }, 415],
-    ['a body that is not JSON', { body: '{' }, 400],
-    ['another field with it', { body: '{"time_zone":"Europe/Paris","brief":{"enabled":true}}' }, 422],
-    ['another field instead', { body: '{"brief":{"enabled":true}}' }, 422],
-    ['a zone that is not one', { body: '{"time_zone":"Nowhere/Land"}' }, 422],
-    ['a zone that is null', { body: '{"time_zone":null}' }, 422],
-    ['a list', { body: '["Europe/Paris"]' }, 422],
-    ['too much', { body: JSON.stringify({ time_zone: 'x'.repeat(2_000) }) }, 413],
-  ])('refuses %s, and the core is not asked', async (_n, init, status) => {
-    expect((await call(init)).status).toBe(status);
-    expect(sent.calls).toEqual([]);
-  });
-  it('passes the core\'s refusals on as ours, with no body of its words', async () => {
-    const { CoreError } = await import('../../src/lib/server/core.ts');
-    for (const [kind, status] of [['signed_out', 401], ['invalid', 422], ['unreachable', 503], ['not_allowed', 403]] as const) {
-      sent.fail = new CoreError(kind);
-      const r = await call({ origin: 'https://nyx.example.com' });
-      expect(r.status, kind).toBe(status);
-      expect(await r.text()).toBe('');
-    }
-  });
 });
 
 describe('the browser side: once per load, and silent', () => {

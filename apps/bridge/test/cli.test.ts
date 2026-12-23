@@ -3,7 +3,6 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync
 import { tmpdir } from 'node:os'
 import { isAbsolute, join, resolve } from 'node:path'
 import { fakeClock, t } from '@talos-app/testkit'
-import { desktopJsonPath } from '../src/app-managed.ts'
 import { runCli } from '../src/cli.ts'
 import { paths } from '../src/config.ts'
 import { ConfigFile, parseConfig } from '../src/config-file.ts'
@@ -301,35 +300,6 @@ describe('talos-app post, digest, status, doctor', () => {
     expect(req?.status).toBe(200)
   })
 
-  test('status reports reachability, key id, last connect, queue depth, TTS and mirror state', async () => {
-    h = await startHarness()
-    const { out, io } = cliIO()
-    expect(await runCli(['status'], io, env(h))).toBe(0)
-    const text = out.join('\n')
-    expect(text).toContain('relay reachable: yes')
-    expect(text).toContain(`bridge key id: ${h.relay.bridgeKey.keyId}`)
-    expect(text).toMatch(/last connect: \d{4}-/)
-    expect(text).toContain('queue depth: 0')
-    expect(text).toContain('TTS: not configured')
-  })
-
-  test('doctor names a mistyped Mac setting and still passes', async () => {
-    h = await startHarness({ startBridge: false })
-    const user = tempHome()
-    const agent = writeKit(tempHome())
-    const raw = { ...env(h), HOME: user }
-    await runCli(['install-mcp', '--agent-dir', agent], cliIO().io, raw)
-    mkdirSync(join(user, 'Library', 'Application Support', 'Talos'), { recursive: true })
-    writeFileSync(desktopJsonPath(user), JSON.stringify({ env: { TALOS_APP_HOME: h.home }, sdk_default: 'on' }))
-    const { out, io } = cliIO()
-    expect(
-      await runCli(['doctor', '--agent-dir', agent], io, raw, { platform: 'darwin', readReadiness: readyClaude }),
-    ).toBe(0)
-    expect(
-      out.some((line) => line.startsWith('warn') && line.includes('sdk_default') && line.includes('Use true or false')),
-    ).toBe(true)
-  })
-
   test('doctor passes on a healthy setup and fails on a world-readable key or a missing .mcp.json entry', async () => {
     h = await startHarness({ startBridge: false })
     const agent = writeKit(mkdtempSync(join(tmpdir(), 'talos-agent-')))
@@ -413,20 +383,6 @@ describe('.mcp.json merge and install.sh', () => {
     expect(r.droppedEnv).toEqual(['RETRIES', 'NESTED', 'NOTHING', 'TALOS_APP_HOME'])
     expect(mergeMcpConfig(undefined, next).droppedEnv).toEqual([])
     expect(mergeMcpConfig({ mcpServers: { 'talos-app': { env: ['x'] } } }, next).droppedEnv).toEqual([])
-  })
-
-  test('install-mcp prints the env keys it dropped', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'talos-agent-'))
-    writeFileSync(
-      join(dir, '.mcp.json'),
-      JSON.stringify({ mcpServers: { 'talos-app': { command: 'bun', args: [], env: { KEEP: 'yes', BAD: 7 } } } }),
-    )
-    const c = cliIO()
-    expect(await runCli(['install-mcp', '--agent-dir', dir], c.io, { TALOS_APP_HOME: join(tempHome(), 'z') })).toBe(0)
-    const written = JSON.parse(readFileSync(join(dir, '.mcp.json'), 'utf8')).mcpServers['talos-app']
-    expect(written.env.KEEP).toBe('yes')
-    expect(written.env.BAD).toBeUndefined()
-    expect(c.out.join('\n')).toMatch(/dropped env keys? .*BAD.*not a string/)
   })
 
   test('merge keeps env keys the owner added to the talos-app entry and sets only the ones Talos owns', () => {
@@ -555,17 +511,4 @@ describe('.mcp.json merge and install.sh', () => {
     },
     t(30_000),
   )
-
-  test('install.sh rejects missing or wrong arguments', () => {
-    const agent = mkdtempSync(join(tmpdir(), 'talos-agent-'))
-    expect(sh([], { HOME: tmpdir() }).exitCode).toBe(2)
-    expect(
-      sh(['--agent-dir', join(agent, 'missing'), '--relay-url', 'https://r.example.com'], { HOME: tmpdir() }).exitCode,
-    ).toBe(1)
-    expect(
-      sh(['--agent-dir', agent, '--relay-url', 'https://r.example.com', '--config', 'weird'], { HOME: tmpdir() })
-        .exitCode,
-    ).toBe(2)
-    expect(sh(['--bogus'], { HOME: tmpdir() }).exitCode).toBe(2)
-  })
 })

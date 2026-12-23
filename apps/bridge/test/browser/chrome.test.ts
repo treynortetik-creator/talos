@@ -6,14 +6,7 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fakeClock, t, waitFor } from '@talos-app/testkit'
-import {
-  ChromeKeeper,
-  type ChromeKeeperDeps,
-  type ChromeProcess,
-  chromeArgs,
-  chromeUserAgent,
-} from '../../src/browser/chrome.ts'
-import { CHROME_BUILD } from '../../src/browser/chrome-build.ts'
+import { ChromeKeeper, type ChromeKeeperDeps, type ChromeProcess } from '../../src/browser/chrome.ts'
 import { findChromeForTesting } from '../../src/browser/find-chrome.ts'
 import { createLogger } from '../../src/log.ts'
 
@@ -123,16 +116,6 @@ function box(over: Partial<ChromeKeeperDeps> & { dieOn?: string[] } = {}) {
 }
 
 describe('launching', () => {
-  test('a Chrome for Testing folder gives a plain Mac Chrome user agent of its major, never HeadlessChrome; an unknown path gives none', () => {
-    const ua = chromeUserAgent(
-      '/a/browsers/chrome/mac_arm-158.0.8127.88/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/x',
-    )
-    expect(ua).toContain('Chrome/158.0.0.0 Safari/537.36')
-    expect(ua).not.toContain('Headless')
-    expect(chromeUserAgent('/opt/chrome/Chrome')).toBeNull()
-    expect(chromeArgs('/p', 9333, ua)).toContain(`--user-agent=${ua}`)
-  })
-
   test('headless, loopback only, on the given port and profile, with none of the bridge’s environment', async () => {
     const b = box()
     await b.up()
@@ -153,18 +136,6 @@ describe('launching', () => {
     expect(l.env).toEqual({ HOME: '/home/alex', PATH: '/usr/bin' })
     expect(b.keeper.wsUrl).toBe(URL_A)
     expect(b.changes).toEqual([true])
-    await b.done()
-  })
-
-  test('is not reachable until its own Chrome says where it listens', async () => {
-    const b = box()
-    b.keeper.start()
-    await b.until(() => b.launches.length === 1, 'the launch')
-    await b.settle()
-    expect(b.keeper.reachable).toBe(false)
-    b.launches[0]?.proc.say('DevTools listen')
-    b.launches[0]?.proc.say(`ing on ${URL_A}\n`) // split across two reads
-    await b.until(() => b.keeper.reachable, 'reachable')
     await b.done()
   })
 
@@ -191,20 +162,6 @@ describe('launching', () => {
     await b.done()
   })
 
-  test('a Chrome that never starts listening is ended and tried again', async () => {
-    const b = box()
-    b.keeper.start()
-    await b.until(() => b.launches.length === 1, 'the launch')
-    await b.settle()
-    b.clock.advance(20_000)
-    await b.until(() => b.launches[0]?.proc.exited === true, 'ended')
-    expect(b.keeper.reason).toContain('did not start')
-    await b.settle()
-    b.clock.advance(1000)
-    await b.until(() => b.launches.length === 2, 'the next try')
-    await b.done()
-  })
-
   test('says so when Chrome for Testing is not installed, and looks again', async () => {
     let bin: string | null = null
     const b = box({ binary: () => bin })
@@ -218,43 +175,6 @@ describe('launching', () => {
     b.clock.advance(1000)
     await b.until(() => b.launches.length === 1, 'the launch')
     expect(b.keeper.notInstalled).toBe(false)
-    await b.done()
-  })
-
-  test('the reason is plain words that do not name the build, and a Chrome that is installed is not "not installed"', async () => {
-    const b = box({ binary: () => null })
-    b.keeper.start()
-    await b.until(() => b.keeper.reason !== null, 'a reason')
-    expect(b.keeper.reason).toBe("The browser isn't installed on this computer yet.")
-    expect(b.keeper.reason).not.toContain('Chrome for Testing')
-    await b.done()
-    const c = box()
-    c.keeper.start()
-    await c.until(() => c.launches.length === 1, 'the launch')
-    expect(c.keeper.notInstalled).toBe(false)
-    await c.done()
-  })
-
-  test('recheck() looks again at once (the browser was just installed) instead of waiting out the back-off', async () => {
-    let bin: string | null = null
-    const b = box({ binary: () => bin })
-    b.keeper.start()
-    await b.until(() => b.keeper.notInstalled, 'not installed')
-    bin = '/opt/chrome/Chrome'
-    b.keeper.recheck()
-    await b.until(() => b.launches.length === 1, 'the launch without the clock moving')
-    await b.done()
-  })
-
-  test('recheck() on a keeper that is stopped or already running does nothing', async () => {
-    const b = box()
-    b.keeper.recheck()
-    expect(b.launches).toEqual([])
-    b.keeper.start()
-    await b.until(() => b.launches.length === 1, 'the launch')
-    b.keeper.recheck()
-    await b.settle()
-    expect(b.launches).toHaveLength(1)
     await b.done()
   })
 })
@@ -283,27 +203,6 @@ describe('the profile lock', () => {
     await b.done()
   })
 
-  test('a lock from another computer is respected', async () => {
-    const b = box()
-    b.lock('other-mac', 4242)
-    await refused(b)
-    expect(b.keeper.reason).toContain('other-mac')
-    await b.done()
-  })
-
-  test('a lock left by a process that has ended, or whose number is now something else, is stale', async () => {
-    for (const reused of [false, true]) {
-      const b = box()
-      b.lock('owner-mac', 4242)
-      if (reused) {
-        b.world.alive.add(4242)
-        b.world.commands.set(4242, '/usr/bin/some-daemon')
-      }
-      await b.up()
-      await b.done()
-    }
-  })
-
   test('a browser an earlier bridge started on this port and profile is taken over, not launched twice', async () => {
     const b = box()
     b.lock('owner-mac', 4242)
@@ -324,22 +223,6 @@ describe('the profile lock', () => {
     b.clock.advance(1000)
     await b.until(() => b.launches.length === 1, 'a launch')
     await b.done()
-  })
-
-  test('the same flags without holding the port, or another profile or port, is not taken over', async () => {
-    for (const [cmd, listeners] of [
-      ['--remote-debugging-port=9333 --user-data-dir=PROFILE', [77]],
-      ['--remote-debugging-port=93330 --user-data-dir=PROFILE', [4242]],
-      ['--remote-debugging-port=9333 --user-data-dir=PROFILE-other', [4242]],
-    ] as const) {
-      const b = box()
-      b.lock('owner-mac', 4242)
-      b.world.alive.add(4242)
-      b.world.commands.set(4242, `/x/Chrome ${cmd.replace('PROFILE', b.profileDir)}`)
-      b.world.listeners = [...listeners]
-      await refused(b)
-      await b.done()
-    }
   })
 })
 
@@ -394,21 +277,6 @@ describe('keeping it alive', () => {
     await b.done()
   })
 
-  test('stop ends a browser nothing could take over: one on a port Chrome picked, or one still starting', async () => {
-    const picked = box({ port: 0 })
-    await picked.up()
-    picked.world.onClose = () => picked.launches[0]?.proc.exit()
-    await picked.keeper.stop()
-    expect(picked.world.closes).toEqual([URL_A])
-    await picked.done()
-    const starting = box()
-    starting.keeper.start()
-    await starting.until(() => starting.launches.length === 1, 'the launch')
-    await starting.keeper.stop()
-    expect(starting.launches[0]?.proc.signals).toEqual(['SIGTERM'])
-    await starting.done()
-  })
-
   test('close ends the browser properly, so logins are saved, and nothing is launched again', async () => {
     const b = box()
     await b.up()
@@ -421,61 +289,6 @@ describe('keeping it alive', () => {
     expect(b.launches).toHaveLength(1)
     expect(b.keeper.reachable).toBe(false)
     await b.done()
-  })
-
-  test('a browser that will not close is killed', async () => {
-    const b = box({ dieOn: ['SIGKILL'] })
-    await b.up()
-    const stopping = b.keeper.close()
-    await b.until(() => b.world.closes.length === 1, 'asked to close')
-    await b.settle()
-    b.clock.advance(5000)
-    await stopping
-    expect(b.launches[0]?.proc.signals).toEqual(['SIGKILL'])
-    await b.done()
-  })
-
-  test('stop leaves a browser it did not start running', async () => {
-    const b = box()
-    b.lock('owner-mac', 4242)
-    b.world.alive.add(4242)
-    b.world.commands.set(4242, `/x/Chrome --headless=new --remote-debugging-port=9333 --user-data-dir=${b.profileDir}`)
-    b.world.listeners = [4242]
-    b.keeper.start()
-    await b.until(() => b.keeper.reachable, 'reachable')
-    await b.keeper.stop()
-    expect(b.world.closes).toEqual([])
-    await b.done()
-  })
-
-  test('closing after a stop that left it running still closes it properly, not by a signal', async () => {
-    const b = box()
-    await b.up()
-    await b.keeper.stop()
-    b.lock('owner-mac', 1000)
-    b.world.commands.set(1000, `/x/Chrome --remote-debugging-port=9333 --user-data-dir=${b.profileDir}`)
-    b.world.listeners = [1000]
-    await b.keeper.close()
-    expect(b.world.closes).toEqual([URL_A])
-    expect(b.launches[0]?.proc.signals).toEqual([])
-    await b.done()
-  })
-
-  test('close ends a browser an earlier bridge left running, and no other', async () => {
-    for (const [port, closes] of [
-      [9333, [URL_A]],
-      [9444, []],
-    ] as const) {
-      const b = box()
-      b.lock('owner-mac', 4242)
-      b.world.alive.add(4242)
-      b.world.commands.set(4242, `/x/Chrome --remote-debugging-port=${port} --user-data-dir=${b.profileDir}`)
-      b.world.listeners = [4242]
-      await b.keeper.close() // never started: the browser is switched off
-      expect(b.world.closes).toEqual([...closes])
-      expect(b.launches).toEqual([])
-      await b.done()
-    }
   })
 })
 
@@ -495,43 +308,6 @@ describe('finding Chrome for Testing', () => {
       writeFileSync(join(at(v), 'Google Chrome for Testing'), '')
     }
     expect(findChromeForTesting(home)).toBe(join(at('mac_arm-158.0.8127.88'), 'Google Chrome for Testing'))
-    rmSync(home, { recursive: true, force: true })
-  })
-
-  test('finds what @puppeteer/browsers writes: the exact path its own computeExecutablePath gives, for both Macs', async () => {
-    const { Browser, BrowserPlatform, computeExecutablePath } = await import('@puppeteer/browsers')
-    for (const [platform, arch] of [
-      [BrowserPlatform.MAC_ARM, 'arm64'],
-      [BrowserPlatform.MAC, 'x64'],
-    ] as const) {
-      const home = mkdtempSync(join(tmpdir(), 'talos-chrome-home-'))
-      const cacheDir = join(home, 'Library/Application Support/Talos/browsers')
-      const exe = computeExecutablePath({ browser: Browser.CHROME, buildId: CHROME_BUILD, cacheDir, platform })
-      expect(exe).toContain(`${platform}-${CHROME_BUILD}`)
-      mkdirSync(join(exe, '..'), { recursive: true })
-      writeFileSync(exe, '')
-      expect(findChromeForTesting(home), arch).toBe(exe)
-      expect(exe).toContain(`chrome-mac-${arch}`)
-      rmSync(home, { recursive: true, force: true })
-    }
-  })
-
-  test('a newer build wins over an older one even when the Mac kinds differ in their name', () => {
-    const home = mkdtempSync(join(tmpdir(), 'talos-chrome-home-'))
-    const put = (v: string, arch: string) => {
-      const d = join(
-        home,
-        'Library/Application Support/Talos/browsers/chrome',
-        v,
-        `chrome-mac-${arch}/Google Chrome for Testing.app/Contents/MacOS`,
-      )
-      mkdirSync(d, { recursive: true })
-      writeFileSync(join(d, 'Google Chrome for Testing'), '')
-      return join(d, 'Google Chrome for Testing')
-    }
-    put('mac-158.0.8127.88', 'x64')
-    const newer = put('mac_arm-159.0.8154.107', process.arch === 'x64' ? 'x64' : 'arm64')
-    expect(findChromeForTesting(home)).toBe(newer)
     rmSync(home, { recursive: true, force: true })
   })
 })

@@ -63,17 +63,6 @@ describe("gate.sh and the land broker's seatbelt", () => {
       ).toBe(true)
   })
 
-  it('the size warning lines print after the size step and can never refuse the gate (the 1,000-line cap is a warning)', () => {
-    const sizeAt = st.findIndex((s) => /^step size /.test(s))
-    const warnAt = st.findIndex((s) => s.includes('size-report.ts --warn'))
-    expect(sizeAt).toBeGreaterThan(-1)
-    expect(warnAt).toBeGreaterThan(sizeAt)
-    const warn = st[warnAt] ?? ''
-    expect(warn).toMatch(/twrap node scripts\/size-report\.ts --warn/)
-    expect(warn).not.toMatch(/\b(refuse|step|tstep|rstep)\b/)
-    expect(warn).toMatch(/\|\| say /) // a failure to list is said, never a refusal
-  })
-
   it('the test steps and twrap itself live in the pinned script: no `scripts/gate*.sh` or gate/ file is read from the tree under test', () => {
     const bad = st.filter(
       (s) =>

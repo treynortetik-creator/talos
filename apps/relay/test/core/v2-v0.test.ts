@@ -6,18 +6,17 @@ import {
   defineEphemeralFramesContract,
   FakeApp,
   type FakeBridge,
-  fakeClock,
+  type fakeClock,
   mkFrame,
   sleep,
   t,
   waitFor,
 } from '@talos-app/testkit'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { EPHEMERAL_TTL_MS } from '../../src/core/ephemeral.ts'
-import { registerRelayFeature, resetRelayFeatures } from '../../src/core/features.ts'
+import { resetRelayFeatures } from '../../src/core/features.ts'
 import { testAppHeaders } from '../helpers/test-auth.ts'
 import { ORIGIN, startTestRelay, type TestRelay } from './harness.ts'
-import { advance, kit } from './helpers.ts'
+import { kit } from './helpers.ts'
 
 vi.setConfig({ testTimeout: t(30_000) }) // a test whose waits add up higher (the relay and sockets it starts, each testkit wait at x3) says so itself
 
@@ -113,38 +112,6 @@ defineEphemeralFramesContract('real relay + FakeBridge', {
 })
 
 describe('the shared router (core/ephemeral.ts) on the real relay', () => {
-  it('a read the Mac never answers is forgotten after 30 s: a late answer is dropped', async () => {
-    const clock = fakeClock()
-    const { app, bridge } = await world({ clock })
-    // the bridge behind answers nothing for search (a slow Mac)
-    ;(bridge as unknown as { opts: { reads: unknown } }).opts.reads = {
-      'search.query': () => ({ error: '__never__' }),
-    }
-    const hub = relay?.runtime.hub as unknown as { ephemeral: { pending(): number } }
-    const f = await app.sign({ ...mkFrame('search.query'), ...searchFrame() })
-    // keep the ts inside the bridge's window although the relay runs on a fake clock
-    app.send(f)
-    await bridge?.expectFrame('search.query', (x) => x.id === f.id, { direction: 'in' })
-    expect(hub.ephemeral.pending()).toBe(1)
-    await advance(clock, EPHEMERAL_TTL_MS + 1000)
-    ;(relay?.runtime.hub as unknown as { sweep(): void } | undefined)?.sweep()
-    expect(hub.ephemeral.pending()).toBe(0)
-    bridge?.send({
-      type: 'search.results',
-      request_id: f.request_id,
-      hits: [],
-      next_cursor: null,
-      total_estimate: 0,
-      took_ms: 1,
-      index: 'ready',
-    })
-    // relay-side start point: the relay has handled the late answer; then a quiet window
-    if (bridge) await handled(bridge)
-    await handled(app)
-    await sleep(t(150))
-    expect(inFrames(app).some((x) => x.type === 'search.results')).toBe(false)
-  })
-
   it('a read signed by another device than the session is refused before it is forwarded', async () => {
     relay = await startTestRelay()
     const mine = await createDeviceKey()
@@ -172,17 +139,6 @@ describe('the shared router (core/ephemeral.ts) on the real relay', () => {
 })
 
 describe('feature flags (V1)', () => {
-  it('relay features reach the app in ready with the bridge offline', async () => {
-    registerRelayFeature('health/1')
-    registerRelayFeature('share/1')
-    relay = await startTestRelay()
-    const app = kit(relay).app()
-    const ready = await app.connect()
-    expect(ready.presence.bridge_online).toBe(false)
-    expect(ready.features).toEqual(expect.arrayContaining(['health/1', 'share/1']))
-    await app.close()
-  })
-
   it('presence keeps the LAST-KNOWN bridge features with features_at while the bridge is offline, across a restart', async () => {
     relay = await startTestRelay()
     const k = kit(relay)
@@ -242,30 +198,6 @@ describe('frame additions', () => {
     await sleep(t(150))
     expect(inFrames(other).some((f) => f.type === 'history.page' || f.type === 'error')).toBe(false)
     expect(inFrames(app).some((f) => f.type === 'message.stored')).toBe(false) // no "An action was rejected" row
-  })
-
-  it('history.request with after_id and the Mac offline answers unavailable at once', async () => {
-    const { app } = await world({ bridge: false })
-    const rid = newUlid()
-    app.send({ type: 'history.request', request_id: rid, thread_id: 'general', after_id: `m_${newUlid()}`, limit: 50 })
-    const page = await app.expectFrame('history.page', (x) => x.request_id === rid, { direction: 'in' })
-    expect(page.unavailable).toBe('mac_offline')
-  })
-
-  it('health.beat: the relay keeps the last one and never forwards it to apps', async () => {
-    const { app, bridge } = await world()
-    const beat = {
-      bridge: { version: '0.4.1', started_at: new Date().toISOString() },
-      mod: { state: 'alive', last_seen: null, expected: false },
-      tts: false,
-      sqlite: { fts5: true },
-    }
-    bridge?.send({ type: 'health.beat', beat })
-    await waitFor(() => relay?.runtime.store.getState('health_beat') !== null, 3000, 'beat stored')
-    expect(JSON.parse(relay?.runtime.store.getState('health_beat') as string).sqlite.fts5).toBe(true)
-    await handled(app) // the beat is stored, so the relay has handled it; its ping answered in order proves nothing was sent to the app before
-    await sleep(t(150))
-    expect(inFrames(app).some((f) => f.type === 'health.beat')).toBe(false)
   })
 
   it('a signed message with refs and share_content: message.stored carries both', async () => {

@@ -44,28 +44,35 @@ describe('catch-up frames', () => {
     expect(rig.client.store.getState().serverSeq).toBe(40)
   })
 
-  it('a catch-up batch of many frames notifies store subscribers once, rows stay in seq order', async () => {
-    const ids = Array.from({ length: 50 }, () => newId('m'))
-    let notified = 0
-    const off = rig.client.store.subscribe(() => {
-      notified++
-    })
-    rig.relay.sendToApps(
-      mkFrame('catchup.batch', {
-        from_seq: 0,
-        to_seq: 100,
-        more: false,
-        // newest first on purpose: the rows must still end up in seq order
-        frames: [...ids]
-          .map((id, i) => ({ id, seq: i + 1 }))
-          .reverse()
-          .map(({ id, seq }) => ({ ...mkFrame('reply', { message: row(id, seq) }), ...STAMP(seq) })),
-      }),
-    )
-    await waitFor(() => rig.client.store.getState().lastSeq === 100, 2000, 'to_seq')
-    off()
-    expect(rig.client.store.getState().messages.general?.map((m) => m.id)).toEqual(ids)
-    expect(notified).toBe(1)
+  it('ready says what waits for a pairing: a row it names waits, also one that comes later; one it no longer names does not', async () => {
+    const ready = (waiting?: string[]) =>
+      rig.relay.sendToApps(
+        mkFrame('ready', {
+          session_id: 'sess_catchup',
+          policy: { max_frame_bytes: 262144, ping_ms: 25000 },
+          server_seq: 40,
+          presence: { bridge_online: true, last_seen: AT, queue_depth: 2 },
+          ...(waiting ? { waiting } : {}),
+        }),
+      )
+    const [held, later] = [newId('m'), newId('m')]
+    const receipt = (id: string) => rig.client.store.getState().messages.general?.find((m) => m.id === id)?.receipt
+    const stored = (id: string, seq: number) =>
+      rig.relay.sendToApps(
+        mkFrame('message.stored', { client_msg_id: id, message: { ...row(id, seq), author: 'owner' } }),
+      )
+    stored(held, 1)
+    await waitFor(() => receipt(held) === 'sent', 2000, 'sent')
+    ready([held, later])
+    await waitFor(() => receipt(held) === 'waiting', 2000, 'waiting')
+    stored(later, 2)
+    await waitFor(() => receipt(later) !== undefined, 2000, 'the later row')
+    expect(receipt(later)).toBe('waiting')
+    ready([later])
+    await waitFor(() => receipt(held) === 'sent', 2000, 'settled while away')
+    expect(receipt(later)).toBe('waiting')
+    ready()
+    await waitFor(() => receipt(later) === 'sent', 2000, 'none waits')
   })
 
   it('catchup.batch applies its stored frames without counting them unread, and lastSeq reaches to_seq', async () => {

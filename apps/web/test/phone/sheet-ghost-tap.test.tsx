@@ -13,7 +13,7 @@ afterEach(() => {
 })
 
 describe('a second tap after a sheet closes', () => {
-  it('does not press Report a bug in the phone menu underneath', async () => {
+  it('does not press a button in the phone menu underneath', async () => {
     window.matchMedia = ((q: string) => ({
       matches: q.includes('max-width'),
       media: q,
@@ -28,7 +28,7 @@ describe('a second tap after a sheet closes', () => {
     await userEvent.click(within(sheet).getByRole('button', { name: 'Cancel' }))
     expect(screen.queryByTestId('thread-settings')).toBeNull()
     act(() => {
-      fireEvent.click(screen.getByTestId('menu-report-bug'))
+      fireEvent.click(screen.getByTestId('menu-bell'))
     })
     expect(usePhonePanel.getState().open).toBe('menu')
   })

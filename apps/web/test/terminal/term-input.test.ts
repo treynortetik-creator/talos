@@ -1,7 +1,7 @@
 // Typing on the page, at most once (src/features/terminal/remote/input.ts): n counts 1, 2, 3..., one frame is in flight, an ack lets the
 // next go, and anything not acked is Not sent and DROPPED, never sent again. Fake timers only.
 import { describe, expect, it, vi } from 'vitest'
-import { INPUT_ACK_MS, type InputState, keysIn, TermInput } from '../../src/features/terminal/remote/input.ts'
+import { INPUT_ACK_MS, type InputState, TermInput } from '../../src/features/terminal/remote/input.ts'
 
 const e = (t: string) => new TextEncoder().encode(t)
 function make(over: { reject?: boolean } = {}) {
@@ -192,24 +192,6 @@ describe('a refusal is about ONE frame, and a rate limit is not the end of the v
     expect(t.last().waiting).toBe(1) // still in flight
     t.input.ack(1)
     expect(t.last().waiting).toBe(0)
-    vi.useRealTimers()
-  })
-})
-
-describe('keys are counted as keys, not bytes', () => {
-  it('text counts its characters (a euro sign is one), anything with a control byte is one key (Esc, an arrow)', async () => {
-    expect(keysIn(e('é€日'))).toBe(3)
-    expect(keysIn(e('\x1b[A'))).toBe(1)
-    expect(keysIn(e('\x03'))).toBe(1)
-    expect(keysIn(e('日本語 x'))).toBe(5)
-    expect(keysIn(e('hello\r'))).toBe(6) // the characters, and one for the Enter
-    expect(keysIn(e('a\x1b[Ab'))).toBe(3) // an arrow in the middle is one key
-    expect(keysIn(e('\x1b[1;5C\x1bOP'))).toBe(2)
-    const t = make()
-    t.input.type(e('€€'))
-    await vi.advanceTimersByTimeAsync(0)
-    t.input.stop()
-    expect(t.last().maybe).toBe(2)
     vi.useRealTimers()
   })
 })

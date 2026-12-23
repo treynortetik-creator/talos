@@ -3,13 +3,11 @@
 // with it, which test/setup-catalog.test.ts checks.
 import type { IntegrationIdT, SetupSpecT } from '@talos-app/protocol'
 import { calendlySetup } from './calendly/setup.ts'
-import { renderForwardScript } from './forward/apps-script.ts'
 import { forwardSetup } from './forward/setup.ts'
-import { renderGcalScript } from './gcal/apps-script.ts'
 import { gcalSetup } from './gcal/setup.ts'
 import { genericAppSetup } from './generic/setup.ts'
 import { githubSetup } from './github/setup.ts'
-import { renderGmailScript } from './gmail/apps-script.ts'
+import { MAX_FORWARD_LABEL, MAX_QUERY, renderGmailScript } from './gmail/apps-script.ts'
 import { gmailPersonalSetup } from './gmail/setup.ts'
 import { gmailWorkSetup } from './gmail_work/setup.ts'
 import { heartbeatSetup } from './heartbeat/setup.ts'
@@ -47,7 +45,10 @@ export const setupCatalog: Record<IntegrationIdT, SetupSpecT> = {
   peer: peerSetup,
 }
 
-/** The wizard's list. `peer` (linked agents) is not a card in it: it has its own pairing flow, and until P2 nothing can connect. */
+/**
+ * The wizard's list, and the filters of every connection page: a spec with `retired` is only for the
+ * second. `peer` (linked agents) is in neither: it has its own pairing flow, and until P2 nothing can connect.
+ */
 export function listSetupSpecs(): SetupSpecT[] {
   return Object.values(setupCatalog).filter((s) => s.id !== 'peer')
 }
@@ -55,7 +56,19 @@ export function listSetupSpecs(): SetupSpecT[] {
 export { slackBotManifestUrl, slackManifestUrl } from './slack/manifest.ts'
 export { slackBot } from './slack/setup.ts'
 
-export type ScriptVars = { hookUrl: string; claimCode: string }
+/** `query` and `forwardLabel` are the Gmail setup's own fields (`query`, `forward_label`); the other scripts take neither. */
+export type ScriptVars = { hookUrl: string; claimCode: string; query?: string; forwardLabel?: string }
+
+/** What is wrong with the setup fields that go into a script, by field key, in words for the owner. Empty when it can be made. */
+export function setupScriptProblems(templateId: string, fields: Record<string, string>): Record<string, string> {
+  if (templateId !== 'gmail' && templateId !== 'gmail_work') return {}
+  const problems: Record<string, string> = {}
+  if ((fields.query ?? '').trim().length > MAX_QUERY)
+    problems.query = `That search is too long. Use ${MAX_QUERY} characters or fewer.`
+  if ((fields.forward_label ?? '').trim().length > MAX_FORWARD_LABEL)
+    problems.forward_label = `That label is too long. Use ${MAX_FORWARD_LABEL} characters or fewer.`
+  return problems
+}
 
 /** The Apps Script text for a `script` setup step (`template_id`), or null for an unknown template. */
 export function renderSetupScript(templateId: string, vars: ScriptVars): string | null {
@@ -63,10 +76,6 @@ export function renderSetupScript(templateId: string, vars: ScriptVars): string 
     case 'gmail':
     case 'gmail_work':
       return renderGmailScript(vars)
-    case 'gcal':
-      return renderGcalScript(vars)
-    case 'forward':
-      return renderForwardScript(vars)
     default:
       return null
   }

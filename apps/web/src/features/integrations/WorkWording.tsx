@@ -47,7 +47,7 @@ export function WorkWording({ readOnly }: { readOnly: boolean }) {
   }
   return (
     <div className="flex flex-col gap-2" data-testid="work-wording">
-      <h3 className="m-0 text-base font-medium">Wording and retention</h3>
+      <h3 className="m-0 text-base font-medium">Work system wording and retention</h3>
       <form
         className="flex flex-col gap-2"
         onSubmit={(e) => {
@@ -82,16 +82,19 @@ export function WorkWording({ readOnly }: { readOnly: boolean }) {
       <label htmlFor={ids.keep} className="text-sm font-medium">
         Events from work systems
       </label>
-      <select
-        id={ids.keep}
-        value={work.retention}
-        disabled={readOnly}
-        onChange={(e) => void run({ retention: e.target.value })}
-        className="min-h-11 rounded-button border border-line bg-surface px-3 text-text disabled:opacity-50"
-      >
-        <option value="passthrough">Pass through: nothing kept once delivered</option>
-        <option value="buffer">Buffer: your Talos server holds them until your Mac collects them</option>
-      </select>
+      {/* The words stop growing with the text size before they reach the edge of the box, but stay readable in a narrow one. */}
+      <div className="@container">
+        <select
+          id={ids.keep}
+          value={work.retention}
+          disabled={readOnly}
+          onChange={(e) => void run({ retention: e.target.value })}
+          className="min-h-11 w-full rounded-button border border-line bg-surface px-3 text-[clamp(12px,5.2cqw,1rem)] text-text disabled:opacity-50"
+        >
+          <option value="passthrough">Keep nothing after delivery</option>
+          <option value="buffer">Hold on server for your Mac</option>
+        </select>
+      </div>
       {saved && (
         <p role="status" className="m-0 text-sm">
           Saved.

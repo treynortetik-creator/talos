@@ -8,6 +8,7 @@ import { redact } from '../redact.ts'
 import type { ThreadTraceService } from '../v2-seams.ts'
 import { sdkThreadIds } from './store.ts'
 import { cutBytes, readLive, type TraceOptions, TraceStore, tracePath } from './trace.ts'
+import { ackBatchOf, cleanOutput } from './trace-ids.ts'
 
 /** What one answer's items and live text may add up to (the frame limit is 256 KB; the rest is the envelope and headroom). */
 export const PAGE_BUDGET_BYTES = 200_000
@@ -70,6 +71,7 @@ function cleanValue(key: string, v: unknown, depth: number): unknown {
 /**
  * One event as it may leave the Mac: every value is cleaned with its name (see `cleanValue`), and a secret used as a name goes too. The
  * identifier fields are set aside first and put back after, so a Vertex `toolu_vrtx_...` id or a uuid still pairs a call with its result.
+ * The ids Talos makes inside a `read_inbound` call and its result are kept too (trace-ids.ts).
  * If an event cannot be cleaned, only its identifiers go out, marked `redacted`: never the raw event. The file on disk is untouched.
  */
 export function redactEvent<T extends object>(ev: T): T {
@@ -82,7 +84,15 @@ export function redactEvent<T extends object>(ev: T): T {
     else rest[k] = v
   }
   try {
-    const clean = cleanValue('', rest, 0) as Record<string, unknown>
+    const { output } = rest
+    // a text output is cleaned by itself below; the empty text keeps its place among the fields
+    const clean = cleanValue('', typeof output === 'string' ? { ...rest, output: '' } : rest, 0) as Record<
+      string,
+      unknown
+    >
+    if (typeof output === 'string') clean.output = cleanOutput(output, (text) => cleanValue('output', text, 1))
+    const ack = ackBatchOf(src.toolName, src.input)
+    if (ack) clean.input = { ...(clean.input as Record<string, unknown>), ack_batch: ack }
     return { ...clean, ...ids } as T
   } catch {
     return { kind: src.kind, at: src.at, seq: src.seq, redacted: true } as unknown as T

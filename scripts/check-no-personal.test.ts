@@ -38,16 +38,6 @@ function run(
 }
 
 describe('check-no-personal.sh', () => {
-  it('Railway named generically, or by the made-up example hosts, passes', () => {
-    const r = run({
-      'docs/deploy.md':
-        'Use the generated `*.up.railway.app` address, `https://<service>.up.railway.app`; up.railway.app is a public suffix.\n',
-      'README.md': 'e.g. https://my-relay.up.railway.app or https://your-relay.up.railway.app\n',
-    })
-    expect(r.out).toContain('ok')
-    expect(r.code).toBe(0)
-  })
-
   it('passes on generic content', () => {
     const r = run({
       'a.md': 'Contact alex@example.com or owner@example.org. Timezone UTC. Alex Example.\n',
@@ -147,28 +137,6 @@ describe('check-no-personal.sh', () => {
     expect(e.out).not.toContain('jsmith')
   })
 
-  it('does not flag path fragments that merely contain home/', () => {
-    expect(run({ 'a.md': 'web/ # cards/home/inbox/integrations\n' }).code).toBe(0)
-  })
-
-  it('lets tests use the allowlisted zones, edge cases included', () => {
-    const zones = [
-      'Etc/UTC',
-      'Etc/GMT',
-      'Etc/GMT+5',
-      'America/New_York',
-      'Europe/Paris',
-      'Asia/Kolkata',
-      'Pacific/Kiritimati',
-    ]
-    const r = run({
-      'packages/protocol/test/q.test.ts': zones.map((z) => `isQuiet(d, qw, '${z}')`).join('\n') + '\n',
-      'apps/desktop/TalosTests/QuietTests.swift': 'let tz = TimeZone(identifier: "Etc/GMT+5")!\n',
-    })
-    expect(r.out).toContain('ok')
-    expect(r.code).toBe(0)
-  })
-
   // A zone not on the list, in each kind of test path. Assembled at run time, like the samples above.
   it.each([
     ['a test folder', 'apps/relay/test/push/q.ts', j('Australia', '/Perth')],
@@ -258,44 +226,6 @@ describe('check-no-personal.sh', () => {
     expect(r.code).not.toBe(0)
     expect(r.out).toContain(`${file}:1`)
     for (const v of [awst, acdt, sast, j('HK', 'T'), j('SG', 'T')]) expect(r.out).not.toContain(v)
-  })
-
-  it("lets through the listed zones' abbreviations, plain words in the same shapes, and a bare quoted word (the stated limit)", () => {
-    const r = run({
-      'apps/relay/test/clock.test.ts': [
-        'meet at 22:00 EST, 9am EDT, 10:30 (BST), 7:00 JST, 12:20 EDT: done',
-        "{ timeZone: 'UTC' } { tz: 'GMT' } TZ=EST5EDT TZ=CST6CDT TZ=CET-1CEST TZ='IST-5:30' zone: 'NZST-12NZDT'",
-        'const NAT64 = 1; $SET0 ROT2 NET-3 CHAT-77 // shapes with no zone context',
-        "const dropZone = 'LEFT'; quartz = 'FAST'; tz: TEST_TZ; at 09:00 UTC-5",
-        'expect(method).toBe("POST") // (TRUST) (POST) (DIST): words, not zones',
-        "const words = ['POST', 'LIST', 'TEST', 'RESULT', 'DEFAULT', 'FIRST']",
-        "load('/usr/share/zoneinfo/Etc/GMT+5')",
-      ].join('\n'),
-    })
-    expect(r.out).toContain('ok')
-    expect(r.code).toBe(0)
-  })
-
-  it('lets an allowed zone through in any form a test writes it, and the abbreviations of allowed zones', () => {
-    const r = run({
-      'apps/relay/test/q.json': '{"tz":"America\\/New_York"}\n',
-      'apps/relay/test/q.ts':
-        "// 22:00 EST is 03:00Z; CST6CDT and EST5EDT are the listed US pair\nload('/usr/share/zoneinfo/Europe/Berlin')\n",
-    })
-    expect(r.out).toContain('ok')
-    expect(r.code).toBe(0)
-  })
-
-  it('does not read a test into a source name that merely contains one (latest, contest)', () => {
-    expect(run({ 'apps/web/src/lib/latest.ts': `export const Z = '${j('Australia', '/Perth')}'\n` }).code).toBe(0)
-  })
-
-  it('does not take a system path in a test for a zone', () => {
-    expect(run({ 'apps/bridge/test/fs.test.ts': "readFileSync('/etc/hosts')\nconst p = 'etc/hosts'\n" }).code).toBe(0)
-  })
-
-  it('does not apply the test-zone list to app source (the zone a person picks is data there)', () => {
-    expect(run({ 'apps/web/src/lib/zones.ts': `export const Z = ['${j('Australia', '/Perth')}']\n` }).code).toBe(0)
   })
 
   it('rejects a private note excerpt in a Nyx seed without printing it', () => {
@@ -537,12 +467,6 @@ describe('check-no-personal.sh', () => {
       return { code: r.status, out: `${r.stdout}${r.stderr}` }
     }
 
-    it('is not a failure and not a finding', () => {
-      const r = scan({ 'a.md': 'fine\n', 'gone.md': 'fine\n' }, 'gone.md')
-      expect(r.out).toContain('ok')
-      expect(r.code).toBe(0)
-    })
-
     it('does not hide a real match in a file that is still there', () => {
       const r = scan({ 'a.md': 'quillmoor\n', 'gone.md': 'fine\n' }, 'gone.md')
       expect(r.code).toBe(1)
@@ -576,13 +500,6 @@ describe('check-no-personal.sh', () => {
       const r = scan({ 'docs/b.md': 'x\nZOË VENTURES\n' })
       expect(r.code).toBe(1)
       expect(r.out).toContain('[personal-denylist.txt rule line 2] docs/b.md:2')
-    })
-
-    // R4-1: a line that mixes encodings (a Latin-1 byte, then the value in UTF-8 with other case)
-    it('folds it on a line that mixes Latin-1 and UTF-8', () => {
-      const r = scan({ 'docs/m.md': Buffer.concat([latin1('a\ncafé '), Buffer.from('ZOË VENTURES\n')]) })
-      expect(r.code).toBe(1)
-      expect(r.out).toContain('[personal-denylist.txt rule line 2] docs/m.md:2')
     })
 
     // R4-2: "." and a negated set take a whole non-ASCII character

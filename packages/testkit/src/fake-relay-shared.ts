@@ -6,6 +6,7 @@ import {
   FRAME_SETS,
   READY_GATED_FEATURES,
   readyFeaturesFor,
+  SECRET_CARD_FEATURE,
   sentConfigWithDefaults,
 } from '@talos-app/protocol'
 
@@ -33,6 +34,8 @@ export type FakeRelayOptions = {
    * schedule card until it lists `schedules/1`). Default `['schedules/1']`; pass `[]` to play an older relay.
    */
   relayFeatures?: string[]
+  /** The build GET /healthz names (`version`). Default 'fake'. */
+  relayVersion?: string
   /** `ready.features` the APP sees (what a real relay lists, e.g. 'share/1'). Default none, like a relay with the feature off. */
   appFeatures?: string[]
   /**
@@ -133,3 +136,7 @@ function fakeReadyFeatures(own: readonly string[], hello: readonly string[], for
   const base = own.filter((f) => !READY_GATED_FEATURES.includes(f))
   return readyFeaturesFor(base, hello, forApp).filter((f) => !READY_GATED_FEATURES.includes(f) || own.includes(f))
 }
+
+/** A page whose hello lacks secret-card/1 may not send the private card's frames (the real relay's refusal, hub-app-frames.ts). */
+export const refusesSecretRead = (type: string, hello: readonly string[] | undefined): boolean =>
+  (type === 'secret.give' || type === 'secret.keys') && !hello?.includes(SECRET_CARD_FEATURE)

@@ -1,7 +1,8 @@
 // R3-1, R3-2, R3-3: the switch-hold stamp (`sdk_switching_until`) on the paths production takes. The supervisor never calls switchOut for
 // a thread that is sdk again; it calls the wiring tick. (R3-1) a flip back to sdk seen by the tick clears the stamp; (R3-2) the owner's stop
 // clears it; (R3-3) a bridge restart in the middle of a pane-wait hold leaves the runner's window and the router's stamp with one end, so a
-// message the router gave to Main is not started on the SDK side as well.
+// message the router gave to Main is not started on the SDK side as well. (#2274) the wait for a slot has its own two minutes, from when the
+// pane lets go.
 import { afterEach, describe, expect, it } from 'bun:test'
 import { mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -31,6 +32,7 @@ function rig() {
   const clock = fakeClock()
   let runtime: 'sdk' | 'cli' = 'sdk'
   let paneHolds = false
+  let slotsFull = false
   const audits: string[] = []
   /** One bridge: a wiring on this home, with its own fake query. A second call is the restarted bridge. */
   const bridge = () => {
@@ -53,8 +55,8 @@ function rig() {
       loginEnv: () => ({ PATH: '/usr/bin', HOME: '/home/alex' }),
       sessionSaved: () => true,
       newSessionId: () => 'aaaaaaaa-0000-4000-8000-000000000001',
-      maxLive: () => null,
-      liveElsewhere: () => 0,
+      maxLive: () => 1,
+      liveElsewhere: () => (slotsFull ? 1 : 0),
       paneHolds: () => paneHolds,
       audit: (e) => void audits.push(e),
       clock,
@@ -84,57 +86,11 @@ function rig() {
     paneHolding: (on: boolean) => {
       paneHolds = on
     },
+    fillSlots: (on: boolean) => {
+      slotsFull = on
+    },
   }
 }
-
-/** A session in a turn that runs, then the thread leaves sdk: the runner has stamped its hold. */
-async function stamped() {
-  const x = rig()
-  const b = x.bridge()
-  await b.w.runner.restore()
-  x.wake('trip')
-  await b.w.tick()
-  await flush()
-  expect(b.sdk.children.length).toBe(1) // the turn runs
-  x.flip('cli')
-  await b.w.tick() // the supervisor's own tick sees the flip: switchOut stamps the hold
-  await flush()
-  expect(sdkSwitchingUntil(x.home, 'trip')).not.toBeNull()
-  return { x, b }
-}
-
-describe('R3-1: a flip back to sdk, seen by the wiring tick, takes the stamp away', () => {
-  it('clears sdk_switching_until without a switchOut call', async () => {
-    const { x, b } = await stamped()
-    x.flip('sdk') // flipped back before the turn ended
-    await b.w.tick() // production only ticks: the thread is in the sdk list again, switchOut is not asked
-    await flush()
-    expect(sdkSwitchingUntil(x.home, 'trip')).toBeNull()
-  })
-
-  it('keeps the stamp while the runner waits for a pane that still holds the thread', async () => {
-    const x = rig()
-    const b = x.bridge()
-    await b.w.runner.restore()
-    x.paneHolding(true)
-    x.wake('trip')
-    await b.w.tick()
-    await flush()
-    const until = sdkSwitchingUntil(x.home, 'trip')
-    expect(until).toBe(x.clock.now() + SDK_HOLD_S * 1000)
-    await b.w.tick() // a message is still waiting for the pane: the router must go on waiting too
-    await flush()
-    expect(sdkSwitchingUntil(x.home, 'trip')).toBe(until)
-  })
-})
-
-describe('R3-2: the owner’s stop takes the stamp away', () => {
-  it('clears sdk_switching_until', async () => {
-    const { x, b } = await stamped()
-    await b.w.runner.stop('trip')
-    expect(sdkSwitchingUntil(x.home, 'trip')).toBeNull()
-  })
-})
 
 describe('R3-3: a restart in the middle of a pane-wait hold', () => {
   it('ends the runner’s wait where the router’s stamp ends, so the message is handled once', async () => {
@@ -168,5 +124,56 @@ describe('R3-3: a restart in the middle of a pane-wait hold', () => {
     await b2.w.tick()
     await flush()
     expect(b2.sdk.children.length).toBe(0)
+  })
+})
+
+describe('#2274: a pane that lets go while every slot is taken', () => {
+  /** A message held for the pane for `ms`; then the pane lets go with the slots full, and the runner has looked again. */
+  async function letGo(ms: number) {
+    const x = rig()
+    const b = x.bridge()
+    await b.w.runner.restore()
+    x.paneHolding(true)
+    x.wake('trip')
+    await b.w.tick()
+    await flush()
+    await pass(x, ms)
+    x.fillSlots(true)
+    x.paneHolding(false)
+    await pass(x, 2_000)
+    return { x, b }
+  }
+  /** Time goes by in the runner's own steps: each retry that falls due is run before the next. */
+  async function pass(x: ReturnType<typeof rig>, ms: number) {
+    for (let left = ms; left > 0; left -= 2_000) {
+      x.clock.advance(Math.min(left, 2_000))
+      await flush()
+    }
+  }
+
+  it('waits for a slot, and starts when one frees within two minutes', async () => {
+    const { x, b } = await letGo(5 * 60_000)
+    expect(x.audits).not.toContain('sdk_hold_expired')
+    await pass(x, 100_000)
+    expect(x.audits).not.toContain('sdk_hold_expired')
+    expect(b.sdk.children.length).toBe(0)
+    x.fillSlots(false)
+    await pass(x, 30_000)
+    expect(b.sdk.children.length).toBe(1)
+    expect(sdkSwitchingUntil(x.home, 'trip')).toBeNull()
+  })
+
+  it('gives up after its two minutes, with the router told to wait until then', async () => {
+    const { x, b } = await letGo(5 * 60_000)
+    await pass(x, 118_000)
+    expect(x.audits).not.toContain('sdk_hold_expired')
+    // the router still holds the message: its deadline (with one more cold wait) comes only after the runner has let go
+    expect(sdkSwitchingUntil(x.home, 'trip') ?? 0).toBeGreaterThan(x.clock.now())
+    await pass(x, 34_000)
+    expect(x.audits).toContain('sdk_hold_expired')
+    expect(sdkSwitchingUntil(x.home, 'trip')).toBeNull()
+    x.fillSlots(false)
+    await pass(x, 60_000)
+    expect(b.sdk.children.length).toBe(0)
   })
 })

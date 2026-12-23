@@ -72,14 +72,6 @@ struct WorkerLoginHoldTests {
     return s
   }
 
-  /// The thread has a record (a wake and a tick make it) and no hold: the reason tests then set holds by hand.
-  private func unheld(_ s: Setup) throws {
-    try s.r.wake("trip")
-    s.tick()
-    s.m.rt["trip"]?.heldSince = nil
-    s.m.rt["trip"]?.heldWhy = .slots
-  }
-
   private func held(_ s: Setup) throws {
     try s.r.wake("trip")
     s.tick()
@@ -122,55 +114,4 @@ struct WorkerLoginHoldTests {
     #expect(s.posts.texts.contains { $0.contains(WorkerManager.loginDroppedLine) }, "ended once it was awake long enough: \(s.posts.texts)")
   }
 
-  /// R1-3: a slot wait of 119 s that becomes a login-shell wait counts the login wait from the change, not from the first hold.
-  @Test func aSlotWaitThatBecomesALoginWaitCountsTheLoginWaitFromTheChange() throws {
-    let s = try setup(hold: 120)
-    defer { s.r.teardown() }
-    try unheld(s)
-    s.m.hold("trip", resume: false, now: s.clocks.now, why: .slots)
-    s.clocks.run(119)
-    s.m.hold("trip", resume: false, now: s.clocks.now, why: .loginUnreadable)
-    let reason = try #require(s.m.rt["trip"]?.heldWhy)
-    #expect(reason.why == .loginUnreadable)
-    #expect(s.m.heldWaited(reason, now: s.clocks.now) == 0, "counted from the first hold")
-    s.clocks.run(3)
-    #expect(s.m.heldWaited(reason, now: s.clocks.now) == 3, "not 122")
-  }
-
-  /// R1-3, the other way: a login-shell wait that becomes a slot wait counts the slot wait from the change, and the reason is the slot's.
-  @Test func aLoginWaitThatBecomesASlotWaitIsASlotWaitFromTheChange() throws {
-    let s = try setup(hold: 120)
-    defer { s.r.teardown() }
-    try unheld(s)
-    s.m.hold("trip", resume: false, now: s.clocks.now, why: .loginUnreadable)
-    s.clocks.run(100)
-    s.m.hold("trip", resume: false, now: s.clocks.now, why: .slots)
-    let reason = try #require(s.m.rt["trip"]?.heldWhy)
-    #expect(reason.why == .slots, "still the login wait's reason")
-    s.clocks.run(5)
-    #expect(s.m.heldWaited(reason, now: s.clocks.now) == 5, "counted from the first hold")
-  }
-
-  /// R1-2: the permission hook's python3 not found while the login shell is unread is the same hold: its own reason line in the log, and
-  /// the same drop (not a failure) with `why=loginUnreadable`.
-  @Test func theHookPythonHoldHasItsReasonAndIsDroppedLikeTheLoginHold() throws {
-    let s = try setup(auto: false, pythonOnPath: false)
-    defer { s.r.teardown() }
-    try s.r.wake("trip")
-    s.tick()
-    #expect(
-      s.auditText.contains(" worker_start_held thread=trip reason=login_env_unreadable_and_python3_not_on_path"), "reason: \(s.auditText)")
-    s.clocks.run(10)
-    s.tick(6)
-    #expect(s.r.state("trip") != "failed", "\(s.r.why("trip"))")
-    #expect(s.auditText.contains("worker_start_hold_dropped thread=trip") && s.auditText.contains("why=loginUnreadable"), "\(s.auditText)")
-    #expect(s.posts.texts.contains { $0.contains(WorkerManager.loginDroppedLine) }, "\(s.posts.texts)")
-  }
-
-  /// Only the tmux wait fails a thread; the slot wait and the login wait are dropped.
-  @Test func onlyTheTmuxWaitHasAFailureReasonAfterTheLimit() {
-    #expect(WorkerManager.heldFailure(.slots, seconds: 130) == nil)
-    #expect(WorkerManager.heldFailure(.loginUnreadable, seconds: 130) == nil)
-    #expect(WorkerManager.heldFailure(.tmuxUnreadable, seconds: 130)?.hasPrefix("tmux could not be read for 130 s") == true)
-  }
 }

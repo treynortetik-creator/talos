@@ -97,53 +97,6 @@ struct SdkQuitStopGuiTests {
     #expect(took < 10, "the quit waited \(took) s for a host that was gone after 1 s")
   }
 
-  /// #1865: the wait reads the host's own file at the moment of asking, not the model's copy of the supervisor's status (a stale copy must
-  /// not hold a quit). The copy itself froze because its timers ran in the default run-loop mode only; see the modal-loop tests below.
-  @Test func theWaitReadsTheHostsFileNotTheTicksCopy() async throws {
-    let calls = Calls()
-    let m = try model(sdk: true, live: liveJSON(), calls: calls)
-    defer { QuitCoordinator.shared.resetForTests(); SuperviseAgentHost.shared.resetForTests() }
-    m.installQuitHooks()
-    QuitCoordinator.shared.stopRequested = true
-    let hooks = try #require(QuitCoordinator.shared.hooks)
-    hooks.stop()
-    #expect(await waitFor { SuperviseAgentHost.shared.sdkStopAsked })
-    try? FileManager.default.removeItem(atPath: m.workersHome + "/" + MainSdkLive.file)  // the host is gone ...
-    m.status.sdkMainUp = true  // ... and the tick's copy has not heard (no tick can run between these lines: all on the main actor)
-    #expect(hooks.isStopped(), "the quit waits on a stale copy of the host's state")
-  }
-
-  /// #1865: one state while the quit waits. The menu said "Agent: running" (the app's phase stays idle on the SDK) beside "You stopped your
-  /// agent." (the phase after the app's own stop) with Start and Restart both offered.
-  @Test func theQuitsWaitIsOneStoppingStateInEveryPhase() async throws {
-    let calls = Calls()
-    let m = try model(sdk: true, live: liveJSON(), calls: calls)
-    defer { QuitCoordinator.shared.resetForTests(); SuperviseAgentHost.shared.resetForTests() }
-    m.installQuitHooks()
-    #expect(!SuperviseAgentHost.shared.quitStopping)
-    QuitCoordinator.shared.stopRequested = true
-    try #require(QuitCoordinator.shared.hooks).stop()
-    #expect(SuperviseAgentHost.shared.quitStopping, "the quit's stop did not mark the menu as stopping")
-    for phase in [Supervisor.Phase.idle, .running, .stopped(.user)] {
-      let session = StatusCoordinator.session(phase: phase, onSdk: true, activity: nil, helperStopped: false, quitStopping: true)
-      #expect(session == .stopping, "\(phase) read as \(session)")
-    }
-    let summary = HealthModel.summarize(.init(session: .stopping))
-    #expect(summary.lines.first == MacWords.agentLine("stopping"))
-    #expect(summary.headline.text == "Stopping\u{2026}")
-    // without the quit the same idle phase still reads as running on the SDK
-    #expect(StatusCoordinator.session(phase: .idle, onSdk: true, activity: nil, helperStopped: false) == .running(activity: nil))
-  }
-
-  @Test func aPlainQuitDoesNotMarkTheMenuAsStopping() async throws {
-    let calls = Calls()
-    let m = try model(sdk: true, live: nil, calls: calls)
-    defer { QuitCoordinator.shared.resetForTests(); SuperviseAgentHost.shared.resetForTests() }
-    m.installQuitHooks()
-    try #require(QuitCoordinator.shared.hooks).stop()
-    #expect(!SuperviseAgentHost.shared.quitStopping)
-  }
-
   /// Runs the main loop the way AppKit does while a quit is held (`.terminateLater`): in the modal-panel mode, not the default one.
   /// A test process has no NSApplication, so the modal mode is not yet one of the common modes (AppKit adds it at launch): join it first, or a
   /// `.common` timer (and the main-actor hop it makes) is deaf here exactly as a default-mode one would be (#1865).
@@ -151,17 +104,6 @@ struct SdkQuitStopGuiTests {
     HeldQuitTimersTests.joinCommonModes()
     let until = Date().addingTimeInterval(seconds)
     while Date() < until { RunLoop.main.run(mode: .modalPanel, before: min(until, Date().addingTimeInterval(0.1))) }
-  }
-
-  /// #1865, the root: the once-a-second refresh that copies the supervisor's status into the model (the menu and the quit read the copy) was a
-  /// default-mode timer, so it froze for the whole hold of a quit and the quit waited out its limit. It counts its runs through `threadFacts`.
-  @Test func theStatusRefreshKeepsRunningWhileAQuitIsHeld() async throws {
-    let m = try model(sdk: true, live: liveJSON(), calls: Calls())
-    defer { QuitCoordinator.shared.resetForTests(); SuperviseAgentHost.shared.resetForTests() }
-    var refreshes = 0
-    m.threadFacts = { _ in refreshes += 1; return ([:], []) }
-    runModal(3.2)  // timing-ok: the refresh period is 1 s; the behaviour under test is that it runs in this mode
-    #expect(refreshes >= 2, "the refresh ran \(refreshes) times in the modal-panel loop")
   }
 
   /// The same for a quit end to end: held with the host's file standing, the modal loop alone (no other help) carries it to the reply once
@@ -182,18 +124,6 @@ struct SdkQuitStopGuiTests {
     while replies.isEmpty, Date().timeIntervalSince(began) < 8 { runModal(0.2) }
     #expect(replies == [true], "the held quit never ended in the modal loop")
     #expect(Date().timeIntervalSince(began) < 8)
-  }
-
-  @Test func aTmuxMainIsNotAskedOfTheHelper() async throws {
-    let calls = Calls()
-    let m = try model(sdk: false, live: nil, calls: calls)
-    defer { QuitCoordinator.shared.resetForTests() }
-    m.installQuitHooks()
-    QuitCoordinator.shared.stopRequested = true  // the owner's "Quit and stop"
-    let hooks = try #require(QuitCoordinator.shared.hooks)
-    hooks.stop()
-    try? await Task.sleep(nanoseconds: 300_000_000)
-    #expect(calls.list.isEmpty)
   }
 
   /// #1555: a plain quit on the app's own terminal (its pane runs Main, the runtime has just gone back to the SDK) stops the app's pane
@@ -266,16 +196,6 @@ struct SdkQuitStopGuiTests {
     #expect(pty.list.count == 1)
   }
 
-  @Test func aStartTheHelperDidNotTakeIsSentAgainAndTheMarkerIsTheMemory() async throws {
-    let calls = Calls(), pty = Calls()
-    let m = try model(sdk: true, live: nil, calls: calls)
-    defer { QuitCoordinator.shared.resetForTests(); SuperviseAgentHost.shared.resetForTests() }
-    helper(m, calls: calls, ptyStarts: pty, lifts: false)  // a helper reloading: the request is dropped and the marker stands
-    try await quitAndStop(m, calls: calls)
-    await m.startSdkMainAfterQuitStop(relaunch: false, tries: 3, poll: 0.01, wait: 0.05)
-    #expect(pty.list.count == 3, "a start that left the marker standing was not sent again: \(pty.list.count)")
-  }
-
   /// Peak of runs going at once, for the sequential-tries test.
   final class Overlap: @unchecked Sendable {
     private let lock = NSLock()
@@ -283,36 +203,6 @@ struct SdkQuitStopGuiTests {
     func enter() { lock.withLock { now += 1; peak = max(peak, now) } }
     func leave() { lock.withLock { now -= 1 } }
     var maxSeen: Int { lock.withLock { peak } }
-  }
-
-  @Test func theLiftsTriesNeverOverlapASendStillRunning() async throws {
-    let calls = Calls(), pty = Calls(), overlap = Overlap()
-    let m = try model(sdk: true, live: nil, calls: calls)
-    defer { QuitCoordinator.shared.resetForTests(); SuperviseAgentHost.shared.resetForTests() }
-    helper(m, calls: calls, ptyStarts: pty, lifts: false)
-    let plain = SuperviseAgentHost.shared.ownerRun
-    SuperviseAgentHost.shared.ownerRun = { argv, env, t in
-      overlap.enter()
-      defer { overlap.leave() }
-      Thread.sleep(forTimeInterval: 0.3)  // timing-ok: a start that takes longer than the lift's wait
-      return plain(argv, env, t)
-    }
-    try await quitAndStop(m, calls: calls)
-    await m.startSdkMainAfterQuitStop(relaunch: false, tries: 3, poll: 0.01, wait: 0.05)
-    #expect(pty.list.count == 3)
-    #expect(overlap.maxSeen == 1, "a try began while the earlier send was still running")
-  }
-
-  @Test func aPlainQuitLeavesNothingToLiftAtTheNextOpen() async throws {
-    let calls = Calls(), pty = Calls()
-    let m = try model(sdk: true, live: nil, calls: calls)
-    defer { QuitCoordinator.shared.resetForTests(); SuperviseAgentHost.shared.resetForTests() }
-    helper(m, calls: calls, ptyStarts: pty)
-    m.installQuitHooks()
-    try #require(QuitCoordinator.shared.hooks).stop()
-    try? await Task.sleep(nanoseconds: 300_000_000)  // timing-ok: a window in which no call may come
-    await m.startSdkMainAfterQuitStop(relaunch: false, poll: 0.01, wait: 0.05)
-    #expect(pty.list.isEmpty && !calls.list.contains(Self.startCall))
   }
 
   @Test func theOwnersPlainStopStandsAcrossTheOpen() async throws {

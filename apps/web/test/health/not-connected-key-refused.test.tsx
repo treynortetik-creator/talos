@@ -54,9 +54,12 @@ describe('NotConnectedYet', () => {
   it('a refused key: the key message, not Start my agent', async () => {
     show(statusOf({ bridge: never({ auth_refused_at: new Date().toISOString() }) }), { features: ['host/mac'] })
     await waitFor(() => expect(text()).toMatch(/turned away this Mac.s key/))
-    const details = screen.getByText('Send this to whoever runs your server').closest('details')
+    const details = screen.getByText('How to get the key your server needs').closest('details')
     expect(details?.open).toBe(false)
     expect(details?.textContent).toContain('talos-app doctor --key-details')
+    // the owner's own step: never an instruction to forward to someone who is not at this Mac
+    expect(details?.textContent).toContain('An Advanced step: on your Mac')
+    expect(text()).not.toContain('Send this to whoever runs your server')
     expect(text()).not.toContain('Start my agent')
     expect(text()).not.toMatch(/never connected/)
   })
@@ -65,17 +68,5 @@ describe('NotConnectedYet', () => {
     await waitFor(() => expect(text()).toContain('Start my agent'))
     expect(text()).not.toMatch(/never connected/)
     expect(text()).toContain('has not connected to your server')
-  })
-  it('the step waits for the snapshot, so it never flashes before the key message', async () => {
-    show(statusOf({ bridge: never({ auth_refused_at: new Date().toISOString() }) }), { features: ['host/mac'] })
-    expect(text()).not.toContain('Start my agent') // before the snapshot has answered
-    await waitFor(() => expect(text()).toMatch(/turned away/))
-  })
-  it('inside the Mac app window the host is a Mac even with no features heard', async () => {
-    shellState.macApp = true
-    show(statusOf({ bridge: never() }), { features: [] })
-    await waitFor(() => expect(text()).toContain('Start my agent'))
-    expect(screen.getByRole('heading', { name: 'Not connected yet' })).toBeTruthy()
-    expect(text()).toContain('Talos on your Mac')
   })
 })

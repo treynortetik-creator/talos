@@ -477,6 +477,15 @@ reset(json.dumps({"session_id": "other-id", "source": "startup"}), {"TALOS_APP_M
 check("reset: SDK Main keeps its list on startup", os.path.exists(os.path.join(sd, "reflex-sessions", "thread-main.json")))
 reset(json.dumps({"session_id": "other-id", "source": "clear"}), {"TALOS_APP_MAIN_RUNTIME": "sdk"})
 check("reset: SDK Main loses its list (thread-main.json) on clear", not os.path.exists(os.path.join(sd, "reflex-sessions", "thread-main.json")))
+lists = {k: os.path.join(sd, "reflex-sessions", "thread-%s.json" % k) for k in ("main", "main~thread")}
+for who, env, gone in (("the thread whose id is main", {"TALOS_SESSION_ROLE": "worker", "TALOS_APP_WORKER_THREAD": "main"}, "main~thread"), ("SDK Main", {"TALOS_APP_MAIN_RUNTIME": "sdk"}, "main")):
+    for f in lists.values():
+        open(f, "w").write('{"sent": ["wiki/x.md"], "ts": 1}')
+    reset(json.dumps({"session_id": "other-id", "source": "compact"}), env)
+    check("reset: %s loses its own list only" % who, [k for k in lists if not os.path.exists(lists[k])] == [gone])
+for f in lists.values():
+    if os.path.exists(f):
+        os.remove(f)
 check("reset: a thread list survives startup, and a bad thread id is not a path", os.path.exists(os.path.join(sd, "reflex-sessions", "thread-trip.json")))
 os.remove(os.path.join(sd, "reflex-sessions", "thread-trip.json"))
 tmpl = json.load(open(os.path.join(KIT, "templates", "dot-claude", "settings.json")))

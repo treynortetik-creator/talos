@@ -18,15 +18,26 @@ import { clearTimer, type Rec } from './rec.ts'
 
 /** The longest the idle park is put off for a task, counted from the start of the hold (ms). */
 export const BACKGROUND_TASK_CEILING_MS = 6 * 3_600_000
+/** How long after its last task ended (or its turn, if later) a session is kept from the live cap: Claude then starts a turn to report it. */
+export const REPORT_GRACE_MS = 60_000
 
-/** `since`: when the hold began (the first idle fire that found a live task); null: no hold. */
-type Seen = { gen: number; level: boolean; ids: Set<string>; since: number | null }
+/**
+ * `since`: when the hold began (the first idle fire that found a live task); null: no hold. `ended`: when the last task ended, and the
+ * turn that was the latest then (its start stamp); null: none ended, or one runs again.
+ */
+type Seen = {
+  gen: number
+  level: boolean
+  ids: Set<string>
+  since: number | null
+  ended: { at: number; turn: number } | null
+}
 const seen = new WeakMap<Rec, Seen>()
 
 function seenOf(rec: Rec): Seen {
   let s = seen.get(rec)
   if (!s || s.gen !== rec.gen) {
-    s = { gen: rec.gen, level: false, ids: new Set(), since: null }
+    s = { gen: rec.gen, level: false, ids: new Set(), since: null, ended: null }
     seen.set(rec, s)
   }
   return s
@@ -35,7 +46,7 @@ function seenOf(rec: Rec): Seen {
 const text = (v: unknown): string | null => (typeof v === 'string' && v !== '' ? v : null)
 
 /** One frame of the child. True when it was the one that left no task running (the idle park may be armed again from now). */
-export function noteBackgroundTasks(rec: Rec, m: SdkMessage): boolean {
+export function noteBackgroundTasks(rec: Rec, m: SdkMessage, now = Date.now()): boolean {
   const sub = m.type === 'system' ? m.subtype : undefined
   if (sub !== 'background_tasks_changed' && !(typeof sub === 'string' && sub.startsWith('task_'))) return false
   const o = m as Record<string, unknown>
@@ -58,14 +69,27 @@ export function noteBackgroundTasks(rec: Rec, m: SdkMessage): boolean {
     else if (id && sub === 'task_notification') s.ids.delete(id)
     else if (id && sub === 'task_updated' && /^(completed|failed|killed)$/.test(String(patch.status))) s.ids.delete(id)
   }
-  if (s.ids.size === 0) s.since = null // the hold is over
-  return had > 0 && s.ids.size === 0
+  const last = had > 0 && s.ids.size === 0
+  if (s.ids.size > 0) s.ended = null
+  else s.since = null // the hold is over
+  if (last) s.ended = { at: now, turn: rec.lastTurnStart }
+  return last
 }
 
 /** The child runs a background task now (the SDK's list is not empty). */
 export function holdsBackground(rec: Rec): boolean {
   const s = seen.get(rec)
   return !!s && s.gen === rec.gen && s.ids.size > 0
+}
+
+/**
+ * The last task has just ended and no turn has begun since: the turn that reports what the tasks did is still to come. Counted from the
+ * later of that end and the last activity, since a task that ended during a turn may be reported after it.
+ */
+export function reportDue(rec: Rec, now: number): boolean {
+  const s = seen.get(rec)
+  if (!s?.ended || s.gen !== rec.gen || s.ended.turn !== rec.lastTurnStart) return false
+  return now - Math.max(s.ended.at, Date.parse(rec.entry.last_active_at ?? '') || 0) < REPORT_GRACE_MS
 }
 
 /** How long (ms) the idle park must still wait for this session's tasks; 0: none is running, or the ceiling has passed. */

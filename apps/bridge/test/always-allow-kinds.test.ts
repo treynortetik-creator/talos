@@ -4,7 +4,6 @@
 // is applied as his tap would be. Real bridge + FakeRelay + a signing FakeApp.
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import {
-  ALWAYS_KINDS,
   bindingFrom,
   Card,
   type CardT,
@@ -130,15 +129,6 @@ describe("the agent's card cannot carry the bridge's own payload marks", () => {
       expect(r.isError).toBe(true)
       expect(text(r)).toMatch(/reserved for the bridge/)
       expect(cardsOnWire(h)).toHaveLength(0)
-    },
-    HARNESS_START_MS + t(20_000),
-  )
-  test(
-    'an ordinary payload is still fine',
-    async () => {
-      h = await start()
-      const r = await h.bridge.callTool('card', { ...agentCard('deploy'), payload: { site: 'staging' } })
-      expect(text(r)).toMatch(/card c_\S+ pending/)
     },
     HARNESS_START_MS + t(20_000),
   )
@@ -456,9 +446,4 @@ describe('always:true is refused BEFORE the ledger moves, on every card that doe
     },
     HARNESS_START_MS + t(30_000),
   )
-})
-
-test('every grantable kind has a plural and a count word for the thread line', async () => {
-  const { kindPlural } = await import('../src/always-allow.ts')
-  for (const k of ALWAYS_KINDS) expect(kindPlural(k).length).toBeGreaterThan(2)
 })

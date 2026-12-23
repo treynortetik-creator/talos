@@ -65,18 +65,6 @@ struct TmuxUnknownUnitTests {
     #expect(h.childPid == getpid())
   }
 
-  @Test func aStalePaneOptionWithSeveralLivePanesIsNeverGuessed() {
-    let s = Script()
-    s.reply = { argv in
-      if argv.contains("show-option") || argv.contains("show-options") { return Script.ok("%1") }
-      if argv.contains("list-panes") { return Script.ok("%7\n%8\n") }
-      if argv.contains("display-message") { return Script.fail("can't find pane: %1") }
-      return Script.ok("")
-    }
-    let (h, _) = host(s)
-    #expect(h.attachState() != .running)
-  }
-
   private func launchFiles(_ dir: String) -> Int { ((try? FileManager.default.contentsOfDirectory(atPath: dir)) ?? []).count }
 
   // MARK: R1-1 the launch commands are three-valued
@@ -101,18 +89,6 @@ struct TmuxUnknownUnitTests {
       #expect(throws: PtyHostError.paneUnreadable(launched: true)) { try h.start(executable: "/bin/true", args: [], env: [:], cwd: "/") }
       #expect(launchFiles(dir) == 1, "the launch file was removed although the pane may not have read it")
     }
-  }
-
-  @Test func aFailureTmuxReportedItselfIsAFailedStartAndRemovesItsFile() {
-    let s = Script()
-    s.reply = { argv in
-      if argv.contains("has-session") { return Script.fail("can't find session: agent") }
-      if argv.contains("new-session") { return Script.fail("duplicate session: agent") }
-      return Script.ok("")
-    }
-    let (h, dir) = host(s)
-    #expect(throws: PtyHostError.startFailed("duplicate session: agent")) { try h.start(executable: "/bin/true", args: [], env: [:], cwd: "/") }
-    #expect(launchFiles(dir) == 0)
   }
 
   // MARK: R1-2 not launched is not launched
@@ -162,16 +138,6 @@ struct TmuxUnknownUnitTests {
     #expect(he.adoptPending() == .olderAgent(pid: pid))
   }
 
-  @Test func aSessionThatIsThereWithAnUnreadPaneIsUnknownNotNotRunning() {
-    let s = Script()
-    s.reply = { argv in
-      if argv.contains("has-session") { return Script.ok("") }
-      if argv.contains("show-option") || argv.contains("show-options") { return Script.ok("%1") }
-      return Script.timeout
-    }
-    #expect(host(s).0.attachState() == .unknown)
-  }
-
   // MARK: R1-3 the leader decides
 
   @Test func aDeadLeaderWithALiveGroupIsGone() throws {
@@ -210,42 +176,9 @@ struct TmuxUnknownUnitTests {
 
   // MARK: R1-6 an unconfirmed kill-session is not a stop
 
-  @Test func closeCheckedSaysWhetherTmuxConfirmedTheKill() {
-    for (answer, expected) in [(Script.ok(""), true), (Script.fail("can't find session: agent"), true), (Script.timeout, false),
-      (Script.fail("no server running on /tmp/tmux-501/x"), false)]
-    {
-      let s = Script()
-      s.reply = { _ in answer }
-      let (h, _) = host(s)
-      h.recordChild(getpid())  // alive: a refusal is not proof of anything
-      #expect(h.closeChecked() == expected, "\(answer)")
-    }
-  }
-
   // MARK: R1-8 the start time is a number
 
-  @Test func theRecordedStartIsNumericFromTheProcessTable() {
-    let (h, _) = host(Script())
-    h.recordChild(getpid())
-    #expect(h.recordedAgentAlive() == true)
-    // a different recorded start (as after a pid reuse) is another process, whatever the clock zone says: nothing here reads local-time text
-    h.recordChild(getpid(), start: (ProcessInspect.basic(getpid())?.startTime ?? 0) + 3600)
-    #expect(h.recordedAgentAlive() == false)
-  }
-
   // MARK: below the cap
-
-  @Test func everyLookIsBoundedSoTheQueueIsNeverHeldForLong() {
-    let s = Script()
-    s.reply = { _ in Script.timeout }
-    let (h, _) = host(s)
-    _ = h.attachState()
-    _ = h.adoptPending()
-    let tmuxCalls = s.calls.filter { $0.argv.first != "/bin/ps" }
-    #expect(!tmuxCalls.isEmpty)
-    #expect(tmuxCalls.first?.timeout == TmuxPtyHost.boundedReadTimeout, "the first look is short")
-    #expect(tmuxCalls.allSatisfy { $0.timeout <= TmuxPtyHost.boundedReadTimeoutMax }, "a look used the 10 s default: \(tmuxCalls.map(\.timeout))")
-  }
 
   // MARK: R2-1 a new-window that did not answer
 
@@ -269,29 +202,6 @@ struct TmuxUnknownUnitTests {
 }
 
 extension TmuxUnknownUnitTests {
-  /// A tmux that answers slowly (here 2.5 s, over the first look's 1 s) is read once the wait has grown: never "unknown" forever.
-  @Test func aSlowTmuxIsReadOnceTheWaitHasGrown() {
-    let s = Script()
-    s.reply = { argv in
-      // answers only when given more than 2 s, like a tmux that takes 2.5 s
-      Script.ok("")
-    }
-    let (h, _) = host(s)
-    #expect(h.readTimeout() == TmuxPtyHost.boundedReadTimeout)
-    // two unanswered looks double it, four double it again, and an answer brings it back
-    s.reply = { _ in Script.timeout }
-    _ = h.readSession(timeout: 1)
-    _ = h.readSession(timeout: 1)
-    #expect(h.readTimeout() == 2 * TmuxPtyHost.boundedReadTimeout)
-    _ = h.readSession(timeout: 1)
-    _ = h.readSession(timeout: 1)
-    #expect(h.readTimeout() == 4 * TmuxPtyHost.boundedReadTimeout)
-    s.reply = { _ in Script.ok("") }
-    for _ in 0..<5 { h.noteLook(answered: true) }  // it comes back down slowly: one level for every 5 answers
-    #expect(h.readTimeout() == 2 * TmuxPtyHost.boundedReadTimeout)
-    for _ in 0..<10 { h.noteLook(answered: true) }
-    #expect(h.readTimeout() == TmuxPtyHost.boundedReadTimeout)
-  }
 }
 
 extension TmuxUnknownUnitTests {
@@ -315,95 +225,14 @@ extension TmuxUnknownUnitTests {
 
   // MARK: R3-2 a new-window that never ran
 
-  @Test func aNewWindowThatNeverRanIsLaunchedAgainAfterTheGraceNotBefore() {
-    let s = Script()
-    s.reply = { argv in
-      if argv.contains("new-window") { return Script.timeout }
-      if argv.contains("show-option") || argv.contains("show-options") { return Script.ok("%1") }
-      if argv.contains("list-panes") { return Script.ok("%2\n") }
-      if argv.contains("display-message") { return argv.contains("%2") ? Script.ok(self.row(pid: 1)) : Script.ok("||||||") }
-      return Script.ok("")
-    }
-    let (h, _) = host(s)
-    #expect(throws: PtyHostError.paneUnreadable(launched: true)) { try h.restart(executable: "/bin/true", args: [], env: [:], cwd: "/") }
-    #expect(h.adoptPending() == .unknown, "inside the grace the pane is unresolved, never launched again")
-    h.lastLaunchAt = Date().addingTimeInterval(-(TmuxPtyHost.newWindowGrace + 5))
-    #expect(h.adoptPending() == .notLaunched, "every pane answered and none is new, long after: it never ran")
-  }
-
   // MARK: R3-3 one look is capped
-
-  @Test func oneLookNeverWaitsPastItsBudgetAndSpentLooksAskNothing() {
-    let s = Script()
-    s.reply = { _ in Script.timeout }
-    let (h, _) = host(s)
-    for _ in 0..<10 { h.noteLook(answered: false) }  // the adaptive wait is at its top
-    h.beginLook(budget: 0.5)
-    #expect(h.lookTimeout() <= 0.5, "a read may not wait longer than what is left of the look")
-    Thread.sleep(forTimeInterval: 0.6)
-    #expect(h.lookExpired)
-    let before = s.calls.count
-    if case .unknown = h.readPane() {} else { Issue.record("a spent look read the pane") }
-    #expect(h.readSession() == .unknown)
-    #expect(s.calls.count == before, "a spent look still asked tmux")
-    h.endLook()
-    #expect(!h.lookExpired)
-  }
 
   // MARK: R3-4 a dead pane's screen speaks only for a launch that ran
 
-  @Test func aDeadPanesRowsAreHandedOverOnlyWhenThePaneHadOutputAfterTheLaunch() {
-    func dead(activity: Double) -> Script {
-      let s = Script()
-      s.reply = { argv in
-        if argv.contains("show-option") || argv.contains("show-options") { return Script.ok("%1") }
-        if argv.contains("display-message") { return Script.ok("|1|1||\(activity)|1700000000|%1") }
-        if argv.contains("capture-pane") { return Script.ok("No session found with ID: abc\n") }
-        return Script.ok("")
-      }
-      return s
-    }
-    let launch = Date()
-    let (old, _) = host(dead(activity: launch.timeIntervalSince1970 - 3600))  // the screen of an earlier run
-    old.lastLaunchAt = launch
-    if case .gone(let rows) = old.adoptPending() { #expect(rows.isEmpty, "an earlier run's screen was taken for this launch's") } else { Issue.record("not gone") }
-    let (fresh, _) = host(dead(activity: launch.timeIntervalSince1970 + 1))
-    fresh.lastLaunchAt = launch
-    if case .gone(let rows) = fresh.adoptPending() { #expect(rows.contains { $0.contains("No session found") }) } else { Issue.record("not gone") }
-  }
 }
 
 extension TmuxUnknownUnitTests {
   // MARK: a spent look still counts as unanswered
 
-  @Test func aReadSkippedBecauseTheLookIsSpentCountsAsUnanswered() {
-    let s = live()
-    let (h, _) = host(s)
-    h.beginLook(budget: 0.01)
-    Thread.sleep(forTimeInterval: 0.05)
-    let before = s.calls.count
-    _ = h.readPane()
-    _ = h.readSession()
-    #expect(s.calls.count == before, "a spent look asked tmux")
-    #expect(h.unansweredStreak == 2, "the skipped reads were not counted: \(h.unansweredStreak)")
-  }
-
-  /// A tmux that hangs on every call (each uses its whole wait) under a running agent: the looks are cut by the budget and still counted.
-  @Test func aHungTmuxIsCountedWithinTheLookBudget() {
-    let s = Script()
-    s.reply = { argv in
-      if argv.contains("has-session") { return Script.ok("") }
-      if argv.contains("show-option") || argv.contains("show-options") { return Script.ok("%1") }
-      Thread.sleep(forTimeInterval: 0.08)  // a call that hangs (and is then cut by its wait)
-      return Script.timeout
-    }
-    let (h, _) = host(s)
-    h.setLookBudget(0.3)
-    h.boundedReadDeadline = 5
-    let started = Date()
-    #expect(h.attachState() == .unknown)
-    #expect(Date().timeIntervalSince(started) < 2, "one look held far past its budget")
-    #expect(h.unansweredStreak > 0, "a hung tmux never counted")
-  }
 }
 

@@ -56,18 +56,21 @@ const CONTROL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g
 //  1. a known element name (more than one letter), then anything: bare attributes (`<details open>`), a spaced `=`,
 //     JSX props (`<div {...props}>`) all go. Cost: a prose word that is also an element name ("size<time and x>0") goes too.
 //  2. a one-letter name (a b i p q s u) is also a variable in prose ("a<b and c>d"), so it counts only as `<b>`, `</b>`
-//     or with `name=value` attributes. A bare attribute on one (`<a name>`) is kept as prose: a known trade-off.
+//     or with attributes that prose does not use: `name=value`, `hidden`, `inert`, `autofocus`, `itemscope`, `download`.
+//     Any other bare attribute on one (`<a name>`) is kept as prose: a known trade-off.
 //  3. a custom element: a name with a hyphen (`<my-widget>`). A placeholder like `<branch-name>` goes, as it always did.
 //  4. any other name followed by `name=value` attributes (`<Foo bar="1">`), or a self-closing `<Foo />`.
 //  5. any closing tag with no attributes (`</Foo>`): prose does not close what it never opened.
+// Tags that need a look at the text around them (`<Foo>`, `<Foo open />`, `<Foo {...p}>`) are in dropComponentTags.
 const HTML_NAMES =
   'abbr|address|area|article|aside|audio|base|bdi|bdo|big|blockquote|body|br|button|canvas|caption|center|cite|code|col|colgroup|data|dd|del|details|dfn|dialog|dir|div|dl|dt|em|embed|fieldset|figcaption|figure|font|footer|form|h[1-6]|head|header|hr|html|iframe|img|input|ins|kbd|label|legend|li|link|main|map|marquee|mark|math|menu|meta|meter|nav|nobr|noscript|object|ol|optgroup|option|output|param|picture|pre|progress|rp|rt|ruby|samp|script|search|section|select|slot|small|source|span|strike|strong|style|sub|summary|sup|svg|table|tbody|td|template|textarea|tfoot|th|thead|time|title|tr|track|tt|ul|var|video|wbr'
 const BODY = String.raw`[^<>\n]{0,200}>`
 const KV = String.raw`[A-Za-z_:@][\w:.-]*[ \t]*=[ \t]*(?:"[^"\n]*"|'[^'\n]*'|[^\s"'>]+)`
+const BARE = String.raw`(?:hidden|inert|autofocus|itemscope|download)(?=[\s/>])`
 const HTML_TAG = new RegExp(
   [
     String.raw`(?:${HTML_NAMES})(?=[\s/>])${BODY}`,
-    String.raw`[abipqsu](?=[\s/>])(?=${BODY})(?:[ \t]+${KV})*[ \t]*/?>`,
+    String.raw`[abipqsu](?=[\s/>])(?=${BODY})(?:[ \t]+(?:${KV}|${BARE}))*[ \t]*/?>`,
     String.raw`[A-Za-z]\w*-[\w-]*(?=[\s/>])${BODY}`,
     String.raw`[A-Za-z][\w:.-]*(?=[ \t]+[A-Za-z_:@][\w:.-]*[ \t]*=)${BODY}`,
     String.raw`[A-Za-z]\w*[ \t]*/>`,
@@ -77,6 +80,62 @@ const HTML_TAG = new RegExp(
     .join('|'),
   'gi',
 )
+
+const ANY_TAG = /<(\/?)([A-Za-z][\w:.-]*)(?=[\s/>])([^<>\n]{0,200})>/g
+/** A component's name: `Foo`, `Tabs.Item`. */
+const COMPONENT = /^[A-Z][\w:-]*(?:\.[A-Z][\w:-]*)*$/
+/** What stands before a comparison or a type argument: `count<limit`, `f(x)<limit`, `Promise<Foo>`. */
+const OPERAND_END = /[\p{L}\p{N}_)\]]/u
+// The parts of an attribute list. No text matches two of them in two ways, so a list that is not one fails in linear time.
+const IN_BRACES = String.raw`(?:[^{}]|\{[^{}]*\})*\}`
+const SPREAD = String.raw`\{[ \t]*\.\.\.${IN_BRACES}`
+const ATTR_NAME = String.raw`[A-Za-z_:@][\w:.-]*`
+const VALUED = String.raw`${ATTR_NAME}[ \t]*=[ \t]*(?:"[^"]*"|'[^']*'|\{${IN_BRACES}|[^\s"'{=][^\s"']*)`
+const ATTRS = new RegExp(String.raw`^(?:[ \t]+(?:${VALUED}|${SPREAD}|${ATTR_NAME}))*[ \t]*/?$`)
+const HAS_SPREAD = new RegExp(SPREAD)
+const NOT_BARE = new RegExp(`${VALUED}|${SPREAD}`, 'g')
+/** The most bare words read as attributes of a self-closing or spread tag. More of them are a sentence. */
+const MAX_BARE = 3
+
+/**
+ * Drops the tags whose name alone does not tell them from prose:
+ *  - a self-closing component (`<Foo open />`) and any tag with a JSX spread (`<Foo {...p}>`), if all of it is attributes;
+ *  - the opener (`<Foo>`, `<Foo open>`) nearest before each closing tag of the same name. With no closer it is a placeholder.
+ * Prose wins when it could be either, so these are read aloud, a known trade-off: an opener or a tag with bare attributes
+ * straight after a word (`5<Badge>new</Badge>` looks like `Promise<Foo>`), and a tag that is a whole code span, which the
+ * sentence is about. A comparison with a space before its `<`, few words and a `/>` or a matching closer still goes.
+ */
+function dropComponentTags(s: string): string {
+  const drop = new Set<number>()
+  const open = new Map<string, number[]>()
+  for (const m of s.matchAll(ANY_TAG)) {
+    const [tag, slash, name, attrs] = m as unknown as [string, string, string, string]
+    if (slash) {
+      const opener = attrs.trim() === '' ? open.get(name)?.pop() : undefined
+      if (opener !== undefined) drop.add(opener)
+      continue
+    }
+    const before = s[m.index - 1] ?? ''
+    if (before === '`' && s[m.index + tag.length] === '`') continue
+    const glued = OPERAND_END.test(before)
+    const selfClosing = attrs.endsWith('/')
+    if (ATTRS.test(attrs) && (HAS_SPREAD.test(attrs) || (selfClosing && COMPONENT.test(name)))) {
+      const bare = attrs.replace(NOT_BARE, ' ').match(/[^\s/]+/g)?.length ?? 0
+      if (bare <= (glued ? 0 : MAX_BARE)) drop.add(m.index)
+    }
+    // a single small letter is a variable in prose (form 2 above)
+    if (glued || selfClosing || /^[a-z]$/.test(name)) continue
+    const openers = open.get(name)
+    if (openers) openers.push(m.index)
+    else open.set(name, [m.index])
+  }
+  if (drop.size === 0) return s
+  return s.replace(ANY_TAG, (tag, _slash, _name, _attrs, at: number) => (drop.has(at) ? ' ' : tag))
+}
+
+const INDENT = String.raw`^([^\S\n\r\u2028\u2029]*)`
+const TASK_BOX = new RegExp(String.raw`${INDENT}- \[[ xX]\]\s+`, 'gm')
+const BULLET = new RegExp(`${INDENT}- `, 'gm')
 
 /** Drops fenced code blocks entirely (an unclosed fence takes the rest of the message). */
 function dropFences(md: string): string {
@@ -97,17 +156,19 @@ function dropFences(md: string): string {
  */
 export function speakableText(md: string): Speakable {
   let s = stripExternalBlocks(md.length > SPEAK_INPUT_CAP ? md.slice(0, SPEAK_INPUT_CAP) : md)
-  s = dropFences(s)
+  s = dropComponentTags(dropFences(s))
   s = s
     .replace(HTML_TAG, ' ') // html tags
     .replace(/!\[[^\]\n]*\]\([^)\n]*\)/g, ' ') // images say nothing aloud
     .replace(/\[([^\]\n]+)\]\([^)\n]*\)/g, '$1') // a link reads as its words, not its address
     .replace(/\bhttps?:\/\/[^\s)>\]]+/gi, 'a link')
     .replace(/\$\$[^$]*\$\$/g, ' ') // display math is not speakable
+  // The indent of a list mark is matched within its own line (INDENT). With `\s*` it ran on over every blank line below, once
+  // per line, and a message of many tag lines (blank by now) held the Mac's bridge for seconds.
   s = markdownToPlain(s)
     .replace(/`+/g, '')
-    .replace(/^(\s*)- \[[ xX]\]\s+/gm, '$1- ') // task list boxes
-    .replace(/^(\s*)- /gm, '$1') // bullets are line breaks when spoken
+    .replace(TASK_BOX, '$1- ') // task list boxes
+    .replace(BULLET, '$1') // bullets are line breaks when spoken
     .replace(/ \u00b7 /g, ', ') // table cells
     .replace(CONTROL, ' ')
     .replace(/[ \t]+/g, ' ')

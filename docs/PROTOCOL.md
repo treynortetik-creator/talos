@@ -66,6 +66,7 @@ frame without `osig` and `relay`, ECDSA P-256, checked by the Mac against the pi
   kind: `device_id` and `osig` over the raw frame, `ts` inside the read window, the frame id as the nonce. An unsigned one
   (an old app, or a relay that names a media id it knows) gets `error{ref, code:'bad_frame', message:
   MEDIA_FETCH_UPDATE_APP_MESSAGE}` ("Update the Talos app to load older files.") and nothing is uploaded.
+  When the relay has no room for the file (507), the Mac answers `relay_storage_low` and the app says what to do about it.
 - The relay budgets signed reads per socket: `history.request` 60 a minute, `media.fetch` 120 a minute (`rate_limited`
   beyond that), on top of the 30 frames a second every socket gets.
 - The signed request is the only signed half: a `history.page` is not signed. The app therefore keeps the thread it asked
@@ -83,7 +84,10 @@ frame without `osig` and `relay`, ECDSA P-256, checked by the Mac against the pi
 ### Mark unread (`thread.unread`, D36)
 
 The relay's read mark per thread (`thread.read`, `ready.read_upto`) only ever rises: the store keeps the larger of the old and
-new `up_to_seq`. `thread.unread{thread_id}` (app to relay, not signed, like `thread.read`) is the one frame that lowers it.
+new `up_to_seq`. The relay passes a `thread.read` on to the owner's other devices with `count`, the unread count it still holds
+for the thread; a device lowers its own count to that, and never raises it. A relay from before `count` omits it, and the device
+then counts the rows above the mark that it saw arrive since it was opened. `thread.unread{thread_id}` (app to relay, not
+signed, like `thread.read`) is the one frame that lowers the mark.
 
 - The relay puts the mark just under the thread's newest row that counts as unread, so exactly that row reads as unread, and
   answers EVERY device, the sender included, with `thread.unread{thread_id, up_to_seq?, count}`. A device applies the count and,
@@ -99,17 +103,26 @@ new `up_to_seq`. `thread.unread{thread_id}` (app to relay, not signed, like `thr
 
 ### Done with a "Needs you" (`thread.done`)
 
-A `needs_you` the agent sets with `set_status` lists the thread under Needs you on Home. The relay sets it to `idle` and sends
+A `needs_you` the agent sets with `set_status` lists the thread in the bell, as waiting for you. The relay sets it to `idle` and sends
 that `status` to every device when the owner answers:
 
 - **An owner message** the relay accepts in that thread, from the app or as a reply from a notification. The order the relay
   took the two frames in decides, not the Mac's `since`: a `needs_you` that comes after the message stays, and a message sent
   again under the same id (its ack was lost) clears nothing.
-- **Mark done** on the Home row: `thread.done{thread_id, since}` (app to relay, not signed, like `thread.read`). `since` is the
-  one of the status on that row; when the thread's status is no longer that one, nothing changes. Offline, the app takes
-  the row off its own screen and sends the frame at the next `ready`.
+- **The answer to the thread's last open card**, whatever the answer: a `card.resolve` or an Approve from a notification, as the
+  relay takes it, or a press on the Mac's own popup, which the relay learns from the Mac's `card.update` with a `resolution`.
+  While another card in the thread is still open, the status stays, unless it is the answered card's replacement (or the one it
+  replaces): the Mac withdraws that one, and the status ends then. A `needs_you` whose `since` is later than the `resolution.at`
+  of an answer the Mac reports stays. A card that ran out or was replaced was not answered and changes nothing. The Mac judges the answer later, and may refuse it (the card ran out while it slept, the tap is
+  too old) or never get it. Then nothing was decided: the relay puts the same `needs_you` back, with its own `since` and label, and
+  sends it to every device, whether the card is open again or ran out. It does not when the thread got any newer `status`, an
+  owner message or a Mark done in the meantime. The kept status survives a relay restart and is dropped once the Mac has decided
+  every card it waited on. If the card ran out before your Mac got the answer, for example while it slept, the thread goes back to waiting for you (#2415).
+- **Mark done** on the bell's line: `thread.done{thread_id, since}` (app to relay, not signed, like `thread.read`). `since` is the
+  one of the status on that line; when the thread's status is no longer that one, nothing changes. Offline, the app takes
+  the line off its own screen and sends the frame at the next `ready`.
 
-A wait of the session itself (a sign-in, a usage limit, a start held at a prompt) is in `workers.status`, not in `status`. Neither
+A wait of the session itself (a sign-in, a usage limit, a start held at a prompt) is in `workers.status`, not in `status`. None
 of these touches it: it ends when its cause ends.
 
 ### Not delivered (`receipt.state = 'not_delivered'`, D38)
@@ -121,17 +134,29 @@ with its stored frame when it is 7 days old. Just before that sweep the relay re
 - Message: `receipt{message_id, state:'not_delivered'}` to every device. The relay keeps it in message meta,
   so `ready.not_delivered` (the last 200 ids, for 7 days) tells a device that was away. `Message.receipt` accepts the new
   value; an unknown receipt word reads as no receipt, never as a bad message. The row says it did not reach the agent and offers
-  Edit and Delete (an old voice note: Delete only).
+  Edit and Delete (an old voice note: Delete only). If its thread was deleted meanwhile, a system row in the default thread says so
+  and holds the words.
 - A message the Mac **refuses** (`error{ref}` from the bridge for a frame the relay had already acked: an
   unknown thread, a signing time outside the window) gets the same `not_delivered` receipt at once, plus one
   `author:'system'` row in its thread with the Mac's code and words (`refusedMessageNote`), stored and sent to every
-  device. The row's id is `m_<id of the error frame>`; the sender's own app, which still receives the `error`, writes the
+  device. When the thread is no longer in the config (deleted meanwhile), the row goes to the default thread and also holds the
+  owner's words, the names of attached files and memory notes, and any shared page (`goneThreadNotes`; a message near the size limit takes a second
+  row). The row's id is `m_<id of the error frame>`; the sender's own app, which still receives the `error`, writes the
   same row under the same id, so a relay that only forwards the error still leaves the sender with a failed row and a
   reason. Once per message (`rf:<message id>` in the seen ids). The bridge marks such a frame consumed only once its
   refusal went out on a live socket; otherwise the relay replays the frame and it is refused again. A replay of a frame
   the bridge has already refused gets the refusal again (by its stored code) before the `consumed` ack.
+- A message whose hand-over to the agent fails 12 times over at least an hour is refused the same way (code `internal`, words
+  that quote the message and say how to send it again), so it can never arrive beside the copy the owner sends again. Until
+  then the bridge asks for it with `replay.request`, together with the thread's other failed messages, and a later message
+  of the same thread waits behind it for up to 2 minutes (`apps/bridge/src/inbound-reask.ts`). An owner's act on that session
+  (a control, a card answer, an undo, a Run, a settings change) ends the wait: the waiting messages are handed over first, then
+  it runs.
 - Card decision or settings change: a plain `author:'system'` row (`message.stored`) in the card's thread, or the default
-  thread. There is no row of the owner's to put a receipt on. A card decision whose card the Mac did decide (its
+  thread when it names none or its thread was deleted. There is no row of the owner's to put a receipt on. The card itself goes back
+  to pending on every device (`card.update`, reason `resolve_rejected`), or to expired when its own time is up, whether the tap was
+  made in the app or on a notification. A decision the owner has replaced since (the Mac refused it, the card went back to pending,
+  and the relay took a newer one) reopens nothing and gets no row: the newer one holds the card. A card decision whose card the Mac did decide (its
   `card.update` carried a resolution) gets no row and no day-6 warning, whatever became of the ack. The retention sweep keeps a decided
   card while a decision about it is still queued, so the report can still read it; a card row that no longer opens counts
   as undecided.
@@ -153,6 +178,9 @@ with its stored frame when it is 7 days old. Just before that sweep the relay re
   first hourly sweep that finds an owner frame six days old and still waiting. The "already warned" flag
   (`core_state.dead_mac_warned`) is kept in the store, so a relay restart does not repeat it, and is cleared when nothing is
   waiting any more. It is relay-sent and is not one of the Mac's push phrases.
+  - A message with the receipt `waiting` is not counted there: the Mac is awake and its device must be paired. It has its own push,
+    `pairing_waiting` ("Messages are waiting for a device to be paired with your Mac. Pair it today."), by the same rules and with its
+    own flag (`core_state.pairing_warned`). When both kinds are due, both pushes go out.
 
 ## Answer choices on an agent message (`Message.choices`)
 
@@ -169,9 +197,9 @@ also reads as absent. The agent sets it through `reply`'s `choices` argument; no
   be hours older than the moment a sleeping Mac took it. `taken_at` is the Mac's own clock at that moment (optional). Apps place a
   card by `at`, and measure "no result yet" and "done today" from `taken_at`, falling back to `at` when an older Mac sends none.
 - `result{ok, text, at, ran?}`. `ran:false` means the Mac knows nothing ran (the request was gone at the tap, Apps were off at the tap,
-  the app changed before its call could run, or the write that tells the agent failed so it never heard), so the app shows the reason instead of "ask the agent to retry". `ran:"unknown"` means the
-  Mac stopped while handing the decision to the agent and cannot say whether it arrived (the text says to check first); the app shows
-  the text too. Absent means nothing is claimed; an older reader treats `"unknown"` as absent.
+  the app changed before its call could run, the app's server refused the sign-in, or the write that tells the agent failed so it never heard), so the app shows the reason instead of "ask the agent to retry". `ran:"unknown"` means the
+  Mac cannot say whether it ran (the text says to check first): it stopped while handing the decision to the agent, or an app's server
+  had the call and answered with an error, too late or not at all. The app shows the text too. Absent means nothing is claimed; an older reader treats `"unknown"` as absent.
 - Both are optional and an unreadable value reads as absent, so an older peer on either side is unaffected.
 
 ## A pairing code from a card (`card.code`, `card-code/1`)
@@ -227,6 +255,10 @@ Code: `packages/protocol/src/act-device.ts` and `push-rich.ts`; vectors `package
 
 - **Card lifetime.** A background card now lives 86400 s (one day), the same as a chat card; it used to be 1800 s, so it died
   unseen. `expires_in_s` still overrides it (at most 604800). An app card keeps its own 10 minutes.
+- **A card that arrives late.** After an outage the Mac sends its waiting frames in order, whatever their age. A card past the
+  relay's own expiry gets no "Needs you" push. A card made before the Mac's link came up, or more than 5 s before it arrived,
+  waits for one `ping` to come back, so a closing `card.update` queued behind it is read first; it is pushed if it is still open
+  then, or after 15 s with no `pong`. Every other card is pushed at once (`core/late-cards.ts`).
 - **`card_expiring`.** One push, "A card in {thread} expires soon", about an hour before a card expires. Only a card that was
   given at least 2 hours to live gets one. Fixed text, no card title. For per-thread rules it is a needs-you push (a thread
   set to "needs you only" still gets it; "off" does not). The master switch and the quiet window still apply: a reminder held
@@ -236,10 +268,10 @@ Code: `packages/protocol/src/act-device.ts` and `push-rich.ts`; vectors `package
   relay restart repeats nothing. Sent by `core/card-reminder.ts`, not by the hub.
 - **`session_waiting`.** A thread's session, or Main's own (`workers.status` `main_needs_you`, from the Mac app's
   `main-restart-check.json` while it is fresh; its push opens the default thread; the
-  Mac writes `resets_at` for Main's usage limit too, so it gets the same soon-reset skip and shorter life), that
+  Mac writes `resets_at` for Main's usage limit too, SDK Main's included, so it gets the same soon-reset skip and shorter life; a sign-in Claude refuses while SDK Main runs is one too), that
   has waited on the owner (a dialog at the Mac, a usage limit, sign-in: `workers.status` `needs_you`) for 10 minutes (`SESSION_WAIT_PUSH_MS`) gets one push, "A session in {thread} is waiting on
   you", that opens the thread. Several that come due in the same look are one push, "{n} sessions are waiting on you", opening
-  Home. Once per wait: `core_state.session_waited:<thread>:<since>`, so a relay restart repeats nothing and a new wait is a new
+  the bell. Once per wait: `core_state.session_waited:<thread>:<since>`, so a relay restart repeats nothing and a new wait is a new
   notice. Not while the Mac's supervisor is not reporting, not for a thread with an open card made since the wait began (or up to 30 seconds before; 11 minutes for the card of a question on Main's own screen, which the Mac calls a wait only after ten) that the owner was told of (its own push was accepted, by a phone if there is one; or the quiet window's summary counted it, or is about to), not
   for a usage limit that resets within 10 minutes, not for a thread set to "off". A needs-you push for per-thread rules; the
   master switch and the quiet window apply, and a push held back is retried while the wait lasts (it is not counted in the
@@ -257,8 +289,15 @@ Code: `packages/protocol/src/act-device.ts` and `push-rich.ts`; vectors `package
   master switch off sends nothing, a card decided in the meantime is not "waiting", and nothing to report sends nothing.
   Webhook events are not counted here: the hooks digest (`overnight`) owns those, and schedule failures are held by the health
   watch. Sent by `core/quiet-summary.ts`.
-- **App badge.** `badgeCount()` (`push.ts`) is the one number: open cards plus unread. Unread leaves out archived threads
-  and threads set to off; an open card is always counted. The relay puts it in every push; the phone and the web app compute it from the same function between
+- **App badge.** `badgeCount()` (`push.ts`) is the one number: open cards, plus threads that wait on the owner without a card,
+  plus unread. Unread leaves out archived threads and threads set to off; an open card is always counted. A waiting thread is
+  one the bell lists (`threadsWaitingWithoutCard()`, `waiting-threads.ts`): the agent marked it `needs_you`, or its
+  session waits in `workers.status` while the Mac is connected and its supervisor reports (a drop under `MAC_AWAY_GRACE_MS`, 30 s,
+  changes nothing; the bridge sends the status first at each `ready`, before its held frames). It counts 1, whatever its notify
+  setting, its unread is not added while it waits, and a thread with an open card is counted by the card. Archived and system
+  threads are left out. So the icon is the number of waiting cards and threads plus the unread outside those waiting threads. Snoozes in the bell
+  stay on that device, where the relay cannot see them: the icon still counts a snoozed card or thread, in the app and in the
+  push alike. Main's own wait (`main_needs_you`) counts 1 on the thread Main answers in (`mainWaitThreadId()`), as the bell's line does, unless a card for that same prompt is open. The relay puts it in every push; the phone and the web app compute it from the same function between
   pushes. The Mac app's own badge is separate and unchanged.
 
 ## Acks
@@ -267,6 +306,25 @@ Code: `packages/protocol/src/act-device.ts` and `push-rich.ts`; vectors `package
 | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | App    | The app never acks relay-to-app frames; durability is `seq` + `catchup`. The relay acks every durable app frame with `ack{ref, seq}` after the durable write. |
 | Bridge | Durable frames in both directions are acked with `ack{ref, seq?}`. Unacked frames are re-sent after reconnect; receivers dedupe on `id`.                      |
+
+### Catch-up after a long absence (`catchup.snapshot`, `catchup-snapshot/1`)
+
+A device that missed up to 300 frames and 1 MiB gets them replayed in `catchup.batch` pages. Past either bound, an app whose hello
+lists `catchup-snapshot/1` gets `catchup.summary` and then one `catchup.snapshot` instead, and no pages; an older app still pages.
+
+- `threads` names the threads that got a row meanwhile. The app drops the numbered rows it holds of those (they end above a gap), shows
+  `messages` (the newest rows of each, no hole between them) and loads older ones with `history.request`. Other threads stay as they are.
+- Cards that finished more than two days ago go with the rows of a named thread, except permission cards: no history row brings those back.
+  In every other thread they stay.
+- `not_delivered` rows stay in their place without their `seq`, so scroll-back does not start from them.
+- A thread is named only when something after `last_seq` makes a row, and then with at least one row.
+- `cards` are the cards that changed and are settled, `pending` the ids of all that still wait (whole in `ready.open_cards`). A card the
+  app holds as pending that is in neither has ended, and the app closes it.
+- `receipts` are the delivery marks that moved, `app_states` the last `app.update` of each view that ended.
+- What can change something the device holds always goes: every settled card made at or before `last_seq`, every mark, every view state, one
+  row per thread. When that does not fit in one frame the relay sends pages as before. Only new settled cards and older rows are cut.
+- Threads, settings, read marks and unread counts come from `ready`. The app asks for the inbox lists again over HTTP.
+- `to_seq` is the new `last_seq`.
 
 ### Two-stage ack on the bridge hop
 
@@ -280,7 +338,15 @@ be lost or reordered.
   order, original bytes. A (delivered, unconsumed) then B (sent while the bridge was down) arrive A, B.
 - The bridge handles inbound frames one at a time in arrival order and dedupes on `id` when it notifies: a frame it already
   notified is answered `consumed` again, never notified twice.
-- A frame the bridge rejects gets `error{ref, code}` and is then acked `consumed`, so it does not stay buffered.
+- A frame the bridge rejects gets `error{ref, code}` and is then acked `consumed`, so it does not stay buffered. The exception: the owner's words
+  (a `message` that is not a Run, or a `native.act` whose body is a Reply) sent before this Mac's first pairing by a device it does not
+  know. They get no `consumed` and stay buffered until the device is paired ([bridge.md](bridge.md), "Owner signatures").
+  - To a relay that lists `message-waiting/1` the bridge sends `receipt{state:'waiting'}` for each, on every hello. The relay stores it once,
+    for every device (`Message.receipt`, `ready.waiting`), and only for a message nothing was said about yet. A later `delivered`,
+    `not_delivered` (refused, or dropped at 7 days) replaces it. The app says it waits and offers no Edit or Delete, which could not
+    take it back from the relay.
+  - Once per device, not per message, it also sends `error{ref, code:'device_not_pinned', waiting:true}`: the relay adds the words as one
+    system row and refuses nothing. An older relay ignores `waiting` and marks that one message `not_delivered` until it is delivered.
 - `replay.request{ids}` (bridge to relay only, 1-200 ids) is an optional hint with the same result as the re-send on hello.
 
 Tests: `defineTwoStageAckContract` (relay) and the ack-order checks in `defineBridgeContract` (bridge).
@@ -473,7 +539,21 @@ The envelope's own `id` and `ts` are the frame's id and time; the signed three a
   the browser closed, or the owner's `browser.close` was handled). A Mac that runs a browser lists `browser-view/1` even while
   that browser is down: it answers an open `refused`, and ends views `ended`, with a `reason` the page shows. When the viewing socket closes, the relay tells the Mac
   `browser.closed{why:'gone'}` for each of its views (it cannot sign a `browser.close` for the owner); watching again is a new open and
-  a new `view_id`.
+  a new `view_id`. A page told a `reason` (and no `installable_mb`) shows it and, while it is visible and online, sends a new open by itself every 5 seconds for a minute and
+  then every 30 seconds, so it switches to the browser once it runs; after any other end, opening again is the owner's tap.
+
+## The private card for a password or key (`secret-card/1`)
+
+The relay lists `secret-card/1` in `ready.features` to a reader that lists `features-64/1`; a page lists it in its hello. A page sends the frames below only when the relay lists it; a relay refuses them from a page that did not list it.
+
+- Card kind `secret`, made only by the Mac (`bridgeHandled`, not approvable from a notification, no "Always allow", no edit, no ask for changes). `payload`: `{v:1, pub, name, agent, agent_key, path, replaces?}`; `pub` is a fresh P-256 public key (raw, base64url) for this card; `name` matches `^[A-Z][A-Z0-9_]{0,63}$`; `path` is the file, shown under "Where exactly?". Title is the plain name (at most 40 characters), summary the agent's reason (at most 120, one line). The card lasts one day. The only card answer a page may send is `kill` ("No thanks"); the relay and the Mac refuse `primary`, `revise` and `always`.
+- `secret.give` (owner-signed, an ephemeral read like `thread.trace.request`): `request_id, card_id, name, agent, pub, sealed`. `sealed = {v:1, epk, iv, ct}`: ECDH P-256 with a one-time page key, HKDF-SHA256 (info `talos-secret/v1 aes-256-gcm`), AES-256-GCM with AAD `talos-secret/v1|card_id|name|agent`. The signature covers every field. The relay forwards it live to the Mac and stores nothing; offline gives `mac_offline` and nothing is queued. The Mac refuses a frame whose card id, name, agent or `pub` differs from what it sent, one it cannot open, or a used frame id.
+- `secret.result`: `request_id, card_id, state: saved|refused, text`. Words only, never the value.
+- `secret.keys` (owner-signed read): `op: list|prepare|delete`, with `agent_key` and `name` for the last two. `secret.keys_result`: `ok, text?, keys?` (name, agent, label, reason, date, file: never a value) or `prepared` (a new `card_id` and `pub` for a replacement field with no card).
+- The card ends with the ordinary `card.update` frames: `resolved`, then `done` or `failed` with a result text; `expired` with reason `restarted` when the Mac restarted.
+- A value may have line breaks inside (a key block). The page keeps the pasted text exactly and the Mac drops only one final line end; a value over 8192 bytes is refused on the page in words, never cut. An answer for a field that is not open says "This field is no longer open, so nothing was saved."; the restart words are used only for a card the Mac ended at its own start.
+- A tool call from a thread with its own agent goes over the hub (`rpc` `request_secret`); the thread, the agent and the folder are the ones the connection proved, never the call's. When a card ends after the call stopped waiting, the agent hears it as a note from Talos (a `wake` with `trust=agent`) and the next call reads it once.
+- Tool answers to the agent: `saved as NAME. Use it only like this: NAME="$(cat '<path>')" your-command. ...`, `declined`, `expired`, `failed: ...`, `still waiting ...` (ask again with the same name), or `not available: update the app or relay` (the agent must not ask for the value in the chat then).
 
 ## Errors and close codes
 
@@ -493,6 +573,16 @@ relay turns away (a replaced bridge that is still alive, so two bridges really s
 over its own dead socket never asks again) until the next hello that finds the slot empty, so the app can say "bridge superseded" while it is offline and
 "another bridge connected" while it is not. The relay logs one warning when the mark is first set.
 
+**A relay put back to an earlier backup.** The bridge keeps the highest event number it has seen from its relay (`relay.seq`,
+`ack.seq`, and `server_seq` in `ready` and `pong`) and names it in `hello.seen_seq`. When that is above what the relay's
+database held, the database went back in time. Events a restarted relay stores before a bridge has connected do not count, over
+any number of restarts. The relay then numbers every new event above `went_back.to_seq`, so no number a phone has counted is
+used for a new row, and tells the bridge `went_back { from_seq, to_seq }` in this `ready` and every later one. It is news to a
+bridge whose highest number was below `to_seq`; the bridge keeps it until it has been handled. An app `hello` whose `last_seq`
+lies inside such a stretch is caught up from `from_seq`, and so are apps that were connected before the bridge was. An older
+relay ignores `seen_seq`; with an older bridge the numbering is not moved. Nor is it when the bridge had seen nothing after the
+backup (the Mac was off from then until the restore): the relay cannot tell.
+
 When a session has ended, the 401 body (`{ "error": "unauthorized", "reason": ... }`) and the 4401 close reason carry
 why, when the relay knows: `expired` (idle or past its limit), `revoked`, `logged_out`, `logged_out_everywhere` or
 `replaced`, `signed_in_again` (the owner signed in again over it) or, on the close for a `hello` naming a different device
@@ -511,22 +601,22 @@ base62 chars (connection, a capability). Frame ids are bare ULIDs.
 
 ## Other helpers in the package
 
-| Module                              | Contents                                                                                                                                                                                                                                            |
-| ----------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `canonical.ts`                      | `jcs`, `sha256Hex`, `payloadHash(binding)` = `sha256:<hex>`                                                                                                                                                                                         |
-| `hash.ts`                           | Synchronous SHA-256, HMAC-SHA256, HKDF-SHA256 (verified against `node:crypto` in tests)                                                                                                                                                             |
-| `enroll.ts`                         | Enrollment code, `code_auth`, `code_bind`, `bindingMac`, `verifyBinding`                                                                                                                                                                            |
-| `bridge-auth.ts`                    | Ed25519 challenge and HTTP signature helpers, key id, rotation signature                                                                                                                                                                            |
-| `untrusted.ts`                      | `wrapExternal`, `sanitizeExternal`, `stripSpecialTokens`, `sanitizeMetaValue`                                                                                                                                                                       |
-| `quiet-window.ts`                   | `isQuiet`, `nextQuietEnd` (Intl, any IANA zone, DST-safe)                                                                                                                                                                                           |
-| `push.ts`                           | `PushPayload`, `buildPushPayload` (fixed templates, no free text field; `push-words.ts` adds a browser reply's preview), `badgeCount` (the one app-icon number)                                                                                     |
-| `fingerprint.ts`                    | `fingerprintWords(device_id)`: four PGP words for pin confirmation                                                                                                                                                                                  |
-| `http.ts`                           | Request and response schemas and a route table for spec 3.8                                                                                                                                                                                         |
-| `native.ts`                         | Native-shell JS bridge messages (page <-> Mac/iPhone web view), strict zod; fixtures in `fixtures/native/`                                                                                                                                          |
-| `thread-sessions.ts`                | Option C: the per-thread switch, `dedicated` settings, `workers.json`, wake file, hub lines; fixtures in `fixtures/option-c/` ([OPTION-C.md](OPTION-C.md))                                                                                          |
-| `dialog-card.ts`, `dialog-files.ts` | Needs-you prompts: the `dialog` card (composer, payload, texts) and the files the Mac and the bridge share; `needs-you/1`, `generic-select/1`, and `ask-tabs/1` for one card of several questions ([OPTION-C.md](OPTION-C.md), "Needs-you prompts") |
-| `frames-cards.ts`, `frame-base.ts`  | The three card frames (`card.resolve` carries `choice`) and the envelope builders, split out of `frames.ts`                                                                                                                                         |
-| `always-allow-tools.ts`             | "Always allow" on a Claude Code tool rule: the `always_allow_tools` entry, the words and the hashes (see below); `always-allow-tools/1`                                                                                                             |
+| Module                              | Contents                                                                                                                                                                                                                                                                                             |
+| ----------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `canonical.ts`                      | `jcs`, `sha256Hex`, `payloadHash(binding)` = `sha256:<hex>`                                                                                                                                                                                                                                          |
+| `hash.ts`                           | Synchronous SHA-256, HMAC-SHA256, HKDF-SHA256 (verified against `node:crypto` in tests)                                                                                                                                                                                                              |
+| `enroll.ts`                         | Enrollment code, `code_auth`, `code_bind`, `bindingMac`, `verifyBinding`                                                                                                                                                                                                                             |
+| `bridge-auth.ts`                    | Ed25519 challenge and HTTP signature helpers, key id, rotation signature                                                                                                                                                                                                                             |
+| `untrusted.ts`                      | `wrapExternal`, `sanitizeExternal`, `stripSpecialTokens`, `sanitizeMetaValue`                                                                                                                                                                                                                        |
+| `quiet-window.ts`                   | `isQuiet`, `nextQuietEnd` (Intl, any IANA zone, DST-safe)                                                                                                                                                                                                                                            |
+| `push.ts`                           | `PushPayload`, `buildPushPayload` (fixed templates, no free text field; `push-words.ts` adds a browser reply's preview), `badgeCount` (the one app-icon number)                                                                                                                                      |
+| `fingerprint.ts`                    | `fingerprintWords(device_id)`: four PGP words for pin confirmation                                                                                                                                                                                                                                   |
+| `http.ts`                           | Request and response schemas and a route table for spec 3.8                                                                                                                                                                                                                                          |
+| `native.ts`                         | Native-shell JS bridge messages (page <-> Mac/iPhone web view), strict zod; fixtures in `fixtures/native/`                                                                                                                                                                                           |
+| `thread-sessions.ts`                | Option C: the per-thread switch, `dedicated` settings, `workers.json`, wake file, hub lines; fixtures in `fixtures/option-c/` ([OPTION-C.md](OPTION-C.md))                                                                                                                                           |
+| `dialog-card.ts`, `dialog-files.ts` | Needs-you prompts: the `dialog` card (composer, payload, texts) and the files the Mac and the bridge share; `needs-you/1`, `generic-select/1`, `ask-files/1` for photos and files in an answer, and `ask-tabs/1` for one card of several questions ([OPTION-C.md](OPTION-C.md), "Needs-you prompts") |
+| `frames-cards.ts`, `frame-base.ts`  | The three card frames (`card.resolve` carries `choice`) and the envelope builders, split out of `frames.ts`                                                                                                                                                                                          |
+| `always-allow-tools.ts`             | "Always allow" on a Claude Code tool rule: the `always_allow_tools` entry, the words and the hashes (see below); `always-allow-tools/1`                                                                                                                                                              |
 
 ## Always allow on a tool rule
 
@@ -546,8 +636,12 @@ offers the button only to a bridge that says `always-allow-tools/1`. See [SECURI
 
 The relay acks a `config.patch` when it stores it. The bridge's answer is what counts: `config.sync` with
 `applied: <patch id>` means applied, `error{ref: <patch id>}` means refused (`config_conflict` also re-sends the current
-`config.sync`). A `threads` array is patched per thread: inside an existing thread an omitted key keeps its value and
-`null` clears it (`resolveThreadsPatch`). Details: docs/THREADS.md.
+`config.sync`). A `config.sync` without `applied` (an agent's settings card, an edit of config.json) says nothing about a save in
+flight. Only for a bridge from before `applied` does the app take any newer config as its save; one that lists `thread-sessions/1`
+always sends `applied`, so that feature is never taken off a bridge's list.
+
+A `threads` array is patched per thread: inside an existing thread an omitted key keeps its value and `null` clears it
+(`resolveThreadsPatch`). Details: docs/THREADS.md.
 
 ### The shell (the `shell` tier, `term-shell/1`)
 

@@ -32,6 +32,10 @@ public enum StatusMenuModel {
     /// The Talos window is signed out, or signed in as a device this Mac does not know.
     public var notConnected = false
     public var serverUnreachable = false
+    /// Talos knows why it can't connect to its server and what to do: Settings, Your agent says it.
+    public var serverReasonKnown = false
+    /// Another copy of Talos took this one's place at the server. That copy may be serving the phone.
+    public var takenOver = false
     /// A notice or a helper problem that Settings explains.
     public var needsALook = false
     public var badge = 0
@@ -76,7 +80,9 @@ public enum StatusMenuModel {
     }
     if f.signedOut { return Status("Your agent is signed out of Claude", .signIn) }
     if f.notConnected { return Status("This Mac isn't connected", .connectMac) }
-    if f.serverUnreachable { return Status("Talos can't reach its server", .tryAgain) }
+    if f.serverUnreachable { return Status("Talos can't reach its server", f.serverReasonKnown ? .seeAgent : .tryAgain) }
+    // before the phone: this Mac's own connection is down then too, but the other copy may have the phone
+    if f.takenOver { return Status("Another copy of Talos took over", .seeAgent) }
     // a question at this Mac is often why the phone is cut off: the line says the phone, and the button still leads to the question
     // not while the agent is still starting, when nothing can reach it yet
     if f.phoneCut, f.agent != .starting || f.needsYouHere { return Status("Your phone can't reach your agent", f.needsYouHere ? .seeAgent : nil) }
@@ -93,7 +99,8 @@ public enum StatusMenuModel {
 
   /// How an agent on the SDK stands, from the background helper's status file, and whether its Claude sign-in is known to be gone.
   /// The published phase is read before the live process: a process can be there while the helper is still starting it, or has
-  /// given up on it. The sign-in is known gone only from the helper's login question: its absence says nothing (not "signed in").
+  /// given up on it. The sign-in is known gone only from the helper's login question or its `claudeSignInNeeded`: their absence says
+  /// nothing (not "signed in").
   /// `downFor`: how long no process has been seen (`DownClock`). A restart, an update or a reboot leaves none until the new helper
   /// publishes its start, so it reads as starting for `downGrace` seconds before it reads as not answering.
   public static func sdkAgent(status data: Data?, running: Bool, stuck: Bool, helperProblem: Bool, downFor: Double) -> (agent: Agent, signedOut: Bool) {
@@ -115,7 +122,7 @@ public enum StatusMenuModel {
     } else {
       agent = downFor < downGrace ? .starting : .notAnswering
     }
-    return (agent, pending)
+    return (agent, pending || SdkMainStop.signInNeeded(data))
   }
 
   public static let downGrace: Double = 60

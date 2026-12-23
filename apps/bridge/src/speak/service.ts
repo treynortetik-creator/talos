@@ -5,14 +5,19 @@
 // at once ('working' or the outcome), because these asks run on the Mac's shared read queue and must not hold up search and
 // history behind them. The app asks again until 'ready' or 'failed'. This code calls no paid service itself, but the voice
 // command is the owner's own (TALOS_APP_TTS_CMD, any program): if it is a cloud voice, each job sends the cleaned message
-// text (at most SPEAK_MAX_CHARS characters) to it. A job cannot be cancelled once asked for; the number waiting is capped
-// (SPEAK_MAX_WAITING) and a further message gets 'busy'.
+// text (at most SPEAK_MAX_CHARS characters) to it. A job is always finished once asked for, so a second Listen has it at once; but when
+// the app has stopped asking about it (the owner stopped it) and another message is wanted, it gives its places up and goes on
+// after that one (`schedule`). The number waiting is capped (SPEAK_MAX_WAITING) and a further message gets 'busy'.
 import { join } from 'node:path'
 import {
   type AttachmentRefT,
   type FrameOf,
   newId,
+  SPEAK_FIRST_POLL_MS,
+  SPEAK_FIRST_POLL_WINDOW_MS,
   SPEAK_MIN_CHARS,
+  SPEAK_PARTIAL_POLL_MS,
+  SPEAK_POLL_MS,
   type SpeakReason,
   sha256Hex,
   speakableText,
@@ -25,7 +30,7 @@ import type { Logger } from '../log.ts'
 import type { MediaStore } from '../media.ts'
 import { say as hostSay } from '../owner-words.ts'
 import { readRegularFile } from '../safe-open.ts'
-import { AUDIO_MIME, SPEAK_CACHE_PREFIX, synthesize, type TtsResult, type TtsStep } from '../tts.ts'
+import { AUDIO_MIME, SPEAK_CACHE_PREFIX, synthesize, type TtsCancel, type TtsResult, type TtsStep } from '../tts.ts'
 import type { SpeakBody } from '../v2-seams.ts'
 import type { VoiceRoute } from '../voice/route.ts'
 import { audioDurationMs, canJoin, joinAudio, joinable } from './audio-join.ts'
@@ -49,6 +54,9 @@ export const SPEAK_GRACE_MS = 2500
 export const SPEAK_JOB_MEMORY_MS = 60_000
 /** Pieces of one message made at once (within SPEAK_MAX_PARALLEL), so the next is ready before the one playing ends. */
 export const SPEAK_PIECES_AHEAD = 2
+/** What an ask takes on the link (there and back) until this message's own asks have shown it, and the most it is taken for. */
+const SPEAK_LINK_MS = 500
+const SPEAK_LINK_MAX_MS = 3000
 /** The relay keeps uploaded media about a week; audio older than this is put back before it is handed out. */
 export const SPEAK_REUPLOAD_AFTER_MS = 24 * 3600_000
 
@@ -59,8 +67,7 @@ export const busyMessage = (): string =>
     mac: BUSY_MESSAGE,
     linux: 'Your computer is already making audio for other messages. Wait a minute, then tap again.',
   })
-export const NO_TTS_MESSAGE =
-  'Your Mac has no voice set up yet. Set TALOS_APP_TTS_CMD in bridge.env to a text-to-speech command (a JSON list, see docs/SETUP.md) and restart Talos.'
+export const NO_TTS_MESSAGE = 'Your Mac has no voice yet. In Talos, open Settings, then Voice, to set one up.'
 
 /**
  * The kept answer for one message (`speak-<id>.json`). `ref` is the whole message as one file. A message read in pieces also
@@ -95,7 +102,22 @@ type Job = {
   shown: number
   /** A piece failed while PieceGate still held pieces made before it: those were put out with the failure. */
   late?: true
+  /** Until when the app asks often although no piece is out yet: a time after its tap (a job no tap began has none). */
+  soonUntil: number
+  /** First asks being answered now (they wait for the audio). */
+  asking: number
+  /** The last answer: when it was given, and how long the app waits after it before it asks again. */
+  told?: { at: number; pauseMs: number }
+  /** How much later than that pause its asks come: the link. */
+  linkMs: number
+  /** With no further ask by then the message counts as stopped (`answered`). */
+  wantedUntil: number
 }
+type SlotKind = 'read' | 'next' | 'reply'
+type Waiter = { kind: SlotKind; job: Job | undefined; go: () => void }
+/** A read-aloud synthesis running now. `cut`: it was stopped to give its place to a message the owner wants. */
+type Making = TtsCancel & { job: Job; stop: () => void; cut: boolean }
+type Made = { ok: true; tts: TtsResult & { ok: true } } | Outcome
 
 export type SpeakDeps = {
   env: BridgeEnv
@@ -126,11 +148,13 @@ export class SpeakService {
   /** Day-old answers being put back on the relay: one per recording, never on the read queue. */
   private reuploads = new Map<string, { promise: Promise<void>; done: boolean }>()
   private running = 0
-  private waiters: Array<() => void> = []
-  /** Reply voices waiting for a slot: they go after every read-aloud tap that is waiting, so a tap never sits behind them. */
-  private replyWaiters: Array<() => void> = []
-  /** The next piece of a message already playing: after every first piece that waits, before reply voices. */
-  private nextWaiters: Array<() => void> = []
+  private waiting: Waiter[] = []
+  private making = new Set<Making>()
+  /** Jobs with no outcome yet. */
+  private open = new Set<Job>()
+  /** Runs `schedule` again when a message counts as stopped, while something waits. */
+  private recheck: unknown
+  private closed = false
   /** The voice command kept running between pieces, when it says it can (TALOS_APP_TTS_SERVE=1). */
   private readonly warm: TtsServer | undefined
   private readonly graceMs: number
@@ -153,8 +177,12 @@ export class SpeakService {
     this.warm = d.env.ttsServe ? new TtsServer(d.env, d.log) : undefined
   }
 
-  /** Bridge shutdown: a voice command kept running is stopped. */
+  /** Bridge shutdown: the read-aloud commands running now, and a voice command kept running, are stopped. */
   stop(): void {
+    this.closed = true
+    if (this.recheck !== undefined) this.d.clock.clearTimeout(this.recheck)
+    this.recheck = undefined
+    for (const m of this.making) m.stop()
     this.warm?.stop()
     this.route?.close()
   }
@@ -270,11 +298,19 @@ export class SpeakService {
     if (!job) {
       // A new job past the cap is refused where the owner sees it; a job already running is always joined.
       if (this.active >= this.maxParallel + this.maxWaiting) return failed({ reason: 'busy', message: busyMessage() })
-      job = this.start(f.message_id, chunks, { sha, voice }, say)
+      job = this.start(f.message_id, chunks, { sha, voice }, say, Boolean(f.fresh))
       this.jobs.set(jobKey, job)
     }
+    if (!f.fresh) this.measureLink(job)
     // Only the first ask of a tap waits (for a quick synthesis, or the first piece of a long one). A follow-up answers now.
-    if (!job.outcome && f.fresh) await this.pause(job.first)
+    if (!job.outcome && f.fresh) {
+      job.asking++
+      if (this.waiting.length > 0) this.schedule() // a message asked about again takes its turn as a wanted one
+      await this.pause(job.first)
+      job.asking--
+    }
+    this.answered(job)
+    if (this.waiting.length > 0) this.schedule()
     const out = job.outcome
     if (!out) {
       if (job.parts.length === 0) return body({ state: 'working', wait_s: waitS })
@@ -295,6 +331,7 @@ export class SpeakService {
     chunks: string[],
     key: ReadKey,
     say: { text: string; total: number; truncated: boolean },
+    tapped: boolean,
   ): Job {
     let firstOut: () => void = () => {}
     const job: Job = {
@@ -303,11 +340,19 @@ export class SpeakService {
       first: new Promise<void>((r) => (firstOut = r)),
       count: chunks.length,
       shown: 0,
+      // the app counts from its tap and hears an answer later than it is given, so its asks slow down a little before ours
+      soonUntil: tapped
+        ? this.d.clock.now() + SPEAK_FIRST_POLL_WINDOW_MS - SPEAK_LINK_MAX_MS
+        : Number.NEGATIVE_INFINITY,
+      asking: 0,
+      linkMs: SPEAK_LINK_MS,
+      wantedUntil: this.d.clock.now(),
     }
+    this.open.add(job)
     const work =
       chunks.length > 1
         ? this.runPieces(messageId, job, firstOut, chunks, key, say)
-        : this.run(messageId, say.text, key, say)
+        : this.run(messageId, job, say.text, key, say)
     job.promise = work.then(
       (o) => this.finish(job, o),
       (e) => {
@@ -329,6 +374,8 @@ export class SpeakService {
   private finish(job: Job, o: Outcome): Outcome {
     job.outcome = o
     job.doneAt = this.d.clock.now()
+    this.open.delete(job)
+    this.schedule() // a stopped message that stood back for this one goes on
     return o
   }
 
@@ -357,19 +404,121 @@ export class SpeakService {
     }
   }
 
-  private async slot(kind: 'read' | 'next' | 'reply' = 'read'): Promise<void> {
-    if (this.running < this.maxParallel) {
-      this.running++
-      return
-    }
-    const line = kind === 'reply' ? this.replyWaiters : kind === 'next' ? this.nextWaiters : this.waiters
-    await new Promise<void>((resolve) => line.push(resolve))
+  private slot(kind: SlotKind, job?: Job): Promise<void> {
+    return new Promise<void>((go) => {
+      this.waiting.push({ kind, job, go })
+      this.schedule()
+    })
   }
   private release() {
-    const next = this.waiters.shift() ?? this.nextWaiters.shift() ?? this.replyWaiters.shift()
-    if (next)
-      next() // the slot passes straight on
-    else this.running--
+    this.running--
+    this.schedule()
+  }
+
+  /** A follow-up ask came: what it took beyond the pause the app was due to make is the link (and any wait on this Mac). */
+  private measureLink(job: Job): void {
+    if (!job.told) return
+    const over = this.d.clock.now() - job.told.at - job.told.pauseMs
+    // sooner than due (a second device, a new tap): that says nothing about the link. A quick ask halves a slow one's mark.
+    if (over >= 0) job.linkMs = Math.min(SPEAK_LINK_MAX_MS, Math.max(over, job.linkMs / 2))
+  }
+
+  /**
+   * An answer goes out. The app says nothing when a message is stopped, it only asks no more: two asks missed mean stopped.
+   * When the next one is due follows from what the app is TOLD now, never from what is made after this answer. With two devices
+   * on one message the later due time counts. An ask that is lost, or a link that turns slow all at once (or is slower than
+   * about 1.5 s before the first follow-up has shown it), can still look like a stop: that costs a pause when another
+   * message is wanted, never the audio.
+   */
+  private answered(job: Job): void {
+    const now = this.d.clock.now()
+    const partial = job.parts.length > 0
+    const soon = now < job.soonUntil
+    job.told = { at: now, pauseMs: partial ? SPEAK_PARTIAL_POLL_MS : soon ? SPEAK_FIRST_POLL_MS : SPEAK_POLL_MS }
+    job.wantedUntil = Math.max(job.wantedUntil, now + 2 * (job.told.pauseMs + job.linkMs))
+  }
+
+  /** Until when the owner counts as waiting for this message or listening to it. */
+  private wantedUntil(job: Job): number {
+    if (!this.open.has(job)) return Number.NEGATIVE_INFINITY
+    return job.asking > 0 ? Number.POSITIVE_INFINITY : job.wantedUntil
+  }
+  private wanted(job: Job): boolean {
+    return this.wantedUntil(job) >= this.d.clock.now()
+  }
+
+  /**
+   * Who goes first: a first piece (a tap), the next piece of a message already playing, a reply's voice (so a tap never sits
+   * behind those), and last whatever belongs to a message that was stopped.
+   */
+  private rank(w: Waiter): number {
+    if (!w.job) return 2
+    return this.wanted(w.job) ? (w.kind === 'read' ? 0 : 1) : 3
+  }
+
+  /**
+   * Hands out the free places, then takes places back from stopped messages for the wanted ones still waiting. While a wanted
+   * message is being made a stopped one is given no place, so it cannot slip in between two of its pieces.
+   */
+  private schedule(): void {
+    if (this.recheck !== undefined) this.d.clock.clearTimeout(this.recheck)
+    this.recheck = undefined
+    const line = this.waiting.map((w) => ({ w, rank: this.rank(w) })).sort((a, b) => a.rank - b.rank) // stable: first come first
+    const live = [...this.open].filter((j) => this.wanted(j))
+    while (this.running < this.maxParallel) {
+      const next = line[0]
+      if (!next || (next.rank === 3 && live.length > 0)) break
+      line.shift()
+      this.waiting.splice(this.waiting.indexOf(next.w), 1)
+      this.running++
+      next.w.go()
+    }
+    if (this.closed || this.waiting.length === 0) return
+    let coming = [...this.making].filter((m) => m.cut).length // places already on their way back
+    for (const { w, rank } of line) {
+      if (rank > 1) break
+      if (coming > 0) {
+        coming--
+        continue
+      }
+      const stale = [...this.making].filter((m) => !m.cut && !this.wanted(m.job))
+      // the kept-warm voice loads again after a cut: only a first piece is worth that, and only when no other can go
+      const victim = stale.find((m) => !m.warm) ?? (w.kind === 'read' ? stale[0] : undefined)
+      if (!victim) break
+      victim.cut = true
+      victim.stop()
+    }
+    const lapse = Math.min(...live.map((j) => this.wantedUntil(j)))
+    if (Number.isFinite(lapse))
+      this.recheck = this.d.clock.setTimeout(
+        () => {
+          this.recheck = undefined
+          this.schedule()
+        },
+        Math.max(1, lapse - this.d.clock.now() + 1),
+      )
+  }
+
+  /** Runs one read-aloud synthesis in a place of its own; one that was cut waits for a place and is made again. */
+  private async inPlace(kind: 'read' | 'next', job: Job, work: (c: TtsCancel) => Promise<Made>): Promise<Made> {
+    for (;;) {
+      await this.slot(kind, job)
+      if (this.closed) {
+        this.release()
+        return { ok: false, reason: 'tts_failed', message: 'Talos is stopping. Tap again when it is back.' }
+      }
+      const ctl = new AbortController()
+      const m: Making = { job, signal: ctl.signal, stop: () => ctl.abort(), warm: false, cut: false }
+      this.making.add(m)
+      let made: Made
+      try {
+        made = await work(m)
+      } finally {
+        this.making.delete(m)
+        this.release()
+      }
+      if (!m.cut || 'tts' in made || this.closed) return made
+    }
   }
 
   /** One synthesis; a failure in the owner's words. */
@@ -377,15 +526,16 @@ export class SpeakService {
     key: ReadKey,
     text: string,
     id: string,
+    cancel: TtsCancel,
     failed?: Set<TtsStep['kind']>,
-  ): Promise<{ ok: true; tts: TtsResult & { ok: true } } | Outcome> {
+  ): Promise<Made> {
     const { env, paths, log } = this.d
     // A queued piece must never render with a different voice under the original key.
     if (key.voice !== this.voiceKey())
       return { ok: false, reason: 'tts_failed', message: 'The voice changed. Tap again to read with the new voice.' }
-    const tts = await this.synth(env, paths, text, id, this.warm, this.route, failed)
+    const tts = await this.synth(env, paths, text, id, this.warm, this.route, failed, cancel)
     if (tts.ok) return { ok: true, tts }
-    log.warn('read aloud failed', { reason: tts.reason })
+    if (!cancel.signal.aborted) log.warn('read aloud failed', { reason: tts.reason })
     return {
       ok: false,
       reason: 'tts_failed',
@@ -425,22 +575,19 @@ export class SpeakService {
   /** A message that fits one piece: one synthesis, one file, as before pieces existed. */
   private async run(
     messageId: string,
+    job: Job,
     text: string,
     key: ReadKey,
     say: { total: number; truncated: boolean },
   ): Promise<Outcome> {
-    await this.slot()
-    try {
-      const made = await this.make(key, text, newId('m').slice(2))
-      if (!('tts' in made)) return made
-      const ref = await this.send(made.tts, `read-aloud.${made.tts.ext}`)
-      if ('ok' in ref) return ref
-      const entry = this.entry(key.sha, text, say, { ref })
-      this.keep(messageId, key, entry)
-      return { ok: true, entry }
-    } finally {
-      this.release()
-    }
+    const id = newId('m').slice(2)
+    const made = await this.inPlace('read', job, (c) => this.make(key, text, id, c))
+    if (!('tts' in made)) return made
+    const ref = await this.send(made.tts, `read-aloud.${made.tts.ext}`)
+    if ('ok' in ref) return ref
+    const entry = this.entry(key.sha, text, say, { ref })
+    this.keep(messageId, key, entry)
+    return { ok: true, entry }
   }
 
   private entry(
@@ -484,7 +631,6 @@ export class SpeakService {
     // Pieces are made AHEAD, up to SPEAK_PIECES_AHEAD at once (each in its own place in the parallel limit), and listed in
     // order as each is uploaded: a voice that pays a fixed start per call (a model loaded on every call) has the next piece
     // ready while this one plays, instead of starting it only after this one is out.
-    type Made = Awaited<ReturnType<SpeakService['make']>>
     const settles: Array<(m: Made) => void> = []
     const makes = chunks.map(() => new Promise<Made>((r) => settles.push(r)))
     let next = 0
@@ -493,18 +639,18 @@ export class SpeakService {
       while (!stop && next < chunks.length) {
         const i = next++
         const settle = settles[i] as (m: Made) => void
-        await this.slot(i === 0 ? 'read' : 'next')
-        held.started(i)
         try {
           settle(
-            stop
-              ? { ok: false, reason: 'tts_failed', message: '' }
-              : await this.make(key, chunks[i] as string, `${id}-${i + 1}`, failed),
+            await this.inPlace(i === 0 ? 'read' : 'next', job, async (c) => {
+              if (stop) return { ok: false, reason: 'tts_failed', message: '' }
+              held.started(i)
+              const made = await this.make(key, chunks[i] as string, `${id}-${i + 1}`, c, failed)
+              if (c.signal.aborted && !('tts' in made)) held.cut(i)
+              return made
+            }),
           )
         } catch (e) {
           settle({ ok: false, reason: 'tts_failed', message: (e as Error).message })
-        } finally {
-          this.release()
         }
       }
     }
@@ -530,7 +676,7 @@ export class SpeakService {
           })
           stop = true
           await Promise.all(workers)
-          return this.run(messageId, say.text, key, say)
+          return this.run(messageId, job, say.text, key, say)
         }
         const ref = await this.send(made.tts, `read-aloud-${i + 1}.${made.tts.ext}`)
         if ('ok' in ref) return putOut(ref)
@@ -558,14 +704,9 @@ export class SpeakService {
     }
     if (!whole || 'ok' in whole) {
       log.warn('read aloud: the pieces could not be joined into one file; making the whole message once', { ext })
-      await this.slot('next')
-      try {
-        const made = await this.make(key, say.text, `${id}-all`)
-        if (!('tts' in made)) return made
-        whole = await this.send(made.tts, `read-aloud.${made.tts.ext}`)
-      } finally {
-        this.release()
-      }
+      const made = await this.inPlace('next', job, (c) => this.make(key, say.text, `${id}-all`, c))
+      if (!('tts' in made)) return made
+      whole = await this.send(made.tts, `read-aloud.${made.tts.ext}`)
       if ('ok' in whole) return whole
     }
     const entry = this.entry(key.sha, say.text, say, { ref: whole, parts: [...job.parts], done: true })

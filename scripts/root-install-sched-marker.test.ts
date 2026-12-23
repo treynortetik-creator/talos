@@ -1,4 +1,4 @@
-// gate-reads: install.sh kit/* apps/chronos/* scripts/*
+// gate-reads: install.sh kit/* apps/chronos/* scripts/install-*.sh
 // The marker (~/.config/talos/chronos-not-added.json) counts as PRESENT when anything is at its path: a bad or empty file, a file
 // nobody can read, a folder, a link, a dangling link. A write never follows a link and leaves no temp file; a marker that cannot be
 // removed is said in one line and never turns "not added" into "installed".

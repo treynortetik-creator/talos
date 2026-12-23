@@ -2,13 +2,14 @@
 // Handlers of the Hub class (hub.ts), which forwards to them. Dispatch and the first trust checks (session, pairing,
 // schema) are in hub-app-conn.ts and hub-app-frames.ts; some handlers here run their own device, seen-id, step-up
 // or card-state checks, so read both when auditing trust.
-import { type MessageT, NATIVE_ACT_TYPE, nativeReplyMessageId, newId } from '@talos-app/protocol'
+import { goneThreadNotes, type MessageT, NATIVE_ACT_TYPE, nativeReplyMessageId, newId } from '@talos-app/protocol'
 import type { RichPushInput } from '../services.ts'
+import { decidedAgainSince, decidedCard } from './card-decisions.ts'
 import { needsYouRefused } from './card-reminder.ts'
 import type { DEFAULT_AGENT_CONFIG } from './default-config.ts'
 import { BridgeFeatures, problemHeld } from './features.ts'
 import type { Hub, HubDeps } from './hub.ts'
-import { errName } from './hub-helpers.ts'
+import { errName, nativeReplyText, noteThread } from './hub-helpers.ts'
 import { forgetTook } from './push-took.ts'
 import type { StoredFrame } from './store.ts'
 import { DAY_MS, mkFrame } from './util.ts'
@@ -19,6 +20,7 @@ export type UndeliveredCtx = {
   fanOut(frame: Record<string, unknown>, onlyDeviceId?: string, except?: string): void
   stampForApps(frame: Record<string, unknown>): StoredFrame
   cfg(): NonNullable<ReturnType<Hub['agentConfig']>> | typeof DEFAULT_AGENT_CONFIG
+  threads(): ReadonlyArray<{ id: string }>
   notify(intent: Parameters<HubDeps['push']['notify']>[0], rich?: RichPushInput): void
   clearQueuedTimer(msgId: string): void
   bridgeIsTwoStage(): boolean
@@ -26,6 +28,7 @@ export type UndeliveredCtx = {
   putCardBackToPending(cardId: string, reason: string, deferred?: Array<() => void>): void
   decisionCard(type: string, f: Record<string, unknown>): string | undefined
   cardDecidedOnMac(type: string, f: Record<string, unknown>): boolean
+  cardJudged(cardId: string, notTaken?: boolean, deferred?: Array<() => void>): void
 }
 
 /** Days a bug report has been held for a newer Mac before the owner's thread gets its one line. */
@@ -40,19 +43,38 @@ const HELD_PROBLEMS_KEY = 'held_problems_told'
  */
 export const NOT_DELIVERED_MAX_TRIES = 24
 
-const DEAD_MAC_TRIES_KEY = 'dead_mac_warn_tries'
-const DEAD_MAC_NEXT_KEY = 'dead_mac_warn_next'
+/**
+ * The two day-6 warnings, each with its own episode, so neither can use up or hold back the other: frames the Mac never took
+ * (it must wake), and messages it left here until their device is paired with it (receipt `waiting`: it is awake, #2223).
+ */
+const DEAD_MAC = {
+  template: 'messages_waiting',
+  warned: 'dead_mac_warned',
+  tries: 'dead_mac_warn_tries',
+  next: 'dead_mac_warn_next',
+} as const
+const PAIRING = {
+  template: 'pairing_waiting',
+  warned: 'pairing_warned',
+  tries: 'pairing_warn_tries',
+  next: 'pairing_warn_next',
+} as const
+type Day6Warning = typeof DEAD_MAC | typeof PAIRING
 const DEAD_MAC_MAX_TRIES = 24
 /** After the nth refused warning, wait 1h, 2h, 4h, 8h, then 8h at a time: a push the provider took but that timed out here is not sent 24 times. */
 const deadMacBackoffMs = (tries: number) => Math.min(2 ** (tries - 1), 8) * 3_600_000
-/** Stores with a day-6 warning on its way: a sweep that finds one does not start a second. */
-const warnInFlight = new WeakSet<object>()
+/** Per store, the day-6 warnings on their way: a sweep that finds one does not start it a second time. */
+const warnInFlight = new WeakMap<object, Set<string>>()
 
 /**
  * The id of the message an owner frame carries, as the apps and its receipts know it ('' when the frame names none);
  * undefined for a frame with no message row (a card decision, a settings change).
  */
-function ownerMessageId(ctx: UndeliveredCtx, type: string, f: Record<string, unknown>): string | undefined {
+export function ownerMessageId(
+  ctx: Pick<UndeliveredCtx, 'nativeApproveCard'>,
+  type: string,
+  f: Record<string, unknown>,
+): string | undefined {
   const nativeReply = type === NATIVE_ACT_TYPE && ctx.nativeApproveCard(f.body) === undefined
   if (type !== 'message' && type !== 'voice_note' && type !== 'share.item' && !nativeReply) return undefined
   // a share's owner row (via 'share') was stored under the same id as the message inside the share.item frame
@@ -73,15 +95,22 @@ function agentGotIt(ctx: UndeliveredCtx, msgId: string): boolean {
   }
 }
 
+/** True when the Mac left this message here until its device is paired with it. A meta row that no longer opens is not taken to say so. */
+function waitsForPair(ctx: UndeliveredCtx, msgId: string): boolean {
+  try {
+    return ctx.d.store.getMeta(msgId).receipt === 'waiting'
+  } catch {
+    return false
+  }
+}
+
 /** Failed reports counted per frame in memory, for a store whose counter row cannot be written. */
 const failedReports = new WeakMap<object, Map<string, number>>()
 
 export const undeliveredFrames = {
   /** The card an owner frame decides (a `card.resolve`, or an Approve tapped on a notification), if it decides one. */
   decisionCard(this: UndeliveredCtx, type: string, f: Record<string, unknown>): string | undefined {
-    const id =
-      type === 'card.resolve' ? f.card_id : type === NATIVE_ACT_TYPE ? this.nativeApproveCard(f.body) : undefined
-    return typeof id === 'string' ? id : undefined
+    return decidedCard(type, f)
   },
 
   /** True for a card decision whose card the Mac did decide (its card.update carried the resolution): not lost. */
@@ -99,7 +128,10 @@ export const undeliveredFrames = {
    * Owner frames the Mac has not passed to the agent (never taken, or taken and not confirmed), found just before the sweep
    * deletes them (the outbox row and the stored frame go together at the end of the buffer window). A message or voice
    * note gets a `not_delivered` receipt, kept in message meta so `ready` and history still carry it; a card decision or a
-   * settings change has no row to put a receipt on, so it gets a plain system row, unless the Mac did decide that card.
+   * settings change has no row to put a receipt on, so it gets a plain system row, unless the Mac did decide that card or the
+   * owner has decided it again since (that newer decision is the one that counts, and has its own report).
+   * A row that would go into a thread deleted meanwhile goes to the default thread, and a message gets one there too, with its
+   * words: its own row and receipt are where nobody can look.
    * A message whose receipts already say the agent got it keeps them and is not reported.
    * Once per frame (`nd:` id), so a crash between the report and the sweep repeats nothing.
    */
@@ -114,33 +146,16 @@ export const undeliveredFrames = {
         const report = store.db.transaction((): boolean => {
           const f = row.body as Record<string, unknown>
           const msgId = ownerMessageId(this, row.type, f)
-          if (msgId !== undefined) {
-            if (!msgId) return false
-            if (!agentGotIt(this, msgId)) {
-              store.setReceipt(msgId, 'not_delivered', row.thread_id ?? undefined)
-              after.push(() => {
-                this.clearQueuedTimer(msgId)
-                this.fanOut(mkFrame(this.d.clock, 'receipt', { message_id: msgId, state: 'not_delivered' }))
-              })
-            }
-          } else if (!this.cardDecidedOnMac(row.type, f)) {
-            const approveId = row.type === NATIVE_ACT_TYPE ? this.nativeApproveCard(f.body) : undefined
-            // A tap that never reached the Mac did nothing there: the card is still pending on the Mac, so it is here too.
-            if (approveId) this.putCardBackToPending(approveId, 'resolve_rejected', after)
-            const days = this.d.env.BUFFER_DAYS
-            const kept = `${days} ${days === 1 ? 'day' : 'days'}`
-            const what =
-              row.type === 'card.resolve' || approveId
-                ? row.taken
-                  ? `Your decision on a card reached your Mac but never got to your agent, and the relay has dropped it after ${kept}. The card may need deciding again.`
-                  : `Your decision on a card never reached your Mac, and the relay has dropped it after ${kept}. The card may need deciding again.`
-                : `A settings change never reached your Mac, and the relay has dropped it after ${kept}. Check Settings and make the change again.`
+          const place = noteThread(row.thread_id, this.threads(), this.cfg().default_thread)
+          const days = this.d.env.BUFFER_DAYS
+          const kept = `${days} ${days === 1 ? 'day' : 'days'}`
+          const say = (text: string) => {
             const message: MessageT = {
               id: newId('m'),
-              thread_id: row.thread_id ?? this.cfg().default_thread,
+              thread_id: place.threadId,
               author: 'system',
               kind: 'text',
-              text: what,
+              text,
               format: 'plain',
               attachments: [],
               via: 'app',
@@ -150,6 +165,41 @@ export const undeliveredFrames = {
               mkFrame(this.d.clock, 'message.stored', { client_msg_id: message.id, message }),
             )
             after.push(() => this.fanOut(stored))
+          }
+          if (msgId !== undefined) {
+            if (!msgId) return false
+            if (!agentGotIt(this, msgId)) {
+              store.setReceipt(msgId, 'not_delivered', row.thread_id ?? undefined)
+              after.push(() => {
+                this.clearQueuedTimer(msgId)
+                this.fanOut(mkFrame(this.d.clock, 'receipt', { message_id: msgId, state: 'not_delivered' }))
+              })
+              if (place.gone) {
+                const what = row.taken
+                  ? `A message reached your Mac but never got to your agent, and the relay has dropped it after ${kept}.`
+                  : `A message never reached your Mac, and the relay has dropped it after ${kept}.`
+                // a share's words are in the message inside its frame
+                const shared =
+                  row.type === 'share.item' ? (f.message as Record<string, unknown> | undefined) : undefined
+                const lost = row.type === NATIVE_ACT_TYPE ? { text: nativeReplyText(f.body) } : (shared ?? f)
+                for (const text of goneThreadNotes(what, lost)) say(text)
+              }
+            }
+          } else if (!this.cardDecidedOnMac(row.type, f) && !decidedAgainSince(store, f)) {
+            const decides = this.decisionCard(row.type, f)
+            if (decides) {
+              // A tap that never got through, in the app or on a notification, did nothing on the Mac: the card is still pending
+              // there, so it is here too. Left resolved, the sweep right after this would delete the card the note says to decide again.
+              this.putCardBackToPending(decides, 'resolve_rejected', after)
+              this.cardJudged(decides, true, after) // the answer decided nothing: the mark it ended is back
+            }
+            const what =
+              row.type === 'card.resolve' || decides
+                ? row.taken
+                  ? `Your decision on a card reached your Mac but never got to your agent, and the relay has dropped it after ${kept}. The card may need deciding again.`
+                  : `Your decision on a card never reached your Mac, and the relay has dropped it after ${kept}. The card may need deciding again.`
+                : `A settings change never reached your Mac, and the relay has dropped it after ${kept}. Check Settings and make the change again.`
+            say(what)
           }
           store.db.prepare('delete from core_dedup where key = ?').run(`ndtry:${row.frame_id}`) // the counter has done its job: this try worked
           store.remember(`nd:${row.frame_id}`, 0) // last: the mark and the reports stand or fall together
@@ -246,8 +296,8 @@ export const undeliveredFrames = {
   },
 
   /**
-   * D38, day 6 (and first, the held bug reports' day-5 line). One push per episode: from the first sweep that finds an owner frame six days old and still waiting for the
-   * Mac, until none is waiting. The "already warned" flag lives in the store, so a relay restart repeats nothing.
+   * D38, day 6 (and first, the held bug reports' day-5 line). One push per episode and kind (DEAD_MAC, PAIRING): from the first sweep that finds such an owner
+   * frame six days old and still here, until none of that kind is. The "already warned" flag lives in the store, so a relay restart repeats nothing.
    */
   warnDeadMac(this: UndeliveredCtx): void {
     try {
@@ -260,43 +310,60 @@ export const undeliveredFrames = {
   warnDeadMacUnguarded(this: UndeliveredCtx): void {
     undeliveredFrames.warnHeldProblems.call(this)
     const store = this.d.store
-    const oldest = store.oldestUndeliveredOwner(this.bridgeIsTwoStage(), (type, body) => {
+    const taken = this.bridgeIsTwoStage()
+    const forMac = store.oldestUndeliveredOwner(taken, (type, body) => {
       const f = body as Record<string, unknown>
       const msgId = ownerMessageId(this, type, f)
-      return msgId === undefined ? this.cardDecidedOnMac(type, f) : agentGotIt(this, msgId)
+      if (msgId === undefined) return this.cardDecidedOnMac(type, f) || decidedAgainSince(store, f)
+      return agentGotIt(this, msgId) || waitsForPair(this, msgId)
     })
+    const forPairing = store.oldestUndeliveredOwner(
+      taken,
+      (type, body) => {
+        const msgId = ownerMessageId(this, type, body as Record<string, unknown>)
+        return !msgId || !waitsForPair(this, msgId)
+      },
+      true, // a row that no longer opens is counted above, once
+    )
+    undeliveredFrames.warnDay6.call(this, DEAD_MAC, forMac)
+    undeliveredFrames.warnDay6.call(this, PAIRING, forPairing)
+  },
+
+  /** One kind of day-6 warning; `oldest` is when its oldest frame came, or null when it has none. */
+  warnDay6(this: UndeliveredCtx, kind: Day6Warning, oldest: number | null): void {
+    const store = this.d.store
     if (oldest === null) {
-      if (store.getState('dead_mac_warned') !== null) store.setState('dead_mac_warned', '')
-      if (store.getState(DEAD_MAC_TRIES_KEY) !== null) store.setState(DEAD_MAC_TRIES_KEY, '')
-      if (store.getState(DEAD_MAC_NEXT_KEY) !== null) store.setState(DEAD_MAC_NEXT_KEY, '')
+      for (const key of [kind.warned, kind.tries, kind.next]) if (store.getState(key) !== null) store.setState(key, '')
       return
     }
-    if (store.getState('dead_mac_warned') === '1') return
+    if (store.getState(kind.warned) === '1') return
     if (this.d.clock.now() - oldest < (this.d.env.BUFFER_DAYS - 1) * DAY_MS) return
     // Marked warned only once a push was accepted (or the owner's rules held it back): a refused one is tried again at a
     // later sweep, backing off, DEAD_MAC_MAX_TRIES at most, while the Mac can still recover the message.
-    const tries = Number(store.getState(DEAD_MAC_TRIES_KEY) ?? '0') || 0
-    if (tries >= DEAD_MAC_MAX_TRIES || warnInFlight.has(store)) return
+    const tries = Number(store.getState(kind.tries) ?? '0') || 0
+    const inFlight = warnInFlight.get(store) ?? new Set<string>()
+    warnInFlight.set(store, inFlight)
+    if (tries >= DEAD_MAC_MAX_TRIES || inFlight.has(kind.template)) return
     const now = this.d.clock.now()
-    if (now < (Number(store.getState(DEAD_MAC_NEXT_KEY) ?? '0') || 0)) return
-    store.setState(DEAD_MAC_TRIES_KEY, String(tries + 1))
-    store.setState(DEAD_MAC_NEXT_KEY, String(now + deadMacBackoffMs(tries + 1)))
-    warnInFlight.add(store)
-    if (tries === 0) forgetTook(store, 'messages_waiting')
+    if (now < (Number(store.getState(kind.next) ?? '0') || 0)) return
+    store.setState(kind.tries, String(tries + 1))
+    store.setState(kind.next, String(now + deadMacBackoffMs(tries + 1)))
+    inFlight.add(kind.template)
+    if (tries === 0) forgetTook(store, kind.template) // a new episode rings every device again
     const gaveUp = () => {
       if (tries + 1 >= DEAD_MAC_MAX_TRIES)
-        this.d.log.warn({ tries: tries + 1 }, 'dead-mac warning: gave up after the last try')
+        this.d.log.warn({ tries: tries + 1, template: kind.template }, 'dead-mac warning: gave up after the last try')
     }
     this.d.push
-      .notify({ template: 'messages_waiting' }, { events: ['messages_waiting'] })
+      .notify({ template: kind.template }, { events: [kind.template] })
       .then((res) => {
-        if (!needsYouRefused(res)) store.setState('dead_mac_warned', '1')
+        if (!needsYouRefused(res)) store.setState(kind.warned, '1')
         else gaveUp()
       })
       .catch((e) => {
-        this.d.log.error({ err: errName(e), template: 'messages_waiting' }, 'push failed')
+        this.d.log.error({ err: errName(e), template: kind.template }, 'push failed')
         gaveUp()
       })
-      .finally(() => warnInFlight.delete(store))
+      .finally(() => inFlight.delete(kind.template))
   },
 }

@@ -4,19 +4,10 @@
 // a home or folder on a file system that folds case (a Windows drive under WSL, casefold ext4) is refused (caseFoldingRefused),
 // except for an SDK plan the Mac host's gate passed (case-folding.ts): there the kernel's sandbox and the guard hook, not these exact-case rules, hold the line.
 
-import {
-  closeSync,
-  constants,
-  existsSync,
-  fstatSync,
-  openSync,
-  readdirSync,
-  readFileSync,
-  realpathSync,
-  statSync,
-} from 'node:fs'
+import { existsSync, readdirSync, realpathSync, statSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { basename, dirname, isAbsolute, join } from 'node:path'
+import { regularText } from '../fsutil.ts'
 import { mainLaunchArgs } from '../guards/main-launch.ts'
 import { sdkPrivateReadRules } from '../guards/rules.ts'
 import { realFileSync } from '../real-file.ts'
@@ -31,7 +22,7 @@ type Json = Record<string, unknown>
 
 const readJson = (path: string): Json | null => {
   try {
-    const v = JSON.parse(readFileSync(path, 'utf8')) as unknown
+    const v = JSON.parse(regularText(path) ?? '') as unknown
     return v !== null && typeof v === 'object' && !Array.isArray(v) ? (v as Json) : null
   } catch {
     return null
@@ -471,6 +462,7 @@ export type MainCeiling = {
   denyRules: string[]
 }
 
+/** How wide each mode is. plan and dontAsk are both below `default`, but not equal: they are not comparable (`incomparable`). */
 const MODE_RANKS: Record<string, number> = {
   plan: 0,
   dontAsk: 0,
@@ -480,6 +472,15 @@ const MODE_RANKS: Record<string, number> = {
   bypassPermissions: 4,
 }
 const WIDEST = 4
+
+/**
+ * plan (read-only) and dontAsk (runs every allowlisted tool, edits and commands included) are not comparable: neither is narrower
+ * than the other, whatever their ranks say. Every other pair is ordered. The one rule for thread sessions and for fleet TASKs
+ * (peer/fleet-mode.ts); the Mac's twin is `PrivilegeCeiling.Mode.incomparable`.
+ */
+export const incomparable = (a: string | null, b: string | null): boolean =>
+  (a === 'plan' && b === 'dontAsk') || (a === 'dontAsk' && b === 'plan')
+
 const VALUED = new Set([
   '--settings',
   '--setting-sources',
@@ -626,18 +627,10 @@ function inlineSettingsFolders(agentDir: string, env: Record<string, string | un
 
 /** A regular file's text, never anything else: a FIFO or a device would block or never end, and is not settings. */
 function readRegularFile(path: string): string | null {
-  let fd: number
   try {
-    fd = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK)
+    return regularText(path)
   } catch {
     return null
-  }
-  try {
-    return fstatSync(fd).isFile() ? readFileSync(fd, 'utf8') : null
-  } catch {
-    return null
-  } finally {
-    closeSync(fd)
   }
 }
 
@@ -715,10 +708,16 @@ export function checkCeiling(
 ): CeilingDenial | null {
   const perms = settings.permissions as Json | undefined
   const worker = modeOf(args, typeof perms?.defaultMode === 'string' ? perms.defaultMode : null)
-  if (worker.rank > modeOf(main.permissionArgs, main.defaultMode).rank)
+  const mains = modeOf(main.permissionArgs, main.defaultMode)
+  if (worker.rank > mains.rank)
     return {
       axis: 'permission_mode',
       detail: 'this session would run in a wider permission mode than the main session',
+    }
+  if (incomparable(worker.name, mains.name))
+    return {
+      axis: 'permission_mode',
+      detail: `this session would run in ${worker.name} mode and the main session in ${mains.name} mode; plan is read-only, dontAsk runs allowed edits and commands, and neither is narrower, so both must run in the same mode`,
     }
   const extra = mcpAllowed.filter((s) => s !== TALOS_MCP && !main.mcpServers.includes(s) && !mcpOwnFolder.includes(s))
   if (extra.length > 0)
@@ -895,7 +894,10 @@ export function chainBypassLocked(
   return files.some((f) => bypassLocked(readJson(f)?.permissions as Json | undefined))
 }
 
-/** The narrowest of these mode names by rank; a name Claude Code does not know stands as "default", as it does there. */
+/**
+ * The narrowest of these mode names by rank; a name Claude Code does not know stands as "default", as it does there. plan and
+ * dontAsk are not comparable: with both named it is plan (read-only), whichever comes first.
+ */
 export function narrowestMode(modes: readonly string[]): string | null {
   let best: string | null = null
   let rank = Number.POSITIVE_INFINITY
@@ -905,7 +907,7 @@ export function narrowestMode(modes: readonly string[]): string | null {
     if (r < rank) {
       rank = r
       best = m
-    }
+    } else if (incomparable(m, best)) best = 'plan'
   }
   return best
 }

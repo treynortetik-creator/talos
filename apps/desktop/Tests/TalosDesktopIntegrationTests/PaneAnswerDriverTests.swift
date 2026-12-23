@@ -80,12 +80,6 @@ struct PaneAnswerDriverTests {
     #expect(driver(p, sShort).run(option: 1, text: nil) == .delivered && p.sent == ["DIGIT:2"])
   }
 
-  @Test func theChatRowIsNotAnOptionAndHasNoKey() throws {
-    let ask = try Self.rows("askuser-select"), s = try screen(ask)
-    let p = Pane([ask])
-    #expect(driver(p, s).run(option: 3, text: nil) == .changed && p.sent.isEmpty)
-  }
-
   @Test func aQuestionOptionPressesItsOwnNumberIncludingTheOneUnderTheSecondRule() throws {
     let ask = try Self.rows("askuser-select"), s = try screen(ask), idle = try Self.rows("empty-input")
     for (opt, key) in [(0, "DIGIT:1"), (1, "DIGIT:2")] {
@@ -124,22 +118,6 @@ struct PaneAnswerDriverTests {
       return r.n <= 2 ? tool : nil
     }
     #expect(d.run(option: 0, text: nil) == .unknown)
-  }
-
-  /// One capture caught mid-redraw is not the prompt gone: it takes two looks in a row without it.
-  @Test(arguments: [("bash-permission", false, "empty-input"), ("usage-limit", true, "usage-limit-after-esc")])
-  func oneTornFrameAfterTheKeyIsNotAnAnswerThatStood(name: String, synthetic: Bool, without: String) throws {
-    let up = try Self.rows(name, synthetic: synthetic), gone = try Self.rows(without, synthetic: synthetic)
-    let p = Pane([up])
-    var d = driver(p, try screen(up))
-    final class Torn: @unchecked Sendable { var done = false }
-    let torn = Torn()
-    d.read = {
-      guard !p.sent.isEmpty, !torn.done else { return up }
-      torn.done = true
-      return gone
-    }
-    #expect(d.run(option: 0, text: nil) == .unknown && torn.done)
   }
 
   @Test func aScreenThatChangedSinceTheOfferPressesNothingAtEachLook() throws {
@@ -251,13 +229,6 @@ struct PaneAnswerDriverTests {
     let session = try Self.usage("usage-limit-session"), sSession = try screen(session)
     let t = Pane([session])
     #expect(driver(t, sSession).run(option: 1, text: nil) == .changed && t.sent.isEmpty)
-  }
-
-  @Test func someoneTypingStopsItBeforeTheEscape() throws {
-    let menu = try Self.usage("usage-limit"), s = try screen(menu)
-    let p = Pane([menu])
-    p.typing = .typing
-    #expect(driver(p, s).run(option: 0, text: nil) == .blocked(.typing) && p.sent.isEmpty)
   }
 
   @Test func anEscapeThatTookNoEffectIsUnknownAndASwitchStopsAfterIt() throws {

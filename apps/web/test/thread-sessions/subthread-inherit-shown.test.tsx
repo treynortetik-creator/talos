@@ -75,12 +75,10 @@ async function mount(tab: 'own' | 'tools') {
 }
 
 describe('a sub-thread shows what it inherits', () => {
-  it('the Model and Effort pickers show the parent’s values, labelled', async () => {
+  it('the folder shows the parent’s value, labelled, with no model choice here', async () => {
     await mount('own')
-    const model = screen.getByLabelText('Model') as HTMLSelectElement
-    expect(model.selectedOptions[0]?.textContent).toBe('opus (from Work)')
-    const effort = screen.getByLabelText('Effort') as HTMLSelectElement
-    expect(effort.selectedOptions[0]?.textContent).toBe('high (from Work)')
+    expect(screen.queryByLabelText('Model')).toBeNull()
+    expect(screen.queryByLabelText('How long it thinks')).toBeNull()
     expect(screen.getByTestId('own-session-options').textContent).toContain('/tmp/work')
   })
 

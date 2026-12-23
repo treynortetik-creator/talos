@@ -11,7 +11,51 @@ export function browserFixtures({
   owner: Frame
 }): { unsigned: Record<string, Frame>; signed: Record<string, Frame> } {
   const unsigned: Record<string, Frame> = {}
+  // also here, not in gen-fixtures.ts or fixtures-reads.ts: both are at their size limit. The reply written so far (reply-partial.ts).
+  unsigned['reply.partial'] = {
+    ...env('reply.partial', 246),
+    thread_id: 'general',
+    key: 'toolu_01ABCDEFGH',
+    text: 'The first two sections are done, and the third is',
+    state: 'writing',
+  }
   const signed: Record<string, Frame> = {}
+  // the sealed password or key of a private card (secret-card.ts): a fixed made-up seal, not a real one
+  const secretRequest = ulid(259)
+  signed['secret.give'] = {
+    ...env('secret.give', 256),
+    request_id: secretRequest,
+    card_id: `c_${ulid(257)}`,
+    name: 'WEATHER_API_KEY',
+    agent: 'General',
+    pub: `B${'a'.repeat(86)}`,
+    sealed: { v: 1, epk: `B${'b'.repeat(86)}`, iv: 'c'.repeat(16), ct: 'd'.repeat(40) },
+    ...owner,
+  }
+  signed['secret.keys'] = { ...env('secret.keys', 260), request_id: ulid(261), op: 'list', ...owner }
+  unsigned['secret.keys_result'] = {
+    ...env('secret.keys_result', 262),
+    request_id: ulid(261),
+    ok: true,
+    keys: [
+      {
+        name: 'WEATHER_API_KEY',
+        agent: 'General',
+        agent_key: 'general',
+        label: 'Weather key',
+        reason: 'for your morning brief',
+        saved_at: '2026-12-22T12:00:00.000Z',
+        path: '/home/alex/.config/talos/app/keys/general/WEATHER_API_KEY',
+      },
+    ],
+  }
+  unsigned['secret.result'] = {
+    ...env('secret.result', 258),
+    request_id: secretRequest,
+    card_id: `c_${ulid(257)}`,
+    state: 'saved',
+    text: 'Saved: Weather key',
+  }
   const browserViewId = `bv_${ulid(250)}`
   const browserTab = 'A1B2C3D4E5F60718293A4B5C6D7E8F90'
   signed['browser.open'] = { ...env('browser.open', 251), view_id: browserViewId, max_w: 1280, max_h: 800, ...owner }

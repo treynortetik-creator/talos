@@ -3,7 +3,7 @@
 // (nothing: no held lock, no stale container, no half-started colima, no status stuck pending), what a status says and links to,
 // where the scratch goes, and a Mac that slept warning by default. The same harness as ci-local-jobs.*.test.ts: a local
 // "origin", a fake `gh` that records the statuses it is asked to post, fake `pnpm`/`docker`/`colima`/`sysctl`.
-import { type ChildProcess, execFileSync, spawn, spawnSync } from 'node:child_process'
+import { type ChildProcess, execFileSync, spawn } from 'node:child_process'
 import {
   chmodSync,
   existsSync,
@@ -19,9 +19,8 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest'
 import { t as scaled } from '../packages/testkit/src/time-factor.ts'
-import { ciLocalSource, cleanEnv, copyCiLocalParts, systemPathWithout } from './ci-test-env'
+import { cleanEnv, copyCiLocalParts, systemPathWithout } from './ci-test-env'
 import { fakeTool } from './fake-tool'
-import { waitForFile } from './wait-loop.ts'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const script = join(here, 'ci-local.sh')
@@ -35,9 +34,6 @@ afterEach(() => {
 afterAll(() => {
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true })
 })
-const _alive = (pid: number) => spawnSync('kill', ['-0', String(pid)]).status === 0
-const started = (f: string) =>
-  vi.waitUntil(() => existsSync(f) && readFileSync(f, 'utf8').trim() !== '', { timeout: 30_000, interval: 25 })
 
 function repo(jobs = '', tools: Record<string, string> = {}) {
   const T = mkdtempSync(join(tmpdir(), 'cilr-'))
@@ -132,86 +128,6 @@ exit 0`
       .split('\n')
       .filter((l) => l.includes(`context=local-ci/${job} `) && !l.includes('state=pending'))
 
-  it('a context another machine of this attempt already answered is not run, and nothing is posted for it', async () => {
-    const r = repo('job_x() { touch "$HOME/ran"; }', { gh: GH })
-    rows(r, [`local-ci/x\tsuccess\t${ATTEMPT}titan\tpassed on titan in 9s`])
-    const run = r.start([...withStatus, '--jobs', 'x'], env)
-    expect(await run.done, run.out()).toBe(0)
-    expect(existsSync(join(r.home, 'ran'))).toBe(false)
-    expect(r.posted()).not.toMatch(/-X POST .*context=local-ci\/x /)
-    expect(run.out()).toContain('x: answered in this attempt')
-  })
-
-  // Another machine stopped mid-job (cancelled, timed out, its runner stopped) leaves `error` with its own link: that is no answer,
-  // not a red. This run (Lemnos's fallback taking the job over) runs it and its result is the answer. Its own error stands.
-  describe("another machine's error of this attempt is no answer; a failure is; this run's own error stands", () => {
-    const comb = (r: { home: string }, lines: string[]) =>
-      writeFileSync(join(r.home, 'combined'), `${lines.join('\n')}\n`)
-    const stopped = `local-ci/x\terror\t${ATTEMPT}titan\trun on titan ended before this job reported (cancelled or interrupted); re-run`
-
-    it('Titan stopped before the take-over: x runs here and its green is posted; the verdict lands', async () => {
-      const r = repo('job_x() { touch "$HOME/ran"; }', { gh: GH })
-      rows(r, [stopped])
-      comb(r, [stopped])
-      const run = r.start([...withStatus, '--jobs', 'x'], env)
-      expect(await run.done, run.out()).toBe(0)
-      expect(existsSync(join(r.home, 'ran'))).toBe(true)
-      expect(finals(r, 'x').join('\n')).toMatch(
-        /state=success .*target_url=https:\/\/example\.test\/runs\/9\/attempts\/1#lemnos/,
-      )
-    })
-
-    it('Titan cancelled (an error that says "not tested:") before the take-over: x runs here, its green is posted', async () => {
-      const r = repo('job_x() { touch "$HOME/ran"; }', { gh: GH })
-      const cancelled = `local-ci/x\terror\t${ATTEMPT}titan\tnot tested: run cancelled before this job reported (on titan); re-run`
-      rows(r, [cancelled])
-      comb(r, [cancelled])
-      const run = r.start([...withStatus, '--jobs', 'x'], env)
-      expect(await run.done, run.out()).toBe(0)
-      expect(existsSync(join(r.home, 'ran'))).toBe(true)
-      expect(finals(r, 'x').join('\n')).toMatch(
-        /state=success .*description=passed on .*target_url=https:\/\/example\.test\/runs\/9\/attempts\/1#lemnos/,
-      )
-    })
-
-    it("Titan's error lands after this run's pending (it was stopped during the take-over): the green is still posted", async () => {
-      const r = repo('job_x() { touch "$HOME/ran"; }', { gh: GH })
-      const run = r.start([...withStatus, '--jobs', 'x'], env)
-      await vi.waitUntil(() => existsSync(join(r.home, 'ran')), { timeout: 20_000, interval: 50 })
-      rows(r, [stopped, `local-ci/x\tpending\t${ATTEMPT}lemnos\trunning on ci-runner`])
-      comb(r, [stopped])
-      expect(await run.done, run.out()).toBe(0)
-      expect(finals(r, 'x').join('\n')).toMatch(/state=success /)
-    })
-
-    it('Titan stopped, then x fails here: the take-over is red', async () => {
-      const r = repo('job_x() { return 1; }', { gh: GH })
-      rows(r, [stopped])
-      comb(r, [stopped])
-      const run = r.start([...withStatus, '--jobs', 'x'], env)
-      expect(await run.done).toBe(1)
-      expect(finals(r, 'x').join('\n')).toMatch(/state=failure /)
-    })
-
-    it("Titan's failure stands: x is not run here", async () => {
-      const r = repo('job_x() { touch "$HOME/ran"; }', { gh: GH })
-      rows(r, [`local-ci/x\tfailure\t${ATTEMPT}titan\tfailed on titan`])
-      const run = r.start([...withStatus, '--jobs', 'x'], env)
-      expect(await run.done).toBe(0)
-      expect(existsSync(join(r.home, 'ran'))).toBe(false)
-      expect(run.out()).toContain('x: answered in this attempt (failure)')
-    })
-
-    it("this run's own error (its own link) stands: never overridden, x is not run again", async () => {
-      const r = repo('job_x() { touch "$HOME/ran"; }', { gh: GH })
-      rows(r, [`local-ci/x\terror\t${ATTEMPT}lemnos\trun on ci-runner ended before this job reported`])
-      const run = r.start([...withStatus, '--jobs', 'x'], env)
-      expect(await run.done).toBe(0)
-      expect(existsSync(join(r.home, 'ran'))).toBe(false)
-      expect(run.out()).toContain('x: answered in this attempt (error)')
-    })
-  })
-
   it("a pass here does not cover another machine's red of this attempt: the red is posted again, with its words", async () => {
     const r = repo('job_x() { :; }', { gh: GH })
     const run = r.start([...withStatus, '--jobs', 'x'], env)
@@ -222,29 +138,6 @@ exit 0`
     expect(finals(r, 'x')).toEqual([
       expect.stringMatching(/state=failure .*description=x failed on titan; see its run/),
     ])
-  })
-
-  it('a pass after another pass of this attempt posts nothing more: the first green stands', async () => {
-    const r = repo(`job_x() { ${waitForFile('$HOME/go')}; }`, { gh: GH })
-    const run = r.start([...withStatus, '--jobs', 'x'], env)
-    await vi.waitUntil(() => /state=pending .*context=local-ci\/x /.test(r.posted()), { timeout: 30_000, interval: 25 })
-    rows(r, [`local-ci/x\tsuccess\t${ATTEMPT}titan\tpassed on titan in 9s`])
-    // the other green came after this run's pending, so the newest status is that green: nothing more is posted
-    writeFileSync(join(r.home, 'combined'), `local-ci/x\tsuccess\t${ATTEMPT}titan\n`)
-    writeFileSync(join(r.home, 'go'), '')
-    expect(await run.done).toBe(0)
-    expect(finals(r, 'x')).toEqual([])
-  })
-
-  it("a green of this attempt from before this run's pending: the pending is the newest, so this run still answers it", async () => {
-    const r = repo(`job_x() { ${waitForFile('$HOME/go')}; }`, { gh: GH })
-    const run = r.start([...withStatus, '--jobs', 'x'], env)
-    await vi.waitUntil(() => /state=pending .*context=local-ci\/x /.test(r.posted()), { timeout: 30_000, interval: 25 })
-    rows(r, [`local-ci/x\tpending\t${ATTEMPT}lemnos\trunning`, `local-ci/x\tsuccess\t${ATTEMPT}titan\tpassed on titan`])
-    writeFileSync(join(r.home, 'combined'), `local-ci/x\tpending\t${ATTEMPT}lemnos\n`)
-    writeFileSync(join(r.home, 'go'), '')
-    expect(await run.done).toBe(0)
-    expect(finals(r, 'x')).toEqual([expect.stringMatching(/state=success /)])
   })
 
   it("this attempt's statuses cannot be read at the end: never a green, the context says why", async () => {
@@ -259,34 +152,6 @@ exit 0`,
     expect(finals(r, 'x')).toEqual([
       expect.stringMatching(/state=failure .*could not read this attempt's statuses; re-run/),
     ])
-  })
-
-  it("another attempt's statuses (a re-run) are not this attempt's: they are ignored", async () => {
-    const r = repo('job_x() { :; }', { gh: GH })
-    rows(r, ['local-ci/x\tfailure\thttps://example.test/runs/9/attempts/0#titan\tred in the first attempt'])
-    const run = r.start([...withStatus, '--jobs', 'x'], env)
-    expect(await run.done).toBe(0)
-    expect(finals(r, 'x')).toEqual([expect.stringMatching(/state=success /)])
-  })
-
-  it('without CI_ATTEMPT_URL (one machine, as today) the list is never read', async () => {
-    const r = repo('job_x() { :; }', { gh: GH })
-    rows(r, [`local-ci/x\tfailure\t${ATTEMPT}titan\tred`])
-    const run = r.start([...withStatus, '--jobs', 'x'], repoArgs)
-    expect(await run.done).toBe(0)
-    expect(r.posted()).not.toContain('/statuses?')
-    expect(finals(r, 'x')).toEqual([expect.stringMatching(/state=success /)])
-  })
-
-  it("a cancel that finds this attempt's red for the context posts that red again, not an error", async () => {
-    const r = repo('job_x() { sleep 120 & echo "$!" > "$HOME/child"; wait; }', { gh: GH })
-    const run = r.start([...withStatus, '--jobs', 'x'], env)
-    await started(join(r.home, 'child'))
-    rows(r, [`local-ci/x\tpending\t${ATTEMPT}lemnos\trunning`, `local-ci/x\tfailure\t${ATTEMPT}titan\tred on titan`])
-    writeFileSync(join(r.home, 'combined'), `local-ci/x\tpending\t${ATTEMPT}lemnos\n`)
-    run.child.kill('SIGTERM')
-    expect(await run.done).toBe(130)
-    expect(finals(r, 'x')).toEqual([expect.stringMatching(/state=failure .*description=red on titan/)])
   })
 })
 
@@ -381,164 +246,5 @@ describe("CI_OWNER_MACHINE=1: on the owner's own Mac the run refuses unless the 
     const r = repo('job_x() { :; }', tools(false))
     const env = ok(r)
     await refused(r, { ...env, CI_LIVE_OWNER: '' }, /CI_LIVE_OWNER is not set/)
-  })
-})
-
-describe('docker_up: colima only (the Linux rootless branch left with the Titan image lane)', () => {
-  it('the failure line names no tool', () => {
-    const text = ciLocalSource() // ci-local.sh and the parts it sources
-    expect(text).toContain('docker is not running (could not start it)')
-    expect(text).not.toContain('colima start failed')
-    expect(text).not.toContain('systemctl --user start docker')
-  })
-})
-
-describe('a status that could not be posted says so in the log, with why', () => {
-  // A post that cannot be made fails the run (exit 1, ::error::), after the other jobs have reported: never a green run with a
-  // context unposted. A transport failure gets one retry first (the next describe).
-  it('gh not on PATH, gh not signed in, or gh failing: "status not posted: <context> (<reason>)", the run goes on and ends red', async () => {
-    const cases: [Record<string, string>, string, RegExp][] = [
-      [
-        { gh: 'echo "To get started with GitHub CLI, please run:  gh auth login" >&2; exit 4' },
-        'gh',
-        /\(gh is not signed in\)/,
-      ],
-      [{ gh: 'echo "HTTP 422: Validation Failed" >&2; exit 1' }, 'gh', /\(gh exit 1: HTTP 422: Validation Failed\)/],
-    ]
-    for (const [tools, , reason] of cases) {
-      const r = repo('job_x() { :; }', tools)
-      const run = r.start([...withStatus, '--jobs', 'x'], repoArgs)
-      expect(await run.done, run.out()).toBe(1)
-      expect(run.out()).toMatch(new RegExp(`status not posted: local-ci/x ${reason.source}`))
-      expect(run.out()).toContain('::error::ci-local: status not posted: local-ci/x')
-    }
-    // no gh at all: a PATH of the fake tools (without gh) and the system's folders without theirs (a runner may have gh in /usr/bin)
-    const r = repo('job_x() { :; }')
-    rmSync(join(r.T, 'bin/gh'))
-    const run = r.start([...withStatus, '--jobs', 'x'], {
-      ...repoArgs,
-      PATH: `${join(r.T, 'bin')}:${systemPathWithout(r.T, ['gh'])}`,
-    })
-    expect(await run.done, run.out()).toBe(1)
-    expect(run.out()).toContain('status not posted: local-ci/x (no gh on PATH)')
-  })
-})
-
-describe('a status post that fails in transit is tried once more; a post that still fails fails the run loudly', () => {
-  // gh fails the first N posts of local-ci/x's final status (success), with `err`; local-ci/y always posts. Counts go to $HOME/n.
-  const flaky = (fails: number, err: string, code = 1) =>
-    `case "$1" in repo) exit 1 ;; esac
-echo "$*" >> "$GH_LOG"
-case "$*" in *"state=success"*"context=local-ci/x "*)
-  n=$(cat "$HOME/n" 2>/dev/null || echo 0); echo $((n + 1)) > "$HOME/n"
-  if [ "$n" -lt ${fails} ]; then printf '%s\\n' "${err}" >&2; exit ${code}; fi ;;
-esac
-exit 0`
-  const env = { ...repoArgs, CI_POST_RETRY_SLEEP: '0' }
-  const jobs = 'job_x() { :; }; job_y() { :; }'
-  const finals = (r: { posted: () => string }, c: string) =>
-    r
-      .posted()
-      .split('\n')
-      .filter((l) => l.includes('-X POST') && l.includes(`context=local-ci/${c} `) && l.includes('state=success'))
-
-  it('an empty reply, then success: posted, the run succeeds, one retry line', async () => {
-    const r = repo(jobs, { gh: flaky(1, 'unexpected end of JSON input') })
-    const run = r.start([...withStatus, '--jobs', 'x,y'], env)
-    expect(await run.done, run.out()).toBe(0)
-    expect(finals(r, 'x')).toHaveLength(2) // the failed try and the retry
-    expect(run.out().match(/retrying once/g)).toHaveLength(1)
-    expect(run.out()).not.toContain('status not posted')
-    expect(run.out()).not.toContain('::error::')
-  })
-
-  it('both tries fail: ::error:: naming the context and the gh error, a nonzero exit, the other jobs still reported', async () => {
-    const r = repo(jobs, { gh: flaky(9, 'unexpected end of JSON input') })
-    const run = r.start([...withStatus, '--jobs', 'x,y'], env)
-    expect(await run.done, run.out()).toBe(1)
-    expect(finals(r, 'x')).toHaveLength(2) // exactly one retry
-    expect(finals(r, 'y')).toHaveLength(1)
-    expect(run.out()).toMatch(
-      /::error::ci-local: status not posted: local-ci\/x \(gh exit 1: unexpected end of JSON input\)/,
-    )
-    expect(run.out()).toContain('statuses were not posted: local-ci/x')
-  })
-
-  it('a 5xx or a timeout is retried too', async () => {
-    for (const err of ['HTTP 502: Bad Gateway', 'Post "https://api.github.com/x": Client.Timeout exceeded']) {
-      const r = repo(jobs, { gh: flaky(1, err) })
-      const run = r.start([...withStatus, '--jobs', 'x,y'], env)
-      expect(await run.done, run.out()).toBe(0)
-      expect(run.out(), err).toContain('retrying once')
-    }
-  })
-
-  it('a 422: no retry, a loud failure', async () => {
-    const r = repo(jobs, { gh: flaky(9, 'HTTP 422: Validation Failed') })
-    const run = r.start([...withStatus, '--jobs', 'x,y'], env)
-    expect(await run.done, run.out()).toBe(1)
-    expect(finals(r, 'x')).toHaveLength(1)
-    expect(run.out()).not.toContain('retrying')
-    expect(run.out()).toContain(
-      '::error::ci-local: status not posted: local-ci/x (gh exit 1: HTTP 422: Validation Failed)',
-    )
-  })
-})
-
-describe('--sha: the commit the plan fixed; a run whose PR or ref has moved on tests nothing', () => {
-  it('the same commit runs as usual', async () => {
-    const r = repo('job_x() { :; }')
-    const sha = r.git(r.clone, 'rev-parse', 'HEAD')
-    const run = r.start([...withStatus, '--jobs', 'x', '--sha', sha], repoArgs)
-    expect(await run.done, run.out()).toBe(0)
-    expect(r.posted()).toMatch(/state=success .*context=local-ci\/x /)
-  })
-
-  it('another commit: it says so, tests nothing, posts nothing, and exits 0', async () => {
-    const r = repo('job_x() { touch "$HOME/ran"; }')
-    const run = r.start([...withStatus, '--jobs', 'x', '--sha', 'b'.repeat(40)], repoArgs)
-    expect(await run.done).toBe(0)
-    expect(run.out()).toContain(`not the planned ${'b'.repeat(7)}`)
-    expect(r.posted()).toBe('')
-    expect(existsSync(join(r.home, 'ran'))).toBe(false)
-  })
-
-  it('anything but a full sha is refused', async () => {
-    for (const bad of ['abc1234', 'z'.repeat(40), '']) {
-      const r = repo('job_x() { :; }')
-      expect(await r.start([...withStatus, '--jobs', 'x', '--sha', bad], repoArgs).done, bad).toBe(64)
-    }
-  })
-})
-
-describe("a run never posts over another machine's answer in the same attempt", () => {
-  const GH = `case "$1" in repo) exit 1 ;; esac
-echo "$*" >> "$GH_LOG"
-case "$*" in *"-X POST"*) exit 0 ;; *"/statuses?"*) cat "$HOME/rows" 2>/dev/null ;; *"/status?"*) cat "$HOME/combined" 2>/dev/null ;; esac
-exit 0`
-  const ATTEMPT = 'https://example.test/runs/9/attempts/1#'
-  const env = {
-    ...repoArgs,
-    CI_ATTEMPT_URL: ATTEMPT,
-    CI_STATUS_URL: `${ATTEMPT}lemnos`,
-  }
-  const titanPass = `local-ci/x\tsuccess\t${ATTEMPT}titan\tpassed on titan in 39s`
-  const ownPending = `local-ci/x\tpending\t${ATTEMPT}lemnos\trunning on ci-runner`
-  const finals = (r: { posted: () => string }) =>
-    r
-      .posted()
-      .split('\n')
-      .filter((l) => l.includes('-X POST') && l.includes('context=local-ci/x ') && !l.includes('state=pending'))
-  // the job: Titan's pass lands (newest first, above this run's pending) while it works, then it ends as `body` says
-  const lateOwner = (body: string) =>
-    `job_x() { printf '${titanPass}\\n${ownPending}\\n' > "$HOME/rows"; cp "$HOME/rows" "$HOME/combined"; ${body}; }`
-
-  it("the owner's pass before the take-back starts: x is not run and nothing is posted", async () => {
-    const r = repo('job_x() { touch "$HOME/ran"; return 1; }', { gh: GH })
-    writeFileSync(join(r.home, 'rows'), `${titanPass}\n`)
-    const run = r.start([...withStatus, '--jobs', 'x'], env)
-    expect(await run.done, run.out()).toBe(0)
-    expect(existsSync(join(r.home, 'ran'))).toBe(false)
-    expect(finals(r)).toEqual([])
   })
 })

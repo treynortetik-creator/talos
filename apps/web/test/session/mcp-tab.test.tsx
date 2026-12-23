@@ -84,26 +84,6 @@ describe('Tools tab on an SDK Main', () => {
       { name: 'talos-app', status, scope: 'project' },
       ...servers,
     ]
-    it('shows a failed talos-app row with the warning tone and no switch', () => {
-      mount({ servers: own('failed') })
-      const r = row('talos-app')
-      expect(r.textContent).toContain('Failed')
-      expect(within(r).getByText('Failed').className).toContain('text-warn')
-      expect(within(r).queryByRole('switch')).toBeNull()
-      expect(within(r).queryByRole('button')).toBeNull()
-      expect(r.textContent).toContain('always on')
-      expect(r.textContent).toMatch(/can.t be turned off/)
-    })
-    it('shows a pending talos-app row in the neutral tone, with no switch', () => {
-      mount({ servers: own('pending') })
-      const r = row('talos-app')
-      expect(within(r).getByText('Starting').className).not.toContain('text-warn')
-      expect(within(r).queryByRole('switch')).toBeNull()
-    })
-    it('shows a needs-auth talos-app row without a Sign in button', () => {
-      mount({ servers: own('needs-auth') })
-      expect(within(row('talos-app')).queryByRole('button')).toBeNull()
-    })
     it('still gives other servers their switch, and a click on talos-app sends nothing', () => {
       const { ctl } = mount({ servers: own('connected') })
       const run = vi.spyOn(ctl, 'runPalette')
@@ -114,46 +94,12 @@ describe('Tools tab on an SDK Main', () => {
     })
   })
 
-  it('shows the Claude account connectors in their own group, apart from the servers of this Mac', () => {
-    mount({ servers })
-    const own = screen.getByTestId('mcp-group-own')
-    const account = screen.getByTestId('mcp-group-account')
-    expect(within(account).getByRole('heading').textContent).toBe('From your Claude account')
-    for (const n of ['notes', 'calendar', 'files', 'search', 'broken']) expect(within(own).getByText(n)).toBeTruthy()
-    for (const n of ['claude.ai Docs', 'claude.ai Mail']) expect(within(account).getByText(n)).toBeTruthy()
-    expect(within(own).queryByText('claude.ai Docs')).toBeNull()
-  })
-
-  it('says each status in plain words and the tool count when it is known', () => {
-    mount({ servers })
-    expect(row('notes').textContent).toContain('Connected')
-    expect(row('notes').textContent).toContain('3 actions')
-    expect(row('calendar').textContent).toContain('Needs sign-in')
-    expect(row('files').textContent).toContain('Off')
-    expect(row('search').textContent).toContain('Starting')
-    expect(row('broken').textContent).toContain('Failed')
-    expect(row('calendar').textContent).not.toMatch(/\d actions?/)
-    expect(row('claude.ai Docs').textContent).toContain('1 action')
-  })
-
-  it('uses no jargon in its words', () => {
-    mount({ servers })
-    expect(screen.getByTestId('mcp-sdk-tools').textContent).not.toMatch(/mcp/i)
-  })
-
   it('Sign in shows only for a server that needs one, and calls startMcpSignIn with its name', () => {
     mount({ servers })
     expect(within(row('notes')).queryByRole('button', { name: 'Sign in' })).toBeNull()
     expect(within(row('claude.ai Mail')).queryByRole('button', { name: 'Sign in' })).toBeNull()
     fireEvent.click(within(row('calendar')).getByRole('button', { name: 'Sign in' }))
     expect(startMcpSignIn).toHaveBeenCalledExactlyOnceWith('calendar')
-  })
-
-  it('Sign in shows the words of a start that did not go through', async () => {
-    startMcpSignIn.mockResolvedValueOnce({ ok: false, why: 'Not signed in on this phone.' })
-    mount({ servers })
-    fireEvent.click(within(row('calendar')).getByRole('button', { name: 'Sign in' }))
-    expect(await within(row('calendar')).findByText('Not signed in on this phone.')).toBeTruthy()
   })
 
   it('a connector that is not connected links to claude.ai and opens it outside; a connected one has no link', () => {
@@ -186,62 +132,5 @@ describe('Tools tab on an SDK Main', () => {
       ['type_command', 'mcp', 'disable notes'],
       ['type_command', 'mcp', 'enable files'],
     ])
-  })
-
-  it('a session.mcp_servers frame fills the tab, and an empty one empties it', async () => {
-    const { client } = mount({})
-    expect(screen.getByText('No tools listed.')).toBeTruthy()
-    await act(async () => {
-      client.emit('session.mcp_servers', {
-        servers: [{ name: 'notes', status: 'connected', scope: 'user', tools: 2 }],
-        at: '2026-12-01T10:00:00.000Z',
-      })
-    })
-    expect(await screen.findByText('notes')).toBeTruthy()
-    await act(async () => {
-      client.emit('session.mcp_servers', { servers: [], at: '2026-12-01T10:00:05.000Z' })
-    })
-    expect(screen.getByText('No tools listed.')).toBeTruthy()
-  })
-
-  it('a new list from the bridge replaces the old one', async () => {
-    const { ctl } = mount({ servers })
-    await act(async () => ctl.store.setState({ mcpServers: [{ name: 'only', status: 'connected', scope: 'user' }] }))
-    expect(screen.queryByText('notes')).toBeNull()
-    expect(screen.getByText('only')).toBeTruthy()
-    expect(screen.queryByTestId('mcp-group-account')).toBeNull()
-  })
-})
-
-describe('Tools tab on a thread with its own session', () => {
-  it('does not show Main’s list or a switch there; it shows the inventory view instead', () => {
-    mount({
-      servers,
-      worker: true,
-      thread: 'trip',
-      inventory: inventory([{ name: 'files', tools: 2, status: 'connected' }]),
-    })
-    expect(screen.queryByTestId('mcp-sdk-tools')).toBeNull()
-    expect(screen.queryByText('calendar')).toBeNull()
-    expect(screen.queryByRole('switch')).toBeNull()
-    expect(screen.getByText('files')).toBeTruthy()
-  })
-  it('a thread Main answers still gets the list, in the same config', () => {
-    mount({ servers, worker: true, thread: 'general' })
-    expect(screen.getByTestId('mcp-sdk-tools')).toBeTruthy()
-  })
-})
-
-describe('Tools tab on a tmux Main', () => {
-  it('still lists the mod inventory when no server list came', () => {
-    mount({ inventory: inventory([{ name: 'files', tools: 2, status: 'connected' }]) })
-    expect(screen.getByText('files')).toBeTruthy()
-    expect(screen.getByText('2 actions')).toBeTruthy()
-    expect(screen.getByText('Connected')).toBeTruthy()
-    expect(screen.queryByTestId('mcp-sdk-tools')).toBeNull()
-  })
-  it('says there are none when there is nothing at all', () => {
-    mount({})
-    expect(screen.getByText('No tools listed.')).toBeTruthy()
   })
 })

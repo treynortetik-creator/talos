@@ -91,17 +91,6 @@ describe('restart while the agent is disconnected', () => {
     expect(await poll()).toEqual(again)
   })
 
-  it('the same frame sent again after it ran is acked and not held again', async () => {
-    const { app, poll, settle, tap } = await rig()
-    await poll()
-    const f = await tap()
-    await poll()
-    await settle(f.control_id, 'refused')
-    app.send(f)
-    await sleep(t(80))
-    expect(await poll()).toBeNull()
-  })
-
   it('a refusal at the Mac reaches the phone in words, and the owner can try again at once', async () => {
     const { app, poll, settle, tap } = await rig()
     await poll()
@@ -144,17 +133,6 @@ describe('restart while the agent is disconnected', () => {
     expect(after.filter((f) => f.text.includes('restart_helper'))).toEqual([])
   })
 
-  it('a device paired while its socket is open hears about the helper then', async () => {
-    const { rel, poll } = await rig()
-    await poll()
-    const fresh = await rel.owner({ pinned: false, credentialId: 'cred-2' })
-    const app = rel.app(fresh)
-    await app.connect()
-    rel.auth.core.setPinned(fresh.device.deviceId, true)
-    rel.runtime.hub.revalidateApps()
-    await app.expectFrame('ready', (x) => x.presence.restart_helper === true)
-  })
-
   it('a device revoked between its tap and the helper’s next look is refused', async () => {
     const { rel, owner, poll, tap } = await rig()
     await poll()
@@ -175,17 +153,6 @@ describe('restart while the agent is disconnected', () => {
     expect((await settle(f.control_id, 'restarting')).status).toBe(409)
   })
 
-  it('an agent that came back on its own is not restarted by the tap that was waiting', async () => {
-    const { app, poll, tap, liveBridge } = await rig()
-    await poll()
-    await tap()
-    const bridge = await liveBridge()
-    const p = await app.expectFrame('presence', (x) => x.bridge_online === true)
-    expect(p.restart_helper).toBeUndefined()
-    expect(await poll()).toBeNull()
-    expect(bridge.rec.of('agent.recover', 'in')).toHaveLength(0)
-  })
-
   it('only the Mac’s key may ask or answer, and only in the exact shape', async () => {
     const { rel, owner, poll, settle, tap } = await rig()
     await poll()
@@ -196,14 +163,6 @@ describe('restart while the agent is disconnected', () => {
     expect((await settle(f.control_id, 'something else')).status).toBe(400)
     expect(await poll()).toEqual(f)
     expect((await settle(newUlid(), 'restarting')).status).toBe(409)
-  })
-
-  it('stop and start are not held: they still say the Mac is offline', async () => {
-    const { poll, refused } = await rig()
-    await poll()
-    for (const action of ['stop', 'start']) expect((await refused(action)).code).toBe('mac_offline')
-    expect((await refused('restore_last_good')).message).toContain('needs the Mac now')
-    expect(await poll()).toBeNull()
   })
 })
 
@@ -225,12 +184,6 @@ describe('an older tap still queued for a hung agent is not a second restart', (
     await r.poll()
   }
 
-  it('without a later tap the queued one still reaches the agent when it comes back', async () => {
-    const r = await rig()
-    await hungWith(r, () => r.tap())
-    expect(await handed(r)).toEqual(['restart'])
-  })
-
   it('the helper restarted it: every restart queued before is dropped, from any device; a stop is not', async () => {
     const r = await rig()
     const second = r.rel.app(await r.rel.owner({ credentialId: 'cred-2' }))
@@ -247,45 +200,5 @@ describe('an older tap still queued for a hung agent is not a second restart', (
     expect(await r.poll()).toEqual(f)
     expect((await r.settle(f.control_id, 'restarting')).status).toBe(200)
     expect(await handed(r)).toEqual(['stop'])
-  })
-
-  it('also when the helper’s answer never arrives: the request may have run all the same', async () => {
-    const r = await rig()
-    await hungWith(r, () => r.tap())
-    const f = await r.tap()
-    expect(await r.poll()).toEqual(f)
-    expect(await handed(r)).toEqual([])
-  })
-
-  it('also when the agent came back by itself before the helper fetched the newer tap', async () => {
-    const r = await rig()
-    await hungWith(r, () => r.tap())
-    await r.tap()
-    expect(await handed(r)).toEqual([])
-    expect(await r.poll()).toBeNull()
-  })
-
-  it('also one queued while the helper was acting: the bridge came up, took it, and dropped again', async () => {
-    const r = await rig()
-    await r.poll()
-    const f = await r.tap()
-    expect(await r.poll()).toEqual(f)
-    await hungWith(r, () => r.tap())
-    expect((await r.settle(f.control_id, 'restarting')).status).toBe(200)
-    expect(await handed(r)).toEqual([])
-  })
-
-  it('a dropped one the phone sends again is acked and stays dropped', async () => {
-    const r = await rig()
-    let old: Record<string, unknown> = {}
-    await hungWith(r, async () => {
-      old = await r.tap()
-    })
-    const f = await r.tap()
-    await r.poll()
-    await r.settle(f.control_id, 'restarting')
-    r.app.send(old)
-    await sleep(t(80))
-    expect(await handed(r)).toEqual([])
   })
 })

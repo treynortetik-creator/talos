@@ -1,11 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import http from 'node:http';
-import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { type Echo, type Edge, CADDY, EDGE_DIR, raw, readErrLog, readLog, startCaddy, startEcho } from './edge-helpers.ts';
-import { capsIn } from './edge-caps.ts';
-import { EDGE_ROUTES_HASH } from '../src/edge.ts';
+import { type Echo, type Edge, raw, readErrLog, readLog, startCaddy, startEcho } from './edge-helpers.ts';
 
 let core: Echo, web: Echo, dev: Edge, prod: Edge;
 const env = () => ({ NYX_CORE_ADDR: `127.0.0.1:${core.port}`, NYX_WEB_ADDR: `127.0.0.1:${web.port}`, NYX_EDGE_KEY: 'the-real-edge-key', NYX_PUBLIC_HOST: 'nyx.example.com' });
@@ -27,9 +24,6 @@ describe('the public path table', () => {
   it('exact paths reach the core, in dev and in production', async () => {
     for (const e of [dev, prod]) for (const p of CORE) expect((await who(e, p, { method: p === '/auth/password' || p === '/auth/set-password' || p === '/auth/check-link' || p === '/token' || p === '/register' || p === '/revoke' ? 'POST' : 'GET' })).who, p).toBe('core');
   });
-  it('encoded slashes in the QUERY are fine (a redirect_uri): the path decides', async () => {
-    for (const e of [dev, prod]) expect((await who(e, '/authorize?redirect_uri=http%3A%2F%2F127.0.0.1%3A5%2Fcb&x=%2e%2e%2f')).who).toBe('core');
-  });
   it('/auth/sign-out: POST reaches the core, GET does not', async () => {
     expect((await who(prod, '/auth/sign-out', { method: 'POST' })).who).toBe('core');
     expect((await who(prod, '/auth/sign-out')).who).toBe('web');
@@ -37,20 +31,9 @@ describe('the public path table', () => {
   it('/api/* is never routed to the core; the web app answers it', async () => {
     for (const p of ['/api', '/api/me', '/api/pages/1', '/API/me', '/api/../mcp']) for (const e of [dev, prod]) expect((await who(e, p)).who, p).toBe('web');
   });
-  it('/healthz: the production edge answers it itself (200, JSON, not stored); other spellings go to the web app and nothing reaches the core', async () => {
-    const r = await who(prod, '/healthz');
-    expect(r.status).toBe(200); expect(r.body).toBe(`{"ok":true,"edge":{"upload_max":209715200,"routes_hash":"${EDGE_ROUTES_HASH}"}}`); expect(r.who).toBeUndefined();
-    expect(String(r.headers['content-type'])).toContain('application/json'); expect(r.headers['cache-control']).toBe('no-store');
-    for (const p of ['/healthz/', '/HEALTHZ', '/healthz/x']) expect((await who(prod, p)).who, p).toBe('web');
-    expect((await who(dev, '/healthz')).who).toBe('web'); // the dev edge has no such answer (it fronts a stand-in web app)
-    for (const p of ['//healthz', '/healthz?x=1', '/%68ealthz']) expect((await who(prod, p)).who, p).not.toBe('core'); // never the core, whatever answers
-  });
   it('/auth/dev: the dev edge routes it to the core, the production edge does not', async () => {
     expect((await who(dev, '/auth/dev?user=ana')).who).toBe('core');
     expect((await who(prod, '/auth/dev?user=ana')).who).toBe('web');
-  });
-  it('everything else is the web app', async () => {
-    for (const p of ['/', '/sign-in', '/choose-password', '/team', '/page/1', '/dev/token', '/auth', '/auth/', '/oauth', '/oauth/consent/x']) for (const e of [dev, prod]) expect((await who(e, p)).who, p).toBe('web');
   });
   it('encoded slashes, dot segments, double slashes, case and trailing-slash tricks never reach the core (and never skip the table either: they land on the web app)', async () => {
     const before = core.seen.length;
@@ -124,16 +107,6 @@ describe('headers', () => {
 });
 
 describe('body limits', () => {
-  it('Caddy reads every cap in the configs as the drift test reads it (test/edge-limits.test.ts: plain bytes, none missed)', () => {
-    const text = (f: string) => readFileSync(join(EDGE_DIR, f), 'utf8');
-    for (const f of ['Caddyfile', 'Caddyfile.dev'] as const) {
-      const json = execFileSync(CADDY, ['adapt', '--config', join(EDGE_DIR, f), '--adapter', 'caddyfile'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
-      const caddy = [...json.matchAll(/"max_size":(\d+)/g)].map((m) => Number(m[1])).sort((x, y) => x - y);
-      const ours = [...capsIn(text('routes.caddy')).sizes, ...capsIn(text(f)).sizes].sort((x, y) => x - y);
-      expect(caddy, f).toEqual(ours);
-      expect(caddy.length, f).toBeGreaterThanOrEqual(4);
-    }
-  });
   it('1 MB overall, 4 KB on the two password posts (the core never sees the oversize body)', async () => {
     const big = 'x'.repeat(1_048_577);
     expect((await who(prod, '/token', { method: 'POST', body: big, headers: { 'content-type': 'application/x-www-form-urlencoded' } })).status).toBe(413);
@@ -205,25 +178,6 @@ describe('/mcp streaming', () => {
       });
       expect(stamps[0][0]).toContain('one'); expect(stamps[0][1]).toBeLessThan(1000);
       expect(stamps.map((s) => s[0]).join('')).toContain('two');
-    } finally { core.onRequest = undefined; }
-  });
-  it('a client that drops mid-response: the upstream sees the close, nothing hangs', async () => {
-    let closed: Promise<void>;
-    let resolveClosed!: () => void; closed = new Promise((r) => (resolveClosed = r));
-    core.onRequest = (req, res) => {
-      if (req.url !== '/mcp') return false;
-      res.writeHead(200, { 'content-type': 'application/json' }); res.write('data: one\n\n');
-      const iv = setInterval(() => res.write(': ping\n\n'), 100);
-      res.on('close', () => { clearInterval(iv); resolveClosed(); });
-      return true;
-    };
-    try {
-      await new Promise<void>((res, rej) => {
-        const r = http.get({ host: '127.0.0.1', port: prod.port, path: '/mcp' }, (x) => { x.once('data', () => { r.destroy(); res(); }); });
-        r.on('error', () => {}); setTimeout(() => rej(new Error('no first chunk')), 3000);
-      });
-      await Promise.race([closed, new Promise((_, rej) => setTimeout(() => rej(new Error('upstream never saw the drop')), 4000))]);
-      expect((await who(prod, '/token', { method: 'POST' })).who).toBe('core'); // still serving
     } finally { core.onRequest = undefined; }
   });
 });

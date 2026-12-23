@@ -58,7 +58,12 @@ export function typingRows(
 
 export function healthRows(
   s: HealthStatusT,
-  extra: { scheduler: { state: string | null } | undefined; host?: Host | null; agentAway?: boolean },
+  extra: {
+    scheduler: { state: string | null; behind?: string | undefined } | undefined
+    host?: Host | null
+    agentAway?: boolean
+    ownMac?: boolean
+  },
 ): HealthRow[] {
   // the Mac's words (the default) or another host's (lib/hostWords.ts)
   const host = extra.host === undefined ? 'mac' : extra.host
@@ -74,7 +79,11 @@ export function healthRows(
 /** `agentAway`: the Mac is on and only the agent is disconnected (agentAway.tsx), so no row calls the Mac offline. */
 function macHealthRows(
   s: HealthStatusT,
-  extra: { scheduler: { state: string | null } | undefined; agentAway?: boolean },
+  extra: {
+    scheduler: { state: string | null; behind?: string | undefined } | undefined
+    agentAway?: boolean
+    ownMac?: boolean
+  },
 ): HealthRow[] {
   const now = Date.parse(s.at)
   const rows: HealthRow[] = []
@@ -126,7 +135,11 @@ function macHealthRows(
         id: 'mod',
         label: 'Talos mod',
         tone: 'idle',
-        detail: extra.agentAway ? 'Unknown while the agent is disconnected' : 'Unknown while your Mac is offline',
+        detail: extra.agentAway
+          ? 'Unknown while the agent is disconnected'
+          : extra.ownMac
+            ? 'Unknown until Talos on this Mac reconnects'
+            : 'Unknown while your Mac is offline',
       })
   }
 
@@ -172,11 +185,12 @@ function macHealthRows(
   if (extra.scheduler) {
     const st = extra.scheduler.state
     const tone: Tone = st === null ? 'idle' : st === 'ok' ? 'ok' : st === 'paused' || st === 'off' ? 'warn' : 'bad'
+    const word = st === null ? 'not checked yet' : st.replace('_', ' ')
     rows.push({
       id: 'scheduler',
       label: 'Scheduler',
       tone,
-      detail: st === null ? 'not checked yet' : st.replace('_', ' '),
+      detail: extra.scheduler.behind ? `${word} · ${extra.scheduler.behind}` : word,
     })
   }
 
@@ -199,7 +213,7 @@ function macHealthRows(
 /** The voice read aloud uses, in the owner's words. */
 const VOICE_ENGINE_WORDS: Record<string, string> = {
   command: 'your own voice command',
-  local: 'Voice on this Mac',
+  local: 'Voice on your Mac',
   say: 'the built-in Mac voice',
 }
 
@@ -223,27 +237,37 @@ export type MacMessage = {
 export const MAC_GONE_MS = 5 * 60_000
 
 const lastSeenNote = (lastSeen: string | null | undefined, nowMs: number) => {
-  if (!lastSeen) return ''
+  if (!lastSeen) return null
   const r = relativeTime(lastSeen, nowMs)
-  return ` (last seen ${r === 'now' || r === '' ? 'just now' : `${r} ago`})`
+  return r === 'now' || r === '' ? 'just now' : `${r} ago`
 }
+
+/** Why a Mac that has been gone for minutes is offline; it opens the next step, so the cause fits a phone's banner. */
+const WHY_ASLEEP = 'It is probably asleep, or your agent has stopped.'
 
 /** The one place the Mac-problem wording lives. Each state says what happened and what to do, with no jargon. */
 export function macMessage(
   kind: MacState,
-  ctx: { lastSeen?: string | null; nowMs?: number; bufferDays?: number | undefined; host?: Host | null } = {},
+  ctx: {
+    lastSeen?: string | null
+    nowMs?: number
+    bufferDays?: number | undefined
+    host?: Host | null
+    /** True only in the Mac app's own window. */
+    ownMac?: boolean
+  } = {},
 ): MacMessage {
   // the Mac's words (the default); another host gets the place words, and its own steps where a command is named
   const host = ctx.host === undefined ? 'mac' : ctx.host
-  const m = macWords(kind, ctx)
+  const m = (ctx.ownMac && ownMacWords(kind, ctx)) || macWords(kind, ctx)
   if (host === 'mac') return m
   const steps = hostSteps(host)
-  const days = ctx.bufferDays === undefined ? '7 days' : ctx.bufferDays === 1 ? '1 day' : `${ctx.bufferDays} days`
+  const days = daysWords(ctx.bufferDays)
   const next =
     kind === 'never'
       ? startStep(host)
       : kind === 'asleep'
-        ? steps.asleep(days)
+        ? `${WHY_ASLEEP} ${steps.asleep(days)}`
         : kind === 'key_refused'
           ? steps.keyFix
           : kind === 'superseded'
@@ -254,24 +278,76 @@ export function macMessage(
   return { kind, cause: placeWords(m.cause, host), next }
 }
 
-function macWords(
+/**
+ * The Mac app's own window: the owner is sitting at this Mac, so it is never called offline or asleep there. These states are only
+ * read while the window's own link is up, so none of them says the internet is down: it says what follows if it is. Null: the usual
+ * words are true there too.
+ */
+function ownMacWords(
   kind: MacState,
   ctx: { lastSeen?: string | null; nowMs?: number; bufferDays?: number | undefined },
-): MacMessage {
-  const days = ctx.bufferDays === undefined ? '7 days' : ctx.bufferDays === 1 ? '1 day' : `${ctx.bufferDays} days`
+): MacMessage | null {
   const seen = lastSeenNote(ctx.lastSeen, ctx.nowMs ?? Date.now())
+  const wait = `Your messages wait on the server for up to ${daysWords(ctx.bufferDays)}.`
   switch (kind) {
     case 'dropped':
       return {
         kind,
-        cause: `Your Mac is offline${seen}. Its connection to the server just dropped.`,
-        next: `It usually comes back on its own within a few minutes. Your messages wait on the server for up to ${days}.`,
+        cause: `Talos on this Mac lost its connection to your server${seen ? ` ${seen}` : ''}.`,
+        next: `It usually comes back on its own within a few minutes. ${IF_NO_INTERNET} ${wait}`,
       }
     case 'asleep':
       return {
         kind,
-        cause: `Your Mac is offline${seen}. It is probably asleep, or your agent has stopped.`,
-        next: hostSteps('mac').asleep(days),
+        cause: `Talos on this Mac is not connected to your server${seen ? ` (last seen ${seen})` : ''}. Your agent has probably stopped.`,
+        next: `${startStep('mac')} ${wait}`,
+      }
+    case 'key_refused':
+      return {
+        kind,
+        cause: "Talos on this Mac can't connect: the server turned away its key.",
+        next: hostSteps('mac').keyFix,
+      }
+    default:
+      return null
+  }
+}
+
+const IF_NO_INTERNET = "If this Mac's internet is down, your agent can't reach Claude or your phone either."
+
+/**
+ * The Mac app's own window with its own link down. `no_network`: macOS itself reports no network, the one time the internet is known
+ * to be down. `no_server`: only the server is known not to answer; the internet may be fine.
+ */
+export const OWN_LINK_DOWN = {
+  no_network: {
+    cause: 'This Mac has no internet connection.',
+    next: "Your agent can't reach Claude or your phone until it's back. Messages you send here go out then. Check this Mac's Wi-Fi or network cable.",
+  },
+  no_server: { cause: "This Mac can't reach your server.", next: IF_NO_INTERNET },
+} as const
+
+const daysWords = (days: number | undefined) => (days === undefined ? '7 days' : days === 1 ? '1 day' : `${days} days`)
+
+function macWords(
+  kind: MacState,
+  ctx: { lastSeen?: string | null; nowMs?: number; bufferDays?: number | undefined },
+): MacMessage {
+  const days = daysWords(ctx.bufferDays)
+  const seen = lastSeenNote(ctx.lastSeen, ctx.nowMs ?? Date.now())
+  const offline = `Your Mac is offline.${seen ? ` Last seen ${seen}.` : ''}`
+  switch (kind) {
+    case 'dropped':
+      return {
+        kind,
+        cause: offline,
+        next: `Its connection to the server just dropped. It usually comes back on its own within a few minutes. Your messages wait on the server for up to ${days}.`,
+      }
+    case 'asleep':
+      return {
+        kind,
+        cause: offline,
+        next: `${WHY_ASLEEP} ${hostSteps('mac').asleep(days)}`,
       }
     case 'never':
       return {
@@ -288,7 +364,7 @@ function macWords(
     case 'superseded':
       return {
         kind,
-        cause: `Talos on another computer took your Mac's place${seen}, and that computer has gone too.`,
+        cause: `Talos on another computer took your Mac's place${seen ? ` (last seen ${seen})` : ''}, and that computer has gone too.`,
         next: hostSteps('mac').superseded,
       }
     case 'mod_quiet':
@@ -334,9 +410,16 @@ export function bannerFor(
   inQuietWindow: boolean,
   nowMs: number = Date.parse(s.at),
   host: Host | null = 'mac',
+  ownMac = false,
 ): HealthBannerInfo | null {
   const pick = (kind: HealthBannerInfo['kind'], state: MacState): HealthBannerInfo => {
-    const m = macMessage(state, { lastSeen: s.bridge.last_seen, nowMs, bufferDays: s.limits?.buffer_days, host })
+    const m = macMessage(state, {
+      lastSeen: s.bridge.last_seen,
+      nowMs,
+      bufferDays: s.limits?.buffer_days,
+      host,
+      ownMac,
+    })
     return { kind, text: m.cause, next: m.next }
   }
   if (!s.bridge.online && s.bridge.auth_refused_at) return pick('key_refused', 'key_refused')

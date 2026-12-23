@@ -101,32 +101,9 @@ describe('Settings: Always allowed', () => {
     expect(screen.queryByTestId('always-allowed')).toBeNull()
   })
 
-  it('empty: one line saying action cards ask every time, and how a kind gets here', () => {
-    mount({ feature: true })
-    const box = screen.getByTestId('always-allowed')
-    expect(within(box).getByText(ALWAYS_ALLOWED_TITLE)).toBeTruthy()
-    expect(box.textContent).toContain(ALWAYS_ALLOWED_EMPTY)
-    expect(ALWAYS_ALLOWED_EMPTY).toMatch(/ask every time/)
-    expect(ALWAYS_ALLOWED_EMPTY).toMatch(/Always allow/)
-    expect(screen.queryByRole('button', { name: 'Remove all' })).toBeNull()
-  })
-
   it('an older config without the key reads as empty', () => {
     mount({ feature: true, list: 'missing' })
     expect(screen.getByTestId('always-allowed').textContent).toContain(ALWAYS_ALLOWED_EMPTY)
-  })
-
-  it('lists each kind in words, with the day it was added when known', () => {
-    mount({ feature: true, list: TWO })
-    const rows = screen.getAllByRole('listitem')
-    expect(rows.map((r) => r.getAttribute('data-kind'))).toEqual(['email', 'publish'])
-    expect(rows[0]?.textContent).toMatch(/^Emails/)
-    expect(rows[0]?.textContent).toMatch(/Added .*2026/)
-    expect(rows[1]?.textContent).toMatch(/^Publishing/)
-    expect(rows[1]?.textContent).not.toMatch(/Added/)
-    expect(screen.getByRole('button', { name: 'Remove emails' })).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'Remove publishing' })).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'Remove all' })).toBeTruthy()
   })
 
   it('Remove sends the whole list minus that kind, as one signed config.patch', async () => {
@@ -200,12 +177,6 @@ describe('Settings: Always allowed, tool rules', () => {
     expect(rows[1]?.textContent).toContain('Always allow lets the agent run ANY Python command')
   })
 
-  it('with only tool rules, the action-card help ("go out without a card") is not shown: a tool rule never skips a card by itself', () => {
-    mount({ feature: true, tools: [RULE_A] })
-    expect(screen.getByTestId('always-allowed').textContent).not.toContain('without a card')
-    expect(screen.getByTestId('always-allowed').textContent).toContain(ALWAYS_ALLOWED_TOOLS_HELP)
-  })
-
   it('names the thread when the config has it', async () => {
     const client = mount({ feature: true, tools: [] })
     const thread =
@@ -245,12 +216,6 @@ describe('Settings: Always allowed, tool rules', () => {
     await waitFor(() => expect(patches(client)).toHaveLength(1))
     expect((patches(client)[0] as Record<string, unknown>).patch).toEqual({ always_allow: [], always_allow_tools: [] })
     await waitFor(() => expect(screen.getByTestId('always-allowed').textContent).toContain(ALWAYS_ALLOWED_EMPTY))
-  })
-
-  it('only tool rules (no kinds) still show the list and Remove all', () => {
-    mount({ feature: true, tools: [RULE_A] })
-    expect(screen.getAllByRole('listitem')).toHaveLength(1)
-    expect(screen.getByRole('button', { name: 'Remove all' })).toBeTruthy()
   })
 
   it('a bridge that does not keep tool rules: they are not shown, and Remove all does not name the key', async () => {

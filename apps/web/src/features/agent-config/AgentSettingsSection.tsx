@@ -3,11 +3,11 @@
 import type { AgentConfigT } from '@talos-app/protocol'
 import { type ReactNode, useEffect, useId, useMemo, useState } from 'react'
 import { TalosClientError, useTalos, useTalosClient } from '../../lib/client.ts'
-import { capital, hostWords, useHost } from '../../lib/hostWords.ts'
+import { hostWords, useHost } from '../../lib/hostWords.ts'
 import { Button, Input } from '../../ui/index.ts'
 import { Link } from '../../ui/link.tsx'
 import type { SettingsSectionProps } from '../contracts.ts'
-import { useAgentRestartable } from '../settings/offline.ts'
+import { ReadOnlyLine } from '../settings/ReadOnlyLine.tsx'
 import { connectionRefusal, friendlyPatchError } from '../threads/manage/useThreadPatch.ts'
 import { AgentRecover } from './AgentRecover.tsx'
 import { getAgentDraftState, setAgentDraft, useEffectiveAgentDraft } from './draftStore.ts'
@@ -52,7 +52,6 @@ export function AgentSettingsSection({
   const zoneList = useMemo(zones, [])
   const host = useHost()
   const words = hostWords(host)
-  const restartable = useAgentRestartable()
 
   if (!config || !draft)
     return (
@@ -111,13 +110,8 @@ export function AgentSettingsSection({
 
   return (
     <section aria-label="Agent settings" className="w-full space-y-6" data-readonly={locked}>
-      <h2 className="m-0 font-display text-xl font-semibold">{page === 'names' ? 'Names' : 'Agent'}</h2>
-      {locked && readOnlyWhy === 'mac' ? (
-        <p role="status" className="rounded-card border border-line p-3 text-sm text-text-2">
-          {restartable ? 'The agent is disconnected' : `${capital(words.computer)} is offline`}, so these settings are
-          read-only until it's back.
-        </p>
-      ) : null}
+      <h2 className="font-display text-xl font-semibold">{page === 'names' ? 'Names' : 'Agent'}</h2>
+      {locked && readOnlyWhy === 'mac' ? <ReadOnlyLine /> : null}
 
       {(page !== 'agent' || Boolean(patch.agent || patch.owner)) && (
         <Group title="Names">
@@ -153,7 +147,7 @@ export function AgentSettingsSection({
           </Group>
 
           {page === 'agent' && host === 'mac' && (
-            <p className="m-0 text-sm text-text-2">
+            <p className="text-sm text-text-2">
               On your Mac, open Mac Permissions & Startup → Your agent → Keep it working when I quit Talos.
             </p>
           )}
@@ -162,7 +156,7 @@ export function AgentSettingsSection({
           </Group>
 
           <Group title="Threads">
-            <p className="m-0 text-sm text-text-2">
+            <p className="text-sm text-text-2">
               Names, order, icons, colors and archiving live in Manage threads. Each thread's own settings
               (notifications, live-call context, its own agent) are in that thread's settings.
             </p>
@@ -215,18 +209,21 @@ export function AgentSettingsSection({
                 </>
               )}
             </Field>
-            <p className="m-0 text-xs text-text-2">Quiet hours in Notifications &amp; voice use this timezone.</p>
+            <p className="m-0 text-xs text-text-2">
+              Quiet hours in Notifications &amp; voice, snoozed Inbox items and your agent use this timezone. Times in
+              threads, on cards and under the bell follow this device.
+            </p>
           </Group>
         </>
       )}
 
       {edited ? (
-        <p role="status" data-testid="agent-unsaved" className="m-0 text-sm font-medium text-warn">
+        <p role="status" data-testid="agent-unsaved" className="text-sm font-medium text-warn">
           Unsaved changes
         </p>
       ) : null}
       {conflicts.length > 0 ? (
-        <p role="status" data-testid="agent-conflicts" className="m-0 text-sm text-text-2">
+        <p role="status" data-testid="agent-conflicts" className="text-sm text-text-2">
           Also changed elsewhere since you started: {conflicts.join(', ')}. Saving keeps your version of{' '}
           {conflicts.length === 1 ? 'it' : 'them'}.
         </p>

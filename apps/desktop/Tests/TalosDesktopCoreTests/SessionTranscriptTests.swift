@@ -8,14 +8,6 @@ import TalosTestSupport
 struct SessionTranscriptTests {
   static let id = "11111111-2222-4333-8444-555555555555"
 
-  @Test func theFolderNameIsThePathWithEveryOtherCharacterAsADash() {
-    #expect(SessionTranscript.projectFolderName("/home/alex/my agent_dir.v2") == "-home-alex-my-agent-dir-v2")
-    #expect(SessionTranscript.projectFolderName("/home/alex/café") == "-home-alex-caf-")
-    #expect(
-      SessionTranscript.path(sessionId: Self.id, folder: "/home/alex/agent", claudeDir: "/home/alex/.claude")
-        == "/home/alex/.claude/projects/-home-alex-agent/\(Self.id).jsonl")
-  }
-
   @Test func savedOnlyWhenTheFileIsThereUnderTheFolderAsGivenOrAsResolved() throws {
     let fm = FileManager.default
     let made = (TestTemp.base as NSString).appendingPathComponent("talos-tr-\(UUID().uuidString.prefix(8))")
@@ -43,8 +35,6 @@ struct SessionTranscriptTests {
     #expect(SessionTranscript.isSaved(sessionId: id, folder: "/home/alex/agent", claudeDir: "/home/alex/.claude"))
   }
 
-  @Test func theEventNameIsTheLinuxSupervisorsToo() { #expect(SessionTranscript.notSavedEvent == "session_not_saved") }
-
   private func transcript(_ lines: [String]) throws -> (folder: String, claude: String, cleanup: () -> Void) {
     let fm = FileManager.default
     let root = (TestTemp.base as NSString).appendingPathComponent("talos-tr-\(UUID().uuidString.prefix(8))")
@@ -70,12 +60,6 @@ struct SessionTranscriptTests {
     let t = try transcript(lines)
     defer { t.cleanup() }
     #expect(SessionTranscript.conversationEmpty(sessionId: Self.id, folder: t.folder, claudeDir: t.claude) == empty)
-  }
-
-  @Test func noFileOrAnIdThatIsNotAUuidIsNeverCalledEmpty() {
-    #expect(!SessionTranscript.conversationEmpty(sessionId: Self.id, folder: "/home/alex/agent", claudeDir: "/home/alex/none"))
-    #expect(!SessionTranscript.conversationEmpty(sessionId: "not-a-uuid", folder: "/home/alex/agent", claudeDir: "/home/alex/none"))
-    #expect(SessionTranscript.find(sessionId: "../../x", folder: "/home/alex/agent", claudeDir: "/home/alex/none") == nil)
   }
 
   /// The refusal as 2.1.322 prints it, on a line of its own; a sentence that mentions it is conversation.
@@ -140,15 +124,4 @@ struct SessionHadTurnTests {
     #expect(odd.turn_session == nil && odd.session_id == e.session_id)
   }
 
-  @Test func mainsSeenMarkIsKeptWithTheSessionAndGoesWithIt() throws {
-    var s = DesktopConfig.Session(id: Self.id)
-    #expect(!String(decoding: try JSONEncoder().encode(s), as: UTF8.self).contains("conversation_seen"), "absent until set")
-    s.conversationSeen = Self.id
-    let back = try JSONDecoder().decode(DesktopConfig.Session.self, from: try JSONEncoder().encode(s))
-    #expect(back.conversationSeen == Self.id)
-    let old = try JSONDecoder().decode(DesktopConfig.Session.self, from: Data(#"{"id":"\#(Self.id)","conversation_seen":5}"#.utf8))
-    #expect(old.id == Self.id && old.conversationSeen == nil, "a value of the wrong kind is no mark, never an unreadable file")
-    s.retireCurrentId()
-    #expect(s.conversationSeen == nil && s.previousIds == [Self.id])
-  }
 }

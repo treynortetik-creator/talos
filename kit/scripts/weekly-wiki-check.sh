@@ -48,16 +48,21 @@ if [ -f scripts/wiki-index.py ]; then
   case "$idx_out" in "no generated"*) idx_out="" ;; esac
   case "$idx_rc" in 0) ;; 1) idx_bad=1 ;; *) idx_fail=1 ;; esac
 fi
-# the top three candidates: the selector's numbered lines only (not its header)
+# the top three candidates: the selector's numbered lines only (not its header). It runs once: it is the slow step on a large wiki
 deep=""
 if [ -f scripts/deep-dive-select.py ]; then
   deep_all="$(python3 scripts/deep-dive-select.py "$WIKI_REL" 2>&1)"; deep_rc=$?
   if [ "$deep_rc" = 3 ]; then deep="$(printf '%s\n' "$deep_all" | grep -m1 '^talos: note-privacy rule missing')"       # failed closed: say so, not "nothing"
-  else deep="$(python3 scripts/deep-dive-select.py "$WIKI_REL" 2>/dev/null | grep -E '^ *[0-9]+\. ' | head -3)"; fi
+  else deep="$(printf '%s\n' "$deep_all" | grep -E '^ *[0-9]+\. ' | head -3)"; fi
 fi
 cfg=""; cfg_rc=0; [ -f scripts/claude-md-lint.sh ] && { cfg="$(bash scripts/claude-md-lint.sh 2>&1)"; cfg_rc=$?; }
 uncommitted="not a git repository"
-git rev-parse --is-inside-work-tree >/dev/null 2>&1 && uncommitted="$(git status --short -- memory $([ "$WIKI_TOP" = memory ] || echo "$WIKI_TOP") .learnings 2>/dev/null | wc -l | tr -d ' ') uncommitted lines"
+if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+  # a git status that fails (a damaged index) is not "0 uncommitted lines"; no lock, or a git that crashes on it leaves one behind
+  if st="$(GIT_OPTIONAL_LOCKS=0 git status --short -- memory $([ "$WIKI_TOP" = memory ] || echo "$WIKI_TOP") .learnings 2>/dev/null)"; then uncommitted="$(printf '%s' "$st" | grep -c '') uncommitted lines"
+  else uncommitted="uncommitted changes unknown: git status failed"; fi
+elif [ -e .git ]; then uncommitted="uncommitted changes unknown: git cannot read this folder's repository"   # damaged, not missing
+fi
 
 cfg_bad=0; { [ "$cfg_rc" = 0 ] && ! printf '%s\n' "$cfg" | grep -q '^FAIL'; } || cfg_bad=1
 if [ "$lint_rc" = 0 ] && [ "$cfg_bad" = 0 ] && [ -z "$index_note" ] && [ "$idx_bad" = 0 ] && [ "$idx_fail" = 0 ]; then

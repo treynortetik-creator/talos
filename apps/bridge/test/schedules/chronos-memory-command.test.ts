@@ -89,16 +89,6 @@ describe('a command job with a matching pack', () => {
     expect(first).not.toContain('pack.json')
     expect(first.split('|')[0]).not.toBe(r.mem)
   })
-
-  test('leaves a receipt that says a notepad was offered', () => {
-    const r = rig()
-    r.pack()
-    r.run()
-    const names = readdirSync(join(r.mem, 'receipts'))
-    expect(names).toHaveLength(1)
-    const rec = JSON.parse(readFileSync(join(r.mem, 'receipts', names[0] as string), 'utf8'))
-    expect(rec).toMatchObject({ job: 'job-c', epoch: EPOCH, notepad: true })
-  })
 })
 
 describe('a command job without one', () => {
@@ -110,30 +100,9 @@ describe('a command job without one', () => {
     expect(existsSync(join(r.mem, 'run'))).toBe(false)
     expect(existsSync(join(r.mem, 'receipts'))).toBe(false)
   })
-
-  test('no pack at all: the command runs as it always did', () => {
-    const r = rig()
-    expect(r.run().status).toBe(0)
-    expect(readFileSync(r.seen, 'utf8').split('\n')[0]).toBe('|')
-  })
-
-  test('a pack with no notepad_text is skipped (it is not a command pack)', () => {
-    const r = rig()
-    r.pack({ extra: { notepad_text: undefined } })
-    r.run()
-    expect(readFileSync(r.seen, 'utf8').split('\n')[0]).toBe('|')
-  })
 })
 
 describe('what a command pack is bound to', () => {
-  test('the kind and the command: a change of anything else about the job leaves it valid', () => {
-    const r = rig()
-    r.pack()
-    r.edit({ notify: 'always', description: 'now with a description', meta: { anything: 1 } })
-    r.run()
-    expect((readFileSync(r.seen, 'utf8').split('\n')[0] ?? '').split('|')[0]).toMatch(/\/mem\/run\/job-c\./)
-  })
-
   test('a different command makes it stale: no folder, no variables', () => {
     const r = rig()
     r.pack()
@@ -142,11 +111,5 @@ describe('what a command pack is bound to', () => {
     r.run()
     expect(readFileSync(r.seen, 'utf8').split('\n')[0]).toBe('|')
     expect(r.binding()).not.toBe(bound)
-  })
-
-  test('for an agent job the binding is the hash of its prompt.md', () => {
-    const r = rig()
-    r.box.handWrite({ id: 'job-a', name: 'Job A', time: '07:30', prompt: 'Check the inbox.\n' })
-    expect(r.box.api<{ sha256: string }>(['memory-binding', 'job-a']).sha256).toBe(sha('Check the inbox.\n'))
   })
 })

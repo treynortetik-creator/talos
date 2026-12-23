@@ -11,7 +11,9 @@
 //     The kind is the BRIDGE's call, never the asker's (Delphi's review): only a starter rule in SHIPPED_ASK_RULES has one, and
 //     only for a call every matching starter rule gives that same kind. A rule of the owner's file, or a rule id put on another call, is no
 //     kind, so a card.
-// The call is bound by its exact text: a Bash command and its folder, or any other tool's whole input (its description aside).
+// The call is bound by its exact text: a Bash command and its folder, or any other tool's whole input. Only Claude's own label for
+// a call to a few of Claude Code's tools (LABELLED_TOOLS) is left out; a connector's `description` can be text it sends, so it is
+// bound and on the card. A call, tool name or folder the card cannot show whole gets no card (`too_long`): nothing is cut.
 // Nothing a session sends can approve: an approval is made only in onResolved(), after inbound checked the owner's signature and
 // the ledger, or by an always-allow the owner set. A restart forgets every approval (fail closed: the action asks again).
 import { createHash } from 'node:crypto'
@@ -49,6 +51,8 @@ export const RULE_CARD_EXPIRY_MS = 3600_000
 /** At most this many "Allow once" cards wait at once; a session asking for more is told to wait. */
 export const RULE_MAX_PENDING = 8
 const MAX_BODY = 20_000
+/** The longest tool name or folder a row of the card holds (Card `destination`). */
+const MAX_ROW = 500
 
 export const RULE_TEXT = {
   title: (rule: string) => clipUnits(`Allow once: ${rule}`, 120),
@@ -174,7 +178,7 @@ export const SHIPPED_ASK_RULES: readonly {
     kind: null,
     tool: 'Bash',
     command:
-      '(?:^|[;&|(\\n`])\\s*(?:sudo\\s+|env\\s+[^\\s=]+=\\S*\\s+|time\\s+|exec\\s+|command\\s+|[A-Za-z_][A-Za-z0-9_]*=[^\\s;&|(]*\\s+)*gh\\s+(?:repo\\s+(?:edit\\b[^\\n;&|]{0,2000}--visibility[\\s=]+public|create\\b[^\\n;&|]{0,2000}--public|delete)|api\\b(?:[^\\n;&|]{0,2000}(?:private=[\'"]?false|visibility=[\'"]?public)|(?=[^\\n;&|]{0,2000}(?:-X|--method)[\\s=]*[\'"]?[Dd][Ee][Ll][Ee][Tt][Ee]\\b)(?=[^\\n;&|]{0,2000}repos/)))',
+      '(?:^|[;&|(\\n`]|=[^\\s;&|(`=]*`[^\\s;&|(=]*[^\\S\\n])[^\\S\\n]*(?:sudo\\s+|env\\s+[^\\s=]+=\\S*\\s+|time\\s+|exec\\s+|command\\s+|[A-Za-z_][A-Za-z0-9_]*=[^\\s;&|(`]*[^\\S\\n]+)*gh\\s+(?:repo\\s+(?:edit\\b[^\\n;&|]{0,2000}--visibility[\\s=]+public|create\\b[^\\n;&|]{0,2000}--public|delete)|api\\b(?:[^\\n;&|]{0,2000}(?:private=[\'"]?false|visibility=[\'"]?public)|(?=[^\\n;&|]{0,2000}(?:-X|--method)[\\s=]*[\'"]?[Dd][Ee][Ll][Ee][Tt][Ee]\\b)(?=[^\\n;&|]{0,2000}repos/)))',
   },
   {
     id: 'github-long-command',
@@ -213,22 +217,199 @@ export const SHIPPED_ASK_RULES: readonly {
   {
     id: 'destructive-via-connector',
     kind: null,
-    tool: 'mcp__.*__[A-Za-z_]*(?:publish|share(?!d_drives?(?:_metadata)?$)|trash|delete|schedule)[A-Za-z_]*',
+    tool: 'mcp__.*__[A-Za-z0-9_.-]*(?:publish|share(?!d[_-]drives?(?:[_-]metadata)?$)|trash|delete|schedule)[A-Za-z0-9_.-]*',
   },
   {
     id: 'send-or-publish-via-connector',
     kind: 'send',
-    tool: 'mcp__.*__[A-Za-z_]*(?:send|reply|forward|post_)[A-Za-z_]*',
+    tool: 'mcp__.*__[A-Za-z0-9_.-]*(?:send|reply|forward|post_|post-(?!search$|database-query$))[A-Za-z0-9_.-]*',
   },
 ]
 
-const matchesRule = (r: (typeof SHIPPED_ASK_RULES)[number], tool: string, command: unknown): boolean => {
+// ---- the everyday spellings of a command. The same reader is in kit/hooks/action-rules.py (everyday_forms): change both. A test
+// compares the two.
+/** A command may start after one of these, quoted or not, as in the rules. */
+const START = /[;&|(\n`]/g
+const STARTS = ';&|(\n`'
+const BLANKS = /[ \t]*/y
+const PLAIN = /[^ \t\n;&|()'"`\\${}]+/y
+const BEFORE = /(?:sudo|time|exec|(env))(?=[ \t])/y
+const ASSIGN = /[A-Za-z_][A-Za-z0-9_]*\+?=/y
+const ENV_ASSIGN = /['"]?[A-Za-z_][A-Za-z0-9_]*=/y
+const RUNNER = /(?:npx|bunx|pnpm[ \t]+dlx)(?=[ \t])/y
+const VERSION = /([A-Za-z][A-Za-z0-9_-]*)@[^ \t\n;&|()'"`]*/y
+const TOOL = /(git|kubectl)(?=[ \t])/y
+/** The options whose value is the NEXT word; any other option is one word, so `git --no-pager stash push main` is no push. */
+const VALUE_OPTIONS = {
+  runner: /(?:-p|--(?:package|registry|cache|prefix|userconfig|workspace))(?=[ \t])/y,
+  git: /(?:-[Cc]|--(?:git-dir|work-tree|namespace|super-prefix|config-env|attr-source))(?=[ \t])/y,
+  kubectl:
+    /(?:-[nsv]|--(?:namespace|context|cluster|user|kubeconfig|server|token|as|as-group|as-uid|certificate-authority|client-certificate|client-key|tls-server-name|request-timeout|cache-dir|username|password|profile|profile-output|log-flush-frequency|vmodule))(?=[ \t])/y,
+}
+const MAX_NEST = 6
+
+const matchAt = (re: RegExp, text: string, i: number): RegExpExecArray | null => {
+  re.lastIndex = i
+  return re.exec(text)
+}
+/** Past what `re` matches at i; i itself when it does not match. */
+const past = (re: RegExp, text: string, i: number): number => i + (matchAt(re, text, i)?.[0].length ?? 0)
+
+/**
+ * Where the shell word at i ends (quotes, escapes, $(...), ${...} and backquotes included), or null: no word there, one that never
+ * ends, or one another start already reads in the same state. That last check keeps the whole reading linear: two readings in one
+ * state go on the same way, and only a few states exist, so no part of the text is read more than a few times.
+ */
+function wordEnd(text: string, from: number, where: string, seen: Set<string>): number | null {
+  const n = text.length
+  let i = from
+  let nest = '' // what is open, outermost first: ' " ` ( { and $ for $'...'
+  while (i < n) {
+    const c = text.charAt(i)
+    const top = nest.slice(-1)
+    if (c === '\\' || STARTS.includes(c)) {
+      const key = `${i} ${where} ${nest}`
+      if (seen.has(key)) return null
+      seen.add(key)
+    }
+    const next = text.charAt(i + 1)
+    let push = ''
+    if (top === "'") {
+      if (c === "'") nest = nest.slice(0, -1)
+    } else if (c === '\\') i += 1
+    else if (top === '$') {
+      if (c === "'") nest = nest.slice(0, -1)
+    } else if (c === '$' && (next === '(' || next === '{')) {
+      push = next
+      i += 1
+    } else if (c === '`') {
+      if (nest.includes('`')) nest = nest.slice(0, nest.indexOf('`'))
+      else push = c
+    } else if (c === '"') {
+      if (top === '"') nest = nest.slice(0, -1)
+      else push = c
+    } else if (top === '"') {
+      // plain text in double quotes
+    } else if (c === '$' && next === "'") {
+      push = '$'
+      i += 1
+    } else if (c === "'") push = nest.endsWith('"{') ? '' : c
+    else if (top === '(') {
+      if (c === '(') push = c
+      else if (c === ')') nest = nest.slice(0, -1)
+    } else if (top === '{') {
+      if (c === '}') nest = nest.slice(0, -1)
+    } else if (!top && ' \t\n;&|()'.includes(c)) return i > from ? i : null
+    if (push) {
+      if (nest.length >= MAX_NEST) return null
+      nest += push
+    }
+    i += 1
+    if (i < n && !nest) i = past(PLAIN, text, i)
+  }
+  return i === n && !nest && i > from ? n : null
+}
+
+/** Past the options at i, or null when one of them cannot be read. */
+function optionsEnd(text: string, from: number, where: keyof typeof VALUE_OPTIONS, seen: Set<string>): number | null {
+  let i = from
+  while (text.charAt(i) === '-') {
+    const m = matchAt(VALUE_OPTIONS[where], text, i)
+    const end = wordEnd(text, m ? past(BLANKS, text, i + m[0].length) : i, where, seen)
+    if (end === null) return null
+    i = past(BLANKS, text, end)
+  }
+  return i
+}
+
+/** The [from, to] parts to leave out of the command that starts at `at`, in order. */
+function extraWords(text: string, at: number, seen: Set<string>): [number, number][] {
+  const first = past(BLANKS, text, at)
+  const cuts: [number, number][] = []
+  let i = first
+  let extra = false
+  let env = false
+  for (;;) {
+    const before = matchAt(BEFORE, text, i)
+    if (before) {
+      env ||= before[1] !== undefined
+      i = past(BLANKS, text, i + before[0].length)
+      continue
+    }
+    if (!matchAt(env ? ENV_ASSIGN : ASSIGN, text, i)) break
+    const end = wordEnd(text, i, env ? 'env' : 'assign', seen)
+    if (end === null) return []
+    i = past(BLANKS, text, end)
+    extra = true
+  }
+  const runner = matchAt(RUNNER, text, i)
+  if (runner) {
+    const end = optionsEnd(text, past(BLANKS, text, i + runner[0].length), 'runner', seen)
+    if (end === null) return []
+    i = end
+    extra = true
+  }
+  // no command after them: `A=b` on a line of its own
+  if (i >= text.length || `${STARTS})`.includes(text.charAt(i))) return []
+  if (extra) cuts.push([first, i])
+  const version = runner ? matchAt(VERSION, text, i) : null
+  if (version?.[1]) cuts.push([i + version[1].length, i + version[0].length])
+  const tool = matchAt(TOOL, text, i)
+  if (tool) {
+    const opts = past(BLANKS, text, i + tool[0].length)
+    const end = optionsEnd(text, opts, tool[1] === 'git' ? 'git' : 'kubectl', seen)
+    if (end === null) return []
+    if (end > opts) cuts.push([opts, end])
+  }
+  return cuts
+}
+
+/**
+ * The command without the extra words, once per layer: parts that overlap (a command inside another one's value) go to a text of
+ * their own, so each is read with the other left as written.
+ */
+function withoutExtraWords(command: string): string[] {
+  const seen = new Set<string>()
+  const layers: [number, number][][] = []
+  for (const at of [0, ...[...command.matchAll(START)].map((m) => m.index + 1)]) {
+    const cuts = extraWords(command, at, seen)
+    const from = cuts[0]?.[0]
+    if (from === undefined) continue
+    const layer = layers.find((l) => (l.at(-1)?.[1] ?? 0) <= from)
+    if (layer) layer.push(...cuts)
+    else layers.push(cuts)
+  }
+  return layers.map((layer) => {
+    let out = ''
+    let at = 0
+    for (const [a, b] of layer) {
+      out += command.slice(at, a)
+      at = b
+    }
+    return out + command.slice(at)
+  })
+}
+
+/**
+ * The other texts a rule is searched in, besides the command as written: its backslash line breaks joined, and the same without the
+ * words an everyday spelling adds to the plain command: VAR=value (after env too), npx, bunx or pnpm dlx with their options and an
+ * @version, and the options between git or kubectl and the subcommand. The rules keep naming the plain command only, and the
+ * command as written is always searched too, so this can only add a match.
+ */
+export function everydayForms(command: string): string[] {
+  const joined = command.replace(/\\([\s\S])/g, (all, next) => (next === '\n' ? '' : all))
+  return [...(joined === command ? [] : [joined, ...withoutExtraWords(command)]), ...withoutExtraWords(joined)]
+}
+
+/** `texts`: the command as written and its everyday forms; empty when the call has no command. */
+const matchesRule = (r: (typeof SHIPPED_ASK_RULES)[number], tool: string, texts: readonly string[]): boolean => {
   try {
     if (!new RegExp(`^(?:${r.tool})$`).test(tool)) return false
     // the COMMAND alone, never the folder (Delphi 2026-11-15: a folder named "a;git push origin main" must not make a call look
     // like a push); the folder is in the approval's key all the same
-    if (r.command !== undefined) return typeof command === 'string' && new RegExp(r.command).test(command)
-    return true
+    if (r.command === undefined) return true
+    const re = new RegExp(r.command)
+    return texts.some((text) => re.test(text))
   } catch {
     return false
   }
@@ -244,12 +425,13 @@ export function ruleKindOf(c: RuleCall): SendKind | null {
   const named = SHIPPED_ASK_RULES.find((x) => x.id === c.rule)
   if (!named?.kind) return null
   const command = (c.tool_input as { command?: unknown } | null)?.command
-  if (!matchesRule(named, c.tool_name, command)) return null
+  const texts = typeof command === 'string' ? [command, ...everydayForms(command)] : []
+  if (!matchesRule(named, c.tool_name, texts)) return null
   const kindOf = (k: SendKind | 'send'): SendKind =>
     k === 'send' ? (/mail/i.test(c.tool_name) ? 'email' : 'message') : k
   const kinds = new Set<SendKind>()
   for (const r of SHIPPED_ASK_RULES) {
-    if (!matchesRule(r, c.tool_name, command)) continue
+    if (!matchesRule(r, c.tool_name, texts)) continue
     if (!r.kind) return null
     kinds.add(kindOf(r.kind))
   }
@@ -273,13 +455,18 @@ function canonical(v: unknown): unknown {
   return v
 }
 
+/** Claude Code's own tools whose top-level `description` is Claude's label for the call, never part of what it does. */
+const LABELLED_TOOLS: ReadonlySet<string> = new Set(['Bash', 'Agent', 'Task', 'Monitor'])
+
 /**
  * What the approval is bound to, and what the card shows: a Bash command as text, anything else as its whole input. `shown` is
  * drawn the way a permission card draws a call (docs/CLAUDE-CODE.md C3.9): space runs and line breaks folded to visible markers,
  * hidden and direction-changing characters as [U+XXXX], so the owner approves what he can see.
  */
 export function ruleCallShape(tool: string, input: unknown): { bound: unknown; shown: string } | undefined {
-  const i = (input && typeof input === 'object' && !Array.isArray(input) ? input : {}) as Record<string, unknown>
+  // a call with no input is `{}`; a list or bare text is no tool input, and must not read as an empty call
+  if (input !== undefined && (typeof input !== 'object' || input === null || Array.isArray(input))) return undefined
+  const i = (input ?? {}) as Record<string, unknown>
   if (tool === 'Bash') {
     if (typeof i.command !== 'string' || !i.command.trim()) return undefined
     // every field but Claude's description and the time limit: one that changes what runs (dangerouslyDisableSandbox, say)
@@ -291,14 +478,13 @@ export function ruleCallShape(tool: string, input: unknown): { bound: unknown; s
       shown: permissionVisibleText(foldWhitespace(plain ? i.command : JSON.stringify(canonical(bound)))),
     }
   }
-  const { description: _d, ...rest } = i // Claude's own words about the call, not the call
-  let shown: string
+  const { description: _d, ...unlabelled } = i
+  const bound = LABELLED_TOOLS.has(tool) ? unlabelled : i
   try {
-    shown = permissionVisibleText(foldWhitespace(JSON.stringify(canonical(rest))))
+    return { bound, shown: permissionVisibleText(foldWhitespace(JSON.stringify(canonical(bound)))) }
   } catch {
     return undefined
   }
-  return { bound: rest, shown }
 }
 
 /** The approval's key: who asked, the rule, its kind (as decided here), the tool, the bound call and the folder. */
@@ -389,7 +575,9 @@ export class ActionRuleAsks {
     const open = this.cards.get(key)
     if (!(open && ctx.ledger.get(open)?.state === 'pending')) {
       if (open) this.forget(key, none('closed'))
+      // the owner approves only what he can see: whoever wrote the call also chose what a cut would hide, so nothing is cut
       if (shape.shown.length > MAX_BODY) return none('too_long')
+      if ([c.tool_name, c.cwd ?? ''].some((v) => permissionVisibleText(v).length > MAX_ROW)) return none('too_long')
       const pending = ctx.ledger.list('pending').filter((r) => r.actor === 'bridge' && isRuleAskCard(r.binding)).length
       if (pending >= RULE_MAX_PENDING) return none('busy')
       const card = this.card(c, key, kind, thread, shape.shown, now)
@@ -487,8 +675,8 @@ export class ActionRuleAsks {
       title: clipUnits(visibleText(RULE_TEXT.title(c.rule)), 120),
       summary: clipUnits(visibleText(RULE_TEXT.summary(c.why ?? '')), 280),
       destination: [
-        { label: 'Tool', value: clipUnits(permissionVisibleText(c.tool_name), 500) },
-        ...(c.cwd ? [{ label: 'Folder', value: clipUnits(permissionVisibleText(c.cwd), 500) }] : []),
+        { label: 'Tool', value: permissionVisibleText(c.tool_name) },
+        ...(c.cwd ? [{ label: 'Folder', value: permissionVisibleText(c.cwd) }] : []),
       ],
       body: shown,
       body_format: 'plain' as const,

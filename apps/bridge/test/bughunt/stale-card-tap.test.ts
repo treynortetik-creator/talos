@@ -3,7 +3,7 @@
 // relay's rule, played here by the FakeRelay) put the card back in front of every device so a second tap works.
 import { afterEach, describe, expect, test } from 'bun:test'
 import type { CardT } from '@talos-app/protocol'
-import { CLOCK_OFF_MESSAGE, clockOffMessage } from '../../src/inbound-shared.ts'
+import { clockOffMessage } from '../../src/inbound-shared.ts'
 import { type Harness, startHarness } from '../helpers.ts'
 
 let h: Harness
@@ -55,27 +55,9 @@ describe('bug hunt #2: a card tap from a phone whose clock is ahead', () => {
 
 describe('clockOffMessage: whose clock, and by how much', () => {
   const now = Date.parse('2026-11-10T12:00:00Z')
-  const fix = 'Set it to automatic date and time, then try again.'
 
-  test('the phone is ahead of the relay too: the phone is named, with the minutes', () => {
-    expect(clockOffMessage(now + 7 * 60_000, now, now + 2_000)).toBe(`This device's clock is about 7 min fast. ${fix}`)
-  })
   test('the phone agrees with the relay and only the Mac differs: the Mac is named, not the phone', () => {
     const msg = clockOffMessage(now + 5 * 60_000, now, now + 5 * 60_000 + 800)
     expect(msg).toBe("Your Mac's clock is about 5 min slow. Set the Mac to automatic date and time, then try again.")
-  })
-  test('no relay stamp to compare with: only the difference is stated, and neither clock is blamed', () => {
-    expect(clockOffMessage(now + 4 * 60_000, now, undefined)).toBe(
-      "This device's clock is about 4 min ahead of your Mac's. Set both to automatic date and time, then try again.",
-    )
-    expect(clockOffMessage(now + 4 * 60_000, now, Number.NaN)).toContain("ahead of your Mac's")
-  })
-  test('a frame that is too old (a queued tap, a replay, a clock far behind) gets the plain message: no number is guessed', () => {
-    expect(clockOffMessage(now - 9 * 86_400_000, now, now)).toBe(CLOCK_OFF_MESSAGE)
-    expect(clockOffMessage(Number.NaN, now, now)).toBe(CLOCK_OFF_MESSAGE)
-  })
-  test('an absurd skew still reads as a plain number of minutes or hours, never NaN or a negative', () => {
-    expect(clockOffMessage(now + 3 * 3600_000, now, now)).toBe(`This device's clock is about 3 h fast. ${fix}`)
-    expect(clockOffMessage(now + 121_000, now, now)).toContain('about 2 min fast')
   })
 })

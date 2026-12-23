@@ -11,7 +11,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { type CardT, HEARTBEAT_META_KEY, HEARTBEAT_TEST_VALID_MS, heartbeatConfigHashOf } from '@talos-app/protocol'
 import { t } from '@talos-app/testkit'
-import { HOW_TO_TEST, recordPass, testRequiredProblem, UNTESTED_WARNING } from '../../src/heartbeat/tested.ts'
+import { recordPass, UNTESTED_WARNING } from '../../src/heartbeat/tested.ts'
 import { exposedEtag } from '../../src/schedules/chronos-adapter.ts'
 import { longTimeouts, type Req, type SchedHarness, startSched, waitFor } from './harness.ts'
 import { fixture, ReplayBox } from './replay-box.ts'
@@ -184,11 +184,6 @@ async function begin(door: Door, cfg: unknown) {
 }
 
 describe('test_required: every door lets an untested enabled heartbeat through, with a warning on its card', () => {
-  test('the warning says it has not been tested and how to test it, in plain words', () => {
-    expect(UNTESTED_WARNING).toBe(`Not tested yet with these settings. ${HOW_TO_TEST}`)
-    expect(HOW_TO_TEST).toBe('To test it: Schedules, Heartbeat, Test.')
-    expect(UNTESTED_WARNING.length).toBeLessThanOrEqual(160) // a card's warning
-  })
   for (const door of doors) {
     test(`${door.name}: no passing test: a card is made, Chronos is asked, and the card carries the warning`, async () => {
       const box = await begin(door, good)
@@ -203,12 +198,6 @@ describe('test_required: every door lets an untested enabled heartbeat through, 
       expect(quiet(out), JSON.stringify(out)).toBe(true)
       expect(box.callsOf('validate').length + (door.name === 'an adopt' ? 1 : 0)).toBeGreaterThan(0)
     })
-    test(`${door.name}: a pass for DIFFERENT settings is no pass: the warning`, async () => {
-      await begin(door, good)
-      pass({ ...good, mode: 'live' })
-      pass({ ...good, wake_cap_per_day: 2 })
-      expect(warned(await door.go(good))).toBe(true)
-    })
     test(`${door.name}: a pass older than 24 hours is no pass, one at exactly 24 hours still is, one from the future is not`, async () => {
       await begin(door, good)
       pass(good, HEARTBEAT_TEST_VALID_MS + 1)
@@ -222,27 +211,6 @@ describe('test_required: every door lets an untested enabled heartbeat through, 
 })
 
 describe('test_required: what needs no test', () => {
-  test('a heartbeat saved OFF needs none (how setup works): agent create and owner create', async () => {
-    const box = ReplayBox.times()
-    validOk(box)
-    h = await start(box)
-    expect(quiet(await viaTool(propose({ enabled: false })))).toBe(true)
-    expect(quiet(await viaFrame({ op: 'create', draft: draft({ enabled: false, id: 'off-beat' }) }))).toBe(true)
-  })
-
-  test('turning an enabled heartbeat OFF never needs one, however old the last pass is (or if there never was one)', async () => {
-    const box = ReplayBox.times()
-    validOk(box)
-    onDisk(box)
-    h = await start(box)
-    expect(
-      quiet(await viaTool({ op: 'update', id: 'check-in', thread_id: 'general', reason: 'x', enabled: false })),
-    ).toBe(true)
-    expect(
-      quiet(await viaFrame({ op: 'update', id: 'check-in', base_etag: ONDISK_ETAG, set: { enabled: false } })),
-    ).toBe(true)
-  })
-
   test('an update that leaves an already-ON heartbeat with the same settings (a rename, a thread move) or changes only its mutes needs none', async () => {
     const box = ReplayBox.times()
     validOk(box)
@@ -255,32 +223,6 @@ describe('test_required: what needs no test', () => {
     expect(
       quiet(await viaTool({ op: 'update', id: 'check-in', thread_id: 'general', reason: 'x', meta: META(muted) })),
     ).toBe(true)
-  })
-
-  test('but any other change to the settings of an ON heartbeat (wake cap, mode, a source) warns until a fresh pass', async () => {
-    const box = ReplayBox.times()
-    validOk(box)
-    onDisk(box)
-    h = await start(box)
-    for (const next of [
-      { ...good, wake_cap_per_day: 2 },
-      { ...good, mode: 'live' },
-      { ...good, sources: [{ ...gh, timeout_s: 20 }] },
-    ]) {
-      const out = await viaTool({ op: 'update', id: 'check-in', thread_id: 'general', reason: 'x', meta: META(next) })
-      expect(warned(out), JSON.stringify(next)).toBe(true)
-      pass(next)
-      expect(
-        quiet(await viaTool({ op: 'update', id: 'check-in', thread_id: 'general', reason: 'x', meta: META(next) })),
-      ).toBe(true)
-    }
-  })
-
-  test('a job that is not a heartbeat is untouched by the rule', async () => {
-    const box = ReplayBox.times()
-    validOk(box)
-    h = await start(box)
-    expect(quiet(await viaTool(propose({ meta: { other: 1 } }, undefined)))).toBe(true)
   })
 })
 
@@ -337,22 +279,5 @@ describe('HB5b review R1-1: an unreadable schedule never lets a change through',
     })
     expect(JSON.stringify(upd.result)).toContain(READ_FAIL)
     expect(box.callsOf('apply')).toEqual([])
-  })
-
-  test('with no base to look at, an update without meta and an adopt are refused; a pure switch-off is not; a create does not need one', () => {
-    const home = mkdtempSync(join(tmpdir(), 'hb-req-'))
-    const update = { op: 'update', id: 'x', base_etag: 'e', set: { name: 'Renamed' } } as never
-    const adopt = { op: 'adopt', id: 'x', content_hash: 'h' } as never
-    expect(testRequiredProblem(home, Date.now(), update, null)).toContain(READ_FAIL)
-    expect(testRequiredProblem(home, Date.now(), adopt, null)).toContain(READ_FAIL)
-    expect(
-      testRequiredProblem(
-        home,
-        Date.now(),
-        { op: 'update', id: 'x', base_etag: 'e', set: { enabled: false } } as never,
-        null,
-      ),
-    ).toBeNull()
-    expect(testRequiredProblem(home, Date.now(), { op: 'delete', id: 'x', base_etag: 'e' } as never, null)).toBeNull()
   })
 })

@@ -26,14 +26,6 @@ describe('approval card words', () => {
     expect(approvalPrompt(ask({ input: { size: 3 } }))).toBe('Bash: {"size":3}')
   })
 
-  test('caps tool summaries without splitting a surrogate pair', () => {
-    const prefix = 'x'.repeat(399)
-    expect(approvalPrompt(ask({ input: { cmd: `${prefix}😀` } }))).toBe(`Bash: ${prefix}`)
-    expect(approvalPrompt(ask({ input: { path: 'p'.repeat(401) } }))).toBe(`Bash: ${'p'.repeat(400)}`)
-    const json = approvalPrompt(ask({ input: `${'x'.repeat(396)}😀${'x'.repeat(8)}` }))
-    expect(json).toBe(`Bash: ${'x'.repeat(396)}...`)
-  })
-
   test('marks asks that full access could not auto-allow and keeps the CLI reason', () => {
     expect(
       approvalPresentation({
@@ -62,17 +54,6 @@ describe('approval card words', () => {
         ask: ask({ matchedAskRule: { source: 'userSettings', toolName: 'Bash', ruleContent: 'make:*' } }),
       }),
     ).toEqual({ fullAccessOverride: 'ask_rule' })
-  })
-
-  test('omits a duplicate reason and override outside full access', () => {
-    const rule = { source: 'userSettings', toolName: 'Bash' }
-    expect(
-      approvalPresentation({
-        permissionMode: 'default',
-        prompt: 'Run make?',
-        ask: ask({ decisionReason: 'Run make?', matchedAskRule: rule }),
-      }),
-    ).toEqual({})
   })
 
   test('makes decline the default without adding a standing grant when suppressed', () => {

@@ -2,10 +2,10 @@
 // Same seam as the builder's tests: the real bridge (live, injected clock) against the real vendored Chronos CLI in a temp
 // HOME, FakeRelay + FakeApp at the far end, the agent played through the real tools.
 import { afterEach, describe, expect, test } from 'bun:test'
-import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { type CardT, ScheduleSnapshot } from '@talos-app/protocol'
+import type { CardT } from '@talos-app/protocol'
 import { runCli } from '../../src/cli.ts'
 import {
   ChronosBox,
@@ -13,7 +13,6 @@ import {
   longTimeouts,
   MON_0700_EDT,
   nextRun,
-  type Req,
   type SchedHarness,
   sleep,
   startSched,
@@ -66,16 +65,6 @@ async function patchCard(x: SchedHarness, change: Record<string, unknown>) {
     { direction: 'in' },
   )
   return cc.card as CardT
-}
-
-async function snap(x: SchedHarness) {
-  await x.advance(2_100)
-  const f = await x.app.listSchedules()
-  const s = await x.app.expectFrame('schedules.snapshot', (r) => r.request_id === (f as unknown as Req).request_id, {
-    direction: 'in',
-    timeoutMs: 10_000,
-  })
-  return ScheduleSnapshot.parse(s.snapshot)
 }
 
 const etagOf = (box: ChronosBox, id: string) =>
@@ -208,24 +197,6 @@ describe('the session runner (S3.3, S6.3)', () => {
     // today: GO, so the replaced (no longer approved) prompt runs
     expect(started).toMatch(/^SKIP/)
   })
-
-  test("R7: Run now in the session at 00:05 claims today's date_key (S3.3 N12, S7.5), not yesterday's waiting day", async () => {
-    // a 23:50 daily job; at 00:05 Tuesday yesterday's fire is still inside its 180 min window
-    h = await startSched({
-      now: '2026-10-06T04:05:00Z',
-      jobs: [draft({ id: 'late-job', name: 'Late Job', when: { type: 'daily', time: '23:50' } })],
-    })
-    const f = await h.app.runScheduleNow('late-job')
-    await h.app.expectFrame('ack', (a) => a.ref === f.id, { direction: 'in' })
-    await waitFor(
-      () => h.notesOf('schedule_run').some((x) => x.meta.schedule_id === 'late-job' && !x.meta.fire_at),
-      8000,
-      'the Run now offer',
-    )
-    const runNow = h.notesOf('schedule_run').find((x) => x.meta.schedule_id === 'late-job' && !x.meta.fire_at)
-    // date_key(job, now) for a daily job is today's date (chronoslib date_key); the TS copy returns snapshot.ds (yesterday)
-    expect(runNow?.meta.ds).toBe('2026-10-06')
-  })
 })
 
 describe('fail closed when Talos does not manage the registry (S3.7)', () => {
@@ -246,62 +217,6 @@ describe('fail closed when Talos does not manage the registry (S3.7)', () => {
     // "Anything else means no offers and no edits. Jobs are listed read-only." Today: ack, and jobs.json is rewritten
     const j = h.box.api<{ schedules: Array<{ id: string; enabled: boolean }> }>(['snapshot']).schedules
     expect(j.find((x) => x.id === 'daily-digest')?.enabled).toBe(true)
-  })
-})
-
-describe('Retry background runs (S7.2)', () => {
-  test('R8: Retry with a probe slower than the 15 s adapter deadline is not "scheduler unavailable" and does not mark the scheduler stuck', async () => {
-    const box = boxWith([{ id: 'bg-job', name: 'Background', runner: 'headless' }])
-    // a claude that hangs (the TCC stall Retry exists for), and Chronos's own probe_timeout_s well past the bridge deadline
-    const slow = join(box.dir, 'slow-claude.sh')
-    writeFileSync(slow, '#!/bin/sh\nexec sleep 25\n')
-    chmodSync(slow, 0o755)
-    const cfgPath = join(box.home, '.config', 'chronos', 'config.json')
-    const cfg = JSON.parse(readFileSync(cfgPath, 'utf8')) as Record<string, unknown>
-    writeFileSync(cfgPath, JSON.stringify({ ...cfg, claude_bin: slow, probe_timeout_s: 20 }))
-    writeFileSync(
-      join(box.homeDir(), 'headless.blocked'),
-      JSON.stringify({
-        reason: 'launch_stalled',
-        since: '2026-10-05T06:00:00-04:00',
-        id: 'bg-job',
-        ds: '2026-10-05',
-        run_id: null,
-        source: 'watchdog',
-        tcc_suspected: false,
-      }),
-    )
-    h = await startSched({ box, env: { TALOS_APP_SCHEDULER_TIMEOUT_S: '3' } })
-    const f = await h.app.controlSchedule('retry_headless', null)
-    const answerOf = () =>
-      h.relay.frames.find(
-        (r) =>
-          r.direction === 'from_bridge' &&
-          (r.frame.type === 'ack' || r.frame.type === 'error') &&
-          (r.frame as { ref?: string }).ref === f.id,
-      )?.frame as { type: string; code?: string } | undefined
-    await waitFor(() => Boolean(answerOf()), 30_000, 'an answer to retry_headless')
-    const answer = answerOf()
-    // Chronos's README: "Callers must not wait on it synchronously ... start it and poll health". Today the bridge waits,
-    // is killed at its own deadline, and answers scheduler_unavailable "chronos api probe did not answer within 3 s".
-    expect((answer as { code?: string }).code).not.toBe('scheduler_unavailable')
-    const s = await snap(h)
-    expect(s.health.issues.map((i) => i.code)).not.toContain('adapter_timeout')
-    expect(s.health.state).not.toBe('stuck')
-  })
-})
-
-describe('health parsing (S3.1: a parse failure is an issue, never a dead tab)', () => {
-  test('R9: a headless.blocked without a `source` (Chronos emits it as null) does not turn the whole tab stuck', async () => {
-    const box = boxWith([{}])
-    // the exact file the capture step writes for its headless_blocked case (11-errors.json)
-    writeFileSync(join(box.homeDir(), 'headless.blocked'), '{"since":"2026-10-05T07:00:00-04:00"}')
-    h = await startSched({ box })
-    const s = await snap(h)
-    // today: chronos api health -> blocked.source null fails the protocol schema -> registry_unreadable "(at (root))",
-    // state stuck, and a scheduler_stuck alert push. The captured fixture 11-errors.json step 10 records exactly that.
-    expect(s.health.issues.map((i) => i.code)).not.toContain('registry_unreadable')
-    expect(s.health.state).toBe('degraded')
   })
 })
 

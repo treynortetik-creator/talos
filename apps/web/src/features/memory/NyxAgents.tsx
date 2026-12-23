@@ -7,6 +7,7 @@ import { useCallback, useEffect, useId, useState } from 'react'
 import { TalosClientError, useTalos, useTalosClient } from '../../lib/client.ts'
 import { getPlatform } from '../../lib/platform.ts'
 import { type NyxAgentRow, useFeature } from '../../lib/v2Client.ts'
+import { useWriteBlock } from '../settings/offline.ts'
 import { ownSignInUrl } from './NyxSearch.tsx'
 import { NYX_TEXT } from './nyxText.ts'
 
@@ -27,6 +28,20 @@ export function agentRows(
 
 const failText = (e: unknown) =>
   e instanceof TalosClientError && e.code === 'mac_offline' ? NYX_TEXT.macOffline : NYX_TEXT.slow
+
+/**
+ * The line under the heading. A missing answer means an old Mac only when the Mac is there to give one: an offline Mac, or a
+ * device that is not connected, says that instead, and a drop too short for any screen to mention keeps the usual line.
+ */
+function useIntro(listed: boolean): string {
+  const block = useWriteBlock()
+  const macThere = useTalos((s) => s.presence.bridge_online)
+  if (listed) return NYX_TEXT.agentsIntro
+  if (block === 'link') return NYX_TEXT.agentsNotConnected
+  if (block === 'mac') return NYX_TEXT.agentsMacOffline
+  return macThere ? NYX_TEXT.agentsOldMac : NYX_TEXT.agentsIntro
+}
+
 const known = (state: string | undefined) => (state && state in NYX_TEXT.agentState ? state : 'unavailable')
 
 export function NyxAgents({ saved }: { saved: string }) {
@@ -34,6 +49,7 @@ export function NyxAgents({ saved }: { saved: string }) {
   const defaultThread = useTalos((s) => s.config?.default_thread)
   const client = useTalosClient()
   const listed = useFeature(NYX_AGENTS_FEATURE) === 'on' && client.nyxRead !== undefined
+  const introText = useIntro(listed)
   const heading = useId()
   const intro = useId()
   const [rows, setRows] = useState<Map<string, NyxAgentRow>>(new Map())
@@ -84,7 +100,7 @@ export function NyxAgents({ saved }: { saved: string }) {
         {NYX_TEXT.agentsTitle}
       </h2>
       <p id={intro} className="m-0 text-sm text-text-2" data-testid="nyx-agents-intro">
-        {listed ? NYX_TEXT.agentsIntro : NYX_TEXT.agentsOldMac}
+        {introText}
       </p>
       {note && (
         <p role="status" className="m-0 text-sm text-text-2" data-testid="nyx-agents-note">
@@ -102,7 +118,8 @@ export function NyxAgents({ saved }: { saved: string }) {
           const state = listed ? known(row?.state ?? 'off') : 'unavailable'
           const why = id(a.id)
           const wanted = state === 'pending' || state === 'on' || state === 'failed'
-          const text = row?.why ?? (state === 'on' && row?.tools ? row.tools.join(', ') : '')
+          // what the Mac last said is the reason for the state it gave then, not for being away now
+          const text = !listed ? '' : (row?.why ?? (state === 'on' && row?.tools ? row.tools.join(', ') : ''))
           return (
             <li key={a.id} className="border-b border-line/60 last:border-b-0">
               <label className="flex min-h-11 items-center gap-3">
@@ -115,10 +132,13 @@ export function NyxAgents({ saved }: { saved: string }) {
                   className="size-5"
                   onChange={(e) => void toggle(a.id, e.target.checked)}
                 />
-                <span className="min-w-0 flex-1 truncate">{a.name}</span>
-                <span id={why} className={state === 'failed' ? 'text-sm text-danger' : 'text-sm text-text-2'}>
-                  {NYX_TEXT.agentState[state]}
-                  {text && `: ${text}`}
+                {/* the state has its own line at every width: beside the name, a long one squeezes the name away */}
+                <span className="flex min-w-0 flex-1 flex-col py-1">
+                  <span className="min-w-0 truncate">{a.name}</span>
+                  <span id={why} className={state === 'failed' ? 'text-sm text-danger' : 'text-sm text-text-2'}>
+                    {NYX_TEXT.agentState[state]}
+                    {text && `: ${text}`}
+                  </span>
                 </span>
               </label>
             </li>

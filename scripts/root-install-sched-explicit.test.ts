@@ -1,4 +1,4 @@
-// gate-reads: install.sh kit/* apps/chronos/* scripts/*
+// gate-reads: install.sh kit/* apps/chronos/* scripts/install-*.sh
 // What stays loud when the scheduler fails, and what must not matter: an explicit ask exits with Chronos's own code; a Chronos made
 // by hand is left alone (no marker, no record); a real copy failure is still a partial copy; a broken bun or node is not Chronos's
 // problem. Driven on the Mac of stubs in root-install-sched-harness.ts.

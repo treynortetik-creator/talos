@@ -10,7 +10,7 @@ export type WakeState = 'creating' | 'pending' | 'firing' | 'fired'
 
 export type WakeRow = {
   id: string
-  /** Whose it is: 'main', or the thread id of the thread session that set it. */
+  /** Whose it is: the key of the session that set it (session-lane.ts). */
   lane: string
   /** The thread it is shown and delivered in (main's: the default thread). */
   thread_id: string
@@ -93,6 +93,11 @@ export class WakeMeStore {
   remove(id: string, from: readonly WakeState[]): boolean {
     const marks = from.map(() => '?').join(', ')
     return this.db.query(`DELETE FROM wake_me WHERE id = ? AND state IN (${marks})`).run(id, ...from).changes === 1
+  }
+
+  /** Puts a wake under another session's key. */
+  setLane(id: string, lane: string) {
+    this.db.query('UPDATE wake_me SET lane = ? WHERE id = ?').run(lane, id)
   }
 
   /** Records that a lane's wake fired (sent to its session) at `at`, and forgets fires older than two days. */

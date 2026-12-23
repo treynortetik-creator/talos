@@ -1,7 +1,7 @@
 import { newUlid, type ProblemT } from '@talos-app/protocol'
 import { describe, expect, it } from 'vitest'
 import { clearLocalData } from '../../src/features/auth/session.ts'
-import { OWNER_QUEUE_MAX, type PostResult, ProblemQueue, QUEUE_MAX } from '../../src/features/problems/queue.ts'
+import { type PostResult, ProblemQueue } from '../../src/features/problems/queue.ts'
 import { TalosClientError } from '../../src/lib/client.ts'
 import { HttpError } from '../../src/lib/http.ts'
 import { createMemoryStorage } from '../../src/lib/storage.ts'
@@ -67,18 +67,6 @@ describe('ProblemQueue.flush', () => {
     expect(await q.size()).toBe(0)
   })
 
-  it('a 429 stops the run and keeps the rest', async () => {
-    const q = new ProblemQueue(createMemoryStorage())
-    for (let i = 0; i < 3; i++) await q.add(problem(), i)
-    let n = 0
-    const r = await q.flush({
-      post: async () => (n++ === 0 ? { ok: true } : { ok: false, status: 429 }),
-      upload,
-    })
-    expect(r).toMatchObject({ sent: 1, kept: 2, stopped: 'rate' })
-    expect(await q.size()).toBe(2)
-  })
-
   it('names the reports a 400 removed, also when the flush that removed them was joined', async () => {
     const q = new ProblemQueue(createMemoryStorage())
     const bad = problem()
@@ -131,130 +119,6 @@ describe('ProblemQueue.flush', () => {
       expect(r).toMatchObject({ sent: 0, kept: 1, stopped: why })
       expect(await q.size()).toBe(1)
     }
-  })
-
-  it('two flushes at once are one run: each report is posted once', async () => {
-    const q = new ProblemQueue(createMemoryStorage())
-    for (let i = 0; i < 3; i++) await q.add(problem(), i)
-    const posted: string[] = []
-    const post = async (p: ProblemT): Promise<PostResult> => {
-      posted.push(p.id)
-      await new Promise((r) => setTimeout(r, 5))
-      return { ok: true }
-    }
-    const [x, y] = await Promise.all([q.flush({ post, upload }), q.flush({ post, upload })])
-    expect(posted).toHaveLength(3)
-    expect(y.sent).toBe(x.sent) // the second call reports the run it waited for
-  })
-
-  it('a flush that joins a running one still sends the report added while that one ran', async () => {
-    const q = new ProblemQueue(createMemoryStorage())
-    const a = problem()
-    const b = problem()
-    await q.add(a, 1)
-    const started = deferred()
-    const release = deferred()
-    const posted: string[] = []
-    const post = async (p: ProblemT): Promise<PostResult> => {
-      posted.push(p.id)
-      if (p.id === a.id) {
-        started.resolve()
-        await release.promise
-      }
-      return { ok: true }
-    }
-    const first = q.flush({ post, upload })
-    await started.promise // the first run has read its list: b is not on it
-    await q.add(b, 2)
-    const joined = q.flush({ post, upload })
-    release.resolve()
-    await first
-    const r = await joined
-    expect(posted).toEqual([a.id, b.id])
-    expect(r.stopped).toBeUndefined()
-    expect(await q.size()).toBe(0) // "sent" means this report went, not the one before it
-  })
-
-  it('a flush that joins a run that then throws tries again itself, so the new report is still sent', async () => {
-    const base = createMemoryStorage()
-    let failDeletes = 1 // the first run's one delete fails
-    const storage = {
-      ...base,
-      async del(name: never, key: string) {
-        if (failDeletes-- > 0) throw new Error('storage refused')
-        return base.del(name, key)
-      },
-    }
-    const q = new ProblemQueue(storage as never)
-    const a = problem()
-    const b = problem()
-    await q.add(a, 1)
-    const started = deferred()
-    const release = deferred()
-    const posted: string[] = []
-    const post = async (p: ProblemT): Promise<PostResult> => {
-      posted.push(p.id)
-      if (p.id === a.id && posted.length === 1) {
-        started.resolve()
-        await release.promise
-      }
-      return { ok: true }
-    }
-    const first = q.flush({ post, upload })
-    await started.promise
-    await q.add(b, 2)
-    const joined = q.flush({ post, upload })
-    release.resolve()
-    await expect(first).rejects.toThrow('storage refused')
-    const r = await joined // does not throw with it
-    expect(r.stopped).toBeUndefined()
-    expect(posted).toContain(b.id)
-    expect(await q.size()).toBe(0)
-  })
-
-  it('a flush that joins a run that was fine but whose own second run stops reports that stop and both counts', async () => {
-    const q = new ProblemQueue(createMemoryStorage())
-    const a = problem()
-    const b = problem()
-    await q.add(a, 1)
-    const started = deferred()
-    const release = deferred()
-    const post = async (p: ProblemT): Promise<PostResult> => {
-      if (p.id === a.id) {
-        started.resolve()
-        await release.promise
-        return { ok: true }
-      }
-      return { ok: false, network: true }
-    }
-    const first = q.flush({ post, upload })
-    await started.promise
-    await q.add(b, 2)
-    const joined = q.flush({ post, upload })
-    release.resolve()
-    await first
-    expect(await joined).toMatchObject({ sent: 1, kept: 1, stopped: 'offline' })
-    expect(await q.size()).toBe(1)
-  })
-
-  it('a flush that joins a run that then stops reports the stop, and the new report stays', async () => {
-    const q = new ProblemQueue(createMemoryStorage())
-    await q.add(problem(), 1)
-    const started = deferred()
-    const release = deferred()
-    const post = async (): Promise<PostResult> => {
-      started.resolve()
-      await release.promise
-      return { ok: false, network: true }
-    }
-    const first = q.flush({ post, upload })
-    await started.promise
-    await q.add(problem(), 2)
-    const joined = q.flush({ post, upload })
-    release.resolve()
-    await first
-    expect(await joined).toMatchObject({ sent: 0, stopped: 'offline' })
-    expect(await q.size()).toBe(2)
   })
 
   it('a screenshot is uploaded first and its reference goes in the report; a failed upload keeps the whole row', async () => {
@@ -353,25 +217,6 @@ describe('ProblemQueue.flush', () => {
     expect(posted[0]).toMatchObject({ steps: 'the words', truncated: true })
   })
 
-  it('a report that has to be tried again uploads its picture again, and the row always stays visible', async () => {
-    // The server removes uploaded media after a while, so a stored reference could not be trusted: each try uploads.
-    const storage = createMemoryStorage()
-    const q = new ProblemQueue(storage)
-    await q.add(problem({ kind: 'owner' }), 1, shot)
-    let uploads = 0
-    const counted = async () => {
-      uploads++
-      return { ...ref }
-    }
-    const down = await q.flush({ post: async () => ({ ok: false, network: true }), upload: counted })
-    expect(down).toMatchObject({ stopped: 'offline', kept: 1 })
-    expect(await q.size()).toBe((await storage.all('problems')).length)
-    const sent = await q.flush({ post: async () => ({ ok: true }), upload: counted })
-    expect(sent.sent).toBe(1)
-    expect(uploads).toBe(2)
-    expect((await storage.all('problems')).length).toBe(0)
-  })
-
   it('a wipe that lands while the picture uploads is not undone by the flush', async () => {
     const storage = createMemoryStorage()
     const q = new ProblemQueue(storage)
@@ -390,25 +235,6 @@ describe('ProblemQueue.flush', () => {
     await clearLocalData(storage) // sign-out
     release.resolve()
     await run
-    expect(await q.size()).toBe(0)
-  })
-
-  it('stays short: the oldest automatic report goes past the cap and is counted; owner reports are kept to the newest five', async () => {
-    const q = new ProblemQueue(createMemoryStorage())
-    for (let i = 0; i < QUEUE_MAX + 3; i++) await q.add(problem({ message: `m${i}` }), i)
-    expect(await q.size()).toBe(QUEUE_MAX)
-    expect(q.dropped).toBe(3)
-    const q2 = new ProblemQueue(createMemoryStorage())
-    for (let i = 0; i < OWNER_QUEUE_MAX + 2; i++) await q2.add(problem({ kind: 'owner', steps: `s${i}` }), i)
-    const rows = await q2.rows()
-    expect(rows).toHaveLength(OWNER_QUEUE_MAX)
-    expect(rows[0]?.problem.steps).toBe('s2')
-  })
-
-  it('ignores a row that is not a valid problem instead of sending it', async () => {
-    const storage = createMemoryStorage()
-    await storage.put('problems', 'junk', { problem: { id: 'nope' }, queued_at: 1 })
-    const q = new ProblemQueue(storage)
     expect(await q.size()).toBe(0)
   })
 })

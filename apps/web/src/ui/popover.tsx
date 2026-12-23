@@ -1,5 +1,5 @@
 import * as PopoverPrimitive from '@radix-ui/react-popover'
-import type { ComponentProps } from 'react'
+import { type ComponentProps, createContext, useContext } from 'react'
 import { cn } from './cn.ts'
 import { OVERLAY_LAYER } from './layers.ts'
 
@@ -7,13 +7,21 @@ export const Popover = PopoverPrimitive.Root
 export const PopoverTrigger = PopoverPrimitive.Trigger
 export const PopoverAnchor = PopoverPrimitive.Anchor
 
+/**
+ * The open full-screen box a popover sits in, if any. Such a box covers the page (it is above OVERLAY_LAYER, and in the browser's
+ * own fullscreen nothing outside it is drawn), so a popover opened in it is put inside it instead of at the end of the body.
+ */
+export const PopoverBox = createContext<HTMLElement | null>(null)
+
 export function PopoverContent({
   className,
   sideOffset = 6,
+  onKeyDown,
   ...props
 }: ComponentProps<typeof PopoverPrimitive.Content>) {
+  const box = useContext(PopoverBox)
   return (
-    <PopoverPrimitive.Portal>
+    <PopoverPrimitive.Portal container={box}>
       <PopoverPrimitive.Content
         sideOffset={sideOffset}
         className={cn(
@@ -21,6 +29,11 @@ export function PopoverContent({
           OVERLAY_LAYER,
           className,
         )}
+        onKeyDown={(e) => {
+          onKeyDown?.(e)
+          // Escape has closed the popover by now (Radix listens on the document first); the box must not close with it.
+          if (box && e.key === 'Escape') e.stopPropagation()
+        }}
         {...props}
       />
     </PopoverPrimitive.Portal>

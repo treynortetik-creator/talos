@@ -104,6 +104,46 @@ describe('chat frames', () => {
     expect(rig.client.store.getState().lastSeq).toBe(9)
   })
 
+  it('a refused message the Mac takes later (its phone was paired again) stays delivered when its stored copy comes back', async () => {
+    const id = newId('m')
+    const stored = () =>
+      rig.relay.sendToApps(
+        mkFrame('message.stored', { client_msg_id: id, message: { ...agentRow(id, 'mine'), author: 'owner', seq: 9 } }),
+      )
+    const receipt = () => rig.client.store.getState().messages.general?.[0]?.receipt
+    rig.relay.sendToApps(mkFrame('receipt', { message_id: id, state: 'not_delivered' }))
+    stored()
+    await waitFor(() => receipt() === 'not_delivered', 2000, 'not delivered')
+    rig.relay.sendToApps(mkFrame('receipt', { message_id: id, state: 'delivered' }))
+    await waitFor(() => receipt() === 'delivered', 2000, 'delivered')
+    stored()
+    await new Promise((r) => setTimeout(r, 50))
+    expect(receipt()).toBe('delivered')
+  })
+
+  it('a waiting message keeps its mark when its stored copy comes back, and an old mark never takes a settled row back', async () => {
+    const id = newId('m')
+    const stored = () =>
+      rig.relay.sendToApps(
+        mkFrame('message.stored', { client_msg_id: id, message: { ...agentRow(id, 'mine'), author: 'owner', seq: 9 } }),
+      )
+    const receipt = () => rig.client.store.getState().messages.general?.[0]?.receipt
+    const say = (state: 'waiting' | 'delivered' | 'not_delivered') =>
+      rig.relay.sendToApps(mkFrame('receipt', { message_id: id, state }))
+    const settle = () => new Promise((r) => setTimeout(r, 50))
+    say('waiting')
+    stored()
+    await waitFor(() => receipt() === 'waiting', 2000, 'waiting')
+    for (const state of ['delivered', 'not_delivered'] as const) {
+      say(state)
+      await waitFor(() => receipt() === state, 2000, state)
+      say('waiting')
+      stored()
+      await settle()
+      expect(receipt()).toBe(state)
+    }
+  })
+
   it("a delivered receipt carries the message's undo point; a later receipt without one, or the stored copy again, keeps it", async () => {
     const id = newId('m')
     rig.relay.sendToApps(

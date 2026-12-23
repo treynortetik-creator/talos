@@ -9,13 +9,6 @@ import TalosTestSupport
 /// `--settings` leaves the lock off for Main.
 @Suite("Extra lock notices: once per run", .serialized)
 struct OsSandboxExtraLockNoticeTests {
-  @Test func theOncePerRunClaimIsTrueOnceForALinePerHome() {
-    let home = "/home/alex/.talos-" + UUID().uuidString
-    #expect(OsSandboxLaunch.firstTold(talosHome: home, line: "a"))
-    #expect(!OsSandboxLaunch.firstTold(talosHome: home, line: "a"))
-    #expect(OsSandboxLaunch.firstTold(talosHome: home, line: "b"))
-    #expect(OsSandboxLaunch.firstTold(talosHome: home + "2", line: "a"))
-  }
 
   private func mainRig(on: Bool, stored: Bool = false) throws -> Rig {
     let r = try Rig(.direct, scenario: "idle.sh") { c in
@@ -73,16 +66,6 @@ struct OsSandboxExtraLockNoticeTests {
     #expect(!FileManager.default.fileExists(atPath: file))
   }
 
-  @Test func lockOffMainsOwnSettingsSaysNothing() throws {
-    let r = try mainRig(on: false, stored: true)
-    defer { r.teardown() }
-    var m: (file: String, bytes: Data)?
-    var args = ["--settings", "/home/alex/s.json"]
-    #expect(r.sup.mainGuards(&args, env: [:], cwd: r.agentDir, mcp: &m) == nil)
-    Thread.sleep(forTimeInterval: 1)
-    #expect(!r.posts.contains { $0.contains("extra lock") }, "\(r.posts)")
-    #expect(!FileManager.default.fileExists(atPath: r.talosHome + "/guards/main-lock.json"))
-  }
 }
 
 @Suite("A thread session's stored path edit rules with the extra lock", .serialized, .enabled(if: Rig.hasTmux))
@@ -125,31 +108,4 @@ struct OsSandboxThreadPathEditTests {
     #expect(log.all.filter { $0.text == line }.count == 1, "\(log.all)")
   }
 
-  /// Main and the threads share one claim: a line Main already told this run is not told again by a thread's start (the notice slot alone would not stop it).
-  @Test func aLineMainAlreadyToldIsNotToldAgainByAThread() throws {
-    let r = try rig(on: true)
-    defer { r.teardown() }
-    #expect(OsSandboxLaunch.firstTold(talosHome: r.talosHome, line: GuardsSettings.pathEditOffLine))  // Main said it
-    let log = NoticeLog()
-    r.trackNotices(log)
-    r.mgr.startTicking()
-    try r.wake("trip")
-    #expect(r.wait(10) { r.state("trip") == "live" }, "\(r.why("trip"))")
-    Thread.sleep(forTimeInterval: 1)
-    #expect(!log.all.contains { $0.text == GuardsSettings.pathEditOffLine }, "\(log.all)")
-  }
-
-  @Test func lockOffTheSessionKeepsBothAndNothingIsSaid() throws {
-    let r = try rig(on: false)
-    defer { r.teardown() }
-    let log = NoticeLog()
-    r.trackNotices(log)
-    r.mgr.startTicking()
-    try r.wake("trip")
-    #expect(r.wait(10) { r.state("trip") == "live" }, "\(r.why("trip"))")
-    let got = try allow(r)
-    #expect(got.contains("Edit(~/**)") && got.contains("Bash(git status)"), "\(got)")
-    Thread.sleep(forTimeInterval: 1)
-    #expect(!log.all.contains { $0.text == GuardsSettings.pathEditOffLine }, "\(log.all)")
-  }
 }

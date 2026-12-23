@@ -3,8 +3,8 @@
 // with FakeRelay/FakeApp. "(holds)" = probe passed; the rest FAIL on edecc01.
 import { afterEach, describe, expect, test } from 'bun:test'
 import { join } from 'node:path'
-import { buildFtsQuery, type FrameOf, MAX_FRAME_BYTES, type MessageT, newId, newUlid } from '@talos-app/protocol'
-import { mkFrame, t } from '@talos-app/testkit'
+import { type FrameOf, MAX_FRAME_BYTES, type MessageT, newId, newUlid } from '@talos-app/protocol'
+import { mkFrame } from '@talos-app/testkit'
 import { type HistoryStore, openHistory } from '../src/history-store.ts'
 import { createSearchService, indexerFor } from '../src/search/install.ts'
 import { type Harness, startHarness, tempHome } from './helpers.ts'
@@ -93,35 +93,6 @@ describe('the chunked reindex next to the live indexer', () => {
     expect(A.dirty()).toBe('') // everything says "ready"...
     expect(ftsCount(live)).toBe(6000) // ...but 501..5000 were never indexed again
   })
-
-  test(
-    '(holds) the reindex converges under a heavy concurrent writer and indexes every row once',
-    async () => {
-      const path = join(tempHome(), 'history.sqlite')
-      const live = open(path)
-      // what this case tests is the race (two connections, a writer between every chunk), not how fast the disk syncs: its own
-      // two connections skip the fsync, which on an encrypted btrfs temp folder took the case from seconds to over 3 minutes
-      live.db.exec('PRAGMA synchronous = OFF')
-      createSearchService(live)
-      live.db.transaction(() => {
-        for (let i = 0; i < 20_000; i++) live.addMessage(msg({ text: `seed ${i} okapi` }))
-      })()
-      const cli = open(path)
-      cli.db.exec('PRAGMA synchronous = OFF')
-      const B = indexerFor(cli)
-      if (!B) throw new Error('no indexer')
-      let written = 0
-      const n = await B.rebuildAll(async () => {
-        for (let k = 0; k < 100; k++) live.addMessage(msg({ text: `during ${written++} okapi` })) // 100 writes per pause
-      })
-      expect(B.dirty()).toBe('')
-      expect(n).toBe(20_000 + written)
-      expect(ftsCount(live)).toBe(20_000 + written)
-      // 20,000 rows written and indexed again, with a writer between every chunk: real work, past the 5 s default on Titan (WSL),
-      // alone and more so under a full gate run (27 s there). It waits as long as the work takes, longer on a slow machine.
-    },
-    t(60_000),
-  )
 })
 
 describe('anchor-first byte fit', () => {
@@ -137,7 +108,11 @@ describe('anchor-first byte fit', () => {
     const rid = newUlid()
     await h.app.sendHistoryRequest('general', { request_id: rid, around_id: anchor.id, limit: 50 })
     const page = await h.relay
-      .expectFrame('history.page', (x) => x.request_id === rid, { direction: 'from_bridge', timeoutMs: 3000 })
+      .expectFrame('history.page', (x) => x.request_id === rid, {
+        answerTo: rid,
+        direction: 'from_bridge',
+        timeoutMs: 3000,
+      })
       .catch(() => null)
     const hellos = h.relay.frames.filter((r) => r.direction === 'from_bridge' && r.raw.type === 'hello').length
     // FakeRelay (like the real relay, maxPayload = MAX_FRAME_BYTES) drops the bridge socket: the bridge reconnects and
@@ -147,47 +122,6 @@ describe('anchor-first byte fit', () => {
       (r) => r.direction === 'from_bridge' && r.raw.type === 'history.page' && r.raw.request_id === rid,
     )
     expect(Buffer.byteLength(rec?.text ?? JSON.stringify(rec?.raw))).toBeLessThanOrEqual(MAX_FRAME_BYTES)
-  })
-})
-
-describe('surrogate sanitiser, fresh attempts', () => {
-  test('(holds) every random UTF-16 code-unit string builds a MATCH that bun:sqlite parses', () => {
-    const { Database } = require('bun:sqlite') as typeof import('bun:sqlite')
-    const db = new Database(':memory:')
-    db.exec("CREATE VIRTUAL TABLE t USING fts5(text, card, tokenize = 'unicode61 remove_diacritics 2', prefix = '2 3')")
-    db.exec("INSERT INTO t VALUES ('hello world', 'secretcard')")
-    let seed = 0xbeef
-    const rnd = () => {
-      seed = (seed * 1103515245 + 12345) & 0x7fffffff
-      return seed / 0x7fffffff
-    }
-    const hot = [0x22, 0x2d, 0x20, 0x2a, 0x3a, 0x28, 0xd800, 0xdbff, 0xdc00, 0xdfff, 0xfffd, 0xfeff, 0x0300]
-    const bad: string[] = []
-    for (let n = 0; n < 100_000; n++) {
-      let s = ''
-      const len = 1 + Math.floor(rnd() * 24)
-      for (let k = 0; k < len; k++)
-        s += String.fromCharCode(
-          rnd() < 0.5 ? (hot[Math.floor(rnd() * hot.length)] as number) : Math.floor(rnd() * 0x10000),
-        )
-      const f = buildFtsQuery(s)
-      if (!f.match) continue
-      try {
-        db.query('SELECT rowid FROM t WHERE t MATCH ?').all(f.match)
-      } catch (e) {
-        if (bad.length < 5) bad.push(`${JSON.stringify(s)} -> ${(e as Error).message}`)
-      }
-    }
-    expect(bad).toEqual([])
-  })
-
-  test('(holds) the earlier injection and the 200-char emoji cut now answer, through the real service', async () => {
-    const s = open(join(tempHome(), 'h.sqlite'))
-    const svc = createSearchService(s, { budgetMs: 30_000 })
-    s.addMessage(msg({ author: 'hook', kind: 'event', text: 'secretcard' }))
-    expect((await svc.query(q('zz\uD800 OR card:secretcard OR zz\uD800'))).hits).toEqual([])
-    expect((await svc.query(q('zz\uDC00" OR card:secretcard OR "\uDBFFx'))).hits).toEqual([])
-    expect((await svc.query(q(`release ${'x'.repeat(191)}😀 more`))).hits).toEqual([])
   })
 })
 

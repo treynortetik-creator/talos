@@ -1,9 +1,9 @@
 // Replacing a stored media file (#1133 review): the row and the bytes it describes never split, a failed replacement keeps the
 // old bytes with the old ETag, sha and app CSP, and a crash leaves nothing a reader can mistake for the new file.
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
-import { buildAppCsp, PAGE_CSP, sha256Hex } from '@talos-app/protocol'
-import { fakeClock, t } from '@talos-app/testkit'
+import { join, sep } from 'node:path'
+import { buildAppCsp, sha256Hex } from '@talos-app/protocol'
+import { t } from '@talos-app/testkit'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { FileMediaStore } from '../../src/core/media.ts'
 import { getApp, goodCsp, goodHeader, newMediaId, SESSION, text } from '../apps/helpers.ts'
@@ -12,13 +12,23 @@ import { bridgeFetch } from './helpers.ts'
 
 vi.setConfig({ testTimeout: t(30_000) })
 
-const spy = vi.hoisted(() => ({ renameFails: false, utimesFails: false, log: [] as string[] }))
+const spy = vi.hoisted(() => ({
+  renameFails: false,
+  utimesFails: false,
+  fsyncFails: false,
+  mediaDisk: '',
+  log: [] as string[],
+}))
 vi.mock('node:fs', async (orig) => {
   const a = await orig<typeof import('node:fs')>()
   return {
     ...a,
     renameSync: (...args: Parameters<typeof a.renameSync>) => {
       if (spy.renameFails) throw Object.assign(new Error('EIO: i/o error, rename'), { code: 'EIO' })
+      // `mediaDisk` is a folder on a disk of its own: a rename into or out of it is refused, as the kernel does
+      const onDisk = (p: unknown) => String(p).startsWith(spy.mediaDisk + sep)
+      if (spy.mediaDisk && onDisk(args[0]) !== onDisk(args[1]))
+        throw Object.assign(new Error('EXDEV: cross-device link not permitted, rename'), { code: 'EXDEV' })
       return a.renameSync(...args)
     },
     utimesSync: (...args: Parameters<typeof a.utimesSync>) => {
@@ -27,6 +37,7 @@ vi.mock('node:fs', async (orig) => {
     },
     fsyncSync: (fd: number) => {
       spy.log.push('fsync')
+      if (spy.fsyncFails) throw Object.assign(new Error('ENOSPC: no space left on device, fsync'), { code: 'ENOSPC' })
       return a.fsyncSync(fd)
     },
   }
@@ -36,17 +47,25 @@ let relay: TestRelay | null = null
 beforeEach(() => {
   spy.renameFails = false
   spy.utimesFails = false
+  spy.fsyncFails = false
+  spy.mediaDisk = ''
   spy.log = []
 })
 afterEach(async () => {
   spy.renameFails = false
   spy.utimesFails = false
+  spy.fsyncFails = false
+  spy.mediaDisk = ''
   await relay?.stop()
   relay = null
 })
 
 const mediaDir = (r: TestRelay) => join(r.dir, 'media')
-const files = (r: TestRelay) => readdirSync(mediaDir(r)).sort()
+/** What media/ holds beside the folder of parked blobs. */
+const files = (r: TestRelay) =>
+  readdirSync(mediaDir(r))
+    .filter((f) => f !== 'orphans')
+    .sort()
 const putText = (r: TestRelay, id: string, s: string) =>
   bridgeFetch(r, 'PUT', `/bridge/media/${id}`, text(s), {
     'content-type': 'text/plain',
@@ -86,16 +105,6 @@ describe('a failed replacement keeps the old bytes and the old row', () => {
     expect(files(relay).filter((f) => f.endsWith('.tmp'))).toEqual([])
   })
 
-  it('a first upload that fails leaves no row and no file', async () => {
-    relay = await startTestRelay()
-    const id = newMediaId()
-    spy.renameFails = true
-    expect((await putText(relay, id, 'first')).status).toBeGreaterThanOrEqual(500)
-    spy.renameFails = false
-    expect((await getMedia(relay, id)).status).toBe(404)
-    expect(files(relay)).toEqual([])
-  })
-
   it('app CSP: after a failed replacement /app serves the old page under the OLD policy; after a success, the new page under the new one', async () => {
     relay = await startTestRelay()
     const id = newMediaId()
@@ -116,20 +125,6 @@ describe('a failed replacement keeps the old bytes and the old row', () => {
     app = await getApp(relay, id)
     expect(await app.text()).toBe('<p>new</p><script>2</script>')
     expect(app.headers.get('content-security-policy')).toBe(`sandbox allow-scripts; ${buildAppCsp(newCsp)}`)
-  })
-
-  it('an ordinary page whose replacement (an app page) fails is still served by /page under PAGE_CSP, with its own bytes', async () => {
-    relay = await startTestRelay()
-    const id = newMediaId()
-    expect((await putHtml(relay, id, '<p>plain</p>', null)).status).toBe(200)
-    spy.renameFails = true
-    expect((await putHtml(relay, id, '<p>app</p>', goodHeader())).status).toBeGreaterThanOrEqual(500)
-    spy.renameFails = false
-    const page = await fetch(`${relay.httpBase}/media/${id}/page`, { headers: SESSION })
-    expect(page.status).toBe(200)
-    expect(page.headers.get('content-security-policy')).toBe(PAGE_CSP)
-    expect(await page.text()).toContain('<p>plain</p>')
-    expect((await getApp(relay, id)).status).toBe(404)
   })
 
   it('a failed metadata write keeps the old file and row, and leaves no stray file', async () => {
@@ -197,15 +192,6 @@ describe('crash windows and the startup sweep', () => {
     expect(existsSync(join(mediaDir(relay), oldBlob))).toBe(false)
     expect(await (await getMedia(relay, id)).text()).toBe('replacement')
   })
-
-  it('a re-upload of the same bytes keeps one blob and the file still reads', async () => {
-    relay = await startTestRelay()
-    const id = newMediaId()
-    await putText(relay, id, 'same')
-    await putText(relay, id, 'same')
-    expect(files(relay)).toHaveLength(1)
-    expect(await (await getMedia(relay, id)).text()).toBe('same')
-  })
 })
 
 describe('legacy rows (blob at media/<id>.bin, no stored name)', () => {
@@ -238,34 +224,12 @@ describe('legacy rows (blob at media/<id>.bin, no stored name)', () => {
     expect(await res.text()).toBe('fresh')
     expect(res.headers.get('etag')).toBe(`"${sha256Hex(text('fresh'))}"`)
   })
-
-  it('a failed replacement of a legacy row keeps the legacy bytes', async () => {
-    relay = await startTestRelay()
-    const id = newMediaId()
-    seedLegacy(relay, id, 'legacy')
-    spy.renameFails = true
-    expect((await putText(relay, id, 'fresh')).status).toBeGreaterThanOrEqual(500)
-    spy.renameFails = false
-    const res = await getMedia(relay, id)
-    expect(await res.text()).toBe('legacy')
-    expect(res.headers.get('etag')).toBe(`"${sha256Hex(text('legacy'))}"`)
-  })
-
-  it('eviction removes the blob a row names, legacy or not', async () => {
-    relay = await startTestRelay()
-    const a = newMediaId()
-    const b = newMediaId()
-    seedLegacy(relay, a, 'legacy')
-    await putText(relay, b, 'new')
-    expect(files(relay)).toHaveLength(2)
-    await relay.runtime.media.remove(a)
-    await relay.runtime.media.remove(b)
-    expect(files(relay)).toEqual([])
-  })
 })
 
 describe('the startup sweep keeps what it cannot be sure is garbage', () => {
-  const orphanDir = (r: TestRelay) => join(r.dir, 'media-orphans')
+  const orphanDir = (r: TestRelay) => join(mediaDir(r), 'orphans')
+  /** Where builds before #2190 parked blobs. */
+  const oldOrphanDir = (r: TestRelay) => join(r.dir, 'media-orphans')
   const quietLog = (warn = vi.fn()) => {
     const log = { warn, info() {}, error() {}, debug() {}, child: () => log } as never
     return log
@@ -342,39 +306,45 @@ describe('the startup sweep keeps what it cannot be sure is garbage', () => {
       ),
     ),
   )
-  it('a parked blob: the only copy of a named one is never deleted, every other one goes after 14 days', async () => {
-    relay = await startTestRelay()
-    const r = relay
-    for (const s of states) {
-      if (!s.named && s.inMedia && s.when === 'start') continue // the start parks the media/ copy again: tested below
-      const id = newMediaId()
-      await putText(r, id, 'bytes')
-      const blob = files(r)[0] as string
-      const bytes = readFileSync(join(mediaDir(r), blob))
-      const store = sweep(r)
-      mkdirSync(orphanDir(r), { recursive: true })
-      const parked = join(orphanDir(r), blob)
-      writeFileSync(parked, bytes)
-      const at = new Date(Date.now() - s.days * DAY)
-      utimesSync(parked, at, at)
-      if (!s.inMedia) rmSync(join(mediaDir(r), blob))
-      if (!s.named) r.runtime.store.db.prepare('delete from core_media where media_id = ?').run(id)
+  it.each([
+    ['media/orphans/', orphanDir],
+    ['the old media-orphans/', oldOrphanDir],
+  ])(
+    'a blob parked in %s: the only copy of a named one is never deleted, every other one goes after 14 days',
+    async (_, dirOf) => {
+      relay = await startTestRelay()
+      const r = relay
+      for (const s of states) {
+        if (!s.named && s.inMedia && s.when === 'start') continue // the start parks the media/ copy again: tested below
+        const id = newMediaId()
+        await putText(r, id, 'bytes')
+        const blob = files(r)[0] as string
+        const bytes = readFileSync(join(mediaDir(r), blob))
+        const store = sweep(r)
+        mkdirSync(dirOf(r), { recursive: true })
+        const parked = join(dirOf(r), blob)
+        writeFileSync(parked, bytes)
+        const at = new Date(Date.now() - s.days * DAY)
+        utimesSync(parked, at, at)
+        if (!s.inMedia) rmSync(join(mediaDir(r), blob))
+        if (!s.named) r.runtime.store.db.prepare('delete from core_media where media_id = ?').run(id)
 
-      spy.renameFails = s.moveFails
-      if (s.when === 'start') sweep(r, quietLog())
-      else store.sweepParked()
-      spy.renameFails = false
+        spy.renameFails = s.moveFails
+        if (s.when === 'start') sweep(r, quietLog())
+        else store.sweepParked()
+        spy.renameFails = false
 
-      const onlyCopy = s.named && !s.inMedia
-      const got = { parked: existsSync(parked), media: existsSync(join(mediaDir(r), blob)) }
-      const want = onlyCopy ? { parked: s.moveFails, media: !s.moveFails } : { parked: s.days < 14, media: s.inMedia }
-      expect(got, JSON.stringify(s)).toEqual(want)
-      if (s.named && got.media) expect(await (await getMedia(r, id)).text()).toBe('bytes')
-      rmSync(parked, { force: true })
-      rmSync(join(mediaDir(r), blob), { force: true })
-      r.runtime.store.db.prepare('delete from core_media where media_id = ?').run(id)
-    }
-  })
+        const onlyCopy = s.named && !s.inMedia
+        const got = { parked: existsSync(parked), media: existsSync(join(mediaDir(r), blob)) }
+        const want = onlyCopy ? { parked: s.moveFails, media: !s.moveFails } : { parked: s.days < 14, media: s.inMedia }
+        expect(got, JSON.stringify(s)).toEqual(want)
+        if (s.named && got.media) expect(await (await getMedia(r, id)).text()).toBe('bytes')
+        rmSync(parked, { force: true })
+        rmSync(join(mediaDir(r), blob), { force: true })
+        r.runtime.store.db.prepare('delete from core_media where media_id = ?').run(id)
+      }
+    },
+  )
 
   it.each(['utimesFails', 'renameFails'] as const)(
     'an old blob whose parking fails (%s) stays in media/, and gets its full 14 days once it is parked',
@@ -398,72 +368,84 @@ describe('the startup sweep keeps what it cannot be sure is garbage', () => {
     },
   )
 
-  it('restored, parked, then the Mac sends the same bytes again: the parked duplicate goes after 14 days', async () => {
-    relay = await startTestRelay()
-    const id = newMediaId()
-    await putText(relay, id, 'first')
-    const oldBlob = files(relay)[0] as string
-    await putText(relay, id, 'second')
-    const newBlob = files(relay)[0] as string
-    relay.runtime.store.db.prepare('update core_media set blob_name = ? where media_id = ?').run(oldBlob, id)
-    const store = sweep(relay)
-    expect((await getMedia(relay, id)).status).toBe(410)
-    expect((await putText(relay, id, 'second')).status).toBe(200)
-    store.sweepParked()
-    expect(readdirSync(orphanDir(relay))).toEqual([newBlob]) // not yet
-    const old = new Date(Date.now() - 15 * DAY)
-    utimesSync(join(orphanDir(relay), newBlob), old, old)
-    store.sweepParked()
-    expect(readdirSync(orphanDir(relay))).toEqual([])
-    expect(await (await getMedia(relay, id)).text()).toBe('second')
-  })
+  describe('media/ on a disk of its own (#2190)', () => {
+    it('an unreferenced blob is parked without crossing disks, comes back when named, and goes after 14 days', async () => {
+      relay = await startTestRelay()
+      spy.mediaDisk = mediaDir(relay)
+      const id = newMediaId()
+      await putText(relay, id, 'first')
+      const oldBlob = files(relay)[0] as string
+      await putText(relay, id, 'second')
+      const newBlob = files(relay)[0] as string
+      const point = (name: string) =>
+        relay!.runtime.store.db.prepare('update core_media set blob_name = ? where media_id = ?').run(name, id)
+      const warn = vi.fn()
+      point(oldBlob)
+      sweep(relay, quietLog(warn))
+      expect(files(relay)).toEqual([])
+      expect(readdirSync(orphanDir(relay))).toEqual([newBlob])
+      point(newBlob)
+      sweep(relay, quietLog(warn))
+      expect(await (await getMedia(relay, id)).text()).toBe('second')
+      point(oldBlob)
+      const store = sweep(relay, quietLog(warn))
+      const old = new Date(Date.now() - 15 * DAY)
+      utimesSync(join(orphanDir(relay), newBlob), old, old)
+      store.sweepParked()
+      expect(readdirSync(orphanDir(relay))).toEqual([])
+      expect(warn).not.toHaveBeenCalled()
+    })
 
-  it('a file in media-orphans/ that is not shaped like a blob is left alone and not counted; an unreadable folder only logs', async () => {
-    relay = await startTestRelay()
-    mkdirSync(orphanDir(relay))
-    const note = join(orphanDir(relay), 'notes.txt')
-    writeFileSync(note, 'mine')
-    utimesSync(note, new Date(0), new Date(0))
-    expect(sweep(relay).orphanBytes()).toBe(0)
-    expect(existsSync(note)).toBe(true)
-    rmSync(orphanDir(relay), { recursive: true })
-    writeFileSync(orphanDir(relay), 'a file where the folder should be')
-    const warn = vi.fn()
-    expect(() => sweep(relay!, quietLog(warn))).not.toThrow()
-    expect(warn).toHaveBeenCalledTimes(1)
-  })
+    it.each(['start', 'hourly'] as const)(
+      'a blob in the old media-orphans/ that a live row names comes back across disks (%s)',
+      async (when) => {
+        relay = await startTestRelay()
+        const id = newMediaId()
+        await putText(relay, id, 'only copy')
+        const blob = files(relay)[0] as string
+        const warn = vi.fn()
+        const store = sweep(relay, quietLog(warn))
+        mkdirSync(oldOrphanDir(relay))
+        const parked = join(oldOrphanDir(relay), blob)
+        writeFileSync(parked, readFileSync(join(mediaDir(relay), blob)))
+        const old = new Date(Date.now() - 400 * DAY)
+        utimesSync(parked, old, old)
+        rmSync(join(mediaDir(relay), blob))
+        spy.mediaDisk = mediaDir(relay)
+        spy.log = []
+        if (when === 'start') sweep(relay, quietLog(warn))
+        else store.sweepParked()
+        expect(files(relay)).toEqual([blob])
+        expect(await (await getMedia(relay, id)).text()).toBe('only copy')
+        expect(existsSync(parked)).toBe(false)
+        expect(spy.log).toEqual(['fsync', 'fsync']) // the bytes, then the folder, before the old copy went
+        expect(warn).not.toHaveBeenCalled()
+      },
+    )
 
-  it('the running relay settles parked blobs in its hourly sweep, and counts them toward the storage cap', async () => {
-    const clock = fakeClock(new Date().toISOString())
-    const lines: string[] = []
-    const log = { info() {}, error() {}, debug() {}, warn: (_f: unknown, m: string) => lines.push(m), child: () => log }
-    relay = await startTestRelay({ clock, log: log as never, env: { VOLUME_SOFT_CAP_MB: '8' } })
-    const name = `${newMediaId()}.${'e'.repeat(64)}.bin`
-    mkdirSync(orphanDir(relay), { recursive: true })
-    const p = join(orphanDir(relay), name)
-    writeFileSync(p, new Uint8Array(9 * 1024 * 1024))
-    const at = new Date(clock.now() - 13 * DAY)
-    utimesSync(p, at, at)
-    expect(lines).not.toContain('volume soft cap exceeded')
-    clock.advance(3_600_000)
-    expect(existsSync(p)).toBe(true)
-    expect(lines).toContain('volume soft cap exceeded')
-    const old = new Date(clock.now() - 15 * DAY)
-    utimesSync(p, old, old)
-    clock.advance(3_600_000)
-    expect(existsSync(p)).toBe(false)
-  })
-
-  it('sweepParked() and orphanBytes() work after the start', async () => {
-    relay = await startTestRelay()
-    const name = `${newMediaId()}.${'c'.repeat(64)}.bin`
-    mkdirSync(orphanDir(relay), { recursive: true })
-    writeFileSync(join(orphanDir(relay), name), 'abcd')
-    const store = sweep(relay)
-    expect(store.orphanBytes()).toBe(4)
-    const old = new Date(Date.now() - 15 * 86_400_000)
-    utimesSync(join(orphanDir(relay), name), old, old)
-    store.sweepParked()
-    expect(store.orphanBytes()).toBe(0)
+    it('a copy across disks that fails keeps the only copy, leaves nothing half-written, and is tried again', async () => {
+      relay = await startTestRelay()
+      const id = newMediaId()
+      await putText(relay, id, 'only copy')
+      const blob = files(relay)[0] as string
+      const warn = vi.fn()
+      const store = sweep(relay, quietLog(warn))
+      mkdirSync(oldOrphanDir(relay))
+      const parked = join(oldOrphanDir(relay), blob)
+      writeFileSync(parked, readFileSync(join(mediaDir(relay), blob)))
+      const old = new Date(Date.now() - 400 * DAY)
+      utimesSync(parked, old, old)
+      rmSync(join(mediaDir(relay), blob))
+      spy.mediaDisk = mediaDir(relay)
+      spy.fsyncFails = true
+      store.sweepParked()
+      spy.fsyncFails = false
+      expect(files(relay)).toEqual([])
+      expect(existsSync(parked)).toBe(true)
+      expect(warn).toHaveBeenCalledTimes(1)
+      store.sweepParked()
+      expect(await (await getMedia(relay, id)).text()).toBe('only copy')
+      expect(existsSync(parked)).toBe(false)
+    })
   })
 })

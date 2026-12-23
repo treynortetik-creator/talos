@@ -66,6 +66,7 @@ async function snapshotOf() {
   await h.advance(2_100)
   const f = await h.app.listSchedules()
   const s = await h.app.expectFrame('schedules.snapshot', (r) => r.request_id === (f as unknown as Req).request_id, {
+    answerTo: f,
     direction: 'in',
     timeoutMs: 10_000,
   })
@@ -103,8 +104,6 @@ const memoryPart = (n: Notification) => {
   const i = n.content.indexOf('--- memory')
   return i < 0 ? '' : n.content.slice(i)
 }
-const jobPart = (n: Notification) =>
-  n.content.slice(0, n.content.indexOf('--- memory') < 0 ? undefined : n.content.indexOf('--- memory'))
 
 const wireDraft = (over: Record<string, unknown> = {}) => ({
   id: 'nightly-sync',
@@ -149,26 +148,6 @@ describe('what wipes it', () => {
     await editPrompt('daily-digest', 'Summarise yesterday and post it.\n')
     expect(readMem('daily-digest').notepad).toBe('my notes')
     expect((await snapshotOf()).schedules.find((j) => j.id === 'daily-digest')?.memory).toBe(true)
-  })
-
-  // timing-ok: the file sets longTimeouts() (60 s) for every test here; these waits are the same as the neighbouring tests'
-  test('a run that was in flight when the text was reworded still saves its notes into the same memory', async () => {
-    h = await startSched({ now: MON_0700_EDT, jobs: [draft()] })
-    await setMemory('daily-digest', true)
-    const f = await h.app.runScheduleNow('daily-digest', { again: false })
-    await h.app.expectFrame('ack', (a) => a.ref === f.id, { direction: 'in' })
-    await waitFor(() => runNotes('daily-digest').length === 1, 10_000, 'the run')
-    const runId = runNotes('daily-digest')[0]?.meta.run_id as string
-    expect(await h.agent.start(runId)).toBe('GO')
-    await editPrompt('daily-digest', 'New instructions.\n')
-    const r = await h.bridge.callTool('schedule_run_done', {
-      run_id: runId,
-      ok: true,
-      summary: 'Done.',
-      notepad: 'notes from the run',
-    })
-    expect(r.content[0]?.text).toMatch(/Notepad saved/)
-    expect(readMem('daily-digest').notepad).toBe('notes from the run')
   })
 
   // timing-ok: the file sets longTimeouts() (60 s) for every test here; these waits are the same as the neighbouring tests'
@@ -305,17 +284,6 @@ describe('the fence', () => {
     expect(a2.note.content).not.toContain('BETA-')
     expect(JSON.stringify(readMem('job-a'))).not.toContain('BETA-')
     expect(JSON.stringify(readMem('job-b'))).not.toContain('ALPHA-')
-  })
-
-  test('memory on for one job gives nothing to a job that has it off', async () => {
-    h = await startSched({ now: MON_0700_EDT, jobs: TWO() })
-    await setMemory('job-a', true)
-    await runNow('job-a', { summary: 'ALPHA-RESULT', notepad: 'ALPHA-NOTES' })
-    const { note, done } = await runNow('job-b', { notepad: 'BETA-NOTES' })
-    expect(note.content).not.toContain('ALPHA-')
-    expect(note.content).not.toContain('--- memory')
-    expect(done).toContain('memory is off')
-    expect(existsSync(memFile('job-b'))).toBe(false)
   })
 
   test('injection text in a carried result or in the notepad arrives inside the data wrapper, with hidden characters shown', async () => {

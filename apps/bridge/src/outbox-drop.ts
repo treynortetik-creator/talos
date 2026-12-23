@@ -2,6 +2,7 @@
 // card) it waited out the retention window. Nothing else will ever say so, so this does: the agent is told, in the thread
 // the frame was for, which reply or card it was; and for a reply or a card the owner gets a line in that thread too.
 import { type BridgeContext, defaultThreadRef, postSystemNotice, threadRef } from './context.ts'
+import { cardUpdateFrame } from './frames-out.ts'
 import { systemNotification } from './notify.ts'
 import type { DropReason } from './transport.ts'
 
@@ -11,6 +12,9 @@ type Dropped = {
   json?: string
   reason: DropReason
   cardKind?: string
+  /** The card of a `card.create`, kept beside the JSON in the outbox. */
+  cardId?: string
+  queuedAt?: number
   ageMs?: number
   attempts?: number
 }
@@ -27,11 +31,15 @@ function describe(
   ctx: BridgeContext,
   row: Dropped,
 ): { thread?: string; agent?: string; owner?: string; replyId?: string; cardId?: string } {
-  let f: Record<string, unknown>
+  // a card.create whose JSON is damaged is still known by the id kept beside it; its title and thread come from the Mac's own records
+  const known = row.type === 'card.create' ? row.cardId : undefined
+  let f: Record<string, unknown> = {}
   try {
-    f = JSON.parse(row.json ?? '') as Record<string, unknown>
+    const parsed: unknown = JSON.parse(row.json ?? '')
+    if (typeof parsed === 'object' && parsed !== null) f = parsed as Record<string, unknown>
+    else if (!known) return {}
   } catch {
-    return {}
+    if (!known) return {}
   }
   if (row.type === 'reply') {
     const m = (f.message ?? {}) as Record<string, unknown>
@@ -50,7 +58,7 @@ function describe(
   }
   if (row.type === 'card.create' || row.type === 'card.update') {
     const card = (f.card ?? {}) as Record<string, unknown>
-    const id = str(f.card_id) ?? str(card.id)
+    const id = known ?? str(f.card_id) ?? str(card.id)
     if (!id) return {}
     // the card's own row in the history carries its title; the ledger knows its thread
     const title = str(card.title) ?? ctx.store.getMessage(`m_${id.slice(2)}`)?.text?.split('\n')[0]
@@ -61,7 +69,7 @@ function describe(
       cardId: id,
       agent:
         row.type === 'card.create'
-          ? `It was ${named}. The owner never saw the card.`
+          ? `It was ${named}. ${row.reason === 'refused' ? 'The owner never saw the card.' : 'The owner most likely never saw the card, and it is closed now.'}`
           : `It was an update to ${named}${str(f.state) ? `, to state "${str(f.state)}"` : ''}. The app may still show the card as it was before.`,
       owner:
         row.type === 'card.create'
@@ -70,6 +78,18 @@ function describe(
     }
   }
   return {}
+}
+
+/** A card and its outbox row are written together; this is ample for the two times to differ. */
+const SAME_TIME_MS = 60_000
+
+/** The pending cards made when this row was queued: which card a row with no readable id can be. For the log only, never to act on. */
+function maybeCards(ctx: BridgeContext, queuedAt: number | undefined): string[] {
+  if (queuedAt === undefined) return []
+  return ctx.ledger
+    .list('pending')
+    .filter((c) => Math.abs(Date.parse(c.created_at) - queuedAt) <= SAME_TIME_MS)
+    .map((c) => c.id)
 }
 
 /** An outbox row was given up on: the agent hears about it (the app and relay never will), and where it matters the owner. */
@@ -103,9 +123,22 @@ export function tellAgentOfDrop(ctx: BridgeContext, row: Dropped) {
     const retire = ctx.expiry ? ctx.expiry.retire(cardId) : Promise.resolve(ctx.ledger.expire(cardId))
     void retire
       .then((retired) => {
-        if (retired) ctx.store.deleteMessage(`m_${cardId.slice(2)}`) // only if it was still waiting: a decided card keeps its row
+        if (!retired) return // only if it was still waiting: a decided card keeps its row
+        ctx.store.deleteMessage(`m_${cardId.slice(2)}`)
+        // Unless the relay refused it, it may hold the card after all (its ack was lost): close it there too, or the app keeps
+        // asking for an answer nothing waits on. A relay that never had the card takes the update and shows nothing.
+        if (row.reason !== 'refused')
+          ctx.transport
+            .sendDurable(cardUpdateFrame(ctx.clock.now(), { card_id: cardId, state: 'expired', reason: 'expired' }))
+            .catch((e) => ctx.log.warn('card.update not sent', { id: cardId, error: (e as Error).message }))
       })
       .catch((e) => ctx.log.warn('dropped card not retired', { id: cardId, error: (e as Error).message }))
+  } else if (row.type === 'card.create') {
+    // a damaged row an older build queued: which card it was cannot be told for sure, and a wrong guess would close a card the owner can see
+    ctx.log.warn('dropped card not known; it stays pending until it expires', {
+      id: row.id,
+      cards: maybeCards(ctx, row.queuedAt),
+    })
   }
   const then = row.cardKind ? 'Update the relay, then send it again if it matters.' : 'Send it again if it matters.'
   const text = `A ${row.type} you sent never reached the relay and was dropped (${why}). ${what.agent ? `${what.agent} ` : ''}${then}`

@@ -105,13 +105,27 @@ const text = (p) => {
 }
 
 // -z: a name exactly as it is, never git's quoted C string (whatever core.quotePath says)
-const changed = sorted(
+const everyChanged = sorted(
   [
     ...git('diff', '-z', '--name-only', '--no-renames', base, 'HEAD').split('\0'),
     ...git('diff', '-z', '--name-only', '--no-renames', 'HEAD').split('\0'),
     ...git('ls-files', '-z', '--others', '--exclude-standard').split('\0'),
   ].filter((f) => f !== ''),
 )
+// plan_areas (a change too large to search): only the files outside an area were planned
+const inArea = glob(
+  ...['apps/web/*', 'apps/relay/*', 'apps/mobile/*', 'apps/bridge/*', 'packages/*', 'package.json', 'pnpm-lock.yaml'],
+  ...['kit/*', 'apps/chronos/*', 'third_party/chronos/*', 'apps/desktop/*', 'docs/*', 'pnpm-workspace.yaml'],
+  ...['tsconfig*.json', 'vitest.*', '.npmrc', 'patches/*'],
+)
+const changed = process.env.PLAN_AREAS === 'areas' ? everyChanged.filter((f) => !inArea(f)) : everyChanged
+// scripts/test-groups.txt, "<group> <pattern>" a line: a kit-source file runs every kit test
+const groups = process.env.PLAN_GROUPS
+  ? (read(process.env.PLAN_GROUPS) ?? die('test-groups.txt cannot be read')).split('\n')
+  : []
+const group = (g) => groups.filter((l) => l.startsWith(`${g} `)).map((l) => l.slice(g.length + 1))
+const inGroup = (g) => (f) =>
+  group(g).reduce((on, p) => (p[0] === '!' ? on && !glob(p.slice(1))(f) : on || glob(p)(f)), false)
 const listers = grepTree([...ROOTS, 'apps/bridge/test']).filter((t) =>
   /readdirSync|globSync|readdir\(|ls-files|ls-tree|write-tree/.test(text(t)),
 )
@@ -190,6 +204,7 @@ for (const f of changed) {
   if (!CODE(f)) folder.push(...namers(f))
   else if (glob('*.test.ts', '*.test.tsx', '*.spec.ts', 'install.sh')(f)) folder.push(...namers(f)) // a test file, and install.sh, are read by name too
   folder.push(...guardsReading(f))
+  if (inGroup('kit-source')(f)) folder.push(...grepTree(['scripts']).filter((t) => inGroup('kit')(t.slice(8))))
   if (!exists(f)) continue
   if (f.startsWith('kit/') || glob('*.sh', '*.py')(f)) folder.push(...folderListers(f))
   if (!CODE(f)) continue

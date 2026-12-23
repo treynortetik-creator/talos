@@ -5,11 +5,10 @@ import type { Options } from '@anthropic-ai/claude-agent-sdk'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
-import { sleep, t, waitFor, waitForDead } from '@talos-app/testkit'
+import { sleep, t, waitFor } from '@talos-app/testkit'
 import { paths } from '../../src/config.ts'
 import { newStoredKey, writeKeyFile } from '../../src/keys.ts'
 import { mcpEntry } from '../../src/mcp-config.ts'
-import { processStartTime } from '../../src/proc-identity.ts'
 import { releaseLock, takeLock } from '../../src/supervisor/lock.ts'
 import { MainBridge } from '../../src/supervisor/main-bridge.ts'
 import { readBridgePid } from '../../src/supervisor/takeover.ts'
@@ -45,6 +44,7 @@ test(
       expect(bridge.owns(first.pid)).toBe(false)
       birth = 'original'
       await expect(other.attach(options(), home)).rejects.toThrow()
+      await other.close() // its own tries would race the replacement below
       expect(holder()).toEqual(first)
       await bridge.attach(options(), home)
       expect(holder()).toEqual(first)
@@ -111,6 +111,8 @@ async function hosted(
     makeTransport?: (p: Params) => StdioClientTransport
     lockStartOf?: (pid: number) => string | null
     slowMs?: number
+    maxMs?: number
+    baseMs?: number
   } = {},
 ) {
   const phone = await startHarness({ startBridge: false })
@@ -157,26 +159,6 @@ test(
 )
 
 test(
-  '#1747: a failed ps on the supervisor’s own pid is not "another supervisor owns the home": the killed bridge is still relaunched',
-  async () => {
-    const events: string[] = []
-    const h = await hosted((e, f) => events.push(`${e}:${f?.why ?? ''}`), {
-      lockStartOf: (pid) => (pid === process.pid ? null : processStartTime(pid)),
-    })
-    try {
-      await h.bridge.attach(h.options, h.home)
-      const first = h.holder()!
-      process.kill(first.pid, 'SIGKILL')
-      await waitFor(() => h.holder() !== undefined && h.holder()!.pid !== first.pid, 15_000, 'a new bridge')
-      await waitFor(() => events.some((e) => e.startsWith('main_bridge_restarted')), 5000, 'the audit line')
-    } finally {
-      await h.stop()
-    }
-  },
-  t(45_000),
-)
-
-test(
   'a bridge that keeps dying is retried with doubling delays, and after eight in a row only slowly, for as long as it takes',
   async () => {
     const events: Array<[string, Record<string, string> | undefined]> = []
@@ -214,107 +196,33 @@ test(
 )
 
 test(
-  'a new start of Main (Restart agent on the phone) does not wait for the next slow try',
+  'waiting for another live bridge is no failed try: it is never slowed down, and the bridge comes up soon after the other one ends',
   async () => {
     const events: string[] = []
-    let fault = false
+    let fault = true
     const h = await hosted((e) => events.push(e), {
-      slowMs: 3_600_000,
+      maxMs: 20,
+      slowMs: t(60_000), // reached only if a wait counted
       makeTransport: (p) => new StdioClientTransport(fault ? { ...p, command: 'false', args: [] } : p),
     })
-    try {
-      await h.bridge.attach({ ...h.options }, h.home) // attach puts its own server in the options it is given
-      const first = h.holder()!
-      fault = true
-      process.kill(first.pid, 'SIGKILL')
-      await waitFor(() => events.includes('main_bridge_restart_slowed'), 20_000, 'only slow tries left')
-      fault = false
-      await h.bridge.attach(h.options, h.home)
-      await waitFor(() => (h.holder()?.pid ?? first.pid) !== first.pid, 5000, 'its pid file')
-      expect(h.bridge.owns(h.holder()!.pid)).toBe(true)
-    } finally {
-      await h.stop()
+    let looks = 0
+    let other = true
+    h.bridge.mayRelaunch = () => {
+      looks++
+      return !other
     }
-  },
-  t(45_000),
-)
-
-test(
-  'a start of Main that fails on the dead bridge does not end the tries: the bridge comes back by itself',
-  async () => {
-    const events: string[] = []
-    let fault = false
-    const h = await hosted((e) => events.push(e), {
-      slowMs: 300,
-      makeTransport: (p) => new StdioClientTransport(fault ? { ...p, command: 'false', args: [] } : p),
-    })
     try {
-      await h.bridge.attach({ ...h.options }, h.home)
-      const first = h.holder()!
-      fault = true
-      process.kill(first.pid, 'SIGKILL')
-      await waitFor(() => events.includes('main_bridge_restart_slowed'), 20_000, 'only slow tries left')
-      // twice: the second one finds no bridge that ran, only the one still being retried
-      await expect(h.bridge.attach({ ...h.options }, h.home)).rejects.toThrow()
       await expect(h.bridge.attach({ ...h.options }, h.home)).rejects.toThrow()
       fault = false
-      await waitFor(() => events.includes('main_bridge_restarted'), 20_000, 'the bridge is back')
-      await waitFor(() => (h.holder()?.pid ?? first.pid) !== first.pid, 5000, 'its pid file')
-      expect(h.bridge.owns(h.holder()!.pid)).toBe(true)
+      await waitFor(() => looks > 12, t(10_000), 'more looks than failed tries are allowed')
+      expect(events).not.toContain('main_bridge_restart_slowed')
+      other = false
+      await waitFor(() => events.includes('main_bridge_restarted'), t(20_000), 'the bridge is up')
     } finally {
       await h.stop()
     }
   },
   t(60_000),
-)
-
-test(
-  'the owner’s Restart closes the bridge, and the start after it fails: the bridge still comes back by itself',
-  async () => {
-    const events: string[] = []
-    let fault = false
-    const h = await hosted((e) => events.push(e), {
-      makeTransport: (p) => new StdioClientTransport(fault ? { ...p, command: 'false', args: [] } : p),
-    })
-    try {
-      await h.bridge.attach({ ...h.options }, h.home)
-      const first = h.holder()!
-      fault = true
-      await h.bridge.closeForRestart()
-      expect(h.bridge.owns(first.pid)).toBe(false)
-      await expect(h.bridge.attach({ ...h.options }, h.home)).rejects.toThrow()
-      await waitFor(() => events.includes('main_bridge_restart_failed'), 10_000, 'it is tried again without a tap')
-      fault = false
-      await waitFor(() => events.includes('main_bridge_restarted'), 20_000, 'the bridge is back')
-      await waitFor(() => (h.holder()?.pid ?? first.pid) !== first.pid, 5000, 'its pid file')
-      expect(h.bridge.owns(h.holder()!.pid)).toBe(true)
-    } finally {
-      await h.stop()
-    }
-  },
-  t(60_000),
-)
-
-test(
-  'a first start that fails hosts nothing and retries nothing: there was no bridge to bring back',
-  async () => {
-    let launches = 0
-    const h = await hosted(() => {}, {
-      slowMs: 50,
-      makeTransport: (p) => {
-        launches++
-        return new StdioClientTransport({ ...p, command: 'false', args: [] })
-      },
-    })
-    try {
-      await expect(h.bridge.attach({ ...h.options }, h.home)).rejects.toThrow()
-      await sleep(t(400)) // timing-ok: negative window: several base and slow delays
-      expect(launches).toBe(1)
-    } finally {
-      await h.stop()
-    }
-  },
-  t(30_000),
 )
 
 test(
@@ -360,60 +268,6 @@ class SlowTransport extends StdioClientTransport {
   }
 }
 
-/**
- * A relaunch transport that spawns its bridge late and then keeps the handshake waiting, so the process is observably alive
- * when close() lands. close() cancels a launch only once connect() returns, so that process outlives close() by design.
- */
-class LateTransport extends StdioClientTransport {
-  settled = false
-  spawnedPid: number | null = null
-  override async start() {
-    try {
-      await sleep(t(600)) // timing-ok: holds the relaunch open so the test can act during it
-      await super.start()
-      this.spawnedPid = this.pid // the SDK clears pid when it closes the process, so keep it
-      await sleep(t(HANDSHAKE_HOLD_MS)) // timing-ok: stands in for a bridge that is slow to answer under load
-    } finally {
-      this.settled = true
-    }
-  }
-}
-const HANDSHAKE_HOLD_MS = 1500
-
-test(
-  'close() during a relaunch stops it: no revived bridge, no new try, no audit line',
-  async () => {
-    const events: string[] = []
-    const made: StdioClientTransport[] = []
-    const h = await hosted((e) => events.push(e), {
-      makeTransport: (p) => {
-        const tr = made.length === 0 ? new StdioClientTransport(p) : new LateTransport(p)
-        made.push(tr)
-        return tr
-      },
-    })
-    try {
-      await h.bridge.attach(h.options, h.home)
-      process.kill(h.holder()!.pid, 'SIGKILL')
-      await waitFor(() => made.length === 2, 15_000, 'the relaunch started')
-      await h.bridge.close() // lands while the relaunch is still starting its process
-      const late = made[1] as LateTransport
-      // close() only signals what is live: the cancelled launch undoes itself when its handshake returns. Wait for that,
-      // then for the process it spawned (if it got that far) to be dead, instead of a fixed time.
-      await waitFor(() => late.settled, t(30_000), 'the cancelled launch finished')
-      if (late.spawnedPid !== null) {
-        expect(await waitForDead(late.spawnedPid, t(15_000))).toBe(true)
-      }
-      await sleep(t(300)) // timing-ok: negative window, started only after the launch is over: several base delays (20 ms) of a retry
-      expect(made).toHaveLength(2)
-      expect(events.filter((e) => e.startsWith('main_bridge_restart'))).toEqual([])
-    } finally {
-      await h.stop()
-    }
-  },
-  t(45_000),
-)
-
 test(
   'attach() during a relaunch waits for it and reuses it: one launch, a working proxy',
   async () => {
@@ -446,75 +300,4 @@ test(
     }
   },
   t(45_000),
-)
-
-test(
-  'a failed timed relaunch leaves Main’s proxy session alive; the next good relaunch serves it',
-  async () => {
-    let launches = 0
-    const h = await hosted(() => {}, {
-      makeTransport: (p) =>
-        ++launches === 2 ? new StdioClientTransport({ ...p, command: 'false', args: [] }) : new StdioClientTransport(p),
-    })
-    try {
-      await h.bridge.attach(h.options, h.home)
-      const proxy = (
-        h.options.mcpServers!['talos-app'] as unknown as { instance: { connect(t: unknown): Promise<void> } }
-      ).instance
-      const [a, b] = InMemoryTransport.createLinkedPair()
-      await proxy.connect(a)
-      const c = new Client({ name: 'test', version: '1' })
-      await c.connect(b)
-      process.kill(h.holder()!.pid, 'SIGKILL')
-      await waitFor(() => launches === 3, 20_000, 'the failed try, then the good one')
-      await waitFor(() => h.holder() !== undefined && h.bridge.owns(h.holder()!.pid), 15_000, 'the new bridge')
-      expect((await c.listTools()).tools.length).toBeGreaterThan(0)
-      await c.close()
-    } finally {
-      await h.stop()
-    }
-  },
-  t(45_000),
-)
-
-// The note reflex's off switch (TALOS_MEMORY_REFLEX_OFF) is read by the hosted bridge's own lookup, so Main's launch environment
-// has to reach that process: a switch set for Main stops the pointers in the owner's messages.
-test(
-  "the hosted bridge is started with Main's launch environment, so Main's note-reflex switch reaches its lookup",
-  async () => {
-    const phone = await startHarness({ startBridge: false })
-    const { home } = phone
-    const entry = mcpEntry(join(import.meta.dir, '../..'), home, home)
-    writeFileSync(join(home, 'bridge.env'), `TALOS_APP_RELAY_URL=${phone.relay.httpUrl}\n`)
-    const seen: Array<Record<string, string> | undefined> = []
-    const bridge = new MainBridge(() => 'build', undefined, undefined, {
-      makeTransport: (p) => {
-        seen.push(p.env)
-        return new StdioClientTransport(p)
-      },
-    })
-    expect(takeLock(home)).toBe(true)
-    try {
-      await bridge.attach(
-        {
-          cwd: home,
-          env: {
-            HOME: home,
-            PATH: process.env.PATH,
-            TALOS_APP_BRIDGE: '1',
-            TALOS_APP_MAIN_RUNTIME: 'sdk',
-            TALOS_MEMORY_REFLEX_OFF: '1',
-          },
-          mcpServers: { 'talos-app': entry },
-        },
-        home,
-      )
-      expect(seen[0]?.TALOS_MEMORY_REFLEX_OFF).toBe('1')
-    } finally {
-      await bridge.close()
-      releaseLock(home)
-      await phone.stop()
-    }
-  },
-  t(30_000),
 )

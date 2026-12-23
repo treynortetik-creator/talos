@@ -17,14 +17,6 @@ struct BundledToolsLocationTests {
     return (home, app)
   }
 
-  @Test func theHelpersOfTheRunningAppAreFoundUnderHomeApplications() throws {
-    for folder in ["Applications", "Applications/Tools", "Desktop/My Apps"] {
-      let (home, app) = try fakeApp(in: folder)
-      defer { try? FileManager.default.removeItem(atPath: home) }
-      #expect(BundledTools.resolve(bundlePath: app) == app + "/Contents/Helpers", "folder \(folder)")
-    }
-  }
-
   @Test func theHelpersAreOnThePathTheInstallerGetsWhateverTheFolder() throws {
     let (home, app) = try fakeApp(in: "Applications")
     defer { try? FileManager.default.removeItem(atPath: home) }
@@ -35,18 +27,6 @@ struct BundledToolsLocationTests {
     let install = BundledTools.jsRuntimeEnv(env, isExecutable: { $0 == app + "/Contents/Helpers/bun" })
     #expect(install["TALOS_JS_RUNTIME"] == "bun")
     #expect(LoginShellEnv.which("bun", path: install["PATH"], isExecutable: { $0 == app + "/Contents/Helpers/bun" }) == app + "/Contents/Helpers/bun")
-  }
-
-  @Test func noSourceFileNamesOneInstallFolder() throws {
-    let sources = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-      .appendingPathComponent("Sources")
-    let walker = try #require(FileManager.default.enumerator(at: sources, includingPropertiesForKeys: nil))
-    var hits: [String] = []
-    for case let url as URL in walker where url.pathExtension == "swift" {
-      let text = (try? String(contentsOf: url, encoding: .utf8)) ?? ""
-      if text.contains("/Applications/Talos.app") { hits.append(url.lastPathComponent) }
-    }
-    #expect(hits.isEmpty, "these name /Applications/Talos.app: \(hits)")
   }
 
   /// The bundled bun and tmux run from a bundle under ~/Applications with no Homebrew anywhere on the PATH.

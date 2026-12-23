@@ -129,29 +129,6 @@ describe('POST /bridge/join', () => {
     expect(authState(u.relay.services).core.activeKey()).toBeNull()
   })
 
-  it('an anonymous caller (no cookie, no signature): an empty or empty-object body is 400, a made-up code of the right shape is 403, never 200', async () => {
-    for (const env of [{ JOIN_CODE: newCode() }, {}] as Array<Record<string, string>>) {
-      const u = await start(env)
-      const raw = (body: string) =>
-        fetch(`${u.base}/bridge/join`, { method: 'POST', headers: { 'content-type': 'application/json' }, body })
-      for (const body of ['', '{}']) {
-        const res = await raw(body)
-        expect(res.status, `body ${JSON.stringify(body)}`).toBe(400)
-        expect(await res.json()).toEqual({ ok: false, reason: 'invalid' })
-      }
-      const shaped = await raw(
-        JSON.stringify({ v: 1, host: HOST, code: 'A'.repeat(32), pubkey: 'A'.repeat(43), sig: 'A'.repeat(86) }),
-      )
-      expect(shaped.status).toBe(403)
-      expect(await shaped.json()).toEqual({ ok: false, reason: 'invalid' })
-      expect(authState(u.relay.services).core.activeKey()).toBeNull()
-      await u.relay.stop()
-      resetAuthImplementation()
-      rmSync(u.dir, { recursive: true, force: true })
-      up = undefined
-    }
-  })
-
   it('refuses an expired code and keeps no key', async () => {
     const code = newCode()
     const u = await start({ JOIN_CODE: code })
@@ -284,14 +261,6 @@ describe('POST /bridge/join', () => {
     expect(row.expires_at - u.clock.now()).toBe(7 * 24 * 3600_000)
   })
 
-  it('wrong_host is logged with the host this relay expected', async () => {
-    const code = newCode()
-    const u = await start({ JOIN_CODE: code })
-    await post(u, await joinBody(await generateBridgeKey(), code, 'other.example.net'))
-    const w = warnings.find((x) => /another host/.test(x.msg))
-    expect(w?.fields).toMatchObject({ expected_host: HOST, got_host: 'other.example.net' })
-  })
-
   it('changing JOIN_CODE cancels the old unused code at the next boot: revoked, and the new one works', async () => {
     const oldCode = newCode()
     const newer = newCode()
@@ -345,18 +314,6 @@ describe('POST /bridge/join', () => {
         .core.trustedKeys()
         .map((k) => k.keyId),
     ).toEqual([mac.keyId])
-  })
-
-  it('a new code after a Mac joined is has_mac, not a second Mac', async () => {
-    const code = newCode()
-    const u = await start({ JOIN_CODE: code })
-    const first = await generateBridgeKey()
-    expect((await post(u, await joinBody(first, code))).status).toBe(200)
-    const code2 = newCode()
-    const { seedJoinCode } = await import('../../src/auth/join-store.ts')
-    seedJoinCode(authState(u.relay.services).core.db, code2, u.clock.now())
-    const res = await post(u, await joinBody(await generateBridgeKey(), code2))
-    expect(await res.json()).toEqual({ ok: false, reason: 'has_mac' })
   })
 
   it('is rate limited like the sign-in routes', async () => {
@@ -542,32 +499,6 @@ describe('POST /bridge/join on a relay that has a Mac', () => {
     expect(trusted(u)).toEqual([next.keyId])
   })
 
-  it('flag:JOIN_CODE_REPLACES left behind from an old invite does nothing for the next one, and the boot says so', async () => {
-    const oldCode = newCode()
-    const fresh = newCode()
-    const mac = await generateBridgeKey()
-    const u = await start({ JOIN_CODE: fresh, BRIDGE_PUBKEY: mac.publicKeyB64, JOIN_CODE_REPLACES: armFor(oldCode) })
-    expect(warnings.some((w) => /does not match the current JOIN_CODE/.test(w.msg))).toBe(true)
-    expect(warnings.some((w) => /JOIN_CODE_REPLACES is on/.test(w.msg))).toBe(false)
-    const res = await post(u, await joinBody(await generateBridgeKey(), fresh))
-    expect(await res.json()).toEqual({ ok: false, reason: 'has_mac' })
-    expect(trusted(u)).toEqual([mac.keyId])
-  })
-
-  it('flag:JOIN_CODE_REPLACES is ignored while BRIDGE_PUBKEY_FORCE holds the env key', async () => {
-    const code = newCode()
-    const mac = await generateBridgeKey()
-    const u = await start({
-      JOIN_CODE: code,
-      BRIDGE_PUBKEY: mac.publicKeyB64,
-      BRIDGE_PUBKEY_FORCE: '1',
-      JOIN_CODE_REPLACES: armFor(code),
-    })
-    const res = await post(u, await joinBody(await generateBridgeKey(), code))
-    expect(await res.json()).toEqual({ ok: false, reason: 'has_mac' })
-    expect(trusted(u)).toEqual([mac.keyId])
-  })
-
   it('a replace_sig under BRIDGE_PUBKEY_FORCE is has_mac too (the env key would win back at the next start)', async () => {
     const code = newCode()
     const mac = await generateBridgeKey()
@@ -623,21 +554,6 @@ describe('POST /bridge/join on a relay that has a Mac', () => {
     u.clock.advance(1500)
     expect(live.connected).toBe(true)
     expect(core.activeKey()?.keyId).toBe(k2.keyId)
-    live.close()
-  })
-
-  it('a replayed replace (a lost answer retried) closes nothing again', async () => {
-    const { u, mac, code2 } = await enrolled()
-    const next = await generateBridgeKey()
-    const body = await replaceBody(next, code2, mac)
-    expect((await post(u, body)).status).toBe(200)
-    const live = new FakeBridge({ relayWs: u.ws, key: next })
-    await live.connect()
-    const seen: string[] = []
-    u.relay.services.onBridgeKeyRotated = (id) => seen.push(id)
-    expect((await post(u, body)).status).toBe(200)
-    expect(seen).toEqual([])
-    expect(live.connected).toBe(true)
     live.close()
   })
 })

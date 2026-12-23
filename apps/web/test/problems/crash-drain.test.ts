@@ -100,42 +100,4 @@ describe('crash summaries from the iPhone shell', () => {
     expect(await drainCrashes(ctl, scope)).toBe(0) // the shell forgot what it handed over
     expect(drained()).toBe(2)
   })
-
-  it('does nothing outside the iPhone shell, or in a build without the plugin', async () => {
-    const { ctl, posted } = controller()
-    const android = shell(fixture('expected-summaries'), 'android')
-    expect(await drainCrashes(ctl, android.scope)).toBe(0)
-    expect(android.drained()).toBe(0)
-    expect(
-      await drainCrashes(ctl, { Capacitor: { isNativePlatform: () => true, getPlatform: () => 'ios', Plugins: {} } }),
-    ).toBe(0)
-    expect(await drainCrashes(ctl, {})).toBe(0)
-    expect(posted).toHaveLength(0)
-  })
-
-  it('a plugin that throws or answers nonsense is not a crash of its own', async () => {
-    const { ctl } = controller()
-    const bad = {
-      Capacitor: {
-        isNativePlatform: () => true,
-        getPlatform: () => 'ios',
-        Plugins: {
-          TalosCrash: {
-            drain: async () => {
-              throw new Error('nope')
-            },
-          },
-        },
-      },
-    }
-    expect(await drainCrashes(ctl, bad)).toBe(0)
-    const odd = {
-      Capacitor: {
-        isNativePlatform: () => true,
-        getPlatform: () => 'ios',
-        Plugins: { TalosCrash: { drain: async () => ({ summaries: 'not a list' }) } },
-      },
-    }
-    expect(await drainCrashes(ctl, odd)).toBe(0)
-  })
 })

@@ -51,7 +51,7 @@ export function createVoice(ctx: BridgeContext, opts: VoiceOptions = {}) {
       rendererCmd: () => local.rendererCmd(),
       timeoutS: LOCAL_TIMEOUT_S,
     },
-    say: (t, o, ms) => sayToWav(t, o, ms),
+    say: (t, o, ms, signal) => sayToWav(t, o, ms, undefined, signal),
     mac,
     warmCommand,
     warmLocal,

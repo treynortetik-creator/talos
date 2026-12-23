@@ -5,7 +5,7 @@
 // and the iPhone shell opens relay /media/ URLs in its system preview, which has Share.
 
 import * as DialogPrimitive from '@radix-ui/react-dialog'
-import type { AttachmentRefT } from '@talos-app/protocol'
+import { type AttachmentRefT, RELAY_STORAGE_LOW } from '@talos-app/protocol'
 import { useEffect, useRef } from 'react'
 import { IconClose } from '../../ui/icons.tsx'
 import { useMediaSrc } from './media.ts'
@@ -78,7 +78,7 @@ export function ImageViewer({ att, onClose }: { att: AttachmentRefT | null; onCl
 }
 
 function ZoomStage({ att, onClose }: { att: AttachmentRefT; onClose: () => void }) {
-  const { src, onError, state, retry } = useMediaSrc(att)
+  const { src, onError, state, relayFull, retry } = useMediaSrc(att)
   const stageRef = useRef<HTMLDivElement>(null)
   const imgRef = useRef<HTMLImageElement>(null)
   const tf = useRef<Transform>(FIT)
@@ -280,7 +280,9 @@ function ZoomStage({ att, onClose }: { att: AttachmentRefT; onClose: () => void 
           <p>
             {state === 'unopened'
               ? "Couldn't open this image here. Try again, or open it on another device."
-              : "Couldn't load this image. Your Mac may be asleep, or the file is no longer there."}
+              : relayFull
+                ? `Couldn't load this image. ${RELAY_STORAGE_LOW.message}`
+                : "Couldn't load this image. Your Mac may be asleep, or the file is no longer there."}
           </p>
           <button
             type="button"

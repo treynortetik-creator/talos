@@ -56,14 +56,6 @@ struct WorkerUpdateStaleHoldTests {
     }
   }
 
-  @Test func aFiveMinuteDraftDoesNotFallThrough() throws {
-    try Self.make { c in
-      c.passMinutes(5)
-      #expect(c.look() == [Self.hold])
-      #expect(c.fellThrough().isEmpty)
-    }
-  }
-
   @Test func aChangedPaneStartsTheThirtyMinutesAgain() throws {
     try Self.make { c in
       c.passMinutes(25)
@@ -153,26 +145,4 @@ struct WorkerUpdateStaleHoldTests {
     }
   }
 
-  @Test func aPlainBusyReadOnAnUnchangedPaneStillFallsThrough() throws {
-    try Self.make { c in
-      try c.show(try SuggestionScreen.escaped())  // no draft now: the grey suggestion
-      #expect(c.r.wait(10) { c.m.queue.sync { c.m.rt["trip"]?.draftSince == nil } }, "the draft is gone")
-      // output "just now" for the length of one look only (inside one turn of the queue): left on, the manager's own tick would take the
-      // session for a busy one, and this look is about a live session whose pane read busy
-      let flag = c.r.root + "/freshactivity"
-      let quietLook = { () -> Bool in
-        c.m.queue.sync {
-          FileManager.default.createFile(atPath: flag, contents: nil)
-          defer { try? FileManager.default.removeItem(atPath: flag) }
-          return c.m.updateQuiet("trip", staleAfter: Self.limit)
-        }
-      }
-      #expect(!quietLook(), "output just now: busy")
-      c.passMinutes(31)
-      // the manager's own tick read the pane's real output time since: it must have seen the session quiet again before the next look
-      #expect(c.r.wait(10) { c.m.queue.sync { c.m.rt["trip"]?.entry.state == "live" } }, "\(c.r.why("trip"))")
-      #expect(quietLook(), "a busy read on a pane that no longer changes goes stale")
-      #expect((c.fellThrough().first ?? "").contains("why=busy"), "\(c.fellThrough())")
-    }
-  }
 }

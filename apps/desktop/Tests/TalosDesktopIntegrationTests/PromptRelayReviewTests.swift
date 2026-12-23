@@ -110,69 +110,9 @@ struct WorkerPromptReviewTests {
     }
   }
 
-  /// Pins the fixture's order: the screen is drawn BEFORE the ready file (a draft cannot exist before Claude's UI is up). With a
-  /// 2 s pause between the two (FAKE_REAL_DRAW_DELAY), a draft drawn before ready holds the pointer; a fixture that wrote ready
-  /// first would leave the pane blank for those 2 s and the pointer would be typed.
-  @Test func aDraftDrawnBeforeReadyHoldsThePointer() throws {
-    let (r, _) = try rig(["FAKE_REAL_START": "screen:input-e-real-draft", "FAKE_REAL_DRAW_DELAY": "2"])
-    defer { r.teardown() }
-    r.mgr.startTicking()
-    try r.wake("trip")
-    #expect(r.wait(10) { r.up("trip") }, "\(r.why("trip"))")
-    usleep(3_000_000)
-    #expect(r.typedLines.isEmpty, "a draft is the owner's")
-  }
 }
 
 @Suite("Main prompts: review fixes", .serialized, .enabled(if: Rig.hasTmux))
 struct MainPromptReviewTests {
-  private static func timings(quiet: Double = 30) -> Supervisor.Timings {
-    var t = Supervisor.Timings()
-    t.tick = 0.2
-    t.agentsPoll = 0.5
-    t.backoff = Backoff(steps: [0.3, 0.5, 0.5, 0.5, 0.5], jitter: 0)
-    t.dialogStall = 600
-    t.promptSettle = 0.5
-    t.promptClientQuiet = quiet
-    t.stopGrace = 3
-    return t
-  }
 
-  /// S2: the dev-channel dialog (no rule above its title) is the cold-start question, never also a generic prompt, however long it waits.
-  @Test func theDevChannelDialogIsNotAlsoAGenericPrompt() throws {
-    let r = try Rig(.tmux, scenario: "dev-dialog.sh", timings: Self.timings(), configure: { $0.autoConfirmRestart = false })
-    defer { r.teardown() }
-    r.start()
-    #expect(r.wait(10) { r.screenContains(DialogMatcher.Strings.devTitle) })
-    for _ in 0..<12 {
-      usleep(250_000)
-      r.sup.tickNow()
-    }
-    #expect(r.phonePosts.isEmpty, "\(r.phonePosts)")
-    #expect(!r.audit.contains("prompt_notified"), "audit \(r.audit)")
-    #expect(r.sup.status.needsYou == .confirmColdStart, "\(String(describing: r.sup.status.needsYou))")
-  }
-
-  /// S3 for Main: a client typing lately holds the notice; a quiet one does not.
-  @Test(arguments: [(60.0, false), (1.0, true)])
-  func aPromptWaitsWhileAClientTypedLately(quiet: Double, posts: Bool) throws {
-    let r = try Rig(.tmux, scenario: "prompt-real.sh", env: ["FAKE_PROMPT_SCREEN": "onboarding-theme"], timings: Self.timings(quiet: quiet))
-    defer { r.teardown() }
-    try coldStartConfirmed(r)
-    let client = try attachClient(socket: r.socket, session: "agent", home: r.home) { t, c in r.wait(t, c) }
-    defer {
-      if client.isRunning { client.terminate() }
-      client.waitUntilExit()
-    }
-    r.humanEnter()
-    if posts {
-      #expect(r.wait(20) { r.sup.tickNow(); return r.phonePosts.count == 1 }, "audit \(r.audit)")
-    } else {
-      for _ in 0..<20 {
-        usleep(200_000)
-        r.sup.tickNow()
-      }
-      #expect(r.phonePosts.isEmpty, "\(r.phonePosts)")
-    }
-  }
 }

@@ -6,8 +6,9 @@ import { useTalos } from '../../lib/client.ts'
 import { cn } from '../../ui/cn.ts'
 import { Mascot } from '../../ui/Mascot.tsx'
 import { useNow } from '../cards/util.ts'
+import { useAgentName } from '../threads/useThreads.ts'
 import { whenOnBoth } from './clocks.ts'
-import { type RowStatus, rowStatus, type Tone, timeOnDay, whenLabel, zoneSuffix } from './logic.ts'
+import { type JobStatus, jobStatus, type RowStatus, type Tone, timeOnDay, whenLabel, zoneSuffix } from './logic.ts'
 import { deviceZone } from './zones.ts'
 
 export const TONE: Record<Tone, string> = {
@@ -27,6 +28,7 @@ export const CAPS = 'text-xs font-semibold uppercase tracking-[var(--tracking-ca
 export function useSchedTime(health: SchedulerHealthT | null) {
   const ownerTz = useTalos((s) => s.config?.timezone)
   const macOnline = useTalos((s) => s.presence.bridge_online)
+  const agent = useAgentName()
   const now = useNow(30_000)
   const hereTz = deviceZone()
   const tz = health?.tz ?? ownerTz ?? 'UTC'
@@ -40,7 +42,7 @@ export function useSchedTime(health: SchedulerHealthT | null) {
     when: (iso: string) => `${whenLabel(iso, now, tz)}${zoneSuffix(iso, tz, hereTz)}`,
     /** A coming run on a job's own page, where there is room for the time on both clocks. */
     whenBoth: (iso: string) => whenOnBoth(iso, now, tz, hereTz),
-    status: (s: ScheduleT): RowStatus => rowStatus(s, { nowMs: now, tz, macOnline, deviceTz: hereTz }),
+    status: (s: ScheduleT): JobStatus => jobStatus(s, health, { nowMs: now, tz, macOnline, deviceTz: hereTz, agent }),
   }
 }
 

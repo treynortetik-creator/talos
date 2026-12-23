@@ -2,12 +2,14 @@
 // the audio is uploaded as media on the relay, and `speak.result` comes back for the same request_id. Refusals (an unpinned
 // device, a revoked one, a replayed frame, another thread's message) get no audio and no text. The voice command is a stub that
 // writes a few bytes; nothing is spoken.
-import { afterEach, describe, expect, test } from 'bun:test'
+import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { type MessageT, newId, newUlid, SpeakRequestFrame, VoiceLocalFrame } from '@talos-app/protocol'
+import { type MessageT, newId, newUlid } from '@talos-app/protocol'
 import { FakeApp, mkFrame, t } from '@talos-app/testkit'
-import { type Harness, sleep, startHarness, waitFor } from './helpers.ts'
+import { expectAnswer, type Harness, sleep, startHarness, waitFor } from './helpers.ts'
+
+setDefaultTimeout(t(50_000))
 
 let h: Harness | undefined
 afterEach(async () => {
@@ -74,7 +76,11 @@ describe('speak.request through the real Bridge', () => {
       type R = { raw: { state: string; media: { media_id: string } } }
       // A slow voice command first answers "working"; the last result is the one that counts.
       const last = () => results(x, f.request_id as string).at(-1) as unknown as R | undefined
-      await waitFor(() => (last()?.raw.state ?? 'working') !== 'working', t(5000), 'speak.result')
+      await x.app.rec.expectFrame('speak.result', (r) => r.request_id === f.request_id && r.state !== 'working', {
+        answerTo: f,
+        direction: 'in',
+        timeoutMs: t(5000),
+      })
       const raw = (last() as R).raw
       expect(raw.state).toBe('ready')
       expect(x.relay.media.has(raw.media.media_id)).toBe(true)
@@ -88,14 +94,14 @@ describe('speak.request through the real Bridge', () => {
       const x = await start({})
       const m = agentMsg(x, 'The report is finished and saved in your notes folder.')
       const f = await askAs(x.app, m)
-      await waitFor(() => results(x, f.request_id as string).length > 0, 15000, 'speak.result')
+      await expectAnswer(x.app, 'speak.result', f, 15000)
       const raw = (results(x, f.request_id as string)[0] as { raw: Record<string, unknown> }).raw
       if (process.platform === 'darwin') {
         expect(raw).toMatchObject({ state: 'ready' })
         expect(raw.media).toBeDefined()
       } else {
         expect(raw).toMatchObject({ state: 'failed', reason: 'no_tts' })
-        expect(String(raw.message)).toContain('TALOS_APP_TTS_CMD')
+        expect(String(raw.message)).toContain('no voice yet. In Talos, open Settings, then Voice')
       }
     },
     t(60_000),
@@ -105,7 +111,7 @@ describe('speak.request through the real Bridge', () => {
     const x = await start()
     const m = agentMsg(x, 'A private note from the plans thread, for plans only.', 'plans')
     const f = await askAs(x.app, { id: m.id, thread_id: 'general' })
-    await waitFor(() => results(x, f.request_id as string).length > 0, 5000, 'speak.result')
+    await expectAnswer(x.app, 'speak.result', f)
     const raw = (results(x, f.request_id as string)[0] as { raw: Record<string, unknown> }).raw
     expect(raw).toMatchObject({ state: 'failed', reason: 'not_found' })
     expect(x.relay.media.size).toBe(0)
@@ -124,7 +130,7 @@ describe('speak.request through the real Bridge', () => {
     })
     const bytes = JSON.stringify(f)
     x.app.sendRaw(bytes)
-    await waitFor(() => results(x, f.request_id as string).length > 0, 5000, 'first answer')
+    await expectAnswer(x.app, 'speak.result', f)
     x.app.sendRaw(bytes)
     await waitFor(() => errors(x, f.id as string).length > 0, 5000, 'replay refused')
     expect(results(x, f.request_id as string)).toHaveLength(1)
@@ -148,39 +154,4 @@ describe('speak.request through the real Bridge', () => {
     expect(results(x, k.request_id as string)).toHaveLength(0)
     expect(x.relay.media.size).toBe(before)
   })
-})
-
-test('a fresh read after an engine change uses the newly selected engine', async () => {
-  h = await startHarness({
-    env: { TALOS_APP_TTS_CMD: TTS },
-    bridge: {
-      voice: { mac: true },
-      speak: {
-        synth: async (_env, paths, _text, id, _warm, route) => {
-          const file = join(paths.media, `tts-${id}.wav`)
-          writeFileSync(file, route!.steps()[0]!.kind)
-          return { ok: true, path: file, ext: 'wav', mime: 'audio/wav' }
-        },
-      },
-    },
-  })
-  const x = h
-  const msg = agentMsg(x, 'Read this message in the selected voice.')
-  const read = async () => {
-    const frame = await x.app.sign({
-      ...mkFrame('speak.request'),
-      request_id: newUlid(),
-      message_id: msg.id,
-      thread_id: msg.thread_id,
-      fresh: true,
-    })
-    const reply = await x.bridge.ctx.speak!.request(SpeakRequestFrame.parse(frame))
-    expect(reply.state).toBe('ready')
-    return x.relay.media.get(reply.media!.media_id)?.bytes.toString()
-  }
-  expect(await read()).toBe('command')
-  const change = await x.app.sign({ ...mkFrame('voice.local'), request_id: newUlid(), action: 'set', engine: 'local' })
-  const saved = await x.bridge.ctx.voiceLocal!.request(VoiceLocalFrame.parse(change))
-  expect(saved.using).toBe('say')
-  expect(await read()).toBe('say')
 })

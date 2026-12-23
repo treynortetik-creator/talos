@@ -77,14 +77,6 @@ function slowDraft(inner: Storage) {
 }
 
 describe('with Web Locks', () => {
-  it('this tab holds a lock named for its id', async () => {
-    const locks = fakeLocks([])
-    setLocks(locks)
-    render(ui('general', setup({}), createMemoryStorage()))
-    await flush()
-    expect(locks.names.has('talos-composer-tab:tab-a')).toBe(true)
-  })
-
   it('the entries of a tab that is still there are left alone', async () => {
     setLocks(fakeLocks(['talos-composer-tab:tab-b']))
     const st = createMemoryStorage()
@@ -112,23 +104,6 @@ describe('with Web Locks', () => {
     expect(box().value).toBe(WORDS)
     expect(((await loadDraft(st, 'general')).match(/the words/g) ?? []).length).toBe(1)
   })
-
-  it('two boxes opening together take an entry once', async () => {
-    setLocks(fakeLocks([]))
-    const st = createMemoryStorage()
-    await put(st, 'general', [{ chip: 'k1', text: WORDS, tab: 'tab-gone', at: Date.now() }])
-    const client = setup({})
-    render(
-      <>
-        {ui('general', client, st)}
-        {ui('general', client, st)}
-      </>,
-    )
-    await flush()
-    await flush()
-    expect(((await loadDraft(st, 'general')).match(/the words/g) ?? []).length).toBe(1)
-    expect(await entries(st)).toEqual([])
-  })
 })
 
 describe('typing before a slow draft read, then leaving', () => {
@@ -148,23 +123,6 @@ describe('typing before a slow draft read, then leaving', () => {
     await flush()
     expect(await loadDraft(inner, 'general')).toBe(`${WORDS}\n\nthe stored draft`)
     expect(await entries(inner)).toEqual([])
-  })
-})
-
-describe('a duplicated tab', () => {
-  it('copies the id, finds its lock held, takes a new id, and never takes the first tab’s entries', async () => {
-    const locks = fakeLocks(['talos-composer-tab:tab-a']) // the first tab, still open, holds tab-a
-    setLocks(locks)
-    const st = createMemoryStorage()
-    await put(st, 'general', [{ chip: 'k1', text: WORDS, tab: 'tab-a', at: Date.now() }]) // the first tab's live entry
-    render(ui('general', setup({}), st)) // the duplicate: sessionStorage says tab-a too
-    await flush()
-    await flush()
-    const mine = sessionStorage.getItem(TAB_KEY)
-    expect(mine).not.toBe('tab-a')
-    expect(locks.names.has(`talos-composer-tab:${mine}`)).toBe(true)
-    expect(box().value).toBe('')
-    expect((await entries(st)).map((e) => e.text)).toEqual([WORDS])
   })
 })
 

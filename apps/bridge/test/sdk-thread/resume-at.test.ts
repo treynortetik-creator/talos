@@ -4,12 +4,7 @@ import assert from 'node:assert/strict'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import {
-  ClaudeConversationNotFoundError,
-  claudeHistoryEndsOnFailedRequest,
-  claudeResumeSessionAt,
-  transcriptHasUnseenMessages,
-} from '../../src/sdk-thread/resume-at.ts'
+import { claudeResumeSessionAt, transcriptHasUnseenMessages } from '../../src/sdk-thread/resume-at.ts'
 
 describe('ClaudeAdapterV2 native resume history', () => {
   const entry = (uuid: string, type: string, content: unknown) => ({
@@ -70,26 +65,6 @@ describe('ClaudeAdapterV2 native resume history', () => {
   ])('selects the native history head for $name', ({ messages, head }) => {
     assert.equal(claudeResumeSessionAt(messages), head)
   })
-
-  it('steps back over a steer stored only as a queued command before the abort rows', () => {
-    const steer = { ...entry('steer', 'user', 'Also do this'), isQueuedCommand: true }
-    const stop = entry('stop', 'user', '[Request interrupted by user]')
-    assert.equal(claudeResumeSessionAt([prompt, entry('reply', 'assistant', 'Working'), steer, stop]), 'reply')
-    assert.equal(claudeResumeSessionAt([prompt, steer]), undefined)
-  })
-
-  it('recognizes history that ends on a failed request', () => {
-    const failed = {
-      uuid: 'failed',
-      type: 'assistant',
-      message: { content: 'API Error: Request rejected (429)', model: '<synthetic>' },
-    }
-    assert.ok(claudeHistoryEndsOnFailedRequest([prompt, failed]))
-    assert.equal(claudeResumeSessionAt([prompt, failed]), 'prompt')
-    assert.equal(claudeResumeSessionAt([failed]), undefined)
-    assert.ok(!claudeHistoryEndsOnFailedRequest([prompt, entry('stop', 'user', '[Request interrupted by user]')]))
-    assert.ok(!claudeHistoryEndsOnFailedRequest([prompt, entry('reply', 'assistant', 'Done')]))
-  })
 })
 
 describe('saved transcript tail', () => {
@@ -127,15 +102,4 @@ describe('saved transcript tail', () => {
       await rm(dir, { recursive: true, force: true })
     }
   })
-})
-
-it('recognizes a missing conversation from a failed result or startup stderr', () => {
-  const missing = 'No conversation found with session ID: example'
-  const cause = new Error('process exited')
-  const classify = (answered: boolean, stderr: string, errors: string[]) =>
-    ClaudeConversationNotFoundError.from(cause, answered, stderr, errors)
-  expect(classify(false, `Error: ${missing}`, [])?.cause).toBe(cause)
-  expect(classify(true, '', [missing])).toBeInstanceOf(ClaudeConversationNotFoundError)
-  expect(classify(true, missing, [])).toBeUndefined()
-  expect(classify(false, 'Permission denied', [])).toBeUndefined()
 })

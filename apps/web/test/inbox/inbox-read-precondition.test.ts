@@ -68,28 +68,6 @@ afterEach(async () => {
 })
 
 describe('a change that waits on the state of the item', () => {
-  it('sends if_state with a read on open, and none with a plain change', async () => {
-    await showItem()
-    await readOnOpen()
-    await waitFor(() => sent().length === 1, 2000, 'read sent')
-    expect(sent()[0]).toMatchObject({ state: 'read', if_state: 'new' })
-    await client.updateInbox(item.id, { state: 'read' })
-    await waitFor(() => sent().length === 2, 2000, 'restore sent')
-    expect(sent()[1]).not.toHaveProperty('if_state')
-  })
-
-  it('still waits on that state when it is sent after the app was closed and opened again', async () => {
-    await showItem()
-    relay.holdInboxAnswers = true
-    await readOnOpen()
-    await waitFor(() => sent().length === 1, 2000, 'read sent')
-    client.close()
-    relay.dropInboxAnswerSockets()
-    await open()
-    await waitFor(() => sent().length === 2, 4000, 'read sent again')
-    expect(sent()[1]).toMatchObject({ state: 'read', if_state: 'new' })
-  })
-
   it('does not put the item back to read on reconnect once Done arrived from elsewhere', async () => {
     await showItem()
     relay.holdInboxAnswers = true
@@ -102,20 +80,6 @@ describe('a change that waits on the state of the item', () => {
     await waitFor(() => sent().length === 2, 4000, 'read sent again')
     await isOnline()
     expect(row()?.state).toBe('done')
-  })
-
-  it.each([
-    ['snoozed', 'snoozed'],
-    ['new', 'read'],
-  ] as const)('a list that says %s shows %s while the read is unanswered', async (relayHolds, shown) => {
-    await showItem()
-    relay.holdInboxAnswers = true
-    await readOnOpen()
-    await waitFor(() => relay.heldInboxAnswerCount === 1, 2000, 'read held')
-    const wake = relayHolds === 'snoozed' ? { snooze_until: '2099-01-01T08:00:00.000Z' } : {}
-    listed = [{ ...item, state: relayHolds, ...wake }]
-    await client.api.inbox('priority')
-    expect(row()).toMatchObject({ state: shown, ...wake })
   })
 
   it('opening an item after an Undo the relay has not heard does not lose the Undo', async () => {

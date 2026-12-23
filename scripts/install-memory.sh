@@ -44,7 +44,7 @@ memsearch_default() {
 # history.sqlite) and with no memory.json yet (on-request-cli.ts). On a computer whose Talos has talked before (a second
 # agent), it is refused there and this says how to set it up instead.
 # An agent that already existed is left alone, unless this computer's Talos holds neither memory.json nor history.sqlite (the
-# bridge's own rule for this form): an earlier run that stopped before this step, at the first commit, verify-install or step 5,
+# bridge's own rule for this form): an earlier run that stopped before this step, at verify-install or step 5,
 # never ran it, and the rerun finds the agent folder done. Nothing is left in the agent folder to say so.
 memory_browser_step() {
   [ "$ALREADY" = 1 ] && { [ -e "$BRIDGE_HOME/memory.json" ] || [ -e "$BRIDGE_HOME/history.sqlite" ]; } && return 0

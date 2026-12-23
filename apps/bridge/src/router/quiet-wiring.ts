@@ -93,6 +93,7 @@ export function wireQuiet(
     kvDelete: (key) => ctx.store.kvDelete(key),
     kvKeys: (prefix) => ctx.store.kvKeys(prefix),
     dedicated: (t) => threadSessionMode(ctx.config.config, t) === 'dedicated',
+    everyReply: (t) => ctx.config.config.threads.find((x) => x.id === t)?.notify === 'all',
     file: () => errorDeps.workers().read(),
     reason: (thread, evt) => stop.reasonNow(thread, evt),
     cardPending: (thread, since) => cardWaiting(ctx, thread, since, ctx.clock.now()),
@@ -171,6 +172,10 @@ export function wireQuiet(
       }
     },
     stopToldSince: (thread, at) => stopToldSince(ctx, thread, at),
+    jobRuns: (id) => {
+      const d = ctx.seen.debt?.get(id)
+      return !!d?.held_at && (d.state === 'open' || d.state === 'nudged')
+    },
     warn: (msg, f) => ctx.log.warn(msg, f),
   })
   return {

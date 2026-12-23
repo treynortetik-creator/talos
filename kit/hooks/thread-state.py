@@ -167,7 +167,7 @@ def inject(argv):
     if payload.get("source") in ("compact", "clear"):
         # the bridge's note lookup keeps a once-per-session list for this thread: forget it, so its notes can be shown again. Not
         # behind the state kill switch (that is about the state file), and the one reset a worker outside the kit folder gets
-        C.drop_thread_sent(tid)
+        C.drop(os.path.join(C.state_dir(), "reflex-sessions", "thread-%s.json" % C.thread_lane(tid)))
     if C.killed(KILL_NAME):
         return
     carry = read_carry(C, tid) if payload.get("source") == "compact" and same_agent(C, agent) else ""

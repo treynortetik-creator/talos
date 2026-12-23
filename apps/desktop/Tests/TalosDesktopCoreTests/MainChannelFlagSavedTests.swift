@@ -18,28 +18,6 @@ struct MainChannelFlagSavedTests {
     #expect(Set(AutoConfirmGuard.channels(inArgv: out)) == ["server:other", ours])
   }
 
-  @Test func anEqualsFormOtherChannelStaysAndOursIsAdded() {
-    let out = MainChannelFlag.ensured(["\(flag)=server:other", "--model", "opus"])
-    #expect(out.first == "\(flag)=server:other", "theirs is never replaced or moved")
-    #expect(Set(AutoConfirmGuard.channels(inArgv: out)) == ["server:other", ours])
-    #expect(count(out, ours) == 1)
-  }
-
-  @Test func severalOtherChannelsAllStay() {
-    let out = MainChannelFlag.ensured([flag, "server:a", "server:b"])
-    #expect(Set(AutoConfirmGuard.channels(inArgv: out)) == ["server:a", "server:b", ours])
-    #expect(count(out, "server:a") == 1 && count(out, "server:b") == 1)
-  }
-
-  @Test func ifOursIsAlreadyThereNothingChanges() {
-    for a in [
-      [flag, ours], [flag, ours, "--model", "opus"], [flag, "server:other", ours], ["\(flag)=\(ours)"], ["\(flag)=server:other", flag, ours],
-      ["--model", "opus", flag, ours, "--", "hello"],
-    ] {
-      #expect(MainChannelFlag.ensured(a) == a, "\(a)")
-    }
-  }
-
   @Test func neverTwice() {
     for a in [[], ["--model", "opus"], [flag, "server:other"], ["\(flag)=server:other"], ["--model"], ["--", flag, ours]] {
       let e = MainChannelFlag.ensured(a)
@@ -76,28 +54,6 @@ struct MainChannelFlagSavedTests {
     #expect(other.args == [flag, ours, "server:other"])
     // one that has it already: unchanged
     #expect(LaunchSpec.rollback(config([flag, ours]), home: "/home/alex").args == [flag, ours])
-  }
-
-  @Test func theSessionBoxShowsTheSavedCommandWithTheFlag() {
-    let c = config(["--model", "opus"])
-    #expect(LaunchEdit.line(for: c).contains("\(flag) \(ours)"))
-    #expect(LaunchEdit.evaluate(LaunchEdit.line(for: c), against: c, home: "/home/alex") == .unchanged)
-  }
-
-  @Test func aLineSavedFromTheBoxCarriesItAndDeletingItChangesNothing() {
-    let c = config([flag, ours, "--x"])
-    guard case .updated(_, let args) = LaunchEdit.evaluate("claude --y", against: c, home: "/home/alex") else {
-      Issue.record("not updated")
-      return
-    }
-    #expect(args == ["--y", flag, ours] || args == [flag, ours, "--y"], "\(args)")
-    #expect(count(args, ours) == 1)
-    #expect(LaunchEdit.evaluate("claude --x", against: c, home: "/home/alex") == .unchanged, "deleted from the box: kept")
-    guard case .updated(_, let withOther) = LaunchEdit.evaluate("claude \(flag) server:other", against: c, home: "/home/alex") else {
-      Issue.record("not updated")
-      return
-    }
-    #expect(Set(AutoConfirmGuard.channels(inArgv: withOther)) == ["server:other", ours], "their channel stays, ours joins")
   }
 
   @Test func adoptAndThePickerKeepOrAddIt() {

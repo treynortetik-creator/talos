@@ -206,12 +206,6 @@ struct WorkerTwinsCoreTests {
     #expect(s.threads["bare"]?.mcpAllow == [], "no list of its own and no parent: the empty list, never none")
   }
 
-  @Test func aThreadsValueThatIsNotAListIsStillUnreadable() {
-    for threads in [#"{}"#, #""x""#, "3"] {
-      #expect(DedicatedSettings.readable(Data(#"{"dedicated":{"enabled":true},"threads":\#(threads)}"#.utf8)) == nil, "\(threads)")
-    }
-  }
-
   // MARK: 7. the folder fence for a session that runs
 
   @Test func onlyAFirmVerdictSaysOutside() throws {

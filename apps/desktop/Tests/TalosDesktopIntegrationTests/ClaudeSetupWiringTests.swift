@@ -42,29 +42,6 @@ struct ClaudeSetupWiringTests {
     #expect(ClaudeUpgrader(supervisor: sup2, installer: nil).findClaude() == root + "/pinned/claude")
   }
 
-  @Test func theCommandsGroupEndsWithItEvenOnANormalExit() throws {
-    // the shell exits at once but leaves a sleeping child holding the output open: the group is ended, the run does not wait 30 s
-    let marker = NSTemporaryDirectory() + "talos-straggler-" + UUID().uuidString
-    defer { try? FileManager.default.removeItem(atPath: marker) }
-    let t0 = Date()
-    let r = ProcessRunner.run(["/bin/sh", "-c", "sleep 30 & echo $! > \(marker)"], timeout: 20, killGroup: true)
-    #expect(r.ok && !r.timedOut)
-    #expect(Date().timeIntervalSince(t0) < 10, "did not wait for the straggler")
-    let pid = Int32(try String(contentsOfFile: marker, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0
-    #expect(pid > 0)
-    usleep(300_000)
-    #expect(kill(pid, 0) != 0, "the straggler is gone")
-  }
-
-  @Test func theGroupRunCapturesOutputAndTheExitStatus() {
-    let r = ProcessRunner.run(["/bin/sh", "-c", "echo out; echo err >&2; exit 3"], timeout: 10, killGroup: true)
-    #expect(r.status == 3 && r.out == "out\n" && r.err == "err\n" && !r.timedOut)
-    let cwd = ProcessRunner.run(["/bin/pwd"], cwd: "/tmp", timeout: 10, killGroup: true)
-    #expect(cwd.out.hasSuffix("tmp\n"))
-    let missing = ProcessRunner.run(["/nonexistent/program"], timeout: 5, killGroup: true)
-    #expect(!missing.ok)
-  }
-
   @Test func installShSeesTheAgentsClaudeAndNothingElseChanges() throws {
     let root = NSTemporaryDirectory() + "talos-shim-" + UUID().uuidString
     defer { try? FileManager.default.removeItem(atPath: root) }

@@ -143,4 +143,4 @@ chmod -R u+w "$VENDOR" 2>/dev/null; rm -rf "$VENDOR"; fresh; REL="$K" prepare >/
 kit_old; fresh; REL="$K" prepare >/dev/null; : > "$STUBLOG"; REL="$K" swap --health-file "$T/never-healthy.json" --health-wait 2; rc=$?
 [ "$rc" = 22 ] && [ "$(readlink "$VENDOR/current")" = releases/0.9.0-old ] && ok "an update rolled back for no health report: current is back on the old release too" || bad "roll_back kit link: exit $rc, current $(readlink "$VENDOR/current"), result $(res)"
 chmod -R u+w "$VENDOR" 2>/dev/null; rm -rf "$VENDOR"
-
+. "$HERE/scripts/auto-update-apply-agent-cases.sh"   # every known agent folder follows the kit release

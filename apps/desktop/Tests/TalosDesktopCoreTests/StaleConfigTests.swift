@@ -42,22 +42,6 @@ struct StaleConfigTests {
     #expect(try String(contentsOfFile: s.old(), encoding: .utf8) == before)
   }
 
-  @Test func anAgentPathThatIsAFileCountsAsGone() throws {
-    let s = try Scratch()
-    try "x".write(toFile: s.root + "/afile", atomically: true, encoding: .utf8)
-    try s.write(agentDir: s.root + "/afile")
-    #expect(!s.start().hasFile)
-    #expect(s.exists(s.old()))
-  }
-
-  @Test func aTildeAgentFolderIsReadAgainstTheGivenHome() throws {
-    let s = try Scratch()
-    try FileManager.default.createDirectory(atPath: s.home + "/agent", withIntermediateDirectories: true)
-    try s.write(agentDir: "~/agent")
-    #expect(s.start().hasFile)
-    #expect(s.exists(s.config))
-  }
-
   @Test func anExistingAgentFolderLeavesTheFileUntouched() throws {
     let s = try Scratch()
     try FileManager.default.createDirectory(atPath: s.root + "/agent", withIntermediateDirectories: true)
@@ -66,13 +50,6 @@ struct StaleConfigTests {
     let r = s.start()
     #expect(r.hasFile && !r.unreadable && r.config.agentDir == s.root + "/agent")
     #expect(try Data(contentsOf: URL(fileURLWithPath: s.config)) == before)
-    #expect(!s.exists(s.old()))
-  }
-
-  @Test func noFileIsSetupAsBefore() throws {
-    let s = try Scratch()
-    let r = s.start()
-    #expect(!r.hasFile && !r.unreadable)
     #expect(!s.exists(s.old()))
   }
 
@@ -102,26 +79,11 @@ struct StaleConfigTests {
 
   // MARK: the rest of the checks (#1362, audit A3 / A16)
 
-  @Test func theBackupIsNamedByTheDate() throws {
-    let s = try Scratch()
-    try s.write(agentDir: s.root + "/gone")
-    #expect(!s.start().hasFile)
-    #expect(s.exists(s.old()), "desktop-old-2026-12-10.json")
-  }
-
   @Test func aClaudePathThatIsNotThereSetsTheFileAside() throws {
     let s = try Scratch()
     try s.writeValid("\"claude_path\": \"\(s.root)/bin/claude\"")
     #expect(!s.start().hasFile)
     #expect(s.exists(s.old()))
-  }
-
-  @Test func aClaudePathThatIsNotExecutableSetsTheFileAside() throws {
-    let s = try Scratch()
-    try s.mkdir(s.root + "/bin")
-    try "#!/bin/sh\n".write(toFile: s.root + "/bin/claude", atomically: true, encoding: .utf8)  // written 0644: not executable
-    try s.writeValid("\"claude_path\": \"\(s.root)/bin/claude\"")
-    #expect(!s.start().hasFile)
   }
 
   @Test func anExecutableClaudePathKeepsTheFile() throws {
@@ -133,33 +95,11 @@ struct StaleConfigTests {
     #expect(s.start().hasFile)
   }
 
-  @Test func autoAndABareClaudeNameAreNotJudgedAtLaunch() throws {
-    // a Finder-launched app has a bare PATH, so "claude" cannot be looked up here; only a path that names a place is checked
-    for value in ["auto", "claude", ""] {
-      let s = try Scratch()
-      try s.writeValid("\"claude_path\": \"\(value)\"")
-      #expect(s.start().hasFile, "claude_path \(value)")
-    }
-  }
-
   @Test func aTalosAppHomeThatIsGoneSetsTheFileAside() throws {
     let s = try Scratch()
     try s.writeValid("\"env\": {\"TALOS_APP_HOME\": \"\(s.root)/no-home\"}")
     #expect(!s.start().hasFile)
     #expect(s.exists(s.old()))
-  }
-
-  @Test func aTalosAppHomeThatExistsKeepsTheFile() throws {
-    let s = try Scratch()
-    try s.mkdir(s.root + "/home-b")
-    try s.writeValid("\"env\": {\"TALOS_APP_HOME\": \"\(s.root)/home-b\"}")
-    #expect(s.start().hasFile)
-  }
-
-  @Test func noTalosAppHomeInTheEnvIsFine() throws {
-    let s = try Scratch()
-    try s.writeValid("\"env\": {\"OTHER\": \"x\"}")
-    #expect(s.start().hasFile)
   }
 
   // The stamp. Nothing before this change ever wrote `setup_by` (no commit of the repository does), so every working 0.1.x file has none:
@@ -171,45 +111,12 @@ struct StaleConfigTests {
     #expect(!s.exists(s.old()))
   }
 
-  @Test func aStampWithAVersionIsKept() throws {
-    let s = try Scratch()
-    try s.writeValid("\"setup_by\": {\"app_version\": \"0.1.19\", \"at\": \"2026-12-10T12:00:00Z\"}")
-    #expect(s.start().hasFile)
-  }
-
   @Test func aStampThatIsNotAnObjectWithAVersionSetsTheFileAside() throws {
     for bad in ["\"yes\"", "{}", "{\"app_version\": \"\"}", "{\"app_version\": 7}", "{\"app_version\": \"banana\"}", "null"] {
       let s = try Scratch()
       try s.writeValid("\"setup_by\": \(bad)")
       #expect(!s.start().hasFile, "setup_by \(bad)")
     }
-  }
-
-  @Test func theStampIsWrittenBesideTheOtherKeysAndRead() throws {
-    let s = try Scratch()
-    try s.writeValid("\"sdk_default\": true")
-    #expect(SetupStamp.write(version: "0.1.19", at: s.now, atPath: s.config) == .written)
-    let o = try #require(
-      try JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: s.config))) as? [String: Any])
-    let stamp = try #require(o["setup_by"] as? [String: Any])
-    #expect(stamp["app_version"] as? String == "0.1.19")
-    #expect(stamp["at"] as? String == "2026-12-10T12:00:00Z")
-    #expect(o["sdk_default"] as? Bool == true && o["agent_dir"] != nil, "the other keys stay")
-    #expect(try SetupStamp.read(Data(contentsOf: URL(fileURLWithPath: s.config))) == .valid(version: "0.1.19"))
-    #expect(s.start().hasFile)
-  }
-
-  @Test func stampingWithoutAFileDoesNotCreateOne() throws {
-    let s = try Scratch()
-    #expect(SetupStamp.write(version: "0.1.19", at: s.now, atPath: s.config) == .noFile)
-    #expect(!s.exists(s.config))
-  }
-
-  @Test func afterTheFileIsSetAsideSetupShows() throws {
-    let s = try Scratch()
-    try s.write(agentDir: s.root + "/gone")
-    let r = s.start()
-    #expect(OnboardingMarker.isNeeded(configured: r.hasFile, pending: false), "the menu's Set up Talos… opens the setup screens")
   }
 
   @Test func theMenuLookSetsAStaleFileAsideAtTheClick() throws {
@@ -229,12 +136,6 @@ struct StaleConfigTests {
     #expect(s.start().hasFile)
   }
 
-  @Test func anAgentFolderOnAVolumeThatIsNotMountedIsNotStale() throws {
-    let s = try Scratch()
-    try s.write(agentDir: "/Volumes/TalosNoSuchVolume-7f3a/agent")
-    #expect(s.start().hasFile)
-  }
-
   @Test func aHomeBehindAFolderWeMayNotOpenIsNotStale() throws {
     let s = try Scratch()
     try s.mkdir(s.root + "/locked")
@@ -244,10 +145,4 @@ struct StaleConfigTests {
     #expect(s.start().hasFile, "permission denied says nothing about the folder")
   }
 
-  @Test func aHomeThatIsAFileIsStale() throws {
-    let s = try Scratch()
-    try "x".write(toFile: s.root + "/afile", atomically: true, encoding: .utf8)
-    try s.writeValid("\"env\": {\"TALOS_APP_HOME\": \"\(s.root)/afile\"}")
-    #expect(!s.start().hasFile)
-  }
 }

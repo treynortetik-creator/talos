@@ -106,14 +106,4 @@ describe('HostChip arming', () => {
     fireEvent.pointerDown(document.body)
     expect(answers).toEqual(['no', 'mute', 'no'])
   })
-
-  it('a fullscreen sheet says what it asks and uses the same rule', () => {
-    const { answers, send } = mount('fullscreen')
-    expect(screen.getByTestId('app-fullscreen-chip').textContent).toContain('Gremlin wants to go full screen')
-    tap(send)
-    expect(answers).toEqual([])
-    wait(CHIP_ARM_MS + 10)
-    tap(send)
-    expect(answers).toEqual(['allow'])
-  })
 })

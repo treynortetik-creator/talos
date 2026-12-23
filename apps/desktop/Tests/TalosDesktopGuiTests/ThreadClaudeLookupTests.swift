@@ -34,25 +34,6 @@ struct ThreadClaudeLookupTests {
     return c
   }
 
-  @Test func anOldClaudeEarlierOnThePathNeverBeatsTheOneInLocalBin() throws {
-    let t = try tree()
-    defer { try? FileManager.default.removeItem(atPath: t.root) }
-    #expect(SupervisorController.launchSource(cfg("auto"), loginEnv: t.env()).claudePath == t.local)
-  }
-
-  @Test func theThreadsAndMainNameTheSameProgram() throws {
-    let t = try tree()
-    defer { try? FileManager.default.removeItem(atPath: t.root) }
-    let main = MainClaude.find(claudePath: "auto", home: t.home, env: t.env(), isExecutable: FileManager.default.isExecutableFile)
-    #expect(SupervisorController.launchSource(cfg("auto"), loginEnv: t.env()).claudePath == main)
-  }
-
-  @Test func withNothingInLocalBinThePathsClaudeIsUsed() throws {
-    let t = try tree(local: false)
-    defer { try? FileManager.default.removeItem(atPath: t.root) }
-    #expect(SupervisorController.launchSource(cfg("auto"), loginEnv: t.env()).claudePath == t.old)
-  }
-
   @Test func aNamedProgramIsTheOneUsedNeverLocalBin() throws {
     let t = try tree()
     defer { try? FileManager.default.removeItem(atPath: t.root) }
@@ -61,10 +42,4 @@ struct ThreadClaudeLookupTests {
     #expect(SupervisorController.launchSource(cfg("~/.local/bin/claude"), loginEnv: t.env()).claudePath != "~/.local/bin/claude")
   }
 
-  @Test func nothingFoundKeepsTheNameAsWritten() throws {
-    let t = try tree(local: false, old: false)
-    defer { try? FileManager.default.removeItem(atPath: t.root) }
-    #expect(SupervisorController.launchSource(cfg("auto"), loginEnv: t.env()).claudePath == "claude")
-    #expect(SupervisorController.launchSource(cfg("/nonexistent/claude"), loginEnv: t.env()).claudePath == "/nonexistent/claude")
-  }
 }

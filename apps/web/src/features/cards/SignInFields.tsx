@@ -20,6 +20,10 @@ export function SignInFields({
   const [text, setText] = useState('')
   const code = cleanSignInCode(text)
   const wrong = text.trim() !== '' && code === null
+  // the button sends on its own click: the Mac app's guard (ProtectedInputScript.swift) cancels the submit that would follow
+  const send = () => {
+    if (code !== null && !busy) onSend(code)
+  }
   return (
     <>
       <a
@@ -36,7 +40,7 @@ export function SignInFields({
         className="mt-3 flex min-w-0 flex-col gap-2"
         onSubmit={(e) => {
           e.preventDefault()
-          if (code !== null && !busy) onSend(code)
+          send()
         }}
       >
         <label htmlFor={`${titleId}-code`} className="text-sm text-text-2">
@@ -63,7 +67,14 @@ export function SignInFields({
             A code is one piece with no spaces. Copy it again.
           </p>
         ) : null}
-        <AnswerButton type="submit" disabled={busy || code === null}>
+        <AnswerButton
+          type="submit"
+          disabled={busy || code === null}
+          onClick={(e) => {
+            e.preventDefault()
+            send()
+          }}
+        >
           Send
         </AnswerButton>
       </form>

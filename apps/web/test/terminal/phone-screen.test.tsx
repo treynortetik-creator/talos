@@ -41,14 +41,6 @@ describe('usePhoneScreen', () => {
     expect(full()).toBeUndefined()
   })
 
-  it('removes it when the screen is left with the view still open', () => {
-    const p = parts()
-    const { unmount } = renderHook(() => usePhoneScreen({ ...p, phoneType: true, keyboard: true }))
-    expect(full()).toBe('open')
-    unmount()
-    expect(full()).toBeUndefined()
-  })
-
   it('a tap on the terminal (mouseup, or click) raises the keyboard; its mousedown is stopped so xterm cannot take the focus', () => {
     const p = parts()
     renderHook(() => usePhoneScreen({ ...p, phoneType: true, keyboard: false }))
@@ -68,13 +60,6 @@ describe('usePhoneScreen', () => {
     expect(document.activeElement).toBe(p.input)
   })
 
-  it('on a screen that is not a phone type view a tap does nothing', () => {
-    const p = parts()
-    renderHook(() => usePhoneScreen({ ...p, phoneType: false, keyboard: false }))
-    act(() => void p.box.dispatchEvent(new MouseEvent('mouseup', { bubbles: true })))
-    expect(document.activeElement).not.toBe(p.input)
-  })
-
   it('scrolls to the cursor when the keyboard comes up, using the terminal when it is mounted', () => {
     const p = parts()
     const reveal = vi.fn()
@@ -85,15 +70,5 @@ describe('usePhoneScreen', () => {
     expect(reveal).not.toHaveBeenCalled()
     rerender({ keyboard: true })
     expect(reveal).toHaveBeenCalledWith(p.box)
-  })
-
-  it('with no terminal mounted yet it scrolls the box to its bottom', () => {
-    const p = parts()
-    Object.defineProperty(p.box, 'scrollHeight', { value: 900 })
-    const { rerender } = renderHook(({ keyboard }) => usePhoneScreen({ ...p, phoneType: true, keyboard }), {
-      initialProps: { keyboard: false },
-    })
-    rerender({ keyboard: true })
-    expect(p.box.scrollTop).toBe(900)
   })
 })

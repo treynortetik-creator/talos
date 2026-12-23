@@ -48,8 +48,22 @@ describe('hub perm lines', () => {
         decision,
       ).toBe(true)
   })
+  it('an answered question may carry the tapped option by index; one that is not an index is refused, never dropped (#2130)', () => {
+    const line = { t: 'perm_result', id: 'h_1', decision: 'answer', answers: { 0: 'x'.repeat(2000) } }
+    expect(HubHubLine.parse(line)).toMatchObject({ answers: line.answers })
+    expect(HubHubLine.parse({ ...line, choices: { 0: 1 } })).toMatchObject({ answers: line.answers, choices: { 0: 1 } })
+    for (const choice of [-1, 1.5, '1', true, null])
+      expect(HubHubLine.safeParse({ ...line, choices: { 0: choice } }).success, String(choice)).toBe(false)
+  })
   it('an answer with no id or no decision is refused', () => {
     expect(HubHubLine.safeParse({ t: 'perm_result', decision: 'allow' }).success).toBe(false)
     expect(HubHubLine.safeParse({ t: 'perm_result', id: 'h_1' }).success).toBe(false)
+  })
+
+  it('a question hook says it carries files; an older one, or an odd value, reads as not', () => {
+    const said = (extra: object) => (HubWorkerLine.parse({ ...base, ...extra }) as { answer_files?: true }).answer_files
+    expect(said({ answer_files: true })).toBe(true)
+    expect(said({})).toBeUndefined()
+    for (const odd of [false, 'true', 1, null]) expect(said({ answer_files: odd })).toBeUndefined()
   })
 })

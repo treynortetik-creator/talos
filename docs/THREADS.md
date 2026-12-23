@@ -7,13 +7,13 @@ relay can't forge or alter an edit. There are no extra approval steps.
 
 ## Where
 
-| Surface           | How                                                                                                                                                                                                                        |
-| ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Desktop sidebar   | One row of three buttons: the magnifier (search all threads, in place), **+** (a new thread) and the pencil ("Manage threads": edit mode with drag handles, a gear per thread, Archived with Restore; **Done** leaves it). |
-| Phone Threads tab | **+** and **Edit** in the header. Edit mode has the same list plus Move up / Move down arrows.                                                                                                                             |
-| Phone menu        | The same row of three buttons; each thread in the list has its own **···**.                                                                                                                                                |
-| Inside a thread   | **···** in the header opens that thread's settings sheet (it also has "Search this thread").                                                                                                                               |
-| Settings > Agent  | A short note and a **Manage threads** link that opens the same editor (`/threads?manage=1`).                                                                                                                               |
+| Surface           | How                                                                                                                                                                                                                                                |
+| ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Desktop sidebar   | One row of three buttons: the magnifier (search all threads, in place), **+** (a new thread) and the pencil ("Manage threads": edit mode with drag handles, a gear per thread, Archived with Restore; **Done** leaves it).                         |
+| Phone Threads tab | **+** and **Edit** in the header. Edit mode has the same list plus Move up / Move down arrows.                                                                                                                                                     |
+| Phone menu        | The same row of three buttons; each thread in the list has its own **···**.                                                                                                                                                                        |
+| Inside a thread   | **···** in the header opens that thread's settings sheet (it also has "Search this thread"). The magnifier in the phone's header opens the list of results, and tapping one shows it with the find bar. ⌘F opens the find bar on the conversation. |
+| Settings > Agent  | A short note and a **Manage threads** link that opens the same editor (`/threads?manage=1`).                                                                                                                                                       |
 
 The settings sheet holds: name, color, icon (searchable), "What goes here" (the topic), notifications, Default thread,
 Archive / Restore. Notifications apply at once; everything else applies on Save. The default thread can't be archived
@@ -22,6 +22,17 @@ and the last active thread can't be archived. Archiving a thread with pending ca
 you.
 
 The phone list and the sidebar show the same order. Agent-made threads carry a small "by Talos" tag.
+
+**Quiet threads.** A thread nobody has used for a week is listed in a folded "Quiet for a week" group at the end of the sidebar, the
+phone menu and the Threads tab (`quietThreads.ts`, `QuietGroup.tsx`). Each app works this out from the messages, cards and
+statuses it holds; nothing is saved to the config, and a new message brings the thread back. Never quiet: the default thread,
+the Inbox, and a thread with an unread reply, a waiting card or session, work under way, or a message that did not go
+through, however old and whatever was said after it. A parent and its sub-threads go together. A thread this device never
+loaded stays in the list, because the app cannot tell when it was last used. After a long time away the relay's
+`catchup.reset` takes a device's old rows; the app keeps when each thread was last used (`lastUsed.ts`), so quiet threads
+stay quiet. What the device missed for good is older than the oldest frame the relay still has, so until that frame is a week
+old no thread is quiet on this device (minutes to hours with the default `BUFFER_DAYS` and daily use, longer with a shorter
+buffer). Search, the palette and Manage threads still show every thread; the number shortcuts count quiet ones last.
 
 ## Saving
 
@@ -166,6 +177,16 @@ cards and the bridge's own tools).
   that lead's alone, and that lead posts and reads only there. The hub applies the same list to every frame a lead sends.
   A reply the hub refuses (the sub-thread got a lead of its own between the tool's check and the send) is taken out of the
   Mac's history again, so `read_thread` and "stopped before it answered" never count it; one the outbox kept stays.
+- **A thread the owner links.** `@` and a thread's exact name in the owner's message is a link to it (`threadMentions`, read from
+  the signed text by the app and the Mac alike; code and quoted terminal output never count). The bridge adds a note with the thread's
+  id and `linked_threads` to the message's meta. The session that takes that message may then read that thread (`read_thread` only)
+  while the message's route is kept (7 days). Main's front doors (the default thread, the inbox, system threads) stay closed to a
+  lead, so the app does not offer them there. Main reads every thread already. Words the owner did not write make no link: a thread named
+  in one of the agent's `choices` that the answer holds (a tap sends the agent's text as the owner's; the app still draws the name as a
+  link, which only opens the thread), an answer to a message the Mac does not hold, and an event's title or a job's name that "Ask"
+  puts in the box (`withoutMentions`), and a file's name that "Mention in chat" does (`mentionText`). What such a read returns, unless it is all the owner's own words, counts as outside text for the
+  reading session (`noteLinkedRead`), as a hand-off does: until the owner writes there again, a change it asks for that needs a quiet
+  agent goes on a card.
 - **In the app.** Every thread list draws a sub-thread right under its parent (the keyboard's thread numbers follow that
   order). The sidebar and the phone menu draw it as an accordion: the chevron on a parent opens and closes its sub-threads,
   the choice is remembered on that device (`talos-subthreads-open` in localStorage), a parent stays open while one of its
@@ -182,6 +203,30 @@ cards and the bridge's own tools).
 - A sub-thread's own folder or parent that the app can't read (a hand edit) reads as unset, so the app may show the parent's
   folder or the thread at the top level. The Mac app's reading is the one that counts.
 
+## Past chats brought in during setup
+
+The Mac app's setup screen has an optional row, Past chats, once Claude is ready. Its list and its copy are two owner-only commands
+(`apps/bridge/src/past-chats`), run on the Mac by the app; there is no frame, route or web screen for either.
+
+- `talos-app chats list --json` gives the folder, time and title of up to 20 chats from the last 30 days. To get the title it opens each
+  of those chats and reads at most 256 KB from its start and 64 KB from its end (looking at 40 files at most). The title is the name you
+  gave the chat, else the one Claude Code made, else its summary, else the first message typed: one cleaned line of at most 80
+  characters. A chat with none, or one that can't be read, is listed without. The title goes only to this command's output on your Mac;
+  it is not logged or sent.
+- `talos-app chats add <id>...` opens only the named chats and copies what was typed and answered into history: how the chat began and the
+  latest messages, 200 at most and small enough for one history page. It sends nothing. The thread list, which the relay does get, shows
+  only "Claude chat, <date and time>". A copied message leaves the Mac as any other does: when one of the owner's devices opens the thread.
+- Both refuse without a terminal and inside a Claude session; `add` also refuses while Talos settings are locked.
+- A session Talos started is not offered, though Claude Code saves a thread's session beside your own chats of that folder. `list` leaves out
+  Main's folder, the Talos home and every session id Talos has on record (`own-sessions.ts`); if a record can't be read it offers nothing.
+  An old session that is in no record any more is left out if Talos's own messages or tools show in what `list` reads; otherwise it can
+  still be listed, and `add`, which reads the whole chat, leaves it out.
+- One `add` runs at a time (`past-chats.lock` in the Talos home). A copy that was stopped halfway is cleared when the chat is added again.
+- History cleanup counts a copied row from the day it was copied (`copied_at`), not from the old time it shows.
+- Every copied row carries `imported`. It is never the owner speaking: `ownerRowsSince` and `previousOwnerAt` skip it, and `read_thread`
+  gives it to the agent as outside text. A reply to one tells the agent it is copied (`reply_author` is
+  `copied_chat`), not whose message it was. A new message in the thread goes to the agent as in any thread; the old session is not resumed.
+
 ## Limit and Delete
 
 At most 40 threads may exist (the inbox counts) and, for now, archived threads count too: an archived thread is deleted to make room
@@ -189,6 +234,10 @@ At most 40 threads may exist (the inbox counts) and, for now, archived threads c
 though the schema already reads up to 500). `BRIDGE_TOTAL_CAP_ENFORCED` is the one switch. When the limit is hit the New thread sheet
 says so right beside the disabled Create button ("You have 40 threads, including archived ones. Delete an archived thread to make
 room."), and the + button's tooltip says it too.
+
+A `config.json` edited or restored past the limit while Talos runs is not taken, and it is not written over either: every settings save
+is refused, saying so, until the file is back within the limit. A config that was already over it when Talos started still works, saves,
+and takes an outside edit that adds no thread.
 
 An ARCHIVED thread can be deleted from its settings, after a confirm card that names it. Delete is the owner-signed `config.patch`
 with the thread left out (the same path as archive). The Mac refuses, in words, a patch that leaves out the inbox, Main (`general`),

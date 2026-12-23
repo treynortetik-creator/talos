@@ -3,7 +3,7 @@ import { z } from 'zod'
 import { DIALOG_MAX_OPTIONS, DIALOG_MAX_QUESTIONS } from './dialog-files.ts'
 import { frame, ownerFrame, strictFrame } from './frame-base.ts'
 import { CardId, Sha256Ref, Ulid } from './ids.ts'
-import { Card } from './models.ts'
+import { Card, MAX_MESSAGE_ATTACHMENTS, OwnerAttachmentRef } from './models.ts'
 import { PEER_LINK_CODE_MAX, parsePeerLinkCode } from './peer-link.ts'
 import { PermissionExplain } from './permission-explain.ts'
 
@@ -37,6 +37,11 @@ export const CardResolveFrame = ownerFrame('card.resolve', {
    * Mac types exactly what the owner wrote and nothing a program edited in. Only with a `choice` that is that card's `free_text` index.
    */
   text: z.string().min(1).max(120).optional(),
+  /**
+   * Photos and files that go with the owner's own answer (ASK_FILES_FEATURE), signed with the rest of the frame: with `text`, or alone. Only with a
+   * `choice` that is the card's `free_text` index, on a card `askTakesFiles` allows; the bridge refuses them anywhere else.
+   */
+  attachments: z.array(OwnerAttachmentRef).min(1).max(MAX_MESSAGE_ATTACHMENTS).optional(),
   /**
    * A dialog card with several questions: one entry per question, in order, signed with the rest of the frame. `choice` indexes that question's
    * options; `text` goes with its free-text option only. Sent instead of `choice` and `text`.

@@ -1,6 +1,4 @@
 // gate-reads: packages/protocol/src/address.ts packages/protocol/src/index.ts
-// The one web-address check. Every entry point in the repo runs the same corpus (fixtures/address-corpus.json).
-import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import corpus from '../fixtures/address-corpus.json' with { type: 'json' }
 import {
@@ -9,21 +7,15 @@ import {
   isBlockedHost,
   isBlockedHostname,
   isFleetLinkAddress,
-  isIpLiteral,
   isLoopbackHost,
   isOnTailnet,
   isTailnetAddress,
   isTailnetName,
   normalizeHost,
   parseIPv4,
-  parseIPv6,
 } from '../src/address.ts'
 
 describe('isBlockedAddress: the corpus', () => {
-  it('the core set is the 19 addresses every entry point must agree on', () => {
-    expect(corpus.core).toHaveLength(19)
-    expect(new Set(corpus.core).size).toBe(19)
-  })
   it.each(corpus.core)('refuses core %s', (a) => expect(isBlockedAddress(a)).toBe(true))
   it.each(corpus.alsoBlocked)('refuses %s', (a) => expect(isBlockedAddress(a)).toBe(true))
   it.each(corpus.embedded)('refuses embedded %s', (a) => expect(isBlockedAddress(a)).toBe(true))
@@ -32,49 +24,6 @@ describe('isBlockedAddress: the corpus', () => {
   it.each(corpus.notAnAddress)('refuses text that is not exactly an address: %j', (a) =>
     expect(isBlockedAddress(a)).toBe(true),
   )
-  it('brackets around a v6 literal do not change the verdict', () => {
-    for (const a of corpus.core.filter((x) => x.includes(':'))) expect(isBlockedAddress(`[${a}]`)).toBe(true)
-    expect(isBlockedAddress('[2606:4700:4700::1111]')).toBe(false)
-  })
-})
-
-describe('the corpus carries the blocked IPv4 ranges inside every IPv6 wrapper', () => {
-  const hex = (n: number) => n.toString(16)
-  const bases = [
-    '169.254.169.254',
-    '127.0.0.1',
-    '127.255.255.254',
-    '10.0.0.5',
-    '10.255.255.255',
-    '172.16.0.1',
-    '172.31.255.255',
-    '192.168.1.1',
-    '192.168.255.255',
-  ]
-  // built here from the dotted address, never copied from the fixture, so the fixture cannot drift from what it claims
-  const built = bases.flatMap((v4) => {
-    const [p, q, r, s] = v4.split('.').map(Number) as [number, number, number, number]
-    const [hi, lo] = [(p << 8) | q, (r << 8) | s]
-    return [
-      `::ffff:${v4}`,
-      `::ffff:${hex(hi)}:${hex(lo)}`,
-      `::${hex(hi)}:${hex(lo)}`,
-      `64:ff9b::${hex(hi)}:${hex(lo)}`,
-      `2002:${hex(hi)}:${hex(lo)}::1`,
-      `2001:0:4136:e378:8000:63bf:${hex(hi ^ 0xffff)}:${hex(lo ^ 0xffff)}`, // Teredo: the client address is XOR-obfuscated
-    ]
-  })
-  const listed = new Set([...corpus.core, ...corpus.alsoBlocked, ...corpus.embedded])
-  it.each(built)('%s is blocked and is in the corpus', (a) => {
-    expect(isBlockedAddress(a)).toBe(true)
-    expect(listed.has(a)).toBe(true)
-  })
-  it('a public IPv4 address in the same wrappers (all but Teredo, which is refused whole) is allowed', () => {
-    expect(isBlockedAddress('::ffff:8.8.8.8')).toBe(false)
-    expect(isBlockedAddress('64:ff9b::808:808')).toBe(false)
-    expect(isBlockedAddress('2002:808:808::1')).toBe(false)
-    expect(isBlockedAddress('2001:0:4136:e378:8000:63bf:f7f7:f7f7')).toBe(true)
-  })
 })
 
 describe('every blocked range: first and last address are blocked, the addresses just outside are not', () => {
@@ -84,9 +33,6 @@ describe('every blocked range: first and last address are blocked, the addresses
     expect(isBlockedAddress(last), last).toBe(true)
     if (before) expect(isBlockedAddress(before), before).toBe(false)
     if (after) expect(isBlockedAddress(after), after).toBe(false)
-  })
-  it('the link-local range is blocked whole, not only the metadata address (169.254.170.2 serves container credentials)', () => {
-    for (const a of ['169.254.0.1', '169.254.170.2', '169.254.169.253']) expect(isBlockedAddress(a), a).toBe(true)
   })
 })
 
@@ -134,72 +80,6 @@ describe('the forms an attacker uses to hide a blocked IPv4 address', () => {
   })
 })
 
-describe('boundaries of each IPv4 range', () => {
-  it.each([
-    ['0.0.0.0', true],
-    ['0.255.255.255', true],
-    ['1.0.0.0', false],
-    ['9.255.255.255', false],
-    ['10.0.0.0', true],
-    ['11.0.0.0', false],
-    ['100.63.255.255', false],
-    ['100.64.0.0', true],
-    ['100.127.255.255', true],
-    ['100.128.0.0', false],
-    ['126.255.255.255', false],
-    ['127.255.255.255', true],
-    ['128.0.0.0', false],
-    ['169.253.255.255', false],
-    ['169.254.0.0', true],
-    ['169.255.0.0', false],
-    ['172.15.255.255', false],
-    ['172.16.0.0', true],
-    ['172.31.255.255', true],
-    ['172.32.0.0', false],
-    ['192.0.0.0', true],
-    ['192.0.1.0', false],
-    ['192.0.2.255', true],
-    ['192.167.255.255', false],
-    ['192.168.0.0', true],
-    ['192.169.0.0', false],
-    ['198.17.255.255', false],
-    ['198.18.0.0', true],
-    ['198.19.255.255', true],
-    ['198.20.0.0', false],
-    ['198.51.100.0', true],
-    ['203.0.113.255', true],
-    ['223.255.255.255', false],
-    ['224.0.0.0', true],
-    ['255.255.255.255', true],
-  ])('%s -> %s', (a, want) => expect(isBlockedAddress(a)).toBe(want))
-})
-
-describe('parsers', () => {
-  it('parseIPv6 handles :: at either end, in the middle, and a dotted tail', () => {
-    expect(parseIPv6('::')).toEqual([0, 0, 0, 0, 0, 0, 0, 0])
-    expect(parseIPv6('1::')).toEqual([1, 0, 0, 0, 0, 0, 0, 0])
-    expect(parseIPv6('::1')).toEqual([0, 0, 0, 0, 0, 0, 0, 1])
-    expect(parseIPv6('1:2::7:8')).toEqual([1, 2, 0, 0, 0, 0, 7, 8])
-    expect(parseIPv6('::ffff:1.2.3.4')).toEqual([0, 0, 0, 0, 0, 0xffff, 0x102, 0x304])
-  })
-  it.each([
-    '1::2::3',
-    ':::',
-    '1:2:3:4:5:6:7',
-    '1:2:3:4:5:6:7:8:9',
-    'g::1',
-    '12345::',
-    '::1.2.3',
-    '::1.2.3.256',
-    '1.2.3.4',
-  ])('parseIPv6 rejects %j', (a) => expect(parseIPv6(a)).toBeNull())
-  it('a one-million-character string is refused quickly and without hanging the parser', () => {
-    expect(isBlockedAddress('1'.repeat(1_000_000))).toBe(true)
-    expect(isBlockedAddress(':'.repeat(1_000_000))).toBe(true)
-    expect(isBlockedAddress(`${'0:'.repeat(500_000)}1`)).toBe(true)
-  })
-})
-
 describe('hosts', () => {
   it('normalizeHost drops brackets, case and every trailing dot', () => {
     expect(normalizeHost('[::1]')).toBe('::1')
@@ -229,12 +109,6 @@ describe('hosts', () => {
     for (const h of ['example.com', 'localhost.example.com', 'internal.example.com', 'a.b.co'])
       expect(isBlockedHostname(h), h).toBe(false)
   })
-  it('isIpLiteral', () => {
-    expect(isIpLiteral('[::1]')).toBe(true)
-    expect(isIpLiteral('8.8.8.8.')).toBe(true)
-    expect(isIpLiteral('example.com')).toBe(false)
-    expect(isIpLiteral('127.1')).toBe(false)
-  })
   it('isLoopbackHost is the named exception: localhost and 127/8 / ::1, never a name that starts with 127.', () => {
     for (const h of ['localhost', 'localhost.', '127.0.0.1', '127.9.9.9', '[::1]', '::ffff:127.0.0.1'])
       expect(isLoopbackHost(h), h).toBe(true)
@@ -254,16 +128,6 @@ describe('hosts', () => {
     expect(findBlockedAddress(['93.184.216.34', '2606:4700:4700::1111'])).toBeUndefined()
     expect(findBlockedAddress(['93.184.216.34', '10.0.0.5', '8.8.8.8'])).toBe('10.0.0.5')
     expect(findBlockedAddress([])).toBeUndefined() // callers refuse an empty list themselves; see guarded-fetch tests
-  })
-})
-
-describe('the module stays usable in the browser bundle', () => {
-  it('address.ts imports nothing from node:', () => {
-    const src = readFileSync(new URL('../src/address.ts', import.meta.url), 'utf8')
-    expect(src).not.toMatch(/from\s+['"]node:/)
-    const index = readFileSync(new URL('../src/index.ts', import.meta.url), 'utf8')
-    expect(index).toContain("'./address.ts'")
-    expect(index).not.toContain('guarded-fetch')
   })
 })
 

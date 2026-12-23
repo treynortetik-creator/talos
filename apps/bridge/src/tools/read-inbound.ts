@@ -19,8 +19,11 @@ import { isFleetLead, ledgerOf } from '../peer/fleet.ts'
 import { ownFleetMode } from '../peer/fleet-mode.ts'
 import { activeFleetMode } from '../peer/fleet-session.ts'
 import { nudgeLine } from '../reply-debt-decide.ts'
+import { publishOwnerWaiting } from '../router/owner-waiting.ts'
+import { originalId } from '../sent-again-id.ts'
+import { MAIN_LANE, threadLane } from '../session-lane.ts'
 import { noteOutsideText } from '../trust.ts'
-import { WorkerStore } from '../worker/store.ts'
+import { CARD_TAP_LIMIT_MS, WorkerStore } from '../worker/store.ts'
 import { ALWAYS_LOAD, ok } from './common.ts'
 import { type ToolRecord, WORKER_NO_THREAD } from './define.ts'
 
@@ -34,7 +37,7 @@ function mainReceipts(ctx: BridgeContext, messages: ReadonlyArray<{ meta: Notifi
   const told = mainSeen.get(ctx) ?? new Set<string>()
   mainSeen.set(ctx, told)
   for (const { meta } of messages) {
-    const shown = (meta.message_id ?? '').replace(/~(?:retry~.*|again)$/, '')
+    const shown = originalId(meta.message_id ?? '')
     if (!shown.startsWith('m_') || told.has(shown)) continue
     if (told.size > 1000) told.clear()
     told.add(shown)
@@ -44,7 +47,8 @@ function mainReceipts(ctx: BridgeContext, messages: ReadonlyArray<{ meta: Notifi
 
 /** What a thread session that reads with nothing new waiting is told when it was given its one more pass in a pane (no typed line carries the words). */
 function nudgeNote(ctx: BridgeContext, thread: string): string | undefined {
-  const rows = (ctx.seen?.debt?.owed(thread) ?? []).filter((d) => d.state === 'nudged')
+  // read in the middle of a turn: nothing is given up here, and no age is asked, as the Mac may have slept since the pass was typed (#2269)
+  const rows = (ctx.seen?.debt?.live(thread) ?? []).filter((d) => d.state === 'nudged')
   return rows.length ? nudgeLine(rows, (t) => ctx.config.thread(t)?.name ?? t) : undefined
 }
 
@@ -64,10 +68,10 @@ export type ReadInboundResult = { messages: InboundMessage[]; already_handled_by
 /** Only what the owner himself wrote (a typed message) is searched for names: never an external sender, a hand-off, a wake, a schedule run or a card tap. */
 const ownerWords = (meta: Notification['meta']) => meta.trust === 'owner' && meta.kind === 'text'
 
-/** The notes an owner message names, for a thread's session or (`main`) the SDK Main one; none for any other kind of message.
+/** The notes an owner message names, for the session `lane` (session-lane.ts); none for any other kind of message.
  * Never throws and never logs the words; any failure is a message with no pointers. */
-function pointersFor(ctx: BridgeContext, note: Notification, thread: string): NotePointer[] {
-  return ownerWords(note.meta) ? lookupNotes(ctx, note.content, thread) : []
+function pointersFor(ctx: BridgeContext, note: Notification, lane: string): NotePointer[] {
+  return ownerWords(note.meta) ? lookupNotes(ctx, note.content, lane) : []
 }
 
 export function readInbound(ctx: BridgeContext, thread: string, activeMode?: FleetModeT): ReadInboundResult {
@@ -97,7 +101,7 @@ export function readInbound(ctx: BridgeContext, thread: string, activeMode?: Fle
       })
       .immediate()
   }
-  const pending: Array<{ message_id: string; notification: Notification; held_files?: boolean }> =
+  const pending: Array<{ message_id: string; notification: Notification; woke_at?: number; held_files?: boolean }> =
     store.unclaimed(thread)
   for (const note of fleet?.waitingTasks(thread, now) ?? []) {
     pending.push({ message_id: note.meta.message_id as string, notification: note })
@@ -116,19 +120,24 @@ export function readInbound(ctx: BridgeContext, thread: string, activeMode?: Fle
     if (!own && leadThreadFor(ctx.config.config, meta.thread_id as string) !== thread) continue
     // a message whose files could not be copied into this inbox yet is not read: the next recovery places them (router/thread-offers.ts)
     if (row.held_files) continue
+    // a tap this old is never acted on: the hub ends its card (router/thread-offers.ts sweep), which may not have looked yet after a start
+    if (meta.kind === 'card_action' && row.woke_at !== undefined && now - row.woke_at >= CARD_TAP_LIMIT_MS) continue
     if (meta.kind === 'fleet' && meta.fleet_type === 'TASK') {
       if (!takeTask(row.notification)) continue
     } else if (!store.claim(row.message_id, `worker:${thread}`, now)) continue
     // the same text main would get, so the same neutralising (bridge.ts setEmit): a lead reads it as JSON, which is still read
-    const msg: InboundMessage = { ...row.notification, content: neutralizeControlTags(row.notification.content) }
-    const notes = pointersFor(ctx, row.notification, thread)
+    // read again now that it is claimed: the owner may have edited it since the look above, and cannot any more
+    const note = store.route(row.message_id)?.notification ?? row.notification
+    const msg: InboundMessage = { ...note, content: neutralizeControlTags(note.content) }
+    const notes = pointersFor(ctx, note, threadLane(thread))
     if (notes.length) msg.notes = notes
     messages.push(msg)
     ctx.seen?.debt?.arm(thread, String(meta.thread_id ?? thread), row.message_id, msg.content, meta)
     // a message sent again (`<id>~retry~<record>` or `<id>~again`) is the owner's ORIGINAL to the phone: the receipt names the id the phone knows
-    const shown = row.message_id.replace(/~(?:retry~.*|again)$/, '')
+    const shown = originalId(row.message_id)
     if (shown.startsWith('m_')) ctx.transport.sendEphemeral(receiptFrame(now, shown, 'seen'))
   }
+  if (messages.length) publishOwnerWaiting(ctx, store) // read now: the Mac must not say these are stuck
   const cursor = reported.get(ctx) ?? { since: now - 10 * 60_000, said: new Set<string>() }
   const claims = store.handledByMainSince(thread, cursor.since)
   const handled = claims.map((c) => c.message_id).filter((id) => !cursor.said.has(id))
@@ -142,7 +151,8 @@ const QUOTE_ESCAPE_RE = new RegExp(`\\\\\\\\|\\\\"|[${QUOTE_FORGERY_CHARS}\\u203
 
 // Leave literal quote marks for the envelope. Encode quotes and their look-alikes inside string values as JSON Unicode
 // escapes, consuming escaped backslashes in pairs so paths and already-escaped text still round-trip.
-function inboundResult(batch: ReadInboundResult & { note?: string; batch_id?: string }) {
+// "Behind the curtain" relies on both the marks and the field order to tell the batch id from a sender's words (sdk-thread/trace-ids.ts).
+export function inboundResult(batch: ReadInboundResult & { note?: string; batch_id?: string }) {
   return ok(
     JSON.stringify(batch).replace(QUOTE_ESCAPE_RE, (m) =>
       m === '\\\\' ? m : m === '\\"' ? '\\u0022' : `\\u${m.charCodeAt(0).toString(16).padStart(4, '0')}`,
@@ -179,7 +189,7 @@ export const readInboundTool: ToolRecord = {
       // the owner's words reach SDK Main only here (a fixed pointer line is what it is typed), so this is where it is pointed at
       // the notes they name, under its own sent list (reflex-sessions/thread-main.json)
       const messages = claimed.messages.map((m) => {
-        const notes = pointersFor(ctx, m, 'main')
+        const notes = pointersFor(ctx, m, MAIN_LANE)
         return notes.length ? { ...m, notes } : m
       })
       // the thread this turn answers, for the app's Stop (a batch can span threads: the newest owner text decides)

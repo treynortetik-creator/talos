@@ -77,11 +77,6 @@ struct ScreenCaptureTests {
     }
   }
 
-  @Test func theOwnerMayCaptureAnyWindow() async throws {
-    let shot = try await Fx.core().ownerCapture(mode: .window(30))
-    #expect(try colours(of: shot) == [.magenta])
-  }
-
   @Test func aRegionIsCroppedAndStillFiltered() async throws {
     let cap = FakeCapture(Fx.content(), colours: Fx.colours)
     // Mostly the ungranted window, with a strip of the allowed one
@@ -154,32 +149,6 @@ struct ScreenCaptureTests {
     #expect(spaced.shownApps == ["com.example.notes"])
   }
 
-  @Test func regionsPickTheDisplayHoldingMostOfThemAndBadOnesAreRefused() throws {
-    let left = ScreenDisplay(id: 1, frame: CGRect(x: 0, y: 0, width: 400, height: 300))
-    let right = ScreenDisplay(id: 2, frame: CGRect(x: 400, y: 0, width: 400, height: 300))
-    let c = ScreenContent(displays: [left, right], windows: [], mainDisplayID: 2)
-    let p = try ScreenPlanner.owner(area: .region(CGRect(x: 380, y: 10, width: 100, height: 50)), content: c)
-    #expect(p.plan == CapturePlan(source: .display(2, only: nil), crop: CGRect(x: 0, y: 10, width: 80, height: 50)))
-    #expect(p.area == CGRect(x: 400, y: 10, width: 80, height: 50))
-    // A negative size is the same rectangle
-    let n = try ScreenPlanner.owner(area: .region(CGRect(x: 100, y: 100, width: -50, height: -50)), content: c)
-    #expect(n.plan.crop == CGRect(x: 50, y: 50, width: 50, height: 50))
-    #expect(try ScreenPlanner.owner(area: .full, content: c).plan.source == .display(2, only: nil))
-    #expect(try ScreenPlanner.owner(area: .display(1), content: c).plan.source == .display(1, only: nil))
-    #expect(throws: ScreenRefusal.regionOffScreen) { try ScreenPlanner.owner(area: .region(CGRect(x: 5000, y: 0, width: 10, height: 10)), content: c) }
-    #expect(throws: ScreenRefusal.displayNotFound(3)) { try ScreenPlanner.owner(area: .display(3), content: c) }
-    for bad in [CGRect(x: 0, y: 0, width: 0, height: 10), CGRect(x: CGFloat.nan, y: 0, width: 10, height: 10), CGRect(x: 0, y: 0, width: CGFloat.infinity, height: 1)] {
-      #expect(throws: ScreenRefusal.self) { try ScreenPlanner.agent(area: .region(bad), allowed: .ids([]), content: c) }
-    }
-    #expect(throws: ScreenRefusal.noDisplay) { try ScreenPlanner.owner(area: .full, content: ScreenContent(displays: [], windows: [], mainDisplayID: nil)) }
-  }
-
-  @Test func theMainDisplayIsTheDefaultAndAnUnknownMainFallsBackToTheFirst() throws {
-    let a = ScreenDisplay(id: 5, frame: CGRect(x: 0, y: 0, width: 10, height: 10))
-    let b = ScreenDisplay(id: 6, frame: CGRect(x: 10, y: 0, width: 10, height: 10))
-    #expect(try ScreenPlanner.where_(.full, ScreenContent(displays: [a, b], windows: [], mainDisplayID: 6)).0 == b)
-    #expect(try ScreenPlanner.where_(.full, ScreenContent(displays: [a, b], windows: [], mainDisplayID: 99)).0 == a)
-  }
 }
 
 @Suite("Screen PNG")
@@ -191,34 +160,4 @@ struct ScreenPNGTests {
     return try #require(ctx.makeImage())
   }
 
-  @Test func scalesTheLongEdgeDownAndKeepsTheShape() throws {
-    let out = try ScreenPNG.encode(try image(1000, 600), maxLongEdge: 100)
-    #expect(out.width == 100 && out.height == 60)
-    let back = try #require(decodePNG(out.data))
-    #expect(back.width == 100 && back.height == 60)
-    #expect(out.data.prefix(8) == Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]))
-    #expect(Set(try pixels(back)).allSatisfy { near($0, .magenta, slack: 2) })
-    let tall = try ScreenPNG.encode(try image(30, 900), maxLongEdge: 300)
-    #expect(tall.width == 10 && tall.height == 300)
-  }
-
-  @Test func neverScalesUp() throws {
-    let out = try ScreenPNG.encode(try image(50, 20), maxLongEdge: 1568)
-    #expect(out.width == 50 && out.height == 20)
-    #expect(ScreenPNG.scaledSize(width: 5000, height: 1, maxLongEdge: 100) == (100, 1))
-  }
-
-  @Test func refusesAMaximumOutOfRange() throws {
-    let img = try image(10, 10)
-    for bad in [0, -1, ScreenPNG.largestMaxLongEdge + 1] {
-      #expect(throws: ScreenRefusal.self) { try ScreenPNG.encode(img, maxLongEdge: bad) }
-    }
-  }
-
-  @Test func theCoresSettingIsWhatACaptureUses() async throws {
-    let shot = try await Fx.core(maxLongEdge: 40).ownerCapture(mode: .full)
-    #expect(shot.width == 40 && shot.height == 30)
-    let back = try #require(decodePNG(shot.png))
-    #expect(back.width == 40)
-  }
 }

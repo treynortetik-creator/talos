@@ -4,6 +4,7 @@
 // thread's name first, FIXED phrases only, and nothing from a result's text or errors is ever put in a line. A stream that ends with
 // no result (a crash) has no result to read: it is the runner's exit path (childEnded), not this file.
 import type { SDKResultMessage } from '@anthropic-ai/claude-agent-sdk'
+import { turnCutSentence } from '../owner-words.ts'
 import { title } from '../router/session-error-words.ts'
 import { isUsageLimit, type UsageLimitHit, usageLimitWords } from '../router/stop-reason-words.ts'
 import type { SdkMessage } from './port.ts'
@@ -159,11 +160,8 @@ export const steerSilenceLine = (agent: string): string =>
 export const requestSilenceLine = (agent: string): string =>
   `${agent}: Claude's request has had no answer for 10 minutes, so it was ended. Send again to retry.`
 
-/** The line for a turn cut because a park's wait for it ran out (the pane engine's `turnCut` says the same, worker-notices.ts). */
-export function turnCutLine(why: string): string {
-  const verb = why === 'restart' || why === 'update' ? 'restart' : 'park'
-  return `This thread's session was still in a turn when it had to ${verb}, and the turn ran past its time limit, so Talos cut it.`
-}
+/** The line for a turn cut because a park's wait for it ran out: the pane's own sentence, with no terminal to point at. */
+export const turnCutLine = turnCutSentence
 
 /** What the owner reads when the live-session cap parks a thread: if it had a /loop or scheduled job (they live only in its session) they ended with it; otherwise nothing. */
 export const capLoopLine = (agent: string, hadLoop: boolean): string | null =>

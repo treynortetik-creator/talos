@@ -112,6 +112,10 @@ async function heldNames(): Promise<Set<string> | null | undefined> {
     return undefined
   }
 }
+/** Whether another tab is known to be open now. Where the browser can not say, it is not. */
+export async function otherTabOpen(tab: string): Promise<boolean> {
+  return tab !== tabId() && (await heldNames())?.has(`${LOCK_TAB}${tab}`) === true
+}
 /** Whether this tab may take an entry. Not knowing is never a yes. */
 function takeable(e: KeptWords, held: Set<string> | null | undefined): boolean {
   if (e.tab === tabId()) return true
@@ -138,7 +142,7 @@ export async function loadKept(storage: Storage, threadId: string): Promise<Kept
  * browser has locks), so two of them never overwrite each other.
  */
 const queues = new Map<string, Promise<unknown>>()
-function exclusive<T>(threadId: string, job: () => Promise<T>): Promise<T> {
+export function exclusive<T>(threadId: string, job: () => Promise<T>): Promise<T> {
   const l = locksApi()
   const guarded = () => (l ? (l.request(`${LOCK_LIST}${threadId}`, job) as Promise<T>) : job())
   const run = (queues.get(threadId) ?? Promise.resolve()).then(guarded, guarded)

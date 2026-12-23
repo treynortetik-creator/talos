@@ -2,7 +2,7 @@
 // owner is active on a screen, so this is the only signal. It reads new agent replies and their unread increments from
 // the client store.
 import { MsgId } from '@talos-app/protocol'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useMatch, useNavigate, useSearchParams } from 'react-router'
 import { useApprovalOpen } from '../../lib/approvalOpen.ts'
 import { type ClientState, useTalosClient } from '../../lib/client.ts'
@@ -10,6 +10,7 @@ import { holdReply, onHeldToast, setViewingThread } from '../../lib/native/compa
 import { IconClose } from '../../ui/icons.tsx'
 import { Toast, ToastAction, ToastClose, ToastDescription, ToastTitle } from '../../ui/toast.tsx'
 import { type Banner, watchForBanner } from './bannerWatch.ts'
+import { watchHeaderEnd } from './headerEnd.ts'
 
 export function ThreadBanner() {
   const client = useTalosClient()
@@ -54,6 +55,8 @@ export function ThreadBanner() {
   }, [onScreenThread])
 
   const approving = useApprovalOpen() // the approval sheet owns the screen: the banner waits (it shows once the sheet closes)
+  const shown = banner !== null && !approving
+  useLayoutEffect(() => (shown ? watchHeaderEnd() : undefined), [shown])
   if (!banner || approving) return null
   return (
     <Toast

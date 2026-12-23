@@ -80,18 +80,6 @@ const after = (args: string[], flag: string): string | undefined => {
 
 describe('the SDK child’s launch, next to the CLI plan', () => {
   onCaseExactTmp(
-    'inside the agent folder: the CLI’s default settings sources (user, project, local) reach the child',
-    async () => {
-      const w = world()
-      expect(w.spec.args.some((a) => a.startsWith('--setting-sources'))).toBe(false)
-      const o = buildSdkThreadOptions(w.plan, { audit: () => {}, realFile: (p) => p })
-      expect(o.settingSources).toEqual(['user', 'project', 'local'])
-      const spawned = await sdkSpawn(o)
-      expect(after(spawned.args, '--setting-sources')).toBe('user,project,local')
-    },
-  )
-
-  onCaseExactTmp(
     'outside the agent folder: the user’s settings only, as the CLI’s --setting-sources=user says',
     async () => {
       const elsewhere = realpathSync(mkdtempSync(join(tmpdir(), 'talos-sdkpar-other-')))

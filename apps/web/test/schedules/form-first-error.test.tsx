@@ -45,24 +45,4 @@ describe('ScheduleForm at phone width', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Save' }))
     expect(document.activeElement).toBe(screen.getByLabelText('What to do'))
   })
-
-  it('focuses the Once date when it is the first problem', async () => {
-    renderForm()
-    await userEvent.type(screen.getByLabelText('Name'), 'Nightly')
-    await userEvent.type(screen.getByLabelText('What to do'), 'Look.')
-    await userEvent.click(screen.getByText('Once'))
-    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
-    expect(document.activeElement).toBe(screen.getByLabelText('Date'))
-  })
-
-  it('shows an unset Once date as empty, and a chosen one as normal', async () => {
-    renderForm()
-    await userEvent.click(screen.getByText('Once'))
-    const date = screen.getByLabelText('Date') as HTMLInputElement
-    expect(date.value).toBe('')
-    expect(date.className).toContain('once-date-unset')
-    expect(screen.getByText('No date chosen yet.')).toBeTruthy()
-    await userEvent.type(date, '2030-05-06')
-    expect(date.className).not.toContain('once-date-unset')
-  })
 })

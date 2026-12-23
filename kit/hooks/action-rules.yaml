@@ -15,6 +15,10 @@
 #   command  Bash only: regex SEARCHED in "<working directory>\n<command>". The patterns below begin with the
 #            command-position prefix (?:^|[;&|(\n`])\s*(?:sudo\s+|env\s+[^\s=]+=\S*\s+|time\s+|exec\s+)*  so a phrase that is
 #            only QUOTED (an echo, a log line, a commit message) does not trip them.
+#            Write the PLAIN command: a never or ask rule is also searched in the command with the extra words of its everyday
+#            spellings left out (VAR=value, npx, bunx or pnpm dlx in front; git and kubectl options before the subcommand; a
+#            backslash line break). everyday_forms in action-rules.py has the list. An allow rule sees only the text as written.
+#            The ask rules have a copy in the Talos repo's apps/bridge/src/action-rule-asks.ts: change both.
 #   path     Write/Edit tools: regex searched in the file path.
 # Write regexes in 'single quotes' (backslashes stay literal; a literal single quote is doubled: '').
 #
@@ -57,10 +61,12 @@ rules:
   # no kind on purpose (Pantheon 2026-11-15): a public repository or a deleted one can't be taken back, so "Always allow
   # publishing" never covers it; every one is a card. Listed before every rule with a kind, and the bridge also
   # refuses a kind to any call a no-kind rule matches (Delphi 2026-11-15), so a chained command never slips one through.
+  # In front of `gh` it reads no VAR=value past a line end or a backquote (each starts a command of its own), which keeps it fast.
+  # One word right after a backquote in a value may stand before `gh` (OUT=`env gh repo delete o/r`): the `=...` start is for that.
   - id: github-repo-public-or-delete
     decision: ask
     tool: Bash
-    command: '(?:^|[;&|(\n`])\s*(?:sudo\s+|env\s+[^\s=]+=\S*\s+|time\s+|exec\s+|command\s+|[A-Za-z_][A-Za-z0-9_]*=[^\s;&|(]*\s+)*gh\s+(?:repo\s+(?:edit\b[^\n;&|]{0,2000}--visibility[\s=]+public|create\b[^\n;&|]{0,2000}--public|delete)|api\b(?:[^\n;&|]{0,2000}(?:private=[''"]?false|visibility=[''"]?public)|(?=[^\n;&|]{0,2000}(?:-X|--method)[\s=]*[''"]?[Dd][Ee][Ll][Ee][Tt][Ee]\b)(?=[^\n;&|]{0,2000}repos/)))'
+    command: '(?:^|[;&|(\n`]|=[^\s;&|(`=]*`[^\s;&|(=]*[^\S\n])[^\S\n]*(?:sudo\s+|env\s+[^\s=]+=\S*\s+|time\s+|exec\s+|command\s+|[A-Za-z_][A-Za-z0-9_]*=[^\s;&|(`]*[^\S\n]+)*gh\s+(?:repo\s+(?:edit\b[^\n;&|]{0,2000}--visibility[\s=]+public|create\b[^\n;&|]{0,2000}--public|delete)|api\b(?:[^\n;&|]{0,2000}(?:private=[''"]?false|visibility=[''"]?public)|(?=[^\n;&|]{0,2000}(?:-X|--method)[\s=]*[''"]?[Dd][Ee][Ll][Ee][Tt][Ee]\b)(?=[^\n;&|]{0,2000}repos/)))'
     why: "A public repository and a repository delete are one-way doors. Use the talos-go-public skill for the gate."
 
   # the rule above looks at most 2000 characters past `gh` (a cap that keeps it linear); a gh repo or gh api command longer
@@ -110,11 +116,11 @@ rules:
   # (first match wins), after the app's own channel above.
   - id: destructive-via-connector
     decision: ask
-    tool: 'mcp__.*__[A-Za-z_]*(?:publish|share(?!d_drives?(?:_metadata)?$)|trash|delete|schedule)[A-Za-z_]*'
+    tool: 'mcp__.*__[A-Za-z0-9_.-]*(?:publish|share(?!d[_-]drives?(?:[_-]metadata)?$)|trash|delete|schedule)[A-Za-z0-9_.-]*'
     why: "Trashing, deleting, sharing, publishing or scheduling through a connected account acts as you and is hard to take back."
 
   - id: send-or-publish-via-connector
     decision: ask
     kind: send
-    tool: 'mcp__.*__[A-Za-z_]*(?:send|reply|forward|post_)[A-Za-z_]*'
+    tool: 'mcp__.*__[A-Za-z0-9_.-]*(?:send|reply|forward|post_|post-(?!search$|database-query$))[A-Za-z0-9_.-]*'
     why: "Sending, sharing, deleting or posting through a connected account acts as you and reaches other people."

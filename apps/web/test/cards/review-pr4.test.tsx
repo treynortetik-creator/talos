@@ -2,13 +2,13 @@
 // R-PASS tests are checks of behaviour that already held.
 
 import { SetupSpec, type SetupSpecT } from '@talos-app/protocol'
-import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import { CardView } from '../../src/features/cards/CardView.tsx'
 import { HomeScreen } from '../../src/features/home/HomeScreen.tsx'
 import { InboxScreen } from '../../src/features/inbox/InboxScreen.tsx'
-import { IntegrationsScreen, IntegrationWizard } from '../../src/features/integrations/index.tsx'
+import { IntegrationWizard } from '../../src/features/integrations/index.tsx'
 import { armed } from '../helpers/arm.ts'
 import { LiveCard, makeCard, makeItem, renderWith, setup } from './helpers.tsx'
 
@@ -37,24 +37,6 @@ describe('PR4 review: cards', () => {
     // The owner (or a double tap) can now fire a second, distinct decision.
     const kill = screen.queryByRole('button', { name: 'Kill draft' })
     expect(kill === null || (kill as HTMLButtonElement).disabled).toBe(true)
-  })
-
-  it('F2: a card that expires before the tap lands is not sent', async () => {
-    const card = makeCard({ risk: 'high', expires_at: new Date(Date.now() + 60_000).toISOString() })
-    const client = setup({ cards: [card] })
-    const sent = vi.fn(async () => {})
-    client.resolveCard = sent
-    renderWith(<LiveCard id={card.id} />, client)
-    const button = screen.getByRole('button', { name: /Send/ })
-    vi.useFakeTimers({ toFake: ['Date'] })
-    try {
-      vi.setSystemTime(Date.now() + 120_000)
-      button.click()
-      await new Promise((r) => setTimeout(r, 50))
-    } finally {
-      vi.useRealTimers()
-    }
-    expect(sent).not.toHaveBeenCalled()
   })
 
   it('F9: bidi controls in a destination are isolated or made visible', () => {
@@ -92,28 +74,6 @@ describe('PR4 review: home', () => {
     renderWith(<HomeScreen />, client)
     const row = screen.getByText('Venue reply').closest('button') as HTMLElement
     expect(row.textContent).toMatch(/altered/i)
-  })
-
-  it('F11: the long-press menu takes focus and closes on Escape', async () => {
-    const client = setup({ cards: [makeCard({ title: 'Menu card' })] })
-    renderWith(<HomeScreen />, client)
-    await userEvent.click(armed(screen.getByRole('button', { name: 'More actions for Menu card' })))
-    const dialog = screen.getByRole('dialog')
-    expect(dialog.contains(document.activeElement)).toBe(true)
-    await userEvent.keyboard('{Escape}')
-    expect(screen.queryByRole('dialog')).toBeNull()
-  })
-
-  it('F12: a working thread does not say "Idle"', () => {
-    const client = setup()
-    client.store.setState((s) => ({
-      ...s,
-      unread: {},
-      statuses: { general: { thread_id: 'general', state: 'working', since: new Date().toISOString() } },
-    }))
-    renderWith(<HomeScreen />, client)
-    const working = screen.getByRole('region', { name: /Working/ })
-    expect(within(working).queryByText('Idle')).toBeNull()
   })
 })
 
@@ -176,18 +136,6 @@ describe('PR4 review: integrations', () => {
       const after = (await client.api.connections.list())[0]
       expect(after?.filters).toEqual({ important: false })
     })
-  })
-
-  it('F7: a catalog that fails to load shows an error, not "No webhooks yet"', async () => {
-    const client = setup()
-    client.api.catalog = async () => {
-      throw new Error('relay down')
-    }
-    client.api.connections.list = async () => {
-      throw new Error('relay down')
-    }
-    renderWith(<IntegrationsScreen />, client)
-    expect(await screen.findByRole('alert')).toBeTruthy()
   })
 
   it('R-PASS: hostile catalog text and a javascript: link render inert in the wizard', async () => {

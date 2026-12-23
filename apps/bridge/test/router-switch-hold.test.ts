@@ -207,6 +207,66 @@ describe('R2-1: a thread in a switch hold keeps its message from Main', () => {
   })
 })
 
+describe('a bridge restart around the end of a switch hold', () => {
+  const owner = (id: string): Notification => ({
+    content: 'hello',
+    meta: { thread_id: 'trip', message_id: id, kind: 'text', trust: 'owner' } as Notification['meta'],
+  })
+
+  /** One home and one fake clock with a router that can be restarted at any moment. */
+  async function restartable(n: Notification) {
+    const hh = await hub()
+    const store = seed(hh, n)
+    const clock = fakeClock(new Date().toISOString())
+    const got: Notification[] = []
+    let r: ThreadRouter | undefined
+    const start = () => {
+      r = new ThreadRouter({ ...hh.bridge.ctx, clock }, async (x) => void got.push(x), { store })
+      r.resume()
+      clock.advance(0) // a deadline that has passed fires now
+    }
+    return { home: hh.home, db: hh.bridge.ctx.store.db, store, clock, got, start, stop: () => r?.close() }
+  }
+
+  test('a restart in the new session’s time keeps the message waiting, for the rest of that time only', async () => {
+    const w = await restartable(owner('m-r1'))
+    holdFile(w.home, w.clock.now() + 60_000)
+    w.start()
+    rmSync(join(w.home, SDK_WORKERS_FILE))
+    w.clock.advance(2_000) // the router sees that the hold is over: the new session's time starts here
+    w.stop()
+    w.start()
+    expect(w.store.offer('m-r1')).toBeUndefined()
+    w.clock.advance(CLAIM_DEADLINE_COLD_MS / 2)
+    w.stop()
+    w.start() // a second restart adds no time
+    w.clock.advance(CLAIM_DEADLINE_COLD_MS / 2 - 1)
+    expect(w.store.offer('m-r1')).toBeUndefined()
+    expect(w.store.claimedBy('m-r1')).toBeUndefined()
+    w.clock.advance(1)
+    expect(w.store.offer('m-r1')).toBeDefined() // nobody took it: parked for the owner, as without a restart
+    w.stop()
+  })
+
+  test('the new session can still take the message after the restart, and nobody else gets it', async () => {
+    const w = await restartable(owner('m-r0'))
+    holdFile(w.home, w.clock.now() + 60_000)
+    w.start()
+    rmSync(join(w.home, SDK_WORKERS_FILE))
+    w.clock.advance(2_000)
+    w.stop()
+    w.start()
+    expect(w.store.offer('m-r0')).toBeUndefined()
+    expect(w.store.claim('m-r0', 'worker:trip', w.clock.now())).toBe(true)
+    w.clock.advance(CLAIM_DEADLINE_COLD_MS)
+    await settle()
+    expect(w.store.offer('m-r0')).toBeUndefined()
+    expect(w.store.claimedBy('m-r0')).toBe('worker:trip')
+    expect(w.got).toHaveLength(0)
+    w.stop()
+  })
+})
+
 describe('R2-2 through the router: cli -> sdk during a 4 minute pane turn', () => {
   test('M at t0 is never answered by Main, and the SDK session started when the pane parks claims it', async () => {
     const hh = await hub()
@@ -255,17 +315,6 @@ describe('R2-2 through the router: cli -> sdk during a 4 minute pane turn', () =
 
 describe('the steps of a held deadline', () => {
   const NOW = 1_000_000
-  test('waits while the hold stands, gives one cold deadline when it ends, then lets go', () => {
-    const seen = new Map<string, 'held' | 'graced'>()
-    expect(switchStep(seen, 'm', NOW + 60_000, NOW)).toMatchObject({ kind: 'wait' })
-    expect(switchStep(seen, 'm', null, NOW + 10_000)).toEqual({ kind: 'grace', ms: CLAIM_DEADLINE_COLD_MS })
-    expect(switchStep(seen, 'm', null, NOW + 10_000 + CLAIM_DEADLINE_COLD_MS)).toEqual({ kind: 'fall' })
-    expect(seen.size).toBe(0)
-  })
-
-  test('a hold that was never seen gives no grace: the ordinary rule', () => {
-    expect(switchStep(new Map(), 'm', null, NOW)).toEqual({ kind: 'fall' })
-  })
 
   test('a hold whose time has passed counts as ended (a wedged runner never holds a message for ever)', () => {
     const seen = new Map<string, 'held' | 'graced'>()

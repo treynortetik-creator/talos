@@ -27,6 +27,8 @@ export type QueueState = {
   duration: number
   /** The listener paused the current reply; a new reply resumes it. */
   paused: boolean
+  /** The current reply has begun to sound and is not over: not playing now means half heard, whoever stopped it. */
+  heard: boolean
   /** The silent unlock clip is still on the element. */
   unlocking: boolean
   /** A clip was asked to play and has not really started yet (bounded by LOAD_TIMEOUT_MS). */
@@ -113,6 +115,7 @@ export function createVoiceQueue(opts: {
     position: 0,
     duration: 0,
     paused: false,
+    heard: false,
     unlocking: false,
     loading: false,
     waitingSpeech: false,
@@ -204,6 +207,7 @@ export function createVoiceQueue(opts: {
     stopLoadWatch()
     stopStallWatch()
     if (store.getState().loading) set({ loading: false })
+    if (store.getState().current) set({ heard: true })
   }
 
   /** Final failure, no retry (a hung or stalled clip would hang again): move on and say so. */
@@ -279,6 +283,7 @@ export function createVoiceQueue(opts: {
       pending: rest,
       playing: false,
       paused: false,
+      heard: false,
       position: 0,
       duration: (head?.durationMs ?? 0) / 1000,
     })
@@ -289,7 +294,8 @@ export function createVoiceQueue(opts: {
     if (!silent) set({ playing: true, blocked: false })
   })
   audio.addEventListener('pause', () => {
-    if (!silent) set({ playing: false })
+    // At its very end a clip pauses too, just before 'ended': that one is over, not half heard.
+    if (!silent) set(audio.ended ? { playing: false, heard: false } : { playing: false })
   })
   audio.addEventListener('playing', () => {
     if (!silent) progressed()
@@ -382,7 +388,7 @@ export function createVoiceQueue(opts: {
       seen.add(item.id)
       const s = store.getState()
       if (!s.current) {
-        set({ current: item, duration: (item.durationMs ?? 0) / 1000, position: 0 })
+        set({ current: item, duration: (item.durationMs ?? 0) / 1000, position: 0, heard: false })
         startCurrent()
       } else {
         set({ pending: [...s.pending, item] })
@@ -457,7 +463,16 @@ export function createVoiceQueue(opts: {
       speechWait = null
       audio.pause()
       userPaused = false
-      set({ current: null, pending: [], playing: false, blocked: false, paused: false, position: 0, duration: 0 })
+      set({
+        current: null,
+        pending: [],
+        playing: false,
+        blocked: false,
+        paused: false,
+        heard: false,
+        position: 0,
+        duration: 0,
+      })
     },
   }
 }

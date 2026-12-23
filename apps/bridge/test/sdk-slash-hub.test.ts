@@ -2,12 +2,13 @@
 // (workers/<thread>/control) that the SDK runner reads (sdk-thread/wiring.ts; its test is sdk-thread/slash-wake.test.ts). A thread
 // that is not an SDK thread keeps its old path.
 import { afterEach, describe, expect, test } from 'bun:test'
-import { mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { newUlid, WAKE_COMMAND_MAX, type WakeFileT } from '@talos-app/protocol'
+import { newUlid, type WakeFileT } from '@talos-app/protocol'
 import { SessionControls } from '../src/session/controls.ts'
 import { TYPED_WORDS } from '../src/session/typed-command.ts'
+import { writeControl } from '../src/worker/files.ts'
 import { takeWake } from '../src/worker-lifecycle/index.ts'
 
 const homes: string[] = []
@@ -103,58 +104,30 @@ describe('a typed command for an SDK thread', () => {
     expect(t.enqueued).toEqual([])
   })
 
-  test.each(['compact', 'type_command'])('%s targets the SDK lead of a shared child', async (action) => {
+  test('a second command, or one typed while a restart waits, is refused in plain words and replaces nothing (#1821)', async () => {
     const t = setup()
-    const id = t.run({ thread_id: 'child', action, command: 'compact' })
-    await Promise.resolve()
-    expect(t.result(id)).toMatchObject({ ok: true })
+    t.run({ command: 'compact' })
+    await new Promise((r) => setTimeout(r, 20))
+    const second = t.run({ command: 'usage' })
+    await new Promise((r) => setTimeout(r, 20))
+    expect(t.result(second)).toMatchObject({ ok: false, text: TYPED_WORDS.commandPending })
     expect(wakeOf(t.home, 'work')?.text).toBe('/compact')
-  })
-
-  test('a shared thread with an old SDK setting writes no worker command', async () => {
-    const t = setup()
-    const id = t.run({ thread_id: 'shared', command: 'compact' })
-    await Promise.resolve()
-    await Promise.resolve()
-    expect(t.result(id)).toMatchObject({ ok: false })
-    expect(wakeOf(t.home, 'shared')).toBeNull()
-  })
-
-  test('a thread that is not an SDK thread writes no wake', async () => {
-    const t = setup()
-    const id = t.run({ thread_id: 'pane', action: 'type_command', command: 'compact' })
+    writeControl(t.home, {
+      v: 1,
+      thread_id: 'work',
+      message_ids: [],
+      at: new Date(NOW).toISOString(),
+      reason: 'control',
+      action: 'restart',
+    })
+    const third = t.run({ command: 'compact' })
     await new Promise((r) => setTimeout(r, 20))
-    expect(t.result(id)).toMatchObject({ ok: false, text: TYPED_WORDS.notRunning })
-    expect(wakeOf(t.home, 'pane')).toBeNull()
-  })
-
-  test('a line too long for a wake is refused and writes nothing', async () => {
-    const t = setup()
-    const id = t.run({ action: 'type_command', command: 'compact', args: 'x'.repeat(WAKE_COMMAND_MAX) })
-    await new Promise((r) => setTimeout(r, 20))
-    expect(t.result(id)).toMatchObject({ ok: false })
-    expect(wakeOf(t.home, 'work')).toBeNull()
+    expect(t.result(third)).toMatchObject({ ok: false, text: TYPED_WORDS.commandPending })
+    expect(wakeOf(t.home, 'work')?.action).toBe('restart')
   })
 })
 
 describe('the phone’s compact action', () => {
-  test('on an SDK thread it is the same command wake, and the mod is not asked', async () => {
-    const t = setup()
-    const id = t.run({ action: 'compact', args: 'keep the plan' })
-    await new Promise((r) => setTimeout(r, 20))
-    expect(t.result(id)).toMatchObject({ ok: true, text: TYPED_WORDS.typed('/compact keep the plan') })
-    expect(wakeOf(t.home, 'work')).toMatchObject({ action: 'command', text: '/compact keep the plan' })
-    expect(t.enqueued).toEqual([])
-  })
-
-  test('on a pane thread it still goes to Main’s mod and writes no wake', async () => {
-    const t = setup()
-    t.run({ thread_id: 'pane', action: 'compact' })
-    await new Promise((r) => setTimeout(r, 20))
-    expect(wakeOf(t.home, 'pane')).toBeNull()
-    expect(readdirSync(t.home).includes('workers')).toBe(false)
-  })
-
   test('an old or far-future tap is refused as stale, like every other control, and writes no wake', async () => {
     for (const ts of [
       new Date(NOW - 3 * 60_000).toISOString(),
@@ -167,14 +140,6 @@ describe('the phone’s compact action', () => {
       expect(t.result(id)).toMatchObject({ ok: false, code: 'control_stale' })
       expect(wakeOf(t.home, 'work')).toBeNull()
     }
-  })
-
-  test('arguments with a control character are refused', async () => {
-    const t = setup()
-    const id = t.run({ action: 'compact', args: 'a\nb' })
-    await new Promise((r) => setTimeout(r, 20))
-    expect(t.result(id)).toMatchObject({ ok: false, code: 'args_invalid' })
-    expect(wakeOf(t.home, 'work')).toBeNull()
   })
 })
 

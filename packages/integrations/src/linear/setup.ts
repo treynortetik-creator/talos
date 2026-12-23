@@ -38,7 +38,7 @@ export const linearSetup: SetupSpecT = {
       key: 'user_id',
       label: 'Your Linear user id',
       secret: false,
-      help: 'Optional. Lets {agent} tell which issues are yours.',
+      help: 'Optional. Leave empty to use the account the API key belongs to.',
     },
   ],
   test_hint: 'Assign yourself an issue.',

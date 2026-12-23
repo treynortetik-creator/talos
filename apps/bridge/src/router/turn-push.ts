@@ -1,5 +1,6 @@
 // One push per turn end on a dedicated thread (specs/push-wording.md; protocol turn-push.ts). Only while the relay lists
-// TURN_PUSH_FEATURE; with an older relay every reply pushes as it always did.
+// TURN_PUSH_FEATURE; with an older relay every reply pushes as it always did. So does every reply in a thread set to notify on
+// everything (`everyReply`): it owes nothing here, and a turn that ends on a question or an error is told by its stop line or card.
 //   - During the turn: main's hub (hub/server.ts onOut) sends each of the session's agent replies with `push: false` (stored and counted
 //     unread as ever; only the relay's push is skipped), and the turn OWES a push, written BEFORE the send:
 //     kept in kv `turn_push:<session thread>` (the last reply's thread, plain text and time), so a bridge restart mid-turn still pays it.
@@ -11,7 +12,8 @@
 //   - Safety: a turn that produced replies is always told, exactly once.
 //       exited (a crash, or a park or stop someone asked for) -> the push now, with no outcome (today's words);
 //       the session gone from workers.json (or no longer live) without a turn_ended, for GONE_GRACE_MS -> the same;
-//       workers.json unreadable (or its supervisor heartbeat stale) and nothing heard for UNKNOWN_MS since the last reply or event -> the same.
+//       workers.json unreadable (or its supervisor heartbeat stale) and nothing heard for UNKNOWN_MS since the last reply or event -> the same,
+//       but never on one look: on a wake from sleep the bridge can look before the supervisor has written its heartbeat again (supervisorLost).
 //     Never on a timer while workers.json says the session runs: a long turn with long gaps is still one push, at its end.
 //   - Main and shared threads never pass through here (their replies are main's own): a push per reply, unchanged.
 import {
@@ -52,6 +54,8 @@ export type TurnPushDeps = {
   kvDelete: (key: string) => void
   kvKeys: (prefix: string) => string[]
   dedicated: (thread: string) => boolean
+  /** The owner has this thread's notifications on for everything: each reply pushes itself, with its own text. */
+  everyReply: (thread: string) => boolean
   /** workers.json now (null: unreadable). */
   file: () => WorkersFileT | null
   /** How the session thread's turn ended, read from its transcript now (undefined: no transcript to read). */
@@ -102,6 +106,10 @@ export class TurnPush {
   >()
   private on = false
   private goneSince = new Map<string, number>()
+  /** The stale supervisor heartbeat the last look saw, and when a look first saw that same one stale. */
+  private staleBeat: { at: string; since: number } | undefined
+  /** The last look could not read workers.json. */
+  private unreadBefore = false
 
   constructor(private readonly d: TurnPushDeps) {}
 
@@ -142,7 +150,7 @@ export class TurnPush {
     silent: boolean,
   ): { mark: boolean; undo(): void; accepted(): void } {
     const none = { mark: false, undo: () => {}, accepted: () => {} }
-    if (!this.on || silent || !this.d.dedicated(session)) return none
+    if (!this.on || silent || !this.d.dedicated(session) || this.d.everyReply(m.thread_id)) return none
     const raw = m.text ?? ''
     const text = m.format === 'markdown' ? markdownToPlain(raw) : raw
     const now = this.d.now()
@@ -247,16 +255,21 @@ export class TurnPush {
   tick(): void {
     for (const session of this.unfinished.keys()) this.retryCompletion(session)
     const keys = this.d.kvKeys(KEY)
-    if (keys.length === 0) return
+    if (keys.length === 0) {
+      this.staleBeat = undefined
+      this.unreadBefore = false
+      return
+    }
     const now = this.d.now()
     const file = this.d.file()
+    const lost = this.supervisorLost(file, now)
     for (const key of keys) {
       const session = key.slice(KEY.length)
       if (this.unfinished.has(session) || this.sending(session)) continue
       const owed = this.read(session)
       if (!owed) continue
       if (!file) {
-        if (now - owed.heardAt >= UNKNOWN_MS) this.pay(session, owed, undefined, [])
+        if (lost && now - owed.heardAt >= UNKNOWN_MS) this.pay(session, owed, undefined, [])
         continue
       }
       const e = file.threads[session]
@@ -265,7 +278,7 @@ export class TurnPush {
         const endedAt = e.last_turn_at ? Date.parse(e.last_turn_at) : Number.NaN
         const split = Number.isFinite(endedAt) ? splitAt(owed, endedAt, true) : undefined
         if (split) this.endTurn(session, split.payee, split.rest, undefined, endedAt)
-        else if (now - owed.heardAt >= UNKNOWN_MS) this.pay(session, owed, undefined, [])
+        else if (lost && now - owed.heardAt >= UNKNOWN_MS) this.pay(session, owed, undefined, [])
         continue
       }
       if (!e || !WORKER_LIVE_STATES.includes(e.state)) {
@@ -280,6 +293,25 @@ export class TurnPush {
       const split = splitAt(owed, ended, true)
       if (split) this.endTurn(session, split.payee, split.rest, undefined, ended)
     }
+  }
+
+  /**
+   * Is there no supervisor to wait for? One look never says so: after a sleep the heartbeat is hours old until the supervisor writes again.
+   * A stale heartbeat counts once the SAME one was first seen stale GONE_GRACE_MS ago (a file change can bring two looks within a second);
+   * an unreadable workers.json counts at the second such look in a row.
+   */
+  private supervisorLost(file: WorkersFileT | null, now: number): boolean {
+    const unreadBefore = this.unreadBefore
+    this.unreadBefore = !file
+    if (!file || supervisorFresh(file, now)) {
+      this.staleBeat = undefined
+      return !file && unreadBefore
+    }
+    const at = file.supervisor.heartbeat_at
+    // a clock set back since then starts the grace again
+    const since = this.staleBeat?.at === at ? Math.min(this.staleBeat.since, now) : now
+    this.staleBeat = { at, since }
+    return now - since >= GONE_GRACE_MS
   }
 
   private endTurn(session: string, owed: Owed, rest: Owed[], evt?: StoppedEvent, endedAt?: number): void {

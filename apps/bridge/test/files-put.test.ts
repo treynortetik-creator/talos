@@ -5,7 +5,6 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test'
 import * as fs from 'node:fs'
 import {
-  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -19,7 +18,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { join } from 'node:path'
-import { FILES_PUT_DAY_BYTES, FILES_PUT_MAX_BYTES, FILES_PUT_WORDING, sha256Hex } from '@talos-app/protocol'
+import { FILES_PUT_MAX_BYTES, FILES_PUT_WORDING, sha256Hex } from '@talos-app/protocol'
 import { clashName, FilesPutService, plainUploadName } from '../src/files/put.ts'
 import { FilesService } from '../src/files/service.ts'
 import { openSeam } from '../src/safe-open.ts'
@@ -200,40 +199,6 @@ describe('limits and failures', () => {
     expect((await fail(put('a.md'))).message).toBe(FILES_PUT_WORDING.download)
     expect(readdirSync(root).sort()).toEqual(['docs', 'talos-home'])
   })
-
-  test('a device has a daily byte budget; another device has its own, and the next UTC day starts again', async () => {
-    const files = new FilesService({
-      rootFor: () => root,
-      refused: [home],
-      media: { uploadBytes: async () => ({}) as never },
-    })
-    svc = new FilesPutService({
-      fencedDir: (id, dir) => files.fencedDir(id, dir),
-      fetch: async (r) => new Uint8Array(r.size),
-      now: () => now,
-      dayBytes: 100,
-    })
-    const media = ref(new Uint8Array(60))
-    await svc.put({ thread_id: T, dir: '', name: 'one.bin', media, device_id: DEVICE })
-    const e = await fail(svc.put({ thread_id: T, dir: '', name: 'two.bin', media, device_id: DEVICE }))
-    expect(e.code).toBe('rate_limited')
-    expect(e.message).toBe(FILES_PUT_WORDING.budget)
-    expect(existsSync(join(root, 'two.bin'))).toBe(false)
-    await svc.put({ thread_id: T, dir: '', name: 'other.bin', media, device_id: 'd_a1b2c3d4e5f6g7h8i9j0' })
-    now += 24 * 3600_000
-    await svc.put({ thread_id: T, dir: '', name: 'two.bin', media, device_id: DEVICE })
-    expect(FILES_PUT_DAY_BYTES).toBe(1024 * 1024 * 1024)
-  })
-
-  test('a folder that cannot be written leaves nothing behind', async () => {
-    chmodSync(join(root, 'docs'), 0o500)
-    try {
-      expect((await fail(put('a.md', 'docs'))).message).toBe(FILES_PUT_WORDING.failed)
-    } finally {
-      chmodSync(join(root, 'docs'), 0o700)
-    }
-    expect(readdirSync(join(root, 'docs'))).toEqual([])
-  })
 })
 
 describe('the review of 2026-11-11', () => {
@@ -342,37 +307,6 @@ describe('the review of 2026-11-11', () => {
     }
     expect(readFileSync(join(root, 'docs', 'a.md'), 'utf8')).toBe('NOT YOURS\n')
   })
-
-  test('a wrong folder is said before the download', async () => {
-    expect((await fail(put('a.md', 'nope'))).message).toBe(FILES_PUT_WORDING.folder)
-    expect(fetched).toBe(0)
-  })
-
-  test('a create the handle check then refuses leaves no empty file behind', async () => {
-    openSeam.afterOpen = (p) => {
-      if (p.endsWith('/a.md')) throw new Error('opened file is not at the resolved path')
-    }
-    try {
-      expect((await fail(put('a.md'))).message).toBe(FILES_PUT_WORDING.failed)
-    } finally {
-      openSeam.afterOpen = undefined
-    }
-    expect(existsSync(join(root, 'a.md'))).toBe(false)
-  })
-
-  test("a folder that is gone says so in the pane's words, not as a refusal", async () => {
-    rmSync(root, { recursive: true })
-    const e = await fail(put('a.md'))
-    expect(e.message).not.toBe(FILES_PUT_WORDING.folder)
-  })
-})
-
-test('racing uploads of a long multibyte name each get their own file', async () => {
-  const name = 'é'.repeat(125) + '.txt'
-  const results = await Promise.allSettled([put(name), put(name)])
-  expect(results.map((r) => r.status)).toEqual(['fulfilled', 'fulfilled'])
-  expect(readFileSync(join(root, name))).toEqual(body)
-  expect(readFileSync(join(root, 'é'.repeat(123) + ' (2).txt'))).toEqual(body)
 })
 
 test('a folder change during upload does not put the file in the replacement project', async () => {

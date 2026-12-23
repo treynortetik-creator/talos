@@ -41,7 +41,7 @@ export class McpAdded {
     }
   }
 
-  handle(f: Pick<Request, 'op' | 'server' | 'name' | 'values'>): McpAddedBody {
+  handle(f: Pick<Request, 'op' | 'server' | 'name' | 'values' | 'client_secret'>): McpAddedBody {
     switch (f.op) {
       case 'list':
         return this.body()
@@ -69,6 +69,7 @@ export class McpAdded {
           ...(this.d.userHome ? { userHome: this.d.userHome } : {}),
           name: f.name,
           values: f.values,
+          clientSecret: f.client_secret,
         })
         if (!got.ok) return this.body({ error: got.error })
         const r = addMcpServer(this.d.home, got.server)

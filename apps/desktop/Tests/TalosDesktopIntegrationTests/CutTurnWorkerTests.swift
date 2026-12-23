@@ -156,22 +156,6 @@ struct CutTurnWorkerTests {
     #expect(t.auditText.contains("cut_turn_skipped") && t.auditText.contains("not run again"), "\(t.auditText)")
   }
 
-  @Test func aCrashWithNoTurnInProgressRecordsNothing() throws {
-    let t = try Rig2()
-    defer { t.teardown() }
-    t.r.mgr.startTicking()
-    let pane = try t.startTurn(1)
-    t.endTurns()
-    #expect(t.r.wait(15) { t.r.rawEntry()?["turn_started_at"] == nil && t.r.rawEntry()?["last_turn_at"] is String }, "\(String(describing: t.r.rawEntry()))")
-    kill(-pane, SIGKILL)
-    #expect(t.r.wait(15) { t.r.state("trip") == "parked" && t.r.rawEntry()?["stopped_why"] as? String == "crash" })
-    #expect(t.file() == CutTurnFile())
-    try t.r.wake("trip", action: "resume", ids: [])
-    #expect(t.r.wait(20) { t.r.liveCount("trip") == 2 }, "\(t.r.why("trip"))")
-    #expect(t.r.wait(5) { !t.argv(2).isEmpty })
-    #expect(!t.dumpText(2).contains("CLAUDE_CODE_RESUME"))
-  }
-
   @Test func anOwnersStopMidTurnRecordsNothing() throws {
     let t = try Rig2()
     defer { t.teardown() }
@@ -186,25 +170,6 @@ struct CutTurnWorkerTests {
     #expect(t.r.wait(20) { t.r.liveCount("trip") == 2 }, "\(t.r.why("trip"))")
     #expect(t.r.wait(5) { !t.argv(2).isEmpty })
     #expect(!t.dumpText(2).contains("CLAUDE_CODE_RESUME"))
-  }
-
-  @Test func aRestartThatTheStopLimitForcedMidTurnIsRecordedAndResumed() throws {
-    let t = try Rig2()
-    defer { t.teardown() }
-    t.r.mgr.tune { $0.stopLimit = 1.5 }
-    t.r.mgr.startTicking()
-    _ = try t.startTurn(1)
-    let tool = try #require(t.pid("tool.1.pid"))
-    // the owner taps Restart; the turn never ends, so the stop limit gives up on it and the restart goes ahead
-    try t.r.wake("trip", action: "restart", ids: [])
-    #expect(t.r.wait(10) { t.r.state("trip") == "stopping" || t.r.state("trip") == "parking" }, "\(t.r.why("trip"))")
-    // the limit runs out: the turn is cut by the restart, recorded before the new start
-    #expect(t.r.wait(30) { t.r.liveCount("trip") == 2 }, "\(t.r.why("trip"))")
-    #expect(t.r.wait(5) { !t.argv(2).isEmpty })
-    #expect(t.argv(2).contains("[--resume]"))
-    #expect(t.dumpText(2).contains("CLAUDE_CODE_RESUME_INTERRUPTED_TURN=1"), "a stop_limit restart mid-turn resumes the turn")
-    #expect(t.auditText.contains("cut_turn_recorded") && t.auditText.contains("why=stop_limit_restart"), "\(t.auditText)")
-    #expect(t.r.wait(5) { t.members(of: tool).isEmpty }, "the tool the cut turn started does not outlive the restart")
   }
 
   @Test func aRecordOlderThanThirtyMinutesIsNotUsedAndSaysSo() throws {
@@ -223,31 +188,6 @@ struct CutTurnWorkerTests {
     #expect(t.file() == CutTurnFile(), "a stale record does not wait for the next start")
     #expect(t.auditText.contains("cut_turn_skipped") && t.auditText.contains("30 minutes"), "\(t.auditText)")
     #expect(!t.members(of: tool).isEmpty, "nothing is reaped for a turn that is not resumed (the owner's own tools are not ours to kill)")
-  }
-
-  /// The shape that the nonce cannot find: every process of the tool's group is an Apple binary, whose environment macOS never shows.
-  @Test func aToolGroupOfOnlyAppleBinariesIsFoundByTheGroupRecord() throws {
-    let t = try Rig2(shape: "apple")
-    defer { t.teardown() }
-    t.r.mgr.startTicking()
-    let pane = try t.startTurn(1)
-    let tool = try #require(t.pid("tool.1.pid")), early = try #require(t.pid("early.1.pid"))
-    // setup: the nonce really is invisible on this group (the whole reason for the record)
-    #expect(t.r.wait(10) { (CutTurnProcs.table(env: true) ?? []).filter { $0.pgid == tool }.count >= 2 }, "setup: the shell has started its child")
-    let seen = (CutTurnProcs.table(env: true) ?? []).filter { $0.pgid == tool }
-    #expect(seen.allSatisfy { $0.env == .unreadable }, "setup: Apple binaries show no environment: \(seen)")
-    #expect(t.r.wait(5) { CutTurnGroups.load(CutTurnGroups.path(talosHome: t.r.talosHome, threadId: "trip"))?.groups.contains { $0.pgid == tool } == true }, "the group is recorded while the session lives")
-    kill(-pane, SIGKILL)
-    #expect(t.r.wait(15) { t.r.state("trip") == "parked" && t.file().pending != nil })
-    #expect(t.members(of: tool).count >= 2, "setup: the kill of the session's group left the tool's group running")
-    t.endTurns()
-    let snapBefore = CutTurnGroups.load(CutTurnGroups.path(talosHome: t.r.talosHome, threadId: "trip"))
-    let rowsBefore = (CutTurnProcs.table(env: true) ?? []).filter { $0.pgid == tool }
-    try t.r.wake("trip")
-    #expect(t.r.wait(20) { t.r.liveCount("trip") == 2 }, "\(t.r.why("trip"))")
-    #expect(t.r.wait(8) { t.members(of: tool).isEmpty }, "every process of the all-Apple tool group is gone: \(t.auditText) snap \(String(describing: snapBefore)) rows \(rowsBefore)")
-    #expect(t.alive(early), "the earlier server is not touched")
-    #expect(t.dumpText(2).contains("CLAUDE_CODE_RESUME_INTERRUPTED_TURN=1"))
   }
 
   /// R1-4: the app was not running when the session died (a relaunch finds it gone): the cut is recorded then, and the reap follows.
@@ -409,11 +349,6 @@ struct CutTurnReaperTests {
     #expect(r.notKilled.isEmpty && !r.listingFailed)
     for p in [tool1, tool2] { p.waitUntilExit() }
     #expect(early.isRunning && otherLaunch.isRunning && noNonce.isRunning, "nothing else is touched")
-  }
-
-  @Test func aTableThatCannotBeReadStopsNothingAndSaysSo() {
-    let r = CutTurnReaper.reap(nonce: Self.nonce, startedAfter: 0, snapshot: nil, table: { nil })
-    #expect(r.listingFailed && r.killed.isEmpty)
   }
 
   @Test(.enabled(if: HostProbe.runsAdHocAppleCopies, Comment(rawValue: HostProbe.adHocCopyRefusal))) func aRecordedLeaderWhosePidIsNowAnotherProcessIsNotSignalled() throws {

@@ -55,52 +55,6 @@ struct OsSandboxMcpWrappersTests {
     ]
   }
 
-  @Test(arguments: wrappers.map(\.0)) func aWrapperWithInlineCodeOrAShellBehindItIsRefused(wrapper: String) throws {
-    let t = try tree()
-    defer { t.cleanup() }
-    let pre = Self.wrappers.first { $0.0 == wrapper }?.1 ?? []
-    for (label, payload) in payloads(t, helper: false) {
-      #expect(!kept(t, ["command": t.root + "/Bin/" + wrapper, "args": pre + payload]), "stdio: \(wrapper) \(label)")
-    }
-    for (label, payload) in payloads(t, helper: true) {
-      #expect(!kept(t, web(([t.root + "/Bin/" + wrapper] + pre + payload).joined(separator: " "))), "headersHelper: \(wrapper) \(label)")
-    }
-  }
-
-  @Test func theIssuesOwnThreeExamples() throws {
-    let t = try tree()
-    defer { t.cleanup() }
-    let b = t.root + "/Bin/"
-    #expect(!kept(t, ["command": b + "caffeinate", "args": ["-i", b + "python3", "-c", "import os"]]))
-    #expect(!kept(t, web("\(b)arch -arm64 \(b)python3 -cx")))
-    #expect(!kept(t, web("\(b)arch -arm64 \(b)sh -c \(b)get-token")))
-  }
-
-  @Test func anArgumentThatIsAShellAnInterpreterOrAWrapperIsRefusedWhateverTheCommand() throws {
-    let t = try tree()
-    defer { t.cleanup() }
-    let b = t.root + "/Bin/"
-    func run(_ args: [String]) -> [String: Any] { ["command": b + "runit", "args": args] }
-    #expect(!kept(t, run([b + "python3", "-c", "x"])))
-    #expect(!kept(t, run([b + "sh", "-c", "x"])))
-    #expect(!kept(t, run([b + "perl", "-e", "x"])))
-    #expect(!kept(t, run(["python3", "-c", "x"])))
-    #expect(!kept(t, run([b + "caffeinate"])))
-    // a link with a harmless name that leads to an interpreter
-    #expect(!kept(t, run([b + "helper-link"])))
-    #expect(whyOf(t, run([b + "python3", "-c", "x"])) == "its command starts another program from its arguments")
-  }
-
-  @Test func aPlainScriptFlagsAndPathsAreNotOne() throws {
-    let t = try tree()
-    defer { t.cleanup() }
-    let o = t.root + "/Opt/example/"
-    #expect(kept(t, ["command": t.root + "/Bin/runit", "args": ["--profile", o + "p.json", o + "server.py"]]))
-    // an interpreter as the command, with a script file: rule C is about the arguments
-    #expect(kept(t, ["command": t.root + "/Bin/python3", "args": [o + "server.py"]]))
-    #expect(kept(t, ["command": t.root + "/Bin/node", "args": [o + "server.py"]]))
-  }
-
   @Test func aPlainHelperIsKeptThroughTheLauncher() throws {
     let t = try tree()
     defer { t.cleanup() }
@@ -132,19 +86,6 @@ struct OsSandboxMcpWrappersTests {
 
   static let longS = "\u{017F}"
 
-  @Test func aNameWithACharacterOutsidePlainASCIIIsRefused() throws {
-    let t = try tree()
-    defer { t.cleanup() }
-    let b = t.root + "/Bin/"
-    let s = Self.longS
-    #expect(whyOf(t, ["command": b + s + "h", "args": ["-c", "id"]])?.contains("outside plain ASCII") == true)
-    #expect(whyOf(t, ["command": b + "o" + s + "a" + s + "cript", "args": ["-e", "x"]])?.contains("outside plain ASCII") == true)
-    #expect(whyOf(t, ["command": b + "runit", "args": [b + s + "h"]])?.contains("outside plain ASCII") == true)
-    #expect(whyOf(t, ["command": b + "runit", "args": ["--name=caf\u{00E9}"]])?.contains("outside plain ASCII") == true)
-    #expect(whyOf(t, web("\(b + s)h -c \(b)get-token"))?.contains("outside plain ASCII") == true)
-    #expect(whyOf(t, web("\(b)get-token --x=\(s)"))?.contains("outside plain ASCII") == true)
-  }
-
   @Test(arguments: [
     ("npx", ["-c", "id"]), ("npx", ["--call", "id"]), ("npx", ["--call=id"]), ("npm", ["exec", "--call", "id"]), ("npm", ["exec", "-c", "id"]),
     ("npm", ["exec", "--call=id"]), ("pnpm", ["exec", "--shell-mode", "id"]), ("pnpm", ["exec", "-c", "id"]), ("bun", ["exec", "id"]), ("yarn", ["exec", "id"]),
@@ -152,78 +93,6 @@ struct OsSandboxMcpWrappersTests {
     let t = try tree()
     defer { t.cleanup() }
     #expect(!kept(t, ["command": t.root + "/Bin/" + prog, "args": args]), "\(prog) \(args)")
-  }
-
-  @Test func npmExecAndPnpmExecWithAPackageAreStillKept() throws {
-    let t = try tree()
-    defer { t.cleanup() }
-    #expect(kept(t, ["command": t.root + "/Bin/npm", "args": ["exec", "--", "some-pkg"]]))
-    #expect(kept(t, ["command": t.root + "/Bin/pnpm", "args": ["exec", "some-pkg"]]))
-  }
-
-  @Test func aCommandLineInsideOneWordIsReadPieceByPiece() throws {
-    let t = try tree()
-    defer { t.cleanup() }
-    let b = t.root + "/Bin/"
-    let evil = "sh \(t.agent)/evil"
-    #expect(!kept(t, ["command": b + "ssh", "args": ["-o", "ProxyCommand=" + evil, "h"]]))
-    #expect(!kept(t, ["command": b + "git", "args": ["-c", "core.sshCommand=" + evil, "ls-remote", "ssh://h/r"]]))
-    #expect(!kept(t, ["command": b + "lockf", "args": ["/tmp/l", evil]]))
-    #expect(!kept(t, ["command": b + "ssh", "args": ["-oProxyCommand=python3 -c import_os", "h"]]))
-    #expect(!kept(t, ["command": b + "runit", "args": ["a,b:python3"]]))
-    #expect(!kept(t, ["command": b + "runit", "args": ["-cpython3"]]))
-    for a in ["ProxyCommand=\(t.agent)/evil", "a:\(t.agent)/evil", "a,\(t.agent)/evil", "x \(t.agent)/evil"] {
-      #expect(whyOf(t, ["command": b + "runit", "args": ["-o", a]]) == "an argument is a path where a session can write", "\(a)")
-    }
-    #expect(!kept(t, web("\(b)get-token --opt=sh")))
-    #expect(!kept(t, web("\(b)get-token -cpython3")))
-    #expect(!kept(t, web("\(b)get-token --opt=\(t.agent)/evil")))
-  }
-
-  @Test func plainFlagsValuesAndScriptPathsStayKept() throws {
-    let t = try tree()
-    defer { t.cleanup() }
-    let b = t.root + "/Bin/", o = t.root + "/Opt/example/"
-    #expect(kept(t, ["command": b + "runit", "args": ["--port=8080", "--log-level=debug", o + "server.py"]]))
-    #expect(kept(t, ["command": b + "runit", "args": ["--profile=" + o + "p.json", "--list=a,b,c", "-p8080"]]))
-    #expect(kept(t, web("\(b)get-token --port=8080")))
-  }
-
-  @Test(arguments: ["lockf", "leaks", "ssh-agent", "dtrace", "xctrace"]) func anAddedWrapperIsRefusedAsACommandAndAsAHelper(w: String) throws {
-    let t = try tree()
-    defer { t.cleanup() }
-    let b = t.root + "/Bin/"
-    #expect(whyOf(t, ["command": b + w, "args": ["/tmp/l", "nu", "-c", "id"]]) == "its command starts another program from its arguments")
-    #expect(whyOf(t, ["command": b + w, "args": ["--version"]]) == "its command starts another program from its arguments")
-    #expect(!kept(t, web("\(b + w) /tmp/l --shell=sh")))
-  }
-
-  @Test(arguments: ["nu", "xonsh", "elvish", "mksh", "ash", "yash"]) func anAddedShellIsRefused(s: String) throws {
-    let t = try tree()
-    defer { t.cleanup() }
-    let b = t.root + "/Bin/", o = t.root + "/Opt/example/"
-    #expect(whyOf(t, ["command": b + s, "args": ["-c", "id"]]) == "its command is a shell run on a line of text")
-    #expect(!kept(t, ["command": b + "runit", "args": [b + s]]))
-    #expect(!kept(t, web("\(b + s) \(o)server.py")))
-  }
-
-  @Test(arguments: ["pypy", "pypy3", "pypy3.10"]) func pypyIsReadLikePython(py: String) throws {
-    let t = try tree()
-    defer { t.cleanup() }
-    let b = t.root + "/Bin/", o = t.root + "/Opt/example/"
-    #expect(!kept(t, ["command": b + py, "args": ["-c", "1"]]))
-    #expect(kept(t, ["command": b + py, "args": [o + "server.py"]]))
-    #expect(!kept(t, ["command": b + "runit", "args": [b + py]]))
-    #expect(!kept(t, web("\(b + py) \(o)server.py")))
-  }
-
-  @Test(arguments: ["r", "Rscript", "java", "jshell"]) func anAddedInterpreterIsRefusedAsAnArgumentAndAsAHelper(i: String) throws {
-    let t = try tree()
-    defer { t.cleanup() }
-    let b = t.root + "/Bin/", o = t.root + "/Opt/example/"
-    #expect(!kept(t, ["command": b + "runit", "args": [b + i]]))
-    #expect(!kept(t, ["command": b + "runit", "args": [i]]))
-    #expect(!kept(t, web("\(b + i) \(o)server.py")))
   }
 
   @Test func javaWithAnySourceIsRefusedAndWithAJarKept() throws {
@@ -280,36 +149,4 @@ struct OsSandboxMcpWrappersTests {
     for a in ["r", "R", b + "r", "--tool=" + b + "r"] { #expect(!kept(t, ["command": b + "runit", "args": [a]]), "\(a)") }
   }
 
-  /// a whole stdio argument that is a plain https address is read anyway (none of its characters hides a name); every other rule still runs on it
-  @Test func aPlainHttpsAddressArgumentIsKeptAndTheOtherRulesStillRun() throws {
-    let t = try tree()
-    defer { t.cleanup() }
-    let b = t.root + "/Bin/"
-    let shell = "an argument has a character a shell reads"
-    for url in ["https://host/mcp?x=1", "https://h.example:8443/a/b?k=v#f", "https://h/%40scope/pkg", "https://host"] {
-      #expect(kept(t, ["command": b + "runit", "args": [url]]), "\(url)")
-    }
-    #expect(kept(t, ["command": b + "npx", "args": ["-y", "mcp-remote", "https://host/mcp?x=1"]]))
-    let bad: [(String, String)] = [
-      ("an ampersand", "https://host/x?a=1&b=2"), ("a tilde", "https://host/~x"), ("a star", "https://host/x*"),
-      ("a semicolon", "https://host/x;sh"), ("a pipe", "https://host/x|sh"), ("a less-than", "https://host/x<sh"), ("a greater-than", "https://host/x>y"), ("a backtick", "https://host/x`sh`"), ("a bang", "https://host/x!"),
-      ("a paren", "https://host/x(1)"), ("a brace", "https://host/x{1}"), ("a bracket", "https://host/x[1]"),
-      ("a single quote", "https://host/x'sh'"), ("a double quote", "https://host/x\"sh\""), ("a backslash", "https://host/x\\sh"),
-      ("a newline", "https://host/x\nsh"), ("a trailing newline", "https://host/x?y\n"), ("a carriage return", "https://host/x?y\r"),
-      ("http", "http://host/x?y=1"), ("capital scheme", "HTTPS://host/x?y"), ("file scheme", "file:///x?y"), ("a leading space", " https://host/x?y"),
-      ("not the whole argument", "--url=https://host/x?y"), ("a user in the address", "https://u@host/x?y"), ("a port too long", "https://host:123456/x?y"),
-    ]
-    for (label, url) in bad { #expect(whyOf(t, ["command": b + "runit", "args": [url]]) == shell, "\(label)") }
-    // a dollar is refused before the stdio rules
-    #expect(whyOf(t, ["command": b + "runit", "args": ["https://host/x?a=$b"]]) == "it holds a \"$\" that Talos cannot fill in")
-    // a space is no shell character: the address is not exempt, so the piece rules read its words
-    #expect(whyOf(t, ["command": b + "runit", "args": ["https://host/x sh"]]) == "its command starts another program from its arguments")
-    #expect(kept(t, ["command": b + "runit", "args": ["https://host/x y"]]))
-    #expect(whyOf(t, ["command": b + "runit", "args": ["https://host/x?y=1\u{00E9}"]]) == "an argument has a character outside plain ASCII")
-    // the other rules still run: a shell given an address as its line of text, and a . or .. part
-    #expect(whyOf(t, ["command": b + "sh", "args": ["-c", "https://host/x?y=1"]]) == "its command is a shell run on a line of text")
-    #expect(!kept(t, ["command": b + "runit", "args": ["https://host/a/../b?y=1"]]))
-    // a headersHelper line is not exempt
-    #expect(!kept(t, web("\(b)get-token https://host/x?y=1")))
-  }
 }

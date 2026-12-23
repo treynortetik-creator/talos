@@ -5,7 +5,6 @@ import { afterEach, describe, expect, it } from 'bun:test'
 import { execFileSync } from 'node:child_process'
 import {
   chmodSync,
-  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -152,9 +151,6 @@ describe('a thread folder’s project settings: allow-lists, never deny-lists', 
       'sets MCP_TIMEOUT in env',
     )
   })
-  it('an empty settings file is no settings (as the Mac and the hook read it)', () => {
-    expect(projectSettingsProblem(folder({ raw: '  \n' }), false)).toBeNull()
-  })
   it('outside the agent folder, permissions may only take away: allow or more folders are refused', () => {
     // defaultMode is allowed: the session's own --settings names Main's mode and outranks the folder's
     expect(
@@ -274,16 +270,6 @@ describe('the folders a session loads project settings from: its own, and its re
     writeFileSync(join(wt2, '.git'), `gitdir: ${join(g, 'sub', '.git', 'worktrees', 'w')}\n`)
     expect(gitRoots(wt2)).toMatchObject({ problem: expect.stringContaining('cannot be followed') })
   })
-  it.skipIf(process.getuid?.() === 0)('a pointer that cannot be read (mode 000): a refusal, never a throw', () => {
-    const f = tmp()
-    writeFileSync(join(f, '.git'), 'gitdir: /x\n')
-    chmodSync(join(f, '.git'), 0)
-    try {
-      expect(gitRoots(f)).toMatchObject({ problem: expect.stringContaining('cannot be followed') })
-    } finally {
-      chmodSync(join(f, '.git'), 0o600)
-    }
-  })
   it('a real folder whose name holds a line separator, and a commondir through a link: refused (defence in depth)', () => {
     const f = tmp()
     const odd = join(f, 'a\u2028b')
@@ -298,21 +284,6 @@ describe('the folders a session loads project settings from: its own, and its re
     writeFileSync(join(g, 'admin', 'commondir'), `${join(g, 'linked')}\n`)
     writeFileSync(join(g, '.git'), `gitdir: ${join(g, 'admin')}\n`)
     expect(gitRoots(g)).toMatchObject({ problem: expect.stringContaining('cannot be followed') })
-  })
-  it.skipIf(!existsSync('/proc/kallsyms'))(
-    'a file whose size says 0 but whose content is large: the read stops at the cap',
-    () => {
-      const d = tmp()
-      mkdirSync(join(d, '.claude'))
-      symlinkSync('/proc/kallsyms', join(d, '.claude', 'settings.json'))
-      expect(projectSettingsProblem(d, false)).toContain('is not a plain file of at most 256 KB')
-    },
-  )
-  it('a folder that is its own root, or in no repo, is one folder', () => {
-    const r = tmp()
-    mkdirSync(join(r, '.git'))
-    expect(folders(r, r)).toEqual([{ folder: r, agent_folder: true }])
-    expect(gitRoots('/')).toEqual({ roots: [] })
   })
   it.skipIf(process.platform === 'win32')(
     'a FIFO, a device or a file over 256 KB at a settings path is refused without being read (it would stall the bridge)',

@@ -24,6 +24,8 @@ export const REMIND_MIN_LIFETIME_MS = 7_200_000
 export const REMINDER_TICK_MS = 60_000
 /** An expiry reminder every service refused: tried this many times, then given up on. */
 const MAX_TRIES = 5
+/** The mark written before a push: the soonest the same push is tried again if the relay stops while it is out. */
+const MIN_RETRY_MS = 60_000
 const PREFIX = 'card_reminded:'
 /**
  * A card's first "Needs you" push that every service refused (a 429 or 5xx, a timeout, an Apple connection being replaced):
@@ -53,6 +55,16 @@ export function markCardPushed(store: Store, cardId: string): void {
 }
 export function cardPushed(store: Store, cardId: string): boolean {
   return store.getState(`${PUSHED_PREFIX}${cardId}`) !== null
+}
+/**
+ * A late card's first push waits a moment for the Mac (late-cards.ts). Recorded as owed with no try made, so a relay that stops
+ * during the wait still sends it; clearNeedsYouOwed ends it when the wait does.
+ */
+export function markNeedsYouHeld(store: Store, cardId: string, now: number): void {
+  store.setState(`${OWED_PREFIX}${cardId}`, `0:${now + pushRetryMs(1)}`)
+}
+export function clearNeedsYouOwed(store: Store, cardId: string): void {
+  store.deleteState(`${OWED_PREFIX}${cardId}`)
 }
 /** How far before the window starts an early reminder goes out: clear of the boundary and of the one-minute tick. */
 const BEFORE_QUIET_MS = 600_000
@@ -151,12 +163,16 @@ export class CardReminder {
       if (!flag) continue
       const [tries = 1, at = 0] = flag.split(':').map(Number)
       if (now < at) continue
+      // A mark one minute ahead is written BEFORE the push: on a full disk this throws and nothing rings, and the card rings once space is
+      // back. A relay that stops between the mark and the push loses nothing and rings nothing twice: the push goes out a minute later.
+      // The full backoff is written only when the push was refused.
+      store.setState(key, `${tries + 1}:${now + MIN_RETRY_MS}`)
       const res = await this.d.push.notifyCounted(
         { template: 'needs_you', thread_id: card.thread_id, card_id: card.id, expires_at: card.expires_at },
         { rich: cardRich(card), events: [cardEvent(card.id)] }, // rings only the devices that have not had it
       )
-      // refused again: later once more, while the card is open; accepted, held back by a rule (the quiet summary covers
-      // it) or nobody to send to: no longer owed
+      // refused again: later once more, while the card is open; accepted, held back by a rule (the quiet summary covers it) or nobody to
+      // send to: no longer owed
       if (needsYouRefused(res)) store.setState(key, `${tries + 1}:${now + pushRetryMs(tries + 1)}`)
       else {
         store.deleteState(key)

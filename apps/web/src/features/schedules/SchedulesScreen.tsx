@@ -5,11 +5,21 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router'
 import { EMPTY_PRESENCE, useTalos, useTalosClient } from '../../lib/client.ts'
 import { cn } from '../../ui/cn.ts'
-import { IconPlus } from '../../ui/icons.tsx'
-import { Button, Sheet, SheetClose, SheetContent, SheetTitle } from '../../ui/index.ts'
+import { IconMore, IconPlus } from '../../ui/icons.tsx'
+import {
+  Button,
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+  Sheet,
+  SheetClose,
+  SheetContent,
+  SheetTitle,
+} from '../../ui/index.ts'
 import { Meander } from '../../ui/Meander.tsx'
 import { ScrollRegion } from '../../ui/ScrollRegion.tsx'
 import { prefillComposer } from '../composer/composerStore.ts'
+import { PHONE_QUERY, useMediaQuery } from '../settings/useMedia.ts'
 import { useThreadSessionsSupported, useWorkersStatus } from '../thread-sessions/store.ts'
 import { useAgentName } from '../threads/useThreads.ts'
 import { COPY, SEARCH_AFTER } from './constants.ts'
@@ -37,8 +47,39 @@ const SESSION = new WeakMap<object, View>()
 /** Clients whose relay could not be reached at least once while no presence had come: see `presenceKnown` below. */
 const RELAY_FAILED = new WeakSet<object>()
 
+/** Pause all on a phone, where the header has room for one full-size button (New): the same action, in a menu. */
+function PauseAllMenu({ disabled, onPauseAll }: { disabled: boolean; onPauseAll: () => void }) {
+  const [open, setOpen] = useState(false)
+  const trigger = useRef<HTMLButtonElement>(null)
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <Button ref={trigger} variant="ghost" aria-label="More">
+          <IconMore className="shrink-0" />
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent aria-label="More actions" align="end" className="w-48 p-1">
+        <button
+          type="button"
+          disabled={disabled}
+          className="flex min-h-11 w-full items-center rounded-button px-3 text-left text-sm hover:bg-surface-2 disabled:opacity-50"
+          onClick={() => {
+            // the question gives focus back to what had it when it opened: this item is gone by then, the button is not
+            trigger.current?.focus()
+            setOpen(false)
+            onPauseAll()
+          }}
+        >
+          Pause all
+        </button>
+      </PopoverContent>
+    </Popover>
+  )
+}
+
 export function SchedulesScreen() {
   const client = useTalosClient()
+  const phone = useMediaQuery(PHONE_QUERY)
   const agent = useAgentName()
   const tell = useTellAgent()
   const nav = useNavigate()
@@ -103,6 +144,7 @@ export function SchedulesScreen() {
       snap
         ? groupByThread({ ...snap, schedules: snap.schedules.filter((x) => !isHeartbeat(x)) }, t.now, {
             threads,
+            agent,
             defaultThread: config?.default_thread ?? 'general',
             runner: (id) =>
               id === null
@@ -114,7 +156,7 @@ export function SchedulesScreen() {
                   }),
           })
         : null,
-    [snap, t.now, threads, config, workers, sessionsSupported],
+    [snap, t.now, threads, agent, config, workers, sessionsSupported],
   )
   const listed = useMemo(() => snap?.schedules.filter((x) => !isHeartbeat(x)) ?? [], [snap])
   const filtering = filters.size > 0 || query.trim() !== ''
@@ -134,7 +176,7 @@ export function SchedulesScreen() {
   // "Heartbeat" in [+ New]: only when none exists and the Mac reports several-times-a-day jobs (schedules/2)
   const features = useTalos((s) => s.presence.features)
   const canNewHeartbeat = hbRows.length === 0 && (features ?? []).includes(SCHEDULES_FEATURE_V2)
-  const banner = snap ? pickBanner(snap) : null
+  const banner = snap ? pickBanner(snap, agent) : null
   const kind = emptyKind(snap, slice.error)
   const fullPage = kind !== null && kind !== 'no_jobs' && kind !== 'unreadable' ? kind : null
 
@@ -152,13 +194,25 @@ export function SchedulesScreen() {
         <header className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 pt-[max(1rem,env(safe-area-inset-top))] pb-3">
           <h1 className="m-0 flex-1 font-display text-2xl font-semibold">Schedules</h1>
           <div className="flex min-w-0 flex-[1_1_9rem] items-center justify-end gap-3">
-            {canPauseAll ? (
-              <Button variant="outline" onClick={() => setPauseAskOpen(true)} disabled={!macOnline}>
+            {!canPauseAll ? null : phone ? (
+              <PauseAllMenu disabled={!macOnline} onPauseAll={() => setPauseAskOpen(true)} />
+            ) : (
+              <Button
+                variant="outline"
+                className="whitespace-nowrap"
+                onClick={() => setPauseAskOpen(true)}
+                disabled={!macOnline}
+              >
                 Pause all
               </Button>
-            ) : null}
-            <Button variant="outline" onClick={() => setNewOpen(true)} disabled={!macOnline}>
-              <IconPlus width={18} height={18} /> New
+            )}
+            <Button
+              variant="outline"
+              className="shrink-0 whitespace-nowrap"
+              onClick={() => setNewOpen(true)}
+              disabled={!macOnline}
+            >
+              <IconPlus width={18} height={18} className="shrink-0" /> New
             </Button>
           </div>
         </header>
@@ -179,7 +233,8 @@ export function SchedulesScreen() {
         }}
       >
         {/* inside the scroller: pinned, it filled the screen at a phone width with Largest text (#1860) */}
-        {macOnline && banner && !fullPage ? <HealthBanner banner={banner} onNotice={setNotice} /> : null}
+        {/* always mounted: its open How to fix sheet outlives the banner it came from (#2085) */}
+        <HealthBanner banner={macOnline && !fullPage ? banner : null} snapshot={snap} onNotice={setNotice} />
         {fullPage ? (
           <EmptyState kind={fullPage} agent={agent} snapshot={snap} onTell={() => tell('Set up a scheduled job: ')} />
         ) : loading ? (

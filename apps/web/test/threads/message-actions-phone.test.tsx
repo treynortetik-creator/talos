@@ -6,12 +6,10 @@ import { cleanup, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router'
 import { afterEach, describe, expect, it } from 'vitest'
-import { canOpenTerminal } from '../../src/features/terminal/openTerminal.ts'
 import { useTerminalSessions } from '../../src/features/terminal/sessions.ts'
 import { MessageView } from '../../src/features/threads/MessageView.tsx'
 import { ClientProvider } from '../../src/lib/client.ts'
 import { createMetaStore, MetaProvider } from '../../src/lib/connectionMeta.ts'
-import { getShell } from '../../src/lib/native/shell.ts'
 import { createMemoryStorage } from '../../src/lib/storage.ts'
 import { StorageProvider } from '../../src/lib/storageContext.tsx'
 import { setup } from '../cards/helpers.tsx'
@@ -68,13 +66,6 @@ const mount = (m: MessageT, listsView = true) => {
 }
 
 describe('a message with an Open terminal action, on the phone or in a browser', () => {
-  it('with no Mac shell, canOpenTerminal follows what the Mac lists: the remote terminal (term-view/1) or nothing', () => {
-    expect(getShell()).toBeNull()
-    expect(canOpenTerminal()).toBe(false)
-    expect(canOpenTerminal(['term-type/1'])).toBe(false)
-    expect(canOpenTerminal(['term-view/1'])).toBe(true)
-  })
-
   it('a Mac that lists the remote terminal: Open terminal is there and goes to the Terminal screen, picking no thread', async () => {
     mount(row())
     expect(screen.getByText(/has been quiet for 5 minutes/)).toBeTruthy()
@@ -88,11 +79,5 @@ describe('a message with an Open terminal action, on the phone or in a browser',
     expect(screen.getByText(/has been quiet for 5 minutes/)).toBeTruthy()
     expect(screen.queryByTestId('msg-action-open-terminal')).toBeNull()
     expect(screen.queryByRole('button', { name: /open terminal/i })).toBeNull()
-  })
-
-  it('a message with no actions is drawn as it always was', () => {
-    mount(row({ actions: undefined, text: 'A plain notice' }))
-    expect(screen.getByText('A plain notice')).toBeTruthy()
-    expect(screen.queryByTestId('msg-actions')).toBeNull()
   })
 })

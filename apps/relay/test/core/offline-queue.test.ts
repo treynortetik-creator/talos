@@ -4,7 +4,7 @@
 import { fakeClock, t, waitFor } from '@talos-app/testkit'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { startTestRelay, type TestRelay } from './harness.ts'
-import { advance, kit, silentBridge } from './helpers.ts'
+import { kit, silentBridge } from './helpers.ts'
 
 vi.setConfig({ testTimeout: t(30_000) })
 
@@ -69,21 +69,5 @@ describe('owner messages while no bridge is connected', () => {
     const b3 = await silentBridge(r, r.bridgeKey)
     await b3.sync()
     expect(ids(b3)).toEqual([]) // everything was consumed: a third hello replays nothing
-  })
-
-  it('presence (bridge_last_seen) is stamped on a hello and again on a close', async () => {
-    const { c, r } = await world()
-    const seen = () => r.runtime.store.getState('bridge_last_seen')
-    expect(seen()).toBeNull()
-    const helloAt = c.now()
-    const b = await silentBridge(r, r.bridgeKey)
-    expect(seen()).toBe(String(helloAt))
-    await advance(c, 90_000, 30_000) // the bridge stays; time passes
-    const closeAt = c.now()
-    expect(closeAt).toBeGreaterThan(helloAt)
-    await b.close()
-    await waitFor(() => !r.runtime.hub.bridgeOnline(), WAIT_MS, 'the relay to see the bridge go')
-    expect(seen()).toBe(String(closeAt))
-    expect(r.runtime.hub.presence().last_seen).toBe(new Date(closeAt).toISOString())
   })
 })

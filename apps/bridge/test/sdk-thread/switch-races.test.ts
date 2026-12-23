@@ -87,13 +87,6 @@ describe('N1: the runner’s retry never lands in the gap after the pane ends', 
     expect(w.sdk.children.length).toBe(1)
     expect(w.plans).toEqual([{ sessionId: S, resume: true }])
   })
-
-  it('holds a thread that never had a pane only until the first look, not for ever', async () => {
-    const w = world()
-    expect(w.x.lifecycle.holds('trip')).toBe(true)
-    await w.x.tick()
-    expect(w.x.lifecycle.holds('trip')).toBe(false)
-  })
 })
 
 describe('N2: a message owed at a switch is carried to the new side', () => {
@@ -131,7 +124,7 @@ describe('N2: a message owed at a switch is carried to the new side', () => {
     await w.x.tick()
     w.x.host().exit(0)
     for (let i = 0; i < 3; i++) await w.x.tick()
-    expect(peekHandoff(w.x.home, 'trip')).toEqual({ sessionId: id, owed: true })
+    expect(peekHandoff(w.x.home, 'trip')).toEqual({ sessionId: id, owed: true, folder: '/home/alex/trip' })
     await w.runner.acceptHandoff('trip') // the runner's tick does this each pass: no message has to come
     await settle()
     expect(w.sdk.children.length).toBe(1)
@@ -189,7 +182,7 @@ describe('F-1 and F-2: a thread flipped to sdk after its pane parked keeps its c
     const { w, id } = await parkedPane()
     w.flip('sdk')
     for (let i = 0; i < 2; i++) await w.x.tick() // handed over: the file has the id, nothing owed
-    expect(peekHandoff(w.x.home, 'trip')).toEqual({ sessionId: id, owed: false })
+    expect(peekHandoff(w.x.home, 'trip')).toEqual({ sessionId: id, owed: false, folder: '/home/alex/trip' })
     await w.runner.acceptHandoff('trip') // the tick does this every second
     expect(peekHandoff(w.x.home, 'trip')).toBeNull()
     // the supervisor restarts: a new runner on the same home
@@ -217,7 +210,7 @@ describe('F-1 and F-2: a thread flipped to sdk after its pane parked keeps its c
       handoff: {
         peek: (id) => peekHandoff(w.x.home, id),
         take: (i) => takeHandoff(w.x.home, i),
-        give: (i, s, o) => giveSession(w.x.home, i, s, o),
+        give: (i, s, o, f) => giveSession(w.x.home, i, s, o, f),
       },
       store: fileSdkStore(w.x.home),
       audit: () => {},

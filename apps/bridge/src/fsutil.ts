@@ -39,6 +39,19 @@ export function smallText(path: string, max: number, noFollow = false): string |
   }
 }
 
+/**
+ * A regular file's whole text, whatever its size, or null for anything else: opened and judged as in smallText, so a pipe or a device
+ * at that path never stalls the caller. Throws when it cannot be opened, as readFileSync does (ENOENT when it is not there).
+ */
+export function regularText(path: string): string | null {
+  const fd = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK)
+  try {
+    return fstatSync(fd).isFile() ? readFileSync(fd, 'utf8') : null
+  } finally {
+    closeSync(fd)
+  }
+}
+
 export function ensureDir(path: string, mode = 0o700): void {
   mkdirSync(path, { recursive: true, mode })
   try {

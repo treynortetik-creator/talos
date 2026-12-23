@@ -1,7 +1,6 @@
 // Assembles the bridge: live (socket + inbound pipeline + timers) or headless (signed HTTP only).
 
 import { randomBytes } from 'node:crypto'
-import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { AGENTS_FEATURE, neutralizeControlTags, supervisorFresh } from '@talos-app/protocol'
 import { defaultKeychainRunner, ServerSecrets } from './apps/keychain.ts'
@@ -9,12 +8,12 @@ import { AppService } from './apps/service.ts'
 import { attestHandler } from './attest.ts'
 import { backfillCardRows, tellOwnerHistoryKeptAside } from './bridge-housekeeping.ts'
 import type { BridgeOptions } from './bridge-options.ts'
-import { pruneAll, toAgent } from './bridge-upkeep.ts'
+import { pruneAll, queueSignals, toAgent } from './bridge-upkeep.ts'
 import { createBrowserService } from './browser/wiring.ts'
 import { bugContextFor } from './bug-context/service.ts'
 import { CardExpiry } from './card-expiry.ts'
 import { CardLedger } from './cards-ledger.ts'
-import { BridgeTransport, type CallOptions, proofFromEnv } from './cli-link.ts'
+import { BridgeTransport, proofOpts } from './cli-link.ts'
 import { type Clock, realClock } from './clock.ts'
 import { assertSecureRelayUrl, type BridgePaths, paths as pathsOf } from './config.ts'
 import { ConfigFile, supervisorFlagOpts } from './config-file.ts'
@@ -52,7 +51,6 @@ import { deliverMain, mainEmitter, replayMainInbound } from './main-inbound.ts'
 import { bugReportWake, inboxRef, makeMainWake, retryMainWake } from './main-wake/wiring.ts'
 import { sdkMainState, withSdkMainTurn } from './main-wake.ts'
 import { mcpAddedFor } from './mcp-added/service.ts'
-import { raiseMcpSignInCards } from './mcp-signin-cards.ts'
 import { MediaStore } from './media.ts'
 import { MediaRetention } from './media-retention.ts'
 import { installMemory } from './memory/install.ts'
@@ -64,23 +62,28 @@ import { tellAgentOfDrop } from './outbox-drop.ts'
 import { withPaneRun } from './pane-run.ts'
 import { notePeers } from './peer/service.ts'
 import { PermissionRelay, type VerdictSender } from './permission/relay.ts'
+import { statusDeclaredField } from './permission/start-declaration.ts'
 import { defaultApprovingPlugins } from './plugins/agent-plugins.ts'
+import { watchBridgeLoop } from './problems/loop-stall.ts'
 import { ProblemService } from './problems/service.ts'
 import { noteRelay } from './relay/auto.ts'
+import { RelayWatch } from './relay-changed.ts'
 import { type ReadyFrame, RelayClient } from './relay-client.ts'
 import { relayFeaturesMemo } from './relay-features-memo.ts'
 import { RelayHttp } from './relay-http.ts'
+import { RelayReachability } from './relay-reachability.ts'
+import { relaySeqMemo } from './relay-seq-memo.ts'
 import { RelaySilence } from './relay-silence.ts'
-import { governorState } from './router/governor.ts'
 import { ThreadRouter } from './router/router.ts'
 import { UsagePool } from './router/usage-pool.ts'
 import { ScheduleService } from './schedules/service.ts'
 import { threadTraceService } from './sdk-thread/trace-service.ts'
 import { createSearchService, type SearchServiceHandle } from './search/install.ts'
 import { SessionControls } from './session/controls.ts'
-import { mcpServersTick } from './session/main-mcp-servers-tick.ts'
+import { tickOptionC } from './session/option-c-tick.ts'
 import { StatusWriter, statusStartFacts } from './status-file.ts'
 import { PendingResults, within } from './stopping.ts'
+import { pauseSuperseded, rejoin, type SupersedeParts } from './superseded/pause-rejoin.ts'
 import { createPaneIO, createTermService } from './term/wiring.ts'
 import { callTool, toolsFor } from './tools/index.ts'
 import { workerStoreOf } from './tools/read-inbound.ts'
@@ -102,6 +105,8 @@ export {
   WORKER_INSTRUCTIONS,
 } from './instructions.ts'
 
+import { WaitingMessages } from './waiting-messages.ts'
+
 export type { BridgeOptions }
 // scripts/size-budget.test.ts looks for this exact line; the text itself lives in instructions.ts.
 export const INSTRUCTIONS = INSTRUCTIONS_TEXT
@@ -119,23 +124,6 @@ const RESULT_WRITE_CAP_MS = 1000
 export const POLL_MS = 10_000
 export const RELAY_RESTART_NOTICE =
   'Tool prompts as cards turns on after you restart the session. Choose Restart my agent in the Talos menu bar, or quit and restart Claude Code in your terminal.'
-
-/**
- * The status.json fields the update queues read: the governor (the Linux restart-on-update queue holds unless it is ok, off or unknown) and
- * the owner's newest message time (the Mac app's updater postpones on a change). See status-file.ts.
- */
-function queueSignals(ctx: BridgeContext): {
-  governor: ReturnType<typeof governorState>
-  last_owner_at: string | null
-} {
-  return { governor: governorState(ctx), last_owner_at: ctx.store.kvGet('last_owner_ts') ?? null }
-}
-
-/** A thread session's proof for the bridge, when this process runs inside one. */
-const proofOpts = (env: { workerThread?: string; workerNonce?: string }): CallOptions => {
-  const proof = proofFromEnv(env)
-  return proof ? { proof } : {}
-}
 
 export class Bridge {
   readonly ctx: BridgeContext
@@ -167,6 +155,8 @@ export class Bridge {
   private silence: RelaySilence | undefined
   /** D47: status.json for the menu bar. Live bridge only; a worker or headless process never has one. */
   private statusWriter: StatusWriter | undefined
+  /** Ends the watch for a frozen event loop (problems/loop-stall.ts). */
+  private stopLoopWatch: () => void = () => {}
   private emitFn?: ReturnType<typeof mainEmitter>
   /** The relay's last `ready` listed `agents/1` (docs/SUBAGENTS.md): an older relay answers `session.agents` bad_frame. */
   private relayAgents = false
@@ -174,6 +164,10 @@ export class Bridge {
   private usageSentKey = ''
   /** The last `ready.features` from the relay: what it reads decides what `session.state` may carry (frames-out.ts sessionStateFrame). */
   private relayFeatureNames: readonly string[] = []
+  private readonly relayWatch = new RelayWatch(
+    () => this.ctx.http.healthz(),
+    () => this.syncConfig(true),
+  )
   private stopped = false
   private closed = false
   /** Another bridge took over this key (4409) and this one has not rejoined (`pauseSuperseded`, `rejoin`). */
@@ -188,7 +182,7 @@ export class Bridge {
   /** The two test seams and hooks the bridge reads after its constructor: the first healthy start, and a slow stop. */
   private readonly after: Pick<
     BridgeOptions,
-    'onHealthyStart' | 'stopDelay' | 'peers' | 'slack' | 'keyless' | 'homeWatch'
+    'onHealthyStart' | 'stopDelay' | 'peers' | 'slack' | 'keyless' | 'homeWatch' | 'loopWatch'
   >
   private readonly results = new PendingResults()
   private historyKeptAsideTold = false
@@ -395,6 +389,8 @@ export class Bridge {
     if (live && !worker) this.ctx.folders = new FolderService(folderDeps(env.home, process.env, opts.folders))
     // the Files pane, the AGENTS.md editor and uploads, for the owner's signed device (never in a thread session's process)
     if (live && !worker) installFiles(this.ctx, { talosHome: env.home, now: () => this.clock.now() }, opts)
+    // messages nobody has read yet: the owner's signed device edits or withdraws them
+    if (live && !worker) this.ctx.waiting = new WaitingMessages(this.ctx, workerStoreOf(this.ctx))
     // the bug reporter's read: versions, filed errors and the cleaned log tail, for the owner's signed device only
     if (live && !worker) this.ctx.bugContext = bugContextFor(p, () => this.claudeCodeVersion())
     // Wakes Main on the bridge's own account (a bug report, a failed job): written down first, so a restart keeps them
@@ -425,7 +421,11 @@ export class Bridge {
     this.expiry = new CardExpiry(this.ctx)
     if (live) {
       this.ctx.expiry = this.expiry
-      this.inbound = new Inbound(this.ctx, this.enrollment, this.expiry, opts.inbound)
+      this.inbound = new Inbound(this.ctx, this.enrollment, this.expiry, {
+        sayHello: () => void this.client?.restartNow({ keepKey: true }),
+        ...opts.inbound,
+      })
+      const reach = new RelayReachability(env.relayUrl as string, () => ({ client, status: this.statusWriter }))
       client = new RelayClient({
         relayUrl: env.relayUrl as string,
         loadKeys: () => this.loadKeyCandidates(),
@@ -439,8 +439,12 @@ export class Bridge {
         onKeyFallback: (i) => this.onKeyFallback(i),
         // the relay's last ready.features, so a restart's first hello is already the whole list (relay-features-memo.ts)
         featuresMemo: relayFeaturesMemo(this.paths.relayFeatures, env.relayUrl as string, this.log),
-        events: {
+        seqMemo: relaySeqMemo(store, env.relayUrl as string, this.log),
+        events: reach.follow({
           onReady: (ready) => this.onReady(ready),
+          // The one place that hears it: what must be told to the relay again after a restored backup is sent from here.
+          onRelayWentBack: (w) =>
+            this.log.warn('the relay went back in time (a backup was put back?)', { from: w.from_seq, to: w.to_seq }),
           onFrame: (raw, frame) => {
             if (frame.type === 'ack') (this.ctx.transport as LiveTransport).onAck(frame.ref, frame.seq)
             else this.inbound?.onFrame(raw, frame)
@@ -448,13 +452,11 @@ export class Bridge {
           onBadFrame: (raw, message) => this.inbound?.onBadFrame(raw, message),
           onDisconnect: ({ code, authed }) => {
             this.log.info('relay socket closed', { code, authed })
-            this.ctx.term?.endAll('mac_offline', false) // the relay dropped its side of every view with the socket
-            this.ctx.browser?.endAll('ended', false)
-            this.ctx.dialogs?.relayGone()
+            this.endViews()
             this.statusWriter?.poke()
           },
           onSuperseded: () => this.pauseSuperseded(),
-        },
+        }),
       })
       this.client = client
       this.silence = new RelaySilence({
@@ -477,18 +479,26 @@ export class Bridge {
             connected: client?.connected ?? false,
             last_connect_at: this.ctx.store.kvGet('last_connect_at') ?? null,
             last_close_code: client?.lastCloseCode ?? null,
+            trouble: reach.trouble,
           },
           queue_depth: this.ctx.store.outboxCount(),
           unseen_oldest_at: this.ctx.seen.oldestUnseenAt(),
           last_stop_at: this.ctx.seen.lastStopAt(),
           permission_relay: this.ctx.permission.configured,
-          permission_relay_declared: this.ctx.permission.declared ?? this.ctx.permission.configured,
+          ...statusDeclaredField(this.ctx.permission, this.ctx.env.mainSdk),
           ...queueSignals(this.ctx),
         }),
       })
       this.ctx.seen.restoreStop(this.ctx.store.kvGet('last_stop_at'))
       this.ctx.seen.onChange = () => this.statusWriter?.poke() // unseen_oldest_at
     }
+  }
+
+  /** The relay dropped its side of every view with the socket. */
+  private endViews(): void {
+    this.ctx.term?.endAll('mac_offline', false)
+    this.ctx.browser?.endAll('ended', false)
+    this.ctx.dialogs?.relayGone()
   }
 
   static async create(opts: BridgeOptions): Promise<Bridge> {
@@ -590,6 +600,8 @@ export class Bridge {
 
   start() {
     if (!this.client) return
+    this.stopLoopWatch()
+    this.stopLoopWatch = watchBridgeLoop(this.ctx, this.after.loopWatch)
     if (!this.ctx.env.relayUrl)
       return startLocalOnly(this.statusWriter, this.hub, this.router, this.log, this.ctx, this.watchers, this.inbound)
     assertSecureRelayUrl(this.ctx.env.relayUrl)
@@ -599,7 +611,7 @@ export class Bridge {
     backfillCardRows(this.ctx)
     this.ctx.permission.sweepStale()
     this.inbound?.sweepInterrupted() // before the socket: a replayed tap must find its marker already settled
-    this.ctx.config.markSynced({ ...this.ctx.config.config, rev: -1 }) // force the first config.sync after ready
+    this.ctx.config.markUnsynced() // force the first config.sync after ready
     void replayMainInbound(this.ctx, this.emitFn)
     this.client.start()
     this.statusWriter?.start()
@@ -671,17 +683,21 @@ export class Bridge {
     ctx.store.kvSet('last_connect_at', new Date(this.clock.now()).toISOString())
     this.statusWriter?.poke()
     ctx.config.reloadIfChanged()
-    // resend what the relay never acked first, so the fresh config.sync below is not sent twice
-    ;(ctx.transport as LiveTransport).flushOutbox()
-    this.syncConfig()
-    this.noteTrust()
-    this.expiry.sync()
     this.relayFeatureNames = ready?.features ?? []
     this.ctx.session.setRelayFeatures(ready?.features ?? [])
     this.router?.setRelayFeatures(ready?.features ?? [])
+    this.router?.resendStatus()
+    // before anything held: a held reply sends a push, and its icon number counts the threads that wait on the owner (#2161)
+    this.sendWorkersStatus()
+    // resend what the relay never acked first, so the fresh config.sync below is not sent twice
+    ;(ctx.transport as LiveTransport).flushOutbox()
+    ;(ctx.transport as LiveTransport).flushSeen()
+    // an updated relay only has what the build before it kept of the config
+    this.syncConfig(this.relayWatch.onReady(ready.features ?? [], this.client?.sentFeatures ?? []))
+    this.noteTrust()
+    this.expiry.sync()
     ctx.usage?.setRelayFeatures(ready?.features ?? [])
     this.usageSentKey = '' // the relay may read `as_of` now (or no longer): main's state goes again at the next poll
-    this.router?.resendStatus()
     this.inbound?.onReady(ready.features ?? [], ready.server_seq)
     // D39: once per process. `ready` fires on every reconnect, and a plain socket drop is not a session that died.
     if (!this.unansweredChecked) {
@@ -740,8 +756,22 @@ export class Bridge {
     }
   }
 
-  private syncConfig() {
+  /** What each session waits on, now and not at the next poll. A failure is left to that poll: `ready` has more to do. */
+  private sendWorkersStatus() {
+    try {
+      const now = this.clock.now()
+      const main = this.ctx.env.mainSdk ? sdkMainState(this.ctx.paths.home, now)?.state.session_id : undefined
+      this.router?.sendStatus((s) => this.ctx.transport.sendEphemeral(frames.workersStatusFrame(now, s)), main)
+    } catch (e) {
+      this.log.warn('workers.status not sent at ready', { error: (e as Error).message })
+    }
+  }
+
+  /** `again`: also when it did not change. */
+  private syncConfig(again = false) {
     const { ctx } = this
+    if (this.stopped || this.closed) return
+    if (again) ctx.config.markUnsynced()
     if (!ctx.config.needsSync()) return
     const cfg = ctx.config.config
     ctx.transport
@@ -793,7 +823,10 @@ export class Bridge {
       this.ctx.permission.reconcile()
       // a fleet message a thread's own session queued (another process) is sent now, not at the outbox's next timer
       void this.ctx.peers?.drain()
-      if (this.inbound) peerFrames.retryHeld.call(this.inbound) // peer messages held while the inbox list could not be read
+      if (this.inbound) {
+        peerFrames.retryHeldPeers.call(this.inbound) // peer messages held while the inbox list could not be read
+        peerFrames.retryHeld.call(this.inbound) // the ones that did not fit in memory are asked for again
+      }
       await replayMainInbound(this.ctx, this.emitFn)
       if (this.statusWriter) await this.ctx.seen.resendToMain(this.ctx, (n) => this.deliver(n))
       await retryMainWake(this.ctx, this.log) // a wake Main's channel refused is sent again
@@ -822,30 +855,16 @@ export class Bridge {
 
   /** Option C (docs/OPTION-C.md): workers.status for the app and the governor. */
   optionCTick() {
-    const r = this.router
-    if (!r || this.ctx.mode !== 'live') return
-    this.ctx.dialogs?.tick()
-    this.ctx.session.pollMain()
-    // a server of Main's session that needs a sign-in gets its card (mcp-signin-cards.ts): never rejects
-    if (this.ctx.env.mainSdk) void raiseMcpSignInCards(this.ctx)
-    const now = this.clock.now()
-    const sdk = this.ctx.env.mainSdk ? sdkMainState(this.ctx.paths.home, now)?.state : undefined
-    r.tick(
-      (status) => this.ctx.transport.sendEphemeral(frames.workersStatusFrame(now, status)),
-      (state) => this.ctx.transport.sendEphemeral(frames.sessionStateFrame(now, state, this.relayFeatureNames)),
-      sdk?.session_id,
-    )
-    // a thread session's newer usage reading changes what main's state says: send it now, not at the mod's next change
-    const main = withSdkMainTurn(this.ctx.mod.liveState(), sdk)
-    mcpServersTick(this.ctx, sdk?.session_id, now, this.relayFeatureNames)
-    if (main && this.ctx.usage) {
-      const out = this.ctx.usage.forApp(main, now)
-      const key = JSON.stringify(sdk ? out : out.rate_limits)
-      if (key !== this.usageSentKey) {
+    tickOptionC({
+      ctx: this.ctx,
+      router: this.router,
+      now: () => this.clock.now(),
+      relayFeatureNames: this.relayFeatureNames,
+      usageSentKey: this.usageSentKey,
+      rememberUsageKey: (key) => {
         this.usageSentKey = key
-        this.ctx.transport.sendEphemeral(frames.sessionStateFrame(now, out, this.relayFeatureNames))
-      }
-    }
+      },
+    })
   }
 
   /** Worker mode: connect to main's hub (server.ts calls this once MCP is initialized). */
@@ -874,56 +893,28 @@ export class Bridge {
   private pauseSuperseded() {
     if (this.superseded) return
     this.superseded = true
-    const { ctx } = this
-    ctx.superseded = true
-    this.log.warn('superseded', {})
-    // D47: one last `superseded` snapshot, then no more writes (a newer bridge may own the file now)
-    this.statusWriter?.supersede()
-    this.silence?.stop() // superseded on purpose: this bridge is no longer supposed to hold the relay socket
-    // the newer bridge files problems now; this one must not write into the same folder
-    this.ctx.problems?.stop()
-    this.tripwire?.stop()
-    this.log.setErrorTap?.(null)
-    ctx.permission.closeAll()
-    void ctx
-      .emit(
-        systemNotification({
-          thread: defaultThreadRef(ctx),
-          text: 'Another bridge connected with this key. This session receives no app messages until that bridge is gone and this one reconnects; replies still work.',
-          ts: new Date(this.clock.now()).toISOString(),
-          id: 'superseded',
-        }),
-      )
-      .catch(() => {})
+    pauseSuperseded(this.supersedeParts())
+  }
+
+  private supersedeParts(): SupersedeParts {
+    return {
+      ctx: this.ctx,
+      log: this.log,
+      statusWriter: this.statusWriter,
+      silence: this.silence,
+      tripwire: this.tripwire,
+      hub: this.hub,
+      tell: (text, id) => {
+        const ts = new Date(this.clock.now()).toISOString()
+        return this.ctx.emit(systemNotification({ thread: defaultThreadRef(this.ctx), text, ts, id }))
+      },
+    }
   }
 
   /** The socket took the empty slot again: what `pauseSuperseded` stopped starts again, and the agent hears it. */
   private rejoin() {
     this.superseded = false
-    const { ctx } = this
-    ctx.superseded = false
-    this.log.info('rejoined after being superseded', {})
-    // a bridge in the same home took the hub socket file away while this one was paused: listen on a fresh one
-    if (this.hub && !existsSync(this.hub.path))
-      void this.hub
-        .close()
-        .then(() => this.hub?.start())
-        .catch((e) => this.log.warn('hub socket not restarted', { error: (e as Error).message }))
-    this.statusWriter?.resume()
-    this.silence?.start()
-    ctx.problems?.start()
-    this.tripwire?.start()
-    if (ctx.problems) this.log.setErrorTap?.(ctx.problems.tap)
-    void ctx
-      .emit(
-        systemNotification({
-          thread: defaultThreadRef(ctx),
-          text: 'This session is connected to the app again; app messages reach it once more.',
-          ts: new Date(this.clock.now()).toISOString(),
-          id: 'superseded-over',
-        }),
-      )
-      .catch(() => {})
+    rejoin(this.supersedeParts())
   }
 
   private async inboundSettled(): Promise<void> {
@@ -958,6 +949,7 @@ export class Bridge {
     // Before anything is awaited: nothing more goes to the agent, no frame is taken up or acked, and undo holds end without a row.
     this.ctx.closing = true
     this.ctx.undo?.abandon()
+    this.stopLoopWatch()
     this.statusWriter?.stop()
     this.ctx.permission.closeAll()
     this.stopTimers()

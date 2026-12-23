@@ -25,7 +25,10 @@ export const FILES_TEXT = {
   retry: 'Try again',
   empty: 'Nothing to show in this folder.',
   emptyFolder: 'This folder is empty.',
-  noMatch: 'No file here matches. Open a folder to look inside it.',
+  noMatch: 'Nothing listed here matches.',
+  /** The filter sees only the folders listed so far; some folder here has not been. */
+  noMatchInOpened:
+    'No match. Only looked in the folders you opened. To look further, clear the filter and open more folders.',
   pick: 'Pick a file to see it here.',
   more: 'Show more',
   truncated: 'The rest of this file is not shown: it is longer than the pane shows.',
@@ -39,6 +42,12 @@ export const FILES_TEXT = {
   moreCount: FILES_WORDING.more,
   showRaw: 'Show raw text',
   showTable: 'Show table',
+  zipTable: 'Files in this ZIP',
+  zipTop: 'Inside this ZIP',
+  zipUp: 'Back to the folder above',
+  /** Never "in all": the list may be cut, and hidden names are left out without being counted. */
+  zipHow: 'You can look, but not open a file from here. Ask your agent to unpack the ZIP if you need one.',
+  zipEmpty: 'Nothing to show in this ZIP.',
   partialData: 'Partial data: more of this file is not loaded yet.',
 } as const
 
@@ -79,6 +88,10 @@ export function treeRows(dirs: Record<string, DirState>, open: ReadonlySet<strin
   }
   return walk('', 0)
 }
+
+/** Whether every folder in the tree has been listed, so a filter has looked in all of them. */
+export const allListed = (dirs: Record<string, DirState>): boolean =>
+  treeRows(dirs, new Set(Object.keys(dirs)), '').every((r) => r.kind === 'file' || dirAt(dirs, r.path)?.state === 'ok')
 
 export function useFilesBrowser(threadId: string) {
   const files = useTalosClient().files

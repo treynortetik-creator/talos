@@ -21,12 +21,16 @@ enum Entry {
 /// The menu bar item, and the windows: Mac settings (Your agent, Phone & Mac, Privacy & access, General, Advanced) and the setup
 /// checklist. Help is not a window: it is a page in the Talos window (`HelpRouter`).
 struct TalosApp: App {
-  @StateObject private var model: SupervisorController
-  @StateObject private var web = WebController.shared
-  @StateObject private var status = StatusCoordinator.shared
-  @StateObject private var companion = CompanionController.shared
-  @StateObject private var updates = UpdateController.shared
-  @StateObject private var allowUpdates = CloneConfirmCenter.shared
+  // SwiftUI rebuilds the menu at the top of the screen each time this body runs again, and the body runs again each time
+  // something the App observes publishes. So the App observes nothing (no @StateObject, no @ObservedObject): the menu bar label
+  // and the menu under the Talos head are views that observe what they show themselves (`MenuBarLabel`, `StatusMenuContent`),
+  // and the windows do the same. `MenuSceneSourceTests` keeps it so.
+  private let modelOnce: LazyOnce<SupervisorController>
+  private var model: SupervisorController { modelOnce.value }
+  private var status: StatusCoordinator { .shared }
+  private var web: WebController { .shared }
+  private var updates: UpdateController { .shared }
+  private var allowUpdates: CloneConfirmCenter { .shared }
   @Environment(\.openWindow) private var openWindow
   @NSApplicationDelegateAdaptor(TalosAppDelegate.self) private var appDelegate
 
@@ -50,8 +54,9 @@ struct TalosApp: App {
     HotkeyController.shared.bootstrap(configured: cfg.hotkeys.compose)
     HotkeyController.capture.bootstrap(configured: cfg.hotkeys.capture)
     SupervisorController.launchTrust = KeychainLaunchTrust()  // the app seals the confirmed launch with its Keychain key; tests keep the in-memory store
-    // Made now, not when the menu is first opened: the Terminal screen in the Talos window reads it from the first launch.
-    _model = StateObject(wrappedValue: SupervisorController(newInstall: isNewInstall))
+    // Made at the first body (below), once, as the `@StateObject` did: not here in `init` (NSApp is nil there), and not when the menu
+    // is first opened, because the Terminal screen in the Talos window reads it from the first launch.
+    modelOnce = LazyOnce { SupervisorController(newInstall: isNewInstall) }
   }
 
   /// Reveals the bridge's log in Finder. With no log yet, says so in the menu instead of doing nothing.
@@ -66,18 +71,12 @@ struct TalosApp: App {
   }
 
   var body: some Scene {
+    let model = self.model  // makes the controller now, at the first body (a declaration, so the scene builder takes it)
     MenuBarExtra {
       StatusMenuContent(
         model: model, web: web, status: status, updates: updates, allowUpdates: allowUpdates)
     } label: {
-      Group {
-        if let image = status.menuBarImage {
-          Image(nsImage: image)
-        } else {
-          Text("Talos")
-        }
-      }
-        .accessibilityLabel(status.summary.icon.menuBarLabel)
+      MenuBarLabel(status: status)
         .task {
           web.openLocalSettings = { SettingsRouter.open(.advanced) { openWindow(id: $0) } }
           web.openLocalJoin = {
@@ -107,7 +106,7 @@ struct TalosApp: App {
           NewPairCodeRoute.asked = { SignInAction.restart(model: model) }
           model.installQuitHooks()
           // Never from TalosApp.init: NSApp is nil there. `openWindow` is a SwiftUI value, so hand the panel a closure for it.
-          companion.start(
+          CompanionController.shared.start(
             inputs: { StatusCoordinator.shared.companionInputsNow },
             host: CompanionController.Host(
               openTalos: { WebController.shared.show() },
@@ -220,6 +219,7 @@ extension SupervisorController {
     let shown = Self.following(notice, eventNotice: needsYouEventNotice, current: status.needsYou, popup: status.safetyDialog != nil)
     return SupervisorNotice.isStale(
       shown, phase: kind, needsYou: status.needsYou != nil, logExists: logExists, agentBack: mainOnSdk && sdkMainRunningNow,
+      onSdk: status.mainRuntime == .sdk && status.phase == .idle,
       newProcessUp: shown == SupervisorNotice.sdkRestartNotBack
         && SupervisorNotice.newProcessUp(sdkLiveData, before: sdkPidBeforeRestart, nowMs: Date().timeIntervalSince1970 * 1000))
       ? "" : shown

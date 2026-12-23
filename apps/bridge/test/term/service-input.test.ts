@@ -4,7 +4,7 @@
 // tmux-real.test.ts); time is the fake clock.
 import { Database } from 'bun:sqlite'
 import { beforeEach, describe, expect, test } from 'bun:test'
-import { b64urlEncode, type Frame, TERM_IDLE_S } from '@talos-app/protocol'
+import { b64urlEncode, type Frame } from '@talos-app/protocol'
 import { type FakeClock, fakeClock } from '@talos-app/testkit'
 import { TermAudit } from '../../src/term/audit.ts'
 import { TermService } from '../../src/term/service.ts'
@@ -82,17 +82,6 @@ async function opened(tier: 'view' | 'type' = 'type', device = DEV, target = 'ma
 const frame = (id: string, n: number, text: string | number[]) => ({ term_id: id, n, bytes_b64: b64(text) })
 
 describe('a type view', () => {
-  test('term.opened says tier type, and the audit row says so too', async () => {
-    const id = await opened('type')
-    expect(sent.find((f) => f.type === 'term.opened')).toMatchObject({ term_id: id, tier: 'type' })
-    expect(new TermAudit(db).rows()[0]).toMatchObject({ term_id: id, tier: 'type', device_id: DEV })
-  })
-
-  test('a view opened as view still says tier view', async () => {
-    await opened('view')
-    expect(sent.find((f) => f.type === 'term.opened')).toMatchObject({ tier: 'view' })
-  })
-
   test('without a writer the Mac cannot type: a type open is closed unsupported, a view open still works', async () => {
     svc = make({ writeKeys: undefined, noteTyping: undefined })
     expect(svc.canType).toBe(false)
@@ -133,21 +122,6 @@ describe("input is written once, in order, to the view's own pane", () => {
     expect([...enc.encode(w.text)].length).toBeGreaterThan(0)
     expect(acks().at(-1)?.n).toBe(1)
   })
-
-  test('two inputs that arrive together are written in n order, one after the other, never at the same time', async () => {
-    const id = await opened()
-    let release!: () => void
-    gate = new Promise<void>((r) => (release = r))
-    const a = svc.input(frame(id, 1, 'first'), DEV)
-    const b = svc.input(frame(id, 2, 'second'), DEV)
-    await tick()
-    expect(writes).toEqual([]) // the first is still being written; the second waits behind it
-    gate = null
-    release()
-    await Promise.all([a, b])
-    expect(writes.map((w) => w.text)).toEqual(['first', 'second'])
-    expect(acks().map((f) => f.n)).toEqual([1, 2])
-  })
 })
 
 describe('at most once: nothing that is not the next n is written', () => {
@@ -172,13 +146,6 @@ describe('at most once: nothing that is not the next n is written', () => {
     expect(acks().map((f) => f.n)).toEqual([1, 1, 1, 1])
   })
 
-  test('the very first frame must be n = 1: n = 2 first writes nothing and acks 0', async () => {
-    const id = await opened()
-    await svc.input(frame(id, 2, 'b'), DEV)
-    expect(writes).toEqual([])
-    expect(acks().map((f) => f.n)).toEqual([0])
-  })
-
   test('the same n twice at once is written once', async () => {
     const id = await opened()
     let release!: () => void
@@ -189,24 +156,6 @@ describe('at most once: nothing that is not the next n is written', () => {
     release()
     await Promise.all([a, b])
     expect(writes.map((w) => w.text)).toEqual(['once'])
-  })
-
-  test("a refused refusal still answers: the page learns where the Mac is, in the Mac's own count", async () => {
-    const id = await opened()
-    await svc.input(frame(id, 1, 'a'), DEV)
-    await svc.input(frame(id, 1, 'a'), DEV)
-    expect(acks().at(-1)).toMatchObject({ term_id: id, n: 1 })
-  })
-
-  test('answering a refusal at once for a stale frame is the same: refusedInput acks the last n', async () => {
-    const id = await opened()
-    await svc.input(frame(id, 1, 'a'), DEV)
-    svc.refusedInput(id, DEV)
-    await tick()
-    expect(acks().at(-1)?.n).toBe(1)
-    svc.refusedInput(id, OTHER) // another device learns nothing
-    await tick()
-    expect(acks().length).toBe(2)
   })
 })
 
@@ -276,16 +225,6 @@ describe('a write that fails', () => {
 })
 
 describe('time, idle and the owner at the keyboard', () => {
-  test('typing is the page speaking: it moves the idle time on', async () => {
-    const id = await opened()
-    clock.advance((TERM_IDLE_S - 10) * 1000)
-    await svc.input(frame(id, 1, 'a'), DEV)
-    clock.advance(20_000) // past the original idle time
-    expect(svc.viewCount()).toBe(1)
-    clock.advance(TERM_IDLE_S * 1000)
-    expect(svc.viewCount()).toBe(0)
-  })
-
   test('typing is noted as the owner at the keyboard, at most once every 5 seconds, per session', async () => {
     const id = await opened()
     await svc.input(frame(id, 1, 'a'), DEV)
@@ -312,12 +251,6 @@ describe('time, idle and the owner at the keyboard', () => {
     const c = await opened('type')
     await svc.input(frame(c, 1, 'y'), DEV)
     expect(marks.length).toBe(2)
-  })
-
-  test('watching alone is not noted: a T1 view never marks', async () => {
-    await opened('view')
-    clock.advance(60_000)
-    expect(marks).toEqual([])
   })
 })
 

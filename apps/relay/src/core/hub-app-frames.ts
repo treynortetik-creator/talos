@@ -1,7 +1,7 @@
 // The built-in handling of each app frame type, after hub-app-conn.ts has parsed it and checked the session and pairing.
 // Handlers of the Hub class (hub.ts), which forwards to them. Chat, card, config and history frames go on to their own
 // families (hub-chat.ts and the rest); the owner-device check each signed frame needs is `ownerDeviceOk` in hub.ts.
-import type { Frame } from '@talos-app/protocol'
+import { type Frame, ownValue } from '@talos-app/protocol'
 import type { AppRouter } from './apps.ts'
 import type { BrowserRouter } from './browser.ts'
 import type { EphemeralRouter } from './ephemeral.ts'
@@ -123,7 +123,9 @@ export const appFrames = {
       case 'thread.read': {
         // The other devices keep a max of their own, so they get the cut mark too, never one past the newest seq.
         const up_to_seq = store.setRead(frame.thread_id, frame.up_to_seq)
-        return this.fanOut({ ...raw, up_to_seq }, undefined, a.id)
+        // And what is left unread, which a device that was relaunched cannot work out from the mark alone.
+        const count = ownValue(store.unreadByThread(), frame.thread_id) ?? 0
+        return this.fanOut({ ...raw, up_to_seq, count }, undefined, a.id)
       }
       case 'thread.unread': {
         // The read mark only rises, so this is the one frame that lowers it (store.markUnread). EVERY device, the sender
@@ -183,7 +185,17 @@ export const appFrames = {
       case 'mcp_added.request':
       // the Memory view's read of Nyx (frames-nyx-read.ts): the ask and the answer go to the Mac and back, snippets never stored here
       case 'nyx.read':
+      // a message the agent has not read yet (frames-waiting.ts): listed, edited or withdrawn on the Mac, never stored here
+      case 'waiting.request':
         if (!this.ownerDeviceOk(a, frame.device_id, frame.id)) return
+        return this.ephemeral.onRequest(a.id, frame, raw)
+      // A private card's sealed password or key (protocol secret-card.ts): signed, sent on to the Mac only while it is connected, answered
+      // to this socket only. Never stored, queued, counted, pushed or logged; a page that did not list the feature may not send it.
+      case 'secret.give':
+      case 'secret.keys':
+        if (!this.ownerDeviceOk(a, frame.device_id, frame.id)) return
+        if (!a.secretCard)
+          return this.appError(a, 'bad_frame', 'This app needs updating before it can send that.', frame.id)
         return this.ephemeral.onRequest(a.id, frame, raw)
       // MCP Apps (spec M3.4): signed, never stored or replayed, answered to this socket only
       case 'app.request':

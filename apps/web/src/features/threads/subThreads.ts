@@ -1,8 +1,10 @@
 // Sub-threads in the thread lists (docs/THREADS.md "Sub-threads"): a thread with a live parent is drawn under it, as an
 // accordion row that opens and closes. Which parents are open is remembered per device (localStorage), like the sidebar's
 // own fold. While a parent is closed, its row counts its sub-threads' unread replies with its own.
-import type { ThreadT } from '@talos-app/protocol'
+import { SUBTHREADS_FEATURE, type ThreadT, threadSessionsAllowed } from '@talos-app/protocol'
 import { useSyncExternalStore } from 'react'
+import { useTalos } from '../../lib/client.ts'
+import { useFeature } from '../../lib/v2Client.ts'
 
 export type ThreadGroup<T extends Pick<ThreadT, 'id' | 'parent_id'>> = { thread: T; subs: T[] }
 
@@ -21,6 +23,21 @@ export function groupSubThreads<T extends Pick<ThreadT, 'id' | 'parent_id'>>(thr
   for (const t of threads) if (isTop(t)) groups.set(t.id, { thread: t, subs: [] })
   for (const t of threads) if (!isTop(t)) groups.get(t.parent_id as string)?.subs.push(t)
   return [...groups.values()]
+}
+
+export const START_SIDE_CHAT = 'Start a side chat'
+
+/** Said in an open side chat sheet once the rule below stops holding: the Mac would take the chat and could not run it. */
+export const SIDE_CHAT_BLOCKED = 'A side chat can’t be started under this thread right now.'
+
+/**
+ * Whether a side chat can be started under `thread`: one rule for the header's menu, the thread row's menu and the sheet's
+ * own Start. False with the Mac offline.
+ */
+export function useCanStartSideChat(thread: ThreadT): boolean {
+  const subthreads = useFeature(SUBTHREADS_FEATURE)
+  const sessionsOn = useTalos((s) => !!s.config && threadSessionsAllowed(s.config))
+  return subthreads === 'on' && sessionsOn && !thread.parent_id && !thread.archived && thread.kind !== 'system'
 }
 
 /** The list in drawn order: each parent followed by its sub-threads. The keyboard's thread numbers follow it. */

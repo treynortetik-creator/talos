@@ -15,15 +15,17 @@ import {
 } from 'react'
 import type { TalosClient } from '../../lib/client.ts'
 import { coarsePointer, hasKeyboardPlugin, isIosWeb, nativePicker } from '../../lib/native.ts'
+import { originalPhotos } from '../../lib/originalPhotos.ts'
 import type { Storage as AppStorage } from '../../lib/storage.ts'
 import {
   type Chip,
-  composerResets,
   EMPTY_CHIPS,
   newChipKey,
   removeChip,
   saveDraft,
+  takesSlot,
   uploadChip,
+  uploadChips,
   useComposerStore,
 } from './composerStore.ts'
 import { dropKept, keepWords } from './fileWords.ts'
@@ -60,28 +62,24 @@ export function useComposerAttachments(o: {
   const threadNow = useRef(threadId)
   threadNow.current = threadId
   const chipsNow = () => ownValue(useComposerStore.getState().chips, threadId) ?? EMPTY_CHIPS
-  // A chip of any state takes a slot: a failed one can be retried and come back ready.
-  const attach = async (files: FileList | File[] | null) => {
+  // A failed chip takes a slot too: it can be retried and come back ready. A lost file can not, and takes none.
+  const slotsTaken = () => chipsNow().filter(takesSlot).length
+  // `photos`: picked with the camera or from the photo library, so made smaller first unless the owner turned that off.
+  const attach = async (files: FileList | File[] | null, photos = false) => {
     if (!files) return
-    const resetsAtStart = composerResets()
+    const shrink = photos && !originalPhotos()
     const list = Array.from(files)
-    // Only what fits is uploaded; the rest is said, in numbers, before anything goes up.
-    const room = Math.max(0, MAX_MESSAGE_ATTACHMENTS - chipsNow().length)
+    // Only what fits is uploaded; the rest is said, in numbers, before anything goes up. The count and the chips are made with
+    // no await between them, so another attach can not take the same slots.
+    const room = Math.max(0, MAX_MESSAGE_ATTACHMENTS - slotsTaken())
     const leftOut = Math.max(0, list.length - room)
     // Told in this thread's box: a pick the phone was slow to answer can land while another thread is open.
     if (leftOut > 0) useComposerStore.getState().setNotice(threadId, notAddedWords(leftOut))
-    let left = leftOut
-    for (const file of list.slice(0, room)) {
-      if (composerResets() !== resetsAtStart) return // a sign-out wiped the composer: the rest are not attached
-      // Another attach may have taken the slots meanwhile. The check and the chip are made with no await between them.
-      if (chipsNow().length >= MAX_MESSAGE_ATTACHMENTS) {
-        left++
-        continue
-      }
-      await uploadChip(client, threadId, file)
-    }
-    if (left > leftOut && threadNow.current === threadId) setError(notAddedWords(left)) // a slow attach tells its own thread only
+    await uploadChips(client, threadId, list.slice(0, room), shrink)
   }
+  // The line about how many files fit is about this thread's files: it does not go along to the next thread.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: threadId is the trigger; setError is a state setter
+  useEffect(() => () => setError((e) => (e !== null && isFileLimitWords(e) ? null : e)), [threadId])
   const boxValue = () => taRef.current?.value ?? ''
   // A paste over the cap: the text goes up as a .txt attachment, the box keeps it until that has arrived and its words are kept.
   const sendAsFile = async () => {
@@ -89,7 +87,7 @@ export function useComposerAttachments(o: {
     // A text file left over from an earlier try (failed, or its words never left the box) is replaced, not added to: two
     // copies of the paste is never wanted. A file whose words HAVE left the box is the only copy of them and stays.
     for (const c of chipsNow().filter((x) => x.fromText !== undefined && !x.kept)) removeChip(threadId, c.key)
-    if (chipsNow().length >= MAX_MESSAGE_ATTACHMENTS) {
+    if (slotsTaken() >= MAX_MESSAGE_ATTACHMENTS) {
       setError(notAddedWords(1)) // nothing uploads; the words stay in the box
       return
     }
@@ -189,12 +187,14 @@ export function useComposerAttachments(o: {
     // (Safari, Home Screen) the refocus is unmeasured and main does not do it: skip it. Desktop keeps it.
     if (hasKeyboardPlugin() || !coarsePointer()) taRef.current?.focus({ preventScroll: true })
   }, [])
+  // Safari opens its combined photo, camera and file sheet from the plain files input, and does not say which was used.
+  const iosWeb = !nativePicker() && isIosWeb()
   const onPick = (e: ChangeEvent<HTMLInputElement>) => {
-    void attach(e.target.files)
+    void attach(e.target.files, iosWeb || e.target !== pickers.files.current)
     e.target.value = ''
     pickerDone()
   }
-  const native = useNativePick({ threadId, attach: (files) => void attach(files), pickerDone })
+  const native = useNativePick({ threadId, attach: (files, photos) => void attach(files, photos), pickerDone })
   const choosePicker = (which: keyof typeof pickers) => {
     choseOnce.current = menuOpen
     // The picker opens FIRST, inside the tap: closing the menu first can cost iOS the gesture, and the first tap did nothing.
@@ -210,8 +210,7 @@ export function useComposerAttachments(o: {
   }
 
   return {
-    // Safari opens its combined photo, camera and file sheet from the plain files input.
-    iosWeb: !nativePicker() && isIosWeb(),
+    iosWeb,
     menuOpen,
     setMenuOpen,
     choseOnce,

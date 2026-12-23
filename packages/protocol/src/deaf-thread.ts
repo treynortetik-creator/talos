@@ -1,16 +1,19 @@
 // The deaf-thread alarm: a thread's own session shows something Talos does not recognise on its screen, so Talos cannot type
-// into it, and its messages, scheduled runs and card taps go to Main at their deadline if it stays that way. Two files in $TALOS_APP_HOME, each with ONE writer:
+// into it, and its messages, scheduled runs and card taps go to Main at their deadline if it stays that way. Three files in $TALOS_APP_HOME:
 // - deaf-threads.json: the supervisor (the Mac app, or the Linux supervisor) writes which threads cannot be typed into right
 //   now, since when and how many refusals this hour; `talos-app doctor`, the Health page and `workers.status` read it.
 // - main-handled.json: the bridge's router writes what it gave Main because a thread's session did not take it; the supervisor
 //   reads it to say, when typing works again, what Main answered meanwhile. Entries only ever get appended (and old ones age
 //   out), so the reader never has to clear anything.
-// Both are read defensively: a missing, unreadable, stale or future-dated file says nothing.
+// - owner-waiting.json: the bridge (the hub, and a thread's own session when it reads its messages) writes since when a message of the
+//   owner's own has waited unread, per thread; the Mac reads it right before it tells the owner that one is stuck, and at no other time.
+// The first two have ONE writer each. All are read defensively: a missing, unreadable, stale or future-dated file says nothing.
 import { z } from 'zod'
 import { ThreadId } from './ids.ts'
 
 export const DEAF_THREADS_FILE = 'deaf-threads.json'
 export const MAIN_HANDLED_FILE = 'main-handled.json'
+export const OWNER_WAITING_FILE = 'owner-waiting.json'
 /** A real file is a few hundred bytes; a bigger one is not read. */
 export const DEAF_FILE_MAX_BYTES = 64 * 1024
 /** The tally holds up to MAIN_HANDLED_MAX_PER_THREAD entries per thread, compact: well under this for every thread a week can list. */
@@ -26,6 +29,10 @@ export const DEAF_FILE_WRITE_MS = 15_000
 export const DEAF_FILE_STALE_MS = 60_000
 /** Dated further ahead than this: a skewed or forged clock says nothing. */
 export const DEAF_FILE_MAX_FUTURE_MS = 5_000
+/** While a message waits, owner-waiting.json is written again at the hub's look once it is this old, so the reader can tell it from a dead hub's. */
+export const OWNER_WAITING_WRITE_MS = 5_000
+/** A list of waiting messages older than this is not believed (OwnerWaiting in DeafThread.swift has the same number). */
+export const OWNER_WAITING_STALE_MS = 60_000
 
 /** What Main handled for a thread whose session could not be reached: an owner message, a scheduled run, a card tap. */
 export const MAIN_HANDLED_KINDS = ['message', 'run', 'card'] as const
@@ -66,6 +73,15 @@ export const MainHandledFile = z.object({
     .default({}),
 })
 export type MainHandledFileT = z.infer<typeof MainHandledFile>
+
+export const OwnerWaitingFile = z.object({
+  v: z.literal(1),
+  /** When it was worked out, epoch ms. */
+  at: Ms,
+  /** Thread id -> since when its oldest unread message of the owner's own has waited, epoch ms. A thread with none is not listed. */
+  threads: z.record(ThreadId, Ms),
+})
+export type OwnerWaitingFileT = z.infer<typeof OwnerWaitingFile>
 
 /** How long a thread has been deaf, in whole minutes (at least 1 once it is listed). */
 export const deafMinutes = (sinceMs: number, nowMs: number): number =>

@@ -5,6 +5,7 @@
 import { join } from 'node:path'
 import {
   actCertAppOnly,
+  ConfigCardPayload,
   cardNotice,
   cardOffersAlways,
   checkNativeAct,
@@ -19,14 +20,15 @@ import { isRuleAskCard } from './action-rule-asks.ts'
 import { addFromOwnerTap } from './always-allow.ts'
 import { type CardCliResult, hasCliField, runCardCli } from './card-cli.ts'
 import { cardCodeSink } from './card-code.ts'
+import { settleReplaced } from './card-replace.ts'
 import type { LedgerRow, ResolutionRecord } from './cards-ledger.ts'
 import { localClock } from './clock-meta.ts'
-import { postSystemNotice, threadRef } from './context.ts'
+import { type BridgeContext, postSystemNotice, threadRef } from './context.ts'
 import { cardUpdateFrame } from './frames-out.ts'
-import { writeJsonAtomic } from './fsutil.ts'
+import { removeFile, writeJsonAtomic } from './fsutil.ts'
 import type { Inbound } from './inbound.ts'
 import { CLOCK_OFF_MESSAGE, type Item, type Of, oneLine } from './inbound-shared.ts'
-import { cardActionNotification } from './notify.ts'
+import { cardActionNotification, systemNotification } from './notify.ts'
 import { say } from './owner-words.ts'
 import { isPeerAddressCard } from './peer/address-ask.ts'
 import { isPermissionModeCard } from './permission-mode.ts'
@@ -36,6 +38,13 @@ import { isThreadOfferCard } from './router/thread-offers.ts'
 import { isUpdateResendCard } from './router/update-resend.ts'
 import { isScreenAllowCard } from './screen-consent.ts'
 import { isSlackSendCard } from './slack-reply-card.ts'
+
+/**
+ * A private card is answered by a sealed secret.give or by No thanks, never by a tap that approves or asks for changes, and never
+ * by "Always allow": refused before the ledger moves, so the card stays open for its own field.
+ */
+const secretTapRefused = (ctx: BridgeContext, f: Of<'card.resolve'>): boolean =>
+  ctx.ledger.get(f.card_id)?.binding.kind === 'secret' && (f.action !== 'kill' || f.always === true)
 
 export const cardsFrames = {
   /**
@@ -55,12 +64,17 @@ export const cardsFrames = {
       return this.reject(it, code, message)
     }
     const pub = ctx.devices.pinnedKey(f.device_id)
-    if (!pub)
+    if (!pub) {
+      const revoked = it.afterRevoke || ctx.devices.isRevoked(f.device_id) || ctx.devices.isRevokeUnsaved(f.device_id)
+      // A Reply is the owner's words and waits like a message (inbound-waiting.ts); an Approve never does. When devices.json
+      // cannot be read nobody can tell a revoked phone, so nothing waits. The whole check below runs once the phone is paired.
+      if (!revoked && !ctx.devices.isCorrupt() && this.waitsForPair(it, f.device_id)) return
       return deny(
         'device_not_pinned',
         say({ mac: 'This phone is not trusted by your Mac.', linux: 'This phone is not trusted by your computer.' }),
-        ctx.devices.isRevoked(f.device_id) ? 'device_revoked' : 'device_not_pinned',
+        revoked ? 'device_revoked' : 'device_not_pinned',
       )
+    }
     // Judged at the moment the relay took the tap, not at this Mac's wake-up: a Mac that slept for an hour still takes
     // what was tapped before it slept. The relay's stamp may be at most eight days old (checkNativeAct enforces it).
     const stamp = Date.parse((it.raw.relay as { received_at?: string } | undefined)?.received_at ?? '')
@@ -136,6 +150,8 @@ export const cardsFrames = {
           'shown_mismatch',
         )
     }
+    // An Approve is an answer like a tap in the app: what the owner wrote before it goes first. Every lane is idle here (a barrier).
+    await this.releaseHeld(it)
     return this.onCardResolve(
       it,
       {
@@ -180,6 +196,8 @@ export const cardsFrames = {
       ctx.log.security('question card resolve refused', { card_id: f.card_id, code: qst.code })
       return this.reject(it, qst.code, qst.reason)
     }
+    // only a question's own-words answer takes files; on any other card they would be dropped without a word
+    if (f.attachments && !qst?.handled) return this.reject(it, 'bad_frame', 'This card takes no files.')
     const imp = ctx.chromeImport?.precheck(f)
     if (imp?.handled && !imp.ok) {
       ctx.log.security('chrome import card resolve refused', { card_id: f.card_id, code: imp.code })
@@ -190,6 +208,7 @@ export const cardsFrames = {
       ctx.log.security('dialog card resolve refused', { card_id: f.card_id, code: dlg.code })
       return this.reject(it, dlg.code, dlg.reason)
     }
+    if (secretTapRefused(ctx, f)) return this.reject(it, 'bad_frame', 'That card is answered in its own field.')
     // "Always allow" is refused whole, before the ledger moves, on a card that does not offer it (a question card, a permission
     // card, a card a notification cannot approve, a settings card that touches a trust key): the card stays pending. On Kill or
     // Ask for changes the flag is ignored, as it always was (it rides only on a primary tap, which is the only one that adds).
@@ -199,6 +218,9 @@ export const cardsFrames = {
       if (known && f.action === 'primary' && known.binding.kind !== 'permission' && !cardOffersAlways(known.binding))
         return this.reject(it, 'bad_frame', 'this card does not offer Always allow')
     }
+    const files = f.attachments ? await ctx.questions?.fetchFiles(f.card_id, f.attachments) : undefined
+    // a card whose replacement is out must not be approved in the moment before the next poll closes it
+    settleReplaced(ctx)
     const out = ctx.ledger.resolve(
       {
         card_id: f.card_id,
@@ -241,7 +263,7 @@ export const cardsFrames = {
     const row = out.row
     if (qst?.handled && qst.ok) {
       this.fire(cardUpdateFrame(nowMs, { card_id: f.card_id, state: 'resolved', resolution: out.resolution }))
-      ctx.questions?.onResolved(row, qst.choice, qst.text)
+      ctx.questions?.onResolved(row, qst.choice, qst.text, files)
       return this.done(it)
     }
     if (imp?.handled && imp.ok) {
@@ -265,6 +287,8 @@ export const cardsFrames = {
       await addFromOwnerTap(ctx, row.binding.kind, row.thread_id).catch((e) =>
         ctx.log.warn('always allow not recorded', { card: f.card_id, error: (e as Error).message }),
       )
+    if (row.binding.kind === 'secret' && row.actor === 'bridge')
+      return this.secretDeclined(it, f.card_id, nowMs, out.resolution)
     if (pre.handled) {
       this.fire(cardUpdateFrame(nowMs, { card_id: f.card_id, state: 'resolved', resolution: out.resolution }))
       // the card.resolve's signed `note` is the owner's Deny note (relay.ts keeps it only for a Deny to a hook)
@@ -303,12 +327,23 @@ export const cardsFrames = {
     let payloadPath: string | undefined
     if (f.action === 'primary') {
       payloadPath = join(ctx.paths.approved, `${f.card_id}.json`)
-      writeJsonAtomic(payloadPath, out.approved, 0o600)
+      try {
+        writeJsonAtomic(payloadPath, out.approved, 0o600)
+      } catch (e) {
+        return this.endUnsaved(it, row, out.resolution, nowMs, e as Error)
+      }
     }
     // MCP apps: an `app_action` card is handled by the app service (the bridge runs it, or the agent is told to)
     let appExtra: string | undefined
     if (row.binding.kind === 'app_action') {
-      const r = ctx.apps?.onCardResolved(row, f.action, out.approved.payload, payloadPath) ?? { notifyAgent: false }
+      let r: { notifyAgent: boolean; extra?: string }
+      try {
+        r = ctx.apps?.onCardResolved(row, f.action, out.approved.payload, payloadPath) ?? { notifyAgent: false }
+      } catch (e) {
+        // it writes the request's own approval file, on the same disk; nothing was started when it throws
+        if (f.action !== 'primary') throw e
+        return this.endUnsaved(it, row, out.resolution, nowMs, e as Error)
+      }
       if (!r.notifyAgent) {
         ctx.ledger.settled(f.card_id) // the agent is not told about this one, so there is no hand-over to track
         this.fire(cardUpdateFrame(nowMs, { card_id: f.card_id, state: 'resolved', resolution: out.resolution }))
@@ -507,6 +542,44 @@ export const cardsFrames = {
   },
 
   /**
+   * The owner approved, and the file that records the approval could not be written (a full disk). Nothing runs without its
+   * record, so the card ends failed here, whoever would have applied it, and the tap is consumed: it is never tried again.
+   */
+  endUnsaved(this: Inbound, it: Item, row: LedgerRow, res: ResolutionRecord, nowMs: number, e: Error) {
+    const { ctx } = this
+    ctx.log.error('approval not saved, card ended', { card_id: row.id, error: e.message })
+    removeFile(join(ctx.paths.approved, `${row.id}.json`))
+    // 'resolved' first: every app keeps the last frame it saw
+    this.fire(cardUpdateFrame(nowMs, { card_id: row.id, state: 'resolved', resolution: res }))
+    this.endUndelivered(
+      row,
+      res,
+      "Talos couldn't save your approval, so nothing ran. Check for free disk space, then ask again.",
+      false,
+    )
+    // after the card is `failed`: a stop in between leaves the marker, and the next start finishes the card
+    ctx.ledger.settled(row.id)
+    if (row.binding.kind === 'schedule') ctx.schedules?.forgetCard(row.id)
+    // The agent hears how its settings, schedule and Slack cards ended, as when the bridge refuses one; it never applies them itself
+    const proposal =
+      row.binding.kind === 'schedule' ||
+      isSlackSendCard(row.binding) ||
+      (row.binding.kind === 'config' && ConfigCardPayload.safeParse(row.binding.payload).success)
+    if (row.actor === 'bridge' && proposal)
+      void ctx
+        .emit(
+          systemNotification({
+            thread: threadRef(ctx, row.thread_id),
+            text: `Card ${row.id} → PRIMARY. The bridge could not apply it: the approval could not be saved on this computer. Nothing was changed or sent. Nothing for you to do unless the owner asks again.`,
+            ts: new Date(ctx.clock.now()).toISOString(),
+            id: `${row.id}-applied`,
+          }),
+        )
+        .catch(() => {})
+    return this.done(it)
+  },
+
+  /**
    * A decision that did not reach the agent is ended where the owner can see it, and never sent again. An approval ends
    * failed (`ran: false` when we know nothing ran, unset when we cannot know); a Kill or Ask for changes just closes.
    */
@@ -586,6 +659,14 @@ export const cardsFrames = {
         true,
       )
     }
+  },
+
+  /** No thanks: the private key is dropped and the waiting tool call hears "declined". The agent is told nothing else. */
+  secretDeclined(this: Inbound, it: Item, cardId: string, nowMs: number, resolution: ResolutionRecord) {
+    this.fire(cardUpdateFrame(nowMs, { card_id: cardId, state: 'resolved', resolution }))
+    this.ctx.secretCards?.onKilled(cardId)
+    this.closeDecided(cardId, nowMs, resolution)
+    return this.done(it)
   },
 
   /**

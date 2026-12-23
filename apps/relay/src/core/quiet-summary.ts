@@ -159,8 +159,9 @@ export class QuietSummary {
     }
     const muted = new Set(cfg.threads.filter((t) => t.notify === 'off').map((t) => t.id))
     const cards = store.openCards(now).filter((c) => held.cards.includes(c.id) && !muted.has(c.thread_id))
-    // The same for a reply the owner has since read (on any device), or whose thread was turned off or to needs-you-only
-    // meanwhile: it is not "waiting". What is reported is at most what is unread in each thread right now.
+    // The same for a reply the owner has since read (on any device), or whose thread was turned off meanwhile: it is not
+    // "waiting". A thread now set to needs-you-only keeps only the replies that ended waiting on the owner. What is reported
+    // is at most what is unread in each thread right now.
     const replies = this.waitingReplies(held, cfg)
     if (replies === 0 && cards.length === 0) {
       this.settle(held)

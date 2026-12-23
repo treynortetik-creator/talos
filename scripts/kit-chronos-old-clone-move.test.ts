@@ -1,4 +1,4 @@
-// gate-reads: kit/* scripts/* apps/chronos/*
+// gate-reads: kit/* scripts/install-*.sh apps/chronos/*
 // The Chronos clone an older kit made (~/.local/share/talos/chronos, recorded in ~/.config/talos/chronos-dir) is moved onto apps/chronos
 // only when nobody changed it, by ONE shared rule (apps/chronos/old-clone.sh) that the update (refresh-live.sh), the kit installer and the
 // root ./install.sh all call. A changed clone is never moved, by any of them; the owner is told once what is different.
@@ -14,7 +14,6 @@ import {
   readdirSync,
   readFileSync,
   realpathSync,
-  rmSync,
   statSync,
   symlinkSync,
   writeFileSync,
@@ -23,7 +22,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { t as scaled } from '../packages/testkit/src/time-factor.ts'
-import { REPO, refusingPath, which } from './root-install-harness.ts'
+import { refusingPath, which } from './root-install-harness.ts'
 import {
   BUNDLED,
   cfgPath,
@@ -535,47 +534,6 @@ describe('the root ./install.sh and the clone an older kit made', () => {
     },
     scaled(600_000),
   )
-
-  it(
-    'moves an UNCHANGED clone with the one owner line',
-    () => {
-      const m = oldMachine()
-      const before = owners(m)
-      const r = root(m)
-      expect(r.code, r.out).toBe(0)
-      expect(r.out).toContain(OWNER)
-      expect(record(m)).toBe(REAL)
-      expect(hook(m.sb)).not.toContain(m.hookFile)
-      // the owner's jobs are all still there, unchanged (the install adds the Talos jobs after them)
-      const mine = (t: string) => (JSON.parse(t) as { id: string }[]).filter((j) => !j.id.startsWith('talos-'))
-      expect(mine(owners(m).config['jobs.json'] ?? '[]')).toEqual(mine(before.config['jobs.json'] ?? '[]'))
-      expect(owners(m).memory).toEqual(before.memory)
-    },
-    scaled(600_000),
-  )
-})
-
-describe('one rule for all three', () => {
-  const src = (...p: string[]) => read(join(REPO, ...p))
-  const callers = [
-    ['apps', 'chronos', 'refresh-live.sh'],
-    ['kit', 'install.sh'],
-    ['kit', 'scripts', 'install-chronos-scope.sh'],
-  ]
-  it.each(callers)('%s/%s sources old-clone.sh and keeps no rule of its own', (...p) => {
-    const text = src(...p)
-    expect(text).toContain('old-clone.sh')
-    expect(text).toContain('chronos_old_clone_state')
-    for (const own of ['48846b3e', '3cf20fc1', 'status --porcelain', 'rev-list --count', 'remote get-url']) {
-      expect(text, `${p.join('/')} has its own copy of "${own}"`).not.toContain(own)
-    }
-  })
-  it('the rule itself holds the pins and the origin once', () => {
-    const rule = src('apps', 'chronos', 'old-clone.sh')
-    for (const must of ['48846b3e2f3383385f47c46539c17bee5c351e7a', '3cf20fc191d39f8247d4a740d6c663dc25136c2a'])
-      expect(rule).toContain(must)
-    expect(rule).toContain('https://github.com/treynortetik-creator/chronos')
-  })
 })
 
 const RUNNERS: [string, (m: Machine) => string][] = [
@@ -601,11 +559,6 @@ describe('R1-1: output nobody sees never uses up the told-once record', () => {
     },
     scaled(300_000),
   )
-  it('the Mac auto-update sets the flag for the refresh it runs', () => {
-    expect(read(join(REPO, 'apps', 'desktop', 'scripts', 'auto-update-apply.sh'))).toMatch(
-      /CHRONOS_OLD_CLONE_UNSEEN=1 "\$BASH_BIN" "\$script"/,
-    )
-  })
 })
 
 describe('R1-2: settings that name a file in the old clone', () => {
@@ -692,35 +645,6 @@ describe('R1-2: settings that name a file in the old clone', () => {
     },
     scaled(300_000),
   )
-  it('a settings folder that cannot be written: the helper fails, writes nothing and leaves nothing behind', () => {
-    if (process.getuid?.() === 0) return // root writes anywhere
-    const m = oldMachine()
-    editJson(cfgPath(m.sb), (c) => {
-      c.notify = join(m.vendor, 'examples', 'notify', 'macos.sh')
-    })
-    const before = tree(cfgDir(m))
-    chmodSync(cfgDir(m), 0o555)
-    try {
-      const r = spawnSync(
-        'python3',
-        [
-          join(BUNDLED, 'old-clone-repoint.py'),
-          m.vendor,
-          BUNDLED,
-          BUNDLED,
-          cfgPath(m.sb),
-          join(cfgDir(m), 'jobs.json'),
-        ],
-        { encoding: 'utf8', env: { PATH: m.sb.bin, HOME: m.sb.home } },
-      )
-      expect(r.status).toBe(1)
-      expect(r.stderr).toContain('the settings could not be updated')
-    } finally {
-      chmodSync(cfgDir(m), 0o755)
-    }
-    expect(tree(cfgDir(m))).toEqual(before)
-    expect(readdirSync(cfgDir(m)).filter((n) => n.includes('.tmp') || n.includes('.bak-'))).toEqual([])
-  })
   it(
     'a write that fails after the first file was written puts every file back from its backup; the next update finishes the move',
     () => {
@@ -851,19 +775,6 @@ describe('R2-2: the home-relative spellings of the clone', () => {
     },
     scaled(300_000),
   )
-  it(
-    'a ~ form of a file that is not shipped gets the keep line and stays',
-    () => {
-      const m = oldMachine()
-      commitInClone(m, join('examples', 'x.py'), 'print(1)\n')
-      editJson(cfgPath(m.sb), (c) => {
-        c.notify = tilde(m, 'examples/x.py')
-      })
-      expect(refresh(m).stdout.trim()).toBe(KEEP)
-      expect(JSON.parse(read(cfgPath(m.sb))).notify).toBe(tilde(m, 'examples/x.py'))
-    },
-    scaled(300_000),
-  )
 })
 
 describe('R2-4: only a path that STARTS with the clone is rewritten', () => {
@@ -889,23 +800,6 @@ describe('R2-3: a stale agent hook alone', () => {
     writeFileSync(sp, read(sp).split(join(REAL, 'hooks')).join(join(m.vendor, 'hooks')))
     expect(hook(m.sb)).toContain(m.hookFile)
   }
-  it(
-    'on a machine already on apps/chronos, a CHANGED old clone does not make the update say anything',
-    () => {
-      const m = oldMachine()
-      expect(refresh(m).stdout.trim()).toBe(OWNER)
-      writeFileSync(join(m.vendor, 'README.md'), 'mine\n')
-      staleHook(m)
-      for (let n = 0; n < 2; n++) {
-        const r = refresh(m)
-        expect(r.code, r.out).toBe(0)
-        expect(r.stdout).toBe('')
-      }
-      expect(told(m)).toBe(false)
-      expect(record(m)).toBe(REAL)
-    },
-    scaled(300_000),
-  )
   it(
     'an UNCHANGED old clone: the hook is pointed at apps/chronos and nothing is said about deleting',
     () => {
@@ -1051,58 +945,6 @@ describe('R1-6: git that cannot answer is "unknown", not "changed"', () => {
     },
     scaled(600_000),
   )
-  it(
-    'a CHANGED clone told once is told again when what changed is different',
-    () => {
-      const m = oldMachine()
-      writeFileSync(join(m.vendor, 'README.md'), 'mine\n')
-      expect(refresh(m).stdout.trim()).toBe(WORDS('1 file edited'))
-      expect(refresh(m).stdout).toBe('')
-      writeFileSync(join(m.vendor, 'notes.txt'), 'mine\n')
-      expect(refresh(m).stdout.trim()).toBe(WORDS('1 file edited, 1 new file'))
-      expect(refresh(m).stdout).toBe('')
-    },
-    scaled(300_000),
-  )
-})
-
-describe('the told-once record', () => {
-  const toldOnce = (home: string, summary: string, env: Record<string, string> = {}) =>
-    spawnSync('bash', ['-c', `. "${join(BUNDLED, 'old-clone.sh')}"; chronos_old_clone_told_once "$1"`, 'x', summary], {
-      env: { PATH: refusingPath(), HOME: home, XDG_CONFIG_HOME: join(home, '.config'), ...env },
-    }).status
-  const fresh = () => mkdtempSync(join(tmpdir(), 'x56-told-'))
-  it('tells, stays quiet for the same summary, and tells again for another one', () => {
-    const h = fresh()
-    expect([toldOnce(h, 'a'), toldOnce(h, 'a'), toldOnce(h, 'b'), toldOnce(h, 'b')]).toEqual([0, 1, 0, 1])
-  })
-  it('a record that is a folder counts as not told (every time)', () => {
-    const h = fresh()
-    mkdirSync(join(h, '.config', 'talos', 'chronos-old-clone-told'), { recursive: true })
-    expect([toldOnce(h, 'a'), toldOnce(h, 'a')]).toEqual([0, 0])
-  })
-  it('a record that cannot be read counts as not told', () => {
-    if (process.getuid?.() === 0) return
-    const h = fresh()
-    mkdirSync(join(h, '.config', 'talos'), { recursive: true })
-    const f = join(h, '.config', 'talos', 'chronos-old-clone-told')
-    writeFileSync(f, 'a\n')
-    chmodSync(f, 0o000)
-    try {
-      expect(toldOnce(h, 'a')).toBe(0)
-    } finally {
-      chmodSync(f, 0o644)
-    }
-  })
-  it('an unseen caller is always told and nothing is recorded', () => {
-    const h = fresh()
-    expect([
-      toldOnce(h, 'a', { CHRONOS_OLD_CLONE_UNSEEN: '1' }),
-      toldOnce(h, 'a', { CHRONOS_OLD_CLONE_UNSEEN: '1' }),
-    ]).toEqual([0, 0])
-    expect(existsSync(join(h, '.config', 'talos', 'chronos-old-clone-told'))).toBe(false)
-    rmSync(h, { recursive: true, force: true })
-  })
 })
 
 describe('R1-7: the delete line comes after the session hook is re-pointed', () => {

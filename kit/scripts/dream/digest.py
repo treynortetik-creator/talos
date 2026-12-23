@@ -115,6 +115,9 @@ def build(run):
     over = sum(1 for e in led.get("queued", []) if e.get("type") == "link")
     if over:
         parts.append("%s queued%s" % (plural(over, "link"), " (queue-only mode)" if led.get("queue_only") else ""))
+    bad = sum(1 for e in led.get("skipped", []) if isinstance(e, dict) and e.get("code") == "not-utf8")
+    if bad:
+        parts.append("%s not added (note not saved as UTF-8 text)" % plural(bad, "link"))
     if not parts:
         parts.append("quiet night, %d notes scanned, nothing worth acting on" % coll.get("note_count", 0) if coll else "no run data")
     line = "Dream: " + ", ".join(parts)

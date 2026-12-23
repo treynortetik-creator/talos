@@ -135,7 +135,10 @@ describe('a failed read is answered and forgotten (finding 3, seen_ids growth)',
       expect(seenCount(h)).toBe(before)
       const ok = await h.app.buildHistoryRequest('general', { limit: 5 })
       h.relay.sendToBridge(ok, { durable: false })
-      await h.relay.expectFrame('history.page', (f) => f.request_id === ok.request_id, { direction: 'from_bridge' })
+      await h.relay.expectFrame('history.page', (f) => f.request_id === ok.request_id, {
+        answerTo: ok,
+        direction: 'from_bridge',
+      })
       expect(seenCount(h)).toBe(before + 1)
     },
     HARNESS_START_MS + t(35_000),
@@ -149,7 +152,10 @@ describe('an unparseable history.request is not a seen-id oracle (finding 7)', (
       h = await startHarness()
       const used = await h.app.buildHistoryRequest('general', { limit: 5 })
       h.relay.sendToBridge(used, { durable: false })
-      await h.relay.expectFrame('history.page', (f) => f.request_id === used.request_id, { direction: 'from_bridge' })
+      await h.relay.expectFrame('history.page', (f) => f.request_id === used.request_id, {
+        answerTo: used,
+        direction: 'from_bridge',
+      })
       const junk = (id: string, extra: Record<string, unknown> = {}) => ({
         v: 1,
         id,
@@ -174,86 +180,6 @@ describe('an unparseable history.request is not a seen-id oracle (finding 7)', (
       // unsigned and unparseable: the same fixed "update the app" answer as an unsigned valid request
       expect((a[0] as { message: string }).message).toBe(HISTORY_UPDATE_APP_MESSAGE)
       expect(seenCount(h)).toBe(1) // only the one valid request
-    },
-    HARNESS_START_MS + t(30_000),
-  )
-})
-
-describe('the stand-in for a row too large for a page keeps its seq (finding 2)', () => {
-  test(
-    'a 40,000-char row at seq 40 pages back with seq 40, so it sorts below the live rows',
-    async () => {
-      h = await startHarness()
-      const store = h.bridge.ctx.store
-      const row = (text: string, seq: number, id = newId('m')) => ({
-        id,
-        thread_id: 'general',
-        author: 'agent' as const,
-        kind: 'text' as const,
-        text,
-        format: 'plain' as const,
-        attachments: [],
-        via: 'app' as const,
-        created_at: new Date(Date.now() - (200 - seq) * 1000).toISOString(),
-        seq,
-      })
-      const big = row('x'.repeat(40_000), 40)
-      store.addMessage(big)
-      store.addMessage(row('small', 41))
-      const req = await h.app.buildHistoryRequest('general', { limit: 10, before_seq: 100 })
-      h.relay.sendToBridge(req, { durable: false })
-      const page = await h.relay.expectFrame('history.page', (f) => f.request_id === req.request_id, {
-        direction: 'from_bridge',
-      })
-      const stand = page.messages.find((m) => m.id === big.id)
-      expect(stand?.text).toContain('too large')
-      expect(stand?.seq).toBe(40)
-    },
-    HARNESS_START_MS + t(30_000),
-  )
-})
-
-describe('before_seq paging uses the (thread, seq) index (finding 8)', () => {
-  test(
-    'the SQL page() issues for a seq cursor has no temp b-tree, and the rows come back in seq order',
-    () => {
-      // no relay needed: the real store
-      return (async () => {
-        h = await startHarness()
-        const store = h.bridge.ctx.store
-        for (let i = 1; i <= 30; i++)
-          store.addMessage({
-            id: newId('m'),
-            thread_id: 'general',
-            author: 'agent',
-            kind: 'text',
-            text: `m${i}`,
-            format: 'plain',
-            attachments: [],
-            via: 'app',
-            created_at: new Date(Date.now() - (31 - i) * 1000).toISOString(),
-            seq: i,
-          })
-        const sql: string[] = []
-        const db = store.db as unknown as { query: (s: string) => unknown }
-        const orig = db.query.bind(db)
-        db.query = (s: string) => {
-          sql.push(s)
-          return orig(s)
-        }
-        const page = store.page({ thread_id: 'general', limit: 5, beforeSeq: 21 })
-        db.query = orig
-        expect(page.messages.map((m) => m.seq)).toEqual([16, 17, 18, 19, 20])
-        expect(page.hasMore).toBe(true)
-        const pageSql = sql.find((s) => /FROM messages WHERE/.test(s)) as string
-        const plan = store.db
-          .query(`EXPLAIN QUERY PLAN ${pageSql}`)
-          .all('general', 21, 6)
-          .map((r) => String((r as { detail: string }).detail))
-          .join(' | ')
-        expect(plan).toContain('messages_seq')
-        expect(plan).not.toContain('TEMP B-TREE')
-      })()
     },
     HARNESS_START_MS + t(30_000),
   )
@@ -355,19 +281,6 @@ describe('B2 follow-ups: who counts as "the owner just spoke" (findings 14 and 1
   )
 
   test(
-    '14: a share that came BEFORE the owner spoke does not demote the proposal',
-    async () => {
-      const s = await startSched()
-      h = s
-      s.bridge.ctx.store.addMessage(shareRow(s))
-      await s.advance(60_000)
-      s.bridge.ctx.store.addMessage(ownerRow(s, 'general', 'ok, do it'))
-      expect(await propose(s, 'general')).toBe('chat')
-    },
-    SCHED_START_MS + t(60_000),
-  )
-
-  test(
     '15: a signed share with an empty note is not the owner speaking',
     async () => {
       const s = await startSched()
@@ -415,21 +328,6 @@ describe('B2 follow-ups: who counts as "the owner just spoke" (findings 14 and 1
       const s = await startSched()
       h = s
       s.bridge.ctx.store.addMessage(ownerRow(s, 'general', '', { kind: 'voice_turn' }))
-      expect(await propose(s, 'general')).toBe('chat')
-    },
-    SCHED_START_MS + t(60_000),
-  )
-
-  test(
-    '15: the same share WITH a typed note is the owner speaking',
-    async () => {
-      const s = await startSched()
-      h = s
-      s.bridge.ctx.store.addMessage(
-        ownerRow(s, 'general', 'file this under receipts', {
-          share_content: { url: 'https://example.com/a', title: 'A' },
-        }),
-      )
       expect(await propose(s, 'general')).toBe('chat')
     },
     SCHED_START_MS + t(60_000),

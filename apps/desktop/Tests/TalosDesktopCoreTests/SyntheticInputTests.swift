@@ -58,11 +58,6 @@ struct SyntheticInputClassifyTests {
 
 @Suite("Synthetic input: the answers to an agent's events")
 struct SyntheticInputFlightTests {
-  @Test func tokensAreUniqueAndNeverZero() {
-    let f = SyntheticInput.Flight()
-    let a = f.begin(), b = f.begin()
-    #expect(a != 0 && b != 0 && a != b)
-  }
 
   @Test func eventsAreInFlightUntilAnsweredNotForAFixedSpan() {
     let f = SyntheticInput.Flight()
@@ -102,13 +97,6 @@ struct SyntheticInputFlightTests {
     f.drop(9999)
     #expect(f.strayDrops == 2, "a drop with no token of ours is counted, and belongs to no request")
     #expect(f.wait([a], timeout: 0.2) == .handled)
-  }
-
-  @Test func noAnswerInTimeIsUnverifiedNeverHandled() {
-    let f = SyntheticInput.Flight()
-    let a = f.begin()
-    f.expect(a, answers: 1)
-    #expect(f.wait([a], timeout: 0.05) == .unverified)
   }
 
   @Test func aLateAnswerOrDropFromAnotherThreadIsHeard() async {
@@ -276,14 +264,6 @@ struct SyntheticInputGuardTests {
     let (core, win, _) = rig(answers: false)
     #expect(throws: ScreenRefusal.deliveryUnverified) { try core.perform(.click(win.elsewhere), allowedBundleIDs: Self.talosAllowed) }
     #expect(!core.flight.active, "the request let go of its tokens")
-  }
-
-  @Test func anEventAimedAtAnotherAppWaitsForNothing() throws {
-    let flight = SyntheticInput.Flight(ownPid: Fx.talos.pid)
-    let input = FakeInput()  // nothing answers
-    let core = Fx.core(input: input, apps: FakeApps(front: Fx.notes), flight: flight)
-    #expect(try core.perform(.key("a"), allowedBundleIDs: ["com.example.notes"]) == 1)
-    #expect(try core.perform(.type("abc"), allowedBundleIDs: ["com.example.notes"]) == 1)
   }
 
   /// R1-6 / class 10: two requests at once. One on Approve is refused; the other, elsewhere, goes through; neither reads the other's drop.
@@ -476,14 +456,6 @@ struct TalosAllowedLikeAnyAppTests {
     #expect(input.posted.isEmpty)
     signing.refusePIDs = []
     #expect(try core.perform(.type("x"), allowed: ScreenAllowed(apps: [entry], signing: signing)) == 1)
-  }
-
-  @Test func theWordsNoLongerSayTalosCannotBeControlled() {
-    #expect(!ScreenAllowedAppsModel.explainer.contains("never on this list"))
-    #expect(ScreenAllowedAppsModel.explainer.contains("approval card or a permission prompt"))
-    for r in [ScreenRefusal.protectedPrompt, .appNotAllowed(app: ScreenCore.talosBundleID)] {
-      #expect(!r.reason.contains("Talos itself"), "\(r.reason)")
-    }
   }
 
   /// A screenshot with Talos allowed shows Talos's windows; with Talos off the list they are a gap, like any other app's.

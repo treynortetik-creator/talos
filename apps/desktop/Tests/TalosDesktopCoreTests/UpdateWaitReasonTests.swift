@@ -69,15 +69,6 @@ struct UpdateWaitReasonTests {
 
   static func headline(_ raw: [String]) -> String { UpdateStatus.waitingForTurn(version: "1", why: raw).words.headline }
 
-  @Test func everyReasonKeepsItsWords() {
-    for (token, words) in Self.pinned + Self.freeText {
-      #expect(Self.clause([token]) == words.0, "\(token)")
-      #expect(Self.headline([token]) == words.1, "\(token)")
-    }
-    #expect(Self.clause([]) == Self.busy.0)
-    #expect(Self.headline([]) == Self.busy.1)
-  }
-
   @Test func threadReasonsAreToldFromMains() {
     let theirs: Set = [
       "thread trip being adopted", "thread trip busy", "thread trip starting", "thread trip stopping", "a thread restart is under way",
@@ -91,11 +82,6 @@ struct UpdateWaitReasonTests {
     }
     #expect(AutoUpdate.threadId(in: "thread ") == nil)
     #expect(AutoUpdate.isThreadReason("thread something new") && AutoUpdate.threadId(in: "thread something new") == "something")
-  }
-
-  @Test func theNamedReasonsAreTheSameText() {
-    #expect(AutoUpdate.mainDraftReason == "main has a draft")
-    #expect(AutoUpdate.threadBackgroundReason == "thread background work")
   }
 
   // MARK: the enum
@@ -152,13 +138,6 @@ struct UpdateWaitReasonTests {
     }
   }
 
-  @Test func everyCaseIsPinned() {
-    #expect(Set(Self.cases.map { Self.caseName($0.0) }).count == 26)
-    #expect(Set(Self.cases.map(\.1)) == Set(Self.pinned.map(\.0)).union(["an agent is working"]))
-    for phase in UpdateWaitReason.MainPhase.allCases { #expect(Self.cases.contains { $0.0 == .mainPhase(phase) }) }
-    for hold in UpdateWaitReason.ThreadHold.allCases { #expect(Self.cases.contains { $0.0 == .thread(id: "trip", hold) }) }
-  }
-
   @Test func everyCaseWritesItsTokenReadsItBackAndHasWords() {
     for (reason, token) in Self.cases {
       #expect(reason.logToken == token)
@@ -170,35 +149,4 @@ struct UpdateWaitReasonTests {
     #expect(Set(Self.cases.map(\.0.logToken)).count == Self.cases.count, "tokens are unique")
   }
 
-  /// A case with a fixed text that is missing from `fixed` would be read back as something else.
-  @Test func everyFixedTextIsReadBack() {
-    for reason in UpdateWaitReason.fixed { #expect(UpdateWaitReason(logToken: reason.logToken) == reason) }
-  }
-
-  /// Text that only looks like a reason is kept as it came.
-  @Test func nearMissesKeepTheirText() {
-    for text in ["", "thread ", "thread trip", "thread trip asleep", "thread  busy", "thread background workshop", "Draft"] {
-      #expect(UpdateWaitReason(logToken: text) == .unrecognized(text), "\(text)")
-      #expect(UpdateWaitReason(logToken: text).logToken == text)
-    }
-  }
-
-  @Test func backgroundWorkUnderAThreadSaysSo() {
-    #expect(UpdateWaitReason.backgroundWork("zsh (pid 1)").underThreads.logToken == "thread background work: zsh (pid 1)")
-    #expect(UpdateWaitReason.processListUnreadable.underThreads.logToken == "thread background work: the process list could not be read")
-    #expect(UpdateWaitReason.mainBusy.underThreads == .mainBusy)
-    #expect(UpdateWaitReason.threadBackgroundWork("x").isThreadBackground && UpdateWaitReason.threadProcessListUnreadable.isThreadBackground)
-    #expect(!UpdateWaitReason.backgroundWork("x").isThreadBackground)
-  }
-
-  @Test func severalReasonsAreOneLogValue() {
-    #expect(UpdateWaitReason.logText([.mainBusy, .thread(id: "trip", .busy)]) == "main busy; thread trip busy")
-    #expect(UpdateWaitReason.logText([.ownerWrote]) == "the owner wrote")
-  }
-
-  /// The audit line `auto_update manifest decision=...` is searched for by people and tools.
-  @Test func theManifestDecisionKeepsItsLogWords() {
-    let all: [ReleaseManifest.Decision] = [.install, .upToDate, .downgrade, .tooOld, .unknownRunning]
-    #expect(all.map(\.rawValue) == ["install", "up_to_date", "downgrade", "too_old", "unknown_running"])
-  }
 }

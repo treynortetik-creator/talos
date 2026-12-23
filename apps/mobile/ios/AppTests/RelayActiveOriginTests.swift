@@ -152,27 +152,6 @@ final class RelayActiveOriginTests: XCTestCase {
                        "the web view is pointed at an empty folder, not the bundled page: \(location.path)")
     }
 
-    func testAPairedRelayKeepsTheBundledOfflinePage() throws {
-        use(try pairedStore(host: "mine.example.com", dataStore: UUID()))
-        let window = try makeWindow()
-        let controller = shown(window)
-        defer { window.isHidden = true }
-        XCTAssertNotNil((controller.bridge as? CapacitorBridge)?.config.errorPathURL)
-    }
-
-    func testARelaySwitchDoesNotSayReconnectingAndAStuckPageDoes() throws {
-        use(RelayStore(backing: InMemoryKeychain()))
-        let window = try makeWindow()
-        _ = shown(window)
-        let delegate = SceneDelegate()
-        delegate.window = window
-        delegate.switchRelay(enrollURL: nil)
-        XCTAssertEqual((window.rootViewController as? TalosBridgeViewController)?.startsReconnecting, false)
-        delegate.replaceBridgeViewController()
-        XCTAssertEqual((window.rootViewController as? TalosBridgeViewController)?.startsReconnecting, true)
-        window.isHidden = true
-    }
-
     func testTheSwitchClearsTheRelayBoundStateAgainAfterTheOldPageIsRetired() throws {
         use(RelayStore(backing: InMemoryKeychain()))
         let window = try makeWindow()

@@ -1,16 +1,26 @@
 // The session runner and its claims (docs/SCHEDULES.md S3.3): the tick, offers, heartbeat slots, orphans and time-outs.
 // Moved out of service.ts unchanged; each function runs with `this` set to the ScheduleService.
-import { heartbeatConfigFromMeta, isWakeJobId, newUlid, type SchedulerAdapter, safeLine } from '@talos-app/protocol'
+import {
+  heartbeatConfigFromMeta,
+  isWakeJobId,
+  newUlid,
+  type SchedulerAdapter,
+  safeLine,
+  supervisorFresh,
+} from '@talos-app/protocol'
 import { postSystemNotice } from '../context.ts'
 import { coldAfterMs } from '../heartbeat/cold.ts'
 import { BUSY_SUMMARY } from '../heartbeat/run-parts.ts'
 import type { RunOutput } from '../heartbeat/runner.ts'
 import { runNowCheck } from '../heartbeat/tested.ts'
 import { scheduleRunNotification } from '../notify.ts'
+import { runEnded } from '../router/reasons.ts'
 import { WorkerStore } from '../worker/store.ts'
-import type { AdapterError } from './chronos-adapter.ts'
+import type { AdapterError, ChronosAdapter } from './chronos-adapter.ts'
 import { memoryForRun } from './job-memory-run.ts'
+import { startedKey } from './kv-prune.ts'
 import { RUNNING_LONG_TEXT, readChronosLimits, runTimeoutMs, visiblyWorking } from './run-limits.ts'
+import { awakeAge } from './run-sleep.ts'
 import type { ScheduleService } from './service.ts'
 import { excerptOf, failKeys } from './service-shared.ts'
 import { MAX_SKIPS_PER_SLOT, type Offer } from './sidecar.ts'
@@ -26,6 +36,7 @@ export async function runnerTick(this: ScheduleService): Promise<void> {
     )
   const d = await this.ensure()
   if (d.state !== 'ready') return
+  retryUpdate.call(this, d.chronos)
   // Start-up could not sweep when its first discovery went unanswered: finish that once discovery has recovered.
   if (!this.sweptOrphans || this.orphansPending) await this.sweepOrphans()
   if (!this.managed()) {
@@ -41,7 +52,7 @@ export async function runnerTick(this: ScheduleService): Promise<void> {
   }
   for (const j of due) {
     if (!this.gate()) return
-    const prev = this.sidecar.offerFor(j.id, j.ds)
+    const prev = this.sidecar.offerFor(j.id, j.ds, j.fire_at)
     // An offer this bridge already sent stands, unless the session gave it back with SKIP before claiming anything (the
     // owner paused the job and resumed it, say): Chronos lists the job as due again, so it is offered again, a few times at most.
     if (prev && prev.instance === this.deps.instance && (!prev.released || (prev.skips ?? 0) >= MAX_SKIPS_PER_SLOT))
@@ -57,6 +68,39 @@ export async function runnerTick(this: ScheduleService): Promise<void> {
   await this.expireRuns()
   // wakes a crash, a missed window or the owner's own delete left behind
   if (this.gate()) await this.wakeMe.sweep()
+}
+
+/** A put-off update is tried this long after the last try, twice as long after the second, up to six times. */
+export const UPDATE_RETRY_MS = 5 * 60_000
+
+/**
+ * An update of the scheduler's files that had to wait (a job was running) is tried again as soon as no job runs, not at the next
+ * release. The script asks Chronos itself before it touches anything; this only saves it a try while the last snapshot shows a run.
+ * Not waited for: the script takes seconds, and the schedule queue goes on.
+ */
+export function retryUpdate(
+  this: ScheduleService,
+  chronos: Pick<ChronosAdapter, 'updatePending' | 'updateScheduler'> | undefined,
+): void {
+  const t = this.updateRetry
+  if (!chronos || t.running) return
+  if (!chronos.updatePending()) {
+    t.tries = 0
+    t.nextAt = 0
+    return
+  }
+  if (this.now() < t.nextAt || this.lastGood?.schedules.some((s) => s.today === 'running')) return
+  t.running = true
+  t.tries++
+  t.nextAt = this.now() + UPDATE_RETRY_MS * Math.min(t.tries, 6)
+  void chronos
+    .updateScheduler({ unseen: true })
+    .then((r) => this.log('put-off scheduler update tried again', { how: r.how, said: r.text }))
+    .catch((e) => this.log('put-off scheduler update failed', { error: (e as Error).message }))
+    .finally(() => {
+      t.running = false
+      if (this.gate()) void this.enqueue(() => this.refresh(true)).catch(() => {})
+    })
 }
 
 /**
@@ -113,7 +157,7 @@ export async function offer(
   if (hb) return this.startHeartbeat({ id, ds, fireAt, windowEnds, trigger, again, hb, contentHash: sp.contentHash })
   const snap = this.lastGood ?? (await this.safeSnapshot())
   const job = snap.schedules.find((s) => s.id === id)
-  const before = this.sidecar.offerFor(id, ds ?? '')
+  const before = this.sidecar.offerFor(id, ds ?? '', fireAt)
   // A send the channel rejected may still have reached the session: its retry carries the SAME run id, so a notification that
   // did land and its retry are one claim (toolRunStart answers the second one "running elsewhere"), never two.
   const runId = trigger === 'clock' && before?.released?.why === SEND_FAILED_WHY ? before.run_id : `r_${newUlid()}`
@@ -130,8 +174,9 @@ export async function offer(
     ...(memory ? { memory_binding: memory.binding, memory_epoch: memory.epoch } : {}),
     instance: this.deps.instance,
     at: this.now(),
-    // a re-offer after a SKIP keeps the count of the offers before it
+    // a re-offer keeps the counts of the offers before it
     ...(trigger === 'clock' && before?.skips ? { skips: before.skips } : {}),
+    ...(trigger === 'clock' && before?.fails ? { fails: before.fails } : {}),
   }
   if (progress) progress.started = true
   if (!this.sidecar.recordOffer(o)) return { ok: false, code: 'schedule_invalid' }
@@ -154,12 +199,12 @@ export async function offer(
     )
   } catch (e) {
     // The offer is recorded but the channel refused the send: give the slot back so a later tick offers it again (with this
-    // run id, above), MAX_SKIPS_PER_SLOT tries in all, then it is reported as failed. Without this the recorded offer stands and the job is never sent.
+    // run id, above), MAX_SKIPS_PER_SLOT offers in all, SKIPs included, then it is reported as failed. Without this the recorded offer stands and the job is never sent.
     if (trigger === 'clock') {
-      const released = this.sidecar.releaseOffer(runId, SEND_FAILED_WHY, this.now())
-      const tries = this.sidecar.offerByRun(runId)?.skips ?? 1
+      const released = this.sidecar.releaseOffer(runId, SEND_FAILED_WHY, this.now(), true)
+      const offers = this.sidecar.offerByRun(runId)?.skips ?? 1
       // No try left (or the release could not be saved, so none will come): the owner is told, never left with a silent miss.
-      if (!released || tries >= MAX_SKIPS_PER_SLOT) {
+      if (!released || offers >= MAX_SKIPS_PER_SLOT) {
         // the owner is told it did not start: a send that threw but did land must not be claimed behind that report
         this.sidecar.giveUpOffer(runId)
         await this.slotNotStarted({
@@ -168,7 +213,8 @@ export async function offer(
           ds: ds ?? '',
           trigger,
           runId,
-          tries,
+          // this send and the failed ones before it, saved or not; an offer the session answered with SKIP is not a try
+          tries: (o.fails ?? 0) + 1,
           why: SEND_FAILED_WHY,
         })
       }
@@ -209,9 +255,10 @@ export function startHeartbeat(
     instance: this.deps.instance,
     at: this.now(),
   }
-  // a new try after a claim that threw keeps the count of the tries before it
-  const before = a.trigger === 'clock' ? this.sidecar.offerFor(a.id, a.ds ?? '') : undefined
+  // a new try after a claim that threw keeps the counts of the tries before it
+  const before = a.trigger === 'clock' ? this.sidecar.offerFor(a.id, a.ds ?? '', a.fireAt) : undefined
   if (before?.skips) o.skips = before.skips
+  if (before?.fails) o.fails = before.fails
   if (!this.sidecar.recordOffer(o)) return { ok: false, code: 'schedule_invalid' }
   this.hbRunning.add(a.id)
   void this.heartbeatRun(a, runId)
@@ -266,6 +313,7 @@ export async function heartbeatRun(
       }
       return null
     }
+    this.noteSleep()
     this.sidecar.setInflight(runId, {
       id: a.id,
       ds: r.ds,
@@ -362,10 +410,11 @@ export async function heartbeatClaimFailed(
   a: Parameters<ScheduleService['startHeartbeat']>[0],
   runId: string,
 ): Promise<void> {
-  const released = this.sidecar.releaseOffer(runId, CLAIM_FAILED_WHY, this.now())
-  const tries = this.sidecar.offerByRun(runId)?.skips ?? 1
+  const tries = (this.sidecar.offerByRun(runId)?.fails ?? 0) + 1
+  const released = this.sidecar.releaseOffer(runId, CLAIM_FAILED_WHY, this.now(), true)
+  const offers = this.sidecar.offerByRun(runId)?.skips ?? 1
   // A release that could not be saved leaves the offer standing (no retry will come), so that is reported as well.
-  if (released && a.trigger === 'clock' && tries < MAX_SKIPS_PER_SLOT) return
+  if (released && a.trigger === 'clock' && offers < MAX_SKIPS_PER_SLOT) return
   const ds = a.ds ?? this.iso().slice(0, 10)
   await this.slotNotStarted({
     key: `hb-claim|${a.id}|${a.trigger === 'run_now' ? runId : ds}`,
@@ -428,6 +477,22 @@ export async function noticeHeldById(this: ScheduleService, id: string) {
   if (s) await this.noticeHeld(s)
 }
 
+/**
+ * A thread's own session outlives main's bridge (docs/OPTION-C.md "Thread schedules"). What became of the session that was told GO
+ * for this open run: `up`, `ended`, or `unknown` while the supervisor's word is missing or stale (it may be restarting too), for as
+ * long as the run may take. Null when no thread session has the run: it is main's.
+ */
+function threadRunState(svc: ScheduleService, runId: string): 'up' | 'ended' | 'unknown' | null {
+  const run = svc.sidecar.inflightOf(runId)
+  const thread = svc.ctx.store.kvGet(startedKey(runId))
+  if (!run || run.closed || !thread) return null
+  if (new WorkerStore(svc.ctx.store.db).claimedBy(runId) !== `worker:${thread}`) return null
+  const file = svc.workers.read()
+  const entry = file && supervisorFresh(file, svc.now()) ? file.threads[thread] : undefined
+  if (entry) return runEnded(entry, run.claimed_at) ? 'ended' : 'up'
+  return svc.now() - run.claimed_at < runTimeoutMs(svc.chronosLimits()) ? 'unknown' : 'ended'
+}
+
 export async function sweepOrphans(this: ScheduleService) {
   const d = this.disc
   if (d?.state !== 'ready' || !this.gate()) return
@@ -445,13 +510,31 @@ export async function sweepOrphans(this: ScheduleService) {
     // Close only a claim whose owner is provably gone. A live bridge (a second agent folder, a test, a restart overlap)
     // keeps its run and is looked at again each tick until it is gone; an owner we cannot tell about is left to Chronos's stale_claim_min.
     // Chronos 0.3.1 does not send bridge_instance; the sidecar remembers who claimed the run
-    const owner = o.bridgeInstance || this.sidecar.inflightOf(o.runId)?.instance || ''
-    const state = this.instances.stateOf(owner)
-    if (state !== 'gone') {
-      if (state === 'alive') this.orphansPending = true // only an alive owner can still turn gone: look again on a later tick
+    // ...and who took it over since: Chronos's owner file keeps naming the bridge that claimed it
+    const run = this.sidecar.inflightOf(o.runId)
+    const owner = run?.instance || o.bridgeInstance || ''
+    const session = threadRunState(this, o.runId)
+    // A thread's run this bridge took over is judged again every tick: right after a restart the supervisor's file can still show
+    // a session that died with the old bridge. Any other run of this bridge (main's own) is a live owner's, like any bridge's.
+    const mine = owner === this.deps.instance
+    if (!(mine && session)) {
+      const state = this.instances.stateOf(owner)
+      if (state !== 'gone') {
+        if (state === 'alive') this.orphansPending = true // only an alive owner can still turn gone: look again on a later tick
+        continue
+      }
+    }
+    if (session === 'up' || session === 'unknown') {
+      if (run && !mine && session === 'up') this.sidecar.setInflight(o.runId, { ...run, instance: this.deps.instance })
+      this.orphansPending = true
       continue
     }
-    await this.closeRun(o.id, o.ds, o.runId, 'session_ended', 'The session restarted mid-run.')
+    try {
+      await this.closeRun(o.id, o.ds, o.runId, 'session_ended', 'The session restarted mid-run.')
+    } catch (e) {
+      this.orphansPending = true // the scheduler did not answer: a run nobody works on must not stay open, so a later tick tries again
+      this.log('orphan run not closed', { job: o.id, error: (e as Error).message })
+    }
   }
   // runs the sidecar still calls open whose Chronos claim is already gone are closed in the note too
 }
@@ -465,12 +548,13 @@ export function chronosLimits(this: ScheduleService) {
   })
 }
 
-/** No schedule_run_done within the time-out: finished as timed_out (S3.3). */
+/** No schedule_run_done within the time-out, counted while the Mac is awake: finished as timed_out (S3.3). */
 export async function expireRuns(this: ScheduleService) {
+  this.noteSleep()
   const now = this.now()
   const limit = runTimeoutMs(this.chronosLimits())
   for (const [runId, f] of Object.entries(this.sidecar.all.inflight)) {
-    if (f.closed || f.instance !== this.deps.instance || now - f.claimed_at < limit) continue
+    if (f.closed || f.instance !== this.deps.instance || awakeAge.call(this, f) < limit) continue
     // Past the time-out but the session is visibly working: running long, not failed. It ends as failed the moment that stops being
     // true (it finishes, reports, goes idle, parks, dies or is stopped); a finish that comes before then is a normal finish.
     // The report is MAIN's: a run a thread's own session claimed ('worker:<thread>') is not seen by it, so it ends as before.

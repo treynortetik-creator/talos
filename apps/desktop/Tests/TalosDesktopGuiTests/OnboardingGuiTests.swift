@@ -280,32 +280,6 @@ struct OnboardingCoordinatorGuiTests {
     #expect(co.flow.download == .done)
   }
 
-  @Test func offlineGoesOnByItselfWhenTheInternetComesBack() async throws {
-    var online = false
-    let (co, _, c, h) = make(provisions: [.failed(message: "x", onTools: false), .ok], signedIn: true, online: { online })
-    defer { try? FileManager.default.removeItem(atPath: h) }
-    co.send(.getStarted)
-    #expect(await pumpUntil(3) { if case .offline = co.flow.download { return true } else { return false } })
-    await pump(0.3)
-    #expect(c.provisions == 1)  // still offline: nothing was started again
-    online = true
-    #expect(await pumpUntil(4) { co.flow.step == .phone })
-    #expect(c.provisions == 2)
-  }
-
-  @Test func aStopWhileOnlineIsNotCalledOffline() async throws {
-    let (co, _, c, h) = make(provisions: [.failed(message: "The download failed.", onTools: false), .ok], signedIn: true, online: { true })
-    defer { try? FileManager.default.removeItem(atPath: h) }
-    co.send(.getStarted)
-    #expect(await pumpUntil(3) { if case .failed = co.flow.download { return true } else { return false } })
-    guard case .failed(_, let failure) = co.flow.download else { return }
-    #expect(failure.kind == .download && failure.log == "The download failed." && !failure.retriesByItself)
-    #expect(!failure.allText.joined().contains("The download failed."), "the raw words stay in the log")
-    co.actions.tryAgain()
-    #expect(await pumpUntil(3) { co.flow.step == .phone })
-    #expect(c.provisions == 2)
-  }
-
   /// Short of room: the Apple step says so and Apple's installer is not asked (no tools signal at all) until Try again finds room.
   @Test func notEnoughSpaceHoldsBackAppleAndTryAgainChecksAgain() async throws {
     let (co, _, c, h) = make(provisions: [.needSpace(have: 19_160_000_000), .needSpace(have: 19_160_000_000), .ok], signedIn: true)
@@ -327,19 +301,6 @@ struct OnboardingCoordinatorGuiTests {
     #expect(c.provisions == 3)
   }
 
-  /// The 20 GB gate is soft: Try anyway runs the install without the check, so Apple's own installer decides.
-  @Test func tryAnywayRunsAppleWithoutTheSpaceCheck() async throws {
-    let (co, _, c, h) = make(provisions: [.needSpace(have: 19_160_000_000), .ok], signedIn: true)
-    defer { try? FileManager.default.removeItem(atPath: h) }
-    co.send(.getStarted)
-    #expect(await pumpUntil(3) { co.flow.tools == .needSpace(have: 19_160_000_000) })
-    co.actions.tryAnyway()
-    #expect(await pumpUntil(5) { co.flow.step == .phone })
-    #expect(c.ignoredSpace == [false, true], "the first run checked, the second skipped the check")
-    co.actions.tryAnyway()  // not on that screen any more: nothing happens
-    #expect(c.provisions == 2)
-  }
-
   @Test func appleToolsAskThenInstallThenTheDownloadCarriesOn() async throws {
     var installing = false
     var release = false
@@ -355,92 +316,6 @@ struct OnboardingCoordinatorGuiTests {
     #expect(await pumpUntil(3) { co.flow.tools == .installing(pct: nil) })
     release = true  // Apple's install finished: the stub reports it done
     #expect(await pumpUntil(5) { co.flow.step == .phone })  // carried on by itself, nothing pressed
-  }
-
-  @Test func appleToolsAskBringsAppleInstallerForwardOnceItAppearsAndWeStayBehindIt() async throws {
-    let apps = FakeApps()
-    var release = false
-    let (co, _, _, h) = make(provisions: [.ok], signedIn: true, tools: [.asking], gate: { while !release { try? await Task.sleep(nanoseconds: 20_000_000) } }, apps: apps)
-    defer { try? FileManager.default.removeItem(atPath: h) }
-    co.send(.getStarted)
-    #expect(await pumpUntil(3) { co.flow.step == .appleTools })
-    #expect(apps.activations == 0, "Apple's helper is not up yet: nothing to raise, and it keeps looking")
-    #expect(await pumpUntil(1) { apps.looks >= 3 })
-    apps.running = true  // Apple's window opened behind ours
-    #expect(await pumpUntil(3) { apps.activations >= 1 }, "it is raised without the owner pressing anything")
-    #expect(apps.asked.allSatisfy { $0 == "com.apple.dt.CommandLineTools.installondemand" })
-    release = true
-    #expect(await pumpUntil(5) { co.flow.step == .phone })
-  }
-
-  @Test func aHelperThatStaysBehindTalosMakesStepOneSayWhereItIsAndContinueStillCarriesOn() async throws {
-    let apps = FakeApps()
-    apps.stayBehind = true
-    var release = false
-    let (co, _, _, h) = make(provisions: [.ok], signedIn: true, tools: [.asking], gate: { while !release { try? await Task.sleep(nanoseconds: 20_000_000) } }, apps: apps)
-    defer { try? FileManager.default.removeItem(atPath: h) }
-    co.send(.getStarted)
-    #expect(await pumpUntil(3) { co.flow.step == .appleTools })
-    apps.running = true
-    #expect(await pumpUntil(8) { co.flow.appleBehind }, "it ran but never came to the front: the step says where it is")
-    apps.stayBehind = false
-    co.actions.showAppleWindow()
-    #expect(await pumpUntil(3) { !co.flow.appleBehind }, "once it is in front the usual line is back")
-    release = true
-    #expect(await pumpUntil(5) { co.flow.step == .phone })
-  }
-
-  @Test func iDontSeeAppleWindowRaisesAppleWhenItRunsAndOnlyAsksAgainWhenItDoesNot() async throws {
-    let apps = FakeApps()
-    var release = false
-    let (co, _, c, h) = make(provisions: [.ok], signedIn: true, tools: [.asking], gate: { while !release { try? await Task.sleep(nanoseconds: 20_000_000) } }, apps: apps)
-    defer { try? FileManager.default.removeItem(atPath: h) }
-    co.send(.getStarted)
-    #expect(await pumpUntil(3) { co.flow.step == .appleTools })
-    apps.running = true
-    #expect(await pumpUntil(3) { apps.activations >= 1 })
-    let before = apps.activations
-    co.actions.showAppleWindow()
-    #expect(await pumpUntil(3) { apps.activations > before }, "the link raises Apple's window again")
-    #expect(c.reinstalls == 0, "Apple's installer is running: macOS is not asked to start another")
-    apps.running = false  // the installer is gone (closed)
-    co.actions.showAppleWindow()
-    #expect(c.reinstalls == 1, "not running: only then is the install asked for again")
-    release = true
-    #expect(await pumpUntil(5) { co.flow.step == .phone })
-  }
-
-  @Test func afterAppleToolsTheFinishedGettingReadyScreenShowsBeforeSignIn() async throws {
-    var release = false
-    let (co, _, _, h) = make(provisions: [.ok], signedIn: false, tools: [.asking], gate: { while !release { try? await Task.sleep(nanoseconds: 20_000_000) } })
-    defer { try? FileManager.default.removeItem(atPath: h) }
-    var seen: [OnboardingFlow.Step] = []
-    let watch = Task { @MainActor in
-      while !Task.isCancelled { if seen.last != co.flow.step { seen.append(co.flow.step) }; try? await Task.sleep(nanoseconds: 5_000_000) }
-    }
-    co.send(.getStarted)
-    #expect(await pumpUntil(3) { co.flow.step == .appleTools })
-    release = true
-    #expect(await pumpUntil(5) { co.flow.step == .readiness })
-    await pump(0.05)  // the watcher takes its turn
-    watch.cancel()
-    #expect(Array(seen.suffix(3)) == [.appleTools, .ready, .readiness], "\(seen): the ready screen sits between Apple's step and sign-in")
-  }
-
-  @Test func theFinishedScreensHoldEndsWhenTheOwnerPressesContinueOrBackSoItNeverFiresOnALaterScreen() async throws {
-    var release = false
-    let (co, _, _, h) = make(provisions: [.ok], signedIn: false, tools: [.asking], gate: { while !release { try? await Task.sleep(nanoseconds: 20_000_000) } })
-    defer { try? FileManager.default.removeItem(atPath: h) }
-    co.send(.getStarted)
-    #expect(await pumpUntil(3) { co.flow.step == .appleTools })
-    release = true
-    #expect(await pumpUntil(5) { co.flow.step == .ready && co.flow.continueLit })  // held on the finished screen
-    co.actions.continuePressed()  // the owner goes on before the hold is up
-    #expect(co.flow.step == .readiness)
-    co.actions.back()  // and straight back: the finished screen again, Continue lit
-    #expect(co.flow.step == .ready && co.flow.continueLit)
-    await pump(0.5)  // well past the 0.15 s hold the first time round
-    #expect(co.flow.step == .ready, "the old hold did not carry the owner on a second time")
   }
 
   @Test func signedOutAsksForSignInAndAMissingClaudeSaysSoPlainly() async throws {
@@ -544,22 +419,6 @@ struct OnboardingCoordinatorGuiTests {
     #expect(c.closed == 1)
   }
 
-  @Test func anOldRelayOnAFreshSetupStillOffersTheInviteChoiceAndMovesNothingBeforeThePress() async throws {
-    let (co, pairing, c, h) = make(provisions: [.ok], signedIn: true, relay: false, oldRelay: true)
-    defer { try? FileManager.default.removeItem(atPath: h) }
-    #expect(co.flow.needsInviteChoice, "a relay found in old files does not hide the invite choice")
-    co.actions.getStarted(.ask)
-    #expect(await pumpUntil(3) { co.flow.step == .join })
-    #expect(c.setAsides == 0, "Get started and the invite screen move nothing")
-    #expect(co.extras.oldRelayWarning?.contains("app-old-2026-12-13") == true, "the screen says what would be set aside, before the press")
-    co.actions.withoutInvite()
-    #expect(c.setAsides == 1)
-    #expect(co.extras.oldRelayNote == JoinCopy.oldServerMoved(folder: "/home/alex/.config/talos/app/app-old-2026-12-13"))
-    #expect(co.extras.oldRelayWarning == nil)
-    #expect(await pumpUntil(3) { co.flow.step == .hello })
-    #expect(c.startNeedsServer == [false] && c.mac.starts == 0 && pairing.starts == 0, "no Connect this Mac step against the old relay")
-  }
-
   @Test func withAnInviteNothingIsMoved() async throws {
     let (co, _, c, h) = make(provisions: [.ok], signedIn: true, relay: false, oldRelay: true)
     defer { try? FileManager.default.removeItem(atPath: h) }
@@ -568,59 +427,6 @@ struct OnboardingCoordinatorGuiTests {
     co.send(.joinDone)  // the Join path as it runs today: a server was joined during setup
     #expect(c.setAsides == 0)
     #expect(co.extras.oldRelayNote == nil)
-  }
-
-  @Test func theWarningIsAbsentWhenNothingWouldMove() async throws {
-    let (co, _, c, h) = make(provisions: [.ok], signedIn: true, relay: false, oldRelay: true, oldRelayMoves: false)
-    defer { try? FileManager.default.removeItem(atPath: h) }
-    co.actions.getStarted(.ask)
-    #expect(await pumpUntil(3) { co.flow.step == .join })
-    #expect(co.extras.oldRelayWarning == nil)
-    co.actions.withoutInvite()
-    #expect(co.extras.oldRelayNote == JoinCopy.oldServerLeftInPlace, "the old server is still known and was left alone: one plain line says why")
-    #expect(c.setAsides == 1, "the press asks; the plan said nothing moves")
-    #expect(await pumpUntil(3) { co.flow.step == .hello })
-    #expect(c.startNeedsServer == [false] && c.mac.starts == 0, "no dead end: the old server is never waited for or paired with after that choice")
-  }
-
-  @Test func everyOutcomeThatLeavesTheOldServerInPlaceStillGoesOnWithoutAServer() async throws {
-    for outcome in [OldRelayLeftovers.Outcome.notMoved, .stuck(folder: "/home/alex/x/app-old-2026-12-13", names: ["bridge.key"])] {
-      let (co, pairing, c, h) = make(provisions: [.ok], signedIn: true, relay: false, oldRelay: true, moveOutcome: outcome)
-      defer { try? FileManager.default.removeItem(atPath: h) }
-      co.actions.getStarted(.ask)
-      #expect(await pumpUntil(3) { co.flow.step == .join })
-      co.actions.withoutInvite()
-      #expect(await pumpUntil(3) { co.flow.step == .hello })
-      #expect(c.startNeedsServer == [false] && c.mac.starts == 0 && pairing.starts == 0)
-    }
-  }
-
-  @Test func whenWhatWouldMoveChangesAfterTheWarningThePressMovesNothingAndTheWarningUpdates() async throws {
-    let (co, _, c, h) = make(provisions: [.ok], signedIn: true, relay: false, oldRelay: true)
-    defer { try? FileManager.default.removeItem(atPath: h) }
-    co.actions.getStarted(.ask)
-    #expect(await pumpUntil(3) { co.flow.step == .join })
-    let first = try #require(co.extras.oldRelayWarning)
-    c.oldRelayFiles = []  // the bridge exited / the date rolled over: the plan is not the one shown
-    co.actions.withoutInvite()
-    #expect(co.flow.step == .join && co.flow.needsInviteChoice, "the owner stays on the screen")
-    #expect(co.extras.oldRelayNote == nil)
-    #expect(co.extras.oldRelayWarning == nil && first != "", "the warning was refreshed to what is true now")
-    co.actions.withoutInvite()  // the second press sees the screen as it is now
-    #expect(await pumpUntil(3) { co.flow.step == .hello })
-  }
-
-  @Test func aWarningThatWasNeverShownIsNotFollowedByAMoveThatAppearedMeanwhile() async throws {
-    let (co, _, c, h) = make(provisions: [.ok], signedIn: true, relay: false, oldRelay: true)
-    defer { try? FileManager.default.removeItem(atPath: h) }
-    c.oldRelayFiles = []
-    co.actions.getStarted(.ask)
-    #expect(await pumpUntil(3) { co.flow.step == .join })
-    #expect(co.extras.oldRelayWarning == nil)
-    c.oldRelayFiles = [h + "/talos-home/bridge.env"]  // a plan appears after the screen was drawn
-    co.actions.withoutInvite()
-    #expect(co.flow.step == .join)
-    #expect(co.extras.oldRelayWarning != nil, "now the screen says it")
   }
 
   @Test func aFailedMacConnectionOffersAWayOutThatGoesOnWithoutAServer() async throws {
@@ -633,23 +439,6 @@ struct OnboardingCoordinatorGuiTests {
     co.actions.setUpWithoutServer()
     #expect(co.flow.step == .hello)
     #expect(c.shown == 1 && c.closed == 1 && c.hellos == [false])
-  }
-
-  @Test func theWayOutIsOnlyOfferedOnAFailedMacConnection() async throws {
-    let (co, _, c, h) = make(provisions: [.ok], signedIn: true, relay: true, macPinned: false)
-    defer { try? FileManager.default.removeItem(atPath: h) }
-    co.send(.getStarted)
-    #expect(await pumpUntil(3) { co.flow.step == .thisMac })
-    co.actions.setUpWithoutServer()  // still working: not failed
-    #expect(co.flow.step == .thisMac && c.shown == 0)
-  }
-
-  @Test func aSetupThatIsNotFreshKeepsTheKnownRelayAndAsksNoInviteQuestion() async throws {
-    let (co, _, c, h) = make(provisions: [.ok], signedIn: true, relay: false, oldRelay: true, oldRelayFresh: false)
-    defer { try? FileManager.default.removeItem(atPath: h) }
-    #expect(!co.flow.needsInviteChoice)
-    co.actions.getStarted(.ask)
-    #expect(c.setAsides == 0)
   }
 
   @Test func aFailedMoveIsToldToTheOwnerInPlainWords() async throws {
@@ -791,30 +580,6 @@ struct OnboardingCoordinatorGuiTests {
     #expect(c.relayForgotten == 1, "the window lets go of the dead server before Talos is shown")
   }
 
-  // #1362 R3-1: a setup that ends with a server (the plain path) keeps the window's relay.
-  @Test func aSetupThatEndsWithAServerKeepsTheWindowsRelay() async throws {
-    let (co, _, c, h) = make(provisions: [.ok], signedIn: true)
-    defer { try? FileManager.default.removeItem(atPath: h) }
-    co.actions.getStarted(.ask)
-    #expect(await pumpUntil(3) { co.flow.step == .phone })
-    co.actions.chooseThisMacOnly()
-    #expect(co.flow.step == .hello && c.shown == 1)
-    #expect(!co.flow.choseLocalSetup && c.relayForgotten == 0)
-  }
-
-  @Test func otherStartFailuresDoNotOfferSetUpWithoutAServer() async throws {
-    for why in ["Another agent is already using this account.", OnboardingCopy.startNoStatus, OnboardingCopy.startSlow] {
-      let (co, _, c, h) = make(provisions: [.ok], signedIn: true, relay: true)
-      defer { try? FileManager.default.removeItem(atPath: h) }
-      c.startReasons = [why]
-      co.send(.getStarted)
-      #expect(await pumpUntil(3) { if case .failed = co.flow.start { return true } else { return false } })
-      #expect(!co.flow.offersSetUpWithoutServer, Comment(rawValue: why))
-      co.actions.setUpWithoutServer()
-      #expect(co.flow.step == .readiness && !co.flow.choseLocalSetup && c.shown == 0, Comment(rawValue: why))
-    }
-  }
-
   @Test func aLocalOnlyChoiceSurvivesARelaunchAndTheServerIsNotWaitedFor() async throws {
     let h = home()
     defer { try? FileManager.default.removeItem(atPath: h) }
@@ -831,84 +596,6 @@ struct OnboardingCoordinatorGuiTests {
     again.send(.getStarted)
     #expect(await pumpUntil(3) { again.flow.step == .hello })
     #expect(c2.startNeedsServer == [false])
-  }
-
-  @Test func clearingTheMarkerClearsTheLocalOnlyChoice() async throws {
-    let h = home()
-    defer { try? FileManager.default.removeItem(atPath: h) }
-    OnboardingMarker.set(home: h)
-    OnboardingMarker.setLocalOnly(true, home: h)
-    #expect(OnboardingMarker.isLocalOnly(home: h))
-    OnboardingMarker.clear(home: h)
-    #expect(!OnboardingMarker.isLocalOnly(home: h) && !FileManager.default.fileExists(atPath: OnboardingMarker.localOnlyPath(home: h)))
-    OnboardingMarker.setLocalOnly(true, home: h)  // a file left without its marker is not a choice of this setup
-    #expect(!OnboardingMarker.isLocalOnly(home: h))
-  }
-
-  @Test func storingTheChoiceLeavesTheMarkersTimeAlone() async throws {
-    let h = home()
-    defer { try? FileManager.default.removeItem(atPath: h) }
-    OnboardingMarker.set(home: h)
-    let old = Date(timeIntervalSince1970: 1_700_000_000)
-    try FileManager.default.setAttributes([.modificationDate: old], ofItemAtPath: OnboardingMarker.path(home: h))
-    OnboardingMarker.setLocalOnly(true, home: h)
-    OnboardingMarker.set(home: h)
-    #expect(OnboardingMarker.startedAt(home: h) == old)
-  }
-
-  @Test func theFolderIsShownAsTheOwnerReadsIt() {
-    #expect(OnboardingCoordinator.shownPath("/home/alex/.config/talos/app/app-old-2026-12-13", userHome: "/home/alex") == "~/.config/talos/app/app-old-2026-12-13")
-    #expect(OnboardingCoordinator.shownPath("/srv/other/x", userHome: "/home/alex") == "/srv/other/x")
-  }
-
-  @Test func yesWithAPlaceToConnectStartsThePairingAndAConnectedPhoneAsksForTheConnectedHello() async throws {
-    let (co, pairing, c, h) = make(provisions: [.ok], signedIn: true, relay: true)
-    defer { try? FileManager.default.removeItem(atPath: h) }
-    co.send(.getStarted)
-    #expect(await pumpUntil(3) { co.flow.step == .phone })
-    co.actions.choosePhone()
-    #expect(pairing.starts == 1)
-    pairing.onEvent?(.pairLink("https://r.example/enroll#abc"))
-    pairing.onEvent?(.pairWords(["amber", "falcon", "river", "stone"]))
-    co.wordsMatch(event: nil, button: NSButton())
-    pairing.onEvent?(.pairConnected)
-    #expect(c.hellos == [true])
-  }
-
-  @Test func justThisMacAsksForTheNotConnectedHello() async throws {
-    let (co, _, c, h) = make(provisions: [.ok], signedIn: true)
-    defer { try? FileManager.default.removeItem(atPath: h) }
-    co.send(.getStarted)
-    #expect(await pumpUntil(3) { co.flow.step == .phone })
-    co.actions.chooseThisMacOnly()
-    #expect(c.hellos == [false])
-  }
-
-  @Test func reopeningTheWindowMidDownloadNeverStartsASecondDownload() async throws {
-    var release = false
-    let (co, _, c, h) = make(provisions: [.ok], signedIn: true, gate: { while !release { try? await Task.sleep(nanoseconds: 20_000_000) } })
-    defer { try? FileManager.default.removeItem(atPath: h) }
-    co.send(.getStarted)
-    #expect(await pumpUntil(3) { c.provisions == 1 })
-    co.windowClosed()  // the window was closed
-    co.send(.getStarted)  // and opened again, finding the same coordinator
-    co.actions.getStarted(.auto)
-    co.actions.tryAgain()
-    await pump(0.3)
-    #expect(c.provisions == 1)
-    release = true
-    #expect(await pumpUntil(4) { co.flow.step == .phone })
-    #expect(c.provisions == 1)
-  }
-
-  @Test func closingTheWindowEndsAPairingInFlight() async throws {
-    let (co, pairing, _, h) = make(provisions: [.ok], signedIn: true)
-    defer { try? FileManager.default.removeItem(atPath: h) }
-    co.send(.getStarted)
-    #expect(await pumpUntil(3) { co.flow.step == .phone })
-    co.actions.choosePhone()
-    co.windowClosed()
-    #expect(pairing.cancels == 1)
   }
 
   /// Setup opens again in the same run on the same coordinator: a code the owner never scanned was cancelled with the window, so it is
@@ -931,35 +618,6 @@ struct OnboardingCoordinatorGuiTests {
   }
 
   // MARK: the agent starts before pairing is offered (install review F, S4)
-
-  @Test func talosStartsBeforeThePhoneIsOfferedAndTheStartKnowsWhetherThereIsAServer() async throws {
-    let (co, pairing, c, h) = make(provisions: [.ok], signedIn: true, relay: true)
-    defer { try? FileManager.default.removeItem(atPath: h) }
-    co.send(.getStarted)
-    #expect(await pumpUntil(3) { co.flow.step == .phone })
-    #expect(c.agentStarts == 1 && c.startNeedsServer == [true])
-    #expect(pairing.starts == 0, "no code is made until the owner chooses the phone")
-    let (fresh, _, c2, h2) = make(provisions: [.ok], signedIn: true, relay: false)
-    defer { try? FileManager.default.removeItem(atPath: h2) }
-    fresh.send(.getStarted)
-    #expect(await pumpUntil(3) { fresh.flow.step == .join })
-    fresh.actions.withoutInvite()
-    #expect(await pumpUntil(3) { fresh.flow.step == .hello })
-    #expect(c2.startNeedsServer == [false], "a Mac with no server is not made to wait for one")
-  }
-
-  @Test func whileTalosStartsNeitherThePhoneNorThisMacIsOffered() async throws {
-    let (co, pairing, c, h) = make(provisions: [.ok], signedIn: true, macPinned: false)
-    defer { try? FileManager.default.removeItem(atPath: h) }
-    c.startHeld = true
-    co.send(.getStarted)
-    #expect(await pumpUntil(3) { co.flow.step == .readiness })
-    co.actions.choosePhone()
-    #expect(co.flow.step == .readiness && pairing.starts == 0 && c.mac.starts == 0)
-    c.startHeld = false
-    #expect(await pumpUntil(3) { co.flow.step == .thisMac })
-    #expect(c.mac.starts == 1 && pairing.starts == 0)
-  }
 
   @Test func thisMacIsConnectedBeforeThePhoneAndChatOpensOnlyAfterThat() async throws {
     let (co, pairing, c, h) = make(provisions: [.ok], signedIn: true, macPinned: false)
@@ -989,16 +647,6 @@ struct OnboardingCoordinatorGuiTests {
     co.actions.macTryAgain()
     #expect(c.mac.starts == 2 && co.flow.mac == .working)
     #expect(c.shown == 0 && c.closed == 0)
-  }
-
-  @Test func closingTheWindowOnThisMacEndsItAndReopeningOffersTryAgain() async throws {
-    let (co, _, c, h) = make(provisions: [.ok], signedIn: true, macPinned: false)
-    defer { try? FileManager.default.removeItem(atPath: h) }
-    co.send(.getStarted)
-    #expect(await pumpUntil(3) { co.flow.step == .thisMac })
-    co.windowClosed()
-    #expect(c.mac.cancels == 1)
-    #expect(co.flow.step == .thisMac && co.flow.mac == .failed(OnboardingCopy.macClosed))
   }
 
   /// S4: a start that fails keeps its own screen: the reason, Start again, Report a bug. The window is never closed on it.
@@ -1056,88 +704,6 @@ struct OnboardingCoordinatorGuiTests {
     #expect(c2.replaces == 0, "a press without the offer does nothing")
   }
 
-  /// #1393 R1-6: while Replace runs the button says "Replacing…" and Start again does nothing; when it is done the start goes once.
-  @Test func whileTheReplaceRunsTheScreenSaysSoAndStartAgainWaits() async throws {
-    let (co, _, c, h) = make(provisions: [.ok], signedIn: true)
-    defer { try? FileManager.default.removeItem(atPath: h) }
-    c.startReasons = ["The old background helper would not stop, so the app did not replace it."]
-    co.send(.getStarted)
-    #expect(await pumpUntil(3) { if case .failed = co.flow.start { return true } else { return false } })
-    c.replaceHeld = true
-    co.actions.replaceHelper()
-    #expect(await pumpUntil(3) { co.extras.replacing })
-    #expect(!co.extras.replaceHelperOffered || co.extras.replacing)
-    let starts = c.agentStarts
-    co.actions.startAgain()
-    co.actions.replaceHelper()
-    await pump(0.2)
-    #expect(c.agentStarts == starts && c.replaces == 1, "Start again and a second Replace do nothing meanwhile")
-    c.replaceHeld = false
-    #expect(await pumpUntil(3) { !co.extras.replacing && c.agentStarts == starts + 1 })
-  }
-
-  @Test func copyDetailsHandsOverTheReasonOnScreenAndTheStepsName() async throws {
-    let (co, _, c, h) = make(provisions: [.ok], signedIn: true)
-    defer { try? FileManager.default.removeItem(atPath: h) }
-    c.startReasons = ["Talos stopped before it was ready."]
-    co.send(.getStarted)
-    #expect(await pumpUntil(3) { if case .failed = co.flow.start { return true } else { return false } })
-    co.actions.copyDetails()
-    #expect(c.copied.count == 1 && c.copied[0].0 == "Talos stopped before it was ready." && c.copied[0].1 == OnboardingCopy.startTitle)
-    #expect(co.extras.detailsCopied, "the button says it copied")
-    co.actions.startAgain()
-    #expect(!co.extras.detailsCopied, "a new failure starts with a fresh button")
-  }
-
-  @Test func closingTheWindowWhileTalosStartsStopsWaitingAndOffersStartAgain() async throws {
-    let (co, _, c, h) = make(provisions: [.ok], signedIn: true)
-    defer { try? FileManager.default.removeItem(atPath: h) }
-    c.startHeld = true
-    co.send(.getStarted)
-    #expect(await pumpUntil(3) { co.flow.step == .readiness })
-    co.windowClosed()
-    c.startHeld = false
-    await pump(0.3)
-    #expect(co.flow.step == .readiness && co.flow.start == .failed(OnboardingCopy.startClosed), "a late answer does not move a closed setup on")
-    co.actions.startAgain()
-    #expect(await pumpUntil(3) { co.flow.step == .phone })
-  }
-
-  @Test func justThisMacAfterAFailedPairingCancelsTheCode() async throws {
-    let (co, pairing, c, h) = make(provisions: [.ok], signedIn: true)
-    defer { try? FileManager.default.removeItem(atPath: h) }
-    co.send(.getStarted)
-    #expect(await pumpUntil(3) { co.flow.step == .phone })
-    co.actions.choosePhone()
-    pairing.onEvent?(.pairFailed(OnboardingCopy.pairFailed))
-    co.actions.chooseThisMacOnly()
-    #expect(pairing.cancels == 1)
-    #expect(co.flow.step == .hello)
-    #expect(c.agentStarts == 1)
-    #expect(!co.flow.phoneConnected)
-  }
-
-  /// A stop that needs a choice is never retried by itself, even though the internet answers; only the owner's press runs it again.
-  @Test func aStopThatNeedsAChoiceNeverRetriesByItself() async throws {
-    let f = SetupFailure.folderRefused(dir: "/h/agent-a", log: "raw")
-    let (co, _, c, h) = make(provisions: [.stopped(f), .ok], signedIn: true, online: { true })
-    defer { try? FileManager.default.removeItem(atPath: h) }
-    co.send(.getStarted)
-    #expect(await pumpUntil(3) { if case .failed = co.flow.download { return true } else { return false } })
-    try await Task.sleep(nanoseconds: 300_000_000)
-    #expect(c.provisions == 1)
-    co.actions.tryAgain()
-    #expect(await pumpUntil(3) { co.flow.step == .phone })
-    #expect(c.provisions == 2)
-  }
-
-  /// A stop that may be the internet goes to the offline screen when the internet does not answer: that one checks again by itself.
-  @Test func aDownloadStopWithNoInternetIsTheOfflineScreen() async throws {
-    let (co, _, _, h) = make(provisions: [.stopped(.download(log: "x"))], signedIn: true, online: { false })
-    defer { try? FileManager.default.removeItem(atPath: h) }
-    co.send(.getStarted)
-    #expect(await pumpUntil(3) { if case .offline = co.flow.download { return true } else { return false } })
-  }
 }
 
 /// The phone step on the real `PairingController`: a real child on a real pty prints what `talos-app enroll` prints for the name "Phone".

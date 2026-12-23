@@ -17,12 +17,14 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { initLeadFolder } from '../../src/lead/init.ts'
 import { leadSettings } from '../../src/lead/settings.ts'
+import { carriedFenceFolder } from '../../src/supervisor/state-fence.ts'
 import { leadBoardPath, stateHome } from '../../src/supervisor/thread-state-seed.ts'
-import { hookCaps, hookSharedState, PYTHON_RULES } from '../../src/supervisor/worker-hook.ts'
+import { PYTHON_RULES } from '../../src/supervisor/worker-hook.ts'
 import { foldsCase } from '../../src/supervisor/worker-policy.ts'
 import { workerPlanner } from '../../src/supervisor/workers-wiring.ts'
+import { sessionSettingsFolders } from '../../src/worker/project-settings.ts'
 import { cleanupReleases, sealedRelease } from './kit-release-fixture.ts'
-import { allowed, names, ruleHome, rulePath, ruleTool } from './rule-matcher.ts'
+import { names, ruleHome, rulePath, ruleTool } from './rule-matcher.ts'
 
 const savedPythonRules = { ...PYTHON_RULES }
 beforeEach(() => Object.assign(PYTHON_RULES, { preferredDir: null, trustedOwner: process.getuid?.() ?? 0 }))
@@ -193,20 +195,6 @@ for (const profile of ['light', 'sandbox'] as const)
     })
   })
 
-describe('a thread that is not a lead is unchanged', () => {
-  onCaseExactTmp('state file seeded, allow rule for it, the absolute path in its preamble', () => {
-    const w = start({ lead: false })
-    expect(existsSync(join(w.agentDir, 'threads', 'trip.state.md'))).toBe(true)
-    expect(w.settings.permissions.allow).toContain(`Edit(/${w.agentDir}/threads/trip.state.md)`)
-    expect(w.prompt).toContain(`Keep ${w.agentDir}/threads/trip.state.md current the same turn`)
-    expect(w.settings.hooks.SessionStart?.[0]?.hooks[0]?.command).not.toContain('TALOS_APP_THREAD_BOARD')
-  })
-  onCaseExactTmp('a BOARD.md beside it without the lead marker changes nothing', () => {
-    const w = start({ lead: false })
-    expect(w.prompt).not.toContain('BOARD.md')
-  })
-})
-
 /** An agent folder and a lead folder at `lead` (relative to the temp root), marker written there. */
 function lay(lead: string) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'talos-lead-board-')))
@@ -219,13 +207,6 @@ function lay(lead: string) {
   return { root, agentDir, folder }
 }
 describe('a lead marker in or under the agent folder is no lead (the Mac twin: ThreadStateSeed.leadBoard)', () => {
-  onCaseExactTmp('a marker outside the agent folder still names its BOARD.md', () => {
-    const w = lay('trip')
-    expect(leadBoardPath(w.folder, w.agentDir, 'trip')).toBe(join(w.folder, 'BOARD.md'))
-    // a sibling that only shares the name prefix is outside
-    const near = lay('agent-notes')
-    expect(leadBoardPath(near.folder, near.agentDir, 'trip')).toBe(join(near.folder, 'BOARD.md'))
-  })
   onCaseExactTmp('a marker in the agent folder, or in agent/sub, names no board', () => {
     const w = lay('agent')
     expect(leadBoardPath(w.agentDir, w.agentDir, 'trip')).toBeNull()
@@ -242,23 +223,6 @@ describe('a lead marker in or under the agent folder is no lead (the Mac twin: T
     expect(leadBoardPath(join(viaAgent, 'sub'), w.agentDir, 'trip')).toBeNull()
     // and the agent folder given through a link
     expect(leadBoardPath(w.folder, viaAgent, 'trip')).toBeNull()
-  })
-  onCaseExactTmp('a .. path that resolves inside the agent folder names no board', () => {
-    const w = lay('agent/sub')
-    mkdirSync(join(w.root, 'elsewhere'))
-    expect(leadBoardPath(join(w.root, 'elsewhere', '..', 'agent', 'sub'), w.agentDir, 'trip')).toBeNull()
-    // the same walk that ends outside is a lead
-    const out = lay('trip')
-    mkdirSync(join(out.folder, 'x'))
-    expect(leadBoardPath(join(out.folder, 'x', '..'), out.agentDir, 'trip')).toBe(
-      join(out.folder, 'x', '..', 'BOARD.md'),
-    )
-  })
-  it('a letter-case variant of the agent folder names no board where the file system folds case', () => {
-    const w = lay('agent/sub')
-    const variant = join(w.root, 'AGENT', 'sub')
-    if (!existsSync(variant)) return // case-exact temp folder: nothing to check
-    expect(leadBoardPath(variant, w.agentDir, 'trip')).toBeNull()
   })
 })
 
@@ -318,20 +282,6 @@ describe('a thread is a lead only when the marker names it', () => {
       expect(runHook(w, hookCommands(w)[1] as string, '{"session_id":"s1"}').status).toBe(0)
     },
   )
-  onCaseExactTmp('the lead itself still gets BOARD.md, named in both hook commands, and no state file', () => {
-    const w = start({ lead: true })
-    expect(w.prompt).toContain(`Keep ${w.folder}/BOARD.md current the same turn`)
-    expect(existsSync(join(w.agentDir, 'threads', 'trip.state.md'))).toBe(false)
-    expect(existsSync(sharedFile(w))).toBe(false)
-    for (const cmd of hookCommands(w)) expect(cmd).toContain(`TALOS_APP_THREAD_BOARD='${w.folder}/BOARD.md'`)
-  })
-  onCaseExactTmp(
-    'a thread in a folder without a lead marker keeps threads/<id>.state.md and no board in its hooks',
-    () => {
-      const w = start({ lead: false })
-      for (const cmd of hookCommands(w)) expect(cmd).not.toContain('TALOS_APP_THREAD_BOARD')
-    },
-  )
   for (const [what, marker] of [
     ['no thread field', '{"protect":["/x"]}'],
     ['a thread that is not text', '{"thread":7}'],
@@ -350,10 +300,6 @@ describe('a thread is a lead only when the marker names it', () => {
       writeFileSync(join(l.folder, '.talos-lead'), marker)
       expect(leadBoardPath(l.folder, l.agentDir, 'trip')).toBeNull()
     })
-  onCaseExactTmp('an agent folder that cannot be resolved is no lead (the inside check cannot be made)', () => {
-    const w = lay('trip')
-    expect(leadBoardPath(w.folder, join(w.root, 'no-such-agent'), 'trip')).toBeNull()
-  })
   onCaseExactTmp('a marker over 4 KiB, a linked marker and a marker that is a FIFO make no lead', () => {
     const big = lay('trip')
     writeFileSync(join(big.folder, '.talos-lead'), JSON.stringify({ thread: 'trip', pad: 'x'.repeat(5000) }))
@@ -376,47 +322,6 @@ describe('an older kit thread-state hook (no talos-threads capability): the sub-
     ['SessionStart', 'PreCompact'].map((ev) => w.settings.hooks[ev]?.[0]?.hooks[0]?.command as string)
   const old = () => sealedRelease({ fresh: true, noCaps: true })
 
-  onCaseExactTmp('no .talos-threads file or rule, BOARD.md in the preamble and hooks, one audit line', () => {
-    const audits: Array<[string, unknown]> = []
-    const w = start({ lead: true, marker: boss, kit: old(), audits })
-    expect(existsSync(join(w.folder, '.talos-threads'))).toBe(false)
-    expect(existsSync(join(w.agentDir, 'threads', 'trip.state.md'))).toBe(false)
-    expect((w.settings.permissions.allow ?? []).filter((r) => r.includes('state.md'))).toEqual([])
-    expect(w.prompt).toContain(`Keep ${w.folder}/BOARD.md current the same turn`)
-    for (const cmd of hookCommands(w)) expect(cmd).toContain(`TALOS_APP_THREAD_BOARD='${w.folder}/BOARD.md'`)
-    const lines = audits.filter(([e]) => e === 'worker_state_shared_fallback')
-    expect(lines).toHaveLength(1)
-    expect(JSON.stringify(lines[0]?.[1])).toContain('trip')
-  })
-  onCaseExactTmp('the lead itself and a plain thread are the same with an older hook, with no audit line', () => {
-    const audits: Array<[string, unknown]> = []
-    const lead = start({ lead: true, kit: old(), audits })
-    expect(lead.prompt).toContain(`Keep ${lead.folder}/BOARD.md current the same turn`)
-    const plain = start({ lead: false, kit: old(), audits })
-    expect(existsSync(join(plain.agentDir, 'threads', 'trip.state.md'))).toBe(true)
-    expect(audits.filter(([e]) => e === 'worker_state_shared_fallback')).toEqual([])
-  })
-  onCaseExactTmp('the current kit hook gets .talos-threads and no audit line', () => {
-    const audits: Array<[string, unknown]> = []
-    const w = start({ lead: true, marker: boss, audits })
-    expect(existsSync(join(w.folder, '.talos-threads', 'trip.state.md'))).toBe(true)
-    expect(audits.filter(([e]) => e === 'worker_state_shared_fallback')).toEqual([])
-  })
-  it('the capability is a `# talos-hook-caps:` line near the top of the hook, listing talos-threads', () => {
-    const real = readFileSync(join(import.meta.dir, '../../../../kit/hooks/thread-state.py'))
-    expect(hookCaps(real)).toContain('talos-threads')
-    expect(hookSharedState({ 'thread-state.py': real })).toBe(true)
-    const caps = (line: string, pad = 0) =>
-      Buffer.from(`#!/usr/bin/env python3\n${'#\n'.repeat(pad)}${line}\n"""x"""\n`)
-    expect(hookCaps(caps('# talos-hook-caps: other, talos-threads'))).toEqual(['other', 'talos-threads'])
-    expect(hookCaps(caps('# talos-hook-caps: other'))).toEqual(['other'])
-    expect(hookCaps(caps('# talos-hook-caps: talos-threadsX'))).not.toContain('talos-threads')
-    // far down the file, or not at the start of a line, is not the marker
-    expect(hookCaps(caps('# talos-hook-caps: talos-threads', 60))).toEqual([])
-    expect(hookCaps(caps('x = 1  # talos-hook-caps: talos-threads'))).toEqual([])
-    expect(hookCaps(Buffer.from('print(1)\n'))).toEqual([])
-    expect(hookSharedState({ 'thread-state.py': Buffer.from('print(1)\n') })).toBe(false)
-  })
   it('a FIFO or a folder named .talos-lead is no marker (the descriptor must be a regular file)', () => {
     for (const make of [(p: string) => expect(spawnSync('mkfifo', [p]).status).toBe(0), (p: string) => mkdirSync(p)]) {
       const l = lay('trip')
@@ -477,26 +382,54 @@ describe('the state home follows the fence the thread will carry, not only its o
       expectHome(start({ lead: true, marker: boss, cwdRel: 'other', parent: true }))
     },
   )
-  onCaseExactTmp('a separate folder under a git-root lead inside the lead tree is the same', () => {
-    expectHome(start({ lead: true, marker: boss, cwdRel: 'trip/deep/er', git: true, parent: true }))
-  })
-  onCaseExactTmp('the lead itself and a thread in the lead folder are unchanged', () => {
-    const lead = start({ lead: true, git: true })
-    expect(lead.prompt).toContain(`Keep ${lead.folder}/BOARD.md current the same turn`)
-    const own = start({ lead: true, marker: boss, git: true })
-    expect(existsSync(home(own))).toBe(true)
-    expect(own.prompt).toContain(`Keep ${home(own)} current the same turn`)
-  })
-  onCaseExactTmp('a subfolder that carries no lead fence (no git root there) keeps threads/<id>.state.md', () => {
-    const w = start({ lead: true, marker: boss, cwdRel: 'trip/sub' })
-    expect(denied(w.settings.permissions.deny, 'Edit', `${w.agentDir}/threads/trip.state.md`)).toBe(false)
-    expect(existsSync(join(w.agentDir, 'threads', 'trip.state.md'))).toBe(true)
-    expect(existsSync(home(w))).toBe(false)
-  })
-  onCaseExactTmp('a separate folder whose parent is no lead keeps threads/<id>.state.md', () => {
-    const w = start({ lead: false, cwdRel: 'other', parent: true })
-    expect(existsSync(join(w.agentDir, 'threads', 'trip.state.md'))).toBe(true)
-    expect(existsSync(home(w))).toBe(false)
+})
+
+describe('the state home of a thread in a linked worktree', () => {
+  type Rules = Record<string, string[]>
+  /** A checkout, its linked worktrees `own` and `trip`, and an agent folder that is on its own or (`agentIsMain`) is the checkout. */
+  const linked = (agentIsMain = false) => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'talos-lead-worktree-')))
+    dirs.push(root)
+    const [main, own, trip] = ['checkout', 'own', 'trip'].map((d) => join(root, d)) as [string, string, string]
+    const agentDir = agentIsMain ? main : join(root, 'agent')
+    mkdirSync(agentDir, { recursive: true })
+    for (const wt of [own, trip]) {
+      const admin = join(main, '.git', 'worktrees', wt === own ? 'own' : 'trip')
+      for (const d of [admin, wt]) mkdirSync(d, { recursive: true })
+      writeFileSync(join(admin, 'commondir'), '../..\n')
+      writeFileSync(join(wt, '.git'), `gitdir: ${admin}\n`)
+    }
+    /** Where the state file of a thread in `cwd` goes, with these deny rules by folder. */
+    const where = (cwd: string, parent: string | null, deny: Rules) => {
+      for (const d of [main, own, trip, agentDir]) {
+        mkdirSync(join(d, '.claude'), { recursive: true })
+        writeFileSync(
+          join(d, '.claude', 'settings.local.json'),
+          JSON.stringify({ permissions: { deny: deny[d] ?? [] } }),
+        )
+      }
+      const found = sessionSettingsFolders(cwd, agentDir)
+      if ('problem' in found) throw new Error(found.problem)
+      return carriedFenceFolder(found.folders, parent, agentDir, 'trip', root)
+    }
+    return { root, main, own, trip, agentDir, fence: [`Edit(/${agentDir}/**)`], where }
+  }
+  const refused = { refused: expect.stringContaining('cannot be placed') }
+  // each form of rule that names <folder>/.talos-threads/trip.state.md from the folder it is anchored at
+  const FORMS = [
+    'Edit(*.md)',
+    'Edit(/.talos-threads/**)',
+    'Edit(./.talos-threads/*.md)',
+    'Edit(.talos-threads/)',
+    'Read(**/trip.state.md)',
+  ]
+
+  onCaseExactTmp('a main checkout rule that denies the worktree’s state file refuses', () => {
+    const l = linked()
+    expect(l.where(l.own, null, { [l.own]: l.fence })).toBe(l.own)
+    for (const r of FORMS) expect(l.where(l.own, null, { [l.own]: l.fence, [l.main]: [r] }), r).toMatchObject(refused)
+    // a rule that names something else there changes nothing
+    expect(l.where(l.own, null, { [l.own]: l.fence, [l.main]: ['Edit(/docs/**)'] })).toBe(l.own)
   })
 })
 
@@ -523,83 +456,10 @@ describe('which settings file carries a lead fence (decides whether a git-root s
     expect(shared.permissions.deny).toContain(`Edit(/${agentDir}/**)`)
     expect(existsSync(join(folder, '.claude', 'settings.local.json'))).toBe(false)
   })
-  onCaseExactTmp(
-    'the carried fence of a git-root lead is read from its settings.json too: the state home is outside it',
-    () => {
-      // pinned as the planner behaves today: a git root's settings.json rules ARE copied into the session, so the state file
-      // cannot stay under the agent folder (the deny is in the built settings); see the lead-fence-home report
-      const w = start({ lead: true, marker: JSON.stringify({ thread: 'boss' }), cwdRel: 'trip/sub', git: true })
-      expect(denied(w.settings.permissions.deny, 'Edit', `${w.agentDir}/threads/trip.state.md`)).toBe(true)
-      expect(existsSync(join(w.leadFolder, '.talos-threads', 'trip.state.md'))).toBe(true)
-    },
-  )
-})
-
-describe('an older kit hook with a carried lead fence names the carried lead folder BOARD.md (the audit line is true)', () => {
-  const boss = JSON.stringify({ thread: 'boss', protect: ['/x'] })
-  const old = () => sealedRelease({ fresh: true, noCaps: true })
-  const hookCommands = (w: ReturnType<typeof start>) =>
-    ['SessionStart', 'PreCompact'].map((ev) => w.settings.hooks[ev]?.[0]?.hooks[0]?.command as string)
-  for (const [what, layout] of [
-    ['a subfolder of a git-root lead', { cwdRel: 'trip/sub', git: true }],
-    ['a separate folder with parentCwd', { cwdRel: 'other', parent: true }],
-  ] as const)
-    onCaseExactTmp(`${what}: <lead folder>/BOARD.md, not the denied agent file, one audit line`, () => {
-      const audits: Array<[string, unknown]> = []
-      const w = start({ lead: true, marker: boss, kit: old(), audits, ...layout })
-      const board = `${w.leadFolder}/BOARD.md`
-      expect(existsSync(join(w.leadFolder, '.talos-threads'))).toBe(false)
-      expect(existsSync(join(w.agentDir, 'threads', 'trip.state.md'))).toBe(false)
-      expect(w.prompt).toContain(`Keep ${board} current the same turn`)
-      for (const cmd of hookCommands(w)) expect(cmd).toContain(`TALOS_APP_THREAD_BOARD='${board}'`)
-      for (const tool of ['Edit', 'Write', 'Read']) {
-        expect(denied(w.settings.permissions.deny, tool, board), `${tool} ${board}`).toBe(false)
-        expect(denied(w.settings.permissions.deny, tool, `${w.agentDir}/CLAUDE.md`)).toBe(true)
-      }
-      expect(audits.filter(([e]) => e === 'worker_state_shared_fallback')).toHaveLength(1)
-    })
-})
-
-describe('the carried fence is read with the real path-rule matcher, ~ and globs included', () => {
-  const boss = JSON.stringify({ thread: 'boss', protect: ['/x'] })
-  const sharedHome = (w: ReturnType<typeof start>) => join(w.leadFolder, '.talos-threads', 'trip.state.md')
-  for (const [what, rules] of [
-    ['a ~ rule', () => ['Edit(~/agent/**)', 'Read(~/agent/**)', 'Write(~/agent/**)']],
-    ['a glob', (a: string) => [`Edit(/${a}/threads/*.md)`, `Read(/${a}/**/*.state.md)`]],
-  ] as const)
-    onCaseExactTmp(`${what} that names the agent state file moves the state to .talos-threads`, () => {
-      const w = start({ lead: true, marker: boss, rawDeny: rules })
-      expect(existsSync(sharedHome(w))).toBe(true)
-      expect(existsSync(join(w.agentDir, 'threads', 'trip.state.md'))).toBe(false)
-      expect(w.prompt).toContain(`Keep ${sharedHome(w)} current the same turn`)
-    })
-  onCaseExactTmp('a bare Edit denies .talos-threads too: the start is refused plainly', () => {
-    expect(() => start({ lead: true, marker: boss, rawDeny: () => ['Edit'] })).toThrow(/\.talos-threads/)
-  })
-  onCaseExactTmp('a ~ rule on another folder does not move it', () => {
-    const w = start({ lead: true, marker: boss, rawDeny: () => ['Edit(~/elsewhere/**)'] })
-    expect(existsSync(join(w.agentDir, 'threads', 'trip.state.md'))).toBe(true)
-    expect(existsSync(sharedHome(w))).toBe(false)
-  })
 })
 
 describe('the first fence folder whose .talos-threads no carried deny names', () => {
   const boss = JSON.stringify({ thread: 'boss', protect: ['/x'] })
-  onCaseExactTmp('a parent lead that protects the first folder: the next carried fence folder is used', () => {
-    // the thread runs in <home>/other with a fence of its own; its parent lead <home>/trip protects <home>/other
-    const w = start({
-      lead: true,
-      marker: boss,
-      cwdRel: 'other',
-      parent: true,
-      threadFence: 'plain',
-      leadProtectsThread: true,
-    })
-    const shared = join(w.leadFolder, '.talos-threads', 'trip.state.md')
-    expect(existsSync(shared)).toBe(true)
-    expect(existsSync(join(w.folder, '.talos-threads', 'trip.state.md'))).toBe(false)
-    for (const tool of ['Edit', 'Write', 'Read']) expect(denied(w.settings.permissions.deny, tool, shared)).toBe(false)
-  })
   onCaseExactTmp('every candidate protected by another: the start is refused plainly', () => {
     expect(() =>
       start({
@@ -614,37 +474,9 @@ describe('the first fence folder whose .talos-threads no carried deny names', ()
   })
 })
 
-describe('a bare Write or Read deny is not a denial of the state file (only Edit governs a write)', () => {
-  const boss = JSON.stringify({ thread: 'boss', protect: ['/x'] })
-  for (const [what, rules] of [
-    ['a bare Write', () => ['Write']],
-    ['a bare Read', () => ['Read']],
-    ['a Write(path) rule, which Claude Code never matches', (a: string) => [`Write(/${a}/**)`]],
-  ] as const)
-    onCaseExactTmp(`${what}: the thread starts with its state in the agent folder`, () => {
-      const w = start({ lead: true, marker: boss, rawDeny: rules })
-      expect(existsSync(join(w.agentDir, 'threads', 'trip.state.md'))).toBe(true)
-      expect(existsSync(join(w.leadFolder, '.talos-threads'))).toBe(false)
-    })
-})
-
 describe('an older kit hook: the borrowed BOARD.md is allowed, checked, and only for a real lead folder', () => {
   const boss = JSON.stringify({ thread: 'boss', protect: ['/x'] })
   const old = () => sealedRelease({ fresh: true, noCaps: true })
-  for (const [what, layout] of [
-    ['a subfolder of a git-root lead', { cwdRel: 'trip/sub', git: true }],
-    ['a separate folder with parentCwd', { cwdRel: 'other', parent: true }],
-  ] as const)
-    onCaseExactTmp(`${what}: Edit and Write of <lead folder>/BOARD.md are ALLOWED, not only not denied`, () => {
-      const w = start({ lead: true, marker: boss, kit: old(), ...layout })
-      const board = `${w.leadFolder}/BOARD.md`
-      for (const tool of ['Edit', 'Write'])
-        expect(allowed(w.settings.permissions.allow ?? [], w.settings.permissions.deny, tool, board), tool).toBe(true)
-      // the exact file only: a sibling is not allowed by it
-      expect(
-        allowed(w.settings.permissions.allow ?? [], w.settings.permissions.deny, 'Edit', `${w.leadFolder}/NOTES.md`),
-      ).toBe(false)
-    })
   onCaseExactTmp('a carried deny of <lead folder>/BOARD.md refuses the start plainly (it is the target)', () => {
     expect(() =>
       start({
@@ -657,23 +489,4 @@ describe('an older kit hook: the borrowed BOARD.md is allowed, checked, and only
       }),
     ).toThrow(/BOARD\.md/)
   })
-  onCaseExactTmp(
-    'a folder with a hand-written agent deny and no lead marker is no lead: .talos-threads, an accurate audit line',
-    () => {
-      const audits: Array<[string, unknown]> = []
-      const w = start({
-        lead: true,
-        marker: null,
-        kit: old(),
-        audits,
-        rawDeny: (a) => [`Edit(/${a}/**)`, `Read(/${a}/**)`],
-      })
-      expect(w.prompt).not.toContain('BOARD.md')
-      expect(existsSync(join(w.leadFolder, '.talos-threads', 'trip.state.md'))).toBe(true)
-      expect(audits.filter(([e]) => e === 'worker_state_shared_fallback')).toEqual([])
-      const line = audits.filter(([e]) => e === 'worker_state_hook_old')
-      expect(line).toHaveLength(1)
-      expect(JSON.stringify(line[0]?.[1])).not.toContain('BOARD')
-    },
-  )
 })

@@ -54,15 +54,45 @@ export function governor(
   return { state: 'ok' }
 }
 
+const pooled = (ctx: Pick<BridgeContext, 'clock' | 'mod' | 'usage'>, now: number): readonly RateLimitT[] => {
+  const main = ctx.mod.liveState()
+  return ctx.usage ? ctx.usage.readings(main, now) : (main?.rate_limits ?? [])
+}
+
+/** One plan window the governor reads now, under one name whatever its source calls it. */
+export type GovernorWindow = { kind: string; weekly: boolean; atParkMark: boolean; resetMs?: number }
+
+/**
+ * The windows behind the governor's reading, each with its own reset: the combined `resets_at` cannot say which window is at the
+ * park mark (with trust mode off it counts windows that are only past their pause mark). Of two names for one window the one at the
+ * mark counts, then the later reset.
+ */
+export function governorWindows(ctx: Pick<BridgeContext, 'clock' | 'config' | 'mod' | 'usage'>): GovernorWindow[] {
+  const now = ctx.clock.now()
+  const mark = dedicatedSettings(ctx.config.config).governor.park_all
+  const out = new Map<string, GovernorWindow>()
+  for (const l of newestReadings([pooled(ctx, now)], now, { maxAgeMs: GOVERNOR_READING_MAX_AGE_MS })) {
+    const weekly = WEEKLY.has(l.kind)
+    if (l.percent === undefined || !(weekly || FIVE_HOUR.has(l.kind))) continue
+    const kind = !weekly ? 'five_hour' : l.kind === 'weekly' ? 'seven_day' : l.kind
+    const reset = Date.parse(l.resets_at ?? '')
+    const w = { kind, weekly, atParkMark: l.percent >= mark, ...(Number.isFinite(reset) ? { resetMs: reset } : {}) }
+    const had = out.get(kind)
+    const wins = !had || (w.atParkMark === had.atParkMark ? (w.resetMs ?? 0) > (had.resetMs ?? 0) : w.atParkMark)
+    if (wins) out.set(kind, w)
+  }
+  return [...out.values()]
+}
+
 /**
  * The governor now, for every path that starts or parks a thread session (routing, the poll's park-all, thread.session.control):
  * the pooled readings of every session on this Mac, main's only while its mod is live.
  */
 export function governorNow(ctx: Pick<BridgeContext, 'clock' | 'config' | 'mod' | 'usage'>): GovernorReading {
   const now = ctx.clock.now()
-  const main = ctx.mod.liveState()
-  const rate_limits = ctx.usage ? ctx.usage.readings(main, now) : (main?.rate_limits ?? [])
-  return governor(dedicatedSettings(ctx.config.config), { rate_limits }, now, { trust: trustOn(ctx.config.config) })
+  return governor(dedicatedSettings(ctx.config.config), { rate_limits: pooled(ctx, now) }, now, {
+    trust: trustOn(ctx.config.config),
+  })
 }
 
 /** governorNow's state for status.json (the Linux supervisor's update queue reads it), or null when it cannot be read. */

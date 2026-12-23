@@ -19,7 +19,7 @@
 #   4b. swift     "swift build (<package>)": swift build --build-tests, then swift test --skip-build (apps/desktop: its Core tests
 #                 only), in each SwiftPM package a changed *.swift file or Package.swift / Package.resolved belongs to, and in
 #                 apps/desktop for a path in scripts/ci-desktop-gate.sh's list, in the fast gate too. Not a Mac, or no swift: REFUSED (land it from a Mac), except --light off a Mac, which skips it
-#   5. suites     the tests the change touches, from the changed paths against the base (see `plan_suites`); --full runs every
+#   5. suites     the tests the change touches, from the changed paths against the base (see `plan_suites`; more than 500 changed files run the whole suites of the areas they touch, except --light); --full runs every
 #                 Vitest project and the whole bridge suite instead (no browser tests: they are ad-hoc live runs, docs/CI-LOCAL.md)
 # Usage: scripts/gate.sh [--full | --fast | --light] [--base <ref>] [--plan] [--checks-only]
 #        scripts/gate.sh --push [--full] [<remote> [<branch>]]   the one way to push: rebase, gate, push, retry a race
@@ -185,13 +185,17 @@ if [ "$FULL" = 0 ] && [ "$READERS" = 0 ]; then
   # A name with a newline in it is refused: the plan and its second count read names a line at a time, so it would be planned
   # as two names that are neither of them (and a suite it needs left out), with both counts agreeing.
   while IFS= read -r -d '' f; do
-    case "$f" in *$'\n'*) refuse "a changed file name holds a newline ($(printf '%s' "$f" | tr '\n' '?')): the gate cannot plan it; rename it" ;; esac
+    case "$f" in
+      $'git-failed\n') refuse "git could not list the changed files (a bad --base, or git failed above): nothing runs on a partial list" ;;
+      *$'\n'*) refuse "a changed file name holds a newline ($(printf '%s' "$f" | tr '\n' '?')): the gate cannot plan it; rename it" ;;
+    esac
     [ -n "$f" ] && CHANGED+=("$f")
   done < <(
     {
-      git diff -z --name-only --no-renames "$BASE" HEAD
-      git diff -z --name-only --no-renames HEAD
-      git ls-files -z --others --exclude-standard
+      # a git that fails is said in the list itself (its exit is lost here): the loop above refuses that record
+      git diff -z --name-only --no-renames "$BASE" HEAD || printf '\0git-failed\n\0'
+      git diff -z --name-only --no-renames HEAD || printf '\0git-failed\n\0'
+      git ls-files -z --others --exclude-standard || printf '\0git-failed\n\0'
     } | LC_ALL=C sort -zu
   )
 fi
@@ -205,8 +209,17 @@ fi
 VITEST_ROOTS="packages/protocol packages/testkit packages/integrations apps/relay apps/web apps/mobile scripts"
 VIT=() BUN=() VPROJ=() SWIFT=() SWIFT_PARSE=() VIT_ALL=0 BUN_ALL=0
 FOLDER_HITS=() # for --plan: which folder-listing test was picked for which folder
+PLAN_MAX=500   # a change of more files than this is not searched file by file: the suites of the areas it touches run (plan_areas)
+UNSEARCHED=""  # why it was not, when so: the plan then cannot say what this change reaches, and gate-excuse.sh excuses nothing
 # shellcheck source=scripts/gate/plan.sh
 . "$GS/gate/plan.sh"
+# which scripts tests are our own tools' and which the installer's and the kit's. A copy of the gate alone (its own tests) has no list.
+GROUPS_OK=0
+if [ -f "$GS/test-groups.sh" ] && [ -f "$GS/test-groups.txt" ]; then
+  GROUPS_OK=1 TG_FILE="$GS/test-groups.txt"
+  # shellcheck source=scripts/test-groups.sh
+  . "$GS/test-groups.sh"
+fi
 # The tests that list a folder's files (readdirSync, a glob, git ls-files / ls-tree / write-tree) and name that folder as a path
 # of its own ('kit', 'kit/scripts'). Found by grep, so a new folder-scanning test is picked up with no list to keep. Which
 # folders count, for a changed file: any folder of its, its own included, two or more levels deep (apps/windows/distro,
@@ -261,13 +274,30 @@ if [ "$FULL" = 1 ]; then
   VIT_ALL=1 BUN_ALL=1
   plan_swift_all # no changed list in --full: every Swift package is built
   [ ! -f apps/nyx/package.json ] || NYX=1 # no changed list either: nyx is always typechecked
+elif [ "$CHECKS_ONLY" = 1 ]; then
+  plan_nyx # all the checks use of a plan: no suite is run, so none is searched for
+elif [ "${#CHANGED[@]}" -gt "$PLAN_MAX" ] && [ "$LIGHT" = 0 ]; then
+  # plan_suites searches every test file once per changed file (35 minutes on about 1,600): a change this large runs the whole suites of
+  # the areas it touches, and only its files outside them are searched. --light keeps its small selection.
+  [ "$FAST" = 0 ] || { FAST=0 FAST_WHY="${#CHANGED[@]} files changed, more than $PLAN_MAX"; }
+  UNSEARCHED="is too large to tell which tests it reaches"
+  if [ "$GROUPS_OK" = 1 ] && plan_areas; then
+    say "${#CHANGED[@]} files changed, more than $PLAN_MAX: the whole suites of the areas it touches run (${VPROJ[*]}$([ "$BUN_ALL" = 0 ] || printf ' bridge')); the release run runs every suite"
+  else
+    say "${#CHANGED[@]} files changed, more than $PLAN_MAX: not searching for their tests, every suite runs as in --full"
+    VIT_ALL=1 BUN_ALL=1 VIT=() BUN=() VPROJ=()
+    # unlike --full: the plan would have run this step for a change that reaches the installer's test, so it is never left out
+    [ ! -f scripts/root-install.test.ts ] || COREPACK=1
+  fi
+  plan_swift # it reads CHANGED alone, no search: the plan's own Swift lists, so a change with no Swift needs none
+  [ ! -f apps/nyx/package.json ] || NYX=1
 else
   plan_suites || refuse "planning the suites failed (exit $?): nothing runs on a plan that did not finish"
   LIGHT_BUN_WAS_ALL="$BUN_ALL" # (--light: fast_plan below clears it when its scan succeeds)
   [ "$FAST" = 0 ] || fast_plan
   plan_corepack
   plan_nyx
-  plan_check
+  plan_check "$ASK_FAST"
   plan_swift # outside the second count: it reads the same CHANGED list and nothing else
 fi
 if [ "$ASK_FAST" = 1 ] && [ "$LIGHT" = 0 ] && [ "$IN_LOCK" = 0 ]; then
@@ -280,6 +310,9 @@ if [ "$ASK_FAST" = 1 ] && [ "$LIGHT" = 0 ] && [ "$IN_LOCK" = 0 ]; then
   fi
 fi
 if [ "$CHECKS_ONLY" = 1 ]; then VIT=() BUN=() VPROJ=() SWIFT=() SWIFT_PARSE=() VIT_ALL=0 BUN_ALL=0 COREPACK=0; fi
+# At most 7 Vitest workers, as in CI (Vitest's own knob; a value set outside wins): with one per core, tests with their own time limit
+# went red under the load (12-23). --light has its own lower cap (below).
+if [ "$LIGHT" = 0 ] && [ -z "${VITEST_MAX_WORKERS:-}" ] && [ "$CORES" -gt 7 ]; then export VITEST_MAX_WORKERS=7; fi
 LN=() LW=() # --light's prefix and Vitest flags: niced, and its workers capped (below)
 # --light: the related Vitest files (and the whole project of a deleted file: VPROJ stays) and nothing else (the plan above was made as for the planned gate, then cut down). Swift is
 # a Mac's work: elsewhere it is skipped with a line, and the sdk tip is compiled later on a Mac.
@@ -667,6 +700,10 @@ if [ "$IN_LOCK" = 0 ]; then
     done
     step pre-land twrap pnpm exec vitest run --project scripts "${PRE_LAND[@]}"
   fi
+  # the total of test lines may only go down (scripts/test-lines.txt); a tree that never had the check has neither file
+  if [ -f "$GS/test-lines.sh" ] && { [ -f scripts/test-lines.txt ] || git cat-file -e "${BASE:-HEAD}:scripts/test-lines.txt" 2>/dev/null; }; then
+    step "test lines" bash "$GS/test-lines.sh" --check "$BASE"
+  fi
   # how many tests this change adds or removes, one line (information only: never refuses, and a counter that breaks says nothing)
   if [ -n "$BASE" ] && [ -f scripts/test-delta.ts ]; then td="$(twrap node scripts/test-delta.ts --base "$BASE" 2>/dev/null | head -1)"; [ -z "$td" ] || say "$td"; fi
   # a file that loses its executable bit without a commit saying so (edits over \\wsl$ did, twice: scripts/gate/exec-bits.sh)
@@ -706,7 +743,10 @@ elif [ "${#VIT[@]}" -gt 0 ]; then
 fi
 if [ "$VIT_ALL" = 0 ] && [ "${#VPROJ[@]}" -gt 0 ]; then
   # shellcheck disable=SC2046
-  tstep "tests (whole Vitest project, for a deleted file: ${VPROJ[*]})" "${LN[@]+"${LN[@]}"}" pnpm exec vitest run "${LW[@]+"${LW[@]}"}" $(printf -- '--project %s ' "${VPROJ[@]}")
+  # the scripts project (a change too large to search) goes without its tool and kit tests: those the change reaches are in the step above
+  VSKIP=() why=", for a deleted file"
+  case " ${VPROJ[*]} " in *" scripts "*) why="" VSKIP=(env TALOS_VITEST_SKIP="$(tg_skip tool),$(tg_skip kit)") ;; esac
+  tstep "tests (whole Vitest project$why: ${VPROJ[*]})" "${LN[@]+"${LN[@]}"}" "${VSKIP[@]+"${VSKIP[@]}"}" pnpm exec vitest run "${LW[@]+"${LW[@]}"}" $(printf -- '--project %s ' "${VPROJ[@]}")
 fi
 # the installer's core tests once more with a corepack pnpm first on PATH (scripts/corepack-install-tests.sh), as a Mac set up
 # by SETUP.md has it: a harness fault that only a corepack pnpm shows reached main (KIT-8, 05676ca3)

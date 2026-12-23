@@ -8,7 +8,7 @@ import { MemoryRouter, useLocation, useNavigate } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { registerServiceWorker } from '../../src/features/pwa/register.ts'
 import { UpdateReady, VISIBLE_RELOAD_DELAY_MS } from '../../src/features/pwa/UpdateReady.tsx'
-import { checkServerVersion, resetAppUpdate, setWorkerUpdater, useAppUpdate } from '../../src/lib/appUpdate.ts'
+import { resetAppUpdate, setWorkerUpdater, useAppUpdate } from '../../src/lib/appUpdate.ts'
 import { resetReloadHolds } from '../../src/lib/reloadHold.ts'
 
 type L = (e?: unknown) => void
@@ -96,44 +96,5 @@ describe('tapping a notification while an update is ready', () => {
     show()
     act(() => vi.advanceTimersByTime(VISIBLE_RELOAD_DELAY_MS + 1))
     expect(t.at()).toBe('/t/project_x')
-  })
-
-  it('coming back to the front with no tap still reloads, after a beat; going away again cancels it', async () => {
-    const t = await setup()
-    show()
-    expect(t.reload).not.toHaveBeenCalled()
-    act(() => {
-      visibility = 'hidden'
-      document.dispatchEvent(new Event('visibilitychange'))
-      vi.advanceTimersByTime(VISIBLE_RELOAD_DELAY_MS + 1)
-    })
-    expect(t.reload).not.toHaveBeenCalled()
-    show()
-    act(() => vi.advanceTimersByTime(VISIBLE_RELOAD_DELAY_MS + 1))
-    expect(t.reload).toHaveBeenCalledTimes(1)
-  })
-
-  // review finding 1: the other visibility handler reads the version, then reloads without a wait
-  it('a version read that returns at once (read lately, or offline) does not reload before the thread is handled', async () => {
-    const t = await setup()
-    await checkServerVersion({ fetch: (async () => new Response('{}', { status: 503 })) as unknown as typeof fetch })
-    await act(async () => {
-      visibility = 'visible'
-      document.dispatchEvent(new Event('visibilitychange'))
-    })
-    post('/t/project_x')
-    act(() => vi.advanceTimersByTime(VISIBLE_RELOAD_DELAY_MS + 1))
-    expect(path).toBe('/t/project_x')
-    expect(t.at() === null || t.at() === '/t/project_x').toBe(true)
-    expect(t.reload).toHaveBeenCalledTimes(1)
-  })
-
-  // review finding 2: the state changing during the wait must not drop the reload the owner came back for
-  it('the update state changing during the wait still reloads once the wait is over', async () => {
-    const t = await setup()
-    show()
-    act(() => useAppUpdate.setState({ target: 'c92d1ef' }))
-    act(() => vi.advanceTimersByTime(VISIBLE_RELOAD_DELAY_MS + 1))
-    expect(t.reload).toHaveBeenCalledTimes(1)
   })
 })

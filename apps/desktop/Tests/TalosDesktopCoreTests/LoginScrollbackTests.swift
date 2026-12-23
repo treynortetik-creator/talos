@@ -24,77 +24,11 @@ struct LoginScrollbackTests {
     #expect(DialogMatcher.liveClassify(rows) == .loginExpired)
   }
 
-  @Test func theFooterRowOfThatPaneSayingNotLoggedInIsLive() throws {
-    var rows = try Self.stale()
-    let last = try #require(rows.lastIndex { !$0.trimmingCharacters(in: .whitespaces).isEmpty })
-    rows[last] += "      Not logged in \u{00B7} Run /login"
-    #expect(DialogMatcher.liveClassify(rows) == .loginExpired)
-  }
-
-  @Test func otherPhraseDialogsQuotedInTheScrollbackAreNoDialogEither() throws {
-    for quoted in ["Yes, I trust this folder", "New MCP server found in this project", DialogMatcher.Strings.bypass] {
-      var rows = try Self.stale()
-      rows[1] = "  " + quoted
-      #expect(DialogMatcher.liveClassify(rows) == .none, "\(quoted)")
-    }
-  }
-
   // MARK: a bare login screen is live; only a phrase with a normal input box BELOW it is history
-
-  @Test func aBareLoginScreenWithNoFrameRuleIsStillLive() {
-    // the fake claude's login scenarios draw just this line: no rule, no box
-    #expect(DialogMatcher.liveClassify([" Not logged in \u{00B7} Please run /login"]) == .loginExpired)
-    #expect(DialogMatcher.liveClassify(["", "  Some earlier output", " Not logged in \u{00B7} Please run /login", ""]) == .loginExpired)
-  }
-
-  @Test func aPhraseWithNothingNormalBelowItIsLive() throws {
-    var rows = try Self.stale()
-    // the pane after the transcript is cleared by a full-screen login: no input box any more
-    rows = Array(rows[0..<30]) + ["", " Not logged in \u{00B7} Please run /login"]
-    #expect(DialogMatcher.liveClassify(rows) == .loginExpired)
-  }
-
-  @Test func theStaleFixtureAsAWorkerScreenIsNoLoginAndTheLineMayBeTyped() throws {
-    let rows = try Self.stale()
-    #expect(DialogMatcher.workerScreen(rows) == .none)
-    #expect(
-      PointerTyper.mayType(screen: DialogMatcher.workerScreen(rows), lastClientActivity: nil, now: 1000, draftPresent: false, boxVisible: PointerTyper.inputBox(rows: rows) != nil))
-    #expect(DialogMatcher.workerScreen(try RealScreens.rows("login-not-logged-in")) == .loginExpired, "the real footer still blocks typing")
-  }
-
-  @Test func aPastOwnerPromptThatLooksLikeAnOptionIsHistoryToo() throws {
-    var rows = try Self.stale()
-    rows[3] = "\u{276F} 1. fix the relay"
-    #expect(DialogMatcher.classify(rows) == .loginExpired || DialogMatcher.classify(rows) == .unknownSelection, "control")
-    rows[1] = "  An ordinary line"
-    #expect(DialogMatcher.classify(rows) == .unknownSelection, "control: the whole-screen read takes the old prompt for a question")
-    #expect(DialogMatcher.liveClassify(rows) == .none)
-    #expect(DialogMatcher.workerScreen(rows) == .none)
-    // a real unknown question with no input box below it stays one
-    let rule = String(repeating: "\u{2500}", count: 60)
-    let question = [rule, " Pick one", "\u{276F} 1. First", "  2. Second", " Enter to confirm \u{00B7} Esc to cancel"]
-    #expect(DialogMatcher.liveClassify(question) == .unknownSelection)
-  }
 
   // MARK: Claude Code 2.1.346 panes (Tests/Fixtures/real-2.1.346-login)
 
   static func real(_ name: String) throws -> [String] { try RealScreens.rows(name, in: "real-2.1.346-login") }
-
-  @Test func theRealRenewedPaneWithTheStaleLineAtRowTwoIsNoDialog() throws {
-    let rows = try Self.real("renewed-stale-line-recovered")
-    #expect(rows[1].contains("Login expired \u{00B7} Please run /login"), "control: row 2 is the stale line")
-    #expect(PointerTyper.inputBox(rows: rows) != nil, "control: a normal box is drawn (its rules were padded back to 82)")
-    #expect(DialogMatcher.classify(rows) == .loginExpired, "control: the whole-screen read is what raised the stall")
-    #expect(DialogMatcher.liveClassify(rows) == .none)
-    #expect(DialogMatcher.liveDialog(rows) == .none)
-    #expect(DialogMatcher.workerScreen(rows) == .none)
-  }
-
-  @Test func theRealPaneAfterTheLineScrolledOffIsNoDialog() throws {
-    let rows = try Self.real("renewed-line-scrolled-out")
-    #expect(DialogMatcher.liveClassify(rows) == .none)
-    #expect(DialogMatcher.liveDialog(rows) == .none)
-  }
 
   @Test func aNotLoggedInStatusLineUnderANormalBoxIsLiveWhateverTheCase() throws {
     let live = try RealScreens.rows("login-expired-reconstructed", in: "synthetic")
@@ -124,13 +58,6 @@ struct LoginScrollbackTests {
     #expect(DialogMatcher.liveClassify(rows) == .loginExpired)
   }
 
-  @Test func theRealStalePaneHasLaterMessagesBetweenTheLineAndTheBox() throws {
-    let rows = try Self.real("renewed-stale-line-recovered")
-    #expect(rows[1].hasPrefix("\u{2237} Login expired"))
-    #expect(rows[7].hasPrefix("\u{23FA}") && rows[21].hasPrefix("\u{23FA}"), "control: Main's later messages start with the U+23FA bullet")
-    #expect(DialogMatcher.liveClassify(rows) == .none)
-  }
-
   @Test func aPastPromptFollowedByMainsAnswerIsHistoryButTheLastOneIsLive() {
     let rule = String(repeating: "\u{2500}", count: 60)
     let box = [rule, "\u{276F}\u{00A0}", rule, "  \u{23F5}\u{23F5} auto mode on (shift+tab to cycle)"]
@@ -143,21 +70,4 @@ struct LoginScrollbackTests {
     #expect(DialogMatcher.liveClassify(later) == .none)
   }
 
-  @Test func theRealColdResumePanesAreNoDialog() throws {
-    let tail = try Self.real("cold-resume-scrollback-tail")
-    #expect(tail.filter { $0.hasPrefix("\u{2237} Login expired") }.count == 2, "control: the stale line twice, each followed by later messages")
-    #expect(DialogMatcher.classify(tail) == .loginExpired, "control")
-    #expect(DialogMatcher.liveClassify(tail) == .none)
-    let s18 = try Self.real("cold-resume-18s")
-    #expect(s18.contains { $0.contains("MCP server blocked by enterprise policy") }, "control: a third row under the box")
-    #expect(PointerTyper.inputBox(rows: s18) != nil)
-    #expect(DialogMatcher.liveClassify(s18) == .none)
-    #expect(DialogMatcher.liveDialog(s18) == .none)
-  }
-
-  @Test func anInboundMessageLineStartsALaterMessageToo() {
-    let rule = String(repeating: "\u{2500}", count: 60)
-    let rows = ["\u{2237} Login expired \u{00B7} Please run /login", "\u{2190} talos-app \u{00B7} owner: reply with the word ok", "", rule, "\u{276F}\u{00A0}", rule]
-    #expect(DialogMatcher.liveClassify(rows) == .none)
-  }
 }

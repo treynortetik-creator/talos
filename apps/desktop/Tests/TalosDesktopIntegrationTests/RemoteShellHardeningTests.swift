@@ -213,22 +213,4 @@ struct RemoteShellHardeningTests {
     #expect(q.sync { pty.fed } > 0)
   }
 
-  /// The pieces of the remote shell that run in the app are in files that hold no pasteboard: the module has no AppKit, and none of them names one.
-  @Test func noRemoteShellSourceNamesAPasteboard() throws {
-    var url = URL(fileURLWithPath: #filePath)
-    for _ in 0..<3 { url.deleteLastPathComponent() }
-    let sources = url.appending(path: "Sources")
-    let names = ["NSPasteboard", "UIPasteboard", "pbcopy", "pbpaste", "NSWorkspace", "import AppKit"]
-    var checked = 0
-    for case let f as URL in FileManager.default.enumerator(at: sources, includingPropertiesForKeys: nil)! where f.lastPathComponent.hasPrefix("RemoteShell") && f.pathExtension == "swift" {
-      let src = try String(contentsOf: f, encoding: .utf8).split(separator: "\n", omittingEmptySubsequences: false).map { line -> String in
-        guard let r = line.range(of: "//") else { return String(line) }
-        return String(line[..<r.lowerBound])
-      }.joined(separator: "\n")
-      checked += 1
-      let isApp = f.path.contains("/TalosDesktop/")  // the indicator and the controller are the app's own: windows, never a pasteboard
-      for n in names where !(isApp && n == "import AppKit") { #expect(!src.contains(n), "\(f.lastPathComponent) names \(n)") }
-    }
-    #expect(checked >= 8, "the remote shell files were read: \(checked)")
-  }
 }

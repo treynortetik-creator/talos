@@ -84,9 +84,6 @@ describe('check-no-personal.sh: private appendix lines', () => {
     })
     expect(r.status).toBe(2)
   })
-  it('ignores a missing optional list file and an empty CHECK_PRIVATE_DOCS', () => {
-    expect(run({ 'a.md': 'clean\n' }).code).toBe(0)
-  })
 })
 
 describe('docs/SCHEDULES.md (committed copy of the design spec)', () => {
@@ -95,12 +92,6 @@ describe('docs/SCHEDULES.md (committed copy of the design spec)', () => {
     expect(doc).not.toMatch(/^## Appendix P/m)
     expect(doc).not.toContain('Appendix P')
     expect(doc).not.toMatch(/PRIVATE/)
-  })
-  it('starts at S1 under its own header, without the design front matter', () => {
-    expect(doc.startsWith('# Talos app: Schedules')).toBe(true)
-    expect(doc).toContain('## S1. Goals, non-goals, integration contract')
-    expect(doc).toContain('## S11. Later')
-    expect(doc).not.toContain('## Changelog')
   })
 })
 

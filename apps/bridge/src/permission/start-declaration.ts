@@ -13,3 +13,16 @@ export function startDeclaration(o: { worker: boolean; mainSdk: boolean; relayOn
   if (o.worker || o.mainSdk) return { declare: false }
   return { declare: o.relayOn, record: o.relayOn }
 }
+
+/**
+ * What status.json says was declared. SDK Main declares nothing, so its file leaves the field out: `true` would be untrue, and
+ * `false` would ask for a restart that changes nothing (#2076). A terminal Main declares what it has configured, so that stands
+ * in for the moment before server.ts records it.
+ */
+export function statusDeclaredField(
+  relay: { declared: boolean | undefined; configured: boolean },
+  mainSdk: boolean | undefined,
+): { permission_relay_declared?: boolean } {
+  if (relay.declared === undefined && mainSdk) return {}
+  return { permission_relay_declared: relay.declared ?? relay.configured }
+}

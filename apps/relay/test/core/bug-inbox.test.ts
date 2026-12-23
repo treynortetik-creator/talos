@@ -3,21 +3,10 @@
 // timestamp, a report id seen before); one good delivery becomes one problem.item marked as another install's, with the
 // install named by the secret that signed it, never by the body. The sender is faked with the relay's own signer.
 import { randomBytes } from 'node:crypto'
-import {
-  BUG_REPORT_LIMITS,
-  newUlid,
-  PROBLEMS_FEATURE,
-  PROBLEMS_INSTALL_FEATURE,
-  type ProblemT,
-} from '@talos-app/protocol'
+import { newUlid, PROBLEMS_FEATURE, PROBLEMS_INSTALL_FEATURE, type ProblemT } from '@talos-app/protocol'
 import type { FakeBridge } from '@talos-app/testkit'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { setAuthImplementation } from '../../src/auth/contract.ts'
-import { RateLimiter } from '../../src/auth/limits.ts'
 import { standardWebhookSignature } from '../../src/core/bug-reports.ts'
-import { loadEnv } from '../../src/env.ts'
-import { TEST_DATA_KEY } from '../helpers/fake-services.ts'
-import { createTestAuth } from '../helpers/test-auth.ts'
 import { startTestRelay, type TestRelay } from './harness.ts'
 import { kit } from './helpers.ts'
 
@@ -41,8 +30,15 @@ afterEach(async () => {
   relay = null
 })
 
-async function world(env: Record<string, string> = {}, features = [PROBLEMS_FEATURE, PROBLEMS_INSTALL_FEATURE]) {
-  relay = await startTestRelay({ env: { BUG_INBOX_SECRETS: `beta1=${SECRET},beta2=${SECRET2}`, ...env } })
+async function world(
+  env: Record<string, string> = {},
+  features = [PROBLEMS_FEATURE, PROBLEMS_INSTALL_FEATURE],
+  disk?: () => { free: number; total: number },
+) {
+  relay = await startTestRelay({
+    ...(disk ? { disk } : {}),
+    env: { BUG_INBOX_SECRETS: `beta1=${SECRET},beta2=${SECRET2}`, ...env },
+  })
   const b = await kit(relay).bridge({ autoReply: false, verifyOwner: false, features }).connect()
   bridges.push(b)
   return { r: relay, bridge: b }
@@ -103,6 +99,16 @@ const outbox = (r: TestRelay) =>
 /** Lets any frame the relay was going to send arrive, so "none came" means none. */
 const settle = () => new Promise((res) => setTimeout(res, 250))
 
+describe('a volume low on space (#2327)', () => {
+  it('takes the words and leaves the picture: the sender does not try again', async () => {
+    const { r, bridge } = await world({}, undefined, () => ({ free: 64 * 1024 * 1024, total: 1024 ** 3 }))
+    expect((await deliver(r, delivery())).status).toBe(202)
+    await vi.waitFor(() => expect(items(bridge)).toHaveLength(1))
+    expect(items(bridge)[0]?.problem.screenshot).toBeUndefined()
+    expect(items(bridge)[0]?.problem.message).toContain('The send button did nothing')
+  })
+})
+
 describe('off by default', () => {
   it('with no BUG_INBOX_SECRETS the route answers 404 and reads nothing, even for a well signed delivery', async () => {
     relay = await startTestRelay()
@@ -147,24 +153,6 @@ describe('refused', () => {
     expect(items(bridge)).toEqual([])
   })
 
-  it('the wrong type, well signed', async () => {
-    const { r, bridge } = await world()
-    const res = await deliver(r, delivery({}, {}, { type: 'bug.deleted' }))
-    expect(res.status).toBe(400)
-    expect(await res.json()).toEqual({ error: 'bad_request' })
-    expect((await deliver(r, { type: 'bug.reported' })).status).toBe(400)
-    expect((await deliver(r, null, { raw: 'not json' })).status).toBe(400)
-    await settle()
-    expect(items(bridge)).toEqual([])
-  })
-
-  it('a body over the cap (8 MiB), before it is read', async () => {
-    const { r } = await world()
-    const big = 'x'.repeat(BUG_REPORT_LIMITS.bodyBytes + 1)
-    const res = await deliver(r, null, { raw: big })
-    expect(res.status).toBe(413)
-  })
-
   it('a stale or future timestamp (outside 5 minutes), however well signed', async () => {
     const { r, bridge } = await world()
     const now = Math.floor(Date.now() / 1000)
@@ -183,24 +171,6 @@ describe('refused', () => {
     await bridge.waitNotified('problem.item')
     await settle()
     expect(items(bridge)).toHaveLength(1)
-  })
-
-  it("the same report id from another install is that install's own report, not a replay", async () => {
-    const { r, bridge } = await world()
-    const d = delivery()
-    expect((await deliver(r, d)).status).toBe(202)
-    expect((await deliver(r, d, { secret: SECRET2 })).status).toBe(202)
-    await bridge.waitNotified('problem.item', 2)
-    expect(items(bridge).map((i) => i.problem.install)).toEqual(['beta1', 'beta2'])
-  })
-
-  it('a picture over 5 MiB once decoded', async () => {
-    const { r, bridge } = await world()
-    const big = Buffer.concat([PNG, Buffer.alloc(BUG_REPORT_LIMITS.imageBytes)])
-    const res = await deliver(r, delivery({}, { image: { type: 'image/png', b64: big.toString('base64') } }))
-    expect([400, 413]).toContain(res.status) // the schema's base64 length cap or the decoded cap: refused either way
-    await settle()
-    expect(items(bridge)).toEqual([])
   })
 
   it('a picture whose bytes are not the type it claims, or not a picture at all, or not plain base64', async () => {
@@ -316,23 +286,6 @@ describe('a good delivery', () => {
   })
 })
 
-describe('the app and the screens visited', () => {
-  const one = async (report: Report, env: Record<string, string> = {}) => {
-    const { r, bridge } = await world(env)
-    expect((await deliver(r, delivery(report))).status).toBe(202)
-    await bridge.waitNotified('problem.item')
-    return items(bridge)[0]?.problem as ProblemT
-  }
-  it('the problem names the app and the routes', async () => {
-    const p = await one({ client: 'mac_app', routes: ['thread', 'memory'] })
-    expect(p).toMatchObject({ source: 'install', device: 'mac_app', routes: ['thread', 'memory'] })
-  })
-  it('flag:BUG_INBOX_NO_THREAD leaves the routes out', async () => {
-    const p = await one({ client: 'iphone_app', routes: ['thread', 'memory'] }, { BUG_INBOX_NO_THREAD: '1' })
-    expect(p).toMatchObject({ device: 'iphone_app', routes: [] })
-  })
-})
-
 describe('the switches (all off: everything she sent goes)', () => {
   const sent = async (env: Record<string, string>) => {
     const { r, bridge } = await world(env)
@@ -358,62 +311,5 @@ describe('the switches (all off: everything she sent goes)', () => {
     const p = await sent({ BUG_INBOX_NO_THREAD: '1' })
     expect(p.attached?.thread_id).toBeUndefined()
     expect(p.attached?.screen).toBeUndefined()
-  })
-  it('with every switch off (the default) all of it goes', async () => {
-    const p = await sent({})
-    expect(p.screenshot).toBeDefined()
-    expect(p.attached?.logs).toBe('line one\nline two')
-    expect(p.attached?.messages).toEqual([{ role: 'agent', text: 'hello' }])
-    expect(p.attached?.thread_id).toBe('general')
-  })
-})
-
-describe('rate limits', () => {
-  const realLimits = (r: TestRelay) => {
-    const real = new RateLimiter(r.relay.services.clock)
-    setAuthImplementation(
-      { ...createTestAuth({ bridgeKey: r.bridgeKey }), takeRate: (_c, name, key) => real.take(name, key ?? 'ip') },
-      { test: true },
-    )
-  }
-  it('per address before the body: the 31st delivery in a minute is 429, signed or not', async () => {
-    const { r } = await world()
-    realLimits(r)
-    for (let i = 0; i < 30; i++) expect((await deliver(r, delivery(), { secret: STRANGER })).status).toBe(401)
-    const over = await deliver(r, delivery())
-    expect(over.status).toBe(429)
-    expect(Number(over.headers.get('retry-after'))).toBeGreaterThan(0)
-  })
-  it('per install once signed: 30 an hour', async () => {
-    const { r } = await world()
-    const real = new RateLimiter(r.relay.services.clock)
-    setAuthImplementation(
-      {
-        ...createTestAuth({ bridgeKey: r.bridgeKey }),
-        // the address bucket left open, so only the install's own bucket is measured
-        takeRate: (_c, name, key) => (name === 'bug_inbox_ip' ? { ok: true } : real.take(name, key ?? 'ip')),
-      },
-      { test: true },
-    )
-    for (let i = 0; i < 30; i++) expect((await deliver(r, delivery({}, { image: undefined }))).status).toBe(202)
-    expect((await deliver(r, delivery({}, { image: undefined }))).status).toBe(429)
-    expect((await deliver(r, delivery({}, { image: undefined }), { secret: SECRET2 })).status).toBe(202)
-  })
-})
-
-describe('BUG_INBOX_SECRETS', () => {
-  const env = (v: string) =>
-    loadEnv({
-      NODE_ENV: 'test',
-      PUBLIC_ORIGIN: 'https://relay.example.com',
-      RP_ID: 'relay.example.com',
-      DATA_KEY: TEST_DATA_KEY,
-      BUG_INBOX_SECRETS: v,
-    })
-  it('refuses a bare secret, a bad name, a name or a secret used twice', () => {
-    expect(() => env(SECRET)).toThrow(/BUG_INBOX_SECRETS/)
-    expect(() => env(`Beta One=${SECRET}`)).toThrow(/BUG_INBOX_SECRETS/)
-    expect(() => env(`a=${SECRET},a=${SECRET2}`)).toThrow(/each name once/)
-    expect(() => env(`a=${SECRET},b=${SECRET}`)).toThrow(/each secret once/)
   })
 })

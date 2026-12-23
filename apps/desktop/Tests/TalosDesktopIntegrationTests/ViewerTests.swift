@@ -75,31 +75,4 @@ struct ViewerTests {
     again.terminate()
   }
 
-  @Test func theViewerProcessKilledExternallyLeavesTheAgentAlone() throws {
-    let r = try Rig(.tmux, scenario: "dev-dialog.sh")
-    defer { r.teardown() }
-    try coldStartConfirmed(r)
-    let pid = try #require(r.sup.status.childPid)
-    let d = ViewerDelegate()
-    let viewer = startViewer(r, d)
-    #expect(r.wait(5) { viewer.running })
-    usleep(500_000)
-    let vpid = viewer.shellPid
-    #expect(vpid > 0 && vpid != pid)
-    kill(vpid, SIGKILL)  // our own viewer child only, by pid
-    #expect(r.wait(5) { d.exited })
-    usleep(500_000)
-    #expect(kill(pid, 0) == 0)
-    #expect(isRunning(r.phase()))
-  }
-
-  @Test func viewingASessionThatDoesNotExistFailsFastAndTouchesNothing() throws {
-    let r = try Rig(.tmux, scenario: "dev-dialog.sh")
-    defer { r.teardown() }
-    let d = ViewerDelegate()
-    let viewer = startViewer(r, d)
-    #expect(r.wait(5) { d.exited })
-    _ = viewer
-    #expect(r.phase() == .idle)
-  }
 }

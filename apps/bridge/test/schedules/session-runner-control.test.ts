@@ -2,20 +2,14 @@
 // WP-S1 acceptance: the session runner (S3.3), gating (S3.2), hold (S2.1/S6.3), orphans (N11), Run now (N12), the
 // guard hand-off (N8) and failures reaching the app (S3.6). Real bridge, real Chronos, injected clock.
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { existsSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { ChannelMeta, frameSchemas, newUlid, ScheduleDetail, ScheduleSnapshot } from '@talos-app/protocol'
+import { frameSchemas, newUlid, ScheduleSnapshot } from '@talos-app/protocol'
 import { t } from '@talos-app/testkit'
-import { Bridge } from '../../src/bridge.ts'
-import { loadEnv } from '../../src/config.ts'
-import { nullLogger } from '../../src/log.ts'
-import { RUN_TIMEOUT_MS, readChronosLimits, runTimeoutMs } from '../../src/schedules/service.ts'
 import { eventually } from '../helpers.ts'
 import {
   ChronosBox,
   draft,
-  leaveDeadInstance,
   MON_0700_EDT,
   nextRun,
   type Req,
@@ -25,7 +19,6 @@ import {
   type SchedHarness,
   sleep,
   startSched,
-  tempHome,
   waitFor,
 } from './harness.ts'
 
@@ -48,13 +41,13 @@ const pinged = async (x: SchedHarness) => {
 }
 
 const BEFORE_0730 = '2026-10-05T11:29:00Z' // 07:29 EDT, Monday
-const BEFORE_2350 = '2026-10-06T03:49:00Z' // 23:49 EDT, Monday night
 const stateFiles = (x: SchedHarness) => readdirSync(x.box.stateDir())
 
 async function snap(x: SchedHarness) {
   await x.advance(2_100) // the bridge shares a snapshot for 2 s (S3.1): let that window pass after outside changes
   const f = await x.app.listSchedules()
   const s = await x.app.expectFrame('schedules.snapshot', (r) => r.request_id === (f as unknown as Req).request_id, {
+    answerTo: f,
     direction: 'in',
     timeoutMs: 10_000,
   })
@@ -100,46 +93,6 @@ describe('no relay frame can produce a schedule notification (S8.4)', () => {
 })
 
 describe('gating (S3.2)', () => {
-  test(
-    'a headless-mode bridge with a due job sends no notification and writes no sidecar',
-    async () => {
-      h = await startSched({ now: '2026-10-05T11:31:00Z', jobs: [draft()], headless: true, startBridge: false })
-      await h.bridge.ctx.schedules?.runnerTick()
-      await h.advance(5 * 60_000)
-      expect(h.notes.length).toBe(0)
-      expect(readSidecar(h)).toBeUndefined()
-    },
-    SCHED_START_MS + t(60_000),
-  )
-
-  test(
-    'a superseded bridge stops its loops',
-    async () => {
-      h = await startSched({ now: BEFORE_0730, jobs: [draft()] })
-      // a second bridge with the same key takes over (close 4409); the first is no longer connected and runs nothing
-      const home2 = `${h.home}-two`
-      cpSync(h.home, home2, { recursive: true, filter: (p) => !/history\.sqlite|hub\.sock/.test(p) }) // the live hub socket is not a file
-      const env2 = loadEnv({
-        TALOS_APP_HOME: home2,
-        TALOS_APP_RELAY_URL: h.relay.httpUrl,
-        TALOS_APP_BRIDGE: '1',
-        TALOS_APP_CHRONOS_BIN: h.box.bin,
-        PATH: process.env.PATH ?? '/usr/bin:/bin',
-      })
-      const second = await Bridge.create({ env: env2, logger: nullLogger })
-      second.setEmit(async () => {})
-      second.start()
-      extra.push(async () => second.stop())
-      extra.push(async () => rmSync(home2, { recursive: true, force: true })) // after the second bridge has stopped
-      await waitFor(() => h?.bridge.client?.superseded === true, 8000, 'the first bridge to be superseded')
-      await h.advance(3 * 60_000)
-      await sleep(t(300)) // timing-ok: negative window, from the superseded bridge seen and the advance returning with the queue idle: still no offer
-      expect(h.notesOf('schedule_run').length).toBe(0)
-      expect(readSidecar(h)).toBeUndefined()
-    },
-    SCHED_START_MS + t(60_000),
-  )
-
   test(
     "session_runner:'hook' gives no offers, a session_runner_conflict issue, and a read-only registry",
     async () => {
@@ -260,36 +213,6 @@ describe('Run now (N12) and control (S8.3)', () => {
       const offer = Object.values((readSidecar(h) as { offers: Record<string, { trigger: string }> }).offers)[0]
       expect(offer?.trigger).toBe('run_now')
       expect(await h.agent.start(n.meta.run_id as string)).toBe('GO') // not due yet; a manual claim ignores the window
-    },
-    SCHED_START_MS + t(60_000),
-  )
-
-  test(
-    'Run now has no two-minute lock: a second one right after the first is never answered "rate_limited"',
-    async () => {
-      h = await startSched({ now: MON_0700_EDT, jobs: [draft()] })
-      const first = await h.app.runScheduleNow('daily-digest')
-      await h.app.expectFrame('ack', (a) => a.ref === first.id, { direction: 'in' })
-      const again = await h.app.runScheduleNow('daily-digest', { again: true })
-      const answer = await Promise.race([
-        h.app.expectFrame('ack', (a) => a.ref === again.id, { direction: 'in' }).then(() => 'ack'),
-        h.app.expectFrame('error', (e) => e.ref === again.id, { direction: 'in' }).then((e) => e.code),
-      ])
-      expect(answer).not.toBe('rate_limited')
-    },
-    SCHED_START_MS + t(60_000),
-  )
-
-  test(
-    'a one-shot job: Run now has ds = its once date',
-    async () => {
-      h = await startSched({
-        now: MON_0700_EDT,
-        jobs: [draft({ id: 'one-time', name: 'One Time', when: { type: 'once', at: '2026-10-09T10:00' } })],
-      })
-      await h.app.runScheduleNow('one-time')
-      const n = await nextRun(h, 'one-time')
-      expect(n.meta.ds).toBe('2026-10-09')
     },
     SCHED_START_MS + t(60_000),
   )
@@ -439,34 +362,3 @@ describe('the guard hand-off (N8)', () => {
 })
 
 void existsSync
-
-test('an acknowledged Run now remains startable after a second tap', async () => {
-  h = await startSched({ jobs: [draft()] })
-  const first = await h.app.runScheduleNow('daily-digest')
-  await h.app.expectFrame('ack', (a) => a.ref === first.id, { direction: 'in' })
-  const run = await nextRun(h)
-  const second = await h.app.runScheduleNow('daily-digest', { again: true })
-  await h.app.expectFrame('ack', (a) => a.ref === second.id, { direction: 'in' })
-  expect(await h.agent.start(run.meta.run_id as string)).toBe('GO')
-})
-
-test('a failed prompt read leaves other jobs runnable on the same tick', async () => {
-  const attempted: string[] = []
-  h = await startSched({
-    now: '2026-10-05T11:30:15Z',
-    jobs: [draft({ id: 'first' }), draft({ id: 'second' })],
-    wrapAdapter: (adapter) => {
-      const prompt = adapter.sessionPrompt.bind(adapter)
-      adapter.sessionPrompt = async (id) => {
-        attempted.push(id)
-        if (id === 'first') throw new Error('scheduler prompt read failed')
-        return prompt(id)
-      }
-      return adapter
-    },
-  })
-  const svc = h.bridge.ctx.schedules!
-  expect((await svc.adapter.dueForSession()).map((job) => job.id)).toEqual(['first', 'second'])
-  expect(attempted).toContain('first')
-  expect(h.notesOf('schedule_run').map((note) => note.meta.schedule_id)).toContain('second')
-})

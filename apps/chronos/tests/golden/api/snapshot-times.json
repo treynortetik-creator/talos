@@ -11,6 +11,23 @@
   "jobs_file": "$HOME/.config/chronos/jobs.json",
   "state_dir": "$HOME/.chronos/state",
   "registry_synced_folder": false,
+  "misses": [
+    {
+      "id": "hand-written",
+      "ds": "2026-10-04",
+      "quiet": true
+    },
+    {
+      "id": "hand-session",
+      "ds": "2026-10-04",
+      "quiet": true
+    },
+    {
+      "id": "hand-bg",
+      "ds": "2026-10-04",
+      "quiet": true
+    }
+  ],
   "schedules": [
     {
       "id": "daily-digest",

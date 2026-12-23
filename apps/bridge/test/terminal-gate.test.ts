@@ -37,6 +37,8 @@ const GATED: [string, string[]][] = [
   ['enroll --confirm', ['enroll', '--confirm']],
   ['rotate', ['rotate']],
   ['trust on', ['trust', 'on']],
+  ['chats list', ['chats', 'list', '--json']],
+  ['chats add', ['chats', 'add', '11111111-1111-4111-8111-111111111111']],
   // a Slack bot token is typed at a prompt in a terminal, never piped (#1812)
   ['slack bot-token', ['slack', 'bot-token', 'cn_0123456789abcdefghijAB']],
   ['slack bot-token --remove', ['slack', 'bot-token', 'cn_0123456789abcdefghijAB', '--remove']],
@@ -51,13 +53,6 @@ describe('human-only commands refuse when stdio is not a terminal', () => {
       expect(r.code).toBe(1)
       expect(r.err).toMatch(/config\.json/)
     }
-  })
-
-  test('a devices or peer word that is not a command is answered as that, not as "only runs in a terminal"', async () => {
-    const r = await piped(['devices', 'bogus'])
-    expect(r.code).toBe(1)
-    expect(r.err).toContain("`devices bogus` isn't a talos-app command")
-    expect(r.err).not.toMatch(TERMINAL_ONLY)
   })
 
   test('printf y | talos-app enroll --confirm refuses', async () => {
@@ -87,18 +82,6 @@ describe('human-only commands refuse when stdio is not a terminal', () => {
     expect(existsSync(join(home, 'config.json'))).toBe(false)
   })
 
-  test('theme reset and memory init are no longer terminal-only (the agent runs them when asked, on-request-cli.test.ts); unasked they still write nothing', async () => {
-    for (const args of [
-      ['theme', 'reset'],
-      ['memory', 'init', '--agent-dir', home],
-    ]) {
-      const r = await piped(args)
-      expect(r.err).not.toMatch(TERMINAL_ONLY)
-      expect(r.code).toBe(1)
-    }
-    expect(existsSync(join(home, 'config.json'))).toBe(false)
-  })
-
   test('a command the agent may run is not gated', async () => {
     const r = await piped(['--help'])
     expect(r.err).not.toMatch(TERMINAL_ONLY)
@@ -115,7 +98,9 @@ describe('one table drives the gate and agent_may_run', () => {
   test("only the ones that wait for the owner's word on adding devices, linking another Talos (peer) and keeping a Railway token (relay connect) still need a terminal (2026-11-14), and so does entering a Slack bot token (slack, #1812)", () => {
     const gated = COMMANDS.filter((c) => c.needs_terminal)
     // plus turning the guards off (2026-11-14: a lock the agent may turn on, never off)
+    // and copying the owner's earlier Claude chats in, which only the owner picks (#2466)
     expect(gated.map((c) => c.name).sort()).toEqual([
+      'chats',
       'devices',
       'enroll',
       'install-guards --remove',

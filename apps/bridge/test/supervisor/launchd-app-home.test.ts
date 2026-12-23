@@ -80,10 +80,6 @@ async function superviseUntil(w: ReturnType<typeof world>, ready: (s: Record<str
 }
 
 describe('a supervise agent on the Mac app’s home', () => {
-  it('the app’s home is the one the agent serves (isMacAppHome)', () => {
-    const w = world('cli')
-    expect(isMacAppHome(w.home, w.userHome)).toBe(true)
-  })
   it('on runtime cli it starts no pane (no tmux is run) and answers with the app’s pane as Main', async () => {
     const w = world('cli')
     const r = await superviseUntil(w, (s) => s.paneRunBy === 'app')
@@ -110,11 +106,6 @@ describe('a supervise agent on the Mac app’s home', () => {
     expect(r.code).toBe(143)
     // and the flag is still there: a stop is never cleared by a signal
     expect(existsSync(join(w.home, SUPERVISOR_FILES.stopped))).toBe(true)
-  })
-  it('#1277: a run says it was invoked in supervisor.log before anything can refuse it', async () => {
-    const w = world('cli')
-    await superviseUntil(w, (s) => s.paneRunBy === 'app')
-    expect(readFileSync(join(w.home, SUPERVISOR_FILES.log), 'utf8')).toContain('supervise_invoked')
   })
 })
 

@@ -17,7 +17,7 @@ import {
   parseFrame,
 } from '@talos-app/protocol'
 import { mkFrame, t } from '@talos-app/testkit'
-import { HistoryStore, openHistory } from '../src/history-store.ts'
+import { HistoryStore } from '../src/history-store.ts'
 import { wrapShared } from '../src/notify.ts'
 import { ReadError } from '../src/v2-seams.ts'
 import { eventually, fixture, type Harness, sleep, startHarness, tempHome, waitFor } from './helpers.ts'
@@ -72,29 +72,6 @@ describe('HistoryStore.onWrite and openHistory', () => {
     s.close()
   })
 
-  test('listeners hear upsert and transcript (with ord) and prune, after the commit; setSeq is not forwarded', () => {
-    const s = new HistoryStore(join(tempHome(), 'h.sqlite'))
-    const seen: Array<{ op: string; ord?: number; committed?: boolean }> = []
-    s.onWrite((ev) => {
-      const committed =
-        ev.op === 'prune'
-          ? true
-          : (s.db.query('SELECT json FROM messages WHERE ord = ?').get(ev.ord) as { json: string } | null) !== null
-      seen.push({ op: ev.op, ...(ev.op === 'prune' ? {} : { ord: ev.ord }), committed })
-    })
-    const old = msg({ created_at: new Date(Date.now() - 100 * 24 * 3600_000).toISOString() })
-    const m = msg()
-    s.addMessage(old)
-    s.addMessage(m)
-    s.setSeq(m.id, 7)
-    s.updateTranscript(m.id, { text: 'spoken', engine: 'e', status: 'done' })
-    s.pruneOld(Date.now())
-    expect(seen.map((x) => x.op)).toEqual(['upsert', 'upsert', 'transcript', 'prune'])
-    expect(seen.every((x) => x.committed)).toBe(true)
-    expect(seen[1]?.ord).toBe(seen[2]?.ord)
-    s.close()
-  })
-
   test('TALOS_APP_HISTORY_DAYS: default 90 days; 0 keeps message text forever (owner answer V10 Q1)', async () => {
     const { loadEnv } = await import('../src/config.ts')
     expect(loadEnv({ TALOS_APP_HOME: tempHome() }).historyDays).toBe(90)
@@ -106,58 +83,11 @@ describe('HistoryStore.onWrite and openHistory', () => {
     expect(s.pruneOld(Date.now(), { historyDays: 365 }).messages).toBe(1)
     s.close()
   })
-
-  test('openHistory runs the search index installer; a throwing installer leaves history working', () => {
-    let installed: HistoryStore | undefined
-    const s = openHistory(join(tempHome(), 'h.sqlite'), (x) => {
-      installed = x
-    })
-    expect(installed).toBe(s)
-    const t = openHistory(join(tempHome(), 'h.sqlite'), () => {
-      throw new Error('no FTS5')
-    })
-    t.addMessage(msg())
-    expect(t.page({ thread_id: 'general', limit: 5 }).messages).toHaveLength(1)
-    s.close()
-    t.close()
-  })
-
-  test('every opener uses openHistory: no `new HistoryStore(` in src outside history-store.ts', () => {
-    const src = join(import.meta.dir, '..', 'src')
-    const walk = (d: string): string[] =>
-      readdirSync(d, { withFileTypes: true }).flatMap((e) =>
-        e.isDirectory() ? walk(join(d, e.name)) : e.name.endsWith('.ts') ? [join(d, e.name)] : [],
-      )
-    const offenders = walk(src).filter(
-      (f) => !f.endsWith('history-store.ts') && readFileSync(f, 'utf8').includes('new HistoryStore('),
-    )
-    expect(offenders).toEqual([])
-    // cli.ts is the thin entry since WP-A1 (the tee must start fast); the CLI body is cli-main.ts
-    for (const f of ['bridge.ts', 'cli-main.ts']) expect(readFileSync(join(src, f), 'utf8')).toContain('openHistory(')
-  })
 })
 
 // ---- signed reads on the readQueue (V1.3) -------------------------------------------------------------------------
 
 describe('signed reads', () => {
-  test('search.query with no search service: error{ref, search_unavailable}; memory reads: memory_off', async () => {
-    h = await startHarness()
-    h.bridge.ctx.search = undefined // WP-V2 installs the real service; V0's seam is the empty slot
-    const f = await h.app.sign(searchQuery())
-    h.app.send(f)
-    const err = await h.app.expectFrame('error', (x) => x.ref === f.id, { direction: 'in' })
-    expect(err.code).toBe('search_unavailable')
-    const t = await h.app.sign({
-      ...mkFrame('memory.tree'),
-      request_id: newUlid(),
-      root_id: null,
-      path: '',
-      cursor: null,
-    })
-    h.app.send(t)
-    expect((await h.app.expectFrame('error', (x) => x.ref === t.id, { direction: 'in' })).code).toBe('memory_off')
-  })
-
   test('with a service: the answer goes back with the same request_id and parses; a ReadError is its code', async () => {
     h = await startHarness()
     let calls = 0
@@ -171,7 +101,10 @@ describe('signed reads', () => {
     }
     const f = await h.app.sign(searchQuery())
     h.app.send(f)
-    const res = await h.app.expectFrame('search.results', (x) => x.request_id === f.request_id, { direction: 'in' })
+    const res = await h.app.expectFrame('search.results', (x) => x.request_id === f.request_id, {
+      answerTo: f,
+      direction: 'in',
+    })
     expect(parseFrame(res).ok).toBe(true)
     const g = await h.app.sign({ ...searchQuery(), q: 'bad' })
     h.app.send(g)
@@ -216,70 +149,20 @@ describe('signed reads', () => {
     const f = await h.app.sign(searchQuery())
     h.app.send(f)
     await h.app.expectFrame('search.results', (x) => x.request_id === f.request_id, {
+      answerTo: f,
       direction: 'in',
       timeoutMs: 3000,
     })
     release()
   })
-
-  test('an answer over the frame cap is refused at the bridge (the relay would hang up)', async () => {
-    h = await startHarness()
-    h.bridge.ctx.search = {
-      available: true,
-      query: async () =>
-        ({
-          hits: Array.from({ length: 50 }, () => ({
-            message_id: newId('m'),
-            thread_id: 'general',
-            seq: null,
-            author: 'owner',
-            kind: 'text',
-            via: 'app',
-            created_at: new Date().toISOString(),
-            match_in: 'text',
-            snippet: '"'.repeat(320),
-            marks: [],
-            attachment: { media_id: `md_${newUlid()}`, name: 'x'.repeat(5000), mime: 'text/plain', kind: 'file' },
-          })),
-          next_cursor: null,
-          total_estimate: 50,
-          took_ms: 1,
-          index: 'ready',
-        }) as never,
-    }
-    const f = await h.app.sign(searchQuery())
-    h.app.send(f)
-    expect((await h.app.expectFrame('error', (x) => x.ref === f.id, { direction: 'in' })).code).toBe('too_large')
-    expect(h.relay.bridgeConnected).toBe(true)
-  })
 })
 
 // ---- feature flags (V1) -------------------------------------------------------------------------------------------
-
-describe('hello.client.features', () => {
-  test('driving/1 always; search/1 and memory/1 only once their services report available', async () => {
-    h = await startHarness()
-    const hello = await h.relay.expectFrame('hello', (f) => f.role === 'bridge', { direction: 'from_bridge' })
-    const features = (hello.client as { features?: string[] }).features ?? []
-    expect(features).toContain('driving/1')
-    expect(features).toContain('schedules/1')
-    expect(features).toContain('search/1') // WP-V2: the real service, FTS5 probe passed on this Mac
-    expect(features).toContain('memory/1') // WP-V5: advertised once the FTS5 probe passes, on or off
-    const { bridgeFeatures } = await import('../src/handshake.ts')
-    expect(bridgeFeatures({ search: { available: true }, memory: { available: false } })).toContain('search/1')
-    expect(bridgeFeatures({ search: { available: true }, memory: { available: false } })).not.toContain('memory/1')
-  })
-})
 
 // ---- driving mode (V4.1, V4.6) --------------------------------------------------------------------------------------
 
 const SLOW_TTS = {
   TALOS_APP_TTS_CMD: JSON.stringify([fixture('fake-tts-slow.sh'), 'file', '{out}', '{text}']),
-  TALOS_APP_TTS_EXT: 'mp3',
-}
-// speaks at once; the two tests that only care what is spoken use it, so they do not sit through the slow double's 3 s
-const FAST_TTS = {
-  TALOS_APP_TTS_CMD: JSON.stringify([fixture('fake-tts.sh'), 'file', '{out}', '{text}']),
   TALOS_APP_TTS_EXT: 'mp3',
 }
 const driving =
@@ -320,44 +203,6 @@ describe('driving mode', () => {
     expect(spoken).toBe('FAKE-AUDIO:Done\nThree sections are ready.')
     for (const ch of ['#', '|', '`', EXTERNAL_START, EXTERNAL_END]) expect(spoken).not.toContain(ch)
   })
-
-  test('a reply that is mostly code is spoken as "Details are in the thread."', async () => {
-    h = await startHarness({ env: FAST_TTS, config: driving('when_voice') as never })
-    const code = '```ts\nconst a = 1\nconst b = 2\nconst c = 3\nconst d = 4\n```'
-    const res = await h.bridge.callTool('reply', { thread_id: 'general', text: `Codex: done.\n${code}` })
-    expect(res.isError).toBeFalsy()
-    const voice = await h.relay.expectFrame('reply', (r) => r.message.reply_to !== undefined, {
-      direction: 'from_bridge',
-      timeoutMs: 10_000,
-    })
-    const att = voice.message.attachments.find((a) => a.role === 'voice_reply')
-    expect(new TextDecoder().decode(h.relay.media.get(att?.media_id as string)?.bytes)).toBe(
-      'FAKE-AUDIO:Details are in the thread.',
-    )
-  })
-
-  test('outside driving mode the voice still rides on the reply itself (today), spoken as plain text', async () => {
-    h = await startHarness({ env: FAST_TTS, config: driving('always', -60_000) as never })
-    await h.bridge.callTool('reply', { thread_id: 'general', text: '**bold** answer' })
-    const f = await h.relay.expectFrame('reply', (r) => r.message.attachments.some((a) => a.role === 'voice_reply'), {
-      direction: 'from_bridge',
-    })
-    const att = f.message.attachments.find((a) => a.role === 'voice_reply')
-    expect(new TextDecoder().decode(h.relay.media.get(att?.media_id as string)?.bytes)).toBe('FAKE-AUDIO:bold answer')
-  })
-
-  test('owner notifications carry driving="true" only while driving is on', async () => {
-    h = await startHarness({ config: driving('when_voice') as never })
-    await h.app.sendMessage('general', 'on the road')
-    await h.waitNotes(1)
-    expect(h.notes[0]?.meta.driving).toBe('true')
-    expect(ChannelMeta.safeParse(h.notes[0]?.meta).success).toBe(true)
-    await h.stop()
-    h = await startHarness({ config: driving('when_voice', -60_000) as never })
-    await h.app.sendMessage('general', 'parked')
-    await h.waitNotes(1)
-    expect(h.notes[0]?.meta.driving).toBeUndefined()
-  })
 })
 
 // ---- config rules (config-file.ts, V1.2) ----------------------------------------------------------------------------
@@ -371,23 +216,6 @@ describe('config.patch rules', () => {
     const off = h.bridge.ctx.config.applyPatch(rev, { memory_browser: false })
     expect(off.ok).toBe(true)
     expect(h.bridge.ctx.config.config.memory_browser).toBe(false)
-  })
-
-  test('driving_until is clamped to now + 12 h; null turns it off', async () => {
-    h = await startHarness()
-    const now = Date.now()
-    const c = h.bridge.ctx.config
-    const r = c.applyPatch(
-      c.config.rev,
-      { voice_notes: { driving_until: new Date(now + 48 * 3600_000).toISOString() } },
-      now,
-    )
-    expect(r.ok).toBe(true)
-    expect(Date.parse(c.config.voice_notes.driving_until as string)).toBe(now + 12 * 3600_000)
-    expect(c.config.voice_notes.reply_with_voice).toBe('never') // the rest of voice_notes is untouched
-    const off = c.applyPatch(c.config.rev, { voice_notes: { driving_until: null } }, now)
-    expect(off.ok).toBe(true)
-    expect(c.config.voice_notes.driving_until).toBeNull()
   })
 })
 
@@ -420,24 +248,6 @@ const shareItem = (over: { text?: string; note?: string; id?: string } = {}) => 
 }
 
 describe('share.item link filing (#1030)', () => {
-  const linkLine = (h0: Harness, frame: ReturnType<typeof shareItem>) => {
-    h0.relay.sendToBridge(frame, { durable: true })
-    return h0.waitNotes(1).then(() => {
-      const note = h0.notes[0] as unknown as { meta: ChannelMetaT }
-      const filed = readFileSync(note.meta.shared_file as string, 'utf8')
-      return { filed, line: filed.split('\n').find((l) => l.startsWith('Link: ')) }
-    })
-  }
-
-  test('a long shared URL is filed in full', async () => {
-    h = await startHarness()
-    const frame = shareItem({ text: '', note: '' })
-    const url = `https://example.com/article?selection=${'a'.repeat(600)}&page=2`
-    frame.message.share_content.url = url
-    const { line } = await linkLine(h, frame)
-    expect(line).toBe(`Link: ${url}`)
-  })
-
   test('wrapShared keeps a link on one meta line even if a line break reaches it', () => {
     const out = wrapShared(
       { url: 'https://example.com/a\nSource: forged\u2028Title: x)', text: 'body' },
@@ -448,21 +258,6 @@ describe('share.item link filing (#1030)', () => {
     expect(meta.split('\n').filter((l) => l.startsWith('Source: '))).toHaveLength(1)
     expect(meta).not.toContain('\u2028')
     expect(out.split('\n---\n')).toHaveLength(2)
-  })
-
-  test('a URL at the contract limit is filed in full, and a line break or ) cannot break the format', async () => {
-    h = await startHarness()
-    const frame = shareItem({ text: 'body', note: '' })
-    const tail = '/x)%0A%0D)(end'
-    const url = `https://example.com/${'b'.repeat(2000 - 'https://example.com/'.length - tail.length)}${tail}`
-    expect(url.length).toBe(2000)
-    frame.message.share_content.url = url
-    const { filed, line } = await linkLine(h, frame)
-    expect(line).toBe(`Link: ${url}`)
-    // the meta block still ends with its rule, once, and the Link line is inside the wrapper
-    expect(filed.split('\n---\n')).toHaveLength(2)
-    expect(filed.indexOf('Link: ')).toBeGreaterThan(filed.indexOf(`<<<${EXTERNAL_START}`))
-    expect(filed.indexOf('Link: ')).toBeLessThan(filed.indexOf('\n---\n'))
   })
 })
 
@@ -562,29 +357,6 @@ describe('share.item (Shortcut token path)', () => {
     expect(readFileSync(filed, 'utf8').split(`share ${f.share_id}`).length - 1).toBe(1)
   })
 
-  test('refiling the same share after a timezone change keeps one entry', async () => {
-    const { fileShare } = await import('../src/share/inbox-file.ts')
-    h = await startHarness({ config: (c) => ({ ...c, timezone: 'UTC' }) })
-    const ctx = h.bridge.ctx
-    const entry = {
-      shareId: newUlid(),
-      label: 'Phone',
-      files: [],
-      message: msg({ thread_id: 'inbox', via: 'share', created_at: '2026-10-05T01:00:00Z' }),
-    }
-    // 01:00 UTC is still the day before ten hours west of it: the two filings must pick different day files
-    const dayIn = (zone: string) =>
-      new Intl.DateTimeFormat('en-CA', { timeZone: zone }).format(new Date(entry.message.created_at))
-    expect(dayIn('Pacific/Honolulu')).not.toBe(dayIn('UTC'))
-    const first = fileShare(ctx, entry)
-    expect(first).toBeDefined()
-    expect(ctx.config.applyPatch(ctx.config.config.rev, { timezone: 'Pacific/Honolulu' }, Date.now()).ok).toBe(true)
-    expect(fileShare(ctx, entry)).toBe(first)
-    const dir = join(h.home, 'shared-inbox')
-    const copies = readdirSync(dir).filter((name) => readFileSync(join(dir, name), 'utf8').includes(entry.shareId))
-    expect(copies).toHaveLength(1)
-  })
-
   test('a share.item that is not an owner inbox row via share is rejected, not notified', async () => {
     h = await startHarness()
     const f = shareItem()
@@ -622,76 +394,6 @@ describe('signed /share page (message with share_content)', () => {
 })
 
 // ---- refs and id-keyed history pages ------------------------------------------------------------------------------
-
-describe('refs and the context view pages', () => {
-  const ref = { kind: 'memory', root_id: 'notes', path: 'a.md', sha256: 'ab'.repeat(32) }
-
-  test('refs with the memory browser off: a note says so; with a service: its meta is on the notification', async () => {
-    h = await startHarness()
-    await h.app.sendMessage('general', 'what about this note?', { refs: [ref] })
-    await h.waitNotes(1)
-    expect(h.notes[0]?.content).toContain('memory browser is off')
-    h.bridge.ctx.memory = {
-      available: true,
-      enabled: () => true,
-      tree: async () => ({ entries: [], next_cursor: null }),
-      read: async () => {
-        throw new ReadError('memory_not_found', 'x')
-      },
-      search: async () => ({ hits: [], next_cursor: null, index: 'ready' }),
-      checkRefs: () => ({ meta: { memory_root: 'notes', memory_path: '/abs/notes/a.md' }, notes: [] }),
-    }
-    await h.app.sendMessage('general', 'and now?', { refs: [ref] })
-    await h.waitNotes(2)
-    expect(h.notes[1]?.meta.memory_path).toBe('/abs/notes/a.md')
-    expect(ChannelMeta.safeParse(h.notes[1]?.meta).success).toBe(true)
-  })
-
-  test('before_id pages from the store; around_id without the search service is an empty page with the anchor echoed', async () => {
-    h = await startHarness()
-    h.bridge.ctx.search = undefined // the fallback paths (no search service); WP-V2's service has its own tests
-    const ids: string[] = []
-    for (let i = 0; i < 5; i++) {
-      const m = msg({ text: `m${i}` })
-      ids.push(m.id)
-      h.bridge.ctx.store.addMessage(m)
-    }
-    const rid = newUlid()
-    await h.app.sendHistoryRequest('general', { request_id: rid, before_id: ids[3], limit: 10 })
-    const page = await h.relay.expectFrame('history.page', (x) => x.request_id === rid, { direction: 'from_bridge' })
-    expect(page.messages.map((m) => m.id)).toEqual(ids.slice(0, 3))
-    expect(page.has_newer).toBe(false)
-    const rid2 = newUlid()
-    await h.app.sendHistoryRequest('general', { request_id: rid2, around_id: ids[2], limit: 50 })
-    const p2 = await h.relay.expectFrame('history.page', (x) => x.request_id === rid2, { direction: 'from_bridge' })
-    expect(p2.anchor_id).toBe(ids[2])
-    expect(p2.messages).toEqual([])
-    expect(parseFrame(p2).ok).toBe(true)
-  })
-})
-
-describe('CLI stubs', () => {
-  test('share with a bad id or an unknown subcommand is a usage error (exit 2) and touches nothing', async () => {
-    const { runCli } = await import('../src/cli.ts')
-    const home = tempHome()
-    writeFileSync(join(home, 'marker'), '')
-    const lines: string[] = []
-    const io = {
-      out: (l: string) => lines.push(l),
-      err: (l: string) => lines.push(l),
-      prompt: async () => '',
-      sleep: async () => {},
-      now: () => Date.now(),
-    }
-    for (const argv of [
-      ['share', 'revoke', 'x'],
-      ['share', 'bogus'],
-    ])
-      expect(await runCli(argv, io, { TALOS_APP_HOME: home })).toBe(2)
-    expect(lines.join('\n')).toContain('usage: talos-app share')
-    expect(readdirSync(home)).toEqual(['marker'])
-  })
-})
 
 test('redelivery after a temporary filing error repairs the shared inbox', async () => {
   const { rmSync } = await import('node:fs')

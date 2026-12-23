@@ -14,6 +14,10 @@ export const ADD_TOOL_TEXT = {
   rowValue: 'Value',
   clientId: 'Sign-in client id',
   clientSecret: 'Sign-in client secret',
+  clientSecretHint:
+    'This tool signs in with a client id, which is copied from Claude. It may also need a client secret, which Talos never reads from Claude. Type it here. Leave this empty if the tool has none, or if you already gave it to Claude on this Mac.',
+  clientSecretChars: 'The client secret has a line break or another character that cannot be sent. Type it again.',
+  clientSecretLong: 'That client secret is too long. Check that you copied only the secret.',
   add: 'Add',
   adding: 'Adding…',
   added: (name: string) => `Added ${name}.`,

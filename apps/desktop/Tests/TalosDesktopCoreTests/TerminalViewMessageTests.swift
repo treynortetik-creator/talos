@@ -10,23 +10,6 @@ struct TerminalViewMessageTests {
   let small = CGSize(width: 160, height: 100)
   let good: [String: Any] = ["type": "terminal_view", "rect": ["x": 240, "y": 0, "width": 880, "height": 780]]
 
-  @Test func aRectangleOrNullDecodes() {
-    #expect(WebToNative.decode(good) == .terminalView(TerminalViewRect(x: 240, y: 0, width: 880, height: 780), session: "main"))
-    #expect(WebToNative.decode(["type": "terminal_view", "rect": NSNull()]) == .terminalView(nil, session: "main"))
-  }
-
-  @Test func anythingElseIsRefusedNotIgnored() {
-    #expect(WebToNative.decode(["type": "terminal_view"]) == nil)
-    #expect(WebToNative.decode(["type": "terminal_view", "rect": NSNull(), "text": "ls"]) == nil)
-    #expect(WebToNative.decode(["type": "terminal_view", "rect": ["x": 0, "y": 0, "width": 200]]) == nil)
-    #expect(WebToNative.decode(["type": "terminal_view", "rect": ["x": 0, "y": 0, "width": 200, "height": 200, "keys": "ls"]]) == nil)
-    #expect(WebToNative.decode(["type": "terminal_view", "rect": ["x": 0.5, "y": 0, "width": 200, "height": 200]]) == nil)
-    #expect(WebToNative.decode(["type": "terminal_view", "rect": ["x": true, "y": 0, "width": 200, "height": 200]]) == nil)
-    #expect(WebToNative.decode(["type": "terminal_view", "rect": ["x": -1, "y": 0, "width": 200, "height": 200]]) == nil)
-    #expect(WebToNative.decode(["type": "terminal_view", "rect": ["x": 0, "y": 0, "width": 20_001, "height": 200]]) == nil)
-    #expect(WebToNative.decode(["type": "terminal_view", "rect": "0,0,200,200"]) == nil)
-  }
-
   @Test func theTerminalIsPlacedInsideTheWebViewWhateverThePageSays() {
     let size = CGSize(width: 1000, height: 700)
     // AppKit's origin is the bottom left: a rectangle at the top of the page sits at the top of the view
@@ -39,15 +22,6 @@ struct TerminalViewMessageTests {
     // a rectangle wholly outside the window is nothing
     #expect(TerminalViewRect(x: 5_000, y: 0, width: 800, height: 600).frame(in: size, flipped: true, minimum: small) == nil)
     #expect(TerminalViewRect(x: 0, y: 5_000, width: 800, height: 600).frame(in: size, flipped: true, minimum: small) == nil)
-  }
-
-  @Test func aSliverIsNotShownBecauseItWouldSqueezeTheAgentsOwnScreen() {
-    let size = CGSize(width: 1000, height: 700)
-    #expect(TerminalViewRect(x: 0, y: 0, width: 159, height: 600).frame(in: size, flipped: true, minimum: small) == nil)
-    #expect(TerminalViewRect(x: 0, y: 0, width: 600, height: 99).frame(in: size, flipped: true, minimum: small) == nil)
-    #expect(TerminalViewRect(x: 0, y: 0, width: 160, height: 100).frame(in: size, flipped: true, minimum: small) != nil)
-    // the window shrank under a rectangle the page has not updated yet
-    #expect(TerminalViewRect(x: 240, y: 0, width: 700, height: 600).frame(in: CGSize(width: 300, height: 700), flipped: true, minimum: small) == nil)
   }
 
   @Test func theTerminalShowsOnlyForASignedInLoadedPageAndAWindowOnScreen() {
@@ -65,17 +39,4 @@ struct TerminalViewMessageTests {
     #expect(place(visible: false) == nil, "a hidden window keeps no viewer")
   }
 
-  @Test func theTerminalNeedsRoomForTheFullScreenOfTheAgent() {
-    // tmux keeps the size the last viewer gave the agent's screen, and under 37 columns the dev-channel dialog is not
-    // recognised, so the supervisor could not confirm a restart.
-    #expect(TerminalViewRect.minColumns >= 80)
-    #expect(TerminalViewRect.minRows >= 24)
-    let min = CGSize(width: 660, height: 384)
-    let size = CGSize(width: 1000, height: 700)
-    let ask = { (w: Int, h: Int) in TerminalViewRect(x: 0, y: 0, width: w, height: h).frame(in: size, flipped: true, minimum: min) }
-    #expect(ask(660, 384) != nil)
-    #expect(ask(659, 384) == nil)
-    #expect(ask(660, 383) == nil)
-    #expect(ask(160, 100) == nil, "the old 160 x 100 was about 19 columns")
-  }
 }

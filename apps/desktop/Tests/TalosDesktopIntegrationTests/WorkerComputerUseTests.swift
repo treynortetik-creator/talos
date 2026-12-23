@@ -78,14 +78,4 @@ struct WorkerComputerUseTests {
     #expect(!gone(r))
   }
 
-  @Test func anEscapeThatDoesNotTakeIsNeverRepeated() throws {
-    let (r, keys, _, trigger, _) = try make(sticky: true)
-    defer { r.teardown(); keys.remove(); unlink(trigger) }
-    show(trigger)
-    #expect(r.wait(15) { dialogKeys(keys) == ["ESC"] }, "keys: \(keys.keys)")
-    usleep(3_000_000)
-    #expect(dialogKeys(keys) == ["ESC"], "one key for one appearance: \(keys.keys)")
-    #expect(r.mgr.needsYou()["trip"] == "computer-use permissions")
-    #expect((r.rawEntry()?["needs_you"] as? [String: Any])?["kind"] as? String == "computer-use permissions")
-  }
 }

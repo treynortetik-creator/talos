@@ -2,7 +2,8 @@
 // into an SVG <foreignObject>, which the browser draws onto a canvas. No library (none is a dependency). Limits, all on purpose:
 //  - A picture, video, frame or canvas that came from another origin is NOT drawn (a grey box stands in): drawing it would taint
 //    the canvas and make the whole capture fail, and it would also pull another site's pixels into a report.
-//  - Fonts are not embedded, so text may look slightly different. Pseudo-elements (::before, ::after) are left out.
+//  - The page's own fonts go along (loadedFonts); one that cannot be read in time is left out, and its text falls back to another.
+//  - Pseudo-elements (::before, ::after) are left out.
 //  - It shows the page as it is now, scrolled panes included, but not a native window frame.
 // A capture that fails for any reason gives a plain "no screenshot" canvas, so the report can still be written and sent.
 import { type Mark, type PictureBlob, render } from './ink.ts'
@@ -16,7 +17,13 @@ const IMAGE_MAX_BYTES = 5 * 1024 * 1024
 const PLACEHOLDER_TOKEN = '--surface-2'
 
 /** `ok`: a real picture. `unsupported`: this browser cannot read back a drawn page (WebKit), so none was attempted. */
-export type Capture = { canvas: HTMLCanvasElement; ok: boolean; skipped: number; unsupported?: boolean }
+export type Capture = {
+  canvas: HTMLCanvasElement
+  ok: boolean
+  skipped: number
+  unsupported?: boolean
+  noChat?: boolean
+}
 
 /**
  * The longest stretch of copying between pauses, in ms of the page's own clock, so the open sheet keeps answering taps while a
@@ -67,6 +74,70 @@ async function toDataUrl(url: string): Promise<string | null> {
   } catch {
     return null
   }
+}
+
+/** How long the picture waits for the page's fonts, in ms. They are already on this device, so this is only for one that hangs. */
+const FONTS_LIMIT_MS = 2000
+
+/** A font's name, weights, style and letters as one key, however the browser writes them ("U+0000-00FF" is also "U+0-FF"). */
+const fontKey = (family: string, weight: string, style: string, range: string): string =>
+  [family.replace(/["']/g, ''), weight || 'normal', style || 'normal', range.replace(/(\+|-)0+(?=[\da-f])/gi, '$1')]
+    .join('|')
+    .replace(/\s+/g, '')
+    .toLowerCase()
+
+/** Every @font-face rule of the page with the address its file is relative to, those inside layers and media blocks included. */
+function fontRules(): Array<{ style: CSSStyleDeclaration; base: string }> {
+  const found: Array<{ style: CSSStyleDeclaration; base: string }> = []
+  const walk = (rules: CSSRuleList, base: string) => {
+    for (const rule of Array.from(rules)) {
+      if (rule instanceof CSSFontFaceRule) found.push({ style: rule.style, base })
+      else if ('cssRules' in rule) walk(rule.cssRules as CSSRuleList, base)
+    }
+  }
+  for (const sheet of Array.from(document.styleSheets)) {
+    try {
+      walk(sheet.cssRules, sheet.href ?? location.href)
+    } catch {
+      // another site's style sheet cannot be read
+    }
+  }
+  return found
+}
+
+/**
+ * The fonts the page has loaded, as @font-face rules holding the files themselves: a picture made from an SVG fetches nothing
+ * and does not see the page's fonts. Without them the text fell back to another font inside boxes copied at the size the real
+ * one had needed, so headings changed font and paragraphs ran over each other (UI audit, 2026-12-21).
+ */
+async function loadedFonts(): Promise<string> {
+  const loaded = new Set<string>()
+  for (const f of document.fonts ?? [])
+    if (f.status === 'loaded') loaded.add(fontKey(f.family, f.weight, f.style, f.unicodeRange))
+  if (loaded.size === 0) return ''
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const late = new Promise<null>((r) => {
+    timer = setTimeout(() => r(null), FONTS_LIMIT_MS)
+  })
+  const faces = await Promise.all(
+    fontRules().map(async ({ style, base }) => {
+      const get = (name: string) => style.getPropertyValue(name)
+      const range = get('unicode-range')
+      if (!loaded.has(fontKey(get('font-family'), get('font-weight'), get('font-style'), range || 'U+0-10FFFF')))
+        return ''
+      const file = /url\(\s*(?:"([^"]*)"|'([^']*)'|([^)\s]*))\s*\)/.exec(get('src'))
+      const url = file?.[1] ?? file?.[2] ?? file?.[3]
+      if (!url || !sameOrigin(url, base)) return ''
+      const data = await Promise.race([toDataUrl(new URL(url, base).href), late])
+      if (!data) return ''
+      const rest = ['font-family', 'font-weight', 'font-style', 'unicode-range']
+        .map((name) => (get(name) ? `${name}:${get(name)};` : ''))
+        .join('')
+      return `@font-face{${rest}src:url("${data}");}`
+    }),
+  )
+  clearTimeout(timer)
+  return faces.join('')
 }
 
 function copyStyle(src: Element, dst: HTMLElement | SVGElement) {
@@ -294,7 +365,7 @@ export async function capturePage(root: HTMLElement = document.body, signal?: Ab
     const rootStyle = getComputedStyle(document.documentElement)
     const token = rootStyle.getPropertyValue(PLACEHOLDER_TOKEN).trim() || 'gray'
     const ctx: CopyCtx = { count: 0, skipped: 0, token, sliceAt: performance.now(), signal }
-    const copy = await copyNode(root, ctx)
+    const [copy, fonts] = await Promise.all([copyNode(root, ctx), loadedFonts().catch(() => '')]) // no fonts still leaves a picture
     given()
     if (!(copy instanceof HTMLElement)) throw new Error('nothing to draw')
     const pos = root.getBoundingClientRect()
@@ -306,6 +377,11 @@ export async function capturePage(root: HTMLElement = document.body, signal?: Ab
     copy.style.setProperty('height', `${pos.height}px`)
     const wrap = document.createElement('div')
     wrap.style.cssText = `position:relative;width:${width}px;height:${height}px;overflow:hidden;background:${rootStyle.getPropertyValue('--bg').trim() || 'white'};`
+    if (fonts) {
+      const style = document.createElement('style')
+      style.textContent = fonts
+      wrap.appendChild(style)
+    }
     wrap.appendChild(copy)
     wrap.setAttribute('xmlns', 'http://www.w3.org/1999/xhtml')
     const xml = new XMLSerializer().serializeToString(wrap)

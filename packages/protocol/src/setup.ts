@@ -35,6 +35,8 @@ export const SetupSpec = z.object({
   connect: z.array(SetupStep),
   test_hint: z.string(),
   poll: z.object({ every_s: z.number() }).optional(),
+  // set when Talos no longer offers it: not in the wizard, and the line an existing connection's page shows
+  retired: z.string().max(400).optional(),
 })
 
 export type SetupSpecT = z.infer<typeof SetupSpec>

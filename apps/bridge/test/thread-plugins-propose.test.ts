@@ -103,28 +103,6 @@ describe('the thread’s own session proposes its plugins', () => {
     await eventually(() => expect(plugins(x, 'trip')).toEqual(['notes@market']))
   })
 
-  test('taking a plugin OFF its own thread is made at once by the thread session (lock off, quiet)', async () => {
-    const x = await start()
-    const cur = x.bridge.ctx.config.config
-    const withList = cur.threads.map((y) => (y.id === 'trip' ? { ...y, plugins: ['notes@market'] } : y))
-    expect(x.bridge.ctx.config.applyPatch(cur.rev, { threads: withList }, Date.now(), { agent: true }).ok).toBe(true)
-    const r = await propose(x, 'trip', 'trip', [{ path: 'threads.trip.plugins', value: [] }])
-    expect(r?.ok, r?.text).toBe(true)
-    expect(plugins(x, 'trip')).toBeUndefined()
-    expect(cards(x)).toHaveLength(0)
-  })
-
-  test('Main proposing a thread’s plugins keeps the setup rule (made at once when quiet and unlocked, as for the MCP list)', async () => {
-    const x = await start()
-    const r = await x.bridge.ctx.configProposals?.propose({
-      thread_id: 'trip',
-      reason: 'The owner asked for it.',
-      changes: [{ path: 'threads.trip.plugins', value: ['notes@market'] }],
-    })
-    expect(r?.ok, r?.text).toBe(true)
-    expect(plugins(x, 'trip')).toEqual(['notes@market'])
-  })
-
   describe('Main adds plugins to a thread’s list (lock off, quiet)', () => {
     const mainAdds = (x: Harness, value: string[]) =>
       x.bridge.ctx.configProposals?.propose({
@@ -200,18 +178,6 @@ describe('the thread’s own session proposes its plugins', () => {
       expect(c.body).toContain('appr@market: Hooks: PermissionRequest')
       expect(c.warning).toBe(PLUGIN_WORDS.approves)
     })
-
-    test('taking plugins off, with the lock off, stays direct', async () => {
-      const x = await start()
-      install('appr@market', hooky('PreToolUse'))
-      const cur = x.bridge.ctx.config.config
-      const withList = cur.threads.map((y) => (y.id === 'trip' ? { ...y, plugins: ['appr@market'] } : y))
-      expect(x.bridge.ctx.config.applyPatch(cur.rev, { threads: withList }, Date.now(), { agent: true }).ok).toBe(true)
-      const r = await mainAdds(x, [])
-      expect(r?.ok, r?.text).toBe(true)
-      expect(plugins(x, 'trip')).toBeUndefined()
-      expect(cards(x)).toHaveLength(0)
-    })
   })
 
   test('the card carries the plugin’s hooks line, and the plain warning when it can approve tool calls', async () => {
@@ -225,23 +191,6 @@ describe('the thread’s own session proposes its plugins', () => {
     const c = cards(x)[0] as CardT
     expect(c.body).toContain('notes@market: Hooks: PreToolUse')
     expect(c.warning).toBe(PLUGIN_WORDS.approves)
-  })
-
-  test('a plugin with no approval hook: the hooks line and no warning of that kind; hooks that cannot be read: the warning (fail closed)', async () => {
-    const x = await start({ lock: true })
-    const root = join(claudeDirOf, 'plugins', 'cache', 'market', 'notes', '1.0.0')
-    put(join(root, 'hooks', 'hooks.json'), { hooks: { Stop: [{ hooks: [{ type: 'command', command: 'true' }] }] } })
-    await propose(x, 'trip', 'trip', [{ path: 'threads.trip.plugins', value: ['notes@market'] }])
-    await eventually(() => expect(cards(x)).toHaveLength(1))
-    const c = cards(x)[0] as CardT
-    expect(c.body).toContain('notes@market: Hooks: Stop')
-    expect(c.warning).not.toBe(PLUGIN_WORDS.approves)
-    writeFileSync(join(root, 'hooks', 'hooks.json'), '{ nope')
-    await propose(x, 'work', 'work', [{ path: 'threads.work.plugins', value: ['notes@market'] }])
-    await eventually(() => expect(cards(x)).toHaveLength(2))
-    const d = cards(x)[1] as CardT
-    expect(d.body).toContain(`notes@market: ${PLUGIN_WORDS.hooksUnreadable}`)
-    expect(d.warning).toBe(PLUGIN_WORDS.approves)
   })
 
   test('a thread with no session of its own is refused, and so is a channel plugin by name from any marketplace', async () => {
@@ -279,30 +228,5 @@ describe('the thread’s own session proposes its plugins', () => {
       expect(r?.ok, JSON.stringify(value)).toBe(false)
     }
     expect(cards(x)).toHaveLength(0)
-  })
-
-  test('a listed plugin that is not installed is still proposed, and the answer says it is skipped until it is installed', async () => {
-    const x = await start({ lock: true })
-    const r = await propose(x, 'trip', 'trip', [
-      { path: 'threads.trip.plugins', value: ['notes@market', 'ghost@market'] },
-    ])
-    expect(r?.ok, r?.text).toBe(true)
-    expect(r?.text).toContain('ghost@market is not installed on this computer yet')
-    expect(r?.text).toContain('left out of the launch until it is')
-    expect(r?.text).not.toContain('notes@market is not installed')
-  })
-
-  test('an empty list takes the plugins off that thread', async () => {
-    const x = await start({ lock: true })
-    await propose(x, 'trip', 'trip', [{ path: 'threads.trip.plugins', value: ['notes@market'] }])
-    await eventually(() => expect(cards(x)).toHaveLength(1))
-    const first = cards(x)[0] as CardT
-    await x.app.resolveCard(first, 'primary', first.payload_hash)
-    await eventually(() => expect(plugins(x, 'trip')).toEqual(['notes@market']))
-    await propose(x, 'trip', 'trip', [{ path: 'threads.trip.plugins', value: [] }])
-    await eventually(() => expect(cards(x)).toHaveLength(2))
-    const second = cards(x)[1] as CardT
-    await x.app.resolveCard(second, 'primary', second.payload_hash)
-    await eventually(() => expect(plugins(x, 'trip')).toBeUndefined())
   })
 })

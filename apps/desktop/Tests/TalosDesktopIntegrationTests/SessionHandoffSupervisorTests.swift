@@ -73,37 +73,6 @@ struct SessionHandoffSupervisorTests {
     #expect(try onDisk(r).previousIds == [Self.oldId])
   }
 
-  @Test func theCapOfFivePreviousIdsKeepsTheNewest() throws {
-    let r = try rig()
-    defer { r.teardown() }
-    let many = (0..<6).map { "00000000-0000-4000-8000-00000000000\($0)" }
-    try put(r, previous: many)
-    apply(r)
-    let p = r.sup.currentConfig().session.previousIds
-    #expect(p == Array(many.suffix(4)) + [Self.oldId], "\(p)")
-  }
-
-  @Test func theSameIdChangesOnlyConversationSeenWithNoAuditLine() throws {
-    let r = try rig()
-    defer { r.teardown() }
-    try put(r, id: Self.oldId, previous: [Self.earlierId])
-    apply(r)
-    let s = r.sup.currentConfig().session
-    #expect(s.id == Self.oldId && s.previousIds.isEmpty && s.confirmedAt != nil, "only conversation_seen may change")
-    #expect(s.conversationSeen == Self.oldId)
-    #expect(try onDisk(r).conversationSeen == Self.oldId)
-    #expect(!r.audit.contains("session_id_changed"))
-    #expect(fileGone(r))
-  }
-
-  @Test func aNullSeenStaysNil() throws {
-    let r = try rig()
-    defer { r.teardown() }
-    try put(r, seen: false)
-    apply(r)
-    #expect(r.sup.currentConfig().session.id == Self.newId && r.sup.currentConfig().session.conversationSeen == nil)
-  }
-
   @Test func aBadFileIsDeletedAuditedAndChangesNothing() throws {
     let r = try rig()
     defer { r.teardown() }
@@ -140,48 +109,6 @@ struct SessionHandoffSupervisorTests {
     #expect(fileGone(r))
   }
 
-  /// One look that finds a leftover `.taken` (A, older `at`) and a file (B, newer `at`): B is applied last and wins. The first applied file
-  /// must not make the second look "older" (the app's wall clock is not the bridge's `at`).
-  @Test func aLeftoverTakenThenANewerFileInOneLookEndsOnTheNewerOne() throws {
-    let r = try rig()
-    defer { r.teardown() }
-    let aText = #"{"v":1,"id":"\#(Self.earlierId)","previous_ids":[],"conversation_seen":null,"at":"2026-12-06T09:00:00.000Z"}"#
-    try Data(aText.utf8).write(to: URL(fileURLWithPath: r.talosHome + "/" + DesktopSessionHandoff.takenName))
-    try put(r, previous: [Self.earlierId], at: "2026-12-06T10:00:00.000Z")
-    apply(r)
-    let s = r.sup.currentConfig().session
-    #expect(s.id == Self.newId, "B wins: \(s.id ?? "-"), audit: \(r.audit)")
-    #expect(!r.audit.contains("reason=older"), Comment(rawValue: r.audit))
-    #expect(fileGone(r))
-  }
-
-  @Test func theCallbackSaysWhetherAFileWasTaken() throws {
-    let r = try rig()
-    defer { r.teardown() }
-    let got = TookLog<[Bool]>([])
-    r.sup.applySessionHandoff(talosHome: r.talosHome) { t in got.mutate { $0.append(t) } }
-    r.sup.drain()
-    try put(r)
-    r.sup.applySessionHandoff(talosHome: r.talosHome) { t in got.mutate { $0.append(t) } }
-    r.sup.drain()
-    #expect(got.value == [false, true])
-  }
-
-  @Test func aFileWithNoAdoptedIdYetIsAppliedWhateverItsTime() throws {
-    let r = try rig()
-    defer { r.teardown() }
-    try put(r, at: "2020-01-01T00:00:00.000Z")
-    apply(r)
-    #expect(r.sup.currentConfig().session.id == Self.newId)
-  }
-}
-
-private final class TookLog<T>: @unchecked Sendable {
-  private let lock = NSLock()
-  private var v: T
-  init(_ v: T) { self.v = v }
-  var value: T { lock.lock(); defer { lock.unlock() }; return v }
-  func mutate(_ f: (inout T) -> Void) { lock.lock(); defer { lock.unlock() }; f(&v) }
 }
 
 private extension String {

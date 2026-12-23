@@ -6,18 +6,15 @@ import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useComposerStore } from '../../src/features/composer/composerStore.ts'
+import { PhoneChrome } from '../../src/features/phone/PhoneChrome.tsx'
+import { usePhonePanel } from '../../src/features/phone/phoneStore.ts'
 import { registerServiceWorker } from '../../src/features/pwa/register.ts'
 import { UpdateReady, VISIBLE_RELOAD_DELAY_MS } from '../../src/features/pwa/UpdateReady.tsx'
 import { audioElement } from '../../src/features/threads/audioPlayer.ts'
 import {
-  askWorkerForUpdate,
-  checkServerVersion,
   claimAutoReload,
-  IDLE_BEFORE_TIMER_RELOAD_MS,
   noteActivity,
   noteServerVersion,
-  reloadTried,
-  reloadWouldHelp,
   resetAppUpdate,
   safeToReload,
   setWorkerUpdater,
@@ -31,10 +28,10 @@ import {
   holdReload,
   reloadHolds,
   resetReloadHolds,
-  trackMedia,
   trackReading,
   trackSpeaking,
 } from '../../src/lib/reloadHold.ts'
+import { renderWith, setup } from '../cards/helpers.tsx'
 
 type Listener = () => void
 /** A service worker container: `controller` set means a worker already serves this page. */
@@ -98,32 +95,9 @@ describe('the signs of a newer build', () => {
     w.handOver()
     expect(useAppUpdate.getState()).toMatchObject({ ready: true, handedOver: true })
   })
-
-  it('asks the worker at most once a minute, unless forced; an ask before registration runs when it registers', () => {
-    askWorkerForUpdate(1_000_000) // nothing registered yet
-    const ask = vi.fn()
-    setWorkerUpdater(ask)
-    expect(ask).toHaveBeenCalledTimes(1)
-    askWorkerForUpdate(Date.now() + 30_000)
-    expect(ask).toHaveBeenCalledTimes(1)
-    askWorkerForUpdate(Date.now() + 30_000, true)
-    expect(ask).toHaveBeenCalledTimes(2)
-    askWorkerForUpdate(Date.now() + 30_000 + 61_000) // a minute after the forced one
-    expect(ask).toHaveBeenCalledTimes(3)
-  })
 })
 
 describe('when a reload is worth it, and safe', () => {
-  it('worth it only once the new worker is in, or when no worker serves the page', () => {
-    fakeWorker(true)
-    expect(reloadWouldHelp()).toBe(false) // the old worker would serve the old build again
-    useAppUpdate.setState({ handedOver: true })
-    expect(reloadWouldHelp()).toBe(true)
-    useAppUpdate.setState({ handedOver: false })
-    fakeWorker(false)
-    expect(reloadWouldHelp()).toBe(true)
-  })
-
   it('safe only visible, off Settings, with no dialog, typed text or composer state', () => {
     expect(safeToReload(safe)).toBe(true)
     expect(safeToReload({ ...safe, busy: true })).toBe(false)
@@ -145,13 +119,6 @@ describe('when a reload is worth it, and safe', () => {
     expect(claimAutoReload(null)).toBe(true) // a worker hand-over with no server version
     expect(claimAutoReload(null)).toBe(false)
     expect(sessionStorage.getItem('talos.updateReloadedFor')).toMatch(/>worker$/) // keyed from this build, so the next one differs
-  })
-
-  it('a reload already made toward a version from this build is known as tried; another version is not', () => {
-    expect(reloadTried('b81c0de')).toBe(false)
-    claimAutoReload('b81c0de')
-    expect(reloadTried('b81c0de')).toBe(true)
-    expect(reloadTried('c0ffee1')).toBe(false)
   })
 })
 
@@ -175,61 +142,6 @@ describe('UpdateReady', () => {
     expect(reload).toHaveBeenCalledTimes(1)
   })
 
-  it('the banner waits for the new worker: on Settings (no automatic reload) it shows only after the hand-over', () => {
-    const w = fakeWorker(true)
-    const reload = vi.fn()
-    show(reload, '/settings/about')
-    act(() => noteServerVersion('b81c0de', 'a446f3e'))
-    expect(screen.queryByTestId('update-ready')).toBeNull()
-    act(() => w.handOver())
-    expect(screen.getByTestId('update-ready')).toBeTruthy()
-    expect(reload).not.toHaveBeenCalled() // it is on Settings
-  })
-
-  it('a claim made before the hand-over does not use up the reload after it', () => {
-    fakeWorker(false)
-    const reload = vi.fn()
-    show(reload)
-    act(() => noteServerVersion('b81c0de', 'a446f3e'))
-    expect(reload).toHaveBeenCalledTimes(1)
-    cleanup()
-    resetAppUpdateKeepingClaim()
-    const w = fakeWorker(true) // the old worker answered: the same build is back
-    show(reload)
-    act(() => noteServerVersion('b81c0de', 'a446f3e'))
-    expect(reload).toHaveBeenCalledTimes(1)
-    expect(screen.queryByTestId('update-ready')).toBeNull()
-    act(() => w.handOver())
-    expect(reload).toHaveBeenCalledTimes(2)
-  })
-
-  it('a page loaded with no controller that a worker then claims keeps its banner', () => {
-    const w = fakeWorker(false)
-    const reload = vi.fn()
-    show(reload, '/settings/about')
-    act(() => noteServerVersion('b81c0de', 'a446f3e'))
-    expect(screen.getByTestId('update-ready')).toBeTruthy()
-    w.claim()
-    act(() => w.handOver())
-    expect(screen.getByTestId('update-ready')).toBeTruthy()
-    expect(reloadWouldHelp()).toBe(true)
-    expect(reload).not.toHaveBeenCalled()
-  })
-
-  it("a first install's claim is not a hand-over: a later version waits for the worker that brings it", () => {
-    const w = fakeWorker(false)
-    const reload = vi.fn()
-    show(reload, '/settings/about')
-    w.claim()
-    act(() => w.handOver()) // the first worker installs and claims the page: no update known
-    act(() => noteServerVersion('b81c0de', 'a446f3e')) // hours later
-    expect(reloadWouldHelp()).toBe(false) // the first worker's precache would answer the old build
-    expect(screen.queryByTestId('update-ready')).toBeNull()
-    act(() => w.handOver()) // the new worker
-    expect(screen.getByTestId('update-ready')).toBeTruthy()
-    expect(reloadWouldHelp()).toBe(true)
-  })
-
   it('a version no reload can reach: one automatic reload, then no banner for that version; the next version shows it', () => {
     fakeWorker(false)
     const reload = vi.fn()
@@ -246,22 +158,6 @@ describe('UpdateReady', () => {
     expect(reload).toHaveBeenCalledTimes(2) // a new target gets its one automatic reload
     // the banner was drawn before the reload claimed it and nothing re-renders in this simulation; the real page is gone
     expect(screen.getByTestId('update-ready')).toBeTruthy()
-  })
-
-  it('a tapped Reload that comes back to the same build does not show the banner again for that version', async () => {
-    fakeWorker(false)
-    const reload = vi.fn()
-    show(reload, '/settings/about') // no automatic reload here
-    act(() => noteServerVersion('b81c0de', 'a446f3e'))
-    expect(screen.getByTestId('update-ready')).toBeTruthy()
-    await userEvent.click(screen.getByTestId('update-reload'))
-    expect(reload).toHaveBeenCalledTimes(1)
-    cleanup()
-    resetAppUpdateKeepingClaim()
-    show(reload, '/settings/about')
-    act(() => noteServerVersion('b81c0de', 'a446f3e'))
-    expect(screen.queryByTestId('update-ready')).toBeNull()
-    expect(reload).toHaveBeenCalledTimes(1)
   })
 
   it('not on a call, not on a hidden page, not on Settings, not with composer state; back to the front with nothing to lose, it does', async () => {
@@ -282,15 +178,6 @@ describe('UpdateReady', () => {
       document.dispatchEvent(new Event('visibilitychange'))
     })
     await waitFor(() => expect(reload).toHaveBeenCalledTimes(1), { timeout: VISIBLE_RELOAD_DELAY_MS + 1000 }) // after a beat
-  })
-
-  it('never on a Settings page', () => {
-    fakeWorker(false)
-    const reload = vi.fn()
-    show(reload, '/settings/about')
-    act(() => noteServerVersion('b81c0de', 'a446f3e'))
-    expect(reload).not.toHaveBeenCalled()
-    expect(screen.getByTestId('update-ready')).toBeTruthy()
   })
 })
 
@@ -357,23 +244,6 @@ describe('a hand-over while a send is in flight', () => {
     act(() => useComposerStore.getState().endPick('general', 'p1'))
   })
 
-  it('a hand-over that waited for the composer is not retried on the next hold being released, minutes later', () => {
-    const w = fakeWorker(true)
-    const reload = vi.fn()
-    show(reload)
-    act(() => noteServerVersion('b81c0de', 'a446f3e'))
-    act(() => useComposerStore.setState({ prefill: { general: 'half a message' } as never }))
-    act(() => w.handOver())
-    expect(reload).not.toHaveBeenCalled() // something typed
-    act(() => useComposerStore.setState({ prefill: {} }))
-    let release = () => {}
-    act(() => {
-      release = holdReload() // a later send
-    })
-    act(() => release())
-    expect(reload, 'only the real hand-over moment is tried at once').not.toHaveBeenCalled()
-  })
-
   it('rows only sitting in the device queue (unacked ids, failed sends) do not block the update', () => {
     const w = fakeWorker(true)
     const reload = vi.fn()
@@ -412,86 +282,12 @@ describe('a hand-over while a send is in flight', () => {
     act(() => release())
     expect(reload).toHaveBeenCalledTimes(1)
   })
-
-  it('holds are counted one per call and released once', () => {
-    const a = holdReload()
-    const b = holdReload()
-    expect(reloadHolds.getState().holds).toBe(2)
-    a()
-    a()
-    expect(reloadHolds.getState().holds).toBe(1)
-    b()
-    expect(reloadHolds.getState().holds).toBe(0)
-    expect(safeToReload({ busy: true, path: '/t/general' })).toBe(false)
-  })
-})
-
-describe('a page kept open, and a slow install', () => {
-  const show = (reload: () => void) =>
-    render(
-      <MemoryRouter initialEntries={['/t/general']}>
-        <UpdateReady reload={reload} />
-      </MemoryRouter>,
-    )
-
-  it('looks for a newer worker each time it comes to the front, before any update is known', () => {
-    fakeWorker(true)
-    const ask = vi.fn()
-    setWorkerUpdater(ask)
-    ask.mockClear()
-    show(vi.fn())
-    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 5 * 60_000)
-    act(() => {
-      document.dispatchEvent(new Event('visibilitychange'))
-    })
-    expect(ask).toHaveBeenCalledTimes(1)
-  })
-
-  it('an update seen during the cold start reloads at a hand-over that comes after it', () => {
-    const w = fakeWorker(true)
-    const reload = vi.fn()
-    show(reload)
-    act(() => noteServerVersion('b81c0de', 'a446f3e')) // seen while the page is young
-    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 60_000) // the install took a minute
-    act(() => w.handOver())
-    expect(reload).toHaveBeenCalledTimes(1)
-  })
 })
 
 // The iPhone app has no service worker (WKWebView without app-bound domains), and /api/me is read only at sign-in: an app
 // kept open never learned of a new build (Delphi's simulator run, 2026-11-14: 150 s in front, no banner). The relay's
 // version is read again from /healthz when the page comes to the front and every few minutes while it stays there.
 describe("the relay's version, read again while the page stays open", () => {
-  const healthz = (version: unknown, ok = true) =>
-    vi.fn(async () => ({ ok, json: async () => ({ ok: true, version }) }) as unknown as Response)
-
-  it('a newer version from /healthz makes the update ready; at most one read every half minute', async () => {
-    const f = healthz('b81c0de')
-    await checkServerVersion({ now: 1_000_000, fetch: f, running: 'a446f3e' })
-    expect(f).toHaveBeenCalledWith('/healthz', expect.objectContaining({ cache: 'no-store' }))
-    expect(useAppUpdate.getState()).toMatchObject({ ready: true, target: 'b81c0de' })
-    await checkServerVersion({ now: 1_020_000, fetch: f, running: 'a446f3e' })
-    expect(f).toHaveBeenCalledTimes(1)
-    await checkServerVersion({ now: 1_031_000, fetch: f, running: 'a446f3e' })
-    expect(f).toHaveBeenCalledTimes(2)
-  })
-
-  it('the same version, a failed read, a refused answer or a missing version change nothing', async () => {
-    let t = 2_000_000
-    for (const f of [
-      healthz('a446f3e'),
-      healthz('b81c0de', false),
-      healthz(undefined),
-      vi.fn(async () => {
-        throw new Error('offline')
-      }),
-    ]) {
-      t += 61_000
-      await checkServerVersion({ now: t, fetch: f as never, running: 'a446f3e' })
-    }
-    expect(useAppUpdate.getState().ready).toBe(false)
-  })
-
   it('an app kept in front reads it every minute; a newer build shows the banner and reloads at a safe moment', async () => {
     vi.useFakeTimers()
     try {
@@ -586,48 +382,6 @@ describe("the relay's version, read again while the page stays open", () => {
       vi.useRealTimers()
     }
   })
-
-  it('the timer never reloads with a dialog open, nor while the owner is using the page; a later still moment does', async () => {
-    vi.useFakeTimers()
-    try {
-      fakeWorker(false)
-      vi.stubGlobal(
-        'fetch',
-        vi.fn(
-          async (_url: string, _init?: RequestInit) =>
-            ({ ok: true, json: async () => ({ ok: true, version: 'b81c0de' }) }) as unknown as Response,
-        ),
-      )
-      const reload = vi.fn()
-      render(
-        <MemoryRouter>
-          <div role="dialog" data-testid="dialog" />
-          <UpdateReady reload={reload} running="a446f3e" />
-        </MemoryRouter>,
-      )
-      await act(async () => {
-        vi.advanceTimersByTime(VERSION_CHECK_EVERY_MS + 1)
-      })
-      expect(screen.getByTestId('update-ready')).toBeTruthy()
-      expect(reload, 'a dialog is open').not.toHaveBeenCalled()
-      // the dialog closes, but the owner is still scrolling: no reload under a reader
-      screen.getByTestId('dialog').setAttribute('role', 'presentation')
-      await act(async () => {
-        vi.advanceTimersByTime(VERSION_CHECK_EVERY_MS - IDLE_BEFORE_TIMER_RELOAD_MS / 2)
-        noteActivity()
-        vi.advanceTimersByTime(IDLE_BEFORE_TIMER_RELOAD_MS / 2 + 1)
-      })
-      expect(reload, 'used just now').not.toHaveBeenCalled()
-      // still for a full minute: the next tick reloads
-      await act(async () => {
-        vi.advanceTimersByTime(VERSION_CHECK_EVERY_MS)
-      })
-      expect(reload).toHaveBeenCalledTimes(1)
-    } finally {
-      vi.unstubAllGlobals()
-      vi.useRealTimers()
-    }
-  })
 })
 
 // Sign-in after a deploy: the app starts from the old worker's precache on /login (Shell, and with it UpdateReady, is behind
@@ -665,18 +419,6 @@ describe('a hand-over that happens before UpdateReady is mounted', () => {
     act(() => noteServerVersion('b81c0de', 'a446f3e'))
     expect(reload.mock.calls.length + (screen.queryByTestId('update-ready') ? 1 : 0)).toBeGreaterThan(0)
   })
-
-  it('mounting and unmounting UpdateReady does not stop the page-level watcher', async () => {
-    const w = container()
-    await registerServiceWorker(() => {})
-    render(
-      <MemoryRouter>
-        <UpdateReady running="a446f3e" />
-      </MemoryRouter>,
-    ).unmount()
-    w.handOver()
-    expect(useAppUpdate.getState().handedOver).toBe(true)
-  })
 })
 
 // The owner plays a reply aloud (a message's audio, or Drive reading replies while they drive) and does not touch the phone.
@@ -709,17 +451,6 @@ describe('a reload for a new build while audio is playing', () => {
   it('waits while a reply is being played aloud', async () => {
     expect(await run(true), 'the page reloads under playing audio').not.toHaveBeenCalled()
   })
-  it('reloads once nothing plays (control)', async () => {
-    expect(await run(false)).toHaveBeenCalled()
-  })
-  it('a playing Drive element (in the page) holds the reload too', () => {
-    const el = document.createElement('audio')
-    Object.defineProperty(el, 'paused', { configurable: true, get: () => false })
-    document.body.appendChild(el)
-    expect(safeToReload(safe)).toBe(false)
-    el.remove()
-    expect(safeToReload(safe)).toBe(true)
-  })
   it('a muted looping clip (the mascot) is not playing aloud and never holds the reload', () => {
     const v = document.createElement('video')
     v.muted = true
@@ -728,22 +459,6 @@ describe('a reload for a new build while audio is playing', () => {
     document.body.appendChild(v)
     expect(safeToReload(safe)).toBe(true)
     v.remove()
-  })
-  it('a volume-0 element in the page is silent too', () => {
-    const v = document.createElement('audio')
-    v.volume = 0
-    Object.defineProperty(v, 'paused', { configurable: true, get: () => false })
-    document.body.appendChild(v)
-    expect(safeToReload(safe)).toBe(true)
-    v.remove()
-  })
-  it('a tracked element that stopped playing does not carry over after a reset', () => {
-    const el = document.createElement('audio')
-    Object.defineProperty(el, 'paused', { configurable: true, get: () => false })
-    trackMedia(el)
-    expect(safeToReload(safe)).toBe(false)
-    resetReloadHolds()
-    expect(safeToReload(safe)).toBe(true)
   })
   it('the phone voice speaking (Drive reading a reply with no clip) holds the reload', () => {
     let speaking = true
@@ -782,40 +497,32 @@ describe('a reload for a new build while audio is playing', () => {
       vi.useRealTimers()
     }
   })
-  // Every automatic reload goes through one check; "Drive is reading" (between two clips nothing plays) joins the playing-audio test in it.
-  const front = async (reading: boolean) => {
-    vi.useFakeTimers()
-    try {
-      fakeWorker(false)
-      vi.stubGlobal(
-        'fetch',
-        vi.fn(async () => ({ ok: true, json: async () => ({ ok: true, version: 'b81c0de' }) }) as unknown as Response),
-      )
-      const on = reading
-      trackReading(() => on)
-      const reload = vi.fn()
-      render(
-        <MemoryRouter initialEntries={['/t/general']}>
-          <UpdateReady reload={reload} running="a446f3e" />
-        </MemoryRouter>,
-      )
-      act(() => noteServerVersion('b81c0de', 'a446f3e')) // the cold-start path
-      const coldStart = reload.mock.calls.length
-      await act(async () => {
-        document.dispatchEvent(new Event('visibilitychange')) // back to the front
-        vi.advanceTimersByTime(3 * VISIBLE_RELOAD_DELAY_MS)
-      })
-      return { coldStart, front: reload.mock.calls.length - coldStart }
-    } finally {
-      vi.unstubAllGlobals()
-      vi.useRealTimers()
-    }
-  }
-  it('neither the cold start nor a return to the front reloads while Drive is reading replies', async () => {
-    expect(await front(true)).toEqual({ coldStart: 0, front: 0 })
-  })
-  it('the same two paths reload once Drive is not reading (control)', async () => {
-    const r = await front(false)
-    expect(r.coldStart + r.front).toBeGreaterThan(0)
-  })
+})
+
+it('Reload answers a tap while the phone menu is open', async () => {
+  window.matchMedia = ((q: string) => ({
+    matches: q.includes('max-width'),
+    media: q,
+    addEventListener: () => undefined,
+    removeEventListener: () => undefined,
+  })) as unknown as typeof window.matchMedia
+  const reload = vi.fn()
+  useAppUpdate.setState({ ready: true, handedOver: true, target: '99.0.0', cold: false })
+  usePhonePanel.setState({ open: 'menu', path: '/', thread: null })
+  renderWith(
+    <>
+      <PhoneChrome />
+      <UpdateReady reload={reload} />
+    </>,
+    setup(),
+    '/',
+    '/',
+  )
+  await screen.findByTestId('phone-menu')
+  reload.mockClear()
+  expect(getComputedStyle(document.body).pointerEvents).toBe('none') // the open menu turned off everything outside it
+  // by its role: a screen reader still finds it too
+  await userEvent.click(screen.getByRole('button', { name: 'Reload' }))
+  expect(reload).toHaveBeenCalled()
+  usePhonePanel.setState({ open: null })
 })

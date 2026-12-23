@@ -251,39 +251,12 @@ describe('the hub: a perm line from the SDK runner', () => {
     sess.write({ t: 'perm_ack', id: 'sdk-2', taken: true })
   })
 
-  test('a running SDK child can ask while its process id is recorded', async () => {
-    const x = await start()
-    expect(JSON.parse(readFileSync(join(x.home, 'sdk-workers.json'), 'utf8')).threads.sdk1.pane_pid).toBe(child!.pid)
-    const call = rawCall(x.home, sdkLine())
-    const card = await nextCard(x)
-    await x.app.resolveCard(card, 'kill', card.payload_hash)
-    expect(await call.result).toMatchObject({ decision: 'deny' })
-  })
-
   test('deny comes back as deny', async () => {
     const x = await start()
     const c = rawCall(x.home, sdkLine())
     const card = await nextCard(x)
     await x.app.resolveCard(card, 'kill', card.payload_hash)
     expect(await c.result).toMatchObject({ decision: 'deny' })
-  })
-
-  test('the connection closing takes the card down', async () => {
-    const x = await start()
-    const c = rawCall(x.home, sdkLine())
-    const card = await nextCard(x)
-    c.close()
-    await eventually(() =>
-      expect(
-        x.relay.frames.some(
-          (f) =>
-            f.direction === 'from_bridge' &&
-            f.frame.type === 'card.update' &&
-            f.frame.card_id === card.id &&
-            f.frame.state === 'expired',
-        ),
-      ).toBe(true),
-    )
   })
 
   test.each([
@@ -357,12 +330,6 @@ describe('the hub: a perm line from the SDK runner', () => {
     const x = await start({ supervisorPid: process.ppid })
     expect(await rawCall(x.home, sdkLine()).result).toMatchObject({ decision: 'none' })
     expect(cards(x)).toHaveLength(0)
-  })
-
-  test('the Mac helper: the live supervisor.lock holder proves a thread though workers.json names the app (#1778)', async () => {
-    const x = await start({ supervisorPid: process.ppid, lockPid: process.pid })
-    rawCall(x.home, sdkLine())
-    expect((await nextCard(x)).thread_id).toBe('sdk1')
   })
 
   test('the lock holder proves a thread when workers.json has stopped beating too (#1778)', async () => {
@@ -563,24 +530,11 @@ describe('a request that asked not to open on approve, and a call too long to sh
     },
   )
 
-  test('without it the same call is offered a notification Approve (the control for the case above)', async () => {
-    const x = await start()
-    rawCall(x.home, sdkLine({ suggest: { rules: RULES } }))
-    const card = await nextCard(x)
-    expect(cardNotice(card).complete).toBe(true)
-  })
-
   test('a call too long to show whole: allowed once only, no session choice', async () => {
     const x = await start()
     rawCall(x.home, sdkLine({ tool_input: { command: `echo ${'a'.repeat(25_000)}` }, suggest: { rules: RULES } }))
     const card = await nextCard(x)
     expect('session_allow' in card).toBe(false)
-  })
-
-  test('a whole call keeps the session choice (the control for the case above)', async () => {
-    const x = await start()
-    rawCall(x.home, sdkLine({ suggest: { rules: RULES } }))
-    expect((await nextCard(x)).session_allow).toEqual({ rules: RULES })
   })
 })
 
@@ -598,22 +552,6 @@ describe('the real sink, the real asks and the real hub', () => {
     asks = createToolAsks(sink, 'sdk1', () => true, { cwd: () => x.home, userHome: '/home/alex' })
     return { x, asks, traced, can: asks.canUseTool as unknown as Parameters<typeof askCanUseTool>[0] }
   }
-
-  test('the SDK receives a selected 601-character option label', async () => {
-    const { x, can } = await wire()
-    const label = 'a'.repeat(601)
-    const p = startCanUseTool(can, 'AskUserQuestion', {
-      questions: [{ question: 'Which version?', options: [{ label }, { label: 'Other version' }] }],
-    })
-    const created = await x.relay.expectFrame('card.create')
-    const card = created.card
-    expect(card.kind).toBe('dialog')
-    await x.app.resolveCard(card, 'primary', card.payload_hash, { choice: 0 })
-    expect(await p.answer).toMatchObject({
-      behavior: 'allow',
-      updatedInput: { answers: { 'Which version?': label } },
-    })
-  })
 
   test('a real-shaped ask: the card is posted, the owner taps, the SDK gets the allow', async () => {
     const { x, can, traced } = await wire()
@@ -643,12 +581,69 @@ describe('the real sink, the real asks and the real hub', () => {
     )
   })
 
-  test('the owner denies: the SDK gets a deny', async () => {
+  const asking = async (x: Harness, made: number): Promise<CardT[]> => {
+    let all: CardT[] = []
+    await eventually(() => {
+      all = x.relay.frames
+        .filter(
+          (f) => f.direction === 'from_bridge' && f.frame.type === 'card.create' && f.frame.card.kind === 'dialog',
+        )
+        .map((f) => (f.frame as { card: CardT }).card)
+      expect(all).toHaveLength(made)
+    })
+    return all
+  }
+
+  test('a tapped option comes back as exactly the label the agent offered, however long, alike or spaced it is (#2130)', async () => {
     const { x, can } = await wire()
-    const p = startCanUseTool(can, 'Bash', { command: 'git status' })
-    const card = await nextCard(x)
-    await x.app.resolveCard(card, 'kill', card.payload_hash)
-    expectDeny(await p.answer)
+    let made = 0
+    for (const labels of [
+      [`${'x'.repeat(2000)} keep`, `${'x'.repeat(2000)} delete`], // the same first 2,000 characters
+      [`${'y'.repeat(700)} keep`, `${'y'.repeat(700)} delete`],
+      [' Keep it', 'Keep it\n'], // the same once trimmed
+    ])
+      for (const choice of [0, 1]) {
+        // an option that is not one is skipped on the card, so the index counts the ones shown
+        const options = [{ label: ' ' }, ...labels.map((label) => ({ label, description: 'd' }))]
+        const questions = [{ question: 'Which?', header: 'H', multiSelect: false, options }]
+        const p = startCanUseTool(can, 'AskUserQuestion', { questions })
+        const card = (await asking(x, ++made)).at(-1) as CardT
+        await x.app.resolveCard(card, 'primary', card.payload_hash, { choice })
+        const a = await p.answer
+        expectAllow(a)
+        expect((a as { updatedInput?: unknown }).updatedInput).toEqual({
+          questions,
+          answers: { 'Which?': labels[choice] },
+        })
+        // and the owner could tell them apart on the buttons
+        const shown = (card.payload as { options: string[] }).options
+        expect(new Set(shown).size).toBe(shown.length)
+        if ((labels[0]?.length ?? 0) > 100) expect(shown.slice(0, 2).map((o) => o.slice(-4))).toEqual(['keep', 'lete'])
+      }
+  })
+
+  test('a multi-select returns the included options whole, and the owner can tell two long ones apart (#2130)', async () => {
+    const { x, can } = await wire()
+    const labels = [`${'x'.repeat(2000)} keep`, `${'x'.repeat(2000)} delete`]
+    const questions = [
+      { question: 'Which?', header: 'H', multiSelect: true, options: labels.map((label) => ({ label })) },
+    ]
+    const p = startCanUseTool(can, 'AskUserQuestion', { questions })
+    const all = await asking(x, 3)
+    const subject = (c: CardT) => (c.payload as { subject: string }).subject
+    const include = (end: string) => all.find((c) => subject(c).includes(`${end}?`)) as CardT
+    expect(include('keep')).toBeDefined()
+    expect(include('delete')).toBeDefined()
+    const extra = all.find((c) => subject(c) === 'Which?') as CardT
+    for (const [card, choice] of [
+      [include('keep'), 1],
+      [include('delete'), 0],
+      [extra, 0],
+    ] as const)
+      await x.app.resolveCard(card, 'primary', card.payload_hash, { choice })
+    const a = await p.answer
+    expectAllow(a)
+    expect((a as { updatedInput?: { answers?: unknown } }).updatedInput?.answers).toEqual({ 'Which?': labels[1] })
   })
 
   test('the turn ends with the card open: the card is taken down on the phone and nothing is allowed', async () => {

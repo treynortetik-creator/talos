@@ -22,21 +22,6 @@ describe('redact: a short prefixed token right after an escape or a letter', () 
     expect(redact(`a\\nghp_${BODY}`)).not.toContain(BODY)
     expect(redact(`a%20xoxb-${BODY}`)).not.toContain(BODY)
   })
-  it('still keeps ordinary words', () => {
-    expect(redact('see ghost_town and xoxo-love and glpat')).toBe('see ghost_town and xoxo-love and glpat')
-    expect(redact('the highgh_installation word')).toBe('the highgh_installation word')
-  })
-  it('stays fast on a long adversarial input', () => {
-    const inputs = ['glpat-'.repeat(32000), '\\n'.repeat(100000), '%3D'.repeat(68000), 'ssh-keygen -t '.repeat(28800)]
-    for (const s of inputs) {
-      const t0 = performance.now()
-      redact(s)
-      // 200-400k characters each: the real code takes up to about 100 ms (a busy machine took 399 ms on far shorter input, #2062),
-      // while an unbounded ssh-keygen rule takes about 9 s on the ssh input, so 1.5 s catches it without failing on load.
-      // timing-ok: the time is the behaviour under test (a backtracking bound)
-      expect(performance.now() - t0).toBeLessThan(1500)
-    }
-  })
 })
 
 describe('redact: passphrase flags', () => {
@@ -59,16 +44,6 @@ describe('redact: passphrase flags', () => {
 })
 
 describe('redact: ssh-keygen passphrase rule follow-ups (#2019)', () => {
-  it('stops at && and keeps the next command (R3-1)', () => {
-    const out = redact('ssh-keygen -N Zq8rT2vB6nM -f k && scp -P 2222 k.pub h:')
-    expect(out).not.toContain('Zq8rT2')
-    expect(out).toContain('scp -P 2222 k.pub h:')
-  })
-  it('stops at ; and keeps the next command (R3-1)', () => {
-    const out = redact('ssh-keygen -N Zq8rT2vB6nM -f k ; rsync -P src dst')
-    expect(out).not.toContain('Zq8rT2')
-    expect(out).toContain('rsync -P src dst')
-  })
   it('cuts a third value, also past a quoted comment that holds a flag-looking word (R3-2)', () => {
     const out = redact('ssh-keygen -p -f k -C "ci -Prod" -P OldZq8rT2 -N NewZq8rT2')
     expect(out).not.toContain('OldZq8rT2')

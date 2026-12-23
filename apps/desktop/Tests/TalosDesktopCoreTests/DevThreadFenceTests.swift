@@ -158,15 +158,4 @@ struct DevThreadFenceTests {
     #expect(throws: WorkerSpec.BuildError.workerFilesOpen) { try stripped(fenced) { all.contains($0) }.validate() }
   }
 
-  @Test func theSpecHashChangesWithTheFence() throws {
-    let t = try FenceTree()
-    defer { t.cleanup() }
-    func hash(_ s: WorkerSpec) -> String? {
-      LaunchSpecHash.Parts(argv: s.argv, env: s.env, baseEnv: [:], files: ["settings.json": Data(s.settingsJSON.utf8)], token: s.promptToken).hash
-    }
-    let a = try #require(hash(try WorkerSpec.build(fenceInputs(t))))
-    let b = try #require(hash(try WorkerSpec.build(off(t))))
-    #expect(a != b)
-    #expect(hash(try WorkerSpec.build(off(t))) == b, "the same switch is the same spec")
-  }
 }

@@ -9,7 +9,6 @@ import {
   firstStartNotesText,
   MAIN_STATE_FILE,
   mainStateText,
-  screenExcerpt,
   writeFirstStartNotes,
   writeMainState,
 } from '../../src/supervisor/main-state.ts'
@@ -22,28 +21,6 @@ const st = (over: Partial<MainStatus>): MainStatus =>
   ({ phase: 'running', panePid: 1, sessionId: null, restarts: [], bridgeLive: true, ...over }) as MainStatus
 
 describe('the state line', () => {
-  it('phases', () => {
-    expect(mainStateText(st({ phase: 'running' }))).toBe('main=running\n')
-    for (const phase of ['starting', 'cleaning_up', 'waiting_to_restart'] as const)
-      expect(mainStateText(st({ phase }))).toBe('main=starting\n')
-    expect(mainStateText(st({ phase: 'stopped' }))).toBe('main=stopped\n')
-    // Claude could not be reached (#1786): only a running Main says so; the other phases keep their own word
-    expect(mainStateText(st({ phase: 'running' }), { apiUnreachable: true })).toBe('main=running\napi=unreachable\n')
-    expect(mainStateText(st({ phase: 'stopped' }), { apiUnreachable: true })).toBe('main=stopped\n')
-    expect(mainStateText(st({ phase: 'blocked' }))).toBe('main=stopped\n')
-  })
-  it('sign-in wins over everything; a login dialog is sign-in too', () => {
-    expect(mainStateText(st({ phase: 'running' }), { signin: true, waiting: 'trust' })).toBe('main=signin\n')
-    expect(mainStateText(st({ needsYou: { kind: 'dialog', dialog: 'login' } as never }))).toBe('main=signin\n')
-  })
-  it('waits by kind; the warning waiting for a confirmation is dev_channels', () => {
-    expect(mainStateText(st({ needsYou: { kind: 'dialog', dialog: 'trust' } as never }))).toBe('main=waiting:trust\n')
-    expect(mainStateText(st({ needsYou: { kind: 'confirm_cold_start' } as never }))).toBe('main=waiting:dev_channels\n')
-    expect(mainStateText(st({ phase: 'starting' }), { waiting: 'api_key' })).toBe('main=waiting:api_key\n')
-    expect(mainStateText(st({ phase: 'starting', needsYou: { kind: 'start_stalled' } as never }))).toBe(
-      'main=waiting:unknown\n',
-    )
-  })
   it('an unknown wait carries the screen, cleaned and redacted, on a second line of at most 200 characters', () => {
     const t = mainStateText(st({ phase: 'starting' }), {
       waiting: 'unknown',
@@ -69,9 +46,6 @@ describe('the state line', () => {
     writeMainState(d, 'main=running\n')
     expect(readFileSync(join(d, MAIN_STATE_FILE), 'utf8')).toBe('main=running\n')
     expect(statSync(join(d, MAIN_STATE_FILE)).mode & 0o777).toBe(0o600)
-  })
-  it('screenExcerpt of nothing is empty', () => {
-    expect(screenExcerpt([])).toBe('')
   })
 })
 

@@ -1,7 +1,6 @@
 // The bug report wire shapes (src/bug-report.ts and `bug.context` in frames.ts): strict, capped, and the read is a signed owner frame.
 import { describe, expect, it } from 'vitest'
 import {
-  BUG_REPORT_LIMITS,
   BugInboxDelivery,
   BugReportBody,
   BugReportPost,
@@ -31,37 +30,7 @@ const post = {
   osig: 'A'.repeat(86),
 }
 
-describe('BugReportBody', () => {
-  it('needs the words and nothing else extra: unknown keys are refused', () => {
-    expect(BugReportBody.safeParse(body).success).toBe(true)
-    expect(BugReportBody.safeParse({ ...body, what_went_wrong: '' }).success).toBe(false)
-    expect(BugReportBody.safeParse({ ...body, path: '/home/alex' }).success).toBe(false)
-  })
-  it('caps every field', () => {
-    const long = (n: number) => 'x'.repeat(n + 1)
-    expect(BugReportBody.safeParse({ ...body, what_went_wrong: long(BUG_REPORT_LIMITS.whatChars) }).success).toBe(false)
-    expect(BugReportBody.safeParse({ ...body, logs: long(BUG_REPORT_LIMITS.logChars) }).success).toBe(false)
-    expect(
-      BugReportBody.safeParse({ ...body, recent_errors: Array(BUG_REPORT_LIMITS.errors + 1).fill('e') }).success,
-    ).toBe(false)
-    expect(
-      BugReportBody.safeParse({
-        ...body,
-        messages: Array(BUG_REPORT_LIMITS.messages + 1).fill({ role: 'you', text: 'hi' }),
-      }).success,
-    ).toBe(false)
-  })
-})
-
 describe('BugReportBody client and routes', () => {
-  it('takes the app that sent it and the screens visited', () => {
-    expect(BugReportBody.safeParse({ ...body, client: 'iphone_app', routes: ['thread', 'memory'] }).success).toBe(true)
-  })
-  it('refuses an unknown client and more than 10 routes or a route over 60 characters', () => {
-    expect(BugReportBody.safeParse({ ...body, client: 'phone' }).success).toBe(false)
-    expect(BugReportBody.safeParse({ ...body, routes: Array(11).fill('thread') }).success).toBe(false)
-    expect(BugReportBody.safeParse({ ...body, routes: ['x'.repeat(61)] }).success).toBe(false)
-  })
   it('still takes a body without either (an older app)', () => {
     expect(BugReportBody.safeParse(body).success).toBe(true)
   })

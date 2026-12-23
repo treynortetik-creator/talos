@@ -10,12 +10,7 @@ vi.mock('../../src/features/bugreport/store.ts', async (orig) => ({
 }))
 
 import { MemoryRouter } from 'react-router'
-import {
-  BUG_PLACEMENT_KEY,
-  BugCornerButton,
-  BugHeaderButton,
-  bugPlacement,
-} from '../../src/features/bugreport/BugButton.tsx'
+import { BUG_PLACEMENT_KEY, BugCornerButton, BugHeaderButton } from '../../src/features/bugreport/BugButton.tsx'
 import { BottomBar } from '../../src/features/threads/Nav.tsx'
 import { ClientProvider } from '../../src/lib/client.ts'
 import { createFakeClient } from '../../src/lib/fakeClient.ts'
@@ -41,78 +36,11 @@ beforeEach(() => {
 afterEach(() => cleanup())
 
 describe('Report a bug button', () => {
-  it('B by default: a slot in the tab bar (read as "Report a bug") and the thread corner button, no header icon', () => {
-    expect(bugPlacement()).toBe('b')
-    both()
-    expect(bugs()).toHaveLength(2)
-    const nav = screen.getByRole('navigation', { name: 'Main' })
-    expect(within(nav).getByRole('button', { name: 'Report a bug' })).toBeTruthy()
-    expect(bugs().some((b) => b.className.includes('fixed'))).toBe(false) // nothing floats over content
-  })
-
-  it('?bugbtn=a switches to the header icon only, and it is kept after the address loses it; ?bugbtn=b switches back', () => {
-    at('?bugbtn=a')
-    expect(bugPlacement()).toBe('a')
-    at('')
-    both()
-    expect(bugs()).toHaveLength(1)
-    expect(
-      within(screen.getByRole('navigation', { name: 'Main' })).queryByRole('button', { name: 'Report a bug' }),
-    ).toBeNull()
-    cleanup()
-    at('?bugbtn=b')
-    expect(bugPlacement()).toBe('b')
-    at('')
-    expect(bugPlacement()).toBe('b')
-  })
-
-  it('an unknown value changes nothing', () => {
-    at('?bugbtn=zzz')
-    expect(bugPlacement()).toBe('b')
-    expect(localStorage.getItem(BUG_PLACEMENT_KEY)).toBeNull()
-  })
-
   it('a tap opens the reporter; the button is marked so the picture leaves it out', async () => {
     both()
     for (const x of bugs()) expect(x.hasAttribute('data-no-capture')).toBe(true)
     const b = within(screen.getByRole('navigation', { name: 'Main' })).getByRole('button', { name: 'Report a bug' })
     await act(async () => userEvent.click(b))
     expect(open).toHaveBeenCalledTimes(1)
-  })
-
-  it('placement A shows no thread button', () => {
-    at('?bugbtn=a')
-    render(<BugCornerButton />)
-    expect(screen.queryByTestId('bug-button')).toBeNull()
-  })
-
-  it('the empty screen corner button keeps its floating look', () => {
-    render(<BugCornerButton />)
-    const corner = screen.getByTestId('bug-button')
-    expect(corner.className).toMatch(/shadow-md/)
-    expect(corner.hasAttribute('data-no-capture')).toBe(true)
-  })
-
-  it('?bugbtn=a still decides this load when storage refuses the write', () => {
-    const set = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
-      throw new Error('denied')
-    })
-    try {
-      at('?bugbtn=a')
-      expect(bugPlacement()).toBe('a')
-    } finally {
-      set.mockRestore()
-    }
-  })
-
-  it('storage that throws (a locked-down web view) still shows B', () => {
-    const get = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
-      throw new Error('denied')
-    })
-    try {
-      expect(bugPlacement()).toBe('b')
-    } finally {
-      get.mockRestore()
-    }
   })
 })

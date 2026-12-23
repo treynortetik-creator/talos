@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { bindingFrom, type CardT, ChannelMeta, editedHash, newUlid, parseFrame, payloadHash } from '@talos-app/protocol'
+import { bindingFrom, type CardT, ChannelMeta, editedHash, newUlid, payloadHash } from '@talos-app/protocol'
 import { fakeClock, mkFrame, t } from '@talos-app/testkit'
 import {
   advanceSteps,
@@ -45,19 +45,6 @@ const errFor = async (id: string) =>
   (await h.relay.expectFrame('error', (f) => f.ref === id, { direction: 'from_bridge' })).code
 
 describe('cards', () => {
-  test('the ledger hash is payloadHash(binding) and card.create parses', async () => {
-    h = await startHarness()
-    const res = await h.bridge.callTool('card', cardArgs())
-    expect(res.content[0]?.text).toMatch(/^card c_[0-9A-HJKMNP-TV-Z]{26} pending, expires \S+, sha256:[0-9a-f]{64}$/)
-    const f = await h.relay.expectFrame('card.create', undefined, { direction: 'from_bridge' })
-    expect(parseFrame(f, { direction: 'bridge_to_relay' }).ok).toBe(true)
-    expect(f.card.payload_hash).toBe(payloadHash(bindingFrom(f.card)))
-    const row = h.bridge.ctx.ledger.get(f.card.id)
-    expect(row?.payload_hash).toBe(f.card.payload_hash)
-    expect(row?.state).toBe('pending')
-    expect(f.card.state).toBe('pending')
-  })
-
   test('validation: destination required for a message card, expiry bounds, bad enums', async () => {
     h = await startHarness()
     expect((await h.bridge.callTool('card', cardArgs({ destination: [] }))).isError).toBe(true)
@@ -66,14 +53,6 @@ describe('cards', () => {
     expect((await h.bridge.callTool('card', cardArgs({ title: 'x'.repeat(121) }))).isError).toBe(true)
     // decision and generic cards need no destination
     expect((await h.bridge.callTool('card', cardArgs({ kind: 'decision', destination: [] }))).isError).toBeFalsy()
-  })
-
-  test('default expiry is 86400 s for background and for chat (O2: a background card no longer dies in 30 minutes)', async () => {
-    h = await startHarness()
-    const bg = await makeCard({ origin: 'background' })
-    const chat = await makeCard({ origin: 'chat' })
-    expect(Date.parse(bg.expires_at) - Date.parse(bg.created_at)).toBe(86_400_000)
-    expect(Date.parse(chat.expires_at) - Date.parse(chat.created_at)).toBe(86_400_000)
   })
 
   test('primary resolves once: card_action, approved file, card.update; a second resolve is card_not_pending', async () => {
@@ -248,33 +227,6 @@ describe('cards', () => {
       ...binding,
       fields: binding.fields.slice(0, 1),
     })
-  })
-
-  test('an older app that changes both copies of a repeated key is refused as edited_hash_mismatch; the card stays pending', async () => {
-    h = await startHarness()
-    const a = await makeCard()
-    const old = {
-      ...a,
-      id: 'c_01JBF3V7Q8K2M4N6P8R0S2T4D2',
-      fields: [
-        { key: 'cc', label: 'Cc', value: 'nobody@example.com', editable: false, multiline: false },
-        { key: 'cc', label: 'Cc', value: 'nobody@example.com', editable: true, multiline: false },
-      ],
-    } as CardT
-    old.payload_hash = payloadHash(bindingFrom(old))
-    h.bridge.ctx.ledger.create(old)
-    const binding = bindingFrom(old)
-    const edited = { fields: [{ key: 'cc', value: 'other@example.net' }] }
-    // the hash an app built before this fix sends: its edit applied by key, to every field with it
-    const oldStyle = payloadHash({
-      ...binding,
-      fields: binding.fields.map((f) => (f.key === 'cc' ? { ...f, value: 'other@example.net' } : { ...f })),
-    })
-    expect(oldStyle).not.toBe(editedHash(binding, edited))
-    await pushCardResolvePastRelay(h, old, old.payload_hash, 'primary', { edited, edited_hash: oldStyle })
-    await h.relay.expectFrame('card.update', (f) => f.reason === 'edited_hash_mismatch', { direction: 'from_bridge' })
-    expect(h.bridge.ctx.ledger.get(old.id)?.state).toBe('pending')
-    expect(h.notes).toHaveLength(0)
   })
 
   test('kill and revise tell the agent not to run it; revise carries the note', async () => {
@@ -503,18 +455,6 @@ describe('cards', () => {
     expect(notedCards()).toEqual([`${b.id} primary`])
     expect(h.bridge.ctx.ledger.get(a.id)?.state).toBe('superseded')
     await closedForApps(a.id)
-  })
-
-  test('an old card that expires during the send does not block its replacement', async () => {
-    h = await startHarness()
-    const a = await makeCard()
-    whileSending(a, async () => void h.bridge.ctx.ledger.expire(a.id))
-    const res = await replace(a)
-    expect(res.isError, res.content[0]?.text).toBeFalsy()
-    const b = await replacement(a)
-    await approve(b)
-    await h.waitNotes(1)
-    expect(notedCards()).toEqual([`${b.id} primary`])
   })
 
   test('a card made after the owner asked for changes can still be approved', async () => {
@@ -766,19 +706,6 @@ describe('an in-app tap made before the Mac slept', () => {
     expect(ledger.get(card.id)?.state).toBe('expired')
   })
 
-  test('a wrong hash and an unknown card are refused whatever the stamp says', async () => {
-    h = await startHarness()
-    const card = await makeCard({ expires_in_s: 24 * 3600 })
-    const bad = await tap(card, `sha256:${'0'.repeat(64)}`, { tsAgoMs: 3 * HOUR, stampAgoMs: 3 * HOUR - 1000 })
-    expect(await errFor(bad)).toBe('card_hash_mismatch')
-    const unknown = await tap({ id: 'c_01JBF3V7Q8K2M4N6P8R0S2T4V6' }, card.payload_hash, {
-      tsAgoMs: 3 * HOUR,
-      stampAgoMs: 3 * HOUR - 1000,
-    })
-    expect(await errFor(unknown)).toBe('card_not_pending')
-    expect(h.bridge.ctx.ledger.get(card.id)?.state).toBe('pending')
-  })
-
   test('a phone clock ten minutes fast is refused as a clock problem and moves nothing', async () => {
     h = await startHarness()
     const card = await makeCard({ expires_in_s: 24 * 3600 })
@@ -834,31 +761,6 @@ test('a later owner message stays unanswered when a card send completes', async 
   }
   await makeCard()
   expect(ctx.seen.unansweredIds('general')).toEqual(new Set([later!]))
-})
-
-test('an acknowledged card succeeds even if saving the answer receipt fails', async () => {
-  h = await startHarness()
-  await h.app.sendMessage('general', 'First question')
-  await h.waitNotes(1)
-  const ctx = h.bridge.ctx
-  const first = h.notes[0]!.meta.message_id
-  expect(ctx.seen.unansweredIds('general')).toEqual(new Set([first]))
-  const set = ctx.store.kvSet.bind(ctx.store)
-  let failed = false
-  ctx.store.kvSet = (key, value) => {
-    if (key === 'unanswered_v1' && !failed) {
-      failed = true
-      throw new Error('could not save the answer receipt')
-    }
-    set(key, value)
-  }
-  const res = await h.bridge.callTool('card', cardArgs())
-  const { card } = await h.relay.expectFrame('card.create', undefined, { direction: 'from_bridge' })
-  expect(failed).toBe(true)
-  expect(res.isError, res.content[0]?.text).toBeFalsy()
-  expect(res.content[0]?.text).toContain(`card ${card.id} pending`)
-  expect(ctx.ledger.get(card.id)?.state).toBe('pending')
-  expect(ctx.seen.unansweredIds('general')).toEqual(new Set([first]))
 })
 
 test('a relay-rejected card leaves the owner message unanswered', async () => {

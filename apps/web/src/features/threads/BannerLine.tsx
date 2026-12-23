@@ -1,9 +1,11 @@
 // The state banners as one compact line (owner: maximum room for the conversation on a phone). The first notice shows its
-// cause on a single truncated line, its action (Retry, Health) at the right, and a More button once there is anything else
-// to read. More opens every notice in full: cause, next step, action. A notice's test id sits in the page once: on the line
-// while it is shut, on its full block once it is open.
+// cause on one line (two on a phone, where one cuts it before the useful part), its action (Retry, Connection details) at the right, and
+// a More button once there is anything else to read. A notice with no More is never cut. More opens every notice in full:
+// cause, next step, action. A notice's test id sits in the page once: on the line while it is shut, on its full block once
+// it is open.
 
 import { type ReactNode, useId, useState } from 'react'
+import { cn } from '../../ui/cn.ts'
 import { IconClock } from '../../ui/icons.tsx'
 import { Button } from '../../ui/index.ts'
 import { Mascot } from '../../ui/Mascot.tsx'
@@ -13,11 +15,13 @@ export type BannerEntry = {
   testId?: string
   kind?: string
   icon: 'worried' | 'clock'
-  /** What is wrong, in one sentence: it is the whole line while the banner is shut. */
+  /** What is wrong, in a few words: it is the whole line while the banner is shut. */
   cause: ReactNode
   /** The next step, instructions or countdown: only in the open view. */
   detail?: ReactNode
-  /** Retry, Retry now, Health: stays on the line for the first notice. */
+  /** Said under the line while the banner is shut, over its whole width and never cut (the open view has it in `detail`). */
+  note?: ReactNode
+  /** Retry, Retry now, Connection details: stays on the line for the first notice. */
   action?: ReactNode
 }
 
@@ -77,7 +81,10 @@ export function BannerLine({ entries }: { entries: BannerEntry[] }) {
             <span key="icon" className="flex shrink-0">
               <EntryIcon icon={first.icon} size={ICON} />
             </span>,
-            <span key="cause" className="min-w-0 flex-1 truncate">
+            <span
+              key="cause"
+              className={cn('my-1 min-w-0 flex-1 break-words', canOpen && 'max-md:line-clamp-2 md:truncate')}
+            >
               {first.cause}
             </span>,
             first.action ? (
@@ -100,6 +107,11 @@ export function BannerLine({ entries }: { entries: BannerEntry[] }) {
           </Button>
         ) : null}
       </div>
+      {!shown && first.note ? (
+        <p role="status" data-testid="banner-note" className="m-0 break-words px-4 pb-2 text-sm">
+          {first.note}
+        </p>
+      ) : null}
       {shown ? (
         <div id={panelId} className="flex flex-col divide-y divide-line border-t border-line">
           {entries.map((e) => (

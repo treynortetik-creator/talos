@@ -22,7 +22,11 @@ export async function getVapidKey(): Promise<string | null> {
 // whether the owner switched push off: without this flag the next open's resubscribe would quietly turn it back on, and the
 // status line would still read On. Per device (localStorage), cleared by `enablePush`.
 const OFF_KEY = 'talos.push.off'
+// A switch-off that storage refused to keep, held for this visit. Only then: while storage works it alone decides, so a
+// Turn on in another tab still counts here.
+let offHere = false
 export function isPushOff(): boolean {
+  if (offHere) return true
   try {
     return localStorage.getItem(OFF_KEY) === '1'
   } catch {
@@ -30,11 +34,13 @@ export function isPushOff(): boolean {
   }
 }
 function setPushOff(off: boolean): void {
+  offHere = false
   try {
     if (off) localStorage.setItem(OFF_KEY, '1')
     else localStorage.removeItem(OFF_KEY)
   } catch {
-    // storage blocked: the switch-off still happens this session, it just may not survive a reload
+    // storage full or blocked: the switch-off holds for this visit, it just does not survive a reload
+    offHere = off
   }
 }
 

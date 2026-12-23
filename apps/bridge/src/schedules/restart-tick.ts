@@ -34,11 +34,11 @@ export const runTool: ToolRun = (cmd, args) =>
       child.kill('SIGKILL')
       finish({ status: null, stdout: out, stderr: `${err}timed out` })
     }, TOOL_DEADLINE_MS)
-    child.stdout.on('data', (b: Buffer) => {
-      out += b.toString()
+    child.stdout.setEncoding('utf8').on('data', (d: string) => {
+      out += d
     })
-    child.stderr.on('data', (b: Buffer) => {
-      err += b.toString()
+    child.stderr.setEncoding('utf8').on('data', (d: string) => {
+      err += d
     })
     child.on('error', (e) => finish({ status: null, stdout: out, stderr: e.message }))
     child.on('close', (status) => finish({ status, stdout: out, stderr: err }))
@@ -62,6 +62,48 @@ export const NOT_OWN_HOME_TEXT =
 
 export { notOwnHome }
 
+/** launchd answered that it has no such service: 113 "Could not find service", 3 "No such process". Any other failure is not that. */
+export const launchdDoesNotKnow = (x: ToolResult): boolean =>
+  x.status === 113 ||
+  x.status === 3 ||
+  /could not find service|no such process|not (found|loaded)/i.test(x.stderr + x.stdout)
+
+/** Two tool calls: load the tick from its plist, then ask launchd whether it lists it. */
+async function bootstrapTick(run: ToolRun, uid: number, home: string): Promise<RestartResult> {
+  const plist = join(home, 'Library', 'LaunchAgents', `${TICK_LABEL}.plist`)
+  const b = await run('launchctl', ['bootstrap', `gui/${uid}`, plist])
+  // a failed bootstrap still asks: another restart (or install.sh) may have loaded it in between (5 or 37 "already loaded")
+  const p = await run('launchctl', ['print', `gui/${uid}/${TICK_LABEL}`])
+  if (b.status !== 0 && p.status === 0) return { ok: true, text: 'Restarted. The scheduler is checking in again.' }
+  if (b.status !== 0)
+    return {
+      ok: false,
+      text: `launchd would not load the scheduler: ${oneLine(b.stderr || b.stdout) || 'no reason given'}.`,
+    }
+  if (p.status !== 0)
+    return {
+      ok: false,
+      text: `launchd loaded the scheduler but does not list it: ${oneLine(p.stderr || p.stdout) || 'no reason given'}.`,
+    }
+  return { ok: true, text: 'Restarted. The scheduler is checking in again.' }
+}
+
+/**
+ * Mac, after the installer brought the scheduler up to date: a tick launchd lists was loaded by it and is left alone (a `kickstart -k`
+ * would kill the pass its RunAtLoad just started). The installer never loads one that was not loaded before, so that one is loaded here.
+ */
+export async function loadTick(o: { uid: number; home: string; run?: ToolRun }): Promise<RestartResult> {
+  if (!o.run && notOwnHome(o.home)) return { ok: false, text: NOT_OWN_HOME_TEXT }
+  const run = o.run ?? runTool
+  const p = await run('launchctl', ['print', `gui/${o.uid}/${TICK_LABEL}`])
+  if (p.status === 0) return { ok: true, text: 'The scheduler is loaded.' }
+  if (launchdDoesNotKnow(p)) return bootstrapTick(run, o.uid, o.home)
+  return {
+    ok: false,
+    text: `launchd did not say whether the scheduler is loaded: ${oneLine(p.stderr || p.stdout) || 'no reason given'}.`,
+  }
+}
+
 /**
  * Mac: `launchctl kickstart -k` (starts a loaded tick again); a tick that is not loaded is bootstrapped from its plist instead. The
  * plist has RunAtLoad, so the bootstrap starts a tick itself: a second `kickstart -k` would kill it and outlive the deadline (#2077),
@@ -84,30 +126,7 @@ export async function restartTick(o: {
   if (o.host === 'mac') {
     const target = `gui/${o.uid}/${TICK_LABEL}`
     const r = await run('launchctl', ['kickstart', '-k', target])
-    // Only a tick that launchd does not know (113 "Could not find service", 3 "No such process") is bootstrapped; any other
-    // failure is the answer, not "already loaded" from a second try.
-    const notLoaded = (x: ToolResult) =>
-      x.status === 113 ||
-      x.status === 3 ||
-      /could not find service|no such process|not (found|loaded)/i.test(x.stderr + x.stdout)
-    if (r.status !== 0 && notLoaded(r)) {
-      const plist = join(o.home, 'Library', 'LaunchAgents', `${TICK_LABEL}.plist`)
-      const b = await run('launchctl', ['bootstrap', `gui/${o.uid}`, plist])
-      // a failed bootstrap still asks: another restart (or install.sh) may have loaded it in between (5 or 37 "already loaded")
-      const p = await run('launchctl', ['print', target])
-      if (b.status !== 0 && p.status === 0) return { ok: true, text: 'Restarted. The scheduler is checking in again.' }
-      if (b.status !== 0)
-        return {
-          ok: false,
-          text: `launchd would not load the scheduler: ${oneLine(b.stderr || b.stdout) || 'no reason given'}.`,
-        }
-      if (p.status !== 0)
-        return {
-          ok: false,
-          text: `launchd loaded the scheduler but does not list it: ${oneLine(p.stderr || p.stdout) || 'no reason given'}.`,
-        }
-      return { ok: true, text: 'Restarted. The scheduler is checking in again.' }
-    }
+    if (r.status !== 0 && launchdDoesNotKnow(r)) return bootstrapTick(run, o.uid, o.home)
     if (r.status !== 0)
       return {
         ok: false,

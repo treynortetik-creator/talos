@@ -42,7 +42,7 @@ describe('the Storage section', () => {
         <MediaRetentionSection readOnly={false} />
       </ClientProvider>,
     )
-    const select = (await screen.findByLabelText('Keep message attachments on this Mac')) as HTMLSelectElement
+    const select = (await screen.findByLabelText('Keep message attachments on your Mac')) as HTMLSelectElement
     await waitFor(() => expect(select.disabled).toBe(false))
     expect(select.value).toBe('forever')
     await userEvent.selectOptions(select, '30')
@@ -58,7 +58,7 @@ describe('the Storage section', () => {
         <MediaRetentionSection readOnly={false} />
       </ClientProvider>,
     )
-    const select = await screen.findByLabelText('Keep message attachments on this Mac')
+    const select = await screen.findByLabelText('Keep message attachments on your Mac')
     await waitFor(() => expect((select as HTMLSelectElement).disabled).toBe(false))
     select.focus()
     await userEvent.selectOptions(select, '30')
@@ -81,7 +81,7 @@ describe('the Storage section', () => {
         <MediaRetentionSection readOnly={false} />
       </ClientProvider>,
     )
-    const select = (await screen.findByLabelText('Keep message attachments on this Mac')) as HTMLSelectElement
+    const select = (await screen.findByLabelText('Keep message attachments on your Mac')) as HTMLSelectElement
     await waitFor(() => expect(select.disabled).toBe(false))
     await userEvent.selectOptions(select, '30')
     await userEvent.click(screen.getByRole('button', { name: 'Remove older files' }))
@@ -99,7 +99,7 @@ describe('the Storage section', () => {
       </ClientProvider>
     )
     const view = render(storage(false))
-    await userEvent.selectOptions(screen.getByLabelText('Keep message attachments on this Mac'), '30')
+    await userEvent.selectOptions(screen.getByLabelText('Keep message attachments on your Mac'), '30')
     expect(screen.getByRole('button', { name: 'Remove older files' })).toBeTruthy()
     view.rerender(storage(true))
     const confirm = screen.queryByRole('button', { name: 'Remove older files' })

@@ -53,7 +53,7 @@ export const HELP_SECTIONS: Section[] = [
     blocks: [
       {
         kind: 'p',
-        text: 'Talos has three places to change things. [[Settings]] is the page inside the app. It looks the same on your phone, in a browser and in the Talos window on your Mac, and it holds everything shared by all your devices: names, notifications, voice, threads and connections. On a phone, tap Open menu, then Settings.',
+        text: 'Talos has three places to change things. [[Settings]] is the page inside the app. It looks the same on your phone, in a browser and in the Talos window on your Mac, and it holds everything shared by all your devices: names, notifications, voice, threads and connections. On a phone, tap Settings at the bottom. In a thread, which has no bottom bar, tap Open menu, then Settings.',
       },
       {
         kind: 'p',
@@ -99,9 +99,9 @@ export const HELP_SECTIONS: Section[] = [
             q: 'Quiet hours',
             where: [
               w('settings', 'Notifications & voice', 'Notifications', 'Quiet hours'),
-              w('settings', 'Notifications & voice', 'Notifications', 'Change time zone'),
+              w('settings', 'Notifications & voice', 'Notifications', 'Change timezone'),
             ],
-            note: 'The time zone they use is written beside the switch. To change it, choose [[Change time zone]], or go to ((Settings → My agent & threads → Agent → Timezone)).',
+            note: 'The time zone they use is written beside the switch. To change it, choose [[Change timezone]], or go to ((Settings → My agent & threads → Agent → Timezone)).',
           },
           {
             q: 'One thread’s notifications',
@@ -148,29 +148,29 @@ export const HELP_SECTIONS: Section[] = [
           {
             q: 'Rename, reorder, archive or delete threads',
             where: [w('settings', 'My agent & threads', 'Agent', 'Manage threads')],
-            note: 'On a phone, one thread’s own settings are under Open menu, then the ⋯ beside its name. On a computer they are the ⋯ button at the top of the thread.',
+            note: 'On a phone, one thread’s own settings are the ⋯ beside its name: tap Threads at the bottom, or Open menu if you are in a thread. On a computer they are the ⋯ button at the top of the thread.',
           },
           {
-            q: 'Stop the agent’s turn, compact, or start a new conversation',
+            q: 'Stop the agent, make room in a long chat, or start a new conversation',
             where: [
               w('agent', 'Stop'),
-              w('agent', 'Compact'),
+              w('agent', 'Make room'),
               w('agent', 'New conversation'),
               w('settings', 'Advanced', 'Models and tools', 'Stop'),
-              w('settings', 'Advanced', 'Models and tools', 'Compact'),
+              w('settings', 'Advanced', 'Models and tools', 'Make room'),
               w('settings', 'Advanced', 'Models and tools', 'New conversation'),
             ],
             note: '[[Stop]] shows only while the agent is working. Then there is also a Stop button on the line under the newest message in the thread.',
           },
           {
-            q: 'The agent’s model or effort',
+            q: 'The agent’s model, or how long it thinks',
             where: [
               w('agent', 'Model'),
-              w('agent', 'Effort'),
+              w('agent', 'How long it thinks'),
               w('settings', 'Advanced', 'Models and tools', 'Model'),
-              w('settings', 'Advanced', 'Models and tools', 'Effort'),
+              w('settings', 'Advanced', 'Models and tools', 'How long it thinks'),
             ],
-            note: 'Effort changes apply from the next message.',
+            note: 'Tap the ring at the top (on a computer, the usage numbers): the first row is Model. Tap it for the models and How long it thinks.',
           },
           {
             q: 'Let a thread have its own agent',
@@ -180,12 +180,16 @@ export const HELP_SECTIONS: Section[] = [
             ],
           },
           {
-            q: 'When replies are spoken aloud',
+            q: 'Whether replies come with audio',
             where: [w('settings', 'Notifications & voice', 'Voice', 'Spoken replies')],
-            note: 'Your Mac reads them with its speech command.',
+            note: 'Your Mac makes the audio.',
           },
           { q: 'Driving mode', where: [w('settings', 'Notifications & voice', 'Voice', 'Driving mode')] },
-          { q: 'Connect an app, such as Gmail or GitHub', where: [w('settings', 'Privacy & sharing', 'Integrations')] },
+          {
+            q: 'Connect an app, such as Gmail or GitHub',
+            where: [w('settings', 'Privacy & sharing', 'Integrations')],
+            note: 'For Gmail and Google Calendar, pick Zapier, Make or n8n.',
+          },
           {
             q: 'Share into Talos from other apps',
             where: [
@@ -246,6 +250,7 @@ export const HELP_SECTIONS: Section[] = [
             q: 'Start Talos at login, or show a Dock icon',
             where: [w('mac', 'General', 'Open Talos when I log in'), w('mac', 'General', 'Show Talos in the Dock')],
           },
+          { q: 'What ⌘Q does: hold, press twice or quit at once', where: [w('mac', 'General', 'Quit with ⌘Q')] },
           {
             q: 'Start, stop or restart your agent',
             where: [
@@ -388,7 +393,7 @@ export const HELP_SECTIONS: Section[] = [
       },
       {
         kind: 'p',
-        text: 'Each job in the list has a switch. Turn it off to pause that one job and on to let it run again; a job that is off has its switch off, and turning it on asks you to approve the change. [[Pause all]] stops every job at once, after you confirm; the banner at the top then has a [[Resume]] button. Open a job and press [[Run now]] to run it straight away.',
+        text: 'Each job in the list has a switch. Turn it off to pause that one job and on to let it run again; a job that is off has its switch off, and turning it on asks you to approve the change. [[Pause all]] (on a phone, in the [[More]] menu at the top) stops every job at once, after you confirm; the banner at the top then has a [[Resume]] button. Open a job and press [[Run now]] to run it straight away.',
       },
       {
         kind: 'p',
@@ -422,7 +427,11 @@ export const HELP_SECTIONS: Section[] = [
               { keys: '⌘M', what: 'Minimize', when: 'Same as above.' },
               { keys: '⌘H', what: 'Hide Talos', when: 'Same as above.' },
               { keys: '⌥⌘H', what: 'Hide Others', when: 'Same as above.' },
-              { keys: '⌘Q', what: 'Quit Talos', when: 'Same as above.' },
+              {
+                keys: '⌘Q',
+                what: 'Quit Talos',
+                when: 'Hold it for about a second and let go, or press it twice quickly. One press only shows a reminder. Choose Hold, Press twice or At once in ((Mac Permissions & Startup → General → Quit with ⌘Q)).',
+              },
             ],
           },
           {
@@ -490,19 +499,24 @@ export const HELP_SECTIONS: Section[] = [
                 keys: '⌘K or Ctrl+K',
                 command: 'palette',
                 what: 'Open the command palette',
-                when: 'On the app’s main screens, also while you type. Not on this Help page or the sign-in screen. It jumps to a thread, searches all messages, opens Schedules, Settings or Nyx, starts a new thread, runs a / command and opens the top Needs-you card. It never answers a card.',
+                when: 'On the app’s main screens, also while you type. Not on this Help page or the sign-in screen. It lists the threads you opened last first, and forgives a typing slip or a missing accent. It jumps to a thread, searches all messages, opens Schedules, Settings or Nyx, starts a new thread, runs a / command and opens the top waiting card. It never answers a card.',
               },
               {
                 keys: '⌘J or Ctrl+J',
                 command: 'needsYou',
-                what: 'Open the Needs-you list',
-                when: 'On the app’s main screens. Arrows move, Enter opens a card. The card’s own buttons are the only way to answer it.',
+                what: 'Open Waiting for you',
+                when: 'On the app’s main screens. Tab moves, Enter opens a line. The card’s own buttons are the only way to answer it.',
               },
               {
                 keys: '⌘F or Ctrl+F',
                 command: 'findInThread',
                 what: 'Search this thread',
                 when: 'In a thread. On other screens the browser keeps the key.',
+              },
+              {
+                keys: '⌘S or Ctrl+S',
+                what: 'Save the message for later',
+                when: 'In the message box.',
               },
               {
                 keys: '⌘. or Ctrl+.',
@@ -531,7 +545,7 @@ export const HELP_SECTIONS: Section[] = [
               {
                 keys: 'Enter',
                 what: 'Send the message',
-                when: 'In the message box on a computer. Shift+Enter starts a new line. On a touch screen Enter is always a new line.',
+                when: 'In the message box on a computer. Shift+Enter starts a new line. You can choose Command+Enter instead in Settings, under Keyboard shortcuts. On a touch screen Enter is always a new line.',
               },
             ],
           },
@@ -565,7 +579,7 @@ export const HELP_SECTIONS: Section[] = [
     blocks: [
       {
         kind: 'p',
-        text: 'Something broke? Choose [[Report a bug]] in the … menu at the top of a thread (on a phone, in the menu), in Settings > Bug reports, at the bottom of this page, or in the command palette (Command-K). Talos takes a picture of the screen you were on. Mark it up with Pen, Arrow, Box or Text, and use Blur to hide anything private: Blur really pixelates that part of the picture before it is sent. Say what went wrong, then press [[Send report]]. Nothing leaves your Mac until you do.',
+        text: 'Something broke? Choose [[Report a bug]] at the bottom of the screen on a phone (in a thread, tap Open menu, then Settings), in the ⋯ menu at the top of a thread on a computer, in ((Settings → Help & updates → Report a problem)), at the end of this section, or in the command palette (Command-K). Talos takes a picture of the screen you were on. Mark it up with Pen, Arrow, Box or Text, and use Blur to hide anything private: Blur really pixelates that part of the picture before it is sent. Say what went wrong, then press [[Send report]]. Nothing leaves your Mac until you do.',
       },
       {
         kind: 'p',

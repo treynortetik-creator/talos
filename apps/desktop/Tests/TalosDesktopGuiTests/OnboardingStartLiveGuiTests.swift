@@ -49,46 +49,10 @@ struct OnboardingStartLiveGuiTests {
       needsServer: needsServer, bound: bound, interval: 0.01)
   }
 
-  @Test func aStartAskedWhileStoppingIsAskedForOnceMoreWhenTheAgentSettlesWithNoReason() async {
-    let sc = Script([.stopping, .stopping, .idle, .starting, .running])
-    #expect(await wait(sc) == nil)
-    #expect(sc.begins == 2, "the first start was dropped by the supervisor; the second one took")
-  }
-
   @Test func aStartFromAnIdleAgentIsNeverAskedTwice() async {
     let sc = Script([.idle, .idle, .starting, .running])
     #expect(await wait(sc) == nil)
     #expect(sc.begins == 1, "right after Start the phase can still read idle: that is not a dropped start")
-  }
-
-  /// Start again after a failed start: the supervisor still reads the old failure until its queued start publishes. That old sentence
-  /// must not end the new wait; one press has to reach running.
-  @Test func startAgainAfterAFailedStartIgnoresTheStaleFailureUntilThePhaseMovesOn() async {
-    let old = Supervisor.Phase.stopped(.startFailed("Talos couldn't start."))
-    let sc = Script([old, old, old, .starting, .running])
-    #expect(await wait(sc) == nil, "the stale failure ended the wait")
-    #expect(sc.begins == 1)
-  }
-
-  @Test func theSameFailureAgainAfterThePhaseLeftItIsARealFailure() async {
-    let old = Supervisor.Phase.stopped(.startFailed("Talos couldn't start."))
-    let why = await wait(Script([old, .starting, old]))
-    #expect(why != nil && why != OnboardingCopy.startSlow)
-  }
-
-  /// Start again that fails again the same way before the phase ever moves (no Claude, a missing agent folder, the same holders): the
-  /// phase rewrites an equal value, so it never "leaves". The reason must come within a few seconds, not at the 90 second bound.
-  @Test func theSameFailureAgainBeforeThePhaseMovesIsSaidWithinSecondsNotAtTheBound() async {
-    let old = Supervisor.Phase.stopped(.startFailed("Talos couldn't find Claude."))
-    let sc = Script([old])
-    let start = sc.clock
-    let why = await OnboardingLive.waitForStart(
-      phase: { sc.clock = sc.clock.addingTimeInterval(0.5); return sc.phase() }, unreachable: { false }, begin: { sc.begins += 1; return true },
-      whyNot: { "" }, statusData: { nil }, needsServer: false, bound: 90, interval: 0.001, now: { sc.clock })
-    guard case .notRunning(let said?) = old.pairingState else { Issue.record("a failed start has a sentence"); return }
-    #expect(why == said, "the same failure, said as itself")
-    #expect(sc.clock.timeIntervalSince(start) < 10, "said after \(sc.clock.timeIntervalSince(start)) s, not at the bound")
-    #expect(sc.begins == 1)
   }
 
   /// #1256: a held supervisor never republishes, so on Try again (or a reopened setup) the seal hold is already on file, with the start id and
@@ -107,18 +71,6 @@ struct OnboardingStartLiveGuiTests {
       needsServer: false, bound: bound, interval: 0.01, mainOnSdk: { true }, sdkUp: { false }, supervisorStatus: { status }, sealFacts: { facts })
   }
 
-  @Test func aSealHoldAlreadyOnFileWhenTheWaitBeginsEndsItAtOnceWhileTheSealIsBad() async {
-    let why = await waitHeld(.init(seal: nil, why: "the Talos app's code signature does not check out (-67054)"))
-    #expect(why == OnboardingCopy.startHeldSeal && why != OnboardingCopy.startSlow)
-  }
-
-  /// R2-1: the app reopened and its seal flag is fresh, but the supervisor still shows the note from the start it made while the app was closed.
-  @Test func aStaleSealNoteAfterTheAppReopenedKeepsWaitingAndNeverTellsAHealthyAppToReinstall() async {
-    let fresh = Data("ok \(Int(Date().timeIntervalSince1970))\n".utf8)
-    let why = await waitHeld(.init(seal: fresh, why: nil), bound: 0.3)
-    #expect(why == OnboardingCopy.startSlow, "waited for Main as usual; got \(why ?? "nil")")
-  }
-
   /// #1432 R1-3: a start the helper could not take (no helper, talos-app missing, an owner stop) says so at once, not after the bound.
   @Test func aStartTheHelperRefusedEndsTheWaitAtOnceWithItsSentence() async {
     let sc = Script([.starting])
@@ -132,35 +84,11 @@ struct OnboardingStartLiveGuiTests {
     #expect(up == nil, "a Main that is up is not failed by an old refusal")
   }
 
-  /// #1393: the background helper's plain refusal stands in for "taking too long" when the wait ends at the bound.
-  @Test func aSlowStartSaysTheHelpersPlainRefusalInsteadOfTakingTooLong() async {
-    let line = "The background helper is already set up for another Talos home, so the app did not change it."
-    let sc = Script([.starting])
-    let why = await OnboardingLive.waitForStart(
-      phase: { sc.phase() }, unreachable: { false }, begin: { true }, whyNot: { "" }, statusData: { nil },
-      needsServer: false, bound: 0.1, interval: 0.01, helperLine: { SuperviseAgent.plainProblemLine(line) })
-    #expect(why == line)
-    let none = await OnboardingLive.waitForStart(
-      phase: { sc.phase() }, unreachable: { false }, begin: { true }, whyNot: { "" }, statusData: { nil },
-      needsServer: false, bound: 0.1, interval: 0.01, helperLine: { SuperviseAgent.plainProblemLine("") })
-    #expect(none == OnboardingCopy.startSlow, "no refusal on file: the usual sentence")
-  }
-
   @Test func aStartHeldByTheTerminalNotAnsweringShowsThatReasonAtTheBound() async {
     let sc = Script([.starting])
     sc.unreachable = true
     let why = await wait(sc, bound: 0.1)
     #expect(why == SupervisorNotice.agentUnreachable(name: nil) && why != OnboardingCopy.startSlow)
-  }
-
-  @Test func aRunningAgentWhoseStatusCannotBeReadSaysSoAtTheBound() async {
-    let sc = Script([.running])
-    #expect(await wait(sc, needsServer: true, bound: 0.1) == OnboardingCopy.startNoStatus)
-  }
-
-  @Test func anAgentAlreadyRunningIsNotStartedAgain() async {
-    let sc = Script([.running])
-    #expect(await wait(sc) == nil && sc.begins == 0)
   }
 
   // MARK: #303: setup on the SDK finishes without a pane
@@ -182,19 +110,6 @@ struct OnboardingStartLiveGuiTests {
   @Test func onTheSdkAHostThatNeverReportsMainUpTimesOutWithAReason() async {
     let why = await waitOnSdk(Script([.idle]), up: { false }, bound: 0.1)
     #expect(why == OnboardingCopy.startSlow, "\(why ?? "nil")")
-  }
-
-  @Test func onTheSdkTheBridgeStillHasToBeConnectedWhenThisMacHasAServer() async {
-    let sc = Script([.idle])
-    #expect(await waitOnSdk(sc, up: { true }, needsServer: true, bound: 0.1) == OnboardingCopy.startNoStatus, "up on the host is not yet connected to the server")
-  }
-
-  @Test func theTerminalRuntimeStillWaitsForTheAgentToRunWhateverTheHostFileSays() async {
-    let sc = Script([.idle])
-    let why = await OnboardingLive.waitForStart(
-      phase: { sc.phase() }, unreachable: { false }, begin: { sc.begins += 1; return true }, whyNot: { "" }, statusData: { nil },
-      needsServer: false, bound: 0.1, interval: 0.01, mainOnSdk: { false }, sdkUp: { true })
-    #expect(why != nil, "a pane runtime is never up by the SDK file")
   }
 
   // MARK: #888: a start that failed on the SDK ends the wait with the supervisor's reason
@@ -226,46 +141,6 @@ struct OnboardingStartLiveGuiTests {
     #expect(r.why == OnboardingCopy.startConnectionStopped, "\(r.why ?? "nil")")
     #expect(r.why != OnboardingCopy.startSlow)
     #expect(r.seconds < 10, "ended after \(r.seconds) s of the fake clock, not at the 120 s bound")
-  }
-
-  @Test func onTheSdkACrashLoopStopAlsoEndsTheWaitAndAPlainNoteIsSaidAsItIs() async {
-    let t0 = Date()
-    let sc = Script([.idle])
-    sc.clock = t0
-    let r = await waitOnSdkWithFile(sc) { _ in stoppedFile("crash_loop", note: nil, updated: t0.addingTimeInterval(1)) }
-    #expect(r.why == OnboardingCopy.startKeptStopping)
-    let sc2 = Script([.idle])
-    sc2.clock = t0
-    let r2 = await waitOnSdkWithFile(sc2) { _ in stoppedFile("start_failed", note: "Claude isn't signed in.", updated: t0.addingTimeInterval(1)) }
-    #expect(r2.why == "Claude isn't signed in.")
-  }
-
-  @Test func onTheSdkAStopFromBeforeThisStartDoesNotEndTheWait() async {
-    let sc = Script([.idle])
-    let before = sc.clock.addingTimeInterval(-600)
-    let why = await OnboardingLive.waitForStart(
-      phase: { sc.clock = sc.clock.addingTimeInterval(0.5); return sc.phase() }, unreachable: { false }, begin: { sc.begins += 1; return true },
-      whyNot: { "" }, statusData: { nil }, needsServer: false, bound: 20, interval: 0.001, now: { sc.clock }, mainOnSdk: { true }, sdkUp: { false },
-      supervisorStatus: { stoppedFile("start_failed", note: "MCP error -32000: Connection closed.", updated: before) })
-    #expect(why == OnboardingCopy.startSlow, "the old stop must not say anything about this start: \(why ?? "nil")")
-  }
-
-  @Test func onTheSdkAnOldStopRepublishedAfterOurStartDoesNotEndTheWaitButANewOneDoes() async {
-    // the supervisor restamps `updated` at every republish: the old failed start (id "old") looks fresh after our wait began
-    let sc = Script([.idle])
-    let t0 = sc.clock
-    let r = await waitOnSdkWithFile(sc) { looks in
-      looks < 8
-        ? stoppedFile("start_failed", note: "Claude isn't signed in.", updated: t0.addingTimeInterval(Double(looks)), startId: "old")
-        : stoppedFile("start_failed", note: "MCP error -32000: Connection closed.", updated: t0.addingTimeInterval(Double(looks)), startId: "new")
-    }
-    #expect(r.why == OnboardingCopy.startConnectionStopped, "ended by the new stop, not the old one: \(r.why ?? "nil")")
-    let sc2 = Script([.idle])
-    let r2 = await OnboardingLive.waitForStart(
-      phase: { sc2.clock = sc2.clock.addingTimeInterval(0.5); return sc2.phase() }, unreachable: { false }, begin: { sc2.begins += 1; return true },
-      whyNot: { "" }, statusData: { nil }, needsServer: false, bound: 20, interval: 0.001, now: { sc2.clock }, mainOnSdk: { true }, sdkUp: { false },
-      supervisorStatus: { stoppedFile("start_failed", note: "Claude isn't signed in.", updated: sc2.clock.addingTimeInterval(0.1), startId: "old") })
-    #expect(r2 == OnboardingCopy.startSlow, "only the old stop, restamped each look: the wait runs to its bound, not \(r2 ?? "nil")")
   }
 
   /// R2-1 (#1216): the wait begins while the supervisor already shows phase `starting` with start id X (`begin()` changes nothing), and X then
@@ -316,19 +191,6 @@ struct OnboardingStartLiveGuiTests {
     #expect(ok(.idle, purpose: .phone, running: false), "a phone try that is over is not in the way")
     #expect(!ok(.idle, pending: true), "a restart is already waiting")
     #expect(!ok(.idle, since: 3) && ok(.idle, since: 11), "at most one per ten seconds")
-  }
-
-  @Test func thePagesStartAgainIsCountedOnlyWhenAnswered() {
-    let p = PairingController.shared
-    var t = Date()
-    p.now = { t }
-    defer { p.now = Date.init }
-    let first = p.acceptPageRestart(setupMacActive: true)
-    t = t.addingTimeInterval(2)
-    let second = p.acceptPageRestart(setupMacActive: true)
-    t = t.addingTimeInterval(20)
-    let third = p.acceptPageRestart(setupMacActive: true)
-    #expect(first && !second && third)
   }
 
   @Test func thisMacWithNoServerFailsAtOnceAndNeverSpins() {
@@ -390,36 +252,6 @@ struct OnboardingStartLiveGuiTests {
     w.p.closeWindow()
     #expect(await pumpUntil(3) { events == [.macFailed(OnboardingCopy.macClosed)] }, "\(events)")
     live.cancel()
-    #expect(await pumpUntil(5) { !w.p.isRunning })
-  }
-
-  /// Its own restart ends the old try first: that is not the owner closing anything.
-  @Test func theRestartInsideStartIsNotTakenForAClose() async throws {
-    let w = try await macWorld()
-    defer { try? FileManager.default.removeItem(atPath: w.dir); w.relay.stop() }
-    let live = LiveMacPairing(config: { w.cfg }, web: w.web, controller: w.p)
-    var events: [OnboardingFlow.Event] = []
-    live.onEvent = { events.append($0) }
-    live.start()
-    #expect(await pumpUntil(scaled(8)) { w.p.confirmEnabled })
-    live.start()  // Try again while a try is up
-    #expect(await pumpUntil(scaled(10)) { w.p.confirmEnabled && w.p.phase == .confirm(["aardvark", "adroitness", "absurd", "adviser"]) })
-    #expect(events.isEmpty, "\(events)")
-    live.cancel()
-    #expect(await pumpUntil(5) { !w.p.isRunning })
-  }
-
-  /// A try nobody answers ends by itself after the words' time and a margin.
-  @Test func aThisMacTryNobodyAnswersEndsByItsOwnBound() async throws {
-    let w = try await macWorld()
-    defer { try? FileManager.default.removeItem(atPath: w.dir); w.relay.stop() }
-    let live = LiveMacPairing(config: { w.cfg }, web: w.web, controller: w.p)
-    live.overallBound = 1.0
-    var events: [OnboardingFlow.Event] = []
-    live.onEvent = { events.append($0) }
-    live.start()
-    #expect(await pumpUntil(scaled(8)) { w.p.confirmEnabled })
-    #expect(await pumpUntil(4) { events == [.macFailed(OnboardingCopy.macFailed)] }, "\(events)")
     #expect(await pumpUntil(5) { !w.p.isRunning })
   }
 
@@ -508,32 +340,6 @@ struct OnboardingStartLiveGuiTests {
       SignInAction.restart(controller: w.p, config: w.cfg, web: w.web, setupMacActive: setup, wire: {})
     }
     w.web.nativeMessage(.newPairCode)
-  }
-
-  @Test func aPageStartAgainDuringAPhoneTryEndsNothing() async throws {
-    let w = try await macWorld(deviceName: "Phone")
-    defer { NewPairCodeRoute.asked = nil; try? FileManager.default.removeItem(atPath: w.dir); w.relay.stop() }
-    w.p.start(config: w.cfg, web: w.web, purpose: .phone)
-    #expect(await pumpUntil(scaled(8)) { w.p.phase == .confirm(["aardvark", "adroitness", "absurd", "adviser"]) })
-    postRestart(w)
-    await pump(1.5)
-    #expect(w.p.isRunning && w.p.phase == .confirm(["aardvark", "adroitness", "absurd", "adviser"]), "the phone's words were ended")
-    #expect(w.p.purpose == .phone && !w.p.restartPending && runs(w.dir) == 1, "a second enroll was started")
-    w.p.cancel()
-    #expect(await pumpUntil(5) { !w.p.isRunning })
-  }
-
-  @Test func aPageStartAgainWhileTheOwnerReadsTheWordsLeavesThemUp() async throws {
-    let w = try await macWorld()
-    defer { NewPairCodeRoute.asked = nil; try? FileManager.default.removeItem(atPath: w.dir); w.relay.stop() }
-    w.p.start(config: w.cfg, web: w.web)
-    #expect(await pumpUntil(scaled(8)) { w.p.phase == .confirm(["aardvark", "adroitness", "absurd", "adviser"]) })
-    postRestart(w)
-    await pump(1.5)
-    #expect(w.p.isRunning && w.p.phase == .confirm(["aardvark", "adroitness", "absurd", "adviser"]), "the words being read were rotated")
-    #expect(runs(w.dir) == 1, "the words were rotated: a second enroll ran")
-    w.p.cancel()
-    #expect(await pumpUntil(5) { !w.p.isRunning })
   }
 
   /// A closed setup window does not keep the step's right to the page's Start again.

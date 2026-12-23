@@ -27,6 +27,7 @@ import { type BridgeContext, threadRef } from '../context.ts'
 import { cardCreateFrame, cardUpdateFrame } from '../frames-out.ts'
 import { redelivered } from '../main-resend.ts'
 import { type Notification, textNotification } from '../notify.ts'
+import { threadLinks } from '../thread-links.ts'
 import { assertFrameFits } from '../transport.ts'
 
 /** A list older than this is from an earlier update: it names nothing now. */
@@ -123,9 +124,17 @@ export function offerable(n: Notification | undefined): n is Notification {
  */
 export function storedOwnerText(ctx: BridgeContext, id: string): Notification | undefined {
   const m = ctx.store.getMessage(id)
-  if (!m || m.author !== 'owner' || m.kind !== 'text' || !m.text) return undefined
+  if (m?.author !== 'owner' || m.kind !== 'text' || !m.text || m.imported) return undefined
   if (m.attachments.length || m.share_content || m.refs?.length) return undefined
-  return textNotification({ thread: threadRef(ctx, m.thread_id), messageId: m.id, ts: m.created_at, text: m.text })
+  const links = threadLinks(ctx, { ...m, text: m.text })
+  return textNotification({
+    thread: threadRef(ctx, m.thread_id),
+    messageId: m.id,
+    ts: m.created_at,
+    text: m.text,
+    notes: links.notes,
+    extraMeta: links.meta,
+  })
 }
 
 /** What the card shows of one message: its first line, without control characters, at most 80 characters. */
@@ -183,6 +192,12 @@ export function isUpdateResendCard(binding: Pick<CardBinding, 'kind' | 'payload'
   const p = binding.payload as Record<string, unknown> | null | undefined
   return typeof p === 'object' && p !== null && typeof p.update_resend === 'object' && p.update_resend !== null
 }
+
+const resentKey = (id: string) => `update_resent:${id}`
+const resendingKey = (id: string) => `update_resending:${id}`
+/** Did a copy of this message go out on a tap? A claim left by a crash counts too (it may have gone). */
+export const askedAgain = (store: Pick<BridgeContext['store'], 'kvGet'>, id: string): boolean =>
+  store.kvGet(resentKey(id)) !== undefined || store.kvGet(resendingKey(id)) !== undefined
 
 type Deps = {
   /** The owner's message as this bridge recorded it when it was handed to a thread, by id. */
@@ -282,10 +297,10 @@ export class UpdateResendCards {
     let failed = 0
     const missed: string[] = [] // the card's own lines for what did not go
     for (const [i, id] of ids.entries()) {
-      const key = `update_resent:${id}`
-      const claim = `update_resending:${id}`
-      // once per message, whoever taps and however often; a claim left by a crash also holds (it may have gone)
-      if (ctx.store.kvGet(key) !== undefined || ctx.store.kvGet(claim) !== undefined) continue
+      const key = resentKey(id)
+      const claim = resendingKey(id)
+      // once per message, whoever taps and however often
+      if (askedAgain(ctx.store, id)) continue
       const n = this.held(id, why)
       if (!offerable(n) || n.meta.thread_id !== row.thread_id) {
         gone++

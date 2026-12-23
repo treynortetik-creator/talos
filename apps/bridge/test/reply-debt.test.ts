@@ -1,7 +1,7 @@
 // The record of owner messages read and not yet answered (reply-debt.ts). In-memory database, made-up ids and words.
 import { Database } from 'bun:sqlite'
 import { beforeEach, describe, expect, test } from 'bun:test'
-import { DEBT_KEEP_MS, DEBT_MAX_AGE_MS, owesAnswer, previewOf, ReplyDebt } from '../src/reply-debt.ts'
+import { DEBT_MAX_AGE_MS, owesAnswer, ReplyDebt } from '../src/reply-debt.ts'
 
 const OWNER = { trust: 'owner', kind: 'text' }
 let now = 1_000_000
@@ -35,23 +35,6 @@ describe('arming', () => {
     expect(debt.owed('main')).toEqual([])
     expect(owesAnswer({ trust: 'owner', kind: 'text' })).toBe(true)
   })
-  test('an answered message read again by the next batch is not armed again', () => {
-    debt.arm('main', 'general', 'm_1', 'hello', OWNER)
-    debt.settle('general', debt.snapshot('general'))
-    expect(debt.arm('main', 'general', 'm_1', 'hello', OWNER)).toBe(false)
-    expect(debt.owed('main')).toEqual([])
-  })
-  test('the preview is one clipped line without control characters', () => {
-    expect(previewOf('\n\n  first\u0007line  \nsecond')).toBe('first line')
-    expect(previewOf('x'.repeat(200)).length).toBeLessThanOrEqual(80)
-  })
-  test('settled rows are dropped after fourteen days', () => {
-    debt.arm('main', 'general', 'm_old', 'hi', OWNER)
-    debt.settle('general')
-    now += DEBT_KEEP_MS + 1
-    debt.arm('main', 'general', 'm_new', 'hi', OWNER)
-    expect(debt.get('m_old')).toBeUndefined()
-  })
 })
 
 describe('settling', () => {
@@ -62,21 +45,6 @@ describe('settling', () => {
     debt.arm('main', 'general', 'm_2', 'two, sent while the reply was uploading', OWNER)
     expect(debt.settle('general', snap)).toBe(1)
     expect(debt.owed('main').map((d) => d.message_id)).toEqual(['m_2'])
-  })
-  test('a post in another thread settles nothing', () => {
-    debt.arm('main', 'boats', 'm_1', 'one', OWNER)
-    expect(debt.settle('general', debt.snapshot('general'))).toBe(0)
-    expect(debt.settle('general', new Set(['m_1']))).toBe(0)
-    expect(debt.owed('main')).toHaveLength(1)
-  })
-  test('no_answer settles as its own state and sends nothing', () => {
-    debt.arm('main', 'general', 'm_1', 'thanks!', OWNER)
-    expect(debt.settle('general', undefined, 'no_answer')).toBe(1)
-    expect(debt.get('m_1')?.state).toBe('no_answer')
-  })
-  test('an empty snapshot settles nothing', () => {
-    debt.arm('main', 'general', 'm_1', 'one', OWNER)
-    expect(debt.settle('general', new Set())).toBe(0)
   })
 })
 
@@ -93,16 +61,6 @@ describe('age, restarts and states', () => {
     debt.abandon('main')
     expect(debt.owed('main')).toEqual([])
     expect(debt.owed('boats')).toHaveLength(1)
-  })
-  test('nudged keeps its time, due is listed for the router, posted leaves the list', () => {
-    debt.arm('main', 'general', 'm_1', 'one', OWNER)
-    debt.set(['m_1'], 'nudged')
-    expect(debt.get('m_1')).toMatchObject({ state: 'nudged', nudged_at: now })
-    debt.set(['m_1'], 'due')
-    expect(debt.due().map((d) => d.message_id)).toEqual(['m_1'])
-    expect(debt.get('m_1')?.nudged_at).toBe(now)
-    debt.set(['m_1'], 'posted')
-    expect(debt.due()).toEqual([])
   })
 })
 

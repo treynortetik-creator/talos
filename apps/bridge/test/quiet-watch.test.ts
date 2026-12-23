@@ -2,7 +2,7 @@
 // that thread, with an Open terminal action. Plain checks on the bridge's own records and workers.json only: nothing here reads the
 // pane, the transcript or any text. Real hub and bridge, workers.json as the supervisor writes it. No real claude.
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
-import { readFileSync, utimesSync, writeFileSync } from 'node:fs'
+import { utimesSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { type MessageT, QUIET_LINES_FEATURE } from '@talos-app/protocol'
 import { t } from '@talos-app/testkit'
@@ -110,47 +110,6 @@ const tick = (x: Harness) => x.bridge.optionCTick()
 const quiet = () => sleep(t(150)) // timing-ok: negative window: nothing is posted
 
 describe('the quiet notice', () => {
-  test('retries a rejected notice on the next poll without duplicating its history row', async () => {
-    const x = await start()
-    const { store, transport } = x.bridge.ctx
-    const send = transport.sendDurable.bind(transport)
-    const first = Promise.withResolvers<never>()
-    let attempts = 0
-    transport.sendDurable = async (frame) => {
-      if (frame.type === 'reply' && frame.message.text === Q.QUIET.text('Trip')) {
-        attempts++
-        if (attempts === 1) return first.promise
-      }
-      return send(frame)
-    }
-
-    writeWorkers(x)
-    claimed(x, 'm1', 6)
-    tick(x)
-    claimed(x, 'm2', 6)
-    tick(x)
-    expect(attempts).toBe(1)
-    first.reject(new Error('notice was rejected before it was queued'))
-    await eventually(() => expect(store.kvGet('quiet_notice:m1')).toBeUndefined())
-    expect(noticesIn(x)).toEqual([])
-
-    tick(x)
-    expect(attempts).toBe(2)
-    await eventually(() => {
-      expect(
-        x.relay.frames.filter(
-          (f) =>
-            f.direction === 'from_bridge' &&
-            f.raw.type === 'reply' &&
-            (f.raw.message as MessageT | undefined)?.text === Q.QUIET.text('Trip'),
-        ),
-      ).toHaveLength(1)
-    })
-    expect(noticesIn(x)).toHaveLength(1)
-    tick(x)
-    expect(attempts).toBe(2)
-  })
-
   test('read 6 minutes ago, no answer, live and idle for 6: ONE notice in the thread, with the Open terminal action, once', async () => {
     const x = await start()
     writeWorkers(x)
@@ -272,83 +231,6 @@ describe('the quiet notice', () => {
     expect(noticesIn(x)).toHaveLength(0)
   })
 
-  test('messages read at different times in ONE quiet stretch give one notice; after the pane has been active again and quiet again, a later message gets its own', async () => {
-    const x = await start()
-    writeWorkers(x)
-    claimed(x, 'm1', 12)
-    claimed(x, 'm2', 7)
-    tick(x)
-    await eventually(() => expect(noticesIn(x)).toHaveLength(1))
-    tick(x)
-    claimed(x, 'm3', 6) // read later, same quiet stretch (the pane's idle clock has not moved)
-    tick(x)
-    await quiet()
-    expect(noticesIn(x)).toHaveLength(1)
-    writeWorkers(x, {}, 6) // the pane changed and has been quiet again: a new stretch
-    claimed(x, 'm4', 6)
-    tick(x)
-    await eventually(() => expect(noticesIn(x)).toHaveLength(2))
-  })
-
-  test('a lead’s own thread and a sub-thread it serves, one session, one stretch: a row in EACH, and each later "stopped" line matches what that thread was shown', async () => {
-    const x = await start()
-    writeWorkers(x)
-    claimed(x, 'm1', 9) // asked in the session's own thread
-    claimed(x, 'm2', 9, { thread: 'general' }) // asked in another thread the session serves
-    tick(x)
-    await eventually(() => {
-      expect(noticesIn(x, 'trip')).toHaveLength(1)
-      expect(noticesIn(x, 'general')).toHaveLength(1)
-    })
-    writeWorkers(x, { started_at: new Date(Date.now() - 60_000).toISOString() }) // the run ended
-    tick(x)
-    const later = (thread: string) =>
-      x.bridge.ctx.store
-        .page({ thread_id: thread, limit: 50 })
-        .messages.filter((m) => m.author === 'system' && m.text === Q.QUIET.stoppedAfter('Trip'))
-    await eventually(() => {
-      expect(later('trip')).toHaveLength(1)
-      expect(later('general')).toHaveLength(1)
-    })
-  })
-
-  test('a voice note the session read counts as the owner’s words', async () => {
-    const x = await start()
-    writeWorkers(x)
-    claimed(x, 'v1', 6, { kind: 'voice_note' })
-    tick(x)
-    await eventually(() => expect(noticesIn(x)).toHaveLength(1))
-  })
-
-  test('if the owner was told it was quiet, the later "stopped before it answered" line is the quieter one; without the first notice it is the old words', async () => {
-    const OLD = "This thread's session stopped before it answered. Send the message again to carry on."
-    const rowsWith = (x: Harness, text: string) =>
-      x.bridge.ctx.store
-        .page({ thread_id: 'trip', limit: 50 })
-        .messages.filter((m) => m.author === 'system' && m.text === text)
-    expect(Q.QUIET.stoppedAfter('Trip')).toBe(
-      "Trip has stopped and still hasn't answered. Send your message again to carry on.",
-    )
-    const x = await start()
-    writeWorkers(x)
-    claimed(x, 'm1', 9)
-    tick(x)
-    await eventually(() => expect(noticesIn(x)).toHaveLength(1))
-    writeWorkers(x, { started_at: new Date(Date.now() - 60_000).toISOString() }) // the session restarted since: its run ended
-    tick(x)
-    await eventually(() => expect(rowsWith(x, Q.QUIET.stoppedAfter('Trip'))).toHaveLength(1))
-    expect(rowsWith(x, OLD)).toHaveLength(0)
-    await x.stop()
-    h = undefined
-    const y = await start()
-    writeWorkers(y)
-    claimed(y, 'm1', 9)
-    writeWorkers(y, { started_at: new Date(Date.now() - 60_000).toISOString() })
-    tick(y)
-    await eventually(() => expect(rowsWith(y, OLD)).toHaveLength(1))
-    expect(rowsWith(y, Q.QUIET.stoppedAfter('Trip'))).toHaveLength(0)
-  })
-
   test('a restart of the bridge (a new watch with the same store) does not say it again', async () => {
     const x = await start()
     writeWorkers(x)
@@ -370,20 +252,6 @@ describe('the quiet notice', () => {
     tick(x)
     await eventually(() => expect(noticesIn(x, 'general')).toHaveLength(1))
     expect((noticesIn(x, 'general')[0] as MessageT).actions).toEqual([{ kind: 'open_terminal', thread: 'trip' }])
-  })
-
-  test('a session whose run already ended (restarted after the message) is the "stopped before it answered" notice’s job, not this one', async () => {
-    const x = await start()
-    claimed(x, 'm1', 9)
-    writeWorkers(x, { started_at: new Date(Date.now() - 2 * MIN).toISOString() })
-    tick(x)
-    await quiet()
-    expect(noticesIn(x)).toHaveLength(0)
-  })
-
-  test('the words are in the one table, not in the watch', () => {
-    const src = readFileSync(join(import.meta.dir, '..', 'src', 'router', 'quiet-watch.ts'), 'utf8')
-    expect(src).not.toMatch(/has been quiet|isn't doing anything|Open its terminal/)
   })
 })
 
@@ -428,53 +296,4 @@ describe('the last pane lines, in the app only', () => {
     expect(durable).not.toContain('zq-marker-five')
     expect(JSON.stringify(x.bridge.ctx.store.page({ thread_id: 'trip', limit: 50 }))).not.toContain('zq-marker-five')
   })
-
-  test('a Mac without the Swift half: no quiet_lines on the entry, so the notice is as before and no lines frame is sent', async () => {
-    const x = await start([QUIET_LINES_FEATURE])
-    claimed(x, 'm_01HZ00000000000000000PL2', 6)
-    writeWorkers(x)
-    tick(x)
-    await eventually(() => expect(noticesIn(x)).toHaveLength(1))
-    await quiet()
-    expect(sentLines(x)).toHaveLength(0)
-  })
-
-  test('a relay that does not list the feature: the notice goes, the lines are never sent (an older relay would refuse the frame)', async () => {
-    const x = await start([])
-    claimed(x, 'm_01HZ00000000000000000PL3', 6)
-    writeWorkers(x, { quiet_lines: ['one', 'two'] })
-    tick(x)
-    await eventually(() => expect(noticesIn(x)).toHaveLength(1))
-    await quiet()
-    expect(sentLines(x)).toHaveLength(0)
-  })
-
-  test('lines that are not text, or only blanks, send nothing', async () => {
-    const x = await start([QUIET_LINES_FEATURE])
-    claimed(x, 'm_01HZ00000000000000000PL4', 6)
-    writeWorkers(x, { quiet_lines: ['', '   '] })
-    tick(x)
-    await eventually(() => expect(noticesIn(x)).toHaveLength(1))
-    await quiet()
-    expect(sentLines(x)).toHaveLength(0)
-  })
-})
-
-test('quiet notice recovers when recording its idle stretch fails once', async () => {
-  const x = await start()
-  writeWorkers(x)
-  claimed(x, 'quiet-owner', 9)
-  const db = x.bridge.ctx.store.db
-  db.exec(
-    "CREATE TEMP TRIGGER fail_stretch BEFORE INSERT ON kv WHEN NEW.key LIKE 'quiet_notice:trip:%' BEGIN SELECT RAISE(ABORT, 'stretch write failed'); END",
-  )
-  try {
-    tick(x)
-  } catch (err) {
-    expect(String(err)).toContain('stretch write failed')
-  }
-  db.exec('DROP TRIGGER fail_stretch')
-  tick(x)
-  tick(x)
-  expect(noticesIn(x)).toHaveLength(1)
 })

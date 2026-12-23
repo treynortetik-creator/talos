@@ -3,6 +3,7 @@
 import { isArchivedVoice } from './archivedVoice.ts'
 import { type ClientState, NoAnswerError, TalosClientError } from './client.ts'
 import { deleteDeviceKey, loadDeviceKey } from './deviceKey.ts'
+import { linkSessionStarted } from './linkShown.ts'
 import { releaseAllAcks } from './reloadHold.ts'
 import { detachCandidate } from './socket-candidate.ts'
 import { ACTIVITY_EVENTS, SNAPSHOT } from './socket-constants.ts'
@@ -14,7 +15,7 @@ import type { OutboxEntry, SocketClient } from './socket-types.ts'
 export function createClientSession(
   c: SocketCtx,
 ): Pick<SocketClient, 'start' | 'ensureDevice' | 'deviceKey' | 'onQueueWiped' | 'setPinned' | 'reconnect' | 'close'> {
-  const { WS, configWaiters, isOnline, queueKeptAt, set, setMeta, settleConfig, storage, writtenOn } = c
+  const { WS, configWaiters, isOnline, meta, queueKeptAt, set, setMeta, settleConfig, storage, store, writtenOn } = c
   return {
     async start(o) {
       if (c.started) {
@@ -23,6 +24,8 @@ export function createClientSession(
           if (c.retryTimer) clearTimeout(c.retryTimer)
           c.retryTimer = null
           c.attempt = 0
+          // only a refused session ended; a start() repeated during an outage does not start its wait over
+          if (meta.getState().authFailed) linkSessionStarted(store)
           setMeta({ authFailed: false, authReason: null })
           if (o?.pinned !== undefined) set(() => ({ devicePinned: o.pinned as boolean }))
           c.connect()
@@ -31,6 +34,7 @@ export function createClientSession(
       }
       c.started = true
       c.closed = false
+      linkSessionStarted(store)
       try {
         const snap = await storage.get<Partial<ClientState>>('cache', SNAPSHOT)
         if (snap && !c.closed) set(() => ({ ...pickSnapshot(snap), connection: 'connecting' }))
@@ -148,7 +152,9 @@ export function createClientSession(
       // Ends with the session: a read mark or an undo note from before a sign-out is not carried into the next one.
       c.readQueue.clear()
       c.doneQueue.clear()
+      c.readSent = []
       c.unreadSeqs.clear()
+      c.ackedRefs.clear()
       c.inboxBefore.clear()
       c.inboxForget()
       c.dropPendingMediaFetches()

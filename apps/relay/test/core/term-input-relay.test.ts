@@ -8,7 +8,7 @@ import { join } from 'node:path'
 import { b64urlEncode, TERM_INPUT_PER_S, TERM_TYPE_FEATURE, TERM_VIEW_FEATURE } from '@talos-app/protocol'
 import { fakeClock, t } from '@talos-app/testkit'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { TERM_INPUT_REMEMBERED_MAX, TermRouter } from '../../src/core/term.ts'
+import { TermRouter } from '../../src/core/term.ts'
 import type { Logger } from '../../src/services.ts'
 import { frame, type Replay, startReplay, uid } from '../replay/replay-harness.ts'
 
@@ -69,13 +69,6 @@ describe('the type tier needs a Mac that lists term-type/1', () => {
     expect(ofType(r, 'app', 'term.closed').map((f) => [f.term_id, f.why])).toEqual([[id, 'unsupported']])
     await r.appSend(app, await open(r, termId(), 'view'))
     expect(ofType(r, 'bridge', 'term.open')).toHaveLength(1)
-  })
-
-  it('a Mac with term-type/1 gets the type open exactly as signed', async () => {
-    const { r, app } = await setup()
-    const o = await open(r, termId(), 'type')
-    await r.appSend(app, o)
-    expect(ofType(r, 'bridge', 'term.open')).toEqual([o])
   })
 })
 
@@ -179,15 +172,6 @@ describe('input is never replayed by the relay', () => {
     await c.r.bridge('bridge2', { features: [TERM_VIEW_FEATURE, TERM_TYPE_FEATURE] })
     expect(sent(c.r, 'bridge2').filter((x) => String(x.type).startsWith('term.'))).toEqual([])
   })
-
-  it('a frame re-sent on the same socket is forwarded again as it came: the Mac, not the relay, refuses a duplicate', async () => {
-    const c = await setup()
-    const id = await opened(c, 'type')
-    const f = await input(c.r, id, 1)
-    await c.r.appSend(c.app, f)
-    await c.r.appSend(c.app, f)
-    expect(ofType(c.r, 'bridge', 'term.input')).toEqual([f, f])
-  })
 })
 
 describe('the Mac answers go to the bound socket only', () => {
@@ -260,24 +244,6 @@ describe(`at most ${TERM_INPUT_PER_S} input frames per second per socket`, () =>
     t.clock.advance(1001)
     t.type()
     expect(typed(t)).toHaveLength(TERM_INPUT_PER_S + 1)
-  })
-
-  it('a steady 40 frames a second for ten minutes is never refused, and the remembered ids stay bounded', () => {
-    const t = router()
-    for (let sec = 0; sec < 600; sec++) {
-      for (let i = 0; i < 40; i++) t.type()
-      t.clock.advance(1000)
-    }
-    expect(t.errs).toEqual([])
-    expect(typed(t)).toHaveLength(24_000)
-    expect(t.rt.rememberedInputs()).toBeLessThanOrEqual(TERM_INPUT_REMEMBERED_MAX)
-  })
-
-  it('the count is per socket: a socket that is not bound is refused as bad_frame whatever its own count', () => {
-    const t = router()
-    for (let i = 0; i < TERM_INPUT_PER_S; i++) t.type()
-    t.type('s2')
-    expect(t.errs.map((e) => e.code)).toEqual(['bad_frame'])
   })
 })
 

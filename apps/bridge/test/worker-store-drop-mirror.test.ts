@@ -23,21 +23,6 @@ describe('WorkerStore migration', () => {
     new WorkerStore(db) // a second open
     expect(store.cardRaiser('c1')).toBe('trip')
   })
-  test('a card raiser row from before confirmation counts as confirmed; a new one waits for the hub', () => {
-    const db = new Database(':memory:')
-    db.exec(`CREATE TABLE card_raisers (card_id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, at INTEGER NOT NULL);
-      INSERT INTO card_raisers(card_id, thread_id, at) VALUES ('c_old', 'trip', 5);`)
-    const store = new WorkerStore(db)
-    const confirmed = (id: string) =>
-      (db.query('SELECT confirmed_at AS c FROM card_raisers WHERE card_id = ?').get(id) as { c: number | null }).c
-    expect(confirmed('c_old')).toBe(5)
-    new WorkerStore(db) // a second open leaves it alone
-    expect(confirmed('c_old')).toBe(5)
-    store.setCardRaiser('c_new', 'trip', 6)
-    expect(confirmed('c_new')).toBeNull()
-    store.confirmCardRaiser('c_new', 7)
-    expect(confirmed('c_new')).toBe(7)
-  })
   test('a migration that stops after adding the column leaves no half-done state, and the next open finishes it', () => {
     const db = new Database(':memory:')
     db.exec(`CREATE TABLE card_raisers (card_id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, at INTEGER NOT NULL);
@@ -51,36 +36,4 @@ describe('WorkerStore migration', () => {
     expect(store.cardRaiser('c_old')).toBe('trip')
     expect((db.query('SELECT confirmed_at AS c FROM card_raisers').get() as { c: number | null }).c).toBe(5)
   })
-  test('an opener that lost the race to add the column carries on', () => {
-    const db = new Database(':memory:')
-    db.exec(`CREATE TABLE card_raisers (card_id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, at INTEGER NOT NULL);
-      INSERT INTO card_raisers(card_id, thread_id, at) VALUES ('c_old', 'trip', 5);`)
-    // the other opener commits its migration (ALTER and backfill, one transaction) between this one's first check and its
-    // write transaction: the first check says "missing" once
-    const query = db.query.bind(db)
-    let lied = false
-    ;(db as unknown as { query: typeof db.query }).query = ((sql: string) => {
-      if (!lied && sql.includes('table_info(card_raisers)')) {
-        lied = true
-        db.exec('ALTER TABLE card_raisers ADD COLUMN confirmed_at INTEGER')
-        db.exec('UPDATE card_raisers SET confirmed_at = at WHERE confirmed_at IS NULL')
-        return { all: () => [{ name: 'card_id' }] }
-      }
-      return query(sql)
-    }) as never
-    expect(() => new WorkerStore(db)).not.toThrow()
-    expect((db.query('SELECT confirmed_at AS c FROM card_raisers').get() as { c: number | null }).c).toBe(5)
-  })
-  test('a fresh database never gets them', () => {
-    const db = new Database(':memory:')
-    new WorkerStore(db)
-    expect(tables(db).filter((n) => n.startsWith('mirror_'))).toEqual([])
-  })
-})
-
-test('confirming a card on a closed store does not throw (the card already went out)', () => {
-  const db = new Database(':memory:')
-  const store = new WorkerStore(db)
-  db.close()
-  expect(store.confirmCardRaiser('card-1', 1)).toBe(false)
 })

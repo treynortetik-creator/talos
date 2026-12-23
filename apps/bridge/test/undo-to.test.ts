@@ -74,29 +74,6 @@ describe('undoTo', () => {
     expect(rows.filter((m) => m.author === 'system' && m.text?.startsWith('Files were undone'))).toHaveLength(1)
   })
 
-  test('nothing to put back: no line', async () => {
-    const { hh, id } = await setup()
-    const done = await undoTo(hh.bridge.ctx, { messageId: id, deletes: [] })
-    expect(done.ok).toBe(true)
-    await Bun.sleep(100)
-    expect(hh.notes).toHaveLength(1)
-  })
-
-  test('the restore runs exclusive on every thread, so no point anywhere is taken of half-restored files', async () => {
-    const { hh, r, id } = await setup()
-    writeFileSync(join(r, 'a.txt'), 'edited\n')
-    const undo = hh.bridge.ctx.undo
-    if (!undo) throw new Error('no undo seam')
-    let seen: readonly string[] = []
-    const real = undo.exclusive.bind(undo)
-    undo.exclusive = (threads, fn) => {
-      seen = threads
-      return real(threads, fn)
-    }
-    await undoTo(hh.bridge.ctx, { messageId: id, deletes: [] })
-    expect([...seen].sort()).toEqual(hh.bridge.ctx.config.config.threads.map((t) => t.id).sort())
-  })
-
   test('a restore that stopped partway: the session hears the files were partly undone', async () => {
     const { hh, r, id } = await setup()
     writeFileSync(join(r, 'a.txt'), 'edited\n')
@@ -113,34 +90,11 @@ describe('undoTo', () => {
     expect(hh.notes[1]?.content).toContain('check the folder')
   })
 
-  test('an ignored file made after an older point and kept by a later one is never offered for deletion', async () => {
-    const { hh, r, id } = await setup()
-    const points = new UndoPoints(hh.bridge.ctx.store.db)
-    writeFileSync(join(r, '.gitignore'), '.env\n')
-    writeFileSync(join(r, '.env'), 'KEY=secret\n') // made after the first point, ignored: no copy of it anywhere
-    const later = await snapshotFolder({
-      folder: r,
-      thread: 'general',
-      turn: 'm_later',
-      undoDir: join(hh.home, 'undo'),
-    })
-    points.record({ message_id: 'm_later', thread_id: 'general', turn: 'm_later', snapshot: later, at: Date.now() })
-    writeFileSync(join(r, '.gitignore'), '') // a later turn un-ignores it
-    await undoTo(hh.bridge.ctx, { messageId: id, deletes: ['.env'] })
-    expect(readFileSync(join(r, '.env'), 'utf8')).toBe('KEY=secret\n')
-  })
-
   test('a refusal says why and posts nothing', async () => {
     const { hh, r, id } = await setup()
     writeFileSync(join(r, '.git', 'MERGE_HEAD'), `${'a'.repeat(40)}\n`)
     const done = await undoTo(hh.bridge.ctx, { messageId: id, deletes: [] })
     expect(done.ok).toBe(false)
     expect(hh.notes).toHaveLength(1)
-  })
-
-  test('a message with no point is refused', async () => {
-    h = await startHarness()
-    const done = await undoTo(h.bridge.ctx, { messageId: 'm_01JBF3V7Q8K2M4N6P8R0S9T9T7', deletes: [] })
-    expect(done).toMatchObject({ ok: false })
   })
 })

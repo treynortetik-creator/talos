@@ -311,7 +311,7 @@ export default function RemoteTerminalScreen() {
               }
             : undefined
         }
-        className="min-h-0 min-w-0 flex-1 overflow-auto bg-[#0a0e10] p-2 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus"
+        className="min-h-0 min-w-0 flex-1 overflow-auto bg-[#0a0e10] p-2 [--scroll-ink:var(--on-chrome-2)] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus"
       >
         <div ref={hostRef} data-testid="terminal-host" className="w-fit" />
       </section>

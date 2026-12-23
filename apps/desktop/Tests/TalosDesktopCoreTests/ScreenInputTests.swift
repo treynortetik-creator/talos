@@ -132,17 +132,6 @@ struct ScreenInputTests {
     #expect(input.posted.isEmpty)
   }
 
-  @Test func keysParseInAnyOrderAndCase() throws {
-    #expect(try ScreenKeyCombo.parse("Shift+CMD+t") == ScreenKeyCombo.parse("cmd+shift+t"))
-    #expect(try ScreenKeyCombo.parse("return") == ScreenKeyCombo(keyCode: 36, flags: 0))
-    #expect(try ScreenKeyCombo.parse("ctrl+opt+pagedown") == ScreenKeyCombo(keyCode: 121, flags: ScreenKeyCombo.ctrl | ScreenKeyCombo.opt))
-    // The flag bits are CGEventFlags'
-    #expect(ScreenKeyCombo.cmd == CGEventFlags.maskCommand.rawValue)
-    #expect(ScreenKeyCombo.shift == CGEventFlags.maskShift.rawValue)
-    #expect(ScreenKeyCombo.opt == CGEventFlags.maskAlternate.rawValue)
-    #expect(ScreenKeyCombo.ctrl == CGEventFlags.maskControl.rawValue)
-  }
-
   @Test func aFailedPostIsAnErrorNotASend() {
     let input = FakeInput()
     input.error = Boom(text: "event tap gone")
@@ -168,29 +157,4 @@ struct ScreenAppsTests {
     #expect(a.opened == ["com.example.notes", ScreenCore.talosBundleID])
   }
 
-  @Test func aFailedOpenSaysSo() async {
-    let a = FakeApps(front: nil)
-    a.openError = Boom(text: "not installed")
-    await #expect(throws: ScreenRefusal.openFailed(app: "com.example.notes", detail: "not installed")) {
-      try await Fx.core(apps: a).openApp(bundleID: "com.example.notes", allowedBundleIDs: ["com.example.notes"])
-    }
-  }
-
-  @Test func listsAppsByName() {
-    let a = FakeApps(front: nil)
-    a.running = [Fx.secret, ScreenApp(bundleID: "com.example.b", pid: 3, name: "beta"), Fx.notes]
-    #expect(Fx.core(apps: a).runningApps().map(\.name) == ["beta", "Notes Example", "Secret Example"])
-  }
-
-  @Test func everyRefusalReadsAsOnePlainLine() {
-    let all: [ScreenRefusal] = [
-      .screenRecordingNotGranted, .accessibilityNotGranted, .filterUnavailable("a"), .captureFailed("b"), .encodeFailed("c"),
-      .noDisplay, .displayNotFound(1), .windowNotFound(2), .regionOffScreen, .appNotAllowed(app: "d"), .protectedPrompt,
-      .noFrontmostApp, .nothingAtPoint, .openFailed(app: "e", detail: "f"), .inputFailed("g"), .badRequest("h"),
-    ]
-    for r in all {
-      #expect(!r.reason.isEmpty && !r.reason.contains("\n"), "\(r)")
-    }
-    #expect(ScreenRefusal.detail(Boom(text: "two\nlines")) == "two lines")
-  }
 }

@@ -20,9 +20,11 @@ import { runNowCheck, TEST_REQUIRED_FIELD, untestedLine } from '../heartbeat/tes
 import { say } from '../owner-words.ts'
 import type { ClosedAdapter } from './closed-adapter.ts'
 import { type Discovered, localZone } from './discovery.ts'
+import { withTalosAppPath } from './doctor-command.ts'
 import { proposerKey } from './kv-prune.ts'
 import type { ScheduleService } from './service.ts'
 import { excerptOf, MAIN_PROPOSER, NEEDS_V2, type Of, STALE_MS } from './service-shared.ts'
+import { heldKey } from './service-snapshot.ts'
 import { withMainMark } from './sidecar.ts'
 
 /** One verified owner schedule frame. Never throws; every path answers ack{ref} or error{ref}. */
@@ -99,7 +101,9 @@ export async function onGet(this: ScheduleService, f: Of<'schedule.get'>, d: Dis
   if (!x) return this.err('schedule_not_found', `No scheduled job "${f.schedule_id}".`, f.id)
   if (needsSchedulesV2(x.detail.schedule) && !this.appCanRead(f.app_features))
     return this.err('scheduler_unavailable', `${NEEDS_V2} (the relay and the app both need schedules/2)`, f.id)
-  const detail = this.withRuns(x.detail)
+  // the detail frame is strict, and no feature says a relay or app reads this key: with it, an older one would lose the whole detail
+  const { guard_truncated: _cut, ...sent } = x.detail
+  const detail = this.withRuns(sent)
   let report: { run_id: string; text: string } | null = null
   if (f.report_run_id) {
     const n = this.sidecar.note(f.report_run_id)
@@ -149,7 +153,7 @@ export function readOnly(this: ScheduleService, d: Discovered, snap: ScheduleSna
   if (d.state !== 'ready') return (d.adapter as ClosedAdapter).agentText()
   if (!this.managed(snap))
     return say({
-      mac: 'Talos does not manage this scheduler yet. At the Mac run `talos-app schedules adopt`, then restart your session.',
+      mac: 'Talos does not manage this scheduler yet. In Schedules, tap How to fix, then Let Talos run my jobs.',
       linux:
         'Talos does not manage this scheduler yet. On this computer run `talos-app schedules adopt`, then restart your session.',
       windows: "Talos does not manage this scheduler yet, and it can't take it over on a Windows PC yet.",
@@ -241,7 +245,7 @@ export async function saveFromForm(this: ScheduleService, f: Of<'schedule.patch'
  */
 export function runNowDay(this: ScheduleService, job: ScheduleT): string {
   if (job.when.type === 'once') return job.when.at.slice(0, 10)
-  const tz = this.lastGood?.health.tz ?? localZone(this.ctx.env)
+  const tz = this.lastGood?.health.tz ?? localZone()
   return new Intl.DateTimeFormat('en-CA', { timeZone: tz }).format(new Date(this.now()))
 }
 
@@ -330,6 +334,7 @@ export async function onRunNow(this: ScheduleService, f: Of<'schedule.run_now'>,
 export async function onControl(this: ScheduleService, f: Of<'schedule.control'>, d: Discovered) {
   if (this.stale(f)) return this.err('stale', 'That request is too old. Try again.', f.id)
   if (d.state !== 'ready') return this.err('scheduler_unavailable', (d.adapter as ClosedAdapter).agentText(), f.id)
+  if (f.action === 'take_over') return takeOver.call(this, f)
   // S3.7: on a registry Talos does not manage, jobs are listed read-only: no pause, no turning off, no retry either
   const ro = this.readOnly(d, this.lastGood ?? (await this.safeSnapshot()))
   if (ro) return this.err('schedule_read_only', ro, f.id)
@@ -370,6 +375,44 @@ export async function onControl(this: ScheduleService, f: Of<'schedule.control'>
   }
   this.ack(f.id)
   await this.refresh()
+}
+
+/**
+ * The switch of `talos-app schedules adopt` (S3.7), from the owner's signed tap (#1629): Talos runs session jobs, and Chronos
+ * enforces approval. It approves nothing and changes no job, so a job the owner never approved goes on hold until they review it
+ * in the app. Chronos itself refuses the switch while a job has a background backup.
+ */
+async function takeOver(this: ScheduleService, f: Of<'schedule.control'>) {
+  const chronos = this.chronos()
+  if (!chronos) return this.err('scheduler_unavailable', 'The scheduler could not do that.', f.id)
+  try {
+    chronos.invalidate()
+    const before = await chronos.snapshot()
+    if (!this.managed(before)) {
+      const sw = await chronos.configSet({ sessionRunner: 'talos', approvalRequired: true })
+      if (!sw.ok) {
+        const names = sw.blocking.slice(0, 3).join(', ')
+        const text = names
+          ? withTalosAppPath(
+              `Nothing was changed: some jobs also have a background backup (${names}). At the Mac run \`talos-app schedules adopt\` to turn it off.`,
+            )
+          : `Nothing was changed: ${sw.message}`
+        return this.err('scheduler_unavailable', text.slice(0, 300), f.id)
+      }
+      // The confirm told the owner that these go on hold, so the agent does not also report each one as changed outside the app.
+      for (const j of before.schedules) if (j.changed_outside) this.sidecar.markNotified(heldKey(j), this.now())
+    }
+  } catch (e) {
+    this.log('take over failed', { error: (e as Error).message })
+    return this.err(
+      'scheduler_unavailable',
+      "The scheduler didn't answer, so this may or may not have worked. Check Schedules in a minute, then try again.",
+      f.id,
+    )
+  }
+  // before the ack: the owner's next Save is judged on this snapshot
+  await this.refresh().catch((e) => this.log('refresh after take over failed', { error: (e as Error).message }))
+  this.ack(f.id)
 }
 
 /** Retry background runs: one probe at a time, off the schedule queue; its result arrives through `health.headless`. */

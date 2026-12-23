@@ -23,7 +23,7 @@ enum TalosQuickAct {
         var encKey: (_ keyId: String) -> P256.KeyAgreement.PrivateKey?
         var actKey: (_ keyId: String) -> P256.Signing.PrivateKey?
         var grant: (_ keyId: String) -> String?
-        var post: (_ url: URL, _ body: Data, _ reply: @escaping (Int?, String?) -> Void) -> Void
+        var post: (_ url: URL, _ body: Data, _ reply: @escaping QuickActRun.Reply) -> Void
         var fail: (_ message: String, _ done: @escaping () -> Void) -> Void
         /// Whether this pairing may act: its last check did not fail and it was verified less than 24 hours ago (read from its stored profile).
         var trusted: (_ keyId: String) -> Bool
@@ -173,16 +173,25 @@ enum TalosQuickAct {
             retryLater: { work in env.retryLater(work) })
     }
 
-    private static func post(_ url: URL, _ body: Data, _ reply: @escaping (Int?, String?) -> Void) {
+    /// Lets a request's own completion handler read how much of its body was sent. Set before the request starts.
+    private final class Sending: @unchecked Sendable { var task: URLSessionTask? }
+
+    private static func post(_ url: URL, _ body: Data, _ reply: @escaping QuickActRun.Reply) {
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "content-type")
         req.httpBody = body
-        session.dataTask(with: req) { data, resp, _ in
+        let sending = Sending()
+        let task = session.dataTask(with: req) { data, resp, error in
             let status = (resp as? HTTPURLResponse)?.statusCode
             let code = data.flatMap { (try? JSONSerialization.jsonObject(with: $0)) as? [String: Any] }?["error"] as? String
-            reply(status, code)
-        }.resume()
+            // A missing task counts as sent: unsure is never "No signal".
+            let sent = sending.task?.countOfBytesSent ?? 1
+            sending.task = nil
+            reply(status, code, RichPush.neverLeft(error: error, bodyBytesSent: sent))
+        }
+        sending.task = task
+        task.resume()
     }
 
     /// One local notice with no message text: a quick action that failed, or one that was not done (TalosPush's preview gate).

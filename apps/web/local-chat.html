@@ -12,7 +12,7 @@ strong {display: block; font-size: .8rem; opacity: .7} form {display: flex; gap:
 <h1>Main</h1>
 <section id="messages" aria-label="Conversation"></section>
 <p id="notice" role="status"></p>
-<form><textarea id="draft" aria-label="Message Main" placeholder="Message Main" maxlength="32000"></textarea><button type="submit" disabled>Send</button></form>
+<form><textarea id="draft" spellcheck="false" aria-label="Message Main" placeholder="Message Main" maxlength="32000"></textarea><button type="submit" disabled>Send</button></form>
 <script>
 const api = (request) => window.webkit.messageHandlers.localChat.postMessage(request)
 const notice = document.getElementById('notice')

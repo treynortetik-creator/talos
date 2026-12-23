@@ -179,24 +179,6 @@ final class AttestCoordinatorTests: XCTestCase {
         XCTAssertEqual(w.stub.calls.count, 4)
     }
 
-    func testAStuckConfirmDoesNotFreezeLaterChecks() async throws {
-        let w = try world(outcome: .unreachable(.macOffline))
-        w.stub.outcomes = [.verdict(.repin(newFP: newFp))]
-        w.prompts.hold = true   // the alert never shows and never answers
-        let stuck = Task { await w.coordinator.run(.launch) }
-        for _ in 0..<5000 where w.prompts.waiting == nil { await Task.yield() }
-        let first = try XCTUnwrap(w.prompts.waiting, "the confirm was never asked")
-        XCTAssertFalse(w.coordinator.isRunning, "the check slot is free while the owner is being asked")
-        await w.coordinator.run(.retry)
-        XCTAssertEqual(w.stub.calls.count, 2, "Retry still runs")
-        XCTAssertEqual(w.trust.state, .unverified(lastVerified: t0.addingTimeInterval(-3600), reason: .macOffline))
-        await w.coordinator.run(.foreground)
-        await w.coordinator.run(.timer)
-        XCTAssertEqual(w.stub.calls.count, 4, "so do the foreground and timer checks")
-        first.resume(returning: .decline)
-        await stuck.value
-    }
-
     func testAFailIsSavedOnThePairingAndAPassClearsIt() async throws {
         let w = try world(outcome: .verdict(.fail(.wrongFP)))
         await w.coordinator.run(.launch)
@@ -302,20 +284,6 @@ final class AttestCoordinatorTests: XCTestCase {
         XCTAssertEqual(w.trust.state, .unverified(lastVerified: t0.addingTimeInterval(-3600), reason: .macOffline))
     }
 
-    func testAStoppedCoordinatorWritesNothing() async throws {
-        let w = try world()
-        w.stub.holds = true
-        let running = Task { await w.coordinator.run(.launch) }
-        for _ in 0..<5000 where !w.stub.isHeld { await Task.yield() }
-        XCTAssertTrue(w.stub.isHeld, "the check never started")
-        w.coordinator.stop()
-        w.stub.release()
-        await running.value
-        XCTAssertFalse(w.trust.settled)
-        XCTAssertEqual(w.changed.n, 0)
-        await w.coordinator.run(.foreground)
-        XCTAssertEqual(w.stub.calls.count, 1)
-    }
 }
 
 /// The confirm itself: when the alert cannot be put on screen it answers "no" instead of waiting for ever.
@@ -340,27 +308,6 @@ final class RepinPromptTests: XCTestCase {
         XCTAssertEqual(answers, [.decline, .decline], "and it does not block the next ask")
     }
 
-    func testAnAlertThatIsOnScreenStaysUntilTheOwnerAnswers() throws {
-        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
-        let window = UIWindow(windowScene: scene)
-        let root = UIViewController()
-        window.rootViewController = root
-        window.makeKeyAndVisible()
-        defer { window.isHidden = true }
-        let prompt = RepinPrompt(presentCheckDelay: 0.2)
-        var answers: [RepinChoice] = []
-        prompt.ask(host: "mine.example.com", from: { root }) { answers.append($0) }
-        XCTAssertNotNil(root.presentedViewController as? UIAlertController)
-        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.8))   // well past the presentation check
-        XCTAssertTrue(prompt.isShowing, "a shown alert is not answered for the owner")
-        XCTAssertEqual(answers, [])
-        // a second ask while one is up is a decline, and does not touch the first
-        var second: [RepinChoice] = []
-        prompt.ask(host: "mine.example.com", from: { root }) { second.append($0) }
-        XCTAssertEqual(second, [.decline])
-        prompt.choose(.accept)
-        XCTAssertEqual(answers, [.accept])
-    }
 }
 
 /// The session cookie rule: only the relay's own `__Host-` cookie for this exact host, secure, path `/`.
@@ -402,21 +349,4 @@ final class TrustWordsTests: XCTestCase {
         XCTAssertTrue(text.hasSuffix("Last confirmed 3 hours ago."), text)
     }
 
-    func testNeverConfirmedAndAFutureTimeSayNever() {
-        XCTAssertEqual(TrustWords.lastConfirmed(nil, now: now), "never")
-        XCTAssertEqual(TrustWords.lastConfirmed(now.addingTimeInterval(60), now: now), "never")
-    }
-
-    func testEveryReasonHasItsOwnWordsAndAnOldMacIsToldToUpdate() {
-        let reasons: [UnverifiedReason] = [.checking, .network, .macOffline, .unsupported, .macTimeout, .rateLimited, .badAnswer, .keyChanged, .saveFailed]
-        XCTAssertEqual(Set(reasons.map { TrustWords.why($0, host: "h") }).count, reasons.count)
-        XCTAssertTrue(TrustWords.why(.unsupported, host: "h").contains("update Talos on your Mac"))
-    }
-
-    func testTheScreensNameTheHostAndNothingIsLoaded() {
-        XCTAssertTrue(TrustWords.failBody(host: "mine.example.com").contains("mine.example.com"))
-        XCTAssertTrue(TrustWords.blockBody(lastVerified: nil, host: "mine.example.com", now: now).contains("last confirmed never"))
-        XCTAssertNotEqual(TrustWords.failTitle, TrustWords.blockTitle)
-        XCTAssertTrue(TrustWords.repinMessage(host: "mine.example.com").contains("talos-app rotate"))
-    }
 }

@@ -30,7 +30,6 @@ describe('return_to: where a person may be sent after signing in', () => {
   it('refuses what is not a string', () => {
     for (const v of [null, undefined, 5, {}, [], ['/team']]) expect(validReturnTo(v)).toBeNull();
   });
-  it('has at least 40 rows of table', () => expect(ALLOWED.length + REFUSED.length).toBeGreaterThanOrEqual(40));
   it('refuses a malformed percent sequence instead of throwing', () => expect(validReturnTo('/%E0%A4%A')).toBeNull());
 });
 

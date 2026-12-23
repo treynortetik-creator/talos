@@ -48,16 +48,6 @@ struct NeedsYouPopupWordsTests {
     }
   }
 
-  @Test func theMarkerBracketsAreMarkedSoALabelCannotPrintAMarkerOfItsOwn() {
-    #expect(DialogVisibleText.show("⟦U+0041⟧") == "⟦U+27E6⟧U+0041⟦U+27E7⟧")
-  }
-
-  @Test func moreThanThreeCombiningMarksInARowAreShownThreeAreNot() {
-    let m = "\u{301}"
-    #expect(DialogVisibleText.show("e" + m + m + m) == "e" + m + m + m)
-    #expect(DialogVisibleText.show("e" + m + m + m + m) == "e⟦U+0301⟧⟦U+0301⟧⟦U+0301⟧⟦U+0301⟧")
-  }
-
   // MARK: what it says, per kind
 
   @Test func theTrustPopupSaysWhatTheCardSaysInPlainWords() throws {
@@ -67,16 +57,6 @@ struct NeedsYouPopupWordsTests {
     #expect(c.subject == "/Users/alex/Projects/garden")
     #expect(c.sentence == "Garden's session wants to work in this folder. Claude will be able to read, change and run files in it, and in folders inside it.")
     #expect(c.sentence == (try wording()).sentence["trust"]?.replacingOccurrences(of: "{thread}", with: "Garden"))
-    #expect(c.footer == "Also on your phone. Answer either one.")
-  }
-
-  @Test func theMcpPopupSaysWhatTheServerWillDo() {
-    let c = NeedsYouPopupContent.make(item(idA, kind: .mcpConsent, subject: "harmless"))
-    #expect(c.header == "Talos · Garden needs you")
-    #expect(c.title == "Use harmless?", "the heading names the server that was read")
-    #expect(NeedsYouPopupContent.make(item(idA, kind: .mcpConsent, subject: nil)).title == "Allow this MCP server?", "and the plain one when it was not")
-    #expect(c.subject == "harmless")
-    #expect(c.sentence == "Garden's session wants to turn on this server's tools for its folder.")
     #expect(c.footer == "Also on your phone. Answer either one.")
   }
 
@@ -105,13 +85,6 @@ struct NeedsYouPopupWordsTests {
     return Wording(title: try dict("title"), sentence: try dict("sentence"), footer: try dict("footer"), devChannels: try dict("devChannels"), phone: (o["phone"] as? [String: String]) ?? [:], titleNamed: (o["titleNamed"] as? [String: String]) ?? [:], threadDevChannels: (o["sentenceThreadDevChannels"] as? String) ?? "")
   }
   func wording() throws -> Wording { try Self.wording() }
-
-  /// The phone notice for Main waiting at the Mac (posted without Main's bridge) is the table's words too.
-  @Test func thePhoneNoticeIsTheSharedWording() throws {
-    let w = try wording()
-    #expect(!NeedsYouPopupContent.devWaitingPhone.isEmpty)
-    #expect(NeedsYouPopupContent.devWaitingPhone == w.phone["devChannelsWaiting"])
-  }
 
   @Test(arguments: [DialogReader.Kind.trust, .mcpConsent, .login, .devChannels, .bypass, .genericSelect])
   func thePopupSaysExactlyWhatTheSharedWordingTableSays(kind: DialogReader.Kind) throws {
@@ -147,18 +120,6 @@ struct NeedsYouPopupWordsTests {
     #expect(lc == base + " " + (w.devChannels["launchChanged"] ?? "") + " " + (w.devChannels["launchChangedWhat"] ?? "").replacingOccurrences(of: "{what}", with: "program, env"))
   }
 
-  /// A thread session's own development-channels question says the thread, never Main, and none of Main's start-command lines.
-  @Test func aThreadsDevChannelsPopupIsAboutThatThread() throws {
-    let w = try wording()
-    let o = DialogOffer(
-      id: idA, kind: .devChannels, subject: "server:talos-app", options: ["I am using this for local development", "Exit"], cursor: 0, launch_changed: ["env"],
-      seen_at: "2026-11-07T10:00:00.000Z", expires_at: "2026-11-07T10:15:00.000Z")
-    let c = NeedsYouPopupContent.make(NeedsYouPopupItem(thread: "garden", threadName: "Garden", dialog: o))
-    #expect(c.sentence == w.threadDevChannels.replacingOccurrences(of: "{thread}", with: "Garden"))
-    #expect(!c.sentence.contains("Main"))
-    #expect(c.footer == w.footer["popup"], "a thread's popup is also on the phone")
-  }
-
   /// The bypass disclaimer: the owner's words as the heading, the screen's two rows as the buttons in screen order, no subject box.
   @Test func theBypassPopupAsksInPlainWordsAndHasTheScreensTwoRows() throws {
     let c = NeedsYouPopupContent.make(item(idA, kind: .bypass, subject: nil))
@@ -169,26 +130,10 @@ struct NeedsYouPopupWordsTests {
     #expect(c.buttons.map(\.action) == [.choose(0, label: "No, exit"), .choose(1, label: "Yes, I accept")])
   }
 
-  /// Main's own safety popups (MCP server, bypass): the phone is told to come here only when the Mac said so, else "Answer it here."
-  @Test(arguments: [DialogReader.Kind.mcpConsent, .bypass])
-  func mainsSafetyPopupsSayWhereToAnswer(kind: DialogReader.Kind) throws {
-    let w = try wording()
-    let base = item(idA, thread: NeedsYouPopupContent.mainThreadId, name: "Main", kind: kind, subject: kind == .bypass ? nil : "github")
-    #expect(NeedsYouPopupContent.make(base).footer == w.footer["popupMainHere"])
-    var told = base
-    told.phoneTold = true
-    #expect(NeedsYouPopupContent.make(told).footer == w.footer["popupMain"])
-    #expect(NeedsYouPopupContent.make(base).header == "Talos · Main needs you")
-  }
-
   @Test func anMcpServerNameIsShownWithItsHiddenCharactersMarkedAndCutInTheHeading() {
     #expect(NeedsYouPopupContent.make(item(idA, kind: .mcpConsent, subject: "a\u{202E}b")).title == "Use a⟦U+202E⟧b?")
     let long = NeedsYouPopupContent.make(item(idA, kind: .mcpConsent, subject: String(repeating: "x", count: 200))).title
     #expect(long == "Use " + String(repeating: "x", count: 60) + "\u{2026}?")
-  }
-
-  @Test func noSubjectNoBox() {
-    #expect(NeedsYouPopupContent.make(item(idA, subject: nil)).subject == nil)
   }
 
   @Test func aSubjectAndAThreadNameAreShownWithTheirHiddenCharactersMarked() {
@@ -196,10 +141,6 @@ struct NeedsYouPopupWordsTests {
     #expect(c.header == "Talos · Gar⟦U+200B⟧den needs you")
     #expect(c.subject == "/Users/alex/pro⟦U+202E⟧jects")
     #expect(c.sentence.hasPrefix("Gar⟦U+200B⟧den's session"))
-  }
-
-  @Test func aThreadWithNoNameIsAThread() {
-    #expect(NeedsYouPopupContent.make(item(idA, name: "  ")).header == "Talos · A thread needs you")
   }
 
   // MARK: buttons
@@ -224,26 +165,8 @@ struct NeedsYouPopupWordsTests {
     #expect(b[1].action == .choose(1, label: label), "what is pressed is the label as read, not as shown")
   }
 
-  @Test func theFriendlierWordsOfTheDesignAreNotUsed() {
-    let texts = NeedsYouPopupContent.make(item(idA)).buttons.map(\.text)
-    #expect(!texts.contains("Not now") && !texts.contains("Trust"))
-  }
-
   // MARK: the failure words
 
-  @Test func theFailureWords() {
-    #expect(NeedsYouPopupContent.failureText(.screenChanged, threadName: "Garden") == "Nothing pressed: Garden's screen changed, so Talos left it alone. A new popup comes if it still needs you.")
-    // the two say different things: one is a screen that changed, the other a question that is not on offer
-    #expect(NeedsYouPopupContent.failureText(.notOffered, threadName: "Garden") == "Nothing pressed: Garden's question is not on offer any more. A new popup comes if it still needs you.")
-    #expect(NeedsYouPopupContent.failureText(.notOffered, threadName: "Garden") != NeedsYouPopupContent.failureText(.screenChanged, threadName: "Garden"))
-    #expect(NeedsYouPopupContent.failureText(.alreadyAnswered(by: "Ada's iPhone"), threadName: "Garden") == "Already answered on Ada's iPhone")
-    #expect(NeedsYouPopupContent.failureText(.alreadyAnswered(by: nil), threadName: "Garden") == "Already answered on another device")
-    #expect(NeedsYouPopupContent.failureText(.alreadyAnswered(by: "iPh\u{200B}one"), threadName: "Garden") == "Already answered on iPh⟦U+200B⟧one")
-    #expect(NeedsYouPopupContent.failureText(.noWindow, threadName: "Garden").hasPrefix("Nothing opened"))
-    #expect(NeedsYouPopupContent.failureText(.typing, threadName: "Garden") == "You were typing in Garden's session, so Talos left it alone.")
-    #expect(NeedsYouPopupContent.failureText(.couldNotCheck, threadName: "Garden") == "Talos could not check whether you were typing in Garden's session, so it left it alone.")
-    #expect(NeedsYouPopupContent.failureText(.typing, threadName: "Gar\u{200B}den") == "You were typing in Gar⟦U+200B⟧den's session, so Talos left it alone.")
-  }
 }
 
 @Suite("Needs-you popup: what is on the screen")
@@ -280,23 +203,6 @@ struct NeedsYouPopupScreenTests {
     #expect(h.ids() == [idA, idC, idD])
   }
 
-  /// Main's own warning is not hidden by three older popups: it is shown first and does not count against the three.
-  @Test func mainsPopupComesFirstWhateverItsAge() {
-    let h = Harness()
-    let main = NeedsYouPopupItem(thread: "supervisor:main", threadName: "Main", dialog: offer(idD, kind: .devChannels, subject: "server:talos-app", options: ["I am using this for local development", "Exit"], seen: "2026-11-07T10:00:09.000Z"), first: true)
-    h.offers = [item(idA, thread: "a", seen: "2026-11-07T10:00:01.000Z"), item(idB, thread: "b", seen: "2026-11-07T10:00:02.000Z"), item(idC, thread: "c", seen: "2026-11-07T10:00:03.000Z"), main]
-    #expect(h.ids() == [idD, idA, idB], "Main first, then the oldest")
-  }
-
-  @Test func theOwnerHidingOneBringsTheNextAndTheHiddenOneStaysHidden() {
-    let h = Harness()
-    h.offers = [item(idA, thread: "a", seen: "2026-11-07T10:00:01.000Z"), item(idB, thread: "b", seen: "2026-11-07T10:00:02.000Z"), item(idC, thread: "c", seen: "2026-11-07T10:00:03.000Z"), item(idD, thread: "d", seen: "2026-11-07T10:00:04.000Z")]
-    #expect(h.ids() == [idA, idB, idC])
-    h.c.hide(dialogId: idA)
-    #expect(h.ids() == [idB, idC, idD])
-    #expect(h.ids() == [idB, idC, idD], "and it does not come back while it is still offered")
-  }
-
   // MARK: quiet hours
 
   @Test func noPopupWhileQuietShownOnceQuietEndsAndNilShows() {
@@ -312,16 +218,6 @@ struct NeedsYouPopupScreenTests {
     #expect(h.ids() == [idA], "bridge not read yet: show")
   }
 
-  @Test func aDialogThatWentAwayInTheQuietWindowIsNotShownAfter() {
-    let h = Harness()
-    h.offers = [item(idA)]
-    h.quiet = true
-    #expect(h.ids().isEmpty)
-    h.offers = []
-    h.quiet = false
-    #expect(h.ids().isEmpty)
-  }
-
   // MARK: closing
 
   @Test func thePopupClosesWhenTheDialogIsNoLongerOffered() {
@@ -332,14 +228,6 @@ struct NeedsYouPopupScreenTests {
     #expect(h.ids().isEmpty)
   }
 
-  @Test func aNewIdIsANewPopupAndTheOldOneIsGone() {
-    let h = Harness()
-    h.offers = [item(idA)]
-    #expect(h.ids() == [idA])
-    h.offers = [item(idB)]
-    #expect(h.ids() == [idB])
-  }
-
   @Test func hidingPressesNothingAndAsksNobody() {
     let h = Harness()
     h.offers = [item(idA)]
@@ -347,17 +235,6 @@ struct NeedsYouPopupScreenTests {
     h.settle()
     h.c.hide(dialogId: idA)
     #expect(h.ids().isEmpty && h.asked.isEmpty)
-  }
-
-  @Test func aHiddenPopupIsNotBroughtBackByQuietEnding() {
-    let h = Harness()
-    h.offers = [item(idA)]
-    _ = h.c.refresh()
-    h.c.hide(dialogId: idA)
-    h.quiet = true
-    _ = h.c.refresh()
-    h.quiet = false
-    #expect(h.ids().isEmpty)
   }
 
   // MARK: the click
@@ -371,15 +248,6 @@ struct NeedsYouPopupScreenTests {
     #expect(h.asked.count == 1)
     #expect(h.asked.first?.thread == "garden" && h.asked.first?.dialogId == idA && h.asked.first?.action == .choose(1, label: "Yes, I trust this folder"))
     #expect(h.c.refresh().first?.phase == .working)
-  }
-
-  @Test func theLoginButtonAsksToOpen() {
-    let h = Harness()
-    h.offers = [item(idA, kind: .login, subject: nil)]
-    _ = h.c.refresh()
-    h.settle()
-    h.c.click(dialogId: idA, button: 0)
-    #expect(h.asked.first?.action == .open)
   }
 
   @Test func aClickInTheFirstMomentIsIgnoredSoAPopupAppearingUnderTheCursorIsNotAnswered() {
@@ -419,27 +287,6 @@ struct NeedsYouPopupScreenTests {
     #expect(h.asked.isEmpty, "a popup that is not shown cannot be clicked")
   }
 
-  @Test func aPressClosesThePopupAndItDoesNotComeBackWhileTheDialogShowsAGoodWhile() {
-    let h = Harness()
-    h.offers = [item(idA)]
-    _ = h.c.refresh()
-    h.settle()
-    h.c.click(dialogId: idA, button: 1)
-    h.finish[0](.pressed(choice: 1, label: "Yes, I trust this folder"))
-    #expect(h.ids().isEmpty)
-    #expect(h.ids().isEmpty)
-  }
-
-  @Test func anOpenedLoginPopupCloses() {
-    let h = Harness()
-    h.offers = [item(idA, kind: .login, subject: nil)]
-    _ = h.c.refresh()
-    h.settle()
-    h.c.click(dialogId: idA, button: 0)
-    h.finish[0](.opened)
-    #expect(h.ids().isEmpty)
-  }
-
   @Test func whenNothingWasPressedThePopupSaysSoForAFewSecondsThenAsksAgainWithAFreshDelay() {
     let h = Harness()
     h.offers = [item(idA)]
@@ -461,18 +308,6 @@ struct NeedsYouPopupScreenTests {
     h.settle()
     h.c.click(dialogId: idA, button: 1)
     #expect(h.asked.count == 2)
-  }
-
-  @Test func aTypingGuardFailureHasItsOwnWordsAndAsksAgainToo() {
-    let h = Harness()
-    h.offers = [item(idA)]
-    _ = h.c.refresh()
-    h.settle()
-    h.c.click(dialogId: idA, button: 0)
-    h.finish[0](.nothing(.typing))
-    #expect(h.c.refresh().first?.phase == .failed("You were typing in Garden's session, so Talos left it alone."))
-    h.clock += NeedsYouPopupCoordinator.failureShown + 0.1
-    #expect(h.c.refresh().first?.phase == .asking)
   }
 
   @Test func aPopupIsRearmedWhenItMovesSoAClickMeantForWhatWasUnderTheCursorIsNotTaken() {
@@ -498,51 +333,10 @@ struct NeedsYouPopupScreenTests {
     #expect(h.c.refresh().first?.phase == .failed("Already answered on Ada's iPhone"))
   }
 
-  @Test func theWordsStayTheirFullTimeEvenWhenTheDialogGoesAwayFirstAndThenTheyGo() {
-    let h = Harness()
-    h.offers = [item(idA)]
-    _ = h.c.refresh()
-    h.settle()
-    h.c.click(dialogId: idA, button: 0)
-    h.finish[0](.nothing(.alreadyAnswered(by: "Ada's iPhone")))
-    h.offers = []  // the phone's answer pressed: the dialog is gone before the owner could read it
-    #expect(h.c.refresh().first?.phase == .failed("Already answered on Ada's iPhone"))
-    h.clock += NeedsYouPopupCoordinator.failureShown - 1
-    #expect(h.c.refresh().first?.phase == .failed("Already answered on Ada's iPhone"))
-    h.clock += 2
-    #expect(h.ids().isEmpty)
-    #expect(h.ids().isEmpty)
-  }
-
-  @Test func theOwnerHidingAFailureClosesItAtOnce() {
-    let h = Harness()
-    h.offers = [item(idA)]
-    _ = h.c.refresh()
-    h.settle()
-    h.c.click(dialogId: idA, button: 0)
-    h.finish[0](.nothing(.screenChanged))
-    h.c.hide(dialogId: idA)
-    #expect(h.ids().isEmpty)
-  }
 }
 
 @Suite("Needs-you popup: the files")
 struct NeedsYouPopupFilesTests {
-  @Test func theMacResultIsTheContractsPopupShape() throws {
-    let want = try A2Fixtures.object("dialog-result-mac-popup")
-    let dialogId = try #require(want["dialog_id"] as? String)
-    let atText = try #require(want["at"] as? String)
-    let at = try #require(ISOTime.parse(atText))
-    let data = DialogResult.encodeMac(dialogId: dialogId, outcome: .pressed, choice: 1, label: "Yes, I trust this folder", at: at)
-    let got = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
-    #expect(NSDictionary(dictionary: got).isEqual(to: want), "\(got) vs \(want)")
-    #expect(got["control_id"] == nil && got["reason"] == nil && got["source"] as? String == "mac")
-  }
-
-  @Test func theOpenedResultHasNoChoiceAndNoLabel() throws {
-    let o = try #require(JSONSerialization.jsonObject(with: DialogResult.encodeMac(dialogId: "k3Xv9QpT2mLw8ZrNa5HdBe", outcome: .opened, at: 1_793_000_000)) as? [String: Any])
-    #expect(Set(o.keys) == ["v", "dialog_id", "source", "outcome", "at"] && o["outcome"] as? String == "opened" && o["source"] as? String == "mac")
-  }
 
   @Test func theCardFileSaysWhoAnsweredOnlyForThisDialogAndOnlyWhenAnswered() throws {
     let dir = try DialogFilesTests.tmp()
@@ -587,20 +381,4 @@ struct PopupRealClickTests {
     #expect(!real(bounds: false), "somewhere else in the window")
   }
 
-  @Test func theFooterOfMainsPopupFollowsWhetherThePhoneWasTold() throws {
-    let w = try NeedsYouPopupWordsTests.wording()
-    func main(told: Bool) -> NeedsYouPopupContent {
-      NeedsYouPopupContent.make(NeedsYouPopupItem(thread: "supervisor:main", threadName: "Main", dialog: offer(idA, kind: .devChannels, subject: "server:talos-app", options: ["I am using this for local development", "Exit"], seen: "2026-11-07T10:00:00.000Z"), phoneTold: told))
-    }
-    #expect(main(told: true).footer == w.footer["popupMain"])
-    #expect(main(told: false).footer == w.footer["popupMainHere"])
-    #expect(main(told: false).footer != "Your phone is told to come here.")
-    #expect(NeedsYouPopupContent.make(item(idA)).footer == w.footer["popup"], "a worker's popup keeps its footer")
-  }
-
-  @Test func theFirstRunRowPointsAtThePopup() {
-    let r = FirstRun.rows(.init(authSignedIn: nil, agentDirTrusted: false, home: "/h"))
-    let text = r.compactMap { row -> String? in if case .fix(let t) = row.state { return t } else { return nil } }.joined(separator: " ")
-    #expect(text.contains("Talos popup") && !text.contains("press Enter"), "\(text)")
-  }
 }

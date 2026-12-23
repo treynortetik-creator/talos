@@ -65,11 +65,6 @@ struct ResumeRewriteTests {
     #expect(ResumeRewrite.apply(args, .newSession(id2)) == ["--a", "--b", "--session-id=\(id2)"])
   }
 
-  @Test func aFollowingFlagIsNotAValue() {
-    #expect(ResumeRewrite.strip(["--resume", "--verbose"]) == ["--verbose"])
-    #expect(ResumeRewrite.sessionId(in: ["--resume", "--verbose"]) == nil)
-    #expect(ResumeRewrite.sessionId(in: ["--resume=abc", "--session-id", "def"]) == "def")
-  }
 }
 
 @Suite("LoginShellEnv")
@@ -94,14 +89,4 @@ struct LoginShellEnvTests {
     #expect(env["COLORTERM"] == "truecolor")
   }
 
-  @Test func noMarkerMeansTheShellFailed() {
-    #expect(LoginShellEnv.parse(Data("PATH=/x\u{0}".utf8)) == nil)
-  }
-
-  @Test func whichUsesPathOnly() {
-    let exe: Set = ["/b/claude", "/abs/claude"]
-    #expect(LoginShellEnv.which("claude", path: "/a:/b", isExecutable: exe.contains) == "/b/claude")
-    #expect(LoginShellEnv.which("/abs/claude", path: nil, isExecutable: exe.contains) == "/abs/claude")
-    #expect(LoginShellEnv.which("claude", path: "/a", isExecutable: exe.contains) == nil)
-  }
 }

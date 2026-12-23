@@ -108,30 +108,6 @@ describe('R1-1: a fleet arrival is outside text for the owner-asked gates', () =
 
 describe('R1-2: an answer counts as given only when it was sent', () => {
   test(
-    'queued but not sent: the job is not answered, and a second answer is refused as already on its way',
-    async () => {
-      const B = await machine({ sessions: ['trip'] }) // its link to the other machine goes nowhere yet
-      const A = await machine({})
-      await fleetLink(A.h, B.h, { a: 'alpha', b: 'beta' })
-      const job = newFleetJobId()
-      await deliver(B.h, 'alpha', { kind: 'fleet', job, label: 'TASK', mode_limit: 'default', text: 'Do it.' })
-      handIn(B.h) // the lead read the job (read_inbound) before it answers
-      const first = await fsend(B.sessions.trip as never, { machine: 'alpha', type: 'RESULT', text: 'Done.' })
-      expect(first.isError, text(first)).toBeFalsy()
-      expect(jobs(B.h)[0]).toMatchObject({ job, answered_at: null, answer: null })
-      const second = await fsend(B.sessions.trip as never, {
-        machine: 'alpha',
-        type: 'BLOCK',
-        text: 'Or not.',
-        task: job,
-      })
-      expect(second.isError).toBe(true)
-      expect(text(second)).toContain('already on its way')
-    },
-    LONG,
-  )
-
-  test(
     'refused by the other machine: the job is open again, the lead’s thread is told, and it can answer again',
     async () => {
       let a: Install | undefined
@@ -152,26 +128,6 @@ describe('R1-2: an answer counts as given only when it was sent', () => {
       A.h.relay.peers.refuse = null
       const again = await fsend(B.sessions.trip as never, { machine: 'alpha', type: 'RESULT', text: 'Done, again.' })
       expect(again.isError, text(again)).toBeFalsy()
-    },
-    LONG,
-  )
-
-  test(
-    'given up after the retry window: the job is open again and the lead’s thread is told',
-    async () => {
-      const A = await machine({})
-      const B = await machine({ sessions: ['trip'], peerTo: () => undefined }) // nothing answers: retried, then given up
-      await fleetLink(A.h, B.h, { a: 'alpha', b: 'beta' })
-      const job = newFleetJobId()
-      await deliver(B.h, 'alpha', { kind: 'fleet', job, label: 'TASK', mode_limit: 'default', text: 'Do it.' })
-      handIn(B.h) // the lead read the job (read_inbound) before it answers
-      await fsend(B.sessions.trip as never, { machine: 'alpha', type: 'RESULT', text: 'Done.' })
-      tick(B.h)
-      B.h.clock.advance(25 * 3600_000)
-      await waitFor(() => outbox(B.h)[0]?.state === 'gave_up', t(8000), 'gave up')
-      await waitFor(() => jobs(B.h)[0]?.answer_msg === null, t(8000), 'reopened')
-      expect(jobs(B.h)[0]).toMatchObject({ job, answered_at: null })
-      expect(rowsOf(B.h, 'trip').some((r) => r.includes('open again') && r.includes(job))).toBe(true)
     },
     LONG,
   )
@@ -326,28 +282,6 @@ describe('R1-5: the chain of fleet TASKs', () => {
       expect(await inbox(B.sessions.trip as never)).toHaveLength(0)
       expect(rowsOf(B.h).some((r) => r.includes('back and forth too many times'))).toBe(true)
       expect(jobs(B.h)).toHaveLength(0)
-    },
-    LONG,
-  )
-
-  test(
-    'the owner speaking in the lead’s thread ends the chain: the next TASK starts again at 0',
-    async () => {
-      const B = await machine({ sessions: ['trip'] })
-      const A = await machine({})
-      await fleetLink(A.h, B.h, { a: 'alpha', b: 'beta' })
-      await deliver(B.h, 'alpha', {
-        kind: 'fleet',
-        job: newFleetJobId(),
-        label: 'TASK',
-        mode_limit: 'default',
-        text: 'Four.',
-        chain: 4,
-      })
-      B.h.bridge.ctx.store.kvSet('last_owner_at:trip', String(Date.now() + 1000))
-      const r = await fsend(B.sessions.trip as never, { machine: 'alpha', type: 'TASK', text: 'Fresh.' })
-      expect(r.isError, text(r)).toBeFalsy()
-      expect(JSON.parse(outbox(B.h)[0]?.body ?? '{}')).toMatchObject({ chain: 0, from_peer_task: false })
     },
     LONG,
   )

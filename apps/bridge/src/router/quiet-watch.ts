@@ -7,6 +7,7 @@
 //                 `dialog`), Claude Code is not in its own wait at a usage limit (`limit_wait`), and the supervisor's idle clock
 //                 (`last_active_at`: the screen above the input box last changed) is at least five minutes old. No idle clock: unknown,
 //                 so nothing.
+//   no job runs:  no background job the agent started for the message is still running
 // Once per claimed message (kv `quiet_notice:<id>`, set before the post and cleared if it could not be queued). A session whose
 // run already ended is the "stopped before it answered" notice's job (router.ts reportUnanswered), not this one's. Main has no entry in
 // workers.json (no idle clock for the bridge to read), so only dedicated thread sessions are watched.
@@ -42,6 +43,8 @@ export type QuietDeps = {
    * stop? Then this notice would repeat it. Asked only for a message of the session's own thread, where that is told.
    */
   stopToldSince?: (thread: string, at: number) => boolean
+  /** Does a job the agent started for this message still run (reply-debt.ts `held_at`)? Then the thread is not doing nothing (#2484). */
+  jobRuns?: (messageId: string) => boolean
   warn?: (msg: string, f?: Record<string, unknown>) => void
 }
 
@@ -84,6 +87,7 @@ export class QuietWatch {
       if (!e || e.state !== 'live' || e.turn_started_at || e.needs_you || e.dialog || e.limit_wait) continue
       const active = e.last_active_at ? Date.parse(e.last_active_at) : Number.NaN
       if (!Number.isFinite(active) || now - active < QUIET_MS) continue
+      if (this.d.jobRuns?.(c.message_id)) continue
       if (runEnded(e, c.at)) continue // it restarted since: reportUnanswered's notice
       // the stop line (or the error card) already said why it stopped, in the session's own thread: another thread has not heard it
       if (c.message_thread === c.thread_id && this.d.stopToldSince?.(c.thread_id, c.at)) continue

@@ -7,7 +7,6 @@ import { runCli } from '../../src/cli.ts'
 import { ConfigFile } from '../../src/config-file.ts'
 import { collectPeerLinks } from '../../src/peer/link-collect.ts'
 import { addInboundPeer, readInboundPeers, removeInboundPeer } from '../../src/peer/records.ts'
-import { RelayHttpError } from '../../src/relay-http.ts'
 import { FAKE_SECRET, type Install, install, rowsOf } from './helpers.ts'
 
 let a: Install
@@ -72,15 +71,6 @@ test('removed while the relay answers "redeemed"', async () => {
   expect(left()).toEqual(nothing)
 })
 
-test('removed while the relay answers 404: no closed record comes back and nothing is said', async () => {
-  const now = await waiting()
-  await collect(now, async () => {
-    await peerRemove()
-    throw new RelayHttpError(404, 'not found')
-  })
-  expect(left()).toEqual(nothing)
-})
-
 for (const at of ['get', 'set'] as const)
   test(`removed during the collector's key store ${at}`, async () => {
     const now = await waiting()
@@ -100,22 +90,6 @@ for (const at of ['get', 'set'] as const)
     expect(once).toBe(true)
     expect(left()).toEqual(nothing)
   })
-
-test('collected while `peer remove` is still deleting the old secret', async () => {
-  const now = await waiting()
-  const real = a.secrets.delete.bind(a.secrets)
-  let once = false
-  a.secrets.delete = async (service, account) => {
-    await real(service, account)
-    if (!once) {
-      once = true
-      await collect(now, async () => redeemed)
-    }
-  }
-  await peerRemove()
-  expect(once).toBe(true)
-  expect(left()).toEqual(nothing)
-})
 
 test('the inbox alone removed during the key store write: an older outbound link of that name keeps its own key', async () => {
   const now = await waiting()

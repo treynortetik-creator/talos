@@ -8,6 +8,7 @@ import { type MdImages, parseMarkdown } from '../../lib/markdown.ts'
 import { markdownDefinitions, withMarkdownDefinitions } from '../../lib/markdownChunks.ts'
 import { cn } from '../../ui/cn.ts'
 import { IconClose, IconExpand } from '../../ui/icons.tsx'
+import { PopoverBox } from '../../ui/popover.tsx'
 import { OVERLAY_BOX_CLASS, useFrameOverlay } from '../../ui/SandboxedFrame.tsx'
 import { fileTarget, PinButton } from '../files/pins.tsx'
 import { Markdown } from './Markdown.tsx'
@@ -404,6 +405,9 @@ function MarkdownFullscreen({
   onClose: () => void
 }) {
   const box = useRef<HTMLDivElement>(null)
+  // The same box as state: a menu in the document (a table's Copy) opens inside it.
+  const [menuBox, setMenuBox] = useState<HTMLDivElement | null>(null)
+  useEffect(() => setMenuBox(box.current), [])
   const closeBtn = useRef<HTMLButtonElement>(null)
   // The whole dialog is the Tab ring (not just the bar): the document has controls of its own.
   const onKeyDown = useFrameOverlay({ active: true, onClose, boxRef: box, barRef: box, closeRef: closeBtn })
@@ -429,7 +433,9 @@ function MarkdownFullscreen({
           <IconClose width={22} height={22} />
         </button>
       </div>
-      <MarkdownDoc att={att} text={text} images={images} tall />
+      <PopoverBox.Provider value={menuBox}>
+        <MarkdownDoc att={att} text={text} images={images} tall />
+      </PopoverBox.Provider>
     </div>
   )
 }
@@ -441,7 +447,7 @@ export function MarkdownFileCard({
   att: AttachmentRefT
   siblings?: readonly AttachmentRefT[]
 }) {
-  const { state, retry, load, url } = useMediaGate(att, mediaUrl(att.media_id))
+  const { state, relayFull, retry, load, url } = useMediaGate(att, mediaUrl(att.media_id))
   const doc = useDocText(url, state === 'ready')
   const [open, setOpen] = useState(false)
   const expandRef = useRef<HTMLButtonElement>(null)
@@ -474,8 +480,9 @@ export function MarkdownFileCard({
         <MarkdownDoc att={att} text={doc.text as string} images={images} />
       ) : (
         <div className="grid h-40 place-items-center bg-surface p-4 text-sm text-text-2">
-          {state === 'failed' || state === 'fetching' || state === 'gone' || state === 'removed' ? (
+          {state !== 'ready' && state !== 'checking' ? (
             <MediaStatus
+              relayFull={relayFull}
               removedDays={removedAfterDays(att.media_id)}
               state={state}
               what={att.name}

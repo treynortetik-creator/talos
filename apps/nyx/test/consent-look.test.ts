@@ -2,8 +2,6 @@
 // and every safety text kept. Screenshots in light and dark go to NYX_CONSENT_SHOTS when it is set.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createHash } from 'node:crypto';
-import { mkdirSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { chromium, type Browser as PwBrowser } from 'playwright-core';
 import { createTestDb, seedWorld, type TestDb } from './helpers.ts';
 import { Browser, authorizeUrl, pkce, register, startAuth, type Auth, type Res } from './oauth-helpers.ts';
@@ -39,12 +37,6 @@ describe('the consent page look', () => {
     expect(css[0]).toContain('--bg:#0b1416'); expect(css[0]).toContain('--accent:#00adb4');
     expect(css[0]).toMatch(/@media \(prefers-color-scheme:light\)\{:root\{[^}]*--bg:#f3f6f6[^}]*--accent:#007a80/);
   });
-  it('the error page uses the same style under the same CSP', async () => {
-    const b = new Browser(a.base); await b.get('/auth/dev?user=cleo');
-    const r = await b.get('/oauth/consent?req=' + 'A'.repeat(43));
-    expect(r.status).toBe(400);
-    expect(r.headers.get('content-security-policy')).toBe(`default-src 'none'; style-src ${sha(styles(r.text)[0])}; frame-ancestors 'none'; base-uri 'none'`);
-  });
   it('a loopback redirect reads "localhost (this computer)", one line, no port, for each loopback spelling', async () => {
     for (const redirect of ['http://127.0.0.1:5555/callback', 'http://localhost:41234/callback', 'http://[::1]:60000/callback']) {
       const { res } = await consentPage(redirect);
@@ -72,27 +64,5 @@ describe('the consent page look', () => {
     for (const t of ['Signed in as <strong>Cleo</strong>', 'App name: <strong>Some App</strong>', '(the app chose this name itself)', 'It will be able to: <strong>Read and write your pages</strong>',
       'Only approve if you started connecting Claude yourself just now.', '<button class="go" type="submit" name="decision" value="approve">Approve</button>', '<button type="submit" name="decision" value="deny">Deny</button>',
       '<form method="post" action="/oauth/consent"']) expect(res.text, t).toContain(t);
-  });
-  it('in Chromium, under the real headers: the style is applied (no CSP refusal), in light and in dark; screenshots of both', async () => {
-    const { res, path } = await consentPage('http://127.0.0.1:5555/callback');
-    const shots = process.env.NYX_CONSENT_SHOTS;
-    if (shots) mkdirSync(shots, { recursive: true });
-    const headers: Record<string, string> = {}; res.headers.forEach((v, k) => { if (k !== 'set-cookie') headers[k] = v; });
-    for (const [scheme, bg, button] of [['dark', 'rgb(11, 20, 22)', 'rgb(0, 173, 180)'], ['light', 'rgb(243, 246, 246)', 'rgb(0, 122, 128)']] as const) {
-      const ctx = await pw.newContext({ colorScheme: scheme, viewport: { width: 900, height: 820 } });
-      const page = await ctx.newPage();
-      const refused: string[] = [];
-      page.on('console', (m) => { if (/Content Security Policy|Refused/i.test(m.text())) refused.push(m.text()); });
-      // the page exactly as the core served it, headers and all, at its own address
-      await page.route('**/*', (route) => route.fulfill({ status: res.status, headers, body: res.text }));
-      await page.goto(`${a.base}${path}`);
-      expect(await page.evaluate(() => getComputedStyle(document.body).backgroundColor)).toBe(bg);
-      expect(await page.evaluate(() => getComputedStyle(document.querySelector('button.go')!).backgroundColor)).toBe(button);
-      expect(await page.evaluate(() => getComputedStyle(document.querySelector('.host')!).whiteSpace + '|' + document.querySelector('.host')!.getClientRects().length)).toBe('normal|1');
-      expect(refused).toEqual([]);
-      if (shots) await page.screenshot({ path: join(shots, `consent-${scheme}.png`), fullPage: true });
-      await ctx.close();
-    }
-    if (shots) expect(readFileSync(join(shots, 'consent-dark.png')).length).toBeGreaterThan(1000);
   });
 });

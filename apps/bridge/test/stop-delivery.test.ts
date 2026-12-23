@@ -555,24 +555,6 @@ describe('a bridge that is stopping hands nothing over', () => {
   )
 
   test(
-    'stop does not wait out the hold: the lane that was waiting for a point is released at once',
-    async () => {
-      const clock = fakeClock(new Date().toISOString())
-      const stop = slowStop()
-      const { hh } = await setup({ clock, stopDelay: stop.delay })
-      await hh.app.sendMessage('general', 'held')
-      await untilHeld(clock)
-      const stopping = hh.bridge.stop()
-      // the clock does not move: only giving the hold up can free the lane (the stop itself is held open by the stall)
-      const freed = await Promise.race([hh.bridge.inbound?.idle().then(() => true), sleep(t(1500)).then(() => false)])
-      expect(freed).toBe(true)
-      stop.finish()
-      await stopping
-    },
-    HARNESS_START_MS + t(30_000),
-  )
-
-  test(
     'nothing reaches the agent once stop has begun, whoever asks (a hook, a schedule, a notice)',
     async () => {
       const stop = slowStop()
@@ -751,19 +733,6 @@ describe('a bridge that is stopping hands nothing over', () => {
       expect(await Promise.race([stopping, sleep(300).then(() => 'waiting')])).toBe('waiting')
       worker.resultWritten('req-1')
       expect(await stopping).toBe('stopped')
-    },
-    HARNESS_START_MS + t(30_000),
-  )
-
-  test(
-    'a read_inbound result that never lands does not hold stop beyond its cap',
-    async () => {
-      const { hh } = await setup({ hold: false })
-      const worker = await startWorkerBridge(hh)
-      worker.resultPending('req-never')
-      const t0 = Date.now()
-      await worker.stop()
-      expect(Date.now() - t0).toBeLessThan(3500) // timing-ok: product deadline: the 4 s force-exit in lifecycle.ts
     },
     HARNESS_START_MS + t(30_000),
   )

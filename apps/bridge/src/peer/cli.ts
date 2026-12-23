@@ -24,8 +24,10 @@ import { PeerLedger } from './ledger.ts'
 import { type LinkCliDeps, type LinkEnv, runLink } from './link-cli.ts'
 import {
   addInboundPeer,
+  damagedMayBe,
   PEER_SECRET_SERVICE,
   peerSecretAccount,
+  readInboundList,
   readInboundPeers,
   removeInboundPeer,
 } from './records.ts'
@@ -169,8 +171,10 @@ async function removeInboxOnly(
   }
   let local = false
   try {
-    local = removeInboundPeer(env.home, name)
+    const r = removeLocal(env, io, name)
+    local = r.removed
     if (deletePeerSecretFile(env.home, name)) local = true
+    if (r.damaged) return 1
   } catch (e) {
     return fail(
       io,
@@ -212,12 +216,34 @@ function retireQueued(env: BridgeEnv, name: string): number {
 }
 
 /**
+ * Removes the local record of `name`. When no well-formed record of that name was there, a damaged entry that may be this agent stays in
+ * peers-inbound.json and its held messages would be shown after the file is repaired: says so, and `damaged` is true. Throws when the
+ * list cannot be read.
+ */
+function removeLocal(env: BridgeEnv, io: CliIO, name: string): { removed: boolean; damaged: boolean } {
+  const good = readInboundList(env.home)?.peers.some((p) => p.name === name) === true
+  const removed = removeInboundPeer(env.home, name)
+  return { removed, damaged: !good && damageLeft(env, io, name) }
+}
+
+/** Tells the owner of the damaged entries that may be `name`; true when there are any. */
+function damageLeft(env: BridgeEnv, io: CliIO, name: string): boolean {
+  const left = damagedMayBe(readInboundList(env.home) ?? { peers: [], damaged: [] }, name).length
+  if (left > 0)
+    io.err(
+      `talos-app: peers-inbound.json has ${left === 1 ? 'a damaged entry' : `${left} damaged entries`} that may be "${name}", so its local record may not be removed. Fix or delete ${left === 1 ? 'it' : 'them'} in that file (in the Talos home), then run this again.`,
+    )
+  return left > 0
+}
+
+/**
  * The local record goes before the config entry and the secret: the bridge may be collecting this link right now, and it writes
  * neither once the record is gone (link-collect.ts). Undefined: the record could not be removed.
  */
 function removeRecord(env: BridgeEnv, io: CliIO, name: string): boolean | undefined {
   try {
-    return removeInboundPeer(env.home, name)
+    const { removed, damaged } = removeLocal(env, io, name)
+    return damaged ? undefined : removed
   } catch (e) {
     io.err(`talos-app: the local record of "${name}" was not removed (${(e as Error).message}).`)
     return undefined

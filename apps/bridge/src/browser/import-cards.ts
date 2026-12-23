@@ -3,7 +3,16 @@
 // on a profile is the approval: the bridge then reads that profile's cookies, takes the keychain password (macOS asks him once),
 // sets the cookies on the panel's browser and writes the counts on the card. The agent is not asked to do any of it and is told
 // nothing but that the card is waiting.
-import { clipUnits, composeDialogCard, DIALOG_LABEL_MAX, newId, newUlid, type WorkerDialogT } from '@talos-app/protocol'
+import {
+  clipUnits,
+  composeDialogCard,
+  DIALOG_LABEL_MAX,
+  IMPORT_DIALOG_PREFIX,
+  isChromeImportDialog,
+  newId,
+  newUlid,
+  type WorkerDialogT,
+} from '@talos-app/protocol'
 import type { LedgerRow } from '../cards-ledger.ts'
 import type { BridgeContext } from '../context.ts'
 import { threadRef } from '../context.ts'
@@ -19,7 +28,6 @@ import {
   importReport,
 } from './chrome-import.ts'
 
-const DIALOG_PREFIX = 'cimp'
 const QUESTION = 'Import your Chrome logins into the Talos browser? Pick the Chrome profile to copy them from.'
 const NOT_NOW = 'Not now'
 
@@ -74,7 +82,7 @@ export class ChromeImportCards {
     const now = ctx.clock.now()
     const options = [...profiles.map((p) => clipUnits(p.name, DIALOG_LABEL_MAX)), NOT_NOW]
     const dialog: WorkerDialogT = {
-      id: `${DIALOG_PREFIX}${newUlid()}`,
+      id: `${IMPORT_DIALOG_PREFIX}${newUlid()}`,
       kind: 'agent_question',
       subject: QUESTION,
       options,
@@ -115,7 +123,7 @@ export class ChromeImportCards {
       row.binding.kind === 'dialog' &&
       p?.dialog_kind === 'agent_question' &&
       typeof p.dialog_id === 'string' &&
-      p.dialog_id.startsWith(DIALOG_PREFIX)
+      isChromeImportDialog(p.dialog_id)
     )
   }
 

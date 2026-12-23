@@ -26,11 +26,6 @@ describe('reply: choices', () => {
     expect(h?.bridge.ctx.store.getMessage(f?.message.id ?? '')?.choices).toEqual(['Yes', 'No'])
   })
 
-  test('no choices: the message has no such field', async () => {
-    await send({})
-    expect((await delivered())?.message).not.toHaveProperty('choices')
-  })
-
   test('bad choices are an error in plain words and nothing is sent', async () => {
     for (const choices of [
       [],

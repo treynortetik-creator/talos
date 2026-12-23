@@ -52,6 +52,14 @@ export class MainQueueAge {
       return false // a new bridge may not have created its inbox yet
     }
   }
+  /** Is there a message no `read_inbound` has handed out yet? One that was handed out and not acknowledged does not count. */
+  hasUnclaimed(): boolean {
+    try {
+      return !!this.connection().query('SELECT 1 FROM main_inbound WHERE batch_id IS NULL LIMIT 1').get()
+    } catch {
+      return false
+    }
+  }
   oldest(): number | undefined {
     try {
       return this.connection()
@@ -106,6 +114,32 @@ export function claimMainInbound(db: Database, acknowledged?: string) {
       return { messages, batch_id: rows.at(-1)?.batch_id }
     })
     .immediate()
+}
+
+/** Rows a pane is being handed right now: they are on their way in, so the owner can no longer change them. */
+const handing = new Set<number>()
+export type WaitingRow = { id: number; notification: Notification }
+/** What waits in Main's inbox and was never handed to a session, oldest first. */
+export function waitingForMain(db: Database): WaitingRow[] {
+  prepare(db)
+  return db
+    .query<{ id: number; notification: string }, []>(
+      'SELECT id,notification FROM main_inbound WHERE batch_id IS NULL AND was_claimed IS NULL ORDER BY id',
+    )
+    .all()
+    .flatMap((r) => {
+      const notification = handing.has(r.id) ? undefined : decodeNotification(r.notification)
+      return notification ? [{ id: r.id, notification }] : []
+    })
+}
+/** Rewrites (or, with null, removes) a row Main has not taken. False: Main has it. One statement, so a claim lands before it or after it. */
+export function changeWaitingForMain(db: Database, id: number, n: Notification | null): boolean {
+  if (handing.has(id)) return false
+  const open = 'id=? AND batch_id IS NULL AND was_claimed IS NULL'
+  const r = n
+    ? db.query(`UPDATE main_inbound SET notification=? WHERE ${open}`).run(JSON.stringify(n), id)
+    : db.query(`DELETE FROM main_inbound WHERE ${open}`).run(id)
+  return r.changes === 1
 }
 
 export const SWITCH_HOLD_CAP_LINE =
@@ -191,13 +225,19 @@ async function replay(ctx: BridgeContext, emit: MainEmitter) {
     db.run('UPDATE main_inbound SET batch_id=NULL, was_claimed=1 WHERE batch_id IS NOT NULL')
     paneRecovered.add(db)
   }
-  const rows = db
-    .query<{ id: number; notification: string; was_claimed: number | null }, []>(
-      'SELECT id,notification,was_claimed FROM main_inbound WHERE batch_id IS NULL ORDER BY id',
-    )
+  const ids = db
+    .query<{ id: number }, []>('SELECT id FROM main_inbound WHERE batch_id IS NULL ORDER BY id')
     .all()
-  for (const row of rows) {
+    .map((r) => r.id)
+  for (const id of ids) {
     if (await switchPending(ctx)) return
+    // read only now: the owner may have edited or withdrawn it while an earlier one was handed over
+    const row = db
+      .query<{ id: number; notification: string; was_claimed: number | null }, [number]>(
+        'SELECT id,notification,was_claimed FROM main_inbound WHERE id=? AND batch_id IS NULL',
+      )
+      .get(id)
+    if (!row) continue
     const message = decodeNotification(row.notification)
     if (!message) {
       db.transaction(() => {
@@ -214,8 +254,13 @@ async function replay(ctx: BridgeContext, emit: MainEmitter) {
     const notice = row.was_claimed
       ? redelivered({ ...message, meta: { ...message.meta, delivery_id: String(row.id) } }, 'handoff')
       : message
-    if (!(await deliverMain(ctx, emit, notice, true))) return
-    db.query('DELETE FROM main_inbound WHERE id=?').run(row.id)
+    handing.add(row.id)
+    try {
+      if (!(await deliverMain(ctx, emit, notice, true))) return
+      db.query('DELETE FROM main_inbound WHERE id=?').run(row.id)
+    } finally {
+      handing.delete(row.id)
+    }
   }
 }
 

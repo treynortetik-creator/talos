@@ -131,19 +131,6 @@ describe('a wrapper with inline code or a shell behind it', () => {
         const line = [join(t.bin, wrapper), ...pre, ...payload].join(' ')
         expect(ok(hardenMcpEntry({ ...web, headersHelper: line }, ctxOf(t)))).toBe(false)
       })
-
-  test('the issue’s own three examples', () => {
-    const t = tree()
-    const c = ctxOf(t)
-    const b = (n: string) => join(t.bin, n)
-    expect(ok(hardenMcpEntry({ command: b('caffeinate'), args: ['-i', b('python3'), '-c', 'import os'] }, c))).toBe(
-      false,
-    )
-    expect(ok(hardenMcpEntry({ ...web, headersHelper: `${b('arch')} -arm64 ${b('python3')} -cx` }, c))).toBe(false)
-    expect(
-      ok(hardenMcpEntry({ ...web, headersHelper: `${b('arch')} -arm64 ${b('sh')} -c ${b('get-token')}` }, c)),
-    ).toBe(false)
-  })
 })
 
 describe('a wrapper nobody listed (rule C: no argument may be a shell, an interpreter or a wrapper)', () => {

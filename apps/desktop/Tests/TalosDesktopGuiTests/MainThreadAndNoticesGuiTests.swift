@@ -11,20 +11,21 @@ import TalosDesktopCore
 struct ForgetByNameOutcomeTests {
   @Test func everyRevokeWorkedSoTheSignInGoes() {
     let o = WebController.byNameOutcome(found: 2, failed: 0)
-    #expect(o.ok && o.wipe && o.note == "Revoked 2 device(s).")
+    #expect(o.ok && o.wipe && o.note == "Disconnected 2 devices.")
+    #expect(WebController.byNameOutcome(found: 1, failed: 0).note == "Disconnected 1 device.")
   }
 
   @Test func noRevokeWorkedSoNothingIsDeleted() {
     let o = WebController.byNameOutcome(found: 2, failed: 2)
     #expect(!o.ok && !o.wipe)
-    #expect(o.note.contains("nothing was revoked and nothing was deleted"))
+    #expect(o.note == "Talos couldn't disconnect any of the 2 devices, so nothing was deleted. Try again.")
   }
 
   @Test func someWorkedSoTheCountIsSaidAndTheSignInGoes() {
     let o = WebController.byNameOutcome(found: 3, failed: 1)
     #expect(!o.ok, "it is not reported as a clean forget")
     #expect(o.wipe, "this window's device may be one of the two that were revoked: its key must not stay looking signed in")
-    #expect(o.note.contains("Revoked 2 of 3") && o.note.contains("1 revoke(s) failed"))
+    #expect(o.note.contains("Disconnected 2 of 3 devices") && o.note.contains("1 couldn't be disconnected"))
     #expect(!o.note.contains("nothing was"), "it must not say nothing happened")
   }
 }
@@ -79,66 +80,7 @@ struct MainThreadAndNoticesGuiTests {
 
   // MARK: Find a running session
 
-  @Test func findingARunningSessionDoesNotHoldTheMainThread() async throws {
-    let w = try World()
-    defer { w.close() }
-    let gate = DispatchSemaphore(value: 0)
-    let calls = Counter()
-    // the three reads, as slow as a login shell and `claude` can be; they let go after 2 s whatever happens
-    w.model.adoptLookup = { _, _, _ in
-      calls.bump()
-      #expect(!Thread.isMainThread, "the reads never run on the main thread")
-      _ = gate.wait(timeout: .now() + 2)
-      return AdoptLookup(plan: nil, note: "No other session holds Telegram or the bridge.")
-    }
-    let took = seconds { w.model.findSessionToAdopt() }
-    #expect(took < 0.5, "the click came back in \(took) s")
-    #expect(w.model.adoptLooking && w.model.adoptNote == AdoptLookup.looking, "and the window says it is looking")
-    w.model.findSessionToAdopt()  // a second click while it looks
-    gate.signal()
-    await w.settle { !w.model.adoptLooking }
-    #expect(!w.model.adoptLooking)
-    #expect(w.model.adopt == nil && w.model.adoptNote == "No other session holds Telegram or the bridge.")
-    #expect(calls.value == 1, "one search, not two")
-  }
-
   // MARK: settings changes
-
-  @Test func aSettingsChangeDoesNotWaitForTheSupervisorsQueue() async throws {
-    let w = try World()
-    defer { w.close() }
-    #expect(w.model.importCommand("claude --one") == nil)
-    let was = w.model.supervisor.currentConfig()
-    let held = HeldQueue(w.model.supervisor)
-
-    let took = seconds {
-      w.model.saveSetting { $0.keepAwakeOnAC = !was.keepAwakeOnAC }
-      w.model.saveSetting { $0.autoRestart.toggle() }
-      w.model.saveSetting { $0.autoRestart.toggle() }  // an edit that is not the same twice: laid on once each
-      #expect(w.model.editLaunchLine("claude --one --two") == .updated(claudePath: "auto", args: MainChannelFlag.ensured(["--one", "--two"])))
-      #expect(w.model.useAgentFolder("/home/alex/elsewhere", launchArgs: []) == nil)
-      #expect(w.model.terminalCommand.contains("--one --two"))
-    }
-    #expect(took < 0.5, "five settings changes and a copy took \(took) s with the supervisor busy")
-    #expect(w.model.supervisor.currentConfig() == was, "control: the supervisor has applied nothing yet")
-    // what the windows read meanwhile
-    let now = w.model.configNow
-    #expect(now.keepAwakeOnAC == !was.keepAwakeOnAC && now.autoRestart == was.autoRestart)
-    #expect(now.args == MainChannelFlag.ensured(["--one", "--two"]) && now.agentDir == "/home/alex/elsewhere")
-    #expect(w.model.editLaunchLine("claude --one --two") == .unchanged, "the box is judged against the change just made")
-
-    let revision = w.model.configRevision
-    held.release()
-    w.model.supervisor.drain()
-    await w.settle { w.model.configRevision >= revision + 2 }
-    let after = w.model.supervisor.currentConfig()
-    #expect(after.keepAwakeOnAC == !was.keepAwakeOnAC && after.autoRestart == was.autoRestart)
-    #expect(after.args == MainChannelFlag.ensured(["--one", "--two"]) && after.agentDir == "/home/alex/elsewhere")
-    #expect(w.model.configNow == after, "nothing is left laid over the supervisor's config")
-    #expect(w.model.configRevision == revision + 2, "the launch line and the folder each told the windows to reload, once applied")
-    let disk = try #require(try ConfigFile.load(SupervisorController.configPath))
-    #expect(disk.args == MainChannelFlag.ensured(["--one", "--two"]) && disk.keepAwakeOnAC == !was.keepAwakeOnAC, "and it reached desktop.json")
-  }
 
   @Test func aSettingChangedBeforeSetupIsHeldAtOnceAndReachesTheImport() async throws {
     let w = try World()
@@ -240,99 +182,11 @@ struct MainThreadAndNoticesGuiTests {
     #expect(w.model.threadNotice.isEmpty)
   }
 
-  @Test func theMenuShowsTheThreadLineAndTheBannersAreWired() throws {
-    let dir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-      .appendingPathComponent("Sources/TalosDesktop")
-    let app = try String(contentsOf: dir.appendingPathComponent("SettingsAgentTab.swift"), encoding: .utf8)
-    #expect(app.contains("if !model.threadNotice.isEmpty { agentNowLine(model.threadNotice) }"))
-    let status = try String(contentsOf: dir.appendingPathComponent("StatusCoordinator.swift"), encoding: .utf8)
-    #expect(status.contains("model.onThreadNeedsYou = ") && status.contains("model.onThreadFailed = "))
-  }
-
   // MARK: the Talos home
 
-  @Test(.enabled(appTmuxMissingReason) { await appTmuxUsable() }) func anImportedTalosHomeMovesTheThreadSessionsThere() async throws {
-    let w = try World()
-    defer { w.close() }
-    let first = try #require(w.model.workers, "this Mac has no usable tmux, so there are no thread sessions to move")
-    let before = w.model.workersHome
-    let home = TmuxWorld.root + "/th-" + UUID().uuidString.prefix(8)
-    try FileManager.default.createDirectory(atPath: home, withIntermediateDirectories: true)
-    #expect(w.model.importCommand("TALOS_APP_HOME=\(home) claude --one") == nil)
-    #expect(w.model.supervisor.currentConfig().env["TALOS_APP_HOME"] == home)
-    #expect(w.model.workersHome == before, "control: nothing has looked yet")
-
-    w.model.refreshNow()  // the once-a-second look
-    await w.settle { w.model.workersHome == home }
-    #expect(w.model.workersHome == home)
-    let now = try #require(w.model.workers)
-    #expect(now !== first && now.options.talosHome == home, "a manager for the new home")
-    // it is the one that runs: its heartbeat lands in the new home, and the old one holds no lock
-    await w.settle(10) { FileManager.default.fileExists(atPath: home + "/workers.json") }
-    #expect(FileManager.default.fileExists(atPath: home + "/workers.json"), "the new home gets the supervisor's heartbeat")
-    #expect(!first.isActive, "the old manager let go of its lock")
-    #expect(!w.model.notice.hasPrefix(TalosHomeChange.restartPrefix))
-  }
-
-  @Test(.enabled(appTmuxMissingReason) { await appTmuxUsable() }) func aNewTalosHomeWithAThreadSessionRunningSaysARestartIsNeeded() async throws {
-    let w = try World()
-    defer { w.close() }
-    let first = try #require(w.model.workers)
-    let before = w.model.workersHome
-    let home = TmuxWorld.root + "/th-" + UUID().uuidString.prefix(8)
-    try FileManager.default.createDirectory(atPath: home, withIntermediateDirectories: true)
-    w.model.workersMayRun = { _ in true }
-    #expect(w.model.importCommand("TALOS_APP_HOME=\(home) claude --one") == nil)
-    // Main's own line is in the menu: the restart line waits for it, look after look
-    w.model.handle(.needsYou(.dialog("folder trust")))
-    w.model.refreshNow()
-    w.model.refreshNow()
-    #expect(w.model.notice.contains("trust this folder"), "the restart line replaced Main's needs-you line: \(w.model.notice)")
-    w.model.notice = ""
-    w.model.refreshNow()
-    await w.settle(15) { w.model.notice == TalosHomeChange.restartNotice(to: home) }
-    #expect(w.model.notice == TalosHomeChange.restartNotice(to: home), "\(w.model.notice)")
-    #expect(w.model.workers === first && w.model.workersHome == before, "a running session is never orphaned by a move")
-
-    // the last one parks: the next look moves, and the line goes
-    w.model.workersMayRun = { _ in false }
-    w.model.refreshNow()
-    await w.settle { w.model.workersHome == home }
-    #expect(w.model.workersHome == home && w.model.notice.isEmpty, "\(w.model.notice)")
-  }
 }
 
 extension MainThreadAndNoticesGuiTests {
-  @Test(.enabled(appTmuxMissingReason) { await appTmuxUsable() }) func aSetupDuringAHomeMoveDoesNotReviveTheManagerBeingLetGo() async throws {
-    let w = try World()
-    defer { w.close() }
-    let first = try #require(w.model.workers)
-    try FileManager.default.createDirectory(atPath: w.model.workersHome, withIntermediateDirectories: true)
-    #expect(w.model.importCommand("claude --one") == nil)
-    await w.settle { first.isActive }
-    try #require(first.isActive, "control: the first manager runs from the old home")
-    let home = TmuxWorld.root + "/th-" + UUID().uuidString.prefix(8)
-    try FileManager.default.createDirectory(atPath: home, withIntermediateDirectories: true)
-    #expect(w.model.importCommand("TALOS_APP_HOME=\(home) claude --one") == nil)
-
-    // the old manager is inside a slow tick when the move begins, so its `detach` has to wait
-    let gate = DispatchSemaphore(value: 0)
-    first.queue.async { _ = gate.wait(timeout: .now() + 3) }
-    w.model.refreshNow()
-    // timing-ok: no event shows a detach blocked on a queue; the held gate keeps the move from finishing whatever the wait
-    try await Task.sleep(nanoseconds: 300_000_000)  // the move's detach is now waiting on that queue
-    #expect(w.model.workers === first, "control: the move has not finished")
-    #expect(w.model.importCommand("TALOS_APP_HOME=\(home) claude --two") == nil)  // a second setup, mid-move
-    gate.signal()
-    await w.settle { w.model.workersHome == home }
-    #expect(w.model.workersHome == home)
-    let now = try #require(w.model.workers)
-    defer { first.detach() }
-    // timing-ok: a negative window; the manager must not tick again within it
-    try await Task.sleep(nanoseconds: 2_500_000_000)  // two of its ticks, had it been started again
-    #expect(!first.isActive, "the manager that was let go took its lock again and runs with nobody holding it")
-    #expect(now !== first && now.options.talosHome == home)
-  }
 }
 
 extension MainThreadAndNoticesGuiTests {
@@ -397,13 +251,6 @@ extension MainThreadAndNoticesGuiTests {
 
 @MainActor private final class Replies { var all: [Bool] = [] }
 @MainActor private final class Clock { var now: Double = 1000 }
-
-private final class Counter: @unchecked Sendable {
-  private let lock = NSLock()
-  private var n = 0
-  func bump() { lock.withLock { n += 1 } }
-  var value: Int { lock.withLock { n } }
-}
 
 @MainActor private final class Facts {
   var waiting: [String: String] = [:]

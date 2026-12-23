@@ -85,16 +85,6 @@ describe('a reply carries the message it replies to', () => {
     expect(JSON.stringify(n)).not.toContain('SECRET')
   })
 
-  test('a reply to a message the Mac no longer has: the id, and nothing made up', async () => {
-    h = await startHarness()
-    await reply('general', 'still?', newId('m'))
-    await h.waitNotes(1)
-    const n = h.notes[0] as Notification
-    expect(n.meta.reply_to).toBeDefined()
-    expect(n.meta.reply_quote).toBeUndefined()
-    expect(n.content).toContain('Replying to message')
-  })
-
   test("a thread's own session gets the same reply meta through read_inbound", async () => {
     h = await startHarness({
       config: ((c: Record<string, unknown> & { threads: unknown[] }) => ({

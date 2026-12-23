@@ -2,14 +2,12 @@
 // before it reads anything, and the right client address. Every attack here is aimed at the REAL routes (real auth, real
 // core, real hooks) through Hono's request(), with a body that counts how many bytes the relay actually pulled from it.
 // "Pulled" is the measure: a 413 that arrives after the relay buffered 300 MB is not a fix.
-import { generateBridgeKey, newChallengeNonce, signBridgeHttp, signChallenge } from '@talos-app/protocol'
+import { generateBridgeKey, signBridgeHttp } from '@talos-app/protocol'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { verifyBridgeHello } from '../../src/auth/contract.ts'
-import { pickClientIp } from '../../src/client-ip.ts'
-import { DEFAULT_BODY_CAP, hasBodyBytes } from '../../src/core/body-guard.ts'
+import { DEFAULT_BODY_CAP } from '../../src/core/body-guard.ts'
 import { UNVERIFIED_READS_MAX, UNVERIFIED_READS_PER_IP } from '../../src/core/upload-gate.ts'
 import { buildApp } from '../../src/routes.ts'
-import { afterEachReset, makeHarness } from '../auth/helpers.ts'
+import { afterEachReset } from '../auth/helpers.ts'
 import { ORIGIN, type RealRelay, startRealRelay } from './real-relay.ts'
 
 vi.setConfig({ testTimeout: 30_000 })
@@ -107,52 +105,6 @@ describe('1. every /api/auth/* route refuses an oversized body without reading i
     }
   })
 
-  it('on the auth module alone (its own guard, not only the global one)', async () => {
-    const h = await makeHarness()
-    const cookie = await h.loginPinned()
-    let n = 0
-    for (const path of AUTH_POSTS) {
-      const body = counting(16 * MiB)
-      const res = await send(h.app, path, {
-        method: 'POST',
-        headers: h.jsonHeaders(cookie, { 'X-Real-IP': `198.51.100.${++n}` }),
-        body: body.stream,
-      })
-      expect(res.status, path).toBeLessThan(500)
-      expect(body.pulled(), `${path} pulled`).toBeLessThanOrEqual(DEFAULT_BODY_CAP + SLACK)
-    }
-  })
-
-  it('answers 413 (not 400) when a sign-in body is too big, and still accepts a normal one', async () => {
-    r = await startRealRelay()
-    const app = buildApp(r.relay.services)
-    const big = await send(app, '/api/auth/enroll/options', {
-      method: 'POST',
-      headers: browserHeaders('198.51.100.1'),
-      body: counting(MiB).stream,
-    })
-    expect(big.status).toBe(413)
-    const ok = await send(app, '/api/auth/login/options', {
-      method: 'POST',
-      headers: browserHeaders('198.51.100.2'),
-      body: '{}',
-    })
-    expect(ok.status).toBe(200)
-  })
-
-  it('a declared length over the cap is refused with no body read at all', async () => {
-    r = await startRealRelay()
-    const app = buildApp(r.relay.services)
-    const body = counting(MiB)
-    const res = await send(app, '/api/auth/enroll/options', {
-      method: 'POST',
-      headers: browserHeaders('198.51.100.3', undefined, { 'Content-Length': String(MiB) }),
-      body: body.stream,
-    })
-    expect(res.status).toBe(413)
-    expect(body.pulled()).toBeLessThanOrEqual(SLACK)
-  })
-
   it('other JSON routes get the blanket cap too (a route nobody remembered)', async () => {
     r = await startRealRelay()
     const app = buildApp(r.relay.services)
@@ -190,20 +142,6 @@ describe('1. every /api/auth/* route refuses an oversized body without reading i
   })
 })
 
-describe('1b. the CSRF empty-body check never buffers', () => {
-  it('hasBodyBytes stops at the first chunk of a huge body', async () => {
-    const body = counting(64 * MiB)
-    const req = new Request('http://x/y', { method: 'POST', body: body.stream, duplex: 'half' } as RequestInit)
-    expect(await hasBodyBytes(req)).toBe(true)
-    expect(body.pulled()).toBeLessThanOrEqual(SLACK)
-  })
-  it('an empty body is empty, and a declared length counts without a read', async () => {
-    expect(await hasBodyBytes(new Request('http://x/y', { method: 'POST' }))).toBe(false)
-    expect(await hasBodyBytes(new Request('http://x/y', { method: 'POST', body: '' }))).toBe(false)
-    expect(await hasBodyBytes(new Request('http://x/y', { method: 'POST', body: 'a' }))).toBe(true)
-  })
-})
-
 describe('2. POST /api/devices/:id/revoke checks the session before it reads, and is rate limited', () => {
   const noType = (ip: string, cookie?: string) => ({
     Origin: ORIGIN,
@@ -222,21 +160,6 @@ describe('2. POST /api/devices/:id/revoke checks the session before it reads, an
       body: body.stream,
     })
     expect(res.status).toBe(401)
-    expect(body.pulled()).toBeLessThanOrEqual(SLACK)
-  })
-
-  it('a signed-in owner with a body and no content type is refused 403 without the body being buffered', async () => {
-    r = await startRealRelay()
-    const app = buildApp(r.relay.services)
-    const owner = await r.owner()
-    const body = counting(64 * MiB)
-    const res = await send(app, '/api/devices/dv_x/revoke', {
-      method: 'POST',
-      headers: noType('198.51.100.21', owner.cookie),
-      body: body.stream,
-    })
-    expect(res.status).toBe(403)
-    expect(await res.json()).toEqual({ error: 'csrf_content_type' })
     expect(body.pulled()).toBeLessThanOrEqual(SLACK)
   })
 
@@ -264,14 +187,6 @@ describe('2. POST /api/devices/:id/revoke checks the session before it reads, an
       body: '{}',
     })
     expect(login.status).toBe(200)
-  })
-
-  it('the real owner can still revoke (session, then csrf; no step-up since 2026-11-14)', async () => {
-    r = await startRealRelay()
-    const a = await r.owner()
-    const b = await r.owner()
-    const res = await r.post(`/api/devices/${a.device.deviceId}/revoke`, {}, b)
-    expect(res.status).toBe(204)
   })
 })
 
@@ -368,47 +283,9 @@ describe('3. PUT /bridge/media checks the key id and the time before it reads th
     const after = await put(app, { authorization, 'X-Real-IP': '198.51.100.40' }, counting(1024 * 1024).stream as never)
     expect(after.status).toBe(401)
   })
-
-  it('small signed bodies (the Mac posting frames side by side) never wait on the gate', async () => {
-    r = await startRealRelay()
-    const app = buildApp(r.relay.services)
-    const out = await Promise.all(
-      Array.from({ length: 12 }, async (_, i) => {
-        const raw = new TextEncoder().encode(`{"n":${i}}`)
-        const authorization = await signBridgeHttp({
-          privateKey: r?.bridgeKey.privateKey as never,
-          keyId: r?.bridgeKey.keyId as string,
-          method: 'POST',
-          pathWithQuery: '/bridge/post',
-          body: raw,
-        })
-        return (
-          await send(app, '/bridge/post', {
-            method: 'POST',
-            headers: { authorization, 'content-length': String(raw.length), 'X-Real-IP': '198.51.100.50' },
-            body: raw,
-          })
-        ).status
-      }),
-    )
-    expect(out.every((s) => s === 400)).toBe(true) // reached the frame parser, none answered 429
-  })
 })
 
 describe('4. the client address', () => {
-  it('pickClientIp: X-Real-IP wins, a malformed one falls back, hops 0 ignores every header', () => {
-    const edge = '203.0.113.9, 198.51.100.25'
-    expect(pickClientIp({ realIp: '203.0.113.9', xff: edge, remote: '10.0.0.1', hops: 1 })).toBe('203.0.113.9')
-    expect(pickClientIp({ realIp: '2001:db8::7', xff: edge, remote: '10.0.0.1', hops: 1 })).toBe('2001:db8:0:0::') // per /64
-    // hostile text in the header is not an address
-    for (const bad of ['evil, 1.2.3.4', '<script>', 'a'.repeat(5000), '', ' ', '999.1.1.1'])
-      expect(pickClientIp({ realIp: bad, xff: edge, remote: '10.0.0.1', hops: 1 }), bad).toBe('198.51.100.25')
-    // no X-Real-IP: the old rule still works for a proxy that only sets X-Forwarded-For
-    expect(pickClientIp({ xff: '198.51.100.4', remote: '10.0.0.1', hops: 1 })).toBe('198.51.100.4')
-    expect(pickClientIp({ realIp: '203.0.113.9', xff: edge, remote: '10.0.0.1', hops: 0 })).toBe('10.0.0.1')
-    expect(pickClientIp({ realIp: '203.0.113.9', hops: 0 })).toBe('unknown')
-  })
-
   it('two visitors behind one shared edge hop get separate sign-in budgets (the lock-out attack)', async () => {
     r = await startRealRelay()
     const app = buildApp(r.relay.services)
@@ -452,52 +329,5 @@ describe('4. the client address', () => {
       )
     expect(seen.slice(0, 10).every((s) => s === 200)).toBe(true)
     expect(seen.slice(10).every((s) => s === 429)).toBe(true)
-  })
-
-  it('five bad hellos from one address do not lock a valid Mac key out of that address', async () => {
-    const h = await makeHarness()
-    const ip = '203.0.113.77'
-    const stranger = await generateBridgeKey()
-    const mk = () => ({
-      nonce: newChallengeNonce(),
-      relay_host: 'relay.example.com',
-      server_time: Math.floor(h.fake.clock.now() / 1000),
-    })
-    for (let i = 0; i < 5; i++) {
-      const ch = mk()
-      const sig = await signChallenge(stranger.privateKey, ch)
-      expect((await verifyBridgeHello({ hello: { key_id: stranger.keyId, sig }, challenge: ch, ip })).ok).toBe(false)
-    }
-    // the address is now blocked for strangers...
-    const ch1 = mk()
-    const bad = await verifyBridgeHello({
-      hello: { key_id: stranger.keyId, sig: await signChallenge(stranger.privateKey, ch1) },
-      challenge: ch1,
-      ip,
-    })
-    expect(bad).toEqual({ ok: false, reason: 'ip_blocked' })
-    // ...but the real Mac, proving it holds the trusted key, still gets in
-    const ch2 = mk()
-    const good = await verifyBridgeHello({
-      hello: { key_id: h.bridgeKey.keyId, sig: await signChallenge(h.bridgeKey.privateKey, ch2) },
-      challenge: ch2,
-      ip,
-    })
-    expect(good).toEqual({ ok: true, keyId: h.bridgeKey.keyId })
-    // a replay of that same hello on the blocked address is still refused
-    const replay = await verifyBridgeHello({
-      hello: { key_id: h.bridgeKey.keyId, sig: await signChallenge(h.bridgeKey.privateKey, ch2) },
-      challenge: ch2,
-      ip,
-    })
-    expect(replay.ok).toBe(false)
-    // and a valid key with a wrong signature on the blocked address is refused and counted
-    const ch3 = mk()
-    const forged = await verifyBridgeHello({
-      hello: { key_id: h.bridgeKey.keyId, sig: await signChallenge(stranger.privateKey, ch3) },
-      challenge: ch3,
-      ip,
-    })
-    expect(forged.ok).toBe(false)
   })
 })

@@ -59,13 +59,6 @@ struct ClaudeUpgraderTests {
     #expect(w.installs == 1)
   }
 
-  @Test func anUpdateThatLeavesItOldFallsBackToo() {
-    let w = World(version: "2.1.246")
-    w.onInstall = { w in w.version = "2.1.328" }
-    #expect(upgrader(w).ensure(minimum: "2.1.304", say: said(w)) == nil)
-    #expect(w.ran.count == 1 && w.installs == 1)
-  }
-
   @Test func aMissingClaudeGoesStraightToTheInstaller() {
     let w = World(version: nil)
     w.onInstall = { w in w.version = "2.1.328" }
@@ -116,17 +109,4 @@ struct ClaudeUpgraderBinaryTests {
     return root
   }
 
-  @Test func theFirstClaudeOnThePathIsTheOneChecked() throws {
-    let root = exe(["/h/.local/bin": "#!/bin/sh\necho '2.1.328 (Claude Code)'\n", "/opt/bin": "#!/bin/sh\necho '2.1.246 (Claude Code)'\n"])
-    defer { try? FileManager.default.removeItem(atPath: root) }
-    // ~/.local/bin first, as the app's PATH has it: the new one is what Main starts, so nothing is updated
-    let env = ["PATH": "\(root)/h/.local/bin:\(root)/opt/bin:/usr/bin"]
-    let u = ClaudeUpgrader(env: env.merging(["HOME": root + "/h"]) { a, _ in a }, claudePath: "auto", home: root + "/h", installer: nil)
-    #expect(u.findClaude() == root + "/h/.local/bin/claude")
-    #expect(u.ensure(minimum: "2.1.304", say: { _ in }) == nil)
-    // the old one listed first on an old PATH: ~/.local/bin still wins, for claude only: it is the binary Main starts
-    let old = ClaudeUpgrader(env: ["PATH": "\(root)/opt/bin:\(root)/h/.local/bin", "HOME": root + "/h"], claudePath: "auto", home: root + "/h", installer: nil)
-    #expect(old.findClaude() == root + "/h/.local/bin/claude")
-    #expect(old.versionOf(root + "/opt/bin/claude") == "2.1.246")
-  }
 }

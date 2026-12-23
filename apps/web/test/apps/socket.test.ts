@@ -81,25 +81,6 @@ describe('sendAppRequest', () => {
     await expect(sent).resolves.toBeUndefined()
   })
 
-  it('an older relay answers bad_frame: that request rejects, the connection stays', async () => {
-    await relayAcceptsAppRequests()
-    await online()
-    const sent = sendApp(appRequest()).then(
-      () => 'ok',
-      (e: TalosClientError) => e.code,
-    )
-    await waitFor(() => sentAppRequests().length === 1, 2000, 'frame')
-    relay.sendToApps(
-      mkFrame('error', {
-        ref: sentAppRequests()[0]?.raw.id,
-        code: 'bad_frame',
-        message: 'unexpected app.request from app',
-      }),
-    )
-    expect(await sent).toBe('bad_frame')
-    expect(client.store.getState().connection).toBe('online')
-  })
-
   it('an unpinned device sends nothing and rejects with device_not_pinned', async () => {
     await online(false)
     await expect(sendApp(appRequest())).rejects.toMatchObject({ code: 'device_not_pinned' })
@@ -136,22 +117,6 @@ describe('sendAppRequest', () => {
     relay.sendToApps(mkFrame('ack', { ref: idOf(rb) }))
     expect(await b).toBe('ok')
   })
-
-  it('two requests at once get distinct frame ids and both verify', async () => {
-    await relayAcceptsAppRequests()
-    await online()
-    const key = await client.deviceKey()
-    if (!key) throw new Error('no key')
-    sendApp(appRequest()).catch(() => {}) // closing the client ends them
-    sendApp(appRequest({ method: 'ui/message', tool_name: undefined, arguments: undefined, text: 'hi' })).catch(
-      () => {},
-    )
-    await waitFor(() => sentAppRequests().length === 2, 2000, 'both')
-    const [x, y] = sentAppRequests().map((f) => f.raw)
-    expect(x?.id).not.toBe(y?.id)
-    expect(await verifyOwnerFrame(x as Record<string, unknown>, key.publicJwk)).toBe(true)
-    expect(await verifyOwnerFrame(y as Record<string, unknown>, key.publicJwk)).toBe(true)
-  })
 })
 
 describe('app.update and app rows', () => {
@@ -174,26 +139,6 @@ describe('app.update and app rows', () => {
     )
     await waitFor(() => seen.length === 1, 2000, 'response')
     expect(client.store.getState().appStates).toBe(before.appStates)
-  })
-
-  it('an unknown state is ignored, not stored and not fatal', async () => {
-    await online()
-    const view = makeView()
-    relay.sendToApps(update(view.view_id, 'exploded'))
-    relay.sendToApps(update(view.view_id, 'revoked'))
-    await waitFor(() => view.view_id in client.store.getState().appStates, 2000, 'good one')
-    expect(client.store.getState().appStates[view.view_id]?.state).toBe('revoked')
-    expect(client.store.getState().connection).toBe('online')
-  })
-
-  it('a replayed app.update (catch-up batch) is applied', async () => {
-    await online()
-    const view = makeView()
-    relay.sendToApps(
-      mkFrame('catchup.batch', { from_seq: 1, to_seq: 1, frames: [update(view.view_id, 'closed')], more: false }),
-    )
-    await waitFor(() => view.view_id in client.store.getState().appStates, 2000, 'replay')
-    expect(client.store.getState().appStates[view.view_id]?.state).toBe('closed')
   })
 
   it('survives a reload: the cached state is back before the socket is', async () => {

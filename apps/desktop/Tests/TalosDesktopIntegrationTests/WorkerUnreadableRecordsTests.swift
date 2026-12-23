@@ -119,17 +119,6 @@ struct WorkerUnreadableRecordsTests {
     #expect(FileManager.default.fileExists(atPath: r.talosHome + "/workers.json"))
   }
 
-  /// Removed while the same manager runs, as the notice says: the next tick starts fresh and saves again.
-  @Test func aRefusedFileRemovedWhileRunningIsSavedAgain() throws {
-    let r = try WorkerRig(threads: ["trip"])
-    defer { r.teardown() }
-    try Self.write(r, "not json")
-    r.firstTick()
-    try FileManager.default.removeItem(atPath: r.talosHome + "/workers.json")
-    r.mgr.tickOnce()
-    #expect(r.wait(3) { r.mgr.tickOnce(); return FileManager.default.fileExists(atPath: r.talosHome + "/workers.json") }, "no save after the file was removed")
-  }
-
   /// Fixed by hand while the app runs: the next tick reads it and supervises again.
   @Test func aFileFixedWhileRunningIsReadAgain() throws {
     let r = try WorkerRig(threads: ["trip"])

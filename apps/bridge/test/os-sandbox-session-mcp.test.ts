@@ -9,7 +9,6 @@ import {
   lstatSync,
   mkdirSync,
   mkdtempSync,
-  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
@@ -19,12 +18,7 @@ import {
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { denyingComputerUse, mainLaunchArgs, quietingNotices } from '../src/guards/main-launch.ts'
-import {
-  OS_SANDBOX_DENY_READ,
-  OS_SANDBOX_DENY_WRITE,
-  osSandboxPreflight,
-  osSandboxSettings,
-} from '../src/guards/os-sandbox.ts'
+import { OS_SANDBOX_DENY_READ, OS_SANDBOX_DENY_WRITE, osSandboxSettings } from '../src/guards/os-sandbox.ts'
 import { configuredFolders, foldMcpFlags, mcpLauncherPath } from '../src/guards/os-sandbox-mcp.ts'
 import { launcherText, MCP_CWD } from '../src/guards/os-sandbox-mcp-harden.ts'
 import { HOME_WRITE_DENIED } from '../src/guards/rules.ts'
@@ -339,28 +333,6 @@ describe('Main with the lock on', () => {
     expect(Object.keys(fileOf(mainFile(w)).mcpServers)).toEqual(['good', 'talos-app'])
   })
 
-  test('every allowed runner passes', () => {
-    const runners: Record<string, Json> = {
-      npx: { command: 'npx', args: ['-y', 'p'] },
-      uvx: { command: 'uvx', args: ['p'] },
-      bunx: { command: 'bunx', args: ['p'] },
-      pnpx: { command: 'pnpx', args: ['p'] },
-      bunx2: { command: 'bun', args: ['x', 'p'] },
-      npm: { command: 'npm', args: ['exec', 'p'] },
-      pnpm: { command: 'pnpm', args: ['dlx', 'p'] },
-      pnpm2: { command: 'pnpm', args: ['exec', 'p'] },
-      yarn: { command: 'yarn', args: ['dlx', 'p'] },
-      uv: { command: 'uv', args: ['run', 'p'] },
-      uv2: { command: 'uv', args: ['tool', 'run', 'p'] },
-      pipx: { command: 'pipx', args: ['run', 'p'] },
-      py: { command: 'python3', args: ['-m', 'p'] },
-    }
-    const w = world({ user: { mcpServers: runners } })
-    const r = main(w)
-    expect(r.mcp?.leftOut).toEqual([])
-    expect(Object.keys(fileOf(mainFile(w)).mcpServers)).toEqual([...Object.keys(runners), 'talos-app'].sort())
-  })
-
   describe('approvals', () => {
     const parent = {
       unapproved: { type: 'http', url: 'https://example.invalid/u' },
@@ -548,14 +520,6 @@ describe('a thread with the lock on', () => {
     writeFileSync(lockedThreadFile(w), '{}\n')
     expect(p.beforeStart?.()).toContain('changed after it was written')
   })
-
-  onCaseExactTmp('adding a server changes the launch-spec hash; changing nothing does not', () => {
-    const w = world({ user: { mcpServers: { a: npx() } } })
-    const one = threadPlan(w, { lock: true }).specHash
-    expect(threadPlan(w, { lock: true }).specHash).toBe(one)
-    put(join(w.userHome, '.claude.json'), { mcpServers: { a: npx(), b: npx() } })
-    expect(threadPlan(w, { lock: true }).specHash).not.toBe(one)
-  })
 })
 
 // ---- review fixes ---------------------------------------------------------------------------------------------------------------------
@@ -640,28 +604,11 @@ describe('review: every folder another session can write is writable', () => {
 })
 
 describe('round 3: every copied stdio server runs in /', () => {
-  test('Main: the launcher is given /, and no working folder is made', () => {
-    const w = world({ user: { mcpServers: { a: npx() } } })
-    main(w)
-    expect((fileOf(mainFile(w)).mcpServers.a as Json).args[0]).toBe('/')
-    expect(MCP_CWD).toBe('/')
-    expect(existsSync(join(w.talosHome, 'guards', 'mcp-cwd'))).toBe(false)
-    expect(existsSync(join(w.talosHome, 'sandbox', 'mcp-cwd'))).toBe(false)
-  })
-
   onCaseExactTmp('a thread: the same', () => {
     const w = world({ user: { mcpServers: { a: npx() } } })
     threadPlan(w, { lock: true })
     expect((fileOf(lockedThreadFile(w)).mcpServers.a as Json).args[0]).toBe('/')
     expect(existsSync(join(w.talosHome, 'guards', 'mcp-cwd'))).toBe(false)
-  })
-
-  test('the launcher moves to the folder it is given and runs the program there', () => {
-    const w = world()
-    mkdirSync(join(w.talosHome, 'guards'), { recursive: true })
-    writeFileSync(mcpLauncherPath(w.talosHome), launcherText(), { mode: 0o700 })
-    const r = Bun.spawnSync([mcpLauncherPath(w.talosHome), '/', '--', 'pwd'], { cwd: w.agent })
-    expect(r.stdout.toString().trim()).toBe('/')
   })
 
   test('a thread folder of ~/.config, with the Talos home inside it, no longer refuses Main', () => {

@@ -2,7 +2,7 @@
 // gate runs it from an upgraded folder. Its checks about the repository around the kit ($KIT/../apps/chronos, $KIT/../install.sh)
 // have nothing to look at there. This installs an agent folder for real and runs its own copy of the self-test, once through the
 // folder and once from the plugin release the folder's scripts/ link leads to. It runs on Linux too (the self-test fakes launchd).
-// gate-reads: kit/* scripts/*
+// gate-reads: kit/* scripts/install-*.sh
 import { spawnSync } from 'node:child_process'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'

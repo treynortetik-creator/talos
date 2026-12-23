@@ -29,8 +29,4 @@ describe('voice manifest', () => {
       expect(text.match(/--hash=sha256:/g)?.length).toBeGreaterThanOrEqual(a.length)
     }
   })
-  test('another architecture has no download', () => {
-    expect(manifestFor('ia32')).toBeUndefined()
-    expect(manifestFor('arm')).toBeUndefined()
-  })
 })

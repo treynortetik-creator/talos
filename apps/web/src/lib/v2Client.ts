@@ -8,6 +8,7 @@ import {
   type BugReportBodyT,
   type BugReportDestinationT,
   type FilesSentFiltersT,
+  type FilesZipEntryT,
   HEALTH_FEATURE,
   MAIN_TAKE_FEATURE,
   type McpAddedCandidateT,
@@ -161,7 +162,7 @@ export type FilesListing = {
 export type FilesFile = {
   threadId: string
   path: string
-  kind: 'text' | 'image' | 'pdf' | 'binary'
+  kind: 'text' | 'image' | 'pdf' | 'office' | 'zip' | 'binary'
   size: number
   mtime: string
   text?: string
@@ -171,6 +172,9 @@ export type FilesFile = {
   /** The Mac stopped at its cap: the rest of the file is not shown. */
   truncated: boolean
   media?: AttachmentRefT
+  /** A ZIP's files and folders, and how many more it holds that are not listed. */
+  entries?: FilesZipEntryT[]
+  more?: number
   /** Why it is not shown (too big, not text). */
   message?: string
 }
@@ -264,8 +268,20 @@ export interface McpAddedClient {
   remove(name: string): Promise<McpAddedAnswer>
   /** A read-only look at Claude's own setup: each tool's name, kind and shown address, and the names of the values to type again. */
   candidates(): Promise<McpAddedAnswer>
-  /** Adds the tool of that name from Claude's own setup: only the name and the values typed again are sent; the Mac copies the rest itself. */
-  importTool(name: string, values?: Record<string, string>): Promise<McpAddedAnswer>
+  /** Adds the tool of that name from Claude's own setup: only the name, the values typed again and a typed client secret are sent; the Mac copies the rest itself. */
+  importTool(name: string, values?: Record<string, string>, clientSecret?: string): Promise<McpAddedAnswer>
+}
+/** Messages the agent has not read yet, as the Mac has them. `outcome`: a change that was made, or why it was not. */
+export type WaitingAnswer = {
+  items: Array<{ messageId: string; editable: boolean }>
+  outcome?: 'done' | 'taken' | 'gone'
+}
+export interface WaitingClient {
+  /** `waiting.request` -> `waiting.result`. All reject with `TalosClientError` (`mac_offline`, or the Mac's own sentence). */
+  list(threadId: string): Promise<WaitingAnswer>
+  withdraw(threadId: string, messageId: string): Promise<WaitingAnswer>
+  /** New words for the message; its files and what it replies to stay. */
+  replace(threadId: string, messageId: string, text: string): Promise<WaitingAnswer>
 }
 export interface MemoryFoldersClient {
   list(): Promise<MemoryFolders>

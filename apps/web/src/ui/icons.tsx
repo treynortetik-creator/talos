@@ -29,6 +29,7 @@ export const IconShare = (p: P) => (
 )
 export const IconReload = (p: P) => <Icon d={'M20 11a8 8 0 1 0-2.3 5.7M20 5v6h-6'} {...p} />
 export const IconPlus = (p: P) => <Icon d={'M12 5v14M5 12h14'} {...p} />
+export const IconMinus = (p: P) => <Icon d={'M5 12h14'} {...p} />
 export const IconMic = (p: P) => (
   <Icon d={'M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM5 11a7 7 0 0 0 14 0M12 18v3'} {...p} />
 )
@@ -124,3 +125,5 @@ export const IconBlur = (p: P) => (
 )
 export const IconUndo = (p: P) => <Icon d={'M9 14L4 9l5-5M4 9h11a5 5 0 0 1 0 10h-3'} {...p} />
 export const IconShield = (p: P) => <Icon d={'M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z'} {...p} />
+/** A padlock: the private card for a password or key. */
+export const IconLock = (p: P) => <Icon d={'M6 11h12v9H6zM8 11V8a4 4 0 0 1 8 0v3M12 15v2'} {...p} />

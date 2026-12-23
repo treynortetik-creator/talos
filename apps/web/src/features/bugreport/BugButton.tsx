@@ -52,7 +52,7 @@ export function BugHeaderButton({ onChrome = false, className }: { onChrome?: bo
   )
 }
 
-/** The shared label for the bug report entry in the tab bar and sidebar. */
+/** The shared label for the bug report entry in the sidebar and the message box's menu, and the spoken name of the tab bar's "Report". */
 export const BUG_LABEL = 'Report a bug'
 
 /** B on a phone screen with no tab bar and no timeline (a past conversation from search, a card or thread still loading):

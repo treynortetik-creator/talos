@@ -104,9 +104,4 @@ struct StartStallPhoneLineTests {
     #expect(r.audit.contains("start_line_skipped"), "the skip is logged: \(r.audit)")
   }
 
-  @Test func noneOfTheLinesSendsTheOwnerToATerminalOrAPane() {
-    for line in [Self.stalledLine, Self.resumeLine, Self.couldNotStartLine] {
-      #expect(!line.contains("Terminal") && !line.lowercased().contains("pane") && !line.contains("Esc"), "\(line)")
-    }
-  }
 }

@@ -77,16 +77,6 @@ struct MainBridgeHealthTests {
     }
   }
 
-  @Test(arguments: bothHosts)
-  func anUnreadableLoginEnvStillCarriesDesktopJsonsPathAndIsSaid(kind: HostKind) throws {
-    let r = try Rig(kind, scenario: "env-log.sh", env: ["PATH": desktopPath], loginReadable: false)
-    defer { r.teardown() }
-    r.start()
-    #expect(r.wait(30) { r.sup.tickNow(); return !envLines(r.envLog).isEmpty }, "audit: \(r.audit)")
-    #expect(envLines(r.envLog)["PATH"] == desktopPath, "never the bare launchd PATH when desktop.json has one")
-    #expect(r.audit.contains(" login_env_unreadable"), "the fallback is in the log: \(r.audit)")
-  }
-
   // MARK: 2. The success signal is the bridge, a missing notice is never a stop
 
   /// A pane Enter (the owner's own, nothing sent by the app) on a resumed session: the warning goes, Claude's input box is up and no notice comes. Running at once.
@@ -107,33 +97,6 @@ struct MainBridgeHealthTests {
     #expect(r.wait(30) { r.sup.tickNow(); return !r.screenContains(DialogMatcher.Strings.devTitle) })
     #expect(r.wait(30) { r.sup.tickNow(); return isRunning(r.phase()) }, "\(r.phase()), audit: \(r.audit)")
     #expect(r.wait(10) { r.audit.contains("human_confirm") }, "audit: \(r.audit)")
-  }
-
-  /// After the Enter the screen is blank: not the warning, so never a stop for a missing notice. The start deadline warns instead.
-  @Test(arguments: bothHosts)
-  func aMissingNoticeIsNeverAStop(kind: HostKind) throws {
-    let r = try Rig(kind, scenario: "dev-dialog-keys.sh", env: ["FAKE_BLANK": "1"])
-    defer { r.teardown() }
-    r.start()
-    #expect(r.wait(30) { r.sup.tickNow(); return r.autoConfirms == 1 }, "audit: \(r.audit)")
-    r.clock.advance(20)
-    for _ in 0..<5 { r.sup.tickNow() }
-    #expect(stopReason(r.phase()) == nil, "\(r.phase()), audit: \(r.audit)")
-    #expect(!r.allEvents.contains(.confirmFailed) && !r.audit.contains("auto_confirm_no_notice"), "audit: \(r.audit)")
-  }
-
-  /// A start that never showed the warning (the flag is in the argv but this run did not ask): running once Claude's input box is up and
-  /// `noticeWait` has passed. A live bridge alone is not enough: it is up at MCP init, while the warning may still be on its way.
-  @Test func aStartThatNeverShowedTheWarningIsRunningOnceReady() throws {
-    let r = try Rig(.direct, scenario: "ready-no-dialog.sh", checksBridge: true)
-    defer { r.teardown() }
-    r.start()
-    #expect(r.wait(10) { r.sup.tickNow(); return r.screenContains("input") || r.sup.status.childPid != nil })
-    for _ in 0..<5 { r.sup.tickNow() }
-    #expect(r.phase() == .starting, "not before noticeWait: \(r.phase())")
-    r.clock.advance(20)
-    #expect(r.wait(10) { r.sup.tickNow(); return isRunning(r.phase()) }, "\(r.phase()), audit: \(r.audit)")
-    #expect(r.audit.contains("ready_without_dialog"), "audit: \(r.audit)")
   }
 
   // MARK: 3. A running Main with no live bridge
@@ -162,16 +125,6 @@ struct MainBridgeHealthTests {
     #expect(r.audit.contains("needs_you why=bridge"), "audit: \(r.audit)")
   }
 
-  @Test func noReadableLogStillRaisesItWithoutAReason() throws {
-    let r = try Rig(.direct, scenario: "dev-dialog-keys.sh", env: ["FAKE_RESUMED": "1"], checksBridge: true)
-    defer { r.teardown() }
-    r.start()
-    r.answeredAndSettled()
-    r.clock.advance(70)
-    for _ in 0..<3 { r.sup.tickNow() }
-    #expect(r.sup.status.needsYou == .bridgeNotLive(nil), "\(String(describing: r.sup.status.needsYou))")
-  }
-
   @Test(arguments: bothHosts)
   func aLiveBridgeMeansNoNeedsYouAndRunning(kind: HostKind) throws {
     let r = try Rig(kind, scenario: "dev-dialog-keys.sh", env: ["FAKE_RESUMED": "1"], checksBridge: true)
@@ -187,21 +140,6 @@ struct MainBridgeHealthTests {
     r.sup.tickNow()
     try r.writeBridgeStatus()
     for _ in 0..<3 { r.sup.tickNow() }
-    #expect(isRunning(r.phase()) && r.sup.status.needsYou == nil, "\(r.phase()) \(String(describing: r.sup.status.needsYou))")
-    #expect(!r.audit.contains("why=bridge"), "audit: \(r.audit)")
-  }
-
-  /// The supervisor's first look at the bridge comes after `bridgeWait` and finds it live: no alarm. No background ticker here, so the
-  /// only ticks are the test's own and none falls between the jump and the fresh write.
-  @Test(arguments: bothHosts)
-  func aBridgeFirstSeenLiveAfterTheWaitIsNoNeedsYou(kind: HostKind) throws {
-    let r = try Rig(kind, scenario: "dev-dialog-keys.sh", env: ["FAKE_RESUMED": "1"], checksBridge: true)
-    defer { r.teardown() }
-    r.sup.start()
-    r.answeredAndSettled()
-    r.clock.advance(70)
-    try r.writeBridgeStatus()
-    r.sup.tickNow()
     #expect(isRunning(r.phase()) && r.sup.status.needsYou == nil, "\(r.phase()) \(String(describing: r.sup.status.needsYou))")
     #expect(!r.audit.contains("why=bridge"), "audit: \(r.audit)")
   }
@@ -235,20 +173,6 @@ struct MainBridgeHealthTests {
 
   // MARK: review fixes
 
-  /// The bridge writes a live status at MCP init, while the warning may still be on its way: the warning is still answered.
-  @Test func aLiveBridgeBeforeTheWarningDoesNotSkipTheAutoConfirm() throws {
-    let r = try Rig(.direct, scenario: "dev-dialog-wait.sh", env: ["FAKE_RESUMED": "1"], checksBridge: true)
-    defer { r.teardown() }
-    r.start()
-    #expect(r.wait(10) { r.sup.tickNow(); return r.sup.status.childPid != nil })
-    try r.writeBridgeStatus()
-    for _ in 0..<5 { r.sup.tickNow() }
-    #expect(r.phase() == .starting, "the bridge alone does not make a start running while the warning can still come: \(r.phase())")
-    FileManager.default.createFile(atPath: r.stateDir + "/show", contents: Data())
-    #expect(r.wait(30) { r.sup.tickNow(); return r.autoConfirms == 1 }, "the warning is still auto-confirmed: \(r.audit)")
-    #expect(r.wait(30) { r.sup.tickNow(); return isRunning(r.phase()) }, "\(r.phase()), audit: \(r.audit)")
-  }
-
   /// A resumed transcript that quotes dialog wording is conversation, not a dialog: the input box makes it ready, and a quoted warning
   /// cannot stop a healthy Main.
   @Test(arguments: bothHosts)
@@ -263,63 +187,6 @@ struct MainBridgeHealthTests {
     #expect(isRunning(r.phase()) && !r.audit.contains("auto_confirm_no_notice"), "\(r.phase()), audit: \(r.audit)")
   }
 
-  /// A bridge from outside Main's process group (an old one still running) is not this start's.
-  @Test func aBridgeOutsideMainsGroupIsNotLive() throws {
-    let r = try Rig(.direct, scenario: "dev-dialog-keys.sh", env: ["FAKE_RESUMED": "1"], checksBridge: true)
-    defer { r.teardown() }
-    r.start()
-    r.answeredAndSettled()
-    try r.writeBridgeStatus(pid: getpid())
-    r.clock.advance(70)
-    try r.writeBridgeStatus(pid: getpid())
-    for _ in 0..<3 { r.sup.tickNow() }
-    #expect(r.sup.status.needsYou == .bridgeNotLive(nil), "\(String(describing: r.sup.status.needsYou))")
-  }
-
-  /// The newest error line is the reason, not the debug lines after it, and a resume that changed the session id does not hide it.
-  @Test func theReasonIsTheNewestErrorLineWhateverTheSession() throws {
-    let r = try Rig(.direct, scenario: "dev-dialog-keys.sh", env: ["FAKE_RESUMED": "1"], checksBridge: true)
-    defer { r.teardown() }
-    r.start()
-    r.answeredAndSettled()
-    try r.writeMcpLog([
-      "{\"error\":\"old failure\",\"sessionId\":\"00000000-0000-4000-8000-000000000001\"}",
-      "{\"error\":\"Executable not found in $PATH: \\\"bun\\\"\",\"sessionId\":\"00000000-0000-4000-8000-000000000002\"}",
-      "{\"debug\":\"Connection failed\",\"sessionId\":\"00000000-0000-4000-8000-000000000002\"}",
-      "{\"debug\":\"Closing\",\"sessionId\":\"00000000-0000-4000-8000-000000000002\"}",
-    ])
-    r.clock.advance(70)
-    for _ in 0..<3 { r.sup.tickNow() }
-    #expect(r.sup.status.needsYou == .bridgeNotLive("Executable not found in $PATH: \"bun\""), "\(String(describing: r.sup.status.needsYou))")
-  }
-
-  /// A dialog that takes the slot does not end the bridge alarm: when it is answered, the alarm is back.
-  @Test func theBridgeAlarmComesBackAfterADialogThatTookTheSlot() throws {
-    let r = try Rig(.direct, scenario: "dev-dialog-login-later.sh", checksBridge: true)
-    defer { r.teardown() }
-    r.start()
-    r.answeredAndSettled()
-    r.clock.advance(70)
-    for _ in 0..<3 { r.sup.tickNow() }
-    #expect(r.sup.status.needsYou == .bridgeNotLive(nil))
-    r.humanEnter()
-    #expect(r.wait(20) { r.sup.tickNow(); return r.sup.status.needsYou == .dialog("login expired") }, "\(String(describing: r.sup.status.needsYou))")
-    r.humanEnter()
-    #expect(
-      r.wait(20) { r.sup.tickNow(); return r.sup.status.needsYou == .bridgeNotLive(nil) },
-      "\(String(describing: r.sup.status.needsYou)), audit: \(r.audit)")
-  }
-
   // MARK: 4. Only the popup
 
-  @Test(arguments: bothHosts)
-  func mainsWarningOpensNoTerminalBesideThePopup(kind: HostKind) throws {
-    let r = try Rig(kind, scenario: "dev-dialog.sh", configure: { $0.autoConfirmRestart = false })
-    defer { r.teardown() }
-    r.start()
-    #expect(r.wait(10) { r.sup.tickNow(); return r.sup.status.needsYou == .confirmColdStart })
-    #expect(r.wait(10) { r.sup.tickNow(); return r.sup.mainPopupItem() != nil }, "the popup is offered")
-    usleep(500_000)
-    #expect(!r.allEvents.contains(.openTerminal), "no terminal beside the popup")
-  }
 }

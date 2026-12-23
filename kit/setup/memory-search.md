@@ -78,6 +78,7 @@ fails, the run says which index file to delete before running again.
 | `semantic: INDEX STALE` | last clean index run more than 48 hours ago; recent notes are not searchable semantically |
 | `semantic: UNAVAILABLE` | the semantic subprocess failed or timed out: lexical only. The output also starts and ends with a `WARNING: MEANING SEARCH IS DOWN` line, and `--json` has a `degraded` object |
 | `NO RESULTS -- search verified working` | a control term (the title of `wiki/me.md`) was found, so nothing matched this phrasing: try others |
+| `NO USABLE WORD` | the query held only one-letter or common words, so there was nothing to look up: this is **not** evidence that nothing is recorded. Search again with a name or a more specific word |
 | `SEARCH DEGRADED` | the control term did not match, or the corpus is empty: this is **not** evidence that nothing is recorded |
 
 ## What each hit says, and how sure the search is

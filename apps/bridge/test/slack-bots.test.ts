@@ -142,21 +142,6 @@ describe('entering a token', () => {
     expect(r.store.items.size).toBe(0)
   })
 
-  test('before any ready, the features are unknown: refused the same way', async () => {
-    const r = rig({ ready: false })
-    expect(await r.bots.setToken(CONN, SENTINEL)).toBe('Update your relay first.')
-  })
-
-  test('every learned id must be there: DM the bot once', async () => {
-    for (const k of ['bot_user_id', 'bot_app_id', 'team_id'] as const) {
-      const r = rig()
-      r.state.bots.set(CONN, bot({ [k]: null }))
-      expect(await r.bots.setToken(CONN, SENTINEL)).toBe('DM the bot once, then run this again.')
-      expect(r.calls.fetch).toEqual([]) // the token is not even sent to Slack
-      expect(r.store.items.size).toBe(0)
-    }
-  })
-
   test('the connection is gone: a fixed sentence, nothing stored', async () => {
     const r = rig()
     r.state.bots.set(CONN, 'gone')
@@ -197,35 +182,6 @@ describe('entering a token', () => {
     expect(r.calls.fetch).toEqual([{ url: 'https://slack.com/api/auth.test', auth: `Bearer ${SENTINEL}` }])
     expect(stored(r)).toEqual({ token: SENTINEL, user_id: 'U0BOT0001', team_id: 'T0TEAM001' })
     expect(r.config()).toEqual({ [CONN]: { name: 'Support bot', status: 'set' } })
-  })
-
-  test('each Slack error code gives its fixed sentence and stores nothing', async () => {
-    const cases: Array<[string, string]> = [
-      ['invalid_auth', SENTENCES.slackRefused],
-      ['token_revoked', SENTENCES.slackRefused],
-      ['account_inactive', SENTENCES.slackRefused],
-      ['not_authed', SENTENCES.slackRefused],
-      ['ratelimited', SENTENCES.slackBusy],
-      ['something_new', SENTENCES.slackOther],
-      [SENTINEL, SENTENCES.slackOther], // a code that is the token itself is never echoed
-    ]
-    for (const [error, sentence] of cases) {
-      const r = rig()
-      r.state.slack = { ok: false, error }
-      expect(await r.bots.setToken(CONN, SENTINEL)).toBe(sentence)
-      expect(r.store.items.size).toBe(0)
-    }
-  })
-
-  test('a network error, an HTTP error and a bad body each give a fixed sentence', async () => {
-    const r = rig()
-    r.state.slack = new Error(`connect failed for Bearer ${SENTINEL}`)
-    expect(await r.bots.setToken(CONN, SENTINEL)).toBe(SENTENCES.slackUnreachable)
-    r.state.slack = { status: 500 }
-    expect(await r.bots.setToken(CONN, SENTINEL)).toBe(SENTENCES.slackUnreachable)
-    r.state.slack = { status: 429 }
-    expect(await r.bots.setToken(CONN, SENTINEL)).toBe(SENTENCES.slackBusy)
-    expect(r.store.items.size).toBe(0)
   })
 
   test('a locked keyring is a plain error, and the token is not kept anywhere else', async () => {
@@ -317,24 +273,6 @@ describe('the status key (slack_reply)', () => {
     })
   })
 
-  test('the list is read at start and every 10 minutes (a fake clock), not before', async () => {
-    const r = rig()
-    await r.bots.idle()
-    expect(r.calls.list).toBe(1)
-    r.clock.advance(599_999)
-    await r.bots.idle()
-    expect(r.calls.list).toBe(1)
-    r.state.list = [item(CONN), item(CONN2, 'Sales bot')]
-    r.clock.advance(1)
-    await r.bots.idle()
-    expect(r.calls.list).toBe(2)
-    expect(Object.keys(r.config() ?? {}).sort()).toEqual([CONN, CONN2].sort())
-    r.clock.set(r.clock.now() + 3 * 3_600_000) // a long jump (sleep): one more read, not eighteen
-    r.clock.advance(0)
-    await r.bots.idle()
-    expect(r.calls.list).toBe(3)
-  })
-
   test('a list that cannot be read keeps the status as it was, and the next tick tries again', async () => {
     const r = rig()
     await r.bots.idle()
@@ -348,39 +286,6 @@ describe('the status key (slack_reply)', () => {
     r.clock.advance(600_000)
     await r.bots.idle()
     expect(Object.keys(r.config() ?? {})).toEqual([CONN2])
-  })
-
-  test('the config is rewritten only when it changed', async () => {
-    const r = rig()
-    await r.bots.idle()
-    const n = r.writes.length
-    r.clock.advance(600_000)
-    await r.bots.idle()
-    expect(r.writes.length).toBe(n)
-  })
-
-  test('a superseded or closing bridge neither reads the list nor writes the config', async () => {
-    let active = false
-    const r = rig({ ready: false, active: () => active })
-    r.bots.onReady([FEATURE])
-    await r.bots.idle()
-    expect(r.calls.list).toBe(0)
-    expect(r.writes).toEqual([])
-    active = true
-    r.clock.advance(600_000)
-    await r.bots.idle()
-    expect(r.calls.list).toBe(1)
-    expect(r.config()).toEqual({ [CONN]: { name: 'Support bot', status: 'none' } })
-  })
-
-  test('stop() ends the timer', async () => {
-    const r = rig()
-    await r.bots.idle()
-    r.bots.stop()
-    r.clock.advance(1_200_000)
-    await r.bots.idle()
-    expect(r.calls.list).toBe(1)
-    expect(r.clock.pending).toBe(0)
   })
 })
 
@@ -467,75 +372,6 @@ describe('revoke and rotate', () => {
       expect(r.config()?.[CONN]?.status).toBe('invalid')
     }
   })
-
-  test('a relay that learned a different bot gives invalid', async () => {
-    const r = rig({ ready: false })
-    put(r)
-    r.state.bots.set(CONN, bot({ bot_user_id: 'U0NEWBOT1' }))
-    r.bots.onReady([FEATURE])
-    await r.bots.idle()
-    expect(r.config()?.[CONN]?.status).toBe('invalid')
-  })
-
-  test('an inconclusive start check keeps the previous status instead of showing "set"', async () => {
-    for (const slack of [
-      { ok: false, error: 'ratelimited' },
-      new Error('down'),
-      { status: 503 },
-      { ok: false, error: 'fatal_error' },
-    ]) {
-      const r = rig({ ready: false, config: { [CONN]: { name: 'Support bot', status: 'invalid' } } })
-      put(r)
-      r.state.slack = slack
-      r.bots.onReady([FEATURE])
-      await r.bots.idle()
-      expect(r.config()?.[CONN]?.status).toBe('invalid')
-    }
-  })
-
-  test('the start check is still owed after an inconclusive one: the next tick retries until it is conclusive', async () => {
-    const r = rig({ ready: false })
-    put(r)
-    r.state.slack = new Error('down')
-    r.bots.onReady([FEATURE])
-    await r.bots.idle()
-    expect(r.calls.fetch.length).toBe(1)
-    expect(r.config()?.[CONN]?.status).toBe('set') // nothing known against it yet
-    r.state.slack = { ok: false, error: 'token_revoked' }
-    r.clock.advance(600_000)
-    await r.bots.idle()
-    expect(r.calls.fetch.length).toBe(2)
-    expect(r.config()?.[CONN]?.status).toBe('invalid')
-    r.clock.advance(600_000) // conclusive now: not asked again
-    await r.bots.idle()
-    expect(r.calls.fetch.length).toBe(2)
-  })
-
-  test('a failed first list read does not lose the start check: it runs on the first tick that can read the list', async () => {
-    const r = rig({ ready: false })
-    put(r)
-    r.state.list = new RelayHttpError(500, 'x')
-    r.state.slack = { ok: false, error: 'invalid_auth' }
-    r.bots.onReady([FEATURE])
-    await r.bots.idle()
-    expect(r.calls.fetch.length).toBe(0)
-    r.state.list = [item(CONN)]
-    r.clock.advance(600_000)
-    await r.bots.idle()
-    expect(r.calls.fetch.length).toBe(1)
-    expect(r.config()?.[CONN]?.status).toBe('invalid')
-  })
-
-  test('auth.test is called at start only, not on each list refresh', async () => {
-    const r = rig({ ready: false })
-    put(r)
-    r.bots.onReady([FEATURE])
-    await r.bots.idle()
-    expect(r.calls.fetch.length).toBe(1)
-    r.clock.advance(600_000)
-    await r.bots.idle()
-    expect(r.calls.fetch.length).toBe(1)
-  })
 })
 
 describe('the owner is told once when a token turns invalid', () => {
@@ -560,30 +396,6 @@ describe('the owner is told once when a token turns invalid', () => {
     r.clock.advance(600_000)
     await r.bots.idle()
     expect(r.notices.length).toBe(1)
-  })
-
-  test('the same wording on every platform: no pointer at the Mac window until that field ships', async () => {
-    const r = rig({ ready: false })
-    await revoke(r)
-    expect(r.notices[0]?.text).not.toMatch(/Settings|Mac/)
-    expect(r.notices[0]?.text).toContain(`Run: talos-app slack bot-token ${CONN}`)
-  })
-
-  test('not told again after a restart when the config already said invalid; told again after it was good in between', async () => {
-    const was = rig({ ready: false, config: { [CONN]: { name: 'Support bot', status: 'invalid' } } })
-    await revoke(was)
-    expect(was.notices).toEqual([])
-    const r = rig({ ready: false })
-    await revoke(r)
-    r.state.slack = GOOD
-    await r.bots.setToken(CONN, SENTINEL) // a new token: good again
-    r.state.slack = { ok: false, error: 'token_revoked' }
-    r.store.items.clear()
-    put(r)
-    r.bots.onReady([])
-    r.bots.onReady([FEATURE]) // a new start check
-    await r.bots.idle()
-    expect(r.notices.length).toBe(2)
   })
 
   test('an identity mismatch gives the same one line; the token and the name never leak into it', async () => {

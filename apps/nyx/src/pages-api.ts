@@ -67,7 +67,9 @@ function baseVersion(f: Fields, v: unknown): number {
 /** A version_conflict answer is built from a fresh read, outside the failed transaction. */
 export class Conflict extends Error {
   pageId: string;
-  constructor(pageId: string) { super('version conflict'); this.pageId = pageId; }
+  /** What to answer when the page turns out not to be there for the caller at all (default: a plain "Not found."). */
+  gone: ApiError | null;
+  constructor(pageId: string, gone: ApiError | null = null) { super('version conflict'); this.pageId = pageId; this.gone = gone; }
 }
 
 const idOr404 = (id: string) => { if (!UUID_RE.test(id)) throw notFound(); return id; };

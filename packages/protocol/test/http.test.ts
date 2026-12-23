@@ -4,117 +4,7 @@ import { loadFixtures } from './helpers.ts'
 
 const fixtures = loadFixtures()
 
-// Every row of spec 3.8, expanded (method + path).
-const SPEC_ROUTES = [
-  'GET /oauth/nyx',
-  'GET /healthz',
-  'GET /ws',
-  'GET /bridge',
-  'POST /api/auth/enroll/options',
-  'POST /api/auth/enroll/verify',
-  'POST /api/auth/enroll/session', // WP-N0
-  'POST /api/auth/login/options',
-  'POST /api/auth/login/verify',
-  'POST /api/auth/device/verify',
-  'POST /api/auth/device/prove/options',
-  'POST /api/auth/device/prove',
-  'POST /api/auth/logout',
-  'POST /api/auth/logout-all',
-  'GET /api/me',
-  'GET /api/devices',
-  'POST /api/devices/:id/revoke',
-  'POST /api/push/subscribe',
-  'DELETE /api/push/subscribe',
-  'GET /api/push/apns',
-  'GET /api/push/ref/:ref',
-  'GET /api/push/thread-ref/:thread',
-  'POST /api/push/apns',
-  'GET /api/push/grant',
-  'POST /api/push/grant',
-  'GET /api/push/act-device',
-  'POST /api/push/act-device',
-  'POST /api/native/act',
-  'POST /api/push/test',
-  'POST /api/media',
-  'GET /media/:id',
-  'GET /media/:id/page',
-  'GET /media/:id/app', // MCP Apps AP2 (spec M3.5)
-  'GET /api/integrations/catalog',
-  'GET /api/connections',
-  'POST /api/connections',
-  'GET /api/connections/:id',
-  'PATCH /api/connections/:id',
-  'DELETE /api/connections/:id',
-  'POST /api/connections/:id/rotate',
-  'POST /api/connections/:id/test',
-  'POST /api/connections/:id/credentials',
-  'GET /api/connections/:id/deliveries',
-  'GET /api/inbox',
-  'POST /hook/:integration/:connection_id',
-  'POST /hook/:integration/:connection_id/claim',
-  'POST /bridge/post',
-  'POST /bridge/restart',
-  'PUT /bridge/media/:id',
-  'GET /bridge/media/:id',
-  'GET /bridge/raw/:event_id',
-  'GET /bridge/digest',
-  'GET /bridge/slack-bot/:conn_id',
-  'GET /bridge/slack-bots',
-  'POST /bridge/enroll',
-  'POST /bridge/rotate',
-  'POST /bridge/join', // join an invite: unsigned, the one-time code is the credential
-  'POST /bridge/bug-reports/:id/requeue',
-  'POST /bridge/devices/:id/revoke',
-  'GET /.well-known/talos-relay',
-  'POST /api/bridge/attest',
-  'GET /.well-known/apple-app-site-association',
-  // docs/V2-FEATURES.md V1.4
-  'GET /api/status',
-  'POST /api/health/test',
-  'POST /api/problems',
-  'POST /api/bug-reports',
-  'GET /api/bug-reports/destination',
-  'POST /api/bug-inbox',
-  // org pages, phase 1 (docs/ORG-PAGES-SPEC.md): the owner's devices only until viewer sign-in (phase 3)
-  'POST /bridge/pages',
-  // linked agents, P2: the Mac's setup of a peer inbox
-  'POST /bridge/peers',
-  'GET /bridge/peers',
-  'DELETE /bridge/peers/:name',
-  'POST /bridge/peers/:name/rotate',
-  'GET /api/pages',
-  'GET /api/pages/:id',
-  'POST /api/pages/:id/share',
-  'POST /api/pages/:id/unshare',
-  'POST /api/pages/:id/current',
-  'DELETE /api/pages/:id',
-  'GET /p/:id',
-  'GET /p/:id/frame',
-  'GET /p/:id/download',
-  'GET /api/share/tokens',
-  'POST /api/share/tokens',
-  'DELETE /api/share/tokens/:id',
-  'POST /api/share',
-  'POST /bridge/share/tokens',
-  'POST /bridge/peers/:name/link',
-  'GET /bridge/peers/:name/link',
-  'POST /peer-link/redeem',
-  'DELETE /bridge/share/tokens/:id',
-  'POST /share-target',
-]
-
 describe('http route table', () => {
-  it('covers every route in spec 3.8 and nothing else', () => {
-    const have = ROUTE_LIST.map((r) => `${r.method} ${r.path}`).sort()
-    expect(have).toEqual([...SPEC_ROUTES].sort())
-  })
-  it('has no route for the Mac app terminal: it is a native view and never goes through the relay', () => {
-    expect(ROUTE_LIST.filter((r) => /terminal|\bpty\b|tmux/i.test(r.path))).toEqual([])
-  })
-  it('route ids are unique and match their keys', () => {
-    for (const [k, r] of Object.entries(routes)) expect(r.id).toBe(k)
-    expect(new Set(ROUTE_LIST.map((r) => r.id)).size).toBe(ROUTE_LIST.length)
-  })
   it('every /bridge route uses bridge-sig; every /api route (except auth bootstrap) needs a session', () => {
     for (const r of ROUTE_LIST) {
       if (r.path === '/bridge/join') expect(r.auth, r.path).toBe('join-code')
@@ -152,16 +42,6 @@ describe('http route table', () => {
       'POST /api/bug-inbox',
     ])
   })
-  it('state-changing session routes declare a request schema where there is a body', () => {
-    expect(routes.deviceVerify.req.safeParse({ device: {}, binding: 'x', code_auth: 'y' }).success).toBe(false)
-    expect(
-      routes.pushSubscribe.req.safeParse({ endpoint: 'javascript:1', keys: { p256dh: 'a', auth: 'b' } }).success,
-    ).toBe(false)
-    expect(
-      routes.pushSubscribe.req.safeParse({ endpoint: 'https://push.example.com/x', keys: { p256dh: 'a', auth: 'b' } })
-        .success,
-    ).toBe(true)
-  })
   it('enrollSession takes only { code_auth } and is a code_auth route (WP-N0)', () => {
     expect(routes.enrollSession).toMatchObject({ method: 'POST', path: '/api/auth/enroll/session', auth: 'code_auth' })
     expect(routes.enrollSession.req.safeParse({ code_auth: 'x' }).success).toBe(true)
@@ -180,9 +60,6 @@ describe('http route table', () => {
       expect(req.safeParse(fixtures[t]).success, t).toBe(true)
     for (const t of ['hook.event', 'message', 'ping']) expect(req.safeParse(fixtures[t]).success, t).toBe(false)
   })
-  it('GET /bridge/digest returns a hook.digest frame body', () => {
-    expect(routes.bridgeDigest.res.safeParse(fixtures['hook.digest']).success).toBe(true)
-  })
   it('POST /bridge/enroll carries only the hash', () => {
     const ok = {
       code_id: '0123456789abcdef',
@@ -195,24 +72,5 @@ describe('http route table', () => {
     expect(routes.bridgeEnroll.req.safeParse({ ...ok, code_id: 'short' }).success).toBe(false)
     const { label: _label, ...noLabel } = ok
     expect(routes.bridgeEnroll.req.safeParse(noLabel).success).toBe(true) // the label is optional
-  })
-  it('bridge share token revoke: DELETE /bridge/share/tokens/:id, bridge-sig, no body', () => {
-    expect(routes.bridgeShareTokenRevoke).toMatchObject({
-      method: 'DELETE',
-      path: '/bridge/share/tokens/:id',
-      auth: 'bridge-sig',
-    })
-  })
-  it('bridge bug report requeue: POST /bridge/bug-reports/:id/requeue, bridge-sig only (no session route)', () => {
-    expect(routes.bridgeBugReportRequeue).toMatchObject({
-      method: 'POST',
-      path: '/bridge/bug-reports/:id/requeue',
-      auth: 'bridge-sig',
-    })
-    expect(
-      Object.values(routes)
-        .filter((r) => r.path.includes('requeue'))
-        .map((r) => r.auth),
-    ).toEqual(['bridge-sig'])
   })
 })

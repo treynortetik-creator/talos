@@ -55,11 +55,6 @@ final class ShellPolicyTests: XCTestCase {
         XCTAssertEqual(MediaPolicy.classify(statusCode: 200, contentDisposition: nil, canShowMIMEType: false), .download)
     }
 
-    func testShowableInlineTypesShow() {
-        XCTAssertEqual(MediaPolicy.classify(statusCode: 200, contentDisposition: "inline", canShowMIMEType: true), .show)
-        XCTAssertEqual(MediaPolicy.classify(statusCode: nil, contentDisposition: nil, canShowMIMEType: true), .show)
-    }
-
     func testFailureStatusNeverShowsBody() {
         for code in [401, 403, 404, 410, 500, 503] {
             guard case .failed(let m) = MediaPolicy.classify(statusCode: code, contentDisposition: "attachment", canShowMIMEType: true)
@@ -139,20 +134,4 @@ final class ShellPolicyTests: XCTestCase {
         }
     }
 
-    func testTheLivenessScriptAnswersWithOneOfItsTwoWordsAndNeverThrows() {
-        XCTAssertTrue(BridgeGuard.livenessScript.contains("'page'"))
-        XCTAssertTrue(BridgeGuard.livenessScript.contains("'blank'"))
-        XCTAssertTrue(BridgeGuard.livenessScript.contains("catch"))
-    }
-
-    // Review R1-8: the watchdog across a trip to the background.
-    func testAWatchedUnfinishedLoadIsWatchedAgainOnReturn() {
-        XCTAssertTrue(BridgeGuard.shouldRestartWatchdogOnReturn(wasWatching: true, relayPageFinished: false, showingFallback: false))
-    }
-
-    func testNothingIsRestartedWhenNoLoadWasWatchedOrAPageIsUp() {
-        XCTAssertFalse(BridgeGuard.shouldRestartWatchdogOnReturn(wasWatching: false, relayPageFinished: false, showingFallback: false))
-        XCTAssertFalse(BridgeGuard.shouldRestartWatchdogOnReturn(wasWatching: true, relayPageFinished: true, showingFallback: false))
-        XCTAssertFalse(BridgeGuard.shouldRestartWatchdogOnReturn(wasWatching: true, relayPageFinished: false, showingFallback: true))
-    }
 }

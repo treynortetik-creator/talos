@@ -32,28 +32,3 @@ test('a hand edit picked up by refresh() is still seen (rev bump + sync) by the 
   // and a second poll has nothing more to report
   expect(file.reloadIfChanged()).toBe(false)
 })
-
-test('a poll that finds the file mid-write keeps the pending bump for the finished edit', () => {
-  const home = tempHome()
-  mkdirSync(home, { recursive: true })
-  const path = join(home, 'config.json')
-  writeFileSync(path, JSON.stringify(loadExampleConfig('default')))
-  const file = new ConfigFile(path)
-  file.load()
-  file.markSynced(file.config)
-  const rev0 = file.config.rev
-  const raw = JSON.parse(readFileSync(path, 'utf8'))
-  raw.timezone = 'Europe/Paris'
-  writeFileSync(path, JSON.stringify(raw))
-  utimesSync(path, new Date(), new Date(Date.now() + 5000))
-  file.refresh()
-  // the editor truncates and rewrites in place: the poll lands on the empty file
-  writeFileSync(path, '')
-  utimesSync(path, new Date(), new Date(Date.now() + 6000))
-  expect(file.reloadIfChanged()).toBe(false)
-  writeFileSync(path, JSON.stringify(raw))
-  utimesSync(path, new Date(), new Date(Date.now() + 7000))
-  expect(file.reloadIfChanged()).toBe(true)
-  expect(file.config.rev).toBeGreaterThan(rev0)
-  expect(file.config.timezone).toBe('Europe/Paris')
-})

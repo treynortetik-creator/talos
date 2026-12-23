@@ -1,8 +1,9 @@
 // Quiet-window digest (spec 7.4): events collected during the window go to the Mac as one `hook.digest` (one
-// notification) and the phone gets one "Overnight: n items" push. `GET /bridge/digest` serves the same list on demand.
+// notification) and the phone gets one "Overnight: n items" push for those that would ring by day.
+// `GET /bridge/digest` serves the same list on demand.
 import type { IntegrationIdT, NormalizedEventT } from '@talos-app/protocol'
 import { newId } from '@talos-app/protocol'
-import { frame, quietNow } from './route.ts'
+import { frame, quietNow, ringsByDay } from './route.ts'
 import { DAY_MS, type EventRow, type HooksRuntime, eventOf as openEventRow, passthroughHoldMs } from './types.ts'
 
 const MAX_DIGEST_EVENTS = 200
@@ -14,8 +15,9 @@ const eventOf = (rt: HooksRuntime, row: EventRow, withBody = false): NormalizedE
   // The digest lists one line an event (the title): the whole message text would only use up its byte budget. A passthrough
   // (work) row is the exception in a frame for the Mac: the relay deletes it once the Mac acks, so the Mac keeps the text (#2064).
   // An owner row can still be fetched from the relay, so it stays off. `GET /bridge/digest` never asks for it.
-  const { body, ...event } = openEventRow(rt, row)
-  return { ...event, ...(withBody && row.passthrough === 1 && body ? { body } : {}), priority: row.priority }
+  const { body, body_info, ...event } = openEventRow(rt, row)
+  const text = withBody && row.passthrough === 1 && body ? { body, ...(body_info ? { body_info } : {}) } : {}
+  return { ...event, ...text, priority: row.priority }
 }
 
 const BAND: Record<string, number> = { high: 0, normal: 1, low: 2 }
@@ -233,6 +235,8 @@ async function sendDigest(rt: HooksRuntime, batch: EventRow[], tag: string | nul
     for (const r of rows) mark.run(now, now, r.event_id)
   })()
   // Delivered is stamped when the Mac acks the frame, not when it was written to a socket (review #22).
-  await push.notify({ template: 'overnight', count: rows.length })
+  // The digest lists every event; the phone is told only about those that would have rung by day.
+  const count = rows.filter((r) => ringsByDay(rt, r)).length
+  if (count > 0) await push.notify({ template: 'overnight', count })
   return rows.length
 }

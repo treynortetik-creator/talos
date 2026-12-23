@@ -16,7 +16,7 @@ export interface LocalLike {
 export type VoiceRouteDeps = {
   env: Pick<BridgeEnv, 'ttsCmd' | 'ttsExt' | 'ttsTimeoutS' | 'ttsServe' | 'ffmpeg'>
   local: LocalLike
-  say: (text: string, out: string, timeoutMs?: number) => Promise<{ ok: true } | { ok: false; reason: string }>
+  say: TtsRoute['say']
   mac: boolean
   warmCommand?: TtsWarm | undefined
   warmLocal?: TtsWarm | undefined
@@ -67,8 +67,8 @@ export class VoiceRoute implements TtsRoute {
     return this.steps()[0]?.ext ?? this.d.env.ttsExt
   }
 
-  say(text: string, out: string, timeoutMs?: number) {
-    return this.d.say(text, out, timeoutMs)
+  say(text: string, out: string, timeoutMs?: number, signal?: AbortSignal) {
+    return this.d.say(text, out, timeoutMs, signal)
   }
 
   /** The engine or voice changed (or the download was removed): a warm worker holds the old one, so it is stopped. */

@@ -26,7 +26,7 @@ final class SupervisorController: ObservableObject {
   /// reads, never the workers' queue. Tests replace it.
   var threadFacts: @MainActor (SupervisorController) -> (waiting: [String: String], failed: Set<String>) = { m in
     guard let w = m.workers else { return ([:], []) }
-    return (w.needsYou(), Set(w.snapshot().threads.filter { $0.value.state == "failed" }.keys))
+    return (w.needsYouSaid(), Set(w.snapshot().threads.filter { $0.value.state == "failed" }.keys))
   }
   /// Thread id to name, from the agent's config.json. Read when a worker event arrives. Tests replace it.
   var readThreadNames: @MainActor (SupervisorController) -> [String: String] = { m in
@@ -67,6 +67,8 @@ final class SupervisorController: ObservableObject {
   var autoUpdater: AutoUpdater?
   /// The updater's timer and the Allow-updates question are started once, at launch or when setup finishes (AutoUpdateWiring.swift).
   var autoUpdaterStarted = false
+  /// Tells the updater the Mac woke (AutoUpdateWiring.swift); added once, for the app's life.
+  var updaterWakeObserver: NSObjectProtocol?
   var clonePromptsWired = false
   /// The Talos home the updater was built for.
   var autoUpdaterHome: String?
@@ -539,7 +541,8 @@ final class SupervisorController: ObservableObject {
     case .stuck: return "the session looks stuck"
     case .startStalled: return "Claude has not finished starting; choose \(MacWords.restartMyAgent) to try again"
     case .bridgeNotLive(let why): return SupervisorNotice.bridgeNotLive(why)
-    case .relayUnreachable(let code): return SupervisorNotice.relayUnreachable(closeCode: code)
+    case .relayUnreachable(_, let trouble, takenOver: let over):
+      return SupervisorNotice.relayUnreachable(trouble: trouble, takenOver: over)
     case .notReading: return SupervisorNotice.mainNotReading
     case .stalled(let at, let did): return SupervisorNotice.mainStalled(since: at, did: did)
     }

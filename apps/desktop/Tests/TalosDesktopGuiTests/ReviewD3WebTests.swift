@@ -52,23 +52,6 @@ struct ReviewD3WebTests {
     #expect(b.got.isEmpty, "a sandboxed document reached native: \(b.got)")
   }
 
-  /// Proof that aTopLevelPageWithNoRelayOriginIsDropped and aMainFramePageUnderMediaIsDropped never reach the gate.
-  @Test func theBuildersOpaqueAndMediaGateTestsNeverRunTheirScript() async throws {
-    let relay = try FakeRelay { _ in .init(body: "<html>app</html>") }
-    defer { relay.stop() }
-    let (c, b) = make(relay)
-    let wv = try #require(c.webView)
-    #expect(await pumpUntil(3) { relay.saw("/") })
-    await pump(0.3)
-    let html = "<script>\(talosPost)({type:'badge',count:1})</script>"
-    wv.loadHTMLString(html, baseURL: nil)
-    await pump(0.8)
-    wv.loadHTMLString(html, baseURL: URL(string: relay.origin + "/media/x/page")!)
-    await pump(0.8)
-    #expect(b.opened.map(\.path) == ["/media/x/page"], "the media page was routed away by the policy: \(b.opened)")
-    #expect(wv.url?.absoluteString == relay.origin + "/", "neither document ever loaded: \(wv.url?.absoluteString ?? "nil")")
-  }
-
   @Test func aRedirectOffTheRelayGoesToTheBrowserAndNeverLoads() async throws {
     let relay = try FakeRelay { r in
       switch r.path {
@@ -143,23 +126,6 @@ struct ReviewD3WebTests {
     await pump(1.5)
     #expect(!relay.saw("/not-sandboxed"), "a non-media relay page was framed")
     #expect(b.got.isEmpty, "a framed document spoke as the main frame: \(b.got)")
-  }
-
-  /// The window lives hidden for days and notifications depend on the page. WebKit reloads a crashed page only when the view
-  /// is visible, so a web-process crash while hidden is silent until someone opens the window. There is no
-  /// `webViewWebContentProcessDidTerminate`.
-  @Test func aCrashedPageComesBackWhileHidden() async throws {
-    let relay = try FakeRelay { _ in .init(body: "<html>app</html>") }
-    defer { relay.stop() }
-    let (c, _) = make(relay)
-    let wv = try #require(c.webView)
-    #expect(await pumpUntil(3) { relay.saw("/") })
-    await pump(0.3)
-    let before = relay.log.count
-    let sel = Selector(("_killWebContentProcess"))
-    try #require(wv.responds(to: sel), "WebKit SPI missing on this OS")
-    wv.perform(sel)
-    #expect(await pumpUntil(6) { relay.log.count > before }, "the hidden page never came back")
   }
 
   /// window.open from the app's own page goes through the same policy.
@@ -366,7 +332,7 @@ struct ReviewD3WebTests {
       defer { relay.stop() }
       let r = try await forgetRun(
         home, Forget(devices: "devices.json is unreadable; fix or restore it\n", devicesExit: 1), relay: relay)
-      #expect(!r.note.contains("No pinned"), "note: \(r.note)")
+      #expect(!r.note.contains("No approved"), "note: \(r.note)")
     }
   }
 

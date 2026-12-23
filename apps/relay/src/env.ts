@@ -95,6 +95,10 @@ const base = z.object({
   SESSION_TTL_DAYS: int(90, 1, 365),
   /** A sign-in unused for this many days ends. Must not be longer than SESSION_TTL_DAYS. */
   SESSION_IDLE_DAYS: int(90, 1, 365),
+  /**
+   * Set by hand: the owner is also told "storage is nearly full" once the relay's own files pass this many megabytes. Unset, only
+   * the volume's free space counts (core/volume.ts). Stored webhook payloads are limited to a share of it (800 when unset).
+   */
   VOLUME_SOFT_CAP_MB: int(800, 1),
   /** 0 = no proxy: socket address. Above 0: X-Real-IP (Railway), else the entry this many hops from the right of X-Forwarded-For. */
   TRUST_PROXY_HOPS: int(1, 0, 10),
@@ -217,7 +221,10 @@ export const RelayEnvSchema = base.superRefine((env, ctx) => {
   }
 })
 
-export type RelayEnv = z.infer<typeof RelayEnvSchema>
+export type RelayEnv = z.infer<typeof RelayEnvSchema> & {
+  /** VOLUME_SOFT_CAP_MB was set by hand (its default is no limit the owner asked for). */
+  VOLUME_SOFT_CAP_SET: boolean
+}
 
 /** Parses and validates the environment. Throws a readable error listing every bad variable. */
 export function loadEnv(source: Record<string, string | undefined> = process.env): RelayEnv {
@@ -228,5 +235,5 @@ export function loadEnv(source: Record<string, string | undefined> = process.env
     const lines = res.error.issues.map((i) => `  ${i.path.join('.') || '(env)'}: ${i.message}`)
     throw new Error(`Invalid relay environment:\n${lines.join('\n')}`)
   }
-  return res.data
+  return { ...res.data, VOLUME_SOFT_CAP_SET: cleaned.VOLUME_SOFT_CAP_MB !== undefined }
 }

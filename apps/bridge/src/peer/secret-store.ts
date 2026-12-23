@@ -70,11 +70,11 @@ export function clearPeerCopied(home: string, name: string): void {
 
 const nameOf = (account: string): string => account.replace(/^[a-z]+:/, '')
 
-/** Does the config.json of the home at `real` have a peer of that name? */
-function hasConfigPeer(real: string, name: string): boolean {
+/** Does the config.json of the home at `real` have a peer of that name? `undefined`: it is missing or can't be read, so nobody knows. */
+function hasConfigPeer(real: string, name: string): boolean | undefined {
   const cfg = readJsonFile(paths(real).configJson)
   const parsed = cfg ? parseConfig(cfg) : undefined
-  return parsed?.ok === true && parsed.config.peers.some((p) => p.name === name)
+  return parsed?.ok === true ? parsed.config.peers.some((p) => p.name === name) : undefined
 }
 
 export function peerScopedStore(

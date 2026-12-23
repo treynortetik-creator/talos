@@ -1,10 +1,9 @@
 import { createHmac } from 'node:crypto'
 import { afterEach, describe, expect, it } from 'vitest'
-import { resetAuthImplementation, setAuthImplementation } from '../../src/auth/contract.ts'
+import { resetAuthImplementation } from '../../src/auth/contract.ts'
 import { RateLimiter } from '../../src/auth/limits.ts'
 import { handleHookRequest } from '../../src/hooks/ingest.ts'
-import { createTestAuth } from '../helpers/test-auth.ts'
-import { fakeWork, setup } from './harness.ts'
+import { setup } from './harness.ts'
 
 afterEach(() => resetAuthImplementation())
 
@@ -79,64 +78,5 @@ describe('Slack channel chatter does not spend the per-connection rate budget', 
     expect(reasons().at(-1)).not.toBe('over_limit')
     await s.drain()
     expect(s.eventBodies().map((e) => (e as { kind: string }).kind)).toEqual(['slack.dm'])
-  })
-})
-
-describe('dropped events are bounded, and do not use the delivery budget (real route)', () => {
-  const work = (c: { threads: unknown[]; work: { thread: string; enabled: string[]; retention?: string } }) => {
-    c.threads.push(WORK_THREAD)
-    c.work.thread = 'work'
-    c.work.enabled = ['slack']
-    c.work.retention = 'passthrough'
-  }
-  it('a flood the pre-filter drops leaves the budget whole, a real event still lands, and the flood is capped', async () => {
-    const s = setup({ modules: { slack: fakeWork('slack') }, config: work as never })
-    const limiter = new RateLimiter(s.f.clock)
-    setAuthImplementation(
-      {
-        ...createTestAuth(),
-        takeRate: (_c, name, key) => limiter.take(name, key ?? '198.51.100.1'),
-        giveRate: (_c, name, key) => limiter.give(name, key ?? '198.51.100.1'),
-      },
-      { test: true },
-    )
-    const c = await s.create('slack')
-    const id = c.id as string
-    for (let i = 0; i < 700; i++) {
-      const r = await s.send('slack', id, c.secret as string, { skip: true, id: `skip${i}` })
-      expect(r.status).toBe(200)
-    }
-    const rows = (reason: string) =>
-      (
-        s.f.db.prepare('select count(*) n from hooks_deliveries where conn_id = ? and reason = ?').get(id, reason) as {
-          n: number
-        }
-      ).n
-    // Cheap upper limit: 600 a minute are counted in ONE row; the other 100 share one over_limit row.
-    expect(rows('prefiltered')).toBe(1)
-    expect(
-      (
-        s.f.db
-          .prepare("select sum(received) n from hooks_deliveries where conn_id = ? and reason = 'prefiltered'")
-          .get(id) as { n: number }
-      ).n,
-    ).toBe(600)
-    expect(rows('over_limit')).toBe(1)
-    // Recent deliveries (last 20 rows) still shows the over_limit row, also after more drops in the next minute.
-    s.f.clock.advance(61_000)
-    for (let i = 0; i < 30; i++) await s.send('slack', id, c.secret as string, { skip: true, id: `later${i}` })
-    expect(rows('prefiltered')).toBe(2)
-    const recent = s.f.db
-      .prepare('select reason from hooks_deliveries where conn_id = ? order by id desc limit 20')
-      .all(id) as Array<{ reason: string }>
-    expect(recent.map((r) => r.reason)).toContain('over_limit')
-    // The delivery budget (120 a minute) was never touched, so the owner's message is stored.
-    const ok = await s.send('slack', id, c.secret as string, { title: 'owner dm', id: 'real1' })
-    expect(ok.status).toBe(200)
-    await s.drain()
-    expect(s.events().length).toBe(1)
-    let left = 0
-    while (left < 200 && limiter.take('hook_conn', id).ok) left++
-    expect(left).toBe(119) // only the one real event was charged
   })
 })

@@ -89,8 +89,9 @@ export function runBlocks(source: string): RunBlock[] {
 /**
  * Where a message's blocks may get a Run button. No context (undefined) means no button. Only the agent's own messages: the
  * Mac does not check where a script came from, so the button is only ever on the agent's own words, never on text the
- * owner typed (plain here) or on a share, an event or a system row.
+ * owner typed (plain here) or on a share, an event or a system row. Nor on a row copied from an earlier Claude chat
+ * (`imported`): its script can be weeks old under a new message id, and the Mac refuses it too (bridge run.ts).
  */
 export function runContextOf(m: MessageT): RunContext | undefined {
-  return m.author === 'agent' ? { threadId: m.thread_id, messageId: m.id } : undefined
+  return m.author === 'agent' && !m.imported ? { threadId: m.thread_id, messageId: m.id } : undefined
 }

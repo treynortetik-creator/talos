@@ -5,6 +5,7 @@ import {
   type CommandSourceT,
   fixedBuiltinCommands,
   type InventoryCommandT,
+  isKnownBuiltin,
   isShadowedBuiltin,
   leadThreadFor,
   type PalettePlan,
@@ -18,6 +19,8 @@ import type { ContextKind, ThreadContext } from './threadContext.ts'
 
 /** Fresh = the bridge heartbeats every 10 s; three missed beats and the mod counts as gone. */
 export const MOD_FRESH_MS = 45_000
+/** An SDK thread's list is sent again every 60 s: one not sent for two beats is gone (the Mac only stops sending it). The relay's KEPT_THREAD_LIST_MS is the same. */
+export const THREAD_LIST_FRESH_MS = 120_000
 /** Above the bridge's 45 s backstop; compact and clear may run for minutes, so their backstop is 5 min (R3, R4). */
 export const CONTROL_TIMEOUT_MS = 60_000
 export const SLOW_CONTROL_TIMEOUT_MS = 330_000
@@ -40,6 +43,12 @@ export function sdkMainControls(state: SessionStateT | undefined) {
     (state.capabilities.includes('stop') || state.capabilities.includes('compact'))
   )
 }
+/**
+ * Whether Main is on the SDK, whatever it can do right now: between runs its state lists no control at all (`capabilities: []`), so
+ * sdkMainControls is false then. Only the SDK host's state is Main's own and hooks-sourced.
+ */
+export const isSdkMain = (state: SessionStateT | undefined): boolean =>
+  state?.scope === 'main' && state.source === 'hooks'
 export function phaseOf(state: SessionStateT | undefined, modOnline: boolean, now: number): Phase {
   if (!state) return 'absent'
   if (sdkMainControls(state)) return now - Date.parse(state.at) <= MOD_FRESH_MS ? 'live' : 'offline'
@@ -90,14 +99,14 @@ export function compactTokens(n: number): string {
  * "resets 4:10 PM" (today), "resets Mon" (within six calendar days), "resets Nov 3"; '' when there is no time. Calendar
  * days (lib/format.ts dayForm), not 7 × 24 h: a reset next Wednesday an hour earlier is "Nov 4", never "Wed" on a Wednesday.
  */
-export function resetWords(iso: string | undefined, nowMs: number): string {
+export function resetWords(iso: string | undefined, nowMs: number, weekday: 'short' | 'long' = 'short'): string {
   if (!iso) return ''
   const t = Date.parse(iso)
   if (!Number.isFinite(t)) return ''
   const d = new Date(t)
   const form = dayForm(t, nowMs)
   if (form === 'today') return `resets ${d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`
-  if (form === 'weekday' && t > nowMs) return `resets ${d.toLocaleDateString([], { weekday: 'short' })}`
+  if (form === 'weekday' && t > nowMs) return `resets ${d.toLocaleDateString([], { weekday })}`
   return `resets ${d.toLocaleDateString([], { month: 'short', day: 'numeric', ...(form === 'year' ? { year: 'numeric' } : {}) })}`
 }
 
@@ -201,7 +210,9 @@ export function typedPlan(pick: { name: string; args: string }): Extract<Palette
 
 /**
  * What a hand-typed "/name args" runs, or null when it goes out as a message. A built-in the list holds only as a built-in; and on
- * SDK Main also a name its session lists once as a skill or custom command (runPalette types it).
+ * SDK Main also a name its session lists once as a skill or custom command (runPalette types it). A built-in the session's list
+ * leaves out (`/status` on the SDK) is still a command, whatever Main's state says at that moment: runPalette says it isn't available,
+ * and the agent never gets it as text.
  */
 export function typedPick(text: string, inv: SessionInventoryT | undefined, sdkMain: boolean) {
   const m = /^\/(\S+)(?:\s+(.*))?$/s.exec(text.trim())
@@ -209,7 +220,9 @@ export function typedPick(text: string, inv: SessionInventoryT | undefined, sdkM
   const name = m[1] as string
   const same: InventoryCommandT[] = (inv?.commands ?? fixedBuiltinCommands()).filter((c) => c.name === name)
   const only = sdkMain && same.length === 1 ? same[0] : undefined
-  const builtin = same.some((c) => c.source === 'builtin') && !same.some((c) => c.source !== 'builtin')
+  const builtin =
+    (same.some((c) => c.source === 'builtin') && !same.some((c) => c.source !== 'builtin')) ||
+    (inv !== undefined && same.length === 0 && isKnownBuiltin(name))
   if (!only && !builtin) return null
   return { source: only?.source ?? 'builtin', name, args: (m[2] ?? '').trim() }
 }
@@ -278,22 +291,27 @@ export function groupCommands(cmds: readonly InventoryCommandT[]) {
 
 /**
  * The `/` list for what was typed. Only a query that starts with `/` lists anything. It matches the NAME only (never the
- * description), by substring: names that start with the text first, in list order, then the other names that contain it.
- * "/" alone lists everything.
+ * description), by substring: the name itself first, then names that start with the text, in list order, then the other names that
+ * contain it. "/" alone lists everything. The top row is what Enter runs, so "/review" is never answered by "/review-pr".
  */
 export function filterCommands(cmds: readonly InventoryCommandT[], query: string, limit = 60): InventoryCommandT[] {
   const typed = query.trimStart()
   if (!typed.startsWith('/')) return []
   const q = typed.slice(1).trim().toLowerCase()
   if (!q) return cmds.slice(0, limit)
+  const asTyped = typed.slice(1).trim()
+  const same: InventoryCommandT[] = []
+  const sameLetters: InventoryCommandT[] = []
   const starts: InventoryCommandT[] = []
   const has: InventoryCommandT[] = []
   for (const c of cmds) {
     const name = c.name.toLowerCase()
-    if (name.startsWith(q)) starts.push(c)
+    if (c.name === asTyped) same.push(c)
+    else if (name === q) sameLetters.push(c)
+    else if (name.startsWith(q)) starts.push(c)
     else if (name.includes(q)) has.push(c)
   }
-  return [...starts, ...has].slice(0, limit)
+  return [...same, ...sameLetters, ...starts, ...has].slice(0, limit)
 }
 
 export function routeBadge(

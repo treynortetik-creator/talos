@@ -1,7 +1,8 @@
 // Hunt: a sign-out that lands while a push registration body is still arriving.
-import { createPhoneKeys, newUlid, signNativeGrant, signOwnerFrame } from '@talos-app/protocol'
+import { createPhoneKeys, newUlid, signActDeviceCert, signNativeGrant, signOwnerFrame } from '@talos-app/protocol'
 import { t } from '@talos-app/testkit'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { actDevice } from '../../src/core/act-device-store.ts'
 import { testKey } from '../helpers/fake-apns.ts'
 import { type Owner, type RealRelay, startRealRelay } from '../review/real-relay.ts'
 
@@ -87,5 +88,24 @@ describe('sign-out while a push registration is still arriving', () => {
     finish()
     await pending
     expect(r.runtime.store.nativeGrant(a.device.deviceId)).toBeNull()
+  })
+
+  it('act-device certificate: a phone that signed out meanwhile is refused with 401 and nothing is kept', async () => {
+    r = await startRealRelay({ env: APNS_ENV })
+    const a = await r.owner()
+    const enclave = await createPhoneKeys()
+    const cert = await signActDeviceCert({
+      deviceId: a.device.deviceId,
+      devicePrivateKey: a.device.privateKey,
+      actPub: enclave.actPub,
+      nowMs: Date.now(),
+    })
+    const { pending, finish } = await heldPost(r, a, '/api/push/act-device', cert)
+    expect((await r.post('/api/auth/logout', {}, a)).status).toBe(204)
+    finish()
+    const res = await pending
+    expect(res.status).toBe(401)
+    expect(await res.json()).toEqual({ error: 'unauthorized' }) // not `bad_signature`: the certificate itself was fine
+    expect(actDevice(r.runtime.store, a.device.deviceId)).toBeNull()
   })
 })

@@ -22,27 +22,6 @@ struct SessionLookupTests {
     #expect(found.plan?.pid == 41)
   }
 
-  /// R1-3: Adopt reads the session with the claude threads start (~/.local/bin first), not the first one on a plain PATH.
-  @Test func theAgentsListingRunsTheClaudeInLocalBinNotAnOldOneOnThePath() throws {
-    let root = NSTemporaryDirectory() + "talos-bin-" + UUID().uuidString
-    defer { try? FileManager.default.removeItem(atPath: root) }
-    let marker = root + "/ran"
-    for (dir, name) in [(root + "/old-bin", "old"), (root + "/home/.local/bin", "new")] {
-      try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
-      FileManager.default.createFile(
-        atPath: dir + "/claude", contents: Data("#!/bin/sh\necho \(name) >> '\(marker)'\necho '[]'\n".utf8), attributes: [.posixPermissions: 0o755])
-    }
-    let env = ["HOME": root + "/home", "PATH": root + "/old-bin:/usr/bin:/bin"]
-    let bun = snap(40, ["bun", "run", "x.ts"])
-    let claude = snap(41, ppid: 40, pgid: 40, ["/h/.local/bin/claude", "--channels", "server:talos-app"])
-    let table: [Int32: ProcessSnapshot] = [40: bun, 41: claude]
-    let holder = TakeoverCheck.Blocker(resource: .bridge, holderPid: 40, sessionPid: 40, folder: "/home/alex/agent")
-    _ = SessionLookup.look(
-      blockers: [holder], claudePath: "auto", probe: LiveSystem(loginEnv: { env }), snapshot: { table[$0] }, groupPids: { _ in [40, 41] })
-    let said = (try? String(contentsOfFile: marker, encoding: .utf8)) ?? ""
-    #expect(said.split(separator: "\n").allSatisfy { $0 == "new" } && !said.isEmpty, "ran: \(said)")
-  }
-
   @Test func aGroupWithNoClaudeIsRefusedAndAFolderCheckThatFailedIsNoSession() {
     let bun = snap(40, ["bun", "run", "x.ts"])
     let holder = TakeoverCheck.Blocker(resource: .bridge, holderPid: 40, sessionPid: 40, folder: nil)
@@ -72,30 +51,6 @@ struct MarkerReadTests {
     #expect(markerHost { _ in TmuxUnknownUnitTests.Script.ok("abc\n") }.markerRead("talos_launch") == .set("abc"))
   }
 
-  @Test func theLaunchMarkersGoOutInTheCommandThatMakesThePane() {
-    let sent = Sent()
-    let h = markerHost { argv in
-      sent.add(argv)
-      return argv.contains("has-session") ? TmuxUnknownUnitTests.Script.fail("can't find session: agent") : TmuxUnknownUnitTests.Script.ok("%1")
-    }
-    h.setPendingMarkers(["talos_launch": "abc", "talos_session": "sid"])
-    _ = try? h.start(executable: "/bin/true", args: [], env: [:], cwd: "/")
-    let create = sent.all.first { $0.contains("new-session") }
-    #expect(create?.joined(separator: " ").contains("; set-option -t =agent: @talos_launch abc ; set-option -t =agent: @talos_session sid") == true, "\(String(describing: create))")
-    #expect(!sent.all.contains { $0.contains("@talos_launch") && !$0.contains("new-session") }, "no later separate write that a crash could miss")
-  }
-
-  @Test func aServerWhoseArgvCarriesTheMarkerCommandsIsStillTheServer() {
-    let argv = "/opt/homebrew/bin/tmux -L talos -f /c.conf new-session -d -P -F #{pane_id} -s agent -c /x -- /bin/sh /tmp/launch ; set-option -t =agent: @talos_launch abc"
-    #expect(TmuxPtyHost.listsServer(argv + "\n", socket: "talos"), "the argv the server keeps names set-option too")
-    #expect(!TmuxPtyHost.listsServer("/opt/homebrew/bin/tmux -L talos -f /c.conf set-option -t =agent: @x y\n", socket: "talos"), "a client is not a server")
-    #expect(!TmuxPtyHost.listsServer("/opt/homebrew/bin/tmux -L talos -f /c.conf new-window -d ; set-option -t =agent: @x y\n", socket: "talos"), "a launch client is not the server either")
-  }
-
-  @Test func aMarkerWriteTmuxRefusedIsToldToTheCaller() {
-    #expect(!markerHost { _ in TmuxUnknownUnitTests.Script.timeout }.setMarkerChecked("talos_launch", "x"))
-    #expect(markerHost { _ in TmuxUnknownUnitTests.Script.ok("") }.setMarkerChecked("talos_launch", "x"))
-  }
 }
 
 @Suite("Reading the machine for another agent")

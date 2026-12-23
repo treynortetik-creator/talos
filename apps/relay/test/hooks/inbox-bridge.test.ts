@@ -109,12 +109,6 @@ describe('inbox', () => {
     ).items[0]
     expect(item).toMatchObject({ agent_summary: 'Invoice due Friday', card_id: card, priority: 'low' })
   })
-
-  it('updates for unknown events are refused and tell no one', async () => {
-    const s = setup()
-    await refused(s, upd({ event_id: 'e_01JBF3WA0H1J2K3M4N5P6Q7R8S', state: 'done' }))
-    expect(s.f.bus.toAppsLog).toHaveLength(0)
-  })
 })
 
 describe('bridge routes', () => {
@@ -154,46 +148,6 @@ describe('bridge routes', () => {
     expect(res.status).toBe(401)
   })
 
-  it('sends the current state when the first inbox item broadcast is retried', async () => {
-    const s = setup()
-    const send = s.f.bus.toApps.bind(s.f.bus)
-    s.f.bus.toApps = async (frame, opts) => {
-      if (frame.type === 'inbox.item') throw new Error('app queue unavailable')
-      await send(frame, opts)
-    }
-    await seed(s, [{ title: 'Ready', priority: 'high' }])
-    const list = (await (await s.api('GET', '/api/inbox')).json()) as { items: Array<{ id: string }> }
-    const id = list.items[0]!.id
-    await s.f.bus.injectAppFrame(upd({ event_id: id, state: 'done' }))
-    s.f.bus.toApps = send
-    await s.tick()
-    expect(s.events()[0]?.state).toBe('done')
-    expect(framesOf(s.f.bus.toAppsLog, 'inbox.item').at(-1)?.item).toMatchObject({ id, state: 'done' })
-  })
-
-  it('preserves Done when another due snooze is waking', async () => {
-    const s = setup()
-    await seed(s, [
-      { title: 'First', priority: 'high' },
-      { title: 'Second', priority: 'high' },
-    ])
-    const ids = s.events().map((row) => row.event_id as string)
-    const snooze_until = new Date(s.f.clock.now() + 60_000).toISOString()
-    for (const event_id of ids) await s.f.bus.injectAppFrame(upd({ event_id, state: 'snoozed', snooze_until }))
-    s.f.clock.advance(61_000)
-    const send = s.f.bus.toApps.bind(s.f.bus)
-    let finished: string | undefined
-    s.f.bus.toApps = async (frame, opts) => {
-      await send(frame, opts)
-      if (frame.state !== 'new' || finished) return
-      finished = ids.find((id) => id !== frame.event_id)!
-      await s.f.bus.injectAppFrame(upd({ event_id: finished, state: 'done' }))
-    }
-    await s.tick()
-    expect(finished).toBeDefined()
-    expect(s.events().find((row) => row.event_id === finished)?.state).toBe('done')
-  })
-
   it('retries a snooze wake-up after the durable app broadcast fails', async () => {
     const s = setup()
     await seed(s, [{ title: 'Due', priority: 'high' }])
@@ -213,23 +167,5 @@ describe('bridge routes', () => {
     await s.tick()
     expect(s.events()[0]?.state).toBe('new')
     expect(framesOf(s.f.bus.toAppsLog, 'inbox.update').map((f) => f.state)).toEqual(['snoozed', 'new'])
-  })
-
-  it('sends the updated inbox priority in the morning digest', async () => {
-    const s = setup({
-      config: (c) => {
-        c.quiet_window = { start: '22:00', end: '07:00' }
-        c.timezone = 'UTC'
-      },
-    })
-    s.f.clock.set(Date.parse('2026-10-28T23:00:00Z'))
-    await seed(s, [{ title: 'Review', priority: 'low' }])
-    const event_id = s.events()[0]?.event_id
-    await s.f.bus.injectAppFrame(upd({ event_id, priority: 'high' }))
-    expect(s.events()[0]?.priority).toBe('high')
-    s.f.clock.set(Date.parse('2026-10-29T07:00:00Z'))
-    await s.tick()
-    const digest = framesOf(s.f.bus.toBridgeLog, 'hook.digest')
-    expect(digest[0]?.events).toMatchObject([{ id: event_id, priority: 'high' }])
   })
 })

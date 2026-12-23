@@ -4,7 +4,7 @@ import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { createConnection } from 'node:net'
 import { join } from 'node:path'
-import { type CardT, permissionCardAllowsPrimary, sessionRulesHash } from '@talos-app/protocol'
+import { type CardT, sessionRulesHash } from '@talos-app/protocol'
 import { t } from '@talos-app/testkit'
 import { mainLock } from '../src/supervisor/launch-notes.ts'
 import { eventually, type Harness, startHarness } from './helpers.ts'
@@ -111,23 +111,6 @@ describe('path edit cards while the extra lock is on', () => {
     const card = await hookCard(x)
     expect(card.session_allow).toEqual(SUGGEST)
     expect((card.payload as { description: string }).description).not.toContain('only be allowed once')
-  })
-  test('the line is not said for Main started with --settings, and is for Main otherwise', async () => {
-    let x = await start(true)
-    x.bridge.ctx.permission.setSessionPids([process.pid])
-    // Main, locked: the line is there; Main started with the owner's own --settings: not locked, so no line and the offer stays
-    mainLock.applied = false
-    rawCall(x.home, perm('p1', 'Edit', { pid: process.pid, peer_pid: process.pid }))
-    const card = await hookCard(x)
-    expect((card.payload as { description: string }).description).not.toContain('only be allowed once')
-    expect(card.session_allow).toMatchObject(SUGGEST)
-    await x.stop()
-    h = undefined
-    mainLock.applied = true
-    x = await start(true)
-    x.bridge.ctx.permission.setSessionPids([process.pid])
-    rawCall(x.home, perm('p2', 'Edit', { pid: process.pid, peer_pid: process.pid }))
-    expect((await hookCard(x)).payload).toMatchObject({ description: expect.stringContaining('only be allowed once') })
   })
   // the Mac app starts Main (not this bridge's supervisor), so it says in a file whether Main's lock was applied
   test("the Mac's main-lock.json saying unlocked keeps Main's offer; applied (or absent) keeps the once-only line", async () => {

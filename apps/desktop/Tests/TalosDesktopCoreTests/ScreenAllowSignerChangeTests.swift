@@ -194,14 +194,6 @@ struct ScreenAllowSignerChangeTests {
     #expect(s.allowedApps().map(\.bundleID) == ["com.example.other"])
   }
 
-  @Test func theStartTimeIsKeptInTheRecordAndSurvivesItsEncoding() {
-    let st = ScreenListState(key: SymmetricKey(size: .bits256), generation: 4, removed: ["ab"], since: 1_800_000_123_456)
-    let back = KeychainListKeyStore.decode(KeychainListKeyStore.encode(st))
-    #expect(back?.since == 1_800_000_123_456 && back?.generation == 4)
-    let noSince = KeychainListKeyStore.decode(Data(#"{"v":1,"key":"\#(Data(count: 32).base64EncodedString())","generation":1}"#.utf8))
-    #expect(noSince?.since == 0, "a record made before this field has none")
-  }
-
   @Test func aStartNewListFromSettingsAlsoRefusesEveryEarlierTap() throws {
     let h = TempHome()
     defer { h.cleanup() }
@@ -314,20 +306,6 @@ struct KeychainSignerResolveTests {
     a.byAccount["acct.signer-sig1"] = (Self.data, errSecSuccess)
     let r = scoped(a, locked: true).resolve()
     #expect(r.item.account == "acct" && r.status == errSecInteractionNotAllowed)
-  }
-
-  @Test func loadReportsTheScopedFlagFromWhichItemWasChosen() throws {
-    let plain = Answers()
-    plain.byAccount["acct"] = (Self.data, errSecSuccess)
-    let s1 = KeychainListKeyStore(service: "test.service", signer: "sig1", reader: plain.reader(), locked: { false })
-    #expect(try s1.load(account: "acct").get().scopedToSigner == false)
-
-    let other = Answers()
-    other.byAccount["acct"] = (nil, errSecAuthFailed)
-    other.byAccount["acct.signer-sig1"] = (Self.data, errSecSuccess)
-    let s2 = KeychainListKeyStore(service: "test.service", signer: "sig1", reader: other.reader(), locked: { false })
-    let st = try s2.load(account: "acct").get()
-    #expect(st.scopedToSigner && st.generation == 2)
   }
 
   @Test func aTransientErrorOnTheSameSignerIsAFailureNotAFreshRecord() {

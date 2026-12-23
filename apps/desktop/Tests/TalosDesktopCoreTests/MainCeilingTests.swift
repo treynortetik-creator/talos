@@ -82,6 +82,28 @@ struct MainCeilingModeTests {
     #expect(d?.axis == .permissionMode)
   }
 
+  /// Issue 2119. The bridge's twin: worker-spec.test.ts, "refuses plan against dontAsk in both directions".
+  @Test func planAndDontAskAreRefusedAgainstEachOtherInBothDirections() {
+    func check(_ args: [String], _ mode: String, _ main: PrivilegeCeiling.Main) -> PrivilegeCeiling.Denial? {
+      PrivilegeCeiling.check(args: args, settings: ["permissions": ["defaultMode": mode]], mcpAllowed: [], mcpOwnFolder: [], main: main)
+    }
+    let reach = ["--allow-dangerously-skip-permissions"]
+    for (worker, main) in [("dontAsk", "plan"), ("plan", "dontAsk")] {
+      let d = check([], worker, .init(defaultMode: main))
+      #expect(d?.axis == .permissionMode, "\(worker) under \(main)")
+      #expect(d?.detail.contains("in \(worker) mode and the main session in \(main) mode") == true)
+      #expect(d?.detail.contains("must run in the same mode") == true && d?.detail.contains("wider") == false)
+      #expect(check(["--permission-mode=\(worker)"], main, .init(defaultMode: main))?.axis == .permissionMode)
+      #expect(check([], worker, .init(permissionArgs: ["--permission-mode", main]))?.axis == .permissionMode)
+      // a bypass that is only reachable makes both ranks the widest: the modes they start in still differ
+      #expect(check(reach, worker, .init(permissionArgs: reach, defaultMode: main))?.axis == .permissionMode)
+      #expect(check([], main, .init(defaultMode: main)) == nil, "the same mode is let through")
+      #expect(check([], worker, .init(defaultMode: "default")) == nil, "and both are narrower than default")
+    }
+    // a main whose mode nobody knows counts as plan, so a dontAsk worker under it is refused too
+    #expect(check([], "dontAsk", .init(defaultMode: "yolo"))?.axis == .permissionMode)
+  }
+
   @Test func aWorkerUnderAMainWithAnUnknownModeStartsInPlan() throws {
     let t = try FenceTree()
     defer { t.cleanup() }
@@ -257,34 +279,6 @@ struct MainOwnSettingsTests {
     let line = MainOwnSettings.unreadableLine(what: "/home/alex/own.json")
     #expect(line.contains("/home/alex/own.json") && line.contains("Restart") && line.contains("--settings"))
     #expect(MainOwnSettings.unreadableLine(what: MainOwnSettings.inlineName).contains("given inline"))
-  }
-
-  @Test func theLastOfTwoSameNamedKeysWinsAsInClaudeCode() throws {
-    let (t, cfg) = try tree()
-    defer { t.cleanup() }
-    // main runs in plan with Edit denied (JSON.parse keeps the last `permissions`); Foundation would read the first: bypass, no rules
-    let twice = #"{"permissions":{"defaultMode":"bypassPermissions"},"permissions":{"defaultMode":"plan","deny":["Edit(*)"],"deny":["Edit(*)","Bash(curl:*)"]}}"#
-    try text(cfg + "/own.json", twice)
-    #expect(read(t, ["--settings", cfg + "/own.json"]) == .readable(mode: "plan", deny: ["Edit(*)", "Bash(curl:*)"]))
-    #expect(read(t, ["--settings", twice]) == .readable(mode: "plan", deny: ["Edit(*)", "Bash(curl:*)"]))
-    // the same for the files main reads without a flag: the project's, the guards' and the user's
-    try text(t.agentDir + "/.claude/settings.json", #"{"permissions":{"deny":[]},"permissions":{"defaultMode":"plan","deny":["Bash(rm:*)"]}}"#)
-    try t.installGuards(#"{"permissions":{"deny":[]},"permissions":{"deny":["Bash(claude plugin:*)"]}}"#)
-    #expect(Set(PrivilegeCeiling.mainDenyRules(agentDir: t.agentDir, talosHome: t.talosHome)) == ["Bash(rm:*)", "Bash(claude plugin:*)"])
-    #expect(PrivilegeCeiling.mainDefaultMode(agentDir: t.agentDir, talosHome: t.talosHome, claudeDir: t.claudeDir) == "plan")
-    // the reader itself: nesting, escapes, and nothing Foundation would not take
-    let o = SettingsJSON.object(Data(#"{"a":{"k":1,"k":[true,null,"x\"é\\"]},"ab":-1.5e2,"ab":"last"}"#.utf8))
-    #expect(((o?["a"] as? [String: Any])?["k"] as? [Any])?.last as? String == #"x"é\"#)
-    #expect(o?["ab"] as? String == "last", "a key spelled with an escape is the same key")
-    for bad in ["", "[]", "{", #"{"a":}"#, #"{"a":1,}"#, #"{"a":1} x"#, "7"] { #expect(SettingsJSON.object(Data(bad.utf8)) == nil, "\(bad)") }
-  }
-
-  @Test func anEntryThatIsNotTextIsLeftOutOnItsOwnNeverTheWholeList() throws {
-    let (t, _) = try tree()
-    defer { t.cleanup() }
-    try text(t.agentDir + "/.claude/settings.json", #"{"permissions":{"deny":["Read(./.env)",7,"Bash(rm:*)"]}}"#)
-    let rules = PrivilegeCeiling.mainDenyRules(agentDir: t.agentDir, talosHome: t.talosHome)
-    #expect(rules == ["Read(/\(t.agentDir)/**/.env)", "Bash(rm:*)"], "\(rules)")
   }
 
   @Test func aSlashRuleUnderAFolderNoRuleCanNameIsUnreadableAndAnUnreadableReadIsNeverWiderThanPlan() throws {

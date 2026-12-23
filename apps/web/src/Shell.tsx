@@ -10,12 +10,14 @@ import { useAnnounceNeedsYou } from './features/cards/useAnnounceNeedsYou.ts'
 import { useAwaitingOwner } from './features/cards/useAwaitingOwner.ts'
 import { DriveOffNotice } from './features/drive/DriveOffNotice.tsx'
 import { NotConnectedYet, useNeverConnected } from './features/health/NotConnectedYet.tsx'
+import { BootScreen } from './features/launch/BootScreen.tsx'
+import { FirstScreenDrawn, useLaunchCover } from './features/launch/useLaunchCover.ts'
 import { IdleAmphora } from './features/look/idle/IdleAmphora.tsx'
 import { LookTransition } from './features/look/LookTransition.tsx'
 import { noteViewedThread } from './features/native/capture.ts'
-import { type ActionCtx, DIALOG_GUARDED, dialogOpen, runAction } from './features/palette/actions.ts'
+import { type ActionCtx, DIALOG_GUARDED, dialogHoldsWork, dialogOpen, runAction } from './features/palette/actions.ts'
 import { paletteAllowed, togglePaletteHere } from './features/palette/allowed.ts'
-import { Palette } from './features/palette/Palette.tsx'
+import { PaletteHost } from './features/palette/PaletteHost.tsx'
 import { usePalette } from './features/palette/store.ts'
 import { PaneColumn } from './features/panes/Panes.tsx'
 import { PHONE_QUERY, PhoneChrome } from './features/phone/PhoneChrome.tsx'
@@ -25,6 +27,7 @@ import { toggleSessionDock, useSessionDockOpen } from './features/session/dockPr
 import { SessionDock } from './features/session/SessionDock.tsx'
 import { SessionTrigger, useSessionSupported } from './features/session/SessionTrigger.tsx'
 import { useMediaQuery } from './features/settings/useMedia.ts'
+import { BellArrival } from './features/start/BellArrival.tsx'
 import { DetailPanelContext } from './features/threads/DetailPanel.tsx'
 import { BottomBar, Sidebar, useNeedsYouCount } from './features/threads/Nav.tsx'
 import { toggleSidebar, useSidebarCollapsed } from './features/threads/sidebarPref.ts'
@@ -66,6 +69,7 @@ export function Shell() {
   // Settings and Help stay reachable.
   const neverConnected = useNeverConnected()
   const showsAgent = loc.pathname === '/' || loc.pathname === '/threads' || loc.pathname.startsWith('/t/')
+  const launch = useLaunchCover(loc.pathname, !neverConnected)
   const [detail, setDetail] = useState<{ node: ReactNode; title?: string } | null>(null)
 
   const api = useMemo(
@@ -151,14 +155,14 @@ export function Shell() {
       onAction: (entry: KeyEntry) => {
         if (DIALOG_GUARDED.has(entry.id) && dialogOpen(approving)) return true
         // A route change closes the palette and unmounts the New thread editor with its draft: navigation waits until it is closed.
-        // Only the New thread editor holds a draft that a route change throws away; the other boxes keep nothing the owner typed.
+        // The drawing editor over a picture holds navigation back the same way. The other boxes keep nothing the owner typed.
         // `topCard` is a `ui` entry that navigates too (to the top card).
         const navigates =
           entry.act.kind === 'thread' ||
           entry.act.kind === 'threadStep' ||
           entry.act.kind === 'nav' ||
           (entry.act.kind === 'ui' && entry.act.name === 'topCard')
-        if (navigates && usePalette.getState().mode === 'new') return true
+        if (navigates && (usePalette.getState().mode === 'new' || dialogHoldsWork())) return true
         return runAction(entry.act, ctx)
       },
     }),
@@ -177,12 +181,15 @@ export function Shell() {
   return (
     <ToastProvider swipeDirection="up" label="New replies">
       <DetailPanelContext.Provider value={api}>
+        {launch.covered && <BootScreen />}
         <div
+          inert={launch.waiting}
           className="app-root relative flex h-dvh overflow-clip bg-bg text-text"
           style={{ '--sidebar-w': folded ? '4.25rem' : '15rem' } as CSSProperties}
         >
           <Sidebar />
           <PhoneChrome />
+          <BellArrival />
           <div className="@container relative flex min-w-0 flex-1 flex-col">
             {/* the usage chip sits in this column's top-right corner: the window's corner while the panel is closed. It steps aside
                 while a details panel is open (the dock is not drawn then, so the chip would toggle something nobody can see). */}
@@ -205,6 +212,7 @@ export function Shell() {
                 }
               >
                 {neverConnected && showsAgent ? <NotConnectedYet /> : <Outlet />}
+                <FirstScreenDrawn onDrawn={launch.onDrawn} />
               </Suspense>
             </main>
             {!inThread && <BottomBar />}
@@ -250,7 +258,14 @@ export function Shell() {
         <UpdateReady />
         <BugReporter />
         <CardCodeSheet />
-        <Palette phone={phone} macApp={macApp} hasSession={hasSession} hasSidebar={!phone} ctx={ctx} />
+        <PaletteHost
+          phone={phone}
+          macApp={macApp}
+          hasSession={hasSession}
+          hasSidebar={!phone}
+          viewing={viewing}
+          ctx={ctx}
+        />
         {approving ? null : <ToastViewport />}
       </DetailPanelContext.Provider>
     </ToastProvider>

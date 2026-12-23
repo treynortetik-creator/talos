@@ -42,19 +42,22 @@ export const AppRequestId = z.string().regex(new RegExp(`^ar_${ULID_BODY}$`))
 export const PageId = z.string().regex(new RegExp(`^pg_${ULID_BODY}$`))
 /** = Claude Code's tool_use_id. Validated before it touches any file name. */
 export const CaptureId = z.string().regex(/^[A-Za-z0-9_-]{1,100}$/)
+const URL_MAX = 2000
 /**
  * http(s) only. z.url() alone accepts javascript: and data:, and a regex over the raw string accepts leading whitespace
  * and embedded newlines, so this parses with URL, rejects any whitespace or control character, and stores `URL.href`.
+ * The limit holds for the stored form too: `href` writes one non-ASCII letter as 6 to 12 characters, and a link that grew past
+ * the limit made a frame every later reader refused.
  */
 export const HttpsUrl = z
   .string()
-  .max(2000)
+  .max(URL_MAX)
   .refine((u) => {
     // biome-ignore lint/suspicious/noControlCharactersInRegex: rejecting control characters is the point
     if (/[\s\u0000-\u001f\u007f]/.test(u)) return false
     try {
-      const p = new URL(u).protocol
-      return p === 'http:' || p === 'https:'
+      const { protocol, href } = new URL(u)
+      return (protocol === 'http:' || protocol === 'https:') && href.length <= URL_MAX
     } catch {
       return false
     }

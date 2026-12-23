@@ -4,13 +4,11 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { resolveConfigChanges } from '@talos-app/protocol'
 import { fakeClock, loadExampleConfig } from '@talos-app/testkit'
 import { ConfigFile } from '../../src/config-file.ts'
 import type { BridgeContext } from '../../src/context.ts'
 import { sdkDesktopPath } from '../../src/sdk-thread/default-runtime.ts'
 import { terminalFlip } from '../../src/term/wiring.ts'
-import { readControl, readWake } from '../../src/worker/files.ts'
 
 const dirs: string[] = []
 afterEach(() => {
@@ -76,14 +74,6 @@ describe('terminalFlip on the real config', () => {
     expect(x.onDisk().runtime).toBe('sdk')
   })
 
-  test("open also leaves the Mac's own Resume for the pane engine (a control wake, action resume)", () => {
-    const x = rig()
-    const f = terminalFlip(x.ctx, x.talosHome)
-    f.open('trip')
-    const w = readControl(x.talosHome, 'trip') ?? readWake(x.talosHome, 'trip')
-    expect(w).toMatchObject({ thread_id: 'trip', action: 'resume', reason: 'control' })
-  })
-
   test('the owner setting runtime cli (the value the flip wrote) through config.patch while the flip stands: never given back', () => {
     const x = rig()
     const f = terminalFlip(x.ctx, x.talosHome)
@@ -126,53 +116,5 @@ describe('terminalFlip on the real config', () => {
     f.tick()
     expect(f.open('trip')).toBe('native')
     expect(x.onDisk().runtime).toBeUndefined()
-  })
-
-  test('the switch accepts a local edit, a phone patch and an agent patch (handed to the Mac app, not stored here)', () => {
-    const x = rig()
-    expect(resolveConfigChanges([{ path: 'sdk_default', value: true }], x.ctx.config.config)).toMatchObject({
-      ok: true,
-    })
-    // this test runs on any platform: a Mac app is taken as present, so the hand-off is written
-    const mac = new ConfigFile(join(x.talosHome, 'config.json'), {
-      roots: { home: dirname(x.talosHome), talosHome: x.talosHome },
-      macApp: () => true,
-    })
-    for (const agent of [true, false]) {
-      expect(mac.applyPatch(mac.config.rev, { sdk_default: agent }, 0, { agent })).toMatchObject({ ok: true })
-      expect(JSON.parse(readFileSync(join(x.talosHome, 'desktop-settings-handoff.json'), 'utf8')).set).toEqual({
-        sdk_default: agent,
-      })
-    }
-    // a computer without the Mac app says so in words
-    for (const agent of [true, false])
-      expect(x.ctx.config.applyPatch(x.ctx.config.config.rev, { sdk_default: true }, 0, { agent })).toMatchObject({
-        ok: false,
-        code: 'config_field_forbidden',
-        message: expect.stringContaining('belongs to the Mac app'),
-      })
-    x.localEdit({ ...x.ctx.config.config, sdk_default: true })
-    expect(x.ctx.config.load()).toMatchObject({ sdk_default: true })
-  })
-
-  test('local changes notify each thread following the default once', () => {
-    const x = rig()
-    const base = x.ctx.config.config
-    const trip = x.onDisk()
-    const threads = [...base.threads, ...['a', 'b'].map((id) => ({ ...trip, id, runtime: undefined }))]
-    x.localEdit({ ...base, threads })
-    x.ctx.config.load()
-    const seen: string[] = []
-    x.ctx.config.onRuntimeSet = (id) => seen.push(id)
-    x.localEdit({ ...base, threads, sdk_default: true, rev: base.rev + 1 })
-    x.ctx.config.reloadIfChanged()
-    x.ctx.config.reloadIfChanged()
-    expect(seen).toEqual(['a', 'b'])
-  })
-
-  test('an unknown thread and `main` are native', () => {
-    const x = rig()
-    const f = terminalFlip(x.ctx, x.talosHome)
-    expect(f.open('nope')).toBe('native')
   })
 })

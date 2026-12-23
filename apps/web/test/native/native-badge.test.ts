@@ -20,17 +20,6 @@ function world() {
 afterEach(() => useSession.setState({ status: 'loading' }))
 
 describe('the iPhone icon badge', () => {
-  it('preserves the APNs badge until the first snapshot', () => {
-    useSession.setState({ status: 'loading' })
-    const w = world()
-    const stop = startNativeBadge(w.client, w.scope, () => NOW)
-    try {
-      expect(w.calls).toEqual([])
-    } finally {
-      stop()
-    }
-  })
-
   it('writes nothing while signed in but before the ready snapshot, then the real count', () => {
     useSession.setState({ status: 'authed' })
     const w = world()

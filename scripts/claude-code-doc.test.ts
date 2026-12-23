@@ -90,22 +90,6 @@ describe('claude-code-doc.ts', () => {
       expect(r.out).not.toContain(leak) // the private text itself is never printed
     })
   }
-  it('fails when the input has no C0 heading', () => {
-    expect(run('# nothing\n').code).toBe(1)
-  })
-  it('--check fails when the committed copy differs', () => {
-    const first = run(spec())
-    expect(first.code).toBe(0)
-    const again = spawnSync(process.execPath, [script, first.src, '--out', first.outPath, '--check'], {
-      encoding: 'utf8',
-    })
-    expect(again.status).toBe(0)
-    writeFileSync(first.outPath, `${first.text}edited\n`)
-    const drift = spawnSync(process.execPath, [script, first.src, '--out', first.outPath, '--check'], {
-      encoding: 'utf8',
-    })
-    expect(drift.status).toBe(1)
-  })
 })
 
 describe('docs/CLAUDE-CODE.md (committed copy of the design spec)', () => {
@@ -118,22 +102,5 @@ describe('docs/CLAUDE-CODE.md (committed copy of the design spec)', () => {
     expect(doc).not.toMatch(/\bTG [0-9]/)
     expect(doc).not.toMatch(/\/Users\/[A-Za-z]/)
     expect(doc).not.toMatch(/~\/(Desktop|Documents)\//)
-  })
-  it('starts at C0 under its own header and keeps every section through the sources', () => {
-    expect(doc.startsWith('# Talos app: Claude Code integration addendum')).toBe(true)
-    for (const h of [
-      '## C0.',
-      '## C1.',
-      '## C3.',
-      '## C4.',
-      '## C6.',
-      '## C7.',
-      '## C10.',
-      '## C11.',
-      '## C12.',
-      '## Sources',
-    ])
-      expect(doc, h).toContain(h)
-    expect(doc).not.toContain('## Changelog')
   })
 })

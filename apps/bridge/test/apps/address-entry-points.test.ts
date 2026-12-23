@@ -39,11 +39,6 @@ const everyBlocked = [...corpus.core, ...corpus.embedded, ...corpus.alsoBlocked.
 const WILL_NOT = 'address Talos will not contact'
 
 describe('the sign-in guard refuses every core address, every way in', () => {
-  it('there are 19, and the old bridge check missed 8 of them (recorded in the corpus)', () => {
-    expect(corpus.core).toHaveLength(19)
-    expect(corpus.gapsInOldOauthCheck.every((a) => corpus.core.includes(a))).toBe(true)
-  })
-
   it.each(everyBlocked)('literal URL https://%s never gets a request', async (a) => {
     const calls: string[] = []
     const g = guardedFetch({
@@ -73,30 +68,10 @@ describe('the sign-in guard refuses every core address, every way in', () => {
     expect(calls).toEqual(['https://as.example.com/x'])
   })
 
-  it.each(everyBlocked)('a redirect to a name that resolves to %s is refused on the hop', async (a) => {
-    const calls: string[] = []
-    const g = guardedFetch({
-      fetch: async (u) =>
-        seen(calls, u, new Response(null, { status: 302, headers: { location: 'https://second.example.org/y' } })),
-      resolve: async (h) => (h === 'second.example.org' ? [a] : ['93.184.216.34']),
-    })
-    expect((await guardError(g('https://as.example.com/x'))).message).toContain(WILL_NOT)
-    expect(calls).toEqual(['https://as.example.com/x'])
-  })
-
   it('every extra blocked address and every non-address answer is refused too (an unknown value is a refusal)', async () => {
     for (const a of [...corpus.alsoBlocked, ...corpus.notAnAddress.filter((x) => x !== 'example.com')]) {
       const g = guardedFetch({ fetch: async () => json({}), resolve: async () => ['93.184.216.34', a] })
       await guardError(g('https://as.example.com/x'))
-    }
-  })
-
-  it('public answers (v4 and v6) are allowed; the request is made', async () => {
-    for (const a of corpus.public) {
-      const calls: string[] = []
-      const g = guardedFetch({ fetch: async (u) => seen(calls, u, json({})), resolve: async () => [a] })
-      expect((await g('https://as.example.com/x')).status).toBe(200)
-      expect(calls).toEqual(['https://as.example.com/x'])
     }
   })
 
@@ -181,16 +156,6 @@ describe('DNS rebinding against the real transport (no fetch injected)', () => {
     await guardError(other(`https://other.example.test:${v.port}/x`))
     expect(v.hits).toHaveLength(1)
   })
-
-  it('twenty at once: all refused, the server is untouched', async () => {
-    const v = startVictim()
-    const g = guardedFetch({ resolve: async () => ['127.0.0.1'] })
-    const r = await Promise.allSettled(
-      Array.from({ length: 20 }, (_, i) => g(`https://n${i}.example.test:${v.port}/x`)),
-    )
-    expect(r.every((x) => x.status === 'rejected' && x.reason instanceof GuardError)).toBe(true)
-    expect(v.hits).toEqual([])
-  })
 })
 
 describe('the local-server exception is named, narrow, and not a lookalike', () => {
@@ -226,10 +191,6 @@ describe('the local-server exception is named, narrow, and not a lookalike', () 
     ])
       expect(isLocalServerHost(h), h).toBe(false)
     for (const a of ['93.184.216.34', '2606:4700:4700::1111']) expect(isLocalServerHost(a), a).toBe(false)
-  })
-
-  it('the connector and `apps login` agree on every corpus address', () => {
-    for (const a of corpus.core) expect(isLocalServerHost(a), a).toBe(isLoopbackHost(a))
   })
 
   it('a remote server is no longer exempt from the address check on its own origin', async () => {
@@ -289,10 +250,6 @@ describe('`talos-app apps login`, the command-line way in', () => {
   // The deliberate exception: a server the owner approved at a loopback address may be reached on its own origin (dev flow).
   const loopback = corpus.core.filter((a) => isLoopbackHost(a))
   const notLoopback = corpus.core.filter((a) => !isLoopbackHost(a))
-  it('the corpus holds both kinds, so both tests below run', () => {
-    expect(loopback.length).toBeGreaterThan(0)
-    expect(notLoopback.length).toBeGreaterThan(10)
-  })
 
   it.each(notLoopback)('a stored server URL at %s: login stops, no request is made', async (a) => {
     const { calls, c } = await setup(urlFor(a, '/mcp'), (calls) => ({

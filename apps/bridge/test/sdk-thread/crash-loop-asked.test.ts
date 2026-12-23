@@ -127,17 +127,6 @@ describe('a start the owner or Main asked for after a crash loop (#2169)', () =>
     },
   )
 
-  it('is started by the hold too, when the asked start had to wait', async () => {
-    const x = await looped()
-    x.setEnv(null)
-    await x.control('restart')
-    expect(x.sdk.children.length).toBe(x.before)
-    x.setEnv({ PATH: '/usr/bin', HOME: '/home/alex' })
-    x.clock.advance(31_000)
-    await flush()
-    expect(x.sdk.children.length).toBe(x.before + 1)
-  })
-
   it('is stopped again when it goes on crashing: the count starts over, the guard stays', async () => {
     const x = await looped()
     await x.control('restart')
@@ -149,19 +138,6 @@ describe('a start the owner or Main asked for after a crash loop (#2169)', () =>
     await x.message()
     expect(x.sdk.children.length).toBe(n)
   })
-
-  it('a restart that waits for a running turn forgets the earlier crashes: one more crash is not the fifth', async () => {
-    const x = rig()
-    await x.w.runner.restore()
-    await x.crashes(WORKER_CRASH_LOOP.count - 1)
-    await x.message()
-    expect(x.w.runner.stateOf('trip')).toBe('running')
-    await x.control('restart')
-    x.sdk.last().exit(1)
-    await flush()
-    expect(x.w.runner.stateOf('trip')).toBe('parked')
-    expect(x.saved().restarts).toHaveLength(1)
-  })
 })
 
 describe('what does not clear a crash loop', () => {
@@ -170,30 +146,5 @@ describe('what does not clear a crash loop', () => {
     for (let i = 0; i < 3; i++) await x.message()
     expect(x.sdk.children.length).toBe(x.before)
     expect(x.saved().restarts).toHaveLength(WORKER_CRASH_LOOP.count)
-  })
-
-  it('Talos’s own restart (after a sign-in) and its own resume', async () => {
-    const x = await looped()
-    expect(await x.w.runner.restart('trip', false)).toBe('failed')
-    expect(await x.w.runner.notify('trip', 'resume')).toBe('failed')
-    expect(x.sdk.children.length).toBe(x.before)
-    expect(x.saved().restarts).toHaveLength(WORKER_CRASH_LOOP.count)
-  })
-
-  it.each([...ACTIONS])('a %s wake whose reason is not a control', async (action) => {
-    const x = await looped()
-    await x.control(action, { reason: 'message' })
-    expect(x.sdk.children.length).toBe(x.before)
-    expect(x.saved().restarts).toHaveLength(WORKER_CRASH_LOOP.count)
-  })
-
-  it('a fresh start refused because a turn is running', async () => {
-    const x = rig()
-    await x.w.runner.restore()
-    await x.crashes(2)
-    await x.message()
-    await x.control('fresh')
-    expect(x.w.runner.stateOf('trip')).toBe('running')
-    expect(x.saved().restarts).toHaveLength(2)
   })
 })

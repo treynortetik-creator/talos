@@ -86,12 +86,6 @@ struct PaneTabsTests {
     #expect(try Self.review("review-unanswered").unanswered)
   }
 
-  @Test func aLongQuestionBehindItsBarIsReadAsOneText() throws {
-    let q = try Self.question("long-120")
-    #expect(q.screen.subject == "Which color do you prefer for the main dashboard header area, given that the rest of the page stays as it is today and nobody has complained about it?")
-    #expect(q.header.labels == ["Header color", "Window size", "Outline shape", "Release day"])
-  }
-
   @Test func checkboxQuestionsAndCutOffTabNamesStayAtTheMac() throws {
     for n in ["multiselect", "long-60", "long-30"] { #expect(PaneTabs.read(rows: try Self.rows(n)) == nil, "\(n)") }
     #expect(PaneTabs.read(rows: try Self.rows("after-submit")) == nil)

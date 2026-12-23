@@ -11,6 +11,7 @@ import {
   DISPLAY_LIMITS,
   type JobMetaT,
   metaForDisplay,
+  runsInSession,
   SCHEDULE_CARD_SCHEMA,
   type ScheduleCardPayloadT,
   type ScheduleChangeT,
@@ -29,6 +30,8 @@ import {
   DETAILS_JSON_BYTES_MAX,
   detailFields,
   GUARD_CUT_NOTE,
+  GUARD_MAYBE_CUT_NOTE,
+  leftRules,
   PROMPT_CUT_NOTE,
   TOOL_CUT_LINE,
   TOOL_DIFF_MAX,
@@ -36,8 +39,11 @@ import {
   toolsCanAct,
   toolWord,
 } from './schedules-card-details.ts'
-import { lineDiff } from './schedules-diff.ts'
+import { beforeUpToCut, lineDiff } from './schedules-diff.ts'
+import { type JobTriggers, runsWithTriggers, triggerLines } from './schedules-triggers.ts'
 import { clipUnits } from './untrusted.ts'
+
+export { baseCuts }
 
 export const SCHEDULE_CARD_BODY_MAX_BYTES = 16 * 1024
 export const SCHEDULE_CARD_TRUNCATED = '… full text below'
@@ -56,6 +62,10 @@ export type ScheduleCardBase = {
   guard: string | null
   /** Chronos cut the prompt at 64 KiB before it reached the card: the end is not shown (#1763). */
   prompt_truncated?: boolean
+  /** Whether Chronos cut the guard at 16 KiB; absent when it did not say (#2140). */
+  guard_truncated?: boolean | undefined
+  /** The job's event triggers as the scheduler reads them (#2395). Absent: none, or a Chronos that sends only `triggers_count`. */
+  triggers?: readonly unknown[]
 }
 
 /**
@@ -75,21 +85,14 @@ export type ScheduleApproved = {
    * the card then says the approved tools are unknown, never "unchanged". Ignored when `fields` is present.
    */
   tools?: { permissions: ScheduleT['permissions']; allowed_tools: string[] }
+  /** How many event triggers the approved job had (#2439). Absent: none, or an approval from before Chronos kept the number. */
+  triggers_count?: number
 }
 
 /** Thrown when the card would show one version and bind another (F4). The bridge re-reads and retries; never mints. */
 export class ScheduleCardBindingError extends Error {}
 
 const ADOPT_FIELDS = ['kind', 'runner', 'permissions', 'allowed_tools', 'model'] as const
-
-/**
- * Does this job run in a Claude session? Only a session-runner job with its permissions not restricted: a restricted job is
- * always headless (read-only, no session), whatever its runner says. The one rule behind "own session" everywhere: which jobs a
- * thread session may touch, which runs the router hands it, what its card says, and what the app shows.
- */
-export function runsInSession(j: { runner: string; permissions: string }): boolean {
-  return j.runner === 'session' && j.permissions !== 'restricted'
-}
 
 /**
  * The "Proposed by" line. An adopt is the owner's tap on an outside change, not something typed into the form, so it says where
@@ -597,7 +600,10 @@ const FIELD_LABEL = { kind: 'Kind', runner: 'Runs', permissions: 'As', allowed_t
 /** The notes for a prompt or guard that reached the card cut (#1763). */
 function cutNotes(base: ScheduleCardBase | null, o: { prompt: boolean; guard: boolean }): string[] {
   const c = baseCuts(base)
-  return [...(o.guard && c.guard ? [GUARD_CUT_NOTE] : []), ...(o.prompt && c.prompt ? [PROMPT_CUT_NOTE] : [])]
+  return [
+    ...(o.guard && c.guard ? [base?.guard_truncated ? GUARD_CUT_NOTE : GUARD_MAYBE_CUT_NOTE] : []),
+    ...(o.prompt && c.prompt ? [PROMPT_CUT_NOTE] : []),
+  ]
 }
 
 /**
@@ -624,8 +630,62 @@ function toolsPointerLine(
   return `Tools on disk now: ${toolWord(eff.allowed_tools.length)}${acting.length ? `; some can do more than read (run commands, change files or use connected services): ${list}` : ''}${more ? '' : ' (full list below)'}`
 }
 
-function guardAndJob(guard: string | null, prompt: string): string {
-  return guard ? `--- standing rules (guard) ---\n${guard}\n--- job ---\n${prompt}` : prompt
+/**
+ * The approved rules against the ones on disk. When those were cut, the approved ones are compared only as far as they reach, so
+ * rules past the cut are not shown as removed; the approved rules that leaves out are in `left`, null when there are none (#2140).
+ */
+function guardChanges(approved: string | null, base: ScheduleCardBase) {
+  const now = base.guard ?? ''
+  if (!baseCuts(base).guard) return { diff: lineDiff(approved ?? '', now), left: null }
+  const { text, left } = beforeUpToCut(approved ?? '', now)
+  return { diff: lineDiff(text, now), left: leftRules(left) }
+}
+
+/** The review card's standing-rules part; null when there is nothing to say. */
+function guardPart(approved: string | null, base: ScheduleCardBase): string | null {
+  const { diff, left } = guardChanges(approved, base)
+  if (!baseCuts(base).guard) return diff ? `Standing rules:\n${diff}` : null
+  // the rules left out come ahead of the diff: the new text can fill the body, and a removed rule must not fall below the cap
+  return [`Standing rules (first 16 KiB):${diff ? '' : ' as approved.'}`, left?.short, diff].filter(Boolean).join('\n')
+}
+
+const triggersOf = (base: ScheduleCardBase | null): JobTriggers => ({
+  list: base?.triggers,
+  count: base?.schedule.triggers_count ?? 0,
+})
+
+function guardAndJob(guard: string | null, prompt: string, guardCut = false): string {
+  return guard
+    ? `--- standing rules (guard${guardCut ? ', first 16 KiB' : ''}) ---\n${guard}\n--- job ---\n${prompt}`
+    : prompt
+}
+
+const NOTHING_STARTS_IT = 'nothing starts it by itself'
+
+/**
+ * What an adopt says when the approved job had event triggers and the one on disk has none (#2439); null otherwise. Without it, a job
+ * that lost its last trigger reads like one that never had any. Said as "no longer starts on events" only of a job an event could
+ * start. A job that runs a command, or only in the live session, is not started by an event as it is now; the job on disk may have been
+ * something else when it was approved, so the line makes no claim about the past: it says what the approved version had, that this one
+ * has none, and that as it is now an event could not start it.
+ */
+export function lastTriggerRemovedLine(
+  now: Pick<ScheduleT, 'triggers_count' | 'when' | 'kind' | 'runner'>,
+  approved: { triggers_count?: number } | null,
+): string | null {
+  const had = approved?.triggers_count ?? 0
+  if (had === 0 || now.triggers_count > 0) return null
+  const was = `the approved version had ${had} event trigger${had === 1 ? '' : 's'} (file, mail, GitHub or webhook), and this one has none`
+  const never = eventsNeverStart(now)
+  if (never) return `Event triggers removed: ${was}. As it is now, an event could not start it either (${never}).`
+  const line = `This job no longer starts on events: ${was}.`
+  return now.when.type === 'events' ? `${line} It has no clock schedule either, so ${NOTHING_STARTS_IT}.` : line
+}
+
+/** Why an event cannot start this job, or null when one can. */
+function eventsNeverStart(job: Pick<ScheduleT, 'kind' | 'runner'>): string | null {
+  if (job.kind === 'command') return "it runs a command, and Chronos doesn't start one from an event"
+  return job.runner === 'session' ? 'it runs only in your live session' : null
 }
 
 function body(
@@ -682,14 +742,18 @@ function body(
       const settings = ADOPT_FIELDS.filter((k) => k !== 'allowed_tools') // the As row shows permissions and tools
       const now = settings.map((k) => `${FIELD_LABEL[k]}: ${fieldWords(k, cur, full)}`)
       if (toolListCut(cur) && approved?.tools === undefined) now.push(TOOL_CUT_LINE) // (the approved-tools diff says it itself)
+      const triggers = triggerLines(triggersOf(base), cur.runner, cur.kind)
+      now.push(...triggers)
       const tl = timesLine(change, base)
       if (tl) now.push(tl)
       const meta = metaSection(change, base, approved)
       if (meta) now.push('', meta)
       if (cur.kind === 'command') now.push(COMMAND_LINE)
       if (!approved)
-        return `Never approved. This is what's on disk now, and what approving makes runnable:\n\n${now.join('\n')}\n\n${[...cutNotes(base, { prompt: true, guard: true }), guardAndJob(base.guard, base.prompt)].join('\n\n')}`
+        return `Never approved. This is what's on disk now, and what approving makes runnable:\n\n${now.join('\n')}\n\n${[...cutNotes(base, { prompt: true, guard: true }), guardAndJob(base.guard, base.prompt, baseCuts(base).guard)].join('\n\n')}`
       const parts: string[] = ['Changed outside the app. Approved → what is on disk now.']
+      const removed = lastTriggerRemovedLine(cur, approved)
+      if (removed) parts.push(removed)
       if (approved.fields) {
         const was = { ...cur, ...approved.fields } as ScheduleT
         const moved = settings
@@ -703,7 +767,8 @@ function body(
           moved.push('Command: changed at the Mac (not shown here; review it at the Mac first)')
         parts.push(moved.length ? `Settings:\n${moved.join('\n')}` : 'Settings: unchanged')
         if (toolListCut(cur)) parts.push(TOOL_CUT_LINE)
-        // times and meta are in content_hash too, and the scheduler records no approved copy of them: show what is on disk
+        // triggers, times and meta are approved too, and the scheduler records no approved copy of them: show what is on disk
+        if (triggers.length) parts.push(triggers.join('\n'))
         if (tl) parts.push(tl)
         if (meta) parts.push(meta)
       } else if (approved.tools) {
@@ -712,6 +777,7 @@ function body(
         const rest = settings
           .filter((k) => k !== 'permissions')
           .map((k) => `${FIELD_LABEL[k]}: ${fieldWords(k, cur, full)}`)
+        rest.push(...triggers)
         if (tl) rest.push(tl)
         if (cur.kind === 'command') rest.push(COMMAND_LINE)
         parts.push(
@@ -728,8 +794,8 @@ function body(
       const pointer = full ? null : toolsPointerLine(change, approved, base)
       if (pointer) parts.push(pointer)
       const text: string[] = cutNotes(base, { prompt: true, guard: true })
-      const g = lineDiff(approved.guard ?? '', base.guard ?? '')
-      if (g) text.push(`Standing rules:\n${g}`)
+      const g = guardPart(approved.guard, base)
+      if (g) text.push(g)
       if (cur.kind !== 'command') {
         const p = lineDiff(approved.prompt, base.prompt)
         text.push(p ? `Prompt:\n${p}` : 'Prompt: unchanged')
@@ -798,24 +864,37 @@ export function composeScheduleCard(
     own_risk: ownRisk,
   }
   const session = opts.sessionName
+  const runs = runsWithTriggers(
+    preview.when_text,
+    whenOf(change, opts.base),
+    triggersOf(opts.base),
+    eff.runner,
+    opts.base?.schedule.kind,
+  )
   const destination = session
     ? [
         // the claim is only made for a job that runs in a session; any other runner says what it really is
         { label: 'Runs in', value: runsInSession(eff) ? SESSION_RUNS_IN : runnerWords(eff.runner) },
-        { label: 'When', value: preview.when_text },
+        { label: 'When', value: runs },
         { label: 'Does', value: doesLine(change, opts.base) },
         { label: 'As', value: permissionWords(eff.permissions, eff.allowed_tools) },
         { label: 'Posts to', value: clipUnits(opts.threadName(eff.thread_id), 500) },
         { label: 'Proposed by', value: clipUnits(`${session}'s session`, 500) },
       ]
     : [
-        { label: 'Runs', value: preview.when_text },
+        { label: 'Runs', value: runs },
         { label: 'Next', value: preview.next_runs[0] ?? 'Not scheduled' },
         { label: 'As', value: permissionWords(eff.permissions, eff.allowed_tools) },
         { label: 'Where', value: runnerWords(eff.runner) },
         { label: 'Posts to', value: clipUnits(opts.threadName(eff.thread_id), 500) },
         { label: 'Proposed by', value: proposedByWords(change.op, opts) },
       ]
+  // the scheduler still words such a job "On events only", and no event is left
+  const disk = change.op === 'adopt' ? opts.base?.schedule : undefined
+  if (disk?.when.type === 'events' && !eventsNeverStart(disk) && lastTriggerRemovedLine(disk, approved))
+    for (const d of destination)
+      if (d.label === 'Runs' || d.label === 'When')
+        d.value = `${preview.when_text}, but it has no event triggers: ${NOTHING_STARTS_IT}`
   const fullBody = body(change, preview, approved, opts, true)
   const shownBody = body(change, preview, approved, opts, false)
   // F8: when the body is cut, the full new text still travels in the bound card (a read-only field = "Details")
@@ -874,15 +953,29 @@ export function composeScheduleCard(
       MAX_FRAME_BYTES - FRAME_MARGIN_BYTES - otherBytes - newPromptBytes,
     ),
   )
+  const guard =
+    change.op === 'adopt' && approved && opts.base ? guardChanges(approved.guard, opts.base) : { diff: '', left: null }
+  const guardBounded = guard.left?.bounded === true
   // whenever the shown body left something out (a bounded tool row or a cut), the whole text is in read-only Details fields
   const { fields: details, cutParts } =
-    shownBody !== fullBody || cut || (change.op === 'adopt' && opts.base !== null && toolListCut(opts.base.schedule))
+    shownBody !== fullBody ||
+    cut ||
+    guardBounded ||
+    (change.op === 'adopt' && opts.base !== null && toolListCut(opts.base.schedule))
       ? detailFields(change, approved, opts, cut, {
           words: permissionWords,
           diff: lineDiff,
+          // a body that is not cut has the whole diff already. Else what is on disk now comes first: if the field cannot hold it
+          // all, the end of the approved rules is what is cut
+          guardText: [cut ? guard.diff : '', guard.left?.whole].filter(Boolean).join('\n\n'),
+          guardBounded,
           toolsBounded: shownBody !== fullBody,
           toolsPointer: toolsPointerLine(change, approved, opts.base) !== null,
           metaText: metaSection(change, opts.base, approved),
+          triggersText:
+            change.op === 'adopt'
+              ? triggerLines(triggersOf(opts.base), eff.runner, opts.base?.schedule.kind).join('\n')
+              : '',
           budget: { bytes: budgetBytes, slots: 12 - newPromptFields.length },
         })
       : { fields: [], cutParts: [] }

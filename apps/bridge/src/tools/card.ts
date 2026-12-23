@@ -15,6 +15,7 @@ import {
 } from '@talos-app/protocol'
 import { allowWithoutCard, alwaysAllowedNow } from '../always-allow.ts'
 import { cliFields, isHighRiskCommand, isReservedField, parseCliArg } from '../card-cli.ts'
+import { closeReplaced, refuseCardLater, sendCard } from '../card-replace.ts'
 import { touchThread } from '../context.ts'
 import { cardCreateFrame, cardUpdateFrame } from '../frames-out.ts'
 import { CARD_EXPIRY_S, MAX_PENDING_CARDS } from '../heartbeat/cards.ts'
@@ -316,34 +317,26 @@ export const card: ToolRecord = {
       ctx.ledger.create(c)
       let r: DurableResult
       try {
-        r = await ctx.transport.sendDurable(createFrame)
+        r = await sendCard(ctx, createFrame, replacesPending ? c.supersedes : undefined)
       } catch (e) {
-        if (e instanceof RelayRejectedError) {
-          ctx.ledger.expire(c.id) // the relay will never show this card; do not leave a pending row with a timer
-          ctx.expiry?.cancel(c.id)
-        }
+        // the relay will never show this card; do not leave a pending row with a timer
+        if (e instanceof RelayRejectedError) refuseCardLater(ctx, c.id)
         throw e
       }
       // The owner can decide the old card while the send waits. The ledger has then retired this one (CardLedger.resolve).
       const decided = c.supersedes ? ctx.ledger.decidedReplacement(c.id) : undefined
+      // From here on the card is accepted for delivery. A store that cannot be written is logged and tried again, never a tool
+      // error: that would make the agent post the same card twice.
+      if (replacesPending) closeReplaced(ctx, c.id, c.supersedes as string)
       if (decided && ctx.ledger.get(c.id)?.state === 'superseded') {
-        withdraw(c.id)
         throw new ToolError(
           `supersedes failed: the owner already decided card ${decided.id} (${decided.resolution?.action}) while its replacement was being sent. The replacement ${c.id} was withdrawn; follow the decision on ${decided.id}`,
         )
       }
-      // The old card is already superseded here when the owner decided this one first: the app is still to be told
-      if (
-        c.supersedes &&
-        (ctx.ledger.supersede(c.supersedes) ||
-          (replacesPending && ctx.ledger.get(c.supersedes)?.state === 'superseded'))
-      )
-        withdraw(c.supersedes)
       ctx.expiry?.sync()
       try {
         ctx.seen.answered(threadId, answeredIds)
       } catch (e) {
-        // The card is already accepted for delivery. A tool error here could make the agent send it again.
         ctx.log.warn('card answer receipt not saved', { error: (e as Error).message })
       }
       const tail = r.state === 'acked' ? '' : ' (relay unreachable; queued)'

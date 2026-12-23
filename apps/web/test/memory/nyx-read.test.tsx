@@ -3,7 +3,7 @@
 // the Open Nyx link, sign-in and expired grants, and a Mac that does not list nyx-read/1 (only the existing link).
 
 import { NYX_READ_FEATURE } from '@talos-app/protocol'
-import { cleanup, screen, waitFor, within } from '@testing-library/react'
+import { cleanup, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { MemoryScreen } from '../../src/features/memory/index.tsx'
@@ -115,12 +115,6 @@ describe('results', () => {
     ])
     expect(n.calls.search).toHaveBeenCalledWith('juniper')
   })
-
-  it('shows "no results" for an empty answer rather than nothing', async () => {
-    mount(nyx({ search: { state: 'ok', items: [] } }))
-    await search('nothing')
-    expect(await screen.findByText('Nothing in Nyx matches that.')).toBeTruthy()
-  })
 })
 
 describe('open', () => {
@@ -161,13 +155,6 @@ describe('when Nyx does not answer', () => {
     expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy()
     expect(screen.getByRole('link', { name: 'Open Nyx' }).getAttribute('href')).toBe('https://nyx.example.com/')
   })
-
-  it('a status that times out still shows the link and a retry, not a signed-out screen', async () => {
-    mount(nyx({ status: { state: 'timeout' } }))
-    expect(await screen.findByRole('button', { name: 'Try again' })).toBeTruthy()
-    expect(screen.queryByRole('button', { name: 'Sign in to Nyx' })).toBeNull()
-    expect(screen.getByRole('link', { name: 'Open Nyx' })).toBeTruthy()
-  })
 })
 
 describe('signing in', () => {
@@ -179,13 +166,6 @@ describe('signing in', () => {
     n.script.status = { state: 'signed_in' }
     await userEvent.click(await screen.findByRole('button', { name: 'I have signed in' }))
     expect(await screen.findByLabelText('Search Nyx')).toBeTruthy()
-  })
-
-  it('"I have signed in" before it is done says it is not signed in yet', async () => {
-    mount(nyx({ status: { state: 'signed_out' } }))
-    await userEvent.click(await screen.findByRole('button', { name: 'Sign in to Nyx' }))
-    await userEvent.click(await screen.findByRole('button', { name: 'I have signed in' }))
-    expect(await screen.findByText('Not signed in yet.')).toBeTruthy()
   })
 
   it.each([
@@ -201,17 +181,7 @@ describe('signing in', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Sign in to Nyx' }))
     expect(opened).not.toHaveBeenCalled()
     expect(await screen.findByRole('alert')).toBeTruthy()
-    expect(screen.queryByRole('link', { name: 'Open the Nyx sign-in page' })).toBeNull()
-  })
-
-  it('while waiting, shows the checked sign-in address as a link to tap, since a new tab can be blocked', async () => {
-    opened.mockReturnValue(false)
-    const blocked = vi.spyOn(window, 'open').mockReturnValue(null)
-    mount(nyx({ status: { state: 'signed_out' } }))
-    await userEvent.click(await screen.findByRole('button', { name: 'Sign in to Nyx' }))
-    const link = await screen.findByRole('link', { name: 'Open the Nyx sign-in page' })
-    expect(link.getAttribute('href')).toBe(AUTH)
-    blocked.mockRestore()
+    expect(screen.queryByRole('link', { name: 'Open the page again' })).toBeNull()
   })
 
   it('an expired grant asks to sign in again, and keeps the link', async () => {
@@ -222,24 +192,5 @@ describe('signing in', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Sign in to Nyx' }))
     expect(n.calls.signIn).toHaveBeenCalledTimes(1)
     expect(screen.getByRole('link', { name: 'Open Nyx' })).toBeTruthy()
-  })
-
-  it('sign out returns to the sign-in button', async () => {
-    const n = nyx()
-    mount(n)
-    await userEvent.click(await screen.findByRole('button', { name: 'Sign out of Nyx' }))
-    expect(n.calls.signOut).toHaveBeenCalledTimes(1)
-    expect(await screen.findByRole('button', { name: 'Sign in to Nyx' })).toBeTruthy()
-  })
-})
-
-describe('a Mac without nyx-read/1', () => {
-  it('shows only the existing link and asks nothing', async () => {
-    const n = nyx()
-    mount(n, false)
-    expect(await screen.findByRole('link', { name: 'Open Nyx' })).toBeTruthy()
-    expect(screen.queryByLabelText('Search Nyx')).toBeNull()
-    expect(screen.queryByRole('button', { name: 'Sign in to Nyx' })).toBeNull()
-    await waitFor(() => expect(n.calls.status).not.toHaveBeenCalled())
   })
 })

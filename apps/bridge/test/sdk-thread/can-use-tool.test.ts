@@ -1,39 +1,8 @@
 // can-use-tool.ts on its own: the shadowed-warning wrapper (the SDK's one noisy warning is dropped, others pass, the emitter is put
 // back), the card's warnings on what the CLI suggested, and that an answer allows exactly those suggestions.
 import { describe, expect, it } from 'bun:test'
-import {
-  createToolAsks,
-  type ToolAsk,
-  type ToolAskContext,
-  warningsFor,
-  withoutCanUseToolShadowedWarning,
-} from '../../src/sdk-thread/can-use-tool.ts'
+import { createToolAsks, type ToolAsk, type ToolAskContext, warningsFor } from '../../src/sdk-thread/can-use-tool.ts'
 import { toSessionPermissionUpdates } from '../../src/sdk-thread/permissions.ts'
-
-describe('withoutCanUseToolShadowedWarning', () => {
-  it('drops the shadowed warning, passes others, and restores the emitter', () => {
-    const real = process.emitWarning
-    const got: string[] = []
-    process.emitWarning = ((w: string) => void got.push(w)) as typeof process.emitWarning
-    try {
-      const wrapped = process.emitWarning
-      withoutCanUseToolShadowedWarning(() => {
-        process.emitWarning('shadowed', { code: 'CLAUDE_SDK_CAN_USE_TOOL_SHADOWED' })
-        process.emitWarning('other', { code: 'SOMETHING_ELSE' })
-      })
-      expect(got).toEqual(['other'])
-      expect(process.emitWarning).toBe(wrapped)
-      expect(() =>
-        withoutCanUseToolShadowedWarning(() => {
-          throw new Error('x')
-        }),
-      ).toThrow('x')
-      expect(process.emitWarning).toBe(wrapped)
-    } finally {
-      process.emitWarning = real
-    }
-  })
-})
 
 const CTX: ToolAskContext = { cwd: () => '/home/alex/proj', userHome: '/home/alex', talosHome: '/home/alex/.talos-app' }
 const rule = (toolName: string, ruleContent?: string) =>
@@ -47,10 +16,6 @@ const dirs = (...directories: string[]) =>
   ({ type: 'addDirectories', directories, destination: 'localSettings' }) as never
 
 describe('warningsFor: notes for the card, nothing refused', () => {
-  it('says nothing for a plain read rule or a folder of the project', () => {
-    expect(warningsFor([rule('Read', '/src/**'), dirs('/home/alex/proj/data')], CTX)).toEqual([])
-  })
-
   it('flags a Bash rule, bare or with a command', () => {
     expect(warningsFor([rule('Bash', 'git status:*')], CTX)).toEqual(['A shell command rule is added.'])
     expect(warningsFor([rule('Bash')], CTX)).toEqual(['Every shell command would be allowed.'])

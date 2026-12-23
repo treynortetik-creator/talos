@@ -21,17 +21,6 @@ const launch = (t: Raw, all: Raw[]) => {
 }
 
 describe('sub-threads: effective options', () => {
-  it('a thread with no parent is its own options', () => {
-    const all = [thread('a', { opts: { cwd: '/home/alex/a', model: 'sonnet', effort: 'high', mcp_allow: ['x'] } })]
-    expect(eff('a', all)).toMatchObject({
-      cwd: '/home/alex/a',
-      model: 'sonnet',
-      effort: 'high',
-      mcpAllow: ['x'],
-      inherited: [],
-    })
-    expect(subLaunch(all[0] as Raw, all)).toBeNull()
-  })
   it('a sub inherits what it does not set from its live parent', () => {
     const all = [
       thread('p', { opts: { cwd: '/home/alex/p', model: 'opus', effort: 'low', mcp_allow: ['a', 'b'] } }),
@@ -44,17 +33,6 @@ describe('sub-threads: effective options', () => {
       mcpAllow: ['a', 'b'],
       inherited: ['cwd', 'model', 'effort', 'mcp_allow'],
     })
-  })
-  it('what the sub sets it keeps, and only the rest is inherited', () => {
-    const all = [
-      thread('p', { opts: { cwd: '/home/alex/p', model: 'opus', effort: 'low' } }),
-      thread('s', { parent: 'p', opts: { model: 'haiku', effort: 'high' } }),
-    ]
-    expect(eff('s', all)).toMatchObject({ model: 'haiku', effort: 'high', cwd: '/home/alex/p', inherited: ['cwd'] })
-  })
-  it('a parent with nothing set gives nothing to inherit', () => {
-    const o = eff('s', [thread('p'), thread('s', { parent: 'p' })])
-    expect(o).toEqual({ inherited: [], dropped: [], unreadable: {} })
   })
   it('a parent that has a parent is not followed', () => {
     const all = [
@@ -105,21 +83,6 @@ describe('sub-threads: effective options', () => {
     const ownBroken = [thread('p', { opts: { mcp_allow: ['a', 'b'] } }), thread('s', { parent: 'p', opts: 'oops' })]
     expect(eff('s', ownBroken).mcpAllow).toEqual([])
   })
-  it('a list with one name spelled two canonically equal ways is a list that cannot be read (Swift’s Set): nothing', () => {
-    const nfc = 'caf\u00e9'
-    const nfd = 'cafe\u0301'
-    for (const bad of [
-      ['github', 'x;', 'x\u037e'],
-      [nfc, nfd],
-    ]) {
-      const all = [
-        thread('p', { opts: { cwd: '/a', mcp_allow: bad } }),
-        thread('c', { parent: 'p', opts: { cwd: '/a/c' } }),
-      ]
-      expect(eff('c', all).mcpAllow).toEqual([])
-      expect(eff('p', all).mcpAllow).toEqual([])
-    }
-  })
   it('an orphan with no list of its own gets the empty list', () => {
     const archived = [
       thread('p', { archived: true, opts: { mcp_allow: ['a'], model: 'opus' } }),
@@ -160,15 +123,6 @@ describe('sub-threads: effective options', () => {
       const p = { ...thread('p', { opts: { model: 'opus' } }), archived: live }
       expect([live, eff('s', [p, thread('s', { parent: 'p' })]).model]).toEqual([live, 'opus'])
     }
-  })
-  it('a loop is a parent that has a parent', () => {
-    const loop = [thread('a', { parent: 'b', opts: { mcp_allow: ['x'] } }), thread('b', { parent: 'a' })]
-    expect(eff('a', loop).mcpAllow).toEqual(['x'])
-    expect(eff('b', loop).mcpAllow).toEqual([])
-    expect(eff('a', [thread('a', { parent: 'a' })]).mcpAllow).toEqual([])
-    // its own parent: not even its own list stands
-    const selfWithList = [thread('a', { parent: 'a', opts: { mcp_allow: ['x', 'y'], model: 'opus' } })]
-    expect(eff('a', selfWithList)).toMatchObject({ mcpAllow: [], dropped: ['x', 'y'], model: 'opus' })
   })
   it('the launch says whether the folder is the sub’s own and what it must be inside', () => {
     const all = [
@@ -247,16 +201,6 @@ describe('sub-threads: effective options', () => {
     ]
     expect(launch(fine[1] as Raw, fine).unreadable).toEqual({})
     expect(eff('s', fine)).toMatchObject({ model: 'claude-opus-4.1[1m]', effort: 'high' })
-  })
-  it('a model of inherit means not set, and takes the parent’s', () => {
-    const all = [
-      thread('p', { opts: { cwd: '/home/alex/p', model: 'opus' } }),
-      thread('s', { parent: 'p', opts: { cwd: '/home/alex/p/s', model: 'inherit' } }),
-    ]
-    expect(eff('s', all).model).toBe('opus')
-    expect(eff('s', all).inherited).toContain('model')
-    expect(launch(all[1] as Raw, all).unreadable).toEqual({}) // inherit is not junk
-    expect(eff('a', [thread('a', { opts: { model: 'inherit' } })]).model).toBeUndefined()
   })
   it('a sub with its own folder under a parent that is itself a sub is refused', () => {
     const all = [

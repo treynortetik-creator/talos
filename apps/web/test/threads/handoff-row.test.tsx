@@ -77,12 +77,4 @@ describe('hand-off rows', () => {
     expect(screen.getByTestId('handoff-label').textContent).toBe('Talos → Trip lead: TASK')
     expect(screen.getByTestId('handoff-body').textContent).toContain('Trip lead → Talos: RESULT')
   })
-
-  it('a body that mentions a security check does not get the worried mascot, a plain bridge notice does', () => {
-    const hand = mount(row({ text: 'A message failed its security check.' }))
-    const without = hand.container.querySelectorAll('svg, img, canvas').length
-    cleanup()
-    const plain = mount(row({ text: 'A message failed its security check.', handoff: undefined }))
-    expect(plain.container.querySelectorAll('svg, img, canvas').length).toBeGreaterThan(without)
-  })
 })

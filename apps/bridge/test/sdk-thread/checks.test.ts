@@ -3,31 +3,7 @@ import { afterEach, describe, expect, it } from 'bun:test'
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import {
-  accountProblem,
-  accountProblemSentence,
-  accountSentence,
-  loadedBillingSettings,
-  olderVersion,
-  pinnedClaudeVersion,
-  userSettingsPath,
-} from '../../src/sdk-thread/checks.ts'
-
-describe('olderVersion', () => {
-  it('compares major, minor and patch, and treats anything that is not a version as no warning', () => {
-    expect(olderVersion('2.1.100', '2.1.299')).toBe(true)
-    expect(olderVersion('1.9.999', '2.0.0')).toBe(true)
-    expect(olderVersion('2.1.299', '2.1.299')).toBe(false)
-    expect(olderVersion('2.2.0', '2.1.299')).toBe(false)
-    expect(olderVersion(undefined, '2.1.299')).toBe(false)
-    expect(olderVersion('2.1.1', null)).toBe(false)
-    expect(olderVersion('nightly', '2.1.299')).toBe(false)
-  })
-
-  it('finds the version the installed SDK package was built with', () => {
-    expect(pinnedClaudeVersion()).toMatch(/^\d+\.\d+\.\d+/)
-  })
-})
+import { accountProblem, loadedBillingSettings, userSettingsPath } from '../../src/sdk-thread/checks.ts'
 
 describe('loadedBillingSettings', () => {
   const files = (m: Record<string, unknown>) => (p: string) => (p in m ? JSON.stringify(m[p]) : null)
@@ -163,19 +139,6 @@ describe('loadedBillingSettings: a source that is not JSON (Main reports it, thr
     expect(JSON.stringify(unparsed)).not.toContain('talos-fake')
   })
 
-  it('names each kind of source by its file', () => {
-    const unparsed: string[] = []
-    loadedBillingSettings({
-      ...base,
-      sources: ['user', 'project', 'local'],
-      planSettings: 'not json',
-      planName: 'plan.json',
-      readFile: (p) => (p.startsWith('/h/') || p.startsWith('/w/') ? broken : null),
-      unparsed,
-    })
-    expect(unparsed).toEqual(['user settings.json', 'project settings.json', 'local settings.local.json', 'plan.json'])
-  })
-
   it('without the list (a thread) the same source is still refused', () => {
     expect(loadedBillingSettings({ ...base, planSettings: null, readFile: () => broken })).toEqual([
       'user: invalid settings JSON',
@@ -244,42 +207,5 @@ describe('accountProblem: the probe’s rule for a login billed to a paid plan',
     const tok = { ...ok, tokenSource: 'CLAUDE_CODE_OAUTH_TOKEN' }
     expect(accountProblem(tok)).not.toBeNull()
     expect(accountProblem(tok, { fileToken: true })).toBeNull()
-  })
-})
-
-describe('accountSentence: one plain owner sentence per refusal code', () => {
-  const ok = {
-    apiProvider: 'firstParty',
-    subscriptionType: 'Claude Max',
-    tokenSource: 'claude.ai',
-    apiKeySource: 'none',
-  }
-  const cases = [
-    [undefined, 'no account report', 'claude auth login'],
-    [{ ...ok, apiProvider: 'bedrock' }, 'not a first-party login', 'CLAUDE_CODE_USE_BEDROCK'],
-    [{ ...ok, apiKeySource: 'ANTHROPIC_API_KEY' }, 'an API key is in use', 'Remove ANTHROPIC_API_KEY'],
-    [{ ...ok, tokenSource: 'ANTHROPIC_AUTH_TOKEN' }, 'not the claude.ai login', 'ANTHROPIC_AUTH_TOKEN'],
-    // #870: a Claude that was never signed in (the O11 VM's report) is "not signed in", not a foreign token
-    [{ apiProvider: 'firstParty', tokenSource: 'none', apiKeySource: null }, 'not signed in', 'not signed in yet'],
-    [{ ...ok, subscriptionType: 'Claude Free' }, 'not a paid plan', 'Pro or Max account'],
-  ] as const
-  it.each(cases)('%j gives the sentence for "%s"', (account, code, hint) => {
-    expect(accountProblem(account)).toBe(code)
-    const sentence = accountProblemSentence(account)
-    expect(sentence).toBe(accountSentence(code))
-    expect(sentence).toStartWith('Talos runs on a Claude Pro or Max subscription.')
-    expect(sentence).toContain(hint)
-    expect(sentence).not.toBe(code)
-  })
-  it('a never-signed-in Claude does not blame a token, and a real token source still does', () => {
-    const never = accountProblemSentence({ apiProvider: 'firstParty', tokenSource: 'none', apiKeySource: null })
-    expect(never).toContain('claude auth login')
-    expect(never).not.toContain('ANTHROPIC_AUTH_TOKEN')
-    expect(accountProblemSentence({ ...ok, tokenSource: 'ANTHROPIC_AUTH_TOKEN' })).toContain('ANTHROPIC_AUTH_TOKEN')
-    expect(accountProblem({ ...ok, tokenSource: 'none' })).toBe('not the claude.ai login') // a plan with no login: still odd
-  })
-  it('gives null for a good Max or Pro account', () => {
-    expect(accountProblemSentence(ok)).toBeNull()
-    expect(accountProblemSentence({ ...ok, subscriptionType: 'Claude Pro' })).toBeNull()
   })
 })

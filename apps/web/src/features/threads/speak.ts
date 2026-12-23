@@ -26,6 +26,8 @@ export type SpeakView = {
   note?: string
   /** Why the audio is not playing although it is ready (the browser refused sound, or something else had the speaker). Cleared by the next tap. */
   hint?: string
+  /** The Mac has no voice: the row offers Settings > Voice instead of Try again, which could not help. */
+  noVoice?: true
 }
 
 export const speakKey = (messageId: string) => `speak:${messageId}`
@@ -42,6 +44,9 @@ export const READY_HINT = 'The audio is ready. Tap Listen to hear it.'
 export const REFUSED_HINT = 'Your browser blocked the sound. Tap Resume to hear it.'
 /** The lock screen title. Fixed on purpose: message text (code, tokens, untrusted content) never goes there. */
 export const NOW_PLAYING_TITLE = 'Message from Talos'
+
+/** The app's own words for `no_tts`: an older Mac's name a file and a variable, which nobody can act on from a phone. */
+export const NO_VOICE_TEXT = 'Your Mac has no voice yet.'
 
 const views = new Map<string, SpeakView>()
 const listeners = new Set<() => void>()
@@ -98,6 +103,11 @@ export function cancelSpeak(id: string): void {
   setView(id, v.note ? { status: 'idle', note: v.note } : IDLE)
 }
 
+/** The row went away or came back (he may have set a voice up meanwhile): it offers Listen again. Other failures stay as they are. */
+export function forgetNoVoice(id: string): void {
+  if (speakView(id).noVoice) setView(id, IDLE)
+}
+
 /**
  * True when the speaker belongs to someone else by the time the audio is ready: Drive
  * asked the player to step aside since the tap, another clip is playing right now, or he has left the screen he tapped on and the
@@ -143,6 +153,7 @@ function watchPlayer() {
         setView(id, {
           status: v.status,
           ...(v.message ? { message: v.message } : {}),
+          ...(v.noVoice ? { noVoice: v.noVoice } : {}),
           ...(v.note ? { note: v.note } : {}),
         })
     }
@@ -243,6 +254,10 @@ const toParts = (refs: AttachmentRefT[]): AudioPart[] =>
     ...(r.duration_ms ? { durationMs: r.duration_ms } : {}),
   }))
 
+/** Another message is being prepared (its Listen was tapped and nothing of it is there yet). */
+const otherLoading = (id: string): boolean =>
+  [...runs.keys()].some((other) => other !== id && speakView(other).status === 'loading')
+
 /** How long to wait before asking again: soon while pieces come in, or before the first sound of a tap; else the usual. */
 function nextAskMs(state: string, heard: boolean, tapAt: number): number {
   if (state === 'partial') return SPEAK_PARTIAL_POLL_MS
@@ -304,10 +319,16 @@ export function startSpeak(client: TalosClient, m: { id: string; thread_id: stri
       fresh = false
       if (a.state === 'failed') {
         runs.delete(m.id)
+        const noVoice = a.reason === 'no_tts'
+        const words = { message: noVoice ? NO_VOICE_TEXT : a.message, ...(noVoice ? { noVoice } : {}) }
         if (opened) {
           audioPlayer.endParts(key) // what was made plays to its end; the rest is not coming
-          setView(m.id, { status: 'failed', message: `${a.message} Only the start of the message was read.` })
-        } else setView(m.id, { status: 'failed', message: a.message })
+          setView(m.id, {
+            status: 'failed',
+            ...words,
+            message: `${words.message} Only the start of the message was read.`,
+          })
+        } else setView(m.id, { status: 'failed', ...words })
         return
       }
       const pieces = a.state === 'partial' ? a.parts : a.state === 'ready' ? a.parts : undefined
@@ -356,7 +377,17 @@ export function startSpeak(client: TalosClient, m: { id: string; thread_id: stri
           return
         }
         await sleep(nextAskMs(a.state, true, tapAt))
+        // The Mac takes a message nobody asks about as stopped and makes the wanted one first. So a paused clip is not asked
+        // about while another message is prepared; when that comes to nothing, the asking goes on where it was.
+        while (live() && audioPlayer.state().item?.key === key && !audioPlayer.active() && otherLoading(m.id)) {
+          await sleep(SPEAK_PARTIAL_POLL_MS)
+          deadline += SPEAK_PARTIAL_POLL_MS
+        }
         if (!live()) return
+        if (audioPlayer.state().item?.key !== key) {
+          runs.delete(m.id) // he put it away: not one more ask
+          return
+        }
         continue
       }
       if (a.state === 'ready') {

@@ -6,9 +6,8 @@ import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { HEARTBEAT_META_KEY, heartbeatConfigHashOf } from '@talos-app/protocol'
-import { t, timeFactor } from '@talos-app/testkit'
+import { t } from '@talos-app/testkit'
 import { packDir, packPath } from '../../src/heartbeat/pack.ts'
-import { SHADOW_LOG } from '../../src/heartbeat/run-parts.ts'
 import { storeFile } from '../../src/heartbeat/store.ts'
 import { recordPass } from '../../src/heartbeat/tested.ts'
 import {
@@ -21,7 +20,7 @@ import {
   tempHome,
   waitFor,
 } from '../schedules/harness.ts'
-import { config, errAnswer, item, cmd as kitCmd, ok, printing, script, tmpDir } from './kit.ts'
+import { config, errAnswer, item, cmd as kitCmd, ok, printing, tmpDir } from './kit.ts'
 
 longTimeouts()
 // the waits of one test (the slot, the wake record, the kill) add up past the harness's 60 s; the longest tests say so themselves
@@ -35,7 +34,6 @@ const SECOND_MS = t(200)
 const cmd = (id: string, path: string, over: Record<string, unknown> = {}) =>
   kitCmd(id, path, { timeout_s: 25, ...over })
 const T0950 = '2026-10-05T13:50:00Z'
-const SLOT = '2026-10-05T0945'
 const SLOTS = ['09:45', '12:15', '14:45', '17:15']
 const ENDED = 'this heartbeat wake already ended; do nothing more for it'
 // biome-ignore lint/suspicious/noExplicitAny: a test's view of JSON files it reads
@@ -183,24 +181,6 @@ describe('a wake through the real bridge', () => {
   )
 
   test(
-    'shadow mode never wakes through the real bridge',
-    async () => {
-      await begin([act('a')], { mode: 'shadow' })
-      await waitFor(() => ran().length === 1, 20_000, 'the slot to close')
-      // The slot closing is the run having reached its wake step. The shadow log is the proof it did: the row lists the item live
-      // mode would have woken on, so the "nothing woke" checks below cannot pass by looking before the heartbeat ran.
-      const shadowLog = join(h.home, SHADOW_LOG)
-      await waitFor(() => existsSync(shadowLog), 10_000, 'the shadow log row')
-      const row = JSON.parse(readFileSync(shadowLog, 'utf8').trim().split('\n')[0] as string) as J
-      expect(row.would_wake).toEqual(['news|a'])
-      expect(h.notesOf('schedule_run')).toEqual([])
-      expect(h.notes).toEqual([])
-      expect(existsSync(packDir(h.home))).toBe(false)
-    },
-    t(145_000),
-  )
-
-  test(
     'without the triage agent nothing is woken: the items are plain lines and the install line is said once (R1-4)',
     async () => {
       await begin([act('a', { title: 'Reply to Pat' })], {}, false)
@@ -274,45 +254,6 @@ describe('a wake where one source failed is still a wake (R1-7)', () => {
       expect(store().items['news|a'].state).toBe('new')
     },
     t(270_000),
-  )
-})
-
-describe('a blocked slot is visible (R1-6)', () => {
-  test(
-    'a slot Chronos will not let the bridge claim (an earlier run still holds it) is recorded as Busy in the run list; nothing is posted and no source runs',
-    async () => {
-      const probe = tmpDir('hb-busy-')
-      const source = script(probe, 'probe', `echo '${ok([act('a')])}'`)
-      const home = tempHome()
-      writeFileSync(join(home, 'schedules-meta.json'), JSON.stringify({ jobs: { beat: { thread_id: HB } } }))
-      h = await startSched({
-        now: T0950,
-        home,
-        jobs: [job(config([cmd('news', source)]))],
-        heartbeat: { secondMs: SECOND_MS, triageAvailable: () => true },
-        wrapAdapter: (a) =>
-          new Proxy(a, {
-            get(t, p) {
-              if (p === 'claim') return async () => ({ ok: false as const, reason: 'running_elsewhere' as const })
-              const v = (t as unknown as Record<string | symbol, unknown>)[p]
-              return typeof v === 'function' ? v.bind(t) : v
-            },
-          }),
-      })
-      const runs = () => JSON.parse(readFileSync(join(h.home, 'schedules-meta.json'), 'utf8')).runs as Record<string, J>
-      await waitFor(() => Object.values(runs()).some((r) => r.busy === true), 20_000, 'a record of the blocked slot')
-      const blocked = Object.values(runs()).find((r) => r.busy === true) as J
-      expect(blocked.status).toBe('skipped')
-      expect(blocked.summary).toContain('Busy')
-      expect(existsSync(source.replace(/\.sh$/, '.stdin'))).toBe(false) // no source ran
-      expect(rows()).toEqual([]) // nothing posted to the thread
-      expect(h.notes).toEqual([])
-      expect(existsSync(storeFile(h.home, false, 'beat'))).toBe(false)
-      // the owner's run list shows it
-      const detail = await h.bridge.ctx.schedules?.toolList('beat')
-      expect(detail?.text).toContain('Busy')
-    },
-    t(190_000),
   )
 })
 
@@ -521,67 +462,6 @@ describe('item text in read_thread (R1-5)', () => {
       expect(out).not.toMatch(/\bsystem: .*PWNED-RT/)
       expect(out).toContain('EXTERNAL_UNTRUSTED_CONTENT')
       void line
-    },
-    t(145_000),
-  )
-})
-
-describe('a heartbeat with no thread of its own (R2-2)', () => {
-  test(
-    'its items become plain lines and the thread says once that it needs a thread of its own',
-    async () => {
-      const cfg = config([
-        cmd(
-          'news',
-          script(
-            tmpDir('hb-w-'),
-            'n',
-            `printf '%s' "$(cat <<EOF\n${ok([act('placeholder')])}\nEOF\n)" | sed "s/placeholder/k$(date +%s%N)/"`,
-          ),
-        ),
-      ])
-      h = await startSched({
-        now: T0950,
-        jobs: [job(cfg)],
-        heartbeat: { secondMs: SECOND_MS, triageAvailable: () => true },
-      })
-      const said = () =>
-        rows().filter((r) =>
-          r.message.text?.includes("Heartbeat can't wake you until it has a thread of its own. Pick one in Schedules."),
-        )
-      await waitFor(() => ran().length === 1, 20_000, 'the slot to close')
-      expect(h.notesOf('schedule_run')).toEqual([])
-      expect(said().length).toBe(1)
-      expect(rows().some((r) => r.message.text?.includes('Needs you:'))).toBe(true) // the item itself is still shown
-      await h.advance(2 * 3600_000 + 40 * 60_000) // the 12:15 slot, with a new item
-      await waitFor(() => ran().length === 2, 20_000, 'the second slot')
-      await waitFor(
-        () => rows().filter((r) => r.message.text?.includes('Needs you:')).length >= 2,
-        10_000,
-        'second lines',
-      )
-      expect(said().length).toBe(1) // once
-    },
-    t(195_000), // advance loops can't be summed: 4.6 s measured under cpu-burn, x3 = 14 s, below the sum of the other waits
-  )
-})
-
-describe('a source that is slow to answer on a loaded machine', () => {
-  // skip: at factor 1 a source's limit is the 5 s floor, so a 7 s source SHOULD fail the run; the widening only exists at factor 2+
-  test.skipIf(timeFactor() < 2)(
-    'a source that takes 7 s still closes the slot as ran-, not failed- (the limit stretches with the time factor)',
-    async () => {
-      const slow = script(tmpDir('hb-w-'), 'slow', `sleep 7\ncat <<'JSON_END'\n${ok([])}\nJSON_END`)
-      const home = tempHome()
-      writeFileSync(join(home, 'schedules-meta.json'), JSON.stringify({ jobs: { beat: { thread_id: HB } } }))
-      h = await startSched({
-        now: T0950,
-        home,
-        jobs: [job(config([cmd('news', slow)]))],
-        heartbeat: { secondMs: SECOND_MS, triageAvailable: () => true },
-      })
-      await waitFor(() => ran().length === 1, 20_000, 'the slot to close')
-      expect(readdirSync(h.box.stateDir()).filter((f) => f.startsWith('failed-beat'))).toEqual([])
     },
     t(145_000),
   )

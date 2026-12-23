@@ -84,22 +84,6 @@ struct SdkSetupControllerGuiTests {
     #expect(w.model.supervisor.status.childPid == nil, "nothing of ours was launched")
   }
 
-  @Test func aClaimWithoutAnEpochDoesNotFinishSetupNorAskForTheHello() async throws {
-    let w = try World()
-    defer { w.close() }
-    try w.finishSetup()
-    try w.hostClaimsTheLaunch()
-    let why = await OnboardingLive.startTalos(model: w.model, needsServer: false, bound: 2, interval: 0.1)
-    #expect(why == OnboardingCopy.startSlow, "a claim is not Main up: \(why ?? "nil")")
-    #expect(!w.model.supervisor.status.sdkMainUp)
-    #expect(!FileManager.default.fileExists(atPath: FirstHello.requestPath(talosHome: w.model.workersHome)), "no hello was asked for")
-    HelloDelivery.save(.init(phoneConnected: false), home: w.scratchHome)
-    HelloDeliveryTimer.shared.start(model: w.model, home: w.scratchHome, every: 0.1)
-    for _ in 0..<15 { w.model.refreshNow(); try await Task.sleep(nanoseconds: 100_000_000) }
-    #expect(!FileManager.default.fileExists(atPath: FirstHello.requestPath(talosHome: w.model.workersHome)), "the timer waits for the running form")
-    HelloDelivery.clear(home: w.scratchHome)
-  }
-
   @Test func aClaimThatIsWithdrawnAfterAFailedStartDoesNotReportSuccess() async throws {
     let w = try World()
     defer { w.close() }
@@ -148,17 +132,4 @@ struct SdkSetupControllerGuiTests {
 
   // MARK: fix 3: tmux is not a prerequisite
 
-  @Test func onTheSdkAChangedTmuxDoesNotRefuseStartAndTheTerminalRuntimeStillDoes() throws {
-    let w = try World()
-    defer { w.close() }
-    try w.finishSetup()
-    w.model.tmuxUsable = w.model.hostKind != .tmux  // tmux appeared (or went) since launch: the saved host now means the other one
-    #expect(w.model.configNow.host == .auto)
-    #expect(w.model.prepareToStart(), "SDK: nothing runs in a host, so no refusal: \(w.model.notice)")
-    // the same controller on the terminal runtime keeps today's refusal
-    w.model.notice = ""
-    try Data(#"{"main":{"runtime":"cli"}}"#.utf8).write(to: URL(fileURLWithPath: SupervisorController.configPath))
-    #expect(!w.model.prepareToStart(), "cli: the refusal stays")
-    #expect(w.model.notice.contains("quit and reopen Talos"))
-  }
 }

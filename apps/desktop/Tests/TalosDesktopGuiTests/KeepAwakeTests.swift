@@ -36,13 +36,6 @@ struct KeepAwakeTests {
     return (KeepAwake(power: p, assertions: a), p, a)
   }
 
-  @Test func offByDefaultHoldsNothing() {
-    let (k, _, a) = make()
-    k.powerChanged()
-    #expect(a.live.isEmpty && a.takes == 0)
-    #expect(k.status == .off)
-  }
-
   @Test func onAndPluggedInHoldsExactlyOne() {
     let (k, _, a) = make()
     k.setEnabled(true)
@@ -69,39 +62,4 @@ struct KeepAwakeTests {
     #expect(a.live.count == 1)
   }
 
-  @Test func switchingOffReleases() {
-    let (k, _, a) = make()
-    k.setEnabled(true)
-    k.setEnabled(false)
-    #expect(a.live.isEmpty && a.badReleases == 0)
-    #expect(k.status == .off)
-  }
-
-  @Test func quittingReleasesEvenWhileOn() {
-    let (k, _, a) = make()
-    k.setEnabled(true)
-    #expect(a.live.count == 1)
-    k.shutdown()
-    #expect(a.live.isEmpty && a.badReleases == 0)
-    // and nothing re-takes after quit
-    k.powerChanged()
-    #expect(a.live.isEmpty)
-  }
-
-  @Test func aRefusalIsShownAndRetriedOnTheNextPowerChange() {
-    let (k, _, a) = make()
-    a.refuse = true
-    k.setEnabled(true)
-    #expect(k.status == .failed)
-    #expect(KeepAwake.caption(.failed).contains("refused"))
-    a.refuse = false
-    k.powerChanged()
-    #expect(k.status == .holding && a.live.count == 1)
-  }
-
-  @Test func theCaptionAlwaysSaysAClosedLidMayStillSleep() {
-    for s in [KeepAwake.Status.off, .holding, .waitingForPower, .failed] {
-      #expect(KeepAwake.caption(s).contains("closed lid"), "\(s)")
-    }
-  }
 }

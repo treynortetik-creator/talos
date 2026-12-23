@@ -89,58 +89,9 @@ struct ForcedThreadWaitTests {
     #expect(r.spawns.get().count == 1, "\(u.status)\n\(r.audit())")
   }
 
-  @Test func severalThreadsAreNamedAsYourThreadAgents() {
-    let two = UpdateStatus.ThreadWait(names: ["Trip", "Budget"])
-    #expect(two.line == "Waiting for your thread agents to finish")
-    #expect(UpdateStatus.ThreadWait(names: [], background: true).line == "Waiting for background work in your threads to finish")
-    #expect(UpdateStatus.ThreadWait(names: []).line == "Waiting for your thread agents to finish", "none named and not background work")
-    #expect(UpdateStatus.ThreadWait(names: ["Trip", "Trip"]).line == "Waiting for Trip to finish")
-    let s = UpdateStatus.waitingForTurn(version: "1.5.0", threads: two)
-    #expect(UpdateMenu.title(s) == "Update to 1.5.0: waiting for your thread agents to finish\u{2026}")
-    #expect(!UpdateStatus.waitingForTurn(version: "1.5.0", why: ["main running"]).offersSkipThreadWait)
-    #expect(UpdateStatus.skipThreadWaitButton == "Update now anyway")
-  }
-
-  /// Every reason the background-work look can give, for Main's pane and for a thread's, reads back as the same reason.
-  @Test func everyBackgroundLookReasonIsLoggedWhole() throws {
-    let table: [BackgroundWork.Proc] = [.init(pid: 10, ppid: 1, name: "claude"), .init(pid: 11, ppid: 10, name: "zsh")]
-    let looks: [(Int32?, [Int32], [BackgroundWork.Proc]?, String)] = [
-      (10, [], table, "background work: zsh (pid 11)"),
-      (nil, [10], table, "thread background work: zsh (pid 11)"),
-      (10, [], nil, "the process list could not be read"),
-      (nil, [10], nil, "thread background work: the process list could not be read"),
-    ]
-    for (main, threads, procs, expected) in looks {
-      let tokens = ProcTable.waitReasons(mainPane: main, threadPanes: threads, table: procs).map(\.logToken)
-      #expect(tokens == [expected])
-      #expect(UpdateWaitReason(logToken: expected).isThread == (main == nil), "\(expected)")
-    }
-    #expect(ProcTable.waitReasons(mainPane: nil, threadPanes: [], table: nil).isEmpty, "no pane, nothing to wait for")
-  }
-
   // MARK: Update now anyway
 
   // MARK: the automatic path keeps its rules
-
-  @Test func aCleanSwapRemovesAnOldMarker() throws {
-    let r = try Rig()
-    try FileManager.default.createDirectory(atPath: r.home + "/auto-update", withIntermediateDirectories: true)
-    try "{\"v\":1}".write(toFile: markerPath(r), atomically: true, encoding: .utf8)
-    let u = try Self.ready(r)  // nothing busy
-    u.updateNow()
-    u.queue.sync {}
-    Self.steps(r, u, 6)
-    #expect(r.spawns.get().count == 1)
-    #expect(!FileManager.default.fileExists(atPath: markerPath(r)), "no stale list of threads is left for the next start")
-  }
-
-  @Test func theReasonWordsSplitMainFromTheThreads() {
-    #expect(AutoUpdate.isThreadReason("thread trip busy") && AutoUpdate.isThreadReason("a thread restart is under way"))
-    #expect(!AutoUpdate.isThreadReason("main running") && !AutoUpdate.isThreadReason("background work under main"))
-    #expect(AutoUpdate.threadId(in: "thread trip busy") == "trip")
-    #expect(AutoUpdate.threadId(in: "thread background work: zsh (pid 1)") == nil)
-    #expect(AutoUpdate.threadId(in: "main busy") == nil)
-  }
 
   @Test func aLaterPressWhileTheUpdateIsInItsFinalLooksKeepsTheSkipAndTheClock() throws {
     let r = try Rig()

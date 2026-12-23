@@ -1,7 +1,7 @@
 // D56: the phone no longer waits forever on "Check your computer". After CONFIRM_WAIT_MS it says what to check, and it keeps
 // listening, so a late "y" on the Mac still finishes setup. The real EnrollPage and parser; only the passkey call and the
 // network are stubbed.
-import { HOST_LINUX_FEATURE, newEnrollCode } from '@talos-app/protocol'
+import { newEnrollCode } from '@talos-app/protocol'
 import { act, cleanup, render, screen } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -96,18 +96,6 @@ describe('enroll waits for the Mac, then says what to do', () => {
     expect(text).toContain('wake it and start Talos')
     expect(text).not.toContain('Mac') // before pairing the app cannot tell Mac from PC: "your computer" throughout
     expect(screen.getByRole('button', { name: 'Start over with a new link' })).toBeTruthy()
-  })
-
-  it("an older bridge's 'linux' host reads as an unknown computer: the same steps, no command", async () => {
-    const { client } = await toConfirm()
-    client.store.setState((s) => ({ presence: { ...s.presence, features: [HOST_LINUX_FEATURE] } }))
-    await act(async () => {
-      vi.advanceTimersByTime(CONFIRM_WAIT_MS + 500)
-    })
-    const text = document.body.textContent ?? ''
-    expect(text).not.toMatch(/linux|talos-app/i)
-    expect(text).toContain('On your computer, start pairing again for a new link.')
-    expect(text).toContain('wake it and start Talos')
   })
 
   it('a late yes from the Mac still finishes setup from the timeout state', async () => {

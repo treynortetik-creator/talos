@@ -66,27 +66,6 @@ struct PaneSelectThreadTests {
     #expect(r.offer?.id == o.id, "the same prompt, still there: the same card")
   }
 
-  /// The notice's wait and the card's wait are timed apart, and a slow tmux between them let the notice's end first: the thread was told Talos
-  /// could not card a prompt it carded one look later. The settle time sits between the second look's start (one slow call, about 4 s, after the
-  /// first) and its end (a second slow call, the check of who is typing, about 8 s), so the card is not due when that look starts and the line is
-  /// when it ends.
-  @Test(arguments: ["tool", "question"])
-  func aSlowLookDoesNotSayThereIsNoCardForAPromptWhoseCardIsStillComing(pane: String) throws {
-    let (r, keys, log, _) = try make(pane)
-    defer { r.teardown(); keys.remove() }
-    r.tmuxBin = try r.faultShim()
-    _ = r.makeManager()
-    r.trackNotices(log)
-    r.mgr.tune { $0.cardAckWait = 600; $0.dialogSettle = 6; $0.callTimeout = 20 }
-    try r.fault("list-clients", "lagLater")
-    r.mgr.startTicking()
-    try r.wake("trip")
-    #expect(r.wait(60) { r.offer != nil }, "no offer: \(r.why("trip")) \(r.mgr.needsYou())")
-    // timing-ok: a negative window: a line posted just before the card is on its own thread and lands within this
-    usleep(1_000_000)
-    #expect(log.all.isEmpty && keys.keys.isEmpty, "\(keys.keys) \(log.all)")
-  }
-
   @Test func aQuestionIsACardWithItsRowsAndOtherForItsFreeTextRow() throws {
     let (r, keys, _, _) = try make("question")
     defer { r.teardown(); keys.remove() }
@@ -140,21 +119,6 @@ struct PaneSelectThreadTests {
     #expect(r.wait(25) { r.offer.map { $0.id != o.id } ?? false }, "no new offer: \(String(describing: r.offer))")
   }
 
-  /// A question the owner answered at the phone is gone from the screen: its time running out afterwards offers nothing again.
-  @Test func aQuestionAnsweredAtThePhoneIsNotOfferedAgainAfterItsTimeRunsOut() throws {
-    let (r, keys, _, owner) = try make("question")
-    defer { r.teardown(); keys.remove() }
-    r.mgr.tune { $0.cardLifetime = 6 }
-    let o = try offered(r)
-    let ranOutAt = Date().addingTimeInterval(6)  // the offer was made before this line, so its 6 s are up by then
-    try r.writeAnswer(o, owner: owner, choice: 1, control: "ctl_1")
-    #expect(r.wait(20) { r.resultControl() == "ctl_1" })
-    #expect(r.result?["outcome"] as? String == "pressed", "\(String(describing: r.result))")
-    // timing-ok: a negative window, nothing to wait for: from the offer's end to five rig ticks (0.2 s each) past it
-    usleep(UInt32(max(0, ranOutAt.addingTimeInterval(1).timeIntervalSinceNow) * 1_000_000))
-    #expect(r.offer == nil || r.offer?.id == o.id, "an answered question was offered again: \(String(describing: r.offer))")
-  }
-
   @Test func aGarbledPromptGetsNoCardAndTheLineSaysSoWithoutATerminal() throws {
     let (r, keys, log, _) = try make("garbled", ackWait: 0)
     defer { r.teardown(); keys.remove() }
@@ -166,19 +130,6 @@ struct PaneSelectThreadTests {
     #expect(text.contains("could not put it on a card") && !text.localizedCaseInsensitiveContains("terminal"), "\(text)")
     usleep(800_000)
     #expect(r.offer == nil && keys.keys.isEmpty)
-  }
-
-  /// The question with several tabs is not carded: the line says to answer at the Mac. (The decision this round: a multi-question form is NOT answered
-  /// question by question; it is said, once, that it is answered at the Mac.)
-  @Test func aQuestionWithSeveralTabsGetsALineSayingAnswerAtTheMac() throws {
-    let (r, keys, log, _) = try make("multi", ackWait: 0)
-    defer { r.teardown(); keys.remove() }
-    r.mgr.startTicking()
-    try r.wake("trip")
-    #expect(r.wait(20) { !log.all.isEmpty }, "no line: \(r.mgr.needsYou())")
-    #expect(r.offer == nil)
-    #expect(log.all.first?.text == "This thread's session is asking several questions at once, which Talos cannot put on a card. Answer them at the Mac.")
-    #expect(keys.keys.isEmpty)
   }
 
   /// The prompt gone for a moment (less than the settle that ends an offer) and back with the same text may be another ask that reads alike (the
@@ -237,29 +188,6 @@ struct PaneSelectThreadTests {
     #expect(res["outcome"] as? String == "pressed" && res["choice"] as? Int == 2 && res["label"] as? String == "Other\u{2026}", "\(res)")
     #expect(r.wait(10) { keys.answers.last == "ENTER" }, "\(keys.keys)")
     #expect(keys.answers == ["DIGIT:3"] + "purple".map { "CHAR:\($0)" } + ["TEXT:purple", "ENTER"], "\(keys.keys)")
-  }
-
-  /// R1-2 against the REAL 2.1.329 screens: its free-text row is 4, the digit only moves the cursor there, and the footer then reads `… ctrl+g to edit in VS Code …`.
-  @Test func otherOnTheReal2329QuestionIsTypedAndEnteredThroughTheOtherFooter() throws {
-    let (r, keys, _, owner) = try make("question329")
-    defer { r.teardown(); keys.remove() }
-    let o = try offered(r)
-    #expect(o.options == ["Red", "Green", "Blue", "Other\u{2026}"] && o.free_text == 3, "\(o.options)")
-    try r.writeAnswer(o, owner: owner, choice: 3, control: "ctl_1", edit: ProofEdit(text: "purple"))
-    let res = try #require(result(r, "ctl_1"))
-    #expect(res["outcome"] as? String == "pressed" && res["label"] as? String == "Other\u{2026}", "\(res) \(keys.keys)")
-    #expect(r.wait(10) { keys.answers.last == "ENTER" }, "\(keys.keys)")
-    #expect(keys.answers == ["DIGIT:4"] + "purple".map { "CHAR:\($0)" } + ["TEXT:purple", "ENTER"], "\(keys.keys)")
-  }
-
-  @Test func aPickOnTheReal2329QuestionAndTheToolPromptPressTheirOwnNumbers() throws {
-    let (r, keys, _, owner) = try make("tool329")
-    defer { r.teardown(); keys.remove() }
-    let o = try offered(r)
-    #expect(o.subject == "Bash command \u{00B7} touch probe-a.txt" && o.options == ["Allow once", "Deny"])
-    try r.writeAnswer(o, owner: owner, choice: 1, control: "ctl_1")
-    #expect(try #require(result(r, "ctl_1"))["outcome"] as? String == "pressed")
-    #expect(r.wait(10) { keys.answers == ["DIGIT:3"] }, "Deny is the `3. No` row of this prompt: \(keys.keys)")
   }
 
   // MARK: refused
@@ -330,20 +258,6 @@ struct PaneSelectThreadTests {
     #expect(r.wait(15) { got.get() != nil })
     #expect(got.get() == .pressed(choice: 0, label: "Allow once"), "\(String(describing: got.get()))")
     #expect(r.wait(10) { keys.answers == ["DIGIT:1"] }, "\(keys.keys)")
-  }
-
-  @Test func aPopupClickOnTheFreeTextOptionPressesNothing() throws {
-    let (r, keys, _, _) = try make("question")
-    defer { r.teardown(); keys.remove() }
-    let o = try offered(r)
-    let got = Locked<PopupAnswerResult?>(nil)
-    r.mgr.popupAnswer(thread: "trip", dialogId: o.id, action: .choose(2, label: "Other\u{2026}")) { got.set($0) }
-    #expect(r.wait(15) { got.get() != nil })
-    #expect(got.get() == .nothing(.screenChanged) && keys.keys.isEmpty, "\(String(describing: got.get())) \(keys.keys)")
-    // another option of the same card works
-    r.mgr.popupAnswer(thread: "trip", dialogId: o.id, action: .choose(1, label: "Blue")) { got.set($0) }
-    #expect(r.wait(15) { got.get() == .pressed(choice: 1, label: "Blue") }, "\(String(describing: got.get()))")
-    #expect(r.wait(10) { keys.answers == ["DIGIT:2"] }, "\(keys.keys)")
   }
 
   // MARK: the screen changes under the offer

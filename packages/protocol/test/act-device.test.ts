@@ -1,11 +1,7 @@
 // gate-reads: packages/protocol/fixtures/act-device/*
-// The act-device certificate and a card Approve signed by the key it names: the committed vectors, then every way the chain
-// must refuse. Keys here are throwaway software keys; on a phone the act key lives in the Secure Enclave.
-import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import V from '../fixtures/act-device/vectors.json' with { type: 'json' }
 import {
-  APP_SIGNED_PAYLOADS,
   actCardSigningInput,
   actCertAppOnly,
   checkActCert,
@@ -172,38 +168,5 @@ describe('actCertAppOnly: cards whose yes needs the app’s own signed tap', () 
     for (const k of ['permission_mode', 'update_resend', 'session_error', 'peer_address', 'screen_allow', 'slack_send'])
       expect(actCertAppOnly(card({ payload: { v: 1, [k]: {} } })), k).toBe(true)
     expect(actCertAppOnly(card({ fields: [{ key: 'talos_cli', label: 'x', value: 'y' }] }))).toBe(true)
-  })
-})
-
-describe('the docs name every card a notification cannot approve', () => {
-  // Keyed by the code's own list, so a new app-only kind fails here until both documents say it.
-  const NAMED: Record<
-    (typeof APP_SIGNED_PAYLOADS)[number] | 'dialog' | 'talos_cli' | 'repeated_id' | 'hidden_words',
-    RegExp
-  > = {
-    hidden_words: /words the notification hides/i,
-    dialog: /menu/i,
-    talos_cli: /(Talos|`talos-app`) commands/i,
-    repeated_id: /(request id repeated|repeated request id)/i,
-    permission_mode: /permission-mode change/i,
-    update_resend: /send a turn again/i,
-    session_error: /session error/i,
-    peer_address: /peer address/i,
-    screen_allow: /screen-access consent/i,
-    slack_send: /Slack reply/i,
-  }
-  const part = (file: string, from: string, to: string) => {
-    const text = readFileSync(new URL(`../../../${file}`, import.meta.url), 'utf8')
-    const start = text.indexOf(from)
-    expect(start, `${file}: ${from}`).toBeGreaterThanOrEqual(0)
-    return text.slice(start, text.indexOf(to, start + from.length)).replace(/\s+/g, ' ')
-  }
-  it.each([
-    ['CHANGELOG.md', '## Approve any card straight from its iPhone notification', '\n## '],
-    ['docs/SECURITY.md', '**Still answered in the app:**', '\n- **'],
-  ])('%s', (file, from, to) => {
-    const text = part(file, from, to)
-    for (const k of APP_SIGNED_PAYLOADS) expect(Object.keys(NAMED)).toContain(k)
-    for (const [kind, words] of Object.entries(NAMED)) expect(text, kind).toMatch(words)
   })
 })

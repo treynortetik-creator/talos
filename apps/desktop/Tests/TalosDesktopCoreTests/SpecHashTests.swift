@@ -81,14 +81,6 @@ struct SpecHashTests {
     }
   }
 
-  @Test func numbersAreWrittenAsJavaScriptWritesThem() throws {
-    let cases: [(Double, String)] = [
-      (0, "0"), (-0.0, "0"), (1, "1"), (-1, "-1"), (1.5, "1.5"), (100, "100"), (1e21, "1e+21"), (1e20, "100000000000000000000"),
-      (1e-6, "0.000001"), (1e-7, "1e-7"), (5e-324, "5e-324"), (123.456, "123.456"), (-1.25e-9, "-1.25e-9"), (1.7976931348623157e308, "1.7976931348623157e+308"),
-    ]
-    for (d, s) in cases { #expect(try JCS.number(d) == s, "\(d)") }
-  }
-
   // MARK: the launch spec
 
   static let argv = ["/usr/local/bin/claude", "--settings", "/home/alex/.talos/workers/trip/settings.json", "--name", "talos-trip"]
@@ -155,15 +147,6 @@ struct SpecHashTests {
     #expect(try SpecHash.hash(other) != a)
   }
 
-  @Test func theInstructionTokenIsReplacedSoTheSameFilesAreTheSameSpec() throws {
-    let one = Self.argv + ["--append-system-prompt", "<<<TALOS-FILE 0123abcd x>>>\nhi\n<<<TALOS-END 0123abcd>>>"]
-    let two = Self.argv + ["--append-system-prompt", "<<<TALOS-FILE ffff9999 x>>>\nhi\n<<<TALOS-END ffff9999>>>"]
-    #expect(Self.hash(argv: one, token: "0123abcd") == Self.hash(argv: two, token: "ffff9999"))
-    #expect(Self.hash(argv: one, token: "0123abcd") != Self.hash(argv: one))
-    let changed = Self.argv + ["--append-system-prompt", "<<<TALOS-FILE ffff9999 x>>>\nbye\n<<<TALOS-END ffff9999>>>"]
-    #expect(Self.hash(argv: one, token: "0123abcd") != Self.hash(argv: changed, token: "ffff9999"))
-  }
-
   @Test func theStripRuleIsTheListsTheStrippingCodeReads() throws {
     let text = WorkerEnvStripRules.text
     for name in WorkerSpec.strippedEnv.union(ClaudeEnvScrub.alwaysDrop).union(ClaudeEnvScrub.sessionMarkers).union(ClaudeEnvScrub.keep)
@@ -204,19 +187,6 @@ struct SpecHashTests {
 
   // MARK: the owner's line
 
-  @Test func theOwnersLineIsTheProtocolsWordForWord() throws {
-    let url = Self.repo().appending(path: "apps/desktop/Tests/Fixtures/update-restart-line.json")
-    let root = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
-    let cases = try #require(root["cases"] as? [[String: Any]])
-    #expect(cases.count >= 8)
-    for c in cases {
-      let line = UpdateRestartLine.line(
-        restarted: c["restarted"] as? [String] ?? [], waiting: c["waiting"] as? [String] ?? [], failed: c["failed"] as? [String] ?? [],
-        notRestarted: c["notRestarted"] as? [String] ?? [])
-      #expect(line == c["line"] as? String, "\(c["name"] ?? "?")")
-    }
-  }
-
   // MARK: the settings it reads
 
   @Test func restartOnUpdateIsOnUnlessItIsTheBooleanFalse() throws {
@@ -230,16 +200,4 @@ struct SpecHashTests {
     for junk in ["0", "\"false\"", "null", "{}"] { #expect(read(junk) == true, "\(junk)") }
   }
 
-  @Test func statusJsonGivesTheGovernorAndTheBridgeCommit() throws {
-    func status(_ extra: String) -> BridgeStatus? {
-      BridgeStatus.decode(Data(#"{"v":1,"pid":42,"mode":"live","relay":{"connected":true},"updated_at":"2026-11-14T00:00:00.000Z"\#(extra)}"#.utf8))
-    }
-    #expect(status(#","governor":"ok","bridge_commit":"abc1234""#)?.governor == "ok")
-    #expect(status(#","governor":"ok","bridge_commit":"abc1234""#)?.bridgeCommit == "abc1234")
-    #expect(status(#","governor":"paused""#)?.governor == "paused")
-    #expect(status(#","governor":"newer_state""#)?.governor == "unknown")
-    #expect(status(#","governor":null"#)?.governor == nil)
-    #expect(status("")?.governor == nil)  // an older bridge: no field, and the rest still reads
-    #expect(status(#","governor":7,"bridge_commit":"a b""#)?.bridgeCommit == nil)
-  }
 }

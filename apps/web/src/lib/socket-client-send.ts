@@ -9,22 +9,20 @@ import type { SocketClient } from './socket-types.ts'
 export function createClientSend(
   c: SocketCtx,
 ): Pick<SocketClient, 'outboxSize' | 'retryMessage' | 'discardMessage' | 'fetchMedia' | 'onFrame' | 'sendMessage'> {
-  const { discarding, listeners, now, set, store } = c
+  const { discarding, listeners, meta, now, set, store, writtenOn } = c
   return {
     outboxSize: () => c.outbox.length,
     retryMessage(clientMsgId) {
       const e = c.outbox.find((x) => x.clientMsgId === clientMsgId)
       if (!e) return
       if (overFrameLimit(e.bytes)) return // can never succeed: the owner can Edit or Delete it
+      if (meta.getState().failed[clientMsgId]) writtenOn.delete(clientMsgId) // refused on this socket: it may go again
       c.clearFailed(clientMsgId)
       c.refreshQueued()
-      if (store.getState().devicePinned && c.canSend()) {
-        const began = c.epoch
-        // The owner's tap decides, even for one that may already be delivered: that one is signed again and sent.
-        void c.sendEntry(clientMsgId, began, c.mayAlreadyBeDelivered).catch((err) => {
-          if (c.epoch === began) c.sendFailed(e, err)
-        })
-      } else c.keepTap(clientMsgId) // no link: the tap is saved for the flush
+      // The owner's tap decides, even for one that may already be delivered: that one is signed again and sent. The tap is
+      // kept with the message and the flush sends it, now or once there is a link.
+      c.keepTap(clientMsgId)
+      void c.flushOutbox()
     },
     async discardMessage(clientMsgId) {
       // Flagged first, so a flush half way through this message writes nothing more; then it waits for that step to end.

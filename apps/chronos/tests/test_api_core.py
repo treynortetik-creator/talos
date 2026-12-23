@@ -69,6 +69,23 @@ class VersionAndShape(unittest.TestCase):
         _, r = api(self.e, ["detail", "no-such"], expect=1)
         self.assertEqual(err(r)["code"], "not_found")
 
+    def test_detail_lists_the_triggers_as_the_trigger_pass_reads_them(self):
+        self.e.set_jobs([job("plain"), job("ev", triggers=[
+            {"type": "file", "path": "~/in/../drop"}, {"type": "gmail", "query": " from:x ", "body": 1}, {"type": "github", "repo": "o/n"},
+            {"type": "webhook"}, {"type": "ftp"}, "junk", {"type": "file", "path": "/" + "x" * 5000}, {"type": "webhook", "interval_min": 1e999}])])
+        out, _ = api(self.e, ["detail", "ev"])
+        self.assertEqual(out["triggers"][1:], [{"type": "gmail", "query": "from:x", "body": True}, {"type": "github", "repo": "o/n", "event": "pr"},
+                                               {"type": "webhook"}] + [{"type": "unreadable"}] * 4)
+        self.assertEqual(out["triggers"][0]["glob"], "*")
+        self.assertTrue(out["triggers"][0]["path"].endswith("/drop"))
+        self.assertNotIn("~", out["triggers"][0]["path"])
+        self.assertNotIn("..", out["triggers"][0]["path"])
+        self.assertNotIn("triggers", api(self.e, ["detail", "plain"])[0])
+        self.assertNotIn("triggers", snap(self.e)["schedules"][1])          # the list the phone gets every few seconds keeps the number only
+        self.e.set_jobs([job("ev", triggers=[{"type": "webhook"}] * 150)])
+        out, _ = api(self.e, ["detail", "ev"])
+        self.assertEqual((len(out["triggers"]), out["schedule"]["triggers_count"]), (100, 150))
+
     def test_detail_truncates_a_long_prompt_and_marks_it_read_only(self):
         big = "x" * (70 * 1024)
         open(os.path.join(self.e.cfg["jobs_dir"], "alpha", "prompt.md"), "w").write(big)
@@ -91,6 +108,37 @@ class VersionAndShape(unittest.TestCase):
         self.assertGreaterEqual(len(out["guard"].encode()), 16 * 1024 - 3)
         self.assertLessEqual(len(out["guard"].encode()), 16 * 1024)
         self.assertNotIn("GUARD-TAIL", out["guard"])
+
+    def test_detail_says_when_the_standing_rules_were_cut(self):
+        """#2140: a guard over 16 KiB is cut like a long prompt, and the answer says so; one that fits exactly says it was not."""
+        lim = 16 * 1024
+        os.makedirs(os.path.join(self.e.cfg["jobs_dir"], "alpha"), exist_ok=True)
+        path = os.path.join(self.e.cfg["jobs_dir"], "alpha", "guard.md")
+        # (what, bytes on disk, guard_truncated: None = not sent, the text cannot be a cut one)
+        cases = [("short", b"Never delete.\n", None), ("well under", b"g" * (lim - 100), None),
+                 ("exactly at the limit", b"g" * lim, False), ("one byte over", b"g" * (lim + 1), True),
+                 ("far over", b"g" * (3 * lim), True),
+                 ("fits, as long as a text cut inside a character", b"g" * (lim - 3), False),
+                 ("cut, with bytes that are not text", b"\xff" * 50 + b"g" * lim, True),
+                 ("under the limit on disk, over it as text", b"\xff" * 6000, True),
+                 ("ends in half a character, whole", b"g" * 10 + b"\xf0\x9f", None)]
+        for ch in ("\u00a7", "\u20ac", "\U0001F600"):
+            raw = ch.encode("utf-8")
+            for before in range(1, len(raw)):
+                cases.append(("%d bytes of a %d-byte character before the cut" % (before, len(raw)), b"g" * (lim - before) + raw, True))
+        for what, body, want in cases:
+            with open(path, "wb") as fh:
+                fh.write(body)
+            out, _ = api(self.e, ["detail", "alpha"])
+            self.assertIs(out.get("guard_truncated"), want, what)
+            self.assertLessEqual(len(out["guard"].encode("utf-8")), lim, what)
+            whole = body.decode("utf-8", "replace")
+            self.assertTrue(whole.startswith(out["guard"]), what)  # never a character that is not in the file
+            self.assertEqual(out["guard"] == whole, not want, what)
+        os.remove(path)
+        out, _ = api(self.e, ["detail", "alpha"])
+        self.assertIsNone(out["guard"])
+        self.assertNotIn("guard_truncated", out)
 
 
 class Times(unittest.TestCase):

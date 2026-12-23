@@ -17,6 +17,8 @@ final class PairingPanel: NSPanel, NSWindowDelegate {
   private(set) var approveButton: NSButton?
   private(set) var declineButton: NSButton?
   private(set) var wordLabels: [NSTextField] = []
+  /// "Expires in 9m 30s" under a phone's code.
+  private(set) var expiryField: NSTextField?
 
   init(controller: PairingController) {
     self.controller = controller
@@ -39,6 +41,8 @@ final class PairingPanel: NSPanel, NSWindowDelegate {
     // A new phase redraws; the 0.7 s enable only flips the button in place, so a click already in flight is not lost to a rebuild.
     controller.$phase.removeDuplicates().receive(on: DispatchQueue.main).sink { [weak self] _ in self?.render() }.store(in: &bag)
     controller.$link.removeDuplicates().receive(on: DispatchQueue.main).sink { [weak self] _ in self?.render() }.store(in: &bag)
+    // the countdown changes in place, so a second passing never redraws the code
+    controller.$expiryLabel.removeDuplicates().receive(on: DispatchQueue.main).sink { [weak self] t in self?.expiryField?.stringValue = t }.store(in: &bag)
     controller.$confirmEnabled.removeDuplicates().receive(on: DispatchQueue.main)
       .sink { [weak self] on in self?.approveButton?.isEnabled = on }.store(in: &bag)
     render()
@@ -111,6 +115,7 @@ final class PairingPanel: NSPanel, NSWindowDelegate {
     approveButton = nil
     declineButton = nil
     wordLabels = []
+    expiryField = nil
     func row(_ views: [NSView]) -> NSStackView {
       let r = NSStackView(views: views)
       r.orientation = .horizontal
@@ -119,10 +124,10 @@ final class PairingPanel: NSPanel, NSWindowDelegate {
     }
     switch c.phase {
     case .idle, .starting:
-      stack.addArrangedSubview(label("Starting the sign-in\u{2026}", secondary: true))
+      stack.addArrangedSubview(label(c.purpose == .phone ? OnboardingCopy.pairMaking : "Starting the sign-in\u{2026}", secondary: true))
       stack.addArrangedSubview(row([button("Cancel", action: #selector(cancelTapped)), button("Show details", action: #selector(detailsTapped))]))
     case .waiting where c.purpose == .phone:
-      stack.addArrangedSubview(label("Point your phone's camera at this code, or open the link on your phone.", size: 14, weight: .semibold))
+      stack.addArrangedSubview(label(OnboardingCopy.pairHint(link: c.link ?? "") + ", or open the link on your phone.", size: 14, weight: .semibold))
       if let link = c.link, let img = QRImage.make(for: link) {
         let v = NSImageView(image: img)
         v.imageScaling = .scaleProportionallyUpOrDown
@@ -131,6 +136,9 @@ final class PairingPanel: NSPanel, NSWindowDelegate {
         v.heightAnchor.constraint(equalToConstant: 200).isActive = true
         v.setAccessibilityLabel(OnboardingCopy.pairScanLabel)
         stack.addArrangedSubview(v)
+        let left = label(c.expiryLabel, secondary: true)
+        expiryField = left
+        stack.addArrangedSubview(left)
         let l = label(link, size: 11, secondary: true)
         l.isSelectable = true
         stack.addArrangedSubview(l)

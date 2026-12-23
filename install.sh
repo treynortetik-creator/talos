@@ -16,7 +16,7 @@
 #                     only gets the plan, and nothing changes. CLAUDE.md, memory/, wiki/, .learnings and .env are never written.
 #   --yes             no confirmation prompt (required when there is no terminal to ask on)
 #   --repoint         an agent whose .mcp.json or start-talos.sh points at ANOTHER clone of this repo needs your OK (exit 10; --apply --yes
-#                     repairs it with repair-agent-folder) unless you pass this; it then points both at this clone
+#                     repairs it with repair-agent-folder) unless you pass this; it then points both, and the mod in desktop.json, at this clone
 #   Chronos, the scheduler, comes with every install (Mac and Linux), from apps/chronos in this clone (nothing is fetched), with
 #                     its Claude jobs off until you enable them; an agent that exists gets it added (kit/install.sh --add-to-existing).
 #                     A Chronos you made yourself (or run from a folder of your own) is never taken over: --reinstall-chronos moves it here.
@@ -47,7 +47,7 @@
 set -euo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-KIT="$REPO/kit"; . "$REPO/scripts/install-memory.sh"; . "$REPO/scripts/install-js.sh"; . "$REPO/scripts/install-old-kit.sh"; . "$REPO/scripts/install-kit-release.sh"   # a new agent's memory defaults; how the packages are installed
+KIT="$REPO/kit"; . "$REPO/scripts/install-memory.sh"; . "$REPO/scripts/install-js.sh"; . "$REPO/scripts/install-old-kit.sh"; . "$REPO/scripts/install-kit-release.sh"; . "$REPO/scripts/install-first-commit.sh"   # a new agent's memory defaults; how the packages are installed
 MOD="$REPO/plugins/talos-app-mod"
 CLI=(bun --no-env-file run "$REPO/apps/bridge/src/cli.ts")
 DESKTOP="${TALOS_INSTALL_DESKTOP_SCRIPTS:-$REPO/apps/desktop/scripts}"
@@ -97,6 +97,10 @@ if [ -n "$RELAY_URL" ]; then
   relay_re='^https://[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)*(:[0-9]{1,5})?/?$'
   [[ "$RELAY_URL" =~ $relay_re ]] || { echo "--relay-url must be a bare https origin, https://<host> or https://<host>:<port>, with no path, query, fragment, user name or ';', and no empty label such as '..' (got '$RELAY_URL')." >&2; exit 2; }
   RELAY_URL="${RELAY_URL%/}"
+  # The pattern checks the port's shape only. 10#: a leading zero is not octal. The same check is in apps/bridge/scripts/install.sh.
+  if [[ "$RELAY_URL" =~ :([0-9]+)$ ]] && { [ "$((10#${BASH_REMATCH[1]}))" -lt 1 ] || [ "$((10#${BASH_REMATCH[1]}))" -gt 65535 ]; }; then
+    echo "--relay-url: ${BASH_REMATCH[1]} is not a port number. Use one from 1 to 65535, or leave it out for the usual https port (got '$RELAY_URL'). Nothing was changed." >&2; exit 2
+  fi
 fi
 # The vault is private. Resolve it to an absolute path against where you run this, and refuse anything at or under this clone
 # (a clone can be pushed: one `git add -A && git push` from public). kit/install.sh checks other repositories too.
@@ -258,32 +262,12 @@ if [ "$WANT_APP" = 1 ]; then
       problem "Swift $SWIFT_NEED or newer: $( [ -n "$SWIFT_LINE" ] && echo "swift did not say its version" || echo "no swift") in $FROM. Ask IT for the Xcode Command Line Tools with Swift $SWIFT_NEED+ (with admin: xcode-select --install)."
     fi
   fi
+  . "$REPO/scripts/install-app-prereqs.sh"; check_app_identity   # the build in step 7 refuses without one: said here, first
 fi
 
 # tmux is optional, never a problem. Without it threads and the agent's screen are off. On the app path a Main on the CLI runtime
 # runs in the app's own window and stops when the app quits; a Main on the SDK keeps running. On the terminal path (Linux, WSL) it
 # is not needed for this install: only CLI Main, CLI threads and the agent's screen need it.
-tmux_route() {
-  # micromamba and tmux are pinned. The micromamba binary is the release's own file, checked against the SHA-256 that
-  # release publishes (micromamba-<platform>.sha256, mamba-org/micromamba-releases 2.10.0-0), copied here.
-    MM_VER=2.10.0-0; TMUX_PIN=3.8_
-    case "${TALOS_FORCE_ARCH:-$(uname -m)}" in
-      x86_64) MM_PLAT=osx-64; MM_SHA=8421462a1ef1df9f7acd114f9e2a24c1332ce4f4e29f44465b4acb44e2755172 ;;
-      *) MM_PLAT=osx-arm64; MM_SHA=c547639f5caf742236641c362746abb4a3505774753ecd08fe341643670c4c01 ;;
-    esac
-    cat <<EOF
-
-tmux with no admin password (micromamba $MM_VER and conda-forge's tmux $TMUX_PIN, all under ~/.local; about 30 MB; tested on Apple Silicon).
-Each line is safe to run again: nothing that is already there is replaced.
-  mkdir -p ~/.local/bin ~/.local/talos-tmux-tools
-  curl -fsSL -o ~/.local/talos-tmux-tools/micromamba.download https://github.com/mamba-org/micromamba-releases/releases/download/$MM_VER/micromamba-$MM_PLAT
-  echo "$MM_SHA  \$HOME/.local/talos-tmux-tools/micromamba.download" | shasum -a 256 -c - && mv ~/.local/talos-tmux-tools/micromamba.download ~/.local/talos-tmux-tools/micromamba && chmod +x ~/.local/talos-tmux-tools/micromamba
-  ~/.local/talos-tmux-tools/micromamba create -y -r ~/.local/micromamba -p ~/.local/talos-tmux -c conda-forge --override-channels 'tmux=$TMUX_PIN'
-  if [ -e ~/.local/bin/tmux ] || [ -L ~/.local/bin/tmux ]; then echo "~/.local/bin/tmux is already there and was left alone (the Mac app also looks in ~/.local/talos-tmux/bin)"; else ln -s ~/.local/talos-tmux/bin/tmux ~/.local/bin/tmux; fi
-  grep -qxF 'export PATH="\$HOME/.local/bin:\$PATH"' ~/.zprofile 2>/dev/null || echo 'export PATH="\$HOME/.local/bin:\$PATH"' >> ~/.zprofile
-Then open a new terminal and check: tmux -V
-EOF
-}
 if [ "$WANT_APP" = 1 ] && [ "$NO_TMUX" = 1 ]; then
   say "   tmux not checked (--no-tmux): threads and the agent's screen are off; a Main on the CLI runtime runs in the app's own window and stops when the app quits, and a Main on the SDK keeps running"
 else
@@ -340,9 +324,9 @@ MERGE=(python3 "$KIT/scripts/settings-merge.py" --agent-dir "$AGENT_DIR" --templ
 CARRY_FILE="$AGENT_DIR/.talos-carry"
 v1_unfinished() { [ -f "$1/.talos-carry" ] && [ ! -L "$1/.talos-carry" ] && [ -f "$1/.talos-version" ] && [ ! -L "$1/.talos-version" ]; }
 carry_get() { sed -n "s/^$1=//p" "$CARRY_FILE" 2>/dev/null | tail -1; }
-# A kit 1.x agent from before versions were stamped: the kit's own files (CLAUDE.md, memory/, hooks/, scripts/) and no
-# .talos-version that leads anywhere. A link (hooks/ or scripts/ into somewhere else, a .talos-version link that leads nowhere)
-# still counts, so the carry step below can name it and refuse: it never writes through a link.
+# A kit 1.x agent from before versions were stamped: CLAUDE.md, memory/, hooks/, scripts/, a file only the kit ships, and
+# no .talos-version that leads anywhere (scripts/install-old-kit.sh). A link (hooks/ or scripts/ into somewhere else, a
+# .talos-version link that leads nowhere) still counts, so the carry step below can name it and refuse: it never writes through a link.
 if [ -e "$AGENT_DIR" ]; then
   [ -d "$AGENT_DIR" ] || fail 1 "$AGENT_DIR exists and is not a folder."
   # An install that stopped after the kit stamped .talos-version but before the default CLAUDE.md was rendered is not an
@@ -718,45 +702,17 @@ else
   did "installed the kit into $AGENT_DIR"
 fi
 ensure_sealed_kit   # scripts/install-kit-release.sh: a sealed kit release for threads to start from
-HAS_COMMIT=0
-if [ "$DRY" != 1 ] && [ -d "$AGENT_DIR/.git" ] && git -C "$AGENT_DIR" rev-parse --verify -q HEAD >/dev/null 2>&1; then HAS_COMMIT=1; fi
-# The day-zero commit made over the placeholder (an install that stopped before the render): once the files are rendered they
-# are committed, on this run or, if this one stopped before here, on the next.
-RECOMMIT=0
-# Only over the installer's own commit: HEAD is still "day zero", never a commit the owner made.
-if [ "$HAS_COMMIT" = 1 ] && [ "$(git -C "$AGENT_DIR" log -1 --format=%s 2>/dev/null)" = "day zero" ] \
-  && git -C "$AGENT_DIR" show HEAD:CLAUDE.md 2>/dev/null | cmp -s - "$KIT/CLAUDE.md" \
-  && ! cmp -s "$AGENT_DIR/CLAUDE.md" "$KIT/CLAUDE.md"; then RECOMMIT=1; fi
-if [ "$RECOMMIT" = 1 ]; then
-  GIT_ID=()
-  [ -n "$(git -C "$AGENT_DIR" config user.name 2>/dev/null)" ] || GIT_ID+=(-c user.name=Talos)
-  [ -n "$(git -C "$AGENT_DIR" config user.email 2>/dev/null)" ] || GIT_ID+=(-c user.email=talos@example.com)
-  ( cd "$AGENT_DIR" && git add $(ls -d memory wiki .claude CLAUDE.md 2>/dev/null) && { git diff --cached --quiet || git ${GIT_ID[@]+"${GIT_ID[@]}"} commit -qm "day zero: the default CLAUDE.md and memory files"; } ) \
-    || fail 1 "committing the rendered CLAUDE.md failed in $AGENT_DIR. Fix git, then commit them yourself (git add -A && git commit)."
-  did "committed the rendered CLAUDE.md and memory files in $AGENT_DIR"
-elif [ "$HAS_COMMIT" = 1 ]; then skip "git repository with a first commit in the agent folder"
-elif ! git --version >/dev/null 2>&1; then say "   skipped: the first git commit (no git here; Talos does not need it, and the weekly snapshot makes one once git exists)"
-elif [ "$DRY" = 1 ]; then plan "git init + a first commit in $AGENT_DIR (the kit's verify-install asks for it)"
-else
-  if [ ! -d "$AGENT_DIR/.git" ]; then
-    ( cd "$AGENT_DIR" && git init -q ) || fail 1 "git init failed in $AGENT_DIR."
-    did "ran git init in $AGENT_DIR"
-  fi
-  # asked where the commit is made: an identity set only for another repository (repo-local, includeIf) is none here
-  GIT_ID=()
-  [ -n "$(git -C "$AGENT_DIR" config user.name 2>/dev/null)" ] || GIT_ID+=(-c user.name=Talos)
-  [ -n "$(git -C "$AGENT_DIR" config user.email 2>/dev/null)" ] || GIT_ID+=(-c user.email=talos@example.com)
-  ( cd "$AGENT_DIR" && git add $(ls -d memory wiki .claude CLAUDE.md 2>/dev/null) && git ${GIT_ID[@]+"${GIT_ID[@]}"} commit -qm "day zero" ) \
-    || fail 1 "the first commit failed in $AGENT_DIR (git init had already run there; the folder has no commits yet). Fix git, then run ./install.sh again: it retries the commit."
-  did "first git commit in $AGENT_DIR"
-fi
+first_commit_step   # scripts/install-first-commit.sh
 # A fresh install must pass verify-install. An agent that existed before this run may have been tuned by its owner
 # (a rewritten CLAUDE.md, an edited hook): its failures are reported as warnings and do not stop the install.
 if [ "$DRY" = 1 ]; then plan "bash $AGENT_DIR/scripts/verify-install.sh$([ "$ALREADY" = 1 ] && echo '   (warnings only: the agent already existed)')"
 else
   VLOG="$(mktemp)" || fail 1 "mktemp failed, so verify-install.sh could not be run."
   if ! bash "$AGENT_DIR/scripts/verify-install.sh" >"$VLOG" 2>&1; then
-    if [ "$ALREADY" = 1 ]; then
+    VFAILS="$(sed $'s/\x1b\\[[0-9;]*m//g' "$VLOG" | grep '^[[:space:]]*FAIL[[:space:]]' || true)"
+    if [ "$NO_FIRST_COMMIT" = 1 ] && [ "$(printf '%s\n' "$VFAILS" | grep -c .)" = 1 ] && [[ "$VFAILS" == *"git repo has no commits"* ]]; then
+      say "   verify-install.sh: all checks pass but the first git commit (above)"
+    elif [ "$ALREADY" = 1 ]; then
       VNOTES="$(sed $'s/\x1b\\[[0-9;]*m//g' "$VLOG" | sed -n 's/^[[:space:]]*FAIL[[:space:]][[:space:]]*/note: /p')"
       VNOTES="${VNOTES:-note: verify-install.sh did not pass and named no check}"; VERIFY_WARNED="$(printf '%s\n' "$VNOTES" | grep -c . || true)"
       { printf '   %s about your own files, not part of the install (the kit'"'"'s verify-install.sh; this agent existed before, so they are yours to tidy when you like):\n' \
@@ -833,7 +789,7 @@ APP_FLAGS=(--plugin-dir "$MOD" --dangerously-load-development-channels server:ta
 
 # Is a Talos running, and from where? Asked of the system by bundle id; nothing is started or quit.
 APP_RUNNING=0; APP_RUNNING_PATH=""
-if [ "$WANT_APP" = 1 ] && command -v osascript >/dev/null 2>&1 \
+if { [ "$WANT_APP" = 1 ] || [ "$REPOINT" = 1 ]; } && command -v osascript >/dev/null 2>&1 \
    && [ "$(osascript -e "application id \"$APP_ID\" is running" 2>/dev/null || echo false)" = true ]; then
   APP_RUNNING=1
   if command -v lsappinfo >/dev/null 2>&1; then
@@ -864,26 +820,45 @@ else
     did "installed $APP_DEST"
     [ "$APP_RUNNING" = 1 ] && say "   the new build is on disk; it takes effect on the next app start (quit it from its menu when you like)."
   fi
+fi
 
-  # desktop.json: the file the app reads to decide which agent to start and with what arguments. Written only when the app is
-  # not running (a running app rewrites the file from memory) and the file already exists (a missing file means the app uses
-  # its pre-setup values, which a new file holding only these keys would wipe). Otherwise the Settings change is printed.
-  if [ "$DRY" = 1 ]; then plan "if Talos is not running and $DESKTOP_JSON exists: merge agent_dir=$AGENT_DIR and ${APP_FLAGS[*]} into it (old file backed up first); otherwise print the Settings change to make by hand"
+# desktop.json: the file the app reads to decide which agent to start and with what arguments. Written only when the app is
+# not running (a running app rewrites the file from memory) and the file already exists (a missing file means the app uses
+# its pre-setup values, which a new file holding only these keys would wipe). Otherwise the Settings change is printed.
+# --no-app --repoint: only a path to another clone's Talos mod is moved to this one (a file copied from another Mac); nothing is added.
+if [ "$WANT_APP" = 1 ] || { [ "$REPOINT" = 1 ] && [ -e "$DESKTOP_JSON" ]; }; then
+  if [ "$DRY" = 1 ] && [ "$WANT_APP" != 1 ]; then plan "if Talos is not running: point the Talos mod in $DESKTOP_JSON at $MOD if it names another clone (old file backed up first)"
+  elif [ "$DRY" = 1 ]; then plan "if Talos is not running and $DESKTOP_JSON exists: merge agent_dir=$AGENT_DIR and ${APP_FLAGS[*]} into it (old file backed up first); otherwise print the Settings change to make by hand"
   else
-    DJ_OUT="$(DJ="$DESKTOP_JSON" AGENT_DIR="$AGENT_DIR" MOD="$MOD" REPOINT="$REPOINT" RUNNING="$APP_RUNNING" python3 - <<'PYEOF'
+    DJ_OUT="$(DJ="$DESKTOP_JSON" AGENT_DIR="$AGENT_DIR" MOD="$MOD" REPOINT="$REPOINT" WANT_APP="$WANT_APP" RUNNING="$APP_RUNNING" python3 - <<'PYEOF'
 import json, os, shutil, sys, tempfile, time
 dj, agent, mod, repoint = os.environ["DJ"], os.environ["AGENT_DIR"], os.environ["MOD"], os.environ["REPOINT"] == "1"
-running = os.environ["RUNNING"] == "1"
+running, only_mod = os.environ["RUNNING"] == "1", os.environ["WANT_APP"] != "1"
 real = lambda p: os.path.realpath(os.path.expanduser(p))
 CH, SRV = "--dangerously-load-development-channels", "server:talos-app"
 want = ["--plugin-dir", mod, CH, SRV]
+# The arguments with every path to the Talos mod of another clone moved to this one, and those old paths.
+def moved(args):
+    out, old = list(args), []
+    for i, a in enumerate(args):
+        eq = a.startswith("--plugin-dir=")
+        path = a.split("=", 1)[1] if eq else a if i and args[i - 1] == "--plugin-dir" else ""
+        if path.rstrip("/").endswith("/plugins/talos-app-mod") and real(path) != real(mod):
+            out[i] = "--plugin-dir=" + mod if eq else mod
+            old.append(path)
+    return out, old
 def instructions(why):
     print("MANUAL " + why)
+    if only_mod:
+        print("MANUAL If its launch arguments (Talos > Settings) load the Talos mod from another clone, change that path to " + mod)
+        return
     print("MANUAL In Talos > Settings, set the agent folder to " + agent + " and add these launch arguments:")
     print("MANUAL   --plugin-dir " + mod + " " + CH + " " + SRV)
-if running:
-    instructions("Talos is running, and a running app overwrites desktop.json from memory, so a file edit now would be lost. desktop.json was not touched.")
-    sys.exit(0)
+def stop_if_running(more=""):
+    if running:
+        instructions("Talos is running, and a running app overwrites desktop.json from memory, so a file edit now would be lost. desktop.json was not touched." + more)
+        sys.exit(0)
+if not only_mod: stop_if_running()
 if not os.path.exists(dj):
     instructions(dj + " does not exist yet. A new file holding only these keys would wipe the pre-setup values of the app, so none was created.")
     sys.exit(0)
@@ -909,23 +884,24 @@ args = cfg.get("args", [])
 if not isinstance(args, list) or not all(isinstance(a, str) for a in args):
     instructions(dj + " has an args value that is not a list of strings, so it was left alone.")
     sys.exit(0)
-new_args = list(args)
+new_args, old = moved(args)
 # a --plugin-dir for the Talos mod from another clone: replaced only with --repoint, otherwise reported
-for i, a in enumerate(new_args):
-    if a == "--plugin-dir" and i + 1 < len(new_args) and new_args[i + 1].rstrip("/").endswith("/plugins/talos-app-mod") and real(new_args[i + 1]) != real(mod):
-        if repoint:
-            new_args[i + 1] = mod
-        else:
-            instructions(dj + " loads the Talos mod from another clone (" + new_args[i + 1] + "); it was left alone. Re-run with --repoint to move it.")
-            sys.exit(0)
+if old and not repoint:
+    instructions(dj + " loads the Talos mod from another clone (" + old[0] + "); it was left alone. Re-run with --repoint to move it.")
+    sys.exit(0)
+if only_mod:
+    if not old:
+        print("SAME")
+        sys.exit(0)
+    stop_if_running(" It loads the Talos mod from another clone: " + ", ".join(old) + ".")
 has_mod = any(a == "--plugin-dir" and i + 1 < len(new_args) and real(new_args[i + 1]) == real(mod) for i, a in enumerate(new_args)) \
     or any(a.startswith("--plugin-dir=") and real(a.split("=", 1)[1]) == real(mod) for a in new_args)
 has_ch = any(a == CH and i + 1 < len(new_args) and new_args[i + 1] == SRV for i, a in enumerate(new_args)) or (CH + "=" + SRV) in new_args
-if not has_mod:
+if not has_mod and not only_mod:
     new_args += ["--plugin-dir", mod]
-if not has_ch:
+if not has_ch and not only_mod:
     new_args += [CH, SRV]
-if cur is None:
+if cur is None and not only_mod:
     cfg["agent_dir"] = agent
 cfg["args"] = new_args
 if new_args == args and cur is not None:
@@ -967,7 +943,7 @@ PYEOF
 $DJ_OUT
 EOF
     case "$DJ_STATE" in
-      WROTE) did "set the Mac app to start $AGENT_DIR with the Talos mod and channel (desktop.json)"; say "   updated $DESKTOP_JSON" ;;
+      WROTE) if [ "$WANT_APP" = 1 ]; then did "set the Mac app to start $AGENT_DIR with the Talos mod and channel (desktop.json)"; else did "pointed the Mac app's Talos mod at this clone (desktop.json)"; fi; say "   updated $DESKTOP_JSON" ;;
       *) case "$DJ_OUT" in *MANUAL*) ;; *) skip "$DESKTOP_JSON" ;; esac ;;
     esac
   fi
@@ -979,6 +955,7 @@ if [ "$DRY" = 1 ]; then say "Dry run finished. Nothing was changed."
 elif [ "$CHANGED" = 0 ]; then say "Nothing to change: everything was already set up."
 else say "Set up: $(IFS=';'; echo "${DONE[*]}")"; fi
 if [ "${VERIFY_WARNED:-0}" -gt 0 ] 2>/dev/null; then say "Also: $([ "$VERIFY_WARNED" = 1 ] && echo "1 note" || echo "$VERIFY_WARNED notes") about your own files (above); the install itself is done."; fi
+[ "$NO_FIRST_COMMIT" != 1 ] || say "Also: the first git commit in $AGENT_DIR was not made (above); the install itself is done."
 [ -z "$APP_NOTE" ] || say "$APP_NOTE"
 cat <<EOF
 

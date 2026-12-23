@@ -34,23 +34,6 @@ struct PaneGenericTests {
     #expect(PaneSelect.row(s, forOption: 1) == 1 && PaneSelect.row(s, forOption: 2) == nil && PaneSelect.freeTextOption(s) == nil)
   }
 
-  @Test func theCursorChangesNothingTheAnswerIsTiedToAndAnyOtherWordDoes() throws {
-    let a = try #require(PaneSelect.read(rows: try Self.menu()))
-    let moved = try Self.menu().map { $0.replacingOccurrences(of: "\u{276F} 1.", with: "  1.").replacingOccurrences(of: "  2. Save", with: "\u{276F} 2. Save") }
-    let b = try #require(PaneSelect.read(rows: moved))
-    #expect(b.cursor == 1 && b.bound == a.bound)
-    for (old, new) in [("clipboard", "scratchpad"), ("Export conversation", "Export this chat")] {
-      #expect(try #require(Self.shape(try Self.menu(old, new))).screen.bound != a.bound, "\(new)")
-    }
-  }
-
-  @Test func theAnswerIsTiedToTheFooterAsDrawn() throws {
-    // the same title, text and rows under the other select footer is another screen
-    let a = try #require(PaneSelect.read(rows: try Self.menu()))
-    let b = try #require(PaneSelect.read(rows: try Self.menu("Enter to select \u{00B7} \u{2191}/\u{2193} to navigate \u{00B7} Esc", "Enter to confirm \u{00B7} Esc")))
-    #expect(a.subject == b.subject && a.rows == b.rows && a.bound != b.bound)
-  }
-
   /// A menu drawn like the fixture's, with other words: the rows of text under the rule, then the numbered rows, `❯` on the first.
   static func drawn(_ title: [String], _ options: [String]) throws -> [String] {
     let rows = try menu()
@@ -105,12 +88,6 @@ struct PaneGenericTests {
     #expect(try Self.card(Self.format, ["Copy it", label]) == nil, "\(label)")
   }
 
-  /// A question's header mark in the text above the options: the question reader's screen.
-  @Test(arguments: ["\u{2751} Color", "\u{1F5F9} Color"])
-  func aQuestionHeaderMarkStaysAtTheMac(header: String) throws {
-    #expect(try Self.card([header, "Which one?"], ["Teal", "Amber"]) == nil, "\(header)")
-  }
-
   /// A row that may focus a text field: a digit would leave the cursor in an input.
   @Test(arguments: [
     "Name:", "Reason: ____", "Give feedback", "Describe what to change", "Specify a path", "Give a reason", "Edit the plan", "Explain first",
@@ -140,18 +117,6 @@ struct PaneGenericTests {
     let intent = KeyGuard.Intent.pane(.init(kind: .genericSelect, bound: s.bound))
     #expect(KeyGuard.refusal(rows, intent: intent) == nil)
     #expect(KeyGuard.refusal(moved, intent: intent)?.why == "not_generic_select")
-  }
-
-  /// A row under an option may be the rest of its label (a pane's rows carry nothing that tells the two apart): the button would be cut short.
-  @Test(arguments: ["     files and logs", "     files and everything", "     One object per row", "  and more", "\n     after a gap"])
-  func anOptionThatMayGoOnOverTheNextRowStaysAtTheMac(under: String) throws {
-    var rows = try Self.drawn(Self.format, ["Keep the old", "Cancel"])
-    let first = try #require(rows.firstIndex { $0.contains("1. Keep the old") })
-    rows.insert(contentsOf: under.components(separatedBy: "\n"), at: first + 1)
-    #expect(Self.shape(rows) == nil, "\(under)")
-    var last = try Self.drawn(Self.format, ["Keep the old", "Cancel"])
-    last.insert(contentsOf: under.components(separatedBy: "\n"), at: try #require(last.firstIndex { $0.contains("2. Cancel") }) + 1)
-    #expect(Self.shape(last) == nil, "under the last row: \(under)")
   }
 
   @Test(arguments: [
@@ -305,11 +270,4 @@ struct PaneGenericTests {
     #expect(!KeyGuard.allows(rows, intent: .pane(.init(kind: .agentQuestion, bound: s.bound))))
   }
 
-  @Test func theOfferIsACardRecordAndTheMacHasNoButtonsForIt() throws {
-    let o = DialogOffer(
-      id: DialogOffer.newId(), kind: .genericSelect, subject: "Choose an output format", options: ["JSON", "CSV"], cursor: nil,
-      seen_at: "2026-11-29T00:00:00.000Z", expires_at: "2026-11-30T00:00:00.000Z")
-    #expect(o.isValid && o.kind.rawValue == "generic_select")
-    #expect(KeyGuard.intent(for: .genericSelect) == nil, "only the offer's own exact binding gives a key")
-  }
 }

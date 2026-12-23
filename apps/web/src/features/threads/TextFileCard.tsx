@@ -135,7 +135,7 @@ function TextFullscreen({
 
 /** `fallback` is drawn instead of the card when the bytes turn out not to be text (a binary file with a text name). */
 export function TextFileCard({ att, fallback }: { att: AttachmentRefT; fallback: React.ReactNode }) {
-  const { state, retry, load, url } = useMediaGate(att, mediaUrl(att.media_id))
+  const { state, relayFull, retry, load, url } = useMediaGate(att, mediaUrl(att.media_id))
   const { p, retry: retryDoc } = usePreview(url, state === 'ready', att.size)
   const [open, setOpen] = useState(false)
   const [copy, setCopy] = useState<'copied' | 'failed' | null>(null)
@@ -262,8 +262,9 @@ export function TextFileCard({ att, fallback }: { att: AttachmentRefT; fallback:
         </>
       ) : (
         <div className="grid h-40 place-items-center bg-surface p-4 text-sm text-text-2">
-          {state === 'failed' || state === 'fetching' || state === 'gone' || state === 'removed' ? (
+          {state !== 'ready' && state !== 'checking' ? (
             <MediaStatus
+              relayFull={relayFull}
               removedDays={removedAfterDays(att.media_id)}
               state={state}
               what={att.name}

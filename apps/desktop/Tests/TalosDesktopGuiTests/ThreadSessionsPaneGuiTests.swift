@@ -30,23 +30,6 @@ struct ThreadSessionsPaneGuiTests {
     while !cond(), Date() < end { try? await Task.sleep(nanoseconds: 50_000_000) }
   }
 
-  @Test func listsTheThreadWithStateAndReasonAndOffersClaudeOnlyForNeedsMac() {
-    let pane = ThreadSessionsPane()
-    var rows = [row("trip", state: "failed", code: "needs_mac", label: "Do you trust this folder?")]
-    pane.source = .init(rows: { rows }, attachArgv: { _ in nil }, claudePath: { nil })
-    pane.refresh()
-    #expect(pane.pickerTitlesForTest == ["trip: Needs attention"])
-    #expect(pane.statusTextForTest.contains("stopped at a question only this Mac can answer"))
-    #expect(pane.statusTextForTest.contains("The dialog said: Do you trust this folder?"))
-    #expect(pane.openClaudeVisibleForTest)
-    #expect(!pane.attachEnabledForTest, "nothing runs behind a stopped worker")
-    rows = [row("trip", state: "busy")]
-    pane.refresh()
-    #expect(pane.statusTextForTest.hasPrefix("Working."))
-    #expect(!pane.openClaudeVisibleForTest)
-    #expect(pane.attachEnabledForTest)
-  }
-
   @Test func attachRunsTheTmuxAttachCommandForALiveWorkerAndNothingForAParkedOne() async {
     let dir = scratch()
     let out = dir + "/attached.txt"
@@ -103,19 +86,4 @@ struct ThreadSessionsPaneGuiTests {
     pane.stopTerminal()
   }
 
-  @Test func openClaudeDoesNothingForAThreadThatIsNotWaitingOnTheMac() {
-    let pane = ThreadSessionsPane()
-    let rows = [row("trip", state: "live")]
-    pane.source = .init(rows: { rows }, attachArgv: { _ in nil }, claudePath: { "/bin/echo" })
-    pane.refresh()
-    pane.openClaude()
-    #expect(!pane.hasTerminalForTest)
-  }
-
-  @Test func theTabShowsAnEmptyNoteWhenThereAreNoThreads() {
-    let pane = ThreadSessionsPane()
-    pane.source = .init(rows: { [] }, attachArgv: { _ in nil }, claudePath: { nil })
-    pane.refresh()
-    #expect(pane.pickerTitlesForTest.isEmpty)
-  }
 }

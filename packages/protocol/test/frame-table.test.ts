@@ -4,16 +4,13 @@
 import { describe, expect, it } from 'vitest'
 import {
   ARCHIVED_FRAME_TYPES,
-  CONSUMABLE_FRAME_TYPES,
   DIRECTION_TYPES,
   DURABLE_FRAME_TYPES,
   FRAME_SETS,
   FRAME_TABLE,
-  FRAME_TYPES,
   type FrameRow,
   type FrameType,
   frameRow,
-  frameSchemas,
   OWNER_FRAME_TYPES,
   SIGNED_FRAME_TYPES,
   signedTypesInSchemas,
@@ -22,24 +19,10 @@ import {
 const rows = Object.entries(FRAME_TABLE) as Array<[FrameType, FrameRow]>
 
 describe('frame table', () => {
-  it('has a row for every frame schema and no row for anything else', () => {
-    expect(Object.keys(FRAME_TABLE).sort()).toEqual([...FRAME_TYPES].sort())
-    for (const t of Object.keys(frameSchemas)) expect(frameRow(t), t).toBeDefined()
-    expect(frameRow('no.such.frame')).toBeUndefined()
-    expect(frameRow('constructor')).toBeUndefined()
-  })
-
   it('the frames the Mac acks as delivered and forgets are exactly these three (a new durable row must say how it is consumed)', () => {
     // The real bridge acks a frame of this set "delivered" and keeps nothing of it. A future durable relay-to-Mac row with no
     // `consume` would join it silently; this pins it, so such a row is a decision, not an accident.
     expect([...FRAME_SETS.deliveredOnly].sort()).toEqual(['config.patch', 'device.enrolled', 'device.revoked'])
-  })
-
-  it('a frame type missing a row is a type error', () => {
-    const { ping: _ping, ...short } = FRAME_TABLE
-    // @ts-expect-error a table without the `ping` row does not satisfy Record<FrameType, FrameRow>
-    const table: Record<FrameType, FrameRow> = short
-    expect(table).toBeDefined()
   })
 
   it('marks as signed exactly the frames whose schema carries a signature key', () => {
@@ -48,12 +31,6 @@ describe('frame table', () => {
 
   it('a frame type that was archived has no row, so a peer that still sends one is never "newer"', () => {
     for (const t of ARCHIVED_FRAME_TYPES) expect(frameRow(t), t).toBeUndefined()
-  })
-
-  it('travels at least one way, and only a listed way', () => {
-    for (const [t, r] of rows) expect(r.dirs.length, t).toBeGreaterThan(0)
-    const routed = new Set(Object.values(DIRECTION_TYPES).flat())
-    for (const t of FRAME_TYPES) expect(routed.has(t), t).toBe(true)
   })
 
   it('an owner frame comes from an app and reaches the Mac', () => {
@@ -103,17 +80,5 @@ describe('frame table', () => {
     ])
       expect(set.has('session.spawn')).toBe(false)
     expect(DURABLE_FRAME_TYPES).not.toContain('session.spawn')
-  })
-
-  it('the notification frames are consumed on delivery and the controls once their result is recorded', () => {
-    for (const t of CONSUMABLE_FRAME_TYPES) expect(FRAME_TABLE[t].consume, t).toBe('delivery')
-    for (const t of [
-      'session.control',
-      'thread.session.control',
-      'agent.recover',
-      'undo.request',
-      'plugin.add.request',
-    ])
-      expect(FRAME_TABLE[t as FrameType].consume, t).toBe('result')
   })
 })

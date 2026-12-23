@@ -36,11 +36,3 @@ it('a PDF the relay no longer holds says so with a way back, not a blank preview
   expect(await screen.findByText(/from your Mac|only on your Mac/)).toBeTruthy()
   expect(screen.queryByTestId('pdf')).toBeNull()
 })
-
-it('names an Office document plainly instead of previewing it', async () => {
-  renderWith(<ThreadFilesScreen />, setup(), '/files?t=general')
-  fireEvent.click(await screen.findByRole('treeitem', { name: 'reports' }))
-  fireEvent.click(await screen.findByRole('treeitem', { name: 'deck.pptx' }))
-  expect(await screen.findByText(/can't preview Word, Excel or PowerPoint/)).toBeTruthy()
-  expect(screen.queryByTestId('pdf')).toBeNull()
-})

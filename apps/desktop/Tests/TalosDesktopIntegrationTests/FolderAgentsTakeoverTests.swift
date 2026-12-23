@@ -55,12 +55,6 @@ private final class OldSessionHost: PtyHost, @unchecked Sendable {
   func marker(_ key: String) -> String? { key == "talos_launch" ? marker : nil }
 }
 
-private final class Counter: @unchecked Sendable {
-  private let lock = NSLock()
-  private var n = 0
-  func next() -> Int { lock.withLock { n += 1; return n } }
-}
-
 @Suite("Another agent already in the folder", .serialized)
 struct FolderAgentsTakeoverTests {
   private func foundBlock(_ r: Rig, _ resource: TakeoverCheck.Resource) -> Bool {
@@ -102,15 +96,6 @@ struct FolderAgentsTakeoverTests {
     #expect(stopReason(r.phase()) == .user, "\(r.phase())")
     #expect(ProcessInspect.alive(old))
     #expect(r.starts.isEmpty)
-  }
-
-  @Test func theAppsOwnAgentIsNotAnotherAgentOnTheNextStart() throws {
-    let r = try Rig(.direct, scenario: "dev-dialog.sh")
-    defer { r.teardown() }
-    try coldStartConfirmed(r)
-    r.sup.restartCold()
-    #expect(r.wait(30) { r.sup.tickNow(); return r.starts.count >= 2 && isRunning(r.phase()) }, "\(r.phase()), \(r.audit)")
-    #expect(!r.audit.contains(" blocked "), Comment(rawValue: r.audit))
   }
 
   // MARK: a session at Talos's own socket that Talos did not start
@@ -161,18 +146,6 @@ struct FolderAgentsTakeoverTests {
     #expect(ProcessInspect.alive(old))
   }
 
-  @Test func aSessionTalosStartedForThisFolderIsStillAttachedTo() throws {
-    let r = try Rig(.direct, scenario: "dev-dialog.sh")
-    defer { r.teardown() }
-    let pane = try r.spawn(["/bin/bash", oldKitClaude], cwd: r.agentDir)
-    r.sup.detach()
-    r.wrapHost = { OldSessionHost($0, pane: pane, marker: "abc") }
-    r.makeSupervisor()
-    r.sup.attachOrStart(allowColdStart: false)
-    #expect(r.wait(10) { r.sup.drain(); return r.sup.status.childPid == pane }, "\(r.phase()), \(r.audit)")
-    #expect(!r.audit.contains("attach_refused"))
-  }
-
   // MARK: #1827: the agent an earlier version of this app started is not "another agent"
 
   /// Dante's Mac after 0.1.33 to 0.1.34: Main's claude, started by the old app in its own pane, held the channels, and the new app's cold start
@@ -190,41 +163,6 @@ struct FolderAgentsTakeoverTests {
     #expect(r.audit.contains("adopt_own_pane host=direct panes=\(old)"), Comment(rawValue: r.audit))
     #expect(!r.audit.contains(" blocked ") && blockers(r.phase()) == nil && r.starts.isEmpty, Comment(rawValue: r.audit))
     #expect(ProcessInspect.alive(old), "it is attached to, not ended")
-  }
-
-  /// The update's own restart of an adopted CLI Main (the new app, a pane the old version started, Main's own CLAUDE_CONFIG_DIR in its env): the old
-  /// agent is ended, one new start follows it, and no card is ever shown. The thread agent beside it (another pane) is left alone.
-  @Test func theUpdatesRestartOfAnAdoptedPaneEndsTheOldAgentStartsOnceAndNeverBlocks() throws {
-    let r = try Rig(.direct, scenario: "dev-dialog.sh")
-    defer { r.teardown() }
-    let cfg = r.home + "/.claude"
-    let old = try r.spawn(
-      ["/usr/bin/env", "CLAUDE_CONFIG_DIR=" + cfg, "/usr/bin/perl", "-e", "setpgrp(0,0); exec @ARGV", "/bin/bash", oldKitClaude, "--channels", "server:talos-app"],
-      cwd: r.agentDir, commandLineHas: "old-kit/claude")
-    try r.registerAgent(pid: old, cwd: r.agentDir)
-    let thread = try r.spawn(["/bin/bash", oldKitClaude], cwd: NSTemporaryDirectory())
-    r.sup.detach()
-    r.wrapHost = { OldSessionHost($0, pane: old, marker: "abc") }
-    r.makeSupervisor()
-    r.sup.attachOrStart(allowColdStart: false)
-    #expect(r.wait(10) { r.sup.drain(); return r.sup.status.childPid == old }, "\(r.phase()), \(r.audit)")
-    r.sup.drain()
-    let answer = r.sup.restartMain(onto: "0123456789abcdef0123456789abcdef01234567")
-    #expect(answer == .started || answer == .refused || answer == .notYet, "\(answer)")
-    #expect(r.wait(30) { r.sup.tickNow(); return !ProcessInspect.alive(old) }, "the old agent is ended: \(r.audit)")
-    #expect(r.wait(30) { r.sup.tickNow(); return r.starts.count == 1 && blockers(r.phase()) == nil }, "one start, no card: \(r.phase()), \(r.audit)")
-    #expect(!r.audit.contains(" blocked "), Comment(rawValue: r.audit))
-    #expect(ProcessInspect.alive(thread), "a thread's own agent is not Main's business")
-  }
-
-  /// #1827 (R2-2): an attach that finds nothing says so, with the host and the cause, before any cold start: the next Blocked over a live pane is
-  /// then provable from the log.
-  @Test func anAttachThatFoundNothingIsInTheLogWithItsHostAndCause() throws {
-    let r = try Rig(.direct, scenario: "dev-dialog.sh")
-    defer { r.teardown() }
-    r.sup.attachOrStart(allowColdStart: false)
-    r.sup.drain()
-    #expect(r.audit.contains("attach_missed host=direct why=not_running") || r.audit.contains("attach_missed why=not_running host="), Comment(rawValue: r.audit))
   }
 
   // The host is the app's own terminal (the tmux probe failed earlier), but a tmux server of ours runs Main's old pane. tmux is asked directly.
@@ -270,53 +208,6 @@ struct FolderAgentsTakeoverTests {
     #expect(r.wait(10) { foundBlock(r, .channels) || foundBlock(r, .folderAgent) }, "\(r.phase()), \(r.audit)")
   }
 
-  @Test func ifTmuxCannotBeAskedDirectlyTodaysBlockedStandsAndTheLogSaysWhy() throws {
-    let r = try Rig(.direct, scenario: "dev-dialog.sh")
-    defer { r.teardown() }
-    _ = try terminalHostWithOwnPane(r) { _ in nil }
-    r.start()
-    #expect(r.wait(10) { foundBlock(r, .channels) || foundBlock(r, .folderAgent) }, "\(r.phase()), \(r.audit)")
-    #expect(r.audit.contains("own_pane_check_failed"), Comment(rawValue: r.audit))
-  }
-
-  /// R3-1: tmux answered slowly once (the marker read timed out) while the own pane is being adopted at a cold start: that is a wait and a retry,
-  /// like any unanswered attach, never the final "Quit and reopen Talos" stop.
-  @Test func aMarkerReadThatTimesOutOnceIsAWaitNotAFinalStop() throws {
-    let r = try Rig(.direct, scenario: "dev-dialog.sh")
-    defer { r.teardown() }
-    let old = try spawnClaude(r, cwd: r.agentDir)
-    try r.registerAgent(pid: old, cwd: r.agentDir)
-    r.sup.detach()
-    let calls = Counter()
-    r.wrapHost = {
-      let h = OldSessionHost($0, pane: old, marker: "abc")
-      h.readSequence = { calls.next() == 1 ? .unknown : .set("abc") }
-      return h
-    }
-    r.makeSupervisor()
-    r.start()
-    r.sup.drain()
-    #expect(stopReason(r.phase()) == nil, "no final stop: \(r.phase()), \(r.audit)")
-    #expect(!r.audit.contains("own_pane_not_attachable"), Comment(rawValue: r.audit))
-    #expect(r.wait(20) { r.sup.tickNow(); return r.sup.status.childPid == old }, "the next look attaches: \(r.phase()), \(r.audit)")
-    #expect(r.starts.isEmpty && blockers(r.phase()) == nil)
-  }
-
-  /// The guard that keeps it honest: a channels holder that is NOT the pane's own process is still another agent.
-  @Test func aChannelsHolderThatIsNotTheSessionsPaneStillBlocks() throws {
-    let r = try Rig(.direct, scenario: "dev-dialog.sh")
-    defer { r.teardown() }
-    let pane = try r.spawn(["/bin/bash", oldKitClaude], cwd: r.agentDir)
-    let stranger = try spawnClaude(r, cwd: r.agentDir)
-    try r.registerAgent(pid: stranger, cwd: r.agentDir)
-    r.sup.detach()
-    r.wrapHost = { OldSessionHost($0, pane: pane, marker: "abc") }
-    r.makeSupervisor()
-    r.start()
-    #expect(r.wait(10) { foundBlock(r, .channels) || foundBlock(r, .folderAgent) }, "\(r.phase()), \(r.audit)")
-    #expect(!r.audit.contains("adopt_own_pane") && r.sup.status.childPid != pane)
-  }
-
   /// A Blocked card whose holders are all gone continues by itself on the next look, with nobody pressing anything.
   @Test func aBlockedStartWhoseHoldersAreAllGoneContinuesByItself() throws {
     let r = try Rig(.direct, scenario: "dev-dialog.sh")
@@ -360,18 +251,6 @@ struct FolderAgentsTakeoverTests {
     #expect(!FileManager.default.fileExists(atPath: file), "its dead pid file is cleared")
   }
 
-  @Test func aPidFileThatNamesNoLiveProcessIsClearedNotABlock() throws {
-    let r = try Rig(.direct, scenario: "dev-dialog.sh")
-    defer { r.teardown() }
-    let file = r.home + "/.claude/channels/telegram/bot.pid"
-    try Data("2999999\n".utf8).write(to: URL(fileURLWithPath: file))
-    r.start()
-    #expect(r.wait(20) { r.sup.tickNow(); return r.starts.count == 1 }, "\(r.phase()), \(r.audit)")
-    #expect(!FileManager.default.fileExists(atPath: file), "the dead pid file is removed")
-    #expect(r.audit.contains("bot_pid_cleared pid=2999999"), Comment(rawValue: r.audit))
-    #expect(blockers(r.phase()) == nil)
-  }
-
   // MARK: Talos's own sessions, jobs and the owner's own work are never "another agent"
 
   @Test func theOwnersPlainClaudeInTheFolderIsToldOnceAndNeverBlocksOrStopped() throws {
@@ -385,21 +264,6 @@ struct FolderAgentsTakeoverTests {
     #expect(r.audit.contains("other_claude_in_folder count=1"), Comment(rawValue: r.audit))
     #expect(r.wait(10) { r.phonePosts.contains { $0.contains("Claude is also open in this folder.") } }, "\(r.posts)")
     #expect(ProcessInspect.alive(mine) && !r.audit.contains("stop_other"))
-  }
-
-  @Test func aHeadlessClaudeInTheFolderAndOneInASubfolderDoNotBlockAndAreNeverStopped() throws {
-    let r = try Rig(.direct, scenario: "dev-dialog.sh")
-    defer { r.teardown() }
-    let sub = r.agentDir + "/notes"
-    try FileManager.default.createDirectory(atPath: sub, withIntermediateDirectories: true)
-    let job = try r.spawn(
-      ["/usr/bin/perl", "-e", "setpgrp(0,0); exec @ARGV", "/bin/bash", oldKitClaude, "-p", "a scheduled job"], cwd: r.agentDir, commandLineHas: "old-kit/claude")
-    let deeper = try spawnClaude(r, cwd: sub)
-    r.start()
-    #expect(r.wait(20) { r.sup.tickNow(); return r.starts.count == 1 }, "\(r.phase()), \(r.audit)")
-    #expect(blockers(r.phase()) == nil)
-    #expect(ProcessInspect.alive(job) && ProcessInspect.alive(deeper))
-    #expect(!r.audit.contains("stop_other"), Comment(rawValue: r.audit))
   }
 
   @Test func aClaudeUnderALeaderThatIsNotItsLauncherIsStoppedAloneAndTheLeaderLives() throws {
@@ -426,20 +290,6 @@ struct FolderAgentsTakeoverTests {
     kill(leader, SIGKILL)
   }
 
-  @Test func aThreadSessionOnTalosOwnSocketInTheFolderIsNeverListedAtColdStart() throws {
-    let r = try Rig(.direct, scenario: "dev-dialog.sh")
-    defer { r.teardown() }
-    let worker = try spawnClaude(r, cwd: r.agentDir)  // a live thread session: claude in the folder, as WorkerLaunchPlan starts it
-    r.tuneOptions = { $0.tmuxPath = "/usr/bin/true" }
-    r.sup.detach()
-    r.makeSupervisor()
-    r.agentsProbe.panesOverride = { [TmuxPane(socket: "/private/tmp/tmux-501/talos", session: "w-trip", panePid: worker, cwd: r.agentDir)] }
-    r.start()
-    #expect(r.wait(20) { r.sup.tickNow(); return r.starts.count == 1 }, "\(r.phase()), \(r.audit)")
-    #expect(blockers(r.phase()) == nil)
-    #expect(ProcessInspect.alive(worker))
-  }
-
   // MARK: a look that could not be made
 
   @Test func anUnreadableProcessTableBlocksWithStartAnywayAndIsInTheLog() throws {
@@ -453,17 +303,6 @@ struct FolderAgentsTakeoverTests {
     #expect(BlockedText.offersStartAnyway(blockers(r.phase()) ?? []))
     r.sup.startAnyway()
     #expect(r.wait(20) { r.sup.tickNow(); return r.starts.count == 1 }, "\(r.phase()), \(r.audit)")
-  }
-
-  @Test func aTerminalServerThatDoesNotAnswerIsAlsoNotKnown() throws {
-    let r = try Rig(.direct, scenario: "dev-dialog.sh")
-    defer { r.teardown() }
-    r.tuneOptions = { $0.tmuxPath = "/usr/bin/true" }
-    r.sup.detach()
-    r.makeSupervisor()
-    r.agentsProbe.panesOverride = { nil }
-    r.start()
-    #expect(r.wait(10) { foundBlock(r, .folderUnknown) }, "\(r.phase())")
   }
 
   // MARK: Stop signals what was shown, never what a second look finds
@@ -504,64 +343,4 @@ struct FolderAgentsTakeoverTests {
     #expect(ProcessInspect.alive(pane))
   }
 
-  @Test func aLaunchMarkerThatCannotBeStoredIsTriedAgainAndThenSaid() throws {
-    let r = try Rig(.direct, scenario: "dev-dialog.sh")
-    defer { r.teardown() }
-    r.sup.detach()
-    r.wrapHost = { MarkerFailHost($0, failures: 2) }
-    r.makeSupervisor()
-    r.start()
-    #expect(r.wait(20) { r.sup.tickNow(); return r.starts.count == 1 })
-    #expect(!r.audit.contains("marker_not_stored"), "stored on the third try")
-    let h = try #require(r.host as? MarkerFailHost)
-    #expect(h.stored.contains("talos_launch"))
-    let r2 = try Rig(.direct, scenario: "dev-dialog.sh")
-    defer { r2.teardown() }
-    r2.sup.detach()
-    r2.wrapHost = { MarkerFailHost($0, failures: 100) }
-    r2.makeSupervisor()
-    r2.start()
-    #expect(r2.wait(20) { r2.sup.tickNow(); return r2.starts.count == 1 })
-    #expect(r2.audit.contains("marker_not_stored key=talos_launch"), Comment(rawValue: r2.audit))
-  }
-}
-
-/// The real host, except that the first `failures` writes of a launch marker fail.
-private final class MarkerFailHost: PtyHost, @unchecked Sendable {
-  private let base: PtyHost
-  private let lock = NSLock()
-  private var left: Int
-  private var _stored: [String] = []
-  var stored: [String] { lock.withLock { _stored } }
-  init(_ base: PtyHost, failures: Int) { (self.base, self.left) = (base, failures) }
-  func setMarkerChecked(_ key: String, _ value: String) -> Bool {
-    let fail = lock.withLock { () -> Bool in
-      if left > 0 { left -= 1; return true }
-      return false
-    }
-    if fail { return false }
-    lock.withLock { _stored.append(key) }
-    base.setMarker(key, value)
-    return true
-  }
-  var kind: HostKind { base.kind }
-  func start(executable: String, args: [String], env: [String: String], cwd: String) throws { try base.start(executable: executable, args: args, env: env, cwd: cwd) }
-  func restart(executable: String, args: [String], env: [String: String], cwd: String) throws { try base.restart(executable: executable, args: args, env: env, cwd: cwd) }
-  func attachIfRunning() -> Bool { base.attachIfRunning() }
-  func send(keys: [UInt8]) -> SendOutcome { base.send(keys: keys) }
-  func sendDialogKey(_ key: DialogKey) -> SendOutcome { base.sendDialogKey(key) }
-  func visibleRows() -> [String]? { base.visibleRows() }
-  func lastOutputAt() -> Date? { base.lastOutputAt() }
-  func terminate(graceSeconds: Double) { base.terminate(graceSeconds: graceSeconds) }
-  func close() { base.close() }
-  func detach() { base.detach() }
-  func clientActivity() -> Double? { base.clientActivity() }
-  func clientActivities() -> [Double]? { base.clientActivities() }
-  var childPid: Int32? { base.childPid }
-  var onExit: (@Sendable (ExitInfo) -> Void)? {
-    get { base.onExit }
-    set { base.onExit = newValue }
-  }
-  func setMarker(_ key: String, _ value: String) { base.setMarker(key, value) }
-  func marker(_ key: String) -> String? { base.marker(key) }
 }

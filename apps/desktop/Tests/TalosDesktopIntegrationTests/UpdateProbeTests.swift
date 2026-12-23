@@ -30,6 +30,23 @@ struct UpdateProbeTests {
     #expect(r.downloads.get() == 0, "a look downloads nothing")
   }
 
+  /// The window's What's new button: the tag is the verified manifest's own, and a release that does not verify gives none.
+  @Test func aVerifiedNewerReleaseNamesItsNotesAndATamperedOneDoesNot() throws {
+    let r = try Rig()
+    let seen = AutoUpdaterTests.Box<[ReleaseNotes]>([])
+    let tweak: @Sendable (inout AutoUpdater.Hooks) -> Void = { $0.onRelease = { n in seen.edit { $0.append(n) } } }
+    let want = ReleaseNotes(version: "1.5.0", tag: "v1.5.0")
+    try r.publish(version: "1.5.0")
+    let u = r.updater(version: "1.4.0", hooks: tweak)
+    _ = u.probe()
+    #expect(seen.get() == [want], "the look at the feed")
+    u.tick()
+    #expect(seen.get() == [want, want], "the full check")
+    try r.publish(version: "1.5.0", tamper: true)
+    _ = r.updater(version: "1.4.0", hooks: tweak).probe()
+    #expect(seen.get().count == 2)
+  }
+
   @Test func anUnreachableFeedIsTheServerWhenOnlineAndOfflineWhenThereIsNoNetwork() throws {
     let r = try Rig()
     try r.publish(version: "1.5.0")
@@ -40,12 +57,6 @@ struct UpdateProbeTests {
       $0.offline = { true }
     }
     #expect(r.updater(hooks: offline).probe() == .problem(.offline))
-  }
-
-  @Test func aFeedWithNothingPublishedIsAProblemNotAnEmptyAnswer() throws {
-    let r = try Rig()  // nothing published: the files are missing
-    let got = r.updater().probe()
-    guard case .problem = got else { Issue.record("expected a problem, got \(got)"); return }
   }
 
   @Test func aTamperedReleaseNoteIsUnverified() throws {

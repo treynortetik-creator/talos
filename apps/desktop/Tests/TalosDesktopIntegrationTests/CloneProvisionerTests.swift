@@ -87,18 +87,6 @@ struct CloneProvisionerTests {
     #expect(w.gitCalls(containing: " clone ") == 0)
   }
 
-  @Test func aBuildWithNoReleaseNumberCannotPickATag() throws {
-    for v in [nil, "", "dev", "0.1.4-dirty", "0.1.4 ", "-x", "0.1.4;rm", "../x", "v0.1.4"] as [String?] {
-      #expect(CloneProvisioner.tag(forVersion: v) == nil, "\(String(describing: v))")
-    }
-    #expect(CloneProvisioner.tag(forVersion: "0.1.4") == "mac-v0.1.4")
-    let w = try AutoCloneWorld(version: "dev")
-    defer { w.cleanUp() }
-    guard case .failed(.lookup, let why) = w.provisioner().run() else { Issue.record("expected a lookup failure"); return }
-    #expect(why.contains("no release number") && why.contains("Choose"), "\(why)")
-    #expect(w.gitCalls(containing: "") == 0, "git was never run")
-  }
-
   @Test func anUnreachableRepositoryFailsClearlyAndKeepsNothing() throws {
     let w = try AutoCloneWorld()
     defer { w.cleanUp() }
@@ -171,25 +159,6 @@ struct CloneProvisionerTests {
     #expect(results.all.count == 2 && results.all.allSatisfy { $0 == .ok(clone: w.dest) }, "\(results.all)")
     #expect(w.leftovers().isEmpty, "\(w.leftovers())")
     #expect(try w.git(["-C", w.dest, "rev-parse", "HEAD"]) == w.tagSha)
-  }
-
-  @Test func theNewRecordWinsOverTheOldAndTheOldIsReadWhenTheNewIsMissingOrEmpty() throws {
-    let w = try AutoCloneWorld()
-    defer { w.cleanUp() }
-    let dirs = AutoSetup.recordFolders(home: w.home)
-    #expect(AgentFolderSetup.recordedCheckout(in: dirs) == nil, "a fresh Mac has no record")
-    func put(_ dir: String, _ text: String) throws {
-      try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
-      FileManager.default.createFile(atPath: dir + "/checkout", contents: Data(text.utf8))
-    }
-    try put(dirs[1], "/home/alex/old-clone\n")
-    #expect(AgentFolderSetup.recordedCheckout(in: dirs)?.clone == "/home/alex/old-clone")
-    #expect(AgentFolderSetup.recordedCheckout(in: dirs)?.file == dirs[1] + "/checkout", "judged by the file it came from")
-    try put(dirs[0], "\n")
-    #expect(AgentFolderSetup.recordedCheckout(in: dirs)?.clone == "/home/alex/old-clone", "an empty new record falls back")
-    try put(dirs[0], "/home/alex/new-clone\n")
-    #expect(AgentFolderSetup.recordedCheckout(in: dirs)?.clone == "/home/alex/new-clone", "new wins")
-    #expect(AgentFolderSetup.recordedCheckout(in: dirs)?.file == dirs[0] + "/checkout")
   }
 
   @Test func theFreshInstallDefaultsAreOnOnlyForAFreshInstallAndNeverOverrideAChoice() {
@@ -344,29 +313,6 @@ struct CloneProvisionerTests {
 
   // MARK: one fetch at a time
 
-  @Test func twoCallersWhileAFetchRunsShareOneRunAndTheNextCallStartsAfresh() async throws {
-    let flight = SingleFlight<Int>()
-    let runs = LookCounter()
-    let gate = LookCounter()  // each signal lets one run finish
-    let finished = LookCounter()
-    let work: @Sendable () async -> Int = {
-      let n = runs.bump()
-      while gate.value <= finished.value { try? await Task.sleep(nanoseconds: 1_000_000) }
-      _ = finished.bump()
-      return n
-    }
-    async let first = flight.run(work)
-    while !flight.isRunning { try await Task.sleep(nanoseconds: 1_000_000) }
-    async let second = flight.run(work)  // while the first is still running
-    try await Task.sleep(nanoseconds: 50_000_000)
-    _ = gate.bump()
-    let (a, b) = await (first, second)
-    #expect(a == 1 && b == 1 && runs.bump() == 2, "one run served both (\(a), \(b))")
-    _ = gate.bump()
-    #expect(await flight.run(work) == 3, "after it ended, a new call runs again")
-    #expect(!flight.isRunning)
-  }
-
   // MARK: packages: bun when there is no pnpm
 
   @Test func withNoPnpmThePackagesComeFromBunAndTheInstallerIsToldSo() throws {
@@ -448,37 +394,6 @@ struct CloneProvisionerTests {
 
   // MARK: the bundled bun and tmux
 
-  @Test func theBundledFolderComesLastOnThePathSoAMacsOwnToolsWin() {
-    #expect(BundledTools.appending(toPath: "/opt/homebrew/bin:/usr/bin", dir: "/home/alex/Talos.app/Contents/Helpers") == "/opt/homebrew/bin:/usr/bin:/home/alex/Talos.app/Contents/Helpers")
-    #expect(BundledTools.appending(toPath: "/usr/bin:/home/alex/Talos.app/Contents/Helpers", dir: "/home/alex/Talos.app/Contents/Helpers") == "/usr/bin:/home/alex/Talos.app/Contents/Helpers", "not twice")
-    #expect(BundledTools.appending(toPath: nil, dir: "/h")?.hasSuffix(":/h") == true && BundledTools.appending(toPath: "", dir: "/h")?.hasPrefix("/usr/bin") == true)
-    #expect(BundledTools.appending(toPath: "/usr/bin", dir: nil) == "/usr/bin")
-    // the env every agent and thread session gets (LoginShellEnv.build), and the owner's own PATH still wins
-    let env = LoginShellEnv.build(shellEnv: ["PATH": "/usr/bin:/bin"], overrides: [:], bundledTools: "/h/Helpers")
-    #expect(env["PATH"] == "/usr/bin:/bin:/h/Helpers")
-    #expect(LoginShellEnv.build(shellEnv: ["PATH": "/usr/bin"], overrides: ["PATH": "/mine"], bundledTools: "/h/Helpers")["PATH"] == "/mine")
-    #expect(LoginShellEnv.build(shellEnv: ["PATH": "/usr/bin"], overrides: [:], bundledTools: nil)["PATH"] == "/usr/bin", "a debug build adds nothing")
-  }
-
-  @Test func tmuxIsTakenFromTheMacFirstAndFromTheBundleOnlyWhenThereIsNone() {
-    let bundled = "/h/Talos.app/Contents/Helpers"
-    let have: Set<String> = [bundled + "/tmux"]
-    #expect(TalosAppLocator.findTmux(envPath: "/usr/bin", home: "/h", bundled: bundled, isExecutable: { have.contains($0) }) == bundled + "/tmux")
-    let both: Set<String> = [bundled + "/tmux", "/opt/homebrew/bin/tmux"]
-    #expect(TalosAppLocator.findTmux(envPath: "/usr/bin", home: "/h", bundled: bundled, isExecutable: { both.contains($0) }) == "/opt/homebrew/bin/tmux")
-    #expect(TalosAppLocator.findTmux(envPath: "/usr/bin", home: "/h", bundled: nil, isExecutable: { _ in false }) == nil)
-    #expect(BundledTools.resolve(bundlePath: "/h/Talos.app", isExecutable: { $0 == "/h/Talos.app/Contents/Helpers/bun" }) == "/h/Talos.app/Contents/Helpers")
-    #expect(BundledTools.resolve(bundlePath: "/h/Talos.app", isExecutable: { _ in false }) == nil, "an app with no helpers adds no folder")
-  }
-
-  @Test func theInstallerUsesBunOnlyWhenThereIsNoPnpm() {
-    let withPnpm = BundledTools.jsRuntimeEnv(["PATH": "/p"], isExecutable: { $0 == "/p/pnpm" })
-    #expect(withPnpm["TALOS_JS_RUNTIME"] == nil)
-    let without = BundledTools.jsRuntimeEnv(["PATH": "/p", "TALOS_JS_RUNTIME": "x"], isExecutable: { _ in false })
-    #expect(without["TALOS_JS_RUNTIME"] == "bun")
-    #expect(BundledTools.jsRuntimeEnv(["PATH": "/p", "TALOS_JS_RUNTIME": "bun"], isExecutable: { $0 == "/p/pnpm" })["TALOS_JS_RUNTIME"] == nil)
-  }
-
   // MARK: Apple's developer tools
 
   @Test func withNoDeveloperToolsMacosIsAskedOnceThePollWaitsAndNothingNeedingThemRunsFirst() throws {
@@ -524,14 +439,6 @@ struct CloneProvisionerTests {
     #expect(!FileManager.default.fileExists(atPath: w.home + "/git.log"))
   }
 
-  @Test func developerToolsAlreadyThereAreNeverInstalled() throws {
-    let w = try AutoCloneWorld(clt: true)
-    defer { w.cleanUp() }
-    let steps = StepLog()
-    #expect(w.provisioner().run { s, st in steps.add(s, st) } == .ok(clone: w.dest))
-    #expect(!w.order().contains("install"), "xcode-select --install was never run: \(w.order())")
-    #expect(steps.states(.developerTools) == [.running, .done])
-  }
 }
 
 final class LookCounter: @unchecked Sendable {

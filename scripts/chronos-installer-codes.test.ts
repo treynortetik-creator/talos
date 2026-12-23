@@ -1,4 +1,4 @@
-// gate-reads: apps/chronos/* scripts/*
+// gate-reads: apps/chronos/* scripts/install-*.sh
 // apps/chronos/install.sh on a Mac (stubs: uname, plutil, a launchctl that remembers what is loaded): a distinct exit code for each
 // way it can fail (documented in its header), and a failed load leaves nothing loaded and nothing launchd would load at the next
 // login. Any other system is refused (exit 1).

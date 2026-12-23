@@ -1,10 +1,10 @@
 // The search index's hook into history.sqlite (docs/V2-FEATURES.md V3.1). `openHistory()` calls `installSearchIndex` for
 // EVERY process that opens the store (live bridge, headless writers, the CLI): it creates the tables if missing and
-// registers the post-commit indexer. It never throws into a message write.
+// registers the history indexer. It never throws into a message write.
 import type { HistoryStore } from '../history-store.ts'
 import { say } from '../owner-words.ts'
 import { ReadError, type SearchService } from '../v2-seams.ts'
-import { FILE_TICK_MS, FileIndexer } from './files.ts'
+import { FILE_TICK_MS, FileIndexer, nextFileTick } from './files.ts'
 import { SearchIndexer } from './indexer.ts'
 import { createQuery } from './query.ts'
 import { ensureSchema, probeFts5 } from './schema.ts'
@@ -55,7 +55,7 @@ export type SearchServiceOpts = InstallOpts & {
 export type SearchServiceHandle = SearchService & {
   /** One reconcile pass now (tests, `search reindex`). Returns true while more remains. */
   tick(): boolean
-  /** One file-contents pass now (tests). Returns true while more files are pending. */
+  /** One file-contents pass now (tests). Returns true while another pass now would get further (`FileIndexer.tick`). */
   tickFiles(): boolean
   stop(): void
 }
@@ -94,12 +94,16 @@ export function createSearchService(store: HistoryStore, opts: SearchServiceOpts
   const scheduleFiles = (ms: number) => {
     if (stopped || !files) return
     fileTimer = setTimeout(() => {
+      const idle = opts.fileTickMs ?? FILE_TICK_MS
+      let next = idle
       try {
-        tickFiles()
+        const t0 = now()
+        const more = tickFiles()
+        next = nextFileTick(more, now() - t0, idle)
       } catch {
         // a bad file or a closed store never stops the loop from being retried
       }
-      scheduleFiles(opts.fileTickMs ?? FILE_TICK_MS)
+      scheduleFiles(next)
     }, ms)
     ;(fileTimer as { unref?: () => void }).unref?.()
   }

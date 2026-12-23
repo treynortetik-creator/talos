@@ -76,7 +76,7 @@ the best reading, and step G lists how to find out.
    - On **her** relay: `BUG_WEBHOOK_SECRET=whsec_...` (the same secret) and
      `BUG_TEAM_INBOX_URL=https://<your relay>/api/bug-inbox`. Redeploy.
    - Check: on her phone, Report a bug says "Goes to: your relay, then the Talos team, with the screenshot." If she ever sets
-     her own webhook address in Settings > Bug reports, hers wins and the line names its host instead: nothing then reaches you.
+     her own webhook address in Settings → Advanced → Report destination, hers wins and the line names its host instead: nothing then reaches you.
    - Check after her first report: on your Mac, `talos-app errors list` shows a line with `install:beta1 from another install`. Your
      Mac's Talos must be new enough to file these (its hello lists `problems-install/1`); an older one leaves them waiting on
      your relay, for up to `BUFFER_DAYS` (7 days by default), after which they are gone. If nothing arrives, her relay's log
@@ -275,7 +275,7 @@ A build made on her own Mac also carries no quarantine flag, so Gatekeeper does 
 
 - **[HER] A local signing certificate, before the first build:** `bash apps/desktop/scripts/make-signing-identity.sh`.
   macOS asks for **her login password** once, to trust the certificate for code signing in her own keychain (her password, not
-  an admin one; NOT TESTED on a managed Mac, see G1). Without it the build stops: "no signing identity on this Mac. Run bash
+  an admin one; NOT TESTED on a managed Mac, see G1). Without it `./install.sh` stops in its first step, and `build-app.sh` stops too: "no signing identity on this Mac. Run bash
   apps/desktop/scripts/make-signing-identity.sh once" (an ad hoc build would lose its privacy grants on every rebuild, and every
   start of the app would show the development-channel popup, because an ad hoc build cannot read the launch seal in the
   Keychain).

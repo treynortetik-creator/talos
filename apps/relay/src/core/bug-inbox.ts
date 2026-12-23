@@ -28,6 +28,7 @@ import type { AppEnv, RelayServices } from '../services.ts'
 import { idleBodyTimeout, lateRequest, limitBody, readBodyWithDeadline } from './body-guard.ts'
 import { standardWebhookSignature } from './bug-reports.ts'
 import { findRuntime } from './runtime.ts'
+import { burnNonce } from './signed-nonce.ts'
 import { sniffMime } from './sniff.ts'
 
 const DAY_MS = 86_400_000
@@ -118,11 +119,7 @@ class Seen extends Error {}
 
 function burn(services: RelayServices, key: string, now: number): void {
   services.db.transaction(() => {
-    services.db.prepare('delete from core_push_nonces where expires_at <= ?').run(now)
-    const r = services.db
-      .prepare('insert or ignore into core_push_nonces (nonce_key, expires_at) values (?, ?)')
-      .run(key, now + BUG_REPORT_LIMITS.retentionDays * DAY_MS)
-    if (r.changes === 0) throw new Seen()
+    if (!burnNonce(services.db, key, now, BUG_REPORT_LIMITS.retentionDays * DAY_MS)) throw new Seen()
   })()
 }
 
@@ -197,6 +194,11 @@ bugInboxRoutes.post(
     }
     const rt = findRuntime(services)
     if (!rt) return c.json(refuse('server_error'), 500)
+    // The sender does not try again, so a volume low on space takes the words and leaves the picture (its relay keeps both).
+    if (image && !rt.media.roomFor(image.bytes.length)) {
+      services.log.warn({ install: install.name }, 'bug inbox: storage low, report filed without its picture')
+      image = null
+    }
     const key = `bug-inbox:${install.name}:${d.data.id}`
     try {
       burn(services, key, now)

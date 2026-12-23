@@ -4,6 +4,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { HELPER_POLL_MS, type JwkP256T, type MainLaunchConfig, type PtyHost } from '@talos-app/protocol'
 import { agentLockPath, lockHeld } from '../app-managed.ts'
+import { appPaneRuns } from '../main-wake.ts'
 import { bridgeLiveness, readStatusFile } from '../status-file.ts'
 import { postHelperRestart, postSystemRow } from '../system-post.ts'
 import { buildLaunchEnv, processEnv } from './launch-env.ts'
@@ -87,6 +88,14 @@ export async function restartInputs(o: RestartInputsDeps): ReturnType<RestartAct
   }
 }
 
+/** Where the Mac app's pane stands after a failed SDK start: up once its child runs and that pane's own bridge is connected. */
+export function appPaneState(home: string, takesMain: boolean, nowMs: number): 'no' | 'coming' | 'up' {
+  if (!takesMain) return 'no'
+  if (!appPaneRuns(home, nowMs)) return 'coming'
+  const b = bridgeLiveness(join(home, 'status.json'), nowMs)
+  return b.state === 'live' && b.relayConnected ? 'up' : 'coming'
+}
+
 export function restartActorWiring(o: {
   home: string
   userHome: string
@@ -99,10 +108,18 @@ export function restartActorWiring(o: {
   loginEnv: Pick<LoginEnvCache, 'current'> // the login shell's environment, as Main's start reads it (null until read)
   extras: () => MainStateExtras | undefined
   pinnedKey: (deviceId: string) => JwkP256T | undefined
+  /** This supervisor holds the lock, proven now (lock.ts holdsLock). Required, so a caller that forgets it does not typecheck. */
+  holdsLock: () => boolean
+  /** The supervisor's own first start of Main is not over yet. */
+  firstStartRuns: () => boolean
+  /** A start of Main is queued or running, whoever asked for it (MainRuntime.startRuns). */
+  startRuns: () => boolean
   /** Ends the bridge this supervisor hosts (MainRuntime.closeBridge). Required, so a merge that loses it does not typecheck. */
   closeBridge: () => Promise<void>
   /** Retries that bridge when the start brought none (MainRuntime.reviveBridge). Required for the same reason. */
   reviveBridge: () => Promise<void>
+  /** A live Mac app brings a Main that is down back in its pane (MainRuntime.appTakesMain). Required for the same reason. */
+  appTakesMain: () => Promise<boolean>
   closeBridgeMs?: number
   /** The wall clock the bridge's status file is judged by (a test moves it). */
   bridgeNow?: () => number
@@ -116,6 +133,9 @@ export function restartActorWiring(o: {
     launchedAtMs: Math.trunc(Date.now()),
     status: () => o.main.status(),
     appRunsPane: () => o.main.status().paneRunBy === 'app',
+    holdsLock: o.holdsLock,
+    firstStartRuns: o.firstStartRuns,
+    startRuns: o.startRuns,
     extras: o.extras,
     inputs: () =>
       restartInputs({
@@ -138,6 +158,7 @@ export function restartActorWiring(o: {
     start: () => o.main.start(),
     closeBridge: o.closeBridge,
     reviveBridge: o.reviveBridge,
+    appPane: async () => appPaneState(o.home, await o.appTakesMain(), (o.bridgeNow ?? Date.now)()),
     ...(o.closeBridgeMs ? { closeBridgeMs: o.closeBridgeMs } : {}),
     bridgeBroken: () => {
       const b = bridgeLiveness(join(o.home, 'status.json'), (o.bridgeNow ?? Date.now)())

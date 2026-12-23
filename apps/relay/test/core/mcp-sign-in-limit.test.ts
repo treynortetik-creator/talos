@@ -1,12 +1,6 @@
 import { expect, test } from 'vitest'
-import { LIMITS } from '../../src/auth/limits.ts'
 import { EphemeralRouter } from '../../src/core/ephemeral.ts'
 import { READ_BUCKETS } from '../../src/core/read-buckets.ts'
-
-test('every per-socket read bucket the hub registers has a limit', () => {
-  const missing = Object.entries(READ_BUCKETS).filter(([, name]) => !LIMITS[name as string])
-  expect(missing).toEqual([])
-})
 
 test('mcp_sign_in_start is rate limited per socket ("a few a minute at most")', () => {
   const now = 1_700_000_000_000

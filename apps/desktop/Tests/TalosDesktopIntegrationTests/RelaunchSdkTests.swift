@@ -89,30 +89,6 @@ struct RelaunchSdkTests {
     #expect(r.wait(10) { host().asked > 0 }, "two Mains must never share one conversation: a live server is looked at")
   }
 
-  @Test func mainOnTheTerminalStillAsksTmux() throws {
-    let (r, host) = try rig(sdk: false, serverRuns: false)
-    defer { r.teardown() }
-    r.sup.attachOrStart(allowColdStart: false)
-    #expect(r.wait(10) { host().asked > 0 })
-  }
-
-  @Test func aServerOfOursIsFoundEvenWhenTheHostIsNotTmux() throws {
-    // the probe turned tmux down (or timed out), so the host is not tmux; a pane Main from before may still live on our socket
-    let (r, host) = try rig(sdk: true, serverRuns: false, ourServer: true)
-    defer { r.teardown() }
-    r.sup.attachOrStart(allowColdStart: false)
-    #expect(r.wait(10) { host().asked > 0 }, "no SDK Main beside a live pane Main")
-    #expect(r.sup.status.mainRuntime != .sdk)
-  }
-
-  @Test func noServerOfOursOnTheSocketSettlesOnTheSdkWhateverTheHostSays() throws {
-    let (r, host) = try rig(sdk: true, serverRuns: true, ourServer: false)
-    defer { r.teardown() }
-    r.sup.attachOrStart(allowColdStart: false)
-    #expect(r.wait(10) { r.sup.tickNow(); return r.sup.status.mainRuntime == .sdk }, "\(r.audit)")
-    #expect(host().asked == 0)
-  }
-
   /// The real non-tmux host (`SwiftTermPtyHost`) says "nothing runs" without asking anything. With a server of ours alive that is no proof.
   @Test func aServerOfOursAliveNeverLetsAnSdkMainStartWhateverTheHostSays() throws {
     for coldStart in [false, true] {

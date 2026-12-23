@@ -23,14 +23,16 @@ import {
 
 describe('root install.sh', () => {
   describe('reruns', () => {
-    it('a failed first commit says what was done, and the rerun finishes the commit', () => {
+    it('a failed first commit is said and the install goes on, and the rerun finishes the commit', () => {
       const sb = sandbox()
       writeFileSync(flag(sb, 'fail-commit'), '')
       const r = run(sb, ['--no-app', '--yes'])
-      expect(r.code).toBe(1)
-      expect(r.stderr).toContain('first commit')
-      expect(r.stderr).toContain('git init')
+      expect(r.code, r.out).toBe(0) // #2206: Talos does not need the commit, as when there is no git
+      expect(r.stderr).toContain('the first git commit failed')
+      expect(r.stderr).toContain('run ./install.sh again: it retries the commit')
+      expect(r.stdout).toContain('ran git init')
       expect(existsSync(join(sb.agent, '.git'))).toBe(true)
+      expect(existsSync(join(sb.agent, 'start-talos.sh'))).toBe(true)
       rmSync(flag(sb, 'fail-commit'))
       const again = run(sb, ['--no-app', '--yes'])
       expect(again.code, again.out).toBe(0)

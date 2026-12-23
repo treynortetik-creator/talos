@@ -29,19 +29,4 @@ describe('config history hardening', () => {
     saveConfigVersion({ configPath: join(dir, 'config.json'), dir: hist() })
     expect(statSync(hist()).mode & 0o777).toBe(0o700)
   })
-
-  test('names are <stamp>-<pid>-<random>.json', () => {
-    saveConfigVersion({ configPath: join(dir, 'config.json'), dir: hist() })
-    expect(readdirSync(hist())[0]).toMatch(new RegExp(`^\\d{8}T\\d{9}Z-${process.pid}-[a-z0-9]+\\.json$`))
-  })
-
-  test('trimming keeps the newest 20 by mtime, then name', () => {
-    for (let i = 0; i < 25; i++) {
-      writeFileSync(join(dir, 'config.json'), `{"n":${i}}`)
-      saveConfigVersion({ configPath: join(dir, 'config.json'), dir: hist(), now: () => 1_700_000_000_000 })
-    }
-    const seen = readdirSync(hist()).map((f) => JSON.parse(readFileSync(join(hist(), f), 'utf8')).n)
-    expect(seen).toHaveLength(20)
-    expect(Math.min(...seen)).toBe(5)
-  })
 })

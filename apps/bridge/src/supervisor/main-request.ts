@@ -6,16 +6,18 @@
 //    most 4096 bytes) and DELETED, all before anything is decided: a request is acted on at most once, whatever happens next,
 //    a crash included (a .taken file left behind is discarded at the next start, never read). The same control_id is never acted
 //    on twice in one run; a request older than five minutes, more than one ahead, or dated before this supervisor started is
-//    discarded.
+//    discarded; when it was the owner's own (its proof verifies) the owner is told once, for the phone said it was sent.
 // 2. WHO. A proof that verifies (restart-proof.ts) makes it the owner's own tap: it skips the restart check, as on the Mac. Only
 //    the owner's Stop, his own two-minute gap, and Claude Code's usage-limit menu (a restart would land on it again) refuse him.
 //    Anything else (a session's request, the phone's through an older bridge, a proof whose time this computer does not take) is
 //    checked again now: the reasons (main-restart-check.ts), the hourly cap, and any screen Main waits on the owner at. A proof
 //    that claims the owner and does not verify is refused, whatever the check says.
-// 3. ACT. A quiet stop, then a cold start; followed until Main is ready (`came_back`) or waits (`stalled`, said at once in the
-//    default thread with what it waits at). Every outcome is in `last` in main-restart-check.json, which this actor also writes.
+// 3. ACT. A quiet stop, then a cold start, each only while the supervisor lock is ours (two supervisors must never run one Main).
+//    A start that still runs (the supervisor's first, the owner's Start) is stopped the same way, so a hanging one can be restarted.
+//    Followed until Main is ready (`came_back`) or waits (`stalled`, said at once in the default thread with what it waits at).
+//    Every outcome is in `last` in main-restart-check.json, which this actor also writes.
 import { randomBytes } from 'node:crypto'
-import { readdirSync, renameSync, rmSync } from 'node:fs'
+import { existsSync, readdirSync, renameSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import {
   AGENT_REQUEST_FILE,
@@ -25,6 +27,8 @@ import {
   type MainRestartLastT,
   type MainRestartReasonT,
   type MainStatus,
+  NEEDS_YOU_MAIN_SDK_LIMIT,
+  NEEDS_YOU_MAIN_SDK_SIGN_IN,
   NEEDS_YOU_MAIN_STUCK,
   ThreadId,
 } from '@talos-app/protocol'
@@ -49,6 +53,7 @@ import {
   restartingLine,
   restartReasons,
   STALL,
+  staleOwnerLine,
   stalledLine,
   usageRefusedLine,
 } from './main-restart-check.ts'
@@ -188,7 +193,7 @@ export function discardTakenLeftover(home: string): boolean {
 type Asker =
   | { kind: 'agent' }
   | { kind: 'owner'; usedKey: string; signedMs: number }
-  | { kind: 'clock_off'; usedKey: string; why: string }
+  | { kind: 'clock_off'; usedKey: string; why: string; signedMs: number | null }
   | { kind: 'bad_proof'; step: string }
 
 /** What the actor needs from the supervisor; everything is read fresh when it is used. */
@@ -200,6 +205,12 @@ export type RestartActorDeps = {
   wallMs: () => number
   /** True while the Mac app's supervisor runs Main's pane: it reads agent-request.json itself, so this actor leaves the file alone. */
   appRunsPane?: () => boolean
+  /** This supervisor holds the lock, proven now. Asked before a request is taken, and right before Main is stopped and started. */
+  holdsLock?: () => boolean
+  /** The supervisor's own first start of Main is not over yet (it can hang for minutes, and Main can read as idle in it). */
+  firstStartRuns?: () => boolean
+  /** A start of Main is queued or running, whoever asked for it: a new one would wait behind it, so it is stopped first. */
+  startRuns?: () => boolean
   /** When this supervisor started, whole unix ms: a request (or a proof) dated before it is from before. */
   launchedAtMs: number
   status: () => MainStatus
@@ -213,13 +224,16 @@ export type RestartActorDeps = {
   start: () => Promise<void>
   /**
    * The owner's restart also replaces a hosted bridge that is not live and connected (a frozen one never answers a tap). `bridgeBroken`
-   * is read before Main is stopped, `closeBridge` runs between the stop and the start and is given `closeBridgeMs` (default 15 s).
-   * `reviveBridge` runs once the start is over: a bridge that was closed and not replaced comes back, or no later tap would arrive.
+   * is read before Main is stopped, `closeBridge` is asked for right behind the stop and is given `closeBridgeMs` (default 15 s) before
+   * the start. `reviveBridge` runs once the restart needs no more of it (the start is over, the owner stopped Main, or Main waits): a
+   * bridge that was closed and not replaced comes back, or no later tap would arrive.
    */
   bridgeBroken?: () => boolean
   closeBridge?: () => Promise<void>
   reviveBridge?: () => Promise<void>
   closeBridgeMs?: number
+  /** A Mac, with Main down: does the app bring it back in its pane? `coming` until that pane is connected (`up`); `no`: nobody does. */
+  appPane?: () => Promise<'no' | 'coming' | 'up'>
   pinnedKey: (deviceId: string) => JwkP256T | undefined
   knownThread: (id: string) => boolean
   /** One line to the default thread, as the supervisor's own row. */
@@ -229,12 +243,15 @@ export type RestartActorDeps = {
 const HOUR_S = 3600
 /** How long a restart waits for the hosted bridge to close (the MCP client ends a stopped process by SIGKILL in about 4 s). */
 const CLOSE_BRIDGE_MAX_MS = 15_000
+/** How long (s) a failed start waits for the Mac app's pane before the owner is sent to the computer. */
+const APP_PANE_WAIT_S = 120
 /** How far ahead of this computer's clock the owner's signed tap may be dated: the Mac's two minutes (RestartProofCheck). */
 export const OWNER_TAP_MAX_FUTURE_MS = 120_000
 /** The actor's own state across a restart (the guards deny it to sessions). */
 export const RESTART_ACTOR_FILE = 'restart-actor.json'
 /** Each kind of ignored request is audited at most once per this many seconds (a writer at one a second fills no log). */
 const IGNORED_AUDIT_GAP_S = 60
+const STALE = 'stale, repeated, or from before this start'
 
 export class RestartActor {
   private lastHandledId: string | null = null
@@ -246,13 +263,26 @@ export class RestartActor {
   private proofsUsed: string[] | null = null
   private markMs = 0
   private last: MainRestartLastT | null
+  /** A request is being decided: the next one stays in its file until then, so two never pass the gap check side by side. */
+  private deciding = false
   /** The restart a request began: stopping, then started, then followed until it came back. */
   private restart: {
     id: string
+    stopAsked: boolean
+    /** The stop is over: a Main that runs from here on is a new one. */
+    stopEnded: boolean
+    /** That stop did not fail: Main running after it is a new start. */
+    wentDown: boolean
     started: boolean
     startEnded: boolean
     stallSaid: boolean
+    /** The owner's restart also replaces the hosted bridge (decided before the stop). */
     replaceBridge: boolean
+    /** The close of the old bridge, asked for in the same breath as the stop; null before that, or when this restart does not replace it. */
+    closing: Promise<void> | null
+    revived: boolean
+    /** Since when (monotonic s) the Mac app's pane is waited for. */
+    paneSince?: number
   } | null = null
   private needsYou: NeedsYouNow | null = null
   private readonly lines = new PhoneLines()
@@ -456,7 +486,7 @@ export class RestartActor {
       isUsed: (k) => used.includes(k) || readProofsUsed(join(this.d.home, RESTART_PROOFS_USED_FILE)).includes(k),
     })
     if (v.ok) return { kind: 'owner', usedKey: v.usedKey, signedMs: v.signedMs }
-    if ('outOfTime' in v) return { kind: 'clock_off', usedKey: v.usedKey, why: v.outOfTime }
+    if ('outOfTime' in v) return { kind: 'clock_off', usedKey: v.usedKey, why: v.outOfTime, signedMs: v.signedMs }
     return { kind: 'bad_proof', step: v.step }
   }
 
@@ -485,18 +515,40 @@ export class RestartActor {
     this.say('refused', line)
   }
 
+  /**
+   * A request too old to act on is dropped. The owner's own (the signature holds, for this very request, and it was not used before) is
+   * spent and the owner is told, once: the phone said it was sent. Anyone else's is only audited.
+   */
+  private dropStale(r: AgentRequest, a: Asker, why: 'too_old' | 'before_start'): void {
+    this.ignored(STALE)
+    if (a.kind !== 'owner' && a.kind !== 'clock_off') return
+    this.lastHandledId = r.controlId
+    // `last` stays as it is: a `came_back` in it is what refuses older taps (restart-since.ts)
+    this.spend(a) // it also saves the state
+    // not one of the spaced lines: a session's refused requests must not use up the one line the owner's tap gets
+    this.d.post(staleOwnerLine(why)).then(
+      () => this.d.audit('restart_line', { kind: 'stale', ok: '1' }),
+      (e) => this.d.audit('restart_line', { kind: 'stale', ok: '0', error: String((e as Error)?.message ?? e) }),
+    )
+  }
+
+  /** Decides a request; one that is acted on becomes `this.restart`, which `follow` carries out. */
   private async handle(r: AgentRequest): Promise<void> {
     const nowMs = this.d.wallMs()
-    if (
-      r.controlId === this.lastHandledId ||
-      nowMs - r.ts > REQUEST_MAX_AGE_MS ||
-      r.ts - nowMs > REQUEST_MAX_FUTURE_MS ||
-      r.ts < this.launchedNowMs()
-    ) {
-      this.ignored('stale, repeated, or from before this start')
-      return
-    }
+    if (r.controlId === this.lastHandledId || r.ts - nowMs > REQUEST_MAX_FUTURE_MS) return this.ignored(STALE)
+    const beforeStart = r.ts < this.launchedNowMs()
+    const tooOld = nowMs - r.ts > REQUEST_MAX_AGE_MS
     const a = await this.asker(r)
+    if (beforeStart || tooOld) return this.dropStale(r, a, beforeStart ? 'before_start' : 'too_old')
+    // The bridge comes up during the supervisor's own start and may only now hand over a tap from before it, stamped with the time it
+    // wrote the file. Main has been started since that tap: it must not end this start.
+    if (
+      a.kind === 'clock_off' &&
+      a.signedMs !== null &&
+      a.signedMs < this.launchedNowMs() &&
+      this.d.firstStartRuns?.() === true
+    )
+      return this.dropStale(r, a, 'before_start')
     if (a.kind === 'bad_proof') {
       this.lastHandledId = r.controlId
       this.record(r.controlId, 'refused')
@@ -543,23 +595,64 @@ export class RestartActor {
       )
     // the owner's word only (an agent's own restart leaves the bridge as it was), judged before the stop can change what is read
     const replaceBridge = asOwner && this.d.closeBridge !== undefined && this.d.bridgeBroken?.() === true
-    this.restart = { id: r.controlId, started: false, startEnded: false, stallSaid: false, replaceBridge }
-    const phase = this.d.status().phase
-    if (phase !== 'stopped' && phase !== 'idle') await this.d.stop()
+    this.restart = {
+      id: r.controlId,
+      stopAsked: false,
+      stopEnded: false,
+      wentDown: false,
+      started: false,
+      startEnded: false,
+      stallSaid: false,
+      replaceBridge,
+      closing: null,
+      revived: false,
+    }
   }
 
-  /** Closes the hosted bridge for a new one: what goes wrong is logged, and Main starts anyway. */
-  private async replaceBridge(): Promise<void> {
+  private holdsLock(): boolean {
+    return this.d.holdsLock?.() ?? true
+  }
+
+  /**
+   * The quiet stop a restart begins with, once, and with it the close of a frozen bridge: asked for in the same breath, so nothing gets
+   * between the two in Main's queue (a quit and a new start that come while the stop waits land behind the close, and a close behind
+   * that start would end the new Main's tool session). False while it may not go on (the lock is not proven ours, or the stop still runs).
+   */
+  private async bringDown(f: NonNullable<RestartActor['restart']>): Promise<boolean> {
+    if (f.stopAsked) return f.stopEnded
+    if (!this.holdsLock()) return false // asked again at the next tick; a supervisor that lost the lock quits
+    f.stopAsked = true
+    try {
+      const phase = this.d.status().phase
+      // Main reads as idle or stopped at the very beginning of a start: that start is ended all the same
+      const stopping =
+        (phase !== 'stopped' && phase !== 'idle') || this.d.startRuns?.() === true ? this.d.stop() : undefined
+      if (f.replaceBridge && f.closing === null) {
+        f.closing = (this.d.closeBridge as () => Promise<void>)()
+        f.closing.catch(() => {}) // logged where it is waited for
+      }
+      try {
+        await stopping
+      } catch (e) {
+        await this.revive(f) // no start may follow: the phone still gets a bridge
+        throw e
+      }
+      f.wentDown = true
+    } finally {
+      f.stopEnded = true
+    }
+    return true
+  }
+
+  /** Waits for the old bridge's close: what goes wrong is logged, and Main starts anyway. */
+  private async bridgeClosed(closing: Promise<void>): Promise<void> {
     const wait = this.d.closeBridgeMs ?? CLOSE_BRIDGE_MAX_MS
     let timer: ReturnType<typeof setTimeout> | undefined
     const late = new Promise<'late'>((r) => {
       timer = setTimeout(() => r('late'), wait)
     })
     try {
-      const done = await Promise.race([
-        (this.d.closeBridge as () => Promise<void>)().then(() => 'closed' as const),
-        late,
-      ])
+      const done = await Promise.race([closing.then(() => 'closed' as const), late])
       this.d.audit('restart_bridge_replaced', { result: done })
     } catch (e) {
       this.d.audit('restart_bridge_replaced', {
@@ -571,6 +664,23 @@ export class RestartActor {
     }
   }
 
+  /** A bridge this restart closed comes back when the start brought none. Once per restart. */
+  private async revive(f: NonNullable<typeof this.restart>): Promise<void> {
+    if (f.closing === null || f.revived || !this.holdsLock()) return // a supervisor that lost the lock brings no bridge back
+    f.revived = true
+    await this.d
+      .reviveBridge?.()
+      .catch((e) => this.d.audit('restart_bridge_revive_failed', { error: String((e as Error)?.message ?? e) }))
+  }
+
+  /** A restart that makes no start of its own (the owner stopped Main, or began a start): the old bridge's close is waited for, and a bridge comes back. */
+  private async bridgeSettled(f: NonNullable<RestartActor['restart']>, startBegun = false): Promise<void> {
+    if (f.started && !startBegun) return // a start already under way does this itself
+    if (!f.closing) return
+    await this.bridgeClosed(f.closing)
+    await this.revive(f)
+  }
+
   /** The restart a request began: started once Main is down, then followed to `came_back` or `stalled`. */
   private async follow(): Promise<void> {
     const f = this.restart
@@ -578,21 +688,46 @@ export class RestartActor {
     // the owner's Stop wins at any point: nothing more is started, and Main being down is not a restart that failed
     if (this.d.ownerStopped()) {
       this.restart = null
+      await this.bridgeSettled(f)
+      return
+    }
+    if (!(await this.bringDown(f))) return
+    if (this.restart !== f) return // a newer request took over while Main went down
+    if (this.d.ownerStopped()) {
+      this.restart = null
+      await this.bridgeSettled(f)
       return
     }
     const st = this.d.status()
-    if (!f.started) {
-      if (st.phase !== 'stopped' && st.phase !== 'idle') return
+    // the owner's Start, taken while Main went down, has begun a start already: that one is followed, and this makes no second
+    if (!f.started && f.wentDown && (st.phase === 'starting' || st.phase === 'running')) {
       f.started = true
+      f.startEnded = true
+      await this.bridgeSettled(f, true)
+      return
+    }
+    if (!f.started) {
+      if (st.phase !== 'stopped' && st.phase !== 'idle') {
+        // Main's old process does not end: the phone is not left without a bridge for as long as that takes
+        if (f.stopEnded && st.phase === 'blocked' && this.holdsLock()) await this.revive(f)
+        return
+      }
+      if (!this.holdsLock()) return // looked at again next tick: a look that failed is not a lost lock, and revive() asks for the lock itself
+      f.started = true
+      let lockUnsure = false
       try {
-        if (f.replaceBridge) await this.replaceBridge()
-        if (!this.d.ownerStopped()) await this.d.start() // a Stop can come while the bridge closes
+        if (f.closing) await this.bridgeClosed(f.closing)
+        // a Stop can come, and the lock can go, while the bridge closes
+        if (!this.d.ownerStopped()) {
+          lockUnsure = !this.holdsLock()
+          if (!lockUnsure) await this.d.start()
+        }
       } finally {
-        f.startEnded = true
-        if (f.replaceBridge)
-          await this.d
-            .reviveBridge?.()
-            .catch((e) => this.d.audit('restart_bridge_revive_failed', { error: String((e as Error)?.message ?? e) }))
+        if (lockUnsure) {
+          // not a start that failed: tried again once the lock is proven ours (the bridge is closed already)
+          f.started = false
+        } else f.startEnded = true
+        await this.revive(f)
       }
       return
     }
@@ -603,6 +738,13 @@ export class RestartActor {
     // when it is frozen) or starts Main, Main is down on purpose. Only a start that has ended can have failed.
     if (stall === null && f.startEnded && (st.phase === 'stopped' || st.phase === 'idle')) stall = STALL.notStarted
     if (stall === null && st.needsYou?.kind === 'start_stalled') stall = STALL.nothingKnown
+    if (stall === STALL.notStarted && this.d.appPane) {
+      const pane = await this.d.appPane()
+      if (this.restart !== f || this.d.ownerStopped()) return // another tick went on, or a Stop came, while it was asked
+      if (pane === 'up') return this.cameBack(f.id)
+      f.paneSince ??= this.d.now()
+      if (pane === 'coming' && this.d.now() - f.paneSince < APP_PANE_WAIT_S) return
+    }
     if (stall !== null) {
       if (this.last?.control_id !== f.id || this.last.outcome !== 'stalled' || this.last.detail !== stall)
         this.record(f.id, 'stalled', stall)
@@ -615,27 +757,37 @@ export class RestartActor {
       if (stall === STALL.notStarted) this.restart = null
       return
     }
-    if (st.phase === 'running') {
-      this.record(f.id, 'came_back')
-      this.d.audit('restart_came_back')
-      this.restart = null
-    }
+    if (st.phase === 'running') this.cameBack(f.id)
+  }
+
+  private cameBack(id: string): void {
+    this.record(id, 'came_back')
+    this.d.audit('restart_came_back')
+    this.restart = null
   }
 
   /** The needs-you this file says now, and since when (the wall clock it was first seen at). */
   private noteNeedsYou(): void {
     const st = this.d.status()
-    // a real stuck of the SDK host (not a pane supervisor's, which has no outage gate) is the phone's to see but never a screen Main waits on: only this file says it, needsYouLabel (restart rules) does not
+    const x = this.d.extras()
+    // a real stuck of the SDK host (not a pane supervisor's, which has no outage gate), its usage limit and a sign-in refused mid-run are the phone's to see but never a screen Main waits on: only this file says them, needsYouLabel (restart rules) does not
     const label =
-      needsYouLabel(st, this.d.extras()) ??
-      (st.needsYou?.kind === 'stuck' && this.d.extras()?.sdkStuck ? NEEDS_YOU_MAIN_STUCK : null)
+      needsYouLabel(st, x) ??
+      (x?.sdkSignIn ? NEEDS_YOU_MAIN_SDK_SIGN_IN : null) ??
+      (st.needsYou?.kind === 'stuck' && x?.sdkStuck ? NEEDS_YOU_MAIN_STUCK : null) ??
+      (x?.sdkLimit ? NEEDS_YOU_MAIN_SDK_LIMIT : null)
     if (label === null) {
       if (this.needsYou !== null) this.file.markDirty()
       this.needsYou = null
       return
     }
     const n = st.needsYou
-    const resets = n?.kind === 'usage_limit' && label === LABEL.usage ? n.resets_at : undefined
+    const resets =
+      label === NEEDS_YOU_MAIN_SDK_LIMIT
+        ? x?.sdkLimit?.resets_at
+        : n?.kind === 'usage_limit' && label === LABEL.usage
+          ? n.resets_at
+          : undefined
     if (this.needsYou?.kind !== label || this.needsYou.resets_at !== resets) {
       this.needsYou = {
         kind: label,
@@ -648,9 +800,21 @@ export class RestartActor {
 
   async tick(): Promise<void> {
     // the app's own supervisor runs the pane and acts on the file: taking it here would lose it (this one cannot restart that pane)
-    const t: TakenRequest = this.d.appRunsPane?.() ? { kind: 'absent' } : takeRequest(this.d.home)
+    const leave =
+      this.deciding ||
+      this.d.appRunsPane?.() === true ||
+      // another supervisor's to take (the probe is a process: asked only when there is a request)
+      (existsSync(join(this.d.home, AGENT_REQUEST_FILE)) && !this.holdsLock())
+    const t: TakenRequest = leave ? { kind: 'absent' } : takeRequest(this.d.home)
     if (t.kind === 'invalid') this.ignored(t.why)
-    else if (t.kind === 'request') await this.handle(t.r)
+    else if (t.kind === 'request') {
+      this.deciding = true
+      try {
+        await this.handle(t.r)
+      } finally {
+        this.deciding = false
+      }
+    }
     await this.follow()
     this.noteNeedsYou()
     const atMs = this.d.wallMs()

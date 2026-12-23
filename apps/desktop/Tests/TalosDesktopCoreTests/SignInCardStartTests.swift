@@ -28,4 +28,20 @@ struct SignInCardStartTests {
     #expect(ClaudeSignInPlan.cardStart(claudePath: nil, signedIn: false, running: false) == .keepWaiting)
     #expect(ClaudeSignInPlan.cardStart(claudePath: nil, signedIn: nil, running: false) == .keepWaiting)
   }
+
+  /// #2440: status says "signed in" for a revoked token. With the agent seen signed out, the click and the button still start a login.
+  @Test func anAgentSeenSignedOutStartsTheLoginThoughStatusSaysSignedIn() {
+    #expect(
+      ClaudeSignInPlan.cardStart(claudePath: "/opt/tools/claude", signedIn: true, running: false, needed: true)
+        == .start(claude: "/opt/tools/claude"))
+    #expect(ClaudeSignInPlan.showsButton(authSignedIn: true, outcome: nil, running: false, needed: true))
+  }
+
+  /// #2440: an SDK Main that stopped at the login question is started once the sign-in is made; the owner's own Stop still holds.
+  @Test func aMainStoppedAtTheLoginIsStartedAfterTheSignInButNotOverTheOwnersStop() {
+    let atLogin = Data(#"{"phase":"stopped","stopReason":"start_failed","needsYou":{"kind":"dialog","dialog":"login"}}"#.utf8)
+    #expect(SdkMainStop.startsAfterSignIn(status: atLogin, stopMarker: nil))
+    #expect(!SdkMainStop.startsAfterSignIn(status: atLogin, stopMarker: Data("2026-12-22T00:00:00Z\n".utf8)))
+    #expect(!SdkMainStop.startsAfterSignIn(status: Data(#"{"phase":"stopped","stopReason":"user"}"#.utf8), stopMarker: nil))
+  }
 }

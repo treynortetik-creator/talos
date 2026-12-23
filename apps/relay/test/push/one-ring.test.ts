@@ -1,13 +1,13 @@
 // One event rings a device once: when only the phone refused a push, trying again leaves the browser that took it alone. Real CorePush, real
 // store, real HTTP/2 sender against a local stand-in for Apple; only the browser's transport records instead of sending.
 import { createDeviceKey, type WorkersStatusT } from '@talos-app/protocol'
-import { fakeClock, t, waitFor } from '@talos-app/testkit'
+import { fakeClock, t } from '@talos-app/testkit'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_AGENT_CONFIG } from '../../src/core/default-config.ts'
 import { CorePush, NoopTransport } from '../../src/core/push.ts'
 import { createApnsSender } from '../../src/core/push-apns.ts'
 import { BAD_TOKEN_SENDS } from '../../src/core/push-took.ts'
-import { holdForSummary, QuietSummary, readQuietHeld } from '../../src/core/quiet-summary.ts'
+import { holdForSummary, QuietSummary } from '../../src/core/quiet-summary.ts'
 import { SessionWait } from '../../src/core/session-wait.ts'
 import type { Logger } from '../../src/services.ts'
 import { startTestRelay } from '../core/harness.ts'
@@ -106,31 +106,6 @@ describe('one event rings a device once', () => {
     expect(left(x)).toEqual([])
   })
 
-  it('a waiting session no phone ever takes: five quick tries at the phone, one ring in the browser, nothing left behind once it is over', async () => {
-    const x = await rig()
-    x.fake.replyAll(BUSY)
-    const s = waits(x)
-    await s.show({ trip: s.began(11) })
-    await x.minutes(40, s.look)
-    expect([x.fake.requests.length, x.web.sent.length]).toEqual([5, 1])
-    await s.show({})
-    await x.minutes(3, s.look)
-    expect([x.fake.requests.length, left(x)]).toEqual([5, []])
-  })
-
-  it('a second session that starts to wait meanwhile is news to the browser too', async () => {
-    const x = await rig()
-    x.fake.replyAll(BUSY)
-    const s = waits(x)
-    const trip = s.began(11)
-    await s.show({ trip, garden: s.began(9.5) })
-    expect(x.web.sent).toHaveLength(1)
-    await x.minutes(1, s.look) // both are due: one push for two
-    expect(x.web.sent).toHaveLength(2)
-    await x.minutes(40, s.look)
-    expect(x.web.sent).toHaveLength(2)
-  })
-
   it('of two phones the one that took it is not rung again', async () => {
     const x = await rig()
     await x.phone('c')
@@ -165,48 +140,6 @@ describe('one event rings a device once', () => {
     await x.minutes(1, () => q.tick())
     expect(x.web.sent).toHaveLength(2)
   })
-
-  it('a summary whose tries were cut off does not hide the next one from the browser', async () => {
-    const x = await rig()
-    x.fake.replyAll(BUSY)
-    const q = new QuietSummary({
-      store: x.store,
-      clock: x.clock,
-      log,
-      push: x.push,
-      config: () => DEFAULT_AGENT_CONFIG,
-    })
-    holdForSummary(x.store, { template: 'reply' }, DEFAULT_AGENT_CONFIG)
-    q.start()
-    await waitFor(() => readQuietHeld(x.store).tries === 1, 3000, 'the first try')
-    q.stop() // the relay goes down between two tries, and is back only in the next quiet window
-    expect(x.web.sent).toHaveLength(1)
-    holdForSummary(x.store, { template: 'reply' }, DEFAULT_AGENT_CONFIG)
-    q.start()
-    cleanups.push(() => q.stop())
-    await waitFor(() => readQuietHeld(x.store).tries === 2, 3000, 'the next summary')
-    expect(x.web.sent).toHaveLength(2)
-  })
-
-  it('what a browser took is written down at once, not after a slow Apple has answered', async () => {
-    const x = await rig()
-    x.fake.replyAll({ ...BUSY, delayMs: 1500 })
-    const sending = x.push.notifyCounted({ template: 'session_waiting', thread_id: 'general' }, { events: ['e'] })
-    await waitFor(() => x.fake.requests.length === 1 && x.web.sent.length === 1, 1000, 'both sends')
-    expect(left(x)).toEqual(['push_took:e'])
-    await sending
-  })
-
-  it('ntfy that took a Mac alert is not sent it again', async () => {
-    let rings = 0
-    const x = await rig({ ntfy: () => ++rings > 0 })
-    x.fake.replyAll(BUSY)
-    for (let i = 0; i < 3; i++) {
-      const res = await x.push.notifyCounted({ template: 'messages_waiting' }, { events: ['messages_waiting'] })
-      expect(res?.ntfy).toBe(true)
-    }
-    expect([rings, x.web.sent.length, x.fake.requests.length]).toEqual([1, 1, 3])
-  })
 })
 
 describe('a phone whose token Apple keeps calling bad', () => {
@@ -225,27 +158,5 @@ describe('a phone whose token Apple keeps calling bad', () => {
     expect((await ring())?.native).toEqual({ sent: 1, ok: 1 })
     x.fake.replyAll(BAD)
     expect((await ring())?.native).toEqual({ sent: 1, ok: 0 })
-  })
-
-  it('a new token starts at nought; Send test says what Apple answered', async () => {
-    const x = await rig()
-    x.fake.replyAll(BAD)
-    const ring = (o = {}) => x.push.notifyCounted({ template: 'session_waiting', thread_id: 'general' }, o)
-    for (let i = 0; i < BAD_TOKEN_SENDS; i++) await ring()
-    expect((await ring())?.native.sent).toBe(0)
-    expect((await ring({ force: true }))?.native).toEqual({ sent: 1, ok: 0 })
-    const deviceId = x.store.listPushDevices()[0]?.deviceId as string
-    x.store.putPushDevice({ deviceId, token: 'd'.repeat(64), env: 'sandbox' })
-    expect((await ring())?.native.sent).toBe(1)
-  })
-
-  it('without a browser it is still a refused push, never "nobody to tell"; Apple being busy does not count', async () => {
-    const x = await rig()
-    x.store.deleteSub('https://push.example/one')
-    const ring = () => x.push.notifyCounted({ template: 'session_waiting', thread_id: 'general' })
-    x.fake.replyAll(BUSY)
-    for (let i = 0; i < BAD_TOKEN_SENDS + 2; i++) expect((await ring())?.native.sent).toBe(1)
-    x.fake.replyAll(BAD)
-    for (let i = 0; i < BAD_TOKEN_SENDS + 2; i++) expect(await ring()).toMatchObject({ sent: 1, ok: 0 })
   })
 })

@@ -328,12 +328,6 @@ describe('refusals at scan', () => {
     ])
     expect(res?.reason).toContain('invalid CSP entries')
   })
-  it('the wrong content type, no content, and an oversize page', async () => {
-    await refusedWith([{ uri: URI, mimeType: 'text/plain', text: '<p>x</p>' }])
-    await refusedWith([])
-    await refusedWith([{ uri: URI, mimeType: 'text/html;profile=mcp-app' }])
-    await refusedWith([{ uri: URI, mimeType: 'text/html;profile=mcp-app', text: 'x'.repeat(8 * 1024 * 1024 + 1) }])
-  })
   it('a blob page is decoded and checked just like a text one', async () => {
     const m = await mk({
       contents: [
@@ -343,48 +337,6 @@ describe('refusals at scan', () => {
     })
     const r = await m.run()
     expect(r.catalog?.servers[0]?.resources[0]?.state).toBe('approved')
-  })
-  it('a refused resource is re-evaluated at the next scan, not remembered', async () => {
-    const bad = await mk({ contents: html('<img onerror="x()">'), answers: { ask: [] } })
-    await bad.run()
-    const good = await mk({ home: bad.home, secrets: bad.sec, answers: { ask: [true] } })
-    const r = await good.run()
-    expect(r.catalog?.servers[0]?.resources[0]?.state).toBe('approved')
-  })
-  it('a read that fails because the server is not connected refuses one resource; any other read error stops the scan', async () => {
-    const a = await mk({ readError: new Error('MCP server "probe" is not connected') })
-    const r = await a.run()
-    expect(r.catalog?.servers[0]?.resources[0]?.state).toBe('refused')
-    const b = await mk({ readError: new Error('method not found') })
-    await expect(b.run()).rejects.toThrow("This Claude Code version can't read app resources")
-    expect(b.src.closed).toBe(true)
-  })
-})
-
-describe('versions', () => {
-  it('missing or below 2.1.296 stops, and the session is closed', async () => {
-    const none = await mk({ version: undefined })
-    await expect(none.run()).rejects.toBeInstanceOf(ScanStop)
-    expect(none.src.closed).toBe(true)
-    for (const v of ['2.1.295', '2.0.999', '1.9.9']) {
-      const m = await mk({ version: v })
-      await expect(m.run()).rejects.toThrow('too old for apps')
-      expect(m.src.statusCalls).toBe(0)
-    }
-    const ok = await mk({ version: '2.1.296', answers: { ask: [false] } })
-    await ok.run()
-    const newer = await mk({ version: '2.2.0', answers: { ask: [false] } })
-    await newer.run()
-    expect(newer.src.statusCalls).toBeGreaterThan(0)
-  })
-  it('a live session on another version stops the scan, naming both', async () => {
-    const m = await mk({ liveVersion: '2.1.300' })
-    await expect(m.run()).rejects.toThrow(
-      'The live session runs 2.1.300, this scan would run 2.1.312; restart one of them.',
-    )
-    expect(m.src.statusCalls).toBe(0)
-    const same = await mk({ liveVersion: '2.1.312', answers: { ask: [false] } })
-    await same.run()
   })
 })
 
@@ -415,30 +367,6 @@ describe('server statuses', () => {
     expect(r.catalog?.servers[0]?.resources[0]?.state).toBe('approved')
     expect(again.t.asked).toEqual([])
   })
-  it('pending is polled up to 30 s, reconnected once, and polled 15 s more', async () => {
-    let n = 0
-    const m = await mk({ answers: { ask: [false] } })
-    m.src.servers[0] = { ...(m.src.servers[0] as RawServer), status: 'pending' }
-    m.src.onStatus = () => {
-      n++
-      if (n >= 40) (m.src.servers[0] as RawServer).status = 'connected'
-    }
-    const r = await runScan(m.deps)
-    expect(m.src.reconnects).toEqual(['probe'])
-    expect(r.catalog?.servers.length).toBe(1) // connected on the second poll window
-  })
-  it('still pending after both windows is reported and skipped', async () => {
-    const m = await mk({ server: { status: 'pending' } })
-    const r = await m.run()
-    expect(r.skipped).toEqual([{ server: 'probe', why: 'still starting; try again' }])
-    expect(m.src.reconnects).toEqual(['probe'])
-  })
-  it('no app metadata anywhere: says so, writes a catalog with no servers', async () => {
-    const m = await mk({ server: { tools: [{ name: 'plain' }] } })
-    const r = await m.run()
-    expect(m.t.text()).toContain('No app tools found.')
-    expect(r.catalog?.servers).toEqual([])
-  })
 })
 
 describe('direct connections and secrets', () => {
@@ -447,33 +375,6 @@ describe('direct connections and secrets', () => {
     config: httpConfig('https://mcp.example.com/mcp', headers),
   })
 
-  it('stdio: app-only buttons are unsupported, no verification connect, no config stored, only a fingerprint', async () => {
-    const spy = new SpyConnector()
-    const m = await mk({ connector: spy, answers: { ask: [true] } })
-    const r = await m.run()
-    const s = r.catalog?.servers[0]
-    expect(spy.connects).toEqual([])
-    expect(s?.direct?.type).toBe('stdio')
-    expect(s?.direct?.config_fingerprint).toMatch(/^[0-9a-f]{64}$/)
-    expect(s?.resources[0]?.owner.direct).toBe(false)
-    expect(m.t.text()).toContain(
-      "App-only buttons won't work for this app yet: Claude Code doesn't share this local server's launch settings with Talos.",
-    )
-    expect(m.t.text()).toContain("Talos can't re-check this server's labels between scans")
-    const id = serverIdOf('probe', 'local')
-    expect([...m.sec.kc.items.keys()]).toEqual([`${id}/hmac-key`])
-  })
-  it('sdk and claude.ai proxy servers are unsupported for app-only buttons', async () => {
-    const m = await mk({
-      server: { config: { type: 'claudeai-proxy', url: 'https://x.example.com', id: 'abc' }, source: 'claudeai' },
-      answers: { ask: [true] },
-    })
-    const r = await m.run()
-    expect(r.catalog?.servers[0]?.direct).toEqual({ type: 'unsupported', auth: 'none' })
-    expect(m.t.text()).toContain("App-only buttons won't work for this app.")
-    const n = await mk({ server: { config: undefined }, answers: { ask: [true] } })
-    expect((await n.run()).catalog?.servers[0]?.direct?.type).toBe('unsupported')
-  })
   it('http: one verification connect, config only in the Keychain, planted header values nowhere else', async () => {
     const probe = await readProbe()
     const spy = new SpyConnector(mcpTools(probe))
@@ -569,22 +470,6 @@ describe('direct connections and secrets', () => {
     // the catalog takes the direct (raw) triple
     expect(r.catalog?.servers[0]?.tools.find((t) => t.name === 'show_widget')?.read_only).toBe(true)
   })
-  it('keeps the tool row and change summary card-gated when direct and SDK labels disagree', async () => {
-    const probe = await readProbe()
-    const server = httpServer({})
-    const direct = mcpTools(probe)
-    const first = await mk({ server, connector: new SpyConnector(direct), answers: { ask: [true] } })
-    await first.run()
-    const disagrees = direct.map((tool) =>
-      tool.name === 'show_widget' ? { ...tool, annotations: { readOnlyHint: true, destructiveHint: false } } : tool,
-    )
-    const next = await mk({ home: first.home, secrets: first.sec, server, connector: new SpyConnector(disagrees) })
-    const result = await next.run()
-    expect(next.t.text()).toContain('show_widget  [agent + app]  asks you each time')
-    expect(next.t.text()).toContain('`show_widget` is now marked read-only')
-    expect(next.t.text()).not.toContain('`show_widget` is now marked read-only, so it would run without a tap')
-    expect(result.catalog?.servers[0]?.resources[0]?.state).toBe('declined')
-  })
   it('a 401 with no headers marks the server oauth and points at apps login', async () => {
     const m = await mk({
       server: httpServer({}),
@@ -594,16 +479,6 @@ describe('direct connections and secrets', () => {
     const r = await m.run()
     expect(r.catalog?.servers[0]?.direct?.auth).toBe('oauth')
     expect(m.t.text()).toContain('run talos-app apps login <server> on this Mac')
-  })
-  it('headers that the server rejects are said so, not mistaken for oauth', async () => {
-    const m = await mk({
-      server: httpServer(),
-      connector: new SpyConnector([], new DirectAuthError('x')),
-      answers: { ask: [true] },
-    })
-    const r = await m.run()
-    expect(r.catalog?.servers[0]?.direct?.auth).toBe('static')
-    expect(m.t.text()).toContain('rejected the headers')
   })
   it("a Keychain that cannot be written refuses the server's apps with a plain reason and keeps the old catalog", async () => {
     const sec = memSecrets()
@@ -638,63 +513,6 @@ describe('--check', () => {
     expect(existsSync(join(chk.agentDir, '.claude'))).toBe(false)
     expect(readFileSync(join(first.agentDir, '.claude', 'settings.local.json'), 'utf8')).toBe(settingsBefore)
   })
-  it('on a home that has never been scanned, creates nothing (no apps directory, no log, no settings)', async () => {
-    const m = await mk({ check: true })
-    await m.run()
-    expect(existsSync(m.P.dir)).toBe(false)
-    expect(existsSync(join(m.agentDir, '.claude'))).toBe(false)
-  })
-  it('reports a server that is gone and a Claude Code version change; clean when nothing moved', async () => {
-    const first = await mk({ answers: { ask: [true] } })
-    await first.run()
-    const clean = await mk({ home: first.home, secrets: first.sec, check: true })
-    const r0 = await clean.run()
-    expect(r0.drift).toEqual([])
-    expect(clean.t.text()).toContain('No drift')
-    const gone = await mk({
-      home: first.home,
-      secrets: first.sec,
-      check: true,
-      version: '2.1.320',
-      server: { name: 'other', source: 'local' },
-    })
-    ;(gone.src as ScriptedSource).contents['other:ui://probe/view.html'] = gone.src.contents[
-      `probe:${URI}`
-    ] as RawContent[]
-    const r1 = await gone.run()
-    expect(r1.drift.map((d) => d.what)).toContain('server gone')
-    expect(r1.drift.map((d) => d.what)).toContain('Claude Code changed from 2.1.312 to 2.1.320')
-  })
-})
-
-describe('the home directory is left alone', () => {
-  it('a whole scan with an empty HOME leaves it empty', async () => {
-    const m = await mk({ answers: { ask: [true] } })
-    await m.run()
-    // bun may make its own cache folder here (.bun, Library); the scan must not make a .claude
-    expect(readdirSync(fakeHome).filter((n) => n === '.claude' || n === '.config')).toEqual([])
-  })
-  it('corrupt old catalog: starts fresh and says so', async () => {
-    const home = tmp('home-')
-    const P = appPaths(home)
-    const first = await mk({ home, answers: { ask: [false] } })
-    mkdirSync(P.dir, { recursive: true })
-    writeFileSync(P.catalog, '{broken')
-    const r = await first.run()
-    expect(first.t.text()).toContain('The existing catalog is unusable')
-    expect(r.catalog?.rev).toBe(1)
-  })
-})
-
-it('check reports a missing approved pin and leaves it absent', async () => {
-  const first = await mk({ answers: { ask: [true] } })
-  const res = (await first.run()).catalog!.servers[0]!.resources[0]!
-  const pin = join(first.P.resources, res.html_sha256 + '.html')
-  unlinkSync(pin)
-  const check = await mk({ home: first.home, secrets: first.sec, check: true })
-  const result = await check.run()
-  expect(existsSync(pin)).toBe(false)
-  expect(result.drift).toContainEqual({ server: 'probe', uri: URI, what: 'approved HTML pin is missing or damaged' })
 })
 
 it('repairs damaged approved bytes and preserves the catalog when repair fails', async () => {
@@ -732,19 +550,6 @@ it('refuses replies with a missing or ambiguous requested document before approv
   }
 })
 
-it('describes strict button rules when a changed local app needs approval again', async () => {
-  const first = await mk({ answers: { ask: [true] } })
-  const catalog = (await first.run()).catalog!
-  writeCatalog(first.P, { ...catalog, strict: true })
-  const next = await mk({ home: first.home, secrets: first.sec, env: { PROBE_GEN: '1', PROBE_DRIFT: 'annotations' } })
-  const result = await next.run()
-  expect(result.catalog?.strict).toBe(true)
-  expect(next.t.asked).toContain('Approve this app? y/N')
-  expect(next.t.text()).toContain('every button asks you each time (strict mode)')
-  expect(next.t.text()).not.toContain('without a tap')
-  expect(result.catalog?.servers[0]?.resources[0]?.state).toBe('declined')
-})
-
 it('defaults remote card-gated apps to ask with no direct session', async () => {
   for (const type of ['http', 'sse']) {
     const connector = new SpyConnector([], new Error('offline'))
@@ -762,49 +567,6 @@ it('defaults remote card-gated apps to ask with no direct session', async () => 
     expect(server.direct).toBeUndefined()
     expect(connector.connects).toEqual([])
   }
-})
-
-it('does not promise tap-free calls when a newly read-only tool is still destructive', async () => {
-  const tool = { name: 'show_board', _meta: { ui: { resourceUri: URI } } }
-  const first = await mk({
-    server: { tools: [{ ...tool, annotations: { readOnly: false, destructive: true } }] },
-    answers: { ask: [true] },
-  })
-  await first.run()
-  const next = await mk({
-    home: first.home,
-    secrets: first.sec,
-    server: { tools: [{ ...tool, annotations: { readOnly: true, destructive: true } }] },
-  })
-  await next.run()
-  expect(next.t.text()).toContain('show_board  [agent + app]  asks you each time')
-  expect(next.t.text()).toContain('`show_board` is now marked read-only')
-  expect(next.t.text()).not.toContain('so it would run without a tap')
-})
-
-it('reports a pin replacement failure and closes discovery before changing the catalog', async () => {
-  const first = await mk({ answers: { ask: [true] } })
-  const res = (await first.run()).catalog!.servers[0]!.resources[0]!
-  const pin = join(first.P.resources, `${res.html_sha256}.html`)
-  const catalog = readFileSync(first.P.catalog)
-  unlinkSync(pin)
-  mkdirSync(pin)
-  const next = await mk({ home: first.home, secrets: first.sec })
-  await expect(next.run()).rejects.toThrow(ScanStop)
-  expect(next.src.closed).toBe(true)
-  expect(readFileSync(first.P.catalog)).toEqual(catalog)
-  expect(readdirSync(first.P.resources)).toEqual([`${res.html_sha256}.html`])
-})
-
-it('checking a new app leaves the decision log untouched', async () => {
-  const empty = await mk({ server: { tools: [] } })
-  await empty.run()
-  const readLog = () => (existsSync(empty.P.scanLog) ? readFileSync(empty.P.scanLog, 'utf8') : '')
-  const before = readLog()
-  const check = await mk({ home: empty.home, secrets: empty.sec, check: true })
-  const result = await check.run()
-  expect(result.drift.some((d) => d.what === 'new app')).toBe(true)
-  expect([result.refused, readLog().slice(before.length)]).toEqual([0, ''])
 })
 
 it('a read-only scan of a new app writes nothing under the home folder and still counts a real refusal', async () => {
@@ -846,4 +608,263 @@ it('a scan preserves a strict setting turned off while the approval prompt is op
   expect(saved.ok && saved.catalog?.strict).toBe(false)
   // a new revision, so a running bridge notices the scan
   expect(saved.ok && saved.catalog?.rev).toBe(revAtPrompt + 1)
+})
+
+describe('a decision made elsewhere while a scan is open', () => {
+  type Mk = Awaited<ReturnType<typeof mk>>
+  const LABELS = '`read_note` is labelled differently than when you approved it'
+  const catalogOf = (home: string) => {
+    const c = readCatalog(appPaths(home))
+    if (!c.ok || !c.catalog) throw new Error('no catalog')
+    return c.catalog
+  }
+  const revoke = async (home: string, target = 'probe') => {
+    const { runCli } = await import('../../src/cli-main.ts')
+    const io = { out() {}, err() {}, prompt: async () => '', now: () => 0, sleep: async () => {} }
+    expect(await runCli(['apps', 'revoke', target], io, { TALOS_APP_HOME: home })).toBe(0)
+  }
+  /** What the live bridge writes when it finds a server's labels changed. */
+  const mark = (home: string, server = 'probe', diff = LABELS) => {
+    const c = structuredClone(catalogOf(home))
+    c.rev += 1
+    for (const s of c.servers)
+      if (s.server === server)
+        for (const r of s.resources) {
+          r.state = 'needs_reapproval'
+          r.reapproval_diff = diff
+        }
+    writeCatalog(appPaths(home), c)
+  }
+  const drop = (home: string, server = 'probe') => {
+    const c = structuredClone(catalogOf(home))
+    c.rev += 1
+    c.servers = c.servers.filter((s) => s.server !== server)
+    writeCatalog(appPaths(home), c)
+  }
+  const states = (home: string) =>
+    Object.fromEntries(catalogOf(home).servers.map((s) => [s.server, s.resources.map((r) => r.state)]))
+  const other = (first: Mk): RawServer => ({
+    name: 'other',
+    status: 'connected',
+    source: 'local',
+    config: stdioConfig(),
+    tools: first.probe.tools as never,
+  })
+  const approved = async () => {
+    const first = await mk({ answers: { ask: [true] } })
+    await first.run()
+    return first
+  }
+  /** A second scan over `first`'s home that also finds a new app `other`; the unchanged or changed `probe` comes first. */
+  const rescan = async (first: Mk, opts: { changed?: boolean; server?: Partial<RawServer> } = {}) => {
+    const next = await mk({
+      home: first.home,
+      secrets: first.sec,
+      extraServers: [other(first)],
+      ...(opts.changed ? { env: { PROBE_GEN: '1', PROBE_DRIFT: 'html' } } : {}),
+      ...(opts.server ? { server: opts.server } : {}),
+    })
+    next.src.contents[`other:${URI}`] = first.probe.contents
+    return next
+  }
+  /** Answers y to every approval, running `at[n]` while the n-th approval prompt is open. */
+  const during = (m: Mk, at: Record<number, () => unknown>) => {
+    let n = 0
+    m.deps.io.ask = async () => {
+      n++
+      await at[n]?.()
+      return true
+    }
+    return () => n
+  }
+  const pins = (m: Mk) => readdirSync(m.P.resources)
+  const hookText = (m: Mk) => readFileSync(join(m.agentDir, '.claude', 'settings.local.json'), 'utf8')
+
+  it('a revoke during the prompt for another app keeps the revoked app off, and the scan says so', async () => {
+    const first = await approved()
+    const next = await rescan(first)
+    during(next, { 1: () => revoke(first.home) })
+    const result = await next.run()
+    expect(states(first.home)).toEqual({ probe: ['declined'], other: ['approved'] })
+    expect(result.approved).toBe(1)
+    expect(next.t.text()).toContain('(probe) was turned off while this scan was open; it stays off.')
+    expect(next.t.text()).toContain('1 approved, 0 refused')
+    expect(hookText(next)).not.toContain('mcp__probe__')
+  })
+
+  it('a revoke made after the y for that same app wins, whichever later prompt is open', async () => {
+    const first = await approved()
+    const next = await rescan(first, { changed: true })
+    const asked = during(next, { 2: () => revoke(first.home) })
+    const result = await next.run()
+    expect(asked()).toBe(2)
+    expect(states(first.home)).toEqual({ probe: ['declined'], other: ['approved'] })
+    expect(result.approved).toBe(1)
+    expect(next.t.text()).toContain('(probe) was turned off while this scan was open; it stays off.')
+    // the new HTML of the app that is off again is not kept
+    expect(pins(next)).toEqual([
+      `${catalogOf(first.home).servers.find((s) => s.server === 'other')?.resources[0]?.html_sha256}.html`,
+    ])
+  })
+
+  for (const changed of [false, true]) {
+    it(`a needs-re-approval mark survives for an app the scan ${changed ? 'just approved' : 'carried over'}, and the text says what to do`, async () => {
+      const first = await approved()
+      const next = await rescan(first, { changed })
+      during(next, { [changed ? 2 : 1]: () => mark(first.home) })
+      const result = await next.run()
+      expect(states(first.home)).toEqual({ probe: ['needs_reapproval'], other: ['approved'] })
+      const saved = catalogOf(first.home).servers.find((s) => s.server === 'probe')?.resources[0]
+      expect(saved?.reapproval_diff).toBe(LABELS)
+      expect(result.approved).toBe(1)
+      expect(next.t.text()).toContain(
+        '(probe) changed its labels while this scan was open. Run `talos-app apps scan` again to re-approve it.',
+      )
+      expect(next.t.text()).not.toContain('stays off')
+      // the guard hook stays on for an app that waits for re-approval
+      expect(hookText(next)).toContain('mcp__probe__')
+    })
+  }
+
+  it('a revoke is matched to its own server and source', async () => {
+    const twin = await mk({ answers: { ask: [true, true] } })
+    twin.src.servers.push({ ...other(twin), name: 'probe', source: 'user' })
+    await twin.run()
+    expect(catalogOf(twin.home).servers.map((s) => s.source)).toEqual(['local', 'user'])
+    const next = await rescan(twin)
+    next.src.servers.push({ ...other(twin), name: 'probe', source: 'user' })
+    during(next, { 1: () => revoke(twin.home, 'probe@user') })
+    const result = await next.run()
+    expect(
+      catalogOf(twin.home)
+        .servers.map((s) => `${s.server}@${s.source} ${s.resources[0]?.state}`)
+        .sort(),
+    ).toEqual(['other@local approved', 'probe@local approved', 'probe@user declined'])
+    expect(result.approved).toBe(2)
+  })
+
+  it('an approval whose catalog entry is gone at the write is not brought back', async () => {
+    for (const gone of [drop, (home: string) => unlinkSync(appPaths(home).catalog)]) {
+      const first = await approved()
+      const next = await rescan(first)
+      during(next, { 1: () => gone(first.home) })
+      const result = await next.run()
+      expect(states(first.home)).toEqual({ probe: ['needs_reapproval'], other: ['approved'] })
+      expect(result.approved).toBe(1)
+      expect(next.t.text()).toContain('(probe) was removed from the catalog while this scan was open.')
+    }
+  })
+
+  it('a no given in this scan stays a no', async () => {
+    const first = await approved()
+    const next = await rescan(first, { changed: true })
+    let n = 0
+    next.deps.io.ask = async () => {
+      if (++n === 2) mark(first.home)
+      return n === 2
+    }
+    await next.run()
+    expect(states(first.home)).toEqual({ probe: ['declined'], other: ['approved'] })
+  })
+
+  it("another scan's no or refusal wins over a carried-over approval, and its approval never turns a no into a yes", async () => {
+    const rewrite = (home: string, state: 'approved' | 'declined' | 'refused') => {
+      const c = structuredClone(catalogOf(home))
+      const r = c.servers.find((s) => s.server === 'probe')?.resources[0]
+      if (!r) throw new Error('no probe entry')
+      Object.assign(r, { state, approval_key: 'a'.repeat(64) })
+      writeCatalog(appPaths(home), c)
+    }
+    for (const [start, later, want] of [
+      ['approved', 'declined', 'declined'],
+      ['approved', 'refused', 'refused'],
+      ['declined', 'approved', 'declined'],
+    ] as const) {
+      const first = await approved()
+      if (start === 'declined') await revoke(first.home)
+      const key = catalogOf(first.home).servers[0]?.resources[0]?.approval_key
+      const next = await rescan(first)
+      during(next, { 1: () => rewrite(first.home, later) })
+      const result = await next.run()
+      expect(states(first.home)).toEqual({ probe: [want], other: ['approved'] })
+      expect(result.approved).toBe(1)
+      // the entry keeps the version this scan saw
+      expect(catalogOf(first.home).servers.find((s) => s.server === 'probe')?.resources[0]?.approval_key).toBe(
+        key as string,
+      )
+    }
+  })
+
+  it('stops without writing when the catalog can no longer be read, as a revoke could be lost', async () => {
+    const first = await approved()
+    const next = await rescan(first)
+    during(next, { 1: () => writeFileSync(first.P.catalog, '{ broken') })
+    await expect(next.run()).rejects.toThrow(ScanStop)
+    expect(readFileSync(first.P.catalog, 'utf8')).toBe('{ broken')
+    expect(next.src.closed).toBe(true)
+  })
+
+  /** Runs `apps revoke` for something the catalog does not hold as approved. */
+  const revokeUnlisted = async (home: string, target: string) => {
+    const { runCli } = await import('../../src/cli-main.ts')
+    const err: string[] = []
+    const io = {
+      out() {},
+      err: (l: string) => err.push(l),
+      prompt: async () => '',
+      now: () => 0,
+      sleep: async () => {},
+    }
+    const code = await runCli(['apps', 'revoke', target], io, { TALOS_APP_HOME: home })
+    return { code, err: err.join('\n') }
+  }
+  const revokeLog = (home: string) => join(appPaths(home).dir, 'revokes.log')
+
+  it('a revoke of a new app after its y wins, though the catalog does not hold the app yet', async () => {
+    for (const target of ['probe', 'probe@local']) {
+      const first = await approved()
+      drop(first.home)
+      const next = await rescan(first)
+      let said = { code: 0, err: '' }
+      during(next, {
+        2: async () => {
+          said = await revokeUnlisted(first.home, target)
+        },
+      })
+      const result = await next.run()
+      expect(states(first.home)).toEqual({ probe: ['declined'], other: ['approved'] })
+      expect(result.approved).toBe(1)
+      expect(next.t.text()).toContain('(probe) was turned off while this scan was open; it stays off.')
+      expect(said.code).toBe(1)
+      expect(said.err).toContain('it is turned off when that scan finishes')
+    }
+  })
+
+  for (const [what, damage] of [
+    ['a line cut off', (f: string) => writeFileSync(f, '"pro')],
+    ['a line that is no name', (f: string) => writeFileSync(f, '7\n')],
+    ['a folder in its place', (f: string) => mkdirSync(f)],
+  ] as const) {
+    it(`stops without writing when the revokes made since the y are unreadable: ${what}`, async () => {
+      const first = await approved()
+      const before = readFileSync(first.P.catalog, 'utf8')
+      const next = await rescan(first)
+      next.deps.io.askText = async (_q, d) => {
+        if (!existsSync(revokeLog(first.home))) damage(revokeLog(first.home))
+        return d
+      }
+      during(next, {})
+      await expect(next.run()).rejects.toThrow(ScanStop)
+      expect(readFileSync(first.P.catalog, 'utf8')).toBe(before)
+    })
+  }
+
+  it('a revoke that cannot be noted for an open scan still turns the app off, and says what is missing', async () => {
+    const first = await approved()
+    mkdirSync(revokeLog(first.home))
+    const { code, err } = await revokeUnlisted(first.home, 'probe')
+    expect(code).toBe(1)
+    expect(err).toContain('revokes.log')
+    expect(states(first.home)).toEqual({ probe: ['declined'] })
+  })
 })

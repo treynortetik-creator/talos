@@ -1,7 +1,7 @@
 # Any app (generic, Zapier, Make, n8n)
 
 Anything that can send an HTTP POST can put a note in the Inbox. `zapier`, `make` and `n8n` are the same connection with
-setup copy written for that tool.
+setup copy written for that tool. They are also how personal [Gmail](gmail.md) and [Google Calendar](gcal.md) reach the Inbox.
 
 ## Sending
 

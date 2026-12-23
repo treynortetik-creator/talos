@@ -91,7 +91,7 @@ def arm_block(C, cfg, now):
             if C.is_due_day(j, now.date()) and not C.is_paused(cfg, j["id"]):
                 f = C.fire_dt(j, now.date())
                 ds = C.day_str(now.date())
-                if f <= now and C.window_open(f, now, j) and not os.path.exists(C.ran_path(cfg, j["id"], ds)) \
+                if C.reached(f, now) and C.window_open(f, now, j) and not os.path.exists(C.ran_path(cfg, j["id"], ds)) \
                         and not os.path.isdir(C.claim_path(cfg, j["id"], ds)):
                     overdue.append(j["id"])
         except Exception:

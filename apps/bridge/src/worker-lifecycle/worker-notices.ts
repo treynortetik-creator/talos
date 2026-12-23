@@ -5,6 +5,7 @@
 // The record (workers/<id>/notice.json, 0600) is written BEFORE the post, so a crash in between cannot send a line twice; a
 // clear failure is tried again (three tries, notice_retry_s apart), a timeout never (it may have been sent).
 
+import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import {
@@ -13,12 +14,13 @@ import {
   ThreadId,
   WORKER_TIMING,
   type WorkerEntryT,
+  type WorkerPlan,
   type WorkerPostOutcome,
   type WorkerStateT,
   type WorkerWhere,
 } from '@talos-app/protocol'
 import { ensureDir, writeFileAtomic } from '../fsutil.ts'
-import { WINDOWS_OPEN_SESSION, WINDOWS_SIGN_IN } from '../owner-words.ts'
+import { turnCutSentence, WINDOWS_OPEN_SESSION, WINDOWS_SIGN_IN } from '../owner-words.ts'
 import { busyLine } from '../supervisor/bg-work.ts'
 import { detectPrompt, isIdle, isToolPrompt, type Prompt } from '../supervisor/dialog-reader.ts'
 import { DialogAbsence, PromptWatch } from '../supervisor/prompt-watch.ts'
@@ -30,6 +32,7 @@ import { plainPath } from '../worker/project-settings.ts'
 import { DeafFileWriter } from './deaf-file.ts'
 import { DeafNotices } from './deaf-notices.ts'
 import { DeafWatch } from './deaf-watch.ts'
+import { hookCardOpen } from './hook-card-hold.ts'
 import type { WorkerRuntime } from './worker-types.ts'
 
 export type PostOutcome = WorkerPostOutcome
@@ -130,15 +133,23 @@ export function promptName(kind: Screen['kind']): string {
   }
 }
 
-/** `a 'Bash command' prompt, "Do you want to proceed?"`: the question is screen text the detector cleaned to one short line. */
-export function promptWhat(p: Prompt): string {
-  // the title only (a fixed table): the question is screen text an agent or a repository can write, and a system row in the
-  // thread is read as Talos speaking
-  let what = p.title ? `a '${p.title}' prompt` : 'a prompt'
+/** No button in the app answers these yet, so the command stays, as the last line (scripts/pane-strings.test.ts lists it). */
+const answerByCommand = (w: Where) => `To answer, attach on ${w.machine} with this command:\n${w.attach}`
+
+const DIALOG_ASKS: Partial<Record<Screen['kind'], string>> = {
+  trust: 'to say whether to trust a folder',
+  mcp_consent: 'to approve a connected app',
+  bypass_disclaimer: 'to accept working without asking',
+  login_expired: 'to sign in',
+  dev_channels: 'to confirm a warning at start-up',
+}
+const needsWhy = (kind: Screen['kind']): string => DIALOG_ASKS[kind] ?? 'to answer a question'
+
+/** How long until Claude Code refuses the question by itself, when the screen says. The question's own text is not repeated. */
+function blockedSoon(p: Prompt): string {
   const s = p.autoBlockSeconds
-  if (s !== null)
-    what += ` (Claude Code blocks it automatically in ${s < 60 ? 'under a minute' : `about ${Math.floor((s + 30) / 60)} min`})`
-  return what
+  if (s === null) return ''
+  return ` If you don't answer, Claude says no by itself ${s < 60 ? 'in under a minute' : `in about ${Math.floor((s + 30) / 60)} min`}.`
 }
 
 /** Where the owner goes: the command that attaches to the thread's session, the one that restarts it, and this computer's name. */
@@ -192,20 +203,20 @@ export const lines = {
   },
   /** The account-switch question (issue 1288), with no card to answer it: the two accounts are the screen's own rows, quoted as data. */
   accountSwitch: (a: AccountPair) =>
-    `This thread's session is waiting on an account-switch question: it was saved under "${a.started}" and Claude is now signed in as "${a.current}". Talos could not put it on a card, so nothing was pressed and it still waits for your answer.`,
+    `Claude is asking about a change of account in this thread: the conversation was saved under "${a.started}" and Claude is now signed in as "${a.current}". Talos could not put it on a card, so nothing was pressed and it still waits for your answer.`,
   /** The account-switch question Talos answered itself: one quiet line. */
-  accountAnswered: () => "Answered an account-switch question: kept this thread's conversation.",
+  accountAnswered: () => "Claude asked about a change of account. Talos kept this thread's conversation.",
   /** It chose the row that keeps the conversation but did not finish the screen after it: nothing more is pressed. */
   accountUnfinished: () =>
-    "This thread's session is waiting on an account-switch question: Talos chose to keep this thread's conversation, but the screen after that was not one it could answer, so it pressed nothing more. Open the session to finish.",
-  dialog: (kind: Screen['kind'], w: Where) =>
-    // the questions that have a card (MCP server, bypass disclaimer, development channel): no terminal, no command. This line is what
-    // the owner gets when no card could be made for it, and it says so (the screen could not be read whole, or no bridge made one)
-    kind === 'mcp_consent' || kind === 'bypass_disclaimer' || kind === 'dev_channels'
-      ? `This thread's session is waiting on a '${promptName(kind)}' prompt. Talos could not put it on a card, so nothing was pressed and it still waits for your answer.`
-      : w.windows
-        ? `This thread's session is waiting on a '${promptName(kind)}' prompt. ${WINDOWS_OPEN_SESSION}`
-        : `This thread's session is waiting on a '${promptName(kind)}' prompt; attach on ${w.machine} to answer: ${w.attach}`,
+    `Claude asked about a change of account. Talos chose to keep this thread's conversation but could not finish, and pressed nothing more. Open the session to finish.`,
+  dialog: (kind: Screen['kind'], w: Where) => {
+    const asks = `This thread is waiting for you ${needsWhy(kind)}.`
+    // the questions that have a card (connected app, working without asking, start-up warning): this line is what the owner gets
+    // when no card could be made for it, and it says so (the screen could not be read whole, or no bridge made one)
+    if (kind === 'mcp_consent' || kind === 'bypass_disclaimer' || kind === 'dev_channels')
+      return `${asks} Talos could not put it on a card, so nothing was pressed and it still waits for your answer.`
+    return w.windows ? `${asks} ${WINDOWS_OPEN_SESSION}` : `${asks} ${answerByCommand(w)}`
+  },
   /**
    * Signed out: "Sign in to Claude again". The supervisor runs the sign-in itself (signin.ts), so this names no terminal, no ssh and no
    * command. `card`: the sign-in card has gone out. Without one the line says where to sign in and promises nothing that is not sent.
@@ -218,9 +229,7 @@ export const lines = {
         ? `Sign in to Claude again: Claude Code is signed out for this thread's session. Talos started the sign-in on ${w.machine}. The sign-in card in the app has the link and a box for the code.`
         : `Sign in to Claude again: Claude Code is signed out for this thread's session. Sign in to Claude on ${w.machine}, the computer that runs Talos; this thread's session starts again on your next message after that.`,
   prompt: (p: Prompt, w: Where) =>
-    w.windows
-      ? `This thread's session is waiting on ${promptWhat(p)}. ${WINDOWS_OPEN_SESSION}`
-      : `This thread's session is waiting on ${promptWhat(p)}; attach on ${w.machine} to answer: ${w.attach}`,
+    `This thread is waiting for your answer to a question from Claude.${blockedSoon(p)} ${w.windows ? WINDOWS_OPEN_SESSION : answerByCommand(w)}`,
   noBox: (w: Where) =>
     w.windows
       ? `This thread's session isn't showing its input box yet. ${WINDOWS_OPEN_SESSION}`
@@ -231,8 +240,8 @@ export const lines = {
       : `This thread's session has text in its input box that may include an old line from Talos, so Talos left it alone. Attach on ${w.machine} to clear it: ${w.attach}`,
   turnCut: (why: string, w: Where) =>
     w.windows
-      ? `This thread's session was still in a turn when it had to ${why === 'restart' || why === 'fresh' || why === 'config' ? 'restart' : 'stop'}, and the turn ran past its time limit, so Talos cut it. ${WINDOWS_OPEN_SESSION}`
-      : `This thread's session was still in a turn when it had to ${why === 'restart' || why === 'fresh' || why === 'config' ? 'restart' : 'stop'}, and the turn ran past its time limit, so Talos cut it. Attach on ${w.machine} to see where it stopped: ${w.attach}`,
+      ? `${turnCutSentence(why)} ${WINDOWS_OPEN_SESSION}`
+      : `${turnCutSentence(why)} Attach on ${w.machine} to see where it stopped: ${w.attach}`,
   /** The key guard refused the pointer: the session shows something other than its empty input box (key-guard.ts). */
   /** The pointer was typed and never showed in the input box: it went somewhere else, and is not typed again (owed-pointer.ts). */
   /** The pointer's Enter may have answered a prompt that opened just then (enter-check.ts): said at once, once per pointer. */
@@ -449,6 +458,9 @@ export const newNoticeRuntime = (): NoticeRuntime => ({
   deafBackSince: null,
 })
 
+/** The fields of a launch's plan that the owner is told about. */
+export type LaunchTold = Pick<Extract<WorkerPlan, { launch: unknown }>, 'mcpLeftOut' | 'lockNote' | 'settingsIgnored'>
+
 export type NoticeDeps = {
   home: string
   /** One system row into the thread: 'unknown' when it timed out (it may have been sent). */
@@ -633,6 +645,7 @@ export class WorkerNotices {
       this.d.audit('worker_needs_you', { thread: id, prompt: name })
     }
     if (this.d.lineWaits?.(id)) return // offered for a card: the line is the fallback, after the card wait
+    if (hookCardOpen(this.d.home, id, p, this.d.wallS() * 1000)) return // its own hook put it on a card (issue 1890)
     this.send(id, r.dlg, `prompt: ${p.hash}`, lines.prompt(p, this.d.where(id)))
   }
 
@@ -752,6 +765,14 @@ export class WorkerNotices {
     this.retry(id, r)
   }
 
+  /** What a start that is up has to tell (its plan's notices): the one list of them, for a pane and for an SDK session. */
+  launched(id: string, r: NoticeRuntime, plan: LaunchTold): void {
+    // a server the owner listed that the session started without is said, never a silent difference
+    if (plan.mcpLeftOut) this.mcpLeftOut(id, r, plan.mcpLeftOut.missing, plan.mcpLeftOut.refused)
+    if (plan.lockNote) this.lockNote(id, r, plan.lockNote)
+    if (plan.settingsIgnored) this.settingsIgnored(id, r, plan.settingsIgnored)
+  }
+
   /**
    * The servers a launch left out, one line each (missing, refused), once per launch. The names are the owner's own list's,
    * cleaned like a title and at most twelve of them, so a line can never carry a definition's value or run on.
@@ -807,10 +828,15 @@ export class WorkerNotices {
     this.retry(id, r)
   }
 
-  /** The extra lock stayed on because config.json could not be read: one line, once per launch. */
+  /**
+   * What the extra lock did to this launch (kept on with settings unreadable, servers left out, path edit rules off). The planner gives some of
+   * these once per run, so each text is its own kind: a different line inside the window is said, only the same one is held back.
+   */
   lockNote(id: string, r: NoticeRuntime, text: string): void {
     resetSlot(r.lockNote)
-    this.send(id, r.lockNote, 'lock note', text)
+    // the whole text's digest: two long lines can differ only at their end, and the kind goes to the audit log
+    const kind = `lock note: ${createHash('sha256').update(text).digest('hex').slice(0, 16)}`
+    this.send(id, r.lockNote, kind, text)
   }
 
   /** The folder's own settings files say what a thread session may not carry (they are not loaded): once per launch. */

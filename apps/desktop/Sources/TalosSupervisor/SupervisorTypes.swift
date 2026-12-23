@@ -200,8 +200,9 @@ extension Supervisor {
     /// is the last line of Claude Code's MCP log for that server, when it could be read.
     case bridgeNotLive(String?)
     /// Main's bridge was live and has reported no relay connection for `MainRestartContract.relayDownS` (the contract's
-    /// `bridge_not_live` once live); the last close code it reported, if any (MainWatch.swift).
-    case relayUnreachable(Int?)
+    /// `bridge_not_live` once live); the last close code it reported and why, if known, and whether another copy of Talos took its
+    /// place (MainWatch.swift).
+    case relayUnreachable(Int?, RelayTrouble? = nil, takenOver: Bool = false)
     /// Main was told about an owner message and has not acted on it, with its pane silent since (the contract's `stuck` by
     /// `unseen_s`). Never restarted for it.
     case notReading

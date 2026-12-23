@@ -41,19 +41,6 @@ struct WorkerMemoryStartTests {
     #expect(audit(r).contains("worker_memory_dir_empty thread=trip"), "no MEMORY.md yet: \(audit(r))")
   }
 
-  @Test func mainsOwnFolderWithAMemoryFileIsMirroredAndNotReportedEmpty() throws {
-    let r = try rig()
-    defer { r.teardown() }
-    let mem = r.root + "/home/notes-memory"
-    try FileManager.default.createDirectory(atPath: mem, withIntermediateDirectories: true)
-    try "# memory\n".write(toFile: mem + "/MEMORY.md", atomically: true, encoding: .utf8)
-    try FileManager.default.createDirectory(atPath: r.root + "/home/.claude", withIntermediateDirectories: true)
-    try #"{"autoMemoryDirectory":"~/notes-memory"}"#.write(toFile: r.root + "/home/.claude/settings.json", atomically: true, encoding: .utf8)
-    try start(r)
-    #expect(try settings(r)["autoMemoryDirectory"] as? String == mem)
-    #expect(!audit(r).contains("worker_memory_dir_"), "\(audit(r))")
-  }
-
   @Test func theOwnersUsageSwitchOffIsWrittenFalseAndAMemoryOffMainGivesJustTheSwitch() throws {
     let r = try rig()
     defer { r.teardown() }
@@ -68,15 +55,4 @@ struct WorkerMemoryStartTests {
     #expect(j["autoMemoryEnabled"] as? Bool == false && j["autoMemoryDirectory"] == nil)
   }
 
-  @Test func aRelativeFolderInMainsSettingsTurnsMemoryOffAndSaysSo() throws {
-    let r = try rig()
-    defer { r.teardown() }
-    try FileManager.default.createDirectory(atPath: r.root + "/home/.claude", withIntermediateDirectories: true)
-    try #"{"autoMemoryDirectory":"mem"}"#.write(toFile: r.root + "/home/.claude/settings.json", atomically: true, encoding: .utf8)
-    try start(r)
-    let j = try settings(r)
-    // B6: an unknown Main setting writes false (it used to leave the key out, which gave a private second memory)
-    #expect(j["autoMemoryEnabled"] as? Bool == false && j["autoMemoryDirectory"] == nil)
-    #expect(audit(r).contains("worker_memory_dir_unknown thread=trip"), "\(audit(r))")
-  }
 }

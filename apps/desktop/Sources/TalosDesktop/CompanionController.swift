@@ -109,13 +109,22 @@ final class CompanionController: NSObject, ObservableObject {
   private var homeAfterCutWalk: CGPoint? {
     didSet { syncHomePoll() }
   }
-  /// Re-checks `returnHomeIfOff` while a trip home is owed: a pointer that leaves sends no event, so nothing else would look.
-  /// Alive only while `homeAfterCutWalk` is set.
+  /// Re-checks `settle` and `returnHomeIfOff` while a step or a trip home is owed: a pointer that leaves sends no event, so nothing
+  /// else would look. Alive only while `stepWaits` or `homeAfterCutWalk` is set.
   private var homePollTimer: Timer?
   /// The page's open modal sheet on the screen (`modal_view`), or nil: he stands clear of it, and no walk starts, while a sheet is open.
   private(set) var keepOut: CGRect?
   /// The keep-out is the composer's box, not a sheet: he may still walk, clear of it (`CompanionPlacement.walkClear`).
   private(set) var keepOutIsComposer = false
+  /// The page's buttons, switches, links and fields on the screen (`controls_view`): he stands on none of them.
+  private(set) var pageControls: [CGRect] = []
+  /// The page keeps him off his saved spot: he goes back as soon as nothing of the page is there. Every move of his own sets this by
+  /// where it leaves him, the saved spot or not; a walk that starts beside the saved spot ends there too.
+  private var steppedAside = false
+  /// He owes a step (off a control, or home) that waits for the pointer to leave him or his menu to close (`settle`).
+  private var stepWaits = false {
+    didSet { syncHomePoll() }
+  }
   /// His right-click menu is open: he does not move under it.
   private var contextMenuOpen = false
   private var roundsSeq = 1_000_000
@@ -554,6 +563,7 @@ final class CompanionController: NSObject, ObservableObject {
     hovering = false
     dragging = false
     homeAfterCutWalk = nil
+    stepWaits = false
     contextMenuOpen = false
     artProblem = nil
     micLine = nil
@@ -649,7 +659,7 @@ final class CompanionController: NSObject, ObservableObject {
   /// the pointer is over neither place, he finishes the trip to where that walk began. Only then: `homeAfterCutWalk` is nil
   /// otherwise, so a moved saved spot (Dock, Space) never moves him.
   private func syncHomePoll() {
-    if homeAfterCutWalk == nil {
+    if homeAfterCutWalk == nil, !stepWaits {
       homePollTimer?.invalidate()
       homePollTimer = nil
       return
@@ -658,6 +668,7 @@ final class CompanionController: NSObject, ObservableObject {
     let t = Timer(timeInterval: 0.25, repeats: true) { [weak self] _ in
       MainActor.assumeIsolated {
         guard let self else { return }
+        if self.stepWaits, let p = self.spritePanel { self.settle(p, boxMoved: false) }
         self.returnHomeIfOff(micRunning: self.system.micHeld)
       }
     }
@@ -668,7 +679,7 @@ final class CompanionController: NSObject, ObservableObject {
   private func returnHomeIfOff(micRunning: Bool) {
     guard let p = spritePanel, let target = homeAfterCutWalk else { return }
     // An open sheet over his saved spot keeps him where he stands; the trip home waits for it to close (`setKeepOut`).
-    if let k = keepOut, CGRect(origin: target, size: p.frame.size).intersects(k) { return }
+    guard CompanionPlacement.isClear(target, size: p.frame.size, keepOut: keepOut, controls: pageControls) else { return }
     let panelOpen =
       bubbleVisible || trayIsShowing || cardIsShowing || replies.isBusy || controlsPanel?.isVisible == true || host.composeIsVisible() || contextMenuOpen
     guard CompanionPlacement.shouldReturnHome(
@@ -676,6 +687,9 @@ final class CompanionController: NSObject, ObservableObject {
       walking: walk != nil, dragging: dragging, onCall: micRunning, panelOpen: panelOpen)
     else { return }
     homeAfterCutWalk = nil
+    // a walk that began beside his saved spot takes him back there, not home: he still owes that trip
+    if steppedAside, let saved = savedOrigin() { steppedAside = !CompanionPlacement.isHome(target, home: saved) }
+    stepWaits = steppedAside
     p.setFrameOrigin(CompanionPlacement.snap(target, scale: p.backingScaleFactor))
   }
 
@@ -754,6 +768,8 @@ final class CompanionController: NSObject, ObservableObject {
     else { return }
     currentScreenUUID = r.screen.uuid
     homeAfterCutWalk = nil
+    steppedAside = false
+    stepWaits = false
     lastFrames = Dictionary(uniqueKeysWithValues: screens.map { ($0.uuid, $0.frame) })
     panel.setFrame(NSRect(origin: CompanionPlacement.snap(r.origin, scale: CGFloat(r.screen.backingScale)), size: size), display: false)
     avoidKeepOut(panel)
@@ -761,19 +777,50 @@ final class CompanionController: NSObject, ObservableObject {
 
   /// A modal sheet opened or closed in the page. Open: he steps clear of it (display only; the saved spot stays). Closed: he goes
   /// back to the saved spot, unless the pointer is over him or over it (`restOrigin`: a window moved under a still pointer breaks hover).
-  func setKeepOut(_ r: CGRect?, composer: Bool = false) {
-    guard r != keepOut || (r != nil && composer != keepOutIsComposer) else { return }
+  /// `controls`: the page's buttons, switches, links and fields. He steps off those too, but not from under the pointer or his open menu
+  /// (`settle`), and a walk that stays clear goes on.
+  func setKeepOut(_ r: CGRect?, composer: Bool = false, controls c: [CGRect] = []) {
+    let sameBox = r == keepOut && (r != nil && composer) == keepOutIsComposer
+    guard !sameBox || c != pageControls else { return }
+    let boxGone = keepOut != nil && r == nil
     keepOut = r
     keepOutIsComposer = r != nil && composer
+    pageControls = c
     guard let p = spritePanel, !dragging else { return }
-    stopWalk()
-    if r != nil { return avoidKeepOut(p) }
-    guard let home = savedOrigin() else { return }
     let size = CompanionPlacement.size(mini: builtMini)
+    if sameBox, let w = walk,
+      CompanionPlacement.walkClear(start: w.home, size: size, path: w.xs, keepOut: r, kind: keepOutIsComposer ? .composer : .sheet, controls: c)
+    { return }
+    stopWalk()
+    if boxGone { steppedAside = true }
+    settle(p, boxMoved: !sameBox)
+  }
+
+  /// Home if he stepped aside and his spot is free, else clear of the page where he is; later if the pointer or his menu has him
+  /// (`stepMustWait`): the poll in `syncHomePoll` asks again.
+  private func settle(_ p: NSPanel, boxMoved: Bool) {
+    let size = p.frame.size
+    let open = panels.filter { $0 !== p && $0.isVisible }.map(\.frame)
+    if CompanionPlacement.stepMustWait(
+      boxMoved: boxMoved, sprite: p.frame, keepOut: keepOut, pointer: pointerProvider(), panels: open, menuOpen: contextMenuOpen)
+    {
+      stepWaits = steppedAside || !CompanionPlacement.isClear(p.frame.origin, size: size, keepOut: keepOut, controls: pageControls)
+      return
+    }
+    // The message window opened beside him does not follow him: where he covers nothing, he stays until it closes.
+    if steppedAside, host.composeIsVisible(), CompanionPlacement.isClear(p.frame.origin, size: size, keepOut: keepOut, controls: pageControls) {
+      stepWaits = true
+      return
+    }
+    stepWaits = false
+    guard steppedAside, let home = savedOrigin(), CompanionPlacement.isClear(home, size: size, keepOut: keepOut, controls: pageControls)
+    else { return avoidKeepOut(p) }
     let rest = CompanionPlacement.restOrigin(home: home, current: p.frame.origin, size: size, pointer: pointerProvider())
     p.setFrameOrigin(CompanionPlacement.snap(rest, scale: p.backingScaleFactor))
     homeAfterCutWalk = rest == home ? nil : home  // kept off home by the pointer: `returnHomeIfOff` finishes the trip
+    steppedAside = rest != home
     followSprite()
+    if rest != home { avoidKeepOut(p) }
   }
 
   /// His controls, bubble, tray and card sit beside him where he was when they opened: after a move of his own they follow.
@@ -784,11 +831,16 @@ final class CompanionController: NSObject, ObservableObject {
     replies.relayout()
   }
 
-  /// Moves `p` off the open sheet, on the display he is on.
+  /// Moves `p` off the open sheet and the page's controls, on the display he is on, and not to under the pointer.
   private func avoidKeepOut(_ p: NSPanel) {
-    guard let k = keepOut, let s = screenContaining(CGPoint(x: p.frame.midX, y: p.frame.midY), host.screens()) else { return }
-    let o = CompanionPlacement.avoiding(p.frame.origin, size: p.frame.size, keepOut: k, in: s.visibleFrame)
+    guard keepOut != nil || !pageControls.isEmpty, let s = screenContaining(CGPoint(x: p.frame.midX, y: p.frame.midY), host.screens())
+    else { return }
+    guard !CompanionPlacement.isClear(p.frame.origin, size: p.frame.size, keepOut: keepOut, controls: pageControls) else { return }
+    let m = pointerProvider()
+    let taken = pageControls + [CGRect(x: m.x - 1, y: m.y - 1, width: 2, height: 2)]
+    let o = CompanionPlacement.avoiding(p.frame.origin, size: p.frame.size, keepOut: keepOut, controls: taken, in: s.visibleFrame)
     if o != p.frame.origin {
+      steppedAside = true
       p.setFrameOrigin(CompanionPlacement.snap(o, scale: p.backingScaleFactor))
       followSprite()
     }
@@ -810,7 +862,7 @@ final class CompanionController: NSObject, ObservableObject {
     homeAfterCutWalk = nil
     if let cur, !frameChanged, !preferredReturned {
       p.setFrameOrigin(CompanionPlacement.clamp(p.frame.origin, size: size, in: cur.visibleFrame))
-      avoidKeepOut(p)
+      settle(p, boxMoved: true)  // his saved spot moves with the Dock: it may be free now
     } else {
       place(p)
     }
@@ -1225,6 +1277,7 @@ final class CompanionController: NSObject, ObservableObject {
   private func dragBegan(right: Bool) {
     stopWalk()
     homeAfterCutWalk = nil
+    stepWaits = false
     dragging = true
     hideControls()
     replies.suspend(true)
@@ -1258,7 +1311,8 @@ final class CompanionController: NSObject, ObservableObject {
     }
     homeAfterCutWalk = nil  // the drop is his new saved spot
     saveSpot()
-    if let p = spritePanel { avoidKeepOut(p) }  // dropped on an open sheet: he steps off, the saved spot stays
+    steppedAside = false
+    if let p = spritePanel { settle(p, boxMoved: true) }  // dropped on an open sheet: he steps off; on a button: once the pointer leaves. The saved spot stays
     reloadAtlasIfNeeded()
     refreshSeason()
     pump { $0.dragEnded(mono: $1, wall: $2) }
@@ -1289,19 +1343,22 @@ final class CompanionController: NSObject, ObservableObject {
     guard !host.composeIsVisible(), controlsPanel?.isVisible != true, !bubbleVisible, !trayIsShowing, !cardIsShowing, !replies.isBusy,
       kind.mayStart(visible: animationsAllowed), let saved = savedOrigin()
     else { return decline(kind) }
-    // With a sheet or the composer under his saved spot he stands (display only) where `avoidKeepOut` put him: the walk starts and
-    // ends there, and is declined if it would cross the keep-out. Otherwise from the saved spot, as ever.
-    let home = keepOut == nil ? saved : p.frame.origin
-    let screens = host.screens()
+    // With a sheet, the composer or a control under his saved spot he stands (display only) where `avoidKeepOut` put him: the walk
+    // starts and ends there, and is declined if it would cross any of them. Otherwise from the saved spot, as ever.
     let size = CompanionPlacement.size(mini: builtMini)
+    let savedIsFree = CompanionPlacement.isClear(saved, size: size, keepOut: keepOut, controls: pageControls)
+    let home = savedIsFree ? saved : p.frame.origin
+    let screens = host.screens()
     guard let s = screenContaining(CGPoint(x: p.frame.midX, y: p.frame.midY), screens) else { return decline(kind) }
     let (xs, right) = CompanionPlacement.roundsPath(
       start: home, size: size, in: s.visibleFrame, reach: kind.reach)
-    guard !xs.isEmpty, CompanionPlacement.walkClear(start: home, size: size, path: xs, keepOut: keepOut, kind: keepOutIsComposer ? .composer : .sheet) else { return decline(kind) }
+    guard !xs.isEmpty, CompanionPlacement.walkClear(start: home, size: size, path: xs, keepOut: keepOut, kind: keepOutIsComposer ? .composer : .sheet, controls: pageControls) else { return decline(kind) }
     let zone = CompanionPlacement.roundsKeepClear(start: home, size: size, path: xs)
     guard !zone.contains(pointerProvider()) else { return decline(kind) }
     p.setFrameOrigin(home)
     homeAfterCutWalk = nil
+    steppedAside = !savedIsFree
+    stepWaits = false
     walk = Walk(xs: xs, home: home, right: right, zone: zone, stateAtStart: output?.state ?? .idle, facingRight: right, anim: nil)
     // Rounds can wake him from Asleep, and that changes the state the walk started from. Take the state after the pump, and
     // let the pump's own render leave the walk alone.
@@ -1461,6 +1518,7 @@ final class CompanionController: NSObject, ObservableObject {
       }
       CATransaction.commit()
       if rest != w.home { homeAfterCutWalk = w.home }  // kept off home by the pointer: `returnHomeIfOff` finishes the trip
+      if steppedAside { stepWaits = true }  // his saved spot may have come free while he walked: `settle` looks
     }
     if let o = output, let sv = spriteView {
       sv.removeAllMotion()

@@ -12,6 +12,7 @@ import { useEffect, useId, useRef, useState } from 'react'
 import { useNavigate } from 'react-router'
 import { useTalos, useTalosClient } from '../../lib/client.ts'
 import { placeWords, useHost } from '../../lib/hostWords.ts'
+import { useHoldUnsaved } from '../../lib/useHoldUnsaved.ts'
 import { cn } from '../../ui/cn.ts'
 import { IconBack } from '../../ui/icons.tsx'
 import { Button, Input, Textarea } from '../../ui/index.ts'
@@ -55,6 +56,20 @@ const DAY_LABEL: Record<(typeof WEEKDAYS)[number], string> = {
 
 /** The same rule Chronos applies to an allowed_tools entry (TOOL_RE in third_party/chronos/lib/chronoslib.py). */
 const TOOL_ENTRY_RE = /^[A-Za-z][A-Za-z0-9_-]{0,80}(\([^,\n]{1,180}\))?$/
+
+/** Which error a form field answers for: a change to the field takes that error away. */
+const ERROR_OF: Partial<Record<keyof FormState, string>> = {
+  name: 'name',
+  prompt: 'prompt',
+  kind: 'when',
+  days: 'when',
+  monthdays: 'when',
+  onceDate: 'when',
+  time: 'time',
+  catchup: 'catchup',
+  permissions: 'tools',
+  allowedTools: 'tools',
+}
 
 type Props =
   | { mode: 'create'; schedule?: undefined; detail?: undefined; onCancel?: () => void; onDone?: () => void }
@@ -113,11 +128,16 @@ export function ScheduleForm(p: Props) {
   const sending = useRef(false)
   const rereading = useRef(false)
   const reviewCard = useCardFor(review?.ref ?? null)
+  // Behind the review screen no field shows what was typed, and "Back to the form" still promises it until the job is saved.
+  useHoldUnsaved(review !== null && !review.saved && reviewCard?.state !== 'done')
   const up = <K extends keyof FormState>(k: K, v: FormState[K]) => {
     setF((x) => ({ ...x, [k]: v }))
-    // an error about a field goes away once the owner has typed a value there; Save re-checks everything anyway
-    const errKey = k === 'name' || k === 'prompt' ? k : null
-    if (errKey && typeof v === 'string' && v.trim() !== '' && utf8Len(v) <= (k === 'prompt' ? PROMPT_CAP_BYTES : 60))
+    // an error about a field goes away once the owner has put a value there; Save re-checks everything anyway
+    const errKey = ERROR_OF[k]
+    const empty = typeof v === 'string' ? v.trim() === '' : Array.isArray(v) && v.length === 0
+    const tooLong =
+      typeof v === 'string' && (k === 'name' || k === 'prompt') && utf8Len(v) > (k === 'prompt' ? PROMPT_CAP_BYTES : 60)
+    if (errKey && !empty && !tooLong)
       setErrors((e) => {
         if (!(errKey in e)) return e
         const { [errKey]: _gone, ...rest } = e
@@ -306,7 +326,7 @@ export function ScheduleForm(p: Props) {
           </div>
         ) : (
           <form
-            className="space-y-4 p-4"
+            className="flex flex-col gap-4 p-4"
             noValidate
             ref={formRef}
             onSubmit={(e) => {
@@ -315,7 +335,8 @@ export function ScheduleForm(p: Props) {
             }}
           >
             {/* a Save in flight locks every field: an edit typed now would be lost behind "Saved." */}
-            <fieldset disabled={busy} className="m-0 min-w-0 space-y-4 border-0 p-0">
+            {/* the gap is the container's: space-y is a margin on each child, and an m-0 on a child switches it off */}
+            <fieldset disabled={busy} className="m-0 flex min-w-0 flex-col gap-4 border-0 p-0">
               <Field label="Name" error={errors.name}>
                 {(a) => <Input {...a} value={f.name} maxLength={60} onChange={(e) => up('name', e.target.value)} />}
               </Field>
@@ -341,7 +362,7 @@ export function ScheduleForm(p: Props) {
                 )}
               </Field>
 
-              <fieldset className="m-0 space-y-2 border-0 p-0">
+              <fieldset className="m-0 flex min-w-0 flex-col gap-4 border-0 p-0">
                 <legend className={cn(CAPS, 'mb-1 text-text-2')}>When</legend>
                 <div className="flex flex-wrap gap-2">
                   {KINDS.map((k) => (
@@ -366,25 +387,35 @@ export function ScheduleForm(p: Props) {
                   ))}
                 </div>
                 {f.kind === 'days' ? (
-                  <fieldset className="m-0 flex flex-wrap gap-2 border-0 p-0">
-                    <legend className="sr-only">Days</legend>
-                    {WEEKDAYS.map((d) => (
-                      <button
-                        key={d}
-                        type="button"
-                        aria-pressed={f.days.includes(d)}
-                        onClick={() => up('days', f.days.includes(d) ? f.days.filter((x) => x !== d) : [...f.days, d])}
-                        className={cn(
-                          'min-h-11 min-w-11 rounded-button border px-2 text-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus',
-                          f.days.includes(d)
-                            ? 'border-accent bg-accent font-semibold text-on-accent'
-                            : 'border-line bg-surface text-text',
-                        )}
-                      >
-                        {DAY_LABEL[d]}
-                      </button>
-                    ))}
-                  </fieldset>
+                  <div className="flex flex-col gap-1">
+                    {/* a phone shows the week as one row; the vw cap keeps the largest text size inside its column */}
+                    <fieldset className="m-0 grid min-w-0 grid-cols-7 gap-1 border-0 p-0 md:flex md:flex-wrap md:gap-2">
+                      <legend className="sr-only">Days</legend>
+                      {WEEKDAYS.map((d) => (
+                        <button
+                          key={d}
+                          type="button"
+                          aria-pressed={f.days.includes(d)}
+                          onClick={() =>
+                            up('days', f.days.includes(d) ? f.days.filter((x) => x !== d) : [...f.days, d])
+                          }
+                          className={cn(
+                            'min-h-11 rounded-button border px-0 text-sm max-md:text-[length:min(var(--text-sm),4.4vw)] md:min-w-11 md:px-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus',
+                            f.days.includes(d)
+                              ? 'border-accent bg-accent font-semibold text-on-accent'
+                              : 'border-line bg-surface text-text',
+                          )}
+                        >
+                          {DAY_LABEL[d]}
+                        </button>
+                      ))}
+                    </fieldset>
+                    {errors.when ? (
+                      <p role="alert" tabIndex={-1} data-first-error className="text-sm text-danger">
+                        {errors.when}
+                      </p>
+                    ) : null}
+                  </div>
                 ) : null}
                 {f.kind === 'monthdays' ? (
                   <Field label="Days of the month" hint="Like 1, 15" error={errors.when}>
@@ -435,11 +466,6 @@ export function ScheduleForm(p: Props) {
                     </>
                   )}
                 </Field>
-                {f.kind === 'days' && errors.when ? (
-                  <p role="alert" tabIndex={-1} data-first-error className="text-sm text-danger">
-                    {errors.when}
-                  </p>
-                ) : null}
               </fieldset>
 
               <Field
@@ -509,7 +535,7 @@ export function ScheduleForm(p: Props) {
                 ) : null}
               </fieldset>
 
-              <fieldset className="m-0 space-y-2 border-0 p-0 pb-4">
+              <fieldset className="m-0 space-y-2 border-0 p-0">
                 <legend className={cn(CAPS, 'mb-1 text-text-2')}>Permissions</legend>
                 <div className="flex flex-col gap-2">
                   {(

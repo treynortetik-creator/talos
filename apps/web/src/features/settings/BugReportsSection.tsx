@@ -2,16 +2,21 @@
 // Webhooks call signed with the relay's BUG_WEBHOOK_SECRET). The address is the owner's: set here or at the Mac, never by the
 // agent. The app never sees the address back, which may carry
 // a token: it is told only the host it sends to (`bug_webhook_host`), so the field is write-only.
+
 import { BUG_WEBHOOK_URL_RULE, type BugReportDestinationT, bugWebhookUrlOk } from '@talos-app/protocol'
 import { useEffect, useId, useState } from 'react'
+import { useNavigate } from 'react-router'
 import { useTalos, useTalosClient } from '../../lib/client.ts'
 import { Button } from '../../ui/index.ts'
+import { Link } from '../../ui/link.tsx'
+import { reportFromChat } from '../bugreport/fromChat.ts'
 import { openBugReport } from '../bugreport/store.ts'
 import { connectionRefusal, friendlyPatchError } from '../threads/manage/useThreadPatch.ts'
 import type { SectionProps } from './sections.tsx'
+import { useMediaQuery } from './useMedia.ts'
 
 export const BUG_SETTINGS_TEXT = {
-  title: 'Bug reports',
+  title: 'Report destination',
   report: 'Report a bug',
   reportHint: 'Takes a picture of this screen first, so you can mark what is wrong.',
   webhook: 'Send new reports to a webhook',
@@ -49,12 +54,25 @@ function stateText(
 }
 
 export function ReportProblem() {
+  const phone = !useMediaQuery('(min-width: 768px)')
+  const nav = useNavigate()
   return (
     <div className="flex flex-col items-start gap-1">
-      <Button variant="outline" onClick={() => void openBugReport()} data-testid="settings-report-bug">
+      <h2 className="m-0 mb-2 text-base font-semibold">Report a problem</h2>
+      <Button
+        variant="outline"
+        onClick={() => void (phone ? reportFromChat(nav) : openBugReport())}
+        data-testid="settings-report-bug"
+        id="settings-row-report-bug"
+      >
         {BUG_SETTINGS_TEXT.report}
       </Button>
       <span className="text-xs text-text-2">{BUG_SETTINGS_TEXT.reportHint}</span>
+      {phone && (
+        <Link id="settings-nyx" to="/memory" className="inline-flex min-h-11 items-center text-accent-text underline">
+          Nyx
+        </Link>
+      )}
     </div>
   )
 }

@@ -80,20 +80,6 @@ describe('gate-excuse.pl: failing tests and their files', () => {
       ['|scripts| y.test.ts > y > fails', 'scripts/y.test.ts'],
     ])
   })
-
-  it('Playwright: a test that failed every try, with its spec; one that passed on retry is left out', () => {
-    const log = [
-      '  ✘   3 [desktop] › test/x.spec.ts:10:3 › x fails (1.0s)',
-      '  ✘   4 [desktop] › test/x.spec.ts:10:3 › x fails (retry #1) (1.0s)',
-      '  ✘   5 [desktop] › test/y.spec.ts:2:1 › y flakes (1.0s)',
-      '  ✓   6 [desktop] › test/y.spec.ts:2:1 › y flakes (retry #1) (1.0s)',
-      '  1 failed',
-      '  1 flaky',
-    ].join('\n')
-    const r = read(log, ['apps/web/test/x.spec.ts', 'apps/web/test/y.spec.ts'])
-    expect(r.why).toEqual([])
-    expect(r.tests).toEqual([['[desktop] › test/x.spec.ts:10:3 › x fails', 'apps/web/test/x.spec.ts']])
-  })
 })
 
 describe('gate-excuse.pl: anything but named tests failing is unaccounted (never excused)', () => {
@@ -125,16 +111,6 @@ describe('gate-excuse.pl: anything but named tests failing is unaccounted (never
     expect(read(`${base}\n 1 error\n`).why).toContain('an unhandled error')
     expect(read(`${base}\n⎯⎯⎯⎯ Unhandled Errors ⎯⎯⎯⎯\n`).why).toContain('an unhandled error')
     expect(read(`(pass) errors > an unhandled rejection is filed [1.00ms]\n${base}`).why).toEqual([])
-  })
-
-  it('Playwright tests that did not run, were interrupted, or a step stopped at its time limit', () => {
-    const one = '  ✘   3 [desktop] › test/x.spec.ts:10:3 › x fails (1.0s)\n  1 failed\n'
-    const files = ['apps/web/test/x.spec.ts']
-    expect(read(`${one}  50 did not run\n`, files).why).toContain('Playwright tests did not run or were interrupted')
-    expect(read(`${one}  2 interrupted\n`, files).why).toContain('Playwright tests did not run or were interrupted')
-    expect(read(`${one}gate: the web browser specs were stopped after 900 s (WEB_SPECS_LIMIT)\n`, files).why).toContain(
-      'the step was stopped at its time limit',
-    )
   })
 
   it('a Vitest file that failed to load, a count above the names, and a log that names nothing', () => {

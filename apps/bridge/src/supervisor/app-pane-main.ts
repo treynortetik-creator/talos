@@ -69,6 +69,10 @@ export class AppPaneMain implements PaneMain {
   stop() {
     return Promise.resolve()
   }
+  /** Main went back to the SDK's side: the next hand-over is said again, also when its words are the same. */
+  left() {
+    this.said = ''
+  }
   /** The status says who runs the pane, or why nothing starts (settings that cannot be read name their field); written when it changes. */
   tick() {
     const cfg = this.d.config()
@@ -79,7 +83,15 @@ export class AppPaneMain implements PaneMain {
         : this.ownerStopped
           ? { ...bare, phase: 'stopped', stopReason: 'user', paneRunBy: 'app', note: SDK_HELD_STOPPED_LINE }
           : this.gaveUp && !this.waiting
-            ? { ...bare, ...this.gaveUp, panePid: null, bridgeLive: false, restarts: [], paneRunBy: 'app' }
+            ? {
+                ...bare,
+                ...this.gaveUp,
+                claudeSignInNeeded: undefined, // the SDK host's word, and it is not the active one here
+                panePid: null,
+                bridgeLive: false,
+                restarts: [],
+                paneRunBy: 'app',
+              }
             : {
                 ...bare,
                 phase: 'idle',

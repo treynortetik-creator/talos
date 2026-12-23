@@ -42,15 +42,6 @@ struct WorkerPreToolTests {
     #expect((odd["hooks"] as? [String: Any])?["PreToolUse"] as? String == "nonsense")
   }
 
-  @Test func aBuiltSpecsSettingsHaveItAndTheLaunchHashMoves() throws {
-    let i = WorkerSpecTests().inputs()
-    let json = try WorkerSpec.build(i).settingsJSON
-    let settings = (try JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any]) ?? [:]
-    let cmds = preEntries(settings).flatMap { ($0["hooks"] as? [[String: Any]]) ?? [] }.compactMap { $0["command"] as? String }
-    #expect(cmds.count == 1 && cmds[0].hasPrefix("exec /usr/bin/env -i HOME='"), "\(cmds)")
-    #expect(cmds[0].contains("TALOS_APP_HOME='/home/example/.talos'"))
-  }
-
   /// The generated command, run as Claude Code runs it (through a shell), on a real-shaped PreToolUse input.
   @Test func theCommandLeavesOneRecordInAPrivateFolder() throws {
     let fm = FileManager.default

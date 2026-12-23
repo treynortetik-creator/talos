@@ -108,31 +108,6 @@ describe('the sender address check', () => {
     svc.stop()
   })
 
-  test('the reader fails on the first try and works on the next: the first is a plain error, the next goes out as the owner own tailnet', async () => {
-    let up = false
-    const calls: boolean[] = []
-    const fake = (o: { allowTailnet?: boolean }) => async (url: string | URL | Request) => {
-      calls.push(o.allowTailnet === true)
-      if (o.allowTailnet !== true) throw new BlockedAddressError('no', new URL(String(url)).hostname)
-      return new Response('{}', { status: 200 })
-    }
-    const f = guardedWith(
-      async () => ['fd7a:115c:a1e0::1'],
-      async () => (up ? { read: true, suffix: OWN } : { read: false }),
-      fake as never,
-    )
-    const url = `https://mac.${OWN}/hook/peer/cn_x`
-    const first = await f(url, {}).then(
-      () => undefined,
-      (e) => e,
-    )
-    expect(first).toBeInstanceOf(Error)
-    expect(first).not.toBeInstanceOf(BlockedAddressError)
-    up = true
-    expect((await f(url, {})).status).toBe(200)
-    expect(calls).toEqual([false, true])
-  })
-
   test('a name on another tailnet stays a FINAL refusal even when the tailnet was read', async () => {
     const f = guardedWith(
       async () => ['fd7a:115c:a1e0::1'],

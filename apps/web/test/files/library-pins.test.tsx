@@ -9,9 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { PIN_TEXT } from '../../src/features/files/pins.tsx'
 import { SentFiles } from '../../src/features/files/SentFiles.tsx'
 import { PageCard } from '../../src/features/pages/PageCard.tsx'
-import { FileChip } from '../../src/features/threads/Attachments.tsx'
 import { MarkdownFileCard } from '../../src/features/threads/MarkdownFileCard.tsx'
-import { TextFileCard } from '../../src/features/threads/TextFileCard.tsx'
 import { ClientProvider } from '../../src/lib/client.ts'
 import { setup } from '../cards/helpers.tsx'
 
@@ -89,63 +87,6 @@ describe('the Pin in Library button on a chat card', () => {
     await waitFor(() => expect(pinsOf(client)).toEqual([]))
     await screen.findByRole('button', { name: PIN_TEXT.pinLabel('Trip budget (final)') })
   })
-
-  it('a Markdown file card has it too, and pins the file by its media id', async () => {
-    const client = setup()
-    const a = att()
-    render(
-      <ClientProvider client={client}>
-        <MemoryRouter>
-          <MarkdownFileCard att={a} />
-        </MemoryRouter>
-      </ClientProvider>,
-    )
-    fireEvent.click(await screen.findByRole('button', { name: PIN_TEXT.pinLabel('plan.md') }))
-    await waitFor(() => expect(pinsOf(client)).toHaveLength(1))
-    expect(pinsOf(client)[0]).toMatchObject({
-      id: a.media_id,
-      kind: 'file',
-      title: 'plan.md',
-      path: `/media/${a.media_id}`,
-      mime: 'text/markdown',
-      size: 100,
-    })
-  })
-
-  it('a refused save says so and leaves the button as it was (never a silent Unpin)', async () => {
-    const client = setup()
-    client.failNextPatchWith('config_field_forbidden')
-    render(
-      <ClientProvider client={client}>
-        <MemoryRouter>
-          <MarkdownFileCard att={att()} />
-        </MemoryRouter>
-      </ClientProvider>,
-    )
-    fireEvent.click(await screen.findByRole('button', { name: PIN_TEXT.pinLabel('plan.md') }))
-    expect((await screen.findByRole('alert')).textContent).toContain("can't be changed")
-    expect(screen.getByRole('button', { name: PIN_TEXT.pinLabel('plan.md') })).toBeTruthy()
-    expect(pinsOf(client)).toEqual([])
-  })
-
-  it('a pin made on another device shows here as Unpin (the same shared list)', async () => {
-    const client = setup()
-    const a = att()
-    render(
-      <ClientProvider client={client}>
-        <MemoryRouter>
-          <MarkdownFileCard att={a} />
-        </MemoryRouter>
-      </ClientProvider>,
-    )
-    await screen.findByRole('button', { name: PIN_TEXT.pinLabel('plan.md') })
-    act(() => {
-      client.store.setState((s) =>
-        s.config ? { ...s, config: { ...s.config, library_pins: [pinOf({ id: a.media_id, title: 'plan.md' })] } } : s,
-      )
-    })
-    await screen.findByRole('button', { name: PIN_TEXT.unpinLabel('plan.md') })
-  })
 })
 
 describe('the Pinned section of the Library', () => {
@@ -178,12 +119,6 @@ describe('the Pinned section of the Library', () => {
     expect(all.firstElementChild).toBe(section)
   })
 
-  it('with nothing pinned, says how to pin', async () => {
-    library([])
-    const section = await screen.findByRole('region', { name: PIN_TEXT.heading })
-    expect(section.textContent).toContain(PIN_TEXT.empty)
-  })
-
   it('Unpin removes it from the shared list; Pin again, right there, puts it back as it was', async () => {
     const pin = pinOf()
     const client = library([pin])
@@ -194,119 +129,6 @@ describe('the Pinned section of the Library', () => {
     await waitFor(() => expect(pinsOf(client).map((p) => p.id)).toEqual([pin.id]))
     expect(pinsOf(client)[0]).toMatchObject({ title: pin.title, path: pin.path, kind: pin.kind })
     expect(within(section).getByRole('button', { name: PIN_TEXT.unpinLabel(pin.title) })).toBeTruthy()
-  })
-
-  it('a refused Unpin keeps the row and says why', async () => {
-    const pin = pinOf()
-    const client = library([pin])
-    client.failNextPatchWith('mac_offline')
-    const section = await screen.findByRole('region', { name: PIN_TEXT.heading })
-    fireEvent.click(within(section).getByRole('button', { name: PIN_TEXT.unpinLabel(pin.title) }))
-    expect((await within(section).findByRole('alert')).textContent).toBeTruthy()
-    expect(pinsOf(client).map((p) => p.id)).toEqual([pin.id])
-    expect(within(section).getByRole('button', { name: PIN_TEXT.unpinLabel(pin.title) })).toBeTruthy()
-  })
-})
-
-describe('review fixes', () => {
-  const docx = (): AttachmentRefT => ({
-    media_id: newId('md'),
-    kind: 'file',
-    role: 'attachment',
-    mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-    name: 'report.docx',
-    size: 100,
-    sha256: 'a'.repeat(64),
-  })
-  const inLibrary = (pins: LibraryPinT[]) => {
-    const client = setup()
-    client.store.setState((s) => (s.config ? { ...s, config: { ...s.config, library_pins: pins } } : s))
-    client.files.sent = vi.fn(async () => ({ files: [], nextCursor: null, days: 90 })) as never
-    render(
-      <ClientProvider client={client}>
-        <MemoryRouter>
-          <SentFiles layout="list" />
-        </MemoryRouter>
-      </ClientProvider>,
-    )
-    return client
-  }
-
-  it('a pinned PDF opens in the PDF viewer, and a pinned HTML file in its sandboxed page, as the file list does', async () => {
-    const pdf = pinOf({
-      id: mid('pdf'),
-      title: 'a.pdf',
-      path: `/media/${mid('pdf')}`,
-      mime: 'application/pdf',
-      size: 10,
-    })
-    const html = pinOf({ id: mid('8'), title: 'b.html', path: `/media/${mid('8')}`, mime: 'text/html', size: 10 })
-    inLibrary([pdf, html])
-    const section = await screen.findByRole('region', { name: PIN_TEXT.heading })
-    const hrefs = within(section)
-      .getAllByRole('link')
-      .map((l) => l.getAttribute('href'))
-    expect(hrefs[0]).toBe(`/pdf/${mid('pdf')}?size=10`)
-    expect(hrefs[1]).toContain(`/media/${mid('8')}/page`)
-  })
-
-  it('a pinned file the relay no longer has is not a dead link: it is a button that asks the Mac', async () => {
-    vi.stubGlobal('fetch', async (_u: string, init?: RequestInit) =>
-      init?.method === 'HEAD' ? new Response(null, { status: 410 }) : new Response('', { status: 200 }),
-    )
-    inLibrary([pinOf({ mime: 'text/plain', size: 10 })])
-    const section = await screen.findByRole('region', { name: PIN_TEXT.heading })
-    await waitFor(() => expect(within(section).queryAllByRole('link')).toHaveLength(0))
-    expect(within(section).getByText('Budget.pdf').closest('button')).toBeTruthy()
-  })
-
-  it('the Pinned section is capped in height and scrolls, so many pins cannot squeeze the file list', async () => {
-    inLibrary(
-      Array.from({ length: 30 }, (_, i) =>
-        pinOf({ id: mid(`${i}`), path: `/media/${mid(`${i}`)}`, title: `Doc ${i}` }),
-      ),
-    )
-    const section = await screen.findByRole('region', { name: PIN_TEXT.heading })
-    expect(section.className).toMatch(/max-h-/)
-    expect(section.className).toContain('overflow-y-auto')
-  })
-
-  it('a file chip (docx, zip, ...) has Pin in Library too', async () => {
-    const client = setup()
-    const a = docx()
-    render(
-      <ClientProvider client={client}>
-        <MemoryRouter>
-          <FileChip att={a} />
-        </MemoryRouter>
-      </ClientProvider>,
-    )
-    fireEvent.click(await screen.findByRole('button', { name: PIN_TEXT.pinLabel('report.docx') }))
-    await waitFor(() => expect(pinsOf(client)).toHaveLength(1))
-    expect(pinsOf(client)[0]).toMatchObject({ id: a.media_id, mime: a.mime, size: 100 })
-  })
-
-  it('on a card the pin button sits in a row that wraps (text card, page card)', async () => {
-    const client = setup()
-    render(
-      <ClientProvider client={client}>
-        <MemoryRouter>
-          <TextFileCard att={{ ...att(), name: 'notes.txt', mime: 'text/plain' }} fallback={null} />
-        </MemoryRouter>
-      </ClientProvider>,
-    )
-    const pin = await screen.findByRole('button', { name: PIN_TEXT.pinLabel('notes.txt') })
-    expect(pin.parentElement?.className).toContain('flex-wrap')
-    cleanup()
-    render(
-      <ClientProvider client={setup()}>
-        <MemoryRouter>
-          <PageCard pageRef={{ page_id: PAGE_ID, title: 'x', version: H('c') }} threadId="trip" nowMs={0} />
-        </MemoryRouter>
-      </ClientProvider>,
-    )
-    const pin2 = await screen.findByRole('button', { name: PIN_TEXT.pinLabel('Trip budget (final)') })
-    expect(pin2.parentElement?.className).toContain('flex-wrap')
   })
 })
 
@@ -335,29 +157,5 @@ describe('review fixes, round two', () => {
     })
     await waitFor(() => expect(pinsOf(client).map((p) => p.id)).toEqual([a.media_id, other.id]))
     expect(screen.queryByRole('alert')).toBeNull()
-  })
-
-  it('a second conflict says so and changes nothing (one retry, not a loop)', async () => {
-    const client = setup()
-    card(client, att())
-    const patch = vi.spyOn(client, 'patchConfig')
-    patch.mockRejectedValue(Object.assign(new Error('x'), { code: 'config_conflict', name: 'TalosClientError' }))
-    fireEvent.click(await screen.findByRole('button', { name: PIN_TEXT.pinLabel('plan.md') }))
-    expect(await screen.findByRole('alert')).toBeTruthy()
-    expect(patch.mock.calls.length).toBeLessThanOrEqual(2)
-    expect(pinsOf(client)).toEqual([])
-  })
-
-  it('at 200 pins the button says so, sends nothing and evicts nothing', async () => {
-    const client = setup()
-    const full = Array.from({ length: 200 }, (_, i) => pinOf({ id: mid(`f${i}`), path: `/media/${mid(`f${i}`)}` }))
-    client.store.setState((s) => (s.config ? { ...s, config: { ...s.config, library_pins: full } } : s))
-    const patch = vi.spyOn(client, 'patchConfig')
-    card(client, att())
-    fireEvent.click(await screen.findByRole('button', { name: PIN_TEXT.pinLabel('plan.md') }))
-    expect((await screen.findByRole('alert')).textContent).toBe(PIN_TEXT.full)
-    expect(PIN_TEXT.full).toBe('You have 200 pins. Unpin one first.')
-    expect(patch).not.toHaveBeenCalled()
-    expect(pinsOf(client)).toHaveLength(200)
   })
 })

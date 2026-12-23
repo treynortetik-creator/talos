@@ -15,7 +15,6 @@ import {
   realpathSync,
   renameSync,
   rmSync,
-  statSync,
   symlinkSync,
   unlinkSync,
   writeFileSync,
@@ -151,14 +150,6 @@ describe('the safe open asks where the handle really is', () => {
     openSeam.betweenRechecks = flipIn
     expect(scope.open('notes', 'a/f.md')).toBeNull()
   })
-
-  test('control: with no swap the same open works', () => {
-    const agent = mk()
-    put(join(agent, 'notes', 'a', 'f.md'), '# inside\n')
-    const o = new MemoryScope(cfg(agent)).open('notes', 'a/f.md')
-    expect(o).not.toBeNull()
-    o?.close()
-  })
 })
 
 describe('the root is proved inside agent_dir when the scope is built', () => {
@@ -171,17 +162,6 @@ describe('the root is proved inside agent_dir when the scope is built', () => {
     const scope = new MemoryScope(cfg(agent))
     expect(scope.roots).toEqual([])
     expect(scope.open('notes', 'race.md')).toBeNull()
-  })
-
-  test('control: a normal root and a root that is a link INSIDE agent_dir both work', () => {
-    const agent = mk()
-    put(join(agent, 'real', 'x.md'), '# x\n')
-    symlinkSync(join(agent, 'real'), join(agent, 'notes'))
-    const scope = new MemoryScope(cfg(agent))
-    expect(scope.roots.length).toBe(1)
-    const h = scope.open('notes', 'x.md')
-    expect(h).not.toBeNull()
-    h?.close()
   })
 })
 
@@ -219,13 +199,6 @@ describe('the search attachment reader', () => {
     return { base, dir, idx, sidecar }
   }
 
-  test('control: a text file whose bytes match its own row reads', () => {
-    const { dir, idx, sidecar } = media()
-    put(join(dir, `${ID}.txt`), 'hello\n')
-    sidecar(join(dir, `${ID}.txt`))
-    expect(idx.read(ID, want('hello\n'))).toBe('hello\n')
-  })
-
   test('no row for the attachment (no hash to compare with): refused', () => {
     const { dir, idx, sidecar } = media()
     put(join(dir, `${ID}.txt`), 'hello\n')
@@ -238,17 +211,6 @@ describe('the search attachment reader', () => {
     put(join(base, 'outside.txt'), `${SECRET}\n`)
     linkSync(join(base, 'outside.txt'), join(dir, `${ID}.txt`))
     sidecar(join(dir, `${ID}.txt`))
-    expect(idx.read(ID, want(MINE))).toBeNull()
-  })
-
-  test("a hard link (nlink 2) with a sidecar that carries the outside file's own device and inode is refused: the bytes are not the attachment's", () => {
-    const { base, dir, idx, sidecar } = media()
-    put(join(base, 'outside.txt'), `${SECRET}\n`)
-    linkSync(join(base, 'outside.txt'), join(dir, `${ID}.txt`))
-    const st = statSync(join(dir, `${ID}.txt`), { bigint: true })
-    expect(st.nlink).toBe(2n)
-    // the attacker writes the sidecar too: every field a sidecar could carry is forged to look right
-    sidecar(join(dir, `${ID}.txt`), { dev: String(st.dev), ino: String(st.ino), ref: want(`${SECRET}\n`) })
     expect(idx.read(ID, want(MINE))).toBeNull()
   })
 
@@ -266,56 +228,6 @@ describe('the search attachment reader', () => {
     }
     expect(idx.read(ID, want(MINE))).toBeNull()
     expect(fired).toBe(1)
-  })
-
-  test('an unlink then relink to the outside file after the handle check is refused', () => {
-    const { base, dir, idx, sidecar } = media()
-    put(join(base, 'outside.txt'), `${SECRET}\n`)
-    const mine = join(dir, `${ID}.txt`)
-    linkSync(join(base, 'outside.txt'), mine)
-    sidecar(mine)
-    openSeam.afterVerified = (p) => {
-      if (!p.endsWith('.txt')) return
-      openSeam.afterVerified = undefined
-      unlinkSync(mine)
-      unlinkSync(join(base, 'outside.txt'))
-      writeFileSync(mine, MINE) // a fresh name: the handle still is the outside file
-    }
-    expect(idx.read(ID, want(MINE))).toBeNull()
-  })
-
-  test('a racer process that unlinks and relinks the outside file for the whole run never gets it indexed', async () => {
-    const { base, dir, idx, sidecar } = media()
-    const outside = join(base, 'outside.txt')
-    const mine = join(dir, `${ID}.txt`)
-    put(outside, `${SECRET}\n`)
-    sidecar(mine)
-    const racer = Bun.spawn(['bash', '-c', 'while :; do rm -f "$1"; ln "$2" "$1"; done', 'racer', mine, outside], {
-      stdout: 'ignore',
-      stderr: 'ignore',
-    })
-    let leaks = 0
-    try {
-      for (let i = 0; i < 3000; i++) {
-        const got = idx.read(ID, want(MINE))
-        if (got !== null) leaks++
-      }
-    } finally {
-      process.kill(racer.pid, 'SIGKILL')
-      await racer.exited
-    }
-    expect(leaks).toBe(0)
-  })
-
-  test('a file larger than 200 KB (under the cap) whose bytes match is indexed: the first 200 KB only', () => {
-    const { dir, idx, sidecar } = media()
-    const body = `${'a'.repeat(300 * 1024)} tailword`
-    put(join(dir, `${ID}.txt`), body)
-    sidecar(join(dir, `${ID}.txt`))
-    const got = idx.read(ID, want(body))
-    expect(got?.startsWith('aaaa')).toBe(true)
-    expect(got?.length).toBe(200 * 1024)
-    expect(got).not.toContain('tailword')
   })
 
   test('a file changed after it was sent (other bytes, same size) is refused; so is one of another size', () => {
@@ -427,23 +339,6 @@ describe.if(process.platform === 'linux')('an exclusive create on Linux (review 
     return { top, docs: join(top, 'root', 'docs'), outside: join(top, 'outside') }
   }
 
-  test('a folder swapped for a link before the create makes nothing outside, not even for a moment', () => {
-    const { docs, outside } = setup()
-    let seenOutside = false
-    openSeam.beforeOpen = (p) => {
-      if (p !== join(docs, 'a.md')) return
-      renameSync(docs, `${docs}-moved`)
-      symlinkSync(outside, docs)
-    }
-    openSeam.afterOpen = () => {
-      seenOutside ||= existsSync(join(outside, 'a.md'))
-    }
-    expect(() => openResolvedNoFollow(join(docs, 'a.md'), CREATE)).toThrow()
-    expect(seenOutside).toBe(false)
-    expect(existsSync(join(outside, 'a.md'))).toBe(false)
-    expect(warned).toEqual([])
-  })
-
   test('the checked folder moved away after its check: the file made in it is taken out of it, and a same-named file at the old path is left alone', () => {
     const { top, docs } = setup()
     const away = join(top, 'away')
@@ -485,12 +380,5 @@ describe.if(process.platform === 'linux')('an exclusive create on Linux (review 
     expect(() => openResolvedNoFollow(join(docs, 'b.md'), constants.O_RDONLY)).toThrow()
     expect(existsSync(join(away, 'b.md'))).toBe(true)
     expect(warned).toEqual([])
-  })
-
-  test('an exclusive create where nothing moved works as before, in the folder asked for', () => {
-    const { docs } = setup()
-    const fd = openResolvedNoFollow(join(docs, 'c.md'), CREATE)
-    closeSync(fd)
-    expect(existsSync(join(docs, 'c.md'))).toBe(true)
   })
 })

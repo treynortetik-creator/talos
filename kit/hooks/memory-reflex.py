@@ -4,8 +4,9 @@ answer" stops depending on the agent remembering to.
 
 WHAT IT DOES. Your message names a person, project, organisation or vendor that has a note in your wiki. This hook finds
 the name, resolves it against <state>/gazetteer.json (built from your own wiki by scripts/wiki-gazetteer.py), and injects
-up to 3 POINTERS as context: the note path and its one-line description. No model, no search index, no file reads
-beyond that one JSON. It does not read the note for the agent; it says the note exists, so the agent reads it BEFORE
+up to 3 POINTERS as context: the note path and its one-line description. No model, no search index. The JSON only finds
+the note: the notes about to be pointed at are read then, for the privacy check and for the title and description they
+have now. It does not give the agent the note's text; it says the note exists, so the agent reads it BEFORE
 answering instead of after being corrected. Nothing is hard-coded: the names come from YOUR notes' titles, filenames and
 `aliases:` frontmatter, so an empty wiki means no pointers and a growing wiki means better ones.
 
@@ -58,14 +59,14 @@ try:
     import _talos_names as N  # noqa: E402
     import _talos_noteprivacy as NP  # noqa: E402
     STATE = C.state_dir()
-    C.u16, C.data_block, D.defuse, N.loose_matches, D.fold_for_scan, NP.read_fields, NP.is_private        # every name used below must be there
+    C.u16, C.data_block, D.defuse, N.loose_matches, D.fold_for_scan, NP.read_fields, NP.is_private, C.thread_lane        # every name used below must be there
 except Exception:                                   # a helper is missing or broken: this hook prints NO pointers (note text is never shown unsanitised)
     C = D = N = NP = None
     STATE = ""
 
 KILL_NAME = "memory-reflex.off"
 GAZ = os.path.join(STATE, "gazetteer.json")
-GAZ_FORMAT = 3               # the `format` scripts/wiki-gazetteer.py writes (FORMAT_VERSION; a test keeps the two equal). A file of another
+GAZ_FORMAT = 4               # the `format` scripts/wiki-gazetteer.py writes (FORMAT_VERSION; a test keeps the two equal). A file of another
                              # format may list a note the current privacy rule hides and is rebuilt at the next session start, so it is not read
 LOG_NAME = "reflex-log.jsonl"
 SESS_DIR = os.path.join(STATE, "reflex-sessions")
@@ -333,31 +334,47 @@ def add_loose(text, g, ranked, dropped):
     dropped.extend(drop)
 
 
-def still_public(p, roots=None):
+BLOCK_MARK = re.compile(r"[>|][-+0-9]*")          # all the line reader sees of a folded or literal block (no PyYAML): not words of the note
+
+
+def text_now(fields, p):
+    """{"p", "t", "d"}: the title and description in the note's own frontmatter, chosen as scripts/wiki-gazetteer.py chooses them (no title: the
+    file name; no description: none). The bridge's twin is titleAndDescription (memory/index-build.ts)."""
+    def words(key):
+        v = fields.get(key)
+        v = " ".join(v.split()) if isinstance(v, str) else ""
+        return "" if BLOCK_MARK.fullmatch(v) else v
+    return {"p": p, "t": words("title") or re.sub(r"\.md$", "", os.path.basename(p)).replace("-", " "), "d": words("description")}
+
+
+def read_public(p, roots=None):
     """THE gate (issue 2057): the name index is only a hint, so the note is read now, with the kit's own privacy rule, before it is pointed at.
-    False (no pointer) for a note in or under a folder that holds .talos-private, one the rule hides today (a mark, a retired status,
+    Returns what the pointer may say (text_now), taken from that same read, so words the owner corrected or removed since the index was built
+    are never shown. None (no pointer) for a note in or under a folder that holds .talos-private, one the rule hides today (a mark, a retired status,
     a block it cannot judge, an extra-sensitive privacy line), or one that cannot be read."""
     try:
         if NP.path_denied(p.replace("\\", "/")):          # the memory browser's denylist: venv/, credentials*, .hidden/, *.pem ...
-            return False
+            return None
         if roots is not None and not any(r in (".", "") or p == r or p.startswith(r.rstrip("/") + "/") for r in roots):
-            return False                                    # the bridge's own index: only what the memory roots in Talos cover
+            return None                                     # the bridge's own index: only what the memory roots in Talos cover
         full = os.path.join(C.ROOT, p)
         stop = os.path.realpath(C.ROOT)
         d = os.path.dirname(full)
         while True:
             if os.path.lexists(os.path.join(d, ".talos-private")):
-                return False
+                return None
             if os.path.realpath(d) == stop or len(d) <= len(C.ROOT):
                 break
             d = os.path.dirname(d)
         fields, ok = NP.read_fields(full)
         if not ok or NP.is_private(fields) or NP.is_truthy(NP.get(fields, "archived")) or NP.is_truthy(NP.get(fields, "confidential")):
-            return False
+            return None
         priv = str(fields.get("privacy") or "").upper()
-        return "EXTRA-SENSITIVE" not in priv and "EXTRA SENSITIVE" not in priv
+        if "EXTRA-SENSITIVE" in priv or "EXTRA SENSITIVE" in priv:
+            return None
+        return text_now(fields, p)
     except Exception:
-        return False
+        return None
 
 
 def memory_switched_off():
@@ -408,20 +425,20 @@ def save_seen(sid, sent):
 SENT_TTL = 6 * 3600                                                # the bridge forgets a thread list not written for this long
 
 
-def own_thread():
-    """The thread whose list the bridge's lookup keeps for this session (reflex-sessions/thread-<id>.json): a thread's dedicated
-    session, or SDK Main (`main`). A terminal Main has none (the bridge never looks up for it). None when this session has no such list."""
+def own_lane():
+    """The key of the list the bridge's lookup keeps for this session (reflex-sessions/thread-<lane>.json): a thread's dedicated
+    session, or SDK Main (`main`; a thread with that id has another key, `thread_lane`). A terminal Main has none (the bridge
+    never looks up for it). None when this session has no such list."""
     if os.environ.get("TALOS_SESSION_ROLE") == "worker":
-        tid = os.environ.get("TALOS_APP_WORKER_THREAD", "")
-        return tid if re.fullmatch(r"[a-z][a-z0-9_]{0,31}", tid) else None
+        return C.thread_lane(os.environ.get("TALOS_APP_WORKER_THREAD", ""))
     return "main" if os.environ.get("TALOS_APP_MAIN_RUNTIME") == "sdk" else None
 
 
-def thread_seen(tid):
+def thread_seen(lane):
     """What the thread list already names (the bridge's `root/path` keys and this hook's agent-folder paths). Empty when the file is
     missing, odd, or last written more than 6 hours ago. The bridge writes `ts` in milliseconds, this hook too."""
     try:
-        with open(os.path.join(SESS_DIR, "thread-" + tid + ".json")) as f:
+        with open(os.path.join(SESS_DIR, "thread-" + lane + ".json")) as f:
             d = json.load(f)
         ts = d.get("ts")
         if isinstance(ts, bool) or not isinstance(ts, (int, float)) or time.time() - ts / 1000.0 > SENT_TTL:
@@ -431,12 +448,12 @@ def thread_seen(tid):
         return set()
 
 
-def save_thread_seen(tid, sent):
+def save_thread_seen(lane, sent):
     """Writes the thread list (millisecond `ts`), so the bridge's lookup for the same thread does not point at these notes again."""
     try:
         os.makedirs(SESS_DIR, mode=0o700, exist_ok=True)
         os.chmod(SESS_DIR, 0o700)
-        path = os.path.join(SESS_DIR, "thread-" + tid + ".json")
+        path = os.path.join(SESS_DIR, "thread-" + lane + ".json")
         if os.path.islink(path):
             return
         tmp = path + ".tmp.%d" % os.getpid()
@@ -495,6 +512,7 @@ def field(raw, cap, edit=None):
 
 
 def render(chosen, notes):
+    """`notes[idx]` is {"p", "t", "d"} as read_public gave it, never the index's own row."""
     text, budget = "", MAX_DESC_WORDS
     for _ in range(4):
         lines = []
@@ -532,11 +550,9 @@ def reset():
             os.remove(os.path.join(SESS_DIR, n))
         except OSError:
             pass
-    if os.environ.get("TALOS_SESSION_ROLE") == "worker":
-        C.drop_thread_sent(os.environ.get("TALOS_APP_WORKER_THREAD", ""))
-    elif os.environ.get("TALOS_APP_MAIN_RUNTIME") == "sdk":
-        # SDK Main: the bridge's lookup for its owner messages keeps Main's list as thread-main.json (nothing else resets it)
-        C.drop_thread_sent("main")
+    lane = own_lane()
+    if lane:                                                       # the bridge's list for this session (for SDK Main nothing else resets it)
+        C.drop(os.path.join(SESS_DIR, "thread-" + lane + ".json"))
 
 
 def main():
@@ -571,12 +587,12 @@ def main():
     # a missing or odd session id gets no sent list at all (a shared "anon" list would never be reset): such a prompt is offered every time
     sid = sid if isinstance(sid, str) and 0 < len(sid) <= 128 and re.fullmatch(r"[\w\-]+", sid) else None
     seen = load_seen(sid) if sid else set()
-    tid = own_thread()
-    tseen = thread_seen(tid) if tid else set()                      # the bridge's lookup for this thread may have pointed at a note already
+    lane = own_lane()
+    tseen = thread_seen(lane) if lane else set()                    # the bridge's lookup for this thread may have pointed at a note already
     seen = seen | tseen
     # best first: alias > title > surname > loose, longer span, entity before concept, earlier in message
     ranked.sort(key=lambda r: (r["arm"], -r["len"], 0 if notes[r["idx"]].get("e") else 1, r["pos"]))
-    chosen, paths = [], set()
+    chosen, paths, now = [], set(), {}
     # notes are looked up under THIS agent folder; a gazetteer built for another folder (or a stale entry) points at nothing
     for r in ranked:
         p = notes[r["idx"]]["p"]
@@ -588,9 +604,11 @@ def main():
             continue                                                # hidden character is never shown (and never pointed at)
         if not C.contained(os.path.join(C.ROOT, p)) or not os.path.exists(os.path.join(C.ROOT, p)):
             continue                                                # stale gazetteer entry: never point at a ghost
-        if not still_public(p, bridge_roots):
+        shown = read_public(p, bridge_roots)
+        if shown is None:
             continue                                                # a note that is private today, whatever the index says
         chosen.append(r)
+        now[r["idx"]] = shown
         paths.add(p)
         if len(chosen) >= MAX_POINTERS:
             break
@@ -600,11 +618,11 @@ def main():
          "dropped": dropped[:6]})
     if not chosen:
         return
-    out = render(chosen, notes)                                     # before anything is marked sent: a render that raises shows nothing
+    out = render(chosen, now)                                       # before anything is marked sent: a render that raises shows nothing
     if sid:
         save_seen(sid, (seen - tseen) | paths)
-    if tid:
-        save_thread_seen(tid, tseen | paths)
+    if lane:
+        save_thread_seen(lane, tseen | paths)
     sys.stdout.write(json.dumps({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit",
                                                          "additionalContext": out}}))
 

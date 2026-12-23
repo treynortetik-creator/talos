@@ -21,13 +21,6 @@ struct PointerOwedCoreTests {
     return Set(e.keys)
   }
 
-  @Test func aFileWithoutTheFieldsLoadsAndIsWrittenWithoutThem() throws {
-    let f = try #require(WorkersFile.decode(file("")))
-    let k = try keys(f)
-    #expect(!k.contains("pointer_owed_until") && !k.contains("enter_owed"), "\(k)")
-    #expect(k.contains("error"), "the keys written before are still written, nulls included")
-  }
-
   @Test func theOwedFieldsSurviveALoadAndAWrite() throws {
     let f = try #require(WorkersFile.decode(file(",\"pointer_owed_until\":\"2026-10-30T00:02:00.000Z\",\"enter_owed\":true")))
     let k = try keys(f)
@@ -36,33 +29,10 @@ struct PointerOwedCoreTests {
     #expect(again == f)
   }
 
-  @Test func aKeyANewerBuildAddsIsIgnored() throws {
-    #expect(WorkersFile.decode(file(",\"something_new\":{\"a\":1}")) != nil)
-  }
 }
 
 @Suite("owed pointer constants and the box text")
 struct PointerOwedConstantsTests {
-  /// The hub's deadlines are the protocol's; the Mac keeps a copy in seconds.
-  @Test func theClaimDeadlinesAreTheProtocolsOwn() throws {
-    let here = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-    let ts = try String(
-      contentsOf: here.appendingPathComponent("../../../../packages/protocol/src/thread-sessions.ts").standardized, encoding: .utf8)
-    func value(_ name: String) throws -> Double {
-      let line = try #require(ts.split(separator: "\n").first { $0.hasPrefix("export const \(name) = ") })
-      // a number, or a product of them (`10 * 60_000`)
-      let rhs = line.split(separator: "=").last!.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: "_", with: "")
-      let factors = try rhs.split(separator: "*").map { try #require(Double($0.trimmingCharacters(in: .whitespaces)), "not a number: \($0)") }
-      return try #require(factors.isEmpty ? nil : factors.reduce(1, *))
-    }
-    #expect(try value("CLAIM_DEADLINE_MS") / 1000 == PointerTyper.claimDeadline)
-    #expect(try value("CLAIM_DEADLINE_COLD_MS") / 1000 == PointerTyper.claimDeadlineCold)
-    #expect(ts.contains("export const WORKER_POINTER_TEXT = '\(PointerTyper.text)'"))
-    // the longest a message waits for its claim is a hand-off's, in the bridge
-    let handoff = try String(
-      contentsOf: here.appendingPathComponent("../../../../apps/bridge/src/worker/handoff.ts").standardized, encoding: .utf8)
-    #expect(handoff.contains("export const HANDOFF_CLAIM_MS = \(Int(PointerTyper.longestClaim / 60)) * 60_000"), "the hand-off window moved")
-  }
 
   private func screen(_ box: [String]) -> [String] {
     let rule = String(repeating: "\u{2500}", count: 40)

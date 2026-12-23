@@ -187,6 +187,13 @@ const FOLD_SKIP = /^(?![\t\n\r])[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\p{
 // Folded view of the text, used only to FIND markers. Each folded char remembers the source span it came from.
 type Folded = { folded: string; start: number[]; end: number[] }
 
+/**
+ * The fold also skips the 66 noncharacters (U+FDD0 to U+FDEF and the last two code points of each plane): no Unicode will ever
+ * assign one, so in a tag name it only hides the tag. The Python ports (apps/chronos/lib/chronos_defuse.py,
+ * kit/hooks/_talos_defuse.py) skip the same ones: change them together.
+ */
+const NONCHARACTER = /^\p{Noncharacter_Code_Point}$/u
+
 function fold(input: string): Folded {
   let folded = ''
   const start: number[] = []
@@ -198,7 +205,8 @@ function fold(input: string): Folded {
     // NFKD splits a precomposed accent (ĺ) into its letter and a combining mark, which the fold then skips.
     for (const c of cp.normalize('NFKD')) {
       const code = c.charCodeAt(0)
-      const mapped = FOLD_SKIP.test(c) ? '' : code < 0x80 ? c : (FOLDS[code] ?? HOMOGLYPHS[c] ?? c)
+      const hidden = FOLD_SKIP.test(c) || NONCHARACTER.test(c)
+      const mapped = hidden ? '' : code < 0x80 ? c : (FOLDS[code] ?? HOMOGLYPHS[c] ?? c)
       if (mapped === '') continue
       for (let k = 0; k < mapped.length; k++) {
         start.push(i)
@@ -296,9 +304,18 @@ export function clipUnits(s: string, max: number): string {
  * Also caps the length (default 4,000 characters).
  */
 export function sanitizeExternal(text: string, maxChars = MAX_EXTERNAL_CHARS): string {
+  return cleanExternal(text, maxChars).text
+}
+
+/**
+ * `sanitizeExternal`, and whether the cap cut anything off. Ask this, never the length of the result: cleaning makes a text
+ * longer or shorter, also after the cut, so a length near the cap does not tell (#2063).
+ */
+export function cleanExternal(text: string, maxChars = MAX_EXTERNAL_CHARS): { text: string; cut: boolean } {
   // Cut before the patterns run, so a long stranger's text costs no more than a capped one. The margin keeps a tag or marker
   // that straddles the cut whole, so it is still found; the final cut below trims the rest.
-  let s = dropControls(clipUnits(text, maxChars * 2 + 256))
+  const head = clipUnits(text, maxChars * 2 + 256)
+  let s = dropControls(head)
   s = replaceFolded(s, MARKER_RE, MARKER_REMOVED)
   // Any remaining mention of the marker name (without the angle brackets) is rewritten too, so a half-built or
   // reassembled marker cannot survive.
@@ -307,7 +324,8 @@ export function sanitizeExternal(text: string, maxChars = MAX_EXTERNAL_CHARS): s
   s = neutralizeControlTags(s)
   // the cut can leave a tag name at the very end (`<channels…` cut to `<channel`), so the tags are looked at once more; this
   // never makes the text longer
-  return s.length > maxChars ? neutralizeControlTags(clipUnits(s, maxChars)) : s
+  if (s.length > maxChars) return { text: neutralizeControlTags(clipUnits(s, maxChars)), cut: true }
+  return { text: s, cut: head.length < text.length }
 }
 
 /**
@@ -345,6 +363,11 @@ export type WrapExternalOptions = {
   markerId?: string
   /** Body cap (default MAX_EXTERNAL_CHARS). Shares carry up to 32k of text plus a 4k note (docs/V2-FEATURES.md V4.3). */
   maxChars?: number
+  /**
+   * One line of our own about the body, such as "message cut at ...". It goes after the body, inside the wrapper, and is
+   * cleaned on its own, so the body's cap can never cut it off (#2063).
+   */
+  note?: string
 }
 
 const oneLine = (s: string) => sanitizeExternal(s, 500).replace(/[\r\n]+/g, ' ')
@@ -362,6 +385,7 @@ export function wrapExternal(body: string, opts: WrapExternalOptions): string {
     ...meta,
     '---',
     sanitizeExternal(body, opts.maxChars ?? MAX_EXTERNAL_CHARS),
+    ...(opts.note ? [oneLine(opts.note)] : []),
     `<<<${EXTERNAL_END} id="${id}">>>`,
   ].join('\n')
 }

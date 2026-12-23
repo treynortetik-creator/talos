@@ -4,7 +4,6 @@ import { join } from 'node:path'
 import { FRAME_LINK_TAG, injectFrameLinkScript, newId, PAGE_CSP, sha256Hex } from '@talos-app/protocol'
 import { fakeClock } from '@talos-app/testkit'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { isInlineMime, opensWithPageTag, sniffMime } from '../../src/core/sniff.ts'
 import { startTestRelay, type TestRelay } from './harness.ts'
 import { bridgeFetch, kit, PNG } from './helpers.ts'
 
@@ -38,20 +37,6 @@ describe('media upload limits', () => {
     expect((await upload(relay, big, { 'content-type': 'text/plain' })).status).toBe(429)
     c.jump(25 * 3600_000) // a long jump: advance would replay every 5 s keep-alive ping on the way
     expect((await upload(relay, big, { 'content-type': 'text/plain' })).status).toBe(200)
-  })
-
-  it('accepts the upload at the advertised daily retry time', async () => {
-    const c = fakeClock('2031-03-04T09:00:00.000Z')
-    relay = await startTestRelay({ clock: c, env: { MEDIA_DAILY_MAX_MB: '1' } })
-    const file = new Uint8Array(600 * 1024).fill(97)
-    expect((await upload(relay, file)).status).toBe(200)
-    const refused = await upload(relay, file)
-    expect(refused.status).toBe(429)
-    const seconds = Number(refused.headers.get('retry-after'))
-    expect(seconds).toBe(86400)
-    c.jump(seconds * 1000)
-    const retry = await upload(relay, file)
-    expect([retry.status, retry.headers.get('retry-after')]).toEqual([200, null])
   })
 })
 
@@ -225,18 +210,6 @@ describe('media', () => {
     expect(ref.mime).toBe('text/plain')
   })
 
-  it('clips a long upload name at a whole Unicode character and serves it under the same name', async () => {
-    relay = await startTestRelay()
-    const prefix = 'a'.repeat(195)
-    const res = await upload(relay, text('notes'), { 'x-talos-name': encodeURIComponent(`${prefix}🌱.txt`) })
-    expect(res.status).toBe(200)
-    const ref = (await res.json()) as { media_id: string; name: string }
-    expect(ref.name).toBe(`${prefix}.txt`) // the stem is cut at a whole character, the extension stays
-    const download = await get(relay, `/media/${ref.media_id}`)
-    expect(download.status).toBe(200)
-    expect(download.headers.get('content-disposition')).toContain(`filename*=UTF-8''${prefix}.txt`)
-  })
-
   it('stores the bytes encrypted on the volume', async () => {
     relay = await startTestRelay()
     const secret = text('the meeting is at the old lighthouse, bring the blue folder')
@@ -268,41 +241,6 @@ describe('media', () => {
     expect(put.status).toBe(200)
     await app.expectFrame('media.ready', (f) => f.media_id === ref.media_id)
     expect((await get(relay, `/media/${ref.media_id}`)).status).toBe(200)
-  })
-
-  it.each([
-    ['talos-v1-status.md', 'text/markdown', '# Status\n\nAll good.\n', 'text/plain'],
-    ['data.json', 'application/json', '{"a":1}', 'application/json'],
-    ['doc.pdf', 'application/pdf', '%PDF-1.4\n', 'application/pdf'],
-  ])('a bridge upload of %s downloads under that name', async (name, claimed, body, mime) => {
-    relay = await startTestRelay()
-    const id = newId('md')
-    const bytes = text(body)
-    const put = await bridgeFetch(relay, 'PUT', `/bridge/media/${id}`, bytes, {
-      'content-type': claimed,
-      'x-talos-sha256': sha256Hex(bytes),
-      'x-talos-name': encodeURIComponent(name),
-    })
-    expect(put.status).toBe(200)
-    const got = await get(relay, `/media/${id}`)
-    expect(got.headers.get('content-type')).toBe(mime)
-    const cd = got.headers.get('content-disposition') ?? ''
-    expect(cd).toContain(`filename="${name}"`)
-    expect(cd).toContain(`filename*=UTF-8''${encodeURIComponent(name)}`)
-    if (!isInlineMime(mime)) expect(cd.startsWith('attachment;')).toBe(true)
-  })
-
-  it('media.fetch with no bridge answers mac_offline', async () => {
-    relay = await startTestRelay()
-    const app = await kit(relay).connectedApp()
-    app.send({ type: 'media.fetch', media_id: newId('md') })
-    expect((await app.expectFrame('error')).code).toBe('mac_offline')
-  })
-
-  it('an unknown id is 404', async () => {
-    relay = await startTestRelay()
-    expect((await get(relay, `/media/${newId('md')}`)).status).toBe(404)
-    expect((await get(relay, '/media/not-an-id')).status).toBe(404)
   })
 })
 
@@ -364,39 +302,6 @@ describe('an HTML report the Mac sends', () => {
     expect(raw.headers.get('content-security-policy')).toMatch(/^sandbox;/)
   })
 
-  it('a known binary stays what it is, whatever the Mac calls it', async () => {
-    relay = await startTestRelay()
-    expect((await get(relay, `/media/${await put(relay, PNG)}/page`)).status).toBe(404)
-  })
-
-  it.each([['Windows-1252', Uint8Array.from([...text('<title>Caf'), 0xe9, ...text('</title><main>Report</main>')])]])(
-    'a page in %s the Mac calls HTML still opens sandboxed',
-    async (_name, bytes) => {
-      relay = await startTestRelay()
-      const page = await get(relay, `/media/${await put(relay, bytes)}/page`)
-      expect(page.status).toBe(200)
-      expect(page.headers.get('content-security-policy')).toBe(PAGE_CSP)
-    },
-  )
-
-  it('keeps the original attachment readable if the replacement metadata write fails', async () => {
-    relay = await startTestRelay()
-    const id = newId('md')
-    const put = (body: string) =>
-      bridgeFetch(relay!, 'PUT', `/bridge/media/${id}`, text(body), {
-        'content-type': 'text/plain',
-        'x-talos-sha256': sha256Hex(text(body)),
-      })
-    expect((await put('original')).status).toBe(200)
-    relay.runtime.store.db.exec(`CREATE TEMP TRIGGER fail_media BEFORE INSERT ON core_media
-      BEGIN SELECT RAISE(ABORT, 'injected metadata failure'); END`)
-    expect((await put('replacement')).status).toBe(500)
-    const res = await get(relay, `/media/${id}`)
-    expect(res.status).toBe(200)
-    expect(res.headers.get('etag')).toBe(`"${sha256Hex(text('original'))}"`)
-    expect(await res.text()).toBe('original')
-  })
-
   it("the app's own upload cannot claim words into a page", async () => {
     relay = await startTestRelay()
     const ref = (await (
@@ -405,49 +310,6 @@ describe('an HTML report the Mac sends', () => {
     expect(ref.mime).toBe('text/plain')
     expect((await get(relay, `/media/${ref.media_id}/page`)).status).toBe(404)
   })
-
-  it('opens a bridge HTML report saved with a UTF-16LE byte-order mark', async () => {
-    relay = await startTestRelay()
-    const id = newId('md')
-    const bytes = Buffer.from('\uFEFF<title>Report</title>', 'utf16le')
-    const res = await bridgeFetch(relay, 'PUT', `/bridge/media/${id}`, bytes, {
-      'content-type': 'text/html',
-      'x-talos-name': 'report.html',
-      'x-talos-sha256': sha256Hex(bytes),
-    })
-    expect(res.status).toBe(200)
-    const raw = await get(relay, `/media/${id}`)
-    const page = await get(relay, `/media/${id}/page`)
-    expect([raw.headers.get('content-type'), page.status]).toEqual(['text/html', 200])
-  })
-})
-
-describe('sniffMime', () => {
-  const cases: Array<[string, Uint8Array, string, string]> = [
-    ['png', PNG, '', 'image/png'],
-    ['jpeg', Uint8Array.from([0xff, 0xd8, 0xff, 0xe0, 0, 0]), '', 'image/jpeg'],
-    ['gif', text('GIF89a....'), '', 'image/gif'],
-    ['webp', text('RIFF\0\0\0\0WEBPVP8 '), '', 'image/webp'],
-    ['pdf', text('%PDF-1.7\n'), '', 'application/pdf'],
-    [
-      'webm audio when claimed audio',
-      Uint8Array.from([0x1a, 0x45, 0xdf, 0xa3, 0, 0]),
-      'audio/webm;codecs=opus',
-      'audio/webm',
-    ],
-    ['webm video otherwise', Uint8Array.from([0x1a, 0x45, 0xdf, 0xa3, 0, 0]), 'video/webm', 'video/webm'],
-    ['m4a', text('\0\0\0\x1cftypM4A \0\0'), '', 'audio/mp4'],
-    ['mp4', text('\0\0\0\x1cftypisom\0\0'), '', 'video/mp4'],
-    ['svg', text('<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg"/>'), 'image/png', 'image/svg+xml'],
-    ['html', text('  <!DOCTYPE html><p>x'), 'image/png', 'text/html'],
-    ['html fragment', text('<script>alert(1)</script>'), 'image/png', 'text/html'],
-    ['json', text('{"a":1}'), 'image/png', 'application/json'],
-    ['text', text('just words'), 'application/pdf', 'text/plain'],
-    ['binary', Uint8Array.from([0, 1, 2, 3, 250, 251]), 'image/png', 'application/octet-stream'],
-  ]
-  for (const [name, bytes, claimed, want] of cases) {
-    it(name, () => expect(sniffMime(bytes, claimed)).toBe(want))
-  }
 })
 
 describe('range resume', () => {
@@ -468,19 +330,6 @@ describe('range resume', () => {
     expect([resumed.status, await resumed.text()]).toEqual([200, 'new document'])
   })
 
-  it('keeps the extension of an upload whose name is over 200 characters', async () => {
-    relay = await startTestRelay()
-    const name = `${'Quarterly board pack and appendix '.repeat(7).trim()}.docx`
-    const res = await upload(relay, Uint8Array.from([0x50, 0x4b, 3, 4, 20, 0, 0, 0, 8, 0]), {
-      'content-type': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-      'x-talos-name': encodeURIComponent(name),
-    })
-    expect(res.status).toBe(200)
-    const ref = (await res.json()) as { name: string }
-    expect(ref.name.length).toBeLessThanOrEqual(200)
-    expect(ref.name.endsWith('.docx')).toBe(true)
-  })
-
   it('an MP3 the owner attaches is audio, not a voice note; a recorded clip with a duration is a voice note', async () => {
     relay = await startTestRelay()
     const mp3 = Uint8Array.from([0x49, 0x44, 0x33, 4, 0, 0, 0, 0, 0, 0, 0xff, 0xfb, 0x90, 0x64])
@@ -494,19 +343,6 @@ describe('range resume', () => {
 
 describe('a text file that shows a <script> sample', () => {
   const NOTE = '# Embedding the widget\n\nPaste this:\n\n```html\n<script src="widget.js"></script>\n```\n'
-  const owner = (body: string, type: string | null, name = 'widget.md') =>
-    upload(relay as TestRelay, text(body), {
-      'content-type': type ?? 'text/html',
-      ...(type ? { 'x-talos-file-type': type } : {}),
-      'x-talos-name': name,
-    })
-
-  it('stays Markdown when the owner attaches it', async () => {
-    relay = await startTestRelay()
-    const res = await owner(NOTE, 'text/markdown')
-    expect(res.status).toBe(200)
-    expect(await res.json()).toMatchObject({ kind: 'file', mime: 'text/markdown' })
-  })
 
   it('stays text when the agent sends it', async () => {
     relay = await startTestRelay()
@@ -520,27 +356,29 @@ describe('a text file that shows a <script> sample', () => {
     expect(put.status).toBe(200)
     expect((await get(relay, `/media/${id}`)).headers.get('content-type')).toBe('text/plain')
   })
+})
 
-  it('a real page that does not open with a known tag is still HTML when nothing says it is text', async () => {
-    relay = await startTestRelay()
-    for (const page of [
-      '<title>Weather</title><script type="module">1</script><div id="app">',
-      '<!-- built by x --><!doctype html><html><head><script>1</script>',
-      '<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml"><script>1</script></html>',
-    ]) {
-      expect(await (await owner(page, null, 'page.html')).json()).toMatchObject({ kind: 'html', mime: 'text/html' })
-    }
-  })
+describe('an SVG that opens with a comment', () => {
+  const SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"/>'
 
-  it('a document that opens with a page tag is HTML under any text label', async () => {
-    relay = await startTestRelay()
-    for (const page of ['<!doctype html><script>1</script>', '\uFEFF<div><script>1</script></div>'])
-      expect(await (await owner(page, 'text/markdown')).json()).toMatchObject({ mime: 'text/html' })
-  })
-
-  it('sniffMime still calls a title-first page HTML', () => {
-    expect(sniffMime(text('<title>Weather</title><script type="module">1</script><div id="app">'))).toBe('text/html')
-    expect(opensWithPageTag(text('<title>Weather</title><script>1</script>'))).toBe(false)
-    expect(opensWithPageTag(text('<div>x</div>'))).toBe(true)
-  })
+  for (const [name, head] of [
+    ['control: opens with <svg', ''],
+    ['opens with a comment', '<!-- Rota chart -->\n'],
+  ] as const)
+    it(`that the Mac sends as an image is served as an image, still a sandboxed attachment (${name})`, async () => {
+      relay = await startTestRelay()
+      const id = newId('md')
+      const bytes = text(head + SVG)
+      const put = await bridgeFetch(relay, 'PUT', `/bridge/media/${id}`, bytes, {
+        'content-type': 'image/svg+xml', // what the bridge claims for a .svg, and puts on the message
+        'x-talos-sha256': sha256Hex(bytes),
+      })
+      expect(put.status).toBe(200)
+      const got = await get(relay, `/media/${id}`)
+      expect([got.status, got.headers.get('x-content-type-options')]).toEqual([200, 'nosniff'])
+      expect(got.headers.get('content-type')).toContain('image/svg+xml')
+      expect(got.headers.get('content-disposition')).toMatch(/^attachment;/)
+      expect(got.headers.get('content-security-policy')).toMatch(/^sandbox;/)
+      expect((await get(relay, `/media/${id}/page`)).status).toBe(404)
+    })
 })

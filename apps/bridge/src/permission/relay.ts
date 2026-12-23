@@ -45,10 +45,12 @@ import { parseQuestions, parseSdkQuestions } from './question.ts'
 import {
   type ChannelRequest,
   HOOK_BACKSTOP_LEAD_MS,
+  HOOK_ENDED_UNANSWERED,
   HOOK_MAX_WAIT_MS,
   type HookDecision,
   type HookOffer,
   type HookRequest,
+  PATH_EDIT_TOOLS,
   type Pending,
   type PreCheck,
   type RelayNote,
@@ -60,7 +62,6 @@ import { ResultWatch, safeTranscriptPath } from './transcript-watch.ts'
 export type { HookDecision, HookRequest, PreCheck, ResolveOutcome }
 
 export type VerdictSender = (verdict: PermissionVerdictT) => Promise<void>
-/** `hook`: raised for a PermissionRequest hook (kit/hooks/permission-relay.py), answered to that hook and not over MCP. */
 /**
  * How long a main-session hook request waits to see whether the channel relay carries the same prompt (it then answers it, and a
  * second card would be a double). Claude Code starts both at the same moment, so the twin is normally there already.
@@ -72,8 +73,6 @@ const RESULT_WATCH_MS = 1_000
 /** A hook with a known call id ended with no word: how long, in steps, its call's result is looked for before the channel card is raised again. */
 const RERAISE_LOOK_MS = 500
 const RERAISE_STEP_MS = 100
-/** Why a hook card closed with no answer from the owner (relay.ts `drop`): the prompt is still open, so a channel card it replaced comes back. */
-const HOOK_ENDED_UNANSWERED = new Set(['hook_gone', 'timeout', 'send_failed'])
 /** What a card shows of the description whole (protocol permission.ts MAX_SHOWN). */
 const MAX_CARD_DESCRIPTION = 19_000
 /** What the session is told when a change to agent files is too long for a card (the hub keeps the first 120 characters). */
@@ -98,9 +97,6 @@ const normPreview = (s: string): string => {
   }
   return t.replace(/\s+/g, ' ').trim()
 }
-
-/** The tools whose allow rules name a path: with the extra lock on they are allowed once only. */
-const PATH_EDIT_TOOLS: ReadonlySet<string> = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit'])
 
 export class PermissionRelay {
   private readonly ids = new OpenPermissionIds()
@@ -290,6 +286,7 @@ export class PermissionRelay {
     let cardId: string | undefined
     let requestId: string | undefined
     try {
+      if (ctx.closing) return ctx.log.debug('permission_request ignored: the bridge is stopping') // closeAll has run: nothing would close it
       if (!this.enabled) return ctx.log.warn('permission_request ignored: the relay is off')
       const parsed = PermissionRequestParams.safeParse(params)
       if (!parsed.success) return ctx.log.warn('permission_request ignored: not in the documented format')
@@ -533,12 +530,12 @@ export class PermissionRelay {
   private drop(cardId: string, requestId: string, reason = 'closed') {
     const gone = this.pending.get(cardId)
     this.pending.delete(cardId)
+    gone?.ended?.()
     this.hookOffers.delete(cardId)
     this.unwatch(cardId)
     this.ids.close(requestId)
     this.takeWaiter(cardId)?.({ decision: 'none', reason }) // a hook still waiting is told "no decision": it never reads as an answer
-    // A hook card that stood in for a channel card and ended with NO answer: the prompt is still open, so the channel card comes back
-    // (never after an answer, a stop, or the relay being switched off: those do not come through these reasons)
+    // A hook card that stood in for a channel card and ended with NO answer: the prompt is still open, so the channel card comes back (never after an answer, a stop or a switch-off)
     if (gone?.paired && HOOK_ENDED_UNANSWERED.has(reason)) this.raiseAgain(gone.paired, gone.armed)
   }
 
@@ -724,6 +721,7 @@ export class PermissionRelay {
   }
 
   private async decideHook(req: HookRequest, signal: AbortSignal): Promise<HookDecision> {
+    if (this.ctx.closing) return { decision: 'none', reason: 'bridge_stopped' }
     if (!this.hookEnabled) return { decision: 'none', reason: 'relay_off' }
     if (signal.aborted) return { decision: 'none', reason: 'hook_gone' }
     if (this.hookInFlight >= HOOK_MAX_OPEN) return { decision: 'none', reason: 'busy' }
@@ -777,6 +775,7 @@ export class PermissionRelay {
       carrier = found
       if (found) twinSent = await this.awaitSent(found.sent, signal)
     }
+    if (ctx.closing) return none('bridge_stopped') // the stop began during the waits above and has already cleared every card and watch
     if (twinSent) {
       // The hook ends here, but its call's id is known: the channel card is the one the owner sees, so the call's result closes IT.
       // Only when the pairing was no guess (exactly one channel request had this tool and input in the window, counted NOW, so one that
@@ -859,8 +858,8 @@ export class PermissionRelay {
     const frame = cardCreateFrame(nowMs, card)
     assertFrameFits(frame)
     ctx.ledger.create(card)
-    this.pending.set(card.id, { card, requestId, hook: true, ...(scope !== undefined ? { scope } : {}) })
-    if (req.ack) this.pending.get(card.id)!.ack = req.ack // an SDK card: its allow counts only when the thread's ask took it
+    const ended = ctx.hookCards?.open(req, nowMs + this.hookMaxWaitMs)
+    this.pending.set(card.id, { card, requestId, hook: true, ended, ...(scope ? { scope } : {}), ack: req.ack })
     this.watchResult(card.id, req)
     if (hookWins && !twin)
       this.hookOffers.set(card.id, { tool: req.tool_name, json: normPreview(call.json), at: nowMs })
@@ -990,6 +989,7 @@ export class PermissionRelay {
 
   /** The hook gave up, died or ran out of time: the card closes on the phone and can answer nothing. */
   private closeHookCard(cardId: string, reason: string) {
+    if (this.ctx.closing) return // closeAll dropped every card, and the store may be closed: the next start expires the rows
     const row = this.ctx.ledger.get(cardId)
     if (row && row.state === 'pending') this.closeCard(row, reason)
     else {

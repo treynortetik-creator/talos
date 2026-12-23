@@ -38,6 +38,7 @@ extension AutoUpdater {
       switch m.decision(running: running) {
       case .install, .tooOld:
         audit("probe", ["result": "newer", "version": m.version])
+        hooks.onRelease(ReleaseNotes(version: m.version, tag: m.tag))
         return .newer(m.version)
       case .upToDate, .downgrade, .unknownRunning:
         audit("probe", ["result": "up_to_date"])

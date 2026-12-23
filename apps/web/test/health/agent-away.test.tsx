@@ -20,7 +20,6 @@ afterEach(() => {
 })
 
 const HOUR_AGO = new Date(Date.now() - 3600_000).toISOString()
-const RESTART = '/settings/agent-threads?section=agent'
 type Presence = { restart_helper?: boolean; superseded?: boolean }
 type Blocked = false | 'maybe' | 'yes'
 
@@ -48,7 +47,7 @@ function show(
   return Object.assign(fetched, { client: c })
 }
 const said = () => document.body.textContent ?? ''
-const restart = () => screen.queryByRole('link', { name: 'Restart' })
+const restart = () => screen.queryByRole('button', { name: 'Restart' })
 /** The status is in and drawn. */
 const settled = async (fetched: ReturnType<typeof show>) => {
   await waitFor(() => expect(fetched).toHaveBeenCalled())
@@ -64,21 +63,8 @@ describe('the agent is disconnected and its computer can restart it', () => {
     it(`${name} offers the restart and never says to wake the computer`, async () => {
       await settled(show(ui, { presence: { restart_helper: true } }))
       expect(said()).toContain('Your agent is disconnected.')
-      expect(restart()?.getAttribute('href')).toBe(RESTART)
+      expect(restart()).not.toBeNull()
       expect(said()).not.toMatch(/is offline|asleep|[Ww]ake/)
-    })
-
-  for (const [name, ui] of [
-    ['Home', <HealthBanner key="h" />],
-    ['a thread', <Banners key="b" />],
-    ['Health', <HealthScreen key="s" />],
-  ] as const)
-    it(`${name}, in an app that was opened just now (the wait for short drops still runs), offers it too`, async () => {
-      resetLinkShownForTests()
-      setLinkGraceForTests(null)
-      await settled(show(ui, { presence: { restart_helper: true } }))
-      expect(restart()?.getAttribute('href')).toBe(RESTART)
-      expect(said()).not.toMatch(/is offline|offline since|asleep|[Ww]ake/)
     })
 
   for (const [name, ui] of [
@@ -102,12 +88,6 @@ describe('the agent is disconnected and its computer can restart it', () => {
       act(() => x.client.store.setState((s) => ({ presence: { ...s.presence, bridge_online: false } })))
       expect(said()).not.toMatch(/is offline|asleep|disconnected|[Ww]ake/)
     })
-
-  it('Health’s rows say what is disconnected, and the mod row does not call the Mac offline', async () => {
-    await settled(show(<HealthScreen />, { presence: { restart_helper: true } }))
-    expect((await screen.findByTestId('health-row-bridge')).textContent).toMatch(/agent disconnected since/)
-    expect(screen.getByTestId('health-row-mod').textContent).toContain('Unknown while the agent is disconnected')
-  })
 })
 
 describe('no restart where it could not work', () => {
@@ -116,7 +96,7 @@ describe('no restart where it could not work', () => {
     const banner = await screen.findByTestId('health-banner')
     expect(banner.getAttribute('data-kind')).toBe('bridge_offline')
     expect(banner.textContent).toMatch(/offline/)
-    expect(within(banner).getByRole('link', { name: 'Health' })).toBeTruthy()
+    expect(within(banner).getByRole('link', { name: 'Connection details' })).toBeTruthy()
     expect(restart()).toBeNull()
     cleanup()
     await settled(show(<HealthScreen />))
@@ -151,10 +131,4 @@ describe('a network that blocks the live connection', () => {
         expect(said()).not.toMatch(/is offline|asleep|agent is disconnected|[Ww]ake/)
         expect(restart()).toBeNull()
       })
-
-  it('a refused key still stands beside it: another network does not repair that', async () => {
-    show(<Banners />, { blocked: 'yes', bridge: { auth_refused_at: HOUR_AGO } })
-    await screen.findByText("This network blocks Talos's live connection.")
-    expect(await screen.findByRole('button', { name: 'More (2)' })).toBeTruthy()
-  })
 })

@@ -2,7 +2,7 @@
 // this agent's settings (`your_rule`). Claude Code does not say when its own safety check asked, so there is no such value:
 // the field is optional, sits outside the binding, and anything a reader does not know reads as unset (no line on the card).
 import { describe, expect, it } from 'vitest'
-import { Card, composePermissionCard, PERMISSION_ASKED_WHY_TEXT, permissionCardAllowsPrimary } from '../src/index.ts'
+import { Card, composePermissionCard, permissionCardAllowsPrimary } from '../src/index.ts'
 
 const compose = (extra: { asked_why?: 'your_rule' } = {}) =>
   composePermissionCard({
@@ -39,9 +39,5 @@ describe('asked_why on a permission card', () => {
       expect(r.success, String(v)).toBe(true)
       if (r.success) expect(r.data.asked_why).toBeUndefined()
     }
-  })
-  it('the words: one plain line for the one proved reason, and nothing for any other', () => {
-    expect(PERMISSION_ASKED_WHY_TEXT.your_rule).toBe("Asked because of an ask rule in this agent's settings.")
-    expect(Object.keys(PERMISSION_ASKED_WHY_TEXT)).toEqual(['your_rule'])
   })
 })

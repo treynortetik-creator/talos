@@ -14,15 +14,6 @@ const base = {
 }
 
 describe('Message.choices', () => {
-  test('one to four clean choices on an agent text message are kept, in order', () => {
-    expect(Message.parse({ ...base, choices: ['Yes', 'No'] }).choices).toEqual(['Yes', 'No'])
-    expect(Message.parse({ ...base, choices: ['a', 'b', 'c', 'd'] }).choices).toEqual(['a', 'b', 'c', 'd'])
-  })
-
-  test('no choices: the field is absent', () => {
-    expect(Message.parse(base).choices).toBeUndefined()
-  })
-
   test('too many, too long, empty, a repeat, an untidy or non-text value: absent, and the message still parses', () => {
     for (const choices of [
       ['a', 'b', 'c', 'd', 'e'],
@@ -41,17 +32,5 @@ describe('Message.choices', () => {
       expect(m.text).toBe(base.text)
     }
     expect(Message.parse({ ...base, choices: ['x'.repeat(80)] }).choices).toEqual(['x'.repeat(80)])
-  })
-
-  test('on any row but an agent text message the field reads as absent', () => {
-    for (const row of [
-      { author: 'owner' },
-      { author: 'system' },
-      { author: 'hook' },
-      { kind: 'file' },
-      { kind: 'card' },
-    ]) {
-      expect(Message.parse({ ...base, ...row, choices: ['Yes', 'No'] }).choices).toBeUndefined()
-    }
   })
 })

@@ -45,14 +45,22 @@ final class SuperviseAgentHost: ObservableObject {
     guard requestedHome != home else { return }
     requestedHome = home
     self.current = current
+    launchInstall.begin()
     ask(config: config, home: home)
     startPolling()
   }
 
   /// One install (it kickstarts a loaded helper with no process); the launch asks once, and the poll asks again for a dead helper.
   private func ask(config: DesktopConfig, home: String) {
-    launchAsk = Task { [weak self] in _ = await self?.install(config: config, home: home) }
+    let hold = launchInstall
+    launchAsk = Task { [weak self] in
+      _ = await self?.install(config: config, home: home)
+      hold.end()
+    }
   }
+
+  /// #2428: the updater's kickstart waits while this launch's install may be moving the job.
+  let launchInstall = HelperInstallHold()
 
   /// The launch's install ask, so a start that follows it waits for it (#1655): a plist reload restarts the helper, and its new supervisor
   /// drops a control request that was waiting.
@@ -197,6 +205,7 @@ final class SuperviseAgentHost: ObservableObject {
     sdkStopAsked = false
     quitStopping = false
     launchAsk = nil
+    launchInstall.end()
     ownerPress = nil
     pressClock = { ProcessInfo.processInfo.systemUptime }
   }

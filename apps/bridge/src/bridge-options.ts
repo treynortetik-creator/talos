@@ -63,6 +63,8 @@ export type BridgeOptions = {
   filesPut?: Partial<import('./files/put.ts').FilesPutDeps>
   /** Test seam (O6): the relay-silence watch's tick, threshold, fetch and clock. Production passes nothing. */
   relaySilence?: { tickMs?: number; silenceMs?: number; fetchFn?: typeof fetch; clock?: Clock }
+  /** Test seam: the event-loop watch's readings and timer. Production passes nothing. */
+  loopWatch?: import('@talos-app/protocol/event-loop-stall').LoopWatchSeams
   /** Test seam: how long discovery waits for `chronos api version` (ms). */
   discoveryTimeoutMs?: number
   /** Test seams for the heartbeat runner (wake, work gate, time scale, crash hooks, the `gh` path). Production passes nothing. */

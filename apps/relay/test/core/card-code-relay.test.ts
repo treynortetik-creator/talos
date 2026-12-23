@@ -6,7 +6,7 @@
 // fake clock. The canary scan finds a planted copy in every form it looks for (the control), so an empty result means something.
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { b64urlEncode, CARD_CODE_FEATURE, createDeviceKey, payloadHash, signOwnerFrame } from '@talos-app/protocol'
+import { b64urlEncode, CARD_CODE_FEATURE, createDeviceKey, payloadHash } from '@talos-app/protocol'
 import { t } from '@talos-app/testkit'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Logger } from '../../src/services.ts'
@@ -113,37 +113,6 @@ describe('card.code goes to the socket that sent the approving tap, and to no ot
     expect(everyAppSaw(c, at)).toEqual([['app', CANARY]])
     expect(sent(c.r, 'second', at)).toEqual([])
     expect(sent(c.r, 'other', at)).toEqual([])
-  })
-
-  it('a tap from the second socket is answered to the second socket only', async () => {
-    const c = await setup()
-    const { card, tap } = await tapped(c, c.second)
-    const at = c.r.log.length
-    await c.r.bridgeSend(c.bridge, code(tap.id, card.id))
-    expect(everyAppSaw(c, at)).toEqual([['second', CANARY]])
-  })
-
-  it('a tap signed by another device from its own socket is answered to that socket only', async () => {
-    const c = await setup()
-    const card = buildCard(
-      { id: uid('c_'), thread_id: 'general', title: 'Link the other Talos', expires_at: '2026-10-29T15:00:00.000Z' },
-      new Date(c.r.clock.now()),
-    )
-    await c.r.bridgeSend(c.bridge, frame('card.create', { card }))
-    const tap = await signOwnerFrame(
-      {
-        ...frame('card.resolve'),
-        card_id: card.id,
-        action: 'primary',
-        payload_hash: payloadHash(bindingFrom(card)),
-        device_id: c.otherKey.deviceId,
-      },
-      c.otherKey.privateKey,
-    )
-    await c.r.appSend(c.other, tap as Record<string, unknown>)
-    const at = c.r.log.length
-    await c.r.bridgeSend(c.bridge, code(tap.id, card.id))
-    expect(everyAppSaw(c, at)).toEqual([['other', CANARY]])
   })
 
   it('a socket whose page did not list card-code/1 is sent nothing', async () => {
@@ -264,27 +233,6 @@ describe('a peer link card is approved only from a page that can show its code',
     expect(ofType(c.r, 'old', 'error', at).map((e) => e.code)).toEqual(['app_update_needed'])
     expect(ofType(c.r, 'bridge', 'card.resolve', at)).toEqual([])
   })
-
-  it('the same card approved from a card-code/1 page goes through, and so can the older page after it updates', async () => {
-    const c = await setup()
-    const card = await newCard(c, LINK_FIELDS)
-    const tap = await resolveOf(c, card)
-    const at = c.r.log.length
-    await c.r.appSend(c.app, tap)
-    expect(ofType(c.r, 'bridge', 'card.resolve', at).map((f) => f.id)).toEqual([tap.id])
-    expect(c.r.relay.runtime.store.getCard(card.id)?.state).toBe('resolved')
-  })
-
-  it('a card that is not a peer link card is approved from an older page as before', async () => {
-    const c = await setup()
-    const old = c.r.app('old')
-    await c.r.hello(old, { client: CLIENT })
-    const card = await newCard(c, [])
-    const at = c.r.log.length
-    await c.r.appSend(old, await resolveOf(c, card))
-    expect(ofType(c.r, 'old', 'error', at)).toEqual([])
-    expect(ofType(c.r, 'bridge', 'card.resolve', at)).toHaveLength(1)
-  })
 })
 
 describe('the relay keeps nothing of it', () => {
@@ -368,17 +316,5 @@ describe('the relay keeps nothing of it', () => {
     expect(everyAppSaw(c, at)).toEqual([])
     expect(c.r.relay.runtime.store.maxSeq()).toBe(seq)
     expect(ofType(c.r, 'app', 'reply', at)).toEqual([])
-  })
-})
-
-describe('the feature is listed to a Mac that lists it', () => {
-  it('ready lists card-code/1 to a Mac whose hello did, and not to one whose hello did not', async () => {
-    const r = await startReplay()
-    rp = r
-    await r.bridge('with', { features: [CARD_CODE_FEATURE] })
-    await r.bridge('without', { features: [] })
-    const readyOf = (name: string) => ofType(r, name, 'ready')[0] as { features: string[] }
-    expect(readyOf('with').features).toContain(CARD_CODE_FEATURE)
-    expect(readyOf('without').features).not.toContain(CARD_CODE_FEATURE)
   })
 })

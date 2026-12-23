@@ -119,13 +119,4 @@ final class ApproveHandoffTests: XCTestCase {
         XCTAssertNil(h.claim(nonce: token, cardId: card))
     }
 
-    func testOnlyAFewTokensAreKept() {
-        let h = ApproveHandoff()
-        let first = h.mint(actionIdentifier: PushCore.approveButton.identifier, categoryIdentifier: "TALOS_CARD", path: path, shown: shown) ?? ""
-        for _ in 0..<ApproveHandoff.maxPending {
-            _ = h.mint(actionIdentifier: PushCore.approveButton.identifier, categoryIdentifier: "TALOS_CARD", path: path, shown: shown)
-        }
-        XCTAssertEqual(h.pendingCount, ApproveHandoff.maxPending)
-        XCTAssertNil(h.claim(nonce: first, cardId: card), "the oldest is dropped first")
-    }
 }

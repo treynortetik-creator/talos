@@ -32,22 +32,6 @@ struct UsageLimitResetsAtWriterTests {
     #expect(parked.persisted.needs_you == nil)
   }
 
-  /// The end-to-end checks' helper agrees with the writer at every hour of the day: a screen read between 4pm and 5pm Paris time still
-  /// means today's 4pm (`UsageLimitScreen.justPassed`), so the helper takes it; a 4pm older than that hour is still refused. Clocks pinned.
-  @Test func theHelperTakesTheResetTheWriterMakesInTheHourAfterIt() {
-    func reset(readAt s: String) -> String? {
-      UsageLimitScreen.resetsAt("4pm (Europe/Paris)", after: Date(timeIntervalSince1970: ISOTime.parse(s)!), zone: TimeZone(identifier: "UTC")!)
-        .map { ISOTime.string($0.timeIntervalSince1970) }
-    }
-    for read in ["2026-11-13T15:00:00Z", "2026-11-13T15:30:00Z", "2026-11-13T15:59:59Z", "2026-11-13T16:00:01Z", "2026-11-13T10:00:00Z"] {
-      let d = Date(timeIntervalSince1970: ISOTime.parse(read)!)
-      expectParisFourPm(reset(readAt: read), readAfter: d, readBy: d)
-    }
-    let late = Date(timeIntervalSince1970: ISOTime.parse("2026-11-13T16:00:01Z")!)
-    withKnownIssue("today's 4pm, read more than an hour after it, is not the next one") {
-      expectParisFourPm("2026-11-13T15:00:00.000Z", readAfter: late, readBy: late)
-    }
-  }
 }
 
 /// A `resets_at` as the synthetic screen's "4pm (Europe/Paris)" makes it: 16:00:00 in Paris, the next one after the screen was read

@@ -1,8 +1,70 @@
 // Main's SDK host limits and its end-reason type, kept beside main-sdk.ts (moved out to hold that file under the size cap).
 import type { MainStopReason } from '@talos-app/protocol'
+import { MAIN_ERROR_LINE, type UsageLimitHit } from '../router/stop-reason-words.ts'
+import type { SdkMessage } from '../sdk-thread/port.ts'
+import { retrySignal } from '../sdk-thread/request-watch.ts'
+import type { MainStateExtras } from './main-state.ts'
 
 /** How often the cut-turn marker is written again while a turn streams (well inside the five-minute continuation window). */ export const MARKER_REFRESH_MS = 60_000
 /** Main's start may resume a very long conversation: the CLI took ~6 min to load the owner's on 12/06, so the threads' 60 s bound would end every start. */
 export const MAIN_INIT_MS = 15 * 60_000
 
 export type EndReason = MainStopReason | 'model_changed'
+
+/** A reply or result that says Claude refused the sign-in. A subagent uses the same sign-in, so its refusal is Main's too. */
+export function signInRefused(
+  m: SdkMessage & { error?: unknown; is_error?: unknown; api_error_status?: unknown },
+): boolean {
+  if (m.type === 'assistant') return m.error === 'authentication_failed'
+  return m.type === 'result' && m.is_error === true && m.api_error_status === 401
+}
+
+/** Claude answered Main itself: not a subagent, not the CLI's own notice, not a reply that only carries an error. */
+const answersMain = (m: SdkMessage): boolean =>
+  m.type !== 'result' && m.parent_tool_use_id == null && !(m as { error?: unknown }).error && retrySignal(m) === 'clear'
+
+/**
+ * What a running SDK Main waits on the owner for (#2165), until Claude answers Main again or a new child starts:
+ * - the plan's usage limit, from the result whose line told the owner so; it also ends when the reset passes.
+ * - the sign-in, from the reply Claude refused, whatever line the owner was told; it also ends at a usage limit, which Claude only
+ *   says to an account it knows.
+ * A typed command's local reply, an interrupt or another error says nothing about either. Each call says whether what is published changes.
+ */
+export class MainOwnWaits {
+  private limit: { resets_at?: string } | undefined
+  private signIn = false
+
+  /** Every message of the child, before `ended` for a result. */
+  message(msg: SdkMessage): boolean {
+    if (signInRefused(msg)) return this.setSignIn(true)
+    return answersMain(msg) && this.clear()
+  }
+  /** The turn's result: `line` is what the owner is told (mainResultLine), from the same `limit`. */
+  ended(line: string | undefined, limit: { hit?: UsageLimitHit; nowMs: number; zone?: string }): boolean {
+    if (line === undefined || line !== MAIN_ERROR_LINE.usage(limit.hit, limit.nowMs, limit.zone)) return false
+    const at = new Date((limit.hit?.resetsAt ?? Number.NaN) * 1000)
+    const before = this.limit
+    this.limit = Number.isFinite(at.getTime()) ? { resets_at: at.toISOString() } : {}
+    return this.setSignIn(false) || !before || before.resets_at !== this.limit.resets_at
+  }
+  passed(nowMs: number): boolean {
+    if (this.limit?.resets_at === undefined || Date.parse(this.limit.resets_at) > nowMs) return false
+    this.limit = undefined
+    return true
+  }
+  clear(): boolean {
+    const had = this.limit !== undefined
+    this.limit = undefined
+    return this.setSignIn(false) || had
+  }
+  /** Only a running Main waits: a stopped or restarting one has its own words. */
+  extras(running: boolean): Pick<MainStateExtras, 'sdkLimit' | 'sdkSignIn'> {
+    if (!running) return {}
+    return { ...(this.limit ? { sdkLimit: this.limit } : {}), ...(this.signIn ? { sdkSignIn: true } : {}) }
+  }
+  private setSignIn(on: boolean): boolean {
+    const changed = this.signIn !== on
+    this.signIn = on
+    return changed
+  }
+}

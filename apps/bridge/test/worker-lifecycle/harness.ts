@@ -158,6 +158,7 @@ export function setup(o: SetupOptions = {}) {
     setThreads: fake.setThreads,
     setWall: fake.setWall,
     posts: fake.posts,
+    quiet: fake.quiet,
     home,
     hosts: fake.hosts,
     plans: fake.plans,

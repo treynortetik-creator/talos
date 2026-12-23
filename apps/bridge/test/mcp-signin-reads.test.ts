@@ -4,7 +4,7 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { type Frame, newUlid } from '@talos-app/protocol'
+import { type Frame, MCP_PASTED_TOO_LONG, MCP_PASTED_WIRE_MAX, newUlid } from '@talos-app/protocol'
 import { mkFrame, t } from '@talos-app/testkit'
 import { answerMcpSignIn } from '../src/mcp-signin-reads.ts'
 import { askMainCommand, MAIN_SIGNIN_WAIT_MS } from '../src/session/sdk-main-command.ts'
@@ -186,14 +186,6 @@ describe('mcp_sign_in_start / mcp_sign_in_complete', () => {
     expect(existsSync(join(r.home, 'run', 'main-command-answer'))).toBe(false) // taken by the asker, not left behind
   })
 
-  test('a host slower than the old 20 s wait but inside the sign-in wait still answers (R1-3)', async () => {
-    const r = rig(hostOk, true, 32_000)
-    const a = (await r.start()) as unknown as { ok: boolean; url?: string }
-    expect(a).toMatchObject({ ok: true, url: PAGE })
-    const c = (await r.complete('docs', CALLBACK)) as unknown as { ok: boolean }
-    expect(c.ok).toBe(true)
-  })
-
   test('a host that answers after the sign-in wait is told no, and its late answer is removed (R1-1)', async () => {
     const r = rig(hostOk, true, MAIN_SIGNIN_WAIT_MS + 5_000)
     const a = (await r.start()) as unknown as { ok: boolean; url?: string }
@@ -201,6 +193,15 @@ describe('mcp_sign_in_start / mcp_sign_in_complete', () => {
     expect(a.url).toBeUndefined()
     expect(existsSync(join(r.home, 'run', 'main-command-answer'))).toBe(false)
     expect(existsSync(join(r.home, 'run', 'main-command'))).toBe(false)
+  })
+
+  test('an address with no http:// that passes the limit once it is added never reaches the host', async () => {
+    const r = rig(hostOk)
+    await r.start()
+    const head = 'localhost:3118/callback?state=s&code='
+    const c = await r.complete('docs', head + 'x'.repeat(MCP_PASTED_WIRE_MAX - head.length))
+    expect(c).toMatchObject({ ok: false, why: MCP_PASTED_TOO_LONG })
+    expect(r.asked).toHaveLength(1) // the start alone
   })
 
   test('refused: a pasted non-URL, a foreign host and an unknown server never reach the host with the address', async () => {
@@ -265,6 +266,7 @@ describe('mcp_sign_in_start / mcp_sign_in_complete', () => {
       const id = newUlid()
       h.app.send(await h.app.sign({ ...mkFrame('mcp_sign_in_start'), request_id: id, server: 'docs' } as never))
       const f = (await h.app.expectFrame('mcp_sign_in_started', (x) => x.request_id === id, {
+        answerTo: id,
         direction: 'in',
       })) as Frame & { ok: boolean }
       expect(f.ok).toBe(false)

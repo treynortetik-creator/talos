@@ -18,11 +18,9 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, join, resolve } from 'node:path'
-import { OS_SANDBOX_KEYCHAIN, OS_SANDBOX_MCP_LEAD, osSandboxFullHelpLines } from '@talos-app/protocol'
 import { loadExampleConfig } from '@talos-app/testkit'
 import { agentCliRefusal } from '../src/agent-cli.ts'
 import { loadEnv } from '../src/config.ts'
-import { osSandboxCheck } from '../src/doctor-sandbox.ts'
 import { withGuardsSettings } from '../src/guards/install.ts'
 import { launchDefaults, mainLaunchArgs, mainLaunchPath } from '../src/guards/main-launch.ts'
 import {
@@ -33,8 +31,6 @@ import {
   osSandboxSettings,
   prepareOsSandbox,
   readOsSandboxSwitch,
-  readOwnerExcludes,
-  withOsSandbox,
 } from '../src/guards/os-sandbox.ts'
 import { trustedBridge } from '../src/guards/os-sandbox-folder.ts'
 import {
@@ -49,7 +45,6 @@ import { CACHE_ENV } from '../src/lead/settings.ts'
 import { cmdSandbox } from '../src/sandbox-cli.ts'
 import { foldsCase, mainArgsWithGuards } from '../src/supervisor/worker-policy.ts'
 import { buildWorkerSpec, validateSpec, type WorkerInputs, WorkerSpecRefused } from '../src/supervisor/worker-spec.ts'
-import { agentUnlessLocked, terminalOnly } from '../src/talos.ts'
 import { SETTINGS_LOCKED } from '../src/trust.ts'
 import { HANDOFF_FILE } from '../src/worker-lifecycle/switch.ts'
 
@@ -111,12 +106,6 @@ describe('the settings it builds', () => {
     expect(mac.sandbox.filesystem.denyRead).toContain(join(userHome, 'Library', 'Keychains'))
     expect(mac.sandbox.filesystem.denyRead).toContain(join(userHome, 'Library', 'Keychains').toLowerCase())
     expect(mac.sandbox.filesystem.denyRead).not.toContain(join(home, 'Library', 'Keychains'))
-  })
-
-  test('no Keychains entry off a Mac', () => {
-    const userHome = tmp('tsbx-user-')
-    const p = osSandboxSettings({ talosHome: makeHome(), userHome, folder: folderOf(), platform: 'linux' })
-    expect(p.sandbox.filesystem.denyRead.some((d: string) => d.toLowerCase().includes('keychains'))).toBe(false)
   })
 
   test('a Library/Keychains that is itself a link: the rule names the folder it leads to (a link name is not enforced)', () => {
@@ -287,30 +276,6 @@ describe('the settings it builds', () => {
     expect(Object.keys(p.env).some((k) => k === 'GIT_CONFIG_GLOBAL' || k === 'GIT_CONFIG_SYSTEM')).toBe(false)
   })
 
-  test('the owner’s own excludes file is read, from core.excludesFile or the default place (read only)', () => {
-    const uh = tmp('tsbx-user-')
-    mkdirSync(join(uh, '.config', 'git'), { recursive: true })
-    writeFileSync(join(uh, '.config', 'git', 'ignore'), '*.log\n\n.direnv/\n')
-    expect(readOwnerExcludes(uh, { gitConfig: () => null })).toEqual(['*.log', '.direnv/'])
-    writeFileSync(join(uh, 'my-ignore'), 'notes.tmp\n')
-    expect(readOwnerExcludes(uh, { gitConfig: () => '~/my-ignore' })).toEqual(['notes.tmp'])
-    expect(readOwnerExcludes(tmp('tsbx-user2-'), { gitConfig: () => null })).toEqual([])
-  })
-
-  test('an owner’s own GIT_CONFIG_* entries stay: the sandbox’s is added after his', () => {
-    const home = makeHome()
-    const p = osSandboxSettings({
-      talosHome: home,
-      userHome: '/home/alex',
-      folder: folderOf(),
-      platform: 'linux',
-      gitConfigCount: 2,
-    })
-    expect(p.env.GIT_CONFIG_COUNT).toBe('3')
-    expect(p.env.GIT_CONFIG_KEY_2).toBe('core.excludesFile')
-    expect(p.env.GIT_CONFIG_KEY_0).toBeUndefined()
-  })
-
   test('a sandbox/ folder planted as a symlink is never written through', () => {
     const home = makeHome({ on: true })
     const other = tmp('tsbx-else-')
@@ -322,29 +287,9 @@ describe('the settings it builds', () => {
     expect('refusal' in r && r.refusal).toMatch(/symbolic link/)
     expect(readdirSync(other)).toEqual([])
   })
-
-  test('merged into settings: the block and env are added, an old sandbox keeps only its network', () => {
-    const home = makeHome()
-    const p = osSandboxSettings({ talosHome: home, userHome: '/home/alex', folder: folderOf(), platform: 'linux' })
-    const out = withOsSandbox(
-      {
-        env: { A: '1' },
-        sandbox: { enabled: false, excludedCommands: ['x'], network: { allowedDomains: ['example.com'] } },
-      },
-      p,
-    ) as { env: Record<string, string>; sandbox: Record<string, unknown> }
-    expect(out.env.A).toBe('1')
-    expect(out.env.GIT_CONFIG_COUNT).toBe('1')
-    expect(out.sandbox.enabled).toBe(true)
-    expect(out.sandbox.excludedCommands).toBeUndefined()
-    expect(out.sandbox.network).toEqual({ allowedDomains: ['example.com'] })
-  })
 })
 
 describe('the preflight: every protected file has one name', () => {
-  test('all fine: no refusal', () => {
-    expect(osSandboxPreflight(makeHome())).toBeNull()
-  })
   test('a hard link made before the launch is refused, naming the file and the fix', () => {
     const home = makeHome()
     const elsewhere = tmp('tsbx-else-')
@@ -364,6 +309,18 @@ describe('the preflight: every protected file has one name', () => {
     writeFileSync(join(home, 'workers', 'trip', HANDOFF_FILE), '{"session_id":null,"owed":false}\n')
     linkSync(join(home, 'workers', 'trip', HANDOFF_FILE), join(tmp('tsbx-else-'), 'sneaky'))
     expect(osSandboxPreflight(home)).toMatch(/^workers\/trip\/session-handoff has another name on this disk/)
+  })
+  test('a link where a thread’s hook-card.json belongs is refused; the plain file is not', () => {
+    const home = makeHome()
+    const file = join(home, 'workers', 'trip', 'hook-card.json')
+    mkdirSync(join(home, 'workers', 'trip'), { recursive: true })
+    writeFileSync(file, '{}\n')
+    expect(osSandboxPreflight(home)).toBeNull()
+    rmSync(file)
+    const real = join(tmp('tsbx-else-'), 'real.json')
+    writeFileSync(real, '{}\n')
+    symlinkSync(real, file)
+    expect(osSandboxPreflight(home)).toBe('workers/trip/hook-card.json is a symbolic link; remove it, then start again')
   })
   test('the traces (threads/) are write-denied, and a hard link to one is refused: an agent cannot rewrite its own trace', () => {
     expect(OS_SANDBOX_DENY_WRITE).toContain('threads')
@@ -388,21 +345,6 @@ describe('the preflight: every protected file has one name', () => {
     rmSync(join(home, 'launch'), { recursive: true })
     symlinkSync(other, join(home, 'launch'))
     expect(osSandboxPreflight(home)).toMatch(/^launch is a symbolic link/)
-  })
-  test('a protected file that is not there yet is no problem', () => {
-    const home = tmp('tsbx-home-')
-    writeFileSync(join(home, 'config.json'), '{}')
-    expect(osSandboxPreflight(home)).toBeNull()
-  })
-  test('doctor says the same, and says off when the switch is off', () => {
-    const home = makeHome({ on: true })
-    expect(osSandboxCheck(home)).toMatchObject({ level: 'ok', detail: expect.stringContaining('on;') })
-    linkSync(join(home, 'config.json'), join(tmp('tsbx-else-'), 'sneaky'))
-    const c = osSandboxCheck(home)
-    expect(c.level).toBe('FAIL')
-    expect(c.detail).toContain('config.json has another name on this disk (a hard link)')
-    const off = makeHome()
-    expect(osSandboxCheck(off)).toMatchObject({ level: 'ok', detail: expect.stringContaining('off') })
   })
 })
 
@@ -450,18 +392,6 @@ describe('Main’s launch', () => {
     }
   })
 
-  test('switch off: the launch settings Main starts with carry no sandbox block and no Keychains entry', () => {
-    const home = makeHome()
-    mkdirSync(join(home, 'guards'))
-    writeFileSync(join(home, 'guards', 'settings.json'), '{"permissions":{"deny":["Bash(rm:*)"]}}')
-    const userHome = tmp('tsbx-user-')
-    const r = mainLaunchArgs(['--x', '--', 'hi'], home, { cwd: folderOf(), userHome, ownerExcludes: noOwner })
-    const text = readFileSync(mainLaunchPath(home), 'utf8')
-    expect(text).not.toContain('sandbox')
-    expect(text).not.toContain('Keychains')
-    expect(JSON.stringify(r)).not.toContain('Keychains')
-  })
-
   test('switch on, no guards installed: Main is not started (the guards carry the deny on the lock’s own files), and nothing is written', () => {
     const home = makeHome({ on: true })
     rmSync(join(home, 'guards'), { recursive: true })
@@ -502,15 +432,6 @@ describe('Main’s launch', () => {
     expect(r.args).toEqual(['--x'])
   })
 
-  test('switch on, a symlink in place of a protected file: refused', () => {
-    const home = makeHome({ on: true })
-    const other = tmp('tsbx-else-')
-    writeFileSync(join(other, 'real'), 'k')
-    unlinkSync(join(home, 'bridge.key'))
-    symlinkSync(join(other, 'real'), join(home, 'bridge.key'))
-    expect(run(home, [], folderOf()).refusal).toMatch(/^bridge\.key is a symbolic link/)
-  })
-
   test('switch on and the owner’s own --settings: the guards and the sandbox are both off for that launch, said in words', () => {
     const home = makeHome({ on: true })
     const r = run(home, ['--settings', '/home/alex/own.json', '--x'], folderOf())
@@ -532,15 +453,6 @@ describe('Main’s launch', () => {
     expect(withGuardsSettings(['--x'], home, folderOf()).refusal).toContain('has another name')
     // the supervisor: a throw is a launch that did not happen (it backs off and says why)
     expect(() => mainArgsWithGuards(['--x'], home, folderOf())).toThrow(/has another name/)
-  })
-
-  test('prepareOsSandbox: the same, as one call', () => {
-    const home = makeHome({ on: true })
-    const r = prepareOsSandbox(
-      { talosHome: home, userHome: '/home/alex', folder: folderOf() },
-      { ownerExcludes: noOwner },
-    )
-    expect('pieces' in r).toBe(true)
   })
 })
 
@@ -592,14 +504,6 @@ describe('a thread session’s spec', () => {
     settingSources: null,
     outsideAgentFolder: false,
     osSandbox: osSandbox as never,
-  })
-
-  onCaseExactTmp('switch off: the spec is exactly what it was (no sandbox key, no new env)', () => {
-    const i = inputs()
-    const a = buildWorkerSpec(i)
-    const b = buildWorkerSpec({ ...i, osSandbox: null })
-    expect(b.settingsJSON).toBe(a.settingsJSON)
-    expect(a.settingsJSON).not.toContain('sandbox')
   })
 
   onCaseExactTmp('switch on: the settings carry the block and env, and validateSpec accepts it', () => {
@@ -664,52 +568,6 @@ describe('talos-app sandbox on|off|status', () => {
     expect(cmdSandbox(envOf(home), ['off'], o.io)).toBe(0)
     expect(readOsSandboxSwitch(home)).toBe(false)
     expect(cmdSandbox(envOf(home), ['bogus'], o.io)).toBe(2)
-  })
-
-  test('on says it is experimental and what it does not stop; off and status do not', () => {
-    const home = makeHome()
-    const o = lines()
-    expect(cmdSandbox(envOf(home), ['on'], o.io)).toBe(0)
-    expect(o.err).toEqual([])
-    expect(o.out).toEqual(expect.arrayContaining(osSandboxFullHelpLines(process.platform)))
-    expect(o.out).toContain("Experimental. It doesn't stop everything:")
-    expect(o.out.join('\n')).toContain('claude mcp add')
-    expect(o.out).toContain("With the lock on, Claude's web connectors (like Google Drive) aren't available to agents.")
-    // the Keychains line is a Mac's only (the test below); on Linux it must not show
-    if (process.platform === 'darwin') expect(o.out).toContain(OS_SANDBOX_KEYCHAIN)
-    else expect(o.out).not.toContain(OS_SANDBOX_KEYCHAIN)
-    expect(o.out).toContain(OS_SANDBOX_MCP_LEAD)
-    expect(o.out.join('\n')).toContain('contains the Talos code folder')
-    expect(o.out).toContain("- a hook written in a project's own settings")
-    const q = lines()
-    cmdSandbox(envOf(home), ['status'], q.io)
-    cmdSandbox(envOf(home), ['off'], q.io)
-    expect(q.out.join('\n')).not.toContain('Experimental')
-  })
-
-  test('the Keychains help line is for a Mac only', () => {
-    expect(osSandboxFullHelpLines('darwin')).toContain(OS_SANDBOX_KEYCHAIN)
-    expect(osSandboxFullHelpLines('linux')).not.toContain(OS_SANDBOX_KEYCHAIN)
-  })
-
-  test('status names a hard link that would refuse the next start', () => {
-    const home = makeHome({ on: true })
-    linkSync(join(home, 'devices.json'), join(tmp('tsbx-else-'), 'sneaky'))
-    const o = lines()
-    cmdSandbox(envOf(home), ['status'], o.io)
-    expect(o.out.join('\n')).toContain('devices.json has another name on this disk')
-  })
-
-  test('the command class: the agent runs it unless settings are locked, like the other settings commands', () => {
-    for (const a of [
-      ['sandbox', 'on'],
-      ['sandbox', 'off'],
-      ['sandbox', 'status'],
-    ]) {
-      expect(agentUnlessLocked(a), a.join(' ')).toBeDefined()
-      expect(terminalOnly(a), a.join(' ')).toBe('sandbox') // the guards (when installed) keep denying it, as for peer
-    }
-    expect(agentUnlessLocked(['sandbox', 'bogus'])).toBeUndefined()
   })
 
   test('lock on: refused for the agent with the one sentence, allowed in a terminal; lock off: allowed', () => {

@@ -7,6 +7,7 @@ import {
   BUG_WEBHOOK_URL_RULE,
   checkConfigPatch,
   type FrameOf,
+  HELPER_RESTART_BUSY_TEXT,
   RECOVER_NEEDS_MAC_TEXT,
 } from '@talos-app/protocol'
 import { sessionActive, sessionPinned } from '../auth/contract.ts'
@@ -90,13 +91,7 @@ export const configFrames = {
       const helper = this.helperRestart
       if (frame.action !== 'restart' || !helper.listening())
         return this.appError(a, 'mac_offline', 'your Mac is offline', frame.id)
-      if (helper.busy())
-        return this.appError(
-          a,
-          'rate_limited',
-          'A restart is already under way. Give it 2 minutes, then try again.',
-          frame.id,
-        )
+      if (helper.busy()) return this.appError(a, 'rate_limited', HELPER_RESTART_BUSY_TEXT, frame.id)
       const { session } = a
       helper.hold(clean, frame.control_id, () => sessionActive(session) && sessionPinned(session))
       store.rememberSeen(seenKey)

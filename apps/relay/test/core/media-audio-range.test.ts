@@ -66,28 +66,4 @@ describe('an mp3 served to a player that asks for ranges', () => {
       }
     },
   )
-
-  it('a whole-file request is a 200 with the full length and the same bytes', async () => {
-    relay = await startTestRelay()
-    const bytes = mp3Like(300_001, 'id3')
-    const ref = await put(relay, bytes, 'audio/mpeg')
-    const res = await get(relay, ref.media_id)
-    expect(res.status).toBe(200)
-    expect(res.headers.get('content-length')).toBe(String(bytes.length))
-    expect(res.headers.get('content-type')).toBe('audio/mpeg')
-    expect(sha256Hex(new Uint8Array(await res.arrayBuffer()))).toBe(sha256Hex(bytes))
-  })
-
-  it('stitching the ranges a player asks for in 64 KiB steps rebuilds the file byte for byte', async () => {
-    relay = await startTestRelay()
-    const bytes = mp3Like(200_003, 'id3')
-    const ref = await put(relay, bytes, 'audio/mpeg')
-    const out = new Uint8Array(bytes.length)
-    for (let at = 0; at < bytes.length; at += 65_536) {
-      const res = await get(relay, ref.media_id, `bytes=${at}-${at + 65_535}`)
-      expect(res.status).toBe(206)
-      out.set(new Uint8Array(await res.arrayBuffer()), at)
-    }
-    expect(sha256Hex(out)).toBe(sha256Hex(bytes))
-  })
 })

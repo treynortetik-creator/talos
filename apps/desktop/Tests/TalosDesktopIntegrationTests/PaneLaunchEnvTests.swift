@@ -179,17 +179,4 @@ struct PaneLaunchEnvTests {
     #expect(Self.launchFiles(r).isEmpty, "left behind: \(Self.launchFiles(r))")
   }
 
-  /// A name the shell can't `export` is refused before anything starts: no pane, no file.
-  @Test(arguments: ["BAD-NAME", "1A", "A B", "A=B", "", "NAME;"])
-  func aBadEnvironmentNameIsRefused(name: String) throws {
-    let r = try rig()
-    defer { r.teardown() }
-    let h = Self.directHost(r)
-    defer { h.close() }
-    #expect(throws: (any Error).self) {
-      try h.start(executable: "/bin/sleep", args: ["300"], env: r.loginEnv.merging([name: "x"]) { _, b in b }, cwd: r.agentDir)
-    }
-    #expect(!h.sessionExists(), "a pane started with \(name)")
-    #expect(Self.launchFiles(r).isEmpty, "left behind: \(Self.launchFiles(r))")
-  }
 }

@@ -4,6 +4,7 @@
 import { endHeaderZoom, startHeaderZoom } from './headerZoom.ts'
 import { makeLayer } from './layer.ts'
 import type { Snapshot } from './snapshot.ts'
+import { type TapKeys, type TextField, watchTapKeys } from './tapKeys.ts'
 import type { Dom, Rect, Viewport } from './types.ts'
 
 /** The real view is lifted one step above the layer while it grows. */
@@ -27,7 +28,8 @@ export interface DomOptions {
 const transformFor = (r: Rect, vp: Viewport) => `translate(${r.x}px, ${r.y}px) scale(${r.w / vp.w}, ${r.h / vp.h})`
 
 /** After a tap has ended the switch, the rest of that tap (its mouseup and click; touchend for a touch) arrives once the layer is
- *  gone and would land on the live view beneath. Swallow it: up to the tap's click, or 350 ms at most. */
+ *  gone and would land on the live view beneath. Swallow it: up to the tap's click, the next press (a new tap, which works as
+ *  usual), or 350 ms at most. The next press matters for a touch: its touchstart was cancelled, so its own click never comes. */
 export function swallowRestOfTap(doc: Document, ms = 350): void {
   const types = ['mouseup', 'touchend', 'click'] as const
   const stop = (e: Event) => {
@@ -37,28 +39,51 @@ export function swallowRestOfTap(doc: Document, ms = 350): void {
   }
   const off = () => {
     for (const t of types) doc.removeEventListener(t, stop, { capture: true })
+    doc.removeEventListener('pointerdown', off, { capture: true })
     clearTimeout(timer)
   }
   for (const t of types) doc.addEventListener(t, stop, { capture: true, passive: false })
+  doc.addEventListener('pointerdown', off, { capture: true })
   const timer = setTimeout(off, ms)
 }
 
 /** A tap that ended the switch is not passed on, but a tap that landed in a text box must still put the caret there: the owner
  *  switches thread and clicks the message box at once, and would otherwise type into nothing. Run after the switch has ended,
- *  so the box is the live one beneath (its keyboard rises at the end of the turn, not in the middle). Only text fields; a
- *  button or link under the tap stays swallowed. */
-export function focusFieldAt(doc: Document, x: number, y: number): void {
+ *  so the box is the live one beneath (its keyboard rises at the end of the turn, not in the middle). Only text fields here; a
+ *  button or link under the tap stays swallowed, but for a thread in the list (openThreadAt). Returns the field that has the caret
+ *  now, if any. */
+export function focusFieldAt(doc: Document, x: number, y: number): TextField | null {
   const el = typeof doc.elementFromPoint === 'function' ? doc.elementFromPoint(x, y) : null
-  if (el instanceof HTMLTextAreaElement || (el instanceof HTMLInputElement && el.type === 'text')) el.focus()
+  if (el instanceof HTMLTextAreaElement || (el instanceof HTMLInputElement && el.type === 'text')) {
+    el.focus()
+    if (doc.activeElement === el) return el
+  }
+  return null
+}
+
+/** A tap that ended the switch on another thread in the list: that thread is what the owner wants now, so it opens without a second tap. */
+function openThreadAt(doc: Document, x: number, y: number): void {
+  const el = typeof doc.elementFromPoint === 'function' ? doc.elementFromPoint(x, y) : null
+  el?.closest<HTMLElement>('nav a[href^="/t/"]:not([aria-current="page"])')?.click()
 }
 
 export function createDom(o: DomOptions): Dom {
+  const focusUnder = (e: Event) => {
+    const p = e as Partial<PointerEvent>
+    if (typeof p.clientX !== 'number' || typeof p.clientY !== 'number') return null
+    const field = focusFieldAt(o.doc, p.clientX, p.clientY)
+    if (!field && !p.button) openThreadAt(o.doc, p.clientX, p.clientY)
+    return field
+  }
+  /** letters typed while a tap on the switch is under way (set in begin) */
+  let keys: TapKeys | null = null
   // a tap ends the switch at once, the title's zoom included; the zoom otherwise runs on past the layer (headerZoom.ts)
   const onTap = (e: Event) => {
+    const typed = keys
+    keys = null // released here: ending the switch must not leave it waiting for this same release
     endHeaderZoom()
     o.onTap?.()
-    const p = e as Partial<PointerEvent>
-    if (typeof p.clientX === 'number' && typeof p.clientY === 'number') focusFieldAt(o.doc, p.clientX, p.clientY)
+    typed?.release(() => focusUnder(e))
   }
   let layer: HTMLElement | null = null
   let picture: HTMLElement | null = null
@@ -88,10 +113,12 @@ export function createDom(o: DomOptions): Dom {
       // The 3D switch takes every tap: the page beneath is already the new thread, and must not be touched half way (a tap into its
       // composer would raise the keyboard mid-turn). A tap jumps the switch to its end; it is not passed on.
       layer.style.pointerEvents = 'auto'
+      keys = watchTapKeys(o.doc, focusUnder)
       for (const type of ['pointerdown', 'mousedown', 'mouseup', 'click', 'touchstart', 'touchend', 'contextmenu'])
         layer.addEventListener(
           type,
           (e) => {
+            if (type === 'pointerdown' || type === 'mousedown') keys?.press(e)
             e.stopPropagation()
             e.preventDefault()
           },
@@ -99,8 +126,8 @@ export function createDom(o: DomOptions): Dom {
         )
       layer.addEventListener('pointerup', (e) => {
         e.stopPropagation()
-        swallowRestOfTap(layer?.ownerDocument ?? o.doc)
-        onTap(e)
+        onTap(e) // first: the thread it may open is opened by a click of our own
+        swallowRestOfTap(o.doc)
       })
       picture = made.picture
     },
@@ -145,6 +172,7 @@ export function createDom(o: DomOptions): Dom {
       const inView = (e: Event) => e.target instanceof Node && view.contains(e.target)
       const block = (e: Event) => {
         if (!inView(e)) return
+        if (e.type === 'pointerdown' || e.type === 'mousedown') keys?.press(e)
         e.stopImmediatePropagation()
         e.preventDefault()
       }
@@ -152,8 +180,8 @@ export function createDom(o: DomOptions): Dom {
       const tap = (e: Event) => {
         if (!inView(e)) return
         block(e)
-        swallowRestOfTap(doc)
         onTap(e)
+        swallowRestOfTap(doc)
       }
       for (const t of types) doc.addEventListener(t, block, { capture: true, passive: false })
       doc.addEventListener('pointerup', tap, { capture: true })
@@ -183,6 +211,8 @@ export function createDom(o: DomOptions): Dom {
       if (typeof layer.animate !== 'function') layer.style.opacity = '0'
     },
     end() {
+      keys?.end()
+      keys = null
       unblock?.()
       unblock = null
       for (const a of animations) a.cancel()

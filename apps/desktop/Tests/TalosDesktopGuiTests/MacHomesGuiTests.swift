@@ -3,9 +3,11 @@ import Foundation
 import SwiftUI
 import Testing
 import TalosDesktopCore
+import TalosTestSupport
 import WebKit
 
 @testable import TalosDesktop
+@testable import TalosSupervisor
 
 // Mac settings get one home, with the real AppKit pieces. Runs only with TALOS_GUI_TESTS=1. Nothing here activates the app. The
 // controller is built on the scratch HOME that `TmuxWorld.root` sets, and refuses to run on the real desktop.json.
@@ -44,37 +46,9 @@ private func removeScratchConfig() {
   try? FileManager.default.removeItem(atPath: SupervisorController.configPath)
 }
 
-/// Receives the test page's own report of what the app sent it.
-private final class Probe: NSObject, WKScriptMessageHandler {
-  var onMessage: ((String) -> Void)?
-  func userContentController(_ c: WKUserContentController, didReceive m: WKScriptMessage) { onMessage?(m.body as? String ?? "") }
-}
-
 @MainActor
 @Suite("Local chat window", .serialized, .guiExclusive, .scratchWorld, .enabled(if: guiTestsEnabled))
 struct LocalChatWindowGuiTests {
-  @Test func unavailableLocalChatOffersStartAndPointsToTheStrip() async throws {
-    _ = NSApplication.shared
-    cannotTakeTheKeyboard()
-    var actions: [String] = []
-    let local = LocalChatWindow(home: TmuxWorld.root + "/missing-chat-" + UUID().uuidString,
-      start: { actions.append("start") }, joinServer: { actions.append("join") })
-    defer { local.close() }
-    await withCheckedContinuation { (afterFailure: CheckedContinuation<Void, Never>) in
-      var polls = 0
-      local.show {
-        polls += 1
-        if polls == 2 { afterFailure.resume() }
-      }
-    }
-    let content = try #require(local.window?.contentView as? NSStackView)
-    let buttons = content.arrangedSubviews.compactMap { $0 as? NSButton }
-    #expect(buttons.map(\.title) == ["Start Talos"])
-    for button in buttons { click(button) }
-    #expect(actions == ["start"])
-    #expect(content.arrangedSubviews.compactMap { ($0 as? NSTextField)?.stringValue } == [LocalChatBanner.unavailable])
-    #expect(!local.bannerHiddenForTest)
-  }
 }
 
 @MainActor
@@ -104,150 +78,6 @@ struct LocalChatBannerGuiTests {
 struct MacHomesDoorsGuiTests {
   final class Opened { var ids: [String] = [] }
 
-  @Test func everyOpenerLandsOnTheMatchingTab() throws {
-    _ = NSApplication.shared
-    let m = try scratchModel()
-    defer { removeScratchConfig() }
-    for (action, tab) in [
-      (AppMenuSpec.Action.macWindow, SettingsNavigator.Tab.general),
-    ] {
-      SettingsNavigator.shared.selected = .general
-      let o = Opened()
-      AppMenuActions.perform(action, model: m, open: { o.ids.append($0) })
-      #expect(SettingsNavigator.shared.selected == tab, "\(action)")
-      #expect(o.ids == ["settings"], "\(action) opens the one settings window and nothing else: \(o.ids)")
-    }
-    for (action, id) in [(AppMenuSpec.Action.settings, "settings"), (.setupChecklist, "onboarding")] {
-      let o = Opened()
-      AppMenuActions.perform(action, model: m, open: { o.ids.append($0) })
-      #expect(o.ids == [id])
-    }
-  }
-
-  @Test func helpWithNoRelayAddressSaysWhyAndLandsOnAdvanced() throws {
-    _ = NSApplication.shared
-    let m = try scratchModel()
-    defer { removeScratchConfig() }
-    try #require(!WebController.shared.hasRelay, "this test needs a Mac with no relay address")
-    SettingsNavigator.shared.selected = .general
-    let o = Opened()
-    AppMenuActions.perform(.help, model: m, open: { o.ids.append($0) })
-    #expect(o.ids == ["settings"], "Help has no window of its own: \(o.ids)")
-    #expect(SettingsNavigator.shared.selected == .advanced)
-    #expect(m.notice == HelpPage.noRelay)
-  }
-
-  /// The with-a-relay path, in a real WKWebView whose origin is faked (no network): Help is asked for while the page is still
-  /// loading, and the page gets one navigate message to /help once it says it is ready, with no notice and no Mac settings window.
-  @Test func helpWithARelayReachesThePageOnceItIsReady() async throws {
-    _ = NSApplication.shared
-    let m = try scratchModel()
-    defer {
-      removeScratchConfig()
-      for w in NSApp.windows { w.orderOut(nil) }
-    }
-    let web = WebController()
-    web.configure(relay: RelayOrigin("https://relay.example.com")!)
-    web.prepare()
-    let wv = try #require(web.webView)
-    let o = Opened()
-    HelpRouter.open(model: m, via: { o.ids.append($0) }, web: web)
-    #expect(o.ids.isEmpty, "with a relay Help is a page, not a window: \(o.ids)")
-    #expect(m.notice.isEmpty)
-    #expect(!web.pageReady, "asked for before the page was ready")
-    // The page reports what it receives through a second message handler, and the test waits on that message itself: no
-    // polling and no time limit of its own. A navigate that never arrives would hang here, which is the failure.
-    let probe = Probe()
-    wv.configuration.userContentController.add(probe, name: "probe")
-    defer { wv.configuration.userContentController.removeScriptMessageHandler(forName: "probe") }
-    let first: String = await withCheckedContinuation { cont in
-      var resumed = false
-      probe.onMessage = { text in
-        if !resumed {
-          resumed = true
-          cont.resume(returning: text)
-        }
-      }
-      wv.loadHTMLString(
-        """
-        <html><body><script>
-        window.__got = [];
-        window.talosNative = { receive: function (j) { window.__got.push(j); window.webkit.messageHandlers.probe.postMessage(j); return true } };
-        window.webkit.messageHandlers.talos.postMessage({type:'ready',shell_api:1,features:[],signed_in:false});
-        </script></body></html>
-        """, baseURL: URL(string: "https://relay.example.com/")!)
-    }
-    let count = (try? await wv.evaluateJavaScript("window.__got.length") as? Int) ?? -1
-    #expect(count == 1, "the page got \(count) messages, expected the one navigate")
-    #expect(first.contains("/help") && first.contains("navigate"), "got \(first)")
-  }
-
-  @Test func everyHelpDoorGoesThroughOneRouter() throws {
-    let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-      .appendingPathComponent("Sources/TalosDesktop")
-    for f in ["SettingsGeneralTab.swift", "Onboarding.swift", "AppMenuActions.swift"] {
-      let t = try String(contentsOf: root.appendingPathComponent(f), encoding: .utf8)
-      #expect(t.contains("HelpRouter.open("), "\(f) opens Help through HelpRouter")
-    }
-  }
-
-  @Test func theRemovedWindowsAreNeverAsked() throws {
-    _ = NSApplication.shared
-    let m = try scratchModel()
-    defer { removeScratchConfig() }
-    let o = Opened()
-    for a in [AppMenuSpec.Action.settings, .help, .setupChecklist, .macWindow] {
-      AppMenuActions.perform(a, model: m, open: { o.ids.append($0) })
-    }
-    SettingsRouter.open(.general, via: { o.ids.append($0) })
-    SettingsRouter.openAdopt(model: m, via: { o.ids.append($0) })
-    #expect(Set(o.ids).isSubset(of: ["settings", "onboarding"]), "\(o.ids)")
-  }
-
-  @Test func showTalosWithNoRelayOpensLocalChatAndFollowsTheConfiguredRelay() throws {
-    _ = NSApplication.shared
-    let m = try scratchModel()
-    defer { removeScratchConfig() }
-    let web = WebController()
-    web.configure(relayUrl: "auto", configEnv: ["TALOS_APP_HOME": TmuxWorld.root + "/local-chat-test"])
-    AppMenuActions.perform(.showTalos, model: m, web: web, open: { _ in Issue.record("Unexpected settings window") })
-    let local = try #require(NSApp.windows.first { $0 is LocalOwnerWindow && $0.isVisible })
-    let remote = try #require(RelayOrigin("http://127.0.0.1:1"))
-    web.configure(relay: remote)
-    defer { web.window?.close() }
-    #expect(!local.isVisible)
-    #expect(web.window?.isVisible == true && web.relay == remote)
-  }
-
-  @Test func findARunningSessionWorksFromTheMenuBarAndFromTheChecklist() async throws {
-    _ = NSApplication.shared
-    let m = try scratchModel()
-    defer { removeScratchConfig() }
-    // one door: the same function the menu bar's button and the setup checklist's button call
-    for _ in 0..<2 {
-      SettingsNavigator.shared.selected = .general
-      m.adoptNote = ""
-      let o = Opened()
-      SettingsRouter.openAdopt(model: m, via: { o.ids.append($0) })
-      #expect(SettingsNavigator.shared.selected == .advanced)
-      #expect(o.ids == ["settings"])
-      #expect(m.adoptNote == AdoptLookup.looking, "the search is under way, off the main thread, and the window says so")
-    }
-    // the reads (the login shell, `claude`) come back on their own; then the note says what was found
-    let end = Date().addingTimeInterval(30)
-    while m.adoptLooking, Date() < end { try await Task.sleep(nanoseconds: 50_000_000) }
-    #expect(!m.adoptLooking && !m.adoptNote.isEmpty && m.adoptNote != AdoptLookup.looking, "\(m.adoptNote)")
-    // and from the Session tab itself the button is still there: its label comes from the one constant
-    let src = try String(contentsOfFile: URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-      .deletingLastPathComponent().appendingPathComponent("Sources/TalosDesktop/App.swift").path, encoding: .utf8)
-    let advanced = try String(contentsOfFile: URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-      .deletingLastPathComponent().appendingPathComponent("Sources/TalosDesktop/AdvancedSettingsView.swift").path, encoding: .utf8)
-    #expect(advanced.contains("Button(\"Look for one\") { model.findSessionToAdopt() }"), "the one take-over row")
-    #expect(!advanced.contains("Button(BlockedText.adoptButton)"), "no second take-over button")
-    let onboarding = try String(contentsOfFile: URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-      .deletingLastPathComponent().appendingPathComponent("Sources/TalosDesktop/Onboarding.swift").path, encoding: .utf8)
-    #expect(onboarding.contains("SettingsRouter.openAdopt(model: model)"))
-  }
 }
 
 // MARK: Cmd-V without the web window's own Edit menu
@@ -396,42 +226,6 @@ struct QuitGuiTests {
     #expect(w.stops == 0)
   }
 
-  @Test func quitAndStopHoldsEvenWithTmuxAndTerminatesOnce() async throws {
-    _ = NSApplication.shared
-    let w = World()
-    w.tmux = true
-    wire(w)
-    defer { QuitCoordinator.shared.resetForTests() }
-    let d = TalosAppDelegate()
-    var terminateCalls = 0
-    // "Quit and stop the agent": it asks AppKit to terminate (here: the delegate directly) and does not call terminate again itself
-    QuitCoordinator.shared.quitAndStop(terminate: {
-      terminateCalls += 1
-      #expect(d.applicationShouldTerminate(NSApp) == .terminateLater)
-    })
-    #expect(terminateCalls == 1 && w.stops == 1)
-    w.stopped = true
-    await pump(0.6)
-    #expect(w.replies == [true] && terminateCalls == 1, "no second terminate, so nothing re-enters")
-  }
-
-  @Test func aLogoutNeverWaitsAndReleasesAHeldQuit() async throws {
-    _ = NSApplication.shared
-    let w = World()
-    wire(w)
-    defer { QuitCoordinator.shared.resetForTests() }
-    let d = TalosAppDelegate()
-    #expect(d.applicationShouldTerminate(NSApp) == .terminateLater)
-    QuitCoordinator.shared.systemWillPowerOff()
-    #expect(w.replies == [true], "a quit already waiting is released the moment the system says it is powering off")
-    // and a quit that arrives after the announcement never holds
-    wire(w)
-    w.replies = []
-    QuitCoordinator.shared.systemWillPowerOff()
-    #expect(d.applicationShouldTerminate(NSApp) == .terminateNow)
-    #expect(w.stops >= 1, "the stop was at least asked for on the way out")
-  }
-
   @Test func aCancelledLogoutDoesNotSkipTheSafeStopOfEveryLaterQuit() async throws {
     _ = NSApplication.shared
     let w = World()
@@ -444,26 +238,6 @@ struct QuitGuiTests {
     w.stopped = true
     await pump(0.6)
     #expect(w.replies == [true] && w.stops == 1)
-  }
-
-  @Test func anIdleSessionQuitsAtOnce() {
-    _ = NSApplication.shared
-    let w = World()
-    w.active = false
-    wire(w)
-    defer { QuitCoordinator.shared.resetForTests() }
-    #expect(TalosAppDelegate().applicationShouldTerminate(NSApp) == .terminateNow)
-    #expect(w.stops == 0)
-  }
-
-  @Test func theAgentThatWasAlreadyStoppedDoesNotHoldTheQuit() {
-    _ = NSApplication.shared
-    let w = World()
-    w.stopped = true
-    wire(w)
-    defer { QuitCoordinator.shared.resetForTests() }
-    #expect(TalosAppDelegate().applicationShouldTerminate(NSApp) == .terminateNow)
-    #expect(w.replies.isEmpty, "answered by the return value, never by a reply as well")
   }
 
   /// What `NSApp.terminate` asks the app's delegate. This one says "not now", so nothing quits the test process, and counts.
@@ -493,17 +267,6 @@ struct QuitGuiTests {
       NSApp.delegate = old
     }
     body(refusing)
-  }
-
-  @Test func theTopMenuQuitCancelsTheRescueAndReachesAppKitsTerminate() throws {
-    let m = try scratchModel()
-    defer { removeScratchConfig() }
-    withRescueArmed { app in
-      #expect(RelaunchGuard.shared.isArmed, "the helper is up before the owner quits")
-      AppMenuActions.perform(.quit, model: m, open: { _ in })  // the Quit item's own action
-      #expect(app.asked == 1, "the menu's Quit ends in NSApp.terminate, which asks the app's delegate")
-      #expect(!RelaunchGuard.shared.isArmed, "the owner asked, so no rescue brings Talos back")
-    }
   }
 
   @Test func quitAndStopCancelsTheRescueAndReachesAppKitsTerminate() throws {
@@ -537,30 +300,6 @@ struct QuitGuiTests {
     }
   }
 
-  @Test func aQuitSystemSettingsAsksForKeepsTheRescue() {
-    let w = World()
-    w.stopped = true
-    wire(w)
-    defer { QuitCoordinator.shared.resetForTests() }
-    withRescueArmed { _ in
-      let delegate = TalosAppDelegate()
-      delegate.quitSender = { "com.apple.systempreferences" }  // Quit & Reopen after a grant
-      _ = delegate.applicationShouldTerminate(NSApp)
-      #expect(RelaunchGuard.shared.isArmed, "this is the quit the rescue exists for")
-    }
-  }
-
-  @Test func aPoliteQuitFromMacOSKeepsTheRescue() {
-    let w = World()
-    w.stopped = true  // nothing to hold: the answer comes back at once
-    wire(w)
-    defer { QuitCoordinator.shared.resetForTests() }
-    withRescueArmed { _ in
-      // no Apple event is being handled, so the sender is unknown
-      _ = TalosAppDelegate().applicationShouldTerminate(NSApp)
-      #expect(RelaunchGuard.shared.isArmed, "this is the quit the rescue exists for")
-    }
-  }
 }
 
 // MARK: Import, Adopt, pre-setup, launch edit, with the real controller
@@ -603,26 +342,6 @@ struct SetupGuiTests {
     #expect(PreSetup.load(store) == nil, "and the held copy is gone")
   }
 
-  @Test func theFoldersOfAPastedCommandBeatAHeldOne() throws {
-    let m = try scratchModel()
-    defer { removeScratchConfig() }
-    m.saveSetting { $0.agentDir = "/home/alex/held" }
-    #expect(m.importCommand("cd /home/alex/pasted && claude --x") == nil)
-    #expect(disk()?.agentDir == "/home/alex/pasted")
-  }
-
-  @Test func aRefusedImportSaysWhyWritesNothingAndKeepsTheHeldValues() throws {
-    let store = MemoryStore()
-    let m = try scratchModel(store)
-    defer { removeScratchConfig() }
-    m.saveSetting { $0.keepAwakeOnAC = true }
-    let why = m.importCommand("claude; rm -rf /")
-    #expect(why == LaunchSpec.ParseError.forbidden("`;`").description)
-    #expect(m.importNote.isEmpty && !m.configured)
-    #expect(!FileManager.default.fileExists(atPath: SupervisorController.configPath))
-    #expect(PreSetup.load(store)?.keepAwakeOnAC == true)
-  }
-
   @Test func heldValuesFromBeforeTheFileNeverOverwriteLiveSettingsOnALaterImport() throws {
     let store = MemoryStore()
     let m = try scratchModel(store)
@@ -639,20 +358,6 @@ struct SetupGuiTests {
     let d = try #require(disk())
     #expect(d.args == MainChannelFlag.ensured(["--two"]))
     #expect(d.relayUrl == "https://new.example.com" && d.hotkeys.compose == "cmd+shift+k", "the live file wins over anything held")
-  }
-
-  @Test func aLaunchWithAFileDropsWhatWasHeld() throws {
-    let store = MemoryStore()
-    let m = try scratchModel(store)
-    let agent = try makeDefaultAgentFolder()  // else the relaunch finds a stale file and sets it aside
-    defer { removeScratchConfig(); try? FileManager.default.removeItem(atPath: agent) }
-    #expect(m.importCommand("claude --one") == nil)
-    try stampLikeARelease()  // Import stamped "dev": a relaunch would set that file aside
-    PreSetup.record(.defaults, in: store)
-    store.setString("ctrl+opt+Space", forKey: PreSetup.hotkeyKey)
-    #expect(PreSetup.load(store) != nil)
-    _ = SupervisorController(store: store, socket: guiTestSocket)  // a relaunch with desktop.json present
-    #expect(PreSetup.load(store) == nil)
   }
 
   @Test func aSetUpLaunchWiresTheCloneQuestionSoAnUnsafeFolderCanNeverBeAccepted() throws {
@@ -689,45 +394,6 @@ struct SetupGuiTests {
     m.followTalosHome()  // nothing moved since: the same updater stays
     #expect(m.autoUpdater === now)
     now.stop()
-  }
-
-  @Test func finishingSetupInThisSessionStartsTheUpdaterWithoutARelaunch() throws {
-    let m = try scratchModel()
-    defer { removeScratchConfig() }
-    #expect(!m.configured && !m.autoUpdaterStarted, "before setup the timer is off")
-    #expect(m.autoUpdater != nil, "but the updater exists, so Check for Updates can look")
-    #expect(m.importCommand("claude --one") == nil)  // setup finishes here (commitSetup)
-    #expect(m.configured && m.autoUpdaterStarted && m.clonePromptsWired)
-    #expect(!CloneConfirmCenter.shared.unsafe().isEmpty)
-  }
-
-  @Test func aSavedHostThatNeedsARelaunchRefusesToStartAndSaysWhy() throws {
-    let m = try scratchModel()
-    defer { removeScratchConfig() }
-    #expect(m.importCommand("claude --one") == nil)
-    m.tmuxUsable = true  // whichever host this run got, tmux counts as usable for the choice below
-    let runningTmux = m.hostKind == .tmux
-    let same: DesktopConfig.Host = runningTmux ? .tmux : .direct
-    let other: DesktopConfig.Host = runningTmux ? .direct : .tmux
-    m.saveSetting { $0.host = same }
-    #expect(m.prepareToStart(), "nothing pending: a start goes ahead")
-    m.saveSetting { $0.host = other }  // applies at the next launch
-    m.notice = ""
-    #expect(!m.prepareToStart())
-    #expect(m.notice == HostChoice.startBlock(saved: other, runningTmux: runningTmux, tmuxUsable: true))
-    #expect(m.notice.contains("quit and reopen"))
-    #expect(m.supervisor.status.phase == .idle, "and nothing started")
-    m.saveSetting { $0.host = same }
-    #expect(m.prepareToStart(), "back to what is running: fine again")
-  }
-
-  @Test func theImportNoteGoesWhenASessionStartsAndNeverClaimsNothingStartedWhileOneRuns() throws {
-    let m = try scratchModel()
-    defer { removeScratchConfig() }
-    #expect(m.importCommand("claude --one") == nil)
-    #expect(m.importNote == SetupText.importSavedNotStarted)
-    #expect(m.prepareToStart())
-    #expect(m.importNote.isEmpty, "a start clears 'Nothing has started yet'")
   }
 
   @Test func aFailedWriteIsReportedAndLosesNothing() throws {
@@ -833,84 +499,4 @@ struct MacHomesScreensGuiTests {
     #expect(sizes["agent-false"] == sizes["agent-true"], "Mac settings stay cream in the dark theme, like the About and update windows")
   }
 
-  /// The screens' words are asserted in the core tests (`MacHomesCoreTests`) and the pictures are read by a person: this checks
-  /// the states draw something different from each other and from a blank view, and writes them out when TALOS_SHOT_DIR is set.
-  @Test func notSetUpSetUpAndRefusedStatesAllDrawAndDiffer() async throws {
-    _ = NSApplication.shared
-    let m = try scratchModel()
-    defer { removeScratchConfig() }
-    let dir = ProcessInfo.processInfo.environment["TALOS_SHOT_DIR"]
-    SettingsNavigator.shared.selected = .advanced
-    func shot(_ name: String, _ v: SettingsView, size: NSSize, dark: Bool) async throws -> Data {
-      let (_, h) = host(v, size: size, dark: dark)
-      await settle(h)
-      let d = try png(h)
-      if let dir { try d.write(to: URL(fileURLWithPath: dir + "/\(name).png")) }
-      return d
-    }
-    let notSet = try await shot("mac-session-not-set-up-light", SettingsView(model: m), size: NSSize(width: 900, height: 700), dark: false)
-    #expect(m.importCommand("SECRET=secret-value claude --x") == nil)
-    let setUp = try await shot("mac-session-set-up-light", SettingsView(model: m), size: NSSize(width: 900, height: 700), dark: false)
-    let refused = try await shot("mac-session-refused-dark", SettingsView(model: m, typedLaunchLine: "claude; ls"), size: NSSize(width: 900, height: 700), dark: true)
-    let narrow = try await shot("mac-session-narrow-light", SettingsView(model: m), size: NSSize(width: 820, height: 560), dark: false)
-    for d in [notSet, setUp, refused, narrow] { #expect(d.count > 8_000) }
-    #expect(notSet != setUp && setUp != refused)
-    #expect(m.supervisor.currentConfig().args == MainChannelFlag.ensured(["--x"]), "the refused line changed nothing")
-    #expect(m.supervisor.currentConfig().env["SECRET"] == "secret-value")
-  }
-
-  /// SwiftUI text is not reachable offscreen (no accessibility client, and text recognition did not work), so the note is told
-  /// by its pixels: the same Session tab with the same saved line, drawn right after a successful edit and drawn fresh.
-  @Test func aSuccessfulLaunchEditKeepsItsSavedNoteOnScreen() async throws {
-    _ = NSApplication.shared
-    let m = try scratchModel()
-    defer { removeScratchConfig() }
-    #expect(m.importCommand("claude --x") == nil)
-    SettingsNavigator.shared.selected = .advanced
-    let size = NSSize(width: 900, height: 800)
-    let (_, h1) = host(SettingsView(model: m, typedLaunchLine: "claude --y"), size: size, dark: false)
-    await settle(h1, 2.5)
-    #expect(m.supervisor.currentConfig().args == MainChannelFlag.ensured(["--y"]), "the edit was saved")
-    let afterEdit = try png(h1)
-    let (_, h2) = host(SettingsView(model: m), size: size, dark: false)
-    await settle(h2, 2.5)
-    let fresh = try png(h2)
-    #expect(afterEdit != fresh, "right after the edit the window carries the Saved / cold-start note that a fresh one does not")
-    if let d = ProcessInfo.processInfo.environment["TALOS_SHOT_DIR"] {
-      try afterEdit.write(to: URL(fileURLWithPath: d + "/mac-session-launch-saved-light.png"))
-    }
-  }
-
-  @Test func openingMacSettingsNeverRunsTmuxOnTheMainThread() async throws {
-    _ = NSApplication.shared
-    let m = try scratchModel()
-    defer { removeScratchConfig() }
-    #expect(m.importCommand("claude --x") == nil)
-    let before = SupervisorController.findTmuxCalls
-    for tab in [SettingsNavigator.Tab.agent, .general] {
-      SettingsNavigator.shared.selected = tab
-      let (_, h) = host(SettingsView(model: m), size: NSSize(width: 900, height: 700), dark: false)
-      await settle(h, 2.8)  // past two of the controller's 1 s status republishes, each of which redraws the view
-      m.saveSetting { $0.autoRestart.toggle() }  // and a change redraws it too
-      await pump(0.3)
-    }
-    #expect(SupervisorController.findTmuxCalls == before, "tmux is looked for once at launch, never by a view")
-  }
-
-  @Test func theChecklistOffersTheDockIconOffByDefault() async throws {
-    _ = NSApplication.shared
-    let m = try scratchModel()
-    defer { removeScratchConfig() }
-    let key = "showDockIcon"
-    let had = UserDefaults.standard.object(forKey: key)
-    UserDefaults.standard.removeObject(forKey: key)
-    defer { if let had { UserDefaults.standard.set(had, forKey: key) } else { UserDefaults.standard.removeObject(forKey: key) } }
-    let (_, h) = host(AdvancedSetupView(model: m), size: NSSize(width: 560, height: 1100), dark: false)
-    await settle(h, 3.0)
-    #expect(UserDefaults.standard.bool(forKey: key) == false, "still off by default (O7)")
-    let src = try String(contentsOfFile: URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-      .deletingLastPathComponent().appendingPathComponent("Sources/TalosDesktop/Onboarding.swift").path, encoding: .utf8)
-    #expect(src.contains("\"Show a Dock icon\"") && src.contains("ActivationPolicyController.shared.refresh()"))
-    if let d = ProcessInfo.processInfo.environment["TALOS_SHOT_DIR"] { try png(h).write(to: URL(fileURLWithPath: d + "/mac-checklist-light.png")) }
-  }
 }

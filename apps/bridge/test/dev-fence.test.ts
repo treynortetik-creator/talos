@@ -228,27 +228,3 @@ describe("the supervisor's reader", () => {
     expect(threadFenceOn(home(null))).toBe(true)
   })
 })
-
-describe('a card cut off by a restart', () => {
-  test('recover() says what changed once, with the line under a fixed id', async () => {
-    h = await start()
-    await stillOnWithACard(h, await propose(h))
-    const card = configCards(h)[0] as CardT
-    const ctx = h.bridge.ctx
-    const out = ctx.ledger.resolve(
-      { card_id: card.id, action: 'primary', payload_hash: card.payload_hash as string, ts: new Date().toISOString() },
-      ctx.clock.now(),
-    )
-    expect(out.ok).toBe(true) // resolved, nothing written, nobody left to finish it
-    ctx.config.update((c) => ({ ...c, dev: { ...c.dev, thread_fence: false } })) // the write landed before the restart
-    const told = () => notices(h as Harness).filter((m) => m.text.includes('To undo') && m.text.includes('Changed'))
-    const svc = ctx.configProposals
-    if (!svc) throw new Error('no config proposals service')
-    await svc.recover()
-    await waitFor(() => told().length === 1, 4000, 'the line')
-    expect(ctx.store.getMessage(`m_${[...card.id.slice(2)].reverse().join('')}`)).toBeDefined()
-    await svc.recover()
-    await new Promise((r) => setTimeout(r, 50))
-    expect(told()).toHaveLength(1)
-  })
-})

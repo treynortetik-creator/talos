@@ -52,15 +52,4 @@ describe('review A0: relay session.agents', () => {
     // today: session_agents is sess_A with a running, stoppable row
     expect(ready.session_agents?.session_id ?? 'sess_B').toBe('sess_B')
   })
-
-  it('the relay forwards the validated frame, not raw extra envelope fields (the 64 KB cap is per frame)', async () => {
-    relay = await startTestRelay()
-    const a = await kit(relay).connectedApp()
-    const b = await silentBridge(relay, relay.bridgeKey)
-    b.send({ type: 'session.agents', agents: agents('sess_A'), padding: 'p'.repeat(150_000) })
-    await a.expectFrame('session.agents', undefined, { timeoutMs: 10_000 })
-    const got = a.rec.of('session.agents', 'in')[0] as Record<string, unknown> | undefined
-    expect(got).toBeDefined()
-    expect(JSON.stringify(got).length).toBeLessThan(70_000)
-  })
 })

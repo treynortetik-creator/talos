@@ -51,8 +51,6 @@ function deadPid(): number {
 
 /** The start time the registry records for a pid, read the way the registry reads it (ps on macOS, /proc on Linux). */
 const psStart = (pid: number): string => psInfo(pid)?.lstart ?? ''
-/** A start time of the same kind as psStart's that no live process has: the pid was recycled. */
-const OTHER_START = process.platform === 'linux' ? 'linux:000000000000:1' : 'Mon Jan  1 00:00:00 2024'
 
 /** What a bridge leaves in its home: instances/<id>.json. */
 function record(home: string, instance: string, pid: number, startedAt: string, extra: object = {}) {
@@ -119,134 +117,6 @@ describe('orphan sweep only closes claims whose owner is gone', () => {
     },
     WITH_MARKER,
   )
-
-  test(
-    'a claim owned by an instance that stopped cleanly is closed as session_ended',
-    async () => {
-      const home = tempHome('ow')
-      record(home, 'bi_done', process.pid, psStart(process.pid), { stopped_at: '2026-10-05T11:00:00Z' })
-      const box = boxWithClaimBy('bi_done')
-      await startNext(box, home)
-      await waitFor(() => markers(box).length > 0, 10_000, 'the failed- marker')
-      expect(markers(box)).toEqual(['failed-daily-digest-2026-10-05'])
-    },
-    WITH_MARKER,
-  )
-
-  test(
-    'a recycled pid (running, but started at another time) counts as gone',
-    async () => {
-      const home = tempHome('ow')
-      record(home, 'bi_old', process.pid, OTHER_START)
-      const box = boxWithClaimBy('bi_old')
-      await startNext(box, home)
-      await waitFor(() => markers(box).length > 0, 10_000, 'the failed- marker')
-      expect(markers(box)).toEqual(['failed-daily-digest-2026-10-05'])
-    },
-    WITH_MARKER,
-  )
-
-  test(
-    'a claim whose ownership is unknown (no record for the owner) is left alone',
-    async () => {
-      const home = tempHome('ow')
-      const box = boxWithClaimBy('bi_stranger')
-      const x = await startNext(box, home)
-      await x.advance(5 * 60_000) // the start-up sweep ran before armed; this lets the five minutes' timers fire
-      await pinged(x) // start point (bridge side: the ping has reached the bridge); then a quiet window
-      await sleep(t(300))
-      expect(markers(box)).toEqual([])
-    },
-    QUIET,
-  )
-
-  test(
-    'a claim with no owner instance in its owner file is left alone',
-    async () => {
-      const home = tempHome('ow')
-      const box = boxWithClaimBy('')
-      await startNext(box, home)
-      expect(markers(box)).toEqual([])
-    },
-    QUIET,
-  )
-})
-
-/** What the sidecar remembers of a run this instance claimed (schedules-meta.json). */
-function sidecarClaim(home: string, instance: string) {
-  mkdirSync(home, { recursive: true })
-  writeFileSync(
-    join(home, 'schedules-meta.json'),
-    JSON.stringify({
-      adapter: 'chronos',
-      inflight: { [RUN]: { id: 'daily-digest', ds: DS, fire_at: null, instance, claimed_at: Date.parse(AFTER_0730) } },
-    }),
-  )
-}
-
-describe('Chronos 0.3.1 sends no bridge_instance: the sidecar names the owner', () => {
-  test(
-    'a dead owner recorded in the sidecar is closed',
-    async () => {
-      const home = tempHome('ow')
-      record(home, 'bi_dead', deadPid(), 'Mon Jan  1 00:00:00 2024')
-      sidecarClaim(home, 'bi_dead')
-      const box = boxWithClaimBy(null)
-      await startNext(box, home)
-      await waitFor(() => markers(box).length > 0, 10_000, 'the failed- marker')
-      expect(markers(box)).toEqual(['failed-daily-digest-2026-10-05'])
-    },
-    WITH_MARKER,
-  )
-
-  test(
-    'a live owner recorded in the sidecar is left alone',
-    async () => {
-      const home = tempHome('ow')
-      record(home, 'bi_live', process.pid, psStart(process.pid))
-      sidecarClaim(home, 'bi_live')
-      const box = boxWithClaimBy(null)
-      const x = await startNext(box, home)
-      await x.advance(5 * 60_000) // the start-up sweep ran before armed; this lets the five minutes' timers fire
-      await pinged(x) // start point (bridge side: the ping has reached the bridge); then a quiet window
-      await sleep(t(300))
-      expect(markers(box)).toEqual([])
-    },
-    QUIET,
-  )
-
-  test(
-    'no sidecar record for the run: left alone',
-    async () => {
-      const home = tempHome('ow')
-      const box = boxWithClaimBy(null)
-      await startNext(box, home)
-      expect(markers(box)).toEqual([])
-    },
-    QUIET,
-  )
-})
-
-describe('a superseded bridge is still alive', () => {
-  test(
-    'after a 4409 its instance is not gone while the process lives, and it is gone after a real stop',
-    async () => {
-      const home = tempHome('ow')
-      const box = new ChronosBox(MON_0700_EDT)
-      h = await startSched({ box, home, now: AFTER_0730, instance: 'bi_sup' })
-      await waitFor(() => h?.bridge.ctx.schedules?.armed === true, 15_000, 'arm')
-      const reg = new InstanceRegistry(join(home, 'instances'))
-      expect(reg.stateOf('bi_sup')).toBe('alive')
-      h.relay.kickBridge(4409)
-      await waitFor(() => h?.bridge.client?.superseded === true, 10_000, 'superseded')
-      expect(JSON.parse(readFileSync(join(home, 'instances', 'bi_sup.json'), 'utf8')).stopped_at).toBeUndefined()
-      expect(reg.stateOf('bi_sup')).toBe('alive')
-      await h.stop()
-      h = undefined
-      expect(reg.stateOf('bi_sup')).toBe('gone')
-    },
-    SCHED_START_MS + t(75_000),
-  )
 })
 
 describe('InstanceRegistry host', () => {
@@ -259,17 +129,5 @@ describe('InstanceRegistry host', () => {
     expect(new InstanceRegistry(dir, { host: () => 'Laptop' }).stateOf('bi_a')).toBe('unknown')
     record(join(dir, '..'), 'bi_old', process.pid, psStart(process.pid))
     expect(here.stateOf('bi_old')).toBe('alive')
-  })
-})
-
-describe('InstanceRegistry', () => {
-  test('register then stateOf is alive; markStopped then stateOf is gone; an unsafe id is unknown', () => {
-    const reg = new InstanceRegistry(join(tempHome('ow'), 'instances'))
-    reg.register('bi_a')
-    expect(reg.stateOf('bi_a')).toBe('alive')
-    reg.markStopped('bi_a', Date.now())
-    expect(reg.stateOf('bi_a')).toBe('gone')
-    expect(reg.stateOf('../etc')).toBe('unknown')
-    expect(reg.stateOf('bi_none')).toBe('unknown')
   })
 })

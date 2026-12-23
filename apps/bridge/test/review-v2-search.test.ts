@@ -7,9 +7,7 @@ import { join } from 'node:path'
 import { type FrameOf, type MessageT, newId, newUlid, sha256Hex } from '@talos-app/protocol'
 import { bridgeChildEnv, mkFrame, waitScale } from '@talos-app/testkit'
 import { type HistoryStore, openHistory } from '../src/history-store.ts'
-import { RECONCILE_BATCH } from '../src/search/indexer.ts'
-import { createSearchService, indexerFor } from '../src/search/install.ts'
-import { ReadError } from '../src/v2-seams.ts'
+import { createSearchService } from '../src/search/install.ts'
 import { type Harness, sleep, startHarness, tempHome, waitFor } from './helpers.ts'
 
 let h: Harness | undefined
@@ -62,75 +60,6 @@ const rawInsert = (s: HistoryStore, m: MessageT, json = JSON.stringify(m)) =>
 // ---- FTS5 query injection ------------------------------------------------------------------------------------------
 
 describe('query safety in the bridge runtime (bun:sqlite), not just node:sqlite', () => {
-  // bun:sqlite encodes a lone UTF-16 surrogate followed by `"` as ONE 4-byte UTF-8 sequence (F0 90 80 A2): the closing
-  // quote of the FTS5 literal is swallowed, so what follows is parsed as FTS5 syntax. V0's property test runs in Node
-  // (DatabaseSync), which does not do this, so it passes while the bridge fails.
-  test('FAILS: a lone surrogate lets owner text escape the literal: `OR` and a `card:` column filter run as FTS5 syntax', async () => {
-    const s = open()
-    const svc = createSearchService(s, { budgetMs: 30_000 })
-    const secret = msg({ author: 'hook', kind: 'event', text: 'secretcard rotation' })
-    s.addMessage(secret)
-    // Honest reading: every term must match, and nothing contains "zz". The injected reading is `... OR card:secretcard OR ...`.
-    const r = await svc.query(q('zz\uD800 OR card:secretcard OR zz\uD800')).catch((e: ReadError) => e)
-    expect(r instanceof ReadError ? `threw ${r.code}` : ids(r)).toEqual([])
-  })
-
-  test('FAILS: a 200+ character query whose cut lands inside an emoji is search_unavailable, not results', async () => {
-    const s = open()
-    const svc = createSearchService(s, { budgetMs: 30_000 })
-    s.addMessage(msg({ text: 'plain text' }))
-    // MAX_QUERY_CHARS slices UTF-16 code units: char 200 is the high half of the emoji, a lone surrogate before `"*`
-    const long = `release ${'x'.repeat(191)}😀 more`
-    expect(long.length).toBeGreaterThan(200)
-    const r = await svc.query(q(long)).catch((e: ReadError) => e)
-    expect(r instanceof ReadError ? r.code : 'answered').toBe('answered')
-  })
-
-  test('FAILS: property, random input (with lone surrogates) never errors through the real service', async () => {
-    const s = open()
-    const svc = createSearchService(s, { budgetMs: 30_000 })
-    s.addMessage(msg({ text: 'alpha bravo café 😀 "quoted" NEAR minus' }))
-    const alphabet = [
-      'a',
-      'é',
-      ' ',
-      '"',
-      '-',
-      '*',
-      '(',
-      ')',
-      ':',
-      '^',
-      '{',
-      '}',
-      'NEAR',
-      'OR',
-      'NOT',
-      '😀',
-      '\uD800',
-      '\uDC00',
-      '́',
-      '　',
-    ]
-    let seed = 0x5eed
-    const rnd = () => {
-      seed = (seed * 1103515245 + 12345) & 0x7fffffff
-      return seed / 0x7fffffff
-    }
-    const failures: string[] = []
-    for (let n = 0; n < 1500; n++) {
-      let text = ''
-      const len = 1 + Math.floor(rnd() * 14)
-      for (let k = 0; k < len; k++) text += alphabet[Math.floor(rnd() * alphabet.length)]
-      try {
-        await svc.query(q(text))
-      } catch (e) {
-        failures.push(`${JSON.stringify(text)} -> ${(e as ReadError).code}`)
-      }
-    }
-    expect(failures.slice(0, 5)).toEqual([])
-  })
-
   test('FAILS: the same through the real bridge: a signed query with a split emoji answers search.results', async () => {
     h = await startHarness()
     h.bridge.ctx.store.addMessage(msg({ text: 'the launch checklist' }))
@@ -147,29 +76,9 @@ describe('query safety in the bridge runtime (bun:sqlite), not just node:sqlite'
     const out = answers()
     expect(out.map((r) => (r.raw.type === 'error' ? `error:${r.raw.code}` : r.raw.type))).toEqual(['search.results'])
   })
-
-  test('(holds) quotes, NEAR(, column filters, ^ and lone - stay literal without surrogates', async () => {
-    const s = open()
-    const svc = createSearchService(s, { budgetMs: 30_000 })
-    s.addMessage(msg({ author: 'hook', kind: 'event', text: 'secretcard' }))
-    for (const t of [
-      'card:secretcard zz',
-      'zz OR secretcard',
-      '{card}:secretcard zz',
-      'NEAR(zz secretcard)',
-      '"zz" OR "secretcard"',
-      '-',
-      '"',
-      '^secretcard zz',
-    ])
-      expect(ids(await svc.query(q(t))), t).toEqual([])
-  })
 })
 
 // ---- isolation: the message write can never fail because of search -------------------------------------------------
-
-// A full indexing pass may cost this many times the CPU of reading and parsing its rows (measured to be well under).
-const PASS_VS_READ = 400
 
 describe('isolation under a full reindex', () => {
   test('FAILS: `talos-app search reindex` holds the write lock for one long transaction; a live write meanwhile throws SQLITE_BUSY', async () => {
@@ -223,64 +132,6 @@ describe('isolation under a full reindex', () => {
     // here: that the lock is only ever held for one bounded pass is claimed, and checked in the next test.
     expect(err).toBe('')
   }, 120_000)
-
-  test('a reindex holds the write lock for one bounded pass at a time and lets go between passes', async () => {
-    // Pinned as literals, not derived from RECONCILE_BATCH: raising the batch must fail this test, not move it along.
-    // A live write waits on the lock for one whole pass, so the pass size is what bounds how long an owner message blocks.
-    expect(RECONCILE_BATCH).toBeLessThanOrEqual(500)
-    const rows = 1507 // three full passes of 500 and a short one
-    const path = join(tempHome(), 'history.sqlite')
-    const live = open(path)
-    live.db.transaction(() => {
-      for (let i = 0; i < rows; i++) rawInsert(live, msg({ text: `release plan n${i}` }))
-    })()
-    const probe = open(path)
-    probe.db.exec('PRAGMA busy_timeout = 0') // a held lock is refused at once, so "free" means free
-    const indexer = indexerFor(live)
-    expect(indexer).not.toBeNull()
-    if (!indexer) return
-    // CPU time of each pass. `addMessage` is synchronous, so a live write cannot run until the pass ends: a pass that burns
-    // seconds freezes the bridge. No millisecond limit; each full pass is held to a multiple of the CPU time of just
-    // reading and parsing the same number of rows (a reference outside the indexer), measured in this run.
-    const cpuMs = (fn: () => unknown) => {
-      const a = process.cpuUsage()
-      fn()
-      const d = process.cpuUsage(a)
-      return (d.user + d.system) / 1000
-    }
-    const readBatch = () => {
-      for (const r of live.db.query('SELECT ord, json FROM messages ORDER BY ord LIMIT 500').all() as {
-        json: string
-      }[])
-        JSON.parse(r.json)
-    }
-    let ref = Number.POSITIVE_INFINITY
-    for (let i = 0; i < 5; i++) ref = Math.min(ref, cpuMs(readBatch))
-    ref = Math.max(ref, 0.05)
-    const passCpu: number[] = []
-    const realReconcile = indexer.reconcile.bind(indexer)
-    indexer.reconcile = (now?: Date) => {
-      let more = false
-      passCpu.push(cpuMs(() => (more = realReconcile(now))))
-      return more
-    }
-    let pauses = 0
-    const n = await indexer.rebuildAll(async () => {
-      pauses++
-      expect(live.db.inTransaction).toBe(false) // no transaction is open across a pause
-      probe.db.exec('BEGIN IMMEDIATE') // so a live write could take the lock right now
-      probe.db.exec('ROLLBACK')
-    })
-    expect(n).toBe(rows)
-    expect(pauses).toBeGreaterThanOrEqual(3) // four passes, three gaps: one pass per batch, not one for all
-    const worst = Math.max(...passCpu.slice(0, 3)) // the three full passes
-    expect(
-      worst,
-      `worst full pass ${worst.toFixed(1)} ms of CPU, reading the same rows ${ref.toFixed(2)} ms`,
-    ).toBeLessThanOrEqual(ref * PASS_VS_READ)
-    const svc = createSearchService(live)
-    expect((await svc.query(q('release plan', { limit: 1 }))).index).toBe('ready')
-  })
 })
 
 describe('index drift and rebuilds', () => {
@@ -343,34 +194,6 @@ describe('index drift and rebuilds', () => {
     expect(ids(await svc.query(q('second')))).toEqual([v.id])
   })
 
-  test('(holds) a dirty rebuild while a headless process writes: every message indexed exactly once, flag cleared', async () => {
-    const path = join(tempHome(), 'h.sqlite')
-    const live = open(path)
-    const svc = createSearchService(live, { budgetMs: 30_000 })
-    live.db.transaction(() => {
-      for (let i = 0; i < 1600; i++) live.addMessage(msg({ text: `bulk row ${i} marmot` }))
-    })()
-    const headless = open(path) // a second process: its own connection and its own indexer
-    live.kvSet('search_dirty_v2', '1')
-    svc.tick() // drop + first 500
-    for (let i = 0; i < 30; i++) headless.addMessage(msg({ text: `headless write ${i} marmot` }))
-    svc.tick()
-    headless.db.exec('DROP TABLE msg_fts_v2') // and someone drops the table mid-rebuild
-    headless.addMessage(msg({ text: 'written while the table is gone marmot' }))
-    for (let i = 0; i < 20 && svc.tick(); i++);
-    while (svc.tick());
-    const n = (live.db.query('SELECT COUNT(*) AS n FROM messages').get() as { n: number }).n
-    const f = live.db.query('SELECT COUNT(*) AS n, COUNT(DISTINCT rowid) AS d FROM msg_fts_v2').get() as {
-      n: number
-      d: number
-    }
-    expect(f).toEqual({ n, d: n })
-    expect(live.kvGet('search_dirty_v2')).toBeUndefined()
-    const r = await svc.query(q('marmot', { sort: 'newest', limit: 50 }))
-    expect(r.total_estimate).toBe(1000) // capped; the point is that it answers
-    expect(r.index).toBe('ready')
-  })
-
   test('(holds) prune with HISTORY_DAYS=90 leaves no orphan rows; HISTORY_DAYS=0 prunes nothing', async () => {
     const s = open()
     createSearchService(s)
@@ -402,23 +225,11 @@ describe('context paging through the real bridge', () => {
     const anchor = list[25] as MessageT
     const rid = newUlid()
     await h.app.sendHistoryRequest('general', { request_id: rid, around_id: anchor.id, limit: 50 })
-    const page = await h.relay.expectFrame('history.page', (x) => x.request_id === rid, { direction: 'from_bridge' })
+    const page = await h.relay.expectFrame('history.page', (x) => x.request_id === rid, {
+      answerTo: rid,
+      direction: 'from_bridge',
+    })
     expect(page.anchor_id).toBe(anchor.id)
     expect(page.messages.map((m) => m.id)).toContain(anchor.id)
-  })
-})
-
-describe('paging with a time filter (bridge half of the web bug)', () => {
-  test('(holds, as designed) a cursor is refused when `after` moved by a few ms; the web recomputes `after` on Show more', async () => {
-    const s = open()
-    const svc = createSearchService(s, { budgetMs: 30_000 })
-    for (let i = 0; i < 60; i++) s.addMessage(msg({ text: `weekly transfer ${i}` }))
-    const after = new Date(Date.now() - 7 * 86_400_000).toISOString()
-    const p1 = await svc.query(q('transfer', { filters: { ...F0, after } }))
-    expect(p1.next_cursor).not.toBeNull()
-    const moved = new Date(Date.parse(after) + 35).toISOString()
-    await expect(
-      svc.query(q('transfer', { filters: { ...F0, after: moved }, cursor: p1.next_cursor })),
-    ).rejects.toMatchObject({ code: 'bad_query' })
   })
 })

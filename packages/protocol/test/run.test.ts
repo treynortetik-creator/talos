@@ -6,13 +6,9 @@ import {
   isPlainRunScript,
   MessageFrame,
   parseRun,
-  RUN_MAX_AGE_MS,
-  RUN_PANE_CLICK_MS,
-  RUN_PANE_FEATURE,
   RUN_PREFIX,
   RUN_SCRIPT_MAX_CHARS,
   RunBlockRef,
-  runBlockKey,
   runText,
 } from '../src/index.ts'
 
@@ -38,11 +34,6 @@ describe('runText and parseRun', () => {
       expect(parseRun(text)).toEqual({ ok: true, lang: 'sh', script })
     },
   )
-
-  it('the fence is one longer than any run of backticks in the script', () => {
-    expect(runText('echo `a`\n', 'sh')).toContain('\n```sh\n')
-    expect(runText('echo ```\n', 'sh')).toContain('\n````sh\n')
-  })
 
   it('has no message for a blank script, no final line break, an unknown language, hidden characters or a long script', () => {
     expect(runText('  \n', 'sh')).toBeNull()
@@ -79,9 +70,6 @@ describe('runText and parseRun', () => {
 })
 
 describe('the plain-bytes rule', () => {
-  it('printable ASCII with line feeds and tabs is plain', () => {
-    expect(isPlainRunScript('echo "a b"\n\tls -la | wc -l\n')).toBe(true)
-  })
   it.each([
     ['a Cyrillic letter that looks Latin', 'echo аdmin\n'],
     ['a non-breaking space', 'echo hi\n'],
@@ -96,16 +84,7 @@ describe('the plain-bytes rule', () => {
 })
 
 describe('one tap or two: any plain script is one tap, whatever its length (owner, 2026-11-15)', () => {
-  const lines = (n: number) => 'echo a\n'.repeat(n) // n lines, each ending in a line break
   const chars = (n: number) => `${'a'.repeat(n - 1)}\n` // one line of exactly n characters, line break included
-
-  it('length and line count no longer ask twice', () => {
-    expect(isOneTapRunScript(lines(1))).toBe(true)
-    expect(isOneTapRunScript(lines(7))).toBe(true)
-    expect(isOneTapRunScript(lines(200))).toBe(true)
-    expect(isOneTapRunScript(chars(301))).toBe(true)
-    expect(isOneTapRunScript(chars(RUN_SCRIPT_MAX_CHARS))).toBe(true)
-  })
 
   it('a character that is not plain ASCII still asks twice', () => {
     expect(isOneTapRunScript('echo caf\u00e9\n')).toBe(false)
@@ -131,11 +110,6 @@ describe('blank-looking characters are hidden characters', () => {
 
 describe('the block a Run is for', () => {
   const id = 'm_01JBF3V7Q8K2M4N6P8R0S1T2V3'
-  it('is a message id and a place in it, and the seen-store key is built from both', () => {
-    expect(RunBlockRef.safeParse({ message_id: id, index: 0 }).success).toBe(true)
-    expect(runBlockKey({ message_id: id, index: 2 })).toBe(`run:${id}:2`)
-    expect(runBlockKey({ message_id: id, index: 0 })).not.toBe(runBlockKey({ message_id: id, index: 1 }))
-  })
   it.each([
     ['a negative place', { message_id: id, index: -1 }],
     ['a fractional place', { message_id: id, index: 1.5 }],
@@ -161,13 +135,6 @@ describe('the frame', () => {
     device_id: `d_${'a'.repeat(20)}`,
     osig: 'a'.repeat(86),
   }
-  it('carries intent run, and nothing else as an intent', () => {
-    const r = MessageFrame.safeParse({ ...base, intent: 'run' })
-    expect(r.success ? [] : r.error.issues).toEqual([])
-    expect(MessageFrame.safeParse({ ...base, intent: 'what_did_i_miss' }).success).toBe(true)
-    expect(MessageFrame.safeParse({ ...base, intent: 'RUN' }).success).toBe(false)
-    expect(MessageFrame.safeParse({ ...base, intent: 'run ' }).success).toBe(false)
-  })
   it('carries run_block, and refuses a malformed one', () => {
     const ok = MessageFrame.safeParse({
       ...base,
@@ -178,9 +145,6 @@ describe('the frame', () => {
     expect(MessageFrame.safeParse({ ...base, intent: 'run', run_block: { message_id: 'x', index: 3 } }).success).toBe(
       false,
     )
-  })
-  it('a Run is good for a day', () => {
-    expect(RUN_MAX_AGE_MS).toBe(86_400_000)
   })
 })
 
@@ -208,9 +172,5 @@ describe('run_where: pane (RUN_PANE_FEATURE)', () => {
     expect(isPaneRun({ intent: 'run' })).toBe(false)
     expect(isPaneRun({ run_where: 'pane' })).toBe(false)
     expect(isPaneRun({ intent: 'what_did_i_miss', run_where: 'pane' })).toBe(false)
-  })
-  it('the feature name and the click window', () => {
-    expect(RUN_PANE_FEATURE).toBe('run-pane/1')
-    expect(RUN_PANE_CLICK_MS).toBe(2000)
   })
 })

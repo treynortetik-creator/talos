@@ -1,6 +1,7 @@
 // RSS poller: conditional GET (ETag / Last-Modified), first poll marks everything seen (spec 7.5).
 import { isBlockedHost, isBlockedHostname, normalizeHost } from '@talos-app/protocol'
 import Parser from 'rss-parser'
+import { sha256Hex } from '../standard-webhooks.ts'
 import type { PollContext, PollResult, RawDelivery } from '../types.ts'
 import { itemKey, type RssItem } from './normalize.ts'
 import { assertPublicAddresses, guardedFetch } from './ssrf.ts'
@@ -11,7 +12,17 @@ const MAX_DELIVERIES = 200
 const MAX_SEEN = 1000
 const EVERY_S = 1800
 
-type Cursor = { version?: 2; etag?: string; lastModified?: string; seen: string[] }
+/** Characters kept of a key's SHA-256 in `Cursor.older`: 48 bits, so a chance match is out of reach for any 2 MB feed. */
+const MARK_CHARS = 12
+
+/**
+ * `seen`: the keys of known items, at most MAX_SEEN. `older`: the feed's other known items, as one string of fixed-width marks.
+ * Nothing known may be dropped while the feed still lists it: it would come back as a new post.
+ */
+type Cursor = { version?: 2; etag?: string; lastModified?: string; seen: string[]; older?: string }
+type Entry = { key: string; item: RssItem }
+
+const mark = (key: string) => sha256Hex(key).slice(0, MARK_CHARS)
 
 /** The relay fetches a URL the owner typed. Refuse loopback, private and metadata hosts (literal IPs and obvious names). */
 export function assertPublicFeedUrl(raw: string): URL {
@@ -84,6 +95,36 @@ async function readCapped(res: Response): Promise<string> {
   return new TextDecoder().decode(Buffer.concat(chunks))
 }
 
+/**
+ * Each item once, newest first by date. An item without a date stays next to its neighbour in the feed; a feed with no dates
+ * at all keeps its own order (newest first by custom). Only the sending order depends on this, never what counts as new.
+ */
+function newestFirst(items: RssItem[]): Entry[] {
+  const byKey = new Map<string, Entry>()
+  for (const item of items) {
+    const key = itemKey(item)
+    if (!byKey.has(key)) byKey.set(key, { key, item })
+  }
+  const entries = [...byKey.values()]
+  let at = Date.parse(entries.find((e) => e.item.isoDate)?.item.isoDate ?? '') || 0
+  const dated = entries.map((entry) => {
+    if (entry.item.isoDate) at = Date.parse(entry.item.isoDate)
+    return { entry, at }
+  })
+  return dated.sort((a, b) => b.at - a.at).map((d) => d.entry)
+}
+
+function unseen(entries: Entry[], prev: Cursor): Entry[] {
+  const seen = new Set(prev.seen)
+  const older = new Set<string>()
+  for (let i = 0; i < (prev.older?.length ?? 0); i += MARK_CHARS) older.add(prev.older?.slice(i, i + MARK_CHARS) ?? '')
+  return entries.filter(({ key, item }) => {
+    if (seen.has(key) || (older.size > 0 && older.has(mark(key)))) return false
+    // Old cursors stored only the first 250 characters. Recognize that baseline once.
+    return prev.version === 2 || !item.guid || !seen.has(`rss:${item.guid.slice(0, 250)}`)
+  })
+}
+
 export async function pollRss(ctx: PollContext): Promise<PollResult> {
   const feedUrl = ctx.extra.feed_url
   if (!feedUrl) throw new Error('no feed address set')
@@ -103,32 +144,24 @@ export async function pollRss(ctx: PollContext): Promise<PollResult> {
     ...((i.creator ?? i.author) ? { author: i.creator ?? i.author } : {}),
     ...(feed.title ? { feed: feed.title } : {}),
   }))
-  const seen = new Set(prev?.seen ?? [])
-  const current = new Set<string>()
-  const fresh: RssItem[] = []
-  let pending = false
-  for (const item of items) {
-    const key = itemKey(item)
-    if (current.has(key)) continue
-    // Old cursors stored only the first 250 characters. Recognize that baseline once.
-    const legacyMatch = prev?.version !== 2 && item.guid && seen.has(`rss:${item.guid.slice(0, 250)}`)
-    if (prev && !seen.has(key) && !legacyMatch) {
-      if (fresh.length === MAX_DELIVERIES) {
-        pending = true
-        continue
-      }
-      fresh.push(item)
-    }
-    current.add(key)
-  }
+  const entries = newestFirst(items)
+  const fresh = prev ? unseen(entries, prev) : []
+  // The oldest go out first; the rest stay unknown and wait for the next poll.
+  const batch = fresh.slice(-MAX_DELIVERIES)
+  const held = new Set(fresh.slice(0, -MAX_DELIVERIES))
+  const pending = held.size > 0
+  const known = entries.filter((e) => !held.has(e)).map((e) => e.key)
   // Keep the entire current baseline, plus recent history when space permits.
-  for (const key of seen) {
-    if (current.size >= MAX_SEEN) break
-    current.add(key)
+  const seen = new Set(known.slice(0, MAX_SEEN))
+  for (const key of prev?.seen ?? []) {
+    if (seen.size >= MAX_SEEN) break
+    seen.add(key)
   }
+  const older = known.slice(MAX_SEEN).map(mark).join('')
   const cursor: Cursor = {
     version: 2,
-    seen: [...current],
+    seen: [...seen],
+    ...(older ? { older } : {}),
     // Fetch the full feed again if the delivery limit left unseen items behind.
     ...(!pending && res.headers.get('etag') ? { etag: res.headers.get('etag') as string } : {}),
     ...(!pending && res.headers.get('last-modified')
@@ -136,11 +169,11 @@ export async function pollRss(ctx: PollContext): Promise<PollResult> {
       : {}),
   }
   const enc = new TextEncoder()
-  const deliveries: RawDelivery[] = fresh.reverse().map((i) => ({
+  const deliveries: RawDelivery[] = batch.reverse().map(({ item: i }) => ({
     headers: { 'x-talos-poll': 'rss' },
     rawBody: enc.encode(JSON.stringify(i)),
     json: i,
     receivedAt: ctx.now,
   }))
-  return { deliveries, cursor: JSON.stringify(cursor), nextInS: EVERY_S }
+  return { deliveries, cursor: JSON.stringify(cursor), nextInS: EVERY_S, ...(pending ? { truncated: true } : {}) }
 }

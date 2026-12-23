@@ -3,7 +3,7 @@
 // worker-slots.ts waitTurn -> turnCut); the SDK runner must say it too.
 import { afterEach, expect, it } from 'bun:test'
 import { WORKER_TIMING } from '@talos-app/protocol'
-import { flush, rig } from './rig.ts'
+import { flush, rig } from '../sdk-thread/rig.ts'
 
 const rigs: Array<() => void> = []
 afterEach(() => {
@@ -40,6 +40,8 @@ it.each(['cap', 'owner'] as const)(
     expect(r.sdk.children[0]?.closed).toBe(true)
     expect(r.runner.stateOf('trip')).toBe('parked')
     // ...and the owner is told why their agent stopped mid-work
-    expect(r.posts.map(([, t]) => t)).toEqual([expect.stringMatching(/cut|stopped|time limit/i)])
+    expect(r.posts.map(([, t]) => t)).toEqual([
+      expect.stringMatching(/had to stop, and the turn ran past its time limit, so Talos cut it\.$/),
+    ])
   },
 )

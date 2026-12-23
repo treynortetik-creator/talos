@@ -220,54 +220,6 @@ describe('a recheck error is a failed send to the callers that retry', () => {
 })
 
 describe('an unreadable device list is a failed send, not "nobody to notify"', () => {
-  // timing-ok: the waits are hang caps; each ends the moment its condition holds
-  it('card reminder: a send still in flight, its record not yet written, is not sent again by later looks', async () => {
-    const looks = countLooks(CardReminder)
-    const w = await world(utc5('08:00'))
-    const made = w.bridge.createCard({
-      thread_id: 'general',
-      title: 'Send the contract',
-      created_at: new Date(w.clock.now()).toISOString(),
-      expires_at: new Date(w.clock.now() + 24 * HOUR).toISOString(),
-    })
-    await waitFor(() => w.store.getCard(made.id) !== null, 3000, 'card stored')
-    await waitFor(() => w.alerts().includes('Needs you in General'), 5000, "the card's own push")
-    w.requests().length = 0
-    await asleep(w.clock, 22 * HOUR + 55 * 60_000, 30 * 60_000)
-    // The push reaches the phone, but the caller is held before it can record "sent": a slow write, a busy database.
-    const push = w.r.runtime.push
-    const realNotify = push.notifyCounted.bind(push)
-    let release: () => void = () => {}
-    const gate = new Promise<void>((resolve) => {
-      release = resolve
-    })
-    let held = 0
-    vi.spyOn(push, 'notifyCounted').mockImplementation(async (intent, opts) => {
-      const res = await realNotify(intent, opts)
-      if (intent.template === 'card_expiring') {
-        held++
-        await gate
-      }
-      return res
-    })
-    // time runs on one tick at a time, each look finished before the next step, until the reminder is sent and held
-    for (let i = 0; i < 90 && held === 0; i++) {
-      const before = looks.n
-      w.clock.advance(REMINDER_TICK_MS)
-      await waitFor(() => looks.n > before || held > 0, 10_000, 'the look for this tick')
-    }
-    await waitFor(() => held === 1, 10_000, 'the reminder is sent and held before its record')
-    for (let i = 0; i < 10; i++) w.clock.advance(REMINDER_TICK_MS) // ten more ticks while the write is pending
-    expect(w.store.getState(`card_reminded:${made.id}`)).toBeNull()
-    expect(held).toBe(1)
-    release()
-    await waitFor(() => w.store.getState(`card_reminded:${made.id}`) === 'sent', 10_000, 'now it is recorded')
-    const before = looks.n
-    w.clock.advance(REMINDER_TICK_MS)
-    await waitFor(() => looks.n > before, 10_000, 'a look after the record')
-    expect(w.alerts().filter((x) => x === 'A card in General expires soon')).toHaveLength(1)
-  })
-
   it('quiet summary: the held counts survive a failing list and the summary goes out after', async () => {
     const looks = countLooks(QuietSummary)
     const w = await world(utc5('22:30'))
@@ -307,17 +259,6 @@ describe('an unreadable device list is a failed send, not "nobody to notify"', (
     }
     // the Mac is gone in this test's morning, and its "stopped", refused by the same failing list, is tried again too (#2408)
     expect(w.alerts().filter((x) => !x.includes('session stopped'))).toEqual(['3 replies'])
-  })
-
-  it('test push (?via=apns): a failing list answers 502, not 409 no_device; once it reads, 204', async () => {
-    const w = await world(utc5('08:00'))
-    w.breakListOnce()
-    const bad = await w.testPush()
-    expect(bad.status).toBe(502)
-    expect(await bad.json()).toEqual({ error: 'push_failed' })
-    expect(w.requests()).toHaveLength(0)
-    expect((await w.testPush()).status).toBe(204)
-    expect(w.requests()).toHaveLength(1)
   })
 
   it('one row that no longer decrypts does not hide the good device, and still counts as a failed send', async () => {

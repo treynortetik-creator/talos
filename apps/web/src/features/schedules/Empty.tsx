@@ -5,6 +5,7 @@ import { useTalosClient } from '../../lib/client.ts'
 import { placeWords, useHost } from '../../lib/hostWords.ts'
 import { Button } from '../../ui/index.ts'
 import { Mascot, type MascotState } from '../../ui/Mascot.tsx'
+import { ShowDetails } from '../../ui/ShowDetails.tsx'
 import { COPY, fill } from './constants.ts'
 import type { EmptyKind } from './logic.ts'
 import { Ticks } from './shared.tsx'
@@ -71,11 +72,16 @@ export function EmptyState({
     case 'off':
       title = COPY.turnedOff
       body = (
-        <p className="text-sm text-text-2">
-          <Ticks
-            text={placeWords('Remove that setting on your Mac and restart your agent to turn them back on.', host)}
-          />
-        </p>
+        <div className="text-sm text-text-2">
+          <p>
+            <Ticks
+              text={`${placeWords('Remove that setting on your Mac and restart', host)} ${agent} to turn them back on.`}
+            />
+          </p>
+          <ShowDetails>
+            <code>TALOS_APP_SCHEDULER=off</code>
+          </ShowDetails>
+        </div>
       )
       break
     case 'no_jobs':

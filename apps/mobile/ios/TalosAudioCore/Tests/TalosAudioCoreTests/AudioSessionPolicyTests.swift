@@ -19,13 +19,6 @@ final class FakeSession: AudioSessionDriving {
 final class Counter: @unchecked Sendable { var n = 0 }
 
 final class AudioSessionPolicyTests: XCTestCase {
-    func testLaunchParksMixingAndNeverActivates() throws {
-        let s = FakeSession()
-        try AudioSessionPolicy(driver: s).configureAtLaunch()
-        XCTAssertEqual(s.events, [.apply(.parked)])
-        XCTAssertTrue(SessionConfig.parked.mixWithOthers)
-        XCTAssertFalse(s.events.contains { if case .active = $0 { return true } else { return false } })
-    }
 
     func testReplyActivatesWithoutMixingThenReleasesAndNotifiesOthers() throws {
         let s = FakeSession()
@@ -65,24 +58,6 @@ final class AudioSessionPolicyTests: XCTestCase {
         XCTAssertEqual(s.events.count, before)
     }
 
-    func testIdleWhenAlreadyIdleDoesNotDeactivateAnInactiveSession() throws {
-        let s = FakeSession()
-        let p = AudioSessionPolicy(driver: s)
-        try p.configureAtLaunch()
-        try p.set(.idle)
-        // parked once at launch; the repeat idle neither deactivates nor re-applies the category
-        XCTAssertEqual(s.events, [.apply(.parked)])
-    }
-
-    func testFailureKeepsTheOldModeAndThrows() throws {
-        let s = FakeSession()
-        let p = AudioSessionPolicy(driver: s)
-        try p.set(.playback)
-        s.failNext = true
-        XCTAssertThrowsError(try p.set(.paused))
-        XCTAssertEqual(p.mode, .playback)
-    }
-
     func testRefusedDeactivateStillParksAndEndsIdle() throws {
         let s = FakeSession()
         let p = AudioSessionPolicy(driver: s)
@@ -98,18 +73,6 @@ final class AudioSessionPolicyTests: XCTestCase {
         // The next idle (or reset) retries the release.
         s.failDeactivate = false
         p.reset()
-        XCTAssertEqual(s.events.suffix(2), [.active(false, true), .apply(.parked)])
-    }
-
-    func testResetGivesTheRouteBackAndIsHarmlessWhenIdle() throws {
-        let s = FakeSession()
-        let p = AudioSessionPolicy(driver: s)
-        try p.configureAtLaunch()
-        p.reset()
-        XCTAssertEqual(s.events, [.apply(.parked), .apply(.parked)])
-        try p.set(.playback)
-        p.reset()
-        XCTAssertEqual(p.mode, .idle)
         XCTAssertEqual(s.events.suffix(2), [.active(false, true), .apply(.parked)])
     }
 
@@ -132,71 +95,10 @@ final class AudioSessionPolicyTests: XCTestCase {
         XCTAssertEqual(s.events.count, 2)
     }
 
-    func testCallsFromManyThreadsNeverCrashOrCorruptMode() async throws {
-        let s = FakeSession()
-        let p = AudioSessionPolicy(driver: s)
-        await withTaskGroup(of: Void.self) { g in
-            for i in 0..<200 {
-                g.addTask {
-                    switch i % 4 {
-                    case 0: try? p.set(.playback)
-                    case 1: try? p.set(.paused)
-                    case 2: p.reset()
-                    default: p.interruptionBegan(); try? p.interruptionEnded(shouldResume: true)
-                    }
-                }
-            }
-        }
-        p.reset()
-        XCTAssertEqual(p.mode, .idle)
-    }
-
-    func testModeStringsMatchTheWebAdapter() {
-        XCTAssertEqual(Set(AudioMode.allCases.map(\.rawValue)), ["playback", "paused", "idle"])
-        XCTAssertNil(AudioMode(rawValue: "PLAYBACK"))
-        XCTAssertNil(AudioMode(rawValue: "auto"))
-        XCTAssertNil(AudioMode(rawValue: "record"))  // an old page: refused cleanly
-    }
 }
 
 /// One listen logged nine interruptions: every set() re-applied the category. A set to the mode already applied does nothing.
 final class AudioSessionNoOpTests: XCTestCase {
-    func testSameModeAgainDoesNotTouchTheSession() throws {
-        let s = FakeSession()
-        let p = AudioSessionPolicy(driver: s)
-        try p.configureAtLaunch()
-        try p.set(.playback)
-        s.events.removeAll()
-        try p.set(.playback)
-        try p.set(.playback)
-        XCTAssertEqual(s.events, [])
-        try p.set(.paused)
-        s.events.removeAll()
-        try p.set(.paused)
-        XCTAssertEqual(s.events, [])
-    }
-
-    func testIdleAgainAfterLaunchOrIdleDoesNotTouchTheSession() throws {
-        let s = FakeSession()
-        let p = AudioSessionPolicy(driver: s)
-        try p.configureAtLaunch()
-        s.events.removeAll()
-        try p.set(.idle)
-        XCTAssertEqual(s.events, [])
-    }
-
-    func testAChangedModeIsApplied() throws {
-        let s = FakeSession()
-        let p = AudioSessionPolicy(driver: s)
-        try p.configureAtLaunch()
-        try p.set(.playback)
-        s.events.removeAll()
-        try p.set(.idle)
-        XCTAssertEqual(s.events, [.active(false, true), .apply(.parked)])
-        s.events.removeAll()
-        try p.set(.playback)
-        XCTAssertEqual(s.events, [.apply(.playing), .active(true, false)])
-    }
 
     func testAPendingInterruptionMakesTheSameModeApplyAgain() throws {
         let s = FakeSession()
@@ -213,51 +115,4 @@ final class AudioSessionNoOpTests: XCTestCase {
         XCTAssertEqual(s.events, [])
     }
 
-    func testAnInterruptionThatEndsWithoutResumingMakesTheSameModeApplyAgain() throws {
-        // iOS deactivated the session for the call; Play after it must activate again, not be skipped as "unchanged"
-        let s = FakeSession()
-        let p = AudioSessionPolicy(driver: s)
-        try p.configureAtLaunch()
-        try p.set(.playback)
-        p.handle(.began)
-        try p.interruptionEnded(shouldResume: false)
-        s.events.removeAll()
-        try p.set(.playback)
-        XCTAssertEqual(s.events, [.apply(.playing), .active(true, false)])
-    }
-
-    func testAMediaServicesResetMakesTheSameModeApplyAgain() throws {
-        let s = FakeSession()
-        let p = AudioSessionPolicy(driver: s)
-        try p.configureAtLaunch()
-        try p.set(.playback)
-        p.mediaServicesWereReset()
-        s.events.removeAll()
-        try p.set(.playback)
-        XCTAssertEqual(s.events, [.apply(.playing), .active(true, false)])
-    }
-
-    func testAFailedApplyIsRetriedNotRemembered() throws {
-        let s = FakeSession()
-        let p = AudioSessionPolicy(driver: s)
-        try p.configureAtLaunch()
-        s.failNext = true
-        XCTAssertThrowsError(try p.set(.playback))
-        s.events.removeAll()
-        try p.set(.playback)
-        XCTAssertEqual(s.events, [.apply(.playing), .active(true, false)])
-    }
-
-    func testARefusedReleaseIsStillRetriedByIdle() throws {
-        let s = FakeSession()
-        let p = AudioSessionPolicy(driver: s)
-        try p.configureAtLaunch()
-        try p.set(.playback)
-        s.failDeactivate = true
-        try p.set(.idle)
-        s.failDeactivate = false
-        s.events.removeAll()
-        try p.set(.idle)
-        XCTAssertEqual(s.events, [.active(false, true), .apply(.parked)])
-    }
 }

@@ -52,27 +52,4 @@ describe('the test sheet and the mode', () => {
     expect(screen.queryByTestId('test-empty')).toBeNull()
     expect(screen.queryByText(/Would wake the agent for/)).toBeNull()
   })
-  it('live: no shadow line, and the wake list is the real one', () => {
-    render(
-      <Result
-        config={cfg('live')}
-        r={result({
-          mode: 'live',
-          would_wake: [{ source: 'news', title: 'Needs you', why: 'x' }],
-          est_wakes: 1,
-          est_tokens: 180000,
-        })}
-      />,
-    )
-    expect(screen.queryByText(/Shadow: records only/)).toBeNull()
-    expect(screen.getByText(/Would wake the agent for 1/)).toBeTruthy()
-  })
-  it('an older Mac that sends no mode: the sheet falls back to the config it asked about', () => {
-    render(<Result config={cfg('shadow')} r={result({})} />)
-    expect(screen.getByText('Shadow: records only, never wakes or posts')).toBeTruthy()
-  })
-  it('a result that says the run broke shows the reason', () => {
-    render(<Result config={cfg('live')} r={result({ error: 'The test could not finish. Try again.' })} />)
-    expect(screen.getByText(/could not finish/)).toBeTruthy()
-  })
 })

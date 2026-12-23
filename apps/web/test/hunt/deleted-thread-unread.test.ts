@@ -85,6 +85,7 @@ it('an older config replayed by catch-up does not take away a listed thread`s un
   const relay = { seq: ++seq, received_at: AT }
   const past = { ...mkFrame('config.sync', configFrame(cfg.threads, ['old'])), relay }
   ws.deliver('catchup.batch', { from_seq: seq, to_seq: seq, frames: [past], more: false })
-  expect(st().config?.deleted_threads).toEqual(['old']) // the replay did reach the store
+  expect(st().lastSeq).toBe(seq) // the replay was taken
+  expect(st().config?.deleted_threads).toEqual([]) // and `ready`'s newer config stays
   expect(st().unread).toEqual({ old: 2 })
 })

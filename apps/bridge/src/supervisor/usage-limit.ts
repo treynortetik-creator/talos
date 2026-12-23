@@ -451,9 +451,10 @@ export const usageLimitThreadLine = (
     // the Windows PC opens the pane from the tray (Titan's "Open a thread's session..."), where Linux attaches
     windows
       ? "this thread's pane (on the PC: the Talos icon by the clock, Open a thread's session..., this thread)"
-      : `this thread's pane (${attach})`,
+      : "this thread's pane",
     autoContinue,
-  )
+    // the command comes last, on its own line
+  ) + (windows ? '' : `\nOpen that pane with this command:\n${attach}`)
 
 /**
  * One line per appearance of the screen, at most one an hour per session (the Mac's UsageLimitWatch). An appearance ends only when

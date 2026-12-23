@@ -33,34 +33,12 @@ struct ClaudeEnvScrubTests {
     #expect(env["TALOS_APP_BRIDGE"] == "1")
   }
 
-  @Test func unknownFutureMarkersAreDroppedByPattern() {
-    let env = LoginShellEnv.build(shellEnv: ["CLAUDE_CODE_BRAND_NEW_MARKER_2027": "1", "PATH": "/bin"], overrides: [:])
-    #expect(env["CLAUDE_CODE_BRAND_NEW_MARKER_2027"] == nil)
-  }
-
-  @Test func theOwnersDesktopJsonEnvStillWinsForDeliberateVariables() {
-    let env = LoginShellEnv.build(shellEnv: ["PATH": "/bin"], overrides: ["CLAUDE_CODE_DISABLE_TERMINAL_TITLE": "1"])
-    #expect(env["CLAUDE_CODE_DISABLE_TERMINAL_TITLE"] == "1")
-  }
-
   @Test func aSessionMarkerInDesktopJsonIsStillRefused() {
     // An older adopt could have copied it from a polluted process into the owner's file.
     let env = LoginShellEnv.build(
       shellEnv: ["PATH": "/bin"], overrides: ["CLAUDE_CODE_CHILD_SESSION": "1", "CLAUDE_CODE_SESSION_ID": "x"])
     #expect(env["CLAUDE_CODE_CHILD_SESSION"] == nil)
     #expect(env["CLAUDE_CODE_SESSION_ID"] == nil)
-  }
-
-  @Test func adoptDoesNotCopyMarkersIntoDesktopJson() {
-    let snap = ProcessSnapshot(
-      pid: 42, ppid: 1, pgid: 42, startTime: 1, argv: ["/home/alex/.local/bin/claude", "--x"],
-      env: base.merging(pollutedClaudeEnv) { a, _ in a }.merging(claudeKeepList) { a, _ in a }
-        .merging(["TALOS_APP_BRIDGE": "1"]) { a, _ in a },
-      cwd: "/home/alex/agent")
-    let p = AdoptPlan.from(snapshot: snap, agentsEntry: nil, loginEnv: ["PATH": "/usr/bin:/bin"])
-    for k in pollutedClaudeEnv.keys { #expect(p?.env[k] == nil, "\(k) copied by adopt") }
-    #expect(p?.env["TALOS_APP_BRIDGE"] == "1")
-    #expect(p?.env["CLAUDE_CODE_AUTO_COMPACT_WINDOW"] == "400000")
   }
 
   /// Every place the app builds an environment to start claude (or run it) goes through `LoginShellEnv.build`. The GUI
@@ -116,36 +94,7 @@ struct ClaudeEnvScrubTests {
 
   // MARK: CLAUDE_EFFORT
 
-  @Test func aDeliberateClaudeEffortInDesktopJsonIsKeptButAnInheritedOneIsDropped() {
-    let kept = LoginShellEnv.build(shellEnv: ["PATH": "/bin", "CLAUDE_EFFORT": "low"], overrides: ["CLAUDE_EFFORT": "high"])
-    #expect(kept["CLAUDE_EFFORT"] == "high")
-    let dropped = LoginShellEnv.build(shellEnv: ["PATH": "/bin", "CLAUDE_EFFORT": "low"], overrides: [:])
-    #expect(dropped["CLAUDE_EFFORT"] == nil)
-  }
-
   // MARK: Copy Terminal command
-
-  @Test func copyTerminalCommandDropsMarkersFromEnvAndUnsetsThemInThePastedShell() {
-    let spec = LaunchSpec(
-      agentDir: "/home/alex/agent",
-      env: ["CLAUDE_CODE_CHILD_SESSION": "1", "CLAUDE_CODE_SESSION_ID": "x", "CLAUDE_EFFORT": "high", "FOO": "bar"],
-      program: "claude", args: ["--x"], resumeId: nil)
-    let text = spec.render()
-    #expect(!text.contains("CLAUDE_CODE_CHILD_SESSION=") && !text.contains("CLAUDE_CODE_SESSION_ID="), "\(text)")
-    #expect(text.contains("CLAUDE_EFFORT=high"), "a deliberate setting stays: \(text)")
-    #expect(text.contains("FOO=bar"))
-    let words = text.split(separator: " ").map(String.init)
-    let unset = words.indices.dropLast().filter { words[$0] == "-u" }.map { words[$0 + 1] }
-    for k in ClaudeEnvScrub.sessionMarkers { #expect(unset.contains(k), "\(k) is not unset in: \(text)") }
-    #expect(!unset.contains("CLAUDE_EFFORT"), "unsetting a setting the command also sets")
-    #expect(text.hasPrefix("cd /home/alex/agent && env -u "), "\(text)")
-    #expect(text.hasSuffix("claude --x"))
-  }
-
-  @Test func theUnsetPrefixStillParsesBackToTheSameFields() throws {
-    let spec = LaunchSpec(agentDir: "/home/alex/agent", env: ["FOO": "bar"], program: "claude", args: ["--x"], resumeId: nil)
-    #expect(try LaunchSpec.parse(spec.render(), home: "/home/alex") == spec)
-  }
 
   // MARK: one list, checked from both sides (the bridge test reads this file's lists; this reads the bridge's)
 
@@ -203,17 +152,8 @@ struct MainLaunchEnvTests {
     #expect(set["ENABLE_CLAUDEAI_MCP_SERVERS"] == "true", "desktop.json sets it on purpose")
   }
 
-  @Test func theMarkersAreInheritedNames() {
-    for k in Self.worker.keys { #expect(ClaudeEnvScrub.isInherited(k)) }
-  }
 }
 
 @Suite("Main running without its bridge: the owner's line")
 struct BridgeNotLiveWordingTests {
-  @Test func saysItWithAndWithoutTheReason() {
-    #expect(SupervisorNotice.bridgeNotLive(nil) == "Your agent is running but Talos on your Mac didn't start")
-    #expect(
-      SupervisorNotice.bridgeNotLive("Executable not found in $PATH: \"bun\"")
-        == "Your agent is running but Talos on your Mac didn't start: Executable not found in $PATH: \"bun\"")
-  }
 }

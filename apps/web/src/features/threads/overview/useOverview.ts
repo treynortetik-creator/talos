@@ -1,12 +1,11 @@
 // The store reads behind the thread Overview page.
 import type { MessageT, ScheduleT, ThreadT } from '@talos-app/protocol'
-import { ownValue } from '@talos-app/protocol'
+import { leadThreadFor, ownValue } from '@talos-app/protocol'
 import { useMemo } from 'react'
 import { useStore } from 'zustand'
 import { useTalos } from '../../../lib/client.ts'
 import { useSchedTime } from '../../schedules/shared.tsx'
 import { useSessionController } from '../../session/store.ts'
-import { useThreadSessionView } from '../../thread-sessions/store.ts'
 import { ago, approvalWords, schedulesCount, threadJobs } from './data.ts'
 
 const NO_MESSAGES: readonly MessageT[] = []
@@ -26,18 +25,14 @@ export function useThreadJobs(id: string) {
 
 /** The header's pieces, in reading order; one that is unknown is left out. */
 export function useSummary(thread: ThreadT): string[] {
-  const view = useThreadSessionView(thread.id)
   const ctl = useSessionController()
-  const running = useStore(ctl.store, (s) => (view.dedicated ? s.threadStates[thread.id] : s.state))
+  // the thread whose agent answers this one: itself, its parent, or none (Main)
+  const lead = useTalos((s) => (s.config ? leadThreadFor(s.config, thread.id) : undefined))
+  const running = useStore(ctl.store, (s) => (lead ? s.threadStates[lead] : s.state))
   const messages = useThreadMessages(thread.id)
   const { jobs, known, t } = useThreadJobs(thread.id)
-  const configured = thread.session_opts?.model
-  const model =
-    running?.model?.display ?? running?.model?.id ?? (configured && configured !== 'inherit' ? configured : '')
   const mode = approvalWords(running?.permission_mode)
   const last = [...messages].reverse().find((m) => m.author === 'owner' || m.author === 'agent')
   const active = last ? ago(last.created_at, t.now) : ''
-  return [model, mode ?? '', known ? schedulesCount(jobs.length) : '', active ? `last active ${active}` : ''].filter(
-    Boolean,
-  )
+  return [mode ?? '', known ? schedulesCount(jobs.length) : '', active ? `last active ${active}` : ''].filter(Boolean)
 }

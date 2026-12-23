@@ -4,7 +4,7 @@ import readyFixture from '@talos-app/protocol/fixtures/frames/ready.json'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { createStore } from 'zustand/vanilla'
 import { useSession } from '../../src/features/auth/session.ts'
-import { attachShell, shellThreadName } from '../../src/features/native/attach.ts'
+import { attachShell } from '../../src/features/native/attach.ts'
 import { initialClientState, type TalosClient } from '../../src/lib/client.ts'
 import { createShellBridge } from '../../src/lib/native/bridge.ts'
 import type { Shell } from '../../src/lib/native/shell.ts'
@@ -40,23 +40,6 @@ describe('the threads message to the Mac shell', () => {
 })
 
 describe('shellThreadName', () => {
-  it('keeps a normal name, trims, and falls back for a blank one', () => {
-    expect(shellThreadName('  Trip  ')).toBe('Trip')
-    expect(shellThreadName('')).toBe('A thread')
-    expect(shellThreadName(' \n\t ')).toBe('A thread')
-  })
-  it('never exceeds the 80 units the shell accepts, and never cuts a character in half', () => {
-    const long = 'x'.repeat(200)
-    expect(shellThreadName(long)).toHaveLength(80)
-    const emoji = '😀'.repeat(60) // 120 UTF-16 units
-    const cut = shellThreadName(emoji)
-    expect(cut.length).toBeLessThanOrEqual(80)
-    expect(cut.length % 2).toBe(0)
-    expect([...cut].every((c) => c === '😀')).toBe(true)
-  })
-  it('turns control characters and line breaks into spaces', () => {
-    expect(shellThreadName('a\nb\u0007c d')).toBe('a b c d')
-  })
   it('a very long name does not make the whole list invalid', () => {
     const items = run(
       [

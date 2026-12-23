@@ -2,6 +2,7 @@
 // app gets `card.update`. Timers live in the live bridge; headless processes only write the ledger, so the live bridge
 // re-syncs its timers from the ledger on every poll.
 import { isRuleAskCard } from './action-rule-asks.ts'
+import { refuseCard, settleReplaced } from './card-replace.ts'
 import { type BridgeContext, threadRef } from './context.ts'
 import { cardUpdateFrame } from './frames-out.ts'
 import { cardActionNotification } from './notify.ts'
@@ -16,6 +17,7 @@ export class CardExpiry {
 
   /** Makes sure every pending card has a timer; cards already past due expire now. */
   sync() {
+    settleReplaced(this.ctx) // first: a replaced card gets no timer
     const now = this.ctx.clock.now()
     for (const row of this.ctx.ledger.list('pending')) {
       const due = Date.parse(row.expires_at) - now
@@ -64,7 +66,8 @@ export class CardExpiry {
   async retire(id: string): Promise<boolean> {
     const { ctx } = this
     this.cancel(id)
-    if (!ctx.ledger.expire(id)) return false
+    ctx.threadOffers?.cardRefused(id) // before the expiry, and also for a card that already ran out here: the owner never saw it
+    if (!refuseCard(ctx, id)) return false
     const row = ctx.ledger.get(id)
     this.forget(id)
     try {
@@ -81,6 +84,7 @@ export class CardExpiry {
     ctx.permission.onCardGone(id)
     ctx.actionRuleAsks?.onCardGone(id)
     ctx.schedules?.forgetCard(id) // a schedule card's proposer row has no reader left
+    ctx.secretCards?.onCardGone(id) // a private card's key is dropped and its waiting tool call is told
   }
 
   async announce(id: string, reason: string) {
@@ -93,6 +97,7 @@ export class CardExpiry {
       .sendDurable(cardUpdateFrame(now, { card_id: id, state: 'expired', reason }))
       .catch((e) => ctx.log.warn('card.update not sent', { error: (e as Error).message }))
     if (row.binding.kind === 'permission') return // the agent never hears about a permission card
+    if (row.binding.kind === 'secret') return // nor about a private card: its waiting tool call was told by forget()
     if (row.actor === 'bridge' && isRuleAskCard(row.binding)) return // nor about an "Allow once" card: `approve` was answered
     if (row.actor === 'bridge' && isThreadOfferCard(row.binding)) return // nor about a parked-message card: its messages stay parked, as after Keep waiting
     if (row.binding.kind === 'dialog') return ctx.dialogs?.onCardExpired(row) // nor about a dialog card: the owner gets the one thread line

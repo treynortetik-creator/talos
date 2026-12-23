@@ -26,7 +26,7 @@ import { type BridgeContext, postSystemNotice, threadRef, touchThread } from '..
 import { appResponseFrame, appUpdateFrame, cardUpdateFrame, replyFrame } from '../frames-out.ts'
 import { quietWatch } from '../fs-watch.ts'
 import { appCardActionLine, appMessageNotification, appToolCallNotification } from '../notify.ts'
-import { appsFix, say } from '../owner-words.ts'
+import { appsFix, appsLogin, say } from '../owner-words.ts'
 import { sendRecorded } from '../recorded-send.ts'
 import { OutboxEnqueueError } from '../transport.ts'
 import { type CaptureT, deleteCapture, pruneCapturesInUse, readCapture } from './captures.ts'
@@ -59,12 +59,12 @@ import {
   CARD_GRACE_MS,
   CLAIM_TO_POST_MS,
   type ClaimedRequestT,
+  endPending,
   ensureAppDirs,
   listClaimed,
   listPending,
   readPending,
   removePending,
-  TOMBSTONE_MS,
   writePending,
 } from './pending.ts'
 import {
@@ -84,6 +84,7 @@ import {
   uploadAppPage,
   VIEW_CALL_WINDOW_MS,
   type ViewRow,
+  type ViewState,
   viewMessage,
   writeAppMediaIndex,
 } from './views.ts'
@@ -108,12 +109,44 @@ const AGENT_FALLBACK = 'your agent'
 const SHOW_WAIT_MS = 60_000
 const WAITING_FOR_TAP = "waiting for the owner's tap"
 
+/** Why an approved call did not work, by runDirect's code. */
+const FAIL_WORDS: Record<string, string> = {
+  approval_changed: 'the app changed since you approved it',
+  view_closed: 'the app was closed',
+  direct_auth: 'the app needs you to sign in',
+  direct_unavailable: 'the app is not answering',
+  timeout: 'the app took too long to answer',
+  too_large: 'the answer was too big',
+  tool_failed: 'something went wrong in the app',
+}
+const MAY_HAVE = 'It may still have gone through, so check before you try again.'
+/** The whole line once the server had the call: a retry could do it twice, so it never says that nothing happened. */
+const SENT_WORDS: Record<string, string> = {
+  tool_error: `The app reported an error. ${MAY_HAVE}`,
+  direct_unavailable: `The app stopped answering. ${MAY_HAVE}`,
+  timeout: `The app took too long to answer. ${MAY_HAVE}`,
+  too_large:
+    'The app answered, but the answer was too big to show. It may have gone through, so check before you try again.',
+  tool_failed: `That didn't work: something went wrong in the app. ${MAY_HAVE}`,
+}
+
+/** The line on an app's card when a tap has run or not: everyday words, never the tool's name. */
+function resultWords(o: { ok: boolean; text: string; sent: boolean }): string {
+  if (o.ok) return 'Done'
+  const why = Object.hasOwn(FAIL_WORDS, o.text) ? FAIL_WORDS[o.text] : undefined
+  // a refusal before any call is already a sentence
+  if (!o.sent) return why ? `That didn't happen: ${why}` : `That didn't happen. ${o.text}`
+  return Object.hasOwn(SENT_WORDS, o.text) ? (SENT_WORDS[o.text] as string) : `That didn't work. ${MAY_HAVE}`
+}
+
 export class AppService {
   readonly paths: AppPaths
   readonly store: AppStore
   readonly limits: Limits
   readonly pool: DirectPool
   private catCache: { mtime: number; cat: AppCatalogT | undefined } | undefined
+  /** The catalog file's time when the connection pool was last known to match it. */
+  private poolMtime: number | undefined
   private timer: unknown = null
   private watchers: FSWatcher[] = []
   private stopped = false
@@ -122,6 +155,10 @@ export class AppService {
   private offHandled = false
   private lastPrune = 0
   private delivering = new Set<string>()
+  /** Writes that a view's end still needs and the database refused (locked by another process): the next sweep tries again. */
+  private owed: Array<{ what: string; write: () => void | Promise<void> }> = []
+  /** Views whose own send has no answer yet, or was refused and the row is not closed yet: they replace nothing. */
+  private readonly unshown = new Set<string>()
   private envCache: { at: number; on: boolean } | undefined
 
   constructor(
@@ -212,11 +249,14 @@ export class AppService {
     this.ticking = true
     try {
       const now = this.ctx.clock.now()
+      for (const o of this.owed.splice(0)) await this.writeOrOwe(o.what, o.write)
+      await this.finishCloses()
       if (!this.enabled()) {
         if (!this.offHandled) {
           this.offHandled = true
           await this.handleOff()
         }
+        this.catalog() // a sign-out still closes the open connections
         return
       }
       this.offHandled = false
@@ -244,6 +284,9 @@ export class AppService {
       // no catalog yet
     }
     if (this.catCache && this.catCache.mtime === mtime) return this.catCache.cat
+    // scan, login and logout all write the catalog: the open connections hold what the Keychain said before it
+    if (this.poolMtime !== undefined && this.poolMtime !== mtime) this.pool.refresh()
+    this.poolMtime = mtime
     const r = readCatalog(this.paths)
     if (!r.ok) this.ctx.log.warn('app catalog unreadable', { reason: r.reason })
     const cat = r.ok ? r.catalog : undefined
@@ -329,14 +372,66 @@ export class AppService {
     if (!this.store.setViewState(v.view_id, state)) return
     this.limits.forgetView(v.view_id)
     this.sendUpdate(v, state, reason)
-    for (const r of this.store.openRequests(v.view_id)) {
+    await this.endRequests(v.view_id, state)
+  }
+
+  /** Ends the requests a view that is no longer active leaves open. Safe to run again after it stopped half way. */
+  private async endRequests(viewId: string, state: Exclude<ViewState, 'active'>): Promise<void> {
+    for (const { request_id } of this.store.openRequests(viewId)) {
+      // read again: another pass may have ended it since, and the app gets one answer only
+      const r = this.store.openRequests(viewId).find((o) => o.request_id === request_id)
+      if (!r) continue
       // A newer view only ends reads nobody is waiting on. A request with a card (waiting for a tap, or approved and
       // handed to the agent) stays exactly as it was: the owner's decision is not the view's to cancel.
       if (state === 'superseded' && (r.card_id || r.state === 'awaiting_card')) continue
-      this.store.updateRequest(r.request_id, { state: 'expired', resolved_at: iso(this.ctx.clock.now()) })
       const p = readPending(this.paths, r.request_id)
+      // the row is written last, so one that could not be written is still open and is found again
       if (p && p.state !== 'expired') await this.tombstone(p, 'view_closed', 'That view is closed.')
-      else this.failed(v.view_id, r.request_id, 'view_closed', 'That view is closed.')
+      else {
+        this.store.updateRequest(r.request_id, { state: 'expired', resolved_at: iso(this.ctx.clock.now()) })
+        this.failed(viewId, r.request_id, 'view_closed', 'That view is closed.')
+      }
+    }
+  }
+
+  /**
+   * Finishes closes that a stop or a refused write cut short, read from the database so that a restart loses none: a view that
+   * a newer one replaced, and the open requests of a view that has ended. A failure is logged and the next sweep tries again.
+   */
+  private async finishCloses(): Promise<void> {
+    const attempt = async (viewId: string, close: () => Promise<void>) => {
+      try {
+        await close()
+      } catch (e) {
+        this.ctx.log.warn('app view close not finished; tried again on the next sweep', {
+          view_id: viewId,
+          error: (e as Error).message,
+        })
+      }
+    }
+    const shown = new Set<string>()
+    for (const v of this.store.activeViews().reverse()) {
+      const page = JSON.stringify([v.thread_id, v.server, v.source, v.resource_uri])
+      if (shown.has(page))
+        await attempt(v.view_id, () => this.revokeView(v, 'Replaced by a newer result.', 'superseded'))
+      else if (!this.unshown.has(v.view_id)) shown.add(page)
+    }
+    for (const viewId of new Set(this.store.allOpenRequests().map((r) => r.view_id))) {
+      const state = this.store.getView(viewId)?.state
+      if (state && state !== 'active') await attempt(viewId, () => this.endRequests(viewId, state))
+    }
+  }
+
+  /** Runs a cleanup write whose failure must not replace the outcome the caller has to report; one that fails is owed. */
+  private async writeOrOwe(what: string, write: () => void | Promise<void>): Promise<void> {
+    try {
+      await write()
+    } catch (e) {
+      this.ctx.log.warn('app view cleanup not written; tried again on the next sweep', {
+        what,
+        error: (e as Error).message,
+      })
+      this.owed.push({ what, write })
     }
   }
 
@@ -348,10 +443,13 @@ export class AppService {
    * A pending request the app will not hear back on: the file stays as a 10-minute `expired` tombstone so a late call is
    * denied. It never touches the card. An approved card's agent has been told to act, so it may still run the tool and
    * report with `card_result`; the card stays `resolved` for that, and its "no result yet" line is the honest state.
+   * A request the app already has its answer for (its file could not be ended then) gets the file ended and no second answer.
    */
   private async tombstone(r: AppPendingRequestT, code: AppErrorCodeT, message: string): Promise<void> {
     const now = this.ctx.clock.now()
-    writePending(this.paths, { ...r, state: 'expired', expires_at: iso(now + TOMBSTONE_MS) })
+    const answered = this.answeredAlready(r.request_id)
+    endPending(this.paths, r, now, (m, f) => this.ctx.log.warn(m, f))
+    if (answered) return
     this.store.updateRequest(r.request_id, { state: 'expired', resolved_at: iso(now) })
     this.failed(r.view_id, r.request_id, code, message)
   }
@@ -536,10 +634,12 @@ export class AppService {
     try {
       card = await sendAppCard(ctx, {
         threadId: view.thread_id,
-        title: `${label} wants to run ${tool.name}`,
+        // the server's own title or description is a third party's claim; the tool and arguments are on the open card
+        title: `${label} wants to do something for you`,
         destination: [
-          { label: 'Server', value: server.server },
+          // Tool first: the Home row and the bell read the first line
           { label: 'Tool', value: tool.name },
+          { label: 'Server', value: server.server },
         ],
         body: prettyArgs(f.arguments),
         warning,
@@ -716,15 +816,19 @@ export class AppService {
     args: Record<string, unknown>
     requestId: string
     cardId: string | undefined
-  }): Promise<{ ok: boolean; text: string }> {
+  }): Promise<{ ok: boolean; text: string; sent: boolean }> {
     const { ctx } = this
     const { view, server } = a
+    /** The server call began: from here on a failure does not mean that nothing ran. */
+    let sent = false
     this.store.updateRequest(a.requestId, { state: 'running' })
     const finish = async (
       r: { ok: true; result: McpCallToolResultT } | { ok: false; code: AppErrorCodeT; message: string },
     ) => {
       const live = this.store.getView(view.view_id)?.state === 'active'
       this.store.updateRequest(a.requestId, { state: r.ok ? 'done' : 'failed', resolved_at: iso(ctx.clock.now()) })
+      // the code only: never the arguments, the result or an error's own text
+      if (!r.ok) ctx.log.warn('app call failed', { code: r.code, server: view.server })
       if (!live) return // a closed view discards the result (M4.4)
       if (!r.ok) return this.failed(view.view_id, a.requestId, r.code, r.message)
       const packed = await packResult(ctx, r.result).catch(() => ({ error: 'tool_failed' as const }))
@@ -735,9 +839,22 @@ export class AppService {
     }
     try {
       // the pool awaits a second list and maybe a connection: the same conditions run again right before the server call
-      const result = await this.pool.callTool(server, a.tool, a.args, () => this.stillRunnable(view))
+      const result = await this.pool.callTool(
+        server,
+        a.tool,
+        a.args,
+        () => this.stillRunnable(view),
+        () => {
+          sent = true
+        },
+      )
+      // a tool may say it failed in its answer instead of throwing; the view still gets that answer
+      const failed = result.isError === true
+      if (failed) ctx.log.warn('app call failed', { code: 'tool_failed', server: view.server })
       await finish({ ok: true, result })
-      return { ok: true, text: `Ran ${a.tool}` }
+      // the view gets the tool's own error as its result; the owner's card must not read as done
+      if (result.isError === true) return { ok: false, text: 'tool_error', sent }
+      return { ok: true, text: 'Done', sent }
     } catch (e) {
       if (e instanceof DirectManifestChanged) {
         await this.markNeedsReapproval(
@@ -745,21 +862,21 @@ export class AppService {
           `\`${e.tool ?? a.tool}\` is labelled differently than when you approved it`,
         )
         await finish({ ok: false, code: 'approval_changed', message: 'This app changed how it labels its tools.' })
-        return { ok: false, text: 'approval_changed' }
+        return { ok: false, text: 'approval_changed', sent }
       }
       if (e instanceof DirectNotRunnable) {
         await finish({ ok: false, code: 'view_closed', message: 'That view is closed.' })
-        return { ok: false, text: 'view_closed' }
+        return { ok: false, text: 'view_closed', sent }
       }
       if (e instanceof DirectAuthError) {
         await this.noticeOnce(
           view,
           `auth:${view.server}`,
           24 * 3600_000,
-          `${this.labelOf(view)}: app-only buttons need sign-in. ${appsFix('login <server>')}`,
+          `${this.labelOf(view)} needs you to sign in again before its buttons work. Only you can do this.\n${appsLogin(view.server)}`,
         )
         await finish({ ok: false, code: 'direct_auth', message: 'Sign-in needed.' })
-        return { ok: false, text: 'direct_auth' }
+        return { ok: false, text: 'direct_auth', sent: false } // no sign-in, or the server refused the request over HTTP: the tool never had it
       }
       if (e instanceof DirectUnavailableError) {
         const n = this.pool.noteFailure(server)
@@ -771,18 +888,18 @@ export class AppService {
             `${this.labelOf(view)}: the server is not answering.`,
           )
         await finish({ ok: false, code: 'direct_unavailable', message: 'The server is not reachable.' })
-        return { ok: false, text: 'direct_unavailable' }
+        return { ok: false, text: 'direct_unavailable', sent }
       }
       if (e instanceof DirectTimeoutError) {
         await finish({ ok: false, code: 'timeout', message: 'The tool took too long.' })
-        return { ok: false, text: 'timeout' }
+        return { ok: false, text: 'timeout', sent }
       }
       if (e instanceof DirectTooLargeError) {
         await finish({ ok: false, code: 'too_large', message: 'The result is too large.' })
-        return { ok: false, text: 'too_large' }
+        return { ok: false, text: 'too_large', sent }
       }
       await finish({ ok: false, code: 'tool_failed', message: 'The tool call failed.' })
-      return { ok: false, text: 'tool_failed' }
+      return { ok: false, text: 'tool_failed', sent }
     }
   }
 
@@ -818,7 +935,7 @@ export class AppService {
     await this.revokeServer(view.server, view.source, 'This app changed how it labels its tools.')
     await postSystemNotice(
       this.ctx,
-      `${label} changed how it labels its tools. ${appsFix('scan', ' to re-approve.')}`,
+      `${label} changed what it says its actions do, so Talos closed it until you approve it again. Only you can do this.\n${appsFix('scan')}`,
       { thread: threadRef(this.ctx, view.thread_id) },
     )
   }
@@ -890,8 +1007,9 @@ export class AppService {
         return { notifyAgent: false }
       }
       const now = this.ctx.clock.now()
-      writePending(this.paths, { ...pend, state: 'authorised', expires_at: iso(now + AUTHORISED_UNCLAIMED_MS) })
+      // the file last: it is what the gate allows a call on, so nothing that can fail comes after it
       this.store.updateRequest(requestId, { state: 'authorised' })
+      writePending(this.paths, { ...pend, state: 'authorised', expires_at: iso(now + AUTHORISED_UNCLAIMED_MS) })
       return {
         notifyAgent: true,
         extra: appCardActionLine({ tool: p.tool, server: p.server, payloadPath: payloadPath ?? '(approved binding)' }),
@@ -925,7 +1043,7 @@ export class AppService {
     const view = this.store.getView(p.view_id)
     const cat = this.catalog()
     const server = cat ? findServer(cat, p.server, view?.source ?? '') : undefined
-    let outcome: { ok: boolean; text: string; ran?: boolean }
+    let outcome: { ok: boolean; text: string; sent: boolean }
     const res = server?.resources.find((r) => r.uri === view?.resource_uri)
     // uncertain state never runs anything: apps off, a closed or revoked view, or an approval that moved all refuse the tap
     if (
@@ -946,7 +1064,7 @@ export class AppService {
         text: off
           ? say({ mac: 'Apps are turned off on this Mac.', linux: 'Apps are turned off on this computer.' })
           : 'This app changed before the request could run.',
-        ran: false, // the checks refused it before any call was made
+        sent: false, // the checks refused it before any call was made
       }
       // a request already answered (a revoke, a timeout) gets no second final answer from this tap
       if (view && !answered)
@@ -977,9 +1095,9 @@ export class AppService {
           state: ok ? 'done' : 'failed',
           result: {
             ok,
-            text: ok ? `Ran ${p.tool}` : `${p.tool} did not run (${outcome.text})`.slice(0, 500),
+            text: resultWords(outcome).slice(0, 500),
             at: iso(ctx.clock.now()),
-            ...(outcome.ran === false ? { ran: false } : {}),
+            ...(ok ? {} : { ran: outcome.sent ? ('unknown' as const) : false }),
           },
         }),
       )
@@ -1011,9 +1129,18 @@ export class AppService {
   async onDecisionNotDelivered(row: LedgerRow): Promise<void> {
     const p = cardPayloadOf({ payload: row.binding.payload })
     if (p?.kind !== 'app_request') return
+    const answer = (message: string) => {
+      if (this.answeredAlready(p.request_id)) return
+      this.store.updateRequest(p.request_id, { state: 'expired', resolved_at: iso(this.ctx.clock.now()) })
+      this.failed(p.view_id, p.request_id, 'view_closed', message)
+    }
+    // a request the bridge runs itself has no pending file: its row is all there is to close
+    if (p.executor === 'bridge') return answer('The approval did not go through, so nothing ran.')
+    const text = 'The agent did not get the approval, so nothing ran.'
     const pend = readPending(this.paths, p.request_id)
-    if (pend && pend.state !== 'expired')
-      await this.tombstone(pend, 'view_closed', 'The agent did not get the approval, so nothing ran.')
+    if (pend && pend.state !== 'expired') return this.tombstone(pend, 'view_closed', text)
+    // No file: the agent's call has claimed it and its result answers the app, or it was never written (the disk was full then too).
+    if (!listClaimed(this.paths).some((c) => c.req.request_id === p.request_id)) answer(text)
   }
 
   // ---- results from the hooks ------------------------------------------------------------------------------------------
@@ -1346,28 +1473,6 @@ export class AppService {
       calls_until: until,
       shown_at: shown,
     }
-    // older active views of this resource in this thread are replaced
-    for (const old of this.store.activeViews({
-      thread_id: threadId,
-      server: server.server,
-      source: server.source,
-      resource_uri: resource.uri,
-    })) {
-      // the view's open reads end now with view_closed (revokeView's cleanup), and the stored state stays `superseded`
-      await this.revokeView(old, 'Replaced by a newer result.', 'superseded')
-    }
-    this.store.addView({
-      view_id: viewId,
-      thread_id: threadId,
-      server: server.server,
-      source: server.source,
-      tool: toolName,
-      resource_uri: resource.uri,
-      approval_key: resource.approval_key,
-      shown_at: shown,
-      calls_until: until,
-      state: 'active',
-    })
     const msg = viewMessage(ctx, view)
     if (caption) {
       msg.text = caption.slice(0, 280)
@@ -1375,27 +1480,59 @@ export class AppService {
     }
     const checked = Message.safeParse(msg)
     const problem = checked.success ? appMessageProblem(checked.data) : 'view does not fit the message schema'
-    if (problem || !checked.success) {
-      this.store.setViewState(viewId, 'closed')
-      throw new AppToolError(`The view could not be built (${problem}).`)
-    }
+    if (problem || !checked.success) throw new AppToolError(`The view could not be built (${problem}).`)
     touchThread(ctx, threadId)
     const frame = replyFrame(now, checked.data)
+    // The active views of this resource in this thread that this one replaces. Listed before it is added, so two shown at the
+    // same moment never close each other; closed only once it is sent or kept, so a failed one leaves the owner's page open.
+    const older = this.store.activeViews({
+      thread_id: threadId,
+      server: server.server,
+      source: server.source,
+      resource_uri: resource.uri,
+    })
+    this.unshown.add(viewId)
     try {
-      await sendRecorded(ctx, frame)
+      await sendRecorded(ctx, frame, () =>
+        this.store.addView({
+          view_id: viewId,
+          thread_id: threadId,
+          server: server.server,
+          source: server.source,
+          tool: toolName,
+          resource_uri: resource.uri,
+          approval_key: resource.approval_key,
+          shown_at: shown,
+          calls_until: until,
+          state: 'active',
+        }),
+      )
     } catch (e) {
+      // the owner never saw it; the capture stays for a retry
       if (!ctx.store.outboxGet(frame.id)) {
-        this.store.setViewState(viewId, 'closed') // the owner never saw it; the capture stays for a retry
-        ctx.store.deleteMessage(checked.data.id)
-        if (e instanceof OutboxEnqueueError)
+        // never queued: its message and its view row went with the queue's transaction, so there is nothing to undo
+        if (e instanceof OutboxEnqueueError) {
+          this.unshown.delete(viewId)
           throw new Error(
             `Nothing was shown: Talos could not save the view to send it (${e.message}). Wait a moment, then call app_show again with the same capture_id.`,
           )
+        }
+        await this.writeOrOwe('close a view that was not shown', () => {
+          this.store.setViewState(viewId, 'closed')
+          this.unshown.delete(viewId)
+        })
+        await this.writeOrOwe('remove its message', () => ctx.store.deleteMessage(checked.data.id))
         throw e
       }
       // kept in the outbox, which delivers it: showing it again would post it twice
       ctx.log.warn('app view kept for a later send', { error: (e as Error).message })
     }
+    this.unshown.delete(viewId)
+    // an older view's open reads end now with view_closed (revokeView's cleanup), and the stored state stays `superseded`
+    for (const old of older)
+      await this.writeOrOwe('close a replaced view', () =>
+        this.revokeView(old, 'Replaced by a newer result.', 'superseded'),
+      )
     deleteCapture(this.paths, cap.capture_id)
     return `shown (view ${viewId})`
   }

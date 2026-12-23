@@ -203,6 +203,7 @@ export function defineBridgeContract(name: string, harness: BridgeHarness) {
         const req = await app.buildHistoryRequest('general', { limit: 20 })
         app.sendRaw(JSON.stringify(req))
         const page = await relay.expectFrame('history.page', (f) => f.request_id === req.request_id, {
+          answerTo: req,
           direction: 'from_bridge',
         })
         expect(page.messages.some((m) => m.text === SECRET)).toBe(true)

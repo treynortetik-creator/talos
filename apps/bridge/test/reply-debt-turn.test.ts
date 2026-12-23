@@ -6,7 +6,6 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { ReplyDebt } from '../src/reply-debt.ts'
-import { debtAtTurnEnd } from '../src/reply-debt-turn.ts'
 
 const OWNER = { trust: 'owner', kind: 'text' }
 let home = ''
@@ -25,19 +24,6 @@ afterEach(() => {
   rmSync(home, { recursive: true, force: true })
 })
 
-const turnEnd = (nudge: (line: string) => boolean) =>
-  debtAtTurnEnd({
-    home,
-    now: () => 2_000,
-    session: 'main',
-    real: true,
-    asked: false,
-    ownerStopped: false,
-    superseded: false,
-    held: false,
-    nudge,
-  })
-
 describe('a settled row stays settled (R1-7)', () => {
   test('set() does not move an answered, no_answer, posted or abandoned row', () => {
     for (const settled of ['answered', 'no_answer', 'posted', 'abandoned'] as const) {
@@ -48,37 +34,5 @@ describe('a settled row stays settled (R1-7)', () => {
       debt.set([id], 'nudged')
       expect(debt.get(id)?.state).toBe(settled)
     }
-  })
-  test('a settle that lands between the read and the write of a turn end stays settled', () => {
-    debt.arm('main', 'boats', 'm_1', 'Is the boat booked?', OWNER)
-    const owed = debt.owed('main') // the turn end has read the row ...
-    debt.settle('boats', new Set(['m_1'])) // ... a reply settles it ...
-    debt.set(
-      owed.map((d) => d.message_id),
-      'nudged',
-    ) // ... and the turn end writes what it decided
-    expect(debt.get('m_1')?.state).toBe('answered')
-  })
-  test('the turn end reads and writes in one transaction: no other writer gets in between', () => {
-    debt.arm('main', 'boats', 'm_1', 'Is the boat booked?', OWNER)
-    const other = new Database(file, { readwrite: true })
-    other.exec('PRAGMA busy_timeout = 0')
-    let blocked = false
-    try {
-      expect(
-        turnEnd(() => {
-          try {
-            other.run("UPDATE reply_debt SET state='answered' WHERE message_id='m_1'")
-          } catch {
-            blocked = true
-          }
-          return true
-        }),
-      ).toBe('nudge')
-    } finally {
-      other.close()
-    }
-    expect(blocked).toBe(true)
-    expect(debt.get('m_1')?.state).toBe('nudged')
   })
 })

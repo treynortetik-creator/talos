@@ -2,10 +2,9 @@
 // The Talos logo at the top of the sidebar is the plain still, always: never a clip, never the head that follows the cursor,
 // never a seasonal look (owner 12-10: the Christmas hat went to the logo instead of the mascot). The mascot elsewhere wears
 // the season.
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, screen } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { Sidebar } from '../../src/features/threads/Nav.tsx'
-import { Mascot } from '../../src/ui/Mascot.tsx'
 import { renderWith, setup } from '../cards/helpers.tsx'
 
 // The mascot draws only in the Mac app's window (owner, 2026-12-13): these tests are about the mascot, so they run as the Mac app.
@@ -45,11 +44,4 @@ it('the sidebar logo is the plain still in season: no clip, no gaze, no seasonal
   const still = el.querySelector('img')?.getAttribute('src') ?? ''
   expect(still).toMatch(/\/brand\/mascot\/talos-[a-z_]+\.png$/)
   expect(still).not.toMatch(/christmas/)
-})
-
-it('the mascot itself wears the season (the same day)', () => {
-  const { container } = render(<Mascot state="pleased" size={120} />)
-  const el = container.querySelector<HTMLElement>('.mascot')
-  expect(el?.dataset.season).toBe('christmas')
-  expect(el?.dataset.pose).toBe('christmas_idle')
 })

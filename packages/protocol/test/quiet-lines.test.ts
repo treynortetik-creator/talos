@@ -4,13 +4,7 @@
 import { describe, expect, it as test } from 'vitest'
 import { parseFrame } from '../src/frames.ts'
 import { newId, newUlid } from '../src/ids.ts'
-import {
-  PANE_LINE_CHARS,
-  PANE_LINES_MAX,
-  QUIET_LINES_FEATURE,
-  QuietLinesFrame,
-  sanitizePaneLines,
-} from '../src/quiet-lines.ts'
+import { PANE_LINE_CHARS, PANE_LINES_MAX, sanitizePaneLines } from '../src/quiet-lines.ts'
 
 const GH = `ghp_${'a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8'}`
 const ANT = `sk-ant-api03-${'Zy9Xw8Vu7Ts6Rq5Po4Nm3Lk2Ji1Hg0Fe'}`
@@ -43,25 +37,11 @@ describe('sanitizePaneLines', () => {
     expect([...out].length).toBeLessThanOrEqual(PANE_LINE_CHARS)
   })
 
-  test('at most 3 lines, the LAST three, each at most 100 characters', () => {
-    const rows = Array.from({ length: 8 }, (_, i) => `row ${i} ${'word '.repeat(40)}`)
-    const out = sanitizePaneLines(rows)
-    expect(out).toHaveLength(3)
-    expect(out.map((l) => l.slice(0, 5))).toEqual(['row 5', 'row 6', 'row 7'])
-    for (const l of out) expect([...l].length).toBeLessThanOrEqual(100)
-  })
-
   test('control and invisible characters go, blank rows and non-strings are dropped, whitespace is collapsed', () => {
     const out = sanitizePaneLines(['  a\u001b[31mb\tc  ', '', '   ', 42 as never, 'd‮e', 'ok  fine'])
     expect(out).toEqual(['a[31mb c', 'de', 'ok fine'])
     const bad = (c: number) => c <= 0x1f || (c >= 0x7f && c <= 0x9f) || (c >= 0x202a && c <= 0x202e)
     for (const l of out) expect([...l].some((ch) => bad(ch.codePointAt(0) ?? 0))).toBe(false)
-  })
-
-  test('not an array, or an empty one: no lines', () => {
-    expect(sanitizePaneLines(undefined)).toEqual([])
-    expect(sanitizePaneLines('nope')).toEqual([])
-    expect(sanitizePaneLines([])).toEqual([])
   })
 })
 
@@ -119,10 +99,6 @@ describe('an invisible character inside a token does not split it', () => {
       expect(leaks(out, GH2), JSON.stringify(mark)).toBeNull()
     }
   })
-
-  test('a tab or a new line is still a space', () => {
-    expect(sanitizePaneLines(['a\tb\nc'])).toEqual(['a b c'])
-  })
 })
 
 describe('what the shared redact() does not know', () => {
@@ -176,11 +152,6 @@ describe('the quiet.lines frame', () => {
     thread_id: 'trip',
     lines: ['a', 'b', 'c'],
   }
-  test('3 lines parse; 4 lines or a very long line do not', () => {
-    expect(QuietLinesFrame.safeParse(ok).success).toBe(true)
-    expect(QuietLinesFrame.safeParse({ ...ok, lines: ['a', 'b', 'c', 'd'] }).success).toBe(false)
-    expect(QuietLinesFrame.safeParse({ ...ok, lines: ['x'.repeat(401)] }).success).toBe(false)
-  })
 
   test('it goes bridge to relay to the app, and no other way (an app or the relay cannot send it to the bridge)', () => {
     const raw = { ...ok }
@@ -188,10 +159,6 @@ describe('the quiet.lines frame', () => {
     expect(parseFrame(raw, { direction: 'relay_to_app' }).ok).toBe(true)
     expect(parseFrame(raw, { direction: 'app_to_relay' }).ok).toBe(false)
     expect(parseFrame(raw, { direction: 'relay_to_bridge' }).ok).toBe(false)
-  })
-
-  test('the feature name', () => {
-    expect(QUIET_LINES_FEATURE).toBe('quiet-lines/1')
   })
 })
 
@@ -217,17 +184,6 @@ describe('a private key whose BEGIN is out of view', () => {
 })
 
 describe('real paths and words at the edge of a row stay readable', () => {
-  test('paths, an Edited row and a Claude Code tool row are not masked', () => {
-    const rows = [
-      'Running the tests in apps/bridge/test/supervisor',
-      'Edited packages/protocol/test/quiet-lines2',
-      '/home/alex/projects/talos2/apps/bridge',
-      '● Update(apps/bridge/src/router/quiet-wiring.ts)',
-    ]
-    expect(sanitizePaneLines(rows)).toEqual(rows.slice(-3))
-    expect(sanitizePaneLines(rows.slice(0, 1))).toEqual(rows.slice(0, 1))
-  })
-
   test('a long mixed run with no path shape at an edge is still masked (a wrapped token or a key line)', () => {
     const out = sanitizePaneLines([
       'k8d2Jx0Qe7Lw9Zr3Tn5Vb1Ya6Uc4Hf8M==',

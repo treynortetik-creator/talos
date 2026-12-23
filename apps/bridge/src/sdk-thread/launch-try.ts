@@ -8,6 +8,7 @@ import { accountSentence, initProblem } from './checks.ts'
 import { withCronWatch } from './cron-hook.ts'
 import type { GroupBounds } from './group.ts'
 import { sdkInput } from './input.ts'
+import { sayLaunchNotices } from './launch-notices.ts'
 import { type StallMode, stallStep, userMcpServers } from './mcp-stall.ts'
 import { SdkOptionsRefused } from './options.ts'
 import type { SdkQuery, SdkThreadPort } from './port.ts'
@@ -58,6 +59,9 @@ export async function launchTry(
     h.fail(rec, code, detail, hookAbsent ? 'hook_missing' : undefined)
     return { result: 'failed' }
   }
+  // the planner gives some lock lines once per run, so the line is said now: this try may still end before a session is up
+  const { lockNote, ...told } = plan
+  if (lockNote) sayLaunchNotices(p, rec.id, { lockNote })
   let options: ReturnType<typeof checkedSessionOptions>
   const input = sdkInput()
   const gen = ++rec.gen
@@ -103,6 +107,7 @@ export async function launchTry(
   rec.q = q
   launchOffOf(q, p.homePaths.home) // what this session starts denied, pinned now (mcp-off-list.ts)
   h.pump(rec, q, gen)
+  sayLaunchNotices(p, rec.id, told) // what this session started without: every plan carries these, so only a session that runs says them
   // the account is read BEFORE the first pointer (or a replayed turn): only the owner's own paid login goes on
   try {
     const init = (await bounded(p.clock, q.initializationResult(), h.bounds.initMs)) as

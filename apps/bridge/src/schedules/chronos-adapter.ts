@@ -37,11 +37,25 @@ import { killWhileLive } from '../heartbeat/leftovers.ts'
 import { say } from '../owner-words.ts'
 import { ownerHost } from '../platform.ts'
 import { identityEnv } from './chronos-identity.ts'
-import { doctorCommand, noteChronos } from './doctor-command.ts'
-import { ISSUES } from './health-issues.ts'
+import { doctorCommand, noteChronos, withTalosAppPath } from './doctor-command.ts'
+import { ISSUES, NAMES_JOBS } from './health-issues.ts'
 import { cannotRunText, heldJobsText, listIds, unreadableText } from './health-text.ts'
-import { restartTick, type ToolRun } from './restart-tick.ts'
+import { headlessOffMac } from './off-mac.ts'
+import { loadTick, restartTick, type ToolRun } from './restart-tick.ts'
+import {
+  behindIssue,
+  type CopyEnv,
+  type RefreshRun,
+  STILL_UPDATING,
+  schedulerCopy,
+  type UpdateResult,
+  updatePending,
+  updateRunning,
+  updateScheduler,
+} from './scheduler-copy.ts'
 import { chronosRefusal, testRootOf } from './test-root.ts'
+
+export { headlessOffMac }
 
 export class AdapterError extends Error {
   constructor(
@@ -81,7 +95,7 @@ export type ChronosAdapterOptions = {
   /** CHRONOS_NOW (test builds only; the service refuses it in production). */
   chronosNow?: (() => string | undefined) | undefined
   /** Environment the child gets (no more than this plus Chronos's own variables). */
-  env?: { path?: string; home?: string; tz?: string } | undefined
+  env?: { path?: string; home?: string } | undefined
   /** Where the identity variables come from (chronos-identity.ts). Absent: this process's environment; a test passes its own. */
   inherit?: Record<string, string | undefined> | undefined
   meta?: AdapterMeta
@@ -99,6 +113,8 @@ export type ChronosAdapterOptions = {
   onProblem?: (e: AdapterError) => void
   /** The program runner behind Restart scheduler (launchctl, systemctl). Absent: the real ones; a test passes its own. */
   runTool?: ToolRun
+  /** The checkout and variables the scheduler's version is judged by, and the run of its update script. Absent: the real ones. */
+  copy?: { repo?: string; raw?: Record<string, string | undefined>; run?: RefreshRun }
 }
 
 const SINGLE_FLIGHT_MS = 2000
@@ -113,8 +129,6 @@ const errOf = (x: unknown): Err | null => {
 }
 const mapCode = (c: string) => (c === 'not_found' ? 'schedule_not_found' : c)
 
-/** Codes that Chronos reports once per job; the snapshot shows one issue for them all. */
-const COLLAPSE = new Set(['held_jobs', 'missed_recently', 'legacy_both_runner'])
 /** The beat is older than two tick intervals (5 min) plus a minute. */
 const TICK_STALE_S = 2 * 300 + 60
 /** The scheduler's tick has beaten within TICK_STALE_S (null: it never has). */
@@ -132,7 +146,7 @@ export function issueFor(
     code,
     severity,
     text: (text ?? t).slice(0, 200),
-    fix: fix?.replaceAll('{doctor}', doctor) ?? null,
+    fix: fix ? withTalosAppPath(fix.replaceAll('{doctor}', doctor)) : null,
     schedule_id: scheduleId,
     since,
   }
@@ -151,26 +165,6 @@ export function chronosPycache(home = homedir()): string {
   return join(home, '.cache', 'talos', 'chronos-pycache')
 }
 
-/**
- * Why a change cannot be saved on this computer, or null. A Mac answers null for everything (launchd runs the tick). Off a Mac a
- * job that runs by itself in the background needs Chronos's own timer running there (on Linux a systemd user timer, which
- * Chronos's installer starts): `tickAlive` is whether the tick has beaten lately, never the platform alone (Pantheon 2026-11-15).
- * A job limited to the tools it lists is refused off a Mac whatever the timer: the narrow run it needs comes with Chronos's
- * runtime at a root-owned path, later (docs/SCHEDULES.md S3.9).
- */
-export function headlessOffMac(change: ChronosChangeT, host = ownerHost(), tickAlive = false): string | null {
-  if (host === 'mac') return null
-  const set = change.op === 'create' ? change.draft : change.op === 'update' ? change.set : undefined
-  const where = host === 'windows' ? 'this PC' : 'this computer'
-  // a job limited to the tools it lists always runs in the background, whatever its runner says (Chronos never offers a
-  // restricted job to a session): the fix is its permissions, so the words name them (Fable)
-  if (set?.permissions === 'restricted')
-    return `A job limited to the tools it lists can't run on ${where} yet. Give it full permissions: it then runs by itself, unattended, or in a Talos thread.`
-  if (set?.runner === 'headless' && !tickAlive)
-    return `This job would run by itself in the background, which needs the scheduler's background timer, and it isn't running on ${where}. Run the Talos installer again to start it (${where === 'this PC' ? 'on this PC, run Talos Setup again' : './install.sh in your Talos folder'}), or set the job to run in a Talos thread instead.`
-  return null
-}
-
 export class ChronosAdapter implements SchedulerAdapter {
   readonly id = 'chronos'
   private snap: { at: number; p: Promise<ScheduleSnapshotT> } | null = null
@@ -182,6 +176,7 @@ export class ChronosAdapter implements SchedulerAdapter {
   private unreadableLists = new Map<string, string[]>()
   private paths: string[] = []
   private ds = new Map<string, string>()
+  private misses = new Map<string, { ds: string; quiet: boolean }>()
 
   constructor(private readonly o: ChronosAdapterOptions) {}
 
@@ -201,6 +196,11 @@ export class ChronosAdapter implements SchedulerAdapter {
 
   // ---- the process boundary ------------------------------------------------------------------------------------
 
+  /**
+   * No TZ, whatever bridge.env or the bridge's own environment says: Chronos names a slot by the wall clock of the process that
+   * asks, and the tick, which launchd starts without one, uses the Mac's zone. With another zone here the app would see and
+   * claim slots that the tick knows by another name, or not at all.
+   */
   private env(): Record<string, string> {
     const e: Record<string, string> = {
       PATH: this.o.env?.path || DEFAULT_PATH,
@@ -212,7 +212,6 @@ export class ChronosAdapter implements SchedulerAdapter {
     }
     Object.assign(e, identityEnv(this.o.inherit ?? process.env))
     if (this.o.env?.home) e.HOME = this.o.env.home
-    if (this.o.env?.tz) e.TZ = this.o.env.tz
     if (this.o.config) e.CHRONOS_CONFIG = this.o.config
     const now = this.o.chronosNow?.()
     if (now) e.CHRONOS_NOW = now
@@ -279,11 +278,12 @@ export class ChronosAdapter implements SchedulerAdapter {
       this.children.add(child)
       let out = ''
       let errText = ''
-      child.stdout?.on('data', (d: Buffer) => {
-        out += d.toString('utf8')
+      // setEncoding, not toString on each piece: a pipe cuts at any byte, and half a letter on its own reads as U+FFFD
+      child.stdout?.setEncoding('utf8').on('data', (d: string) => {
+        out += d
       })
-      child.stderr?.on('data', (d: Buffer) => {
-        errText += d.toString('utf8')
+      child.stderr?.setEncoding('utf8').on('data', (d: string) => {
+        errText += d
       })
       let spawnError = ''
       child.on('error', (e) => {
@@ -395,6 +395,7 @@ export class ChronosAdapter implements SchedulerAdapter {
     this.beat = { ageS: p.head.session_beat_age_s }
     const meta = this.o.meta
     this.ds.clear()
+    this.misses = new Map(p.head.misses?.map((m) => [m.id, m]))
     const schedules = p.jobs.map((j) => {
       this.ds.set(j.id, j.ds)
       const row = scheduleFromChronos(j, {
@@ -438,16 +439,23 @@ export class ChronosAdapter implements SchedulerAdapter {
         prompt,
         prompt_truncated: x.prompt_truncated || prompt !== x.prompt,
         guard: x.guard,
+        ...(x.guard_truncated === undefined ? {} : { guard_truncated: x.guard_truncated }),
         next_runs: x.next_runs,
         runs: x.runs.slice(0, 10),
       },
       report: null,
+      ...(x.triggers ? { triggers: x.triggers } : {}),
     }
   }
 
   /** The `ds` the last snapshot or detail reported for a job (its current day), without another spawn. */
   dayOf(id: string): string | undefined {
     return this.ds.get(id)
+  }
+
+  /** The job's latest miss in the last snapshot, today's or an earlier day's. `quiet`: Chronos knows nobody expected that run. */
+  missOf(id: string): { ds: string; quiet: boolean } | undefined {
+    return this.misses.get(id)
   }
 
   /**
@@ -539,8 +547,9 @@ export class ChronosAdapter implements SchedulerAdapter {
     const e = errOf(a)
     if (e) {
       const code =
-        (['schedule_conflict', 'held', 'schedule_not_found'] as const).find((c) => c === mapCode(e.code)) ??
-        'schedule_invalid'
+        (['schedule_conflict', 'held', 'schedule_not_found', 'delete_failed'] as const).find(
+          (c) => c === mapCode(e.code),
+        ) ?? 'schedule_invalid'
       return { ok: false, code, message: e.message }
     }
     return { ok: true, etag: (a as { etag: string | null }).etag }
@@ -571,6 +580,7 @@ export class ChronosAdapter implements SchedulerAdapter {
       approved_at: string
       permissions?: unknown
       allowed_tools?: unknown
+      triggers_count?: number
     } | null
     if (!r || errOf(r)) return null
     // the mode and tools as approved (#1765). A record from before Chronos kept them has neither: `tools` is then left out, "unknown"
@@ -587,6 +597,7 @@ export class ChronosAdapter implements SchedulerAdapter {
       guard: r.guard,
       approvedAt: r.approved_at,
       ...(tools ? { tools } : {}),
+      ...(r.triggers_count ? { triggers_count: r.triggers_count } : {}),
     }
   }
 
@@ -821,19 +832,22 @@ export class ChronosAdapter implements SchedulerAdapter {
     const grouped = new Map<string, string[]>()
     for (const i of h.issues) {
       if (!ISSUES[i.code]) continue
-      if (COLLAPSE.has(i.code)) {
+      if (NAMES_JOBS.has(i.code)) {
         grouped.set(i.code, [...(grouped.get(i.code) ?? []), ...(i.schedule_id ? [i.schedule_id] : [])])
         continue
       }
       add(issueFor(i.code as HealthIssueT['code'], since, i.schedule_id))
     }
+    // named as the list names them; a job the list has no row for keeps its id
+    const nameOf = new Map(jobs.map((j) => [j.id, j.name]))
     for (const [code, ids] of grouped) {
       const [, base] = ISSUES[code] as [string, string, string | null]
+      const names = ids.map((id) => nameOf.get(id) ?? id)
       const text = !ids.length
         ? base
         : code === 'held_jobs'
-          ? heldJobsText(ids)
-          : listIds(`${base.replace(/\.$/, '')}: `, ids, '.', base)
+          ? heldJobsText(names)
+          : listIds(`${base.replace(/\.$/, '')}: `, names, '.', base)
       add(issueFor(code as HealthIssueT['code'], since, ids.length === 1 ? (ids[0] as string) : null, text))
     }
     // off a Mac a job that runs by itself in the background runs only with the scheduler's timer beating, and a restricted one not
@@ -864,6 +878,8 @@ export class ChronosAdapter implements SchedulerAdapter {
     if (h.tcc_suspected) add(issueFor('tcc_suspected', since, null))
     if (h.registry_synced_folder) add(issueFor('registry_synced_folder', since, null))
     if (h.tick_age_s !== null && h.tick_age_s > TICK_STALE_S) add(issueFor('tick_missing', since, null))
+    const behind = this.onMac() ? behindIssue(schedulerCopy(this.copyEnv())) : null
+    if (behind) add(behind)
     const lists = [...this.unreadableLists.keys()]
     const unreadableIds = unreadable.map((u) => u.id)
     if (unreadableIds.length || lists.length)
@@ -901,16 +917,66 @@ export class ChronosAdapter implements SchedulerAdapter {
     return { ok: r.ok, text: r.text }
   }
 
-  /** Restart scheduler: launchd's kickstart on a Mac, the systemd user timer on Linux; behind `runTool`, so tests never touch either. */
+  private onMac() {
+    return (this.o.ownerHost ?? ownerHost()) === 'mac'
+  }
+  private copyEnv(): CopyEnv {
+    return {
+      userHome: this.o.env?.home ?? homedir(),
+      ...(this.o.config ? { config: this.o.config } : {}),
+      ...(this.o.copy?.repo ? { repo: this.o.copy.repo } : {}),
+      ...(this.o.copy?.raw ? { raw: this.o.copy.raw } : {}),
+    }
+  }
+  /** A refresh of the scheduler's files was put off (a job was running) and is still to be done. */
+  updatePending(): boolean {
+    return this.onMac() && updatePending(this.copyEnv())
+  }
+  /** Brings the scheduler that runs up to this Talos (refresh-live.sh). `unseen`: nobody reads the answer. */
+  async updateScheduler(o: { unseen?: boolean } = {}): Promise<UpdateResult> {
+    const env = this.env()
+    delete env.CHRONOS_NOW
+    const r = await updateScheduler(this.copyEnv(), {
+      env,
+      ...o,
+      ...(this.o.copy?.run ? { run: this.o.copy.run } : {}),
+    })
+    this.invalidate()
+    return r
+  }
+
+  /**
+   * Restart scheduler: launchd's kickstart on a Mac, the systemd user timer on Linux; behind `runTool`, so tests never touch either.
+   * A scheduler that is behind this Talos is brought up to date first. `ok` means that the update (if one was due) finished AND launchd
+   * has the tick; anything less says what did happen, both halves. While a refresh is replacing files the tick is not touched at all.
+   */
   async restartScheduler() {
     this.invalidate()
-    const r = await restartTick({
-      host: this.o.ownerHost ?? ownerHost(),
+    const tools = {
       uid: process.getuid?.() ?? 0,
       home: this.o.env?.home ?? homedir(),
       ...(this.o.runTool ? { run: this.o.runTool } : {}),
-    })
+    }
+    let notUpdated = ''
+    if (this.onMac()) {
+      if (updateRunning(this.copyEnv())) return { ok: false, text: STILL_UPDATING }
+      const c = schedulerCopy(this.copyEnv())
+      if (c?.state === 'behind' && !c.gone) {
+        const u = await this.updateScheduler()
+        if (u.how === 'busy') return { ok: false, text: u.text }
+        if (u.how === 'updated') {
+          const l = await loadTick(tools)
+          this.invalidate()
+          return l.ok
+            ? { ok: true, text: u.text }
+            : { ok: false, text: `The scheduler was updated, but may not be running. ${l.text}` }
+        }
+        if (u.how === 'not') notUpdated = u.text
+      }
+    }
+    const r = await restartTick({ host: this.o.ownerHost ?? ownerHost(), ...tools })
     this.invalidate()
+    if (notUpdated) return { ok: false, text: `${r.ok ? 'Restarted.' : r.text} ${notUpdated}` }
     return r
   }
 

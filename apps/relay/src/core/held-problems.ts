@@ -37,6 +37,26 @@ export function seqsOfFrames(db: Database.Database, frameIds: string[]): number[
   return (db.prepare(sql).all(JSON.stringify(frameIds)) as Array<{ seq: number }>).map((o) => o.seq)
 }
 
+type Shot = { media_id?: unknown; size?: unknown }
+/** The screenshot a report names. A row that no longer opens names none: the sweep keeps its row, nothing else. */
+function shotOf(open: Open, r: Row): Shot | undefined {
+  try {
+    return (open(r) as { problem?: { screenshot?: Shot } }).problem?.screenshot
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * The screenshots of every report still in the outbox, those past the backstop too: files deleted before the sweep's
+ * transaction must leave these alone, because a transaction that fails leaves the report queued (#2327).
+ */
+export const queuedShots = (db: Database.Database, open: Open): string[] =>
+  waitingRows(db, 'e.seq desc', false).flatMap((r) => {
+    const id = shotOf(open, r)?.media_id
+    return typeof id === 'string' ? [id] : []
+  })
+
 /** What the sweep keeps of the held reports, and how many it drops past the backstop. Runs inside the sweep's transaction. */
 export function heldProblemsToKeep(
   db: Database.Database,
@@ -55,10 +75,7 @@ export function heldProblemsToKeep(
   let bytes = 0
   // newest first: the bytes cap drops the oldest
   for (const r of waiting.filter((x) => now - x.created_at < PROBLEM_KEEP_MS).slice(0, PROBLEM_KEEP_ROWS)) {
-    let shot: { media_id?: unknown; size?: unknown } | undefined
-    try {
-      shot = (open(r) as { problem?: { screenshot?: { media_id?: unknown; size?: unknown } } }).problem?.screenshot
-    } catch {} // a row that no longer opens keeps its own row, nothing else
+    const shot = shotOf(open, r)
     const size = r.body.length + (typeof shot?.size === 'number' ? shot.size : 0)
     if (bytes + size > PROBLEM_KEEP_BYTES) break
     bytes += size

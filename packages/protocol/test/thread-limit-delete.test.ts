@@ -5,8 +5,6 @@ import {
   AgentConfig,
   activeThreadsIssue,
   BRIDGE_TOTAL_CAP_ENFORCED,
-  countedThreads,
-  MAX_THREADS,
   MAX_THREADS_STORED,
   reusedThreadIssue,
   threadRemovalIssue,
@@ -36,10 +34,6 @@ describe('the thread limit', () => {
     expect(activeThreadsIssue(before, cfg([...before.threads, t('fits')]), false)).toBeNull()
     const full = cfg(many(40, false))
     expect(activeThreadsIssue(full, cfg([...full.threads, t('x')]), false)).toMatch(/at most 40 active threads/)
-  })
-  it('the propose check counts the same way', () => {
-    expect(countedThreads([t('a'), t('b', true)])).toBe(2)
-    expect(countedThreads([t('a'), t('b', true)], false)).toBe(1)
   })
   it('lets a config already over the limit be edited and deleted down (only a rise is refused)', () => {
     const before = cfg(many(45, false))
@@ -102,9 +96,6 @@ describe('what may leave the thread list', () => {
   it('an archived thread named as the default, or with a thread still under it, is refused', () => {
     expect(threadRemovalIssue(before, { ...without('old'), default_thread: 'old' })).toMatch(/default/)
     expect(threadRemovalIssue(before, without('old'))).toMatch(/"kid" is under it/)
-  })
-  it('a patch that keeps every thread removes nothing', () => {
-    expect(threadRemovalIssue(before, before)).toBeNull()
   })
 })
 

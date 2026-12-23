@@ -7,11 +7,19 @@ import { useConnectionMeta } from '../../lib/connectionMeta.ts'
 import { hostSteps, PAIR_WAYS, PHONE_LINK_STEP, placeWords, useHost, useHostWords } from '../../lib/hostWords.ts'
 import { useShownConnection, useShownMacOnline } from '../../lib/linkShown.ts'
 import { liveBlockedCause, liveBlockedNext } from '../../lib/liveBlocked.ts'
+import { getShell } from '../../lib/native/shell.ts'
 import { Button } from '../../ui/index.ts'
-import { AGENT_AWAY_CAUSE, agentAwayNext, RestartLink, useAgentAway, useNetworkBlocked } from '../health/agentAway.tsx'
+import {
+  AGENT_AWAY_CAUSE,
+  AgentAwayNext,
+  RestartLink,
+  useAgentAway,
+  useNetworkBlocked,
+  useRestartNote,
+} from '../health/agentAway.tsx'
 import { HealthLink, useHealthBannerInfo } from '../health/HealthBanner.tsx'
 import { useRelayLimits } from '../health/limits.ts'
-import { macMessage, presenceMacState } from '../health/rows.ts'
+import { macMessage, OWN_LINK_DOWN, presenceMacState } from '../health/rows.ts'
 import { type BannerEntry, BannerLine } from './BannerLine.tsx'
 import { StartAgentButton } from './StartAgentButton.tsx'
 
@@ -48,18 +56,28 @@ export function Banners() {
   // the health notice (a refused key, or gone for a while) already says what the Mac banner would: say it once
   const health = useHealthBannerInfo()
   const healthOwnsMac = health?.kind === 'key_refused' || health?.kind === 'bridge_offline'
+  const restartNote = useRestartNote()
   const agentAway = useAgentAway({
     keyRefused: health?.kind === 'key_refused',
     saidGone: health?.kind === 'bridge_offline',
   })
   const blocked = useNetworkBlocked()
+  // the Mac app's own window: the owner is sitting at the Mac, so the words are about this Mac
+  const ownMac = getShell() !== null
   const entries: BannerEntry[] = []
 
   if (netOffline || connection === 'offline') {
     entries.push({
       key: 'net',
       icon: 'worried',
-      cause: "You're offline. Messages will send when you're back.",
+      // without a network report from macOS, 'offline' is the session ending, not the internet
+      ...(ownMac && netOffline
+        ? { cause: OWN_LINK_DOWN.no_network.cause, detail: OWN_LINK_DOWN.no_network.next }
+        : {
+            cause: ownMac
+              ? "You're offline. Messages will send when you're back."
+              : "You're offline. Messages send later.",
+          }),
       action: retryButton('Retry', () => client.reconnect()),
     })
   } else if (blocked) {
@@ -75,8 +93,15 @@ export function Banners() {
     entries.push({
       key: 'relay',
       icon: 'worried',
-      cause: "Can't reach your server.",
-      detail: retryAt ? <Countdown at={retryAt} /> : undefined,
+      cause: ownMac ? OWN_LINK_DOWN.no_server.cause : "Can't reach your server.",
+      detail: ownMac ? (
+        <>
+          {OWN_LINK_DOWN.no_server.next}
+          <Countdown at={retryAt} />
+        </>
+      ) : retryAt ? (
+        <Countdown at={retryAt} />
+      ) : undefined,
       action: retryButton('Retry now', () => client.reconnect()),
     })
   } else if (connection === 'online' && deviceId && !pinned) {
@@ -111,11 +136,12 @@ export function Banners() {
       kind: 'agent_disconnected',
       icon: 'worried',
       cause: AGENT_AWAY_CAUSE,
-      detail: agentAwayNext(words),
+      detail: <AgentAwayNext />,
+      note: restartNote,
       action: <RestartLink />,
     })
   } else if (macState && !healthOwnsMac) {
-    const m = macMessage(macState, { lastSeen: presence.last_seen, bufferDays, host })
+    const m = macMessage(macState, { lastSeen: presence.last_seen, bufferDays, host, ownMac })
     entries.push({ key: 'mac', testId: 'mac-banner', kind: m.kind, icon: 'worried', cause: m.cause, detail: m.next })
   }
   if (connection === 'online' && presence.bridge_online && presence.main === 'signin' && words.signin) {
@@ -147,11 +173,11 @@ export function Banners() {
       kind: health.kind,
       icon: 'worried',
       cause: health.text,
-      detail:
-        health.kind === 'key_refused'
-          ? `${health.next} Send this to whoever runs your server: ${hostSteps(host).keyDetail}`
-          : health.next,
-      action: <HealthLink className="inline-flex min-h-11 shrink-0 items-center px-1 font-semibold underline" />,
+      detail: health.kind === 'key_refused' ? `${health.next} ${hostSteps(host).keyDetail}` : health.next,
+      // in a narrow column its two words stack, so the line keeps room for what is wrong
+      action: (
+        <HealthLink className="inline-flex min-h-11 w-min shrink-0 items-center px-1 font-semibold leading-tight underline @md:w-auto" />
+      ),
     })
   }
   return <BannerLine entries={entries} />

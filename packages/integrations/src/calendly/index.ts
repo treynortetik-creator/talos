@@ -81,7 +81,12 @@ export async function createCalendlyWebhook(args: {
 }): Promise<{ ok: boolean; error?: string }> {
   const headers = { authorization: `Bearer ${args.token}`, 'content-type': 'application/json' }
   try {
-    const me = await args.fetch('https://api.calendly.com/users/me', { headers, signal: AbortSignal.timeout(15_000) })
+    // The token and the signing key go to Calendly only; a redirect is reported as calendly_3xx.
+    const me = await args.fetch('https://api.calendly.com/users/me', {
+      headers,
+      redirect: 'manual',
+      signal: AbortSignal.timeout(15_000),
+    })
     if (!me.ok) return { ok: false, error: `calendly_${me.status}` }
     const mj: unknown = await me.json().catch(() => undefined)
     const r = isRecord(mj) && isRecord(mj.resource) ? mj.resource : undefined
@@ -98,6 +103,7 @@ export async function createCalendlyWebhook(args: {
         scope: 'user',
         signing_key: args.signingKey,
       }),
+      redirect: 'manual',
       signal: AbortSignal.timeout(15_000),
     })
     return res.status === 201 ? { ok: true } : { ok: false, error: `calendly_${res.status}` }

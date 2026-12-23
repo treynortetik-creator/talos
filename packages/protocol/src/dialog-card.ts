@@ -57,6 +57,30 @@ export const GENERIC_SELECT_FEATURE = 'generic-select/1'
  */
 export const ACCOUNT_SWITCH_FEATURE = 'account-switch/1'
 
+/**
+ * In `ready.features`: the relay passes a signed `card.resolve` with `attachments` (the photos and files of a question's own-words answer). An
+ * older relay refuses the whole frame.
+ */
+export const ASK_FILES_FEATURE = 'ask-files/1'
+
+/**
+ * How the bridge names a question card whose answer may carry files (then a ULID). The card says it, not the bridge's hello, whose list is full:
+ * a question read off the pane, whose answer the Mac types there, and a question of an older bridge have other ids.
+ */
+export const ASK_FILES_DIALOG_PREFIX = 'askf'
+const ASK_FILES_DIALOG_ID = new RegExp(`^${ASK_FILES_DIALOG_PREFIX}[0-9A-HJKMNP-TV-Z]{26}$`)
+
+/** Whether a question's own-words answer can carry files. */
+export const askTakesFiles = (d: Pick<DialogCardPayloadT, 'dialog_id' | 'dialog_kind' | 'free_text'>): boolean =>
+  d.dialog_kind === 'agent_question' && d.free_text !== undefined && ASK_FILES_DIALOG_ID.test(d.dialog_id)
+
+/**
+ * What a question's card says once the agent has the answer: how many photos and files went with it. The app compares this with what it sent
+ * to know whether its files went, so both sides take the words from here.
+ */
+export const questionSentText = (files: number): string =>
+  files === 0 ? 'Answer sent' : `Answer sent with ${files} ${files === 1 ? 'file' : 'files'}`
+
 /** The button of a card with several questions, and what its answer is called on the Mac (the review tab's own row). */
 export const DIALOG_SUBMIT_LABEL = 'Submit answers'
 export const DIALOG_TABS_SEND_LABEL = 'Send your answers'
@@ -67,6 +91,8 @@ export const DIALOG_TABS_STOPPED_TEXT =
 export const DIALOG_OPEN_LABEL = 'Open on the Mac'
 export const DIALOG_FOOTNOTE = 'Your Mac presses the key for you. The session answers your message once it is in.'
 export const DIALOG_PRESSING_TEXT = 'Pressing the key on your Mac…'
+/** The same moment on a question card: the owner answered a question, and no key is his concern. */
+export const DIALOG_ANSWERING_TEXT = 'Sending your answer…'
 export const DIALOG_NOTHING_PRESSED_TITLE = 'Nothing pressed'
 export const DIALOG_CLOSED_TEXT = "The session isn't waiting on this any more."
 export const DIALOG_OPENED_TEXT = 'Opened on the Mac'
@@ -96,7 +122,7 @@ export const DIALOG_WORDING = {
     dev_channels: "Allow Talos's development channel?",
     bypass: 'Run with permission checks off?',
     tool_permission: 'Allow this tool request?',
-    agent_question: "A question from {thread}'s session",
+    agent_question: 'A question from {thread}',
     usage_limit: "{thread}'s session hit its usage limit",
     generic_select: "A menu in {thread}'s session",
     account_switch: "{thread}'s session was started on another account",
@@ -113,7 +139,7 @@ export const DIALOG_WORDING = {
       "{thread}'s session was started with permission checks off. It will run commands and change files without asking you first. Accept only if you meant that.",
     tool_permission:
       "{thread}'s session asks to use the tool shown. Allow once lets it run this one time. Standing permissions are only given at the Mac.",
-    agent_question: "{thread}'s session is asking you to choose. Your answer goes straight into the session.",
+    agent_question: '{thread} is asking you to choose. Your answer goes straight to your agent.',
     usage_limit:
       "{thread}'s session can't go on until the limit resets or you switch to another model. Stop and wait ends its current turn. Switch model opens the model list in the session. Nothing here spends money.",
     generic_select: "{thread}'s session is waiting on a menu. Your pick goes straight into the session.",

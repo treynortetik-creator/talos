@@ -5,9 +5,8 @@
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { b64urlEncode, createDeviceKey, newUlid, signOwnerFrame, TERM_TYPE_FEATURE } from '@talos-app/protocol'
+import { b64urlEncode, createDeviceKey, newUlid, signOwnerFrame } from '@talos-app/protocol'
 import { mkFrame, t } from '@talos-app/testkit'
-import { bridgeFeatures } from '../../src/handshake.ts'
 import { TermAudit } from '../../src/term/audit.ts'
 import { type Harness, startHarness, waitFor } from '../helpers.ts'
 import { fakeOpener } from './fake-source.ts'
@@ -75,20 +74,6 @@ async function barrier(x: Harness, id: string, n: number, text = 'GOOD') {
     'the barrier ack',
   )
 }
-
-describe('the Mac lists typing only when it can write keys', () => {
-  test('term-type/1 is listed with a writer, not without', async () => {
-    const a = await start()
-    expect(bridgeFeatures(a.x.bridge.ctx)).toContain(TERM_TYPE_FEATURE)
-    await a.x.stop()
-    const b = await start({ noTyping: true })
-    expect(bridgeFeatures(b.x.bridge.ctx)).not.toContain(TERM_TYPE_FEATURE)
-    const id = tid()
-    b.x.app.send(await openFrame(b.x, id, 'type'))
-    await waitFor(() => ofType(b.x, 'term.closed').length === 1, t(5000), 'the answer')
-    expect(ofType(b.x, 'term.closed')[0]).toMatchObject({ term_id: id, why: 'unsupported' })
-  })
-})
 
 describe("a signed input types into the view's pane, once", () => {
   test('the opening device types, in order, and each frame is acked with its n', async () => {

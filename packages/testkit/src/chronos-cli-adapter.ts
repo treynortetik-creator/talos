@@ -168,10 +168,12 @@ export class ChronosCliAdapter implements SchedulerAdapter {
         prompt,
         prompt_truncated: x.prompt_truncated || prompt !== x.prompt,
         guard: x.guard,
+        ...(x.guard_truncated === undefined ? {} : { guard_truncated: x.guard_truncated }),
         next_runs: x.next_runs,
         runs: x.runs.slice(0, 10),
       },
       report: null,
+      ...(x.triggers ? { triggers: x.triggers } : {}),
     }
   }
 
@@ -192,7 +194,8 @@ export class ChronosCliAdapter implements SchedulerAdapter {
     const e = this.err(a)
     if (e) {
       const code =
-        (['schedule_conflict', 'held', 'schedule_not_found'] as const).find((c) => c === e.code) ?? 'schedule_invalid'
+        (['schedule_conflict', 'held', 'schedule_not_found', 'delete_failed'] as const).find((c) => c === e.code) ??
+        'schedule_invalid'
       return { ok: false as const, code, message: e.message }
     }
     return { ok: true as const, etag: (a as { etag: string | null }).etag }
@@ -219,6 +222,7 @@ export class ChronosCliAdapter implements SchedulerAdapter {
       approved_at: string
       permissions?: 'command' | 'full' | 'restricted'
       allowed_tools?: string[]
+      triggers_count?: number
     } | null
     if (!r || this.err(r)) return null
     const tools =
@@ -231,6 +235,7 @@ export class ChronosCliAdapter implements SchedulerAdapter {
       guard: r.guard,
       approvedAt: r.approved_at,
       ...(tools ? { tools } : {}),
+      ...(r.triggers_count ? { triggers_count: r.triggers_count } : {}),
     }
   }
 

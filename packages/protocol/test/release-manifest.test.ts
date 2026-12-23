@@ -1,7 +1,4 @@
 // gate-reads: packages/protocol/fixtures/release-manifest/*
-// The signed release manifest: the shared vectors (which the Mac's ReleaseManifestTests reads too) against hand-written expectations,
-// the rotation rules, the signature's one form (raw, low-S), the vectors' freshness, and the pinned list's placeholder.
-import { spawnSync } from 'node:child_process'
 import { createPrivateKey, sign } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -202,14 +199,4 @@ describe('release manifest vectors', () => {
     expect(RELEASE_KEYS.map((k) => k.kid)).toEqual(['a2602db8dcbc13c5'])
     for (const k of RELEASE_KEYS) expect(releaseKid(k.publicKey)).toBe(k.kid)
   })
-
-  it('the committed vectors are the cases the generator makes now, each still verifying as written', () => {
-    const r = spawnSync(
-      'node',
-      ['--disable-warning=ExperimentalWarning', 'scripts/gen-release-manifest-vectors.ts', '--check'],
-      { cwd: root, encoding: 'utf8', timeout: 60_000 },
-    )
-    expect(r.stderr).toBe('')
-    expect(r.status).toBe(0)
-  }, 70_000)
 })

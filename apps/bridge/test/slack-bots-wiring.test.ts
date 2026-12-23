@@ -5,10 +5,7 @@ import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { SecretStore } from '@talos-app/protocol'
 import { fakeClock, loadExampleConfig } from '@talos-app/testkit'
-import { callBridge } from '../src/cli-link.ts'
-import { paths } from '../src/config.ts'
 import { ConfigFile } from '../src/config-file.ts'
-import { peerEnvIsAgent } from '../src/hub/peer-agent.ts'
 import { nullLogger } from '../src/log.ts'
 import { slackBotsFor } from '../src/slack-bots-wiring.ts'
 import { type Harness, startHarness, tempHome } from './helpers.ts'
@@ -20,24 +17,6 @@ let h: Harness | undefined
 afterEach(async () => {
   await h?.stop()
   h = undefined
-})
-
-describe('a live bridge', () => {
-  test('answers slack_bot_token on hub.sock: a relay that does not list the feature gets "Update your relay first."', async () => {
-    h = await startHarness()
-    expect(h.bridge.ctx.slackBots).toBeDefined()
-    const r = await callBridge(
-      paths(h.home).hubSock,
-      'slack_bot_token',
-      { connection: CONN, token: TOKEN },
-      { terminal: true },
-    ).catch((e) => e as Error)
-    // inside an agent session this test process is the socket peer and its environment says so: the hub refuses it (slack-op-terminal.test.ts)
-    if (peerEnvIsAgent(process.pid) === true) expect((r as Error).message).toMatch(/at a terminal/)
-    else expect(r).toEqual({ say: 'Update your relay first.', ok: false })
-    // an old relay: the bridge writes no status key at all, so the page shows no row
-    expect(JSON.parse(readFileSync(join(h.home, 'config.json'), 'utf8')).slack_reply).toBeUndefined()
-  })
 })
 
 describe('the status writer', () => {

@@ -14,13 +14,14 @@ import { rememberOpener } from './ImageViewer.tsx'
 import { MarkdownFileCard } from './MarkdownFileCard.tsx'
 import { MediaStatus } from './MediaStatus.tsx'
 import { isMarkdownAtt, isTextAtt } from './markdownDoc.ts'
-import { mediaHref, mediaPageUrl, mediaUrl, removedAfterDays, useMediaGate, useMediaSrc } from './media.ts'
+import { mediaHref, mediaPageUrl, mediaUrl, NearContext, removedAfterDays, useMediaGate, useMediaSrc } from './media.ts'
 import { PdfPreview } from './PdfPreview.tsx'
 import { DeliveryNoteView, ShareButton } from './ShareButton.tsx'
 import { safeFileName } from './shareAttachment.ts'
 import { formatSpeed, nextSpeed } from './speed.ts'
 import { TextFileCard } from './TextFileCard.tsx'
 import { useDelivery } from './useDelivery.ts'
+import { releaseMedia, VideoAttachment } from './VideoAttachment.tsx'
 
 // ---- voice-note playback order (consecutive notes auto-play) ---------------------------------------------------
 type Player = { play(): void }
@@ -68,11 +69,17 @@ export function useVoiceOrder(messages: MessageT[]): VoiceOrder {
 
 // ---- image ---------------------------------------------------------------------------------------------------------
 export function ImageAttachment({ att, onOpen }: { att: AttachmentRefT; onOpen: (att: AttachmentRefT) => void }) {
-  const { src, onError, state, retry } = useMediaSrc(att)
+  const { src, onError, state, relayFull, retry } = useMediaSrc(att)
   if (state !== 'ok')
     return (
       <div className="block max-w-full rounded-card border border-line bg-surface-2 p-4 text-sm text-text-2">
-        <MediaStatus removedDays={removedAfterDays(att.media_id)} state={state} what={att.name} onRetry={retry} />
+        <MediaStatus
+          relayFull={relayFull}
+          removedDays={removedAfterDays(att.media_id)}
+          state={state}
+          what={att.name}
+          onRetry={retry}
+        />
       </div>
     )
   return (
@@ -213,16 +220,6 @@ function Waveform({
   )
 }
 
-/** Drops the file a probe element holds, so the element costs nothing while React removes it. */
-function releaseProbe(a: HTMLAudioElement): void {
-  try {
-    a.removeAttribute('src')
-    a.load()
-  } catch {
-    /* jsdom */
-  }
-}
-
 export function AudioPlayer({
   att,
   messageId,
@@ -234,8 +231,9 @@ export function AudioPlayer({
   variant: 'voice_note' | 'audio'
   transcript?: MessageT['transcript']
 }) {
-  const { src, onError, state: mediaState, retry: retryMedia } = useMediaSrc(att)
+  const { src, onError, state: mediaState, relayFull, retry: retryMedia } = useMediaSrc(att)
   const order = useContext(VoiceOrderContext)
+  const { seen } = useContext(NearContext)
   // Agent audio has no `duration_ms` (the bridge never sends one): the probe element's own metadata supplies the length.
   const [probeS, setProbeS] = useState(0)
   const [probed, setProbed] = useState('')
@@ -306,21 +304,21 @@ export function AudioPlayer({
         {/* The probe lives only until it has answered (metadata or an error) and then lets go of the file: a thread of voice
             notes would otherwise hold one media element each, and iOS runs out of them. A new URL (the Mac sent the file)
             probes again. */}
-        {probed !== src && (
+        {seen && probed !== src && (
           // biome-ignore lint/a11y/useMediaCaption: a hidden probe that is never played
           <audio
             data-probe=""
             src={src}
             preload="metadata"
             onError={(e) => {
-              releaseProbe(e.currentTarget)
+              releaseMedia(e.currentTarget)
               setProbed(src)
               onError()
             }}
             onLoadedMetadata={(e) => {
               const d = e.currentTarget.duration
               if (Number.isFinite(d) && d > 0) setProbeS(d)
-              releaseProbe(e.currentTarget)
+              releaseMedia(e.currentTarget)
               setProbed(src)
             }}
             hidden
@@ -349,6 +347,7 @@ export function AudioPlayer({
       {mediaState !== 'ok' && (
         <div className="px-1 text-sm text-text-2">
           <MediaStatus
+            relayFull={relayFull}
             removedDays={removedAfterDays(att.media_id)}
             state={mediaState}
             what={att.name}
@@ -385,7 +384,7 @@ export function AudioPlayer({
 // ---- HTML page card ------------------------------------------------------------------------------------------------
 // The card itself (preview, Open in new tab, Download, Expand) is features/pages/HtmlFrameCard.tsx, shared with the org page card.
 export function HtmlPageCard({ att }: { att: AttachmentRefT }) {
-  const { state, retry, load, url } = useMediaGate(att, mediaPageUrl(att.media_id))
+  const { state, relayFull, retry, load, url } = useMediaGate(att, mediaPageUrl(att.media_id))
   return (
     <HtmlFrameCard
       name={att.name}
@@ -397,8 +396,9 @@ export function HtmlPageCard({ att }: { att: AttachmentRefT }) {
       ready={state === 'ready'}
       placeholder={
         <div className="grid h-40 place-items-center bg-surface p-4 text-sm text-text-2">
-          {state === 'failed' || state === 'fetching' || state === 'gone' || state === 'removed' ? (
+          {state !== 'ready' && state !== 'checking' ? (
             <MediaStatus
+              relayFull={relayFull}
               removedDays={removedAfterDays(att.media_id)}
               state={state}
               what={att.name}
@@ -414,124 +414,19 @@ export function HtmlPageCard({ att }: { att: AttachmentRefT }) {
   )
 }
 
-// ---- video ---------------------------------------------------------------------------------------------------------
-// The video that is playing now. A second one, or the audio player, takes the sound: two sounds at once is never wanted.
-let playingVideo: HTMLVideoElement | null = null
-
-/**
- * Inline video (audit L15). Loads like a file chip (the same probe, so a file that left the relay comes back from the Mac or
- * says so with Retry), plays inside the page (`playsInline`) and fetches only its header until he taps play. There is no
- * poster; `#t=0.001` makes iOS draw the first frame. Playing it pauses the audio player: two sounds at once is never wanted.
- */
-export function VideoAttachment({ att }: { att: AttachmentRefT }) {
-  const { state, retry, load, url } = useMediaGate(att, mediaUrl(att.media_id))
-  // 'net': the fetch failed (the Mac may be offline), Retry can help. 'codec': the file is there but this client cannot decode it.
-  const [broken, setBroken] = useState<null | 'net' | 'codec'>(null)
-  const video = useRef<HTMLVideoElement>(null)
-  const playerPlaying = useAudio((d) => d.playing)
-  // The player started (a row's Play, the lock screen's Play): the video gives way. Only a video whose own 'play' event has been
-  // heard (`playingVideo`) is older than the player's start. `paused` flips the moment play() is called, but the events arrive
-  // in the order the calls were made, so a video told to play just after the player still has its event to come: it is the
-  // newer one, and its onPlay pauses the player. Pausing it here would leave both silent. The effect also runs a beat after the
-  // render that saw the player playing, so it asks the player element itself: if the video has already paused the player, stand down.
-  useEffect(() => {
-    const v = video.current
-    if (playerPlaying && v && playingVideo === v && !v.paused && !audioPlayer.element().paused) v.pause()
-  }, [playerPlaying])
-  useEffect(
-    () => () => {
-      if (playingVideo === video.current) playingVideo = null
-    },
-    [],
-  )
-  if (state === 'ready' && !broken)
-    return (
-      // biome-ignore lint/a11y/useMediaCaption: agent output carries no caption track
-      <video
-        ref={video}
-        src={`${url}#t=0.001`}
-        controls
-        playsInline
-        preload="metadata"
-        aria-label={att.name}
-        data-testid="inline-video"
-        onPlay={(e) => {
-          const me = e.currentTarget
-          if (playingVideo && playingVideo !== me && !playingVideo.paused) playingVideo.pause()
-          playingVideo = me
-          if (audioPlayer.active()) audioPlayer.pause()
-        }}
-        onPause={(e) => {
-          if (playingVideo === e.currentTarget) playingVideo = null
-        }}
-        onError={(e) => {
-          // MEDIA_ERR_DECODE (3) and MEDIA_ERR_SRC_NOT_SUPPORTED (4): the bytes are fine, this client cannot play them.
-          const code = e.currentTarget.error?.code
-          setBroken(code === 3 || code === 4 ? 'codec' : 'net')
-        }}
-        className="block max-h-[70vh] w-full max-w-md rounded-card border border-line bg-black"
-      />
-    )
-  if (broken === 'codec')
-    return (
-      <div
-        className="block max-w-full rounded-card border border-line bg-surface-2 p-4 text-sm text-text-2"
-        data-testid="video-undecodable"
-      >
-        <p>{`This device can't play ${att.name}. The file itself is fine.`}</p>
-        <a
-          href={url}
-          download={safeFileName(att.name, att.mime)}
-          className="mt-2 inline-flex min-h-11 items-center gap-2 text-text underline"
-        >
-          <IconFile width={18} height={18} />
-          <span>Download {att.name}</span>
-          <span className="text-text-2">{formatBytes(att.size)}</span>
-        </a>
-      </div>
-    )
-  const shown = broken ? 'failed' : state
-  if (shown === 'fetching' || shown === 'failed' || shown === 'gone' || shown === 'removed')
-    return (
-      <div
-        className="block max-w-full rounded-card border border-line bg-surface-2 p-4 text-sm text-text-2"
-        data-testid="video-unavailable"
-      >
-        <MediaStatus
-          removedDays={removedAfterDays(att.media_id)}
-          state={shown}
-          what={att.name}
-          onRetry={() => {
-            setBroken(null)
-            retry()
-          }}
-          onLoad={load}
-        />
-      </div>
-    )
-  return (
-    <div
-      className="grid h-40 max-w-md place-items-center rounded-card border border-line bg-surface-2 text-sm text-text-2"
-      data-testid="video-checking"
-      aria-busy="true"
-    >
-      <span role="status">Loading {att.name}…</span>
-    </div>
-  )
-}
-
 // ---- file chip ----------------------------------------------------------------------------------------------------
 export function FileChip({ att, preview }: { att: AttachmentRefT; preview?: (url: string) => ReactNode }) {
-  const { state, retry, load, url } = useMediaGate(att, mediaUrl(att.media_id))
+  const { state, relayFull, retry, load, url } = useMediaGate(att, mediaUrl(att.media_id))
   const d = useDelivery(att, state)
   const look =
     'inline-flex min-h-11 max-w-full items-center gap-2 rounded-pill border border-line bg-surface px-3 text-sm'
-  if (state === 'fetching' || state === 'failed' || state === 'gone' || state === 'removed')
+  if (state !== 'ready' && state !== 'checking')
     return (
       <span className={cn(look, 'flex-wrap py-1 text-text-2')} data-testid="file-chip-unavailable">
         <IconFile width={18} height={18} />
         <span className="truncate">{att.name}</span>
         <MediaStatus
+          relayFull={relayFull}
           removedDays={removedAfterDays(att.media_id)}
           state={state}
           what={att.name}

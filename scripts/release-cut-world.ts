@@ -1,6 +1,6 @@
 // The fixture of scripts/release-cut.test.ts: a throwaway "release machine" in a temp folder. A real git checkout of a private
 // repo (its origin and the public repo are bare repos beside it), a copy of the real release-cut.sh and leftover-check.sh in it, and
-// stand-ins for everything that would leave the machine: gh, curl, pnpm, ditto, spctl and the build and publish scripts. Nothing here
+// stand-ins for everything that would leave the machine: gh, curl, pnpm, ditto, osascript, spctl and the build and publish scripts. Nothing here
 // touches GitHub, the network, the real clipboard, `open` or ~/Talos-shared: the marker folder is a temp one (RELEASE_CUT_STATE).
 import { execFileSync, spawnSync } from 'node:child_process'
 import {
@@ -55,6 +55,8 @@ case "$url" in
   */releases/latest/download/latest.json) printf '{"version":"%s"}' "$(cat "$S/feed")" ;;
   */releases/download/*.zip)
     if [ -f "$S/download.zip" ]; then cp "$S/download.zip" "$out"; else cp "$W_OUT"/*.zip "$out"; fi ;;
+  */releases/download/*.dmg)
+    if [ -f "$S/download.dmg" ]; then cp "$S/download.dmg" "$out"; else cp "$W_OUT"/*.dmg "$out"; fi ;;
   */token\\?scope=*) printf '{"token":"anon"}' ;;
   */manifests/stable) printf 'docker-content-digest: %s\\r\\n' "$(cat "$S/digest-stable")" ;;
   */manifests/*) printf 'docker-content-digest: %s\\r\\n' "$(cat "$S/digest-version")" ;;
@@ -67,6 +69,11 @@ if [ "$1" = exec ] && [ -f "$W_STATE/bump-fails-in-release" ] && [ "\${CI_RELEAS
 `
 const SPCTL = `#!/bin/bash
 [ -f "$W_STATE/spctl-fails" ] && { echo "rejected"; exit 3; }; echo "accepted"
+`
+// Finder's answer to the real make-dmg.sh --check: "finder-refuses" is a Mac where Terminal may not control Finder
+const OSASCRIPT = `#!/bin/bash
+echo "osascript" >> "$W_STATE/calls.log"
+[ -f "$W_STATE/finder-refuses" ] && { echo "execution error: Not authorized to send Apple events to Finder. (-1743)" >&2; exit 1; }; exit 0
 `
 const DITTO = `#!/bin/bash
 mkdir -p "\${@: -1}/Talos.app"
@@ -101,7 +108,9 @@ echo "staged in $work/public"
 `
 const RELEASE_APP = `#!/usr/bin/env bash
 echo "release-app public=\${TALOS_PUBLIC_COMMIT:-} signid=\${TALOS_RELEASE_SIGN_ID:+set}" >> "$W_STATE/calls.log"
+[ -f "$W_STATE/app-fails" ] && { cat "$W_STATE/app-fails"; exit 1; }
 mkdir -p "$2" && printf 'zip:%s' "\${TALOS_PUBLIC_COMMIT:-}" > "$2/Talos-1.2.3-universal.zip"
+printf 'dmg:%s' "\${TALOS_PUBLIC_COMMIT:-}" > "$2/Talos-1.2.3-universal.dmg"
 `
 const SIGN_MANIFEST = `#!/usr/bin/env bash
 echo "release-sign-manifest $*" >> "$W_STATE/calls.log"
@@ -115,7 +124,8 @@ dir=""; rc=false; dry=0; prev=""
 for a in "$@"; do [ "$prev" = --dir ] && dir="$a"; [ "$a" = --rc ] && rc=true; [ "$a" = --dry-run ] && dry=1; prev="$a"; done
 [ "$dry" = 0 ] || { echo "release 1.2.3: dry run ok"; exit 0; }
 [ -f "$W_STATE/publish-not-rc" ] && rc=false
-printf '{"isPrerelease":%s,"assets":[{"name":"Talos-1.2.3-universal.zip"},{"name":"latest.json"},{"name":"latest.json.sig"}]}' "$rc" > "$W_STATE/release.json"
+dmg='{"name":"Talos-1.2.3-universal.dmg"},'; [ -f "$W_STATE/publish-no-dmg" ] && dmg=""
+printf '{"isPrerelease":%s,"assets":[{"name":"Talos-1.2.3-universal.zip"},%s{"name":"latest.json"},{"name":"latest.json.sig"}]}' "$rc" "$dmg" > "$W_STATE/release.json"
 [ -f "$W_STATE/feed-moves" ] && echo 1.2.3 > "$W_STATE/feed"
 echo "release 1.2.3: ok"
 `
@@ -242,6 +252,7 @@ export function makeWorld(opts: WorldOpts = {}) {
   put(join(rel, 'scripts/ci-local.sh'), CI_LOCAL, 0o755)
   put(join(rel, 'scripts/check-token-shapes.sh'), TOKEN_SHAPES, 0o755)
   put(join(rel, 'apps/desktop/scripts/release-app.sh'), RELEASE_APP, 0o755)
+  copyFileSync(join(ROOT, 'apps/desktop/scripts/make-dmg.sh'), join(rel, 'apps/desktop/scripts/make-dmg.sh'))
   put(join(rel, 'apps/desktop/scripts/release-sign-manifest.sh'), SIGN_MANIFEST, 0o755)
   put(join(rel, 'apps/desktop/scripts/release-publish.sh'), RELEASE_PUBLISH, 0o755)
   sh(rel, 'git', ['add', '-A'])
@@ -283,6 +294,7 @@ export function makeWorld(opts: WorldOpts = {}) {
   put(join(stubs, 'pnpm'), PNPM, 0o755)
   put(join(stubs, 'spctl'), SPCTL, 0o755)
   put(join(stubs, 'ditto'), DITTO, 0o755)
+  put(join(stubs, 'osascript'), OSASCRIPT, 0o755)
   put(join(stubs, 'stat'), STAT, 0o755)
   put(join(stubs, 'rm'), RM, 0o755)
   chmodSync(workBase, 0o700)

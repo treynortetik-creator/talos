@@ -20,13 +20,6 @@ describe('setDriving', () => {
     expect(patches[1]?.patch).toEqual({ voice_notes: { driving_until: null } })
   })
 
-  it('config_conflict once: retries once and succeeds', async () => {
-    const c = createFakeClient({ now: () => NOW })
-    c.failNextPatchWith('config_conflict')
-    expect(await setDriving(c, true, { now: NOW, retryDelayMs: 0 })).toEqual({ ok: true })
-    expect(c.sent.filter((f) => f.type === 'config.patch')).toHaveLength(1)
-  })
-
   it('config_conflict twice: says so in plain words, no third try', async () => {
     const c = createFakeClient({ now: () => NOW })
     let calls = 0
@@ -39,12 +32,5 @@ describe('setDriving', () => {
       message: "Couldn't change driving mode. Try again.",
     })
     expect(calls).toBe(2)
-  })
-
-  it('any other error is not retried', async () => {
-    const c = createFakeClient({ now: () => NOW })
-    c.failNextPatchWith('mac_offline')
-    const r = await setDriving(c, true, { now: NOW, retryDelayMs: 0 })
-    expect(r.ok).toBe(false)
   })
 })

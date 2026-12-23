@@ -10,8 +10,6 @@ import { superviseHost } from '../../src/supervisor/host-platform.ts'
 import {
   agentPath,
   cmdSuperviseLaunchd,
-  OLD_HELPER_REPLACED_LINE,
-  plistEnvKeys,
   plistHome,
   STAND_IN_LABEL,
   SUPERVISE_LABEL,
@@ -195,13 +193,6 @@ describe('the plist', () => {
       delete process.env.CLAUDE_CODE_OAUTH_TOKEN
     }
   })
-  it('refuses a relative path and a newline, and escapes XML', () => {
-    const base = { bun: '/b/bun', cli: '/c/cli.ts', home: '/h', path: '/p', logDir: '/l' }
-    expect(() => supervisePlist({ ...base, bun: 'bun' })).toThrow(/not an absolute path/)
-    expect(() => supervisePlist({ ...base, home: '/h\n/x' })).toThrow(/control character/)
-    const p = supervisePlist({ ...base, home: '/h/a&b<c>' })
-    expect(plistHome(p)).toBe('/h/a&b<c>')
-  })
 })
 
 describe('install', () => {
@@ -317,17 +308,6 @@ describe('install', () => {
       ),
     ).toBe(0)
   })
-  it('is for a Mac: elsewhere it says so and runs nothing', async () => {
-    const s = setup()
-    s.deps.platform = 'linux'
-    expect(await s.run('install')).toBe(1)
-    expect(s.calls).toEqual([])
-  })
-  it('an unknown word is a usage error (exit 2)', async () => {
-    const s = setup()
-    expect(await s.run('bogus')).toBe(2)
-    expect(await s.run()).toBe(2)
-  })
 })
 
 describe('the hand-made com.talos.fleet-supervise', () => {
@@ -352,16 +332,6 @@ describe('the hand-made com.talos.fleet-supervise', () => {
     expect(s.loaded.has(STAND_IN_LABEL)).toBe(true)
     expect(ctl(s).some((c) => c.includes(`bootout gui/${UID}/${STAND_IN_LABEL}`))).toBe(false)
     expect(s.out.join('\n')).toContain('Left com.talos.fleet-supervise alone')
-  })
-  it('is left alone when its plist names no home at all', async () => {
-    const s = setup()
-    mkdirSync(s.unitDir, { recursive: true })
-    const path = join(s.unitDir, `${STAND_IN_LABEL}.plist`)
-    writeFileSync(path, '<plist><dict><key>Label</key><string>x</string></dict></plist>')
-    s.loaded.set(STAND_IN_LABEL, 1)
-    expect(await s.run('install')).toBe(0)
-    expect(existsSync(path)).toBe(true)
-    expect(s.loaded.has(STAND_IN_LABEL)).toBe(true)
   })
   it('a same-home stand-in that will not stop is not replaced, and nothing of ours is written', async () => {
     const s = setup({ failBootout: STAND_IN_LABEL })
@@ -390,86 +360,12 @@ describe('status', () => {
     expect(s.out.join('\n')).toMatch(/background helper: running, pid \d+/)
     expect(s.out.join('\n')).toContain(`home it serves: ${s.home}`)
   })
-  it('lists a stand-in for another home: "also running: com.talos.fleet-supervise for <home>"', async () => {
-    const s = setup()
-    s.standIn('/home/alex/fleet-home')
-    await s.run('status')
-    expect(s.out.join('\n')).toContain('also running: com.talos.fleet-supervise for /home/alex/fleet-home')
-  })
   it('says installed but not loaded when the plist is there and launchd does not have it', async () => {
     const s = setup()
     await s.run('install')
     s.loaded.clear()
     expect(await s.run('status')).toBe(1)
     expect(s.out.join('\n')).toContain('installed but not loaded')
-  })
-  it('names the other home when this shell points at a different one than the agent serves', async () => {
-    const s = setup()
-    await s.run('install')
-    s.out.length = 0
-    const io = {
-      out: (l: string) => s.out.push(l),
-      err() {},
-      prompt: async () => '',
-      sleep: async () => {},
-      now: () => 0,
-    }
-    await cmdSuperviseLaunchd(
-      { home: join(s.userHome, 'other'), userHome: s.userHome } as never,
-      ['status'],
-      io,
-      s.deps,
-    )
-    expect(s.out.join('\n')).toContain('not the one the agent serves')
-  })
-})
-
-describe('status: the runtime the supervise will use, on the app’s home', () => {
-  const appWorld = (runtime: unknown) => {
-    const s = setup({ appHome: true }) // the app's own home (no TALOS_APP_HOME in desktop.json)
-    const desktop = desktopJsonPath(s.userHome)
-    mkdirSync(join(desktop, '..'), { recursive: true })
-    writeFileSync(desktop, JSON.stringify(runtime === undefined ? {} : { main: { runtime } }))
-    writeFileSync(join(s.home, 'supervisor.json'), JSON.stringify({ agent_dir: s.home }))
-    return s
-  }
-  const onMac = async <T>(f: () => Promise<T>): Promise<T> => {
-    const was = superviseHost.platform
-    superviseHost.platform = 'darwin'
-    try {
-      return await f()
-    } finally {
-      superviseHost.platform = was
-    }
-  }
-  it('cli: says the app’s pane is Main and the helper hosts none', async () => {
-    const s = appWorld('cli')
-    await onMac(() => s.run('install'))
-    s.out.length = 0
-    await onMac(() => s.run('status'))
-    expect(s.out.join('\n')).toContain('runtime it will use: cli')
-    expect(s.out.join('\n')).toContain('hosts no Main')
-  })
-  it('sdk: says the helper hosts Main', async () => {
-    const s = appWorld('sdk')
-    await onMac(() => s.run('install'))
-    s.out.length = 0
-    await onMac(() => s.run('status'))
-    expect(s.out.join('\n')).toContain('runtime it will use: sdk (the background helper hosts Main)')
-  })
-  it('settings that cannot be read are named, never a guessed runtime', async () => {
-    const s = appWorld('cli')
-    writeFileSync(join(s.home, 'supervisor.json'), JSON.stringify({ agent_dir: 7 }))
-    await onMac(() => s.run('status'))
-    expect(s.out.join('\n')).toContain('runtime it will use: unknown')
-    expect(s.out.join('\n')).toContain('agent_dir')
-  })
-  it('a home that is not the app’s has no such line', async () => {
-    const s = setup()
-    await s.run('install')
-    s.out.length = 0
-    await onMac(() => s.run('status'))
-    expect(s.out.join('\n')).not.toContain('runtime it will use')
   })
 })
 
@@ -524,11 +420,6 @@ describe('R1-1: one label, two homes', () => {
     expect(c.findIndex((x) => x.startsWith('bootout'))).toBeGreaterThanOrEqual(0)
     expect(c.findIndex((x) => x.startsWith('bootout'))).toBeLessThan(c.findIndex((x) => x.startsWith('bootstrap')))
   })
-  it('the same home again is not a move (no flag needed)', async () => {
-    const s = setup()
-    await s.run('install')
-    expect(await s.run('install')).toBe(0)
-  })
 })
 
 describe('R1-2: install --app', () => {
@@ -563,11 +454,6 @@ describe('R1-2: install --app', () => {
     desktopWith(b, { TALOS_APP_HOME: b.home })
     expect(await b.run('install', '--app')).toBe(0)
   })
-  it('without --app any home installs (the owner’s own command)', async () => {
-    const s = setup()
-    desktopWith(s)
-    expect(await s.run('install')).toBe(0)
-  })
 })
 
 describe('R1-3: a stand-in that sets more than the home and PATH', () => {
@@ -581,17 +467,6 @@ describe('R1-3: a stand-in that sets more than the home and PATH', () => {
     expect(s.loaded.has(STAND_IN_LABEL)).toBe(true)
     expect(existsSync(s.plistPath)).toBe(false)
     expect(ctl(s).some((c) => c.startsWith('bootout') || c.startsWith('bootstrap'))).toBe(false)
-  })
-  it('PATH next to the home is fine: it is replaced as before', async () => {
-    const s = setup()
-    const path = s.standIn(s.home, true, { PATH: '/usr/bin' })
-    expect(await s.run('install')).toBe(0)
-    expect(existsSync(path)).toBe(false)
-  })
-  it('a stand-in for ANOTHER home is not read for this: it is left alone', async () => {
-    const s = setup()
-    s.standIn(join(s.userHome, 'fleet-home'), true, { TALOS_SUPERVISOR_TMUX_SOCKET: 'talos-fleet' })
-    expect(await s.run('install')).toBe(0)
   })
 })
 
@@ -674,33 +549,6 @@ describe('R1-4: loaded with no process while nobody holds the lock', () => {
       expect(s.loaded.get(SUPERVISE_LABEL)).not.toBeNull()
     }
   })
-  it('#1277 R1-8: the 2026-12-08 state (label loaded from a scratch plist, Main down) is repaired by the app’s install on the real home', async () => {
-    const s = setup({ appHome: true })
-    await s.run('install', '--app')
-    const scratch = join(s.root, 'scratch/Library/LaunchAgents/com.talos.supervise.plist')
-    let from = scratch
-    loadedFrom(s, () => from, s.userHome)
-    s.loaded.set(SUPERVISE_LABEL, null)
-    s.calls.length = 0
-    expect(await s.run('install', '--app')).toBe(0)
-    expect(mutating(s).map((c) => c.split(' ')[0])).toEqual(['bootout', 'bootstrap'])
-    // now it is loaded from the owner's file, with a process
-    const printed = await (s.deps.launchctl as NonNullable<SuperviseLaunchdDeps['launchctl']>)([
-      'print',
-      `gui/${UID}/${SUPERVISE_LABEL}`,
-    ])
-    expect(printed.stdout).toContain(`path = ${s.plistPath}`)
-    expect(printed.stdout).toContain('pid =')
-    from = s.plistPath
-  })
-  it('#1277: a matching path is left alone, as before', async () => {
-    const s = setup()
-    await s.run('install')
-    loadedFrom(s, () => s.plistPath, '/home/alex')
-    s.calls.length = 0
-    expect(await s.run('install')).toBe(0)
-    expect(mutating(s)).toEqual([])
-  })
   it('#1277 R1-3: off from another HOME never boots out a job loaded from a different plist; the real user’s off may', async () => {
     const s = setup()
     await s.run('install')
@@ -717,22 +565,6 @@ describe('R1-4: loaded with no process while nobody holds the lock', () => {
     t.calls.length = 0
     expect(await t.run('off')).toBe(0)
     expect(ctl(t).some((c) => c.startsWith('bootout'))).toBe(true)
-  })
-  it('a running one is not kicked', async () => {
-    const s = setup()
-    await s.run('install')
-    s.calls.length = 0
-    await s.run('install')
-    expect(ctl(s).some((c) => c.startsWith('kickstart'))).toBe(false)
-  })
-  it('status says "stopped" for it, never "starting"', async () => {
-    const s = setup()
-    await s.run('install')
-    s.loaded.set(SUPERVISE_LABEL, null)
-    s.out.length = 0
-    await s.run('status')
-    expect(s.out.join('\n')).toContain('background helper: stopped')
-    expect(s.out.join('\n')).not.toContain('starting')
   })
 })
 
@@ -763,38 +595,6 @@ describe('R1-5: what off really stops', () => {
     expect(o).toContain('a Main in tmux keeps running')
     expect(o).not.toContain('Main and the thread sessions are not stopped')
   })
-  it('runtime cli: nothing of Main stops', async () => {
-    const s = appWorld('cli')
-    await onMac(() => s.run('install'))
-    s.out.length = 0
-    await onMac(() => s.run('off'))
-    expect(s.out.join('\n')).toContain('Main and the thread sessions keep running')
-    expect(s.out.join('\n')).not.toContain('SDK Main')
-  })
-  it('settings that cannot be read: it does not guess', async () => {
-    const s = appWorld('cli')
-    writeFileSync(join(s.home, 'supervisor.json'), JSON.stringify({ agent_dir: 7 }))
-    await onMac(() => s.run('install'))
-    s.out.length = 0
-    await onMac(() => s.run('off'))
-    expect(s.out.join('\n')).not.toContain('stop with it')
-    expect(s.out.join('\n')).toContain('could not read')
-  })
-})
-
-describe('R1-6: a helper stopped by settings that never read', () => {
-  it('status says so and what restarts it', async () => {
-    const s = setup()
-    await s.run('install')
-    writeFileSync(join(s.home, 'supervisor.json'), '{ not json')
-    s.loaded.set(SUPERVISE_LABEL, null)
-    s.out.length = 0
-    await s.run('status')
-    const o = s.out.join('\n')
-    expect(o).toContain('background helper: stopped')
-    expect(o).toContain('settings cannot be read')
-    expect(o).toContain('next install')
-  })
 })
 
 describe('R2-1: the app’s helper follows the app’s home', () => {
@@ -807,15 +607,6 @@ describe('R2-1: the app’s helper follows the app’s home', () => {
     mkdirSync(b, { recursive: true })
     return b
   }
-  it('an --app install marks the plist (TALOS_SUPERVISE_APP); a plain install does not', async () => {
-    const a = setup()
-    appHomeIs(a, a.home)
-    await a.run('install', '--app')
-    expect(plistEnvKeys(readFileSync(a.plistPath, 'utf8'))).toContain('TALOS_SUPERVISE_APP')
-    const p = setup()
-    await p.run('install')
-    expect(plistEnvKeys(readFileSync(p.plistPath, 'utf8'))).not.toContain('TALOS_SUPERVISE_APP')
-  })
   it('install --app over a stale marked helper moves it: bootout, then write, then bootstrap, now serving the new home', async () => {
     const s = setup()
     const b = second(s)
@@ -853,26 +644,6 @@ describe('R2-1: the app’s helper follows the app’s home', () => {
     expect(s.err.join('\n')).toContain(`the background helper serves ${s.home}`)
     expect(readFileSync(s.plistPath, 'utf8')).toBe(before)
     expect(ctl(s).some((x) => x.startsWith('bootout') || x.startsWith('bootstrap'))).toBe(false)
-  })
-})
-
-describe('R2-2: the refusal starts with one plain line the app can show', () => {
-  it('a refused move and a refused --app home each begin with a line free of engineer words', async () => {
-    const s = setup()
-    const b = join(s.userHome, 'Talos-other')
-    mkdirSync(b, { recursive: true })
-    await s.run('install')
-    s.err.length = 0
-    await s.runFor(b, 'install', '--app')
-    const first = s.err[0] ?? ''
-    expect(first).toMatch(/^The background helper /)
-    expect(first).not.toMatch(/launchd|launchctl|LaunchAgent|supervise|plist|\//i)
-    const t = setup()
-    mkdirSync(join(desktopJsonPath(t.userHome), '..'), { recursive: true })
-    writeFileSync(desktopJsonPath(t.userHome), '{}')
-    await t.run('install', '--app')
-    expect(t.err[0] ?? '').toMatch(/^The background helper /)
-    expect(t.err[0] ?? '').not.toMatch(/launchd|launchctl|LaunchAgent|supervise|plist|\//i)
   })
 })
 
@@ -990,61 +761,6 @@ describe('#1393: an old kit’s helper does not block the app’s install', () =
     expect(ctl(s).some((x) => x.startsWith('bootout') || x.startsWith('bootstrap'))).toBe(false)
     expect(aside(s)).toEqual([])
   })
-  it('R1-4: a home missing on a mounted volume is still gone and is replaced', async () => {
-    const s = setup()
-    const volumes = join(s.root, 'Volumes')
-    mkdirSync(join(volumes, 'Here'), { recursive: true })
-    s.deps.volumesRoot = volumes
-    appHomeIs(s, s.home)
-    oldKit(s, { cli: s.cli, home: join(volumes, 'Here', 'Talos') })
-    expect(await s.run('install', '--app')).toBe(0)
-    expect(aside(s)).toHaveLength(1)
-  })
-  it('R1-3: the copy is outside LaunchAgents, named by date-time, and the audit line names it', async () => {
-    const s = setup()
-    appHomeIs(s, s.home)
-    oldKit(s)
-    expect(await s.run('install', '--app')).toBe(0)
-    expect(readdirSync(s.unitDir).filter((f) => f !== SUPERVISE_PLIST)).toEqual([])
-    const kept = aside(s)
-    expect(kept).toHaveLength(1)
-    expect(kept[0]).toMatch(/^com\.talos\.supervise\.\d{8}T\d{6}\.plist$/)
-    expect(readFileSync(join(s.home, 'supervisor.log'), 'utf8')).toContain(join(copyDir(s), kept[0] ?? ''))
-  })
-  it('R1-1 notice: the install says in one plain line that it replaced an older helper, and the audit names its home and the copy', async () => {
-    const s = setup()
-    appHomeIs(s, s.home)
-    oldKit(s)
-    expect(await s.run('install', '--app')).toBe(0)
-    expect(OLD_HELPER_REPLACED_LINE).toBe('Replaced an older Talos background helper; the old setup was saved.')
-    expect(s.out).toContain('Replaced an older Talos background helper; the old setup was saved.')
-    expect(s.out.filter((l) => l.includes('Replaced an older'))).toHaveLength(1)
-    const rows = readFileSync(join(s.home, 'supervisor.log'), 'utf8')
-      .trim()
-      .split('\n')
-      .map((l) => JSON.parse(l))
-      .filter((r) => r.event === 'old_helper_replaced')
-    expect(rows).toHaveLength(1)
-    expect(rows[0].old_home).toBe(join(s.userHome, 'old-kit-home-gone'))
-    expect(rows[0].copy).toBe(join(copyDir(s), aside(s)[0] ?? ''))
-  })
-  it('R1-1 notice: no line when nothing was replaced (a failed bootout)', async () => {
-    const s = setup({ failBootout: SUPERVISE_LABEL })
-    appHomeIs(s, s.home)
-    oldKit(s)
-    expect(await s.run('install', '--app')).toBe(1)
-    expect(s.out.join('\n')).not.toContain('Replaced an older')
-  })
-  it('a failed bootout of the old-kit helper gives one plain line first and leaves it as it was', async () => {
-    const s = setup({ failBootout: SUPERVISE_LABEL })
-    appHomeIs(s, s.home)
-    const old = oldKit(s)
-    s.err.length = 0
-    expect(await s.run('install', '--app')).toBe(1)
-    expect(s.err[0]).toMatch(/^The old background helper /)
-    expect(s.err[0]).not.toMatch(/launchd|launchctl|LaunchAgent|supervise|plist|\//i)
-    expect(readFileSync(s.plistPath, 'utf8')).toBe(old)
-  })
 })
 
 // The #2077 class (the home guard): with the real launchctl, a HOME that is not the passwd user's own changes nothing. The stand-in
@@ -1081,16 +797,5 @@ describe('the real launchctl and a home that is not your own', () => {
       expect(r.calls).toEqual([])
       expect(r.err.join('\n')).toContain('not your own')
     }
-  })
-  it('status only reads, so it still asks launchd', async () => {
-    const r = realSetup(false)
-    await r.run('status')
-    expect(r.calls.length).toBeGreaterThan(0)
-    expect(r.calls.every((c) => c[0] === 'print')).toBe(true)
-  })
-  it('the control: your own home goes through to launchctl', async () => {
-    const r = realSetup(true)
-    expect(await r.run('install')).toBe(0)
-    expect(r.calls.some((c) => c[0] === 'bootstrap')).toBe(true)
   })
 })

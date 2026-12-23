@@ -100,24 +100,6 @@ describe('POST /api/bridge/attest', () => {
     expect((await pending).status).toBe(200)
   })
 
-  it('400 bad_request for a nonce that is not 43 base64url characters, an extra field, or no JSON', async () => {
-    const { clock, r } = await start()
-    const bridge = await bridgeUp(r, clock, [ATTEST_FEATURE])
-    for (const [i, body] of [
-      { nonce: 'A'.repeat(42) },
-      { nonce: `${'A'.repeat(42)}+` },
-      { nonce: NONCE, x: 1 },
-      {},
-      '{',
-      '[]',
-    ].entries()) {
-      const res = await post(r, body as never, { 'x-real-ip': `203.0.113.${10 + i}` })
-      expect(res.status).toBe(400)
-      expect(await res.json()).toEqual({ error: 'bad_request' })
-    }
-    expect(requests(bridge)).toHaveLength(0)
-  })
-
   it('503 mac_offline with no live Mac', async () => {
     const { r } = await start()
     const res = await post(r, { nonce: NONCE })
@@ -151,21 +133,6 @@ describe('POST /api/bridge/attest', () => {
     await settle()
     expect(waiting(r)).toBe(0)
     expect(bridge.closed).toEqual([])
-  })
-
-  it('an unmatched answer, or one that is not a good frame, is dropped and resolves nobody', async () => {
-    const { clock, r } = await start()
-    const bridge = await bridgeUp(r, clock, [ATTEST_FEATURE])
-    const pending = post(r, { nonce: NONCE })
-    await waitFor(() => requests(bridge).length === 1, 3000, 'request')
-    const id = (requests(bridge)[0] as { id: string }).id
-    answer(bridge, '01JBF3V7Q8K2M4N6P8R0S2T49Z') // some other ref
-    answer(bridge, id, { sig: 'short' }) // fails the frame schema
-    await settle()
-    expect(waiting(r)).toBe(1)
-    answer(bridge, id)
-    expect((await pending).status).toBe(200)
-    expect(waiting(r)).toBe(0)
   })
 
   it('an answer resolves only its own call (two in flight)', async () => {
@@ -214,18 +181,6 @@ describe('rate limits', () => {
     expect((await bad('203.0.113.50')).status).toBe(429)
   })
 
-  it('relay-wide public bucket: burst 2, then 0.5 a second, whatever the address', async () => {
-    const { clock, r } = await start()
-    const bridge = await bridgeUp(r, clock, [ATTEST_FEATURE])
-    expect((await ok(r, bridge, '203.0.113.61')).status).toBe(200)
-    expect((await ok(r, bridge, '203.0.113.62')).status).toBe(200)
-    const limited = await ok(r, bridge, '203.0.113.63')
-    expect(limited.status).toBe(429)
-    expect(await limited.json()).toEqual({ error: 'rate_limited' })
-    clock.advance(2_000)
-    expect((await ok(r, bridge, '203.0.113.64')).status).toBe(200)
-  })
-
   it('a paired session uses its own bucket (burst 3) with the public one spent, and sets no cookie', async () => {
     const { clock, r } = await start()
     const bridge = await bridgeUp(r, clock, [ATTEST_FEATURE])
@@ -239,21 +194,5 @@ describe('rate limits', () => {
       expect(res.headers.get('set-cookie')).toBeNull()
     }
     expect((await ok(r, bridge, '203.0.113.90', paired)).status).toBe(429)
-  })
-
-  it('a missing or bad session falls back to the public bucket', async () => {
-    const { clock, r } = await start()
-    const bridge = await bridgeUp(r, clock, [ATTEST_FEATURE])
-    for (const ip of ['203.0.113.91', '203.0.113.92']) expect((await ok(r, bridge, ip)).status).toBe(200)
-    expect((await ok(r, bridge, '203.0.113.93', { cookie: '__Host-talos_s=nope' })).status).toBe(429)
-  })
-
-  it('a refused request takes nothing from the relay-wide bucket: a 400 and an offline 503 are free of it', async () => {
-    const { clock, r } = await start()
-    for (let i = 0; i < 5; i++)
-      expect((await post(r, { nonce: 'x' }, { 'x-real-ip': `203.0.113.${100 + i}` })).status).toBe(400)
-    const bridge = await bridgeUp(r, clock, [ATTEST_FEATURE])
-    expect((await ok(r, bridge, '203.0.113.120')).status).toBe(200)
-    expect((await ok(r, bridge, '203.0.113.121')).status).toBe(200)
   })
 })

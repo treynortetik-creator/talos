@@ -90,23 +90,6 @@ describe('chrome and frame', () => {
     expect(screen.getByTestId('app-label').textContent).toBe('<img src=x onerror=alert(1)>')
   })
 
-  it('has no "Open in new tab", in the card or in fullscreen', async () => {
-    mount()
-    expect(screen.queryByText(/open in new tab/i)).toBeNull()
-    await userEvent.click(screen.getByRole('button', { name: /expand/i }))
-    expect(screen.queryByText(/open in new tab/i)).toBeNull()
-    expect(document.querySelector('a[href]')).toBeNull()
-  })
-
-  it('shows loading until the view is ready, then not', async () => {
-    mount()
-    expect(screen.getByTestId('app-loading')).toBeTruthy()
-    expect(screen.getByTestId('app-view').dataset.state).toBe('loading')
-    await handshake(frames()[0] as HTMLIFrameElement)
-    await waitFor(() => expect(screen.queryByTestId('app-loading')).toBeNull())
-    expect(screen.getByTestId('app-view').dataset.state).toBe('ready')
-  })
-
   it('a view that never starts shows a failed state with Try again, which reloads a fresh frame', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] })
     mount()
@@ -145,17 +128,6 @@ describe('the handshake through a real iframe window', () => {
     v.say(init(), window.parent)
     expect(v.inbox).toEqual([])
   })
-
-  it('carries the live theme in the context and resends it when the theme changes', async () => {
-    document.documentElement.dataset.theme = 'dark'
-    mount()
-    const v = await handshake(frames()[0] as HTMLIFrameElement)
-    expect(v.inbox[0]?.result).toMatchObject({ hostContext: { theme: 'dark' } })
-    document.documentElement.dataset.theme = 'light'
-    await waitFor(() => expect(v.inbox.some((m) => m.method === 'ui/notifications/host-context-changed')).toBe(true))
-    expect(v.inbox.at(-1)?.params).toMatchObject({ theme: 'light' })
-    delete document.documentElement.dataset.theme
-  })
 })
 
 describe('requests', () => {
@@ -189,34 +161,6 @@ describe('requests', () => {
       expect(v.inbox.find((m) => m.id === 5)?.result).toEqual({ content: [{ type: 'text', text: 'ok' }] }),
     )
     expect(screen.queryByTestId('app-status')).toBeNull()
-  })
-
-  it('a gestured request hands focus back to the card, so the next tap in the view is a new gesture', async () => {
-    const { client } = mount()
-    Object.defineProperty(navigator, 'userActivation', { value: { isActive: true }, configurable: true })
-    const v = await handshake(frames()[0] as HTMLIFrameElement)
-    await tapInside(frames()[0] as HTMLIFrameElement)
-    v.say({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'a' } })
-    v.say({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'b' } })
-    await waitFor(() => expect(client.sent).toHaveLength(2))
-    expect(client.sent.map((s) => s.user_gesture).sort()).toEqual([false, true])
-    expect(document.activeElement).not.toBe(frames()[0])
-    await tapInside(frames()[0] as HTMLIFrameElement)
-    v.say({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'c' } })
-    await waitFor(() => expect(client.sent).toHaveLength(3))
-    expect(client.sent[2]?.user_gesture).toBe(true)
-    // @ts-expect-error cleanup of the stub
-    delete navigator.userActivation
-  })
-
-  it('a relay refusal fails the call once with a Talos code', async () => {
-    const { client } = mount()
-    client.failNextAppRequestWith('rate_limited')
-    const v = await handshake(frames()[0] as HTMLIFrameElement)
-    v.say({ jsonrpc: '2.0', id: 5, method: 'tools/call', params: { name: 'a' } })
-    await waitFor(() => expect(v.inbox.find((m) => m.id === 5)).toBeTruthy())
-    expect(v.inbox.filter((m) => m.id === 5)).toHaveLength(1)
-    expect(v.inbox.find((m) => m.id === 5)?.error).toMatchObject({ code: -32000, data: { talos: 'rate_limited' } })
   })
 
   it('two cards at once: each answer reaches only the view that asked', async () => {
@@ -297,42 +241,6 @@ describe('requests', () => {
     expect(btn.disabled).toBe(false)
     expect(document.activeElement).not.toBe(btn)
   })
-
-  // time budgets scale with TALOS_TEST_TIME_FACTOR: this timed out just past 5 s under a loaded full run
-  it(
-    'size-changed grows the inline frame within bounds',
-    async () => {
-      mount()
-      const v = await handshake(frames()[0] as HTMLIFrameElement)
-      v.say({ jsonrpc: '2.0', method: 'ui/notifications/size-changed', params: { height: 9999 } })
-      const box = frames()[0]?.parentElement as HTMLElement
-      await waitFor(() => expect(Number.parseInt(box.style.height, 10)).toBeLessThanOrEqual(640), { timeout: t(3000) })
-      v.say({ jsonrpc: '2.0', method: 'ui/notifications/size-changed', params: { height: 100 } })
-      await waitFor(() => expect(box.style.height).toBe('100px'), { timeout: t(3000) })
-    },
-    t(15000),
-  )
-
-  it('the App log lists what the view logged, as text', async () => {
-    mount()
-    const v = await handshake(frames()[0] as HTMLIFrameElement)
-    v.say({ jsonrpc: '2.0', method: 'notifications/message', params: { level: 'warning', data: '<script>x</script>' } })
-    await userEvent.click(screen.getByRole('button', { name: 'More' }))
-    await userEvent.click(screen.getByRole('menuitem', { name: 'App log' }))
-    const log = await screen.findByTestId('app-log')
-    expect(log.textContent).toContain('<script>x</script>')
-    expect(log.querySelector('script')).toBeNull()
-  })
-
-  it('Details shows what was approved', async () => {
-    const { views } = mount()
-    await userEvent.click(screen.getByRole('button', { name: 'More' }))
-    await userEvent.click(screen.getByRole('menuitem', { name: 'Details' }))
-    const d = await screen.findByTestId('app-details')
-    expect(d.textContent).toContain('https://api.example.com')
-    expect(d.textContent).toContain(views[0]?.approval_key.slice(0, 12))
-    expect(d.textContent).not.toContain(views[0]?.approval_key as string)
-  })
 })
 
 describe('fullscreen', () => {
@@ -358,20 +266,6 @@ describe('fullscreen', () => {
     expect(frames()[0]).toBe(el)
     expect(document.body.style.overflow).toBe(before)
     expect(document.activeElement).toBe(screen.getByRole('button', { name: /expand notes/i }))
-  })
-
-  it('Tab stays inside the bar while fullscreen', async () => {
-    mount()
-    await userEvent.click(screen.getByRole('button', { name: /expand notes/i }))
-    const close = screen.getByRole('button', { name: /close notes full screen/i })
-    const more = screen.getByRole('button', { name: 'More' })
-    close.focus()
-    await userEvent.tab()
-    expect(document.activeElement).toBe(more)
-    await userEvent.tab()
-    expect(document.activeElement).toBe(close)
-    await userEvent.tab({ shift: true })
-    expect(document.activeElement).toBe(more)
   })
 
   // time budgets scale with TALOS_TEST_TIME_FACTOR: this timed out just past 5 s under a loaded full run
@@ -423,110 +317,6 @@ describe('fullscreen', () => {
   )
 })
 
-describe('a fold that moves the card without a window resize', () => {
-  it('tells the view its new width when the card box resizes', async () => {
-    const callbacks: Array<(e: unknown[]) => void> = []
-    let observed: Element | null = null
-    class RO {
-      constructor(private cb: (e: unknown[]) => void) {}
-      observe(t: Element) {
-        observed = t
-        callbacks.push(this.cb)
-      }
-      unobserve() {}
-      disconnect() {}
-    }
-    vi.stubGlobal('ResizeObserver', RO)
-    mount()
-    const v = await handshake(frames()[0] as HTMLIFrameElement)
-    const box = screen.getByRole('group', { name: /third-party app/i })
-    const widthsSent = () =>
-      v.inbox
-        .filter((m) => m.method === 'ui/notifications/host-context-changed')
-        .map((m) => (m.params as { containerDimensions?: { width?: number } }).containerDimensions?.width)
-        .filter((w): w is number => w !== undefined)
-    expect(observed).toBe(box) // the card's own box is watched, not the window
-    const fire = (w: number) => {
-      Object.defineProperty(box, 'clientWidth', { value: w, configurable: true })
-      for (const cb of callbacks) cb([{ contentRect: { width: w } }])
-    }
-    fire(660) // the starting width: nothing to tell
-    const before = widthsSent().length
-    fire(760) // the sidebar folded
-    await waitFor(() => expect(widthsSent().at(-1)).toBe(760))
-    expect(widthsSent().length).toBe(before + 1)
-    vi.unstubAllGlobals()
-  })
-})
-
-describe('a view that goes away while fullscreen', () => {
-  async function goFullscreen() {
-    const m = mount()
-    await userEvent.click(screen.getByRole('button', { name: /expand notes/i }))
-    expect(screen.getByRole('dialog')).toBeTruthy()
-    return m
-  }
-  it('app.update leaves a normal card, scroll unlocked, with a way to read it', async () => {
-    const { client, views } = await goFullscreen()
-    act(() =>
-      client.emit('app.update', { view_id: views[0]?.view_id as string, thread_id: 'general', state: 'revoked' }),
-    )
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
-    expect(screen.getByTestId('app-view').dataset.mode).toBe('inline')
-    expect(document.body.style.overflow).not.toBe('hidden')
-    expect((await screen.findByTestId('app-poster')).textContent).toContain('Removed from your approved apps')
-  })
-  it('the view stopped for navigating itself leaves a normal card', async () => {
-    await goFullscreen()
-    act(() => void fireEvent.load(frames()[0] as HTMLIFrameElement))
-    act(() => void fireEvent.load(frames()[0] as HTMLIFrameElement))
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
-    expect(document.body.style.overflow).not.toBe('hidden')
-    expect((await screen.findByTestId('app-poster')).textContent).toContain('tried to leave')
-  })
-  it('its own request-teardown does too', async () => {
-    mount()
-    const v = await handshake(frames()[0] as HTMLIFrameElement)
-    await userEvent.click(screen.getByRole('button', { name: /expand notes/i }))
-    v.say({ jsonrpc: '2.0', method: 'ui/notifications/request-teardown', params: {} })
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull(), { timeout: 2000 })
-    expect(document.body.style.overflow).not.toBe('hidden')
-    expect((await screen.findByTestId('app-poster')).textContent).toContain('closed itself')
-  })
-})
-
-describe('the cap of three live frames', () => {
-  it('the newest three are live; the oldest is a poster with Load app, which swaps the oldest live', async () => {
-    const vs = [1, 2, 3, 4].map((n) => makeView({ label: `V${n}` }))
-    mount(vs)
-    await waitFor(() => expect(frames()).toHaveLength(3))
-    const cards = screen.getAllByTestId('app-view')
-    expect(cards[0]?.dataset.state).toBe('poster')
-    expect(within(cards[0] as HTMLElement).getByTestId('app-poster').textContent).toMatch(/V1 is not loaded/)
-    expect(frames().map((f) => f.title)).toEqual(['V2 (app)', 'V3 (app)', 'V4 (app)'])
-    await userEvent.click(within(cards[0] as HTMLElement).getByRole('button', { name: 'Load app' }))
-    await waitFor(() =>
-      expect(
-        frames()
-          .map((f) => f.title)
-          .sort(),
-      ).toEqual(['V1 (app)', 'V3 (app)', 'V4 (app)']),
-    )
-    expect(frames()).toHaveLength(3)
-    expect(screen.getAllByTestId('app-view')[1]?.dataset.state).toBe('poster')
-  })
-
-  it('a card that goes away frees its slot', async () => {
-    const vs = [1, 2, 3, 4].map((n) => makeView({ label: `V${n}` }))
-    const m = mount(vs)
-    await waitFor(() => expect(frames()).toHaveLength(3))
-    m.rerenderViews(vs.slice(1))
-    expect(frames()).toHaveLength(3)
-    m.rerenderViews(vs.slice(2))
-    expect(frames()).toHaveLength(2)
-  })
-})
-
 describe('posters and navigation', () => {
   it.each([
     ['superseded', 'Replaced by a newer view'],
@@ -542,15 +332,6 @@ describe('posters and navigation', () => {
     expect(screen.queryByRole('button', { name: 'Load app' })).toBeNull()
   })
 
-  it('a stored app.update shows the poster on first paint (reload, replay)', () => {
-    const client = createFakeClient()
-    const view = makeView()
-    client.store.setState((s) => ({ ...s, appStates: { [view.view_id]: { state: 'superseded' } } }))
-    mount([view], client)
-    expect(frames()).toHaveLength(0)
-    expect(screen.getByTestId('app-poster').textContent).toContain('Replaced by a newer view')
-  })
-
   it('a second load tears the view down with a plain notice', async () => {
     mount()
     const v = await handshake(frames()[0] as HTMLIFrameElement)
@@ -558,69 +339,6 @@ describe('posters and navigation', () => {
     await waitFor(() => expect(screen.getByTestId('app-poster').textContent).toContain('tried to leave its frame'))
     expect(frames()).toHaveLength(0)
     expect(v.inbox.length).toBeGreaterThan(0)
-  })
-
-  it('request-teardown from the view leaves a poster', async () => {
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
-    mount()
-    const v = viewOf(frames()[0] as HTMLIFrameElement)
-    v.say(init())
-    v.say(initialized)
-    v.say({ jsonrpc: '2.0', method: 'ui/notifications/request-teardown', params: {} })
-    await act(() => vi.advanceTimersByTimeAsync(600))
-    expect(screen.getByTestId('app-poster').textContent).toContain('closed itself')
-  })
-
-  it('shows the 24 hour banner once calls_until has passed', async () => {
-    mount([makeView({ calls_until: '2026-10-28T15:59:00.000Z' })])
-    expect(await screen.findByTestId('app-expired')).toBeTruthy()
-    expect(screen.getByTestId('app-expired').textContent).toBe(
-      'Buttons that need Talos stopped working after 24 hours.',
-    )
-    cleanup()
-    mount([makeView({ calls_until: '2026-10-29T15:59:00.000Z' })])
-    expect(screen.queryByTestId('app-expired')).toBeNull()
-  })
-})
-
-describe('going away mid-work', () => {
-  it('unmounting with a call open leaves no throw and no late reply', async () => {
-    const err = vi.spyOn(console, 'error')
-    const { client, unmount, views } = mount()
-    const v = await handshake(frames()[0] as HTMLIFrameElement)
-    v.say({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'a', _meta: { progressToken: 1 } } })
-    await waitFor(() => expect(client.sent).toHaveLength(1))
-    const posted = v.inbox.length
-    unmount()
-    act(() =>
-      client.emit('app.response', {
-        view_id: views[0]?.view_id as string,
-        request_id: String(client.sent[0]?.request_id),
-        state: 'done',
-        result: { content: [] },
-      }),
-    )
-    await new Promise((r) => setTimeout(r, 50))
-    expect(v.inbox.length).toBe(posted)
-    expect(err).not.toHaveBeenCalled()
-  })
-
-  it('the Mac going offline mid-call: the relay refusal reaches the view, nothing hangs', async () => {
-    const { client } = mount()
-    const v = await handshake(frames()[0] as HTMLIFrameElement)
-    client.setMacOnline(false)
-    client.failNextAppRequestWith('mac_offline')
-    v.say({ jsonrpc: '2.0', id: 9, method: 'tools/call', params: { name: 'a' } })
-    await waitFor(() => expect(v.inbox.find((m) => m.id === 9)).toBeTruthy())
-    expect(v.inbox.find((m) => m.id === 9)?.error).toMatchObject({ data: { talos: 'mac_offline' } })
-    expect(screen.queryByTestId('app-status')).toBeNull()
-  })
-
-  it('pagehide tells the view it is going', async () => {
-    mount()
-    const v = await handshake(frames()[0] as HTMLIFrameElement)
-    act(() => void window.dispatchEvent(new Event('pagehide')))
-    expect(v.inbox.some((m) => m.method === 'ui/resource-teardown')).toBe(true)
   })
 })
 

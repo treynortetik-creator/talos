@@ -5,7 +5,7 @@
 // card and arms it. Allow exists only when the card is exactly what the bridge composed and nothing cuts or hides a part of the
 // call (permissionCardAllowsPrimary, the same function the bridge re-checks). Hidden and direction-changing characters are shown
 // as visible markers. Deny is always there. What Claude wants to run is ALWAYS on the card's face (the start of the call and its
-// "Ends with:" line), never inside a disclosure: the explanation is an extra sentence, never a stand-in for the call, and Allow
+// "Ends with:" line when the box does not show all of it), never inside a disclosure: the explanation is an extra sentence, never a stand-in for the call, and Allow
 // does not wait for it. Only the whole body is behind Details. A third button, "Allow ... for the rest of this session", shows only on a card the hook raised
 // when Claude Code offered a plain rule that has content (`session_allow`, checked again here); it signs the same Allow with `session`.
 // A fourth, "Always allow: ...", shows when the bridge also says it can keep those rules (`session_allow.always_scope`, ALWAYS_ALLOW_TOOLS_FEATURE).
@@ -37,14 +37,33 @@ import {
   type SessionRuleT,
   sessionAllowWords,
 } from '@talos-app/protocol'
-import { type ReactNode, type Ref, useEffect, useState } from 'react'
+import { Fragment, type ReactNode, type Ref, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { enterApproval } from '../../lib/approvalOpen.ts'
+import { dropTaps } from '../../lib/ghostTap.ts'
 import { AnswerButton } from '../../ui/AnswerButton.tsx'
 import { cn } from '../../ui/cn.ts'
-import { IconAlert } from '../../ui/icons.tsx'
+import { IconAlert, IconChevron } from '../../ui/icons.tsx'
 import { Button } from '../../ui/index.ts'
 import { Textarea } from '../../ui/textarea.tsx'
 import { useAnswerDraft } from './answerDrafts.ts'
+import {
+  ButtonRow,
+  PHONE_BUTTON,
+  PHONE_BUTTON_ALWAYS,
+  PHONE_BUTTON_OUTLINE,
+  PHONE_CHOICE,
+  spokenName,
+  usePhoneCard,
+} from './phoneCard.tsx'
+import {
+  cardShownTitle,
+  coversParts,
+  exactCommand,
+  explainedTitle,
+  explainMismatch,
+  proposedPlan,
+  startsWithRm,
+} from './phonePermission.ts'
 import { talosToolWordsOf } from './talosToolWords.ts'
 import type { PermissionReview } from './usePermissionReview.ts'
 import { useVisualViewport } from './useVisualViewport.ts'
@@ -66,7 +85,6 @@ type Props = {
   now: number
   busy: boolean
   error: string | null
-  timeZone: string
   onAllow: () => void
   /** Allow, and the same kind of call for the rest of this session (signed `session`). Offered only on a card with a clean `session_allow`. */
   onAllowSession?: (() => void) | undefined
@@ -76,26 +94,29 @@ type Props = {
   alwaysWords?: string | undefined
   /** The plain warning on the button when a rule is far broader than it looks (alwaysToolShown), or undefined. */
   alwaysWarning?: string | undefined
+  /** The rules and scope behind those words (alwaysToolShown), for the phone's line under the buttons. */
+  alwaysShown?: { rules: SessionRuleT[]; scope: string; scopeName: string } | null | undefined
   onDeny: () => void
   /** Deny with the owner's cleaned words (undefined: nothing left to say, a plain Deny). Offered only on a card with `deny_note`. */
   onDenyWithNote?: ((note: string | undefined) => void) | undefined
 }
 
-// A plan can carry extra tool arguments. Keep their bound preview on the card too.
-function proposedPlan(card: CardT): { text: string; hasOtherInputs: boolean } | undefined {
-  if (permissionRequestOf(card)?.tool_name !== 'ExitPlanMode') return
-  try {
-    const input = JSON.parse(card.body ?? '')
-    if (input && typeof input.plan === 'string' && input.plan.trim())
-      return { text: input.plan, hasOtherInputs: Object.keys(input).length > 1 }
-  } catch {
-    // A shortened preview stays in its original form.
-  }
-  return undefined
+/**
+ * Whether a scroll box shows everything in it. Checked after every draw (the card draws each second), and false until it is known,
+ * so "Ends with:" goes only when the whole call is on screen.
+ */
+function useShowsAll<T extends HTMLElement>() {
+  const ref = useRef<T>(null)
+  const [all, setAll] = useState(false)
+  useLayoutEffect(() => {
+    const el = ref.current
+    setAll(el !== null && el.clientHeight > 0 && el.scrollHeight <= el.clientHeight)
+  })
+  return [ref, all] as const
 }
 
 export function PermissionCardLive(props: Props) {
-  const { card, header, titleId, rootRef, pulse, hash, now, busy, error, timeZone, onDeny } = props
+  const { card, header, titleId, rootRef, pulse, hash, now, busy, error, onDeny } = props
   const allowable = permissionCardAllowsPrimary(card)
   const [localOpen, setLocalOpen] = useState(false)
   const open = props.review?.open ?? localOpen
@@ -107,20 +128,39 @@ export function PermissionCardLive(props: Props) {
   const body = card.body ?? ''
   // an older bridge's too-long card carries a placeholder sentence, not the call: never shown as if it were the call
   const showable = body !== '' && body !== PERMISSION_TOO_LONG_BODY && body !== LEGACY_TOO_LONG_BODY
-  const preview = [...body].length > PREVIEW_CHARS ? `${[...body].slice(0, PREVIEW_CHARS).join('')}…` : body
+  const cut = [...body].length > PREVIEW_CHARS
+  const preview = cut ? `${[...body].slice(0, PREVIEW_CHARS).join('')}…` : body
   const shown = explainShown(card.explain, card.created_at, now)
-  const mismatch =
-    card.default_no === true ||
-    card.warning === PERMISSION_DEFAULT_NO_WARNING || // a card from an older bridge carries the note but not the field
-    (shown.kind === 'ready' && shown.explain.mismatch)
+  const mismatch = explainMismatch(card, now)
   const sessionWords = sessionWordsOf(card, allowable, mismatch, props.onAllowSession)
   const plan = allowable ? proposedPlan(card) : undefined
   // Talos's own tools read in plain words on the compact card; the whole call stays behind Details
   const words = allowable && !plan ? talosToolWordsOf(card) : undefined
+  const [callBox, callShown] = useShowsAll<HTMLPreElement>()
+  // The compact box draws all of an uncut call; Talos's plain words stand in for it, so they keep its real end.
+  const whole = allowable ? !cut && !words : callShown
+  // the phone's drawing; a plan approval keeps its own
+  const phoneWidth = usePhoneCard()
+  const phone = phoneWidth && permissionRequestOf(card)?.tool_name !== 'ExitPlanMode'
+  // the sentence used as the phone's title is not said a second time under it
+  const explained = explainedTitle(card, phoneWidth, now)
+  const title = cardShownTitle(card, phoneWidth, now)
+  const command = phone && allowable && !words ? exactCommand(card, PREVIEW_CHARS) : null
+  const covers =
+    sessionWords && props.onAlwaysAllow && props.alwaysWords && props.alwaysShown
+      ? coversParts(props.alwaysShown.rules)
+      : null
+  const coversId = useId()
+  const [{ open: noteOpen }, onNoteDraft] = useAnswerDraft(card.id, hash)
+  const [moreOpen, setMoreOpen] = useState(false)
+  // a note being written keeps its place open, also after the card was away
+  const choicesOpen = moreOpen || noteOpen
+  const hasChoices = allowable || Boolean(card.deny_note && props.onDenyWithNote)
+  const primaryWords = mismatch ? 'Allow anyway' : card.primary_label
   const call = (
     <>
       <p className="mt-2 text-xs font-semibold uppercase tracking-[var(--tracking-caps)] text-text-2">
-        {words ? 'What it will do' : 'The call'}
+        {words ? 'What it will do' : command !== null ? 'Command' : 'The call'}
       </p>
       {allowable ? (
         // the compact card: the start of the call; the whole of it is behind Details
@@ -129,11 +169,12 @@ export function PermissionCardLive(props: Props) {
             data-testid="permission-preview"
             className="block whitespace-pre-wrap [overflow-wrap:anywhere] break-all"
           >
-            {revealHidden(words ? words.lines.join('\n') : preview)}
+            {command ? command.text : revealHidden(words ? words.lines.join('\n') : preview)}
           </span>
         </div>
       ) : (
         <pre
+          ref={callBox}
           data-testid="permission-call"
           // biome-ignore lint/a11y/noNoninteractiveTabindex: a scroll box must be reachable by keyboard
           tabIndex={0}
@@ -142,7 +183,17 @@ export function PermissionCardLive(props: Props) {
           {revealHidden(body)}
         </pre>
       )}
-      {showable ? <TailLine body={body} /> : null}
+      {showable && !whole && command === null ? <TailLine body={body} /> : null}
+      {command?.cut ? <TailLine body={command.cut} /> : null}
+      {command?.notes.map((note) => (
+        <p
+          key={note}
+          data-testid="permission-command-note"
+          className="mt-1 text-sm text-text-2 [overflow-wrap:anywhere]"
+        >
+          {note}
+        </p>
+      ))}
     </>
   )
   return (
@@ -161,9 +212,16 @@ export function PermissionCardLive(props: Props) {
     >
       {header}
       <h3 id={titleId} className="mt-1 text-lg font-medium text-text">
-        {plan ? 'Review the plan' : revealHidden(words?.title ?? card.title)}
+        {revealHidden(title)}
       </h3>
-      <ExplainBlock shown={shown} />
+      <ExplainBlock
+        quietReads={phone && !mismatch}
+        shown={
+          explained && shown.kind === 'ready'
+            ? { ...shown, explain: { ...shown.explain, sentence: explained.rest } }
+            : shown
+        }
+      />
       {plan ? (
         <div className="my-3 max-h-80 overflow-auto whitespace-pre-wrap text-sm [overflow-wrap:anywhere]">
           {revealHidden(plan.text)}
@@ -177,6 +235,7 @@ export function PermissionCardLive(props: Props) {
           {revealHidden(reason)}
         </p>
       ) : null}
+      {phone && startsWithRm(card) ? <DeletesLine /> : null}
       {card.default_no && card.warning !== PERMISSION_DEFAULT_NO_WARNING ? (
         <p role="status" data-testid="permission-default-no" className="mt-2 text-sm text-warn">
           {PERMISSION_DEFAULT_NO_WARNING}
@@ -194,48 +253,164 @@ export function PermissionCardLive(props: Props) {
           {error}
         </p>
       ) : null}
-      <div className="mt-3 flex flex-wrap items-center gap-2">
-        <AnswerButton variant={mismatch ? 'primary' : 'danger'} disabled={busy} onClick={onDeny}>
-          {card.kill_label}
-        </AnswerButton>
-        {allowable ? (
-          <>
-            <Button variant="ghost" disabled={busy} onClick={showReview} data-testid="permission-open">
-              Details
-            </Button>
+      {phone ? (
+        <div className="mt-3 space-y-2">
+          <ButtonRow>
             <AnswerButton
-              means={String(mismatch)}
-              variant={mismatch ? 'outline' : 'primary'}
-              className="ml-auto"
+              variant={mismatch ? 'primary' : 'danger'}
+              className={mismatch ? PHONE_BUTTON : PHONE_BUTTON_OUTLINE}
+              aria-label={spokenName('Deny', revealHidden(card.kill_label))}
               disabled={busy}
-              onClick={props.onAllow}
-              data-card-primary=""
+              onClick={onDeny}
             >
-              {mismatch ? 'Allow anyway' : plan ? 'Start this plan' : card.primary_label}
+              Deny
             </AnswerButton>
-          </>
-        ) : null}
-      </div>
-      {sessionWords && props.onAllowSession ? (
-        <SessionButton words={sessionWords} busy={busy} onClick={props.onAllowSession} />
-      ) : null}
-      {sessionWords && props.alwaysWords && props.onAlwaysAllow ? (
-        <SessionButton
-          words={props.alwaysWords}
-          busy={busy}
-          onClick={props.onAlwaysAllow}
-          always
-          warning={props.alwaysWarning}
-        />
-      ) : null}
-      {card.deny_note && props.onDenyWithNote ? (
-        <DenyNote cardId={card.id} hash={hash} busy={busy} onSend={props.onDenyWithNote} />
-      ) : null}
+            {hasChoices ? (
+              <Button
+                variant="outline"
+                className={PHONE_BUTTON}
+                aria-expanded={choicesOpen}
+                onClick={() => {
+                  setMoreOpen(!choicesOpen)
+                  if (noteOpen) onNoteDraft(() => ({ open: false }))
+                }}
+              >
+                More choices
+                <IconChevron
+                  width={16}
+                  height={16}
+                  aria-hidden="true"
+                  className={cn('ml-1 shrink-0 transition-transform', choicesOpen ? '-rotate-90' : 'rotate-90')}
+                />
+              </Button>
+            ) : null}
+          </ButtonRow>
+          {hasChoices && choicesOpen ? (
+            <div data-testid="permission-choices">
+              {sessionWords && props.onAllowSession ? (
+                <SessionButton words={sessionWords} busy={busy} onClick={props.onAllowSession} row={PHONE_CHOICE} />
+              ) : null}
+              {allowable ? (
+                <Button
+                  variant="ghost"
+                  className={cn('mt-2', PHONE_CHOICE)}
+                  disabled={busy}
+                  onClick={showReview}
+                  data-testid="permission-open"
+                >
+                  Details
+                </Button>
+              ) : null}
+              {card.deny_note && props.onDenyWithNote ? (
+                <DenyNote cardId={card.id} hash={hash} busy={busy} onSend={props.onDenyWithNote} row={PHONE_CHOICE} />
+              ) : null}
+            </div>
+          ) : null}
+          {allowable ? (
+            <ButtonRow>
+              {covers !== null ? (
+                <AnswerButton
+                  className={cn(PHONE_BUTTON_ALWAYS, props.alwaysWarning && 'border-2 border-warn')}
+                  aria-describedby={coversId}
+                  disabled={busy}
+                  onClick={props.onAlwaysAllow}
+                  data-card-always=""
+                  data-card-always-broad={props.alwaysWarning ? '' : undefined}
+                >
+                  Always Allow
+                </AnswerButton>
+              ) : null}
+              <AnswerButton
+                means={String(mismatch)}
+                variant={mismatch ? 'outline' : 'primary'}
+                className={PHONE_BUTTON}
+                aria-label={spokenName(primaryWords, revealHidden(title))}
+                disabled={busy}
+                onClick={props.onAllow}
+                data-card-primary=""
+              >
+                {primaryWords}
+              </AnswerButton>
+            </ButtonRow>
+          ) : null}
+          {allowable && covers !== null ? (
+            <p id={coversId} data-testid="card-always-covers" className="text-sm text-text-2 [overflow-wrap:anywhere]">
+              Always Allow covers{' '}
+              {covers.map((part, i) => (
+                <Fragment key={part.code}>
+                  {i === 0 ? '' : i === covers.length - 1 ? ' and ' : ', '}
+                  {part.lead}
+                  <code className="font-mono">{revealHidden(part.code)}</code>
+                </Fragment>
+              ))}
+              {props.alwaysShown && props.alwaysShown.scope !== 'main'
+                ? ` in ${revealHidden(props.alwaysShown.scopeName)}`
+                : ''}
+              .
+              {props.alwaysWarning ? (
+                <span className="block font-semibold text-warn" data-testid="always-warning">
+                  {revealHidden(props.alwaysWarning)}
+                </span>
+              ) : null}
+            </p>
+          ) : null}
+        </div>
+      ) : (
+        <>
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            <AnswerButton variant={mismatch ? 'primary' : 'danger'} disabled={busy} onClick={onDeny}>
+              {card.kill_label}
+            </AnswerButton>
+            {allowable ? (
+              <>
+                <Button variant="ghost" disabled={busy} onClick={showReview} data-testid="permission-open">
+                  Details
+                </Button>
+                <AnswerButton
+                  means={String(mismatch)}
+                  variant={mismatch ? 'outline' : 'primary'}
+                  className="ml-auto"
+                  disabled={busy}
+                  onClick={props.onAllow}
+                  data-card-primary=""
+                >
+                  {mismatch ? 'Allow anyway' : plan ? 'Start this plan' : card.primary_label}
+                </AnswerButton>
+              </>
+            ) : null}
+          </div>
+          {sessionWords && props.onAllowSession ? (
+            <SessionButton words={sessionWords} busy={busy} onClick={props.onAllowSession} />
+          ) : null}
+          {sessionWords && props.alwaysWords && props.onAlwaysAllow ? (
+            <SessionButton
+              words={props.alwaysWords}
+              busy={busy}
+              onClick={props.onAlwaysAllow}
+              always
+              warning={props.alwaysWarning}
+            />
+          ) : null}
+          {card.deny_note && props.onDenyWithNote ? (
+            <DenyNote cardId={card.id} hash={hash} busy={busy} onSend={props.onDenyWithNote} />
+          ) : null}
+        </>
+      )}
       <p className="mt-2 font-mono text-xs text-text-2" data-testid="card-expiry">
-        Expires {formatExpiry(new Date(cardExpiryMs(card)).toISOString(), timeZone, now)} if untouched
+        Expires {formatExpiry(new Date(cardExpiryMs(card)).toISOString(), now)} if untouched
       </p>
       {open && allowable ? <ApprovalSheet {...props} summaryValue={summary?.value} onClose={closeReview} /> : null}
     </article>
+  )
+}
+
+/** Said on a phone when the call itself is a command that starts with `rm`. */
+function DeletesLine() {
+  return (
+    <p role="status" data-testid="permission-deletes" className="mt-2 flex items-start gap-1.5 text-sm text-warn">
+      <IconAlert width={16} height={16} className="mt-0.5 shrink-0" />
+      Deletes files. Can't be undone.
+    </p>
   )
 }
 
@@ -261,7 +436,10 @@ function DenyNote({
   hash,
   busy,
   onSend,
+  row,
 }: {
+  /** The phone's row look for the closed link. */
+  row?: string
   cardId: string
   hash: string
   busy: boolean
@@ -272,7 +450,7 @@ function DenyNote({
   if (!open)
     return (
       <div className="mt-2">
-        <Button variant="ghost" disabled={busy} onClick={() => setOpen(true)}>
+        <Button variant="ghost" className={row} disabled={busy} onClick={() => setOpen(true)}>
           Deny with a note
         </Button>
       </div>
@@ -307,7 +485,8 @@ function DenyNote({
 }
 
 /** The plain explanation: a line while it is coming, the failed text, or the chip and the sentence. Plain text only. */
-function ExplainBlock({ shown }: { shown: ExplainShown }) {
+function ExplainBlock({ shown, quietReads = false }: { shown: ExplainShown; quietReads?: boolean }) {
+  // on a phone "Reads files" may go when nothing is wrong; every other chip stays
   if (shown.kind === 'none') return null
   return (
     <div aria-live="polite" className="mt-2">
@@ -321,21 +500,25 @@ function ExplainBlock({ shown }: { shown: ExplainShown }) {
         </p>
       ) : (
         <div data-testid="permission-explain">
-          <span
-            data-testid="permission-explain-chip"
-            className={cn(
-              'inline-block rounded-full border px-2 py-0.5 text-xs font-semibold',
-              shown.explain.mismatch ? 'border-warn text-warn' : 'border-line text-text-2',
-            )}
-          >
-            {explainChip(shown.explain)}
-          </span>
-          <p
-            data-testid="permission-explain-sentence"
-            className="mt-1 whitespace-pre-wrap [overflow-wrap:anywhere] text-sm text-text"
-          >
-            {revealHidden(shown.explain.sentence)}
-          </p>
+          {quietReads && explainChip(shown.explain) === 'Reads files' ? null : (
+            <span
+              data-testid="permission-explain-chip"
+              className={cn(
+                'inline-block rounded-full border px-2 py-0.5 text-xs font-semibold',
+                shown.explain.mismatch ? 'border-warn text-warn' : 'border-line text-text-2',
+              )}
+            >
+              {explainChip(shown.explain)}
+            </span>
+          )}
+          {shown.explain.sentence ? (
+            <p
+              data-testid="permission-explain-sentence"
+              className="mt-1 whitespace-pre-wrap [overflow-wrap:anywhere] text-sm text-text"
+            >
+              {revealHidden(shown.explain.sentence)}
+            </p>
+          ) : null}
         </div>
       )}
     </div>
@@ -371,13 +554,19 @@ export function sessionRulesShown(card: CardT): SessionRuleT[] | null {
 export function alwaysToolShown(
   card: CardT,
   threadName: string,
-): { rules: SessionRuleT[]; scope: string; words: string; warning: string | undefined } | null {
+): { rules: SessionRuleT[]; scope: string; scopeName: string; words: string; warning: string | undefined } | null {
   const rules = sessionRulesShown(card)
   const scope = AlwaysToolScope.safeParse(card.session_allow?.always_scope)
   if (!rules || !scope.success) return null
   const name = alwaysToolScopeWords(scope.data, scope.data === card.thread_id ? threadName : undefined)
   // computed here from the rules the owner signs (never carried on the card): a relay cannot take a warning away
-  return { rules, scope: scope.data, words: alwaysToolButtonWords(rules, name), warning: alwaysToolWarning(rules) }
+  return {
+    rules,
+    scope: scope.data,
+    scopeName: name,
+    words: alwaysToolButtonWords(rules, name),
+    warning: alwaysToolWarning(rules),
+  }
 }
 
 function SessionButton({
@@ -386,7 +575,10 @@ function SessionButton({
   onClick,
   always,
   warning,
+  row,
 }: {
+  /** The phone's row look, in place of the computer's. */
+  row?: string
   words: string
   busy: boolean
   onClick: () => void
@@ -399,7 +591,7 @@ function SessionButton({
   return (
     <AnswerButton
       variant="outline"
-      className={`mt-2 h-auto w-full whitespace-normal py-2 text-left [overflow-wrap:anywhere]${look}`}
+      className={`mt-2 h-auto w-full whitespace-normal py-2 text-left [overflow-wrap:anywhere]${look}${row ? ` ${row}` : ''}`}
       disabled={busy}
       onClick={onClick}
       data-card-session={always ? undefined : ''}
@@ -444,7 +636,7 @@ function TailLine({ body }: { body: string }) {
 /**
  * The full-screen approval sheet, the optional "Details" view. position: fixed, sized from the visual viewport (a keyboard or a pan
  * cannot move it off the screen), above everything, with every other floating thing suppressed while it is open
- * (lib/approvalOpen.ts). The whole call is in its own scroll area with the tail pinned under it. Allow is enabled at once.
+ * (lib/approvalOpen.ts). The whole call is in its own scroll area with the tail pinned under it when it scrolls. Allow is enabled at once.
  */
 function ApprovalSheet({
   card,
@@ -464,14 +656,14 @@ function ApprovalSheet({
   now,
 }: Props & { summaryValue: string | undefined; onClose: () => void }) {
   const shown = explainShown(card.explain, card.created_at, now)
-  const mismatch =
-    card.default_no === true ||
-    card.warning === PERMISSION_DEFAULT_NO_WARNING || // a card from an older bridge carries the note but not the field
-    (shown.kind === 'ready' && shown.explain.mismatch)
+  const mismatch = explainMismatch(card, now)
   const sessionWords = sessionWordsOf(card, true, mismatch, onAllowSession)
   const vv = useVisualViewport()
+  const [scrollBox, callShown] = useShowsAll<HTMLElement>()
+  const phone = usePhoneCard()
   const body = card.body ?? ''
   useEffect(() => enterApproval(), [])
+  useLayoutEffect(() => () => dropTaps(), []) // the second tap of a double tap here must not reach Stop, which lies under Allow
   return (
     <DialogPrimitive.Root open onOpenChange={(o) => !o && onClose()}>
       <DialogPrimitive.Portal>
@@ -503,6 +695,7 @@ function ApprovalSheet({
             </Button>
           </div>
           <section
+            ref={scrollBox}
             data-testid="approval-scroll"
             // biome-ignore lint/a11y/noNoninteractiveTabindex: a scroll area must be reachable by keyboard
             tabIndex={0}
@@ -516,6 +709,7 @@ function ApprovalSheet({
                 {revealHidden(card.warning)}
               </p>
             ) : null}
+            {phone && startsWithRm(card) ? <DeletesLine /> : null}
             {card.default_no && card.warning !== PERMISSION_DEFAULT_NO_WARNING ? (
               <p data-testid="approval-default-no" role="status" className="mb-2 text-sm text-warn">
                 {PERMISSION_DEFAULT_NO_WARNING}
@@ -533,7 +727,7 @@ function ApprovalSheet({
             {summaryValue !== undefined ? <SummaryBlock label="Claude's summary" value={summaryValue} /> : null}
           </section>
           <div className="border-t border-line pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] pl-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))]">
-            <TailLine body={body} />
+            {callShown ? null : <TailLine body={body} />}
             {error ? (
               <p role="alert" className="mt-2 text-sm text-danger">
                 {error}

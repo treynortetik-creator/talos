@@ -76,4 +76,36 @@ mkdir -p "$AGENT/sub"; mkclone "$AGENT/sub"; chmod 700 "$AGENT/sub"; plant "$AGE
 mkclone "$T/talos-home/clone"; chmod 700 "$T/talos-home/clone"; plant "$T/talos-home/clone"; expect_replaced x "a recorded clone inside the Talos home"
 plant "$B"; out="$(run "$A" 0)"; [ "$(cat "$REC")" = "$B" ] && ok "control: another folder is still kept with those roots set" || bad "control 2: $out"
 
+# macOS 15's plutil prints its error on stdout (and exits 1) when the key or the file is missing. A stand-in does that on every Mac: it
+# asks the real plutil and changes only how a failure looks. That text must never be read as a folder (#2424).
+LOUD="$T/plutil-loud"
+cat > "$LOUD" <<'S'
+#!/bin/bash
+if out="$(/usr/bin/plutil "$@" 2>/dev/null)"; then printf '%s\n' "$out"; exit 0; fi
+for last; do :; done
+echo "$last: Could not extract value, error: No value at that key path or invalid key path"
+exit 1
+S
+chmod +x "$LOUD"
+PLAIN_BLOCK="$BLOCK"; BLOCK="$T/block-loud.sh"
+sed "s:/usr/bin/plutil:$LOUD:g" "$PLAIN_BLOCK" > "$BLOCK"
+grep -q "$LOUD" "$BLOCK" && ok "the stand-in plutil is in the block" || bad "the block does not call /usr/bin/plutil, so the stand-in is not used"
+DESK="$T/home/Library/Application Support/Talos/desktop.json"
+# the folders session_roots lists, on one line, "|" after each (no brace pair with a comma in the sed: the Mac's bash 3.2 would expand it)
+roots() {
+  HOME="$T/home" TALOS_APP_HOME="${1-}" OLD_SUPPORT="$T/home/Library/Application Support/Talos" bash -c '
+    f="$(sed -n "/^ *session_roots() /,/^    [}]/p" "$1")"; eval "$f"; session_roots' _ "$BLOCK" 2>&1 | tr '\n' '|'
+}
+expect_roots() { [ "$2" = "$3" ] && ok "$1" || bad "$1: got $2, want $3"; }
+for how in "no such keys" "no desktop.json"; do
+  case "$how" in "no such keys") printf '{"env":{}}' > "$DESK" ;; *) rm -f "$DESK" ;; esac
+  expect_roots "plutil's error on stdout, $how: TALOS_APP_HOME and its threads are the roots" "$(roots "$T/talos-home")" "$T/talos-home||$THREAD|/nowhere/else|"
+  expect_roots "plutil's error on stdout, $how, no TALOS_APP_HOME: the default home is the root" "$(roots)" "$T/home/.config/talos/app||"
+  plant "$THREAD"; expect_replaced x "plutil's error on stdout, $how: a recorded clone that is a thread's own folder"
+  plant "$T/talos-home/clone"; expect_replaced x "plutil's error on stdout, $how: a recorded clone inside the Talos home"
+  plant "$B"; out="$(run "$A" 0)"; [ "$(cat "$REC")" = "$B" ] && ok "control, $how: another folder is still kept" || bad "control 3, $how: $out"
+done
+printf '{"agent_dir":"%s","env":{"TALOS_APP_HOME":"%s"}}' "$AGENT" "$T/set-home" > "$DESK"
+expect_roots "control: keys that are set are still read" "$(roots "$T/talos-home")" "$T/set-home|$AGENT|"
+
 exit $fail

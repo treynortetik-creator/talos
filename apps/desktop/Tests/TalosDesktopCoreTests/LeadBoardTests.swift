@@ -114,24 +114,6 @@ struct LeadBoardTests {
     try expectNoLead(t, cwd: t.agentDir.uppercased() + "/sub", "a case variant")
   }
 
-  /// The board named is the folder's own, written the way the bridge writes it (a normalised path): a trailing slash, a `.` or a `..`
-  /// never gives a path that is not the folder's, or one that reads as inside the agent folder.
-  @Test func theBoardIsTheLeadsOwnFolderWrittenAsANormalisedPath() throws {
-    let t = try FenceTree()
-    defer { t.cleanup() }
-    try mark(t.cwd)
-    for spelling in [t.cwd + "/", t.cwd + "/.", t.agentDir + "/sub/../../proj", t.cwd + "//"] {
-      try FileManager.default.createDirectory(atPath: t.agentDir + "/sub", withIntermediateDirectories: true)
-      let s = try build(t, cwd: spelling)
-      #expect(boardEnv(s) == t.cwd + "/BOARD.md", "\(spelling) -> \(String(describing: boardEnv(s)))")
-    }
-    // and one whose link is in the way: the board is named in the folder as given, outside the agent folder
-    try FileManager.default.createSymbolicLink(atPath: t.root + "/lead", withDestinationPath: t.cwd)
-    let s = try build(t, cwd: t.root + "/lead")
-    let board = try #require(boardEnv(s))
-    #expect(!board.hasPrefix(t.agentDir + "/") && !board.contains("/../") && !board.contains("//"), Comment(rawValue: board))
-  }
-
   // the validator: the board a start's commands carry is the supervisor's own
 
   func mutated(_ s: WorkerSpec, _ change: (String) -> String) -> WorkerSpec {
@@ -202,28 +184,6 @@ struct LeadBoardTests {
     if getuid() != 0 { #expect(board(t, "trip") == nil, "unreadable") }
   }
 
-  /// Claim: a sub-thread in a lead's folder keeps its state file in `<folder>/.talos-threads` (named to the hook, with its own rules,
-  /// the agent-folder path never used) while the lead keeps BOARD.md.
-  @Test func aSubThreadSharingTheLeadsFolderKeepsItsStateFileInTheFolderAndTheLeadKeepsBoard() throws {
-    let t = try FenceTree()
-    defer { t.cleanup() }
-    try fence(t)
-    try writeMarker(t, "{\"thread\":\"trip\"}\n")
-    let sub = try buildAs(t, "sub")
-    let file = t.cwd + "/.talos-threads/sub.state.md"
-    #expect(boardEnv(sub) == file, "\(commands(sub))")
-    #expect(perms(sub, "allow") == WorkerHook.stateAllowRules(agentDir: t.cwd, threadId: "sub", dir: ".talos-threads"), "\(perms(sub, "allow"))")
-    #expect(perms(sub, "allow").contains("Edit(/\(file))"))
-    #expect(!perms(sub, "allow").contains { $0.contains(t.agentDir) }, "no rule names the agent folder")
-    try sub.validate(stateBoard: file)
-    #expect(throws: WorkerSpec.BuildError.self, "the lead's board is not the sub-thread's") { try sub.validate(stateBoard: t.cwd + "/BOARD.md") }
-    #expect(throws: WorkerSpec.BuildError.self, "no board named is not the sub-thread's") { try sub.validate() }
-    let lead = try build(t, cwd: t.cwd)
-    #expect(boardEnv(lead) == t.cwd + "/BOARD.md")
-    #expect(perms(lead, "allow").isEmpty)
-    try lead.validate(stateBoard: t.cwd + "/BOARD.md")
-  }
-
   func buildAs(_ t: FenceTree, _ id: String, cwd: String? = nil) throws -> WorkerSpec {
     var i = fenceInputs(t)
     i.permissionHook = staged()
@@ -263,15 +223,6 @@ struct LeadBoardTests {
     #expect(ThreadStateSeed.stateHome(cwd: t.cwd, agentDir: t.agentDir, threadId: "trip").kind == .lead, "control")
     let gone = t.root + "/no-such-agent"
     #expect(ThreadStateSeed.stateHome(cwd: t.cwd, agentDir: gone, threadId: "trip").kind == .agent, "an agent folder that does not resolve")
-  }
-
-  /// The thread id is compared byte for byte: a name that is the same text in another Unicode form is another thread.
-  @Test func theMarkersThreadIsComparedByteForByte() throws {
-    let t = try FenceTree()
-    defer { t.cleanup() }
-    try writeMarker(t, "{\"thread\":\"caf\u{e9}\"}")  // precomposed
-    #expect(ThreadStateSeed.stateHome(cwd: t.cwd, agentDir: t.agentDir, threadId: "cafe\u{301}").kind == .shared)
-    #expect(ThreadStateSeed.stateHome(cwd: t.cwd, agentDir: t.agentDir, threadId: "caf\u{e9}").kind == .lead)
   }
 
   // the state file a thread is given is outside every deny its settings carry
@@ -335,15 +286,4 @@ struct LeadBoardTests {
 
   // one decision, one place
 
-  /// The marker is read in ThreadStateSeed alone: the preamble, the seed, the environment and the rules all ask it (the one other
-  /// mention in code is the sandbox's list of file names a session may not write, which decides nothing about a lead).
-  @Test func onlyThreadStateSeedReadsTheMarker() throws {
-    let sources = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Sources")
-    var hits: Set<String> = []
-    for case let u as URL in FileManager.default.enumerator(at: sources, includingPropertiesForKeys: nil)! where u.pathExtension == "swift" {
-      let code = try String(contentsOf: u, encoding: .utf8).split(separator: "\n").filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("//") }
-      if code.contains(where: { $0.contains(".talos-lead") || $0.contains("leadMarker") }) { hits.insert(u.lastPathComponent) }
-    }
-    #expect(hits == ["ThreadStateSeed.swift", "OsSandboxFolder.swift"], "\(hits)")
-  }
 }

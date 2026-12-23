@@ -1,6 +1,6 @@
-// Settings > Appearance > Look: Amphora or Plain, on this device.
+// Settings > Appearance > Look: Amphora or Plain, on this device. Nothing to choose where there is no jar (a phone, a tablet).
 import { Button } from '../../ui/index.ts'
-import { type Look, setLook, useLook } from './lookPref.ts'
+import { hasJar, type Look, setLook, useLook } from './lookPref.ts'
 import { LOOK_WORDS } from './words.ts'
 
 const CHOICES: Array<{ id: Look; label: string }> = [
@@ -10,6 +10,7 @@ const CHOICES: Array<{ id: Look; label: string }> = [
 
 export function LookRow() {
   const look = useLook()
+  if (!hasJar()) return null
   return (
     <>
       <h3 className="m-0 mt-2 text-base font-medium">{LOOK_WORDS.heading}</h3>

@@ -2,12 +2,14 @@
 """`times` (several fire times a day for one job) and `meta` (an opaque object on the job record).
 Every case goes through the real `chronos` / `chronos api` CLI against a throwaway home with a fixed clock (CHRONOS_NOW).
 A job with a plain `time` must behave exactly as before: the last class pins that."""
+import datetime
 import json
 import os
 import subprocess
 import sys
 import unittest
 import warnings
+import zoneinfo
 
 warnings.simplefilter("ignore", ResourceWarning)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -165,7 +167,12 @@ class CliClaim(Base):
         r, lines = self.e.due(MON + "T12:30")
         self.assertEqual(lines, [])                                                  # the older slot does not come back when the newer one is done
 
+    def test_a_background_only_slot_is_due_at_its_time(self):
+        self.assertEqual(self.e.due(MON + "T12:14")[1], ["hb|" + K[0]])
+        self.assertEqual(self.e.due(MON + "T12:15")[1], ["hb|" + K[1]])
+
     def test_the_grace_period_applies_to_each_slot(self):
+        self.e.set_jobs([hb(in_session=True, headless=True)])
         r, lines = self.e.due(MON + "T12:20")                      # 5 minutes after 12:15, grace is 10: slot 2 not yet, slot 1 is superseded
         self.assertEqual(lines, [])
         r, lines = self.e.due(MON + "T12:26")
@@ -672,6 +679,71 @@ class SwitchingBetweenTimeAndTimes(Base):
         self.assertEqual(self.cli("claim", "cv", MON + "T0945", CHRONOS_NOW=MON + "T10:00").stdout.strip(), "ALREADY_DONE")
         r, lines = self.e.due(MON + "T14:11")
         self.assertEqual(lines, ["cv|" + MON + "T1400"])
+
+    def ran_at(self, clock, day=MON):
+        """The plain run's done-marker for MON, dated when that run ended (what a finished run leaves), on the fake clock."""
+        self.e.touch(self.st, "ran-cv-" + MON)
+        t = datetime.datetime.fromisoformat("%sT%s" % (day, clock)).replace(tzinfo=zoneinfo.ZoneInfo(NY)).timestamp()
+        os.utime(self.p("ran-cv-" + MON), (t, t))
+
+    def switch(self, *times, **kw):
+        self.e.set_jobs([job("cv", time=times[0], times=list(times), days="daily", catchup_min=180, **kw)])
+
+    def test_adding_an_earlier_time_after_the_plain_run_does_not_run_the_day_again(self):
+        self.e.set_jobs([job("cv", time="17:00", days="daily", catchup_min=180)])
+        self.ran_at("17:20")
+        self.assertEqual(self.e.due(MON + "T18:00", TZ=NY)[1], [])
+        # the owner adds a morning run at 18:00: both times are over today, and today's run has been done
+        self.switch("09:00", "17:00")
+        self.assertEqual(self.e.due(MON + "T18:05", TZ=NY)[1], [])
+        self.assertEqual(self.cli("claim", "cv", MON + "T1700", CHRONOS_NOW=MON + "T18:05", TZ=NY).stdout.strip(), "ALREADY_DONE")
+        self.assertEqual(self.e.due("2026-10-06T09:11", TZ=NY)[1], ["cv|2026-10-06T0900"])
+
+    def test_a_time_after_the_plain_run_still_runs_the_same_day(self):
+        self.ran_at("09:50")
+        self.switch("08:00", "09:45", "14:00")
+        self.assertEqual(self.e.due(MON + "T10:00", TZ=NY)[1], [])
+        self.assertEqual(self.e.due(MON + "T14:11", TZ=NY)[1], ["cv|" + MON + "T1400"])
+
+    def test_a_first_time_after_the_plain_run_still_runs_the_same_day(self):
+        self.ran_at("09:20")
+        self.switch("14:00", "18:00")
+        s = sched(self.e, "cv", now=MON + "T10:00")
+        self.assertEqual((s["today"], s["next_run"]), ("pending", MON + "T14:00:00-04:00"))
+        self.assertEqual(self.e.due(MON + "T14:11", TZ=NY)[1], ["cv|" + MON + "T1400"])
+        self.assertEqual(self.cli("claim", "cv", MON + "T1400", CHRONOS_NOW=MON + "T14:11", TZ=NY).stdout.strip(), "CLAIMED")
+
+    def test_every_slot_is_done_exactly_when_its_time_had_come_when_the_plain_run_ended(self):
+        times = ["00:05", "09:00", "13:00", "17:00", "23:30"]
+        for ended, day, done in (("00:01", MON, 0), ("08:59", MON, 1), ("09:00", MON, 2), ("12:59", MON, 2), ("17:20", MON, 4),
+                                 ("23:59", MON, 5), ("00:10", "2026-10-06", 5)):
+            self.ran_at(ended, day)
+            for i, t in enumerate(times):
+                for first in (0, i):                # the slot in its place in the list, and as the first of the list
+                    self.switch(*times[first:])
+                    h, m = t.split(":")
+                    at = (datetime.datetime.fromisoformat(MON + "T" + t) + datetime.timedelta(minutes=11)).isoformat(timespec="minutes")
+                    want = [] if i < done else ["cv|%sT%s%s" % (MON, h, m)]
+                    self.assertEqual(self.e.due(at, TZ=NY)[1], want, (ended, day, t, first))
+
+    def test_a_late_slot_on_the_25_hour_day_still_runs_after_a_run_just_past_midnight(self):
+        day = "2026-11-01"                          # clocks go back: 00:05 and 23:30 are 24 h 25 min apart
+        self.e.touch(self.st, "ran-cv-" + day)
+        t = datetime.datetime(2026, 11, 1, 0, 5, tzinfo=zoneinfo.ZoneInfo(NY)).timestamp()
+        os.utime(self.p("ran-cv-" + day), (t, t))
+        self.switch("23:30")
+        self.assertEqual(self.e.due(day + "T23:41", TZ=NY)[1], ["cv|" + day + "T2330"])
+
+    def test_the_session_offer_its_claim_and_the_snapshot_agree(self):
+        self.ran_at("17:20")
+        self.switch("09:00", "17:00", "19:00", in_session=True, headless=False)
+        offer = lambda now: [d["ds"] for d in api(self.e, ["due", "--for", "session"], now=now)[0]["due"]]
+        self.assertEqual(offer(MON + "T18:05"), [])
+        self.assertEqual(self.claim(RID[0], MON + "T1700", MON + "T18:05", jid="cv"), {"ok": False, "reason": "already_done"})
+        s = sched(self.e, "cv", now=MON + "T18:05")
+        self.assertEqual((s["today"], s["ds"], s["next_run"]), ("pending", MON + "T1900", MON + "T19:00:00-04:00"))
+        self.assertEqual(offer(MON + "T19:01"), [MON + "T1900"])
+        self.assertTrue(self.claim(RID[1], MON + "T1900", MON + "T19:01", jid="cv")["ok"])
 
     def test_going_back_to_plain_after_a_slot_ran_does_not_run_the_day_again(self):
         self.e.touch(self.st, "ran-cv-" + MON + "T0945")

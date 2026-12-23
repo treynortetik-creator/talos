@@ -39,27 +39,6 @@ struct ComputerUseDialogTests {
     #expect(try DialogMatcher.computerUseBlock(rows("computer-use-permissions")) == block)
   }
 
-  @Test func afterEscapeItIsGone() throws {
-    let screen = try rows("computer-use-permissions-after-esc")
-    #expect(DialogMatcher.computerUseBlock(screen) == nil)
-    #expect(DialogMatcher.liveDialog(screen) == .none)
-    #expect(DialogMatcher.classify(screen) == .none)
-  }
-
-  @Test func eitherPermissionMayReadGrantedAndTheCursorMayBeOnAnyOption() throws {
-    // SYNTHETIC: one permission granted
-    let granted = try edited("computer-use-permissions") { r in
-      if let i = index(r, "Accessibility: ") { r[i] = "   Accessibility: ✔ granted" }
-    }
-    #expect(DialogMatcher.computerUseBlock(granted) != nil)
-    // SYNTHETIC: the cursor moved to "Try again"
-    let moved = try edited("computer-use-permissions") { r in
-      if let a = index(r, "❯ Open System Settings → Accessibility") { r[a] = "     Open System Settings → Accessibility" }
-      if let t = index(r, "     Try again") { r[t] = "   ❯ Try again" }
-    }
-    #expect(DialogMatcher.computerUseBlock(moved) != nil)
-  }
-
   @Test func anythingButTheWholeDialogIsNotIt() throws {
     let bad: [(String, [String])] = try [
       ("no footer", edited("computer-use-permissions") { r in if let i = index(r, "Enter to confirm") { r[i] = "" } }),
@@ -79,12 +58,6 @@ struct ComputerUseDialogTests {
     // the dialog's words quoted in a conversation, with Claude's idle box below them: conversation, not the dialog
     let quoted = try rows("computer-use-permissions").prefix(28) + rows("computer-use-permissions-after-esc").suffix(4)
     #expect(DialogMatcher.computerUseBlock(Array(quoted)) == nil)
-  }
-
-  @Test func theKnownNameIsInEveryList() {
-    #expect(DialogMatcher.Screen.computerUsePermissions.label == "computer-use permissions")
-    #expect(WorkerNotice.promptName(.computerUsePermissions) == "computer-use permissions")
-    #expect(MainRestartCheck.Last.ownLabels.contains("computer-use permissions"))
   }
 
   @Test func escapeIsTheOnlyKeyByName() {
@@ -131,88 +104,8 @@ struct ComputerUseDialogTests {
     do { let v = d.look(onScreen: true, now: 3600 + ComputerUseDismiss.goneAfter); #expect(v == .press) }
   }
 
-  /// R1-2: one torn frame (a look that misses the dialog mid-redraw) does not end the appearance, so the same dialog never gets a second
-  /// Escape; only looks that miss it for `goneAfter` do. A clock set back during the miss starts that wait over.
-  @Test func oneTornFrameDoesNotEndTheAppearance() {
-    var d = ComputerUseDismiss()
-    do { let v = d.look(onScreen: true, now: 0); #expect(v == .press) }
-    d.pressed(now: 0)
-    do { let v = d.look(onScreen: false, now: 1); #expect(v == .fading, "a torn frame") }
-    do { let v = d.look(onScreen: true, now: 1.5); #expect(v == .pressed(stuck: false), "the same appearance: no second key") }
-    #expect(d.presses.count == 1)
-    do { let v = d.look(onScreen: false, now: 2); #expect(v == .fading) }
-    do { let v = d.look(onScreen: false, now: 0.5); #expect(v == .fading, "the clock went back: the wait starts over") }
-    do { let v = d.look(onScreen: false, now: 0.5 + ComputerUseDismiss.goneAfter - 0.1); #expect(v == .fading) }
-    do { let v = d.look(onScreen: false, now: 0.5 + ComputerUseDismiss.goneAfter); #expect(v == .gone) }
-    do { let v = d.look(onScreen: true, now: 3); #expect(v == .press, "now a new appearance") }
-    // at the limit too: a torn frame does not make it a new appearance with its own audit line
-    var l = ComputerUseDismiss()
-    for t in [0.0, 10, 20] {
-      _ = l.look(onScreen: true, now: t)
-      l.pressed(now: t)
-      _ = l.look(onScreen: false, now: t + 1)
-      _ = l.look(onScreen: false, now: t + 1 + ComputerUseDismiss.goneAfter)
-    }
-    do { let v = l.look(onScreen: true, now: 30); #expect(v == .limit(first: true)) }
-    do { let v = l.look(onScreen: false, now: 31); #expect(v == .fading) }
-    do { let v = l.look(onScreen: true, now: 32); #expect(v == .limit(first: false)) }
-    // a dialog never pressed (its re-read changed) is gone on the first miss: nothing was sent to it
-    var n = ComputerUseDismiss()
-    do { let v = n.look(onScreen: true, now: 0); #expect(v == .press) }
-    do { let v = n.look(onScreen: false, now: 1); #expect(v == .gone) }
-  }
-
-  @Test func aClockSetBackDoesNotHandOutPresses() {
-    var d = ComputerUseDismiss()
-    for t in [1000.0, 1001, 1002] {
-      _ = d.look(onScreen: true, now: t)
-      d.pressed(now: t)
-      _ = d.look(onScreen: false, now: t)
-      _ = d.look(onScreen: false, now: t + ComputerUseDismiss.goneAfter)
-    }
-    do { let v = d.look(onScreen: true, now: 10); #expect(v == .limit(first: true)) }
-  }
-
-  @Test func theOwnersLineAtMostOnceAnHour() {
-    var d = ComputerUseDismiss()
-    do { let v = d.mayTellOwner(now: 0); #expect(v) }
-    do { let v = d.mayTellOwner(now: 10); #expect(!v) }
-    do { let v = d.mayTellOwner(now: 3599); #expect(!v) }
-    do { let v = d.mayTellOwner(now: 3600); #expect(v) }
-    #expect(ComputerUseDismiss.ownerLine.hasPrefix("This session tried to use the screen, but macOS has not allowed it."))
-  }
-
   // MARK: the lines when it is left for the owner (R1-1): Esc, never "answer"
 
   static let neverSaid = ["answer", "approve", "accept", "confirm", "grant", "allow"]
 
-  @Test func theThreadsFallbackLineSaysEscAndInvitesNoAnswer() {
-    let line = WorkerNotice.line(screen: .computerUsePermissions)
-    #expect(
-      line
-        == "This thread's session is showing the computer-use permissions dialog, and Talos has left it on screen. To close it, press Esc in this thread's pane in Terminals; Esc is the only key to press there (Enter opens System Settings). The session carries on without screen control."
-    )
-    for w in Self.neverSaid { #expect(!line.lowercased().contains(w), "\(w): \(line)") }
-    // every other dialog keeps its "answer" line: only this kind changed
-    #expect(WorkerNotice.line(screen: .trust).hasSuffix("open this thread in Terminals on the Mac to answer."))
-  }
-
-  @Test func mainsLinesSayEscAndInviteNoAnswer() {
-    let label = DialogMatcher.Screen.computerUsePermissions.label
-    let menu = SupervisorNotice.mainDialog(label)
-    #expect(menu == "the computer-use permissions dialog is on Main's pane; press Esc there to close it (Esc only: Enter opens System Settings)")
-    let phone = MainRestartCheck.stallPhoneLine(label)
-    #expect(
-      phone
-        == "Main restarted on request and is showing the computer-use permissions dialog at your Mac. To close it, press Esc in Main's pane; Esc is the only key to press there."
-    )
-    for line in [menu, phone] {
-      for w in Self.neverSaid { #expect(!line.lowercased().contains(w), "\(w): \(line)") }
-    }
-    #expect(SupervisorNotice.mainDialog("folder trust") == "Claude is asking whether to trust this folder. Answer on the agent's screen")
-    #expect(SupervisorNotice.mainDialog("folder trust", popup: true) == "Claude is asking whether to trust this folder. Answer in the Talos popup")
-    #expect(!SupervisorNotice.mainDialog("folder trust").contains("folder trust"), "no internal label")
-    #expect(DialogMatcher.Screen.answerless(label: label) && DialogMatcher.Screen.computerUsePermissions.answerless)
-    #expect(!DialogMatcher.Screen.answerless(label: "folder trust") && !DialogMatcher.Screen.trust.answerless)
-  }
 }

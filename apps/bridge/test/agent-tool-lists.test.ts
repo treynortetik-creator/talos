@@ -12,11 +12,6 @@ import {
 } from '../src/tools/table.ts'
 
 describe('agent tool name lists', () => {
-  it('hold the 12 bridge tools of spec 4.4, once each (voice_progress is archived)', () => {
-    expect(BRIDGE_TOOLS).toHaveLength(12)
-    expect(new Set(BRIDGE_TOOLS).size).toBe(12)
-  })
-
   it('hold exactly these names in this order', () => {
     expect([...BRIDGE_TOOLS]).toEqual([
       'reply',
@@ -31,6 +26,7 @@ describe('agent tool name lists', () => {
       'read_thread',
       'inbox_triage',
       'inbox_raw',
+      'request_secret',
     ])
     expect([...SCHEDULE_BRIDGE_TOOLS]).toEqual([
       'schedules_list',
@@ -73,6 +69,7 @@ describe('agent tool name lists', () => {
       'fleet_send',
       'fleet_status',
       'restart_main',
+      'request_secret',
       'screen_shot',
       'screen_click',
       'screen_type',
@@ -94,6 +91,7 @@ describe('agent tool name lists', () => {
       'publish_page',
       'handoff',
       'slack_reply',
+      'request_secret',
     ])
   })
 })

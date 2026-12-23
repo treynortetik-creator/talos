@@ -8,6 +8,10 @@ extension WorkerManager {
   /// thread id → the dialog its pane showed at the last tick, for every worker waiting on the owner. Never waits for the queue.
   public func needsYou() -> [String: String] { published().needsYou }
 
+  /// The same for the menu line, which speaks up by itself: a screen Talos does not type into counts only while a message of the owner's
+  /// is stuck behind it. An event is not enough to go by, as the line of an older prompt follows what the thread waits on now.
+  public func needsYouSaid() -> [String: String] { published().needsYouSaid }
+
   /// What a worker waits on the owner for: the dialog on its pane, or, after a while, text in its input box that holds the pointer
   /// or no input box on the pane at all.
   func waitingOn(_ r: Runtime) -> String? {
@@ -27,10 +31,10 @@ extension WorkerManager {
 
   /// What the pane shows now: a dialog sets the worker's needs-you flag and posts one line into its thread; a screen without
   /// one clears the flag. Runs for every worker, in every state that has a pane. Nothing is typed into a dialog but the arrows and Enter of a tap answer (WorkerDialogAnswer.swift).
-  func noteScreen(_ id: String, _ scr: DialogMatcher.Screen, settled: Bool) {
+  func noteScreen(_ id: String, _ scr: DialogMatcher.Screen, gone: Bool) {
     guard var r = rt[id] else { return }
     guard scr.isDialog else {
-      if !settled, r.needsYouPrompt != nil { return }  // held: only a settled screen without it says it is gone
+      if !gone, r.needsYouPrompt != nil { return }  // held: only a stretch of looks without it says it is gone
       let hadFlag = r.needsYouPrompt != nil
       if hadFlag {
         dirty = true  // `needs_you` goes from workers.json with it
@@ -39,10 +43,10 @@ extension WorkerManager {
         r.dialogSinceAwake = nil
         r.dlg.reset()
       }
-      // A relaunch (or an adopt) forgets which dialog was open, but notice.json still says it was. The first look at this
-      // worker's screen settles it: no dialog now, so no record stays open. Only a screen that has held still says so: a dialog
-      // that was just redrawn reads as none for a moment.
-      if hadFlag || (settled && !r.recordsChecked) {
+      // A relaunch (or an adopt) forgets which dialog was open, but notice.json still says it was. The first stretch
+      // of looks without one settles it: no dialog now, so no record stays open. One look does not say so: a dialog that was just
+      // redrawn reads as none for a moment.
+      if hadFlag || (gone && !r.recordsChecked) {
         r.recordsChecked = true
         rt[id] = r
         closeNoticeRecord(id)
@@ -101,14 +105,15 @@ extension WorkerManager {
       closeNoticeRecord(id)
     }
     // A prompt the detector sees but that has not settled yet is not "no dialog": it must not close the record a relaunch found open.
-    // A dialog's flag is held through repaints: an unsettled screen (a status line that repaints faster than `dialogSettle`) never clears
-    // it. It clears when the settled screen has none, or when no dialog shape has been on the pane for `dialogSettle` running.
+    // A dialog's flag is held through repaints, and clears when no dialog shape has been on the pane for `dialogSettle` running, a still
+    // screen or not. `DialogAbsence` alone says so: a screen that reads the same before and after a stall of the Mac (`settled`) was not
+    // seen to hold still, and the same ask back after it would get a second line.
     let absent = found == nil && DialogMatcher.liveScreen(rows) == .none
     let gone = rt[id]?.dialogAbsence.gone(present: !absent, at: awake(), settle: options.dialogSettle) ?? false
     // Back to back: the held dialog's place taken by another whole dialog, the screen never still. It is a new dialog (its own notice).
     let live = DialogMatcher.liveScreen(rows)
-    if !seen.isDialog, live.isDialog, let held = rt[id]?.needsYouPrompt, held != WorkerNotice.promptName(live) { return noteScreen(id, live, settled: false) }
-    guard !seen.isDialog, let shown = rt[id]?.promptWatch.current else { return noteScreen(id, seen, settled: settled && found == nil || gone) }
+    if !seen.isDialog, live.isDialog, let held = rt[id]?.needsYouPrompt, held != WorkerNotice.promptName(live) { return noteScreen(id, live, gone: false) }
+    guard !seen.isDialog, let shown = rt[id]?.promptWatch.current else { return noteScreen(id, seen, gone: gone) }
     notePrompt(id, shown)
   }
 
@@ -172,6 +177,9 @@ extension WorkerManager {
     }
     // offered to the bridge for a card: the card is the notice, and the line (which says there is none) is the fallback after the card wait
     if lineWaitsForCard(id) { return }
+    // The session's own PermissionRequest hook put it on a card (issue 1890). Not marked as sent: the line still goes if the card ends and the
+    // prompt stays. Only here, not in `lineWaitsForCard`: a hook's card says nothing about a trust, sign-in or usage-limit screen.
+    if folderIsReal(id), HookCard.isOpen(path: dir(id) + "/" + HookCard.fileName, thread: id, prompt: p, now: now()) { return }
     sendNotice(id, \.dlg, kind: "prompt: \(p.hash)", text: SupervisorNotice.workerPromptLine(prompt: p))
   }
 
@@ -200,7 +208,7 @@ extension WorkerManager {
 
   func closeNoticeRecord(_ id: String) {
     var m = readNotices(id)
-    // the deaf-thread run's record is its own (a relaunch finds the run by it): only `recoverDeaf` closes it
+    // the deaf-thread run's record is its own (a relaunch knows by it that the thread was told): only `recoverDeaf` closes it
     let keys = m.keys.filter { $0 != WorkerNotice.refusedKind }
     guard keys.contains(where: { m[$0]?.open == true }) else { return }
     for k in keys { m[k]?.open = false }

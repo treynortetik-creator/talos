@@ -3,16 +3,9 @@ import { join, resolve } from 'node:path'
 import { query } from '@anthropic-ai/claude-agent-sdk'
 import { MAIN_RESTART, type MainStatus, type SessionInventoryT } from '@talos-app/protocol'
 import { type Clock, realClock } from '../clock.ts'
-import { readJsonFile, removeFile, writeJsonAtomic } from '../fsutil.ts'
+import { removeFile, writeJsonAtomic } from '../fsutil.ts'
 import { MainQueueAge } from '../main-inbound.ts'
-import {
-  MAIN_AGENTS_FILE,
-  MAIN_LIVE_FILE,
-  MAIN_LIVE_REFRESH_MS,
-  MAIN_POINTER,
-  MAIN_TURN_FILE,
-  mainWake,
-} from '../main-wake.ts'
+import { MAIN_AGENTS_FILE, MAIN_LIVE_FILE, MAIN_LIVE_REFRESH_MS, MAIN_POINTER, mainWake } from '../main-wake.ts'
 import { noteInit } from '../nyx-agents/entry.ts'
 import { accountReport } from '../readiness-account.ts'
 import { MainDebtGate } from '../reply-debt-turn.ts'
@@ -22,6 +15,7 @@ import { type AccountProblemCode, accountProblem, accountSentence } from '../sdk
 import { DEFAULT_BOUNDS, stopGroup } from '../sdk-thread/group.ts'
 import { APP_AWAY } from '../sdk-thread/host-gate.ts'
 import { type SdkInput, sdkInput, userText } from '../sdk-thread/input.ts'
+import { LiveReply } from '../sdk-thread/live-reply.ts'
 import { type MainAskCards, MainAsks } from '../sdk-thread/main-asks.ts'
 import { SdkOptionsRefused } from '../sdk-thread/options.ts'
 import type { SdkQuery, SdkQueryFn } from '../sdk-thread/port.ts'
@@ -42,6 +36,7 @@ import { AppSpeaksWatch } from './main-app-speaks.ts'
 import { MainBridge } from './main-bridge.ts'
 import { CONTINUE_PROMPT, cutMarkerFresh, MainContinuation } from './main-continuation.ts'
 import type { MainDeps } from './main-deps.ts'
+import { MainLiveStamp } from './main-live-stamp.ts'
 import { MAIN_HOLD_RETRY_S } from './main-mac-host.ts'
 import { MAIN_CONNECTION_WARNING } from './main-mcp-scope.ts'
 import { followMainMode, restoredMainMode } from './main-permission-state.ts'
@@ -49,17 +44,19 @@ import { MainReach } from './main-reach.ts'
 import { mainSpawn } from './main-sdk-child.ts'
 import { answerMainCommand, shareMainCommands } from './main-sdk-command.ts'
 import { launchConfigDir } from './main-sdk-config-dir.ts'
-import { applyMainPermission, mainResultLine, resultLimit } from './main-sdk-control.ts'
-import { ownerRequestPending, readProcessRecord, readyMainHome } from './main-sdk-fs.ts'
-import { type EndReason, MAIN_INIT_MS, MARKER_REFRESH_MS } from './main-sdk-limits.ts'
-import { tellAuthExpired, tellStopLine } from './main-sdk-lines.ts'
+import { MainPermissionFollow, mainResultLine, resultLimit } from './main-sdk-control.ts'
+import { beatWhile, ownerRequestPending, readProcessRecord, readyMainHome } from './main-sdk-fs.ts'
+import { type EndReason, MAIN_INIT_MS, MainOwnWaits } from './main-sdk-limits.ts'
+import { republishDue, tellAuthExpired, tellStopLine } from './main-sdk-lines.ts'
 import { MainMcpSignIn } from './main-sdk-mcp.ts'
 import { MainMcpList } from './main-sdk-mcp-list.ts'
 import { mainSdkOptions } from './main-sdk-options.ts'
 import { mainRecorders } from './main-sdk-recorders.ts'
 import { startRefusalLine } from './main-sdk-refusal.ts'
-import { type MainModel, mainSettings } from './main-sdk-settings.ts'
+import { MainInUse, mainSettings } from './main-sdk-settings.ts'
+import { MainSteerMove } from './main-steer-move.ts'
 import { API_UNREACHABLE_LINE, MainStreamWatch } from './main-stream-watch.ts'
+import { MainTurnMarker } from './main-turn-marker.ts'
 import { backoffDelay, CrashLoop, nextAttempt } from './restart-rules.ts'
 import { isSessionId } from './session-id.ts'
 import { blockerText } from './takeover.ts'
@@ -87,10 +84,20 @@ export class MainSdkHost {
     home: () => this.env?.TALOS_APP_HOME ?? this.home,
     asked: () => this.asked.takeRaised(),
     held: () => this.agents?.holdsCompletion() ?? false,
+    heldUntil: (at) => this.agents?.heldUntil(at) ?? null,
     superseded: () => this.halted || this.owed || !!this.queuedPointer, // the gate adds a fresh wake
     nudge: (text) => this.send(text),
   })
   private queuedPointer: string | undefined
+  /** A long command is moved to the background when a pointer waits behind it (main-steer-move.ts, #1660). */
+  private readonly steerMove = new MainSteerMove({
+    clock: realClock,
+    audit: (e, f) => this.d.audit(e, f),
+    pointer: () => this.queuedPointer,
+    taken: () => (this.queuedPointer = undefined),
+    cardOpen: (id) => this.asked.asks.pending().includes(id),
+    live: (c) => c === this.child && !this.halted && this.state.phase === 'running',
+  })
   private epoch = randomUUID()
   private commandsSeq = 0
   private inventory: SessionInventoryT | undefined // the `/` list last shared: rewritten under each new epoch
@@ -100,27 +107,29 @@ export class MainSdkHost {
   private foreground = false
   // the uuid of the message that opened the foreground turn: a result that echoes it is that turn's own result, whatever its origin
   private sentUuid: string | undefined
-  private markedAt = 0
-  private turnFile: string | undefined
+  private readonly marker: MainTurnMarker
   /** `run/main-sdk-live` (main-wake.ts): the child's pid and when it was last said, for the Mac app. */
   private liveFile: string | undefined
   /** SDK Main's tasks and subagents for the Your agent sheet (main-agents-host.ts). */
   private agents: MainAgentsHost | undefined
   private liveAt = 0
-  private liveSaid = false
+  private readonly stamp = new MainLiveStamp({ wallMs: (...a) => this.d.wallMs(...a), audit: (e) => this.d.audit(e) })
   private drained: (() => void) | undefined
   private shutdown: Promise<unknown> | undefined
   private assistantUuid: unknown
-  /** This turn told the owner to sign in: its result posts no stop line. */
-  private authTold = false
-  private model: string | undefined
-  private startedModel: string | undefined // the model the CLI reported at init; dropped when `/model default` hands the choice back
+  private authTold = false // this turn told the owner to sign in: its result posts no stop line
+  /** Also the host's side of `/model x` and `/effort x` (main-sdk-settings.ts). */
+  private readonly inUse = new MainInUse(
+    () => this.child,
+    () => this.writeLive(),
+  )
   private watch = new MainStreamWatch()
   private readonly reach = new MainReach()
   private queueAge?: MainQueueAge
   private trace?: ReturnType<typeof mainTraceStore>
+  private live?: LiveReply // the reply as it is written (#1720)
   private permissionLife = new AbortController()
-  private changingPermission: SdkQuery | null = null
+  private readonly permission = new MainPermissionFollow()
   /** The tools added from the app, kept in step with the live query (main-added-mcp.ts). */
   private addedMcp: AddedMcpSync | undefined
   private answeringCommand = false
@@ -150,6 +159,7 @@ export class MainSdkHost {
   private limitHit: UsageLimitHit | undefined
   /** The limit kept past the turn (the CLI says it once): resultLimit. */
   private lastLimit: UsageLimitHit | undefined
+  private readonly ownWaits = new MainOwnWaits()
   private clean = false
   private cancelInit?: () => void
   private pendingStops = 0
@@ -159,10 +169,11 @@ export class MainSdkHost {
    * NEW owner message starts Main again. Never a timer: an unchanged wake starts nothing, so a refusal is not retried on its own.
    */
   private refusal: { home: string; wake: string | null } | undefined
-  // A Stop may arrive while another runtime operation owns the serial queue.
+  // A Stop may arrive while another runtime operation owns the serial queue: a start that waits there ends now, not when it is done.
   requestStop() {
     this.pendingStops++
     this.cancelInit?.()
+    this.bridge.cancelStart()
     return () => {
       this.pendingStops--
     }
@@ -188,10 +199,11 @@ export class MainSdkHost {
   ) {
     this.bridge = new MainBridge(undefined, undefined, d.audit)
     this.processFile = join(home, 'launch/main-sdk-child.json')
+    this.marker = new MainTurnMarker(d, () => ({ session: this.state.sessionId, times: this.chain.snapshot() }))
     this.asked = new MainAsks(cards, () => this.busy && !!this.child && this.state.phase === 'running', d.audit)
   }
   status() {
-    return { ...this.state, restarts: [...this.state.restarts] }
+    return { ...this.state, restarts: [...this.state.restarts], ...this.d.signInNeed?.status(this.signedOut()) }
   }
   private publishedAt = 0
   private publish() {
@@ -205,6 +217,7 @@ export class MainSdkHost {
         apiUnreachable: this.watch.apiDown,
         apiSource: this.watch.apiSource,
         sdkStuck: stuck,
+        ...this.ownWaits.extras(this.state.phase === 'running'),
       }
       this.d.publish(this.status(), { ...x, ...(this.account ? { account: this.account } : {}) })
       this.publishedAt = this.d.now()
@@ -225,11 +238,15 @@ export class MainSdkHost {
   turnIdle() {
     return !this.busy && !this.owed
   }
+  /** No turn, and no background agent whose work, or report to the owner, would be lost if the child ended now. */
+  restIdle() {
+    return this.turnIdle() && !this.agents?.holdsRestart()
+  }
   halt() {
     if (this.halted) return
     this.halted = true
     this.cancelInit?.()
-    if (this.busy) this.markBusy()
+    if (this.busy) this.marker.mark()
     const wait = this.busy
       ? bounded(
           realClock,
@@ -319,6 +336,8 @@ export class MainSdkHost {
         monoMs: () => this.d.now() * 1000,
         epoch: () => this.epoch,
         audit: this.d.audit,
+        moved: () => this.steerMove.movedIds(),
+        home: bridgeHome,
       })
       if (this.mayLaunch) {
         // Claim Main before reading the pane. The app checks this file before starting its own child.
@@ -345,7 +364,7 @@ export class MainSdkHost {
         options = made.options
       }
       stage = 'bridge'
-      await this.bridge.attach(options, bridgeHome)
+      await this.bridge.attach(options, bridgeHome, this.pendingStops > 0) // a Stop may have come during the checks above
       stage = 'launch settings'
       if (this.halted) {
         await this.bridge.close()
@@ -388,14 +407,13 @@ export class MainSdkHost {
       const say = (text: string) => this.d.tell?.({ kind: 'sdk_line', text })
       this.addedMcp = new AddedMcpSync({ home: bridgeHome, clock: realClock, audit: this.d.audit, say })
       this.addedMcp.started(options.mcpServers)
-      this.turnFile = join(bridgeHome, MAIN_TURN_FILE)
-      const marker = readJsonFile<{ session?: string; times?: unknown; at?: unknown }>(this.turnFile)
+      const marker = this.marker.open(bridgeHome)
       const cut = marker?.session === id && cutMarkerFresh(marker.at, this.d.wallMs())
       if (cut) this.chain.restore(marker.times)
       this.assistantUuid = undefined
-      this.model = lastFlagValue(cfg.args, '--model')
-      this.startedModel = undefined
+      this.inUse.start(cfg.args)
       this.trace = mainTraceStore({ home: bridgeHome, now: this.d.wallMs, audit: this.d.audit })
+      this.live = new LiveReply({ home: bridgeHome, audit: this.d.audit }) // also removes a file a dead child left
       this.queueAge = new MainQueueAge(bridgeHome)
       this.watch = new MainStreamWatch()
       this.owed = this.queueAge.hasUnread()
@@ -409,16 +427,18 @@ export class MainSdkHost {
       started = child
       this.child = child
       this.limitHit = undefined // a rejected event of a child that died before its result is not this child's
+      this.ownWaits.clear()
       this.authTold = false // nor is its sign-in mark, whether the next child comes from start() or a crash restart
       this.env = { ...env, TALOS_APP_HOME: bridgeHome, TALOS_APP_MAIN_RUNTIME: 'sdk' }
+      this.mcp.launched(options.pathToClaudeCodeExecutable, options.env ?? {})
       this.started = this.d.now()
       const cancelled = Promise.withResolvers<void>()
       this.cancelInit = cancelled.resolve
-      const info = (await bounded(
-        this.initWait.clock,
-        Promise.race([child.initializationResult(), cancelled.promise]),
-        this.initWait.ms,
-      )) as { account?: unknown } | undefined
+      const { clock, ms } = this.initWait
+      const init = bounded(clock, Promise.race([child.initializationResult(), cancelled.promise]), ms)
+      const info = (await beatWhile(clock, MAIN_LIVE_REFRESH_MS, () => this.writeLive(), init)) as
+        | { account?: unknown }
+        | undefined
       if (child !== this.child || this.halted || this.pendingStops) return
       const problem = accountProblem(info?.account, { fileToken: !!options.env?.CLAUDE_CODE_OAUTH_TOKEN })
       const report = accountReport(info?.account as Parameters<typeof accountReport>[0], {
@@ -443,7 +463,7 @@ export class MainSdkHost {
       if (cut) {
         const decision = this.chain.decide(this.d.wallMs() / 1000, ownerRequestPending(bridgeHome))
         if (decision.refusal) {
-          removeFile(this.turnFile)
+          this.marker.clear()
           this.d.audit('main_continuation_refused', { why: decision.refusal })
         } else {
           this.d.audit('main_continuation', { count: String(decision.count) })
@@ -522,43 +542,23 @@ export class MainSdkHost {
   /** Says the SDK child is up (pid and wall time). Written when it starts and again every MAIN_LIVE_REFRESH_MS from tick, turn or none. */
   private writeLive() {
     if (!this.process || !this.liveFile) return
-    this.liveAt = this.d.wallMs()
-    try {
-      writeJsonAtomic(
-        this.liveFile,
-        {
-          pid: this.process.pid,
-          at: this.liveAt,
-          session: this.state.sessionId ?? undefined,
-          ...(this.state.phase === 'running' ? { epoch: this.epoch, busy: this.busy } : {}),
-          ...(this.agents?.taskCount() ? { tasks: this.agents.taskCount() } : {}),
-        },
-        0o600,
-      )
-    } catch {
-      if (!this.liveSaid) this.d.audit('main_live_write_failed')
-      this.liveSaid = true
-    }
-  }
-  private markBusy() {
-    if (!this.turnFile) return
-    this.markedAt = this.d.wallMs()
-    writeJsonAtomic(
-      this.turnFile,
-      { session: this.state.sessionId, times: this.chain.snapshot(), at: this.d.wallMs() },
-      0o600,
-      {
-        durable: true,
-      },
-    )
-  }
-  // A turn longer than the continuation window must still read as fresh after a halt, so the marker is written again as it streams.
-  private touchBusy() {
-    if (this.turnFile && this.d.wallMs() - this.markedAt >= MARKER_REFRESH_MS) this.markBusy()
+    const { pid } = this.process
+    this.stamp.write(this.liveFile, (at) => {
+      this.liveAt = at
+      return {
+        pid,
+        at,
+        session: this.state.sessionId ?? undefined,
+        ...(this.state.phase === 'running' ? { epoch: this.epoch, busy: this.busy } : {}),
+        ...this.agents?.liveFields(), // the tasks that run, and the commands we moved (main-agents-host.ts)
+        ...this.inUse.live(),
+      }
+    })
   }
   private send(text: string) {
-    if (!this.input || !this.turnFile) return false
-    this.markBusy()
+    if (!this.input || !this.marker.ready) return false
+    this.marker.mark()
+    if (!this.busy) this.debt.turnStarts()
     const message = userText(text)
     if (this.input.push(message)) {
       this.busy = true
@@ -569,7 +569,7 @@ export class MainSdkHost {
       this.watch.begin(this.d.now())
       return true
     }
-    removeFile(this.turnFile)
+    this.marker.clear()
     return false
   }
   private async pump(child: SdkQuery, agentDir: string, bridgeHome: string) {
@@ -579,24 +579,26 @@ export class MainSdkHost {
     try {
       for await (const msg of child) {
         if (this.child !== child) return
-        if (emptyTaskNotification(msg)) continue
         if (msg.type === 'result' && typeof msg.uuid === 'string' && msg.uuid) {
           if (finishedResults.has(msg.uuid)) continue
           finishedResults.add(msg.uuid)
         }
+        if (msg.type === 'result') this.agents?.turnResult() // an empty one too: it ends a turn the child opened
+        if (emptyTaskNotification(msg)) continue
         this.reply.offer(msg) // a typed command's own answer goes to the thread through its answer, not as a turn's result
         usage.onMessage('main', this.state.sessionId ?? '', msg, child)
         context.onMessage('main', this.state.sessionId ?? '', msg) // Main's context meter (sdk-thread/context-meter.ts)
         context.syncWindow('main', this.state.sessionId ?? '', msg, child) // its window is the session's own, as /context says it (#1533)
         const rootOutput = (msg.type === 'assistant' || msg.type === 'stream_event') && msg.parent_tool_use_id === null
         if (!this.busy && rootOutput) {
+          this.debt.turnStarts()
           this.busy = true
           this.foreground = false
           this.newTurnState()
           this.assistantUuid = undefined
           this.watch.begin(this.d.now())
-          this.markBusy()
-        } else if (this.busy) this.touchBusy()
+          this.marker.mark()
+        } else if (this.busy) this.marker.refresh()
         if (
           msg.type === 'system' &&
           msg.subtype === 'init' &&
@@ -613,19 +615,19 @@ export class MainSdkHost {
             })
             this.state.sessionId = msg.session_id
             this.writeLive()
-            if (this.busy) this.markBusy()
+            if (this.busy) this.marker.mark()
             this.seen = false
             this.publish()
           }
         }
         if (msg.type === 'system' && msg.subtype === 'init') {
           noteInit(this.env?.TALOS_APP_HOME ?? this.home, 'main', msg)
-          const { model } = msg as { model?: unknown }
-          this.startedModel = typeof model === 'string' && model ? model : undefined
+          this.inUse.init((msg as { model?: unknown }).model)
           void this.mcpList.publish(child)
         }
         this.mcp.onMessage(child, msg)
         if (this.agents?.message(msg, child)) this.writeLive() // the live file says whether a background task runs
+        this.steerMove.message(msg, child)
         this.limitHit = limitFromEvent(msg) ?? this.limitHit
         this.lastLimit = rememberLimit(this.lastLimit, msg, this.d.wallMs())
         if (msg.type === 'system' && (msg.subtype === 'init' || msg.subtype === 'commands_changed'))
@@ -635,6 +637,7 @@ export class MainSdkHost {
         if (msg.type === 'assistant' && rootOutput) this.assistantUuid = msg.uuid
         if (tellAuthExpired(this.d, msg)) this.authTold = true
         this.trace?.append('main', msg)
+        this.live?.onMessage(msg)
         // a background notification's result is not the end of the foreground turn: its cards, busy mark and turn file stay
         const background =
           msg.type === 'result' &&
@@ -644,7 +647,7 @@ export class MainSdkHost {
           !(this.sentUuid !== undefined && echoedUuids(msg).includes(this.sentUuid))
         const apiChanged = this.watch.api(msg, this.d.wallMs(), background)
         this.reach.noteOutput(this.watch, this.d.audit)
-        if (apiChanged) this.publish()
+        if (this.ownWaits.message(msg) || apiChanged) this.publish()
         if (msg.parent_tool_use_id == null && this.watch.event(msg, this.d.now(), this.d.wallMs())) this.stuck(false)
         if (!this.seen && (msg.type === 'assistant' || msg.type === 'result')) {
           this.seen = true
@@ -654,18 +657,21 @@ export class MainSdkHost {
           turnUsage('main', msg, null) // the result carries its duration
           if (!background) this.asked.withdrawAll() // a card of the turn that ended is not the owner's to answer any more
           if (!background) this.agents?.turnEnded() // and a foreground subagent cannot outlive it
+          const home = this.env?.TALOS_APP_HOME ?? this.home
+          const limit = resultLimit(msg, this.limitHit, this.lastLimit, this.d.wallMs(), home)
           const line = mainResultLine(
             msg,
-            resultLimit(msg, this.limitHit, this.lastLimit, this.d.wallMs(), this.env?.TALOS_APP_HOME ?? this.home),
+            limit,
             !background && this.authTold, // a background result neither uses nor clears the foreground turn's mark
           )
+          if (this.ownWaits.ended(line, limit)) this.publish()
           if (!background) this.limitHit = undefined // the foreground turn's own result may still need it
           if (!background) this.authTold = false
           if (line)
             tellStopLine(
               this.d,
               line,
-              this.env?.TALOS_APP_HOME ?? this.home,
+              home,
               this.state.sessionId,
               background ? msg.uuid : (this.assistantUuid ?? msg.uuid),
             )
@@ -682,12 +688,13 @@ export class MainSdkHost {
           if (this.busy) {
             this.assistantUuid = undefined
             this.watch.begin(this.d.now())
-            this.markBusy()
+            this.marker.mark()
             continue
           }
-          if (this.turnFile) removeFile(this.turnFile)
+          this.marker.clear()
           this.drained?.()
           this.drained = undefined
+          if (this.steerMove.leftUnread(this.queueAge)) this.owed = true // before the gate, which then stays quiet
           this.debt.end(msg, !!line)
           if (this.owed && !this.halted) {
             this.owed = false
@@ -700,7 +707,7 @@ export class MainSdkHost {
     }
     if (this.child !== child || this.halted) return
     if (error) this.trace?.error('main', 'Main’s connection to Claude ended.')
-    if (this.busy) this.markBusy()
+    if (this.busy) this.marker.mark()
     this.state.phase = 'cleaning_up'
     if (!(await this.close())) return this.finish('start_failed')
     if (this.state.phase !== 'cleaning_up' || this.halted) return
@@ -743,7 +750,7 @@ export class MainSdkHost {
     )
     // Health expires run/main-state after 15 s, and the Mac reads a stuck's stamp: republish while signed out, down or stuck (#1786)
     const hold = this.signedOut() || this.watch.apiDown || this.state.needsYou?.kind === 'stuck'
-    if (hold && this.d.now() - this.publishedAt >= 5) this.publish()
+    if (republishDue(this.d, this.ownWaits, hold, this.publishedAt)) this.publish()
     if (this.process && this.d.wallMs() - this.liveAt >= MAIN_LIVE_REFRESH_MS) this.writeLive()
     if (this.heldWhy && this.state.phase === 'starting' && this.d.now() >= this.due) await this.launch()
     if (this.state.phase === 'blocked' && this.blockedStop) {
@@ -777,7 +784,7 @@ export class MainSdkHost {
     }
     if (this.state.phase !== 'running') return
     // the app reads the marker as "a turn is running" (MAIN_TURN_FILE): a long quiet tool call must not let it age out
-    if (this.busy) this.touchBusy()
+    if (this.busy) this.marker.refresh()
     if (this.debt.freshWake(this.env?.TALOS_APP_HOME ?? this.home, true)) this.owed = true
     if (this.owed && !this.queuedPointer) {
       if (!this.busy) {
@@ -788,12 +795,13 @@ export class MainSdkHost {
         if (this.input?.push(pointer)) {
           this.queuedPointer = pointer.uuid
           this.owed = false
+          this.steerMove.queued()
         }
       }
     }
     const home = this.env?.TALOS_APP_HOME ?? this.home
     const active = this.child
-    this.agents?.tick(this.busy)
+    if (this.agents?.tick(this.busy)) this.writeLive() // a moved command began or ended
     this.debt.quiet(this.turnIdle())
     if (active)
       void takeMainControl(
@@ -805,15 +813,16 @@ export class MainSdkHost {
                 epoch: this.epoch,
                 busy: this.busy,
                 session: this.state.sessionId ?? undefined,
-                tasks: (this.agents?.taskCount() ?? 0) > 0,
+                ...this.agents?.controlState(),
               }
             : undefined,
-        () => this.debt.interrupted(this.busy, () => active.interrupt()),
+        () => this.steerMove.stopping(() => this.debt.interrupted(this.busy, () => active.interrupt())),
         (text) => this.send(text),
         async (id) => (await this.agents?.stop(active, id)) === true,
         undefined,
         () => this.agents?.backgroundState() ?? { live: false, unlisted: false },
         async () => (await this.agents?.stopAll(active)) ?? { stopped: 0, failed: 0 },
+        async () => (await this.agents?.stopMoved(active)) ?? { stopped: 0, failed: 0 },
       ).catch(() => this.d.audit('main_turn_control_failed'))
     if (active && this.state.phase === 'running') this.mcp.tick(active)
     if (active && !this.answeringCommand) {
@@ -830,7 +839,7 @@ export class MainSdkHost {
         })
     }
     const cfg = this.d.config()
-    if (!('error' in cfg) && this.turnIdle() && lastFlagValue(cfg.args, '--model') !== this.model) {
+    if (!('error' in cfg) && this.restIdle() && lastFlagValue(cfg.args, '--model') !== this.inUse.model()) {
       this.d.audit('main_sdk_model_changed')
       this.state.phase = 'cleaning_up'
       await this.finish('model_changed')
@@ -839,22 +848,14 @@ export class MainSdkHost {
     this.stuck(this.watch.stalled(this.busy, this.d.now(), this.d.wallMs(), this.queueAge?.oldest()))
     if (this.watch.apiNoticeDue(this.d.wallMs())) this.d.tell?.({ kind: 'sdk_line', text: API_UNREACHABLE_LINE })
     const child = this.child
-    if (child && this.state.sessionId && this.changingPermission !== child) {
-      this.changingPermission = child
-      // A stuck control call must leave tick, restart and stop available.
-      void applyMainPermission(home, child, this.startedWallMs, this.d.wallMs(), () => this.state.sessionId ?? '', {
+    if (child && this.state.sessionId)
+      this.permission.tick(child, home, this.startedWallMs, this.d.wallMs(), () => this.state.sessionId ?? '', {
         closed: this.permissionLife.signal,
         asks: this.asked,
         tell: this.d.tell,
+        current: () => this.child,
+        audit: this.d.audit,
       })
-        .then((text) => {
-          if (child === this.child && text) this.d.tell?.({ kind: 'sdk_line', text })
-        })
-        .catch(() => this.d.audit('main_sdk_permission_request_failed'))
-        .finally(() => {
-          if (this.changingPermission === child) this.changingPermission = null
-        })
-    }
     if (this.child) this.mcpList.tick(this.child)
     if (this.state.phase === 'running') this.addedMcp?.tickFor(child, () => child === this.child && !this.halted)
     const status = this.d.readBridgeStatus?.(this.env?.TALOS_APP_HOME)
@@ -899,7 +900,7 @@ export class MainSdkHost {
             : 'off',
         send: (line) => this.send(line),
         reply: this.reply,
-        settings: this.d.saveFlag ? mainSettings(active, this.d, this.modelHost) : undefined,
+        settings: this.d.saveFlag ? mainSettings(active, this.d, this.inUse) : undefined,
         home: () => this.env?.TALOS_APP_HOME ?? this.home,
         mcp: this.mcp,
         mcpList: this.mcpList,
@@ -908,16 +909,6 @@ export class MainSdkHost {
       text,
     )
   }
-  /** The host's side of `/model x` and `/effort x` (main-sdk-settings.ts). */
-  private readonly modelHost: MainModel = {
-    current: () => this.child,
-    model: () => this.model,
-    started: () => this.startedModel,
-    setModel: (model) => {
-      this.model = model
-      if (model === undefined) this.startedModel = undefined
-    },
-  }
   private close(graceMs = 0) {
     this.bridge.endSession()
     this.agents?.exited()
@@ -925,6 +916,8 @@ export class MainSdkHost {
     this.queueAge = undefined
     this.trace?.close()
     this.trace = undefined
+    this.live?.end()
+    this.live = undefined
     const q = this.child
     this.permissionLife.abort()
     this.child = null
@@ -985,7 +978,7 @@ export class MainSdkHost {
   }
   async stop(opts: { quiet?: boolean } = {}) {
     this.cancelInit?.()
-    if (this.turnFile) removeFile(this.turnFile)
+    this.marker.clear()
     this.owed = false
     this.releaseHold()
     delete this.state.needsYou

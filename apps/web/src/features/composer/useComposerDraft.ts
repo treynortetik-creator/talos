@@ -5,7 +5,15 @@ import { ownValue } from '@talos-app/protocol'
 import { type Dispatch, type RefObject, type SetStateAction, useEffect, useRef, useState } from 'react'
 import type { Storage as AppStorage } from '../../lib/storage.ts'
 import { addMention } from '../files/mention.ts'
-import { composerResets, draftUnsaved, loadDraft, noteDraftEdit, saveDraft, useComposerStore } from './composerStore.ts'
+import {
+  composerResets,
+  draftUnsaved,
+  loadDraft,
+  noteBoxOpened,
+  noteDraftEdit,
+  saveDraft,
+  useComposerStore,
+} from './composerStore.ts'
 import { restoreKept } from './fileWords.ts'
 
 // A box can close with new words before it sees the old draft. Keep the edit beside that draft until the next open.
@@ -52,7 +60,7 @@ export function useComposerDraft(o: {
   setText: Dispatch<SetStateAction<string>>
   setError: Dispatch<SetStateAction<string | null>>
   taRef: RefObject<HTMLTextAreaElement | null>
-}): void {
+}): boolean {
   const { storage, threadId, text, setText, setError, taRef } = o
   // Draft: restore per thread, save on change; prefill from other features.
   const latest = useRef('') // the text of the last render, for the save on leaving
@@ -85,6 +93,7 @@ export function useComposerDraft(o: {
       setDraftFor(null) // no draft is read for this thread yet: a prefill (or a failed send's words) waits for it
       setText('')
     }
+    noteBoxOpened(threadId)
     void readDraft(storage, threadId, async (d, restored) => {
       // Words typed before the read stay, after the draft; text that already holds the draft is left alone.
       // Whitespace typed before the read (a Return, a space) goes after the draft too: it must not stand for "nothing typed".
@@ -110,16 +119,22 @@ export function useComposerDraft(o: {
         }
         return
       }
-      lastText.current = d // what the read puts in the box is no edit either
-      // A save armed for the text typed before the read would write it without the draft, in the gap before the merged text renders;
-      // the render after the merge arms the right one.
-      if (d && timer.current) {
-        clearTimeout(timer.current)
+      const typed = latest.current
+      const changes = merge(typed) !== typed
+      if (changes) {
+        lastText.current = d // what the read puts in the box is no edit either
+        // A save armed for the text typed before the read would write it without the draft, in the gap before the merged text renders;
+        // the render after the merge arms the right one.
+        if (timer.current) clearTimeout(timer.current)
         timer.current = null
       }
       setText(merge)
       loaded.current = true
       setDraftFor(threadId)
+      // The box already holds the draft (or there was none): React renders nothing new, so no save is armed after this. One that
+      // is still armed stays; one that came due before the read wrote nothing, and is made up for here (never after a sign-out's wipe).
+      if (!changes && typed && !timer.current && draftUnsaved(threadId) && composerResets() === reset)
+        void saveDraft(storage, threadId, typed)
     })
     return () => {
       departed = true
@@ -195,4 +210,5 @@ export function useComposerDraft(o: {
       document.removeEventListener('visibilitychange', onHidden)
     }
   }, [storage, threadId, taRef])
+  return draftRead // this thread's stored draft is in the box
 }

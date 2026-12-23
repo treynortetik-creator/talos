@@ -34,13 +34,6 @@ struct WorkerUpdateDeafHoldTests {
 
   static func look(_ r: WorkerRig) -> [UpdateWaitReason] { r.mgr.autoUpdateLook().notQuiet }
 
-  @Test func aDeafRepaintingThreadWhoseMessageIsRefusedDoesNotHoldTheUpdate() throws {
-    try Self.make { r, log in
-      #expect(r.wait(10) { log.all.count == 1 }, "the thread was told it cannot be typed into: \(log.all)")
-      #expect(r.wait(5) { Self.look(r).isEmpty }, "\(Self.look(r))")
-    }
-  }
-
   @Test func aDeafThreadNotYetToldStillHolds() throws {
     try Self.make(noticeAfter: 600) { r, _ in
       usleep(2_500_000)  // timing-ok: the time passing without the alarm telling is the behaviour under test
@@ -82,6 +75,10 @@ struct WorkerUpdateDeafHoldTests {
     defer { unlink(switchFile) }
     try Self.make(Self.delivered.merging(["FAKE_REAL_SWITCH": switchFile]) { _, b in b }) { r, log in
       #expect(r.wait(10) { r.entry("trip")?.turn_started_at != nil }, "control: the pointer went in")
+      // typed for, and not read yet: the bridge says the message still waits
+      let ms = Int(Date().timeIntervalSince1970 * 1000)
+      try "{\"v\":1,\"at\":\(ms),\"threads\":{\"trip\":\(ms - 120_000)}}"
+        .write(toFile: r.talosHome + "/" + OwnerWaiting.name, atomically: true, encoding: .utf8)
       FileManager.default.createFile(atPath: switchFile, contents: nil)
       #expect(r.wait(10) { log.all.count == 1 }, "the row appeared and the thread was told: \(log.all)")
       #expect(Self.look(r) == [Self.hold], "the delivered turn holds")

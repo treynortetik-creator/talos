@@ -5,29 +5,36 @@
 // path when it matches the path, or a folder above it (a pattern that names a folder names what is under it), without regard to case.
 // So `<p>/**` names `<p>` itself, `<p>/` is a folder rule (the path is tried with and without its slash: it names `<p>` too), and
 // `<p>/*` names what is under `<p>` and neither `<p>` nor `<p>/`. `*` stays inside a name, `**/` is any folders (none too), `?` is one
-// character, `[a-z]` / `[!a]` / `[^a]` a class, a backslash makes the next character itself, doubled slashes and `.` / `..` segments
-// are cleaned lexically; `~/` is the home it is expanded against. Rules that cannot be judged here (relative forms) name nothing.
+// character, `[a-z]` a class (`[!a]` and `[^a]` are not "not a": see charClass), a backslash makes the next character itself, doubled
+// slashes and `.` / `..` segments are cleaned lexically; `~/` is the home it is expanded against. Rules that cannot be judged here
+// (relative forms) name nothing.
 import { posix } from 'node:path'
 
 const literal = (c: string) => c.replace(/[.+^${}()|[\]\\*?/-]/g, '\\$&')
 
-/** One character class `[...]` starting at `from` as a regular expression and the index after it, or null when it never closes. */
+/**
+ * One character class `[...]` starting at `from` as a regular expression and the index after it, or null when it never closes. As
+ * Claude Code reads it, which is not as git does: `!` and `^` are ordinary members (never "not"), the first `]` closes the class (an
+ * empty one matches nothing), a class with an escaped `]` matches nothing, and neither does a range that runs backwards.
+ */
 function charClass(pattern: string, from: number): { re: string; end: number } | null {
-  let k = from + 1
-  let neg = false
-  if (pattern.charAt(k) === '!' || pattern.charAt(k) === '^') {
-    neg = true
-    k++
-  }
   let body = ''
-  for (let first = true; k < pattern.length; first = false, k++) {
-    const c = pattern.charAt(k)
-    if (c === ']' && !first) return { re: `(?!/)[${neg ? '^' : ''}${body}]`, end: k + 1 }
-    if (c === '\\' && k + 1 < pattern.length) {
-      body += literal(pattern.charAt(k + 1))
-      k++
-    } else if (c === '-' && !first && pattern.charAt(k + 1) !== ']') body += '-'
-    else body += literal(c)
+  let dead = false
+  /** The member at `k` (a backslash makes the next character itself) and the index after it. */
+  const member = (k: number): [string, number] => {
+    if (pattern.charAt(k) !== '\\' || k + 1 >= pattern.length) return [pattern.charAt(k), k + 1]
+    if (pattern.charAt(k + 1) === ']') dead = true
+    return [pattern.charAt(k + 1), k + 2]
+  }
+  for (let k = from + 1; k < pattern.length; ) {
+    if (pattern.charAt(k) === ']') return { re: dead ? '[]' : `(?!/)[${body}]`, end: k + 1 }
+    const [lo, next] = member(k)
+    k = next
+    if (pattern.charAt(k) === '-' && k + 1 < pattern.length && pattern.charAt(k + 1) !== ']') {
+      const [hi, after] = member(k + 1)
+      k = after
+      if (lo <= hi) body += `${literal(lo)}-${literal(hi)}`
+    } else body += literal(lo)
   }
   return null
 }

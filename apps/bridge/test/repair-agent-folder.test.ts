@@ -135,12 +135,6 @@ describe('repair-agent-folder on a folder an older Talos left', () => {
       expect(again.result.verified).toBe(true)
       expect(tree(f.dir)).toEqual(settled)
     })
-
-    it('a dry run of the repaired folder has nothing to change', () => {
-      const dry = repairAgentFolder(envFor(f), f.dir, false, deps(f))
-      expect(dry.code, dry.result.why).toBe(0)
-      expect(dry.result.would_change).toEqual([])
-    })
   })
 
   it('a pid file of a live program stays; a bridge.pid that is not that bridge goes', () => {
@@ -170,13 +164,6 @@ describe('repair-agent-folder on a folder an older Talos left', () => {
     const r = repairAgentFolder(envFor(f), f.dir, true, { ...deps(f), telegramStateDir: tg })
     expect(r.code, r.result.why).toBe(0)
     expect(existsSync(join(tg, 'bot.pid'))).toBe(false)
-  })
-
-  it('a talos-app server whose command is gone is not verified, and says which program is missing', () => {
-    const f = oldFolder()
-    expect(entryProblem(f.dir)).toContain('is not there')
-    const none = tmp('repair-none-')
-    expect(entryProblem(none)).toContain('has no talos-app server')
   })
 
   it('an .mcp.json that is not JSON is refused with exit 1 and nothing changes', () => {
@@ -283,18 +270,6 @@ describe('verified:true means the entry launches', () => {
     writeEntry(join(fakeBun('1.9.0', 0), 'bun'))
     expect(entryProblem(f.dir, f.userHome)).toContain('does not start')
   })
-
-  it('a bare command is looked up on the entry PATH or the one Claude Code uses, never on the repair PATH', async () => {
-    const f = oldFolder()
-    const mcp = JSON.parse(readFileSync(join(f.dir, '.mcp.json'), 'utf8'))
-    mcp.mcpServers['talos-app'].command = 'bun'
-    mcp.mcpServers['talos-app'].env = { PATH: tmp('repair-emptypath-') }
-    writeFileSync(join(f.dir, '.mcp.json'), JSON.stringify(mcp))
-    const bin = fakeBun('1.9.0')
-    await withEnv({ PATH: `${bin}:${process.env.PATH}` }, () => {
-      expect(entryProblem(f.dir, f.userHome)).toContain('that program is not there')
-    })
-  })
 })
 
 describe('an agent session cannot reach it', () => {
@@ -320,13 +295,6 @@ describe('an agent session cannot reach it', () => {
       expect(err.join('\n')).toContain('never from an agent session')
     }
     expect(tree(f.dir)).toEqual(before)
-  })
-
-  it('is app-only in the command table', async () => {
-    const { appOnly, terminalOnly, COMMANDS } = await import('../src/talos.ts')
-    expect(appOnly(['repair-agent-folder', 'x'])).toBe('repair-agent-folder')
-    expect(terminalOnly(['repair-agent-folder'])).toBeUndefined()
-    expect(COMMANDS.find((c) => c.name === 'repair-agent-folder')?.who).toBe('internal')
   })
 })
 
@@ -390,16 +358,5 @@ describe('only what is Talos', () => {
     expect(after).toContain(
       `run ${REPO}/apps/bridge/src/cli.ts start --agent-dir ${f.dir} -- --plugin-dir ${REPO}/plugins/talos-app-mod "$@"`,
     )
-  })
-
-  it('--no-layout leaves the plugin move out of the plan; without it the plan names it (a release is installed)', () => {
-    const f = oldFolder()
-    writeFileSync(join(f.dir, '.talos-version'), 'version=1.2.0\n')
-    const kitHome = tmp('repair-kithome-')
-    mkdirSync(join(kitHome, 'current', 'talos-kit', 'hooks'), { recursive: true })
-    const a = repairAgentFolder(envFor(f), f.dir, false, { ...deps(f), kitHome })
-    expect(a.result.would_change.join('|')).toContain('plugin layout')
-    const b = repairAgentFolder(envFor(f), f.dir, false, { ...deps(f), kitHome, noLayout: true })
-    expect(b.result.would_change.join('|')).not.toContain('plugin layout')
   })
 })

@@ -104,7 +104,8 @@ export function ChoiceButtons({ m }: { m: MessageT }) {
     }
   }
   const other = () => {
-    useComposerStore.getState().setReplyTo(m.thread_id, { id: m.id, author: 'agent', excerpt: excerptOf(m.text ?? '') })
+    const excerpt = excerptOf(m.text ?? '', m.format)
+    useComposerStore.getState().setReplyTo(m.thread_id, { id: m.id, author: 'agent', excerpt })
     document.querySelector<HTMLTextAreaElement>('[data-testid="composer"] textarea')?.focus()
   }
   return (

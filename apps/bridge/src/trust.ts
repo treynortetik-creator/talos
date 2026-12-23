@@ -1,6 +1,6 @@
 // Trust mode on the bridge (docs/SECURITY.md "Trust mode"). The setting lives in config.json. The owner writes it: `talos-app trust on|off` at the Mac, or a signed
 // config.patch from the app (the relay asks for the passkey on `on`); the agent never does; everything that relaxes a check asks `trustOn` here, so there is one place to look.
-import { riskForTrust, trustOn } from '@talos-app/protocol'
+import { leadPostThreads, type MessageT, riskForTrust, trustOn } from '@talos-app/protocol'
 import { type BridgeContext, postSystemNotice } from './context.ts'
 import { isShareOnly } from './share-only.ts'
 import { anyLeadSpokeSince, leadSpokeSince } from './worker/handoff.ts'
@@ -35,6 +35,24 @@ export function noteOutsideText(ctx: Pick<BridgeContext, 'store' | 'clock'>, n: 
   } catch {
     // a store that refuses the write: the ask is judged on the rows alone, as before
   }
+}
+
+/** What the owner himself typed or sent: anything else in a history (a share, an app, a hand-off, an agent's answer) may carry outside text. */
+const ownersOwn = (m: MessageT) => m.author === 'owner' && m.via !== 'share' && m.share_content === undefined
+
+/**
+ * A thread's session read `rows` of a thread that is not its own (one the owner linked). They are another session's words and
+ * what that one read, so they count as a hand-off from it does: outside text, in every thread this session answers. Throws when that
+ * can't be recorded, so the rows are not handed over.
+ */
+export function noteLinkedRead(
+  ctx: Pick<BridgeContext, 'store' | 'clock' | 'config'>,
+  own: string,
+  rows: readonly MessageT[],
+) {
+  if (rows.every(ownersOwn)) return
+  const now = String(ctx.clock.now())
+  for (const t of new Set([own, ...leadPostThreads(ctx.config.config, own)])) ctx.store.kvSet(OUTSIDE_KEY(t), now)
 }
 const LOCK_SEEN_KEY = 'settings_lock_seen'
 
@@ -156,7 +174,7 @@ export async function noteLockFlip(ctx: BridgeContext): Promise<boolean> {
 
 /**
  * Like `noteLockFlip`, for the developer thread fence (protocol dev.ts): the owner is told in the default thread when it changes,
- * whatever changed it (Settings → Developer, the agent when he asked, a card, a hand edit of config.json). It takes effect at each
+ * whatever changed it (Settings → Advanced → Developer safeguards, the agent when the owner asked, a card, a hand edit of config.json). It takes effect at each
  * thread session's next start, and the line says so.
  */
 export async function noteFenceFlip(ctx: BridgeContext): Promise<boolean> {
@@ -173,7 +191,7 @@ export async function noteFenceFlip(ctx: BridgeContext): Promise<boolean> {
   return true
 }
 export const FENCE_OFF_TEXT =
-  "Thread fence off (Settings → Developer): a thread's own session and its sub-agents get the same access the main session has, the Talos home included, from their next start. Turn it back on there."
+  "Thread fence off (Settings → Advanced → Developer safeguards): a thread's own session and its sub-agents get the same access the main session has, the Talos home included, from their next start. Turn it back on there."
 export const FENCE_ON_TEXT =
   "Thread fence on: a thread's own session and its sub-agents are kept out of the Talos home again, from their next start."
 const FENCE_SEEN_KEY = 'dev_thread_fence_seen'

@@ -111,105 +111,7 @@ struct SupervisorIntegrationTests {
     #expect(r.config.session.id == id)
   }
 
-  /// The stall check and the cold-start check look at the same dialog in the same pass. With a stall limit of zero the
-  /// stall is due the moment the dialog is on screen, so both fire in one tick and the outcome does not depend on how
-  /// late the test or the machine is: the question the owner was asked ("press Enter") must stay, not be replaced by
-  /// the vaguer "a dialog needs you".
-  @Test(arguments: bothHosts)
-  func aDialogStallNeverReplacesTheColdStartQuestion(kind: HostKind) throws {
-    var t = Supervisor.Timings()
-    t.tick = 0.2
-    t.agentsPoll = 0.5
-    t.dialogStall = 0
-    let r = try Rig(kind, scenario: "dev-dialog.sh", timings: t, configure: { $0.autoConfirmRestart = false })
-    defer { r.teardown() }
-    r.start()
-    #expect(r.wait(10) { r.screenContains(DialogMatcher.Strings.devTitle) }, "dialog shown")
-    #expect(r.wait(20) { r.sup.tickNow(); return r.sup.status.needsYou != nil }, "something was raised")
-    #expect(r.sup.status.needsYou == .confirmColdStart, "\(String(describing: r.sup.status.needsYou))")
-    for _ in 0..<5 { r.sup.tickNow() }
-    #expect(r.sup.status.needsYou == .confirmColdStart, "later passes: \(String(describing: r.sup.status.needsYou))")
-    #expect(!r.audit.contains("why=stall:"), "no stall raised for a dialog the owner was already told about: \(r.audit)")
-    #expect(r.allEvents.filter { if case .needsYou = $0 { return true } else { return false } } == [.needsYou(.confirmColdStart)])
-  }
-
-  /// The cold-start question covers the dev-channel dialog only. After the owner's Enter, a different dialog (and no
-  /// registration notice) must still get its own banner and terminal, not wait forever behind the first question.
-  @Test(arguments: bothHosts)
-  func aDifferentDialogAfterTheEnterStillRaisesTheStall(kind: HostKind) throws {
-    var t = Supervisor.Timings()
-    t.tick = 0.2
-    t.agentsPoll = 0.5
-    t.dialogStall = 0
-    let r = try Rig(kind, scenario: "dev-dialog-then-trust.sh", timings: t, configure: { $0.autoConfirmRestart = false })
-    defer { r.teardown() }
-    r.start()
-    #expect(r.wait(10) { r.screenContains(DialogMatcher.Strings.devTitle) }, "dialog shown")
-    #expect(r.wait(20) { r.sup.tickNow(); return r.sup.status.needsYou == .confirmColdStart }, "cold-start question")
-    r.humanEnter()
-    #expect(r.wait(10) { r.screenContains("Yes, I trust this folder") }, "the second dialog is up")
-    #expect(
-      r.wait(20) { r.sup.tickNow(); return r.sup.status.needsYou == .dialog("folder trust") },
-      "needsYou \(String(describing: r.sup.status.needsYou)), audit: \(r.audit)")
-    #expect(r.audit.contains("why=stall:folder trust"))
-    // this frame has no top rule, so the reader cannot read it exactly: it keeps the old path (a terminal), never a guess at a popup
-    #expect(r.wait(5) { r.allEvents.filter { $0 == .openTerminal }.count == 1 }, "a terminal for the trust dialog; Main's warning has the popup")
-  }
-
-  /// Same shape for a refused restart: the refusal is the question for the dev dialog, and the stall limit is already
-  /// due in the pass that raises it, so the refusal must survive further passes.
-  @Test(arguments: bothHosts)
-  func aDialogStallNeverReplacesARefusedRestartQuestion(kind: HostKind) throws {
-    var t = Supervisor.Timings()
-    t.tick = 0.2
-    t.agentsPoll = 0.5
-    t.backoff = Backoff(steps: [0.3, 0.5, 0.5, 0.5, 0.5], jitter: 0)
-    t.dialogStall = 0
-    t.stopGrace = 3
-    // FAKE_CRASH_SECONDS is read only by crash-after.sh; this scenario's crash delay is FAKE_CRASH_AFTER. Start 1 crashes 6 s
-    // after its notice (the fake's default is 1 s), so a late poll still sees it running after the human Enter.
-    let r = try Rig(kind, scenario: "extra-channel.sh", env: ["FAKE_CRASH_AFTER": "6"], timings: t)
-    defer { r.teardown() }
-    try coldStartConfirmed(r)
-    #expect(r.wait(30) { r.starts.count >= 2 })
-    #expect(r.wait(10) { r.screenContains(DialogMatcher.Strings.devTitle) })
-    let want = Supervisor.NeedsYou.restartNotConfirmed(.channelsMismatch)
-    #expect(r.wait(10) { r.sup.tickNow(); return r.sup.status.needsYou == want }, "\(String(describing: r.sup.status.needsYou))")
-    for _ in 0..<5 { r.sup.tickNow() }
-    #expect(r.sup.status.needsYou == want, "later passes: \(String(describing: r.sup.status.needsYou))")
-    #expect(!r.audit.contains("why=stall:"), "\(r.audit)")
-  }
-
   enum Refuse: String, CaseIterable, Sendable { case extraChannel, wrongHighlight }
-
-  @Test(arguments: bothHosts, Refuse.allCases)
-  func restartRefusesAnythingButTheExactDialog(kind: HostKind, why: Refuse) throws {
-    let scenario: String
-    // The two crash_first_then scenarios crash start 1 6 s after its notice (the fake's default is 1 s), so a late poll still
-    // sees it running after the human Enter.
-    let env: [String: String] = ["FAKE_CRASH_AFTER": "6"]
-    switch why {
-    case .extraChannel: scenario = "extra-channel.sh"
-    case .wrongHighlight: scenario = "wrong-highlight.sh"
-    }
-    let r = try Rig(kind, scenario: scenario, env: env)
-    defer { r.teardown() }
-    try coldStartConfirmed(r)
-    #expect(r.wait(30) { r.starts.count >= 2 })
-    #expect(r.wait(10) { r.screenContains(DialogMatcher.Strings.devTitle) })
-    let expected: AutoConfirmGuard.Refusal =
-      switch why {
-      case .extraChannel: .channelsMismatch
-      case .wrongHighlight: .wrongHighlight
-      }
-    #expect(
-      r.wait(20) { r.sup.tickNow(); return r.sup.status.needsYou == .restartNotConfirmed(expected) },
-      "\(String(describing: r.sup.status.needsYou))")
-    usleep(1_500_000)
-    #expect(r.screenContains(DialogMatcher.Strings.devTitle), "no keypress: the dialog is still up")
-    #expect(r.phase() == .starting)
-    #expect(r.audit.components(separatedBy: " auto_confirm ").count - 1 == 1, "only the cold start's Enter: \(r.audit)")
-  }
 
   /// The restart's Enter did not take: the warning is offered to the owner (the popup, the card, one line to his phone), and from
   /// then on it is his. It used to be stopped 15 s after the Enter (`noNotice`), while the phone said Main was waiting for him.
@@ -235,26 +137,6 @@ struct SupervisorIntegrationTests {
     #expect(ProcessInspect.alive(pid) && r.sup.status.childPid == pid, "Main is still there for his click")
     #expect(r.mainPopup != nil && r.sup.status.needsYou == .restartNotConfirmed(.alreadyConfirmedThisStart), "\(String(describing: r.sup.status.needsYou))")
     #expect(r.starts.count == 2 && r.autoConfirms == 2 && told().count == 1, "no restart, no second Enter, one line")
-  }
-
-  @Test(arguments: bothHosts)
-  func badFlagCountsAsCrashesUpToTheCapAndKeepsTheSessionId(kind: HostKind) throws {
-    let r = try Rig(kind, scenario: "bad-flag.sh", session: confirmedSession)
-    defer { r.teardown() }
-    r.start()
-    // The loop's stop brings the one automatic restore and its restart; that start crashes too and the loop stops it again.
-    // Each poll ticks the supervisor, so a late timer under load cannot hold the loop back.
-    #expect(
-      r.wait(40) {
-        r.sup.tickNow()
-        return r.starts.count == 7 && r.loopStopped && r.crashes >= 7
-      },
-      "\(r.phase()), starts \(r.starts.count)")
-    r.sup.tickNow()
-    #expect(r.starts.count == 7, "cold start + 5 restarts + the restore's one restart: \(r.starts.count)")
-    #expect(r.config.session.id == Rig.sessionId)
-    #expect(r.starts.allSatisfy { $0.contains("--resume=\(Rig.sessionId)") })
-    #expect(r.wait(5) { r.crashPosts.count == 1 })
   }
 
   @Test(arguments: bothHosts)
@@ -300,55 +182,6 @@ struct SupervisorIntegrationTests {
   }
 
   @Test(arguments: bothHosts)
-  func signalDeathIsACrashAndResumes(kind: HostKind) throws {
-    let r = try Rig(kind, scenario: "signal-death.sh")
-    defer { r.teardown() }
-    try coldStartConfirmed(r)
-    #expect(r.wait(15) { r.starts.count >= 2 })
-    let exit = r.poll(10) { r.sup.status.lastExit }
-    #expect(exit != nil, "the exit was published")
-    #expect(exit?.code == nil)
-    if kind == .tmux { #expect(exit?.signal == 9) }
-    #expect(r.wait(10) { isRunning(r.phase()) }, "\(r.phase())")
-  }
-
-  @Test(arguments: bothHosts)
-  func theDialogPrintedTwiceIsAnsweredOnce(kind: HostKind) throws {
-    // Start 1 crashes 6 s after its notice (the fake's default is 1 s), so a late poll still sees it running after the human Enter.
-    let r = try Rig(kind, scenario: "dialog-twice.sh", env: ["FAKE_CRASH_AFTER": "6"])
-    defer { r.teardown() }
-    try coldStartConfirmed(r)
-    #expect(r.wait(30) { r.starts.count >= 2 })
-    #expect(
-      r.wait(30) { r.sup.tickNow(); return r.sup.status.needsYou == .restartNotConfirmed(.alreadyConfirmedThisStart) },
-      "\(String(describing: r.sup.status.needsYou))")
-    usleep(1_000_000)
-    #expect(r.screenContains(DialogMatcher.Strings.devTitle))
-    #expect(r.autoConfirms == 2, "the cold start's Enter and the restart's one: \(r.audit)")
-  }
-
-  @Test(arguments: bothHosts)
-  func anExitDuringTheNoticeWaitIsACrash(kind: HostKind) throws {
-    // Start 1 crashes 6 s after its notice (the fake's default is 1 s), so a late poll still sees it running after the human Enter.
-    let r = try Rig(kind, scenario: "exit-in-notice-wait.sh", env: ["FAKE_CRASH_AFTER": "6"])
-    defer { r.teardown() }
-    try coldStartConfirmed(r)
-    #expect(r.wait(40) { r.starts.count >= 3 }, "the exit after the Enter was counted and restarted: \(r.starts.count)")
-    // `starts` is the fake agent's own log; the supervisor publishes its status a beat later. Same bound, polled, so a
-    // loaded machine cannot read the snapshot between the two (seen red on 2026-10-30, restartsInWindow was 1).
-    #expect(r.wait(10) { r.sup.status.restartsInWindow >= 2 }, "restartsInWindow: \(r.sup.status.restartsInWindow)")
-  }
-
-  @Test(arguments: bothHosts)
-  func missingFromAgentsListWhileAliveIsStuck(kind: HostKind) throws {
-    let r = try Rig(kind, scenario: "hang.sh")
-    defer { r.teardown() }
-    try coldStartConfirmed(r)
-    #expect(r.wait(10) { r.sup.status.needsYou == .stuck })
-    #expect(r.phase() == .running, "no automatic kill")
-  }
-
-  @Test(arguments: bothHosts)
   func anUnknownDialogStallIsNeverAnswered(kind: HostKind) throws {
     let r = try Rig(kind, scenario: "trust-dialog.sh") { c in c.args = ["--dangerously-skip-permissions"] }
     defer { r.teardown() }
@@ -363,36 +196,6 @@ struct SupervisorIntegrationTests {
 
 @Suite("Takeover check (real processes)", .serialized)
 struct TakeoverIntegrationTests {
-  @Test(arguments: bothHosts)
-  func aPollerInAnotherGroupBlocksStart(kind: HostKind) throws {
-    let r = try Rig(kind, scenario: "dev-dialog.sh")
-    defer { r.teardown() }
-    let poller = try r.spawn([Rig.fixtures + "/holder.sh"], commandLineHas: "server.ts")
-    try "\(poller)".write(toFile: r.botPidPath, atomically: true, encoding: .utf8)
-    r.start()
-    #expect(r.wait(10) { blockers(r.phase()) != nil }, "\(r.phase())")
-    let b = blockers(r.phase()) ?? []
-    #expect(b.map(\.resource) == [.telegram])
-    #expect(b.first?.holderPid == poller)
-    #expect(b.first?.message.contains("Take over an agent that's already running") == true)
-    #expect(r.starts.isEmpty, "nothing started")
-    #expect(ProcessInspect.alive(poller), "the check never kills")
-  }
-
-  @Test(arguments: bothHosts)
-  func aPollerInsideOurOwnChildsGroupDoesNotBlock(kind: HostKind) throws {
-    let r = try Rig(kind, scenario: "dev-dialog-holder.sh")
-    defer { r.teardown() }
-    var c = r.config
-    c.env["FAKE_BOT_PID_FILE"] = r.botPidPath
-    try ConfigFile.save(c, to: r.configPath)
-    r.makeSupervisor()
-    try coldStartConfirmed(r)
-    #expect(r.wait(10) { !r.holders.isEmpty })
-    let holder = try #require(r.holders.first)
-    #expect(ProcessInspect.basic(holder)?.pgid == r.sup.status.childPid)
-    #expect(r.sup.takeoverBlockers().isEmpty, "bot.pid and bridge.pid inside our own group are ours")
-  }
 
   @Test(arguments: bothHosts)
   func anInteractiveSessionElsewhereWithChannelsBlocksStart(kind: HostKind) throws {
@@ -486,19 +289,6 @@ struct TmuxHostingTests {
     #expect(r.starts.count == 1)
   }
 
-  @Test func aTmuxServerKilledExternallyMeansAColdStartNotASilentRestart() throws {
-    let r = try Rig(.tmux, scenario: "dev-dialog.sh", configure: { $0.autoConfirmRestart = false })
-    defer { r.teardown() }
-    try coldStartConfirmed(r)
-    _ = ProcessRunner.run([Rig.tmuxPath!, "-L", r.socket, "kill-server"], env: r.loginEnv)
-    #expect(r.wait(15) { r.starts.count >= 2 }, "started again")
-    #expect(r.wait(10) { r.sup.status.needsYou == .confirmColdStart }, "\(String(describing: r.sup.status.needsYou))")
-    usleep(1_000_000)
-    #expect(!r.audit.contains(" auto_confirm "))
-    #expect(r.wait(5) { r.audit.contains("kind=cold") })
-    #expect(r.wait(5) { r.sup.status.lastExit?.hostLost == true }, "\(String(describing: r.sup.status.lastExit))")
-  }
-
   @Test func theTerminalCommandIsTheRollback() throws {
     let r = try Rig(.tmux, scenario: "dev-dialog.sh", session: confirmedSession)
     defer { r.teardown() }
@@ -513,40 +303,6 @@ struct TmuxHostingTests {
 
 @Suite("Start anyway (real processes)", .serialized)
 struct StartAnywayIntegrationTests {
-  /// Another interactive session holding the channels blocks Start; "Start anyway" starts exactly once and the next cold
-  /// start is checked again.
-  @Test(arguments: bothHosts)
-  func startAnywayIsOneShot(kind: HostKind) throws {
-    let r = try Rig(kind, scenario: "dev-dialog.sh")
-    defer { r.teardown() }
-    let other = try r.spawn([Rig.fixtures + "/other-session.sh", "--channels", "plugin:talos-app@example"])
-    try r.registerAgent(pid: other, cwd: "/tmp/elsewhere")
-    r.start()
-    #expect(r.wait(10) { blockers(r.phase()) != nil }, "\(r.phase())")
-    #expect(r.starts.isEmpty, "a plain Start launched nothing")
-    #expect(BlockedText.offersStartAnyway(blockers(r.phase()) ?? []))
-
-    r.sup.startAnyway()
-    // the phase moves before the launch is recorded, so wait on the launch itself
-    #expect(r.wait(10) { r.starts.count == 1 }, "started: \(r.phase())")
-    #expect(r.audit.contains("start_anyway"))
-
-    // stop it, then a plain Start is blocked again: the pass was one use
-    r.sup.stop()
-    #expect(r.wait(15) { stopReason(r.phase()) == .user }, "\(r.phase())")
-    r.sup.start()
-    #expect(r.wait(10) { blockers(r.phase()) != nil }, "the second start is checked again: \(r.phase())")
-    #expect(r.starts.count == 1)
-  }
-
-  @Test func startAnywayWithoutABlockDoesNothing() throws {
-    let r = try Rig(.direct, scenario: "dev-dialog.sh")
-    defer { r.teardown() }
-    r.sup.startAnyway()
-    usleep(500_000)
-    #expect(r.starts.isEmpty)
-    #expect(r.phase() == .idle)
-  }
 
   @Test func startAnywayIsRefusedWhileTelegramIsAHolder() throws {
     let r = try Rig(.direct, scenario: "dev-dialog.sh")

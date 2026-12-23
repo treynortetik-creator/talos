@@ -2,7 +2,14 @@
 // With no sheet open, the rectangle is the message composer's box instead (its Send button sits at the bottom right, where the
 // companion stands by default; issue 1416). The page sends geometry only, when it changes, and `null` once neither is on screen. Nothing is sent to a Mac app that does
 // not list `modal-view` in its user agent, and nothing from a browser.
-import { SHELL_FEATURE_MODAL_COMPOSER, SHELL_FEATURE_MODAL_VIEW, TERMINAL_RECT_MAX } from '@talos-app/protocol'
+// `controls_view` says where every other button, switch, link and field on screen is, so he covers none of them (issue 1581).
+import {
+  CONTROLS_VIEW_MAX,
+  SHELL_FEATURE_CONTROLS_VIEW,
+  SHELL_FEATURE_MODAL_COMPOSER,
+  SHELL_FEATURE_MODAL_VIEW,
+  TERMINAL_RECT_MAX,
+} from '@talos-app/protocol'
 import { onShellReady } from '../../features/native/shellReady.ts'
 import { getShell, shellFeatures } from './shell.ts'
 
@@ -45,6 +52,120 @@ function modalRect(els: Element[]): { x: number; y: number; width: number; heigh
   return { x: clamp(left), y: clamp(top), width: clamp(right - left), height: clamp(bottom - top) }
 }
 
+/** What can be clicked or typed in. A label too: it works its switch, and names it. */
+const CONTROLS = [
+  'a[href], button, input, select, textarea, summary, label, [contenteditable="true"]',
+  ...['button', 'link', 'switch', 'checkbox', 'radio', 'tab', 'option', 'combobox', 'slider', 'textbox'].map(
+    (r) => `[role="${r}"]`,
+  ),
+  '[role^="menuitem"]',
+].join(', ')
+
+/** The wk and ctx numbers at the top right. Worth reading even while a sheet stops the page behind it. */
+const USAGE_TEXT = '[data-testid="session-trigger"]'
+
+type Box = { left: number; top: number; right: number; bottom: number }
+const cut = (a: Box, b: Box): Box => ({
+  left: Math.max(a.left, b.left),
+  top: Math.max(a.top, b.top),
+  right: Math.min(a.right, b.right),
+  bottom: Math.min(a.bottom, b.bottom),
+})
+const holds = (a: Box, b: Box) => a.left <= b.left && a.top <= b.top && a.right >= b.right && a.bottom >= b.bottom
+
+/**
+ * The controls on screen, in page pixels, each cut to what its scrolling lists show of it. With a sheet open: the sheet's and its
+ * menus', whatever else still takes a click (a notice over it, the page beside a panel that does not stop it), and the usage text.
+ */
+function controlRects(): Array<{ x: number; y: number; width: number; height: number }> {
+  const page: Box = { left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight }
+  const shown = new Map<Element, Box>() // what an element lets its children show; many controls share a list
+  const shownIn = (el: Element | null): Box => {
+    if (!el) return page
+    let box = shown.get(el)
+    if (!box) {
+      const s = getComputedStyle(el)
+      box = s.position === 'fixed' ? page : shownIn(el.parentElement)
+      // the page's own scroller is the window
+      const clips = el !== document.body && el !== document.documentElement
+      if (clips && /auto|scroll|hidden|clip/.test(`${s.overflow} ${s.overflowX} ${s.overflowY}`))
+        box = cut(box, el.getBoundingClientRect())
+      shown.set(el, box)
+    }
+    return box
+  }
+  const sheets = openModals()
+  const sheetBoxes = sheets.map((m) => m.getBoundingClientRect())
+  // A Radix sheet stops the page by its style, so what still takes a click says so itself. Our own panels only lie over it.
+  const pageStopped = getComputedStyle(document.body).pointerEvents === 'none'
+  const reachable = (el: Element, style: CSSStyleDeclaration, r: Box): boolean => {
+    if (sheets.length === 0 || sheets.some((m) => m.contains(el)) || el.closest('[data-radix-popper-content-wrapper]'))
+      return true
+    if (pageStopped && style.pointerEvents !== 'none') return true
+    return (!pageStopped || el.matches(USAGE_TEXT)) && !sheetBoxes.some((s) => holds(s, r))
+  }
+  const out: Array<{ x: number; y: number; width: number; height: number }> = []
+  for (const el of document.querySelectorAll(CONTROLS)) {
+    const r = el.getBoundingClientRect()
+    if (r.width <= 0 || r.height <= 0) continue
+    const style = getComputedStyle(el)
+    if (style.visibility === 'hidden' || !reachable(el, style, r)) continue
+    const b = cut(r, style.position === 'fixed' ? page : shownIn(el.parentElement))
+    const x = clamp(b.left)
+    const y = clamp(b.top)
+    const width = clamp(b.right) - x
+    const height = clamp(b.bottom) - y
+    if (width <= 0 || height <= 0) continue
+    out.push({ x, y, width, height })
+    if (out.length === CONTROLS_VIEW_MAX) break
+  }
+  return out
+}
+
+/** How long the page must be still before the controls are measured, and the longest that waits on a page that never is (a reply being written). */
+const CONTROLS_STILL_MS = 250
+const CONTROLS_WAIT_MS = 1000
+
+/** Tells the Mac app where the controls are, when that changes. */
+function watchControls(): () => void {
+  if (!shellFeatures().includes(SHELL_FEATURE_CONTROLS_VIEW)) return () => {}
+  let sent = '[]' // a new document starts with none as far as the Mac app knows
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let asked: number | null = null
+  const send = () => {
+    clearTimeout(timer)
+    asked = null
+    const rects = controlRects()
+    const key = JSON.stringify(rects)
+    if (key === sent) return
+    sent = key
+    getShell()?.bridge.send({ type: 'controls_view', rects })
+  }
+  const soon = () => {
+    const now = Date.now()
+    asked ??= now
+    clearTimeout(timer)
+    timer = setTimeout(send, Math.max(0, Math.min(CONTROLS_STILL_MS, asked + CONTROLS_WAIT_MS - now)))
+  }
+  const mo = new MutationObserver(soon)
+  mo.observe(document.body, { childList: true, subtree: true, attributes: true, characterData: true })
+  const moves = ['scroll', 'transitionend', 'animationend', 'load'] // `load`: a picture that arrived pushes what is under it
+  for (const e of moves) document.addEventListener(e, soon, { capture: true, passive: true })
+  window.addEventListener('resize', soon)
+  const offReady = onShellReady(() => {
+    sent = '[]'
+    send()
+  })
+  soon()
+  return () => {
+    clearTimeout(timer)
+    mo.disconnect()
+    for (const e of moves) document.removeEventListener(e, soon, { capture: true })
+    window.removeEventListener('resize', soon)
+    offReady()
+  }
+}
+
 /** Starts watching; returns the stop. Does nothing outside the Mac app, or in an app without the feature. */
 export function watchModalView(): () => void {
   if (getShell()?.kind !== 'desktop' || !shellFeatures().includes(SHELL_FEATURE_MODAL_VIEW)) return () => {}
@@ -83,11 +204,13 @@ export function watchModalView(): () => void {
     attributeFilter: ['data-state', 'aria-modal', 'aria-hidden', 'hidden', 'role'],
   })
   window.addEventListener('resize', soon)
+  const stopControls = watchControls()
   const offReady = onShellReady(() => {
     sent = JSON.stringify([null, false])
     send()
   })
   return () => {
+    stopControls()
     cancelAnimationFrame(frame)
     mo.disconnect()
     ro?.disconnect()

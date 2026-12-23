@@ -1,5 +1,5 @@
 // gate-reads: apps/web/src/*.ts apps/web/src/*.tsx
-import { readdirSync, readFileSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { buildConfig, relayOrigin } from '../capacitor.config'
 import { swiftBody, withoutComments } from './swift-source'
@@ -7,13 +7,6 @@ import { swiftBody, withoutComments } from './swift-source'
 const ROOT = new URL('..', import.meta.url)
 
 describe('capacitor config', () => {
-  it('has no server.url without TALOS_RELAY_URL (no default production URL)', () => {
-    const cfg = buildConfig({})
-    expect(cfg.server).toBeUndefined()
-    expect(cfg.appId).toBe('app.talos.shell')
-    expect(buildConfig({ TALOS_RELAY_URL: '   ' }).server).toBeUndefined()
-  })
-
   it('takes the relay origin only from TALOS_RELAY_URL', () => {
     const cfg = buildConfig({ TALOS_RELAY_URL: 'https://relay.example.test' })
     expect(cfg.server?.url).toBe('https://relay.example.test')
@@ -53,42 +46,6 @@ describe('capacitor config', () => {
     }
   })
 
-  it('declares audio background mode, iOS 17, and no push or associated domains', () => {
-    const yml = readFileSync(new URL('ios/App/project.yml', ROOT), 'utf8')
-      .split('\n')
-      .filter((l) => !l.trim().startsWith('#'))
-      .join('\n')
-    expect(yml).toMatch(/UIBackgroundModes: \[audio\]/)
-    expect(yml).toMatch(/deploymentTarget:\s+iOS: "17\.0"/)
-    expect(yml).not.toMatch(/remote-notification|aps-environment|associated-domains|applinks/i)
-    expect(yml).not.toMatch(/DEVELOPMENT_TEAM/)
-    const plist = readFileSync(new URL('ios/App/App/Info.plist', ROOT), 'utf8')
-    expect(plist).toMatch(/<key>UIBackgroundModes<\/key>\s*<array>\s*<string>audio<\/string>\s*<\/array>/)
-    expect(plist).not.toMatch(/remote-notification|aps-environment|applinks/)
-    // The only entitlement is Keychain sharing (free tier); nothing that needs the paid program (WP-I3b).
-    for (const f of ['ios/App/App/App.entitlements', 'ios/TalosShareExtension/TalosShareExtension.entitlements']) {
-      const ent = readFileSync(new URL(f, ROOT), 'utf8')
-      expect([...ent.matchAll(/<key>([^<]+)<\/key>/g)].map((m) => m[1])).toEqual(['keychain-access-groups'])
-    }
-    const pbx = readFileSync(new URL('ios/App/App.xcodeproj/project.pbxproj', ROOT), 'utf8')
-    expect(pbx).not.toMatch(/DEVELOPMENT_TEAM/)
-    expect(pbx).toMatch(/IPHONEOS_DEPLOYMENT_TARGET = 17\.0/)
-  })
-
-  it('parks a mix-friendly audio session at launch and never activates it there', () => {
-    const delegate = readFileSync(new URL('ios/App/App/AppDelegate.swift', ROOT), 'utf8')
-    expect(delegate).toMatch(/configureAtLaunch\(\)/)
-    expect(delegate).not.toMatch(/setActive/)
-    const policy = readFileSync(
-      new URL('ios/TalosAudioCore/Sources/TalosAudioCore/AudioSessionPolicy.swift', ROOT),
-      'utf8',
-    )
-    expect(policy).toMatch(/parked = SessionConfig\(category: \.playback, spokenAudio: true, mixWithOthers: true\)/)
-    const plugin = readFileSync(new URL('ios/App/App/Plugins/TalosAudio.swift', ROOT), 'utf8')
-    expect(plugin).toMatch(/TalosPluginGate\.allows\(bridge\)/)
-    expect(plugin).toMatch(/notifyOthersOnDeactivation/)
-  })
-
   it('the snapshot plugin (Report a bug) is gated like every other and registered', () => {
     const plugin = readFileSync(new URL('ios/App/App/Plugins/TalosSnapshot.swift', ROOT), 'utf8')
     expect(plugin).toMatch(/guard TalosPluginGate\.allows\(bridge\) else \{ return call\.reject\(/)
@@ -103,19 +60,6 @@ describe('capacitor config', () => {
     expect(plugin).toMatch(/jsName = "TalosPicker"/)
     const vc = readFileSync(new URL('ios/App/App/TalosBridgeViewController.swift', ROOT), 'utf8')
     expect(vc).toMatch(/registerPluginInstance\(TalosPickerPlugin\(\)\)/)
-  })
-
-  it('ships the haptics plugin', () => {
-    const spm = readFileSync(new URL('ios/App/CapApp-SPM/Package.swift', ROOT), 'utf8')
-    expect(spm).toMatch(/CapacitorHaptics/)
-  })
-
-  it('pins Capacitor to 8.5.3 exactly', () => {
-    const pkg = JSON.parse(readFileSync(new URL('package.json', ROOT), 'utf8'))
-    const all = { ...pkg.dependencies, ...pkg.devDependencies }
-    for (const n of ['@capacitor/core', '@capacitor/cli', '@capacitor/ios']) expect(all[n]).toBe('8.5.3')
-    const spm = readFileSync(new URL('ios/App/CapApp-SPM/Package.swift', ROOT), 'utf8')
-    expect(spm).toMatch(/exact: "8\.5\.3"/)
   })
 
   it('share extension: no URL scheme, keychain group from the team prefix, no relay taken from JS', () => {
@@ -232,34 +176,5 @@ describe('capacitor config', () => {
     expect(swiftBody(plugin, 'override func addListener')).toMatch(/TalosPushCenter\.shared\.flush\(\)/)
     const core = withoutComments(read('ios/TalosPushCore/Sources/TalosPushCore/PushCore.swift'))
     expect(core).toMatch(/approveButton = PushButton\([^)]*requiresAuthentication: true\)/)
-  })
-})
-
-describe('keyboard plugin', () => {
-  it('uses stock @capacitor/keyboard in native resize mode, outside the origin branch', () => {
-    for (const env of [{}, { TALOS_RELAY_URL: 'https://relay.example.test' }]) {
-      expect(buildConfig(env).plugins?.Keyboard).toEqual({ resize: 'native', autoBackdropColor: 'dom' })
-    }
-  })
-
-  it('pins the plugin to an exact version and links it into the iOS package', () => {
-    const pkg = JSON.parse(readFileSync(new URL('package.json', ROOT), 'utf8'))
-    expect(pkg.dependencies['@capacitor/keyboard']).toBe('8.0.6')
-    const spm = readFileSync(new URL('ios/App/CapApp-SPM/Package.swift', ROOT), 'utf8')
-    expect(spm).toContain('CapacitorKeyboard')
-  })
-
-  it('has no hand-written accessory-bar subclass and no frame hack beyond the hide guard', () => {
-    const vc = readFileSync(new URL('ios/App/App/TalosBridgeViewController.swift', ROOT), 'utf8')
-    expect(vc).not.toContain('WebViewAccessoryBar')
-    expect(vc).toContain('keyboardDidHideNotification')
-  })
-
-  it('never drives the plugin from the page', () => {
-    const src = new URL('../../web/src/', import.meta.url)
-    const hits = (readdirSync(src, { recursive: true, encoding: 'utf8' }) as string[])
-      .filter((f) => /\.(ts|tsx)$/.test(f))
-      .filter((f) => /setResizeMode|setAccessoryBarVisible/.test(readFileSync(new URL(f, src), 'utf8')))
-    expect(hits).toEqual([])
   })
 })

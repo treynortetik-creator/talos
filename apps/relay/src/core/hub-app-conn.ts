@@ -3,6 +3,7 @@
 // Handlers of the Hub class (hub.ts), which forwards to them. The frame-by-frame work is in hub-app-frames.ts.
 import {
   CARD_CODE_FEATURE,
+  CATCHUP_SNAPSHOT_FEATURE,
   type Frame,
   type FrameOf,
   MAX_FRAME_BYTES,
@@ -10,6 +11,8 @@ import {
   newUlid,
   parseFrameText,
   QUIET_LINES_FEATURE,
+  REPLY_PARTIAL_FEATURE,
+  SECRET_CARD_FEATURE,
   SESSION_THREAD_COMMANDS_FEATURE,
   WIDE_FEATURES_FEATURE,
   WS_CLOSE,
@@ -96,6 +99,9 @@ export const appConnFrames = {
       quietLines: false,
       cardCode: false,
       threadCommands: false,
+      replyPartial: false,
+      secretCard: false,
+      catchupSnapshot: false,
     }
     this.apps.set(a.id, a)
     a.handshake = this.timers.later(() => {
@@ -192,6 +198,8 @@ export const appConnFrames = {
    * A limited socket is re-judged: device/verify attaches the device to the session row after the socket took its copy, so the
    * copy is updated first (every device-binding check reads it) and a hello that named another device is closed. Only then can
    * the Mac's pin hand over the real `ready` and what the socket missed. False when the socket was closed here.
+   * Cost: fanOut asks this per frame, so a limited socket with no device yet does one extra indexed SQLite read (its session row)
+   * for every frame sent to the apps, until it is paired or closed. A socket that is not limited does none.
    */
   refreshPairing(this: AppConnCtx, a: AppConn): boolean {
     if (!a.limited) return true
@@ -207,7 +215,7 @@ export const appConnFrames = {
     if (!sessionPinned(a.session)) return true
     a.limited = false
     this.sendApp(a, this.ready(true, appReader(a), a.pingMs))
-    if (a.helloSeq > 0) this.sendCatchup(a, a.helloSeq)
+    if (a.helloSeq > 0) this.sendCatchup(a, this.d.store.wentBack.catchupFrom(a.helloSeq))
     return true
   },
 
@@ -232,10 +240,13 @@ export const appConnFrames = {
     a.quietLines = frame.client.features?.includes(QUIET_LINES_FEATURE) === true
     a.cardCode = frame.client.features?.includes(CARD_CODE_FEATURE) === true
     a.threadCommands = frame.client.features?.includes(SESSION_THREAD_COMMANDS_FEATURE) === true
+    a.replyPartial = frame.client.features?.includes(REPLY_PARTIAL_FEATURE) === true
+    a.secretCard = frame.client.features?.includes(SECRET_CARD_FEATURE) === true
+    a.catchupSnapshot = frame.client.features?.includes(CATCHUP_SNAPSHOT_FEATURE) === true
     this.sendApp(a, this.ready(!a.limited, appReader(a), a.pingMs))
     // the lists the Mac already sent, for an app that listed the feature (never to one that did not, nor to an unpaired socket)
     if (!a.limited && a.threadCommands) for (const text of this.ephemeral.threadLists.texts()) a.conn.send(text)
-    if (!a.limited && frame.last_seq > 0) this.sendCatchup(a, frame.last_seq)
+    if (!a.limited && frame.last_seq > 0) this.sendCatchup(a, this.d.store.wentBack.catchupFrom(frame.last_seq))
   },
 }
 

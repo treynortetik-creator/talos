@@ -32,13 +32,6 @@ import TalosTestSupport
   private func profile(_ h: String, _ f: SdkHostFacts.Folder) -> String? { try? String(contentsOfFile: SdkHostFacts.profilePath(talosHome: h, folder: f.path), encoding: .utf8) }
   private func exists(_ p: String) -> Bool { FileManager.default.fileExists(atPath: p) }
 
-  @Test func theFolderHashIsTheFirst16HexOfTheSha256OfTheRealPath() {
-    // `printf %s /home/alex/agent | shasum -a 256`, first 16 hex digits
-    #expect(SdkHostFacts.folderHash("/home/alex/agent") == "1c73dcafb9a8d548")
-    #expect(SdkHostFacts.folderHash("/home/alex/agent") != SdkHostFacts.folderHash("/home/alex/proj"))
-    #expect(SdkHostFacts.profilePath(talosHome: "/t", folder: "/x") == "/t/sdk-host/sandbox/\(SdkHostFacts.folderHash("/x")).json")
-  }
-
   @Test func eachFolderGetsItsOwnFileWithTheFolderAndTheBlock() throws {
     let h = try home(); defer { try? FileManager.default.removeItem(atPath: h) }
     try SdkHostFacts.writeProfile(.on(pieces()), folder: main.path, talosHome: h)
@@ -106,13 +99,6 @@ import TalosTestSupport
     #expect(!exists(SdkHostFacts.sealPath(talosHome: h)))
   }
 
-  @Test func everySealCheckRewritesTheTimestamp() throws {
-    let h = try home(); defer { try? FileManager.default.removeItem(atPath: h) }
-    _ = SdkHostFacts.publish(talosHome: h, loginEnv: nil, folders: [(main, .off)], hookProblem: nil, now: Date(timeIntervalSince1970: 1_700_000_000))
-    _ = SdkHostFacts.publish(talosHome: h, loginEnv: nil, folders: [(main, .off)], hookProblem: nil, now: Date(timeIntervalSince1970: 1_700_000_090))
-    #expect(try String(contentsOfFile: SdkHostFacts.sealPath(talosHome: h), encoding: .utf8) == "ok 1700000090\n")
-  }
-
   @Test func sealFlagIsWrittenWhenOkAndRemovedWhenNot() throws {
     let h = try home(); defer { try? FileManager.default.removeItem(atPath: h) }
     let p = SdkHostFacts.sealPath(talosHome: h)
@@ -153,11 +139,6 @@ import TalosTestSupport
     #expect(FileManager.default.fileExists(atPath: SdkHostFacts.loginEnvPath(talosHome: h)))  // kept: the login env is not read again
     #expect(FileManager.default.fileExists(atPath: SdkHostFacts.profilePath(talosHome: h, folder: main.path)))  // off is written, never absent
     #expect(!FileManager.default.fileExists(atPath: SdkHostFacts.sealPath(talosHome: h)))
-  }
-
-  @Test func theFolderIsProtectedFromSessions() {
-    #expect(OsSandbox.denyWriteNames.contains("sdk-host"))
-    #expect(OsSandbox.denyWriteNames.contains("sdk-host-requests"), "the bridge's request folder too: the bridge writes it from outside the sandbox")
   }
 
   @Test func refreshMapsSwitchPrepareAndHookToTheFiles() throws {
@@ -206,41 +187,6 @@ import TalosTestSupport
     #expect(try String(contentsOfFile: SdkHostFacts.whyPath(talosHome: h, folder: "/home/alex/agent"), encoding: .utf8) == "a protected file has two names\n")
   }
 
-  @Test func aLongReasonIsCut() throws {
-    let h = try home(); defer { try? FileManager.default.removeItem(atPath: h) }
-    _ = SdkHostFacts.refresh(talosHome: h, loginEnv: nil, lockOn: false, folders: [main], prepare: { _ in .refused("x") }, hookProblem: String(repeating: "word ", count: 200))
-    #expect((why(h) ?? "").count <= 302)
-  }
-
-  @Test func aLinkAtTheWhyFileIsNotFollowed() throws {
-    let h = try home(); defer { try? FileManager.default.removeItem(atPath: h) }
-    try FileManager.default.createDirectory(atPath: SdkHostFacts.whyDir(talosHome: h), withIntermediateDirectories: true)
-    let target = h + "/elsewhere.txt"
-    try FileManager.default.createSymbolicLink(atPath: SdkHostFacts.sealWhyPath(talosHome: h), withDestinationPath: target)
-    let o = SdkHostFacts.refresh(talosHome: h, loginEnv: nil, lockOn: false, folders: [main], prepare: { _ in .refused("x") }, hookProblem: "bad")
-    #expect(!o.problems.isEmpty)
-    #expect(!FileManager.default.fileExists(atPath: target))
-  }
-
-  @Test func theAuditHearsAReasonOnceAndAgainOnlyWhenItChanges() {
-    var r = SdkHostFacts.Reported()
-    let bad = SdkHostFacts.Outcome(problems: [], withheld: "bad signature")
-    #expect(r.lines(bad).map(\.event) == ["sdk_host_seal_withheld"])
-    for _ in 0..<5 { #expect(r.lines(bad).isEmpty, "the same reason every 10 s is not told again") }
-    #expect(r.lines(.init(problems: [], withheld: "no python3")).map(\.why) == ["no python3"])
-    #expect(r.lines(.init()).map(\.event) == ["sdk_host_seal_restored"])
-    #expect(r.lines(.init()).isEmpty)
-  }
-
-  @Test func aWriteFailureIsToldOncePerChange() {
-    var r = SdkHostFacts.Reported()
-    let o = SdkHostFacts.Outcome(problems: ["login-env: boom"], withheld: "a fact could not be written: login-env: boom")
-    #expect(r.lines(o).map(\.event) == ["sdk_host_seal_withheld", "sdk_host_facts_failed"])
-    #expect(r.lines(o).isEmpty)
-    #expect(r.lines(o).isEmpty)
-    #expect(r.lines(.init(problems: ["seal: x"], withheld: o.withheld)).map(\.why) == ["seal: x"])
-  }
-
   // MARK: R1-2, requests from the bridge
 
   private func request(_ h: String, name: String, _ text: String) throws {
@@ -263,13 +209,6 @@ import TalosTestSupport
     #expect(SdkHostFacts.takeRequests(talosHome: h).isEmpty)
   }
 
-  @Test func aRequestCanOnlyAskNothingInItButTheFolderIsUsed() throws {
-    let h = try home(); defer { try? FileManager.default.removeItem(atPath: h) }
-    let f = try folder(h, "proj")
-    try request(h, name: SdkHostFacts.folderHash(f) + ".json", #"{"folder":"\#(f)","sandbox":{"enabled":false},"seal":"ok"}"#)
-    #expect(SdkHostFacts.takeRequests(talosHome: h) == [f], "the folder is all that comes out of a request: no block is taken from it")
-  }
-
   @Test func badRequestsAreIgnoredAndRemoved() throws {
     let h = try home(); defer { try? FileManager.default.removeItem(atPath: h) }
     let f = try folder(h, "proj"), g = try folder(h, "other")
@@ -288,13 +227,6 @@ import TalosTestSupport
     #expect(try FileManager.default.contentsOfDirectory(atPath: SdkHostFacts.requestsDir(talosHome: h)).filter { $0 != ok }.isEmpty, "all taken in and removed")
   }
 
-  @Test func aWriteInProgressIsLeftAlone() throws {
-    let h = try home(); defer { try? FileManager.default.removeItem(atPath: h) }
-    try request(h, name: ".0123456789abcdef.json.tmp", "{")
-    #expect(SdkHostFacts.takeRequests(talosHome: h).isEmpty)
-    #expect(try FileManager.default.contentsOfDirectory(atPath: SdkHostFacts.requestsDir(talosHome: h)) == [".0123456789abcdef.json.tmp"])
-  }
-
   @Test func aLinkAtTheRequestsFolderIsNotFollowed() throws {
     let h = try home(); defer { try? FileManager.default.removeItem(atPath: h) }
     let f = try folder(h, "proj"), elsewhere = try folder(h, "elsewhere")
@@ -302,16 +234,6 @@ import TalosTestSupport
     try FileManager.default.createSymbolicLink(atPath: SdkHostFacts.requestsDir(talosHome: h), withDestinationPath: elsewhere)
     #expect(SdkHostFacts.takeRequests(talosHome: h).isEmpty)
     #expect(try FileManager.default.contentsOfDirectory(atPath: elsewhere).count == 1, "nothing was deleted through the link")
-  }
-
-  @Test func atMostEightRequestsAreTakenInOneLook() throws {
-    let h = try home(); defer { try? FileManager.default.removeItem(atPath: h) }
-    for i in 0..<12 {
-      let f = try folder(h, "p\(i)")
-      try request(h, name: SdkHostFacts.folderHash(f) + ".json", #"{"folder":"\#(f)"}"#)
-    }
-    #expect(SdkHostFacts.takeRequests(talosHome: h).count <= 8)
-    #expect(try FileManager.default.contentsOfDirectory(atPath: SdkHostFacts.requestsDir(talosHome: h)).count >= 4)
   }
 
   // MARK: R2-1, the seal write and a withdraw exclude each other

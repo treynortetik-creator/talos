@@ -14,9 +14,16 @@ import { Ulid } from './ids.ts'
 // `pasted` is an address with a login code in it: the bridge refuses anything that does not go to this computer, and neither side
 // logs it. `request_id` is the read's own routing key (every signed read has one).
 export const MCP_SIGN_IN_FEATURE = 'mcp-signin/1'
-/** The most a server name or a pasted address may be on the wire; the bridge holds both to tighter limits. */
+/** The most a server name may be on the wire. The bridge keeps this length and also refuses a name with a space or a control character. */
 export const MCP_SERVER_NAME_MAX = 120
+/**
+ * The most a pasted address may be, on the wire and in the bridge alike (the bridge also holds the address to it once `http://` is added
+ * and characters are escaped). The app refuses a longer one before it is sent, because the relay refuses the whole frame.
+ */
 export const MCP_PASTED_WIRE_MAX = 2000
+/** What the owner reads when an address is over that limit, whichever side refuses it. */
+export const MCP_PASTED_TOO_LONG =
+  'That address is too long to be the right one. Paste the one your browser ended on after you approved.'
 /**
  * A sign-in's host answer takes up to four SDK calls of 8 s each (32 s), and the bridge waits 40 s for it (apps/bridge mcp-signin.ts);
  * the app waits a little longer than that.

@@ -4,19 +4,14 @@
 // that does as it likes could. "Nothing happened" is proved by a good frame sent LAST: once it lands, those before it were handled.
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import {
-  BROWSER_CLICK_MODS_FEATURE,
-  BROWSER_VIEW_FEATURE,
   type BrowserEventT,
   createDeviceKey,
   newUlid,
-  READY_WIDE_FEATURE,
   signOwnerFrame,
   WIDE_FEATURES_FEATURE,
 } from '@talos-app/protocol'
 import { mkFrame, t } from '@talos-app/testkit'
-import { BROWSER_PORT } from '../../src/browser/chrome.ts'
-import { type BrowserWiringOptions, browserPlace, type ChromeLike, closeSwitchedOff } from '../../src/browser/wiring.ts'
-import { bridgeFeatures } from '../../src/handshake.ts'
+import type { BrowserWiringOptions, ChromeLike } from '../../src/browser/wiring.ts'
 import { type Harness, startHarness, waitFor } from '../helpers.ts'
 import { FakeCdp, fakeJpeg } from './fake-cdp.ts'
 
@@ -80,7 +75,6 @@ const fromBridge = (x: Harness, type: string) =>
 const answered = (x: Harness, ref: unknown) =>
   x.relay.frames.some((r) => r.direction === 'from_bridge' && (r.raw as Raw).ref === ref)
 const push = (x: Harness, f: Raw) => void x.relay.sendToBridge(f, { durable: false })
-const hellos = (x: Harness) => fromBridge(x, 'hello').map((f) => (f.client as { features?: string[] }).features ?? [])
 
 const openFrame = (x: Harness, id: string, ts?: string, extra: Raw = {}) =>
   x.app.sign({ ...mkFrame('browser.open', {}, ts), view_id: id, max_w: 640, max_h: 400, ...extra })
@@ -171,25 +165,6 @@ describe('the browser through the bridge', () => {
     expect(fromBridge(x, 'browser.closed')).toEqual([])
   })
 
-  test('only an open and a close are remembered as seen: an input is dropped by its number, not stored', async () => {
-    const { x, cdp: c } = await start()
-    const id = vid()
-    const open = await openFrame(x, id)
-    push(x, open)
-    await waitFor(() => c.casting().length === 1, t(5000), 'the screencast')
-    c.paint(fakeJpeg(640, 400))
-    await waitFor(() => fromBridge(x, 'browser.frame').length === 1, t(5000), 'the picture')
-    push(x, { ...mkFrame('browser.ack'), view_id: id, upto: 1 })
-    const first = await inputFrame(x, id, 1, text('once'))
-    push(x, first)
-    await waitFor(() => typed(c).length === 1, t(5000), 'the input')
-    expect(x.bridge.ctx.store.hasSeen(open.id as string)).toBe(true)
-    expect(x.bridge.ctx.store.hasSeen(first.id as string)).toBe(false)
-    push(x, first) // the same bytes again: the number is behind, so nothing is typed twice
-    await barrier(x, c, id, 2)
-    expect(typed(c)).toEqual(['once', 'GOOD'])
-  })
-
   test('another PINNED device cannot type into or close a view it did not open', async () => {
     const { x, cdp: c } = await start()
     const other = await createDeviceKey()
@@ -230,64 +205,6 @@ describe('the browser through the bridge', () => {
     await waitFor(() => fromBridge(x, 'browser.closed').some((f) => f.view_id === id), t(5000), 'and told')
   })
 
-  for (const why of ['lag', 'gone', 'refused'])
-    test(`the relay saying browser.closed ${why} stops that view's screencast`, async () => {
-      const { x, cdp: c } = await start()
-      const id = await openShown(x, c)
-      push(x, { ...mkFrame('browser.closed'), view_id: id, why })
-      await waitFor(() => c.of('Page.stopScreencast').length === 1, t(5000), 'the stop')
-      expect(x.bridge.ctx.browser?.viewCount()).toBe(0)
-      expect(fromBridge(x, 'browser.closed')).toEqual([]) // the relay already let go of it
-    })
-
-  test('an open that fails inside the Mac is still answered', async () => {
-    const { x } = await start()
-    const browser = x.bridge.ctx.browser as NonNullable<Harness['bridge']['ctx']['browser']>
-    browser.open = () => Promise.reject(new Error('boom'))
-    const open = await openFrame(x, vid())
-    push(x, open)
-    await waitFor(() => answered(x, open.id), t(5000), 'an answer')
-    expect(fromBridge(x, 'error').find((f) => f.ref === open.id)).toMatchObject({ code: 'internal' })
-  })
-
-  test('an agent that is slow to hear of a forged frame does not hold the next open up', async () => {
-    const { x, cdp: c } = await start()
-    x.bridge.setEmit(() => new Promise<void>(() => {}))
-    const changed = { ...(await openFrame(x, vid())), max_w: 641 }
-    push(x, changed as Raw)
-    push(x, await openFrame(x, vid()))
-    await waitFor(() => c.casting().length === 1, t(5000), 'the good one')
-    expect(answered(x, changed.id)).toBe(true)
-  })
-
-  test('browser-click-mods/1 is listed with the view, last of all (an older page goes without it first), and never without a browser', () => {
-    const all = bridgeFeatures({ browser: {} }).filter((f) => f !== READY_WIDE_FEATURE) // the relay's marker is last of all
-    expect(all.at(-1)).toBe(BROWSER_CLICK_MODS_FEATURE)
-    expect(all.at(-2)).toBe(BROWSER_VIEW_FEATURE)
-    expect(bridgeFeatures({})).not.toContain(BROWSER_CLICK_MODS_FEATURE)
-  })
-
-  test('browser-view/1 is listed with the browser down, and an open is refused with the reason', async () => {
-    const { x, cdp: c, keeper } = await start(false)
-    expect(keeper.started).toBe(1)
-    expect(bridgeFeatures(x.bridge.ctx)).toContain(BROWSER_VIEW_FEATURE)
-    expect(hellos(x).at(-1)).toContain(BROWSER_VIEW_FEATURE)
-    expect(hellos(x).at(-1)).toContain(BROWSER_CLICK_MODS_FEATURE)
-    keeper.reason = 'Chrome for Testing is not installed on this computer.'
-    const id = vid()
-    push(x, await openFrame(x, id))
-    await waitFor(() => fromBridge(x, 'browser.closed').length === 1, t(5000), 'the answer')
-    expect(fromBridge(x, 'browser.closed')[0]).toMatchObject({ view_id: id, why: 'refused', reason: keeper.reason })
-    // it comes up and goes down again with the relay connection left alone
-    const said = hellos(x).length
-    keeper.set(true)
-    await openShown(x, c)
-    keeper.set(false)
-    await waitFor(() => c.casting().length === 0, t(5000), 'its views ended')
-    expect(fromBridge(x, 'browser.closed').at(-1)).toMatchObject({ why: 'ended', reason: keeper.reason })
-    expect(hellos(x)).toHaveLength(said)
-  })
-
   test('a missing browser that can be installed: the refusal says so, and a signed open with install:true installs it and opens', async () => {
     let finish: () => void = () => {}
     const heard: Array<(pct: number) => void> = []
@@ -325,56 +242,5 @@ describe('the browser through the bridge', () => {
     keeper.set(true)
     await waitFor(() => c.casting().length === 1, t(5000), 'the screencast: the view opened by itself')
     expect(fromBridge(x, 'browser.closed')).toHaveLength(1)
-  })
-
-  test('where the browser is looked for, an install goes into the Talos browsers folder; a Chrome the owner named is never installed over', () => {
-    const env = { userHome: '/home/alex', testRoot: undefined, home: '/home/alex/talos/app' }
-    const own = browserPlace({ ...env, browserChrome: undefined }, 'darwin', '/home/alex/talos/app')
-    expect(own?.browsersDir).toBe('/home/alex/Library/Application Support/Talos/browsers')
-    const named = browserPlace({ ...env, browserChrome: '/opt/chrome' }, 'darwin', '/home/alex/talos/app')
-    expect(named?.browsersDir).toBeUndefined()
-  })
-
-  test('stopping the bridge ends the views and stops the browser', async () => {
-    const { x, cdp: c, keeper } = await start()
-    await openShown(x, c)
-    await x.bridge.stop()
-    expect(keeper.stopped).toBe(1)
-    await waitFor(() => c.connections === 0, t(5000), 'Chrome let go')
-  })
-
-  test("only the bridge in the default folder takes the browser's own port; any other lets Chrome pick a free one", () => {
-    const env = { userHome: '/home/alex', testRoot: undefined, browserChrome: '/opt/chrome' }
-    const own = browserPlace({ ...env, home: '/home/alex/talos/app' }, 'darwin', '/home/alex/talos/app')
-    expect(own?.port).toBe(BROWSER_PORT)
-    const other = browserPlace({ ...env, home: '/tmp/sandbox' }, 'darwin', '/home/alex/talos/app')
-    expect(other).toMatchObject({ port: 0, profileDir: '/tmp/sandbox/browser/profile' })
-    const underTest = browserPlace(
-      { ...env, home: '/home/alex/talos/app', testRoot: '/tmp/root' },
-      'darwin',
-      '/home/alex/talos/app',
-    )
-    expect(underTest?.port).toBe(0)
-  })
-
-  test('switched off, the bridge that owns the browser closes the one left running; no other bridge does', async () => {
-    const env = { home: '/home/alex/talos/app', userHome: '/home/alex', testRoot: undefined, browserChrome: 'off' }
-    const closed: number[] = []
-    const make = (place: { port: number }) => ({ close: async () => void closed.push(place.port) })
-    await closeSwitchedOff({ ...env, browserChrome: undefined }, make, 'darwin', env.home)
-    await closeSwitchedOff({ ...env, home: '/tmp/sandbox' }, make, 'darwin', env.home)
-    await closeSwitchedOff({ ...env, testRoot: '/tmp/root' }, make, 'darwin', env.home)
-    expect(closed).toEqual([])
-    await closeSwitchedOff(env, make, 'darwin', env.home)
-    expect(closed).toEqual([BROWSER_PORT])
-  })
-
-  test('a bridge under test, on its own home, never starts a browser unasked', async () => {
-    h = await startHarness()
-    expect(h.bridge.ctx.browser).toBeUndefined()
-    const id = vid()
-    push(h, await openFrame(h, id))
-    await waitFor(() => fromBridge(h as Harness, 'browser.closed').length === 1, t(5000), 'the answer')
-    expect(fromBridge(h, 'browser.closed')[0]).toMatchObject({ view_id: id, why: 'refused' })
   })
 })

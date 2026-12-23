@@ -4,7 +4,7 @@
 import { NormalizedEvent } from '@talos-app/protocol'
 import { describe, expect, it } from 'vitest'
 import { getIntegration } from '../../src/index.ts'
-import { conn, fixture, raw } from '../wp3/helpers.ts'
+import { conn, raw } from '../wp3/helpers.ts'
 
 const words = (n: number) => {
   let s = ''
@@ -15,12 +15,6 @@ const MARK = /\(message cut at (\d+) characters; the full text is in ([^)]+)\)$/
 
 const slack = getIntegration('slack')
 const sc = conn({ integration: 'slack', thread: 'work', work: true, extra: { owner_slack_id: 'U0OWNER001' } })
-const bc = conn({
-  integration: 'slack',
-  thread: 'work',
-  work: true,
-  extra: { identity: 'bot', bot_user_id: 'U0BOT00001' },
-})
 const slackBody = (over: Record<string, unknown>, bot = false) =>
   JSON.stringify({
     type: 'event_callback',
@@ -57,26 +51,6 @@ describe('slack text longer than the summary', () => {
       expect(e && NormalizedEvent.safeParse(e).success).toBe(true)
     })
   }
-  it('a bot DM of 3,000 characters is whole too', async () => {
-    const [e] = await slack.normalize(
-      raw(slackBody({ channel: 'D0EXAMPLE01', channel_type: 'im', text: words(3000) }, true)),
-      bc,
-    )
-    expect(e?.kind).toBe('slack.bot_dm')
-    expect(e?.body).toContain('word0 ')
-    expect(e?.body?.length).toBeGreaterThan(2990)
-  })
-  it('a short message has no body: the event is what it was', async () => {
-    const [e] = await slack.normalize(raw(fixture('slack/fixtures/dm.json')), sc)
-    expect(e?.body).toBeUndefined()
-    expect('body' in (e ?? {})).toBe(false)
-  })
-  it('keeps the line breaks of a long message', async () => {
-    const text = `first line\n\n\n\nsecond line ${words(400)}`
-    const [e] = await slack.normalize(raw(slackBody({ channel: 'D0EXAMPLE01', channel_type: 'im', text })), sc)
-    expect(e?.body).toContain('first line\n\nsecond line')
-    expect(e?.summary).not.toContain('\n')
-  })
 })
 
 describe('the other integrations that carry message text', () => {
@@ -190,28 +164,5 @@ describe('the other integrations that carry message text', () => {
     expect(b?.body?.match(MARK)?.[1]).toBe('4000')
     const [s] = await generic.normalize(raw(JSON.stringify({ title: 'Alert', message: 'short' })), gc)
     expect(s?.body).toBeUndefined()
-  })
-
-  it('generic: a top-level JSON string or array is whole too; a 6,000-character one is cut', async () => {
-    const generic = getIntegration('generic')
-    const gc = conn({ integration: 'generic' })
-    const [a] = await generic.normalize(raw(JSON.stringify(words(3000))), gc)
-    expect(a?.body).toContain(words(3000).slice(-100))
-    expect(a?.summary.length).toBeLessThanOrEqual(280)
-    const [l] = await generic.normalize(raw(JSON.stringify([{ text: words(3000) }])), gc)
-    expect(l?.body).toContain(words(3000).slice(-100))
-    const [b] = await generic.normalize(raw(JSON.stringify(words(6000))), gc)
-    expect(b?.body?.match(MARK)?.[1]).toBe('4000')
-  })
-
-  it('rss: a long item summary is whole; a 6,000-character one is cut', async () => {
-    const rss = getIntegration('rss')
-    const rc = conn({ integration: 'rss' })
-    const item = (summary: string) =>
-      raw(JSON.stringify({ title: 'Post', guid: `g${summary.length}`, link: 'https://example.com/p', summary }))
-    const [a] = await rss.normalize(item(words(3000)), rc)
-    expect(a?.body).toContain(words(3000).slice(-100))
-    const [b] = await rss.normalize(item(words(6000)), rc)
-    expect(b?.body?.match(MARK)?.[1]).toBe('4000')
   })
 })

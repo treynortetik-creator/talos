@@ -240,7 +240,7 @@ export function NotifyField({ form }: { form: ThreadForm }) {
         ))}
       </div>
       <p className="m-0 pt-1 text-xs text-text-2">
-        Events from your integrations count as replies, so Needs you only does not push for them.
+        On all your devices. Events from your integrations count as replies, so Needs you only does not push for them.
       </p>
       {notifyErr && (
         <p role="alert" className="m-0 pt-1 text-xs text-danger" data-testid="notify-error">

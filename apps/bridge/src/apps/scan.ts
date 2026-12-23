@@ -30,8 +30,10 @@ import { DirectAuthError, DirectConfig, type DirectConfigT, type DirectConnector
 import { installHookSettings } from './hooks.ts'
 import { checkHtml } from './html-check.ts'
 import { type ServerSecrets, serverIdOf } from './keychain.ts'
+import { DecisionBases, entryOf, withLaterDecisions } from './later-decisions.ts'
 import type { AppPaths } from './paths.ts'
 import { ensureAppDirs } from './pending.ts'
+import { readRevokeLog } from './revoke-log.ts'
 
 export const MIN_CLAUDE_CODE = '2.1.296'
 export const MAX_RESOURCE_BYTES = 8 * 1024 * 1024
@@ -290,11 +292,13 @@ export async function runScan(d: ScanDeps): Promise<ScanResult> {
       )
     }
 
-    const outServers: CatalogServerT[] = []
+    const evaluated: CatalogServerT[] = []
+    const skippedEntries: CatalogServerT[] = []
+    const bases = new DecisionBases(prev)
     const pendingConfigs: Array<{ id: string; config: unknown }> = []
     for (const s of seen.filter((x) => x.uiUris.length > 0)) {
-      const entry = await evaluateServer(d, holder, s, prev, result, pendingConfigs)
-      if (entry) outServers.push(entry)
+      const entry = await evaluateServer(d, holder, s, prev, result, pendingConfigs, bases)
+      if (entry) evaluated.push(entry)
     }
     // servers we skipped keep their old entry untouched; servers that vanished are reported (and dropped on a real scan)
     for (const old of prev?.servers ?? []) {
@@ -303,11 +307,11 @@ export async function runScan(d: ScanDeps): Promise<ScanResult> {
       if (skipped !== undefined) {
         if (d.check && old.resources.some((r) => r.state === 'approved' || r.state === 'needs_reapproval'))
           result.drift.push({ server: old.server, what: `could not verify approved apps: ${skipped}` })
-        outServers.push(old)
+        skippedEntries.push(old) // written as the catalog has it by then
         continue
       }
       if (!seen.some((x) => x.server === old.server && x.source === old.source && x.uiUris.length > 0))
-        if (!outServers.some((x) => x.server === old.server && x.source === old.source))
+        if (!evaluated.some((x) => x.server === old.server && x.source === old.source))
           result.drift.push({ server: old.server, what: 'server gone' })
     }
     if (d.check) {
@@ -319,12 +323,28 @@ export async function runScan(d: ScanDeps): Promise<ScanResult> {
     // 7. write: Keychain copies first (a failure leaves the old catalog in place), then catalog, resources, hooks
     ensureAppDirs(P)
     for (const pc of pendingConfigs) {
-      if (!outServers.some((s) => serverIdOf(s.server, s.source) === pc.id)) continue
+      if (!evaluated.some((s) => serverIdOf(s.server, s.source) === pc.id)) continue
       await d.secrets.saveConfig(pc.id, pc.config)
     }
-    // read again: `apps strict` may have run while an approval prompt was open (no await between here and the write)
+    // read again: `apps strict`, `apps revoke` or the live bridge may have written while an approval prompt was open (no
+    // await between here and the write). Unreadable now but not at the start: such a decision could be lost, so stop.
     const nowRead = readCatalog(P)
-    const latest = (nowRead.ok ? nowRead.catalog : undefined) ?? prev
+    if (!nowRead.ok && prevRead.ok)
+      throw new ScanStop(`The app catalog changed during the scan and is unusable (${nowRead.reason}); scan again.`)
+    const nowCatalog = nowRead.ok ? nowRead.catalog : undefined
+    const merged = orStop(P, () =>
+      withLaterDecisions({
+        evaluated,
+        skipped: skippedEntries,
+        latest: nowCatalog,
+        bases,
+        revokeLog: readRevokeLog(P),
+      }),
+    )
+    const outServers = merged.servers
+    result.approved -= merged.ended
+    for (const note of merged.notes) io.print(note)
+    const latest = nowCatalog ?? prev
     const cat: AppCatalogT = {
       rev: (latest?.rev ?? 0) + 1,
       scanned_at: iso(d.now()),
@@ -351,6 +371,17 @@ export async function runScan(d: ScanDeps): Promise<ScanResult> {
     return result
   } finally {
     d.source.close()
+  }
+}
+
+/** Without a sure reading of the revoke log a revoke could be lost, so the scan stops and writes nothing. */
+function orStop<T>(p: AppPaths, read: () => T): T {
+  try {
+    return read()
+  } catch (cause) {
+    throw new ScanStop(`Could not tell whether an app was revoked during the scan (${p.revokeLog}); scan again.`, {
+      cause,
+    })
   }
 }
 
@@ -387,6 +418,7 @@ async function evaluateServer(
   prev: AppCatalogT | undefined,
   result: ScanResult,
   pendingConfigs: Array<{ id: string; config: unknown }>,
+  bases: DecisionBases,
 ): Promise<CatalogServerT | undefined> {
   const { io } = d
   const old = prev?.servers.find((x) => x.server === s.server && x.source === s.source)
@@ -640,6 +672,11 @@ async function evaluateServer(
     })
     for (const l of screen) io.print(l)
     const yes = await io.ask('Approve this app? y/N')
+    // from here on a revoke or a needs-re-approval mark comes after the owner's answer, and wins over a y at the write
+    const atAnswer = readCatalog(d.paths)
+    const entryAtAnswer = atAnswer.ok ? entryOf(atAnswer.catalog, s.server, s.source, uri) : prevRes
+    const revokeLog = orStop(d.paths, () => readRevokeLog(d.paths))
+    bases.answer(s.server, s.source, uri, entryAtAnswer, revokeLog)
     if (!yes) {
       appLog(
         d.paths,

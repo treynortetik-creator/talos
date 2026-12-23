@@ -1,4 +1,4 @@
-// gate-reads: kit/* scripts/*
+// gate-reads: kit/* scripts/install-*.sh
 // A record that equals the bundled Chronos path when that folder is ABSENT does not make the Chronos on this Mac Talos's own: there
 // is nothing at that path to have been set up. The kit leaves an existing Chronos alone (as for any record it cannot vouch for)
 // instead of going on to a folder that is not there.

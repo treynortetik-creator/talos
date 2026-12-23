@@ -2,9 +2,9 @@
 // tapping it scrolls to the first such card. The negative margin lets its 44 px tap area overlap the header's padding, so
 // the header never grows.
 
-import { cn } from '../../ui/cn.ts'
 import { StatusDot } from '../../ui/StatusDot.tsx'
 import { useAwaitingOwner } from '../cards/useAwaitingOwner.ts'
+import { showFolded } from './cardsFold.tsx'
 import { markOwnerScroll } from './ownerScroll.ts'
 
 /**
@@ -17,11 +17,12 @@ import { markOwnerScroll } from './ownerScroll.ts'
  */
 export function scrollToCard(cardId: string | undefined) {
   if (!cardId) return
+  if (showFolded(cardId)) return
   markOwnerScroll()
   document.getElementById(`card-${cardId}`)?.scrollIntoView({ block: 'start' })
 }
 
-export function NeedsYouChip({ threadId, onChrome }: { threadId: string; onChrome?: boolean }) {
+export function NeedsYouChip({ threadId }: { threadId: string }) {
   const pending = useAwaitingOwner(threadId)
   // the Inbox shows its cards above the conversation, so it has nothing to scroll to
   if (pending.length === 0 || threadId === 'inbox') return null
@@ -36,10 +37,7 @@ export function NeedsYouChip({ threadId, onChrome }: { threadId: string; onChrom
     >
       <span
         data-chip-face
-        className={cn(
-          'inline-flex items-center gap-1 rounded-pill border px-2 py-0.5 text-xs font-medium leading-tight',
-          onChrome ? 'border-on-chrome-2 text-on-chrome' : 'border-line bg-surface text-text',
-        )}
+        className="inline-flex items-center gap-1 rounded-pill border border-line bg-surface px-2 py-0.5 text-xs font-medium leading-tight text-text"
       >
         <StatusDot shape="solid" size={8} className="text-warn" />
         {n}

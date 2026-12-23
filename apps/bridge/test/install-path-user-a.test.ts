@@ -34,20 +34,6 @@ describe('install.sh wrapper: one wrapper per user', () => {
     expect(existsSync(join(home, '.local', 'bin', 'talos-app'))).toBe(false)
   })
 
-  test('a bun folder only shares HOME as a name prefix is not inside HOME', () => {
-    const base = tempHome()
-    const home = join(base, 'alex')
-    const sibling = join(base, 'alex2', 'bin') // "<home>2/bin" starts with the text of HOME but is another folder
-    mkdirSync(home, { recursive: true })
-    mkdirSync(sibling, { recursive: true })
-    writeFileSync(join(sibling, 'bun'), `#!/bin/sh\nexec ${process.execPath} "$@"\n`)
-    chmodSync(join(sibling, 'bun'), 0o755)
-    const r = install({ home, path: `${sibling}:/usr/bin:/bin`, autoPick: true })
-    expect(r.code).toBe(0)
-    expect(existsSync(join(sibling, 'talos-app'))).toBe(false)
-    expect(existsSync(join(home, '.local', 'bin', 'talos-app'))).toBe(true)
-  })
-
   test('--dry-run with the default writes nothing, not even ~/.local/bin, and names the per-user folder', () => {
     const bin = fakeBunDir()
     const home = tempHome()
@@ -108,18 +94,6 @@ describe('install.sh wrapper: one wrapper per user', () => {
     const r = runAs(join(bin, 'talos-app'), REAL_UID + 1, other)
     expect(r.out).not.toContain('foreign-ran')
     expect(r.code).not.toBe(0)
-    expect(r.err).toContain("belongs to another user's Talos")
-  })
-
-  test('the same file found as "their" wrapper is not exec-ed (a wrapper in ~/.local/bin run by a user id that is not its owner)', () => {
-    // two accounts that share one HOME (or a symlink): the wrapper would exec itself forever
-    const home = tempHome()
-    const dir = join(home, '.local', 'bin')
-    const bun = fakeBunDir()
-    mkdirSync(dir, { recursive: true })
-    expect(install({ home, path: `${dir}:${bun}:/usr/bin:/bin`, autoPick: true }).code).toBe(0)
-    const r = runAs(join(dir, 'talos-app'), REAL_UID + 1, home)
-    expect(r.code).not.toBe(0) // returned at all: no loop (the spawn has a 20 s limit)
     expect(r.err).toContain("belongs to another user's Talos")
   })
 

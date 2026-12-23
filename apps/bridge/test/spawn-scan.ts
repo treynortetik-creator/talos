@@ -28,6 +28,12 @@ const SPAWNERS = [
 /** Words that make a call a bridge or CLI spawn: the entry files, their usual constants, and the usual name of the CLI path. */
 const BRIDGE_WORD = /src[\\/](?:server|cli)\.ts|['"](?:server|cli)\.ts['"]|\b(?:BRIDGE_SERVER|BRIDGE_CLI|CLI)\b/
 
+/**
+ * A part of every name in SPAWNERS. A call found under an alias or a namespace import needs one too, in the import that names it.
+ * Text without it, or without a BRIDGE_WORD, has nothing to report, so it is not parsed: masking only blanks text, never adds any.
+ */
+const SPAWNER_WORD = /spawn|exec|fork|child_process|Bun\.\$|StdioClientTransport/
+
 /** Calls that create a throw-away folder for the test. */
 const TEST_FOLDER_CREATION = /\b(?:mkdtemp(?:Sync)?|tempHome|testTempDir|makeRoot|bridgeChildEnv|ChronosBox)\s*\(/
 
@@ -348,6 +354,7 @@ export function scanSource(
   const bad: string[] = []
   let seen = 0
   if (allowed[file] !== undefined) return { bad, seen }
+  if (!BRIDGE_WORD.test(text) || !SPAWNER_WORD.test(text)) return { bad, seen }
   text = mask(text, false) // no comment or regex literal is read as code
   const decls = declarations(text)
   const alias = aliasesOf(text).map((a) => a.replaceAll('$', '\\$'))

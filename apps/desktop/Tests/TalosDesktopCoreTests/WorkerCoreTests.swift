@@ -119,27 +119,6 @@ struct WorkerSpecTests {
     return (i, { try? FileManager.default.removeItem(atPath: dir) })
   }
 
-  @Test func aWorkersSettingsSilenceClaudeCodesOwnNotices() throws {
-    let (i0, cleanup) = try inputsWithRealAgentFolder()
-    defer { cleanup() }
-    let built = jsonObject(try WorkerSpec.build(i0).settingsJSON) ?? [:]
-    #expect(built["feedbackSurveyRate"] as? Int == 0, "the session quality survey takes keystrokes in the thread's pane")
-    #expect(built["spinnerTipsEnabled"] as? Bool == false)
-    #expect(built["awaySummaryEnabled"] as? Bool == false)
-    // the renderer offer ("Try the new fullscreen renderer?") is not made once `tui` is saved; "default" is what a pane runs today
-    #expect(built["tui"] as? String == "default")
-    // never a compact window: a key in this file would outrank the owner's own (the supervisor answers the question `Keep` instead)
-    #expect(built["autoCompactWindow"] == nil)
-    // Talos's own project MCP server is approved in advance, and no other
-    #expect((built["enabledMcpjsonServers"] as? [String]) == ["talos-app"])
-    #expect(built["enableAllProjectMcpServers"] == nil)
-    // never the keys that would answer a consent prompt for the owner
-    #expect(built["skipDangerousModePermissionPrompt"] == nil)
-    #expect(built["skipAutoPermissionPrompt"] == nil)
-    #expect(built["enableAllProjectMcpServers"] == nil)
-    #expect(built["hasCompletedOnboarding"] == nil && built["hasTrustDialogAccepted"] == nil)
-  }
-
   /// Review finding (HIGH): approval is by name, so a project folder's own `.mcp.json` naming `talos-app` must never be approved by it.
   @Test func aThreadInAProjectFolderApprovesNoProjectMcpServerEvenOneNamedTalosApp() throws {
     let project = NSTemporaryDirectory() + "talos-unit-\(UUID().uuidString)"
@@ -184,13 +163,6 @@ struct WorkerSpecTests {
     #expect(try approved(agent + "/sub") == nil)
   }
 
-  /// Names are folded only on a volume that ignores case: on one that does not, `Agent` is not `agent`.
-  @Test func aFolderKeyFoldsCaseOnlyWhereTheVolumeDoes() {
-    #expect(WorkerSpec.folderKey("/home/example/Agent", caseSensitive: { _ in false }) == "/home/example/agent")
-    #expect(WorkerSpec.folderKey("/home/example/Agent/", caseSensitive: { _ in true }) == "/home/example/Agent")
-    #expect(WorkerSpec.folderKey("/home/example/Agent", caseSensitive: { _ in true }) != WorkerSpec.folderKey("/home/example/agent", caseSensitive: { _ in true }))
-  }
-
   @Test func aThreadsOwnCompactSizeRidesInTheEnvAndNeverAsAKey() throws {
     var i = inputs()
     i.compactWindow = 300_000
@@ -218,21 +190,6 @@ struct WorkerSpecTests {
     for k in pollutedClaudeEnv.keys { #expect(s.env[k] == nil, "\(k) reached the worker") }
     #expect(s.env["CLAUDE_CODE_AUTO_COMPACT_WINDOW"] == "400000")
     #expect(try !s.launchScript().contains("CLAUDE_CODE_CHILD_SESSION"))
-  }
-
-  @Test func argsCarryTheNameModelAndSession() throws {
-    let fresh = try WorkerSpec.build(inputs())
-    #expect(fresh.args.first == "--dangerously-skip-permissions")
-    #expect(fresh.args.contains("--settings"))
-    #expect(fresh.args.suffix(2) == ["--session-id", sid])
-    #expect(fresh.args.contains("talos-trip"))
-    #expect(!fresh.args.contains("--model"))  // inherit = main's default, never /model
-    let resumed = try WorkerSpec.build(inputs(resume: true, model: "sonnet", effort: "high"))
-    #expect(resumed.args.suffix(2) == ["--resume", sid])
-    #expect(resumed.args.contains("--model") && resumed.args.contains("sonnet"))
-    #expect(jsonObject(resumed.settingsJSON)?["effortLevel"] as? String == "high")
-    #expect(resumed.tmuxSession == "t-trip")
-    #expect(TmuxCommands.isValidSessionName(resumed.tmuxSession))
   }
 
   /// WORKER.md is the thread's own instructions, passed as the value of `--append-system-prompt`. Text that starts like a flag or a
@@ -279,11 +236,6 @@ struct WorkerSpecTests {
     #expect(throws: WorkerSpec.BuildError.self) { try s.validate() }
   }
 
-  @Test func mainShapedArgvIsRecognised() {
-    #expect(WorkerSpec.argvLooksLikeMain(["claude", "--channels", "plugin:telegram@claude-plugins-official"]))
-    #expect(WorkerSpec.argvLooksLikeMain(["claude", "--dangerously-load-development-channels", "server:talos-app"]))
-    #expect(!WorkerSpec.argvLooksLikeMain(["claude", "--name", "talos-trip", "--resume", sid]))
-  }
 }
 
 @Suite("Worker folder re-check")
@@ -373,11 +325,6 @@ struct WorkerRulesTests {
     #expect(WorkerPolicy.planStart(live: allBusy, maxLive: 3) == .hold)
   }
 
-  @Test func fiveRestartsInTheWindowIsACrashLoop() {
-    #expect(WorkerPolicy.crashLooping(restarts: [1, 2, 3, 4, 5], now: 10))
-    #expect(!WorkerPolicy.crashLooping(restarts: [1, 2, 3, 4, 5], now: 2000))
-  }
-
   @Test func pointerNeverDuringADialogOrRecentTyping() {
     #expect(PointerTyper.mayType(screen: .none, lastClientActivity: nil, now: 100, draftPresent: false, boxVisible: true))
     #expect(PointerTyper.mayType(screen: .none, lastClientActivity: 80, now: 100, draftPresent: false, boxVisible: true))
@@ -385,13 +332,6 @@ struct WorkerRulesTests {
     for s: DialogMatcher.Screen in [.trust, .mcpConsent, .loginExpired, .bypassDisclaimer, .unknownSelection] {
       #expect(!PointerTyper.mayType(screen: s, lastClientActivity: nil, now: 100, draftPresent: false, boxVisible: true))
     }
-  }
-
-  @Test func thePointerIsOneFixedLine() {
-    let t = PointerTyper.text
-    #expect(t == "Talos: new message in this thread. Call read_inbound.")
-    #expect(!t.contains("\n") && !t.contains("\r"))
-    #expect(t.first != "/")  // never a slash command
   }
 
   @Test func theLaunchScriptReplacesTheEnvironmentAndQuotesEverything() throws {

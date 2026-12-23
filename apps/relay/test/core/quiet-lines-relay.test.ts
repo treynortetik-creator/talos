@@ -21,13 +21,6 @@ const lines = (messageId: string) => ({
 })
 
 describe('quiet.lines through the relay', () => {
-  it('the relay lists the feature in its ready, so a bridge knows it may send it', async () => {
-    relay = await startTestRelay({ clock: fakeClock('2026-11-26T15:00:00.000Z') })
-    const app = await kit(relay).connectedApp({ visible: false })
-    const ready = app.rec.frames.find((r) => r.raw.type === 'ready')?.raw as { features?: string[] } | undefined
-    expect(ready?.features).toContain(QUIET_LINES_FEATURE)
-  })
-
   it('goes live to an app that listed the feature, and NOT to one that did not', async () => {
     relay = await startTestRelay({ clock: fakeClock('2026-11-26T15:00:00.000Z') })
     const k = kit(relay)

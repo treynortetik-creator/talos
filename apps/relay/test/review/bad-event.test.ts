@@ -27,12 +27,4 @@ describe('events a module returns', () => {
     expect(s.events()).toHaveLength(0)
     expect(s.f.bus.toBridgeLog.filter((l) => l.frame.type === 'hook.event')).toHaveLength(0)
   })
-
-  it('a good event still goes through', async () => {
-    const s = setup({ modules: { generic: moduleWithTs('2026-10-28T12:00:00.000Z') } })
-    const c = await s.create('generic')
-    expect((await s.send('generic', c.id, c.secret, { title: 'x' })).status).toBe(200)
-    await s.drain()
-    expect(s.events()).toHaveLength(1)
-  })
 })

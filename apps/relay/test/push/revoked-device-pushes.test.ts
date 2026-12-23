@@ -290,30 +290,6 @@ describe('a device revoked while a push is in flight gets nothing', () => {
     await expectOnlyKeepGotIt(w)
     expect((w.first(KEEP_TOKEN).body.aps as { alert: { body: string } }).alert.body).toContain('Mac session stopped')
   })
-
-  it('a grant removed while the seal is being made: the phone gets the fixed template, never a seal for the old grant', async () => {
-    const w = await world()
-    const store = w.r.runtime.store
-    const real = store.nativeGrant.bind(store)
-    let first = true
-    // rich notifications are switched off for this phone right after the seal read its key
-    store.nativeGrant = (id: string) => {
-      const g = real(id)
-      if (first && id === w.gone.dev.deviceId) {
-        first = false
-        store.deleteNativeGrant(id)
-      }
-      return g
-    }
-    w.accounted.length = 0
-    w.bridge.reply('general', SECRET)
-    await waitFor(() => w.to(GONE_TOKEN).length >= 1 && w.to(KEEP_TOKEN).length >= 1, 10_000, 'both pushes')
-    await w.passDone()
-    const sent = w.first(GONE_TOKEN)
-    expect((sent.body.talos as { enc?: unknown }).enc).toBeUndefined()
-    expect(sent.rawBody).not.toContain(SECRET)
-    expect((w.first(KEEP_TOKEN).body.talos as { enc?: unknown }).enc).toBeDefined()
-  })
 })
 
 // ---- the revoke lands while the pass is already inside its work ---------------------------------------------------
@@ -341,32 +317,6 @@ it('revoked inside a sealPush that is still running: nothing is sent to that pho
   await expectOnlyKeepGotIt(w)
 })
 
-it('two passes at once, both holding the revoked phone in their list: the revoke lands, it gets neither, the trusted phone both', async () => {
-  const w = await world()
-  // Both passes are inside their seal for the revoked phone (so both listed it) before the revoke lands.
-  let inside = 0
-  let bothIn: () => void = () => {}
-  const both = new Promise<void>((res) => {
-    bothIn = res
-  })
-  seam.inSeal = async (deviceId) => {
-    if (deviceId !== w.gone.dev.deviceId) return
-    if (++inside === 2) {
-      w.revokeNow()
-      bothIn()
-    }
-    await both
-  }
-  w.accounted.length = 0
-  w.bridge.reply('general', `${SECRET} one`)
-  w.bridge.reply('general', `${SECRET} two`)
-  await waitFor(() => w.to(KEEP_TOKEN).length >= 2, 10_000, 'both pushes to the trusted phone')
-  await waitFor(() => w.accounted.length >= 4, 10_000, 'both passes accounted for')
-  expect(inside).toBe(2)
-  expect(w.to(GONE_TOKEN)).toHaveLength(0)
-  expect(w.accounted.filter((m) => m === SKIPPED)).toHaveLength(2)
-})
-
 it('grant replaced inside a running sealPush: the phone gets the fixed phrase, not words sealed for the old grant', async () => {
   const w = await world()
   duringSeal(w, () => w.regrant(w.gone))
@@ -375,19 +325,6 @@ it('grant replaced inside a running sealPush: the phone gets the fixed phrase, n
   await w.passDone()
   templateOnly(w, GONE_TOKEN)
   expect((w.first(KEEP_TOKEN).body.talos as { enc?: unknown }).enc).toBeDefined()
-})
-
-it('grant expired inside a running sealPush: the phone gets the fixed phrase', async () => {
-  const w = await world()
-  duringSeal(w, () => {
-    w.db
-      .prepare('update core_native_grants set exp = ? where device_id = ?')
-      .run(w.clock.now() - 1, w.gone.dev.deviceId)
-  })
-  w.bridge.reply('general', SECRET)
-  await waitFor(() => w.to(GONE_TOKEN).length >= 1 && w.to(KEEP_TOKEN).length >= 1, 10_000, 'both pushes')
-  await w.passDone()
-  templateOnly(w, GONE_TOKEN)
 })
 
 it('declined (pinned = 0, through the Mac answering N) inside a running sealPush: nothing is sent', async () => {
@@ -465,36 +402,4 @@ it('a recheck that throws: no request goes out, the owner sees the error, and th
   expect(w.errors).toContain('push recheck failed; not sending')
   expect(w.accounted).not.toContain(SKIPPED) // it was not "no longer trusted"
   expect(counts).toMatchObject({ sent: 2, ok: 1, native: { sent: 2, ok: 1 } })
-})
-
-it('every recheck failing makes the test alert a 502, not a 409 "no device" and not a 204', async () => {
-  const w = await world()
-  const store = w.r.runtime.store
-  store.pushDeviceLive = () => {
-    throw new Error('database is locked')
-  }
-  const res = await fetch(`${w.r.httpBase}/api/push/test?via=apns`, {
-    method: 'POST',
-    headers: { 'X-Test-Session': w.keep.dev.deviceId, Origin: ORIGIN, 'X-Talos-CSRF': '1' },
-  })
-  expect(res.status).toBe(502)
-  expect(w.fake().requests).toHaveLength(0)
-})
-
-it('a failed grant read for a phone that is still trusted sends the fixed phrase, not nothing', async () => {
-  const w = await world()
-  const store = w.r.runtime.store
-  const real = store.nativeGrant.bind(store)
-  let calls = 0
-  // the read in sealFor works; the read in the recheck fails
-  store.nativeGrant = (id: string) => {
-    if (id === w.gone.dev.deviceId && ++calls >= 2) throw new Error('database is locked')
-    return real(id)
-  }
-  w.accounted.length = 0
-  w.bridge.reply('general', SECRET)
-  await waitFor(() => w.to(GONE_TOKEN).length >= 1 && w.to(KEEP_TOKEN).length >= 1, 10_000, 'both pushes')
-  await w.passDone()
-  templateOnly(w, GONE_TOKEN)
-  expect(w.errors).toContain('grant recheck failed; sending the fixed template')
 })

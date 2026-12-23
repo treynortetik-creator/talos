@@ -7,7 +7,10 @@ import TalosDesktopCore
 /// screen shows the code and the four words itself, so the separate sign-in window never opens and the code goes nowhere but its QR).
 enum PairingPurpose: Equatable {
   case thisMac, phone
+  /// The label the code is made with.
   var deviceName: String { self == .phone ? "Phone" : SignInHelp.label }
+  /// The only name the program's question may carry. nil: any, because a phone names itself (passkeys.ts deviceName), not by our label.
+  var askedName: String? { self == .phone ? nil : SignInHelp.label }
 }
 
 /// What the sign-in window says right now.
@@ -40,9 +43,23 @@ final class PairingController: NSObject, ObservableObject, NSWindowDelegate, Loc
   @Published private(set) var phase: PairingPhase = .idle
   /// The one-use link the phone opens (the setup's QR), once the program printed it. nil for this Mac's own sign-in.
   @Published private(set) var link: String?
+  /// When a phone's code stops working, and the words for how long that is ("Expires in 9m 30s"). nil and empty with no code up.
+  @Published private(set) var expiresAt: Date?
+  @Published private(set) var expiryLabel = ""
+  /// A phone's code that ran out unused is replaced by itself this many times (about an hour), then the owner has to ask for one.
+  static let maxRenewals = 5
+  private var renewals = 0
+  /// How long past its time a code's program may take to end by itself (it asks about a phone that came at the last moment) before a new
+  /// code replaces it anyway. Tests shorten it.
+  var renewGrace: TimeInterval = 10
+  /// A code ran out and the next one is on its way: the old program is ending.
+  private(set) var renewing = false
+  private var expiryWatch: Task<Void, Never>?
   private(set) var purpose: PairingPurpose = .thisMac
   /// How the enroll program ended once the owner had said yes (0: it registered the device). nil until then.
   @Published private(set) var confirmedExit: Int32?
+  /// This run ended because the device was paired before and signed in again: no words were asked, and nothing waits for an answer.
+  private(set) var signedInAgain = false
   /// Whether Confirm does anything yet (the program counts a too-quick answer as a no).
   @Published private(set) var confirmEnabled = false
   /// Tests: the clock, how long the owner has to answer, and a place to write instead of the pty.
@@ -86,11 +103,13 @@ final class PairingController: NSObject, ObservableObject, NSWindowDelegate, Loc
 
   func start(config: DesktopConfig, web: WebController, purpose: PairingPurpose = .thisMac, ownWindow: Bool = false) {
     // A sign-in is already open: bring its window forward, never a second enroll.
-    guard !starting, !isRunning else { frontPanel(); return }
+    guard !starting, !isRunning, !renewing else { frontPanel(); return }
     phoneWindow = purpose == .phone && ownWindow
     // the purpose first: whoever listens for this run's phases reads it, so a failure said below is never taken for another run's
     self.purpose = purpose
     link = nil
+    expiresAt = nil
+    renewals = 0
     guard let relay = web.relay else {
       if purpose == .phone { phase = .failed(OnboardingCopy.pairFailed) }
       return
@@ -108,6 +127,7 @@ final class PairingController: NSObject, ObservableObject, NSWindowDelegate, Loc
     }
     starting = true
     confirmedExit = nil
+    signedInAgain = false
     phase = .starting
     confirmEnabled = false
     if purpose == .thisMac { web.show() }  // the page must be up to receive the code
@@ -128,11 +148,11 @@ final class PairingController: NSObject, ObservableObject, NSWindowDelegate, Loc
     }
   }
 
-  private func launch(_ r: TalosAppCLI.Resolved, relay: RelayOrigin) {
+  private func launch(_ r: TalosAppCLI.Resolved, relay: RelayOrigin, bringForward: Bool = true) {
     launched = r.command
     launchedEnv = r.env
     exitWatch?.cancel()
-    var fresh = PairingSession(relay: relay, deviceName: purpose.deviceName)
+    var fresh = PairingSession(relay: relay, deviceName: purpose.askedName)
     fresh.readDelay = readDelay
     fresh.pinWait = pinWait
     session = fresh
@@ -146,7 +166,7 @@ final class PairingController: NSObject, ObservableObject, NSWindowDelegate, Loc
     container = nil
     TerminalWindowController.shared.setPairingTab(nil)
     phase = .starting
-    frontPanel()
+    if bringForward { frontPanel() }
     let env = r.env.keys.sorted().map { "\($0)=\(r.env[$0] ?? "")" }
     term.startProcess(
       executable: r.command[0], args: Array(r.command.dropFirst()) + ["enroll", "--label", purpose.deviceName, "--no-qr"], environment: env)
@@ -154,10 +174,20 @@ final class PairingController: NSObject, ObservableObject, NSWindowDelegate, Loc
 
   private func screenChanged() {
     guard let term = terminal, var s = session else { return }
-    // Rows the terminal wrapped are joined back, so a long relay address is still one link.
-    let rows = term.terminalStateSnapshot().visibleRows.map { (text: $0.text, wrapped: $0.isWrapped) }
-    ingest(screen: ScreenText.join(rows), session: &s)
+    ingest(screen: Self.screenText(term), session: &s)
     session = s
+  }
+
+  /// Rows the terminal wrapped are joined back, so a long relay address is still one link.
+  private static func screenText(_ term: LocalProcessTerminalView) -> String {
+    ScreenText.join(term.terminalStateSnapshot().visibleRows.map { (text: $0.text, wrapped: $0.isWrapped) })
+  }
+
+  private func markSignedInAgain() {
+    guard !signedInAgain else { return }
+    signedInAgain = true
+    pinTimer?.cancel()
+    phase = .done("This device was already paired. It signed in again, so there is nothing to confirm.")
   }
 
   /// Tests hand a screen in directly.
@@ -179,6 +209,7 @@ final class PairingController: NSObject, ObservableObject, NSWindowDelegate, Loc
       return
     }
     guard s.answered == nil else { return }
+    if purpose == .phone, phase == .waiting { showPhoneCode(s) }
     if let words = s.words(now: now()) {
       if phase != .confirm(words) {
         phase = .confirm(words)
@@ -189,8 +220,61 @@ final class PairingController: NSObject, ObservableObject, NSWindowDelegate, Loc
     } else {
       confirmEnabled = false
       if case .confirm = phase { phase = .waiting }  // withdrawn, or only part of the question is left
+      if s.pin == .signedInAgain { markSignedInAgain() }
       if s.pin == .withdrawn { phase = .failed("That sign-in question was withdrawn (another device used the code, or it timed out). Nothing was signed in. Try again.") }
     }
+  }
+
+  /// Keeps the QR's link and its time up to date: the part the Talos phone app needs, and the time, are printed just after the link.
+  private func showPhoneCode(_ s: PairingSession) {
+    if let l = s.link, l != link { link = l }
+    guard let at = s.expiresAt, at != expiresAt else { return }
+    expiresAt = at
+    expiryLabel = PairingExpiry.label(until: at, now: now())
+    expiryWatch?.cancel()
+    expiryWatch = Task { @MainActor [weak self] in
+      while !Task.isCancelled, let self, self.isRunning, let at = self.expiresAt {
+        self.screenChanged()  // a question printed a moment ago counts
+        if self.renewIfExpired(programEnded: false) { return }
+        self.expiryLabel = PairingExpiry.label(until: at, now: self.now())
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+      }
+    }
+  }
+
+  /// A phone's code that ran out with nobody on it (the program never asked about any device) is replaced by a fresh one in the same window,
+  /// without bringing it forward. The program ends by itself at that time; one that does not is ended after `renewGrace`. Only the new
+  /// code's four words can be answered. Returns whether it ran out.
+  private func renewIfExpired(programEnded: Bool) -> Bool {
+    guard purpose == .phone, phase == .waiting, let at = expiresAt, now() >= at.addingTimeInterval(programEnded ? 0 : renewGrace),
+      let s = session, s.answered == nil, !s.asked
+    else { return false }
+    let decision = PairingBlock.decide(agentState?())
+    guard decision == .proceed, renewals < Self.maxRenewals, let launched, let relay = web?.relay else {
+      link = nil
+      expiresAt = nil
+      phase = decision == .proceed
+        ? .failed("The code ran out and nothing was connected. Make a new code when you have your phone with you.") : .blocked(decision)
+      endChild()
+      return true
+    }
+    renewals += 1
+    renewing = true  // before `expiresAt`: whoever listens reads it to know a new code is coming
+    session = nil
+    link = nil
+    expiresAt = nil
+    phase = .starting
+    endChild()
+    let again = TalosAppCLI.Resolved(command: launched, env: launchedEnv)
+    restarting = Task { @MainActor [weak self] in
+      guard let self else { return }
+      await self.oldChildEnded()
+      guard !Task.isCancelled else { return }
+      self.restarting = nil
+      self.renewing = false
+      self.launch(again, relay: relay, bringForward: false)
+    }
+    return true
   }
 
   /// Enables Confirm after the read delay, and ends the offer when the program would have withdrawn the question.
@@ -328,6 +412,7 @@ final class PairingController: NSObject, ObservableObject, NSWindowDelegate, Loc
     if isRunning, session?.answered == true { return frontPanel() }
     restarting?.cancel()
     restarting = nil
+    renewing = false
     onRestart?()
     if isRunning {
       cancellingForRestart = true
@@ -336,19 +421,23 @@ final class PairingController: NSObject, ObservableObject, NSWindowDelegate, Loc
     }
     restarting = Task { @MainActor [weak self] in
       guard let self else { return }
-      var waited: TimeInterval = 0
-      while self.isRunning, waited < self.endWait, !Task.isCancelled {
-        try? await Task.sleep(nanoseconds: 100_000_000)
-        waited += 0.1
-      }
-      if self.isRunning {
-        self.killChild()
-        for _ in 0..<20 where self.isRunning { try? await Task.sleep(nanoseconds: 100_000_000) }
-      }
+      await self.oldChildEnded()
       guard !Task.isCancelled else { return }
       self.restarting = nil
       self.start(config: config, web: web, purpose: purpose, ownWindow: ownWindow)
     }
+  }
+
+  /// Waits for the old run's program to end, and ends it by force after `endWait`.
+  private func oldChildEnded() async {
+    var waited: TimeInterval = 0
+    while isRunning, waited < endWait, !Task.isCancelled {
+      try? await Task.sleep(nanoseconds: 100_000_000)
+      waited += 0.1
+    }
+    guard isRunning else { return }
+    killChild()
+    for _ in 0..<20 where isRunning { try? await Task.sleep(nanoseconds: 100_000_000) }
   }
 
   /// "Make a new code" after a mismatch or a failure: a fresh enroll (a new one-use code); the old child is already gone.
@@ -366,9 +455,10 @@ final class PairingController: NSObject, ObservableObject, NSWindowDelegate, Loc
   /// Ends our own enroll child (`n` first when a question is open, then SIGTERM via LocalProcess) and removes tab 2 and the
   /// sign-in window. Nothing else is touched.
   @objc func cancel() {
-    // a Start again still waiting for the old child never launches after this
+    // a Start again, or a new code after one ran out, still waiting for the old child never launches after this
     restarting?.cancel()
     restarting = nil
+    renewing = false
     // After the owner confirmed, nothing ends the child: it has the answer to write. The window just goes away; `exitWatch` ends a stuck one.
     if session?.answered == true, isRunning {
       panel?.orderOut(nil)
@@ -386,6 +476,7 @@ final class PairingController: NSObject, ObservableObject, NSWindowDelegate, Loc
     TerminalWindowController.shared.setPairingTab(nil)
     phase = .idle
     link = nil
+    expiresAt = nil
     confirmEnabled = false
     panel?.close()
     panel = nil
@@ -393,6 +484,7 @@ final class PairingController: NSObject, ObservableObject, NSWindowDelegate, Loc
 
   /// Close, and the title-bar X: before the owner confirmed it is a decline (`n`, end the child); after, it only hides the window.
   func closeWindow() {
+    if renewing { return cancel() }  // the old program may be gone already, and the new code must not appear after a close
     if isRunning, session?.answered != true { return cancel() }
     if isRunning { panel?.orderOut(nil); return }
     panel?.close()
@@ -402,6 +494,7 @@ final class PairingController: NSObject, ObservableObject, NSWindowDelegate, Loc
 
   private func endChild() {
     pinTimer?.cancel()
+    expiryWatch?.cancel()
     if isRunning { terminal?.terminate() }
   }
 
@@ -444,7 +537,14 @@ final class PairingController: NSObject, ObservableObject, NSWindowDelegate, Loc
   func processTerminated(source: TerminalView, exitCode: Int32?) {
     // Only the run on screen speaks: a cancelled run's late exit must not overwrite a new run's message, and a "two links"
     // answer is not the same as "ended before it showed a link".
-    guard source === terminal else { return }
+    guard let term = terminal, source === term else { return }
+    if renewing { return }  // the old program's end: a new code is already on its way
+    // The program prints that line and ends at once: its end can be heard before its last output was read.
+    if let s = session, s.sent, s.answered == nil, PinPrompt.read(screen: Self.screenText(term), name: s.deviceName) == .signedInAgain {
+      markSignedInAgain()
+    }
+    // The code ran out: the program ends by itself then, and that is not a failure. A new code is on its way.
+    if renewIfExpired(programEnded: true) { return }
     pinTimer?.cancel()
     confirmEnabled = false
     // The child died while the question was open (or before it was asked): nothing can be confirmed any more.

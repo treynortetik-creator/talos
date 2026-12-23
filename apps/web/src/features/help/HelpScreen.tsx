@@ -3,6 +3,7 @@
 import { useState } from 'react'
 import { useTalos } from '../../lib/client.ts'
 import { useDeviceKeymap } from '../../lib/deviceKeymap.ts'
+import { textMatches } from '../../lib/textMatches.ts'
 import { IconBack } from '../../ui/icons.tsx'
 import { Button, Input } from '../../ui/index.ts'
 import { searchBoxKeys } from '../../ui/keys.ts'
@@ -16,15 +17,14 @@ import { BUG_TEXT } from '../bugreport/text.ts'
 import { type Block, blockText, HELP_SECTIONS, type Section } from './content.ts'
 import { withDeviceShortcuts } from './deviceShortcuts.ts'
 import { AboutBuild, AskAgent } from './HelpAbout.tsx'
-import { BlockView, matches, narrowBlock } from './HelpBlocks.tsx'
+import { BlockView, narrowBlock } from './HelpBlocks.tsx'
 
 /** A search is a few words. The cap also bounds what Ask can carry into a message. */
 export const SEARCH_MAX = 200
 
 /** What a search leaves of a section: all of it when the title matches, else only the parts that match. */
-function visibleBlocks(s: Section, query: string): Block[] {
-  if (query.trim() === '' || matches(s.title, query)) return s.blocks
-  return s.blocks.flatMap((b) => narrowBlock(b, query) ?? [])
+function visibleBlocks(s: Section, matches: (text: string) => boolean): Block[] {
+  return matches(s.title) ? s.blocks : s.blocks.flatMap((b) => narrowBlock(b, matches) ?? [])
 }
 
 function jump(id: string) {
@@ -40,8 +40,16 @@ export function HelpScreen() {
   const agent = useTalos((s) => s.config?.agent.name) ?? 'Talos'
   const { keymap, overrides } = useDeviceKeymap()
   const sections = HELP_SECTIONS.map((s) => withDeviceShortcuts(s, keymap, overrides))
-  const shown = sections.map((s) => ({ s, blocks: visibleBlocks(s, query) })).filter((x) => x.blocks.length > 0)
   const searching = query.trim() !== ''
+  const find = (typos: boolean) => {
+    const matches = (text: string) => !searching || textMatches(text, query, typos)
+    return sections
+      .map((s) => ({ s, blocks: visibleBlocks(s, matches), whole: matches(s.title) }))
+      .filter((x) => x.blocks.length > 0)
+  }
+  // one slip a word is forgiven only when nothing holds the words as typed
+  const exact = find(false)
+  const shown = exact.length > 0 ? exact : find(true)
   const count = shown.reduce((n, x) => n + x.blocks.length, 0)
 
   return (
@@ -116,17 +124,13 @@ export function HelpScreen() {
             </div>
           )}
 
-          {shown.map(({ s, blocks }) => (
+          {shown.map(({ s, blocks, whole }) => (
             <section key={s.id} aria-labelledby={`help-${s.id}`} className="flex flex-col gap-3">
               <h2 id={`help-${s.id}`} tabIndex={-1} className="m-0 font-display text-xl font-semibold outline-none">
                 {s.title}
               </h2>
               {blocks.map((b) => (
-                <BlockView
-                  key={blockText(b).slice(0, 60)}
-                  block={b}
-                  searching={searching && !matches(s.title, query)}
-                />
+                <BlockView key={blockText(b).slice(0, 60)} block={b} searching={searching && !whole} />
               ))}
               {s.id === 'about' && <AboutBuild />}
               {s.id === 'report-bug' && !signedOut && (

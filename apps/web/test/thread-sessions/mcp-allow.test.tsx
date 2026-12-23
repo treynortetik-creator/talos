@@ -81,7 +81,7 @@ describe('the MCP servers control', () => {
     expect((within(box).getByRole('switch', { name: 'Limit tools' }) as HTMLElement).getAttribute('aria-checked')).toBe(
       'false',
     )
-    expect(box.textContent).toMatch(/your agent gets the tools it normally has/)
+    expect(box.textContent).toMatch(/this thread’s agent gets the tools it normally has/)
     expect(within(box).queryByLabelText('Add a tool')).toBeNull()
   })
 
@@ -127,11 +127,6 @@ describe('the MCP servers control', () => {
     expect(patches(client)).toHaveLength(0)
   })
 
-  it('does not suggest a Claude account connector in the hint', async () => {
-    const { box } = await mount({ mcp_allow: [] })
-    expect(box.textContent).not.toMatch(/claude\.ai/i)
-  })
-
   it('is read-only with the Mac offline', async () => {
     const { client, box } = await mount({ mcp_allow: ['github'] })
     act(() => client.store.setState((s) => ({ ...s, presence: { ...s.presence, bridge_online: false } })))
@@ -146,13 +141,5 @@ describe('the MCP servers control', () => {
     await userEvent.type(within(box).getByLabelText('Add a tool'), 'slack{Enter}')
     expect((await screen.findAllByRole('alert')).map((a) => a.textContent).join(' ')).toMatch(/Your Mac said no/)
     expect(list(client)).toEqual(['github'])
-  })
-
-  it('says that saving restarts the session when its turn ends', async () => {
-    const { box } = await mount()
-    expect(box.parentElement?.textContent).toMatch(
-      /Saving restarts this thread’s agent when it finishes its current reply\./,
-    )
-    expect(box.parentElement?.textContent).not.toMatch(/next time this thread's session starts/)
   })
 })

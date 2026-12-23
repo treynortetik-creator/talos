@@ -81,7 +81,13 @@ the web UI yet. Start them by hand, from the Chronos README ("Installed with `--
 `CHRONOS_CONFIG=~/.config/chronos/config.json bash <chronos>/bin/chronos-tick.sh`), the UI with the matching
 `io.github.chronos.ui.plist` or `CHRONOS_CONFIG=~/.config/chronos/config.json python3 <chronos>/ui/server.py`,
 then open <http://127.0.0.1:4747/>. When Chronos's installer runs with `--no-load`, the Talos installer prints the exact
-lines with your paths. `--no-load` does nothing when a Chronos config already exists, unless you add `--reinstall-chronos`.
+lines with your paths. `--no-load` does nothing when a Chronos config already exists, unless its timer file is missing on this Mac (below) or you add `--reinstall-chronos`.
+
+**A Mac set up from a copy of your folders.** The copy brings Chronos's config and jobs, not its launchd timer. Run `./install.sh`: it
+puts the timer back and leaves your jobs, and which are on, as they were. If your agent folder was not in the copy, the new one gets the Talos
+jobs that are missing; the run names each job it added and says if it is on. It never puts back a timer you took out with
+`apps/chronos/uninstall.sh` or turned off in launchd, and adds none when your own launchd file or crontab line runs the scheduler; it says so, and
+`./install.sh --reinstall-chronos` brings Talos's timer back.
 
 ## What it looks like day to day
 
@@ -308,7 +314,8 @@ WARNING at the top of the session so the agent tells you in the thread.
   `wiki/_privacy-and-sharing.md`, `wiki/examples/`; one you had edited is kept as `<file>.bak-update-<version>`), makes the hook list in
   `.claude/settings.json` match the new release (entries you added or edited are kept and reported), runs the pending migrations, checks
   that the agent folder loads the new release, and asks the Mac app to restart the agent. If the check fails, or anything fails after the swap,
-  it rolls back to the release you had and `settings.json` is back byte for byte. Nothing in `memory/`, `wiki/` (other than the files named
+  it rolls back to the release you had, `settings.json` is back byte for byte, and a Talos file you had edited is your version again (from the
+  backup that same update made, never an older one). Any file that is not as it was is named at the end. Nothing in `memory/`, `wiki/` (other than the files named
   above), `.learnings/`, `CLAUDE.md` or `custom/` is written, and a migration that deletes a file there (even while a session is running) fails
   the update. A migration that fails half way has its own `down` run too, so `down` must tolerate an `up` that stopped anywhere. The newest
   three releases are kept. If two agent folders share the release, `talos update --agent B` after A's update brings B up to date (its files,
@@ -334,11 +341,16 @@ WARNING at the top of the session so the agent tells you in the thread.
   newer release than the target does NOT swap `current` (that would strand the other): it undoes A's own migrations, hook list and Talos files,
   prints "Agent B is on <v> ... roll back B too", and only the last agent's rollback swaps `current`. Run it for each agent in turn, any order.
   `talos update --agent B` brings a lagging agent forward. An agent the app has never saved a setup for is not seen.
+- **After the Mac app updated itself,** every agent folder it knows (the one it starts, and any it has saved a setup for) that runs this kit is
+  brought up to the new release the same way: its Talos files, hook list, migrations and `.talos-version`. A Talos file you had edited is kept as
+  `<file>.bak-update-<version>`. The agent is not restarted again for it: a session that is already running reads the changes when it next starts.
+  A folder that could not follow keeps its hook list, migrations and version; the app's `auto-update/apply.log` names it with the
+  `talos update --agent <folder>` to run.
 - `trusted_signers` is used only when it is a plain file, mode 600, yours, and every line is exactly what `trust-key` writes; the first session
   after it changes tells the agent to pass a one-line notice (with the fingerprints) to you.
 - Limits: there is no stop-only request for the Mac app, so the agent is stopped and started by one restart request after the new release
   passed its check, and a session that was already running meanwhile has the new scripts under old registrations until it restarts. A relay
-  that does not match a release's `min_relay` only prints a line to press Update in Railway. `scripts/test-update.sh` proves all of the above.
+  that does not match a release's `min_relay` only prints a line to press Update in Railway. `scripts/test-update.sh` and `scripts/test-update-undo.sh` prove all of the above.
 
 ## Optional extras
 
@@ -658,7 +670,7 @@ that crashed blocked the run):
 
 | Job | What it may do |
 |---|---|
-| `talos-morning-brief` | read and search inside the agent folder; edit and create files only under `memory/briefs/` and `wiki/`; run exactly `refresh-index.sh`, `brief-notes.py` (the wiki notes it may read: confidential and archived ones are left out), `wiki-lint.py wiki --extra-dir memory --hide-private` and `date` |
+| `talos-morning-brief` | read and search inside the agent folder; edit and create files only under `memory/briefs/` and `wiki/`; run exactly `refresh-index.sh`, `brief-notes.py` (the wiki notes it may read: confidential and archived ones are left out; a list too long to print goes to `.index/brief-notes.txt`), `wiki-lint.py wiki --extra-dir memory --hide-private` and `date` |
 | `talos-state-sweep` | read and search inside the agent folder; **no write tool**; run exactly `state-sweep.py` and `date` |
 | `talos-dream-cycle` | read and search inside the agent folder; edit and create files only under `memory/dream/` (never `wiki/`: the apply script, not the model, adds at most 15 `## Related` links); run exactly `date` and the five `scripts/dream/*.py` steps with no arguments |
 | `talos-memory-index`, `talos-watch-*` | plain command jobs: each runs one fixed script, no Claude, nothing to restrict (the check-ins send one short message through your own notify command, and only when a bar is crossed) |
@@ -796,7 +808,7 @@ launchd agent, and never run `claude`. Run the suite after changing anything in 
 you own (memory, wiki, your edited config, `.env`, settings), proves it, takes a backup first, and can roll
 back. [`UNINSTALL.md`](UNINSTALL.md) lists what to remove, in order. `./uninstall.sh` removes the jobs, the
 delivery wrappers and the other files the kit wrote in `~/.config/talos` (it keeps and lists anything else there, including
-the Talos app's data unless you pass `--purge-app`), and deletes nothing in your agent folder; its one edit there is removing the
+the Talos app's data unless you pass `--purge-app`, which also stops the app's login jobs), and deletes nothing in your agent folder; its one edit there is removing the
 Chronos hook entry from `.claude/settings.json`.
 
 ## FAQ

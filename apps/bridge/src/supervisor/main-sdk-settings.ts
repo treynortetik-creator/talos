@@ -14,6 +14,46 @@ export type MainModel = {
   /** The model the CLI reported when this session started (it can differ from the saved flag, which may be unset). */
   started?: () => string | undefined
   setModel: (model: string | undefined) => void
+  /** The effort now set and saved; undefined for automatic. */
+  setEffort: (level: string | undefined) => void
+}
+
+/** The model and effort Main runs with now. The host keeps one; `changed` writes it where the app reads it (the live file). */
+export class MainInUse implements MainModel {
+  private flag: string | undefined
+  /** Dropped when `/model default` hands the choice back. */
+  private reported: string | undefined
+  private effort: string | undefined
+  constructor(
+    readonly current: MainModel['current'],
+    private readonly changed: () => void,
+  ) {}
+  /** A session starts with these arguments. */
+  start(args: readonly string[]): void {
+    this.flag = lastFlagValue(args, '--model')
+    this.effort = lastFlagValue(args, '--effort')
+    this.reported = undefined
+  }
+  /** The model an init message names; anything but text is no name. */
+  init(model: unknown): void {
+    this.reported = typeof model === 'string' && model ? model : undefined
+    this.changed()
+  }
+  model = () => this.flag
+  started = () => this.reported
+  setModel = (model: string | undefined) => {
+    this.flag = model
+    if (model === undefined) this.reported = undefined
+    this.changed()
+  }
+  setEffort = (level: string | undefined) => {
+    this.effort = level
+    this.changed()
+  }
+  /** What the live file says of them; no effort when none is set (automatic). */
+  live(): { model: string; effort?: string } {
+    return { model: this.flag ?? this.reported ?? 'default', ...(this.effort ? { effort: this.effort } : {}) }
+  }
 }
 
 export function mainSettings(
@@ -66,6 +106,7 @@ export function mainSettings(
         await active.applyFlagSettings({ effortLevel: was ?? null }).catch(() => {})
         throw err
       }
+      host.setEffort(level ?? undefined)
     },
   }
 }

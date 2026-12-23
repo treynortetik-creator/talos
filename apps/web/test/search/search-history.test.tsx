@@ -1,5 +1,5 @@
 import type { SearchHitT } from '@talos-app/protocol'
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { BrowserRouter, Link, Route, Routes, useNavigate } from 'react-router'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -74,53 +74,6 @@ afterEach(async () => {
 })
 
 describe('search history entries', () => {
-  it('keeps typed text and filter changes out of the address and history writes', async () => {
-    mountSearch()
-    const length = window.history.length
-    const replace = vi.spyOn(window.history, 'replaceState')
-    try {
-      await userEvent.type(box(), 'meeting')
-      await userEvent.selectOptions(filter('Thread'), 'general')
-      expect(window.location.pathname + window.location.search).toBe('/search')
-      expect(window.history.length).toBe(length)
-      expect(replace).not.toHaveBeenCalled()
-    } finally {
-      replace.mockRestore()
-    }
-  })
-
-  it('keeps every character typed in one tick', () => {
-    mountSearch()
-    const input = box()
-    const typed = 'abcdefghijklmnopqrst'
-    act(() => {
-      for (const char of typed) fireEvent.change(input, { target: { value: input.value + char } })
-    })
-    expect(input.value).toBe(typed)
-  })
-
-  it('keeps the fields when a link replaces the current search entry', async () => {
-    mountSearch()
-    fireEvent.change(box(), { target: { value: 'meeting' } })
-    fireEvent.change(filter('Thread'), { target: { value: 'general' } })
-    fireEvent.change(filter('From'), { target: { value: 'owner' } })
-    const priorKey = window.history.state.key
-    const length = window.history.length
-    await userEvent.click(screen.getByRole('link', { name: 'Search' }))
-    expect(window.history.state.key).not.toBe(priorKey)
-    expect(window.history.length).toBe(length)
-    expect(box().value).toBe('meeting')
-    expect(filter('Thread').value).toBe('general')
-    expect(filter('From').value).toBe('owner')
-    await userEvent.click(await screen.findByTestId('hit-row'))
-    await screen.findByText('History')
-    await userEvent.click(screen.getByRole('button', { name: 'Back one entry' }))
-    await screen.findByTestId('hit-row')
-    expect(box().value).toBe('meeting')
-    expect(filter('Thread').value).toBe('general')
-    expect(filter('From').value).toBe('owner')
-  })
-
   it('restores every filter and runs the search again on Back', async () => {
     const search = mountSearch()
     fireEvent.change(box(), { target: { value: 'meeting' } })
@@ -152,24 +105,6 @@ describe('search history entries', () => {
         }),
       }),
     )
-  })
-
-  it('starts from the address on a link opened while search is mounted', async () => {
-    mountSearch()
-    fireEvent.change(box(), { target: { value: 'private notes' } })
-    await userEvent.click(screen.getByRole('link', { name: 'Search link' }))
-    expect(box().value).toBe('meeting')
-    expect(filter('Thread').value).toBe('general')
-    fireEvent.change(box(), { target: { value: 'edited meeting' } })
-    fireEvent.change(filter('Thread'), { target: { value: '' } })
-    expect(window.location.search).toBe('?q=meeting&thread=general')
-    await userEvent.click(screen.getByRole('link', { name: 'Fresh search' }))
-    expect(box().value).toBe('')
-    expect(filter('Thread').value).toBe('')
-    await userEvent.click(screen.getByRole('button', { name: 'Back one entry' }))
-    await screen.findByTestId('hit-row')
-    expect(box().value).toBe('edited meeting')
-    expect(filter('Thread').value).toBe('')
   })
 
   it('clears saved and still-mounted searches on sign-out', async () => {

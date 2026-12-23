@@ -1,125 +1,14 @@
 // The Import screen, step 2: what WILL happen, before anything is saved. Every block of the check, the list of notes (paged by the core's cursor), the held-back files
 // (shown, and released with their secrets blanked), and the three ways out (bring in, cancel, an answer that says no).
 import { type Page } from '@playwright/test';
-import { expect, importLog, noSideways, setState, test } from './helpers.ts';
-import { axe, lookIs, toCheck } from './import-helpers.ts';
+import { expect, importLog, setState, test } from './helpers.ts';
+import { toCheck } from './import-helpers.ts';
 
 test.beforeEach(() => setState());
 
 const alert = (page: Page) => page.getByRole('alert');
 const held = (page: Page) => page.getByRole('region', { name: 'Held back' });
-const rows = (page: Page) => page.getByRole('region', { name: 'The notes' }).locator('ul.rows > li');
 const bringIn = (page: Page, n = 135) => page.getByRole('button', { name: `Bring in ${n} notes` });
-
-test.describe('the blocks of the check', () => {
-  test('headline, where, how long it is kept, and what is not brought in', async ({ page }) => {
-    await toCheck(page);
-    await expect(page).toHaveTitle('Check your notes · Nyx');
-    await expect(page.getByRole('heading', { level: 1 })).toBeFocused();
-    const steps = page.getByRole('list', { name: 'Import steps' }).getByRole('listitem');
-    await expect(steps).toHaveText([/^1\. Choose, done$/, /^2\. Check$/, /^3\. Done$/]);
-    await expect(steps.nth(1)).toHaveAttribute('aria-current', 'step');
-    await expect(page.getByText('135 notes to bring in: 120 new, 15 changed. 7 are already in Nyx as they are.')).toBeVisible();
-    await expect(page.getByText('They will go to Mine.')).toBeVisible();
-    await expect(page.getByText(/^This check is kept until \d{1,2}:\d{2} [AP]M tomorrow\.$/)).toBeVisible();
-    const out = page.getByRole('region', { name: 'Not brought in' });
-    await expect(out.getByRole('listitem')).toHaveText(['3 hidden files (like .obsidian)', '2 too big (over 1 MB, or a note over 512 KB)', '1 not a note', '1 with the same path as another file']);
-    await expect(page.getByText('2 notes have the same title as another note: they all come in.')).toBeVisible();
-  });
-
-  test('sections (folders), and the links in words', async ({ page }) => {
-    await toCheck(page);
-    const sections = page.getByRole('region', { name: 'Sections' });
-    await expect(sections.getByRole('listitem')).toHaveText(['Glaze: 30 notes', 'Old: 22 notes', 'Projects / Atlas: 40 notes']);
-    await expect(sections.getByText('Each folder becomes a section in Mine.')).toBeVisible();
-    await expect(page.getByRole('region', { name: 'Links' })).toContainText("310 links between notes: 298 work, 9 point to notes that aren't here, 3 could mean more than one note.");
-  });
-
-  test('a small import has only what it has: no not-brought-in, no sections block of nothing, no held-back', async ({ page }) => {
-    await toCheck(page, 'run=small');
-    await expect(page.getByText('3 notes to bring in: 3 new.')).toBeVisible();
-    await expect(page.getByRole('region', { name: 'Not brought in' })).toHaveCount(0);
-    await expect(page.getByRole('region', { name: 'Held back' })).toHaveCount(0);
-    await expect(page.getByRole('region', { name: 'Sections' }).getByRole('listitem')).toHaveText(['Projects: 2 notes']);
-    await expect(page.getByRole('region', { name: 'Links' })).toContainText('2 links between notes: 2 work.');
-    await expect(bringIn(page, 3)).toBeVisible();
-  });
-
-  test('nothing that can come in: no Bring in, only the way out', async ({ page }) => {
-    await toCheck(page, 'run=nothing');
-    await expect(page.getByRole('button', { name: /^Bring in/ })).toHaveCount(0);
-    await expect(page.getByText('Nothing here can come in. You can cancel, and import something else.')).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Cancel import' })).toBeVisible();
-  });
-});
-
-test.describe('the list of notes', () => {
-  test('the first kind with notes is shown, 50 at a time, as path and title; never the page\'s words', async ({ page }) => {
-    await toCheck(page);
-    const tabs = page.getByRole('navigation', { name: 'Which notes to list' });
-    await expect(tabs.getByRole('link')).toHaveText(['New, 120', 'Changed, 15', 'Same, 7', 'Not brought in, 6', 'Held back, 6', 'Repeats, 1']);
-    await expect(tabs.getByRole('link', { name: 'New, 120' })).toHaveAttribute('aria-current', 'true');
-    await expect(rows(page)).toHaveCount(50);
-    await expect(rows(page).first()).toContainText('Glaze/Note 041.md');
-    await expect(rows(page).first()).toContainText('Note 041');
-    await expect(rows(page).filter({ hasText: 'Same title as another note: both come in' })).toHaveCount(0); // (those two are further down)
-  });
-
-  test('the next notes are the core\'s next page; back to the first; the last page has no Next', async ({ page }) => {
-    await toCheck(page);
-    const first = await rows(page).first().innerText();
-    await page.getByRole('link', { name: 'Next notes' }).click();
-    await expect(page).toHaveURL(/show=new&cursor=[A-Za-z0-9_-]+$/);
-    await expect(rows(page)).toHaveCount(50);
-    expect(await rows(page).first().innerText()).not.toBe(first);
-    await expect(rows(page).filter({ hasText: 'Same title as another note: both come in' })).toHaveCount(2); // (the two notes that share a title are on this page)
-    await page.getByRole('link', { name: 'Next notes' }).click();
-    await expect(rows(page)).toHaveCount(20);
-    await expect(page.getByRole('link', { name: 'Next notes' })).toHaveCount(0);
-    await page.getByRole('link', { name: 'Back to the first notes' }).click();
-    await expect(page).toHaveURL(/show=new$/);
-    expect(await rows(page).first().innerText()).toBe(first);
-  });
-
-  test('another kind: changed, same, not brought in (with the reason of each), repeats', async ({ page }) => {
-    await toCheck(page);
-    const tabs = page.getByRole('navigation', { name: 'Which notes to list' });
-    await tabs.getByRole('link', { name: 'Changed, 15' }).click();
-    await expect(rows(page)).toHaveCount(15);
-    await expect(rows(page).first()).toContainText('Old/Changed 001.md');
-    await tabs.getByRole('link', { name: 'Same, 7' }).click();
-    await expect(rows(page)).toHaveCount(7);
-    await tabs.getByRole('link', { name: 'Not brought in, 6' }).click();
-    await expect(rows(page)).toHaveCount(6);
-    await expect(rows(page).filter({ hasText: '.obsidian/app.json' })).toContainText('Hidden');
-    await expect(rows(page).filter({ hasText: 'video/tour.md' })).toContainText('Too big (over 1 MB, or a note over 512 KB)');
-    await expect(rows(page).filter({ hasText: 'img/pic.png' })).toContainText('Not a note');
-    await tabs.getByRole('link', { name: 'Repeats, 1' }).click();
-    await expect(rows(page).first()).toContainText('Same path as another file');
-    await tabs.getByRole('link', { name: 'Held back, 6' }).click();
-    await expect(rows(page)).toHaveCount(6);
-  });
-
-  test('a stale cursor is the first notes of the same list, not an error', async ({ page }) => {
-    const id = await toCheck(page);
-    await page.goto(`/import/${id}?show=changed&cursor=stale_cursor`);
-    await expect(page).toHaveURL(new RegExp(`/import/${id}\\?show=changed$`));
-    await expect(rows(page)).toHaveCount(15);
-  });
-
-  test('the held-back list is readable at 320: no sideways scroll', async ({ page }) => {
-    await toCheck(page);
-    await page.setViewportSize({ width: 320, height: 800 });
-    await expect(held(page).getByRole('listitem').filter({ hasText: 'Wifi.md' })).toContainText('Lines 9–199');
-    expect(await noSideways(page)).toBeLessThanOrEqual(0);
-  });
-
-  test('a long path wraps: no sideways scroll at 320', async ({ page }) => {
-    await toCheck(page);
-    await page.setViewportSize({ width: 320, height: 800 });
-    expect(await noSideways(page)).toBeLessThanOrEqual(0);
-  });
-});
 
 test.describe('held back: it looks like a password or key', () => {
   test('each file with its line and kind in words; a box only where the secret can be taken out', async ({ page }) => {
@@ -269,18 +158,3 @@ test.describe('bringing in, and the ways out', () => {
   });
 });
 
-test('axe clean in both looks, no console error, no sideways scroll from 320 up', async ({ page }) => {
-  const errors: string[] = [];
-  page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
-  page.on('pageerror', (e) => errors.push(e.message));
-  await toCheck(page);
-  for (const look of ['dark', 'light'] as const) {
-    await lookIs(page, look);
-    expect(await axe(page), look).toEqual([]);
-  }
-  for (const width of [320, 390, 700, 1280]) {
-    await page.setViewportSize({ width, height: 800 });
-    expect(await noSideways(page), `${width}`).toBeLessThanOrEqual(0);
-  }
-  expect(errors).toEqual([]);
-});

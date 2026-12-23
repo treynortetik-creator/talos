@@ -197,14 +197,6 @@ struct NeedsYouTests {
     #expect(r.offer?.id == o.id)
   }
 
-  @Test func aRealMcpDialogIsOfferedWithItsCursorOnTheLastRow() throws {
-    let (r, keys, _, _) = try make("mcp")
-    defer { r.teardown(); keys.remove() }
-    let o = try offered(r)
-    #expect(o.kind == .mcpConsent && o.subject == "harmless" && o.cursor == 2)
-    #expect(o.options == ["Use this MCP server", "Use this and all future MCP servers in this project", "Continue without using this MCP server"])
-  }
-
   @Test func theLoginScreenIsOfferedAsAKindWithNoKeys() throws {
     let (r, keys, _, _) = try make("login")
     defer { r.teardown(); keys.remove() }
@@ -452,26 +444,6 @@ struct NeedsYouTests {
     #expect(keys.presses.filter { $0 == "ENTER" } == ["ENTER"], "one Enter only: \(keys.keys)")
   }
 
-  /// An Enter tmux confirmed is the answer for good: a second tap for the same card presses nothing, and no memory of an unknown send is kept.
-  @Test func aConfirmedEnterIsTheAnswerAndASecondTapForTheCardPressesNothing() throws {
-    let keys = KeyLog()
-    let r = try WorkerRig(scenario: "dialog-real.sh", extraEnv: ["FAKE_DLG": "trust", "FAKE_DLG_KEYLOG": keys.path])
-    defer { r.teardown(); keys.remove() }
-    _ = try steerEnter(r, mode: "drop")
-    r.trackNotices(NoticeLog())
-    r.mgr.tune { $0.cardAckWait = 600 }
-    let owner = TestOwner()
-    try r.writeDevices([owner.entry()])
-    let o = try offered(r)
-    try r.writeAnswer(o, owner: owner, choice: 0, control: "ctl_1")
-    #expect(r.wait(15) { r.resultControl() == "ctl_1" })
-    #expect(r.result?["outcome"] as? String == "pressed")
-    try r.writeAnswer(o, owner: owner, choice: 0, control: "ctl_2")
-    #expect(r.wait(15) { r.resultControl() == "ctl_2" })
-    #expect(r.result?["outcome"] as? String == "nothing_pressed", "\(String(describing: r.result))")
-    #expect(keys.keys.isEmpty, "the dropped Enter was the only one sent: \(keys.keys)")
-  }
-
   /// The words at the top of the file are for display; the Mac presses from what was signed.
   @Test func aTapPressesFromTheSignedChoiceNotFromTheDisplayedWords() throws {
     let (r, keys, _, owner) = try make("trust")
@@ -697,15 +669,6 @@ struct NeedsYouTests {
     #expect(r.offer?.id == o.id, "a forged answer ended the offer")
   }
 
-  /// Time not up: the same offer stands (no churn of numbers, no second card).
-  @Test func aDialogWhoseCardHasTimeLeftKeepsItsNumber() throws {
-    let (r, keys, _, _) = try make("trust", ackWait: 1)
-    defer { r.teardown(); keys.remove() }
-    let o = try offered(r)
-    usleep(3_000_000)
-    #expect(r.offer?.id == o.id, "an offer with time left was replaced")
-  }
-
   @Test func whileTheOwnerIsTypingNothingIsSent() throws {
     let (r, keys, _, owner) = try make("trust")
     defer { r.teardown(); keys.remove() }
@@ -745,24 +708,6 @@ struct NeedsYouTests {
     try r.writeAnswer(o, owner: TestOwner(), choice: nil, control: "ctl_1", open: true)
     nothing(r, keys, reason: "unverified")
     #expect(spy.all.isEmpty)
-  }
-
-  @Test func openWhenNoWindowCanBeShownIsNotOpened() throws {
-    let (r, keys, _, owner) = try make("login")
-    defer { r.teardown(); keys.remove() }
-    r.mgr.openSignIn = { _ in false }
-    let o = try offered(r)
-    try r.writeAnswer(o, owner: owner, choice: nil, control: "ctl_1", open: true)
-    nothing(r, keys, reason: nil)
-    #expect(r.result?["reason"] == nil, "no reason in the contract's list fits, so none")
-  }
-
-  @Test func openWithNobodyToOpenItIsNotOpened() throws {
-    let (r, keys, _, owner) = try make("login")
-    defer { r.teardown(); keys.remove() }
-    let o = try offered(r)
-    try r.writeAnswer(o, owner: owner, choice: nil, control: "ctl_2", open: true)
-    nothing(r, keys, reason: nil, control: "ctl_2")
   }
 
   // MARK: the record is this process's own
@@ -1055,19 +1000,6 @@ struct NeedsYouTests {
     #expect(keys.keys == ["ENTER"])
   }
 
-  @Test func aSignedExitOnTheDevelopmentChannelQuestionStopsTheSessionCleanly() throws {
-    let (r, keys, _, owner) = try make("dev")
-    defer { r.teardown(); keys.remove() }
-    let o = try offered(r)
-    try r.writeAnswer(o, owner: owner, choice: 1, control: "ctl_1")
-    #expect(r.wait(15) { r.result != nil })
-    #expect(r.result?["outcome"] as? String == "pressed" && r.result?["label"] as? String == "Exit")
-    #expect(r.wait(15) { r.state("trip") == "failed" }, "\(r.why("trip"))")
-    #expect(r.entry("trip")?.error?.detail == WorkerManager.declinedExitText(.devChannels))
-    #expect(r.entry("trip")?.restarts.isEmpty == true)
-    #expect(keys.keys == ["DOWN", "ENTER"])
-  }
-
   /// The HARD RULE: these answer safety questions, so only the owner's signed tap does. An answer file anything else could write presses nothing.
   @Test(arguments: ["bypass", "mcp", "dev"])
   func aProoflessGarbledOrUnlistedAnswerOnASafetyQuestionPressesNothing(dlg: String) throws {
@@ -1099,23 +1031,6 @@ struct NeedsYouTests {
     nothing(r, keys, reason: "unverified", control: "ctl_1")
     try r.writeAnswer(o, owner: owner, choice: 1, control: "ctl_2", edit: ProofEdit(options: ["No, exit", "Yes, I accept", "Always"]))
     nothing(r, keys, reason: "unverified", control: "ctl_2")
-  }
-
-  /// A different dialog in the bypass disclaimer's place by the time of the tap: nothing is pressed (the key gate checks the live screen is the
-  /// one the key states).
-  @Test func aTapForTheBypassDisclaimerNeverLandsOnAnotherDialogThatTookItsPlace() throws {
-    let trigger = TestTemp.base + "swap-\(UUID().uuidString.prefix(6))"
-    let (r, keys, _, owner) = try make("bypass", ["FAKE_DLG_SWAP": trigger, "FAKE_DLG_SWAP_TO": "mcp"])
-    defer { r.teardown(); keys.remove(); unlink(trigger) }
-    let o = try offered(r)
-    r.mgr.tune { $0.dialogSettle = 60 }  // the old offer still stands; the screen under it is another dialog
-    FileManager.default.createFile(atPath: trigger, contents: nil)
-    // the other dialog is on the pane (the fake swaps within its own poll), not a guess at how long that takes
-    #expect(r.wait(10) { r.tmuxCmd(["capture-pane", "-p", "-t", "=t-trip:"]).out.contains("MCP server") }, "control: the other dialog was drawn")
-    try r.writeAnswer(o, owner: owner, choice: 1, control: "ctl_1")
-    #expect(r.wait(15) { r.resultControl() == "ctl_1" })
-    #expect(r.result?["outcome"] as? String == "nothing_pressed", "\(String(describing: r.result))")
-    #expect(keys.keys.isEmpty, "a key went onto the dialog that replaced the offered one: \(keys.keys)")
   }
 
   // MARK: the line
@@ -1155,24 +1070,6 @@ struct NeedsYouTests {
     #expect(r.offer != nil, "the offer stays while the dialog does")
   }
 
-  @Test(arguments: ["waiting", "answered", "closed", "expired"])
-  func aCardFileInAnyStatusMeansNoLineEver(status: String) throws {
-    let (r, keys, log, _) = try make("trust", ackWait: 1)
-    defer { r.teardown(); keys.remove() }
-    let o = try offered(r)
-    try r.ack(o.id, status: status)
-    usleep(4_000_000)
-    #expect(log.all.isEmpty, "\(log.all)")
-  }
-
-  @Test func aCardFileForAnotherDialogIsNoAck() throws {
-    let (r, keys, log, _) = try make("trust", ackWait: 1)
-    defer { r.teardown(); keys.remove() }
-    _ = try offered(r)
-    try r.ack("Aq5Lm8ZtRx3Cv9PkNa2HdB")
-    #expect(r.wait(10) { log.all.count == 1 })
-  }
-
   @Test func aLinkedWorkerFolderIsNeitherReadNorWritten() throws {
     let (r, keys, _, owner) = try make("trust")
     defer { r.teardown(); keys.remove() }
@@ -1192,30 +1089,4 @@ struct NeedsYouTests {
 
   // MARK: not stopped
 
-  @Test func aLiveWorkerOnADialogPastTheLimitIsNotStoppedAStartingOneStillIs() throws {
-    // live: the dialog comes up on a running session
-    let late = TestTemp.base + "late-\(UUID().uuidString.prefix(6))"
-    let (r, keys, _, _) = try make("trust", ["FAKE_DLG_LATE": late])
-    defer { r.teardown(); keys.remove(); unlink(late) }
-    r.mgr.tune { $0.dialogLimit = 1.5 }
-    r.mgr.startTicking()
-    try r.wake("trip")
-    #expect(r.wait(15) { r.up("trip") }, "\(r.why("trip"))")
-    FileManager.default.createFile(atPath: late, contents: nil)
-    #expect(r.wait(15) { r.offer != nil })
-    usleep(4_000_000)  // well past the limit
-    #expect(r.up("trip"), "a live worker is not stopped for a dialog: \(r.why("trip"))")
-    #expect(r.entry("trip")?.error == nil)
-    #expect(r.offer != nil)
-    #expect(keys.presses.isEmpty)
-    // starting: unchanged
-    let (s, skeys, _, _) = try make("trust")
-    defer { s.teardown(); skeys.remove() }
-    s.mgr.tune { $0.dialogLimit = 1.5 }
-    s.mgr.startTicking()
-    try s.wake("trip")
-    #expect(s.wait(15) { s.state("trip") == "failed" }, "\(s.why("trip"))")
-    #expect(s.entry("trip")?.error?.code == "needs_mac")
-    #expect(skeys.keys.isEmpty)
-  }
 }

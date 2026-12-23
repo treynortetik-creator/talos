@@ -144,7 +144,7 @@ extension AutoUpdater {
   /// During the feed check with the back-off offer up: its answers ("up to date", "could not check") are dropped (true), and a newer
   /// release ends the back-off, so the normal update takes over (it moves the checkout too).
   func feedKeepsOffer(_ s: UpdateStatus) -> Bool {
-    guard feedCheckRunning, catchupBackoff != nil else { return false }
+    guard isChecking, catchupBackoff != nil else { return false }
     switch s {
     case .checking, .upToDate, .idle, .couldntCheck, .off, .failed: return true
     default:

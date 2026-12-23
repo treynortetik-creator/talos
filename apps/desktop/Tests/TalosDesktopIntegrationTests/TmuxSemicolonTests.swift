@@ -47,18 +47,4 @@ struct TmuxSemicolonTests {
     #expect(!r.audit.contains(" start_failed"), "\(r.audit)")
   }
 
-  @Test
-  func aRestartGetsEveryElementExactlyToo() throws {
-    let r = try rig(scenario: "restart-silent.sh", env: ["FAKE_CRASH_AFTER": "6"])
-    defer { r.teardown() }
-    try coldStartConfirmed(r)
-    #expect(r.wait(60) { argv(r, 2) != nil }, "never restarted: \(r.phase()) \(r.audit)")
-    let first = argv(r, 1) ?? []
-    let again = argv(r, 2) ?? []
-    #expect(containsRun(first, wanted), "\(first)")
-    #expect(containsRun(again, wanted), "\(again)")
-    #expect(again.contains { $0.hasPrefix("[--resume=") }, "the restart is a resume, its id one argument: \(again)")
-    #expect(env(r, 2)?.contains("TALOS_TEST_VALUE=ends;") == true, "\(env(r, 2) ?? [])")
-    #expect(!r.audit.contains(" restart_failed"), "\(r.audit)")
-  }
 }

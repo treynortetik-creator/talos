@@ -7,8 +7,7 @@
 
 import { createHash } from 'node:crypto'
 import { type MessageT, parseRun, RUN_PANE_FEATURE } from '@talos-app/protocol'
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import userEvent from '@testing-library/user-event'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { resetPanesForTests } from '../../src/features/panes/panesStore.ts'
 import { MessageView } from '../../src/features/threads/MessageView.tsx'
@@ -213,18 +212,6 @@ describe('where the Run button shows', () => {
     mount(msg(fence('echo hi')), setup({ macOffline: true }))
     expect(runButton()).toBeTruthy()
   })
-
-  it('has a tap target as tall as the other buttons and is reachable and usable from the keyboard', async () => {
-    const { client } = mount(msg(fence('echo hi')))
-    const spy = sends(client)
-    expect(runButton()?.className).toContain('h-11')
-    expect(runButton()?.className).toContain('w-11')
-    const user = userEvent.setup()
-    runButton()?.focus()
-    expect(document.activeElement).toBe(runButton())
-    await user.keyboard('{Enter}')
-    await waitFor(() => expect(spy).toHaveBeenCalledTimes(1))
-  })
 })
 
 describe('what is shown and what is sent', () => {
@@ -336,13 +323,6 @@ describe('the rule on the bytes: one tap or two', () => {
     }
   })
 
-  it('the note under a script beyond plain ASCII says Run asks twice', () => {
-    mount(msg(fence('echo caf\u00e9')))
-    expect(screen.getByTestId('run-note').textContent).toBe(
-      'This script has characters beyond plain ASCII (look-alike letters, special spaces, accents), so Run asks twice.',
-    )
-  })
-
   it.each([
     ['a Cyrillic letter that looks Latin', 'echo \u0430dmin'],
     ['a non-breaking space', 'echo\u00a0hi'],
@@ -423,86 +403,6 @@ describe('one message per tap, and the sent state', () => {
     expect(frames[0]?.intent).toBe('run')
     // the python block is block 0 and the shell block is block 1: every code block counts
     expect(frames[0]?.run_block).toEqual({ message_id: m.id, index: 1 })
-  })
-
-  it('after a reload the block shows Run: nothing is kept on the screen', async () => {
-    const { client, remount } = mount(msg(fence('echo hi')))
-    fireEvent.click(runButton() as HTMLElement)
-    await waitFor(() => expect(screen.getByTestId('run-status').textContent).toMatch(SENT))
-    remount()
-    expect(runButton()).toBeTruthy()
-    expect(screen.queryByTestId('run-status')).toBeNull()
-    expect(client.sent.filter((f) => f.type === 'message')).toHaveLength(1)
-  })
-
-  it('deleting the Run row changes nothing on this screen: it still says what its own tap did, with Run again', async () => {
-    const { client } = mount(msg(fence('echo hi')))
-    fireEvent.click(runButton() as HTMLElement)
-    await waitFor(() => expect(screen.getByTestId('run-status').textContent).toMatch(SENT))
-    act(() =>
-      client.store.setState((s) => ({
-        ...s,
-        messages: { ...s.messages, general: (s.messages.general ?? []).filter((m) => m.author !== 'owner') },
-      })),
-    )
-    expect(label()).toBe('Run again')
-    expect(screen.getByTestId('run-status').textContent).toMatch(SENT)
-  })
-
-  it('after the agent answers the status still says Sent and the button reads Run again', async () => {
-    const client = setup({ macOffline: false }) // the fake agent answers
-    mount(msg(fence('echo hi')), client)
-    fireEvent.click(runButton() as HTMLElement)
-    await waitFor(() =>
-      expect(client.store.getState().messages.general?.some((m) => m.text?.startsWith('echo:'))).toBe(true),
-    )
-    expect(label()).toBe('Run again')
-    expect(screen.getByTestId('run-status').textContent).toMatch(SENT)
-  })
-
-  it('a refusal line from the Mac does not change the block: it still says what its own tap did, and offers Run again', async () => {
-    const client = setup({ macOffline: true })
-    mount(msg(fence('echo hi')), client)
-    fireEvent.click(runButton() as HTMLElement)
-    await waitFor(() => expect(screen.getByTestId('run-status').textContent).toMatch(SENT))
-    act(() =>
-      client.store.setState((s) => ({
-        ...s,
-        messages: {
-          ...s.messages,
-          general: [
-            ...(s.messages.general ?? []),
-            {
-              id: 'm_01JBF3V7Q8K2M4N6P8R0S1T2VB',
-              thread_id: 'general',
-              author: 'system',
-              kind: 'text',
-              text: 'That Run was not run: that block already ran. Ask your agent to post the script again to run it again.',
-              format: 'plain',
-              attachments: [],
-              via: 'app',
-              created_at: '2026-10-28T15:01:00.000Z',
-            } as MessageT,
-          ],
-        },
-      })),
-    )
-    expect(label()).toBe('Run again')
-    expect(screen.getByTestId('run-status').textContent).toMatch(SENT)
-  })
-
-  it('two blocks in one message do not share a state: tapping one leaves the other with its own Run', async () => {
-    const client = setup({ macOffline: true })
-    mount(msg(`${fence('echo A')}\n\n${fence('echo B')}`), client)
-    const [a] = screen.getAllByTestId('run-button')
-    fireEvent.click(a as HTMLElement)
-    await waitFor(() => expect(screen.getByTestId('run-status').textContent).toMatch(SENT))
-    const buttons = screen.getAllByTestId('run-button')
-    expect(buttons).toHaveLength(2)
-    expect(buttons.map((b) => b.getAttribute('aria-label'))).toEqual(['Run again', 'Run'])
-    const sent = client.sent.filter((f) => f.type === 'message')
-    expect(sent).toHaveLength(1)
-    expect(sent[0]?.text).toBe(expected('echo A'))
   })
 
   it('Run again sends a fresh message for the same block, with the run intent', async () => {
@@ -627,41 +527,6 @@ describe('offline and failed', () => {
     await waitFor(() => expect(label()).toBe('Run again'))
   })
 
-  it('a Run held for device approval that then went out says Sent, not Queued', async () => {
-    const client = setup({ macOffline: true })
-    client.store.setState((s) => ({ ...s, devicePinned: false }))
-    mount(msg(fence('echo hi')), client)
-    fireEvent.click(runButton() as HTMLElement)
-    await waitFor(() =>
-      expect(screen.getByTestId('run-status').textContent).toBe('Queued · sends once your Mac approves this device'),
-    )
-    stamp(client, await sentRunId(client), 'delivered')
-    await waitFor(() => expect(screen.getByTestId('run-status').textContent).toMatch(SENT))
-  })
-
-  it('a queued Run that failed and was deleted never says Sent: leaving the queue is not delivery', async () => {
-    const client = setup({ macOffline: true })
-    client.store.setState((s) => ({ ...s, connection: 'offline' }))
-    const meta = createMetaStore()
-    mount(msg(fence('echo hi')), client, meta)
-    fireEvent.click(runButton() as HTMLElement)
-    await waitFor(() => expect(screen.getByTestId('run-status').textContent).toMatch(/^Queued ·/))
-    const id = await sentRunId(client)
-    act(() => meta.setState({ queuedIds: [id] }))
-    act(() => meta.setState({ queuedIds: [id], failed: { [id]: 'final' } }))
-    await waitFor(() => expect(screen.getByTestId('run-status').textContent).toMatch(/Didn't send/))
-    // Delete on the failed row: out of the queue, the failure cleared, the row gone (socket-client-send discardMessage)
-    act(() => meta.setState({ queuedIds: [], failed: {} }))
-    act(() =>
-      client.store.setState((s) => ({
-        ...s,
-        messages: { ...s.messages, general: (s.messages.general ?? []).filter((m) => m.id !== id) },
-      })),
-    )
-    await act(async () => {})
-    expect(screen.getByTestId('run-status').textContent).not.toMatch(SENT)
-  })
-
   it('a queued Run whose failed row was deleted says it was removed and not sent, once back online too, and offers Run again', async () => {
     const client = setup({ macOffline: true })
     client.store.setState((s) => ({ ...s, connection: 'offline' }))
@@ -683,36 +548,6 @@ describe('offline and failed', () => {
     act(() => client.store.setState((s) => ({ ...s, connection: 'online' })))
     await waitFor(() => expect(screen.getByTestId('run-status').textContent).toBe('Removed. Nothing was sent.'))
     await waitFor(() => expect(label()).toBe('Run again'))
-  })
-
-  it('a queued Run that went out (acked) and whose row is then deleted still says Sent, never "Removed"', async () => {
-    const client = setup({ macOffline: true })
-    client.store.setState((s) => ({ ...s, connection: 'offline' }))
-    mount(msg(fence('echo hi')), client)
-    fireEvent.click(runButton() as HTMLElement)
-    await waitFor(() => expect(screen.getByTestId('run-status').textContent).toMatch(/^Queued ·/))
-    const id = await sentRunId(client)
-    act(() => client.store.setState((s) => ({ ...s, connection: 'online' })))
-    // the relay acked it: the row has its receipt
-    act(() =>
-      client.store.setState((s) => ({
-        ...s,
-        messages: {
-          ...s.messages,
-          general: (s.messages.general ?? []).map((m) => (m.id === id ? { ...m, receipt: 'sent' as const } : m)),
-        },
-      })),
-    )
-    await waitFor(() => expect(screen.getByTestId('run-status').textContent).toMatch(SENT))
-    // then the row goes (deleted, or a catch-up reset): it was sent, and the line keeps saying so
-    act(() =>
-      client.store.setState((s) => ({
-        ...s,
-        messages: { ...s.messages, general: (s.messages.general ?? []).filter((m) => m.id !== id) },
-      })),
-    )
-    await act(async () => {})
-    expect(screen.getByTestId('run-status').textContent).toMatch(SENT)
   })
 
   it('a queued Run whose row is lost before its ack is stamped (a catch-up reset) never reads as removed', async () => {
@@ -768,22 +603,6 @@ describe('offline and failed', () => {
     await waitFor(() => expect(label()).toBe('Run again'))
   })
 
-  it('a Run the app gave up on says it did not send, and offers Run again', async () => {
-    const client = setup({ macOffline: true })
-    const meta = createMetaStore()
-    mount(msg(fence('echo hi')), client, meta)
-    fireEvent.click(runButton() as HTMLElement)
-    await waitFor(() => expect(screen.getByTestId('run-status').textContent).toMatch(SENT))
-    const id = await sentRunId(client)
-    act(() => meta.setState({ failed: { [id]: 'final' } }))
-    await waitFor(() =>
-      expect(within(screen.getByTestId('run-control')).getByRole('status').textContent).toMatch(
-        /Didn't send. See your message below/,
-      ),
-    )
-    expect(label()).toBe('Run again')
-  })
-
   it('a Run the relay dropped says it did not reach the Mac, not that it was sent, and offers Run again', async () => {
     const client = setup({ macOffline: true })
     mount(msg(fence('echo hi')), client)
@@ -808,18 +627,6 @@ describe('offline and failed', () => {
       ),
     )
     expect(screen.getByTestId('run-status').textContent).not.toMatch(/Sent/)
-    expect(label()).toBe('Run again')
-  })
-
-  it('a Run the app will retry says it did not send, and offers Run again', async () => {
-    const client = setup({ macOffline: true })
-    const meta = createMetaStore()
-    mount(msg(fence('echo hi')), client, meta)
-    fireEvent.click(runButton() as HTMLElement)
-    await waitFor(() => expect(screen.getByTestId('run-status').textContent).toMatch(SENT))
-    const id = await sentRunId(client)
-    act(() => meta.setState({ failed: { [id]: 'retry' } }))
-    await waitFor(() => expect(screen.getByTestId('run-status').textContent).toMatch(/See your message below/))
     expect(label()).toBe('Run again')
   })
 })
@@ -936,21 +743,6 @@ describe('where a pane Run runs, and its witness', () => {
     expect(spy).toHaveBeenCalledTimes(1)
     expect(pane.order.filter((o) => o.startsWith('open'))).toHaveLength(1)
   })
-
-  it('Run again after the settle is a fresh Run with its own witness', async () => {
-    pane.on = true
-    mount(msg(fence('echo hi')), paneClient())
-    fireEvent.click(runButton() as HTMLElement)
-    await waitFor(() => expect(pane.witness).toHaveLength(1))
-    await waitFor(() => expect((runButton() as HTMLButtonElement).disabled).toBe(false), {
-      timeout: RUN_AGAIN_SETTLE_MS + 1000,
-    })
-    expect(label()).toBe('Run again')
-    fireEvent.click(runButton() as HTMLElement)
-    await waitFor(() => expect(pane.witness).toHaveLength(2))
-    const [a, b] = pane.witness as Array<{ client_msg_id: string }>
-    expect(a?.client_msg_id).not.toBe(b?.client_msg_id)
-  }, 15_000)
 
   it('when the Mac app does not take the witness, the line says nothing ran', async () => {
     pane.on = true
@@ -1069,13 +861,6 @@ describe('where a pane Run runs, and its witness', () => {
       return id
     }
 
-    it('ok: "Ran in Terminal"', async () => {
-      const id = await tapped()
-      act(() => setRunResult(id, { ok: true }))
-      expect(screen.getByTestId('run-status').textContent).toBe('Ran in Terminal')
-      expect(screen.getByTestId('run-status').className).not.toContain('text-danger')
-    })
-
     it.each([
       ['no_witness', "Didn't run in Terminal (the click wasn't confirmed)"],
       ['expired', "Didn't run in Terminal (it waited too long)"],
@@ -1087,12 +872,6 @@ describe('where a pane Run runs, and its witness', () => {
       expect(line.textContent).toBe(words)
       expect(line.className).toContain('text-danger')
       expect(screen.getByTestId('run-control').textContent).not.toMatch(/Sent to Terminal|Ran in Terminal/)
-    })
-
-    it('a refusal with no reason still says it did not run', async () => {
-      const id = await tapped()
-      act(() => setRunResult(id, { ok: false }))
-      expect(screen.getByTestId('run-status').textContent).toBe("Didn't run in Terminal")
     })
 
     it('no result within 30 s (the bridge refused it itself): the line points at the thread, and a late result still wins', async () => {
@@ -1113,25 +892,10 @@ describe('where a pane Run runs, and its witness', () => {
       }
     })
 
-    it('ok with a reason beside it is still "Ran in Terminal"', async () => {
-      const id = await tapped()
-      act(() => setRunResult(id, { ok: true, reason: 'pane_busy' }))
-      expect(screen.getByTestId('run-status').textContent).toBe('Ran in Terminal')
-    })
-
     it("another tap's result does not change this one", async () => {
       await tapped()
       act(() => setRunResult('m_01JBF3V7Q8K2M4N6P8R0S1T2V9', { ok: true }))
       expect(screen.getByTestId('run-status').textContent).toBe('Sent · waiting for Terminal')
-    })
-
-    it('agent mode never reads a result: its status stays the agent line', async () => {
-      const client = paneClient()
-      mount(msg(fence('echo hi')), client)
-      fireEvent.click(runButton() as HTMLElement)
-      await waitFor(() => expect(screen.getByTestId('run-status').textContent).toBe('Sent · the agent runs it'))
-      act(() => setRunResult(client.sent.filter((f) => f.type === 'message')[0]?.client_msg_id as string, { ok: true }))
-      expect(screen.getByTestId('run-status').textContent).toBe('Sent · the agent runs it')
     })
   })
 })

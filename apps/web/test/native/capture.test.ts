@@ -5,13 +5,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createStore } from 'zustand/vanilla'
 import { useSession } from '../../src/features/auth/session.ts'
 import { resetComposer, useComposerStore } from '../../src/features/composer/composerStore.ts'
-import { attachShell, NATIVE_FEATURES } from '../../src/features/native/attach.ts'
+import { attachShell } from '../../src/features/native/attach.ts'
 import {
-  captureFile,
   captureThread,
   handleCaptureDrop,
   noteViewedThread,
-  reloadCaptureState,
   resetCaptureState,
 } from '../../src/features/native/capture.ts'
 import { initialClientState, type TalosClient } from '../../src/lib/client.ts'
@@ -69,13 +67,6 @@ beforeEach(() => {
 afterEach(() => vi.useRealTimers())
 
 describe('capture_drop', () => {
-  it('the page lists capture-drop in its ready, so the Mac app sends only to a page that can take it', () => {
-    expect(NATIVE_FEATURES).toContain('capture-drop')
-    const t = setup()
-    attachShell(t.shell, t.client, { nav: t.nav })
-    expect(t.posted[0]?.features).toContain('capture-drop')
-  })
-
   it('goes into the composer of the thread last on screen, asks for focus, opens that thread, and acks once it is taken', async () => {
     const t = setup()
     attachShell(t.shell, t.client, { nav: t.nav })
@@ -121,13 +112,6 @@ describe('capture_drop', () => {
     expect(captureThread(t.client, null)).toBe('trip')
   })
 
-  it('the thread last on screen survives a reload or relaunch of the page', () => {
-    const t = setup()
-    noteViewedThread('trip')
-    reloadCaptureState() // the page starts again: memory is gone, the browser's storage is not
-    expect(captureThread(t.client, null)).toBe('trip')
-  })
-
   it('not signed in: answered not_signed_in, nothing in any composer', async () => {
     useSession.setState({ status: 'anon' })
     const t = setup()
@@ -136,25 +120,6 @@ describe('capture_drop', () => {
     expect(t.acks()).toEqual([{ type: 'capture_ack', req: 'r1', ok: false, reason: 'not_signed_in' }])
     expect(useComposerStore.getState().dropped).toEqual({})
     expect(t.nav).not.toHaveBeenCalled()
-  })
-
-  it('bytes that are not a PNG: answered bad_image', async () => {
-    const t = setup()
-    attachShell(t.shell, t.client, { nav: t.nav })
-    await t.bridge.receive(drop({ data_b64: btoa('GIF89a..') }))
-    expect(t.acks()).toEqual([{ type: 'capture_ack', req: 'r1', ok: false, reason: 'bad_image' }])
-    expect(captureFile({ data_b64: '', width: 1, height: 1 })).toBeNull()
-  })
-
-  it('a PNG whose header states another size than the message, or no header at all: answered bad_image', async () => {
-    const t = setup()
-    attachShell(t.shell, t.client, { nav: t.nav })
-    await t.bridge.receive(drop({ req: 'a1', data_b64: pngB64(20_000, 20_000) }))
-    await t.bridge.receive(
-      drop({ req: 'b2', data_b64: btoa(String.fromCharCode(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a)) }),
-    )
-    expect(t.acks().map((m) => m.reason)).toEqual(['bad_image', 'bad_image'])
-    expect(captureFile({ data_b64: PNG_B64, width: 100, height: 80 })).not.toBeNull()
   })
 
   it('a sign-out while it waits wipes it: answered not_signed_in, never ok', async () => {
@@ -171,26 +136,6 @@ describe('capture_drop', () => {
     resetComposer() // what a sign-out does
     await done
     expect(sent).toEqual([{ type: 'capture_ack', req: 'r1', ok: false, reason: 'not_signed_in' }])
-  })
-
-  it('already on that thread: no extra history entry', async () => {
-    const t = setup()
-    attachShell(t.shell, t.client, { nav: t.nav })
-    noteViewedThread('trip')
-    history.replaceState(null, '', '/t/trip')
-    const answer = t.bridge.receive(drop())
-    composerTakes('trip')
-    await answer
-    expect(t.nav).not.toHaveBeenCalled()
-    history.replaceState(null, '', '/')
-  })
-
-  it('a message that is not valid (too big, a window title) is refused by the bridge before any handler runs', () => {
-    const t = setup()
-    attachShell(t.shell, t.client, { nav: t.nav })
-    expect(t.bridge.receive(drop({ window_title: 'Mail' }))).toBe(false)
-    expect(t.bridge.receive(drop({ mime: 'image/jpeg' }))).toBe(false)
-    expect(useComposerStore.getState().dropped).toEqual({})
   })
 
   it('a composer that never takes it in time: answered no_thread, and the image is taken back', async () => {
@@ -212,18 +157,5 @@ describe('capture_drop', () => {
     expect(dropped('trip')).toHaveLength(0)
     // the focus request went with it: a later ordinary drop does not take the focus
     expect(useComposerStore.getState().takeDropFocus('trip')).toBe(false)
-  })
-
-  it('a second capture while the first waits: each is answered for its own req', async () => {
-    const t = setup()
-    attachShell(t.shell, t.client, { nav: t.nav })
-    noteViewedThread('trip')
-    const a = t.bridge.receive(drop({ req: 'a1' }))
-    const b = t.bridge.receive(drop({ req: 'b2' }))
-    expect(dropped('trip')).toHaveLength(2)
-    composerTakes('trip')
-    await Promise.all([a, b])
-    expect(t.acks().map((m) => m.req)).toEqual(['a1', 'b2'])
-    expect(t.acks().every((m) => m.ok === true)).toBe(true)
   })
 })

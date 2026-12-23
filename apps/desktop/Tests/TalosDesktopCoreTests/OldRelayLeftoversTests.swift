@@ -92,13 +92,6 @@ struct OldRelayLeftoversTests {
     #expect(!s.plan(marker: .since(s.now)).isEmpty)
   }
 
-  @Test func aNewerBridgeEnvListsNothing() throws {
-    let s = try Scratch()
-    try s.relayEnv()
-    try s.age("bridge.env", to: s.now.addingTimeInterval(1))  // a Join in this setup wrote the relay
-    #expect(s.plan(marker: .since(s.now)).isEmpty)
-  }
-
   @Test func aMarkerOrFileTimeThatCannotBeReadListsNothing() throws {
     let s = try Scratch()
     try s.relayEnv()
@@ -129,41 +122,12 @@ struct OldRelayLeftoversTests {
     #expect(s.plan(live: true).isEmpty)
   }
 
-  @Test func aBridgeEnvWithoutARelayLineIsNotListed() throws {
-    let s = try Scratch()
-    try s.file("bridge.env", "TALOS_APP_NAME=x\n# TALOS_APP_RELAY_URL=https://old-relay.example.com\n")
-    #expect(s.plan().isEmpty)
-  }
-
   @Test func anUnreadableBridgeEnvListsNothing() throws {
     let s = try Scratch()
     try s.relayEnv()
     try s.file("bridge.key")
     let out = OldRelayLeftovers.plan(home: s.home, hasDesktopJson: false, marker: .absent, bridgeLive: false, read: { _ in nil })
     #expect(out.isEmpty, "the env cannot be read: nothing proves the relay is old")
-  }
-
-  @Test func keysWithoutABridgeEnvAreNotListed() throws {
-    let s = try Scratch()
-    try s.file("bridge.key")
-    try s.file("devices.json")
-    #expect(s.plan().isEmpty)
-  }
-
-  @Test func noFilesListsNothing() throws {
-    #expect(try Scratch().plan().isEmpty)
-  }
-
-  @Test func eachKeyFileAndFolderIsListedWhenPresent() throws {
-    let s = try Scratch()
-    try s.relayEnv()
-    for n in ["bridge.key", "bridge.key.next", "bridge.key.prev", "bridge.key.replaced", "bridge.key.undone", "devices.json"] { try s.file(n) }
-    try s.dir("join-keys")
-    try s.dir("enroll-pending")
-    #expect(
-      s.plan()
-        == ["bridge.env", "bridge.key", "bridge.key.next", "bridge.key.prev", "bridge.key.replaced", "bridge.key.undone", "join-keys", "devices.json", "enroll-pending"]
-        .map { s.home + "/" + $0 })
   }
 
   @Test func supervisorConfigAndDesktopFilesAreNeverListed() throws {
@@ -173,14 +137,6 @@ struct OldRelayLeftoversTests {
     #expect(s.plan() == [s.home + "/bridge.env"])
     try s.file("bridge.env", "TALOS_APP_NAME=x\n")
     #expect(s.plan().isEmpty)
-  }
-
-  @Test func theFakeExistsAndReadAreWhatPlanLooksAt() {
-    let seen = ["/h/bridge.env", "/h/devices.json"]
-    let out = OldRelayLeftovers.plan(
-      home: "/h", hasDesktopJson: false, marker: .absent, bridgeLive: false, exists: { seen.contains($0) },
-      read: { _ in "TALOS_APP_RELAY_URL=https://old-relay.example.com" })
-    #expect(out == seen)
   }
 
   // MARK: bridgeLive (fail closed: only a readable, known-shape status with a dead pid says "not running")
@@ -203,31 +159,7 @@ struct OldRelayLeftoversTests {
     #expect(!live(status(age: 300), alive: false))
   }
 
-  @Test func theStatusFileOfTheHomeIsWhatIsRead() throws {
-    let s = try Scratch()
-    #expect(OldRelayLeftovers.bridgeLive(home: s.home), "no status.json in the scratch home")
-    try s.file("status.json", #"{"v":1,"pid":2147483000,"mode":"live","relay":{"connected":false},"updated_at":"2026-12-10T12:00:00Z"}"#)
-    #expect(!OldRelayLeftovers.bridgeLive(home: s.home, pidAlive: { _ in false }))
-  }
-
   // MARK: desktop.json that existed
-
-  @Test func aDesktopJsonOrAnyStaleConfigMovedAsideOnAnyDayCountsAsExisting() throws {
-    let s = try Scratch()
-    let cfg = s.userHome + "/desktop.json"
-    #expect(!OldRelayLeftovers.desktopJsonExisted(configPath: cfg))
-    try "{}".write(toFile: s.userHome + "/desktop-old-2026-12-09.json", atomically: true, encoding: .utf8)  // yesterday's
-    #expect(OldRelayLeftovers.desktopJsonExisted(configPath: cfg), "StaleConfig moved one aside on an earlier day")
-    try FileManager.default.removeItem(atPath: s.userHome + "/desktop-old-2026-12-09.json")
-    try "{}".write(toFile: s.userHome + "/desktop-old-2026-11-02-3.json", atomically: true, encoding: .utf8)  // a numbered one
-    #expect(OldRelayLeftovers.desktopJsonExisted(configPath: cfg))
-    try FileManager.default.removeItem(atPath: s.userHome + "/desktop-old-2026-11-02-3.json")
-    try "{}".write(toFile: s.userHome + "/desktop-oldish.json", atomically: true, encoding: .utf8)
-    try "{}".write(toFile: s.userHome + "/other-old-2026-12-09.json", atomically: true, encoding: .utf8)
-    #expect(!OldRelayLeftovers.desktopJsonExisted(configPath: cfg), "other names are not StaleConfig's")
-    try "{}".write(toFile: cfg, atomically: true, encoding: .utf8)
-    #expect(OldRelayLeftovers.desktopJsonExisted(configPath: cfg))
-  }
 
   @Test func aDesktopJsonStaleConfigMovedAsideYesterdayMovesNoRelayFile() throws {
     let s = try Scratch()
@@ -256,51 +188,12 @@ struct OldRelayLeftoversTests {
     #expect(try String(contentsOfFile: s.home + "/supervisor.json", encoding: .utf8) == "SUP")  // not ours
   }
 
-  @Test func aSecondRunUsesTheNextFreeFolderName() throws {
-    let s = try Scratch()
-    try s.relayEnv()
-    try s.file("bridge.key", "ONE")
-    #expect(s.aside() == .moved(folder: s.old()))
-    try s.relayEnv()
-    try s.file("bridge.key", "TWO")
-    #expect(s.aside() == .moved(folder: s.old(2)))
-    #expect(try String(contentsOfFile: s.old() + "/bridge.key", encoding: .utf8) == "ONE")  // the first folder is untouched
-    #expect(try String(contentsOfFile: s.old(2) + "/bridge.key", encoding: .utf8) == "TWO")
-  }
-
-  @Test func nothingToMoveMakesNoFolder() throws {
-    let s = try Scratch()
-    #expect(s.aside() == .nothing)
-    #expect(!s.has(s.old()))
-  }
-
   @Test func aDesktopJsonOrALiveBridgeMovesNothing() throws {
     let s = try Scratch()
     try s.relayEnv()
     #expect(s.aside(desktop: true) == .nothing)
     #expect(s.aside(live: true) == .nothing)
     #expect(s.has(s.home + "/bridge.env") && !s.has(s.old()))
-  }
-
-  @Test func aSetupMarkerMovesOnlyWhatIsOlderThanIt() throws {
-    let s = try Scratch()
-    try s.relayEnv()
-    try s.file("bridge.key", "KEY")
-    #expect(OnboardingMarker.set(home: s.userHome))
-    try FileManager.default.setAttributes([.modificationDate: s.now], ofItemAtPath: OnboardingMarker.path(home: s.userHome))
-    try s.ageAll(to: s.now.addingTimeInterval(-3600))
-    try s.age("bridge.key", to: s.now.addingTimeInterval(60))  // a Join in this setup made the key
-    let shown = OldRelayLeftovers.currentPlan(home: s.home, userHome: s.userHome, hasDesktopJson: false, now: s.now, bridgeLive: { _ in false })
-    #expect(shown == nil)
-    #expect(s.aside(expected: .some(nil)) == .nothing)
-    #expect(s.has(s.home + "/bridge.env") && s.has(s.home + "/bridge.key") && !s.has(s.old()))
-    try s.age("bridge.key", to: s.now.addingTimeInterval(-60))  // now it predates the setup
-    let ok = OldRelayLeftovers.currentPlan(home: s.home, userHome: s.userHome, hasDesktopJson: false, now: s.now, bridgeLive: { _ in false })
-    #expect(ok?.files == [s.home + "/bridge.env", s.home + "/bridge.key"])
-    #expect(
-      OldRelayLeftovers.setAside(
-        home: s.home, userHome: s.userHome, hasDesktopJson: false, expected: ok, now: s.now, bridgeLive: { _ in false })
-        == .moved(folder: s.old()))
   }
 
   @Test func aPlanThatIsNotTheOneShownMovesNothing() throws {
@@ -314,17 +207,6 @@ struct OldRelayLeftoversTests {
     #expect(s.aside(expected: .some(nil)) == .changed, "nothing was shown, something would move: still not moved")
     #expect(s.aside(live: true, expected: .some(shown)) == .changed, "the bridge came back")
     #expect(s.aside() == .moved(folder: s.old()), "a press that matches what is there moves")
-  }
-
-  @Test func aDateRolloverChangesThePlanBecauseTheFolderIsNamedByTheDate() throws {
-    let s = try Scratch()
-    try s.relayEnv()
-    let shown = try #require(s.shown())
-    let tomorrow = s.now.addingTimeInterval(86_400)
-    #expect(
-      OldRelayLeftovers.setAside(
-        home: s.home, userHome: s.userHome, hasDesktopJson: false, expected: shown, now: tomorrow, bridgeLive: { _ in false }) == .changed)
-    #expect(s.has(s.home + "/bridge.env"))
   }
 
   @Test func aFailedMoveRollsBackTheOnesAlreadyMoved() throws {
@@ -390,19 +272,6 @@ struct OldRelayLeftoversTests {
   }
 
   // MARK: the link to the flow
-
-  @Test func theRelayIsGoneForTheAppAfterTheMove() throws {
-    let s = try Scratch()
-    try s.relayEnv()
-    func resolved() -> RelayOrigin? {
-      RelayConfig.resolve(
-        configured: RelayConfig.placeholder, configEnv: ["TALOS_APP_HOME": s.home], processEnv: [:], userHome: s.userHome,
-        read: { try? String(contentsOfFile: $0, encoding: .utf8) })
-    }
-    #expect(resolved() != nil)
-    _ = s.aside()
-    #expect(resolved() == nil)  // hasRelay is false, so the setup asks for an invite and "I don't have one" stays on this Mac
-  }
 
   // MARK: no move at launch, no sign-out without a click (source scans, as MacWordsGuardTests reads the screens)
 

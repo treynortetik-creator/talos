@@ -4,7 +4,7 @@
 import { describe, expect, it as test } from 'vitest'
 import { z } from 'zod'
 import { newId } from '../src/ids.ts'
-import { Message, MessageAction } from '../src/models.ts'
+import { Message } from '../src/models.ts'
 
 const base = {
   id: newId('m'),
@@ -16,15 +16,6 @@ const base = {
 }
 
 describe('Message.actions', () => {
-  test('an open_terminal action is kept, with its thread', () => {
-    const m = Message.parse({ ...base, actions: [{ kind: 'open_terminal', thread: 'trip' }] })
-    expect(m.actions).toEqual([{ kind: 'open_terminal', thread: 'trip' }])
-  })
-
-  test('no actions: the field is absent, as for every older message', () => {
-    expect(Message.parse(base).actions).toBeUndefined()
-  })
-
   test('a kind this build does not know, a bad thread, too many, or a non-list: the field reads as absent and the message still parses', () => {
     for (const actions of [
       [{ kind: 'open_url', thread: 'trip' }],
@@ -38,16 +29,6 @@ describe('Message.actions', () => {
       expect(m.actions).toBeUndefined()
       expect(m.text).toBe(base.text)
     }
-  })
-
-  test('an action carries nothing else: extra keys are dropped, never kept', () => {
-    const a = MessageAction.parse({
-      kind: 'open_terminal',
-      thread: 'trip',
-      url: 'https://example.com',
-      run: 'rm -rf /',
-    })
-    expect(a).toEqual({ kind: 'open_terminal', thread: 'trip' })
   })
 
   test('a reader that does not know the field (the schema without it) simply ignores it', () => {

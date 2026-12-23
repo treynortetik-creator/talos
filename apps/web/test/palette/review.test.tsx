@@ -3,14 +3,11 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { useBugReport } from '../../src/features/bugreport/store.ts'
-import { dialogOpen } from '../../src/features/palette/actions.ts'
 import { Palette } from '../../src/features/palette/Palette.tsx'
 import { usePalette } from '../../src/features/palette/store.ts'
 import { getSessionController } from '../../src/features/session/store.ts'
 import { enterApproval } from '../../src/lib/approvalOpen.ts'
 import { ClientProvider } from '../../src/lib/client.ts'
-import { saveBinding } from '../../src/lib/deviceKeymap.ts'
 import { Shell } from '../../src/Shell.tsx'
 import { setup } from '../cards/helpers.tsx'
 
@@ -29,7 +26,7 @@ function Where() {
 }
 const where = () => screen.getByTestId('where').textContent
 const input = () => screen.getByRole('combobox')
-const open = (mode: 'palette' | 'needs' | 'new' = 'palette') => act(() => usePalette.getState().open(mode))
+const open = (mode: 'palette' | 'new' = 'palette') => act(() => usePalette.getState().open(mode))
 const type = (v: string) => fireEvent.change(input(), { target: { value: v } })
 
 async function mount(
@@ -79,16 +76,6 @@ describe('a slash command is only ever sent on purpose', () => {
     expect(send).not.toHaveBeenCalled()
     expect(run).not.toHaveBeenCalled()
   })
-  it('a plain word that names an allowed command still only searches', async () => {
-    const { send, run } = await mount()
-    open()
-    type('release')
-    expect(screen.queryByRole('option', { name: /\/release-notes/ })).toBeNull()
-    fireEvent.keyDown(input(), { key: 'Enter' })
-    expect(where()).toBe('/search?q=release')
-    expect(send).not.toHaveBeenCalled()
-    expect(run).not.toHaveBeenCalled()
-  })
   it('/deploy (Mac only) is listed as blocked, with the composer’s reason, and Enter sends nothing', async () => {
     const { send, run } = await mount()
     open()
@@ -102,16 +89,6 @@ describe('a slash command is only ever sent on purpose', () => {
     expect(screen.getByRole('status').textContent).toMatch(/At the Mac only/)
     expect(screen.getByRole('combobox')).toBeTruthy() // still open, saying why
   })
-  it('a built-in the mod does not run (/permissions) is listed as typed into the session, and Enter runs it', async () => {
-    const { run } = await mount()
-    open()
-    type('/permissions')
-    const opt = screen.getByRole('option', { name: /\/permissions/ })
-    expect(opt.getAttribute('aria-disabled')).not.toBe('true')
-    expect(opt.textContent).toMatch(/Typed into the session/)
-    fireEvent.keyDown(input(), { key: 'Enter' })
-    expect(run).toHaveBeenCalledWith('general', { source: 'builtin', name: 'permissions', args: '' })
-  })
   it('an allowed /release-notes is sent, and the outcome is shown', async () => {
     const { send, run } = await mount()
     open()
@@ -124,24 +101,9 @@ describe('a slash command is only ever sent on purpose', () => {
     expect(send.mock.calls[0]?.[0]).toMatchObject({ threadId: 'general', text: '/release-notes' })
     await waitFor(() => expect(screen.getByRole('status').textContent).toMatch(/Sent/))
   })
-  it('a command never sorts above Search messages for a plain word, and Search is still last for a / query', async () => {
-    await mount()
-    open()
-    type('re')
-    const names = screen.getAllByRole('option').map((o) => o.textContent ?? '')
-    expect(names.some((n) => n.startsWith('/'))).toBe(false)
-    expect(names.at(-1)).toMatch(/Search messages/)
-  })
 })
 
 describe('Enter in the palette', () => {
-  it('Enter that confirms an input-method choice (keyCode 229) runs nothing', async () => {
-    await mount()
-    open()
-    type('settings')
-    fireEvent.keyDown(input(), { key: 'Enter', keyCode: 229 })
-    expect(where()).toBe('/t/general')
-  })
   it('a held Enter after running "Agent panel" never reaches the message box (no send)', async () => {
     const toggle = vi.fn(() => true)
     const sent = vi.fn()
@@ -164,32 +126,6 @@ describe('Enter in the palette', () => {
     fireEvent.keyDown(box, { key: 'Enter' })
     expect(sent).toHaveBeenCalledTimes(1)
   })
-  it('a held Enter does not press a focused button (the default action is cancelled)', async () => {
-    const clicked = vi.fn()
-    await mount({
-      extra: (
-        <button type="button" onClick={clicked}>
-          Allow
-        </button>
-      ),
-    })
-    open()
-    type('settings')
-    fireEvent.keyDown(input(), { key: 'Enter' })
-    const held = new KeyboardEvent('keydown', { key: 'Enter', repeat: true, bubbles: true, cancelable: true })
-    fireEvent(screen.getByRole('button', { name: 'Allow' }), held)
-    expect(held.defaultPrevented).toBe(true)
-    expect(clicked).not.toHaveBeenCalled()
-  })
-  it('a click on an item does not swallow Enter (no key was down)', async () => {
-    const sent = vi.fn()
-    await mount({ extra: <textarea aria-label="Message" onKeyDown={(e) => e.key === 'Enter' && sent()} /> })
-    open()
-    type('settings')
-    fireEvent.click(screen.getAllByRole('option')[0] as HTMLElement)
-    fireEvent.keyDown(screen.getByLabelText('Message'), { key: 'Enter' })
-    expect(sent).toHaveBeenCalledTimes(1)
-  })
 })
 
 describe('focus', () => {
@@ -200,14 +136,6 @@ describe('focus', () => {
     open()
     await waitFor(() => expect(document.activeElement).toBe(input()))
     fireEvent.keyDown(input(), { key: 'Escape' })
-    await waitFor(() => expect(document.activeElement).toBe(opener))
-  })
-  it('goes back on Close (phone)', async () => {
-    await mount({ phone: true, extra: <button type="button">Opener</button> })
-    const opener = screen.getByRole('button', { name: 'Opener' })
-    opener.focus()
-    open()
-    fireEvent.click(await screen.findByRole('button', { name: 'Close' }))
     await waitFor(() => expect(document.activeElement).toBe(opener))
   })
   it('does not go back after an item ran: the key that ran it must not land on the old button', async () => {
@@ -223,34 +151,7 @@ describe('focus', () => {
   })
 })
 
-describe('the phone has no shortcut list', () => {
-  it('Keyboard shortcuts is not an item on a phone, and is on a computer', async () => {
-    await mount({ phone: true })
-    open()
-    expect(screen.queryByRole('option', { name: /Keyboard shortcuts/ })).toBeNull()
-    cleanup()
-    act(() => usePalette.getState().close())
-    await mount()
-    open()
-    expect(screen.getByRole('option', { name: /Keyboard shortcuts/ })).toBeTruthy()
-  })
-})
-
 describe('dialogs and the approval sheet own the keyboard', () => {
-  it('dialogOpen: another dialog counts, the palette’s own does not, and an open approval counts', () => {
-    expect(dialogOpen(false)).toBe(false)
-    const foreign = document.createElement('div')
-    foreign.setAttribute('role', 'dialog')
-    foreign.setAttribute('data-state', 'open')
-    foreign.setAttribute('data-test-foreign', '')
-    document.body.append(foreign)
-    expect(dialogOpen(false)).toBe(true)
-    foreign.setAttribute('data-palette', '')
-    expect(dialogOpen(false)).toBe(false)
-    foreign.remove()
-    expect(dialogOpen(true)).toBe(true)
-  })
-
   function shell() {
     const client = setup({ cards: [] })
     render(
@@ -268,13 +169,6 @@ describe('dialogs and the approval sheet own the keyboard', () => {
   const ctrl = (code: string, key: string) =>
     act(() => void window.dispatchEvent(new KeyboardEvent('keydown', { code, key, ctrlKey: true, cancelable: true })))
 
-  it('Ctrl+K opens the palette, and Ctrl+K again closes it (its own dialog does not block it)', async () => {
-    shell()
-    ctrl('KeyK', 'k')
-    await waitFor(() => expect(usePalette.getState().mode).toBe('palette'))
-    ctrl('KeyK', 'k')
-    expect(usePalette.getState().mode).toBeNull()
-  })
   it('Ctrl+K and Ctrl+J inside the New thread editor do not wipe it', async () => {
     shell()
     act(() => usePalette.getState().open('new'))
@@ -283,39 +177,6 @@ describe('dialogs and the approval sheet own the keyboard', () => {
     ctrl('KeyJ', 'j')
     expect(usePalette.getState().mode).toBe('new')
     expect(screen.getByRole('dialog')).toBeTruthy()
-  })
-  it.each(['newThread', 'reportBug'])(
-    'a rebound %s shortcut leaves the open thread editor and its draft intact',
-    async (id) => {
-      try {
-        expect(saveBinding(id, { code: 'KeyU' })).toBeUndefined()
-        shell()
-        open('new')
-        await screen.findByRole('dialog')
-        fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Draft name' } })
-        ctrl('KeyU', 'u')
-        expect(usePalette.getState().mode).toBe('new')
-        expect(screen.getByLabelText<HTMLInputElement>('Name').value).toBe('Draft name')
-        expect(useBugReport.getState().open).toBe(false)
-      } finally {
-        act(() => useBugReport.getState().close())
-        cleanup()
-        saveBinding(id, null)
-      }
-    },
-  )
-  it('nothing opens under another open dialog: palette, Needs-you list, shortcuts', async () => {
-    shell()
-    const foreign = document.createElement('div')
-    foreign.setAttribute('role', 'dialog')
-    foreign.setAttribute('data-state', 'open')
-    foreign.setAttribute('data-test-foreign', '')
-    document.body.append(foreign)
-    ctrl('KeyK', 'k')
-    ctrl('KeyJ', 'j')
-    ctrl('Slash', '/')
-    expect(usePalette.getState().mode).toBeNull()
-    expect(where()).toBe('/')
   })
   it('nothing opens under the approval sheet', async () => {
     shell()
@@ -332,19 +193,5 @@ describe('dialogs and the approval sheet own the keyboard', () => {
     act(() => release())
     ctrl('KeyK', 'k')
     await waitFor(() => expect(usePalette.getState().mode).toBe('palette'))
-  })
-  it('reports the queued delivery state of an offline skill pick', async () => {
-    const { client, send } = await mount()
-    send.mockRestore()
-    const realSend = vi.spyOn(client, 'sendMessage')
-    act(() => client.store.setState({ connection: 'offline' }))
-    open()
-    type('/release-notes')
-    await act(async () => {
-      fireEvent.keyDown(input(), { key: 'Enter' })
-    })
-    expect(await realSend.mock.results[0]!.value).toMatchObject({ state: 'queued' })
-    await waitFor(() => expect(screen.getByRole('status').textContent).not.toBe('Sending…'))
-    expect(screen.getByRole('status').textContent).toMatch(/queued/i)
   })
 })

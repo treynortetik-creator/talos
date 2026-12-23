@@ -75,6 +75,19 @@ came in between; an owner's pause is never undone. A `play()` refused on that re
 refused line, as any refusal. Route changes (headphones out) are not passed on: that pause stays an `interrupted` pause and waits for
 Play. A browser and an older shell send no events, and a paused clip waits for Play there.
 
+### A frozen bridge or relay
+
+The bridge and the relay each watch their own event loop with a one-second timer (`packages/protocol/src/event-loop-stall.ts`). When the
+timer comes 2 seconds late or more, the process answered nothing for that time:
+
+- It was busy: a `warn` line `event loop stalled` in its log, with `ms` (how long) and `cpu_ms`. From 5 seconds it is also filed as
+  an `auto` report named `event loop stall`, under the same caps and dedupe as any other error, so a repeat within 10 minutes is in the log only.
+- It used little CPU: an `info` line `event loop gap`, and no report, because a sleeping computer looks the same. Node tells the
+  two apart by itself, so there (the relay) this is sleep or a paused container. Bun does not, so a bridge that waited on a slow child process or disk also
+  lands here.
+
+The line is written once the process runs again: one that is killed while frozen leaves none. A thread session's own process has no watch.
+
 ## Reports from another install
 
 A beta user's relay can send her bug reports to the team relay's bug inbox (`POST /api/bug-inbox`; set-up in

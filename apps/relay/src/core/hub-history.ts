@@ -14,6 +14,7 @@ import {
   ownValue,
 } from '@talos-app/protocol'
 import type { RateLimiter } from '../auth/limits.ts'
+import { buildCatchupSnapshot, decideCatchup, replaySize } from './catchup-snapshot.ts'
 import type { AppConn, HubDeps, Ref } from './hub.ts'
 import { CATCHUP_PAGE } from './hub-types.ts'
 import type { StoredFrame } from './store.ts'
@@ -194,7 +195,10 @@ export const historyFrames = {
     this.rememberRef(frame.id, a, null, true) // the Mac's refusal goes back to this socket, never into a thread
     return this.sendBridge(raw)
   },
-  /** `catchup.request` and the catch-up after `hello`: what the app missed since `since`, as a reset, a summary and one batch. */
+  /**
+   * `catchup.request` and the catch-up after `hello`: what the app missed since `since`, as a reset, a summary and one batch,
+   * or, past the replay bounds and for an app that takes it, one snapshot of now (catchup-snapshot.ts; paged when it cannot fit).
+   */
   sendCatchup(this: HistoryCtx, a: AppConn, since: number): void {
     const store = this.d.store
     // The floor an app can see: a device that holds every app frame is never told to wipe because bridge-only frames after
@@ -208,6 +212,14 @@ export const historyFrames = {
       const min = floor ?? 1
       this.sendApp(a, mkFrame(this.d.clock, 'catchup.reset', { min_seq: min }))
       since = min - 1
+    }
+    if (a.catchupSnapshot && decideCatchup(replaySize(store, since)) === 'snapshot') {
+      const now = buildCatchupSnapshot(store, since, (f) => this.eventMessage(f))
+      if (now) {
+        historyFrames.sendCatchupSummary.call(this, a, since)
+        this.sendApp(a, mkFrame(this.d.clock, 'catchup.snapshot', now))
+        return
+      }
     }
     if (store.countAppEventsAfter(since) > CATCHUP_PAGE) historyFrames.sendCatchupSummary.call(this, a, since)
     // Cut by bytes as well as rows, so one batch never passes the frame cap (200 large messages could make ~50 MB; bug hunt

@@ -2,7 +2,7 @@
 // The Mac refuses an owner signature older than 8 days. A queued message or voice note that waited that long is signed
 // again by the same device key (new frame id and time, same client message id) before it is sent, so waiting through a
 // long session expiry does not turn into a silent refusal. The fake Mac checks signature, age and repeats like the real one.
-import { verifyOwnerFrame } from '@talos-app/protocol'
+import { type ThreadT, verifyOwnerFrame } from '@talos-app/protocol'
 import { FakeBridge, FakeRelay, t, waitFor } from '@talos-app/testkit'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { createSocketClient, type SocketClient } from '../src/lib/socketClient.ts'
@@ -118,7 +118,7 @@ describe('a queued message that outlived the Mac age limit', () => {
   })
 
   describe('past the point where the relay and the Mac forget ids (about 8 days)', () => {
-    async function ackLostThenFifteenDays() {
+    async function ackLostThenFifteenDays(meanwhile?: () => void) {
       relay.swallowAcks = true
       online = true
       await reopen()
@@ -127,6 +127,7 @@ describe('a queued message that outlived the Mac age limit', () => {
       expect(client.outboxSize()).toBe(1) // the ack never came
       relay.swallowAcks = false
       client.close()
+      meanwhile?.()
       skew = 15 * DAY
       relay.forgetSeen() // the relay's id memory is gone by now,
       bridge.state.forgetSeen() // and so is the Mac's
@@ -145,6 +146,18 @@ describe('a queued message that outlived the Mac age limit', () => {
       expect(Object.values(client.meta.getState().failed)).toEqual(['retry'])
       const said = (client.store.getState().messages.general ?? []).find((m) => m.author === 'system')
       expect(said?.text).toMatch(/may already have been delivered/)
+    })
+
+    it('when its thread was deleted meanwhile, the line is in the default thread with the words', async () => {
+      await ackLostThenFifteenDays(() => {
+        const home = { ...(relay.config.threads.find((x) => x.id === 'general') as ThreadT), id: 'home', name: 'Home' }
+        relay.config = { ...relay.config, threads: [home], default_thread: 'home' }
+      })
+      const said = () => (client.store.getState().messages.home ?? []).filter((m) => m.author === 'system')
+      await waitFor(() => said().length === 1, 8000, 'the line')
+      expect(said()[0]?.text).toMatch(/may already have been delivered.*maybe delivered$/s)
+      expect(said()[0]?.text).not.toMatch(/Tap it/)
+      expect(await queuedFrames()).toHaveLength(1) // still kept: it is the only copy
     })
 
     it('tapping retry signs it again and sends it, new frame id, same message', async () => {

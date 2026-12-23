@@ -16,11 +16,15 @@ export const MAX_LINES = 6
 
 /** Sizes the box to its text: one line, up to MAX_LINES, then it scrolls. Exported for the tests. */
 export function resizeBox(ta: HTMLTextAreaElement) {
-  // Measuring needs the height cleared. Held at its current height, the card keeps the space it had meanwhile, so the thread
-  // above is not given the room back and asked to take it again within one keystroke (its last message would move).
+  // Measuring needs the height cleared, which makes the box one row high for a moment. The composer keeps the space it had
+  // meanwhile (the card, and the composer as a whole): a shorter one makes the thread above taller, the browser moves the thread's
+  // scrollTop up to fit, and one without scroll anchoring leaves it there, so each key in a draft of two or more rows moved the chat
+  // off its end (#2083) and the thread's last message moved within one keystroke.
   const card = ta.closest<HTMLElement>('.composer-card')
   const held = card?.getBoundingClientRect().height ?? 0
   if (card && held > 0) card.style.minHeight = `${held}px`
+  const root = ta.closest<HTMLElement>('.composer-root')
+  if (root) root.style.minHeight = `${root.getBoundingClientRect().height}px`
   ta.style.height = 'auto'
   const cs = getComputedStyle(ta)
   const line = Number.parseFloat(cs.lineHeight)
@@ -38,6 +42,7 @@ export function resizeBox(ta: HTMLTextAreaElement) {
   const oneLine = phoneLine || sh - pad < lineH * 1.5
   ta.style.height = `${oneLine ? Math.floor(lineH + pad) : Math.min(sh, MAX_LINES * lineH + pad)}px`
   if (card) card.style.minHeight = ''
+  if (root) root.style.minHeight = ''
 }
 
 /** What the wrapping depends on: the box's width and its type. Same signature, same wrapping, nothing to measure. */

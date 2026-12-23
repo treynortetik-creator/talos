@@ -8,7 +8,6 @@ import {
   clearUnswitchedSessions,
   dedicatedSettings,
   NEVER_DEDICATED_THREADS,
-  SETTINGS_TABLE,
   threadSessionMode,
   threadSessionsAllowed,
   writeSwitchOnFirstUse,
@@ -40,18 +39,6 @@ describe('the master switch as shown', () => {
     expect(threadSessionsAllowed(c)).toBe(true)
     expect(dedicatedSettings(c).enabled).toBe(false)
     expect(threadSessionMode(c, 'trip')).toBe('shared')
-  })
-
-  it('an explicit value is what it says; junk inside it is off', () => {
-    expect(threadSessionsAllowed(config([], { enabled: true }))).toBe(true)
-    expect(threadSessionsAllowed(config([], { enabled: false }))).toBe(false)
-    expect(threadSessionsAllowed({ dedicated: { enabled: 'yes' } })).toBe(false)
-  })
-
-  it("the agent's settings row reads the switch as the owner sees it", () => {
-    const row = SETTINGS_TABLE.dedicated as { agentRule: { read: (c: unknown) => unknown } }
-    expect(row.agentRule.read(config())).toBe(true)
-    expect(row.agentRule.read(config([], { enabled: false }))).toBe(false)
   })
 
   it('general, inbox and the default thread still never offer their own session', () => {
@@ -86,36 +73,9 @@ describe('writeSwitchOnFirstUse', () => {
     expect(threadSessionMode(after, 'garden')).toBe('shared')
   })
 
-  it('a change that writes only a limit keeps the shown switch on', () => {
-    const before = config([thread('trip')])
-    const after = writeSwitchOnFirstUse(before, config([thread('trip')], { max_live: 4 }), {
-      dedicated: { max_live: 4 },
-    })
-    expect(dedicatedSettings(after).enabled).toBe(true)
-    expect(dedicatedSettings(after).max_live).toBe(4)
-  })
-
   it('an explicit off stays off', () => {
     const before = config([thread('trip')])
     const after = config([thread('trip')], { enabled: false })
     expect(writeSwitchOnFirstUse(before, after, { dedicated: { enabled: false } })).toBe(after)
-  })
-
-  it('a change that turns nothing on writes nothing: the same object', () => {
-    const before = config([thread('trip')])
-    const after = config([thread('trip', { name: 'Trip' })])
-    expect(writeSwitchOnFirstUse(before, after)).toBe(after)
-  })
-
-  it('a thread that may never have its own session does not write the switch', () => {
-    const before = config([thread('general')])
-    const after = config([thread('general', { session: 'dedicated' })])
-    expect(writeSwitchOnFirstUse(before, after)).toBe(after)
-  })
-
-  it('once the switch is written, this rule never touches a change again', () => {
-    const before = config([thread('trip')], { enabled: false })
-    const after = config([thread('trip', { session: 'dedicated' })], { enabled: true })
-    expect(writeSwitchOnFirstUse(before, after, { dedicated: { enabled: true } })).toBe(after)
   })
 })

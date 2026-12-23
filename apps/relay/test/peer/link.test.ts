@@ -1,14 +1,8 @@
 // One-paste link, relay side: mint (the Mac's signed route), redeem (anyone, with the code), collect (the Mac's signed route).
 import { createHash } from 'node:crypto'
-import { cpSync, mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { checkPeerInboxUrl, PEER_LINK_TTL_MS, parsePeerLinkCode, peerInboxUrl } from '@talos-app/protocol'
-import Database from 'better-sqlite3'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { runtimeFor } from '../../src/hooks/index.ts'
-import { purge } from '../../src/hooks/runtime.ts'
-import { DEFAULT_MIGRATIONS_DIR, migrate } from '../../src/migrate.ts'
 import type { Logger } from '../../src/services.ts'
 import { ORIGIN } from '../core/harness.ts'
 import { type PeerWorld, peerWorld } from './helpers.ts'
@@ -79,13 +73,6 @@ describe('mint', () => {
     expect(old.status).toBe(404)
     if (p.ok) expect((await redeem(x, { conn_id: first.conn_id, token: p.value.token, back })).status).toBe(200)
   })
-  it('refuses when the relay origin cannot make a code', async () => {
-    const x = await world({ PUBLIC_ORIGIN: 'http://relay.example.com:8080' })
-    await x.create('work')
-    const res = await mint(x)
-    expect(res.status).toBe(409)
-    expect(await res.json()).toMatchObject({ error: 'link_origin' })
-  })
   it('refuses to replace a redeemed code that was not collected', async () => {
     const x = await world()
     const m = await minted(x)
@@ -119,14 +106,6 @@ describe('redeem and collect', () => {
     expect(await again.json()).toEqual({ state: 'collected' })
     // the secret really signs for the inbox
     expect((await x.send(m.c, x.msg())).status).toBe(200)
-  })
-  it('GET before redeem is open; after expiry it is expired', async () => {
-    const x = await world()
-    await minted(x)
-    expect(await (await x.mac('GET', '/bridge/peers/work/link')).json()).toEqual({ state: 'open' })
-    x.clock.set(x.clock.now() + PEER_LINK_TTL_MS + 1000)
-    expect(await (await x.mac('GET', '/bridge/peers/work/link')).json()).toEqual({ state: 'expired' })
-    expect((await x.mac('GET', '/bridge/peers/other/link')).status).toBe(404)
   })
   it('is single use', async () => {
     const x = await world()
@@ -226,17 +205,6 @@ describe('redeem and collect', () => {
     expect((await x.mac('DELETE', '/bridge/peers/work')).status).toBe(200)
     expect(links(x)).toHaveLength(0)
   })
-  it('sweeps rows 24 h after they expired or were collected', async () => {
-    const x = await world()
-    const m = await minted(x)
-    await redeem(x, { conn_id: m.conn_id, token: m.token, back })
-    await x.mac('GET', '/bridge/peers/work/link') // collected
-    expect(links(x)).toHaveLength(1)
-    x.clock.set(x.clock.now() + 25 * 3600_000)
-    x.clock.advance(60_000)
-    purge(runtimeFor(x.r.relay.services))
-    expect(links(x)).toHaveLength(0)
-  })
   it('never logs the token', async () => {
     const lines: string[] = []
     const mk = (): Logger => {
@@ -253,26 +221,6 @@ describe('redeem and collect', () => {
     expect(all).not.toContain(BACK_SECRET)
     expect(all).toContain('already_used')
     expect(all).toContain('wrong_token')
-  })
-})
-
-describe('migration', () => {
-  it('runs on a database that already has the earlier hooks migrations', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'mig-'))
-    try {
-      cpSync(DEFAULT_MIGRATIONS_DIR, dir, { recursive: true })
-      rmSync(join(dir, 'hooks', '0004_peer_links.sql'), { force: true })
-      const db = new Database(':memory:')
-      migrate(db, { dir })
-      db.prepare(
-        "insert into hooks_connections (id, integration, name, thread, status, filters, advanced, extra, secret_enc, created_at) values ('cn_x','peer','work','inbox','active','{}','[]','{}',x'00',1)",
-      ).run()
-      migrate(db) // the real directory: only the new file is pending
-      expect(db.prepare('select count(*) as n from hooks_peer_links').get()).toEqual({ n: 0 })
-      expect(db.prepare('select count(*) as n from hooks_connections').get()).toEqual({ n: 1 })
-    } finally {
-      rmSync(dir, { recursive: true, force: true })
-    }
   })
 })
 

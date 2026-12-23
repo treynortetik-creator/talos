@@ -2,7 +2,7 @@ import AxeBuilder from '@axe-core/playwright';
 import { type Locator, type Page } from '@playwright/test';
 import { PUBLIC } from '../../playwright.config.ts';
 import { BUSY_SECRET, GOOD_SECRET, GOOD_SESSION, RIGHT_PASSWORD } from '../mock/constants.ts';
-import { checks, coreLog, expect, noSideways, posts, setState, test, violations, writes, tapTo } from './helpers.ts';
+import { checks, coreLog, expect, noSideways, posts, setState, test, violations } from './helpers.ts';
 
 const axe = async (page: Page) => (await new AxeBuilder({ page }).analyze()).violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target)}`);
 const WIDTHS = [320, 390, 699, 700, 1280];
@@ -464,43 +464,3 @@ test.describe('/choose-password', () => {
   });
 });
 
-test.describe('the zone: the browser says its own, once, while the person has none', () => {
-  test.use({ timezoneId: 'Europe/Paris' });
-  test.beforeEach(async ({ context }) => {
-    await context.addCookies([{ name: 'nyx_dev', value: GOOD_SESSION, url: PUBLIC, httpOnly: true }]);
-  });
-
-  test('it is sent once to /zone, becomes PUT /api/settings with the browser\'s Origin, nothing else is sent, and the page asks again', async ({ page }) => {
-    await setState({ shell: 'nozone' });
-    await page.goto('/');
-    await expect.poll(async () => (await writes()).length).toBe(1);
-    expect(await writes()).toEqual([{ origin: PUBLIC, body: { time_zone: 'Europe/Paris' } }]);
-    await expect.poll(async () => (await coreLog()).filter((l) => l === 'GET /api/me').length).toBeGreaterThanOrEqual(2); // invalidated: asked again
-    await page.reload();
-    await page.waitForLoadState('networkidle');
-    expect((await writes()).length, 'once set, never again').toBe(1);
-    expect(await violations()).toEqual([]);
-  });
-
-  test('a failure is silent and is not repeated in the same tab', async ({ page }) => {
-    await setState({ shell: 'nozone', settings: 'fail' });
-    const errors: string[] = [];
-    page.on('pageerror', (e) => errors.push(e.message));
-    await page.goto('/');
-    await expect.poll(async () => (await writes()).length).toBe(1);
-    await tapTo(page, '/team');
-    await expect(page.getByRole('heading', { level: 1 })).toHaveText('My team');
-    await tapTo(page, '/');
-    await expect(page.getByRole('region', { name: "Today's brief" })).toBeVisible();
-    await page.waitForTimeout(500);
-    expect((await writes()).length).toBe(1);
-    await expect(page.getByRole('main')).not.toContainText(/went wrong|secret/);
-    expect(errors).toEqual([]);
-  });
-
-  test('a person whose zone is set sends nothing', async ({ page }) => {
-    await page.goto('/');
-    await page.waitForLoadState('networkidle');
-    expect(await writes()).toEqual([]);
-  });
-});

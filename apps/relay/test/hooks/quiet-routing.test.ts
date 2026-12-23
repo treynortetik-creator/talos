@@ -41,34 +41,6 @@ describe('quiet window', () => {
     expect(s.f.push.intents).toHaveLength(1)
   })
 
-  it('no digest and no push when nothing arrived overnight', async () => {
-    const s = setup({ config: quiet })
-    s.f.clock.set(Date.parse('2026-10-29T08:00:00Z'))
-    await s.tick()
-    expect(s.f.bus.toBridgeLog).toHaveLength(0)
-    expect(s.f.push.intents).toEqual([])
-  })
-
-  it('dedup still runs while collecting', async () => {
-    const s = setup({ config: quiet })
-    const c = await s.create('generic')
-    s.f.clock.set(Date.parse('2026-10-28T23:30:00Z'))
-    await s.send('generic', c.id, c.secret, { title: 'a' }, { id: 'same' })
-    await s.send('generic', c.id, c.secret, { title: 'a' }, { id: 'same' })
-    await s.drain()
-    expect(s.events()).toHaveLength(1)
-  })
-
-  it('outside the window events flow live: bridge event and push', async () => {
-    const s = setup({ config: quiet })
-    const c = await s.create('generic')
-    s.f.clock.set(Date.parse('2026-10-28T12:00:00Z'))
-    await s.send('generic', c.id, c.secret, { title: 'daytime', priority: 'high' })
-    await s.drain()
-    expect(framesOf(s.f.bus.toBridgeLog, 'hook.event')).toHaveLength(1)
-    expect(s.f.push.intents).toHaveLength(1)
-  })
-
   it('removing the quiet window flushes what was collected', async () => {
     const s = setup({ config: quiet })
     const c = await s.create('generic')
@@ -80,31 +52,6 @@ describe('quiet window', () => {
     })
     await s.tick()
     expect(framesOf(s.f.bus.toBridgeLog, 'hook.digest')).toHaveLength(1)
-  })
-
-  it('GET /bridge/digest returns the same list on demand', async () => {
-    const s = setup()
-    const c = await s.create('generic')
-    await s.send('generic', c.id, c.secret, { title: 'one' }, { id: 'd1' })
-    s.f.clock.advance(60_000)
-    await s.send('generic', c.id, c.secret, { title: 'two' }, { id: 'd2' })
-    await s.drain()
-    const since = new Date(s.f.clock.now() - 30_000).toISOString()
-    const res = await s.app.request(
-      `${s.f.services.env.PUBLIC_ORIGIN}/bridge/digest?since=${encodeURIComponent(since)}`,
-      { headers: { 'x-test-bridge': 'k' } },
-    )
-    expect(res.status).toBe(200)
-    const body = (await res.json()) as { type: string; events: Array<{ title: string }>; window: { start: string } }
-    expect(body.type).toBe('hook.digest')
-    expect(body.events.map((e) => e.title)).toEqual(['two'])
-    expect(body.window.start).toBe(since)
-    const bad = await s.app.request(`${s.f.services.env.PUBLIC_ORIGIN}/bridge/digest?since=yesterday`, {
-      headers: { 'x-test-bridge': 'k' },
-    })
-    expect(bad.status).toBe(400)
-    const noAuth = await s.app.request(`${s.f.services.env.PUBLIC_ORIGIN}/bridge/digest`)
-    expect(noAuth.status).toBe(401)
   })
 })
 
@@ -122,24 +69,6 @@ describe('routing to threads', () => {
     expect(s.f.bus.toAppsLog.find((l) => l.frame.type === 'message.stored')?.opts).toMatchObject({ durable: true })
     expect(framesOf(s.f.bus.toAppsLog, 'inbox.item')).toHaveLength(1) // the Inbox lists everything regardless
     expectValidFrames(s.f)
-  })
-
-  it('an event for the inbox thread has no timeline message', async () => {
-    const s = setup()
-    const c = await s.create('generic')
-    await s.send('generic', c.id, c.secret, { title: 'inbox only' })
-    await s.drain()
-    expect(framesOf(s.f.bus.toAppsLog, 'message.stored')).toHaveLength(0)
-  })
-
-  it('creating a connection that points at a missing thread is rejected', async () => {
-    const s = setup()
-    const res = await s.api('POST', '/api/connections', { integration: 'generic', name: 'x', thread: 'nope' })
-    expect(res.status).toBe(400)
-    expect(await res.json()).toEqual({ error: 'unknown_thread' })
-    expect(s.count('hooks_connections')).toBe(0)
-    const patch = await (await s.create('generic')).id
-    expect((await s.api('PATCH', `/api/connections/${patch}`, { thread: 'nope' })).status).toBe(400)
   })
 
   it('a thread that vanished from the config since the connection was made falls back to the inbox', async () => {

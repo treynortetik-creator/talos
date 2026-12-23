@@ -86,8 +86,4 @@ describe('the slack_send card key', () => {
     // the control: the same kind without the key is offered, so the refusal above is the key's doing
     expect(cardOffersAlways({ ...sendCard({ v: 1 }), risk: 'low' })).toBe(true)
   })
-
-  it('a null slack_send is not the mark (only an object is)', () => {
-    expect(cardOffersAlways({ ...sendCard({ v: 1, slack_send: null }), risk: 'low' })).toBe(true)
-  })
 })

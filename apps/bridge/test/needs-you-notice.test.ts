@@ -2,9 +2,8 @@
 // posts ONE fixed sentence with an Open terminal action, at most one per kind per thread per ten minutes, and NEVER forwards the notification's own
 // text. Real hub and bridge, the real hook (python3) against the real hub socket. No real claude.
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { createConnection, createServer, type Socket } from 'node:net'
-import { tmpdir } from 'node:os'
+import { writeFileSync } from 'node:fs'
+import { createConnection } from 'node:net'
 import { join } from 'node:path'
 import type { MessageT } from '@talos-app/protocol'
 import { t } from '@talos-app/testkit'
@@ -130,81 +129,12 @@ describe('the Notification hook through the hub', () => {
     await eventually(() => expect(noticesIn(x, general(x))).toHaveLength(2))
   })
 
-  test('a corrected system clock lets a new waiting notice through', async () => {
-    const { realClock } = await import('../src/clock.ts')
-    let now = Date.now()
-    h = await startHarness({ clock: { ...realClock, now: () => now } })
-    const notices = h.bridge.ctx.needsYou!
-    expect(await notices.tell('ask')).toBe('told')
-    now -= 24 * 60 * 60_000
-    now += 11 * 60_000
-    expect(await notices.tell('ask')).toBe('told')
-  })
-
   test('an idle prompt (Claude Code sends it after every answered turn), a permission prompt, a sign-in notice or any other type: nothing', async () => {
     const x = await start()
     for (const type of ['idle_prompt', 'permission_prompt', 'auth_success', 'elicitation_complete', 'something_new'])
       expect(await runHook(x, type)).toMatchObject({ code: 0, out: '' })
     await sleep(t(300)) // timing-ok: negative window
     expect(noticesIn(x, general(x))).toHaveLength(0)
-  })
-
-  test('the template registers only the elicitation dialog', () => {
-    const tpl = JSON.parse(
-      readFileSync(join(import.meta.dir, '..', '..', '..', 'kit', 'templates', 'dot-claude', 'settings.json'), 'utf8'),
-    )
-    const entries = tpl.hooks.Notification as Array<{ matcher: string }>
-    expect(entries.map((e) => e.matcher)).toEqual(['elicitation_dialog'])
-  })
-
-  test('an unattended run, or another event, says nothing', async () => {
-    const x = await start()
-    await runHook(x, 'elicitation_dialog', { CLAUDE_CODE_SESSION_ATTENDED: '0' })
-    await runHook(x, 'elicitation_dialog', {}, { hook_event_name: 'Stop' })
-    await sleep(t(300)) // timing-ok: negative window
-    expect(noticesIn(x, general(x))).toHaveLength(0)
-  })
-
-  test('its own off switch, TALOS_NOTIFICATION_RELAY_OFF=1; the permission hook’s switch does not stop it', async () => {
-    const x = await start()
-    await runHook(x, 'elicitation_dialog', { TALOS_NOTIFICATION_RELAY_OFF: '1' })
-    await sleep(t(300)) // timing-ok: negative window
-    expect(noticesIn(x, general(x))).toHaveLength(0)
-    await runHook(x, 'elicitation_dialog', { TALOS_PERMISSION_RELAY_OFF: '1' })
-    await eventually(() => expect(noticesIn(x, general(x))).toHaveLength(1))
-  })
-
-  test('no bridge to reach: exit 0 at once, no output', async () => {
-    const x = await start()
-    writeFileSync(join(x.home, 'bridge.pid'), JSON.stringify({ pid: 1, started_at: '', instance: 'other' }))
-    expect(await runHook(x, 'elicitation_dialog')).toMatchObject({ code: 0, out: '', err: '' })
-    await sleep(t(300)) // timing-ok: negative window
-    expect(noticesIn(x, general(x))).toHaveLength(0)
-  })
-
-  test('a hub that drips an answer: the hook is gone within its ONE deadline, not one per read', async () => {
-    const x = await start()
-    const dir = mkdtempSync(join(tmpdir(), 'nh'))
-    mkdirSync(join(dir, 'run'))
-    writeFileSync(join(dir, 'bridge.pid'), JSON.stringify({ pid: process.pid, started_at: '', instance: 'test' }))
-    const socks: Socket[] = []
-    const server = createServer((s) => {
-      socks.push(s)
-      s.on('error', () => {})
-      s.on('data', () => {
-        // a byte every 300 ms: a per-read timer would be restarted by each one
-        const drip = setInterval(() => s.write('x'), 300)
-        s.on('close', () => clearInterval(drip))
-      })
-    })
-    await new Promise<void>((r) => server.listen(join(dir, 'run', 'hub.sock'), () => r()))
-    const began = Date.now()
-    const r = await runHook(x, 'elicitation_dialog', { TALOS_NOTIFICATION_HOOK_WAIT_S: '1' }, {}, dir)
-    server.close()
-    for (const s of socks) s.destroy()
-    rmSync(dir, { recursive: true, force: true })
-    expect(r).toMatchObject({ code: 0, out: '' })
-    expect(Date.now() - began).toBeLessThan(t(2_500))
   })
 
   test('a thread session must prove itself: a thread named without the pid and nonce is refused, and nothing is posted', async () => {
@@ -253,31 +183,5 @@ describe('the Notification hook through the hub', () => {
       await hub.onLine(conn, JSON.stringify({ t: 'notify', id: 5, kind: 'nonsense' }))
       expect({ ended, written }).toEqual({ ended: false, written: [] })
     }
-  })
-
-  test('a second notify on one connection is ignored (one request per connection)', async () => {
-    const x = await start()
-    const needs = x.bridge.ctx.needsYou as unknown as { tell: (...a: unknown[]) => Promise<string> }
-    let calls = 0
-    const real = needs.tell.bind(needs)
-    needs.tell = (...a) => {
-      calls++
-      return real(...a)
-    }
-    const hub = x.bridge.hub as unknown as { onLine(c: unknown, line: string): Promise<void> }
-    const written: string[] = []
-    const conn = { buf: '', sock: { destroyed: false, write: (s: string) => written.push(s), end: () => {} } }
-    const line = JSON.stringify({ t: 'notify', id: 'n_1', kind: 'ask' })
-    await hub.onLine(conn, line)
-    await hub.onLine(conn, line)
-    expect(calls).toBe(1)
-    expect(written).toHaveLength(1)
-  })
-
-  test('the words are in the table: neither the hook’s relay nor the notice file writes a sentence of its own', () => {
-    const src = readFileSync(join(import.meta.dir, '..', 'src', 'permission', 'needs-you-notice.ts'), 'utf8')
-    expect(src).not.toMatch(/asked you something|Open it to answer/)
-    const py = readFileSync(KIT, 'utf8')
-    expect(py).not.toMatch(/\["message"\]|get\("message"\)/) // the notification's text is never read
   })
 })

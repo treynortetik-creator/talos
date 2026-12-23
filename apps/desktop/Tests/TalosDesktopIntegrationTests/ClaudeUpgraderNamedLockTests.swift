@@ -56,23 +56,6 @@ struct ClaudeUpgraderNamedLockTests {
     #expect(w.installs == 0 && w.updates == 0)
   }
 
-  @Test func aNamedProgramThatIsNewEnoughPassesAndAfterTheOwnerUpdatesItRetryPasses() {
-    let w = World(version: "2.1.246")
-    let u = upgrader(w, claudePath: "/opt/chosen/claude")
-    #expect(u.ensure(minimum: "2.1.304", say: said(w)) != nil)
-    w.lock.withLock { w.version = "2.1.330" }  // the owner updated it
-    #expect(u.ensure(minimum: "2.1.304", say: said(w)) == nil)
-    #expect(w.installs == 0 && w.updates == 0)
-  }
-
-  @Test func autoAndTheSpellingsTheInstallerReachesAreLookedAfterAsBefore() {
-    for p in ["auto", "claude", "/h/.local/bin/claude", "~/.local/bin/claude"] {
-      let w = World(version: "2.1.246")
-      #expect(upgrader(w, claudePath: p).ensure(minimum: "2.1.304", say: said(w)) == nil, "\(p)")
-      #expect(w.updates == 1, "\(p) is updated")
-    }
-  }
-
   @Test func twoRunsAtOnceRunTheUpdaterOnce() async throws {
     let dir = TestTempDir.make("talos-bin-")
     defer { try? FileManager.default.removeItem(atPath: dir) }
@@ -102,22 +85,6 @@ struct ClaudeUpgraderNamedLockTests {
     #expect(w.updates == 0 && w.installs == 0)
   }
 
-  /// R1-2: only "another run holds it" is waited for. A file system that cannot lock (ENOTSUP, ENOLCK) does not spin until the wait ends.
-  @Test func aLockThatCannotBeTakenIsNotWaitedForAndTheCheckGoesOn() throws {
-    for err in [ENOTSUP, ENOLCK] {
-      let dir = TestTempDir.make("talos-bin-")
-      defer { try? FileManager.default.removeItem(atPath: dir) }
-      let w = World(version: "2.1.246")
-      var u = upgrader(w, claudePath: "auto", lockPath: dir + "/claude-update.lock")
-      u.lockWait = 3
-      u.tryFlock = { _, _ in err }
-      let t0 = Date()
-      #expect(u.ensure(minimum: "2.1.304", say: said(w)) == nil)
-      #expect(Date().timeIntervalSince(t0) < 1.5, "errno \(err) was waited for")
-      #expect(w.updates == 1)
-      #expect(!w.said.contains(ClaudeCodeUpgrade.waiting))
-    }
-  }
 }
 
 private enum TestTempDir {

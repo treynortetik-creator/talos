@@ -4,10 +4,13 @@ The one home of the failure classes: the ten that produced most review findings,
 to miss (Trust, Environment). Every other file (`docs/AGENT-GUIDE.md`, the `talos-build` skill, a builder's brief, a reviewer's brief)
 points here and does not copy the text. If a class changes, change it here only.
 
-A check is something you do and report. [`docs/TESTING.md`](docs/TESTING.md) says when it becomes a kept test.
+A check is something you do and report. [`docs/TESTING.md`](docs/TESTING.md) says when it may become a kept
+test; by default it does not.
 
 **Builders:** do the checks of the classes your change touches before you push. **Reviewers:** judge the
-diff against every class below.
+diff against every class below. A new test outside the two cases `docs/TESTING.md` allows is a finding; a missing one outside them
+never is. Inside them (approvals, sign-in, private data, lost data or messages, install and update, a fault the owner
+reported) everything stays as strict as before.
 
 **Enforced by** says what stops a break of the rule today, so nobody assumes a check exists that does not:
 
@@ -45,8 +48,8 @@ diff against every class below.
 ### 4. Tests that prove the mock
 
 - **Rule:** a test must fail when the code breaks; a fake must refuse what the real system refuses.
-- **Check:** run the suite against the real component where you can. A test that answers a review finding is shown red
-  first: break the code, watch it fail, restore it.
+- **Check:** run the suite against the real component where you can. A test you may add (`docs/TESTING.md`) is shown
+  red first: break the code, watch it fail, restore it.
 - **Enforced by:** partly. Gate check: the timing lint (`scripts/timing-lint.ts`; a skipped test needs `// skip: <why>`).
   Test: the leak guard (`packages/testkit/src/leak-guard.ts`) fails a test file that leaves cwd, env, the clock or timers
   changed.
@@ -140,5 +143,5 @@ diff against every class below.
 ## When a class repeats
 
 When a reviewer raises the same class a third time, it becomes a check, cheapest tool first: a type or schema, then a Biome
-rule, then a gate step, then a test (`talos-build` skill, "Review tiers"). Nothing counts the repeats or enforces that
+rule, then a gate step; a test only where `docs/TESTING.md` allows one (`talos-build` skill, "Review tiers"). Nothing counts the repeats or enforces that
 today: the rule itself is **reviewer only**.

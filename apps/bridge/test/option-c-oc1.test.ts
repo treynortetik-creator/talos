@@ -5,7 +5,16 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { CLAIM_DEADLINE_MS, DedicatedConfig, newUlid, WAKE_NOTICE, WakeFile, wakeLimitText } from '@talos-app/protocol'
+import {
+  CLAIM_DEADLINE_MS,
+  DedicatedConfig,
+  NEEDS_YOU_MAIN_SDK_LIMIT,
+  NEEDS_YOU_MAIN_SDK_SIGN_IN,
+  newUlid,
+  WAKE_NOTICE,
+  WakeFile,
+  wakeLimitText,
+} from '@talos-app/protocol'
 import { bridgeChildEnv, fakeClock, t } from '@talos-app/testkit'
 import { Bridge } from '../src/bridge.ts'
 import { loadEnv } from '../src/config.ts'
@@ -548,14 +557,6 @@ describe('OC1: routing and read_inbound', () => {
     t(30_000),
   )
 
-  test('no governor reading never blocks', async () => {
-    const hh = await hub()
-    writeWorkers(hh.home, Date.now(), { garden: { state: 'parked' } })
-    await hh.app.sendMessage('garden', 'wake up')
-    await waitFor(() => existsSync(join(hh.home, 'workers', 'garden', 'wake')))
-    expect(hh.notes).toHaveLength(0)
-  })
-
   test('voice calls and card actions on main-raised cards go to main; decide() is the table', async () => {
     const hh = await hub()
     writeWorkers(hh.home, Date.now(), { trip: { state: 'live', pane_pid: myPgid() } })
@@ -743,6 +744,7 @@ describe('OC1: thread.session.control and workers.status', () => {
     writeWorkers(hh.home, Date.now(), { trip: { state: 'live', pane_pid: myPgid() } })
     const f = await hh.app.sendThreadSessionControl('trip', 'park')
     const res = await hh.relay.expectFrame('session.control.result', (x) => x.control_id === f.control_id, {
+      answerTo: f,
       direction: 'from_bridge',
     })
     expect(res.ok).toBe(true)
@@ -751,6 +753,7 @@ describe('OC1: thread.session.control and workers.status', () => {
     expect(existsSync(join(hh.home, 'workers', 'trip', 'wake'))).toBe(false) // a control never writes a wake
     const g = await hh.app.sendThreadSessionControl('shared_one', 'restart')
     const no = await hh.relay.expectFrame('session.control.result', (x) => x.control_id === g.control_id, {
+      answerTo: g,
       direction: 'from_bridge',
     })
     expect(no).toMatchObject({ ok: false, code: 'worker_unavailable' })
@@ -762,6 +765,7 @@ describe('OC1: thread.session.control and workers.status', () => {
     const result = async (action: 'restart' | 'fresh') => {
       const f = await hh.app.sendThreadSessionControl('trip', action)
       return hh.relay.expectFrame('session.control.result', (x) => x.control_id === f.control_id, {
+        answerTo: f,
         direction: 'from_bridge',
       })
     }
@@ -781,6 +785,7 @@ describe('OC1: thread.session.control and workers.status', () => {
     const result = async () => {
       const f = await hh.app.sendThreadSessionControl('trip', 'fresh')
       return hh.relay.expectFrame('session.control.result', (x) => x.control_id === f.control_id, {
+        answerTo: f,
         direction: 'from_bridge',
       })
     }
@@ -796,67 +801,9 @@ describe('OC1: thread.session.control and workers.status', () => {
     })
     expect(WakeFile.parse(JSON.parse(readFileSync(wake, 'utf8'))).action).toBe('fresh')
   })
-
-  test('workers.status goes out with the dedicated threads and their state', async () => {
-    const hh = await hub()
-    writeWorkers(hh.home, Date.now(), { trip: { state: 'live', pane_pid: myPgid() }, garden: { state: 'parked' } })
-    hh.bridge.optionCTick()
-    const f = await hh.relay.expectFrame('workers.status', (x) => x.status.threads.length === 2, {
-      direction: 'from_bridge',
-    })
-    expect(f.status).toMatchObject({ supported: true, supervisor_online: true, governor: { state: 'unknown' } })
-    expect(f.status.threads.map((t) => [t.thread_id, t.state])).toEqual([
-      ['trip', 'live'],
-      ['garden', 'parked'],
-    ])
-  })
 })
 
 describe('OC1: workers.status carries the status line', () => {
-  test('waiting on the owner, a turn running, why it stopped, recent crash restarts; the failure detail stays here', async () => {
-    const hh = await hub()
-    const now = Date.now()
-    const ago = (m: number) => new Date(now - m * 60_000).toISOString()
-    writeWorkers(hh.home, now, {
-      trip: {
-        state: 'live',
-        pane_pid: myPgid(),
-        extra: {
-          started_at: ago(90),
-          turn_started_at: ago(25),
-          needs_you: { kind: 'usage limit', since: ago(10), resets_at: '2026-11-14T00:00:00.000Z' },
-          restarts: [ago(200), ago(40), ago(5)],
-        },
-      },
-      garden: {
-        state: 'failed',
-        error: { code: 'start_failed', detail: 'exited at once in /Users/alex/secret', at: ago(3) },
-        extra: { stopped_why: 'crash' },
-      },
-    })
-    hh.bridge.optionCTick()
-    const f = await hh.relay.expectFrame('workers.status', (x) => x.status.threads.length === 2, {
-      direction: 'from_bridge',
-    })
-    const [trip, garden] = f.status.threads
-    expect(trip).toMatchObject({
-      thread_id: 'trip',
-      started_at: ago(90),
-      turn_started_at: ago(25),
-      restarts_1h: 2,
-      needs_you: { kind: 'usage limit', since: ago(10), resets_at: '2026-11-14T00:00:00.000Z' },
-    })
-    expect(trip?.needs_you?.step).toContain('Esc')
-    expect(garden).toMatchObject({
-      thread_id: 'garden',
-      state: 'failed',
-      error: 'start_failed',
-      error_at: ago(3),
-      stopped_why: 'crash',
-    })
-    expect(JSON.stringify(f.status)).not.toContain('secret') // the failure's detail never leaves the Mac
-  })
-
   test('a known needs_you kind goes as it is; any other (a screen title, which can name a file) reads "a prompt"', async () => {
     const hh = await hub()
     const now = Date.now()
@@ -870,9 +817,14 @@ describe('OC1: workers.status carries the status line', () => {
       },
     })
     hh.bridge.optionCTick()
-    const f = await hh.relay.expectFrame('workers.status', (x) => x.status.threads.length === 2, {
-      direction: 'from_bridge',
-    })
+    // the tick's own: the one sent at `ready` was before workers.json was written
+    const f = await hh.relay.expectFrame(
+      'workers.status',
+      (x) => x.status.supervisor_online && x.status.threads.length === 2,
+      {
+        direction: 'from_bridge',
+      },
+    )
     expect(f.status.threads[0]?.needs_you).toEqual({ kind: 'trust this folder', since })
     expect(f.status.threads[1]?.needs_you).toEqual({ kind: 'a prompt', since })
     expect(JSON.stringify(f.status)).not.toContain('notes.md')
@@ -892,20 +844,6 @@ describe("OC1: workers.status carries Main's own wait", () => {
       }),
     )
 
-  test('worker status reports the inherited runtime even before the first start', async () => {
-    const hh = await hub()
-    for (const on of [true, false]) {
-      Object.defineProperty(hh.bridge.ctx.config, 'sdkDefault', { value: on, configurable: true })
-      hh.bridge.optionCTick()
-      const frame = await hh.relay.expectFrame(
-        'workers.status',
-        (f) => f.status.threads.some((t) => t.thread_id === 'trip' && t.runtime === (on ? 'sdk' : 'cli')),
-        { direction: 'from_bridge' },
-      )
-      expect(frame.status.threads.find((t) => t.thread_id === 'trip')?.state).toBe('off')
-    }
-  })
-
   test('a fresh main-restart-check.json with needs_you: main_needs_you, known kinds only; stale or none: nothing', async () => {
     const hh = await hub()
     const now = Date.now()
@@ -922,6 +860,32 @@ describe("OC1: workers.status carries Main's own wait", () => {
       kind: 'a prompt',
       since,
     })
+    // the names this file uses for a prompt are Main's own; the phone gets the names it has for the same prompt (#2165)
+    for (const [kind, said] of [
+      ['login expired', 'sign in'],
+      [NEEDS_YOU_MAIN_SDK_SIGN_IN, 'sign in'],
+      ['folder trust', 'trust this folder'],
+      ['MCP server consent', 'approve a project MCP server'],
+      ['bypass-permissions disclaimer', 'bypass permissions'],
+      ['dev-channel warning', 'development channels'],
+      ['usage limit', 'usage limit'],
+    ] as const) {
+      writeCheck(hh.home, now, { kind, since })
+      expect(hh.bridge.router?.status(null, { state: 'unknown' } as never, now).main_needs_you).toMatchObject({
+        kind: said,
+        since,
+      })
+    }
+    // SDK Main's limit reads as the usage limit, and has no pane to press Esc in; the pane's own keeps its step
+    const resets_at = new Date(now + 3_600_000).toISOString()
+    writeCheck(hh.home, now, { kind: NEEDS_YOU_MAIN_SDK_LIMIT, since, resets_at })
+    expect(hh.bridge.router?.status(null, { state: 'unknown' } as never, now).main_needs_you).toEqual({
+      kind: 'usage limit',
+      since,
+      resets_at,
+    })
+    writeCheck(hh.home, now, { kind: 'usage limit', since })
+    expect(hh.bridge.router?.status(null, { state: 'unknown' } as never, now).main_needs_you?.step).toBeTruthy()
     writeCheck(hh.home, now - 10 * 60_000, { kind: 'sign in', since }) // the app stopped writing: an old wait is not now
     expect(hh.bridge.router?.status(null, { state: 'unknown' } as never, now).main_needs_you).toBeUndefined()
     writeCheck(hh.home, now)

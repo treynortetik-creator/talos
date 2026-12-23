@@ -1,10 +1,10 @@
 #!/bin/bash
 # Chronos tick. launchd runs this every 5 minutes (io.github.chronos.tick).
 #
-# For each job that is due (enabled, scheduled today, past fire time + grace, inside its catch-up window,
+# For each job that is due (enabled, scheduled today, past its fire time, inside its catch-up window,
 # not already ran / claimed / failed for the day, not paused): claim it atomically (mkdir) and start
-# chronos-run.sh in the background. The grace period gives a live interactive Claude Code session first
-# shot at the job; Chronos is the durable backstop.
+# chronos-run.sh in the background. An in_session job also waits grace_min, which gives a live interactive
+# Claude Code session first shot at it; Chronos is the durable backstop. A background-only job does not wait.
 #
 #   Pause everything:  touch <home_dir>/PAUSED           (default ~/.chronos/PAUSED)
 #   Pause one job:     touch <home_dir>/paused-jobs/<id>

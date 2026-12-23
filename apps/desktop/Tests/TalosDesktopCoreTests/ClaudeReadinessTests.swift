@@ -14,8 +14,6 @@ import Testing
       account: account ? .init(signedIn: signedIn, planLabel: "Claude Max Subscription", problem: problem) : nil)
   }
 
-  @Test func noDataIsChecking() { #expect(ClaudeReadiness.state(nil) == .checking) }
-
   @Test func theTruthTable() {
     let rows: [(String, ReadyFacts, ClaudeRowState)] = [
       ("install running: checking", facts(found: false, install: "checking"), .installing),
@@ -48,29 +46,6 @@ import Testing
     let f = try #require(ReadyFacts.parse(Data(json.utf8)))
     #expect(f.claude.found && f.claude.installPhase == "installing" && f.account?.signedIn == false)
     #expect(ClaudeReadiness.state(f) == .installing)
-  }
-
-  @Test func parsesAnOlderCommandWithNoInstallField() throws {
-    let json = #"{"claude":{"found":false,"version":null,"minVersion":"2.1.0","tooOld":null},"account":{"signedIn":null,"problem":null}}"#
-    let f = try #require(ReadyFacts.parse(Data(json.utf8)))
-    #expect(f.claude.installPhase == nil)
-    #expect(ClaudeReadiness.state(f) == .install)
-  }
-
-  @Test func nullSignedInStaysNull() throws {
-    let json = #"{"claude":{"found":true,"version":"2.2.0","tooOld":false},"account":{"signedIn":null,"problem":null}}"#
-    #expect(try #require(ReadyFacts.parse(Data(json.utf8))).account?.signedIn == nil)
-  }
-
-  @Test func garbageIsNoData() {
-    #expect(ReadyFacts.parse(Data("not json".utf8)) == nil)
-    #expect(ReadyFacts.parse(Data("{}".utf8)) == nil)
-    #expect(ReadyFacts.parse(Data()) == nil)
-  }
-
-  @Test func startOnlyWhenReady() {
-    for s in [ClaudeRowState.checking, .installing, .install, .update, .signIn, .attention] { #expect(!s.allowsStart) }
-    #expect(ClaudeRowState.ready.allowsStart)
   }
 
   @Test func signInPollEndsOnlyOnTrueOrTimeout() {

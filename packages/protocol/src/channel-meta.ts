@@ -52,6 +52,7 @@ export const ChannelMeta = z
     trust: ChannelTrust,
     user: z.string().optional(),
     written_at: z.string().optional(), // a re-signed owner message: when the words were first written
+    linked_threads: z.string().optional(), // the threads the owner linked with @, ids joined by commas (thread-mentions.ts)
     run: z.enum(['tap']).optional(), // the Mac accepted this as the owner's tap on Run (run.ts); the only thing the agent trusts as one
     duration_s: z.string().optional(),
     file_path: z.string().optional(),

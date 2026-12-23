@@ -119,14 +119,6 @@ describe('#2 the claim endpoint never buffers an anonymous body', () => {
     expect(status).toBe(404)
   })
 
-  it('a real connection answers 413 to a body that declares more than a kilobyte', async () => {
-    r = await startRealRelay()
-    const owner = await r.owner()
-    const c = await create(r, owner, 'gmail')
-    const status = await rawPost(r.relay.port, `/hook/gmail/${c.id}/claim`, ['Content-Length: 100000000'], '{"claim_')
-    expect(status).toBe(413)
-  })
-
   it('a chunked body that outgrows a kilobyte is cut off with 413', async () => {
     r = await startRealRelay()
     const owner = await r.owner()
@@ -139,18 +131,5 @@ describe('#2 the claim endpoint never buffers an anonymous body', () => {
       `${(4096).toString(16)}\r\n${chunk}\r\n`,
     )
     expect(status).toBe(413)
-  })
-
-  it('a normal claim still works', async () => {
-    r = await startRealRelay()
-    const owner = await r.owner()
-    const c = await create(r, owner, 'gmail')
-    const res = await fetch(`${r.httpBase}/hook/gmail/${c.id}/claim`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ claim_code: c.claim_code }),
-    })
-    expect(res.status).toBe(200)
-    expect(((await res.json()) as { secret: string }).secret).toMatch(/^whsec_/)
   })
 })

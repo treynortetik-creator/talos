@@ -182,7 +182,7 @@ function PinControl({ target, className }: { target: PinTarget; className?: stri
 }
 
 /** The Library's Pinned section: the pins, Unpin on each, and Pin again on one just unpinned (until the Library closes). */
-export function PinnedSection() {
+export function PinnedSection({ hideEmpty }: { hideEmpty?: boolean }) {
   const p = usePins()
   // pins unpinned from here, kept to offer Pin again (a pin another device removed meanwhile just goes)
   const [gone, setGone] = useState<LibraryPinT[]>([])
@@ -199,6 +199,7 @@ export function PinnedSection() {
   const repin = async (pin: LibraryPinT) => {
     if (await p.repin(pin)) setGone((g) => g.filter((x) => x.id !== pin.id))
   }
+  if (hideEmpty && rows.length === 0) return null
   return (
     <section
       aria-label={PIN_TEXT.heading}

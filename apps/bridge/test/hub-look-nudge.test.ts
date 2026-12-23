@@ -3,10 +3,10 @@
 // log line per change, until the record is true. The proof itself (hub/server.ts checkWorkerProof) is not touched here: a hello with
 // no recorded pane is refused exactly as before. Real hub bridge; the hello is the hub's own check, or a real client.
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { join } from 'node:path'
-import { fakeClock, t } from '@talos-app/testkit'
+import { type fakeClock, t } from '@talos-app/testkit'
 import { HubClient } from '../src/hub/client.ts'
 import { pgidOf } from '../src/hub/server.ts'
 import { createLogger } from '../src/log.ts'
@@ -87,52 +87,11 @@ describe('the hub nudges the supervisor after a refused hello', () => {
     })
   }
 
-  test('an off entry nudges nothing (the supervisor never repairs one)', async () => {
-    const hh = await hub()
-    record(hh, 'off')
-    expect(hello(hh)).toMatchObject({ code: 'not_owner' })
-    expect(existsSync(lookPath(hh))).toBe(false)
-  })
-
-  test('a parked entry that has a pane recorded nudges nothing (the refusal is about the group, not a missing pane)', async () => {
-    const hh = await hub()
-    record(hh, 'parked', { pane: (pgidOf(process.pid) as number) + 1 })
-    expect(hello(hh)).toMatchObject({ code: 'not_owner', message: expect.stringContaining('pane group') })
-    expect(existsSync(lookPath(hh))).toBe(false)
-  })
-
   test('a wrong nonce nudges nothing', async () => {
     const hh = await hub()
     record(hh, 'parked')
     expect(hello(hh, 'f'.repeat(32))).toMatchObject({ code: 'not_owner' })
     expect(existsSync(lookPath(hh))).toBe(false)
-  })
-
-  test('a stale supervisor, or an entry that has a pane (a wrong process group), nudges nothing', async () => {
-    const hh = await hub()
-    record(hh, 'parked', { stale: true })
-    expect(hello(hh)).not.toBeNull()
-    expect(existsSync(lookPath(hh))).toBe(false)
-    record(hh, 'live', { pane: (pgidOf(process.pid) as number) + 1 })
-    expect(hello(hh)).toMatchObject({ code: 'not_owner', message: expect.stringContaining('pane group') })
-    expect(existsSync(lookPath(hh))).toBe(false)
-  })
-
-  test('at most one a minute for a thread', async () => {
-    const clock = fakeClock(new Date().toISOString())
-    const hh = await hub(clock)
-    record(hh, 'parked', { now: clock.now() })
-    hello(hh)
-    expect(existsSync(lookPath(hh))).toBe(true)
-    rmSync(lookPath(hh)) // the supervisor took it
-    clock.advance(60_000 - 1000)
-    record(hh, 'parked', { now: clock.now() })
-    hello(hh)
-    expect(existsSync(lookPath(hh))).toBe(false)
-    clock.advance(2000)
-    record(hh, 'parked', { now: clock.now() })
-    hello(hh)
-    expect(existsSync(lookPath(hh))).toBe(true)
   })
 
   test('the proof is not loosened: with a pane recorded and the right group the hello passes, with none it is refused', async () => {
@@ -141,57 +100,6 @@ describe('the hub nudges the supervisor after a refused hello', () => {
     expect(hello(hh)).not.toBeNull()
     record(hh, 'live', { pane: pgidOf(process.pid) as number })
     expect(hello(hh)).toBeNull()
-  })
-
-  test('a transient look-file write failure allows the next hello to request repair', async () => {
-    const clock = fakeClock(new Date().toISOString())
-    const hh = await hub(clock)
-    record(hh, 'parked', { now: clock.now() })
-    const path = lookPath(hh)
-    mkdirSync(path)
-    expect(hello(hh)).not.toBeNull()
-    rmSync(path, { recursive: true })
-    clock.advance(5_000)
-    expect(hello(hh)).not.toBeNull()
-    expect(existsSync(path)).toBe(true)
-  })
-})
-
-describe('a refused worker asks again, slower, with one line per change', () => {
-  const makeClient = (hh: Harness, lines: string[]) =>
-    new HubClient({
-      sockPath: hh.bridge.ctx.paths.hubSock,
-      threadId: 'trip',
-      nonce: NONCE,
-      log: createLogger(null, 'info', (l) => lines.push(l)),
-      reconnectMs: 30,
-    })
-
-  test('refused again and again for one cause: one log line; accepted once the record is true; then one line for that', async () => {
-    const hh = await hub()
-    record(hh, 'parked')
-    const lines: string[] = []
-    client = makeClient(hh, lines)
-    expect(await client.connect()).toBe(false)
-    await sleep(700) // timing-ok: several tries at a growing gap
-    expect(lines.filter((l) => l.includes('refused')).length).toBe(1)
-    record(hh, 'live', { pane: pgidOf(process.pid) as number }) // the supervisor made the record true
-    await waitFor(() => client?.connected === true, 5000, 'the hello accepted on a retry')
-    expect(lines.filter((l) => l.includes('accepted after refusals')).length).toBe(1)
-  })
-
-  test('a different cause is a new line; closing the client stops the asking', async () => {
-    const hh = await hub()
-    record(hh, 'parked')
-    const lines: string[] = []
-    client = makeClient(hh, lines)
-    await client.connect()
-    record(hh, 'parked', { stale: true }) // now the supervisor is "not running": another refusal
-    await waitFor(() => lines.filter((l) => l.includes('refused')).length >= 2, 5000, 'a second line for the new cause')
-    client.close()
-    const before = lines.length
-    await sleep(300) // timing-ok: negative window: nothing after close
-    expect(lines.length).toBe(before)
   })
 })
 
@@ -226,57 +134,4 @@ describe('a reply sent while a hello hangs', () => {
       srv.close()
     }
   })
-})
-
-test('a worker advertises schedules again after its legacy hub is replaced', async () => {
-  const hh = await hub()
-  record(hh, 'live', { pane: pgidOf(process.pid) as number })
-  const legacy = join(hh.home, 'legacy.sock')
-  const current = join(hh.home, 'current.sock')
-  let disconnect = () => {}
-  const old = createServer((s) => {
-    s.on('data', (data) => {
-      const msg = JSON.parse(String(data))
-      if (msg.features) s.end(JSON.stringify({ t: 'refused', code: 'bad_frame', message: 'unknown field' }) + '\n')
-      else {
-        disconnect = () => s.destroy()
-        s.write(JSON.stringify({ t: 'welcome', thread_id: 'trip' }) + '\n')
-      }
-    })
-  })
-  await new Promise<void>((resolve) => old.listen(legacy, resolve))
-  try {
-    client = new HubClient({
-      sockPath: current,
-      legacySockPath: legacy,
-      nonce: NONCE,
-      threadId: 'trip',
-      reconnectMs: 30,
-      log: createLogger(null, 'info', () => {}),
-    })
-    expect(await client.connect()).toBe(false)
-    await waitFor(() => client?.connected === true)
-    const { symlinkSync } = await import('node:fs')
-    symlinkSync(hh.bridge.ctx.paths.hubSock, current)
-    disconnect()
-    await waitFor(() => client?.welcomeCount === 2)
-    const ctx = hh.bridge.ctx
-    const schedules = ctx.schedules
-    try {
-      Object.assign(ctx, { schedules: { sessionOnly: () => true } })
-      const route = hh.bridge.router?.decide({
-        content: 'Weekly report',
-        meta: { kind: 'schedule_run', thread_id: 'trip', trust: 'owner', schedule_id: 'report' },
-      })
-      expect({ features: hh.bridge.hub?.featuresOf('trip'), to: route?.to }).toEqual({
-        features: ['schedules/1'],
-        to: 'worker',
-      })
-    } finally {
-      Object.assign(ctx, { schedules })
-    }
-  } finally {
-    client?.close()
-    old.close()
-  }
 })

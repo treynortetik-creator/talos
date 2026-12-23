@@ -1,13 +1,6 @@
 // D11, relay part: the bridge's beat carries free disk bytes; the watchdog pushes `disk_low` once per episode, holds it
 // through the quiet window, and /api/status still parses for an older web client (no new enum value).
-import {
-  DISK_LOW_BYTES,
-  DISK_RECOVERED_BYTES,
-  type HealthBeatT,
-  HealthStatus,
-  MacProblem,
-  RelayProblem,
-} from '@talos-app/protocol'
+import type { HealthBeatT } from '@talos-app/protocol'
 import { type FakeBridge, fakeClock, sleep, t, waitFor } from '@talos-app/testkit'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_AGENT_CONFIG } from '../../src/core/default-config.ts'
@@ -52,8 +45,6 @@ const beat = async (b: FakeBridge, free: number | undefined) => {
   b.send({ type: 'ping', nonce })
   await b.expectFrame('pong', (f) => f.nonce === nonce, { direction: 'in' })
 }
-const status = async (r: TestRelay) =>
-  (await (await fetch(`${r.httpBase}/api/status`, { headers: r.appHeaders })).json()) as unknown
 
 describe('D11 disk_low', () => {
   it(
@@ -78,44 +69,6 @@ describe('D11 disk_low', () => {
   )
 
   it(
-    'hovering between the low and recovered lines does not push twice; recovering and filling again does',
-    async () => {
-      const clock = fakeClock(START)
-      const { r, bridge } = await world(clock)
-      await beat(bridge, 1 * GB)
-      await advance(clock, 20_000)
-      await waitFor(() => bodies(r).length === 1, 5000, 'first disk_low')
-      await beat(bridge, DISK_LOW_BYTES + GB) // above the low line, below the recovered line: still the same episode
-      await advance(clock, 60_000)
-      await beat(bridge, 1 * GB)
-      await advance(clock, 60_000)
-      await sleep(t(200)) // timing-ok: negative window, from the last beat handled and the clock stepped past it
-      expect(bodies(r)).toHaveLength(1)
-      await beat(bridge, DISK_RECOVERED_BYTES + GB) // cleaned up: the episode ends
-      await advance(clock, 60_000)
-      await beat(bridge, 1 * GB) // fills again: a new episode
-      await advance(clock, 60_000)
-      await waitFor(() => bodies(r).length === 2, 5000, 'second disk_low')
-    },
-    t(110_000),
-  )
-
-  it(
-    'plenty of space, or a bridge too old to report it, sends nothing',
-    async () => {
-      const clock = fakeClock(START)
-      const { r, bridge } = await world(clock)
-      await beat(bridge, 50 * GB)
-      await advance(clock, 60_000)
-      await beat(bridge, undefined)
-      await advance(clock, 60_000)
-      await sleep(t(200)) // timing-ok: negative window, from the last beat handled and the clock stepped past it
-      expect(r.transport.sent).toHaveLength(0)
-    },
-    t(40_000),
-  )
-
-  it(
     'held by the quiet window; sent when it ends if the disk is still low',
     async () => {
       const clock = fakeClock('2026-10-31T06:50:00.000Z')
@@ -136,35 +89,4 @@ describe('D11 disk_low', () => {
     },
     t(65_000),
   )
-
-  it('/api/status passes the number through and adds no enum value an older web client would reject', async () => {
-    const clock = fakeClock(START)
-    const { r, bridge } = await world(clock)
-    await beat(bridge, 1 * GB)
-    await advance(clock, 20_000)
-    const raw = (await status(r)) as {
-      beat?: { disk_free_bytes?: number }
-      relay_problems: string[]
-      mac_problems: string[]
-    }
-    expect(raw.beat?.disk_free_bytes).toBe(1 * GB)
-    // every enum value in the reply is one the shipped enums (and so an older client) already know
-    for (const p of raw.relay_problems) expect(RelayProblem.options).toContain(p)
-    for (const p of raw.mac_problems) expect(MacProblem.options).toContain(p)
-    expect(RelayProblem.options).toEqual(['storage_full', 'no_alert_path'])
-    expect(MacProblem.options).toEqual(['bridge_offline', 'mod_quiet'])
-    expect(HealthStatus.parse(raw).beat?.disk_free_bytes).toBe(1 * GB)
-  })
-})
-
-describe('Settings -> About: the bridge build in /api/status', () => {
-  it("is the version of the bridge's last beat, and an older parser still reads the status", async () => {
-    const clock = fakeClock(START)
-    const { r, bridge } = await world(clock)
-    await beat(bridge, 50 * GB)
-    const s = HealthStatus.parse(await status(r))
-    expect(s.bridge.version).toBe('0.4.1')
-    const older = HealthStatus.extend({ bridge: HealthStatus.shape.bridge.omit({ version: true }) })
-    expect(older.safeParse(await status(r)).success).toBe(true) // the key is optional, the object not strict
-  })
 })

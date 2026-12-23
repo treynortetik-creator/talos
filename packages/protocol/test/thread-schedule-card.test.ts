@@ -127,13 +127,4 @@ describe("a thread session's schedule card", () => {
     expect(runsInSession({ runner: 'session', permissions: 'full' })).toBe(true)
     expect(runsInSession({ runner: 'headless', permissions: 'full' })).toBe(false)
   })
-
-  it('without a session name the card is exactly what it was', () => {
-    const c = composeScheduleCard(create, preview, null, opts())
-    expect(c.title).toBe('New scheduled job: Packing check')
-    expect(c.primary_label).toBe('Create job')
-    expect(c.kill_label).toBe('Kill new job')
-    expect(Object.keys(rows(c))).toEqual(['Runs', 'Next', 'As', 'Where', 'Posts to', 'Proposed by'])
-    expect(rows(c)['Proposed by']).toBe('Talos')
-  })
 })

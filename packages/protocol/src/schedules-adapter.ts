@@ -42,7 +42,12 @@ export type ValidateResult =
 export type ApplyResult =
   | { ok: true; etag: string | null }
   // `held`: Chronos refuses an update on a held job (its files changed outside); only an `adopt` clears it
-  | { ok: false; code: 'schedule_conflict' | 'schedule_invalid' | 'held' | 'schedule_not_found'; message: string }
+  // `delete_failed`: Chronos could not archive the job's folder or write jobs.json; `message` is a sentence for the owner
+  | {
+      ok: false
+      code: 'schedule_conflict' | 'schedule_invalid' | 'held' | 'schedule_not_found' | 'delete_failed'
+      message: string
+    }
 
 /** `held`: the files no longer match the approved record (S6.3); the bridge sends `schedule_held` instead. */
 export type SessionPromptResult =
@@ -62,7 +67,11 @@ export interface SchedulerAdapter {
     reason?: string
   }>
   snapshot(): Promise<ScheduleSnapshotT>
-  detail(id: string, reportRunId: string | null): Promise<{ detail: ScheduleDetailT; report: string | null } | null>
+  /** `triggers`: the job's event triggers as the scheduler reads them, for its card (#2395); left out when it has none or can't say. */
+  detail(
+    id: string,
+    reportRunId: string | null,
+  ): Promise<{ detail: ScheduleDetailT; report: string | null; triggers?: unknown[] } | null>
   /** Dry run: strip nothing (caller already stripped Talos fields), normalize, validate, preview, expected etag. Never writes. */
   validate(change: ChronosChangeT): Promise<ValidateResult>
   /**
@@ -83,6 +92,8 @@ export interface SchedulerAdapter {
     guard: string | null
     approvedAt: string
     tools?: { permissions: ScheduleT['permissions']; allowed_tools: string[] }
+    /** How many event triggers the approved job had; left out when it had none or the record doesn't say (#2439). */
+    triggers_count?: number
   } | null>
   /** Jobs a live session may take now (no grace). Also refreshes the session heartbeat (S7.4). */
   dueForSession(): Promise<DueForSession[]>

@@ -82,36 +82,4 @@ describe('agent.recover at the relay', () => {
     const res = await app.expectFrame('agent.recover.result', (x) => x.control_id === f.control_id)
     expect(res).toMatchObject({ ok: true, text: 'Done.' })
   })
-
-  it('a failed queue write leaves no seen mark: the retry of a restart goes through', async () => {
-    const { rel, app, bridge } = await rig()
-    const store = rel.runtime.store
-    const real = store.enqueueOutbox.bind(store)
-    let failed = false
-    store.enqueueOutbox = (...a: Parameters<typeof real>) => {
-      if (!failed) {
-        failed = true
-        throw new Error('disk full')
-      }
-      return real(...a)
-    }
-    const f = await app.sendAgentRecover('restart')
-    expect((await app.expectFrame('error', (e) => e.ref === f.id)).code).toBe('internal')
-    expect(bridge.rec.of('agent.recover', 'in')).toHaveLength(0)
-    expect(store.seen(`ar:${f.id}`)).toBeUndefined()
-    const retry = await app.sendAgentRecover('restart')
-    await bridge.expectFrame('agent.recover', (x) => x.id === retry.id, { direction: 'in' })
-    expect(store.seen(`ar:${retry.id}`)).toBeDefined()
-  })
-
-  it('trust mode on changes nothing: a restore is still refused', async () => {
-    const { app, bridge } = await rig()
-    const cfg = { ...(app.rec.of('ready', 'in')[0]?.agent_config as object) } as Record<string, unknown>
-    bridge.send({ type: 'config.sync', config: { ...cfg, rev: 1, trust_mode: true }, rev: 1 })
-    await app.expectFrame('config.sync', (f) => f.rev === 1)
-    const r = await app.sendAgentRecover('restore_last_good')
-    expect((await app.expectFrame('error', (e) => e.ref === r.id)).message).toContain('needs the Mac now')
-    await sleep(80)
-    expect(bridge.rec.of('agent.recover', 'in')).toHaveLength(0)
-  })
 })

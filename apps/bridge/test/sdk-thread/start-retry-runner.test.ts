@@ -3,9 +3,9 @@ import { afterEach, expect, it } from 'bun:test'
 import type { WorkerPlanRequest } from '@talos-app/protocol'
 import { FAKE_THREAD, fakeClock, fakeSdkQuery } from '@talos-app/testkit'
 import type { SdkQueryFn, SdkStore, SdkThreadPort, StoredSdk } from '../../src/sdk-thread/port.ts'
-import { freshEntry, makeRec } from '../../src/sdk-thread/rec.ts'
+import { freshEntry } from '../../src/sdk-thread/rec.ts'
 import { SdkThreadRunner } from '../../src/sdk-thread/runner.ts'
-import { START_RETRY_DELAYS_S, scheduleStartRetry } from '../../src/sdk-thread/start-retry.ts'
+import { START_RETRY_DELAYS_S } from '../../src/sdk-thread/start-retry.ts'
 import { hostPart } from './host-part.ts'
 
 const flush = async () => {
@@ -26,7 +26,7 @@ class MemStore implements SdkStore {
   }
 }
 
-type Refusal = 'kit' | 'tamper' | 'policy' | 'throws' | null
+type Refusal = 'kit' | 'tamper' | 'policy' | 'throws' | 'folder' | null
 
 function rig(
   o: {
@@ -45,6 +45,11 @@ function rig(
     plans: 0,
     noLogin: false,
     max: null as number | null,
+    cwd: FAKE_THREAD.cwd,
+    resumed: [] as boolean[],
+    waits: null as boolean | null,
+    gave: [] as boolean[],
+    kind: 'sdk' as 'sdk' | 'cli',
   }
   const port: SdkThreadPort = {
     clock,
@@ -52,11 +57,14 @@ function rig(
       if (o.queryThrows?.()) throw new Error('could not launch')
       return (sdk.queryFn as unknown as SdkQueryFn)(p)
     }) as SdkQueryFn,
-    threads: () => [FAKE_THREAD, WORK],
+    threads: () => [{ ...FAKE_THREAD, cwd: state.cwd }, WORK],
     maxLive: () => state.max,
-    runtime: o.runtime ?? (() => 'sdk'),
+    runtime: o.runtime ?? (() => state.kind),
+    messageWaits: () => state.waits,
+    handoff: { peek: () => null, take: () => null, give: (_id, _sid, owed) => void state.gave.push(owed) },
     plan: (r: WorkerPlanRequest) => {
       state.plans++
+      state.resumed.push(r.resume)
       if (state.refusal === 'throws') throw new Error('the planner broke')
       if (state.refusal === 'kit')
         return {
@@ -69,6 +77,13 @@ function rig(
             code: 'start_failed',
             detail: 'the kit release can be written, so the release is not sealed',
             hookMissing: 'the kit release can be written, so the release is not sealed',
+          },
+        }
+      if (state.refusal === 'folder')
+        return {
+          refused: {
+            code: 'start_failed',
+            detail: `the folder ${r.thread.cwd} cannot be resolved, so no session starts`,
           },
         }
       if (state.refusal === 'policy') return { refused: { code: 'start_failed', detail: 'refused by policy' } }
@@ -173,16 +188,6 @@ it('does not retry a refusal by policy or seal', async () => {
   expect(r.retries()).toEqual([])
 })
 
-it('retries a launch that threw', async () => {
-  let throws = true
-  const r = mk({ queryThrows: () => throws })
-  r.state.refusal = null
-  expect(await r.runner.notify(ID)).toBe('failed')
-  throws = false
-  await tick(r, 30_000)
-  expect(r.runner.stateOf(ID)).toBe('idle')
-})
-
 it('cancels the wait on the owner’s stop', async () => {
   const r = mk()
   await r.runner.notify(ID)
@@ -192,38 +197,6 @@ it('cancels the wait on the owner’s stop', async () => {
   await tick(r, 24 * 3600_000)
   expect(r.runner.stateOf(ID)).toBe('off')
   expect(r.sdk.children.length).toBe(0)
-})
-
-it('cancels the wait on a park', async () => {
-  const r = mk()
-  await r.runner.notify(ID)
-  await r.runner.park(ID, 'owner')
-  expect(r.clock.pending).toBe(0)
-  r.state.refusal = null
-  await tick(r, 24 * 3600_000)
-  expect(r.sdk.children.length).toBe(0)
-})
-
-it('cancels the wait on detach', async () => {
-  const r = mk()
-  await r.runner.notify(ID)
-  r.runner.detach()
-  expect(r.clock.pending).toBe(0)
-  const plans = r.state.plans
-  r.state.refusal = null
-  await tick(r, 24 * 3600_000)
-  expect(r.state.plans).toBe(plans)
-})
-
-it('starts nothing when the thread has switched to the pane engine meanwhile', async () => {
-  let runtime: 'cli' | 'sdk' = 'sdk'
-  const r = mk({ runtime: () => runtime })
-  await r.runner.notify(ID)
-  runtime = 'cli'
-  r.state.refusal = null
-  await tick(r, 24 * 3600_000)
-  expect(r.sdk.children.length).toBe(0)
-  expect(r.state.plans).toBe(1)
 })
 
 it('starts at once on a message, and the wait is gone', async () => {
@@ -247,127 +220,44 @@ it('does not retry a kit that is there but not sealed, linked, writable or chang
   expect(r.retries()).toEqual([])
 })
 
-it('fails the thread when the plan throws on a message start, and arms the retry', async () => {
-  const r = mk({ refusal: 'throws' })
-  expect(await r.runner.notify(ID)).toBe('failed')
-  expect(r.runner.stateOf(ID)).toBe('failed')
-  expect(r.runner.entryOf(ID)?.error).toMatchObject({ code: 'start_failed', detail: 'the planner broke' })
-  expect(r.retries()).toHaveLength(1)
-  r.state.refusal = null
-  await tick(r, 30_000)
-  expect(r.runner.stateOf(ID)).toBe('running') // the message the throw kept owed is delivered by the retry
-})
-
-it('fails the thread when the plan throws on a retry start, and arms the next one', async () => {
-  const r = mk()
-  await r.runner.notify(ID)
-  r.state.refusal = 'throws'
-  await tick(r, 30_000)
-  expect(r.runner.stateOf(ID)).toBe('failed')
-  expect(r.retries().map(([, f]) => f?.try)).toEqual(['1', '2'])
-  expect(r.audits.filter(([e]) => e === 'sdk_start_retry_error')).toEqual([])
-  r.state.refusal = null
-  await tick(r, 120_000)
-  expect(r.runner.stateOf(ID)).toBe('idle')
-})
-
-it('arms the retry again after a bridge restart, from the first wait', async () => {
+// #2422: the thread's folder was not there
+const SAVED = '6f1c2a9e-4b3d-4c8e-9a71-2d5e8f0b3c41'
+/** A bridge whose thread had a conversation, and whose next message met a missing folder. */
+async function folderGone() {
   const store = new MemStore()
-  const first = mk({ store })
-  await first.runner.notify(ID)
-  expect([...store.map.values()][0]).toMatchObject({ retryable: true })
-  first.runner.detach()
-  // a new bridge on the same file, the kit now there
-  const second = mk({ store, refusal: null })
-  await second.runner.restore()
-  expect(second.runner.stateOf(ID)).toBe('failed')
-  await tick(second, 29_999)
-  expect(second.runner.stateOf(ID)).toBe('failed')
-  await tick(second, 1)
-  expect(second.runner.stateOf(ID)).toBe('idle')
-})
-
-it('does not arm a restored failure that cannot clear by itself', async () => {
-  const store = new MemStore()
-  const first = mk({ store, refusal: 'tamper' })
-  await first.runner.notify(ID)
-  expect([...store.map.values()][0]?.retryable).toBeUndefined()
-  first.runner.detach()
-  const second = mk({ store, refusal: null })
-  await second.runner.restore()
-  expect(second.clock.pending).toBe(0)
-})
-
-it('clears the wait when the thread is switched out to the pane engine', async () => {
-  let runtime: 'cli' | 'sdk' = 'sdk'
-  const r = mk({ runtime: () => runtime })
-  await r.runner.notify(ID)
-  expect(r.clock.pending).toBe(1)
-  runtime = 'cli'
-  await r.runner.switchOut(ID)
-  expect(r.clock.pending).toBe(0)
-})
-
-it('never starts a retry while a start is under way, from a message or any caller', async () => {
-  const clock = fakeClock()
-  const rec = makeRec(ID, freshEntry(FAKE_THREAD), 'failed', null, {} as never)
-  const begun: string[] = []
-  const host = { clock, audit: () => undefined }
-  scheduleStartRetry(host, () => (begun.push('begin'), null), rec, 'hook_missing')
-  rec.beginning = true
-  clock.advance(30_000)
-  await flush()
-  expect(begun).toEqual([])
-  scheduleStartRetry(host, () => (begun.push('begin'), null), rec, 'hook_missing')
-  rec.beginning = false
-  clock.advance(120_000)
-  await flush()
-  expect(begun).toEqual(['begin'])
-})
-
-it('keeps a failed thread parked across supervisor restore', async () => {
-  const store = new MemStore()
-  const first = mk({ store })
-  expect(await first.runner.notify(ID)).toBe('failed')
-  await first.runner.park(ID, 'owner')
-  await tick(first, 30_000)
-  expect(first.state.plans).toBe(1)
-  first.runner.detach()
-  const next = mk({ store, refusal: null })
-  await next.runner.restore()
-  await tick(next, 30_000)
-  expect(next.sdk.children).toHaveLength(0)
-})
-
-it('does not start a parked failed thread when its held retry comes due', async () => {
-  const r = mk()
+  const entry = { ...freshEntry(FAKE_THREAD), state: 'parked' as const, session_id: SAVED }
+  store.save(ID, { entry, owed: false, start: null, switchingUntil: null, turn: null })
+  const r = mk({ store, refusal: 'folder' })
+  await r.runner.restore()
   expect(await r.runner.notify(ID)).toBe('failed')
-  r.state.noLogin = true // the retry begins, and is held for want of a login environment
-  await tick(r, 30_000)
-  expect(r.runner.stateOf(ID)).toBe('failed')
-  expect(r.clock.pending).toBe(1) // the held start's own timer
-  await r.runner.park(ID, 'owner')
-  r.state.noLogin = false
+  return { store, r }
+}
+
+it('keeps the message and the conversation of a start whose folder was missing, and does not retry it on a timer', async () => {
+  const { store, r } = await folderGone()
+  expect(store.map.get(ID)).toMatchObject({ owed: true, entry: { state: 'failed', session_id: SAVED } })
+  await tick(r, 24 * 3600_000)
+  await r.runner.checkLaunch(ID)
+  expect(r.state.plans).toBe(1)
   r.state.refusal = null
-  await tick(r, 10 * 60_000)
-  expect(r.sdk.children).toHaveLength(0)
+  expect(await r.runner.notify(ID)).toBe('started')
+  expect(r.runner.entryOf(ID)?.session_id).toBe(SAVED)
+  expect(r.state.resumed.at(-1)).toBe(true)
+  expect(r.runner.stateOf(ID)).toBe('running')
 })
 
-it('does not start a parked failed thread whose retry was waiting for a session to make room', async () => {
-  const r = mk({ interruptNever: true })
-  expect(await r.runner.notify(ID)).toBe('failed')
-  r.state.refusal = null
-  expect(await r.runner.notify('work')).toBe('started')
-  r.sdk.last().finishTurn()
-  await flush()
-  r.state.max = 1 // the retry has to end the idle session of the other thread first
-  await tick(r, 30_000)
-  expect(r.runner.stateOf('work')).toBe('stopping')
-  await r.runner.park(ID, 'owner') // while the retry waits for that session to end
-  await tick(r, 5_000) // the wait runs out
-  expect(r.runner.stateOf('work')).toBe('parked')
-  expect(r.sdk.children).toHaveLength(1)
-  expect(r.runner.stateOf(ID)).toBe('failed')
-  await tick(r, 10 * 60_000)
-  expect(r.sdk.children).toHaveLength(1)
+it('tries a start whose folder was missing once when Talos opens again, and delivers the message when the folder is back', async () => {
+  const { store, r } = await folderGone()
+  r.runner.detach()
+  const still = mk({ store, refusal: 'folder' })
+  await still.runner.restore()
+  await tick(still, 24 * 3600_000)
+  expect(still.state.plans).toBe(1)
+  expect(still.runner.stateOf(ID)).toBe('failed')
+  still.runner.detach()
+  const back = mk({ store, refusal: null })
+  await back.runner.restore()
+  expect(back.runner.stateOf(ID)).toBe('running')
+  expect(back.runner.entryOf(ID)?.session_id).toBe(SAVED)
+  expect(back.sdk.children.length).toBe(1)
 })

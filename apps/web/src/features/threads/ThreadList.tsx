@@ -1,8 +1,8 @@
 import type { MessageT, ThreadT } from '@talos-app/protocol'
 import { ownValue } from '@talos-app/protocol'
-import { useMemo, useState } from 'react'
-import { useSearchParams } from 'react-router'
-import { useTalos, useTalosClient } from '../../lib/client.ts'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { useLocation, useSearchParams } from 'react-router'
+import { useTalos } from '../../lib/client.ts'
 import { shortAge } from '../../lib/format.ts'
 import { useThreadStatus } from '../../lib/threadStatus.ts'
 import { cn } from '../../ui/cn.ts'
@@ -12,16 +12,23 @@ import { Meander } from '../../ui/Meander.tsx'
 import { ScrollRegion } from '../../ui/ScrollRegion.tsx'
 import { StatusDot } from '../../ui/StatusDot.tsx'
 import { ThreadIcon } from '../../ui/ThreadIcon.tsx'
+import { BellMark } from '../bell/BellMark.tsx'
+import { marksOf } from '../bell/lines.ts'
+import { useBell } from '../bell/useBell.ts'
 import { BugHeaderButton } from '../bugreport/BugButton.tsx'
 import { useAwaitingOwner } from '../cards/useAwaitingOwner.ts'
+import { CardGoneNotice } from '../home/CardGoneNotice.tsx'
 import { SessionLine } from '../thread-sessions/SessionStatus.tsx'
 import { rowShowsSession, useSessionWords } from '../thread-sessions/useSessionWords.ts'
 import { Banners } from './Banners.tsx'
+import { MarkAllRead } from './MarkAllRead.tsx'
 import { ThreadManageList } from './manage/ThreadManageList.tsx'
 import { newestMessage } from './newestMessage.ts'
-import { readUpTo } from './readSeq.ts'
+import { QuietGroup } from './QuietGroup.tsx'
+import { splitQuiet, useQuietThreadIds } from './quietThreads.ts'
 import { StatusWord } from './StatusPill.tsx'
-import { inDrawnOrder } from './subThreads.ts'
+import { groupSubThreads, type ThreadGroup } from './subThreads.ts'
+import { ThreadFileDrop } from './ThreadFileDrop.tsx'
 import { ThreadRowWithSettings } from './ThreadMoreButton.tsx'
 import { ThreadRowMenu } from './ThreadRowMenu.tsx'
 import { NewThread } from './ThreadSettings.tsx'
@@ -63,7 +70,7 @@ function SessionOrPreview({ threadId, preview }: { threadId: string; preview: st
   )
 }
 
-function Row({ t, by, sub = false }: { t: ThreadT; by?: string | undefined; sub?: boolean }) {
+function Row({ t, by, sub = false, mark = 0 }: { t: ThreadT; by?: string | undefined; sub?: boolean; mark?: number }) {
   const unread = useTalos((s) => ownValue(s.unread, t.id) ?? 0)
   const status = useThreadStatus(t.id)
   const last = useTalos((s) => newestMessage(ownValue(s.messages, t.id)))
@@ -74,9 +81,11 @@ function Row({ t, by, sub = false }: { t: ThreadT; by?: string | undefined; sub?
       <ThreadRowWithSettings
         thread={t}
         wrap={(inner) => (
-          <ThreadRowMenu thread={t} swipe>
-            {inner}
-          </ThreadRowMenu>
+          <ThreadFileDrop threadId={t.id}>
+            <ThreadRowMenu thread={t} swipe>
+              {inner}
+            </ThreadRowMenu>
+          </ThreadFileDrop>
         )}
       >
         <Link
@@ -119,6 +128,7 @@ function Row({ t, by, sub = false }: { t: ThreadT; by?: string | undefined; sub?
               <IconBell width={12} height={12} aria-hidden="true" />
               <span>{NOTIFY_SHORT[t.notify]}</span>
             </span>
+            <BellMark count={mark} className="text-accent-text" />
             {unread > 0 && (
               <span
                 className="min-w-5 rounded-pill bg-accent px-1.5 text-center font-mono text-xs leading-5 text-on-accent"
@@ -135,55 +145,56 @@ function Row({ t, by, sub = false }: { t: ThreadT; by?: string | undefined; sub?
   )
 }
 
-/** The threads a list shows (not archived) that have unread. */
-function listedUnread(s: { unread: Record<string, number>; threads: readonly ThreadT[] }): string[] {
-  const listed = new Set(s.threads.filter((t) => !t.archived).map((t) => t.id))
-  return Object.entries(s.unread)
-    .filter(([id, n]) => n > 0 && listed.has(id))
-    .map(([id]) => id)
-}
-
-/** Every thread that shows unread is read up to the newest frame this device has seen; one `thread.read` each. */
-function MarkAllRead({ onResult }: { onResult: (ok: boolean) => void }) {
-  const client = useTalosClient()
-  // only threads a list shows: an archived thread's unread is never on screen, so it must not enable the button
-  const any = useTalos((s) => listedUnread(s).length > 0)
-  return (
-    <button
-      type="button"
-      data-testid="mark-all-read"
-      aria-label="Mark all read"
-      disabled={!any}
-      onClick={() => {
-        const st = client.store.getState()
-        // Nothing is cleared that the relay did not get: offline, every badge stays and the header says why.
-        let ok = true
-        for (const id of listedUnread(st))
-          if (!client.markThreadRead(id, readUpTo(st), { needConnection: true })) ok = false
-        onResult(ok)
-      }}
-      className="min-h-11 rounded-button px-3 text-sm font-semibold hover:bg-surface-2 disabled:opacity-40"
-    >
-      Mark all read
-    </button>
-  )
-}
-
 export function ThreadList() {
   const agent = useAgentName()
   const all = useTalos((s) => s.threads)
-  const [showArchived, setShowArchived] = useState(false)
   // Settings -> Agent links here with ?manage=1: open straight in the reorder / rename mode
   const [params] = useSearchParams()
+  // the phone menu's "Archived (n)" links here with ?archived=1
+  const archivedAsked = params.get('archived') === '1'
+  const [showArchived, setShowArchived] = useState(archivedAsked)
+  const { key: arrival } = useLocation()
+  // the arrival whose archived section has been brought into view: once each, never again when the list changes
+  const arrived = useRef<string | null>(null)
+  const archivedSection = useRef<HTMLDivElement>(null)
+  const archivedToggle = useRef<HTMLButtonElement>(null)
+  // every render: the threads, and so the section, may come after the arrival
+  useEffect(() => {
+    if (!archivedAsked || arrived.current === arrival) return
+    if (!showArchived) {
+      setShowArchived(true)
+      return
+    }
+    const section = archivedSection.current
+    if (!section) return
+    arrived.current = arrival
+    section.scrollIntoView?.({ block: 'start' })
+    archivedToggle.current?.focus({ preventScroll: true })
+  })
   const [editing, setEditing] = useState(() => params.get('manage') === '1')
   const [markFailed, setMarkFailed] = useState(false)
   const [dismissed, dismiss] = useExplainerDismissed()
+  const marks = marksOf(useBell().lines)
   // one list in the owner's order (the same order as the sidebar); agent-made threads carry a small "by" tag
-  const { active, archived } = useMemo(() => {
+  const quietIds = useQuietThreadIds()
+  const { live, quiet, archived } = useMemo(() => {
     const sorted = all.slice().sort((a, b) => a.order - b.order)
     // each parent with its sub-threads right under it (subThreads.ts)
-    return { active: inDrawnOrder(sorted.filter((t) => !t.archived)), archived: sorted.filter((t) => t.archived) }
-  }, [all])
+    const groups = groupSubThreads(sorted.filter((t) => !t.archived))
+    return { ...splitQuiet(groups, quietIds), archived: sorted.filter((t) => t.archived) }
+  }, [all, quietIds])
+  const rows = (groups: readonly ThreadGroup<ThreadT>[]) =>
+    groups.flatMap((g) =>
+      [g.thread, ...g.subs].map((t) => (
+        <Row
+          key={t.id}
+          t={t}
+          mark={marks.get(t.id) ?? 0}
+          by={t.kind === 'agent' ? agent : undefined}
+          sub={t !== g.thread}
+        />
+      )),
+    )
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className="top-band">
@@ -215,6 +226,8 @@ export function ThreadList() {
           Not connected, so nothing was marked read. Try again when you are back online.
         </p>
       )}
+      {/* with no main thread to land on, a notification for a card that is gone lands here */}
+      <CardGoneNotice />
       <Banners />
       <ScrollRegion label="Thread list" className="min-h-0 flex-1 overflow-y-auto">
         {/* inside the scroller: at large text the card scrolls away with the rows instead of pinning them to a sliver */}
@@ -245,22 +258,17 @@ export function ThreadList() {
           </div>
         ) : (
           <>
-            <ul className="m-0 list-none divide-y divide-line/60 p-0 pt-1">
-              {active.map((t) => (
-                <Row
-                  key={t.id}
-                  t={t}
-                  by={t.kind === 'agent' ? agent : undefined}
-                  sub={!!t.parent_id && active.some((p) => p.id === t.parent_id && !p.parent_id)}
-                />
-              ))}
-            </ul>
+            <ul className="m-0 list-none divide-y divide-line/60 p-0 pt-1">{rows(live)}</ul>
+            <QuietGroup groups={quiet} tone="surface">
+              {(shown) => <ul className="m-0 list-none divide-y divide-line/60 p-0">{rows(shown)}</ul>}
+            </QuietGroup>
             <div className="px-4 py-3">
               <NewThread />
             </div>
             {archived.length > 0 && (
-              <div className="px-4 py-3">
+              <div ref={archivedSection} className="px-4 py-3">
                 <button
+                  ref={archivedToggle}
                   type="button"
                   aria-expanded={showArchived}
                   onClick={() => setShowArchived((v) => !v)}

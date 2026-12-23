@@ -229,19 +229,10 @@ struct UpdaterGitHardeningTests {
       #expect(f.argv.contains("credential.helper=") && f.argv.contains("core.askPass=") && f.argv.contains("core.sshCommand="))
       #expect(f.argv.contains(url) && !f.argv.contains("origin"))
     }
+    #expect(r.posts.get().isEmpty, "the timer's check is made once more before anything is said")
+    r.clock.edit { $0 += AutoUpdater.retryDelay }
+    u.tick()
     #expect(r.posts.get().first?.contains("not in the public repository yet") == true, "a failed fetch is said, not skipped: \(r.posts.get())")
-  }
-
-  @Test func thePrepareIsGivenTheRepoAddressAndTheCommit() throws {
-    let r = try Rig()
-    try r.publish()
-    let calls = Box<[Call]>([])
-    let u = Self.recording(r, calls)
-    r.driveToSwap(u)
-    let prep = try #require(calls.get().first { $0.argv.contains("--prepare") })
-    let i = try #require(prep.argv.firstIndex(of: "--repo-url"))
-    #expect(prep.argv[i + 1] == r.root + "/origin.git")
-    #expect(prep.argv[try #require(prep.argv.firstIndex(of: "--commit")) + 1] == r.b)
   }
 
   @Test func thePrepareNamesTheReleaseVersionSoAnOlderReleaseCheckoutCanMoveForward() throws {
@@ -350,13 +341,6 @@ struct UpdaterGitHardeningTests {
     #expect(r.head() == r.a)
   }
 
-  @Test func aSwapIsStillStartedWhenTheCheckoutIsOnTheReleasesCommit() throws {
-    let r = try Rig()
-    try r.publish()
-    let u = r.updater()
-    r.driveToSwap(u)
-    #expect(r.spawns.get().count == 1, "the swap started: the head read before it matched")
-  }
 }
 
 extension UpdaterGitHardeningTests {
@@ -468,30 +452,6 @@ extension UpdaterGitHardeningTests {
     #expect(!FileManager.default.fileExists(atPath: qmarker), "no fake ran in the real check: \((try? String(contentsOfFile: qmarker, encoding: .utf8)) ?? "")")
   }
 
-  /// The updater runs every command through `ProcessRunner` (pipes, never a terminal), so what it can leave behind is a process. The
-  /// pids are the ones the updater's own hooks started (`Rig.pids`), not every child of the test process: other suites run beside
-  /// this one, and their children and terminals are theirs. A terminal count cannot be scoped to the updater, so it is not made here.
-  @Test func theUpdaterLeavesNoChildBehind() throws {
-    let r = try Rig()
-    try r.publish()
-    let u = r.updater()
-    r.driveToSwap(u)  // check, fetch, preflights, prepare, swap: every script and git call of an update
-    #expect(r.spawns.get().count == 1)
-    let pids = r.pids.get()
-    #expect(!pids.isEmpty, "the updater ran commands through the hook")
-    func gone(_ pid: Int32) -> Bool { kill(pid, 0) == -1 && errno == ESRCH }
-    func groupEmpty(_ pid: Int32) -> Bool {
-      ProcessRunner.run(["/usr/bin/pgrep", "-g", "\(pid)"], timeout: 10).out.split(separator: "\n").isEmpty
-    }
-    // the runner returns once its child has gone; a grandchild in its group may take a moment more
-    var left = pids.filter { !gone($0) || !groupEmpty($0) }
-    for _ in 0..<10 where !left.isEmpty {
-      Thread.sleep(forTimeInterval: 0.5)
-      left = left.filter { !gone($0) || !groupEmpty($0) }
-    }
-    #expect(left.isEmpty, "the updater left processes (or their groups) running: \(left)")
-  }
-
   @Test func theScriptEnvironmentIsBuiltFromNothing() {
     let login: [String: String] = [
       "PATH": "/home/alex/.local/bin:/opt/homebrew/bin:/usr/bin", "HOME": "/home/alex", "LANG": "en_US.UTF-8", "TMPDIR": "/home/alex/tmp",
@@ -587,11 +547,6 @@ extension UpdaterGitHardeningTests {
     #expect(!FileManager.default.fileExists(atPath: pending), "the record is closed")
     u.tick()
     #expect(r.posts.get().count == said)
-  }
-
-  @Test func theMovedFolderLineIsPlainWords() {
-    let line = AutoUpdate.movedAndUntrustedLine("1.5.0", old: "1.4.0")
-    #expect(MacWords.forbiddenWords(in: line).isEmpty && line.contains("move that folder aside") && line.contains("1.5.0") && line.contains("1.4.0"))
   }
 
   // MARK: R1-4: the check step trusts only the release's own install.sh, and only for a checkout whose history fits

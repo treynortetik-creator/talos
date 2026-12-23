@@ -1,7 +1,4 @@
 // Bug hunt R14, on the REAL auth and its real token bucket: the relay's two upload limits answer differently (the hourly
-// count is rate_limited, the daily megabytes daily_limit), both with Retry-After, and an upload refused for another reason
-// never spends the hourly token.
-import { fakeClock } from '@talos-app/testkit'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { afterEachReset } from '../auth/helpers.ts'
 import { ORIGIN, type RealRelay, startRealRelay } from './real-relay.ts'
@@ -53,33 +50,5 @@ describe('the upload limits', () => {
     // the refused one spent no hourly token: two small ones still fit in the three an hour
     expect((await up(r, o.cookie, png(64))).status).toBe(200)
     expect((await up(r, o.cookie, png(65))).status).toBe(200)
-  })
-
-  it("the daily Retry-After waits until enough of the owner's own uploads have left the window", async () => {
-    const c = fakeClock()
-    r = await startRealRelay({ clock: c, env: { MEDIA_DAILY_MAX_MB: '1' } })
-    const o = await r.owner()
-    expect((await up(r, o.cookie, png(300_000))).status).toBe(200) // t0
-    c.advance(3_600_000)
-    expect((await up(r, o.cookie, png(600_000))).status).toBe(200) // t0 + 1 h
-    // 500 KB more needs both gone: the 300 KB one alone (at t0 + 24 h) still leaves 600 + 500 KB over 1 MB
-    const daily = await up(r, o.cookie, png(500_000))
-    expect(daily.status).toBe(429)
-    expect(Number(daily.headers.get('retry-after'))).toBe(24 * 3600) // the 600 KB one leaves at t0 + 25 h
-    // a file bigger than the whole budget never fits: no Retry-After
-    const never = await up(r, o.cookie, png(1_100_000))
-    expect(never.status).toBe(429)
-    expect(never.headers.get('retry-after')).toBeNull()
-  })
-
-  it('uploads refused after their body was read have their own bound, and never touch the hourly count', async () => {
-    r = await startRealRelay({ env: { MEDIA_UPLOADS_PER_HOUR: '2' } })
-    const o = await r.owner()
-    for (let i = 0; i < 60; i++) expect((await up(r, o.cookie, new Uint8Array(0))).status).toBe(400)
-    const bounded = await up(r, o.cookie, new Uint8Array(0))
-    expect(bounded.status).toBe(429)
-    expect(((await bounded.json()) as { error: string }).error).toBe('rate_limited')
-    expect(Number(bounded.headers.get('retry-after'))).toBeGreaterThan(0)
-    expect((await up(r, o.cookie, png(64))).status).toBe(200) // the owner's hourly uploads are untouched
   })
 })

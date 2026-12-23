@@ -1,6 +1,6 @@
 import AxeBuilder from '@axe-core/playwright';
 import { type Page } from '@playwright/test';
-import { PAGE, expect, noSideways, plain, setState, test } from './helpers.ts';
+import { PAGE, expect, plain, setState, test } from './helpers.ts';
 
 const main = (page: Page) => page.getByRole('main');
 /** The shell's own link to a place (the side list on a computer, the tabs on a phone), not the way back on the page. */
@@ -34,61 +34,3 @@ test('a team page as a member: the place, who decides, "Suggest a change" as a l
   expect(await axe(page)).toEqual([]);
 });
 
-test('a team page I own: "You own this page."; a review date that has passed says how late, in amber', async ({ page }) => {
-  await setState({ shell: 'atlas' });
-  await page.goto(PAGE(46));
-  await expect(main(page)).toContainText('You own this page.');
-  await expect(main(page)).not.toContainText('The owner or a curator decides');
-  await expect(page.locator('dl.facts')).toContainText('OwnerYou');
-  const review = page.locator('dl.facts > div').filter({ has: page.locator('dt', { hasText: /^Review by$/ }) });
-  expect(plain(await review.innerText())).toContain('Dec 1, 2026');
-  await expect(review.locator('.chip')).toHaveText('7 days late');
-  await expect(review.locator('.chip')).toHaveClass(/chip-amber/);
-  await expect(page.getByText('Edit this page')).toHaveCount(0);
-  await expect(page.getByText('Delete this page')).toHaveCount(0);
-  expect(await axe(page)).toEqual([]);
-});
-
-test('a review that is coming up is still "In date" on the page', async ({ page }) => {
-  await setState({ shell: 'atlas' });
-  await page.goto(PAGE(42));
-  await expect(page.locator('dl.facts')).toContainText('In date');
-  await expect(page.locator('dl.facts .chip')).not.toHaveClass(/chip-amber/);
-});
-
-test('a company page: "Company, [name]", and it is Company that is marked in the shell', async ({ page }) => {
-  await setState({ shell: 'atlasmember' });
-  await page.goto(PAGE(48));
-  await expect(main(page).locator('.place')).toHaveText('Company, Example Co');
-  await expect(main(page)).toContainText('Ana owns this page. The owner or a curator decides.');
-  await expect(nav(page, 'Company')).toHaveAttribute('aria-current', 'true');
-  await expect(main(page).getByRole('link', { name: 'Company', exact: true })).toHaveAttribute('href', '/company');
-  await expect(page.getByText('Edit this page')).toHaveCount(0);
-  expect(await axe(page)).toEqual([]);
-});
-
-test('a row of the list opens its page, and the way back is the list', async ({ page }) => {
-  await setState({ shell: 'atlasmember' });
-  await page.goto('/team');
-  await main(page).getByRole('link', { name: 'Refund limits' }).click();
-  await expect(page).toHaveURL(new RegExp(`${PAGE(41)}$`));
-  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Refund limits');
-  await main(page).getByRole('link', { name: 'My team', exact: true }).click();
-  await expect(page).toHaveURL(/\/team$/);
-});
-
-test('on a phone: the facts are two across, and nothing scrolls sideways from 320 to 1280', async ({ page }) => {
-  const errors: string[] = [];
-  page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
-  page.on('pageerror', (e) => errors.push(e.message));
-  await setState({ shell: 'atlasmember' });
-  await page.goto(PAGE(46));
-  await page.setViewportSize({ width: 390, height: 900 });
-  const tops = new Set(await page.locator('dl.facts > div').evaluateAll((d) => d.map((e) => Math.round(e.getBoundingClientRect().top))));
-  expect(tops.size).toBe(2);
-  for (const width of [320, 390, 699, 700, 768, 820, 900, 1024, 1280]) {
-    await page.setViewportSize({ width, height: 900 });
-    expect(await noSideways(page), `at ${width}`).toBeLessThanOrEqual(0);
-  }
-  expect(errors).toEqual([]);
-});

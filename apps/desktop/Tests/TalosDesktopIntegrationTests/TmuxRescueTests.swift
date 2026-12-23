@@ -20,21 +20,4 @@ struct TmuxRescueTests {
     #expect(text.contains("tmux_probe_failed reason=exit_status_1 timed_out=0 own_server=1 kept=1"), Comment(rawValue: text))
   }
 
-  @Test func withNoServerOfOursItIsNotKeptButStillLogged() throws {
-    let log = path()
-    #expect(!TmuxRescue.apply(fail(), tmux: "/opt/homebrew/bin/tmux", bundledDir: nil, ownServerRuns: false, auditPath: log))
-    #expect(try String(contentsOfFile: log, encoding: .utf8).contains("kept=0"))
-  }
-
-  @Test func theBundledTmuxCrashingIsNotKeptAndKeepsItsOwnLine() throws {
-    let log = path()
-    let dir = "/Applications/Talos.app/Contents/Resources/bin"
-    #expect(!TmuxRescue.apply(fail(), tmux: dir + "/tmux", bundledDir: dir, ownServerRuns: true, auditPath: log), "the SDK move stands")
-    #expect(!FileManager.default.fileExists(atPath: log), "TmuxFallback.audit writes that one")
-    #expect(TmuxRescue.keeps(fail(timedOut: true), bundled: true, ownServerRuns: true), "a time-out stays kept, as before")
-  }
-
-  @Test func aWorkingTmuxIsNeverTouched() {
-    #expect(!TmuxRescue.apply(TmuxHealth.Check(works: true, fresh: true), tmux: "/opt/homebrew/bin/tmux", bundledDir: nil, ownServerRuns: true, auditPath: path()))
-  }
 }

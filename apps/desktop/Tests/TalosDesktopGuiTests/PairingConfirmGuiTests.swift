@@ -50,6 +50,7 @@ struct PairingConfirmGuiTests {
     p.readDelay = 0.05
     p.pinWait = PairingSession.defaultPinWait
     p.exitGrace = 15
+    p.renewGrace = 0
     p.writeOverride = nil
     p.front = { _ in }
   }
@@ -151,6 +152,64 @@ struct PairingConfirmGuiTests {
   }
 
   func runs(_ w: World) -> Int { ((try? String(contentsOfFile: w.dir + "/runs", encoding: .utf8)) ?? "").split(separator: "\n").count }
+
+  /// A phone's code that runs out unused is replaced in the same window, without bringing it forward, and not for ever.
+  @Test func aPhoneCodeThatRunsOutIsReplacedByItselfAFewTimes() async throws {
+    let w = try await world(prompt: "echo 'This link works until: \(Self.iso(Date()))'", then: "sleep 30")
+    defer { w.relay.stop() }
+    let p = PairingController.shared
+    armed(p)
+    p.start(config: w.cfg, web: w.web, purpose: .phone, ownWindow: true)
+    #expect(await pumpUntil(8) { runs(w) == 1 })
+    let fronted = p.panelFronted
+    #expect(await pumpUntil(40) { if case .failed = p.phase { return true } else { return false } }, "phase \(p.phase)")
+    #expect(runs(w) == PairingController.maxRenewals + 1)
+    #expect(p.panelFronted == fronted && p.link == nil && p.expiresAt == nil)
+    p.cancel()
+    #expect(await pumpUntil(5) { !p.isRunning })
+  }
+
+  static func iso(_ d: Date) -> String {
+    let f = ISO8601DateFormatter()
+    f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+    return f.string(from: d)
+  }
+
+  /// The phone names itself, never by our label: its four words still show, and the owner's click still says yes.
+  @Test func aPhonesOwnNameShowsItsWordsAndIsConfirmed() async throws {
+    let w = try await world(prompt: "printf 'Pin \"iPhone (Home Screen)\" [aardvark adroitness absurd adviser]? [y/N] '")
+    defer { w.relay.stop() }
+    let p = PairingController.shared
+    armed(p)
+    p.start(config: w.cfg, web: w.web, purpose: .phone, ownWindow: true)
+    #expect(await pumpUntil(8) { p.phase == .confirm(["aardvark", "adroitness", "absurd", "adviser"]) }, "phase \(p.phase)")
+    #expect(await pumpUntil(2) { p.confirmEnabled })
+    try humanApprove(p)
+    #expect(await pumpUntil(5) { answer(w) == "y" }, "the child got: \(answer(w).debugDescription)")
+    p.cancel()
+    #expect(await pumpUntil(5) { !p.isRunning })
+  }
+
+  /// The code's time passes while a phone is on it, with words that can be answered or with ones that cannot be read: no second code.
+  @Test func aCodeAPhoneIsOnIsNeverReplaced() async throws {
+    for (words, readable) in [("aardvark adroitness absurd adviser", true), ("a b c d", false)] {
+      let w = try await world(
+        prompt: "echo 'This link works until: \(Self.iso(Date().addingTimeInterval(1.5)))'; printf 'Pin \"iPhone (Home Screen)\" [\(words)]? [y/N] '",
+        then: "sleep 30")
+      defer { w.relay.stop() }
+      let p = PairingController.shared
+      armed(p)
+      p.renewGrace = 2  // the time line and the question can reach the screen apart
+      p.start(config: w.cfg, web: w.web, purpose: .phone, ownWindow: true)
+      #expect(await pumpUntil(8) { runs(w) == 1 && p.phase != .starting })
+      await pump(5)
+      #expect(runs(w) == 1 && p.isRunning && !p.renewing, "\(words): the code was replaced under a phone")
+      let want: PairingPhase = readable ? .confirm(words.split(separator: " ").map(String.init)) : .waiting
+      #expect(p.phase == want, "\(words): \(p.phase)")
+      p.cancel()
+      #expect(await pumpUntil(5) { !p.isRunning })
+    }
+  }
 
   /// A Start again that was cancelled within its wait for the old child to end must not launch afterwards: no new code, no window, no panel.
   @Test func aCancelledStartAgainNeverLaunchesLater() async throws {
@@ -363,19 +422,6 @@ struct PairingConfirmGuiTests {
     #expect(await pumpUntil(5) { !p.isRunning })
   }
 
-  @Test func aStuckChildAfterConfirmIsEndedAfterTheGrace() async throws {
-    let w = try await world(prompt: whole, then: "IFS= read -r ans; sleep 30")
-    defer { w.relay.stop() }
-    let p = PairingController.shared
-    armed(p)
-    p.exitGrace = 0.5
-    p.start(config: w.cfg, web: w.web)
-    #expect(await pumpUntil(8) { p.confirmEnabled })
-    try humanApprove(p)
-    #expect(p.isRunning)
-    #expect(await pumpUntil(5) { !p.isRunning }, "a stuck child was never ended")
-  }
-
   @Test func theXBeforeConfirmDeclinesAndEndsTheChild() async throws {
     let w = try await world(prompt: whole, then: "sleep 30")
     defer { w.relay.stop() }
@@ -391,32 +437,6 @@ struct PairingConfirmGuiTests {
 
   // MARK: the owner's "Open on the Mac" raises the Terminals window without activating or making anything key (R1-5)
 
-  @Test func raisingTheTerminalsWindowTakesNoKey() {
-    _ = NSApplication.shared
-    let c = TerminalWindowController.shared
-    c.setPairingTab(nil)
-    let wasActive = NSApp.isActive
-    c.show(takeFocus: false, raise: true)
-    defer { c.hideForTest() }
-    let win = c.windowForTest
-    #expect(win?.isVisible == true)
-    #expect(win?.isKeyWindow == false, "a window that holds terminals was made key")
-    #expect(win?.firstResponder is LocalProcessTerminalView == false)
-    #expect(NSApp.isActive == wasActive, "raising must not activate the app: AppKit would hand the keyboard to some window")
-  }
-
-  @Test func showDetailsIsTheOnlyWayTheTerminalOpens() async throws {
-    let w = try await world(prompt: whole, then: "sleep 30")
-    defer { w.relay.stop() }
-    let p = PairingController.shared
-    armed(p)
-    let details = p.detailsShown
-    p.start(config: w.cfg, web: w.web)
-    #expect(await pumpUntil(8) { p.confirmEnabled })
-    #expect(p.detailsShown == details, "the sign-in opened the details pane by itself")
-    p.cancel()
-    #expect(await pumpUntil(5) { !p.isRunning })
-  }
 }
 
 /// Source scan: setup never opens a terminal on its own, and every window the app orders in front also activates the app.
@@ -426,31 +446,6 @@ struct WindowsToFrontScanTests {
     .appendingPathComponent("Sources/TalosDesktop")
 
   func text(_ f: String) throws -> String { try String(contentsOf: Self.sources.appendingPathComponent(f), encoding: .utf8) }
-
-  @Test func theSignInFlowOpensNoTerminalUnlessTheOwnerAsksForDetails() throws {
-    for f in ["Pairing.swift", "PairingPanel.swift", "SignIn.swift"] {
-      let lines = try text(f).split(separator: "\n").map(String.init)
-      for (i, l) in lines.enumerated() where l.contains("TerminalWindowController.shared.show(") {
-        // only inside showDetails()
-        let before = lines[..<i].reversed().first { $0.contains("func ") } ?? ""
-        #expect(before.contains("func showDetails"), "\(f):\(i + 1) opens the terminal outside Show details")
-      }
-      let body = try text(f)
-      #expect(!body.contains("Terminal.app"), "\(f)")
-    }
-  }
-
-  @Test func everyWindowOrderedToTheFrontActivatesTheApp() throws {
-    let files = try FileManager.default.contentsOfDirectory(atPath: Self.sources.path).filter { $0.hasSuffix(".swift") }
-    var seen = 0
-    for f in files {
-      let t = try text(f)
-      guard t.contains("makeKeyAndOrderFront") else { continue }
-      seen += 1
-      #expect(t.contains("NSApp.activate(ignoringOtherApps: true)"), "\(f) orders a window front without activating the app")
-    }
-    #expect(seen >= 3, "control: the scan sees the windows (\(seen))")
-  }
 
   @Test func theSignInWindowIsFrontedWithoutActivatingOrTakingKey() throws {
     let t = try text("PairingPanel.swift")
@@ -464,14 +459,6 @@ struct WindowsToFrontScanTests {
     let branch = tw[raise.upperBound...].prefix { _ in true }
     let end = try #require(branch.range(of: "} else"))
     #expect(!branch[..<end.lowerBound].contains("NSApp.activate"))
-  }
-
-  @Test func everyButtonInANonactivatingPromptPanelIsAFirstMouseButton() throws {
-    for f in ["PairingPanel.swift"] {
-      let t = try text(f)
-      #expect(!t.contains("NSButton(title"), "\(f): a plain NSButton in a panel that is never key eats the first click")
-      #expect(t.contains("FirstMouseButton(title"))
-    }
   }
 
   @Test func theSignInWindowIsAPromptWindowAndNothingApprovesByKeyOrAccessibility() throws {

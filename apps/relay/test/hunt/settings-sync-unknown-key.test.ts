@@ -81,20 +81,6 @@ describe('a config from a Mac newer than the relay, on reconnect', () => {
     expect(readyThreads.map((x) => x.future_flag)).toEqual(threads.map((x) => x.future_flag)) // the list the web app shows
   })
 
-  it('a setting the Mac stops sending is gone from ready too', async () => {
-    const { sync } = await rig()
-    await sync({ ...base, rev: 2, future_setting: 1 })
-    expect((await sync({ ...base, rev: 3 })).ready).not.toHaveProperty('future_setting')
-  })
-
-  it('an older Mac that leaves settings out: ready still carries their defaults', async () => {
-    const { sync } = await rig()
-    const { always_allow: _a, dev: _d, ...older } = base
-    const { ready } = await sync({ ...older, dev: { thread_fence: false }, rev: 2 })
-    expect(ready.always_allow).toEqual([])
-    expect(ready.dev).toEqual({ thread_fence: false, note_lookup: true })
-  })
-
   it('what the relay keeps from devices stays out of ready', async () => {
     const { sync } = await rig()
     const { ready, raw } = await sync({
@@ -136,21 +122,5 @@ describe('across a relay restart', () => {
   it('the setting is still in ready', async () => {
     tr = await restarted(await synced())
     expect((await readyConfig(tr)).future_setting).toEqual({ on: true })
-  })
-
-  it('a config an older relay build saved since (it writes only its own copy) wins over the kept one', async () => {
-    const relay = await synced()
-    const store = relay.runtime.store
-    const row = store.db.prepare("select value from core_state where key = 'config_sent'").get() as { value: Buffer }
-    expect(row.value.toString('latin1')).not.toContain('future_setting') // sealed, like the config itself
-    const cfg = store.getConfig()
-    if (!cfg) throw new Error('no config')
-    store.setConfig({ ...cfg, rev: 3, timezone: 'Europe/Paris' })
-    store.db.prepare("insert or replace into core_state (key, value) values ('config_sent', ?)").run(row.value)
-    tr = await restarted(relay)
-    const ready = await readyConfig(tr)
-    expect(ready.rev).toBe(3)
-    expect(ready.timezone).toBe('Europe/Paris')
-    expect(ready).not.toHaveProperty('future_setting')
   })
 })

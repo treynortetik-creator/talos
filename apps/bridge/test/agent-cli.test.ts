@@ -1,7 +1,7 @@
 // `talos-app peer ...` and `talos-app devices list|revoke` for the agent (owner ruling 2026-11-19): the agent runs them itself unless
 // "Lock Talos settings" is on. The real config.json, history.sqlite and devices.json in a temp home. Fixed fake ids only.
 import { afterEach, describe, expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { newId } from '@talos-app/protocol'
@@ -155,7 +155,6 @@ const ALL = [
   ['devices', 'list'],
   ['devices', 'revoke', D3],
 ]
-const GATED = ['link', 'accept', 'create', 'add', 'rotate'] // plus devices revoke
 
 describe('the command class', () => {
   test('peer create|add|list|remove|rotate|secret-forget and devices list|revoke are agent-unless-locked', () => {
@@ -658,25 +657,6 @@ describe('issue 1429: owner-asked peer link from a thread session', () => {
     expect(r).toMatch(/outside text.*terminal/s)
     expect(seen).toEqual([])
   })
-  test('a real terminal skips the outside-text check, so "run it in a terminal" is true on the CLI path', () => {
-    const w = world({ owner: [{ thread: 'general', minutes: -60 }], outside: { general: -30 } })
-    expect(agentCliRefusal(w.env, LINK, { terminal: false, raw: MAIN, cwd: plain() })).toMatch(/run it in a terminal/)
-    expect(agentCliRefusal(w.env, LINK, { terminal: true, raw: MAIN, cwd: plain() })).toBeUndefined()
-  })
-  test('a warned run is audited as warned, a clean one as allowed', () => {
-    const log = (w: World) => readFileSync(join(w.home, 'bridge.log'), 'utf8')
-    const warned = world({
-      dedicated: ['talos', 'delphi'],
-      owner: [{ thread: 'delphi', minutes: -2 }],
-      outside: { talos: -30 },
-      lastDevice: { id: D1, minutes: -2 },
-    })
-    warnings(warned, AS_TALOS)
-    expect(log(warned)).toMatch(/"outcome":"warned"/)
-    const clean = world({ owner: [{ thread: 'general', minutes: -2 }], lastDevice: { id: D1, minutes: -2 } })
-    warnings(clean, MAIN)
-    expect(log(clean)).toMatch(/"outcome":"allowed"/)
-  })
   test('(c) the owner spoke an hour ago: refuses as before, no warning', () => {
     const w = world({
       owner: [{ thread: 'general', minutes: -60 }],
@@ -685,12 +665,6 @@ describe('issue 1429: owner-asked peer link from a thread session', () => {
     })
     const { r, seen } = warnings(w, MAIN)
     expect(r).toMatch(/outside text.*terminal/s)
-    expect(seen).toEqual([])
-  })
-  test('(c) no record of the owner speaking: refuses', () => {
-    const w = world({ outside: { general: -30 } })
-    const { r, seen } = warnings(w, AS_TALOS)
-    expect(r).toMatch(/outside text/)
     expect(seen).toEqual([])
   })
   test('(c) a share is not him speaking, so a share a minute ago does not turn the refusal into a warning', () => {

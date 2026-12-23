@@ -96,10 +96,10 @@ public enum PromptDetector {
   }
   private static func isRule(_ row: String) -> Bool { DialogMatcher.isFrameRule(row) }
 
-  /// The tab header of the agent's questions: `☐ Color`, or `← ☐ Color  ☐ Size  ✔ Submit →` for several.
+  /// The tab header of the agent's questions: `☐ Color`, or `← ☐ Color  ☒ Size  ✔ Submit →` for several (`☒`: answered, and every tab may be).
   private static func isQuestionHeader(_ row: String) -> Bool {
     let t = lead(row).text
-    return t.hasPrefix("\u{2610}") || (t.hasPrefix("\u{2190}") && t.contains("\u{2610}"))
+    return t.hasPrefix("\u{2610}") || (t.hasPrefix("\u{2190}") && (t.contains("\u{2610}") || t.contains("\u{2612}")))
   }
 
   /// `❯ label`: the cursor column and the label's column; nil when it is not a cursor row with something after it.
@@ -347,19 +347,28 @@ public struct PromptWatch: Sendable {
 
 /// How long a worker's pane has shown no dialog shape at all, repaints or not. Fed once per look. A held needs-you flag clears when this
 /// says gone: a pane whose status line repaints faster than `settle` never has a settled screen, so stillness cannot say it.
+///
+/// Only looks say it. When the Mac stalls, two looks far apart may both have met one short redraw, and nobody saw what was on the pane
+/// between them. So the time between two looks counts for a quarter of `settle` at most: looks a second apart (the app's) count in full,
+/// and it takes at least five looks in a row without a dialog, however far apart they are.
 public struct DialogAbsence: Sendable {
   public init() {}
-  private var since: Double?
+  private var lastLook: Double?
+  private var absent: Double = 0
 
   /// `present`: a dialog or prompt shape is on the screen now. True once none has been for `settle` running; a shape back starts over.
   public mutating func gone(present: Bool, at t: Double, settle: Double) -> Bool {
     guard !present else {
-      since = nil
+      reset()
       return false
     }
-    if since == nil { since = t }
-    return t - (since ?? t) >= settle
+    if let last = lastLook { absent += min(t - last, settle / 4) }
+    lastLook = t
+    return absent >= settle
   }
 
-  public mutating func reset() { since = nil }
+  public mutating func reset() {
+    lastLook = nil
+    absent = 0
+  }
 }

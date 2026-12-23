@@ -1,9 +1,9 @@
 // The socket side of the bug reporter: the report is signed by the device key and posted with the CSRF header; the relay's
 // answers map to the client's errors; the Mac's answer is read defensively.
-import { createDeviceKey, verifyOwnerFrame } from '@talos-app/protocol'
+import { createDeviceKey, RELAY_STORAGE_LOW, verifyOwnerFrame } from '@talos-app/protocol'
 import { describe, expect, it, vi } from 'vitest'
 import { TalosClientError } from '../../src/lib/client.ts'
-import { base64Of, createSocketBugs, toBugContext } from '../../src/lib/socketBugs.ts'
+import { base64Of, createSocketBugs } from '../../src/lib/socketBugs.ts'
 
 const report = {
   what_went_wrong: 'x',
@@ -13,12 +13,12 @@ const report = {
 }
 const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3])
 
-async function make(status = 201) {
+async function make(status = 201, body = '{}') {
   const key = await createDeviceKey()
   const calls: Array<{ url: string; init: RequestInit }> = []
   const fetchImpl = vi.fn(async (url: string, init: RequestInit) => {
     calls.push({ url, init })
-    return new Response('{}', { status })
+    return new Response(body, { status })
   }) as unknown as typeof fetch
   const ask = vi.fn(async () => ({ bridge_version: '9', claude_code: null, recent_errors: ['e'], logs: 'l' }))
   const bugs = createSocketBugs({
@@ -64,20 +64,16 @@ describe('send', () => {
   })
 })
 
-describe('context', () => {
-  it('asks for bug.context with a line count and reads the answer', async () => {
-    const { bugs, ask } = await make()
-    const c = await bugs.context(200)
-    expect(ask).toHaveBeenCalledWith(expect.objectContaining({ type: 'bug.context', lines: 200 }))
-    expect(c).toEqual({ bridgeVersion: '9', claudeCode: null, recentErrors: ['e'], logs: 'l' })
-  })
-  it('does not trust the shape of the answer', () => {
-    expect(toBugContext({ bridge_version: 5, recent_errors: 'no', logs: null })).toEqual({
-      bridgeVersion: '',
-      claudeCode: null,
-      recentErrors: [],
-      logs: '',
-    })
+describe('a relay with no room for the report (507)', () => {
+  const refused = async (body: string) =>
+    (await make(507, body)).bugs.send(report, { type: 'image/png', bytes: png }).catch((e: unknown) => e as Error)
+  it.each([
+    RELAY_STORAGE_LOW,
+    { error: 'storage_full', message: 'The relay has no room for more bug reports right now.' },
+  ])('says the relay\u2019s own sentence: $error', async (body) => {
+    const e = await refused(JSON.stringify(body))
+    expect(e).toBeInstanceOf(TalosClientError)
+    expect((e as Error).message).toBe(body.message)
   })
 })
 
@@ -102,10 +98,5 @@ describe('destination', () => {
       to: 'webhook',
       host: 'hooks.example.com',
     })
-  })
-  it('a refusal or an answer of another shape is not believed', async () => {
-    await expect(at(404, { error: 'not_found' }).destination()).rejects.toBeInstanceOf(TalosClientError)
-    await expect(at(200, { to: 'somewhere' }).destination()).rejects.toBeInstanceOf(TalosClientError)
-    await expect(at(200, { to: 'webhook' }).destination()).rejects.toBeInstanceOf(TalosClientError)
   })
 })

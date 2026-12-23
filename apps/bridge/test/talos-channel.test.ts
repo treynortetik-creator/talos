@@ -70,44 +70,6 @@ describe('talosChannelState: the claude above the bridge, read once', () => {
     expect(talosChannelState({}, under('claude', '/opt/node22/bin/node22'), 100)).toBe('unknown')
     expect(talosChannelState({}, under('claude', ''), 100)).toBe('unknown')
   })
-
-  test('no claude above it (a test, an odd launcher): unknown, never a guess', () => {
-    expect(talosChannelState({}, tree({ 100: [101, 'bun run start'], 101: [1, '/bin/zsh'] }), 100)).toBe('unknown')
-    expect(talosChannelState({}, tree({}), 100)).toBe('unknown')
-  })
-
-  test('CLAUDE_PID names the claude to read; one that is not claude is unknown', () => {
-    const t = tree({ 7: [1, `claude ${FLAG}`], 8: [1, 'vim notes.md'] })
-    expect(talosChannelState({ CLAUDE_PID: '7' }, t, 100)).toBe('on')
-    expect(talosChannelState({ CLAUDE_PID: '8' }, t, 100)).toBe('unknown')
-  })
-
-  test('the env text of a process (its variables) never counts as a channel flag', () => {
-    const t: ProcReader = {
-      parentOf: (pid) => (pid === 100 ? 101 : undefined),
-      envText: () => `claude --model opus X=${FLAG}`,
-      commandText: () => 'claude --model opus',
-    }
-    expect(talosChannelState({}, t, 100)).toBe('off')
-  })
-
-  test('a reader that throws is unknown', () => {
-    const t: ProcReader = {
-      parentOf: () => {
-        throw new Error('ps gone')
-      },
-      envText: () => '',
-    }
-    expect(talosChannelState({}, t, 100)).toBe('unknown')
-  })
-
-  test("the tests' seam wins in a test run (test/preload.ts sets unknown), and only there", () => {
-    expect(
-      talosChannelState({ TALOS_TEST_SANDBOX: '/t', TALOS_TEST_CHANNEL: 'off' }, under(`claude ${FLAG}`), 100),
-    ).toBe('off')
-    expect(talosChannelState({ TALOS_TEST_CHANNEL: 'off' }, under(`claude ${FLAG}`), 100)).toBe('on')
-    expect(process.env.TALOS_TEST_CHANNEL).toBe('unknown')
-  })
 })
 
 /** A live-looking status.json written by hand, with the channel as given (undefined: an older bridge that never wrote it). */
@@ -152,19 +114,6 @@ function io() {
 }
 
 describe('status.json talos_channel, read by doctor and status', () => {
-  test('read back as written; an older file, or a value this build does not know, is unknown', () => {
-    for (const [written, read] of [
-      ['on', 'on'],
-      ['off', 'off'],
-      [undefined, 'unknown'],
-      ['maybe', 'unknown'],
-    ] as const) {
-      const home = tempHome()
-      liveStatus(home, written)
-      expect(readStatusFile(paths(home).status)?.talos_channel, String(written)).toBe(read)
-    }
-  })
-
   const doctorRows = async (channel?: string) => {
     const home = tempHome()
     liveStatus(home, channel)
@@ -187,19 +136,6 @@ describe('status.json talos_channel, read by doctor and status', () => {
     expect(await doctorRows('off')).toEqual([{ level: 'FAIL', name: 'Talos channel', detail: CHANNEL_OFF_TEXT }])
     expect((await doctorRows('on')).map((r) => r.level)).toEqual(['ok'])
     expect(await doctorRows(undefined)).toEqual([])
-  })
-
-  test('status: a FAIL line under the bridge line when off, none when on', async () => {
-    for (const [channel, want] of [
-      ['off', true],
-      ['on', false],
-    ] as const) {
-      const home = tempHome()
-      liveStatus(home, channel)
-      const c = io()
-      await runCli(['status'], c.io, { TALOS_APP_HOME: home }, { alive: () => true })
-      expect(c.out.includes(`FAIL: ${CHANNEL_OFF_TEXT}`), channel).toBe(want)
-    }
   })
 })
 

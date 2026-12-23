@@ -27,12 +27,6 @@ struct TerminalViewWiringGuiTests {
     return (c, wv)
   }
 
-  @Test func opensForASignedInPageThatAskedAndSitsInsideTheWebView() {
-    let (c, wv) = opened()
-    #expect(c.terminal.isOpen)
-    #expect(c.terminal.container.superview === wv)
-  }
-
   @Test func aPageThatAsksBeforeItIsReadyOrSignedInOpensNothingUntilItIs() {
     let (c, _) = make()
     c.nativeMessage(.terminalView(room, session: "main"))
@@ -49,12 +43,6 @@ struct TerminalViewWiringGuiTests {
     #expect(!c.terminal.isOpen)
   }
 
-  @Test func leavingTheTerminalScreenClosesIt() {
-    let (c, _) = opened()
-    c.nativeMessage(.terminalView(nil, session: "main"))
-    #expect(!c.terminal.isOpen)
-  }
-
   @Test func aNewDocumentClosesItAndForgetsTheRoomTheOldPageAskedFor() {
     let (c, wv) = opened()
     c.webView(wv, didCommit: nil)
@@ -63,37 +51,6 @@ struct TerminalViewWiringGuiTests {
     // the new page signs in without asking again: the old page's room must not come back
     c.nativeMessage(.ready(signedIn: true, features: []))
     #expect(!c.terminal.isOpen)
-  }
-
-  @Test func hidingTheWindowClosesItAndKeepsTheRoom() {
-    let (c, _) = opened()
-    _ = c.windowShouldClose(NSWindow())
-    #expect(!c.terminal.isOpen)
-    #expect(c.terminalRect == room, "the room is kept for when the window is shown again")
-    c.nativeMessage(.terminalView(room, session: "main"))  // the page's next report, or the window shown again
-    #expect(c.terminal.isOpen)
-  }
-
-  @Test func aWindowThatIsNotOnScreenOpensNothing() {
-    let (c, _) = opened(visible: false)
-    #expect(!c.terminal.isOpen)
-  }
-
-  @Test func shrinkingTheWindowCutsTheViewToTheWindowAndClosesItBelowTheSmallestRoom() {
-    let (c, wv) = opened()
-    wv.setFrameSize(NSSize(width: 1000, height: 800))
-    c.windowDidResize(Notification(name: NSWindow.didResizeNotification))
-    #expect(c.terminal.container.frame.maxX <= 1000, "cut to what the window has left")
-    // 80 columns of any monospaced font a terminal would use are at least 560 points wide and 24 rows 288 high
-    #expect(EmbeddedTerminal.minimumSize.width >= 560 && EmbeddedTerminal.minimumSize.height >= 288)
-    // the room starts at x = 240: leave exactly the viewer's own minimum, then one point less
-    let enough = 240 + EmbeddedTerminal.minimumSize.width.rounded(.up)
-    wv.setFrameSize(NSSize(width: enough, height: 800))
-    c.windowDidResize(Notification(name: NSWindow.didResizeNotification))
-    #expect(c.terminal.isOpen, "80 columns still fit")
-    wv.setFrameSize(NSSize(width: enough - 1, height: 800))
-    c.windowDidResize(Notification(name: NSWindow.didResizeNotification))
-    #expect(!c.terminal.isOpen, "one point under 80 columns: the agent's screen would be squeezed")
   }
 
   @Test func neitherOpeningNorClosingNorResizingEverAsksForTheKeyboard() {

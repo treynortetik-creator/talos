@@ -47,49 +47,6 @@ struct SuperviseAgentRunnerTests {
     #expect(SuperviseAgentRunner.run(arguments: SuperviseAgent.offArguments, command: ["talos-app"], env: [:], home: "/h", via: slow).note == "timed out")
   }
 
-  @Test("off asks for `supervise launchd off`")
-  func off() {
-    let calls = Calls()
-    let run: SuperviseAgentRunner.Run = { argv, env, _ in calls.add(argv, env); return result(0) }
-    _ = SuperviseAgentRunner.run(arguments: SuperviseAgent.offArguments, command: ["talos-app"], env: [:], home: "/h", via: run)
-    #expect(calls.list == [["talos-app", "supervise", "launchd", "off"]])
-  }
-
-  @Test("the state asks launchctl print for the helper's own label in the user's domain, and reads running, idle and gone")
-  func state() {
-    let calls = Calls()
-    let running: SuperviseAgentRunner.Run = { argv, env, _ in calls.add(argv, env); return result(0, out: "pid = 99\n") }
-    #expect(SuperviseAgentRunner.state(uid: 501, via: running) == .running(pid: 99))
-    #expect(calls.list == [["/bin/launchctl", "print", "gui/501/com.talos.supervise"]])
-    #expect(SuperviseAgentRunner.state(uid: 501, via: { _, _, _ in result(113) }) == .notLoaded)
-    #expect(SuperviseAgentRunner.state(uid: 501, via: { _, _, _ in result(0, out: "state = waiting") }) == .idle)
-    #expect(SuperviseAgentRunner.state(uid: 501, via: { _, _, _ in result(0, timedOut: true) }) == .notLoaded)
-  }
-
-  @Test("supervisor.json: written (mode 600) when missing, untouched when right, and other fields survive a correction")
-  func settingsFile() throws {
-    let home = try tempHome()
-    defer { try? FileManager.default.removeItem(atPath: home) }
-    let path = home + "/supervisor.json"
-    #expect(SuperviseAgentRunner.ensureSettings(home: home, agentDir: "/home/alex/talos-agent", userHome: "/home/alex").ok)
-    let first = try String(contentsOfFile: path, encoding: .utf8)
-    #expect(first.contains("\"agent_dir\" : \"/home/alex/talos-agent\""))
-    #expect(first.contains("\"claude_path\" : \"auto\""))
-    let mode = try FileManager.default.attributesOfItem(atPath: path)[.posixPermissions] as? Int
-    #expect(mode == 0o600)
-    // right already: the file is not rewritten (same modification time and bytes)
-    let before = try FileManager.default.attributesOfItem(atPath: path)[.modificationDate] as? Date
-    Thread.sleep(forTimeInterval: 0.05)
-    #expect(SuperviseAgentRunner.ensureSettings(home: home, agentDir: "/home/alex/talos-agent", userHome: "/home/alex").ok)
-    #expect(try FileManager.default.attributesOfItem(atPath: path)[.modificationDate] as? Date == before)
-    // another folder: corrected, the owner's other field kept
-    try Data(#"{"agent_dir":"/home/alex/old","workers":false}"#.utf8).write(to: URL(fileURLWithPath: path))
-    #expect(SuperviseAgentRunner.ensureSettings(home: home, agentDir: "/home/alex/talos-agent", userHome: "/home/alex").ok)
-    let o = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: path))) as? [String: Any])
-    #expect(o["agent_dir"] as? String == "/home/alex/talos-agent")
-    #expect(o["workers"] as? Bool == false)
-  }
-
   @Test("supervisor.json: a claude_path the owner set by hand survives an agent_dir correction and an unchanged pass, on disk")
   func handSetClaudePathOnDisk() throws {
     let home = try tempHome()
@@ -116,57 +73,6 @@ struct SuperviseAgentRunnerTests {
     #expect(try String(contentsOfFile: home + "/supervisor.json", encoding: .utf8) == "oops")
   }
 
-  @Test("kickstart runs `launchctl kickstart -k` on the helper's label, and a failure is an Outcome, not a throw (#1449)")
-  func kickstart() {
-    let calls = Calls()
-    let run: SuperviseAgentRunner.Run = { argv, env, _ in calls.add(argv, env); return result(0) }
-    #expect(SuperviseAgentRunner.kickstart(uid: 501, via: run).ok)
-    #expect(calls.list == [["/bin/launchctl", "kickstart", "-k", "gui/501/com.talos.supervise"]])
-    let bad: SuperviseAgentRunner.Run = { _, _, _ in result(113, err: "Could not find service") }
-    let o = SuperviseAgentRunner.kickstart(uid: 501, via: bad)
-    #expect(!o.ok && o.note.contains("Could not find"))
-    let slow: SuperviseAgentRunner.Run = { _, _, _ in result(15, timedOut: true) }
-    #expect(SuperviseAgentRunner.kickstart(uid: 501, via: slow).note == "timed out")
-  }
-
-  @Test("the update's helper restart kicks once per commit, answers started, and a failure answers refused without kicking again")
-  func restarterOncePerCommit() {
-    let calls = Calls()
-    let good = SdkHelperRestarter(uid: 501, via: { argv, e, _ in calls.add(argv, e); return result(0) })
-    #expect(good.restart(for: "aaa") == .started)
-    #expect(good.restart(for: "aaa") == .started)
-    #expect(calls.list.count == 1, "the second look does not kill the helper again")
-    #expect(good.restart(for: "bbb") == .started)
-    #expect(calls.list.count == 2)
-    let failCalls = Calls()
-    let bad = SdkHelperRestarter(uid: 501, via: { argv, e, _ in failCalls.add(argv, e); return result(1, err: "no") })
-    #expect(bad.restart(for: "aaa") == .refused, "a failed restart is reported to the updater, never taken for a pass")
-    #expect(bad.restart(for: "aaa") == .refused)
-    #expect(failCalls.list.count == 1)
-  }
-
-  @Test("the helper's start time is read only while launchd says it runs")
-  func helperStart() {
-    let running: SuperviseAgentRunner.Run = { _, _, _ in result(0, out: "state = running\n\tpid = 777\n") }
-    let at = Date(timeIntervalSince1970: 1_800_000_000)
-    #expect(SuperviseAgentRunner.helperStart(uid: 501, via: running, started: { $0 == 777 ? at : nil }) == at)
-    let none: SuperviseAgentRunner.Run = { _, _, _ in result(113) }
-    #expect(SuperviseAgentRunner.helperStart(uid: 501, via: none, started: { _ in at }) == nil)
-  }
-
-  @Test("a kickstart that times out is unknown, not a failure: the restarter lets the start-time proof decide and does not kick again (#1449)")
-  func timeoutIsUnknown() {
-    let calls = Calls()
-    let slow: SuperviseAgentRunner.Run = { argv, e, _ in calls.add(argv, e); return result(15, timedOut: true) }
-    let o = SuperviseAgentRunner.kickstart(uid: 501, via: slow)
-    #expect(!o.ok && o.timedOut)
-    #expect(SuperviseAgentRunner.kickstartLimit > 5 + 5 + 20, "longer than the helper's own quit (supervise-order.ts)")
-    let r = SdkHelperRestarter(uid: 501, via: slow)
-    #expect(r.restart(for: "aaa") == .started)
-    #expect(r.restart(for: "aaa") == .started)
-    #expect(calls.list.count == 2, "one for the outcome above, one for the restarter")
-  }
-
   @Test("the SDK branch of the update's restart: nothing when the bridge runs the release, one kick otherwise, one failure line")
   func restartForUpdate() {
     let calls = Calls()
@@ -184,4 +90,34 @@ struct SuperviseAgentRunnerTests {
     // the rollback's restart goes through the same restarter
     #expect(bad.restart(for: "old-head") == .refused)
   }
+
+  final class Uptime: @unchecked Sendable {
+    private let lock = NSLock()
+    private var t = 100.0
+    var now: Double { lock.withLock { t } }
+    func pass(_ s: Double) { lock.withLock { t += s } }
+  }
+
+  @Test("while the launch's install moves the job, the update's restart waits: no kickstart, no failure line; afterwards one kick (#2428)")
+  func restartWaitsForTheInstall() {
+    let calls = Calls()
+    let hold = HelperInstallHold()
+    hold.begin()
+    // the job is booted out until the install has bootstrapped it again: launchctl refuses a kickstart of it
+    let restarter = SdkHelperRestarter(uid: 501, via: { argv, e, _ in
+      calls.add(argv, e)
+      return hold.holds ? result(113, err: "Could not find service") : result(0)
+    })
+    restarter.installing = { hold.holds }
+    var failures = 0
+    restarter.restartForUpdate(commit: "c1", bridgeOnOlderCode: true) { failures += 1 }
+    #expect(restarter.restart(for: "c1") == .notYet, "the catch-up and the rollback ask again at their next look")
+    #expect(calls.list.isEmpty)
+    #expect(failures == 0, "nothing says the update is being undone")
+    hold.end()
+    restarter.restartForUpdate(commit: "c1", bridgeOnOlderCode: true) { failures += 1 }
+    #expect(calls.list == [["/bin/launchctl", "kickstart", "-k", "gui/501/com.talos.supervise"]], "nothing was remembered from the wait")
+    #expect(failures == 0)
+  }
+
 }

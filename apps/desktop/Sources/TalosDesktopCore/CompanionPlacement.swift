@@ -168,18 +168,73 @@ public enum CompanionPlacement {
     return nearest ?? o
   }
 
+  /// How far apart the places looked at are, in points.
+  static let searchStep: CGFloat = 12
+
+  /// The same, clear of the page's `controls` too (`controls_view`, issue 1581): the nearest spot on the display that touches neither
+  /// the box nor any button, switch, link or field. With no such spot (a full window of rows), the one that hides the least: off the box
+  /// first, then the smallest share of the controls under him, so the end of a long row before a small button.
+  public static func avoiding(_ o: CGPoint, size: CGSize, keepOut: CGRect?, controls: [CGRect], in v: CGRect) -> CGPoint {
+    let near = controls.filter { $0.width > 0 && $0.height > 0 && $0.intersects(v) }
+    // 0: clear of everything. Else the sum of each control's covered share, and far more for standing on the box.
+    func hidden(_ p: CGPoint) -> CGFloat {
+      let r = CGRect(origin: p, size: size)
+      var share: CGFloat = keepOut?.intersects(r) == true ? 1_000_000 : 0
+      for c in near where c.intersects(r) {
+        let i = c.intersection(r)
+        share += (i.width * i.height) / (c.width * c.height)
+      }
+      return share
+    }
+    let first = keepOut.map { avoiding(o, size: size, keepOut: $0, in: v) } ?? o
+    var best = first
+    var least = hidden(first)
+    if near.isEmpty || least == 0 { return first }
+    let maxX = max(v.minX, v.maxX - size.width)
+    let maxY = max(v.minY, v.maxY - size.height)
+    let xs = Array(stride(from: v.minX, to: maxX, by: searchStep)) + [maxX]
+    let ys = Array(stride(from: v.minY, to: maxY, by: searchStep)) + [maxY]
+    var spots: [(at: CGPoint, far: CGFloat)] = []
+    spots.reserveCapacity(xs.count * ys.count)
+    for x in xs { for y in ys { spots.append((at: CGPoint(x: x, y: y), far: hypot(x - o.x, y - o.y))) } }
+    spots.sort { $0.far < $1.far }
+    for s in spots {
+      let h = hidden(s.at)
+      guard h < least else { continue }
+      best = s.at
+      least = h
+      if h == 0 { break }
+    }
+    return best
+  }
+
+  /// Whether a figure at `o` touches neither the box nor a control.
+  public static func isClear(_ o: CGPoint, size: CGSize, keepOut: CGRect?, controls: [CGRect]) -> Bool {
+    let r = CGRect(origin: o, size: size)
+    return keepOut?.intersects(r) != true && !controls.contains { $0.intersects(r) }
+  }
+
+  /// Whether stepping off a control must wait. A window that moves under a still pointer breaks hover and eats the next click, and he
+  /// never moves under his open menu: so while the pointer is on him or on one of his `panels` (they follow him), or the menu is open,
+  /// he stays. Only a box (a sheet, the composer) that has just come over him moves him at once: `boxMoved`.
+  public static func stepMustWait(boxMoved: Bool, sprite: CGRect, keepOut: CGRect?, pointer: CGPoint, panels: [CGRect], menuOpen: Bool) -> Bool {
+    if boxMoved, keepOut?.intersects(sprite) == true { return false }
+    // widened by the gap between him and a panel, so a pointer on its way across still counts
+    return menuOpen || ([sprite] + panels).contains { $0.insetBy(dx: -gap, dy: -gap).contains(pointer) }
+  }
+
   /// What the page's keep-out rectangle is: an open sheet (no walk starts while it is open, issue 1535) or the message composer's
   /// box (he may walk clear of it, issue 1416). The page says which; the shape of the rectangle cannot.
   public enum KeepOutKind: Sendable { case sheet, composer }
 
   /// Whether a walk from `start` along `path` (the far end, then back) may start with `keepOut` up. A sheet: never. The composer:
-  /// the whole stretch he covers, at his own height, must be clear of it (issue 1416). No keep-out: always clear.
-  public static func walkClear(start: CGPoint, size: CGSize, path: [CGFloat], keepOut: CGRect?, kind: KeepOutKind) -> Bool {
-    guard let keepOut else { return true }
-    if kind == .sheet { return false }
+  /// the whole stretch he covers, at his own height, must be clear of it (issue 1416), and of every control of the page (issue 1581).
+  /// No keep-out and no controls: always clear.
+  public static func walkClear(start: CGPoint, size: CGSize, path: [CGFloat], keepOut: CGRect?, kind: KeepOutKind, controls: [CGRect] = []) -> Bool {
+    if keepOut != nil, kind == .sheet { return false }
     let lo = min(start.x, path.min() ?? start.x)
     let hi = max(start.x, path.max() ?? start.x) + size.width
-    return !CGRect(x: lo, y: start.y, width: hi - lo, height: size.height).intersects(keepOut)
+    return isClear(CGPoint(x: lo, y: start.y), size: CGSize(width: hi - lo, height: size.height), keepOut: keepOut, controls: controls)
   }
 
   /// The sheet's rectangle on the screen, from the page's own (pixels from the page's top left) and the web view's frame on the
@@ -230,6 +285,11 @@ public enum CompanionPlacement {
   /// How far from home still counts as home: a snapped window origin and the saved spot differ by less than a point.
   public static let homeTolerance: CGFloat = 1
 
+  /// Whether `o` is `home`, give or take that much.
+  public static func isHome(_ o: CGPoint, home: CGPoint) -> Bool {
+    abs(o.x - home.x) < homeTolerance && abs(o.y - home.y) < homeTolerance
+  }
+
   /// Whether he should go on to `home`, the spot a cut walk began from (nil when no walk was cut: then never). `restOrigin`
   /// leaves him where he stands when the pointer is on him or on home, so a walk cut short that way leaves him off home. Once the
   /// pointer is over neither frame and nothing else has him, he goes. Never under a resting pointer (no exit or enter event is
@@ -240,8 +300,7 @@ public enum CompanionPlacement {
   ) -> Bool {
     guard let home else { return false }  // no cut walk left a target: a moved saved spot is not a reason to move
     if walking || dragging || onCall || panelOpen { return false }
-    let atHome = abs(current.x - home.x) < homeTolerance && abs(current.y - home.y) < homeTolerance
-    if atHome { return false }
+    if isHome(current, home: home) { return false }
     return !CGRect(origin: home, size: size).contains(pointer) && !CGRect(origin: current, size: size).contains(pointer)
   }
 

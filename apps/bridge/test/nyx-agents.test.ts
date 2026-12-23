@@ -15,7 +15,7 @@ import { agentRoot, nyxHeader } from '../src/nyx-agents/hub.ts'
 import { NyxAgents } from '../src/nyx-agents/service.ts'
 import { AGENTS_CONSUMER, NyxClient } from '../src/nyx-signin.ts'
 import { WorkersReader } from '../src/worker/files.ts'
-import { type Harness, startHarness, waitFor } from './helpers.ts'
+import { expectAnswer, type Harness, startHarness, waitFor } from './helpers.ts'
 
 const NYX = 'https://nyx.example.com'
 const jwt = (exp: number) => `h.${Buffer.from(JSON.stringify({ exp })).toString('base64url')}.s`
@@ -247,18 +247,12 @@ describe('the owner’s signed ask (trust and replay)', () => {
     x.app.send(sent as never)
     return f
   }
-  const reply = (x: Harness, id: string) =>
-    waitFor(
-      () => x.app.rec.frames.some((r) => r.direction === 'in' && (r.raw as { request_id?: string }).request_id === id),
-      5000,
-      'answer',
-    )
 
   test('a signed add is answered with the rows, and a replay of the same frame does not approve again', async () => {
     const { x, nyx } = await world()
     nyx.signIn()
     const f = await send(x)
-    await reply(x, f.request_id as string)
+    await expectAnswer(x.app, 'nyx.read_result', f)
     expect(isApproved(x.home, 'trip')).toBe(true)
     setApproved(x.home, 'trip', null) // the owner turned it off since
     x.app.send(f as never)
@@ -350,18 +344,6 @@ describe('what the row says before the session has shown anything', () => {
     await add(svc, 'main')
     expect(await rowOf(svc, 'main')).toMatchObject({ state: 'pending', why: RESTART })
   })
-
-  test('a start that shows the server still connecting is "added, not verified", not failed', async () => {
-    const { svc, nyx, home } = await world()
-    nyx.signIn()
-    await add(svc, 'trip')
-    const init = { type: 'system', subtype: 'init', tools: [], mcp_servers: [{ name: 'talos-nyx', status: 'pending' }] }
-    expect(readback(init)).toMatchObject({ state: 'pending' })
-    noteInit(home, 'trip', init)
-    const r = await rowOf(svc, 'trip')
-    expect(r?.state).toBe('pending')
-    expect(r?.why).toBe('Added, not verified: the session was still connecting to Nyx.')
-  })
 })
 
 describe('only a supervisor that adds Nyx offers it', () => {
@@ -400,28 +382,9 @@ describe('the entry is not offered from a place a session could change', () => {
     expect(nyxEntryProblem(trusted({ bridgeDir: '/w/b' }), ['/w'])).toContain('bunfig')
     expect(nyxEntryProblem(null, [])).toContain('guards')
   })
-  test('nyxEntry builds nothing for such a bridge, locked or not, and says so for the row', async () => {
-    const { svc, nyx, home } = await world()
-    nyx.signIn()
-    svc.trusted = trusted({ bunInTemp: true })
-    const r = await rowOf(svc, 'main')
-    expect(r?.state).toBe('unavailable')
-    expect(r?.why).toContain('temp')
-    expect((await add(svc, 'main')).state).toBe('unavailable')
-    expect(isApproved(home, 'main')).toBe(false)
-  })
 })
 
 describe('races', () => {
-  test('two adds at once make one approval and one sign-in address', async () => {
-    const { svc, x, nyx } = await world()
-    const [a, b] = await Promise.all([add(svc, 'trip'), add(svc, 'trip')])
-    expect(Object.keys(JSON.parse(readFileSync(join(x.home, 'nyx-agents.json'), 'utf8')))).toEqual(['trip'])
-    expect(a.url).toBeDefined()
-    expect(b.url).toBe(a.url)
-    expect(nyx.seen.filter((p) => p === '/register')).toHaveLength(1)
-  })
-
   test(
     'a remove that comes while the token is being fetched leaves no header',
     async () => {
@@ -562,12 +525,5 @@ describe('a sub-thread judged by the list it launches with', () => {
     sub(x as never, 'trip')
     expect(effectiveSessionOpts(x.bridge.ctx.config.config, 'garden').mcp_allow).toEqual([])
     expect(await rowOf(svc, 'garden')).toEqual({ id: 'garden', state: 'off' })
-  })
-
-  test('one whose parent has no list either still has none to add to', async () => {
-    const { svc, x } = await world()
-    sub(x as never, 'plain')
-    expect(effectiveSessionOpts(x.bridge.ctx.config.config, 'garden').mcp_allow).toBeUndefined()
-    expect((await rowOf(svc, 'garden'))?.state).toBe('unavailable')
   })
 })

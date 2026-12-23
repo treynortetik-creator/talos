@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { AGENT_REQUEST_MIN_GAP_MS, AgentConfig } from '@talos-app/protocol'
 import { readJsonFile } from '../fsutil.ts'
 import { ownerZone } from '../router/owner-zone.ts'
-import { hitForResult, isUsageLimit, MAIN_ERROR_LINE, type UsageLimitHit } from '../router/stop-reason-words.ts'
+import { hitForResult, isUsageLimit, MAIN_SDK_ERROR_LINE, type UsageLimitHit } from '../router/stop-reason-words.ts'
 import type { MainAsks } from '../sdk-thread/main-asks.ts'
 import type { SdkMessage, SdkQuery } from '../sdk-thread/port.ts'
 import { readSmallFile } from '../small-file.ts'
@@ -96,6 +96,36 @@ export function resultLimit(
   return { ...(hit ? { hit } : {}), nowMs, ...(zone ? { zone } : {}) }
 }
 
+/** The owner's permission request, applied to the live child; one call at a time, so a stuck control call never holds the host's tick. */
+export class MainPermissionFollow {
+  private changing: SdkQuery | null = null
+  tick(
+    child: SdkQuery,
+    home: string,
+    started: number,
+    now: number,
+    session: () => string,
+    life: {
+      closed: AbortSignal
+      asks: MainAsks
+      tell: MainDeps['tell']
+      current: () => SdkQuery | null
+      audit: (event: string) => void
+    },
+  ): void {
+    if (this.changing === child) return
+    this.changing = child
+    void applyMainPermission(home, child, started, now, session, life)
+      .then((text) => {
+        if (child === life.current() && text) life.tell?.({ kind: 'sdk_line', text })
+      })
+      .catch(() => life.audit('main_sdk_permission_request_failed'))
+      .finally(() => {
+        if (this.changing === child) this.changing = null
+      })
+  }
+}
+
 /** An explicit abort wins even in a success envelope. Only fixed owner-facing words leave the trace. */
 export function mainResultLine(
   r: Result,
@@ -112,23 +142,23 @@ export function mainResultLine(
         .toLowerCase()
     : ''
   if (r.subtype !== 'success' && /interrupt|cancel/.test(errors)) return
-  if (r.stop_reason === 'refusal') return MAIN_ERROR_LINE.refusal
+  if (r.stop_reason === 'refusal') return MAIN_SDK_ERROR_LINE.refusal
   if (r.api_error_status === 429 || /rate.limit|usage limit/.test(errors))
     return isUsageLimit(r as { result?: unknown; errors?: unknown }, limit?.hit) || /usage limit/.test(errors)
-      ? MAIN_ERROR_LINE.usage(limit?.hit, limit?.nowMs ?? 0, limit?.zone)
-      : MAIN_ERROR_LINE.rate
-  if (r.api_error_status === 529 || /overload/.test(errors)) return MAIN_ERROR_LINE.servers
+      ? MAIN_SDK_ERROR_LINE.usage(limit?.hit, limit?.nowMs ?? 0, limit?.zone)
+      : MAIN_SDK_ERROR_LINE.rate
+  if (r.api_error_status === 529 || /overload/.test(errors)) return MAIN_SDK_ERROR_LINE.servers
   if (reason === 'blocking_limit' || reason === 'prompt_too_long' || /prompt too long|context window/.test(errors))
-    return MAIN_ERROR_LINE.too_big
+    return MAIN_SDK_ERROR_LINE.too_big
   if (reason === 'budget_exhausted') return 'The main agent stopped because the turn reached its token budget.'
   if (reason === 'malformed_tool_use_exhausted') return 'The main agent stopped after repeated invalid tool calls.'
   if (reason === 'structured_output_retry_exhausted')
     return 'The main agent could not produce the requested response format.'
   if (reason === 'tool_deferred_unavailable')
     return 'The main agent stopped because a tool it was waiting for is unavailable.'
-  if (reason === 'image_error') return 'The main agent could not read an image in the conversation.'
+  if (reason === 'image_error') return MAIN_SDK_ERROR_LINE.image
   if (reason === 'turn_setup_failed') return 'The main agent could not start the turn.'
-  if (reason === 'rapid_refill_breaker') return MAIN_ERROR_LINE.too_big
+  if (reason === 'rapid_refill_breaker') return MAIN_SDK_ERROR_LINE.too_big
   if (r.subtype !== 'success' || r.is_error || reason === 'api_error' || reason === 'model_error')
-    return MAIN_ERROR_LINE.other('unknown')
+    return MAIN_SDK_ERROR_LINE.other('unknown')
 }

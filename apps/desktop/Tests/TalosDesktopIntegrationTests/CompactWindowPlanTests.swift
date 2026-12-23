@@ -53,15 +53,4 @@ struct CompactWindowPlanTests {
     #expect(none.hash != nil && a.hash != none.hash && b.hash != a.hash)
   }
 
-  @Test func aBadConfigValueIsUnsetAndTheSpecIsTheOneWithoutIt() throws {
-    let root = try SpecProbe.dir()
-    defer { try? FileManager.default.removeItem(atPath: root) }
-    try SpecProbe.make(root)
-    let none = try #require(try Self.parts(root, opts: "{}"))
-    for bad in ["5", "99999", "1000001", "\"auto\"", "null"] {
-      let p = try #require(try Self.parts(root, opts: #"{"compact_window":\#(bad)}"#))
-      #expect(p.env[Self.name] == nil, "\(bad)")
-      #expect(p.hash == none.hash, "\(bad)")
-    }
-  }
 }

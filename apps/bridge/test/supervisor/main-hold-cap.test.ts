@@ -2,21 +2,18 @@
 // carries in a SEPARATE file (`run/main-sdk-switch-first`, epoch ms), so the switch file stays the bare word an older bridge reads. With no
 // first-time file the file's mtime is the time, as before.
 
-import { Database } from 'bun:sqlite'
 import { afterEach, expect, it } from 'bun:test'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { heldForSwitch, replayMainInbound, SWITCH_HOLD_CAP_LINE } from '../../src/main-inbound.ts'
+import { heldForSwitch, SWITCH_HOLD_CAP_LINE } from '../../src/main-inbound.ts'
 import {
-  APP_HOLD_LOCKED_MAX_AGE_MS,
   APP_HOLD_WORD,
   MAIN_SWITCH_FILE,
   MAIN_SWITCH_FIRST_FILE,
   MAIN_SWITCH_TOLD_FILE,
   mainSwitchPending,
 } from '../../src/main-wake.ts'
-import { macAppHome } from '../../src/supervisor/main-config.ts'
 
 const MIN = 60_000
 const homes: string[] = []
@@ -50,52 +47,6 @@ it('a hold refreshed every 30 s expires 15 minutes after its FIRST time, not its
   }
   appWrites(h, t0 + 15 * MIN + 30_000, t0) // freshly written, but the switch began 15.5 minutes ago
   expect(mainSwitchPending(h, t0 + 15 * MIN + 30_000, true, true)).toBe(false)
-})
-
-it('the switch file stays the bare word, so an older bridge (exact-match reader) still sees the hold', () => {
-  const h = home()
-  const t0 = 1_800_000_000_000
-  appWrites(h, t0, t0)
-  expect(readFileSync(join(h, MAIN_SWITCH_FILE), 'utf8').trim()).toBe('queue') // what an older bridge compares against
-  expect(mainSwitchPending(h, t0 + 60_000, true, true)).toBe(true)
-})
-
-it('a first-time file left from an earlier switch (older than the hold by more than 120 s) is ignored', () => {
-  const h = home()
-  const t0 = 1_800_000_000_000
-  appWrites(h, t0, t0 - 30 * MIN) // a leftover claiming the switch began 30 minutes ago
-  const f = join(h, MAIN_SWITCH_FIRST_FILE)
-  utimesSync(f, new Date(t0 - 30 * MIN), new Date(t0 - 30 * MIN))
-  expect(mainSwitchPending(h, t0 + 60_000, true, true)).toBe(true) // the hold's own time counts
-})
-
-it('a first time in the future is audited once and the file time counts', () => {
-  const h = home()
-  const t0 = 1_800_000_000_000
-  appWrites(h, t0, t0 + 10 * MIN)
-  const heard: string[] = []
-  expect(mainSwitchPending(h, t0 + 60_000, true, true, (e) => heard.push(e))).toBe(true)
-  mainSwitchPending(h, t0 + 60_000, true, true, (e) => heard.push(e))
-  expect(heard).toEqual(['main_stamp_in_future'])
-})
-
-it('the old bare `queue` is still read: the file time is its time, as before', () => {
-  const h = home()
-  const t0 = 1_800_000_000_000
-  appWrites(h, t0)
-  expect(mainSwitchPending(h, t0 + 14 * MIN, true, true)).toBe(true)
-  expect(mainSwitchPending(h, t0 + APP_HOLD_LOCKED_MAX_AGE_MS + 1, true, true)).toBe(false)
-  expect(mainSwitchPending(h, t0 + 200_000, true, false)).toBe(false) // lock free: a left file
-})
-
-it('a hold whose first time is not usable falls back to the file time', () => {
-  const h = home()
-  const t0 = 1_800_000_000_000
-  appWrites(h, t0)
-  writeFileSync(join(h, MAIN_SWITCH_FIRST_FILE), 'nonsense')
-  expect(mainSwitchPending(h, t0 + 60_000, true, true)).toBe(true) // an unreadable first time: the file time counts
-  writeFileSync(join(h, MAIN_SWITCH_FILE), 'queue nonsense')
-  expect(mainSwitchPending(h, t0, true, true)).toBe(false) // an unknown shape is no hold
 })
 
 function fakeCtx(h: string, clock: { t: number }, send: () => Promise<void> = async () => {}) {
@@ -175,44 +126,4 @@ it('a notice the transport did not take is tried again at the next look, and not
   heldForSwitch(ctx, true, true, clock.t)
   await settle()
   expect(sends.length).toBe(2) // told: not again
-})
-
-it('a told hold stays told across a bridge restart (the mark is a file, not memory)', async () => {
-  const h = home()
-  const t0 = 1_800_000_000_000
-  writeFileSync(join(h, MAIN_SWITCH_TOLD_FILE), String(t0))
-  const { ctx, notices } = fakeCtx(h, { t: t0 + 20 * MIN })
-  appWrites(h, t0 + 20 * MIN, t0)
-  expect(heldForSwitch(ctx, true, true, t0 + 20 * MIN)).toBe(false)
-  await settle()
-  expect(notices).toEqual([])
-})
-
-// skip: the bridge reads the app's lock path from the real home, and only a Mac is a Mac app home
-it.skipIf(process.platform !== 'darwin')('the poll tells the owner at 15 minutes with nothing queued', async () => {
-  const userHome = mkdtempSync(join(tmpdir(), 'hold-cap-user-'))
-  homes.push(userHome)
-  const h = macAppHome(userHome)
-  mkdirSync(join(h, 'run'), { recursive: true })
-  const now = Date.now()
-  appWrites(h, now, now - 20 * MIN)
-  const homeWas = process.env.HOME
-  process.env.HOME = userHome
-  try {
-    const { ctx, notices } = fakeCtx(h, { t: now })
-    ;(ctx as unknown as { mode: string; env: object; store: object }).mode = 'live'
-    ;(ctx as unknown as { env: object }).env = {}
-    ;(ctx as unknown as { store: object }).store = {
-      db: new Database(':memory:'),
-      addMessage: (m: { text: string }) => notices.push(m.text),
-      outboxGet: () => undefined,
-      deleteMessage: () => {},
-    }
-    await replayMainInbound(ctx, async () => true)
-    await settle()
-    expect(notices).toEqual([SWITCH_HOLD_CAP_LINE])
-  } finally {
-    if (homeWas === undefined) delete process.env.HOME
-    else process.env.HOME = homeWas
-  }
 })

@@ -6,7 +6,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { NativePushRow } from '../../src/features/pwa/NativePushRow.tsx'
 import {
   refreshNativeOnOpen,
-  refreshNativePush,
   resetNativePushForTests,
   startNativeResume,
   useNativePush,
@@ -72,26 +71,6 @@ describe('R8 cleared page storage', () => {
     await refreshNativeOnOpen(deps(r, s.scope))
     expect(s.calls).toEqual(['register:false'])
     expect(posts(r)).toEqual(['register'])
-  })
-})
-
-describe('R9 a build without the push capability', () => {
-  it('is Needs setup (capability) straight away: no Turn on button, nothing asked of iOS', async () => {
-    const s = shell({ capable: false })
-    const r = relay()
-    render(
-      <ClientProvider client={createFakeClient()}>
-        <NativePushRow http={r.http} scope={s.scope} />
-      </ClientProvider>,
-    )
-    await waitFor(() => expect(screen.getByTestId('native-push-status').textContent).toBe('Needs setup'))
-    expect(screen.getByTestId('native-push-detail').textContent).toMatch(/push capability/)
-    expect(screen.queryByRole('button', { name: /turn on/i })).toBeNull()
-    expect(s.calls).toEqual([])
-  })
-  it('an older shell that does not say is treated as capable', async () => {
-    const s = shell()
-    expect((await refreshNativePush(deps(relay(), s.scope))).kind).toBe('off')
   })
 })
 

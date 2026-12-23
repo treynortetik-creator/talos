@@ -1,7 +1,7 @@
 // `/memory`: Nyx. Talos does not browse memory itself: this screen only saves where the owner's Nyx lives (`memory.nyx_url`) and
 // links out to it. "Connected" means the address is saved: Talos cannot see a Nyx sign-in, and holds no Nyx credentials.
 import { nyxHost, nyxOpenUrl } from '@talos-app/protocol'
-import { useState } from 'react'
+import { useCallback, useState } from 'react'
 import { Navigate, useSearchParams } from 'react-router'
 import { useTalos } from '../../lib/client.ts'
 import { getPlatform } from '../../lib/platform.ts'
@@ -47,6 +47,7 @@ function NyxScreen() {
   const saved = config?.memory?.nyx_url
   const [changing, setChanging] = useState(false)
   const [after, setAfter] = useState<{ signIn: string } | null>(null)
+  const clearAfter = useCallback(() => setAfter(null), [])
 
   const open = saved ? nyxOpenUrl(saved) : null
   const host = saved ? nyxHost(saved) : null
@@ -100,7 +101,7 @@ function NyxScreen() {
             {NYX_TEXT.change}
           </Button>
         </div>
-        <NyxSearch saved={saved as string} />
+        <NyxSearch saved={saved as string} onSignIn={clearAfter} />
         <NyxAgents saved={saved as string} />
       </>
     )

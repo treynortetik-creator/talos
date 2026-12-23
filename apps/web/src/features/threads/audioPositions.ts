@@ -17,9 +17,9 @@ type Saved = { t: number; at: number }
 // (read, merge one change, write).
 let memory = new Map<string, Saved>()
 let memoryOnly = false
-// What this tab changed since its last good write: a clip and its new spot, or t null for a finish. Only these may be put back into
-// storage after a failed write; whatever else the copy holds was read from storage, so a clip missing there now was finished (or
-// pushed out by the newest 50) in another tab and stays gone.
+// What this tab changed since its last good write: a clip and its new spot, or t null for a finish or an eviction. Only these may
+// be put back into storage after a failed write; whatever else the copy holds was read from storage, so a clip missing there now was
+// finished (or pushed out by the newest 50) in another tab and stays gone.
 let unsaved = new Map<string, { t: number | null; at: number }>()
 // The stored text as this tab last saw or wrote it; a different text later means another tab wrote in between.
 let seenRaw: string | null = null
@@ -73,6 +73,10 @@ function mergeUnsaved(read: { map: Map<string, Saved>; raw: string | null }): {
   return { map, rest }
 }
 
+/**
+ * The positions as they are now, and which of them only this tab holds. While writes fail this is not a pure read: it also settles
+ * `unsaved` and `seenRaw` against the text just read, so a read by a row and a read by a save leave the same state.
+ */
 function currentPositions(): { map: Map<string, Saved>; rest: Map<string, { t: number | null; at: number }> } {
   const read = readStored()
   if (!read) return { map: memory, rest: unsaved }
@@ -80,14 +84,24 @@ function currentPositions(): { map: Map<string, Saved>; rest: Map<string, { t: n
     seenRaw = read.raw
     return { map: read.map, rest: unsaved }
   }
-  return mergeUnsaved(read)
+  const merged = mergeUnsaved(read)
+  // The merge has taken what it could from this tab: what is left is this tab's to keep, and the text read is the one it has now
+  // seen, so a clip saved from here on is not dropped for another tab's earlier write.
+  unsaved = merged.rest
+  seenRaw = read.raw
+  return merged
 }
 
 /** Keeps the newest MAX_SAVED by save time; on a tie the one inserted later stays. */
-function evictOldest(m: Map<string, Saved>): void {
+function evictOldest(m: Map<string, Saved>, rest: Map<string, { t: number | null; at: number }>): void {
   if (m.size <= MAX_SAVED) return
   const oldest = [...m.entries()].sort((a, b) => a[1].at - b[1].at).slice(0, m.size - MAX_SAVED)
-  for (const [id] of oldest) m.delete(id)
+  // An evicted clip goes the way of a finished one: its unsaved spot is not put back by a later merge, and neither is an older spot
+  // storage may still hold from before this tab finished it.
+  for (const [id, v] of oldest) {
+    m.delete(id)
+    rest.set(id, { t: null, at: v.at })
+  }
 }
 
 function writeStored(m: Map<string, Saved>, rest: Map<string, { t: number | null; at: number }>): void {
@@ -115,12 +129,13 @@ export function storePosition(mediaId: string, t: number | null): void {
   if (t === null) {
     if (!m.delete(mediaId)) return
     rest.set(mediaId, { t: null, at })
+    evictOldest(m, rest)
   } else {
     // Re-insert so a tie in save time evicts the older insertion first.
     m.delete(mediaId)
     m.set(mediaId, { t, at })
     rest.set(mediaId, { t, at })
-    evictOldest(m)
+    evictOldest(m, rest)
   }
   writeStored(m, rest)
   changed()

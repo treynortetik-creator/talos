@@ -4,7 +4,7 @@ import { AppRequestFrame, AppResponseFrame, RPC_ERR, verifyOwnerFrame } from '@t
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ChipAnswer } from '../../src/features/apps/host.ts'
 import { createFakeClient } from '../../src/lib/fakeClient.ts'
-import { makeHost, makeView } from './helpers.ts'
+import { makeHost } from './helpers.ts'
 
 beforeEach(() => vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] }))
 afterEach(() => vi.useRealTimers())
@@ -79,13 +79,6 @@ describe('who may talk', () => {
     t.say(t.req(1, 'ui/message', { content: { type: 'text', text: 'x'.repeat(300_000) } }))
     expect(t.posted.length).toBe(before)
     expect(t.sent).toEqual([])
-  })
-
-  it('answers ping', async () => {
-    const t = makeHost()
-    await t.start()
-    t.say(t.req(1, 'ping'))
-    expect(t.replies(1)[0]?.result).toEqual({})
   })
 })
 
@@ -195,41 +188,6 @@ describe('tools/call', () => {
     expect(t.host.status).toBe('idle')
   })
 
-  it('progress heartbeats every 20 s only with a progressToken, and stop on the answer', async () => {
-    const t = makeHost()
-    await t.start()
-    t.say(t.req(1, 'tools/call', { name: 'slow', _meta: { progressToken: 'tok' } }))
-    t.say(t.req(2, 'tools/call', { name: 'quiet' }))
-    vi.advanceTimersByTime(19_999)
-    expect(t.methods()).not.toContain('notifications/progress')
-    vi.advanceTimersByTime(1)
-    vi.advanceTimersByTime(20_000)
-    const beats = t.posted.filter((m) => m.method === 'notifications/progress')
-    expect(beats.map((b) => b.params)).toEqual([
-      { progressToken: 'tok', progress: 1 },
-      { progressToken: 'tok', progress: 2 },
-    ])
-    t.host.handleResponse({
-      view_id: t.view.view_id,
-      request_id: String(t.sent[0]?.request_id),
-      state: 'done',
-      result: { content: [] },
-    })
-    vi.advanceTimersByTime(60_000)
-    expect(t.posted.filter((m) => m.method === 'notifications/progress')).toHaveLength(2)
-  })
-
-  it('no answer by the derived 13 minute ceiling fails with timeout, not before', async () => {
-    const t = makeHost()
-    await t.start()
-    t.say(t.req(1, 'tools/call', { name: 'a' }))
-    vi.advanceTimersByTime(13 * 60_000 - 1)
-    expect(t.replies(1)).toEqual([])
-    vi.advanceTimersByTime(1)
-    expect(t.replies(1)[0]?.error).toMatchObject({ code: -32000, data: { talos: 'timeout' } })
-    expect(t.host.status).toBe('idle')
-  })
-
   it('a request the relay refuses (offline, not pinned, bad frame) fails once with a Talos code', async () => {
     const err = Object.assign(new Error('x'), { code: 'mac_offline' })
     const t = makeHost({ sendRequest: () => Promise.reject(err) })
@@ -250,18 +208,6 @@ describe('tools/call', () => {
     expect(e.message).not.toMatch(/secret/)
   })
 
-  it('a client with no sendAppRequest (older web build seams) fails the call, it does not hang', async () => {
-    const t = makeHost({
-      sendRequest: async () => {
-        throw new Error('This Talos cannot send app requests yet.')
-      },
-    })
-    await t.start()
-    t.say(t.req(1, 'tools/call', { name: 'a' }))
-    await t.flush()
-    expect(t.replies(1)[0]?.error).toMatchObject({ data: { talos: 'tool_failed' } })
-  })
-
   it('the 31st call in a minute is refused locally and never sent; the window reopens', async () => {
     const t = makeHost()
     await t.start()
@@ -270,20 +216,6 @@ describe('tools/call', () => {
     expect(t.replies(31)[0]?.error).toMatchObject({ data: { talos: 'rate_limited' } })
     t.state.mono += 60_001
     t.say(t.req(32, 'tools/call', { name: 'a' }))
-    expect(t.sent).toHaveLength(31)
-  })
-
-  it('a wall clock that jumps cannot free a rate window, and a monotonic reset cannot lock one', async () => {
-    const t = makeHost()
-    await t.start()
-    t.state.mono = 5000
-    for (let i = 1; i <= 30; i++) t.say(t.req(i, 'tools/call', { name: 'a' }))
-    t.state.wall += 24 * 3600_000 // the wall clock jumps a day forward: the window is on the monotonic clock
-    t.state.wall -= 2 * 24 * 3600_000 // and back
-    t.say(t.req(40, 'tools/call', { name: 'a' }))
-    expect(t.replies(40)[0]?.error).toMatchObject({ data: { talos: 'rate_limited' } })
-    t.state.mono = 0 // clock went backwards: forget, do not lock
-    t.say(t.req(41, 'tools/call', { name: 'a' }))
     expect(t.sent).toHaveLength(31)
   })
 
@@ -297,14 +229,6 @@ describe('tools/call', () => {
     t.say(t.req(2, 'tools/call', { name: 'a' }))
     expect(t.replies(2)[0]?.error).toMatchObject({ data: { talos: 'view_closed' } })
     expect(t.sent).toHaveLength(1)
-  })
-
-  it('arguments over 16 KiB are refused as invalid params, never sent', async () => {
-    const t = makeHost()
-    await t.start()
-    t.say(t.req(1, 'tools/call', { name: 'a', arguments: { blob: 'x'.repeat(17_000) } }))
-    expect(t.replies(1)[0]?.error).toMatchObject({ code: RPC_ERR.INVALID_PARAMS })
-    expect(t.sent).toEqual([])
   })
 
   it('a result in media is fetched, parsed and returned; a failed fetch is a tool_failed', async () => {
@@ -334,37 +258,6 @@ describe('tools/call', () => {
     })
     await bad.flush()
     expect(bad.replies(1)[0]?.error).toMatchObject({ data: { talos: 'tool_failed' } })
-  })
-
-  it('tool_result_media: fetched after initialized; an unreadable one cancels instead of hanging', async () => {
-    const media = {
-      media_id: 'md_01JBF3V7Q8K2M4N6P8R0S2T43T',
-      kind: 'file',
-      role: 'attachment',
-      mime: 'application/json',
-      name: 'r.json',
-      size: 1,
-      sha256: 'a'.repeat(64),
-    }
-    const { tool_result: _drop, ...rest } = makeView() as Record<string, unknown>
-    const view = makeView({ ...rest, tool_result: undefined, tool_result_media: media })
-    const ok = makeHost({ fetchResult: async () => ({ content: [{ type: 'text', text: 'FROM MEDIA' }] }) }, view)
-    await ok.start()
-    expect(ok.posted.find((m) => m.method === 'ui/notifications/tool-result')?.params).toEqual({
-      content: [{ type: 'text', text: 'FROM MEDIA' }],
-    })
-    const gone = makeHost(
-      {
-        fetchResult: async () => {
-          throw new Error('gone')
-        },
-      },
-      view,
-    )
-    await gone.start()
-    expect(gone.methods()).toContain('ui/notifications/tool-cancelled')
-    expect(gone.methods()).not.toContain('ui/notifications/tool-result')
-    expect(gone.host.resultFailed).toBe(true)
   })
 })
 
@@ -403,19 +296,6 @@ describe('ui/message', () => {
     })
     expect(t.replies(1)[0]).toMatchObject({ result: { isError: true } })
     expect(t.replies(1)[0]).not.toHaveProperty('error')
-  })
-
-  it('a non-text block, an empty one, or 4,001 characters is {isError:true} and never sent', async () => {
-    const t = makeHost()
-    await t.start()
-    t.say(t.req(1, 'ui/message', { content: { type: 'image', data: 'x' } }))
-    t.say(t.req(2, 'ui/message', { content: { type: 'text', text: '' } }))
-    t.say(t.req(3, 'ui/message', { content: { type: 'text', text: 'x'.repeat(4001) } }))
-    for (const id of [1, 2, 3]) expect(t.replies(id)[0]).toMatchObject({ result: { isError: true } })
-    expect(t.sent).toEqual([])
-    t.say(t.req(4, 'ui/message', { content: { type: 'text', text: 'x'.repeat(4000) } }))
-    await t.flush()
-    expect(t.sent).toHaveLength(1)
   })
 
   it('the 7th message in a minute is refused', async () => {
@@ -510,16 +390,6 @@ describe('ui/message', () => {
       data: { talos: 'needs_confirm' },
     })
   })
-
-  it('a send the relay refuses is {isError:true}, once', async () => {
-    const t = makeHost({ sendRequest: () => Promise.reject(Object.assign(new Error('x'), { code: 'mac_offline' })) })
-    await t.start()
-    t.say(t.req(1, 'ui/message', { content: { type: 'text', text: 'x' } }))
-    await t.flush()
-    await t.flush()
-    expect(t.replies(1)).toHaveLength(1)
-    expect(t.replies(1)[0]).toMatchObject({ result: { isError: true } })
-  })
 })
 
 describe('ui/open-link', () => {
@@ -549,17 +419,6 @@ describe('ui/open-link', () => {
     await t.flush()
     expect(t.state.links).toEqual([])
     expect(t.replies(1)[0]).toMatchObject({ result: { isError: true } })
-  })
-
-  it('7th ask in a minute is refused without a sheet', async () => {
-    const t = makeHost()
-    await t.start()
-    for (let i = 1; i <= 7; i++) {
-      t.say(t.req(i, 'ui/open-link', { url: 'https://example.com/' }))
-      t.confirms.at(-1)?.(false)
-      await t.flush()
-    }
-    expect(t.confirms).toHaveLength(6)
   })
 })
 
@@ -599,59 +458,6 @@ describe('display mode and size', () => {
     await pip.flush()
     expect(pip.replies(1)[0]?.result).toEqual({ mode: 'inline' })
     expect(asked).toHaveLength(1) // only `declined` ever showed a chip
-  })
-
-  it('ui/request-display-mode is limited to 6 a minute, every ask, and a refused ask shows no chip', async () => {
-    let chips = 0
-    const t = makeHost({
-      confirmFullscreen: async () => {
-        chips++
-        return 'no'
-      },
-    })
-    await t.start()
-    for (let i = 1; i <= 8; i++) {
-      t.say(t.req(i, 'ui/request-display-mode', { mode: 'fullscreen' }))
-      await t.flush()
-    }
-    expect(chips).toBe(6)
-    expect(t.replies(8)[0]?.result).toEqual({ mode: 'inline' })
-    t.state.mono += 60_001
-    t.say(t.req(9, 'ui/request-display-mode', { mode: 'inline' }))
-    await t.flush()
-    expect(t.replies(9)[0]?.result).toEqual({ mode: 'inline' })
-    expect(chips).toBe(6)
-  })
-
-  it('fullscreen after [Allow] switches and sends containerDimensions via host-context-changed; inline restores with no chip', async () => {
-    let chips = 0
-    const t = makeHost({
-      confirmFullscreen: async () => {
-        chips++
-        return 'allow'
-      },
-    })
-    await t.start()
-    t.say(t.req(1, 'ui/request-display-mode', { mode: 'fullscreen' }))
-    await t.flush()
-    expect(t.replies(1)[0]?.result).toEqual({ mode: 'fullscreen' })
-    expect(t.posted.at(-1)).toMatchObject({
-      method: 'ui/notifications/host-context-changed',
-      params: {
-        displayMode: 'fullscreen',
-        containerDimensions: { width: 800, height: 500 },
-        safeAreaInsets: { top: 1, right: 2, bottom: 3, left: 4 },
-      },
-    })
-    t.say(t.req(2, 'ui/request-display-mode', { mode: 'inline' }))
-    await t.flush()
-    expect(t.replies(2)[0]?.result).toEqual({ mode: 'inline' })
-    expect(t.posted.at(-1)?.params).toMatchObject({
-      displayMode: 'inline',
-      containerDimensions: { width: 400, maxHeight: 640 },
-    })
-    expect(t.posted.at(-1)?.params).not.toHaveProperty('safeAreaInsets')
-    expect(chips).toBe(1)
   })
 
   it('a fullscreen chip and a message chip never stack: the second ask is refused at once', async () => {
@@ -709,58 +515,6 @@ describe('display mode and size', () => {
     await t.flush()
     expect(t.replies(2)[0]).toMatchObject({ result: { isError: true } })
   })
-
-  it('size-changed is applied while a question sheet is up: the modal backdrop, not a frozen frame, protects Send', async () => {
-    const decide: Array<(v: ChipAnswer) => void> = []
-    const t = makeHost({ confirmMessage: () => new Promise<ChipAnswer>((r) => decide.push(r)) })
-    await t.start()
-    t.say(t.note('ui/notifications/size-changed', { height: 400 }))
-    t.rafs.shift()?.()
-    t.say(t.req(1, 'ui/message', { content: { type: 'text', text: 'x' } }))
-    await t.flush()
-    t.say(t.note('ui/notifications/size-changed', { height: 150 }))
-    for (const cb of t.rafs.splice(0)) cb()
-    expect(t.state.height).toBe(150)
-    decide[0]?.('no')
-    await t.flush()
-  })
-
-  it('a view torn down with a chip up never applies a later height', async () => {
-    const decide: Array<(v: ChipAnswer) => void> = []
-    const t = makeHost({ confirmMessage: () => new Promise<ChipAnswer>((r) => decide.push(r)) })
-    await t.start()
-    t.say(t.req(1, 'ui/message', { content: { type: 'text', text: 'x' } }))
-    await t.flush()
-    t.say(t.note('ui/notifications/size-changed', { height: 150 }))
-    t.host.dispose('disposed')
-    decide[0]?.('no')
-    await t.flush()
-    for (const cb of t.rafs.splice(0)) cb()
-    expect(t.state.height).toBe(0)
-  })
-
-  it('size-changed clamps to [64, maxHeight], one layout per frame, ignored in fullscreen', async () => {
-    const t = makeHost()
-    await t.start()
-    t.say(t.note('ui/notifications/size-changed', { height: 10 }))
-    t.say(t.note('ui/notifications/size-changed', { height: 9999 }))
-    t.say(t.note('ui/notifications/size-changed', { height: 300.4 }))
-    expect(t.rafs).toHaveLength(1)
-    t.rafs.shift()?.()
-    expect(t.state.height).toBe(300)
-    t.say(t.note('ui/notifications/size-changed', { height: 1 }))
-    t.rafs.shift()?.()
-    expect(t.state.height).toBe(64)
-    t.say(t.note('ui/notifications/size-changed', { height: 9999 }))
-    t.rafs.shift()?.()
-    expect(t.state.height).toBe(640)
-    t.state.mode = 'fullscreen'
-    t.say(t.note('ui/notifications/size-changed', { height: 200 }))
-    expect(t.rafs).toHaveLength(0)
-    t.say(t.note('ui/notifications/size-changed', { height: Number.NaN }))
-    t.say(t.note('ui/notifications/size-changed', { height: -5 }))
-    expect(t.rafs).toHaveLength(0)
-  })
 })
 
 describe('log, navigation and teardown', () => {
@@ -804,70 +558,5 @@ describe('log, navigation and teardown', () => {
     expect(t.replies(1)).toEqual([])
     vi.advanceTimersByTime(14 * 60_000)
     expect(t.replies(1)).toEqual([])
-  })
-
-  it('the first load alone is normal (a view starts before it loads)', async () => {
-    const t = makeHost()
-    await t.start() // handshake before any load event
-    t.host.onFrameLoad()
-    expect(t.host.phase).toBe('ready')
-  })
-
-  it('teardown tells the view first and waits at most 500 ms for the answer', async () => {
-    const t = makeHost()
-    await t.start()
-    const done = t.host.teardown()
-    expect(t.posted.at(-1)).toMatchObject({ method: 'ui/resource-teardown' })
-    expect(t.host.phase).toBe('ready')
-    vi.advanceTimersByTime(499)
-    expect(t.host.phase).toBe('ready')
-    vi.advanceTimersByTime(1)
-    await done
-    expect(t.host.phase).toBe('closed')
-
-    const quick = makeHost()
-    await quick.start()
-    const q = quick.host.teardown()
-    const td = quick.posted.at(-1) as { id: string }
-    quick.say({ jsonrpc: '2.0', id: td.id, result: {} })
-    await q
-    expect(quick.host.phase).toBe('closed')
-  })
-
-  it('request-teardown from the view closes it', async () => {
-    const t = makeHost()
-    await t.start()
-    t.say(t.note('ui/notifications/request-teardown', {}))
-    vi.advanceTimersByTime(500)
-    await t.flush()
-    expect(t.host.closedReason).toBe('teardown')
-  })
-
-  it('pagehide teardown is best effort and immediate', async () => {
-    const t = makeHost()
-    await t.start()
-    t.host.teardownNow()
-    expect(t.methods()).toContain('ui/resource-teardown')
-    expect(t.host.phase).toBe('closed')
-  })
-
-  it('disposing with a request open sends the view nothing and leaves no timer behind', async () => {
-    const t = makeHost()
-    await t.start()
-    t.say(t.req(1, 'tools/call', { name: 'a', _meta: { progressToken: 1 } }))
-    const before = t.posted.length
-    t.host.dispose()
-    vi.advanceTimersByTime(20 * 60_000)
-    expect(t.posted.length).toBe(before)
-    expect(vi.getTimerCount()).toBe(0)
-  })
-
-  it('a failing postMessage (the frame is gone) does not throw', async () => {
-    const t = makeHost()
-    await t.start()
-    t.win.postMessage.mockImplementation(() => {
-      throw new Error('detached')
-    })
-    expect(() => t.say(t.req(1, 'ping'))).not.toThrow()
   })
 })

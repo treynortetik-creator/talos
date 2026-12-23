@@ -265,8 +265,11 @@ fi
 # the Apple Notes importer's unit tests (they build their own temp folders; nothing touches Notes)
 out="$(python3 -I "$KIT/scripts/tests/test_apple_notes_pull.py" 2>&1)"; [ "$?" = 0 ] && ok "apple-notes-pull: unit tests pass" || no "apple-notes-pull unit tests failed" "$(tail -5 <<<"$out")"
 out="$(python3 -I "$KIT/scripts/tests/test_gazetteer_removed_note.py" 2>&1)"; [ "$?" = 0 ] && ok "wiki-gazetteer: a removed or renamed note leaves the index (#761)" || no "wiki-gazetteer removed-note tests failed" "$(tail -5 <<<"$out")"
+out="$(python3 -I "$KIT/scripts/tests/test_gazetteer_long_word.py" 2>&1)"; [ "$?" = 0 ] && ok "wiki-gazetteer: one very long word does not hold the build (#2317)" || no "wiki-gazetteer long-word tests failed" "$(tail -5 <<<"$out")"
 out="$(python3 -I "$KIT/scripts/tests/test_recall_current_text.py" 2>&1)"; [ "$?" = 0 ] && ok "recall: the old text of a corrected, deleted or moved note is never printed (#2192)" || no "recall old-text tests failed" "$(tail -5 <<<"$out")"
 out="$(python3 -I "$KIT/scripts/tests/test_owner_default_name.py" 2>&1)"; [ "$?" = 0 ] && ok "session-start: the default owner name is not given as a name (#2239)" || no "default owner name tests failed" "$(tail -5 <<<"$out")"
+out="$(python3 -I "$KIT/scripts/tests/test_brief_notes_large_wiki.py" 2>&1)"; [ "$?" = 0 ] && ok "brief-notes: every readable note of a large wiki reaches the brief; the weekly check runs the selector once (#2036)" || no "brief-notes large-wiki tests failed" "$(tail -5 <<<"$out")"
+out="$(python3 -I "$KIT/scripts/tests/test_state_digest.py" 2>&1)"; [ "$?" = 0 ] && ok "session start: HARD DATES stay in the digest of a large STATE.md (#2194)" || no "STATE.md digest tests failed" "$(tail -5 <<<"$out")"
 
 export HOME="$REALHOME"
 echo "  extras: PASS $PASS FAIL $FAIL"

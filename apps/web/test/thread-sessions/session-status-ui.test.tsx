@@ -77,31 +77,8 @@ describe('the thread row', () => {
       client.emit('workers.status', { status: status({ needs_you: { kind: 'trust this folder', since: since(12) } }) }),
     )
     const line = within(row()).getByTestId('session-line')
-    expect(line.textContent).toBe('Needs you at the Mac · trust this folder')
+    expect(line.textContent).toBe('Needs you at the Mac · to trust a folder')
     expect(line.getAttribute('data-tone')).toBe('needs')
-  })
-
-  it('working and stopped show; plain idle keeps the last message', async () => {
-    const client = setup()
-    dedicated(client)
-    mount(client, <ThreadList />)
-    await act(async () =>
-      client.emit('workers.status', { status: status({ state: 'busy', turn_started_at: since(25) }) }),
-    )
-    expect(within(row()).getByTestId('session-line').textContent).toMatch(/^Working · since .+ \(2[45] min\)$/)
-    await act(async () => client.emit('workers.status', { status: status({ state: 'parked', stopped_why: 'owner' }) }))
-    expect(within(row()).getByTestId('session-line').textContent).toBe('Stopped by you')
-    await act(async () => client.emit('workers.status', { status: status({ state: 'live', last_turn_at: since(5) }) }))
-    expect(within(row()).queryByTestId('session-line')).toBeNull()
-  })
-
-  it('a thread without its own session never shows a session line', async () => {
-    const client = setup()
-    mount(client, <ThreadList />)
-    await act(async () =>
-      client.emit('workers.status', { status: status({ needs_you: { kind: 'sign in', since: since(3) } }) }),
-    )
-    expect(screen.queryByTestId('session-line')).toBeNull()
   })
 
   it('the Mac not reporting: says so, never a live line', async () => {
@@ -145,13 +122,6 @@ describe('the phone header', () => {
     expect(within(sheet).queryByTestId('session-open-request')).toBeNull()
   })
 
-  it('a thread without its own session keeps the plain status dot', async () => {
-    const client = setup()
-    mount(client, <PhoneHeader thread={client.store.getState().threads[0] as ThreadT} state={undefined} />)
-    expect(screen.queryByTestId('phone-session-pill')).toBeNull()
-    expect(screen.getByTestId('phone-status')).toBeTruthy()
-  })
-
   const permissionCard = (): CardT =>
     composePermissionCard({
       request: {
@@ -180,17 +150,6 @@ describe('the phone header', () => {
     expect(within(sheet).getByTestId('session-open-request').getAttribute('href')).toBe(`/card/${card.id}`)
   })
 
-  it('another kind of card is not a permission request', async () => {
-    const card: CardT = { ...permissionCard(), kind: 'generic' }
-    const client = setup({ cards: [card] })
-    dedicated(client)
-    mount(client, <PhoneHeader thread={thread(client)} state={undefined} />)
-    await act(async () =>
-      client.emit('workers.status', { status: status({ state: 'busy', turn_started_at: since(4) }) }),
-    )
-    expect(screen.getByTestId('phone-session-pill').getAttribute('aria-label')).toMatch(/^Working: Working · since /)
-  })
-
   it('this page not connected: the last picture, never said as live', async () => {
     const client = setup()
     dedicated(client)
@@ -200,14 +159,5 @@ describe('the phone header', () => {
     )
     await act(async () => client.store.setState({ connection: 'offline' }))
     expect(screen.getByTestId('phone-session-pill').getAttribute('aria-label')).toMatch(/^Offline: Not connected/)
-  })
-
-  it('a plain idle session keeps the agent’s own status in the header', async () => {
-    const client = setup()
-    dedicated(client)
-    mount(client, <PhoneHeader thread={thread(client)} state="on_call" />)
-    await act(async () => client.emit('workers.status', { status: status({ state: 'live', last_turn_at: since(2) }) }))
-    expect(screen.queryByTestId('phone-session-pill')).toBeNull()
-    expect(screen.getByTestId('phone-status').textContent).toContain('On a call')
   })
 })

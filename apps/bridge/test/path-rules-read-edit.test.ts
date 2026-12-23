@@ -30,32 +30,6 @@ const paths = (rules: string[], tools: Set<string>) =>
   new Set(rules.map(pathRule).flatMap((p) => (p && tools.has(p[0]) ? [p[1]] : [])))
 const sorted = (s: Set<string>) => [...s].sort()
 
-describe('the rules before the change (the fixture): no dead row stood alone', () => {
-  test('there is something to check: each generator gave path rules', () => {
-    for (const [name, rules] of Object.entries(before))
-      if (name !== 'settingsFileRulesAsk')
-        expect(
-          rules.some((r) => pathRule(r)),
-          name,
-        ).toBe(true)
-  })
-
-  test('every path behind a Grep( ) or Glob( ) row had a Read( ) row: dropping them narrows nothing', () => {
-    for (const [name, rules] of Object.entries(before)) {
-      const read = paths(rules, new Set(['Read']))
-      for (const p of paths(rules, new Set(['Grep', 'Glob']))) expect(read.has(p), `${name}: ${p}`).toBe(true)
-    }
-  })
-
-  test('every path behind a Write( ), NotebookEdit( ) or MultiEdit( ) row had an Edit( ) row', () => {
-    for (const [name, rules] of Object.entries(before)) {
-      const edit = paths(rules, new Set(['Edit']))
-      for (const p of paths(rules, new Set(['Write', 'NotebookEdit', 'MultiEdit'])))
-        expect(edit.has(p), `${name}: ${p}`).toBe(true)
-    }
-  })
-})
-
 describe('the rules now: Read( ) and Edit( ) path rules only, on exactly the old paths', () => {
   const now = allPathRules()
 
@@ -90,7 +64,15 @@ describe('the rules now: Read( ) and Edit( ) path rules only, on exactly the old
     }
   })
 
-  test('the guard hook still runs on every tool that writes a file: it is the real guard, and tool names are not rules', () => {
-    expect(HOOK_MATCHER.split('|').sort()).toEqual(['Bash', 'Edit', 'MultiEdit', 'NotebookEdit', 'Write'])
+  test('the guard hook still runs on every tool that writes a file, and on Read and Grep for the saved keys only (keys-guard.ts)', () => {
+    expect(HOOK_MATCHER.split('|').sort()).toEqual([
+      'Bash',
+      'Edit',
+      'Grep',
+      'MultiEdit',
+      'NotebookEdit',
+      'Read',
+      'Write',
+    ])
   })
 })

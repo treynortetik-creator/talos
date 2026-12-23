@@ -89,6 +89,7 @@ public final class WorkerManager: @unchecked Sendable {
     /// A pointer held back by a draft, a scroll or a line never seen this long shows the thread as Needs you (no line in it).
     public var draftNoticeAfter: Double = 120
     public var deafAfter: (notice: Double, needsYou: Double, recover: Double) = (60, 300, 10)  // a thread Talos cannot type into: its line, Needs you, and the clear stretch that ends it
+    public var deafOwnerWait: Double = 60  // an owner message has waited this long unread before that thread's line or the alert is posted
     public var deafAlertRetry: Double = 60  // seconds before the owner's alert is posted again after a clear failure (at most 3 posts a run)
     public var deafPointerTries = 45  // an owed pointer the guard refused for the screen's own sake this many ticks in a row: Needs you and the line, at once
     /// A known dialog offered to the bridge for a tap: how long the Mac waits for its card (`dialog-card.json`) before it posts its own line, and how long the card lives.
@@ -552,7 +553,8 @@ public final class WorkerManager: @unchecked Sendable {
       supervisor: .init(
         pid: getpid(), heartbeat_at: ISOTime.string(now()), workers_supported: true, main_pane_pid: mainPanePid(),
         main_dialog: mainDialogFeed.current(), subthreads_supported: true, subthreads_own_folder: true,
-        subthreads_shared_folder: true, subthreads_folderless_parent: true, nyx_agents: true),
+        subthreads_shared_folder: true, subthreads_folderless_parent: true, nyx_agents: true,
+        app_features: WebPolicy.shellFeatures),
       threads: threads)
   }
 

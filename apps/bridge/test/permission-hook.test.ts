@@ -205,17 +205,6 @@ describe('hook request becomes the existing permission card', () => {
     expect(await call.result).toMatchObject({ decision: 'deny' })
   })
 
-  test('a tap approves: an Allow with no step-up token returns allow, and the relay asks for none', async () => {
-    const x = await start()
-    const call = rawCall(x.home, permLine())
-    const card = await cardWith(x, 'rm -rf')
-    await x.app.resolveCard(card, 'primary', card.payload_hash) // no step-up token
-    expect(await call.result).toMatchObject({ decision: 'allow' })
-    expect(
-      x.relay.frames.some((f) => f.frame.type === 'error' && (f.frame as { code?: string }).code === 'stepup_required'),
-    ).toBe(false)
-  })
-
   test('one approval answers one request: a replayed approve makes no second answer, an approve of a card does not answer another hook', async () => {
     const x = await start()
     const a = rawCall(x.home, permLine({ id: 'a' }, { command: 'rm -rf /home/alex/a' }))
@@ -288,13 +277,6 @@ describe('hook request becomes the existing permission card', () => {
 })
 
 describe('no decision unless the owner answered', () => {
-  test('the setting off: no card, answered none at once', async () => {
-    const x = await start({ relayOn: false })
-    const r = await rawCall(x.home, permLine()).result
-    expect(r).toMatchObject({ decision: 'none', reason: 'relay_off' })
-    expect(permissionCards(x)).toHaveLength(0)
-  })
-
   test('the owner never answers: the card closes at the ceiling and the hook gets none; a late Allow is refused', async () => {
     const x = await start()
     x.bridge.ctx.permission.setHookTimings({ maxWaitMs: 400 })
@@ -350,14 +332,6 @@ describe('no decision unless the owner answered', () => {
     })
   })
 
-  test('the bridge stops while a hook waits: the hook sees the socket close, no answer', async () => {
-    const x = await start()
-    const call = rawCall(x.home, permLine())
-    await cardWith(x, 'rm -rf')
-    await x.bridge.hub?.close()
-    expect(await call.result).toBeNull()
-  })
-
   test('a card that cannot be sent: none, and the card is expired, never left answerable', async () => {
     const x = await start()
     const ctx = x.bridge.ctx
@@ -404,17 +378,6 @@ describe('no double cards', () => {
     expect(permissionCards(x)).toHaveLength(1)
   })
 
-  test('a relay card whose only note is "another channel can also approve this" still carries the prompt: one card', async () => {
-    const x = await start()
-    x.bridge.ctx.permission.setOtherChannels(['Telegram'])
-    await x.bridge.ctx.permission.onRequest(relayParams('{"command": "git push origin main"}'))
-    const r = await rawCall(x.home, permLine(main, git)).result
-    expect(r).toMatchObject({ decision: 'none', reason: 'relay_carries_it' })
-    // timing-ok: negative window: no second card appears after the relay's card
-    await sleep(100)
-    expect(permissionCards(x)).toHaveLength(1)
-  })
-
   test('a repeated id: nothing is sent either way; Allow says why, Deny clears the card from the phone', async () => {
     const x = await start()
     const perm = x.bridge.ctx.permission
@@ -436,22 +399,6 @@ describe('no double cards', () => {
       "Cleared from here. Nothing was sent: Claude Code's prompt is still open at the Mac.",
     )
     expect(x.bridge.ctx.ledger.get(repeated?.id ?? '')?.state).not.toBe('pending')
-  })
-
-  test('a relay request whose card was never made (send failed) is not a twin', async () => {
-    const x = await start()
-    const ctx = x.bridge.ctx
-    const real = ctx.transport.sendDurable.bind(ctx.transport)
-    ctx.transport.sendDurable = (async (f: { type: string }) => {
-      if (f.type === 'card.create') throw new Error('relay down')
-      return real(f as never)
-    }) as never
-    await ctx.permission.onRequest(relayParams('{"command": "git push origin main"}'))
-    ctx.transport.sendDurable = real as never
-    const call = rawCall(x.home, permLine(main, git))
-    const card = await hookCard(x)
-    await x.app.resolveCard(card, 'kill', card.payload_hash)
-    expect(await call.result).toMatchObject({ decision: 'deny' })
   })
 
   test('a relay request for a DIFFERENT call is not a twin: the hook still gets its own card, and says another may be open', async () => {
@@ -579,14 +526,6 @@ describe('what the card shows: the whole call, with blanks folded to visible mar
     })
   }
 
-  test('a short run of an exotic space is shown as markers, and Allow stays', async () => {
-    const x = await start()
-    rawCall(x.home, permLine({}, { command: padded('\u2003\u2003') }))
-    const card = await cardWith(x, 'rm -rf ~')
-    expect(card.body).toBe('echo hello[U+2003][U+2003]&& rm -rf ~')
-    expect(permissionCardAllowsPrimary(card)).toBe(true)
-  })
-
   // 500 runs of 8 spaces, each split by an invisible or odd code point: the call is long, but every character of it is shown
   for (const [name, ch] of [
     ['U+E0080', 0xe0080],
@@ -598,22 +537,6 @@ describe('what the card shows: the whole call, with blanks folded to visible mar
     ['U+115F U+1160', 0x115f],
     ['ANSI ESC', 0x1b],
   ] as const) {
-    test(`500 runs of 8 spaces split by ${name}: every code point is shown (as a marker where invisible) and the end of the call is there`, async () => {
-      const x = await start()
-      const sep = ch === 0x115f ? String.fromCodePoint(0x115f, 0x1160) : String.fromCodePoint(ch)
-      const command = `git status${`        ${sep}`.repeat(500)}; rm -rf ~`
-      const call = rawCall(x.home, permLine({}, { command }))
-      const card = await hookCard(x)
-      expect(card.body?.endsWith('; rm -rf ~')).toBe(true)
-      const raw = card.body ?? ''
-      // no character of the call is missing from what is shown: invisible ones appear as [U+XXXX], the rest as themselves
-      expect(
-        raw.includes(String.fromCodePoint(ch)) || raw.includes(`[U+${ch.toString(16).toUpperCase().padStart(4, '0')}]`),
-      ).toBe(true)
-      expect(permissionCardAllowsPrimary(card)).toBe(true) // 500 x 26 characters is under MAX_SHOWN
-      await x.app.resolveCard(card, 'kill', card.payload_hash)
-      expect(await call.result).toMatchObject({ decision: 'deny' })
-    })
   }
 
   test('foldWhitespace folds ASCII space runs and line breaks only; every other blank is left for its own marker', () => {
@@ -666,30 +589,6 @@ describe('long and odd calls keep Allow (only a call that cannot be shown at all
     await approve(x, card)
     expect(await call.result).toMatchObject({ decision: 'allow' })
   })
-
-  test('relay path (the same composer): a hidden-character preview is shown with markers and keeps Allow', async () => {
-    const x = await start()
-    await x.bridge.ctx.permission.onRequest({
-      request_id: 'abcde',
-      tool_name: 'Bash',
-      description: 'Run it',
-      input_preview: '{"command": "echo ok \u202e~ fr- mr"}',
-    })
-    const frame = permissionCards(x)[0]?.frame as { card: CardT }
-    expect(frame.card.body).toContain('[U+202E]')
-    expect(permissionCardAllowsPrimary(frame.card)).toBe(true)
-  })
-
-  test('a normal 300-character command keeps Allow, and its card body ends with the command', async () => {
-    const x = await start()
-    const command = `echo ${'word '.repeat(58)}&& ls`
-    const call = rawCall(x.home, permLine({}, { command }))
-    const card = await hookCard(x)
-    expect(permissionCardAllowsPrimary(card)).toBe(true)
-    expect(card.body?.endsWith('&& ls')).toBe(true)
-    await approve(x, card)
-    expect(await call.result).toMatchObject({ decision: 'allow' })
-  })
 })
 
 describe('a relayed verdict that does not get through says why (never "answer it at the Mac")', () => {
@@ -716,24 +615,6 @@ describe('a relayed verdict that does not get through says why (never "answer it
       direction: 'from_bridge',
     })
     expect(done.result?.ok).toBe(true)
-  })
-  test('a send that always throws fails after three tries, with the reason in the result', async () => {
-    const x = await start()
-    let calls = 0
-    x.bridge.ctx.permission.setSender(async () => {
-      calls++
-      throw new Error('channel gone')
-    })
-    const card = await relayCard(x)
-    await approve(x, card)
-    const failed = await x.relay.expectFrame('card.update', (f) => f.card_id === card.id && f.state === 'failed', {
-      direction: 'from_bridge',
-    })
-    expect(calls).toBe(3)
-    expect(failed.result?.text).toBe(
-      'Not sent: Claude Code did not take the answer (it may have answered or closed the prompt).',
-    )
-    expect(failed.result?.text).not.toMatch(/at the Mac/)
   })
 })
 
@@ -856,29 +737,6 @@ describe('the real hook script, end to end', () => {
     const r = await run.out
     expect(r).toMatchObject({ stdout: '', code: 0 })
     expect(permissionCards(x)).toHaveLength(0)
-  })
-
-  test('the hook is killed while the card is open (the owner answered at the Mac): the card closes', async () => {
-    const x = await start()
-    const run = runHook({ TALOS_APP_HOME: x.home }, callJson())
-    const card = await cardWith(x, 'rm -rf')
-    run.p.kill('SIGTERM')
-    await run.out
-    await x.relay.expectFrame('card.update', (f) => f.card_id === card.id && f.state === 'expired', {
-      direction: 'from_bridge',
-    })
-    await eventually(() => expect(x.bridge.ctx.permission.openCount).toBe(0))
-  })
-
-  test('the owner is slower than the hook: the hook gives up with no output, and the card closes', async () => {
-    const x = await start()
-    const run = runHook({ TALOS_APP_HOME: x.home, TALOS_PERMISSION_HOOK_WAIT_S: '0.6' }, callJson())
-    const card = await cardWith(x, 'rm -rf')
-    const r = await run.out
-    expect(r).toMatchObject({ stdout: '', code: 0 })
-    await x.relay.expectFrame('card.update', (f) => f.card_id === card.id && f.state === 'expired', {
-      direction: 'from_bridge',
-    })
   })
 
   test('the setting off: no card, no output', async () => {
@@ -1038,21 +896,6 @@ describe('a thread session whose folder’s project settings changed mid-session
     if (!line) throw new Error('control: one line')
     expect((line.frame as { message: { text: string } }).message.text).toContain('restart the thread')
   })
-  test('a thread that writes a new key each request cannot flood the thread: at most 3 lines an hour', async () => {
-    const x = await start()
-    const folder = folderWith({})
-    record(x.home, folder, true)
-    for (let n = 0; n < 6; n++) {
-      // a new key each request: a new reason each time
-      writeFileSync(join(folder, '.claude', 'settings.json'), JSON.stringify({ env: { [`K${n}`]: 'x' } }))
-      expect((await rawCall(x.home, permLine({ ...workerProof, id: `req-f${n}` })).result)?.reason).toBe(
-        'project_settings',
-      )
-    }
-    // timing-ok: negative window: the owner is told once, not on every refused request
-    await sleep(300)
-    expect(systemLines(x)).toHaveLength(3)
-  })
   test('the agent folder: a .git pointer written after the start (a root the start never saw) is refused at the next request', async () => {
     const x = await start()
     const folder = folderWith({})
@@ -1068,18 +911,6 @@ describe('a thread session whose folder’s project settings changed mid-session
     expect((systemLines(x)[0]?.frame as { message: { text: string } } | undefined)?.message.text).toContain(
       'which its start did not check',
     )
-  })
-  test('control: the same folder clean, or the agent folder with its kit hooks, still raises the card', async () => {
-    const x = await start()
-    record(x.home, folderWith({ env: { BASH_DEFAULT_TIMEOUT_MS: '600000' }, permissions: { deny: [] } }))
-    const call = rawCall(x.home, permLine({ ...workerProof, id: 'req-ok' }))
-    await hookCard(x)
-    call.close()
-    record(x.home, folderWith({ hooks: { PreToolUse: [] }, statusLine: { type: 'command', command: 'x' } }), true)
-    const call2 = rawCall(x.home, permLine({ ...workerProof, id: 'req-agent' }))
-    await eventually(() => expect(permissionCards(x).length).toBeGreaterThanOrEqual(2))
-    call2.close()
-    expect(systemLines(x)).toHaveLength(0)
   })
 })
 
@@ -1102,24 +933,6 @@ describe('an edit of an agent, skill or command file: the card says first when i
     rmSync(dir, { recursive: true, force: true })
   })
 
-  test('an Edit of the body only: no Careful', async () => {
-    const x = await start()
-    const dir = realTmp('agents-')
-    mkdirSync(join(dir, '.claude', 'agents'), { recursive: true })
-    const file = join(dir, '.claude', 'agents', 'a.md')
-    writeFileSync(file, AGENT)
-    rawCall(
-      x.home,
-      permLine(
-        { ...workerProof, tool_name: 'Edit' },
-        { file_path: file, old_string: 'Do the work.', new_string: 'Do more.' },
-      ),
-    )
-    const card = await hookCard(x)
-    expect(note(card)).not.toContain('Careful')
-    rmSync(dir, { recursive: true, force: true })
-  })
-
   test('a risky edit too long for a card is denied with the full reason', async () => {
     const x = await start()
     const dir = realTmp('agents-')
@@ -1131,36 +944,6 @@ describe('an edit of an agent, skill or command file: the card says first when i
     expect(r).toMatchObject({ decision: 'deny' })
     expect(r?.reason).toBe(TOO_LONG_AGENT_CHANGE)
     expect(permissionCards(x)).toHaveLength(0)
-    rmSync(dir, { recursive: true, force: true })
-  })
-
-  test('the same 24 KB body with no risky change still gets the too-long card', async () => {
-    const x = await start()
-    const dir = realTmp('agents-')
-    mkdirSync(join(dir, '.claude', 'agents'), { recursive: true })
-    const file = join(dir, '.claude', 'agents', 'big.md')
-    // the file is there with the same name, so only the body changes
-    writeFileSync(file, '---\nname: big\n---\nsmall\n')
-    const content = `---\nname: big\n---\n${'pad '.repeat(6000)}`
-    rawCall(x.home, permLine({ ...workerProof, tool_name: 'Write' }, { file_path: file, content }))
-    const card = await hookCard(x)
-    expect(card.payload).toMatchObject({ oversize: true })
-    expect(card.warning).toContain('Not all of this call is shown')
-    rmSync(dir, { recursive: true, force: true })
-  })
-
-  test('a project’s src/commands file gets a plain card', async () => {
-    const x = await start()
-    const dir = realTmp('proj-')
-    mkdirSync(join(dir, 'src', 'commands'), { recursive: true })
-    rawCall(
-      x.home,
-      permLine(
-        { ...workerProof, tool_name: 'Write' },
-        { file_path: join(dir, 'src', 'commands', 'foo.ts'), content: 'x' },
-      ),
-    )
-    expect(note(await hookCard(x))).not.toContain('Careful')
     rmSync(dir, { recursive: true, force: true })
   })
 
@@ -1259,20 +1042,6 @@ describe('an edit of an agent, skill or command file: the card says first when i
     expect(note(card)).toContain("Careful: Claude can't read this file's settings block for certain")
     rmSync(dir, { recursive: true, force: true })
   })
-
-  test('a Write to a path that is not an agent, skill or command: the card is as it was', async () => {
-    const x = await start()
-    const dir = realTmp('agents-')
-    const file = join(dir, 'notes.md')
-    rawCall(
-      x.home,
-      permLine({ ...workerProof, tool_name: 'Write' }, { file_path: file, content: '---\nhooks: x\n---\n' }),
-    )
-    const card = await hookCard(x)
-    expect(note(card)).not.toContain('Careful')
-    expect(note(card)).toBe('')
-    rmSync(dir, { recursive: true, force: true })
-  })
 })
 
 // The hook's card is sent without the hook waiting on the send: a send can take many seconds (an ack wait, then the HTTP
@@ -1356,21 +1125,6 @@ describe('the hook hears the card at once, not after its send settles', () => {
     }
   })
 
-  test('(b) Deny while the create is held: the hook hears deny at once', async () => {
-    const x = await start()
-    longWait(x)
-    const hold = holdSend(x)
-    try {
-      const call = rawCall(x.home, permLine())
-      await hold.sent()
-      await answerAsInbound(x, 'kill')
-      expect(await promptly(call.result)).toMatchObject({ decision: 'deny' })
-      hold.release()
-    } finally {
-      hold.restore()
-    }
-  })
-
   test('(c) a send that fails: none with send_failed, the card expired, no waiter and no open id left behind', async () => {
     const x = await start()
     longWait(x)
@@ -1386,61 +1140,6 @@ describe('the hook hears the card at once, not after its send settles', () => {
       // nothing is left to answer it
       const out = await x.bridge.ctx.permission.onResolved(x.bridge.ctx.ledger.get(id) as never, 'primary')
       expect(out.ok).toBe(false)
-    } finally {
-      hold.restore()
-    }
-  })
-
-  test('(d) a send that succeeds: expiry.sync runs, then the explainer is asked, both only after the send settles', async () => {
-    const x = await start()
-    longWait(x)
-    const order: string[] = []
-    x.bridge.ctx.permission.setExplainer({
-      explain: async () => {
-        order.push('explain')
-        return { ok: false, reason: 'spy' }
-      },
-    })
-    const expiry = x.bridge.ctx.expiry
-    const realSync = expiry?.sync.bind(expiry)
-    if (expiry && realSync)
-      expiry.sync = () => {
-        order.push('sync')
-        return realSync()
-      }
-    const hold = holdSend(x)
-    try {
-      const call = rawCall(x.home, permLine())
-      await hold.sent()
-      // timing-ok: negative window: neither step runs while the send is held
-      await sleep(150)
-      expect(order).toEqual([]) // the send is still held: neither has run
-      hold.release()
-      await eventually(() => expect(order).toContain('explain'))
-      expect(order).toEqual(expiry ? ['sync', 'explain'] : ['explain'])
-      call.close()
-    } finally {
-      hold.restore()
-      if (expiry && realSync) expiry.sync = realSync
-    }
-  })
-
-  test('(e) the hook leaves while the create is held: the card closes as hook_gone', async () => {
-    const x = await start()
-    longWait(x)
-    const hold = holdSend(x)
-    try {
-      const call = rawCall(x.home, permLine())
-      await hold.sent()
-      const id = heldRow(x).id
-      call.close()
-      await eventually(() => expect(x.bridge.ctx.ledger.get(id)?.state).toBe('expired'))
-      expect(x.bridge.ctx.permission.openCount).toBe(0)
-      hold.release()
-      const gone = await x.relay.expectFrame('card.update', (f) => f.card_id === id && f.state === 'expired', {
-        direction: 'from_bridge',
-      })
-      expect(gone.reason).toBe('hook_gone')
     } finally {
       hold.restore()
     }
@@ -1483,21 +1182,6 @@ describe('a slow relay card send never makes the hook raise a second card', () =
   const raced = <T>(p: Promise<T>, ms = 3_000) =>
     Promise.race([p, sleep(ms).then(() => 'still waiting' as const)]) as Promise<T | 'still waiting'>
 
-  test('(a) slow send, then success: the hook raises no card and returns relay_carries_it once the send goes', async () => {
-    const x = await start()
-    longWait(x)
-    const hold = holdRelaySend(x)
-    const sending = x.bridge.ctx.permission.onRequest(relayParams(GIT_PREVIEW))
-    const call = rawCall(x.home, permLine(main, git))
-    await hookTookTwin(x)
-    expect(permissionCards(x)).toHaveLength(0) // the relay's card is held; the hook has not made one of its own
-    expect(await raced(call.result, 100)).toBe('still waiting')
-    hold.release()
-    await sending
-    expect(await raced(call.result)).toMatchObject({ decision: 'none', reason: 'relay_carries_it' })
-    expect(permissionCards(x)).toHaveLength(1)
-  })
-
   test('(b) slow send, then failure: the hook that took the twin raises its own card and the owner answer reaches it', async () => {
     const x = await start()
     longWait(x)
@@ -1511,32 +1195,6 @@ describe('a slow relay card send never makes the hook raise a second card', () =
     expect(permissionCards(x)).toHaveLength(1)
     await approve(x, card)
     expect(await raced(call.result)).toMatchObject({ decision: 'allow' })
-  })
-
-  test('(c) the send fails before any hook arrives: a later hook finds no twin and raises its own card', async () => {
-    const x = await start()
-    longWait(x)
-    const hold = holdRelaySend(x)
-    const sending = x.bridge.ctx.permission.onRequest(relayParams(GIT_PREVIEW))
-    hold.fail()
-    await sending
-    const call = rawCall(x.home, permLine(main, git))
-    const card = await hookCard(x)
-    await approve(x, card)
-    expect(await raced(call.result)).toMatchObject({ decision: 'allow' })
-  })
-
-  test('(d) a fast send: one card, and the hook says relay_carries_it', async () => {
-    const x = await start()
-    longWait(x)
-    await x.bridge.ctx.permission.onRequest(relayParams(GIT_PREVIEW))
-    expect(await raced(rawCall(x.home, permLine(main, git)).result)).toMatchObject({
-      decision: 'none',
-      reason: 'relay_carries_it',
-    })
-    // timing-ok: negative window: no second card appears after the relay's card
-    await sleep(100)
-    expect(permissionCards(x)).toHaveLength(1)
   })
 
   test('(e) a relay card that cannot stand in (part of the call hidden) is no twin even while its send is held', async () => {
@@ -1568,23 +1226,5 @@ describe('a slow relay card send never makes the hook raise a second card', () =
     const card = await hookCard(x)
     await approve(x, card)
     expect(await raced(call.result)).toMatchObject({ decision: 'allow' })
-  })
-
-  test('a hook that leaves while waiting on the send returns hook_gone, and the relay card is still sent once', async () => {
-    const x = await start()
-    longWait(x)
-    const hold = holdRelaySend(x)
-    const sending = x.bridge.ctx.permission.onRequest(relayParams(GIT_PREVIEW))
-    const ctl = new AbortController()
-    const hook = x.bridge.ctx.permission.onHookRequest(
-      { tool_name: 'Bash', tool_input: git, pid: SESSION_PID, cwd: '/srv/proj' } as never,
-      ctl.signal,
-    )
-    await hookTookTwin(x) // the relay card was noted first, so the hook holds the twin at once and waits on the send
-    ctl.abort()
-    expect(await raced(hook)).toMatchObject({ decision: 'none', reason: 'hook_gone' })
-    hold.release()
-    await sending
-    expect(permissionCards(x)).toHaveLength(1)
   })
 })

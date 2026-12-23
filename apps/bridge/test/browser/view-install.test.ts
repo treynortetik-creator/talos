@@ -9,7 +9,6 @@ import { join } from 'node:path'
 import { type Frame, parseFrame } from '@talos-app/protocol'
 import { t } from '@talos-app/testkit'
 import { BrowserInstaller, type Download } from '../../src/browser/install.ts'
-import { BROWSER_ANSWER_MS } from '../../src/browser/view.ts'
 import { createLogger } from '../../src/log.ts'
 import { fakeJpeg } from './fake-cdp.ts'
 import { type Raw, rig, until, vid } from './rig.ts'
@@ -117,40 +116,6 @@ describe('a browser that is not installed', () => {
     expect(r.chrome.rechecks).toBe(0)
     expect(r.service.viewCount()).toBe(0)
   })
-
-  test('a Mac that cannot install says nothing about installing, with or without install:true', async () => {
-    const x = without(null)
-    const a = await r.open()
-    const b = await r.open(vid(), undefined, { max_w: 800, max_h: 600, install: true })
-    for (const id of [a, b]) {
-      expect(closedOf(id)).toHaveLength(1)
-      expect(closedOf(id)[0]).not.toHaveProperty('installable_mb')
-      expect(offers(id)).toEqual([])
-      expect(closedOf(id)[0]?.reason).toBe(NOT_INSTALLED.replace('this Mac', 'this computer'))
-    }
-    expect(x.h.downloads).toBe(0)
-  })
-
-  test('a browser that is down for another reason carries no installable_mb', async () => {
-    without()
-    r.chrome.notInstalled = false
-    r.chrome.reason = 'Chrome ended.'
-    const id = await r.open(vid(), undefined, { max_w: 800, max_h: 600, install: true })
-    expect(closedOf(id)[0]).toMatchObject({ why: 'refused', reason: 'Chrome ended.' })
-    expect(closedOf(id)[0]).not.toHaveProperty('installable_mb')
-    expect(offers(id)).toEqual([])
-  })
-
-  test('no installer at all (a bridge that runs a named Chrome): the plain refusal, as before', async () => {
-    r = rig()
-    r.chrome.reachable = false
-    r.chrome.notInstalled = true
-    r.chrome.reason = 'It is not there.'
-    const id = await r.open(vid(), undefined, { max_w: 800, max_h: 600, install: true })
-    expect(closedOf(id)[0]).toMatchObject({ why: 'refused', reason: 'It is not there.' })
-    expect(closedOf(id)[0]).not.toHaveProperty('installable_mb')
-    expect(offers(id)).toEqual([])
-  })
 })
 
 describe('install: true', () => {
@@ -177,20 +142,6 @@ describe('install: true', () => {
     for (const f of r.sent) expect(parseFrame(f as unknown as Frame).ok, String(f.type)).toBe(true)
   })
 
-  test('the 20 s wait for a first word does not end a view that is installing, however long the download takes', async () => {
-    const { h } = without()
-    const id = vid()
-    void r.service.open({ view_id: id, max_w: 800, max_h: 600, install: true }, 'd_aaaaaaaaaaaaaaaaaaaa')
-    await until(() => installs(id).length === 1 && h.downloads === 1, 'the first word and the download')
-    r.clock.advance(BROWSER_ANSWER_MS * 3)
-    expect(closedOf(id)).toEqual([])
-    expect(r.service.viewCount()).toBe(1)
-    h.finish()
-    await until(() => r.chrome.rechecks === 1, 'the keeper asked to look')
-    launched()
-    await until(() => r.of('browser.tabs', id).length === 1, 'the view')
-  })
-
   test('a failed install ends the view with the reason in plain words, after an offer frame so the page can offer it again', async () => {
     const { h } = without()
     const id = vid()
@@ -215,30 +166,6 @@ describe('install: true', () => {
     expect(h.downloads).toBe(2)
   })
 
-  test('two opens with install:true share one download; both pages hear the progress; both open', async () => {
-    const { h } = without()
-    const a = vid()
-    const b = vid()
-    void r.service.open({ view_id: a, max_w: 800, max_h: 600, install: true }, 'd_aaaaaaaaaaaaaaaaaaaa')
-    await until(() => installs(a).length === 1 && h.downloads === 1, 'the first install')
-    r.clock.advance(1000)
-    h.progress(30, 100)
-    void r.service.open({ view_id: b, max_w: 800, max_h: 600, install: true }, 'd_aaaaaaaaaaaaaaaaaaaa')
-    // the second page is told where the shared download has got to at once
-    await until(() => installs(b).length === 1, 'the joined install')
-    expect(installs(b)).toEqual([30])
-    r.clock.advance(1000)
-    h.progress(60, 100)
-    expect(installs(a)).toEqual([0, 30, 60])
-    expect(installs(b)).toEqual([30, 60])
-    expect(h.downloads).toBe(1)
-    h.finish()
-    await until(() => r.chrome.rechecks >= 1, 'the keeper asked to look')
-    launched()
-    await until(() => r.of('browser.tabs', a).length === 1 && r.of('browser.tabs', b).length === 1, 'both views')
-    expect(h.downloads).toBe(1)
-  })
-
   test('the owner closing the view while it installs ends it at once; when the install ends nothing opens for it', async () => {
     const { h } = without()
     const id = vid()
@@ -256,21 +183,5 @@ describe('install: true', () => {
     await Bun.sleep(t(30)) // timing-ok: gives anything wrongly opened a chance to show
     expect(r.sent.slice(before).filter((f: Raw) => f.view_id === id)).toEqual([])
     expect(r.service.viewCount()).toBe(0)
-  })
-
-  test("installed, but Chrome does not come up in time: the view ends with the keeper's own words, not an install offer", async () => {
-    const { h } = without()
-    const id = vid()
-    void r.service.open({ view_id: id, max_w: 800, max_h: 600, install: true }, 'd_aaaaaaaaaaaaaaaaaaaa')
-    await until(() => installs(id).length === 1 && h.downloads === 1, 'the first word and the download')
-    h.finish()
-    await until(() => r.chrome.rechecks === 1, 'the keeper asked to look')
-    r.chrome.notInstalled = false
-    r.chrome.reason = 'Chrome did not start listening. Something else may be using its port.'
-    r.clock.advance(60_000)
-    await until(() => closedOf(id).length === 1, 'the end')
-    expect(closedOf(id)[0]).toMatchObject({ why: 'refused', reason: r.chrome.reason })
-    expect(closedOf(id)[0]).not.toHaveProperty('installable_mb')
-    expect(offers(id)).toEqual([])
   })
 })

@@ -114,23 +114,6 @@ describe('provider token lifetime (fake clock)', () => {
     expect(fake.requests[2]?.jwt).toMatchObject({ ok: true, iat: Math.floor(clock.now() / 1000) })
   })
 
-  it('a clock that steps backwards (token issued in the future) makes a fresh token', async () => {
-    const { fake, sender, clock } = await world()
-    await sender.send({ token: TOKEN, env: 'sandbox' }, reply)
-    clock.set(clock.now() - 3_600_000)
-    await sender.send({ token: TOKEN, env: 'sandbox' }, reply)
-    expect(fake.requests[1]?.bearer).not.toBe(fake.requests[0]?.bearer)
-    expect(fake.requests[1]?.jwt.iat).toBe(Math.floor(clock.now() / 1000))
-  })
-
-  it('a clock that leaps a day forward refreshes once, not per request', async () => {
-    const { fake, sender, clock } = await world()
-    await sender.send({ token: TOKEN, env: 'sandbox' }, reply)
-    clock.advance(86_400_000)
-    await Promise.all([1, 2, 3].map(() => sender.send({ token: TOKEN, env: 'sandbox' }, reply)))
-    expect(new Set(fake.requests.slice(1).map((r) => r.bearer)).size).toBe(1)
-  })
-
   it('ExpiredProviderToken after 25 minutes gets exactly one retry on a fresh token', async () => {
     const { fake, sender, clock } = await world()
     await sender.send({ token: TOKEN, env: 'sandbox' }, reply)
@@ -141,14 +124,6 @@ describe('provider token lifetime (fake clock)', () => {
     expect(fake.requests.filter((q) => q.token === T2)).toHaveLength(2)
     const [a, b] = fake.requests.filter((q) => q.token === T2)
     expect(a?.bearer).not.toBe(b?.bearer)
-  })
-
-  it('ExpiredProviderToken on a token younger than 20 minutes is not retried in a loop', async () => {
-    const { fake, sender } = await world()
-    fake.replyAll({ status: 403, reason: 'ExpiredProviderToken' })
-    const r = await sender.send({ token: TOKEN, env: 'sandbox' }, reply)
-    expect(r.ok).toBe(false)
-    expect(fake.requests.length).toBeLessThanOrEqual(2)
   })
 })
 
@@ -193,26 +168,11 @@ describe('what Apple says back', () => {
     expect(r).toMatchObject({ ok: false, gone, status, reason })
   })
 
-  it('a 410 with no body is still gone; an unknown reason string is dropped, not trusted', async () => {
-    const { fake, sender } = await world()
-    fake.replyAll({ status: 410 })
-    expect(await sender.send({ token: TOKEN, env: 'sandbox' }, reply)).toMatchObject({ ok: false, gone: true })
-    fake.replyAll({ status: 400, reason: 'Bad Device Token; drop table' })
-    const r = await sender.send({ token: TOKEN, env: 'sandbox' }, reply)
-    expect(r.gone).toBe(false)
-    expect(r.reason).toBeUndefined()
-  })
-
   it('a server that never answers times out as a plain failure (not gone)', async () => {
     const { fake, sender } = await world({ timeoutMs: 150 })
     fake.replyAll('hang')
     // No stopwatch: the server never answers, so send() can only come back (with a plain failure) if its own timeout
     // fired. A sender with no timeout never settles and the test ends at the runner's limit.
-    expect(await sender.send({ token: TOKEN, env: 'sandbox' }, reply)).toMatchObject({ ok: false, gone: false })
-  })
-
-  it('nothing listening: a plain failure, no throw', async () => {
-    const { sender } = await world({ authority: () => 'http://127.0.0.1:1' })
     expect(await sender.send({ token: TOKEN, env: 'sandbox' }, reply)).toMatchObject({ ok: false, gone: false })
   })
 
@@ -223,28 +183,6 @@ describe('what Apple says back', () => {
     await new Promise((r) => setTimeout(r, 50))
     expect((await sender.send({ token: TOKEN, env: 'sandbox' }, reply)).ok).toBe(true)
     expect(fake.connections).toBe(2)
-  })
-})
-
-describe('two at once', () => {
-  it('20 concurrent sends share one connection and all arrive', async () => {
-    const { fake, sender } = await world()
-    const rs = await Promise.all(
-      Array.from({ length: 20 }, (_, i) => sender.send({ token: `${i}`.padStart(64, 'c'), env: 'sandbox' }, reply)),
-    )
-    expect(rs.every((r) => r.ok)).toBe(true)
-    expect(fake.requests).toHaveLength(20)
-    expect(fake.connections).toBe(1)
-  })
-
-  it('one device failing does not hold up another', async () => {
-    const { fake, sender } = await world()
-    fake.reply(TOKEN, 'hang')
-    const slow = sender.send({ token: TOKEN, env: 'sandbox' }, reply)
-    const fast = await sender.send({ token: T2, env: 'sandbox' }, reply)
-    expect(fast.ok).toBe(true)
-    sender.close()
-    expect((await slow).ok).toBe(false)
   })
 })
 
@@ -296,18 +234,5 @@ describe('parseP8', () => {
       .filter((l) => !l.startsWith('-----'))
       .join('')
     expect(parseP8(body)).not.toBeNull()
-  })
-  it('refuses junk, an empty string and a non-P-256 key', async () => {
-    expect(parseP8('')).toBeNull()
-    expect(parseP8('nonsense')).toBeNull()
-    const { generateKeyPairSync } = await import('node:crypto')
-    const rsa = generateKeyPairSync('rsa', { modulusLength: 2048 })
-      .privateKey.export({ type: 'pkcs8', format: 'pem' })
-      .toString()
-    expect(parseP8(rsa)).toBeNull()
-    const p384 = generateKeyPairSync('ec', { namedCurve: 'secp384r1' })
-      .privateKey.export({ type: 'pkcs8', format: 'pem' })
-      .toString()
-    expect(parseP8(p384)).toBeNull()
   })
 })

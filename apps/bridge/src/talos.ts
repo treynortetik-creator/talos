@@ -319,6 +319,11 @@ export const COMMANDS: readonly CommandInfo[] = [
   ),
   ownerTerminal('rotate', 'Replace the bridge key'),
   ownerTerminal(
+    'chats',
+    'List the recent Claude chats on this computer, or copy the chosen ones in as threads (setup runs it)',
+    'list --json | add <id>...',
+  ),
+  ownerTerminal(
     'peer',
     'Link this Talos to another of yours (your agent may, unless settings are locked)',
     'link <name> | accept <code> --name <name> | create <name> | add <name> --url <https url> [--secret-file <file>] | list | remove <name> | rotate <name> | secret-forget <name> | fleet <name> on|off (you only, at the computer)',

@@ -54,13 +54,20 @@ export function sweepPassthrough(rt: HooksRuntime): number {
   return rows.length
 }
 
-/** Retention: dedup keys, events and raw payloads past BUFFER_DAYS, deliveries past 7 days. */
+/**
+ * Retention: dedup keys, events and raw payloads past BUFFER_DAYS, deliveries past 7 days. A snoozed event stays until it wakes
+ * (at most MAX_SNOOZE_MS), and its days are counted again from then. Its raw payload still goes on time. A passthrough event
+ * gets neither: its content never stays longer because of a snooze.
+ */
 export function purge(rt: HooksRuntime): void {
   const { db, env } = rt.services
   const now = rt.now()
   const keep = now - env.BUFFER_DAYS * DAY_MS
   db.prepare('delete from hooks_dedup where expires_at <= ?').run(now)
-  db.prepare('delete from hooks_events where created_at < ?').run(keep)
+  db.prepare(
+    `delete from hooks_events where created_at < ?
+       and (passthrough = 1 or (state != 'snoozed' and (woke_at is null or woke_at < ?)))`,
+  ).run(keep, keep)
   db.prepare("delete from hooks_inbound where received_at < ? and state != 'pending'").run(keep)
   db.prepare('delete from hooks_deliveries where at < ?').run(now - 7 * DAY_MS)
   db.prepare('delete from hooks_claims where expires_at < ?').run(now - DAY_MS)

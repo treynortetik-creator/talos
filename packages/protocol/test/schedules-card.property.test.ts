@@ -87,19 +87,4 @@ describe('a schedule card for text cut at an emoji', () => {
       { seed: 20261122, numRuns: 400 },
     )
   })
-
-  it('the "Does" line of a delete card, cut at 200 and 500', () => {
-    fc.assert(
-      fc.property(near(199, 6), (line) => {
-        const card = composeScheduleCard(
-          { op: 'delete', id: base.id, base_etag: base.etag } as ScheduleChangeT,
-          preview,
-          null,
-          opts({ sessionName: 'Trip', base: { schedule: base, prompt: line, guard: null } }),
-        )
-        for (const d of card.destination) expect(wellFormed(d.value)).toBe(true)
-      }),
-      { seed: 20261123, numRuns: 400 },
-    )
-  })
 })

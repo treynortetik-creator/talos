@@ -89,6 +89,11 @@ export const DIALOG_CARD_WAIT_MS = 15_000
  * the pane. A schema cannot check randomness; it checks the length and the characters.
  */
 export const DialogId = z.string().regex(/^[A-Za-z0-9_-]{22,64}$/)
+/** How the ids of the browser panel's "import your Chrome logins" cards start: a question of Talos's own, never a session's wait. */
+export const IMPORT_DIALOG_PREFIX = 'cimp'
+/** The Chrome-login import card is an `agent_question` the bridge itself makes and answers. Its id says so: the prefix, then a ULID. */
+const CHROME_IMPORT_ID = new RegExp(`^${IMPORT_DIALOG_PREFIX}[0-9A-HJKMNP-TV-Z]{26}$`)
+export const isChromeImportDialog = (dialogId: string): boolean => CHROME_IMPORT_ID.test(dialogId)
 /** Names one answer, so the reader acts on it at most once. */
 export const DialogControlId = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/)
 
@@ -183,6 +188,16 @@ const freeTextFits = (d: { kind?: string; dialog_kind?: string; options: string[
 export const NEEDS_YOU_ACCOUNT_SWITCH = 'an account-switch question'
 /** Main runs but has not answered past its stuck limit with Claude reachable; only the SDK helper writes it, for `main_needs_you` (#1786). */
 export const NEEDS_YOU_MAIN_STUCK = 'not answering'
+/**
+ * SDK Main hit the plan's usage limit (#2165): only the SDK helper writes it, in main-restart-check.json. The phone gets `usage limit`
+ * with no step (there is no pane and no menu), and it holds no restart back.
+ */
+export const NEEDS_YOU_MAIN_SDK_LIMIT = 'plan usage limit'
+/**
+ * SDK Main runs, but Claude refused its sign-in (#2165): as above, only in main-restart-check.json. The phone gets `sign in`; a restart
+ * is what ends it after a sign-in, so it holds none back.
+ */
+export const NEEDS_YOU_MAIN_SDK_SIGN_IN = 'Claude sign-in'
 export const ACCOUNT_SWITCH_CHOICE_PREFIX = "Continue, and don't ask again for "
 export const accountSwitchOptionsFit = (d: { kind?: string; dialog_kind?: string; options: string[] }): boolean =>
   (d.dialog_kind ?? d.kind) !== 'account_switch' ||
@@ -439,4 +454,48 @@ export function parseDialogFile<S extends z.ZodType>(schema: S, text: string): z
 export function dialogFileFresh(at: string, nowMs: number): boolean {
   const t = Date.parse(at)
   return Number.isFinite(t) && nowMs - t <= DIALOG_ANSWER_MAX_AGE_MS && t - nowMs <= DIALOG_ANSWER_MAX_FUTURE_MS
+}
+
+/**
+ * `workers/<thread>/hook-card.json` (the bridge writes, the Mac reads): asks of this thread's CLI session that its PermissionRequest hook put on a
+ * card, one entry per kind of ask, each until its card runs out. The Mac offers no dialog for those, so without this it would post "Talos could not
+ * put it on a card" next to the card. Only the kind is named, never the call. When a card ends, `until` becomes HOOK_CARD_LINGER_MS from then (the
+ * prompt takes a moment to leave the pane). `pid` is the bridge's: a bridge that died has no open card, whatever its file says. Display only: forged,
+ * the most it does is hold that one line back.
+ */
+export const HOOK_CARD_FILE = 'hook-card.json'
+export const HOOK_CARD_KINDS = ['bash', 'file', 'question', 'other'] as const
+export type HookCardKindT = (typeof HOOK_CARD_KINDS)[number]
+/** Longer than a pane takes to show, and the supervisor to believe, that an answered prompt is gone (`dialog_settle_s` and a look or two). */
+export const HOOK_CARD_LINGER_MS = 10_000
+/** No hook waits this long: a hold that says more is not one of ours. */
+export const HOOK_CARD_MAX_MS = 2 * 3600_000
+export const HookCardFile = z.strictObject({
+  v: z.literal(1),
+  thread_id: ThreadId,
+  pid: z.number().int().positive(),
+  holds: z.array(z.strictObject({ kind: z.enum(HOOK_CARD_KINDS), until: IsoTs })).max(HOOK_CARD_KINDS.length),
+})
+export type HookCardFileT = z.infer<typeof HookCardFile>
+
+const HOOK_CARD_TOOLS: ReadonlyMap<string, HookCardKindT> = new Map([
+  ['Bash', 'bash'],
+  ['Write', 'file'],
+  ['Edit', 'file'],
+  ['MultiEdit', 'file'],
+  ['NotebookEdit', 'file'],
+  ['AskUserQuestion', 'question'],
+])
+export const hookCardKind = (tool: string): HookCardKindT => HOOK_CARD_TOOLS.get(tool) ?? 'other'
+
+/**
+ * Does the file say a card is open for the prompt on the pane? `prompt` is the kind the pane reader gave it. One it could not name (`other`: an MCP
+ * call, or a header cut off by a short pane) is any ask but a question. The caller has checked the file's thread and that its bridge is alive.
+ */
+export function hookCardHolds(f: HookCardFileT, prompt: HookCardKindT, nowMs: number): boolean {
+  return f.holds.some((h) => {
+    const left = Date.parse(h.until) - nowMs
+    const same = prompt === 'other' ? h.kind !== 'question' : h.kind === prompt
+    return same && left > 0 && left <= HOOK_CARD_MAX_MS
+  })
 }

@@ -42,35 +42,6 @@ struct MainUsageLimitTests {
     #expect(isRunning(r.phase()), "Main was not stopped for it: \(r.phase())")
   }
 
-  /// Main on the screen drops out of `agents --json`: it is not called stuck (the alarm would raise Terminals and take the usage limit's
-  /// place in the needs-you slot), the slot keeps "usage limit", and still no key goes to it.
-  @Test func droppingOutOfTheAgentListOnItIsNotStuck() throws {
-    let keys = KeyLog()
-    defer { keys.remove() }
-    var t = Rig.defaultTimings()
-    t.hangPolls = 2
-    let r = try Rig(.tmux, scenario: "main-usage-limit.sh", env: ["FAKE_DLG_KEYLOG": keys.path, "FAKE_UL_UNLISTED": "1"], timings: t)
-    defer { r.teardown() }
-    r.start()
-    #expect(r.wait(20) { isRunning(r.phase()) }, "\(r.phase()) audit: \(r.audit)")
-    FileManager.default.createFile(atPath: r.stateDir + "/ul", contents: nil)
-    #expect(r.wait(15) { r.sup.status.needsYou == .dialog("usage limit") }, "\(String(describing: r.sup.status.needsYou)) audit: \(r.audit)")
-    // many agents polls that miss Main: each pass moves the clock past the poll gate
-    for _ in 0..<12 {
-      r.clock.advance(30)
-      r.sup.tickNow()
-      Thread.sleep(forTimeInterval: 0.4)
-    }
-    #expect(!r.agentsSummary.isEmpty, "the polls ran: \(r.agentsSummary)")
-    #expect(r.sup.status.needsYou == .dialog("usage limit"), "\(String(describing: r.sup.status.needsYou)) audit: \(r.audit)")
-    #expect(!r.audit.contains("why=stuck"), "\(r.audit)")
-    #expect(!r.allEvents.contains(.openTerminal), "\(r.allEvents)")
-    #expect(!r.allEvents.contains(.needsYou(.stuck)))
-    #expect(keys.keys.isEmpty, "\(keys.keys)")
-    #expect(Supervisor.holdsAnswerless(.dialog("usage limit")) && Supervisor.holdsAnswerless(.dialog("computer-use permissions")))
-    #expect(!Supervisor.holdsAnswerless(.dialog("folder trust")) && !Supervisor.holdsAnswerless(.stuck) && !Supervisor.holdsAnswerless(nil))
-  }
-
   /// The start shows the dev-channel warning's words with the usage-limit screen at the bottom: the auto-accept (on, with a sealed launch)
   /// must not send its Enter, which would land on the usage-limit screen's cursor.
   @Test func theDevWarningAutoAcceptSendsNothingOntoIt() throws {

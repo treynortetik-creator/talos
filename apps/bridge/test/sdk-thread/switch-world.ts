@@ -67,7 +67,7 @@ export function world(useDefault = false, liveSessionId?: () => Promise<string |
     handoff: {
       peek: (id) => peekHandoff(x.home, id),
       take: (id) => takeHandoff(x.home, id),
-      give: (id, sid, owed) => giveSession(x.home, id, sid, owed),
+      give: (id, sid, owed, folder) => giveSession(x.home, id, sid, owed, folder),
     },
     store: fileSdkStore(x.home),
     audit: () => {},

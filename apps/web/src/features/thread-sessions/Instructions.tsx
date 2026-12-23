@@ -22,6 +22,7 @@ export const INSTRUCTIONS_TEXT = {
   close: 'Close',
   outside: 'Changed outside Settings since your last save here. Save to keep it as it is now.',
   kept: 'Your text is kept. The file on your Mac is now:',
+  keptTooLarge: `Your text is kept. ${AGENTS_MD_WORDING.tooLarge} Once it is smaller, press Reload.`,
   viewDiff: 'View the diff',
   failed: "Your Mac didn't answer. Try again.",
 } as const
@@ -40,15 +41,33 @@ export function useInstructionsDraft() {
   const [note, setNote] = useState<{ text: string; tone: 'ok' | 'error'; stale?: boolean } | null>(null)
   const [tooLarge, setTooLarge] = useState(false)
   const onScreen = useRef(false)
+  const dirty = loaded !== null && draft !== shown(loaded.text)
+  // As it is now, for a request that ends after more was typed.
+  const unsaved = useRef(false)
+  unsaved.current = dirty
   // A load or save that ends with the editor off screen closes it too, unless words are unsaved. How it went stays in the
   // note, except the one that points at the editor's own text.
   useEffect(() => {
-    if (busy || onScreen.current || (loaded && draft !== shown(loaded.text))) return
+    if (busy || onScreen.current || dirty) return
     setLoaded(null)
     setTooLarge(false)
     setNote((n) => (n?.text === INSTRUCTIONS_TEXT.kept ? null : n))
-  }, [busy, loaded, draft])
-  return { loaded, setLoaded, draft, setDraft, busy, setBusy, note, setNote, tooLarge, setTooLarge, onScreen }
+  }, [busy, dirty])
+  return {
+    loaded,
+    setLoaded,
+    draft,
+    setDraft,
+    dirty,
+    busy,
+    setBusy,
+    note,
+    setNote,
+    tooLarge,
+    setTooLarge,
+    onScreen,
+    unsaved,
+  }
 }
 export type InstructionsDraft = ReturnType<typeof useInstructionsDraft>
 
@@ -59,12 +78,12 @@ export function Instructions({ thread, kept }: { thread: ThreadT; kept?: Instruc
   const macOnline = useTalos((s) => s.presence.bridge_online)
   const id = useId()
   const own = useInstructionsDraft()
-  const { loaded, setLoaded, draft, setDraft, busy, setBusy, note, setNote, tooLarge, setTooLarge, onScreen } =
+  const { loaded, setLoaded, draft, setDraft, busy, setBusy, note, setNote, tooLarge, setTooLarge, onScreen, unsaved } =
     kept ?? own
   // Leaving with nothing unsaved closes the editor, so the next Edit loads the file as it is then (in the folder it is then).
   const leave = useRef(() => {})
   leave.current = () => {
-    if (busy || (loaded && draft !== shown(loaded.text))) return
+    if (busy || unsaved.current) return
     setLoaded(null)
     setNote(null)
     setTooLarge(false)
@@ -85,17 +104,19 @@ export function Instructions({ thread, kept }: { thread: ThreadT; kept?: Instruc
       tone: 'error',
       stale,
     })
-  /** `keepDraft`: after a refused save, the owner's text stays and the Mac's is shown beside it. */
+  /** `keepDraft`: after a refused save, the owner's text stays, with the Mac's beside it unless that is too large to show. */
   const load = async (keepDraft = false) => {
     setBusy(true)
     setNote(null)
     try {
       const f = await am.read(thread.id)
-      setTooLarge(f.tooLarge)
-      if (f.tooLarge) setLoaded(null)
+      const dirty = keepDraft && unsaved.current
+      setTooLarge(f.tooLarge && !dirty)
+      // `stale` keeps Reload in reach: the words can be saved once the file on the Mac is small enough to load
+      if (f.tooLarge && dirty) setNote({ text: INSTRUCTIONS_TEXT.keptTooLarge, tone: 'error', stale: true })
+      else if (f.tooLarge) setLoaded(null)
       else {
         const text = f.text ?? ''
-        const dirty = keepDraft && loaded !== null && draft !== shown(loaded.text)
         setLoaded({
           sha: f.sha,
           text,

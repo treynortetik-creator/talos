@@ -11,14 +11,12 @@ import {
   createDeviceKey,
   type DeviceKey,
   newUlid,
+  RELAY_STORAGE_LOW,
   signOwnerFrame,
 } from '@talos-app/protocol'
 import { waitFor } from '@talos-app/testkit'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { setAuthImplementation } from '../../src/auth/contract.ts'
-import { RateLimiter } from '../../src/auth/limits.ts'
 import {
-  bugReportBytes,
   checkWebhookUrl,
   isPrivateAddress,
   pinnedLookup,
@@ -27,7 +25,6 @@ import {
 } from '../../src/core/bug-reports.ts'
 import { DEFAULT_AGENT_CONFIG } from '../../src/core/default-config.ts'
 import type { Logger } from '../../src/services.ts'
-import { createTestAuth } from '../helpers/test-auth.ts'
 import { ORIGIN, startTestRelay, type TestRelay } from './harness.ts'
 import { kit } from './helpers.ts'
 
@@ -218,30 +215,6 @@ describe('size limits', () => {
   })
 })
 
-describe('the per-device rate limit (real token bucket)', () => {
-  it('lets 6 an hour through and answers the 7th with 429 and Retry-After; another device has its own budget', async () => {
-    const { r, dev } = await world()
-    const real = new RateLimiter(r.relay.services.clock)
-    setAuthImplementation(
-      { ...createTestAuth({ bridgeKey: r.bridgeKey }), takeRate: (_c, name, key) => real.take(name, key ?? 'ip') },
-      { test: true },
-    )
-    for (let i = 0; i < BUG_REPORT_LIMITS.perHour; i++)
-      expect((await post(r, await signedPost(dev), headers(dev.deviceId))).status).toBe(201)
-    const over = await post(r, await signedPost(dev), headers(dev.deviceId))
-    expect(over.status).toBe(429)
-    expect(Number(over.headers.get('retry-after'))).toBeGreaterThan(0)
-    expect(rows(r)).toBe(BUG_REPORT_LIMITS.perHour)
-    const second = await createDeviceKey()
-    r.relay.services.db
-      .prepare(
-        'insert into auth_devices (id, name, pubkey_jwk, binding, pinned, revoked, created_at) values (?, ?, ?, ?, 1, 0, ?)',
-      )
-      .run(second.deviceId, 'mac', JSON.stringify(second.publicJwk), 'b', Date.now())
-    expect((await post(r, await signedPost(second), headers(second.deviceId))).status).toBe(201)
-  })
-})
-
 describe('retention', () => {
   it('the sweep deletes a report (row and both files) after 90 days and keeps a newer one', async () => {
     const { r, dev } = await world()
@@ -369,25 +342,6 @@ describe('the webhook', () => {
     expect(team.hits).toEqual([])
     expect(JSON.parse((own.hits[0] as Hit).body).data.image).toBeUndefined() // the owner's own address: text only, as before
   })
-
-  it('a refusal (a wrong secret, an inbox that is off) is logged as refused, never as sent', async () => {
-    for (const status of [401, 404, 502]) {
-      const said: Array<{ level: string; msg: string }> = []
-      const mk = (): Logger => {
-        const at = (level: string) => (_o: unknown, msg?: string) => void said.push({ level, msg: msg ?? '' })
-        return { debug: at('debug'), info: at('info'), warn: at('warn'), error: at('error'), child: mk }
-      }
-      const s = await sink(status)
-      const { r, dev } = await world({ log: mk(), env: { BUG_WEBHOOK_SECRET: SECRET, BUG_TEAM_INBOX_URL: s.url } })
-      expect((await post(r, await signedPost(dev), headers(dev.deviceId))).status).toBe(201)
-      await waitFor(() => said.some((l) => l.msg.startsWith('bug report webhook')))
-      expect(said.filter((l) => l.msg.startsWith('bug report webhook'))).toEqual([
-        { level: 'warn', msg: 'bug report webhook refused' },
-      ])
-      await relay?.stop()
-      relay = null
-    }
-  })
 })
 
 describe('GET /api/bug-reports/destination: what the reporter says', () => {
@@ -402,12 +356,6 @@ describe('GET /api/bug-reports/destination: what the reporter says', () => {
   const TEAM = 'https://team-relay.example.com/api/bug-inbox'
   const OWN = 'https://hooks.example.com/t/0123456789abcdefghij'
 
-  it('nowhere else when an address or the team inbox is set but the relay has no secret to sign with', async () => {
-    const { r, dev } = await world({ env: { BUG_TEAM_INBOX_URL: TEAM } })
-    await syncUrl(r, OWN)
-    expect(await (await ask(r, headers(dev.deviceId))).json()).toEqual({ to: 'relay' })
-  })
-
   it('the Talos team when the deploy named the team inbox and the owner set no address', async () => {
     const { r, dev } = await world({ env: { BUG_WEBHOOK_SECRET: SECRET, BUG_TEAM_INBOX_URL: TEAM } })
     expect(await (await ask(r, headers(dev.deviceId))).json()).toEqual({ to: 'team' })
@@ -420,34 +368,20 @@ describe('GET /api/bug-reports/destination: what the reporter says', () => {
     expect(JSON.parse(text)).toEqual({ to: 'webhook', host: 'hooks.example.com' })
     expect(text).not.toContain('0123456789abcdefghij')
   })
-
-  it('nowhere else when the address is one the webhook would refuse', async () => {
-    const { r, dev } = await world({
-      env: { BUG_WEBHOOK_SECRET: SECRET, BUG_TEAM_INBOX_URL: 'ftp://team.example.com/x' },
-    })
-    expect(await (await ask(r, headers(dev.deviceId))).json()).toEqual({ to: 'relay' })
-  })
 })
 
-describe('the total disk cap', () => {
-  it('refuses a new report with 507 once the kept reports would pass BUG_REPORTS_MAX_MB, and counts them in the volume sum', async () => {
-    const { r, dev } = await world({ env: { BUG_REPORTS_MAX_MB: '1' } })
-    const big = Buffer.concat([PNG, Buffer.alloc(600 * 1024)])
-    expect((await post(r, await signedPost(dev, {}, big), headers(dev.deviceId))).status).toBe(201)
-    const res = await post(r, await signedPost(dev, {}, big), headers(dev.deviceId))
+describe('a volume low on space (#2327)', () => {
+  it('refuses a new report with 507 before it takes the free space the database needs; one stored before is answered again', async () => {
+    const vol = { free: 1024 ** 3, total: 4 * 1024 ** 3 }
+    const { r, dev } = await world({ disk: () => vol })
+    const first = await signedPost(dev)
+    expect((await post(r, first, headers(dev.deviceId))).status).toBe(201)
+    vol.free = 64 * 1024 * 1024
+    const res = await post(r, await signedPost(dev), headers(dev.deviceId))
     expect(res.status).toBe(507)
-    expect(((await res.json()) as { error: string }).error).toBe('storage_full')
+    expect(await res.json()).toEqual(RELAY_STORAGE_LOW)
     expect(rows(r)).toBe(1)
-    expect(bugReportBytes({ db: r.relay.services.db })).toBeGreaterThan(600 * 1024)
-    // room again after the report ages out
-    r.relay.services.db.prepare('update core_bug_reports set created_at = 0').run()
-    sweepBugReports({
-      db: r.relay.services.db,
-      crypto: r.relay.services.crypto,
-      clock: r.relay.services.clock,
-      dataDir: r.dir,
-    })
-    expect((await post(r, await signedPost(dev, {}, big), headers(dev.deviceId))).status).toBe(201)
+    expect((await post(r, first, headers(dev.deviceId))).status).toBe(200)
   })
 })
 

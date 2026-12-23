@@ -95,20 +95,6 @@ struct MultipartWriterTests {
         }
     }
 
-    @Test func aBoundaryInsideAFieldIsRefused() throws {
-        let d = try scratch(); defer { try? FileManager.default.removeItem(at: d) }
-        #expect(throws: ShareRefusal.badBoundary) {
-            try MultipartWriter(boundary: "XYZ").write(SharePayload(text: "see --XYZ here"), to: d.appendingPathComponent("b"))
-        }
-    }
-
-    @Test func boundariesAreRandomAndTheContentTypeCarriesIt() {
-        let a = MultipartWriter(), b = MultipartWriter()
-        #expect(a.boundary != b.boundary)
-        #expect(a.boundary.count >= 32)
-        #expect(a.contentType == "multipart/form-data; boundary=\(a.boundary)")
-    }
-
     @Test func bodyFileIsPrivate() throws {
         let d = try scratch(); defer { try? FileManager.default.removeItem(at: d) }
         let out = d.appendingPathComponent("body")

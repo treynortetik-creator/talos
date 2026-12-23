@@ -1,10 +1,12 @@
 // The agent is disconnected but its computer is on and can still restart it (presence.restart_helper, #2181): one rule, one
 // wording and one way to the restart for the thread banner, Home and Health (#2414). Never "wake your Mac" for that.
+import { HELPER_RESTART_TEXT } from '@talos-app/protocol'
+import type { ReactNode } from 'react'
 import { useConnectionMeta } from '../../lib/connectionMeta.ts'
-import { capital, type HostWords } from '../../lib/hostWords.ts'
+import { capital, type HostWords, useHostWords } from '../../lib/hostWords.ts'
 import { useShownConnection, useShownMacOnline } from '../../lib/linkShown.ts'
-import { Link } from '../../ui/link.tsx'
-import { useAgentRestartable } from '../settings/offline.ts'
+import { isWaitText, useAgentRestart } from '../agent-config/agentRestart.ts'
+import { NOT_CONNECTED_LINE, useAgentRestartable, useWriteBlock } from '../settings/offline.ts'
 
 /**
  * This device is connected, the agent is not, and its computer can restart it. `keyRefused`: the server turned the computer's key
@@ -31,17 +33,56 @@ export function useNetworkBlocked(): 'maybe' | 'yes' | false {
 }
 
 export const AGENT_AWAY_CAUSE = 'Your agent is disconnected.'
-export const agentAwayNext = (w: HostWords) =>
+const agentAwayNext = (w: HostWords) =>
   `${capital(w.computer)} is on. If the agent does not come back in a minute, restart it.`
 
-/** To Restart agent, which says what happens after the tap (agent-config/AgentRecover.tsx). */
+/** The Mac said no for a reason that is no fault: nothing is broken, so it is not said in red. */
+const CALM: readonly string[] = [HELPER_RESTART_TEXT.owner_stopped, HELPER_RESTART_TEXT.superseded]
+
+/** What a restart asked from here has to say: one line, which takes the place of the notice's next step. */
+function useRestartLine(): { text: string; failed: boolean; broken: boolean } | null {
+  const { pending, restarting, outcome } = useAgentRestart()
+  if (pending === 'restart' || restarting) return { text: 'It’s back in about a minute.', failed: false, broken: false }
+  if (!outcome || outcome.ok || outcome.action !== 'restart') return null
+  if (isWaitText(outcome.text))
+    return { text: 'It was restarted a moment ago. Give it two minutes.', failed: true, broken: false }
+  return { text: outcome.text, failed: true, broken: !CALM.includes(outcome.text) }
+}
+
+/** The second line under "Your agent is disconnected.": what to do, or what the restart is doing. Its notice announces the change. */
+export function AgentAwayNext() {
+  const words = useHostWords()
+  const line = useRestartLine()
+  return <span className={line?.broken ? 'text-danger' : 'text-text-2'}>{line?.text ?? agentAwayNext(words)}</span>
+}
+
+/** The compact thread notice hides its second line until it is opened, so a restart that did not work is said under it. */
+export function useRestartNote(): ReactNode {
+  return useRestartLine()?.failed ? <AgentAwayNext /> : undefined
+}
+
+/**
+ * Restarts right here, with the same signed request as Settings → Restart agent (agent-config/agentRestart.ts: one request per client,
+ * so every place shows it as running and a second tap sends nothing). Says "Restarting…" until the agent is back. What came of it is
+ * AgentAwayNext's line, never part of this button: beside it a sentence cannot wrap on a phone. It appears only where useAgentAway
+ * allows it, so nothing asks first.
+ */
 export function RestartLink({ className }: { className?: string }) {
+  const words = useHostWords()
+  const block = useWriteBlock()
+  const restartable = useAgentRestartable()
+  const { pending, restarting, run } = useAgentRestart()
+  const running = pending !== null || restarting
   return (
-    <Link
-      to="/settings/agent-threads?section=agent"
-      className={className ?? 'inline-flex min-h-11 shrink-0 items-center px-1 font-semibold underline'}
+    <button
+      type="button"
+      aria-busy={running}
+      onClick={() =>
+        void run({ action: 'restart', block, viaHelper: restartable, words, offlineLine: NOT_CONNECTED_LINE })
+      }
+      className={className ?? 'inline-flex min-h-11 min-w-11 shrink-0 items-center px-1 font-semibold underline'}
     >
-      Restart
-    </Link>
+      {running ? 'Restarting…' : 'Restart'}
+    </button>
   )
 }

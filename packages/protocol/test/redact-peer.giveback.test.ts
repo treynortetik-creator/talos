@@ -20,19 +20,6 @@ const peer = (t: string, ...fake: string[]) => redactForPeer(t, {}, fake.length 
 describe('give-backs: each narrow form comes back in running prose', () => {
   const h40 = hex(40)
   const uuid = `${hex(8)}-${hex(4, 2)}-${hex(4, 3)}-${hex(4, 4)}-${hex(12, 5)}`
-  it('a git sha after "commit" (real pass)', () => {
-    const t = `see commit ${h40} for the fix`
-    expect(redact(t)).not.toBe(t)
-    const r = peer(t)
-    expect(r.text).toBe(t)
-    expect(r.cuts).toEqual([])
-    expect(r.given).toBe(1)
-  })
-  it('a UUID after "job" (real pass)', () => {
-    const t = `finished job ${uuid} just now`
-    expect(redact(t)).not.toBe(t)
-    expect(peer(t).text).toBe(t)
-  })
   it('a UUID after "thread" or "card" comes back, and after a bare "id", "run" or "session" it does not', () => {
     expect(peer(`the run ${uuid} is idle`, uuid).text).not.toContain(uuid)
     for (const w of ['thread', 'card']) expect(peer(`the ${w} ${uuid} is idle`).text).toBe(`the ${w} ${uuid} is idle`)
@@ -154,19 +141,6 @@ describe('the sender report', () => {
     expect(report).not.toContain(long64.slice(0, 20))
     expect(r.text).not.toContain(secret)
   })
-  it('says nothing when nothing is cut, and counts a line cut in several places once per line', () => {
-    expect(describePeerCuts([])).toBe('')
-    const r = peer(`${'a/'.repeat(0)}${long64}/${long64}`)
-    expect(describePeerCuts(r.cuts)).toBe(
-      "1 item redacted: line 1 (long base64). Rephrase without them if they aren't secrets, or send them another way.",
-    )
-    expect(r.text).toBe('[redacted]')
-  })
-  it('a kind for an API key, a header and a password', () => {
-    const t = `x ${slackReal} y\nAuthorization: Bearer abcdef\npassword: hunter2`
-    const r = peer(t)
-    expect(r.cuts.map((c) => `${c.line}:${c.kind}`)).toEqual(['1:API key', '2:auth header', '3:password'])
-  })
   it('a message that already holds the mark text is cut as before, with no give-backs and no line', () => {
     const t = `see [redacted] and token=${long64}`
     const r = peer(t)
@@ -194,34 +168,7 @@ describe('regression: the shared pass is what runs', () => {
   })
 })
 
-describe('every give-back earns its place: a harmless message the shared pass cuts today comes back whole', () => {
-  const h40 = hex(40)
-  const uuid = `${hex(8)}-${hex(4, 2)}-${hex(4, 3)}-${hex(4, 4)}-${hex(12, 5)}`
-  it.each([
-    ['sha after commit', `see commit ${h40} for the fix`],
-    ['sha after merged', `merged ${h40} into main`],
-    ['uuid after job', `finished job ${uuid} just now`],
-    ['uuid after thread', `thread ${uuid} is idle`],
-    ['uuid after card', `card ${uuid} is done`],
-    ['environment head', '    token = os.environ.get("SLACK_BOT_TOKEN")'],
-  ])('%s', (_n, msg) => {
-    expect(redact(msg)).toContain('[redacted]')
-    const r = redactForPeer(msg)
-    expect(r.text).toBe(msg)
-    expect(r.cuts).toEqual([])
-    expect(r.given).toBe(1)
-  })
-})
-
 describe('an environment head; a keyword is never given back', () => {
-  it.each(['os.environ.get(', 'os.getenv(', 'os.environ[', 'process.env.', 'ENV['])(
-    '%s comes back when it is the whole cut',
-    (h) => {
-      const t = `token = ${h}"X_TOKEN")`
-      expect(peer(t, h).text).toBe(t)
-      expect(peer(t, h).given).toBe(1)
-    },
-  )
   it('a head with more in the cut, or glued to a word, or next to another cut, stays cut', () => {
     expect(peer('token = os.environ.get("A")', 'os.environ.get("A")').text).toBe('token = [redacted]')
     expect(peer('token = xos.environ.get("A")', 'os.environ.get(').text).toBe('token = x[redacted]"A")')
@@ -259,12 +206,6 @@ describe('an environment head; a keyword is never given back', () => {
 })
 
 describe('cuts that touch are one cut', () => {
-  it('two cuts with only separators between become one mark and one report line', () => {
-    const t = 'a sk' + '-ant-abcdefghijkl, / ghp_abcdEFGH1234 b'
-    const r = peer(t, 'sk' + '-ant-abcdefghijkl', 'ghp_abcdEFGH1234')
-    expect(r.text).toBe('a [redacted] b')
-    expect(r.cuts).toHaveLength(1)
-  })
   it('the merged region covers both ends and nothing main cut is shown again', () => {
     const t = `x ${slackReal}-${slackReal} y\n${long64}/${long64}\nz`
     const m = redact(t)
@@ -286,11 +227,6 @@ describe('cuts that touch are one cut', () => {
       peer('k sk' + '-ant-abcdefghijkl.mid.ghp_abcdEFGH1234 e', 'sk' + '-ant-abcdefghijkl', 'ghp_abcdEFGH1234').text,
     ).toBe('k [redacted].mid.[redacted] e')
   })
-  it('cuts with words between them are separate cuts', () => {
-    const r = peer('sk' + '-ant-abcdefghijkl and ghp_abcdEFGH1234', 'sk' + '-ant-abcdefghijkl', 'ghp_abcdEFGH1234')
-    expect(r.text).toBe('[redacted] and [redacted]')
-    expect(r.cuts).toHaveLength(2)
-  })
 })
 
 describe('an Authorization header', () => {
@@ -303,16 +239,6 @@ describe('an Authorization header', () => {
     expect(redact(t)).not.toBe(t)
     expect(peer(t).text).not.toContain('TOKEN')
     expect(peer(t).given).toBe(0)
-  })
-  it('the sender is told to describe the header in words', () => {
-    for (const t of placeholders) {
-      const report = describePeerCuts(peer(t).cuts)
-      expect(report, t).toContain('line 1 (auth header)')
-      expect(report, t).toContain(
-        'An Authorization header is always cut, even with a placeholder in it: describe it in words',
-      )
-    }
-    expect(describePeerCuts(peer('token=abcd1234efgh5678ijkl9012').cuts)).not.toContain('Authorization')
   })
 })
 

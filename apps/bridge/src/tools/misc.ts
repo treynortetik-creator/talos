@@ -1,6 +1,7 @@
 // `set_status`, `inbox_triage`, `inbox_raw` (spec 4.4).
 import { EventId, wrapExternal } from '@talos-app/protocol'
 import { COPY_RENDER_MAX_CHARS, findDigestCopy, renderDigestCopy } from '../digest-copies.ts'
+import { eventText } from '../event-text.ts'
 import { inboxUpdateFrame, statusFrame } from '../frames-out.ts'
 import { RelayHttpError } from '../relay-http.ts'
 import { sessionSpoke } from '../worker/busy-line.ts'
@@ -132,11 +133,13 @@ export const inboxRaw: ToolRecord = {
         if (!(e instanceof RelayHttpError && e.status === 404)) throw e
         const copy = findDigestCopy(ctx.store, ctx.clock.now(), eventId)
         if (!copy) throw e
+        const { note } = eventText(copy)
         return ok(
           wrapExternal(renderDigestCopy(copy), {
             source: 'Event as listed in the digest (the raw payload is gone)',
             title: eventId,
             maxChars: COPY_RENDER_MAX_CHARS,
+            ...(note ? { note } : {}),
           }),
         )
       }

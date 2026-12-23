@@ -29,6 +29,7 @@ export function serveArgv(cmd: string[]): string[] {
 }
 
 const STOPPED: ServeAnswer = { ok: false, reason: 'the bridge is stopping' }
+const CUT: ServeAnswer = { ok: false, reason: 'stopped' }
 
 export class TtsServer {
   private proc: Subprocess<'pipe', 'pipe', 'ignore'> | null = null
@@ -40,6 +41,8 @@ export class TtsServer {
   private offUntil = 0
   private idle: ReturnType<typeof setTimeout> | null = null
   private closed = false
+  /** The caller stopped the piece being made: its process was ended on purpose, which is no fault of the command. */
+  private cut = false
   private seq = 0
   /** Tests: how many processes were started. */
   starts = 0
@@ -56,22 +59,34 @@ export class TtsServer {
     return Boolean(this.env.ttsServe && this.env.ttsCmd && !this.closed && !this.busy && this.now() >= this.offUntil)
   }
 
-  /** Makes one piece. null: not made here (the caller runs the command the plain way). */
-  async say(text: string, out: string): Promise<ServeAnswer | null> {
+  /**
+   * Makes one piece. null: not made here (the caller runs the command the plain way). `signal` stops it: a request cannot be
+   * taken back, so the process is ended, and the next piece starts a new one.
+   */
+  async say(text: string, out: string, signal?: AbortSignal): Promise<ServeAnswer | null> {
     if (this.closed) return STOPPED
+    if (signal?.aborted) return CUT
     if (!this.usable()) return null
     this.busy = true
+    this.cut = false
     this.clearIdle()
+    const onAbort = () => {
+      this.cut = true
+      this.kill()
+      this.wake?.()
+    }
+    signal?.addEventListener('abort', onAbort, { once: true })
+    const notMade = () => (this.closed ? STOPPED : this.cut ? CUT : null)
     try {
-      if (!(await this.start())) return this.closed ? STOPPED : null
+      if (!(await this.start())) return notMade()
       const p = this.proc
-      if (!p) return this.closed ? STOPPED : null
+      if (!p) return notMade()
       const id = `r${++this.seq}`
       this.lines = [] // anything printed before this request is not its answer
       p.stdin.write(`${JSON.stringify({ id, out, text })}\n`)
       p.stdin.flush()
       const line = await this.nextLine(this.env.ttsTimeoutS * 1000)
-      if (this.closed) return STOPPED // stopped while the piece was being made: nothing more is started
+      if (this.closed || this.cut) return notMade() // stopped while the piece was being made: nothing more is started
       if (line === null) {
         // gone mid-piece (a crash) or no answer in time (hung: stopped): this piece runs the plain way
         this.fail(this.proc === p ? 'no answer in time' : 'exited')
@@ -93,8 +108,9 @@ export class TtsServer {
       return null
     } catch (e) {
       this.fail((e as Error).message)
-      return this.closed ? STOPPED : null
+      return notMade()
     } finally {
+      signal?.removeEventListener('abort', onAbort)
       this.busy = false
       this.armIdle()
     }
@@ -189,6 +205,7 @@ export class TtsServer {
   }
 
   private fail(why: string): void {
+    if (this.cut) return // ended on purpose (onAbort)
     this.failures++
     this.log.warn('read aloud: warm voice command failed; pieces run one command each', { reason: why })
     if (this.failures >= MAX_FAILURES) {

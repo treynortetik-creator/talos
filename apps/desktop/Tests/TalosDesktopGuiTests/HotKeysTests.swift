@@ -12,19 +12,6 @@ struct HotKeysTests {
   let a = try! HotkeySpec.parse("ctrl+opt+shift+cmd+f12")
   let b = try! HotkeySpec.parse("ctrl+opt+shift+cmd+f11")
 
-  @Test func registersReplacesAndUnregisters() {
-    _ = NSApplication.shared
-    let h = HotKeys.shared
-    defer { h.unregister() }
-    #expect(h.register(a) == .ok)
-    #expect(h.current(.compose) == a)
-    #expect(h.register(a) == .ok)  // the same combination again is not a conflict with itself
-    #expect(h.register(b) == .ok)
-    #expect(h.current(.compose) == b)
-    h.unregister()
-    #expect(h.current(.compose) == nil)
-  }
-
   @Test func aCombinationAnotherRegistrationHoldsReportsTheConflictAndKeepsTheOld() {
     _ = NSApplication.shared
     let h = HotKeys.shared

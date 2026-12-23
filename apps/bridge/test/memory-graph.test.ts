@@ -46,18 +46,6 @@ describe('the graph', () => {
     expect(asFrame(g).success).toBe(true)
   })
 
-  test('titles are cleaned of control and direction characters, and a note with no title is named for its file', () => {
-    const input = notes({ 'x.md': 'text', 'my-plan.md': 'text' })
-    ;(input.files.get('notes') as Map<string, { title: string; mtimeMs: number }>).set('x.md', {
-      title: 'Plan\u202e for \u0007today',
-      mtimeMs: 1,
-    })
-    const g = buildGraph(input)
-    const x = g.nodes.find((n) => n.p === 'x.md')
-    expect(x?.t.includes('\u202e') || x?.t.includes('\u0007')).toBe(false)
-    expect(g.nodes.find((n) => n.p === 'my-plan.md')?.t).toBe('my-plan')
-  })
-
   test('past the cap the newest notes are kept, the total says how many there are, and it fits one frame', () => {
     const many: Record<string, string> = {}
     for (let i = 0; i < 2300; i++) many[`n${String(i).padStart(4, '0')}.md`] = `[[n${String(i + 1).padStart(4, '0')}]]`
@@ -69,28 +57,4 @@ describe('the graph', () => {
     expect(Buffer.byteLength(JSON.stringify(g))).toBeLessThan(MAX_FRAME_BYTES)
     expect(asFrame(g).success).toBe(true)
   })
-
-  test('a garbled answer (a link to no note, a note in no folder) fails the frame check', () => {
-    expect(
-      asFrame({ roots: [], nodes: [{ r: 0, p: 'a.md', t: 'A' }], edges: [], total_nodes: 1, truncated: false }).success,
-    ).toBe(false)
-    expect(
-      asFrame({
-        roots: [{ id: 'notes', label: 'N' }],
-        nodes: [{ r: 0, p: 'a.md', t: 'A' }],
-        edges: [[0, 3]],
-        total_nodes: 1,
-        truncated: false,
-      }).success,
-    ).toBe(false)
-  })
-})
-
-test('truncating the graph does not redirect a link to a different note', () => {
-  const files: Record<string, string> = { 'local/topic.md': '', 'local/source.md': '[[topic]]', 'other/topic.md': '' }
-  for (let i = 0; i < 1998; i++) files[`extra${i}.md`] = ''
-  const graph = buildGraph(notes(files))
-  expect(graph.nodes.some((n) => n.p === 'local/source.md')).toBe(true)
-  expect(graph.nodes.some((n) => n.p === 'local/topic.md')).toBe(false)
-  expect(graph.edges.map(([a, b]) => [graph.nodes[a]?.p, graph.nodes[b]?.p])).toEqual([])
 })

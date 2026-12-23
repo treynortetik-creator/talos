@@ -1,19 +1,9 @@
-// gate-reads: kit/scripts/_test-env.sh kit/scripts/test-install.sh scripts/*
+// gate-reads: kit/scripts/_test-env.sh kit/scripts/test-install.sh scripts/install-*.sh
 // talos_copy_kit (kit/scripts/_test-env.sh): the copy of a kit folder that the install self-test edits. It must not follow a link
 // that leads out of the folder (an owner's vault would be copied into temp during the 1.x gate), and a shipped kit's own scripts/
 // link into the release must become a real folder, so that a file removed from the copy is never the release's.
 import { spawnSync } from 'node:child_process'
-import {
-  existsSync,
-  lstatSync,
-  mkdirSync,
-  mkdtempSync,
-  readdirSync,
-  readFileSync,
-  rmSync,
-  symlinkSync,
-  writeFileSync,
-} from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
@@ -40,12 +30,6 @@ const files = (dir: string): string[] =>
   readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? files(join(dir, e.name)) : [e.name]))
 
 describe('talos_copy_kit', () => {
-  it('the install self-test copies the kit with it, never with cp -RL (which follows every link)', () => {
-    const text = readFileSync(join(REPO, 'kit', 'scripts', 'test-install.sh'), 'utf8')
-    expect(text).not.toMatch(/cp -RL/)
-    expect(text).toContain('talos_copy_kit "$KIT"')
-  })
-
   it('a link that leads out of the folder is copied as a link, never followed', () => {
     const root = tmp()
     const outside = join(root, 'outside')

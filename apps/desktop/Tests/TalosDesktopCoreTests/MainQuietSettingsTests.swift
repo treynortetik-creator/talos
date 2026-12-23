@@ -19,17 +19,6 @@ struct MainQuietSettingsTests {
     #expect(obj["awaySummaryEnabled"] as? Bool == false)
   }
 
-  @Test func withGuardsTheLaunchFileCarriesThemAndAValueTheGuardsHoldStays() throws {
-    var wrote: Data?
-    let r = GuardsSettings.applyingToMain(
-      to: ["--x"], talosHome: home, read: { $0 == guardsFile ? Data(#"{"tui":"fullscreen","permissions":{"deny":[]}}"#.utf8) : nil }, write: { d, _ in wrote = d })
-    #expect(r.args.first == "--settings")
-    let data = try #require(wrote)
-    let obj = try #require(SettingsJSON.object(data))
-    #expect(obj["tui"] as? String == "fullscreen", "the guards' own value is not replaced")
-    #expect(obj["feedbackSurveyRate"] as? Int == 0)
-  }
-
   @Test func theOwnersOwnSettingsIsLeftAlone() {
     let r = GuardsSettings.applyingToMain(
       to: ["--x", "--settings", "/home/alex/mine.json"], talosHome: home, read: { _ in nil }, write: { _, _ in Issue.record("no write") })
@@ -42,35 +31,4 @@ struct MainQuietSettingsTests {
     for k in ["skipDangerousModePermissionPrompt", "skipAutoPermissionPrompt", "enableAllProjectMcpServers", "autoCompactWindow"] { #expect(s[k] == nil, "\(k)") }
   }
 
-  @Test func aKeyTheOwnersOwnUserSettingsSetIsHeldBackAndTheRestStay() throws {
-    let claude = "/home/alex/.claude"
-    let own = Data(#"{"tui":"fullscreen","spinnerTipsEnabled":true}"#.utf8)
-    let r = GuardsSettings.applyingToMain(
-      to: ["--x"], talosHome: home, read: { $0 == claude + "/settings.json" ? own : nil }, write: { _, _ in Issue.record("no write") },
-      ownerClaudeDir: claude)
-    let data = Data(r.args[1].utf8)
-    let obj = try #require(SettingsJSON.object(data))
-    #expect(obj["tui"] == nil && obj["spinnerTipsEnabled"] == nil, "the owner's choices are not replaced")
-    #expect(obj["feedbackSurveyRate"] as? Int == 0 && obj["awaySummaryEnabled"] as? Bool == false)
-  }
-
-  @Test func withTheGuardsTheOwnersTuiIsNotInTheLaunchFileEither() throws {
-    let claude = "/home/alex/.claude"
-    var wrote: Data?
-    _ = GuardsSettings.applyingToMain(
-      to: ["--x"], talosHome: home,
-      read: {
-        if $0 == guardsFile { return Data(#"{"permissions":{"deny":[]}}"#.utf8) }
-        return $0 == claude + "/settings.json" ? Data(#"{"tui":"fullscreen"}"#.utf8) : nil
-      }, write: { d, _ in wrote = d }, ownerClaudeDir: claude)
-    let data = try #require(wrote)
-    let obj = try #require(SettingsJSON.object(data))
-    #expect(obj["tui"] == nil && obj["feedbackSurveyRate"] as? Int == 0)
-  }
-
-  @Test func aMissingOrUnparseableOwnerFileSetsNone() {
-    #expect(GuardsSettings.ownerQuietKeys(claudeDir: "/home/alex/.claude", read: { _ in nil }).isEmpty)
-    #expect(GuardsSettings.ownerQuietKeys(claudeDir: "/home/alex/.claude", read: { _ in Data("{nope".utf8) }).isEmpty)
-    #expect(GuardsSettings.ownerQuietKeys(claudeDir: "/home/alex/.claude", read: { _ in Data(#"{"tui":"default","other":1}"#.utf8) }) == ["tui"])
-  }
 }

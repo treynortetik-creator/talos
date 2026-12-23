@@ -14,6 +14,10 @@ export class RunStaleError extends Error {
  */
 export const DEDUPE_WINDOW_MS = 7 * 24 * 3600_000
 
+/** Said of a held message that was written to a socket and never acked. */
+export const MAYBE_DELIVERED =
+  'A message was not sent again on its own: it may already have been delivered, and Talos can no longer check.'
+
 export const SNAPSHOT = 'snapshot'
 export const APP_REQUEST_SETTLE_MS = 5_000
 export const INBOX_QUEUE = 'inbox-queue'
@@ -50,6 +54,11 @@ export function overFrameLimit(frame: string): boolean {
  */
 export const SEND_PROBE_FRESH_MS = 3_000 // a pong this fresh proves the link; any older one is checked when the owner sends
 export const WAKE_PROBE_MS = 10_000
+/**
+ * How long a stale 'online' (no new `ready` since the screen opened) is trusted before a missing card or thread is called gone. Longer than
+ * the wake probe: a dead socket is only replaced after that, and the replacement's `ready` may still carry it.
+ */
+export const GONE_GRACE_MS = WAKE_PROBE_MS + 4000
 /**
  * Hidden for at least this long, the page coming back opens a second socket beside the probe of the first (a socket that died
  * while the phone slept gives no close event, and its probe takes WAKE_PROBE_MS to say so). A shorter absence, a tab flick,

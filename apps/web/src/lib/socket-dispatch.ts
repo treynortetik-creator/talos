@@ -1,10 +1,19 @@
 // Frame dispatch: one parsed relay frame goes to its handler (socket-frames-*.ts), then to the listeners. Also the
 // system rows and the stored-owner-frame helper those handlers reach.
-import { type Frame, type MessageT, ownerMessageFromFrame, parseFrame } from '@talos-app/protocol'
+import { type Frame, goneThreadNotes, type MessageT, ownerMessageFromFrame, parseFrame } from '@talos-app/protocol'
+import { onCatchupSnapshot } from './socket-catchup-snapshot.ts'
+import { MAYBE_DELIVERED } from './socket-constants.ts'
 import type { SocketCtx } from './socket-ctx.ts'
 import { onAppUpdate, onCardCreate, onCardUpdate, onInboxItem, onInboxUpdate } from './socket-frames-cards.ts'
 import { onCatchupBatch, onCatchupReset, onCatchupSummary, onHistoryPage, onReady } from './socket-frames-catchup.ts'
-import { onMessageStored, onQuietLines, onReceipt, onReply, onTranscript } from './socket-frames-chat.ts'
+import {
+  onMessageStored,
+  onQuietLines,
+  onReceipt,
+  onReply,
+  onReplyPartial,
+  onTranscript,
+} from './socket-frames-chat.ts'
 import type { FrameContext } from './socket-frames-context.ts'
 import { onAck, onDevicePinned, onError } from './socket-frames-delivery.ts'
 import {
@@ -16,6 +25,7 @@ import {
   onThreadUnread,
   onThreadUpsert,
 } from './socket-frames-threads.ts'
+import type { LostMessageRow, OutboxEntry } from './socket-types.ts'
 import { createUnknownNotes } from './unknownFrames.ts'
 
 export function createSocketDispatch(c: SocketCtx) {
@@ -51,6 +61,8 @@ export function createSocketDispatch(c: SocketCtx) {
         return onReceipt(frameCtx, frame)
       case 'quiet.lines':
         return onQuietLines(frame)
+      case 'reply.partial':
+        return onReplyPartial(frame)
       case 'status':
         return onStatus(frameCtx, frame)
       case 'presence':
@@ -79,6 +91,8 @@ export function createSocketDispatch(c: SocketCtx) {
         return onCatchupReset(frameCtx, frame)
       case 'catchup.summary':
         return onCatchupSummary(frameCtx, frame)
+      case 'catchup.snapshot':
+        return onCatchupSnapshot(frameCtx, frame)
       case 'history.page':
         return onHistoryPage(frameCtx, frame)
       case 'app.update':
@@ -109,9 +123,22 @@ export function createSocketDispatch(c: SocketCtx) {
     return undefined
   }
 
-  /** `at` is the time the notice is about (an error frame's own time); without it the notice is stamped now. */
+  /**
+   * True when the thread was deleted: a row there is on no screen. Before this page's first `ready` the list is the saved one,
+   * which can be older than the thread, so nothing is known to be gone yet.
+   */
+  const threadGone = (threadId: string): boolean => {
+    const { threads, readySeq } = store.getState()
+    return readySeq !== undefined && threads.length > 0 && !threads.some((t) => t.id === threadId)
+  }
+
+  /**
+   * A notice for a thread that is gone goes to the default thread.
+   * `at` is the time the notice is about (an error frame's own time); without it the notice is stamped now.
+   */
   function addSystemRow(text: string, id: string, threadId?: string, at?: string) {
-    const thread = threadId ?? store.getState().config?.default_thread ?? 'general'
+    const known = threadId !== undefined && !threadGone(threadId) ? threadId : undefined
+    const thread = known ?? store.getState().config?.default_thread ?? 'general'
     c.upsertMessage({
       id: `m_${id}`, // an update note's id is `unknown-...`: see UPDATE_NOTE_ID_PREFIX
       thread_id: thread,
@@ -123,6 +150,34 @@ export function createSocketDispatch(c: SocketCtx) {
       via: 'app',
       created_at: at ?? new Date(now()).toISOString(),
     })
+  }
+
+  /** Says that a message did not get through. In a thread that is gone its row cannot be read, so the note carries the words. */
+  function addLostMessageRow({ text, id, threadId, bytes, at }: LostMessageRow) {
+    if (!threadGone(threadId)) return addSystemRow(text, id(0), threadId, at)
+    let lost: Record<string, unknown> = {}
+    try {
+      const f: unknown = JSON.parse(bytes)
+      if (isRecord(f)) lost = f
+    } catch {} // the note still says what happened
+    const from = at ? Date.parse(at) : now()
+    goneThreadNotes(text, lost).forEach((note, part) => {
+      addSystemRow(note, id(part), threadId, new Date(from + part).toISOString())
+    })
+  }
+
+  /**
+   * For a message still in the queue that will not go out without the owner: if its thread is gone, says so in the default
+   * thread with the words, once however often it is asked. False when the thread is there, where the row speaks for itself.
+   * `markFailed` asks for every failure; a caller that knows more than "not sent" asks first, with its own `text`.
+   */
+  function tellThreadGone(e: OutboxEntry, text?: string): boolean {
+    if (!threadGone(e.threadId)) return false
+    const id = (part: number) => `unsent_${e.clientMsgId}${part > 0 ? `_${part}` : ''}`
+    if (findMessage(`m_${id(0)}`)) return true
+    const what = text ?? (e.writtenAt === null ? 'A message was not sent.' : MAYBE_DELIVERED)
+    addLostMessageRow({ text: what, id, threadId: e.threadId, bytes: e.bytes })
+    return true
   }
 
   /** A stored owner frame in a catch-up batch (this device's or another's) becomes an owner message. */
@@ -141,7 +196,13 @@ export function createSocketDispatch(c: SocketCtx) {
     const readable = (v: unknown): v is string => typeof v === 'string' && Number.isFinite(Date.parse(v))
     const receivedAt = (raw.relay as { received_at?: unknown } | undefined)?.received_at
     const created_at = readable(receivedAt) ? receivedAt : readable(raw.ts) ? raw.ts : new Date(now()).toISOString()
-    c.upsertMessage(ownerMessageFromFrame(parsed.frame, { ...(seq !== undefined ? { seq } : {}), created_at }))
+    const row = {
+      ...ownerMessageFromFrame(parsed.frame, { ...(seq !== undefined ? { seq } : {}), created_at }),
+    }
+    // what `ready` said about a message this device had not seen yet: the builder says 'sent', but a message the relay listed in
+    // `ready.not_delivered` did not reach the agent, and one in `ready.waiting` waits for its device to be paired
+    const known = lostIds.has(id) ? 'not_delivered' : c.waitingIds.has(id) ? 'waiting' : undefined
+    c.upsertMessage(known ? { ...row, receipt: known } : row)
     if (seq !== undefined) set((s) => ({ lastSeq: Math.max(s.lastSeq, seq) }))
   }
 
@@ -155,6 +216,7 @@ export function createSocketDispatch(c: SocketCtx) {
     batch: c.batch,
     now,
     lostIds,
+    waitingIds: c.waitingIds,
     ackedRefs: c.ackedRefs,
     patchMessage: c.patchMessage,
     upsertMessage: c.upsertMessage,
@@ -166,6 +228,7 @@ export function createSocketDispatch(c: SocketCtx) {
     dropHeldSeq: () => {
       c.seqHold = { open: false, held: 0 }
     },
+    awaitCatchup: c.awaitCatchup,
     bumpUnread: c.bumpUnread,
     noteUnreadSeq: c.noteUnreadSeq,
     forgetUnreadSeqs: c.forgetUnreadSeqs,
@@ -173,10 +236,13 @@ export function createSocketDispatch(c: SocketCtx) {
     clearFailed: c.clearFailed,
     markFailed: c.markFailed,
     addSystemRow,
+    addLostMessageRow,
+    tellThreadGone,
     emit: c.emit,
     settleConfig,
     configWaiters,
     appliedSync: c.appliedSync,
+    listed: c.listed,
     mediaFetchIds,
     pending,
     historyGen,
@@ -187,9 +253,12 @@ export function createSocketDispatch(c: SocketCtx) {
     historyErrors,
     inboxSettled: c.inboxSettled,
     refreshUnlisted: c.refreshUnlisted,
+    keepQueuedInbox: c.keepQueuedInbox,
     onAcked: c.onAcked,
     flushOutbox: c.flushOutbox,
     flushReads: () => c.flushReads(),
+    flushMediaFetches: () => c.flushMediaFetches(),
+    forgetSentReads: c.forgetSentReads,
     dispatch,
     send: c.send,
     isRecord,
@@ -210,6 +279,8 @@ export function createSocketDispatch(c: SocketCtx) {
   }
 
   c.addSystemRow = addSystemRow
+  c.addLostMessageRow = addLostMessageRow
+  c.tellThreadGone = tellThreadGone
   c.dispatch = dispatch
   c.noteUnknown = noteUnknown
 }

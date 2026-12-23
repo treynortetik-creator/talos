@@ -240,7 +240,7 @@ export function createOwnerCardSink(d: OwnerCardDeps): ToolAskSink {
         if (a.kind === 'question') {
           // the owner's answers, by card position; none of them is "no answer yet" (nothing is made up for the agent)
           if (r.decision !== 'answer') return declined(r.reason ?? r.decision)
-          const mapped = answersFromCard(r.answers ?? {}, a.questions ?? [])
+          const mapped = answersFromCard(r.answers ?? {}, a.questions ?? [], r.choices, a.toolInput)
           return anyAnswered(mapped)
             ? finish('accept', undefined, 'owner', mapped)
             : finish('decline', NO_ANSWER_YET, 'no_answer')

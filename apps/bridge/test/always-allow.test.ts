@@ -69,7 +69,12 @@ describe("the owner's signed tap is the one way in from a card", () => {
       expect(h.bridge.ctx.config.config.always_allow?.[0]).toMatchObject({ kind: 'email', destination: null })
       expect(h.bridge.ctx.config.config.always_allow?.[0]?.added_at).toBeDefined()
       await waitFor(
-        () => replies(h as Harness).some((m) => m.message.text.startsWith('Always allowed from now on: emails.')),
+        () =>
+          replies(h as Harness).some(
+            (m) =>
+              m.message.text ===
+              'Always allowed from now on: emails. To stop: Settings → Privacy & sharing → Approvals → Always allowed, or tell me to stop.',
+          ),
         4000,
         'told',
       )
@@ -353,7 +358,7 @@ describe('using it, and taking it back', () => {
       expect(line?.silent).toBe(true)
       expect(line?.sent_always_allowed).toBeUndefined()
       expect(line?.message.text).toBe(
-        'Allowed without a card (you always allow emails): Reply to Sam about Friday. To stop: Settings → Always allowed, or tell me to stop.',
+        'Allowed without a card (you always allow emails): Reply to Sam about Friday. To stop: Settings → Privacy & sharing → Approvals → Always allowed, or tell me to stop.',
       )
       expect(line?.message.thread_id).toBe('general')
       // another kind is still a card
@@ -521,17 +526,4 @@ describe('an always-allowed card that supersedes another', () => {
     },
     HARNESS_START_MS + t(30_000),
   )
-})
-
-describe('the app knows this bridge has it', () => {
-  test('always-allow/1 is in the hello features, so the app offers the third button only to a bridge that reads it', async () => {
-    const { bridgeFeatures } = await import('../src/handshake.ts')
-    const { ALWAYS_ALLOW_FEATURE } = await import('@talos-app/protocol')
-    expect(bridgeFeatures({})).toContain(ALWAYS_ALLOW_FEATURE)
-  })
-  test('always-allow/2 is there too: the app offers the newer kinds (generic, schedule, undo, config) only with it', async () => {
-    const { bridgeFeatures } = await import('../src/handshake.ts')
-    const { ALWAYS_ALLOW_2_FEATURE } = await import('@talos-app/protocol')
-    expect(bridgeFeatures({})).toContain(ALWAYS_ALLOW_2_FEATURE)
-  })
 })

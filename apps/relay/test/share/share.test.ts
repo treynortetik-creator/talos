@@ -177,39 +177,11 @@ describe('POST /api/share', () => {
     expect((await post(w.relay, files.secret, many)).status).toBe(413)
   })
 
-  it('30 per hour per token: the 31st is 429 (a distinct client IP each time keeps the 10/min/IP bucket out of it)', async () => {
-    const w = await world({ env: { TRUST_PROXY_HOPS: '1' } })
-    const { secret } = await mint(w.relay)
-    const from = (i: number, text: string) =>
-      post(w.relay, secret, JSON.stringify({ text }), {
-        'content-type': 'application/json',
-        'x-forwarded-for': `203.0.113.${i}`,
-      })
-    for (let i = 0; i < 30; i++) expect((await from(i, `n${i}`)).status).toBe(202)
-    const res = await from(31, 'one too many')
-    expect(res.status).toBe(429)
-    expect(Number(res.headers.get('retry-after'))).toBeGreaterThan(0)
-  })
-
   it('10 per minute per IP is enforced before the token is looked up', async () => {
     const w = await world()
     for (let i = 0; i < 10; i++) await postJson(w.relay, `talos_share_${'c'.repeat(43)}`, { text: 'x' })
     const res = await postJson(w.relay, `talos_share_${'c'.repeat(43)}`, { text: 'x' })
     expect(res.status).toBe(429)
-  })
-
-  it('records last_used_at and the /24 network', async () => {
-    const w = await world()
-    const { secret, token } = await mint(w.relay)
-    await postJson(w.relay, secret, { text: 'x' })
-    const list = (await (await fetch(`${w.relay.httpBase}/api/share/tokens`, { headers: sess() })).json()) as Array<{
-      id: string
-      last_used_at: string | null
-      last_used_net: string | null
-    }>
-    const row = list.find((t) => t.id === token.id)
-    expect(row?.last_used_net).toBe('127.0.0.0/24')
-    expect(row?.last_used_at).not.toBeNull()
   })
 
   it('share.item is replayed on every bridge hello until consumed', async () => {

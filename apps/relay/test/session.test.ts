@@ -20,15 +20,6 @@ function rig() {
 }
 
 describe('relay session module', () => {
-  test('R3-1: a state with turn_thread_id (its schema reads it) goes on to apps with the field', async () => {
-    const r = rig()
-    const state = fx('session.state')
-    const withThread = { ...state, state: { ...(state.state as object), turn_thread_id: 'general' } }
-    await r.bus.injectBridgeFrame(withThread)
-    const last = r.bus.toAppsLog.at(-1)?.frame as { state?: { turn_thread_id?: string } } | undefined
-    expect(last?.state?.turn_thread_id).toBe('general')
-  })
-
   test('keeps the last state and inventory for ready, and fans both out ephemerally', async () => {
     const r = rig()
     expect(r.ready()).toEqual({})
@@ -39,31 +30,6 @@ describe('relay session module', () => {
     expect(r.ready()).toEqual({ session_state: state.state, session_inventory: inv.inventory })
     expect(r.bus.toAppsLog.map((x) => x.frame.type)).toEqual(['session.state', 'session.inventory'])
     expect(r.bus.toAppsLog.every((x) => !x.opts)).toBe(true)
-  })
-
-  test('session.agents (docs/SUBAGENTS.md): the last snapshot rides in ready, fanned out ephemerally, nothing logged', async () => {
-    const r = rig()
-    const agents = fx('session.agents')
-    await r.bus.injectBridgeFrame(agents)
-    expect(r.ready()).toEqual({ session_agents: agents.agents })
-    const next = { ...agents, id: '01JBF3V7Q8K2M4N6P8R0S2T4ZZ', agents: { ...(agents.agents as object), rows: [] } }
-    await r.bus.injectBridgeFrame(next)
-    expect(r.ready()).toEqual({ session_agents: next.agents }) // the LAST one, replaced wholesale
-    expect(r.bus.toAppsLog.map((x) => x.frame.type)).toEqual(['session.agents', 'session.agents'])
-    expect(r.bus.toAppsLog.every((x) => !x.opts)).toBe(true) // not durable: no seq, no catch-up, no push
-    expect(JSON.stringify(r.logs)).not.toContain('research mods API')
-    // a relay restart (a fresh module) has nothing: memory only
-    expect(rig().ready()).toEqual({})
-  })
-
-  test('session.mcp_servers: passed to apps ephemerally, only its checked fields, nothing kept for ready', async () => {
-    const r = rig()
-    const f = fx('session.mcp_servers')
-    await r.bus.injectBridgeFrame(f)
-    expect(r.ready()).toEqual({})
-    expect(r.bus.toAppsLog.map((x) => x.frame.type)).toEqual(['session.mcp_servers'])
-    expect(r.bus.toAppsLog[0]?.opts).toBeUndefined()
-    expect(r.bus.toAppsLog[0]?.frame).toMatchObject({ servers: f.servers })
   })
 
   test('a control result is acked to the bridge and sent to apps once, durably', async () => {

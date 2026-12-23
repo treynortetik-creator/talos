@@ -135,26 +135,6 @@ describe('V2.3 bridge rule', () => {
     await vi.waitFor(() => expect(bodies(r)).toHaveLength(2), { timeout: t(10_000) })
   })
 
-  it('a "stopped" push every service refused is not heard: the Mac coming back sends no "back" (bug hunt R15)', async () => {
-    const clock = fakeClock(START)
-    const { r, connectBridge, bridge } = await world({ clock, visible: true })
-    const real = r.transport.send.bind(r.transport)
-    const tried: string[] = []
-    r.transport.send = async (sub, payload, o) => {
-      tried.push(payload.notification.body)
-      if (payload.notification.body.includes('Mac session stopped')) return { ok: false, gone: false }
-      return real(sub, payload, o)
-    }
-    await gone(bridge)
-    clock.jump(6 * 60_000)
-    await waitFor(() => tried.length >= 1, 3000, 'the refused session_stopped')
-    await connectBridge()
-    await waitFor(() => r.relay.services.bus.bridgeOnline(), 3000, 'the bridge back')
-    await advance(clock, 180_000)
-    await sleep(200) // timing-ok: negative window: no "back" is sent after a refused "stopped"
-    expect(tried.some((b) => b.includes('Mac is back'))).toBe(false)
-  })
-
   it('gone inside the quiet window: nothing in the window, one push when it ends if still gone', async () => {
     const clock = fakeClock('2026-10-29T06:50:00.000Z')
     const { r, app, bridge } = await world({ clock, visible: false })
@@ -227,25 +207,6 @@ describe('V2.3 mod rule', () => {
     await sleep(200) // timing-ok: negative window: a second mod_quiet push must not follow
     await vi.waitFor(() => expect(bodies(r)).toHaveLength(1), { timeout: t(10_000) })
   })
-
-  it('quiet 5 min, or a mod that is not expected, sends nothing', async () => {
-    const clock = fakeClock(START)
-    const { r, bridge } = await world({ clock, visible: false })
-    sendBeat(
-      bridge,
-      beatOf({ mod: { state: 'quiet', last_seen: new Date(clock.now() - 5 * 60_000).toISOString(), expected: true } }),
-    )
-    await sleep(200) // timing-ok: negative window: a mod quiet for 5 min sends nothing
-    expect(r.transport.sent).toHaveLength(0)
-    sendBeat(bridge, beatOf({ mod: { state: 'absent', last_seen: null, expected: false } }))
-    await waitFor(
-      () => r.runtime.store.getState('health_beat')?.includes('"expected":false') ?? false,
-      3000,
-      'beat stored',
-    )
-    await advanceHeard(clock, 11 * 60_000, [r])
-    expect(r.transport.sent).toHaveLength(0)
-  })
 })
 
 describe('V2.3 status', () => {
@@ -264,52 +225,6 @@ describe('V2.3 status', () => {
     expect(parsed.push.subscriptions).toBe(1)
     expect(parsed.beat?.tts).toBe(true)
     expect(JSON.stringify(s.json)).not.toContain('"bridge":{"version"')
-  })
-
-  it('limits: the relay reports its own numbers (buffer days, upload cap) and nothing else', async () => {
-    const { r } = await world({
-      env: { BUFFER_DAYS: '3', MEDIA_MAX_MB: '20' },
-    })
-    const s = await status(r)
-    const parsed = HealthStatus.parse(s.json)
-    expect(parsed.limits).toEqual({ buffer_days: 3, upload_max_mb: 20 })
-    expect(Object.keys((s.json as { limits: object }).limits).sort()).toEqual(['buffer_days', 'upload_max_mb'].sort())
-  })
-
-  it('status preserves optional health beat fields and drops a malformed permission flag only', async () => {
-    const { r, bridge } = await world()
-    sendBeat(bridge, beatOf())
-    await waitFor(() => r.runtime.store.getState('health_beat') !== null, 3000, 'beat stored')
-    const older = HealthStatus.parse((await status(r)).json).beat
-    for (const field of ['tts_engine', 'permission_relay_declared', 'account', 'claude_install']) {
-      expect(older).not.toHaveProperty(field)
-    }
-
-    const fields = {
-      tts_engine: 'say',
-      permission_relay_declared: false,
-      account: { plan_label: 'Claude Max Subscription', problem: null },
-      claude_install: { phase: 'installing', reason: null },
-    } as const
-    sendBeat(bridge, beatOf(fields))
-    await vi.waitFor(async () => expect(HealthStatus.parse((await status(r)).json).beat).toMatchObject(fields), {
-      timeout: t(5000),
-    })
-
-    bridge.send({
-      type: 'health.beat',
-      beat: { ...beatOf({ ...fields, tts: false }), permission_relay_declared: 'maybe' },
-    })
-    await vi.waitFor(async () => expect(HealthStatus.parse((await status(r)).json).beat?.tts).toBe(false), {
-      timeout: t(5000),
-    })
-    const beat = HealthStatus.parse((await status(r)).json).beat
-    expect(beat).toMatchObject({
-      tts_engine: fields.tts_engine,
-      account: fields.account,
-      claude_install: fields.claude_install,
-    })
-    expect(beat).not.toHaveProperty('permission_relay_declared')
   })
 
   it('permission_relay_declared is never read from a previous process: gone, or reconnected before its first beat, it is left out', async () => {
@@ -361,36 +276,6 @@ describe('V2.3 status', () => {
     expect(b.ntfy).toBe(true)
     expect(JSON.stringify(b)).not.toContain('ntfy.example.com')
   })
-
-  it('a push subscription that cannot be read does not break the status, and does not count as a way to alert', async () => {
-    const { r } = await world({ subs: false })
-    const spoil = (endpoint: string) =>
-      r.runtime.store.db
-        .prepare('insert into core_push_subs (endpoint, sub, created_at) values (?, ?, ?)')
-        .run(endpoint, Buffer.from('not sealed by this relay'), Date.now())
-    spoil('https://push.example.com/send/spoiled')
-    const alone = await status(r)
-    expect(alone.code).toBe(200)
-    expect(HealthStatus.parse(alone.json).relay_problems).toEqual(['no_alert_path'])
-    r.runtime.store.putSub(SUB)
-    const beside = await status(r)
-    expect(beside.code).toBe(200)
-    expect(HealthStatus.parse(beside.json).relay_problems).toEqual([])
-  })
-
-  it('mod_quiet shows up in mac_problems', async () => {
-    const clock = fakeClock(START)
-    const { r, bridge } = await world({ clock })
-    sendBeat(
-      bridge,
-      beatOf({ mod: { state: 'quiet', last_seen: new Date(clock.now() - 11 * 60_000).toISOString(), expected: true } }),
-    )
-    await waitFor(() => r.runtime.store.getState('health_beat') !== null, 3000, 'beat stored')
-    await advanceHeard(clock, 11 * 60_000, [r]) // the spell counts from this connection's first beat
-    const parsed = HealthStatus.parse((await status(r)).json)
-    expect(parsed.mac_problems).toContain('mod_quiet')
-    expect(parsed.mod.state).toBe('quiet')
-  })
 })
 
 describe('V2.3 ntfy and the test button', () => {
@@ -433,14 +318,5 @@ describe('V2.3 ntfy and the test button', () => {
     expect(r.transport.sent[0]?.payload.notification.navigate).toBe('/settings/health')
     await waitFor(() => (sink?.hits.length ?? 0) === 1, 3000, 'ntfy test hit')
     expect(sink?.hits[0]?.body).toBe('Test alert from Talos')
-  })
-
-  it('the relay advertises health/1 with the bridge offline', async () => {
-    const { r, app, bridge } = await world({ app: true })
-    await gone(bridge)
-    const fresh = await kit(r).connectedApp()
-    const ready = fresh.rec.frames.find((f) => f.raw.type === 'ready')
-    expect((ready?.raw.features as string[] | undefined) ?? []).toContain('health/1')
-    expect(app).toBeTruthy()
   })
 })

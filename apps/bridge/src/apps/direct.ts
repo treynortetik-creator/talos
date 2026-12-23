@@ -6,6 +6,7 @@ import { UnauthorizedError } from '@modelcontextprotocol/sdk/client/auth.js'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { SSEClientTransport } from '@modelcontextprotocol/sdk/client/sse.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
+import { OAuthError } from '@modelcontextprotocol/sdk/server/auth/errors.js'
 import { ErrorCode, McpError } from '@modelcontextprotocol/sdk/types.js'
 import {
   type CatalogToolT,
@@ -22,6 +23,7 @@ import { BRIDGE_VERSION } from '../version.ts'
 import { type CatalogServerT, normaliseAnnotations, sameLabels } from './catalog.ts'
 import { guardedFetch, TalosOAuthProvider } from './direct-oauth.ts'
 import { type ServerSecrets, serverIdOf } from './keychain.ts'
+import { LateCallGuard } from './late-calls.ts'
 
 export const DirectConfig = z.object({
   type: z.enum(['http', 'sse']),
@@ -30,6 +32,10 @@ export const DirectConfig = z.object({
 })
 export type DirectConfigT = z.infer<typeof DirectConfig>
 
+/**
+ * No sign-in the server accepts. From `DirectSession.callTool` it also means the server refused the request itself, so the
+ * tool did not run: only an HTTP refusal may become this, never an error a tool answered with (`mapCallError`).
+ */
 export class DirectAuthError extends Error {}
 export class DirectUnavailableError extends Error {}
 export class DirectTimeoutError extends Error {}
@@ -61,11 +67,22 @@ export interface DirectConnector {
 export const DIRECT_CAPABILITIES = { extensions: { 'io.modelcontextprotocol/tasks': {} } } as const
 
 export function mapDirectError(e: unknown): Error {
-  if (e instanceof UnauthorizedError) return new DirectAuthError('sign-in needed')
+  // an OAuth error is the renewal the SDK tries after the server refused the request (HTTP 401, or 403 for a wider scope)
+  if (e instanceof UnauthorizedError || e instanceof OAuthError) return new DirectAuthError('sign-in needed')
   if (e instanceof McpError && e.code === ErrorCode.RequestTimeout) return new DirectTimeoutError('timeout')
   const code = (e as { code?: unknown })?.code
   if (code === 401 || code === 403) return new DirectAuthError('sign-in needed')
   return new DirectUnavailableError('connection failed')
+}
+
+/**
+ * The same for a `tools/call`. An `McpError` code there is a number the tool itself may have picked after it did its work (the
+ * SDK's server passes on any `code` a handler throws), so 401 or 403 in it is not an HTTP status and refuses nothing.
+ */
+export function mapCallError(e: unknown): Error {
+  if (e instanceof McpError && e.code !== ErrorCode.RequestTimeout)
+    return new DirectUnavailableError('the server answered with an error')
+  return mapDirectError(e)
 }
 
 /**
@@ -101,11 +118,14 @@ export function makeDirectConnector(opts: { resolve?: (host: string) => Promise<
         const t = new URL(String(u))
         return t.origin === url.origin && t.pathname === url.pathname ? fetch(u, i) : guard(u, i)
       }) as never
+      // With or without a sign-in: a redirect also makes the SDK send a call again.
+      const lateCalls = new LateCallGuard()
+      const sendFetch = lateCalls.wrap(authProvider ? guarded : (u, i) => fetch(u, i))
       const transport =
         cfg.type === 'sse'
           ? new SSEClientTransport(url, {
               requestInit: { headers },
-              ...(authProvider ? { fetch: guarded } : {}),
+              fetch: sendFetch,
               eventSourceInit: {
                 fetch: (u: string | URL, init?: RequestInit) =>
                   fetch(u, {
@@ -117,8 +137,10 @@ export function makeDirectConnector(opts: { resolve?: (host: string) => Promise<
             })
           : new StreamableHTTPClientTransport(url, {
               requestInit: { headers },
-              ...(authProvider ? { authProvider, fetch: guarded } : {}),
+              fetch: sendFetch,
+              ...(authProvider ? { authProvider } : {}),
             })
+      lateCalls.attach(transport)
       let closeCb: (() => void) | undefined
       let closedByUs = false
       client.onclose = () => {
@@ -152,7 +174,7 @@ export function makeDirectConnector(opts: { resolve?: (host: string) => Promise<
           try {
             res = await client.callTool({ name, arguments: args }, undefined, { timeout: timeoutMs })
           } catch (e) {
-            throw mapDirectError(e)
+            throw mapCallError(e)
           }
           const parsed = McpCallToolResult.safeParse(stripHostMetaDeep(res))
           if (!parsed.success) throw new DirectTooLargeError('result not usable')
@@ -220,6 +242,9 @@ type Entry = {
   busy: number
   lastUsed: number
   timer: unknown
+  /** The settings or sign-in it was opened with may have changed (`refresh`): no new call uses it; it closes once idle. */
+  stale?: boolean
+  closed?: boolean
   tools?: { at: number; list: CatalogToolT[] }
 }
 
@@ -234,19 +259,23 @@ export type LabelCheck = 'identical' | 'changed' | 'failed'
 
 export class DirectPool {
   private entries = new Map<string, Entry>()
+  /** Taken out of use while a call was still running on them (`retire`): open until it ends, so they still fill a slot. */
+  private retiring = new Set<Entry>()
   private drops = new Map<string, number[]>()
   private quarantine = new Map<string, number>()
   private fails = new Map<string, number[]>()
   private opening = new Map<string, Promise<Entry>>()
   /** Bumped by `closeAll`: a connection that began under an earlier number closes its session when it arrives. */
   private generation = 0
+  /** Bumped by `refresh`: a connection that began under an earlier number read settings that may be old, so it opens again. */
+  private epoch = 0
   /** One token per connection being opened. Together with the open sessions these fill the three slots. */
   private connecting = new Set<object>()
 
   constructor(private readonly d: PoolDeps) {}
 
   get openCount(): number {
-    return this.entries.size
+    return this.entries.size + this.retiring.size
   }
 
   private keyOf(s: CatalogServerT): string {
@@ -306,7 +335,20 @@ export class DirectPool {
   private async drop(e: Entry): Promise<void> {
     this.d.clock.clearTimeout(e.timer)
     if (this.entries.get(e.key) === e) this.entries.delete(e.key)
+    this.retiring.delete(e)
+    if (e.closed) return
+    e.closed = true
     await e.session.close().catch(() => {})
+  }
+
+  /** No new call uses this session: an idle one closes now, a busy one when its last call ends. */
+  private retire(e: Entry): void {
+    if (e.stale) return
+    e.stale = true
+    if (e.busy === 0) return void this.drop(e)
+    this.d.clock.clearTimeout(e.timer)
+    if (this.entries.get(e.key) === e) this.entries.delete(e.key)
+    this.retiring.add(e)
   }
 
   async closeAll(): Promise<void> {
@@ -315,7 +357,7 @@ export class DirectPool {
     this.connecting.clear()
     const inflight = [...this.opening.values()]
     this.opening.clear() // a call after this connects afresh instead of joining one that will be closed on arrival
-    for (const e of [...this.entries.values()]) await this.drop(e)
+    for (const e of [...this.entries.values(), ...this.retiring]) await this.drop(e)
     if (!inflight.length) return
     // An opening connection sees the new generation when it connects, closes its session and fails. Wait for that, but
     // only so long: a connect that never finishes must not hold shutdown (it closes itself if it ever does).
@@ -338,9 +380,19 @@ export class DirectPool {
     if (e) await this.drop(e)
   }
 
+  /**
+   * The owner scanned, signed in or signed out: every open session still holds the old settings and tokens. None takes a new
+   * call; an idle one closes now, a busy one when its call ends. The next call reads the Keychain again.
+   */
+  refresh(): void {
+    this.epoch++
+    for (const e of [...this.entries.values()]) this.retire(e)
+  }
+
   private async open(s: CatalogServerT): Promise<Entry> {
     const key = this.keyOf(s)
     const generation = this.generation
+    const epoch = this.epoch
     const now = this.d.clock.now()
     const q = this.quarantine.get(key)
     if (q !== undefined && now < q) throw new DirectUnavailableError('connection paused after repeated drops')
@@ -363,13 +415,14 @@ export class DirectPool {
       if (!tokens) throw new DirectAuthError('sign-in needed')
     }
     // room: oldest idle first
-    while (this.entries.size + this.connecting.size >= MAX_DIRECT_CONNECTIONS) {
+    while (this.openCount + this.connecting.size >= MAX_DIRECT_CONNECTIONS) {
       const idle = [...this.entries.values()].filter((x) => x.busy === 0).sort((a, b) => a.lastUsed - b.lastUsed)[0]
       if (!idle) throw new DirectUnavailableError('too many direct connections')
       await this.drop(idle)
     }
     // The slot is taken in the same step as the room check above (no await between), and given back on every way out.
     if (generation !== this.generation) throw new DirectUnavailableError('pool closed')
+    if (epoch !== this.epoch) return this.open(s) // before anything is sent with what may be the old sign-in
     const slot = {}
     this.connecting.add(slot)
     try {
@@ -379,6 +432,13 @@ export class DirectPool {
         await session.close().catch(() => {})
         throw new DirectUnavailableError('pool closed')
       }
+      if (epoch !== this.epoch) {
+        // a scan, sign-in or sign-out landed while this was opening: what it read may be gone
+        await session.close().catch(() => {})
+        if (generation !== this.generation) throw new DirectUnavailableError('pool closed')
+        this.connecting.delete(slot)
+        return await this.open(s)
+      }
       const entry: Entry = { key, session, busy: 0, lastUsed: now, timer: null }
       session.onClose(() => {
         if (this.entries.get(key) === entry) {
@@ -386,6 +446,7 @@ export class DirectPool {
           this.d.clock.clearTimeout(entry.timer)
           this.recordDrop(key)
         }
+        this.retiring.delete(entry)
       })
       this.entries.set(key, entry)
       this.arm(entry)
@@ -410,21 +471,25 @@ export class DirectPool {
 
   /** Runs `fn` on the server's session; the entry counts as busy meanwhile. */
   private async use<T>(s: CatalogServerT, fn: (e: Entry) => Promise<T>): Promise<T> {
-    const e = await this.ensure(s)
+    let e = await this.ensure(s)
+    while (e.stale) e = await this.ensure(s) // retired between opening and here
     e.busy++
     try {
       return await fn(e)
     } catch (err) {
       // a connection that died under a call is not worth keeping: the next call connects afresh
-      if (err instanceof DirectUnavailableError) {
+      if (err instanceof DirectUnavailableError && !e.stale) {
         if (this.entries.get(e.key) === e) this.recordDrop(e.key)
         await this.drop(e)
       }
+      // its sign-in was refused, and a session keeps the one it read: the next call reads the Keychain again
+      if (err instanceof DirectAuthError) this.retire(e)
       throw err
     } finally {
       e.busy--
       e.lastUsed = this.d.clock.now()
       if (this.entries.get(e.key) === e) this.arm(e)
+      else if (e.stale && e.busy === 0) await this.drop(e)
     }
   }
 
@@ -468,19 +533,29 @@ export class DirectPool {
 
   /**
    * `stillRunnable` is the caller's guard: it runs after every await in here (the second list, the connection) and right
-   * before the server call, with no await between the check and the call.
+   * before the server call, with no await between the check and the call. It may run more than once: only `onSend` says that
+   * the call now leaves, and it runs at most once.
    */
   async callTool(
     s: CatalogServerT,
     name: string,
     args: Record<string, unknown>,
     stillRunnable?: () => boolean,
+    onSend?: () => void,
   ): Promise<McpCallToolResultT> {
-    await this.verifyAppOnly(s)
-    return this.use(s, (e) => {
-      if (stillRunnable && !stillRunnable()) throw new DirectNotRunnable('no longer runnable')
-      return e.session.callTool(name, args, CALL_TIMEOUT_MS)
-    })
+    for (;;) {
+      const epoch = this.epoch
+      await this.verifyAppOnly(s)
+      const done = await this.use(s, async (e) => {
+        if (stillRunnable && !stillRunnable()) throw new DirectNotRunnable('no longer runnable')
+        // The guard reads the catalog, which is where a sign-out, sign-in or scan is noticed. One since the list means the list
+        // came from another connection: list again on the new one, and send nothing on the old one.
+        if (epoch !== this.epoch) return undefined
+        onSend?.()
+        return { result: await e.session.callTool(name, args, CALL_TIMEOUT_MS) }
+      })
+      if (done) return done.result
+    }
   }
 
   /** Before any call that would run without a card: the tool's current labels against the approved ones (D3). */

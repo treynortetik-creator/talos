@@ -2,7 +2,10 @@
 // in the table below with HOW it is held to its thread; the first test fails when a worker-visible tool is missing from it,
 // so a new tool cannot reach workers without a decision. The rest check each way of being held against the real tool code.
 import { Database } from 'bun:sqlite'
-import { describe, expect, test } from 'bun:test'
+import { afterAll, describe, expect, test } from 'bun:test'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import type { BridgeContext } from '../src/context.ts'
 import { workerScheduleTool } from '../src/schedules/worker-scope.ts'
 import { callTool, toolsFor } from '../src/tools/index.ts'
@@ -29,6 +32,7 @@ const HOW = {
   handoff: 'locked',
   slack_reply: 'locked',
   read_thread: 'locked',
+  request_secret: 'locked',
   publish_page: 'locked',
   card_result: 'card',
   no_answer: 'locked',
@@ -72,6 +76,9 @@ const thread = (id: string, extra: Record<string, unknown> = {}) => ({
   ...extra,
 })
 
+const home = mkdtempSync(join(tmpdir(), 'tool-lock-'))
+afterAll(() => rmSync(home, { recursive: true, force: true }))
+
 function fakeCtx() {
   const db = new Database(':memory:')
   const store = new WorkerStore(db)
@@ -85,6 +92,8 @@ function fakeCtx() {
   const ctx = {
     env: { scheduler: 'on', workerThread: 'trip' },
     mode: 'live',
+    paths: { home },
+    log: { warn() {} },
     worker: {
       thread: 'trip',
       hub: {

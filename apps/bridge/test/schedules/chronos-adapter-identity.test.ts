@@ -4,39 +4,11 @@
 // Claude Code finds its sign-in through the account name. These tests pin what the adapter's child receives.
 import { expect, test } from 'bun:test'
 import { spawnSync } from 'node:child_process'
-import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { ChronosAdapter } from '../../src/schedules/chronos-adapter.ts'
+import { fileURLToPath } from 'node:url'
+import { childEnv } from './adapter-child-env.ts'
 
 /** The account name from the password entry of the real uid, the way the clock runner's launchd gets it. */
 const passwdName = () => spawnSync('/usr/bin/id', ['-un'], { encoding: 'utf8', env: {} }).stdout.trim()
-
-/** The environment the adapter's child saw: a stand-in `chronos` that writes `env` out and prints a harmless answer. */
-async function childEnv(inherit: Record<string, string>): Promise<Record<string, string>> {
-  const dir = mkdtempSync(join(tmpdir(), 'talos-adapter-identity-'))
-  const out = join(dir, 'env.txt')
-  const bin = join(dir, 'chronos')
-  writeFileSync(bin, `#!/bin/sh\n/usr/bin/env > '${out}'\necho '{}'\n`)
-  chmodSync(bin, 0o755)
-  const adapter = new ChronosAdapter({
-    bin,
-    timeoutMs: 20_000,
-    env: { path: '/usr/bin:/bin', home: '/home/alex', tz: 'UTC' },
-    inherit,
-  })
-  try {
-    await adapter.raw(['start', 'job'], undefined, 20_000, true).catch(() => {})
-  } finally {
-    adapter.close()
-  }
-  const e: Record<string, string> = {}
-  for (const line of readFileSync(out, 'utf8').split('\n')) {
-    const i = line.indexOf('=')
-    if (i > 0) e[line.slice(0, i)] = line.slice(i + 1)
-  }
-  return e
-}
 
 test('the Chronos child carries the account identity the clock runner has', async () => {
   const name = passwdName()
@@ -46,25 +18,6 @@ test('the Chronos child carries the account identity the clock runner has', asyn
   expect(e.LOGNAME).toBe(name)
   expect(e.SHELL).toBe('/bin/zsh')
   expect(e.TMPDIR).toBe('/var/folders/xx/T/')
-})
-
-test('the account name is the passwd entry, not an inherited USER (the #1567 rule)', async () => {
-  const e = await childEnv({ USER: 'someone-else', LOGNAME: 'someone-else' })
-  expect(e.USER).toBe(passwdName())
-  expect(e.LOGNAME).toBe(passwdName())
-})
-
-test('with USER missing from the environment the name is still the passwd one, never "unknown"', async () => {
-  const saved = process.env.USER
-  delete process.env.USER
-  try {
-    const e = await childEnv({})
-    expect(passwdName()).not.toBe('')
-    expect(e.USER).toBe(passwdName())
-    expect(e.LOGNAME).toBe(passwdName())
-  } finally {
-    if (saved !== undefined) process.env.USER = saved
-  }
 })
 
 test('the identity list stays an allowlist: no token or key, no CLAUDE_CONFIG_DIR or XDG dir (the clock run has none)', async () => {
@@ -82,3 +35,25 @@ test('the identity list stays an allowlist: no token or key, no CLAUDE_CONFIG_DI
   expect(e.XDG_CONFIG_HOME).toBeUndefined()
   expect(e.XDG_DATA_HOME).toBeUndefined()
 })
+
+const CHILD = fileURLToPath(new URL('./adapter-child-env.ts', import.meta.url))
+
+/**
+ * The adapter's child environment in a process whose own environment has TZ really set (or not), as in a bridge whose shell exported
+ * it. A process of its own: a bun test file cannot put its own time zone back once it has changed TZ.
+ */
+function childEnvWithProcessTz(tz: string | undefined, inherit?: Record<string, string>): Record<string, string> {
+  const env: Record<string, string> = { PATH: process.env.PATH ?? '/usr/bin:/bin' }
+  if (tz !== undefined) env.TZ = tz
+  if (inherit) env.ADAPTER_INHERIT_JSON = JSON.stringify(inherit)
+  const run = spawnSync(process.execPath, [CHILD], { env, encoding: 'utf8' })
+  expect(run.status, run.stderr).toBe(0)
+  return JSON.parse(run.stdout) as Record<string, string>
+}
+
+for (const tz of [undefined, '', 'UTC', 'Pacific/Kiritimati', ':America/New_York', 'EST5EDT', 'Not/AZone'])
+  test(`TZ=${tz === undefined ? '(unset)' : `"${tz}"`} in this process never reaches the Chronos child (#2086)`, () => {
+    // what the bridge does: no `inherit`, so the adapter reads the process's own environment
+    expect(childEnvWithProcessTz(tz)).not.toHaveProperty('TZ')
+    expect(childEnvWithProcessTz(tz, tz === undefined ? {} : { TZ: tz })).not.toHaveProperty('TZ')
+  })

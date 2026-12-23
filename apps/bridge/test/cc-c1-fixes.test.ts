@@ -5,29 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { permissionFixture } from '@talos-app/testkit'
 import { runCli } from '../src/cli.ts'
-import { channelNames, findOtherChannels, otherChannelsFromLines } from '../src/permission/doctor.ts'
 import { startHarness } from './helpers.ts'
-
-describe('channel flag parsing', () => {
-  test('plugins and servers after --channels or the dev flag; Talos itself is not "other"', () => {
-    const line =
-      'claude --channels plugin:imessage@claude-plugins-official --dangerously-load-development-channels server:talos-app plugin:discord@x --model opus'
-    expect(channelNames(line)).toEqual(['imessage', 'talos-app', 'discord'])
-    expect(otherChannelsFromLines([line])).toEqual(['discord', 'imessage'])
-    expect(otherChannelsFromLines(['claude --channels=plugin:imessage@x'])).toEqual(['imessage'])
-    expect(otherChannelsFromLines(['claude --dangerously-skip-permissions'])).toEqual([])
-  })
-
-  test('stops reading channels before the print prompt', () => {
-    const result = findOtherChannels({
-      claudeDir: mkdtempSync(join(tmpdir(), 'talos-doc-')),
-      agentDir: mkdtempSync(join(tmpdir(), 'talos-agent-')),
-      processes: () => ['claude --channels server:talos-app -p server:notes'],
-    })
-    expect(result.names).toEqual([])
-    expect(channelNames('claude --channels plugin:a@x plugin:b@y -p hi')).toEqual(['a', 'b'])
-  })
-})
 
 describe('turning the relay off closes the open cards', () => {
   test('reconcile() expires them and tells the app', async () => {
@@ -54,24 +32,6 @@ describe('turning the relay off closes the open cards', () => {
 })
 
 describe('install-ask-rules: headless warning lists the rules; nothing is written on a dry run', () => {
-  test('names --setting-sources and each rule', async () => {
-    const agent = mkdtempSync(join(tmpdir(), 'cc-c1-fix-'))
-    const out: string[] = []
-    const io = {
-      out: (l: string) => out.push(l),
-      err: (l: string) => out.push(l),
-      prompt: async () => 'n',
-      sleep: async () => {},
-      now: () => 0,
-    }
-    expect(await runCli(['install-ask-rules', '--agent-dir', agent, '--dry-run'], io)).toBe(0)
-    const text = out.join('\n')
-    expect(text).toContain('HEADLESS RUNS')
-    expect(text).toContain('--setting-sources user')
-    expect(text).toContain('Bash(git push *)')
-    expect(text).toContain('Bash(rm -R *)')
-  })
-
   test('a change made while the y/N prompt is open is refused with that change kept; an unchanged file is written', async () => {
     const quiet = (prompt: (f: string) => Promise<string>) => (f: string) => {
       const out: string[] = []

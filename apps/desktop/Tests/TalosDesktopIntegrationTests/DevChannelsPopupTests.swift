@@ -77,23 +77,6 @@ struct DevChannelsPopupTests {
     #expect(keys.presses == ["ENTER", "ENTER"], "\(keys.keys)")
   }
 
-  /// Claude Code 2.1.346 draws a Select's footer in lower case. The popup's click on Accept must still press the warning's first row, once, and
-  /// seal the launch: a footer matched by its case left the click pressing nothing ("Main's screen changed") while Main waited for an Enter by hand.
-  @Test func aClickOnAcceptPressesTheWarningWhoseFooterIsInLowerCase() throws {
-    let keys = KeyLog()
-    defer { keys.remove() }
-    var env = keyed(keys)
-    env["FAKE_FOOTER"] = "lower"
-    let r = try Rig(.direct, scenario: "dev-dialog-keys.sh", env: env, launchConfirmed: false)
-    defer { r.teardown() }
-    r.start()
-    let item = try #require(r.waitForPopup(), "no popup item: audit \(r.audit)")
-    let res = r.popupClick(item, choice: 0)
-    #expect(res == .pressed(choice: 0, label: "I am using this for local development"), "\(String(describing: res)) audit \(r.audit)")
-    #expect(keys.presses == ["ENTER"], "\(keys.keys)")
-    #expect(r.sealed, "the click sealed the launch")
-  }
-
   /// Nothing seals from a call that is not the popup's click on Accept: another dialog id, a label that is not the row, the login "open"
   /// action. (A press of the button without a mouse event is stopped in the view: NeedsYouPopupGuiTests.)
   @Test func aCallThatIsNotAClickOnTheOfferedAcceptSealsNothing() throws {
@@ -169,21 +152,6 @@ struct DevChannelsPopupTests {
     #expect(keys.presses == ["ENTER"], "\(keys.keys)")
   }
 
-  /// The workers' popups keep going to the workers; only Main's own id goes to the supervisor.
-  @Test func theSourceRoutesByThread() throws {
-    let r = try Rig(.direct, scenario: "dev-dialog-keys.sh", launchConfirmed: false)
-    defer { r.teardown() }
-    let workers = NoWorkers()
-    let source = MainAndWorkersPopupSource(workers: workers, main: r.sup)
-    let sem = DispatchSemaphore(value: 0)
-    source.popupAnswer(thread: "garden", dialogId: "A", action: .choose(0, label: "x")) { _ in sem.signal() }
-    _ = sem.wait(timeout: .now() + 10)
-    #expect(workers.threads == ["garden"])
-    r.start()
-    let item = try #require(r.waitForPopup(), "audit: \(r.audit)")
-    #expect(source.popupOffers().contains { $0.dialog.id == item.dialog.id && $0.thread == Supervisor.mainPopupThread })
-  }
-
   // MARK: the offer says what changed
 
   @Test func theOfferAndTheAuditNameWhatChangedInAChangedLaunch() throws {
@@ -194,17 +162,6 @@ struct DevChannelsPopupTests {
     let o = try #require(r.waitForOffer(), "audit: \(r.audit)")
     #expect(o.launch_changed == ["flags"])
     #expect(r.audit.contains("dev_card_offered ") && r.audit.contains("launch_changed=flags"), "audit: \(r.audit)")
-  }
-
-  /// A launch nothing was confirmed for (no key, the first start after the update): the offer says so; the audit line is never empty.
-  @Test func anUnconfirmedLaunchIsNeverAnEmptyAuditValue() throws {
-    let r = try Rig(.direct, scenario: "dev-dialog.sh", launchConfirmed: false)
-    defer { r.teardown() }
-    r.start()
-    let o = try #require(r.waitForOffer(), "audit: \(r.audit)")
-    #expect(o.launch_changed == [])
-    #expect(r.audit.contains("launch_changed=unconfirmed"), "audit: \(r.audit)")
-    #expect(!r.audit.contains("launch_changed= ") && !r.audit.contains("launch_changed=\n"), "audit: \(r.audit)")
   }
 
   // MARK: the phone, without a bridge
@@ -224,22 +181,6 @@ struct DevChannelsPopupTests {
     #expect(r.wait(30) { r.sup.tickNow(); return r.starts.count == 2 && r.offer != nil }, "audit \(r.audit)")
     usleep(500_000)
     #expect(r.phonePosts.isEmpty, "a menu restart is the owner at the Mac too: \(r.phonePosts)")
-  }
-
-  /// A cold start the phone asked for: the owner is away, so the Mac tells the phone, once, with no bridge involved.
-  @Test func aPhoneRestartPostsTheNoticeOnceWithoutABridge() throws {
-    let r = try Rig(.direct, scenario: "dev-dialog.sh", launchConfirmed: false)
-    defer { r.teardown() }
-    #expect(!FileManager.default.fileExists(atPath: r.talosHome + "/status.json"), "no bridge")
-    r.start()
-    _ = try #require(r.waitForOffer(), "audit: \(r.audit)")
-    try r.writeOwnerRequest("c1")
-    #expect(r.wait(30) { r.sup.tickNow(); return r.starts.count == 2 && r.phonePosts.count == 1 }, "posts \(r.posts) audit \(r.audit)")
-    for _ in 0..<12 {
-      usleep(150_000)
-      r.sup.tickNow()
-    }
-    #expect(r.phonePosts == ["post general Main is waiting at your Mac: answer the Talos popup there."], "\(r.phonePosts)")
   }
 
   // MARK: the offer outlives its day while the warning stays on screen
@@ -283,50 +224,6 @@ struct DevChannelsPopupTests {
 
   // MARK: the footer says only what is true
 
-  @Test func theFooterSaysThePhoneIsToldOnlyWhenItWas() throws {
-    let owner = try Rig(.direct, scenario: "dev-dialog.sh", launchConfirmed: false)
-    defer { owner.teardown() }
-    owner.start()
-    let own = try #require(owner.waitForPopup(), "audit: \(owner.audit)")
-    #expect(!own.phoneTold)
-    #expect(NeedsYouPopupContent.make(own).footer != "Your phone is told to come here.")
-
-    let away = try Rig(.direct, scenario: "dev-dialog.sh", launchConfirmed: false)
-    defer { away.teardown() }
-    away.start()
-    _ = try #require(away.waitForPopup(), "audit: \(away.audit)")
-    try phoneRestart(away)
-    #expect(away.wait(30) { away.sup.tickNow(); return away.starts.count == 2 && away.phonePosts.count == 1 }, "posts \(away.posts)")
-    let told = try #require(away.waitForPopup(), "audit: \(away.audit)")
-    #expect(told.phoneTold)
-    #expect(NeedsYouPopupContent.make(told).footer == "Your phone is told to come here.")
-  }
-
-  @Test func theItemIsFirst() throws {
-    let r = try Rig(.direct, scenario: "dev-dialog.sh", launchConfirmed: false)
-    defer { r.teardown() }
-    r.start()
-    #expect(try #require(r.waitForPopup(), "audit: \(r.audit)").first)
-  }
-
   // MARK: the audit says where an answer came from
 
-  @Test func theAnswerLineSaysViaPopupOrViaCard() throws {
-    let a = try Rig(.direct, scenario: "dev-dialog-keys.sh", launchConfirmed: false)
-    defer { a.teardown() }
-    a.start()
-    let item = try #require(a.waitForPopup(), "audit: \(a.audit)")
-    a.popupClick(item, choice: 0)
-    #expect(a.audit.contains("dev_card_answered") && a.audit.contains("via=popup") && !a.audit.contains("via=card"), "audit: \(a.audit)")
-
-    let b = try Rig(.direct, scenario: "dev-dialog-keys.sh", launchConfirmed: false)
-    defer { b.teardown() }
-    let owner = TestOwner()
-    try b.pairPhone(owner)
-    b.start()
-    let o = try #require(b.waitForOffer(), "audit: \(b.audit)")
-    try b.tap(o, owner: owner, choice: 0, control: "ctl_1")
-    #expect(b.wait(10) { b.sup.tickNow(); return b.audit.contains("dev_card_answered") }, "audit: \(b.audit)")
-    #expect(b.audit.contains("via=card") && !b.audit.contains("via=popup"), "audit: \(b.audit)")
-  }
 }

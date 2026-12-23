@@ -115,6 +115,7 @@ export async function deliverAgentFrame(
 ): Promise<string> {
   const { message } = frame
   assertFrameFits(frame) // before the local history takes a message that could never be delivered
+  ctx.session?.noteReplySent(message.thread_id) // nothing of the live text follows the real message (#1720)
   const r = await sendRecorded(ctx, frame)
   if (r.state === 'acked' && r.seq !== undefined) ctx.store.setSeq(message.id, r.seq)
   // D39: only a post in the thread settles what the owner sent; a read or a status line does not. A voice follow-up settles nothing: its
@@ -269,6 +270,7 @@ export const reply: ToolRecord = {
       ]
       return ok(notes.length ? `${status}\n${notes.join('\n')}` : status)
     } catch (e) {
+      ctx.session?.noteReplyRefused(str(args.thread_id) ?? str(args.chat_id)) // the text that was being written will not become a message (#1720)
       return fail((e as Error).message)
     }
   },

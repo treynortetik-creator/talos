@@ -4,12 +4,13 @@
 
 import type { ThreadT } from '@talos-app/protocol'
 import { NYX_AGENTS_FEATURE } from '@talos-app/protocol'
-import { cleanup, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { MemoryScreen } from '../../src/features/memory/index.tsx'
 import { TalosClientError } from '../../src/lib/client.ts'
 import type { FakeClient } from '../../src/lib/fakeClient.ts'
+import { resetLinkShownForTests, setLinkGraceForTests } from '../../src/lib/linkShown.ts'
 import { setPlatform, webPlatform } from '../../src/lib/platform.ts'
 import type { NyxAgentRow, NyxReadClient, NyxReadResult } from '../../src/lib/v2Client.ts'
 import { renderWith, setup } from '../cards/helpers.tsx'
@@ -17,6 +18,8 @@ import { renderWith, setup } from '../cards/helpers.tsx'
 const SAVED = 'https://nyx.example.com/'
 const opened = vi.fn<(url: string) => boolean>()
 beforeEach(() => {
+  setLinkGraceForTests(0)
+  resetLinkShownForTests()
   opened.mockReset()
   opened.mockReturnValue(true)
   setPlatform({ ...webPlatform, openExternal: opened })
@@ -24,6 +27,8 @@ beforeEach(() => {
 afterEach(() => {
   cleanup()
   setPlatform(webPlatform)
+  setLinkGraceForTests(null)
+  resetLinkShownForTests()
 })
 
 const thread = (id: string, name: string): ThreadT => ({
@@ -95,39 +100,24 @@ describe('the rows a Mac reports', () => {
     expect((await box('shared')).disabled).toBe(true)
     expect((await box('shared')).checked).toBe(false)
   })
+})
 
-  it('shows an agent the Mac did not list as off, a pending one as checked and waiting, and a state it does not know as not available', async () => {
-    mount(
-      ok([
-        { id: 'main', state: 'pending', why: 'Configured, not checked.' },
-        { id: 'trip', state: 'from_the_future' },
-      ]),
-    )
-    await waitFor(() => expect(stateOf('main')).toBe('Waiting: Configured, not checked.'))
-    expect((await box('main')).checked).toBe(true)
-    expect(stateOf('trip')).toBe('Not available')
-    expect((await box('trip')).disabled).toBe(true)
-    expect(stateOf('shared')).toBe('Off')
-    expect((await box('shared')).checked).toBe(false)
-  })
+describe('why the list cannot be used now', () => {
+  const OLD = 'This needs a newer Talos on your Mac.'
+  const OFFLINE = 'Your Mac is offline. This comes back when it does.'
+  const intro = () => screen.getByTestId('nyx-agents-intro').textContent
+  const away = (c: FakeClient, online = false) =>
+    act(() => c.store.setState((s) => ({ presence: { ...s.presence, bridge_online: online } })))
 
-  it('a Mac that does not list nyx-agents/1: every box off and disabled, it says why, and nothing is asked', async () => {
-    const { nyx } = mount(ok([{ id: 'main', state: 'on' }]), false)
-    const list = screen.getByTestId('nyx-agents')
-    expect(within(list).getByText('This needs a newer Talos on your Mac.')).toBeTruthy()
-    for (const b of within(list).getAllByRole('checkbox') as HTMLInputElement[]) {
-      expect(b.disabled).toBe(true)
-      expect(b.checked).toBe(false)
-    }
-    expect(nyx.agents).not.toHaveBeenCalled()
-    expect(within(list).queryByRole('button', { name: 'Check again' })).toBeNull()
-  })
-
-  it('a Mac that is away says so, and no row claims to be on', async () => {
-    mount(new TalosClientError('mac_offline', 'away'))
-    await screen.findByText("Your Mac is offline, so Nyx can't be connected now.")
-    expect((await box('main')).checked).toBe(false)
-    expect(stateOf('main')).toBe('Off')
+  it.each([
+    ['did list', true],
+    ['did not list', false],
+  ])('an offline Mac that %s nyx-agents/1 is called offline, never too old', async (_why, listed) => {
+    const { c } = mount(ok([]), listed)
+    away(c)
+    expect(intro()).toBe(OFFLINE)
+    expect(screen.queryByText(OLD)).toBeNull()
+    expect((await box('main')).disabled).toBe(true)
   })
 })
 

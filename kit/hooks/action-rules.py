@@ -23,7 +23,8 @@ MATCHING
   command  Bash only: regex SEARCHED in the command text, anchored to command position by the starter rules
            (start of line, or after ; & | ( or a backquote) so a phrase quoted inside an echo, a log line or a
            commit message does not trip a rule. Both given = both must match. The text searched is the working
-           directory, a newline, then the command, so a rule can key on the folder too.
+           directory, a newline, then the command, so a rule can key on the folder too. A never or ask rule is also
+           searched in the command's plain forms (everyday_forms), so a rule names only the plain command.
   path     Write/Edit/MultiEdit/NotebookEdit: regex searched in the file path.
 
 ROLES (argv[1])
@@ -281,13 +282,189 @@ def load_rules():
 
 
 # --------------------------------------------------------------------------- matching
-def match(rule, tool, text, path):
+# The same reader is in apps/bridge/src/action-rule-asks.ts (everydayForms): change both. A test there compares the two.
+_START = re.compile(r"[;&|(\n`]")                      # a command may start after one of these, quoted or not, as in the rules
+_STARTS = ";&|(\n`"
+_BLANKS = re.compile(r"[ \t]*")
+_PLAIN = re.compile(r"[^ \t\n;&|()'\"`\\${}]+")
+_BEFORE = re.compile(r"(?:sudo|time|exec|(env))(?=[ \t])")
+_ASSIGN = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\+?=")
+_ENV_ASSIGN = re.compile(r"['\"]?[A-Za-z_][A-Za-z0-9_]*=")
+_RUNNER = re.compile(r"(?:npx|bunx|pnpm[ \t]+dlx)(?=[ \t])")
+_VERSION = re.compile(r"[A-Za-z][A-Za-z0-9_-]*(@[^ \t\n;&|()'\"`]*)")
+_TOOL = re.compile(r"(?:git|kubectl)(?=[ \t])")
+# the options whose value is the NEXT word; any other option is one word, so `git --no-pager stash push main` is no push
+_VALUE_OPTIONS = {
+    "runner": re.compile(r"(?:-p|--(?:package|registry|cache|prefix|userconfig|workspace))(?=[ \t])"),
+    "git": re.compile(r"(?:-[Cc]|--(?:git-dir|work-tree|namespace|super-prefix|config-env|attr-source))(?=[ \t])"),
+    "kubectl": re.compile(r"(?:-[nsv]|--(?:namespace|context|cluster|user|kubeconfig|server|token|as|as-group|as-uid|"
+                          r"certificate-authority|client-certificate|client-key|tls-server-name|request-timeout|cache-dir|"
+                          r"username|password|profile|profile-output|log-flush-frequency|vmodule))(?=[ \t])"),
+}
+_MAX_NEST = 6
+
+
+def join_lines(command):
+    """The command with its backslash line breaks joined, as the shell reads it. An escaped backslash joins nothing."""
+    return re.sub(r"\\([\s\S])", lambda m: "" if m.group(1) == "\n" else m.group(0), command)
+
+
+def _word_end(text, i, where, seen):
+    """Where the shell word at i ends (quotes, escapes, $(...), ${...} and backquotes included), or None: no word there, one that never
+    ends, or one another start already reads in the same state. That last check keeps the whole reading linear: two readings in
+    one state go on the same way, and only a few states exist, so no part of the text is read more than a few times."""
+    start, nest, n = i, "", len(text)                 # nest: what is open, outermost first: ' " ` ( { and $ for $'...'
+    while i < n:
+        c, top = text[i], nest[-1:]
+        if c == "\\" or c in _STARTS:
+            key = (i, where, nest)
+            if key in seen:
+                return None
+            seen.add(key)
+        push = ""
+        if top == "'":
+            if c == "'":
+                nest = nest[:-1]
+        elif c == "\\":
+            i += 1
+        elif top == "$":
+            if c == "'":
+                nest = nest[:-1]
+        elif c == "$" and text[i + 1:i + 2] in ("(", "{"):
+            push, i = text[i + 1], i + 1
+        elif c == "`":
+            if "`" in nest:
+                nest = nest[:nest.index("`")]
+            else:
+                push = c
+        elif c == '"':
+            if top == '"':
+                nest = nest[:-1]
+            else:
+                push = c
+        elif top == '"':
+            pass
+        elif c == "$" and text[i + 1:i + 2] == "'":
+            push, i = "$", i + 1
+        elif c == "'":
+            push = "" if nest.endswith('"{') else c
+        elif top == "(":
+            if c == "(":
+                push = c
+            elif c == ")":
+                nest = nest[:-1]
+        elif top == "{":
+            if c == "}":
+                nest = nest[:-1]
+        elif not top and c in " \t\n;&|()":
+            return i if i > start else None
+        if push:
+            if len(nest) >= _MAX_NEST:
+                return None
+            nest += push
+        i += 1
+        if i < n and not nest:
+            m = _PLAIN.match(text, i)
+            i = m.end() if m else i
+    return n if i == n and not nest and i > start else None
+
+
+def _options_end(text, i, where, seen):
+    """Past the options at i, or None when one of them cannot be read."""
+    while text[i:i + 1] == "-":
+        m = _VALUE_OPTIONS[where].match(text, i)
+        end = _word_end(text, _BLANKS.match(text, m.end()).end() if m else i, where, seen)
+        if end is None:
+            return None
+        i = _BLANKS.match(text, end).end()
+    return i
+
+
+def _extra_words(text, i, seen):
+    """The (from, to) parts to leave out of the command that starts at i, in order."""
+    first = i = _BLANKS.match(text, i).end()
+    cuts, extra, env = [], False, False
+    while True:
+        m = _BEFORE.match(text, i)
+        if m:
+            env = env or bool(m.group(1))
+            i = _BLANKS.match(text, m.end()).end()
+            continue
+        if not (_ENV_ASSIGN if env else _ASSIGN).match(text, i):
+            break
+        end = _word_end(text, i, "env" if env else "assign", seen)
+        if end is None:
+            return []
+        i, extra = _BLANKS.match(text, end).end(), True
+    m = _RUNNER.match(text, i)
+    if m:
+        i = _options_end(text, _BLANKS.match(text, m.end()).end(), "runner", seen)
+        if i is None:
+            return []
+        extra = True
+    if i >= len(text) or text[i] in _STARTS + ")":
+        return []                                     # no command after them: `A=b` on a line of its own
+    if extra:
+        cuts.append((first, i))
+    version = _VERSION.match(text, i) if m else None
+    if version:
+        cuts.append(version.span(1))
+    m = _TOOL.match(text, i)
+    if m:
+        at = _BLANKS.match(text, m.end()).end()
+        end = _options_end(text, at, m.group(0), seen)
+        if end is None:
+            return []
+        if end > at:
+            cuts.append((at, end))
+    return cuts
+
+
+def _without_extra_words(command):
+    """The command without the extra words, once per layer: parts that overlap (a command inside another one's value) go to a
+    text of their own, so each is read with the other left as written."""
+    seen, layers = set(), []
+    starts = [0] + [m.end() for m in _START.finditer(command)]
+    for at in starts:
+        cuts = _extra_words(command, at, seen)
+        if not cuts:
+            continue
+        layer = next((l for l in layers if l[-1][1] <= cuts[0][0]), None)
+        if layer is None:
+            layers.append(list(cuts))
+        else:
+            layer.extend(cuts)
+    out = []
+    for layer in layers:
+        parts, at = [], 0
+        for a, b in layer:
+            parts.append(command[at:a])
+            at = b
+        out.append("".join(parts) + command[at:])
+    return out
+
+
+def everyday_forms(command):
+    """The other texts a never or ask rule is searched in, besides the command as written: its backslash line breaks joined, and
+    the same without the words an everyday spelling adds to the plain command: VAR=value (after env too), npx, bunx or pnpm dlx
+    with their options and an @version, and the options between git or kubectl and the subcommand. The rules keep naming the plain
+    command only, and the command as written is always searched too, so this can only add a match. A speed bump, not a shell."""
+    joined = join_lines(command)
+    out = [] if joined == command else [joined] + _without_extra_words(command)
+    return out + _without_extra_words(joined)
+
+
+def match(rule, tool, text, path, forms=()):
+    """`forms`: the everyday_forms texts (the folder in front, as in `text`). An allow is matched only as written, so they never let a
+    call through."""
     t = rule.get("tool")
     if t and not re.fullmatch(t, tool):
         return False
     c = rule.get("command")
     if c:
-        if text is None or not re.search(c, text):
+        if text is None:
+            return False
+        if not re.search(c, text) and (rule.get("decision") == "allow" or not any(re.search(c, f) for f in forms)):
             return False
     p = rule.get("path")
     if p:
@@ -411,9 +588,10 @@ def check():
     if not tool or not isinstance(ti, dict):
         allow()
         return
-    text = None
+    text, forms = None, []
     if tool == "Bash":
-        text = str(data.get("cwd") or "") + "\n" + str(ti.get("command") or "")
+        folder, command = str(data.get("cwd") or "") + "\n", str(ti.get("command") or "")
+        text, forms = folder + command, [folder + f for f in everyday_forms(command)]
     path = str(ti.get("file_path") or ti.get("notebook_path") or ti.get("path") or "")
     # ONE pass in file order (yours first, then the starter set): a never denies at once; the first ask is remembered and the
     # scan goes on, so a later never still wins; an allow returns only when no ask has been seen before it; at the end a
@@ -428,7 +606,7 @@ def check():
     pending = None
     for r in rules:
         try:
-            if not match(r, tool, text, path):
+            if not match(r, tool, text, path, forms):
                 continue
         except re.error:
             continue                              # a bad regex in one rule must not disable the others

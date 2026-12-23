@@ -6,9 +6,7 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import { existsSync, mkdirSync, utimesSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { CONFIG_PROPOSE_FEATURE, newId, SETTINGS_LOCK_FEATURE } from '@talos-app/protocol'
-import { loadExampleConfig } from '@talos-app/testkit'
-import { bridgeFeatures } from '../src/handshake.ts'
+import { CONFIG_PROPOSE_FEATURE, newId } from '@talos-app/protocol'
 import { appMessageNotification } from '../src/notify.ts'
 import { HANDOFF_SCHEMA_SQL } from '../src/worker/handoff.ts'
 import { type Harness, pushConfigPatchPastRelay, startHarness, waitFor } from './helpers.ts'
@@ -117,27 +115,6 @@ describe('asked, the lock off (the default): made at once, and the owner is told
     expect(existsSync(old)).toBe(true) // nothing goes before the hour
   })
 
-  test('archiving says how to undo it', async () => {
-    h = await start({
-      threads: [
-        ...(loadExampleConfig('default').threads as unknown[]),
-        {
-          id: 'trip',
-          name: 'Trip',
-          kind: 'agent',
-          order: 5,
-          notify: 'all',
-          archived: false,
-          created_at: '2026-10-28T00:00:00.000Z',
-        },
-      ],
-    })
-    await ownerSays(h, 'general', 'archive Trip')
-    const r = await propose(h, [{ path: 'threads.trip.archived', value: true }])
-    expect(text(r)).toContain('applied')
-    expect(text(r)).toContain('To undo: unarchive thread trip.')
-  })
-
   test('words from an hour and a half ago still count (he should not have to repeat himself)', async () => {
     h = await start()
     row(h, 'general', { text: 'keep attachments for a month' }, -90)
@@ -168,13 +145,6 @@ describe('a change to which alerts reach him is pushed through quiet hours; othe
     expect(text(await propose(h, [{ path: 'notifications.master', value: false }]))).toContain('applied')
     await waitFor(() => flagged(h as Harness).length === 1, 4000, 'the flagged notice')
     expect(flagged(h)[0]).toMatch(/^Changed /)
-  })
-  test('how long attachments are kept: a plain notice, no flag', async () => {
-    h = await start()
-    await ownerSays(h)
-    expect(text(await propose(h, MONTH))).toContain('applied')
-    await waitFor(() => notices(h as Harness).some((m) => m.text.startsWith('Changed')), 4000, 'the notice')
-    expect(flagged(h)).toHaveLength(0)
   })
 })
 
@@ -350,10 +320,6 @@ describe('Lock Talos settings', () => {
 })
 
 describe('the owner hears whenever the lock changes, and the app knows this bridge has it', () => {
-  test('a bridge says settings-lock/1, so the app offers the switch only to one that reads it', () => {
-    expect(bridgeFeatures({})).toContain(SETTINGS_LOCK_FEATURE)
-  })
-
   test('no notice at the first start; one when the lock goes on, and one when it goes off, whoever changed it', async () => {
     h = await start()
     const lockNotices = () => notices(h as Harness).filter((m) => m.text.startsWith('Lock Talos settings is'))

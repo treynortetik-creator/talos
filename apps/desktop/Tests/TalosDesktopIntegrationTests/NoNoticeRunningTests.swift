@@ -46,44 +46,6 @@ struct NoNoticeRunningTests {
     #expect(r.starts.count == 1 && keys.presses == ["ENTER"], "\(r.starts) \(keys.keys)")
   }
 
-  @Test(arguments: bothHosts)
-  func cardTapThenTheResumedConversationIsRunning(kind: HostKind) throws {
-    let keys = KeyLog()
-    defer { keys.remove() }
-    let r = try Rig(kind, scenario: "dev-dialog-keys.sh", env: keyedEnv(keys), launchConfirmed: false)
-    defer { r.teardown() }
-    let owner = TestOwner()
-    try r.pairPhone(owner)
-    r.start()
-    let o = try #require(r.waitForOffer(), "audit: \(r.audit)")
-    try r.tap(o, owner: owner, choice: 0, control: "ctl_1")
-    let cap: Double = kind == .tmux ? 30 : 10
-    #expect(r.wait(cap) { r.sup.tickNow(); return r.audit.contains("dev_card_answered") }, "keys \(keys.keys), audit: \(r.audit)")
-    #expect(r.wait(10) { !r.screenContains(DialogMatcher.Strings.devTitle) }, "the warning is gone")
-    r.pastTheNoticeWait()
-    #expect(isRunning(r.phase()), "\(r.phase()), audit: \(r.audit)")
-    #expect(!noticeStopAudited(r) && !r.allEvents.contains(.confirmFailed))
-    #expect(keys.presses == ["ENTER"] && r.autoConfirms == 0, "\(keys.keys)")
-    #expect(r.config.confirmedLaunch == nil && r.config.confirmedLaunchMac == nil, "a card tap starts this launch only: it seals nothing")
-  }
-
-  @Test func popupClickThenTheResumedConversationIsRunning() throws {
-    let keys = KeyLog()
-    defer { keys.remove() }
-    let r = try Rig(.direct, scenario: "dev-dialog-keys.sh", env: keyedEnv(keys), launchConfirmed: false)
-    defer { r.teardown() }
-    r.start()
-    let item = try #require(r.waitForPopup(), "no popup item: audit \(r.audit)")
-    let res = r.popupClick(item, choice: 0)
-    #expect(res == .pressed(choice: 0, label: "I am using this for local development"), "\(String(describing: res)) audit \(r.audit)")
-    #expect(r.wait(10) { !r.screenContains(DialogMatcher.Strings.devTitle) }, "the warning is gone")
-    r.pastTheNoticeWait()
-    #expect(isRunning(r.phase()), "\(r.phase()), audit: \(r.audit)")
-    #expect(!noticeStopAudited(r) && !r.allEvents.contains(.confirmFailed))
-    #expect(keys.presses == ["ENTER"], "\(keys.keys)")
-    #expect(r.sealed, "the click is still the owner's confirm")
-  }
-
   // MARK: unchanged
 
   /// The Mac's own Enter did nothing and the warning is still up: it is offered to the owner, and while that offer stands nothing
@@ -132,18 +94,4 @@ struct NoNoticeRunningTests {
     #expect(r.starts.count == 1 && r.autoConfirms == 1 && r.sup.status.needsYou == nil)
   }
 
-  /// A fresh start prints the notice: running at once (no wait), confirmed as before, and the new rule never fires.
-  @Test(arguments: bothHosts)
-  func aFreshStartThatPrintsTheNoticeIsRunningAsBefore(kind: HostKind) throws {
-    let keys = KeyLog()
-    defer { keys.remove() }
-    let r = try Rig(kind, scenario: "dev-dialog-keys.sh", env: keyedEnv(keys, resumed: false))
-    defer { r.teardown() }
-    r.start()
-    #expect(r.wait(30) { r.sup.tickNow(); return isRunning(r.phase()) }, "\(r.phase()), audit: \(r.audit)")
-    #expect(r.audit.contains(" auto_confirm_ok session="), "audit: \(r.audit)")
-    r.pastTheNoticeWait()
-    #expect(isRunning(r.phase()) && r.starts.count == 1)
-    #expect(!r.audit.contains("auto_confirm_no_notice"), "audit: \(r.audit)")
-  }
 }

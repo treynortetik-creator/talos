@@ -1,16 +1,16 @@
-// Review finding #20: one snoozeUntil with one timezone rule, and Home re-snooze sends a time.
+// Review finding #20: one timezone rule, and Home re-snooze sends a time.
 import { act, fireEvent, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { HomeScreen } from '../../src/features/home/HomeScreen.tsx'
-import { snoozeUntil } from '../../src/features/inbox/logic.ts'
+import { snoozeChoices } from '../../src/features/inbox/snoozeTimes.ts'
 import { ItemSheet } from '../../src/features/threads/ItemSheet.tsx'
 import { makeItem, renderWith, setup } from '../cards/helpers.tsx'
 
 afterEach(() => vi.useRealTimers())
 
 describe('snooze', () => {
-  it('the item sheet snoozes with the shared rule: the agent timezone, not the phone clock', async () => {
+  it("the item sheet's times are in the agent timezone, not the phone clock's", async () => {
     const item = makeItem()
     const client = setup({ inbox: [item] })
     client.store.setState((s) =>
@@ -20,9 +20,13 @@ describe('snooze', () => {
     const before = Date.now()
     renderWith(<ItemSheet item={item} onClose={() => {}} />, client)
     await userEvent.click(screen.getByRole('button', { name: 'Snooze' }))
+    await userEvent.click(screen.getByRole('button', { name: /^Tomorrow morning/ }))
     const patch = spy.mock.calls[0]?.[1]
     const after = Date.now()
-    const expected = [before, after].map((t) => snoozeUntil(new Date(t), 'Pacific/Auckland', null).toISOString())
+    const expected = [before, after]
+      .flatMap((t) => snoozeChoices(t, 'Pacific/Auckland'))
+      .filter((c) => c.label === 'Tomorrow morning')
+      .map((c) => new Date(c.until).toISOString())
     expect(expected).toContain(patch?.snoozeUntil)
   })
 
@@ -40,6 +44,7 @@ describe('snooze', () => {
     })
     const menu = screen.getByRole('dialog', { name: /Actions for Later thing/ })
     fireEvent.click(within(menu).getByRole('button', { name: 'Snooze' }))
+    fireEvent.click(within(menu).getByRole('button', { name: /^In an hour/ }))
     expect(spy).toHaveBeenCalled()
     expect(spy.mock.calls[0]?.[1]).toMatchObject({ state: 'snoozed', snoozeUntil: expect.any(String) })
   })

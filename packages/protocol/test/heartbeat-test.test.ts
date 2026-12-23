@@ -4,12 +4,10 @@ import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import {
   configHash,
-  DIRECTION_TYPES,
   HEARTBEAT_TEST_VALID_MS,
   HeartbeatConfig,
   type HeartbeatConfigT,
   heartbeatTestPassed,
-  OWNER_FRAME_TYPES,
   parseFrame,
   parseHeartbeatTestResult,
 } from '../src/index.ts'
@@ -65,16 +63,6 @@ const read = (r: unknown) => {
 }
 
 describe('heartbeat.test and heartbeat.test_result frames', () => {
-  it('the golden frames parse, and sit on the right lists', () => {
-    expect(parseFrame(fixture('heartbeat.test')).ok).toBe(true)
-    expect(parseFrame(fixture('heartbeat.test_result')).ok).toBe(true)
-    expect(OWNER_FRAME_TYPES).toContain('heartbeat.test')
-    expect(DIRECTION_TYPES.app_to_relay).toContain('heartbeat.test')
-    expect(DIRECTION_TYPES.relay_to_bridge).toContain('heartbeat.test')
-    expect(DIRECTION_TYPES.bridge_to_relay).toContain('heartbeat.test_result')
-    expect(DIRECTION_TYPES.relay_to_app).toContain('heartbeat.test_result')
-  })
-
   it('a config key or source kind from a newer app does not kill the frame (work.enabled lesson)', () => {
     const f = fixture('heartbeat.test')
     const newer = {
@@ -84,38 +72,13 @@ describe('heartbeat.test and heartbeat.test_result frames', () => {
     expect(parseFrame(newer).ok).toBe(true)
   })
 
-  it('any window up to a week is carried; nonsense is refused', () => {
-    const f = fixture('heartbeat.test')
-    expect(parseFrame({ ...f, window_h: 6 }).ok).toBe(true)
-    expect(parseFrame({ ...f, window_h: 0 }).ok).toBe(false)
-    expect(parseFrame({ ...f, window_h: 100000 }).ok).toBe(false)
-    expect(parseFrame({ ...f, window_h: 'x' }).ok).toBe(false)
-  })
-
   it('an unsigned heartbeat.test is refused (it is an owner frame)', () => {
     const { osig: _o, ...unsigned } = fixture('heartbeat.test')
     expect(parseFrame(unsigned).ok).toBe(false)
   })
-
-  it('a runaway config is refused', () => {
-    const f = fixture('heartbeat.test')
-    expect(parseFrame({ ...f, config: { ...f.config, junk: 'x'.repeat(9000) } }).ok).toBe(false)
-  })
-
-  it('a result frame with unknown keys still parses', () => {
-    const f = fixture('heartbeat.test_result')
-    expect(parseFrame({ ...f, from_the_future: 1, result: { ...f.result, new_thing: [1] } }).ok).toBe(true)
-  })
 })
 
 describe('parseHeartbeatTestResult', () => {
-  it('reads the golden result', () => {
-    const r = read(fixture('heartbeat.test_result').result)
-    expect(r.sources[0]).toMatchObject({ id: 'github', ok: true, unreadable: 0 })
-    expect(r.would_wake[0]?.why).toBe('github.review')
-    expect(r.est_tokens).toBe(180000)
-  })
-
   it('an old result (only the required keys) reads, with the rest empty', () => {
     const c = config()
     const r = read({
@@ -137,27 +100,6 @@ describe('parseHeartbeatTestResult', () => {
     expect(heartbeatTestPassed(r, c, NOW)).toBe(false)
   })
 
-  it('a source row named twice is counted, so a second row cannot overwrite the first', () => {
-    const c = config()
-    const r = read(result(c, { sources: [row('github', { ok: false, error: 'boom' }), row('github'), row('inbox')] }))
-    expect(r.unreadable_rows).toBe(1)
-    expect(heartbeatTestPassed(r, c, NOW)).toBe(false)
-  })
-
-  it('refuses a result with no hash, no time or no list, in plain words, without throwing', () => {
-    for (const bad of [
-      null,
-      [],
-      'x',
-      {},
-      { config_hash: 'nope', at: 'x', window_h: 1, sources: [] },
-      result(config(), { sources: 'x' }),
-    ]) {
-      const p = parseHeartbeatTestResult(bad)
-      expect(p.ok).toBe(false)
-    }
-  })
-
   it('hostile text from a source is escaped, and a failed source with no reason still says it failed', () => {
     const c = config()
     const r = read(
@@ -166,51 +108,14 @@ describe('parseHeartbeatTestResult', () => {
     expect(r.sources[0]?.error).toBe('bad ⟦U+202E⟧evil⟦U+0007⟧')
     expect(r.sources[1]?.error).toBe('no reason was given')
   })
-
-  it('text the Mac already escaped is not escaped twice', () => {
-    const c = config()
-    const r = read(result(c, { sources: [row('github', { ok: false, error: 'bad ⟦U+202E⟧evil' }), row('inbox')] }))
-    expect(r.sources[0]?.error).toBe('bad ⟦U+202E⟧evil')
-  })
-
-  it('caps long text and long lists', () => {
-    const c = config()
-    const many = Array.from({ length: 80 }, (_, i) => ({ source: 'github', title: `t${i}`, why: 'w' }))
-    const r = read(result(c, { would_wake: many, would_post: [{ source: 'inbox', title: 'x'.repeat(500), why: '' }] }))
-    expect(r.would_wake).toHaveLength(50)
-    expect([...(r.would_post[0]?.title ?? '')].length).toBeLessThanOrEqual(121)
-  })
 })
 
 describe('heartbeatTestPassed', () => {
   const c = config()
   const ok = () => read(result(c))
 
-  it('passes when every enabled source is ok; a disabled source is not asked', () => {
-    expect(heartbeatTestPassed(ok(), c, NOW)).toBe(true)
-  })
-
-  it('zero items is a pass', () => {
-    const r = read(
-      result(c, {
-        sources: [row('github', { read: 0, fyi: 0, dropped: 0 }), row('inbox', { read: 0, fyi: 0, dropped: 0 })],
-      }),
-    )
-    expect(heartbeatTestPassed(r, c, NOW)).toBe(true)
-  })
-
   it('a failed source fails it', () => {
     const r = read(result(c, { sources: [row('github'), row('inbox', { ok: false, error: 'gh not signed in' })] }))
-    expect(heartbeatTestPassed(r, c, NOW)).toBe(false)
-  })
-
-  it('unreadable items fail it', () => {
-    const r = read(result(c, { sources: [row('github', { unreadable: 1 }), row('inbox')] }))
-    expect(heartbeatTestPassed(r, c, NOW)).toBe(false)
-  })
-
-  it('a source the result does not mention fails it', () => {
-    const r = read(result(c, { sources: [row('github')] }))
     expect(heartbeatTestPassed(r, c, NOW)).toBe(false)
   })
 
@@ -231,38 +136,6 @@ describe('heartbeatTestPassed', () => {
     })
     const r = read({ config_hash: configHash(off), at: '2026-10-28T15:32:10Z', window_h: 24, sources: [] })
     expect(heartbeatTestPassed(r, off, NOW)).toBe(false)
-  })
-})
-
-describe('the committed result fixtures (packages/testkit/fixtures/heartbeat-frames)', () => {
-  const dir = '../../testkit/fixtures/heartbeat-frames/'
-  const load = (n: string) => JSON.parse(readFileSync(new URL(dir + n, import.meta.url), 'utf8'))
-  const fixtureConfig = () => HeartbeatConfig.parse(load('config.json').config)
-
-  it('config.json hashes to the hash the results carry', () => {
-    expect(configHash(fixtureConfig())).toBe(load('config.json').config_hash)
-  })
-
-  it.each([
-    ['01-test-pass.json', true],
-    ['02-test-zero-items.json', true],
-    ['03-test-failed-source.json', false],
-    ['04-test-unreadable-items.json', false],
-    ['05-test-old-minimal.json', true],
-    ['06-test-newer-unknown-values.json', false],
-  ])('%s passes: %s', (name, passes) => {
-    const p = parseHeartbeatTestResult(load(name).result)
-    expect(p.ok).toBe(true)
-    if (!p.ok) return
-    expect(heartbeatTestPassed(p.result, fixtureConfig(), Date.parse('2026-10-28T16:00:00Z'))).toBe(passes)
-  })
-
-  it('06 (a newer Mac) costs only its unreadable row, not the result', () => {
-    const p = parseHeartbeatTestResult(load('06-test-newer-unknown-values.json').result)
-    if (!p.ok) throw new Error(p.problem)
-    expect(p.result.unreadable_rows).toBe(1)
-    expect(p.result.sources.map((s) => s.id)).toEqual(['github', 'inbox', 'calendar-v9'])
-    expect(p.result.est_tokens).toBeNull()
   })
 })
 

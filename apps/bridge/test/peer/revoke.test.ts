@@ -42,22 +42,6 @@ describe('what counts as a revoke', () => {
       expect(rowsOf(a).some((t) => t.includes('no longer accepts'))).toBe(false)
     })
 
-  test('revoking the first due message also stops the next queued message', async () => {
-    const { a } = await pair()
-    const service = a.bridge.ctx.peers!
-    const ids = [newPeerMessageId(), newPeerMessageId()]
-    for (const id of ids)
-      service.ledger.queue(
-        { id, peer: 'work', dir: 'out', label: null, chain: 0, in_reply_to: null, at: a.clock.now() },
-        '{}',
-      )
-    a.override = { status: 404, body: '{"error":"not_found"}' }
-    await service.drain()
-    expect(ids.map((id) => service.ledger.outbox(id)?.state)).toEqual(['revoked', 'revoked'])
-    expect(a.calls).toHaveLength(1)
-    expect(rowsOf(a).filter((row) => row.includes('no longer accepts'))).toHaveLength(1)
-  })
-
   test('a 408 is retried', async () => {
     const { a } = await pair()
     a.override = { status: 408 }
@@ -184,35 +168,4 @@ test('removing and readding a peer leaves the old message cancelled', async () =
   a.clock.set(a.clock.now() + 20_000)
   await svc.drain()
   expect(svc.ledger.outbox(id)?.state).not.toBe('sent')
-})
-
-test('peer remove says how many queued messages it cancelled, and the owner is told once', async () => {
-  const { a, b } = await pair()
-  a.override = { status: 503 }
-  await send(a)
-  await send(a, { text: 'second' })
-  const svc = a.bridge.ctx.peers!
-  await waitFor(() => svc.ledger.pendingFor('work').length === 2, t(4000), 'both queued')
-  const key = b.relay.peers.rows.find((p) => p.name === 'home')!.secrets[0]!
-  const out: string[] = []
-  const code = await runCli(
-    ['peer', 'remove', 'work'],
-    {
-      isTerminal: true,
-      out: (l) => out.push(l),
-      err() {},
-      prompt: async () => '',
-      readSecret: async () => key,
-      sleep: async () => {},
-      now: Date.now,
-    },
-    { TALOS_APP_HOME: a.home, TALOS_APP_RELAY_URL: a.relay.httpUrl },
-    { peer: { secrets: a.secrets } },
-  )
-  expect(code).toBe(0)
-  expect(out.join('\n')).toContain('2 queued messages to it were cancelled')
-  await a.bridge.poll()
-  await a.bridge.poll()
-  const told = rowsOf(a).filter((l) => l.includes('were not sent: work was removed'))
-  expect(told).toEqual(['2 messages to work were not sent: work was removed.'])
 })

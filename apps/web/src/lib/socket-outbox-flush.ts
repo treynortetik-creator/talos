@@ -1,20 +1,19 @@
-// The flush: every queued frame goes out in order.
+// The flush: every queued frame goes out in order. One pass runs at a time and is the only thing that writes a queued
+// frame, and it reads the queue as it is at each step: a new message, a tap on Retry and a reconnect all only ask for a pass.
 
 import { overFrameLimit } from './socket-constants.ts'
 import type { SocketCtx } from './socket-ctx.ts'
-
-type LiveSends = Map<string, (sent: boolean) => void>
+import type { NewSend } from './socket-types.ts'
 
 export function createOutboxFlush(c: SocketCtx) {
-  const { meta, store, flushRetryMs, writtenOn } = c
+  const { meta, newSends, store, flushRetryMs, writtenOn } = c
 
-  // Each pass takes the callers whose newly saved entries are in its snapshot.
-  let liveSends: LiveSends = new Map()
   let mergedConnection = 0
 
-  function flushNewEntry(clientMsgId: string): Promise<boolean> {
+  /** Asks for a pass. Settles when the message is written, when its first write fails, or when no pass is left to take it. */
+  function flushNewSend(send: NewSend): Promise<void> {
     return new Promise((resolve) => {
-      liveSends.set(clientMsgId, resolve)
+      send.answer = resolve
       void flushOutbox()
     })
   }
@@ -29,18 +28,23 @@ export function createOutboxFlush(c: SocketCtx) {
     }, flushRetryMs)
   }
 
-  /** Sends every queued frame. False when the session ended meanwhile. */
-  async function sendQueued(began: number, callers: LiveSends): Promise<boolean> {
-    for (const e of c.outbox.slice().sort((a, b) => a.order - b.order)) {
-      if (!c.canSend()) break
-      if (liveSends.has(e.clientMsgId)) continue // saved during the shared read: the next pass has its caller
-      if (meta.getState().failed[e.clientMsgId]) continue // waits for the owner's tap
+  /** Sends every queued frame, for as long as `live` holds: the session and the socket are the ones the pass began on. */
+  async function sendQueued(began: number, live: () => boolean) {
+    const seen = new Set<string>()
+    while (live()) {
+      const e = c.outbox.find((x) => !seen.has(x.clientMsgId)) // the queue is kept in order
+      if (!e) return
+      seen.add(e.clientMsgId)
+      if (meta.getState().failed[e.clientMsgId]) {
+        c.tellThreadGone(e) // it failed while its thread was there, and the thread was deleted since
+        continue // waits for the owner's tap
+      }
       if (writtenOn.get(e.clientMsgId) === c.connection) continue // already on this connection, waiting for its ack
       // One pressed earlier is still being saved: this one and those after it wait for it. Its own send flushes them; the
       // timer covers a save that fails with nothing else left to do so.
       if ([...c.unsaved].some((u) => u.order < e.order)) {
         scheduleFlushRetry()
-        break
+        return
       }
       // A frame the relay would drop the connection over (1009) is never sent: an old build could have stored one, and it
       // would otherwise reconnect-and-resend in a loop that blocks every message behind it.
@@ -54,19 +58,22 @@ export function createOutboxFlush(c: SocketCtx) {
         c.holdAsAmbiguous(e)
         continue
       }
+      const send = newSends.get(e.clientMsgId)
       try {
-        const sent = await c.sendEntry(e.clientMsgId, began)
-        callers.get(e.clientMsgId)?.(sent)
+        if (!(await c.sendEntry(e.clientMsgId, began, live)) || !send) continue
+        send.written = true
       } catch (err) {
-        if (c.epoch !== began) return false
+        if (!live()) return // not a failure of the message: the pass for the next socket sends it
         // A new send gets one automatic retry. A failed replay waits for the owner's tap.
-        if (callers.has(e.clientMsgId)) scheduleFlushRetry()
-        else c.sendFailed(e, err)
-        continue
+        if (!send || send.retried) {
+          c.sendFailed(e, err)
+          continue
+        }
+        send.retried = true
+        scheduleFlushRetry()
       }
-      if (c.epoch !== began) return false
+      send.answer?.()
     }
-    return true
   }
 
   async function flushOutbox() {
@@ -74,13 +81,12 @@ export function createOutboxFlush(c: SocketCtx) {
       c.flushAgain = true
       return
     }
-    const callers = liveSends
-    liveSends = new Map()
     c.flushing = true
     const began = c.epoch
     try {
       if (!c.canSend() || !store.getState().devicePinned) return
       const connection = c.connection
+      const live = () => c.epoch === began && c.connection === connection && c.canSend()
       if (mergedConnection !== connection) {
         try {
           await c.mergeSharedOutbox()
@@ -89,23 +95,21 @@ export function createOutboxFlush(c: SocketCtx) {
           // A failed read must not strand the local queue or wait for another reconnect.
           if (c.epoch === began) scheduleFlushRetry()
         }
-        if (c.epoch !== began || c.connection !== connection || !c.canSend() || !store.getState().devicePinned) return
+        if (!live() || !store.getState().devicePinned) return
       }
-      if (!(await sendQueued(began, callers))) return
-      c.refreshQueued()
+      await sendQueued(began, live)
+      if (c.epoch === began) c.refreshQueued()
     } finally {
-      // A skipped entry or a closed socket leaves the message queued. Sent callers have already settled.
-      for (const resolve of callers.values()) resolve(false)
       c.flushing = false
       // A flush asked for while this one ran is for the connection that is current now, even if this one began before a
       // close and a start: it must not be dropped with the old epoch.
       if (c.flushAgain) {
         c.flushAgain = false
         void flushOutbox()
-      }
+      } else for (const send of newSends.values()) send.answer?.() // a skipped entry or a closed socket: it stays queued
     }
   }
 
   c.flushOutbox = flushOutbox
-  c.flushNewEntry = flushNewEntry
+  c.flushNewSend = flushNewSend
 }

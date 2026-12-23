@@ -8,6 +8,7 @@ import { useHost } from '../../lib/hostWords.ts'
 import { useAwaitingOwner } from '../cards/useAwaitingOwner.ts'
 import { useRelayNow } from '../cards/util.ts'
 import { useSessionController } from '../session/store.ts'
+import { useAgentName } from '../threads/useThreads.ts'
 import { useThreadSessionView, useWorkersStatus } from './store.ts'
 import { type SessionWords, sessionWords } from './words.ts'
 
@@ -32,6 +33,7 @@ export function useSessionWords(threadId: string): SessionWords | null {
   const threadState = useStore(ctl.store, (s) => s.threadStates[threadId])
   const now = useRelayNow()
   const host = useHost()
+  const agent = useAgentName()
   if (!view.dedicated || !status) return null
   return sessionWords({
     item: view.worker,
@@ -44,6 +46,7 @@ export function useSessionWords(threadId: string): SessionWords | null {
     aboutResetsAt: soonestReset(threadState, now),
     pendingCard,
     host,
+    agent,
   })
 }
 

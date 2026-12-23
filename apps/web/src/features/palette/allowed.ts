@@ -1,5 +1,5 @@
 // Where the palette may open: decided by the POINTER only. A computer with a mouse or trackpad gets it, from the explicit Cmd/Ctrl+K
-// (or +J) chord, at any window width (a narrow window uses the palette's full-window style). A phone in either orientation, and a
+// chord, at any window width (a narrow window uses the palette's full-window style). A phone in either orientation, and a
 // touch screen with only a keyboard (an iPad or iPhone with a hardware keyboard), never does: no way to see or aim at it. Everything
 // the palette lists is in the phone's menu and its bottom bar.
 import { type PaletteMode, usePalette } from './store.ts'

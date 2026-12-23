@@ -181,3 +181,19 @@ export const MAIN_ERROR_LINE = {
       ? `${MAIN_AGENT} stopped: its last request failed. Open its terminal to check on it.`
       : `${MAIN_AGENT} stopped: its last request failed (${what}). Open its terminal to check on it.`,
 } as const
+
+/**
+ * The same lines for a Main that runs on the SDK: on a Mac it has no terminal to open, so none of them names one. A conversation Claude
+ * cannot take (too big, or an image it cannot read) can fail again on every message, so its way out is /clear, typed in the message box.
+ */
+const NEW_CONVERSATION = 'Type /clear here to start a new conversation.'
+export const MAIN_SDK_ERROR_LINE = {
+  usage: MAIN_ERROR_LINE.usage,
+  refusal: `${MAIN_AGENT} stopped: Claude's safety filter refused its last reply. Asking again will usually stop the same way. Send a different message here to carry on.`,
+  too_big: `${MAIN_AGENT} stopped: the conversation or a file in it is too big for Claude to take. ${NEW_CONVERSATION}`,
+  image: `${MAIN_AGENT} stopped: it could not read an image in the conversation. ${NEW_CONVERSATION}`,
+  servers: `${MAIN_AGENT} stopped: Claude's servers had a problem. That is usually temporary. Send it a message here to carry on.`,
+  rate: MAIN_ERROR_LINE.rate,
+  other: (what: string) =>
+    `${MAIN_AGENT} stopped: its last request failed${what === 'unknown' ? '' : ` (${what})`}. Send it a message here to try again.`,
+} as const

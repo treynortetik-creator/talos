@@ -4,9 +4,12 @@ import { type PointerEvent, useRef, useState } from 'react'
 import { useTalos, useTalosClient } from '../../lib/client.ts'
 import { shortAge } from '../../lib/format.ts'
 import { cn } from '../../ui/cn.ts'
+import { IconClock } from '../../ui/icons.tsx'
+import { Button, Sheet, SheetContent, SheetTitle } from '../../ui/index.ts'
 import { useNow } from '../cards/util.ts'
 import type { EventRowProps } from '../contracts.ts'
-import { snoozeUntil } from './logic.ts'
+import { SnoozeUntil } from './SnoozeUntil.tsx'
+import { untilWords } from './snoozeTimes.ts'
 import { SourceAvatar } from './sourceIcon.tsx'
 import { offerUndo } from './undo.tsx'
 
@@ -17,27 +20,25 @@ export function sourceLabel(item: InboxItemT): string {
   return item.source.replace(/_/g, ' ')
 }
 
-/** A swipe to Done or Snooze offers Undo wherever the row sits (the inbox or a thread). */
+/** A swipe to Done, or to Snooze and a choice of when, offers Undo wherever the row sits (the inbox or a thread). */
 export function EventRow({ item, onOpen }: EventRowProps) {
   const client = useTalosClient()
   const tz = useTalos((s) => s.config?.timezone ?? 'UTC')
-  const quiet = useTalos((s) => s.config?.quiet_window ?? null)
   const now = useNow(60_000)
   // Keep the distance with its press so pointerup sees the last move even before React renders it.
   const drag = useRef<{ x: number; y: number; id: number; dx: number } | null>(null)
   const moved = useRef(false)
   const [dx, setDx] = useState(0)
+  const [choosing, setChoosing] = useState(false)
 
   const done = () => {
     void client.updateInbox(item.id, { state: 'done' })
     offerUndo(item, 'done')
   }
-  const snooze = () => {
-    void client.updateInbox(item.id, {
-      state: 'snoozed',
-      snoozeUntil: snoozeUntil(new Date(), tz, quiet).toISOString(),
-    })
-    offerUndo(item, 'snoozed')
+  const snooze = (until: number) => {
+    setChoosing(false)
+    void client.updateInbox(item.id, { state: 'snoozed', snoozeUntil: new Date(until).toISOString() })
+    offerUndo(item, 'snoozed', untilWords(until, Date.now(), tz))
   }
 
   const down = (e: PointerEvent) => {
@@ -66,7 +67,7 @@ export function EventRow({ item, onOpen }: EventRowProps) {
     if (!s || s.id !== e.pointerId) return
     cancel(e)
     if (s.dx >= SWIPE_PX) done()
-    else if (s.dx <= -SWIPE_PX) snooze()
+    else if (s.dx <= -SWIPE_PX) setChoosing(true)
   }
 
   const agentSummary = item.agent_summary
@@ -74,7 +75,10 @@ export function EventRow({ item, onOpen }: EventRowProps) {
     <li className="relative overflow-hidden border-b border-line" data-event-id={item.id}>
       <div aria-hidden className="absolute inset-0 flex items-center justify-between px-4 text-sm font-medium">
         <span className="text-ok">✓ Done</span>
-        <span className="text-info">Snooze ⏰</span>
+        <span className="flex items-center gap-1 text-accent-text">
+          Snooze
+          <IconClock width={16} height={16} />
+        </span>
       </div>
       <button
         type="button"
@@ -116,6 +120,16 @@ export function EventRow({ item, onOpen }: EventRowProps) {
         </span>
         <span className="shrink-0 font-mono text-xs tabular-nums text-text-2">{shortAge(item.ts, now)}</span>
       </button>
+      {/* one finished elsewhere meanwhile has nothing left to snooze */}
+      <Sheet open={choosing && item.state !== 'done'} onOpenChange={setChoosing}>
+        <SheetContent aria-describedby={undefined} className="space-y-1">
+          <SheetTitle className="truncate text-sm text-text-2">{item.title}</SheetTitle>
+          <SnoozeUntil inbox opened onPick={snooze} />
+          <Button variant="ghost" className="w-full" onClick={() => setChoosing(false)}>
+            Close
+          </Button>
+        </SheetContent>
+      </Sheet>
     </li>
   )
 }

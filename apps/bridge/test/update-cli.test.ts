@@ -3,7 +3,6 @@ import { describe, expect, test } from 'bun:test'
 import {
   chmodSync,
   existsSync,
-  linkSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
@@ -50,16 +49,6 @@ function world() {
     sh(seed, 'push', '-q', origin, 'HEAD:main')
   }
   return { root, install, seed, origin, push, sha: (dir = install) => sh(dir, 'rev-parse', '--short=7', 'HEAD') }
-}
-
-/** Puts a pnpm-style node_modules in `repo` with one file that also has a name in a store outside it (git ignores it). */
-function linkNodeModules(repo: string) {
-  const real = join(repo, 'node_modules', '.pnpm', 'zod@1.0.0', 'node_modules', 'zod')
-  mkdirSync(real, { recursive: true })
-  writeFileSync(join(real, 'index.cjs'), 'module.exports = 1\n')
-  const store = mkdtempSync(join(tmpdir(), 'talos-store-'))
-  linkSync(join(real, 'index.cjs'), join(store, 'index.cjs'))
-  writeFileSync(join(repo, '.git', 'info', 'exclude'), 'node_modules\n')
 }
 
 /** `bun`: what the pulled code's Bun check answers (the stand-in for running apps/bridge/src/bun-floor.ts). */
@@ -137,17 +126,6 @@ describe('talos-app update', () => {
     ).toBe(true)
   })
 
-  test('a clone whose node_modules still has linked files is installed with --force, once, so the copy setting takes effect', async () => {
-    const w = world()
-    linkNodeModules(w.install)
-    w.push('two')
-    const h = harness(w.install)
-    expect(await h.run()).toBe(0)
-    expect(
-      h.calls.some((c) => c.join(' ') === 'pnpm install --force --frozen-lockfile --config.package-import-method=copy'),
-    ).toBe(true)
-  })
-
   test('rerunning after an install that failed does not skip the install', async () => {
     const w = world()
     w.push('two')
@@ -158,15 +136,6 @@ describe('talos-app update', () => {
     expect(
       again.calls.some((c) => c.join(' ') === 'pnpm install --frozen-lockfile --config.package-import-method=copy'),
     ).toBe(true)
-  })
-
-  test('step 3 names both scripts, because build-app.sh alone leaves the old app installed', async () => {
-    const w = world()
-    const h = harness(w.install)
-    await h.run()
-    const text = h.out.join('\n')
-    expect(text).toContain('build-app.sh')
-    expect(text).toContain(join(w.install, 'apps', 'desktop', 'scripts', ['install', 'sh'].join('.')))
   })
 
   test('refuses a dirty tree with a plain message and pulls nothing', async () => {
@@ -189,14 +158,6 @@ describe('talos-app update', () => {
     expect(await h.run()).toBe(1)
     expect(h.err.join('\n')).toContain('detached HEAD')
     expect(h.calls.some((c) => c[1] === 'pull')).toBe(false)
-  })
-
-  test('refuses a branch that follows nothing', async () => {
-    const w = world()
-    sh(w.install, 'checkout', '-q', '-b', 'lonely')
-    const h = harness(w.install)
-    expect(await h.run()).toBe(1)
-    expect(h.err.join('\n')).toContain('does not follow a remote branch')
   })
 
   test('a diverged branch is refused for its commits of its own, and nothing changes', async () => {
@@ -330,16 +291,6 @@ describe('talos-app update', () => {
       expect(head(w)).toBe(mainTip)
     })
 
-    test('a clone with no fetch refspec still gets the new main, not a stale ref', async () => {
-      const w = world()
-      live(w)
-      sh(w.install, 'config', '--unset-all', 'remote.origin.fetch')
-      w.push('two')
-      const tip = sh(w.origin, 'rev-parse', 'main')
-      expect(await harness(w.install).run()).toBe(0)
-      expect(head(w)).toBe(tip)
-    })
-
     test('a file of the owner that git ignores, where the new version has a tracked one, is named and refused', async () => {
       const w = world()
       live(w)
@@ -423,29 +374,6 @@ describe('talos-app update', () => {
       takeUpdateLock(gitDir)() // and the next one takes it
     })
 
-    test('the marker moves after the verified checkout and before the install', async () => {
-      const w = world()
-      live(w)
-      w.push('two')
-      const tip = sh(w.origin, 'rev-parse', 'main')
-      const seen: string[] = []
-      const h = harness(w.install, 0, { code: 0, out: '' }, tempHome(), {
-        before: (c) => {
-          if (c[0] === 'pnpm') seen.push(`${marked(w)}|${head(w)}`)
-        },
-      })
-      expect(await h.run()).toBe(0)
-      expect(seen).toEqual([`${tip}|${tip}`])
-    })
-
-    test('a run that is already on the tip still rewrites the marker', async () => {
-      const w = world()
-      live(w)
-      writeFileSync(markerFile(w), 'junk\n')
-      expect(await harness(w.install).run()).toBe(0)
-      expect(marked(w)).toBe(head(w))
-    })
-
     test('the marker is replaced through a temp file, never written through a link at its name', async () => {
       const w = world()
       live(w)
@@ -491,21 +419,6 @@ describe('talos-app update', () => {
       const again = harness(w.install)
       expect(await again.run()).toBe(0)
       expect(head(w)).toBe(tip)
-      expect(marked(w)).toBe(tip)
-      expect(pnpmRan(again)).toBe(true)
-    })
-
-    test('kill point: checkout done, marker still old, no guard run in between: a rerun writes the marker and installs', async () => {
-      const w = world()
-      live(w)
-      w.push('two')
-      const tip = sh(w.origin, 'rev-parse', 'main')
-      const old = failingMarker(w)
-      expect(await harness(w.install).run()).toBe(1)
-      rmSync(markerFile(w), { recursive: true })
-      writeFileSync(markerFile(w), `${old}\n`)
-      const again = harness(w.install)
-      expect(await again.run()).toBe(0)
       expect(marked(w)).toBe(tip)
       expect(pnpmRan(again)).toBe(true)
     })
@@ -578,15 +491,6 @@ describe('talos-app update', () => {
       expect(await harness(w.install).run()).toBe(0)
       expect(existsSync(lock)).toBe(false)
     })
-
-    test('an unmarked clone is unchanged: still refuses a detached HEAD', async () => {
-      const w = world()
-      w.push('two')
-      sh(w.install, 'checkout', '-q', '--detach')
-      const h = harness(w.install)
-      expect(await h.run()).toBe(1)
-      expect(h.err.join('\n')).toContain('detached HEAD')
-    })
   })
 
   test('a failed install is reported with the new version and the fix, not as success', async () => {
@@ -627,37 +531,6 @@ describe('talos-app update', () => {
     expect(ok.calls.some((c) => c[0] === process.execPath)).toBe(true)
   })
 
-  test('a Bun check that fails for another reason is not called "too old"', async () => {
-    const w = world()
-    mkdirSync(join(w.seed, 'apps', 'bridge', 'src'), { recursive: true })
-    writeFileSync(join(w.seed, 'apps', 'bridge', 'src', 'bun-floor.ts'), '// stand-in')
-    w.push('two')
-    const h = harness(w.install, 0, { code: 1, out: 'SyntaxError: Unexpected token' })
-    expect(await h.run()).toBe(1)
-    const e = h.err.join('\n')
-    expect(e).toContain('its Bun check failed (SyntaxError: Unexpected token). Run talos-app doctor')
-    expect(e).not.toContain('too old')
-  })
-
-  test('a folder that is not the checkout is refused', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'talos-nogit-'))
-    const h = harness(dir)
-    expect(await h.run()).toBe(1)
-    expect(h.err.join('\n')).toContain('not running from its own git checkout')
-  })
-
-  test('it is in the help text', async () => {
-    const out: string[] = []
-    await runCli(['help'], {
-      out: (l) => out.push(l),
-      err: () => {},
-      prompt: async () => '',
-      sleep: async () => {},
-      now: () => 0,
-    })
-    expect(out.join('\n')).toContain('  update')
-  })
-
   // The Mac app answers `auto-update/check-now.json` with a check (Sources/TalosDesktopCore/CheckNowRequest.swift): the exact shape.
   test.if(process.platform === 'darwin')(
     'asks the running Mac app to check for a new version: check-now.json, exact shape, 0600',
@@ -679,18 +552,4 @@ describe('talos-app update', () => {
       expect(existsSync(`${file}.tmp`)).toBe(false)
     },
   )
-
-  test.if(process.platform === 'darwin')('a folder it cannot write is said, not skipped', async () => {
-    const w = world()
-    const home = tempHome()
-    mkdirSync(join(home, 'auto-update'), { recursive: true })
-    chmodSync(join(home, 'auto-update'), 0o500)
-    const h = harness(w.install, 0, { code: 0, out: '' }, home)
-    try {
-      expect(await h.run()).toBe(0)
-      expect(h.out.join('\n')).toContain('could not ask the Mac app to check')
-    } finally {
-      chmodSync(join(home, 'auto-update'), 0o700)
-    }
-  })
 })

@@ -1,4 +1,4 @@
-// gate-reads: install.sh kit/* apps/chronos/* scripts/*
+// gate-reads: install.sh kit/* apps/chronos/* scripts/install-*.sh
 // Chronos runs "notify" as a shell command, so the kit stores the path shell-quoted when it needs it (a home with a space or a quote
 // in it) and leaves a plain path exactly as it was. Every reader of the value (uninstall.sh, the watcher) knows both forms.
 import { spawnSync } from 'node:child_process'

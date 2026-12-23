@@ -18,7 +18,7 @@ extension WorkerManager {
           continue
         }
         if (r.entry.state == "live" || r.entry.state == "busy") && deafPointerStuck(id, r) {
-          // a pane Talos cannot type into, told as such, with no turn of ours: its repainting is not work (#1588). Background work
+          // a pane Talos cannot type into, flagged as such, with no turn of ours: its repainting is not work (#1588). Background work
           // under it is still looked for (its pane is listed).
           if r.pgid > 0 { panes.append(r.pgid) }
           continue
@@ -39,7 +39,7 @@ extension WorkerManager {
     }
   }
 
-  /// The one case #1588 names: the deaf-thread alarm has told the owner this thread cannot be typed into, and a message owed to it is being
+  /// The one case #1588 names: the deaf-thread alarm has flagged this thread as one that cannot be typed into, and a pointer owed to it is being
   /// refused by the guard right now (that retry, plus the pane repainting, is all the "busy" is). No turn of ours runs in it, nothing asks the
   /// owner, and nobody has typed in an attached client for `keysQuiet`. Any other deaf pane still holds: a turn Talos did not start (the owner
   /// typing, Claude starting one by itself) cannot be told from the repainting. Known gap, accepted: a pointer delivered before the screen

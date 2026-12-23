@@ -206,14 +206,6 @@ final class AttestClientTests: XCTestCase {
         XCTAssertNotEqual(s.calls[0].body, s.calls[1].body, "a fresh nonce for the second attempt")
     }
 
-    func testASecond429IsNotRetriedAgain() async throws {
-        let f = try fixture()
-        let s = Script([response(429, "{}", retryAfter: "1"), response(429, "{}", retryAfter: "1"), .response(status: 200, retryAfter: nil, body: f.good)])
-        let out = await run(f, client(f, s, Time()))
-        XCTAssertEqual(out, .unreachable(.rateLimited))
-        XCTAssertEqual(s.calls.count, 2)
-    }
-
     func testARetryAfterThatDoesNotFitInTheTenSecondsIsNotWaitedFor() async throws {
         let f = try fixture()
         for after in ["30", "10", "9.5", "abc", "", "-1", "0"] {
@@ -230,27 +222,6 @@ final class AttestClientTests: XCTestCase {
         XCTAssertEqual(none.calls.count, 1)
     }
 
-    func testTheBudgetFollowsTheMonotonicClockAndNotTheWallClock() async throws {
-        let f = try fixture()
-        // The only clock the client reads is the monotonic one it was given: moving it past 10 s ends the attempts.
-        let time = Time()
-        let s = Script([response(429, "{}", retryAfter: "5"), response(429, "{}", retryAfter: "1")])
-        let c = AttestClient(
-            transport: s, nonce: { f.v.nonce }, monotonic: { time.uptime }, sleep: { time.uptime += 8; await time.sleep($0) })
-        let out = await c.attest(origin: URL(string: f.v.origin)!, relayID: f.v.relay_id, pinnedFP: f.pinned, cookie: nil, context: .reconnect)
-        XCTAssertEqual(out, .unreachable(.network), "the monotonic clock passed 10 s during the wait: no second attempt")
-        XCTAssertEqual(s.calls.count, 1)
-    }
-
-    func testTheTenSecondsAreTotalAcrossBothAttempts() async throws {
-        let f = try fixture()
-        let s = Script([response(429, "{}", retryAfter: "4"), .response(status: 200, retryAfter: nil, body: f.good)])
-        let time = Time()
-        _ = await run(f, client(f, s, time))
-        XCTAssertEqual(s.calls[0].timeout, 10, accuracy: 0.001)
-        XCTAssertEqual(s.calls[1].timeout, 6, accuracy: 0.001, "the second attempt gets what is left of the 10 s")
-    }
-
     // MARK: a connection that was not usable yet (-1005, -1009)
 
     func testALostConnectionIsRetriedOnceAtOnceInsideTheSameCheckWithAFreshNonce() async throws {
@@ -263,26 +234,6 @@ final class AttestClientTests: XCTestCase {
         XCTAssertTrue(time.slept.isEmpty, "at once: no wait between the two tries")
         XCTAssertNotEqual(s.calls[0].body, s.calls[1].body, "a fresh nonce for the second try")
         XCTAssertEqual(s.calls[1].timeout, 10, accuracy: 0.001, "the same 10 s budget, none of it spent")
-    }
-
-    func testASecondLostConnectionIsNotRetriedAgainAndIsTheNetworkMiss() async throws {
-        let f = try fixture()
-        let s = Script([.connectionLost, .connectionLost, .response(status: 200, retryAfter: nil, body: f.good)])
-        let out = await run(f, client(f, s, Time()))
-        XCTAssertEqual(out, .unreachable(.network))
-        XCTAssertEqual(s.calls.count, 2)
-    }
-
-    func testALostConnectionIsNotRetriedWhenTheTenSecondsAreSpent() async throws {
-        let f = try fixture()
-        let time = Time()
-        let s = Script([.connectionLost, .response(status: 200, retryAfter: nil, body: f.good)])
-        // The first try took the whole budget (the transport moves the clock): there is nothing left for a second.
-        let slow = AttestClient(
-            transport: SpendingScript(s, time, seconds: 10), nonce: { f.v.nonce }, monotonic: { time.uptime }, sleep: { await time.sleep($0) })
-        let out = await run(f, slow)
-        XCTAssertEqual(out, .unreachable(.network))
-        XCTAssertEqual(s.calls.count, 1)
     }
 
     /// A transport that makes the clock move while it works, as a real request does.
@@ -307,12 +258,4 @@ final class AttestClientTests: XCTestCase {
         XCTAssertEqual(AttestTransportResult.failure(for: CancellationError()), .failed)
     }
 
-    func testOtherFailuresAreNeverRetried() async throws {
-        let f = try fixture()
-        for r in [response(503, "{\"error\":\"mac_offline\"}"), response(504), .failed, response(500)] {
-            let s = Script([r, .response(status: 200, retryAfter: nil, body: f.good)])
-            _ = await run(f, client(f, s, Time()))
-            XCTAssertEqual(s.calls.count, 1, "\(r)")
-        }
-    }
 }

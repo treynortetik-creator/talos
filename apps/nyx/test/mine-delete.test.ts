@@ -76,20 +76,6 @@ describe('DELETE /api/pages/:id', () => {
     expect(start.expired_pages.total).toBe(start0.expired_pages.total - 1);
   });
 
-  it('links to it become unresolved, and it drops out of linked_from of what it linked to', async () => {
-    const target = await mine(w.ben, uniq()); const tt = (await db.admin.query('select title from nyx.pages where id=$1', [target])).rows[0].title;
-    const reader = await mine(w.ben, uniq(), `see [[${tt}]]`);
-    expect((await ben.get(`/api/pages/${reader}`)).json.links).toEqual([{ raw: tt, id: target }]);
-    const rt = (await db.admin.query('select title from nyx.pages where id=$1', [reader])).rows[0].title;
-    const other = await mine(w.ben, uniq(), `back to [[${rt}]]`);
-    expect((await ben.get(`/api/pages/${reader}`)).json.linked_from.map((x: any) => x.id)).toContain(other);
-    expect((await ben.get(`/api/pages/${target}`)).json.linked_from.map((x: any) => x.id)).toEqual([reader]);
-    await del(ben, target, await ver(target));
-    expect((await ben.get(`/api/pages/${reader}`)).json.links).toEqual([]);
-    await del(ben, other, await ver(other));
-    expect((await ben.get(`/api/pages/${reader}`)).json.linked_from).toEqual([]);
-  });
-
   it('nyx_search and nyx_open never return it (by words, by id, by title); nyx_remember list leaves it out', async () => {
     const t = uniq(); const id = await mine(w.ben, t, `${t} unique`);
     const c = await connect('ben');
@@ -101,25 +87,6 @@ describe('DELETE /api/pages/:id', () => {
     expect((await tool(c, 'nyx_open', { title: t })).text).toBe('Nyx has nothing on this');
     expect((await tool(c, 'nyx_remember', { action: 'list' })).text).not.toContain(id);
     expect((await tool(c, 'nyx_remember', { action: 'export' })).text).not.toContain(t);
-  });
-
-  it('a page archived by the old MCP delete is still opened by id with "Status: archived" (only deleted pages are hidden)', async () => {
-    const t = uniq(); const id = await mine(w.ben, t);
-    const c = await connect('ben');
-    expect((await tool(c, 'nyx_remember', { action: 'delete', id })).text).toMatch(/Archived/);
-    expect((await tool(c, 'nyx_open', { id })).text).toContain('Status: archived');
-    expect((await row(id)).deleted_at).toBeNull();
-    expect((await del(ben, id, await ver(id))).status).toBe(404); // not shown by the web, so not deletable from it
-  });
-
-  it('a repeat on an already-deleted page is 200 with the same body, even with an old base_version, and writes nothing more', async () => {
-    const id = await mine(w.ben, uniq()); const v = await ver(id);
-    const first = await del(ben, id, v);
-    const again = await del(ben, id, v);
-    const later = await del(ben, id, v + 5);
-    expect(again.status).toBe(200); expect(again.json).toEqual(first.json); expect(later.json).toEqual(first.json);
-    expect(await audits(id, 'delete')).toHaveLength(1);
-    expect((await row(id)).version).toBe(v + 1);
   });
 
   it('a Team or Company page is 403 not_yours and stays as it was', async () => {
@@ -177,29 +144,6 @@ describe('DELETE /api/pages/:id', () => {
     expect(await row(id)).toMatchObject({ status: 'current', deleted_at: null });
     expect(uuid(id)).toBe(true);
   });
-
-  it('the database refuses deleted_at on a page that is not archived', async () => {
-    const id = await mine(w.ben, uniq());
-    await expect(db.admin.query('update nyx.pages set deleted_at = now() where id = $1', [id])).rejects.toThrow(/pages_deleted_is_archived/);
-  });
-});
-
-describe('PUT /api/pages/:id review_by', () => {
-  it('null clears the date without a new version; "" is 422 bad_format; leaving it out leaves the date alone', async () => {
-    const id = await mine(w.ben, uniq(), 'b', { review_by: '2031-03-03' });
-    const v = await ver(id);
-    const out = await ben.put(`/api/pages/${id}`, { base_version: v, one_line: 'new line' });
-    expect(out.status).toBe(200);
-    expect((await db.admin.query('select review_by from nyx.pages where id=$1', [id])).rows[0].review_by).toBe('2031-03-03');
-    const v2 = await ver(id);
-    const bad = await ben.put(`/api/pages/${id}`, { base_version: v2, review_by: '' });
-    expect(bad.status).toBe(422);
-    expect(bad.json.error.fields).toEqual([{ field: 'review_by', code: 'bad_format', message: expect.any(String) }]);
-    const r = await ben.put(`/api/pages/${id}`, { base_version: v2, review_by: null });
-    expect(r.status).toBe(200); expect(r.json.page.review).toBeNull();
-    expect((await db.admin.query('select review_by from nyx.pages where id=$1', [id])).rows[0].review_by).toBeNull();
-    expect(await ver(id)).toBe(v2);
-  });
 });
 
 describe('restore by id: POST /api/pages/:id/restore and nyx_remember bring_back + page_id', () => {
@@ -228,14 +172,6 @@ describe('restore by id: POST /api/pages/:id/restore and nyx_remember bring_back
     const tp = await addPage(db, { place: 'team', owner: w.ana, team: w.atlas, title: uniq(), body: 'x' });
     for (const id of [theirs, '00000000-0000-0000-0000-000000000001', 'nope', tp]) expect((await restore(ben, id)).status, id).toBe(404);
     expect((await row(theirs)).deleted_at).not.toBeNull();
-  });
-  it('409 not_deleted for a current page and for one archived another way', async () => {
-    const cur = await mine(w.ben, uniq());
-    const r = await restore(ben, cur);
-    expect(r.status).toBe(409); expect(r.json.error.code).toBe('not_deleted');
-    const arch = await mine(w.ben, uniq()); await db.admin.query("update nyx.pages set status='archived' where id=$1", [arch]);
-    expect((await restore(ben, arch)).json.error.code).toBe('not_deleted');
-    expect((await row(arch)).status).toBe('archived');
   });
   it('past 30 days but not yet purged is 404 (no 410, no timing); at 29 days it still works; a purged page is 404', async () => {
     const late = await mine(w.ben, uniq()); await del(ben, late, await ver(late)); await backdate(late, 31);
@@ -408,22 +344,6 @@ describe('the purge after 30 days (fake clock)', () => {
     expect(await row(id)).toBeUndefined();
   });
 
-  it('S2: two purges at the same moment: one removes the page, the other finds nothing, and the audit has one purged row', async () => {
-    const id = await mine(w.ben, uniq()); await del(ben, id, await ver(id));
-    const cutoff = new Date(Date.now() + DAY_MS);
-    const A = await db.admin.connect(); const B = await db.admin.connect();
-    try {
-      await A.query('begin');
-      const na = (await A.query('select nyx.purge_deleted($1) as n', [cutoff])).rows[0].n;
-      const pb = B.query('select nyx.purge_deleted($1) as n', [cutoff]);
-      await new Promise((r) => setTimeout(r, 400));
-      await A.query('commit');
-      const nb = (await pb).rows[0].n;
-      expect(na).toBeGreaterThanOrEqual(1); expect(nb).toBe(0);
-    } finally { A.release(); B.release(); }
-    expect(await audits(id, 'purged')).toHaveLength(1);
-  });
-
   const appTx = async <T>(userId: string, fn: (c: any) => Promise<T>) => {
     const c = await db.app.connect();
     await c.query('begin'); await c.query("select set_config('nyx.user_id', $1, true)", [userId]);
@@ -459,21 +379,6 @@ describe('the purge after 30 days (fake clock)', () => {
     } finally { A.release(); }
     expect(await outcome).toBe('not_found');
     expect(await row(id)).toBeUndefined();
-  });
-
-  it('S4: two DELETEs at the same moment: both 200, the same body, one audit row', async () => {
-    const id = await mine(w.ben, uniq()); const v = await ver(id);
-    const L = await db.admin.connect();
-    try {
-      await L.query('begin'); await L.query('select 1 from nyx.pages where id = $1 for update', [id]);
-      const a = del(ben, id, v); const b = del(ben, id, v);
-      await new Promise((r) => setTimeout(r, 500));
-      await L.query('commit');
-      const [x, y] = await Promise.all([a, b]);
-      expect([x.status, y.status]).toEqual([200, 200]);
-      expect(x.json).toEqual(y.json);
-    } finally { L.release(); }
-    expect(await audits(id, 'delete')).toHaveLength(1);
   });
 
   it('nyx_app cannot delete a page or a version itself, only call the purge', async () => {

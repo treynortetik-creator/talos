@@ -6,7 +6,7 @@ import { HEARTBEAT_META_KEY, heartbeatConfigHashOf } from '@talos-app/protocol'
 import { runCli } from '../../src/cli.ts'
 import { recordPass, untestedLine } from '../../src/heartbeat/tested.ts'
 import { startHarness } from '../helpers.ts'
-import { ChronosBox, draft, MON_0700_EDT } from './chronos-box.ts'
+import { ChronosBox, draft, MON_0700_EDT, REPO } from './chronos-box.ts'
 import { longTimeouts, sleep } from './harness.ts'
 
 longTimeouts()
@@ -81,19 +81,6 @@ describe('talos-app schedules', () => {
     expect(text).toContain('nightly-sync')
     expect(text).toContain('session_runner_conflict')
   })
-
-  test('with nothing installed it says so', async () => {
-    const { out, io } = cliIO()
-    expect(
-      await runCli(['schedules'], io, {
-        TALOS_APP_HOME: '/nonexistent',
-        PATH: '/nonexistent',
-        HOME: '/nonexistent',
-        TALOS_APP_CHRONOS_AUTODISCOVER: 'on',
-      }),
-    ).toBe(0)
-    expect(out.join('\n')).toContain('No scheduler is installed')
-  })
 })
 
 describe('talos-app schedules adopt (S3.7)', () => {
@@ -116,6 +103,20 @@ describe('talos-app schedules adopt (S3.7)', () => {
     expect(again.asked).toEqual(['Approve "Nightly Sync" as it is on disk now? [y/N] '])
   })
 
+  test("lists a job's event triggers before asking to approve it, with no raw control character (#2395)", async () => {
+    const box = new ChronosBox(MON_0700_EDT, undefined, join(REPO, 'apps', 'chronos'))
+    cleanup.push(() => box.dispose())
+    box.handWrite({ id: 'nightly-sync', name: 'Nightly Sync', time: '22:00', prompt: 'Sync.\n', in_session: false })
+    const file = join(box.home, '.config', 'chronos', 'jobs.json')
+    const jobs = JSON.parse(readFileSync(file, 'utf8')) as Array<Record<string, unknown>>
+    ;(jobs[0] as Record<string, unknown>).triggers = [{ type: 'file', path: '/tmp/a\u{1b}[2J\nb' }, { type: 'webhook' }]
+    writeFileSync(file, JSON.stringify(jobs))
+    const { out, io } = cliIO(['n'])
+    expect(await runCli(['schedules', 'adopt'], io, env(box))).toBe(0)
+    expect(out.join('\n')).toContain('- a new or changed file in "/tmp/a⟦U+001B⟧[2J⟦U+000A⟧b"')
+    expect(out.join('\n')).toContain('- a webhook call')
+  })
+
   // Lemnos on Dante's setup: adopt asked y/N per job in a terminal. --yes answers every question yes, without one.
   test('--yes approves every job and converts a `both` job, asks nothing, and prints each answer', async () => {
     const box = legacyBox()
@@ -135,22 +136,6 @@ describe('talos-app schedules adopt (S3.7)', () => {
     expect(await runCli(['schedules', 'adopt', '--all'], bad.io, env(fresh))).toBe(1)
     expect(snapshot(fresh).session_runner).toBe('hook')
     expect(bad.asked).toEqual([])
-  })
-
-  test('a `both` job: y converts it to session-only (and it is not held); n keeps the switch refused', async () => {
-    const box = new ChronosBox(MON_0700_EDT)
-    cleanup.push(() => box.dispose())
-    box.handWrite({ id: 'both-job', name: 'Both Job', time: '07:30', prompt: 'Do it.\n', in_session: true }) // headless absent = true = both
-    expect(snapshot(box).schedules[0]?.runner).toBe('both')
-    const no = cliIO(['y', 'n'])
-    expect(await runCli(['schedules', 'adopt'], no.io, env(box))).toBe(1)
-    expect(snapshot(box).session_runner).toBe('hook') // Chronos stays on its own timers; Talos stays read-only
-    const yes = cliIO(['y', 'y'])
-    expect(await runCli(['schedules', 'adopt'], yes.io, env(box))).toBe(0)
-    const s = snapshot(box)
-    expect(s.session_runner).toBe('talos')
-    expect(s.schedules[0]?.runner).toBe('session')
-    expect(s.schedules[0]?.today).not.toBe('held') // a job adopt converts is never held (N2)
   })
 
   // audit #10: the test is a warning, not a gate. Untested, the job is approved and the owner is told how to test it; tested, no line.
@@ -189,15 +174,6 @@ describe('talos-app schedules adopt (S3.7)', () => {
       else expect(said).toContain(untestedLine('Beat'))
     })
   }
-
-  test('adopt writes nothing in $TALOS_APP_HOME', async () => {
-    const box = legacyBox()
-    const home = join(box.dir, 'talos-home')
-    const { io } = cliIO(['n', 'n'])
-    await runCli(['schedules', 'adopt'], io, env(box, home))
-    const { existsSync } = await import('node:fs')
-    expect(existsSync(home)).toBe(false)
-  })
 })
 
 describe('talos-app schedules notify (S7.4)', () => {

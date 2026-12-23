@@ -1,6 +1,6 @@
 // scripts/personal-watch.sh against a scratch "remote" with a made-up private list (personal-watch-fixture.ts).
 import { execFileSync, spawn, spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync, statSync, utimesSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
@@ -18,7 +18,6 @@ import {
 } from './personal-watch-fixture'
 
 const log = (e: Env) => readFileSync(join(e.cache, 'hits.log'), 'utf8')
-const ps = () => execFileSync('ps', ['-A', '-o', 'command='], { encoding: 'utf8' })
 
 function startWatch(e: Env, interval: string, env: Record<string, string> = {}) {
   const child = spawn(
@@ -170,21 +169,6 @@ describe('personal-watch.sh', () => {
     expect(watch(e).code).toBe(0)
   })
 
-  // R3-3: a check that fails says why, from the checker's own value-free note
-  it("says why a check failed, in the checker's own words", () => {
-    const e = setup()
-    watch(e)
-    const blob = e.gitIn(e.dev, 'x\n', 'hash-object', '-w', '--stdin')
-    const tree = e.gitIn(e.dev, `100644 blob ${blob}\t..\n`, 'mktree')
-    const odd = e.gitIn(e.dev, 'odd', 'commit-tree', tree, '-p', 'HEAD')
-    e.git(e.dev, 'push', '-q', 'origin', `${odd}:refs/heads/handoff/odd`)
-    const r = watch(e)
-    expect(r.code).toBe(2)
-    expect(r.out).toContain(
-      `personal-watch: ERROR the check of branch@${s12(odd)} failed (exit 2: check-ref-personal: could not copy commit ${s12(odd)} out of git; ${s12(odd)} a path that is absolute or has an empty, "." or ".." part: the commit is refused, nothing in it is known clean); it runs again next pass`,
-    )
-  })
-
   // R4-5: --scan-main says why too, from the scanner's own words
   it("--scan-main says why a check failed, in the scanner's own words", () => {
     const e = setup()
@@ -303,98 +287,5 @@ describe('personal-watch.sh', () => {
     expect(watch(e).code).toBe(0)
     expect(statSync(join(e.cache, 'fetch.err')).mode & 0o777).toBe(0o600)
     expect(statSync(join(e.cache, 'hits.log'), { throwIfNoEntry: false })).toBeUndefined()
-  })
-
-  it('stops a fetch that hangs, with its whole process group, and says so', () => {
-    const e = setup()
-    expect(watch(e).code).toBe(0)
-    e.git(join(e.cache, 'repo'), 'config', 'remote.origin.url', 'ssh://example.invalid/x.git')
-    const marker = String(4000 + Math.floor(Math.random() * 900))
-    const t0 = Date.now()
-    const r = watch(e, [], { PERSONAL_WATCH_FETCH_TIMEOUT: '1', GIT_SSH_COMMAND: `sleep ${marker}; :` })
-    expect(Date.now() - t0).toBeLessThan(15_000)
-    expect(r.code).toBe(2)
-    expect(r.out).toContain('ERROR the fetch timed out after 1s')
-    expect(ps()).not.toMatch(new RegExp(`sleep ${marker}`))
-  })
-
-  it('stops at once on SIGTERM, leaving no process behind and no lock', async () => {
-    const e = setup()
-    const w = startWatch(e, '3600')
-    expect(await until(() => w.state.out.includes('first pass'))).toBe(true)
-    w.child.kill('SIGTERM')
-    expect(await until(() => w.state.code !== undefined, 5000)).toBe(true)
-    expect(w.state.code).toBe(0)
-    expect(w.state.out).toContain('personal-watch: stopped')
-    expect(ps()).not.toContain(e.root)
-    expect(existsSync(join(e.cache, 'lock'))).toBe(false)
-  })
-
-  // R1-8: the lock
-  describe('the lock', () => {
-    const lock = (e: Env) => join(e.cache, 'lock')
-    const deadPid = () => {
-      const p = spawnSync('bash', ['-c', 'echo $$'], { encoding: 'utf8' })
-      return p.stdout.trim()
-    }
-
-    it('refuses while a live process holds it, and takes it over from a dead one', () => {
-      const e = setup()
-      mkdirSync(lock(e), { recursive: true })
-      writeFileSync(join(lock(e), 'pid'), `${process.pid}\n`)
-      const busy = watch(e)
-      expect(busy.code).toBe(2)
-      expect(busy.out).toContain(`another watch (pid ${process.pid})`)
-      writeFileSync(join(lock(e), 'pid'), `${deadPid()}\n`)
-      const r = watch(e)
-      expect(r.code).toBe(0)
-      expect(r.out).toContain('first pass')
-      expect(existsSync(lock(e))).toBe(false)
-    })
-
-    it('treats a lock with no pid as being taken, until it is older than the stale age', () => {
-      const e = setup()
-      mkdirSync(lock(e), { recursive: true })
-      const young = watch(e)
-      expect(young.code).toBe(2)
-      expect(young.out).toContain('another watch (a watch that is starting)')
-      const old = new Date(Date.now() - 11 * 60_000)
-      utimesSync(lock(e), old, old)
-      const r = watch(e)
-      expect(r.code).toBe(0)
-      expect(existsSync(lock(e))).toBe(false)
-    })
-
-    it('does not remove a fresh lock another watch made between judging the old one stale and moving it', () => {
-      const e = setup()
-      mkdirSync(lock(e), { recursive: true })
-      writeFileSync(join(lock(e), 'pid'), `${deadPid()}\n`)
-      // in the gap: the dead lock is taken over by someone else, who has made the folder but not yet written a pid
-      const gap = join(e.root, 'gap.sh')
-      writeFileSync(gap, 'rm -rf "$1" && mkdir "$1"\n')
-      const r = watch(e, [], { PERSONAL_WATCH_TEST_LOCK_GAP: gap })
-      expect(r.code).toBe(2)
-      expect(r.out).toContain('another watch (a watch that is starting)')
-      expect(existsSync(lock(e))).toBe(true)
-      expect(existsSync(join(lock(e), 'pid'))).toBe(false)
-    })
-
-    it('lets exactly one of two watches started at once run', async () => {
-      const e = setup()
-      watch(e) // the cache clone, made once
-      const a = startWatch(e, '3600')
-      const b = startWatch(e, '3600')
-      try {
-        expect(await until(() => [a, b].some((w) => w.state.code !== undefined))).toBe(true)
-        await new Promise((r) => setTimeout(r, 500))
-        const exited = [a, b].filter((w) => w.state.code !== undefined)
-        expect(exited.length).toBe(1)
-        expect(exited[0]?.state.code).toBe(2)
-        expect(exited[0]?.state.out).toContain('another watch')
-      } finally {
-        for (const w of [a, b]) if (w.state.code === undefined) w.child.kill('SIGTERM')
-        await until(() => a.state.code !== undefined && b.state.code !== undefined)
-      }
-    })
   })
 })

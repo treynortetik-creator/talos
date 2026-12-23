@@ -17,11 +17,12 @@ export class MainContinuation {
   snapshot() {
     return [...this.times]
   }
+  /** Adds the marker's times to the ones this process knows: a marker a full disk left old must not lift the limit. */
   restore(times: unknown) {
-    if (Array.isArray(times))
-      this.times = times
-        .filter((t): t is number => typeof t === 'number' && Number.isFinite(t))
-        .slice(-MAX_CONTINUATION_CHAIN)
+    if (Array.isArray(times)) {
+      const kept = times.filter((t): t is number => typeof t === 'number' && Number.isFinite(t))
+      this.times = [...new Set([...this.times, ...kept])].sort((a, b) => a - b).slice(-MAX_CONTINUATION_CHAIN)
+    }
   }
   decide(now: number, pending: boolean) {
     this.times = this.times.filter((t) => now - t < CONTINUATION_LOOP_WINDOW_S)

@@ -102,33 +102,4 @@ struct WorkerSpecStabilityTests {
     for f in files { #expect(try String(contentsOfFile: root + "/" + f, encoding: .utf8) == mine, "\(f)") }
   }
 
-  @Test func theFenceListsTheHookScriptsInOneOrder() throws {
-    // the walk itself: the same settings, the same list, sorted by the keys whatever this process's seed
-    let root = try SpecProbe.dir()
-    defer { try? FileManager.default.removeItem(atPath: root) }
-    try SpecProbe.make(root)
-    let files = [(settings: root + "/agent/.claude/settings.json", base: root + "/agent")]
-    let list = WorkerFence.scripts(files: files, projectDir: root + "/agent", home: root + "/home")
-    #expect(list.count == 24 * 3 + 1)
-    // the hooks' events by name, then each command in its own order (the status line is the settings' other key: after "hooks")
-    let events = (1...24).map { "Event\($0)" }.sorted()
-    let want = events.flatMap { e in (1...3).map { root + "/agent/hooks/agent-\(e.dropFirst(5))-\($0).py" } } + ["/opt/agent/status.sh"]
-    #expect(list == want)
-  }
-
-  @Test func anAgentFolderSessionsSpecHoldsTheTalosAppEntryItLoadsItself() throws {
-    // Linux hashes it as `agent-mcp.json` (workers-wiring.ts specFiles): a session in the agent folder reads the folder's .mcp.json itself
-    let root = try SpecProbe.dir()
-    defer { try? FileManager.default.removeItem(atPath: root) }
-    try SpecProbe.make(root)
-    guard case .hash(let a?)? = SpecProbe.hash(root) else { Issue.record("no hash"); return }
-    try #"{"mcpServers":{"talos-app":{"command":"talos-app","args":["mcp","--v2"]},"other":{"command":"x"}}}"#
-      .write(toFile: root + "/agent/.mcp.json", atomically: true, encoding: .utf8)
-    guard case .hash(let b?)? = SpecProbe.hash(root) else { Issue.record("no hash"); return }
-    #expect(a != b)
-    // a server other than talos-app is not the session's to hash (the list decides those): unchanged by it
-    try #"{"mcpServers":{"talos-app":{"command":"talos-app","args":["mcp","--v2"]},"other":{"command":"y"}}}"#
-      .write(toFile: root + "/agent/.mcp.json", atomically: true, encoding: .utf8)
-    #expect(SpecProbe.hash(root) == .hash(b))
-  }
 }

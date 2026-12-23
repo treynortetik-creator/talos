@@ -50,9 +50,10 @@ export class ThreadInventoryFeed {
       const live = new Set<string>()
       for (const id of [...configSdkIds(ctx.paths.home)].slice(0, THREAD_INVENTORY_MAX_THREADS)) {
         live.add(id)
-        const inv = readThreadInventory(ctx.paths.home, id)
-        if (!inv) continue
-        const key = JSON.stringify(inv.commands)
+        const read = readThreadInventory(ctx.paths.home, id)
+        if (!read) continue
+        const inv = frames.wireInventory(read, this.features)
+        const key = JSON.stringify([inv.commands, inv.supported_models])
         const was = this.sent.get(id)
         if (was?.key === key && now - was.at < THREAD_INVENTORY_BEAT_MS) continue
         this.sent.set(id, { key, at: now })

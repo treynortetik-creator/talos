@@ -256,6 +256,7 @@ fi
 # unless empty, "auto" or the placeholder; then TALOS_APP_RELAY_URL in bridge.env under the app home (desktop.json `env`, then
 # $TALOS_APP_HOME, then ~/.config/talos/app). Read with plutil, so a Mac that was never paired needs no node. It only ever says "no"
 # when it is sure: a file it cannot read or parse counts as "maybe", and then relay-wait.mjs decides. The address is never printed.
+# plutil's output counts only when it exits 0: on macOS 15 it prints its error for a missing key or file on stdout.
 relay_maybe_set() {
   local cfg="$HOME/Library/Application Support/Talos/desktop.json" url="" apphome="" envf
   if [ -e "$cfg" ]; then
@@ -266,7 +267,7 @@ relay_maybe_set() {
     url="$(printf '%s' "$url" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
     # as relay-wait.mjs: empty and "auto" as written; the placeholder with any leading or trailing slashes
     case "$url" in '' | auto) ;; *) [ "$(printf '%s' "$url" | sed -e 's:^/*::' -e 's:/*$::')" = https://relay.example.com ] || return 0 ;; esac
-    apphome="$("$PLUTIL" -extract env.TALOS_APP_HOME raw -expect string -o - "$cfg" 2>/dev/null || true)"
+    apphome="$("$PLUTIL" -extract env.TALOS_APP_HOME raw -expect string -o - "$cfg" 2>/dev/null)" || apphome=""
   fi
   [ -n "$apphome" ] || apphome="${TALOS_APP_HOME:-}"
   [ -n "$apphome" ] || apphome="$HOME/.config/talos/app"
@@ -561,13 +562,13 @@ if [ "$MODE" = install ] && [ -z "$(plist_val "$TARGET" TalosCheckout)" ]; then
     }
     # The folders agent sessions work in, as recordedCloneProblem's `unsafe` list has them: the agent folder (desktop.json agent_dir), the
     # Talos home (desktop.json env.TALOS_APP_HOME, else TALOS_APP_HOME, else the default) and each thread's own folder (its config.json
-    # `cwd`s). One per line; a file that cannot be read adds nothing.
+    # `cwd`s). One per line; a file that cannot be read adds nothing. plutil's output counts only when it exits 0 (see relay_maybe_set).
     session_roots() {
       local cfg="$OLD_SUPPORT/desktop.json" ah ad
-      ah="$(/usr/bin/plutil -extract env.TALOS_APP_HOME raw -expect string -o - "$cfg" 2>/dev/null || true)"
+      ah="$(/usr/bin/plutil -extract env.TALOS_APP_HOME raw -expect string -o - "$cfg" 2>/dev/null)" || ah=""
       [ -n "$ah" ] || ah="${TALOS_APP_HOME:-$HOME/.config/talos/app}"
       case "$ah" in "~") ah="$HOME" ;; "~/"*) ah="$HOME/${ah#"~/"}" ;; esac
-      ad="$(/usr/bin/plutil -extract agent_dir raw -expect string -o - "$cfg" 2>/dev/null || true)"
+      ad="$(/usr/bin/plutil -extract agent_dir raw -expect string -o - "$cfg" 2>/dev/null)" || ad=""
       case "$ad" in "~") ad="$HOME" ;; "~/"*) ad="$HOME/${ad#"~/"}" ;; esac
       printf '%s\n' "$ah" "$ad"
       grep -o '"cwd"[[:space:]]*:[[:space:]]*"[^"]*"' "$ah/config.json" 2>/dev/null | sed -e 's/^[^:]*:[[:space:]]*"//' -e 's/"$//'

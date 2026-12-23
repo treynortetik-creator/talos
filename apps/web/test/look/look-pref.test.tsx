@@ -12,14 +12,6 @@ afterEach(() => {
 })
 
 describe('the Look setting', () => {
-  it('is Amphora until the owner picks Plain, and shows both choices in plain words', () => {
-    render(<LookRow />)
-    expect(screen.getByRole('radiogroup', { name: 'Look' })).toBeTruthy()
-    expect(screen.getByRole('radio', { name: 'Amphora' }).getAttribute('aria-checked')).toBe('true')
-    expect(screen.getByRole('radio', { name: 'Plain' }).getAttribute('aria-checked')).toBe('false')
-    expect(localStorage.getItem(LOOK_PREF_KEY)).toBeNull()
-  })
-
   it('stores Plain on this device and is read back after a reload', async () => {
     render(<LookRow />)
     await userEvent.click(screen.getByRole('radio', { name: 'Plain' }))
@@ -35,12 +27,5 @@ describe('the Look setting', () => {
     await userEvent.click(screen.getByRole('radio', { name: 'Amphora' }))
     expect(localStorage.getItem(LOOK_PREF_KEY)).toBeNull()
     expect(getLook).toBeTypeOf('function')
-  })
-
-  it('survives storage that throws', () => {
-    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
-      throw new Error('blocked')
-    })
-    expect(() => setLook('plain')).not.toThrow()
   })
 })

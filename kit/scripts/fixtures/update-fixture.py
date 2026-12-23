@@ -3,12 +3,14 @@
 
     update-fixture.py keys DIR                       key1 (the release key), key2 (a stranger's) and allowed_signers for each
     update-fixture.py make-kit SRC DST --version V [--allowed FILE] [--migration ID:slug:mode]... [--hook EVENT|MATCHER|script]...
-                      [--rewrite script]... [--drop script]... [--check-fail] [--min-relay X] [--notes TEXT]
+                      [--rewrite script]... [--drop script]... [--check-fail] [--check-fail-b] [--min-relay X] [--notes TEXT]
     update-fixture.py yours AGENT                    one hash over everything of the owner's in an agent folder (bytes, size, mtime)
 
 Migration modes: plain, hold (waits while $TALOS_TEST_HOLD exists), slow (sleeps a minute), baddown (down fails), nodown,
 half (up leaves a file behind and fails; down removes it), delmem (up deletes a file under memory/),
-baddownb / failupb (down / up fail, for the agent folder named agentB only).
+baddownb / failupb (down / up fail, for the agent folder named agentB only),
+slowundo (for agentB only: up leaves a file behind, waits while $TALOS_TEST_HOLD.up exists and fails; down waits while $TALOS_TEST_HOLD
+exists and removes the file, or fails when $TALOS_TEST_HOLD.bad exists).
 Every migration appends to $TALOS_TEST_LOG, with its own pid for hold and slow."""
 import argparse
 import hashlib
@@ -47,6 +49,10 @@ MIG = {
     "delmem": 'up() {{ echo "up {id}" >> "$TALOS_TEST_LOG"; rm -f "$TALOS_AGENT/memory/note.md"; }}\ndown() {{ echo "down {id}" >> "$TALOS_TEST_LOG"; }}\n',
     "baddownb": 'up() {{ echo "up {id}" >> "$TALOS_TEST_LOG"; }}\ndown() {{ echo "down {id}" >> "$TALOS_TEST_LOG"; case "$TALOS_AGENT" in *agentB) return 1;; esac; }}\n',
     "failupb": 'up() {{ echo "up {id}" >> "$TALOS_TEST_LOG"; case "$TALOS_AGENT" in *agentB) return 1;; esac; }}\ndown() {{ echo "down {id}" >> "$TALOS_TEST_LOG"; }}\n',
+    "slowundo": 'up() {{ case "$TALOS_AGENT" in *agentB) : > "$TALOS_TEST_LOG.half"; echo "up {id}" >> "$TALOS_TEST_LOG"; '
+                'while [ -e "$TALOS_TEST_HOLD.up" ]; do sleep 0.1; done; return 1;; esac; }}\n'
+                'down() {{ echo "down {id}" >> "$TALOS_TEST_LOG"; while [ -e "$TALOS_TEST_HOLD" ]; do sleep 0.1; done; '
+                '[ ! -e "$TALOS_TEST_HOLD.bad" ] || return 1; rm -f "$TALOS_TEST_LOG.half"; }}\n',
     "nodown": 'up() {{ echo "up {id}" >> "$TALOS_TEST_LOG"; }}\n# down: none (a test migration that cannot be undone)\n',
 }
 
@@ -100,6 +106,19 @@ def make_kit(a):
         assert "def cmd_start(" in text, "release-check.py has no cmd_start to break"
         text = text.replace("def cmd_start(a):", 'def cmd_start(a):\n    print("start check: this test release cannot start")\n    sys.exit(1)', 1)
         open(rc, "w").write(text)
+    if a.check_fail_b:       # the start check fails for the agent folder named agentB only
+        rc = os.path.join(a.dst, "scripts", "release-check.py")
+        text = open(rc).read()
+        key = "    agent = os.path.realpath(a.agent)\n"
+        i = text.index("def cmd_start(")
+        j = text.index(key, i) + len(key)
+        text = text[:j] + '    if os.path.basename(agent) == "agentB":\n        print("start check: this test release cannot start in agentB")\n        sys.exit(1)\n' + text[j:]
+        open(rc, "w").write(text)
+    for rel in a.agent_file or []:
+        fp = os.path.join(a.dst, *rel.split("/"))      # one of the Talos files copied into the agent folder: this release words it anew, or adds it
+        os.makedirs(os.path.dirname(fp), exist_ok=True)
+        with open(fp, "a") as fh:
+            fh.write("\nworded anew in %s\n" % a.version)
     if a.min_relay:
         json.dump({"min_relay": a.min_relay}, open(os.path.join(a.dst, "release.json"), "w"))
     if a.notes:
@@ -150,6 +169,8 @@ def main():
     m.add_argument("--rewrite", action="append")
     m.add_argument("--drop", action="append")
     m.add_argument("--check-fail", action="store_true")
+    m.add_argument("--check-fail-b", action="store_true")
+    m.add_argument("--agent-file", action="append")
     m.add_argument("--min-relay")
     m.add_argument("--notes")
     y = sub.add_parser("yours")

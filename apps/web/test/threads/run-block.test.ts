@@ -1,7 +1,7 @@
 // Which untagged blocks may be run (#1480). The rest of this file was culled in 6caec60c8; these cases pin the
 // untagged-markup rule #1480 added.
 import { describe, expect, it } from 'vitest'
-import { runBlocks } from '../../src/features/threads/runBlock.ts'
+import { runBlocks, runContextOf } from '../../src/features/threads/runBlock.ts'
 
 describe('which blocks of a message can be run', () => {
   const run = (src: string) => runBlocks(src)
@@ -12,6 +12,12 @@ describe('which blocks of a message can be run', () => {
     const other = run('```python\nprint(1)\n```\n\n    indented\n\n```json\n{}\n```')
     expect(other.map((x) => x.runnable)).toEqual([false, false, false])
     expect(other.every((x) => x.blocked === undefined)).toBe(true) // no button and no note: it is not a script
+  })
+
+  it("gives an agent's message a Run button, but not one copied from an earlier chat", () => {
+    const m = { author: 'agent', id: 'm_1', thread_id: 't' } as Parameters<typeof runContextOf>[0]
+    expect(runContextOf(m)).toEqual({ threadId: 't', messageId: 'm_1' })
+    expect(runContextOf({ ...m, imported: true })).toBeUndefined()
   })
 
   it.each([

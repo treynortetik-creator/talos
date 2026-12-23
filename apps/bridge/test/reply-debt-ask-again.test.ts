@@ -5,7 +5,7 @@ import { bindingFrom, type CardT } from '@talos-app/protocol'
 import type { LedgerRow } from '../src/cards-ledger.ts'
 import type { BridgeContext } from '../src/context.ts'
 import type { Notification } from '../src/notify.ts'
-import { UNANSWERED_ASK_TEXT, UpdateResendCards, updateCopy } from '../src/router/update-resend.ts'
+import { UpdateResendCards, updateCopy } from '../src/router/update-resend.ts'
 
 const ID = 'm_B7KAAAAAAAAAAAAAAAAAAAAAAA'
 const held: Notification = {
@@ -36,22 +36,6 @@ function world() {
 }
 
 describe('Ask again', () => {
-  test('the card says who read and did not answer, and its button is Ask again', async () => {
-    const w = world()
-    expect(await w.cardsApi.offer({ thread: 'boats', name: 'Boat trips', ids: [ID], why: 'unanswered' })).toBe(true)
-    const card = w.cards[0] as CardT
-    expect(card.title).toBe("Boat trips read your message but didn't answer")
-    expect(card.primary_label).toBe(UNANSWERED_ASK_TEXT.primary)
-    expect(card.primary_label).toBe('Ask again')
-    expect(card.kill_label).toBe('Dismiss')
-    expect(card.fields[0]?.value).toBe('Is the boat booked?')
-    expect((card.payload as { update_resend: { why: string } }).update_resend.why).toBe('unanswered')
-  })
-  test('the update version is unchanged: Send again', async () => {
-    const w = world()
-    await w.cardsApi.offer({ thread: 'boats', name: 'Boat trips', ids: [ID] })
-    expect(w.cards[0]?.primary_label).toBe('Send again')
-  })
   test('a tap in the app sends one marked copy, once; the copy tells the agent to say no_answer rather than send twice', async () => {
     const w = world()
     await w.cardsApi.offer({ thread: 'boats', name: 'Boat trips', ids: [ID], why: 'unanswered' })

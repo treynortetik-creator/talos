@@ -328,6 +328,20 @@ export async function checkNativeAct(
   }
 }
 
+/**
+ * Whether an UNVERIFIED native action has the shape of a Reply: words for a thread, no certificate (that key only approves).
+ * It says what the frame claims, for a choice that accepts nothing; only `checkNativeAct` makes it the owner's.
+ */
+export function claimsNativeReply(f: Pick<NativeActWireT, 'body' | 'cert'>): boolean {
+  if (f.cert !== undefined) return false
+  try {
+    const body = ActBody.safeParse(JSON.parse(f.body))
+    return body.success && body.data.a === 'reply' && body.data.text.trim() !== ''
+  } catch {
+    return false
+  }
+}
+
 /** The message id a native reply is stored under: stable per action, so a retry cannot post it twice. */
 export function nativeReplyMessageId(actId: string): string {
   return `m_${actId}`

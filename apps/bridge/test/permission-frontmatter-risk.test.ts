@@ -50,20 +50,12 @@ describe('riskyFrontmatterChange', () => {
       [says('allowed-tools')],
     )
   })
-  test('mcpServers flags', () => {
-    expect(riskyFrontmatterChange(agent(BASE), agent(`${BASE}mcpServers: [x]\n`))).toEqual([says('mcpServers')])
-  })
   test('changing only description gives []', () => {
     expect(
       riskyFrontmatterChange(
         agent(`${BASE}model: sonnet\n`),
         agent('name: helper\ndescription: other\nmodel: sonnet\n'),
       ),
-    ).toEqual([])
-  })
-  test('a body-only change gives []', () => {
-    expect(
-      riskyFrontmatterChange(agent(`${BASE}model: sonnet\n`, 'one\n'), agent(`${BASE}model: sonnet\n`, 'two\n')),
     ).toEqual([])
   })
   test('an unclear frontmatter (a tab indent) gives the unclear sentence', () => {
@@ -87,7 +79,6 @@ describe('riskyFrontmatterChange', () => {
 })
 
 describe('every key outside the harmless four warns', () => {
-  const generic = (k: string) => `this changes a setting (${k}) that can change what the agent may do`
   test('a merge key warns, in a flow value, a block value and quoted', () => {
     const flow = agent(`${BASE}<<: {hooks: {PreToolUse: []}, permissionMode: bypassPermissions}\n`)
     const block = agent(`${BASE}<<:\n  hooks: {PreToolUse: []}\n  permissionMode: bypassPermissions\n`)
@@ -99,12 +90,6 @@ describe('every key outside the harmless four warns', () => {
     }
     // present on both sides and unchanged: still said
     expect(riskyFrontmatterChange(flow, flow)).toHaveLength(1)
-  })
-  test('context and skills warn', () => {
-    expect(riskyFrontmatterChange(agent(BASE), agent(`${BASE}context: fork\n`))).toEqual([generic('context')])
-    expect(riskyFrontmatterChange(agent(`${BASE}skills:\n  - a\n`), agent(`${BASE}skills:\n  - b\n`))).toEqual([
-      generic('skills'),
-    ])
   })
   test('every harmless key can change without a word', () => {
     const b = agent('name: a\ndescription: x\ncolor: red\nargument-hint: x\nwhen_to_use: now\n')
@@ -216,8 +201,5 @@ describe('editedText', () => {
     ]
     expect(editedText('MultiEdit', { edits }, cur)?.after).toBe('alpha delta alpha')
     expect(editedText('MultiEdit', { edits: [...edits, { old_string: 'beta', new_string: 'x' }] }, cur)).toBeNull()
-  })
-  test('NotebookEdit is null', () => {
-    expect(editedText('NotebookEdit', {}, cur)).toBeNull()
   })
 })

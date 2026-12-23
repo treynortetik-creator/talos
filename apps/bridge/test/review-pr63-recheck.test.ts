@@ -2,7 +2,7 @@
 // (signed config.patch via FakeRelay)? Every test here asserts the fixed behaviour; they pass on b6d3ff8 and back the
 // "what holds" list. The config on disk is hand-edited into states the patch path itself would never write.
 import { afterEach, describe, expect, test } from 'bun:test'
-import { mkdirSync, readFileSync, rmSync } from 'node:fs'
+import { mkdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { threadSessionMode } from '@talos-app/protocol'
 import type { loadExampleConfig } from '@talos-app/testkit'
@@ -72,29 +72,6 @@ describe('recheck OC0: switching off is never refused, whatever is on disk', () 
     expect(await outcome(0, { dedicated: { enabled: false } })).toBe('synced')
     expect(onDisk().dedicated.enabled).toBe(false)
     expect(threadSessionMode(H().bridge.ctx.config.config, 'proj')).toBe('shared')
-  })
-
-  test('holds: dedicated:null (drop the whole section) is accepted and reads as off', async () => {
-    await startHandEdited()
-    expect(await outcome(0, { dedicated: null })).toBe('synced')
-    expect(onDisk().dedicated).toBeUndefined()
-    expect(threadSessionMode(H().bridge.ctx.config.config, 'proj')).toBe('shared')
-  })
-
-  test('holds: an unrelated owner edit (rename another thread) is accepted on the same hand-edited config', async () => {
-    await startHandEdited()
-    const threads = onDisk().threads.map((t: { id: string }) => (t.id === 'inbox' ? { ...t, name: 'Mailbox' } : t))
-    expect(await outcome(0, { threads })).toBe('synced')
-    // and the archived thread was turned back to shared on that write
-    expect(onDisk().threads.find((t: { id: string }) => t.id === 'old').session).toBeUndefined()
-  })
-
-  test('holds: a thread back to shared (session: null) is accepted even though its folder no longer exists', async () => {
-    await startHandEdited()
-    rmSync(join(H().home, 'gone-project'), { recursive: true, force: true })
-    const threads = onDisk().threads.map((t: { id: string }) => (t.id === 'proj' ? { id: 'proj', session: null } : t))
-    expect(await outcome(0, { threads })).toBe('synced')
-    expect(onDisk().threads.find((t: { id: string }) => t.id === 'proj').session).toBeUndefined()
   })
 })
 

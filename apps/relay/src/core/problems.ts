@@ -16,6 +16,7 @@ import {
   RollingLimit,
   scrubProblem,
 } from '@talos-app/protocol'
+import { type LoopWatchSeams, reportLoopGap, watchEventLoop } from '@talos-app/protocol/event-loop-stall'
 import { Hono } from 'hono'
 import { rateLimit, requireCsrf, requireSession } from '../auth/contract.ts'
 import type { AppEnv, RelayServices } from '../services.ts'
@@ -116,6 +117,26 @@ export function recorderOf(services: RelayServices): RelayProblemRecorder {
     recorders.set(services, r)
   }
   return r
+}
+
+// ---- a frozen relay ---------------------------------------------------------------------------------------------------
+
+/** Logs each freeze of this process and files a long one for the Mac, through the same recorder and caps as any relay error. */
+export function watchRelayLoop(services: RelayServices, seams?: LoopWatchSeams): () => void {
+  return watchEventLoop(
+    (gap) =>
+      reportLoopGap(gap, {
+        who: 'relay',
+        log: (level, msg, fields) => services.log[level](fields, msg),
+        problem: (p) => {
+          const err = new Error(p.message)
+          err.name = p.name
+          err.stack = '' // the stack here is the watch's own, not what froze
+          recorderOf(services).record(err)
+        },
+      }),
+    seams,
+  )
 }
 
 // ---- fatal errors -----------------------------------------------------------------------------------------------------

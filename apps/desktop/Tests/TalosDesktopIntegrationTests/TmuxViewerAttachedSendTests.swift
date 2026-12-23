@@ -58,14 +58,6 @@ struct TmuxViewerAttachedSendTests {
     }
   }
 
-  @Test func theViewIsAControlClientThatIgnoresSizeAndIsNotReadOnly() throws {
-    let p = try Pane()
-    defer { p.kill() }
-    try p.attachViewer()
-    #expect(p.flags.contains("ignore-size"), "the view could resize the pane: \(p.flags)")
-    #expect(!p.flags.contains("read-only"), "a read-only client makes every send-keys on the session fail: \(p.flags)")
-  }
-
   @Test func everySendTheSupervisorMakesReachesThePaneWhileTheViewIsAttached() throws {
     let p = try Pane()
     defer { p.kill() }
@@ -94,12 +86,4 @@ struct TmuxViewerAttachedSendTests {
     #expect(TmuxCommands.parseClientActivity(out.out) == [], "the view counted as a client that can type: \(out.out)")
   }
 
-  @Test func aControlClientWithAnotherTermIsAPerson() throws {
-    let p = try Pane()
-    defer { p.kill() }
-    try p.attachViewer(term: "xterm-256color")  // what an iTerm2 -CC client is: control mode, not the view
-    let out = Pane.run(p.cmd.listClientsActivity())
-    #expect(out.ok, "\(out.err)")
-    #expect(TmuxCommands.parseClientActivity(out.out)?.count == 1, "an iTerm2 -CC client read as nobody at the keyboard: \(out.out)")
-  }
 }

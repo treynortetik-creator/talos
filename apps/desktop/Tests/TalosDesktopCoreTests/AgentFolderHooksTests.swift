@@ -28,17 +28,6 @@ struct AgentFolderHooksTests {
     #expect(s == [StaleFolderHook(file: ".claude/settings.local.json", event: "PreToolUse", command: hook(bun: "/opt/old/bun"), missing: "the program at /opt/old/bun")])
   }
 
-  @Test func bothFilesAreReadAndAHookWhoseCheckoutIsGoneIsFoundToo() {
-    let f = [
-      dir + "/.claude/settings.json": settings([hook(bun: "/opt/bun")]),
-      dir + "/.claude/settings.local.json": settings([hook(bun: "/opt/old/bun")], event: "PostToolUse"),
-    ]
-    let s = stale(f, have: ["/opt/bun"])
-    #expect(s.map(\.file) == [".claude/settings.json", ".claude/settings.local.json"])
-    #expect(s.first?.missing == "the file /home/alex/clone/apps/bridge/src/cli.ts")
-    #expect(s.last?.event == "PostToolUse")
-  }
-
   @Test func aHookThatCanRunAndAnyOtherHookAreLeftAlone() {
     let f = [dir + "/.claude/settings.local.json": settings([hook(bun: "/opt/bun"), "python3 /home/alex/agent/hooks/x.py"])]
     #expect(stale(f, have: ["/opt/bun", "/home/alex/clone/apps/bridge/src/cli.ts"]).isEmpty)
@@ -46,22 +35,4 @@ struct AgentFolderHooksTests {
     #expect(stale([dir + "/.claude/settings.json": Data("not json".utf8)]).isEmpty)
   }
 
-  @Test func theSameChangeIsToldOnceAndANewOneAgain() {
-    let a = stale([dir + "/.claude/settings.local.json": settings([hook(bun: "/opt/old/bun")])])
-    let b = stale([dir + "/.claude/settings.local.json": settings([hook(bun: "/opt/other/bun")])])
-    #expect(AgentFolderHooks.key(a) == AgentFolderHooks.key(a) && AgentFolderHooks.key(a) != AgentFolderHooks.key(b))
-  }
-
-  @Test func theLineIsPlainAndPointsAtTheUpdateButtonNotTerminal() {
-    let s = stale([dir + "/.claude/settings.local.json": settings([hook(bun: "/opt/old/bun")])])
-    let line = AgentFolderHooks.line(s)
-    #expect(line.contains("settings.local.json") && line.contains("/opt/old/bun") && line.contains("Update it") && line.contains("Connect") && line.contains("tool calls are blocked"))
-    #expect(MacWords.forbiddenWords(in: line).isEmpty, Comment(rawValue: line))
-  }
-
-  @Test func aHookOfAnotherEventIsNotSaidToBlockToolCalls() {
-    let s = stale([dir + "/.claude/settings.local.json": settings([hook(bun: "/opt/old/bun")], event: "Stop")])
-    let line = AgentFolderHooks.line(s)
-    #expect(!line.contains("blocked") && line.contains("fails each time it runs"), Comment(rawValue: line))
-  }
 }

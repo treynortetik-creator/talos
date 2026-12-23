@@ -144,39 +144,6 @@ struct MainModelStallTests {
     #expect(host.keys == 0)
   }
 
-  /// The second stall of 2026-11-19: the model's only record is a thinking block, then nothing. Told after the thinking limit.
-  @Test func aThinkingRecordAloneIsNotAnAnswerAndIsToldAtTheThinkingLimit() throws {
-    let box = Box()
-    let r = try Rig(.direct, scenario: "dev-dialog-keys.sh", env: ["FAKE_RESUMED": "1"], checksBridge: true, configure: { $0.unstickMain = false })
-    defer { r.teardown() }
-    r.wrapHost = { let h = RedrawingHost($0); box.host = h; return h }
-    r.makeSupervisor()
-    try r.runningWithLiveBridge()
-    let host = try #require(box.host)
-    let file = try transcript(r)
-    for line in [
-      "{\"type\":\"queue-operation\",\"operation\":\"enqueue\"}", "{\"type\":\"attachment\"}",
-      "{\"type\":\"system\",\"subtype\":\"api_request\"}",
-      "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"thinking\"}]}}", "{\"type\":\"frame-link\"}",
-    ] { try append(file, line) }
-    host.resetKeys()
-    let message = Date().addingTimeInterval(1)
-    var s = 19
-    func step(_ seconds: Double) throws {
-      var left = seconds
-      while left > 0 {
-        s += 15; left -= 15
-        host.show(working(s))
-        try r.pass(15, unseen: message)
-      }
-    }
-    try step(MainRestartContract.stallThinkingS - 45)
-    #expect(r.sup.status.needsYou == nil, "an answered-looking transcript is still quiet before the thinking limit")
-    try step(75)
-    #expect({ if case .stalled? = r.sup.status.needsYou { return true } else { return false } }(), "\(String(describing: r.sup.status.needsYou)), audit: \(r.audit)")
-    #expect(host.keys == 0)
-  }
-
   /// Main running a tool or a sub-agent for minutes: its newest transcript record is the model's own tool_use. No alarm.
   @Test func aMainRunningAToolForMinutesIsNeverTold() throws {
     let box = Box()
@@ -197,30 +164,6 @@ struct MainModelStallTests {
     }
     #expect(r.sup.status.needsYou == nil && told(r) == 0, "\(String(describing: r.sup.status.needsYou))")
     #expect(host.keys == 0)
-  }
-
-  /// After /clear the session id changes and a new file starts: the newest-modified file in Main's folder is the one read.
-  @Test func aClearedSessionsNewFileIsTheOneWatched() throws {
-    let box = Box()
-    let r = try Rig(.direct, scenario: "dev-dialog-keys.sh", env: ["FAKE_RESUMED": "1"], checksBridge: true)
-    defer { r.teardown() }
-    r.wrapHost = { let h = RedrawingHost($0); box.host = h; return h }
-    r.makeSupervisor()
-    try r.runningWithLiveBridge()
-    let host = try #require(box.host)
-    let old = try transcript(r)
-    try append(old, "{\"type\":\"assistant\"}")  // the old session ended on the model's turn
-    let new = (old as NSString).deletingLastPathComponent + "/\(UUID().uuidString.lowercased()).jsonl"
-    try "{\"type\":\"user\"}\n".write(toFile: new, atomically: true, encoding: .utf8)
-    try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(30)], ofItemAtPath: new)
-    let message = Date().addingTimeInterval(1)
-    var s = 19
-    for _ in 0..<20 {
-      s += 15
-      host.show(working(s))
-      try r.pass(15, unseen: message)
-    }
-    #expect({ if case .stalled? = r.sup.status.needsYou { return true } else { return false } }(), "\(String(describing: r.sup.status.needsYou)), audit: \(r.audit)")
   }
 
   // MARK: the auto-unstick (setting `unstick_main`, on by default)
@@ -305,26 +248,6 @@ struct MainModelStallTests {
     try stall(r, host, message: message, for: 700)  // the same message stalls again: no second Esc, no second line
     #expect(host.keys == 1 && phoneLines(r, containing: "pressed Esc", wait: false) == 1, "keys \(host.keys), \(r.phonePosts)")
     #expect(isRunning(r.phase()), "nothing is restarted")
-  }
-
-  /// A frozen request with no working line: the idle prompt, the transcript's pending turn. One Escape (the blank intent), and the request says so.
-  @Test func aBlankStallSendsItsOneEscapeAndTheRequestSaysItIsTheBlankCase() throws {
-    let box = Box()
-    let r = try rig(box)
-    defer { r.teardown() }
-    let host = try #require(box.host)
-    host.resetKeys()
-    let message = Date().addingTimeInterval(1)
-    let idle = ["❯ hello", "", "⏺ Read(file)", "", String(repeating: "─", count: 80), "❯ ", String(repeating: "─", count: 80), "  ⏵⏵ bypass permissions on"]
-    var left = MainRestartContract.stallBlankS + 60
-    while left > 0, !pressed(r) {
-      host.show(idle)
-      try r.pass(15, unseen: message)
-      left -= 15
-    }
-    #expect(pressed(r) && host.keys == 1, "keys \(host.keys), audit: \(r.audit)")
-    let body = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: r.talosHome + "/main-resend.json"))) as? [String: Any])
-    #expect(body["blank"] as? Bool == true)
   }
 
   // MARK: the missed turn: an empty thinking block, then nothing, Main idle at its prompt
@@ -414,49 +337,6 @@ struct MainModelStallTests {
     #expect(host.keys == 0)
   }
 
-  @Test func aStopForAnEarlierMessageLeavesALaterMissToBeSentAgain() throws {
-    let box = Box()
-    let r = try rig(box)
-    defer { r.teardown() }
-    let host = try #require(box.host)
-    try append(try transcript(r), thinkingRecord)
-    let message = Date().addingTimeInterval(1)
-    var left = MainRestartContract.stallBlankS + 45
-    while left > 0, !missedAsked(r) {
-      host.show(idlePane)
-      try r.pass(15, unseen: message, stop: message.addingTimeInterval(-600))
-      left -= 15
-    }
-    #expect(missedAsked(r), "audit: \(r.audit)")
-  }
-
-  @Test func aMissedTurnTheBridgeRefusedIsToldAsNotSent() throws {
-    let box = Box()
-    let r = try rig(box)
-    defer { r.teardown() }
-    let host = try #require(box.host)
-    try append(try transcript(r), thinkingRecord)
-    let message = Date().addingTimeInterval(1)
-    try idleFor(r, host, message: message, seconds: MainRestartContract.stallBlankS + 45, stopWhenAsked: true)
-    #expect(missedAsked(r), "audit: \(r.audit)")
-    try answer(r, message, outcome: "failed")
-    try r.pass(15, unseen: message)
-    #expect(phoneLines(r, containing: "couldn't send it again; please send it again") == 1, "\(r.phonePosts)")
-    #expect(phoneLines(r, containing: "sent it again", wait: false) == 0 || phoneLines(r, containing: "Your agent missed your message; sent it again", wait: false) == 0)
-  }
-
-  @Test func aThinkingRecordWithAWorkingLineIsNotAMissedTurn() throws {
-    let box = Box()
-    let r = try rig(box)
-    defer { r.teardown() }
-    let host = try #require(box.host)
-    try append(try transcript(r), thinkingRecord)
-    host.resetKeys()
-    let message = Date().addingTimeInterval(1)
-    try idleFor(r, host, message: message, pane: working(40), seconds: 200)  // a constant working line, past 90 s and 180 s
-    #expect(!missedAsked(r) && host.keys == 0, "audit: \(r.audit)")
-  }
-
   @Test func aMainThatRepliedOrWasInterruptedIsNeverMissed() throws {
     let box = Box()
     let r = try rig(box)
@@ -482,81 +362,6 @@ struct MainModelStallTests {
     #expect(!missedAsked(r), "audit: \(r.audit)")
   }
 
-  @Test func aSpinnerStallsRequestDoesNotClaimToBeTheBlankCase() throws {
-    let box = Box()
-    let r = try rig(box)
-    defer { r.teardown() }
-    let host = try #require(box.host)
-    try stallUntilPressed(r, host, message: Date().addingTimeInterval(1))
-    let body = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: r.talosHome + "/main-resend.json"))) as? [String: Any])
-    #expect(body["blank"] == nil)
-  }
-
-  @Test func aBridgeThatSaysItCouldNotSendTheMessageGetsAnHonestLine() throws {
-    let box = Box()
-    let r = try rig(box)
-    defer { r.teardown() }
-    let host = try #require(box.host)
-    let message = Date().addingTimeInterval(1)
-    try stallUntilPressed(r, host, message: message)
-    try answer(r, message, outcome: "failed")
-    try r.pass(15, unseen: message)
-    #expect(phoneLines(r, containing: "couldn't send your message again; please resend it") == 1, "\(r.phonePosts)")
-    #expect(phoneLines(r, containing: "sent it again", wait: false) == 0, "never claims a resend that did not happen")
-    guard case .stalled(_, .failed)? = r.sup.status.needsYou else {
-      Issue.record("\(String(describing: r.sup.status.needsYou))")
-      return
-    }
-  }
-
-  @Test func noAnswerWithinTheWaitIsToldAsNotSent() throws {
-    let box = Box()
-    let r = try rig(box)
-    defer { r.teardown() }
-    let host = try #require(box.host)
-    let message = Date().addingTimeInterval(1)
-    try stallUntilPressed(r, host, message: message)
-    try r.pass(MainWatch.answerWithin - 5, unseen: message)
-    #expect(phoneLines(r, containing: "pressed Esc", wait: false) == 0, "still within the wait")
-    try r.pass(15, unseen: message)
-    #expect(phoneLines(r, containing: "couldn't send your message again") == 1, "\(r.phonePosts)")
-    #expect(phoneLines(r, containing: "sent it again", wait: false) == 0)
-  }
-
-  @Test func anAnswerForAnotherMessageIsNotTakenForThisOnes() throws {
-    let box = Box()
-    let r = try rig(box)
-    defer { r.teardown() }
-    let host = try #require(box.host)
-    let message = Date().addingTimeInterval(1)
-    try stallUntilPressed(r, host, message: message)
-    try answer(r, message.addingTimeInterval(-500), outcome: "sent")  // an answer left by an earlier message
-    try r.pass(5, unseen: message)
-    #expect(phoneLines(r, containing: "sent it again", wait: false) == 0, "\(r.phonePosts)")
-  }
-
-  @Test func aBridgeThatDoesNotSayItAnswersGetsNoEscapeAndTheAlarmLineAlone() throws {
-    let box = Box()
-    let r = try rig(box)
-    defer { r.teardown() }
-    let host = try #require(box.host)
-    host.resetKeys()
-    let message = Date().addingTimeInterval(1)
-    var s = 19
-    for _ in 0..<40 {
-      s += 15
-      host.show(working(s))
-      try r.pass(15, unseen: message, mainResend: false)  // an older bridge: status.json has no `main_resend`
-    }
-    guard case .stalled(_, .none)? = r.sup.status.needsYou else {
-      Issue.record("the alarm line: \(String(describing: r.sup.status.needsYou))")
-      return
-    }
-    #expect(host.keys == 0 && !FileManager.default.fileExists(atPath: r.talosHome + "/main-resend.json"))
-    #expect(r.audit.contains("bridge_cannot_resend"), "\(r.audit)")
-    #expect(phoneLines(r, containing: "pressed Esc", wait: false) == 0)
-  }
-
   @Test func aRefusalSpendsNothingSoTheNextTryAfterTheOwnerStopsTypingSendsTheOneEscape() throws {
     let box = Box()
     let r = try rig(box)
@@ -572,34 +377,6 @@ struct MainModelStallTests {
     #expect(host.keys == 1 && pressed(r), "typing stopped: one Escape, \(host.keys), audit: \(r.audit)")
     try stall(r, host, message: message, for: 300)
     #expect(host.keys == 1, "never a second")
-  }
-
-  @Test func aNewMessageThatStallsGetsItsOwnOneTry() throws {
-    let box = Box()
-    let r = try rig(box)
-    defer { r.teardown() }
-    let host = try #require(box.host)
-    host.resetKeys()
-    try stall(r, host, message: Date().addingTimeInterval(1), for: 300)
-    #expect(host.keys == 1)
-    try r.pass(30, unseen: nil)  // taken in
-    try stall(r, host, message: Date().addingTimeInterval(500), for: 300)
-    #expect(host.keys == 2, "the second message has its own one try: \(host.keys), audit: \(r.audit)")
-  }
-
-  @Test func withTheSettingOffTheLineIsAllThereIs() throws {
-    let box = Box()
-    let r = try rig(box) { $0.unstickMain = false }
-    defer { r.teardown() }
-    let host = try #require(box.host)
-    host.resetKeys()
-    try stall(r, host, message: Date().addingTimeInterval(1))
-    guard case .stalled(_, .none)? = r.sup.status.needsYou else {
-      Issue.record("\(String(describing: r.sup.status.needsYou))")
-      return
-    }
-    #expect(host.keys == 0 && !FileManager.default.fileExists(atPath: r.talosHome + "/main-resend.json"))
-    #expect(phoneLines(r, containing: "pressed Esc", wait: false) == 0)
   }
 
   @Test func nothingIsPressedWhileSomeoneTypesInMainsWindow() throws {

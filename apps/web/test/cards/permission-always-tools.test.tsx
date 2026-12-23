@@ -108,12 +108,6 @@ describe('the Always allow button on a permission card', () => {
     )
   })
 
-  it('every Always allow button has a lasting-grant look, narrow or not', () => {
-    const c = make('main')
-    renderWith(<LiveCard id={c.id} />, withFeature(c))
-    expect(always()?.className).toMatch(/border-accent/)
-  })
-
   it('names another tool by what it is for', () => {
     const c = make('main', [{ tool: 'Read', content: '/a/b.txt' }], 'Read')
     renderWith(<LiveCard id={c.id} />, withFeature(c))

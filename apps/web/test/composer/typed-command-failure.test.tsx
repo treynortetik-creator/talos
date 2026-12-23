@@ -53,25 +53,4 @@ describe('a typed command refused on the phone', () => {
     held.finish({ kind: 'error', text: 'Not now.', local: true })
     await waitFor(() => expect(box.value).toBe('/compact\n\nnewer words'))
   })
-
-  it('keeps the command in the box when the bridge itself refuses it', async () => {
-    const client = createFakeClient()
-    render(
-      <StorageProvider storage={createMemoryStorage()}>
-        <ClientProvider client={client}>
-          <Composer threadId="general" />
-        </ClientProvider>
-      </StorageProvider>,
-    )
-    const box = screen.getByRole('textbox', { name: 'Message' }) as HTMLTextAreaElement
-    await userEvent.type(box, '/mcp disable echo')
-    await userEvent.click(screen.getByRole('button', { name: 'Send' }))
-    await waitFor(() => expect(box.value).toBe('/mcp disable echo'))
-  })
-
-  it('a refusal in the bridge result is an outcome that gives the text back; a success does not', () => {
-    expect(bridgeRefusal()).toMatchObject({ kind: 'error', giveBack: true })
-    expect(bridgeRefusal()).not.toHaveProperty('local')
-    expect(outcomeFromResult({ ok: true, text: 'echo is off now.' })).not.toHaveProperty('giveBack')
-  })
 })

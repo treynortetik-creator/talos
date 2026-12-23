@@ -2,7 +2,9 @@
 // and its polling (tail.ts) are tested apart from this. Everything shown is plain words for the owner: a tool call is its name and
 // one short line (a path, a command), a result is capped, and no item is ever shown as raw JSON. Text from the agent is data: it is
 // rendered as text, never as markup.
+import { toolPhrase } from '../../lib/plainWords.ts'
 import type { TraceRaw } from '../../lib/traceClient.ts'
+import { commandWords } from './commandWords.ts'
 
 export const FIRST_PAGE = 50
 export const OLDER_PAGE = 50
@@ -29,6 +31,8 @@ export type RowKind =
 
 export type Chip = { text: string; tone: 'wait' | 'ok' | 'bad' | 'plain' }
 
+const detailsOf = (...parts: Array<string | undefined>): string => parts.filter(Boolean).join('\n')
+
 export type Row = {
   key: string
   seq: number
@@ -37,6 +41,8 @@ export type Row = {
   label: string
   /** The line under the label (a message, a tool's one-line summary, a capped result). Plain text. */
   text?: string
+  /** A tool's name with what went in or came out: shown only when the owner asks. */
+  details?: string
   /** The text was cut for the sheet. */
   cut?: boolean
   chip?: Chip
@@ -81,6 +87,10 @@ export function askChip(a: Ask): Chip {
       return { text: 'Cancelled', tone: 'bad' }
   }
 }
+
+/** A refused or cancelled request did not happen: its line must not read as if it had. */
+const asked = (label: string, ask: Ask | undefined): string =>
+  ask === 'decline' || ask === 'cancel' ? `Asked first: ${label}` : label
 
 /** Where each tool call stands, by its id: the last word on its ask in the items given (a call line, or an ask line, whichever is later). */
 export function askStates(items: readonly TraceRaw[]): Map<string, Ask> {
@@ -152,8 +162,8 @@ export function toRow(e: TraceRaw, asks: Map<string, Ask>, names: Map<string, st
         return {
           ...base,
           kind: 'tool',
-          label: `Tool: ${name}`,
-          ...(summary ? { text: summary } : {}),
+          label: asked(toolPhrase(name), ask),
+          details: detailsOf(name, summary),
           ...(ask ? { chip: askChip(ask) } : {}),
         }
       }
@@ -163,8 +173,8 @@ export function toRow(e: TraceRaw, asks: Map<string, Ask>, names: Map<string, st
       return {
         ...base,
         kind: 'result',
-        label: was ? `Result: ${was}` : 'Result',
-        ...(c.text ? { text: c.text } : {}),
+        label: was ? toolPhrase(was) : 'Result',
+        ...(was || c.text ? { details: detailsOf(was, c.text) } : {}),
         cut: c.cut || e.outputTruncated === true,
         chip: failed ? { text: 'Failed', tone: 'bad' } : { text: 'Done', tone: 'ok' },
       }
@@ -176,8 +186,8 @@ export function toRow(e: TraceRaw, asks: Map<string, Ask>, names: Map<string, st
       return {
         ...base,
         kind: 'ask',
-        label: tool ? `Asked to use ${tool}` : 'Asked for permission',
-        ...(prompt ? { text: prompt } : {}),
+        label: tool ? asked(toolPhrase(tool), ask) : 'Asked for permission',
+        ...(tool || prompt ? { details: detailsOf(tool, prompt) } : {}),
         chip: askChip(ask),
       }
     }
@@ -265,19 +275,13 @@ export function toRows(items: readonly TraceRaw[], live: readonly TraceRaw[]): R
 
 // ---- the working line's one-liner ----
 
-const ACTIVITY_CHARS = 80
-const FILE_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit'])
-const baseName = (p: string) => p.split('/').filter(Boolean).pop() ?? p
-
-function verbFor(name: string, input: unknown): string {
-  const what = toolSummary(input)
-  if (name === 'Bash') return what ? `Running ${what}` : 'Running a command'
-  if (name === 'Read') return what ? `Reading ${what}` : 'Reading a file'
-  if (FILE_TOOLS.has(name)) return what ? `Editing ${baseName(what)}` : 'Editing a file'
-  if (name === 'Grep' || name === 'Glob') return what ? `Searching ${what}` : 'Searching'
-  if (name === 'WebFetch') return what ? `Fetching ${what}` : 'Fetching a page'
-  if (name === 'WebSearch') return what ? `Searching the web for ${what}` : 'Searching the web'
-  return `Using ${name}`
+/**
+ * A command in everyday words: what it is known to do, else the list's phrase for a command. Never the command, and not the
+ * agent's description of it either: that may name a path or a tool.
+ */
+function commandVerb(input: unknown): string {
+  const i = input && typeof input === 'object' ? (input as Record<string, unknown>) : {}
+  return commandWords(str(i.command) ?? '') || toolPhrase('Bash')
 }
 
 /**
@@ -302,7 +306,8 @@ export function liveActivity(
     const id = str(e.toolUseId)
     const name = str(e.toolName)
     if (e.type !== 'tool' || !name || (id && done.has(id))) continue
-    return { text: cap(verbFor(name, e.input), ACTIVITY_CHARS - 1).text, waiting }
+    const words = name === 'Bash' ? commandVerb(e.input) : toolPhrase(name)
+    return { text: words, waiting }
   }
   return undefined
 }

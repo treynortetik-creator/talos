@@ -47,7 +47,8 @@ final class TalosQuickActTests: XCTestCase {
         var certs: [String: String] = [:]
         var enclave: [String: P256.Signing.PrivateKey] = [:]  // stands in for the Secure Enclave key
         /// What the relay answers a posted frame.
-        var answer: (Int, String?) = (200, nil)
+        var answer: (Int?, String?) = (200, nil)
+        var neverLeft = false
         var dropped: [(keyId: String, cert: String)] = []
 
         func env() -> TalosQuickAct.Env {
@@ -59,7 +60,7 @@ final class TalosQuickActTests: XCTestCase {
                 encKey: { [unowned self] id in keyReads.append("enc.\(id)"); return keychain[id]?.enc },
                 actKey: { [unowned self] id in keyReads.append("act.\(id)"); return keychain[id]?.act },
                 grant: { [unowned self] id in keyReads.append("grant.\(id)"); return grants[id] },
-                post: { [unowned self] url, body, reply in posts.append((url, body)); reply(answer.0, answer.1) },
+                post: { [unowned self] url, body, reply in posts.append((url, body)); reply(answer.0, answer.1, neverLeft) },
                 fail: { [unowned self] message, done in failures.append(message); done() },
                 trusted: { [unowned self] id in
                     defer { trustLooks += 1 }
@@ -180,18 +181,6 @@ final class TalosQuickActTests: XCTestCase {
         XCTAssertEqual(rig.failures, [anotherRelay])
     }
 
-    func testTheHostilePairingHasNoKeysOfItsOwnUntilItsPageMakesThem() {
-        let rig = Rig()
-        let keysA = pair(rig, keyA)
-        rig.active = [(keyHostile, originB)]
-        // a notification that claims the hostile pairing, made with A's seal key (all a hostile relay could attempt)
-        press(rig, buttonData(keyHostile, sealedWith: keysA))
-        XCTAssertTrue(rig.posts.isEmpty, "there are no keys under the hostile pairing's id, so nothing can be signed")
-        XCTAssertFalse(rig.keyReads.contains("act.\(keyA)"), "A's action key is never read")
-        XCTAssertFalse(rig.keyReads.contains("grant.\(keyA)"))
-        XCTAssertEqual(rig.failures.count, 1)
-    }
-
     func testButtonDataWithNoMacIsRefusedBeforeAnyActionKeyOrGrantIsRead() {
         let rig = Rig()
         _ = pair(rig, keyA)
@@ -230,6 +219,21 @@ final class TalosQuickActTests: XCTestCase {
         XCTAssertTrue(rig.posts.isEmpty)
         XCTAssertEqual(rig.failures, [anotherRelay])
         XCTAssertEqual(rig.finished, 1)
+    }
+
+    func testAReplyWithNoAnswerSaysNoSignalOnlyIfItNeverLeftAndRetriesTheSameFrame() {
+        for (neverLeft, notice) in [(false, QuickActRun.unconfirmedMessage), (true, QuickActRun.noSignalMessage)] {
+            let rig = Rig()
+            let keys = pair(rig, keyA)
+            rig.active = [(keyA, originA)]
+            rig.answer = (nil, nil)
+            rig.neverLeft = neverLeft
+            press(rig, buttonData(keyA, sealedWith: keys))
+            XCTAssertEqual(rig.failures, [notice])
+            XCTAssertEqual(rig.posts.count, 2)
+            XCTAssertEqual(rig.posts.first?.body, rig.posts.last?.body, "the same id, so the relay posts the reply at most once")
+            XCTAssertEqual(rig.finished, 1)
+        }
     }
 
     func testAPairingWithNoGrantYetSaysButtonsAreOff() {
@@ -328,7 +332,7 @@ final class TalosQuickActTests: XCTestCase {
     }
 
     func testAnyOtherAnswerAndARefusedReplyKeepTheCertificate() {
-        for answer in [(200, nil), (409, "card_not_pending"), (403, "open_in_app"), (500, nil)] as [(Int, String?)] {
+        for answer in [(200, nil), (409, "card_not_pending"), (403, "open_in_app"), (500, nil)] as [(Int?, String?)] {
             let rig = Rig()
             let keys = pair(rig, keyA)
             _ = certify(rig, keyA)

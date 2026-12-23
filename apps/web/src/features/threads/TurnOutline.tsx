@@ -1,7 +1,7 @@
-// Adapted from t3code apps/web/src/components/chat/TimelineMinimap.tsx, commit a154aa71.
-// MIT, Copyright (c) 2026 T3 Tools Inc. See THIRD_PARTY_NOTICES.md.
+// Ported from t3code apps/web/src/components/chat/TimelineMinimap.tsx, commit a154aa71, MIT, Copyright (c) 2026 T3 Tools Inc., see THIRD_PARTY_NOTICES.md
 import { type MouseEvent, type RefObject, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
+import { clockTime, dayLabel } from '../../lib/format.ts'
 import { Button } from '../../ui/button.tsx'
 import { IconChevronUp, IconClose, IconTurnOutline } from '../../ui/icons.tsx'
 import { Sheet, SheetClose, SheetContent, SheetTitle, SheetTrigger } from '../../ui/sheet.tsx'
@@ -22,13 +22,23 @@ export function TurnOutline({
   onSelect,
   scrollRef,
   header,
+  onOpener,
 }: {
   turns: Turn[]
   onSelect: (id: string) => void
   scrollRef: RefObject<HTMLDivElement | null>
+  /** Where the "Browse turns" button is drawn; none while a header has folded it into its menu. */
   header: HTMLElement | null | undefined
+  /** Told how to open the turn list from a menu: null while there is nothing to browse. */
+  onOpener?: ((open: (() => void) | null) => void) | undefined
 }) {
   const [activeId, setActive] = useState<string | null>(null)
+  const [listOpen, setListOpen] = useState(false)
+  const browsable = turns.length > 1
+  useEffect(() => {
+    onOpener?.(browsable ? () => setListOpen(true) : null)
+    return () => onOpener?.(null)
+  }, [browsable, onOpener])
   const toolbar = useRef<HTMLDivElement>(null)
   const [view, setView] = useState({ first: 0, last: 0, current: 0 })
   useEffect(() => {
@@ -78,7 +88,31 @@ export function TurnOutline({
   }, [turns, scrollRef])
   const index = turns.findIndex((turn) => turn.id === activeId)
   const active = turns[index]
-  if (turns.length < 2) return null
+  // the phone's search asks for the turns as a plain list in its Conversation tab, newest first
+  if (header?.dataset.turns === 'list') {
+    const today = dayLabel(new Date().toISOString())
+    return createPortal(
+      turns.toReversed().map((turn) => {
+        const day = dayLabel(turn.at)
+        return (
+          <button
+            key={turn.id}
+            type="button"
+            data-testid="turn-row"
+            className="flex min-h-11 w-full items-start gap-3 border-b border-line/60 px-4 py-3 text-left"
+            onClick={() => onSelect(turn.id)}
+          >
+            <span className="min-w-0 flex-1">
+              <Preview turn={turn} />
+            </span>
+            <span className="shrink-0 text-xs text-text-2">{day === today ? clockTime(turn.at) : day}</span>
+          </button>
+        )
+      }),
+      header,
+    )
+  }
+  if (!browsable) return null
   const last = turns.length - 1
   // In a long thread the marks group together. Every turn is still reachable by pointer or key.
   const marks = Math.min(turns.length, 40)
@@ -179,9 +213,9 @@ export function TurnOutline({
           )}
         </button>
       </div>
-      {header &&
-        createPortal(
-          <Sheet>
+      <Sheet open={listOpen} onOpenChange={setListOpen}>
+        {header &&
+          createPortal(
             <SheetTrigger asChild>
               <button
                 type="button"
@@ -191,31 +225,39 @@ export function TurnOutline({
               >
                 <IconTurnOutline width={20} height={20} />
               </button>
-            </SheetTrigger>
-            <SheetContent aria-describedby={undefined}>
-              <div className="flex items-center justify-between">
-                <SheetTitle className="text-lg font-semibold">Conversation turns</SheetTitle>
-                <SheetClose asChild>
-                  <Button variant="ghost" aria-label="Close">
-                    <IconClose />
-                  </Button>
-                </SheetClose>
-              </div>
-              {turns.map((turn) => (
-                <SheetClose key={turn.id} asChild>
-                  <button
-                    type="button"
-                    className="block min-h-11 w-full rounded-button px-2 py-3 text-left hover:bg-surface-2 focus-visible:outline-focus"
-                    onClick={() => onSelect(turn.id)}
-                  >
-                    <Preview turn={turn} />
-                  </button>
-                </SheetClose>
-              ))}
-            </SheetContent>
-          </Sheet>,
-          header,
-        )}
+            </SheetTrigger>,
+            header,
+          )}
+        <SheetContent
+          aria-describedby={undefined}
+          onCloseAutoFocus={(e) => {
+            // opened from the header's menu: there is no button of its own to go back to
+            if (header) return
+            e.preventDefault()
+            document.querySelector<HTMLElement>('[data-thread-menu]')?.focus()
+          }}
+        >
+          <div className="flex items-center justify-between">
+            <SheetTitle className="text-lg font-semibold">Conversation turns</SheetTitle>
+            <SheetClose asChild>
+              <Button variant="ghost" aria-label="Close">
+                <IconClose />
+              </Button>
+            </SheetClose>
+          </div>
+          {turns.map((turn) => (
+            <SheetClose key={turn.id} asChild>
+              <button
+                type="button"
+                className="block min-h-11 w-full rounded-button px-2 py-3 text-left hover:bg-surface-2 focus-visible:outline-focus"
+                onClick={() => onSelect(turn.id)}
+              >
+                <Preview turn={turn} />
+              </button>
+            </SheetClose>
+          ))}
+        </SheetContent>
+      </Sheet>
     </>
   )
 }

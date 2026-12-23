@@ -21,7 +21,9 @@ import { say } from '../owner-words.ts'
 import { AdapterError, healthState, issueFor } from './chronos-adapter.ts'
 import { hostLabel, localZone } from './discovery.ts'
 import { doctorCommand } from './doctor-command.ts'
+import { withoutJobNames } from './health-issues.ts'
 import { syncBackgroundMemory } from './job-memory-background.ts'
+import { withoutSleptHung } from './run-sleep.ts'
 import type { ScheduleService } from './service.ts'
 import {
   FAILURE_STATUSES,
@@ -38,7 +40,7 @@ export async function safeSnapshot(this: ScheduleService): Promise<ScheduleSnaps
   const d = await this.ensure()
   try {
     const source = await d.adapter.snapshot()
-    const snap = this.overlay(source)
+    const snap = withoutSleptHung.call(this, this.overlay(source))
     if (this.problem && (this.problem.code === 'adapter_timeout' || this.problem.code === 'registry_unreadable'))
       this.problem = null
     if (d.state === 'ready') {
@@ -89,7 +91,7 @@ export function degraded(this: ScheduleService, err: AdapterError): ScheduleSnap
   const health: SchedulerHealthT = {
     state: healthState(issues, base?.health.paused_all ?? false),
     adapter: base?.health.adapter ?? { id: 'chronos', version: null, api: 1 },
-    tz: base?.health.tz ?? localZone(this.ctx.env),
+    tz: base?.health.tz ?? localZone(),
     host_label: base?.health.host_label ?? hostLabel(),
     session_runner: base?.health.session_runner ?? 'unknown',
     paused_all: base?.health.paused_all ?? false,
@@ -123,11 +125,13 @@ export function overlay(this: ScheduleService, snap: ScheduleSnapshotT): Schedul
         last_run: {
           ...r,
           // Chronos knows a session run only as ran/failed; the bridge knows why it failed (S3.3)
-          // (a run Chronos closed as timed_out that the agent then finished fine is ok here)
+          // (a run Chronos closed as timed_out or session_ended that the agent then finished fine is ok here)
           ...(n.status &&
           n.status !== 'running' &&
           !keepFailure &&
-          (r.status === 'failed' || r.status === 'ok' || (r.status === 'timed_out' && n.status === 'ok'))
+          (r.status === 'failed' ||
+            r.status === 'ok' ||
+            ((r.status === 'timed_out' || r.status === 'session_ended') && n.status === 'ok'))
             ? { status: n.status }
             : {}),
           ...(withMainMark(n) ? { summary: (withMainMark(n) as string).slice(0, 280) } : {}),
@@ -199,7 +203,7 @@ export function sendStatus(this: ScheduleService, snap: ScheduleSnapshotT) {
   this.healthSig = healthSig
   this.ctx.transport.sendEphemeral(
     scheduleStatusFrame(this.now(), {
-      health: snap.health,
+      health: withoutJobNames(snap.health),
       changed: changed.slice(0, 200),
       removed: removed.slice(0, 200),
       alert,
@@ -218,7 +222,9 @@ function sendQueuedAlert(this: ScheduleService) {
   if (!health || !this.gate()) return
   const alert = this.pendingAlerts.shift()
   if (!alert) return
-  this.ctx.transport.sendEphemeral(scheduleStatusFrame(this.now(), { health, changed: [], removed: [], alert }))
+  this.ctx.transport.sendEphemeral(
+    scheduleStatusFrame(this.now(), { health: withoutJobNames(health), changed: [], removed: [], alert }),
+  )
   if (this.pendingAlerts.length) void this.enqueue(async () => sendQueuedAlert.call(this))
 }
 
@@ -235,9 +241,9 @@ export async function noticesFor(this: ScheduleService, snap: ScheduleSnapshotT)
       const keys = r.run_id ? all.slice(0, 1) : all
       if (!keys.some((k) => this.sidecar.wasNotified(k))) await this.reportFailure(s, r.status, r.ds, keys)
     }
-    if (s.today === 'missed') {
+    const slot = missOfJob(this, s)
+    if (slot !== undefined) {
       // One notice per job per DAY: with several fire times, each slot a closed session misses would otherwise say it again.
-      const slot = this.missedSlot(s.id)
       const ds = dateOfRunKey(slot)
       const keys = failKeys(s.id, undefined, ds, 'missed')
       // a slot the plan's usage limit stopped (its own slot, not its day) is not one nobody was there for: an older Chronos still calls it missed once its window closes
@@ -250,8 +256,8 @@ export async function noticesFor(this: ScheduleService, snap: ScheduleSnapshotT)
       ) {
         // A quiet miss is marked as told, so it is not announced later, when the job is switched on or the session wakes. The
         // mark is of its slot alone: the day's key is for told misses, so a later slot the same day still gets its notice.
-        if (this.quietMiss(s, snap.health)) this.markAll([quietMissKey(s.id, slot)])
-        else await this.reportFailure(s, 'missed', ds, keys)
+        if (this.quietMiss(s, snap.health, slot)) this.markAll([quietMissKey(s.id, slot)])
+        else await this.reportFailure(s, 'missed', ds, keys, slot)
       }
     }
     if (s.today === 'held' && this.managed(snap)) await this.noticeHeld(s)
@@ -263,10 +269,22 @@ export function missedSlot(this: ScheduleService, jobId: string): string {
   return this.chronos()?.dayOf(jobId) ?? this.iso().slice(0, 10)
 }
 
-/** The date of that slot: what a missed notice is counted under. */
-export function missedDay(this: ScheduleService, jobId: string): string {
-  return dateOfRunKey(this.missedSlot(jobId))
+/**
+ * The run key of the job's last scheduled day before today when nothing ran it (Chronos says so), or undefined. Asked only when
+ * `today` is not a miss itself. Never a wake_me timer: one the scheduler missed is sent late (wake-me/service.ts). Never a check-in
+ * either: a Mac closed in the evening misses the day's last check every time, and the next check covers it.
+ */
+export function earlierMiss(this: ScheduleService, jobId: string): string | undefined {
+  return isWakeJobId(jobId) || this.isHeartbeatJob(jobId) ? undefined : this.chronos()?.missOf(jobId)?.ds
 }
+
+/**
+ * The run key of the miss a job has to answer for, or undefined: what the thread's row and the heartbeat's list both read. Today's,
+ * or the last day's: a window that closes at midnight or later, or while the Mac sleeps past midnight, is first seen when `today`
+ * is already the next run.
+ */
+const missOfJob = (svc: ScheduleService, s: ScheduleT): string | undefined =>
+  s.today === 'missed' ? svc.missedSlot(s.id) : svc.earlierMiss(s.id)
 
 /**
  * The parks that are a session at rest: only the owner's own stop. An idle park looks the same whether the session was just
@@ -289,29 +307,36 @@ export function sessionResting(this: ScheduleService, threadId: string): boolean
 
 /**
  * A miss the owner is not told about: nobody expected the run (the job is off or paused, which is what the app's off switch
- * does, or everything is paused: Chronos still calls such a slot missed), or the owner stopped the job's thread session and it
+ * does, or everything is paused: Chronos still calls such a slot missed; or it was so when the window closed), or the owner stopped the job's thread session and it
  * holds no offer of that slot. An offer it was sent and never started (or gave back with SKIP) decides: only the latter is quiet.
  */
-export function quietMiss(this: ScheduleService, s: ScheduleT, health: SchedulerHealthT): boolean {
+export function quietMiss(
+  this: ScheduleService,
+  s: ScheduleT,
+  health: SchedulerHealthT,
+  slot = this.missedSlot(s.id),
+): boolean {
   if (!s.enabled || s.paused || health.paused_all) return true
+  // It may be on by now and have been off at the time: Chronos remembers (paused, held, or changed since).
+  const miss = this.chronos()?.missOf(s.id)
+  if (miss?.quiet && miss.ds === slot) return true
   if (!this.sessionResting(this.threadOfJob(s.id).id)) return false
-  const slot = this.missedSlot(s.id)
   return !this.sidecar
     .offersOfDay(s.id, dateOfRunKey(slot))
     .some((o) => o.trigger === 'clock' && o.ds === slot && !o.released)
 }
 
-/** The jobs missed today that are worth telling: the heartbeat's "schedule failures" source reads these. */
+/** The jobs whose latest run was missed and is worth telling: the heartbeat's "schedule failures" source reads these. */
 export function missedJobs(this: ScheduleService): Array<{ id: string; name: string; ds: string }> {
   const snap = this.lastGood
   if (!snap) return []
   return snap.schedules.flatMap((s) => {
-    if (s.today !== 'missed') return []
-    const slot = this.missedSlot(s.id)
+    const slot = missOfJob(this, s)
+    if (slot === undefined) return []
     // the day-keyed mark is the one this code wrote before quiet misses were told apart by slot: marks already on disk still hide
     const marked = [slot, dateOfRunKey(slot)].some((k) => this.sidecar.wasNotified(quietMissKey(s.id, k)))
-    if (this.quietMiss(s, snap.health) || marked) return []
-    return [{ id: s.id, name: s.name, ds: this.missedDay(s.id) }]
+    if (this.quietMiss(s, snap.health, slot) || marked) return []
+    return [{ id: s.id, name: s.name, ds: dateOfRunKey(slot) }]
   })
 }
 
@@ -320,7 +345,15 @@ export function markAll(this: ScheduleService, keys: string[]): boolean {
   return this.sidecar.markAllNotified(keys, this.now())
 }
 
-export async function reportFailure(this: ScheduleService, s: ScheduleT, status: string, ds: string, keys: string[]) {
+export async function reportFailure(
+  this: ScheduleService,
+  s: ScheduleT,
+  status: string,
+  ds: string,
+  keys: string[],
+  /** The run key of the slot, for a miss. */
+  slot?: string,
+) {
   if (!this.markAll(keys)) return
   await this.jobFailed({
     id: s.id,
@@ -329,6 +362,7 @@ export async function reportFailure(this: ScheduleService, s: ScheduleT, status:
     ds,
     runId: status === 'missed' ? undefined : s.last_run?.run_id,
     row: true,
+    slot,
   })
 }
 
@@ -453,10 +487,18 @@ async function pauseOne(
  * Why a job was missed, from what this bridge did with it that day. "No session was running" is said only when the job was
  * never offered; an offer the session answered with SKIP, or never started, is said as that.
  */
-export function missedWhy(this: ScheduleService, jobId: string, day: string | undefined): string {
+export function missedWhy(
+  this: ScheduleService,
+  jobId: string,
+  day: string | undefined,
+  slot = this.missedSlot(jobId),
+): string {
   // only the missed slot's own offers speak: an earlier slot that was offered and ran says nothing of this one
-  const slot = this.missedSlot(jobId)
-  const offers = day ? this.sidecar.offersOfDay(jobId, day).filter((o) => o.trigger === 'clock' && o.ds === slot) : []
+  // ...and an offer that did run is not one that "never started" (a one-shot moved to a later time the same day keeps its key)
+  const unrun = (o: { run_id: string }) => !this.sidecar.inflightOf(o.run_id)?.closed
+  const offers = day
+    ? this.sidecar.offersOfDay(jobId, day).filter((o) => o.trigger === 'clock' && o.ds === slot && unrun(o))
+    : []
   const last = offers.sort((a, b) => a.at - b.at)[offers.length - 1]
   if (!last) return FAILURE_WORDS.missed as string
   if (last.released)
@@ -473,18 +515,22 @@ export async function postFailure(
   ds?: string,
   /** Main was woken to fix it (service-repair.ts): the row says so instead of sending the owner to Schedules. */
   repairing = false,
+  slot?: string,
 ) {
   const why = FAILURE_WORDS[status] ?? status
   const text =
     status === 'missed'
-      ? `Scheduled job "${safeLine(name)}" was missed: ${this.missedWhy(jobId, ds)}. Open Schedules.`
+      ? `Scheduled job "${safeLine(name)}" was missed: ${this.missedWhy(jobId, ds, slot)}. Open Schedules.`
       : `Scheduled job "${safeLine(name)}" didn't finish: ${why}. ${repairing ? 'Main is looking into it.' : 'Open Schedules.'}`
   await postSystemNotice(this.ctx, text, { thread: this.threadOfJob(jobId) })
 }
 
+/** Told once: this version of the job is on hold. */
+export const heldKey = (s: Pick<ScheduleT, 'id' | 'content_hash'>) => `held|${s.id}|${s.content_hash}`
+
 /** The job's files changed outside the app: Chronos holds it. Tell the session once per version (S6.3). */
 export async function noticeHeld(this: ScheduleService, s: ScheduleT) {
-  const key = `held|${s.id}|${s.content_hash}`
+  const key = heldKey(s)
   if (this.sidecar.wasNotified(key)) return
   if (!this.sidecar.markNotified(key, this.now())) return
   const ts = this.iso()

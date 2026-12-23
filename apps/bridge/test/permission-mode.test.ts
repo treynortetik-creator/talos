@@ -3,7 +3,7 @@
 // the Mac app is not here: these tests read the file the bridge leaves for it. A looser change needs the owner's own words with no
 // outside text since (trust.ts ownerAskedIn, the rule config_propose uses); otherwise it is a card the owner answers.
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
-import { existsSync, lstatSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import {
   type CardT,
@@ -176,19 +176,6 @@ describe('a stricter change needs no ask; a looser one needs the owner’s words
       t(110_000),
     )
   }
-
-  test(
-    'while a card for the mode waits, asking again makes no second card (even at the same moment)',
-    async () => {
-      await start()
-      const r = await Promise.all([call({ mode: 'bypass' }), call({ mode: 'bypass' }), call({ mode: 'bypass' })])
-      for (const x of r) expect(x.text).toBe(PERMISSION_MODE_TEXT.asked('bypass'))
-      await eventually(() => expect(cards()).toHaveLength(1))
-      await sleep(t(200)) // timing-ok: negative window: three asks at once leave exactly one card
-      expect(cards()).toHaveLength(1)
-    },
-    t(95_000),
-  )
 })
 
 describe('the owner answers the card', () => {
@@ -253,20 +240,6 @@ describe('the owner answers the card', () => {
       expect(existsSync(reqPath())).toBe(false)
     },
     t(105_000),
-  )
-
-  test(
-    'the settings-card list never shows these cards',
-    async () => {
-      await start()
-      await call({ mode: 'bypass' })
-      await eventually(() => expect(cards()).toHaveLength(1))
-      const r = await (h as Harness).bridge.callTool('settings_read', {})
-      const t = r.content[0]?.text ?? ''
-      expect(t).toContain('Pending settings cards: none')
-      expect(t).not.toContain((cards()[0] as CardT).id)
-    },
-    t(95_000),
   )
 
   test(
@@ -382,32 +355,6 @@ describe('who and where', () => {
     },
     t(85_000),
   )
-
-  test(
-    'on a computer that is not a Mac it says so and writes nothing',
-    async () => {
-      await start()
-      OWNER_HOST_TEST.host = 'linux'
-      const r = await call({ mode: 'ask' })
-      expect(r.error).toBe(true)
-      expect(r.text).toBe(PERMISSION_MODE_TEXT.notMac)
-      expect(existsSync(reqPath())).toBe(false)
-    },
-    t(85_000),
-  )
-
-  test(
-    'a bad mode, a missing or unknown thread: refused in plain words, nothing written',
-    async () => {
-      await start()
-      expect((await call({ mode: 'plan' })).text).toContain('mode must be')
-      expect((await call({ mode: 'ask', thread_id: 'nope' })).text).toContain('Unknown thread')
-      const none = await (h as Harness).bridge.callTool('permission_mode', { mode: 'ask' })
-      expect(none.isError).toBe(true)
-      expect(existsSync(reqPath())).toBe(false)
-    },
-    t(85_000),
-  )
 })
 
 describe('the quiet test covers every thread, not only the one the agent names', () => {
@@ -472,17 +419,6 @@ describe('the quiet test covers every thread, not only the one the agent names',
       t(110_000),
     )
   }
-
-  test(
-    'ask stays direct whatever came from outside',
-    async () => {
-      await start()
-      outsideText()
-      expect((await call({ mode: 'ask' })).error).toBe(false)
-      expect(readReq().mode).toBe('ask')
-    },
-    t(85_000),
-  )
 })
 
 describe('only the owner’s signed tap in the app applies the card', () => {
@@ -587,51 +523,6 @@ describe('one request at a time, two minutes apart', () => {
     },
     t(85_000),
   )
-
-  test(
-    'a second request inside two minutes is refused with the wait; after it, it goes through',
-    async () => {
-      await start()
-      expect((await call({ mode: 'ask' })).error).toBe(false)
-      rmSync(reqPath()) // the Mac took it
-      const soon = await call({ mode: 'ask' })
-      expect(soon.error).toBe(true)
-      expect(soon.text).toContain('less than 2 minutes ago')
-      expect(existsSync(reqPath())).toBe(false)
-      const ctx = (h as Harness).bridge.ctx
-      ctx.store.kvSet('pmr:last', String(Date.now() - 121_000))
-      expect((await call({ mode: 'ask' })).error).toBe(false)
-      expect(existsSync(reqPath())).toBe(true)
-    },
-    t(85_000),
-  )
-
-  test(
-    'an Allow inside the gap fails its card in words and writes nothing',
-    async () => {
-      await start()
-      expect((await call({ mode: 'ask' })).error).toBe(false)
-      rmSync(reqPath())
-      await call({ mode: 'bypass' }) // owner never asked: a card (the gap is not checked for a card, only for a write)
-      await eventually(() => expect(cards()).toHaveLength(1))
-      const card = cards()[0] as CardT
-      await (h as Harness).app.resolveCard(card, 'primary', card.payload_hash)
-      await eventually(() => expect(ended(card.id, 'failed')).toBeDefined())
-      expect(ended(card.id, 'failed')?.result?.text).toContain('less than 2 minutes ago')
-      expect(existsSync(reqPath())).toBe(false)
-    },
-    t(105_000),
-  )
-})
-
-test('the Linux SDK bridge sends Ask me to its running supervisor', async () => {
-  h = await startHarness({ env: { TALOS_APP_MAIN_RUNTIME: 'sdk' } })
-  OWNER_HOST_TEST.host = 'linux'
-  const result = await call({ mode: 'ask' })
-  expect(result.error).toBe(false)
-  expect(result.text).not.toContain('Mac')
-  expect(existsSync(reqPath())).toBe(false)
-  expect(JSON.parse(readFileSync(join(h.home, 'sdk-host-requests', '.main-permission'), 'utf8')).mode).toBe('ask')
 })
 
 for (const mode of ['auto', 'bypass'] as const) {

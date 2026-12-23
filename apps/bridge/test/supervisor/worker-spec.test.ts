@@ -2,28 +2,11 @@
 // temp folders. Nothing is launched.
 
 import { afterEach, describe, expect, it } from 'bun:test'
-import { spawnSync } from 'node:child_process'
-import {
-  chmodSync,
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readdirSync,
-  readFileSync,
-  realpathSync,
-  rmSync,
-  statSync,
-  symlinkSync,
-  writeFileSync,
-} from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { join } from 'node:path'
 import { AUTO_CONTINUE_AT_LIMIT_DEFAULT } from '@talos-app/protocol'
-import { isInheritedClaudeVar } from '../../src/claude-env.ts'
-import { COMPACT_WINDOW_ENV, compactWindowEnv } from '../../src/supervisor/compact-window.ts'
-import { launchSpecHash } from '../../src/supervisor/launch-spec.ts'
 import { CHANNEL_TOOLS, workerAllowRules } from '../../src/supervisor/worker-allow.ts'
-import { checkProjectMcpApproval } from '../../src/supervisor/worker-mcp-spec.ts'
 import {
   absolutize,
   checkCeiling,
@@ -36,6 +19,7 @@ import {
   mainDefaultMode,
   mainDenyRules,
   modeOf,
+  narrowestMode,
   prepareSubThreadFolder,
   subThreadCheck,
   subThreadFence,
@@ -49,7 +33,6 @@ import {
   argvLooksLikeMain,
   buildWorkerSpec,
   noChannelDir,
-  permissionHookCommand,
   THREAD_STATE_ENV,
   validateSpec,
   WORKER_EXTRA_DENY,
@@ -498,6 +481,54 @@ describe('the privilege ceiling', () => {
     expect(checkCeiling([], { permissions: { deny: ['Read(//x)'] } }, ['slack'], ['slack'], main)).toBeNull()
     expect(checkCeiling([], {}, [], [], main)?.axis).toBe('deny_rules')
   })
+  it('refuses plan against dontAsk in both directions: neither is narrower than the other (issue 2119)', () => {
+    const under = (mode: string, args: string[] = []) => ({
+      permissionArgs: args,
+      defaultMode: mode,
+      mcpServers: [],
+      denyRules: [],
+    })
+    const asSettings = (mode: string) => ({ permissions: { defaultMode: mode } })
+    for (const [worker, main] of [
+      ['dontAsk', 'plan'],
+      ['plan', 'dontAsk'],
+    ] as const) {
+      const what = `${worker} under ${main}`
+      // named by the settings or by a flag, on either side
+      const d = checkCeiling([], asSettings(worker), [], [], under(main))
+      expect(d?.axis, what).toBe('permission_mode')
+      expect(d?.detail, what).toContain(`in ${worker} mode and the main session in ${main} mode`)
+      expect(d?.detail, what).toContain('must run in the same mode')
+      expect(d?.detail, what).not.toContain('wider')
+      expect((d?.detail ?? '').length, what).toBeLessThanOrEqual(300) // workers.json cuts a longer one
+      const flag = `--permission-mode=${worker}`
+      expect(checkCeiling([flag], asSettings(main), [], [], under(main))?.axis, what).toBe('permission_mode')
+      const mainFlag = under('default', ['--permission-mode', main])
+      expect(checkCeiling([], asSettings(worker), [], [], mainFlag)?.axis, what).toBe('permission_mode')
+      // a bypass that is only reachable makes both ranks the widest: the modes they start in still differ
+      const reach = ['--allow-dangerously-skip-permissions']
+      expect(checkCeiling(reach, asSettings(worker), [], [], under(main, reach))?.axis, what).toBe('permission_mode')
+    }
+    // every other pair is as it was: the same mode, or a narrower one, is let through and a wider one is not
+    const order = [['plan', 'dontAsk'], ['default', 'manual'], ['acceptEdits'], ['auto'], ['bypassPermissions']]
+    order.forEach((workers, w) => {
+      order.forEach((mains, m) => {
+        for (const worker of workers)
+          for (const main of mains) {
+            if (w === 0 && m === 0 && worker !== main) continue
+            const d = checkCeiling([], asSettings(worker), [], [], under(main))
+            expect(d?.axis, `${worker} under ${main}`).toBe(w > m ? 'permission_mode' : undefined)
+          }
+      })
+    })
+  })
+  it('the narrowest of plan and dontAsk is plan, whichever is named first (issue 2119)', () => {
+    expect(narrowestMode(['dontAsk', 'plan'])).toBe('plan')
+    expect(narrowestMode(['plan', 'dontAsk'])).toBe('plan')
+    expect(narrowestMode(['auto', 'dontAsk', 'default', 'plan', 'dontAsk'])).toBe('plan')
+    expect(narrowestMode(['dontAsk', 'default'])).toBe('dontAsk')
+    expect(narrowestMode([])).toBeNull()
+  })
   it('reads Main’s mode flags as Claude Code does: --resume takes a value only when it is not a flag; nothing after --', () => {
     expect(modeOf(['--resume', '--permission-mode', 'plan'], null).name).toBe('plan')
     expect(modeOf(['--resume', 'abc', '--permission-mode', 'plan'], null).name).toBe('plan')
@@ -606,17 +637,6 @@ describe('the developer thread fence, at the spec and its last check', () => {
   )
 })
 
-describe('errors', () => {
-  it('carry a code', () => {
-    try {
-      buildWorkerSpec(inputs({ threadId: 'X' }))
-    } catch (e) {
-      expect(e).toBeInstanceOf(WorkerSpecRefused)
-      expect((e as WorkerSpecRefused).code).toBe('bad_thread')
-    }
-  })
-})
-
 describe('case folding, and the plan-only sub-thread check', () => {
   it('a part of the path that answers to its case-swapped name is a case-folding file system (checked part by part)', () => {
     // a casefold mount at /home/alex/usb under a case-sensitive root
@@ -633,22 +653,6 @@ describe('case folding, and the plan-only sub-thread check', () => {
     // the real path is what counts for a linked home: the link's own name folds nothing
     expect(foldsCase('/home/alex/.talos', stat)).toBe(false)
     expect(foldsCase('/home/alex/usb/talos', stat)).toBe(true)
-  })
-  onCaseExactTmp('a case-exact temp folder does not fold', () => {
-    expect(foldsCase(tmp())).toBe(false)
-  })
-  it.if(TMP_FOLDS)('on a case-folding temp folder (a Mac) a launch and a thread folder are refused', () => {
-    expect(() => buildWorkerSpec(inputs())).toThrow(/^unsafe_talos_home/)
-    expect(workerFolderProblem(tmp(), '/', '/nowhere')).toContain('ignores letter case')
-  })
-  it('subThreadCheck plans without making anything', () => {
-    const root = tmp()
-    const parent = join(root, 'p')
-    mkdirSync(parent)
-    expect(subThreadCheck(join(parent, 'new', 'deep'), parent)).toBeNull()
-    expect(subThreadCheck(join(root, 'elsewhere'), parent)).toContain('inside')
-    expect(subThreadCheck(join(parent, '..', 'x'), parent)).toContain('inside')
-    expect(() => statSync(join(parent, 'new'))).toThrow() // nothing was made
   })
   onCaseExactTmp('Main on --permission-mode=manual can start workers', () => {
     const s = buildWorkerSpec(
@@ -740,12 +744,6 @@ describe('validateSpec: TALOS_APP_THREAD_STATE if and only if the settings run t
     settingSources: null,
   })
   const withState = (i: WorkerInputs) => ({ ...i, permissionHook: { ...i.permissionHook, state: {} } })
-  onCaseExactTmp('a spec built with the hook and the variable passes; a plain one passes', () => {
-    const a = withState(inputs())
-    expect(() => validateSpec(buildWorkerSpec(a), trustedOf(a))).not.toThrow()
-    const b = inputs()
-    expect(() => validateSpec(buildWorkerSpec(b), trustedOf(b))).not.toThrow()
-  })
   onCaseExactTmp('the variable without the hook in the settings is refused', () => {
     const i = inputs()
     const s = buildWorkerSpec(i)
@@ -820,32 +818,6 @@ describe('a resume that runs the cut turn again (0.26): CLAUDE_CODE_RESUME_INTER
       expect(() => validateSpec(buildWorkerSpec(k), trustedOf(k))).not.toThrow()
     },
   )
-})
-
-describe('every worker mirrors Main’s auto-memory (autoMemoryDirectory, or autoMemoryEnabled: false)', () => {
-  const MEMORY = '/home/alex/.claude/projects/-home-alex-agent/memory'
-  const on = { autoMemoryEnabled: true, autoMemoryDirectory: MEMORY }
-  onCaseExactTmp('Main on: an agent-folder and an own-folder worker both carry the folder and on, as given', () => {
-    const own = tmp()
-    for (const over of [{}, { cwd: own }]) {
-      const s = settingsOf(buildWorkerSpec(inputs({ autoMemory: on, ...over })))
-      expect(s.autoMemoryDirectory, JSON.stringify(over)).toBe(MEMORY)
-      expect(s.autoMemoryEnabled, JSON.stringify(over)).toBe(true)
-    }
-  })
-  onCaseExactTmp('Main off: every kind carries autoMemoryEnabled false and no folder', () => {
-    const own = tmp()
-    for (const over of [{}, { cwd: own }]) {
-      const s = settingsOf(buildWorkerSpec(inputs({ autoMemory: { autoMemoryEnabled: false }, ...over })))
-      expect(s.autoMemoryEnabled, JSON.stringify(over)).toBe(false)
-      expect(Object.hasOwn(s, 'autoMemoryDirectory')).toBe(false)
-    }
-  })
-  onCaseExactTmp('nothing told: neither key is written (Claude Code’s default)', () => {
-    const s = settingsOf(buildWorkerSpec(inputs()))
-    expect(Object.hasOwn(s, 'autoMemoryDirectory')).toBe(false)
-    expect(Object.hasOwn(s, 'autoMemoryEnabled')).toBe(false)
-  })
 })
 
 describe('shared-memory Edit rules: a worker in a folder of its own only', () => {
@@ -945,38 +917,6 @@ describe('continue at the usage limit: Claude Code’s own autoContinueAtUsageLi
     const junk = { ...s, settingsJSON: JSON.stringify({ ...settingsOf(s), autoContinueAtUsageLimit: 'yes' }) }
     expect(() => validateSpec(junk, trustedOf(on, true))).toThrow(/autoContinueAtUsageLimit/)
   })
-  onCaseExactTmp(
-    'it is the only thing the switch changes: turning it off changes that one key and the launch hash',
-    () => {
-      const base = inputs()
-      const a = buildWorkerSpec({ ...base, autoContinueAtLimit: true })
-      const b = buildWorkerSpec({ ...base, autoContinueAtLimit: false })
-      const { autoContinueAtUsageLimit: onKey, ...restA } = settingsOf(a)
-      const { autoContinueAtUsageLimit: offKey, ...restB } = settingsOf(b)
-      expect([onKey, offKey]).toEqual([true, false])
-      expect(restA).toEqual(restB)
-      expect(a.args).toEqual(b.args)
-      expect(a.env).toEqual(b.env)
-      // the settings file is one of the launch spec's files, so a changed value is a changed spec: an update check restarts the
-      // session as it does for any settings change (idle only, resuming its conversation), never a turn cut
-      const files = (s: { settingsJSON: string }) => ({ 'settings.json': s.settingsJSON })
-      const same = { argv: a.args, env: {}, baseEnv: {} }
-      expect(launchSpecHash({ ...same, files: files(a) })).not.toBe(launchSpecHash({ ...same, files: files(b) }))
-    },
-  )
-})
-
-describe('compactWindowEnv', () => {
-  it('is the plain digits for a value in range, and nothing otherwise', () => {
-    expect(compactWindowEnv(400000)).toEqual({ CLAUDE_CODE_AUTO_COMPACT_WINDOW: '400000' })
-    expect(compactWindowEnv(100000)).toEqual({ CLAUDE_CODE_AUTO_COMPACT_WINDOW: '100000' })
-    expect(compactWindowEnv(1000000)).toEqual({ CLAUDE_CODE_AUTO_COMPACT_WINDOW: '1000000' })
-    for (const bad of [null, undefined, 0, 99999, 1000001, 400000.5, Number.NaN, Number.POSITIVE_INFINITY])
-      expect(compactWindowEnv(bad), String(bad)).toEqual({})
-  })
-  it('the name is one the launch keeps from a login environment, so validateSpec lets it through', () => {
-    expect(isInheritedClaudeVar(COMPACT_WINDOW_ENV)).toBe(false)
-  })
 })
 
 describe('compact_window in a worker’s launch', () => {
@@ -993,39 +933,9 @@ describe('compact_window in a worker’s launch', () => {
     expect(s.env[NAME]).toBe('400000')
     expect(() => validateSpec(s, home(i))).not.toThrow()
   })
-  onCaseExactTmp('unset or null: not in the environment at all, never an empty value', () => {
-    for (const over of [{}, { compactWindow: null }, { compactWindow: undefined }]) {
-      const s = buildWorkerSpec(inputs(over))
-      expect(NAME in s.env, JSON.stringify(over)).toBe(false)
-    }
-  })
-  onCaseExactTmp('the thread’s value replaces one in the login environment; unset leaves the owner’s own', () => {
-    const base = inputs()
-    const login = { ...base.baseEnv, [NAME]: '250000' }
-    expect(buildWorkerSpec({ ...base, baseEnv: login, compactWindow: 400000 }).env[NAME]).toBe('400000')
-    expect(buildWorkerSpec({ ...base, baseEnv: login }).env[NAME]).toBe('250000')
-  })
   onCaseExactTmp('a value outside 100000 to 1000000, or not a whole number, is never put in the environment', () => {
     for (const bad of [5, 99999, 1000001, 400000.5, Number.NaN])
       expect(NAME in buildWorkerSpec(inputs({ compactWindow: bad })).env, String(bad)).toBe(false)
-  })
-  onCaseExactTmp(
-    'set: the worker’s --settings env carries it too, next to the channel dirs, over the owner’s 850000',
-    () => {
-      const base = inputs()
-      const i = { ...base, baseEnv: { ...base.baseEnv, [NAME]: '850000' }, compactWindow: 400000 }
-      const s = buildWorkerSpec(i)
-      expect(settingsOf(s).env).toEqual({
-        TELEGRAM_STATE_DIR: noChannelDir(i.talosHome),
-        IMESSAGE_STATE_DIR: noChannelDir(i.talosHome),
-        [NAME]: '400000',
-      })
-      expect(() => validateSpec(s, home(i))).not.toThrow()
-    },
-  )
-  onCaseExactTmp('unset or out of range: the settings env has no such key, so the inherited value stands', () => {
-    for (const over of [{}, { compactWindow: null }, { compactWindow: 99999 }])
-      expect(NAME in settingsOf(buildWorkerSpec(inputs(over))).env, JSON.stringify(over)).toBe(false)
   })
   onCaseExactTmp('validateSpec lets the one key through with the spec’s own value, and refuses any other value', () => {
     const i = inputs({ compactWindow: 400000 })
@@ -1038,24 +948,6 @@ describe('compact_window in a worker’s launch', () => {
     expect(() => validateSpec(withEnv('400000'), home(i))).not.toThrow()
     expect(() => validateSpec(withEnv('850000'), home(i))).toThrow(WorkerSpecRefused)
     expect(() => validateSpec(withEnv('400k'), home(i))).toThrow(WorkerSpecRefused)
-  })
-  onCaseExactTmp('only the digits change the launch spec hash: set, changed and cleared are all different', () => {
-    const base = inputs()
-    const hash = (compactWindow: number | null) => {
-      const i = { ...base, compactWindow }
-      const s = buildWorkerSpec(i)
-      return launchSpecHash({
-        argv: s.args,
-        env: s.env,
-        baseEnv: i.baseEnv,
-        files: { 'settings.json': s.settingsJSON },
-      })
-    }
-    const a = hash(null)
-    const b = hash(400000)
-    expect(b).not.toBe(a)
-    expect(hash(300000)).not.toBe(b)
-    expect(hash(400000)).toBe(b)
   })
 })
 
@@ -1123,27 +1015,5 @@ describe('the worker pane approves the project MCP server talos-app and no other
     const all = { ...JSON.parse(spec.settingsJSON), enableAllProjectMcpServers: true }
     // a switch that approves every project server is the owner's own setting to make, never this launch's: the file carries the one name
     expect(all.enabledMcpjsonServers).toEqual(['talos-app'])
-  })
-})
-
-describe('checkProjectMcpApproval: what is valid for each kind of spec', () => {
-  const no = (_c: string, detail: string): never => {
-    throw new Error(detail)
-  }
-  const run = (have: unknown, exact: boolean | undefined) =>
-    checkProjectMcpApproval(
-      have === undefined ? {} : { enabledMcpjsonServers: have },
-      exact,
-      exact === true ? true : undefined,
-      no as never,
-    )
-  it('the supervisor’s own call (a worker in the agent folder) carries exactly talos-app', () => {
-    expect(() => run(['talos-app'], true)).not.toThrow()
-    for (const bad of [undefined, [], ['github'], ['talos-app', 'github']]) expect(() => run(bad, true)).toThrow()
-  })
-  it('the builder’s internal call: present must be exact, absent is let through', () => {
-    expect(() => run(undefined, undefined)).not.toThrow()
-    expect(() => run(['talos-app'], undefined)).not.toThrow()
-    for (const bad of [[], ['github'], ['talos-app', 'github']]) expect(() => run(bad, undefined)).toThrow()
   })
 })

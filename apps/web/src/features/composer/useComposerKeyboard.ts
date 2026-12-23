@@ -1,32 +1,55 @@
-// Keys in the box: the `/` picker takes its keys first; Enter sends on a desktop keyboard (Shift+Enter is a newline, and
-// on a phone Enter is always a newline).
+// Keys in the box: the `/` picker takes its keys first; Enter sends on a desktop keyboard, or Command+Enter where the
+// owner chose that (Shift+Enter is a newline, and on a phone Enter is always a newline).
 
 import { ownValue } from '@talos-app/protocol'
 import { type Dispatch, type KeyboardEvent, type RefObject, type SetStateAction, useRef } from 'react'
 import { useTalosClient } from '../../lib/client.ts'
+import { composerRequiresModifier, getSendShortcut } from '../../lib/sendShortcut.ts'
 import type { Storage as AppStorage } from '../../lib/storage.ts'
 import { reactEscapeIntent } from '../../ui/keys.ts'
 import type { PickerItem, useSlashPicker } from '../session/SlashPicker.tsx'
 import { scrollTimeline, timelinePageKey, useTimelineScroller } from '../threads/timelineScroll.tsx'
 import { loadDraft, saveDraft } from './composerStore.ts'
+import type { ThreadMentionPickerState } from './ThreadMentionPicker.tsx'
 import type { Note } from './useComposerSend.ts'
 import type { ComposerStop } from './useComposerStop.ts'
 
 const MAX_RECALL_PAGES = 5
 
+/**
+ * A touch keyboard only. A VM or remote desktop can report a coarse primary pointer on a computer with a mouse; a fine
+ * pointer anywhere means a hardware keyboard is at hand, so Enter can send (#1319).
+ */
+export const touchKeyboardOnly = () =>
+  window.matchMedia?.('(pointer: coarse)').matches === true &&
+  window.matchMedia?.('(any-pointer: fine)').matches !== true
+
 export function useComposerKeyboard(o: {
   picker: ReturnType<typeof useSlashPicker>
+  /** The `@` list of threads: open, it takes its keys first. */
+  mentions: ThreadMentionPickerState
   storage: AppStorage
   threadId: string
   taRef: RefObject<HTMLTextAreaElement | null>
   setText: Dispatch<SetStateAction<string>>
   setNote: Dispatch<SetStateAction<Note | null>>
-  send: () => Promise<void>
+  setError: Dispatch<SetStateAction<string | null>>
+  /** True when a message was accepted (sent or queued); not when it was refused or had to wait. */
+  send: () => Promise<boolean | undefined>
+  /** The box holds something only a message takes along (a file, a quote, a reply): a picked skill goes out through Send. */
+  carries: boolean
+  /** Says that a file which failed to upload was left behind; false when there is none. */
+  noteNotUploaded: () => boolean
+  /** Command+S (Ctrl+S): what the box holds is saved for later. */
+  saveForLater: () => void
+  /** Set while a waiting message is edited: Esc ends the edit, and the agent goes on. */
+  cancelEdit?: (() => void) | undefined
   /** Esc stops the turn the thread's session is on, when a stop would be sent. */
   stop: ComposerStop
 }) {
   const scroller = useTimelineScroller()
-  const { picker, storage, threadId, taRef, setText, setNote, send, stop } = o
+  const { picker, storage, threadId, taRef, setText, setNote, setError, send, carries, noteNotUploaded, stop } = o
+  const { mentions, saveForLater, cancelEdit } = o
   // The thread the box shows now. A picked command can take minutes at the Mac; by then the box may be another thread's.
   const threadNow = useRef(threadId)
   threadNow.current = threadId
@@ -34,6 +57,19 @@ export function useComposerKeyboard(o: {
   const picking = useRef(false)
   const choose = async (item: PickerItem) => {
     if (picking.current) return
+    const skill = !item.disabled && item.cmd.source !== 'builtin'
+    // while a waiting message is edited, a picked skill is that message's new words, never a second message
+    if (skill && (carries || cancelEdit) && taRef.current) {
+      // The same message the Send button makes of this draft. Until it is accepted the pick is held: when Send has to wait,
+      // refuses, or gives the words back, the next Enter or Send runs this row, not another one its name also fits.
+      const words = `/${item.cmd.name}`
+      taRef.current.value = words
+      setText(words)
+      picker.hold(item, words)
+      setNote(null)
+      if (await send()) picker.release(item)
+      return
+    }
     picking.current = true
     try {
       await chooseNow(item)
@@ -43,6 +79,7 @@ export function useComposerKeyboard(o: {
   }
   const chooseNow = async (item: PickerItem) => {
     const before = taRef.current?.value ?? ''
+    setError(null) // before it runs, as Send does: a send that fails while it runs keeps its line
     const r = await picker.pick(item)
     // What the pick does to the box applies only to the words it was picked from. Anything written while it ran stays,
     // and so does its draft.
@@ -54,6 +91,7 @@ export function useComposerKeyboard(o: {
         taRef.current?.focus()
       }
     } else if (r.clearText) {
+      picker.release(item)
       if (untouched) {
         setText('')
         void saveDraft(storage, threadId, '')
@@ -66,6 +104,7 @@ export function useComposerKeyboard(o: {
     }
     // The answer belongs to the thread it was picked in; it is not shown in another thread's box.
     if (!sameBox) return
+    if (r.note?.kind === 'ok' && item.cmd.source !== 'builtin' && noteNotUploaded()) return
     // A sent message shows in the timeline; only controls and refusals need a line here.
     setNote(r.note && r.note.text !== 'Sent.' ? r.note : null)
   }
@@ -146,19 +185,27 @@ export function useComposerKeyboard(o: {
     taRef.current?.focus()
   }
 
+  /** Enter or the Send button: a pick still waiting in the box runs as that pick, anything else goes as it reads. */
+  const submit = () => void (picker.held ? choose(picker.held) : send())
+
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return
+    if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 's') {
+      e.preventDefault() // never the browser's "save page"
+      if (!e.repeat) saveForLater()
+      return
+    }
     // Tab completes the highlighted row into the box (Shift+Tab leaves the box, as it always did)
     const complete = e.shiftKey ? undefined : (it: PickerItem) => fill(`/${it.cmd.name} `)
-    // A VM or remote desktop can report a coarse primary pointer on a computer with a mouse; a fine pointer anywhere
-    // means a hardware keyboard is at hand, so Enter sends (#1319).
-    const coarse =
-      window.matchMedia?.('(pointer: coarse)').matches === true &&
-      window.matchMedia?.('(any-pointer: fine)').matches !== true
+    const coarse = touchKeyboardOnly()
     // Shift+Enter, and Enter on a soft keyboard, is a newline even with the Commands list open: the list never takes it
     const newline = e.key === 'Enter' && (e.shiftKey || coarse)
+    if (!newline && mentions.onKey(e)) {
+      e.preventDefault()
+      return
+    }
     // A held Enter repeats keydown: only the first press picks a row
-    if (e.key === 'Enter' && e.repeat && picker.open && picker.items.length > 0) {
+    if (e.key === 'Enter' && e.repeat && (picker.held || (picker.open && picker.items.length > 0))) {
       e.preventDefault()
       return
     }
@@ -167,10 +214,10 @@ export function useComposerKeyboard(o: {
       return
     }
     // a modified or held Esc never acts (ui/keys.ts)
-    const esc = stop.can ? reactEscapeIntent(e, '') : 'ignore'
+    const esc = cancelEdit || stop.can ? reactEscapeIntent(e, '') : 'ignore'
     if (esc !== 'ignore') {
       e.preventDefault()
-      if (esc === 'close') stop.stop()
+      if (esc === 'close') (cancelEdit ?? stop.stop)()
       return
     }
     // Page Up/Down (and Home/End at the box's edges) scroll the conversation so the reply can be re-read while typing;
@@ -187,8 +234,10 @@ export function useComposerKeyboard(o: {
     }
     if (e.key !== 'Enter' || e.shiftKey) return
     if (coarse) return // soft keyboards: Enter is a newline
+    // The owner chose Command+Enter for this text: Enter alone is a newline
+    if (!e.metaKey && !e.ctrlKey && composerRequiresModifier(getSendShortcut(), e.currentTarget.value)) return
     e.preventDefault()
-    void send()
+    submit()
   }
-  return { choose, onKeyDown }
+  return { choose, submit, onKeyDown }
 }

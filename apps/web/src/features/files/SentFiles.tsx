@@ -2,20 +2,19 @@
 // rows under day headings; a desktop gets a table whose Thread column jumps to the message, with audio playable in the row.
 // A file the Mac removed stays listed, greyed, name and date only. The list is asked for each time this mounts.
 import type { PageInfoT, SentFileT } from '@talos-app/protocol'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useTalos } from '../../lib/client.ts'
 import { formatDuration, timeLabel } from '../../lib/format.ts'
-import { isNativeShell } from '../../lib/native.ts'
 import { Button, cn, Input } from '../../ui/index.ts'
 import { ESCAPE_BOX, searchBoxKeys } from '../../ui/keys.ts'
 import { Link } from '../../ui/link.tsx'
 import { FrameOverlay, SandboxedFrame } from '../../ui/SandboxedFrame.tsx'
 import { pageFrameUrl, pageShareLabel } from '../pages/pagesData.ts'
+import { Marked } from '../search/Marked.tsx'
 import { audioLineText, useAudioLine } from '../threads/AudioLines.tsx'
-import { audioPlayer, useAudio } from '../threads/audioPlayer.ts'
-import { pdfViewerUrl } from '../threads/media.ts'
+import { useAudio } from '../threads/audioPlayer.ts'
 import { useAgentName } from '../threads/useThreads.ts'
-import type { LibraryRow } from './libraryLogic.ts'
+import { fileNameMatches, type LibraryRow, pageMatches } from './libraryLogic.ts'
 import { Opener } from './Opener.tsx'
 import { PinnedSection } from './pins.tsx'
 import {
@@ -26,6 +25,7 @@ import {
   daysLabel,
   filtersOn,
   groupByDay,
+  type KeptFilters,
   KIND_CHIPS,
   rowKey,
   SENT_TEXT,
@@ -33,14 +33,31 @@ import {
   TYPE_CHIPS,
   tileLabel,
 } from './sentLogic.ts'
-import { isAudio, type OpenState, urlFor, useOpenSent } from './useOpenSent.ts'
+import { isAudio, type OpenState, useOpenSent } from './useOpenSent.ts'
 import { type SentFiles as SentFilesState, useSentFiles } from './useSentFiles.ts'
 
 const pill =
   'min-h-11 rounded-pill border border-line bg-surface px-3 text-sm text-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus'
 
-export function SentFiles({ layout, onClose }: { layout: 'list' | 'table'; onClose?: () => void }) {
-  const s = useSentFiles()
+export function SentFiles({
+  layout,
+  onClose,
+  here,
+  kept,
+  onFilters,
+}: {
+  layout: 'list' | 'table'
+  onClose?: () => void
+  /** The phone's search: opens on this thread, the filters folded away and the name box left to the search's own. */
+  here?: string
+  /** The filters as they were left, and where to say what they are now (the typed search keeps them). */
+  kept?: KeptFilters
+  onFilters?: (f: KeptFilters) => void
+}) {
+  const s = useSentFiles(here ? { threadId: here, from: 'any' } : {}, kept)
+  const { kind, type, range, from: whose } = s.filters
+  useEffect(() => onFilters?.({ kind, type, range, from: whose }), [kind, type, range, whose, onFilters])
+  const [folded, setFolded] = useState(true)
   const o = useOpenSent(s.files)
   const threads = useTalos((st) => st.threads)
   const agent = useAgentName()
@@ -49,14 +66,41 @@ export function SentFiles({ layout, onClose }: { layout: 'list' | 'table'; onClo
   const anyRemoved = s.files.some((f) => f.removed)
   const [openPage, setOpenPage] = useState<PageInfoT | null>(null)
   const rows = s.rows
-  const props = { rows, o, from, threadName, onPage: setOpenPage, agent }
+  // In "This thread" every row is this thread's: its name would only repeat itself
+  const hideThread = !!here && s.filters.threadId === here
+  const narrowed = filtersOn(hideThread ? { ...s.filters, threadId: '' } : s.filters)
+  const props = { rows, o, threadName, onPage: setOpenPage, hideThread }
   // the Mac is away (or too old) but the relay's pages are here: list them and say why the files are not
   const pagesOnly = s.unavailable !== null && rows.length > 0
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-2" data-testid="sent-files">
-      <PinnedSection />
-      <Filters onClose={onClose} s={s} threads={threads} agent={agent} />
+      <PinnedSection hideEmpty={!!here} />
+      {here && (
+        <div className="flex shrink-0 items-center justify-between gap-2">
+          <button
+            type="button"
+            aria-expanded={!folded}
+            className="min-h-11 rounded-pill px-2 text-sm text-text-2 underline"
+            onClick={() => setFolded((v) => !v)}
+          >
+            Filters
+          </button>
+          <select
+            aria-label="Which threads"
+            className="min-h-11 max-w-[60%] bg-bg text-sm font-semibold text-accent-text"
+            value={s.filters.threadId === here || !s.filters.threadId ? s.filters.threadId : 'other'}
+            onChange={(e) => s.set({ threadId: e.target.value })}
+          >
+            <option value={here}>This thread</option>
+            <option value="">{SENT_TEXT.allThreads}</option>
+            {s.filters.threadId && s.filters.threadId !== here && (
+              <option value="other">{threadName(s.filters.threadId)}</option>
+            )}
+          </select>
+        </div>
+      )}
+      {(!here || !folded) && <Filters onClose={onClose} s={s} threads={threads} agent={agent} here={here} />}
       <div className="min-h-0 flex-1 overflow-y-auto" data-testid="sent-files-scroll">
         {pagesOnly && (
           <p role="status" className="m-0 px-3 pt-2 text-sm text-text-2" data-testid="sent-files-unavailable">
@@ -70,9 +114,12 @@ export function SentFiles({ layout, onClose }: { layout: 'list' | 'table'; onClo
         )}
         {rows.length > 0 ? (
           layout === 'list' ? (
-            <List {...props} />
+            <List {...props} from={from} />
           ) : (
-            <Table {...props} />
+            // sized by its own room: at the largest text size the time takes two lines, so it and the name both fit
+            <div className="@container">
+              <Table {...props} />
+            </div>
           )
         ) : s.unavailable ? (
           <p role="status" className="m-0 p-3 text-sm text-text-2" data-testid="sent-files-unavailable">
@@ -91,15 +138,21 @@ export function SentFiles({ layout, onClose }: { layout: 'list' | 'table'; onClo
           <p role="status" className="m-0 p-3 text-sm text-text-2">
             {s.loading || s.pagesPending
               ? SENT_TEXT.loading
-              : filtersOn(s.filters)
-                ? s.hasMore
-                  ? SENT_TEXT.noMatchYet
-                  : s.filters.from === 'owner'
-                    ? SENT_TEXT.noMatchFromYou
-                    : SENT_TEXT.noMatchFromAgent(agent)
-                : s.filters.from === 'owner'
-                  ? SENT_TEXT.emptyFromYou
-                  : SENT_TEXT.emptyFromAgent(agent)}
+              : s.hasMore
+                ? SENT_TEXT.noMatchYet
+                : narrowed
+                  ? s.filters.from === 'any'
+                    ? SENT_TEXT.noMatchAny
+                    : s.filters.from === 'owner'
+                      ? SENT_TEXT.noMatchFromYou
+                      : SENT_TEXT.noMatchFromAgent(agent)
+                  : s.filters.from === 'any'
+                    ? hideThread
+                      ? SENT_TEXT.emptyThread
+                      : SENT_TEXT.emptyAny
+                    : s.filters.from === 'owner'
+                      ? SENT_TEXT.emptyFromYou
+                      : SENT_TEXT.emptyFromAgent(agent)}
           </p>
         )}
         {s.error && rows.length > 0 && (
@@ -144,9 +197,69 @@ export function SentFiles({ layout, onClose }: { layout: 'list' | 'table'; onClo
   )
 }
 
+/** The one list's Files group: names matching the typed word, in every thread, opened the same way as in the list. */
+export function SentMatches({ word, kept }: { word: string; kept?: KeptFilters }) {
+  const s = useSentFiles({ from: 'any' }, kept)
+  const o = useOpenSent(s.files)
+  const threads = useTalos((st) => st.threads)
+  const agent = useAgentName()
+  const [openPage, setOpenPage] = useState<PageInfoT | null>(null)
+  const { setNameInput } = s
+  useEffect(() => setNameInput(word), [word, setNameInput])
+  // the filter follows the box a moment later: until then, rows of the older word are dropped here
+  const rows = s.rows.filter((r) =>
+    r.kind === 'page'
+      ? pageMatches(r.page, { ...s.filters, name: word }, Date.now())
+      : fileNameMatches(r.f, { ...s.filters, name: word }),
+  )
+  // read this far without a match, and there is more to read
+  const notYet = rows.length === 0 && s.filters.name === word && !s.loading && !!s.more
+  if (rows.length === 0 && !s.error && !s.unavailable && !s.pagesFailed && !notYet) return null
+  return (
+    <section aria-label="Files" className="px-2">
+      <h2 className="m-0 px-2 pt-4 text-sm font-semibold text-text-2">Files</h2>
+      {(s.unavailable || s.error) && (
+        <p role="status" className="m-0 px-2 py-2 text-sm text-text-2">
+          {s.unavailable ?? s.error}
+        </p>
+      )}
+      {(s.pagesFailed || notYet) && (
+        <p role="status" className="m-0 px-2 py-2 text-sm text-text-2">
+          {s.pagesFailed ? SENT_TEXT.pagesFailed : SENT_TEXT.noMatchYet}
+        </p>
+      )}
+      <List
+        rows={rows}
+        o={o}
+        from={(f) => (f.author === 'owner' ? 'you' : agent)}
+        threadName={(id) => threads.find((t) => t.id === id)?.name ?? id}
+        onPage={setOpenPage}
+        mark={word}
+      />
+      {s.more && (
+        <Button variant="ghost" onClick={s.more} disabled={s.loading}>
+          {s.loading ? SENT_TEXT.loading : SENT_TEXT.more}
+        </Button>
+      )}
+      {openPage && (
+        <FrameOverlay includePage title={openPage.title} onClose={() => setOpenPage(null)}>
+          <SandboxedFrame
+            title={`${openPage.title} (full screen)`}
+            src={pageFrameUrl(openPage.id)}
+            tabIndex={0}
+            openLinks
+            className="block min-h-0 w-full flex-1 bg-surface"
+          />
+        </FrameOverlay>
+      )}
+    </section>
+  )
+}
+
 /** The two halves of Files: what the agent sent (where it opens) and what the owner sent. Left and right arrows move between them. */
-function Whose({ s, agent }: { s: SentFilesState; agent: string }) {
+function Whose({ s, agent, both }: { s: SentFilesState; agent: string; both: boolean }) {
   const sides = [
+    ...(both ? ([{ id: 'any', label: 'All' }] as const) : []),
     { id: 'agent', label: `From ${agent}` },
     { id: 'owner', label: SENT_TEXT.fromYou },
   ] as const
@@ -155,7 +268,7 @@ function Whose({ s, agent }: { s: SentFilesState; agent: string }) {
       role="radiogroup"
       aria-label={SENT_TEXT.whose}
       data-testid="sent-files-whose"
-      className="grid grid-cols-2 gap-1 rounded-pill bg-surface-2 p-1"
+      className="grid auto-cols-fr grid-flow-col gap-1 rounded-pill bg-surface-2 p-1"
     >
       {sides.map((side, i) => {
         const chosen = s.filters.from === side.id
@@ -172,12 +285,13 @@ function Whose({ s, agent }: { s: SentFilesState; agent: string }) {
             onKeyDown={(e) => {
               if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) return
               e.preventDefault()
-              const to = sides[1 - i]
+              const at = (i + (e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? sides.length - 1 : 1)) % sides.length
+              const to = sides[at]
               if (!to) return
               s.set({ from: to.id })
               const group = e.currentTarget.parentElement
               requestAnimationFrame(() =>
-                (group?.querySelectorAll('[role="radio"]')[1 - i] as HTMLElement | undefined)?.focus(),
+                (group?.querySelectorAll('[role="radio"]')[at] as HTMLElement | undefined)?.focus(),
               )
             }}
             className={cn(
@@ -251,30 +365,34 @@ function Filters({
   s,
   threads,
   agent,
+  here,
 }: {
+  here: string | undefined
   s: SentFilesState
   onClose: (() => void) | undefined
   threads: Array<{ id: string; name: string; archived?: boolean }>
   agent: string
 }) {
-  const on = filtersOn({ ...s.filters, name: s.nameInput })
+  const on = filtersOn({ ...s.filters, name: s.nameInput, ...(here && { threadId: '' }) })
   return (
     <div className="flex shrink-0 flex-col gap-2">
-      <Whose s={s} agent={agent} />
-      <Input
-        type="search"
-        placeholder={SENT_TEXT.search}
-        aria-label={SENT_TEXT.search}
-        value={s.nameInput}
-        onChange={(e) => s.setNameInput(e.target.value)}
-        {...(onClose && ESCAPE_BOX)}
-        onKeyDown={searchBoxKeys({
-          value: s.nameInput,
-          onClear: () => s.setNameInput(''),
-          ...(onClose && { onClose }),
-        })}
-        data-testid="sent-files-search"
-      />
+      <Whose s={s} agent={agent} both={!!here} />
+      {!here && (
+        <Input
+          type="search"
+          placeholder={SENT_TEXT.search}
+          aria-label={SENT_TEXT.search}
+          value={s.nameInput}
+          onChange={(e) => s.setNameInput(e.target.value)}
+          {...(onClose && ESCAPE_BOX)}
+          onKeyDown={searchBoxKeys({
+            value: s.nameInput,
+            onClear: () => s.setNameInput(''),
+            ...(onClose && { onClose }),
+          })}
+          data-testid="sent-files-search"
+        />
+      )}
       <Chips label="Kind" chips={KIND_CHIPS} value={s.filters.kind} onPick={(kind) => s.set({ kind, type: 'all' })} />
       {s.filters.kind === 'files' && (
         <Chips label="File type" chips={TYPE_CHIPS} value={s.filters.type} onPick={(type) => s.set({ type })} />
@@ -328,8 +446,9 @@ type RowProps = {
   threadName: (id: string) => string
   /** A published page opens full screen in its sandboxed frame. */
   onPage: (p: PageInfoT) => void
-  /** Who published the pages (they are all the agent's). */
-  agent: string
+  hideThread?: boolean
+  /** The typed word, marked in the names (phone list). */
+  mark?: string
 }
 
 /** A published page's square: says PAGE, like a file's says its type. */
@@ -360,11 +479,15 @@ const stateWords = (st: OpenState | undefined) =>
       ? SENT_TEXT.fetching
       : st === 'failed'
         ? SENT_TEXT.openFailed
-        : st === 'removed'
-          ? SENT_TEXT.removedForever
-          : null
+        : st === 'full'
+          ? SENT_TEXT.relayFull
+          : st === 'removed'
+            ? SENT_TEXT.removedForever
+            : null
 
-function List({ rows, o, from, threadName, onPage }: RowProps) {
+function List({ rows, o, from, threadName, onPage, hideThread, mark }: RowProps) {
+  const thread = (id: string) => (hideThread ? '' : ` · ${threadName(id)} thread`)
+  const named = (name: string) => (mark === undefined ? name : <Marked text={name} word={mark} />)
   const now = Date.now()
   const row = 'flex min-h-14 w-full items-center gap-3 rounded-button px-2 py-1.5 text-left'
   return (
@@ -385,9 +508,9 @@ function List({ rows, o, from, threadName, onPage }: RowProps) {
                     >
                       <PageTile />
                       <span className="flex min-w-0 flex-1 flex-col">
-                        <span className="truncate font-medium">{r.page.title}</span>
+                        <span className="truncate font-medium">{named(r.page.title)}</span>
                         <span className="truncate text-xs text-text-2">
-                          {`${SENT_TEXT.page} · ${threadName(r.page.thread_id)} thread · ${pageShareLabel(r.page.share, now)}`}
+                          {`${SENT_TEXT.page}${thread(r.page.thread_id)} · ${pageShareLabel(r.page.share, now)}`}
                         </span>
                       </span>
                       <span className="shrink-0 text-xs text-text-2">{clockLabel(r.at)}</span>
@@ -401,11 +524,11 @@ function List({ rows, o, from, threadName, onPage }: RowProps) {
                   <Opener f={f} o={o} className={cn(row, f.removed ? 'opacity-50' : 'hover:bg-surface-2')}>
                     <Tile f={f} />
                     <span className="flex min-w-0 flex-1 flex-col">
-                      <span className="truncate font-medium">{f.file.name}</span>
+                      <span className="truncate font-medium">{named(f.file.name)}</span>
                       {!f.removed && (
                         <RowWords
                           f={f}
-                          words={words ?? `From ${from(f)} · ${threadName(f.thread_id)} thread · ${sizeLabel(f.file)}`}
+                          words={words ?? `From ${from(f)}${thread(f.thread_id)} · ${sizeLabel(f.file)}`}
                           className="truncate text-xs text-text-2"
                         />
                       )}
@@ -422,7 +545,7 @@ function List({ rows, o, from, threadName, onPage }: RowProps) {
   )
 }
 
-function Table({ rows, o, from, threadName, onPage, agent }: RowProps) {
+function Table({ rows, o, threadName, onPage }: Omit<RowProps, 'from'>) {
   const now = Date.now()
   const th = 'px-2 py-2 text-left text-xs font-semibold text-text-2'
   return (
@@ -437,9 +560,6 @@ function Table({ rows, o, from, threadName, onPage, agent }: RowProps) {
           </th>
           <th scope="col" className={th}>
             Thread
-          </th>
-          <th scope="col" className={th}>
-            From
           </th>
           <th scope="col" className={th}>
             Size
@@ -457,7 +577,7 @@ function Table({ rows, o, from, threadName, onPage, agent }: RowProps) {
                 <td className="px-2 py-1.5 align-middle">
                   <PageTile />
                 </td>
-                <td className="max-w-[18rem] px-2 py-1.5 align-middle">
+                <td className="w-full max-w-0 px-2 py-1.5 align-middle">
                   <button
                     type="button"
                     aria-haspopup="dialog"
@@ -473,9 +593,10 @@ function Table({ rows, o, from, threadName, onPage, agent }: RowProps) {
                     {threadName(r.page.thread_id)}
                   </Link>
                 </td>
-                <td className="whitespace-nowrap px-2 py-1.5 align-middle text-text-2">{agent}</td>
                 <td className="px-2 py-1.5 align-middle" />
-                <td className="whitespace-nowrap px-2 py-1.5 align-middle text-text-2">{timeLabel(r.at, now)}</td>
+                <td className="whitespace-nowrap px-2 py-1.5 align-middle text-text-2 @max-[24em]:whitespace-normal">
+                  {timeLabel(r.at, now)}
+                </td>
               </tr>
             )
           const f = r.f
@@ -493,7 +614,7 @@ function Table({ rows, o, from, threadName, onPage, agent }: RowProps) {
               <td className={td}>
                 <Tile f={f} />
               </td>
-              <td className={cn(td, 'max-w-[18rem]')}>
+              <td className={cn(td, 'w-full max-w-0')}>
                 <Opener
                   f={f}
                   o={o}
@@ -512,9 +633,10 @@ function Table({ rows, o, from, threadName, onPage, agent }: RowProps) {
                   </Link>
                 )}
               </td>
-              <td className={cn(td, 'whitespace-nowrap text-text-2')}>{f.removed ? null : from(f)}</td>
               <td className={cn(td, 'whitespace-nowrap text-text-2')}>{f.removed ? null : sizeLabel(f.file)}</td>
-              <td className={cn(td, 'whitespace-nowrap text-text-2')}>{timeLabel(f.created_at, now)}</td>
+              <td className={cn(td, 'whitespace-nowrap text-text-2 @max-[24em]:whitespace-normal')}>
+                {timeLabel(f.created_at, now)}
+              </td>
             </tr>
           )
         })}

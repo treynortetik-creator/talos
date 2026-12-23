@@ -5,6 +5,7 @@ import {
   FILES_SENT_DAYS,
   type FilesSentFiltersT,
   type FilesSentTypeT,
+  RELAY_STORAGE_LOW,
   type SentFileT,
   sentFileType,
 } from '@talos-app/protocol'
@@ -26,6 +27,9 @@ export const SENT_TEXT = {
   noMatchFromYou: 'None of the files you sent match. The other side may have some.',
   noMatchFromAgent: (agent: string) => `Nothing ${agent} sent matches. The other side may have some.`,
   whose: 'Whose',
+  emptyAny: 'No pages or files here yet.',
+  emptyThread: 'No files in this thread yet.',
+  noMatchAny: 'No pages or files match.',
   noMatchYet: 'Nothing recent matches. Show more looks further back.',
   /** Pages still list with the Mac offline; its files need it. */
   filesNeedMac: 'Files come from your Mac, which is offline. Pages are listed.',
@@ -35,10 +39,11 @@ export const SENT_TEXT = {
   pagesFailed: "Couldn't load your pages. Files are listed.",
   updateMac: 'Update Talos on your Mac to see sent files.',
   offline: "Your Mac is offline, so the files sent in Talos can't be listed.",
-  removed: 'Greyed files were removed from your Mac (Settings, Storage) and can no longer be opened.',
+  removed: 'Greyed files were removed from your Mac (Settings, Message attachments) and can no longer be opened.',
   gone: 'On your Mac: tap to get it',
   fetching: 'Getting it from your Mac…',
   removedForever: 'Removed from your Mac. It can no longer be opened.',
+  relayFull: `Couldn't get that file. ${RELAY_STORAGE_LOW.message}`,
   openFailed: "Couldn't open that file. Try again.",
 } as const
 
@@ -82,6 +87,20 @@ export const NO_FILTERS: SentFilterState = {
 
 export const filtersOn = (s: SentFilterState): boolean =>
   s.kind !== 'all' || s.type !== 'all' || s.name.trim() !== '' || s.threadId !== '' || s.range !== 'any' // who sent it is the switch
+
+/** The filters that stay with a name typed in the phone's search: never the thread, which the typed search widens. */
+export type KeptFilters = Pick<SentFilterState, 'kind' | 'type' | 'range' | 'from'>
+export const NOTHING_KEPT: KeptFilters = { kind: 'all', type: 'all', range: 'any', from: 'any' }
+
+/** The set ones, in words. */
+export function keptWords(k: KeptFilters, agent: string): string[] {
+  const words: string[] = []
+  if (k.kind === 'pages') words.push('Pages')
+  if (k.kind === 'files') words.push(TYPE_CHIPS.find((c) => c.id === k.type && c.id !== 'all')?.label ?? 'Files')
+  if (k.range !== 'any') words.push(DATE_LABEL[k.range])
+  if (k.from !== 'any') words.push(k.from === 'owner' ? SENT_TEXT.fromYou : `From ${agent}`)
+  return words
+}
 
 export function filtersFor(s: SentFilterState, nowMs: number): FilesSentFiltersT {
   return {

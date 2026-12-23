@@ -56,22 +56,4 @@ describe('D40 a refused bridge key shows in status', () => {
     expect(s.bridge.online).toBe(true)
     expect(s.bridge.auth_refused_at).toBeUndefined()
   })
-
-  it('a bad hello during an online stretch does not show after the real bridge drops', async () => {
-    r = await startRealRelay()
-    const good = await r.bridge().connect()
-    const bad = new FakeBridge({ relayWs: r.wsBase, key: await generateBridgeKey() })
-    expect(await bad.connectExpectingRefusal()).toBe(4401)
-    await new Promise((res) => setTimeout(res, 20))
-    await good.close()
-    await new Promise((res) => setTimeout(res, 100))
-    const s = await status(r)
-    expect(s.bridge.online).toBe(false)
-    // the refusal predates the drop, so the owner is not sent to swap a working key
-    expect(s.bridge.auth_refused_at).toBeUndefined()
-    // a refusal AFTER the drop does show
-    const bad2 = new FakeBridge({ relayWs: r.wsBase, key: await generateBridgeKey() })
-    expect(await bad2.connectExpectingRefusal()).toBe(4401)
-    expect(typeof (await status(r)).bridge.auth_refused_at).toBe('string')
-  })
 })

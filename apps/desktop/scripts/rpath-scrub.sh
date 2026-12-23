@@ -18,7 +18,8 @@ while IFS= read -r p; do
   [ -n "$p" ] || continue
   # one -delete_rpath removes it from every slice that has it; repeat while any slice still lists it
   for _ in 1 2 3 4; do
-    /usr/bin/otool -l "$F" | grep -qF "path $p (" || break
+    # read whole, then matched: `otool | grep -q` under pipefail fails when grep stops at the first slice and otool dies writing the next
+    case "$(/usr/bin/otool -l "$F")" in *"path $p ("*) ;; *) break ;; esac
     /usr/bin/install_name_tool -delete_rpath "$p" "$F" 2>/dev/null || break
   done
   echo "rpath-scrub: took out an rpath into the build Mac's toolchain or home folder"

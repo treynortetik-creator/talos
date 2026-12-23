@@ -56,9 +56,12 @@ export function onAppUpdate(ctx: FrameContext, frame: FrameOf<'app.update'>): vo
 }
 
 export function onInboxItem(ctx: FrameContext, frame: FrameOf<'inbox.item'>, isCatchup: boolean): void {
-  const { store, set, bumpSeq, bumpUnread, noteUnreadSeq } = ctx
+  const { store, set, batch, keepQueuedInbox, bumpSeq, bumpUnread, noteUnreadSeq } = ctx
   const known = store.getState().inbox.some((i) => i.id === frame.item.id)
-  set((s) => ({ inbox: [frame.item, ...s.inbox.filter((i) => i.id !== frame.item.id)] }))
+  batch(() => {
+    set((s) => ({ inbox: [frame.item, ...s.inbox.filter((i) => i.id !== frame.item.id)] }))
+    keepQueuedInbox(frame.item.id, frame.item, frame.relay?.seq)
+  })
   bumpSeq(frame)
   // The relay counts a new inbox item as unread in its thread; so does the phone, live, or the app icon would jump
   // between the relay's number (in each push) and this one.
@@ -70,23 +73,26 @@ export function onInboxItem(ctx: FrameContext, frame: FrameOf<'inbox.item'>, isC
 }
 
 export function onInboxUpdate(ctx: FrameContext, frame: FrameOf<'inbox.update'>): void {
-  const { store, set, bumpSeq, refreshUnlisted } = ctx
-  set((s) => ({
-    ...(frame.state ? { inboxStates: { ...s.inboxStates, [frame.event_id]: frame.state } } : {}),
-    inbox: s.inbox.map(
-      (i): InboxItemT =>
-        i.id === frame.event_id
-          ? {
-              ...i,
-              ...(frame.state ? { state: frame.state } : {}),
-              ...(frame.snooze_until ? { snooze_until: frame.snooze_until } : {}),
-              ...(frame.priority ? { priority: frame.priority } : {}),
-              ...(frame.agent_summary ? { agent_summary: frame.agent_summary } : {}),
-              ...(frame.card_id ? { card_id: frame.card_id } : {}),
-            }
-          : i,
-    ),
-  }))
+  const { store, set, batch, keepQueuedInbox, bumpSeq, refreshUnlisted } = ctx
+  batch(() => {
+    set((s) => ({
+      ...(frame.state ? { inboxStates: { ...s.inboxStates, [frame.event_id]: frame.state } } : {}),
+      inbox: s.inbox.map(
+        (i): InboxItemT =>
+          i.id === frame.event_id
+            ? {
+                ...i,
+                ...(frame.state ? { state: frame.state } : {}),
+                ...(frame.snooze_until ? { snooze_until: frame.snooze_until } : {}),
+                ...(frame.priority ? { priority: frame.priority } : {}),
+                ...(frame.agent_summary ? { agent_summary: frame.agent_summary } : {}),
+                ...(frame.card_id ? { card_id: frame.card_id } : {}),
+              }
+            : i,
+      ),
+    }))
+    keepQueuedInbox(frame.event_id, frame, frame.relay?.seq)
+  })
   bumpSeq(frame)
   if ((frame.state || frame.priority) && !store.getState().inbox.some((i) => i.id === frame.event_id))
     void refreshUnlisted(frame.state)

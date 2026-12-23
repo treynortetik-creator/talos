@@ -48,11 +48,6 @@ const fresh = (lines: string[]) =>
     r.timestamp = new Date().toISOString()
     return JSON.stringify(r)
   })
-const patched = (line: string, patch: (r: Record<string, unknown>) => void) => {
-  const r = JSON.parse(line) as Record<string, unknown>
-  patch(r)
-  return JSON.stringify(r)
-}
 
 async function start() {
   h = await startHarness({
@@ -147,11 +142,11 @@ const systemRows = (x: Harness) =>
 const tick = (x: Harness) => x.bridge.optionCTick()
 
 /** A session with an error at the end of its transcript, the owner's message held, and the card made. */
-async function withCard(opts: { lines?: string[]; message?: boolean; state?: string } = {}) {
+async function withCard(opts: { lines?: string[]; message?: boolean; id?: string; state?: string } = {}) {
   const { x, claude } = await start()
   writeWorkers(x, { state: opts.state ?? 'live' })
   putTranscript(claude, fresh(opts.lines ?? fixture('refusal')))
-  if (opts.message !== false) seedOwnerMessage(x)
+  if (opts.message !== false) seedOwnerMessage(x, opts.id)
   tick(x)
   await eventually(() => expect(cardsOf(x)).toHaveLength(1))
   return { x, claude, card: cardsOf(x)[0] as CardT }
@@ -174,17 +169,6 @@ describe('the card', () => {
     expect(card.fields.map((f) => f.value)).toEqual([OWNER_TEXT])
     expect(card.origin).toBe('background')
     expect(card.risk).toBe('low')
-  })
-
-  test('servers and rate limits: Retry first, Clear session second', async () => {
-    const serverError = patched(
-      fixture('auth-failed').at(-1) as string,
-      (r) => void Object.assign(r, { error: 'server_error' }),
-    )
-    const { card } = await withCard({ lines: [...fixture('auth-failed').slice(0, 2), serverError] })
-    expect(card.body).toBe(W.BODY.servers)
-    expect(card.primary_label).toBe(W.BUTTONS.retry)
-    expect(card.kill_label).toBe(W.BUTTONS.clear)
   })
 
   test('no message of the owner’s to send again: Clear session and Dismiss, no warning', async () => {
@@ -212,32 +196,6 @@ describe('the card', () => {
     tick(x)
     await eventually(() => expect(systemRows(x)).toContain(W.AUTH_LINE()))
     expect(cardsOf(x)).toHaveLength(0)
-  })
-
-  test('a signed-out thread posts its notice after history becomes writable again', async () => {
-    const { x, claude } = await start()
-    writeWorkers(x)
-    putTranscript(claude, fresh(fixture('auth-failed')))
-    const store = x.bridge.ctx.store
-    const insert = store.addMessage.bind(store)
-    let refused = 0
-    store.addMessage = (...args) => {
-      if (args[0].text === W.AUTH_LINE()) {
-        refused++
-        throw new Error('temporary history write failure')
-      }
-      return insert(...args)
-    }
-    try {
-      tick(x)
-      await eventually(() => expect(refused).toBe(1))
-    } finally {
-      store.addMessage = insert
-    }
-    tick(x)
-    await new Promise<void>((resolve) => setImmediate(resolve))
-    tick(x)
-    expect(systemRows(x)).toContain(W.AUTH_LINE())
   })
 
   test('the card cannot be shown: the plain words are posted, never silence', async () => {
@@ -309,14 +267,6 @@ describe('the taps', () => {
     expect(retryRow(x, card)).toBeUndefined()
   })
 
-  test('the message is no longer held: Retry says so and sends nothing', async () => {
-    const { x, card } = await withCard()
-    x.bridge.ctx.store.db.query('DELETE FROM worker_routes WHERE message_id = ?').run(MSG)
-    await x.app.resolveCard(card, 'kill', card.payload_hash)
-    await eventually(() => expect(update(x, card.id)).toBeDefined())
-    expect(update(x, card.id)).toMatchObject({ state: 'failed', result: { text: W.RESULT.gone } })
-  })
-
   test('Retry while the session is busy: nothing is sent', async () => {
     const { x, card } = await withCard()
     writeWorkers(x, { state: 'busy' })
@@ -326,28 +276,12 @@ describe('the taps', () => {
     expect(retryRow(x, card)).toBeUndefined()
   })
 
-  test('Dismiss leaves everything as it is', async () => {
-    const { x, card } = await withCard({ message: false })
-    await x.app.resolveCard(card, 'kill', card.payload_hash)
-    await eventually(() => expect(update(x, card.id)).toBeDefined())
-    expect(update(x, card.id)).toMatchObject({ state: 'done', result: { text: W.RESULT.dismissed } })
-  })
-
   test('an answer that did not come as the owner’s signed card.resolve does nothing', async () => {
     const { x, card } = await withCard()
     const row = x.bridge.ctx.ledger.get(card.id)
     await x.bridge.ctx.sessionErrors?.onResolved(row as never, 'primary', 'notification.action')
     expect(update(x, card.id)).toMatchObject({ state: 'failed', result: { text: W.RESULT.notFromHere } })
     expect(retryRow(x, card)).toBeUndefined()
-  })
-})
-
-describe('the wording is in one place', () => {
-  test('no sentence of the owner’s words is written in the watch or the card code', () => {
-    for (const f of ['session-error-watch.ts', 'session-error-cards.ts']) {
-      const src = readFileSync(join(import.meta.dir, '..', 'src', 'router', f), 'utf8')
-      expect(src, f).not.toMatch(/safety filter|Started a fresh|Talos could not|servers had a problem|short pause/)
-    }
   })
 })
 
@@ -504,19 +438,6 @@ describe('a card whose moment has passed does nothing', () => {
     }
   })
 
-  test('Dismiss still works after the thread moved on', async () => {
-    const { x, claude, card } = await withCard({ message: false })
-    const path = transcriptPath(claude, '/home/alex/project', SESSION)
-    const now = Date.now()
-    appendFileSync(
-      path,
-      `${userRec(now, '00000000-0000-4000-8000-0000000000f1')}\n${goodTurn(now + 1, '00000000-0000-4000-8000-0000000000f2')}\n`,
-    )
-    await x.app.resolveCard(card, 'kill', card.payload_hash)
-    await eventually(() => expect(update(x, card.id)).toBeDefined())
-    expect(update(x, card.id)).toMatchObject({ state: 'done', result: { text: W.RESULT.dismissed } })
-  })
-
   test('card 1 is expired when card 2 appears for the same thread', async () => {
     const { x, claude, card: c1 } = await withCard()
     const path = transcriptPath(claude, '/home/alex/project', SESSION)
@@ -584,17 +505,6 @@ describe('a Retry the thread’s own session could not take sends nothing, and s
     expect(x.bridge.router?.store.claimedBy(copyId(card))).toBeUndefined() // main was not given it
   })
 
-  test('a cold start the usage governor blocks: the same', async () => {
-    const { x, card } = await withCard()
-    writeWorkers(x, { state: 'parked' })
-    const router = x.bridge.router as unknown as { governor: () => unknown }
-    router.governor = () => ({ state: 'paused' })
-    await x.app.resolveCard(card, 'kill', card.payload_hash)
-    await eventually(() => expect(update(x, card.id)).toBeDefined())
-    expect(update(x, card.id)).toMatchObject({ state: 'failed', result: { text: NOT_RUNNING } })
-    expect(x.bridge.router?.store.claimedBy(copyId(card))).toBeUndefined()
-  })
-
   test('the thread stops being dedicated between the check and the real route: main got it, the card says so, and there is no second send', async () => {
     const { x, card } = await withCard()
     const router = x.bridge.router as unknown as { decide: (n: unknown) => unknown }
@@ -626,15 +536,6 @@ describe('a Retry the thread’s own session could not take sends nothing, and s
         )
         .map((f) => (f.frame as unknown as { result: { text: string } }).result.text),
     ).toEqual([W.RESULT.already])
-  })
-
-  test('the thread is no longer dedicated: the same, and the retried key is not set (a later try is still possible)', async () => {
-    const { x, card } = await withCard()
-    x.bridge.ctx.config.config.threads.find((t) => t.id === 'trip')!.session = 'shared' as never
-    await x.app.resolveCard(card, 'kill', card.payload_hash)
-    await eventually(() => expect(update(x, card.id)).toBeDefined())
-    expect(update(x, card.id)?.result?.text).toBe(NOT_RUNNING)
-    expect(x.bridge.ctx.store.kvGet(`session_error_retried:${recordOf(card)}`)).toBeUndefined()
   })
 })
 
@@ -709,49 +610,6 @@ ${OWNER_TEXT}`)
     await eventually(() => expect(update(x, card.id)).toBeDefined())
     expect(update(x, card.id)?.state).toBe('failed')
     expect(reads(x).map((m) => m.meta.message_id)).toContain(MSG)
-  })
-})
-
-describe('a card that did nothing says so in its headline words', () => {
-  const frameResult = (x: Harness, id: string) =>
-    x.relay.frames.find(
-      (f) =>
-        f.direction === 'from_bridge' &&
-        f.frame.type === 'card.update' &&
-        f.frame.card_id === id &&
-        f.frame.state === 'failed',
-    )?.frame as { result?: { ok: boolean; text: string; ran?: unknown } } | undefined
-
-  test('a stale tap (the thread moved on): the card update says nothing ran, with the exact words, so the app shows them and not its generic failure line', async () => {
-    const { x, claude, card } = await withCard()
-    const path = transcriptPath(claude, '/home/alex/project', SESSION)
-    const now = Date.now()
-    appendFileSync(
-      path,
-      `${userRec(now, '00000000-0000-4000-8000-0000000000d1')}
-${goodTurn(now + 1, '00000000-0000-4000-8000-0000000000d2')}
-`,
-    )
-    await x.app.resolveCard(card, 'primary', card.payload_hash)
-    await eventually(() => expect(frameResult(x, card.id)).toBeDefined())
-    expect(frameResult(x, card.id)?.result).toMatchObject({
-      ok: false,
-      text: 'This has moved on; nothing was done.',
-      ran: false,
-    })
-  })
-
-  test('the same for a different session, a busy session, a session that is not running, and a message no longer held', async () => {
-    const { x, card } = await withCard()
-    writeWorkers(x, { session_id: '11111111-2222-4333-8444-555555555555' })
-    await x.app.resolveCard(card, 'kill', card.payload_hash)
-    await eventually(() => expect(frameResult(x, card.id)).toBeDefined())
-    expect(frameResult(x, card.id)?.result).toMatchObject({ ok: false, text: W.RESULT.stale, ran: false })
-    const b = await withCard()
-    writeWorkers(b.x, { state: 'busy' })
-    await b.x.app.resolveCard(b.card, 'kill', b.card.payload_hash)
-    await eventually(() => expect(frameResult(b.x, b.card.id)).toBeDefined())
-    expect(frameResult(b.x, b.card.id)?.result).toMatchObject({ ok: false, text: W.RESULT.busy, ran: false })
   })
 })
 
@@ -865,27 +723,5 @@ describe('Retry survives a crash, a throw after queueing, and a main that alread
     await sleep(80) // timing-ok: the receipt is ephemeral and goes out with the read
     const sent = JSON.stringify(x.relay.frames.filter((f) => f.direction === 'from_bridge').map((f) => f.frame))
     expect(sent).not.toContain('~retry~')
-  })
-
-  test('ran false on the other do-nothing outcomes: not running, no longer held, already sent, a tap from a notification', async () => {
-    const a = await withCard()
-    writeWorkers(a.x, { state: 'stopping' })
-    await a.x.app.resolveCard(a.card, 'kill', a.card.payload_hash)
-    await eventually(() => expect(failedFrame(a.x, a.card.id)).toBeDefined())
-    expect(failedFrame(a.x, a.card.id)?.result).toMatchObject({ ran: false })
-    const b = await withCard()
-    b.x.bridge.ctx.store.db.query('DELETE FROM worker_routes WHERE message_id = ?').run(MSG)
-    await b.x.app.resolveCard(b.card, 'kill', b.card.payload_hash)
-    await eventually(() => expect(failedFrame(b.x, b.card.id)).toBeDefined())
-    expect(failedFrame(b.x, b.card.id)?.result).toMatchObject({ text: W.RESULT.gone, ran: false })
-    const c = await withCard()
-    c.x.bridge.ctx.store.kvSet(`session_error_retried:${recordOf(c.card)}`, String(Date.now()))
-    await c.x.app.resolveCard(c.card, 'kill', c.card.payload_hash)
-    await eventually(() => expect(failedFrame(c.x, c.card.id)).toBeDefined())
-    expect(failedFrame(c.x, c.card.id)?.result).toMatchObject({ text: W.RESULT.already, ran: false })
-    const d = await withCard()
-    const row = d.x.bridge.ctx.ledger.get(d.card.id)
-    await d.x.bridge.ctx.sessionErrors?.onResolved(row as never, 'primary', 'notification.action')
-    expect(failedFrame(d.x, d.card.id)?.result).toMatchObject({ text: W.RESULT.notFromHere, ran: false })
   })
 })

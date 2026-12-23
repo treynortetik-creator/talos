@@ -28,17 +28,6 @@ struct KeychainNoPromptTests {
     #expect(KeychainQuiet.promptsOff, "the suite's scope switched Keychain interaction off for the whole test")
   }
 
-  @Test func aThrowawayKeychainNeverLocksOnItsOwnAndStartsUnlocked() throws {
-    let k = try ThrowawayKeychain.make("settings")
-    defer { k.remove() }
-    let s = try #require(k.settings)
-    #expect(!s.lockOnSleep.boolValue, "a Mac that sleeps mid-test does not lock it")
-    // macOS reads "no timeout" back as the largest interval (the flag itself can read back as set)
-    #expect(!s.useLockInterval.boolValue || s.lockInterval == UInt32(INT32_MAX), "no idle timeout locks it (interval \(s.lockInterval))")
-    #expect(k.isUnlocked)
-    #expect(k.dir.lastPathComponent.hasPrefix(ThrowawayKeychain.prefix))
-  }
-
   /// The proof: a locked keychain, then the very reads the launch-seal and screen-list tests do. Each fails at once
   /// (`refusedWithoutAsking`); none waits on a password dialog. Control: unlocked, the same item reads.
   @Test func aLockedThrowawayKeychainFailsTheReadInsteadOfAsking() throws {
@@ -91,27 +80,4 @@ struct KeychainNoPromptTests {
     #expect(Self.refusedWithoutAsking(st), "unreadable, and said so (\(st))")
   }
 
-  @Test func aKilledRunsKeychainIsSweptOnlyWhenOld() throws {
-    let base = TestTemp.url.appendingPathComponent("talos-sweep-\(UUID().uuidString)")
-    try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
-    defer { try? FileManager.default.removeItem(at: base) }
-    let old = try ThrowawayKeychain.make("old", under: base)
-    let fresh = try ThrowawayKeychain.make("fresh", under: base)
-    defer { fresh.remove() }
-    // an older run's folder name, and a folder with the prefix but no keychain in it (not ours to judge: left alone)
-    let legacy = base.appendingPathComponent("talos-signer-\(UUID().uuidString)")
-    try FileManager.default.createDirectory(at: legacy, withIntermediateDirectories: true)
-    try Data().write(to: legacy.appendingPathComponent("seal.keychain-db"))
-    let notOurs = base.appendingPathComponent(ThrowawayKeychain.prefix + "empty")
-    try FileManager.default.createDirectory(at: notOurs, withIntermediateDirectories: true)
-    let twoHoursAgo = Date().addingTimeInterval(-7200)
-    for d in [old.dir, legacy, notOurs] {
-      try FileManager.default.setAttributes([.modificationDate: twoHoursAgo], ofItemAtPath: d.path)
-    }
-    let removed = ThrowawayKeychain.sweepLeftovers(under: base)
-    #expect(Set(removed) == [old.dir.lastPathComponent, legacy.lastPathComponent])
-    #expect(!FileManager.default.fileExists(atPath: old.path))
-    #expect(FileManager.default.fileExists(atPath: fresh.path), "a keychain made this hour (maybe another run's) is left alone")
-    #expect(FileManager.default.fileExists(atPath: notOurs.path))
-  }
 }

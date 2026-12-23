@@ -2,6 +2,7 @@
 // lead may answer there (reply, attach, card, status) and read every sub-thread under it, but never post in a sub-thread that
 // has a lead of its own, and its other locked tools stay on its own thread. Real hub over the FakeRelay; no real claude.
 
+import { Database } from 'bun:sqlite'
 import { afterEach, describe, expect, test } from 'bun:test'
 import { existsSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -249,6 +250,7 @@ describe("the parent lead's tools", () => {
         },
       },
       ledger: { get: () => undefined },
+      store: { db: new Database(':memory:') }, // no message links another thread
     }) as unknown as BridgeContext
   const refused = async (ctx: BridgeContext, name: string, thread_id: string) => {
     const r = await callTool(ctx, name, { thread_id, chat_id: thread_id, text: 'x' })

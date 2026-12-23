@@ -1,8 +1,10 @@
-import { afterEach, expect, it } from 'bun:test'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { afterEach, describe, expect, it } from 'bun:test'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { followMainMode, rememberMainMode, restoredMainMode } from '../../src/supervisor/main-permission-state.ts'
+import { MainRuntime } from '../../src/supervisor/main-runtime.ts'
+import { flush, ID, world } from './config-dir-world.ts'
 
 const roots: string[] = []
 afterEach(() => {
@@ -91,4 +93,59 @@ it('a saved mode that does not parse is audited and told on a follow', () => {
   })
   expect(audited).toEqual(['main_mode_follow_failed'])
   expect(said).toEqual([{ kind: 'sdk_line', text: readSaid }])
+})
+
+// The hook MainRuntime itself gives the pane's supervisor, not one a test puts in its place.
+describe('through MainRuntime, on the pane', () => {
+  /** Main on the pane under session ID; the CLI then reports session B (the owner's /clear). */
+  async function clearedOnPane(before: (home: string) => void) {
+    const w = world({ runtime: 'cli' })
+    w.cfg.args = ['--permission-mode', 'bypassPermissions']
+    w.save()
+    w.deps.saveSessionId = (id) => {
+      w.cfg.session = { id, conversation_seen: true }
+      w.save()
+    }
+    w.deps.listAgents = async () => [
+      { kind: 'interactive', pid: w.pane.pid, sessionId: B, status: 'idle', cwd: w.home },
+    ]
+    before(w.home)
+    const main = new MainRuntime(w.home, w.deps, w.sdk.queryFn)
+    await main.attachOrStart(true)
+    for (let i = 0; i < 40 && w.pane.markers.session !== B; i++) {
+      await w.advance(main, 5)
+      await flush()
+    }
+    expect(w.pane.markers.session).toBe(B) // the move was followed
+    return w
+  }
+
+  it("the owner's narrower mode moves to the new session, so the next start is not Bypass all", async () => {
+    const w = await clearedOnPane((h) => rememberMainMode(h, ID, 'default'))
+    expect(w.pane.launches[0]?.launch.argv).toContain('--permission-mode=default')
+    const next = new MainRuntime(w.home, w.deps, w.sdk.queryFn)
+    await next.attachOrStart(true)
+    const argv = w.pane.launches.at(-1)?.launch.argv ?? []
+    expect(w.pane.launches).toHaveLength(2)
+    expect(argv).toContain(`--resume=${B}`)
+    expect(argv).toContain('--permission-mode=default')
+    expect(argv).not.toContain('bypassPermissions')
+  })
+
+  it('a move that fails is audited and told', async () => {
+    const w = world({ runtime: 'cli' })
+    w.deps.listAgents = async () => [
+      { kind: 'interactive', pid: w.pane.pid, sessionId: B, status: 'idle', cwd: w.home },
+    ]
+    const main = new MainRuntime(w.home, w.deps, w.sdk.queryFn)
+    await main.attachOrStart(true)
+    mkdirSync(join(w.home, 'sdk-host-requests'), { recursive: true })
+    writeFileSync(stateFile(w.home), 'not json') // damaged while Main runs
+    for (let i = 0; i < 40 && w.pane.markers.session !== B; i++) {
+      await w.advance(main, 5)
+      await flush()
+    }
+    expect(w.audit).toContain('main_mode_follow_failed')
+    expect(w.lines()).toContain(readSaid)
+  })
 })

@@ -133,7 +133,7 @@ final class AppMenu: NSObject, NSMenuItemValidation {
   private var expected: [[String]]?
   private var mainMenuWatch: NSKeyValueObservation?
   private var pollTimer: Timer?
-  /// The menus the owner holds open; repairs wait while any is (a new `NSApp.mainMenu` ends the click, #1866).
+  /// The top menus the owner holds open; repairs wait while any is (a new `NSApp.mainMenu` ends the click, #1866).
   private let tracking = MenuTrackingState(clock: { Date() })
   var isTracking: Bool { tracking.isTracking }
   /// Decides when to look, when to reinstall and when to wait; the rules live in Core so they are tested without AppKit.
@@ -183,8 +183,10 @@ final class AppMenu: NSObject, NSMenuItemValidation {
     let nc = NotificationCenter.default
     observers.append(
       nc.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil, queue: .main) { [weak self] note in
-        let id = note.object.map { ObjectIdentifier($0 as AnyObject) }
-        MainActor.assumeIsolated { if let id { self?.tracking.began(id) } }
+        nonisolated(unsafe) let menu = note.object as? NSMenu  // posted on the main thread
+        MainActor.assumeIsolated {
+          if let menu { self?.tracking.began(menu, under: NSApp.mainMenu, parent: { $0.supermenu }) }
+        }
       })
     observers.append(
       nc.addObserver(forName: NSMenu.didEndTrackingNotification, object: nil, queue: .main) { [weak self] note in

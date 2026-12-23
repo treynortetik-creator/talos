@@ -77,13 +77,25 @@ class OpenFireKey(unittest.TestCase):
         finally:
             e.cleanup()
 
-    def test_a_dead_run_whose_window_is_still_open_is_taken_over(self):
+    def test_a_session_run_that_is_quiet_is_left_alone_while_its_window_is_open(self):
+        """Nothing tells a long session run from a dead one, so Run now never starts beside it (#2129), until its claim is a day old."""
         e = Env([job("nightly", days="daily", time="20:00", catchup_min=720)])
         try:
             self.assertTrue(api(e, ["claim", "nightly"], {"run_id": RID, "ds": "2026-10-05", "runner": "session"}, now="2026-10-05T20:01")[0]["ok"])
             r, _ = api(e, ["claim", "nightly"], {"run_id": "r_01JABCDEFGHJKMNPQRSTVWXYZ1", "manual": True, "runner": "session"}, now="2026-10-06T07:00")
-            self.assertEqual((r["ok"], r.get("ds")), (True, "2026-10-05"), r)
+            self.assertEqual((r["ok"], r.get("reason")), (False, "running_elsewhere"), r)
             self.assertFalse(any(n.endswith("2026-10-06") for n in os.listdir(e.cfg["state_dir"])), os.listdir(e.cfg["state_dir"]))
+        finally:
+            e.cleanup()
+
+    def test_a_long_session_run_is_not_doubled_by_day_while_its_window_is_open(self):
+        e = Env([job("morning", days="daily", time="09:00", catchup_min=180)])
+        try:
+            self.assertTrue(api(e, ["claim", "morning"], {"run_id": RID, "ds": "2026-10-05", "runner": "session"}, now="2026-10-05T09:01")[0]["ok"])
+            r, _ = api(e, ["claim", "morning"], {"run_id": "r_01JABCDEFGHJKMNPQRSTVWXYZ1", "manual": True, "runner": "session"}, now="2026-10-05T10:00")
+            self.assertEqual((r["ok"], r.get("reason")), (False, "running_elsewhere"), r)
+            r, _ = api(e, ["finish", "morning"], {"run_id": RID, "status": "ok", "report": "done"}, now="2026-10-05T10:05")
+            self.assertTrue(r["ok"], r)                                              # the first run's report is not lost
         finally:
             e.cleanup()
 

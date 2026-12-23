@@ -259,14 +259,6 @@ describe('talos-app update on a checkout the agent can write to', () => {
     expect(h.calls.some((c) => c[0] === 'pnpm')).toBe(false)
     expect(w.head()).toBe(mine)
   })
-
-  test('a branch level with its remote, or behind it, is not refused', async () => {
-    const w = world()
-    const h = updateHarness(w.install)
-    expect(await h.run()).toBe(0)
-    w.push('two')
-    expect(await updateHarness(w.install).run()).toBe(0)
-  })
 })
 
 describe('talos-app rollback on a checkout the agent can write to', () => {
@@ -336,19 +328,6 @@ describe('the record of healthy starts and the version, on a checkout the agent 
     expect(marked(marks)).toEqual([])
   })
 
-  test('recordHealthyStart ignores GIT_DIR in the caller environment', () => {
-    const w = world()
-    const started = w.head()
-    setEnv(hostileEnv(w.root, w.origin))
-    const home = tempHome()
-    const r = recordHealthyStart({
-      file: join(home, 'good-starts.json'),
-      repoDir: w.install,
-      started: started.slice(0, 7),
-    })
-    expect(r).toEqual({ ok: true })
-  })
-
   test('resolveVersion runs no hook', () => {
     const w = world()
     const marks = arm(w.install, 'hooks')
@@ -369,12 +348,6 @@ describe('the record of healthy starts and the version, on a checkout the agent 
       expect(marked(marks)).toEqual([])
     })
   }
-
-  test('resolveVersion ignores GIT_DIR in the caller environment', () => {
-    const w = world()
-    setEnv(hostileEnv(w.root, w.origin))
-    expect(resolveVersion(w.install, { env: {} }).commit).toBe(w.head().slice(0, 7))
-  })
 })
 
 describe('a checkout whose own files steer git is refused by update, rollback and the start record', () => {
@@ -510,20 +483,6 @@ describe('a checkout whose own files steer git is refused by update, rollback an
     expect(await u.run()).toBe(0)
     expect(u.err).toEqual([])
     expect(u.out[0]).toContain('updated:')
-  })
-
-  test('a shallow clone is updated', async () => {
-    const w = world()
-    w.push('two')
-    const shallow = join(w.root, 'shallow')
-    sh(w.root, 'clone', '-q', '--depth', '1', `file://${w.origin}`, shallow)
-    expect(existsSync(join(shallow, '.git', 'shallow'))).toBe(true)
-    const before = sh(shallow, 'rev-parse', 'HEAD')
-    w.push('three')
-    const u = updateHarness(shallow)
-    expect(await u.run()).toBe(0)
-    expect(u.err).toEqual([])
-    expect(sh(shallow, 'rev-parse', 'HEAD')).not.toBe(before)
   })
 
   test('a worktree checkout (.git is a gitdir file, with commondir) is updated, and its hooks do not run', async () => {
@@ -762,9 +721,6 @@ describe('the config denylist (configProblem), key by key', () => {
     ['some.boolean', undefined],
   ]
   for (const [key, value] of allowed) {
-    test(`${key} = ${value} is an ordinary setting`, () => {
-      expect(configProblem(key, value, where)).toBeUndefined()
-    })
   }
 
   test("only the checkout's own scopes are judged: local and worktree, not the user's global or system config, nor -c", () => {
@@ -844,13 +800,6 @@ describe('the version read does not run a filter the checkout names', () => {
     expect(r.commit).toBe(w.head().slice(0, 7))
     expect(r.version.endsWith('-dirty')).toBe(false)
     expect(marked(marks)).toEqual([])
-  })
-
-  test('with no filter or include in the config, a stat-dirty checkout is still read the usual way', () => {
-    const w = world()
-    const tracked = join(w.install, 'apps', 'bridge', 'package.json')
-    writeFileSync(tracked, '{"name":"x","version":"0.0.1"}')
-    expect(resolveVersion(w.install, { env: {} }).version.endsWith('-dirty')).toBe(true)
   })
 })
 

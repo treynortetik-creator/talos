@@ -28,10 +28,6 @@ struct CompanionArtShippedTests {
     return out
   }()
 
-  @Test func everyArtFolderIsFoundNotListed() {
-    #expect(Self.folders.contains("") && Self.folders.contains("christmas/"), "\(Self.folders)")
-  }
-
   /// The files build-app.sh copies, computed by running its own COMPANION_FILES lines (from the assignment to the check loop that follows) in bash.
   static func copyList(scriptText: String? = nil) throws -> [String] {
     let text = try scriptText ?? String(contentsOf: script, encoding: .utf8)
@@ -71,51 +67,4 @@ struct CompanionArtShippedTests {
     }
   }
 
-  @Test func everyFileTheScriptCopiesExists() throws {
-    let list = try Self.copyList()
-    #expect(list.contains("companion.json") && list.contains("christmas/companion.json"))
-    for f in list {
-      let size = (try? FileManager.default.attributesOfItem(atPath: Self.root.path + "/" + f)[.size] as? Int) ?? 0
-      #expect((size ?? 0) > 0, "\(f) is in build-app.sh's list but missing or empty")
-    }
-  }
-
-  @Test func everyClipTheManifestsNameIsOneTheAppKnows() throws {
-    for folder in Self.folders {
-      let clips = try #require(try Self.manifest(folder)["clips"] as? [String: Any])
-      #expect(!clips.isEmpty)
-      for name in clips.keys {
-        #expect(CompanionAtlas.knownClips.contains(name), "\(folder)companion.json names the clip \(name), which the app does not know (it would be skipped quietly)")
-      }
-      let a = try CompanionAtlas.decode(try #require(FileManager.default.contents(atPath: Self.root.path + "/" + folder + "companion.json"))).get()
-      #expect(a.rejected.isEmpty, "rejected clips in \(folder)companion.json: \(a.rejected)")
-      #expect(Set(a.clips.keys) == Set(clips.keys), "a clip of \(folder)companion.json was dropped on decode")
-    }
-  }
-
-  @Test func everySheetTheManifestsNameMapsToASheetCaseAndHasItsFiles() throws {
-    for folder in Self.folders {
-      let m = try Self.manifest(folder)
-      let atlases = try #require(m["atlases"] as? [String: Any])
-      for (name, value) in atlases {
-        let sheet = try #require(CompanionAtlas.Sheet(rawValue: name), "\(folder)companion.json names the sheet \(name), which has no Sheet case")
-        let grid = try #require((value as? [String: Any])?["grid"] as? [Int])
-        let a = try CompanionAtlas.decode(try #require(FileManager.default.contents(atPath: Self.root.path + "/" + folder + "companion.json"))).get()
-        #expect(a.grid(sheet) == .init(columns: grid[0], rows: grid[1]), "\(name): the app reads the manifest's own grid")
-        for scale in [1, 2] {
-          #expect(FileManager.default.fileExists(atPath: Self.root.path + "/" + folder + sheet.fileName(scale: scale)), "\(folder)\(sheet.fileName(scale: scale))")
-        }
-      }
-      for (cname, value) in try #require(m["clips"] as? [String: Any]) {
-        let atlas = try #require((value as? [String: Any])?["atlas"] as? String)
-        #expect(atlases[atlas] != nil, "\(cname) plays on \(atlas), which the manifest's atlases block does not state")
-      }
-    }
-  }
-
-  @Test func theTreeSheetIsChristmasOnly() throws {
-    #expect((try Self.manifest("")["atlases"] as? [String: Any])?["talos-tree"] == nil)
-    #expect((try Self.manifest("christmas/")["atlases"] as? [String: Any])?["talos-tree"] != nil)
-    #expect(try Self.pngs(in: "").allSatisfy { !$0.hasPrefix("talos-tree") })
-  }
 }

@@ -169,10 +169,20 @@ public enum OnboardingCopy {
   public static let pairTitle = "Connect your phone"
   public static let pairScanLabel = "Code to scan with your phone's camera"
   public static let pairPoint = "Point your phone's camera here"
-  public static let pairSteps = [
-    "Scan the code with your phone's camera.", "Tap the link that appears. Talos opens on your phone.",
-    "Check that your phone shows these words:",
+  public static let pairPointApp = "Scan it in the Talos app or with your phone's camera"
+  /// What can scan this code: the Talos phone app takes only one with the Mac's key fingerprint in it.
+  public static func pairHint(link: String) -> String { takesApp(link) ? pairPointApp : pairPoint }
+  private static func takesApp(_ link: String) -> Bool { link.contains("&fp=") }
+  private static let pairCheckWords = "Check that your phone shows these words:"
+  static let pairStepsCamera = [
+    "Scan the code with your phone's camera.", "Tap the link that appears. Talos opens on your phone.", pairCheckWords,
   ]
+  static let pairStepsApp = [
+    "Scan the code in the Talos app, or with your phone's camera.",
+    "In the app, check the address and tap Add this Talos server. With the camera, tap the link that appears.", pairCheckWords,
+  ]
+  /// The steps beside the code, for the same ways to scan it as `pairHint`. nil: no code yet.
+  public static func pairSteps(link: String?) -> [String] { link.map(takesApp) == true ? pairStepsApp : pairStepsCamera }
   public static let pairMatch = "The words match"
   public static let pairNoMatch = "They don't match"
   public static let pairFooter = "\u{201C}They don't match\u{201D} stops here and makes a new code: nothing is connected."
@@ -225,7 +235,7 @@ public enum OnboardingCopy {
       readyFooter, continueButton, appleTitle, appleAsking, appleClick, appleClickRest, appleNoWindow, appleBehind, appleInstalling,
       appleInstallingLabel, appleWorking, appleWindowTitle, appleWindowText, appleWindowAgree, appleFooter, appleClosed, tryAgain, spaceTitle, spaceBody(have: 19_160_000_000), spaceHow, spaceAnyway, spaceFooter, signInTitle, signInBody,
       details, signInButton, signInNotYet, signInCouldNot, signInCodeSend, signInWaiting, signInNoBrowser, signInFooter, back, phoneTitle, phoneBody, phoneYes, phoneYesBody, phoneNo,
-      phoneNoBody, pairTitle, pairScanLabel, pairPoint, pairMatch, pairNoMatch, pairFooter, pairMaking, pairConnecting, pairNoCode, pairNoAgent, pairFailed,
+      phoneNoBody, pairTitle, pairScanLabel, pairPoint, pairPointApp, pairMatch, pairNoMatch, pairFooter, pairMaking, pairConnecting, pairNoCode, pairNoAgent, pairFailed,
       updatingTitle, updatingBody, offlineTitle, offlineBody, offlineSafe, offlineNote, offlineButton, downloadStopped, helloAsk, menuSetUp, menuUseFolder,
       advancedTitle, stepLabel(1), stepLabel(2), stepLabel(3), offlinePaused(pct: 62), appleLeft(minutes: 1), appleLeft(minutes: 3),
       startTitle, startBody, startConnecting, startFailedTitle, startAgain, copyDetails, copiedDetails, sendThis, startStopped, startSlow, replaceHelper, replacingHelper, helperReplaced, dismissNotice, startNoServer, startNoStatus,
@@ -235,7 +245,8 @@ public enum OnboardingCopy {
       rowSignIn, rowAttention, rowUnreadable, rowReady, rowReadyPlan("Claude Max"), rowPhoneNext, rowFolderAuto, installButton, updateButton, startButton, installFailed,
       helloGreetingNoPhone, helloStatusConnected, helloStatusNoPhone, readyDetail(pct: 62, secondsLeft: 70), readyDetail(pct: 62, secondsLeft: nil),
     ]
-    s += welcomeSteps + appleWindowButtons + pairSteps + helloGreeting + helloOffers + helloChips + helloChipsNoPhone
+    s += PastChatsCopy.all
+    s += welcomeSteps + appleWindowButtons + pairStepsCamera + pairStepsApp + helloGreeting + helloOffers + helloChips + helloChipsNoPhone
     return s
   }
 

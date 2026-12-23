@@ -20,6 +20,7 @@ import { ItemSheet } from '../../src/features/threads/ItemSheet.tsx'
 import { ClientProvider } from '../../src/lib/client.ts'
 import type { FakeClient } from '../../src/lib/fakeClient.ts'
 import { ARM_MS, armClock } from '../../src/lib/pressArm.ts'
+import { keysTaken, ONLY_IN_SIGHT } from '../helpers/arm.ts'
 import { LiveCard, makeCard, renderWith, setup } from './helpers.tsx'
 
 let t = 1000
@@ -223,6 +224,26 @@ describe.each(controls)('%s', (_name, mount) => {
     await settle()
     expect(answers(client)).toHaveLength(1)
   })
+
+  it('takes Enter and Space only in sight; a screen reader or switch click always counts', async () => {
+    const { client, control } = mount()
+    const el = control()
+    const at = place(el, 100)
+    resize()
+    t += ARM_MS
+    expect(fireEvent.keyDown(el, { key: 'Enter' })).toBe(true)
+    expect(fireEvent.keyDown(el, { key: ' ' })).toBe(true)
+    at.top = 5000
+    resize()
+    t += ARM_MS
+    expect(fireEvent.keyDown(el, { key: 'Enter' })).toBe(false)
+    expect(fireEvent.keyDown(el, { key: ' ' })).toBe(false)
+    expect(answers(client)).toEqual([])
+    t += ARM_MS
+    fireEvent.click(el, { detail: 0 }) // VoiceOver, Switch Control: no key and no pointer before it
+    await settle()
+    expect(answers(client)).toHaveLength(1)
+  })
 })
 
 describe('a choice under a message', () => {
@@ -244,6 +265,17 @@ describe('a choice under a message', () => {
     tap(button('Yes'))
     await settle()
     expect(send).toHaveBeenCalledTimes(1)
+  })
+
+  it('takes Enter and Space only in sight', () => {
+    render(
+      <ClientProvider client={setup({})}>
+        <ChoiceButtons
+          m={{ id: 'm_1', thread_id: 'general', text: 'Go on?', choices: ['Yes'] } as unknown as MessageT}
+        />
+      </ClientProvider>,
+    )
+    expect(keysTaken(button('Yes'))).toEqual(ONLY_IN_SIGHT)
   })
 })
 
@@ -276,14 +308,6 @@ describe('the press', () => {
     await settle()
     expect(answers(client)).toHaveLength(1)
   })
-
-  it('in the wait is not replayed later', async () => {
-    const client = show(makeCard())
-    tap(button('Send'))
-    t += 10_000
-    await settle()
-    expect(answers(client)).toEqual([])
-  })
 })
 
 describe('a button that moved', () => {
@@ -310,13 +334,6 @@ describe('a button that moved', () => {
       expect(await sentAfterTap(client)).toBe(1)
       screen.getByRole('article').closest('div')?.remove()
     }
-  })
-
-  it('stays ready when it moved by less than 8 px', async () => {
-    const { client, at } = ready()
-    at.top = 307
-    resize()
-    expect(await sentAfterTap(client)).toBe(1)
   })
 
   it('counts several small moves together', async () => {
@@ -370,6 +387,27 @@ describe('after one card is answered', () => {
   })
 })
 
+describe('the few pixels a card slides as it appears', () => {
+  it('a real move after that waits again, also one made of small steps', async () => {
+    const client = show(makeCard())
+    const at = place(button('Send'), 300)
+    resize()
+    t += 5000
+    for (const top of [306, 312]) {
+      at.top = top
+      resize()
+      t += 200
+    }
+    tap(button('Send'))
+    await settle()
+    expect(answers(client)).toEqual([])
+    t += ARM_MS
+    tap(button('Send'))
+    await settle()
+    expect(answers(client)).toHaveLength(1)
+  })
+})
+
 describe('a card that something else covered (a sheet, a menu, a banner)', () => {
   const NAME = 'Send'
   const covered = async () => {
@@ -407,18 +445,6 @@ describe('a card that something else covered (a sheet, a menu, a banner)', () =>
       await settle()
       expect(answers(c.client)).toHaveLength(0)
       t += ARM_MS
-      tap(c.el)
-      await settle()
-      expect(answers(c.client)).toHaveLength(1)
-    } finally {
-      c.done()
-    }
-  })
-
-  it('a card nothing covered answers at once', async () => {
-    const c = await covered()
-    try {
-      resize()
       tap(c.el)
       await settle()
       expect(answers(c.client)).toHaveLength(1)

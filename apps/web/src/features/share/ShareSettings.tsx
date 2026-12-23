@@ -2,7 +2,7 @@
 // (iPhone cannot add web apps to the share sheet, as of October 2026). What a token sends arrives in Inbox as something to
 // look at, not as an instruction. A relay feature: works with the Mac offline.
 import { SHARE_FEATURE, type ShareScopeT, type ShareTokenT } from '@talos-app/protocol'
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTalos } from '../../lib/client.ts'
 import { ago } from '../../lib/format.ts'
 import { createHttp, type Http } from '../../lib/http.ts'
@@ -51,6 +51,49 @@ const scopesLabel = (s: ShareScopeT[]) => (s.includes('files') ? 'Text, photos a
 
 export const SHEET_LABEL = 'iPhone share sheet'
 
+/** The share links the Talos server lists, asked for again on Retry and when the network comes back. */
+function useShareTokens(http: Http) {
+  // null: not known (still loading, or the last load failed). Never an empty list then: links may well be live.
+  const [tokens, setTokens] = useState<ShareTokenT[] | null>(null)
+  const [loadFailed, setLoadFailed] = useState(false)
+  const [loading, setLoading] = useState(true)
+  const listRef = useRef<HTMLElement>(null)
+  const retryRef = useRef<HTMLButtonElement>(null)
+  const request = useRef(0)
+
+  const load = useCallback(async () => {
+    const mine = ++request.current // only the newest answer counts
+    setLoading(true)
+    try {
+      const list = await http.get<ShareTokenT[]>('/api/share/tokens')
+      if (mine !== request.current) return
+      // Retry goes away now: a keyboard user who is on it carries on in the list, not at the top of the page
+      if (retryRef.current && document.activeElement === retryRef.current) listRef.current?.focus()
+      setTokens(list)
+      setLoadFailed(false)
+    } catch {
+      if (mine !== request.current) return
+      setTokens(null)
+      setLoadFailed(true)
+    }
+    setLoading(false)
+  }, [http])
+  useEffect(() => {
+    void load()
+    return () => {
+      request.current++
+    }
+  }, [load])
+  useEffect(() => {
+    if (!loadFailed) return
+    const retry = () => void load()
+    window.addEventListener('online', retry)
+    return () => window.removeEventListener('online', retry)
+  }, [loadFailed, load])
+
+  return { tokens, loadFailed, loading, load, listRef, retryRef }
+}
+
 export function ShareTokensPanel({
   http = defaultHttp,
   currentDeviceId,
@@ -62,7 +105,7 @@ export function ShareTokensPanel({
   nativeScope?: unknown
 }) {
   const agent = useAgentName()
-  const [tokens, setTokens] = useState<ShareTokenT[] | null>(null)
+  const { tokens, loadFailed, loading, load, listRef, retryRef } = useShareTokens(http)
   const [label, setLabel] = useState('')
   // On by default: a text-only link made the iPhone share sheet refuse a photo only after the note was typed (audit D50).
   const [files, setFiles] = useState(true)
@@ -82,16 +125,6 @@ export function ShareTokensPanel({
   // A link made before photos defaulted to on (audit D50) has no `files` scope, and the relay cannot change a token's
   // scopes. The share sheet then refuses every photo while the "Allow photos and files" switch below reads on. So say it.
   const sheetTextOnly = sheetOn && sheetTokens.some((t) => !t.scopes.includes('files'))
-
-  const load = useCallback(async () => {
-    try {
-      setTokens(await http.get<ShareTokenT[]>('/api/share/tokens'))
-    } catch {
-      setError("Couldn't load your share links.")
-      setTokens([])
-    }
-  }, [http])
-  useEffect(() => void load(), [load])
 
   const create = async () => {
     setBusy(true)
@@ -216,8 +249,27 @@ export function ShareTokensPanel({
         </div>
       )}
 
-      <div className="flex flex-col gap-2">
-        {tokens === null && <p className="m-0 text-text-2">Loading…</p>}
+      <section ref={listRef} tabIndex={-1} aria-label="Share links" className="flex flex-col gap-2 outline-none">
+        {tokens === null && loading && <p className="m-0 text-text-2">Loading…</p>}
+        {loadFailed && (
+          <div>
+            {!loading && (
+              <p role="alert" className="m-0 text-danger">
+                Couldn't load your share links.
+              </p>
+            )}
+            {/* stays while it asks again: a button that goes away drops keyboard focus */}
+            <Button
+              ref={retryRef}
+              variant="ghost"
+              aria-busy={loading}
+              className="aria-busy:opacity-50"
+              onClick={() => !loading && void load()}
+            >
+              Retry
+            </Button>
+          </div>
+        )}
         {tokens?.length === 0 && <p className="m-0 text-text-2">No share links yet.</p>}
         {tokens?.map((t) => (
           <div
@@ -239,7 +291,7 @@ export function ShareTokensPanel({
             </Button>
           </div>
         ))}
-      </div>
+      </section>
 
       <form
         className="flex flex-col gap-3"

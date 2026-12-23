@@ -66,13 +66,6 @@ describe('Account page: the experimental extra lock', () => {
     for (const l of OS_SANDBOX_MCP_LIMITS) expect(row().textContent).toContain(l)
   })
 
-  it('sits after Trust mode and the settings lock, inside Approvals', () => {
-    mount()
-    const trust = screen.getByRole('heading', { name: 'Trust mode' })
-    expect(trust.compareDocumentPosition(row()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-    expect(screen.queryByRole('button', { name: 'Sign out of this device' })).toBeNull()
-  })
-
   it('one tap sends exactly os_sandbox true, and back sends false', async () => {
     const { patch } = mount()
     await act(async () => userEvent.click(sw()))

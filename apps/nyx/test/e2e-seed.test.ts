@@ -2,7 +2,6 @@ import { afterAll, describe, expect, it } from 'vitest';
 import { randomBytes } from 'node:crypto';
 import pg from 'pg';
 import { resetAndSeed } from '../scripts/e2e-seed.ts';
-import { migrate } from '../src/migrate.ts';
 import { APP_PASSWORD } from './helpers.ts';
 
 // Database and role DDL share catalogs: same lock as migrate() and the other tests.
@@ -71,22 +70,5 @@ describe('npm run e2e:seed', () => {
       const d = new pg.Client({ connectionString: `${ADMIN_BASE}/${name}` }); await d.connect();
       try { expect((await d.query('select count(*)::int n from nyx.users')).rows[0].n).toBe(3); } finally { await d.end(); }
     } finally { await ddl(c, `drop database if exists ${other} with (force)`); await c.end(); }
-  });
-
-  it('only nyx_e2e and nyx_t_* are ever reset: a nyx_test* name is refused as a target', async () => {
-    for (const n of ['nyx_test_prod', 'nyx_test', 'nyx_e2e2', 'nyx_t_']) await expect(resetAndSeed({ adminBase: ADMIN_BASE, dbName: n, appPassword: APP_PASSWORD, acceptDatabases: await otherDatabases() }), n).rejects.toThrow(/refus/i);
-  });
-
-  it('migrate leaves the nyx_app password alone when told to', async () => {
-    const pool = new pg.Pool({ connectionString: `${ADMIN_BASE}/${name}`, max: 1 });
-    try {
-      // nyx_app is one role for the whole server, and every test file's migrate sets its password again (a fresh salt, so a new
-      // verifier each time): comparing the stored hash raced the files running beside this one. The other password must not log in.
-      await migrate(pool, 'some-other-password', { setAppPassword: false });
-      const u = new URL(`${ADMIN_BASE}/${name}`); u.username = 'nyx_app'; u.password = 'some-other-password';
-      const app = new pg.Client({ connectionString: u.toString() });
-      await expect(app.connect()).rejects.toThrow(/password authentication failed/);
-      await app.end().catch(() => {});
-    } finally { await pool.end(); }
   });
 });

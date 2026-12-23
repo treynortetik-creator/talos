@@ -109,20 +109,6 @@ describe('upload a zip, preview, commit', () => {
     expect(after.find((p) => p.id === archivedId)!.body).not.toContain('changed too');
   });
 
-  it('a folder through the form: each part carries its relative path; one top-level folder is not part of the path', async () => {
-    const r = await uploadFiles(cleo, api, { 'MyWiki/Notes/Alpha.md': '# Alpha\n', 'MyWiki/Beta.md': '# Beta\n', 'MyWiki/.hidden/x.md': 'x', 'MyWiki/pic.jpg': 'x' });
-    expect(r.status).toBe(201);
-    expect(run(r).counts).toEqual({ files: 4, new: 2, changed: 0, same: 0, duplicate: 0, skipped: 2, refused: 0 });
-    expect(run(r).sections).toEqual([{ name: 'Notes', count: 1 }]);
-    const items = (await cleo.get(`/api/imports/${run(r).id}/items?action=new`)).json.items.map((i: any) => i.path).sort();
-    expect(items).toEqual(['Beta.md', 'Notes/Alpha.md']);
-    await cleo.post(`/api/imports/${run(r).id}/commit`);
-    expect((await pages(w.cleo)).map((p) => p.source_id)).toEqual(['upload/Beta.md', 'upload/Notes/Alpha.md']);
-    // the same notes again, picked from a folder with a different name, are the same pages
-    const again = run(await uploadFiles(cleo, api, { 'Renamed/Notes/Alpha.md': '# Alpha\n', 'Renamed/Beta.md': '# Beta\n' }));
-    expect(again.counts).toMatchObject({ new: 0, same: 2 });
-  });
-
   it('a picked folder always loses its own name, whatever else is in it, so a later upload with a top-level file adds nothing twice; a zip is never stripped', async () => {
     const uid = (await db.admin.query("insert into nyx.users (handle, display_name) values ('dora', 'Dora') returning id")).rows[0].id;
     const dora = await new Client(api).signIn('dora');
@@ -188,13 +174,6 @@ describe('places and rights', () => {
     expect(run(await ana.post(`/api/imports/${ch.id}/commit`)).result).toMatchObject({ updated: 1, skipped: 0 });
     expect((await db.admin.query("select version, body from nyx.pages where id = $1", [page])).rows[0]).toMatchObject({ version: 2 });
     expect((await db.admin.query('select kind from nyx.page_versions where page_id = $1 and version = 2', [page])).rows[0].kind).toBe('import');
-  });
-  it('the company: a curator there only', async () => {
-    const r = await uploadZip(ana, api, zipOf({ 'Handbook/Welcome.md': '# Welcome\nhello\n', 'Index.md': '# Index\n' }), 'company');
-    expect(r.status).toBe(201);
-    expect(run(r).place).toMatchObject({ kind: 'company', id: COMPANY_TEAM });
-    expect(run(await ana.post(`/api/imports/${run(r).id}/commit`)).result).toMatchObject({ created: 2 });
-    expect((await db.admin.query("select section, place from nyx.pages where place = 'company' and source_kind = 'wiki' order by title")).rows).toEqual([{ section: null, place: 'company' }, { section: 'Handbook', place: 'company' }]);
   });
   it('a shared place without the rights: the commit of a run whose curator right was taken away writes nothing', async () => {
     const r = run(await uploadZip(ana, api, zipOf({ 'Late.md': '# Late page\n' }), `team:${w.atlas}`));

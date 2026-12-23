@@ -3,12 +3,16 @@
 // "Shared content" box; the owner types a note ("What should {agent} do?") and picks a thread. [Send] signs a `message`
 // whose `text` is the note ONLY and whose `share_content` is the material, so the shared words can never pass as the
 // owner's instruction (V4.7).
-import { newId, SHARE_FEATURE } from '@talos-app/protocol'
+import { newId, SHARE_FEATURE, type ShareContentT } from '@talos-app/protocol'
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router'
 import { TalosClientError, useTalos, useTalosClient } from '../../lib/client.ts'
+import { hostFrom } from '../../lib/hostWords.ts'
+import { getPlatform } from '../../lib/platform.ts'
+import { uploadWithStallLimit } from '../../lib/uploadStall.ts'
 import { useFeature } from '../../lib/v2Client.ts'
 import { Button, Textarea } from '../../ui/index.ts'
+import { uploadFailureNote } from '../composer/uploadError.ts'
 import { useAgentName, useVisibleThreads } from '../threads/useThreads.ts'
 import { buildShareFrame, materialFromParams, normalizeMaterial, type SharedMaterial } from './material.ts'
 import { SharedContentBox } from './SharedContentBox.tsx'
@@ -16,11 +20,40 @@ import { idbPendingStore, type PendingStore, startPendingSweep } from './shareTa
 
 type Loaded = { state: 'loading' } | { state: 'ready'; material: SharedMaterial; expired: boolean }
 
+/** In place of the form when the server has sharing off: why, and how to get the material across anyway. */
+function CannotSend({ content, hasFiles }: { content: ShareContentT; hasFiles: boolean }) {
+  const [copied, setCopied] = useState<boolean | null>(null)
+  const text = [content.title, content.url, content.text].filter(Boolean).join('\n')
+  return (
+    <>
+      <p role="status" data-testid="share-off" className="m-0 text-text-2">
+        Sharing isn't turned on for this server, so this can't be sent.
+        {text && ' Copy the text and paste it into a thread instead.'}
+        {hasFiles && ' To send the files, attach them in a thread.'}
+      </p>
+      {copied === false && (
+        <p role="alert" className="m-0 text-danger">
+          Couldn't copy that. Select the text above and copy it yourself.
+        </p>
+      )}
+      {text && (
+        <Button variant="outline" onClick={() => void getPlatform().clipboard.write(text).then(setCopied)}>
+          {copied ? 'Copied' : 'Copy the text'}
+        </Button>
+      )}
+    </>
+  )
+}
+
 export function ShareScreen({ store }: { store?: PendingStore } = {}) {
   const [params] = useSearchParams()
   const client = useTalosClient()
   const noteId = useId()
   const shareOn = useFeature(SHARE_FEATURE) === 'on'
+  // Until the server has answered, what it supports is not known: the form stays and Send waits. The answer outlives a
+  // dropped connection, so this asks for the first `ready`, not for being online now.
+  const answered = useTalos((s) => (s.readySeq ?? 0) > 0)
+  const shareOff = !shareOn && answered
   const nav = useNavigate()
   const agent = useAgentName()
   const threads = useVisibleThreads()
@@ -33,8 +66,9 @@ export function ShareScreen({ store }: { store?: PendingStore } = {}) {
   const [loaded, setLoaded] = useState<Loaded>(
     pendingId ? { state: 'loading' } : { state: 'ready', material: fromQuery, expired: false },
   )
-  // One id per loaded share: a Send retried after a lost answer is the same message (the Mac runs it once), not a new one.
-  const msgId = useRef<{ share: Loaded; id: string } | null>(null)
+  // The id of the last try. Sent again unchanged after a lost answer, it is the same message (the Mac runs it once). A new
+  // share, note or thread since that try needs a new id: the relay answers a known id with a plain ack and drops the rest.
+  const lastTry = useRef<{ share: Loaded; note: string; thread: string; id: string } | null>(null)
   const [note, setNote] = useState('')
   const [thread, setThread] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -71,26 +105,36 @@ export function ShareScreen({ store }: { store?: PendingStore } = {}) {
   const send = async () => {
     setBusy(true)
     setError(null)
-    if (msgId.current?.share !== loaded) msgId.current = { share: loaded, id: newId('m') }
+    const words = note.trim()
+    const last = lastTry.current
+    const same = last !== null && last.share === loaded && last.note === words && last.thread === target
+    const clientMsgId = same ? last.id : newId('m')
+    lastTry.current = { share: loaded, note: words, thread: target, id: clientMsgId }
+    let uploading = false
     try {
       if (!client.sendOwnerFrame) throw new TalosClientError('internal', 'This app cannot send shares yet.')
       const attachments = []
-      for (const f of material.files) attachments.push(await client.uploadMedia(f.blob, { name: f.name }))
+      uploading = true
+      for (const f of material.files) attachments.push(await uploadWithStallLimit(client, f.blob, { name: f.name }))
+      uploading = false
       await client.sendOwnerFrame(
         buildShareFrame({
           threadId: target,
-          note: note.trim(),
+          note: words,
           content: norm.content,
           attachments,
-          clientMsgId: msgId.current.id,
+          clientMsgId,
         }),
       )
       if (pendingId) await pendingStore.delete(pendingId).catch(() => {})
       nav(`/t/${target}`, { replace: true })
     } catch (e) {
-      setError(
-        e instanceof TalosClientError ? e.message : "Couldn't send that. Your shared content is still here; try again.",
-      )
+      // the relay's own reason when it refused a file (no room, a limit): trying again at once would not help then; a failed
+      // send is not an upload failure, so only an upload's failure is put in those words
+      const why = uploading ? uploadFailureNote(e, hostFrom(client.store.getState().presence.features)) : undefined
+      if (e instanceof TalosClientError) setError(e.message)
+      else if (why) setError(`${why.replace(/\.$/, '')}. Your shared content is still here.`)
+      else setError("Couldn't send that. Your shared content is still here; try again.")
       setBusy(false)
     }
   }
@@ -112,7 +156,7 @@ export function ShareScreen({ store }: { store?: PendingStore } = {}) {
           That shared item has expired (shares are kept for 24 hours). Share it again.
         </p>
       )}
-      {norm.empty ? (
+      {norm.empty && (expired || retry) ? null : norm.empty ? (
         <div className="flex flex-col gap-2 text-text-2">
           <p className="m-0">Nothing to send yet.</p>
           <p className="m-0 text-sm">
@@ -128,43 +172,42 @@ export function ShareScreen({ store }: { store?: PendingStore } = {}) {
               {n}
             </p>
           ))}
-          {!shareOn && (
-            <p role="status" data-testid="share-off" className="m-0 text-text-2">
-              Sharing isn't turned on for this server, so this can't be sent.
-            </p>
-          )}
-          <div className="flex flex-col gap-1 text-sm font-medium">
-            <label htmlFor={noteId}>What should {agent} do?</label>
-            <Textarea
-              id={noteId}
-              value={note}
-              onChange={(e) => setNote(e.target.value)}
-              placeholder="Summarise it, file it, reply…"
-            />
-          </div>
-          <label className="flex flex-col gap-1 text-sm font-medium">
-            Send to
-            <select
-              value={target}
-              onChange={(e) => setThread(e.target.value)}
-              className="min-h-11 rounded-button border border-line bg-surface px-3 text-md text-text"
-            >
-              {threads.map((t) => (
-                <option key={t.id} value={t.id}>
-                  {t.name}
-                </option>
-              ))}
-            </select>
-          </label>
-          {error && (
-            <p role="alert" className="m-0 text-danger">
-              {error}
-            </p>
-          )}
-          {shareOn && (
-            <Button onClick={() => void send()} disabled={busy}>
-              {busy ? 'Sending…' : 'Send'}
-            </Button>
+          {shareOff ? (
+            <CannotSend content={norm.content} hasFiles={material.files.length > 0} />
+          ) : (
+            <>
+              <div className="flex flex-col gap-1 text-sm font-medium">
+                <label htmlFor={noteId}>What should {agent} do?</label>
+                <Textarea
+                  id={noteId}
+                  value={note}
+                  onChange={(e) => setNote(e.target.value)}
+                  placeholder="Summarise it, file it, reply…"
+                />
+              </div>
+              <label className="flex flex-col gap-1 text-sm font-medium">
+                Send to
+                <select
+                  value={target}
+                  onChange={(e) => setThread(e.target.value)}
+                  className="min-h-11 rounded-button border border-line bg-surface px-3 text-md text-text"
+                >
+                  {threads.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {error && (
+                <p role="alert" className="m-0 text-danger">
+                  {error}
+                </p>
+              )}
+              <Button onClick={() => void send()} disabled={busy || !shareOn}>
+                {busy ? 'Sending…' : shareOn ? 'Send' : 'Connecting…'}
+              </Button>
+            </>
           )}
         </>
       )}

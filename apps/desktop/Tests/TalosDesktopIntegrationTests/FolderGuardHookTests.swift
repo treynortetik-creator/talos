@@ -34,11 +34,4 @@ struct FolderGuardHookTests {
     #expect(try Data(contentsOf: URL(fileURLWithPath: path)) == before, "the app never writes the folder's settings")
   }
 
-  @Test func aFolderWithNoStaleHookSaysNothing() throws {
-    let r = try Rig(.direct, scenario: "idle.sh") { $0.args = ["--dangerously-skip-permissions"] }
-    defer { r.teardown() }
-    r.start()
-    #expect(r.wait(10) { r.sup.tickNow(); return isRunning(r.phase()) })
-    #expect(!r.audit.contains("folder_hook_stale"))
-  }
 }

@@ -316,6 +316,60 @@ public enum TabsWanted {
   }
 }
 
+/// `workers/<id>/hook-card.json`: asks of this thread's CLI session that its PermissionRequest hook put on a card, by kind, each until its card
+/// runs out. The Mac offers no dialog for those, so without this it would say "could not put it on a card" next to the card. The rule is
+/// `hookCardHolds` in packages/protocol/src/dialog-files.ts. Display only: forged, the most it does is hold that one line back.
+public enum HookCard {
+  public static let fileName = "hook-card.json"
+  /// No hook waits this long: a hold that says more is not one of the bridge's (`HOOK_CARD_MAX_MS`).
+  public static let maxAhead: Double = 7200
+
+  public enum Kind: String, CaseIterable, Sendable { case bash, file, question, other }
+
+  /// What the prompt on the pane asks. A question whose header a short pane cut off is still told by its footer (`Enter to select …`; a tool's
+  /// ask says `Esc to cancel …`), which a narrow pane may draw over up to three rows.
+  public static func kind(of p: PromptDetector.Prompt) -> Kind {
+    switch p.kind {
+    case .bashCommand: return .bash
+    case .fileCreate, .fileEdit: return .file
+    case .question: return .question
+    case .other: return p.region.suffix(3).contains { DialogMatcher.clean($0).hasPrefix("Enter to select ") } ? .question : .other
+    }
+  }
+
+  /// Whether the pane draws a tool ask's footer (`Esc to cancel …`) in its last three rows: found the way the question footer is.
+  public static func toolFooterShown(_ p: PromptDetector.Prompt) -> Bool {
+    p.region.suffix(3).contains { DialogMatcher.clean($0).hasPrefix("Esc to cancel") }
+  }
+
+  /// Whether the file says a card is open for this prompt. `now`: Unix seconds. A prompt nobody could name (`other`: an MCP call, or a header cut
+  /// off) is any ask but a question. Anything that is not a plain, fitting file of a bridge that is alive says no: the line then goes.
+  public static func isOpen(
+    path: String, thread: String, prompt: PromptDetector.Prompt, now: Double, alive: (Int32) -> Bool = { ProcessInspect.alive($0) }
+  ) -> Bool {
+    // A prompt nobody could name (`other`) is held only if it is a tool's ask: an autocompact or renderer offer, an account confirm or a theme
+    // choice is no ask of the open Bash or file card, and its line must come.
+    if Self.kind(of: prompt) == .other && !toolFooterShown(prompt) { return false }
+    guard case .data(let d) = SmallFile.read(path: path, maxBytes: 4096), let o = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any],
+      Set(o.keys) == ["v", "thread_id", "pid", "holds"], JSONValue.int(o["v"]) == 1, o["thread_id"] as? String == thread,
+      let pid = JSONValue.int(o["pid"]).flatMap({ Int32(exactly: $0) }), pid > 0,
+      let entries = o["holds"] as? [[String: Any]], entries.count <= Kind.allCases.count
+    else { return false }
+    var holds: [(kind: Kind, until: Double)] = []
+    for e in entries {
+      guard Set(e.keys) == ["kind", "until"], let kind = (e["kind"] as? String).flatMap(Kind.init(rawValue:)),
+        let until = (e["until"] as? String).flatMap(ISOTime.parse)
+      else { return false }
+      holds.append((kind, until))
+    }
+    let asked = Self.kind(of: prompt)
+    let held = holds.contains { h in
+      (asked == .other ? h.kind != .question : h.kind == asked) && h.until > now && h.until - now <= maxAhead
+    }
+    return held && alive(pid)
+  }
+}
+
 /// `workers/<id>/dialog-card.json`: the bridge has a card for this dialog (any status). While the file names a dialog, the Mac posts no line for it.
 public enum DialogCardAck {
   public static let fileName = "dialog-card.json"

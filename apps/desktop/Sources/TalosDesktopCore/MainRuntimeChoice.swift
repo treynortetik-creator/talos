@@ -91,19 +91,19 @@ public enum MainRuntimeChoice {
   /// The words for the menus. Outside Advanced the plain words only (`MacWords.forbidden`); Advanced may say terminal.
   public static func menuLine(_ runtime: MainRuntime, advanced: Bool) -> String {
     switch runtime {
-    case .sdk: return "Main: on the SDK"
+    case .sdk: return "Main: runs in the background"
     case .cli: return advanced ? "Main: in the terminal" : "Main: in its own window"
     }
   }
 
   /// A change that waits for Main's idle (the menu says it, so the wait is not a mystery).
   public static func changeLine(to next: MainRuntime) -> String {
-    next == .sdk ? "Main will move to the SDK when it is idle" : "Main will move back to its own window when it is idle"
+    next == .sdk ? "Main will move to the background when it is idle" : "Main will move back to its own window when it is idle"
   }
 
   /// Main's pane waits because the SDK host's Main has not stopped yet.
-  public static let waitsOnSdkHostLine = "Main's pane will start when the SDK's Main has stopped"
+  public static let waitsOnSdkHostLine = "Main's window will start when the Main in the background has stopped"
 
   /// The status line while Main runs on the SDK (instead of "not running").
-  public static let agentLineOnSdk = "on the SDK"
+  public static let agentLineOnSdk = "in the background"
 }

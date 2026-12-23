@@ -26,9 +26,9 @@ export function removalWarning(
   const s = byAge?.find((x) => x.days === days)
   const what = s
     ? s.files === 0
-      ? 'Nothing on this Mac is old enough to be removed yet.'
-      : `This removes about ${s.files} file${s.files === 1 ? '' : 's'} (${size(s.bytes)}) older than ${days} days from this Mac.`
-    : `This removes attachments older than ${days} days from this Mac.`
+      ? 'Nothing on your Mac is old enough to be removed yet.'
+      : `This removes about ${s.files} file${s.files === 1 ? '' : 's'} (${size(s.bytes)}) older than ${days} days from your Mac.`
+    : `This removes attachments older than ${days} days from your Mac.`
   return `${what} They can't be downloaded again. Files still in use are always kept, and nothing is removed for an hour, so you can change it back.`
 }
 
@@ -63,13 +63,13 @@ export function MediaRetentionSection({ readOnly }: SectionProps) {
   return (
     <section aria-labelledby="storage" className="flex flex-col gap-3">
       <h2 id="storage" className="m-0 text-base font-semibold">
-        Storage
+        Message attachments
       </h2>
       <div className="flex flex-col gap-1">
         <label htmlFor="media-keep" className="block">
-          Keep message attachments on this Mac
+          Keep message attachments on your Mac
         </label>
-        <span className="block text-xs text-text-2">On your Mac. Files still in use are always kept.</span>
+        <span className="block text-xs text-text-2">Files still in use are always kept.</span>
         <select
           id="media-keep"
           ref={selectRef}

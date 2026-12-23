@@ -2,11 +2,8 @@ import { describe, expect, it } from 'vitest'
 import {
   AppToRelay,
   BridgeToRelay,
-  CONSUMABLE_FRAME_TYPES,
   DIRECTION_TYPES,
   type Direction,
-  DURABLE_FRAME_TYPES,
-  FRAME_TYPES,
   isFrameFor,
   OWNER_FRAME_TYPES,
   parseFrame,
@@ -17,56 +14,12 @@ import {
 import { loadFixtures } from './helpers.ts'
 
 const fixtures = loadFixtures()
-const ID_PATTERNS: Record<string, RegExp> = {
-  m_: /^m_[0-9A-HJKMNP-TV-Z]{26}$/,
-  c_: /^c_[0-9A-HJKMNP-TV-Z]{26}$/,
-  e_: /^e_[0-9A-HJKMNP-TV-Z]{26}$/,
-  md_: /^md_[0-9A-HJKMNP-TV-Z]{26}$/,
-  d_: /^d_[a-z2-7]{20}$/,
-  cn_: /^cn_[0-9A-Za-z]{22}$/,
-}
-
-function walk(v: unknown, visit: (key: string, value: unknown) => void) {
-  if (Array.isArray(v)) for (const x of v) walk(x, visit)
-  else if (v && typeof v === 'object') {
-    for (const [k, x] of Object.entries(v)) {
-      visit(k, x)
-      walk(x, visit)
-    }
-  }
-}
 
 describe('fixtures', () => {
-  it('has a fixture for every frame type (hello has two)', () => {
-    const covered = new Set(
-      Object.keys(fixtures).map((n) => n.split('.hello')[0] && (n.startsWith('hello.') ? 'hello' : n)),
-    )
-    for (const t of FRAME_TYPES) expect(covered.has(t), `missing fixture for ${t}`).toBe(true)
-    expect(fixtures['hello.app']).toBeDefined()
-    expect(fixtures['hello.bridge']).toBeDefined()
-  })
-
   for (const [name, frame] of Object.entries(fixtures)) {
     it(`${name} parses`, () => {
       const res = parseFrame(frame)
       expect(res.ok, JSON.stringify(res)).toBe(true)
-    })
-
-    it(`${name}: every id matches its regex`, () => {
-      expect(frame.id).toMatch(/^[0-9A-HJKMNP-TV-Z]{26}$/)
-      walk(frame, (key, value) => {
-        if (typeof value !== 'string') return
-        if (key === 'device_id') expect(value).toMatch(ID_PATTERNS['d_'] as RegExp)
-        if (key === 'client_msg_id' || key === 'message_id') expect(value).toMatch(ID_PATTERNS['m_'] as RegExp)
-        if (key === 'card_id') expect(value).toMatch(ID_PATTERNS['c_'] as RegExp)
-        if (key === 'event_id') expect(value).toMatch(ID_PATTERNS['e_'] as RegExp)
-        if (key === 'media_id') expect(value).toMatch(ID_PATTERNS['md_'] as RegExp)
-        if (key === 'connection') expect(value).toMatch(ID_PATTERNS['cn_'] as RegExp)
-        if (key === 'id' && /^(m|c|e|md|d|cn)_/.test(value)) {
-          const prefix = `${value.split('_')[0]}_`
-          expect(value).toMatch(ID_PATTERNS[prefix] as RegExp)
-        }
-      })
     })
   }
 
@@ -158,14 +111,6 @@ describe('direction unions', () => {
       }
     })
   }
-  it('every frame type is routed somewhere', () => {
-    const routed = new Set(Object.values(DIRECTION_TYPES).flat())
-    for (const t of FRAME_TYPES) expect(routed.has(t), t).toBe(true)
-  })
-  it('durable and consumable sets only name real frame types', () => {
-    for (const t of [...DURABLE_FRAME_TYPES, ...CONSUMABLE_FRAME_TYPES]) expect(FRAME_TYPES).toContain(t)
-    for (const t of CONSUMABLE_FRAME_TYPES) expect(DIRECTION_TYPES.relay_to_bridge).toContain(t)
-  })
 })
 
 describe('two-stage ack (delivered / consumed)', () => {

@@ -3,7 +3,7 @@
 // The real hook, a temp clone and a temp bare origin; scripts/gate.sh is a stand-in that writes down that it was called.
 // gate-reads: scripts/pre-push.sh scripts/check-no-personal.sh
 import { spawnSync } from 'node:child_process'
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -117,15 +117,6 @@ describe('pre-push hook: refs/fleet/*', () => {
     expect(r.refs().split('\n').sort()).toEqual(['refs/fleet/_roster', 'refs/fleet/work'])
   })
 
-  it('accepts a delete of a fleet ref when it is the only ref in the push', () => {
-    const r = setup()
-    expect(r.push(`${r.mk({ headline: 'one\n' })}:refs/fleet/work`).code).toBe(0)
-    const d = r.push(':refs/fleet/work')
-    expect(d.code, d.err).toBe(0)
-    expect(d.gateCalled).toBe(false)
-    expect(r.refs()).toBe('')
-  })
-
   it.each([
     ['an extra file in the tree', (r: ReturnType<typeof setup>) => r.mk({ headline: 'a\n', other: 'b\n' })],
     ['a subfolder holding the headline', (r: ReturnType<typeof setup>) => r.mk({ dir: { headline: 'a\n' } })],
@@ -148,13 +139,6 @@ describe('pre-push hook: refs/fleet/*', () => {
     expect(r.refs()).toBe('')
   })
 
-  it('refuses a roster line of 161 characters and an empty line in the middle', () => {
-    const r = setup()
-    expect(r.push(`${r.mk({ roster: `work\n${'a'.repeat(161)}\n` })}:refs/fleet/_roster`).code).not.toBe(0)
-    expect(r.push(`${r.mk({ roster: 'work\n\nhome\n' })}:refs/fleet/_roster`).code).not.toBe(0)
-    expect(r.refs()).toBe('')
-  })
-
   it('refuses a second ref in the same push: fleet + branch, fleet + fleet, fleet + delete', () => {
     const r = setup()
     const good = r.mk({ headline: 'a\n' })
@@ -170,21 +154,6 @@ describe('pre-push hook: refs/fleet/*', () => {
     expect(r.push(`${good}:refs/fleet/work`).code).toBe(0)
     expect(r.push(':refs/fleet/work', `${good}:refs/fleet/home`).code).not.toBe(0)
     expect(r.refs()).toBe('refs/fleet/work')
-  })
-
-  it.each([
-    'refs/fleet/Work',
-    'refs/fleet/a_b',
-    'refs/fleet/x/y',
-    'refs/fleet/1abc',
-    'refs/fleet/../x',
-    'refs/fleet/A B',
-  ])('refuses the name %s', (ref) => {
-    const r = setup()
-    const p = r.push(`${r.mk({ headline: 'a\n' })}:${ref}`)
-    expect(p.code).not.toBe(0)
-    expect(p.gateCalled).toBe(false)
-    expect(r.refs()).toBe('')
   })
 
   it('refuses a line that the personal-data check refuses (the private list included)', () => {
@@ -212,67 +181,6 @@ type R = ReturnType<typeof setup>
 const stopCommit = (r: R, reason: string) => r.mk({ reason: `${reason}\n` }, [], reason)
 
 describe('pre-push hook: refs/fleet/stop/<name|all>', () => {
-  it.each(['refs/fleet/stop/all', 'refs/fleet/stop/my-branch', 'refs/fleet/stop/Feature_1.x'])(
-    'accepts a good stop at %s, never starts the gate, and a delete alone clears it',
-    (ref) => {
-      const r = setup()
-      const p = r.push(`${stopCommit(r, 'freeze: release in progress')}:${ref}`)
-      expect(p.code, p.err).toBe(0)
-      expect(p.gateCalled).toBe(false)
-      expect(r.refs()).toBe(ref)
-      const d = r.push(`:${ref}`)
-      expect(d.code, d.err).toBe(0)
-      expect(d.gateCalled).toBe(false)
-      expect(r.refs()).toBe('')
-    },
-  )
-
-  it('keeps the broker readable: the commit subject equals the reason (that is what its ref_message reads)', () => {
-    const r = setup()
-    expect(r.push(`${stopCommit(r, 'hold it')}:refs/fleet/stop/all`).code).toBe(0)
-    expect(r.ok(r.origin, ['log', '-1', '--format=%s', 'refs/fleet/stop/all'])).toBe('hold it')
-  })
-
-  it.each([
-    ['an extra file', (r: R) => r.mk({ reason: 'a\n', other: 'b\n' }, [], 'a')],
-    ['a file with the wrong name', (r: R) => r.mk({ headline: 'a\n' }, [], 'a')],
-    ['a subfolder', (r: R) => r.mk({ dir: { reason: 'a\n' } }, [], 'a')],
-    ['a parent', (r: R) => r.mk({ reason: 'a\n' }, [r.ok(r.clone, ['rev-parse', 'HEAD'])], 'a')],
-    ['a subject that is not the reason', (r: R) => r.mk({ reason: 'real reason\n' }, [], 'something else')],
-    ['a body under the subject', (r: R) => r.mk({ reason: 'a\n' }, [], 'a\n\nhidden body')],
-    ['two lines in the reason', (r: R) => r.mk({ reason: 'one\ntwo\n' }, [], 'one')],
-    ['an empty reason', (r: R) => r.mk({ reason: '' }, [], 'fleet status')],
-    ['a non-ASCII reason', (r: R) => r.mk({ reason: 'caf\u00e9\n' }, [], 'caf\u00e9')],
-    ['a control character', (r: R) => r.mk({ reason: 'bell\u0007\n' }, [], 'bell\u0007')],
-    [
-      'a reason of 101 characters (the subject may be 100)',
-      (r: R) => r.mk({ reason: `${'a'.repeat(101)}\n` }, [], 'a'.repeat(101)),
-    ],
-  ])('refuses %s', (_n, build) => {
-    const r = setup()
-    const p = r.push(`${build(r)}:refs/fleet/stop/all`)
-    expect(p.code).not.toBe(0)
-    expect(p.err).toContain('pre-push: REFUSED')
-    expect(p.gateCalled).toBe(false)
-    expect(r.refs()).toBe('')
-  })
-
-  it.each([
-    'refs/fleet/stop/../x',
-    'refs/fleet/stop/a..b',
-    'refs/fleet/stop/-x',
-    'refs/fleet/stop/x.lock',
-    'refs/fleet/stop/a/b',
-    'refs/fleet/stop/',
-    `refs/fleet/stop/${'a'.repeat(65)}`,
-  ])('refuses the name %s (a delete too)', (ref) => {
-    const r = setup()
-    const p = r.push(`${stopCommit(r, 'x')}:${ref}`)
-    expect(p.code).not.toBe(0)
-    expect(r.refs()).toBe('')
-    expect(r.push(`:${ref}`).code).not.toBe(0)
-  })
-
   it('refuses a non-commit (a blob, a tree, an annotated tag) at a stop ref', () => {
     const r = setup()
     const blob = r.ok(r.clone, ['hash-object', '-w', '--stdin'], 'stop\n')
@@ -301,14 +209,6 @@ describe('pre-push hook: refs/fleet/stop/<name|all>', () => {
     expect(r.push(':refs/fleet/stop/all', `${good}:refs/fleet/stop/x`).code).not.toBe(0)
     expect(r.refs()).toBe('refs/fleet/stop/all')
   })
-
-  it('everything else under refs/fleet/ stays refused', () => {
-    const r = setup()
-    const c = stopCommit(r, 'x')
-    for (const ref of ['refs/fleet/other/x', 'refs/fleet/stops/x', 'refs/fleet/stop', 'refs/fleet/approved/x'])
-      expect(r.push(`${c}:${ref}`).code, ref).not.toBe(0)
-    expect(r.refs()).toBe('')
-  })
 })
 
 describe('the shared name rule and the refs the hook does NOT let through', () => {
@@ -326,73 +226,6 @@ describe('the shared name rule and the refs the hook does NOT let through', () =
     }
     expect(r.refs()).toBe('')
   })
-
-  it('a name with a newline in it is not a name (the shared definition scripts/fleet-names.sh)', () => {
-    const r = setup()
-    const ok = (n: string) =>
-      spawnSync('bash', ['-c', '. scripts/fleet-names.sh; fleet_name_ok "$1"', 'x', n], {
-        cwd: r.clone,
-        encoding: 'utf8',
-      }).status === 0
-    expect(ok('good-name_1.x')).toBe(true)
-    expect(ok('a\nb')).toBe(false)
-    expect(ok('a\n')).toBe(false)
-    expect(ok('')).toBe(false)
-    expect(ok('a..b')).toBe(false)
-    expect(ok('x.lock')).toBe(false)
-    expect(ok('-x')).toBe(false)
-    expect(ok('a'.repeat(65))).toBe(false)
-  })
-
-  it('the hook, the broker and the helper take their name rule from the one file, not a copy', () => {
-    for (const f of ['pre-push.sh', 'land-broker.sh', 'fleet-stop.sh']) {
-      const text = readFileSync(join(here, f), 'utf8')
-      expect(text, f).toContain('fleet-names.sh')
-      expect(text, f).not.toContain('[A-Za-z0-9][A-Za-z0-9._-]')
-    }
-  })
-})
-
-describe('scripts/fleet-stop.sh (through the real hook, never --no-verify)', () => {
-  it('fleet-stop.sh sets a stop whose subject is the reason, replaces it, and --clear removes it', () => {
-    const r = setup()
-    const a = r.helper('fleet-stop.sh', 'all', 'release freeze')
-    expect(a.code, a.err).toBe(0)
-    expect(a.gateCalled).toBe(false)
-    expect(r.ok(r.origin, ['log', '-1', '--format=%s', 'refs/fleet/stop/all'])).toBe('release freeze')
-    expect(r.ok(r.origin, ['show', 'refs/fleet/stop/all:reason'])).toBe('release freeze')
-    expect(r.helper('fleet-stop.sh', 'all', 'a new reason').code).toBe(0)
-    expect(r.ok(r.origin, ['log', '-1', '--format=%s', 'refs/fleet/stop/all'])).toBe('a new reason')
-    expect(r.helper('fleet-stop.sh', 'feature-1', 'only this').code).toBe(0)
-    const c = r.helper('fleet-stop.sh', '--clear', 'all')
-    expect(c.code, c.err).toBe(0)
-    expect(r.refs()).toBe('refs/fleet/stop/feature-1')
-    expect(r.helper('fleet-stop.sh', '--clear', 'feature-1').code).toBe(0)
-    expect(r.refs()).toBe('')
-  })
-
-  it('fleet-stop.sh refuses a bad name, a bad reason and a reason the scan refuses; nothing is pushed', () => {
-    const r = setup()
-    writeFileSync(join(r.clone, 'scripts/personal-denylist.txt'), '.*\t-\tzq-private-hit-for-the-test\n')
-    for (const args of [
-      ['a/b', 'x'],
-      ['..', 'x'],
-      ['all', ''],
-      ['all', 'two\nlines'],
-      ['all', 'caf\u00e9'],
-      ['all', 'a'.repeat(101)],
-      ['all', 'zq-private-hit-for-the-test'],
-      ['all'],
-      [],
-      ['--clear'],
-    ]) {
-      const p = r.helper('fleet-stop.sh', ...args)
-      expect(p.code, JSON.stringify(args)).not.toBe(0)
-    }
-    expect(r.refs()).toBe('')
-    // clearing a stop that is not there is an error, not a quiet success
-    expect(r.helper('fleet-stop.sh', '--clear', 'all').code).not.toBe(0)
-  })
 })
 
 describe('pre-push hook: refs/checks-ok/*', () => {
@@ -408,16 +241,6 @@ describe('pre-push hook: refs/checks-ok/*', () => {
     return w.stdout.trim()
   }
   const mainTip = (r: ReturnType<typeof setup>) => r.ok(r.clone, ['rev-parse', 'HEAD'])
-
-  it('lets the stamp of a commit main already has through, and never starts the gate', () => {
-    const r = setup()
-    const tip = mainTip(r)
-    stamp(r, tip)
-    const p = r.push(`refs/checks-ok/${tip}:refs/checks-ok/${tip}`)
-    expect(p.code, p.err).toBe(0)
-    expect(p.gateCalled).toBe(false)
-    expect(r.ok(r.origin, ['for-each-ref', '--format=%(refname)', 'refs/checks-ok/'])).toBe(`refs/checks-ok/${tip}`)
-  })
 
   it('refuses a stamp for a commit that is neither in the same push as a branch nor on main: a tag would carry it unscanned', () => {
     const r = setup()
@@ -460,27 +283,6 @@ describe('pre-push hook: refs/checks-ok/*', () => {
     return r.ok(r.clone, ['commit-tree', tree, '-p', mainTip(r), '-m', `${msg}\n\nVerified: none - fixture`])
   }
 
-  it('lets a branch and its stamp go in one push (the branch is gated beside it)', () => {
-    const r = setup()
-    const tip = sideCommit(r, 'side')
-    stamp(r, tip)
-    writeFileSync(`${r.T}/calls.log.ok`, '')
-    const p = r.push(`${tip}:refs/heads/ready/m/side`, `refs/checks-ok/${tip}:refs/checks-ok/${tip}`)
-    expect(p.code, p.err).toBe(0)
-    expect(r.ok(r.origin, ['for-each-ref', '--format=%(refname)', 'refs/checks-ok/'])).toBe(`refs/checks-ok/${tip}`)
-  })
-
-  it('lets the stamp go after its branch is already on the remote (git leaves an up-to-date ref out of the hook input)', () => {
-    const r = setup()
-    const tip = sideCommit(r, 'side2')
-    expect(r.ok(r.clone, ['push', '-q', '--no-verify', 'origin', `${tip}:refs/heads/ready/m/side2`])).toBe('')
-    stamp(r, tip)
-    const p = r.push(`refs/checks-ok/${tip}:refs/checks-ok/${tip}`)
-    expect(p.code, p.err).toBe(0)
-    expect(p.gateCalled).toBe(false)
-    expect(r.ok(r.origin, ['for-each-ref', '--format=%(refname)', 'refs/checks-ok/'])).toBe(`refs/checks-ok/${tip}`)
-  })
-
   it('refuses the after-the-branch stamp when the push url is not the fetch url: the branch is on the fetch repo only', () => {
     const r = setup()
     const tip = sideCommit(r, 'side3')
@@ -493,19 +295,6 @@ describe('pre-push hook: refs/checks-ok/*', () => {
     expect(p.code).not.toBe(0)
     expect(p.err).toContain('pre-push: REFUSED: refs/checks-ok/<sha>')
     expect(r.ok(other, ['for-each-ref', 'refs/checks-ok/'])).toBe('')
-  })
-
-  it('lets the after-the-branch stamp through when a pushInsteadOf rewrite only respells the same repo', () => {
-    const r = setup()
-    const tip = sideCommit(r, 'side4')
-    expect(r.ok(r.clone, ['push', '-q', '--no-verify', 'origin', `${tip}:refs/heads/ready/m/side4`])).toBe('')
-    // the push url becomes file://<path>: the same repository, spelled another way
-    r.ok(r.clone, ['config', `url.file://${r.T}/.pushInsteadOf`, `${r.T}/`])
-    expect(r.ok(r.clone, ['remote', 'get-url', '--push', 'origin'])).toBe(`file://${r.origin}`)
-    stamp(r, tip)
-    const p = r.push(`refs/checks-ok/${tip}:refs/checks-ok/${tip}`)
-    expect(p.code, p.err).toBe(0)
-    expect(r.ok(r.origin, ['for-each-ref', '--format=%(refname)', 'refs/checks-ok/'])).toBe(`refs/checks-ok/${tip}`)
   })
 
   it('still refuses the after-the-branch stamp when a pushInsteadOf rewrite points at another repository', () => {

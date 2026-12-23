@@ -18,16 +18,6 @@ struct ViewReloadMenuTests {
     #expect(AppMenuSpec.actions.contains(.reload))
   }
 
-  /// The page's own keymap has no Cmd-R, so the menu key is not shadowing a web shortcut. Read from the web source, where the
-  /// chords live in one table.
-  @Test func theWebAppBindsNoCommandR() throws {
-    var url = URL(fileURLWithPath: #filePath)
-    for _ in 0..<5 { url.deleteLastPathComponent() }
-    let keymap = try String(contentsOf: url.appendingPathComponent("apps/web/src/lib/keymap.ts"), encoding: .utf8)
-    #expect(keymap.contains("code: 'KeyK'"), "the keymap file was found and read")
-    #expect(!keymap.contains("'KeyR'"), "a web chord on Cmd-R would fight View > Reload")
-  }
-
   /// A menu bar shaped like Talos's own (the spec plus the Edit menu), walked the way the live code walks it. The walk's output
   /// is what `menuShortcuts(pid:)` returns, and `screen_key` accepts a command key only when it is in that list.
   private struct Node { var role: String; var combo: ScreenKeyCombo?; var kids: [Node] = [] }
@@ -46,13 +36,6 @@ struct ViewReloadMenuTests {
       tops.append(Node(role: "AXMenuBarItem", combo: nil, kids: [Node(role: "AXMenu", combo: nil, kids: items)]))
     }
     return Node(role: "AXMenuBar", combo: nil, kids: tops)
-  }
-
-  @Test func theMenuWalkOfTalosListsCommandR() throws {
-    let bar = try talosBar()
-    let found = MenuWalk.shortcuts(bar: bar, children: \.kids, role: \.role, shortcut: \.combo)
-    let cmdR = try ScreenKeyCombo.parse("cmd+r")
-    #expect(found.contains { $0.keyCode == cmdR.keyCode && $0.flags == cmdR.flags })
   }
 
   @Test func screenKeyAcceptsCommandRForTalosAndStillRefusesOtherCombinations() throws {

@@ -129,6 +129,36 @@ describe('media.fetch asked before the socket is ready is sent when it is (not s
     c.setPinned(true)
     await waitFor(() => fromApp('media.fetch').length === 1, 4000, 'media.fetch after pin')
   })
+
+  it("an ask made before the device is pinned is sent when the Mac's own frame pins it", async () => {
+    relay = await new FakeRelay().start()
+    const c = createSocketClient({
+      storage: createMemoryStorage(),
+      wsUrl: `${relay.wsBase}/ws`,
+      backoff: { baseMs: 20, maxMs: 40 },
+      isOnline: () => true,
+    })
+    client = c
+    await c.ensureDevice()
+    await c.start({ pinned: false })
+    await waitFor(() => c.store.getState().connection === 'online', 4000, 'online')
+    const key = await c.deviceKey()
+    if (!key) throw new Error('no key')
+    const mediaId = newId('md')
+    c.fetchMedia(mediaId)
+    const pin = (device_id: string, ok: boolean) =>
+      (relay as FakeRelay).sendToApps(mkFrame('device.pinned', { device_id, ok }) as never)
+    pin(`d_${'a'.repeat(20)}`, true) // another device's pin is not this one's
+    pin(key.deviceId, false) // the Mac said no
+    await sleep(t(200))
+    expect(fromApp('media.fetch')).toHaveLength(0)
+    pin(key.deviceId, true)
+    await waitFor(() => fromApp('media.fetch').length === 1, 4000, 'media.fetch after the pin frame')
+    expect((fromApp('media.fetch')[0] as Record<string, unknown>).media_id).toBe(mediaId)
+    pin(key.deviceId, true)
+    await sleep(t(200))
+    expect(fromApp('media.fetch'), 'sent once').toHaveLength(1)
+  })
 })
 
 describe('media.fetch whose socket goes while it is being signed', () => {

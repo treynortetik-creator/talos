@@ -32,6 +32,7 @@ export const TALOS_TOOL_NAMES: readonly string[] = [
   'read_inbound',
   'read_thread',
   'reply',
+  'request_secret',
   'restart_main',
   'retry_attachment',
   'schedule_propose',

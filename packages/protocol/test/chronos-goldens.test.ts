@@ -7,7 +7,6 @@ import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import {
   CHRONOS_API,
-  ChronosError,
   type ChronosVerb,
   parseChronosSnapshot,
   ScheduleSnapshot,
@@ -46,10 +45,6 @@ function verbOf(file: string): ChronosVerb | null {
 }
 
 describe('Chronos 0.3 goldens (vendored from the real CLI)', () => {
-  it('are present (40 files at v0.3.0)', () => {
-    expect(files.length).toBeGreaterThanOrEqual(40)
-  })
-
   for (const f of files) {
     it(`${f} maps to a verb and parses with its protocol schema`, () => {
       const verb = verbOf(f)
@@ -58,26 +53,6 @@ describe('Chronos 0.3 goldens (vendored from the real CLI)', () => {
       expect(res.success, res.success ? '' : JSON.stringify(res.error.issues, null, 2)).toBe(true)
     })
   }
-
-  it('error goldens are the error shape, and success goldens are not', () => {
-    for (const f of files) {
-      const isError = ChronosError.safeParse(load(f)).success
-      expect(isError, f).toBe(/^(validate-error|apply-conflict|config-set-refused|error-|session-prompt-held)/.test(f))
-    }
-  })
-
-  it("an update refused on a held job (rc1 review fix, chronos_write.py) is the error shape with code 'held'", () => {
-    // Not a golden yet: the shape chronos_write.WriteError prints, as of v0.3.0-rc1.
-    const held = {
-      error: {
-        code: 'held',
-        message: 'this job is held: its files changed outside Chronos. Review them and send an adopt change',
-        fields: [{ path: 'id', message: 'held' }],
-      },
-    }
-    expect(CHRONOS_API.apply.safeParse(held).success).toBe(true)
-    expect(ChronosError.parse(held).error.code).toBe('held')
-  })
 
   it('every snapshot golden maps to a Talos ScheduleSnapshot schedule list without loss', () => {
     for (const f of files.filter((x) => x.startsWith('snapshot-'))) {

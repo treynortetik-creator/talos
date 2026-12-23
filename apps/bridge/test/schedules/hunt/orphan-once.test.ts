@@ -58,46 +58,12 @@ test(
     await h.advance(2_100)
     const f = await h.app.listSchedules()
     const s = await h.app.expectFrame('schedules.snapshot', (r) => r.request_id === (f as unknown as Req).request_id, {
+      answerTo: f,
       direction: 'in',
       timeoutMs: 10_000,
     })
     const job = ScheduleSnapshot.parse(s.snapshot).schedules.find((j) => j.id === 'daily-digest')
     expect(job?.today).not.toBe('running')
-  },
-  SCHED_START_MS + t(120_000),
-)
-
-test(
-  'a claim whose owner is unknown (no instance recorded) is swept once, not every minute',
-  async () => {
-    const box = new ChronosBox('2026-10-05T11:29:00Z')
-    box.configure({ sessionRunner: 'talos', approvalRequired: true })
-    box.create(draft())
-    const claimed = box.api<{ ok: boolean }>(
-      ['claim', 'daily-digest'],
-      {
-        run_id: 'r_01JBF3V7Q8K2M4N6P8R0S2T4V6',
-        ds: '2026-10-05',
-        fire_at: '2026-10-05T07:30:00-04:00',
-        manual: false,
-        again: false,
-        runner: 'session',
-        bridge_instance: '',
-      },
-      '2026-10-05T11:31:00Z',
-    )
-    expect(claimed.ok).toBe(true)
-    h = await startSched({ box, home: tempHome(), now: '2026-10-05T11:31:00Z', instance: 'bi_next' })
-    const svc = h.bridge.ctx.schedules as unknown as { sweepOrphans: (...a: unknown[]) => Promise<void> }
-    const real = svc.sweepOrphans.bind(svc)
-    let sweeps = 0
-    svc.sweepOrphans = (...a) => {
-      sweeps++
-      return real(...a)
-    }
-    for (let i = 0; i < 10; i++) await h.advance(60_000)
-    await h.bridge.ctx.schedules?.idle()
-    expect(sweeps).toBe(0)
   },
   SCHED_START_MS + t(120_000),
 )

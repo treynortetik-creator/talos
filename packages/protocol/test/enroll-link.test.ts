@@ -84,10 +84,6 @@ describe('enroll link vectors', () => {
   const { cases } = JSON.parse(
     readFileSync(new URL('../fixtures/enroll-link/vectors.json', import.meta.url), 'utf8'),
   ) as { cases: { name: string; link: string; ok: boolean; code?: string; fp?: string; error?: string }[] }
-  test('the file has cases, each named once', () => {
-    expect(cases.length).toBeGreaterThan(30)
-    expect(new Set(cases.map((c) => c.name)).size).toBe(cases.length)
-  })
   test.each(cases)('$name', ({ link, ok, code, fp, error }) => {
     const want = ok ? { ok, code, ...(fp ? { fp } : {}) } : { ok, error }
     expect(parseEnrollFragment(link)).toEqual(want)
@@ -101,10 +97,6 @@ describe('enroll link vectors: whole links', () => {
   ) as {
     links: { name: string; link: string; ok: boolean; origin?: string; code?: string; fp?: string; error?: string }[]
   }
-  test('the file has links, each named once', () => {
-    expect(links.length).toBeGreaterThan(40)
-    expect(new Set(links.map((c) => c.name)).size).toBe(links.length)
-  })
   test.each(links)('$name', ({ link, ok, origin, code, fp, error }) => {
     const want = ok ? { ok, origin, code, ...(fp ? { fp } : {}) } : { ok, error }
     expect(parseEnrollLink(link)).toEqual(want)

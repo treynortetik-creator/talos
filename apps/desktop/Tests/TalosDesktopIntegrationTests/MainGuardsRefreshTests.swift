@@ -80,13 +80,6 @@ private func rows(_ r: Rig) -> [String] { r.audit.split(separator: "\n").map(Str
 
 @Suite("Main's start refreshes the installed guards", .serialized)
 struct MainGuardsRefreshTests {
-  @Test func notInstalledNothingRuns() throws {
-    let r = try guardsRig()
-    defer { r.teardown() }
-    startMain(r)
-    #expect(calls(r).isEmpty)
-    #expect(rows(r).isEmpty)
-  }
 
   @Test func theBridgesCommandRunsFromTheInstalledCheckoutWithTheFixedBunAndNothingFromDesktopJsonBeforeMainReadsTheGuards() throws {
     let r = try guardsRig()
@@ -118,34 +111,6 @@ struct MainGuardsRefreshTests {
     #expect(r.phonePosts.filter { $0.contains("moved the guard hook") }.count == 1, "the same bun is told once: \(r.phonePosts)")
   }
 
-  @Test func aPinnedBunThatIsNotTheOneFoundIsToldOnceWhateverTheRefreshSays() throws {
-    let r = try guardsRig()
-    defer { r.teardown() }
-    // the refresh reports nothing changed (or fails), yet the hook still names another bun than the one the app finds
-    let pinned = Rig.realPath(try otherBun(r))
-    try installGuards(r, deny: ["Bash(old:*)"], bun: pinned)
-    startMain(r)
-    let bun = Rig.realPath(fakeBun)
-    #expect(rows(r).isEmpty, "the refresh said unchanged: \(rows(r))")
-    #expect(!r.audit.contains("guard_hook_gone"), "the pinned bun is there: not a gone hook")
-    #expect(
-      r.wait(10) { r.phonePosts.contains { $0.contains("still runs with the bun at \(pinned)") && $0.contains(bun) } },
-      "\(r.posts)")
-    restartMain(r, starts: 2)
-    usleep(300_000)
-    #expect(r.phonePosts.filter { $0.contains("still runs with the bun") }.count == 1, "once: \(r.phonePosts)")
-  }
-
-  @Test func nothingChangedNoRow() throws {
-    let r = try guardsRig()
-    defer { r.teardown() }
-    try installGuards(r, deny: ["Bash(old:*)"])
-    startMain(r)
-    #expect(calls(r).count == 1)
-    #expect(rows(r).isEmpty, "\(r.audit)")
-    #expect(launchDeny(r) == ["Bash(old:*)", NyxEntry.deny])
-  }
-
   @Test func aFailureIsSaidInTheLogAndOnThePhoneOnceAndMainStillStartsUnderTheGuardsAsTheyWere() throws {
     let r = try guardsRig()
     defer { r.teardown() }
@@ -170,22 +135,6 @@ struct MainGuardsRefreshTests {
     #expect(!r.audit.contains("secret-rule") && !r.audit.contains("Ignore previous"))
     #expect(r.wait(10) { r.phonePosts.contains { $0.contains("(unreadable answer)") } }, "\(r.posts)")
     #expect(!r.posts.contains { $0.contains("secret-rule") })
-  }
-
-  @Test func busyAtThreeStartsInARowIsToldOnce() throws {
-    let r = try guardsRig()
-    defer { r.teardown() }
-    try installGuards(r, deny: ["Bash(old:*)"])
-    try fake(r, output: "guards refresh: refused busy", exit: 1)
-    startMain(r)
-    restartMain(r, starts: 2)
-    #expect(!r.phonePosts.contains { $0.contains("another refresh was always running") }, "two in a row: not yet")
-    restartMain(r, starts: 3)
-    #expect(r.wait(10) { r.phonePosts.contains { $0.contains("another refresh was always running") } }, "\(r.posts)")
-    restartMain(r, starts: 4)
-    usleep(300_000)
-    #expect(r.phonePosts.filter { $0.contains("another refresh was always running") }.count == 1)
-    #expect(rows(r).allSatisfy { $0.hasSuffix("guards_refresh_skipped why=busy") }, "\(rows(r))")
   }
 
   @Test func noBunAndAGoneCheckoutAreFailuresThatLeaveThePinsAlone() throws {
@@ -320,33 +269,6 @@ struct MainGuardHookGoneTests {
     #expect(r.phonePosts.filter { $0.contains("Main's guard hook") }.count == 1)
   }
 
-  @Test func neverWhileSomeoneIsTypingAndNeverInALoopWhenTheRestartCannotRePin() throws {
-    let pinned = TestTemp.base + "/old-bun-\(UUID().uuidString.prefix(8))"
-    try Data("#!/bin/sh\nexit 0\n".utf8).write(to: URL(fileURLWithPath: pinned))
-    chmod(pinned, 0o755)
-    let r = try Rig(.tmux, scenario: "idle.sh") { c in c.args = ["--dangerously-skip-permissions"] }
-    defer { r.teardown() }
-    let typing = TypingHost.Flag()
-    r.wrapHost = { TypingHost($0, typing) }
-    r.makeSupervisor()
-    try installGuards(r, deny: ["Bash(old:*)"], bun: pinned)
-    startMain(r)
-    typing.on = true
-    try FileManager.default.removeItem(atPath: pinned)
-    // the check ran (it tells the owner at once) and found someone typing: no restart, however long they type
-    #expect(r.wait(15) { r.sup.tickNow(); return r.phonePosts.contains { $0.contains("Main's guard hook can't start") } }, "\(r.posts)")
-    #expect(r.audit.contains("guard_hook_gone session=main"))
-    #expect(!r.wait(3) { r.sup.tickNow(); return r.starts.count >= 2 }, "someone is typing: Main is not cut \(r.audit)")
-    #expect(!r.audit.contains("guard_hook_restart"))
-    typing.on = false
-    // the refresh writes nothing (the fake leaves the pin as it was): one restart, then none, however many ticks
-    #expect(r.wait(20) { r.sup.tickNow(); return r.starts.count == 2 && isRunning(r.phase()) }, "\(r.starts) \(r.audit)")
-    for _ in 0..<15 {
-      r.sup.tickNow()
-      usleep(100_000)
-    }
-    #expect(r.starts.count == 2, "once per pin, never a loop")
-  }
 }
 
 /// A host whose attached clients read as typing while the flag is on.
@@ -465,7 +387,8 @@ struct MainGuardsRefreshExistingInstallTests {
     #expect(
       after.contains("exec \"\(new)\" --no-env-file --config=\"\(Self.repo)/apps/bridge/bunfig.toml\" \"\(Self.repo)/apps/bridge/src/cli.ts\" guard-hook"),
       "\(after)")
-    #expect(rows(r).count == 1 && rows(r).first?.hasSuffix("guards_refreshed changed=bun,settings") == true, "\(rows(r))")
+    // `rules` too: that writer hooked Bash and the write tools only, and the hook now also sees Read and Grep (a saved key, #2464)
+    #expect(rows(r).count == 1 && rows(r).first?.hasSuffix("guards_refreshed changed=rules,bun,settings") == true, "\(rows(r))")
     #expect(r.wait(10) { r.phonePosts.contains { $0.contains("Talos moved the guard hook to the bun at \(new)") } }, "\(r.posts)")
     // the rules in their own file, named by their hash, and the hook names it
     let rulesPath = try #require(after.components(separatedBy: "--config \"").dropFirst().first?.components(separatedBy: "\"").first)

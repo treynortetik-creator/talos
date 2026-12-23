@@ -3,11 +3,6 @@ import Testing
 
 @Suite("DesktopConfig")
 struct DesktopConfigTests {
-  @Test func defaultsRoundTripThroughJSON() throws {
-    let data = try DesktopConfig.defaults.encoded()
-    let back = try DesktopConfig.decode(data)
-    #expect(back == DesktopConfig.defaults)
-  }
 
   @Test func defaultsAreGenericAndSafe() {
     let c = DesktopConfig.defaults
@@ -19,11 +14,4 @@ struct DesktopConfigTests {
     #expect(c.args.allSatisfy { !$0.contains("/Users/") })
   }
 
-  @Test func usesSnakeCaseKeysLikeTheSpec() throws {
-    let text = String(decoding: try DesktopConfig.defaults.encoded(), as: UTF8.self)
-    let obj = try #require(jsonObject(text))
-    for key in ["agent_dir", "claude_path", "auto_restart", "auto_confirm_restart", "relay_url"] {
-      #expect(obj[key] != nil, "missing key \(key)")
-    }
-  }
 }

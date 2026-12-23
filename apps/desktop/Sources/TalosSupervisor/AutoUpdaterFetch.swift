@@ -8,13 +8,16 @@ public enum CappedFetch {
   final class Box: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     let max: Int
     let out: FileHandle?
+    /// Told the bytes received so far, on the session's own queue.
+    let progress: @Sendable (Int) -> Void
     var data = Data()
     var count = 0
     var failed = false
     let done = DispatchSemaphore(value: 0)
-    init(max: Int, out: FileHandle?) {
+    init(max: Int, out: FileHandle?, progress: @escaping @Sendable (Int) -> Void) {
       self.max = max
       self.out = out
+      self.progress = progress
     }
     func urlSession(
       _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
@@ -41,6 +44,7 @@ public enum CappedFetch {
         return
       }
       if let out { out.write(d) } else { data.append(d) }
+      progress(count)
     }
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
       if error != nil { failed = true }
@@ -48,8 +52,10 @@ public enum CappedFetch {
     }
   }
 
-  static func get(_ url: URL, max: Int, timeout: Double, out: FileHandle?) -> Box? {
-    let box = Box(max: max, out: out)
+  static func get(
+    _ url: URL, max: Int, timeout: Double, out: FileHandle?, progress: @escaping @Sendable (Int) -> Void = { _ in }
+  ) -> Box? {
+    let box = Box(max: max, out: out, progress: progress)
     let config = URLSessionConfiguration.ephemeral
     config.timeoutIntervalForRequest = min(timeout, 60)
     config.timeoutIntervalForResource = timeout
@@ -66,11 +72,13 @@ public enum CappedFetch {
     get(url, max: max, timeout: timeout, out: nil)?.data
   }
 
-  public static func file(_ url: URL, _ path: String, _ max: Int, _ timeout: Double) -> Bool {
+  public static func file(
+    _ url: URL, _ path: String, _ max: Int, _ timeout: Double, _ progress: @escaping @Sendable (Int) -> Void
+  ) -> Bool {
     guard FileManager.default.createFile(atPath: path, contents: nil, attributes: [.posixPermissions: 0o600]),
       let h = FileHandle(forWritingAtPath: path)
     else { return false }
-    let ok = get(url, max: max, timeout: timeout, out: h) != nil
+    let ok = get(url, max: max, timeout: timeout, out: h, progress: progress) != nil
     try? h.close()
     if !ok { try? FileManager.default.removeItem(atPath: path) }
     return ok
@@ -171,7 +179,7 @@ extension AutoUpdater {
   /// The update window's Install this update while automatic updates are off (#1323): the owner's check for this one release, then the
   /// usual fetch, verify, quiet wait and install. The setting stays off; `once` ends with that check or install.
   public func installOnce() {
-    queue.async {
+    ownerAsk {
       self.once = true
       self.manualCheckLocked(manual: true)
     }

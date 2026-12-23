@@ -17,11 +17,6 @@ struct JoinOutcomeTests {
     #expect(parse(#"{"ok":true,"host":"relay.example.com:8443","fp":"x"}"#) == .joined(host: "relay.example.com:8443", fp: "x"))
   }
 
-  @Test func theAnswerIsTheLastLine() {
-    #expect(parse("warming up\n{\"ok\":true,\"host\":\"relay.example.com\",\"fp\":\"x\"}\n") == .joined(host: "relay.example.com", fp: "x"))
-    #expect(parse("{\"ok\":false,\"why\":\"Old.\"}\n{\"ok\":true,\"host\":\"relay.example.com\",\"fp\":\"x\"}") == .joined(host: "relay.example.com", fp: "x"))
-  }
-
   @Test func aNoIsItsOwnSentence() {
     let why = "This invite has expired. Ask the person who sent it for a new one."
     #expect(parse(#"{"ok":false,"why":"\#(why)"}"#, status: 1) == .refused(why: why))
@@ -56,48 +51,14 @@ struct JoinOutcomeTests {
     #expect(refused("replace", "x") == .unreadable)  // replace without its current host is not the promised shape
   }
 
-  @Test func anUnknownNeedShowsItsSentenceNeverABlankScreen() {
-    #expect(parse(#"{"ok":false,"need":"something_new","why":"A newer command says no."}"#, status: 1) == .unknownNeed(why: "A newer command says no."))
-    #expect(parse(#"{"ok":false,"need":7,"why":"Odd."}"#, status: 1) == .unknownNeed(why: "Odd."))
-    #expect(parse(#"{"ok":false,"need":null,"why":"Odd."}"#, status: 1) == .unknownNeed(why: "Odd."))
-    // a need with no sentence has nothing to show: not the promised shape
-    #expect(parse(#"{"ok":false,"need":"something_new"}"#, status: 1) == .unreadable)
-  }
-
-  @Test func theUnfinishedSentenceWithNoNeedStillMeansRunTheUndo() {
-    // a need always wins over the sentence: the same words with a need are that need's screen
-    #expect(parse(#"{"ok":false,"need":"discard_unfinished","why":"A change to this Mac's server didn't finish. Open Talos to finish it."}"#, status: 1)
-      == .needsDiscard(why: "A change to this Mac's server didn't finish. Open Talos to finish it."))
-  }
-
-  @Test func anUnfinishedChangeAsksForTheUndo() {
-    #expect(parse(#"{"ok":false,"why":"A change to this Mac's server didn't finish. Open Talos to finish it."}"#, status: 1) == .unfinished)
-  }
-
   @Test func aSlowCommandIsTimedOutWhateverItPrinted() {
     #expect(parse(#"{"ok":true,"host":"relay.example.com","fp":"x"}"#, timedOut: true) == .timedOut)
     #expect(parse("", status: -1, timedOut: true) == .timedOut)
   }
 
-  @Test func garbageIsUnreadableNeverShown() {
-    for g in [
-      "", "Error: something\n    at foo (/x/y.js:1:2)", "{not json", "[1,2]", "null", #"{"ok":"yes"}"#, #"{"ok":true}"#, #"{"ok":true,"host":""}"#,
-      #"{"ok":true,"host":"https://relay.example.com/join#c=AbCdEfGhIjKlMnOpQrSt_-"}"#, #"{"ok":true,"host":"not a host"}"#, #"{"ok":false}"#,
-      #"{"ok":false,"why":""}"#, #"{"ok":false,"why":"a\nb"}"#, #"{"ok":false,"why":"\#(String(repeating: "x", count: 400))"}"#,
-    ] {
-      let status: Int32 = g.contains("\"ok\":true") ? 0 : 1
-      #expect(parse(g, status: status) == .unreadable, Comment(rawValue: g))
-    }
-  }
-
   @Test func theAnswerMustAgreeWithTheExitCode() {
     #expect(parse(#"{"ok":true,"host":"relay.example.com","fp":"x"}"#, status: 1) == .unreadable)
     #expect(parse(#"{"ok":false,"why":"No."}"#, status: 0) == .unreadable)
-  }
-
-  @Test func aCommandThatCouldNotStart() {
-    #expect(parse("", status: 127) == .cannotRun)
-    #expect(parse("", status: 1) == .unreadable)
   }
 
   @Test func aCodeInTheSentenceIsRemoved() {

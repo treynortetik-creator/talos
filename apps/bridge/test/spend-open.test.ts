@@ -36,7 +36,7 @@ test(
     await h.relay.expectFrame('error', (f) => f.ref === bad.id, { direction: 'from_bridge' })
     expect(m.runs()).toBe(0)
     const page = (rid: string) =>
-      h?.relay.expectFrame('history.page', (f) => f.request_id === rid, { direction: 'from_bridge' })
+      h?.relay.expectFrame('history.page', (f) => f.request_id === rid, { answerTo: rid, direction: 'from_bridge' })
     const first = await h.app.sendHistoryRequest('general', { limit: 10 })
     await page(first.request_id as string)
     await eventually(() => expect(m.runs()).toBe(1))

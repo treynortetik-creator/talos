@@ -24,7 +24,8 @@ import {
 import { browserFixtures } from './fixtures-browser.ts'
 import { mcpFixtures, mcpServersFixture } from './fixtures-mcp.ts'
 import { nyxReadFixtures } from './fixtures-nyx.ts'
-import { readFixtures } from './fixtures-reads.ts'
+import { readFixtures, waitingFixtures } from './fixtures-reads.ts'
+import { catchupFixtures } from './gen-fixtures-catchup.ts'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const root = join(here, '..')
@@ -210,19 +211,10 @@ const unsigned: Record<string, Record<string, unknown>> = {
   'inbox.update': { ...env('inbox.update', 35), event_id: event.id, state: 'done' },
   'thread.upsert': { ...env('thread.upsert', 36), thread },
   'thread.archive': { ...env('thread.archive', 37), thread_id: 'general' },
-  'thread.read': { ...env('thread.read', 38), thread_id: 'general', up_to_seq: 4182 },
+  'thread.read': { ...env('thread.read', 38), thread_id: 'general', up_to_seq: 4182, count: 2 },
   'thread.unread': { ...env('thread.unread', 38), thread_id: 'general', up_to_seq: 4181, count: 1 },
   'config.sync': { ...env('config.sync', 39), config: withLegacyMirror(config), rev: 0 },
-  'catchup.batch': { ...env('catchup.batch', 40), from_seq: 1, to_seq: 1, frames: [{ type: 'reply' }], more: false },
-  'catchup.reset': { ...env('catchup.reset', 41), min_seq: 100 },
-  'catchup.request': { ...env('catchup.request', 42), since_seq: 4000 },
-  'catchup.summary': {
-    ...env('catchup.summary', 43),
-    since_seq: 4000,
-    threads: [{ thread_id: 'general', unread: 2, last_ts: TS, needs_you: true }],
-    open_cards: 1,
-    overnight: { counts: { github: 3 } },
-  },
+  ...catchupFixtures(env, TS, agentMessage),
   'history.request': {
     ...env('history.request', 44),
     request_id: 'req_1',
@@ -956,6 +948,7 @@ unsigned['term.out'] = { ...env('term.out', 147), term_id: termId, at: 4096, byt
 unsigned['term.closed'] = { ...env('term.closed', 148), term_id: termId, why: 'closed' }
 for (const part of [
   readFixtures({ env, ulid, msgId, mdId, owner, SHA }),
+  waitingFixtures({ env, ulid, msgId, mdId, owner, SHA }),
   nyxReadFixtures({ env, ulid, owner }),
   mcpFixtures({ env, ulid, owner }),
   browserFixtures({ env, ulid, owner }),
@@ -963,7 +956,6 @@ for (const part of [
   Object.assign(unsigned, part.unsigned)
   Object.assign(signedSrc, part.signed)
 }
-
 // A phone's Reply, signed by the phone's action key (not a device-key owner frame), as the relay hands it to the Mac. The bytes
 // come from fixtures/push-rich/vectors.json so they stay the ones the Swift tests check (gen-push-rich-vectors.ts makes that file).
 const richVectors = JSON.parse(readFileSync(join(root, 'fixtures', 'push-rich', 'vectors.json'), 'utf8'))

@@ -5,7 +5,6 @@ import type { MessageT } from '@talos-app/protocol'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { canOpenTerminal } from '../../src/features/terminal/openTerminal.ts'
 import { useTerminalSessions } from '../../src/features/terminal/sessions.ts'
 import { TerminalScreen } from '../../src/features/terminal/TerminalScreen.tsx'
 import { MessageView } from '../../src/features/threads/MessageView.tsx'
@@ -98,17 +97,6 @@ const mount = (m: MessageT, macListsView = true) => {
 }
 
 describe('Open terminal in the Mac app', () => {
-  it('a Mac that does not list the remote terminal: the button is still there and still picks the thread’s tab', () => {
-    act(() => useTerminalSessions.getState().setItems(LIST as never))
-    mount(row(), false)
-    fireEvent.click(screen.getByTestId('msg-action-open-terminal'))
-    expect(screen.getByRole('tab', { name: /Trip/ }).getAttribute('aria-selected')).toBe('true')
-  })
-
-  it('canOpenTerminal is true with the shell', () => {
-    expect(canOpenTerminal()).toBe(true)
-  })
-
   it('the button is there, and pressing it opens the Terminal screen on THAT thread’s tab (the list was already known)', () => {
     act(() => useTerminalSessions.getState().setItems(LIST as never))
     mount(row())
@@ -116,77 +104,6 @@ describe('Open terminal in the Mac app', () => {
     expect(screen.getByTestId('terminal-tabs')).toBeTruthy()
     expect(screen.getByRole('tab', { name: /Trip/ }).getAttribute('aria-selected')).toBe('true')
     expect(screen.getByRole('tab', { name: /Other/ }).getAttribute('aria-selected')).toBe('false')
-  })
-
-  it('the tab list arrives AFTER the screen opened: the wanted tab is picked when it is there, and only once', () => {
-    mount(row())
-    fireEvent.click(screen.getByTestId('msg-action-open-terminal'))
-    act(() => useTerminalSessions.getState().setItems(LIST as never))
-    expect(screen.getByRole('tab', { name: /Trip/ }).getAttribute('aria-selected')).toBe('true')
-    // the owner then picks another tab by hand: the wanted one does not pull it back
-    fireEvent.click(screen.getByRole('tab', { name: /Other/ }))
-    act(() => useTerminalSessions.getState().setItems([...LIST] as never))
-    expect(screen.getByRole('tab', { name: /Other/ }).getAttribute('aria-selected')).toBe('true')
-  })
-
-  it('a thread that has no tab leaves the screen on its remembered tab (nothing breaks)', () => {
-    act(() => useTerminalSessions.getState().setItems(LIST as never))
-    mount(row({ actions: [{ kind: 'open_terminal', thread: 'gone' }] } as Partial<MessageT>))
-    fireEvent.click(screen.getByTestId('msg-action-open-terminal'))
-    expect(screen.getByTestId('terminal-tabs')).toBeTruthy()
-    expect(screen.getByRole('tab', { name: /Main/ }).getAttribute('aria-selected')).toBe('true')
-  })
-
-  it('an action for a thread with no tab ends with the visit: the next ordinary open is the remembered tab, and a later list pulls nobody', () => {
-    mount(row({ actions: [{ kind: 'open_terminal', thread: 'gone' }] } as Partial<MessageT>))
-    fireEvent.click(screen.getByTestId('msg-action-open-terminal'))
-    act(() => useTerminalSessions.getState().setItems(LIST as never)) // a list that has no 'gone' tab: the wish is over
-    expect(useTerminalSessions.getState().wanted).toBeNull()
-    fireEvent.click(screen.getByRole('tab', { name: /Other/ }))
-    cleanup() // the owner leaves the screen
-    expect(useTerminalSessions.getState().wanted).toBeNull()
-    // an ordinary visit (no action): the tab the owner last picked
-    render(
-      <MemoryRouter initialEntries={['/terminal']}>
-        <Routes>
-          <Route path="/terminal" element={<TerminalScreen />} />
-        </Routes>
-      </MemoryRouter>,
-    )
-    expect(screen.getByRole('tab', { name: /Other/ }).getAttribute('aria-selected')).toBe('true')
-    act(() => useTerminalSessions.getState().setItems([...LIST] as never))
-    expect(screen.getByRole('tab', { name: /Other/ }).getAttribute('aria-selected')).toBe('true')
-  })
-
-  it('an action pressed and the screen left before any tab list arrived: the next ordinary open is not pulled to it', () => {
-    mount(row({ actions: [{ kind: 'open_terminal', thread: 'trip' }] } as Partial<MessageT>))
-    fireEvent.click(screen.getByTestId('msg-action-open-terminal'))
-    cleanup()
-    expect(useTerminalSessions.getState().wanted).toBeNull()
-    render(
-      <MemoryRouter initialEntries={['/terminal']}>
-        <Routes>
-          <Route path="/terminal" element={<TerminalScreen />} />
-        </Routes>
-      </MemoryRouter>,
-    )
-    act(() => useTerminalSessions.getState().setItems(LIST as never))
-    expect(screen.getByRole('tab', { name: /Main/ }).getAttribute('aria-selected')).toBe('true')
-  })
-
-  it('the same action twice is one button, and two different threads are two buttons (unique keys, no warning)', () => {
-    const warn = vi.spyOn(console, 'error').mockImplementation(() => {})
-    mount(
-      row({
-        actions: [
-          { kind: 'open_terminal', thread: 'trip' },
-          { kind: 'open_terminal', thread: 'trip' },
-          { kind: 'open_terminal', thread: 'other' },
-        ],
-      } as Partial<MessageT>),
-    )
-    expect(screen.getAllByTestId('msg-action-open-terminal')).toHaveLength(2)
-    expect(warn.mock.calls.flat().join(' ')).not.toMatch(/same key|unique "key"/)
   })
 
   it('the label is fixed words from the app, whatever the message says', () => {

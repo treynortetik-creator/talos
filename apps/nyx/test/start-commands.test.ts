@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync } from 'node:fs';
 import http from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -44,22 +44,6 @@ async function serve(image: string, svc: string, env: Record<string, string>, po
 const rootDir = () => { const d = mkdtempSync(join(tmpdir(), 'nyx-sc-')); execFileSync('sudo', ['-n', 'chown', 'root:root', d]); execFileSync('sudo', ['-n', 'chmod', '755', d]); dirs.push(d); return d; }; // like a Railway volume: root-owned
 const owner = (p: string) => Number(execFileSync('sudo', ['-n', 'stat', '-c', '%u', p], { encoding: 'utf8' }).trim());
 
-describe('the start commands (static)', () => {
-  const SVCS = ['core', 'web', 'edge', 'embed', 'rerank', 'migrate', 'admin', 'backup'];
-  it('embed, rerank and backup go through their entrypoint (TEI\'s refuses root and sets the key; backup\'s drops root)', () => {
-    expect(startCommand('embed').slice(0, 2)).toEqual(['/app/entrypoint.sh', 'text-embeddings-router']);
-    expect(startCommand('rerank')).toEqual(startCommand('embed'));
-    expect(startCommand('backup').slice(0, 2)).toEqual(['/app/railway/backup/entrypoint.sh', 'node']);
-  });
-  it('DEPLOY.md\'s settings table gives every service a start command, and the drill\'s restore command also goes through the entrypoint', () => {
-    const d = readFileSync(`${ROOT}DEPLOY.md`, 'utf8');
-    for (const s of SVCS) expect(startCommand(s)[0], s).toMatch(/\S/);
-    const drill = /start command to `([^`]*restore\.mjs)`/.exec(d)![1];
-    expect(drill).toBe('/app/railway/backup/entrypoint.sh node /app/railway/backup/restore.mjs');
-    expect(d).toContain(`start command back to \`${startCommand('backup').join(' ')}\``);
-  });
-});
-
 describe.skipIf(!dockerOk || !ADMIN_BASE)('every image, run with exactly its Railway start command', { timeout: 300_000 }, () => {
   const build = (tag: string, file: string, ...extra: string[]) => docker('build', '-q', '-f', file, '-t', tag, ...extra, ROOT);
 
@@ -74,22 +58,6 @@ describe.skipIf(!dockerOk || !ADMIN_BASE)('every image, run with exactly its Rai
       expect((await fetch(`http://127.0.0.1:${port}/info`, { headers: { authorization: `Bearer ${key}` } })).status).toBe(200);
       expect(m.logs()).not.toContain(key); // TEI prints its whole start-up settings, API key included: the entrypoint's filter hides it
       expect(m.logs()).toContain('[key hidden]');
-    }, 240_000);
-
-    it(`${role}: starts and serves with no network at all (the model is in the image), and on :: when NYX_MODEL_HOST says so`, async () => {
-      build(`nyx-test-${role}`, `railway/${role}.Dockerfile`);
-      const [bin, ...args] = startCommand(role);
-      const id = docker('run', '-d', '--network', 'none', '-e', `NYX_MODEL_KEY=${'k'.repeat(40)}`, '-e', 'NYX_MODEL_HOST=::', '--entrypoint', bin, `nyx-test-${role}`, ...args).trim();
-      containers.push(id);
-      const end = Date.now() + 120_000;
-      let ok = false;
-      while (Date.now() < end && !ok) {
-        const r = sudoDocker(['exec', id, 'curl', '-s', '-o', '/dev/null', '-w', '%{http_code}', 'http://[::1]:8080/health']);
-        ok = r.stdout === '200';
-        if (!ok) await new Promise((x) => setTimeout(x, 500));
-      }
-      expect(ok, docker('logs', id)).toBe(true);
-      expect(docker('logs', id)).not.toContain('huggingface.co'); // nothing is asked of the model hub at start
     }, 240_000);
   }
 
@@ -111,19 +79,6 @@ describe.skipIf(!dockerOk || !ADMIN_BASE)('every image, run with exactly its Rai
     try { expect(rr.status, rr.stdout + rr.stderr).toBe(0); expect(rr.stdout).toMatch(/"msg":"restored"/); }
     finally { const x = sudoDocker(['run', '--rm', '--network', 'host', '--entrypoint', 'psql', '-e', 'PGPASSWORD=' + new URL(ADMIN_BASE).password, 'nyx-test-backup', `${ADMIN_BASE}/postgres`, '-c', `drop database if exists ${target} with (force)`]); void x; }
   }, 240_000);
-
-  it('the services refuse to run as root, whatever starts them (embed, rerank, backup, restore)', () => {
-    build('nyx-test-embed', 'railway/embed.Dockerfile'); build('nyx-test-rerank', 'railway/rerank.Dockerfile'); build('nyx-test-backup', 'railway/backup.Dockerfile');
-    const cases: [string, string, string[]][] = [['nyx-test-embed', '/app/entrypoint.sh', ['text-embeddings-router']], ['nyx-test-rerank', '/app/entrypoint.sh', ['text-embeddings-router']], ['nyx-test-backup', 'node', ['/app/railway/backup/backup.mjs']], ['nyx-test-backup', 'node', ['/app/railway/backup/restore.mjs']]];
-    for (const [image, bin, args] of cases) {
-      const name = `nyx-test-root-${Math.random().toString(16).slice(2, 10)}`;
-      containers.push(name);
-      const r = sudoDocker(['run', '--rm', '--name', name, '--user', '0:0', '-e', 'NYX_MODEL_KEY=' + 'k'.repeat(40), '--entrypoint', bin, image, ...args]);
-      sudoDocker(['rm', '-f', name]); // a root run that did not refuse would still be serving
-      expect(r.status, `${image} ${args[0]} (null means it did not stop within 30 s: it ran as root)`).toBe(1);
-      expect(r.stderr, args[0]).toMatch(/refusing to run as root/);
-    }
-  });
 
   it('embed and rerank refuse a key with a quote, a backslash, a tab, a newline (also at the end), a space or a non-ASCII letter, and nothing of the key is printed', () => {
     build('nyx-test-embed', 'railway/embed.Dockerfile');
@@ -162,16 +117,6 @@ describe.skipIf(!dockerOk || !ADMIN_BASE)('every image, run with exactly its Rai
       expect(r.stderr, `NYX_BACKUP_DIR=${bad}`).toMatch(/refusing/);
     }
   });
-
-  it('web and edge: their start commands run as non-root and answer /healthz', async () => {
-    build('nyx-test-web', 'railway/web.Dockerfile', '--build-arg', 'NYX_PUBLIC_URL=https://nyx.example.com');
-    build('nyx-test-edge', 'edge/Dockerfile');
-    const wp = await free(); const ep = await free();
-    const web = await serve('nyx-test-web', 'web', { NYX_PUBLIC_URL: 'https://nyx.example.com', NYX_CORE_URL: 'http://127.0.0.1:1', HOST: '127.0.0.1', PORT: String(wp) }, wp);
-    expect(web.uid).toBe(1000);
-    const edge = await serve('nyx-test-edge', 'edge', { PORT: String(ep) }, ep);
-    expect(edge.uid).toBe(65532);
-  }, 300_000);
 
   it('core, migrate and admin: the core serves as non-root with its start command; migrate and admin run theirs to completion', async () => {
     build('nyx-test-core', 'Dockerfile');

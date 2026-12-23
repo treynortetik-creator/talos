@@ -29,7 +29,7 @@ export type BuiltinDeps = {
   userHome: string
   /** The bridge's finished-run notes (the schedules sidecar). */
   runs(): Array<[string, RunNote]>
-  /** Jobs whose slot was missed today, by the scheduler's own word. */
+  /** Jobs whose latest slot was missed, today or in the two days before, by the scheduler's own word. */
   missed(): Array<{ id: string; name: string; ds: string }>
   jobName(id: string): string
   /** The heartbeat job itself: its own failures are reported by the run, not as an item of its own run. */

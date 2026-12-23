@@ -3,7 +3,6 @@
 import type { MessageT } from '@talos-app/protocol'
 import { cleanup, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
-import { NoteLine } from '../../src/features/composer/ComposerNotices.tsx'
 import { MessageView } from '../../src/features/threads/MessageView.tsx'
 import { ClientProvider } from '../../src/lib/client.ts'
 import { createMetaStore, MetaProvider } from '../../src/lib/connectionMeta.ts'
@@ -40,12 +39,5 @@ describe('a multi-line answer', () => {
     const row = screen.getByText(/echo-test: connected/)
     expect(row.className).toMatch(/whitespace-pre-line|whitespace-pre-wrap/)
     expect(row.textContent).toBe(text)
-  })
-
-  it('is cut to its first line in the note above the composer', () => {
-    render(<NoteLine note={{ kind: 'info', text } as never} />)
-    const note = screen.getByTestId('composer-note')
-    expect(note.textContent).toContain('echo-test: connected')
-    expect(note.textContent).not.toContain('talos-app: connected')
   })
 })

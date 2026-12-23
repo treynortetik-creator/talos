@@ -146,8 +146,10 @@ public final class AutoUpdater: @unchecked Sendable {
     /// An update this app recorded has ended: the saved copy of the draft is shown to the owner (it happened, or it started and failed:
     /// Main may have been restarted), or deleted (the swap never started).
     public var draftSettled: @Sendable (_ version: String, _ outcome: DraftOutcome) -> Void = { _, _ in }
-    /// Every step the update window shows (`UpdateStatus`), on the updater's queue: the receiver hops to its own thread.
+    /// Every step the update window shows (`UpdateStatus`), on the updater's queue (a download's progress on the network's): the receiver hops to its own thread.
     public var onStatus: @Sendable (UpdateStatus) -> Void = { _ in }
+    /// A newer release whose signature passed: where its notes are, for the update window. Called before the status that names it.
+    public var onRelease: @Sendable (ReleaseNotes) -> Void = { _ in }
     /// The build the relay reports on its /healthz now (nil: no relay set, or it did not answer).
     public var relayBuild: @Sendable () -> String? = { nil }
     /// Tests only: what the stand-ins for open, osascript and install.sh need in the fixed environment (the app adds nothing).
@@ -159,8 +161,9 @@ public final class AutoUpdater: @unchecked Sendable {
     public var spawn: @Sendable (_ argv: [String], _ env: [String: String], _ log: String) -> Int32? = AutoUpdater.spawnDetached
     /// The body of `url` if it is at most `max` bytes; nil on any failure.
     public var fetch: @Sendable (_ url: URL, _ max: Int, _ timeout: Double) -> Data? = CappedFetch.data
-    /// `url` saved to `path`, at most `max` bytes; false on any failure.
-    public var download: @Sendable (_ url: URL, _ path: String, _ max: Int, _ timeout: Double) -> Bool = CappedFetch.file
+    /// `url` saved to `path`, at most `max` bytes; false on any failure. `progress`: the bytes received so far, from any thread.
+    public var download:
+      @Sendable (_ url: URL, _ path: String, _ max: Int, _ timeout: Double, _ progress: @escaping @Sendable (Int) -> Void) -> Bool = CappedFetch.file
     /// Asked only after a fetch failed: the Mac has no internet connection at all (so the answer is "offline", not "the server").
     public var offline: @Sendable () -> Bool = { false }
     /// 0 up to 1, for the check's jitter.
@@ -243,7 +246,8 @@ public final class AutoUpdater: @unchecked Sendable {
   /// Updates on, the catch-up's waits never ended three times: quiet retries go on (`catchupRetryDue`), Finish update is a shortcut.
   var catchupBackoff: CatchupRun?
   var catchupRetryAt = 0.0
-  var feedCheckRunning = false  // while the feed check runs its answers do not replace that offer (`feedKeepsOffer`)
+  let checkLock = NSLock()
+  var checkState = CheckState.free, ownerAsks = 0  // behind `checkLock` (AutoUpdaterChecking.swift)
   var forcedWait = QuietWait()
   var forcedOwner: String?
   var forcedThreads = ForcedThreads()
@@ -254,6 +258,7 @@ public final class AutoUpdater: @unchecked Sendable {
   /// press would wait for a look nobody makes.
   var forcedTimer: DispatchSourceTimer?
   var launchLookTimer: DispatchSourceTimer?  // AutoUpdaterSetup.swift
+  var retryAt: Double?  // when (awake) the one quiet retry of a failed automatic check is due (AutoUpdaterRetry.swift)
   /// A check the owner asked for is queued or running: another ask while it runs is the same ask.
   private let manualBusy = NSLock()
   private var manualPending = false
@@ -334,6 +339,17 @@ public final class AutoUpdater: @unchecked Sendable {
     if changed { hooks.onStatus(s) }
   }
 
+  /// Bytes of `version` have arrived. Only a download still on screen moves: a late report never replaces a failure or a later step.
+  private func downloaded(_ version: String, _ received: Int, of size: Int) {
+    let next = DownloadProgress(received: received, total: size)
+    let news = statusLock.withLock { () -> Bool in
+      guard case .downloading(let v, let old) = _status, v == version, next.isNews(after: old) else { return false }
+      _status = .downloading(version: version, progress: next)
+      return true
+    }
+    if news { hooks.onStatus(.downloading(version: version, progress: next)) }
+  }
+
   /// Where the owner finds the details of a failure (the app's log, in the owner's words: the home folder as ~).
   var logPathForOwner: String { ((options.auditLogPath ?? dir + "/apply.log") as NSString).abbreviatingWithTildeInPath }
 
@@ -347,7 +363,7 @@ public final class AutoUpdater: @unchecked Sendable {
       return true
     }
     guard take else { return }
-    queue.async {
+    ownerAsk {
       self.manualCheckLocked(manual: true)
       self.manualBusy.withLock { self.manualPending = false }
     }
@@ -484,7 +500,7 @@ public final class AutoUpdater: @unchecked Sendable {
     if catchupRetryDue(now) { return catchupStep(now) }
     switch phase {
     case .idle(let next):
-      if now >= next { check(feed: s.feed) }
+      if now >= next { check(feed: s.feed, automatic: true) }
     case .waiting(let ready, var wait, let notBefore):
       if forced { return forcedLook(ready, now: now) }
       guard now >= notBefore else { return }
@@ -553,23 +569,6 @@ public final class AutoUpdater: @unchecked Sendable {
     }
   }
 
-  /// The health gate's signal, from the NEW app only: a pending update for this very version, and this app healthy. Written once,
-  /// whole; the swap (in its own session) waits for it, and puts the previous app back without it.
-  func reportHealthIfDue() {
-    guard let v = options.appVersion, let p = readPending(), ReleaseManifest.compare(p.version, v) == 0 else { return }
-    let path = healthPath(v)
-    guard !FileManager.default.fileExists(atPath: path), let commit = p.commit, let since = ISOTime.parse(p.started_at) else { return }
-    guard healthyOnNewApp(p, commit: commit, since: since) else { return }  // AutoUpdaterSetup.swift
-    let o: [String: Any] = ["v": 1, "version": v, "pid": Int(getpid()), "at": ISOTime.string(hooks.wall())]
-    guard let d = try? JSONSerialization.data(withJSONObject: o, options: [.sortedKeys]) else { return }
-    do {
-      try AtomicFile.write(d, to: path, mode: 0o600)
-      audit("healthy", ["version": v])
-    } catch {
-      audit("healthy_not_written", ["version": v])
-    }
-  }
-
   /// Why the update must not go on now: the owner wrote since the notice, or a look is not quiet. nil: go on.
   private func interrupted(owner: String?) -> [UpdateWaitReason]? {
     let nowOwner = hooks.ownerActivity()
@@ -595,13 +594,15 @@ public final class AutoUpdater: @unchecked Sendable {
   // MARK: the check
 
   /// `manual`: the owner asked (the menu, or `talos-app update`): a release that failed in the last day is tried again.
-  private func check(feed: String?, manual: Bool = false) {
-    feedCheckRunning = true
-    defer { feedCheckRunning = false }
+  /// `automatic`: the timer's own check: its first network failure is kept quiet and tried once more (AutoUpdaterRetry.swift).
+  private func check(feed: String?, manual: Bool = false, automatic: Bool = false) {
+    guard beginCheck() else { return }
+    defer { endCheck() }
+    let quiet = automatic && !isRetry  // read before `phase` moves
     let now = hooks.awake()
     phase = .idle(next: nextCheck(now))
     forced = false
-    setStatus(.checking)
+    if !quiet { setStatus(.checking) }
     guard !options.keys.isEmpty else {
       if !saidNoKey { audit("no_release_key") }
       saidNoKey = true
@@ -628,8 +629,9 @@ public final class AutoUpdater: @unchecked Sendable {
       let sig = hooks.fetch(sURL, ReleaseManifest.maxSigBytes, options.fetchTimeout)
     else {
       audit("fetch_failed")
-      return fail(AutoUpdate.unreachableLine)
+      return quiet ? retrySoon() : fail(AutoUpdate.unreachableLine)
     }
+    setStatus(.checking)  // the server answered: a quiet check shows itself from here on
     let m: ReleaseManifest
     let ring = keyring()
     switch ReleaseManifest.verify(bytes, sig: sig, trust: ring) {
@@ -654,7 +656,7 @@ public final class AutoUpdater: @unchecked Sendable {
     let d = m.decision(running: running)
     audit("manifest", ["version": m.version, "decision": d.rawValue])
     switch d {
-    case .install: break
+    case .install: hooks.onRelease(ReleaseNotes(version: m.version, tag: m.tag))
     case .tooOld: return refuse(m, .tooOld)
     case .upToDate, .downgrade, .unknownRunning: return setStatus(.upToDate(version: running))
     }
@@ -693,7 +695,10 @@ public final class AutoUpdater: @unchecked Sendable {
     guard stageScript(for: co) else { return refuse(m, .install) }
     if let why = preflight(co) { return refuse(m, why) }
     // the release's public commit, fetched now (nothing moves): the swap later needs no network for the code
-    guard fetchCommit(co, m.gitSha) else { return refuse(m, .commit) }
+    guard fetchCommit(co, m.gitSha) else {
+      audit("commit_not_fetched", ["version": m.version])
+      return quiet && mayFetchCommit ? clearAndRetrySoon() : refuse(m, .commit)
+    }
     // the zip, into a folder of the updater's own, from the same feed as the manifest
     let folder = dir + "/" + m.version
     try? FileManager.default.removeItem(atPath: folder)
@@ -704,12 +709,15 @@ public final class AutoUpdater: @unchecked Sendable {
       return audit("no_folder")
     }
     let zip = folder + "/" + m.zipName
-    setStatus(.downloading(version: m.version))
-    guard let zURL = AutoUpdate.fileURL(base, m.zipName), hooks.download(zURL, zip, m.size, options.downloadTimeout) else {
+    let version = m.version, size = m.size  // the size is the signed manifest's, so it is known before the first byte
+    setStatus(.downloading(version: version, progress: DownloadProgress(received: 0, total: size)))
+    let progress: @Sendable (Int) -> Void = { [weak self] in self?.downloaded(version, $0, of: size) }
+    guard let zURL = AutoUpdate.fileURL(base, m.zipName), hooks.download(zURL, zip, size, options.downloadTimeout, progress) else {
       try? FileManager.default.removeItem(atPath: folder)
       audit("download_failed", ["version": m.version])
-      return fail(AutoUpdate.downloadFailedLine)
+      return quiet ? clearAndRetrySoon() : fail(AutoUpdate.downloadFailedLine)
     }
+    setStatus(.verifying(version: version))
     guard Self.fileSize(zip) == m.size, Self.sha256(zip) == m.zipSha256 else {
       try? FileManager.default.removeItem(atPath: folder)
       return refuse(m, .sha256)

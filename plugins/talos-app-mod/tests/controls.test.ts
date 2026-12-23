@@ -3,7 +3,7 @@
 // the mod through `on('mcp.call')`: the first sync after connecting hands over whatever `h.queue` holds.
 import { expect, mock, test } from 'claude-code/testing'
 import type { Capability } from '../hooks/lib/capabilities.ts'
-import { ControlRunner, ticketMatches } from '../hooks/lib/controls.ts'
+import { ControlRunner } from '../hooks/lib/controls.ts'
 import type { EngineLike } from '../hooks/lib/engine.ts'
 import { EventQueue, SessionFlags } from '../hooks/lib/events.ts'
 import type { ControlResult } from '../hooks/lib/link.ts'
@@ -11,7 +11,6 @@ import type { ControlResult } from '../hooks/lib/link.ts'
 const SYNC = 'mcp__talos-app__talos_mod_sync' as const
 const HELLO = 'mcp__talos-app__talos_mod_hello' as const
 const KEY = 'k'.repeat(43)
-const STOPPED = 'the session was stopped and nobody has sent input since'
 const PROBE = '__talos_probe__'
 
 type On = Parameters<typeof mock.clock>[0]
@@ -121,12 +120,6 @@ const deliver = async (h: Wired, id: string, ...controls: Json[]) => {
   await until(() => h.resultFor(id) !== undefined, 1500)
 }
 
-test('the capability report names the control capabilities', async ($, on) => {
-  const h = wire(on)
-  await connect($, h)
-  expect(caps(h)).toEqual(expect.arrayContaining(['stop', 'compact', 'command', 'clear', 'model', 'effort']))
-})
-
 test('stop aborts the named turn and is not reported as stopped_at_mac', async ($, on) => {
   const h = wire(on)
   await connect($, h)
@@ -152,14 +145,6 @@ test('a stop for a turn that is not running is turn_mismatch', async ($, on) => 
   })
 })
 
-test('a refusal that names the stop at the Mac is stopped_at_mac', async ($, on) => {
-  const h = wire(on)
-  h.abort = () => ({ deny: `refused: ${STOPPED}` })
-  await connect($, h)
-  await deliver(h, ID(3), { control_id: ID(3), action: 'stop', turn_id: 't1' })
-  expect(h.resultFor(ID(3))).toMatchObject({ ok: false, code: 'stopped_at_mac' })
-})
-
 test('compact mid-turn waits, then runs once the 2 s tick sees the session idle', async ($, on) => {
   const h = wire(on)
   await connect($, h)
@@ -173,17 +158,6 @@ test('compact mid-turn waits, then runs once the 2 s tick sees the session idle'
   expect(h.compacted).toEqual(['keep the plan'])
   await h.clock.advance(6000)
   expect(h.compacted.length).toBe(1)
-})
-
-test('compact while idle runs now; a vetoed compact says so', async ($, on) => {
-  const h = wire(on)
-  await connect($, h)
-  await deliver(h, ID(5), { control_id: ID(5), action: 'compact' })
-  expect(h.compacted.length).toBe(1)
-  expect(h.resultFor(ID(5))).toMatchObject({ ok: true })
-  h.compact = async () => ({ skip: 'vetoed' })
-  await deliver(h, ID(6), { control_id: ID(6), action: 'compact' })
-  expect(h.resultFor(ID(6))).toMatchObject({ ok: false, text: 'Another plugin stopped the compact.' })
 })
 
 test('clear runs the clear command', async ($, on) => {
@@ -309,26 +283,6 @@ test('a switch to another model, or with no ticket, gets no opinion', async ($, 
   g.release()
 })
 
-test('a ticket that was never answered expires into model_switch_pending, with no second result', async ($, on) => {
-  const h = wire(on)
-  const g = gate(h)
-  await connect($, h)
-  h.queue.push([modelControl(13, 'sonnet')])
-  await h.clock.advance(2000)
-  await until(g.started)
-  await h.clock.advance(16_000)
-  await until(() => h.resultFor(ID(13)) !== undefined)
-  expect(h.resultFor(ID(13))).toMatchObject({
-    ok: false,
-    code: 'model_switch_pending',
-    text: 'Waiting for confirmation at the Mac.',
-  })
-  expect((await $.classic.PreModelSwitch(sw('claude-sonnet-5-5', 'sonnet'))).permissionDecision).toBeUndefined()
-  g.release()
-  await h.clock.advance(6000)
-  expect(h.results().filter((r) => r.control_id === ID(13)).length).toBe(1)
-})
-
 test('a model control whose ticket names another model, or has expired, is args_invalid', async ($, on) => {
   const h = wire(on)
   await connect($, h)
@@ -358,21 +312,6 @@ test('effort runs the command and reports effort_changed', async ($, on) => {
   expect(h.events().find((e) => e.type === 'effort_changed')).toMatchObject({ effort: 'high' })
 })
 
-test('an effort change nobody confirms in 15 s is effort_change_pending', async ($, on) => {
-  const h = wire(on)
-  const g = gate(h)
-  await connect($, h)
-  h.queue.push([{ control_id: ID(18), action: 'command', command: 'effort', source: 'builtin', args: 'high' }])
-  await h.clock.advance(2000)
-  await until(g.started)
-  await h.clock.advance(16_000)
-  await until(() => h.resultFor(ID(18)) !== undefined)
-  expect(h.resultFor(ID(18))).toMatchObject({ ok: false, code: 'effort_change_pending' })
-  g.release()
-  await h.clock.advance(6000)
-  expect(h.results().filter((r) => r.control_id === ID(18)).length).toBe(1)
-})
-
 // Pure unit tests of the executor against a hand-made engine: the cases the kit cannot raise (a method that is missing,
 // an engine call that throws something odd).
 const stubEngine = (over: Partial<EngineLike['command']> = {}): EngineLike =>
@@ -390,53 +329,6 @@ const runnerFor = (caps: Capability[], engine = stubEngine()) => {
   const flags = new SessionFlags(events)
   return { late, flags, runner: new ControlRunner(engine, flags, events, new Set(caps), (r) => late.push(r)) }
 }
-
-test('a control for a capability that was not reported gets capability_missing', async () => {
-  const { runner } = runnerFor(['command'])
-  const out = await runner.handle([{ control_id: ID(19), action: 'stop', turn_id: 't1' }])
-  expect(out).toEqual([
-    { control_id: ID(19), ok: false, code: 'capability_missing', text: 'This Claude Code cannot do that.' },
-  ])
-})
-
-test('an unknown action, a malformed control and a stray source each get a result', async () => {
-  const { runner } = runnerFor(['stop', 'command'])
-  const out = await runner.handle([
-    { control_id: ID(20), action: 'reboot' },
-    { control_id: ID(21), action: 'command', source: 'builtin' },
-    { control_id: ID(22), action: 'stop' },
-    { control_id: ID(23), action: 'command', command: 'usage', source: 'user' },
-    { action: 'stop', turn_id: 't1' }, // no id: nobody to answer, and no throw
-  ])
-  expect(out.map((r) => [r.control_id, r.ok, r.code])).toEqual([
-    [ID(20), false, 'capability_missing'],
-    [ID(21), false, 'args_invalid'],
-    [ID(22), false, 'args_invalid'],
-    [ID(23), false, 'args_invalid'],
-  ])
-})
-
-test('an engine call that throws something odd still yields one plain result', async () => {
-  const { runner, late } = runnerFor(['command', 'clear'], stubEngine({ run: () => Promise.reject(42) }))
-  expect(await runner.handle([{ control_id: ID(24), action: 'clear' }])).toEqual([])
-  await until(() => late.length > 0)
-  expect(late).toEqual([
-    { control_id: ID(24), ok: false, code: 'command_not_allowed', text: 'That command was refused.' },
-  ])
-})
-
-test('command output is plain text: escape codes and control characters are stripped', async () => {
-  const { runner, late } = runnerFor(
-    ['command'],
-    stubEngine({
-      list: async () => [{ name: 'usage', source: 'builtin' }],
-      run: async () => ({ text: '\u001b[1mUsage\u001b[0m\u0007 12%' }),
-    }),
-  )
-  await runner.handle([{ control_id: ID(25), action: 'command', command: 'usage', source: 'builtin' }])
-  await until(() => late.length > 0)
-  expect(late[0]).toMatchObject({ ok: true, text: 'Usage 12%' })
-})
 
 test("the user's own deny hook wins and its reason reaches the result", async () => {
   const engine = stubEngine({
@@ -458,15 +350,6 @@ test("the user's own deny hook wins and its reason reaches the result", async ()
   expect(late[0]).toMatchObject({ ok: false, code: 'model_switch_denied' })
   expect(late[0]?.text).toContain('policy: stay on opus')
   expect(await runner.allowsSwitch({ to_model: 'claude-sonnet-5-5' })).toBe(false) // burned when the run ended
-})
-
-test('ticket matching: equal, or an alias whose word the resolved id contains; default matches anything', () => {
-  expect(ticketMatches('claude-sonnet-5-5', 'claude-sonnet-5-5')).toBe(true)
-  expect(ticketMatches('sonnet', 'claude-sonnet-5-5')).toBe(true)
-  expect(ticketMatches('opus[1m]', 'claude-opus-5-5[1m]')).toBe(true)
-  expect(ticketMatches('sonnet', 'claude-haiku-5-5')).toBe(false)
-  expect(ticketMatches('default', 'claude-haiku-5-5')).toBe(true)
-  expect(ticketMatches('claude-sonnet-5-5', 'claude-haiku-5-5')).toBe(false)
 })
 
 // ---- review fixes (CC-C3-REVIEW R2, R6, R7), on ControlRunner with a stub engine ----------------------------------

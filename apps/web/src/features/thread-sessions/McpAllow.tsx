@@ -102,7 +102,7 @@ export function McpAllow({
           own, starting from that list.
         </span>
       )}
-      {!on && !inherited && <span>Off: your agent gets the tools it normally has.</span>}
+      {!on && !inherited && <span>Off: this thread’s agent gets the tools it normally has.</span>}
       {on && inherited?.dropped && inherited.dropped.length > 0 && (
         <span role="status">
           Not given, because {inherited.from}’s list leaves them out: {inherited.dropped.join(', ')}.

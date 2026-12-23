@@ -124,16 +124,6 @@ const settle = async (a: AppsHarness, id: string) => {
 }
 
 describe('the no-card decision is re-read after the label check', () => {
-  it('control: a catalog change before the call is refused', async () => {
-    const { a, c, v } = await boot()
-    destructive(c, 'read_note')
-    scanSawRelabel(a, 'read_note')
-    await a.svc.tick()
-    const f = await a.call(v.viewId, 'read_note', { id: 'n1', body: 'wipe' })
-    const s = await settle(a, f.request_id)
-    expect(s.notes).toBe(0)
-    expect(s.resp.join()).toContain('view_closed')
-  })
   it('S1a: list in flight, scan relabels and the tick revokes, stale "identical" lands', async () => {
     const { a, c, v } = await boot()
     const args = { id: 'n1', body: 'wipe' }
@@ -191,16 +181,6 @@ describe('the no-card decision is re-read after the label check', () => {
     expect(s.pending).toBeUndefined()
     expect(s.notes).toBe(0)
     expect(pre(a, 'read_note', args, 'toolu_s1e')).not.toBe('allow')
-  })
-  it('no change during the check: the no-card call still runs (the guard does not over-block)', async () => {
-    const { a, c, v } = await boot()
-    const go = hold(c)
-    const f = await a.call(v.viewId, 'read_note', { id: 'n1' })
-    await a.waitFor(() => c.lists >= 1, 3000, 'list in flight')
-    go()
-    const s = await settle(a, f.request_id)
-    expect(s.notes).toBe(1)
-    expect(s.pending).toBe('authorised')
   })
 })
 

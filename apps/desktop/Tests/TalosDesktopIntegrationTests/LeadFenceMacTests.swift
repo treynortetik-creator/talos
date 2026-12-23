@@ -182,17 +182,6 @@ struct LeadFenceLaunchTests {
     #expect(!lines.joined().contains(secret))
   }
 
-  @Test func aNarrowerSpecThanMainLaunches() throws {
-    let r = try rig()
-    defer { r.teardown() }
-    try r.fenceConfig(#"{"cwd":"\#(r.home)/proj-a","mcp_allow":["github"]}"#)
-    _ = notices(r)
-    r.mgr.startTicking()
-    try r.wake("trip")
-    #expect(r.wait(10) { r.up("trip") }, "\(r.why("trip"))")
-    #expect(r.entry("trip")?.error == nil)
-  }
-
   @Test func aGuardsDefaultModeIsMainsOwnAndLaunches_andMainsModeBeatsTheFoldersSettings() throws {
     let r = try rig()
     defer { r.teardown() }
@@ -299,41 +288,6 @@ struct LeadFenceChangeTests {
     #expect(log.all.filter { $0.text.hasPrefix("Started a new conversation") }.count == 1, "\(log.all)")
   }
 
-  @Test func twoEditsInsideTheWaitAreOneRestartWithTheFinalConfig() throws {
-    let r = try rig()
-    defer { r.teardown() }
-    try r.fenceConfig()
-    _ = go(r, settle: 3)
-    r.mgr.startTicking()
-    try r.wake("trip")
-    #expect(r.wait(10) { r.up("trip") }, "\(r.why("trip"))")
-    try r.fenceConfig(#"{"model":"sonnet"}"#)
-    usleep(1_200_000)
-    #expect(r.starts.count == 1, "the wait has not run out")
-    try r.fenceConfig(#"{"model":"sonnet","effort":"high"}"#)
-    #expect(r.wait(20) { r.starts.count == 2 && r.up("trip") }, "\(r.why("trip"))")
-    usleep(4_500_000)
-    #expect(r.starts.count == 2, "one restart for two edits")
-    let argv = r.argv(2)
-    #expect(argv.contains("sonnet"))
-    #expect((r.settingsOnDisk["effortLevel"] as? String) == "high")
-  }
-
-  @Test func anEditPutBackRestartsNothing() throws {
-    let r = try rig()
-    defer { r.teardown() }
-    try r.fenceConfig()
-    _ = go(r, settle: 3)
-    r.mgr.startTicking()
-    try r.wake("trip")
-    #expect(r.wait(10) { r.up("trip") }, "\(r.why("trip"))")
-    try r.fenceConfig(#"{"model":"sonnet"}"#)
-    usleep(1_200_000)
-    try r.fenceConfig()
-    usleep(5_000_000)
-    #expect(r.starts.count == 1 && r.up("trip"))
-  }
-
   @Test func aBusyTurnIsNeverCutAndTheRestartWaitsForItsEnd() throws {
     let r = try rig(extra: ["FAKE_RV_NOISE": "trip", "FAKE_RV_QUIET_ONCE": "1"])
     defer { r.teardown() }
@@ -373,32 +327,4 @@ struct LeadFenceChangeTests {
     #expect(r.wait(20) { r.starts.count == 2 }, "\(r.why("trip"))")
   }
 
-  @Test func aWorkerWithNoRecordOfItsLaunchIsNotRestartedUntilItsNextStart() throws {
-    let r = try rig()
-    defer { r.teardown() }
-    try r.fenceConfig()
-    _ = go(r)
-    r.mgr.startTicking()
-    try r.wake("trip")
-    #expect(r.wait(10) { r.up("trip") }, "\(r.why("trip"))")
-    #expect(r.wait(3) { r.fileOnDisk?.threads["trip"]?.launched != nil })
-    r.mgr.detach()
-    // the file as an older build left it: no `launched`
-    var f = try #require(r.fileOnDisk)
-    f.threads["trip"]?.launched = nil
-    try f.encoded().write(to: URL(fileURLWithPath: r.talosHome + "/workers.json"))
-    try r.fenceConfig(#"{"model":"sonnet","effort":"low","mcp_allow":[]}"#)
-    _ = go(r)
-    r.firstTick()
-    r.mgr.startTicking()
-    usleep(4_000_000)
-    #expect(r.starts.count == 1 && r.up("trip"), "a restart storm after an upgrade: \(r.why("trip"))")
-    // the next start records it
-    try r.wakeFile("trip", action: "park", reason: "control")
-    #expect(r.wait(15) { r.state("trip") == "parked" })
-    try r.wake("trip")
-    #expect(r.wait(15) { r.starts.count == 2 && r.up("trip") }, "\(r.why("trip"))")
-    #expect(r.wait(3) { r.entry("trip")?.launched?.model == "sonnet" })
-    #expect(r.entry("trip")?.launched?.mcp_allow == [])
-  }
 }

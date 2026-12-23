@@ -828,6 +828,7 @@
     ],
     "denyWrite": [
       "bridge.env",
+      "keys",
       "mod.key",
       "apps/catalog.json",
       "auto-update",
@@ -937,6 +938,8 @@
     "workerFiles": [
       "wake",
       "control",
+      "command",
+      "stop",
       "nonce",
       "ready",
       "look",
@@ -948,7 +951,8 @@
       "main-dialog-proofs-used.json",
       "wake-written.json",
       "wake-state.json",
-      "tabs-wanted.json"
+      "tabs-wanted.json",
+      "hook-card.json"
     ]
   },
   "pieces": {
@@ -1105,6 +1109,8 @@
         "denyWrite": [
           "<BASE>/TalosHome/bridge.env",
           "<base>/taloshome/bridge.env",
+          "<BASE>/TalosHome/keys",
+          "<base>/taloshome/keys",
           "<BASE>/TalosHome/mod.key",
           "<base>/taloshome/mod.key",
           "<BASE>/TalosHome/apps/catalog.json",

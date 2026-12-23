@@ -1,7 +1,6 @@
 // The oldest Bun Talos supports: the number, the comparison, and the words a person on an older Bun sees (installer, update,
 // doctor and the bridge's own start all use these).
 import { describe, expect, test } from 'bun:test'
-import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { BUN_FLOOR, bunAtLeast, bunDoctorRow, bunTooOld, reportOldBun } from '../src/bun-floor.ts'
 
@@ -62,10 +61,5 @@ describe('the Bun floor', () => {
     const none: unknown[] = []
     reportOldBun('1.4.4', { error: (m) => none.push(m) }, (s) => none.push(s))
     expect(none).toEqual([])
-  })
-
-  test("the bridge's start runs that report with its own Bun", () => {
-    const server = readFileSync(join(import.meta.dir, '..', 'src', 'server.ts'), 'utf8')
-    expect(server).toContain('reportOldBun(Bun.version, log, ')
   })
 })

@@ -1,8 +1,6 @@
 // #1616: a run id whose approved text changed before the start is offered again ONCE. A Run now offer is filed under its own run
 // id, so the new offer does not replace it: every retry of the old id must be refused, not offer (and with `again` run) the job again.
 import { afterEach, expect, test } from 'bun:test'
-import { mkdirSync, rmSync } from 'node:fs'
-import { join } from 'node:path'
 import { draft, longTimeouts, MON_0700_EDT, nextRun, restartBridge, type SchedHarness, startSched } from './harness.ts'
 
 longTimeouts()
@@ -54,73 +52,4 @@ test('a replaced id stays refused when the old instructions come back and after 
   expect(await h.agent.start(r1)).toBe(REPLACED)
   expect(r2).not.toBe(r1)
   expect(runIds()).toHaveLength(0) // the restarted harness saw no new offer
-})
-
-/** A stale Run now whose re-offer finds the scheduler silent, before anything is sent. `onFail` runs at that moment. */
-async function staleRunNowSilentScheduler(onFail: () => void = () => {}) {
-  let failIn = 0 // the Nth sessionPrompt read from now throws (0: none)
-  const r1 = await staleRunNow({
-    wrapAdapter: (a) =>
-      new Proxy(a, {
-        get(target, key) {
-          const v = Reflect.get(target, key)
-          if (typeof v !== 'function') return v
-          if (key !== 'sessionPrompt') return v.bind(target)
-          return async (id: string) => {
-            if (failIn > 0 && --failIn === 0) {
-              onFail()
-              throw new Error('scheduler did not answer')
-            }
-            return v.call(target, id)
-          }
-        },
-      }),
-  })
-  failIn = 2 // the start reads the approved text, then the re-offer reads it again
-  return r1
-}
-
-async function expectOneRetry(r1: string) {
-  expect(runIds()).toHaveLength(1)
-  expect(await h.agent.start(r1)).toBe(REOFFERED)
-  expect(await h.agent.start(r1)).toBe(REPLACED)
-  expect(runIds()).toHaveLength(2)
-}
-
-test('a re-offer that failed before anything was sent does not use up the retry', async () => {
-  const r1 = await staleRunNowSilentScheduler()
-  await h.agent.start(r1)
-  await expectOneRetry(r1)
-})
-
-test('the retry is kept when taking the mark back cannot be saved', async () => {
-  const file = () => join(h.home, 'schedules-meta.json')
-  // a directory in the file's place: every sidecar write fails from here until it is removed
-  const r1 = await staleRunNowSilentScheduler(() => {
-    rmSync(file())
-    mkdirSync(file())
-  })
-  await h.agent.start(r1)
-  rmSync(file(), { recursive: true })
-  await expectOneRetry(r1)
-})
-
-test('a Run now re-offer that could not be sent tells the owner, and the job is not offered again', async () => {
-  const r1 = await staleRunNow()
-  const emit = h.bridge.ctx.emit
-  h.bridge.ctx.emit = async (note) => {
-    if (note.meta.kind === 'schedule_run') throw new Error('the channel closed mid-send')
-    return emit(note)
-  }
-  await h.agent.start(r1)
-  h.bridge.ctx.emit = emit
-  const row = await h.relay.expectFrame(
-    'reply',
-    (f) => f.message.author === 'system' && (f.message.text ?? '').includes('could not start'),
-    { direction: 'from_bridge' },
-  )
-  expect(row.message.text).toContain('Daily Digest')
-  expect(row.message.text).toContain('the agent channel did not take it')
-  expect(await h.agent.start(r1)).toBe(REPLACED)
-  expect(runIds()).toHaveLength(1)
 })

@@ -221,7 +221,7 @@
       if (!ok) return;
       go(false).catch(function (e) {
         if (e.status === 409 && e.data && e.data.need_confirm) {
-          confirmDlg("Already ran today", "Run it again? Today's finished marker for this job is removed first, so the job does its work a second time.", "Run again", true).then(function (ok2) { if (ok2) go(true).catch(fail); });
+          confirmDlg("Already ran", "Run it again? The finished marker of that run is removed first, so the job does its work a second time.", "Run again", true).then(function (ok2) { if (ok2) go(true).catch(fail); });
         } else fail(e);
       });
     });
@@ -422,7 +422,7 @@
     upd();
   }
   function deleteJob(j) {
-    confirmDlg("Delete " + j.name + "?", "The job folder and its schedule entry are removed. A copy of prompt.md (and guard.md, if any) is archived under history/deleted/ in the Chronos home folder.", "Delete", true).then(function (ok) {
+    confirmDlg("Delete " + j.name + "?", "The schedule entry is removed. The job folder, with every file in it, is moved to history/deleted/ in the Chronos home folder.", "Delete", true).then(function (ok) {
       if (ok) api("DELETE", "/api/jobs/" + j.id).then(function () { toast("Deleted.", "ok"); location.hash = "#/"; }).catch(fail);
     });
   }

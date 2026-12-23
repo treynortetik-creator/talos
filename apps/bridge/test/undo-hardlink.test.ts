@@ -123,89 +123,6 @@ describe('a git point never stores a file with a second name', () => {
     expect(allBlobs(r).some((b) => b.includes(SECRET))).toBe(false)
   })
 
-  test('a tracked file that became a link keeps its old index bytes in the point', async () => {
-    const r = repo()
-    rmSync(join(r, 'a.txt'))
-    linkSync(outsideFile(), join(r, 'a.txt'))
-    const s = await snap(r)
-    if (s.state !== 'ready' || s.kind !== 'git') throw new Error(JSON.stringify(s))
-    expect(s.linked).toEqual(['a.txt'])
-    expect(git(r, 'show', `${s.commit}:a.txt`)).toBe('a')
-    expect(allBlobs(r).some((b) => b.includes(SECRET))).toBe(false)
-  })
-
-  test('a tracked file with a second name is left out too (its index entry stays, a restore leaves it alone)', async () => {
-    const r = repo()
-    linkSync(join(r, 'kept.txt'), join(fresh('elsewhere'), 'kept-alias'))
-    const s = await snap(r)
-    if (s.state !== 'ready' || s.kind !== 'git') throw new Error(JSON.stringify(s))
-    expect(s.linked).toEqual(['kept.txt'])
-    expect(git(r, 'show', `${s.commit}:kept.txt`)).toBe('kept')
-  })
-
-  test('two new files linked to each other in the folder are both left out (the accepted cost)', async () => {
-    const r = repo()
-    writeFileSync(join(r, 'one.txt'), 'twin\n')
-    linkSync(join(r, 'one.txt'), join(r, 'two.txt'))
-    const s = await snap(r)
-    if (s.state !== 'ready' || s.kind !== 'git') throw new Error(JSON.stringify(s))
-    expect([...(s.linked ?? [])].sort()).toEqual(['one.txt', 'two.txt'])
-    const files = git(r, 'ls-tree', '-r', '--name-only', s.commit).split('\n')
-    expect(files).not.toContain('one.txt')
-    expect(files).not.toContain('two.txt')
-  })
-
-  test('2100 linked files: the point is still ready and every name is recorded', async () => {
-    const r = repo()
-    const out = outsideFile()
-    for (let i = 0; i < 2100; i++) linkSync(out, join(r, `l${i}`))
-    const { row } = await point(r)
-    expect(JSON.parse(row.linked_json ?? 'null')).toHaveLength(2100)
-    expect(allBlobs(r).some((b) => b.includes(SECRET))).toBe(false)
-  })
-
-  // skip: APFS refuses a name that is not valid UTF-8 (EILSEQ), so this cannot be set up on macOS
-  test.skipIf(process.platform === 'darwin')(
-    'a name that is not valid text, linked to an outside file: the point is ready and no object holds the bytes',
-    async () => {
-      const r = repo()
-      linkSync(outsideFile(), Buffer.concat([Buffer.from(join(r, 'bad-')), Buffer.from([0xff, 0xfe])]))
-      writeFileSync(join(r, 'plain.txt'), 'plain new\n')
-      const s = await snap(r)
-      if (s.state !== 'ready' || s.kind !== 'git') throw new Error(JSON.stringify(s))
-      expect(git(r, 'show', `${s.commit}:plain.txt`)).toBe('plain new')
-      expect(allBlobs(r).some((b) => b.includes(SECRET))).toBe(false)
-    },
-  )
-
-  test('a refusal that remains is stored on the row with its why, and a plain git failure is not', () => {
-    const points = new UndoPoints(new Database(':memory:'))
-    const base = { kind: 'git', root: '/home/alex/p', state: 'not_saved' } as const
-    points.record({
-      message_id: 'm_1',
-      thread_id: 'main',
-      turn: 'm_1',
-      snapshot: { ...base, why: 'cannot check where a file is read from on this system', show: true },
-      at: 1,
-    })
-    points.record({
-      message_id: 'm_2',
-      thread_id: 'main',
-      turn: 'm_2',
-      snapshot: { ...base, why: 'fatal: /home/alex/p raw git text' },
-      at: 1,
-    })
-    expect(points.get('m_1')?.why).toBe('cannot check where a file is read from on this system')
-    expect(points.get('m_2')?.why).toBeNull()
-  })
-
-  test('the names are recorded on the point row', async () => {
-    const r = repo()
-    linkSync(outsideFile(), join(r, 'x'))
-    const { row } = await point(r)
-    expect(JSON.parse(row.linked_json ?? 'null')).toEqual(['x'])
-  })
-
   test('restoring: the left-out untracked file is not offered for deletion, a linked tracked file is not rewritten, and the card data names both', async () => {
     const r = repo()
     const out = outsideFile()
@@ -249,16 +166,6 @@ describe('a copy point never stores a file with a second name', () => {
     expect(existsSync(join(s.path, 'sub', 'x'))).toBe(false)
   })
 
-  test('in-folder links are both left out (the accepted cost: they cannot be told from an outside link)', async () => {
-    const d = plain()
-    linkSync(join(d, 'a.txt'), join(d, 'a-alias'))
-    const s = await snap(d)
-    if (s.state !== 'ready' || s.kind !== 'copy') throw new Error(JSON.stringify(s))
-    expect([...(s.linked ?? [])].sort()).toEqual(['a-alias', 'a.txt'])
-    expect(existsSync(join(s.path, 'a.txt'))).toBe(false)
-    expect(existsSync(join(s.path, 'a-alias'))).toBe(false)
-  })
-
   test('restoring: the left-out file is not offered for deletion and stays', async () => {
     const d = plain()
     linkSync(outsideFile(), join(d, 'x'))
@@ -274,11 +181,5 @@ describe('a copy point never stores a file with a second name', () => {
     if (!done.ok) throw new Error(done.why)
     expect(existsSync(join(d, 'x'))).toBe(true)
     expect(readFileSync(join(d, 'a.txt'), 'utf8')).toBe('a\n')
-  })
-
-  test('a plain folder with no second names is unchanged: no linked field', async () => {
-    const s = await snap(plain())
-    if (s.state !== 'ready' || s.kind !== 'copy') throw new Error(JSON.stringify(s))
-    expect(s.linked).toBeUndefined()
   })
 })

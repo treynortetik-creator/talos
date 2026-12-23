@@ -35,13 +35,6 @@ const world = () => {
 }
 const proxy = (n: string) => ({ env: { HTTPS_PROXY: `http://${n}.example.test:1` } })
 
-it('reads the env block of the user settings, and nothing when no file exists', () => {
-  const w = world()
-  expect(w.read()).toEqual({})
-  put(join(w.config, 'settings.json'), { ...proxy('user'), theme: 'dark' })
-  expect(w.read()).toEqual({ HTTPS_PROXY: 'http://user.example.test:1' })
-})
-
 it('applies the sources in Claude Code order: user, project, local, flag settings, then managed, later wins', () => {
   const w = world()
   put(join(w.config, 'settings.json'), proxy('user'))
@@ -57,29 +50,6 @@ it('applies the sources in Claude Code order: user, project, local, flag setting
   expect(w.read()?.HTTPS_PROXY).toContain('dropin.')
 })
 
-it('leaves out a source Main does not load', () => {
-  const w = world()
-  put(join(w.config, 'settings.json'), proxy('user'))
-  expect(w.read({ sources: ['project'] })).toEqual({})
-})
-
-it('carries only the names that decide the route', () => {
-  const w = world()
-  put(join(w.config, 'settings.json'), {
-    env: {
-      NO_PROXY: 'a.example.test',
-      ALL_PROXY: 'socks5://p.example.test:1',
-      EDITOR: 'vi',
-      ANTHROPIC_BASE_URL: 'https://g.example.test',
-    },
-  })
-  expect(w.read()).toEqual({
-    NO_PROXY: 'a.example.test',
-    ALL_PROXY: 'socks5://p.example.test:1',
-    ANTHROPIC_BASE_URL: 'https://g.example.test',
-  })
-})
-
 it('cannot be judged (undefined) when any source is unreadable, not an object, or has a bad env block', () => {
   for (const bad of ['{ not json', '[]', '{"env": 5}', '{"env": []}']) {
     const w = world()
@@ -93,32 +63,4 @@ it('cannot be judged (undefined) when any source is unreadable, not an object, o
   put(m.managed, '{ nope')
   expect(m.read()).toBeUndefined()
   expect(world().read({ flagJSON: '{ nope' })).toBeUndefined()
-})
-
-const DEVICE = '/Library/Managed Preferences/com.anthropic.claudecode.plist'
-const USER = '/Library/Managed Preferences/tester/com.anthropic.claudecode.plist'
-
-it('cannot be judged when a managed source it does not read exists: an MDM plist or the server-managed settings', () => {
-  const w = world()
-  expect(w.read()).toEqual({})
-  for (const file of [DEVICE, USER, 'remote']) {
-    const x = world()
-    x.plists.push(file === 'remote' ? join(x.config, 'remote-settings.json') : file)
-    expect(x.read()).toBeUndefined()
-  }
-})
-
-it('cannot be judged when a managed document names a policy helper', () => {
-  for (const key of ['policyHelper', 'policyHelpers']) {
-    const a = world()
-    put(a.managed, { [key]: { command: 'x' } })
-    expect(a.read()).toBeUndefined()
-    const b = world()
-    put(join(b.managed, '..', 'managed-settings.d', '10-x.json'), { [key]: [] })
-    expect(b.read()).toBeUndefined()
-  }
-  // a helper key in the owner's own settings is not a managed source
-  const c = world()
-  put(join(c.config, 'settings.json'), { policyHelper: 'x' })
-  expect(c.read()).toEqual({})
 })

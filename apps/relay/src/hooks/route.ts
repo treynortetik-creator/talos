@@ -222,12 +222,12 @@ export function ringsByDay(rt: HooksRuntime, row: Pick<EventRow, 'priority' | 't
 
 /**
  * What the apps may see of an event: no dedup key, no raw reference, no reply target (learned ids stay off the browser) and
- * no body (the whole message text is for the agent; the apps list the short summary).
+ * no body or facts about it (the whole message text is for the agent; the apps list the short summary).
  */
 export function stripInternal(
   e: NormalizedEventT,
-): Omit<NormalizedEventT, 'dedup_key' | 'raw_ref' | 'reply_to' | 'body'> {
-  const { dedup_key: _d, raw_ref: _r, reply_to: _t, body: _b, ...rest } = e
+): Omit<NormalizedEventT, 'dedup_key' | 'raw_ref' | 'reply_to' | 'body' | 'body_info'> {
+  const { dedup_key: _d, raw_ref: _r, reply_to: _t, body: _b, body_info: _i, ...rest } = e
   return rest
 }
 

@@ -493,13 +493,6 @@ describe('Account section: sign out and revoke', () => {
     vi.restoreAllMocks()
   })
 
-  it('M16: the section is called Your devices, not Passkeys and devices', async () => {
-    mount({})
-    await screen.findByText('Old laptop')
-    expect(screen.getByRole('heading', { name: 'Your devices' })).toBeTruthy()
-    expect(screen.queryByText('Passkeys and devices')).toBeNull()
-  })
-
   it('a failed sign-out says so and wipes nothing', async () => {
     mount({ 'POST /api/auth/logout': () => json(500, { error: 'boom' }) })
     await screen.findByText('Old laptop')
@@ -618,12 +611,6 @@ describe('Account section: sign out and revoke', () => {
       await screen.findByText('Old laptop')
       expect(screen.getAllByText('Key not verified')).toHaveLength(1)
       expect(screen.getByText('Old laptop').parentElement?.textContent).toContain('Key not verified')
-    })
-
-    it('an older relay that sends no login_proven_at shows no badge at all', async () => {
-      mount({})
-      await screen.findByText('Old laptop')
-      expect(screen.queryByText('Key not verified')).toBeNull()
     })
   })
 

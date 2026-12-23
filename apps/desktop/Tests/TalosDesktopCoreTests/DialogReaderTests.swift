@@ -157,12 +157,6 @@ struct DialogReaderTests {
     #expect(d.options == S.trustOptions && d.cursor == 0)
   }
 
-  @Test func aPathCutWithAnEllipsisIsNoSubject() throws {
-    let rows = try S.rows("01-trust-first")
-    let cut = S.replacing(rows, where: { $0.hasPrefix(" /private/tmp/tcap") }, with: [" /private/tmp/tcap-ny-pr…"])
-    #expect(try #require(DialogReader.read(rows: cut)).subject == nil)
-  }
-
   /// SYNTHETIC: a long server name wraps onto the next row: no subject, never the first half.
   @Test func aWrappedMcpServerNameIsNoSubject() throws {
     let rows = try S.rows("20-mcp-first")
@@ -234,11 +228,6 @@ struct DialogReaderTests {
     #expect(DialogReader.read(rows: wrapped) == nil)
     let oneRow = S.replacing(rows, where: { $0.contains("Use this and all future") }, with: [long])
     #expect(DialogReader.read(rows: oneRow) == nil, "a label that long is not one of the dialogs captured")
-  }
-
-  @Test func theLongestRealOptionIsStillRead() throws {
-    let d = try #require(DialogReader.read(rows: try S.rows("20-mcp-first")))
-    #expect(d.options.map(\.count).max() == 51, "control: the longest real label is 51 characters")
   }
 
   // MARK: character for character

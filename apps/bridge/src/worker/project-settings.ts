@@ -13,7 +13,7 @@
 // start recorded. The second check only stops an honest hook (a hijacked one never asks the bridge): the start check and the
 // hook's clean environment are the controls.
 import { lstatSync, realpathSync } from 'node:fs'
-import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
+import { basename, dirname, isAbsolute, join, posix, resolve } from 'node:path'
 import {
   permissionRuleProblem,
   THREAD_FOLDER_ALLOWED_ENV,
@@ -25,6 +25,11 @@ import { workerDir } from './files.ts'
 
 /** One folder whose project settings a session loads, and whether it is the agent folder. */
 export type CheckedFolder = { folder: string; agent_folder: boolean }
+/**
+ * A checked folder as a start finds it. `also_at`: this folder is what a linked worktree's `.git` leads to (the main checkout), and
+ * its path rules hold at the same paths below this worktree root too. Never in the start's record (projectCheckText).
+ */
+export type SettingsFolder = CheckedFolder & { also_at?: string }
 /** What a start records for the bridge's check at each request: every folder whose project settings the session loads. */
 export type ProjectCheck = {
   v: 1
@@ -42,7 +47,8 @@ export function writeProjectCheck(talosHome: string, threadId: string, c: Projec
 }
 
 /** The record's bytes as written (the launch spec hashes exactly these). */
-export const projectCheckText = (c: ProjectCheck): string => `${JSON.stringify(c)}\n`
+export const projectCheckText = (c: ProjectCheck): string =>
+  `${JSON.stringify({ ...c, folders: c.folders.map(({ folder, agent_folder }) => ({ folder, agent_folder })) })}\n`
 
 export function projectCheckMissing(home: string, thread: string): boolean {
   try {
@@ -179,14 +185,17 @@ const ODD_PATH = /[\u0000-\u001f\u007f\u2028\u2029]/
 export function sessionSettingsFolders(
   folder: string,
   agentDir: string,
-): { folders: CheckedFolder[] } | { problem: string } {
+): { folders: SettingsFolder[] } | { problem: string } {
   const agent = real(agentDir)
   const own = real(folder) ?? folder
   const roots = gitRoots(own)
   if ('problem' in roots) return roots
-  const folders: CheckedFolder[] = [{ folder: own, agent_folder: own === agent }]
+  // the first root is the working tree; any after it is what a worktree's `.git` leads to
+  const [tree, ...canonical] = roots.roots
+  const alsoAt = (f: string) => (tree !== undefined && canonical.includes(f) ? { also_at: tree } : {})
+  const folders: SettingsFolder[] = [{ folder: own, agent_folder: own === agent, ...alsoAt(own) }]
   // a root is held to the full lists even when it is the agent folder (as on the Mac): only the session's own folder is spared
-  for (const r of roots.roots) if (r !== own) folders.push({ folder: r, agent_folder: false })
+  for (const r of roots.roots) if (r !== own) folders.push({ folder: r, agent_folder: false, ...alsoAt(r) })
   return { folders }
 }
 
@@ -258,14 +267,34 @@ export function plainPath(text: string): string {
 }
 
 /**
+ * Does this absolute path rule (`Tool(//path)`), cleaned of `.` and `..` segments, name only places outside `folder`? Other forms: no.
+ * Judged on the part before its first glob: `../*` + `/.env` climbs out and still covers the folder, as does a rule on a folder above it.
+ */
+function leavesFolder(rule: string, folder: string): boolean {
+  const m = /^[A-Za-z]+\(\/(\/.*)\)$/.exec(rule)
+  if (!m) return false
+  const plain = []
+  for (const part of posix.normalize(m[1] as string).split('/')) {
+    if (/[*?[{]/.test(part)) break
+    plain.push(part)
+  }
+  // without case: on most Macs `../WT` is the worktree `wt`, and a rule carried once too often only narrows
+  const at = `${plain.join('/').replace(/\/+$/, '')}/`.toLowerCase()
+  const root = `${folder.replace(/\/+$/, '')}/`.toLowerCase()
+  return !(at.startsWith(root) || root.startsWith(at))
+}
+
+/**
  * The deny and ask rules of these folders' own settings files, each path rule made absolute where it was written (a session
- * that loads only the user's settings would lose them otherwise; they only narrow what it may do). Nothing is ever dropped:
+ * that loads only the user's settings would lose them otherwise; they only narrow what it may do). A main checkout's path rules
+ * are carried twice for a session in a linked worktree: at the checkout, and at the same paths of the worktree (`also_at`), whose
+ * own copy of an untracked settings.local.json does not exist. Nothing is ever dropped:
  * a file that is there but cannot be read whole as settings (a link, too big, not JSON, the wrong shape, a non-string entry)
  * or a rule outside the grammar this check reads (permissionRuleProblem) would let the session do what the folder's owner
  * forbade, so `refused` names it and the start is refused. A file that is not there, or empty, holds no rules.
  */
 export function folderNarrowingRules(
-  folders: readonly CheckedFolder[],
+  folders: readonly SettingsFolder[],
   absolutize: (rule: string, slashAnchor: string, cwdAnchor: string) => string,
 ): { deny: string[]; ask: string[]; refused: string | null } {
   const deny = new Set<string>()
@@ -330,7 +359,13 @@ export function folderNarrowingRules(
           }
           const why = permissionRuleProblem(r)
           if (why) refuse(file, `${key} rule ${JSON.stringify(plainPath(r.slice(0, 80)))}: ${why}`)
-          else into.add(absolutize(r, f.folder, f.folder))
+          else
+            for (const at of f.also_at === undefined ? [f.folder] : [f.folder, f.also_at]) {
+              const a = absolutize(r, at, at)
+              // a rule that climbs out of the checkout names a place of its own: its copy at the worktree would name some other place
+              if (at !== f.folder && leavesFolder(a, at)) continue
+              into.add(a)
+            }
         }
       }
     }

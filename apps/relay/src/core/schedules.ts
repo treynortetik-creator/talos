@@ -14,7 +14,7 @@ import {
 import { RateLimiter } from '../auth/limits.ts'
 import type { Clock, Logger } from '../services.ts'
 import type { EphemeralRouter } from './ephemeral.ts'
-import type { HubTimers } from './hub-helpers.ts'
+import { errName, type HubTimers } from './hub-helpers.ts'
 import type { Store } from './store.ts'
 
 // A request_id is answerable for 30 s (S4.2), 100 in flight per socket: both kept by the shared router, core/ephemeral.ts
@@ -259,7 +259,14 @@ export class ScheduleRouter {
       }
       const templates = [...this.held]
       this.held.clear()
-      for (const template of templates) this.h.store.rememberSeen(heldKey(template))
+      for (const template of templates) {
+        try {
+          this.h.store.rememberSeen(heldKey(template))
+        } catch (e) {
+          // a full disk: the alert still goes out (a restart may send it once more); a throw in a timer would end the process
+          this.h.log.error({ err: errName(e) }, 'held schedule alert not marked sent')
+        }
+      }
       if (!this.h.anyVisible()) for (const template of templates) this.h.notify({ template })
     }
     this.holdTimer = this.h.timers.later(poll, this.h.holdPollMs ?? HOLD_POLL_MS)

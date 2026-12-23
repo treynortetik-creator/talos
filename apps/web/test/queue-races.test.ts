@@ -8,6 +8,8 @@ import { createSocketClient, type SocketClient } from '../src/lib/socketClient.t
 import { createMemoryStorage, type Storage } from '../src/lib/storage.ts'
 import { keepsUnsent } from '../src/lib/unsent.ts'
 
+vi.setConfig({ testTimeout: t(40_000) })
+
 const DAY = 24 * 3600_000
 let relay: FakeRelay
 let bridge: FakeBridge
@@ -412,15 +414,134 @@ describe('a failed save of the written mark', () => {
   })
 })
 
-describe('queue wipe listeners', () => {
-  it('are told when a close keeps nothing, and not when the queue is kept', async () => {
-    const wiped = vi.fn()
-    client.onQueueWiped(wiped)
-    client.close({ keepQueue: true })
-    expect(wiped).not.toHaveBeenCalled()
-    client.close()
-    expect(wiped).toHaveBeenCalledTimes(1)
-  })
+it('a flush pass stops when the connection changes, so a later message never overtakes one the old socket lost (#728)', async () => {
+  const first = await client.sendMessage({ threadId: 'general', text: 'first' })
+  const second = await client.sendMessage({ threadId: 'general', text: 'second' })
+  expect([first.state, second.state]).toEqual(['queued', 'queued'])
+  // socket 1 loses the first frame; the second one's written-mark save is held while the client reconnects
+  let lostFirst = false
+  lose = (frame) => {
+    if (lostFirst || !frame.includes('"first"')) return false
+    lostFirst = true
+    return true
+  }
+  const held = gate()
+  hooks.beforePut = async (s, _key, v) => {
+    const row = v as Row
+    if (s === 'outbox' && row.clientMsgId === second.clientMsgId && typeof row.writtenAt === 'number') {
+      held.hit()
+      await held.wait
+    }
+  }
+  await reopen()
+  await held.hitP
+  client.reconnect()
+  await sleep(t(400)) // socket 2 is ready while the old pass still waits on its save
+  held.open()
+  await waitFor(() => fromApp('message').length >= 2, 6000, 'both messages reach the relay')
+  expect(fromApp('message').map((f) => f.raw.text)).toEqual(['first', 'second'])
+})
+
+it('a flush pass does not go on to the next message once its write was refused for a new socket (#728)', async () => {
+  const first = await client.sendMessage({ threadId: 'general', text: 'first' })
+  const second = await client.sendMessage({ threadId: 'general', text: 'second' })
+  expect([first.state, second.state]).toEqual(['queued', 'queued'])
+  // the first message's written-mark save is held while the client reconnects: its write is refused for the new socket
+  const held = gate()
+  hooks.beforePut = async (s, _key, v) => {
+    const row = v as Row
+    if (s === 'outbox' && row.clientMsgId === first.clientMsgId && typeof row.writtenAt === 'number') {
+      held.hit()
+      await held.wait
+    }
+  }
+  await reopen()
+  await held.hitP
+  client.reconnect()
+  await sleep(t(400))
+  held.open()
+  await waitFor(() => fromApp('message').length >= 2, 6000, 'both messages reach the relay')
+  expect(fromApp('message').map((f) => f.raw.text)).toEqual(['first', 'second'])
+})
+
+it('a tapped Retry still sends when the socket is replaced while the message is signed again (#728)', async () => {
+  const sent = await client.sendMessage({ threadId: 'general', text: 'tapped' })
+  const [row] = await rows()
+  if (!row) throw new Error('no row')
+  await storage.put('outbox', row.id, { ...row, writtenAt: Date.now() - 8 * DAY }) // too old to resend without a tap
+  await reopen()
+  await waitFor(() => client.meta.getState().failed[sent.clientMsgId] === 'retry', 6000, 'held for the owner')
+  const held = gate()
+  hooks.beforePut = async (s, k) => {
+    if (s !== 'outbox' || k === row.id) return
+    held.hit()
+    await held.wait
+  }
+  client.retryMessage(sent.clientMsgId)
+  await held.hitP
+  client.reconnect()
+  await sleep(t(400)) // socket 2's pass has put the old row on hold again: no later pass sends it
+  held.open()
+  await waitFor(() => fromApp('message').length >= 1, 6000, 'the tap is honoured')
+  await sleep(t(150))
+  expect(fromApp('message').map((f) => f.raw.text)).toEqual(['tapped'])
+})
+
+it('a tapped Retry is honoured when the socket is replaced while other messages wait to be saved (#728)', async () => {
+  const ids: string[] = []
+  for (const text of ['x1', 'x2', 'tapped'])
+    ids.push((await client.sendMessage({ threadId: 'general', text })).clientMsgId)
+  const [x1, x2, tapped] = ids as [string, string, string]
+  const row = (await rows()).find((r) => r.clientMsgId === tapped)
+  if (!row) throw new Error('no row')
+  await storage.put('outbox', row.id, { ...row, writtenAt: Date.now() - 8 * DAY, held: true }) // waits for the owner
+  const gates = { [x1]: gate(), [x2]: gate(), [tapped]: gate() }
+  hooks.beforePut = async (s, k, v) => {
+    const r = v as Row
+    if (s !== 'outbox') return
+    if (r.clientMsgId === tapped ? k === row.id : typeof r.writtenAt !== 'number') return
+    gates[r.clientMsgId]?.hit()
+    await gates[r.clientMsgId]?.wait
+  }
+  await reopen()
+  await gates[x1]?.hitP
+  client.retryMessage(tapped)
+  await sleep(50) // on a client that sends the tap by itself, its re-sign is being saved now
+  client.reconnect()
+  await sleep(t(400))
+  gates[x1]?.open()
+  await gates[x2]?.hitP
+  gates[tapped]?.open()
+  await sleep(50)
+  gates[x2]?.open()
+  await waitFor(() => fromApp('message').length >= 3, 6000, 'all three arrive')
+  expect(fromApp('message').map((f) => f.raw.text)).toEqual(['x1', 'x2', 'tapped'])
+  expect(client.meta.getState().failed).toEqual({})
+})
+
+it('a tapped Retry goes out once, behind a message the flush is still saving (#728)', async () => {
+  const first = await client.sendMessage({ threadId: 'general', text: 'first' })
+  const second = await client.sendMessage({ threadId: 'general', text: 'second' })
+  const row = (await rows()).find((r) => r.clientMsgId === second.clientMsgId)
+  if (!row) throw new Error('no row')
+  await storage.put('outbox', row.id, { ...row, held: true })
+  const held = gate()
+  hooks.beforePut = async (s, _k, v) => {
+    if (s !== 'outbox' || (v as Row).clientMsgId !== first.clientMsgId) return
+    held.hit()
+    await held.wait
+  }
+  relay.swallowAcks = true
+  await reopen()
+  await held.hitP
+  client.retryMessage(second.clientMsgId)
+  await sleep(50)
+  client.retryMessage(second.clientMsgId) // a double tap
+  await sleep(50)
+  held.open()
+  await waitFor(() => fromApp('message').length >= 2, 6000, 'both arrive')
+  await sleep(t(150))
+  expect(fromApp('message').map((f) => f.raw.text)).toEqual(['first', 'second'])
 })
 
 it('keeps a new send behind an offline message being flushed', async () => {

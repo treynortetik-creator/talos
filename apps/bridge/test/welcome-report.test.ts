@@ -10,7 +10,10 @@ test('the paired device receives the local readiness measurements', async () => 
   try {
     const id = newUlid()
     h.app.send(await h.app.sign({ ...mkFrame('readiness.request'), request_id: id }))
-    const f = await h.app.expectFrame('readiness.response', (x) => x.request_id === id, { direction: 'in' })
+    const f = await h.app.expectFrame('readiness.response', (x) => x.request_id === id, {
+      answerTo: id,
+      direction: 'in',
+    })
     expect(ReadinessReport.parse(f.report)).toEqual(f.report)
   } finally {
     await h.stop()

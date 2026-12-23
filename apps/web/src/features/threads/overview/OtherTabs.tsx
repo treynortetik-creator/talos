@@ -2,6 +2,7 @@
 import {
   AGENTS_MD_FEATURE,
   effectiveSessionOpts,
+  nyxOpenUrl,
   parentThread,
   type ThreadT,
   threadSessionMode,
@@ -11,6 +12,7 @@ import { useTalos, useTalosClient } from '../../../lib/client.ts'
 import { useFeature } from '../../../lib/v2Client.ts'
 import { Button, Switch } from '../../../ui/index.ts'
 import { Link } from '../../../ui/link.tsx'
+import { threadFolderPath, useFeaturesKnown, useThreadFilesOn } from '../../files/threadFilesLink.ts'
 import { GroupSection } from '../../schedules/GroupList.tsx'
 import { groupByThread, type OrgGroup, organize, runnerOf } from '../../schedules/logic.ts'
 import { Notice } from '../../schedules/shared.tsx'
@@ -21,6 +23,7 @@ import { useThreadSessionsSupported, useThreadSessionView, useWorkersStatus } fr
 import { TopicField } from '../manage/ThreadFields.tsx'
 import type { ThreadForm } from '../manage/useThreadForm.ts'
 import { useThreadPatch } from '../manage/useThreadPatch.ts'
+import { useAgentName } from '../useThreads.ts'
 import { ActivityList } from './ActivityList.tsx'
 import { Panel } from './Card.tsx'
 import { recentActivity } from './data.ts'
@@ -39,6 +42,7 @@ export function InstructionsTab({
   agentsMd: InstructionsDraft
 }) {
   const am = useTalosClient().agentsMd
+  const agent = useAgentName()
   const on = useFeature(AGENTS_MD_FEATURE) !== 'off'
   const view = useThreadSessionView(thread.id)
   return (
@@ -64,7 +68,7 @@ export function InstructionsTab({
           <p className={note} data-testid="instructions-needs-session">
             {view.offered
               ? 'Instructions (AGENTS.md) need the thread\u2019s own agent. Turn on "Its own agent" in the Settings tab.'
-              : 'The main agent answers this thread, and it has no AGENTS.md of its own.'}
+              : `${agent} answers this thread, and the thread has no AGENTS.md of its own.`}
           </p>
         </Panel>
       )}
@@ -100,12 +104,13 @@ export function SaveRow({ form }: { form: ThreadForm }) {
 export function ToolsTab({ thread }: { thread: ThreadT }) {
   const view = useThreadSessionView(thread.id)
   const config = useTalos((s) => s.config)
+  const agent = useAgentName()
   const { macOnline, busy, apply, err } = useThreadPatch()
   if (!view.dedicated)
     return (
       <Panel title="Tools">
         <p className={note}>
-          Uses the main session's tools.{' '}
+          Uses {agent}'s tools.{' '}
           {view.offered ? 'Give this thread its own agent in the Settings tab to limit which tools it may use. ' : ''}
           <Link to="/settings/advanced?section=session" className="text-accent-text underline">
             Settings › Advanced › Models and tools
@@ -153,6 +158,7 @@ export function ToolsTab({ thread }: { thread: ThreadT }) {
 export function SchedulesTab({ thread }: { thread: ThreadT }) {
   const { jobs, snap, t } = useThreadJobs(thread.id)
   const [notice, setNotice] = useState<string | null>(null)
+  const agent = useAgentName()
   const config = useTalos((s) => s.config)
   const threads = useTalos((s) => s.threads)
   const workers = useWorkersStatus()
@@ -162,6 +168,7 @@ export function SchedulesTab({ thread }: { thread: ThreadT }) {
     const dedicated = config ? threadSessionMode(config, thread.id) === 'dedicated' : false
     const byThread = groupByThread({ ...snap, schedules: [...jobs] }, t.now, {
       threads,
+      agent,
       defaultThread: config?.default_thread ?? 'general',
       runner: (id) =>
         id === null
@@ -169,7 +176,7 @@ export function SchedulesTab({ thread }: { thread: ThreadT }) {
           : runnerOf({ dedicated, supported, worker: workers?.threads.find((w) => w.thread_id === id) }),
     })
     return organize(byThread, { nowMs: t.now, health: snap.health, filters: new Set(), query: '' })
-  }, [snap, jobs, config, threads, workers, supported, t.now, thread.id])
+  }, [snap, jobs, config, threads, agent, workers, supported, t.now, thread.id])
   return (
     <div className="flex flex-col gap-3">
       {groups.length === 0 ? (
@@ -201,9 +208,20 @@ function OpenGroup({
   return <GroupSection g={g} open={open} onOpen={setOpen} when={when} onNotice={onNotice} />
 }
 
+/** Where the agent keeps its memory, inside the agent folder (kit/CLAUDE.md). */
+const MEMORY_DIR = 'memory'
+
 export function MemoryTab({ thread }: { thread: ThreadT }) {
   const { dedicated } = useThreadSessionView(thread.id)
+  const agent = useAgentName()
   const { macOnline, busy, apply, err } = useThreadPatch()
+  const config = useTalos((s) => s.config)
+  // The memory is in the agent folder. A thread with its own agent may work in another folder; the default thread never does.
+  const home = dedicated ? (config?.default_thread ?? 'general') : thread.id
+  const filesOn = useThreadFilesOn()
+  const known = useFeaturesKnown()
+  const nyx = config?.memory?.nyx_url
+  const nyxConnected = Boolean(nyx && nyxOpenUrl(nyx))
   return (
     <Panel title="Memory" className="max-w-2xl">
       {dedicated ? (
@@ -228,11 +246,21 @@ export function MemoryTab({ thread }: { thread: ThreadT }) {
           )}
         </>
       ) : (
-        <p className={note}>The main agent answers this thread using its memory.</p>
+        <p className={note}>{agent} answers this thread using its memory.</p>
       )}
-      <p className="mt-2">
+      {known && !filesOn && (
+        <p className={note} data-testid="memory-needs-mac">
+          Update Talos on your Mac to see the agent's memory files here.
+        </p>
+      )}
+      <p className="mt-2 flex flex-wrap gap-x-4">
+        {(filesOn || !known) && (
+          <Link to={threadFolderPath(home, MEMORY_DIR)} className="text-accent-text underline">
+            Memory
+          </Link>
+        )}
         <Link to="/memory" className="text-accent-text underline">
-          Memory
+          {nyxConnected ? 'Nyx' : 'Connect Nyx'}
         </Link>
       </p>
     </Panel>

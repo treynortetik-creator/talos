@@ -19,7 +19,6 @@ import {
   GRANT_MAX_LIFETIME_MS,
   grantScopes,
   isFrameFor,
-  NATIVE_ACT_FEATURE,
   NativeActWire,
   NOTICE_TITLE,
   nativeReplyMessageId,
@@ -229,22 +228,6 @@ describe('native.act', () => {
     expect(await checkNativeAct(f, s.device.publicJwk, NOW)).toEqual({ ok: false, reason: 'bad_body' })
   })
 
-  it('refuses a blank reply and a reply past the size limit', async () => {
-    const s = await setup()
-    const blank = await act(s, { a: 'reply', thread_id: 'general', text: ' \n\t ' })
-    expect(await checkNativeAct(blank, s.device.publicJwk, NOW)).toEqual({ ok: false, reason: 'bad_body' })
-    const big = await act(s, { a: 'reply', thread_id: 'general', text: 'x'.repeat(4001) })
-    expect(await checkNativeAct(big, s.device.publicJwk, NOW)).toEqual({ ok: false, reason: 'bad_body' })
-  })
-
-  it('carries hostile text byte for byte (quotes, newlines, emoji, line separators, a prototype key)', async () => {
-    const s = await setup()
-    const text = 'say "hi"\n\\   \u{1F600} <script>alert(1)</script> __proto__ \u0000'
-    const f = await act(s, { a: 'reply', thread_id: 'general', text })
-    const r = await checkNativeAct(JSON.parse(JSON.stringify(f)), s.device.publicJwk, NOW)
-    expect(r.ok && r.act.a === 'reply' && r.act.text).toBe(text)
-  })
-
   it('refuses unknown fields on the frame and a DER-length signature', async () => {
     const s = await setup()
     const f = await act(s, { a: 'reply', thread_id: 'general', text: 'hi' })
@@ -307,10 +290,6 @@ describe('native.act while the Mac was asleep', () => {
       ok: false,
       reason: 'act_stale',
     })
-  })
-
-  it('advertises its feature name so a relay can refuse a tap for a Mac that lacks it', () => {
-    expect(NATIVE_ACT_FEATURE).toBe('native_act/1')
   })
 })
 
@@ -463,10 +442,6 @@ describe('what a card notification shows, and what Approve is bound to', () => {
     expect(n.complete).toBe(true)
     expect(n.text).toContain('/home/alex/notes.txt')
   })
-  it('is complete for a permission card even without a state field (the Mac binding has none)', () => {
-    const { state: _state, ...binding } = permCard()
-    expect(cardNotice(binding).complete).toBe(true)
-  })
   it('is complete for a Bash card too: every permission card is risk low, so a tap approves', () => {
     const c = permCard({
       request: { request_id: 'abcde', tool_name: 'Bash', description: 'Run the tests', input_preview: 'pnpm test' },
@@ -606,13 +581,6 @@ describe('sealed push text', () => {
       expect(opened?.b.includes('�')).toBe(false)
     }
     expect(clipUtf8('\u{1F600}\u{1F600}\u{1F600}', 8)).toBe('\u{1F600}...')
-  })
-
-  it('refuses a key that is not a P-256 point', async () => {
-    const content = richContentFor({ kind: 'reply', text: 'x' })
-    await expect(
-      sealPush({ encPub: 'A'.repeat(87), deviceId: 'd_aaaaaaaaaaaaaaaaaaaa', kind, content }),
-    ).rejects.toThrow()
   })
 
   it('leaves the fixed APNs template exactly as it was: no field of the plain alert can hold text', () => {

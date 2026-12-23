@@ -58,6 +58,7 @@ import { isMacAppHome, readSupervisorConfig } from './main-config.ts'
 import { macMainWiring } from './main-mac-wiring.ts'
 import { mainPaneHost } from './main-pane-host.ts'
 import { MainRuntime } from './main-runtime.ts'
+import { MainSignInNeed } from './main-sign-in-need.ts'
 import type { MainStateExtras } from './main-state.ts'
 import { NO_TMUX_LINE } from './no-pane-host.ts'
 import { ownerTeller, viewCommand } from './notices.ts'
@@ -68,7 +69,7 @@ import { closedForSignIn, makeSdkLink, realClock, restartAfterSignIn } from './s
 import { auditInvoked, auditTo, refusedMoved, refusedSecond, refusedSettings } from './second-owner.ts'
 import type { SignInDriver } from './signin.ts'
 import { SignInDesk } from './signin-desk.ts'
-import { signInDriverFor } from './signin-wiring.ts'
+import { mainSignInLook, signInDriverFor } from './signin-wiring.ts'
 import { quitInOrder, startInOrder } from './supervise-order.ts'
 import { checkTakeover, listClaudeAgents, procOf, readBotPid, readBridgePid } from './takeover.ts'
 import { testSocket } from './tmux-commands.ts'
@@ -502,6 +503,23 @@ async function tmuxForSupervisor(
   return { tmux: null, noTmuxLine: NO_TMUX_LINE }
 }
 
+/** Main's sign-in flag (main-sign-in-need.ts), looking with the environment Main runs in. `later`: what is built after Main is. */
+function mainSignInNeed(
+  home: string,
+  audit: (event: string) => void,
+  macLogin: (() => Record<string, string>) | undefined,
+  later: () => { cache: LoginEnvCache; config: { env: Record<string, string>; claudePath: string } | null },
+): MainSignInNeed {
+  const env = () => {
+    const { cache, config } = later()
+    cache.refreshIfDue() // never the blocking read: this runs from the supervisor's one-second tick
+    const base = macLogin?.() ?? cache.current()
+    return base && dropTokenEnv({ ...base, ...config?.env, TALOS_APP_HOME: home })
+  }
+  const claude = (e: Record<string, string>) => resolveOnPath(later().config?.claudePath ?? 'auto', e)
+  return new MainSignInNeed(home, { ...mainSignInLook(env, claude), now: () => performance.now() / 1000, audit })
+}
+
 async function runSupervisor(home: string, userHome: string, io: CliIO): Promise<number> {
   mkdirSync(home, { recursive: true, mode: 0o700 })
   const audit = auditTo(join(home, SUPERVISOR_FILES.log))
@@ -557,6 +575,7 @@ async function runSupervisor(home: string, userHome: string, io: CliIO): Promise
     home,
     {
       authExpired: () => signIn?.expired() ?? null, // the sign-in driver keeps who is waiting (signin.ts)
+      signInNeed: mainSignInNeed(home, audit, macMain?.login, () => ({ cache: loginEnv, config: launchCfg() })),
       host,
       identity: systemIdentity,
       session: MAIN_TMUX_SESSION,
@@ -605,7 +624,7 @@ async function runSupervisor(home: string, userHome: string, io: CliIO): Promise
     },
     undefined,
     undefined, // ask cards: the default (none)
-    macMain ? { paneGone: macMain.paneGone } : undefined,
+    macMain ? { paneGone: macMain.paneGone, appHere: macMain.appHere, otherBridge: macMain.otherBridge } : undefined,
   )
   // Thread sessions (P3d2): the manager runs, publishes workers.json (workers_supported: false until P3d3; true only under the sandbox seam) and adopts what a supervisor before it left running; with no dedicated thread it starts nothing.
   const loginEnv = new LoginEnvCache(
@@ -619,6 +638,9 @@ async function runSupervisor(home: string, userHome: string, io: CliIO): Promise
   const pairedDevices = new DeviceStore(join(home, 'devices.json'))
   // Main's restart on request (agent-request.json) and its answer file (main-restart-check.json): only while this one holds the lock
   const restartActor = restartActorWiring({
+    holdsLock: () => holdsLock(home),
+    firstStartRuns: () => main.firstStartRuns,
+    startRuns: () => main.startRuns,
     home,
     userHome,
     audit,
@@ -631,6 +653,7 @@ async function runSupervisor(home: string, userHome: string, io: CliIO): Promise
     extras: () => mainExtras,
     pinnedKey: (id) => pairedDevices.pinnedKey(id),
     reviveBridge: () => main.reviveBridge(),
+    appTakesMain: () => main.appTakesMain(), // a failed start is not the owner's to look at while the app brings Main back (#2426)
     closeBridge: () => main.closeBridge(), // the owner's restart also replaces a frozen or disconnected bridge (#2181)
   })
   // the owner's switch for thread sessions (supervisor.json `workers`): off, every thread goes to Main and none is started
@@ -710,8 +733,7 @@ async function runSupervisor(home: string, userHome: string, io: CliIO): Promise
       audit('lock_lost')
       io.err('talos-app supervise: another supervisor took over')
     },
-    attachMain: () =>
-      attachWhilePolling(home, main, first.startOnLaunch && !existsSync(stoppedFlag), pollControl, audit),
+    attachMain: () => attachWhilePolling(home, main, first.startOnLaunch, pollControl, restartActor, audit),
     makeLifecycle,
   })
   if (!started) {
@@ -790,7 +812,7 @@ async function runSupervisor(home: string, userHome: string, io: CliIO): Promise
       await signIn?.tick()
       await desk.tick()
       await restartActor.tick()
-      await main.tick()
+      if (!main.startRuns) await main.tick() // it would only queue up behind that start, one more every second
     } catch (e) {
       // nothing in one pass may end supervision: it is logged, and the next pass runs
       audit('tick_failed', { error: String((e as Error)?.message ?? e) })
@@ -834,22 +856,36 @@ export function stopMarkerAfter(home: string, word: string, now: Date = new Date
   if (word !== 'stop' && stopMarkerKind(home) === 'owner') return undefined
   return stopMarkerText(word, now)
 }
+/**
+ * Main's first start, which can hang for minutes (a slow resume, an MCP server that never answers). Meanwhile the owner's Stop and Start
+ * are taken, and so is a restart request (it ends this start and begins another). As in the supervisor's loop, the lock comes first, then
+ * Stop and Start, then the restart, which waits while a Stop is being carried out (never for a Start: that can hang just the same).
+ */
 async function attachWhilePolling(
   home: string,
   main: MainRuntime,
-  allow: boolean,
+  startOnLaunch: boolean,
   poll: () => Promise<boolean>,
+  restarts: { tick: () => Promise<void> },
   audit: (event: string, fields?: Record<string, string>) => void,
 ) {
+  const pass = async () => {
+    if (await poll()) await restarts.tick()
+  }
   const timer = setInterval(() => {
-    if (holdsLock(home)) void poll().catch((e) => audit('tick_failed', { error: String(e) }))
+    if (holdsLock(home)) void pass().catch((e) => audit('tick_failed', { error: String(e) }))
   }, 1_000)
   try {
-    await main.attachOrStart(allow)
+    // a stop that stands holds across restarts and reboots
+    await main.attachOrStart(startOnLaunch && !existsSync(join(home, SUPERVISOR_FILES.stopped)))
   } finally {
     clearInterval(timer)
   }
 }
+/**
+ * Takes the owner's Stop or Start. False while a Stop is being carried out: the rest of the pass waits for it. A Start is begun and not
+ * waited for: it can hang for minutes, and a restart request (or another Stop) is what ends it.
+ */
 function mainControlPoll(
   home: string,
   main: MainRuntime,
@@ -859,7 +895,11 @@ function mainControlPoll(
   let applying = 0
   return async () => {
     const ask = main.status().phase === 'stopping' ? null : claimControl(path, audit)
-    if (ask) {
+    if (ask?.startsWith('start')) {
+      void applyControl(home, ask, main).catch((e) =>
+        audit('tick_failed', { error: String((e as Error)?.message ?? e) }),
+      )
+    } else if (ask) {
       applying++
       try {
         await applyControl(home, ask, main)

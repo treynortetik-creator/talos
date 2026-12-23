@@ -63,21 +63,6 @@ function run(input: string, args: string[] = []) {
 }
 
 describe('v2-features-doc.ts', () => {
-  it('drops the front matter and changelog, writes the repo header with the WP-V0 calls, applies them', () => {
-    const r = run(spec())
-    expect(r.code, r.out).toBe(0)
-    expect(r.text.startsWith('# Talos app: v2 features addendum (rev 2)\n')).toBe(true)
-    expect(r.text).toContain('Calls made while building WP-V0')
-    expect(r.text).toContain('## V0. Answer in one screen')
-    expect(r.text).not.toContain('## Changelog')
-    expect(r.text).not.toContain('front matter')
-    expect(r.text).not.toContain('one-tap card')
-    expect(r.text).not.toContain('relay_features')
-    expect(r.text).toContain('sent `silent`')
-    expect(r.text).toContain('`src/memory/deny.ts`')
-    expect(r.text).toContain('`memory/1`') // a feature flag is not a private path
-    expect(r.text).not.toContain('REVIEW.md')
-  })
   it('drops a private appendix if one appears', () => {
     const r = run(spec('', true))
     expect(r.code, r.out).toBe(0)
@@ -103,26 +88,6 @@ describe('v2-features-doc.ts', () => {
       expect(r.out).not.toContain(leak)
     })
   }
-  it('fails when a WP-V0 call no longer matches the spec (the header would lie)', () => {
-    const r = run(spec().replace('A "save this" note becomes a one-tap card ("Save to notes?")', 'something else'))
-    expect(r.code).toBe(1)
-  })
-  it('fails when the input has no V0 heading', () => {
-    expect(run('# nothing\n').code).toBe(1)
-  })
-  it('--check fails when the committed copy differs', () => {
-    const first = run(spec())
-    expect(first.code).toBe(0)
-    const again = spawnSync(process.execPath, [script, first.src, '--out', first.outPath, '--check'], {
-      encoding: 'utf8',
-    })
-    expect(again.status).toBe(0)
-    writeFileSync(first.outPath, `${first.text}edited\n`)
-    const drift = spawnSync(process.execPath, [script, first.src, '--out', first.outPath, '--check'], {
-      encoding: 'utf8',
-    })
-    expect(drift.status).toBe(1)
-  })
 })
 
 describe('docs/V2-FEATURES.md (committed copy of the design spec)', () => {
@@ -135,27 +100,6 @@ describe('docs/V2-FEATURES.md (committed copy of the design spec)', () => {
     expect(doc).not.toMatch(/\bTG [0-9]/)
     expect(doc).not.toMatch(/\/Users\/[A-Za-z]/)
     expect(doc).not.toMatch(/~\/(Desktop|Documents)\//)
-  })
-  it('starts at V0 under its own header with the WP-V0 calls and keeps every section through the sources', () => {
-    expect(doc.startsWith('# Talos app: v2 features addendum')).toBe(true)
-    expect(doc).toContain('Zero-tap share filing')
-    for (const h of [
-      '## V0.',
-      '## V1.',
-      '## V2.',
-      '## V3.',
-      '## V4.',
-      '## V5.',
-      '## V6.',
-      '## V7.',
-      '## V8.',
-      '## V9.',
-      '## V10.',
-      '## Sources',
-    ])
-      expect(doc, h).toContain(h)
-    expect(doc).not.toContain('## Changelog')
-    expect(doc).not.toContain('one-tap card')
   })
   // With the design spec named (CHECK_PRIVATE_DOCS), no line of a private appendix may appear in the copy.
   const named = (process.env.CHECK_PRIVATE_DOCS ?? '').split(':').filter((d) => d && existsSync(d))

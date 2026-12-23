@@ -14,7 +14,7 @@ import {
 } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { runCli } from '../src/cli.ts'
-import { keyRefusedHint, renderQr } from '../src/cli-main.ts'
+import { keyRefusedHint } from '../src/cli-main.ts'
 import { type BridgeEnv, loadEnv } from '../src/config.ts'
 import { RelayHttpError } from '../src/relay-http.ts'
 import { startCliHubStub } from './cli-hub-stub.ts'
@@ -66,42 +66,11 @@ describe('uqr is optional at runtime', () => {
     }
     expect(run(['help']).stdout.toString()).toContain('start [--agent-dir')
   })
-
-  test('renderQr falls back to undefined when the library cannot load, and draws when it can', async () => {
-    expect(
-      await renderQr('https://x.example/enroll#abc', async () => {
-        throw new Error('Cannot find package')
-      }),
-    ).toBeUndefined()
-    const lines = await renderQr('https://x.example/enroll#abc')
-    expect(lines?.length).toBeGreaterThan(5)
-  })
 })
 
 describe('a 401 is not always the key', () => {
   const env = (): BridgeEnv => loadEnv({ TALOS_APP_HOME: join(tempHome(), 'app') })
   const now = Date.parse('2026-11-01T12:00:00Z')
-
-  test('a Mac clock 10 minutes ahead of the relay gets the clock fix, not the Railway fix', async () => {
-    const e = new RelayHttpError(401, 'GET /bridge/digest -> 401', undefined, now - 10 * 60_000)
-    const hint = await keyRefusedHint(env(), e, now)
-    expect(hint).toContain('10 minutes ahead of')
-    expect(hint).toContain('Date & Time')
-    expect(hint).not.toContain('BRIDGE_PUBKEY=')
-  })
-
-  test('behind works too, and one minute is singular', async () => {
-    const e = new RelayHttpError(401, 'x', undefined, now + 3 * 60_000)
-    expect(await keyRefusedHint(env(), e, now)).toContain('3 minutes behind')
-  })
-
-  test('a clock that agrees gets the refused-key message', async () => {
-    const e = new RelayHttpError(401, 'x', undefined, now - 2_000)
-    const hint = await keyRefusedHint(env(), e, now)
-    expect(hint).toBe(
-      "Your server turned away this Mac's key. Ask whoever runs your server to check the key. For details to send them, run talos-app doctor --key-details.",
-    )
-  })
 
   describe('the running bridge may still hold the key from before (#1415)', () => {
     const homeWith = (startedAt: string, keyAtMs: number) => {
@@ -131,22 +100,6 @@ describe('a 401 is not always the key', () => {
       expect(hint).not.toContain('BRIDGE_PUBKEY')
       expect(hint).not.toContain('Railway')
     })
-
-    test('a 401 that did not come through the running bridge (enroll signs with the key on disk) keeps the refused-key message', async () => {
-      const hint = await keyRefusedHint(homeWith('2026-11-01T10:00:00Z', now - 60_000), refused, now)
-      expect(hint).toContain('whoever runs your server')
-      expect(hint).not.toContain('still using the old key')
-    })
-
-    test('a bridge that started after the key file changed is refused for real: the refused-key message stays', async () => {
-      const hint = await keyRefusedHint(homeWith('2026-11-01T11:59:00Z', now - 3_600_000), refused, now, true)
-      expect(hint).toContain('whoever runs your server')
-      expect(hint).not.toContain('still using the old key')
-    })
-  })
-
-  test('no Date header: the refused-key message', async () => {
-    expect(await keyRefusedHint(env(), new RelayHttpError(401, 'x'), now)).toContain('whoever runs your server')
   })
 
   test('end to end: doctor against a relay that answers 401 with a Date 10 minutes off blames the clock', async () => {

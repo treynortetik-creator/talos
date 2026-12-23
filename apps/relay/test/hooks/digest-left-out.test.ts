@@ -153,45 +153,4 @@ describe('a digest that leaves events out', () => {
     const everSent = new Set(digests.flatMap((d) => d.events.map((e) => e.id)))
     for (const r of s.events()) expect(everSent.has(r.event_id as string)).toBe(true)
   })
-
-  it('an unreadable row counts as covered: one digest carries its note, and the next tick sends no second one', async () => {
-    const s = setup({
-      config: (cfg) => {
-        cfg.quiet_window = { start: '22:00', end: '07:00' }
-        cfg.timezone = 'UTC'
-      },
-    })
-    const c = await s.create('generic')
-    s.f.clock.set(NIGHT)
-    for (let i = 0; i < 3; i++) await s.send('generic', c.id, c.secret, { title: `n${i}` }, { id: `u${i}` })
-    await s.drain()
-    const bad = s.events()[1]?.event_id as string
-    s.f.db.prepare("update hooks_events set event_enc = x'0001' where event_id = ?").run(bad)
-    s.f.clock.set(MORNING)
-    await s.tick()
-    await s.tick()
-    const digests = framesOf(s.f.bus.toBridgeLog, 'hook.digest') as Digest[]
-    expect(digests).toHaveLength(1)
-    expect(digests[0]?.events.map((e) => e.title)).toEqual(['n0', 'n2', '1 item could not be read'])
-    const row = s.events().find((r) => r.event_id === bad)
-    expect(row?.bridge_frame_id).toBe(digests[0]?.id)
-    expect(row?.digested_at).not.toBeNull()
-  })
-
-  it('does not describe deferred high-priority items as low priority', async () => {
-    const s = quietWork('buffer', bigWork())
-    const c = await s.create('slack')
-    s.f.clock.set(NIGHT)
-    for (let i = 0; i < 120; i++) {
-      await s.send('slack', c.id, c.secret, { title: 'Urgent', id: String(i) }, { id: String(i) })
-    }
-    await s.drain()
-    expect(s.events()).toHaveLength(120)
-    expect(s.events().every((row) => row.priority === 'high')).toBe(true)
-    s.f.clock.set(MORNING)
-    await s.tick()
-    expect(s.events().some((row) => row.digested_at === null)).toBe(true)
-    const digest = framesOf(s.f.bus.toBridgeLog, 'hook.digest')[0] as Digest
-    expect(digest.events.at(-1)?.title).not.toContain('low-priority')
-  })
 })

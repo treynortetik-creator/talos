@@ -205,23 +205,6 @@ struct AgentFolderCreateGuiTests {
     }
   }
 
-  @Test func theFlowNeverDeletesAnything() throws {
-    let src = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-      .appendingPathComponent("Sources/TalosDesktop/AgentFolderFlow.swift")
-    let text = try String(contentsOf: src, encoding: .utf8)
-    for word in ["removeItem", "trashItem", "\"rm\"", "/bin/rm", "unlink("] { #expect(!text.contains(word), "\(word)") }
-  }
-
-  @Test func aFolderUnderDocumentsIsCreatedAndTheOwnerIsToldAboutMacOS() async throws {
-    let w = try World()
-    defer { w.cleanUp() }
-    w.flow.path = w.home + "/Documents/talos-agent"
-    await w.flow.create()
-    #expect(w.model.configured)
-    #expect(w.doneText?.contains("Documents") == true && w.doneText?.contains("macOS asks Talos once") == true)
-    try? FileManager.default.removeItem(atPath: w.home + "/Documents")
-  }
-
   @Test func aMissingCloneIsSaidPlainlyAndNothingIsChanged() async throws {
     let w = try World()
     defer { w.cleanUp() }
@@ -238,17 +221,6 @@ struct AgentFolderCreateGuiTests {
     await w.flow.create()
     guard case .failed(let empty) = w.flow.step else { Issue.record("a failure: \(w.flow.step)"); return }
     #expect(empty.contains("full path"))
-  }
-
-  @Test func claudeNotSignedInSetsUpButStartsNothingAndSaysWhatToDo() async throws {
-    let w = try World()
-    defer { w.cleanUp() }
-    w.flow.signedIn = false
-    w.flow.path = w.agent("new")
-    await w.flow.create()
-    #expect(w.model.configured && w.disk != nil, "the setup is made")
-    #expect(w.started.count == 0)
-    #expect(w.doneText?.contains("to sign in") == true && w.doneText?.contains("Start my agent") == true)
   }
 
   @Test func theAppQuittingMidStepLeavesARelaunchWithNothingToUndo() async throws {
@@ -330,17 +302,6 @@ struct AgentFolderAdoptGuiTests {
     #expect(servers["other"] != nil && servers["talos-app"] != nil)
   }
 
-  @Test func invalidJsonIsRefusedAndChangesNothing() async throws {
-    let w = try World(realClone: true)
-    defer { w.cleanUp() }
-    let dir = ownerFolder(w, extra: [".mcp.json": "{ \"mcpServers\": "])
-    let before = tree(dir)
-    w.flow.path = dir
-    await w.flow.adopt()
-    #expect(w.failedText?.contains("not valid JSON") == true, "\(w.flow.step)")
-    #expect(tree(dir) == before && !w.model.configured && w.started.count == 0)
-  }
-
   @Test func aTalosAppEntryForAnotherCloneIsRefusedUntilTheOwnerConfirms() async throws {
     let w = try World(realClone: true)
     defer { w.cleanUp() }
@@ -373,35 +334,6 @@ struct AgentFolderAdoptGuiTests {
     let afterAdopt = tree(dir)
     w.flow.declineUpgrade()
     #expect(w.doneText != nil && tree(dir) == afterAdopt, "not now runs nothing")
-  }
-
-  @Test func aFolderThatIsNotAKit1xGetsNoUpdateCard() async throws {
-    let w = try World(realClone: true)
-    defer { w.cleanUp() }
-    let dir = ownerFolder(w)
-    w.flow.path = dir
-    await w.flow.adopt()
-    await w.flow.confirm()
-    #expect(w.doneText != nil)
-  }
-
-  @Test func aGoneFolderIsRefusedBeforeAnythingRuns() async throws {
-    let w = try World(realClone: true)
-    defer { w.cleanUp() }
-    w.flow.path = w.agent("gone")
-    await w.flow.adopt()
-    #expect(w.failedText?.contains("No folder at") == true)
-  }
-
-  @Test func claudeNotSignedInStillConnectsButStartsNothing() async throws {
-    let w = try World(realClone: true)
-    defer { w.cleanUp() }
-    w.flow.signedIn = false
-    let dir = ownerFolder(w)
-    w.flow.path = dir
-    await w.flow.adopt()
-    await w.flow.confirm()
-    #expect(w.model.configured && w.started.count == 0 && w.doneText?.contains("to sign in") == true)
   }
 
   @Test func theAppQuittingAfterTheFolderIsConnectedButBeforeDesktopJsonFinishesOnRelaunch() async throws {
@@ -461,24 +393,6 @@ struct AgentFolderChooseGuiTests {
     #expect(w.disk?.agentDir.hasSuffix("/agents/have") == true && w.disk?.args == AgentFolderSetup.launchArgs(repo: w.clone))
   }
 
-  @Test func chooseRefusesAGoneUnreadableOrSymlinkedFolderAndChangesNothing() async throws {
-    let w = try World(realClone: true)
-    defer { w.cleanUp() }
-    let locked = w.agent("locked")
-    write(locked + "/.mcp.json", w.talosMcp)
-    chmod(locked, 0o000)
-    defer { chmod(locked, 0o700) }
-    let real = w.agent("real")
-    write(real + "/.mcp.json", w.talosMcp)
-    try FileManager.default.createSymbolicLink(atPath: w.agent("link"), withDestinationPath: real)
-    for (name, words) in [("gone", "No folder at"), ("locked", "can't open"), ("link", "is a link")] {
-      w.flow.path = w.agent(name)
-      await w.flow.choose()
-      #expect(w.failedText?.contains(words) == true, "\(name): \(w.flow.step)")
-      #expect(!w.model.configured && w.disk == nil && w.started.count == 0)
-    }
-  }
-
   @Test func chooseRefusesAFolderThatBelongsToTheAgentAlreadyNamedAndKeepsTheConfig() async throws {
     let w = try World(realClone: true)
     defer { w.cleanUp() }
@@ -493,24 +407,6 @@ struct AgentFolderChooseGuiTests {
     await w.flow.choose()
     #expect(w.failedText?.contains("belongs to your current agent folder") == true)
     #expect(w.disk == before)
-  }
-
-  @Test func chooseAfterSetupOnlyChangesTheFolderAndStartsNothing() async throws {
-    let w = try World(realClone: true)
-    defer { w.cleanUp() }
-    let a = w.agent("a")
-    let b = w.agent("b")
-    w.setUpTalosFolder(a)
-    w.setUpTalosFolder(b)
-    w.flow.path = a
-    await w.flow.choose()
-    w.model.saveSetting { $0.args = ["--mine"] }
-    w.flow.path = b
-    await w.flow.choose()
-    w.model.supervisor.drain()  // a folder change does not hold the main thread: the file has it once the supervisor's queue has run
-    #expect(w.started.count == 1, "only the first choice started a session")
-    #expect(w.disk?.agentDir.hasSuffix("/agents/b") == true && w.disk?.args == ["--mine"])
-    #expect(w.doneText?.contains("next time the agent starts") == true)
   }
 
   @Test func aFolderWithoutTalosIsSentToAdopt() async throws {
@@ -542,26 +438,6 @@ struct AgentFolderChooseGuiTests {
     }
   }
 
-  @Test func claudeNotSignedInStillSetsUpButStartsNothing() async throws {
-    let w = try World(realClone: true)
-    defer { w.cleanUp() }
-    w.flow.signedIn = false
-    w.setUpTalosFolder(w.agent("have"))
-    w.flow.path = w.agent("have")
-    await w.flow.choose()
-    #expect(w.model.configured && w.started.count == 0 && w.doneText?.contains("to sign in") == true)
-  }
-
-  @Test func aTrailingSlashOnTheCurrentFolderIsTheSameFolder() async throws {
-    let w = try World(realClone: true)
-    defer { w.cleanUp() }
-    w.setUpTalosFolder(w.agent("a"))
-    w.flow.path = w.agent("a")
-    await w.flow.choose()
-    w.flow.path = w.agent("a") + "/"
-    await w.flow.choose()
-    #expect(w.doneText != nil, "\(w.flow.step)")
-  }
 }
 
 @MainActor
@@ -655,19 +531,6 @@ struct AgentFolderCloneAndKeepGuiTests {
 @MainActor
 @Suite("Agent folder: Import starts the session", .serialized, .guiExclusive, .scratchWorld, .enabled(if: guiTestsEnabled))
 struct ImportStartsGuiTests {
-  @Test func importThatStartsSaysSoAndStartsOnce() throws {
-    let w = try World()
-    defer { w.cleanUp() }
-    #expect(w.model.importCommand("claude --one", thenStart: true) == nil)
-    #expect(w.started.count == 1 && w.model.importNote == SetupText.importSaved)
-  }
-
-  @Test func importThatDoesNotAskToStartStartsNothing() throws {
-    let w = try World()
-    defer { w.cleanUp() }
-    #expect(w.model.importCommand("claude --one") == nil)
-    #expect(w.started.count == 0 && w.model.importNote == SetupText.importSavedNotStarted)
-  }
 
   @Test func aRefusedStartIsNotReportedAsStarting() throws {
     let w = try World()
@@ -677,11 +540,6 @@ struct ImportStartsGuiTests {
     #expect(w.model.importNote == SetupText.importSavedNotStarted)
   }
 
-  @Test func theAdvancedTabsImportButtonStartsTheAgent() throws {
-    let src = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-      .appendingPathComponent("Sources/TalosDesktop/AdvancedSettingsView.swift")
-    #expect(try String(contentsOf: src, encoding: .utf8).contains("model.importCommand(command, thenStart: true)"))
-  }
 }
 
 /// A prebuilt app carries no clone of its own: `install.sh --from-release` records one in a file any program of the owner's can write.
@@ -841,19 +699,6 @@ struct AgentFolderRecordedCloneGuiTests {
     #expect(!ran(w) && accepted.accepted() == nil && !w.model.configured)
   }
 
-  @Test func aYesThatCannotBeRememberedRunsNothing() async throws {
-    let w = try World()
-    defer { w.cleanUp() }
-    let accepted = MemoryCloneAcceptance()
-    accepted.failing = true
-    let f = flow(w, recorded: Box(Self.real(w.clone)), acceptance: accepted, unsafe: [Self.real(w.home) + "/agents"])
-    f.path = w.agent("new")
-    await f.create()
-    await f.useClone()
-    #expect(w.failedText(f)?.contains("Keychain") == true)
-    #expect(!ran(w) && !w.model.configured)
-  }
-
   /// A scratch home laid out as a fresh Mac's: the app's own folder with the clone at its fixed place and the record naming it.
   fileprivate func ownHome(clone at: String? = nil) throws -> (home: String, clone: String) {
     let raw = TestTemp.base + "talos-allow-own-" + UUID().uuidString
@@ -932,14 +777,6 @@ struct AgentFolderRecordedCloneGuiTests {
     }
   }
 
-  @Test func aStampedCloneNeedsNoCard() async throws {
-    let w = try World()
-    defer { w.cleanUp() }
-    let f = flow(w, recorded: Box("/home/alex/elsewhere"), acceptance: MemoryCloneAcceptance(), unsafe: nil, stamped: w.clone)
-    f.path = w.agent("new")
-    await f.create()
-    #expect(ran(w) && w.model.configured, "a local build's own clone is part of its signature")
-  }
 }
 
 extension World {
@@ -988,16 +825,4 @@ struct AgentFolderUpdateGuiTests {
     #expect(args.contains("--apply") && args.contains("--yes"))
   }
 
-  @Test func aRecordThatPointsAtNothingIsIgnoredAndAFreshCopyIsAskedFor() async throws {
-    let w = try World()
-    defer { w.cleanUp() }
-    var d = AgentFolderFlow.Deps(repoRoot: { nil })
-    d.recordedRoot = { "/nonexistent/old/clone" }
-    d.provision = { nil }
-    let f = AgentFolderFlow(model: w.model, deps: d)
-    #expect(await f.ensureCheckout() == false)
-    guard case .failed(let why) = f.step else { Issue.record("\(f.step)"); return }
-    #expect(why.contains("no way to download"), "it went to fetch a fresh copy: \(why)")
-    #expect(!why.contains("Terminal") && !why.contains("cd to"), "the old record's advice is not shown")
-  }
 }

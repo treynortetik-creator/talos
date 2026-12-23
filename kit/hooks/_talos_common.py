@@ -319,27 +319,30 @@ def prefix_u16(s, n):
 CUT_MIN = 200          # a cut shorter than this is not worth showing: the block is left out instead
 
 
+def cut_end(text, room):
+    """`text` cut to `room` UTF-16 units with a '(cut here: N more characters)' line, or '' when less than CUT_MIN of it would survive."""
+    more = lambda n: "\n(cut here: %d more characters)" % n
+    take = room - u16(more(len(text)))
+    cut = prefix_u16(text, take)
+    return cut + more(len(text) - len(cut)) if take >= CUT_MIN else ""
+
+
 def fit_blocks(blocks, room):
-    """[(rank, text)] -> [text] that, joined with a blank line, is at most `room` UTF-16 units. The most important blocks (lowest rank first)
-    get the room first. A block that does not fit is cut with a '(cut here: N more characters)' line when at least CUT_MIN of it survives,
-    else left out; anything left out is named in one last line (at most 8 names of 30 characters, then "and N more"), and the room that
-    line needs is held back from its real length. Display order is kept."""
+    """[(rank, text)] or [(rank, text, shorten)] -> [text] that, joined with a blank line, is at most `room` UTF-16 units. The most
+    important blocks (lowest rank first) get the room first. A block that does not fit is shortened by its own shorten(room), or else by
+    cut_end; when that gives '' it is left out. What is left out is named in one last line (at most 8 names of 30 characters, then "and N
+    more"), and the room that line needs is held back from its real length. Display order is kept."""
     def run(left):
         keep, dropped = {}, []
         for i in sorted(range(len(blocks)), key=lambda i: (blocks[i][0], i)):
-            text = blocks[i][1]
-            if u16(text) + 2 <= left:
+            text, own = blocks[i][1], blocks[i][2:]
+            if u16(text) + 2 > left:
+                text = own[0](left - 2) if own else cut_end(text, left - 2)
+            if text:
                 keep[i] = text
                 left -= u16(text) + 2
-                continue
-            more = lambda n: "\n(cut here: %d more characters)" % n
-            take = left - 2 - u16(more(len(text)))
-            if take >= CUT_MIN:
-                cut = prefix_u16(text, take)
-                keep[i] = cut + more(len(text) - len(cut))
-                left = 0
             else:
-                dropped.append(text.split("\n", 1)[0].strip("- ").split(" (")[0])
+                dropped.append(blocks[i][1].split("\n", 1)[0].strip("- ").split(" (")[0])
         return keep, dropped
 
     def named(dropped):
@@ -354,10 +357,7 @@ def fit_blocks(blocks, room):
             break
         reserve = need
         keep, dropped = run(room - reserve)
-    out = [keep[i] for i in range(len(blocks)) if i in keep]
-    if dropped:
-        out.append(named(dropped))
-    return out
+    return [keep[i] for i in range(len(blocks)) if i in keep] + ([named(dropped)] if dropped else [])
 
 
 # --------------------------------------------------------------------------- containment
@@ -438,10 +438,10 @@ def state_dir():
     return os.path.join(base, "talos", slug())
 
 
-def drop_thread_sent(tid):
-    """Forget a thread session's list of notes already pointed at (reflex-sessions/thread-<id>.json in the state folder): they may be shown again."""
-    if isinstance(tid, str) and re.fullmatch(r"[a-z][a-z0-9_]{0,31}", tid):
-        drop(os.path.join(state_dir(), "reflex-sessions", "thread-" + tid + ".json"))
+def thread_lane(tid):
+    """A thread session's key for its own records: its id, never Main's key `main` (session-lane.ts has the same rule). None for a bad id."""
+    ok = isinstance(tid, str) and re.fullmatch(r"[a-z][a-z0-9_]{0,31}", tid)
+    return ("main~thread" if tid == "main" else tid) if ok else None
 
 
 def chronos_switch_dir():

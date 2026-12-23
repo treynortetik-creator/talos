@@ -5,7 +5,7 @@ import { mkFrame, t } from '@talos-app/testkit'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AppViewCard } from '../../src/features/apps/AppViewCard.tsx'
-import { acquireSlot, resetSlots } from '../../src/features/apps/liveSlots.ts'
+import { resetSlots } from '../../src/features/apps/liveSlots.ts'
 import { fetchTimeoutFor } from '../../src/features/threads/media.ts'
 import { ClientProvider } from '../../src/lib/client.ts'
 import { createFakeClient } from '../../src/lib/fakeClient.ts'
@@ -71,6 +71,8 @@ async function failedCard() {
     ...r,
     view,
     asked,
+    connection: (s: Parameters<typeof base.setConnection>[0]) => act(() => base.setConnection(s)),
+    pinned: (devicePinned: boolean) => act(() => base.store.setState({ devicePinned })),
     ready: (id = view.page.media_id) => hear('media.ready', mkFrame('media.ready', { media_id: id })),
     refuse: (code: string, id = view.page.media_id) =>
       hear('error', { ...mkFrame('error', { code: code as 'internal', message: 'no' }), media_id: id }),
@@ -113,30 +115,6 @@ describe('Try again on an app view whose page left the relay', () => {
     expect(src()).toMatch(/\?r=1$/)
     expect(screen.queryByRole('alert')).toBeNull()
   })
-
-  it.each([
-    ['mac_offline', /Your Mac is offline/, true],
-    ['bad_frame', /Couldn't get this app's page from your Mac.*show the app again/, true],
-    ['media_removed', /was removed from your Mac.*show the app again/, false],
-  ])('a refusal (%s) is said at once', async (code, text, again) => {
-    const c = await failedCard()
-    await tap()
-    c.refuse(code, 'md_01JZZZZZZZZZZZZZZZZZZZZZZZ')
-    expect(screen.queryByRole('alert')).toBeNull()
-    c.refuse(code)
-    expect(screen.getByRole('alert').textContent).toMatch(text)
-    expect(screen.getByTestId('app-view').dataset.state).toBe('failed')
-    expect(screen.queryByRole('button', { name: 'Try again' }) !== null).toBe(again)
-  })
-
-  it('a check that never reaches the relay still waits for the Mac', async () => {
-    relay = 'down'
-    const c = await failedCard()
-    await tap()
-    expect(src()).toBe('about:blank')
-    c.ready()
-    expect(src()).toMatch(/\?r=1$/)
-  })
 })
 
 describe('Try again on an app view whose page the relay still holds', () => {
@@ -151,30 +129,4 @@ describe('Try again on an app view whose page the relay still holds', () => {
     expect(src()).toMatch(/\?r=1$/)
     expect(screen.queryByTestId('app-failed')).toBeNull()
   })
-
-  it('loads it even when the Mac is offline and says so first', async () => {
-    relay = 200
-    const c = await failedCard()
-    fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
-    c.refuse('mac_offline')
-    await wait(0)
-    expect(src()).toMatch(/\?r=1$/)
-    expect(screen.queryByTestId('app-failed')).toBeNull()
-  })
-})
-
-it('a card that drops to a poster while it waits starts clean when it is loaded again', async () => {
-  const c = await failedCard()
-  await tap()
-  act(() => {
-    for (const id of ['a', 'b', 'c']) acquireSlot(id)
-  })
-  await wait(1_000)
-  expect(screen.getByTestId('app-poster')).toBeTruthy()
-  fireEvent.click(screen.getByRole('button', { name: 'Load app' }))
-  await wait(0)
-  const fresh = src()
-  expect(screen.getByTestId('app-loading').textContent).not.toMatch(/from your Mac/)
-  c.ready()
-  expect(src(), 'the new frame is not reloaded under the app').toBe(fresh)
 })

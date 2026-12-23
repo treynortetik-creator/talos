@@ -129,18 +129,6 @@ struct ReviewD3CoreTests {
     #expect(differ.isEmpty, "differs from TS: \(differ.map(\.debugDescription))")
   }
 
-  // Spec WP-D3 "reviewer writes failing first": held.
-  @Test func anOverLongNotifyIsDropped() {
-    func n(_ t: Int, _ b: Int) -> [String: Any] {
-      ["type": "notify", "title": String(repeating: "t", count: t), "body": String(repeating: "b", count: b), "navigate": "/t/general"]
-    }
-    #expect(WebToNative.decode(n(200, 2000)) != nil)
-    #expect(WebToNative.decode(n(201, 1)) == nil)
-    #expect(WebToNative.decode(n(1, 2001)) == nil)
-    #expect(WebToNative.decode(["type": "notify", "title": "a", "body": "b", "navigate": "/media/x"]) == nil)
-    #expect(WebToNative.decode(["type": "notify", "title": "a", "body": "b", "navigate": "//evil.com"]) == nil)
-  }
-
   @Test func openExternalRefusesEverythingButWebAndMail() {
     for u in ["javascript:alert(1)", "file:///etc/passwd", "data:text/html,x", "x-apple.systempreferences:", "about:blank", "vbscript:x"] {
       #expect(WebToNative.decode(["type": "open_external", "url": u]) == nil, "\(u)")

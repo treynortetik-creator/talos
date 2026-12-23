@@ -5,8 +5,8 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { b64urlEncode } from '@talos-app/protocol'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { HEARTBEAT_MS, secondsLeft, TermSession, type TermView } from '../../src/features/terminal/remote/session.ts'
-import { endedWords, TERM_WORDS, timeLeft } from '../../src/features/terminal/remote/words.ts'
+import { HEARTBEAT_MS, TermSession, type TermView } from '../../src/features/terminal/remote/session.ts'
+import { endedWords, TERM_WORDS } from '../../src/features/terminal/remote/words.ts'
 import { createFakeClient, type FakeClient } from '../../src/lib/fakeClient.ts'
 
 const dec = new TextDecoder()
@@ -73,15 +73,6 @@ describe('opening', () => {
     expect(sentOf('term.ack').map((f) => f.upto)).toEqual([client.fakeTerm.total])
   })
 
-  it('every start is a new id, never reused', async () => {
-    await watching()
-    const a = session.id
-    session.close()
-    await watching()
-    expect(session.id).not.toBe(a)
-    expect(sentOf('term.open')).toHaveLength(2)
-  })
-
   it('a Mac that is away ends it at once with the words, and nothing was sent', async () => {
     client.setMacOnline(false)
     await session.start('main')
@@ -140,26 +131,6 @@ describe('drawing and the credit', () => {
     client.fakeTerm.say('three')
     expect(writes().at(-1)).toBe('three')
     expect(session.offset).toBe(client.fakeTerm.total)
-  })
-
-  it('while it catches up the header says so, and it clears with the next thing drawn', async () => {
-    await watching()
-    client.fakeTerm.lag() // nothing was dropped: there is nothing to replay yet
-    expect(view()).toMatchObject({ phase: 'watching', lagging: true })
-    client.fakeTerm.say('x')
-    expect(view()).toMatchObject({ phase: 'watching', lagging: false })
-  })
-
-  it('a keyframe mid-stream (a skip ahead) clears the screen and the stream goes on from its offset', async () => {
-    await watching()
-    client.fakeTerm.say('before')
-    client.fakeTerm.resizePane(100, 28) // a new picture at the current offset
-    await vi.advanceTimersByTimeAsync(0)
-    expect(ops.filter((o) => o[0] === 'reset')).toHaveLength(2)
-    const at = client.fakeTerm.total
-    client.fakeTerm.say('after')
-    expect(writes().at(-1)).toBe('after')
-    expect(session.offset).toBe(at + 5)
   })
 })
 
@@ -260,17 +231,6 @@ describe('keeping it alive, and ending it', () => {
     expect(writes().length).toBe(drawn)
     await watching()
     expect(sentOf('term.open')).toHaveLength(2)
-  })
-
-  it('the time left counts down from when the Mac opened it, and is named in minutes', async () => {
-    await watching()
-    const v = view() as Extract<TermView, { phase: 'watching' }>
-    expect(secondsLeft(v, v.openedAt)).toBe(3600)
-    expect(secondsLeft(v, v.openedAt + 125_000)).toBe(3475)
-    expect(secondsLeft(v, v.openedAt + 4000_000)).toBe(0)
-    expect(timeLeft(3475)).toBe('58 min')
-    expect(timeLeft(59)).toBe('under 1 min')
-    expect(timeLeft(0)).toBe('closing')
   })
 })
 

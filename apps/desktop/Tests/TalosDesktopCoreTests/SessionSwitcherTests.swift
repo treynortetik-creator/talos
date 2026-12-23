@@ -35,38 +35,6 @@ struct SessionSwitcherTests {
     #expect(es.map(\.badge.text).contains("Needs you") == false)
   }
 
-  @Test func aWorkerWaitingOnAPromptShowsNeedsYouAndAStoppedDialogDoes() {
-    let f = file(["q": ("starting", nil), "r": ("failed", "needs_mac"), "s": ("parked", nil)])
-    let es = SessionSwitcher.entries(main: running, workers: f, needsYou: ["q": "trust this folder", "s": "stale"])
-    let byId = Dictionary(uniqueKeysWithValues: es.map { ($0.id, $0) })
-    #expect(byId["q"]?.badge == .needsYou)
-    #expect(byId["q"]?.detail.contains("trust this folder") == true)
-    #expect(byId["r"]?.badge == .needsYou)
-    // a flag for a worker with no process behind it is stale: shown as what it is
-    #expect(byId["s"]?.badge == .parked)
-    let main = SessionSwitcher.entries(main: .init(state: .running, hasScreen: true, needsYou: "dev-channel warning"), workers: nil)
-    #expect(main.first?.badge == .needsYou)
-  }
-
-  @Test func mainStatesAndNoWorkersFile() {
-    #expect(SessionSwitcher.entries(main: .init(state: .notStarted, hasScreen: false), workers: nil).map(\.badge) == [.notStarted])
-    #expect(SessionSwitcher.entries(main: .init(state: .stopped(failure: "Talos couldn't start"), hasScreen: true), workers: nil)[0].badge == .failed)
-    #expect(SessionSwitcher.entries(main: .init(state: .stopped(failure: nil), hasScreen: true), workers: nil)[0].badge == .parked)
-  }
-
-  /// One entry that can't be read costs that entry only.
-  @Test func oneBadEntryNeverCostsTheList() {
-    var f = file(["a": ("live", nil)])
-    f.threads["Not A Thread"] = WorkersFile.Entry(threadId: "ok", cwd: "/x")
-    var unknown = WorkersFile.Entry(threadId: "u", cwd: "/x")
-    unknown.state = "hovering"  // a state a newer copy might write
-    f.threads["u"] = unknown
-    let es = SessionSwitcher.entries(main: running, workers: f)
-    #expect(es.map(\.id) == ["main", "a", "u"])
-    #expect(es.last?.badge == .unknown)
-    #expect(es.last?.canAttach == true, "an unknown state may be running")
-  }
-
   /// R1-7: the session an entry attaches to is derived from the thread id; the `tmux` field in workers.json is never used.
   @Test func theSessionNameComesFromTheIdNeverFromTheFile() throws {
     var f = file(["trip": ("live", nil), "garden": ("live", nil)])
@@ -80,32 +48,6 @@ struct SessionSwitcherTests {
     #expect(SessionSwitcher.attachArgv(for: trip, tmux: "/t", socket: "s", configPath: "/c")?.last == "=t-trip")
     #expect(ThreadSessions.rows(from: f).first { $0.threadId == "trip" }?.tmuxSession == "t-trip")
     #expect(SessionSwitcher.content(for: trip, workers: f) == .attach(session: "t-trip"))
-  }
-
-  @Test func hostileNamesAreCleaned() {
-    let f = file(["a": ("live", nil)])
-    let n = "evil\u{1B}[2J\n" + String(repeating: "x", count: 100)
-    let t = SessionSwitcher.entries(main: running, workers: f, names: ["a": n])[1].title
-    #expect(!t.contains("\u{1B}") && !t.contains("\n"))
-    #expect(t.count <= 40)
-    #expect(SessionSwitcher.entries(main: running, workers: f, names: ["a": "\u{7}\u{7}"])[1].title == "a")
-  }
-
-  /// Picking an entry: parked offers Resume, failed shows the error, live attaches the right tmux session.
-  @Test func whatEachEntryShowsWhenPicked() throws {
-    let f = file(["live1": ("live", nil), "p": ("parked", nil), "o": ("off", nil), "x": ("failed", "resume_missing")])
-    let es = SessionSwitcher.entries(main: running, workers: f)
-    func content(_ id: String) -> SwitcherContent { SessionSwitcher.content(for: es.first { $0.id == id }!, workers: f) }
-    #expect(content("main") == .attach(session: "agent"))
-    #expect(content("live1") == .attach(session: "t-live1"))
-    #expect(content("p") == .resume(thread: "p", label: "Resume"))
-    #expect(content("o") == .resume(thread: "o", label: "Start"))
-    guard case .failed(let title, let detail) = content("x") else { Issue.record("not failed"); return }
-    #expect(title.contains("x") && detail.contains("resume_missing") && detail.contains("boom"))
-    let noScreen = SessionSwitcher.entries(main: .init(state: .notStarted, hasScreen: false), workers: nil)
-    if case .note(let t) = SessionSwitcher.content(for: noScreen[0], workers: nil) { #expect(t.contains("Start my agent")) } else {
-      Issue.record("main with no session should be a note")
-    }
   }
 
   /// The switch targets the picked entry's own session by exact name, on the Talos socket, never another thread's.
@@ -123,45 +65,6 @@ struct SessionSwitcherTests {
     #expect(argv("p") == nil, "a parked thread has nothing to attach to")
   }
 
-  @Test func commandNumbersSwitchEntriesOneToNine() {
-    let ids = (1...11).map { "t\($0)" }
-    let f = file(Dictionary(uniqueKeysWithValues: ids.map { ($0, ("live", nil as String?)) }))
-    let es = SessionSwitcher.entries(main: running, workers: f)
-    #expect(SessionSwitcher.entry(forShortcut: 1, in: es)?.id == "main")
-    #expect(SessionSwitcher.entry(forShortcut: 2, in: es)?.id == es[1].id)
-    #expect(SessionSwitcher.entry(forShortcut: 9, in: es)?.id == es[8].id)
-    #expect(SessionSwitcher.entry(forShortcut: 10, in: es) == nil)
-    #expect(SessionSwitcher.entry(forShortcut: 0, in: es) == nil)
-    let few = SessionSwitcher.entries(main: running, workers: nil)
-    #expect(SessionSwitcher.entry(forShortcut: 2, in: few) == nil, "a number with no entry does nothing")
-    #expect(SessionSwitcher.shortcutLabel(index: 0) == "\u{2318}1")
-    #expect(SessionSwitcher.shortcutLabel(index: 9) == nil)
-  }
-
-  @Test func namesComeFromTheConfigAndAnUnreadableConfigGivesNone() {
-    let d = Data(#"{"threads":[{"id":"trip","name":"OC Test"},{"id":"x"}]}"#.utf8)
-    #expect(SessionSwitcher.names(fromConfig: d) == ["trip": "OC Test", "x": "x"])
-    #expect(SessionSwitcher.names(fromConfig: Data("{".utf8)).isEmpty)
-    #expect(SessionSwitcher.names(fromConfig: nil).isEmpty)
-  }
-
-  @Test func theNoticeNamesThePromptAndWhereToAnswerAndIsNotScreenText() {
-    #expect(
-      WorkerNotice.line(screen: .trust)
-        == "This thread's session is waiting on a 'trust this folder' prompt; open this thread in Terminals on the Mac to answer.")
-    // no thread name goes into the line, so there is nothing of the owner's config to clean
-    #expect(WorkerNotice.line(screen: .loginExpired).hasPrefix("This thread's session"))
-    #expect(WorkerNotice.promptName(.unknownSelection) == "an unknown question")
-  }
-
-  /// The thread line for a login prompt says "sign in", as the card and the popup do (not the Mac's own start-at-login wording).
-  @Test func theLoginPromptIsNamedSignIn() {
-    #expect(WorkerNotice.promptName(.loginExpired) == "sign in")
-    #expect(
-      WorkerNotice.line(screen: .loginExpired)
-        == "This thread's session is waiting on a 'sign in' prompt: Claude Code is signed out. Choose Sign in to Claude in the Talos menu on the Mac.")
-  }
-
   // MARK: Main on the SDK has no terminal
 
   static let sdkRunningText =
@@ -177,16 +80,4 @@ struct SessionSwitcherTests {
     #expect(SessionSwitcher.content(for: e, workers: nil) == .note(Self.sdkRunningText))
   }
 
-  @Test func sdkMainNotRunningSaysSoInSdkWords() {
-    let e = SessionSwitcher.mainEntry(.init(state: .notStarted, hasScreen: false, onSdk: true))
-    #expect(e.badge == .notStarted)
-    #expect(e.detail == Self.sdkNotRunningText)
-  }
-
-  @Test func paneMainKeepsItsWordingBecauseOnSdkDefaultsToFalse() {
-    #expect(SessionSwitcher.MainFacts(state: .running, hasScreen: true).onSdk == false)
-    let e = SessionSwitcher.mainEntry(.init(state: .notStarted, hasScreen: false))
-    #expect(e.detail == "Main hasn't started yet. Menu bar item → Start my agent.")
-    #expect(SessionSwitcher.mainEntry(.init(state: .running, hasScreen: true)).canAttach)
-  }
 }

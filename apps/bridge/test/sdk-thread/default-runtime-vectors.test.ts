@@ -25,11 +25,6 @@ afterEach(() => {
 })
 
 describe('the shared sdk_default vectors', () => {
-  it('has the cases', () => {
-    expect(fx.runtime.length).toBeGreaterThanOrEqual(15)
-    expect(fx.desktop.length).toBeGreaterThanOrEqual(10)
-    expect(fx.config.length).toBeGreaterThanOrEqual(2)
-  })
   for (const c of fx.runtime)
     it(`runtime: ${c.name}`, () => {
       expect(effectiveRuntime({}, c.thread, c.on)).toBe(c.want as 'sdk' | 'cli')

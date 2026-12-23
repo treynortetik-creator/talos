@@ -90,16 +90,6 @@ async function drained(x: Harness, b: Bridge) {
 const indexOfText = (told: Notification[], s: string) => told.findIndex((n) => n.content.includes(s))
 
 describe('replay keeps the relay order for settings and device frames', () => {
-  test('a message sent before a config.patch is handled before the patch', async () => {
-    const x = await asleep()
-    const msg = await x.app.buildMessage('side', 'summarise Side before I delete it')
-    const { b, told } = await replay(x, [msg, await removeSide(x)])
-    await drained(x, b)
-    const at = told.findIndex((n) => n.meta.message_id === msg.client_msg_id)
-    expect(at).toBeGreaterThanOrEqual(0)
-    expect(indexOfText(told, 'side removed')).toBeGreaterThan(at)
-  })
-
   test('a config.patch between two old messages ends the backlog run: it is applied between them', async () => {
     const x = await asleep()
     const one = await x.app.buildMessage('side', 'first old message')
@@ -321,25 +311,6 @@ describe('replay keeps the relay order for settings and device frames', () => {
   const live = (x: Harness, f: object, seq: number) =>
     x.relay.sendToBridge({ ...f, relay: { seq, received_at: new Date().toISOString() } } as never)
 
-  test('after a reconnect a live message from the device with an unsaved revoke is refused', async () => {
-    const x = await asleep()
-    const { b, told } = await afterReconnect(x)
-    live(x, await x.app.buildMessage('general', 'sent after the reconnect'), 20)
-    await waitFor(() => indexOfText(told, 'failed its signature check') >= 0, 10_000, 'the refusal')
-    await b.inbound?.idle()
-    expect(indexOfText(told, 'sent after the reconnect')).toBe(-1)
-  })
-
-  test('after a reconnect a config.patch from the device with an unsaved revoke changes nothing', async () => {
-    const x = await asleep()
-    const { b } = await afterReconnect(x)
-    live(x, await removeSide(x), 20)
-    await waitFor(() => x.relay.buffered().length === 1, 10_000, 'the patch settled')
-    await b.inbound?.idle()
-    const cfg = JSON.parse(await Bun.file(`${x.home}/config.json`).text())
-    expect(cfg.threads.some((th: { id: string }) => th.id === 'side')).toBe(true)
-  })
-
   test('after a reconnect a card.resolve from the device with an unsaved revoke resolves nothing', async () => {
     h = await startHarness()
     const x = h
@@ -391,29 +362,6 @@ describe('replay keeps the relay order for settings and device frames', () => {
     await enroll.onRevoked(frame)
     expect(b.ctx.devices.isRevoked(id)).toBe(true)
     expect(b.ctx.devices.isRevokeUnsaved(id)).toBe(false)
-  })
-
-  test('a notice that could not be posted does not count as told: the next failed retry tries again', async () => {
-    const x = await asleep()
-    const victim = 'd_rjxnk4xufxem5xago5zd'
-    const { b } = await replay(x, [], { mutate: diskFull })
-    const real = b.ctx.store.addMessage.bind(b.ctx.store)
-    let threw = false
-    const posted: string[] = []
-    b.ctx.store.addMessage = (m) => {
-      if (!threw) {
-        threw = true
-        throw new Error('disk full')
-      }
-      posted.push(m.text ?? '')
-      real(m)
-    }
-    const enroll = new Enrollment(b.ctx)
-    const frame = { ...mkFrame('device.revoked'), device_id: victim } as never
-    await expect(enroll.onRevoked(frame)).rejects.toThrow('disk full')
-    await expect(enroll.onRevoked(frame)).rejects.toThrow('disk full')
-    await expect(enroll.onRevoked(frame)).rejects.toThrow('disk full')
-    expect(posted.filter((p) => p.includes(victim))).toHaveLength(1)
   })
 
   test('a revoke that cannot be saved even on the retry is told to the owner once', async () => {

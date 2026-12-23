@@ -27,6 +27,7 @@ import type { Clock, CryptoService, Logger, MediaStore } from '../services.ts'
 import { liveMediaBlobs, mediaBlobName } from './media-blobs.ts'
 import { bridgeMime, kindForMime, opensWithPageTag, sniffMime } from './sniff.ts'
 import type { MediaRow, Store } from './store.ts'
+import { type DiskSpace, hasRoomFor, readDiskSpace } from './volume.ts'
 
 export type SaveArgs = {
   id?: string
@@ -41,7 +42,7 @@ export type SaveArgs = {
   appCsp?: AppCspT | undefined
 }
 
-/** How long a parked blob stays in `media-orphans/` before it is deleted (putting a database back can name it again). */
+/** How long a parked blob stays in `media/orphans/` before it is deleted (putting a database back can name it again). */
 const ORPHAN_KEEP_MS = 14 * 86_400_000
 
 /** What a media blob file is called on disk: `<id>.bin` (legacy), `<id>.<sha256>.bin` (current), either with `.tmp` while staged. */
@@ -71,17 +72,27 @@ function writeDurable(path: string, data: Uint8Array): void {
 export class FileMediaStore implements MediaStore {
   private dir: string
   private orphanDir: string
+  /** Every folder that can hold parked blobs: `orphanDir`, and the `media-orphans/` beside media/ that builds before #2190 used. */
+  private parkedDirs: string[]
   constructor(
     dataDir: string,
     private store: Store,
     private crypto: CryptoService,
     private clock: Clock,
     private log?: Logger,
+    private disk: () => DiskSpace | null = () => readDiskSpace(dataDir),
   ) {
     this.dir = join(dataDir, 'media')
-    this.orphanDir = join(dataDir, 'media-orphans') // beside media/, not in it, so media/ holds only live blobs and staging
+    // Inside media/, so parking never crosses a filesystem. Its name is not shaped like a blob's, so the sweep skips it.
+    this.orphanDir = join(this.dir, 'orphans')
+    this.parkedDirs = [this.orphanDir, join(dataDir, 'media-orphans')]
     mkdirSync(this.dir, { recursive: true })
     this.sweepOrphans()
+  }
+
+  /** False when storing `bytes` more would eat into the free space kept for the database: refuse the upload (507). */
+  roomFor(bytes: number): boolean {
+    return hasRoomFor(this.disk(), bytes)
   }
 
   /** The file a row's bytes are in: the name the row stores, or the legacy `<id>.bin` for a row that has none. */
@@ -92,7 +103,7 @@ export class FileMediaStore implements MediaStore {
   /**
    * Startup: drops staged `.tmp` files, and parks blobs no live row names (a crash between the blob write and the row commit,
    * between the row commit and the old blob's removal, or a database restored to an older snapshot whose rows name blobs
-   * `save()` already replaced) in `media-orphans/`; `settleParked` decides what happens to them there. A legacy `<id>.bin` a
+   * `save()` already replaced) in `media/orphans/`; `settleParked` decides what happens to them there. A legacy `<id>.bin` a
    * row still uses is kept. Anything that is not shaped like one of our blob files is left alone. One file that cannot be
    * moved or removed (EACCES, EBUSY) is only disk space: it is logged and the relay still starts.
    */
@@ -129,11 +140,10 @@ export class FileMediaStore implements MediaStore {
    */
   private settleParked(live: Set<string>): void {
     const cutoff = this.clock.now() - ORPHAN_KEEP_MS
-    for (const f of this.parked()) {
-      const from = join(this.orphanDir, f)
-      const home = join(this.dir, f)
+    for (const { from, name } of this.parked()) {
+      const home = join(this.dir, name)
       try {
-        if (live.has(f) && !existsSync(home)) renameSync(from, home)
+        if (live.has(name) && !existsSync(home)) this.moveHome(from, home)
         else if (statSync(from).mtimeMs < cutoff) rmSync(from, { force: true })
       } catch (e) {
         this.warn('media sweep: a parked blob could not be moved back or removed', e)
@@ -141,13 +151,41 @@ export class FileMediaStore implements MediaStore {
     }
   }
 
-  private parked(): string[] {
+  /**
+   * The old `media-orphans/` can be on another filesystem than media/, where a rename is refused (EXDEV): the blob is copied
+   * instead, and the parked one goes only once the copy is on disk under its final name.
+   */
+  private moveHome(from: string, home: string): void {
     try {
-      return readdirSync(this.orphanDir).filter((f) => BLOB_FILE.test(f))
+      renameSync(from, home)
+      return
     } catch (e) {
-      if ((e as { code?: string }).code !== 'ENOENT') this.warn('media sweep: the parked blobs could not be listed', e)
-      return [] // ENOENT: none parked yet
+      if ((e as { code?: string }).code !== 'EXDEV') throw e
     }
+    const tmp = `${home}.tmp`
+    try {
+      writeDurable(tmp, readFileSync(from))
+      renameSync(tmp, home)
+    } catch (e) {
+      rmSync(tmp, { force: true })
+      throw e
+    }
+    syncDir(this.dir)
+    rmSync(from, { force: true })
+  }
+
+  private parked(): Array<{ from: string; name: string }> {
+    return this.parkedDirs.flatMap((dir) => {
+      try {
+        return readdirSync(dir)
+          .filter((f) => BLOB_FILE.test(f))
+          .map((name) => ({ from: join(dir, name), name }))
+      } catch (e) {
+        if ((e as { code?: string }).code !== 'ENOENT')
+          this.warn('media sweep: the parked blobs could not be listed', e)
+        return [] // ENOENT: none parked there
+      }
+    })
   }
 
   /** Runs with the hourly retention sweep, so a relay that is never restarted settles its parked blobs too. */
@@ -158,9 +196,9 @@ export class FileMediaStore implements MediaStore {
   /** Total size of the parked blobs, for the storage-full warning. */
   orphanBytes(): number {
     let total = 0
-    for (const f of this.parked()) {
+    for (const { from } of this.parked()) {
       try {
-        total += statSync(join(this.orphanDir, f)).size
+        total += statSync(from).size
       } catch {} // gone, or unreadable: not counted
     }
     return total
@@ -179,7 +217,10 @@ export class FileMediaStore implements MediaStore {
    */
   save(args: SaveArgs): { ref: AttachmentRefT; row: MediaRow } {
     const id = args.id ?? newId('md')
-    const sniffed = textSampleMime(args, sniffMime(args.bytes, args.claimedMime))
+    // the app sends a text file as application/octet-stream and names its real type apart
+    const isText = args.declaredType && TEXT_FILE_TYPES.has(args.declaredType)
+    const label = (isText ? args.declaredType : args.claimedMime) ?? ''
+    const sniffed = textSampleMime(args, sniffMime(args.bytes, label))
     const mime =
       args.origin === 'bridge' ? bridgeMime(sniffed, args.claimedMime) : storedMime(args.declaredType ?? null, sniffed)
     if (args.appCsp && mime !== 'text/html') throw new Error('an app CSP goes only with an HTML page')
@@ -256,6 +297,7 @@ export class FileMediaStore implements MediaStore {
   }
 
   async put(args: { bytes: Uint8Array; mime: string; name: string; durationMs?: number }): Promise<AttachmentRefT> {
+    if (!this.roomFor(args.bytes.length)) throw new Error('relay storage low')
     return this.save({
       bytes: args.bytes,
       claimedMime: args.mime,
@@ -286,9 +328,28 @@ export class FileMediaStore implements MediaStore {
     this.store.db.prepare('update core_media set evicted = 1 where media_id = ?').run(id)
   }
 
-  /** Called by the sweeper for rows it just marked evicted. */
-  removeFiles(ids: string[]): void {
-    for (const id of ids) rmSync(this.blobPath(id, mediaBlobName(this.store.db, id)), { force: true })
+  /**
+   * The sweep's first step: deletes the files of uploads made before `cutoff`, reading the database only. On a full volume that is
+   * what makes room for the sweep's transaction (#2327). A row left without its file reads as gone (410), and the app asks the
+   * Mac for it. A failure is left to the sweep itself, which removes the same files after its transaction and logs.
+   */
+  removeExpired(cutoff: number): void {
+    try {
+      this.removeFiles(this.store.expiredUploads(cutoff))
+    } catch {}
+  }
+
+  /** Deletes the files of expired rows (the sweeper). Returns how many would not go: one bad file never keeps the others. */
+  removeFiles(ids: string[]): number {
+    let stuck = 0
+    for (const id of ids) {
+      try {
+        rmSync(this.blobPath(id, mediaBlobName(this.store.db, id)), { force: true })
+      } catch {
+        stuck++
+      }
+    }
+    return stuck
   }
 
   age(): number {

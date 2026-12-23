@@ -3,7 +3,8 @@ import Foundation
 /// A thread session may never start WIDER than the main session (docs/OPTION-C.md "Leads and the fence"). Three axes, checked on the
 /// spec that is about to run and refused one by one, each with a typed reason:
 ///
-/// - `permission_mode`: bypass is wider than the default mode, which is wider than plan. A worker's mode is its command line's, else the
+/// - `permission_mode`: bypass is wider than the default mode, which is wider than plan. plan and dontAsk are not comparable, so either
+///   one under the other is refused. A worker's mode is its command line's, else the
 ///   `permissions.defaultMode` of its settings; main's is its own launch flag, else the mode of the settings it reads (`MainOwnSettings`).
 /// - `mcp`: the servers a worker's list opens must be servers main can use itself.
 /// - `deny_rules`: the worker's deny rules must include every one main has.
@@ -61,9 +62,16 @@ public enum PrivilegeCeiling {
     public static func < (a: Mode, b: Mode) -> Bool { a.rank < b.rank }
     public static func == (a: Mode, b: Mode) -> Bool { a.rank == b.rank }
 
+    /// plan and dontAsk are both below `default`, but not equal: they are not comparable (`incomparable`).
     static let ranks: [String: Int] = [
       "plan": 0, "dontAsk": 0, "default": 1, "acceptEdits": 2, "auto": 3, "bypassPermissions": 4,
     ]
+    /// plan (read-only) and dontAsk (runs every allowlisted tool, edits and commands included) are not comparable: neither is narrower
+    /// than the other, whatever their ranks (and `==`) say. Every other pair is ordered. The bridge's twin is `incomparable` in
+    /// worker-policy.ts.
+    static func incomparable(_ a: String?, _ b: String?) -> Bool {
+      (a == "plan" && b == "dontAsk") || (a == "dontAsk" && b == "plan")
+    }
     public static let widest = 4
     static let narrowest = 0
     static let narrowestName = "plan"
@@ -101,8 +109,16 @@ public enum PrivilegeCeiling {
   ) -> Denial? {
     let perms = settings["permissions"] as? [String: Any]
     let worker = Mode.from(args: args, settingsDefault: perms?["defaultMode"] as? String)
-    if worker > main.mode {
+    let mains = main.mode
+    if worker > mains {
       return Denial(axis: .permissionMode, detail: "this session would run in a wider permission mode than the main session")
+    }
+    if let w = worker.name, let m = mains.name, Mode.incomparable(w, m) {
+      return Denial(
+        axis: .permissionMode,
+        detail:
+          "this session would run in \(w) mode and the main session in \(m) mode; plan is read-only, dontAsk runs allowed edits and commands, and neither is narrower, so both must run in the same mode"
+      )
     }
     let extra = mcpAllowed.filter { $0 != WorkerMcp.appName && !main.mcpServers.contains($0) && !mcpOwnFolder.contains($0) }
     if !extra.isEmpty {

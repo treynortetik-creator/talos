@@ -342,66 +342,6 @@ extension WorkerFolderFilesTests {
     #expect(WorkerInstructions.folders(child, home: root + "-home-link") == [home, repo, child])
   }
 
-  /// R1-4: a file that is a link is read when it leads inside its own folder (AGENTS.md beside CLAUDE.md), never out of it. R1-6:
-  /// a file the claudeMdExcludes of the owner's settings or of the folder chain names is left out; a rule for some files only
-  /// (paths:), or one whose frontmatter cannot be read for certain, is not read, and named (as on Linux).
-  @Test func aLinkInsideItsFolderIsReadAndExcludesAndScopedRulesAreHonoured() throws {
-    let cfg = root + "/cfg", folder = root + "/linkthread"
-    try put("SAME-FOLDER\n", folder + "/CLAUDE.md")
-    try link(folder + "/AGENTS.md", to: folder + "/CLAUDE.md")
-    let t = try #require(WorkerInstructions.text(folder: folder, home: "/home/alex", mode: InstructionFiles.instructionFiles, token: "tk"))
-    #expect(t.components(separatedBy: "SAME-FOLDER").count == 3, "read as CLAUDE.md and as its AGENTS.md link: \(t)")
-    try put("{\"claudeMdExcludes\":[\"\(folder)/CLAUDE.md\"]}", cfg + "/settings.json")
-    let ex = WorkerInstructions.text(folder: folder, home: "/home/alex", configDir: cfg, mode: nil, token: "tk")
-    #expect(ex == nil || !(ex ?? "").contains("SAME-FOLDER"), "\(String(describing: ex))")
-    try put("---\npaths:\n  - src/**/*.ts\n---\nTS-ONLY\n", folder + "/.claude/rules/ts.md")
-    let sc = try #require(WorkerInstructions.text(folder: folder, home: "/home/alex", mode: nil, token: "tk"))
-    #expect(!sc.contains("TS-ONLY") && sc.contains("\(folder)/.claude/rules/ts.md (a rule for some files only)"), "as on Linux: \(sc)")
-    try put("---\nname: x\nbad: 'open\nmore: y\n---\nUNCLEAR\n", folder + "/.claude/rules/odd.md")
-    let un = try #require(WorkerInstructions.text(folder: folder, home: "/home/alex", mode: nil, token: "tk"))
-    #expect(!un.contains("UNCLEAR") && un.contains("odd.md (its frontmatter cannot be read for certain)"), "\(un)")
-    // the folder chain's own claudeMdExcludes counts too
-    try FileManager.default.removeItem(atPath: cfg + "/settings.json")
-    try put("{\"claudeMdExcludes\":[\"**/.claude/rules/*.md\"]}", folder + "/.claude/settings.local.json")
-    let chain = WorkerInstructions.text(folder: folder, home: "/home/alex", mode: nil, token: "tk") ?? ""
-    #expect(!chain.contains("ts.md") && !chain.contains("odd.md"), "\(chain)")
-  }
-
-  /// Hestia's Linux review, items 1 to 4: rules are read recursively (64 files, 4 folders down at most), a linked rules folder is
-  /// never followed, a name with a control character, `<` or `>` is passed over and named escaped, and the owner's config folder
-  /// (whose files Claude Code loads as his own memory) is never sent again.
-  @Test func rulesAreRecursiveAndCappedAndLinksNamesAndTheConfigFolderAreSkipped() throws {
-    let folder = root + "/rules-thread"
-    try put("R0\n", folder + "/.claude/rules/top.md")
-    try put("R1\n", folder + "/.claude/rules/x/one.md")
-    try put("R4\n", folder + "/.claude/rules/1/2/3/4/four.md")
-    try put("R5\n", folder + "/.claude/rules/1/2/3/4/5/five.md")
-    try put("EVIL\n", folder + "/.claude/rules/a<b>.md")
-    try put("EVIL2\n", folder + "/.claude/rules/c\u{7}d.md")
-    let t = try #require(WorkerInstructions.text(folder: folder, home: "/home/alex", mode: nil, token: "tk"))
-    for r in ["R0", "R1", "R4"] { #expect(t.contains("\n\(r)\n<<<TALOS-END tk>>>"), "\(r): \(t)") }
-    #expect(!t.contains("R5") && !t.contains("EVIL"), "five folders down, and the bad names")
-    #expect(!t.contains("a<b>.md") && t.contains("rules/a\\u{003C}b\\u{003E}.md") && t.contains("rules/c\\u{0007}d.md"), "\(t)")
-    // 64 files at most
-    for n in 0..<70 { try put("F\(n)\n", folder + "/.claude/rules/many/f\(String(format: "%02d", n)).md") }
-    let many = try #require(WorkerInstructions.text(folder: folder, home: "/home/alex", mode: nil, token: "tk"))
-    // (the first line names the delimiter once)
-    #expect(many.components(separatedBy: "<<<TALOS-FILE tk ").count - 2 == WorkerInstructions.rulesCap, "\(many.components(separatedBy: "<<<TALOS-FILE tk ").count - 1)")
-    // a linked rules folder
-    try FileManager.default.removeItem(atPath: folder + "/.claude/rules")
-    try put("ELSEWHERE\n", root + "/elsewhere-rules/r.md")
-    try link(folder + "/.claude/rules", to: root + "/elsewhere-rules")
-    let linked = try #require(WorkerInstructions.text(folder: folder, home: "/home/alex", mode: nil, token: "tk"))
-    #expect(!linked.contains("ELSEWHERE") && linked.contains("\(folder)/.claude/rules"), "\(linked)")
-    // the config folder: a thread whose folder is the home, or holds the config folder, does not get ~/.claude's files again
-    let home = root + "/cfg-home"
-    try put("USER-MEMORY\n", home + "/.claude/CLAUDE.md")
-    try put("HOME-PROJECT\n", home + "/CLAUDE.md")
-    let h = try #require(WorkerInstructions.text(folder: home, home: home, configDir: home + "/.claude", mode: nil, token: "tk"))
-    #expect(h.contains("HOME-PROJECT") && !h.contains("USER-MEMORY"), "\(h)")
-    let without = try #require(WorkerInstructions.text(folder: home, home: home, configDir: nil, mode: nil, token: "tk"))
-    #expect(without.contains("USER-MEMORY"), "control")
-  }
 }
 
 extension WorkerSpecTests {

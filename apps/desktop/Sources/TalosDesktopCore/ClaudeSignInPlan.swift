@@ -57,9 +57,9 @@ public enum ClaudeSignInPlan {
   }
 
   /// Whether the Sign in button shows: not when Claude is signed in (the last check, or a sign-in that just worked), and not while
-  /// a sign-in is running.
-  public static func showsButton(authSignedIn: Bool?, outcome: Outcome?, running: Bool) -> Bool {
-    if running || authSignedIn == true { return false }
+  /// a sign-in is running. `needed`: the agent was seen signed out, so a "signed in" check does not count.
+  public static func showsButton(authSignedIn: Bool?, outcome: Outcome?, running: Bool, needed: Bool = false) -> Bool {
+    if running || (authSignedIn == true && !needed) { return false }
     if let outcome { return !outcome.isSuccess }
     return true
   }
@@ -82,9 +82,9 @@ public enum ClaudeSignInPlan {
   }
 
   /// Called when a refresh ends. Signed in already, or a login running: nothing to start, and the click is used up. A status that could
-  /// not be read is not "signed in". No Claude found yet: the click waits for the next refresh.
-  public static func cardStart(claudePath: String?, signedIn: Bool?, running: Bool) -> CardStart {
-    if running || signedIn == true { return .drop }
+  /// not be read is not "signed in". No Claude found yet: the click waits for the next refresh. `needed` as in `showsButton`.
+  public static func cardStart(claudePath: String?, signedIn: Bool?, running: Bool, needed: Bool = false) -> CardStart {
+    if running || (signedIn == true && !needed) { return .drop }
     guard let claudePath else { return .keepWaiting }
     return .start(claude: claudePath)
   }

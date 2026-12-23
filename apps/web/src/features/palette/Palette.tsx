@@ -6,7 +6,6 @@ import { useLocation, useMatch, useNavigate } from 'react-router'
 import { useStore } from 'zustand'
 import { useDeviceKeymap } from '../../lib/deviceKeymap.ts'
 import { isMacPlatform, type KeyEntry } from '../../lib/keymap.ts'
-import { noteOpen } from '../../lib/threadOpens.ts'
 import { cn } from '../../ui/cn.ts'
 import {
   Dialog,
@@ -19,17 +18,20 @@ import {
 } from '../../ui/index.ts'
 import { openBugReport } from '../bugreport/store.ts'
 import { useAwaitingOwner } from '../cards/useAwaitingOwner.ts'
-import { sdkMainControls } from '../session/logic.ts'
+import { isSdkMain, sdkMainControls } from '../session/logic.ts'
 import { useSessionController } from '../session/store.ts'
 import { ThreadEditor } from '../threads/manage/ThreadEditor.tsx'
 import { useVisibleThreads } from '../threads/useThreads.ts'
 import { type ActionCtx, runAction } from './actions.ts'
 import { paletteAllowed } from './allowed.ts'
+import { recordOpen, withOpens } from './frecency.ts'
 import { buildItems, type PaletteItem } from './items.ts'
+import { PaletteRows } from './PaletteRows.tsx'
 import { backPage, openPage, ROOT_VIEW, returnFocusTarget, usePalette } from './store.ts'
 import { swallowEnterUntilKeyUp } from './swallow.ts'
 import { PALETTE_TEXT } from './text.ts'
 import { useLook } from './useLook.ts'
+import { useRecordOpens } from './useRecordOpens.ts'
 import { useSlashCommands } from './useSlashCommands.ts'
 
 /** The visible way back out of a page (Backspace on an empty box does the same). */
@@ -52,6 +54,7 @@ export function Palette({
   keymap: providedKeymap,
   hasSession = false,
   hasSidebar = true,
+  viewing = null,
   ctx = {},
 }: {
   phone?: boolean
@@ -61,6 +64,8 @@ export function Palette({
   keymap?: readonly KeyEntry[]
   hasSession?: boolean
   hasSidebar?: boolean
+  /** The thread on screen, however it was opened, a card's included: noted for the recent list, and left out of it. */
+  viewing?: string | null
   /** What Shell owns: the Session panel, the sidebar. */
   ctx?: Partial<Pick<ActionCtx, 'toggleSession' | 'toggleSidebar'>>
 }) {
@@ -73,6 +78,7 @@ export function Palette({
   // the thread on screen, if any: Search this thread and slash commands follow it
   const onThread = useMatch('/t/:thread')?.params.thread ?? null
   const threads = useVisibleThreads()
+  useRecordOpens(viewing, threads)
   const cards = useAwaitingOwner()
   const ctl = useSessionController()
   const inventory = useStore(ctl.store, (s) => s.inventory)
@@ -81,6 +87,7 @@ export function Palette({
   // a thread with its own session lists that session's commands (the composer picker's rule), not Main's
   const threadInv = useStore(ctl.store, () => (onThread !== null ? ctl.threadInventory(onThread) : undefined))
   const mainControls = useStore(ctl.store, (s) => sdkMainControls(s.state)) && !ownSession
+  const sdkHost = useStore(ctl.store, (s) => (onThread !== null ? ctl.sdkHost(onThread) : isSdkMain(s.state)))
   const [query, setQuery] = useState('')
   const [active, setActive] = useState(0)
   const [note, setNote] = useState('')
@@ -94,9 +101,14 @@ export function Palette({
   const reveal = useRef(false)
   const inputRef = useRef<HTMLInputElement>(null)
 
-  // A new route ends it: an opened card or thread is on screen, the box is not.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: only a route change closes it
-  useEffect(() => close(), [pathname])
+  // A new route ends it: an opened card or thread is on screen, the box is not. Its own first draw is not a new route: it may
+  // have been asked for while it was still loading.
+  const drawnAt = useRef(pathname)
+  useEffect(() => {
+    if (drawnAt.current === pathname) return
+    drawnAt.current = pathname
+    close()
+  }, [pathname, close])
   // biome-ignore lint/correctness/useExhaustiveDependencies: every opening starts blank
   useEffect(() => {
     setQuery('')
@@ -106,10 +118,20 @@ export function Palette({
     setView(ROOT_VIEW)
   }, [mode])
 
-  const commands = useSlashCommands({ query, ownSession, threadInv, inventory, modOnline, mainControls })
+  const commands = useSlashCommands({
+    query,
+    ownSession,
+    threadInv,
+    inventory,
+    modOnline,
+    mainControls,
+    host: sdkHost ? 'sdk' : 'terminal',
+  })
+  // biome-ignore lint/correctness/useExhaustiveDependencies: what was opened is read again at each opening
+  const listed = useMemo(() => withOpens(threads, viewing), [threads, viewing, mode])
   const items = useMemo(
     () =>
-      mode === 'palette' || mode === 'needs'
+      mode === 'palette'
         ? buildItems({
             mode,
             query,
@@ -117,7 +139,7 @@ export function Palette({
             macApp,
             mac,
             showKeys: !phone,
-            threads: threads.map((t) => ({ id: t.id, name: t.name })),
+            threads: listed,
             cards,
             currentThreadId: onThread,
             commands,
@@ -128,7 +150,7 @@ export function Palette({
             look,
           })
         : [],
-    [mode, query, keymap, macApp, mac, phone, threads, cards, onThread, commands, hasSession, hasSidebar, view, look],
+    [mode, query, keymap, macApp, mac, phone, listed, cards, onThread, commands, hasSession, hasSidebar, view, look],
   )
   // biome-ignore lint/correctness/useExhaustiveDependencies: a new query starts at the top
   useEffect(() => setActive(0), [query])
@@ -180,17 +202,15 @@ export function Palette({
       })()
       return
     }
-    // A palette item that opens another box (New thread, the Needs-you list) swaps the mode and keeps where focus goes back to.
-    if (r.type === 'act' && r.act.kind === 'ui' && (r.act.name === 'newThread' || r.act.name === 'needs'))
-      return void usePalette.getState().open(r.act.name === 'needs' ? 'needs' : 'new')
+    // A palette item that opens another box (New thread) swaps the mode and keeps where focus goes back to.
+    if (r.type === 'act' && r.act.kind === 'ui' && r.act.name === 'newThread')
+      return void usePalette.getState().open('new')
     // Something ran: focus is not sent back to the old button (the key that ran it must not land there), and a held Enter stops here.
     if (viaKey) swallowEnterUntilKeyUp()
     usePalette.setState({ returnTo: null })
-    if (r.type === 'card') {
-      noteOpen(`/card/${r.id}`)
-      return void nav(`/card/${r.id}`) // OPEN only
-    }
     if (r.type === 'search') return void nav(`/search?q=${encodeURIComponent(r.q)}`)
+    // what was typed to find this thread puts it first the next time
+    if (it.thread && query.trim()) recordOpen(it.thread.id, threads, query)
     close() // the box goes first, so a toggled panel or a sidebar fold does not happen under it
     runAction(r.act, {
       nav,
@@ -250,9 +270,8 @@ export function Palette({
         }}
       />
     )
-  const needs = mode === 'needs'
   return (
-    <Dialog open={mode === 'palette' || needs} onOpenChange={(o) => !o && close()}>
+    <Dialog open={mode === 'palette'} onOpenChange={(o) => !o && close()}>
       <DialogContent
         aria-describedby={undefined}
         onEscapeKeyDown={keepEscapeInBox}
@@ -286,9 +305,12 @@ export function Palette({
           aria-expanded="true"
           aria-controls={listId}
           aria-autocomplete="list"
-          aria-label={needs ? PALETTE_TEXT.needsPlaceholder : PALETTE_TEXT.placeholder}
+          aria-label={PALETTE_TEXT.placeholder}
           aria-activedescendant={items.length > 0 ? `${listId}-${Math.min(active, items.length - 1)}` : undefined}
-          placeholder={needs ? PALETTE_TEXT.needsPlaceholder : PALETTE_TEXT.placeholder}
+          placeholder={PALETTE_TEXT.placeholder}
+          autoCorrect="off"
+          autoCapitalize="none"
+          spellCheck={false}
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           onKeyDown={onKeyDown}
@@ -299,35 +321,19 @@ export function Palette({
         <div
           role="listbox"
           id={listId}
-          aria-label={needs ? PALETTE_TEXT.needsGroup : PALETTE_TEXT.title}
+          aria-label={PALETTE_TEXT.title}
           className="min-h-0 flex-1 overflow-y-auto overscroll-contain"
         >
-          {items.map((it, n) => (
-            <div
-              key={it.id}
-              id={`${listId}-${n}`}
-              role="option"
-              tabIndex={-1}
-              aria-selected={n === Math.min(active, items.length - 1)}
-              onPointerDown={(e) => e.preventDefault()} // a click on a row keeps focus in the box (the slash picker's rule)
-              onMouseMove={() => setActive(n)}
-              onClick={() => run(it)}
-              aria-disabled={it.disabled ? true : undefined}
-              onKeyDown={() => {}}
-              className="flex min-h-11 cursor-pointer items-center gap-3 rounded-button px-3 text-sm aria-selected:bg-surface-2"
-            >
-              <span className="min-w-0 flex-1 truncate">{it.label}</span>
-              {it.hint && <span className="shrink-0 text-xs text-text-2">{it.hint}</span>}
-              {it.shortcut && (
-                <kbd className="shrink-0 rounded-button border border-line px-1.5 font-mono text-xs text-text-2">
-                  {it.shortcut}
-                </kbd>
-              )}
-            </div>
-          ))}
+          <PaletteRows
+            items={items}
+            active={Math.min(active, items.length - 1)}
+            listId={listId}
+            onHover={setActive}
+            onRun={run}
+          />
           {items.length === 0 && (
             <p role="status" className="m-0 px-3 py-3 text-sm text-text-2">
-              {needs ? PALETTE_TEXT.nothingNeeds : PALETTE_TEXT.nothing}
+              {PALETTE_TEXT.nothing}
             </p>
           )}
         </div>

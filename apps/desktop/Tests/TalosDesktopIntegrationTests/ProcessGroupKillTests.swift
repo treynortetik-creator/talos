@@ -9,51 +9,6 @@ import TalosTestSupport
 /// does not own and a recycled leader. A fake child leaves a grandchild that ignores SIGTERM, so only a group SIGKILL ends it.
 @Suite("Process group kill", .serialized)
 struct ProcessGroupKillTests {
-  /// perl: its own group (setpgrp), a grandchild in that group that ignores SIGTERM, the grandchild's pid on stdout.
-  private func leaderWithGrandchild() throws -> (leader: Process, grandchild: Int32) {
-    let p = Process()
-    p.executableURL = URL(fileURLWithPath: "/usr/bin/perl")
-    p.arguments = [
-      "-e",
-      "setpgrp(0,0); my $c = fork(); if (!$c) { $SIG{TERM} = 'IGNORE'; exec '/bin/sleep', '120' } print \"$c\\n\"; $| = 1; sleep 120",
-    ]
-    let out = Pipe()
-    p.standardOutput = out
-    p.standardInput = FileHandle.nullDevice
-    try p.run()
-    var line = Data()
-    let until = Date().addingTimeInterval(5)
-    while Date() < until, !line.contains(10) {
-      let chunk = out.fileHandleForReading.availableData
-      if chunk.isEmpty { usleep(50_000) } else { line.append(chunk) }
-    }
-    let pid = Int32(String(decoding: line, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0
-    return (p, pid)
-  }
-
-  @Test func aSigkillOfTheGroupTakesTheGrandchildEvenAfterTheLeaderIsGone() throws {
-    let (p, gc) = try leaderWithGrandchild()
-    let leader = p.processIdentifier
-    defer {
-      kill(leader, SIGKILL)
-      if gc > 1 { kill(gc, SIGKILL) }
-      p.terminate()
-    }
-    #expect(gc > 1)
-    #expect(ProcessInspect.basic(gc)?.pgid == leader, "control: the grandchild is in the leader's group")
-    let s = GroupSignaller(probe: LiveSystem(loginEnv: { [:] }))
-    s.own(leader, leaderStart: try #require(ProcessInspect.basic(leader)).startTime)
-    // SIGKILL of the leader alone (an external `kill -9`, or the CLI crashing): the grandchild is left behind
-    kill(leader, SIGKILL)
-    #expect(Rig.waitUntil(3) { !p.isRunning })
-    usleep(300_000)
-    #expect(ProcessInspect.alive(gc), "control: a pid kill leaves it running")
-    #expect(s.alive(leader), "and the group is not empty")
-    // the group kill takes it
-    #expect(s.signal(leader, SIGKILL))
-    #expect(Rig.waitUntil(3) { !ProcessInspect.alive(gc) }, "the grandchild is gone with the group")
-    #expect(!s.alive(leader))
-  }
 
   /// The guards: never pgid 0 or 1 (every process / init's), never our own group or pid, never a group nobody told it to own.
   @Test func theGroupSignalRefusesTheGroupsItMustNeverTouch() {

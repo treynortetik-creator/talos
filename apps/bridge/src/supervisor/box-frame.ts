@@ -372,6 +372,8 @@ function tipSlot(raw: string, head: string, rest: string[]): boolean {
  * accept-edits mode and the todo list's old hint. Only `isFooterRow` knows them.
  */
 const OLDER_FOOTER_PARTS = [/^⏵⏵ auto-accept edits on(?: \(shift\+tab(?: to cycle\))?)?$/, /^ctrl\+t to hide todos$/]
+/** A background-task count (real-2.1.329/agents-panel-finished), a footer part only after the row's mode. The key guard reads it as an `unknownPart`. */
+const BACKGROUND_TASKS = /^N background tasks?$/
 
 /**
  * True when a screen row is Claude Code's footer or status row: not empty, and every part of it (split as the key guard splits a
@@ -390,9 +392,40 @@ export function isFooterRow(row: string): boolean {
       STATUS_PARTS.some((r) => r.test(n)) ||
       OLDER_FOOTER_PARTS.some((r) => r.test(n)) ||
       (i === parts.length - 1 && cutPart(p)) ||
-      (sawMode && i > 0 && artifactPart(p))
+      (sawMode && i > 0 && (artifactPart(p) || BACKGROUND_TASKS.test(n)))
     )
   })
+}
+
+/**
+ * True when a screen row is the status line Talos or Main sets, told by its text alone (no box to place it): a form with its
+ * percentage (`Talos: Opus 5.5 | 7d: 2%`, `Haiku 5.5 | █░░░░░░░░░ 15%`), or a bare `Talos: <model>` with two or more of Claude
+ * Code's own status parts at its right end, after a wide run of spaces (`Not logged in · Run /login`, real-2.1.323-statusline;
+ * `✔ Update installed · Restart to update`, real-1586-agents-tray). A bare `Talos: <word>` can be a line of output, so it is not
+ * read as one here (`footerBlockStart` tells it by its place).
+ */
+export function isUsageRow(row: string): boolean {
+  const c = clean(row)
+  if ((c.split(/\s{2,}| · /)[0] ?? '').includes(' | ')) return rowKind(row).kind === 'recorder'
+  // no tip here: a tip is any words, and so is output
+  const k = rowKind(row, false)
+  return k.kind === 'recorder' && k.unknown.length === 0 && /\s{4,}\S.* · /.test(c)
+}
+
+/**
+ * Where the footer that ends the screen starts, at or after row `from`, for a screen whose box is not on it; null when there is none.
+ * It is read as a block, from a permission-mode row (output is never drawn under one): every row from there to the end is one Claude
+ * Code draws under its box (`strangeRowUnder`, so the agents panel counts), and the status line straight above the mode row, drawn at
+ * its indent of two spaces, belongs to it.
+ */
+export function footerBlockStart(rows: readonly string[], from: number): number | null {
+  for (let i = from; i < rows.length; i++) {
+    const row = rows[i] as string
+    if (!/^(?:⏸|⏵⏵) /.test(clean(row)) || !isFooterRow(row) || strangeRowUnder(rows, i - 1) !== null) continue
+    const above = i > from ? (rows[i - 1] as string) : ''
+    return /^ {2}\S/.test(above) && rowKind(above).kind === 'recorder' ? i - 1 : i
+  }
+  return null
 }
 
 /**

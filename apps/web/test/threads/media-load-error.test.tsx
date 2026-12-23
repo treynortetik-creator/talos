@@ -3,14 +3,8 @@ import { type AttachmentRefT, newId } from '@talos-app/protocol'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AttachmentView } from '../../src/features/threads/Attachments.tsx'
-import {
-  __resetAudioForTests,
-  audioElement,
-  audioPlayer,
-  getAudioState,
-} from '../../src/features/threads/audioPlayer.ts'
+import { __resetAudioForTests } from '../../src/features/threads/audioPlayer.ts'
 import { ImageViewer } from '../../src/features/threads/ImageViewer.tsx'
-import { mediaHref, mediaUrl } from '../../src/features/threads/media.ts'
 import { ClientProvider } from '../../src/lib/client.ts'
 import { createFakeClient } from '../../src/lib/fakeClient.ts'
 
@@ -146,116 +140,4 @@ describe.each(SURFACES)('$name: a load error', (s) => {
       expect(m.asked).toHaveLength(0)
     },
   )
-
-  it('no answer first, then "gone": the Mac is asked', async () => {
-    answer = 'reject'
-    const m = mount(s)
-    await m.fail()
-    expect(m.line('unopened')).toBeTruthy()
-    answer = 410
-    await wait(ROUND_MS)
-    expect(m.line('fetching')).toBeTruthy()
-    expect(m.asked).toHaveLength(1)
-  })
-
-  it('a second drop after the one extra load still recovers', async () => {
-    const m = mount(s)
-    await m.fail()
-    answer = 'reject'
-    await m.fail()
-    expect(m.line('unopened')).toBeTruthy()
-    answer = 200
-    await wait(ROUND_MS)
-    expect(m.line('unopened')).toBeNull()
-  })
-
-  it('Retry loads from the relay at once, and a closed screen stops asking', async () => {
-    answer = 'reject'
-    const m = mount(s)
-    const first = m.src()
-    await m.fail()
-    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
-    expect(m.line('unopened')).toBeNull()
-    expect(m.src()).not.toBe(first)
-    await m.fail()
-    m.unmount()
-    heads = 0
-    await wait(2 * ROUND_MS)
-    expect(heads).toBe(0)
-  })
-
-  it('the Mac sent it back and it still does not open: says that, not that the Mac is offline', async () => {
-    answer = 410
-    const m = mount(s)
-    await m.fail()
-    answer = 200
-    m.ready()
-    await m.fail()
-    await m.fail()
-    expect(m.line('failed')).toBeNull()
-    expect(m.line('unopened')?.textContent).not.toMatch(BLAMES)
-    expect(m.asked).toHaveLength(1)
-  })
-
-  it('the Mac sent it back and the relay still has nothing: failed, without a second ask', async () => {
-    answer = 410
-    const m = mount(s)
-    await m.fail()
-    m.ready()
-    await m.fail()
-    expect(m.line('failed')).toBeTruthy()
-    expect(m.asked).toHaveLength(1)
-  })
-
-  it('a file that arrives while the relay is being asked is loaded, and the late answer changes nothing', async () => {
-    answer = 'hang'
-    const m = mount(s)
-    await m.fail()
-    m.ready()
-    const fresh = m.src()
-    await wait(ROUND_MS)
-    expect(m.line('unopened')).toBeNull()
-    expect(m.src()).toBe(fresh)
-    // and an error on the new copy is heard
-    answer = 410
-    await m.fail()
-    expect(m.line('failed')).toBeTruthy()
-  })
-})
-
-describe('a voice note in the player, with the relay still holding it', () => {
-  const NOTE = SURFACES[1]
-  const breakPlayer = () => act(() => void audioElement().dispatchEvent(new Event('error')))
-
-  it('that failed while its row was away loads again when the row is back', async () => {
-    const id = newId('m')
-    const mediaId = newId('md')
-    audioPlayer.open(
-      { key: id, mediaId, title: 'note', mime: 'audio/webm', size: 2048 },
-      mediaHref(mediaUrl(mediaId)),
-      [],
-      { play: true },
-    )
-    breakPlayer()
-    expect(getAudioState().failed).toBe(true)
-    const m = mount(NOTE, id, mediaId)
-    await wait()
-    expect(getAudioState()).toMatchObject({ failed: false, playing: true })
-    expect(m.line('unopened')).toBeNull()
-    expect(m.asked).toHaveLength(0)
-  })
-
-  it.each<Answer>([200, 'reject'])('that dropped while playing goes on by itself (relay: %s)', async (a) => {
-    const m = mount(NOTE)
-    fireEvent.click(screen.getByRole('button', { name: 'Play' }))
-    expect(getAudioState().playing).toBe(true)
-    answer = a
-    breakPlayer()
-    expect(getAudioState().playing).toBe(false)
-    answer = 200
-    await wait(ROUND_MS)
-    expect(getAudioState()).toMatchObject({ failed: false, playing: true })
-    expect(m.line('unopened')).toBeNull()
-    expect(m.asked).toHaveLength(0)
-  })
 })

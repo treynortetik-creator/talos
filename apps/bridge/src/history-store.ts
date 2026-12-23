@@ -59,7 +59,8 @@ CREATE TABLE IF NOT EXISTS outbox (
   type TEXT NOT NULL,
   json TEXT NOT NULL,
   created_at INTEGER NOT NULL,
-  attempts INTEGER NOT NULL DEFAULT 0
+  attempts INTEGER NOT NULL DEFAULT 0,
+  card_id TEXT
 );
 CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 -- MCP apps (MCP-APPS-SPEC M5.5). No arguments column: they live in the pending file and, when carded, the card ledger.
@@ -90,8 +91,10 @@ CREATE INDEX IF NOT EXISTS app_requests_view ON app_requests(view_id);
 `
 
 /**
- * What a message write did, told to `onWrite` listeners AFTER the statement committed (docs/V2-FEATURES.md V3.1). The
- * search index listens; a listener can never fail or roll back the write. `setSeq` is not forwarded: seq isn't indexed.
+ * What a message write did, told to `onWrite` listeners after its statement ran (docs/V2-FEATURES.md V3.1). A write on its own
+ * has committed by then. One made inside a caller's transaction (a post and its outbox row, transport.ts) has not: the listener
+ * runs inside that transaction, and what it writes to this database is kept or rolled back with the message. The search index
+ * listens; a listener can never fail or roll back the write. `setSeq` is not forwarded: seq isn't indexed.
  */
 export type HistoryWrite =
   | { op: 'upsert'; ord: number; msg: MessageT }
@@ -132,8 +135,12 @@ export class HistoryStore {
     this.db.exec(SCHEMA)
     // outbox rows from before the attempt counter existed
     addColumnIfMissing(this.db, 'outbox', 'attempts', 'INTEGER NOT NULL DEFAULT 0')
+    // and from before a card.create row named its card beside the JSON (outbox-drop.ts needs it when the JSON is damaged)
+    addColumnIfMissing(this.db, 'outbox', 'card_id', 'TEXT')
     // cards from before Schedules: every old row was minted by the agent (docs/SCHEDULES.md S3.4)
     addColumnIfMissing(this.db, 'cards', 'actor', "TEXT NOT NULL DEFAULT 'agent'")
+    // a row copied from an earlier Claude chat keeps the chat's own time in created_at; this is when it came in (pruneOld)
+    addColumnIfMissing(this.db, 'messages', 'copied_at', 'TEXT')
   }
 
   private isClosed = false
@@ -148,9 +155,9 @@ export class HistoryStore {
     this.db.close()
   }
 
-  // ---- post-commit listeners (docs/V2-FEATURES.md V3.1) -------------------------------------------------------
+  // ---- write listeners (docs/V2-FEATURES.md V3.1) -------------------------------------------------------------
 
-  /** Registers a post-commit listener; returns its remover. Use `openHistory()` to get the search index installed. */
+  /** Registers a write listener (see `HistoryWrite` for when it runs); returns its remover. `openHistory()` installs the search index. */
   onWrite(fn: HistoryListener): () => void {
     this.listeners.push(fn)
     return () => {
@@ -163,7 +170,7 @@ export class HistoryStore {
     return this.listeners.length
   }
 
-  /** Called after a write's statement committed. A throwing listener is swallowed: the write already happened. */
+  /** Called after a write's statement ran, inside the caller's transaction if there is one. A throwing listener is swallowed. */
   private told(ev: HistoryWrite) {
     for (const fn of this.listeners) {
       try {
@@ -213,7 +220,11 @@ export class HistoryStore {
     const days = opts.historyDays ?? MESSAGE_RETENTION_MS / (24 * 3600_000)
     const before = iso(days * 24 * 3600_000)
     const out = {
-      messages: days === 0 ? 0 : del('DELETE FROM messages WHERE created_at < ?', before),
+      messages:
+        days === 0
+          ? 0
+          : // a copied row's time here starts at the copy, however old the chat was
+            del('DELETE FROM messages WHERE created_at < ? AND (copied_at IS NULL OR copied_at < ?)', before, before),
       cards: del("DELETE FROM cards WHERE state != 'pending' AND created_at < ?", iso(CARD_RETENTION_MS)),
     }
     if (out.messages > 0 && this.listeners.length) this.told({ op: 'prune', before_iso: before })
@@ -231,6 +242,30 @@ export class HistoryStore {
     if (!this.listeners.length) return
     const ord = this.ordOf(m.id)
     if (ord !== undefined) this.told({ op: 'upsert', ord, msg: m })
+  }
+
+  /**
+   * The rows of one copied chat, all or none, for a thread that is not made yet (past-chats/add.ts). Rows an earlier copy left there when
+   * it was stopped before it made the thread go in the same transaction, so a second try never shows the chat twice.
+   */
+  addImported(rows: readonly MessageT[], copiedAt: string) {
+    const clear = this.db.query('DELETE FROM messages WHERE thread_id = ? AND copied_at IS NOT NULL')
+    const add = this.db.query(
+      'INSERT INTO messages (id, thread_id, seq, created_at, author, json, copied_at) VALUES (?, ?, NULL, ?, ?, ?, ?)',
+    )
+    let cleared = 0
+    this.db
+      .transaction(() => {
+        for (const id of new Set(rows.map((m) => m.thread_id))) cleared += clear.run(id).changes
+        for (const m of rows) add.run(m.id, m.thread_id, m.created_at, m.author, JSON.stringify(m), copiedAt)
+      })
+      .immediate()
+    if (!this.listeners.length) return
+    if (cleared > 0) this.told({ op: 'prune', before_iso: new Date(0).toISOString() })
+    for (const msg of rows) {
+      const ord = this.ordOf(msg.id)
+      if (ord !== undefined) this.told({ op: 'upsert', ord, msg })
+    }
   }
 
   /** One stored message by id, or undefined (never stored, or aged out). */
@@ -287,7 +322,7 @@ export class HistoryStore {
   /**
    * When the owner last wrote in a thread before `before` (not counting `exceptId`), or undefined for the first message.
    * A share (via='share', or shared material with no typed words) is not the owner's words and is skipped, the same rule as
-   * ownerAskedIn (share-only.ts).
+   * ownerAskedIn (share-only.ts). Nor is a row copied from an earlier Claude chat (`imported`).
    */
   previousOwnerAt(threadId: string, before: string, exceptId?: string): string | undefined {
     // a statement of its own, finalized: the early return would leave a cached query() mid-step, and its next use throws
@@ -302,7 +337,8 @@ export class HistoryStore {
       }>
       for (const r of rows) {
         try {
-          if (isShareOnly(JSON.parse(r.json) as MessageT)) continue
+          const m = JSON.parse(r.json) as MessageT
+          if (isShareOnly(m) || m.imported) continue
         } catch {
           continue // a row that does not parse is not evidence of the owner's words
         }
@@ -314,10 +350,12 @@ export class HistoryStore {
     }
   }
 
-  /** The owner's rows (any thread) created at or after `iso`, newest first, at most `limit`. */
+  /** The owner's rows (any thread) created at or after `iso`, newest first, at most `limit`. Never one copied from an earlier Claude chat. */
   ownerRowsSince(iso: string, limit: number): MessageT[] {
     const rows = this.db
-      .query("SELECT json FROM messages WHERE author = 'owner' AND created_at >= ? ORDER BY ord DESC LIMIT ?")
+      .query(
+        "SELECT json FROM messages WHERE author = 'owner' AND created_at >= ? AND json_extract(json, '$.imported') IS NULL ORDER BY ord DESC LIMIT ?",
+      )
       .all(iso, limit) as Array<{ json: string }>
     return rows.map((r) => JSON.parse(r.json) as MessageT)
   }
@@ -479,17 +517,22 @@ export class HistoryStore {
 
   // ---- outbox ------------------------------------------------------------------------------------------------
 
-  outboxAdd(id: string, type: string, json: string, at: number) {
+  /** `cardId`: the card a card.create row makes, kept beside the JSON so a damaged row still says which card it was. */
+  outboxAdd(id: string, type: string, json: string, at: number, cardId?: string) {
     this.db
-      .query('INSERT OR IGNORE INTO outbox (id, type, json, created_at) VALUES (?, ?, ?, ?)')
-      .run(id, type, json, at)
+      .query('INSERT OR IGNORE INTO outbox (id, type, json, created_at, card_id) VALUES (?, ?, ?, ?, ?)')
+      .run(id, type, json, at, cardId ?? null)
   }
-  outboxGet(id: string): { id: string; type: string; json: string } | undefined {
+  outboxGet(
+    id: string,
+  ): { id: string; type: string; json: string; created_at: number; card_id: string | null } | undefined {
     return (
-      (this.db.query('SELECT id, type, json FROM outbox WHERE id = ?').get(id) as {
+      (this.db.query('SELECT id, type, json, created_at, card_id FROM outbox WHERE id = ?').get(id) as {
         id: string
         type: string
         json: string
+        created_at: number
+        card_id: string | null
       } | null) ?? undefined
     )
   }
@@ -499,13 +542,23 @@ export class HistoryStore {
   outboxAttempt(id: string) {
     this.db.query('UPDATE outbox SET attempts = attempts + 1 WHERE id = ?').run(id)
   }
-  outboxList(): Array<{ id: string; type: string; json: string; attempts: number; created_at: number }> {
-    return this.db.query('SELECT id, type, json, attempts, created_at FROM outbox ORDER BY ord').all() as Array<{
+  outboxList(): Array<{
+    id: string
+    type: string
+    json: string
+    attempts: number
+    created_at: number
+    card_id: string | null
+  }> {
+    return this.db
+      .query('SELECT id, type, json, attempts, created_at, card_id FROM outbox ORDER BY ord')
+      .all() as Array<{
       id: string
       type: string
       json: string
       attempts: number
       created_at: number
+      card_id: string | null
     }>
   }
   outboxCount(): number {

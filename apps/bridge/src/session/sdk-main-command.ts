@@ -37,7 +37,8 @@ export const MAIN_COMMAND_MAX_AGE_MS = 60_000
 
 export const MAIN_COMMAND_WORDS = {
   notRunning: "The session isn't running; start it first.",
-  another: 'Main is handling another command. Send this again in a moment.',
+  /** A sign-in is waited for up to MAIN_SIGNIN_WAIT_MS, so this names what is waited for and never says "in a moment". */
+  another: 'Main is still answering your last command; try again when it finishes.',
   noAnswer: 'Main did not answer. Send this again when it is running.',
   stale: 'That command was too old to run. Send it again.',
 }

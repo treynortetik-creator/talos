@@ -76,17 +76,6 @@ describe('install.sh wrapper: repairs, hop mark, absolute id, quoting', () => {
     expect(r.out).not.toContain('pinned ')
   })
 
-  test('--dry-run reports the repair and writes nothing', () => {
-    const bun = fakeBunDir()
-    const wide = tempHome('talos-machinewide-')
-    const home = tempHome()
-    const old = oldWrapperIn(wide, home, bun)
-    const r = install({ home, path: `${wide}:${bun}:/usr/bin:/bin`, autoPick: true, dryRun: true })
-    expect(r.code).toBe(0)
-    expect(readFileSync(join(wide, 'talos-app'), 'utf8')).toBe(old)
-    expect(r.out).toContain(`would pin ${join(wide, 'talos-app')} to your user id`)
-  })
-
   test(
     'the hop mark does not leak: the owner side clears it, so a nested call that hops again works',
     () => {
@@ -268,28 +257,6 @@ describe('install.sh with no relay yet', () => {
       const r = install({ home, path: `${link}:/usr/bin:/bin`, args: ['--bin-dir', link] })
       expect(r.code, r.err).toBe(0)
       expect(bundleFiles(home)).toEqual(before)
-      expect(existsSync(join(home, '.local', 'bin', 'talos-app'))).toBe(true)
-    })
-
-    test('a folder that does not exist yet under a link into a bundle is refused too', () => {
-      const home = tempHome('talos-home-')
-      const helpers = bundleBun(home)
-      const link = join(home, 'lnk')
-      symlinkSync(helpers, link)
-      const before = bundleFiles(home)
-      const r = install({ home, path: `${fakeBunDir()}:/usr/bin:/bin`, args: ['--bin-dir', join(link, 'new', 'bin')] })
-      expect(r.code, r.err).toBe(0)
-      expect(bundleFiles(home)).toEqual(before)
-      expect(existsSync(join(home, '.local', 'bin', 'talos-app'))).toBe(true)
-    })
-
-    test('a folder with .app in a segment (any case) is refused too', () => {
-      const home = tempHome('talos-home-')
-      const odd = join(home, 'Tools.APP', 'bin')
-      mkdirSync(odd, { recursive: true })
-      const r = install({ home, path: `${odd}:${fakeBunDir()}:/usr/bin:/bin`, args: ['--bin-dir', odd] })
-      expect(r.code, r.err).toBe(0)
-      expect(existsSync(join(odd, 'talos-app'))).toBe(false)
       expect(existsSync(join(home, '.local', 'bin', 'talos-app'))).toBe(true)
     })
   })

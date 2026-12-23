@@ -26,5 +26,30 @@ class OnceAcrossMidnight(unittest.TestCase):
             e.cleanup()
 
 
+class CreatedAfterMidnight(unittest.TestCase):
+    """A job made at 00:30 for 23:30 every day starts tonight, as its preview says; last night's 23:30 was before the job existed."""
+
+    def made(self, when, runner="headless", **cfg):
+        e = Env([], **cfg)
+        self.addCleanup(e.cleanup)
+        self.assertTrue(apply_ok(e, create_change("nite", when=when, runner=runner), now="2026-10-06T00:30")["ok"])
+        return e
+
+    def test_the_tick_does_not_start_it_for_the_night_before(self):
+        for when, key in (({"type": "daily", "time": "23:30"}, "2026-10-06"),
+                          ({"type": "times", "days": "daily", "times": ["12:00", "23:30"]}, "2026-10-06T2330")):
+            e = self.made(when)
+            self.assertEqual(e.due("2026-10-06T00:35", TZ=NY)[1], [], when)
+            self.assertEqual(api(e, ["snapshot"], now="2026-10-06T00:35")[0]["schedules"][0]["today"], "pending")
+            self.assertEqual(e.due("2026-10-06T23:41", TZ=NY)[1], ["nite|" + key])
+            self.assertEqual(e.due("2026-10-07T00:35", TZ=NY)[1], ["nite|" + key])        # its own first night still catches up
+
+    def test_a_live_session_is_not_offered_it_and_cannot_claim_it(self):
+        e = self.made({"type": "daily", "time": "23:30"}, runner="session", session_runner="talos")
+        self.assertEqual(api(e, ["due", "--for", "session"], now="2026-10-06T00:35")[0]["due"], [])
+        req = {"run_id": "r_" + "0" * 26, "ds": "2026-10-05", "runner": "session"}
+        self.assertEqual(api(e, ["claim", "nite"], req, now="2026-10-06T00:35")[0], {"ok": False, "reason": "not_due"})
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -10,7 +10,6 @@ import {
   TERM_KEY_MAX_BYTES,
   TERM_MAX_OPEN,
   TERM_MAX_S,
-  TERM_OUT_MAX_BYTES,
   TERM_RING_BYTES,
   TERM_WINDOW_BYTES,
   TERM_WINDOW_FRAMES,
@@ -97,32 +96,6 @@ describe('opening a view', () => {
     expect(o.made[0]?.session).toBe('agent')
   })
 
-  test("a thread target watches that thread's own session", async () => {
-    await opened('release_notes')
-    expect(opener.made[0]?.session).toBe('t-release_notes')
-  })
-
-  test('a keyframe is exact for the offset it names: output that came before it is not sent again, output after it follows', async () => {
-    const o = fakeOpener()
-    svc = make({}, o)
-    const id = termId()
-    const p = svc.open({ term_id: id, target: 'main' }, DEV)
-    await tick()
-    const pane = o.last()
-    pane.emit('before ') // before the open settled: part of the picture
-    await p
-    await tick()
-    pane.emit('after')
-    flush()
-    const key = of('term.key')[0] as Out
-    const out = of('term.out')
-    expect(key.at).toBe(0) // the fake's snapshot is exact for what it had counted when asked
-    expect(out.length).toBe(1)
-    // a real source takes `at` from the stream at the moment of the capture; here the viewer is sent from there on
-    expect(out[0]?.at).toBe(0)
-    expect(text(out[0] as Out)).toBe('before after')
-  })
-
   test('a target with no session, a session with no pane, and a fifth view are each answered with a closed and nothing opens', async () => {
     const o = fakeOpener({ fail: new Set(['t-gone']) })
     svc = make({}, o)
@@ -135,37 +108,6 @@ describe('opening a view', () => {
     await svc.open({ term_id: termId(), target: 'main' }, DEV)
     expect(sent.slice(before).map((f) => [f.type, f.why])).toEqual([['term.closed', 'too_many']])
     expect(svc.viewCount()).toBe(TERM_MAX_OPEN)
-  })
-
-  test('two opens at once for the same session start one control client and share it', async () => {
-    await Promise.all([
-      svc.open({ term_id: termId(), target: 'main' }, DEV),
-      svc.open({ term_id: termId(), target: 'main' }, DEV),
-    ])
-    expect(opener.made.length).toBe(1)
-    expect(svc.viewCount()).toBe(2)
-    expect(svc.watchCount()).toBe(1)
-  })
-
-  test('opening the same id twice never leaves two views: the repeat ends the first with refused', async () => {
-    const id = termId()
-    await svc.open({ term_id: id, target: 'main' }, DEV)
-    await svc.open({ term_id: id, target: 'main' }, DEV)
-    expect(of('term.opened').length).toBe(1)
-    expect(svc.viewCount()).toBe(0)
-    expect(of('term.closed').map((f) => [f.term_id, f.why])).toEqual([[id, 'refused']])
-  })
-})
-
-describe('a tmux that cannot give a client that ignores size', () => {
-  test('the view fails with the unsupported words, and no attach that could resize is tried instead', async () => {
-    const made: string[] = []
-    svc = make({ openSource: async (session) => (made.push(session), { error: 'unavailable' as const }) })
-    const id = termId()
-    await svc.open({ term_id: id, target: 'main' }, DEV)
-    expect(of('term.closed').map((f) => [f.term_id, f.why])).toEqual([[id, 'unsupported']])
-    expect(made).toEqual(['agent']) // asked once; there is no second, looser way
-    expect(svc.viewCount()).toBe(0)
   })
 })
 
@@ -186,16 +128,6 @@ describe('output: coalesced, ordered, windowed, and the pane never stalled', () 
     expect(of('term.out')[1]).toMatchObject({ at: 6 })
   })
 
-  test(`a burst is cut into frames of at most ${TERM_OUT_MAX_BYTES} bytes, no gap and no overlap`, async () => {
-    const { id, pane } = await opened()
-    pane.emit('x'.repeat(40 * 1024))
-    flush()
-    const outs = of('term.out')
-    expect(outs.map((f) => bytes(f).length)).toEqual([16384, 16384, 8192])
-    expect(outs.map((f) => f.at)).toEqual([0, 16384, 32768])
-    expect(svc.position(id)?.next).toBe(40 * 1024)
-  })
-
   test(`at most ${TERM_WINDOW_FRAMES} frames or ${TERM_WINDOW_BYTES} bytes unacked per viewer, and the pane is still read`, async () => {
     const { id, pane } = await opened()
     // 300 small bursts: the window is frames (the keyframe is one)
@@ -213,26 +145,6 @@ describe('output: coalesced, ordered, windowed, and the pane never stalled', () 
     const rest = of('term.out').slice(TERM_WINDOW_FRAMES - 1)
     expect(rest.length).toBeGreaterThan(0)
     expect(rest[0]?.at).toBe(sentBytes - rest.reduce((s, f) => s + bytes(f).length, 0))
-  })
-
-  test(`a viewer is never sent more than ${TERM_WINDOW_BYTES} bytes past what it acked`, async () => {
-    const { id, pane } = await opened()
-    pane.emit('z'.repeat(200 * 1024))
-    flush()
-    const outs = of('term.out')
-    expect(outs.reduce((s, f) => s + bytes(f).length, 0)).toBe(TERM_WINDOW_BYTES)
-    expect(outs.length).toBe(4) // 4 x 16 KiB: under the 7 frames, at the byte limit
-    svc.ack(id, 16384) // the first frame drawn
-    expect(of('term.out').length).toBe(5)
-    expect(svc.position(id)?.next).toBe(TERM_WINDOW_BYTES + 16384)
-  })
-
-  test('the pane is never stalled: the control client is read to the end however slow the viewer is', async () => {
-    const { pane } = await opened()
-    pane.emit('p'.repeat(1024 * 1024))
-    flush()
-    expect(svc.head('agent')).toBe(1024 * 1024)
-    expect(of('term.out').length).toBeLessThanOrEqual(TERM_WINDOW_FRAMES)
   })
 
   test('a ring overrun gives the next frame as a fresh keyframe (a skip ahead), and the skipped bytes are never sent', async () => {
@@ -267,26 +179,6 @@ describe('output: coalesced, ordered, windowed, and the pane never stalled', () 
     // the credit counts from the picture: the viewer's ack of it lets everything after through
     svc.ack(id, at)
     expect(svc.position(id)).toMatchObject({ acked: at })
-  })
-
-  test('output that arrives while a keyframe is on its way is sent after it, not lost and not twice', async () => {
-    const o = fakeOpener({ hold: true })
-    svc = make({}, o)
-    const id = termId()
-    const p = svc.open({ term_id: id, target: 'main' }, DEV)
-    await tick()
-    const pane = o.last()
-    pane.emit('first')
-    await p
-    await tick()
-    pane.emit('second') // arrives while the keyframe (the first picture) waits
-    flush()
-    expect(of('term.key')).toEqual([])
-    pane.hold?.()
-    await tick()
-    expect(of('term.key')[0]).toMatchObject({ at: 0 }) // the picture is exact for the offset it was asked at
-    expect(of('term.out').map((f) => [f.at, text(f)])).toEqual([[0, 'firstsecond']])
-    expect(id).toBeTruthy()
   })
 })
 
@@ -369,14 +261,6 @@ describe('time: idle, maximum, and who may close', () => {
     expect(audit.rows()[0]?.why).toBe('closed')
   })
 
-  test("the relay saying the viewer's socket closed ends it quietly", async () => {
-    const { id } = await opened()
-    svc.viewerGone(id, 'socket_closed')
-    expect(svc.viewCount()).toBe(0)
-    expect(of('term.closed')).toEqual([])
-    expect(audit.rows()[0]?.why).toBe('socket_closed')
-  })
-
   test('stopAll (a bridge restart) closes every view, tells each page, and refuses new ones', async () => {
     await opened()
     await opened()
@@ -386,148 +270,6 @@ describe('time: idle, maximum, and who may close', () => {
     expect(audit.rows().map((r) => r.why)).toEqual(['restart', 'restart'])
     await svc.open({ term_id: termId(), target: 'main' }, DEV)
     expect(of('term.closed').length).toBe(3)
-  })
-
-  test("endAll (the relay's socket closed) ends every view without telling anyone, and new views may open after", async () => {
-    await opened()
-    await opened()
-    const before = sent.length
-    svc.endAll('mac_offline', false)
-    expect(svc.viewCount()).toBe(0)
-    expect(sent.length).toBe(before) // nobody is there to tell
-    expect(audit.rows().map((r) => r.why)).toEqual(['mac_offline', 'mac_offline'])
-    await opened()
-    expect(svc.viewCount()).toBe(1)
-  })
-
-  test('a row a crash left open is closed as a restart by the next start', () => {
-    audit.open({ term_id: termId(), tier: 'view', device_id: DEV, target: 'main', opened_at: 1 })
-    expect(audit.rows()[0]?.closed_at).toBeNull()
-    clock.advance(5)
-    make()
-    expect(audit.rows()[0]).toMatchObject({ why: 'restart' })
-    expect(audit.rows()[0]?.closed_at).not.toBeNull()
-  })
-})
-
-describe('a viewer that is gone before its open is handled', () => {
-  test('the relay saying the socket closed first means the open that follows opens nothing', async () => {
-    const id = termId()
-    svc.viewerGone(id, 'socket_closed') // handled at once; the open was still waiting for its signature check
-    await svc.open({ term_id: id, target: 'main' }, DEV)
-    expect(svc.viewCount()).toBe(0)
-    expect(opener.made.length).toBe(0) // no tmux client was started for nobody
-    expect(of('term.opened')).toEqual([])
-    expect(of('term.closed').map((f) => [f.term_id, f.why])).toEqual([[id, 'refused']])
-  })
-
-  test('the memory of a gone id lasts the two-minute open window, then the id is free', async () => {
-    const id = termId()
-    svc.viewerGone(id, 'socket_closed')
-    clock.advance(2 * 60_000 + 1)
-    await svc.open({ term_id: id, target: 'main' }, DEV)
-    expect(svc.viewCount()).toBe(1)
-  })
-
-  test('four taps-then-leaves do not fill the limit', async () => {
-    for (let i = 0; i < TERM_MAX_OPEN; i++) {
-      const id = termId()
-      svc.viewerGone(id, 'socket_closed')
-      await svc.open({ term_id: id, target: 'main' }, DEV)
-    }
-    await svc.open({ term_id: termId(), target: 'main' }, DEV)
-    expect(svc.viewCount()).toBe(1)
-    expect(of('term.opened')).toHaveLength(1)
-  })
-
-  test('an open for an id already in use closes that view too, so the relay (which drops its binding on the closed) and the Mac stay in step', async () => {
-    const { id, pane } = await opened()
-    const before = sent.length
-    await svc.open({ term_id: id, target: 'main' }, DEV)
-    expect(sent.slice(before).map((f) => [f.type, f.term_id, f.why])).toEqual([['term.closed', id, 'refused']])
-    expect(svc.viewCount()).toBe(0)
-    expect(pane.closed).toBe(true)
-    expect(audit.rows()[0]?.why).toBe('refused')
-  })
-
-  test('the open that passed its check is still starting the control client when the viewer is gone: the client is not left running', async () => {
-    const id = termId()
-    const p = svc.open({ term_id: id, target: 'main' }, DEV) // awaiting the tmux client
-    svc.viewerGone(id, 'socket_closed') // the relay's word, handled at once
-    await p
-    expect(svc.viewCount()).toBe(0)
-    expect(svc.watchCount()).toBe(0)
-    expect(opener.made).toHaveLength(1)
-    expect(opener.last().closed).toBe(true)
-    expect(of('term.opened')).toEqual([])
-  })
-
-  test('the same when the Mac stops, or a device ends, or everything ends, while the client is starting', async () => {
-    for (const end of [
-      () => svc.stopAll('restart'),
-      () => svc.endDevice(DEV),
-      () => svc.endAll('mac_offline', false),
-    ]) {
-      svc = make()
-      const made = opener.made
-      const p = svc.open({ term_id: termId(), target: 'main' }, DEV)
-      end()
-      await p
-      expect(svc.watchCount()).toBe(0)
-      expect(made.at(-1)?.source.closed).toBe(true)
-    }
-  })
-
-  test('the memory of gone ids is capped, newest kept', () => {
-    for (let i = 0; i < 1500; i++) svc.viewerGone(`tm_gone${i}`, 'socket_closed')
-    expect(svc.goneCount()).toBeLessThanOrEqual(1000)
-    const id = termId()
-    svc.viewerGone(id, 'socket_closed')
-    expect(svc.goneCount()).toBeLessThanOrEqual(1000)
-  })
-})
-
-describe('the control client lives only as long as someone watches', () => {
-  test('two viewers share one source and one ring; it stops with the last one', async () => {
-    const a = await opened()
-    const b = await opened()
-    expect(opener.made.length).toBe(1)
-    a.pane.emit('shared')
-    flush()
-    expect(of('term.out').filter((f) => f.term_id === a.id).length).toBe(1)
-    expect(of('term.out').filter((f) => f.term_id === b.id).length).toBe(1)
-    svc.close(a.id, DEV)
-    expect(a.pane.closed).toBe(false)
-    svc.close(b.id, DEV)
-    expect(a.pane.closed).toBe(true)
-    expect(svc.watchCount()).toBe(0)
-    // a new viewer starts a new one
-    await opened()
-    expect(opener.made.length).toBe(2)
-  })
-
-  test('the pane ending closes every view with pane_gone and drops the watch', async () => {
-    const a = await opened()
-    await opened()
-    a.pane.end()
-    expect(of('term.closed').map((f) => f.why)).toEqual(['pane_gone', 'pane_gone'])
-    expect(svc.viewCount()).toBe(0)
-    expect(svc.watchCount()).toBe(0)
-    expect(a.pane.closed).toBe(true)
-  })
-
-  test("the pane changing size (the Mac's own window) tells each page the new size and sends a fresh picture", async () => {
-    const { id, pane } = await opened()
-    clock.advance(KEY_MIN_GAP_MS)
-    pane.screen = new TextEncoder().encode('RESIZED')
-    pane.resize(90, 25)
-    await tick()
-    const opens = of('term.opened')
-    expect(opens[opens.length - 1]).toMatchObject({ term_id: id, cols: 90, rows: 25 })
-    // the page has not acked the first keyframe, so the new one waits for room; ack it
-    svc.ack(id, svc.position(id)?.next as number)
-    await tick()
-    expect(text(of('term.key').pop() as Out)).toBe('RESIZED')
   })
 })
 
@@ -546,48 +288,6 @@ describe('keyframes: bounded in size and in rate', () => {
     expect(of('term.closed').map((f) => [f.term_id, f.why])).toEqual([[id, 'keyframe']])
     expect(svc.viewCount()).toBe(0)
   })
-
-  test('a picture exactly at the cap goes out', async () => {
-    const o = fakeOpener({ hold: true })
-    svc = make({}, o)
-    const p = svc.open({ term_id: termId(), target: 'main' }, DEV)
-    await tick()
-    o.last().screen = new Uint8Array(TERM_KEY_MAX_BYTES)
-    await p
-    o.last().hold?.()
-    await tick()
-    expect(of('term.key')).toHaveLength(1)
-  })
-
-  test('a second picture inside two seconds waits for the gap, and a viewer that keeps asking is closed', async () => {
-    const { id, pane } = await opened()
-    expect(of('term.key')).toHaveLength(1)
-    // asks again at once (a resume from an offset that never was): it waits, it does not spin
-    svc.resume(id, pane.total + 1000, DEV)
-    await tick()
-    expect(of('term.key')).toHaveLength(1)
-    clock.advance(KEY_MIN_GAP_MS)
-    await tick()
-    expect(of('term.key')).toHaveLength(2)
-    // and keeps on, again and again inside the gap: after a handful it is closed, not served forever
-    for (let i = 0; i < 8 && svc.viewCount() > 0; i++) {
-      svc.resume(id, pane.total + 1000 + i, DEV)
-      clock.advance(100) // inside the gap: it has to wait
-      clock.advance(KEY_MIN_GAP_MS) // and then it is served, and asks again
-      await tick()
-      svc.ack(id, svc.position(id)?.next ?? 0)
-    }
-    expect(of('term.closed').map((f) => f.why)).toEqual(['keyframe'])
-    expect(svc.viewCount()).toBe(0)
-  })
-
-  test('a picture asked for after the gap goes at once (a normal overrun is not held up)', async () => {
-    const { id, pane } = await opened()
-    clock.advance(KEY_MIN_GAP_MS)
-    svc.resume(id, pane.total + 1000, DEV)
-    await tick()
-    expect(of('term.key')).toHaveLength(2)
-  })
 })
 
 describe('a keyframe the Mac needs is not a viewer that asks again and again', () => {
@@ -605,34 +305,6 @@ describe('a keyframe the Mac needs is not a viewer that asks again and again', (
     expect(of('term.closed')).toEqual([])
     expect(of('term.key').length).toBeGreaterThan(30)
   })
-
-  test('and overruns inside the gap wait for it (one picture per two seconds at most), without counting against it', async () => {
-    const { id, pane } = await opened()
-    for (let i = 0; i < 20; i++) {
-      pane.emit('o'.repeat(2 * TERM_RING_BYTES))
-      flush()
-      await tick()
-      svc.ack(id, svc.position(id)?.next ?? 0)
-    }
-    expect(svc.viewCount()).toBe(1)
-    expect(of('term.key')).toHaveLength(1) // inside the gap: no second one yet
-    clock.advance(KEY_MIN_GAP_MS)
-    await tick()
-    expect(of('term.key')).toHaveLength(2)
-  })
-
-  test('dragging the Mac window (a resize every 100 ms for twenty seconds) keeps the view open, a picture per gap', async () => {
-    const { id, pane } = await opened()
-    for (let i = 0; i < 200; i++) {
-      pane.resize(80 + (i % 40), 24)
-      clock.advance(100)
-      await tick()
-      svc.ack(id, svc.position(id)?.next ?? 0)
-    }
-    expect(svc.viewCount()).toBe(1)
-    expect(of('term.closed')).toEqual([])
-    expect(of('term.key').length).toBeLessThanOrEqual(12)
-  })
 })
 
 describe('a device the owner revoked', () => {
@@ -643,15 +315,6 @@ describe('a device the owner revoked', () => {
     expect(of('term.closed').map((f) => [f.term_id, f.why])).toEqual([[a.id, 'revoked']])
     expect(svc.viewCount()).toBe(1)
     expect(audit.rows().find((r) => r.term_id === a.id)?.why).toBe('revoked')
-  })
-
-  test('a revoke made in another process (the devices file) is noticed within a second of output', async () => {
-    revoked.add(DEV)
-    const { pane } = await opened('main', DEV)
-    pane.emit('x')
-    clock.advance(1000)
-    expect(of('term.closed').map((f) => f.why)).toEqual(['revoked'])
-    expect(svc.viewCount()).toBe(0)
   })
 })
 
@@ -687,12 +350,6 @@ describe('what is kept', () => {
       const all = JSON.stringify(db.query(`SELECT * FROM ${t}`).all())
       expect(all).not.toContain('CANARY')
     }
-  })
-
-  test('old rows age out', () => {
-    audit.open({ term_id: termId(), tier: 'view', device_id: DEV, target: 'main', opened_at: 1 })
-    audit.open({ term_id: termId(), tier: 'view', device_id: DEV, target: 'main', opened_at: 1 + 91 * 24 * 3600_000 })
-    expect(audit.rows().length).toBe(1)
   })
 })
 

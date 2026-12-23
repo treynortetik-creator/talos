@@ -9,7 +9,7 @@
 #                                       "skip <job> <sha>" per skipped job. It never fails: GitHub unreadable or anything
 #                                       unexpected prints all five jobs. A skip needs proof; "unsure" is "run".
 #                                       CI_ATTEMPT_URL: this workflow attempt's link; its own statuses are not a rerun.
-#   ci-affected.sh kit <base> <head>    do the install and kit tests (root-install*.test.ts, kit-tests.test.ts) need to run?
+#   ci-affected.sh kit <base> <head>    do the install and kit tests (the kit group of scripts/test-groups.txt) need to run?
 #                                       Exit 0 run, 1 skip (nothing they run changed), 2 git could not say.
 # The rules: apps/web, apps/bridge, apps/relay, docs and CHANGELOG.md add no job of their own (check, mod and image always run); apps/mobile touches the mobile job;
 # desktop is whatever scripts/ci-desktop-gate.sh says (its path list is the one list of desktop paths); anything else (the
@@ -55,19 +55,20 @@ affected_jobs() { # affected_jobs <base> <head>
   echo "$out"
 }
 
-# The install and kit tests are about three quarters of the vitest step. They run install.sh, kit/, the plugin, the bridge CLI and
-# the packages it imports, with the lockfile and root config, so those are their inputs. The paths below cannot reach them;
-# anything else (an input, a path nobody listed) runs them.
+# The install and kit tests run when a file the installer or the kit is made of changed (kit-source in scripts/test-groups.txt), or one of
+# the tests or their helpers. The bridge, which install.sh builds, is covered by the core every release run takes. No list: they run.
 kit_affected() { # kit_affected <base> <head>
   local list f rc=1
   case "$1" in '' | -*) return 2 ;; esac
+  # shellcheck source=scripts/test-groups.sh
+  [ -f "$HERE/test-groups.txt" ] && . "$HERE/test-groups.sh" || return 2
   list="$(mktemp)" || return 2
   if ! git diff --name-only -z --no-renames "$1" "$2" -- > "$list" 2>/dev/null; then rm -f "$list"; return 2; fi
   while IFS= read -r -d '' f; do
     case "$f" in
-      scripts/root-install*.ts | scripts/v1-agent-fixture.sh | scripts/kit-tests.test.ts | scripts/kit-run.ts | scripts/size-report.ts | scripts/space-free-tmp.ts) rc=0 ;;
-      apps/web/* | apps/relay/* | apps/mobile/* | apps/desktop/* | docs/* | CHANGELOG.md | scripts/*) ;;
-      *) rc=0 ;;
+      scripts/root-install*.ts | scripts/v1-agent-fixture.sh | scripts/kit-run.ts | scripts/size-report.ts | scripts/space-free-tmp.ts) rc=0 ;;
+      scripts/*.test.ts) ! tg_in kit "${f#scripts/}" || rc=0 ;;
+      *) ! tg_in kit-source "$f" || rc=0 ;;
     esac
   done < "$list"
   rm -f "$list"

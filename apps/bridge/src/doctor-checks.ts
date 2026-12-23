@@ -15,14 +15,16 @@ import { parseConfig } from './config-file.ts'
 import { DeviceStore } from './devices.ts'
 import { deafThreadChecks } from './doctor-deaf.ts'
 import { actionRulesUnreadableCheck, guardTimeoutsCheck } from './doctor-guards.ts'
+import { helperBunCheck } from './doctor-helper.ts'
 import { memorySearchCheck, noteIndexCheck } from './doctor-memory.ts'
 import { modDoctorChecks } from './doctor-mods.ts'
 import { readinessChecks } from './doctor-readiness.ts'
 import { osSandboxCheck, osSandboxSocketCheck } from './doctor-sandbox.ts'
+import { schedulerTimerCheck } from './doctor-scheduler.ts'
 import { fileMode, readJsonFile } from './fsutil.ts'
 import { readOsSandboxSwitch } from './guards/os-sandbox.ts'
 import { readKeyPublic } from './keys.ts'
-import { hasTalosKit, isPlainFolder, noKitMessage, plainFolderWarning } from './kit-marker.ts'
+import { hasTalosKit, isOwnFourNames, isPlainFolder, noKitMessage, plainFolderWarning } from './kit-marker.ts'
 import { installMcp, mcpEntry, mcpEntryState, mcpProtectedRoots, readMcpEntry } from './mcp-config.ts'
 import { say } from './owner-words.ts'
 import { linkedAgentsCheck } from './peer/relink.ts'
@@ -32,6 +34,7 @@ import { readLaunchReadiness, resolveClaudeLaunch } from './readiness.ts'
 import { isConnected, relayConnectRow } from './relay/doctor.ts'
 import { RelayHttp } from './relay-http.ts'
 import { feedDeps, relayReleaseReport } from './release-feed.ts'
+import { schedulerVersionCheck } from './schedules/scheduler-copy.ts'
 import { sdkDesktopPath } from './sdk-thread/default-runtime.ts'
 import { probeFts5 } from './search/schema.ts'
 import { bridgeLiveness, runningBridge } from './status-file.ts'
@@ -143,7 +146,8 @@ export async function runDoctorChecks(
   // start refuses such a folder unless --no-kit, so the doctor fails it unless told the same: the bridge alone, with none of
   // Talos around it
   if (hasTalosKit(agentDir)) add('ok', 'Talos kit', `installed in ${agentDir}`)
-  else if (opts.noKit || isPlainFolder(env.home, agentDir)) add('warn', 'Talos kit', plainFolderWarning(agentDir))
+  else if (opts.noKit || isPlainFolder(env.home, agentDir) || isOwnFourNames(agentDir))
+    add('warn', 'Talos kit', plainFolderWarning(agentDir))
   else add('FAIL', 'Talos kit', noKitMessage(agentDir))
   // `doctor --fix-mcp`: the one fix for the older entry, written the way install-mcp writes it (other servers kept)
   if (opts.fixMcp) {
@@ -192,9 +196,23 @@ export async function runDoctorChecks(
   if (memory) checks.push(memory)
   const noteIndex = noteIndexCheck(env.home)
   if (noteIndex) checks.push(noteIndex)
+  const timer = await schedulerTimerCheck(env, {
+    platform: deps.platform ?? process.platform,
+    now: io.now(),
+    raw,
+    ...(deps.launchctl ? { run: deps.launchctl } : {}),
+  })
+  if (timer) checks.push(timer)
   checks.push(...deafThreadChecks(env.home))
+  const helperBun = helperBunCheck(env.home, env.userHome, deps.platform)
+  if (helperBun) checks.push(helperBun)
   const guards = guardTimeoutsCheck(agentDir)
   if (guards) checks.push(guards)
+  const scheduler =
+    env.scheduler === 'off'
+      ? undefined
+      : schedulerVersionCheck({ userHome: env.userHome, raw }, deps.platform ?? process.platform)
+  if (scheduler) checks.push(scheduler)
   const links = cloneLinksDoctorRow(readOsSandboxSwitch(env.home), BRIDGE_DIR)
   if (links) checks.push(links)
   const sandbox = osSandboxCheck(env.home, agentDir)

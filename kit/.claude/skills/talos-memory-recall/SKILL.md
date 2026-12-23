@@ -38,6 +38,8 @@ If nothing comes back, the output ends with a verdict. Believe it:
 - `NO RESULTS -- search verified working` means the control term was found, so the search works and nothing
   matched this phrasing. Try two or three other phrasings, then check `wiki/_index.md`, before telling the user
   it is not recorded.
+- `NO USABLE WORD` means the query held only one-letter or common words, so there was nothing to look up. This
+  is **not** evidence that nothing is recorded. Search again with a name or a more specific word.
 
 ## Hard rule: never fan recall out in parallel
 

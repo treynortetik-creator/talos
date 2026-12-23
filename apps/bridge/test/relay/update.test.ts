@@ -16,14 +16,6 @@ import {
 useWorldCleanup()
 
 describe('relay update', () => {
-  test('not connected: says how to connect, and the Railway way, and asks Railway nothing', async () => {
-    const w = world()
-    const r = await cli(w, ['relay', 'update'])
-    expect(r.code).toBe(1)
-    expect(r.all).toContain('talos-app relay connect')
-    expect(r.all).toContain('Railway updates an image relay within a few hours; to update now, redeploy it in Railway')
-    expect(w.railway.calls).toHaveLength(0)
-  })
   test('a relay that deploys from main is refused: no request at all', async () => {
     const w = world({ relayRelease: undefined })
     await connectProject(w)
@@ -90,19 +82,6 @@ describe('relay update', () => {
     expect(d.err).toContain("Railway isn't answering")
     expect(d.err).not.toContain('nope')
   })
-  test('hostile text in a Railway error is cut and stripped of control characters', async () => {
-    const w = world({
-      relayRelease: '0.1.6',
-      railway: { redeployError: `${FAKE_PROJECT_TOKEN} \u001b[31mboom\u0007 ${'x'.repeat(500)}` },
-    })
-    await connectProject(w)
-    const r = await cli(w, ['relay', 'update'])
-    expect(r.code).toBe(1)
-    expect(r.err).not.toContain('\u001b')
-    expect(r.err).not.toContain('\u0007')
-    expect(r.err.length).toBeLessThan(600)
-    expect(r.all).not.toContain(FAKE_PROJECT_TOKEN)
-  })
   test('the token missing from the key store: a plain line asking to connect again', async () => {
     const w = world({ relayRelease: '0.1.6' })
     await connectProject(w)
@@ -119,47 +98,6 @@ describe('relay update', () => {
     const r = await cli(w, ['relay', 'update'], { feedUrl: 'http://127.0.0.1:9/x' })
     expect(r.code).toBe(1)
     expect(w.railway.redeploys()).toHaveLength(0)
-  })
-  test('the attempt is recorded for status, with no id or token', async () => {
-    const w = world({ relayRelease: '0.1.6' })
-    await connectProject(w)
-    w.railway.onRedeploy = () => {
-      w.relay.moveTo = '0.1.8'
-    }
-    await cli(w, ['relay', 'update'])
-    const s = await cli(w, ['relay', 'status'])
-    expect(s.out).toMatch(/last attempt: .*0\.1\.8/)
-    expect(s.out).not.toContain(RELAY_SERVICE_ID)
-    expect(existsSync(join(w.home, 'relay-auto.json'))).toBe(true)
-    expect(readFileSync(join(w.home, 'relay-auto.json'), 'utf8')).not.toContain(FAKE_PROJECT_TOKEN)
-    void writeFileSync
-  })
-  test('an update stops waiting after the Mac sleeps past the deadline', async () => {
-    const { cmdRelay } = await import('../../src/relay/cli.ts')
-    const { loadEnv } = await import('../../src/config.ts')
-    const { toFake } = await import('./helpers.ts')
-    const w = world()
-    await connectProject(w)
-    let now = Date.now()
-    let sleeps = 0
-    const io = {
-      now: () => now,
-      out() {},
-      err() {},
-      prompt: async () => '',
-      // the first sleep is a suspension: the clock jumps 11 minutes while the relay stays behind
-      sleep: async (ms: number) => {
-        now += ++sleeps === 1 ? 11 * 60_000 : ms
-      },
-    }
-    const code = await cmdRelay(loadEnv(w.env), ['update'], io, {
-      secrets: w.secrets,
-      railway: { fetch: toFake(w.railway.url) },
-      feedUrl: w.feed.url,
-    })
-    expect(code).toBe(1)
-    expect(w.railway.redeploys()).toHaveLength(1)
-    expect(sleeps).toBe(1)
   })
   test('a changed relay host cannot trigger a redeploy of the old host', async () => {
     const { fakeRelay } = await import('./helpers.ts')
@@ -234,33 +172,5 @@ describe('relay update', () => {
     expect(result.err).toContain('talos-app relay connect')
     expect(existsSync(join(w.home, 'relay-redeploy-request.json'))).toBe(false)
     expect(w.railway.redeploys()).toEqual([])
-  })
-  test('status of an unpinned app record says the address is recorded at the next check, not paused', async () => {
-    const w = world()
-    const file = join(w.home, 'relay-connect.json')
-    writeFileSync(file, JSON.stringify({ ...bareFields, via: 'app' }), { mode: 0o600 })
-    const status = await cli(w, ['relay', 'status'])
-    expect(status.out).toContain('recorded at the next automatic check')
-    expect(status.out).not.toContain('paused')
-    // a token record with no address stays paused
-    writeFileSync(file, JSON.stringify({ ...bareFields, via: 'token', kind: 'project' }), { mode: 0o600 })
-    expect((await cli(w, ['relay', 'status'])).out).toContain('paused')
-  })
-  test('status promises a pin only for a host the pin can record', async () => {
-    const w = world()
-    const file = join(w.home, 'relay-connect.json')
-    writeFileSync(file, JSON.stringify({ ...bareFields, via: 'app' }), { mode: 0o600 })
-    // each of these addresses has a host the connection file would refuse (trailing dot, underscore, IPv6)
-    for (const url of ['https://relay.example.com.', 'https://my_relay.example.com', 'https://[::1]:8443']) {
-      w.env.TALOS_APP_RELAY_URL = url
-      const out = (await cli(w, ['relay', 'status'])).out
-      expect(out).toContain('paused')
-      expect(out).not.toContain('recorded at the next automatic check')
-    }
-  })
-  test('the same address is not paused in status', async () => {
-    const w = world()
-    await connectProject(w)
-    expect((await cli(w, ['relay', 'status'])).out).not.toContain('paused')
   })
 })

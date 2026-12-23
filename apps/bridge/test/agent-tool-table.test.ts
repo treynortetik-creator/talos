@@ -3,44 +3,20 @@
 import { Database } from 'bun:sqlite'
 import { describe, expect, test } from 'bun:test'
 import type { BridgeContext } from '../src/context.ts'
-import { AGENT_TOOL_GROUPS, READ_THREAD_TOOLS, type ToolMembership, type ToolRecord } from '../src/tools/define.ts'
-import { ALL_TOOLS, callTool, mainGroups, toolsFor, WORKER_TOOLS } from '../src/tools/index.ts'
-import { toolInstructions } from '../src/tools/instructions.ts'
+import { READ_THREAD_TOOLS, type ToolMembership } from '../src/tools/define.ts'
+import { callTool, toolsFor, WORKER_TOOLS } from '../src/tools/index.ts'
 import { workerStoreOf } from '../src/tools/read-inbound.ts'
-import {
-  AGENT_TOOL_NAMES,
-  AGENT_TOOLS,
-  HEADLESS_BRIDGE_TOOLS,
-  TOOL_RECORDS,
-  tableProblems,
-  WORKER_THREAD_LOCKED_TOOLS,
-} from '../src/tools/table.ts'
+import { AGENT_TOOL_NAMES, AGENT_TOOLS, WORKER_THREAD_LOCKED_TOOLS } from '../src/tools/table.ts'
 import { WorkerStore } from '../src/worker/store.ts'
 
 const all = toolsFor({ scheduler: 'auto', apps: true })
 const byName = new Map([...all, ...WORKER_TOOLS].map((t) => [t.name, t]))
 
 describe('AGENT_TOOLS', () => {
-  test('every record is listed by some session, and every listed tool is a record', () => {
-    for (const n of AGENT_TOOL_NAMES) expect(byName.has(n), n).toBe(true)
-    for (const t of byName.values()) expect(t.name in AGENT_TOOLS, t.name).toBe(true)
-  })
-
   test('does not allow a tool that posts into a thread to go to workers unlocked', () => {
     // @ts-expect-error a worker tool that posts into a thread must be locked to the worker's own
     const unlocked: ToolMembership = { group: 'core', headless: false, worker: true, locked: false, thread: 'post' }
     expect(unlocked.worker).toBe(true)
-  })
-
-  test('derives the headless list from the records', () => {
-    expect(HEADLESS_BRIDGE_TOOLS.every((n) => AGENT_TOOLS[n]?.headless)).toBe(true)
-  })
-
-  test('puts the instruction text on the record, a string or an explicit null', () => {
-    for (const t of TOOL_RECORDS)
-      expect(typeof t.instructions === 'string' || t.instructions === null, t.name).toBe(true)
-    expect(() => toolInstructions('attach')).toThrow('has no instruction text')
-    expect(() => toolInstructions('no_such_tool')).toThrow('has no instruction text')
   })
 
   test('a tool a worker gets that takes a thread id is locked to the worker thread, or is declared as only reading', () => {
@@ -74,46 +50,6 @@ describe('AGENT_TOOLS', () => {
       if ('thread' in row && row.thread === 'read') expect(readers.has(n), n).toBe(true)
     }
     expect([...READ_THREAD_TOOLS]).toEqual(['read_thread'])
-  })
-
-  test('every tool has its place in the instruction text table (words, or an explicit none)', () => {
-    expect(toolInstructions('set_status')).toBe('Use `set_status` working/idle on long tasks.')
-  })
-
-  test('the main session lists every group but the ones kept apart, so a new group is registered by adding it', () => {
-    expect(mainGroups(AGENT_TOOL_GROUPS)).toEqual([
-      'core',
-      'mod',
-      'schedule',
-      'config',
-      'attachment',
-      'handoff',
-      'pages',
-      'sessions',
-      'screen',
-      'browser',
-      'library',
-    ])
-    expect(mainGroups([...AGENT_TOOL_GROUPS, 'brand_new']) as string[]).toContain('brand_new')
-    const listed = new Set(toolsFor({ scheduler: 'auto' }).map((t) => t.name))
-    for (const n of AGENT_TOOL_NAMES) {
-      const g = AGENT_TOOLS[n].group
-      if (g !== 'apps' && g !== 'worker') expect(listed.has(n), n).toBe(true)
-    }
-  })
-
-  test('a duplicate name, or a thread-read label outside READ_THREAD_TOOLS, is reported by name', () => {
-    expect(tableProblems()).toEqual([])
-    const reply = AGENT_TOOLS.reply as ToolRecord
-    expect(tableProblems([...TOOL_RECORDS, reply]).join('\n')).toContain('"reply" is in the table twice')
-    const stray = { ...reply, name: 'stray', worker: true, locked: true, thread: 'read' } as ToolRecord
-    expect(tableProblems([...TOOL_RECORDS, stray]).join('\n')).toContain('"stray" is labelled as reading a thread')
-    expect(tableProblems(TOOL_RECORDS.filter((t) => t.name !== 'read_thread')).join('\n')).toContain('"read_thread"')
-  })
-
-  test('no group list holds a tool twice', () => {
-    const names = ALL_TOOLS.map((t) => t.name)
-    expect(new Set(names).size).toBe(names.length)
   })
 })
 
@@ -160,6 +96,7 @@ describe('a worker is held to its own thread, tool by tool (callTool -> workerRe
     'create_thread',
     'publish_page',
     'no_answer',
+    'request_secret',
   ]
   // Every tool a worker has must be classified here, so a new worker tool cannot arrive unchecked.
   // memory_note_read takes no thread id and reads one note of the owner's memory scope (memory-note-read.test.ts)

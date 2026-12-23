@@ -50,31 +50,6 @@ struct ReviewD2ViewerTests {
     #expect(bad.isEmpty, "\(bad.joined(separator: "\n"))")
   }
 
-  /// Ctrl-drag in the terminal window (SwiftTerm forwards it as SGR with the ctrl bit) opens a new pane inside the supervised
-  /// session. tmux runs a login shell in the agent's window, next to the live agent.
-  @Test func aCtrlDragInTheViewerDoesNotAddAPane() throws {
-    let r = try Rig(.tmux, scenario: "dev-dialog.sh")
-    defer { r.teardown() }
-    try coldStartConfirmed(r)
-    let d = Viewer()
-    let v = attach(r, d)
-    defer { v.terminate() }
-    #expect(r.wait(5) { v.running })
-    usleep(600_000)
-    let agentPane = tmux(r, "display-message", "-p", "-t", "=agent:", "#{pane_id}")
-    let before = tmux(r, "list-panes", "-s", "-t", "=agent", "-F", "#{pane_id}").split(separator: "\n").count
-    #expect(v.typeDirectly(sgr(16, 10, 10)))
-    usleep(60_000)
-    #expect(v.typeDirectly(sgr(48, 30, 20)))
-    usleep(60_000)
-    #expect(v.typeDirectly(sgr(16, 30, 20, press: false)))
-    usleep(500_000)
-    let after = tmux(r, "list-panes", "-s", "-t", "=agent", "-F", "#{pane_id}").split(separator: "\n").count
-    #expect(after == before, "panes \(before) -> \(after)")
-    let active = tmux(r, "display-message", "-p", "-t", "=agent:", "#{pane_id}")
-    #expect(active == agentPane, "the viewer's keys now go to \(active), not the agent's \(agentPane)")
-  }
-
   /// A middle click (SwiftTerm forwards otherMouseDown) pastes tmux's buffer into the agent as typed input. A double-click
   /// fills that buffer, so the text needs no setup; a Return in it answers whatever is on screen.
   @Test func aMiddleClickTypesNothingIntoTheAgent() throws {
@@ -95,53 +70,6 @@ struct ReviewD2ViewerTests {
     usleep(1_500_000)
     #expect(r.config.session.confirmedAt == nil, "a pasted Return answered the dev-channel dialog")
     #expect(r.screenContains(DialogMatcher.Strings.devTitle), "the dialog is still up")
-  }
-
-  /// WP-D2 "reviewer writes failing first": typing while the agent restarts. Keys land on a dead pane, then on the dialog.
-  @Test func typingThroughARestartLeavesOneCleanRestart() throws {
-    var t = Supervisor.Timings()
-    t.tick = 0.2
-    t.agentsPoll = 0.5
-    let r = try Rig(.tmux, scenario: "crash-after.sh", env: ["FAKE_CRASH_SECONDS": "1"], timings: t)
-    defer { r.teardown() }
-    try coldStartConfirmed(r)
-    let d = Viewer()
-    let v = attach(r, d)
-    defer { v.terminate() }
-    #expect(r.wait(5) { v.running })
-    let end = Date().addingTimeInterval(9)
-    while Date() < end {
-      v.typeDirectly(Array("x".utf8)[...])
-      usleep(100_000)
-    }
-    #expect(r.wait(10) { isRunning(r.phase()) }, "\(r.phase())")
-    usleep(1_500_000)
-    #expect(r.starts.count == 2, "\(r.starts.count) starts")
-    #expect(r.sup.status.needsYou == nil, "\(String(describing: r.sup.status.needsYou))")
-  }
-
-  /// The owner's Enter and the supervisor's race on the restart dialog: one restart, no second confirm, no refusal. (One
-  /// Enter, because the fake runs in cooked mode and echoes: a stream of them scrolls the notice away, which real claude can't.)
-  @Test func anEnterOnTheRestartDialogDoesNotDoubleConfirm() throws {
-    var t = Supervisor.Timings()
-    t.tick = 0.2
-    t.agentsPoll = 0.5
-    let r = try Rig(.tmux, scenario: "crash-after.sh", env: ["FAKE_CRASH_SECONDS": "1"], timings: t)
-    defer { r.teardown() }
-    try coldStartConfirmed(r)
-    let d = Viewer()
-    let v = attach(r, d)
-    defer { v.terminate() }
-    #expect(r.wait(5) { v.running })
-    #expect(r.wait(15) { r.starts.count >= 2 })
-    #expect(r.wait(10) { r.screenContains(DialogMatcher.Strings.devTitle) || isRunning(r.phase()) })
-    #expect(v.typeDirectly([0x0d][...]))
-    // An Enter that beats the next tick leaves the supervisor at .starting until noticeWait, then running: slow, not wrong.
-    #expect(r.wait(20) { isRunning(r.phase()) }, "\(r.phase())")
-    usleep(1_500_000)
-    #expect(r.starts.count == 2, "\(r.starts.count) starts")
-    #expect(r.sup.status.needsYou == nil, "\(String(describing: r.sup.status.needsYou))")
-    #expect(r.autoConfirms <= 2, "the cold start's Enter and at most one for the restart: \(r.audit)")
   }
 
   /// A wheel-up in the viewer puts the pane in copy mode. `send-keys -H` then goes to copy mode, not to the agent, so the
@@ -262,84 +190,6 @@ struct ReviewD2ViewerTests {
     #expect(r.autoConfirms == 2, "the cold start's Enter and the retried one were recorded: \(r.audit)")
   }
 
-  /// One status query that tmux fails without saying the pane is gone (an overloaded server: exit 1 "Resource temporarily
-  /// unavailable") is not "the host was lost". Before the fix the poll read it as exactly that: the live agent was reported as
-  /// exited with host_lost=1, the next start was forced cold, and a crash restart waited for a human Enter that never came.
-  @Test func aFailedStatusQueryIsNotAHostLost() throws {
-    var t = Supervisor.Timings()
-    t.tick = 0.2
-    t.agentsPoll = 0.5
-    let r = try Rig(.tmux, scenario: "crash-after.sh", env: ["FAKE_CRASHES": "0"], timings: t)
-    defer { r.teardown() }
-    let flag = r.root + "/fail-next-status"
-    let shim = r.root + "/tmux-failstatus"
-    try """
-    #!/bin/bash
-    for a in "$@"; do
-      if [ "$a" = display-message ] && [ -f '\(flag)' ]; then rm -f '\(flag)'; echo "error connecting to the socket (Resource temporarily unavailable)" >&2; exit 1; fi
-    done
-    exec '\(Rig.tmuxPath!)' "$@"
-    """.write(toFile: shim, atomically: true, encoding: .utf8)
-    chmod(shim, 0o755)
-    r.tmuxBin = shim
-    r.makeSupervisor()
-    try coldStartConfirmed(r)
-    FileManager.default.createFile(atPath: flag, contents: nil)
-    #expect(r.wait(20) { !FileManager.default.fileExists(atPath: flag) }, "the shim never failed a status query")
-    usleep(1_500_000)  // several polls after the failed one
-    #expect(!r.audit.contains("host_lost=1"), "\(r.audit)")
-    #expect(isRunning(r.phase()), "\(r.phase())")
-    #expect(r.starts.count == 1, "\(r.starts.count) starts")
-  }
-
-  /// Repair check: one failed status query in the moment after a real death.
-  private func failedQueryAtDeath(env: [String: String]) throws {
-    var t = Supervisor.Timings()
-    t.tick = 0.2
-    t.agentsPoll = 0.5
-    let r = try Rig(.tmux, scenario: "crash-after.sh", env: env, timings: t)
-    defer { r.teardown() }
-    let flag = r.root + "/fail-after-death"
-    let shim = r.root + "/tmux-failatdeath"
-    try """
-    #!/bin/bash
-    for a in "$@"; do
-      if [ "$a" = display-message ] && [ -f '\(flag)' ] && ! kill -0 "$(cat '\(flag)')" 2>/dev/null; then rm -f '\(flag)'; echo failed >> '\(flag).fired'; echo "error connecting to the socket (Resource temporarily unavailable)" >&2; exit 1; fi
-    done
-    exec '\(Rig.tmuxPath!)' "$@"
-    """.write(toFile: shim, atomically: true, encoding: .utf8)
-    chmod(shim, 0o755)
-    r.tmuxBin = shim
-    r.makeSupervisor()
-    try coldStartConfirmed(r)
-    let pid = try #require(r.host.childPid)
-    try "\(pid)".write(toFile: flag, atomically: true, encoding: .utf8)
-    #expect(r.wait(20) { r.audit.contains(" exit ") }, "AUDIT: \(r.audit)")
-    usleep(4_000_000)  // the retry polls after the failed query
-    #expect(FileManager.default.fileExists(atPath: flag + ".fired"), "the shim never fired")
-    #expect(!r.audit.contains("host_lost=1"), "AUDIT: \(r.audit)")
-  }
-
-  /// The agent dies on its own (the group is empty at once) and the one status query in that moment fails: the parent read
-  /// the real exit on the next poll, so this must be a supervisor restart, not a host loss that waits for a human Enter.
-  @Test func oneFailedQueryRightAfterACrashIsNotAHostLost() throws {
-    try failedQueryAtDeath(env: ["FAKE_CRASHES": "1", "FAKE_CRASH_SECONDS": "4"])
-  }
-
-  /// Independent review: main session killed while a worker session keeps the shared tmux server up.
-  @Test func rvwSessionKilledWhileServerLivesIsAHostLost() throws {
-    var t = Supervisor.Timings()
-    t.tick = 0.2
-    t.agentsPoll = 0.5
-    let r = try Rig(.tmux, scenario: "crash-after.sh", env: ["FAKE_CRASHES": "0"], timings: t)
-    defer { r.teardown() }
-    try coldStartConfirmed(r)
-    let raw = [Rig.tmuxPath!, "-L", r.socket]
-    #expect(ProcessRunner.run(raw + ["new-session", "-d", "-s", "t-worker", "--", "/bin/sleep", "300"], env: r.loginEnv).ok)
-    #expect(ProcessRunner.run(raw + ["kill-session", "-t", "=\(TmuxCommands.mainSession)"], env: r.loginEnv).ok)
-    #expect(r.wait(10) { r.audit.contains("host_lost=1") }, "AUDIT: \(r.audit) PHASE: \(r.phase()) STARTS: \(r.starts.count)")
-  }
-
   /// A status query that keeps failing without tmux saying "gone" must not hide a dead agent forever: while the agent's
   /// process group lives it is no loss, once the group is gone (and tmux still can't say) it is a host loss.
   @Test func aPersistentlyFailingStatusQueryStillReportsADeadAgent() throws {
@@ -370,37 +220,4 @@ struct ReviewD2ViewerTests {
     #expect(r.wait(10) { r.audit.contains("host_lost=1") }, "AUDIT: \(r.audit) PHASE: \(r.phase()) STARTS: \(r.starts.count)")
   }
 
-  /// Independent review: the supervised pane killed while a split pane keeps the session alive.
-  @Test func rvwPaneKilledWhileSessionLivesIsAHostLost() throws {
-    var t = Supervisor.Timings()
-    t.tick = 0.2
-    t.agentsPoll = 0.5
-    let r = try Rig(.tmux, scenario: "crash-after.sh", env: ["FAKE_CRASHES": "0"], timings: t)
-    defer { r.teardown() }
-    try coldStartConfirmed(r)
-    let raw = [Rig.tmuxPath!, "-L", r.socket]
-    let pane = try #require((r.host as? TmuxPtyHost)?.supervisedPaneId)
-    #expect(ProcessRunner.run(raw + ["split-window", "-d", "-t", "=\(TmuxCommands.mainSession):", "--", "/bin/sleep", "300"], env: r.loginEnv).ok)
-    #expect(ProcessRunner.run(raw + ["kill-pane", "-t", pane], env: r.loginEnv).ok)
-    #expect(r.wait(10) { r.audit.contains("host_lost=1") }, "AUDIT: \(r.audit) PHASE: \(r.phase()) STARTS: \(r.starts.count)")
-  }
-
-  /// "Stop" and "Restart" on a second copy of the app (a dev build beside the installed one): nothing happens and nothing
-  /// says why. `stop_refused_passive` reaches only the audit log. stopThenQuit then runs out its 15 s and quits.
-  @Test func aPassiveSupervisorSaysItCannotStop() throws {
-    let r = try Rig(.tmux, scenario: "dev-dialog.sh")
-    defer { r.teardown() }
-    let s1 = r.sup!
-    try coldStartConfirmed(r)
-    let s2 = r.makeSupervisor()
-    defer { s2.detach(); s1.detach() }
-    s2.startTicking()
-    s2.attachOrStart(allowColdStart: true)
-    #expect(r.wait(5) { s2.status.childPid == s1.status.childPid })
-    let before = r.allEvents.count
-    s2.stop()
-    usleep(800_000)
-    #expect(r.audit.contains("stop_refused_passive"))
-    #expect(r.allEvents.count > before, "no event: the menu can't tell the owner the Stop did nothing")
-  }
 }

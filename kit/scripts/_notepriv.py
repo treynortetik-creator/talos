@@ -160,3 +160,10 @@ def status_starts(value, words):
         return mod.status_starts(value, words)
     alt = "|".join(re.escape(str(w).lower()) for w in words)
     return bool(alt) and re.match(r"[\W_]*(?:%s)\b" % alt, str(value).strip().strip("\"'").strip().lower()) is not None
+
+
+def top_status_words(text):
+    """The words of every top-level `status:` in a note's header (after it, on the next line, in a list), quote-aware; never a nested key
+    or text inside a quoted value. [] without the rule's module."""
+    mod = module()
+    return list(mod.top_status_words(text or "")) if mod is not None else []

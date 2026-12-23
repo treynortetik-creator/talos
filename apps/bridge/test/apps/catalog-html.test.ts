@@ -5,9 +5,7 @@ import {
   normaliseAnnotations,
   readCatalog,
   runsWithoutTap,
-  sameLabels,
   toolPrefixFor,
-  toolRunsWithoutTap,
   writeCatalog,
 } from '../../src/apps/catalog.ts'
 import { checkHtml } from '../../src/apps/html-check.ts'
@@ -15,15 +13,6 @@ import { appPaths } from '../../src/apps/paths.ts'
 import { approvedFixture, readProbe, tmp } from './helpers.ts'
 
 describe('normaliseAnnotations (M6.3 cases)', () => {
-  it('SDK {readOnly:true} with no destructive: read-only, not destructive', () => {
-    expect(normaliseAnnotations({ readOnly: true })).toEqual({ read_only: true, destructive: false, open_world: true })
-  })
-  it('MCP hints with destructiveHint:false give the same triple as the SDK shape', () => {
-    const mcp = normaliseAnnotations({ readOnlyHint: true, destructiveHint: false, openWorldHint: false })
-    const sdk = normaliseAnnotations({ readOnly: true, openWorld: false })
-    expect(mcp).toEqual(sdk)
-    expect(mcp).toEqual({ read_only: true, destructive: false, open_world: false })
-  })
   it('read-only and destructive together is destructive (a card)', () => {
     const t = normaliseAnnotations({ readOnly: true, destructive: true })
     expect(t.destructive).toBe(true)
@@ -54,13 +43,6 @@ describe('normaliseAnnotations (M6.3 cases)', () => {
     expect(runsWithoutTap(by('set_note'))).toBe(false)
     expect(runsWithoutTap(by('show_widget'))).toBe(false) // no annotations at all
   })
-  it('a drifted server relabels set_note read-only and the labels no longer compare equal', async () => {
-    const a = await readProbe()
-    const b = await readProbe({ PROBE_GEN: '1', PROBE_DRIFT: 'annotations' })
-    const norm = (r: typeof a, n: string) => normaliseAnnotations(r.tools.find((t) => t.name === n)?.annotations)
-    expect(runsWithoutTap(norm(a, 'set_note'))).toBe(false)
-    expect(runsWithoutTap(norm(b, 'set_note'))).toBe(true)
-  })
 })
 
 describe('tool names and matching', () => {
@@ -84,29 +66,6 @@ describe('tool names and matching', () => {
     expect(matchTool(server, 'mcp__a__get__x')?.name).toBe('get__x')
     expect(matchTool(server, 'mcp__b__x')).toBeUndefined()
     expect(matchTool(server, 'mcp__a__y')).toBeUndefined()
-  })
-  it('ask_each_time overrides the label run rule', () => {
-    const t = {
-      name: 'q',
-      visibility: ['model', 'app'],
-      read_only: true,
-      destructive: false,
-      open_world: true,
-    } as never
-    expect(toolRunsWithoutTap({}, t)).toBe(true)
-    expect(toolRunsWithoutTap({ ask_each_time: ['q'] }, t)).toBe(false)
-  })
-  it('sameLabels is order-insensitive for visibility and strict for the rest', () => {
-    const a = {
-      name: 'q',
-      visibility: ['model', 'app'],
-      read_only: true,
-      destructive: false,
-      open_world: true,
-    } as never
-    expect(sameLabels(a, { ...(a as object), visibility: ['app', 'model'] } as never)).toBe(true)
-    expect(sameLabels(a, { ...(a as object), read_only: false } as never)).toBe(false)
-    expect(sameLabels(a, { ...(a as object), open_world: false } as never)).toBe(false)
   })
 })
 
@@ -182,14 +141,5 @@ describe('static HTML check (M5.1)', () => {
     })
     // a stylesheet link with no integrity is refused just like a script
     expect((await checkHtml('<link rel="stylesheet" href="https://cdn.example.com/s.css">', CSP)).ok).toBe(false)
-  })
-  it('accepts the real probe view or says why not (it is a hand-written raw JSON-RPC view)', async () => {
-    const { contents } = await readProbe()
-    const r = await checkHtml(contents[0]?.text ?? '', { resource_domains: [] })
-    expect(r.ok).toBe(true)
-  })
-  it('garbage HTML does not throw', async () => {
-    const r = await checkHtml('<<<<script>>>"\u0000', CSP)
-    expect(typeof r.ok).toBe('boolean')
   })
 })

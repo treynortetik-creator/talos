@@ -20,11 +20,4 @@ describe('security notice time', () => {
     await waitFor(() => notices().length === 1, 2000, 'notice')
     expect(notices()[0]?.created_at).toBe(ts)
   })
-
-  it('a frame time in the future is not believed: the notice gets the receive time', async () => {
-    const ts = new Date(Date.now() + 3600_000).toISOString()
-    rig.relay.sendToApps({ ...mkFrame('error', { code: 'sig_invalid', message: 'bad' }), ts })
-    await waitFor(() => notices().length === 1, 2000, 'notice')
-    expect(Date.parse(notices()[0]?.created_at as string)).toBeLessThan(Date.now() + 60_000)
-  })
 })

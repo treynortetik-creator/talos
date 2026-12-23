@@ -42,10 +42,15 @@ function actorOf(j: Record<string, unknown>): NormalizedEventT['actor'] {
   return {}
 }
 
+/** A sender's own id as part of a dedup key. A long one is hashed, not cut: two ids can differ only at the end. */
+export function idPart(id: string): string {
+  return id.length <= 200 ? id : `sha256:${sha256Hex(new TextEncoder().encode(id))}`
+}
+
 export function genericDedupKey(raw: RawDelivery): string {
   const h = raw.headers
   const id = h['webhook-id'] ?? h['idempotency-key']
-  return id ? `id:${id.slice(0, 200)}` : `body:${sha256Hex(raw.rawBody)}`
+  return id ? `id:${idPart(id)}` : `body:${sha256Hex(raw.rawBody)}`
 }
 
 export function normalizeGeneric(

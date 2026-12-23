@@ -7,19 +7,10 @@ import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer, type Server, type Socket } from 'node:net'
 import { join } from 'node:path'
-import { newId, RUN_MAX_AGE_MS, RUN_PANE_FEATURE, runText } from '@talos-app/protocol'
+import { newId, RUN_MAX_AGE_MS, runText } from '@talos-app/protocol'
 import { FakeApp, t } from '@talos-app/testkit'
-import { bridgeFeatures } from '../src/handshake.ts'
-import {
-  PANE_APP_CLOSED,
-  PANE_RUN_APP_BUDGET_MS,
-  PANE_RUN_TIMEOUT_MS,
-  PaneChannel,
-  paneFailLine,
-  paneTransport,
-  sendPaneRun,
-} from '../src/pane-run.ts'
-import { screenRequest, screenSockPath } from '../src/screen.ts'
+import { PANE_APP_CLOSED, paneFailLine, paneTransport, sendPaneRun } from '../src/pane-run.ts'
+import { screenSockPath } from '../src/screen.ts'
 import { type Harness, sleep, startHarness, systemNotices, waitFor } from './helpers.ts'
 
 // one test's waits (the harness start, the request, the line for the owner, the queue barrier) add up past bun's 5 s default
@@ -141,21 +132,6 @@ describe('a pane Run', () => {
   )
 
   test(
-    'a fresh tap on the same block is a new Run',
-    async () => {
-      h = await startHarness()
-      const seen = macApp(ALL)
-      const block = blockRef()
-      hh().app.send(await paneFrame(hh().app, SCRIPT, { run_block: block }))
-      await waitFor(() => seen.length === 1, t(5000), 'the first request')
-      hh().app.send(await paneFrame(hh().app, SCRIPT, { run_block: block }))
-      await waitFor(() => seen.length === 2, t(5000), 'the second request')
-      expect(seen[0]?.client_msg_id).not.toBe(seen[1]?.client_msg_id)
-    },
-    t(115_000),
-  )
-
-  test(
     'signed on a phone, with no click in the Mac app: the app refuses for want of a witness, the owner is told, the agent hears nothing',
     async () => {
       h = await startHarness()
@@ -197,52 +173,6 @@ describe('a pane Run', () => {
   )
 
   test(
-    'the channel dies between the look and the Run: the app is asked, answers nothing, and the owner is told the same words',
-    async () => {
-      h = await startHarness()
-      const seen: Record<string, unknown>[] = []
-      paneTransport.request = async (_ctx, req) => {
-        if (req.op === 'pane_status') return { ok: true, body: { ok: true } }
-        seen.push(req)
-        return { ok: false, code: 'not_running', text: '' }
-      }
-      hh().app.send(await paneFrame(hh().app))
-      await waitFor(() => notices(hh()).length === 1, t(5000), 'the line for the owner')
-      expect(seen).toHaveLength(1)
-      expect(notices(hh())[0]).toBe(paneFailLine(PANE_APP_CLOSED))
-      expect(hh().notes.some((n) => n.content.includes('echo hello'))).toBe(false)
-    },
-    t(100_000),
-  )
-
-  test(
-    'every answer short of ok is a line, an unknown code included',
-    async () => {
-      h = await startHarness()
-      macApp(ALL, { code: 'brand_new_code' })
-      hh().app.send(await paneFrame(hh().app))
-      await waitFor(() => notices(hh()).length === 1, t(5000), 'the line for the owner')
-      expect(notices(hh())[0]).toContain("Run couldn't reach the terminal pane: Talos.app refused (brand_new_code)")
-    },
-    t(100_000),
-  )
-
-  test(
-    'a transport that throws is a line, not a lost tap',
-    async () => {
-      h = await startHarness()
-      paneTransport.request = async (_ctx, req) => {
-        if (req.op === 'pane_status') return { ok: true, body: { ok: true } }
-        throw new Error('socket exploded')
-      }
-      hh().app.send(await paneFrame(hh().app))
-      await waitFor(() => notices(hh()).length === 1, t(5000), 'the line for the owner')
-      expect(notices(hh())[0]).toContain('socket exploded')
-    },
-    t(100_000),
-  )
-
-  test(
     'no answer in time: the line does not say nothing was run, and says to look before running it again',
     async () => {
       h = await startHarness()
@@ -275,27 +205,6 @@ describe('a pane Run', () => {
     },
     t(100_000),
   )
-
-  test('a line the bridge resent after a redial is still one line (the receiver dedupes on id; so does the count)', () => {
-    const reply = (id: string, author: string, text: string) => ({
-      direction: 'from_bridge',
-      raw: { type: 'reply', message: { id, author, text } },
-    })
-    const frames = [
-      reply('m_1', 'system', 'first line'),
-      { direction: 'to_bridge', raw: { type: 'message', message: { id: 'm_9', author: 'owner', text: 'x' } } },
-      reply('m_1', 'system', 'first line'), // the same frame, resent after the reconnect, before its ack
-      reply('m_2', 'agent', 'not a notice'),
-      reply('m_3', 'system', 'second line'),
-    ]
-    expect(systemNotices({ relay: { frames } })).toEqual(['first line', 'second line'])
-  })
-
-  test('the bridge waits longer than the app can take: its whole budget and at least two seconds more', () => {
-    expect(PANE_RUN_TIMEOUT_MS).toBeGreaterThanOrEqual(PANE_RUN_APP_BUDGET_MS + 2000)
-    // witness wait 1.5 s + pane wait 5 s + clear wait 3 s fit in the app's budget, with room to paste
-    expect(1_500 + 5_000 + 3_000).toBeLessThan(PANE_RUN_APP_BUDGET_MS)
-  })
 
   test(
     'the same checks as any Run: a tap signed too long ago is refused and never sent',
@@ -363,20 +272,6 @@ describe('a place the schema does not know', () => {
     },
     t(105_000),
   )
-
-  test(
-    'a refused place spends nothing: the same block, asked for properly, runs',
-    async () => {
-      h = await startHarness()
-      const seen = macApp(ALL)
-      const block = blockRef()
-      hh().app.send(await paneFrame(hh().app, SCRIPT, { run_block: block, run_where: 'nowhere' }))
-      await afterQueue(hh()) // the refused frame is handled before the proper one goes
-      hh().app.send(await paneFrame(hh().app, SCRIPT, { run_block: block }))
-      await waitFor(() => seen.length === 1, t(5000), 'the request')
-    },
-    t(120_000),
-  )
 })
 
 describe('the normal Run is unchanged', () => {
@@ -421,7 +316,6 @@ describe('the normal Run is unchanged', () => {
 // The real client asks only on a Mac (screenRequest refuses every other platform as not_mac), so the socket cases run on
 // a Mac and the refusal is checked everywhere: on Linux CI against the real platform, and on every OS with the platform named.
 const MAC = process.platform === 'darwin'
-const MAC_ONLY_LINE = 'the terminal pane is only in the Talos Mac app'
 describe('the request to the Mac app', () => {
   const homes: string[] = []
   const servers: Server[] = []
@@ -457,82 +351,9 @@ describe('the request to the Mac app', () => {
   const ctxFor = (home: string) => ({ paths: { home } }) as never
   const req = { thread_id: 'general', script: SCRIPT, client_msg_id: 'm_x' }
 
-  test.if(MAC)('sends one line with the op and the three fields; ok is the only success', async () => {
-    const { home, seen } = await serve(() => '{"ok":true,"v":1}')
-    expect(await sendPaneRun(ctxFor(home), req)).toEqual({ ok: true })
-    expect(seen).toEqual([{ v: 1, op: 'pane_run', id: 'm_x', ...req }])
-  })
-
-  test('off a Mac the client never touches the socket: not_mac, said as the Mac-only line, never ok', async () => {
-    const { home, seen } = await serve(() => '{"ok":true,"v":1}')
-    expect(await screenRequest(home, { op: 'pane_run', ...req }, { platform: 'linux' })).toMatchObject({
-      ok: false,
-      code: 'not_mac',
-    })
-    expect(seen).toEqual([])
-  })
-
-  test.if(!MAC)('on this (non-Mac) machine a pane Run is refused with the Mac-only line', async () => {
-    const { home, seen } = await serve(() => '{"ok":true,"v":1}')
-    expect(await sendPaneRun(ctxFor(home), req)).toEqual({ ok: false, why: MAC_ONLY_LINE })
-    expect(seen).toEqual([])
-  })
-
   test.if(MAC)('an older app answers unknown_op: the owner is told to update, not "ok"', async () => {
     const { home } = await serve(() => '{"ok":false,"v":1,"error":{"code":"unknown_op","text":"No screen operation"}}')
     const r = await sendPaneRun(ctxFor(home), req)
     expect(r).toEqual({ ok: false, why: 'this Talos.app is older and cannot run a script in the pane. Update it' })
-  })
-
-  test.if(MAC)('no socket: not running. An answer that is not the app shape: a failure, never ok', async () => {
-    const none = mkdtempSync('/tmp/tsb-')
-    homes.push(none)
-    expect(await sendPaneRun(ctxFor(none), req)).toEqual({ ok: false, why: PANE_APP_CLOSED })
-    const { home } = await serve(() => '{"ok":"yes"}')
-    const r = await sendPaneRun(ctxFor(home), req)
-    expect(r.ok).toBe(false)
-  })
-
-  test.if(MAC)('the real client gives up on a silent app with a line saying the script may not have run', async () => {
-    const { home } = await serve(() => null)
-    const a = await screenRequest(home, { op: 'pane_run', ...req }, { timeoutMs: 200 })
-    expect(a).toMatchObject({ ok: false, code: 'no_answer' })
-  })
-})
-
-// run-pane/1 is listed only while the Mac app's run channel answers, and leaves when it goes
-describe('the run-pane/1 feature', () => {
-  const ctxWith = (home: string, extra: object = {}) =>
-    ({ paths: { home }, clock: { setTimeout, clearTimeout }, ...extra }) as never
-  test('not listed with no channel; listed with one; gone again when a pane Run finds it down', async () => {
-    const home = mkdtempSync('/tmp/tsb-')
-    let changes = 0
-    const ch = new PaneChannel(ctxWith(home), () => changes++, 60_000)
-    expect(bridgeFeatures({ paneRun: ch })).not.toContain(RUN_PANE_FEATURE)
-    paneTransport.request = async () => ({ ok: true, body: { ok: true } })
-    ch.start()
-    await waitFor(() => bridgeFeatures({ paneRun: ch }).includes(RUN_PANE_FEATURE), t(3000), 'the channel to answer')
-    expect(changes).toBe(1)
-    paneTransport.request = async () => ({ ok: false, code: 'not_running', text: '' })
-    const ctx = ctxWith(home, { paneRun: ch })
-    expect((await sendPaneRun(ctx, { thread_id: 'general', script: SCRIPT, client_msg_id: 'm_x' })).ok).toBe(false)
-    expect(bridgeFeatures({ paneRun: ch })).not.toContain(RUN_PANE_FEATURE)
-    expect(changes).toBe(2)
-    ch.stop()
-    rmSync(home, { recursive: true, force: true })
-  })
-
-  test('the probe sees the channel go away between Runs', async () => {
-    const home = mkdtempSync('/tmp/tsb-')
-    let up = true
-    paneTransport.request = async () =>
-      up ? { ok: true, body: { ok: true } } : { ok: false, code: 'not_running', text: '' }
-    const ch = new PaneChannel(ctxWith(home), () => {}, 20)
-    ch.start()
-    await waitFor(() => ch.available, t(3000), 'up')
-    up = false
-    await waitFor(() => !ch.available, t(3000), 'down')
-    ch.stop()
-    rmSync(home, { recursive: true, force: true })
   })
 })

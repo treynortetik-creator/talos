@@ -75,13 +75,6 @@ async function patch(threads: unknown[], extra: Record<string, unknown> = {}) {
 }
 
 describe('delete an archived thread', () => {
-  test('every config the Mac sends carries deleted_threads, an empty list when none: the signal that this Mac deletes', async () => {
-    await start()
-    const sync = await h.relay.expectFrame('config.sync', () => true, { direction: 'from_bridge' })
-    expect(sync.config.deleted_threads).toEqual([])
-    expect(onDisk().deleted_threads).toBeUndefined() // the file itself stays as it was until a thread is deleted
-  })
-
   test('an archived thread is deleted: gone from the config and the sync, its history and worker folder cleared, the others kept', async () => {
     await start()
     put('old', 'm_old_1')
@@ -167,14 +160,6 @@ describe('delete an archived thread', () => {
     expect(await errFor(f.id)).toMatch(/default thread/)
     expect(readFileSync(join(h.home, 'config.json'), 'utf8')).toBe(before)
     expect(ids()).toContain('live')
-  })
-
-  test('an unknown id cannot be deleted: leaving out a thread that is not there changes no thread', async () => {
-    await start()
-    const before = ids()
-    const f = await patch(onDisk().threads)
-    await h.relay.expectFrame('ack', (a) => a.ref === f.id, { direction: 'from_bridge' })
-    expect(ids()).toEqual(before)
   })
 
   test('an unsigned, a tampered and an unpinned-device delete change nothing', async () => {

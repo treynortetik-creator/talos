@@ -7,7 +7,7 @@ import { checkControlFresh, supervisorFresh } from '@talos-app/protocol'
 import type { BridgeContext } from '../context.ts'
 import { say } from '../owner-words.ts'
 import { ownerStopWake } from '../sdk-thread/owner-stop.ts'
-import { WorkersReader, writeControl } from '../worker/files.ts'
+import { WorkersReader, writeStop } from '../worker/files.ts'
 
 export const SDK_STOP_WORDS = {
   idle: 'Nothing was running, so nothing was stopped.',
@@ -61,20 +61,16 @@ export function sdkStop(
   if (!f.turn_id || f.turn_id !== entry.turn_started_at)
     return { result: { ok: false, code: 'turn_mismatch', text: SDK_STOP_WORDS.gone }, asked: false }
   try {
-    writeControl(
-      ctx.paths.home,
-      {
-        v: 1,
-        thread_id: f.thread_id,
-        message_ids: [],
-        at: new Date(ctx.clock.now()).toISOString(),
-        reason: 'control',
-        action: 'command',
-        text: ownerStopWake(f.turn_id),
-        by: 'owner',
-      },
-      (msg, fields) => ctx.log.warn(msg, fields),
-    )
+    writeStop(ctx.paths.home, {
+      v: 1,
+      thread_id: f.thread_id,
+      message_ids: [],
+      at: new Date(ctx.clock.now()).toISOString(),
+      reason: 'control',
+      action: 'command',
+      text: ownerStopWake(f.turn_id),
+      by: 'owner',
+    })
   } catch (e) {
     ctx.log.warn('sdk stop not written', { error: (e as Error).message })
     return { result: { ok: false, code: 'internal', text: SDK_STOP_WORDS.notWritten }, asked: false }

@@ -1,5 +1,5 @@
 // Adapters between the relay's connection-created response and the wizard's `{{...}}` variables and script steps.
-// `claim_code` (Gmail, Calendar, Forward) comes straight from the relay's response; the Slack manifest link is derived
+// `claim_code` (Gmail on a work account) comes straight from the relay's response; the Slack manifest link is derived
 // here from `hook_url` (the owner's app, and an agent's bot app); the Apps Script text comes from the browser-safe catalog export of `@talos-app/integrations`.
 import { renderSetupScript, slackBotManifestUrl, slackManifestUrl } from '@talos-app/integrations/catalog'
 import type { RouteRes } from '@talos-app/protocol'
@@ -28,11 +28,25 @@ export function templateContext(created: Created | null): TemplateContext {
   }
 }
 
-/** Apps Script text for a `script` step, or null when the connection has no claim code (or the template is unknown). */
-export function scriptText(templateId: string, ctx: TemplateContext): string | null {
+/**
+ * Apps Script text for a `script` step, or null when the connection has no claim code (or the template is unknown). `fields` is
+ * what the owner typed on the same screen: Gmail's search and forward label live only in the script, so they go in here.
+ */
+export function scriptText(
+  templateId: string,
+  ctx: TemplateContext,
+  fields: Record<string, string> = {},
+): string | null {
   if (!ctx.HOOK_URL || !ctx.CLAIM_CODE) return null
+  const query = fields.query?.trim()
+  const forwardLabel = fields.forward_label?.trim()
   try {
-    return renderSetupScript(templateId, { hookUrl: ctx.HOOK_URL, claimCode: ctx.CLAIM_CODE })
+    return renderSetupScript(templateId, {
+      hookUrl: ctx.HOOK_URL,
+      claimCode: ctx.CLAIM_CODE,
+      ...(query ? { query } : {}),
+      ...(forwardLabel ? { forwardLabel } : {}),
+    })
   } catch {
     return null
   }

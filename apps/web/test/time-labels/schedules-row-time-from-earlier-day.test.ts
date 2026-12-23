@@ -22,31 +22,8 @@ describe('a row whose last run was on an earlier day', () => {
       next_run: '2026-10-28T07:30:00+05:30',
       last_run: { ds: '2026-10-27', started_at: '2026-10-27T07:31:00+05:30', status: 'ok', has_report: false },
     })
-    const st = rowStatus(daily, { nowMs: NOW_MS, tz: TZ, macOnline: true })
+    const st = rowStatus(daily, { nowMs: NOW_MS, tz: TZ, macOnline: true, agent: 'Nova' })
     // expected: "Pending", or "Ran yesterday 7:31 AM" / "Ran Oct 27, 7:31 AM": anything but a bare time from another day
     expect(say(st)).not.toBe('Ran 7:31 AM')
-  })
-
-  it('a failure from last week is not shown with only a clock time', () => {
-    const weekly = job({
-      id: 'weekly-review',
-      when: { type: 'days', days: ['wed'], time: '09:00' },
-      today: 'not_due',
-      wait_reason: null,
-      next_run: '2026-11-04T09:00:00+05:30',
-      last_run: { ds: '2026-10-21', started_at: '2026-10-21T09:00:30+05:30', status: 'failed', has_report: false },
-    })
-    const todayFailure = job({
-      id: 'weekly-review',
-      today: 'failed',
-      wait_reason: null,
-      last_run: { ds: '2026-10-28', started_at: '2026-10-28T09:00:30+05:30', status: 'failed', has_report: false },
-    })
-    const now = Date.parse('2026-10-28T12:00:00+05:30')
-    const old = say(rowStatus(weekly, { nowMs: now, tz: TZ, macOnline: true }))
-    const fresh = say(rowStatus(todayFailure, { nowMs: now, tz: TZ, macOnline: true }))
-    expect(fresh).toBe('Failed 9:00 AM')
-    // expected: a failure seven days old reads differently from one this morning
-    expect(old).not.toBe(fresh)
   })
 })

@@ -10,7 +10,8 @@ export const BUTTONS = { take: 'Have Main take it', keep: 'Keep waiting', drop: 
 
 /**
  * Why the thread did not answer, as the offer stores it: `deadline` (and its three variants for a session that was alive), `switched_off`,
- * `files`, or `code:<ErrorCodeT>` (the router's own reason for a session that failed, is gone, or would not be started).
+ * `files`, `code:<ErrorCodeT>` (the router's own reason for a session that failed, is gone, or would not be started), or `folder:<path>`
+ * (its session did not start: that folder was not there).
  */
 export type OfferReason =
   | 'deadline'
@@ -20,8 +21,24 @@ export type OfferReason =
   | 'switched_off'
   | 'files'
   | `code:${string}`
+  | `folder:${string}`
 
 export const codeReason = (code: ErrorCodeT): OfferReason => `code:${code}`
+
+export const folderReason = (path: string): OfferReason => `folder:${path}`
+const missingFolder = (reason: string): string | undefined =>
+  reason.startsWith('folder:') ? reason.slice('folder:'.length) : undefined
+
+/** The reason as bridge.log may have it: codes only, never the folder's path. */
+export const logReason = (reason: string): string => (missingFolder(reason) === undefined ? reason : 'folder_missing')
+
+/** What the card's body and the plain line add for a missing folder: which one, and what to do. Not in the title, which is cut at 120. */
+const folderHelp = (reason: string): string => {
+  const path = missingFolder(reason)
+  return path === undefined
+    ? ''
+    : ` Its folder, ${path}, isn't there or can't be opened. Put it back (or connect its drive), or choose another folder in the thread's settings. Then send a message to start it again.`
+}
 
 /** The router's reason code behind a stored reason (what Main's note says), `worker_unavailable` when it was not one. */
 export function errorCodeOf(reason: string): ErrorCodeT {
@@ -47,6 +64,7 @@ export function reasonWords(reason: string): string {
     case 'files':
       return "your attachment couldn't be given to it"
     default: {
+      if (missingFolder(reason) !== undefined) return 'its folder is missing'
       const code = errorCodeOf(reason)
       if (code === 'worker_unavailable') return "its session isn't running"
       if (code === 'usage_governor') return 'plan limits are close'
@@ -81,9 +99,9 @@ const screenWords = (name: string, reason: string): string =>
 
 export const BODY = {
   message: (name: string, n: number, canWait: boolean, reason: string): string =>
-    `${n === 1 ? 'Your message is' : `Your ${n} messages are`} waiting in ${name}.${screenWords(name, reason)} Main can take ${n === 1 ? 'it' : 'them'} instead.${canWait ? ' Or keep waiting for the thread.' : ''}`,
+    `${n === 1 ? 'Your message is' : `Your ${n} messages are`} waiting in ${name}.${screenWords(name, reason)} Main can take ${n === 1 ? 'it' : 'them'} instead.${canWait ? ' Or keep waiting for the thread.' : ''}${folderHelp(reason)}`,
   cardTap: (name: string, reason: string): string =>
-    `Your answer on a card is waiting for ${name}.${screenWords(name, reason)} Main can be told what you chose, or you can drop it.`,
+    `Your answer on a card is waiting for ${name}.${screenWords(name, reason)} Main can be told what you chose, or you can drop it.${folderHelp(reason)}`,
 } as const
 
 /** Where the messages of a card ended up when it closes: `n` of them, and the thread that read them or that they wait for now. */
@@ -184,4 +202,4 @@ export const plainLine = (name: string, reason: string, cardTap = false): string
     cardTap
       ? `${name} can't take your answer right now (${reasonWords(reason)}). Your answer on a card is waiting.`
       : notReached(name, reason)
-  }${screenWords(name, reason)}`
+  }${screenWords(name, reason)}${folderHelp(reason)}`

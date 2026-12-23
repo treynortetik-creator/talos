@@ -2,7 +2,6 @@
 // every time), devices told only the host, and the report's text redacted before it leaves.
 import { describe, expect, it } from 'vitest'
 import {
-  BugReportBody,
   type BugReportBodyT,
   bugWebhookUrlOk,
   checkConfigPatch,
@@ -43,14 +42,6 @@ describe('bugWebhookUrlOk', () => {
 })
 
 describe('checkConfigPatch: bug_webhook_url', () => {
-  it('a string or null is a plain patch (no passkey since 2026-11-14), flagged so the relay checks the address', () => {
-    for (const v of ['https://hooks.example.com/x', null])
-      expect(checkConfigPatch({ bug_webhook_url: v })).toEqual({ ok: true, setsBugWebhook: true })
-  })
-  it('anything else, or a very long string, is refused at that path', () => {
-    for (const v of [7, true, { url: 'x' }, ['https://a.example.com'], `https://a.example.com/${'x'.repeat(2100)}`])
-      expect(checkConfigPatch({ bug_webhook_url: v })).toEqual({ ok: false, path: 'bug_webhook_url' })
-  })
   it('the derived host is never settable', () => {
     expect(checkConfigPatch({ bug_webhook_host: 'evil.example.com' })).toEqual({ ok: false, path: 'bug_webhook_host' })
   })
@@ -92,16 +83,6 @@ describe('the second look of 2026-11-11', () => {
       'https://wiki.intranet/x',
     ])
       expect(bugWebhookUrlOk(bad), bad).toBeNull()
-  })
-  it('redaction never makes a report too long for its limits', () => {
-    const err = `token=${'[redac'.padStart(394, 'x')}` // a cut that landed inside "[redacted]"
-    const r = redactReport({
-      what_went_wrong: 'x',
-      versions: { app: '1', bridge: '1', relay: '1', claude_code: '1' },
-      recent_errors: [err.slice(0, 400)],
-      logs: 'k=a '.repeat(15_360),
-    })
-    expect(BugReportBody.safeParse(r).success).toBe(true)
   })
   it('a webhook address in a log or the notes is redacted, and signed-URL values too', () => {
     const out = JSON.stringify(

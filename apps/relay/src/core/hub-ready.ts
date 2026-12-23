@@ -12,12 +12,16 @@ import {
   newUlid,
   type PresenceT,
   QUIET_LINES_FEATURE,
+  REPLY_PARTIAL_FEATURE,
   RESTART_SCHEDULER_FEATURE,
   readyFeaturesFor,
   SCHEDULES_FEATURE,
   SCHEDULES_FEATURE_V2,
+  SECRET_CARD_FEATURE,
   stripDeviceHidden,
+  TAKE_OVER_FEATURE,
   type ThreadT,
+  WAITING_FEATURE,
   WIDE_FEATURES_FEATURE,
   withLegacyMirror,
 } from '@talos-app/protocol'
@@ -49,13 +53,17 @@ export function uncappedReadyFeatures(): string[] {
       SCHEDULES_FEATURE_V2,
       HEARTBEAT_FEATURE,
       RESTART_SCHEDULER_FEATURE,
+      TAKE_OVER_FEATURE,
       CONFIG_PROPOSE_FEATURE,
       CUSTOM_THEMES_FEATURE,
       NEEDS_YOU_FEATURE, // knows kind:'dialog'; the web build it ships draws it
+      REPLY_PARTIAL_FEATURE, // takes a bridge's `reply.partial` frame and sends it to the visible apps that listed it
+      SECRET_CARD_FEATURE, // passes an owner's sealed `secret.give` to the Mac and its answer back, and keeps nothing of either
       QUIET_LINES_FEATURE, // takes a bridge's `quiet.lines` frame and sends it to the apps that listed it
       BRIDGE_STANDBY_FEATURE, // turns a standby hello away while another bridge is connected
       WIDE_FEATURES_FEATURE, // takes a bridge hello with up to FEATURES_MAX features
       FEATURES_IMPLIED_FEATURE, // reads a bridge's features-implied/1 as its retired features
+      WAITING_FEATURE, // keeps the receipt `waiting` of a message whose device is not paired yet
       ...relayFeatureList(),
     ]),
   ]
@@ -78,8 +86,12 @@ export const readyFrames = {
       // its marker (a bridge's ready-64/1, an app's features-64/1) or a gate takes
       features: readyFeaturesFor(uncappedReadyFeatures(), readerFeatures, forApp),
     })
-    if (!forApp) return base
+    if (!forApp) {
+      const wentBack = this.d.store.wentBack.latest()
+      return wentBack ? { ...base, went_back: wentBack } : base
+    }
     const cfg = this.deviceConfig()
+    const waiting = this.d.store.waitingForPair()
     return {
       ...base,
       agent_config: withLegacyMirror(stripDeviceHidden(cfg ?? DEFAULT_AGENT_CONFIG)), // R1-1: an older app requires a top-level mirror; drop after the next release
@@ -88,6 +100,7 @@ export const readyFrames = {
       unread: this.d.store.unreadByThread(),
       read_upto: this.d.store.readByThread(),
       not_delivered: this.d.store.notDelivered(),
+      ...(waiting.length ? { waiting } : {}),
       statuses: this.d.store.allStatuses(),
       ...Object.assign({}, ...this.readyExtras.map((f) => f())),
     }

@@ -2,18 +2,12 @@
 // with the count, and a button that sends `main_take` with the hash of the list the owner saw. Pure schema checks: an older page keeps
 // every other field, an older relay is never sent the action (it is behind MAIN_TAKE_FEATURE), and the action names its list or nothing.
 import { describe, expect, it } from 'vitest'
-import { MAIN_TAKE_FEATURE, ThreadSessionControlFrame, WorkerStatusItem } from '../src/index.ts'
+import { ThreadSessionControlFrame, WorkerStatusItem } from '../src/index.ts'
 
 const at = '2026-12-15T12:00:00.000Z'
 const waiting = { count: 2, ids_hash: 'a'.repeat(16), oldest_at: at }
 
 describe('WorkerStatusItem.waiting', () => {
-  it('an item without it (an older bridge) parses as before; one with it keeps it', () => {
-    expect(WorkerStatusItem.parse({ thread_id: 'trip', state: 'live' })).toEqual({ thread_id: 'trip', state: 'live' })
-    const full = { thread_id: 'trip', state: 'live', waiting }
-    expect(WorkerStatusItem.parse(full)).toEqual(full)
-  })
-
   it('a value this build cannot read costs only that field, never the item', () => {
     for (const bad of [
       { count: 0, ids_hash: 'a', oldest_at: at },
@@ -54,8 +48,5 @@ describe('thread.session.control main_take', () => {
     expect(ThreadSessionControlFrame.safeParse({ ...base, action: 'main_take' }).success).toBe(false)
     expect(ThreadSessionControlFrame.safeParse({ ...base, action: 'park', ids_hash: 'x' }).success).toBe(false)
     expect(ThreadSessionControlFrame.safeParse({ ...base, action: 'park' }).success).toBe(true)
-  })
-  it('the feature has its own name, versioned', () => {
-    expect(MAIN_TAKE_FEATURE).toBe('main-take/1')
   })
 })

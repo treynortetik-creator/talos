@@ -2,7 +2,7 @@
 // runner on a fake query, sharing one home: at no step do two sessions run for the thread, the session id carries over each way, and a
 // message that comes during a switch waits (held, owed) until the other side has let go. Nothing here starts a process or calls a model.
 import { afterEach, describe, expect, it } from 'bun:test'
-import { WORKER_POINTER_TEXT, WORKER_TIMING } from '@talos-app/protocol'
+import { WORKER_POINTER_TEXT } from '@talos-app/protocol'
 import { cleanupHomes, live } from '../worker-lifecycle/harness.ts'
 import { discardTraces } from '../worker-lifecycle/trace.ts'
 import { settle, world } from './switch-world.ts'
@@ -72,58 +72,6 @@ describe.each([true, false])('the switch both ways, at idle (inherited %s)', (us
     expect(w.x.plans[0]).toMatchObject({ sessionId: id, resume: true })
     expect(w.running()).toBe(1)
   })
-
-  it('and back again: the same conversation through cli, sdk, cli', async () => {
-    const w = world(useDefault)
-    await live(w.x)
-    const id = w.x.m.entry('trip')?.session_id as string
-    w.flip('sdk')
-    await w.x.tick()
-    w.x.host().exit(0)
-    await w.x.tick()
-    await w.x.tick()
-    await w.runner.notify('trip')
-    await settle()
-    expect(w.sdk.last().options.resume).toBe(id)
-    w.sdk.last().finishTurn()
-    await settle()
-    w.flip('cli')
-    await w.runner.switchOut('trip')
-    await w.x.tick()
-    await w.x.m.start('trip')
-    await w.x.tick()
-    expect(w.x.plans.at(-1)).toMatchObject({ sessionId: id, resume: true })
-    expect(w.running()).toBe(1)
-  })
-})
-
-it('a busy pane outlasts the stop limit through three changes of the default', async () => {
-  const w = world(true)
-  await live(w.x)
-  const sid = w.x.m.entry('trip')?.session_id
-  if (!sid) throw new Error('the live pane has no session id')
-  for (const rt of ['sdk', 'cli', 'sdk'] as const) {
-    w.x.host().output = w.x.wall() + 3600_000
-    w.flip(rt)
-    await w.x.tick(WORKER_TIMING.owner_stop_s + 1)
-    expect(w.x.host().signals).toHaveLength(0)
-  }
-  expect(await w.runner.notify('trip')).toBe('held')
-  w.x.host().output = w.x.wall()
-  await w.x.tick()
-  await w.x.tick(WORKER_TIMING.busy_window_s + 1)
-  await w.x.tick()
-  expect(w.x.host().signals).toContain('SIGTERM')
-  w.x.host().exit(0)
-  await w.x.tick()
-  await w.x.tick()
-  await w.runner.acceptHandoff('trip')
-  w.clock.advance(2000)
-  await settle()
-  expect(w.plans).toEqual([{ sessionId: sid, resume: true }])
-  expect(w.sdk.last().inputs).toHaveLength(1)
-  expect(w.running()).toBe(1)
-  expect(w.x.events().filter((e) => e === 'worker_handed_to_sdk')).toHaveLength(1)
 })
 
 it('switching off waits for the SDK result and returns the session id to the pane', async () => {

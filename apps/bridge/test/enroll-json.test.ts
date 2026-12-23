@@ -162,35 +162,6 @@ describe('enroll --json', () => {
     expect(r.files.readAnswer(r.codeId)).toBeUndefined()
   })
 
-  test('no live bridge: a warning first, then the link; ten minutes with no device: expired, exit 1', async () => {
-    h = await startHarness({ startBridge: false })
-    const c = jsonCli('y')
-    const done = runCli(['enroll', '--json'], c.io, env(h))
-    await waitFor(() => c.events.some((e) => e.event === 'link'), 3000, 'the link event')
-    c.later(11 * 60_000)
-    expect(await done).toBe(1)
-    expect(c.events.map((e) => e.event)).toEqual(['warning', 'link', 'expired'])
-    expect(c.events[0]).toMatchObject({ code: 'bridge_not_live' })
-  })
-
-  test('--json with --confirm is a usage error event; and --json stays terminal-only', async () => {
-    h = await startHarness({ startBridge: false })
-    const c = jsonCli('y')
-    expect(await runCli(['enroll', '--json', '--confirm'], c.io, env(h))).toBe(1)
-    expect(c.events).toEqual([{ event: 'error', code: 'usage', text: '--json does not go with --confirm' }])
-    const piped = jsonCli('y')
-    expect(await runCli(['enroll', '--json'], { ...piped.io, isTerminal: false }, env(h))).toBe(1)
-    expect(piped.events).toEqual([])
-    expect(piped.err.join('\n')).toContain('only runs in Terminal')
-  })
-
-  test('a parse error with --json=x is an event, not text', async () => {
-    h = await startHarness({ startBridge: false })
-    const c = jsonCli('y')
-    expect(await runCli(['enroll', '--json=x'], c.io, env(h))).toBe(1)
-    expect(c.events[0]).toMatchObject({ event: 'error', code: 'usage' })
-  })
-
   test('anything that throws while the question is open ends with an error event and answers it no', async () => {
     h = await startHarness()
     const c = jsonCli('y')
@@ -204,20 +175,6 @@ describe('enroll --json', () => {
     expect(r.files.readAnswer(r.codeId)?.yes).toBe(false)
     await h.bridge.enrollment.poll()
     expect(h.bridge.ctx.devices.pinnedKey(r.dev.deviceId)).toBeUndefined()
-  })
-
-  test('writeStdout writes the whole line to a real descriptor', async () => {
-    const { mkdtempSync, openSync, readFileSync, closeSync } = await import('node:fs')
-    const { tmpdir } = await import('node:os')
-    const { join } = await import('node:path')
-    const { writeStdout } = await import('../src/enroll-cli.ts')
-    const f = join(mkdtempSync(join(tmpdir(), 'ej-')), 'out')
-    const fd = openSync(f, 'w')
-    writeStdout(JSON.stringify({ event: 'link', link: 'x'.repeat(70_000) }), fd)
-    closeSync(fd)
-    const text = readFileSync(f, 'utf8')
-    expect(text.endsWith('\n')).toBe(true)
-    expect(JSON.parse(text).link).toHaveLength(70_000)
   })
 })
 

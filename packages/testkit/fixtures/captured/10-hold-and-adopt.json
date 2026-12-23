@@ -29,7 +29,7 @@
               {
                 "code": "held_jobs",
                 "severity": "warn",
-                "text": "1 job changed outside the app and is on hold: daily-digest.",
+                "text": "1 job changed outside the app and is on hold: Daily Digest.",
                 "fix": "Open each job and review the change. After an upgrade from Chronos 0.2, run `talos-app schedules adopt` at the Mac.",
                 "schedule_id": "daily-digest",
                 "since": "2026-10-05T07:30:30-04:00"
@@ -115,7 +115,7 @@
                 {
                   "code": "held_jobs",
                   "severity": "warn",
-                  "text": "1 job changed outside the app and is on hold: daily-digest.",
+                  "text": "1 job changed outside the app and is on hold: Daily Digest.",
                   "fix": "Open each job and review the change. After an upgrade from Chronos 0.2, run `talos-app schedules adopt` at the Mac.",
                   "schedule_id": "daily-digest",
                   "since": "2026-10-05T07:30:40-04:00"

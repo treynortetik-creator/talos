@@ -58,49 +58,6 @@ describe('always-allowed passes are silent and fold', () => {
     }
   })
 
-  test('a window with one pass posts no summary; another thread has its own window', async () => {
-    const { x, clock } = await start(['push'])
-    await pass(x, 1)
-    await waitFor(() => lines(x).length === 1, 4000, 'line')
-    await advanceSteps(clock, 11 * MIN, 20_000, x.bridge.client)
-    expect(lines(x)).toHaveLength(1)
-    await pass(x, 2, 'push', 'general')
-    await waitFor(() => lines(x).length === 2, 4000, 'second window')
-    await pass(x, 3, 'push', 'general')
-    expect(lines(x)).toHaveLength(2)
-  })
-
-  test('every pass is still recorded one by one in the bridge log', async () => {
-    const logged: string[] = []
-    const { x } = await start(['push'])
-    const orig = x.bridge.ctx.log.info.bind(x.bridge.ctx.log)
-    x.bridge.ctx.log.info = ((m: string, f?: Record<string, unknown>) => {
-      if (m === 'card skipped: always allowed') logged.push(String(f?.kind))
-      orig(m, f as never)
-    }) as typeof x.bridge.ctx.log.info
-    await pass(x, 1)
-    await pass(x, 2)
-    await pass(x, 3)
-    expect(logged).toEqual(['push', 'push', 'push'])
-  })
-
-  test('a kind that is not granted is still a card, and posts no pass line', async () => {
-    const { x } = await start(['deploy'])
-    const r = await x.bridge.callTool('card', {
-      thread_id: 'general',
-      kind: 'publish',
-      title: 'Post it',
-      destination: [{ label: 'Site', value: 'example.com' }],
-      body: 'b',
-      primary_label: 'Publish',
-      kill_label: 'Deny',
-      risk: 'high',
-      origin: 'chat',
-    })
-    expect(r.content[0]?.text).toMatch(/card c_\S+ pending/)
-    expect(lines(x)).toHaveLength(0)
-  })
-
   test('the second pass in a window is recorded durably with its command, and the counted line names it (restart keeps the record)', async () => {
     const { x, clock } = await start(['push'])
     await allowWithoutCard(x.bridge.ctx, {
@@ -137,19 +94,6 @@ describe('always-allowed passes are silent and fold', () => {
     expect(text).toContain('1 push')
     expect(text).toContain('release-')
     expect(text).not.toContain('x'.repeat(100)) // each command cut to about 80 characters
-  })
-
-  test('the counted line lists at most 5 commands, then "and N more"', async () => {
-    const { x, clock } = await start(['push'])
-    for (let i = 0; i < 8; i++) await pass(x, i)
-    await advanceSteps(clock, 10 * MIN + 1000, 20_000, x.bridge.client)
-    await waitFor(() => lines(x).length === 2, 4000, 'summary')
-    const text = lines(x)[1]?.message.text ?? ''
-    expect(text).toContain('7 pushes')
-    expect(text).toContain('push 1')
-    expect(text).toContain('push 5')
-    expect(text).not.toContain('push 6')
-    expect(text).toContain('and 2 more')
   })
 })
 

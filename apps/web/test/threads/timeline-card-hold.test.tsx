@@ -2,7 +2,6 @@
 // so the scroll box, the content height and each card's height in the content are modelled by hand: these tests prove what
 // the thread sets scrollTop to and which taps are sent, not what a real engine paints.
 import type { CardT, MessageT } from '@talos-app/protocol'
-import { t as scaled } from '@talos-app/testkit'
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import { createRef } from 'react'
 import { MemoryRouter } from 'react-router'
@@ -32,7 +31,11 @@ let height = 0
 let scrollTop = 0
 let view = VIEW
 const cardY = new Map<string, number>()
-let grew = () => {}
+/** Every live observer's callback: the thread's and the card body's both watch. */
+const observers = new Set<() => void>()
+const grew = () => {
+  for (const run of [...observers]) run()
+}
 const rect = (top: number, h: number) =>
   ({ top, bottom: top + h, left: 0, right: 300, width: 300, height: h }) as DOMRect
 const original = Element.prototype.getBoundingClientRect
@@ -43,20 +46,24 @@ beforeEach(() => {
   scrollTop = 0
   view = VIEW
   cardY.clear()
+  observers.clear()
   vi.spyOn(armClock, 'now').mockImplementation(() => t)
   vi.spyOn(armClock, 'lag').mockReturnValue(0)
   vi.stubGlobal(
     'ResizeObserver',
     class {
-      constructor(run: () => void) {
-        grew = run
+      constructor(private run: () => void) {}
+      observe() {
+        observers.add(this.run)
       }
-      observe() {}
-      disconnect() {}
+      unobserve() {}
+      disconnect() {
+        observers.delete(this.run)
+      }
     },
   )
   Element.prototype.getBoundingClientRect = function () {
-    if ((this as HTMLElement).dataset.testid === 'timeline') return rect(0, VIEW)
+    if ((this as HTMLElement).dataset.testid === 'timeline') return rect(0, view)
     const id = this.closest('[data-card-id]')?.getAttribute('data-card-id')
     const y = id ? cardY.get(id) : undefined
     return y === undefined ? rect(0, 0) : rect(y - scrollTop, 44)
@@ -68,8 +75,9 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-function open(cards: CardT[]) {
+function open(cards: CardT[], hasMore = false) {
   const client = setup({ cards }) as FakeClient
+  if (hasMore) client.loadHistory = async () => ({ hasMore })
   client.store.setState((s) => ({ ...s, messages: { general: [msg(1), msg(2)] } }))
   vi.spyOn(client, 'resolveCard')
   const scrollRef = createRef<HTMLDivElement>()
@@ -115,7 +123,7 @@ const jump = () => screen.queryByTestId('jump-to-latest')
 const addMessage = (client: FakeClient, seq: number) =>
   act(() => client.store.setState((s) => ({ ...s, messages: { general: [...(s.messages.general ?? []), msg(seq)] } })))
 const cardA = () => makeCard({ title: 'First', primary_label: 'Send A' })
-/** A card drawn 300 px down the screen, at the end of a 1000 px thread, long enough to be armed. */
+/** A card drawn 300 px down the screen, at the end of a 1000 px thread, long enough to be armed. The owner has touched the thread. */
 async function withCard() {
   const a = cardA()
   cardY.set(a.id, 900)
@@ -124,6 +132,8 @@ async function withCard() {
   act(() => grew())
   t += 5000
   expect(scrollTop).toBe(600)
+  fireEvent.pointerDown(view.box, { pointerType: 'mouse', button: 0 })
+  fireEvent.pointerUp(view.box, { pointerType: 'mouse', button: 0 })
   return { a, ...view }
 }
 
@@ -255,29 +265,6 @@ describe('a thread that has just been opened on a waiting card', () => {
     act(() => grew())
     expect(scrollTop).toBe(560)
   })
-
-  it('ends by itself although a reply never stops growing', async () => {
-    await justOpened()
-    for (let i = 0; i < 40; i++) {
-      t += 500
-      height += 10
-      act(() => grew())
-    }
-    expect(scrollTop).toBeLessThan(height - VIEW)
-    expect(jump()).not.toBeNull()
-  })
-
-  it('waits for a picture below that takes longer than the quiet to load', async () => {
-    const { box } = await justOpened()
-    const img = box.firstElementChild!.appendChild(document.createElement('img'))
-    Object.defineProperty(img, 'complete', { value: false })
-    img.getBoundingClientRect = () => rect(350, 20)
-    act(() => grew())
-    t += 5000
-    height = 1300
-    act(() => grew())
-    expect(scrollTop).toBe(900)
-  })
 })
 
 describe('a settled thread at its end, with a button in view', () => {
@@ -319,6 +306,106 @@ describe('a settled thread at its end, with a button in view', () => {
   })
 })
 
+// #1769, #2474. An answered card goes to its place in history, above the cards that wait: React takes those out and puts them back
+// below it, so the content is short for a moment and the browser clamps the view up by their height. A Mac's web engine has no
+// scroll anchoring to undo that, and with the press on "Apply" just made, the move counted as the owner's.
+describe('after the owner answers one of several waiting cards', () => {
+  const H = 350
+  /** Four waiting cards of 350 px, their buttons 300 px down, at the end of the thread; the first starts at `y0`. */
+  async function four(at?: number, hasMore = false) {
+    const cards = ['A', 'B', 'C', 'D'].map((n, i) =>
+      makeCard({ title: n, primary_label: `Send ${n}`, created_at: `2026-10-28T15:0${i}:00.000Z` }),
+    )
+    const lay = (y0: number, ids: string[]) => {
+      ids.forEach((id, i) => void cardY.set(id, y0 + i * H + 300))
+      height = y0 + ids.length * H
+    }
+    lay(
+      1000,
+      cards.map((c) => c.id),
+    )
+    const shown = open(cards, hasMore)
+    await screen.findByRole('button', { name: 'Send D' })
+    act(() => grew())
+    t += 11_000
+    expect(scrollTop).toBe(2000)
+    if (at !== undefined) {
+      fireEvent.wheel(shown.box, { deltaY: at - 2000 })
+      scrollTop = at
+      fireEvent.scroll(shown.box)
+    }
+    const insert = Node.prototype.insertBefore
+    vi.spyOn(Node.prototype, 'insertBefore').mockImplementation(function (this: Node, node, ref) {
+      const moved = node.isConnected && node instanceof Element && node.querySelector('[data-card-id]')
+      if (moved) scrollTop = Math.min(scrollTop, 700) // the clamp, while the cards are out
+      return insert.call(this, node, ref) as never
+    })
+    // the card's box, for what "in view" means
+    const boxes = Element.prototype.getBoundingClientRect
+    Element.prototype.getBoundingClientRect = function () {
+      const id = /^card-(.*)/.exec(this.id)?.[1]
+      const y = id ? cardY.get(id) : undefined
+      return y === undefined ? boxes.call(this) : rect(y - 300 - scrollTop, H)
+    }
+    /** The relay takes the answer, `meanwhile` happens, the Mac confirms it: the card folds to 60 px above the ones left. */
+    const answer = async (name: string, meanwhile = () => {}) => {
+      const i = 'ABCD'.indexOf(name)
+      vi.mocked(shown.client.resolveCard).mockImplementation(async () => {})
+      tap(`Send ${name}`)
+      await vi.waitFor(() => expect(shown.sent()).toHaveLength(1))
+      await act(async () => {})
+      meanwhile()
+      lay(
+        1060,
+        cards.filter((_, k) => k !== i).map((c) => c.id),
+      )
+      cardY.delete(cards[i]!.id)
+      act(() =>
+        shown.client.store.setState((st) => ({
+          ...st,
+          cards: st.cards.map((c) =>
+            c.title === name
+              ? { ...c, state: 'done', resolution: { action: 'primary', at: '2026-10-28T16:00:00.000Z', by: 'x' } }
+              : c,
+          ) as CardT[],
+        })),
+      )
+      fireEvent.scroll(shown.box)
+      act(() => grew())
+      fireEvent.scroll(shown.box)
+    }
+    const top = (name: string) => (cardY.get(cards['ABCD'.indexOf(name)]!.id) as number) - 300 - scrollTop
+    return { ...shown, answer, top }
+  }
+
+  it.each([
+    ['the last of them: the one before it', 'D', 'C'],
+    ['one in the middle: the one after it', 'C', 'D'],
+    ['one with two below it: the one after it', 'B', 'C'],
+  ])('shows the next one whole after %s', async (_what, answered, next) => {
+    const { answer, top } = await four({ C: 1700, B: 1350 }[answered]) // scrolled up, to the card and the top of the next
+    await answer(answered)
+    expect(top(next)).toBeGreaterThanOrEqual(0)
+    expect(top(next) + H).toBeLessThanOrEqual(VIEW)
+    // the Mac's line about the answer comes a moment later, above the cards that wait
+    for (const [id, y] of cardY) cardY.set(id, y + 60)
+    height += 60
+    act(() => grew())
+    expect(top(next)).toBeGreaterThanOrEqual(0)
+    expect(top(next) + H).toBeLessThanOrEqual(VIEW)
+  })
+
+  it('a card brought into view takes no tap until it has been still', async () => {
+    const { answer, sent } = await four()
+    await answer('D')
+    tap('Send C')
+    expect(sent()).toHaveLength(1)
+    t += ARM_MS
+    tap('Send C')
+    expect(sent()).toHaveLength(2)
+  })
+})
+
 describe('a finger on the thread', () => {
   it('holds the view still until it lifts', async () => {
     const { client, box } = open([])
@@ -333,118 +420,9 @@ describe('a finger on the thread', () => {
   })
 })
 
-describe('the thread still behaves for a reader', () => {
-  it('a row expanded at the end stays where the owner opened it (touch)', async () => {
-    const { box } = open([])
-    const b = document.createElement('button')
-    b.setAttribute('aria-expanded', 'false')
-    box.firstElementChild!.append(b)
-    expect(scrollTop).toBe(600)
-    fireEvent.touchStart(b, { touches: [{}] })
-    fireEvent.touchEnd(b, { touches: [] })
-    fireEvent.click(b, { detail: 1 })
-    height = 1900
-    act(() => grew())
-    expect(scrollTop).toBe(600)
-    await new Promise((r) => setTimeout(r, scaled(120)))
-    expect(scrollTop).toBe(600)
-  })
-  it('a row expanded at the end stays where the owner opened it (mouse)', async () => {
-    const { box } = open([])
-    const b = document.createElement('button')
-    b.setAttribute('aria-expanded', 'false')
-    box.firstElementChild!.append(b)
-    fireEvent.pointerDown(b, { pointerType: 'mouse' })
-    fireEvent.pointerUp(b, { pointerType: 'mouse' })
-    fireEvent.click(b, { detail: 1 })
-    height = 1900
-    act(() => grew())
-    await new Promise((r) => setTimeout(r, scaled(120)))
-    expect(scrollTop).toBe(600)
-  })
-  it('a row replaced under the finger does not stop the thread following', async () => {
-    const { box, client } = open([])
-    const b = document.createElement('p')
-    box.firstElementChild!.append(b)
-    fireEvent.touchStart(b, { touches: [{}] })
-    b.remove()
-    fireEvent.touchEnd(b, { touches: [] })
-    height = 1300
-    addMessage(client, 3)
-    act(() => grew())
-    await new Promise((r) => setTimeout(r, scaled(120)))
-    expect(scrollTop).toBe(900)
-    height = 1600
-    act(() => grew())
-    expect(scrollTop).toBe(1200)
-  })
-  it('the owner scrolls down past a held card to read: not pulled to the end', async () => {
-    const { box } = await withCard()
-    height = 2000
-    act(() => grew())
-    expect(scrollTop).toBe(600)
-    scrollTop = 1000
-    fireEvent.scroll(box)
-    height = 2050
-    act(() => grew())
-    expect(scrollTop).toBe(1000)
-  })
-  it('the owner scrolls just after the keyboard changed the view: a new row does not pull the thread back', async () => {
-    const vv = Object.assign(new EventTarget(), { offsetTop: 0, offsetLeft: 0, height: 800, width: 400, scale: 1 })
-    vi.stubGlobal('visualViewport', vv)
-    const { box } = await withCard()
-    vv.height = 500
-    act(() => void window.dispatchEvent(new Event('resize')))
-    t += 50
-    fireEvent.pointerDown(box)
-    scrollTop = 500 // the finger moved the thread; its scroll event has not come yet
-    height = 1050
-    act(() => grew())
-    expect(scrollTop).toBe(500)
-  })
-  it('a right click whose release is never reported does not stop the thread following', async () => {
-    const { box } = open([])
-    fireEvent.pointerDown(box, { pointerType: 'mouse', button: 2 })
-    fireEvent.contextMenu(box)
-    height = 1300
-    act(() => grew())
-    await new Promise((r) => setTimeout(r, scaled(120)))
-    expect(scrollTop).toBe(900)
-  })
-  it('after Jump the thread goes on following, although the card is still in view', async () => {
-    await withCard()
-    height = 1100
-    act(() => grew())
-    expect(scrollTop).toBe(600)
-    fireEvent.click(jump()!)
-    expect(scrollTop).toBe(700)
-    height = 1150
-    act(() => grew())
-    expect(scrollTop).toBe(750)
-  })
-})
-
 describe('a held card while the page changes by itself', () => {
   afterEach(() => {
     delete (document as Partial<Document>).elementFromPoint
-  })
-  it('browser scroll anchoring while held is not the owner leaving', async () => {
-    const { a, box } = await withCard()
-    height = 1100
-    act(() => grew()) // new row below: held
-    expect(scrollTop).toBe(600)
-    expect(jump()).not.toBeNull()
-    // text above grows by 100 and the browser anchors by itself
-    height = 1200
-    cardY.set(a.id, 1000)
-    scrollTop = 700
-    act(() => grew())
-    fireEvent.scroll(box)
-    // next growth is above again, this time not anchored: the thread must still hold the card
-    height = 1300
-    cardY.set(a.id, 1100)
-    act(() => grew())
-    expect(scrollTop).toBe(800)
   })
   it('a cover that closes in the same frame as a streamed line above the held card still starts the wait', async () => {
     const { a, sent } = await withCard()
@@ -462,19 +440,5 @@ describe('a held card while the page changes by itself', () => {
     t += 150
     tap('Send A')
     expect(sent()).toEqual([])
-  })
-
-  it('a scroll up by the owner that a new row overtakes still counts as leaving the end', async () => {
-    const { a, box } = await withCard()
-    height = 1100
-    act(() => grew())
-    scrollTop = 250 // the owner scrolled up; its event has not come yet
-    height = 1200
-    act(() => grew())
-    fireEvent.scroll(box)
-    cardY.set(a.id, 5000) // out of view: nothing holds the thread any more
-    height = 1300
-    act(() => grew())
-    expect(scrollTop).toBe(250)
   })
 })

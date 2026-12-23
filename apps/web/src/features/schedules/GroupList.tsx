@@ -4,6 +4,7 @@ import type { ScheduleSnapshotT, ScheduleT } from '@talos-app/protocol'
 import { useState } from 'react'
 import { useNavigate } from 'react-router'
 import { useTalos, useTalosClient } from '../../lib/client.ts'
+import { placeWords, useHost } from '../../lib/hostWords.ts'
 import { cn } from '../../ui/cn.ts'
 import { IconBack } from '../../ui/icons.tsx'
 import { Switch } from '../../ui/index.ts'
@@ -11,20 +12,30 @@ import { searchBoxKeys } from '../../ui/keys.ts'
 import { Link } from '../../ui/link.tsx'
 import { StatusDot } from '../../ui/StatusDot.tsx'
 import { useNow } from '../cards/util.ts'
+import { PHONE_QUERY, useMediaQuery } from '../settings/useMedia.ts'
+import { useAgentName } from '../threads/useThreads.ts'
 import { COPY, fill } from './constants.ts'
 import {
+  BACKGROUND_RUNNER,
   countdownText,
   type JobFilter,
+  type JobStatus,
   jobRunnerText,
   nextJob,
   ONEOFF_GROUP,
   type OrgGroup,
+  onHold,
   type RowStatus,
   RUNNER_WORDS,
   type Runner,
 } from './logic.ts'
 import { ProposalSheet } from './Proposal.tsx'
 import { CAPS, refusalWords, TONE, useSchedTime } from './shared.tsx'
+
+const statusWords = (st: RowStatus) => [st.word, st.time].filter(Boolean).join(' ')
+/** What a screen reader hears after a held row's visible "On hold": the reason, or the row's other status. */
+const holdRest = (st: RowStatus) =>
+  st.word.startsWith(COPY.onHold) ? st.word.slice(COPY.onHold.length) : `. ${statusWords(st)}`
 
 function Row({
   s,
@@ -40,13 +51,17 @@ function Row({
 }) {
   const client = useTalosClient()
   const nav = useNavigate()
+  const agent = useAgentName()
+  const phone = useMediaQuery(PHONE_QUERY)
   const snap = useTalos((st) => st.schedules.snapshot)
   const t = useSchedTime(snap?.health ?? null)
+  const host = useHost()
   const defaultThread = useTalos((st2) => st2.config?.default_thread ?? 'general')
   const [busy, setBusy] = useState(false)
   const paused = snap?.health.paused_all ?? false
   const off = !s.enabled || paused || s.kind === 'command' || s.when.type === 'events'
-  const st: RowStatus = off
+  const held = onHold(s, snap?.health ?? null)
+  const st: JobStatus = off
     ? {
         glyph: '',
         word: !s.enabled
@@ -56,12 +71,20 @@ function Row({
             : s.when.type === 'events'
               ? COPY.statusEvents
               : COPY.statusPaused,
+        ...(!s.enabled
+          ? {}
+          : s.kind === 'command'
+            ? { short: COPY.statusCommandShort }
+            : s.when.type === 'events'
+              ? { short: COPY.statusEventsShort }
+              : {}),
         time: null,
         tone: 'muted',
         running: false,
       }
     : t.status(s)
-  const canPause = !off && s.today !== 'held' && t.macOnline
+  // a held job has no switch at all: it will not run, and the scheduler refuses every change to it but the review
+  const canPause = !off && !held && t.macOnline
   const eventsOnly = s.when.type === 'events'
   const [turnOn, setTurnOn] = useState(false)
 
@@ -75,24 +98,49 @@ function Row({
       setBusy(false)
     }
   }
-  // the status is a dot with its word beside it for a screen reader; the colour is never the only signal
-  const dot = st.running ? 'half' : st.tone === 'muted' ? 'ring' : 'solid'
   const canEdit = s.editable && t.macOnline
-  const editWhy = !t.macOnline ? COPY.editOffline : (s.read_only_reason ?? COPY.editWhy)
+  const editWhy = !t.macOnline
+    ? COPY.editOffline
+    : placeWords(s.read_only_reason ? 'This one can only be changed at the Mac.' : COPY.editWhy, host)
   // who runs the job, in words: shown when it differs from what its group says, read out always
-  const who = jobRunnerText(s, runner, threadName)
-  const normal = jobRunnerText({ runner: 'session', kind: 'claude', permissions: 'full' }, runner, threadName).text
-  const differs = who.text !== normal
+  const who = jobRunnerText(s, runner, threadName, agent)
+  const normal = jobRunnerText(
+    { runner: 'session', kind: 'claude', permissions: 'full' },
+    runner,
+    threadName,
+    agent,
+  ).text
+  // on a phone when it runs has that line instead of the background sentence, which most jobs share (the job page says it too)
+  const differs = who.text !== normal && !(phone && who.text === BACKGROUND_RUNNER)
+  const word = st.short ?? st.word
+  // the word of a job that is held today is "On hold" already: the label beside it is only for the other words
+  const repeatsHold = held && word.startsWith(COPY.onHold)
   return (
-    <li className="flex min-h-11 items-center gap-2 px-4" data-testid={`schedule-row-${s.id}`}>
+    <li className={cn('flex min-h-11 items-center gap-2 px-4', phone && 'py-1')} data-testid={`schedule-row-${s.id}`}>
       <Link
         to={`/schedules/${s.id}`}
-        className="flex min-h-11 min-w-0 flex-1 items-center gap-2 rounded-button transition-colors duration-[var(--dur-1)] ease-talos hover:bg-surface-2 focus-visible:outline-2 focus-visible:outline-focus"
+        className="flex min-h-11 min-w-0 flex-1 flex-col items-start justify-center rounded-button py-1 transition-colors duration-[var(--dur-1)] ease-talos hover:bg-surface-2 focus-visible:outline-2 focus-visible:outline-focus md:flex-row md:items-center md:gap-2 md:py-0"
       >
-        <span className="min-w-0 flex-1">
-          <span className="block truncate">
-            <span className="font-medium">{s.name}</span>
-            {eventsOnly ? null : <span className="text-sm text-text-2"> · {s.when_text}</span>}
+        <span className="w-full min-w-0 md:w-auto md:flex-1">
+          {/* a phone: the name, the whole time and the status word, each on its own line (the name takes up to two); wider: one line, cut at its end */}
+          <span className="block md:truncate">
+            <span
+              className={cn(
+                'block font-medium md:inline',
+                phone ? 'line-clamp-2 [overflow-wrap:anywhere]' : 'truncate',
+              )}
+            >
+              {s.name}
+            </span>
+            {eventsOnly ? null : (
+              <span
+                data-testid="row-when"
+                className="block whitespace-normal text-sm text-text-2 md:inline md:whitespace-nowrap"
+              >
+                <span className="hidden md:inline"> · </span>
+                {s.when_text}
+              </span>
+            )}
           </span>
           <span
             data-testid="row-runner"
@@ -102,30 +150,34 @@ function Row({
             {who.text}
           </span>
         </span>
-        <span data-testid="row-status" className={cn('inline-flex shrink-0 items-center gap-1', TONE[st.tone])}>
-          <StatusDot shape={dot} />
-          <span data-testid="row-glyph" aria-hidden="true" className="text-xs">
-            {st.glyph}
+        <span data-testid="row-status" className={cn('shrink-0 text-xs', TONE[st.tone])}>
+          <span data-testid="row-word" aria-hidden="true">
+            {word}
           </span>
-          <span className="sr-only">{[st.word, st.time].filter(Boolean).join(' ')}</span>
+          {held && !repeatsHold ? <span className="ml-1 text-xs text-warn">{COPY.onHold}</span> : null}
+          <span className="sr-only">{held && !repeatsHold ? holdRest(st) : statusWords(st)}</span>
         </span>
       </Link>
-      <button
-        type="button"
-        aria-label={fill(COPY.editJob, { name: s.name })}
-        aria-describedby={canEdit ? undefined : `ew-${s.id}`}
-        disabled={!canEdit}
-        onClick={() => nav(`/schedules/${s.id}?edit=1`)}
-        className="min-h-11 shrink-0 rounded-button px-2 text-sm text-text-2 underline underline-offset-2 hover:bg-surface-2 focus-visible:outline-2 focus-visible:outline-focus disabled:opacity-50"
-      >
-        {COPY.edit}
-      </button>
-      {canEdit ? null : (
-        <span id={`ew-${s.id}`} className="sr-only">
-          {editWhy}
-        </span>
+      {phone ? null : (
+        <>
+          <button
+            type="button"
+            aria-label={fill(COPY.editJob, { name: s.name })}
+            aria-describedby={canEdit ? undefined : `ew-${s.id}`}
+            disabled={!canEdit}
+            onClick={() => nav(`/schedules/${s.id}?edit=1`)}
+            className="min-h-11 shrink-0 rounded-button px-2 text-sm text-text-2 underline underline-offset-2 hover:bg-surface-2 focus-visible:outline-2 focus-visible:outline-focus disabled:opacity-50"
+          >
+            {COPY.edit}
+          </button>
+          {canEdit ? null : (
+            <span id={`ew-${s.id}`} className="sr-only">
+              {editWhy}
+            </span>
+          )}
+        </>
       )}
-      {off && s.kind !== 'command' && (!s.enabled || eventsOnly) ? (
+      {off && !held && s.kind !== 'command' && (!s.enabled || eventsOnly) ? (
         <Switch
           aria-label={fill(COPY.switchOn, { name: s.name })}
           checked={false}
@@ -250,6 +302,7 @@ export function GroupSection({
   when: (iso: string) => string
   onNotice: (t: string) => void
 }) {
+  const agent = useAgentName()
   const tk = g.key === ONEOFF_GROUP ? 'oneoff' : g.key
   return (
     <section
@@ -301,7 +354,7 @@ export function GroupSection({
               data-testid="group-runner"
               data-runner={g.runner}
             >
-              {RUNNER_WORDS[g.runner]}
+              {fill(RUNNER_WORDS[g.runner], { agent })}
             </span>
           ) : null}
         </button>

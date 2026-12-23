@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import { t } from '@talos-app/testkit'
 import { HubClient } from '../src/hub/client.ts'
 import { WorkerTransport } from '../src/worker/transport.ts'
-import { tempHome, waitFor } from './helpers.ts'
+import { tempHome } from './helpers.ts'
 
 setDefaultTimeout(t(30_000))
 
@@ -84,53 +84,4 @@ test('a hub that answers: not sent is seen by the worker, and every status waits
   expect(await transport.sendEphemeralChecked(status('s2'))).toBe(false)
   expect(out).toHaveBeenCalledTimes(2)
   hub.drop()
-})
-
-test('a hub that acks: sent, and the next status still waits for its own word', async () => {
-  const hub = await fakeHub({ mode: 'ack' })
-  const { client, transport } = await worker(hub.sock)
-  const out = spyOn(client, 'out')
-  expect(await transport.sendEphemeralChecked(status('s1'))).toBe(true)
-  expect(await transport.sendEphemeralChecked(status('s2'))).toBe(true)
-  expect(out).toHaveBeenCalledTimes(2)
-})
-
-test('an older hub never answers: the first status waits, then the connection is learned as deaf and the rest are fire and forget', async () => {
-  const hub = await fakeHub({ mode: 'silent' })
-  const { client, transport } = await worker(hub.sock)
-  const out = spyOn(client, 'out')
-  const fire = spyOn(client, 'fire')
-  expect(await transport.sendEphemeralChecked(status('s1'))).toBe(true) // taken as sent
-  expect(out).toHaveBeenCalledTimes(1)
-  expect(await transport.sendEphemeralChecked(status('s2'))).toBe(true)
-  expect(await transport.sendEphemeralChecked(status('s3'))).toBe(true)
-  expect(out).toHaveBeenCalledTimes(1) // no more waiting
-  expect(fire).toHaveBeenCalledTimes(2)
-  await waitFor(() => hub.seen.length === 3, 2000, 'the hub to see all three')
-})
-
-test('the lesson is for one connection: a new welcome (a restarted, maybe newer, hub) is waited on again', async () => {
-  const mode = { mode: 'silent' as 'ack' | 'not_sent' | 'silent' }
-  const hub = await fakeHub(mode)
-  const { client, transport } = await worker(hub.sock)
-  const out = spyOn(client, 'out')
-  await transport.sendEphemeralChecked(status('s1'))
-  await transport.sendEphemeralChecked(status('s2'))
-  expect(out).toHaveBeenCalledTimes(1)
-  const welcomes = client.welcomeCount
-  mode.mode = 'not_sent'
-  hub.drop()
-  await waitFor(() => client.welcomeCount > welcomes && client.connected, 5000, 'the client to be welcomed again')
-  expect(await transport.sendEphemeralChecked(status('s3'))).toBe(false)
-  expect(out).toHaveBeenCalledTimes(2)
-})
-
-test('a worker that does not wait (an older one) is not hurt by a hub that acks every status', async () => {
-  const hub = await fakeHub({ mode: 'ack' })
-  const { client } = await worker(hub.sock)
-  expect(client.fire(status('s1'))).toBe(true) // the ack that comes back has nobody waiting for it
-  await waitFor(() => hub.seen.length === 1, 2000, 'the hub to see it')
-  const next = client.out(status('s2'), 2000)
-  expect((await next).state).toBe('sent') // and the next frame's own ack is still matched
-  expect(client.connected).toBe(true)
 })

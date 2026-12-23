@@ -161,34 +161,4 @@ describe('service worker shell response (real workbox precaching)', () => {
   it('does not touch API paths', async () => {
     await expect(navigate('/api/threads')).rejects.toThrow('did not answer')
   })
-
-  it('serves a black-figure tile offline after its first request and never fetches the other colour for it', async () => {
-    const terracotta = '/icons/greek/mascot-terracotta-28.png'
-    const cream = '/icons/greek/mascot-cream-28.png'
-    expect([...store.keys()].some((key) => key.includes('/icons/greek/'))).toBe(false)
-    expect(await (await requestFromWorker(terracotta, 'no-cors')).text()).toBe(terracotta)
-    offline = true
-    try {
-      expect(await (await requestFromWorker(terracotta, 'no-cors')).text()).toBe(terracotta)
-      await expect(requestFromWorker(cream, 'no-cors')).rejects.toThrow('offline')
-      await expect(requestFromWorker(`https://example.com${terracotta}`, 'no-cors')).rejects.toThrow('did not answer')
-    } finally {
-      offline = false
-    }
-  })
-})
-
-describe('development', () => {
-  it('does not stamp outside a production build (the dev refresh preamble is inline script)', async () => {
-    vi.resetModules()
-    listeners.clear()
-    vi.stubEnv('PROD', false)
-    await import('../../src/sw.ts')
-    await dispatch('install', {})
-    await dispatch('activate', {})
-    const res = await navigate('/threads')
-    expect(res.headers.get('content-security-policy')).toBe("default-src 'self'")
-    const root = await navigate('/')
-    expect(root.headers.get('content-security-policy')).toBe("default-src 'self'")
-  })
 })

@@ -6,13 +6,11 @@ import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { eventInfo, FOLDER_WORDING, FOLDERS_FEATURE, newUlid, THREAD_FOLDER_CHOSEN_EVENT } from '@talos-app/protocol'
+import { eventInfo, FOLDER_WORDING, newUlid, THREAD_FOLDER_CHOSEN_EVENT } from '@talos-app/protocol'
 import { FakeApp, mkFrame, t } from '@talos-app/testkit'
-import { bridgeFeatures } from '../src/handshake.ts'
-import { INSTRUCTIONS } from '../src/instructions.ts'
 import type { Logger } from '../src/log.ts'
 import { ALL_TOOLS, WORKER_TOOLS } from '../src/tools/index.ts'
-import { HARNESS_START_MS, type Harness, sleep, startHarness, waitFor } from './helpers.ts'
+import { expectAnswer, HARNESS_START_MS, type Harness, sleep, startHarness, waitFor } from './helpers.ts'
 
 setDefaultTimeout(t(30_000)) // a test that starts a harness says HARNESS_START_MS plus its own waits itself
 
@@ -55,20 +53,11 @@ const errors = (x: Harness, ref: string) =>
 
 describe('fs.list through the real Bridge', () => {
   test(
-    'the Mac says it can list folders',
-    async () => {
-      const x = await start()
-      expect(bridgeFeatures(x.bridge.ctx)).toContain(FOLDERS_FEATURE)
-    },
-    HARNESS_START_MS + t(30_000),
-  )
-
-  test(
     'a signed ask for home comes back as folder names only',
     async () => {
       const x = await start()
       const f = await ask(x.app, home)
-      await waitFor(() => listings(x, f.request_id as string).length > 0, 5000, 'fs.listing')
+      await expectAnswer(x.app, 'fs.listing', f)
       const raw = (listings(x, f.request_id as string)[0] as unknown as { raw: Record<string, unknown> }).raw
       expect(raw.entries).toEqual([{ name: 'Projects' }])
       expect(raw.home).toBe(home)
@@ -99,7 +88,7 @@ describe('fs.list through the real Bridge', () => {
       const f = await x.app.sign({ ...mkFrame('fs.list'), request_id: newUlid(), path: home, hidden: false })
       const bytes = JSON.stringify(f)
       x.app.sendRaw(bytes)
-      await waitFor(() => listings(x, f.request_id as string).length > 0, 5000, 'first answer')
+      await expectAnswer(x.app, 'fs.listing', f)
       x.app.sendRaw(bytes)
       await waitFor(() => errors(x, f.id as string).length > 0, 5000, 'replay refused')
       expect(listings(x, f.request_id as string)).toHaveLength(1)
@@ -193,10 +182,6 @@ describe('the agent cannot ask', () => {
   test('no tool, for main or for a thread session, lists or picks folders', () => {
     const names = [...ALL_TOOLS, ...WORKER_TOOLS].map((t) => t.name)
     for (const n of names) expect(n, n).not.toMatch(/folder|browse(?!r_)|list_dir|fs_|directory/i)
-  })
-
-  test('the agent instructions say nothing about the picker', () => {
-    expect(INSTRUCTIONS).not.toMatch(/fs\.list|folder picker|pick a folder|browse folders/i)
   })
 
   test('fs.list is an owner frame: a plain (unsigned) frame of that type is not accepted by the schema', async () => {

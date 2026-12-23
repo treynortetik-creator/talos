@@ -44,7 +44,7 @@ describe('the dialog of several questions', () => {
       now: FIXED_NOW,
     })
     expect(card && dialogOf(card)).toMatchObject({ dialog_kind: 'agent_question', options: [], questions: qs })
-    expect(card?.title).toBe("A question from Trip's session")
+    expect(card?.title).toBe('A question from Trip')
   })
 })
 

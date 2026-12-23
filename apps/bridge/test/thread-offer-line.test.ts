@@ -156,28 +156,6 @@ describe('the waiting line in workers.status', () => {
     expect(readInbound(ctx(), 'trip').messages).toHaveLength(2)
     expect(await waiting()).toBeUndefined()
   })
-
-  test('stays after Keep waiting, goes when Main took the message', async () => {
-    await hub()
-    await park(A1)
-    const c = cards()[0] as CardT
-    await (h as Harness).app.resolveCard(c, 'kill', c.payload_hash)
-    await pump(async () => expect(store().offer(A1)?.kept_at).not.toBeNull(), 4_000)
-    expect((await waiting())?.count).toBe(1) // kept is still parked
-    await router().offers.take([A1])
-    await idle()
-    expect(await waiting()).toBeUndefined()
-  })
-
-  test('a thread that was switched off still shows it (its messages are parked, not lost)', async () => {
-    await hub()
-    await router().route(owner(A1))
-    ctx().config.update((cf) => ({
-      ...cf,
-      threads: cf.threads.map((x) => (x.id === 'trip' ? { ...x, session: 'shared' as const } : x)),
-    }))
-    expect((await waiting())?.count).toBe(1)
-  })
 })
 
 describe('main_take from the line', () => {

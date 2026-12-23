@@ -2,7 +2,7 @@
 // the agent folder, and the answer to Claude Code's trust question for a folder the owner chose (workers-wiring.ts).
 import { ensureDir } from '../fsutil.ts'
 import { workerDir } from '../worker/files.ts'
-import type { CheckedFolder } from '../worker/project-settings.ts'
+import type { SettingsFolder } from '../worker/project-settings.ts'
 import { preAcceptFolderTrust, trustConfigFile } from './folder-trust.ts'
 import { ownerChose } from './owner-folders.ts'
 import { carriedFenceFolder } from './state-fence.ts'
@@ -81,7 +81,7 @@ export function stateWhere(
   threadId: string,
   hookState: unknown,
   folder: string | null,
-  loaded: readonly CheckedFolder[],
+  loaded: readonly SettingsFolder[],
   parent: string | null | false,
   audit: PlannerInputs['audit'],
 ): { sharedOk: boolean; stateFence: string | null } | { refused: string } {

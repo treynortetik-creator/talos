@@ -3,7 +3,8 @@
 
 import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { lookup } from 'node:dns/promises'
-import { auth, type OAuthClientProvider } from '@modelcontextprotocol/sdk/client/auth.js'
+import { auth, type OAuthClientProvider, UnauthorizedError } from '@modelcontextprotocol/sdk/client/auth.js'
+import { OAuthError } from '@modelcontextprotocol/sdk/server/auth/errors.js'
 import type {
   OAuthClientInformationMixed,
   OAuthClientMetadata,
@@ -229,17 +230,30 @@ export function escapeForTerminal(s: string): string {
 
 type Stored = { tokens?: OAuthTokens; client_info?: OAuthClientInformationMixed }
 
-/** OAuth state in the Keychain only (items `oauth`). Interactive redirects are never performed here: they are captured. */
+/** The sign-in a token refresh or an open sign-in page belongs to is no longer the stored one. */
+export class SignedOutError extends UnauthorizedError {
+  constructor() {
+    super('signed out')
+  }
+}
+
+/** OAuth state in the Keychain only (items `oauth` and `refresh`). Interactive redirects are never performed here: they are captured. */
 export class TalosOAuthProvider implements OAuthClientProvider {
   authorizationUrl: URL | undefined
   private verifier = ''
   private stateValue = b64urlEncode(new Uint8Array(randomBytes(32)))
   private cache: Stored | undefined
+  /** False after a save the Keychain could not do or confirm: `cache` is then only built on, and handed out once read again. */
+  private confirmed = false
+  /** Marks the stored sign-in `cache` belongs to; undefined when nothing was stored. */
+  private base: string | undefined
 
   constructor(
     private readonly secrets: ServerSecrets,
     private readonly id: string,
     private readonly redirect: string | undefined,
+    /** `apps login`: the owner is here, so a new registration and the tokens a sign-in code bought become the stored sign-in. */
+    private readonly signingIn = false,
   ) {}
 
   get redirectUrl(): string | undefined {
@@ -262,28 +276,60 @@ export class TalosOAuthProvider implements OAuthClientProvider {
   }
 
   private async load(): Promise<Stored> {
-    this.cache ??= ((await this.secrets.loadOauth(this.id)) as Stored | undefined) ?? {}
+    if (!this.cache || !this.confirmed) {
+      const stored = await this.secrets.loadSignIn(this.id)
+      // read again after a failed save: still the same sign-in, or this connection has none
+      if (this.base !== undefined && stored?.base !== this.base) throw new SignedOutError()
+      this.base = stored?.base
+      this.cache = (stored?.state as Stored | undefined) ?? {}
+      this.confirmed = true
+    }
     return this.cache
   }
-  private async persist(): Promise<void> {
-    await this.secrets.saveOauth(this.id, this.cache ?? {})
+  /** The owner's own sign-in: stored whatever was there, but not over a sign-out made while the sign-in page was open. */
+  private async storeSignIn(next: Stored): Promise<void> {
+    if (this.base !== undefined && !(await this.secrets.loadSignIn(this.id))) throw new SignedOutError()
+    this.base = await this.secrets.saveOauth(this.id, next)
+    this.cache = next
+    this.confirmed = true
+  }
+  /** Anything a refresh got: kept only while the sign-in it came from is still the stored one. */
+  private async storeRefreshed(next: Stored): Promise<void> {
+    if (this.base === undefined) throw new SignedOutError()
+    let kept: boolean
+    try {
+      kept = await this.secrets.saveRefreshed(this.id, this.base, next)
+    } catch (e) {
+      // The Keychain cannot say whether the owner is still signed in, and the server may have retired the old tokens: hand out
+      // neither until it can. A save that follows (the tokens after the client registration) still builds on this one.
+      this.cache = next
+      this.confirmed = false
+      throw e
+    }
+    if (!kept) throw new SignedOutError()
+    this.cache = next // after the save: a refused token is never handed out
+    this.confirmed = true
   }
 
   async clientInformation(): Promise<OAuthClientInformationMixed | undefined> {
     return (await this.load()).client_info
   }
   async saveClientInformation(info: OAuthClientInformationMixed): Promise<void> {
-    const s = await this.load()
-    s.client_info = info
-    await this.persist()
+    const next = { ...(this.cache ?? (await this.load())), client_info: info }
+    await (this.signingIn && this.base === undefined ? this.storeSignIn(next) : this.storeRefreshed(next))
   }
   async tokens(): Promise<OAuthTokens | undefined> {
     return (await this.load()).tokens
   }
-  async saveTokens(tokens: OAuthTokens): Promise<void> {
-    const s = await this.load()
-    s.tokens = tokens
-    await this.persist()
+  /** `registration`: the client the tokens belong to, when it is new. Both are stored in one write. */
+  async saveTokens(tokens: OAuthTokens, registration?: OAuthClientInformationMixed): Promise<void> {
+    const next = {
+      ...(this.cache ?? (await this.load())),
+      ...(registration ? { client_info: registration } : {}),
+      tokens,
+    }
+    // a verifier exists only once the sign-in page was offered; before that, `apps login` merely refreshed what was stored
+    await (this.signingIn && this.verifier ? this.storeSignIn(next) : this.storeRefreshed(next))
   }
   redirectToAuthorization(url: URL): void {
     this.authorizationUrl = url
@@ -293,6 +339,66 @@ export class TalosOAuthProvider implements OAuthClientProvider {
   }
   codeVerifier(): string {
     return this.verifier
+  }
+}
+
+/**
+ * The provider of `apps login`, where the owner is present to sign in again. What the server refuses is forgotten for this login
+ * only: the Keychain keeps the old sign-in until the new one has succeeded, then registration and tokens replace it together.
+ * A running bridge uses TalosOAuthProvider, which cannot forget: a refused refresh there must never sign the owner out.
+ */
+class LoginOAuthProvider extends TalosOAuthProvider {
+  /** The stored refresh token was handed out to be tried. */
+  private refreshTried = false
+  private dropTokens = false
+  private dropClient = false
+  /** The registration made (or confirmed) by this login. It replaces a stored one only together with its tokens. */
+  private newClient: OAuthClientInformationMixed | undefined
+
+  /** Called by the MCP client when the server refuses the refresh token or the registration. */
+  invalidateCredentials(scope: 'all' | 'client' | 'tokens' | 'verifier' | 'discovery'): void {
+    if (scope === 'all' || scope === 'tokens') this.dropTokens = true
+    if (scope === 'all' || scope === 'client') {
+      this.dropClient = true
+      this.newClient = undefined
+    }
+  }
+  /** A refresh was tried and its token is not dropped yet, so signing in without it is still worth a try. */
+  get canDropRefresh(): boolean {
+    return this.refreshTried && !this.dropTokens
+  }
+  /**
+   * The sign-in page was offered for a stored registration made for another callback address. Every login listens on its own
+   * port, and a server may insist on the exact address it registered.
+   */
+  async registeredElsewhere(): Promise<boolean> {
+    if (this.newClient || this.dropClient) return false
+    const uris = ((await super.clientInformation()) as { redirect_uris?: unknown } | undefined)?.redirect_uris
+    return Array.isArray(uris) && !uris.includes(this.redirectUrl)
+  }
+  /** Back to the stored registration, when the server would not make a new one. */
+  keepStoredClient(): void {
+    this.dropClient = false
+    this.newClient = undefined
+  }
+
+  override async clientInformation(): Promise<OAuthClientInformationMixed | undefined> {
+    return this.newClient ?? (this.dropClient ? undefined : await super.clientInformation())
+  }
+  override async saveClientInformation(info: OAuthClientInformationMixed): Promise<void> {
+    // a first login has no old sign-in to keep, so its registration is stored at once
+    const first = !(await super.clientInformation()) && !(await super.tokens())
+    this.newClient = info
+    if (first) await super.saveClientInformation(info)
+  }
+  override async tokens(): Promise<OAuthTokens | undefined> {
+    if (this.dropTokens) return undefined
+    const t = await super.tokens()
+    if (t?.refresh_token) this.refreshTried = true
+    return t
+  }
+  override async saveTokens(tokens: OAuthTokens): Promise<void> {
+    await super.saveTokens(tokens, this.newClient)
   }
 }
 
@@ -378,6 +484,30 @@ export type LoginResult = { ok: true } | { ok: false; reason: string }
 
 export const LOGIN_TIMEOUT_MS = 5 * 60_000
 
+/** The first half of a login: a refresh of the stored sign-in, or else a sign-in page for this login's own callback address. */
+async function startLogin(provider: LoginOAuthProvider, serverUrl: string, fetchFn: FetchLike): Promise<string> {
+  const start = () => auth(provider, { serverUrl, fetchFn })
+  let first: string
+  try {
+    first = await start()
+  } catch (e) {
+    // the MCP client starts over by itself for some refusals of the refresh token; the owner can sign in after any of them
+    if (!(e instanceof OAuthError) || !provider.canDropRefresh) throw e
+    provider.invalidateCredentials('tokens')
+    first = await start()
+  }
+  if (first === 'AUTHORIZED' || !(await provider.registeredElsewhere())) return first
+  provider.invalidateCredentials('all')
+  try {
+    return await start()
+  } catch (e) {
+    if (e instanceof GuardError || isTimeout(e)) throw e
+    // No new registration to be had. The page for the stored one may still work: many servers accept any loopback port.
+    provider.keepStoredClient()
+    return first
+  }
+}
+
 export async function runLogin(a: {
   serverUrl: string
   secrets: ServerSecrets
@@ -389,10 +519,10 @@ export async function runLogin(a: {
   const fetchFn = guardedFetch(a.guard)
   const listener = await (a.listen ?? bunCallbackListener)({ timeoutMs: LOGIN_TIMEOUT_MS })
   try {
-    const provider = new TalosOAuthProvider(a.secrets, a.serverId, `http://127.0.0.1:${listener.port}/callback`)
+    const provider = new LoginOAuthProvider(a.secrets, a.serverId, `http://127.0.0.1:${listener.port}/callback`, true)
     let first: string
     try {
-      first = await auth(provider, { serverUrl: a.serverUrl, fetchFn })
+      first = await startLogin(provider, a.serverUrl, fetchFn)
     } catch (e) {
       return {
         ok: false,
@@ -434,9 +564,11 @@ export async function runLogin(a: {
         reason:
           e instanceof GuardError
             ? e.message
-            : isTimeout(e)
-              ? 'the server did not answer in time'
-              : 'the token exchange failed',
+            : e instanceof SignedOutError
+              ? 'you signed out while it was open; run apps scan, then apps login'
+              : isTimeout(e)
+                ? 'the server did not answer in time'
+                : 'the token exchange failed',
       }
     }
   } finally {

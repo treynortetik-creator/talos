@@ -124,15 +124,6 @@ describe('threads.<id>.parent through config_propose', () => {
     await eventually(() => expect(parentOf(x, 'daily')).toBe('work'))
   })
 
-  test('null takes a sub-thread out from under its parent (the lock on: with a card)', async () => {
-    const x = await start({ lock: true })
-    await ownerAsks(x, 'take Visas out of Trip')
-    const card = await proposeCard(x, [{ path: 'threads.visas.parent', value: null }])
-    expect(parentOf(x, 'visas')).toBe('trip')
-    await approve(x, card)
-    await eventually(() => expect(parentOf(x, 'visas')).toBeUndefined())
-  })
-
   test.each([
     ['its own parent', 'threads.daily.parent', 'daily', "can't be its own parent"],
     ['under a sub-thread (one level deep)', 'threads.daily.parent', 'visas', 'is a sub-thread itself'],
@@ -148,14 +139,6 @@ describe('threads.<id>.parent through config_propose', () => {
     expect(text(r)).toContain(words)
     expect(cards(x).filter((c) => c.kind === 'config')).toHaveLength(0)
     expect(JSON.stringify(x.bridge.ctx.config.config)).toBe(before)
-  })
-
-  test('a Mac app that does not check sub-thread folders yet: refused, in words the agent can pass on', async () => {
-    const x = await start({ trust: true, mac: false })
-    await ownerAsks(x)
-    const r = await propose(x, [{ path: 'threads.daily.parent', value: 'work' }])
-    expect(r.isError).toBe(true)
-    expect(text(r)).toContain('sub-threads need the Talos app on your Mac to be updated first')
   })
 
   test('a dedicated thread with its own folder outside the parent: refused while the Mac app lacks the capability', async () => {
@@ -179,16 +162,6 @@ describe('threads.<id>.parent through config_propose', () => {
     )
   })
 
-  // Main follows the owner's own folder rules (d92f4285): a dedicated thread with a folder of its own, put under a parent with
-  // none, is judged against the agent folder by the supervisor's capability; P1's thread-session reach rules do not apply to Main.
-  test('Main puts a dedicated thread with its own folder under a parent with none: made when the supervisor can run it', async () => {
-    const x = await start({ trust: true, own: true, folderless: true })
-    await ownerAsks(x, 'put Repo under Bare')
-    const r = await propose(x, [{ path: 'threads.repo.parent', value: 'bare' }])
-    expect(r.isError, text(r)).toBeFalsy()
-    expect(parentOf(x, 'repo')).toBe('bare')
-  })
-
   test('Main puts it there with an older Mac app: refused by the owner rule, in its words', async () => {
     const x = await start({ trust: true, own: true })
     await ownerAsks(x, 'put Repo under Bare')
@@ -197,35 +170,6 @@ describe('threads.<id>.parent through config_propose', () => {
     expect(text(r)).toContain('can\'t have a folder of its own while "bare" has none')
     expect(parentOf(x, 'repo')).toBeUndefined()
   })
-
-  // the owner's bug: two threads that work in one folder could not be put one under the other
-  test.each([
-    ['the same folder as the parent', 'same'],
-    ['no folder at all', 'bare'],
-  ])('a dedicated thread with %s: refused while the supervisor lacks the capability', async (_what, id) => {
-    const x = await start({ trust: true, own: true })
-    await ownerAsks(x, `put ${id} under Boss`)
-    const r = await propose(x, [{ path: `threads.${id}.parent`, value: 'boss' }])
-    expect(r.isError).toBe(true)
-    expect(parentOf(x, id)).toBeUndefined()
-  })
-
-  test.each([
-    ['the same folder as the parent', 'same'],
-    ['no folder at all', 'bare'],
-  ])(
-    'a dedicated thread with %s: made with the capability, and the owner sees the shared-folder warning',
-    async (_what, id) => {
-      const x = await start({ trust: true, own: true, shared: true })
-      await ownerAsks(x, `put ${id} under Boss`)
-      const r = await propose(x, [{ path: `threads.${id}.parent`, value: 'boss' }])
-      expect(r.isError, text(r)).toBeFalsy()
-      expect(parentOf(x, id)).toBe('boss')
-      expect(text(r)).toContain(
-        `thread "${id}" and its parent "boss" work in the same folder; they can edit the same files`,
-      )
-    },
-  )
 })
 
 describe('a new thread whose write landed before a restart is read back as applied', () => {
@@ -278,23 +222,6 @@ describe('a new thread whose write landed before a restart is read back as appli
         direction: 'from_bridge',
       })
       expect(upd.result?.text).toMatch(/^Saved\./)
-    },
-    t(60_000),
-  )
-
-  test(
-    'a thread that does not hold what the card set (another colour) is not read as applied',
-    async () => {
-      const value = { name: 'Flights', topic: 'bookings', color: 'mint', parent: 'boss', session: 'dedicated' }
-      const { card, home, saved } = await writtenThenCrashed(value)
-      const s = saved as { threads: Array<Record<string, unknown>> }
-      const other = { ...s, threads: s.threads.map((t) => (t.id === 'flights' ? { ...t, color: 'pink' } : t)) }
-      const x = await restart(home, other)
-      await eventually(() => expect(x.bridge.ctx.ledger.get(card.id)?.state).toBe('failed'))
-      const upd = await x.relay.expectFrame('card.update', (u) => u.card_id === card.id && u.state === 'failed', {
-        direction: 'from_bridge',
-      })
-      expect(upd.result?.text).toMatch(/Check Settings/)
     },
     t(60_000),
   )

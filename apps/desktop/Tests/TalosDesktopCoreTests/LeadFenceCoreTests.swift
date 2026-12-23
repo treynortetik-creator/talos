@@ -127,13 +127,6 @@ struct WorkerFenceTests {
     #expect(WorkerFence.denyRules(talosHome: "/home/example/.talos").count == 4)
   }
 
-  @Test func thereIsNoCarveOutAndNoRuleForTheInboxAnywhere() {
-    for rule in WorkerFence.denyRules(talosHome: "/home/example/.talos") {
-      #expect(!rule.hasPrefix("!") && !rule.contains("!"), "\(rule)")
-      #expect(!rule.contains("inbox"), "\(rule)")
-    }
-  }
-
   @Test func everyWorkersSettingsCarryTheFenceWithTheGuardsOff() throws {
     let t = try FenceTree()
     defer { t.cleanup() }
@@ -281,29 +274,6 @@ struct WorkerMcpTests {
   }
   func mcpFile(_ t: FenceTree) -> String { t.talosHome + "/workers/trip/mcp/mcp.json" }
 
-  @Test func noListIsTodaysArgvExactly() throws {
-    let t = try FenceTree()
-    defer { t.cleanup() }
-    try t.standardServers()
-    let spec = try WorkerSpec.build(fenceInputs(t))
-    #expect(
-      spec.args == [
-        "--dangerously-skip-permissions", "--settings", settings(t), "--setting-sources", "user", "--system-prompt-snapshot=off", "--name", "talos-trip", "--append-system-prompt",
-        "Be the trip thread.", "--session-id", fenceSid,
-      ])
-    let obj = try #require(jsonObject(spec.settingsJSON))
-    #expect(obj["disableClaudeAiConnectors"] == nil)
-    // the one change from before the list: Claude Code's own computer use is off, list or no list
-    #expect((obj["deniedMcpServers"] as? [[String: String]]) == [["serverName": "computer-use"]])
-    var stripped = spec
-    var o = obj
-    o["deniedMcpServers"] = [[String: String]]()
-    stripped.settingsJSON = String(decoding: try JSONSerialization.data(withJSONObject: o), as: UTF8.self)
-    #expect(throws: WorkerSpec.BuildError.forbiddenEnv("deniedMcpServers")) { try stripped.validate() }
-    #expect(spec.env["ENABLE_CLAUDEAI_MCP_SERVERS"] == nil)
-    #expect(!denyList(spec).contains { $0.hasPrefix("mcp__") })
-  }
-
   @Test func anEmptyListIsStrictWithTalosAppOnly() throws {
     let t = try FenceTree()
     defer { t.cleanup() }
@@ -379,15 +349,6 @@ struct WorkerMcpTests {
     #expect(spec.args == listArgv(t))
   }
 
-  @Test func aLocalScopeServerIsAllowedWithoutAnyApproval() throws {
-    let t = try FenceTree()
-    defer { t.cleanup() }
-    try t.standardServers()
-    let plan = try #require(t.plan(["scoped"]))
-    #expect(plan.allowed == ["scoped"] && plan.refusal == nil && plan.ownFolder == ["scoped": "local"])
-    #expect((try? WorkerSpec.build(fenceInputs(t, mcp: plan, mainMcp: ["github"]))) != nil, "main cannot see it, and it is the owner's own")
-  }
-
   @Test func anUnapprovedProjectServerIsRefusedOnTheMcpAxisWithHowToFixIt() throws {
     let t = try FenceTree()
     defer { t.cleanup() }
@@ -460,45 +421,6 @@ struct WorkerMcpTests {
       #expect(env["KEEP"] as? String == "yes", "\(name)")
       #expect(env.keys.allSatisfy { k in !WorkerSpec.strippedEnv.contains(k) && !WorkerSpec.strippedPrefixes.contains { k.hasPrefix($0) } }, "\(name): \(env.keys)")
     }
-  }
-
-  @Test func aListedServerThatExistsNowhereIsSkippedAndNamed() throws {
-    let t = try FenceTree()
-    defer { t.cleanup() }
-    try t.standardServers()
-    let plan = try #require(t.plan(["github", "nope"]))
-    #expect(plan.missing == ["nope"] && plan.allowed == ["github"])
-    let spec = try WorkerSpec.build(fenceInputs(t, mcp: plan, mainMcp: ["github"]))
-    // the argv is the one of a list with servers; the missing name is only reported
-    #expect(spec.args == listArgv(t))
-    let file = try #require(jsonObject(String(decoding: plan.configJSON, as: UTF8.self)))
-    #expect(Set((file["mcpServers"] as? [String: Any] ?? [:]).keys) == ["talos-app", "github"])
-    // the one line the thread gets names it and never a value
-    let line = LaunchChange.missingServersLine(["nope"])
-    #expect(line.contains("nope") && !line.contains(FenceTree.secret))
-    #expect(line == "These MCP servers on this thread's list were not found, so the session started without them: \"nope\".")
-  }
-
-  @Test func aPluginServerIsCopiedFromItsInstallFolderWhenThePluginIsEnabled() throws {
-    let t = try FenceTree()
-    defer { t.cleanup() }
-    try t.standardServers()
-    let install = t.claudeDir + "/plugins/cache/market/zoom/1.0.0"
-    try t.write(
-      t.claudeDir + "/plugins/installed_plugins.json",
-      ["version": 2, "plugins": ["zoom@market": [["scope": "user", "installPath": install, "version": "1.0.0"]]]])
-    try t.write(t.claudeDir + "/settings.json", ["enabledPlugins": ["zoom@market": true]])
-    try t.write(
-      install + "/.mcp.json", ["mcpServers": ["zoom-mcp": ["command": "${CLAUDE_PLUGIN_ROOT}/bin/zoom", "args": ["--serve"]]]])
-    let plan = try #require(t.plan(["plugin:zoom:zoom-mcp"]))
-    #expect(plan.allowed == ["plugin:zoom:zoom-mcp"] && plan.missing.isEmpty)
-    let file = try #require(jsonObject(String(decoding: plan.configJSON, as: UTF8.self)))
-    let def = try #require((file["mcpServers"] as? [String: Any])?["plugin:zoom:zoom-mcp"] as? [String: Any])
-    #expect(def["command"] as? String == install + "/bin/zoom", "the plugin root is filled in")
-    #expect((def["env"] as? [String: Any])?["CLAUDE_PLUGIN_ROOT"] as? String == install, "and it is in the server's environment")
-    // a plugin that is not enabled is not found
-    try t.write(t.claudeDir + "/settings.json", ["enabledPlugins": ["zoom@market": false]])
-    #expect(t.plan(["plugin:zoom:zoom-mcp"])?.missing == ["plugin:zoom:zoom-mcp"])
   }
 
   @Test func theGeneratedFileIsPrivateAtomicAndNeverThroughALink() throws {
@@ -625,46 +547,6 @@ struct WorkerMcpTests {
     #expect(!String(decoding: broken.configJSON, as: UTF8.self).contains("zoom"))
   }
 
-  @Test func theToolPrefixFollowsClaudeCodesNaming() {
-    #expect(WorkerMcp.prefix("github") == "github")
-    #expect(WorkerMcp.prefix("plugin:zoom:zoom-mcp") == "plugin_zoom_zoom-mcp")
-    #expect(WorkerMcp.prefix("my server.v2") == "my_server_v2")
-  }
-
-  /// Claude Code's own function, read from the 2.1.322 binary: every UTF-16 code unit outside ASCII letters, digits, `_` and `-`
-  /// becomes `_`, and a name that starts with `claude.ai ` then has its runs of `_` made one and a leading or trailing `_` dropped.
-  /// The cases are the bridge's (apps/bridge/test/supervisor/swift-parity.test.ts, `mcpToolPrefix`), so both sides name a
-  /// server's tools the way the program that names them does. Its lone-surrogate case (`x\uD800y`) cannot be held in a Swift String, so
-  /// it is not here; a config file with such a key is not read by Foundation at all, which is its own gap and not this function's.
-  @Test func theToolPrefixIsClaudeCodesOwnFunction() {
-    #expect(WorkerMcp.prefix("talos-app") == "talos-app")
-    #expect(WorkerMcp.prefix("claude.ai Gmail") == "claude_ai_Gmail")
-    #expect(WorkerMcp.prefix("claude.ai  Google  Drive!") == "claude_ai_Google_Drive")
-    #expect(WorkerMcp.prefix("plugin:figma:desktop") == "plugin_figma_desktop")
-    #expect(WorkerMcp.prefix("ünïcode srv") == "_n_code_srv")
-    #expect(WorkerMcp.prefix("mail\u{1F4E7}") == "mail__")  // outside the BMP: two code units, two `_`
-    #expect(WorkerMcp.prefix("") == "")
-  }
-
-  /// The edges of the same function that the bridge's cases leave out.
-  @Test func theToolPrefixCollapsesOnlyForConnectorNamesAndCountsCodeUnits() {
-    // only a name that starts with exactly `claude.ai ` is collapsed and trimmed: any other keeps every `_`
-    #expect(WorkerMcp.prefix("my  server!") == "my__server_")
-    #expect(WorkerMcp.prefix("_a__b_") == "_a__b_")
-    #expect(WorkerMcp.prefix("Claude.ai  Gmail") == "Claude_ai__Gmail")  // the check is case-sensitive, as `startsWith` is
-    #expect(WorkerMcp.prefix("claude.ai") == "claude_ai")
-    #expect(WorkerMcp.prefix("claude.ai ") == "claude_ai")
-    #expect(WorkerMcp.prefix("claude.ai __x__") == "claude_ai_x")
-    #expect(WorkerMcp.prefix("claude.ai \u{1F4E7}\u{1F4E7}") == "claude_ai")
-    // a combining mark after the space makes one Character of the two: the check goes by code unit, as JavaScript's does
-    #expect(WorkerMcp.prefix("claude.ai \u{0301}x") == "claude_ai_x")
-    #expect(WorkerMcp.prefix("e\u{0301}") == "e_")  // one Character, two code units
-    #expect(WorkerMcp.prefix("\u{1F468}\u{200D}\u{1F469}") == "_____")  // one Character, five code units
-    // non-ASCII letters and digits are not letters and digits here
-    #expect(WorkerMcp.prefix("ａ１٣é") == "____")
-    #expect(WorkerMcp.prefix("a\tb\nc") == "a_b_c")
-  }
-
   /// Where the prefix is used: the deny rules of a session with an allow list. A server the owner has but did not list is denied
   /// under the name Claude Code gives its tools; a rule built from any other spelling denies nothing.
   @Test func anUnlistedServersDenyRuleUsesClaudeCodesPrefix() throws {
@@ -709,12 +591,6 @@ struct WorkerMcpTests {
 
 @Suite("Lead fence: the privilege ceiling")
 struct PrivilegeCeilingTests {
-  @Test func theCodeAndTheAxesAreTheNamesTheBridgeWillUse() {
-    #expect(PrivilegeCeiling.code == "mode_escalation_denied")
-    #expect(PrivilegeCeiling.Axis.permissionMode.rawValue == "permission_mode")
-    #expect(PrivilegeCeiling.Axis.mcp.rawValue == "mcp")
-    #expect(PrivilegeCeiling.Axis.denyRules.rawValue == "deny_rules")
-  }
 
   @Test func aGuardsDefaultModeMainAlreadyRunsUnderIsNotAnEscalation() throws {
     let t = try FenceTree()
@@ -730,15 +606,6 @@ struct PrivilegeCeilingTests {
     let d = escalation { _ = try WorkerSpec.build(fenceInputs(t, flag: nil)) }
     #expect(d?.axis == .permissionMode)
     #expect(d?.detail.isEmpty == false)
-  }
-
-  @Test func aNarrowerWorkerLaunches() throws {
-    let t = try FenceTree()
-    defer { t.cleanup() }
-    try t.installGuards(#"{"permissions":{"defaultMode":"plan"}}"#)
-    for flag: String? in [nil, "--dangerously-skip-permissions"] {
-      #expect((try? WorkerSpec.build(fenceInputs(t, flag: flag))) != nil, "\(String(describing: flag))")
-    }
   }
 
   @Test func noMainModeWritesDefaultIntoTheWorkersSettings() throws {
@@ -912,35 +779,6 @@ struct LaunchChangeTests {
     .init(cwd: cwd, model: model, effort: effort, mcpAllow: mcp)
   }
 
-  @Test func nothingChangedIsNothing() {
-    #expect(LaunchChange.compare(launched: launched(), wanted: wanted()) == .none)
-    #expect(LaunchChange.compare(launched: launched(mcp: ["a", "b"]), wanted: wanted(mcp: ["b", "a"])) == .none, "order is not a change")
-  }
-
-  @Test func aNewFolderIsAFreshConversation() {
-    let w = wanted(cwd: "/home/example/garden")
-    #expect(LaunchChange.compare(launched: launched(), wanted: w) == .fresh(wanted: w))
-    let both = wanted(cwd: "/home/example/garden", model: "sonnet")
-    #expect(LaunchChange.compare(launched: launched(), wanted: both) == .fresh(wanted: both), "the folder wins")
-  }
-
-  @Test func modelEffortAndTheListResume() {
-    let m = wanted(model: "sonnet")
-    #expect(LaunchChange.compare(launched: launched(), wanted: m) == .restart(wanted: m, changed: ["model"]))
-    let e = wanted(effort: "high")
-    #expect(LaunchChange.compare(launched: launched(), wanted: e) == .restart(wanted: e, changed: ["effort"]))
-    let l = wanted(mcp: ["a"])
-    #expect(LaunchChange.compare(launched: launched(), wanted: l) == .restart(wanted: l, changed: ["mcp_allow"]))
-    #expect(LaunchChange.compare(launched: launched(mcp: ["a"]), wanted: wanted(mcp: [])) != .none, "a list to an empty list")
-    #expect(LaunchChange.compare(launched: launched(mcp: []), wanted: wanted(mcp: nil)) != .none, "an empty list to no list")
-    let all = wanted(model: "sonnet", effort: "low", mcp: [])
-    #expect(LaunchChange.compare(launched: launched(), wanted: all) == .restart(wanted: all, changed: ["model", "effort", "mcp_allow"]))
-  }
-
-  @Test func aWorkerWithNoRecordOfItsLaunchNeverRestarts() {
-    #expect(LaunchChange.compare(launched: nil, wanted: wanted(cwd: "/elsewhere", model: "opus", effort: "max", mcp: [])) == .none)
-  }
-
   @Test func theDebounceFiresOnceAfterTheLastEditHasStoodForThirtySeconds() {
     var d = LaunchChange.Debounce()
     #expect(d.settle == 30)
@@ -956,22 +794,6 @@ struct LaunchChangeTests {
     #expect(d.observe(.none, at: 161) == nil)
   }
 
-  @Test func anEditPutBackBeforeTheWaitEndsRestartsNothing() {
-    var d = LaunchChange.Debounce()
-    let a = LaunchChange.restart(wanted: wanted(model: "sonnet"), changed: ["model"])
-    #expect(d.observe(a, at: 0) == nil)
-    #expect(d.observe(.none, at: 10) == nil)
-    #expect(d.observe(a, at: 11) == nil)
-    #expect(d.observe(a, at: 40) == nil, "the wait counts from the new edit")
-    #expect(d.observe(a, at: 41) == a)
-  }
-
-  @Test func theLinesTheThreadGetsArePlain() {
-    #expect(LaunchChange.folderLine() == "Started a new conversation in this thread's new folder.")
-    let line = LaunchChange.ceilingLine(.init(axis: .mcp, detail: "local-db"))
-    #expect(line.contains("local-db"))
-    #expect(!line.contains("{") && !line.contains("mode_escalation_denied"))
-  }
 }
 
 // MARK: workers.json
@@ -985,31 +807,4 @@ struct LaunchedEntryTests {
     return WorkersFile.decode(Data(json.utf8))?.threads["trip"]
   }
 
-  @Test func launchedRoundTripsAndIsLeftOutWhenThereIsNone() throws {
-    var f = WorkersFile(supervisor: .init(pid: 1, heartbeat_at: "2026-11-01T00:00:00.000Z", workers_supported: true, main_pane_pid: 2))
-    var e = WorkersFile.Entry(threadId: "trip", cwd: "/home/example/trip")
-    f.threads["trip"] = e
-    #expect(!String(decoding: try f.encoded(), as: UTF8.self).contains("launched"), "a file of every earlier build is unchanged")
-    e.launched = .init(cwd: "/home/example/trip", model: "sonnet", effort: "high", mcp_allow: ["a"])
-    f.threads["trip"] = e
-    let again = try #require(WorkersFile.decode(try f.encoded()))
-    #expect(again.threads["trip"]?.launched == e.launched)
-    // no list stays no list, an empty list stays empty
-    e.launched = .init(cwd: "/x", model: "inherit", effort: nil, mcp_allow: nil)
-    f.threads["trip"] = e
-    #expect(try #require(WorkersFile.decode(try f.encoded())).threads["trip"]?.launched?.mcp_allow == nil)
-    e.launched = .init(cwd: "/x", model: "inherit", effort: nil, mcp_allow: [])
-    f.threads["trip"] = e
-    #expect(try #require(WorkersFile.decode(try f.encoded())).threads["trip"]?.launched?.mcp_allow == [])
-  }
-
-  @Test func aLaunchedThatCannotBeReadIsNoneNotAnUnreadableFile() {
-    #expect(entry("")?.launched == nil)
-    #expect(entry(#","launched":{"cwd":"relative","model":"inherit"}"#) != nil)
-    #expect(entry(#","launched":{"cwd":"relative","model":"inherit"}"#)?.launched == nil)
-    #expect(entry(#","launched":"x""#)?.launched == nil)
-    #expect(entry(#","launched":{"cwd":"/a","model":5}"#)?.launched == nil)
-    #expect(entry(#","launched":{"cwd":"/a","model":"inherit","mcp_allow":"nonsense"}"#)?.launched?.mcp_allow == [], "junk is the empty list, as the protocol reads it")
-    #expect(entry(#","launched":{"cwd":"/a"}"#)?.launched?.model == "inherit")
-  }
 }

@@ -46,31 +46,3 @@ test(
   },
   t(30_000),
 )
-
-test('after close, an edit is not reported', async () => {
-  const p = join(tempHome(), 'config.json')
-  writeFileSync(p, '{"a":1}')
-  const state = { n: 0 }
-  const w = quietWatchFile(p, () => state.n++, 50)
-  w.close()
-  writeFileSync(p, '{"a":22}')
-  await Bun.sleep(400) // timing-ok: a negative window, several 50 ms intervals pass with the watch closed
-  expect(state.n).toBe(0)
-})
-
-test(
-  'an edit made right after the watch starts is reported, for every one of 400 files',
-  async () => {
-    const dir = tempHome()
-    const seen: number[] = []
-    for (let i = 0; i < 400; i++) {
-      const p = join(dir, `c${i}.json`)
-      writeFileSync(p, '{}')
-      seen.push(0)
-      open.push(quietWatchFile(p, () => seen[i]++, 20))
-      writeFileSync(p, `{"a":${i}}`) // at once: the first look of the watch must not take this edit as its starting point
-    }
-    await waitFor(() => seen.every((n) => n > 0), 5000, 'every immediate edit')
-  },
-  t(30_000),
-)

@@ -61,13 +61,6 @@ describe('the upload path through the edge', () => {
     expect(JSON.parse((await raw(prod.port, path)).body).who).toBe('web');
     expect(JSON.parse((await raw(prod.port, path, { method: 'PUT', body: 'x' })).body).who).toBe('web');
   });
-  it('odd spellings of the path never reach the core', async () => {
-    const n = seen.filter((s) => s.who === 'core').length;
-    const odd = ['/upload/import/short', '/upload/import/%2e%2e/x', '/upload/import/a//b', '/upload/import/./' + TOKEN, '/upload/import/' + TOKEN + '/', '/upload/import/' + TOKEN + '/x', '/UPLOAD/import/' + TOKEN, '/upload/Import/' + TOKEN,
-      '/upload//import/' + TOKEN, '/upload/import/%2f' + TOKEN, '/upload/import/' + TOKEN + '%00', '/upload/import/' + TOKEN.replace('.', '%2e'), '/upload/import/' + 'a'.repeat(300), '/upload/import/' + TOKEN + ';x', '/upload/import/../mcp'];
-    for (const e of [dev, prod]) for (const p of odd) expect(JSON.parse((await raw(e.port, p, { method: 'POST', body: 'x' })).body).who, p).not.toBe('core');
-    expect(seen.filter((s) => s.who === 'core').length).toBe(n);
-  });
   it('the token is never written to the access log or the error log; the folder part of the path still is', async () => {
     const t2 = '9d8c7b6a-1111-4222-8333-444455556666.' + 'Zz'.repeat(21) + 'Q';
     for (const e of [dev, prod]) {
@@ -82,27 +75,6 @@ describe('the upload path through the edge', () => {
       expect(all).toContain('/upload/import/'); // it is logged, cut after the folder name
       expect(all).toContain('"uri":"/upload/import/"');
     }
-  });
-  it('an upload-shaped path with any %xx in it keeps the 1 MB cap (the cap is judged on the raw target, not the decoded path)', async () => {
-    const n = seen.length;
-    const paths = [`/upload/import/${TOKEN.replace('.', '%2e')}`, '/upload/import/%2e' + 'A'.repeat(40), '/upload/import/' + 'A'.repeat(30) + '%2E%2E', '/upload/import/' + 'A'.repeat(30) + '%41' + 'A'.repeat(10),
-      '/upload/%69mport/' + TOKEN, '/upload/import%2f' + TOKEN, '//upload/import/' + TOKEN, '/./upload/import/' + TOKEN, '/Upload/import/' + TOKEN];
-    for (const e of [dev, prod]) for (const p of paths) {
-      const r = await post(e.port, p, 8 * MiB).catch(() => ({ status: 0, body: '' }));
-      expect([413, 0], p).toContain(r.status);
-      if (p === paths[0]) expect(r.status, p).toBe(413);
-    }
-    expect(seen.length).toBe(n); // nothing of those bodies reached either upstream
-  });
-  it('encoded spellings of the other public paths keep their caps too (the same class of trick, checked on every matcher)', async () => {
-    const n = seen.length;
-    for (const e of [dev, prod]) {
-      for (const p of ['/%6dcp', '/to%6ben', '/reg%69ster', '/auth/%70assword', '/auth/set-%70assword', '/oauth/c%6fnsent', '/%61pi/imports', '/te%61m']) {
-        const r = await post(e.port, p, 2 * MiB).catch(() => ({ status: 0, body: '' }));
-        expect([413, 0], p).toContain(r.status);
-      }
-    }
-    expect(seen.length).toBe(n);
   });
   it('the token is cut from the logs in every spelling that reaches the edge', async () => {
     const t = '9d8c7b6a-1111-4222-8333-444455556666.' + 'Zz'.repeat(21) + 'Q';

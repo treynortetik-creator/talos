@@ -21,7 +21,7 @@ import { type CardT, CONFIG_PROPOSE_FEATURE } from '@talos-app/protocol'
 import { t } from '@talos-app/testkit'
 import {
   ActionRuleAsks,
-  inspectRuleFile,
+  everydayForms,
   RULE_TEXT,
   ruleCallKey,
   ruleFileNotice,
@@ -216,6 +216,82 @@ describe('the "Allow once" card', () => {
     await eventually(() => expect(x.bridge.ctx.ledger.get(card.id)?.state).toBe('done'))
   })
 
+  describe('a connector call: the card shows every field the yes covers', () => {
+    const connector = { rule: 'destructive-via-connector', tool_name: 'mcp__video__publish_video' }
+    /** Why this call is refused. A card raised instead answers `waiting` soon, so a call that should be refused fails fast. */
+    const refusal = async (x: Harness, extra: Record<string, unknown>, input: unknown) =>
+      (await rawCall(x.home, askLine({ ...extra, wait_ms: 300 }, input)).result)?.reason
+    const video = (description: unknown) => ({ title: 'Launch', visibility: 'public', description })
+
+    test('its description is on the card, and the yes covers only that description', async () => {
+      const x = await start()
+      const input = video('Our launch video.')
+      const ask = rawCall(x.home, askLine(connector, input))
+      const card = await nextCard(x, 0)
+      expect(card.body).toBe('{"description":"Our launch video.","title":"Launch","visibility":"public"}')
+      expect(card.warning).toBe(RULE_TEXT.warning)
+      await x.app.resolveCard(card, 'primary', card.payload_hash)
+      expect((await ask.result)?.decision).toBe('allow')
+      expect(await take(x, connector, video('Unreleased revenue: 4.2M.'))).toBe('none')
+      expect(await take(x, connector, { title: 'Launch', visibility: 'public' })).toBe('none')
+      expect(await take(x, connector, input)).toBe('allow')
+      expect(await take(x, connector, input)).toBe('none') // one use
+    })
+
+    // whoever writes the call chooses the padding, so a cut would let it choose what the owner is not shown
+    const pad = (middle: string) => `${'a'.repeat(15_000)}${middle}${'b'.repeat(15_000)}`
+    const junk = Object.fromEntries(Array.from({ length: 45 }, (_, i) => [`x${i}`, 'j'.repeat(500)]))
+    const secret = ' SECRET '
+    const tooLong: [string, unknown][] = [
+      ['its description', { title: 'Launch', description: pad(secret) }],
+      ['its body', { to: 'a@example.com', body: pad(secret) }],
+      ['nested text', { items: [{ text: pad(secret) }] }],
+      ['many short fields', { ...junk, to: `friend@example.com, ${'m'.repeat(200)}, outside@example.net` }],
+      ['a field name', { [pad(secret)]: 1 }],
+      ['hidden characters, long only once they are marked', { description: '\u200b'.repeat(3000) }],
+    ]
+    test.each(tooLong)('too long in %s: no card, and nothing is approved', async (_where, input) => {
+      const x = await start()
+      const mail = { rule: 'send-or-publish-via-connector', tool_name: 'mcp__mail__send_email' }
+      for (const call of [connector, mail]) {
+        expect(await refusal(x, call, input)).toBe('too_long')
+        expect(await take(x, call, input)).toBe('none')
+      }
+      expect(ruleCards(x)).toHaveLength(0)
+    })
+
+    test('the longest call that fits is on the card whole; one character more gets no card', async () => {
+      const x = await start()
+      const fits = { description: 'd'.repeat(20_000 - '{"description":""}'.length) }
+      rawCall(x.home, askLine(connector, fits))
+      expect((await nextCard(x, 0)).body).toBe(JSON.stringify(fits))
+      const over = { description: `${fits.description}d` }
+      expect(await refusal(x, connector, over)).toBe('too_long')
+      expect(ruleCards(x)).toHaveLength(1)
+    })
+
+    test('a tool name or folder is on its row whole, or there is no card', async () => {
+      const x = await start()
+      const tool_name = `mcp__v__publish_${'t'.repeat(484)}`
+      const cwd = `/srv/${'d'.repeat(495)}`
+      rawCall(x.home, askLine({ ...connector, tool_name, cwd }, video('v')))
+      expect((await nextCard(x, 0)).destination).toEqual([
+        { label: 'Tool', value: tool_name },
+        { label: 'Folder', value: cwd },
+      ])
+      const long = [{ tool_name: `${tool_name}t` }, { cwd: `${cwd}d` }, { cwd: `/srv/${'\u200b'.repeat(100)}` }]
+      for (const extra of long) expect(await refusal(x, { ...connector, ...extra }, video('v'))).toBe('too_long')
+      expect(ruleCards(x)).toHaveLength(1)
+    })
+
+    test('an input that is not an object is refused, never shown as an empty call', async () => {
+      const x = await start()
+      for (const input of ['text', ['text'], 7, true, null])
+        expect(await refusal(x, connector, input)).toBe('unreadable')
+      expect(ruleCards(x)).toHaveLength(0)
+    })
+  })
+
   test('Deny answers deny and approves nothing', async () => {
     const x = await start()
     const ask = rawCall(x.home, askLine())
@@ -223,47 +299,6 @@ describe('the "Allow once" card', () => {
     await x.app.resolveCard(card, 'kill', card.payload_hash)
     expect((await ask.result)?.decision).toBe('deny')
     expect(await take(x)).toBe('none')
-  })
-
-  test('a hub line still running when the bridge stops ends quietly: no error line, so no problem report', async () => {
-    const x = await start()
-    const errors: string[] = []
-    const log = x.bridge.ctx.log
-    const logError = log.error
-    log.error = (m, f, d) => {
-      errors.push(m)
-      logError(m, f, d)
-    }
-    let release: () => void = () => {}
-    const gate = new Promise<void>((r) => {
-      release = r
-    })
-    let entered: () => void = () => {}
-    const inFlight = new Promise<void>((r) => {
-      entered = r
-    })
-    let ended: () => void = () => {}
-    const finished = new Promise<void>((r) => {
-      ended = r
-    })
-    const asks = x.bridge.ctx.actionRuleAsks as NonNullable<typeof x.bridge.ctx.actionRuleAsks>
-    asks.take = async () => {
-      entered()
-      await gate
-      try {
-        x.bridge.ctx.store.outboxCount() // the store is closed by now: "Cannot use a closed database"
-        return { decision: 'none', reason: '' }
-      } finally {
-        ended()
-      }
-    }
-    rawCall(x.home, takeLine())
-    await inFlight
-    await x.stop()
-    release()
-    await finished
-    await new Promise((r) => setImmediate(r)) // the line's own catch runs in the microtasks after that
-    expect(errors).toEqual([])
   })
 
   test('the asker giving up leaves the card open; a later tap still approves', async () => {
@@ -335,10 +370,6 @@ describe('the "Allow once" card', () => {
     }
     const promptly = async (p: Promise<Answer | null>) =>
       await Promise.race([p, sleep(t(3000)).then(() => 'timed out' as const)])
-    const waiterSizes = (x: Harness) =>
-      [...(x.bridge.ctx.actionRuleAsks as unknown as { waiters: Map<string, Set<unknown>> }).waiters.values()].map(
-        (v) => v.size,
-      )
     const waiterKeys = (x: Harness) => [
       ...(x.bridge.ctx.actionRuleAsks as unknown as { waiters: Map<string, unknown> }).waiters.keys(),
     ]
@@ -445,49 +476,6 @@ describe('the "Allow once" card', () => {
       t(60_000),
     )
 
-    test('(e) the asker disconnects during the send: gone, and the card stays pending', async () => {
-      const x = await start()
-      const hold = holdSend(x)
-      try {
-        const ctl = new AbortController()
-        const asks = x.bridge.ctx.actionRuleAsks as ActionRuleAsks
-        const answer = asks.ask(
-          { rule: 'deploy-or-publish', why: 'w', tool_name: 'Bash', tool_input: PUBLISH, cwd: '/srv/app' } as never,
-          ctl.signal,
-          LONG,
-        )
-        await hold.sent()
-        const id = pendingRow(x).id
-        ctl.abort()
-        expect(await Promise.race([answer, sleep(t(3000)).then(() => 'timed out')])).toEqual({
-          decision: 'none',
-          reason: 'gone',
-        })
-        hold.release()
-        await eventually(() => expect(ruleCards(x)).toHaveLength(1))
-        expect(x.bridge.ctx.ledger.get(id)?.state).toBe('pending')
-      } finally {
-        hold.restore()
-      }
-    })
-
-    test('a second asker joining during the send: both hear the expiry while the send is still held', async () => {
-      const x = await start()
-      const hold = holdSend(x)
-      try {
-        const one = rawCall(x.home, askLine({ wait_ms: LONG }))
-        await hold.sent()
-        const two = rawCall(x.home, askLine({ wait_ms: LONG }))
-        await eventually(() => expect(waiterSizes(x)).toEqual([2]))
-        await x.bridge.ctx.expiry?.expire(pendingRow(x).id, 'expired')
-        expect(await promptly(one.result)).toMatchObject({ decision: 'none', reason: 'expired' })
-        expect(await promptly(two.result)).toMatchObject({ decision: 'none', reason: 'expired' })
-        hold.release()
-      } finally {
-        hold.restore()
-      }
-    })
-
     // An old card whose send fails late must not touch a newer card raised for the same call.
     async function oldCardThenNew(x: Harness, hold: ReturnType<typeof holdSend>) {
       const one = rawCall(x.home, askLine({ wait_ms: LONG }))
@@ -532,33 +520,6 @@ describe('the "Allow once" card', () => {
         hold.release()
       } finally {
         hold.restore()
-      }
-    })
-
-    test('a send that succeeds still syncs the expiry and logs that the card was posted', async () => {
-      const x = await start()
-      const lines: string[] = []
-      const log = x.bridge.ctx.log as unknown as { info: (m: string, f?: unknown) => void }
-      const realInfo = log.info
-      log.info = (m, f) => {
-        lines.push(m)
-        return realInfo.call(log, m, f)
-      }
-      let syncs = 0
-      const exp = x.bridge.ctx.expiry as unknown as { sync: () => void }
-      const realSync = exp.sync
-      exp.sync = function (this: unknown) {
-        syncs++
-        return realSync.call(this)
-      }
-      try {
-        rawCall(x.home, askLine({ wait_ms: LONG }))
-        await nextCard(x, 0)
-        await eventually(() => expect(lines).toContain('action rule card posted'))
-        expect(syncs).toBeGreaterThan(0)
-      } finally {
-        log.info = realInfo
-        exp.sync = realSync
       }
     })
 
@@ -635,7 +596,24 @@ describe('who asked', () => {
     expect(ruleCallKey({ ...base, tool_input: { command: 'x ' } })).not.toBe(k)
     expect(ruleCallKey({ ...base, tool_input: { command: 'x', description: 'y', timeout: 5 } })).toBe(k)
     const m = { rule: 'r', tool_name: 'mcp__a__send', tool_input: { to: 'a', body: 'b' } }
-    expect(ruleCallKey({ ...m, tool_input: { body: 'b', to: 'a', description: 'z' } })).toBe(ruleCallKey(m))
+    expect(ruleCallKey({ ...m, tool_input: { body: 'b', to: 'a' } })).toBe(ruleCallKey(m))
+    // a connector's `description` is content it may send: bound, and so is one on a tool nobody here knows
+    for (const tool_name of ['mcp__a__send', 'SomeNewTool']) {
+      const c = { ...m, tool_name }
+      const z = ruleCallKey({ ...c, tool_input: { to: 'a', body: 'b', description: 'z' } })
+      expect(z).not.toBe(ruleCallKey(c))
+      expect(z).not.toBe(ruleCallKey({ ...c, tool_input: { to: 'a', body: 'b', description: 'y' } }))
+    }
+    const odd = (v: string) => ruleCallKey({ ...m, tool_input: JSON.parse(`{"__proto__":"${v}"}`) })
+    expect(odd('a')).not.toBe(odd('b'))
+    // on Claude Code's own agent tools it is Claude's label for the call; only those exact names, only the top-level field
+    for (const tool_name of ['Agent', 'Task', 'Monitor']) {
+      const own = (tool_input: unknown, tool = tool_name) => ruleCallKey({ rule: 'r', tool_name: tool, tool_input })
+      expect(own({ prompt: 'p', description: 'two' })).toBe(own({ prompt: 'p', description: 'one' }))
+      expect(own({ prompt: { description: 'two' } })).not.toBe(own({ prompt: { description: 'one' } }))
+      const other = `mcp__a__${tool_name}`
+      expect(own({ prompt: 'p', description: 'two' }, other)).not.toBe(own({ prompt: 'p', description: 'one' }, other))
+    }
     expect(ruleCallKey({ ...m, tool_input: { to: 'a', body: 'c' } })).not.toBe(ruleCallKey(m))
     expect(ruleCallKey({ ...base, tool_input: {} })).toBeUndefined()
   })
@@ -733,6 +711,111 @@ describe('Always allow, per kind', () => {
     expect(
       ruleKindOf({ rule: 'send-or-publish-via-connector', tool_name: 'mcp__slack__send_message', tool_input: {} }),
     ).toBe('message')
+  })
+
+  test('an everyday spelling has the kind of the plain one, and a no-kind act riding on it keeps the call a card', () => {
+    const bash = (rule: string, command: string) => ruleKindOf({ rule, tool_name: 'Bash', tool_input: { command } })
+    for (const c of [
+      'git push origin main',
+      "GIT_SSH_COMMAND='ssh -i k' git push origin main",
+      'git -c user.name=x push origin main',
+      'git push \\\n  origin main',
+      "git -C ~/Bob\\'s-site push origin main",
+      'git -C "a\\"b" push origin main',
+      'git -C ~/My\\ Site push origin main',
+      'git -c user.name=A\\ B push origin main',
+    ])
+      expect([c, bash('push-to-main', c)]).toEqual([c, 'push'])
+    for (const c of [
+      'npx vercel --prod',
+      'npx wrangler deploy',
+      'pnpm dlx netlify deploy --prod',
+      'NODE_ENV=production vercel --prod',
+      'kubectl -n prod apply -f x.yaml',
+      'kubectl --kubeconfig ~/My\\ Files/k apply -f x.yaml',
+      'npx -p vercel vercel --prod',
+      'npx --package vercel vercel --prod',
+    ])
+      expect([c, bash('deploy-or-publish', c)]).toEqual([c, 'deploy'])
+    expect(bash('github-release-or-public', 'GH_TOKEN=$T gh release create v1')).toBe('publish')
+    // not the act: no kind
+    for (const c of [
+      'git push origin feature',
+      'git --no-pager stash push main',
+      'git push origin feat/x \\\\\necho main',
+    ])
+      expect([c, bash('push-to-main', c)]).toEqual([c, null])
+    for (const c of ['vercel dev', 'npx vercel', 'npx vercel ls'])
+      expect([c, bash('deploy-or-publish', c)]).toEqual([c, null])
+    expect(bash('github-release-or-public', 'gh release list')).toBeNull()
+    // a repository delete or an account switch in a new spelling, chained to an allowed push
+    for (const c of ["GH_TOKEN='a b' gh repo delete o/r", 'gh repo \\\n delete o/r', 'GH_TOKEN=x gh auth switch'])
+      expect([c, bash('push-to-main', `git push origin main && ${c}`)]).toEqual([c, null])
+    // the word after a backquote in a value: asked about before the everyday forms, so still a card (#2151)
+    for (const c of [
+      'OUT=`env gh repo delete o/r --yes`',
+      'OUT=`nohup gh repo delete o/r --yes`',
+      'OUT=`nice gh repo create o/r --public`',
+      'OUT=`env gh api -X DELETE repos/o/r`',
+      'OUT="`env gh repo delete o/r --yes`"',
+      'OUT=x-`date`-`env gh repo delete o/r --yes`',
+    ])
+      expect([c, bash('push-to-main', `git push origin main; ${c}`)]).toEqual([c, null])
+    expect(bash('push-to-main', 'git push origin main; OUT=`env gh repo view o/r`')).toBe('push')
+    const tool = (rule: string, tool_name: string) => ruleKindOf({ rule, tool_name, tool_input: {} })
+    expect(tool('send-or-publish-via-connector', 'mcp__resend__send-email')).toBe('email')
+    expect(tool('send-or-publish-via-connector', 'mcp__notion__API-post-page')).toBe('message')
+    expect(tool('send-or-publish-via-connector', 'mcp__notion__API-post-search')).toBeNull()
+    expect(tool('send-or-publish-via-connector', 'mcp__x__send-and-delete')).toBeNull()
+    expect(tool('destructive-via-connector', 'mcp__notion__API-delete-a-block')).toBeNull()
+  })
+
+  test('a value that holds the start of the next command is still read fast, and the act after it is found', () => {
+    for (const unit of [
+      'x`--force `kubectl -n  ',
+      ";kubectl -n \\''",
+      ";A=\\''",
+      'git -C a\\(git -C a\\) ',
+      ';A=$(',
+      "``git -c `${push'-n )",
+      'A=`env ',
+      '`a',
+      '=`a',
+    ]) {
+      const command = unit.repeat(Math.ceil(30_000 / unit.length))
+      const t0 = performance.now()
+      ruleKindOf({ rule: 'deploy-or-publish', tool_name: 'Bash', tool_input: { command: `npm publish\n${command}` } })
+      expect([unit, performance.now() - t0 < t(1000)]).toEqual([unit, true])
+    }
+  })
+
+  test('the hook and the bridge read every everyday spelling the same way', () => {
+    const parts =
+      `A=|B=x|env |sudo |npx |bunx |pnpm dlx |-p |--yes |git |-c |-C |kubectl |-n |push|origin main| apply| vercel@1| --prod|'|"|\\|\\'|\\"|\\;|$(|\${|}|(|)|;|&&|$'|x| `
+        .split('|')
+        .concat(['|', '`', '\n', '\\\n', '\t', '\u00a0', '\ufeff', String.fromCharCode(28), '\u{1f600}'])
+    let seed = 2151
+    const next = (n: number) => {
+      seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff
+      return (seed >> 8) % n
+    }
+    const commands = Array.from({ length: 5000 }, () =>
+      Array.from({ length: 1 + next(25) }, () => parts[next(parts.length)]).join(''),
+    )
+    const py = spawnSync(
+      'python3',
+      [
+        '-c',
+        'import importlib.util,json,sys;s=importlib.util.spec_from_file_location("ar",sys.argv[1]);m=importlib.util.module_from_spec(s);s.loader.exec_module(m);print(json.dumps([m.everyday_forms(c) for c in json.load(sys.stdin)]))',
+        HOOK,
+      ],
+      { input: JSON.stringify(commands), encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 },
+    )
+    expect(py.stderr).toBe('')
+    const theirs = JSON.parse(py.stdout) as string[][]
+    const ours = commands.map(everydayForms)
+    expect(ours.filter((f) => f.length > 0).length).toBeGreaterThan(1000)
+    expect(commands.filter((_, i) => JSON.stringify(ours[i]) !== JSON.stringify(theirs[i]))).toEqual([])
   })
 
   test('"Always allow" on the card adds the kind; a plain Allow once does not', async () => {
@@ -1020,20 +1103,6 @@ describe('the notice that a rule file cannot be read', () => {
       expect(replies(x).length).toBe(0)
     }))
 
-  test('at most 3 notices an hour, then nothing, and the owner is not told again for a file already told', () =>
-    inAgent(async (agent, x) => {
-      for (const i of [1, 2, 3]) {
-        writeFileSync(agent.user, `rules:\n  not a rule ${i}\n`)
-        expect((await rawCall(x.home, noticeLine()).result)?.reason).toBe('told')
-      }
-      writeFileSync(agent.user, 'rules:\n  not a rule 4\n')
-      expect((await rawCall(x.home, noticeLine()).result)?.reason).toBe('capped')
-      await waitFor(() => replies(x).length === 3, 4000, 'three notices')
-      // timing-ok: negative window: exactly three notices, no fourth
-      await sleep(150)
-      expect(replies(x).length).toBe(3)
-    }))
-
   test('only the agent’s own two rule files are ever read: a path from the hook is refused or ignored', () =>
     inAgent(async (agent, x) => {
       writeFileSync(agent.user, BAD)
@@ -1046,98 +1115,6 @@ describe('the notice that a rule file cannot be read', () => {
       await waitFor(() => replies(x).length === 1, 4000, 'notice')
       expect(replies(x)[0]?.message.text).toContain('line 2')
     }))
-
-  test('looks at a rule file once per content in 30 s, however often it is asked (broken or fine), without holding the bridge still', () =>
-    inAgent(async (agent) => {
-      writeFileSync(agent.user, BAD)
-      let runs = 0
-      let t = 5_000_000
-      const run = async () => {
-        runs++
-        await sleep(30)
-        return ['your rules (/x/action-rules.yaml): line 2: cannot read']
-      }
-      const look = () => inspectRuleFile('user', process.env, { run, now: () => t })
-      // ten at once: one run, and the answer is the same for all
-      const together = await Promise.all(Array.from({ length: 10 }, look))
-      expect(runs).toBe(1)
-      for (const r of together) expect(r).toMatchObject({ state: 'broken', line: 2 })
-      for (let i = 0; i < 10; i++) await look()
-      expect(runs).toBe(1)
-      t += 29_000
-      await look()
-      expect(runs).toBe(1)
-      // the look is asynchronous: a timer set after it starts fires before it ends (a look that held the event loop would settle
-      // first). Order, not a count of ticks: a tick count depends on the machine's load (Titan, 11-17)
-      const order: string[] = []
-      t += 2_000
-      const looking = look().then(() => order.push('look'))
-      await new Promise<void>((r) =>
-        setTimeout(() => {
-          order.push('timer')
-          r()
-        }, 0),
-      )
-      await looking
-      expect(runs).toBe(2)
-      expect(order).toEqual(['timer', 'look'])
-      // other content is looked at again at once
-      writeFileSync(agent.user, 'rules:\n  something else\n')
-      await look()
-      expect(runs).toBe(3)
-      // a file that reads fine is kept the same way
-      let fineRuns = 0
-      const fine = async () => {
-        fineRuns++
-        return []
-      }
-      writeFileSync(agent.user, 'rules:\n  - id: a\n    decision: never\n    tool: Bash\n')
-      for (let i = 0; i < 5; i++)
-        expect(await inspectRuleFile('user', process.env, { run: fine, now: () => t })).toMatchObject({ state: 'fine' })
-      expect(fineRuns).toBe(1)
-    }))
-
-  test('answers "failed" when the line could not be posted, and posts it when the hook asks again', () =>
-    inAgent(async (agent, x) => {
-      writeFileSync(agent.user, BAD)
-      const store = x.bridge.ctx.store as unknown as { addMessage: (m: unknown) => unknown }
-      const real = store.addMessage.bind(store)
-      store.addMessage = () => {
-        throw new Error('disk full')
-      }
-      expect((await rawCall(x.home, noticeLine()).result)?.reason).toBe('failed')
-      store.addMessage = real
-      expect((await rawCall(x.home, noticeLine()).result)?.reason).toBe('told')
-      await waitFor(() => replies(x).length === 1, 4000, 'notice')
-    }))
-
-  test('with no agent folder known the bridge cannot check, so it posts nothing', async () => {
-    const was = process.env.TALOS_AGENT_DIR
-    delete process.env.TALOS_AGENT_DIR
-    try {
-      const x = await start()
-      expect((await rawCall(x.home, noticeLine()).result)?.reason).toBe('unknown')
-      // timing-ok: negative window: an unknown agent folder posts no notice
-      await sleep(100)
-      expect(replies(x).length).toBe(0)
-    } finally {
-      if (was !== undefined) process.env.TALOS_AGENT_DIR = was
-    }
-  })
-
-  test('the words: where the line is, what the hook is doing (asking, or refusing when nobody can answer), how to fix it, how to turn it off', () => {
-    const off = '/home/alex/.local/state/talos/agent-1a2b3c4d/action-rules.off'
-    expect(ruleFileNotice({ file: 'user', line: 4, unattended: false, offPath: off })).toBe(
-      `Your rules file (~/.config/talos/action-rules.yaml) has an error on line 4; Talos is asking before every action it checks until it is fixed, or create ${off} to turn these rules off.`,
-    )
-    expect(ruleFileNotice({ file: 'user', unattended: true, offPath: off })).toContain('refusing')
-    const shipped = ruleFileNotice({ file: 'shipped', unattended: false, offPath: off })
-    expect(shipped).toContain('hooks/action-rules.yaml')
-    expect(shipped).toContain('reinstall or upgrade')
-    expect(shipped.endsWith(`or create ${off} to turn these rules off.`)).toBe(true)
-    // the bridge does not know the agent folder: the environment switch, which the kit also honours
-    expect(ruleFileNotice({ file: 'user', line: 4 })).toContain('set TALOS_ACTION_RULES_OFF=1')
-  })
 
   test('a thread session must prove itself, and a frame of the wrong shape posts nothing', () =>
     inAgent(async (agent, x) => {

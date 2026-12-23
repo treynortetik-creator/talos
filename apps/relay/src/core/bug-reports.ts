@@ -12,7 +12,6 @@ import http from 'node:http'
 import https from 'node:https'
 import { join } from 'node:path'
 import {
-  APNS_REGISTRATION_SKEW_MS,
   type AttachmentRefT,
   BUG_REPORT_LIMITS,
   BUG_REPORTED_EVENT,
@@ -29,6 +28,7 @@ import {
   type ProblemAttachedT,
   type ProblemT,
   problemFingerprint,
+  RELAY_STORAGE_LOW,
   redactReport,
   scrubProblem,
   shownWebhookHost,
@@ -47,6 +47,7 @@ import {
 import type { AppEnv, Clock, CryptoService, Logger, RelayServices } from '../services.ts'
 import { idleBodyTimeout, lateRequest, limitBody, readBodyWithDeadline } from './body-guard.ts'
 import { findRuntime } from './runtime.ts'
+import { burnNonce, signedTsFresh } from './signed-nonce.ts'
 import { sniffMime } from './sniff.ts'
 
 const DAY_MS = 86_400_000
@@ -84,9 +85,10 @@ class Replayed extends Error {}
 /**
  * Stores one verified report: the files first, then the nonce and the row in ONE transaction. A failure after the files (the
  * database, a second use of the nonce) removes them again and burns nothing, so a retry after a 500 stores the report instead of
- * meeting a used nonce. Throws `Replayed` for a nonce seen before.
+ * meeting a used nonce. Throws `Replayed` for a nonce seen before. `checkedAt` is the time the report's freshness was judged by: the
+ * clock has moved on while the files were written, and pruning by that later time could forget this very nonce.
  */
-export function storeBugReport(d: Deps, post: BugReportPostT, image: Uint8Array, nonceExpiresAt: number): void {
+export function storeBugReport(d: Deps, post: BugReportPostT, image: Uint8Array, checkedAt: number): void {
   mkdirSync(dirOf(d.dataDir), { recursive: true, mode: 0o700 })
   const { osig: _sig, image_b64: _img, ...meta } = post
   const json = new TextEncoder().encode(JSON.stringify(meta))
@@ -95,11 +97,7 @@ export function storeBugReport(d: Deps, post: BugReportPostT, image: Uint8Array,
   try {
     d.db.transaction(() => {
       const now = d.clock.now()
-      d.db.prepare('delete from core_push_nonces where expires_at <= ?').run(now)
-      const burned = d.db
-        .prepare('insert or ignore into core_push_nonces (nonce_key, expires_at) values (?, ?)')
-        .run(`bug:${post.device_id}:${post.nonce}`, nonceExpiresAt)
-      if (burned.changes === 0) throw new Replayed()
+      if (!burnNonce(d.db, `bug:${post.device_id}:${post.nonce}`, checkedAt)) throw new Replayed()
       d.db
         .prepare(
           'insert into core_bug_reports (report_id, device_id, created_at, image_type, image_bytes, json_bytes) values (?, ?, ?, ?, ?, ?)',
@@ -122,8 +120,9 @@ export function sweepBugReports(d: Deps): number {
   for (const { report_id: id } of old) {
     rmSync(jsonPath(d, id), { force: true })
     rmSync(imgPath(d, id), { force: true })
-    d.db.prepare('delete from core_bug_reports where report_id = ?').run(id)
   }
+  // every file first, then the rows: on a full volume the files are what makes room for the deletes (#2327)
+  for (const { report_id: id } of old) d.db.prepare('delete from core_bug_reports where report_id = ?').run(id)
   // A file whose row never got written (a crash between the two steps) is not kept either.
   const dir = dirOf(d.dataDir)
   if (existsSync(dir)) {
@@ -695,7 +694,7 @@ bugReportRoutes.post(
     if (!(await verifyOwnerFrame(raw as Record<string, unknown>, jwk as never)))
       return c.json({ error: 'bad_signature' }, 401)
     const now = services.clock.now()
-    if (Math.abs(Date.parse(post.ts) - now) > APNS_REGISTRATION_SKEW_MS) return c.json({ error: 'stale' }, 400)
+    if (!signedTsFresh(post.ts, now)) return c.json({ error: 'stale' }, 400)
     // A retry of a report already stored (the answer was lost) is answered again, not stored twice.
     if (reportExists(services, post.id)) return c.json({ ok: true, id: post.id }, 200)
     const limit = takeRate(c, 'bug_report', post.device_id)
@@ -718,8 +717,11 @@ bugReportRoutes.post(
     const deps = { db: services.db, crypto: services.crypto, clock: services.clock, dataDir: services.env.DATA_DIR }
     if (bugReportBytes(deps) + read.body.length > services.env.BUG_REPORTS_MAX_MB * 1024 * 1024)
       return c.json({ error: 'storage_full', message: 'The relay has no room for more bug reports right now.' }, 507)
+    // the report itself, and the copy of its picture that waits for the Mac
+    if (findRuntime(services)?.media.roomFor(read.body.length + image.length) === false)
+      return c.json(RELAY_STORAGE_LOW, 507)
     try {
-      storeBugReport(deps, post, image, now + 2 * APNS_REGISTRATION_SKEW_MS)
+      storeBugReport(deps, post, image, now)
     } catch (e) {
       if (e instanceof Replayed) return c.json({ error: 'replay' }, 409)
       throw e

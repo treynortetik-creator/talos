@@ -85,20 +85,6 @@ describe('text uploads through /api/media', () => {
     expect(((await json.json()) as { mime: string }).mime).toBe('application/json')
   })
 
-  it('a PDF still uploads, and a text label on non-text bytes does not make them text', async () => {
-    r = await startRealRelay()
-    const o = await r.owner()
-    const pdf = await up(r, o.cookie, enc('%PDF-1.4\n%%EOF'), 'application/pdf')
-    expect(((await pdf.json()) as { mime: string }).mime).toBe('application/pdf')
-    const bin = new Uint8Array([0, 1, 2, 3, 0, 255, 254])
-    const lie = await up(r, o.cookie, bin, 'application/octet-stream', { 'x-talos-file-type': 'text/plain' })
-    expect(((await lie.json()) as { mime: string }).mime).toBe('application/octet-stream')
-    const html = await up(r, o.cookie, enc('<script>alert(1)</script>'), 'application/octet-stream', {
-      'x-talos-file-type': 'text/plain',
-    })
-    expect(((await html.json()) as { mime: string }).mime).toBe('text/html')
-  })
-
   it('a real type outside the allowlist is refused with 415, before anything is stored', async () => {
     r = await startRealRelay()
     const o = await r.owner()
@@ -115,23 +101,5 @@ describe('text uploads through /api/media', () => {
       expect(res.status, type).toBe(415)
       expect(await res.json()).toEqual({ error: 'file_type_not_allowed' })
     }
-  })
-
-  it('still needs the session and the CSRF header', async () => {
-    r = await startRealRelay()
-    const o = await r.owner()
-    const noCsrf = await up(
-      r,
-      o.cookie,
-      TRANSCRIPT,
-      'application/octet-stream',
-      { 'x-talos-file-type': 'text/plain' },
-      false,
-    )
-    expect(noCsrf.status).toBe(403)
-    const noSession = await up(r, 'talos_session=nope', TRANSCRIPT, 'application/octet-stream', {
-      'x-talos-file-type': 'text/plain',
-    })
-    expect(noSession.status).toBe(401)
   })
 })

@@ -10,7 +10,7 @@ import {
   type SettingSource,
 } from './worker-policy.ts'
 
-/** The mode no Main runs below (plan and dontAsk rank 0); `default` would be wider than a Main in plan mode. */
+/** The mode no Main runs below: plan is read-only. `default` and dontAsk (allowlisted edits and commands) can do what a Main in plan cannot. */
 const NARROWEST_MODE = 'plan'
 
 /** What the mode read needs to know of an install (a subset of the planner's inputs). */

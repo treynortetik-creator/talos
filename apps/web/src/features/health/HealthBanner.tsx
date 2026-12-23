@@ -4,16 +4,18 @@
 import { isQuiet } from '@talos-app/protocol'
 import { type ReactNode, useEffect, useLayoutEffect, useState } from 'react'
 import { useTalos } from '../../lib/client.ts'
-import { useHost, useHostWords } from '../../lib/hostWords.ts'
+import { useHost } from '../../lib/hostWords.ts'
+import { useMacNewsWaits } from '../../lib/linkShown.ts'
 import { liveBlockedCause, liveBlockedNext } from '../../lib/liveBlocked.ts'
+import { getShell } from '../../lib/native/shell.ts'
 import { useFeature } from '../../lib/v2Client.ts'
 import { Link } from '../../ui/link.tsx'
-import { AGENT_AWAY_CAUSE, agentAwayNext, RestartLink, useAgentAway, useNetworkBlocked } from './agentAway.tsx'
+import { AGENT_AWAY_CAUSE, AgentAwayNext, RestartLink, useAgentAway, useNetworkBlocked } from './agentAway.tsx'
 import { bannerFor, type HealthBannerInfo } from './rows.ts'
 import { fetchStatus } from './useHealthStatus.ts'
 
 /** Cause on the first line, the next step under it. Shared by this banner and the presence banner. */
-export function MacMessageText({ cause, next }: { cause: string; next: string }) {
+export function MacMessageText({ cause, next }: { cause: string; next: ReactNode }) {
   return (
     <div className="flex flex-1 flex-col gap-1">
       <span>{cause}</span>
@@ -41,7 +43,10 @@ export function useHealthBanner(onShowing?: (kind: HealthBannerInfo['kind'] | nu
   const [read, setInfo] = useState<HealthBannerInfo | null>(null)
   // the status is up to a minute old: once the live link says the agent is back, "offline" is over
   const agentBack = useTalos((s) => s.connection === 'online' && s.presence.bridge_online)
-  const info = agentBack && read?.kind === 'bridge_offline' ? null : read
+  // and while the link is down, it waits until it is known whether the network is to blame; once that is said, it is not in the way
+  const blocked = useNetworkBlocked()
+  const waits = useMacNewsWaits() && !blocked
+  const info = (agentBack || waits) && read?.kind === 'bridge_offline' ? null : read
   // and it does not come back with the next short drop: only a new status can say it again
   useEffect(() => {
     if (agentBack) setInfo((i) => (i?.kind === 'bridge_offline' ? null : i))
@@ -55,7 +60,7 @@ export function useHealthBanner(onShowing?: (kind: HealthBannerInfo['kind'] | nu
         (s) => {
           const quiet = config ? isQuiet(new Date(), config.quiet_window, config.timezone) : false
           if (!alive) return
-          setInfo(bannerFor(s, quiet, undefined, host))
+          setInfo(bannerFor(s, quiet, undefined, host, getShell() !== null))
           setAnswered(true)
         },
         () => {
@@ -81,11 +86,11 @@ export function useHealthBanner(onShowing?: (kind: HealthBannerInfo['kind'] | nu
   return { info, loaded: !on || answered }
 }
 
-/** The Health link of the health notice. */
+/** The health notice's link, named as the page it opens. */
 export function HealthLink({ className }: { className?: string }) {
   return (
     <Link to="/settings/health" className={className ?? 'shrink-0 font-semibold underline'}>
-      Health
+      Connection details
     </Link>
   )
 }
@@ -93,7 +98,6 @@ export function HealthLink({ className }: { className?: string }) {
 /** The health notice on its own (Home). Thread-style screens fold it into the compact line (threads/Banners.tsx). */
 export function HealthBanner({ onShowing }: { onShowing?: (kind: HealthBannerInfo['kind'] | null) => void }) {
   const info = useHealthBannerInfo(onShowing)
-  const words = useHostWords()
   // the same as the thread banner (threads/Banners.tsx): the computer is on, so the restart and never "wake your Mac"
   const agentAway = useAgentAway({
     keyRefused: info?.kind === 'key_refused',
@@ -102,7 +106,7 @@ export function HealthBanner({ onShowing }: { onShowing?: (kind: HealthBannerInf
   const blocked = useNetworkBlocked()
   if (agentAway)
     return (
-      <Notice kind="agent_disconnected" cause={AGENT_AWAY_CAUSE} next={agentAwayNext(words)} action={<RestartLink />} />
+      <Notice kind="agent_disconnected" cause={AGENT_AWAY_CAUSE} next={<AgentAwayNext />} action={<RestartLink />} />
     )
   if (!info) return null
   if (blocked && info.kind === 'bridge_offline')
@@ -110,15 +114,18 @@ export function HealthBanner({ onShowing }: { onShowing?: (kind: HealthBannerInf
   return <Notice kind={info.kind} cause={info.text} next={info.next} action={<HealthLink />} />
 }
 
-function Notice({ kind, cause, next, action }: { kind: string; cause: string; next: string; action?: ReactNode }) {
+function Notice({ kind, cause, next, action }: { kind: string; cause: string; next: ReactNode; action?: ReactNode }) {
   return (
     <div
       role="status"
       data-testid="health-banner"
       data-kind={kind}
-      className="flex items-start gap-3 bg-surface-2 px-4 py-2.5 text-sm"
+      className="flex flex-wrap items-start gap-3 bg-surface-2 px-4 py-2.5 text-sm"
     >
-      <MacMessageText cause={cause} next={next} />
+      {/* with big text on a phone the link goes under the words instead of squeezing them into a thin column */}
+      <div className="flex min-w-[min(100%,14rem)] flex-1">
+        <MacMessageText cause={cause} next={next} />
+      </div>
       {action}
     </div>
   )

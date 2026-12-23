@@ -8,8 +8,11 @@ import {
   FILES_PUT_ANSWER_MS,
   FILES_SENT_PAGE_MAX,
   FILES_WORDING,
+  FILES_ZIP_ENTRIES_MAX,
   type FilesEntryT,
+  type FilesZipEntryT,
   filesNameHidden,
+  filesZipPath,
   newUlid,
   PageCursor,
   SentFile,
@@ -63,9 +66,23 @@ export function toFilesListing(f: Record<string, unknown>, threadId: string, pat
   }
 }
 
+/** A ZIP's entries as the app shows them: a hidden or malformed path is dropped, whatever the relay sent. */
+function toZipEntries(v: unknown): FilesZipEntryT[] {
+  if (!Array.isArray(v)) return []
+  return v.slice(0, FILES_ZIP_ENTRIES_MAX).flatMap((e): FilesZipEntryT[] => {
+    const x = e as Partial<FilesZipEntryT> | null
+    if (typeof x?.path !== 'string' || filesZipPath(x.path) !== 'ok') return []
+    const dated = typeof x.modified === 'string' && !Number.isNaN(Date.parse(`${x.modified}Z`))
+    return [{ path: x.path, dir: x.dir === true, size: count(x.size), modified: dated ? (x.modified ?? null) : null }]
+  })
+}
+
 export function toFilesFile(f: Record<string, unknown>, threadId: string, path: string): FilesFile {
   if (f.thread_id !== threadId || f.path !== path) refuse()
-  const kind = f.kind === 'text' || f.kind === 'image' || f.kind === 'pdf' ? f.kind : 'binary'
+  const kind =
+    f.kind === 'text' || f.kind === 'image' || f.kind === 'pdf' || f.kind === 'office' || f.kind === 'zip'
+      ? f.kind
+      : 'binary'
   return {
     threadId,
     path,
@@ -76,9 +93,10 @@ export function toFilesFile(f: Record<string, unknown>, threadId: string, path: 
     ...(typeof f.offset === 'number' ? { offset: count(f.offset) } : {}),
     nextOffset: kind === 'text' && typeof f.next_offset === 'number' ? count(f.next_offset) : null,
     truncated: f.truncated === true,
-    ...((kind === 'image' || kind === 'pdf') && f.media && typeof f.media === 'object'
+    ...((kind === 'image' || kind === 'pdf' || kind === 'office') && f.media && typeof f.media === 'object'
       ? { media: f.media as FilesFile['media'] }
       : {}),
+    ...(kind === 'zip' ? { entries: toZipEntries(f.entries), more: count(f.more) } : {}),
     ...(typeof f.message === 'string' ? { message: f.message.slice(0, 300) } : {}),
   }
 }

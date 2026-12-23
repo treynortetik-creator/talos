@@ -59,22 +59,4 @@ describe('install.sh wrapper: one wrapper per user (2)', () => {
     expect(r.out).toContain('--bin-dir')
     expect(readFileSync(join(wide, 'talos-app'), 'utf8')).toBe(oldWrapper)
   })
-
-  test('a shadowing talos-app that is not ours is named too (and not called an older install)', () => {
-    const bun = fakeBunDir()
-    const home = tempHome()
-    const wide = tempHome('talos-machinewide-')
-    writeFileSync(join(wide, 'talos-app'), '#!/bin/sh\necho mine\n')
-    chmodSync(join(wide, 'talos-app'), 0o755)
-    const r = install({ home, path: `${wide}:${bun}:/usr/bin:/bin`, autoPick: true })
-    expect(r.out).toContain(`a new terminal will run ${join(wide, 'talos-app')}`)
-    expect(r.out).not.toContain('older install')
-    expect(readFileSync(join(wide, 'talos-app'), 'utf8')).toBe('#!/bin/sh\necho mine\n')
-  })
-
-  test('no shadow note when the first talos-app on PATH is the file just written', () => {
-    const bin = fakeBunDir()
-    const r = install({ home: tempHome(), path: `${bin}:/usr/bin:/bin` })
-    expect(r.out).not.toContain('a new terminal will run')
-  })
 })

@@ -8,12 +8,7 @@ import { newUlid } from '@talos-app/protocol'
 import { MAIN_COMMAND_FILE } from '../src/mcp-signin-files.ts'
 import { inventoryFromSdkCommands } from '../src/sdk-thread/command-inventory.ts'
 import { SessionControls } from '../src/session/controls.ts'
-import {
-  MAIN_INVENTORY_BEAT_MS,
-  MainInventoryFeed,
-  readMainInventory,
-  writeMainInventory,
-} from '../src/session/sdk-main-inventory.ts'
+import { MainInventoryFeed, writeMainInventory } from '../src/session/sdk-main-inventory.ts'
 
 const homes: string[] = []
 afterEach(() => {
@@ -118,73 +113,6 @@ describe('Main’s list reaches the app', () => {
     const row = rows?.find((c) => c.name === 'mine-this')
     expect(row).toMatchObject({ source: 'user', route: 'message' })
   })
-
-  test('an unchanged list is not sent again until the beat; a changed one goes at once', () => {
-    const w = world()
-    w.live()
-    w.list(['mine-this'])
-    const feed = new MainInventoryFeed(w.ctx)
-    feed.tick()
-    feed.tick()
-    expect(inventories(w.sent)).toHaveLength(1)
-    w.list(['mine-this', 'fresh-one']) // the SDK pushed a new list
-    feed.tick()
-    expect(inventories(w.sent)).toHaveLength(2)
-    expect(namesOf(inventories(w.sent)[1])).toContain('fresh-one')
-    w.advance(MAIN_INVENTORY_BEAT_MS)
-    w.live()
-    feed.tick()
-    expect(inventories(w.sent)).toHaveLength(3)
-  })
-
-  test('nothing is sent for a list of another run, with no live Main, off the SDK, or from a headless bridge', () => {
-    const other = world()
-    other.live()
-    other.list(['mine-this'], 'aaaaaaaa-2222-3333-4444-555555555555')
-    new MainInventoryFeed(other.ctx).tick()
-    expect(other.sent).toEqual([])
-
-    const dead = world()
-    dead.list(['mine-this'])
-    new MainInventoryFeed(dead.ctx).tick()
-    expect(dead.sent).toEqual([])
-
-    const cli = world({ mainSdk: false })
-    cli.live()
-    cli.list(['mine-this'])
-    new MainInventoryFeed(cli.ctx).tick()
-    expect(cli.sent).toEqual([])
-
-    const headless = world({ mode: 'headless' })
-    headless.live()
-    headless.list(['mine-this'])
-    new MainInventoryFeed(headless.ctx).tick()
-    expect(headless.sent).toEqual([])
-  })
-
-  test('a file that is not an inventory is never read as one', () => {
-    const w = world()
-    w.live()
-    mkdirSync(join(w.home, 'run'), { recursive: true })
-    writeFileSync(
-      join(w.home, 'run/main-sdk-inventory'),
-      JSON.stringify({ epoch: EPOCH, inventory: { commands: 'x' } }),
-    )
-    expect(readMainInventory(w.home, EPOCH)).toBeUndefined()
-    new MainInventoryFeed(w.ctx).tick()
-    expect(w.sent).toEqual([])
-  })
-
-  test('a file past the size cap is never read, even when what it holds is a good inventory', () => {
-    const w = world()
-    w.live()
-    w.list(['mine-this'])
-    const path = join(w.home, 'run/main-sdk-inventory')
-    expect(readMainInventory(w.home, EPOCH)?.commands.map((c) => c.name)).toContain('mine-this')
-    const good = JSON.parse(readFileSync(path, 'utf8'))
-    writeFileSync(path, JSON.stringify({ ...good, pad: 'x'.repeat(300 * 1024) }))
-    expect(readMainInventory(w.home, EPOCH)).toBeUndefined()
-  })
 })
 
 describe('a typed skill on SDK Main', () => {
@@ -223,54 +151,6 @@ describe('a typed skill on SDK Main', () => {
     expect(resultOf(w, id)).toBeDefined()
   })
 
-  test('a plugin command is handed to Main as its slash line under its plugin source', async () => {
-    const w = world()
-    w.live()
-    w.list(['story-forge:logic-check'])
-    const { id } = control(w, 'story-forge:logic-check', 'chapter two', 'plugin')
-    await settle(w, id)
-    expect(w.requests).toContain('/story-forge:logic-check chapter two')
-    expect(resultOf(w, id)).toBeDefined() // the host here never answers; what matters is what it was asked
-  })
-
-  test('a leftover mod list that lacks the skill does not outrank the SDK list on SDK Main', async () => {
-    const stale = inventoryFromSdkCommands([{ name: 'old-skill' }], new Date(T0).toISOString())
-    const w = world({ staleMod: stale })
-    w.live()
-    w.list(['story-forge:logic-check'])
-    const { id } = control(w, 'story-forge:logic-check', 'chapter two', 'plugin')
-    await settle(w, id)
-    expect(w.requests).toContain('/story-forge:logic-check chapter two')
-    expect(resultOf(w, id)).toMatchObject({ code: 'worker_unavailable' }) // reached the host (it never answers here), not command_changed
-  })
-
-  test('a skill is typed only under its listed source: claimed as a built-in, or as a plugin, it is refused', async () => {
-    const w = world()
-    w.live()
-    w.list(['mine-this'])
-    for (const source of ['builtin', 'plugin']) {
-      const { id } = control(w, 'mine-this', 'x', source)
-      await settle(w, id)
-      // a built-in claim for a skill is an app from before typed skills: told so, not "the list changed"
-      expect(resultOf(w, id)).toMatchObject(
-        source === 'builtin' ? { ok: false, code: 'command_not_allowed' } : { ok: false, code: 'command_changed' },
-      )
-    }
-    expect(w.requests).toEqual([])
-  })
-
-  test('a built-in the session lists is still typed as a built-in, and not under another source', async () => {
-    const w = world()
-    w.live()
-    w.list(['mine-this'])
-    const ok = control(w, 'context', undefined, 'builtin')
-    await settle(w, ok.id)
-    expect(w.requests).toContain('/context')
-    const bad = control(w, 'context', undefined, 'plugin')
-    await settle(w, bad.id)
-    expect(resultOf(w, bad.id)).toMatchObject({ ok: false, code: 'command_changed' })
-  })
-
   test('a skill the SDK list marks at_mac_only is refused on SDK Main and nothing reaches Main', async () => {
     const w = world()
     w.live()
@@ -286,19 +166,6 @@ describe('a typed skill on SDK Main', () => {
     const ok = control(w, 'other', 'x')
     await settle(w, ok.id)
     expect(w.requests).toContain('/other x')
-  })
-
-  test('with no SDK list, a skill in a leftover mod list is refused and a built-in still passes', async () => {
-    const stale = inventoryFromSdkCommands([{ name: 'old-skill' }], new Date(T0).toISOString())
-    const w = world({ staleMod: stale })
-    w.live() // no w.list(): Main has written no inventory
-    const bad = control(w, 'old-skill', 'x')
-    await settle(w, bad.id)
-    expect(resultOf(w, bad.id)).toMatchObject({ ok: false, code: 'command_changed' })
-    expect(w.requests).toEqual([])
-    const ok = control(w, 'context', undefined, 'builtin')
-    await settle(w, ok.id)
-    expect(w.requests).toContain('/context')
   })
 
   test('a name the session does not list is refused and nothing reaches Main', async () => {

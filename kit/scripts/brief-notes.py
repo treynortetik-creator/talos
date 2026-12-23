@@ -12,12 +12,17 @@ same whether the note is missing or private. Anything the wiki's own `_index.md`
 index names every note, which is why the brief reads this list in its place.
 
 A line is `path | title | type | aliases`, entity notes (people, orgs, projects, partners, accounts) first, then the most recently
-changed, at most --max lines (default 5000: a list that cuts a real note off makes the brief file a duplicate stub).
+changed. A note with many aliases takes several lines. Nothing is cut off (a note, or an alias, that the brief cannot see makes it
+file a duplicate stub), unless --max N asks for the first N notes only.
+Claude Code cuts a long Bash result (about 30,000 characters) in the middle, so a list over INLINE_BYTES is not printed: it is
+written to <agent folder>/.index/brief-notes.txt, and what is printed names that file and the offset and limit of each page to Read.
+The file holds only what a short list would print, is readable by the owner alone, and is written again or removed on every run, so
+a note made private since the last run does not stay in it. When it cannot be written the first line says NOT COMPLETE.
 --name (for the owner and other tools; a restricted job may run only exact commands, so the brief searches the full list instead) matches a title, a file name or an alias (any letter case, spaces and dashes alike) among the readable notes only, so a private
 note answers exactly like a note that does not exist.
 When the privacy rule's module is missing nothing can be judged: the script says so on stderr AND as the first line of its output, and
 exits 3 (a quiet "0 listed" would pass for an empty wiki). A personal/ folder, `_` files, README, index files, examples and hidden files are never
-listed. Read-only; Python 3.9, standard library only.
+listed. It changes no note: that one list file is all it writes. Python 3.9, standard library only.
 """
 import argparse
 import os
@@ -34,6 +39,10 @@ except ImportError:           # a lone copy with no helper beside it: nothing ca
 ENTITY_TYPES = {"person", "org", "project", "partner", "vendor", "account", "competitor", "team", "system"}
 SKIP_NAMES = {"index.md", "readme.md", "claude.md", "contributing.md"}
 SKIP_DIRS = {"examples", "personal", "_archive", "node_modules"}
+LIST_FILE = (".index", "brief-notes.txt")      # .index/ is derived data: never committed, never searched as notes
+INLINE_BYTES = 24000        # printed whole up to this size: safely under the 30,000 characters Claude Code keeps of a Bash result
+PAGE_BYTES = 24000          # one page of the file: under the Read tool's 25,000 tokens, even at a token a byte
+COLUMNS = "path | title | type | aliases"
 
 
 def agent_and_wiki(explicit):
@@ -74,8 +83,18 @@ def aliases(fm):
     return [re.sub(r"^[ \t]*-[ \t]+", "", ln).strip().strip("\"'") for ln in m.group(1).splitlines()] if m else []
 
 
+def alias_cells(names, width=300):
+    """The aliases, comma-separated, in as many cells of about `width` characters as they need (one empty cell for none)."""
+    cells = [""]
+    for name in filter(None, (clean(n, width) for n in names)):
+        if cells[-1] and len(cells[-1]) + 2 + len(name) > width:
+            cells.append("")
+        cells[-1] += (", " if cells[-1] else "") + name
+    return cells
+
+
 def listed(root, wiki):
-    """[(sort key, line)] for each note the brief may read; paths are relative to the agent folder `root`."""
+    """[(sort key, line(s), text --name searches)] for each note the brief may read; paths are relative to the agent folder `root`."""
     rows = []
     for dp, dn, fns in os.walk(wiki):
         dn[:] = sorted(d for d in dn if not d.startswith(".") and d.lower() not in SKIP_DIRS)
@@ -97,26 +116,122 @@ def listed(root, wiki):
             typ = field(fm, "type").lower()
             title = field(fm, "title") or fn[:-3]
             rel = os.path.relpath(full, root).replace(os.sep, "/")
-            line = "%s | %s | %s | %s" % (rel, clean(title), clean(typ, 20), clean(", ".join(aliases(fm)), 120))
+            line = "\n".join("%s | %s | %s | %s" % (rel, clean(title, 300), clean(typ, 20), cell) for cell in alias_cells(aliases(fm)))
             hay = " ".join([fn[:-3], title] + aliases(fm)).lower().replace("-", " ").replace("_", " ")
             rows.append(((0 if typ in ENTITY_TYPES else 1, -mtime, rel), line, hay))
     rows.sort(key=lambda r: r[0])
     return rows
 
 
+def size(line):
+    return len(line.encode("utf-8", "surrogateescape")) + 1
+
+
+def list_path(root):
+    """Where the long list goes, or None when .index leads out of the agent folder (nothing is written or removed there)."""
+    folder = os.path.join(root, LIST_FILE[0])
+    if os.path.realpath(folder) != os.path.join(os.path.realpath(root), LIST_FILE[0]):
+        return None
+    return os.path.join(folder, LIST_FILE[1])
+
+
+def remove_list(root):
+    path = list_path(root)
+    if path:
+        try:
+            os.unlink(path)
+        except OSError:           # usually: there is none
+            pass
+
+
+def write_list(root, lines):
+    """Write the lines for the brief to read in pages. The file's path, or None when it could not be written."""
+    path = list_path(root)
+    if path is None:
+        return None
+    tmp = "%s.%d.tmp" % (path, os.getpid())
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8", errors="surrogateescape", newline="\n") as fh:
+                fh.write("\n".join(lines) + "\n")
+            os.replace(tmp, path)
+        except OSError:
+            os.unlink(tmp)
+            raise
+    except OSError:
+        return None
+    return path
+
+
+def pages(lines):
+    """[(offset, limit)] for the Read tool: every line once, each page at most PAGE_BYTES."""
+    out, start, used = [], 0, 0
+    for i, line in enumerate(lines):
+        if used and used + size(line) > PAGE_BYTES:
+            out.append((start + 1, i - start))
+            start, used = i, 0
+        used += size(line)
+    out.append((start + 1, len(lines) - start))
+    return out
+
+
+def show(root, shown):
+    """Print the list, or, when a Bash result could not carry it, where to read it."""
+    lines = [ln for _k, line, _h in shown for ln in line.split("\n")]
+    rule = "A note that is not on this list is not for the brief: do not open it, name it or quote it."
+    if sum(size(ln) for ln in lines) <= INLINE_BYTES:
+        remove_list(root)
+        print("Wiki notes the brief may read (%d listed). %s" % (len(shown), rule))
+        print(COLUMNS)
+        for line in lines:
+            print(line)
+        return
+    path = write_list(root, lines)
+    if path:
+        print("Wiki notes the brief may read (%d listed). The list is too long to print here, so it is in this file: %s" % (len(shown), path))
+        print(rule)
+        print("One line in it is: " + COLUMNS)
+        print("To look up a name, Grep that file (its full path, any letter case) for each word of the name on its own, and read the lines "
+              "that match. Without Grep, or when unsure, Read every page of it:")
+        for offset, limit in pages(lines):
+            print("  offset %d, limit %d" % (offset, limit))
+        print("Say a note does not exist only after such a look-up finds nothing.")
+        return
+    remove_list(root)
+    print("NOT COMPLETE: only the first of the %d wiki notes the brief may read fit here, and the full list could not be written to %s. "
+          "File no stub in this run, because the note may exist already, and say in the brief that the note list was cut short. "
+          "To fix it, make sure %s is an ordinary folder inside the agent folder that can be written to."
+          % (len(shown), "/".join(LIST_FILE), LIST_FILE[0]))
+    print(rule)
+    print(COLUMNS)
+    used = 0
+    for line in lines:
+        used += size(line)
+        if used > INLINE_BYTES:
+            break
+        print(line)
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description="List the wiki notes the morning brief may read (private ones left out).")
     ap.add_argument("--wiki", default=None)
-    ap.add_argument("--max", type=int, default=5000)
+    ap.add_argument("--max", type=int, default=None, help="list only the first N notes (default: all of them)")
     ap.add_argument("--name", default=None, help="print the readable note(s) matching this title, file name or alias")
     a = ap.parse_args(argv)
     if NPV is None or NPV.rule_missing():
         line = "talos: note-privacy rule missing (hooks/_talos_noteprivacy.py); private-note filtering failed closed; reinstall the kit"
         print(line, file=sys.stderr)
         print(line)
+        try:
+            remove_list(agent_and_wiki(a.wiki)[0])      # an earlier list cannot be judged any more either
+        except SystemExit:                              # no agent folder: nothing of ours to remove
+            pass
         return 3
     root, wiki = agent_and_wiki(a.wiki)
     if not os.path.isdir(wiki):
+        remove_list(root)
         print("brief-notes: no wiki folder here (%s): write a wiki-only brief without notes" % os.path.basename(wiki))
         return 0
     rows = listed(root, wiki)
@@ -126,15 +241,12 @@ def main(argv=None):
         if not hits:
             print("No readable note matches that name.")
             return 0
-        print("path | title | type | aliases")
+        print(COLUMNS)
         for _k, line, _h in hits[:20]:
             print(line)
         return 0
-    shown = rows[:max(a.max, 0)]
-    print("Wiki notes the brief may read (%d listed). A note that is not on this list is not for the brief: do not open it, name it or quote it." % len(shown))
-    print("path | title | type | aliases")
-    for _k, line, _h in shown:
-        print(line)
+    shown = rows if a.max is None else rows[:max(a.max, 0)]
+    show(root, shown)
     if len(rows) > len(shown):
         print("(%d more readable notes are not listed here; look one up by name with --name)" % (len(rows) - len(shown)))
     return 0

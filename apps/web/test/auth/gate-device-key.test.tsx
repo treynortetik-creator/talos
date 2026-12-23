@@ -76,33 +76,40 @@ const online = (client: { store: { getState(): { connection: string } } }) =>
   waitFor(() => expect(client.store.getState().connection).toBe('online'), { timeout: t(10_000) })
 
 describe('a paired phone whose key read fails', () => {
-  it('waits instead of showing pairing, and opens when the read works again', async () => {
-    const { client, phone, show } = await app()
-    phone.readable = false
-    show()
-    // the retries run out: the owner is told, and pairing is only offered, never forced
-    await waitFor(() => expect(screen.getByRole('heading', { name: /can't read this device's key/i })).toBeDefined(), {
-      timeout: t(15_000),
-    })
-    expect(window.location.pathname).toBe('/')
-    expect(screen.queryByRole('heading', { name: PAIRING })).toBeNull()
-    phone.readable = true
-    // the app comes to the front: it reads again by itself (sent until the screen's listener has had one)
-    await waitFor(
-      () => {
-        document.dispatchEvent(new Event('visibilitychange'))
-        expect(screen.queryByRole('heading', { name: /can't read this device's key/i })).toBeNull()
-      },
-      { timeout: t(10_000), interval: 500 },
-    )
-    await online(client)
-    expect(window.location.pathname).toBe('/')
-  })
+  it(
+    'waits instead of showing pairing, and opens when the read works again',
+    async () => {
+      const { client, phone, show } = await app()
+      phone.readable = false
+      show()
+      // the retries run out: the owner is told, and pairing is only offered, never forced
+      await waitFor(
+        () => expect(screen.getByRole('heading', { name: /can't read this device's key/i })).toBeDefined(),
+        {
+          timeout: t(15_000),
+        },
+      )
+      expect(window.location.pathname).toBe('/')
+      expect(screen.queryByRole('heading', { name: PAIRING })).toBeNull()
+      phone.readable = true
+      // the app comes to the front: it reads again by itself (sent until the screen's listener has had one)
+      await waitFor(
+        () => {
+          document.dispatchEvent(new Event('visibilitychange'))
+          expect(screen.queryByRole('heading', { name: /can't read this device's key/i })).toBeNull()
+        },
+        { timeout: t(10_000), interval: 500 },
+      )
+      await online(client)
+      await waitFor(() => expect(window.location.pathname).toBe('/t/general'), { timeout: t(10_000) })
+    },
+    t(45_000),
+  )
 
   it('leaves the pairing screen by itself when it was left there and the key reads', async () => {
     const { client, show } = await app({ path: '/enroll' })
     show()
-    await waitFor(() => expect(window.location.pathname).toBe('/'), { timeout: t(10_000) })
+    await waitFor(() => expect(window.location.pathname).toBe('/t/general'), { timeout: t(10_000) })
     await online(client)
   })
 
@@ -113,7 +120,7 @@ describe('a paired phone whose key read fails', () => {
     expect(screen.getByRole('heading', { name: PAIRING })).toBeDefined()
     phone.readable = true
     document.dispatchEvent(new Event('visibilitychange'))
-    await waitFor(() => expect(window.location.pathname).toBe('/'), { timeout: t(10_000) })
+    await waitFor(() => expect(window.location.pathname).toBe('/t/general'), { timeout: t(10_000) })
   })
 })
 

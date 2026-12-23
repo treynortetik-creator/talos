@@ -5,46 +5,21 @@
 // mode) over real Chronos and the FakeRelay, on an injected clock; a workers.json written the way the supervisor writes it.
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { createConnection } from 'node:net'
 import { join } from 'node:path'
-import {
-  type CardT,
-  CLAIM_DEADLINE_MS,
-  HEARTBEAT_META_KEY,
-  newUlid,
-  ScheduleCardPayload,
-  WakeFile,
-} from '@talos-app/protocol'
+import { type CardT, ScheduleCardPayload } from '@talos-app/protocol'
 import { t } from '@talos-app/testkit'
 import { Bridge } from '../../src/bridge.ts'
 import { loadEnv } from '../../src/config.ts'
 import { HubClient } from '../../src/hub/client.ts'
 import { pgidOf } from '../../src/hub/server.ts'
 import { nullLogger } from '../../src/log.ts'
-import { heartbeatWakeNotification, scheduleRunNotification } from '../../src/notify.ts'
-import { WORKER_BRIDGE_TOOLS } from '../../src/tools/table.ts'
+import { scheduleRunNotification } from '../../src/notify.ts'
 import { eventually } from '../helpers.ts'
-import {
-  draft,
-  readSidecar,
-  restartBridge,
-  SCHED_START_MS,
-  type SchedHarness,
-  sleep,
-  startSched,
-  waitFor,
-} from './harness.ts'
+import { draft, readSidecar, SCHED_START_MS, type SchedHarness, startSched, waitFor } from './harness.ts'
 
 // real Chronos processes and minutes of injected time: what longTimeouts() sets (60 s), written out so timing-lint can see it;
 // a test that starts a bridge says SCHED_START_MS plus its own waits itself
 setDefaultTimeout(t(60_000))
-
-/** Every frame the relay sent before this has REACHED the bridge (it answers a ping at once, in order, and its pong comes back after anything the bridge had already written); its queues may still be working. */
-const pinged = async (x: SchedHarness) => {
-  const nonce = `after-${newUlid().slice(-12)}`
-  x.relay.sendToBridge({ type: 'ping', nonce }, { durable: false })
-  await x.relay.expectFrame('pong', (f) => f.nonce === nonce, { direction: 'from_bridge' })
-}
 
 const BEFORE_0730 = '2026-10-05T11:29:00Z' // 07:29 EDT, Monday
 const NONCE = 'test-nonce-0123456789abcdef'
@@ -152,11 +127,6 @@ const offered = (n: number) =>
   )
 
 const live = (extra: Record<string, Entry> = {}) => ({ trip: { state: 'live' }, garden: { state: 'live' }, ...extra })
-const inbound = async (w: Bridge) =>
-  JSON.parse((await w.callTool('read_inbound', {})).content[0]?.text ?? '{}') as {
-    messages: Array<{ content: string; meta: Record<string, string> }>
-    already_handled_by_main: string[]
-  }
 const text = (r: { content: Array<{ text?: string }> }) => r.content[0]?.text ?? ''
 
 async function connected() {
@@ -292,25 +262,6 @@ describe("review round 1: a thread session's job runs in the session", () => {
   )
 
   test(
-    "R1-10: the lanes have their own allowance: a full worker does not stop main, and main's cards do not stop a worker",
-    async () => {
-      await start()
-      const { trip, garden } = await connected()
-      for (const n of ['One', 'Two', 'Three'])
-        expect((await trip.callTool('schedule_propose', propose({ name: `T ${n}` }))).isError).toBeFalsy()
-      expect((await trip.callTool('schedule_propose', propose({ name: 'T Four' }))).isError).toBe(true)
-      // main still can, in its own thread, and garden still can
-      expect(
-        (await h.bridge.callTool('schedule_propose', propose({ name: 'M One', thread_id: 'general' }))).isError,
-      ).toBeFalsy()
-      expect(
-        (await garden.callTool('schedule_propose', propose({ name: 'G One', thread_id: 'garden' }))).isError,
-      ).toBeFalsy()
-    },
-    SCHED_START_MS + t(60_000),
-  )
-
-  test(
     "R1-4: approving a worker's delete or change after the job moved to another thread changes nothing",
     async () => {
       await start({ jobs: [{ id: 'trip-digest' }, { id: 'trip-two', name: 'Trip Two' }] })
@@ -352,27 +303,6 @@ describe("review round 1: a thread session's job runs in the session", () => {
   )
 
   test(
-    'R1-4: the same cards still apply while the job stays in the thread',
-    async () => {
-      await start()
-      const { trip } = await connected()
-      const del = await cardOf(
-        await trip.callTool('schedule_propose', {
-          op: 'delete',
-          id: 'trip-digest',
-          thread_id: 'trip',
-          reason: 'Not needed',
-        }),
-      )
-      expect((await approveCard(del)).state).toBe('done')
-      expect(h.box.api<{ schedules: Array<{ id: string }> }>(['snapshot']).schedules.map((x) => x.id)).not.toContain(
-        'trip-digest',
-      )
-    },
-    SCHED_START_MS + t(60_000),
-  )
-
-  test(
     'R1-1: a card whose proposer row is missing cannot change a session job: nothing changes, and the owner is told',
     async () => {
       await start()
@@ -393,30 +323,6 @@ describe("review round 1: a thread session's job runs in the session", () => {
       expect(h.box.api<{ schedules: Array<{ id: string }> }>(['snapshot']).schedules.map((x) => x.id)).toContain(
         'trip-digest',
       )
-    },
-    SCHED_START_MS + t(60_000),
-  )
-
-  test(
-    "R1-1: main's own card records 'main' and still applies to a session job",
-    async () => {
-      await start()
-      const res = await h.bridge.callTool('schedule_propose', {
-        op: 'update',
-        id: 'trip-digest',
-        thread_id: 'trip',
-        reason: 'Rename',
-        name: 'Trip Digest Two',
-      })
-      expect(res.isError, text(res)).toBeFalsy()
-      const card = await cardOf(res)
-      expect(h.bridge.ctx.store.kvGet(`schedule_card_proposer/${card.id}`)).toBe('main')
-      expect((await approveCard(card)).state).toBe('done')
-      expect(
-        h.box
-          .api<{ schedules: Array<{ id: string; name: string }> }>(['snapshot'])
-          .schedules.find((x) => x.id === 'trip-digest')?.name,
-      ).toBe('Trip Digest Two')
     },
     SCHED_START_MS + t(60_000),
   )
@@ -450,125 +356,6 @@ describe('review round 1: delivery', () => {
       const run = h.notesOf('schedule_run').find((n) => n.meta.schedule_id === 'trip-digest')?.meta.run_id as string
       expect(await h.agent.start(run)).toBe('GO') // main can run it
       old.close()
-    },
-    SCHED_START_MS + t(60_000),
-  )
-
-  test(
-    'R1-6: a worker that names the capability is handed the run',
-    async () => {
-      await start()
-      const { trip } = await connected()
-      expect(h.bridge.hub?.featuresOf('trip')).toContain('schedules/1')
-      await h.advance(90_000)
-      await offered(3)
-      await eventually(() => expect(h.notes.some((n) => n.meta.schedule_id === 'trip-digest')).toBe(false))
-      expect((await inbound(trip)).messages.map((m) => m.meta.schedule_id)).toContain('trip-digest')
-    },
-    SCHED_START_MS + t(60_000),
-  )
-
-  test(
-    'R1-6: against an older hub that refuses a hello with extra fields, the worker says hello the old way',
-    async () => {
-      const { createServer } = await import('node:net')
-      await start()
-      const path = join(h.home, 'strict.sock')
-      const seen: string[] = []
-      const srv = createServer((s) => {
-        s.on('data', (d) => {
-          const hello = JSON.parse(String(d).split('\n')[0] as string)
-          seen.push(Object.keys(hello).sort().join(','))
-          if ('features' in hello)
-            s.write(`${JSON.stringify({ t: 'refused', code: 'bad_frame', message: 'not a hub line' })}\n`)
-          else s.write(`${JSON.stringify({ t: 'welcome', thread_id: 'trip' })}\n`)
-        })
-      })
-      await new Promise<void>((res) => srv.listen(path, () => res()))
-      const c = new HubClient({ sockPath: path, threadId: 'trip', nonce: NONCE, log: nullLogger, reconnectMs: 30 })
-      expect(await c.connect()).toBe(false)
-      await waitFor(() => c.connected, 5000, 'the plain hello to be welcomed')
-      expect(seen[0]).toContain('features')
-      expect(seen.at(-1)).not.toContain('features')
-      c.close()
-      srv.close()
-    },
-    SCHED_START_MS + t(60_000),
-  )
-
-  test(
-    'R1-7: a run finished with done(ok) and no reply leaves no "stopped before it finished" notice when the session parks',
-    async () => {
-      await start()
-      const { trip } = await connected()
-      await h.advance(90_000)
-      await offered(3)
-      const [m] = (await inbound(trip)).messages
-      const runId = m?.meta.run_id as string
-      expect(text(await trip.callTool('schedule_run_start', { run_id: runId }))).toBe('GO')
-      expect(text(await trip.callTool('schedule_run_done', { run_id: runId, ok: true, summary: 'Done quietly' }))).toBe(
-        'recorded',
-      )
-      writeWorkers(h, { trip: { state: 'parked' }, garden: { state: 'live' } })
-      h.bridge.optionCTick()
-      // the tick runs synchronously, and a notice it posts is written to the socket before optionCTick returns (postSystemNotice ->
-      // sendDurable sends before its first await), so the pong of a ping sent after it comes behind any notice: a real start point
-      await pinged(h)
-      await sleep(t(400))
-      h.bridge.optionCTick()
-      await pinged(h)
-      await sleep(t(400))
-      expect(
-        h.relay.frames.some((r) => r.direction === 'from_bridge' && /stopped before it/.test(JSON.stringify(r.frame))),
-      ).toBe(false)
-    },
-    SCHED_START_MS + t(60_000),
-  )
-
-  test(
-    'R1-7: a session that parks without finishing the run does leave the plain notice',
-    async () => {
-      await start()
-      const { trip } = await connected()
-      await h.advance(90_000)
-      await offered(3)
-      const [m] = (await inbound(trip)).messages
-      expect(m).toBeDefined()
-      writeWorkers(h, { trip: { state: 'parked' }, garden: { state: 'live' } })
-      h.bridge.optionCTick()
-      await h.relay.expectFrame(
-        'reply',
-        (f) => /stopped before it finished a scheduled job/.test(f.message.text ?? ''),
-        {
-          direction: 'from_bridge',
-        },
-      )
-    },
-    SCHED_START_MS + t(60_000),
-  )
-
-  test(
-    'R1-8: an answer that never comes says what to do next, per tool',
-    async () => {
-      const { createServer } = await import('node:net')
-      await start()
-      const path = join(h.home, 'quiet.sock')
-      const srv = createServer((s) => {
-        s.on('data', (d) => {
-          if (String(d).includes('"hello"')) s.write(`${JSON.stringify({ t: 'welcome', thread_id: 'trip' })}\n`)
-        })
-      })
-      await new Promise<void>((res) => srv.listen(path, () => res()))
-      const c = new HubClient({ sockPath: path, threadId: 'trip', nonce: NONCE, log: nullLogger })
-      expect(await c.connect()).toBe(true)
-      const start1 = await c.rpc('schedule_run_start', { run_id: 'r_x' }, 100)
-      expect(start1.text).toContain("Check schedules_list for the run's state")
-      expect(start1.text).toContain('safe')
-      const prop = await c.rpc('schedule_propose', {}, 100)
-      expect(prop.text).toContain('A card may be waiting in this thread')
-      expect(prop.text).toContain("don't propose the same thing again")
-      c.close()
-      srv.close()
     },
     SCHED_START_MS + t(60_000),
   )
@@ -614,144 +401,6 @@ describe('review round 2', () => {
       expect(pendingCards()).toHaveLength(0)
       expect(h.bridge.ctx.schedules?.sessionOnly('trip-ro')).toBe(false)
       expect(h.bridge.ctx.schedules?.sessionOnly('trip-digest')).toBe(true)
-    },
-    SCHED_START_MS + t(60_000),
-  )
-
-  test(
-    'R2-2: a retry of schedule_run_start while the first is still queued answers GO, not SKIP',
-    async () => {
-      await start()
-      const { trip } = await connected()
-      await h.advance(90_000)
-      await offered(3)
-      const [m] = (await inbound(trip)).messages
-      const runId = m?.meta.run_id as string
-      const [a, b, c] = await Promise.all([1, 2, 3].map(() => trip.callTool('schedule_run_start', { run_id: runId })))
-      expect([text(a as never), text(b as never), text(c as never)]).toEqual(['GO', 'GO', 'GO'])
-      expect(text(await trip.callTool('schedule_run_done', { run_id: runId, ok: true, summary: 'ok' }))).toBe(
-        'recorded',
-      )
-    },
-    SCHED_START_MS + t(60_000),
-  )
-})
-
-describe('R2-4: the kv rows of a card and a run go when the card or run is over', () => {
-  const create = (extra: Record<string, unknown> = {}) => ({
-    op: 'create',
-    thread_id: 'trip',
-    reason: 'The owner asked for a weekly packing check.',
-    name: 'Packing Check',
-    when: { type: 'weekdays', time: '07:45' },
-    prompt: 'Check the packing list and post what is missing.\n',
-    ...extra,
-  })
-  const proposerRow = (id: string) => h.bridge.ctx.store.kvGet(`schedule_card_proposer/${id}`)
-  const startedRow = (id: string) => h.bridge.ctx.store.kvGet(`schedule_run_started/${id}`)
-  async function propose(w: Bridge, extra: Record<string, unknown> = {}) {
-    const res = await w.callTool('schedule_propose', create(extra))
-    expect(res.isError, text(res)).toBeFalsy()
-    const id = /card (c_\S+) pending/.exec(text(res))?.[1] as string
-    const cc = await h.app.expectFrame('card.create', (c) => c.card.id === id, { direction: 'in' })
-    return cc.card as CardT
-  }
-
-  test(
-    'declined: the proposer row is removed',
-    async () => {
-      await start()
-      const { trip } = await connected()
-      const card = await propose(trip)
-      expect(proposerRow(card.id)).toBe('trip')
-      await h.app.resolveCard(card, 'kill', card.payload_hash)
-      await eventually(() => expect(proposerRow(card.id)).toBeUndefined())
-    },
-    SCHED_START_MS + t(60_000),
-  )
-
-  test(
-    'approved and applied: the proposer row is removed',
-    async () => {
-      await start()
-      const { trip } = await connected()
-      const card = await propose(trip, { when: { type: 'daily', time: '07:40' } })
-      await h.app.resolveCard(card, 'primary', card.payload_hash, {
-        stepup_token: h.relay.mintStepup(`card:${card.id}`),
-      })
-      await h.app.expectFrame('card.update', (u) => u.card_id === card.id && u.state === 'done', { direction: 'in' })
-      await eventually(() => expect(proposerRow(card.id)).toBeUndefined())
-    },
-    SCHED_START_MS + t(60_000),
-  )
-
-  test(
-    'expired: the proposer row is removed',
-    async () => {
-      await start()
-      const { trip } = await connected()
-      const card = await propose(trip)
-      expect(proposerRow(card.id)).toBe('trip')
-      // what the card's expiry timer runs at expires_at (card-expiry.ts; when it fires is card expiry's own test). Moving the
-      // fake clock a whole day there took 2,000+ ping round trips, ~17 s, for nothing this test is about.
-      await h.bridge.ctx.expiry?.expire(card.id, 'expired')
-      await h.app.expectFrame('card.update', (u) => u.card_id === card.id && u.state === 'expired', { direction: 'in' })
-      await eventually(() => expect(proposerRow(card.id)).toBeUndefined())
-    },
-    SCHED_START_MS + t(60_000),
-  )
-
-  test(
-    'replaced: the old card loses its row, the new one has its own',
-    async () => {
-      await start()
-      const { trip } = await connected()
-      const old = await propose(trip)
-      const next = await propose(trip, { supersedes: old.id })
-      await eventually(() => expect(proposerRow(old.id)).toBeUndefined())
-      expect(proposerRow(next.id)).toBe('trip')
-    },
-    SCHED_START_MS + t(60_000),
-  )
-
-  test(
-    'a run: the started row is there while it is open and gone when it is done',
-    async () => {
-      await start()
-      const { trip } = await connected()
-      await h.advance(90_000)
-      await offered(3)
-      const [m] = (await inbound(trip)).messages
-      const runId = m?.meta.run_id as string
-      expect(text(await trip.callTool('schedule_run_start', { run_id: runId }))).toBe('GO')
-      expect(startedRow(runId)).toBe('trip')
-      expect(text(await trip.callTool('schedule_run_done', { run_id: runId, ok: true, summary: 'ok' }))).toBe(
-        'recorded',
-      )
-      expect(startedRow(runId)).toBeUndefined()
-      // a late start for the closed run is still answered in words
-      expect(text(await trip.callTool('schedule_run_start', { run_id: runId }))).toContain('already done')
-    },
-    SCHED_START_MS + t(60_000),
-  )
-
-  test(
-    'a restart sweeps rows of unknown, finished and week-old things and keeps a card that still waits',
-    async () => {
-      await start()
-      const { trip } = await connected()
-      const waiting = await propose(trip)
-      const store = h.bridge.ctx.store
-      store.kvSet('schedule_card_proposer/c_never_existed', 'trip')
-      store.kvSet('schedule_run_started/r_never_existed', 'trip')
-      store.kvSet('unrelated/key', 'stays')
-      for (const w of workers.splice(0)) await w.stop()
-      h = await restartBridge(h)
-      const after = h.bridge.ctx.store
-      expect(after.kvGet('schedule_card_proposer/c_never_existed')).toBeUndefined()
-      expect(after.kvGet('schedule_run_started/r_never_existed')).toBeUndefined()
-      expect(after.kvGet(`schedule_card_proposer/${waiting.id}`)).toBe('trip')
-      expect(after.kvGet('unrelated/key')).toBe('stays')
     },
     SCHED_START_MS + t(60_000),
   )

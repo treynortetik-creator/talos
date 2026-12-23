@@ -40,6 +40,12 @@ export function proofFromEnv(env: { workerThread?: string; workerNonce?: string 
     : undefined
 }
 
+/** A thread session's proof for the bridge, when this process runs inside one. */
+export const proofOpts = (env: { workerThread?: string; workerNonce?: string }): CallOptions => {
+  const proof = proofFromEnv(env)
+  return proof ? { proof } : {}
+}
+
 /**
  * Asks the live bridge on `sockPath` for operation `op`. Returns the answer's data. Throws `BridgeNotRunningError` when nothing
  * answers (no socket, refused, closed without an answer, not live), `RelayHttpError` when the relay refused the bridge's call, and

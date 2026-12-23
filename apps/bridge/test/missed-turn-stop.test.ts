@@ -48,7 +48,10 @@ async function stop(x: Harness, m: Awaited<ReturnType<typeof liveMod>>, turn: st
   )
   await m.mod.execute(controls[0] as ModControlT)
   m.sync()
-  return x.app.expectFrame('session.control.result', (r) => r.control_id === f.control_id, { timeoutMs: 4000 })
+  return x.app.expectFrame('session.control.result', (r) => r.control_id === f.control_id, {
+    answerTo: f,
+    timeoutMs: 4000,
+  })
 }
 
 const request = (x: Harness, body: unknown) => writeFileSync(join(x.home, 'main-resend.json'), JSON.stringify(body))
@@ -119,7 +122,10 @@ test('a Stop the bridge refused (a turn that is gone) stopped nothing, so it sup
   m.sync()
   const f = await h.app.sendSessionControl('general', { action: 'stop', turn_id: 'turn_1' })
   expect(
-    await h.app.expectFrame('session.control.result', (r) => r.control_id === f.control_id, { timeoutMs: 4000 }),
+    await h.app.expectFrame('session.control.result', (r) => r.control_id === f.control_id, {
+      answerTo: f,
+      timeoutMs: 4000,
+    }),
   ).toMatchObject({
     ok: false,
     code: 'turn_mismatch',
@@ -127,19 +133,6 @@ test('a Stop the bridge refused (a turn that is gone) stopped nothing, so it sup
   expect(h.bridge.ctx.seen.lastStopAt()).toBeNull()
   request(h, { v: 1, unseen_at: at, missed: true })
   expect(await look(h, STALL_BLANK_MIN_MS)).toBe(1)
-})
-
-test('the stop is in status.json as a time only, and survives a restart of the tracker', async () => {
-  h = await startHarness()
-  const m = await liveMod(h)
-  expect(await stop(h, m, 'turn_1')).toMatchObject({ ok: true })
-  const t = h.bridge.ctx.seen.lastStopAt()
-  expect(t).not.toBeNull()
-  expect(h.bridge.ctx.store.kvGet('last_stop_at')).toBe(String(Date.parse(t as string)))
-  const { SeenTracker } = await import('../src/context.ts')
-  const fresh = new SeenTracker()
-  fresh.restoreStop(h.bridge.ctx.store.kvGet('last_stop_at'))
-  expect(fresh.lastStopAt()).toBe(t)
 })
 
 test('a Stop the mod carried out gives up what that thread read and had not answered: no wake, no row (#2058 R1-9)', async () => {

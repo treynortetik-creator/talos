@@ -1,11 +1,13 @@
 // Message frames: the stored copy of an owner message, the agent reply, voice transcripts and delivery receipts.
 // Handlers of the frame switch in socketClient.ts, which dispatches to them. Each reads the closure through ctx.
-import { type FrameOf, sanitizePaneLines } from '@talos-app/protocol'
+import { type FrameOf, ownValue, sanitizePaneLines } from '@talos-app/protocol'
+import { noteLanded, useLiveReply } from '../features/threads/liveReply.ts'
 import { useQuietLines } from '../features/threads/quietLines.ts'
 import type { FrameContext } from './socket-frames-context.ts'
 
 export function onMessageStored(ctx: FrameContext, frame: FrameOf<'message.stored'>, isCatchup: boolean): void {
-  const { lostIds, upsertMessage, withSeq, bumpSeq, bumpUnread, noteUnreadSeq, findMessage, clearFailed } = ctx
+  const { lostIds, waitingIds, upsertMessage, withSeq, bumpSeq, bumpUnread, noteUnreadSeq, findMessage, clearFailed } =
+    ctx
   // Reconcile the optimistic row with the relay's stored copy (same id = client_msg_id).
   const prior = findMessage(frame.client_msg_id)
   upsertMessage({
@@ -17,9 +19,11 @@ export function onMessageStored(ctx: FrameContext, frame: FrameOf<'message.store
       : {}),
     ...(lostIds.has(frame.client_msg_id)
       ? { receipt: 'not_delivered' as const }
-      : prior?.receipt
-        ? { receipt: prior.receipt }
-        : { receipt: 'sent' as const }),
+      : waitingIds.has(frame.client_msg_id)
+        ? { receipt: 'waiting' as const }
+        : prior?.receipt
+          ? { receipt: prior.receipt }
+          : { receipt: 'sent' as const }),
   })
   clearFailed(frame.client_msg_id)
   bumpSeq(frame.message.seq !== undefined ? { relay: { seq: frame.message.seq } } : frame)
@@ -36,6 +40,12 @@ export function onMessageStored(ctx: FrameContext, frame: FrameOf<'message.store
 
 export function onReply(ctx: FrameContext, frame: FrameOf<'reply'>, isCatchup: boolean): void {
   const { upsertMessage, withSeq, bumpSeq, bumpUnread, noteUnreadSeq } = ctx
+  // the reply that was being written is this message: its row goes in the same update as the message arrives, so no text shows twice
+  if (frame.message.author === 'agent') {
+    const live = useLiveReply.getState()
+    if (ownValue(live.byThread, frame.message.thread_id)) noteLanded(frame.message.thread_id) // the timeline reads this as the row arrives
+    live.drop(frame.message.thread_id)
+  }
   upsertMessage(withSeq(frame.message, frame))
   bumpSeq(frame)
   // Same rule as the relay's `countsUnread`: any reply that is not silent counts, an agent's or a system notice meant to be
@@ -64,9 +74,28 @@ export function onQuietLines(frame: FrameOf<'quiet.lines'>): void {
   if (lines.length > 0) useQuietLines.getState().set(frame.message_id, lines)
 }
 
+/** The agent's reply so far (an ephemeral frame): kept in memory under its thread, never a row. `gone`: it will not become a message. */
+export function onReplyPartial(frame: FrameOf<'reply.partial'>): void {
+  const live = useLiveReply.getState()
+  if (frame.state === 'gone') live.drop(frame.thread_id, frame.key)
+  else live.set(frame.thread_id, frame.key, frame.text, Date.now())
+}
+
 export function onReceipt(ctx: FrameContext, frame: FrameOf<'receipt'>): void {
-  const { lostIds, patchMessage, bumpSeq } = ctx
+  const { lostIds, waitingIds, patchMessage, bumpSeq, findMessage } = ctx
+  if (frame.state === 'waiting') {
+    // Stored, so a catch-up can bring it after the word that settled the message: it never takes a row back.
+    const now = findMessage(frame.message_id)?.receipt
+    if (!lostIds.has(frame.message_id) && now !== 'delivered' && now !== 'seen' && now !== 'not_delivered') {
+      waitingIds.add(frame.message_id)
+      patchMessage(frame.message_id, (m) => ({ ...m, receipt: 'waiting' }))
+    }
+    bumpSeq(frame)
+    return
+  }
+  waitingIds.delete(frame.message_id)
   if (frame.state === 'not_delivered') lostIds.add(frame.message_id)
+  else lostIds.delete(frame.message_id) // the Mac took it after all (its phone was paired again): a stored copy must not turn it back
   // a receipt from a Mac that can undo carries the message's undo point (for "Undo to here"); one without keeps it
   patchMessage(frame.message_id, (m) => ({ ...m, receipt: frame.state, ...(frame.undo ? { undo: frame.undo } : {}) }))
   // A relay that stores receipts stamps them. One that is the newest stored frame must move `lastSeq`, or every later

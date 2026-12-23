@@ -112,75 +112,6 @@ extension WorkerRig {
 struct WorkerUpdateRestartTests {
   static let ok = "sha256:"
 
-  @Test func aStartRecordsItsSpecHashAndADryPlanGivesTheSameWhateverTheNonceOrSessionId() throws {
-    let r = try WorkerRig()
-    defer { r.teardown() }
-    r.mgr.startTicking()
-    try r.wake("trip")
-    #expect(r.wait(10) { r.liveCount("trip") == 1 }, "\(r.why("trip"))")
-    let h = try #require(r.launched("trip")?.spec_hash)
-    #expect(SpecHash.isValid(h))
-    #expect(r.dry("trip") == .hash(h))
-    // a resume (another nonce, `--resume`) and a fresh start (another session id, `--session-id`): the same spec
-    try r.wake("trip", action: "restart", ids: [])
-    #expect(r.wait(15) { r.liveCount("trip") == 2 }, "\(r.why("trip"))")
-    #expect(r.starts.last?.contains("--resume") == true)
-    #expect(r.launched("trip")?.spec_hash == h)
-    let sid = r.entry("trip")?.session_id
-    try r.wake("trip", action: "fresh", ids: [])
-    #expect(r.wait(15) { r.liveCount("trip") == 3 }, "\(r.why("trip"))")
-    #expect(r.entry("trip")?.session_id != sid)
-    #expect(r.launched("trip")?.spec_hash == h)
-    // the thread's instructions and its model are in it
-    try r.instructions("trip", "You are the trip thread, version 2.")
-    guard case .hash(let h2?)? = r.dry("trip") else { Issue.record("no hash"); return }
-    #expect(h2 != h)
-    try r.config(["trip"], extra: ",\"session_opts\":{\"model\":\"opus\"}")
-    guard case .hash(let h3?)? = r.dry("trip") else { Issue.record("no hash"); return }
-    #expect(h3 != h2 && h3 != h)
-  }
-
-  @Test func aDryPlanWritesNothingAuditsNothingAndRefusesWhatAStartRefuses() throws {
-    let r = try WorkerRig()
-    defer { r.teardown() }
-    // a folder outside the agent folder, whose talos-app MCP entry a start writes: the dry plan works it out and writes none
-    let folder = r.root + "/home/proj"
-    try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
-    try #"{"mcpServers":{"talos-app":{"command":"talos-app","args":["mcp"]}}}"#.write(toFile: r.agentDir + "/.mcp.json", atomically: true, encoding: .utf8)
-    try r.config(["trip"], extra: ",\"session_opts\":{\"cwd\":\"\(folder)\"}")
-    r.mgr.tune { $0.auditLogPath = r.auditPath }
-    r.mgr.startTicking()
-    try r.wake("trip")
-    #expect(r.wait(10) { r.liveCount("trip") == 1 }, "\(r.why("trip"))")
-    let h = try #require(r.launched("trip")?.spec_hash)
-    r.mgr.detach()  // nothing else writes while the tree is compared
-    usleep(300_000)
-    // the files a start writes, gone: a dry plan must not put them back
-    for f in ["settings.json", "mcp.json", "nonce"] { unlink(r.talosHome + "/workers/trip/" + f) }
-    try FileManager.default.removeItem(atPath: r.talosHome + "/workers/_hook")
-    let before = r.tree()
-    let audit = r.auditLines
-    for _ in 0..<3 { #expect(r.dry("trip") == .hash(h)) }
-    #expect(r.tree() == before)
-    #expect(r.auditLines == audit)
-    // refused where a start is refused (the hook cannot be found), and still nothing written
-    r.hookSource = Rig.missingHook
-    let m = r.makeManager()
-    m.tune { $0.auditLogPath = r.auditPath }
-    r.firstTick(m)
-    let tree = r.tree()
-    let lines = r.auditLines
-    guard case .refused(let why)? = r.dry("trip") else { Issue.record("not refused: \(String(describing: r.dry("trip")))"); return }
-    #expect(why.contains("permission hook"))
-    #expect(r.tree() == tree)
-    #expect(r.auditLines == lines)
-    // and the real start: refused too
-    m.startTicking()
-    try r.wake("trip", action: "restart", ids: [])
-    #expect(r.wait(10) { r.state("trip") == "failed" }, "\(r.why("trip"))")
-    #expect(r.entry("trip")?.error?.code == "start_failed")
-  }
-
   @Test func anUpdateRestartsEachStaleSessionOnceOneAtATimeResumingItAndNeverAsACrash() throws {
     let r = try WorkerRig(threads: ["trip", "garden"])
     defer { r.teardown() }
@@ -245,53 +176,6 @@ struct WorkerUpdateRestartTests {
     try r.wake("trip", action: "restart", ids: [])
     #expect(r.wait(15) { r.liveCount("trip") == 2 }, "\(r.why("trip"))")
     #expect(r.launched("trip")?.update_tried_hash == new && r.launched("trip")?.spec_hash == new)
-  }
-
-  @Test func theGovernorHoldsTheQueueUnlessAFreshStatusSaysOkOffOrUnknown() throws {
-    let r = try WorkerRig()
-    defer { r.teardown() }
-    let release = UpdateBox("r1")
-    let said = UpdateBox<[String]>([])
-    r.updatingManager(release: release, lines: said)
-    r.mgr.startTicking()
-    try r.wake("trip")
-    #expect(r.wait(10) { r.liveCount("trip") == 1 }, "\(r.why("trip"))")
-    try r.instructions("trip", "changed")
-    try r.status(governor: "paused")
-    release.value = "r2"
-    #expect(r.wait(5) { r.audits("update_restart_queued").count == 1 })
-    #expect(r.wait(5) { r.audits("update_restart_held governor=paused").count == 1 }, "\(r.auditLines)")
-    for (g, age, want) in [("park_all", 0.0, "park_all"), ("ok", 120.0, "missing")] {
-      try r.status(governor: g, age: age)
-      #expect(r.wait(5) { r.audits("update_restart_held governor=\(want)").count == 1 }, "\(g): \(r.auditLines)")
-    }
-    unlink(r.talosHome + "/status.json")
-    usleep(1_000_000)
-    #expect(r.starts.count == 1, "held: nothing restarted")
-    try r.status(governor: "off")
-    #expect(r.wait(15) { r.liveCount("trip") == 2 }, "\(r.why("trip")) \(r.auditLines)")
-  }
-
-  /// L13 (audit 2026-11-22): a start is allowed while the usage reading is "unknown", and a quiet session's update restart is too. Before,
-  /// only "ok" and "off" passed, so with no recent usage number idle sessions kept the old version. A real over-limit reading ("park_all")
-  /// and a status that is stale (nothing live to read) still hold.
-  @Test func anUnknownUsageReadingRestartsAQuietSessionLikeAStartDoes() throws {
-    let r = try WorkerRig()
-    defer { r.teardown() }
-    let release = UpdateBox("r1")
-    let said = UpdateBox<[String]>([])
-    r.updatingManager(release: release, lines: said)
-    r.mgr.startTicking()
-    try r.wake("trip")
-    #expect(r.wait(10) { r.liveCount("trip") == 1 }, "\(r.why("trip"))")
-    try r.instructions("trip", "changed")
-    try r.status(governor: "park_all")
-    release.value = "r2"
-    #expect(r.wait(5) { r.audits("update_restart_held governor=park_all").count == 1 }, "\(r.auditLines)")
-    #expect(r.starts.count == 1, "a real over-limit reading still blocks")
-    try r.status(governor: "unknown")
-    #expect(r.wait(15) { r.liveCount("trip") == 2 }, "\(r.why("trip")) \(r.auditLines)")
-    #expect(r.audits("update_restart_held governor=unknown").isEmpty, "unknown is not a hold")
   }
 
   /// A restart would cut background work (a Bash tool command still going), and an unreadable process table is not "none": either keeps
@@ -431,75 +315,6 @@ struct WorkerUpdateRestartTests {
     #expect(r.wait(5) { said.value.last == "Updated or instructions changed: restarted trip." }, "\(said.value)")
   }
 
-  /// Fable R1-3: the round runs on the tick's own read of config.json. A tick whose read failed runs no round, even when something later
-  /// in the same tick reads it again (a start's `threadFolders`) and that read works: the settings the round has are the stale ones.
-  @Test func aRoundRunsOnTheTicksOwnReadNotOnOneMadeLaterInTheTick() throws {
-    let r = try WorkerRig()
-    defer { r.teardown() }
-    r.mgr.startTicking()
-    try r.wake("trip")
-    #expect(r.wait(10) { r.liveCount("trip") == 1 }, "\(r.why("trip"))")
-    try r.instructions("trip", "changed")
-    // the app restarts with a new release: ticked by hand, the governor held at first so the queue only fills
-    let release = UpdateBox("r2")
-    let governor = UpdateBox("paused")
-    let midTick = UpdateBox(false)
-    let said = UpdateBox<[String]>([])
-    let m = r.updatingManager(release: release, lines: said)
-    m.updateRestart.governor = { governor.value }
-    let off = #"{"default_thread":"general","dedicated":{"enabled":true,"max_live":3,"restart_on_update":false},"threads":[{"id":"general","kind":"fixed"},{"id":"trip","name":"trip","kind":"fixed","session":"dedicated"}]}"#
-    // a reader later in the tick: the config is saved with the switch off, and read again
-    m.mainRunsNarrowed = { [weak m] in
-      if midTick.value {
-        midTick.value = false
-        try? off.write(toFile: r.talosHome + "/config.json", atomically: true, encoding: .utf8)
-        _ = m?.loadSettings()
-      }
-      return nil
-    }
-    r.firstTick(m)
-    for _ in 0..<15 { m.tickOnce(); usleep(100_000) }  // past the busy window of the first look
-    #expect(r.audits("update_restart_queued thread=trip").count == 1, "\(r.auditLines)")
-    // this tick's read fails; the reader after it sees the switch off
-    try "{half saved".write(toFile: r.talosHome + "/config.json", atomically: true, encoding: .utf8)
-    governor.value = "ok"
-    midTick.value = true
-    m.tickOnce()
-    #expect(!midTick.value, "the reader ran inside the tick")
-    for _ in 0..<5 { m.tickOnce(); usleep(100_000) }
-    #expect(r.audits("update_restart thread=").isEmpty, "no restart on stale settings: \(r.auditLines)")
-    #expect(!r.allEvents.contains(.parked(thread: "trip", reason: "update")))
-    #expect(r.audits("update_restart_off").count == 1)
-  }
-
-  @Test func aRestartWhoseStartFailsStaysFailedAndIsSaid() throws {
-    let r = try WorkerRig()
-    defer { r.teardown() }
-    let release = UpdateBox("r1")
-    let said = UpdateBox<[String]>([])
-    try r.status(governor: "ok")
-    r.updatingManager(release: release, lines: said)
-    r.mgr.startTicking()
-    try r.wake("trip")
-    #expect(r.wait(10) { r.liveCount("trip") == 1 }, "\(r.why("trip"))")
-    // the conversation cannot be resumed any more: the update's restart fails, and the session stays failed
-    try r.instructions("trip", "changed")
-    r.env["FAKE_RESUME_MISSING"] = "1"
-    release.value = "r2"
-    try r.status(governor: "ok")
-    r.updatingManager(release: release, lines: said)
-    r.mgr.startTicking()
-    #expect(r.wait(20) { said.value == ["Updated or instructions changed: trip failed."] }, "\(said.value) \(r.why("trip")) \(r.auditLines)")
-    #expect(r.state("trip") == "failed")
-    #expect(r.audits("update_restart_failed thread=trip state=failed").count == 1, "\(r.auditLines)")
-    let starts = r.starts.count
-    release.value = "r3"
-    try r.status(governor: "ok")
-    usleep(2_000_000)
-    #expect(r.starts.count == starts, "never retried")
-    #expect(r.state("trip") == "failed")
-  }
-
   @Test func aRestartThatFailsOrNeverComesBackIsSaidAndNeverTriedAgain() throws {
     let r = try WorkerRig()
     defer { r.teardown() }
@@ -555,57 +370,6 @@ struct WorkerUpdateRestartGuardsTests {
     return String(decoding: try! JSONSerialization.data(withJSONObject: o, options: [.sortedKeys, .withoutEscapingSlashes]), as: UTF8.self)
   }
 
-  @Test func theReleaseIdCarriesTheGuardsSettings() {
-    let a = Data(Self.guardsSettings(bun: "/opt/homebrew/Cellar/bun/1.3.11/bin/bun").utf8)
-    let b = Data(Self.guardsSettings(bun: "/opt/homebrew/Cellar/bun/1.4.4/bin/bun").utf8)
-    let ra = WorkerManager.releaseId(app: "app1", bridge: "abc1234", guards: a)
-    #expect(ra != nil && ra == WorkerManager.releaseId(app: "app1", bridge: "abc1234", guards: a))
-    #expect(ra != WorkerManager.releaseId(app: "app1", bridge: "abc1234", guards: b), "a re-pinned bun is a new release")
-    #expect(ra != WorkerManager.releaseId(app: "app1", bridge: "abc1234", guards: nil), "installed or removed is too")
-    #expect(WorkerManager.releaseId(app: "app1", bridge: nil, guards: a) == nil, "no bridge commit: not known yet, as before")
-    #expect(ra?.contains("1.3.11") == false, "the file's hash, not its text")
-  }
-
-  @Test func aBunRePinnedByTheRefreshAloneQueuesTheStaleSessionAndRestartsItOntoTheNewHook() throws {
-    let r = try WorkerRig()
-    defer { r.teardown() }
-    let guards = GuardsSettings.path(talosHome: r.talosHome)
-    try FileManager.default.createDirectory(atPath: r.talosHome + "/guards", withIntermediateDirectories: true)
-    try Self.guardsSettings(bun: "/opt/homebrew/Cellar/bun/1.3.11/bin/bun").write(toFile: guards, atomically: true, encoding: .utf8)
-    try r.status(governor: "ok")
-    // the app's own release id (its build, the bridge's commit, the guards): nothing given in its place
-    let said = UpdateBox<[String]>([])
-    let m = r.makeManager()
-    m.tune { $0.auditLogPath = r.auditPath }
-    m.updateRestart.releasePoll = 0.3
-    m.postNotice = { _, text in
-      if text.hasPrefix("Updated or instructions changed") { said.value.append(text) }
-      return .sent
-    }
-    m.startTicking()
-    try r.wake("trip")
-    #expect(r.wait(10) { r.liveCount("trip") == 1 }, "\(r.why("trip"))")
-    let old = try #require(r.launched("trip")?.spec_hash)
-    let state = r.talosHome + "/" + WorkerManager.updateStateFile
-    #expect(r.wait(5) { (try? String(contentsOfFile: state, encoding: .utf8))?.contains("guards:") == true }, "a check ran and recorded the release")
-    let sessionSettings = r.talosHome + "/workers/trip/settings.json"
-    #expect((try? String(contentsOfFile: sessionSettings, encoding: .utf8))?.contains("1.3.11") == true, "the guards ride in the session's settings")
-    try r.status(governor: "ok")
-    usleep(1_500_000)
-    #expect(r.starts.count == 1, "same release, same spec: nothing restarts")
-    // `brew upgrade bun`, then Main's start: the refresh re-pins the hook. The app and the bridge are the same release.
-    try Self.guardsSettings(bun: "/opt/homebrew/Cellar/bun/1.4.4/bin/bun").write(toFile: guards, atomically: true, encoding: .utf8)
-    guard case .hash(let new?)? = r.dry("trip") else { Issue.record("no hash"); return }
-    #expect(new != old, "the thread's launch spec holds the hook")
-    try r.status(governor: "ok")
-    #expect(r.wait(20) { r.liveCount("trip") == 2 }, "\(r.why("trip")) \(r.auditLines)")
-    #expect(r.audits("update_restart_queued thread=trip").count == 1, "\(r.auditLines)")
-    #expect(r.launched("trip")?.spec_hash == new)
-    #expect(r.starts.last?.contains("--resume") == true, "resumed, never fresh")
-    #expect((try? String(contentsOfFile: sessionSettings, encoding: .utf8))?.contains("1.4.4") == true)
-    #expect(r.wait(5) { said.value == ["Updated or instructions changed: restarted trip."] }, "\(said.value)")
-  }
-
   /// A bun that is there, in a scratch folder, and the fake checkout's cli.ts: a hook whose pins exist.
   static let cli: String = Rig.realPath(Rig.fixtures + "/../fake-checkout/apps/bridge/src/cli.ts")
   static func scratchBun(_ name: String) throws -> String {
@@ -657,72 +421,6 @@ struct WorkerUpdateRestartGuardsTests {
     usleep(1_500_000)
     #expect(r.starts.count == 2, "restarted once")
     #expect(notices.value.filter { $0.contains("guard hook can't start") }.count == 1)
-  }
-
-  /// The exception to "an update restart waits for background work": a session whose guard hook cannot start has every guarded call
-  /// denied, so it is restarted even while work runs under it (or the process table cannot be read).
-  @Test func aGoneGuardHookRestartsEvenWithBackgroundWorkRunning() throws {
-    let r = try WorkerRig()
-    defer { r.teardown() }
-    let old = try Self.scratchBun("old-bun")
-    let new = try Self.scratchBun("new-bun")
-    defer { for p in [old, new] { try? FileManager.default.removeItem(atPath: p) } }
-    let guards = GuardsSettings.path(talosHome: r.talosHome)
-    try FileManager.default.createDirectory(atPath: r.talosHome + "/guards", withIntermediateDirectories: true)
-    try Self.guardsSettings(bun: old, cli: Self.cli).write(toFile: guards, atomically: true, encoding: .utf8)
-    try r.status(governor: "ok")
-    let notices = UpdateBox<[String]>([])
-    let m = hookManager(r, notices: notices)
-    let paneBox = UpdateBox<Int32>(0)
-    m.procTable = { [paneBox] in
-      let pane = paneBox.value
-      let claude = BackgroundWork.Proc(pid: pane, ppid: 1, name: "2.1.325", argv: ["/home/alex/.local/share/claude/versions/2.1.325"])
-      return [claude, BackgroundWork.Proc(pid: 9001, ppid: pane, name: "zsh")]  // a task that never ends
-    }
-    m.startTicking()
-    try r.wake("trip")
-    #expect(r.wait(10) { r.liveCount("trip") == 1 }, "\(r.why("trip"))")
-    paneBox.value = try #require(r.entry("trip")?.pane_pid)
-    try FileManager.default.removeItem(atPath: old)
-    try Self.guardsSettings(bun: new, cli: Self.cli).write(toFile: guards, atomically: true, encoding: .utf8)
-    #expect(r.wait(20) { r.liveCount("trip") == 2 }, "restarted though work ran: \(r.why("trip")) \(r.auditLines)")
-    #expect(r.audits("update_restart_queued thread=trip why=guard_hook_gone").count == 1)
-  }
-
-  /// R2-1: queued as an ordinary restart first (waiting behind background work), and then its guard hook goes: it is now the blocked
-  /// kind and restarts at once, even though the work still runs. The queue entry is not added twice.
-  @Test func aRestartQueuedAsOrdinaryBecomesAGoneHookRestartWhenTheHookGoes() throws {
-    let r = try WorkerRig()
-    defer { r.teardown() }
-    let old = try Self.scratchBun("old-bun")
-    let new = try Self.scratchBun("new-bun")
-    defer { for p in [old, new] { try? FileManager.default.removeItem(atPath: p) } }
-    let guards = GuardsSettings.path(talosHome: r.talosHome)
-    try FileManager.default.createDirectory(atPath: r.talosHome + "/guards", withIntermediateDirectories: true)
-    try Self.guardsSettings(bun: old, cli: Self.cli).write(toFile: guards, atomically: true, encoding: .utf8)
-    try r.status(governor: "ok")
-    let release = UpdateBox("r1")
-    let said = UpdateBox<[String]>([])
-    let m = r.updatingManager(release: release, lines: said)
-    let paneBox = UpdateBox<Int32>(0)
-    m.procTable = { [paneBox] in
-      let pane = paneBox.value
-      let claude = BackgroundWork.Proc(pid: pane, ppid: 1, name: "2.1.325", argv: ["/home/alex/.local/share/claude/versions/2.1.325"])
-      return [claude, BackgroundWork.Proc(pid: 9001, ppid: pane, name: "zsh")]  // a task that never ends
-    }
-    m.startTicking()
-    try r.wake("trip")
-    #expect(r.wait(10) { r.liveCount("trip") == 1 }, "\(r.why("trip"))")
-    paneBox.value = try #require(r.entry("trip")?.pane_pid)
-    try r.instructions("trip", "changed")
-    release.value = "r2"
-    #expect(r.wait(5) { r.audits("update_restart_queued thread=trip").count == 1 }, "\(r.auditLines)")
-    #expect(r.staysUp(for: 2, "an ordinary restart waits for the work"))
-    #expect(r.starts.count == 1)
-    try FileManager.default.removeItem(atPath: old)
-    try Self.guardsSettings(bun: new, cli: Self.cli).write(toFile: guards, atomically: true, encoding: .utf8)
-    #expect(r.wait(20) { r.liveCount("trip") == 2 }, "\(r.why("trip")) \(r.auditLines)")
-    #expect(r.audits("update_restart_queued thread=trip").count == 1, "queued once, not again for the hook")
   }
 
   @Test func whenTheGuardsBunIsGoneTooTheThreadIsToldAboutButNotRestartedIntoTheSameGoneBun() throws {

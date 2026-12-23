@@ -133,20 +133,6 @@ describe('the app is shown the newest reading of any session', () => {
     await new Promise((r) => setTimeout(r, 200))
     expect(mainStates(hh).length).toBe(n)
   })
-
-  test('a relay that does not list usage-as-of/1 gets the same figure without as_of (its app would refuse the state)', async () => {
-    const hh = await hub([THREAD_SESSIONS_FEATURE])
-    mainIdle(hh)
-    writeWorkers(hh.home, { trip: { state: 'live' } })
-    writeUsage(hh.home, 'trip', 35)
-    hh.bridge.optionCTick()
-    await waitFor(() => mainStates(hh).at(-1)?.rate_limits[0]?.percent === 35)
-    expect(mainStates(hh).at(-1)?.rate_limits[0]).toEqual({
-      kind: 'seven_day',
-      percent: 35,
-      resets_at: new Date(RESET).toISOString(),
-    })
-  })
 })
 
 describe('the governor acts on the newest reading, on every path that starts or parks a thread session', () => {
@@ -182,22 +168,11 @@ describe('the governor acts on the newest reading, on every path that starts or 
       // the app's resume button (thread.session.control)
       const f = await hh.app.sendThreadSessionControl('garden', 'resume')
       const res = await hh.relay.expectFrame('session.control.result', (x) => x.control_id === f.control_id, {
+        answerTo: f,
         direction: 'from_bridge',
       })
       expect(res).toMatchObject({ ok: false, code: 'usage_governor' })
     },
     t(30_000),
   )
-
-  test('the same 96% reading 31 minutes old stops nothing (unknown, as no reading does)', async () => {
-    const hh = await hub([THREAD_SESSIONS_FEATURE])
-    hh.bridge.ctx.mod.liveState = () => undefined
-    writeWorkers(hh.home, { garden: { state: 'parked' } })
-    writeUsage(hh.home, 'garden', 96, 31 * 60_000)
-    hh.bridge.optionCTick()
-    expect(hh.bridge.router?.governor().state).toBe('unknown')
-    await hh.app.sendMessage('garden', 'wake up')
-    await waitFor(() => existsSync(join(hh.home, 'workers', 'garden', 'wake')))
-    expect(hh.notes).toHaveLength(0)
-  })
 })

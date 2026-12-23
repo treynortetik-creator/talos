@@ -92,85 +92,10 @@ describe('I5-R15 Approve on a card that never arrives', () => {
     const { ready, resolve } = await coldStart(`/card/${gone.id}`, [older], gone.id)
     await settle()
     await ready([older])
-    await waitFor(() => expect(window.location.pathname).toBe('/'), long)
+    await waitFor(() => expect(window.location.pathname).toBe('/t/general'), long)
     expect(window.location.search).toBe('')
     await waitFor(() => expect(document.querySelector('main')?.childElementCount).toBeGreaterThan(0), long)
     await settle(600)
     expect(resolve).not.toHaveBeenCalled()
-  })
-})
-
-describe('I5-R16 moving around the app', () => {
-  const TOKEN = 'ab'.repeat(32)
-
-  /** The real Gate (no VITE_FAKE), a fake iPhone shell, a fake relay that holds this phone's token. */
-  async function signedInOnAPhone() {
-    vi.resetModules() // App reads VITE_FAKE when the module loads.
-    vi.stubEnv('VITE_FAKE', '0')
-    vi.stubGlobal('top', globalThis) // jsdom's window.top is not vitest's global; isNativeShell asks for the top frame
-    const asked = { register: 0 }
-    vi.stubGlobal('Capacitor', {
-      isNativePlatform: () => true,
-      getPlatform: () => 'ios',
-      Plugins: {
-        TalosPush: {
-          getStatus: async () => ({ permission: 'granted' }),
-          register: async () => {
-            asked.register += 1
-            return { token: TOKEN, env: 'sandbox' }
-          },
-          unregister: async () => {},
-          addListener: async () => ({ remove() {} }),
-        },
-      },
-    })
-    const posted: string[] = []
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-        const path = new URL(String(input), 'https://relay.example.com').pathname
-        if (path === '/api/me') return Response.json({ device_pinned: true })
-        if (path === '/api/push/apns') {
-          if (init?.method === 'POST') {
-            posted.push(String(init.body))
-            return new Response(null, { status: 204 })
-          }
-          return Response.json({ configured: true, registered: true })
-        }
-        return Response.json({ error: 'not_found' }, { status: 404 })
-      }),
-    )
-    window.history.pushState({}, '', '/')
-    const { App } = await import('../../src/App.tsx')
-    const { createFakeClient } = await import('../../src/lib/fakeClient.ts')
-    const { createMemoryStorage } = await import('../../src/lib/storage.ts')
-    const { createMetaStore } = await import('../../src/lib/connectionMeta.ts')
-    const client = Object.assign(createFakeClient(), {
-      meta: createMetaStore(),
-      ensureDevice: async () => ({}),
-      deviceKey: async () => ({}),
-      start: async () => {},
-    })
-    render(<App client={client} storage={createMemoryStorage()} />)
-    return { posted, asked }
-  }
-
-  const go = (path: string) =>
-    act(async () => {
-      window.history.pushState({}, '', path)
-      window.dispatchEvent(new PopStateEvent('popstate'))
-    })
-
-  it('R16 five route changes post no further token registration', async () => {
-    const { posted, asked } = await signedInOnAPhone()
-    // The open itself registers once, so a pass below cannot mean the refresh never ran.
-    await waitFor(() => expect(posted).toHaveLength(1), long)
-    for (const path of ['/threads', '/t/general', '/schedules', '/t/inbox', '/']) {
-      await go(path)
-      await settle(50)
-    }
-    await settle(200)
-    expect(posted).toHaveLength(1)
-    expect(asked.register).toBe(1)
   })
 })

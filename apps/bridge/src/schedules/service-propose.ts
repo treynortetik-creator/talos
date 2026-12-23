@@ -13,8 +13,10 @@ import {
 import { passBridgeCard } from '../always-allow.ts'
 import { threadRef } from '../context.ts'
 import { say } from '../owner-words.ts'
+import { MAIN_LANE, threadLane } from '../session-lane.ts'
 import { handoffSince } from '../worker/handoff.ts'
 import type { ClosedAdapter } from './closed-adapter.ts'
+import { withTalosAppPath } from './doctor-command.ts'
 import { proposerKey } from './kv-prune.ts'
 import { resolveWhen, whenNote, whenOf } from './once-when.ts'
 import type { ScheduleService } from './service.ts'
@@ -49,15 +51,17 @@ export function toolPropose(
     const snap = (newTime ? null : this.lastGood) ?? (await this.safeSnapshot())
     if (!this.managed(snap))
       return fail(
-        say({
-          mac: 'Talos does not manage this scheduler yet. Tell the owner to run `talos-app schedules adopt` at the Mac.',
-          linux:
-            'Talos does not manage this scheduler yet. Tell the owner to run `talos-app schedules adopt` on this computer.',
-          windows: "Talos does not manage this scheduler yet, and it can't take it over on a Windows PC yet.",
-        }),
+        withTalosAppPath(
+          say({
+            mac: 'Talos does not manage this scheduler yet. Tell the owner to open Schedules, tap How to fix, then Let Talos run my jobs (or to run `talos-app schedules adopt` at the Mac).',
+            linux:
+              'Talos does not manage this scheduler yet. Tell the owner to run `talos-app schedules adopt` on this computer.',
+            windows: "Talos does not manage this scheduler yet, and it can't take it over on a Windows PC yet.",
+          }),
+        ),
       )
     const now = this.now()
-    const lane = scope?.thread ?? 'main'
+    const lane = scope ? threadLane(scope.thread) : MAIN_LANE
     const recent = (this.proposalAt.get(lane) ?? []).filter((t) => now - t < 3600_000)
     this.proposalAt.set(lane, recent)
     if (recent.length >= PROPOSALS_PER_HOUR)
@@ -110,7 +114,7 @@ export function toolPropose(
         : c.op === 'update' && (c.set.enabled ?? snap.schedules.find((s) => s.id === c.id)?.enabled ?? true)
     const told = when ? `${whenNote(when, now, zone, on)}\n` : ''
     // who proposed it, kept beside the card: supersede, the pending count and the apply-time check read it
-    this.ctx.store.kvSet(proposerKey(minted.card.id), scope?.thread ?? MAIN_PROPOSER)
+    this.ctx.store.kvSet(proposerKey(minted.card.id), scope ? threadLane(scope.thread) : MAIN_PROPOSER)
     // "Always allow schedule changes": the owner's standing yes is applied as his tap would be, with no card shown
     const passed = await passBridgeCard(
       this.ctx,
@@ -283,6 +287,8 @@ export async function baseOf(
       guard: x.detail.guard,
       // Chronos trimmed a prompt over 64 KiB: the card must say the end is not shown (#1763)
       ...(x.detail.prompt_truncated ? { prompt_truncated: true } : {}),
+      guard_truncated: x.detail.guard_truncated,
+      ...(x.triggers ? { triggers: x.triggers } : {}),
     },
     detail: x.detail,
   }

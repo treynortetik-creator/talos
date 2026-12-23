@@ -565,10 +565,14 @@ extension LocalProcess {
 }
 
 /// The manager's awake clock, plus a jump the test makes: a minute of the awake clock passes at once, whatever the load is.
+/// `onlyJumps`: it stands still between the jumps, so a slow machine adds nothing to it. Not for a test in which the manager answers a
+/// dialog: that waits on this clock for a key to show, and would wait for ever.
 final class SkewClock: @unchecked Sendable {
   private let lock = NSLock()
   private var skew = 0.0
-  func read() -> Double { Double(DispatchTime.now().uptimeNanoseconds) / 1e9 + lock.withLock { skew } }
+  private let onlyJumps: Bool
+  init(onlyJumps: Bool = false) { self.onlyJumps = onlyJumps }
+  func read() -> Double { (onlyJumps ? 100_000 : Double(DispatchTime.now().uptimeNanoseconds) / 1e9) + lock.withLock { skew } }
   func jump(_ seconds: Double) { lock.withLock { skew += seconds } }
 }
 

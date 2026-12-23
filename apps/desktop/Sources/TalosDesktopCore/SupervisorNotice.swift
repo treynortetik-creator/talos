@@ -82,9 +82,20 @@ public enum SupervisorNotice {
     return base + ": " + reason
   }
 
-  /// Main's bridge is live but has not reached the relay for `MainRestartContract.relayDownS`: the phone gets nothing.
-  public static func relayUnreachable(closeCode: Int?) -> String {
-    "Talos on your Mac can't reach the Talos server, so your phone gets nothing right now. Talos keeps trying" + (closeCode.map { " (code \($0))" } ?? "")
+  /// Main's bridge is live but has not reached the relay for `MainRestartContract.relayDownS`: the phone gets nothing. With the
+  /// bridge's own reason the line says why and what to do; without one (an older bridge, or not known yet) it says what it can.
+  /// `takenOver`: another copy of Talos took this one's place. That copy may be serving the phone, whatever keeps this one off the server
+  /// now, so the line speaks only of this Mac.
+  public static func relayUnreachable(trouble: RelayTrouble? = nil, takenOver: Bool = false) -> String {
+    if takenOver {
+      let base = "This Mac's Talos is not getting your messages."
+      return base + " " + (trouble.map { "\($0.reason) \($0.fix)" } ?? "Another copy of Talos took over the connection.")
+    }
+    // "connect", not "reach": some of the reasons are a server that was reached and said no
+    let base = "Talos on your Mac can't connect to the Talos server, so your phone gets nothing right now."
+    if let trouble { return "\(base) \(trouble.reason) \(trouble.fix)" }
+    return base + " Talos keeps trying by itself. If it lasts longer than a few minutes, turn off any VPN or firewall, try another network, "
+      + "or tell whoever runs your Talos server."
   }
 
   /// Main was told about an owner message, has done nothing about it for `MainRestartContract.unseenS`, and its pane has printed
@@ -184,16 +195,17 @@ public enum SupervisorNotice {
   public enum PhaseKind: Sendable { case running, starting, stopped, other }
 
   /// A notice describes a moment. "Press Enter" is wrong once the session is gone or no longer waiting; a failure line is wrong
-  /// once a new start is under way (D41).
+  /// once a new start is under way (D41). `onSdk`: Main runs on the SDK, where the app's own phase stays idle (`.stopped`) while Main is up.
   public static func isStale(
-    _ text: String, phase: PhaseKind, needsYou waiting: Bool, logExists: Bool = false, agentBack: Bool = false, newProcessUp: Bool = false
+    _ text: String, phase: PhaseKind, needsYou waiting: Bool, logExists: Bool = false, agentBack: Bool = false, onSdk: Bool = false,
+    newProcessUp: Bool = false
   ) -> Bool {
     // said about an agent that did not come. "Not back after the restart" is over only with a new process: the old one still running
     // is not it. A restart that could not be asked for (`sdkRestartFailed`) leaves that old one running, so it stays until dismissed.
     if text == sdkRestartNotBack { return newProcessUp }
     if text == sdkRestartNothing || text == sdkStartNotSent { return agentBack }
     if text.hasPrefix(noLogYet) { return logExists }
-    if text.hasPrefix(needsYou) { return !(waiting && (phase == .running || phase == .starting)) }
+    if text.hasPrefix(needsYou) { return !(waiting && (phase == .running || phase == .starting || onSdk)) }
     if text == configUnreadable { return false }  // it stands for the whole run: no start can follow it
     let failures = [stoppedRestarting, resumeFailed, confirmFailed, blocked, couldNotStart, crashedNoRestart, cleanExitLoop]
     if failures.contains(where: { text.hasPrefix($0) }) { return phase == .running || phase == .starting }

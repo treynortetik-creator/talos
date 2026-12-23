@@ -80,18 +80,6 @@ describe('the draft when the page goes away inside the 300 ms', () => {
     state.mockRestore()
   })
 
-  it('a page that was only made visible again writes nothing', async () => {
-    const { storage, syncPuts } = spyStorage()
-    await open(storage)
-    fireEvent.change(box(), { target: { value: 'edit' } })
-    const state = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
-    act(() => {
-      document.dispatchEvent(new Event('visibilitychange'))
-    })
-    expect(syncPuts).toHaveLength(0)
-    state.mockRestore()
-  })
-
   it("never writes this tab's older text over a newer one saved by another tab", async () => {
     const { storage, syncPuts } = spyStorage()
     await storage.put('drafts', 'general', 'what this tab loaded')

@@ -1,6 +1,6 @@
 // Option B (the owner, 2026-11-20): while the agent works, a line at the very end of the thread, inside its scroll area:
-// a dot, "<agent> is working…", and Stop as a pill. It replaced the red-ring square in the message box, which the owner read as
-// "stop recording". It scrolls with the thread and Timeline keeps the view at the end when it comes and goes (footer slot).
+// a dot, "<agent> is working…" (or, once it is known, the step alone), and Stop as a pill. It replaced the red-ring square in the
+// message box, which the owner read as "stop recording". It scrolls with the thread and Timeline keeps the view at the end when it comes and goes (footer slot).
 // This is the live status for screen readers (role="status" on the text only, so "Stopping…" is not read again); the thin bar
 // above the message box (WorkingRow) is silent.
 // Two quiet lines share the footer slot and look alike (grey dot, role="status", not width-bound, #1784/#1898/#2072): the relay's
@@ -9,12 +9,17 @@
 import { API_UNREACHABLE_LABEL, type MessageT, ownValue } from '@talos-app/protocol'
 import { useEffect, useState } from 'react'
 import { useTalos, useTalosClient } from '../../lib/client.ts'
+import { usePlaceWords } from '../../lib/hostWords.ts'
+import { WORKING } from '../../lib/plainWords.ts'
 import { useThreadStatus } from '../../lib/threadStatus.ts'
 import { liveActivity } from '../curtain/logic.ts'
 import { useCurtain, useCurtainListed } from '../curtain/useCurtain.ts'
+import { STILL_WORKING_TEXT, useMovedTurn } from '../session/movedTurn.ts'
+import { useMainTurnHere } from '../session/useMainTurnHere.ts'
 import { offerStopError, offerStopped } from './StoppedStrip.tsx'
 import { useAgentName } from './useThreads.ts'
 import { useDedicated, useThreadState, useWorkingStop } from './WorkingRow.tsx'
+import { useWaitingEditStore } from './waitingEditStore.ts'
 
 export function WorkingLineView(p: {
   agent: string
@@ -22,7 +27,8 @@ export function WorkingLineView(p: {
   showStop: boolean
   /** A stop request is in flight. */
   busy: boolean
-  /** What the agent is doing now ("Running npm test"): one line, from the trace. Without it the line says only "working…". */
+  /** What the agent is doing now, in everyday words (curtain/logic.ts), from the trace: it stands alone, on up to two
+   * lines. Without it, or with the fallback phrase, the line says "<agent> is working…". */
   activity?: string
   /** The step waits for the owner's answer: the dot stops pulsing. */
   waiting?: boolean
@@ -37,9 +43,12 @@ export function WorkingLineView(p: {
         aria-hidden="true"
         className={`size-2 shrink-0 rounded-pill bg-accent ${p.waiting ? '' : 'motion-safe:animate-pulse'}`}
       />
-      <span role="status" className="min-w-0 flex-1 truncate text-sm text-text-2">
-        {p.agent} is working…
-        {p.activity ? <span data-testid="stop-line-activity"> {p.activity}</span> : null}
+      <span role="status" className="line-clamp-2 min-w-0 flex-1 break-words text-sm text-text-2">
+        {p.activity && p.activity !== WORKING ? (
+          <span data-testid="stop-line-activity">{p.activity}</span>
+        ) : (
+          `${p.agent} is working…`
+        )}
       </span>
       {p.showStop && (
         <button
@@ -91,7 +100,9 @@ function waitingMessage(rows: MessageT[] | undefined): MessageT | undefined {
  * One timer to the start and one to the end (no polling); the message's stamp is the relay's clock once stored, like Undo's age.
  */
 function usePickupGap(threadId: string): boolean {
-  const m = useTalos((s) => waitingMessage(ownValue(s.messages, threadId)))
+  const newest = useTalos((s) => waitingMessage(ownValue(s.messages, threadId)))
+  const inStrip = useWaitingEditStore((s) => ownValue(s.inStrip, threadId))
+  const m = newest && inStrip?.includes(newest.id) ? undefined : newest // the strip above the message box shows that it waits
   const offset = useTalos((s) => s.clockOffset ?? 0)
   const status = useThreadStatus(threadId)
   const state = useThreadState(threadId)
@@ -162,16 +173,32 @@ function WorkingLineLive({
   const listed = useCurtainListed()
   const { state: trace } = useCurtain(threadId, listed)
   const act = trace.phase === 'ready' ? liveActivity(trace.items, trace.live) : undefined
+  const placeWords = usePlaceWords()
+  // only a moved command runs, and it is this thread's on Main (not a thread with its own session, which keeps its own words and dot)
+  const movedHere = useMovedTurn()
+  const mainHere = useMainTurnHere(threadId)
+  const dedicated = useDedicated(threadId)
+  const still = movedHere && mainHere && !dedicated
+  // what the agent itself says it is doing ("Reading 14 of 40 emails"): more than the step the trace shows, but not than a step that
+  // waits for the owner. The header does not show it while the agent works.
+  const status = useThreadStatus(threadId)
+  const said = status?.state === 'working' && !act?.waiting ? status.label?.trim() : undefined
   return (
     <WorkingLineView
       agent={agent}
-      {...(act ? { activity: act.text, waiting: act.waiting } : {})}
+      {...(still
+        ? { activity: STILL_WORKING_TEXT }
+        : said
+          ? { activity: said }
+          : act
+            ? { activity: placeWords(act.text), waiting: act.waiting }
+            : {})}
       showStop={w.showStop}
       busy={w.busy}
       onStop={(focus) => {
         void w.stop().then((o) => {
           // a line that went with the turn must not take the strip with it, so this does not depend on the line being mounted
-          if (o.kind === 'ok') offerStopped(client, threadId, { focus })
+          if (o.kind === 'ok') offerStopped(client, threadId, { focus, answer: o.text })
           else if (o.kind === 'error') offerStopError(threadId, o.text, { focus })
         })
       }}

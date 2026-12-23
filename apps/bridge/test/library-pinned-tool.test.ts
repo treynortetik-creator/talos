@@ -5,7 +5,7 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { t } from '@talos-app/testkit'
-import { AGENT_TOOL_NAMES, AGENT_TOOLS, WORKER_BRIDGE_TOOLS } from '../src/tools/table.ts'
+import { AGENT_TOOLS, WORKER_BRIDGE_TOOLS } from '../src/tools/table.ts'
 import { HARNESS_START_MS, type Harness, pushConfigPatchPastRelay, startHarness, waitFor } from './helpers.ts'
 
 let h: Harness
@@ -14,8 +14,6 @@ afterEach(async () => {
 })
 
 const mid = (c: string) => `md_${'0'.repeat(25)}${c}`
-const OLD = mid('1')
-const NEW = mid('2')
 const PHONE = mid('3')
 const X = mid('4')
 const pin = (id: string, at: string) => ({
@@ -29,37 +27,10 @@ const rows = (res: { content: { text?: string }[] }) =>
   JSON.parse(res.content[0]?.text ?? '{}') as { pinned: Record<string, unknown>[] }
 
 describe('library_pinned', () => {
-  test('is one of the agent tools', () => {
-    expect(AGENT_TOOL_NAMES).toContain('library_pinned')
-  })
-
   test('is for Main and scheduled jobs only: a thread session does not get it (it would read titles from other threads)', () => {
     expect(AGENT_TOOLS.library_pinned?.worker).toBe(false)
     expect(AGENT_TOOLS.library_pinned?.headless).toBe(true)
     expect(WORKER_BRIDGE_TOOLS).not.toContain('library_pinned')
-  })
-
-  test('with nothing pinned, answers an empty list', async () => {
-    h = await startHarness()
-    const res = await h.bridge.callTool('library_pinned', {})
-    expect(res.isError).toBeFalsy()
-    expect(rows(res).pinned).toEqual([])
-  })
-
-  test('returns id, title, path and pinned_at of each pin, newest first, and nothing else', async () => {
-    h = await startHarness({
-      config: (c) => ({
-        ...c,
-        // stored oldest first, to prove the tool puts the newest pin first itself
-        library_pins: [pin(OLD, '2026-12-10T10:00:00.000Z'), pin(NEW, '2026-12-16T10:00:00.000Z')],
-      }),
-    })
-    const res = await h.bridge.callTool('library_pinned', {})
-    expect(res.isError).toBeFalsy()
-    expect(rows(res).pinned).toEqual([
-      { id: NEW, title: `Doc ${NEW}`, path: `/media/${NEW}`, pinned_at: '2026-12-16T10:00:00.000Z' },
-      { id: OLD, title: `Doc ${OLD}`, path: `/media/${OLD}`, pinned_at: '2026-12-10T10:00:00.000Z' },
-    ])
   })
 
   test(

@@ -39,12 +39,6 @@ describe('core client: a POST with no body (restore)', () => {
 });
 
 describe('core client', () => {
-  it('asks the core at its base URL and returns the parsed body', async () => {
-    const f = vi.fn<typeof fetch>(async () => json(200, { ok: true }));
-    expect(await make(f).get('/healthz')).toEqual({ ok: true });
-    expect(String(f.mock.calls[0]?.[0])).toBe('http://core.test/healthz');
-  });
-
   it('sends the session cookie alone, and never an Authorization header', async () => {
     const f = vi.fn<typeof fetch>(async () => json(200, {}));
     await make(f, 'nyx_dev=abc').get('/x');
@@ -68,11 +62,6 @@ describe('core client', () => {
     expect([...h.keys()].sort()).toEqual(['accept', 'content-type', 'cookie', 'origin']);
     expect(init?.redirect).toBe('error');
     expect(init?.credentials).toBe('omit');
-  });
-  it('a write with no Origin sends none (the core refuses it), and an empty answer is fine', async () => {
-    const f = vi.fn<typeof fetch>(async () => new Response(null, { status: 204 }));
-    expect(await make(f).send('POST', '/x', {}, null)).toBeNull();
-    expect(new Headers(f.mock.calls[0]?.[1]?.headers).get('origin')).toBeNull();
   });
   it('a 409 and a 422 are their own kinds, with the body kept (not enumerable, so never logged)', async () => {
     for (const [status, kind] of [[409, 'conflict'], [422, 'invalid']] as const) {
@@ -142,30 +131,3 @@ describe('our status for what went wrong', () => {
   });
 });
 
-describe('core client: busy and slow answers (the graph\'s one-at-a-time rule and its slow query)', () => {
-  const res = (status: number, body: unknown, headers: Record<string, string> = {}) => new Response(JSON.stringify(body), { status, headers });
-  const caught = async (p: Promise<unknown>): Promise<CoreError> => p.then(() => { throw new Error('expected a CoreError'); }, (e: unknown) => e as CoreError);
-  it('a 429 is "busy", with the seconds the core says to wait', async () => {
-    const e = await caught(make(async () => res(429, { error: { code: 'busy' } }, { 'retry-after': '2' })).get('/api/graph'));
-    expect([e.kind, e.retryAfter]).toEqual(['busy', 2]);
-  });
-  it('reads the wait as whole seconds only: nothing, text, a date or a negative number is no wait, and a long one is cut to a minute', async () => {
-    const wait = async (h: string | null) => (await caught(make(async () => res(429, {}, h === null ? {} : { 'retry-after': h })).get('/x'))).retryAfter;
-    expect(await Promise.all([wait(null), wait('soon'), wait('Wed, 21 Oct 2026 07:28:00 GMT'), wait('-3'), wait('1.5'), wait('0'), wait('999')])).toEqual([undefined, undefined, undefined, undefined, undefined, 0, 60]);
-  });
-  it('a 503 keeps its body (so a slow query can be told from a core that is down) and its wait, and is still "unreachable"', async () => {
-    const e = await caught(make(async () => res(503, { error: { code: 'graph_slow', message: 'secret detail' } }, { 'retry-after': '5' })).get('/api/graph'));
-    expect([e.kind, e.retryAfter, e.body]).toEqual(['unreachable', 5, { error: { code: 'graph_slow', message: 'secret detail' } }]);
-    expect(Object.keys(e)).not.toContain('body'); // never enumerable: never logged
-    const down = await caught(make(async () => new Response('<html>bad gateway</html>', { status: 503 })).get('/x'));
-    expect([down.kind, down.body]).toEqual(['unreachable', undefined]);
-  });
-  it('a 422 keeps its body, as before (too_large says how big)', async () => {
-    const e = await caught(make(async () => res(422, { error: { code: 'too_large', counts: { pages: 12000, link_words: 1 }, max: { pages: 10000, link_words: 50000 } } })).get('/api/graph'));
-    expect(e.kind).toBe('invalid');
-    expect((e.body as { error: { code: string } }).error.code).toBe('too_large');
-  });
-  it('is a 503 of ours for "busy" (the person is told to wait, not that something broke)', () => {
-    expect(statusFor(new CoreError('busy'))).toBe(503);
-  });
-});

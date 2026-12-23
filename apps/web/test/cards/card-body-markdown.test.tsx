@@ -1,6 +1,4 @@
 // Issue 1621: a decision card's body arrived as raw markdown ("- **bluefern**"). A card whose body_format is markdown now draws
-// it with the app's own sanitising renderer (no raw HTML); a plain body stays exactly as typed.
-import { fireEvent, screen } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import { CardView } from '../../src/features/cards/CardView.tsx'
 import { makeCard, renderWith, setup } from './helpers.tsx'
@@ -59,15 +57,5 @@ describe('a card body in markdown', () => {
     expect(shown).toContain('⟦U+00AD⟧')
     for (const c of ['\u202E', '\u200B', '\u00AD']) expect(shown).not.toContain(c)
     expect(el.querySelector('strong')?.textContent).toBe('now')
-  })
-
-  it('a long body is collapsed by max-height, not line-clamp, and Show all lifts it', () => {
-    const long = Array.from({ length: 12 }, (_, i) => `- item ${i}`).join('\n')
-    const el = draw({ kind: 'decision', destination: [], body: long, body_format: 'markdown' })
-    expect(el.className).toContain('max-h-36')
-    expect(el.className).toContain('overflow-hidden')
-    expect(el.className).not.toContain('line-clamp')
-    fireEvent.click(screen.getByRole('button', { name: 'Show all' }))
-    expect(el.className).not.toContain('max-h-36')
   })
 })

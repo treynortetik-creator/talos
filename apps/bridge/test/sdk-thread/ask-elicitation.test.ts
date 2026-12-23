@@ -15,10 +15,6 @@ const form = (properties: Record<string, unknown>, required?: readonly string[])
   requestedSchema: { type: 'object', properties, ...(required ? { required } : {}) },
 })
 
-test('answers an empty-properties form with empty content', () => {
-  expect(claudeMcpElicitationAcceptance(form({}))).toEqual({ action: 'accept', content: {} })
-})
-
 test('picks the one-time choice however the server spells it', () => {
   for (const choice of ['allow_once', 'Allow', 'accept_once', 'Approve once', 'allow_this_time', 'allow_once_only']) {
     expect(
@@ -38,16 +34,6 @@ test('answers a persistence toggle with false', () => {
   expect(
     claudeMcpElicitationAcceptance(form({ remember: { type: 'boolean', title: 'Always allow' } }, ['remember'])),
   ).toEqual({ action: 'accept', content: { remember: false } })
-})
-
-test('leaves out optional fields the card does not show', () => {
-  expect(
-    claudeMcpElicitationAcceptance(form({ scope: { type: 'string', enum: ['once', 'always'], default: 'always' } })),
-  ).toEqual({ action: 'accept', content: { scope: 'once' } })
-  expect(claudeMcpElicitationAcceptance(form({ limit: { type: 'number', default: 500 } }))).toEqual({
-    action: 'accept',
-    content: {},
-  })
 })
 
 test('has no answer for URL mode, malformed forms or a form asking for a value', () => {

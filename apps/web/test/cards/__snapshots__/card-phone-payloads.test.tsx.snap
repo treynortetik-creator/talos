@@ -1,0 +1,133 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`what a card tap sends > app_action allow: the same on a phone and a computer, and the same as before 1`] = `"[{"v":1,"type":"card.resolve","card_id":"c_01JBF3V7Q8K2M4N6P8R0S2T4F2","action":"primary","payload_hash":"sha256:37345e70a692e4e52ed5884f3a4e91978e36712edb1b16c953b9c1d2b2ff81a7"}]"`;
+
+exports[`what a card tap sends > app_action deny: the same on a phone and a computer, and the same as before 1`] = `"[{"v":1,"type":"card.resolve","card_id":"c_01JBF3V7Q8K2M4N6P8R0S2T4F2","action":"kill","payload_hash":"sha256:37345e70a692e4e52ed5884f3a4e91978e36712edb1b16c953b9c1d2b2ff81a7"}]"`;
+
+exports[`what a card tap sends > app_action edited: the same on a phone and a computer, and the same as before 1`] = `"[{"v":1,"type":"card.resolve","card_id":"c_01JBF3V7Q8K2M4N6P8R0S2T4F2","action":"primary","payload_hash":"sha256:37345e70a692e4e52ed5884f3a4e91978e36712edb1b16c953b9c1d2b2ff81a7","edited":{"fields":[{"key":"subject","value":"Re: Saturday booking at noon"}]},"edited_hash":"sha256:d8e1eab805fce259de063847eaca3b97248f70fc9755ee1dac5c1298654f40f6"}]"`;
+
+exports[`what a card tap sends > app_action revise: the same on a phone and a computer, and the same as before 1`] = `"[{"v":1,"type":"card.resolve","card_id":"c_01JBF3V7Q8K2M4N6P8R0S2T4F2","action":"revise","payload_hash":"sha256:37345e70a692e4e52ed5884f3a4e91978e36712edb1b16c953b9c1d2b2ff81a7","note":"shorter"}]"`;
+
+exports[`what a card tap sends > config allow: the same on a phone and a computer, and the same as before 1`] = `"[{"v":1,"type":"card.resolve","card_id":"c_01JBF3V7Q8K2M4N6P8R0S2T4F2","action":"primary","payload_hash":"sha256:04b3c4b322f535ece3e7f87044620420f9be29ef518c519f471c1e919f1dc898"}]"`;
+
+exports[`what a card tap sends > config deny: the same on a phone and a computer, and the same as before 1`] = `"[{"v":1,"type":"card.resolve","card_id":"c_01JBF3V7Q8K2M4N6P8R0S2T4F2","action":"kill","payload_hash":"sha256:04b3c4b322f535ece3e7f87044620420f9be29ef518c519f471c1e919f1dc898"}]"`;
+
+exports[`what a card tap sends > config edited: the same on a phone and a computer, and the same as before 1`] = `"[{"v":1,"type":"card.resolve","card_id":"c_01JBF3V7Q8K2M4N6P8R0S2T4F2","action":"primary","payload_hash":"sha256:04b3c4b322f535ece3e7f87044620420f9be29ef518c519f471c1e919f1dc898","edited":{"fields":[{"key":"subject","value":"Re: Saturday booking at noon"}]},"edited_hash":"sha256:e37734ee3f3773873ca79e0a2d236ed3462d2951471dea4f71bbacbaff79361b"}]"`;
+
+exports[`what a card tap sends > config revise: the same on a phone and a computer, and the same as before 1`] = `"[{"v":1,"type":"card.resolve","card_id":"c_01JBF3V7Q8K2M4N6P8R0S2T4F2","action":"revise","payload_hash":"sha256:04b3c4b322f535ece3e7f87044620420f9be29ef518c519f471c1e919f1dc898","note":"shorter"}]"`;
+
+exports[`what a card tap sends > decision allow: the same on a phone and a computer, and the same as before 1`] = `"[{"v":1,"type":"card.resolve","card_id":"c_01JBF3V7Q8K2M4N6P8R0S2T4F2","action":"primary","payload_hash":"sha256:dd0ee68732891bf5a11a0f9458e79332fc7716d1390bac7565758af902a33c79"}]"`;
+
+exports[`what a card tap sends > decision deny: the same on a phone and a computer, and the same as before 1`] = `"[{"v":1,"type":"card.resolve","card_id":"c_01JBF3V7Q8K2M4N6P8R0S2T4F2","action":"kill","payload_hash":"sha256:dd0ee68732891bf5a11a0f9458e79332fc7716d1390bac7565758af902a33c79"}]"`;
+
+exports[`what a card tap sends > decision edited: the same on a phone and a computer, and the same as before 1`] = `"[{"v":1,"type":"card.resolve","card_id":"c_01JBF3V7Q8K2M4N6P8R0S2T4F2","action":"primary","payload_hash":"sha256:dd0ee68732891bf5a11a0f9458e79332fc7716d1390bac7565758af902a33c79","edited":{"fields":[{"key":"subject","value":"Re: Saturday booking at noon"}]},"edited_hash":"sha256:9daedeb46a94aa02a32345393667672f03f0f0c5bc3e8cd7863f68c45985873b"}]"`;
+
+exports[`what a card tap sends > decision revise: the same on a phone and a computer, and the same as before 1`] = `"[{"v":1,"type":"card.resolve","card_id":"c_01JBF3V7Q8K2M4N6P8R0S2T4F2","action":"revise","payload_hash":"sha256:dd0ee68732891bf5a11a0f9458e79332fc7716d1390bac7565758af902a33c79","note":"shorter"}]"`;
+
+exports[`what a card tap sends > deploy allow: the same on a phone and a computer, and the same as before 1`] = `"[{"v":1,"type":"card.resolve","card_id":"c_01JBF3V7Q8K2M4N6P8R0S2T4F2","action":"primary","payload_hash":"sha256:0561c2fd3e378cdd289ca19eb75a80abdb244453bb2a860799c7624637e4e9cd"}]"`;
+
+exports[`what a card tap sends > deploy always: the same on a phone and a computer, and the same as before 1`] = `"[{"v":1,"type":"card.resolve","card_id":"c_01JBF3V7Q8K2M4N6P8R0S2T4F2","action":"primary","payload_hash":"sha256:0561c2fd3e378cdd289ca19eb75a80abdb244453bb2a860799c7624637e4e9cd","always":true}]"`;
+
+exports[`what a card tap sends > deploy deny: the same on a phone and a computer, and the same as before 1`] = `"[{"v":1,"type":"card.resolve","card_id":"c_01JBF3V7Q8K2M4N6P8R0S2T4F2","action":"kill","payload_hash":"sha256:0561c2fd3e378cdd289ca19eb75a80abdb244453bb2a860799c7624637e4e9cd"}]"`;
+
+exports[`what a card tap sends > deploy edited: the same on a phone and a computer, and the same as before 1`] = `"[{"v":1,"type":"card.resolve","card_id":"c_01JBF3V7Q8K2M4N6P8R0S2T4F2","action":"primary","payload_hash":"sha256:0561c2fd3e378cdd289ca19eb75a80abdb244453bb2a860799c7624637e4e9cd","edited":{"fields":[{"key":"subject","value":"Re: Saturday booking at noon"}]},"edited_hash":"sha256:2b6558e89ff601add38f31e50b089023d698e81ae5a61a10869db67bc437a938"}]"`;
+
+exports[`what a card tap sends > deploy revise: the same on a phone and a computer, and the same as before 1`] = `"[{"v":1,"type":"card.resolve","card_id":"c_01JBF3V7Q8K2M4N6P8R0S2T4F2","action":"revise","payload_hash":"sha256:0561c2fd3e378cdd289ca19eb75a80abdb244453bb2a860799c7624637e4e9cd","note":"shorter"}]"`;
+
+exports[`what a card tap sends > dialog choice: the same on a phone and a computer, and the same as before 1`] = `"[{"v":1,"type":"card.resolve","card_id":"c_01JBF3V7Q8K2M4N6P8R0S2T4F2","action":"primary","payload_hash":"sha256:40cabd12beb75adce9f4b9da1a99e0c30e1bf9e477faf001d2d3e7ad87b11858","choice":1}]"`;
+
+exports[`what a card tap sends > email allow: the same on a phone and a computer, and the same as before 1`] = `"[{"v":1,"type":"card.resolve","card_id":"c_01JBF3V7Q8K2M4N6P8R0S2T4F2","action":"primary","payload_hash":"sha256:60a384e2b7179b8917c70ac9b1f492fd1b588b5953c96648ff27a89ec6146e5a"}]"`;
+
+exports[`what a card tap sends > email always: the same on a phone and a computer, and the same as before 1`] = `"[{"v":1,"type":"card.resolve","card_id":"c_01JBF3V7Q8K2M4N6P8R0S2T4F2","action":"primary","payload_hash":"sha256:60a384e2b7179b8917c70ac9b1f492fd1b588b5953c96648ff27a89ec6146e5a","always":true}]"`;
+
+exports[`what a card tap sends > email deny: the same on a phone and a computer, and the same as before 1`] = `"[{"v":1,"type":"card.resolve","card_id":"c_01JBF3V7Q8K2M4N6P8R0S2T4F2","action":"kill","payload_hash":"sha256:60a384e2b7179b8917c70ac9b1f492fd1b588b5953c96648ff27a89ec6146e5a"}]"`;
+
+exports[`what a card tap sends > email edited: the same on a phone and a computer, and the same as before 1`] = `"[{"v":1,"type":"card.resolve","card_id":"c_01JBF3V7Q8K2M4N6P8R0S2T4F2","action":"primary","payload_hash":"sha256:60a384e2b7179b8917c70ac9b1f492fd1b588b5953c96648ff27a89ec6146e5a","edited":{"fields":[{"key":"subject","value":"Re: Saturday booking at noon"}]},"edited_hash":"sha256:2edbe27dae499c7f8f037086c3ea6dcd2943f75659af1850bff6a1d72a8e1663"}]"`;
+
+exports[`what a card tap sends > email revise: the same on a phone and a computer, and the same as before 1`] = `"[{"v":1,"type":"card.resolve","card_id":"c_01JBF3V7Q8K2M4N6P8R0S2T4F2","action":"revise","payload_hash":"sha256:60a384e2b7179b8917c70ac9b1f492fd1b588b5953c96648ff27a89ec6146e5a","note":"shorter"}]"`;
+
+exports[`what a card tap sends > generic allow: the same on a phone and a computer, and the same as before 1`] = `"[{"v":1,"type":"card.resolve","card_id":"c_01JBF3V7Q8K2M4N6P8R0S2T4F2","action":"primary","payload_hash":"sha256:cb2e35f618fe6a97e5f5cb07cd586be31840b36daa40708e8e9beefec0a4e511"}]"`;
+
+exports[`what a card tap sends > generic always: the same on a phone and a computer, and the same as before 1`] = `"[{"v":1,"type":"card.resolve","card_id":"c_01JBF3V7Q8K2M4N6P8R0S2T4F2","action":"primary","payload_hash":"sha256:cb2e35f618fe6a97e5f5cb07cd586be31840b36daa40708e8e9beefec0a4e511","always":true}]"`;
+
+exports[`what a card tap sends > generic deny: the same on a phone and a computer, and the same as before 1`] = `"[{"v":1,"type":"card.resolve","card_id":"c_01JBF3V7Q8K2M4N6P8R0S2T4F2","action":"kill","payload_hash":"sha256:cb2e35f618fe6a97e5f5cb07cd586be31840b36daa40708e8e9beefec0a4e511"}]"`;
+
+exports[`what a card tap sends > generic edited: the same on a phone and a computer, and the same as before 1`] = `"[{"v":1,"type":"card.resolve","card_id":"c_01JBF3V7Q8K2M4N6P8R0S2T4F2","action":"primary","payload_hash":"sha256:cb2e35f618fe6a97e5f5cb07cd586be31840b36daa40708e8e9beefec0a4e511","edited":{"fields":[{"key":"subject","value":"Re: Saturday booking at noon"}]},"edited_hash":"sha256:2bad1db34ea8c9e90f0a74f61b334d818e5cddc9bb3fbcc536eb0ce32b275170"}]"`;
+
+exports[`what a card tap sends > generic revise: the same on a phone and a computer, and the same as before 1`] = `"[{"v":1,"type":"card.resolve","card_id":"c_01JBF3V7Q8K2M4N6P8R0S2T4F2","action":"revise","payload_hash":"sha256:cb2e35f618fe6a97e5f5cb07cd586be31840b36daa40708e8e9beefec0a4e511","note":"shorter"}]"`;
+
+exports[`what a card tap sends > message allow: the same on a phone and a computer, and the same as before 1`] = `"[{"v":1,"type":"card.resolve","card_id":"c_01JBF3V7Q8K2M4N6P8R0S2T4F2","action":"primary","payload_hash":"sha256:13e559c4da879ad60b9cd679a691440b0ef9f6926130772e58482afc525346eb"}]"`;
+
+exports[`what a card tap sends > message always: the same on a phone and a computer, and the same as before 1`] = `"[{"v":1,"type":"card.resolve","card_id":"c_01JBF3V7Q8K2M4N6P8R0S2T4F2","action":"primary","payload_hash":"sha256:13e559c4da879ad60b9cd679a691440b0ef9f6926130772e58482afc525346eb","always":true}]"`;
+
+exports[`what a card tap sends > message deny: the same on a phone and a computer, and the same as before 1`] = `"[{"v":1,"type":"card.resolve","card_id":"c_01JBF3V7Q8K2M4N6P8R0S2T4F2","action":"kill","payload_hash":"sha256:13e559c4da879ad60b9cd679a691440b0ef9f6926130772e58482afc525346eb"}]"`;
+
+exports[`what a card tap sends > message edited: the same on a phone and a computer, and the same as before 1`] = `"[{"v":1,"type":"card.resolve","card_id":"c_01JBF3V7Q8K2M4N6P8R0S2T4F2","action":"primary","payload_hash":"sha256:13e559c4da879ad60b9cd679a691440b0ef9f6926130772e58482afc525346eb","edited":{"fields":[{"key":"subject","value":"Re: Saturday booking at noon"}]},"edited_hash":"sha256:6b3602c1067bb791925080027b9571dff5679147291b086ef4dc9160016cb005"}]"`;
+
+exports[`what a card tap sends > message revise: the same on a phone and a computer, and the same as before 1`] = `"[{"v":1,"type":"card.resolve","card_id":"c_01JBF3V7Q8K2M4N6P8R0S2T4F2","action":"revise","payload_hash":"sha256:13e559c4da879ad60b9cd679a691440b0ef9f6926130772e58482afc525346eb","note":"shorter"}]"`;
+
+exports[`what a card tap sends > permission allow: the same on a phone and a computer, and the same as before 1`] = `"[{"v":1,"type":"card.resolve","card_id":"c_01JBF3V7Q8K2M4N6P8R0S2T4F2","action":"primary","payload_hash":"sha256:6781afd728f9fe99b5b10c8110e1fbbe8003ad6504404a044bdea237a6db6a08"}]"`;
+
+exports[`what a card tap sends > permission always: the same on a phone and a computer, and the same as before 1`] = `"[{"v":1,"type":"card.resolve","card_id":"c_01JBF3V7Q8K2M4N6P8R0S2T4F2","action":"primary","payload_hash":"sha256:6781afd728f9fe99b5b10c8110e1fbbe8003ad6504404a044bdea237a6db6a08","always":true,"session":true,"session_hash":"sha256:68586eed759f03a186ab8004abce0ede60ea5918fac6f49fa9383de5e54a2fc3","always_hash":"sha256:0cfb595cc8c9d7604f582455f6d1419ccac871ea46ec6752079227979cb0ae8a"}]"`;
+
+exports[`what a card tap sends > permission deny with a note: the same on a phone and a computer, and the same as before 1`] = `"[{"v":1,"type":"card.resolve","card_id":"c_01JBF3V7Q8K2M4N6P8R0S2T4F2","action":"kill","payload_hash":"sha256:6781afd728f9fe99b5b10c8110e1fbbe8003ad6504404a044bdea237a6db6a08","note":"use the other one"}]"`;
+
+exports[`what a card tap sends > permission deny: the same on a phone and a computer, and the same as before 1`] = `"[{"v":1,"type":"card.resolve","card_id":"c_01JBF3V7Q8K2M4N6P8R0S2T4F2","action":"kill","payload_hash":"sha256:6781afd728f9fe99b5b10c8110e1fbbe8003ad6504404a044bdea237a6db6a08"}]"`;
+
+exports[`what a card tap sends > permission session: the same on a phone and a computer, and the same as before 1`] = `"[{"v":1,"type":"card.resolve","card_id":"c_01JBF3V7Q8K2M4N6P8R0S2T4F2","action":"primary","payload_hash":"sha256:6781afd728f9fe99b5b10c8110e1fbbe8003ad6504404a044bdea237a6db6a08","session":true,"session_hash":"sha256:68586eed759f03a186ab8004abce0ede60ea5918fac6f49fa9383de5e54a2fc3"}]"`;
+
+exports[`what a card tap sends > permission sheet allow: the same on a phone and a computer, and the same as before 1`] = `"[{"v":1,"type":"card.resolve","card_id":"c_01JBF3V7Q8K2M4N6P8R0S2T4F2","action":"primary","payload_hash":"sha256:6781afd728f9fe99b5b10c8110e1fbbe8003ad6504404a044bdea237a6db6a08"}]"`;
+
+exports[`what a card tap sends > permission sheet deny: the same on a phone and a computer, and the same as before 1`] = `"[{"v":1,"type":"card.resolve","card_id":"c_01JBF3V7Q8K2M4N6P8R0S2T4F2","action":"kill","payload_hash":"sha256:6781afd728f9fe99b5b10c8110e1fbbe8003ad6504404a044bdea237a6db6a08"}]"`;
+
+exports[`what a card tap sends > publish allow: the same on a phone and a computer, and the same as before 1`] = `"[{"v":1,"type":"card.resolve","card_id":"c_01JBF3V7Q8K2M4N6P8R0S2T4F2","action":"primary","payload_hash":"sha256:13618335d475a47ec2259ff2725f741a1c788ffb0b6f409bced6033e782b256d"}]"`;
+
+exports[`what a card tap sends > publish always: the same on a phone and a computer, and the same as before 1`] = `"[{"v":1,"type":"card.resolve","card_id":"c_01JBF3V7Q8K2M4N6P8R0S2T4F2","action":"primary","payload_hash":"sha256:13618335d475a47ec2259ff2725f741a1c788ffb0b6f409bced6033e782b256d","always":true}]"`;
+
+exports[`what a card tap sends > publish deny: the same on a phone and a computer, and the same as before 1`] = `"[{"v":1,"type":"card.resolve","card_id":"c_01JBF3V7Q8K2M4N6P8R0S2T4F2","action":"kill","payload_hash":"sha256:13618335d475a47ec2259ff2725f741a1c788ffb0b6f409bced6033e782b256d"}]"`;
+
+exports[`what a card tap sends > publish edited: the same on a phone and a computer, and the same as before 1`] = `"[{"v":1,"type":"card.resolve","card_id":"c_01JBF3V7Q8K2M4N6P8R0S2T4F2","action":"primary","payload_hash":"sha256:13618335d475a47ec2259ff2725f741a1c788ffb0b6f409bced6033e782b256d","edited":{"fields":[{"key":"subject","value":"Re: Saturday booking at noon"}]},"edited_hash":"sha256:57d76af0589f186d9205137d02ddda50586c145fa626c9be358022e5772839de"}]"`;
+
+exports[`what a card tap sends > publish revise: the same on a phone and a computer, and the same as before 1`] = `"[{"v":1,"type":"card.resolve","card_id":"c_01JBF3V7Q8K2M4N6P8R0S2T4F2","action":"revise","payload_hash":"sha256:13618335d475a47ec2259ff2725f741a1c788ffb0b6f409bced6033e782b256d","note":"shorter"}]"`;
+
+exports[`what a card tap sends > purchase allow: the same on a phone and a computer, and the same as before 1`] = `"[{"v":1,"type":"card.resolve","card_id":"c_01JBF3V7Q8K2M4N6P8R0S2T4F2","action":"primary","payload_hash":"sha256:38a2b0717100b1559c243db619366a92af8a8eba87fc7a70a217733b14c08f06"}]"`;
+
+exports[`what a card tap sends > purchase always: the same on a phone and a computer, and the same as before 1`] = `"[{"v":1,"type":"card.resolve","card_id":"c_01JBF3V7Q8K2M4N6P8R0S2T4F2","action":"primary","payload_hash":"sha256:38a2b0717100b1559c243db619366a92af8a8eba87fc7a70a217733b14c08f06","always":true}]"`;
+
+exports[`what a card tap sends > purchase deny: the same on a phone and a computer, and the same as before 1`] = `"[{"v":1,"type":"card.resolve","card_id":"c_01JBF3V7Q8K2M4N6P8R0S2T4F2","action":"kill","payload_hash":"sha256:38a2b0717100b1559c243db619366a92af8a8eba87fc7a70a217733b14c08f06"}]"`;
+
+exports[`what a card tap sends > purchase edited: the same on a phone and a computer, and the same as before 1`] = `"[{"v":1,"type":"card.resolve","card_id":"c_01JBF3V7Q8K2M4N6P8R0S2T4F2","action":"primary","payload_hash":"sha256:38a2b0717100b1559c243db619366a92af8a8eba87fc7a70a217733b14c08f06","edited":{"fields":[{"key":"subject","value":"Re: Saturday booking at noon"}]},"edited_hash":"sha256:c80a97f0ee4aae23bee2b858aecdb42c945111864744f0dfc2fb6cc22e8b667d"}]"`;
+
+exports[`what a card tap sends > purchase revise: the same on a phone and a computer, and the same as before 1`] = `"[{"v":1,"type":"card.resolve","card_id":"c_01JBF3V7Q8K2M4N6P8R0S2T4F2","action":"revise","payload_hash":"sha256:38a2b0717100b1559c243db619366a92af8a8eba87fc7a70a217733b14c08f06","note":"shorter"}]"`;
+
+exports[`what a card tap sends > push allow: the same on a phone and a computer, and the same as before 1`] = `"[{"v":1,"type":"card.resolve","card_id":"c_01JBF3V7Q8K2M4N6P8R0S2T4F2","action":"primary","payload_hash":"sha256:5bf808b461188513f125d161e24f8a1cf2e0caedb136fd788c91c86a7e0b4161"}]"`;
+
+exports[`what a card tap sends > push always: the same on a phone and a computer, and the same as before 1`] = `"[{"v":1,"type":"card.resolve","card_id":"c_01JBF3V7Q8K2M4N6P8R0S2T4F2","action":"primary","payload_hash":"sha256:5bf808b461188513f125d161e24f8a1cf2e0caedb136fd788c91c86a7e0b4161","always":true}]"`;
+
+exports[`what a card tap sends > push deny: the same on a phone and a computer, and the same as before 1`] = `"[{"v":1,"type":"card.resolve","card_id":"c_01JBF3V7Q8K2M4N6P8R0S2T4F2","action":"kill","payload_hash":"sha256:5bf808b461188513f125d161e24f8a1cf2e0caedb136fd788c91c86a7e0b4161"}]"`;
+
+exports[`what a card tap sends > push edited: the same on a phone and a computer, and the same as before 1`] = `"[{"v":1,"type":"card.resolve","card_id":"c_01JBF3V7Q8K2M4N6P8R0S2T4F2","action":"primary","payload_hash":"sha256:5bf808b461188513f125d161e24f8a1cf2e0caedb136fd788c91c86a7e0b4161","edited":{"fields":[{"key":"subject","value":"Re: Saturday booking at noon"}]},"edited_hash":"sha256:795139d56e07da8c8bae22afbc876b35c09f2e0eb1039fb3681c73b74c8731f9"}]"`;
+
+exports[`what a card tap sends > push revise: the same on a phone and a computer, and the same as before 1`] = `"[{"v":1,"type":"card.resolve","card_id":"c_01JBF3V7Q8K2M4N6P8R0S2T4F2","action":"revise","payload_hash":"sha256:5bf808b461188513f125d161e24f8a1cf2e0caedb136fd788c91c86a7e0b4161","note":"shorter"}]"`;
+
+exports[`what a card tap sends > schedule allow: the same on a phone and a computer, and the same as before 1`] = `"[{"v":1,"type":"card.resolve","card_id":"c_01JBF3V7Q8K2M4N6P8R0S2T4F2","action":"primary","payload_hash":"sha256:e0559d7adaacffed61ee454bc3f91b5da7ab7b64fe63d5930f668b3e16832d29"}]"`;
+
+exports[`what a card tap sends > schedule always: the same on a phone and a computer, and the same as before 1`] = `"[{"v":1,"type":"card.resolve","card_id":"c_01JBF3V7Q8K2M4N6P8R0S2T4F2","action":"primary","payload_hash":"sha256:e0559d7adaacffed61ee454bc3f91b5da7ab7b64fe63d5930f668b3e16832d29","always":true}]"`;
+
+exports[`what a card tap sends > schedule deny: the same on a phone and a computer, and the same as before 1`] = `"[{"v":1,"type":"card.resolve","card_id":"c_01JBF3V7Q8K2M4N6P8R0S2T4F2","action":"kill","payload_hash":"sha256:e0559d7adaacffed61ee454bc3f91b5da7ab7b64fe63d5930f668b3e16832d29"}]"`;
+
+exports[`what a card tap sends > schedule edited: the same on a phone and a computer, and the same as before 1`] = `"[{"v":1,"type":"card.resolve","card_id":"c_01JBF3V7Q8K2M4N6P8R0S2T4F2","action":"primary","payload_hash":"sha256:e0559d7adaacffed61ee454bc3f91b5da7ab7b64fe63d5930f668b3e16832d29","edited":{"fields":[{"key":"subject","value":"Re: Saturday booking at noon"}]},"edited_hash":"sha256:74d0b38ed6eef689d3a378723b8c3b9be0fb7c1139af6ab423aff8a25317a40c"}]"`;
+
+exports[`what a card tap sends > schedule revise: the same on a phone and a computer, and the same as before 1`] = `"[{"v":1,"type":"card.resolve","card_id":"c_01JBF3V7Q8K2M4N6P8R0S2T4F2","action":"revise","payload_hash":"sha256:e0559d7adaacffed61ee454bc3f91b5da7ab7b64fe63d5930f668b3e16832d29","note":"shorter"}]"`;
+
+exports[`what a card tap sends > sign-in send: the same on a phone and a computer, and the same as before 1`] = `"[{"v":1,"type":"card.resolve","card_id":"c_01JBF3V7Q8K2M4N6P8R0S2T4F2","action":"primary","payload_hash":"sha256:fdaf8ed72463de1036f290f6e7e951105b527fcda08c70ffe8909f154cfd811b","edited":{"fields":[{"key":"code","value":"abc#123"}]},"edited_hash":"sha256:6b3954abce12427a3509bb47367d629828ff2679c2e3bccca966d954ccff238d"}]"`;
+
+exports[`what a card tap sends > undo allow: the same on a phone and a computer, and the same as before 1`] = `"[{"v":1,"type":"card.resolve","card_id":"c_01JBF3V7Q8K2M4N6P8R0S2T4F2","action":"primary","payload_hash":"sha256:35a9f3ba0cbad798b05f033133ae0448086f823fd35a9f07c267684a92717aba"}]"`;
+
+exports[`what a card tap sends > undo always: the same on a phone and a computer, and the same as before 1`] = `"[{"v":1,"type":"card.resolve","card_id":"c_01JBF3V7Q8K2M4N6P8R0S2T4F2","action":"primary","payload_hash":"sha256:35a9f3ba0cbad798b05f033133ae0448086f823fd35a9f07c267684a92717aba","always":true}]"`;
+
+exports[`what a card tap sends > undo deny: the same on a phone and a computer, and the same as before 1`] = `"[{"v":1,"type":"card.resolve","card_id":"c_01JBF3V7Q8K2M4N6P8R0S2T4F2","action":"kill","payload_hash":"sha256:35a9f3ba0cbad798b05f033133ae0448086f823fd35a9f07c267684a92717aba"}]"`;
+
+exports[`what a card tap sends > undo edited: the same on a phone and a computer, and the same as before 1`] = `"[{"v":1,"type":"card.resolve","card_id":"c_01JBF3V7Q8K2M4N6P8R0S2T4F2","action":"primary","payload_hash":"sha256:35a9f3ba0cbad798b05f033133ae0448086f823fd35a9f07c267684a92717aba","edited":{"fields":[{"key":"subject","value":"Re: Saturday booking at noon"}]},"edited_hash":"sha256:8bc3f0bdb5405f1ec932ece0d1a585cc715c77c60912cb2d25563fb11e07762a"}]"`;
+
+exports[`what a card tap sends > undo revise: the same on a phone and a computer, and the same as before 1`] = `"[{"v":1,"type":"card.resolve","card_id":"c_01JBF3V7Q8K2M4N6P8R0S2T4F2","action":"revise","payload_hash":"sha256:35a9f3ba0cbad798b05f033133ae0448086f823fd35a9f07c267684a92717aba","note":"shorter"}]"`;

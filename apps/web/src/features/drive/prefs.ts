@@ -20,6 +20,14 @@ const write = (k: string, v: string) => {
 /** "Use the phone's voice as a fallback": on unless switched off. */
 export const loadPhoneVoiceFallback = (): boolean => read(FALLBACK) !== '0'
 export const savePhoneVoiceFallback = (on: boolean): void => write(FALLBACK, on ? '1' : '0')
+/** Calls `cb` when another tab, or "Restore this device's defaults", changed that switch. Returns the way to stop. */
+export function onPhoneVoiceFallbackStored(cb: () => void): () => void {
+  const on = (e: StorageEvent) => {
+    if (e.key === FALLBACK || e.key === null) cb()
+  }
+  window.addEventListener('storage', on)
+  return () => window.removeEventListener('storage', on)
+}
 export const loadDriveThread = (): string | null => read(THREAD)
 export const saveDriveThread = (id: string): void => write(THREAD, id)
 

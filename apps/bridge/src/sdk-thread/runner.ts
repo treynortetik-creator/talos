@@ -1,8 +1,9 @@
-// The SDK thread runner: one long-lived Agent SDK `query()` per thread whose runtime is `sdk`, inside the bridge, next to (never inside) the pane engine.
-// The thread gets the same inputs and outputs as a pane thread: the hub queues its messages, the runner types the same pointer line into the session's
-// input stream, and the agent reads its inbox and replies with the same talos-app tools. It follows the pane engine's rules where they apply (docs: specs/sdk-ab-thread.md,
-// Decision 4): the live cap (one count with the panes), the idle park, the crash loop. The usage governor is the router's own decision, taken before a message is handed over.
-// A turn that a crash or restart cut is run again once if text only (rerun.ts). A thread that is not `sdk` is never started here; it changes owner only through `switchOut`.
+// The SDK thread runner: one long-lived Agent SDK `query()` per thread whose runtime is `sdk`, inside the bridge, next to (never inside)
+// the pane engine. The thread gets the same inputs and outputs as a pane thread: the hub queues its messages, the runner types the
+// same pointer line into the session's input stream, and the agent reads its inbox and replies with the same talos-app tools. It
+// follows the pane engine's rules where they apply (docs: specs/sdk-ab-thread.md, Decision 4): the live cap (one count with the panes),
+// the idle park, the crash loop. The usage governor is the router's own decision, taken before a message is handed over. A turn that a
+// crash or restart cut is run again once if text only (rerun.ts). A thread that is not `sdk` is never started here; it changes owner only through `switchOut`.
 import {
   CAP_HOLD_MS,
   DEFAULT_IDLE_PARK_MIN,
@@ -18,9 +19,12 @@ import { hitForResult } from '../router/stop-reason-words.ts'
 import { crashLooping, type Handoff, type WorkerAsked, type WorkerEvent } from '../worker-lifecycle/index.ts'
 import type { ToolAsks } from './ask-wire.ts'
 import { armIdleTimer, noteBackgroundTasks } from './background-tasks.ts'
+import { overLine, parkLine, roomFor, slotsHeld, waitingLine } from './cap-room.ts'
 import { isNativeMaintenanceCommand } from './command-policy.ts'
 import { notStartedLine, RESTART } from './control-notice.ts'
-import { DEFAULT_BOUNDS, type GroupBounds, stopGroup } from './group.ts'
+import { debtPaid, folderReplaced, owedStart } from './folder-debt.ts'
+import { DEFAULT_BOUNDS, type GroupBounds } from './group.ts'
+import { type CancelledStart, hasConversation, noteAsk, parkHeldStart, waitsOf } from './held-start.ts'
 import { userText } from './input.ts'
 import { launchTry, type TryHost } from './launch-try.ts'
 import { mcpDroppedLine, STALL_FAILED_DETAIL, type StallMode, safeMcpName } from './mcp-stall.ts'
@@ -30,7 +34,9 @@ import {
   clearTimer,
   clearTimers,
   deferPark,
+  enterState,
   forgetChild,
+  forgetTurn,
   freshEntry,
   makeRec,
   openTurn,
@@ -38,37 +44,38 @@ import {
   recAsks,
   recordFailure,
   recordReportedMode,
-  restoreRec,
+  stampHold,
   stoppedWhyOf,
   turnStamp,
 } from './rec.ts'
+import { RegistryWaits } from './registry-read.ts'
 import { clearRequestWatch, noteRequestFrame, requestFire, startRequestWatch } from './request-watch.ts'
 import { cutTurn, recordToolUse } from './rerun.ts'
+import { type RestoreHost, restoreFailed, restoreThread } from './restore.ts'
 import { type RewindRequest, rewindStoredThread } from './resume-at.ts'
 import {
   bounded,
   exitedEvent,
   HOLD,
-  idleVictim,
   isoOf,
   isUuid,
   keptFor,
+  type NotifyCause,
   type NotifyResult,
   SDK_HOLD_S,
   setAside,
   storedOf,
   takeHandoffFor,
-  withError,
   withSessionId,
 } from './runner-util.ts'
 import { detachChild, reapChild, sayStartFailed } from './session-child.ts'
-import { launchChanged, launchChangeSettled, prepareSession } from './session-launch.ts'
+import { folderProblem, launchChanged, launchChangeSettled, prepareSession, ranFolder } from './session-launch.ts'
 import { answerSlash, initCommandNames, type SdkCommandInfo, type SlashAnswer, slashSeat } from './slash.ts'
 import * as retry from './start-retry.ts'
-import { FILE_STATE, moveTo, SDK_SLOT_STATES, type SdkState, stateFromFile } from './states.ts'
-import { releaseSteer, steerEcho, steerResult } from './steer.ts'
+import { moveTo, type SdkState } from './states.ts'
+import { holdAgain, jobResult, noteTaken, releaseSteer, steerEcho, steerResult } from './steer.ts'
 import { noteSteerMoves, steerIn } from './steer-move.ts'
-import { capLoopLine, emptyTaskNotification, sdkStopLine, steerSilenceLine, turnCutLine } from './stop-reason.ts'
+import { emptyTaskNotification, sdkStopLine, steerSilenceLine, turnCutLine } from './stop-reason.ts'
 import { judgeTurn, noteRoot, reportUnclaimed, startsTurn } from './unclaimed.ts'
 
 export type { NotifyResult } from './runner-util.ts'
@@ -79,26 +86,29 @@ export const DRAIN_MS = 15_000 // a planned stop of the supervisor waits this lo
 export class SdkThreadRunner {
   private readonly debt = new SdkDebtGate<Rec>({
     p: () => this.p,
-    clean: (rec, m) => sdkStopLine(m, this.thread(rec.id)?.name || rec.id) === null,
+    clean: (rec, m) => sdkStopLine(m, this.nameOf(rec.id)) === null,
     asked: (rec) => rec.asks.takeRaised(),
-    superseded: (rec) => rec.owed || this.draining,
-    nudge: (rec, text) => rec.state === 'running' && !!rec.input && !rec.input.ended && this.intoTurn(rec, text, false),
+    superseded: (rec) => rec.owed || this.draining || !!rec.ending || this.p.runtime(rec.id) !== 'sdk',
+    nudge: (rec, text) => !!rec.input && !rec.input.ended && this.intoTurn(rec, text, false), // at a turn's end, or idle
   })
   private readonly recs = new Map<string, Rec>()
   private restoreDone: Promise<void> | null = null
   private readonly restoring = new Map<string, Promise<void>>()
   private detached = false
   private draining = false
-  /** Threads whose registry entry could not be read and that were told so (once each, until it reads again). */
-  private readonly heldBad = new Set<string>()
+  /** Threads that wait for a registry that cannot be read (registry-read.ts). */
+  private readonly unread: RegistryWaits
   private readonly p: SdkThreadPort
   private readonly bounds: GroupBounds
   /** What launch-try.ts needs of this runner. */
   private readonly tryHost: TryHost
+  /** What restore.ts needs of this runner. */
+  private readonly restoreHost: RestoreHost
 
   /** Every audit line carries the runtime (its thread is in each call), so spend and analysis can split sdk from cli. */
   constructor(port: SdkThreadPort) {
     this.p = { ...port, audit: (e, f) => port.audit(e, { ...f, runtime: 'sdk' }) }
+    this.unread = new RegistryWaits(this.p, (thread, text) => this.say(thread, text))
     this.bounds = { ...DEFAULT_BOUNDS, ...port.bounds }
     this.tryHost = {
       p: this.p,
@@ -111,6 +121,21 @@ export class SdkThreadRunner {
       say: (thread, text) => this.say(thread, text),
       pump: (rec, q, gen) => void this.pump(rec, q, gen),
     }
+    this.restoreHost = {
+      p: this.p,
+      bounds: this.bounds,
+      recs: this.recs,
+      detached: () => this.detached,
+      thread: this.thread,
+      newRec: (id, entry, state, start) => this.newRec(id, entry, state, start),
+      go: (rec, to) => this.go(rec, to),
+      save: (rec) => this.save(rec),
+      paid: (rec) => this.paid(rec),
+      fail: (rec, code, detail, cause, keepOwed) => this.fail(rec, code, detail, cause, keepOwed),
+      say: (thread, text) => this.say(thread, text),
+      begin: (rec, thread) => this.begin(rec, thread),
+      retryBegin: this.retryBegin,
+    }
   }
 
   // ---- what the host sees ----
@@ -121,36 +146,32 @@ export class SdkThreadRunner {
   }
 
   /** The state of one thread's session (`off` for one never seen). */
-  stateOf(threadId: string): SdkState {
-    return this.recs.get(threadId)?.state ?? 'off'
-  }
+  stateOf = (threadId: string): SdkState => this.recs.get(threadId)?.state ?? 'off'
 
   /** The thread's entry as workers.json has it now (null: never seen). */
-  entryOf(threadId: string): WorkerEntryT | null {
-    return this.recs.get(threadId)?.entry ?? null
-  }
+  entryOf = (threadId: string): WorkerEntryT | null => this.recs.get(threadId)?.entry ?? null
 
-  /** What waits for the turn's end, and what held the start just answered `held` or `kept`. */
-  waitOf = (id: string): Pick<Rec, 'parkAfterTurn' | 'holdWhy'> =>
-    this.recs.get(id) ?? { parkAfterTurn: null, holdWhy: null }
+  /** For a control's line (held-start.ts): what the thread waits for (a thread that waits for the saved sessions file says so), and whether it has an old conversation. */
+  readonly waitOf = (threadId: string) => waitsOf(this.recs.get(threadId), this.unread.ids.has(threadId))
+  readonly hasConversation = (id: string) =>
+    this.recs.has(id) ? hasConversation(this.recs.get(id), this.p) : this.unread.ids.has(id) // one in the file that cannot be read: its conversation is there
+
   /** Sessions that hold a slot under max_live. */
-  liveCount(): number {
-    return [...this.recs.values()].filter((r) => SDK_SLOT_STATES.includes(r.state)).length
-  }
+  liveCount = (): number => slotsHeld(this.recs.values())
 
-  /** Every thread this runner holds: a session, or an entry waiting to be handed over. */
+  /** Every thread this runner holds: a session, an entry waiting to be handed over, or one that cannot be read yet. */
   recIds(): string[] {
-    return [...this.recs.keys()]
+    return [...new Set([...this.recs.keys(), ...this.unread.ids])]
   }
 
   /** Does the runner hold this thread (until a switch has handed it over)? The pane engine starts only when not. */
   owns(threadId: string): boolean {
-    return this.restoring.has(threadId) || this.recs.has(threadId)
+    return this.restoring.has(threadId) || this.recs.has(threadId) || this.unread.ids.has(threadId)
   }
 
   /** The owner's restart (or a fresh start: a new conversation, the old id kept in previous_ids): a busy restart waits for the turn. `asked`: see `notify`. */
   async requestRestart(threadId: string, fresh: boolean, asked = false): Promise<NotifyResult> {
-    if (this.restoring.has(threadId)) await this.restoring.get(threadId)
+    if (!this.recs.has(threadId) || this.restoring.has(threadId)) await this.adopt(threadId)
     const rec = this.recs.get(threadId)
     if (rec?.state === 'running') {
       if (fresh) return keptFor(rec, HOLD.turn)
@@ -162,14 +183,15 @@ export class SdkThreadRunner {
   }
 
   async restart(threadId: string, fresh: boolean, asked = false): Promise<NotifyResult> {
-    if (this.restoring.has(threadId)) await this.restoring.get(threadId)
+    if (!this.recs.has(threadId) || this.restoring.has(threadId)) await this.adopt(threadId)
     const rec = this.recs.get(threadId)
+    if (!rec && fresh && this.unread.ids.has(threadId)) return 'kept' // what would be set aside is not known (`waitOf` says why)
     if (rec && fresh && this.p.paneHolds?.(threadId)) return keptFor(rec, HOLD.pane) // its conversation is still to come from there
     if (rec && (rec.state === 'running' || rec.state === 'idle' || rec.state === 'starting'))
       await this.endChild(rec, 'restart', 'parked')
     else if (rec?.state === 'stopping') await rec.ending?.done
     if (rec && fresh && !setAside(rec, this.p.handoff, () => this.save(rec))) return keptFor(rec, HOLD.handoff)
-    return this.notify(threadId, asked ? 'asked' : 'resume')
+    return this.notify(threadId, fresh ? 'fresh' : 'restart', asked)
   }
 
   // ---- the host's asks ----
@@ -179,72 +201,27 @@ export class SdkThreadRunner {
   async restore(): Promise<void> {
     if (this.restoreDone) return this.restoreDone
     // Fence every saved id before cleanup can yield to the pane engine or an incoming wake.
-    for (const [id, saved] of Object.entries(this.p.store.load())) {
-      const ready = Promise.resolve()
-        .then(() => this.restoreThread(id, saved))
-        .catch((error) => this.restoreFailed(id, saved, error))
-        .finally(() => this.restoring.delete(id))
-      this.restoring.set(id, ready)
-    }
+    for (const [id, saved] of Object.entries(this.p.store.load())) void this.claim(id, saved)
     this.restoreDone = Promise.all(this.restoring.values()).then(() => undefined)
     return this.restoreDone
   }
 
-  private async readyFor(threadId: string): Promise<void> {
+  private claim(id: string, saved: StoredSdk): Promise<void> {
+    const ready = Promise.resolve()
+      .then(() => restoreThread(this.restoreHost, id, saved))
+      .catch((error) => restoreFailed(this.restoreHost, id, saved, error))
+      .finally(() => this.restoring.delete(id))
+    this.restoring.set(id, ready)
+    return ready
+  }
+
+  /** Waits for this thread's recovery; an entry `restore` could not read is restored now, if it reads again (registry-read.ts). */
+  private async adopt(id: string): Promise<void> {
     // A wake can reach the runner before the supervisor's explicit restore call.
     if (!this.restoreDone) void this.restore().catch((e) => this.p.audit('sdk_restore_failed', { error: String(e) }))
-    await this.restoring.get(threadId)
-  }
-
-  private async restoreThread(id: string, s: StoredSdk): Promise<void> {
-    let stuck = false
-    // a child the last bridge left: its group is ended first (by pid and start time), so a resume never runs a second child
-    if (s.entry.pane_pid > 0) {
-      const old = s.start ? await stopGroup(s.entry.pane_pid, s.start, this.bounds, this.p.proc) : 'gone'
-      stuck = old === 'alive'
-      if (!stuck) s = { ...s, entry: { ...s.entry, pane_pid: 0 }, start: null }
-    }
-    if (this.detached) return
-    const was = stateFromFile(s.entry.state)
-    const rec = this.newRec(id, { ...s.entry, runtime: 'sdk' }, stuck ? 'failed' : was, s.start)
-    restoreRec(rec, s)
-    if (rec.retryable) retry.scheduleStartRetry(this.p, this.retryBegin, rec, 'ended_starting') // a failure that can clear: tried again from the first wait
-    if (was === 'running') cutTurn(rec, this.p.audit, (line) => this.say(rec.id, line)) // run again once if text only, else the thread is told (rerun.ts)
-    if (stuck) {
-      const still = 'a session this thread had before is still running'
-      rec.entry = withError(rec.entry, 'start_failed', still, this.p.clock.now())
-      this.p.audit('sdk_old_group_alive', { thread: id, pid: String(s.entry.pane_pid) })
-      if (was === 'running') this.save(rec) // the cut turn is judged: another restart must not tell the thread twice
-      return
-    }
-    const childGone = was === 'starting' || was === 'running' || was === 'idle' || was === 'stopping'
-    if (childGone) {
-      rec.entry = {
-        ...rec.entry,
-        stopped_why: 'interrupted',
-        parked_at: isoOf(this.p.clock.now()),
-        turn_started_at: null,
-      }
-      // `starting` has no move to parked of its own (a child that dies while starting is a failed start); one the bridge died with ends through `stopping`
-      if (rec.state === 'starting') this.go(rec, 'stopping')
-      this.go(rec, 'parked')
-    }
-    if (!rec.owed || this.p.runtime(id) !== 'sdk') return
-    const thread = this.thread(id)
-    if (thread) await this.begin(rec, thread)
-    else this.p.audit('sdk_restore_no_thread', { thread: id })
-  }
-
-  private restoreFailed(id: string, saved: StoredSdk, error: unknown): void {
-    this.p.audit('sdk_restore_failed', { thread: id, error: String(error) })
-    if (this.detached) return
-    let rec = this.recs.get(id)
-    if (!rec) {
-      rec = this.newRec(id, { ...saved.entry, runtime: 'sdk' }, 'starting', saved.start)
-      restoreRec(rec, saved)
-    }
-    if (rec.state === 'off' || rec.state === 'parked') this.go(rec, 'starting')
-    this.fail(rec, 'start_failed', error instanceof Error ? error.message : String(error), undefined, true)
+    while (this.restoring.has(id)) await this.restoring.get(id)
+    const saved = this.detached || this.recs.has(id) ? null : this.unread.look(id)
+    if (saved) await this.claim(id, saved)
   }
 
   /** The owner or Main asked for a start: the crashes before it no longer hold it back, and the crash loop is counted anew (#2169). */
@@ -254,31 +231,21 @@ export class SdkThreadRunner {
     this.save(rec)
   }
 
-  /** Starts or wakes a session. Only an incoming message creates new inbox work. `asked` is a resume the owner or Main asked for: only that clears a crash loop. */
-  async notify(threadId: string, cause: 'message' | 'resume' | 'asked' = 'message'): Promise<NotifyResult> {
-    await this.readyFor(threadId)
+  /** Starts or wakes a session. Only an incoming message creates new inbox work. `asked`: the owner or Main asked for a control's start: only that clears a crash loop. */
+  async notify(threadId: string, cause: NotifyCause = 'message', asked = false): Promise<NotifyResult> {
+    await this.adopt(threadId)
     if (this.detached) return 'unavailable'
     const thread = this.thread(threadId)
     if (!thread || this.p.runtime(threadId) !== 'sdk') return 'not_sdk'
+    const had = this.recs.get(threadId)
+    // a thread with a record notes the ask even when it then waits for the file; one that waits without a record gets none
+    if (had) noteAsk(had, cause)
+    if (this.unread.holds(threadId, had)) return 'held'
     const rec = this.recOf(thread)
-    // a registry that cannot be read does not say who owns this thread: it waits (the others go on)
-    const bad = this.p.store.unreadable?.()
-    if (bad && (bad.torn || bad.ids.includes(threadId))) {
-      if (!this.heldBad.has(threadId)) {
-        this.heldBad.add(threadId)
-        this.p.audit('sdk_registry_unreadable', { thread: threadId, torn: String(bad.torn) })
-        this.say(
-          threadId,
-          'The saved sessions file could not be read, so this thread waits until it is fixed or removed.',
-        )
-      }
-      rec.holdWhy = HOLD.registry
-      return 'held'
-    }
-    this.heldBad.delete(threadId)
+    if (!had) noteAsk(rec, cause)
     if (cause !== 'message') {
       if (rec.state !== 'off' && rec.state !== 'parked' && rec.state !== 'failed') return 'delivered'
-      if (cause === 'asked') this.forgetCrashes(rec)
+      if (asked) this.forgetCrashes(rec)
       return this.begin(rec, thread)
     }
     if (rec.steer.pending !== null) rec.steer.after = true // every message owed while a steer is in flight is a later one
@@ -313,18 +280,18 @@ export class SdkThreadRunner {
       case 'idle':
         this.pointer(rec)
         return 'delivered'
-      default: {
-        rec.owed = true
+      default:
+        retry.oweMessage(rec, this.p.clock)
+        this.save(rec) // now: a wait that is already on (a Resume's) saves nothing of its own
         return this.begin(rec, thread)
-      }
     }
   }
 
   /** The supervisor observes settled launch changes even when no message arrives. */
   async checkLaunch(threadId: string): Promise<void> {
-    const rec = this.recs.get(threadId)
-    const thread = this.thread(threadId)
+    const [rec, thread] = [this.recs.get(threadId), this.thread(threadId)]
     if (!rec || !thread || rec.parkAfterTurn) return
+    if (folderReplaced(rec, thread) && !this.paid(rec)) return void (await this.retryBegin(rec, thread))
     if (launchChangeSettled(rec, thread, this.p.clock.now())) await this.parkForUpdate(rec)
   }
 
@@ -346,12 +313,13 @@ export class SdkThreadRunner {
     if (rec) return rewindStoredThread(rec, this.p, request, this, () => !this.detached && this.save(rec))
   }
 
-  /** The owner's park (or the cap's): after the turn that is running, if one is. */
-  async park(threadId: string, why: 'owner' | 'cap' | 'idle'): Promise<void> {
+  /** The owner's park (or the cap's): after the turn that is running, if one is. Answers with the waiting start it cancelled, if any. */
+  async park(threadId: string, why: 'owner' | 'cap' | 'idle'): Promise<CancelledStart | undefined> {
     if (this.restoring.has(threadId)) await this.restoring.get(threadId)
     const rec = this.recs.get(threadId)
     if (!rec) return
-    if (rec.state === 'failed' && retry.cancelStartRetry(rec, this.p.clock)) this.save(rec) // a park ends the wait, saved too: a restart must not wake it
+    const cancelled = parkHeldStart(rec, this.p.clock, () => this.save(rec))
+    if (cancelled) return cancelled
     if (rec.state === 'running') {
       if (why !== 'idle') this.waitToPark(rec, why)
       return
@@ -380,7 +348,7 @@ export class SdkThreadRunner {
   /** The request watch ran out (request-watch.ts): the turn is ended as the owner's Stop ends it. */
   private readonly requestSilent = requestFire({
     audit: (e, f) => this.p.audit(e, f),
-    name: (id) => this.thread(id)?.name || id,
+    name: (id) => this.nameOf(id),
     stop: (rec, turn, how) => this.interrupt(rec.id, turn, how),
   })
 
@@ -420,13 +388,12 @@ export class SdkThreadRunner {
    */
   async switchOut(threadId: string): Promise<void> {
     if (this.restoring.has(threadId)) await this.restoring.get(threadId)
+    if (this.unread.ids.has(threadId)) await this.adopt(threadId) // its session id is in the file: handed over once that reads
     const rec = this.recs.get(threadId)
-    if (!rec) return
+    if (!rec) return void (this.detached || this.unread.leaving(threadId))
     if (this.p.runtime(threadId) === 'sdk') return void (rec.holdSince === null && this.switchHold(rec, false)) // the SDK's again, no pane awaited: no stamp
     this.switchHold(rec, true) // the router is told (in the file): its messages wait for the hold, not for Main's deadline
-    clearTimer(rec, this.p.clock, 'holdTimer')
-    clearTimer(rec, this.p.clock, 'resumeTimer')
-    clearTimer(rec, this.p.clock, 'retryTimer')
+    for (const k of ['holdTimer', 'resumeTimer', 'retryTimer'] as const) clearTimer(rec, this.p.clock, k)
     if (rec.state === 'running') return
     if (rec.state === 'idle') await this.endChild(rec, 'owner', 'parked')
     else if (rec.state === 'stopping') await rec.ending?.done
@@ -440,7 +407,7 @@ export class SdkThreadRunner {
     // Order: the id is left BEFORE the entry goes. A crash or a failed delete between the two leaves the id (and an entry still ours, so the
     // pane engine's takeFromSdk, which skips an owned thread, cannot use it yet); the reverse order could leave an entry gone with no id, a new conversation.
     if (this.p.runtime(threadId) === 'sdk') return
-    this.p.handoff?.give(threadId, rec.entry.session_id, rec.owed)
+    this.p.handoff?.give(threadId, rec.entry.session_id, rec.owed && !this.paid(rec), ranFolder(rec))
     if (!this.p.store.delete(threadId)) return this.p.audit('sdk_switch_waits', { thread: threadId, why: 'file' })
     this.recs.delete(threadId)
     this.p.audit('sdk_switched_out', { thread: threadId })
@@ -451,9 +418,10 @@ export class SdkThreadRunner {
    * start, with no wake and no message having to come. Asked by the tick each pass; nothing happens when nothing was left.
    */
   async acceptHandoff(threadId: string): Promise<void> {
-    await this.readyFor(threadId)
+    await this.adopt(threadId)
     const thread = this.thread(threadId)
     if (!thread || this.p.runtime(threadId) !== 'sdk' || this.detached || this.draining) return
+    if (this.unread.ids.has(threadId)) return
     const rec = this.recOf(thread)
     const h = this.takeHandoff(rec)
     if (h === null || h === 'unwritable') return
@@ -462,7 +430,7 @@ export class SdkThreadRunner {
 
   /** The threads this runner restored with a message still owed and no session up: started once, when the thread list is known. */
   owedIds(): string[] {
-    return [...this.recs.values()].filter((r) => r.owed && (r.state === 'off' || r.state === 'parked')).map((r) => r.id)
+    return [...this.recs.values()].filter((r) => owedStart(r) && !this.paid(r)).map((r) => r.id)
   }
 
   /** Takes what the pane engine left for this thread: the conversation to go on with, and a message left owed (runner-util.ts). */
@@ -479,7 +447,7 @@ export class SdkThreadRunner {
   }
 
   // ---- one start ----
-
+  private readonly paid = (rec: Rec): boolean => debtPaid(rec, this.p, this.save.bind(this))
   private readonly begin = (rec: Rec, thread: WorkerThread): Promise<NotifyResult> =>
     retry.guardedBegin(rec, () => this.beginOnce(rec, thread), this.failThrown)
 
@@ -499,14 +467,13 @@ export class SdkThreadRunner {
     const cancelled = (): NotifyResult | null => this.stale(rec, generation)
     const skipped = cancelled()
     if (skipped) return skipped
+    this.paid(rec) // an asked or held start goes on, with no pointer for a message that is gone
     const now = p.clock.now()
-    if (rec.holdSince === null) {
-      rec.holdSince = now
-      this.save(rec)
-    }
+    const paneHeld = p.paneHolds?.(rec.id) === true
+    if (stampHold(rec, now, paneHeld)) this.save(rec)
     const hold = (why: string, retryMs = HOLD_RETRY_MS, limitMs = CAP_HOLD_MS): NotifyResult => {
       rec.holdWhy = why
-      if (now - rec.holdSince! > limitMs) {
+      if (now - retry.heldFrom(rec, limitMs) > limitMs) {
         // the hub's own deadline has handed the message to main by now (for a start that waits for the pane engine: the switch hold ended)
         p.audit('sdk_hold_expired', { thread: rec.id, why })
         rec.owed = false
@@ -527,7 +494,7 @@ export class SdkThreadRunner {
       return 'held'
     }
     // one owner at a time: while the pane engine still has this thread (its turn may run minutes), the message waits, owed, for SDK_HOLD_S
-    if (p.paneHolds?.(rec.id)) return hold(HOLD.pane, SWITCH_RETRY_MS, SDK_HOLD_S * 1000)
+    if (paneHeld) return hold(HOLD.pane, SWITCH_RETRY_MS, SDK_HOLD_S * 1000)
     const wait = p.sealOk() ? p.startGate?.(thread) : { why: p.sealWhy?.() ?? 'the host seal is not intact' }
     if (wait) return hold(wait.why, wait.retryMs)
     const env = p.loginEnv()
@@ -537,16 +504,27 @@ export class SdkThreadRunner {
       this.fail(rec, 'crash_loop', `${rec.entry.restarts.length} exits in a short time`)
       return 'failed'
     }
-    // the live cap: a quiet SDK session of ours makes room; none to park, hold
-    const max = p.maxLive?.() ?? null
-    if (max !== null && this.liveCount() + (p.liveElsewhere?.() ?? 0) >= max) {
-      const victim = idleVictim(this.recs.values())
-      if (!victim) return hold(HOLD.cap)
-      this.say(victim.id, capLoopLine(this.thread(victim.id)?.name || victim.id, victim.hasCrons)) // a loop lives only in the child
-      await this.endChild(victim, 'cap', 'parked')
+    // a session id the pane engine left for this thread (a switch to sdk) is the conversation to go on with, in the folder it ran in
+    if (this.takeHandoff(rec) === 'unwritable') return hold(HOLD.handoff)
+    const unknown = folderProblem(rec, thread)
+    if (unknown) {
+      this.go(rec, 'starting') // as above
+      this.fail(rec, 'start_failed', unknown)
+      return 'failed'
+    }
+    // the live cap: a quiet SDK session of ours makes room; none that can, over the limit or hold (cap-room.ts)
+    const [max, elsewhere] = [p.maxLive?.() ?? null, p.liveElsewhere?.() ?? 0]
+    const room = roomFor(this.recs.values(), now, max, elsewhere)
+    if (room === 'hold') {
+      const held = hold(HOLD.cap)
+      this.say(rec.id, waitingLine(rec, this.recs.values(), max, elsewhere, this.nameOf))
+      return held
+    }
+    if (typeof room === 'object') {
+      this.say(room.id, parkLine(rec, room, this.nameOf(room.id))) // a loop lives only in the child
+      await this.endChild(room, 'cap', 'parked')
       return cancelled() ?? this.begin(rec, thread)
     }
-    this.switchHold(rec, false)
     clearTimer(rec, this.p.clock, 'holdTimer')
     clearTimer(rec, this.p.clock, 'resumeTimer')
     // a group of an earlier child that could not be ended is ended now: never two children for one thread
@@ -557,9 +535,8 @@ export class SdkThreadRunner {
       if (!gone) return hold(HOLD.child)
       forgetChild(rec)
     }
-    // a session id the pane engine left for this thread (a switch to sdk) is the conversation to go on with
-    if (this.takeHandoff(rec) === 'unwritable') return hold(HOLD.handoff)
     rec.holdSince = null
+    this.switchHold(rec, false) // only now: a hold just above still waits, so the router must too
     const { sessionId, resume } = prepareSession(rec, thread, p, env, now)
     this.go(rec, 'starting')
     p.trace?.begin?.(rec.id)
@@ -579,10 +556,11 @@ export class SdkThreadRunner {
       return 'failed'
     }
     if (rec.gen === out.up && rec.state === 'starting') {
+      this.say(rec.id, overLine(rec, room === 'over', p))
       if (out.mode === 'c') {
         // the session is up without the servers: the owner is told once, by name (a name is cleaned and cut, a definition never read)
         p.audit('sdk_mcp_dropped', { thread: rec.id, servers: dropped.slice(0, 20).map(safeMcpName).join(',') })
-        this.say(rec.id, mcpDroppedLine(this.thread(rec.id)?.name || rec.id, dropped))
+        this.say(rec.id, mcpDroppedLine(this.nameOf(rec.id), dropped))
       }
       // the message that started this goes in now (the pointer); with none owed the session waits
       const current = this.thread(rec.id)
@@ -649,7 +627,10 @@ export class SdkThreadRunner {
     clearTimer(rec, this.p.clock, 'idleTimer')
     rec.seen = { tools: [] }
     rec.pointerTurn = pointerTurn
-    rec.input?.push(userText(text))
+    if (rec.state !== 'running') this.debt.turnStarts(rec) // a turn right after another goes on with what that one read
+    const sent = userText(text)
+    rec.sentUuid = sent.uuid ?? null
+    rec.input?.push(sent)
     const now = turnStamp(rec, this.p.clock.now())
     rec.entry = { ...rec.entry, turn_started_at: now, last_active_at: now }
     this.go(rec, 'running')
@@ -683,6 +664,7 @@ export class SdkThreadRunner {
   }
 
   private onMessage(rec: Rec, m: SdkMessage): void {
+    noteTaken(rec, m)
     const echo = steerEcho(rec, m, this.p.clock, this.late)
     if (echo.started) openTurn(rec, turnStamp(rec, this.p.clock.now()))
     if (echo.changed) this.save(rec)
@@ -694,7 +676,7 @@ export class SdkThreadRunner {
       // a trace that cannot be written never stops the session
     }
     this.debt.feed(rec, m)
-    if (noteBackgroundTasks(rec, m) && rec.state === 'idle' && !rec.owed) this.armIdle(rec)
+    if (noteBackgroundTasks(rec, m, this.p.clock.now()) && rec.state === 'idle' && !rec.owed) this.armIdle(rec)
     noteRequestFrame(rec, m, this.p.clock, this.requestSilent) // a subagent's frames too: only the retry wait reads them
     noteSteerMoves(rec, m, this.p)
     if (m.parent_tool_use_id != null) return
@@ -713,6 +695,7 @@ export class SdkThreadRunner {
     if (m.type !== 'result') {
       // a turn Claude starts by itself while idle (a background task ended): it is a turn, so no idle park or switch cuts it
       if (rec.state === 'idle' && startsTurn(m)) {
+        this.debt.turnStarts(rec)
         clearTimer(rec, this.p.clock, 'idleTimer')
         const now = turnStamp(rec, this.p.clock.now())
         rec.entry = { ...rec.entry, turn_started_at: now, last_active_at: now }
@@ -720,9 +703,10 @@ export class SdkThreadRunner {
       }
       return
     }
+    const ownersEnd = !!rec.ending || rec.stoppedTurn === (rec.entry.turn_started_at ?? '') // an end or Stop the owner asked for
     // a turn that ended with its message unclaimed (a channel tool refused, or the inbox never read) is told at once, by names only; one the owner's own park or stop interrupted is not judged
     rec.asks.withdrawAll() // the turn is over: an ask that is still open never outlives it, whatever comes next
-    const ownersEnd = !!rec.ending || rec.stoppedTurn === (rec.entry.turn_started_at ?? '') // an end or Stop the owner asked for
+    if (rec.state === 'running' && !ownersEnd && jobResult(rec, m)) return void this.jobEnded(rec, m)
     const steer = steerResult(rec, m, this.p.clock, this.late, ownersEnd)
     const told = this.p.signInTold?.(rec.id) === true // its sign-in line is the owner's one line for the turn
     const unclaimed = ownersEnd || told ? null : judgeTurn(rec.seen, m, rec.pointerTurn)
@@ -732,12 +716,12 @@ export class SdkThreadRunner {
       nowMs,
       zone: ownerZone(this.p.homePaths.home),
     }
-    rec.seen = { tools: [] }
-    rec.pointerTurn = false
+    forgetTurn(rec)
+    rec.sentUuid = steer === 'hold' ? rec.steer.pending : null // held: the steer's own turn is the one that runs next
     rec.turn = null
     if (unclaimed) reportUnclaimed(this.p.audit, rec.id, unclaimed, (line) => this.say(rec.id, line))
     this.p.turnUsage?.(rec.id, m, rec.entry.turn_started_at)
-    if (!ownersEnd && !told) this.say(rec.id, sdkStopLine(m, this.thread(rec.id)?.name || rec.id, undefined, limit)) // the result's own words
+    if (!ownersEnd && !told) this.say(rec.id, sdkStopLine(m, this.nameOf(rec.id), undefined, limit)) // the result's own words
     const at = isoOf(this.p.clock.now())
     rec.entry = { ...rec.entry, last_turn_at: at, last_active_at: at, turn_started_at: null }
     this.event({ kind: 'turn_ended', at, thread: rec.id, sessionId: rec.entry.session_id, transcriptPath: null })
@@ -761,12 +745,24 @@ export class SdkThreadRunner {
     this.armIdle(rec)
   }
 
+  /** A background job's own turn ended before ours began (steer.ts `jobResult`): ours stays open, clean of the other's record. A failure says no line: our turn comes next and tells its own. */
+  private jobEnded(rec: Rec, m: SdkMessage): void {
+    this.p.turnUsage?.(rec.id, m, null)
+    rec.seen = { tools: [], limit: rec.seen.limit }
+    if (rec.steer.held) holdAgain(rec, this.p.clock, this.late)
+    else {
+      if (rec.turn) rec.turn = { ...rec.turn, tools: false }
+      startRequestWatch(rec, this.p.clock, this.requestSilent) // our message's request starts now
+    }
+    this.save(rec)
+  }
+
   /** The held turn lost its steer. Dropped: the pointer goes in, through the same gate as a turn's end. Silent (the CLI may still run it): the child ends first, the message stays owed and a start delivers it once. */
   private steerLate(rec: Rec, silent: boolean): void {
     releaseSteer(rec, this.p.clock)
     if (rec.state !== 'running' || rec.ending) return
     if (silent) this.p.audit('sdk_steer_silence', { thread: rec.id }) // the owner did nothing: Talos ends a silent child to deliver
-    if (silent) this.say(rec.id, steerSilenceLine(this.thread(rec.id)?.name || rec.id))
+    if (silent) this.say(rec.id, steerSilenceLine(this.nameOf(rec.id)))
     if (silent || rec.parkAfterTurn || this.p.runtime(rec.id) !== 'sdk') {
       const why = rec.parkAfterTurn ?? (silent ? 'steer_silence' : 'owner')
       this.finishPark(rec, why)
@@ -785,7 +781,11 @@ export class SdkThreadRunner {
   private finishPark(rec: Rec, why: WorkerAsked, cut = false): void {
     if (cut) this.say(rec.id, turnCutLine(why)) // the thread is told, as the pane engine does
     if (rec.parkAfterTurn === 'restart' && !this.draining && this.p.runtime(rec.id) === 'sdk')
-      void this.restart(rec.id, false).then((r) => this.say(rec.id, notStartedLine(RESTART, r, rec.holdWhy)))
+      // the thread was told that it restarts after this turn: a start that does not come up is told too
+      void this.restart(rec.id, false).then((r) => {
+        const late = notStartedLine(RESTART, r, rec.holdWhy)
+        if (late) this.p.notice ? this.p.notice(rec.id, 'restart', late) : this.say(rec.id, late)
+      })
     else void this.endChild(rec, why, 'parked')
   }
 
@@ -964,9 +964,8 @@ export class SdkThreadRunner {
   /** The one place a state is written (through moveTo), and the file's word with it. */
   private go(rec: Rec, to: SdkState): void {
     if (!moveTo(rec, to, (e, f) => this.p.audit(e, f))) return
-    if (to !== 'running') rec.asks.withdrawAll() // a turn that ended, a park, a stop or a child that left: no ask outlives it
+    enterState(rec, to)
     retry.endStartRetryWait(rec, this.p.clock, to)
-    rec.entry = { ...rec.entry, state: FILE_STATE[to] }
     this.save(rec)
   }
 
@@ -984,6 +983,7 @@ export class SdkThreadRunner {
     if (text) void this.p.post(thread, text).catch(() => undefined)
   }
 
+  private readonly nameOf = (id: string): string => this.thread(id)?.name || id
   private readonly thread = (id: string): WorkerThread | undefined => this.p.threads()?.find((t) => t.id === id)
 
   /** A session's record, made `off` the first time a thread is seen. */

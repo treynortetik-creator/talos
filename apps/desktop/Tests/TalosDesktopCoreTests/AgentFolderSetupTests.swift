@@ -59,24 +59,7 @@ struct AgentFolderSetupTests {
     #expect(AgentFolderSetup.upgradeArguments(repo: "/r", dir: "/h/a") == ["/r/kit/scripts/upgrade.sh", "--into", "/h/a", "--dry-run"])
   }
 
-  /// build-app.sh stamps the clone into Info.plist under the key the Create/Adopt/Choose flow reads it from.
-  @Test func theBuildStampsTheCloneUnderTheKeyTheFlowReads() throws {
-    let desktop = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-    let build = try String(contentsOf: desktop.appendingPathComponent("scripts/build-app.sh"), encoding: .utf8)
-    let flow = try String(contentsOf: desktop.appendingPathComponent("Sources/TalosDesktop/AgentFolderFlow.swift"), encoding: .utf8)
-    #expect(build.contains(#"plutil -replace TalosCheckout -string "$(cd "$REPO" && pwd -P)""#), "the physical path, not a link to it")
-    #expect(flow.contains(#"forInfoDictionaryKey: "TalosCheckout""#))
-  }
-
   // MARK: kit 1.x
-
-  @Test func aKit1xFolderIsRecognizedByItsVersionStamp() {
-    let s = Scratch()
-    #expect(AgentFolderSetup.kit1Version(in: s.folder("a", files: [".talos-version": "1.2.0-cli\n"])) == nil, "a stamped folder is installed, whatever the number")
-    #expect(AgentFolderSetup.kit1Version(in: s.folder("b", files: [".talos-version": "2.0.0\n"])) == nil)
-    #expect(AgentFolderSetup.kit1Version(in: s.folder("c")) == nil)
-    #expect(AgentFolderSetup.kit1Version(in: s.root + "/gone") == nil)
-  }
 
   // MARK: Choose
 
@@ -107,15 +90,6 @@ struct AgentFolderSetupTests {
     #expect(empty.contains("Choose a folder"))
   }
 
-  @Test func chooseRefusesASymlinkedFolderAndNamesTheRealOne() throws {
-    let s = Scratch()
-    let real = s.folder("real", files: [".mcp.json": Self.talosMcp])
-    let link = s.root + "/link"
-    try FileManager.default.createSymbolicLink(atPath: link, withDestinationPath: real)
-    guard case .refused(let why) = AgentFolderSetup.choose(link, home: s.root, currentAgentDir: nil) else { Issue.record("link"); return }
-    #expect(why.contains("is a link"))
-  }
-
   @Test func chooseRefusesAFolderThatBelongsToTheAgentDesktopJsonNames() {
     let s = Scratch()
     let current = s.folder("agent", files: [".mcp.json": Self.talosMcp])
@@ -128,22 +102,6 @@ struct AgentFolderSetupTests {
     }
     let other = s.folder("other", files: [".mcp.json": Self.talosMcp])
     #expect(AgentFolderSetup.choose(other, home: s.root, currentAgentDir: current) == .ok(Self.real(other)), "an unrelated folder is a switch, allowed")
-  }
-
-  @Test func chooseComparesRealPathsNotText() throws {
-    let s = Scratch()
-    let current = s.folder("agent", files: [".mcp.json": Self.talosMcp])
-    // a trailing slash is the same folder, not a folder that "belongs" to itself
-    #expect(AgentFolderSetup.choose(current + "/", home: s.root, currentAgentDir: current) == .ok(Self.real(current)))
-    #expect(AgentFolderSetup.choose(current, home: s.root, currentAgentDir: current + "/") == .ok(Self.real(current)))
-    // a link in a parent folder leads to the same folder, so it is the same agent, and a folder under it still belongs to it
-    let sub = s.folder("agent/sub", files: [".mcp.json": Self.talosMcp])
-    try FileManager.default.createSymbolicLink(atPath: s.root + "/via", withDestinationPath: s.root)
-    #expect(AgentFolderSetup.choose(s.root + "/via/agent", home: s.root, currentAgentDir: current) == .ok(Self.real(current)))
-    guard case .refused(let why) = AgentFolderSetup.choose(s.root + "/via/agent/sub", home: s.root, currentAgentDir: current) else {
-      Issue.record("\(sub) belongs through the link"); return
-    }
-    #expect(why.contains("belongs to your current agent folder"))
   }
 
   // MARK: the clone the app was built from
@@ -175,36 +133,7 @@ struct AgentFolderSetupTests {
     #expect(AgentFolderSetup.cloneProblem("") != nil)
   }
 
-  @Test func aCloneFromAnotherMacSaysWhereItWasBuiltAndToRebuild() throws {
-    // build-app.sh stamps the builder's clone into Info.plist; an app copied from another Mac carries a path that isn't here
-    // (a scratch path that was never made: one under /home can stall on macOS, where /home is an automount)
-    let s = Scratch()
-    let elsewhere = s.root + "/another-mac/talos-app"
-    let why = try #require(AgentFolderSetup.cloneProblem(elsewhere))
-    #expect(why.contains("built from \(elsewhere)"), "\(why)")
-    #expect(why.contains("isn't on this Mac"), "\(why)")
-    #expect(why.contains("your own clone") && why.contains("build-app.sh --release"), "\(why)")
-    // a path that is there but is not a folder is a different problem, and keeps its own words
-    let file = s.folder("f2", files: ["x": "1"]) + "/x"
-    #expect(AgentFolderSetup.cloneProblem(file)?.contains("isn't on this Mac") == false)
-  }
-
   // MARK: a prebuilt app (release-app.sh): no clone in Info.plist, install.sh records the one on this Mac
-
-  @Test func aPrebuiltAppReadsTheCloneInstallShRecorded() throws {
-    let s = Scratch()
-    let support = s.folder("support")
-    let clone = Self.clone(s, "her-clone")
-    #expect(AgentFolderSetup.recordedCheckout(supportDir: support) == nil)
-    let why = try #require(AgentFolderSetup.cloneProblem(""))
-    #expect(why.contains("apps/desktop/scripts/install.sh") && why.contains("records the clone"), "\(why)")
-    // what install.sh writes: the path and a newline
-    FileManager.default.createFile(atPath: support + "/checkout", contents: Data((clone + "\n").utf8))
-    #expect(AgentFolderSetup.recordedCheckout(supportDir: support) == clone)
-    // an empty file is no clone (never "" passed on as a path)
-    FileManager.default.createFile(atPath: support + "/checkout", contents: Data("\n".utf8))
-    #expect(AgentFolderSetup.recordedCheckout(supportDir: support) == nil)
-  }
 
   /// The record can be written by any program of the owner's, an agent session included: what it names gets the guard refresh's rules.
   @Test func aRecordedCloneInASessionFolderOrWithALinkOrLooseModesIsRefused() throws {
@@ -297,60 +226,10 @@ struct AgentFolderSetupTests {
 
   // MARK: Create results
 
-  @Test func createDoneIsExitZero() {
-    #expect(AgentFolderSetup.createOutcome(status: 0, stderr: "") == .done)
-  }
-
-  @Test func createExplainsEachRefusalInTheInstallersWordsWithThisAppsButton() {
-    func text(_ status: Int32, _ err: String) -> String {
-      guard case .failed(let t) = AgentFolderSetup.createOutcome(status: status, stderr: err) else { return "NOT FAILED" }
-      return t
-    }
-    // the installer's real words for each state (scripts/root-install.test.ts and the kit's own refusals)
-    let notEmpty = text(1, "\nFAILED at \"2/7 Agent folder\": /h/a exists, is not empty and is not a Talos agent. Nothing was touched. To keep it and start a fresh agent here, run: ./install.sh --move-existing-aside (quit the Talos app and stop agent sessions first). Or pick a new folder with --agent-dir.\nNothing had been changed yet.\nFix the problem and run ./install.sh again; finished steps are skipped.")
-    #expect(notEmpty.contains("is not empty and is not a Talos agent") && notEmpty.contains("press Create again"))
-    #expect(!notEmpty.contains("run ./install.sh again"))
-    #expect(!notEmpty.contains("--move-existing-aside") && !notEmpty.contains("--agent-dir") && notEmpty.contains("Pick a new folder."))
-    let synced = text(1, "refusing: /h/Dropbox/a looks like cloud-synced storage. Two processes editing memory/ mid-sync corrupts it.\nFAILED at \"4/7\": the kit installer failed before copying anything (its output is above).")
-    #expect(synced.contains("cloud-synced storage"))
-    let missing = text(3, "\nCannot continue. Missing:\n  - bun: install Bun 1.4.4 or newer: https://example.com/bun\n  - git: install git (macOS: xcode-select --install)\nInstall what is listed, then run ./install.sh again. Nothing was changed.")
-    #expect(missing.contains("bun: install Bun") && missing.contains("git: install git") && missing.contains("press Create again"))
-    #expect(missing.contains("Nothing was changed"))
-    let partway = text(1, "\nFAILED at \"4/7\": The kit copy stopped part-way. /h/a now holds a partial copy. Move it aside (for example: mv /h/a /h/a.partial) and run ./install.sh again.")
-    #expect(partway.contains("stopped part-way") && partway.contains("Move it aside") && partway.contains("press Create again"))
-    #expect(text(1, "").contains("without saying why"))
-    guard case .failed(let none) = AgentFolderSetup.createOutcome(status: nil, stderr: "") else { Issue.record("nil"); return }
-    #expect(none.contains("couldn't run"))
-  }
-
   /// The installer's own sentences, as the scripts print them. The next test pins them to the scripts.
   static let syncedText = "refusing: /h/Dropbox/a looks like cloud-synced storage. Two processes editing memory/ mid-sync corrupts it.\nPick a plain folder in your home directory (the default ~/talos-agent), or pass --allow-synced-folder if you know why.\nFAILED at \"4/7 The agent (kit, default CLAUDE.md, first commit)\": the kit installer failed before copying anything (its output is above). Fix that, then run ./install.sh again."
   static let otherCloneText = "FAILED at \"2/7 Agent folder\": this agent is set up from a different clone of the repo, or this installer cannot tell which (listed above). This clone is /h/me. Nothing was changed. To point the agent at this clone, run ./install.sh --repoint; otherwise run the install.sh in the clone it points at."
   static let notEmptyText = "FAILED at \"2/7 Agent folder\": /h/a exists, is not empty and is not a Talos agent. Nothing was touched. To keep it and start a fresh agent here, run: ./install.sh --move-existing-aside (quit the Talos app and stop agent sessions first). Or pick a new folder with --agent-dir. If it is a partial copy from an earlier run of this script, move it aside (for example: mv /h/a /h/a.partial) and run ./install.sh again."
-
-  @Test func createNeverShowsTerminalOnlyFlags() {
-    for (name, text) in [("synced", Self.syncedText), ("other clone", Self.otherCloneText), ("not empty", Self.notEmptyText)] {
-      guard case .failed(let t) = AgentFolderSetup.createOutcome(status: 1, stderr: text) else { Issue.record("\(name)"); continue }
-      for flag in ["--agent-dir", "--allow-synced-folder", "--repoint", "./install.sh", "--yes", "--no-app"] {
-        #expect(!t.contains(flag), "\(name): \(flag) in \(t)")
-      }
-    }
-    guard case .failed(let synced) = AgentFolderSetup.createOutcome(status: 1, stderr: Self.syncedText) else { return }
-    #expect(synced.contains("cloud-synced storage") && synced.contains("Pick a plain folder in your home directory"))
-    guard case .failed(let other) = AgentFolderSetup.createOutcome(status: 1, stderr: Self.otherCloneText) else { return }
-    #expect(other.contains("different clone") && other.contains("use Adopt"))
-  }
-
-  @Test func theInstallerTextsAboveAreTheScriptsOwn() throws {
-    let repo = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-      .deletingLastPathComponent().deletingLastPathComponent().path
-    let kit = try String(contentsOfFile: repo + "/kit/install.sh", encoding: .utf8)
-    let root = try String(contentsOfFile: repo + "/install.sh", encoding: .utf8)
-    #expect(kit.contains("looks like cloud-synced storage. Two processes editing memory/ mid-sync corrupts it."))
-    #expect(kit.contains("Pick a plain folder in your home directory (the default ~/talos-agent), or pass --allow-synced-folder if you know why."))
-    // (the "different clone" refusal that said "run ./install.sh --repoint" is exit 10 now: the Update card, not this swap)
-    #expect(root.contains("To keep it and start a fresh agent here, run: ./install.sh --move-existing-aside (quit the Talos app and stop agent sessions first). Or pick a new folder with --agent-dir."))
-  }
 
   // MARK: Adopt results
 

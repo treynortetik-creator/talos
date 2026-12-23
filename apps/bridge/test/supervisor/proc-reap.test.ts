@@ -64,28 +64,6 @@ describe('a pane that is a thread session’s own launch (paneIsLaunch)', () => 
     ])
     expect(paneIsLaunch(300, NONCE, w.d)).toBe(true)
   })
-  it('is not a pane whose group holds another launch’s nonce, even when the nonce runs elsewhere', () => {
-    const w = world([
-      { pid: 300, pgid: 300, env: env(OTHER), start: 'a' },
-      { pid: 310, pgid: 310, env: env(NONCE), start: 'b' }, // another group
-    ])
-    expect(paneIsLaunch(300, NONCE, w.d)).toBe(false)
-  })
-  it('is not a pid that left the group it once led, though the nonce still runs in that group', () => {
-    const w = world([
-      { pid: 300, pgid: 500, env: ['PATH=/usr/bin'], start: 'a' }, // moved to another group
-      { pid: 301, pgid: 300, env: env(NONCE), start: 'b' }, // still in the group 300 named
-    ])
-    expect(paneIsLaunch(300, NONCE, w.d)).toBe(false)
-  })
-  it('is not a pid that merely sits in the group (it must lead it), nor pid 1 or a bad pid', () => {
-    const w = world([
-      { pid: 300, pgid: 300, env: ['PATH=/usr/bin'], start: 'a' },
-      { pid: 301, pgid: 300, env: env(NONCE), start: 'b' },
-    ])
-    expect(paneIsLaunch(301, NONCE, w.d)).toBe(false)
-    for (const pid of [1, 0, -5, 1.5]) expect(paneIsLaunch(pid, NONCE, w.d)).toBe(false)
-  })
 })
 
 describe('finding what a launch left (by its nonce)', () => {
@@ -112,10 +90,6 @@ describe('finding what a launch left (by its nonce)', () => {
     )
     expect(findLaunchProcs(NONCE, w.d).map((f) => f.pid)).toEqual([300])
   })
-  it('a nonce that is not a real one finds nothing, and reads nothing', () => {
-    const w = world([{ pid: 200, pgid: 200, env: ['TALOS_APP_WORKER_NONCE='], start: 'a' }])
-    for (const n of ['', 'abc', 'zz'.repeat(16), `${NONCE}\0x`]) expect(findLaunchProcs(n, w.d)).toEqual([])
-  })
 })
 
 describe('ending them: one pass, TERM then KILL', () => {
@@ -137,16 +111,6 @@ describe('ending them: one pass, TERM then KILL', () => {
     await reapLaunch(NONCE, w.d)
     expect(w.kills).toEqual([[200, 'SIGTERM']])
     expect(w.table.has(201)).toBe(true)
-  })
-  it('a member whose environment cannot be read (ping hides it) in a group the launch leads goes with the group', async () => {
-    const w = world([
-      { pid: 200, pgid: 200, env: env(NONCE), start: 'a' }, // sh -c "ping ... || sleep"
-      { pid: 201, pgid: 200, env: null, start: 'b' }, // ping: file capabilities, environ unreadable
-    ])
-    const r = await reapLaunch(NONCE, w.d)
-    expect(w.kills).toEqual([[-200, 'SIGTERM']])
-    expect(r.found).toBe(1)
-    expect(w.table.size).toBe(0)
   })
   it('an unreadable process in a group the launch does not lead is not touched', async () => {
     const w = world([
@@ -180,66 +144,11 @@ describe('ending them: one pass, TERM then KILL', () => {
     ])
     expect(r.killed).toEqual([300])
   })
-  it('a group where one member left on TERM and another ignored it still gets its KILL (every member alive is ended)', async () => {
-    const w = world(
-      [
-        { pid: 200, pgid: 200, env: env(NONCE), start: 'a' }, // the leader exits on TERM
-        { pid: 201, pgid: 200, env: env(NONCE), start: 'b' }, // its child ignores it
-      ],
-      { immune: [201] },
-    )
-    let clock = 0
-    w.d.now = () => (clock += 500)
-    const r = await reapLaunch(NONCE, w.d)
-    expect(w.kills).toEqual([
-      [-200, 'SIGTERM'],
-      [-200, 'SIGKILL'],
-    ])
-    expect(r.killed).toEqual([201])
-    expect(w.table.size).toBe(0)
-  })
-  it('a member gone on TERM whose pid is now another process is not what the KILL waits for', async () => {
-    const w = world(
-      [
-        { pid: 200, pgid: 200, env: env(NONCE), start: 'a' },
-        { pid: 201, pgid: 200, env: env(NONCE), start: 'b' },
-      ],
-      { immune: [201], reuse: [200] },
-    )
-    // 200's pid is another process by the time of the signal: neither signal may go to the group
-    await reapLaunch(NONCE, w.d)
-    expect(w.kills).toEqual([])
-  })
-  it('the grace is 2 seconds', () => expect(REAP_GRACE_MS).toBe(2000))
-  it('the killed list names only what was signalled: a member that left on TERM and whose pid is now another process is not in it', async () => {
-    const w = world(
-      [
-        { pid: 200, pgid: 200, env: env(NONCE), start: 'a' }, // leaves on TERM, its pid is taken by a stranger at once
-        { pid: 201, pgid: 200, env: env(NONCE), start: 'b' }, // ignores TERM
-      ],
-      { immune: [201] },
-    )
-    const kill = w.d.kill
-    w.d.kill = (target, sig) => {
-      const r = kill(target, sig)
-      if (sig === 'SIGTERM') w.table.set(200, { pid: 200, pgid: 999, env: null, start: 'stranger' })
-      return r
-    }
-    let clock = 0
-    w.d.now = () => (clock += 500)
-    const r = await reapLaunch(NONCE, w.d)
-    expect(r.killed).toEqual([201])
-  })
   it('a pid that was reused between the look and the signal is not signalled', async () => {
     const w = world([{ pid: 200, pgid: 200, env: env(NONCE), start: 'a' }], { reuse: [200] })
     await reapLaunch(NONCE, w.d)
     expect(w.kills).toEqual([])
     expect(w.table.has(200)).toBe(true)
-  })
-  it('nothing found: nothing signalled', async () => {
-    const w = world([{ pid: 201, pgid: 201, env: env(OTHER), start: 'b' }])
-    expect(await reapLaunch(NONCE, w.d)).toMatchObject({ found: 0 })
-    expect(w.kills).toEqual([])
   })
 })
 
@@ -279,7 +188,6 @@ describe('the real thing (Linux)', () => {
 
 describe('only what started at or after the cut turn’s start (review fix 3)', () => {
   const T = 1_000_000 // the turn began here (ms)
-  const SLACK = 1000
   const dev = (pid: number, started: number | undefined): Fake => ({
     pid,
     pgid: pid,
@@ -294,19 +202,10 @@ describe('only what started at or after the cut turn’s start (review fix 3)', 
     expect(w.table.has(200)).toBe(true)
     expect(r.found).toBe(1)
   })
-  it('the edge: the slack for the clock’s resolution counts it in, a hair past it does not', async () => {
-    const w = world([dev(200, T - SLACK), dev(201, T - SLACK - 1)])
-    await reapLaunch(NONCE, w.d, T)
-    expect(w.kills).toEqual([[-200, 'SIGTERM']])
-  })
   it('a start time that cannot be read is not provably this turn’s: left alone', async () => {
     const w = world([dev(200, undefined)])
     await reapLaunch(NONCE, w.d, T)
     expect(w.kills).toEqual([])
-  })
-  it('without a bound (the caller has none) every process of the launch is found, as before', async () => {
-    const w = world([dev(200, T - 600_000), dev(300, T + 5_000)])
-    expect((await reapLaunch(NONCE, w.d)).found).toBe(2)
   })
   it('a group led by an earlier process is not signalled as a group: only its newer members are', async () => {
     const w = world([

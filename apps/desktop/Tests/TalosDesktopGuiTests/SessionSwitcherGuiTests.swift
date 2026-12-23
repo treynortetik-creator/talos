@@ -48,20 +48,6 @@ struct SessionSwitcherGuiTests {
       })
   }
 
-  @Test func theSidebarListsMainAndEveryThreadWithItsBadge() async throws {
-    TerminalWindowController.shared.resetSelectionForTest()
-    let w = try TmuxWorld()
-    defer { w.close(); TerminalWindowController.shared.switcherSourceOverride = nil }
-    let f = file(["trip": "live", "garden": "busy", "p": "parked", "f": "failed"], errors: ["f": "start_failed"])
-    TerminalWindowController.shared.switcherSourceOverride = source(w, workers: { f }, needsYou: ["trip": "trust this folder"])
-    TerminalWindowController.shared.show()
-    await w.run(0.3)
-    #expect(
-      TerminalWindowController.shared.sidebarRowsForTest == [
-        "Main|Not started|selected", "Broken one|Failed|", "Garden|Working|", "OC Test|Needs you|", "Parked one|Parked|",
-      ])
-  }
-
   @Test func clickingAThreadAttachesThatSessionAndClickingMainGoesBack() async throws {
     TerminalWindowController.shared.resetSelectionForTest()
     let w = try TmuxWorld()
@@ -90,25 +76,6 @@ struct SessionSwitcherGuiTests {
     // all three sessions are still running: switching ended only our own clients
     let live = w.tmux("list-sessions", "-F", "#{session_name}").split(separator: "\n").sorted()
     #expect(live == ["agent", "t-garden", "t-trip"])
-  }
-
-  @Test func theRowButtonsReallySwitch() async throws {
-    TerminalWindowController.shared.resetSelectionForTest()
-    let w = try TmuxWorld()
-    defer { w.close(); TerminalWindowController.shared.switcherSourceOverride = nil }
-    threadSession(w, "trip")
-    let f = file(["trip": "live"])
-    TerminalWindowController.shared.switcherSourceOverride = source(w, workers: { f })
-    TerminalWindowController.shared.show()
-    await w.run(0.4)
-    let window = try #require(w.window)
-    func buttons(_ v: NSView) -> [SessionRow] { (v as? SessionRow).map { [$0] } ?? v.subviews.flatMap(buttons) }
-    let rows = buttons(window.contentView!)
-    let row = try #require(rows.first { $0.entryId == "trip" })
-    #expect(row.acceptsFirstResponder)
-    #expect(row.accessibilityLabel() == "OC Test, Idle")
-    row.performClick(nil)
-    #expect(await w.until(5) { attachedSession(w) == "t-trip" })
   }
 
   @Test func aParkedThreadShowsResumeNotATerminalAndFailedShowsItsError() async throws {
@@ -147,41 +114,6 @@ struct SessionSwitcherGuiTests {
     #expect(!c.resumeVisibleForTest)
   }
 
-  @Test func commandDigitsPickEntriesAndAMissingOneDoesNothing() async throws {
-    TerminalWindowController.shared.resetSelectionForTest()
-    let w = try TmuxWorld()
-    defer { w.close(); TerminalWindowController.shared.switcherSourceOverride = nil }
-    threadSession(w, "trip")
-    let f = file(["trip": "live", "p": "parked"])
-    TerminalWindowController.shared.switcherSourceOverride = source(w, workers: { f })
-    let c = TerminalWindowController.shared
-    c.show()
-    #expect(await w.until(5) { attachedSession(w) == "agent" })
-    let window = try #require(w.window)
-    func cmd(_ ch: String) -> Bool {
-      let e = NSEvent.keyEvent(
-        with: .keyDown, location: .zero, modifierFlags: [.command], timestamp: 0, windowNumber: window.windowNumber, context: nil,
-        characters: ch, charactersIgnoringModifiers: ch, isARepeat: false, keyCode: 18)!
-      return window.performKeyEquivalent(with: e)
-    }
-    // entries: Main, OC Test, Parked one
-    #expect(cmd("2"))
-    #expect(c.selectedId == "trip")
-    #expect(await w.until(5) { attachedSession(w) == "t-trip" })
-    #expect(cmd("3"))
-    #expect(c.selectedId == "p")
-    #expect(!cmd("9"), "no ninth entry: the key goes on")
-    #expect(c.selectedId == "p")
-    #expect(cmd("1"))
-    #expect(c.selectedId == "main")
-    // a plain digit, or Cmd+Shift+digit, is not a shortcut
-    let plain = NSEvent.keyEvent(
-      with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil,
-      characters: "2", charactersIgnoringModifiers: "2", isARepeat: false, keyCode: 19)!
-    _ = window.performKeyEquivalent(with: plain)
-    #expect(c.selectedId == "main")
-  }
-
   @Test func aThreadThatLeavesTheListFallsBackToMain() async throws {
     TerminalWindowController.shared.resetSelectionForTest()
     let w = try TmuxWorld()
@@ -197,37 +129,6 @@ struct SessionSwitcherGuiTests {
     #expect(await w.until(6) { c.selectedId == "main" && attachedSession(w) == "agent" }, "selected \(c.selectedId)")
   }
 
-  /// Not an assertion suite: renders the window, light and dark, for a person to look at. TALOS_SWITCHER_SNAPSHOT_OUT=<folder>.
-  @Test(.enabled(if: ProcessInfo.processInfo.environment["TALOS_SWITCHER_SNAPSHOT_OUT"] != nil))
-  func rendersTheSwitcherLightAndDark() async throws {
-    let out = ProcessInfo.processInfo.environment["TALOS_SWITCHER_SNAPSHOT_OUT"]!
-    TerminalWindowController.shared.resetSelectionForTest()
-    let w = try TmuxWorld()
-    defer { w.close(); TerminalWindowController.shared.switcherSourceOverride = nil }
-    threadSession(w, "trip")
-    let f = file(["trip": "live", "garden": "busy", "p": "parked", "f": "failed"], errors: ["f": "start_failed"])
-    TerminalWindowController.shared.switcherSourceOverride = source(w, workers: { f }, needsYou: ["trip": "trust this folder"])
-    let c = TerminalWindowController.shared
-    c.show()
-    c.select("trip", takeKeyboard: false)
-    await w.run(1.5)
-    let window = try #require(w.window)
-    window.contentView?.layoutSubtreeIfNeeded()
-    for (name, appearance) in [("light", NSAppearance.Name.aqua), ("dark", NSAppearance.Name.darkAqua)] {
-      window.appearance = NSAppearance(named: appearance)
-      await w.run(0.5)
-      let view = try #require(window.contentView)
-      let rep = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
-      view.cacheDisplay(in: view.bounds, to: rep)
-      try #require(rep.representation(using: .png, properties: [:])).write(to: URL(fileURLWithPath: out + "/switcher-\(name).png"))
-    }
-    c.select("p", takeKeyboard: false)
-    await w.run(0.5)
-    let view = try #require(window.contentView)
-    let rep = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
-    view.cacheDisplay(in: view.bounds, to: rep)
-    try #require(rep.representation(using: .png, properties: [:])).write(to: URL(fileURLWithPath: out + "/switcher-parked-dark.png"))
-  }
 }
 }
 

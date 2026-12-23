@@ -75,6 +75,9 @@ final class OnboardingCoordinator: ObservableObject {
     var isSdkRuntime: () -> Bool = { false }
     /// `talos-app ready --json`, parsed. nil: it could not be run or read (no data, never "ready").
     var readFacts: () async -> ReadyFacts? = { nil }
+    /// `talos-app chats list` and `chats add`. nil: it could not be run or read.
+    var listPastChats: @MainActor () async -> [PastChat]? = { [] }
+    var addPastChats: @MainActor ([String]) async -> PastChatsAdded? = { _ in nil }
     /// `talos-app claude install`: true when it exited 0.
     var installClaude: () async -> Bool = { true }
     /// How often the facts are read again while Claude is being checked or installed, and while a sign-in is polled.
@@ -268,6 +271,8 @@ final class OnboardingCoordinator: ObservableObject {
       signIn: { [weak self] in self?.send(.signInPressed) },
       installClaude: { [weak self] in self?.send(.installPressed) },
       retryReadiness: { [weak self] in self?.send(.readinessRetry) },
+      listPastChats: { [weak self] in await self?.deps.listPastChats() },
+      addPastChats: { [weak self] ids in await self?.deps.addPastChats(ids) },
       startTalos: { [weak self] in self?.send(.startPressed) },
       openSignInPage: { [weak self] in self?.openSignInPage() },
       submitCode: { [weak self] c in self?.submitCode(c) },

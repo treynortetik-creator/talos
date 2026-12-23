@@ -47,10 +47,12 @@ import { createSocketMemoryFolders } from './socketMemoryFolders.ts'
 import { createSocketNyxRead } from './socketNyxRead.ts'
 import { createSocketSchedules, NO_ANSWER_MS } from './socketSchedules.ts'
 import { createSocketSearch } from './socketSearch.ts'
+import { createSocketSecret } from './socketSecret.ts'
 import { createSocketSpeak } from './socketSpeak.ts'
 import { createSocketTerm } from './socketTerm.ts'
 import { createSocketTrace } from './socketTrace.ts'
 import { createSocketVoiceLocal } from './socketVoiceLocal.ts'
+import { createSocketWaiting } from './socketWaiting.ts'
 
 export { MAX_MESSAGE_CHARS, MAX_UPLOAD_BYTES } from './socket-constants.ts'
 export type { OutboxEntry, SocketClient, SocketClientOptions } from './socket-types.ts'
@@ -175,6 +177,11 @@ export function createSocketClient(opts: SocketClientOptions): SocketClient {
     features: () => store.getState().presence.features,
     relayFeatures: () => store.getState().relayFeatures,
   })
+  const secret = createSocketSecret({
+    ask: (frame, answer) => c.askRead(frame, answer),
+    relayFeatures: () => store.getState().relayFeatures,
+    macOnline: () => store.getState().presence.bridge_online,
+  })
   const speak = createSocketSpeak({ ask: (frame) => c.askRead(frame, 'speak.result') })
   const folders = createSocketFolders({ ask: (frame) => c.askRead(frame, 'fs.listing') })
   const files = createSocketFiles({
@@ -185,6 +192,7 @@ export function createSocketClient(opts: SocketClientOptions): SocketClient {
   const voiceLocal = createSocketVoiceLocal({ ask: (frame) => c.askRead(frame, 'voice.local_result', 28_000) })
   const memoryFolders = createSocketMemoryFolders({ ask: (frame) => c.askRead(frame, 'memory.folders_result') })
   const mcpAdded = createSocketMcpAdded({ ask: (frame) => c.askRead(frame, 'mcp_added.result') })
+  const waiting = createSocketWaiting({ ask: (frame) => c.askRead(frame, 'waiting.result') })
   const nyxRead = createSocketNyxRead({ ask: (frame) => c.askRead(frame, 'nyx.read_result', 28_000) })
   const bugs = createSocketBugs({
     ask: (frame) => c.askRead(frame, 'bug.context_result'),
@@ -252,11 +260,13 @@ export function createSocketClient(opts: SocketClientOptions): SocketClient {
     },
     speak,
     trace,
+    secret,
     folders,
     files,
     agentsMd,
     memoryFolders,
     mcpAdded,
+    waiting,
     nyxRead,
     voiceLocal,
     bugs,

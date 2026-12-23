@@ -16,6 +16,7 @@ import { defaultThreadRef, postSystemNotice } from '../context.ts'
 import { readJsonFile, writeJsonAtomic } from '../fsutil.ts'
 import { WAKE_ENDED_TEXT } from '../heartbeat/prompt.ts'
 import { storeFile } from '../heartbeat/store.ts'
+import { WorkerStore } from '../worker/store.ts'
 import type { ClosedAdapter } from './closed-adapter.ts'
 import { detailText, listText } from './format.ts'
 import { rememberRun } from './job-memory-run.ts'
@@ -118,6 +119,7 @@ export function toolRunStart(this: ScheduleService, runId: string): Promise<Tool
     })
     if (!r.ok) return skip(SKIP_WORDS[r.reason] ?? r.reason)
     // Past this point Chronos holds the claim and its owner file names this instance; the sidecar mirrors it (N11).
+    this.noteSleep()
     this.sidecar.setInflight(runId, {
       id: job.id,
       ds: r.ds,
@@ -185,8 +187,11 @@ export function toolRunDoneQueued(
       if (r.reason === 'late') {
         const closed = this.sidecar.note(a.runId)
         // A run we ended as timed_out that the agent then finished fine: it turns green (the failure row was already sent; the
-        // run shows ok with the summary). Any other late finish is only noted, as before.
-        const green = closed?.status === 'timed_out' && a.ok
+        // run shows ok with the summary). The same for one ended by main's restart that a thread's own session, which that restart
+        // did not touch, then finished. Any other late finish is only noted, as before.
+        const byThread = new WorkerStore(this.ctx.store.db).claimedBy(a.runId)?.startsWith('worker:') === true
+        const ended = closed?.status
+        const green = a.ok && (ended === 'timed_out' || (ended === 'session_ended' && byThread))
         this.sidecar.setNote(
           a.runId,
           {
@@ -210,7 +215,7 @@ export function toolRunDoneQueued(
         )
         if (green) {
           // A failure row went out for this run and it finished after all: one plain line in the same place, once.
-          const failed = failKeys(job.id, a.runId, closed?.ds ?? job.ds, 'timed_out')[0] as string
+          const failed = failKeys(job.id, a.runId, closed?.ds ?? job.ds, ended)[0] as string
           const lateKey = `late|${job.id}|${a.runId}`
           if (
             this.sidecar.wasNotified(failed) &&

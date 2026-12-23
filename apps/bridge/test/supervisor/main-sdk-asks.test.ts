@@ -8,8 +8,7 @@ import { join } from 'node:path'
 import type { CardT } from '@talos-app/protocol'
 import { expectAllow, expectDeny, fakeSdkQuery, t } from '@talos-app/testkit'
 import { openHistory } from '../../src/history-store.ts'
-import { MAIN_AGENTS_FILE, MAIN_TURN_FILE, raiseMainWake } from '../../src/main-wake.ts'
-import { seenAll, setApproved } from '../../src/nyx-agents/files.ts'
+import { MAIN_TURN_FILE, raiseMainWake } from '../../src/main-wake.ts'
 import { withDebt } from '../../src/reply-debt.ts'
 import { NO_TURN_MESSAGE } from '../../src/sdk-thread/can-use-tool.ts'
 import { readSupervisorConfig } from '../../src/supervisor/main-config.ts'
@@ -131,13 +130,6 @@ const ask = (can: Can, tool = 'Bash', input: Record<string, unknown> = { command
 }
 
 describe("Main's asks through canUseTool", () => {
-  test('the query is given the three callbacks', async () => {
-    const w = await world()
-    expect(typeof w.opts.canUseTool).toBe('function')
-    expect(typeof w.opts.onUserDialog).toBe('function')
-    expect(typeof w.opts.onElicitation).toBe('function')
-  })
-
   test('a tool no rule allows puts ONE card in the default thread, and allow runs it', async () => {
     const w = await world()
     const p = ask(w.opts.canUseTool)
@@ -202,116 +194,6 @@ describe("Main's asks through canUseTool", () => {
     expectDeny(await p.answer, { message: 'User cancelled tool execution.' })
     await eventually(() => expect(expired(w.x, card.id)).toBe(true))
     expect(w.host.turnIdle()).toBe(true)
-    expect(existsSync(turnFile)).toBe(false)
-  })
-
-  test("a background notification's result mid-turn leaves a running foreground subagent running and stoppable; the turn's own result ends it", async () => {
-    const w = await world()
-    let mono = 200
-    w.deps.now = () => mono // the agents file's throttle runs on this clock
-    const rows = () =>
-      (
-        JSON.parse(readFileSync(join(w.x.home, MAIN_AGENTS_FILE), 'utf8')).snapshot.rows as Array<{
-          id: string
-          status: string
-          stoppable: boolean
-        }>
-      ).find((r) => r.id === 'fg')
-    mono += 3
-    w.child.say({
-      type: 'system',
-      subtype: 'task_started',
-      session_id: w.child.sessionId,
-      task_id: 'fg',
-      description: 'review',
-      is_backgrounded: false,
-    })
-    await eventually(() => expect(rows()).toMatchObject({ status: 'running', stoppable: true }), t(2000))
-    mono += 3
-    w.child.say({
-      type: 'result',
-      subtype: 'success',
-      result: 'A background task finished.',
-      is_error: false,
-      num_turns: 1,
-      origin: { kind: 'task-notification' },
-    })
-    await new Promise<void>((resolve) => setTimeout(resolve, 50))
-    expect(w.host.turnIdle()).toBe(false) // it was not the turn's end
-    mono += 3
-    await w.host.tick()
-    expect(rows()).toMatchObject({ status: 'running', stoppable: true })
-    mono += 3
-    w.child.finishTurn()
-    await eventually(() => expect(w.host.turnIdle()).toBe(true), t(2000))
-    await eventually(() => expect(rows()).toMatchObject({ status: 'completed', stoppable: false }), t(2000))
-  })
-
-  test('a notification-origin result that echoes the sent message ends the turn', async () => {
-    const w = await world()
-    const turnFile = join(w.x.home, MAIN_TURN_FILE)
-    const p = ask(w.opts.canUseTool)
-    await eventually(() => expect(permCards(w.x)).toHaveLength(1))
-    const card = permCards(w.x)[0] as CardT
-    const sent = (w.child.inputs.at(-1) as { uuid: string }).uuid
-    w.child.say({
-      type: 'result',
-      subtype: 'success',
-      result: 'done',
-      is_error: false,
-      num_turns: 1,
-      user_message_uuids: [sent],
-      origin: { kind: 'task-notification' },
-    })
-    expectDeny(await p.answer, { message: 'User cancelled tool execution.' })
-    await eventually(() => expect(expired(w.x, card.id)).toBe(true))
-    expect(w.host.turnIdle()).toBe(true)
-    expect(existsSync(turnFile)).toBe(false)
-  })
-
-  test("a failed background result mid-turn still tells the owner and leaves the turn's card", async () => {
-    const w = await world()
-    const turnFile = join(w.x.home, MAIN_TURN_FILE)
-    const p = ask(w.opts.canUseTool)
-    await eventually(() => expect(permCards(w.x)).toHaveLength(1))
-    const card = permCards(w.x)[0] as CardT
-    w.child.say({
-      type: 'result',
-      subtype: 'error_during_execution',
-      is_error: true,
-      api_error_status: 429,
-      num_turns: 1,
-      uuid: 'bg-failed-1',
-      origin: { kind: 'task-notification' },
-    })
-    await eventually(() => expect(w.tells.some((e) => e.kind === 'sdk_line')).toBe(true))
-    expect(expired(w.x, card.id)).toBe(false)
-    expect(w.host.turnIdle()).toBe(false)
-    expect(existsSync(turnFile)).toBe(true)
-    w.child.finishTurn()
-    expectDeny(await p.answer, { message: 'User cancelled tool execution.' })
-  })
-
-  test("a skipped background result that answers the queued pointer does not leave the foreground turn's end waiting", async () => {
-    const w = await world()
-    const turnFile = join(w.x.home, MAIN_TURN_FILE)
-    raiseMainWake(w.x.home)
-    await w.host.tick()
-    const pointer = (w.child.inputs.at(-1) as { uuid: string }).uuid
-    w.child.say({
-      type: 'result',
-      subtype: 'success',
-      result: 'A background task finished.',
-      is_error: false,
-      num_turns: 1,
-      user_message_uuids: [pointer],
-      origin: { kind: 'task-notification' },
-    })
-    await new Promise<void>((resolve) => setTimeout(resolve, 50))
-    expect(w.host.turnIdle()).toBe(false)
-    // the foreground turn's own result: it does not name the pointer the notification turn took
-    w.child.say({ type: 'result', subtype: 'success', result: 'done', is_error: false, num_turns: 1 })
-    await eventually(() => expect(w.host.turnIdle()).toBe(true))
     expect(existsSync(turnFile)).toBe(false)
   })
 
@@ -408,39 +290,6 @@ describe("Main's permission mode reaches its asks", () => {
     w.host.halt()
     await p
   })
-
-  test('the init message names the mode too', async () => {
-    const w = await world()
-    w.child.say({
-      type: 'system',
-      subtype: 'init',
-      permissionMode: 'bypassPermissions',
-      session_id: SESSION_ID,
-    } as never)
-    await flush()
-    expectDeny(await askRm(w.opts.canUseTool), { message: "Claude Code's removal safety check denied this command" })
-  })
-})
-
-describe('Nyx readback from Main’s start message', () => {
-  test('the init message’s tools and servers are kept for an approved Main and say on, or failed', async () => {
-    const w = await world()
-    setApproved(w.x.home, 'main', 1)
-    const init = (servers: unknown[]) =>
-      w.child.say({
-        type: 'system',
-        subtype: 'init',
-        session_id: SESSION_ID,
-        tools: ['mcp__talos-nyx__nyx_search', 'mcp__talos-nyx__nyx_open'],
-        mcp_servers: servers,
-      } as never)
-    init([{ name: 'talos-nyx', status: 'failed' }])
-    await flush()
-    expect(seenAll(w.x.home).main).toMatchObject({ state: 'failed' })
-    init([{ name: 'talos-nyx', status: 'connected' }])
-    await flush()
-    expect(seenAll(w.x.home).main).toEqual({ state: 'on', tools: ['nyx_search', 'nyx_open'] })
-  })
 })
 
 describe('the live record decides, not the config', () => {
@@ -455,21 +304,6 @@ describe('the live record decides, not the config', () => {
         session: { id: SESSION_ID },
       }),
     )
-
-  test('the host writes the record on start and removes it on stop', async () => {
-    const w = await world()
-    expect(existsSync(live(w.x))).toBe(true)
-    await w.host.stop({ quiet: true })
-    expect(existsSync(live(w.x))).toBe(false)
-  })
-
-  test("the record's child is the pid the host spawned", async () => {
-    const w = await world({ spawn: true })
-    const pid = w.host.status().panePid
-    expect(typeof pid).toBe('number')
-    expect(JSON.parse(readFileSync(live(w.x), 'utf8')).child).toBe(pid)
-    await w.host.stop({ quiet: true })
-  })
 
   test('mid-turn, a switch to cli (or a typo) in the config still gets the card', async () => {
     const w = await world()

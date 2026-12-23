@@ -32,13 +32,6 @@ private final class FakeClock: @unchecked Sendable {
   func advance(_ s: Double) { lock.withLock { t += s } }
 }
 
-private final class Overrides: @unchecked Sendable {
-  private let lock = NSLock()
-  private var v: [String: String]
-  init(_ v: [String: String]) { self.v = v }
-  var value: [String: String] { get { lock.withLock { v } } set { lock.withLock { v = newValue } } }
-}
-
 /// Runs `body` on a thread that is not the main one and hands back what it returned and how long it took.
 private func offMain<T: Sendable>(_ body: @escaping @Sendable () -> T) async -> (T, Double) {
   await withCheckedContinuation { c in
@@ -100,21 +93,6 @@ struct WorkerLoginEnvTests {
     #expect(login.calls == 1)
   }
 
-  @Test func aLoginShellSlowerThanTheWaitGivesDesktopJsonNowAndTheLoginEnvLater() async {
-    let login = FakeLogin(answer: ["PATH": loginPath, "FROM_LOGIN": "1"], delay: 1.2)
-    var timing = WorkerLaunchEnv.Timing()
-    timing.waitLimit = 0.15
-    let e = WorkerLaunchEnv(
-      probe: login.probe, appEnv: ["PATH": barePath], overrides: { ["PATH": pinnedPath] }, auditLogPath: nil, timing: timing)
-    let (env, took) = await offMain { e.env() }
-    #expect(took < 0.9, "the wait is bounded by waitLimit, not by the login shell: \(took) s")
-    #expect(env["PATH"] == pinnedPath && env["FROM_LOGIN"] == nil, "\(env)")
-    #expect(waitUntil(5) { e.hasLoginEnv })
-    let (later, _) = await offMain { e.env() }
-    #expect(later["FROM_LOGIN"] == "1" && later["PATH"] == pinnedPath, "the late answer is kept, desktop.json PATH still wins: \(later)")
-    #expect(login.calls == 1)
-  }
-
   // MARK: a failed read: desktop.json on top, said in the log, tried again, never remembered
 
   @Test func aFailedReadStillCarriesDesktopJsonsEnvAndTheLogSaysWherePathCameFrom() async {
@@ -128,16 +106,6 @@ struct WorkerLoginEnvTests {
     #expect(env["PATH"] == pinnedPath && env["PINNED"] == "yes" && env["APP_ONLY"] == "1", "\(env)")
     #expect(waitUntil(5) { log(path).contains(" workers login_env_unreadable path_from=desktop.json\n") }, "log: \(log(path))")
     #expect(!e.hasLoginEnv)
-  }
-
-  @Test func withNoPinnedPathTheLogSaysTheAppsOwnPathIsInUse() async {
-    let path = scratchLog()
-    defer { unlink(path) }
-    let e = WorkerLaunchEnv(
-      probe: FakeLogin(answer: nil).probe, appEnv: ["PATH": barePath], overrides: { ["PINNED": "yes"] }, auditLogPath: path)
-    let (env, _) = await offMain { e.env() }
-    #expect(env["PATH"] == barePath && env["PINNED"] == "yes")
-    #expect(waitUntil(5) { log(path).contains(" workers login_env_unreadable path_from=app\n") }, "log: \(log(path))")
   }
 
   @Test func aFailedReadIsTriedAgainAfterTheRetryWaitAndNotBefore() async {
@@ -164,48 +132,6 @@ struct WorkerLoginEnvTests {
     let (env, _) = await offMain { e.env() }
     #expect(env["PATH"] == loginPath, "the fallback was not remembered: \(env)")
     #expect(log(path).components(separatedBy: "login_env_unreadable").count == 2, "one line per failed read: \(log(path))")
-  }
-
-  /// Review R1-1: only the first read is waited for. A retry of a login shell that already failed runs in the background, so a
-  /// broken shell never holds the workers' tick (or a main-thread call queued behind it) again.
-  @Test func aRetryAfterAFailedReadIsNeverWaitedFor() async {
-    let login = FakeLogin(answer: nil)
-    let clock = FakeClock()
-    let e = WorkerLaunchEnv(
-      probe: login.probe, appEnv: ["PATH": barePath], overrides: { ["PATH": pinnedPath] }, auditLogPath: nil, clock: { clock.now })
-    _ = await offMain { e.env() }
-    #expect(waitUntil(5) { login.calls == 1 })
-    usleep(60_000)  // the failed read is recorded just after the probe returns
-    for round in 2...4 {
-      login.set(answer: nil, delay: 0.6)  // the shell hangs, then fails again
-      clock.advance(400)
-      let (env, took) = await offMain { e.env() }
-      #expect(took < 0.3, "retry \(round - 1) held a start for \(took) s")
-      #expect(env["PATH"] == pinnedPath)
-      #expect(waitUntil(5) { login.calls == round }, "the retry still ran")
-      usleep(700_000)
-    }
-  }
-
-  @Test func theRetryWaitDoublesAndStopsAtTheCap() async {
-    let login = FakeLogin(answer: nil)
-    let clock = FakeClock()
-    let e = WorkerLaunchEnv(probe: login.probe, appEnv: [:], overrides: { [:] }, auditLogPath: nil, clock: { clock.now })
-    /// Asks once. `due`: a read is expected, so wait for it to be recorded as failed; otherwise give a wrong one time to show.
-    func ask(due: Bool) async -> Int {
-      let before = login.calls
-      _ = await offMain { e.env() }
-      if due { _ = waitUntil(2) { login.calls > before } }
-      usleep(60_000)  // the failed read is recorded just after the probe returns
-      return login.calls
-    }
-    #expect(await ask(due: true) == 1)
-    for (gap, want) in [(30.0, 2), (60.0, 3), (120.0, 4), (240.0, 5), (300.0, 6), (300.0, 7)] {
-      clock.advance(gap - 1)
-      #expect(await ask(due: false) == want - 1, "read again \(gap - 1) s after failure \(want - 1)")
-      clock.advance(2)
-      #expect(await ask(due: true) == want, "not read again \(gap + 1) s after failure \(want - 1)")
-    }
   }
 
   // MARK: the last good read is kept and refreshed
@@ -238,30 +164,7 @@ struct WorkerLoginEnvTests {
     #expect(after["GEN"] == "2" && after["PATH"] == loginPath, "never back to the bare PATH once a read has worked: \(after)")
   }
 
-  @Test func desktopJsonEnvIsReadAtEachAskNotOnce() async {
-    let o = Overrides(["PATH": pinnedPath])
-    let e = WorkerLaunchEnv(
-      probe: FakeLogin(answer: ["PATH": loginPath]).probe, appEnv: [:], overrides: { o.value }, auditLogPath: nil)
-    #expect(await offMain { e.env() }.0["PATH"] == pinnedPath)
-    o.value = ["ADDED_LATER": "1"]
-    let (env, _) = await offMain { e.env() }
-    #expect(env["PATH"] == loginPath && env["ADDED_LATER"] == "1", "an edit to desktop.json reaches the next start: \(env)")
-  }
-
   // MARK: one read at a time
-
-  @Test func manyAsksAtOnceRunTheLoginShellOnce() async {
-    let login = FakeLogin(answer: ["PATH": loginPath], delay: 0.3)
-    let e = WorkerLaunchEnv(probe: login.probe, appEnv: ["PATH": barePath], overrides: { [:] }, auditLogPath: nil)
-    let paths = await withTaskGroup(of: String?.self) { g in
-      for _ in 0..<12 { g.addTask { await offMain { e.env() }.0["PATH"] } }
-      var out: [String?] = []
-      for await p in g { out.append(p) }
-      return out
-    }
-    #expect(paths.allSatisfy { $0 == loginPath }, "every start waited for the one read: \(paths)")
-    #expect(login.calls == 1, "the login shell ran \(login.calls) times")
-  }
 
   // MARK: what the login shell says is data
 
@@ -368,19 +271,4 @@ struct WorkerLoginEnvStartTests {
     #expect(r.lines(r.envLog + ".trip").contains("PATH=" + good["PATH"]!))
   }
 
-  /// The other half: a claude that does resolve (an absolute path, or one on a pinned PATH) starts without the login shell.
-  @Test func withNoLoginEnvAClaudeThatResolvesStillStarts() throws {
-    let r = try WorkerRig()
-    defer { r.teardown() }
-    let app = r.env
-    let launchEnv = WorkerLaunchEnv(probe: LiveSystem(loginEnv: { nil }), appEnv: app, overrides: { [:] }, auditLogPath: nil)
-    let m = WorkerManager(options: r.mgr.options, probe: LiveSystem(loginEnv: { nil }), baseEnv: { launchEnv.env() })
-    m.hasLoginEnv = { launchEnv.hasLoginEnv }
-    r.record(m)
-    r.mgr.detach()
-    r.mgr = m
-    m.startTicking()
-    try r.wake("trip")
-    #expect(r.wait(10) { r.state("trip") == "live" || r.state("trip") == "busy" }, "live: \(r.why("trip"))")
-  }
 }

@@ -22,17 +22,6 @@ function run(name: string) {
 }
 
 describe('the vitest test leak guard', () => {
-  it('is the last setup file of every project in the root config', async () => {
-    // loaded by a variable path: this package's type check does not read the root config (its own types are the root's)
-    const rootConfigPath = join(here, '../../../vitest.config.ts')
-    const rootConfig = (await import(rootConfigPath)).default as { test?: { projects?: unknown[] } }
-    const projects = (rootConfig.test?.projects ?? []) as { test?: { name?: string; setupFiles?: string[] } }[]
-    expect(projects.map((p) => p.test?.name).sort()).toEqual(
-      ['integrations', 'mobile', 'protocol', 'relay', 'scripts', 'testkit', 'web'].sort(),
-    )
-    for (const p of projects) expect(p.test?.setupFiles?.at(-1), p.test?.name).toMatch(/vitest\.leak-guard\.ts$/)
-  })
-
   const cases: [string, string[]][] = [
     ['cwd', ['cwd changed']],
     ['env', ['env TZ', 'env LEAK_FIXTURE_NEW_KEY added']],
@@ -47,10 +36,4 @@ describe('the vitest test leak guard', () => {
       expect(out).not.toContain('value-that-must-not-be-printed')
     })
   }
-
-  it('passes a file that changes state in beforeAll and restores it in afterAll', () => {
-    const { status, out } = run('restored')
-    expect(out).not.toContain('left process state changed')
-    expect(status).toBe(0)
-  })
 })

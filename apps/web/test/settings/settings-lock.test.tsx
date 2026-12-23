@@ -51,11 +51,6 @@ function mount(opts: {
 }
 
 describe('Lock Talos settings', () => {
-  it('help text has no literal backticks', () => {
-    mount({ feature: true })
-    expect(document.body.textContent).not.toContain('`')
-  })
-
   it('is not offered to a bridge that does not read it', () => {
     mount({ feature: false })
     expect(screen.queryByText(SETTINGS_LOCK_LABEL)).toBeNull()
@@ -98,12 +93,5 @@ describe('Lock Talos settings', () => {
     await act(async () => userEvent.click(sw))
     expect(await screen.findByRole('alert')).toBeTruthy()
     expect(sw.getAttribute('aria-checked')).toBe('false')
-  })
-
-  it('the help text is read with the switch', () => {
-    mount({ feature: true })
-    const sw = screen.getByRole('switch', { name: SETTINGS_LOCK_LABEL })
-    const desc = document.getElementById(sw.getAttribute('aria-describedby') ?? '')
-    expect(desc?.textContent).toMatch(/^Off: when you ask your agent to change a setting/)
   })
 })

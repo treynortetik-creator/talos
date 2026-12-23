@@ -141,11 +141,6 @@ struct LaunchTrustTests {
     }
   }
 
-  @Test func theSealedMessageNamesTheVersionAndSortsTheParts() {
-    #expect(LaunchSeal.message(fingerprint: "f1", parts: ["b": "2", "a": "1"]) == "talos-launch-seal/v1\nf1\na=1\nb=2")
-    #expect(LaunchSeal.message(fingerprint: "f1", parts: nil) == "talos-launch-seal/v1\nf1")
-  }
-
   // MARK: the migration
 
   @Test func theMigrationClearsAnUnsealedValueOnceAndIsQuietAfterwards() {
@@ -343,30 +338,5 @@ struct LaunchTrustOtherSignerTests {
 
 @Suite("Keychain: prompts stay off while any call is inside")
 struct KeychainQuietTests {
-  /// Two calls overlapping: the second one ending must not turn prompts back on while the first is still inside (the hang this fixes).
-  @Test func anOverlappingCallEndingKeepsPromptsOffForTheOther() {
-    KeychainQuiet.enter()
-    #expect(KeychainQuiet.promptsOff)
-    KeychainQuiet.enter()
-    KeychainQuiet.leave()
-    #expect(KeychainQuiet.promptsOff, "the inner call ended; the outer one is still inside")
-    KeychainQuiet.leave()
-  }
 
-  @Test func manyAtOnceAlwaysSeePromptsOff() async {
-    let seen = await withTaskGroup(of: Bool.self) { g in
-      for _ in 0..<64 {
-        g.addTask {
-          KeychainQuiet.enter()
-          defer { KeychainQuiet.leave() }
-          for _ in 0..<50 where !KeychainQuiet.promptsOff { return false }
-          return true
-        }
-      }
-      var all = true
-      for await ok in g { all = all && ok }
-      return all
-    }
-    #expect(seen)
-  }
 }

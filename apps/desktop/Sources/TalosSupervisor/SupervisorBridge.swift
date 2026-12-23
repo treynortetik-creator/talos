@@ -40,6 +40,15 @@ extension Supervisor {
     return status
   }
 
+  /// This start's bridge status when another copy of Talos took its connection, else nil. That status is written again only when
+  /// its reason changes, so its age says nothing; its process must still be Main's.
+  func takenOverBridgeStatus(_ l: Launch) -> BridgeStatus? {
+    guard let data = probe.readFile(talosAppHome + "/status.json"), let status = BridgeStatus.decode(data), status.mode == .superseded,
+      status.updatedAt.timeIntervalSince1970 * 1000 >= l.startedWallMs, probe.snapshot(status.pid)?.pgid == l.childPid
+    else { return nil }
+    return status
+  }
+
   /// Main only, and only when the app asks (`Options.checksBridge`): a live bridge is seen once and ends the check (the Bridge line and the
   /// recovery watch it from there); none within `bridgeWait` of the warning being answered is a Needs-you line, with the reason from Claude
   /// Code's MCP log when it can be read. Main is not stopped for it: the owner decides.

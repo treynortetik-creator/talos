@@ -24,7 +24,6 @@ import {
   lstatSync,
   mkdirSync,
   readdirSync,
-  readFileSync,
   realpathSync,
   renameSync,
   unlinkSync,
@@ -41,6 +40,7 @@ import {
   workerMcpConfigPath,
 } from '@talos-app/protocol'
 import { claudeConfigFile } from '../claude-dir.ts'
+import { regularText } from '../fsutil.ts'
 import { inWritable } from '../guards/os-sandbox-folder.ts'
 import { canonicalJson, type HardenCtx, hardenMcpEntry } from '../guards/os-sandbox-mcp-harden.ts'
 import { toSdkMcpServers } from '../mcp-added/sdk-shape.ts'
@@ -58,7 +58,7 @@ const isObject = (v: unknown): v is Json => v !== null && typeof v === 'object' 
 
 function object(path: string): Json | null {
   try {
-    const v = JSON.parse(readFileSync(path, 'utf8')) as unknown
+    const v = JSON.parse(regularText(path) ?? '') as unknown
     return isObject(v) ? v : null
   } catch {
     return null
@@ -367,7 +367,7 @@ export function installedPlugins(claudeDir: string, also: readonly string[] = []
 function jsonFile(path: string): Json | undefined | null {
   let text: string
   try {
-    text = readFileSync(path, 'utf8')
+    text = regularText(path) ?? ''
   } catch (e) {
     return (e as NodeJS.ErrnoException).code === 'ENOENT' ? undefined : null
   }

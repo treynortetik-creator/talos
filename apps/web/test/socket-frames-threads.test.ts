@@ -54,3 +54,65 @@ describe('threads frames', () => {
     expect(s.presence).toMatchObject({ bridge_online: true, queue_depth: 4, features: ['schedules/1'] })
   })
 })
+
+describe('a replayed config.sync', () => {
+  const config = () => {
+    const c = rig.client.store.getState().config
+    if (!c) throw new Error('no config')
+    return c
+  }
+  const ids = () => rig.client.store.getState().threads.map((t) => t.id)
+  const sync = (seq: number, rev: number, extra: string[], over: object = {}) => {
+    const cfg = {
+      ...config(),
+      rev,
+      threads: [
+        ...config().threads.filter((t) => !extra.includes(t.id)),
+        ...extra.map((id) => thread(id, 1000) as never),
+      ],
+    }
+    return mkFrame('config.sync', { rev, config: cfg, ...STAMP(seq), ...over })
+  }
+  const page = (to_seq: number, frames: unknown[], more = false) =>
+    rig.relay.sendToApps(mkFrame('catchup.batch', { from_seq: 1, to_seq, frames, more } as never))
+  const seq = (n: number) => waitFor(() => rig.client.store.getState().lastSeq === n, 2000, `seq ${n}`)
+
+  it('never replaces the config of `ready`, not even with a higher rev: a restored Mac counts from a lower one', async () => {
+    const ready = config()
+    const seen = new Set<number | undefined>()
+    const off = rig.client.store.subscribe((s) => seen.add(s.config?.rev))
+    page(1, [sync(1, ready.rev + 9, ['old'])], true)
+    page(2, [sync(2, ready.rev, [])])
+    await seq(2)
+    off()
+    expect([...seen]).toEqual([ready.rev])
+    expect(ids()).toEqual(ready.threads.map((t) => t.id))
+  })
+
+  it('does not take away a thread a live sync brought, and a live sync with a lower rev still counts', async () => {
+    const base = config()
+    rig.relay.sendToApps(sync(5, base.rev + 5, ['trip']))
+    await waitFor(() => ids().includes('trip'), 2000, 'trip')
+    page(3, [mkFrame('config.sync', { rev: base.rev, config: base, ...STAMP(3) })])
+    page(6, [])
+    await seq(6)
+    expect(ids()).toContain('trip')
+    expect(config().rev).toBe(base.rev + 5)
+    rig.relay.sendToApps(mkFrame('config.sync', { rev: base.rev, config: base, ...STAMP(7) }))
+    await seq(7)
+    expect(ids()).not.toContain('trip')
+    expect(config().rev).toBe(base.rev)
+  })
+
+  it('a thread made and removed while away does not come back; one made after the last sync stays', async () => {
+    const base = config()
+    page(3, [
+      mkFrame('thread.upsert', { thread: thread('gone', 1001), ...STAMP(1) }),
+      mkFrame('config.sync', { rev: base.rev, config: base, ...STAMP(2) }),
+      mkFrame('thread.upsert', { thread: thread('new', 1002), ...STAMP(3) }),
+    ])
+    await seq(3)
+    expect(ids()).not.toContain('gone')
+    expect(ids()).toContain('new')
+  })
+})

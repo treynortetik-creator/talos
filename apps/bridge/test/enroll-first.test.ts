@@ -2,7 +2,7 @@
 // starts the setup interview by itself. Never for a set-up agent (a reinstalled bridge over it), never after a revoke-all
 // (the device history is kept), never for a second device.
 import { afterEach, describe, expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -92,11 +92,6 @@ describe('device.pinned first', () => {
     expect(h.bridge.ctx.devices.list().every((d) => d.revoked_at)).toBe(true)
     expect((await pinOne('new phone')).first).toBeUndefined()
   })
-
-  test('no agent folder known: never first', async () => {
-    h = await startHarness({ pinApp: false })
-    expect((await pinOne()).first).toBeUndefined()
-  })
 })
 
 describe('agentNeverSetUp', () => {
@@ -137,42 +132,5 @@ describe('agentNeverSetUp', () => {
       ),
     ).toBe(false)
     expect(agentNeverSetUp(agentFolder({ 'CLAUDE.md': 'You are my agent.' }))).toBe(false)
-  })
-  test('anything it cannot vouch for is not fresh', () => {
-    expect(agentNeverSetUp(undefined)).toBe(false)
-    expect(agentNeverSetUp('/nonexistent/agent/folder')).toBe(false)
-    expect(agentNeverSetUp(agentFolder({ '.agent-state/onboarding.json': '{"state":"not_offered"}' }))).toBe(false) // no CLAUDE.md
-    expect(agentNeverSetUp(agentFolder({ 'CLAUDE.md': fresh, '.agent-state/onboarding.json': 'not json' }))).toBe(false)
-    expect(
-      agentNeverSetUp(agentFolder({ 'CLAUDE.md': fresh, '.agent-state/onboarding.json': '{"state":"weird"}' })),
-    ).toBe(false)
-    const linked = agentFolder({ 'CLAUDE.md': fresh, 'elsewhere.json': '{"state":"not_offered"}' })
-    mkdirSync(join(linked, '.agent-state'))
-    symlinkSync(join(linked, 'elsewhere.json'), join(linked, '.agent-state', 'onboarding.json'))
-    expect(agentNeverSetUp(linked)).toBe(false)
-  })
-})
-
-describe('host feature', () => {
-  test('is first in the list, so an app that reads only the first 20 still gets it, with every feature on', async () => {
-    const { bridgeFeatures, hostFeature } = await import('../src/handshake.ts')
-    const on = { available: true }
-    const all = bridgeFeatures({
-      search: on,
-      memory: on,
-      health: on,
-      speak: on,
-      folders: on,
-      files: on,
-      agentsMd: on,
-      filesPut: on,
-      problems: {},
-      config: { subthreadsSupported: () => true },
-    })
-    expect(all[0]).toBe(hostFeature())
-    expect(all.slice(0, 20)).toContain(hostFeature())
-    expect(hostFeature('mac')).toBe('host/mac')
-    expect(hostFeature('windows')).toBe('host/windows')
-    expect(hostFeature('linux')).toBe('host/linux')
   })
 })

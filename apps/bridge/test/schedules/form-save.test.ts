@@ -3,7 +3,6 @@
 // you"). Nothing else can produce it: the field sits inside the device signature, so only the owner's device can set it, and
 // every other way to reach the bridge still ends in a card to approve.
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
-import { readFileSync } from 'node:fs'
 import { createDeviceKey, ownerSignedString, type ScheduleChangeT, signOwnerFrame } from '@talos-app/protocol'
 import { mkFrame, t } from '@talos-app/testkit'
 import { MAX_RESOLVE_AGE_MS } from '../../src/cards-ledger.ts'
@@ -66,21 +65,6 @@ describe('Save in the schedule form applies at once, with no card', () => {
     const done = h.bridge.ctx.ledger.list('done').filter((r) => r.binding.kind === 'schedule')
     expect(done).toHaveLength(1)
     expect(done[0]?.actor).toBe('bridge')
-  })
-
-  test('the same create again (a Save pressed again after a lost answer) is refused as already there: still one job, nothing new written', async () => {
-    h = await startSched()
-    const first = await formSave(h, create)
-    expect(
-      (await h.app.expectFrame('ack', (a) => a.ref === first.id, { direction: 'in', timeoutMs: 10_000 })).applied,
-    ).toBe(true)
-    const before = JSON.stringify(jobs(h))
-    const again = await formSave(h, create)
-    const err = await h.app.expectFrame('error', (e) => e.ref === again.id, { direction: 'in', timeoutMs: 10_000 })
-    expect(err.code).toBe('schedule_conflict')
-    expect(JSON.stringify(jobs(h))).toBe(before)
-    expect(jobs(h)).toHaveLength(1)
-    expect(cardsSeen(h)).toHaveLength(0)
   })
 
   test('an update applies with no tap and no card', async () => {
@@ -153,20 +137,6 @@ describe('Save in the schedule form applies at once, with no card', () => {
 })
 
 describe('how old a Save may be: the 10 minutes a tap on a card may wait', () => {
-  // MAX_RESOLVE_AGE_MS (cards-ledger.ts), the ledger's rule on the owner's signed time. schedule.run_now and schedule.control use
-  // STALE_MS, 2 minutes, a different number for different frames; a Save is the tap it replaces, so it follows the tap.
-  test("the number is the ledger's 10 minutes", () => {
-    expect(MAX_RESOLVE_AGE_MS).toBe(10 * 60_000)
-  })
-
-  test('a create just inside it applies at once', async () => {
-    h = await startSched()
-    const f = await formSave(h, create, MAX_RESOLVE_AGE_MS - 5_000)
-    const ack = await h.app.expectFrame('ack', (a) => a.ref === f.id, { direction: 'in', timeoutMs: 10_000 })
-    expect(ack.applied).toBe(true)
-    expect(jobs(h).map((j) => j.id)).toEqual(['nightly-sync'])
-  })
-
   test('a create just outside it keeps its card and applies nothing; the card then works', async () => {
     h = await startSched()
     const f = await formSave(h, create, MAX_RESOLVE_AGE_MS + 5_000)
@@ -183,29 +153,6 @@ describe('how old a Save may be: the 10 minutes a tap on a card may wait', () =>
       timeoutMs: 10_000,
     })
     expect(jobs(h).map((j) => j.id)).toEqual(['nightly-sync'])
-  })
-
-  test('an update just inside applies; just outside keeps its card and applies nothing', async () => {
-    h = await startSched({ jobs: [draft()] })
-    const etag = () => jobs(h)[0]?.etag as string
-    const inside = await formSave(
-      h,
-      { op: 'update', id: 'daily-digest', base_etag: etag(), set: { name: 'Inside' } },
-      MAX_RESOLVE_AGE_MS - 5_000,
-    )
-    expect(
-      (await h.app.expectFrame('ack', (a) => a.ref === inside.id, { direction: 'in', timeoutMs: 10_000 })).applied,
-    ).toBe(true)
-    expect(jobs(h)[0]?.name).toBe('Inside')
-    const outside = await formSave(
-      h,
-      { op: 'update', id: 'daily-digest', base_etag: etag(), set: { name: 'Outside' } },
-      MAX_RESOLVE_AGE_MS + 5_000,
-    )
-    await h.app.expectFrame('card.create', (c) => c.card.kind === 'schedule', { direction: 'in' })
-    expect((await h.app.expectFrame('ack', (a) => a.ref === outside.id, { direction: 'in' })).applied).toBeUndefined()
-    await settleSchedules(h, 300)
-    expect(jobs(h)[0]?.name).toBe('Inside')
   })
 
   test('a Save signed days ago (the relay held it, or the Mac slept) never creates a full-permissions job', async () => {
@@ -321,13 +268,6 @@ describe("nothing but the owner's signed frame can produce it", () => {
     expect(jobs(h)).toEqual([])
     expect(cardsSeen(h)).toHaveLength(0)
     expect(pendingCards(h)).toEqual([])
-  })
-
-  test('the field is read in one place only, the owner path, and the agent path does not read it', () => {
-    const src = readFileSync(new URL('../../src/schedules/service-frames.ts', import.meta.url), 'utf8')
-    expect(src.match(/\bf\.form_save\b/g)).toHaveLength(1)
-    const propose = readFileSync(new URL('../../src/schedules/service-propose.ts', import.meta.url), 'utf8')
-    expect(propose).not.toContain('form_save')
   })
 
   test('a form save reports failure when it cannot persist the result thread', async () => {

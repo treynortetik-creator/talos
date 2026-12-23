@@ -1,6 +1,6 @@
 // Health issue codes: severity, text and fix (S7.2), one place so the adapter stays under the size budget.
 // A fix may hold `{doctor}`: issueFor writes in the command that runs `chronos doctor` (doctor-command.ts).
-import type { HealthIssueT } from '@talos-app/protocol'
+import type { HealthIssueT, SchedulerHealthT } from '@talos-app/protocol'
 import { say } from '../owner-words.ts'
 
 const TCC_FIX = say({
@@ -105,3 +105,12 @@ export const ISSUES: Record<string, [HealthIssueT['severity'], string, string | 
   missed_recently: ['info', 'Jobs were missed in the last day.', "Missed jobs don't re-run on their own. Use Run now."],
   truncated: ['warn', 'Only the first 200 jobs are shown.', null],
 }
+
+/** Codes that Chronos reports once per job; the snapshot shows one issue for them all, worded with the jobs' names. */
+export const NAMES_JOBS: ReadonlySet<string> = new Set(['held_jobs', 'missed_recently', 'legacy_both_runner'])
+
+/** The health as `schedule.status` may carry it: ids and hashes only (S2.2), so no job names. The snapshot keeps the full text. */
+export const withoutJobNames = (h: SchedulerHealthT): SchedulerHealthT => ({
+  ...h,
+  issues: h.issues.map((i) => (NAMES_JOBS.has(i.code) ? { ...i, text: ISSUES[i.code]?.[1] ?? i.code } : i)),
+})

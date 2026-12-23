@@ -39,6 +39,9 @@ async function rig(o: { actor?: boolean } = {}) {
   const x = { held: null as unknown, ahead: 0, active: true, status: { phase: 'running' } as Partial<MainStatus> }
   const stoppedFlag = join(home, 'supervisor-stopped')
   const actor = restartActorWiring({
+    holdsLock: () => true,
+    firstStartRuns: () => false,
+    startRuns: () => false,
     home,
     userHome: '/home/alex',
     audit: () => {},
@@ -63,6 +66,7 @@ async function rig(o: { actor?: boolean } = {}) {
     pinnedKey: (id) => new DeviceStore(devices).pinnedKey(id),
     closeBridge: async () => {},
     reviveBridge: async () => {},
+    appTakesMain: async () => false,
   })
   await Bun.sleep(5) // a request stamped before the actor's own start is not acted on, and the two clocks round apart
   const deps: PhoneRestartDeps = {

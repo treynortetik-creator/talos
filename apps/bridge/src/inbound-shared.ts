@@ -11,6 +11,10 @@ export type Item = {
   frame: Frame
   receivedAt: number
   owner?: OwnerCheck
+  /** The verified owner message this frame carries (a `message`, or a notification Reply), set when its hand-over begins. */
+  message?: Of<'message'>
+  /** It waited behind an earlier failed message, and the owner has acted on its session since: handed over now (Inbound.releaseHeld). */
+  release?: boolean
   /** An undo.request taken off its lane to be refused; `requeued`: the handler found nothing to refuse and gave it back. */
   refuseOnly?: boolean
   requeued?: boolean

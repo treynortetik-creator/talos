@@ -81,11 +81,11 @@ describe('thread.trace.request through the real relay', () => {
 describe('the hub passes on every signed read the protocol lists (V2_READ_OWNER_FRAME_TYPES)', () => {
   it('each one is a case in the app-frame switch that reaches the ephemeral router', () => {
     const src = readFileSync(join(__dirname, '../../src/core/hub-app-frames.ts'), 'utf8')
-    const block =
-      /((?:\s*(?:\/\/[^\n]*)?\s*case '[^']+':)+)\s*if \(!this\.ownerDeviceOk\(a, frame\.device_id, frame\.id\)\) return\s*return this\.ephemeral\.onRequest/.exec(
-        src,
-      )?.[1] ?? ''
-    const routed = new Set([...block.matchAll(/case '([^']+)':/g)].map((m) => m[1]))
+    // every run of cases that checks the device and then goes to the router; between the two only "this app is too old for it" may stand
+    const blocks = src.matchAll(
+      /((?:\s*(?:\/\/[^\n]*)?\s*case '[^']+':)+)\s*if \(!this\.ownerDeviceOk\(a, frame\.device_id, frame\.id\)\) return\s*(?:if \(!a\.\w+\)\s*return this\.appError\([^\n]*\)\s*)?return this\.ephemeral\.onRequest/g,
+    )
+    const routed = new Set([...blocks].flatMap((b) => [...(b[1] ?? '').matchAll(/case '([^']+)':/g)].map((m) => m[1])))
     for (const t of V2_READ_OWNER_FRAME_TYPES) expect(routed.has(t), `${t} has no case in hub-app-frames.ts`).toBe(true)
   })
 })

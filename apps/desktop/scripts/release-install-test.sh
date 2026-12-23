@@ -105,6 +105,14 @@ build "$BS/none" TALOS_SIGN_ID=- -- >/dev/null; rc=$?
 [ "$rc" = 3 ] && grep -q '^swift build' "$T/swift.log" && ok "control: TALOS_SIGN_ID=- (ad hoc on purpose) goes on to the build" || bad "control: TALOS_SIGN_ID=- did not reach the build (exit $rc)"
 build "$BS/one" --  >/dev/null; rc=$?
 [ "$rc" = 3 ] && grep -q '^swift build' "$T/swift.log" && ok "control: the local identity, when present, goes on to the build" || bad "control: the local identity did not reach the build (exit $rc)"
+for id in Typo 9999999999999999999999999999999999999999 identity; do   # absent, absent, and a part of two names
+  OUT="$(build "$BS/one" TALOS_SIGN_ID="$id" --)"; rc=$?
+  [ "$rc" = 65 ] && [ ! -s "$T/swift.log" ] && ok "TALOS_SIGN_ID=$id: refused before building" || bad "TALOS_SIGN_ID=$id: exit $rc: $OUT"
+done
+for id in talos-test-identity talos-test 0000000000000000000000000000000000000000; do
+  build "$BS/one" TALOS_SIGN_ID="$id" -- >/dev/null; rc=$?
+  [ "$rc" = 3 ] && grep -q '^swift build' "$T/swift.log" && ok "TALOS_SIGN_ID=$id, which is there, goes on to the build" || bad "TALOS_SIGN_ID=$id did not reach the build (exit $rc)"
+done
 build "$BS/none" TALOS_SIGN_ID=- -- --universal >/dev/null
 grep -q -- '--arch arm64 --arch x86_64' "$T/swift.log" && ok "--universal builds arm64 and x86_64" || bad "--universal: $(cat "$T/swift.log")"
 

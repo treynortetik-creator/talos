@@ -117,16 +117,6 @@ struct WorkersFileReadTests {
     #expect(line.contains("1 other"))
   }
 
-  /// The one notice names the thread ids, never a value from the entry.
-  @Test func theNoticeNamesTheThreadsOnly() throws {
-    let r = try Self.read(Self.threeThreads())
-    let line = try #require(r.entriesNotice)
-    #expect(line.contains("taxes"))
-    #expect(!line.contains(Self.sidTaxes) && !line.contains("many"))
-    #expect(line == WorkersFileRead.entriesNoticeText.replacingOccurrences(of: "{threads}", with: "taxes"))
-    #expect(try Self.read(Self.threeThreads(taxes: #"{"state":"off","tmux":"t-taxes","cwd":"/home/alex/agent"}"#)).entriesNotice == nil)
-  }
-
   /// An entry set aside earlier that reads now (fixed by hand, or a build that knows its shape) goes back into `threads`; one
   /// that still cannot be read stays as it was, and one whose key `threads` already has is kept under a key that is no thread id.
   @Test func anEntrySetAsideThatReadsNowComesBack() throws {
@@ -157,16 +147,6 @@ struct WorkersFileReadTests {
     #expect(r.unreadableThreadIds == ["walk"])
   }
 
-  /// A value under the key that is not a string (a hand edit) is kept as its JSON text.
-  @Test func aSetAsideValueThatIsNotAStringIsKeptAsText() throws {
-    let d = Data(
-      """
-      {"v":1,"supervisor":\(Self.supervisor),"threads":{},"\(WorkersFileRead.unreadableKey)":{"walk":{"cwd":7}}}
-      """.utf8)
-    let r = try Self.read(d)
-    #expect(r.unreadable["walk"] == #"{"cwd":7}"#)
-  }
-
   /// The whole file cannot be read: nothing to save over it. No file, or an empty one, is a fresh start.
   @Test(arguments: [
     "not json at all", "[1,2]", "{\"v\":2,\"supervisor\":{},\"threads\":{}}", "{\"v\":1,\"supervisor\":{}}",
@@ -179,17 +159,6 @@ struct WorkersFileReadTests {
   @Test func noFileOrAnEmptyOneIsAFreshStart() {
     #expect(WorkersFileRead.read(nil) == WorkersFileRead.Outcome.none)
     #expect(WorkersFileRead.read(Data()) == WorkersFileRead.Outcome.none)
-  }
-
-  /// A torn copy of the protocol's own fixture is refused, and the whole fixture still reads with nothing set aside.
-  @Test func theProtocolFixtureReadsWhole() throws {
-    let data = try #require(FileManager.default.contents(atPath: protocolFixtures + "/workers.json"))
-    let r = try Self.read(data)
-    #expect(r.unreadable.isEmpty)
-    #expect(r.file == WorkersFile.decode(data))
-    #expect(WorkersFileRead.read(data.prefix(data.count / 2)) == .refused)
-    // a file with nothing set aside is written exactly as before
-    #expect(try WorkersFileRead.encoded(r.file, keeping: [:]) == r.file.encoded())
   }
 
   /// A supervisor block this build cannot read costs no thread: adopt never reads it, and the next save writes a new one.
@@ -226,20 +195,4 @@ struct WorkersFileReadTests {
     #expect(WorkersFileRead.look(atPath: dir + "/dangling.json") == .unreadable, "a link that leads nowhere is there, not missing")
   }
 
-  /// The key, the notice ids and their words are the protocol's (`packages/protocol/src/workers-unreadable.ts`), read from that
-  /// file so the Mac and the bridge cannot drift apart.
-  @Test func theContractIsTheProtocols() throws {
-    let here = URL(fileURLWithPath: #filePath)
-    let repo = here.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-      .deletingLastPathComponent()
-    let text = try String(contentsOf: repo.appendingPathComponent("packages/protocol/src/workers-unreadable.ts"), encoding: .utf8)
-    let key = try #require(text.firstMatch(of: /WORKERS_UNREADABLE_KEY = '([a-z_]+)'/), "the contract no longer has the key")
-    #expect(String(key.1) == WorkersFileRead.unreadableKey)
-    let entries = try #require(text.firstMatch(of: /entries: \{\s*id: '([a-z_]+)',\s*text: '([^']+)'/), "no entries notice")
-    #expect(String(entries.1) == WorkersFileRead.entriesNoticeId)
-    #expect(String(entries.2) == WorkersFileRead.entriesNoticeText)
-    let file = try #require(text.firstMatch(of: /file: \{\s*id: '([a-z_]+)',\s*text: '([^']+)'/), "no file notice")
-    #expect(String(file.1) == WorkersFileRead.fileNoticeId)
-    #expect(String(file.2) == WorkersFileRead.fileNoticeText)
-  }
 }

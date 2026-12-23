@@ -3,7 +3,7 @@
 // The bridge and the desktop app are scanned too (LAUNCHD-REACH-BRIDGE, #2077). Two shapes count as a call: launchctl next to its verb
 // (a shell line, `run('launchctl', ['kickstart'`, Swift's `["/bin/launchctl", "kickstart"`), and, in a file that names launchctl, a
 // runner given an argument list that starts with the verb (`ctl(['bootout', svc])`).
-// gate-reads: install.sh kit/* apps/chronos/* scripts/*.sh apps/bridge/src/* apps/desktop/Sources/*
+// gate-reads: install.sh kit/* apps/chronos/* scripts/install-*.sh apps/bridge/src/* apps/desktop/Sources/*
 import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
@@ -41,7 +41,7 @@ const callers = (f: string) => {
 }
 
 describe('which shipped files change launchd', () => {
-  it('Chronos’s installer, uninstaller and the nightly installer ask the guard first; the rest are named, each behind its runner', () => {
+  it('Chronos’s installer and uninstaller, the nightly installer and the kit’s uninstaller ask the guard first; the rest are named, each behind its runner', () => {
     expect(shipped.length).toBeGreaterThan(50)
     const found = shipped.filter((f) => callers(f).length > 0)
     // chronos_runlog.py's probe (a person's "try again") submits one, and asks pretend_home first: apps/chronos/tests/test_pretend_home.py
@@ -54,15 +54,34 @@ describe('which shipped files change launchd', () => {
     expect(rl.indexOf('C.pretend_home()')).toBeGreaterThan(0)
     expect(rl.indexOf('[launchctl, "submit"')).toBeGreaterThan(rl.indexOf('C.pretend_home()'))
 
-    // The owner's Restart scheduler: asks notOwnHome (the TS twin of launchd-guard.sh) before its first call, and reaches the real
-    // tools only past it.
+    // The owner's Restart scheduler, and the load after an update: each asks notOwnHome (the TS twin of launchd-guard.sh) before its first
+    // call, and reaches the real tools only past it. The bootstrap both share is a private helper, called from these two alone.
     const RESTART = 'apps/bridge/src/schedules/restart-tick.ts'
     const rt = text(RESTART)
-    const rtGuard = rt.indexOf('if (!o.run && notOwnHome(o.home)) return')
-    expect(rtGuard).toBeGreaterThan(0)
+    const body = (head: string) => {
+      const at = rt.indexOf(head)
+      expect(at, head).toBeGreaterThan(0)
+      return rt.slice(at, rt.indexOf('\n}\n', at))
+    }
+    const helper = body('\nasync function bootstrapTick(run: ToolRun,')
+    const asking = [body('export async function loadTick('), body('export async function restartTick(')]
+    const reaches = [...callers(RESTART), 'bootstrapTick(', 'runTool\n']
+    for (const fn of asking) {
+      const guard = fn.indexOf('if (!o.run && notOwnHome(o.home)) return')
+      expect(guard).toBeGreaterThan(0)
+      expect(fn.search(/\brun\(/)).toBeGreaterThan(guard)
+      for (const line of reaches) if (fn.includes(line)) expect(fn.indexOf(line), line).toBeGreaterThan(guard)
+    }
     expect(callers(RESTART).length).toBeGreaterThan(0)
-    for (const line of callers(RESTART)) expect(rt.indexOf(line), line).toBeGreaterThan(rtGuard)
-    expect(rt.indexOf('const run = o.run ?? o.realTools ?? runTool')).toBeGreaterThan(rtGuard)
+    for (const line of callers(RESTART))
+      expect(
+        [helper, ...asking].some((fn) => fn.includes(line)),
+        line,
+      ).toBe(true)
+    const uses = (t: string) => t.split('bootstrapTick(').length - 1
+    expect(uses(rt)).toBe(uses(helper) + uses(asking[0] ?? '') + uses(asking[1] ?? ''))
+    expect(helper).not.toContain('runTool')
+    expect(rt).not.toMatch(/export[^\n]*\bbootstrapTick\b/)
 
     // The app's helper restart: its one kickstart goes through the injected `run` (SuperviseAgentRunner's init).
     const HELPER = 'apps/desktop/Sources/TalosSupervisor/SuperviseAgentRunner.swift'
@@ -122,9 +141,23 @@ describe('which shipped files change launchd', () => {
       /^mac: `1\. Check the Mac is awake\. .* if it is loaded but stuck: \\`launchctl kickstart -k gui\/\$\(id -u\)\/io\.github\.chronos\.tick\\`\.`,$/,
     )
 
-    const named = [RUNLOG, DOCTOR, RESTART, HELPER, HEALTH, ...Object.keys(OWN)]
-    const GUARDED = ['apps/chronos/install.sh', 'apps/chronos/uninstall.sh', 'scripts/ci-nightly-install.sh']
+    // The bridge's doctor only reads launchd (print, print-disabled); its one match tells a person how to turn the timer on.
+    const TIMER_DOCTOR = 'apps/bridge/src/doctor-scheduler.ts'
+    expect(callers(TIMER_DOCTOR)).toHaveLength(1)
+    expect(callers(TIMER_DOCTOR)[0]).toMatch(
+      /^detail: `\$\{jobs\}, but the scheduler's timer is turned off in launchd, .* Turn it on with: launchctl enable /,
+    )
+
+    const named = [RUNLOG, DOCTOR, RESTART, HELPER, HEALTH, TIMER_DOCTOR, ...Object.keys(OWN)]
+    const GUARDED = [
+      'apps/chronos/install.sh',
+      'apps/chronos/uninstall.sh',
+      'kit/uninstall.sh',
+      'scripts/ci-nightly-install.sh',
+    ]
     expect(found.filter((f) => !named.includes(f)).sort()).toEqual(GUARDED)
+    // an agent folder has no apps/chronos beside its kit, so the kit carries the guard: the very same file
+    expect(text('kit/scripts/launchd-guard.sh')).toBe(text('apps/chronos/launchd-guard.sh'))
     for (const f of GUARDED) {
       const t = text(f)
       const guard = t.indexOf('chronos_launchd_refused')

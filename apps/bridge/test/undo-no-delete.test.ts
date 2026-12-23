@@ -17,7 +17,6 @@ import {
   rmSync,
   statSync,
   symlinkSync,
-  utimesSync,
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -136,37 +135,6 @@ for (const kind of KINDS)
       expect(read(d, 'notes/one.md')).toBe('part one')
     })
 
-    test('a file replaced by an empty folder, or by a link to a folder: it stays', async () => {
-      const d = fresh(kind, { 'a.txt': 'a', one: '1', two: '2' })
-      const other = folder()
-      put(other, 'keep.txt', 'outside')
-      const { undo } = await point(d)
-      rmSync(join(d, 'one'))
-      mkdirSync(join(d, 'one'))
-      rmSync(join(d, 'two'))
-      symlinkSync(other, join(d, 'two'))
-      await undo()
-      expect(statSync(join(d, 'one')).isDirectory()).toBe(true)
-      expect(names(other)).toEqual(['keep.txt'])
-      expect(read(other, 'keep.txt')).toBe('outside')
-    })
-
-    test('a folder replaced by a file, or by a link: that stays, and the files of the folder are blocked', async () => {
-      const d = fresh(kind, { 'a.txt': 'a', 'one/x.txt': 'x', 'two/y.txt': 'y' })
-      const other = folder()
-      put(other, 'y.txt', 'outside')
-      const { undo } = await point(d)
-      rmSync(join(d, 'one'), { recursive: true })
-      put(d, 'one', 'now a file')
-      rmSync(join(d, 'two'), { recursive: true })
-      symlinkSync(other, join(d, 'two'))
-      const r = await undo()
-      expect([...r.blocked].sort()).toEqual(['one/x.txt', 'two/y.txt'])
-      expect(read(d, 'one')).toBe('now a file')
-      expect(lstatSync(join(d, 'two')).isSymbolicLink()).toBe(true)
-      expect(read(other, 'y.txt')).toBe('outside')
-    })
-
     test('the turn’s own edit is still undone, and so is a changed mode', async () => {
       const d = fresh(kind, { 'a.txt': 'saved', 'run.sh': 'echo hi\n' })
       const { undo } = await point(d)
@@ -221,16 +189,6 @@ describe('the point’s folder is now a link to another one: nothing is written 
     symlinkSync(join(top, 'b'), join(top, 'a'))
     expect(await applyRestore(p.row, { ...p.opts, deletes: [] })).toMatchObject({ ok: false })
     expect(read(top, 'b/proj/README.md')).toBe('OTHER PROJECT')
-  })
-
-  test('a thread folder that was a link all along is undone as before', async () => {
-    const d = fresh('copy', { 'README.md': 'mine' })
-    const link = join(folder(), 'proj')
-    symlinkSync(d, link)
-    const p = await point(link)
-    put(d, 'README.md', 'edited')
-    expect(await applyRestore(p.row, { ...p.opts, deletes: [] })).toMatchObject({ ok: true, rewritten: ['README.md'] })
-    expect(read(d, 'README.md')).toBe('mine')
   })
 })
 

@@ -3,6 +3,8 @@
 A file that is unchanged since apply is restored byte-exact from preimage/; a file edited since has just the
 one bullet line removed. Adds a revert row to wiki/_changelog.md (the original row is never deleted) and
 renames the ledger to applied.reverted.json. QUEUE.md entries are left alone: tick or delete them yourself.
+A note that is not UTF-8 text now is never rewritten: no link is undone in any note and the ledger stays (exit code 1), as for a refused
+correction below.
 
 Corrections (ledger `corrections`) are undone first, newest first: a note unchanged since the edit is restored byte for byte from its
 backup; a note edited since gets just the new text replaced by the old text; when neither is safe (the new text is gone or there more than
@@ -115,8 +117,15 @@ def main(argv=None):
         return 1
     removed = restored = missing = 0
     c_restored, c_surgical, c_refused = revert_corrections(led, run, a.leave_refused)
-    if c_refused:
-        # Simplest safe choice: when any correction is refused, NOTHING else is undone (the links stay, no links row is written). The
+    by_file = {}
+    for e in led.get("applied", []):
+        by_file.setdefault(e["file"], []).append(e)
+    unreadable = [f for f in by_file if os.path.isfile(os.path.join(C.ROOT, f)) and C.read_exact(os.path.join(C.ROOT, f)) is None]
+    for f in unreadable:
+        print("%s %s: left as it is. Save it as UTF-8 and run this again to take the link out." % (f, C.NOT_UTF8) if not a.leave_refused else
+              "%s %s: left as it is, with the link in it (--leave-refused)" % (f, C.NOT_UTF8))
+    if c_refused or (unreadable and not a.leave_refused):
+        # Simplest safe choice: when any correction or note is refused, NOTHING else is undone (the links stay, no links row is written). The
         # corrections that were undone are marked in the ledger, which is kept, so a rerun skips them and cannot write their row twice.
         if c_restored + c_surgical:
             C.changelog_add("| %s | **Dream cycle revert %s.** Undid %d corrections `scripts/dream/apply.py` made on %s. |" %
@@ -125,31 +134,33 @@ def main(argv=None):
         print("dream revert %s: corrections: restored %d (byte-exact), put back %d, refused %d. NOT finished: the links were not touched and "
               "the ledger is kept; fix what is listed above and run this again, or run it with --leave-refused to leave those in the note and undo the rest." % (date, c_restored, c_surgical, c_refused))
         return 1
-    by_file = {}
-    for e in led.get("applied", []):
-        by_file.setdefault(e["file"], []).append(e)
+    left = 0
     for f, es in by_file.items():
         path = os.path.join(C.ROOT, f)
         if not os.path.isfile(path):
             print("%s was deleted since; left deleted" % f)
             missing += len(es)
             continue
-        cur = C.read(path)
+        cur = C.read_exact(path)
+        if cur is None:                     # listed above
+            left += len(es)
+            continue
+        found = cur
         # a backup is used only when it is the note as it was before the first dream edit (its recorded sha); the last name is the one
         # older runs used, which two different notes could share
         names = [e.get("preimage") for e in es if e.get("preimage")] + [f.replace("/", "__")]
-        pre = ""
+        pre = None
         for n in names:
-            cand = os.path.join(run, "preimage", n)
-            if os.path.isfile(cand) and sha(C.read(cand)) == es[0].get("before_sha"):
-                pre = C.read(cand)
+            cand = C.read_exact(os.path.join(run, "preimage", n))
+            if cand is not None and sha(cand) == es[0].get("before_sha"):
+                pre = cand
                 break
-        if pre and sha(cur) == es[-1]["after_sha"]:
+        if pre is not None and sha(cur) == es[-1]["after_sha"]:
             C.write(path, pre)
             restored += len(es)
             continue
         for e in reversed(es):
-            lines = cur.split("\n")
+            lines = C.fold_endings(cur).split("\n")
             idx = [i for i, l in enumerate(lines) if l == e["bullet"]]
             if not idx:
                 missing += 1
@@ -158,19 +169,20 @@ def main(argv=None):
                           "left as it is. The backup copy, if any, is in %s" % (f, os.path.join(run, "preimage")))
                 continue
             del lines[idx[-1]]
-            cur = "\n".join(lines)
+            cur = C.edit_lines(cur, lambda t: "\n".join(lines))
             if e.get("created_section"):
-                cur = re.sub(r"\n*## Related\n+(?=(##\s|<!--|\Z))", "\n\n", cur, count=1)
+                cur = C.edit_lines(cur, lambda t: re.sub(r"\n*## Related\n+(?=(##\s|<!--|\Z))", "\n\n", t, count=1))
             removed += 1
-        C.write(path, cur)
+        if cur != found:
+            C.write(path, cur)
     if c_restored + c_surgical:
         C.changelog_add("| %s | **Dream cycle revert %s.** Undid %d corrections `scripts/dream/apply.py` made on %s. |" %
                         (C.today(), date, c_restored + c_surgical, date))
-    if led.get("applied"):
+    if len(led.get("applied") or []) > left:
         C.changelog_add("| %s | **Dream cycle revert %s.** Removed the %d links `scripts/dream/apply.py` added on %s "
-                        "(ledger kept as `applied.reverted.json`). |" % (C.today(), date, len(led["applied"]), date))
+                        "(ledger kept as `applied.reverted.json`). |" % (C.today(), date, len(led["applied"]) - left, date))
     extra = (", corrections: restored %d (byte-exact), put back %d, refused %d" % (c_restored, c_surgical, c_refused)
-             if led.get("corrections") else "")
+             if led.get("corrections") else "") + (", left %d" % left if left else "")
     os.rename(os.path.join(run, "applied.json"), os.path.join(run, "applied.reverted.json"))
     print("dream revert %s: restored %d (byte-exact), removed %d, already gone %d%s" % (date, restored, removed, missing, extra))
     return 0

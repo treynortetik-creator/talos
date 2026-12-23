@@ -27,6 +27,7 @@ import { sdkMainState } from '../main-wake.ts'
 import { say } from '../owner-words.ts'
 import { noteTurnEnded } from '../router/update-resend.ts'
 import { OWNER_STOP_LINE } from '../sdk-thread/owner-stop.ts'
+import { LiveReplyFeed } from './live-reply-feed.ts'
 import { SdkMainAgents } from './sdk-main-agents.ts'
 import { dispatchMainControl, isTaskStopAnswer, mainControlResult } from './sdk-main-control.ts'
 import { MainInventoryFeed, typedCheckInventory } from './sdk-main-inventory.ts'
@@ -54,21 +55,36 @@ export class SessionControls {
   private readonly pending = new Map<string, Pending>()
   private readonly mainInventory: MainInventoryFeed
   private readonly threadInventory: ThreadInventoryFeed
+  private readonly liveReply: LiveReplyFeed
   private readonly mainAgents: SdkMainAgents
 
   constructor(private readonly ctx: BridgeContext) {
     this.mainAgents = new SdkMainAgents(ctx)
     this.mainInventory = new MainInventoryFeed(ctx)
     this.threadInventory = new ThreadInventoryFeed(ctx)
+    this.liveReply = new LiveReplyFeed(ctx)
   }
 
-  /** The relay's `ready.features`: whether SDK threads' own `/` lists are sent (and judged) depends on it. */
+  /** The relay's `ready.features`: what of Main's list is sent, and whether SDK threads' own `/` lists are sent (and judged), depends on it. */
   setRelayFeatures(features: readonly string[]): void {
+    this.mainInventory.setRelayFeatures(features)
     this.threadInventory.setRelayFeatures(features)
+    this.liveReply.setRelayFeatures(features)
+  }
+
+  /** A reply is being sent to `thread` (tools/send.ts): the live text of an earlier start is never shown after it (#1720). */
+  noteReplySent(thread: string): void {
+    this.liveReply.noteReplySent(thread)
+  }
+
+  /** The reply tool refused its call for `thread` (when it named one): the live text will not become a message. */
+  noteReplyRefused(thread: string | undefined): void {
+    this.liveReply.noteReplyRefused(thread)
   }
 
   /** Stops every backstop timer (Bridge.stop). A pending control stays unconsumed, so the relay replays it. */
   close(): void {
+    this.liveReply.stop()
     for (const p of this.pending.values()) this.ctx.clock.clearTimeout(p.timer)
     this.pending.clear()
     this.mainPending = undefined
@@ -321,6 +337,7 @@ export class SessionControls {
     if (this.ctx.env?.mainSdk) this.mainAgents.poll() // SDK Main's tasks go to the Your agent sheet on the same poll
     this.mainInventory.tick() // SDK Main's `/` list goes to the app on the same poll
     this.threadInventory.tick() // and so do the SDK threads' own
+    this.liveReply.tick() // a look at the reply being written, in case the file watcher missed it
     if (!this.mainPending) return
     const r = mainControlResult(this.ctx.store.kvGet(`ctd:${this.mainPending}`))
     if (r && r.control_id === this.mainPending) this.finishMain(r)

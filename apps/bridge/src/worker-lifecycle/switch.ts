@@ -4,31 +4,46 @@
 // start. Neither side starts while the other still holds the thread; a message that comes meanwhile waits (a held start, as for a full
 // cap), never goes to Main.
 //
-// The hand-over is `<home>/workers/<thread>/session-handoff` (0600, the fenced folder): `{"session_id": <uuid or null>, "owed": bool}`.
-// Whoever takes it removes it. `owed`: a message was waiting for a pointer on the side that let go; the new side delivers it once.
+// The hand-over is `<home>/workers/<thread>/session-handoff` (0600, the fenced folder): `{"session_id": <uuid or null>, "owed": bool,
+// "folder": <path>}`. Whoever takes it removes it. `owed`: a message was waiting for a pointer on the side that let go; the new side
+// delivers it once. `folder`: where the conversation ran, as only there can it be resumed; left out when the side that let go does not
+// know it (the Mac app writes none), and then the side that takes it does not know it either.
 import { existsSync, readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
-import type { WorkerThread } from '@talos-app/protocol'
+import { AbsolutePath, type WorkerThread } from '@talos-app/protocol'
 import { ensureDir, writeFileAtomic } from '../fsutil.ts'
 import { workerDir } from '../worker/files.ts'
 import { NOTHING_OWED, owe } from './owed-pointer.ts'
 import { SLOT_STATES } from './worker-cap.ts'
+import { lastFolder, ranIn } from './worker-launch.ts'
 import type { WorkerRuntime } from './worker-types.ts'
 
 export const HANDOFF_FILE = 'session-handoff'
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
-export type Handoff = { sessionId: string | null; owed: boolean }
+export type Handoff = { sessionId: string | null; owed: boolean; folder?: string }
 
 const handoffPath = (home: string, thread: string) => join(workerDir(home, thread), HANDOFF_FILE)
 
-/** Leaves the session id of a thread (and whether a message is owed) for the side that starts next. Nothing is left when there is neither. */
-export function giveSession(home: string, thread: string, sessionId: string | null, owed = false): void {
+const folderIn = (folder: unknown): { folder?: string } => {
+  const r = AbsolutePath.safeParse(folder)
+  return r.success ? { folder: r.data } : {}
+}
+
+/** Leaves the session id of a thread (with the folder it ran in, and whether a message is owed) for the side that starts next. Nothing is left when there is neither. */
+export function giveSession(
+  home: string,
+  thread: string,
+  sessionId: string | null,
+  owed = false,
+  folder: string | null = null,
+): void {
   const id = sessionId !== null && UUID.test(sessionId) ? sessionId : null
   if (id === null && !owed) return
   ensureDir(join(home, 'workers'))
   ensureDir(workerDir(home, thread))
-  writeFileAtomic(handoffPath(home, thread), `${JSON.stringify({ session_id: id, owed })}\n`, 0o600)
+  const left = { session_id: id, owed, ...(id !== null ? folderIn(folder) : {}) }
+  writeFileAtomic(handoffPath(home, thread), `${JSON.stringify(left)}\n`, 0o600)
 }
 
 /** What is left for this thread, or null (nothing is removed). */
@@ -36,9 +51,9 @@ export function peekHandoff(home: string, thread: string): Handoff | null {
   const p = handoffPath(home, thread)
   if (!existsSync(p)) return null
   try {
-    const raw = JSON.parse(readFileSync(p, 'utf8')) as { session_id?: unknown; owed?: unknown }
+    const raw = JSON.parse(readFileSync(p, 'utf8')) as { session_id?: unknown; owed?: unknown; folder?: unknown }
     const id = typeof raw.session_id === 'string' && UUID.test(raw.session_id) ? raw.session_id : null
-    return { sessionId: id, owed: raw.owed === true }
+    return { sessionId: id, owed: raw.owed === true, ...(id !== null ? folderIn(raw.folder) : {}) }
   } catch {
     return null
   }
@@ -125,7 +140,7 @@ export function handOverToSdk(
   let changed = false
   for (const w of [...workers.values()]) {
     if (!sdkIds.has(w.id) || paneHolds(w, pending(w.id))) continue
-    giveSession(home, w.id, w.entry.session_id, w.owed.pending)
+    giveSession(home, w.id, w.entry.session_id, w.owed.pending, lastFolder(w.entry))
     workers.delete(w.id)
     audit('worker_handed_to_sdk', { thread: w.id, ...(w.owed.pending ? { owed: 'yes' } : {}) })
     changed = true
@@ -158,7 +173,7 @@ export function takeFromSdk(o: {
     const old = w.entry.session_id
     if (h.sessionId !== null)
       w.entry = {
-        ...w.entry,
+        ...(h.folder ? ranIn(w.entry, h.folder) : w.entry),
         session_id: h.sessionId,
         previous_ids: old && old !== h.sessionId ? [...w.entry.previous_ids, old].slice(-5) : w.entry.previous_ids,
       }

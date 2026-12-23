@@ -51,12 +51,15 @@ export function cleanAgentName(name: string | null): string {
 }
 
 const DIALOG_NAMES: Record<string, string> = {
-  trust: 'the folder-trust question',
-  mcp_consent: 'the MCP server question',
-  login: 'that it is signed out',
-  dev_channels: 'the development-channels warning',
-  unknown: 'a question',
+  trust: 'to say whether to trust a folder',
+  mcp_consent: 'to approve a connected app',
+  login: 'to sign in',
+  dev_channels: 'to confirm a warning at start-up',
+  unknown: 'to answer a question',
 }
+
+/** The only way to Main's own screen or state while its bridge may be down: the command, kept as the last line. */
+const onTheComputer = (what: string, command: string) => `${what} run this on the computer Talos runs on:\n${command}`
 
 /**
  * The notice for an event, or null when there is nothing to tell (the owner's own stop). `agent` is the agent's name from
@@ -87,21 +90,21 @@ export function noticeFor(e: MainEvent, agent: string | null, clock: string, vie
         return {
           notice: 'needs_you',
           title,
-          body: `${who} is showing ${DIALOG_NAMES[n.dialog] ?? 'a question'}. Answer it in: ${view}`,
+          body: `${who} is waiting for you ${DIALOG_NAMES[n.dialog] ?? 'to answer a question'}. ${onTheComputer('To answer,', view)}`,
           phone,
         }
       case 'confirm_cold_start':
         return {
           notice: 'needs_you',
           title,
-          body: `${who} is waiting for you to press Enter on its start warning, in: ${view}`,
+          body: `${who} is waiting for you to press Enter on its start-up warning. ${onTheComputer('To do that,', view)}`,
           phone,
         }
       case 'start_stalled':
         return {
           notice: 'needs_you',
           title,
-          body: `${who} has not finished starting. See its screen: ${view}`,
+          body: `${who} has not finished starting. ${onTheComputer('To see why,', view)}`,
           // row 12: a line in the thread, with no attach command. Main's bridge is what is not up, so no button can ride on it
           phone: `${who} hasn't finished starting after ${Math.max(1, Math.round(MAIN_START.stall_s / 60))} minutes. Talos left it as it is, so it needs a restart on the computer it runs on (${clock})`,
         }
@@ -109,7 +112,7 @@ export function noticeFor(e: MainEvent, agent: string | null, clock: string, vie
         return {
           notice: 'needs_you',
           title,
-          body: `${who} is running but not answering. See its screen: ${view}`,
+          body: `${who} is running but not answering. ${onTheComputer('To see why,', view)}`,
           // no thread line (#1786): the phone gets a stuck as `main_needs_you` (main-request.ts noteNeedsYou), and a line here would say it twice
           phone: null,
         }
@@ -117,33 +120,38 @@ export function noticeFor(e: MainEvent, agent: string | null, clock: string, vie
         return {
           notice: 'needs_you',
           title,
-          body: `${who} is running but its Talos bridge did not start. See why: talos-app supervise status`,
+          body: `${who} is running but cannot reach your Talos app. ${onTheComputer('To see why,', 'talos-app supervise status')}`,
           phone: null,
         }
       case 'restart_not_confirmed':
-        return { notice: 'needs_you', title, body: `${who}'s restart was not confirmed. See: ${view}`, phone: null }
+        return {
+          notice: 'needs_you',
+          title,
+          body: `Talos could not confirm that ${who} restarted. ${onTheComputer('To check,', view)}`,
+          phone: null,
+        }
       case 'usage_limit':
         // never "answer": some of the menu's options spend money, and Talos presses nothing there (usage-limit.ts)
         return {
           notice: 'needs_you',
           title,
-          body: usageLimitWords({ ...n, kind: n.limit as LimitKind }, who, `its pane (${view})`),
+          body: `${usageLimitWords({ ...n, kind: n.limit as LimitKind }, who, 'its screen')}\n${view}`,
           phone,
         }
     }
   }
   if (e.kind === 'blocked') {
     const first = e.blockers[0]
-    const body = first ? blockerText(first, e.sdk) : 'Another Claude session holds the channels'
+    const body = first ? blockerText(first, e.sdk) : 'Another Claude session is already connected to Talos'
     return {
       notice: 'start_blocked',
-      title: 'Another session holds the channels',
+      title: 'Another Claude session is in the way',
       body,
       // a restart after a crash that cannot go on: nobody may be at this computer
       phone: e.sdk
         ? body
         : e.afterCrash
-          ? `${who} crashed, and Talos could not restart it: another Claude session holds the channels (${clock})`
+          ? `${who} crashed, and Talos could not restart it because another Claude session is in the way (${clock})`
           : null,
     }
   }
@@ -153,21 +161,21 @@ export function noticeFor(e: MainEvent, agent: string | null, clock: string, vie
         return {
           notice: 'crash_loop',
           title: 'Talos stopped restarting',
-          body: `${who} kept crashing, so Talos stopped restarting it. Start it again with: talos-app supervise start`,
+          body: `${who} kept crashing, so Talos stopped restarting it. ${onTheComputer('To start it again,', 'talos-app supervise start')}`,
           phone: `${who}'s session stopped restarting at ${clock}`,
         }
       case 'clean_exit_loop':
         return {
           notice: 'crash_loop',
           title: 'Talos stopped restarting',
-          body: `${who} kept exiting cleanly (more than 10 times in an hour), so Talos stopped it`,
+          body: `${who} kept closing by itself (more than 10 times in an hour), so Talos stopped it. ${onTheComputer('To start it again,', 'talos-app supervise start')}`,
           phone: `${who} keeps exiting cleanly, so Talos stopped it at ${clock}`,
         }
       case 'resume_missing':
         return {
           notice: 'resume_failed',
           title: "The last conversation can't be resumed",
-          body: `${who}'s conversation could not be resumed; Talos stopped and changed nothing`,
+          body: `${who}'s last conversation could not be opened again, so Talos stopped and changed nothing. ${onTheComputer('To see why,', 'talos-app supervise status')}`,
           phone: `${who}'s last conversation can't be resumed, so Talos stopped it and changed nothing. Start a new conversation on the computer it runs on (${clock})`,
         }
       case 'start_failed':
@@ -175,27 +183,27 @@ export function noticeFor(e: MainEvent, agent: string | null, clock: string, vie
           return {
             notice: 'could_not_start',
             title: "Talos couldn't restart",
-            body: `${who} stopped and could not be started again, so Talos gave up. See: talos-app supervise status`,
+            body: `${who} stopped and could not be started again, so Talos gave up. ${onTheComputer('To see why,', 'talos-app supervise status')}`,
             phone: `${who} stopped and could not be restarted, so Talos gave up at ${clock}`,
           }
         return {
           notice: 'could_not_start',
           title: "Talos couldn't start",
-          body: 'See: talos-app supervise status',
+          body: `${who} could not start. ${onTheComputer('To see why,', 'talos-app supervise status')}`,
           phone: `Talos couldn't start ${who} (${clock}). The reason is on the computer it runs on`,
         }
       case 'crashed_no_auto_restart':
         return {
           notice: 'crashed_no_auto_restart',
           title: 'Talos crashed',
-          body: `${who} crashed and auto-restart is off. Start it with: talos-app supervise start`,
+          body: `${who} crashed, and restarting by itself is turned off. ${onTheComputer('To start it,', 'talos-app supervise start')}`,
           phone: null,
         }
       case 'no_notice':
         return {
           notice: 'confirm_failed',
           title: 'Talos stopped',
-          body: "The restart wasn't confirmed in time; the session is stopped",
+          body: `Talos could not confirm the restart in time, so ${who} is stopped. ${onTheComputer('To start it,', 'talos-app supervise start')}`,
           phone: null,
         }
       case 'user':

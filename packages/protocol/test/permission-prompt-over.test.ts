@@ -3,15 +3,10 @@
 // optional and the line is only read by a bridge that knows it: an older bridge refuses an unknown line after the hook has gone, and
 // an older hook never sends it.
 import { describe, expect, it } from 'vitest'
-import { HubPerm, HubPermOver, HubWorkerLine } from '../src/index.ts'
+import { HubPerm, HubPermOver } from '../src/index.ts'
 
 describe('perm_over', () => {
   const line = { t: 'perm_over', id: 'h_abc', why: 'term' }
-  it('is a hub line (so the hub reads it on the connection that carries a perm)', () => {
-    const r = HubWorkerLine.safeParse(line)
-    expect(r.success).toBe(true)
-    if (r.success) expect((r.data as { t: string }).t).toBe('perm_over')
-  })
   it('needs the request id; the reason is optional and short', () => {
     expect(HubPermOver.safeParse({ t: 'perm_over', id: 'h_abc' }).success).toBe(true)
     expect(HubPermOver.safeParse({ t: 'perm_over' }).success).toBe(false)

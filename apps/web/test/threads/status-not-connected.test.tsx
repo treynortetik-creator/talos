@@ -33,14 +33,4 @@ describe('the thread status while the relay is away', () => {
     })
     expect(screen.getByTestId('status-word').textContent).toBe('Idle')
   })
-
-  it('a busy thread keeps its own word', () => {
-    const client = setup({})
-    act(() => client.store.setState((s) => ({ ...s, connection: 'unreachable' })))
-    renderWith(<StatusWord state="working" />, client, '/t/general', '/t/:thread')
-    act(() => {
-      vi.advanceTimersByTime(RELAY_DOWN_GRACE_MS + 1_000)
-    })
-    expect(screen.getByTestId('status-word').textContent).toBe('Working…')
-  })
 })

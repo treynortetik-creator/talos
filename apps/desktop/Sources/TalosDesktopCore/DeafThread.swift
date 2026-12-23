@@ -44,7 +44,7 @@ public struct DeafWatch: Equatable, Sendable {
   }
 
   public enum Step: Equatable, Sendable {
-    /// Past the notice wait: the thread is told, once.
+    /// Past the notice wait: the thread is flagged, once (its line waits for a stuck owner message: WorkerDeaf.swift).
     case notice
     /// Past the Needs-you wait: the phone and the thread list show it.
     case needsYou
@@ -84,7 +84,7 @@ public struct DeafWatch: Equatable, Sendable {
     self.needsYouAfter = needsYouAfter
   }
 
-  /// A run found again after a relaunch, from the open notice record (when the thread was told): its time counts as seen. Needs you is
+  /// A run found again after a relaunch (`deaf-threads.json`, or the open notice record): its time counts as seen. Needs you is
   /// not restored: it takes a deaf look, so a pane that is fine now is never flagged from a record alone.
   public mutating func restore(sinceWall: Double, wall: Double) {
     self.sinceWall = sinceWall
@@ -216,8 +216,57 @@ public struct MainHandledCounts: Equatable, Sendable {
   }
 }
 
+/// Since when a message of the owner's own has waited unread for a thread, as the bridge says it (`owner-waiting.json`, worked out from its
+/// claim table: packages/protocol/src/deaf-thread.ts). The Mac cannot know it by itself: a session that is owed a pointer can have read the
+/// message already, and one whose pointer went in can have not. Read right before the owner is told, and for nothing else.
+public enum OwnerWaiting: Equatable, Sendable {
+  /// There is no such file: a bridge from before it, which never says. The owner is told as before it, never left without a word.
+  case neverSaid
+  /// A file that is damaged, too big, not a plain file, or lists messages but is old or dated ahead: nothing is known, so nothing is claimed.
+  case unknown
+  case nothing
+  /// Wall clock, seconds.
+  case since(Double)
+
+  public static let name = "owner-waiting.json"
+  static let maxBytes = 64 * 1024
+  /// `OWNER_WAITING_STALE_MS` and `DEAF_FILE_MAX_FUTURE_MS`, in seconds.
+  static let stale: Double = 60
+  static let maxFuture: Double = 5
+
+  public static func read(talosHome: String, thread: String, now: Double) -> OwnerWaiting {
+    let path = talosHome + "/" + name
+    if let data = WorkerHook.readSmall(path, cap: maxBytes) { return parse(data, thread: thread, now: now) }
+    var st = stat()
+    return lstat(path, &st) != 0 && errno == ENOENT ? .neverSaid : .unknown
+  }
+
+  static func parse(_ data: Data, thread: String, now: Double) -> OwnerWaiting {
+    guard let f = try? JSONDecoder().decode(File.self, from: data), f.v == 1 else { return .unknown }
+    guard let ms = f.threads[thread] else { return .nothing }  // of any age: the answer that keeps the Mac quiet
+    let age = now - f.at / 1000
+    guard age <= stale, age >= -maxFuture else { return .unknown }
+    return .since(ms / 1000)
+  }
+
+  private struct File: Decodable {
+    var v: Int
+    var at: Double
+    var threads: [String: Double]
+  }
+
+  /// Whether the owner is told that a message is stuck: one has waited `wait` seconds. A clock set back past its time counts as waited.
+  public func stuck(now: Double, wait: Double) -> Bool {
+    switch self {
+    case .neverSaid: return true
+    case .unknown, .nothing: return false
+    case .since(let t): return now - t >= wait || now < t - 60
+    }
+  }
+}
+
 /// `deaf-threads.json`: which threads cannot be typed into now. The supervisor writes it (one writer), `talos-app doctor`, the Health
-/// page and `workers.status` read it. Entries only for threads past the notice wait.
+/// page and `workers.status` read it, and so does the supervisor itself after a relaunch (`runs`). Entries only for threads past the notice wait.
 public enum DeafThreadsFile {
   public static let name = "deaf-threads.json"
 
@@ -228,6 +277,21 @@ public enum DeafThreadsFile {
     let root: [String: Any] = ["v": 1, "at": Int(wallMs), "threads": t]
     return (try? JSONSerialization.data(withJSONObject: root, options: [.sortedKeys])) ?? Data()
   }
+
+  /// The runs the last copy of the app left in the file: thread id → when each began (wall clock, seconds). Of any age, as a pane that is
+  /// still there is still in its run until a look says otherwise. A time that is ahead or not one is left out; a bad file lists nothing.
+  public static func runs(_ data: Data?, now: Double) -> [String: Double] {
+    guard let data, let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any], root["v"] as? Int == 1,
+      let threads = root["threads"] as? [String: Any]
+    else { return [:] }
+    return threads.compactMapValues { v in
+      guard let ms = ((v as? [String: Any])?["since"] as? NSNumber)?.doubleValue, ms > 0, ms / 1000 <= now else { return nil }
+      return ms / 1000
+    }
+  }
+
+  /// The bytes of the file in this Talos home; nil when it is missing, too big or not a plain file.
+  public static func read(talosHome: String) -> Data? { WorkerHook.readSmall(talosHome + "/" + name, cap: 64 * 1024) }
 }
 
 extension WorkerNotice {
@@ -235,10 +299,10 @@ extension WorkerNotice {
   /// Talos's own. An empty name reads as the thread's id.
   static func deafName(_ name: String, id: String) -> String { quoted([name]).isEmpty ? quoted([id]) : quoted([name]) }
 
-  /// The one line a thread gets after `DeafWatch.noticeAfter` seconds of refusals. No place to go and no jargon: what is wrong, what
-  /// happens to the owner's messages meanwhile.
+  /// The one line a thread gets when an owner message is stuck behind a screen Talos does not type into. No jargon: what is wrong, what
+  /// happens to the message meanwhile, what to do.
   public static func deafLine(name: String, id: String) -> String {
-    "The \(deafName(name, id: id)) thread has something on its screen Talos doesn't recognise, so Talos can't send it messages right now. Restarting it usually fixes this and keeps the conversation. Restart is in this thread's settings, under \"Its own agent\". If it stays that way, your messages wait for it. You can have Main take them from the card."
+    "Your message hasn't reached \(deafName(name, id: id)) yet: Talos can't type into it right now. It stays queued. If it can't wait, restart the thread."
   }
 
   /// The line when typing works again, with what Main answered meanwhile (nothing said of a kind that was zero).

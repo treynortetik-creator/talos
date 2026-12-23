@@ -52,12 +52,6 @@ function mount(sdk: boolean, id = 'general', highlightCard?: string) {
 const settle = () => act(async () => void (await new Promise((r) => setTimeout(r, 20))))
 
 describe('the thread view switch', () => {
-  it('is not there on a thread that is not on the SDK', async () => {
-    mount(false)
-    await settle()
-    expect(screen.queryByTestId('thread-view-switch')).toBeNull()
-  })
-
   it('on an SDK thread: Chat by default, Raw feed swaps the message list for raw events, Chat swaps back', async () => {
     mount(true)
     await settle()
@@ -68,24 +62,6 @@ describe('the thread view switch', () => {
     expect(screen.getByTestId('raw-thread')).toBeTruthy()
     expect(screen.getAllByTestId('raw-row').length).toBeGreaterThan(0)
     await act(async () => screen.getByTestId('thread-view-chat').click())
-    await settle()
-    expect(screen.queryByTestId('raw-thread')).toBeNull()
-  })
-
-  it('the choice is remembered for that thread only', async () => {
-    mount(true)
-    await settle()
-    await act(async () => screen.getByTestId('thread-view-raw').click())
-    cleanup()
-    mount(true)
-    await settle()
-    expect(screen.getByTestId('raw-thread')).toBeTruthy()
-    cleanup()
-    const other = createFakeClient()
-      .store.getState()
-      .threads.find((t) => t.id !== 'general')?.id
-    expect(other).toBeTruthy()
-    mount(true, other as string)
     await settle()
     expect(screen.queryByTestId('raw-thread')).toBeNull()
   })
@@ -101,11 +77,5 @@ describe('the thread view switch', () => {
     expect(screen.queryByTestId('raw-thread')).toBeNull()
     expect(screen.getByTestId('thread-view-chat').getAttribute('aria-pressed')).toBe('true')
     expect(getCurtainView('general')).toBe('chat')
-  })
-
-  it('the switch sits in the wrapper that hides with the keyboard', async () => {
-    mount(true)
-    await settle()
-    expect(screen.getByTestId('thread-view-switch').parentElement?.className).toContain('kb-hide-banner')
   })
 })

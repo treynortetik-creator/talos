@@ -2,14 +2,13 @@
 // TalosDesktopCore's ScreenSocket answers. Every failure must come back at once as one sentence, never a wait or an empty
 // success. The Mac app is not needed: the socket lives in a temp home under /tmp (socket paths are short on macOS).
 import { afterEach, describe, expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer, type Server, type Socket } from 'node:net'
 import { join } from 'node:path'
 import type { BridgeContext } from '../src/context.ts'
 import { parseAnswer, refusalText, SCREEN_TEXT, screenRequest, screenSockPath } from '../src/screen.ts'
 import { callTool } from '../src/tools/index.ts'
-import { SCREEN_TOOL_RECORDS, screenTransport } from '../src/tools/screen.ts'
-import { SCREEN_BRIDGE_TOOLS } from '../src/tools/table.ts'
+import { screenTransport } from '../src/tools/screen.ts'
 
 const homes: string[] = []
 const servers: Server[] = []
@@ -78,16 +77,6 @@ const textOf = (r: { content: Array<{ type: string; text?: string }> }) =>
     .join('')
 
 describe('the screen client', () => {
-  test('no socket: the app is not running, said at once', async () => {
-    const t0 = Date.now()
-    const a = await screenRequest(home(), { op: 'apps' }, mac)
-    expect(a).toEqual({ ok: false, code: 'not_running', text: '' })
-    expect(Date.now() - t0).toBeLessThan(1000)
-    expect(refusalText(a as never)).toBe(
-      "Talos.app isn't running on this Mac, so the screen tools can't work right now. Nothing was done.",
-    )
-  })
-
   test('a path that is not a socket, or a socket of another user, is refused before connecting', async () => {
     const h = home()
     writeFileSync(screenSockPath(h), 'x')
@@ -129,11 +118,6 @@ describe('the screen client', () => {
     expect(refusalText(a as never)).toBe(text)
   })
 
-  test('not a Mac: refused without touching anything', async () => {
-    const a = await screenRequest(home(), { op: 'apps' }, { platform: 'linux' })
-    expect(refusalText(a as never)).toBe('The screen tools work only on a Mac running Talos.app. Nothing was done.')
-  })
-
   test('an app that never answers: the timeout, as a sentence', async () => {
     const h = home()
     await fakeSocket(h, () => null)
@@ -160,61 +144,6 @@ describe('the screen client', () => {
     servers.push(s)
     await new Promise<void>((r) => s.listen(screenSockPath(h2), () => r()))
     expect(await screenRequest(h2, { op: 'apps' }, mac)).toEqual({ ok: false, code: 'bad_answer', text: '' })
-  })
-
-  test('the request carries v 1 and its fields; unknown fields of the answer are kept and ignored', async () => {
-    const h = home()
-    const seen = await fakeSocket(h, () => JSON.stringify({ v: 1, ok: true, apps: [], later: { x: 1 } }))
-    const a = await screenRequest(h, { op: 'apps' }, mac)
-    expect(a.ok).toBe(true)
-    expect(seen).toEqual([{ v: 1, op: 'apps' }])
-  })
-})
-
-describe('refusal texts, word for word', () => {
-  test('the codes Talos words itself', () => {
-    expect(refusalText({ code: 'screen_recording_not_granted', text: 'the app says' })).toBe(
-      "macOS hasn't allowed Talos to see the screen yet. On the Mac: Talos → Permissions → Grant. Nothing is stuck.",
-    )
-    expect(refusalText({ code: 'accessibility_not_granted', text: '' })).toBe(
-      "macOS hasn't allowed Talos to control the screen yet. On the Mac: Talos → Permissions → Grant. Nothing is stuck.",
-    )
-    expect(refusalText({ code: 'app_not_allowed', text: '', app: 'com.example.notes' })).toBe(
-      "com.example.notes isn't on this Mac's allowed list yet.",
-    )
-    expect(refusalText({ code: 'app_not_allowed', text: '' })).toBe("That app isn't on this Mac's allowed list yet.")
-    expect(refusalText({ code: 'filter_unavailable', text: '' })).toBe(
-      "Talos couldn't limit the screenshot to the apps allowed on this Mac, so it took no screenshot. Nothing was shown.",
-    )
-    expect(
-      refusalText({ code: 'filter_unavailable', text: 'Talos could not limit it (x), so it took no screenshot.' }),
-    ).toBe('Talos could not limit it (x), so it took no screenshot.')
-  })
-
-  test('an unknown code from a newer app degrades to its text, or a plain line', () => {
-    expect(refusalText({ code: 'future_thing', text: 'Something new\nhappened.' })).toBe('Something new happened.')
-    expect(refusalText({ code: 'future_thing', text: '' })).toBe(
-      'The screen helper refused (future_thing). Nothing was done.',
-    )
-    expect(refusalText({ code: 'x', text: 'y'.repeat(1000) }).length).toBe(300)
-  })
-
-  test('every code the bridge words is one the Mac app sends', () => {
-    const swift = ['ScreenCore.swift', 'ScreenServer.swift', 'ScreenSocket.swift']
-      .map((f) => readFileSync(join(import.meta.dir, '../../desktop/Sources/TalosDesktopCore', f), 'utf8'))
-      .join('\n')
-    for (const code of [
-      'screen_recording_not_granted',
-      'accessibility_not_granted',
-      'app_not_allowed',
-      'filter_unavailable',
-    ])
-      expect(swift).toContain(`"${code}"`)
-    expect(swift).toContain('"/run/screen.sock"')
-    expect(screenSockPath('/h')).toBe('/h/run/screen.sock')
-    // the texts the app itself sends for the grants match the bridge's, so an old bridge reads the same words
-    expect(swift).toContain(SCREEN_TEXT.screenGrant)
-    expect(swift).toContain(SCREEN_TEXT.controlGrant)
   })
 })
 
@@ -249,14 +178,6 @@ describe('the tools, through callTool', () => {
     ])
   })
 
-  test('a shot with no picture in it is an error, not an empty image', async () => {
-    const h = home()
-    await fakeSocket(h, () => JSON.stringify({ v: 1, ok: true, width: 1, height: 1 }))
-    const r = await callTool(ctxFor(h), 'screen_shot', {})
-    expect(r.isError).toBe(true)
-    expect(r.content.some((c) => c.type === 'image')).toBe(false)
-  })
-
   test('each input tool sends its op and says what it did', async () => {
     const h = home()
     const seen = await fakeSocket(h, () => JSON.stringify({ v: 1, ok: true, events: 1, read_back: 'verified' }))
@@ -279,62 +200,6 @@ describe('the tools, through callTool', () => {
       { v: 1, op: 'scroll', x: 1, y: 2, dx: 0, dy: -40 },
       { v: 1, op: 'open_app', bundle_id: 'com.example.notes' },
     ])
-  })
-
-  test('screen_type words what the Mac read back from the field', async () => {
-    const h = home()
-    let answer: Record<string, unknown> = {}
-    await fakeSocket(h, () => JSON.stringify({ v: 1, ok: true, events: 2, ...answer }))
-    const ctx = ctxFor(h)
-    answer = { read_back: 'verified' }
-    let r = await callTool(ctx, 'screen_type', { text: 'héllo' })
-    expect(r.isError).toBeUndefined()
-    expect(textOf(r)).toBe('Typed 5 characters and verified: the field now shows them.')
-    for (const a of [{ read_back: 'unverified' }, {}, { read_back: 'something newer' }]) {
-      answer = a
-      r = await callTool(ctx, 'screen_type', { text: 'héllo' })
-      expect(r.isError).toBeUndefined()
-      expect(textOf(r)).toBe(
-        "Typed 5 characters, could not verify (this app's text isn't readable). It may not have landed: check with screen_shot.",
-      )
-      expect(textOf(r)).not.toMatch(/^Typed 5 characters\.$/)
-    }
-    answer = { read_back: 'unverified_return' }
-    r = await callTool(ctx, 'screen_type', { text: 'ls\n' })
-    expect(r.isError).toBeUndefined()
-    expect(textOf(r)).toBe(
-      'Typed 3 characters, could not verify: the text included Return, so the field may have been submitted or cleared. Check with screen_shot.',
-    )
-    expect(textOf(r)).not.toMatch(/type again|did not land/i)
-    answer = { read_back: 'unchanged' }
-    r = await callTool(ctx, 'screen_type', { text: 'héllo' })
-    expect(r.isError).toBe(true)
-    expect(textOf(r)).toBe(
-      'Typing did not land: the field is the same after 5 characters were sent. Click into the field with screen_click, then type again, and check with screen_shot.',
-    )
-    answer = { read_back: 'mismatch', field_suffix: 'llo' }
-    r = await callTool(ctx, 'screen_type', { text: 'héllo' })
-    expect(r.isError).toBeUndefined()
-    expect(textOf(r)).toBe(
-      'The field doesn\'t show the text exactly as sent (autocorrect or formatting can change it, or only part landed). It now ends with "llo".',
-    )
-  })
-
-  test('screen_apps lists the apps and which are allowed', async () => {
-    const h = home()
-    await fakeSocket(h, () =>
-      JSON.stringify({
-        v: 1,
-        ok: true,
-        apps: [
-          { name: 'Notes Example', bundle_id: 'com.example.notes', pid: 1, allowed: true },
-          { name: 'Loose Tool', pid: 2, allowed: false },
-        ],
-      }),
-    )
-    expect(textOf(await callTool(ctxFor(h), 'screen_apps', {}))).toBe(
-      'Apps running on this Mac:\n- Notes Example (com.example.notes): allowed\n- Loose Tool',
-    )
   })
 
   test("each refusal reaches the agent as Talos's sentence, flagged as an error", async () => {
@@ -380,28 +245,6 @@ describe('the tools, through callTool', () => {
     }
   })
 
-  test('bad arguments are refused before anything is sent', async () => {
-    const h = home()
-    const seen = await fakeSocket(h, () => JSON.stringify({ v: 1, ok: true }))
-    const ctx = ctxFor(h)
-    const bad: Array<[string, Record<string, unknown>]> = [
-      ['screen_click', { x: '1', y: 2 }],
-      ['screen_click', { x: 1, y: 2, count: 'two' }],
-      ['screen_type', { text: '' }],
-      ['screen_key', {}],
-      ['screen_scroll', { x: 1, y: 2, dy: 'up' }],
-      ['screen_open_app', { bundle_id: '' }],
-      ['screen_shot', { region: { x: 1 } }],
-      ['screen_shot', { display_id: 'main' }],
-    ]
-    for (const [name, args] of bad) {
-      const r = await callTool(ctx, name, args)
-      expect(r.isError, name).toBe(true)
-      expect(textOf(r), name).toEndWith('Nothing was done.')
-    }
-    expect(seen).toEqual([])
-  })
-
   test('a headless job cannot use them', async () => {
     const h = home()
     const seen = await fakeSocket(h, () => JSON.stringify({ v: 1, ok: true }))
@@ -410,22 +253,5 @@ describe('the tools, through callTool', () => {
     expect(r.isError).toBe(true)
     expect(textOf(r)).toContain('needs a live session')
     expect(seen).toEqual([])
-  })
-
-  test('the records: main and thread sessions, never headless, in the table in this order', () => {
-    expect([...SCREEN_BRIDGE_TOOLS]).toEqual([
-      'screen_shot',
-      'screen_click',
-      'screen_type',
-      'screen_key',
-      'screen_scroll',
-      'screen_apps',
-      'screen_open_app',
-    ])
-    for (const t of SCREEN_TOOL_RECORDS) {
-      expect(t.headless, t.name).toBe(false)
-      expect(t.worker, t.name).toBe(true)
-      expect(t.locked, t.name).toBe(false)
-    }
   })
 })

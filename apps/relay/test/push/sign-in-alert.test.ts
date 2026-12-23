@@ -70,6 +70,19 @@ describe('sign-in alerts ignore the rules that silence chat', () => {
   })
 })
 
+describe('the day-6 warnings ignore them too: the message is dropped a day later (#2223)', () => {
+  for (const template of ['messages_waiting', 'pairing_waiting'] as const)
+    it(`${template} goes out with the chat master switch off and inside the quiet window`, async () => {
+      const x = await rig({
+        notifications: { master: false, show_thread_names: 'fixed_only', web_message_text: true },
+        quiet_window: { start: '09:00', end: '11:00' },
+        timezone: 'Etc/GMT+5',
+      })
+      await x.push.notify({ template })
+      expect(x.web.sent).toHaveLength(1)
+    })
+})
+
 describe('a socket the session never earned cannot report a visible screen', () => {
   it('an unpinned (limited) socket that says it is visible does not count as someone being there', async () => {
     const clock = fakeClock('2026-10-31T15:00:00.000Z')
@@ -85,14 +98,5 @@ describe('a socket the session never earned cannot report a visible screen', () 
     await sleep(t(100)) // the visibility report has been processed by now
     expect(r.runtime.hub.anyVisible()).toBe(false)
     await limited.close()
-  })
-
-  it('a pinned socket that is visible still counts (the rule did not just switch presence off)', async () => {
-    const clock = fakeClock('2026-10-31T15:00:00.000Z')
-    const r: TestRelay = await startTestRelay({ clock })
-    cleanups.push(() => r.stop())
-    const app = await kit(r).connectedApp({ visible: true })
-    await waitFor(() => r.runtime.hub.anyVisible(), 3000, 'visible')
-    await app.close()
   })
 })

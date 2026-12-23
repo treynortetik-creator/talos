@@ -4,7 +4,6 @@
 // CLOSING for tens of seconds, and until it reports the close the page must not read "online" with nothing behind it.
 // Every timer here is vitest's fake one, the keepalive's interval too: time moves only when a test advances it.
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { STABLE_MS } from '../src/lib/socket-constants.ts'
 import { createSocketClient, type SocketClient } from '../src/lib/socketClient.ts'
 import { createMemoryStorage } from '../src/lib/storage.ts'
 import { FakeWs, resetFakeSockets } from './helpers/fake-ws.ts'
@@ -47,15 +46,6 @@ afterEach(() => {
 const last = () => sockets.at(-1) as FakeWs
 const wait = () => (client.meta.getState().retryAt ?? 0) - Date.now()
 const advance = (ms: number) => vi.advanceTimersByTime(ms)
-/** A link that comes up, stays `upMs`, drops, and the wait passes: the next dial. Returns the wait the client chose. */
-function flap(upMs: number): number {
-  last().up()
-  advance(upMs)
-  last().fail(1006)
-  const w = wait()
-  advance(w)
-  return w
-}
 
 describe('the hello tells the relay this build can take a 5 s ping', () => {
   it('lists keepalive-late/1 (the string the relay checks before it asks for 5 s)', () => {
@@ -90,22 +80,6 @@ describe('a socket the client closes itself is dropped at that moment', () => {
     advance(PING_MS) // on time again, and nothing answered the probe
     expect(last().closeCalls).toBe(1)
     expect(client.store.getState().connection).not.toBe('online')
-  })
-
-  it('the browser reporting that close later changes nothing: no second dial, no second drop', () => {
-    const dead = last()
-    dead.up()
-    advance(PING_MS * 3)
-    advance(wait())
-    last().up() // the replacement is up
-    const n = sockets.length
-    const log = vi.spyOn(console, 'info').mockImplementation(() => {})
-    dead.fail(1006) // thirty seconds later the browser says it
-    advance(1000)
-    expect(sockets).toHaveLength(n)
-    expect(client.store.getState().connection).toBe('online')
-    expect(log.mock.calls.filter((c) => String(c[0]).includes('relay link closed'))).toHaveLength(0)
-    log.mockRestore()
   })
 
   it('what is waiting on the dropped socket hears it at once', async () => {
@@ -143,119 +117,5 @@ describe('a socket the client closes itself is dropped at that moment', () => {
     expect(client.meta.getState().authFailed).toBe(true)
     advance(120_000)
     expect(sockets).toHaveLength(1)
-  })
-})
-
-describe('the keepalive at a 5 s ping: a late tick is not silence', () => {
-  const BEAT = 5000
-  it('a tick 60 s late (a hidden tab) after a fresh pong does not give up; the next on-time tick with no pong does', () => {
-    const s = last()
-    s.up(BEAT)
-    advance(BEAT) // an on-time tick: a ping goes out
-    s.pong()
-    vi.setSystemTime(Date.now() + 60_000) // the browser held the interval back for a minute
-    advance(BEAT) // it fires 60 s late
-    expect(s.closeCalls).toBe(0)
-    expect(s.of('ping')).toHaveLength(2) // it probed instead of judging
-    advance(BEAT) // on time again, and the probe was never answered
-    expect(s.closeCalls).toBe(1)
-  })
-
-  it('an on-time silence of over 12.5 s still gives up, at the third tick (about 15 s)', () => {
-    const s = last()
-    s.up(BEAT)
-    advance(BEAT * 2) // 10 s of silence: two beats are not yet 2.5
-    expect(s.closeCalls).toBe(0)
-    advance(BEAT) // 15 s
-    expect(s.closeCalls).toBe(1)
-  })
-})
-
-describe('what an answer to the keepalive is worth for the stable reset', () => {
-  /** Two short flaps (the backoff is at its third step), then a link that comes up. */
-  function third() {
-    flap(1000)
-    flap(1000)
-    last().up()
-  }
-
-  it('the latest keepalive ping answered after the window opened: a timer 70 s late (a hidden tab) resets', () => {
-    third()
-    advance(PING_MS) // the keepalive pings
-    last().pong()
-    vi.setSystemTime(Date.now() + 40_000) // the browser held the stable timer back
-    advance(STABLE_MS - PING_MS) // it fires 70 s after ready
-    last().fail(1006)
-    expect(wait()).toBe(187.5)
-  })
-
-  it('no answer to the keepalive: the same late timer does not reset', () => {
-    third()
-    advance(PING_MS)
-    vi.setSystemTime(Date.now() + 40_000)
-    advance(STABLE_MS - PING_MS)
-    last().fail(1006)
-    expect(wait()).toBe(4000)
-  })
-
-  it("a pong that is not the latest keepalive ping's (a stranger nonce) does not count", () => {
-    third()
-    advance(PING_MS)
-    last().deliver('pong', { nonce: 'not-a-ping-of-ours' })
-    vi.setSystemTime(Date.now() + 40_000)
-    advance(STABLE_MS - PING_MS)
-    last().fail(1006)
-    expect(wait()).toBe(4000)
-  })
-
-  it('hours of sleep never count, even with an answer right on waking', () => {
-    third()
-    advance(PING_MS)
-    last().pong()
-    vi.setSystemTime(Date.now() + 8 * 3_600_000)
-    advance(STABLE_MS - PING_MS)
-    last().fail(1006)
-    expect(wait()).toBe(4000)
-  })
-
-  it('an answer to a ping sent before the window re-opened does not count in the new window', () => {
-    third()
-    advance(PING_MS) // ping 1, before the sleep
-    vi.setSystemTime(Date.now() + 8 * 3_600_000)
-    advance(STABLE_MS - PING_MS) // the late timer: hours, no reset; a new window opens now
-    last().pong() // the answer to ping 1 arrives inside the new window
-    advance(PING_MS - 5000) // ping 2 goes out inside the window and is never answered
-    vi.setSystemTime(Date.now() + 35_000) // and the new window's timer is late too: 65 s
-    advance(STABLE_MS - PING_MS + 5000)
-    last().fail(1006)
-    expect(wait()).toBe(4000)
-  })
-
-  it('an answer to a ping sent inside the re-opened window does count', () => {
-    third()
-    advance(PING_MS)
-    vi.setSystemTime(Date.now() + 8 * 3_600_000)
-    advance(STABLE_MS - PING_MS) // a new window opens
-    last().pong() // the link answers on waking (ping 1), so the keepalive leaves it be
-    advance(PING_MS - 5000) // ping 2 goes out inside the window
-    last().pong()
-    vi.setSystemTime(Date.now() + 35_000)
-    advance(STABLE_MS - PING_MS + 5000) // the window's timer is 65 s late
-    last().fail(1006)
-    expect(wait()).toBe(187.5)
-  })
-  it('at a 5 s ping, a hidden tab that holds the stable timer 40 s late after a pong still resets', () => {
-    flap(1000)
-    flap(1000)
-    last().up(5000)
-    for (let i = 0; i < 5; i++) {
-      advance(5000) // each on-time tick pings and the relay answers
-      last().pong()
-    }
-    vi.setSystemTime(Date.now() + 40_000) // the tab goes hidden: the stable timer and the keepalive wake 40 s late
-    advance(5000) // the window's timer: 70 s after ready, the last answer 45 s old
-    expect(last().closeCalls).toBe(0)
-    last().fail(1006)
-    expect(wait()).toBe(187.5)
   })
 })

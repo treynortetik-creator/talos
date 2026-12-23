@@ -26,9 +26,10 @@ import {
 import { homedir } from 'node:os'
 import { basename, dirname, join, sep } from 'node:path'
 import type { BridgeContext } from '../context.ts'
+import { MAIN_LANE, threadOfLane } from '../session-lane.ts'
 import { loadMemoryConfig, memoryJsonMtime } from './config.ts'
-import { buildIndex, NEVER_SINGLE, noteHidden, notesFingerprint } from './index-build.ts'
-import { READ_LIMIT } from './note-privacy.ts'
+import { buildIndex, NEVER_SINGLE, notesFingerprint, titleAndDescription } from './index-build.ts'
+import { judgeNote, READ_LIMIT } from './note-privacy.ts'
 import { norm } from './reflex-fold.ts'
 import { looseMatches } from './reflex-names.ts'
 import { defuseNote } from './reflex-sanitize.ts'
@@ -311,7 +312,7 @@ const strings = (v: unknown): Set<string> | null =>
  * repeats). A file of another format may list a note the current rule hides (it is rebuilt at the next session start, but a headless run
  * does not rebuild), so it is not read at all: no pointers until the rebuilt file is there.
  */
-export const GAZETTEER_FORMAT = 3
+export const GAZETTEER_FORMAT = 4
 
 function parseGazetteer(raw: unknown): Gazetteer | null {
   if (typeof raw !== 'object' || raw === null) return null
@@ -487,11 +488,15 @@ function pointersFor(text: string, deps: ReflexDeps): NotePointer[] {
     if (!o) continue
     let body: string | null = null
     let date = 'undated'
+    let now = { t: '', d: '' }
     try {
       // THE gate (issue 2057): the note is read now, through the scope that just opened it (roots, folder marks, deny list), and judged by the
       // kit's privacy rule on what is in it today. The index only says where to look; a stale or planted one gets no pointer past here.
+      // The title and description come from this same read, so words the owner corrected or removed since the index was built are never shown.
       const whole = readCapped(o, READ_LIMIT + 1)
-      if (noteHidden(whole)) continue
+      const facts = judgeNote(whole)
+      if (facts.hidden) continue
+      now = titleAndDescription(facts.fields, note.p)
       const buf = asText(whole.subarray(0, READ_BYTES), o.size > READ_BYTES)
       if (buf) {
         const raw = buf.toString('utf8')
@@ -504,7 +509,7 @@ function pointersFor(text: string, deps: ReflexDeps): NotePointer[] {
     if (body === null) continue
     paths.add(note.p)
     chosenIdx.push(idx)
-    const { title, description } = pointerFields(note, defuse)
+    const { title, description } = pointerFields(now, defuse)
     out.push({ root: at.root, path: at.rel, title, description, date, excerpt: defuse(excerptOf(body)) })
   }
   // marked only once every pointer was made: a read that throws part way gives none, and none are spent
@@ -523,11 +528,11 @@ const scopes = new WeakMap<
 /**
  * The memory scope a thread session reads through: the one memory.json describes, built here because `ctx.memory` is only the
  * live main bridge's. Null (no pointers, and the tool says "not found") when there is no memory.json, it is off or unreadable,
- * or the app's Memory switch is off. Cached until memory.json changes.
+ * the app's Memory switch is off, or the thread's own is. `thread` null is the main session, which has no switch of its own. Cached until memory.json changes.
  */
 export function scopeFor(
   ctx: BridgeContext,
-  thread = ctx.worker?.thread,
+  thread: string | null | undefined = ctx.worker?.thread,
 ): { scope: MemoryScope; agentDir: string; maxBytes: number } | null {
   try {
     if (ctx.config.config.threads.find((t) => t.id === thread)?.session_opts?.memory === false) return null
@@ -558,16 +563,16 @@ type Sent = { set: Set<string>; ts: number; file: string; wrote: boolean }
 const pointed = new WeakMap<BridgeContext, Map<string, Sent>>()
 
 /**
- * The list of notes already pointed at in one thread session. It lives in the state folder, `reflex-sessions/thread-<id>.json`
+ * The list of notes already pointed at in one session. It lives in the state folder, `reflex-sessions/thread-<lane>.json`
  * ({sent, ts}), the same folder and shape the hook's `reset` mode works in: the hook deletes the file after a compaction or a
  * clear, and the next lookup finds none and starts again. Where that hook is not registered for the thread, the list expires 6
  * hours after its last write instead. A file that cannot be written leaves the list in memory only, which is the old behaviour.
  */
-function sentFor(ctx: BridgeContext, stateDir: string, thread: string): Sent {
-  const file = join(stateDir, 'reflex-sessions', `thread-${thread}.json`)
-  const byThread = pointed.get(ctx) ?? new Map<string, Sent>()
-  pointed.set(ctx, byThread)
-  const mem = byThread.get(thread)
+function sentFor(ctx: BridgeContext, stateDir: string, lane: string): Sent {
+  const file = join(stateDir, 'reflex-sessions', `thread-${lane}.json`)
+  const byLane = pointed.get(ctx) ?? new Map<string, Sent>()
+  pointed.set(ctx, byLane)
+  const mem = byLane.get(lane)
   const now = ctx.clock.now()
   let cur: Sent = mem && mem.file === file ? mem : { set: new Set(), ts: now, file, wrote: false }
   try {
@@ -580,7 +585,7 @@ function sentFor(ctx: BridgeContext, stateDir: string, thread: string): Sent {
     if (cur.wrote) cur = { set: new Set(), ts: now, file, wrote: false }
   }
   if (now - cur.ts > SENT_TTL_MS) cur = { set: new Set(), ts: now, file, wrote: cur.wrote }
-  byThread.set(thread, cur)
+  byLane.set(lane, cur)
   return cur
 }
 
@@ -682,7 +687,10 @@ function ensureIndex(
     const parsed = parseGazetteer(JSON.parse(JSON.stringify(built)))
     if (!parsed) throw new Error('the built index did not parse')
     const disk = peekFile(path).format
-    if (disk !== null && disk > GAZETTEER_FORMAT) inMemory.set(path, parsed)
+    // a file of a newer format is never overwritten; an EMPTY index is never written over an older file either (the kit would not
+    // rebuild it: it keeps what it finds at its own format, and the older file is rebuilt by the kit when it is next stale)
+    if (disk !== null && (disk > GAZETTEER_FORMAT || (disk < GAZETTEER_FORMAT && built.notes.length === 0)))
+      inMemory.set(path, parsed)
     else
       try {
         const dir = dirname(path)
@@ -778,7 +786,7 @@ function dropIndexIfMemoryOff(ctx: BridgeContext): void {
 export function refreshIndex(ctx: BridgeContext): void {
   try {
     if (ctx.config.config.dev?.note_lookup === false || process.env.TALOS_MEMORY_REFLEX_OFF === '1') return
-    const s = scopeFor(ctx, 'main')
+    const s = scopeFor(ctx, null)
     if (!s) {
       dropIndexIfMemoryOff(ctx)
       return
@@ -801,13 +809,14 @@ export function forgetIndexState(): void {
 }
 
 /**
- * The pointers for one owner message, or none: any off switch, a missing or stale gazetteer, no readable note, or any error at
+ * The pointers for one owner message, read by the session `lane` (session-lane.ts), or none: any off switch, a missing or stale gazetteer, no readable note, or any error at
  * all gives []. Never throws and never logs the text.
  */
-export function lookupNotes(ctx: BridgeContext, text: string, thread = 'main'): NotePointer[] {
+export function lookupNotes(ctx: BridgeContext, text: string, lane = MAIN_LANE): NotePointer[] {
   try {
     if (ctx.config.config.dev?.note_lookup === false) return []
     if (process.env.TALOS_MEMORY_REFLEX_OFF === '1') return []
+    const thread = threadOfLane(lane)
     const s = scopeFor(ctx, thread)
     if (!s) {
       dropIndexIfMemoryOff(ctx)
@@ -819,7 +828,7 @@ export function lookupNotes(ctx: BridgeContext, text: string, thread = 'main'): 
     const gaz = ensureIndex(ctx, s, path, 'lookup')
     // the path is named from this agent folder (gazetteerPath), so the file is this folder's own
     if (!gaz) return []
-    const sent = sentFor(ctx, dirname(path), THREAD_ID.test(thread) ? thread : 'main')
+    const sent = sentFor(ctx, dirname(path), thread !== null && THREAD_ID.test(thread) ? lane : MAIN_LANE)
     const out = notesFor(text, { gaz, scope: s.scope, seen: sent.set })
     if (out.length) saveSent(ctx, sent)
     return out

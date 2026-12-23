@@ -1,4 +1,4 @@
-// gate-reads: install.sh kit/* apps/chronos/* scripts/*
+// gate-reads: install.sh kit/* apps/chronos/* scripts/install-*.sh
 // A scheduler (Chronos) that cannot be added must never fail a NEW install: the agent is complete, one plain line says the
 // scheduler was not added, a marker says why, and a rerun finishes it. One test per fault, driven through the root ./install.sh on
 // a Mac made of stubs (root-install-sched-harness.ts): first run, the same run again with the fault still there (loud, nothing

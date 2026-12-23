@@ -12,7 +12,7 @@ right for an agent working on behalf of someone who is not an engineer:
   1. reading or copying a `.env` file            (secrets; `.env.example` is fine)
   2. recursive deletes                           (`rm -r`, `rm -rf`, `rm --recursive`)
   3. `git add -A` / `git add .` / `git add --all`  (sweeps secrets and the vault into history)
-  4. force pushes, `git reset --hard`, `git clean -f`
+  4. force pushes, `git reset --hard`, `git clean -f`  (2 to 4 also with `git -C <folder>`, and flags apart, joined or quoted)
   5. piping a download into a shell              (`curl … | sh`, `wget … | bash`)
   6. writing in the Mac app's folders            (~/Library/Application Support/app.talos.desktop and <Talos home>/auto-update: Write, Edit, MultiEdit,
                                                   NotebookEdit by path; Bash by what it writes). Reading there is fine.
@@ -47,7 +47,7 @@ repository (also by GIT_DIR=, --git-dir=, --work-tree= or the folder they run in
 tripwire-not-fence honesty as above: the write guard is the main protection for the updater's git path, and the sha256-pinned release
 tarball (the archive checkout) is the real fix.
 """
-import json, os, re, shlex, subprocess, sys
+import functools, json, os, re, shlex, subprocess, sys
 
 
 def unattended():
@@ -71,20 +71,209 @@ RULES = [
     (re.compile(r'(?<![\w.-])\.env(?:\.(?!example\b)[\w-]+)?(?![\w.-])'),
      "reads a .env file. Secrets stay out of the agent's hands: use the value's NAME in the "
      "skill and let the process read it from the environment."),
-    # 2. recursive / forced rm -- flag anchored to whitespace, so paths cannot match
-    (re.compile(r'(?:^|[\s;&|(])rm\s+(?:-[a-zA-Z]*[rR][a-zA-Z]*\s|--recursive\b)'),
-     "is a recursive delete. Delete named files one at a time, or ask the user."),
-    # 3. sweeping git adds
-    (re.compile(r'(?:^|[\s;&|(])git\s+add\s+(?:-A\b|--all\b|\.(?:\s|$)|-a\b)'),
-     "is a sweeping `git add`. Name the paths (memory wiki .claude CLAUDE.md); this is how a "
-     ".env or a personal vault ends up in history."),
-    # 4. history-destroying git
-    (re.compile(r'(?:^|[\s;&|(])git\s+(?:push\s+[^|;&]*(?:--force\b|-f\b)|reset\s+--hard\b|clean\s+-[a-zA-Z]*f)'),
-     "rewrites or discards git history. Ask the user; there is no undo for the undo."),
+    # 2 to 4 (recursive rm, sweeping git add, history-destroying git) are read word by word: git_rm_refusal below
     # 5. download piped into a shell
     (re.compile(r'\b(?:curl|wget)\b[^|]*\|\s*(?:sudo\s+)?(?:ba|z|da)?sh\b'),
      "pipes a download straight into a shell. Download it, show the user, then run it."),
 ]
+
+
+# Rules 2 to 4: rm and git, read word by word the way the shell splits them. Options may come before the git verb (`git -C <folder> reset`),
+# flags may stand apart, joined, quoted or after another argument, and reading stops where the command does, so the next line's -f is
+# never taken for this one's. _plain_refusal is the floor under that reader: the direct spellings, by pattern, wherever they stand, so
+# a quote or an expansion the reader takes the wrong way cannot let one of those through.
+RM_WHY = "is a recursive delete. Delete named files one at a time, or ask the user."
+ADD_WHY = ("is a sweeping `git add`. Name the paths (memory wiki .claude CLAUDE.md); this is how a "
+           ".env or a personal vault ends up in history.")
+HISTORY_WHY = "rewrites or discards git history. Ask the user; there is no undo for the undo."
+LONG_WHY = "repeats git commands on one line too many times to check. Split it into shorter commands."
+
+_HEAD = re.compile(r'(?:^|[\s;&|(])\\?(?:[^\s;&|()<>"\'`]*/)?(git|rm)(?=[\s<>]|\\\n|$)')
+_GAP = re.compile(r'(?:[ \t\r\f\v]|\\\n)*')                       # a backslash line break does not end the command
+_REDIRECT = re.compile(r'(?:\d+|&)?(?:>>?|<{1,3})[&|]?-?')
+# Every loop here starts each round on a different character, so a match never takes more than one pass over the text.
+_WORD = re.compile(r'(?:"[^"\\]*(?:\\.[^"\\]*)*"|\'[^\']*\'|`[^`]*`|\\.|\$\([^()]*(?:\([^()]*\)[^()]*)*\)|\$|[^ \t\r\n\f\v"\'`\\$;&|()<>]+)+', re.S)
+_CUT = re.compile(r'([^"\'`\\]+)["\'`\\]')
+_QUOTED = re.compile(r'\$?"([^"\\]*(?:\\.[^"\\]*)*)"|\$?\'([^\']*)\'|\\(.)', re.S)
+_GIT_VALUED = frozenset(("-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env", "--attr-source"))   # value is the next word
+_SWEEP = re.compile(r'^(?:-[B-Za-z]*A[A-Za-z]*|-a|--al?l?)$')
+_EVERYTHING = re.compile(r'^(?::/|(?:\.{1,2}/+)*(?:\.{1,2}|\*)?)$')      # . ./ .. ../ * ./* :/
+_ADD_HARMLESS = re.compile(r'^(?:-[a-df-hj-moq-tv-zA-Z]*[nupie][A-Za-z]*|--(?:dry-run|update|patch|interactive|edit|refresh|renormalize))$')
+_BRACES = re.compile(r'(\$?)\{([^{}]*)\}')                          # {a,b} and ${NAME:+value}
+_DEFAULT = re.compile(r'^!?\w+(?:\[[^\]]*\])?:?[-+=]')              # the NAME:+ of ${NAME:+value}
+_ECHO = re.compile(r'(?:\$\(|`)\s*(?:echo|printf)\s([^()`]*)')
+# --force or -f as a flag of its own (not the end of fix-f), or right after a variable that may be empty (${F--force}, $X-f)
+_FORCE = re.compile(r'(?:(?<!\w)|\$\{?\w+)(?:--force|-f)\b')
+
+_START, _SP = r'(?:^|[\s;&|(])', r'[ \t\r\f\v]+'
+_PLAIN_RM = re.compile(_START + 'rm' + _SP + r'(?:-[a-qs-zA-QS-Z]*[rR][a-zA-Z]*\s|--recursive\b)')
+_PLAIN_ADD = re.compile(_START + 'git' + _SP + 'add' + _SP + r'(?:-A\b|--all\b|\.(?:\s|$)|-a\b)')
+_PLAIN_HISTORY = re.compile(_START + 'git' + _SP + '(?:reset' + _SP + r'--hard\b|clean' + _SP + r'-[a-zA-Z]*f)')
+_PLAIN_PUSH = re.compile(_START + 'git' + _SP + 'push' + _SP)
+
+
+def _plain_refusal(command):
+    text = re.sub(r'(?<!\\)((?:\\\\)*)\\\n', r'\1 ', command)        # a backslash line break does not end the command
+    for rx, why in ((_PLAIN_RM, RM_WHY), (_PLAIN_ADD, ADD_WHY), (_PLAIN_HISTORY, HISTORY_WHY)):
+        if rx.search(text):
+            return why
+    for part in re.split(r'[|;&\n]', text):
+        push = _PLAIN_PUSH.search(part)
+        if push:
+            rest = part[push.end() - 1:]
+            comment = re.search(r'\s#', rest)
+            if comment and not re.search(r'["\'`]', part[:push.end() + comment.start()]):       # in quotes, a # may be no comment
+                rest = rest[:comment.start()]
+            if _FORCE.search(rest):
+                return HISTORY_WHY
+    return None
+
+
+class _TooLong(Exception):
+    pass
+
+
+def _unquote(raw):
+    def plain(m):
+        if m.group(1) is not None:
+            return re.sub(r'\\(["\\$`\n])', lambda e: e.group(1).strip("\n"), m.group(1))
+        return m.group(2) if m.group(2) is not None else m.group(3).strip("\n")
+    return _QUOTED.sub(plain, raw)
+
+
+def _expansions(w):
+    """The words `w` may turn into where the shell fills it in: {a,b}, ${NAME:+value}, $(echo value)."""
+    out = [x.strip("\"'") for m in _ECHO.finditer(w) for x in m.group(1).split()]
+    groups = list(_BRACES.finditer(w))
+    for k, m in enumerate(groups):
+        before = w[groups[k - 1].end() if k else 0:m.start()]
+        after = w[m.end():groups[k + 1].start() if k + 1 < len(groups) else len(w)]
+        before = _DEFAULT.sub("", re.split(r'[{,]', before)[-1])  # a group inside another one
+        after = re.split(r'[},]', after)[0]
+        if m.group(1):
+            value = _DEFAULT.sub("", m.group(2))
+            parts = value.split() if value != m.group(2) else []
+        else:
+            parts = m.group(2).split(",") if "," in m.group(2) or k or len(groups) > 1 or "{" in w[:m.start()] else []
+        for part in parts:
+            if len(before) + len(after) > 100:                    # no flag, and no name for everything, is that long
+                break
+            out.append(before + part + after)
+    return out
+
+
+def _words(text, pos, left, quoted):
+    """The words from `pos` to the end of that one command, as (word, cut). `cut` is the part before a quote that may close a string the
+    command stands in (`run('cd x && git reset --hard', ...)`), else None. `quoted` says that a quote stands
+    before the command, `left` holds the characters all walks together may read."""
+    depth = 0
+    while True:
+        start, pos = pos, _GAP.match(text, pos).end()
+        redirect = _REDIRECT.match(text, pos)
+        if redirect:
+            pos = _GAP.match(text, redirect.end()).end()
+        m = _WORD.match(text, pos) if text[pos:pos + 1] != "#" else None
+        end = m.end() if m else pos
+        left[0] -= end - start + 1
+        if left[0] < 0:
+            raise _TooLong()
+        if m and not redirect:                                    # the word after a redirect is a file name, not an argument
+            cut, after = _CUT.match(m.group()) if quoted else None, text[end:end + 1]
+            yield _unquote(m.group()), cut.group(1) if cut else (m.group() if after and after in "\"'`" else None)
+        pos = end
+        if m or redirect:
+            continue
+        c = text[pos:pos + 1]
+        if c == "(":
+            depth += 1
+        elif c == ")" and depth:
+            depth -= 1
+        else:
+            return
+        pos += 1
+
+
+def _rm_recursive(words):
+    for w, cut in words:                                          # macOS's rm reads options only before the first name
+        if any(re.match(r'^-[A-Za-z]*[rR]|^--rec', v) for v in _expansions(w)):
+            return True
+        if w[:1] in ("$", "`"):                                   # may be more options, or nothing at all
+            continue
+        if w in ("--", "-", "--cached") or not w.startswith("-") or (cut and (cut == w or not re.match(r'^-[A-Za-z]+$', w))):
+            return False                                          # --cached: git rm, the files stay; cut: prose that ends in rm -rf
+        if re.match(r'^-[A-Za-z]*[rR]', w) or (len(w) > 2 and "--recursive".startswith(w)):
+            return True
+    return False
+
+
+def _git_why(words):
+    verb = None
+    for w, _ in words:
+        if w in _GIT_VALUED:
+            next(words, None)
+        elif w[:1] not in ("-", "$", "`"):                        # $OPTS may be options, or nothing at all
+            verb = w
+            break
+    if verb not in ("push", "reset", "clean", "add", "stage"):
+        return None
+    harmless = names_only = False                                 # a dry run (or tracked files only) came earlier; after `--`
+    waived = None                                                 # what `harmless` let pass, refused after all by a later --no-dry-run
+    for w, cut in words:
+        if verb == "push" and re.search(r'[$`{]', w) and _FORCE.search(w):
+            return HISTORY_WHY
+        for v in (w, cut, *_expansions(w)):
+            if v is None:
+                continue
+            if verb == "push":                                    # -o takes a value; +ref is a force push of that ref
+                if re.match(r'^-(?:(?!o)[A-Za-z0-9])*f|^--forc|^\+.', v):
+                    return HISTORY_WHY
+            elif verb == "reset":
+                if not names_only and len(v) > 3 and "--hard".startswith(v):
+                    return HISTORY_WHY
+            elif verb == "clean":
+                if not names_only and (re.match(r'^-[A-Za-z]*f', v) or (len(v) > 2 and "--force".startswith(v))):
+                    if not harmless:
+                        return HISTORY_WHY
+                    waived = HISTORY_WHY
+            elif v and ((not names_only and _SWEEP.match(v)) or _EVERYTHING.match(v)):
+                if not harmless and not (v == w and _ADD_HARMLESS.match(w)):      # -nA is both at once
+                    return ADD_WHY
+                waived = ADD_WHY
+        if names_only:
+            continue
+        if w == "--":
+            names_only = True
+        elif w.startswith("--no-"):
+            if waived:
+                return waived
+            harmless = False                                      # --no-dry-run takes an earlier -n back
+        elif verb == "clean":
+            if re.match(r'^-(?:(?!e)[A-Za-z])*e$', w) or w == "--exclude":
+                next(words, None)                                 # its value, even one spelled -n
+            elif re.match(r'^-(?:(?!e)[A-Za-z])*n', w) or w == "--dry-run":
+                harmless = True
+        elif w in ("--chmod", "--pathspec-from-file"):
+            next(words, None)
+        elif _ADD_HARMLESS.match(w):
+            harmless = True
+    return None
+
+
+def git_rm_refusal(command):
+    why = _plain_refusal(command)
+    if why:
+        return why
+    left = [1000000 + 4 * len(command)]
+    first_quote = re.search(r'["\'`]|$', command).start()
+    try:
+        for m in _HEAD.finditer(command):
+            words = _words(command, m.end(), left, first_quote < m.start())
+            why = _git_why(words) if m.group(1) == "git" else (RM_WHY if _rm_recursive(words) else None)
+            if why:
+                return why
+    except _TooLong:
+        return LONG_WHY
+    return None
 
 
 APP_WHY = ("writes in a folder the Talos app's updater runs code from (~/Library/Application Support/app.talos.desktop, its git checkout, "
@@ -258,6 +447,15 @@ def bash_writes_app(command, cwd):
 STUB_GIT_WHY = "git isn't installed on this Mac; Talos skips the weekly commit until it is."
 
 
+@functools.lru_cache(maxsize=None)
+def _no_tools(xcode_select):
+    """True when `xcode-select -p` fails. Asked once per check: a command that names git thousands of times would start it as often."""
+    try:
+        return subprocess.run([xcode_select, "-p"], capture_output=True, timeout=10).returncode != 0
+    except Exception:
+        return False               # a check that cannot run fails OPEN: it never takes git away from a Mac that has it
+
+
 def is_stub_git(path):
     """True when `path` is Apple's git stub: the same file as /usr/bin/git (a link, or another spelling of it) on a Mac with no command
     line tools (`xcode-select -p` fails, or there is no xcode-select). TALOS_TEST_SHIM_GIT names the stub in tests, standing for a Mac."""
@@ -271,10 +469,7 @@ def is_stub_git(path):
                if d and os.path.isfile(os.path.join(d, "xcode-select"))), None)
     if xs is None:
         return True
-    try:
-        return subprocess.run([xs, "-p"], capture_output=True, timeout=10).returncode != 0
-    except Exception:
-        return False               # a check that cannot run fails OPEN: it never takes git away from a Mac that has it
+    return _no_tools(xs)
 
 
 def app_tool_refusal(command, cwd):
@@ -394,7 +589,7 @@ def check(command):
     for rx, why in RULES:
         if rx.search(command):
             return why
-    return None
+    return git_rm_refusal(command)
 
 
 def arm_timeout(seconds=None):

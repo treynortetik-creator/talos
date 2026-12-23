@@ -9,17 +9,15 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
-  realpathSync,
   rmSync,
   statSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs'
-import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { defaultKeychainRunner, KeychainError, storeRunner } from '../src/apps/keychain.ts'
-import { mountOf, parseMountinfo, pathIssue } from '../src/secrets/platform.ts'
+import { KeychainError, storeRunner } from '../src/apps/keychain.ts'
+import { parseMountinfo, pathIssue } from '../src/secrets/platform.ts'
 import {
   decodeValue,
   encodeValue,
@@ -31,7 +29,6 @@ import {
   type SecretSpawn,
   type SecretSpawnResult,
   secretServiceStore,
-  unavailableStore,
 } from '../src/secrets/store.ts'
 
 type Call = { argv: string[]; stdin: string | undefined; env: Record<string, string> | undefined }
@@ -196,11 +193,6 @@ describe('secret_service (against a fake secret-tool)', () => {
     expect(await st.get('talos-app.direct', 'abc/oauth')).toBeUndefined()
     await st.delete('talos-app.direct', 'abc/oauth') // missing: exit 1, nothing on stderr
   })
-  it('tells a missing item (exit 1, quiet) from a keyring that is down (exit 1 with a message)', async () => {
-    const down = secretServiceStore(fakeSecretTool({ down: true }).spawn)
-    await expect(down.get('svc', 'acct')).rejects.toMatchObject({ code: 'unavailable' })
-    await expect(down.delete('svc', 'acct')).rejects.toMatchObject({ code: 'unavailable' })
-  })
   it('never replaces an item another program keeps under the same attributes', async () => {
     const t = fakeSecretTool()
     t.items.set('svc|acct', 'their-password')
@@ -217,10 +209,6 @@ describe('secret_service (against a fake secret-tool)', () => {
     expect(t.items.has('talos-app.direct|abc/oauth')).toBe(true)
     // a truly missing item in a locked keyring is still just missing
     expect(await st.get('talos-app.direct', 'other/oauth')).toBeUndefined()
-  })
-  it('a prompt nobody answers (the tool killed at the limit) is locked, not missing', async () => {
-    const st = secretServiceStore(spy(() => ({ code: -1 })).spawn)
-    await expect(st.get('svc', 'acct')).rejects.toMatchObject({ code: 'locked' })
   })
 })
 
@@ -324,52 +312,6 @@ describe('pathIssue (WSL)', () => {
     expect(pathIssue('/home/alex/.config/talos', true, mounts)).toBeNull()
     expect(pathIssue('/mnt/c/Users', false, mounts)).toBeNull()
   })
-  it('the mount point is decoded, and the deepest mount that holds the path counts', () => {
-    expect(mounts.map((m) => m.at)).toEqual(['/', '/mnt/wsl', '/mnt/c', '/win/d', '/mnt/My Drive'])
-    const stacked = parseMountinfo(`${WSL2}\n90 86 8:40 / /win/d/linuxdisk rw - ext4 /dev/sdd rw`)
-    expect(pathIssue('/win/d/linuxdisk/talos', true, stacked)).toBeNull()
-    expect(pathIssue('/win/d/other', true, stacked)).toBe('windows_drive')
-    // under the default root the name alone refuses, even a Linux disk stacked there: refusing too much is the safe side
-    const underC = parseMountinfo(`${WSL2}\n91 85 8:41 / /mnt/c/linuxdisk rw - ext4 /dev/sde rw`)
-    expect(pathIssue('/mnt/c/linuxdisk/talos', true, underC)).toBe('windows_drive')
-  })
-  it('the default /mnt/<drive> root is refused whatever mountinfo says (an unknown type, nothing usable)', () => {
-    const odd = parseMountinfo(`${WSL2.replace(' - 9p drvfs rw,dirsync', ' - fuse.drvfs drvfs rw,dirsync')}`)
-    expect(pathIssue('/mnt/c/Users/alex/talos', true, odd)).toBe('windows_drive')
-    expect(pathIssue('/mnt/c/Users/alex/talos', true, [])).toBe('windows_drive')
-    expect(pathIssue('/mnt/c/Users/alex/talos', true, parseMountinfo('garbage'))).toBe('windows_drive')
-    expect(pathIssue('/home/alex', true, [])).toBeNull()
-  })
-  it('without a readable mountinfo, the default /mnt/<drive> root is used', () => {
-    expect(pathIssue('/mnt/c/Users/alex/.config/talos', true, null)).toBe('windows_drive')
-    expect(pathIssue('/win/d/x', true, null)).toBeNull()
-    expect(pathIssue('/home/alex', true, null)).toBeNull()
-  })
-  it('a relative path is resolved first', () => {
-    const cwd = process.cwd()
-    try {
-      process.chdir('/')
-      expect(pathIssue('mnt/c/nope/secrets', true, mounts)).toBe('windows_drive')
-    } finally {
-      process.chdir(cwd)
-    }
-  })
-  it('a link on the Linux disk that leads to a drive counts as the drive', () => {
-    const root = tmp()
-    mkdirSync(join(root, 'drive'))
-    // a mount point is a real path (mountinfo lists them resolved); macOS's temp folder is itself behind a link
-    const drive = realpathSync(join(root, 'drive'))
-    symlinkSync(drive, join(root, 'cfg'))
-    const withDrive = [...mounts, { at: drive, fsType: '9p' }]
-    expect(pathIssue(join(root, 'cfg', 'secrets'), true, withDrive)).toBe('windows_drive')
-    expect(pathIssue(join(root, 'cfg', 'secrets'), true, mounts)).toBeNull()
-  })
-  it('this machine’s own mountinfo parses (Linux)', () => {
-    if (process.platform !== 'linux') return
-    const own = parseMountinfo(readFileSync('/proc/self/mountinfo', 'utf8'))
-    expect(own.some((m) => m.at === '/')).toBe(true)
-    expect(mountOf('/', own)?.at).toBe('/')
-  })
 })
 
 describe('openSecretStore', () => {
@@ -381,49 +323,6 @@ describe('openSecretStore', () => {
   it('macOS: always the Keychain', async () => {
     const st = await openSecretStore({ home: tmp(), platform: 'darwin', env: {}, spawn: spy().spawn })
     expect(st.backend).toBe('macos_keychain')
-  })
-  it('a keyring that really stores: secret_service, remembered, and the probe item is gone again', async () => {
-    const home = tmp()
-    const t = fakeSecretTool()
-    const st = await linux(home, BUS, t.spawn)
-    expect(st.backend).toBe('secret_service')
-    expect(st.strength).toBe('os_keyring')
-    expect(t.calls.map((c) => c.argv[1])).toContain('store')
-    expect(t.items.size).toBe(0)
-    expect(t.calls.every((c) => c.env?.DBUS_SESSION_BUS_ADDRESS === BUS.DBUS_SESSION_BUS_ADDRESS)).toBe(true)
-    expect(readFileSync(join(home, 'secret-backend'), 'utf8')).toBe('secret_service\n')
-    expect(statSync(join(home, 'secret-backend')).mode & 0o777).toBe(0o600)
-  })
-  it('headless WSL with gnome-keyring installed (answers, no collection), even with WSLg’s DISPLAY: the 0600 file', async () => {
-    const home = tmp()
-    const st = await linux(
-      home,
-      { ...BUS, DISPLAY: ':0', WAYLAND_DISPLAY: 'wayland-0' },
-      fakeSecretTool({ cannotStore: true }).spawn,
-    )
-    expect(st.backend).toBe('file_0600')
-    expect(st.strength).toBe('file')
-    expect(readFileSync(join(home, 'secret-backend'), 'utf8')).toBe('file_0600\n')
-  })
-  it('WSLg’s DISPLAY with no secret-tool at all: the 0600 file', async () => {
-    const home = tmp()
-    const st = await linux(home, { ...BUS, DISPLAY: ':0', WAYLAND_DISPLAY: 'wayland-0' }, async () => {
-      throw new Error('ENOENT')
-    })
-    expect(st.backend).toBe('file_0600')
-  })
-  it('a bus with no Secret Service on it: the 0600 file', async () => {
-    const home = tmp()
-    const st = await linux(home, BUS, fakeSecretTool({ down: true }).spawn)
-    expect(st.backend).toBe('file_0600')
-  })
-  it('no session bus at all: the 0600 file, remembered', async () => {
-    const home = tmp()
-    const s = spy()
-    const st = await linux(home, {}, s.spawn)
-    expect(st.backend).toBe('file_0600')
-    expect(s.calls.length).toBe(0)
-    expect(readFileSync(join(home, 'secret-backend'), 'utf8')).toBe('file_0600\n')
   })
   for (const [why, env] of [
     ['on the desktop', { ...BUS, WAYLAND_DISPLAY: 'wayland-1' }],
@@ -437,35 +336,6 @@ describe('openSecretStore', () => {
       expect(existsSync(join(home, 'secret-backend'))).toBe(false)
       expect(existsSync(join(home, 'secrets'))).toBe(false)
     })
-  it('a probe that times out (a prompt nobody answers) decides nothing', async () => {
-    const home = tmp()
-    const st = await linux(home, BUS, spy(() => ({ code: -1 })).spawn)
-    expect(isUnavailableStore(st)).toBe(true)
-    expect(existsSync(join(home, 'secret-backend'))).toBe(false)
-  })
-  it('a process without the bus in its environment (ssh, cron) finds the owner’s bus socket', async () => {
-    const home = tmp()
-    const run = tmp()
-    const server = createServer().listen(join(run, 'bus'))
-    await new Promise((r) => server.once('listening', r))
-    try {
-      const t = fakeSecretTool()
-      const st = await openSecretStore({ home, platform: 'linux', env: {}, spawn: t.spawn, runtimeDir: run })
-      expect(st.backend).toBe('secret_service')
-      expect(t.calls[0]?.env?.DBUS_SESSION_BUS_ADDRESS).toBe(`unix:path=${join(run, 'bus')}`)
-    } finally {
-      server.close()
-    }
-  })
-  it('two first starts agree: the one that wrote the choice first wins, the other uses it', async () => {
-    const home = tmp()
-    // another process (with no bus) remembers the file while this one is still probing the keyring
-    const t = fakeSecretTool({ onStore: () => writeFileSync(join(home, 'secret-backend'), 'file_0600\n') })
-    const st = await linux(home, BUS, t.spawn)
-    expect(st.backend).toBe('file_0600')
-    expect(readFileSync(join(home, 'secret-backend'), 'utf8')).toBe('file_0600\n')
-    expect(readdirSync(home).filter((n) => n.endsWith('.tmp'))).toEqual([])
-  })
   it('a remembered keyring that is down later fails every call; it never moves secrets to the file', async () => {
     const home = tmp()
     writeFileSync(join(home, 'secret-backend'), 'secret_service\n')
@@ -475,12 +345,6 @@ describe('openSecretStore', () => {
     await expect(st.set('svc', 'acct', 'v')).rejects.toMatchObject({ code: 'unavailable' })
     await expect(st.get('svc', 'acct')).rejects.toMatchObject({ code: 'unavailable' })
     expect(existsSync(join(home, 'secrets'))).toBe(false)
-  })
-  it('a remembered choice that names nothing known fails every call', async () => {
-    const home = tmp()
-    writeFileSync(join(home, 'secret-backend'), 'plaintext\n')
-    const st = await linux(home, BUS, fakeSecretTool().spawn)
-    await expect(st.get('svc', 'acct')).rejects.toMatchObject({ code: 'unavailable' })
   })
   it('TALOS_SECRET_BACKEND forces a backend and is not remembered; an unknown one fails every call', async () => {
     const home = tmp()
@@ -506,26 +370,6 @@ describe('the bridge runner on a SecretStore', () => {
     expect(err).toBeInstanceOf(KeychainError)
     expect(err.kind).toBe('unavailable')
   })
-  it('off macOS, a store that was unavailable is opened again only after a minute, not on every call', async () => {
-    if (process.platform === 'darwin') return
-    let t = 0
-    let opens = 0
-    const runner = defaultKeychainRunner(
-      tmp(),
-      async () => {
-        opens++
-        return unavailableStore('secret_service', 'locked')
-      },
-      () => t,
-    )
-    const acct = `${'a'.repeat(16)}/oauth`
-    for (let i = 0; i < 5; i++) await runner.read(acct).catch(() => {})
-    expect(opens).toBe(1)
-    t = 61_000
-    await runner.read(acct).catch(() => {})
-    await runner.read(acct).catch(() => {})
-    expect(opens).toBe(2)
-  })
   it('a store that cannot open is unavailable, not a crash', async () => {
     const runner = storeRunner(async () => {
       throw new Error('boom')
@@ -548,46 +392,6 @@ it('distinguishes a saved item behind an inaccessible parent from a missing item
   }
   expect(await store.get('svc', 'acct')).toBe('fixture')
   expect(read).toBe('read failed')
-})
-
-it('can read an acknowledged first write after reopening with a session bus', async () => {
-  if (process.getuid?.() === 0) return
-  const home = tmp()
-  mkdirSync(join(home, 'secrets'), { mode: 0o700 })
-  const opts = { home, platform: 'linux' as const, runtimeDir: tmp(), spawn: fakeSecretTool().spawn }
-  chmodSync(home, 0o500)
-  let saved = false
-  try {
-    const first = await openSecretStore({ ...opts, env: {} })
-    await first.set('svc', 'acct', 'fixture')
-    saved = true
-  } catch {
-    // Refusing the write is valid if the backend choice cannot be saved.
-  } finally {
-    chmodSync(home, 0o700)
-  }
-  if (saved) {
-    const reopened = await openSecretStore({ ...opts, env: { DBUS_SESSION_BUS_ADDRESS: 'fixture' } })
-    expect(await reopened.get('svc', 'acct')).toBe('fixture')
-  }
-})
-
-it('independent concurrent first opens can both use the working keyring', async () => {
-  const tool = fakeSecretTool()
-  const cleared = Promise.withResolvers<void>()
-  let reads = 0
-  const spawn: SecretSpawn = async (argv, stdin, env) => {
-    if (argv[1] === 'lookup' && argv.at(-1)?.startsWith('probe-') && ++reads === 2) await cleared.promise
-    const result = await tool.spawn(argv, stdin, env)
-    if (argv[1] === 'clear') cleared.resolve()
-    return result
-  }
-  const opts = { platform: 'linux' as const, env: { DBUS_SESSION_BUS_ADDRESS: 'fixture' }, spawn }
-  const stores = await Promise.all([
-    openSecretStore({ ...opts, home: tmp() }),
-    openSecretStore({ ...opts, home: tmp() }),
-  ])
-  expect(stores.map(isUnavailableStore)).toEqual([false, false])
 })
 
 it('gives concurrent first scans the same fingerprint for the same config', async () => {

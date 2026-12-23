@@ -7,6 +7,7 @@ import { type Clock, type RelayHandle, realClock } from '@talos-app/testkit'
 import { resetAuthImplementation } from '../../src/auth/contract.ts'
 import { NoopTransport } from '../../src/core/push.ts'
 import { runtimeOf } from '../../src/core/runtime.ts'
+import type { DiskSpace } from '../../src/core/volume.ts'
 import { loadEnv } from '../../src/env.ts'
 import { type RunningRelay, startRelay } from '../../src/index.ts'
 import type { Logger } from '../../src/services.ts'
@@ -24,6 +25,8 @@ export const ORIGIN = 'https://relay.example.com'
  * closes an idle socket that way; production's own close is tested at 5 s in keepalive-production.test.ts.
  */
 export const TEST_KEEP_ALIVE_MS = 10 * 60_000
+
+const GIB = 1024 ** 3
 
 export type TestRelay = RelayHandle & {
   relay: RunningRelay
@@ -49,6 +52,10 @@ export async function startTestRelay(
     apnsAuthority?: (env: 'sandbox' | 'production') => string
     /** Keep production's keep-alive (Node's default) instead of TEST_KEEP_ALIVE_MS: for the test of production's own close. */
     productionKeepAlive?: boolean
+    /** The event-loop watch's readings and timer (loop-stall.test.ts). */
+    loopWatch?: import('@talos-app/protocol/event-loop-stall').LoopWatchSeams
+    /** What the data volume has free. Default: plenty, whatever this machine's own disk holds. */
+    disk?: () => DiskSpace | null
   } = {},
 ): Promise<TestRelay> {
   const dir = opts.dir ?? mkdtempSync(join(tmpdir(), 'talos-relay-'))
@@ -71,10 +78,12 @@ export async function startTestRelay(
     port: 0,
     clock: opts.clock ?? realClock,
     transport,
+    disk: opts.disk ?? (() => ({ free: 40 * GIB, total: 50 * GIB })),
     ...(opts.log ? { log: opts.log } : {}),
     ...(opts.ntfyFetch ? { ntfyFetch: opts.ntfyFetch } : {}),
     ...(opts.apnsAuthority ? { apnsAuthority: opts.apnsAuthority } : {}),
     ...(opts.webDir ? { webDir: opts.webDir } : {}),
+    ...(opts.loopWatch ? { loopWatch: opts.loopWatch } : {}),
   })
   if (!opts.productionKeepAlive) relay.http.keepAliveTimeout = TEST_KEEP_ALIVE_MS
   let stopped = false

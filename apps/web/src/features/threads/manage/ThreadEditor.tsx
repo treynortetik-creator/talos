@@ -8,6 +8,7 @@ import { cn } from '../../../ui/cn.ts'
 import { Button, keepEscapeInBox, Sheet, SheetContent, SheetDescription, SheetTitle } from '../../../ui/index.ts'
 import { ThreadIcon } from '../../../ui/ThreadIcon.tsx'
 import { useMediaQuery } from '../../settings/useMedia.ts'
+import { SIDE_CHAT_BLOCKED } from '../subThreads.ts'
 import { ColorField, IconField, NameField, NotifyField, TopicField, UpdateMacNote } from './ThreadFields.tsx'
 import { useThreadForm } from './useThreadForm.ts'
 
@@ -18,8 +19,11 @@ export function ThreadEditor({
   onCloseAutoFocus,
   defaultName,
   parent,
+  canStart = true,
 }: {
   parent?: ThreadT
+  /** With `parent`: whether a side chat can still be started there (useCanStartSideChat). It can change while the sheet is open. */
+  canStart?: boolean
   /** What the name field starts as (the caller knows what the thread is for). */
   defaultName?: string
   open: boolean
@@ -36,11 +40,12 @@ export function ThreadEditor({
         data-testid="thread-settings"
         onEscapeKeyDown={keepEscapeInBox}
         {...(onCloseAutoFocus ? { onCloseAutoFocus } : {})}
-        className={cn('flex flex-col gap-4', wide && 'w-[min(100vw,28rem)]')}
+        className={cn('flex flex-col gap-4 overflow-x-hidden', wide && 'w-[min(100vw,28rem)]')}
       >
         {open && (
           <EditorBody
             {...(parent ? { parent } : {})}
+            canStart={canStart}
             close={() => onOpenChange(false)}
             {...(onCreated ? { onCreated } : {})}
             {...(defaultName ? { defaultName } : {})}
@@ -56,7 +61,9 @@ function EditorBody({
   onCreated,
   defaultName,
   parent,
+  canStart,
 }: {
+  canStart: boolean
   close: () => void
   onCreated?: (id: string) => void
   parent?: ThreadT
@@ -74,7 +81,9 @@ function EditorBody({
     }
   }, [])
 
-  const createDisabled = !macOnline || busy || full || !nameOk
+  // the Mac away has its own sentence
+  const blocked = !!parent && macOnline && !canStart
+  const createDisabled = !macOnline || blocked || busy || full || !nameOk
   const create = async () => {
     if (createDisabled) return
     const id = await form.save()
@@ -114,14 +123,19 @@ function EditorBody({
       {!parent && <NotifyField form={form} />}
 
       {!macOnline && <p className="m-0 text-xs text-text-2">Changes need your Mac online.</p>}
-      {err && (
-        <p role="alert" className="m-0 text-sm text-danger">
-          {err}
+      {blocked && (
+        <p role="status" className="m-0 text-xs text-text-2">
+          {SIDE_CHAT_BLOCKED}
         </p>
       )}
 
       <div className="sticky -bottom-4 z-10 -mx-4 mt-auto -mb-4 flex flex-wrap items-center gap-2 border-t border-line bg-surface px-4 pt-3 pb-[max(1rem,env(safe-area-inset-bottom))]">
-        {/* beside the disabled button, so it is in view without scrolling the sheet */}
+        {/* both notes sit beside the button, so they are in view without scrolling the sheet */}
+        {err && (
+          <p role="alert" className="m-0 w-full text-sm text-danger [overflow-wrap:anywhere]">
+            {err}
+          </p>
+        )}
         {full && (
           <p
             id="thread-limit-note"

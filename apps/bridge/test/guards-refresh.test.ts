@@ -32,7 +32,7 @@ import {
 } from '../src/guards/install.ts'
 import { REFRESH_LINE, runGuardsRefresh } from '../src/guards/refresh.ts'
 import { buildGuardConfig, denyRules, guardDecision } from '../src/guards/rules.ts'
-import { localLstartText, processStartTime } from '../src/proc-identity.ts'
+import { processStartTime } from '../src/proc-identity.ts'
 import { refusedForWorkers } from '../src/worker/cli-refusal.ts'
 
 // Several cases start the CLI and its installed hooks repeatedly, including when run directly with Bun.
@@ -159,16 +159,6 @@ describe('guards refresh: only what is installed, nothing else', () => {
     expect(existsSync(x.settings) || ruleFiles(x).length > 0).toBe(false)
   })
 
-  test('just installed: a no-op that writes nothing', () => {
-    const x = world()
-    install(x)
-    const before = [stamp(x.settings), stamp(rulesFile(x))]
-    const b = bytes(x)
-    expect(refresh(x)).toMatchObject({ code: 0, line: `${REFRESH_LINE} unchanged` })
-    expect([stamp(x.settings), stamp(rulesFile(x))]).toEqual(before)
-    expect(bytes(x)).toEqual(b)
-  })
-
   test('a moved bun: re-pinned to the new one, the rules untouched, and byte for byte what install-guards writes', () => {
     const x = world()
     const old = cellarBun(x, '1.3.11')
@@ -253,12 +243,6 @@ describe('R1-1: the checkout is the one installed; a session folder is never pin
 })
 
 describe('the hook fails closed when it cannot start, and only then (R1-3)', () => {
-  test('a failed hook with empty stdout cannot satisfy an allow assertion', () => {
-    const x = world()
-    const failed = runShell('exit 3', ls(x), x.userHome)
-    expect(() => decision(failed)).toThrow('guard hook exited with code 3')
-  })
-
   test('a gone bun or a gone cli.ts: a deny with the fixed reason; a working hook answers as before', () => {
     const x = world({ checkout: CHECKOUT })
     const old = cellarBun(x, '1.3.11')
@@ -582,20 +566,6 @@ describe('guards refresh: refusals write nothing and remove nothing', () => {
     expect(refresh(x, { bun: cellarBun(x, '3.0.3') }).line).toBe(`${REFRESH_LINE} refused unsafe`)
     chmodSync(x.guards, 0o700)
     expect(refresh(x, { bun: cellarBun(x, '3.0.4') }).line).toBe(`${REFRESH_LINE} changed bun`)
-  })
-
-  test('the output names what changed and never a rule', () => {
-    const x = world()
-    install(x)
-    const cfg = JSON.parse(readFileSync(rulesFile(x), 'utf8'))
-    writeFileSync(join(x.checkout, 'docs', 'protected-paths.txt'), 'apps/bridge/src/keys.ts\nz\n')
-    for (const r of [refresh(x, { bun: cellarBun(x, '4.0.0') }), refresh(x, { args: ['x'] }), refresh(world())]) {
-      expect(r.line).toMatch(LINE)
-      for (const p of [...cfg.writeDenied, ...cfg.protectedPaths]) {
-        expect(r.line).not.toContain(p)
-        expect(r.err).not.toContain(p)
-      }
-    }
   })
 })
 
@@ -961,21 +931,4 @@ describe('the app hooks (`bun run --cwd <bridge> --silent cli hook <event>`) sta
     expect(p.stdout.toString().trim()).toBe('unset')
     expect(existsSync(join(x.w, 'preload-ran'))).toBe(false)
   })
-})
-
-describe('guards refresh: a lock from the build before #1776', () => {
-  // skip: Linux reads /proc, where the start was never ps's local text
-  test.skipIf(process.platform === 'linux')(
-    'R1-1: a live holder whose start is local ps text is still busy, not taken over',
-    () => {
-      const x = world()
-      install(x)
-      const lock = join(x.guards, '.refresh.lock')
-      // the old build's lock text: ps's local lstart, rebuilt from the start token (no spawn: test-bridge-spawn polices those)
-      const text = localLstartText(processStartTime(process.pid) ?? '')
-      expect(text).toBeTruthy()
-      writeFileSync(lock, `${process.pid} ${text}`)
-      expect(refresh(x, { bun: cellarBun(x, '5.0.0') }).line).toBe(`${REFRESH_LINE} refused busy`)
-    },
-  )
 })

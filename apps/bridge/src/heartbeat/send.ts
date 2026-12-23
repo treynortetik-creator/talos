@@ -1,14 +1,16 @@
 // One plain heartbeat row: its history row and its frame (docs/HEARTBEAT.md).
-import type { Frame, MessageT } from '@talos-app/protocol'
+import type { MessageT } from '@talos-app/protocol'
 import type { BridgeContext } from '../context.ts'
 import { replyFrame } from '../frames-out.ts'
+import { sendRecorded } from '../recorded-send.ts'
 
 /**
- * One row, idempotent on its message id: the history row is made first, then the frame goes through the outbox (which keeps it
- * until the relay acks, across reconnects). A message that already exists is never made or sent again. Throws when the frame
- * cannot be accepted (too big, refused); then no frame is kept, so the row is removed again: a row for a frame that never
- * arrives would be posted a second time, under a new id, by the retry. A frame that IS in the outbox is delivered whatever
- * this call saw, so it counts as sent and its row stays.
+ * One row, idempotent on its message id: the history row and the outbox row are one write (recorded-send.ts), so a crash leaves
+ * both or neither, and the outbox keeps the frame until the relay acks, across reconnects. A message that already exists is
+ * therefore sent or on its way, and is never made or sent again. Throws when the frame cannot be accepted (too big,
+ * refused); then no frame is kept, so the row is removed again: a row for a frame that never arrives would be posted a second
+ * time, under a new id, by the retry. A frame that IS in the outbox is delivered whatever this call saw, so it counts as sent
+ * and its row stays.
  */
 export async function sendRow(
   ctx: Pick<BridgeContext, 'store' | 'transport' | 'log'>,
@@ -28,10 +30,9 @@ export async function sendRow(
     created_at: new Date(nowMs).toISOString(),
     heartbeat: true,
   }
-  ctx.store.addMessage(message)
-  const frame = { ...replyFrame(nowMs, message, p.silent ? { silent: true } : {}), id: p.frame_id } as Frame
+  const frame = { ...replyFrame(nowMs, message, p.silent ? { silent: true } : {}), id: p.frame_id }
   try {
-    const r = await ctx.transport.sendDurable(frame)
+    const r = await sendRecorded(ctx, frame)
     if (r.state === 'acked' && r.seq !== undefined) ctx.store.setSeq(message.id, r.seq)
   } catch (e) {
     if (ctx.store.outboxGet(frame.id)) {
@@ -40,7 +41,8 @@ export async function sendRow(
       })
       return
     }
-    ctx.store.deleteMessage(message.id)
+    // usually gone already; no second write then, so that the send's own error is the one reported
+    if (ctx.store.getMessage(message.id)) ctx.store.deleteMessage(message.id)
     throw e
   }
 }

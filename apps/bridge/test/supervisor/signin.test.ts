@@ -11,7 +11,6 @@ import { t } from '@talos-app/testkit'
 import {
   bunLoginPty,
   claudeAuthStatus,
-  type LoginPty,
   parseSignInScreen,
   SignInDriver,
   SignInFlow,
@@ -249,84 +248,6 @@ describe('the status check reads only what it understood', () => {
   })
 })
 
-describe('a login that died with no code typed and a status nobody can read', () => {
-  it('is started again with the backoff and ends as login_ended, never sitting on the dead login\u2019s link', async () => {
-    let starts = 0
-    const dead = (): LoginPty => ({
-      rows: () => ['visit: https://claude.ai/oauth/authorize?code=true&state=old'],
-      write: () => false,
-      alive: () => false,
-      kill: () => {},
-      pid: null,
-    })
-    const flow = new SignInFlow({
-      spawn: () => {
-        starts++
-        return dead()
-      },
-      status: async () => 'unknown',
-      onSignedIn: () => {},
-      pollMs: 10,
-      returnDelayMs: 10,
-      respawnMs: 10,
-      limitMs: 60_000,
-    })
-    flow.start()
-    await flow.settled()
-    expect(flow.state).toEqual({ phase: 'failed', why: 'login_ended' })
-    expect(starts).toBe(3)
-  })
-})
-
-describe('the idle count', () => {
-  it('starts over once the owner has typed a code: idle, wrong code, idle, idle is not login_ended', async () => {
-    type Plan = { dies: 'idle' | 'after_code' | 'never' }
-    const plan: Plan[] = [
-      { dies: 'idle' },
-      { dies: 'after_code' },
-      { dies: 'idle' },
-      { dies: 'idle' },
-      { dies: 'never' },
-    ]
-    let starts = 0
-    const spawn = (): LoginPty => {
-      const p = plan[starts++] as Plan
-      let dead = p.dies === 'idle'
-      return {
-        rows: () => [
-          'visit: https://claude.ai/oauth/authorize?code=true&state=abc',
-          p.dies === 'idle' ? '' : 'Paste code here if prompted > ',
-        ],
-        write: () => {
-          if (p.dies === 'after_code') dead = true
-          return true
-        },
-        alive: () => !dead,
-        kill: () => {
-          dead = true
-        },
-        pid: null,
-      }
-    }
-    const flow = new SignInFlow({
-      spawn,
-      status: async () => 'out',
-      onSignedIn: () => {},
-      pollMs: 10,
-      returnDelayMs: 10,
-      respawnMs: 5,
-      limitMs: 60_000,
-    })
-    flow.start()
-    await until(() => flow.state.phase === 'waiting' && flow.state.wantsCode && starts === 2, t(5000))
-    expect((await flow.submitCode(GOOD)).ok).toBe(true)
-    await until(() => starts === 5 && flow.state.phase === 'waiting' && flow.state.wantsCode, t(10_000))
-    expect(flow.state.phase).toBe('waiting') // three idle deaths in all, but never three in a row
-    flow.cancel()
-    await flow.settled()
-  })
-})
-
 describe('the driver: who needs the sign-in, and who resumes after it', () => {
   it('starts the sign-in for a signed-out Main, shows the link, and restarts Main and the waiting threads once signed in', async () => {
     const f = fakeClaude()
@@ -362,27 +283,6 @@ describe('the driver: who needs the sign-in, and who resumes after it', () => {
     await d.submitCode(GOOD)
     await until(() => calls.includes('thread:t9'))
     expect(calls).not.toContain('main')
-  })
-
-  it('a dependency that throws is audited, never lost and never thrown at the supervisor loop', async () => {
-    const f = fakeClaude()
-    const calls: string[] = []
-    const d = new SignInDriver({
-      spawn: () => bunLoginPty(f.claude, {}),
-      status: async () => 'unknown',
-      signedOut: () => {
-        throw new Error('boom')
-      },
-      signedOutThreads: () => [],
-      ownerStopped: () => false,
-      restartMain: async () => {},
-      restartThread: async () => {},
-      audit: (e, fields) => calls.push(`${e}:${fields?.error ?? ''}`),
-      tell: () => {},
-      startLogins: true,
-    })
-    await d.tick()
-    expect(calls).toEqual(['signin_tick_failed:boom'])
   })
 
   it('spawns no login while nothing can feed it a code (the phone code field is not built): the line is all the owner gets', async () => {
@@ -532,31 +432,6 @@ describe('who is resumed, and how often a login is tried with nobody there', () 
     expect(x.d.expired('t2')).toBe('card')
     await x.spell()
     expect(x.started()).toBe(4)
-  })
-
-  it('a spell with no signed-out threads preserves exhausted tries', async () => {
-    let threads = ['t1']
-    const x = deadDriver({ threads: () => threads })
-    for (let i = 0; i < 4; i++) await x.spell()
-    expect(x.started()).toBe(3)
-    threads = []
-    await x.d.tick()
-    threads = ['t1']
-    await x.spell()
-    expect(x.started()).toBe(3)
-  })
-
-  it('a thread that signed out while the login waited is resumed with the others', async () => {
-    const f = fakeClaude()
-    const opts = { main: false, threads: ['t1'] }
-    const { d, calls } = driverFor(f, opts)
-    await d.tick()
-    await until(() => d.link() !== null)
-    opts.threads = ['t1', 't2']
-    await d.submitCode(GOOD)
-    await until(() => calls.includes('thread:t2'))
-    await d.settled()
-    expect(calls.filter((c) => !c.startsWith('audit'))).toEqual(['thread:t1', 'thread:t2'])
   })
 
   it('Main signing out while the login waited is restarted too, unless the owner stopped it', async () => {

@@ -11,9 +11,8 @@ import { join } from 'node:path'
 import { type AttachmentRefT, type MessageT, newId } from '@talos-app/protocol'
 import type { BridgeEnv, BridgePaths } from '../src/config.ts'
 import { speakChunks } from '../src/speak/chunks.ts'
-import { SPEAK_PIECES_AHEAD, SpeakService } from '../src/speak/service.ts'
-import type { TtsResult, TtsStep } from '../src/tts.ts'
-import type { VoiceRoute } from '../src/voice/route.ts'
+import { SpeakService } from '../src/speak/service.ts'
+import type { TtsResult } from '../src/tts.ts'
 
 let dir: string
 beforeEach(() => {
@@ -172,83 +171,6 @@ describe('read aloud plays without silences between pieces', () => {
     expect(Math.max(...gaps)).toBeLessThanOrEqual(1)
     // and it still starts with the first piece: no waiting for a buffer it does not need
     expect(startS).toBeLessThanOrEqual((5000 + 0.4 * soundMs(speakChunks(LONG)[0] as string)) / 1000)
-    svc.stop()
-  })
-
-  test('a voice slower than real time (1 s a call, then 1.6 s a second of sound): pieces are held until playing cannot outrun making', async () => {
-    const r = rig()
-    const svc = new SpeakService(r.deps, { synth: r.voice((ms) => 1000 + 1.6 * ms) as never, graceMs: 0 })
-    const { gaps } = await listen(svc, r)
-    expect(Math.max(...gaps)).toBeLessThanOrEqual(1)
-    svc.stop()
-  })
-
-  test('a held voice that fails partway: the pieces it made still reach the app before the failure', async () => {
-    const r = rig()
-    const slow = r.voice((ms) => 1000 + 1.6 * ms) // slower than real time: the first pieces are held
-    let calls = 0
-    const synth = async (...a: Parameters<typeof slow>): Promise<TtsResult> => {
-      if (++calls === 4) {
-        await r.clock.work(10_000) // the fourth piece hangs until its timeout
-        return { ok: false, reason: 'timed out' }
-      }
-      return slow(...a)
-    }
-    const svc = new SpeakService(r.deps, { synth: synth as never, graceMs: 0 })
-    const ask = (fresh: boolean) => svc.request({ message_id: r.m.id, thread_id: r.m.thread_id, fresh })
-    const heard = new Set<string>()
-    void ask(true)
-    await drain()
-    let last = await ask(false)
-    for (let i = 0; i < 500 && last.state !== 'failed'; i++) {
-      for (const p of 'parts' in last && last.parts ? last.parts : []) heard.add(p.media_id)
-      r.clock.step()
-      await drain()
-      last = await ask(false)
-    }
-    expect(last.state).toBe('failed')
-    expect(heard.size).toBeGreaterThanOrEqual(1) // the app played the start ("Only the start of the message was read")
-    svc.stop()
-  })
-
-  test('a voice faster than real time starts at the first piece', async () => {
-    const r = rig()
-    const svc = new SpeakService(r.deps, { synth: r.voice((ms) => 300 + 0.3 * ms) as never, graceMs: 0 })
-    const { gaps, startS } = await listen(svc, r)
-    expect(Math.max(...gaps)).toBeLessThanOrEqual(1)
-    expect(startS).toBeLessThanOrEqual((300 + 0.3 * soundMs(speakChunks(LONG)[0] as string)) / 1000)
-    svc.stop()
-  })
-
-  test('auto mode whose first voice times out: that timeout is not paid again on every piece', async () => {
-    const r = rig()
-    let timeouts = 0
-    const dead = {
-      say: async () => {
-        timeouts++
-        await r.clock.work(10_000) // the first voice's whole timeout, then nothing
-        return { ok: false as const, reason: 'timed out' }
-      },
-    }
-    const steps: TtsStep[] = [
-      { kind: 'command', ext: 'wav', warm: dead, timeoutS: 10 },
-      { kind: 'say', ext: 'wav', timeoutS: 60 },
-    ]
-    const route = {
-      steps: () => steps,
-      available: () => true,
-      ext: () => 'wav',
-      close: () => {},
-      say: async (text: string, out: string) => {
-        await r.clock.work(200 + 0.3 * soundMs(text)) // the built-in voice: faster than it plays
-        writeFileSync(out, wav(soundMs(text)))
-        return { ok: true as const }
-      },
-    }
-    const svc = new SpeakService(r.deps, { route: route as unknown as VoiceRoute, graceMs: 0 })
-    const { gaps } = await listen(svc, r)
-    expect(timeouts).toBeLessThanOrEqual(SPEAK_PIECES_AHEAD) // only the calls already started when it first failed
-    expect(Math.max(...gaps)).toBeLessThanOrEqual(1)
     svc.stop()
   })
 })

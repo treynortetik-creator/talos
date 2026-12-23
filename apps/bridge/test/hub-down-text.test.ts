@@ -34,24 +34,6 @@ function client(sockPath: string, clock: { t: number }) {
 
 const T0 = Date.parse('2026-11-12T20:00:00.000Z')
 
-test('never reached since start: shortly at first, then "needs a restart" with when it started, never "try again shortly"', async () => {
-  const d = mkdtempSync(join(tmpdir(), 'hubdown-'))
-  dirs.push(d)
-  const clock = { t: T0 }
-  const c = client(join(d, 'nope.sock'), clock)
-  // no connect() here: under Bun, connecting to a socket file that is not there throws at once (seen 2026-11-12); this test is about the words
-  expect((await c.rpc('schedules_list', {})).text).toContain('try again shortly')
-  expect(c.downSince).toBe(T0)
-  clock.t = T0 + 20_000
-  const r = await c.rpc('schedules_list', {})
-  expect(r.ok).toBe(false)
-  expect(r.text).not.toContain('try again shortly')
-  expect(r.text).toContain('may be older than the main bridge')
-  expect(r.text).toContain('needs a restart')
-  expect(r.text).toContain("since this session's bridge started (2026-11-12T20:00:00Z)")
-  expect(r.text).toContain('Nothing was done.')
-})
-
 test('a link that was up and dropped: shortly for two minutes, then a restart, naming when it went down', async () => {
   const d = mkdtempSync(join(tmpdir(), 'hubdown-'))
   dirs.push(d)

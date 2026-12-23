@@ -33,7 +33,7 @@ export type WorkerAccess =
   | { worker: true; locked: false; thread: 'none' | 'read' }
   | { worker: true; locked: true; thread: 'post' | 'read' }
 
-/** The tools that only read a thread's history. A worker's copy is still locked to its own thread. */
+/** The tools that only read a thread's history. A worker's copy is still locked: its own thread, its sub-threads and what the owner linked (tools/index.ts). */
 export const READ_THREAD_TOOLS = ['read_thread'] as const
 
 /**
@@ -45,7 +45,7 @@ export const SUB_THREAD_POST_TOOLS = ['reply', 'attach', 'card', 'set_status', '
 export const NOT_FOR_WORKERS = { worker: false, locked: false } as const
 export const OWN_THREAD = { worker: true, locked: true, thread: 'post' } as const
 export const WORKER_NO_THREAD = { worker: true, locked: false, thread: 'none' } as const
-/** Reads a thread's history, so it is locked to the worker's own thread: a lead never sees another lane. */
+/** Reads a thread's history, so it is locked: a lead sees another lane only when the owner linked it with `@` in a message it took (workerRefusal). */
 export const WORKER_READS_OWN_THREAD = { worker: true, locked: true, thread: 'read' } as const
 
 export type ToolMembership = {

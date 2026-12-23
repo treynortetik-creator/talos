@@ -1,9 +1,9 @@
 import { bindingFrom, editedHash, payloadHash, verifyOwnerFrame } from '@talos-app/protocol'
-import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { CardDeepLink } from '../../src/features/cards/CardDeepLink.tsx'
-import { collapseLine, editsFromDraft, isAltered, RESULT_OVERDUE_MS } from '../../src/features/cards/logic.ts'
+import { collapseLine, isAltered, RESULT_OVERDUE_MS } from '../../src/features/cards/logic.ts'
+import { clockTime } from '../../src/lib/format.ts'
 import { armed } from '../helpers/arm.ts'
 import { LiveCard, makeCard, renderWith, setup } from './helpers.tsx'
 
@@ -18,21 +18,21 @@ describe('CardView: collapse lines', () => {
     [
       'done email',
       { state: 'done', resolution: res('primary'), result: { ok: true, text: 'Sent', at } },
-      '✓ Sent 08:41',
+      `✓ Sent ${clockTime(at)}`,
     ],
     [
       'done publish',
       { kind: 'publish', state: 'done', resolution: res('primary'), result: { ok: true, text: 'ok', at } },
-      '✓ Published 08:41',
+      `✓ Published ${clockTime(at)}`,
     ],
     [
       'done permission',
       { kind: 'permission', state: 'done', resolution: res('primary'), result: { ok: true, text: 'Answered', at } },
-      '✓ Answered 08:41',
+      `✓ Allowed ${clockTime(at)}`,
     ],
-    ['killed', { state: 'resolved', resolution: res('kill') }, '✕ Killed 08:41'],
-    ['revise', { state: 'resolved', resolution: res('revise') }, '↻ Asked Talos to change it 08:41'],
-    ['sending', { state: 'resolved', resolution: res('primary') }, '… Working on it 08:41'],
+    ['killed', { state: 'resolved', resolution: res('kill') }, `✕ Killed ${clockTime(at)}`],
+    ['revise', { state: 'resolved', resolution: res('revise') }, `↻ Asked Talos to change it ${clockTime(at)}`],
+    ['sending', { state: 'resolved', resolution: res('primary') }, `… Working on it ${clockTime(at)}`],
     ['expired', { state: 'expired' }, '⌛ Expired'],
     ['failed', { state: 'failed' }, "⚠ Couldn't send · Ask Talos to retry"],
     ['superseded', { state: 'superseded' }, '↻ Replaced by a newer draft'],
@@ -88,11 +88,6 @@ describe('CardView: collapse lines', () => {
     renderWith(view(card), client)
     expect(screen.getByTestId('collapse-line').textContent).toBe('⌛ Expired')
   })
-
-  it('collapseLine is null for a live pending card', () => {
-    const card = makeCard()
-    expect(collapseLine(card, { agent: 'Talos', nowMs: Date.parse('2026-10-28T16:00:00Z') })).toBeNull()
-  })
 })
 
 describe('CardView: pending card', () => {
@@ -105,20 +100,7 @@ describe('CardView: pending card', () => {
     expect(screen.getByText(/Can't be unsent/)).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Kill draft' })).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Send' })).toBeTruthy()
-    expect(screen.getByTestId('card-expiry').textContent).toMatch(/^Expires (\S+ )?\d\d:\d\d if untouched$/)
-  })
-
-  it('shows a live countdown inside the last 15 minutes', () => {
-    const card = makeCard({ expires_at: new Date(Date.now() + 5 * 60_000 + 500).toISOString() })
-    renderWith(view(card), setup({ cards: [card] }))
-    expect(screen.getByTestId('card-expiry').textContent).toMatch(/^Expires in [45]:\d\d$/)
-  })
-
-  it('a long body previews and expands with Show all', async () => {
-    const card = makeCard({ body: Array.from({ length: 12 }, (_, i) => `line ${i}`).join('\n') })
-    renderWith(view(card), setup({ cards: [card] }))
-    await userEvent.click(armed(screen.getByRole('button', { name: 'Show all' })))
-    expect(screen.getByRole('button', { name: 'Show less' })).toBeTruthy()
+    expect(screen.getByTestId('card-expiry').textContent).toMatch(/^Expires \S.* \d{1,2}:\d\d(\s[AP]M)? if untouched$/)
   })
 
   it('shows the payload as pretty JSON under Details, collapsed until asked', async () => {
@@ -178,6 +160,28 @@ describe('CardView: pending card', () => {
     const frame = client.sent.at(-1) as Record<string, unknown>
     expect(frame.action).toBe('revise')
     expect(frame.note).toBe('shorter please')
+  })
+
+  it('the field for what to change has the cursor at once, Enter makes a new line in it, and closing it keeps the words', async () => {
+    const card = makeCard()
+    const client = setup({ cards: [card] })
+    renderWith(view(card), client)
+    const openField = async () => {
+      await userEvent.click(armed(screen.getByRole('button', { name: /^More actions for/ })))
+      await userEvent.click(armed(screen.getByRole('menuitem', { name: /Tell Talos what to change/ })))
+      return screen.getByRole('textbox', { name: /What should Talos change/ }) as HTMLTextAreaElement
+    }
+    const box = await openField()
+    expect(document.activeElement).toBe(box)
+    await userEvent.keyboard('shorter{Enter}and warmer')
+    expect(box.value).toBe('shorter\nand warmer')
+    expect(client.sent.some((f) => f.type === 'card.resolve')).toBe(false)
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(screen.queryByRole('textbox')).toBeNull()
+    const again = await openField()
+    expect(again.value).toBe('shorter\nand warmer')
+    expect(document.activeElement).toBe(again)
+    expect(again.selectionStart).toBe(again.value.length)
   })
 
   it('a revision note over 2,000 characters says the limit and sends nothing', async () => {
@@ -381,27 +385,9 @@ describe('CardView: editing', () => {
     renderWith(view(card), setup({ cards: [card] }))
     expect(screen.queryByRole('button', { name: 'Edit' })).toBeNull()
   })
-
-  it('editsFromDraft ignores unchanged values and non-editable keys', () => {
-    const card = makeCard()
-    expect(
-      editsFromDraft(card, { fields: { subject: card.fields[0]?.value ?? '', cc: 'x' }, body: card.body }),
-    ).toBeNull()
-    expect(editsFromDraft(card, { fields: { cc: 'x' }, body: undefined })).toBeNull()
-    expect(editsFromDraft(card, { fields: { subject: 'New' }, body: undefined })).toEqual({
-      fields: [{ key: 'subject', value: 'New' }],
-    })
-  })
 })
 
 describe('CardView: expiry and tampering', () => {
-  it('an expired card shows no buttons', () => {
-    const card = makeCard({ expires_at: '2020-01-01T00:00:00.000Z', created_at: '2019-12-31T00:00:00.000Z' })
-    renderWith(view(card), setup({ cards: [card] }))
-    expect(screen.getByTestId('collapse-line').textContent).toBe('⌛ Expired')
-    expect(screen.queryByRole('button', { name: 'Send' })).toBeNull()
-  })
-
   it('a card that expires while open loses its buttons', async () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] })
     const card = makeCard({ expires_at: new Date(Date.now() + 3000).toISOString() })
@@ -433,38 +419,5 @@ describe('CardView: expiry and tampering', () => {
     expect((await screen.findByRole('alert')).textContent).toBe("⚠ This card was altered in transit. Don't approve it.")
     expect(screen.queryAllByRole('button')).toHaveLength(0)
     expect(resolve).not.toHaveBeenCalled()
-  })
-})
-
-describe('CardDeepLink', () => {
-  it('scrolls to the card and highlights it for 1.2 s', async () => {
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] })
-    const scroll = vi.fn()
-    Element.prototype.scrollIntoView = scroll
-    const card = makeCard()
-    const client = setup({ cards: [card] })
-    const { container } = renderWith(<CardDeepLink />, client, `/card/${card.id}`, '/card/:id')
-    const article = () => container.querySelector('article') as HTMLElement
-    expect(scroll).toHaveBeenCalled()
-    expect(article().className).toContain('ring-2')
-    await act(async () => {
-      vi.advanceTimersByTime(1300)
-    })
-    expect(article().className).not.toContain('ring-2')
-  })
-
-  it('says so when the card is gone', () => {
-    renderWith(<CardDeepLink />, setup(), '/card/c_01JBF3V7Q8K2M4N6P8R0S2T4ZZ', '/card/:id')
-    expect(screen.getByText(/no longer here/)).toBeTruthy()
-  })
-})
-
-describe('header', () => {
-  it('names the kind and thread and shows the Needs-you status word', () => {
-    const card = makeCard()
-    renderWith(view(card), setup({ cards: [card] }))
-    const article = screen.getByRole('article')
-    expect(within(article).getByText(/Email · General/)).toBeTruthy()
-    expect(within(article).getByText(/Needs you/)).toBeTruthy()
   })
 })

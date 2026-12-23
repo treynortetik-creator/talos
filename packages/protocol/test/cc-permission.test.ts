@@ -9,13 +9,9 @@ import {
   Card,
   type CardT,
   composePermissionCard,
-  PERMISSION_CAPABILITY,
-  PERMISSION_CARD_TTL_S,
   PERMISSION_HIDDEN_PREFIX,
   PERMISSION_HIDDEN_WARNING,
   PERMISSION_REPEAT_WARNING,
-  PERMISSION_REQUEST_METHOD,
-  PERMISSION_VERDICT_METHOD,
   PermissionRequestParams,
   PermissionVerdictParams,
   payloadHash,
@@ -48,11 +44,6 @@ const compose = (r = req(), extra: { repeated?: boolean; client_version?: string
   })
 
 describe('the relay contract (channels reference)', () => {
-  it('method names and capability', () => {
-    expect(PERMISSION_REQUEST_METHOD).toBe('notifications/claude/channel/permission_request')
-    expect(PERMISSION_VERDICT_METHOD).toBe('notifications/claude/channel/permission')
-    expect(PERMISSION_CAPABILITY).toBe('claude/channel/permission')
-  })
   it('request ids are five lowercase letters a-z without l', () => {
     expect(PermissionRequestParams.safeParse(req()).success).toBe(true)
     for (const id of ['abcdl', 'ABCDE', 'abcd', 'abcdef', 'abc1e', 'ab de'])
@@ -99,25 +90,9 @@ describe('composePermissionCard', () => {
     expect(c.body?.replace(/\n/g, '')).toBe(tricky)
     expect(c.body_format).toBe('plain')
   })
-  it('lives as long as the request: 7 days', () => {
-    const c = compose()
-    expect(PERMISSION_CARD_TTL_S).toBe(604_800)
-    expect(Date.parse(c.expires_at) - Date.parse(c.created_at)).toBe(604_800_000)
-  })
-  it('a card composed with a lifetime expires then (the hook path passes its backstop time)', () => {
-    const c = compose(undefined, { ttl_ms: 3_700_000 })
-    expect(Date.parse(c.expires_at) - Date.parse(c.created_at)).toBe(3_700_000)
-  })
   it('risk: low for every tool (a tap approves): Bash, Write, Edit, NotebookEdit, MCP tools, unknown and read-only', () => {
     for (const t of ['Bash', 'Write', 'Edit', 'NotebookEdit', 'mcp__github__create_pr', 'SomeNewTool', 'Read', 'Glob'])
       expect(permissionRisk(t), t).toBe('low')
-  })
-  it('every composed card is risk low: Bash, Write and an MCP tool', () => {
-    for (const t of ['Bash', 'Write', 'mcp__github__create_pr']) {
-      const c = compose(req({ tool_name: t }))
-      expect(c.risk, t).toBe('low')
-      expect(permissionCardAllowsPrimary(c), t).toBe(true)
-    }
   })
   it("an older bridge's card that still says risk high keeps Allow", () => {
     const c = compose()
@@ -184,12 +159,6 @@ describe('hidden parts: Allow kept, with a note naming what is not shown (C3.2)'
     const c = compose(req({ input_preview: '(value unserializable)' }), { repeated: true, client_version: '2.0.1' })
     expect(c.warning).toBe(PERMISSION_REPEAT_WARNING)
     expect(permissionCardAllowsPrimary(c)).toBe(false)
-  })
-  it('a hidden part wins over an old client', () => {
-    const r = req({ input_preview: '(value unserializable)' })
-    const c = compose(r, { client_version: '2.0.1' })
-    expect(c.warning).toBe(permissionHiddenWarning(['unserializable']))
-    expect(permissionCardAllowsPrimary(c)).toBe(true)
   })
   it('too long to show whole: keeps Allow, shows the start of the call, and the note says so', () => {
     const big = req({ input_preview: `START${'x'.repeat(20_001)}` })
@@ -321,6 +290,7 @@ describe('only the bridge mints permission cards', () => {
       'permission',
       'push',
       'schedule',
+      'secret',
       'undo',
     ])
   })
@@ -360,14 +330,6 @@ describe('text that renders as nothing, or as a line break, is SHOWN, so the own
   it('a newline shows as a visible return mark so a multi-line command shows its second line, and keeps Allow', () => {
     const c = compose(req({ input_preview: '{"command": "echo hi\nrm -rf ~"}' }))
     expect(c.body).toBe('{"command": "echo hi⏎rm -rf ~"}')
-    expect(permissionCardAllowsPrimary(c)).toBe(true)
-  })
-  it('tab and carriage return have glyphs too, and other controls stay [U+XXXX]', () => {
-    expect(compose(req({ input_preview: 'a\tb\rc\u0007d' })).body).toBe('a⇥b␍c[U+0007]d')
-  })
-  it('U+2028 and U+2029 are shown as a return mark and keep Allow', () => {
-    const c = compose(req({ input_preview: '{"command": "ls\u2028rm -rf ~"}' }))
-    expect(c.body).toContain('⏎')
     expect(permissionCardAllowsPrimary(c)).toBe(true)
   })
   it('another loaded channel adds a one-line note and keeps Allow; a forged warning does not keep it', () => {

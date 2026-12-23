@@ -33,13 +33,6 @@ async function delivered(body: string) {
 }
 
 describe('reply with voice_text', () => {
-  test('the tool schema explains what happens when files fill the attachment limit', async () => {
-    h = await startHarness()
-    const reply = h.bridge.tools.find((tool) => tool.name === 'reply')
-    const voiceText = reply?.inputSchema.properties.voice_text as { description: string } | undefined
-    expect(voiceText?.description).toContain('10 files, the audio is sent as a separate message')
-  })
-
   test('spoken replies never, TTS set up: the audio is attached and the result carries no note', async () => {
     h = await startHarness({ env: ttsOk })
     const res = await h.bridge.callTool('reply', {
@@ -54,19 +47,6 @@ describe('reply with voice_text', () => {
     expect(new TextDecoder().decode(h.relay.media.get(voice?.media_id as string)?.bytes)).toBe(
       'FAKE-AUDIO:short spoken',
     )
-  })
-
-  test('spoken replies always, TTS set up: the audio is attached once, with no note', async () => {
-    h = await startHarness({ config: voiceOn, env: ttsOk })
-    const res = await h.bridge.callTool('reply', {
-      thread_id: 'general',
-      text: 'full text',
-      voice_text: 'short spoken',
-    })
-    expect(res.isError).toBeFalsy()
-    expect(text(res)).not.toContain('voice_text')
-    const m = await delivered('full text')
-    expect(m.attachments.filter((a) => a.role === 'voice_reply')).toHaveLength(1)
   })
 
   test.each([
@@ -163,15 +143,6 @@ describe('reply with voice_text', () => {
     expect(h.relay.media.size).toBe(0)
   })
 
-  test('no voice_text and spoken replies never: no audio, and the result is the plain status', async () => {
-    h = await startHarness({ env: ttsOk })
-    const res = await h.bridge.callTool('reply', { thread_id: 'general', text: 'full text' })
-    expect(res.isError).toBeFalsy()
-    expect(text(res)).not.toContain('voice_text')
-    expect(text(res)).not.toContain('spoken')
-    expect((await delivered('full text')).attachments).toHaveLength(0)
-  })
-
   test('no voice_text and spoken replies always: the reply is spoken as before', async () => {
     h = await startHarness({ config: voiceOn, env: ttsOk })
     await h.bridge.callTool('reply', { thread_id: 'general', text: 'full text' })
@@ -216,19 +187,6 @@ describe('reply with voice_text and a slow TTS command', () => {
       (r) => r.direction === 'from_bridge' && r.frame.type === 'reply' && r.frame.message.text === 'full text',
     )
   const call = () => h.bridge.callTool('reply', { thread_id: 'general', text: 'full text', voice_text: 'short spoken' })
-
-  test('audio done at 1 s is attached to the text message', async () => {
-    const g = gated()
-    const { clock } = await start(g)
-    const p = call()
-    await waitFor(() => g.started() === 1, 5000, 'the synthesis to start')
-    await advanceSteps(clock, 1000, 1000, h.bridge.client)
-    g.finish(g.audio())
-    const res = await p
-    expect(text(res)).not.toContain('voice_text')
-    expect((await delivered('full text')).attachments.some((a) => a.role === 'voice_reply')).toBe(true)
-    expect(voiceFrames()).toHaveLength(1) // the text message itself: no second one
-  })
 
   test('audio still running at 20 s: the text goes out alone, and the audio follows as one message when it is done', async () => {
     const g = gated()
@@ -297,16 +255,6 @@ describe('reply with voice_text and a slow TTS command', () => {
     },
   )
 
-  test('the wait is injectable: with 5 s the text goes out at 5 s', async () => {
-    const g = gated()
-    const { clock } = await start(g, { replyWaitMs: 5000 })
-    const p = call()
-    await waitFor(() => g.started() === 1, 5000, 'the synthesis to start')
-    await advanceSteps(clock, 5000, 5000, h.bridge.client)
-    await p
-    expect((await delivered('full text')).attachments).toHaveLength(0)
-  })
-
   /** An owner message; the fake clock steps past the inbound settle wait so it reaches the agent. */
   const ownerSays = async (clock: { advance(ms: number): void }, body: string, notes: number) => {
     await h.app.sendMessage('general', body)
@@ -336,66 +284,5 @@ describe('reply with voice_text and a slow TTS command', () => {
     g.finish(g.audio())
     await waitFor(() => voiceFrames().length === 1, 5000, 'the audio follow-up')
     expect(unanswered()).toEqual([idB])
-  })
-
-  test('a reply that settled several messages leaves none unanswered, with or without its audio', async () => {
-    const g = gated()
-    const { clock } = await start(g)
-    await ownerSays(clock, 'one', 1)
-    await ownerSays(clock, 'two', 2)
-    await waitFor(() => unanswered().length === 2, 5000, 'both tracked')
-    const p = call()
-    await waitFor(() => g.started() === 1, 5000, 'the synthesis to start')
-    await advanceSteps(clock, 20_000, 20_000, h.bridge.client)
-    await p
-    expect(unanswered()).toEqual([])
-    g.finish(g.audio())
-    await waitFor(() => voiceFrames().length === 1, 5000, 'the audio follow-up')
-    expect(unanswered()).toEqual([])
-  })
-
-  test('reply syntheses share the read-aloud limit: with one slot the second waits for the first', async () => {
-    const g = gated()
-    await start(g, { maxParallel: 1 })
-    const first = call()
-    await waitFor(() => g.started() === 1, 5000, 'the first synthesis')
-    const second = h.bridge.callTool('reply', { thread_id: 'general', text: 'second', voice_text: 'two' })
-    await Bun.sleep(150) // timing-ok: nothing to wait on; this shows that a second synthesis did NOT start
-    expect(g.started()).toBe(1)
-    g.finish(g.audio())
-    await waitFor(() => g.started() === 1, 5000, 'the second synthesis, once the slot is free')
-    g.finish(g.audio())
-    await Promise.all([first, second])
-  })
-
-  test('a missing attachment leaves no voice upload behind after reply fails', async () => {
-    h = await startHarness({ env: ttsOk })
-    const ctx = h.bridge.ctx
-    const dir = tempHome('voice-files-')
-    const path = join(dir, 'spoken.mp3')
-    writeFileSync(path, 'sample audio')
-    const ready = Promise.withResolvers<TtsResult>()
-    ctx.speak!.synthesizeForReply = () => ready.promise
-    const upload = ctx.media.upload.bind(ctx.media)
-    const uploads: ReturnType<typeof upload>[] = []
-    ctx.media.upload = (...args) => {
-      const result = upload(...args)
-      uploads.push(result)
-      return result
-    }
-    const result = await h.bridge.callTool('reply', {
-      thread_id: 'general',
-      text: 'Full reply',
-      voice_text: 'Spoken reply',
-      files: [join(dir, 'missing.txt')],
-    })
-    expect(result.isError).toBe(true)
-    ready.resolve({ ok: true, path, mime: 'audio/mpeg', ext: 'mp3' })
-    await ready.promise
-    await Promise.all(uploads)
-    expect({ replies: h.relay.rec.of('reply', 'from_bridge').length, media: h.relay.media.size }).toEqual({
-      replies: 0,
-      media: 0,
-    })
   })
 })

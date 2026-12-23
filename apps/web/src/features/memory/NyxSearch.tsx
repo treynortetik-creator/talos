@@ -7,7 +7,7 @@ import { TalosClientError, useTalosClient } from '../../lib/client.ts'
 import { getPlatform } from '../../lib/platform.ts'
 import type { NyxHit, NyxReadResult } from '../../lib/v2Client.ts'
 import { useFeature } from '../../lib/v2Client.ts'
-import { Button, buttonVariants, Input } from '../../ui/index.ts'
+import { Button, Input } from '../../ui/index.ts'
 import { NYX_TEXT } from './nyxText.ts'
 
 /** Whose page it is: the owner's own, the team's name, or the company's. */
@@ -27,14 +27,24 @@ export function ownSignInUrl(saved: string, url: string | undefined): string | n
 
 type View = 'loading' | 'out' | 'in' | 'expired' | 'fail'
 
-export function NyxSearch({ saved }: { saved: string }) {
+type Props = {
+  saved: string
+  /** Nyx is signed in, or its sign-in is under way here: the screen's own "Next: Sign in to Nyx" line has done its job. */
+  onSignIn: () => void
+}
+
+export function NyxSearch({ saved, onSignIn }: Props) {
   const client = useTalosClient()
   // an older Mac, or a client that cannot ask one: only the existing link
   if (useFeature(NYX_READ_FEATURE) !== 'on' || !client.nyxRead) return null
-  return <NyxPanel saved={saved} nyx={client.nyxRead} />
+  return <NyxPanel saved={saved} onSignIn={onSignIn} nyx={client.nyxRead} />
 }
 
-function NyxPanel({ saved, nyx }: { saved: string; nyx: NonNullable<ReturnType<typeof useTalosClient>['nyxRead']> }) {
+function NyxPanel({
+  saved,
+  onSignIn,
+  nyx,
+}: Props & { nyx: NonNullable<ReturnType<typeof useTalosClient>['nyxRead']> }) {
   const box = useId()
   const [view, setView] = useState<View>('loading')
   const [note, setNote] = useState<string | null>(null)
@@ -85,10 +95,13 @@ function NyxPanel({ saved, nyx }: { saved: string; nyx: NonNullable<ReturnType<t
       )
       if (!r) return
       setNote(r.state === 'signed_in' || !fromSignIn ? null : NYX_TEXT.notYet)
-      if (r.state === 'signed_in') setWaiting(false)
+      if (r.state === 'signed_in') {
+        setWaiting(false)
+        onSignIn()
+      }
       setView(r.state === 'signed_in' ? 'in' : 'out')
     },
-    [nyx, run],
+    [nyx, run, onSignIn],
   )
   useEffect(() => {
     void check()
@@ -111,6 +124,7 @@ function NyxPanel({ saved, nyx }: { saved: string; nyx: NonNullable<ReturnType<t
     setNote(null)
     setSignInUrl(url)
     setWaiting(true)
+    onSignIn()
     setView('out')
   }
 
@@ -190,23 +204,26 @@ function NyxPanel({ saved, nyx }: { saved: string; nyx: NonNullable<ReturnType<t
             {note}
           </p>
         )}
-        <div className="flex flex-wrap gap-2">
-          <Button disabled={busy} onClick={() => void signIn()}>
-            {NYX_TEXT.signInStart}
-          </Button>
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+          {waiting && (
+            <Button disabled={busy} onClick={() => void check(true)}>
+              {NYX_TEXT.signedInDone}
+            </Button>
+          )}
           {waiting && signInUrl && (
             <a
               href={signInUrl}
               target="_blank"
               rel="noopener noreferrer"
-              className={`${buttonVariants({ variant: 'outline' })} no-underline`}
+              className="inline-flex min-h-11 items-center text-sm text-accent-text underline"
             >
               {NYX_TEXT.signInLink}
             </a>
           )}
-          {waiting && (
-            <Button variant="outline" disabled={busy} onClick={() => void check(true)}>
-              {NYX_TEXT.signedInDone}
+          {/* a sign-in page runs out after a few minutes: once a check found no sign-in, a fresh one can be started */}
+          {(!waiting || note) && (
+            <Button variant={waiting ? 'outline' : 'primary'} disabled={busy} onClick={() => void signIn()}>
+              {NYX_TEXT.signInStart}
             </Button>
           )}
         </div>

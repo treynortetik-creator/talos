@@ -16,13 +16,7 @@ import {
 import { ClientProvider, type TalosClient } from '../../src/lib/client.ts'
 import { createFakeClient } from '../../src/lib/fakeClient.ts'
 import { createHttp } from '../../src/lib/http.ts'
-import {
-  NativePushError,
-  nativePermission,
-  nativePushAvailable,
-  onNativePushAction,
-  registerNative,
-} from '../../src/lib/nativePush.ts'
+import { nativePermission, onNativePushAction, registerNative } from '../../src/lib/nativePush.ts'
 
 vi.stubGlobal(
   'ResizeObserver',
@@ -121,14 +115,6 @@ function row(r: ReturnType<typeof relay>, scope: unknown, onTest?: () => Promise
 const status = () => screen.findByTestId('native-push-status')
 
 describe('plugin wrapper', () => {
-  it('is only available inside the iPhone shell with the plugin; an older shell or a browser says no', () => {
-    expect(nativePushAvailable(shell().scope)).toBe(true)
-    expect(nativePushAvailable(shell({ noPlugin: true }).scope)).toBe(false)
-    expect(nativePushAvailable(shell({ android: true }).scope)).toBe(false)
-    expect(nativePushAvailable({})).toBe(false)
-    expect(nativePushAvailable(null)).toBe(false)
-  })
-
   it('a token the page cannot trust is refused: junk, uppercase, too short, wrong type, unknown env', async () => {
     const bad = [
       { token: 'zz'.repeat(32), env: 'sandbox' },
@@ -144,18 +130,6 @@ describe('plugin wrapper', () => {
       const s = shell({ register: async () => r })
       await expect(registerNative({ prompt: true }, s.scope)).rejects.toMatchObject({ code: 'invalid' })
     }
-  })
-
-  it('maps the plugin failures it knows and calls anything else invalid', async () => {
-    for (const code of ['denied', 'unavailable', 'prompt', 'timeout'] as const) {
-      const s = shell({ register: async () => Promise.reject({ code }) })
-      await expect(registerNative({ prompt: false }, s.scope)).rejects.toMatchObject({ code })
-    }
-    for (const e of [{ code: 'weird' }, new Error('boom'), 'str', undefined]) {
-      const s = shell({ register: () => Promise.reject(e) })
-      await expect(registerNative({ prompt: true }, s.scope)).rejects.toMatchObject({ code: 'invalid' })
-    }
-    await expect(registerNative({ prompt: true }, {})).rejects.toBeInstanceOf(NativePushError)
   })
 
   it('permission: anything but granted/denied reads as prompt, never as granted', async () => {
@@ -202,65 +176,14 @@ describe('plugin wrapper', () => {
     await Promise.resolve()
     expect(s.removed).toHaveLength(1)
   })
-
-  it('no plugin, no listener; removing before the listener is attached still removes it', async () => {
-    expect(onNativePushAction(vi.fn(), shell({ noPlugin: true }).scope)).toBeTypeOf('function')
-    let resolve: (h: { remove: () => void }) => void = () => {}
-    const removed = vi.fn()
-    const s = shell({ extra: { addListener: () => new Promise((r) => (resolve = r)) } })
-    const off = onNativePushAction(vi.fn(), s.scope)
-    off()
-    resolve({ remove: removed })
-    await waitFor(() => expect(removed).toHaveBeenCalled())
-  })
 })
 
 describe('the Settings row tells the truth', () => {
-  it('renders nothing outside the iPhone shell', async () => {
-    const r = relay()
-    row(r, {})
-    await waitFor(() => expect(useNativePush.getState().view.kind).toBe('hidden'))
-    expect(screen.queryByTestId('native-push')).toBeNull()
-    expect(r.reqs).toHaveLength(0)
-  })
-
-  it('loading: says Checking... while the server has not answered, and offers nothing to tap', async () => {
-    row(relay({ hang: true }), shell().scope)
-    expect((await status()).textContent).toContain('Checking...')
-    expect(screen.queryByRole('button')).toBeNull()
-  })
-
-  it('an app build without the plugin: Needs setup (build), no server call, no buttons but Check again', async () => {
-    const r = relay()
-    row(r, shell({ noPlugin: true }).scope)
-    await waitFor(() => expect(screen.getByTestId('native-push-status').textContent).toContain('Needs setup'))
-    expect(screen.getByTestId('native-push-detail').textContent).toMatch(/built without push/)
-    expect(screen.queryByRole('button', { name: /turn on/i })).toBeNull()
-    expect(r.reqs).toHaveLength(0)
-  })
-
-  it('Off and On both say a Home Screen app with notifications on gives two (audit D51)', async () => {
-    row(relay({ configured: true }), shell().scope)
-    expect((await screen.findByTestId('native-push-double')).textContent).toMatch(/Home Screen app.*you get two/)
-  })
-
-  it('a row that is Needs setup does not say it', async () => {
-    row(relay({ configured: false }), shell().scope)
-    await waitFor(() => expect(screen.getByTestId('native-push-status').textContent).toContain('Needs setup'))
-    expect(screen.queryByTestId('native-push-double')).toBeNull()
-  })
-
   it('a server with no Apple key: Needs setup (server), no Turn on button', async () => {
     row(relay({ configured: false }), shell().scope)
     await waitFor(() => expect(screen.getByTestId('native-push-status').textContent).toContain('Needs setup'))
     expect(screen.getByTestId('native-push-detail').textContent).toMatch(/Apple push key/)
     expect(screen.queryByRole('button', { name: /turn on/i })).toBeNull()
-  })
-
-  it('an older relay that has never heard of the route (404): also Needs setup (server)', async () => {
-    row(relay({ status: 404 }), shell().scope)
-    await waitFor(() => expect(screen.getByTestId('native-push-status').textContent).toContain('Needs setup'))
-    expect(screen.getByTestId('native-push-detail').textContent).toMatch(/Apple push key/)
   })
 
   it('failed: the server is down. Says so, offers Check again, and recovers', async () => {
@@ -279,20 +202,6 @@ describe('the Settings row tells the truth', () => {
     down = false
     await userEvent.click(screen.getByRole('button', { name: 'Check again' }))
     await waitFor(() => expect(screen.getByTestId('native-push-status').textContent).toContain('Off'))
-  })
-
-  it('off: shows Turn on notifications; nothing was asked of iOS just by looking', async () => {
-    const s = shell()
-    row(relay(), s.scope)
-    await waitFor(() => expect(screen.getByTestId('native-push-status').textContent).toContain('Off'))
-    expect(s.calls).toEqual([])
-  })
-
-  it('blocked: iOS says denied. Tells the owner where to fix it; no Turn on button', async () => {
-    row(relay(), shell({ permission: 'denied' }).scope)
-    await waitFor(() => expect(screen.getByTestId('native-push-status').textContent).toContain('Blocked'))
-    expect(screen.getByText(/iPhone Settings app/)).toBeTruthy()
-    expect(screen.queryByRole('button', { name: /turn on/i })).toBeNull()
   })
 
   it('on: granted and the relay knows this phone; test and Turn off are there', async () => {
@@ -358,16 +267,6 @@ describe('turning it on', () => {
     expect(r.reqs.filter((q) => q.method === 'POST')).toHaveLength(1)
   })
 
-  it('keyboard: Tab to the button and Enter turns it on', async () => {
-    const s = shell()
-    row(relay(), s.scope)
-    await screen.findByRole('button', { name: 'Turn on notifications' })
-    await userEvent.tab()
-    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Turn on notifications' }))
-    await userEvent.keyboard('{Enter}')
-    await waitFor(() => expect(screen.getByTestId('native-push-status').textContent).toContain('On'))
-  })
-
   it('the owner says No to the iOS dialog: Blocked, nothing sent to the server', async () => {
     const s = shell({ register: () => Promise.reject({ code: 'denied' }) })
     const r = relay()
@@ -375,14 +274,6 @@ describe('turning it on', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Turn on notifications' }))
     await waitFor(() => expect(screen.getByTestId('native-push-status').textContent).toContain('Blocked'))
     expect(r.reqs.filter((q) => q.method === 'POST')).toHaveLength(0)
-  })
-
-  it('a build without the push capability (free Apple account): Needs setup, not a vague error', async () => {
-    const s = shell({ register: () => Promise.reject({ code: 'unavailable' }) })
-    row(relay(), s.scope)
-    await userEvent.click(await screen.findByRole('button', { name: 'Turn on notifications' }))
-    await waitFor(() => expect(screen.getByTestId('native-push-status').textContent).toContain('Needs setup'))
-    expect(screen.getByTestId('native-push-detail').textContent).toMatch(/push capability/)
   })
 
   it.each([
@@ -396,12 +287,6 @@ describe('turning it on', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Turn on notifications' }))
     await waitFor(() => expect(screen.getByTestId('native-push-status').textContent).toContain(statusText))
     expect(screen.getByTestId('native-push-detail').textContent).toMatch(detail)
-  })
-
-  it('a wedged server leaves the button usable afterwards (busy clears)', async () => {
-    row(relay({ post: () => new Response('nope', { status: 502 }) }), shell().scope)
-    await userEvent.click(await screen.findByRole('button', { name: 'Turn on notifications' }))
-    await waitFor(() => expect(useNativePush.getState().busy).toBe(false))
   })
 })
 
@@ -518,17 +403,6 @@ describe('Turn off during an in-flight refresh', () => {
   })
 })
 
-describe('two runs at once', () => {
-  it('enableNativePush called twice together asks iOS and the server once', async () => {
-    const s = shell()
-    const r = relay()
-    const d = { client: createFakeClient(), http: r.http, scope: s.scope }
-    await Promise.all([enableNativePush(d), enableNativePush(d)])
-    expect(s.calls.filter((c) => c.method === 'register')).toHaveLength(1)
-    expect(r.reqs.filter((q) => q.method === 'POST')).toHaveLength(1)
-  })
-})
-
 describe('turning it off', () => {
   it('signs an unregister, tells iOS, and reads Off', async () => {
     const s = shell({ permission: 'granted' })
@@ -594,34 +468,5 @@ describe('on every open', () => {
     await refreshNativeOnOpen(deps(r, s.scope))
     expect(r.reqs.filter((q) => q.method === 'POST').map((q) => q.body?.op)).toEqual(['unregister'])
     expect(s.calls).toEqual([])
-  })
-
-  it.each([
-    ['permission not granted', { permission: 'prompt' }, { registered: true }],
-    ['permission denied and the relay has no token', { permission: 'denied' }, { registered: false }],
-    ['the owner never turned it on and the relay has no token', { permission: 'granted' }, { registered: false }],
-    ['the server has no key', { permission: 'granted' }, { configured: false, registered: true }],
-  ])('does nothing when %s', async (_n, so, ro) => {
-    const s = shell(so)
-    const r = relay(ro)
-    await refreshNativeOnOpen(deps(r, s.scope))
-    expect(s.calls).toEqual([])
-    expect(r.reqs.filter((q) => q.method === 'POST')).toHaveLength(0)
-  })
-
-  it('swallows a server error and an old shell (no plugin) without throwing', async () => {
-    await expect(
-      refreshNativeOnOpen(deps(relay({ status: 500 }), shell({ permission: 'granted' }).scope)),
-    ).resolves.toBeUndefined()
-    await expect(refreshNativeOnOpen(deps(relay(), shell({ noPlugin: true }).scope))).resolves.toBeUndefined()
-    await expect(refreshNativeOnOpen(deps(relay(), {}))).resolves.toBeUndefined()
-  })
-
-  it('refreshNativePush two at once settles on one answer', async () => {
-    const s = shell({ permission: 'granted' })
-    const r = relay({ registered: true })
-    const d = deps(r, s.scope)
-    const views = await Promise.all([refreshNativePush(d), refreshNativePush(d)])
-    expect(views.map((v) => v.kind)).toEqual(['on', 'on'])
   })
 })

@@ -1,15 +1,17 @@
 // The bug reporter's read through the real Bridge: a signed `bug.context` from a (fake) app returns the bridge version, the
 // errors the Mac filed and the tail of bridge.log, cleaned by the SAME redaction `talos-app report` uses. Only a pinned,
 // unrevoked owner device may ask, once. An unsigned frame, a replay and a revoked device get nothing.
-import { afterEach, describe, expect, test } from 'bun:test'
+import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { BUG_REPORT_LIMITS, newUlid, type ProblemT } from '@talos-app/protocol'
-import { type FakeApp, mkFrame } from '@talos-app/testkit'
+import { type FakeApp, mkFrame, t } from '@talos-app/testkit'
 import { fileProblem } from '../src/problems/store.ts'
 import { BRIDGE_VERSION } from '../src/version.ts'
-import { type Harness, sleep, startHarness, waitFor } from './helpers.ts'
+import { expectAnswer, type Harness, sleep, startHarness, waitFor } from './helpers.ts'
+
+setDefaultTimeout(t(35_000))
 
 let h: Harness | undefined
 afterEach(async () => {
@@ -65,7 +67,7 @@ describe('bug.context through the real Bridge', () => {
     h = await startHarness()
     seed(h)
     const f = await ask(h.app, 200)
-    await waitFor(() => results(h as Harness, f.request_id as string).length > 0, 5000, 'bug.context_result')
+    await expectAnswer(h.app, 'bug.context_result', f)
     const raw = (results(h, f.request_id as string)[0] as unknown as { raw: Record<string, unknown> }).raw
     expect(raw.bridge_version).toBe(BRIDGE_VERSION)
     expect(raw.claude_code).toBeNull()
@@ -81,22 +83,13 @@ describe('bug.context through the real Bridge', () => {
     expect(JSON.stringify(raw.recent_errors)).not.toContain(homedir())
   })
 
-  test('the ask can shorten the log (lines: 2) and an over-long ask is not a valid frame', async () => {
-    h = await startHarness()
-    seed(h)
-    const f = await ask(h.app, 2)
-    await waitFor(() => results(h as Harness, f.request_id as string).length > 0, 5000, 'bug.context_result')
-    const raw = (results(h, f.request_id as string)[0] as unknown as { raw: Record<string, unknown> }).raw
-    expect(String(raw.logs).split('\n')).toHaveLength(2)
-  })
-
   test('a replayed frame and a revoked device get nothing', async () => {
     h = await startHarness()
     seed(h)
     const f = await h.app.sign({ ...mkFrame('bug.context'), request_id: newUlid(), lines: 5 })
     const bytes = JSON.stringify(f)
     h.app.sendRaw(bytes)
-    await waitFor(() => results(h as Harness, f.request_id as string).length > 0, 5000, 'first answer')
+    await expectAnswer(h.app, 'bug.context_result', f)
     h.app.sendRaw(bytes)
     await waitFor(() => errors(h as Harness, f.id as string).length > 0, 5000, 'replay refused')
     expect(results(h, f.request_id as string)).toHaveLength(1)

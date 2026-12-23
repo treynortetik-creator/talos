@@ -3,7 +3,6 @@
 import type { MessageT } from '@talos-app/protocol'
 import { screen } from '@testing-library/react'
 import { expect, it } from 'vitest'
-import { newestSeq } from '../../src/features/threads/newestMessage.ts'
 import { ThreadList } from '../../src/features/threads/ThreadList.tsx'
 import { shortAge } from '../../src/lib/format.ts'
 import { renderWith, setup } from '../cards/helpers.tsx'
@@ -40,9 +39,4 @@ it('the row shows the newer reply, not the older notice stored after it, at phon
   expect(row.textContent).toContain('Here is the newer reply')
   expect(row.textContent).not.toContain('security check')
   expect(row.textContent).toContain(shortAge(reply.created_at))
-})
-
-it('newestSeq is the highest seq even when a notice without one is last', () => {
-  expect(newestSeq([reply, notice])).toBe(7)
-  expect(newestSeq(undefined)).toBe(0)
 })

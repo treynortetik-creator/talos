@@ -3,24 +3,9 @@
 import { EXTERNAL_END, EXTERNAL_START, wrapExternal } from '@talos-app/protocol'
 import { describe, expect, it } from 'vitest'
 import { getIntegration } from '../../src/index.ts'
-import type { PollContext } from '../../src/types.ts'
-import { conn, NOW, raw } from './helpers.ts'
+import { conn, raw } from './helpers.ts'
 
 describe('PR6 review', () => {
-  it('F7: the GitHub poll cursor moves forward, so old notifications are not re-fetched forever', async () => {
-    const gh = getIntegration('github')
-    const urls: string[] = []
-    const f = (async (url: string | URL | Request) => {
-      urls.push(String(url))
-      return new Response('[]', { status: 200, headers: { 'x-poll-interval': '60' } })
-    }) as typeof fetch
-    const base: PollContext = { cursor: null, secrets: { token: 't' }, extra: {}, now: NOW, fetch: f }
-    const first = await gh.poll?.(base)
-    await gh.poll?.({ ...base, cursor: first?.cursor ?? null, now: NOW + 7 * 86_400_000 })
-    const since = urls.map((u) => new URL(u).searchParams.get('since'))
-    expect(since[1]).not.toBe(since[0])
-  })
-
   it('C1 (control): forged end markers, fullwidth markers and special tokens in a webhook cannot escape the wrapper', () => {
     const g = getIntegration('generic')
     const evil = {

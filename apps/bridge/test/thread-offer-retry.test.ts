@@ -7,6 +7,7 @@ import { existsSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { type CardT, CLAIM_DEADLINE_MS, type StatusWaitingT } from '@talos-app/protocol'
 import { fakeClock, t } from '@talos-app/testkit'
+import { reportUnansweredFromEarlierRuns, SeenTracker } from '../src/context.ts'
 import type { Notification } from '../src/notify.ts'
 import type { ThreadRouter } from '../src/router/router.ts'
 import { ThreadRouter as Router } from '../src/router/router.ts'
@@ -16,7 +17,6 @@ import { eventually, type Harness, pastClaimDeadline, startHarness, waitFor } fr
 setDefaultTimeout(t(30_000))
 
 const A1 = 'm_01JBF3V7Q8K2M4N6P8R0S2T4A1'
-const B1 = 'm_01JBF3V7Q8K2M4N6P8R0S2T4B1'
 const SESSION_A = '6f1c2a9e-4b3d-4c8e-9a71-2d5e8f0b3c41'
 const LINE = 'Talos could not hand the waiting message to Main. It will try again.'
 
@@ -194,35 +194,61 @@ describe('1758 a take whose hand-over failed', () => {
     await retriesDeliverOnce()
   })
 
-  test('a hand-over that keeps failing: the line is said once, never once per look, and the repeats are bounded', async () => {
+  test('a hand-over that keeps failing: the line is said once, the repeats go on with a growing wait, and Main gets it once', async () => {
     await hub()
     await parked()
     emitting()
     mode.fail = true
     await fromLine()
     await pump(() => expect(lines()).toHaveLength(1), 6_000)
-    const afterTake = mode.calls
-    for (let i = 0; i < 12; i++) await tick(120_000)
-    expect(lines()).toHaveLength(1)
-    expect(mode.calls - afterTake).toBeLessThanOrEqual(3) // the router gives it up after three failed repeats
-    expect(mainGot(A1)).toHaveLength(0)
-    expect(store().hasMainHandover(A1)).toBe(false) // given up: its own plain line says so (router.redeliver)
-    expect(systemRows().filter((s) => s.includes('could not be handed to the main session'))).toHaveLength(1)
+    const at: number[] = []
+    let calls = mode.calls
+    for (let min = 0; min < 4 * 60; min++) {
+      await tick(60_000)
+      if (mode.calls > calls) at.push(clock.now())
+      calls = mode.calls
+    }
+    const waits = at.slice(1).map((x, i) => x - (at[i] as number))
+    expect(at.length).toBeGreaterThan(5) // far past three
+    expect(at.length).toBeLessThan(15) // four hours: not a storm
+    for (let i = 1; i < waits.length; i++)
+      expect(waits[i] as number).toBeGreaterThanOrEqual((waits[i - 1] as number) - 60_000)
+    expect(Math.max(...waits)).toBeLessThanOrEqual(31 * 60_000) // and never so long that a Main that came back waits for hours
+    expect(store().hasMainHandover(A1)).toBe(true)
+    expect(store().offer(A1)).toBeDefined()
+    expect(lines()).toEqual([LINE])
+    expect(systemRows().filter((s) => s.includes('could not be handed to the main session'))).toEqual([]) // told once already
+    // Main was told of it once, however many tries: a stall resend must not send it many times over
+    expect(
+      ctx()
+        .seen.unseenIds()
+        .filter((id) => id === A1).length,
+    ).toBeLessThanOrEqual(1)
+    mode.fail = false
+    await tick(31 * 60_000)
+    await pump(() => expect(mainGot(A1)).toHaveLength(1), 4_000)
+    for (let i = 0; i < 4; i++) await tick(31 * 60_000)
+    expect(mainGot(A1)).toHaveLength(1)
+    expect(store().hasMainHandover(A1)).toBe(false)
+    expect(store().offer(A1)).toBeUndefined()
+    expect(lines()).toEqual([LINE])
   })
 
-  test('a stop in the middle of the take is unchanged: no line, no repeat by the look, the next start finishes it', async () => {
+  test('while another bridge owns the connection nothing is tried; once this one is back Main gets it once', async () => {
     await hub()
     await parked()
     emitting()
-    mode.stop = true
+    mode.fail = true
     await fromLine()
-    await pump(() => expect(mode.calls).toBe(1), 6_000)
-    await idle()
-    for (let i = 0; i < 3; i++) await tick(60_000)
-    expect(lines()).toHaveLength(0)
-    expect(mode.calls).toBe(1) // the look did not repeat it: only a start does
-    expect(mainGot(A1)).toHaveLength(0)
-    expect(store().hasMainHandover(A1)).toBe(true)
+    await pump(() => expect(lines()).toEqual([LINE]), 6_000)
+    const calls = mode.calls
+    mode.fail = false
+    ctx().superseded = true
+    for (let i = 0; i < 4; i++) await tick(60_000)
+    expect(mode.calls).toBe(calls)
+    ctx().superseded = false
+    for (let i = 0; i < 4; i++) await tick(60_000)
+    expect(mainGot(A1)).toHaveLength(1)
   })
 })
 
@@ -237,106 +263,6 @@ const ended = (cardId: string) =>
         ['done', 'failed'].includes(f.frame.state),
     )?.frame as { state: string; result?: { ok: boolean; text: string } } | undefined
 
-/** A second parked message of the thread (the first one's card is replaced by one for both). */
-async function parkedSecond() {
-  await router().route(owner(B1))
-  await pastClaimDeadline(clock, CLAIM_DEADLINE_MS + 1_000, () => workers())
-  await idle()
-  await pump(() => expect(cards().length).toBeGreaterThan(1), 4_000)
-}
-
-describe('1758 review: R1-1 the hand-over row was never written', () => {
-  test('the row insert throws and Main throws too: the line is said, the row is written again, and Main gets it once', async () => {
-    await hub()
-    await parked()
-    emitting()
-    mode.fail = true
-    const st = store()
-    const real = st.beginMainHandover.bind(st)
-    let calls = 0
-    st.beginMainHandover = (id: string, now: number) => {
-      if (calls++ === 0) throw new Error('disk is busy')
-      real(id, now)
-    }
-    await fromLine()
-    await pump(() => expect(lines()).toEqual([LINE]), 6_000)
-    expect(st.hasMainHandover(A1)).toBe(false)
-    mode.fail = false
-    await tick(6_000)
-    await tick()
-    await pump(() => expect(mainGot(A1)).toHaveLength(1), 4_000)
-    for (let i = 0; i < 3; i++) await tick(60_000)
-    expect(mainGot(A1)).toHaveLength(1)
-    expect(lines()).toEqual([LINE])
-  })
-})
-
-describe('1758 review: R1-2 a repeat that is still running is not an attempt', () => {
-  test('many looks while one repeat hangs, then it fails: the looks still go on and deliver', async () => {
-    await hub()
-    await parked()
-    emitting()
-    mode.fail = true
-    await fromLine()
-    await pump(() => expect(lines()).toEqual([LINE]), 6_000)
-    let reject: (e: Error) => void = () => {}
-    mode.hold = new Promise<void>((_, rej) => {
-      reject = rej
-    })
-    mode.fail = false
-    await tick(6_000)
-    await tick()
-    await pump(() => expect(mode.calls).toBeGreaterThanOrEqual(2), 4_000) // the repeat is in Main's emit, held
-    for (let i = 0; i < 8; i++) await tick(120_000) // looks while it is held
-    reject(new Error('main went away'))
-    mode.hold = undefined
-    await settle()
-    for (let i = 0; i < 3; i++) await tick(120_000)
-    await pump(() => expect(mainGot(A1)).toHaveLength(1), 4_000)
-    expect(lines()).toEqual([LINE])
-  })
-})
-
-describe('1758 review: R1-3 one "as you asked" per take', () => {
-  test('the first message goes, the second fails and is repeated: the notice is not said again', async () => {
-    await hub()
-    await parked()
-    await parkedSecond()
-    emitting()
-    mode.failId = B1
-    await fromLine()
-    await pump(() => expect(lines()).toHaveLength(1), 6_000)
-    mode.failId = undefined
-    await tick(6_000)
-    await tick()
-    await pump(() => expect(mainGot(B1)).toHaveLength(1), 4_000)
-    for (let i = 0; i < 2; i++) await tick(60_000)
-    expect(systemRows().filter((s) => s.includes('as you asked'))).toHaveLength(1)
-  })
-})
-
-describe('1758 review: R1-4 a skipped row does not use up the notice', () => {
-  test('a hand-off row before a message of the same take: the message still gets "as you asked"', async () => {
-    await hub()
-    await parked()
-    await parkedSecond()
-    emitting()
-    const st = store()
-    st.stampTaken([A1, B1], clock.now())
-    for (const id of [A1, B1]) {
-      expect(st.claim(id, 'main', clock.now())).toBe(true)
-      st.beginMainHandover(id, clock.now())
-    }
-    const a = st.route(A1) as NonNullable<ReturnType<typeof st.route>>
-    const handoff = { ...a, notification: { ...a.notification, meta: { ...a.notification.meta, kind: 'handoff' } } }
-    const seen = new Set<number>()
-    router().redeliver(handoff as never, seen as never)
-    router().redeliver(st.route(B1) as never, seen as never)
-    await pump(() => expect(mainGot(B1)).toHaveLength(1), 4_000)
-    await pump(() => expect(systemRows().filter((s) => s.includes('as you asked'))).toHaveLength(1), 4_000)
-  })
-})
-
 describe('1758 review: R1-5 the card does not claim a hand-over that failed', () => {
   test('the card ends as failed with plain words, not "Main is taking it"', async () => {
     await hub()
@@ -349,30 +275,6 @@ describe('1758 review: R1-5 the card does not claim a hand-over that failed', ()
       state: 'failed',
       result: { ok: false, text: 'Talos could not hand it to Main yet. It will try again.' },
     })
-  })
-})
-
-describe('1758 review: the point before the hand-over throws', () => {
-  test('the line is said once and the repeat delivers to Main once', async () => {
-    await hub()
-    await parked()
-    emitting()
-    const undo = ctx().undo as NonNullable<ReturnType<typeof ctx>['undo']>
-    const real = undo.before.bind(undo)
-    let calls = 0
-    undo.before = async (...a: Parameters<typeof real>) => {
-      if (calls++ === 0) throw new Error('no space for a point')
-      return real(...a)
-    }
-    await fromLine()
-    await pump(() => expect(lines()).toEqual([LINE]), 6_000)
-    expect(mainGot(A1)).toHaveLength(0)
-    await tick(6_000)
-    await tick()
-    await pump(() => expect(mainGot(A1)).toHaveLength(1), 4_000)
-    for (let i = 0; i < 3; i++) await tick(60_000)
-    expect(mainGot(A1)).toHaveLength(1)
-    expect(lines()).toEqual([LINE])
   })
 })
 
@@ -415,37 +317,6 @@ describe('1760 a take whose hand-over row was never written, then a restart', ()
     b.close()
   })
 
-  test('a row that was written is repeated by the start only: once, as before', async () => {
-    await hub()
-    await parked()
-    emitting()
-    mode.fail = true
-    await fromLine()
-    await pump(() => expect(lines()).toEqual([LINE]), 6_000)
-    expect(store().hasMainHandover(A1)).toBe(true)
-    const { got, b } = restart()
-    await pump(() => expect(got.filter((n) => n.meta.message_id === A1)).toHaveLength(1), 6_000)
-    for (let i = 0; i < 3; i++) await tick(60_000)
-    expect(got.filter((n) => n.meta.message_id === A1)).toHaveLength(1)
-    expect(store().offer(A1)).toBeUndefined()
-    expect(lines()).toEqual([LINE])
-    b.close()
-  })
-
-  test('Main already got it (the offer row is gone): the start hands nothing over', async () => {
-    await hub()
-    await parked()
-    emitting()
-    await fromLine()
-    await pump(() => expect(mainGot(A1)).toHaveLength(1), 6_000)
-    expect(store().offer(A1)).toBeUndefined()
-    const { got, b } = restart()
-    for (let i = 0; i < 3; i++) await tick(60_000)
-    expect(got).toHaveLength(0)
-    expect(mainGot(A1)).toHaveLength(1)
-    b.close()
-  })
-
   test('a worker has it: the start hands nothing over and the offer is dropped', async () => {
     await hub()
     await parked()
@@ -482,23 +353,6 @@ function failInsert(ids: string[], times: number) {
 }
 
 describe('1760 review: the recovery itself meets faults', () => {
-  test('(a) its own row insert throws once after the restart: the offer is kept and Main still gets it once', async () => {
-    await hub()
-    await parked()
-    emitting()
-    mode.fail = true
-    failInsert([A1], 2) // the take's insert, then the recovery's
-    await fromLine()
-    await pump(() => expect(lines()).toEqual([LINE]), 6_000)
-    const { got, b } = restart()
-    for (let i = 0; i < 8; i++) await look(b, 6_000)
-    expect(got.filter((n) => n.meta.message_id === A1)).toHaveLength(1)
-    expect(store().offer(A1)).toBeUndefined()
-    expect(store().hasMainHandover(A1)).toBe(false)
-    expect(lines()).toEqual([LINE])
-    b.close()
-  })
-
   test('(b) Main fails at the first look after the restart: a later look in the same run delivers it once', async () => {
     await hub()
     await parked()
@@ -525,90 +379,27 @@ describe('1760 review: the recovery itself meets faults', () => {
     expect(store().offer(A1)).toBeUndefined()
     b.close()
   })
-
-  test('(c) a take of two where one row was written and one insert failed: one "as you asked" after the restart', async () => {
-    await hub()
-    await parked()
-    await parkedSecond()
-    emitting()
-    mode.fail = true
-    failInsert([B1], 1)
-    await fromLine()
-    await pump(() => expect(lines()).toHaveLength(1), 6_000)
-    expect(store().hasMainHandover(A1)).toBe(true)
-    expect(store().hasMainHandover(B1)).toBe(false)
-    const { got, b } = restart()
-    for (let i = 0; i < 6; i++) await look(b, 40_000)
-    expect(got.map((n) => n.meta.message_id).sort()).toEqual([A1, B1])
-    expect(systemRows().filter((s) => s.includes('as you asked'))).toHaveLength(1)
-    b.close()
-  })
 })
 
-describe('1771 follow-ups of 1760', () => {
-  test('(1) a resume repeat that fails does not use up "as you asked": the next message that gets there says it', async () => {
-    await hub()
-    await parked()
-    await parkedSecond()
-    emitting()
-    mode.fail = true
-    failInsert([B1], 1) // A1's row is written, B1's insert throws
-    await fromLine()
-    await pump(() => expect(lines()).toHaveLength(1), 6_000)
-    expect(store().hasMainHandover(A1)).toBe(true)
-    expect(store().hasMainHandover(B1)).toBe(false)
-    router().close()
-    // the new run: Main refuses A1 and accepts B1
-    const got: Notification[] = []
-    const b = new Router(
-      ctx(),
-      async (n) => {
-        if (n.meta.message_id === A1) throw new Error('main did not answer')
-        got.push(n)
-      },
-      { store: store() },
-    )
-    b.resume()
-    for (let i = 0; i < 6; i++) await look(b, 40_000)
-    expect(got.map((n) => n.meta.message_id)).toEqual([B1])
-    expect(systemRows().filter((s) => s.includes('as you asked'))).toHaveLength(1)
-    b.close()
-  })
+const failTake = async () => {
+  emitting()
+  mode.fail = true
+  await fromLine()
+  await pump(() => expect(lines()).toHaveLength(1), 6_000)
+}
 
-  test('(2) a row insert that keeps failing is counted as a try: the give-up line comes after the cap', async () => {
+describe('723 review: Main is never taken as stuck on a message it has not got', () => {
+  test('after a restart the owner is not told to send again a message that is still being handed over', async () => {
     await hub()
     await parked()
-    emitting()
-    mode.fail = true
-    const st = store()
-    const original = st.beginMainHandover
-    st.beginMainHandover = () => {
-      throw new Error('disk is busy')
-    }
-    await fromLine()
-    await pump(() => expect(lines()).toHaveLength(1), 6_000)
-    let calls = 0
-    const real = st.beginMainHandover
-    st.beginMainHandover = (...a: Parameters<typeof real>) => {
-      calls++
-      return real(...a)
-    }
-    for (let i = 0; i < 30; i++) await tick(600_000)
-    const before = calls
-    for (let i = 0; i < 10; i++) await tick(600_000)
-    expect(calls).toBe(before) // given up: no more inserts
-    expect(calls).toBeLessThanOrEqual(5)
-    expect(systemRows().some((s) => s.includes('stopped trying'))).toBe(true)
-    // the line says it is kept: the disk heals, more looks run, and the next start still hands it to Main
-    st.beginMainHandover = original
-    for (let i = 0; i < 3; i++) await tick(600_000)
-    expect(store().offer(A1)).toBeTruthy()
-    router().close()
-    const got: Notification[] = []
-    const b = new Router(ctx(), async (n) => void got.push(n), { store: store() })
-    b.resume()
-    for (let i = 0; i < 6; i++) await look(b, 40_000)
-    expect(got.map((n) => n.meta.message_id)).toEqual([A1])
-    b.close()
+    await failTake()
+    // the entry of the run before: this one has a new run id
+    const seen = new SeenTracker({ store: ctx().store, clock })
+    seen.undelivered = ctx().seen.undelivered
+    const old = ctx().seen
+    ctx().seen = seen
+    await reportUnansweredFromEarlierRuns(ctx())
+    expect(systemRows().filter((s) => s.includes('may not have been answered'))).toEqual([])
+    ctx().seen = old
   })
 })

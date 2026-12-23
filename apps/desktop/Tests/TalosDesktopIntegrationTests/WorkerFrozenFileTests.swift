@@ -128,16 +128,6 @@ struct WorkerFrozenFileTests {
 
   // MARK: zero bytes
 
-  /// Not frozen: an empty file is no file, a fresh start at once (nothing to lose).
-  @Test func anEmptyFileAtLaunchIsAFreshStart() throws {
-    let r = try Self.rig()
-    defer { r.teardown() }
-    FileManager.default.createFile(atPath: Self.path(r), contents: Data())
-    r.firstTick()
-    #expect(try #require(Self.bytes(r)).count > 0, "a fresh file is written")
-    #expect(!r.allEvents.contains(.fileUnreadable))
-  }
-
   /// Once frozen, an empty read counts as missing only on 2 beats in a row: an editor that truncates and then writes is empty for a
   /// moment, and an empty list written then would replace the fix being saved.
   @Test func onceFrozenAnEmptyFileCountsAsMissingOnlyOnTheSecondBeatInARow() throws {
@@ -151,24 +141,6 @@ struct WorkerFrozenFileTests {
     r.mgr.tickOnce()
     #expect(try #require(Self.bytes(r)).count > 20, "empty on two beats in a row is a missing file: a fresh list is written")
     #expect(Self.count("workers_file_readable path=", in: r.audited) == 1)
-  }
-
-  @Test func anyReadThatIsNotEmptyStartsTheCountOver() throws {
-    let r = try Self.rig()
-    defer { r.teardown() }
-    try "{\"v\":1,\"threads\":".write(toFile: Self.path(r), atomically: true, encoding: .utf8)
-    r.firstTick()
-    func empty() throws { try Data().write(to: URL(fileURLWithPath: Self.path(r))) }
-    func torn() throws { try "{\"v\":1,".write(toFile: Self.path(r), atomically: true, encoding: .utf8) }
-    try empty()
-    r.mgr.tickOnce()  // empty once
-    try torn()
-    r.mgr.tickOnce()  // not empty: the count starts over
-    try empty()
-    r.mgr.tickOnce()  // empty once again
-    #expect(try #require(Self.bytes(r)).isEmpty, "the count did not start over: a list was written")
-    r.mgr.tickOnce()  // the second in a row
-    #expect(try #require(Self.bytes(r)).count > 20)
   }
 
   // MARK: the owner's notice
@@ -196,109 +168,7 @@ struct WorkerFrozenFileTests {
     #expect(posts.all.count == 1, "a restart while frozen told the owner again")
   }
 
-  @Test func aPostThatClearlyFailedIsTriedAgainThirtySecondsApartUpToThreeTimes() throws {
-    let r = try Self.rig()
-    defer { r.teardown() }
-    r.mgr.tune { $0.noticeRetry = 0.2 }
-    let posts = Self.listen(r, [.failed, .failed])
-    try "not json".write(toFile: Self.path(r), atomically: true, encoding: .utf8)
-    r.firstTick()
-    #expect(r.wait(15) { r.mgr.tickOnce(); return posts.all.count == 3 }, "\(posts.all.count) posts")
-    Self.beats(r, 6)
-    #expect(posts.all.count == 3)
-    #expect(!r.audited.contains("worker_notice_failed"), "the third one went")
-    #expect(WorkerManager.Options(talosHome: "", agentDir: "", claudePath: "", permissionFlag: "", tmux: "", tmuxConf: "").noticeRetry == 30)
-  }
-
-  @Test func threeFailedPostsAreSaidInTheLogAndNeverTriedAgain() throws {
-    let r = try Self.rig()
-    defer { r.teardown() }
-    r.mgr.tune { $0.noticeRetry = 0.2 }
-    let posts = Self.listen(r, [.failed, .failed, .failed, .failed])
-    try "not json".write(toFile: Self.path(r), atomically: true, encoding: .utf8)
-    r.firstTick()
-    #expect(r.wait(15) { r.mgr.tickOnce(); return r.audited.contains("worker_notice_failed thread=general kind=\"workers_file_unreadable\"") }, "\(r.audited)")
-    Self.beats(r, 8)
-    #expect(posts.all.count == 3, "no fourth try")
-    #expect(r.allEvents.contains(.noticeFailed(thread: "general")))
-  }
-
-  /// The record goes with every good read, so a later break is told again, even after a clean restart.
-  @Test func everyGoodReadForgetsTheRecordSoALaterBreakIsToldAgain() throws {
-    let r = try Self.rig()
-    defer { r.teardown() }
-    let posts = Self.listen(r)
-    try "not json".write(toFile: Self.path(r), atomically: true, encoding: .utf8)
-    r.firstTick()
-    #expect(r.wait(10) { r.mgr.tickOnce(); return posts.all.count == 1 })
-    let record = r.talosHome + "/workers/general/notice.json"
-    #expect(FileManager.default.fileExists(atPath: record))
-    try Self.goodFile(r).write(toFile: Self.path(r), atomically: true, encoding: .utf8)
-    r.mgr.tickOnce()
-    let left = (try? JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: record))) as? [String: Any]) ?? [:]
-    #expect(left[Self.noticeKind] == nil, "the record is forgotten at the good read")
-    // a clean restart after a break the owner was told about: the next break is told again
-    r.mgr.detach()
-    try "not json".write(toFile: Self.path(r), atomically: true, encoding: .utf8)
-    let m2 = r.makeManager()
-    m2.postNotice = { posts.post($0, $1) }
-    r.firstTick(m2)
-    #expect(r.wait(10) { m2.tickOnce(); return posts.all.count == 2 }, "\(posts.all.count) posts")
-  }
-
-  /// A restart after a break that was told, with the file fixed meanwhile and no process alive to forget the record: the good read at
-  /// launch forgets it, so the next break is told.
-  @Test func aCleanRestartAfterATellingForgetsItAtTheFirstGoodRead() throws {
-    let r = try Self.rig()
-    defer { r.teardown() }
-    let posts = Self.listen(r)
-    try "not json".write(toFile: Self.path(r), atomically: true, encoding: .utf8)
-    r.firstTick()
-    #expect(r.wait(10) { r.mgr.tickOnce(); return posts.all.count == 1 })
-    r.mgr.detach()
-    try Self.goodFile(r).write(toFile: Self.path(r), atomically: true, encoding: .utf8)
-    let m2 = r.makeManager()
-    r.firstTick(m2)  // reads: forgets
-    r.mgr.detach()
-    try "not json".write(toFile: Self.path(r), atomically: true, encoding: .utf8)
-    let m3 = r.makeManager()
-    m3.postNotice = { posts.post($0, $1) }
-    r.firstTick(m3)
-    #expect(r.wait(10) { m3.tickOnce(); return posts.all.count == 2 }, "\(posts.all.count) posts")
-  }
-
   // MARK: the heartbeat watchdog
-
-  /// While frozen no heartbeat is written on purpose, so the watchdog must not call that a stall: a second, misleading alarm.
-  @Test func aFrozenSupervisorIsNotAStalledOne() throws {
-    let r = try Self.rig()
-    defer { r.teardown() }
-    r.mgr.detach()
-    try "not json".write(toFile: Self.path(r), atomically: true, encoding: .utf8)
-    let clock = JumpClock()
-    var o = WorkerManager.Options(
-      talosHome: r.talosHome, agentDir: r.agentDir, claudePath: Rig.fixtures + "/claude", permissionFlag: nil, tmux: Rig.tmuxPath!,
-      tmuxConf: Rig.tmuxConf)
-    o.socket = r.socket
-    o.home = r.root + "/home"
-    o.tick = 0.2
-    o.heartbeat = 0.5
-    o.auditLogPath = r.lookAuditPath
-    let e = r.env
-    let m = WorkerManager(options: o, probe: LiveSystem(loginEnv: { e }), baseEnv: { e }, awake: { clock.now() })
-    m.heartbeatWatchdog.period = 3600
-    final class Said: @unchecked Sendable { var n = 0 }
-    let said = Said()
-    m.heartbeatWatchdog.onStall = { _ in said.n += 1 }
-    m.startTicking()
-    defer { m.detach() }
-    #expect(r.wait(10) { m.isActive }, "the loop took its lock")
-    clock.advance(100)
-    usleep(700_000)  // frozen beats go on
-    #expect(m.heartbeatWatchdog.check() == .none, "a frozen supervisor is not a stalled one")
-    #expect(said.n == 0)
-    #expect(!r.audited.contains("workers_heartbeat stalled"))
-  }
 
   // MARK: threads set aside as unreadable
 

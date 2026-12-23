@@ -124,18 +124,33 @@ enum SyntheticInputGuard {
 
   /// An AppKit local monitor sees every event the app dispatches, modal sessions included, before any window does.
   @MainActor
-  static func installMonitor(flight: SyntheticInput.Flight = SyntheticInput.flight) {
+  static func installMonitor(flight: SyntheticInput.Flight = SyntheticInput.flight, quitHold: QuitHoldController = .shared) {
     guard monitor == nil else { return }
     let mask: NSEvent.EventTypeMask = [
       .leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp, .otherMouseDown, .otherMouseUp, .keyDown, .keyUp, .scrollWheel,
+      .flagsChanged,  // only for `QuitHoldController`, which has to see ⌘ let go
     ]
     // AppKit calls a local monitor on the main thread; the event is handed through an unchecked box only to satisfy the checker
     monitor = NSEvent.addLocalMonitorForEvents(matching: mask) { event in
       nonisolated(unsafe) let e = event
-      let ok = MainActor.assumeIsolated { admit(e, flight: flight) }
+      let ok = MainActor.assumeIsolated {
+        // the guard first: a ⌘Q it drops never counts toward a quit
+        (e.type == .flagsChanged || admit(e, flight: flight)) && !quitHold.takes(e)
+      }
       return ok ? e : nil
     }
   }
+
+  #if DEBUG
+    /// Ends the monitor, so a test's own does not outlive it. False: none was on.
+    @MainActor @discardableResult
+    static func removeMonitorForTest() -> Bool {
+      guard let m = monitor else { return false }
+      NSEvent.removeMonitor(m)
+      monitor = nil
+      return true
+    }
+  #endif
 }
 
 /// What the page script tells the app: an answer for a token, or an event it cancelled (with the token of the stamp it held).

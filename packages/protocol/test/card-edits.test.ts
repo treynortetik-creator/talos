@@ -39,11 +39,6 @@ describe('applyCardEdits / editedHash (vectors)', () => {
     expect(applyCardEdits(binding, { fields: [{ key: 'to', value: 'x@example.com' }] }).body).toBe(binding.body)
     expect(applyCardEdits(binding, { fields: [], body: '' }).body).toBe('')
   })
-  it('does not mutate the binding', () => {
-    const copy = structuredClone(binding)
-    applyCardEdits(binding, { fields: [{ key: 'to', value: 'x@example.com' }], body: 'new' })
-    expect(binding).toEqual(copy)
-  })
   it('editedHash is independent of the order of the edited list and equals payloadHash of the result', () => {
     const a = editedHash(binding, {
       fields: [

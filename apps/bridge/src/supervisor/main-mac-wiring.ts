@@ -102,8 +102,11 @@ export function macMainWiring(
     appAway,
     /** The app's `fallback: 1` heartbeat is trusted only while the app runs and no deliberate quit of this boot stands (it never withdraws the word). Unknown: not trusted, so the owner is told. */
     appSpeaks: async () => !ownerQuit() && (await appRunning()) === true,
+    /** The app's process runs, or that cannot be told (MainRuntime then leaves Main to it). */
+    appHere: async () => (await appRunning()) !== false,
     /** The app's login environment (empty when it has written none: the start holds before it is used). */
     login: () => macSdk.loginEnv() ?? {},
+    otherBridge: (ours: (pid: number) => boolean) => appPaneSignals(userHome, bridgeHome, { ours }).bridgeAlive(),
     paneGone: (ours?: (pid: number) => boolean) =>
       appPaneGone(appPaneSignals(userHome, bridgeHome, { audit, mainClaudeUp, ours })),
   }

@@ -1,7 +1,7 @@
 // The plain explanation on a permission card: the card shows at once, the sentence fills in later, a mismatch makes Deny the main
 // button and Allow read "Allow anyway", and a failed or silent explainer says "Couldn't explain this one". The explanation is an
-// EXTRA sentence, never instead of the call: the start of the call and its "Ends with:" line are always on the card's face, with
-// Allow, never inside a closed disclosure (jsdom does not hide a closed <details>, so each test looks at the element's ancestors).
+// EXTRA sentence, never instead of the call: the start of the call and its end ("Ends with:", when the box does not hold all of it) are always on the card's face,
+// with Allow, never inside a closed disclosure (jsdom does not hide a closed <details>, so each test looks at the element's ancestors).
 // Allow does not wait for the explanation. Only the whole body is behind Details.
 
 import {
@@ -11,7 +11,7 @@ import {
   type PermissionExplainT,
   permissionHiddenWarning,
 } from '@talos-app/protocol'
-import { act, screen, waitFor, within } from '@testing-library/react'
+import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { armed } from '../helpers/arm.ts'
@@ -65,14 +65,16 @@ const onFace = (id: string) => {
   return el
 }
 const callOnFace = () => {
-  expect(onFace('permission-preview').textContent).toContain(CMD.slice(0, 20))
-  expect(onFace('permission-tail').textContent).toContain('Ends with:')
+  // the whole call is in the box, so it is not printed a second time under it (issue 2374)
+  expect(onFace('permission-preview').textContent).toBe(JSON.stringify({ command: CMD }))
+  expect(screen.queryByTestId('permission-tail')).toBeNull()
 }
+const LONG = `echo ${'a'.repeat(300)}; ${CMD}`
 
 const show = (c: ReturnType<typeof withExplain>) => renderWith(<LiveCard id={c.id} />, setup({ cards: [c] }))
 
 describe('waiting for the explanation', () => {
-  it('shows the card at once with the call and its tail on the face and no claim yet', () => {
+  it('shows the card at once with the call on the face and no claim yet', () => {
     show(withExplain({ status: 'pending' }))
     expect(screen.getByTestId('permission-explain-waiting').textContent).toContain('Reading the command')
     callOnFace()
@@ -111,31 +113,27 @@ describe('waiting for the explanation', () => {
 })
 
 describe('an explanation', () => {
-  it('shows the tag chip and the sentence, and the call and its tail stay on the face; the buttons are as before', () => {
+  it('shows the tag chip and the sentence, and the call stays on the face; the buttons are as before', () => {
     show(withExplain(READY))
     expect(screen.getByTestId('permission-explain-chip').textContent).toBe('Changes files')
     expect(screen.getByTestId('permission-explain-sentence').textContent).toBe(
       READY.status === 'ready' ? READY.sentence : '',
     )
     callOnFace()
-    expect(screen.getByTestId('permission-tail').textContent).toContain('Downloads')
+    expect(screen.getByTestId('permission-preview').textContent).toContain('Downloads')
     expect(screen.getByRole('button', { name: 'Allow' })).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Deny' }).className).not.toContain('bg-accent')
   })
 
-  it('no disclosure on the card at all, and a re-render keeps the call on the face', () => {
-    const c = withExplain(READY)
-    const client = setup({ cards: [c] })
-    renderWith(<LiveCard id={c.id} />, client)
-    expect(document.querySelector('details')).toBeNull()
-    act(() =>
-      client.store.setState((s) => ({
-        ...s,
-        cards: s.cards.map((x) => ({ ...x, explain: { status: 'failed' } as const })),
-      })),
-    )
-    callOnFace()
-    expect(document.querySelector('details')).toBeNull()
+  it.each([
+    ['still coming', { status: 'pending' }],
+    ['ready', READY],
+    ['failed', { status: 'failed' }],
+  ] as [string, PermissionExplainT][])('a call too long for the box keeps its end on the face (%s)', (_n, explain) => {
+    show(withExplain(explain, 1000, { input_preview: LONG }))
+    expect(onFace('permission-preview').textContent).not.toContain('Downloads')
+    expect(onFace('permission-tail').textContent).toContain('Ends with:')
+    expect(onFace('permission-tail').textContent).toContain('Downloads')
   })
 
   it('the sentence is text, never markup', () => {
@@ -208,15 +206,6 @@ describe('the sheet shows the explanation too', () => {
 })
 
 describe("a card with no explanation field is today's card", () => {
-  it('no explain block, no disclosure, the same buttons', () => {
-    const c = make(false)
-    renderWith(<LiveCard id={c.id} />, setup({ cards: [c] }))
-    expect(screen.queryByTestId('permission-explain')).toBeNull()
-    expect(screen.queryByTestId('permission-command')).toBeNull()
-    expect(screen.getByTestId('permission-preview')).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'Allow' })).toBeTruthy()
-  })
-
   it('a deny-only card (a repeated id) keeps the whole call in view even with an explanation, and offers no Allow', () => {
     const c = withExplain(READY, 1000, { repeated: true })
     renderWith(<LiveCard id={c.id} />, setup({ cards: [c] }))

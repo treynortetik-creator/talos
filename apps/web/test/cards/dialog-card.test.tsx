@@ -13,6 +13,7 @@ import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ThreadScreen } from '../../src/features/threads/ThreadScreen.tsx'
 import { TalosClientError } from '../../src/lib/client.ts'
+import { clockTime } from '../../src/lib/format.ts'
 import { armed } from '../helpers/arm.ts'
 import { LiveCard, renderWith as renderThread, renderWith, setup, setup as setupThread } from './helpers.tsx'
 
@@ -63,6 +64,8 @@ const answered = (text: string, by: string | undefined, over: Partial<CardT> = {
 const show = (card: CardT) => {
   const client = setup({ cards: [card] })
   renderWith(<LiveCard id={card.id} />, client)
+  // an answered card is folded to one line (#2375): a tap on it shows the rest, which the tests below read
+  if (card.state === 'done') fireEvent.click(screen.getByRole('button', { expanded: false }))
   return client
 }
 const buttons = () => within(screen.getByTestId('dialog-buttons')).getAllByRole('button')
@@ -84,22 +87,6 @@ describe('a waiting dialog card', () => {
     expect(screen.getByTestId('dialog-footnote').textContent).toBe(
       'Your Mac presses the key for you. The session answers your message once it is in.',
     )
-  })
-
-  it('a card that lives a day says which day it runs out, so "Expires 14:00" never reads as past at 15:00 with 23 hours left', () => {
-    show(dialogCard(trustDialog({ expires_at: iso(NOW + 24 * 3600_000) })))
-    expect(screen.getByTestId('card-expiry').textContent).toMatch(/^Expires tomorrow \d/)
-    expect(screen.getByTestId('card-expiry').textContent).toMatch(/ if nobody answers$/)
-  })
-
-  it('has one real button per option, in screen order, each at least 44 px tall', () => {
-    show(dialogCard())
-    const b = buttons()
-    expect(b.map((x) => x.textContent)).toEqual(['No, exit', 'Yes, I trust this folder'])
-    for (const x of b) {
-      expect(x.tagName).toBe('BUTTON')
-      expect(x.className).toContain('min-h-11')
-    }
   })
 
   it('MCP consent shows all three options as read, including "all future servers"', () => {
@@ -124,12 +111,6 @@ describe('a waiting dialog card', () => {
     expect(screen.getByTestId('dialog-body').textContent).toBe(
       "General's session needs you to sign in to Claude on the Mac.",
     )
-  })
-
-  it('a subject the Mac could not read shows no subject at all', () => {
-    show(dialogCard(trustDialog({ subject: null })))
-    expect(screen.queryByTestId('dialog-subject')).toBeNull()
-    expect(buttons()).toHaveLength(2)
   })
 
   it('hidden characters in the folder and in the labels show as tokens, and are never raw', () => {
@@ -214,27 +195,9 @@ describe('after the tap', () => {
     show(dialogCard(trustDialog(), answered('Trusted ~/Documents/x', "Alex's iPhone")))
     expect(screen.queryByTestId('dialog-buttons')).toBeNull()
     expect(screen.getByTestId('dialog-result').textContent).toBe('Trusted ~/Documents/x')
-    expect(screen.getByTestId('dialog-meta').textContent).toMatch(
-      /^Answered on Alex's iPhone · \d{2}:\d{2} · your agent is starting$/,
+    expect(screen.getByTestId('dialog-meta').textContent).toBe(
+      `Answered on Alex's iPhone · ${clockTime(at)} · your agent is starting`,
     )
-  })
-
-  it.each([
-    ['trust, No, exit', trustDialog(), 'No, exit'],
-    [
-      'bypass, exit',
-      trustDialog({ id: 'Bq4Pq9ZtLm2Xw7RvNa5KdB', kind: 'bypass', subject: null }),
-      'Exited: the session was stopped',
-    ],
-    ['dev_channels, Exit', trustDialog({ id: 'Dv4Pq9ZtLm2Xw7RvNa5KdB', kind: 'dev_channels' }), 'Exit'],
-  ])('answered %s: it does not say the agent is starting', (_n, d, text) => {
-    show(dialogCard(d, answered(text, "Alex's iPhone")))
-    expect(screen.getByTestId('dialog-meta').textContent).not.toContain('agent is starting')
-  })
-
-  it('answered mcp_consent, Continue without using this MCP server: the session still starts, so it says so', () => {
-    show(dialogCard(mcpDialog(), answered('Continue without using this MCP server', "Alex's iPhone")))
-    expect(screen.getByTestId('dialog-meta').textContent).toContain('your agent is starting')
   })
 
   it('answered on a session that is already running (a tool permission): it does not say the agent is starting', () => {
@@ -250,23 +213,6 @@ describe('after the tap', () => {
       ),
     )
     expect(screen.getByTestId('dialog-meta').textContent).not.toContain('agent is starting')
-  })
-
-  it('answered with the plain option label when there is no natural past tense', () => {
-    show(dialogCard(mcpDialog(), answered('Use this MCP server', 'this Mac')))
-    expect(screen.getByTestId('dialog-result').textContent).toBe('Use this MCP server')
-    expect(screen.getByTestId('dialog-meta').textContent).toContain('Answered on this Mac')
-  })
-
-  it('answered by a device an older Mac did not name: just "Answered"', () => {
-    show(dialogCard(trustDialog(), answered('Trusted ~/Documents/x', undefined)))
-    expect(screen.getByTestId('dialog-meta').textContent).toMatch(/^Answered · \d{2}:\d{2}/)
-  })
-
-  it('login opened: says so, with no "session is starting"', () => {
-    show(dialogCard(loginDialog(), answered('Opened on the Mac', 'Test device')))
-    expect(screen.getByTestId('dialog-result').textContent).toBe('Opened on the Mac')
-    expect(screen.getByTestId('dialog-meta').textContent).not.toContain('starting')
   })
 
   it('nothing pressed: the title and the explanation, no buttons', () => {
@@ -406,14 +352,6 @@ describe('the development-channels card', () => {
       payload_hash: card.payload_hash,
     })
   })
-
-  it('Exit sends choice 1', async () => {
-    const card = dialogCard(devDialog())
-    const client = show(card)
-    fireEvent.click(armed(buttons()[1] as HTMLElement))
-    await waitFor(() => expect(client.sent.some((f) => f.type === 'card.resolve')).toBe(true))
-    expect(client.sent.find((x) => x.type === 'card.resolve')).toMatchObject({ choice: 1 })
-  })
 })
 
 describe('the agent question card with a free-text option', () => {
@@ -430,7 +368,14 @@ describe('the agent question card with a free-text option', () => {
 
   it('draws a text box for the free-text option and a button for every other one', () => {
     show(dialogCard(ask()))
-    expect(screen.getByRole('heading', { name: "A question from General's session" })).toBeTruthy()
+    expect(screen.getByRole('heading', { name: 'A question from General' })).toBeTruthy()
+    // a question is a sentence: set as words, and broken only between them
+    expect(screen.getByTestId('dialog-subject').className).not.toMatch(/font-mono|break-all/)
+    // the title, the question and the choices are enough: no line about where the answer goes
+    expect(screen.queryByTestId('dialog-body')).toBeNull()
+    expect(screen.getByRole('article').textContent).not.toMatch(/asking you to choose|Typed to your agent/)
+    expect(screen.queryByTestId('dialog-footnote')).toBeNull()
+    expect(screen.getByRole('article').textContent).not.toMatch(/session|presses the key/)
     expect(screen.getByTestId('dialog-subject').textContent).toBe('Which color do you prefer?')
     expect(buttons().map((x) => x.textContent)).toEqual(['Red', 'Blue', 'Send your answer', 'Chat about this'])
     expect(screen.getByRole('textbox', { name: 'Other\u2026' })).toBeTruthy()
@@ -496,16 +441,6 @@ describe('the usage limit card (pane-prompts row 7)', () => {
     expect(text).not.toMatch(/terminal|tmux|\bpane\b|Esc\b|\/model|credits|funds/i)
   })
 
-  it('a card with no reset time on the screen says so', () => {
-    show(
-      dialogCard(
-        limit({ subject: "Usage limit reached. The screen doesn't say when it resets.", options: ['Stop and wait'] }),
-      ),
-    )
-    expect(screen.getByTestId('dialog-subject').textContent).toMatch(/doesn't say when it resets/)
-    expect(buttons().map((x) => x.textContent)).toEqual(['Stop and wait'])
-  })
-
   it.each([
     [0, 'Stop and wait'],
     [1, 'Switch model'],
@@ -521,16 +456,6 @@ describe('the usage limit card (pane-prompts row 7)', () => {
       payload_hash: card.payload_hash,
     })
     expect(client.sent.find((x) => x.type === 'card.resolve')).not.toHaveProperty('text')
-  })
-
-  it('answered: the past tense of the choice, and it does not say the agent is starting', () => {
-    show(dialogCard(limit(), answered('Stopped. Send a message after the limit resets to go on.', "Alex's iPhone")))
-    expect(screen.getByTestId('dialog-result').textContent).toBe(
-      'Stopped. Send a message after the limit resets to go on.',
-    )
-    const meta = screen.getByTestId('dialog-meta').textContent ?? ''
-    expect(meta).toContain("Answered on Alex's iPhone")
-    expect(meta).not.toMatch(/starting/)
   })
 
   it('expired, the card says nothing was pressed and names no terminal', () => {

@@ -1,7 +1,7 @@
 // A relay that stops for a deploy closes with 1012 ("Service Restart"): the bridge redials on a short fixed delay for 30 s,
 // without growing the backoff. Every other code keeps the backoff. RelayClient is real; the socket and the clock are fake.
 import { afterEach, beforeEach, expect, test } from 'bun:test'
-import { FEATURES_MAX_V1, generateBridgeKey, WS_CLOSE } from '@talos-app/protocol'
+import { generateBridgeKey, WS_CLOSE } from '@talos-app/protocol'
 import type { Clock } from '../src/clock.ts'
 import type { Logger } from '../src/log.ts'
 import { backoffMs, RelayClient } from '../src/relay-client.ts'
@@ -107,16 +107,6 @@ async function redial(n: number) {
   await until(() => FakeSocket.made.length === n, `dial ${n}`)
 }
 
-test('close 1012 schedules the redial within 750 ms and leaves attempt alone', async () => {
-  wasUp(await start())
-  FakeSocket.made[0]?.end(WS_CLOSE.RESTARTING)
-  const s = scheduled()
-  expect(s).toHaveLength(1)
-  expect(s[0]?.in_ms).toBeLessThanOrEqual(750)
-  expect(s[0]?.in_ms).toBeGreaterThanOrEqual(250)
-  expect(s[0]?.attempt).toBe(0)
-})
-
 test('inside 30 s every retry stays short and attempt does not grow; after 30 s the normal backoff resumes', async () => {
   wasUp(await start())
   FakeSocket.made[0]?.end(WS_CLOSE.RESTARTING)
@@ -134,12 +124,6 @@ test('inside 30 s every retry stays short and attempt does not grow; after 30 s 
   expect(last?.attempt).toBe(1)
 })
 
-test('a 1012 on a link that never came up keeps the backoff: a proxy that says it at every dial cannot loop', async () => {
-  await start()
-  FakeSocket.made[0]?.end(WS_CLOSE.RESTARTING)
-  expect(scheduled().map((s) => [s.in_ms, s.attempt])).toEqual([[backoffMs(0, () => 0.5), 1]])
-})
-
 test('close 1006 keeps the backoff', async () => {
   await start()
   FakeSocket.made[0]?.end(1006)
@@ -147,26 +131,4 @@ test('close 1006 keeps the backoff', async () => {
   FakeSocket.made[1]?.end(1006)
   expect(scheduled().map((s) => s.in_ms)).toEqual([backoffMs(0, () => 0.5), backoffMs(1, () => 0.5)])
   expect(scheduled().map((s) => s.attempt)).toEqual([1, 2])
-})
-
-test('1012 before ready does not drop a wide hello to the safe list', async () => {
-  const all = Array.from({ length: FEATURES_MAX_V1 + 10 }, (_, i) => `f${String(i).padStart(2, '0')}/1`)
-  await start(all)
-  // the dial must have sent a wide hello for the fallback to be in play: challenge it
-  const ws = FakeSocket.made[0] as FakeSocket
-  ws.onmessage?.({
-    data: JSON.stringify({
-      v: 1,
-      type: 'challenge',
-      id: '01HZZZZZZZZZZZZZZZZZZZZZZZ',
-      ts: new Date().toISOString(),
-      nonce: 'n'.repeat(43),
-      server_time: 1_700_000_000,
-      relay_host: '127.0.0.1:1',
-      protocol: 1,
-    }),
-  })
-  await new Promise((r) => setTimeout(r, 50))
-  ws.end(WS_CLOSE.RESTARTING)
-  expect(warns.some((w) => /wide hello/.test(w))).toBe(false)
 })

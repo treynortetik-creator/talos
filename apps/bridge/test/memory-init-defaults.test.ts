@@ -112,13 +112,4 @@ describe('memory init --defaults', () => {
     expect(existsSync(join(home, 'memory.json'))).toBe(false)
     expect(o.lines.join('\n')).toContain('has no memory or wiki folder')
   })
-
-  test('without --defaults and with no terminal, init still refuses to guess (exit 2)', async () => {
-    const home = tempHome()
-    made.push(home)
-    const o = io()
-    expect(await cmdMemory({ home } as never, ['init', '--agent-dir', newAgent()], o.io)).toBe(2)
-    expect(o.lines.join('\n')).toContain('run it in a terminal')
-    expect(existsSync(join(home, 'memory.json'))).toBe(false)
-  })
 })

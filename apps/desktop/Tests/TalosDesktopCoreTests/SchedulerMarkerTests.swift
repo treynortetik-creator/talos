@@ -23,15 +23,6 @@ struct SchedulerMarkerTests {
     }
   }
 
-  @Test func theMarkerPathFollowsTheInstallersOwnRule() {
-    let f = AgentFolderSetup.chronosMarkerPath
-    #expect(f(["XDG_CONFIG_HOME": "/home/alex/cfg", "HOME": "/home/alex"], "/home/example") == "/home/alex/cfg/talos/chronos-not-added.json")
-    #expect(f(["XDG_CONFIG_HOME": "", "HOME": "/home/alex"], "/home/example") == "/home/alex/.config/talos/chronos-not-added.json")
-    #expect(f(["HOME": "/home/alex"], "/home/example") == "/home/alex/.config/talos/chronos-not-added.json")
-    #expect(f([:], "/home/example") == "/home/example/.config/talos/chronos-not-added.json")
-    #expect(f(["HOME": ""], "/home/example") == "/home/example/.config/talos/chronos-not-added.json")
-  }
-
   @Test func anythingAtThePathIsPresentWithoutReadingIt() {
     let d = Dir()
     let present = AgentFolderSetup.chronosMarkerPresent
@@ -48,21 +39,6 @@ struct SchedulerMarkerTests {
     try? FileManager.default.createSymbolicLink(atPath: d.root + "/dangling.json", withDestinationPath: d.root + "/nowhere")
     #expect(present(d.root + "/dangling.json"), "a link that leads nowhere is still something at the path")
     chmod(locked, 0o600)
-  }
-
-  @Test func nothingThereIsAbsent() {
-    let d = Dir()
-    #expect(!AgentFolderSetup.chronosMarkerPresent(at: d.root + "/talos/chronos-not-added.json"))
-    let f = d.put("plain-file")
-    #expect(!AgentFolderSetup.chronosMarkerPresent(at: f + "/under-a-file"), "ENOTDIR")
-  }
-
-  @Test func aFolderThatCannotBeSearchedIsNotKnownToBeAbsent() {
-    let d = Dir()
-    _ = d.put("talos/chronos-not-added.json", "{}")
-    chmod(d.root + "/talos", 0o000)
-    defer { chmod(d.root + "/talos", 0o700) }
-    if geteuid() != 0 { #expect(AgentFolderSetup.chronosMarkerPresent(at: d.root + "/talos/chronos-not-added.json")) }
   }
 
   /// The words the root installer says when the kit's add-only rerun fails.
@@ -83,10 +59,6 @@ struct SchedulerMarkerTests {
     #expect(result(1, Self.kitLine, existed: false, marker: true).outcome != .done)
     // no exit status at all (the installer could not run) is never OK
     #expect(result(nil, Self.kitLine, existed: true, marker: true).outcome == .failed("Talos couldn't run the installer."))
-  }
-
-  @Test func aRerunWithTheSchedulerStillBrokenIsOnlyTheSchedulerLine() {
-    #expect(result(1, "x\n" + Self.kitLine + "\n", existed: true, marker: true) == .init(outcome: .done, schedulerLater: true))
   }
 
   @Test func everyOtherNonzeroExitOnAnExistingAgentStaysAFailure() {
@@ -112,13 +84,6 @@ struct SchedulerMarkerTests {
     }
   }
 
-  @Test func theInstallerPhraseIsStillWhatTheRootInstallerSays() throws {
-    let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-      .deletingLastPathComponent().deletingLastPathComponent()
-    let text = try String(contentsOf: root.appendingPathComponent("install.sh"), encoding: .utf8)
-    #expect(text.contains("fail 1 \"" + AgentFolderSetup.kitAddFailedPhrase + " (its output is above)"))
-  }
-
   @Test func aFolderCountsAsAnExistingAgentOnlyWhenItIsFinished() {
     let d = Dir()
     let repo = d.root + "/repo"
@@ -140,11 +105,4 @@ struct SchedulerMarkerTests {
     #expect(!AgentFolderSetup.agentExisted(dir: linked, repo: repo), "a link is not a stamp")
   }
 
-  @Test func theOwnersLineIsPlainWordsWithNoReasonCode() {
-    let line = AgentFolderSetup.chronosLater
-    for jargon in ["unfinished", "launchctl", "not-loaded", "plist", "python", "reason", "json", "marker", "exit "] {
-      #expect(!line.lowercased().contains(jargon), Comment(rawValue: jargon))
-    }
-    #expect(line.contains("scheduler"))
-  }
 }

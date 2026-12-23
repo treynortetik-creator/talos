@@ -22,7 +22,9 @@ _CONTROL_TAG = re.compile(
 _LEADING = re.compile(_OPEN, re.I | re.A)
 _NAME_ENDS = re.compile("[" + _S + ">/]")
 # characters that draw nothing and are neither controls, format characters nor marks (those go by category in _skip)
-_BLANK = re.compile("[\u115f\u1160\u2065\u2800\u3164\uffa0\ufff0-\ufff8\U000e0000-\U000e0fff]")
+# (the last of them are the 66 noncharacters, which no Unicode will ever assign: U+FDD0 to U+FDEF and the last two of each plane)
+_NONCHARACTERS = "\ufdd0-\ufdef" + "".join(chr(p + 0xfffe) + chr(p + 0xffff) for p in range(0, 0x110000, 0x10000))
+_BLANK = re.compile("[\u115f\u1160\u2065\u2800\u3164\uffa0\ufff0-\ufff8\U000e0000-\U000e0fff" + _NONCHARACTERS + "]")
 _FOLDS = {
     0xff1c: '<', 0xff1e: '>', 0x2329: '<', 0x232a: '>', 0x3008: '<', 0x3009: '>', 0x2039: '<', 0x203a: '>', 0x27e8: '<',
     0x27e9: '>', 0xfe64: '<', 0xfe65: '>', 0xab: '<', 0xbb: '>', 0x300a: '<', 0x300b: '>', 0x27ea: '<', 0x27eb: '>', 0x27ec: '<',
@@ -102,7 +104,7 @@ def neutralize_control_tags(text):
     `<`) becomes LT and the tag's name in plain letters; the rest is unchanged. The name must end there (`<channels>` is a word, not
     the tag). Applying it twice gives the same text."""
     text = _pass(text)
-    # A character no table here knows (a noncharacter, or one of a later Unicode) may show nothing and hide a tag: look again without them.
+    # A character no table here knows (one of a later Unicode) may show nothing and hide a tag: look again without them.
     # A second look, never instead of the first, so it can only find more.
-    unknown = frozenset(c for c in set(text) if c not in _NEWER and unicodedata.category(c) == "Cn")
+    unknown = frozenset(c for c in set(text) if c not in _NEWER and unicodedata.category(c) == "Cn" and not _skip(c))
     return _pass(text, unknown) if unknown else text

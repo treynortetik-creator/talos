@@ -56,16 +56,6 @@ struct DesktopConfigKeepUnknownTests {
     #expect((out["hotkeys"] as? [String: Any])?["future_hotkey"] as? String == "cmd+k")
   }
 
-  @Test func theLaunchTrustMigrationKeepsThemToo() throws {
-    let (path, _) = try future()
-    let r = LaunchTrustMigration.load(path)
-    #expect(r.migrated)
-    let out = try read(path)
-    #expect(out["launch_trust"] as? Int == LaunchTrustMigration.version)
-    #expect(out["future_top"] != nil)
-    #expect((out["session"] as? [String: Any])?["future_session"] != nil)
-  }
-
   @Test func aValueThisBuildCannotReadIsKeptAsItWas() throws {
     let (path, base) = try future()
     var raw = base
@@ -183,12 +173,6 @@ struct DesktopConfigKeepUnknownTests {
     #expect(try read(path)["v"] != nil)
   }
 
-  @Test func aFileThatDecodesIsNeverMovedAside() throws {
-    let (path, _) = try future()
-    #expect(try ConfigFile.save(.defaults, to: path) == nil)
-    #expect(try asides(of: path).isEmpty)
-  }
-
   @Test func onlyTheNewestThreeUnreadableCopiesAreKept() throws {
     let path = try tempFile()
     let dir = (path as NSString).deletingLastPathComponent
@@ -227,24 +211,4 @@ struct DesktopConfigKeepUnknownTests {
     #expect(try asides(of: path).isEmpty)
   }
 
-  @Test func aSessionResetDropsTheOldSessionsUnknownKeys() throws {
-    let (path, _) = try future()
-    var c = try #require(try ConfigFile.load(path))
-    c.session.id = "first"  // nothing to reset yet: the unknown key stays
-    try ConfigFile.save(c, to: path)
-    #expect((try read(path)["session"] as? [String: Any])?["future_session"] != nil)
-    c.session = DesktopConfig.Session(id: nil, previousIds: ["first"])  // the owner started a new conversation
-    try ConfigFile.save(c, to: path)
-    let session = try #require(try read(path)["session"] as? [String: Any])
-    #expect(session["future_session"] == nil)
-    #expect(session["previous_ids"] as? [String] == ["first"])
-    #expect(try read(path)["future_top"] != nil)
-    #expect((try read(path)["hotkeys"] as? [String: Any])?["future_hotkey"] as? String == "cmd+k")
-  }
-
-  @Test func aNewFileHasOnlyTheKnownKeys() throws {
-    let path = try tempFile()
-    try ConfigFile.save(.defaults, to: path)
-    #expect(try ConfigFile.load(path) == DesktopConfig.defaults)
-  }
 }

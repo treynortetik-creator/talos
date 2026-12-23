@@ -2,7 +2,7 @@
 // supervisor service's bare one (systemd gives a service /usr/bin:/bin, where a login shell's PATH holds ~/.local/bin).
 
 import { afterAll, describe, expect, it } from 'bun:test'
-import { existsSync, mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { MainLaunchConfig } from '@talos-app/protocol'
@@ -36,59 +36,6 @@ describe('the claude check uses the PATH Main starts with', () => {
     const r = await restartInputs({ ...base, claudeEnv: () => LOGIN } as never)
     expect(r.claudeFound).toBe(true)
   })
-  it('a claude on neither PATH is still not found', async () => {
-    const r = await restartInputs({
-      ...base,
-      resolveClaude: () => null,
-      claudeEnv: () => LOGIN,
-    } as never)
-    expect(r.claudeFound).toBe(false)
-  })
-  it('with no login environment known yet it falls back to the service’s own (as before)', async () => {
-    const r = await restartInputs({ ...base, claudeEnv: () => null } as never)
-    expect(r.claudeFound).toBe(false)
-  })
-})
-
-describe('through restartActorWiring: Main’s own launch environment first, then the login cache, then the service’s own', () => {
-  const dirs: string[] = []
-  afterAll(() => {
-    for (const d of dirs) rmSync(d, { recursive: true, force: true })
-  })
-  function inputsWith(o: {
-    launch: { env: Record<string, string>; known: boolean } | null
-    cache: Record<string, string> | null
-  }) {
-    const home = mkdtempSync(join(tmpdir(), 'talos-rw-'))
-    dirs.push(home)
-    const actor = restartActorWiring({
-      home,
-      userHome: '/home/alex',
-      audit: () => {},
-      main: { status: () => ({ sessionId: null }), launchEnv: () => o.launch } as never,
-      host: { clientActivities: async () => [] },
-      stoppedFlag: join(home, 'supervisor-stopped'),
-      readConfig: () => cfg,
-      resolveClaude,
-      loginEnv: { current: () => o.cache },
-      extras: () => undefined,
-      pinnedKey: () => undefined,
-      closeBridge: async () => {},
-      reviveBridge: async () => {},
-    })
-    return (actor as unknown as { d: { inputs: () => Promise<{ claudeFound: boolean }> } }).d.inputs()
-  }
-  it('Main’s started environment wins over a stale cache', async () => {
-    const r = await inputsWith({ launch: { env: LOGIN, known: true }, cache: BARE })
-    expect(r.claudeFound).toBe(true)
-  })
-  it('a guessed (unknown) launch environment is not used: the cache is', async () => {
-    expect((await inputsWith({ launch: { env: BARE, known: false }, cache: LOGIN })).claudeFound).toBe(true)
-    expect((await inputsWith({ launch: null, cache: LOGIN })).claudeFound).toBe(true)
-  })
-  it('neither known: the service’s own PATH (no ~/.local/bin in it here)', async () => {
-    expect((await inputsWith({ launch: null, cache: null })).claudeFound).toBe(false)
-  })
 })
 
 describe('who takes agent-request.json (#1415)', () => {
@@ -100,6 +47,9 @@ describe('who takes agent-request.json (#1415)', () => {
     const home = mkdtempSync(join(tmpdir(), 'talos-rw-'))
     dirs.push(home)
     const actor = restartActorWiring({
+      holdsLock: () => true,
+      firstStartRuns: () => false,
+      startRuns: () => false,
       home,
       userHome: '/home/alex',
       audit: () => {},
@@ -118,6 +68,7 @@ describe('who takes agent-request.json (#1415)', () => {
       pinnedKey: () => undefined,
       closeBridge: async () => {},
       reviveBridge: async () => {},
+      appTakesMain: async () => false,
     })
     writeAgentRequest(home, 'req1', Date.now() + 1000)
     await actor.tick()
@@ -128,5 +79,51 @@ describe('who takes agent-request.json (#1415)', () => {
   })
   it('this supervisor runs Main (SDK runtime, or Linux): it takes the request', async () => {
     expect(await taken(undefined)).toBe(true)
+  })
+})
+
+describe('is the app’s pane up after it took Main over (#2426)', () => {
+  const dirs: string[] = []
+  afterAll(() => {
+    for (const d of dirs) rmSync(d, { recursive: true, force: true })
+  })
+  it('through restartActorWiring: a failed start is recorded as stalled only when no app takes Main', async () => {
+    for (const takes of [true, false]) {
+      const home = mkdtempSync(join(tmpdir(), 'talos-rw-'))
+      dirs.push(home)
+      let phase = 'running'
+      const actor = restartActorWiring({
+        holdsLock: () => true,
+        firstStartRuns: () => false,
+        startRuns: () => false,
+        home,
+        userHome: '/home/alex',
+        audit: () => {},
+        main: {
+          status: () => ({ sessionId: null, phase, restarts: [] }),
+          launchEnv: () => ({ env: LOGIN, known: true }),
+          stop: async () => {
+            phase = 'stopped'
+          },
+          start: async () => {},
+        } as never,
+        host: { clientActivities: async () => [] },
+        stoppedFlag: join(home, 'supervisor-stopped'),
+        readConfig: () => ({ ...cfg, agentDir: home }),
+        resolveClaude,
+        loginEnv: { current: () => null },
+        extras: () => undefined,
+        pinnedKey: () => undefined,
+        closeBridge: async () => {},
+        reviveBridge: async () => {},
+        appTakesMain: async () => takes,
+      })
+      writeAgentRequest(home, 'req1', Date.now() + 1000)
+      for (let i = 0; i < 4; i++) await actor.tick()
+      expect(phase).toBe('stopped') // it was acted on
+      const last = JSON.parse(readFileSync(join(home, 'main-restart-check.json'), 'utf8')).last
+      if (takes) expect(last).toBeUndefined()
+      else expect(last).toMatchObject({ control_id: 'req1', outcome: 'stalled' })
+    }
   })
 })

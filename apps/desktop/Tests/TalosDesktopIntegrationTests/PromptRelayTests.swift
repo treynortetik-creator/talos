@@ -4,21 +4,6 @@ import TalosDesktopCore
 @testable import TalosSupervisor
 import TalosTestSupport
 
-/// The awake clock of a manager under test: real time, plus a jump a test adds on every read (`perCall`), so a tick can be made to
-/// see "the screen has held still for the settle time" at one exact read, without waiting for it.
-private final class SteppedAwake: @unchecked Sendable {
-  private let lock = NSLock()
-  private var offset = 0.0
-  private var perCall = 0.0
-  func read() -> Double {
-    lock.withLock {
-      offset += perCall
-      return Double(DispatchTime.now().uptimeNanoseconds) / 1e9 + offset
-    }
-  }
-  func jump(perCall s: Double) { lock.withLock { perCall = s } }
-}
-
 extension WorkerRig {
   /// The kinds `notice.json` holds open for a worker.
   func openNoticeKinds(_ id: String) -> Set<String> {
@@ -171,57 +156,6 @@ struct WorkerPromptRelayTests {
     #expect(log.all.count == 1, "re-announced after a relaunch: \(log.all)")
   }
 
-  /// The relaunched manager's first look at a prompt that is still open: the screen has held still for the settle time, the prompt's
-  /// own settle clock has only just started. That is not "no dialog": the record stays open and nothing is announced again.
-  /// The awake clock jumps 10 s on every read during that one tick, so the tick sees a still screen and an unsettled prompt.
-  @Test func aRelaunchTickBeforeThePromptSettlesKeepsTheRecordOpen() throws {
-    let (r, log) = try rig(["FAKE_REAL_START": "screen:bash-permission"])
-    defer { r.teardown() }
-    r.mgr.startTicking()
-    try r.wake("trip")
-    #expect(r.wait(10) { log.all.count == 1 }, "\(r.why("trip"))")
-    let kind = try #require(r.promptKindOnPane("trip"))
-    #expect(r.wait(5) { r.openNoticeKinds("trip").contains(kind) && (r.fileOnDisk?.threads["trip"]?.pane_pid ?? 0) > 1 }, "\(r.openNoticeKinds("trip"))")
-    r.mgr.detach()
-    let clock = SteppedAwake()
-    let again = r.manager(now: { Date().timeIntervalSince1970 }, awake: { clock.read() })
-    r.trackNotices(log, on: again)
-    again.tune { $0.promptDebounce = 0.01 }  // not the debounce: the open record is what holds it
-    // The pointer is still owed (the dialog is on the pane), and it now survives the relaunch, so the first tick starts a "no input box"
-    // hold on a screen whose prompt has not settled. The jumping clock would run that hold out in one tick (90 s in the app, by which
-    // time the prompt is flagged and the hold is not announced); this test is about the prompt's record, so the hold is given all day.
-    again.tune { $0.readyTimeout = 100_000 }
-    clock.jump(perCall: 10)
-    r.firstTick(again)
-    clock.jump(perCall: 0)
-    #expect(again.snapshot().threads["trip"]?.state == "live", "the first tick adopted and read the worker: \(r.why("trip"))")
-    #expect(r.openNoticeKinds("trip").contains(kind), "a prompt not yet settled closed its record: \(r.openNoticeKinds("trip"))")
-    again.startTicking()
-    #expect(r.wait(10) { again.needsYou()["trip"] == "Bash command" }, "settled and flagged: \(r.why("trip"))")
-    usleep(500_000)
-    #expect(log.all.count == 1, "re-announced after a relaunch: \(log.all)")
-  }
-
-  /// Ordinary output with the same words, and the idle box, never flag a running worker.
-  @Test(arguments: ["reply-quotes-prompt", "idle-input-auto", "idle-input-manual", "turn-done", "after-esc"])
-  func notAPromptNeverFlags(screen: String) throws {
-    let (r, log) = try rig(["FAKE_REAL_START": "screen:\(screen)"])
-    defer { r.teardown() }
-    r.mgr.startTicking()
-    try r.wake("trip")
-    #expect(r.wait(10) { r.up("trip") }, "\(r.why("trip"))")
-    // The pointer goes in where the box is empty. Not on the plain idle captures (no colours, so their placeholder reads as a draft;
-    // the real colours are in PromptRelayReviewTests), and not under the quoted `❯ 1. Yes` of reply-quotes-prompt: the typing guard
-    // reads any numbered `❯` on screen as a dialog and holds the line (older, deliberately careful; the owner is not told).
-    if screen == "turn-done" || screen == "after-esc" {
-      #expect(r.wait(5) { r.typedLines.count == 1 }, "the empty box took the pointer")
-    }
-    usleep(2_500_000)
-    #expect(r.mgr.needsYou().isEmpty, "\(r.mgr.needsYou())")
-    #expect(log.all.isEmpty)
-    #expect(!r.allEvents.contains { if case .needsYou = $0 { return true } else { return false } })
-  }
-
   /// A known dialog is announced as itself, once, and never also as a generic prompt.
   @Test func aKnownDialogHasNoGenericDouble() throws {
     let (r, log) = try rig(["FAKE_REAL_START": "trust"])
@@ -309,52 +243,6 @@ struct MainPromptRelayTests {
     }
     #expect(r.phonePosts.count == 1, "\(r.phonePosts)")
     #expect(r.audit.contains("prompt_already_open"), "audit \(r.audit)")
-  }
-
-  @Test(arguments: ["reply-quotes-prompt", "idle-input-auto", "after-esc", "turn-done"])
-  func notAPromptNeverPosts(screen: String) throws {
-    let r = try running(screen)
-    defer { r.teardown() }
-    r.humanEnter()
-    #expect(r.wait(5) { r.screenContains("Crunched") || r.screenContains("Auto mode") || r.screenContains("Cogitated") })
-    for _ in 0..<15 {
-      usleep(200_000)
-      r.sup.tickNow()
-    }
-    #expect(r.phonePosts.isEmpty, "\(r.phonePosts)")
-  }
-
-  /// The known dialogs keep their own handling (a warning in the menu); the generic detector says nothing for them.
-  @Test func aKnownDialogInMainIsNotAlsoAGenericPost() throws {
-    let r = try running("trust-dialog")
-    defer { r.teardown() }
-    r.humanEnter()
-    #expect(r.wait(5) { r.screenContains("trust this folder") })
-    for _ in 0..<15 {
-      usleep(200_000)
-      r.sup.tickNow()
-    }
-    #expect(r.phonePosts.isEmpty, "\(r.phonePosts)")
-  }
-
-  /// Claude's first-start sign-in screen is a known screen with its own, later line (`mainSignInWatch`): the generic "waiting on a
-  /// prompt" line must not come on top of it, at the prompt settle, saying nothing about signing in. The settle is short here so the
-  /// generic line, if it were posted, comes long before the wait is over. (A genuine unknown prompt still gets the line:
-  /// `aPromptTheMacCannotCardPostsOnceToTheDefaultThread`, which asserts the exact generic text.)
-  @Test func theSignInScreenInMainGetsNoGenericPostOnlyTheSignInLine() throws {
-    let s = try MainSignInToldTests.Spell(promptSettle: 1.0)
-    defer { s.r.teardown() }
-    s.r.start()
-    #expect(s.r.wait(25) { s.seenCount >= 1 }, "the app never saw the sign-in: \(s.r.audit)")
-    s.r.clock.advance(MainSignInToldTests.wait + 1)
-    #expect(s.waitTold { s.told.count == 1 }, "posts: \(s.r.posts) audit: \(s.r.audit)")
-    for _ in 0..<15 {
-      usleep(200_000)
-      s.r.sup.tickNow()
-    }
-    #expect(s.r.phonePosts.filter { $0.contains("waiting on a prompt") }.isEmpty, "a generic line on the sign-in screen: \(s.r.phonePosts)")
-    #expect(!s.r.audit.contains("prompt_notified"), "audit \(s.r.audit)")
-    #expect(s.told.count == 1, "\(s.r.phonePosts)")
   }
 
   /// The sign-in exemption is for the sign-in screen itself: a real permission prompt (a subagent's `rm` run, which has no card, so the

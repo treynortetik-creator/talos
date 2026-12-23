@@ -89,6 +89,14 @@ export class DeviceStore {
     return d && !d.revoked_at && d.pubkey_jwk ? d.pubkey_jwk : undefined
   }
 
+  /** When this Mac first paired a device (revoked ones count), or undefined when it never did. An entry with a key and no readable time reads as long ago. */
+  firstPinnedAt(): number | undefined {
+    const at = this.load()
+      .devices.filter((d) => d.pubkey_jwk || d.pinned_at)
+      .map((d) => Date.parse(d.pinned_at ?? '') || 0)
+    return at.length ? Math.min(...at) : undefined
+  }
+
   pin(
     device: { id: string; name: string; pubkey_jwk: JwkP256T },
     at: string,

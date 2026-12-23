@@ -43,6 +43,56 @@ struct EnrollPinTests {
     #expect(s.words(now: t0 + 10) == nil)
   }
 
+  // MARK: a phone names itself
+
+  /// What the page calls the device that opens the link (apps/web passkeys.ts deviceName; enroll-phone-name.test.ts keeps this list true).
+  static let pageNames = ["Mac app", "iPhone (Home Screen)", "iPad (Home Screen)", "Android phone", "Desktop browser"]
+  /// Names a stranger's device could send, as the program prints them (no quotes, no control characters, 40 at most).
+  static let hostileNames = [
+    "unnamed device", "Phone", "\u{0301}", "\u{0301}x", "x\u{0301}", "x\u{0600}", "\u{1F468}\u{1F3FD}", "\u{05D0}\u{05D1}", "was withdrawn", "Answered yes", "a] [b",
+    "Pin ' [y/N]", "[Zulu adroitness absurd Yucat\u{00E1}n]? [y/N]", "x [Zulu adroitness absurd Yucatan]? [y/N] y", "\\ud83d",
+  ]
+
+  @Test func aPhonesQuestionCountsWhateverThePhoneCallsItself() {
+    for name in Self.pageNames + Self.hostileNames {
+      let question = "Pin \"\(name)\" [aardvark adroitness absurd adviser]? [y/N] "
+      var s = PairingSession(relay: relay, deviceName: nil)
+      _ = s.update(screen: link + question, now: t0)
+      #expect(s.words(now: t0 + 1) == ["aardvark", "adroitness", "absurd", "adviser"], "\(name)")
+      let confirmed = s.confirm(now: t0 + 1)  // outside #expect: confirm mutates the session
+      #expect(confirmed, "\(name)")
+      if name != "Mac app" { #expect(PinPrompt.read(screen: question) == .none, "this Mac's own window takes only its own name: \(name)") }
+    }
+  }
+
+  @Test func aPhonesQuestionKeepsEveryOtherCheck() {
+    for name in Self.pageNames + Self.hostileNames {
+      func read(_ after: String) -> PinPrompt { PinPrompt.read(screen: link + "Pin \"\(name)\"" + after, name: nil) }
+      for part in ["", " ", " [", " [aardvark adro", " [aardvark adroitness absurd adviser]", " [aardvark adroitness absurd adviser]? [y/N"] {
+        #expect(read(part) == .partial, "\(name)\(part)")
+      }
+      #expect(read(" [adroitness aardvark absurd adviser]? [y/N] ") == .none, "\(name)")
+      #expect(read(" x [aardvark adroitness absurd adviser]? [y/N] ") == .none, "\(name)")
+      let whole = " [aardvark adroitness absurd adviser]? [y/N] "
+      #expect(read(whole + "y") == .answered, "\(name)")
+      #expect(read(whole + "\nThis question was withdrawn (x). Nothing was pinned.") == .withdrawn, "\(name)")
+      #expect(read(whole + "\nAnswered no; the device will not be pinned.") == .answered, "\(name)")
+    }
+  }
+
+  /// What keeps a code from being replaced: any question at all, also one that cannot be read, also after it left the screen.
+  @Test func anyQuestionMarksTheCodeAsUsed() {
+    for question in Self.hostileNames.map({ "Pin \"\($0)\" [a b c d]? [y/N] " }) + ["Pin \"", "Pin \"iPho", "Pin \"x\" ???"] {
+      var s = PairingSession(relay: relay, deviceName: nil)
+      _ = s.update(screen: link, now: t0)
+      #expect(!s.asked)
+      _ = s.update(screen: link + question, now: t0)
+      #expect(s.asked, "\(question)")
+      _ = s.update(screen: link, now: t0)
+      #expect(s.asked, "\(question)")
+    }
+  }
+
   @Test func aQuestionBeforeTheLinkWasSentIsIgnored() {
     var s = PairingSession(relay: relay)
     _ = s.update(screen: whole, now: t0)
@@ -71,6 +121,18 @@ struct EnrollPinTests {
     _ = s.update(screen: link + whole + "\nThis question was withdrawn (another device used the code, or it timed out). Nothing was pinned.", now: t0 + 1)
     #expect(s.pin == .withdrawn)
     #expect(s.confirm(now: t0 + 2) == false)
+  }
+
+  @Test func aPairedDeviceThatSignedInAgainHasNothingToConfirm() {
+    let line = "Already paired: this device signed in again. There is nothing to confirm."
+    #expect(PinPrompt.read(screen: link + "Waiting for the device…\n" + line) == .signedInAgain)
+    #expect(PinPrompt.read(screen: link + whole + "\n" + line) == .signedInAgain)
+    var s = ready()
+    _ = s.update(screen: link + whole + "\n" + line, now: t0 + 1)
+    #expect(s.words(now: t0 + 2) == nil)
+    #expect(s.confirm(now: t0 + 2) == false)
+    // a device name cannot fake it: it is only ever inside the question's own line
+    #expect(PinPrompt.read(screen: "Pin \"Already paired: x\" [aardvark adroitness absurd adviser]? [y/N] ") == .none)
   }
 
   @Test func outOfTimeIsNotConfirmable() {

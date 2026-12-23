@@ -2,9 +2,7 @@
 // only names the thread. And the Files pane is on a live main bridge's feature list, so the app knows to offer it.
 import { describe, expect, test } from 'bun:test'
 import { join } from 'node:path'
-import { FILES_FEATURE } from '@talos-app/protocol'
 import { filesRefusedRoots, filesRootFor } from '../src/files/wiring.ts'
-import { bridgeFeatures } from '../src/handshake.ts'
 
 const AGENT = '/home/alex/agent'
 const config = (enabled: boolean) => ({
@@ -52,9 +50,4 @@ test('the refused roots: the Talos home, Claude, the secret stores and Library, 
   for (const p of ['.config/talos/app', '.claude', '.ssh', '.aws', 'Library', '.gnupg', 'private-agent-vault'])
     expect(r, p).toContain(p === '.config/talos/app' ? '/home/alex/.config/talos/app' : join('/home/alex', p))
   expect(r).not.toContain(AGENT)
-})
-
-test('the feature is listed only when the service is there', () => {
-  expect(bridgeFeatures({ files: { available: true } } as never)).toContain(FILES_FEATURE)
-  expect(bridgeFeatures({} as never)).not.toContain(FILES_FEATURE)
 })

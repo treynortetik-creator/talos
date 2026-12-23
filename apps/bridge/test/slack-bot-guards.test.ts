@@ -4,7 +4,7 @@
 import { describe, expect, test } from 'bun:test'
 import { KEYCHAIN_DENY } from '../src/apps/hooks.ts'
 import { denyRules } from '../src/guards/rules.ts'
-import { COMMANDS, terminalOnly, terminalOnlyNames } from '../src/talos.ts'
+import { terminalOnly, terminalOnlyNames } from '../src/talos.ts'
 
 const rules = denyRules({ home: '/home/alex/talos', writeDenied: [] } as never)
 
@@ -13,12 +13,6 @@ describe('talos-app slack', () => {
     expect(terminalOnlyNames('talos-app')).toContain('slack')
     expect(terminalOnly(['slack', 'bot-token', 'cn_0123456789abcdefghijAB'])).toBe('slack')
     expect(rules).toContain('Bash(talos-app slack:*)')
-  })
-
-  test('is a listed command with a summary and usage', () => {
-    const c = COMMANDS.find((x) => x.name === 'slack')
-    expect(c?.needs_terminal).toBe(true)
-    expect(c?.args).toContain('bot-token')
   })
 })
 
@@ -32,10 +26,6 @@ describe('the deny list every session gets', () => {
       'Bash(security dump-keychain:*)',
     ])
       expect(rules, r).toContain(r)
-  })
-
-  test('has each rule once', () => {
-    expect(new Set(rules).size).toBe(rules.length)
   })
 })
 

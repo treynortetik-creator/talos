@@ -82,5 +82,7 @@ got=$(printf '{"tool_name":"Read","tool_input":{"file_path":".env"}}' | python3 
 # --- garbage input fails OPEN ---
 got=$(printf 'not json' | python3 "$G" 2>/dev/null; echo $?)
 [ "$got" = 0 ] && PASS=$((PASS+1)) || { FAIL=$((FAIL+1)); echo "  FAIL garbage input did not fail open"; }
+# --- git with a folder or options first, flags apart, and a -f that belongs to the next command (unit tests, the real hook) ---
+if out="$(python3 "$(dirname "${BASH_SOURCE[0]}")/tests/test_pre_tool_guard_git_forms.py" 2>&1)"; then PASS=$((PASS+1)); else FAIL=$((FAIL+1)); printf '  FAIL test_pre_tool_guard_git_forms.py\n%s\n' "$out"; fi
 echo "  pre-tool guard corpus: PASS $PASS FAIL $FAIL"
 [ "$FAIL" -eq 0 ]

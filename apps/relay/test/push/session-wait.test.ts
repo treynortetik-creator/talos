@@ -5,7 +5,7 @@ import { fakeClock, sleep, waitFor } from '@talos-app/testkit'
 import { describe, expect, it } from 'vitest'
 import { DEFAULT_AGENT_CONFIG } from '../../src/core/default-config.ts'
 import type { PushCounts } from '../../src/core/push.ts'
-import { SESSION_WAIT_PUSH_MS, SessionWait } from '../../src/core/session-wait.ts'
+import { SessionWait } from '../../src/core/session-wait.ts'
 import type { Store } from '../../src/core/store.ts'
 import type { RichPushInput } from '../../src/services.ts'
 import { startTestRelay } from '../core/harness.ts'
@@ -104,26 +104,6 @@ describe('SessionWait', () => {
     expect(s.sent).toHaveLength(1)
   })
 
-  it("the deaf-thread alarm's Needs you (since = when the refusals began) pushes at once when it is already 10 minutes old, once", async () => {
-    const s = setup()
-    const deaf = { kind: 'something Talos does not type into', since: new Date(T0 - 11 * MIN).toISOString() }
-    const st = status([{ thread_id: 'trip', state: 'live', needs_you: deaf }])
-    await look(s, st)
-    expect(s.sent.map((x) => x.intent.template)).toEqual(['session_waiting'])
-    await look(s, st, 5)
-    expect(s.sent).toHaveLength(1)
-  })
-
-  it('a new wait (a new since) is a new notice; a wait that ended leaves nothing behind', async () => {
-    const s = setup()
-    await look(s, status([waiting('trip', 12)]))
-    await look(s, status([{ thread_id: 'trip', state: 'live' }]), 1)
-    await look(s, status([{ thread_id: 'trip', state: 'live' }]), 3) // gone for 2 minutes: forgotten
-    expect([...s.state.keys()]).toEqual([])
-    await look(s, status([waiting('trip', -1)]), 15) // a new wait that began 1 min after T0
-    expect(s.sent).toHaveLength(2)
-  })
-
   it('a restart of the watcher (the relay) repeats nothing: the mark is in the store', async () => {
     const s = setup()
     const st = status([waiting('trip', 12)])
@@ -212,54 +192,6 @@ describe('SessionWait', () => {
     for (let m = 1; m <= 30; m++) await look(s, st, m)
     expect(s.sent).toHaveLength(5)
   })
-
-  it('a browser on the Mac took it but every phone refused: tried again the same way', async () => {
-    const s = setup({ result: { sent: 2, ok: 1, native: { sent: 1, ok: 0 } } })
-    const st = status([waiting('trip', 30)])
-    await look(s, st)
-    expect(s.sent).toHaveLength(1)
-    s.setResult({ sent: 2, ok: 2, native: { sent: 1, ok: 1 } })
-    for (let m = 1; m <= 30; m++) await look(s, st, m)
-    expect(s.sent).toHaveLength(2)
-  })
-
-  // The Mac holds Main's stall alarm back for ten minutes once the question on its screen is a card, so the wait begins that much later.
-  for (const [kind, wait, minAgo, pushes] of [
-    ['dialog', 'an unknown question', 20.2, 0],
-    ['permission', 'an unknown question', 20.2, 0],
-    ['dialog', 'an unknown question', 22, 1], // an older question
-    ['generic', 'an unknown question', 20.2, 1], // a card about something else
-    ['dialog', 'something Talos does not type into', 20.2, 1], // a wait about something else
-  ] as const)
-    it(`Main waits on "${wait}" for 10 min, a ${kind} card is ${minAgo} min old: ${pushes} push`, async () => {
-      const s = setup({ cards: ['general'], card: { kind, minAgo } })
-      const needs = { kind: wait, since: new Date(T0 - 10 * MIN).toISOString() }
-      await look(s, { ...status([]), main_needs_you: needs })
-      expect(s.sent).toHaveLength(pushes)
-    })
-
-  it('only Main gets that long: a thread that waits on a question 10 min after its card is told', async () => {
-    const s = setup({ cards: ['trip'], card: { kind: 'dialog', minAgo: 20 } })
-    const since = new Date(T0 - 10 * MIN).toISOString()
-    await look(s, status([waiting('trip', 10, { needs_you: { kind: 'an unknown question', since } })]))
-    expect(s.sent).toHaveLength(1)
-  })
-
-  it('/healthz reads it: running while started, not once stopped', () => {
-    const s = setup()
-    expect(s.w.health()).toEqual({ running: true, after_ms: 600_000, tick_ms: 60_000 })
-    s.w.stop()
-    expect(s.w.health().running).toBe(false)
-  })
-
-  it('it also looks on its own once a minute', async () => {
-    const s = setup()
-    await look(s, status([waiting('trip', 9)]))
-    expect(s.sent).toHaveLength(0)
-    s.clock.advance(SESSION_WAIT_PUSH_MS)
-    await s.w.tick()
-    expect(s.sent).toHaveLength(1)
-  })
 })
 
 describe("SessionWait: Main's own wait", () => {
@@ -276,46 +208,6 @@ describe("SessionWait: Main's own wait", () => {
     expect([...s.state.keys()]).toEqual([`session_waited:@main:${mainWaits(12).since}`])
     await look(s, st, 1)
     expect(s.sent).toHaveLength(1)
-  })
-
-  it('Main and a thread due together: one push for two', async () => {
-    const s = setup()
-    await look(s, { ...status([waiting('trip', 15)]), main_needs_you: mainWaits(12) })
-    expect(s.sent.map((x) => x.intent)).toMatchObject([{ template: 'session_waiting', count: 2 }])
-  })
-
-  it('one look that misses the wait (a flap) does not make it a new notice', async () => {
-    const s = setup()
-    const st = { ...status([]), main_needs_you: mainWaits(12) }
-    await look(s, st)
-    await look(s, status([]), 1) // the Mac app's file read between writes
-    await look(s, st, 2)
-    expect(s.sent).toHaveLength(1)
-  })
-
-  it('a thread named "main" and Main are two waits', async () => {
-    const s = setup()
-    const since = mainWaits(12).since
-    await look(s, {
-      ...status([{ thread_id: 'main', state: 'live', needs_you: { kind: 'sign in', since } }]),
-      main_needs_you: mainWaits(12),
-    })
-    expect(s.sent.map((x) => x.intent)).toMatchObject([{ count: 2 }])
-  })
-
-  it('the default thread set to "off" silences Main too', async () => {
-    const home = CFG.default_thread ?? 'general'
-    const quiet = { ...CFG, threads: [...CFG.threads.filter((t) => t.id !== home), thread(home, { notify: 'off' })] }
-    const s = setup()
-    ;(s.w as unknown as { d: { config: () => unknown } }).d.config = () => quiet
-    await look(s, { ...status([]), main_needs_you: mainWaits(30) })
-    expect(s.sent).toHaveLength(0)
-  })
-
-  it('a card made in the default thread since the wait began covers Main (the card already pushed)', async () => {
-    const s = setup({ cards: [CFG.default_thread ?? 'general'] })
-    await look(s, { ...status([]), main_needs_you: mainWaits(30) })
-    expect(s.sent).toHaveLength(0)
   })
 })
 

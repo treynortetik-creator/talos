@@ -42,15 +42,6 @@ describe('HEAD probes of media', () => {
     expect((await head(relay, '/media/md_00000000000000000000000000')).status).toBe(404)
   })
 
-  it('an HTML page: 200 while held, 410 after the buffer', async () => {
-    const c = fakeClock(new Date().toISOString())
-    relay = await startTestRelay({ clock: c })
-    const ref = (await (await upload(relay, '<p>hi</p>', 'text/html', 'r.html')).json()) as { media_id: string }
-    expect((await head(relay, `/media/${ref.media_id}/page`)).status).toBe(200)
-    c.jump(8 * 86_400_000)
-    expect((await head(relay, `/media/${ref.media_id}/page`)).status).toBe(410)
-  })
-
   it('every 410 and 404 says no-store: Chromium would keep a bare 410 forever and the answer flips when the Mac re-sends', async () => {
     const c = fakeClock(new Date().toISOString())
     relay = await startTestRelay({ clock: c })

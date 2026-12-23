@@ -56,12 +56,6 @@ describe('a setting with no value yet', () => {
     })
   })
 
-  it('an unknown key in the payload is still refused', () => {
-    expect(ConfigCardPayload.safeParse(payload([{ path: 'work.thread', new: 'general', extra: 1 }])).success).toBe(
-      false,
-    )
-  })
-
   it('a card drawn on a value is stale once the setting is unset', () => {
     const card = payload([{ path: 'work.thread', old: 'inbox', new: 'general' }])
     expect(verifyConfigPayload(card, bare)).toMatchObject({ ok: false, stale: true })

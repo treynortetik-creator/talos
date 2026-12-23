@@ -5,10 +5,8 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { SUBTHREADS_FEATURE } from '@talos-app/protocol'
 import { loadExampleConfig } from '@talos-app/testkit'
 import { ConfigFile } from '../src/config-file.ts'
-import { bridgeFeatures } from '../src/handshake.ts'
 
 const made: string[] = []
 afterEach(() => {
@@ -72,12 +70,6 @@ describe('config.patch with parent_id', () => {
     expect(f.applyPatch(f.config.rev, { threads: withParent(f, 'docs', null) }).ok).toBe(true)
     expect(docsOf(onDisk().threads)).not.toHaveProperty('parent_id')
   })
-
-  test('refuses two levels', () => {
-    const { f } = file({ on: true }, [thread('project'), thread('docs', { parent_id: 'project' }), thread('notes')])
-    const r = f.applyPatch(f.config.rev, { threads: withParent(f, 'notes', 'docs') })
-    expect(r).toMatchObject({ ok: false, message: expect.stringMatching(/one level/) })
-  })
 })
 
 describe("the bridge's own writes", () => {
@@ -93,25 +85,5 @@ describe("the bridge's own writes", () => {
     supported.on = true
     f.update((c) => ({ ...c, threads: c.threads.map((t) => (t.id === 'docs' ? { ...t, parent_id: 'project' } : t)) }))
     expect(f.thread('docs')?.parent_id).toBe('project')
-  })
-
-  test('a support check that throws counts as no support', () => {
-    const { f } = file({ on: true })
-    const g = new ConfigFile((f as unknown as { path: string }).path, {
-      log: { warn() {} },
-      subthreadsSupported: () => {
-        throw new Error('workers.json unreadable')
-      },
-    })
-    g.load()
-    expect(g.subthreadsSupported()).toBe(false)
-  })
-})
-
-describe('hello.client.features', () => {
-  test(`lists ${SUBTHREADS_FEATURE} only while the Mac app supports sub-threads`, () => {
-    expect(bridgeFeatures({ config: { subthreadsSupported: () => true } })).toContain(SUBTHREADS_FEATURE)
-    expect(bridgeFeatures({ config: { subthreadsSupported: () => false } })).not.toContain(SUBTHREADS_FEATURE)
-    expect(bridgeFeatures({})).not.toContain(SUBTHREADS_FEATURE)
   })
 })

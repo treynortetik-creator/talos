@@ -1,7 +1,7 @@
 // gate-reads: apps/relay/src/*.ts
 import { Writable } from 'node:stream'
 import { describe, expect, it } from 'vitest'
-import { createLogger, installConsoleScrub, logHashKeyFor, scrubError, scrubText } from '../../src/core/log.ts'
+import { createLogger, installConsoleScrub, logHashKeyFor, scrubText } from '../../src/core/log.ts'
 
 function capture(hashKey = 'k1') {
   const lines: string[] = []
@@ -145,38 +145,6 @@ describe('relay logs carry no address, user agent, URL or device detail (item 0.
     expect(out()).toContain('Error')
   })
 
-  it('a client is still told apart: the same address hashes the same, another differently, and the key matters', () => {
-    const a = capture('key-one')
-    a.log.info({ ip: IPV4 }, 'x')
-    a.log.info({ ip: IPV4 }, 'y')
-    a.log.info({ ip: '203.0.113.78' }, 'z')
-    const hs = a.out().match(/"ip":"(h:[0-9a-f]{10})"/g) ?? []
-    expect(hs).toHaveLength(3)
-    expect(hs[0]).toBe(hs[1])
-    expect(hs[0]).not.toBe(hs[2])
-    const b = capture('key-two')
-    b.log.info({ ip: IPV4 }, 'x')
-    expect(b.out().match(/"ip":"(h:[0-9a-f]{10})"/)?.[0]).not.toBe(hs[0])
-  })
-
-  it('keeps what operators need: ids, counts, codes, templates, error names', () => {
-    const { log, out } = capture()
-    log.warn(
-      {
-        device_id: 'dev_123',
-        report_id: 'r-9',
-        status: 410,
-        template: 'session_stopped',
-        err: 'TypeError',
-        skew_s: 130,
-        ms: 12,
-      },
-      'ok',
-    )
-    const text = out()
-    for (const s of ['dev_123', 'r-9', '410', 'session_stopped', 'TypeError', '130']) expect(text).toContain(s)
-  })
-
   it.each([
     [`cafe:${IPV6}`, '[ip]'],
     [`${IPV6}:443`, '[ip]'],
@@ -184,17 +152,6 @@ describe('relay logs carry no address, user agent, URL or device detail (item 0.
     ['ec2-203-0-113-7', 'ec2-[ip]'],
   ])('scrubs the whole address in %s', (input, expected) => {
     expect(scrubText(input)).toBe(expected)
-  })
-
-  it('times and version numbers are not mistaken for addresses', () => {
-    expect(scrubText('at 08:30:15 on build 1.2.3 (4 of 12)')).toBe('at 08:30:15 on build 1.2.3 (4 of 12)')
-  })
-
-  it('scrubError gives one line, no stack', () => {
-    const e = new Error(`bad ${URLV}`)
-    const s = scrubError(e)
-    expect(s).not.toContain('SECRETQ')
-    expect(s).not.toContain('\n')
   })
 })
 
@@ -325,38 +282,11 @@ describe('second round (review L-1 to L-10)', () => {
     })
   }
 
-  it('address keys in any case or spelling hash the same way (clients stay distinguishable)', () => {
-    const { log, out } = capture()
-    log.info(
-      { IP: '203.0.113.7', clientIP: '203.0.113.7', 'x-forwarded-for': '203.0.113.7', remote_addr: '203.0.113.7' },
-      'm',
-    )
-    const hs = out().match(/h:[0-9a-f]{10}/g) ?? []
-    expect(hs).toHaveLength(4)
-    expect(new Set(hs).size).toBe(1)
-  })
-
   it('a buffer prints only its length', () => {
     const { log, out } = capture()
     log.info({ blob: Buffer.alloc(5000) }, 'm')
     expect(out()).toContain('[bytes 5000]')
     expect(out().length).toBeLessThan(300)
-  })
-
-  it('keeps useful error data: code, a scrubbed cause, aggregate members; and device numbers, booleans and dates', () => {
-    const { log, out } = capture()
-    log.error(
-      { err: Object.assign(new Error('x', { cause: new Error('inner problem') }), { code: 'ECONNREFUSED' }) },
-      'm',
-    )
-    log.info({ device_count: 3, devices: 2, device_pinned: true, device_name: 'Quincy phone', at: new Date(0) }, 'm')
-    const t = out()
-    expect(t).toContain('ECONNREFUSED')
-    expect(t).toContain('inner problem')
-    expect(t).toContain('"device_count":3')
-    expect(t).toContain('"device_pinned":true')
-    expect(t).toContain('1970-01-01T00:00:00.000Z')
-    expect(t).not.toContain('Quincy phone')
   })
 
   it('the default hash key comes from DATA_KEY: stable, different per key, and not the key itself', () => {

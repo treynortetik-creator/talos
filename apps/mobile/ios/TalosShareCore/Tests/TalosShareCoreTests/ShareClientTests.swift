@@ -33,11 +33,6 @@ struct ShareClientFixtureTests {
         #expect(String(decoding: c.body, as: UTF8.self).contains("name=\"note\""))
     }
 
-    @Test func theBodyTempFileIsGoneAfterwards() async throws {
-        let (_, s) = try await send("accepted-202")
-        #expect(!FileManager.default.fileExists(atPath: try #require(s.calls.first).bodyPath))
-    }
-
     @Test func theBodyTempFileIsGoneAfterAFailureToo() async throws {
         let s = MockSession { _ in throw URLError(.notConnectedToInternet) }
         _ = await ShareClient.send(SharePayload(text: "x"), token: token(), relayHost: relay, session: s)
@@ -69,14 +64,6 @@ struct ShareClientFixtureTests {
         }
         let r = await ShareClient.send(SharePayload(text: "x"), token: token(), relayHost: relay, session: s)
         #expect(r == .rejected(status: 307, code: nil))
-    }
-
-    @Test func aBodyThatIsNotJSONStillGivesAStatusResult() async throws {
-        let s = MockSession { req in
-            (Data("<html>bad gateway</html>".utf8), HTTPURLResponse(url: req.url!, statusCode: 502, httpVersion: nil, headerFields: nil)!)
-        }
-        let r = await ShareClient.send(SharePayload(text: "x"), token: token(), relayHost: relay, session: s)
-        #expect(r == .rejected(status: 502, code: nil))
     }
 
     @Test func aHostileErrorCodeInTheBodyIsNotPassedOn() async throws {

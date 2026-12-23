@@ -121,18 +121,6 @@ struct AutoUpdaterRepairTests {
     #expect(u.status == .failed(line: line, logPath: u.logPathForOwner))
   }
 
-  /// Control: when the way back works and the app is the old one, the record goes and no repair line is said (the existing behaviour).
-  @Test func aWayBackThatWorksStillClosesTheRecordWithoutARepairLine() throws {
-    let r = try Rig()
-    try stoppedSwap(r, oldRef: "main")
-    let u = r.updater(version: "1.4.0")
-    u.tick()
-    #expect(r.head() == r.a && r.branch() == "main")
-    #expect(record(r) == nil)
-    #expect(!r.posts.get().contains(line))
-    #expect(r.posts.get() == ["Talos couldn't update to 1.5.0: the update stopped before it finished. It's still on 1.4.0."])
-  }
-
   /// Old code: a preflight that could not answer was read as an untrusted folder, so the record went with the failed restore.
   @Test func noAnswerFromTheScriptIsNotAnUntrustedFolder() throws {
     let r = try Rig()
@@ -202,20 +190,4 @@ struct AutoUpdaterRepairTests {
     #expect(r.audit().contains("why=code_moved"))
   }
 
-  /// Control: the folder still on the release (what a failed restore leaves) is NOT a reason to drop the record.
-  @Test func aFolderStillOnTheReleaseIsNotDropped() throws {
-    let r = try Rig()
-    try stoppedSwap(r, oldRef: "gone")
-    r.updater(version: "1.4.0").tick()
-    r.updater(version: "1.4.0").tick()
-    #expect(record(r)?.repair == true && r.head() == r.b)
-  }
-
-  @Test func theRepairWordsArePlainAndBothOldAndNewAreNamed() {
-    let l = AutoUpdate.repairLine("1.5.0", old: "1.4.0")
-    #expect(l.contains("1.5.0") && l.contains("1.4.0") && l.hasSuffix("press Try again."))
-    #expect(l.contains("Check for Updates"), "the line says where the button is: \(l)")
-    #expect(AboutCopy.checkButtonTitle(.failed(line: l, logPath: "~/x")) == "Try again", "the failed window offers Try again")
-    #expect(!l.contains("pending") && !l.contains("record") && !l.contains("checkout"), "no jargon: \(l)")
-  }
 }

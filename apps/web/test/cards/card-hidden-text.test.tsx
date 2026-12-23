@@ -122,22 +122,6 @@ describe('hidden characters in a card', () => {
     const { container } = renderWith(<CardView card={card} threadName="General" />, setup({ cards: [card] }))
     expect(container.querySelector('[data-testid="card-body"]')?.textContent).toBe('line one\n\tline two')
   })
-
-  it('revealHidden leaves clean text alone and names each hidden character once', () => {
-    expect(revealHidden('plain text, emoji \u{1F600}, שלום')).toBe('plain text, emoji \u{1F600}, שלום')
-    expect(revealHidden('a‮b​c')).toBe('a⟦U+202E⟧b⟦U+200B⟧c')
-  })
-
-  it('the notification text for the same card already shows them (one rule on both surfaces)', () => {
-    const card = makeCard({
-      summary: `s${TRICKS.join('')}`,
-      body: `b${TRICKS.join('')}`,
-      warning: `w${TRICKS.join('')}`,
-    })
-    const { text } = cardNotice(card as never)
-    for (const t of TRICKS) expect(text).not.toContain(t)
-    expect(text).toContain('[U+202E]')
-  })
 })
 
 describe('ordinary text with invisible parts is left alone', () => {

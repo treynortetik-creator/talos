@@ -10,7 +10,14 @@ import { useTalosClient } from '../../lib/client.ts'
 import type { SocketClient } from '../../lib/socketClient.ts'
 import { useRelayLimits } from '../health/limits.ts'
 import { open as openInPlayer } from '../threads/audioPlayer.ts'
-import { AUTO_REHYDRATE_MAX_BYTES, fetchTimeoutFor, mediaHref, mediaPageUrl, mediaUrl } from '../threads/media.ts'
+import {
+  AUTO_REHYDRATE_MAX_BYTES,
+  fetchTimeoutFor,
+  isRelayFull,
+  mediaHref,
+  mediaPageUrl,
+  mediaUrl,
+} from '../threads/media.ts'
 import { rowKey } from './sentLogic.ts'
 
 /** The relay keeps a file this long when it has not said otherwise (BUFFER_DAYS, from /api/status): younger rows are taken to be there and are not checked. */
@@ -18,8 +25,8 @@ export const RELAY_KEEPS_MS = 6 * 86_400_000
 /** How many old rows are checked at once. */
 const PROBES_AT_ONCE = 4
 
-/** Per row: not on the relay (ask the Mac), being asked back, failed, or removed for good (the Mac said media_removed: no retry). No state: a link. */
-export type OpenState = 'gone' | 'fetching' | 'failed' | 'removed'
+/** Per row: not on the relay (ask the Mac), being asked back, failed (`full`: the relay has no room for it), or removed for good (the Mac said media_removed: no retry). No state: a link. */
+export type OpenState = 'gone' | 'fetching' | 'failed' | 'full' | 'removed'
 
 export const urlFor = (f: SentFileT): string =>
   mediaHref(sentFileType(f.file) === 'pages' ? mediaPageUrl(f.file.media_id) : mediaUrl(f.file.media_id))
@@ -35,7 +42,7 @@ async function there(url: string, signal?: AbortSignal): Promise<boolean | null>
   }
 }
 
-type Restore = 'ok' | 'removed' | 'failed'
+type Restore = 'ok' | 'removed' | 'full' | 'failed'
 
 export function useOpenSent(files: SentFileT[]) {
   const client = useTalosClient()
@@ -60,7 +67,7 @@ export function useOpenSent(files: SentFileT[]) {
     })
   }, [])
 
-  /** Ask the Mac to put the file back on the relay: 'ok' once it says it is there, 'removed' if it says it is gone for good. */
+  /** Ask the Mac to put the file back on the relay: 'ok' once it says it is there, 'removed' if it says it is gone for good, 'full' if the relay has no room. */
   const fromMac = useCallback(
     (f: SentFileT) => {
       const shared = inflight.current.get(f.file.media_id)
@@ -83,7 +90,7 @@ export function useOpenSent(files: SentFileT[]) {
           'error',
           (e) =>
             (e as { media_id?: unknown }).media_id === f.file.media_id &&
-            end((e as { code?: unknown }).code === 'media_removed' ? 'removed' : 'failed'),
+            end(e.code === 'media_removed' ? 'removed' : isRelayFull(e.code) ? 'full' : 'failed'),
         )
         const t = setTimeout(() => end('failed'), fetchTimeoutFor(f.file.size))
         const cancel = () => end('failed')
@@ -103,8 +110,8 @@ export function useOpenSent(files: SentFileT[]) {
       setState(key, 'fetching')
       const r = await fromMac(f)
       if (!live.current) return false // the list closed while waiting: no follow-up check
-      if (r === 'removed') {
-        setState(key, 'removed')
+      if (r === 'removed' || r === 'full') {
+        setState(key, r)
         return false
       }
       const ok = r === 'ok' && (await there(urlFor(f))) === true
@@ -147,7 +154,7 @@ export function useOpenSent(files: SentFileT[]) {
       if (f.removed) return
       const st = states[rowKey(f)]
       if (st === 'removed') return
-      if ((st === 'gone' || st === 'failed') && !(await getBack(f))) return
+      if ((st === 'gone' || st === 'failed' || st === 'full') && !(await getBack(f))) return
       openInPlayer(
         {
           key: `${f.message_id}:${f.file.media_id}`,

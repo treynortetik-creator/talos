@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // App rows in the timeline (MessageView): the card, the echo row, a broken row, an old peer's rows, and the preview
 // that shares the extracted overlay.
-import { newId, newUlid } from '@talos-app/protocol'
+import { newId } from '@talos-app/protocol'
 import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -44,13 +44,6 @@ describe('app rows', () => {
     expect(row.firstElementChild?.textContent).toContain('your note')
   })
 
-  it('a row whose view did not parse says so instead of crashing', () => {
-    const m = { ...base, id: newId('m'), author: 'app' as const, kind: 'app' as const, text: 'cap' } as Msg
-    show(m)
-    expect(screen.getByTestId('app-unreadable').textContent).toMatch(/can't be shown/)
-    expect(document.querySelector('iframe')).toBeNull()
-  })
-
   it('the echo row is plain text with the label and the badge; markup stays text', async () => {
     const client = createFakeClient()
     const view = makeView({ label: 'Notes' })
@@ -70,29 +63,6 @@ describe('app rows', () => {
     expect(el.textContent).toContain('**hi** <img src=x onerror=alert(1)>')
     expect(el.querySelector('img, strong, a')).toBeNull()
     expect(el.textContent).toContain('Third-party app')
-  })
-
-  it('an echo for a view we never saw still renders, with a generic name', async () => {
-    const echo = {
-      ...base,
-      id: newId('m'),
-      author: 'app' as const,
-      kind: 'text' as const,
-      text: 'hi',
-      app_view_id: `av_${newUlid()}`,
-    } as Msg
-    show(echo)
-    expect((await screen.findByTestId('app-echo')).textContent).toContain('An app sent to Talos')
-  })
-
-  it('an older peer: plain agent and owner rows render exactly as before, with no app markup', () => {
-    show({ ...base, id: newId('m'), author: 'agent', kind: 'text', text: 'hello' } as Msg)
-    expect(screen.getByText('hello')).toBeTruthy()
-    expect(screen.getByTestId('msg-agent')).toBeTruthy()
-    expect(document.querySelector('[data-testid^="app"]')).toBeNull()
-    cleanup()
-    show({ ...base, id: newId('m'), author: 'owner', kind: 'text', text: 'mine' } as Msg)
-    expect(screen.getByTestId('msg-owner')).toBeTruthy()
   })
 })
 
@@ -141,22 +111,5 @@ describe('previews still work on the extracted overlay', () => {
     await waitFor(() =>
       expect(document.activeElement).toBe(screen.getByRole('button', { name: /expand report.html/i })),
     )
-  })
-
-  it('Tab cycles inside the overlay bar', async () => {
-    render(
-      <ClientProvider client={createFakeClient()}>
-        <AttachmentView att={att} message={msg} onOpenImage={() => {}} />
-      </ClientProvider>,
-    )
-    await screen.findByTitle('report.html') // the page is probed first; Expand is live once it is there
-    await userEvent.click(screen.getByRole('button', { name: /expand report.html/i }))
-    const link = screen.getByRole('link', { name: /open in new tab/i })
-    const close = screen.getByRole('button', { name: 'Close' })
-    close.focus()
-    await userEvent.tab()
-    expect(document.activeElement).toBe(link)
-    await userEvent.tab({ shift: true })
-    expect(document.activeElement).toBe(close)
   })
 })

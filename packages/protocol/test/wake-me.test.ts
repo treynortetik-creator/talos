@@ -2,15 +2,7 @@
 // time, so a row this build can't read costs that row and never the frame; an older bridge sends none; a cancel is one more
 // `thread.session.control` action; and a fired wake is its own channel kind.
 import { describe, expect, test } from 'vitest'
-import {
-  ChannelMeta,
-  isWakeJobId,
-  ScheduleId,
-  ThreadSessionControlFrame,
-  WAKE_STATUS_MAX,
-  WakeId,
-  WorkersStatus,
-} from '../src/index.ts'
+import { ThreadSessionControlFrame, WAKE_STATUS_MAX, WorkersStatus } from '../src/index.ts'
 
 const base = {
   supported: true,
@@ -50,13 +42,6 @@ describe('pending wakes in workers.status', () => {
 })
 
 describe('ids, the cancel and the channel kind', () => {
-  test('a wake id is a valid scheduler job id, in a range of its own', () => {
-    expect(ScheduleId.safeParse(good.id).success).toBe(true)
-    expect(isWakeJobId(good.id)).toBe(true)
-    expect(isWakeJobId('daily-digest')).toBe(false)
-    expect(WakeId.safeParse('talos-wake-ABCDEFGHIJKL').success).toBe(false)
-  })
-
   test('cancel_wake is a thread.session.control action carrying the wake id', () => {
     const f = {
       v: 1,
@@ -72,20 +57,5 @@ describe('ids, the cancel and the channel kind', () => {
     }
     const r = ThreadSessionControlFrame.safeParse(f)
     expect(r.success, JSON.stringify(r.error?.issues)).toBe(true)
-  })
-
-  test('a fired wake is kind=wake with its id and whose it is', () => {
-    const m = ChannelMeta.safeParse({
-      chat_id: 'work',
-      thread_id: 'work',
-      thread_name: 'Work',
-      message_id: 'wk_01JBF3V7Q8K2M4N6P8R0S1T2U3',
-      ts: '2026-10-05T12:00:00.000Z',
-      kind: 'wake',
-      trust: 'agent',
-      wake_id: good.id,
-      wake_for: 'thread',
-    })
-    expect(m.success).toBe(true)
   })
 })

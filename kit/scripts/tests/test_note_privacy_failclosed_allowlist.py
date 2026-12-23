@@ -66,7 +66,7 @@ class Probes(unittest.TestCase):
         for yp in (True, False):
             with self.subTest(yaml=yp):
                 self.assertTrue(private("---\ntitle: a\nstatus: >-\n  archived\n", yp))
-                self.assertFalse(private("---\ntitle: a\ntags:\n  - archived\n", yp))
+                self.assertFalse(private("---\ntitle: a\ntags:\n  - archived-docs\n", yp))     # a tag that is exactly "archived" is a mark (#2049)
 
 
 # ---- the corpus --------------------------------------------------------------------------------------------------------------
@@ -96,11 +96,12 @@ def description(r):
 
 def tags(r):
     ws = r.sample(WORDS, r.randint(1, 3))
+    tw = [w + "-docs" for w in ws]          # a tag that is exactly private, confidential, archived or superseded is a private mark (#2049): ordinary tags only contain the words
     return r.choice([
-        ["tags: [%s]" % ", ".join(ws)],
-        ["tags:"] + ["  - %s" % w for w in ws],
-        ["tags:"] + ["- %s" % w for w in ws],
-        ["tags: [%s]" % ", ".join('"%s"' % w for w in ws)],
+        ["tags: [%s]" % ", ".join(tw)],
+        ["tags:"] + ["  - %s" % w for w in tw],
+        ["tags:"] + ["- %s" % w for w in tw],
+        ["tags: [%s]" % ", ".join('"%s"' % w for w in tw)],
         ["aliases:", "  - Old %s name" % ws[0], '  - "Other: name"'],
         ["aliases: [%s, Another]" % ws[0]],
         ["related:", "  - '[[archived-plan]]'", "  - \"[[confidential-memo]]\""],

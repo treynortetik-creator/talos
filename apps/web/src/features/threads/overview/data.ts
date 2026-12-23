@@ -2,6 +2,7 @@
 // merged activity list and the runs line. Plain functions of their inputs, so each is tested without a screen.
 import type { MessageT, ScheduleSnapshotT, ScheduleT } from '@talos-app/protocol'
 import { relativeTime } from '../../../lib/format.ts'
+import { markdownLines } from '../../../lib/markdownWords.ts'
 
 /** "5 min ago", "now": relativeTime says "5 min", the page says it as a past time. */
 export function ago(iso: string | null | undefined, nowMs: number): string {
@@ -53,7 +54,8 @@ const RUN_WORDS: Record<string, string> = {
 }
 
 function messageLine(m: MessageT): string {
-  const text = firstLine(m.text ?? '')
+  const raw = m.text ?? ''
+  const text = (m.format === 'markdown' && markdownLines(raw)[0]) || firstLine(raw)
   if (text) return text
   if (m.kind === 'voice_note' || m.kind === 'voice_turn') return firstLine(m.transcript?.text ?? '') || 'Voice note'
   if (m.kind === 'file') return 'Sent a file'

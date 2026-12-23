@@ -23,19 +23,22 @@ public struct WorkersFile: Codable, Equatable, Sendable {
     /// This build adds Talos's Nyx entry (and the allow and deny rules around it) to the agents the owner approved for Nyx. Written only when true;
     /// absent, or anything but a boolean, reads false, and the bridge then shows every row as unavailable.
     public var nyx_agents: Bool
+    /// What this app itself can do (`WebPolicy.shellFeatures`, the list its window's user agent carries): the bridge passes it on, so a phone or a
+    /// browser can name a field only this app has. Written only when not empty; absent, or not a list of names, reads as empty.
+    public var app_features: [String]
     public var main_pane_pid: Int32
     /// Main's own dialog on its pane (the development-channels warning), published here because Main has no thread entry. The bridge makes
     /// a card from it for the default thread. A value that does not fit reads as none.
     public var main_dialog: DialogOffer?
     enum CodingKeys: String, CodingKey {
       case pid, heartbeat_at, workers_supported, subthreads_supported, subthreads_own_folder, subthreads_shared_folder, subthreads_folderless_parent
-      case nyx_agents
+      case nyx_agents, app_features
       case main_pane_pid, main_dialog
     }
     public init(
       pid: Int32, heartbeat_at: String, workers_supported: Bool, main_pane_pid: Int32, main_dialog: DialogOffer? = nil,
       subthreads_supported: Bool = false, subthreads_own_folder: Bool = false, subthreads_shared_folder: Bool = false,
-      subthreads_folderless_parent: Bool = false, nyx_agents: Bool = false
+      subthreads_folderless_parent: Bool = false, nyx_agents: Bool = false, app_features: [String] = []
     ) {
       self.pid = pid
       self.heartbeat_at = heartbeat_at
@@ -45,6 +48,7 @@ public struct WorkersFile: Codable, Equatable, Sendable {
       self.subthreads_shared_folder = subthreads_shared_folder
       self.subthreads_folderless_parent = subthreads_folderless_parent
       self.nyx_agents = nyx_agents
+      self.app_features = app_features
       self.main_pane_pid = main_pane_pid
       self.main_dialog = main_dialog
     }
@@ -58,6 +62,7 @@ public struct WorkersFile: Codable, Equatable, Sendable {
       subthreads_shared_folder = ((try? c.decodeIfPresent(Bool.self, forKey: .subthreads_shared_folder)) ?? nil) ?? false
       subthreads_folderless_parent = ((try? c.decodeIfPresent(Bool.self, forKey: .subthreads_folderless_parent)) ?? nil) ?? false
       nyx_agents = ((try? c.decodeIfPresent(Bool.self, forKey: .nyx_agents)) ?? nil) ?? false
+      app_features = ((try? c.decodeIfPresent([String].self, forKey: .app_features)) ?? nil) ?? []
       main_pane_pid = try c.decodeIfPresent(Int32.self, forKey: .main_pane_pid) ?? 0
       main_dialog = ((try? c.decodeIfPresent(DialogOffer.self, forKey: .main_dialog)) ?? nil).flatMap { $0.isValid ? $0 : nil }
     }
@@ -72,6 +77,7 @@ public struct WorkersFile: Codable, Equatable, Sendable {
       if subthreads_shared_folder { try c.encode(true, forKey: .subthreads_shared_folder) }
       if subthreads_folderless_parent { try c.encode(true, forKey: .subthreads_folderless_parent) }
       if nyx_agents { try c.encode(true, forKey: .nyx_agents) }
+      if !app_features.isEmpty { try c.encode(app_features, forKey: .app_features) }
       try c.encode(main_pane_pid, forKey: .main_pane_pid)
       try c.encodeIfPresent(main_dialog, forKey: .main_dialog)
     }

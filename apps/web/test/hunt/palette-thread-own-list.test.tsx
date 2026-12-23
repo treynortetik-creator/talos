@@ -48,7 +48,7 @@ const listOf = (...rows: ReturnType<typeof row>[]): SessionInventoryT => ({
 const THREAD_LIST = listOf(row('compact', 'builtin', 'control'), row('trip-skill', 'user', 'message'))
 const MAIN_LIST = listOf(row('compact', 'builtin', 'control'), row('main-skill', 'user', 'message'))
 
-async function mount() {
+async function mount(list: SessionInventoryT | null = THREAD_LIST) {
   const client = setup({ mod: 'absent' })
   const cur = client.store.getState().config as AgentConfigT
   const next = AgentConfig.parse({ ...cur, threads: [...cur.threads, trip], dedicated: { enabled: true } })
@@ -65,7 +65,7 @@ async function mount() {
   renderWith(<Palette mac />, client, '/t/trip', '/t/:thread')
   await act(async () => wait())
   await act(async () => client.emit('session.inventory', { inventory: MAIN_LIST }))
-  await act(async () => client.emit('session.thread_inventory', { thread_id: 'trip', inventory: THREAD_LIST }))
+  if (list) await act(async () => client.emit('session.thread_inventory', { thread_id: 'trip', inventory: list }))
   await act(async () => usePalette.getState().open('palette'))
   return client
 }

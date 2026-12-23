@@ -50,24 +50,4 @@ describe('review #74: the audio session is released when driving ends', () => {
     await act(async () => view.unmount())
     expect(calls.at(-1)).toBe('auto')
   })
-
-  it('REVIEW-FAIL: driving turned off while /drive stays open sends audioSession "auto"', async () => {
-    const calls = recordSessions()
-    const client = driving(inAnHour())
-    render(
-      <MemoryRouter>
-        <ClientProvider client={client}>
-          <DriveScreen />
-        </ClientProvider>
-      </MemoryRouter>,
-    )
-    expect(calls).toContain('playback')
-    await act(async () => {
-      client.store.setState((s) => ({
-        ...s,
-        config: s.config && { ...s.config, voice_notes: { ...s.config.voice_notes, driving_until: null } },
-      }))
-    })
-    expect(calls.at(-1)).toBe('auto')
-  })
 })

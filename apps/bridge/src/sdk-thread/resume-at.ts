@@ -305,7 +305,7 @@ export async function rewindStoredThread(
   rec: Rec,
   port: SdkThreadPort,
   { controlId, messageId, deadline }: RewindRequest,
-  runner: { park(threadId: string, why: 'owner'): Promise<void> },
+  runner: { park(threadId: string, why: 'owner'): Promise<unknown> },
   save: () => boolean,
 ): Promise<void> {
   if (rec.rewindResult?.id === controlId) return

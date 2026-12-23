@@ -62,7 +62,10 @@ const pidAlive = (pid: number): boolean => {
 export class SeenTracker {
   private pending = new Map<string, string[]>()
   /** The record of owner messages read and not yet answered (reply-debt.ts): a post settles it through `answered`, the same seam as the older records. */
-  debt?: Pick<ReplyDebt, 'snapshot' | 'settle' | 'arm' | 'owed' | 'owedAll' | 'due' | 'get' | 'set' | 'abandon'>
+  debt?: Pick<
+    ReplyDebt,
+    'snapshot' | 'settle' | 'arm' | 'owed' | 'live' | 'owedAll' | 'due' | 'get' | 'set' | 'abandon' | 'takeStill'
+  >
   /** Per process. A reconnect keeps it; a restart does not, which is how an earlier session's entries are told apart. */
   readonly run = newUlid()
   constructor(private persist?: { store: Pick<HistoryStore, 'kvGet' | 'kvSet'>; clock: Clock }) {}
@@ -89,6 +92,10 @@ export class SeenTracker {
    * or `take` empties it, so a message Main already took in is never in it (`pending` is not that: it outlives a tool call).
    */
   private unseenList = new Map<string, string[]>()
+  /** Messages the router is handing to this session, by id, with their thread: not unseen until they got here (`reachedMain`). */
+  private arriving = new Map<string, string>()
+  /** Main has claimed this message and not got it yet: the router still hands it over by itself (router.ts). */
+  undelivered?: (messageId: string) => boolean
   /** Called when `oldestUnseenAt` may have changed (the live bridge rewrites status.json). */
   onChange?: () => void
 
@@ -105,15 +112,28 @@ export class SeenTracker {
     this.track(thread, messageId)
   }
 
-  /** The router gave this session a message a thread's own worker did not claim in time: it is this session's to read now. */
+  /**
+   * The router hands this session a message a thread's own worker did not claim in time: it is this session's to answer now. It is not
+   * unseen yet: the hand-over can fail or hang, and the Mac would take the wait for a stuck Main (press Esc, ask for a second copy, tell
+   * the owner to send it again) while Main never had it. `reachedMain` ends that.
+   */
   heldForMain(thread: string, messageId: string) {
+    this.arriving.set(messageId, thread)
+    this.track(thread, messageId)
+  }
+
+  /** That hand-over succeeded: unseen from now. Nothing when a tool call has come meanwhile (Main is reading). */
+  reachedMain(messageId: string) {
+    const thread = this.arriving.get(messageId)
+    if (thread === undefined) return
+    this.arriving.delete(messageId)
     this.markUnseen(thread)
     this.noteUnseen(thread, messageId)
-    this.track(thread, messageId)
   }
 
   /** Any tool call from this session: it is reading and working, so nothing it was told about counts as unseen any more. */
   toolCalled() {
+    this.arriving.clear()
     if (this.unseenSince.size === 0) return
     this.unseenSince.clear()
     this.unseenList.clear()
@@ -198,10 +218,31 @@ export class SeenTracker {
     this.write(all)
   }
 
+  /** The owner edited a message before anyone read it: a second delivery would carry the new words. */
+  rewritten(n: Notification) {
+    if (this.resend.held.has(n.meta.message_id ?? '')) this.hold(n)
+  }
+  /** The owner withdrew a message before anyone read it: it is not unread, not owed an answer and never sent again. */
+  withdrawn(thread: string, messageId: string) {
+    const without = (m: Map<string, string[]>) => {
+      const l = m.get(thread)?.filter((id) => id !== messageId)
+      if (l?.length) m.set(thread, l)
+      else m.delete(thread)
+    }
+    without(this.pending)
+    without(this.unseenList)
+    if (!this.unseenList.has(thread) && this.unseenSince.delete(thread)) this.onChange?.()
+    this.routerOwned.delete(messageId)
+    this.resend.held.delete(messageId)
+    const all = this.read()
+    if (this.persist && delete all[messageId]) this.write(all)
+  }
+
   /** The agent touched the thread (any tool): the owner gets a `seen` receipt. This is NOT an answer; see `answered`. */
   take(thread: string): string[] {
     const l = this.pending.get(thread) ?? []
     this.pending.delete(thread)
+    for (const [id, t] of this.arriving) if (t === thread) this.arriving.delete(id)
     this.unseenList.delete(thread)
     if (this.unseenSince.delete(thread)) this.onChange?.()
     return l
@@ -333,6 +374,8 @@ export type BridgeContext = {
   dialogs?: DialogCards
   /** An open AskUserQuestion mirrored as cards and answered through its hook (permission/question.ts): the live main bridge only. */
   questions?: import('./permission/question.ts').QuestionAsks
+  /** Which thread asks are on a card their own hook raised, for the supervisor (permission/hook-card-file.ts): the live main bridge only. */
+  hookCards?: import('./permission/hook-card-file.ts').HookCards
   /** Screen helper consent: one card per app per Mac (screen-consent.ts). Live main session only. */
   screenConsent?: import('./screen-consent.ts').ScreenConsent
   /** Consent cards for a permission-mode change the owner has not said yes to (permission-mode.ts). Live main session only. */
@@ -359,6 +402,8 @@ export type BridgeContext = {
   agentsMd?: import('./files/agents-md.ts').AgentsMdService
   /** Uploads into a thread's folder (src/files/put.ts; live main bridge only); absent = `files.put` answers a fixed error. */
   filesPut?: import('./files/put.ts').FilesPutService
+  /** Edits and withdraws owner messages nobody has read yet (waiting-messages.ts); present on a live main bridge. */
+  waiting?: import('./waiting-messages.ts').WaitingMessages
   /** The files sent in Talos, from history (src/files/sent.ts); absent = `files.sent` answers a fixed error. */
   filesSent?: import('./files/sent.ts').FilesSentService
   /** Which folders Memory's Notes show, picked in Settings (src/memory/roots.ts): a live main bridge. */
@@ -404,12 +449,16 @@ export type BridgeContext = {
   undo?: import('./undo/route-point.ts').UndoSeam
   /** The undo card (undo/card.ts): the live main bridge only. */
   undoCards?: import('./undo/card.ts').UndoCards
+  /** The private card for a password or key (secrets/service.ts): the live main bridge only. */
+  secretCards?: import('./secrets/service.ts').SecretCards
   /** The "waiting on you" notice for the gaps with no card (the Notification hook; permission/needs-you-notice.ts). */
   needsYou?: import('./permission/needs-you-notice.ts').NeedsYouNotices
   /** "Add plugin to agent": the card and the install on the owner's tap (plugins/agent-plugins.ts): the live main bridge only. */
   agentPlugins?: import('./plugins/agent-plugins.ts').AgentPlugins
   /** The offer to send a turn an update cut off again (router/update-resend.ts): the live main bridge only. */
   updateResend?: import('./router/update-resend.ts').UpdateResendCards
+  /** Device removals the relay has not taken yet (owed-removals.ts, `removalsOf`). */
+  removals?: import('./owed-removals.ts').OwedRemovals
   /** The live main bridge: one push per turn end on a dedicated thread (router/turn-push.ts); the hub silences the turn's replies through it. */
   turnPush?: import('./router/turn-push.ts').TurnPush
   /** The card for a thread session that stopped on an API error or a refusal (router/session-error-cards.ts): the live main bridge only. */
@@ -461,6 +510,8 @@ export async function postSystemNotice(
     actions?: MessageT['actions']
     /** The agent changed a setting that decides which alerts reach the owner: pushed through quiet hours (frames.ts). */
     settingsChanged?: boolean
+    /** The owner edited or withdrew a message nobody had read (waiting-messages.ts): the app applies it to its copy. */
+    waitingChange?: MessageT['waiting_change']
     /** A send made without a card because its kind is always allowed: pushed through quiet hours (always-allow.ts). */
     sentAlwaysAllowed?: boolean
     /** The fixed notice of an opened shell, from this device: pushed to every OTHER device through quiet hours (frames.ts `shell_opened`). */
@@ -469,6 +520,8 @@ export async function postSystemNotice(
     silent?: boolean
     /** Let a caller retry a notice that the transport did not queue. */
     throwIfUnsent?: boolean
+    /** Called as soon as the notice is in the outbox, before the relay answers: from here it is sent, also after a restart. */
+    onQueued?: () => void
   } = {},
 ) {
   const now = ctx.clock.now()
@@ -486,6 +539,7 @@ export async function postSystemNotice(
     ...(opts.handoff ? { handoff: opts.handoff } : {}),
     ...(opts.rewindAfterSeq !== undefined ? { rewind_after_seq: opts.rewindAfterSeq } : {}),
     ...(opts.actions ? { actions: opts.actions } : {}),
+    ...(opts.waitingChange ? { waiting_change: opts.waitingChange } : {}),
   }
   ctx.store.addMessage(message)
   const frame = replyFrame(now, message, {
@@ -495,7 +549,9 @@ export async function postSystemNotice(
     ...(opts.shellOpened ? { shell_opened: opts.shellOpened } : {}),
   }) as Frame
   try {
-    await ctx.transport.sendDurable(frame)
+    const sending = ctx.transport.sendDurable(frame) // the outbox row is written before it returns
+    if (opts.onQueued && ctx.store.outboxGet(frame.id)) opts.onQueued()
+    await sending
   } catch (e) {
     if (opts.throwIfUnsent && !ctx.store.outboxGet(frame.id)) {
       ctx.store.deleteMessage(message.id)
@@ -527,7 +583,11 @@ function queuedForMain(ctx: BridgeContext, messageId: string): boolean {
  */
 export async function reportUnansweredFromEarlierRuns(ctx: BridgeContext): Promise<void> {
   if (ctx.mode !== 'live' || ctx.worker) return
-  const byThread = ctx.seen.takeUnansweredFromEarlierRuns(undefined, (id) => queuedForMain(ctx, id))
+  const byThread = ctx.seen.takeUnansweredFromEarlierRuns(
+    undefined,
+    // one still being handed over is tried again by itself: never "send it again"
+    (id) => queuedForMain(ctx, id) || ctx.seen.undelivered?.(id) === true,
+  )
   if (byThread.size === 0) return
   const total = [...byThread.values()].reduce((n, ids) => n + ids.length, 0)
   const many = total > 1

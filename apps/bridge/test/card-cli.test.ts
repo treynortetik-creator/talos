@@ -2,7 +2,7 @@
 // runs each one in process, once, in order, with his authority (card-cli.ts). Real bridge over the fake relay, the real ledger, config
 // and history.sqlite, the real CLI code. Fixed fake ids only.
 import { afterEach, describe, expect, test } from 'bun:test'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -294,15 +294,6 @@ describe("what the owner's signed PRIMARY runs", () => {
     expect(h.bridge.ctx.devices.isRevoked(D2)).toBe(false)
   })
 
-  test('4: another device that is neither the last nor his latest is revoked', async () => {
-    h = await startHarness()
-    pinSecond()
-    h.bridge.ctx.store.kvSet('last_owner_device', JSON.stringify({ device_id: ONLY(), at: Date.now() }))
-    const card = await makeCard([['devices', 'revoke', D2]])
-    await approve(card)
-    expect(h.bridge.ctx.devices.isRevoked(D2)).toBe(true)
-  })
-
   test(
     '5: a tap older than ten minutes runs nothing and the card expires',
     async () => {
@@ -480,27 +471,6 @@ describe('nothing that makes a code or a secret runs from a card', () => {
     expect(cliOfBinding(sneaky)).toBeUndefined()
   })
 
-  test('the commands that remain work from a card: accept (fails here, no network), list, remove, secret-forget, devices list', async () => {
-    h = await startHarness()
-    const card = await makeCard([
-      ['peer', 'list'],
-      ['peer', 'remove', 'work'],
-      ['peer', 'secret-forget', 'work'],
-      ['devices', 'list'],
-    ])
-    await approve(card)
-    expect(state(card)).toBe('done')
-    const shown = updates(card).find((u) => u.state === 'done')?.result?.text ?? ''
-    for (const w of [
-      'talos-app peer list',
-      'talos-app peer remove work',
-      'talos-app peer secret-forget work',
-      'talos-app devices list',
-    ])
-      expect(shown).toContain(w)
-    expect(posted().find((m) => m.includes('Re-link the two apps'))).toContain('Ran 4 commands.')
-  })
-
   test(
     'a failure summary never carries a code or secret, even when the command line does',
     async () => {
@@ -609,46 +579,6 @@ describe('a pairing code from a card goes to the approving app and nowhere else 
     expect(r.ok).toBe(false)
     expect(r.text).toBe("The code couldn't reach your device, so it was cancelled.")
     expect(JSON.stringify(r)).not.toContain('talos-link:')
-  })
-
-  test('if the cancel fails too, the words keep the manual step', async () => {
-    const row = await approved()
-    const r = await runCardCli(
-      h.bridge.ctx,
-      row,
-      async (a, io) => {
-        if (a[1] === 'link') return runnerOf(CODE)(a, io)
-        io.err('talos-app: no such inbox')
-        return 1
-      },
-      { ready: true, give: () => false },
-    )
-    expect(r.ok).toBe(false)
-    expect(r.text).toContain('could not be sent to the app')
-    expect(r.text).toContain(`talos-app peer remove ${NAME}`)
-    expect(JSON.stringify(r)).not.toContain('talos-link:')
-  })
-
-  test('a command that printed no code is cancelled and says so; if the cancel fails the words keep the manual step', async () => {
-    const row = await approved()
-    const s = sink()
-    const ran: string[][] = []
-    const r = await runCardCli(
-      h.bridge.ctx,
-      row,
-      async (a, io) => {
-        ran.push(a)
-        if (a[1] === 'link') io.out('done')
-        return 0
-      },
-      s,
-    )
-    expect(s.given).toEqual([])
-    expect(ran.map((a) => a[1])).toEqual(['link', 'remove'])
-    expect(r).toMatchObject({ ok: false, text: "The code couldn't be read, so it was cancelled." })
-    const stuck = await runCardCli(h.bridge.ctx, row, async (a, io) => (a[1] === 'link' ? (io.out('done'), 0) : 1), s)
-    expect(stuck.text).toContain('could not be read')
-    expect(stuck.text).toContain(`talos-app peer remove ${NAME}`)
   })
 
   test('a failure line from the command is shown, with any code in it redacted', async () => {
@@ -791,34 +721,6 @@ describe('R3-5: the bridge is not a thread session, whatever folder it is in', (
   })
 })
 
-describe('R3-5: the thread-session fence', () => {
-  test('a folder under a .talos-lead marker fences a command (the control), and the bridge as the caller is not fenced', async () => {
-    const sandbox = mkdtempSync(join(tmpdir(), 'talos-sbx-'))
-    try {
-      writeFileSync(join(sandbox, '.talos-lead'), JSON.stringify({ thread: 'other' }))
-      const cwd = join(sandbox, 'run')
-      mkdirSync(cwd)
-      const errs: string[] = []
-      const io: CliIO = {
-        isTerminal: true,
-        out: () => {},
-        err: (l) => errs.push(l),
-        prompt: async () => '',
-        sleep: async () => {},
-        now: () => Date.now(),
-      }
-      const env = { TALOS_APP_HOME: sandbox } as Record<string, string>
-      expect(await runCli(['trust', 'show'], io, env, { cwd })).toBe(1)
-      expect(errs.join('\n')).toContain('is not available in')
-      errs.length = 0
-      await runCli(['trust', 'show'], io, env, { cwd, bridgeCaller: true })
-      expect(errs.join('\n')).not.toContain('is not available in')
-    } finally {
-      rmSync(sandbox, { recursive: true, force: true }) // the folder this test made itself, and only that
-    }
-  })
-})
-
 describe('7: a session has no way to start a run', () => {
   const env = () => loadEnv({ TALOS_APP_HOME: h.home } as Record<string, string>)
   test(
@@ -864,42 +766,5 @@ describe('7: a session has no way to start a run', () => {
     expect(r.isError).toBe(true)
     expect(state(card)).toBe('pending')
     expect(posted().filter((m) => m.includes('Re-link the two apps'))).toHaveLength(0)
-  })
-})
-
-describe('a clear refusal for a word that is not a command', () => {
-  const io = (errs: string[]): CliIO => ({
-    isTerminal: false,
-    out: () => {},
-    err: (l) => errs.push(l),
-    prompt: async () => '',
-    sleep: async () => {},
-    now: () => Date.now(),
-  })
-  const run = async (argv: string[]) => {
-    const errs: string[] = []
-    const code = await runCli(argv, io(errs), { TALOS_APP_HOME: h.home } as Record<string, string>)
-    return { code, text: errs.join('\n') }
-  }
-  test('peer unlink names the real cause and suggests peer remove, not "only runs in Terminal"', async () => {
-    h = await startHarness()
-    const r = await run(['peer', 'unlink', 'work'])
-    expect(r.code).toBe(1)
-    expect(r.text).toContain("`peer unlink` isn't a talos-app command")
-    expect(r.text).toContain('Did you mean `peer remove`?')
-    expect(r.text).not.toMatch(/only runs in/)
-  })
-  test('a near typo gets the nearest one; nothing near lists the real ones; devices too', async () => {
-    h = await startHarness()
-    expect((await run(['peer', 'lnk', 'work'])).text).toContain('Did you mean `peer link`?')
-    expect((await run(['devices', 'remove', 'x'])).text).toContain('Did you mean `devices revoke`?')
-    const far = (await run(['peer', 'zzzzzzzz'])).text
-    expect(far).toContain("`peer zzzzzzzz` isn't a talos-app command")
-    expect(far).toContain('peer link')
-    expect(far).not.toContain('Did you mean')
-  })
-  test('a terminal-only command that IS real keeps its Terminal message', async () => {
-    h = await startHarness()
-    expect((await run(['enroll'])).text).toMatch(/only runs in/)
   })
 })

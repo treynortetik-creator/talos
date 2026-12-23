@@ -63,13 +63,18 @@ public struct MainManagedSettings: Equatable, Sendable {
     return out
   }
 
-  /// The narrowest of these mode names; a name Claude Code does not know stands as `default`, as it does there.
+  /// The narrowest of these mode names; a name Claude Code does not know stands as `default`, as it does there. plan and dontAsk are not
+  /// comparable: with both named it is plan (read-only), whichever comes first.
   public static func narrowest(_ modes: [String]) -> String? {
     var best: (name: String, rank: Int)?
     for raw in modes {
       let m = PrivilegeCeiling.Mode.isKnown(raw) ? raw : "default"
       let r = PrivilegeCeiling.Mode.ranks[m == "manual" ? "default" : m] ?? 1
-      if best == nil || r < best!.rank { best = (m, r) }
+      if best == nil || r < best!.rank {
+        best = (m, r)
+      } else if PrivilegeCeiling.Mode.incomparable(m, best!.name) {
+        best = ("plan", r)
+      }
     }
     return best?.name
   }

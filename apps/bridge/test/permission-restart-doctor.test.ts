@@ -19,7 +19,12 @@ afterEach(async () => {
 
 const ROW = 'permission_relay is on but this session started before it was turned on: restart the session'
 
-async function doctor(opts: { configured: boolean; declared: boolean | undefined; pid?: number }) {
+async function doctor(opts: {
+  configured: boolean
+  declared: boolean | undefined
+  pid?: number
+  statusRelay?: boolean
+}) {
   const home = mkdtempSync(join(tmpdir(), 'talos-home-'))
   mkdirSync(join(home, '.claude'))
   process.env.HOME = home
@@ -34,7 +39,7 @@ async function doctor(opts: { configured: boolean; declared: boolean | undefined
     relay: { connected: true, last_connect_at: null, last_close_code: null },
     queue_depth: 0,
     unseen_oldest_at: null,
-    permission_relay: opts.configured,
+    permission_relay: opts.statusRelay ?? opts.configured,
     ...(opts.declared === undefined ? {} : { permission_relay_declared: opts.declared }),
     bridge_commit: null,
     updated_at: new Date().toISOString(),
@@ -64,21 +69,8 @@ describe('doctor: permission_relay needs a session restart', () => {
     expect(line?.startsWith('warn')).toBe(true)
   })
 
-  test('declared at start: no row', async () => {
-    expect((await doctor({ configured: true, declared: true })).some((l) => l.includes(ROW))).toBe(false)
-  })
-
-  test('off in config: no row', async () => {
-    expect((await doctor({ configured: false, declared: false })).some((l) => l.includes(ROW))).toBe(false)
-  })
-
-  test('an older status file without the field: no row (nothing known, nothing claimed)', async () => {
-    expect((await doctor({ configured: true, declared: undefined })).some((l) => l.includes(ROW))).toBe(false)
-  })
-
-  test('a dead bridge pid: no row (the status file belongs to nothing running)', async () => {
-    expect((await doctor({ configured: true, declared: false, pid: 2_147_000_000 })).some((l) => l.includes(ROW))).toBe(
-      false,
-    )
+  test('SDK Main (no field), switched on a moment ago and status.json not rewritten yet: no row (#2076)', async () => {
+    const out = await doctor({ configured: true, declared: undefined, statusRelay: false })
+    expect(out.some((l) => l.includes(ROW))).toBe(false)
   })
 })

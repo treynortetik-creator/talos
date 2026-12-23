@@ -1,7 +1,7 @@
 # Health alarms
 
 Talos tells you when your agent has gone quiet, so you find out from a push and not from a missing reply.
-Settings → Health shows the same facts at any time. It works with your Mac offline, because it is a relay feature.
+Settings → Help & updates → Connection details shows the same facts at any time. It works with your Mac offline, because it is a relay feature.
 
 ## What raises an alarm
 
@@ -10,7 +10,7 @@ Settings → Health shows the same facts at any time. It works with your Mac off
 | `{agent}'s Mac session stopped`     | The bridge has been gone 5 minutes                                                                                                                                                                                                     | Once per outage. Inside `MAC_ALERT_MIN_GAP_MIN` (default 120) of the previous one it waits: a short outage ends silently, a long one is alerted when the gap runs out. The bridge coming up for less than two minutes does not end the outage |
 | `{agent}'s Mac is back`             | The bridge has been back for two minutes after an outage that raised the alarm above                                                                                                                                                   | Once; inside the quiet window it is held until the window ends (dropped if the Mac went down again)                                                                                                                                           |
 | `{agent}'s mod stopped reporting`   | The bridge is up, the Talos mod has synced in the last 7 days, and it has been silent for `MOD_QUIET_MIN` (default 10) minutes, counted from the later of its last sync and the bridge's reconnect (a Mac that slept does not trip it) | Once per quiet spell                                                                                                                                                                                                                          |
-| `Relay storage is nearly full`      | The relay volume passed `VOLUME_SOFT_CAP_MB`                                                                                                                                                                                           | At most once a day                                                                                                                                                                                                                            |
+| `Relay storage is nearly full`      | The relay's volume has under 15% or 200 MB free, whichever is larger (never more than 2 GB or half of the volume), or its files passed `VOLUME_SOFT_CAP_MB` when you set one                                                           | At most once a day                                                                                                                                                                                                                            |
 | `{agent}'s Mac disk is nearly full` | The bridge reports less than 2 GB free on the Mac's disk                                                                                                                                                                               | Once per episode; it ends when free space is back above 4 GB. Held by the quiet window like the other Mac-side alarms                                                                                                                         |
 
 Rules that apply to all of them:
@@ -70,7 +70,7 @@ when it wakes, so closing the lid never raises it, and a 9-minute gap, a sleep a
 The post has a 5 second timeout and one retry; a failure is logged without the URL and is not repeated. A bridge that
 another bridge has replaced stops watching. `TALOS_APP_ALERT_NTFY_URL` has no token setting: use an unguessable topic.
 
-## Settings → Health
+## Settings → Help & updates → Connection details
 
 | Row             | Reads                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -84,9 +84,13 @@ another bridge has replaced stops watching. `TALOS_APP_ALERT_NTFY_URL` has no to
 
 The thread screens show one banner per Mac problem, each with what happened and what to do: the connection just dropped
 (under 5 minutes), the Mac is probably asleep or its session has stopped (over 5 minutes), the server turned away the Mac's
-key, or the mod stopped reporting. The Home screen shows the same words for the states that come from the health status (the
-Mac offline over 5 minutes outside the quiet window, a refused key, a quiet mod); "just dropped" is a thread-screen banner
-only, because Home reads the status, not the live presence. On a thread screen the live-presence banner steps aside when the health banner says the same thing, so there is one banner.
+key, or the mod stopped reporting. The states that come from the health status (the
+Mac offline over 5 minutes outside the quiet window, a refused key, a quiet mod) use the health notice's words; "just
+dropped" comes from the live presence alone. On a thread screen the live-presence banner steps aside when the health banner says the same thing, so there is one banner.
+In the Mac app's own window the banners never say "Your Mac is offline", because you are sitting at it. They say what is known:
+"This Mac has no internet connection" only when macOS itself reports no network, "This Mac can't reach your server" when the
+window's own link to the server is down, and "Talos on this Mac lost its connection to your server" when the window is still
+connected and only the agent's link is down. The last two add what follows if the internet is the cause.
 A refused key is `bridge.auth_refused_at` in `GET /api/status`: set when the relay refuses the bridge's hello, shown only
 while the bridge is offline and only if the refusal came after the Mac went away, and cleared by the next good hello. It is deliberately not a `mac_problems` value (that list is a strict enum, so
 a new value would make an older app reject the whole status). Anyone who can reach the relay can send a bad hello, so the

@@ -55,14 +55,22 @@ process.env.TALOS_APP_NO_SPEND_METER = '1'
 // fake relay lists thread-sessions/1, so without this a test would look in the real ~/.claude/projects.
 process.env.CLAUDE_CONFIG_DIR = mkdtempSync(join(tmpdir(), 'talos-test-claude-'))
 
-// Nothing a run makes in $TMPDIR outlives it: these two folders, and every folder made through temp-dirs.ts (tempHome, the
+// Nor this Mac's launchd jobs: the check of whether the scheduler is up to date reads the tick's plist, so on a Mac that runs Talos a
+// snapshot of a test's own scheduler said "Your scheduler is behind" (#2419). An empty folder here means no scheduler under launchd.
+process.env.CHRONOS_LAUNCHAGENTS_DIR = mkdtempSync(join(tmpdir(), 'talos-test-launchagents-'))
+
+// Nothing a run makes in $TMPDIR outlives it: these folders, and every folder made through temp-dirs.ts (tempHome, the
 // apps tests' tmp, ChronosBox) that is still there after the last test file.
 import { afterAll } from 'bun:test'
 import { rmSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { removeTestTempDirs } from './temp-dirs.ts'
 
-const runFolders = [dirname(process.env.TALOS_INBOX_ROOT), process.env.CLAUDE_CONFIG_DIR]
+const runFolders = [
+  dirname(process.env.TALOS_INBOX_ROOT),
+  process.env.CLAUDE_CONFIG_DIR,
+  process.env.CHRONOS_LAUNCHAGENTS_DIR,
+]
 afterAll(() => {
   removeTestTempDirs()
   for (const dir of runFolders) rmSync(dir, { recursive: true, force: true })

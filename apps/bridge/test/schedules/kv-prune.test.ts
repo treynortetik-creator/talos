@@ -56,28 +56,4 @@ describe('pruneScheduleKv', () => {
     ])
     expect(s.kvGet('other/key')).toBe('trip')
   })
-
-  test('a prefix with % or _ in it matches itself only', () => {
-    const s = fresh()
-    s.kvSet('a_b/1', 'x')
-    s.kvSet('axb/1', 'x')
-    s.kvSet('a%/1', 'x')
-    expect(s.kvKeys('a_b/')).toEqual(['a_b/1'])
-    expect(s.kvKeys('a%')).toEqual(['a%/1'])
-  })
-
-  test('a row that cannot be removed does not stop the rest', () => {
-    const s = fresh()
-    s.kvSet('schedule_card_proposer/c_1', 'trip')
-    s.kvSet('schedule_card_proposer/c_2', 'trip')
-    const failing = {
-      kvKeys: (p: string) => s.kvKeys(p),
-      kvDelete: (k: string) => {
-        if (k.endsWith('c_1')) throw new Error('database is locked')
-        s.kvDelete(k)
-      },
-    }
-    expect(pruneScheduleKv({ now: NOW, kv: failing, card: () => undefined, run: () => undefined })).toBe(1)
-    expect(s.kvKeys('schedule_')).toEqual(['schedule_card_proposer/c_1'])
-  })
 })

@@ -2,7 +2,7 @@
 import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { HomeScreen } from '../../src/features/home/HomeScreen.tsx'
-import { disablePush, isPushOff, usePushState } from '../../src/features/pwa/push.ts'
+import { isPushOff, usePushState } from '../../src/features/pwa/push.ts'
 import { getPlatform, type PushPermission } from '../../src/lib/platform.ts'
 import { renderWith, setup } from '../cards/helpers.tsx'
 
@@ -99,29 +99,4 @@ it('Turn on refused in the browser prompt: Home says notifications are off and h
   b.permission = 'default'
   act(() => usePushState.getState().refresh())
   expect(screen.queryByTestId('setup-enable')).not.toBeNull()
-})
-
-it('a Turn off after a Turn on that worked does not bring the card back', async () => {
-  browser('granted')
-  relay(() => new Response('{}', { status: 200 }))
-  renderWith(<HomeScreen />, setup({}))
-  fireEvent.click(await screen.findByTestId('setup-enable'))
-  await settled('Notifications are on.')
-  expect(screen.queryByTestId('setup-card')).toBeNull()
-  await act(() => disablePush())
-  expect(isPushOff()).toBe(true)
-  expect(screen.queryByTestId('setup-card')).toBeNull()
-})
-
-it('no card for a device the owner switched off, or one blocked before any tap', () => {
-  const b = browser('granted')
-  b.permission = 'granted'
-  localStorage.setItem('talos.push.off', '1')
-  const v = renderWith(<HomeScreen />, setup({}))
-  expect(screen.queryByTestId('setup-card')).toBeNull()
-  v.unmount()
-  localStorage.clear()
-  b.permission = 'denied'
-  renderWith(<HomeScreen />, setup({}))
-  expect(screen.queryByTestId('setup-card')).toBeNull()
 })

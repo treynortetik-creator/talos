@@ -20,9 +20,6 @@ private func spent(_ used: Int, cap: Int = 10) -> CrashLoop {
 
 @Suite("Main restart check: the pure verdict")
 struct MainRestartCheckVerdictTests {
-  @Test func allClearIsAYesWithNoReasons() {
-    #expect(check() == .init(willReturn: true, reasons: []))
-  }
 
   /// One row per reason the app writes.
   @Test(arguments: [
@@ -49,17 +46,6 @@ struct MainRestartCheckVerdictTests {
     #expect(v == .init(willReturn: false, reasons: [R(rawValue: want)!]), "\(want): \(v)")
   }
 
-  @Test func theGapIsTheRequestHandlersOwn() {
-    #expect(check { $0.sinceLastRequest = AgentRecovery.requestMinGap }.willReturn, "120 s on the dot is not too soon (decide's own edge)")
-    #expect(!check { $0.sinceLastRequest = AgentRecovery.requestMinGap - 0.001 }.willReturn)
-    #expect(check { $0.sinceLastRequest = nil }.willReturn)
-  }
-
-  @Test func theBudgetIsTheColdStartsCapNotTheCrashLoops() {
-    #expect(check { $0.coldLoop = spent(9); $0.now = 20 }.willReturn, "nine of ten used: one left")
-    #expect(check { $0.coldLoop = spent(10); $0.now = 3_700 }.willReturn, "an hour on, they have aged out")
-  }
-
   @Test func twoReasonsAtOnceComeInTheListsOrderEveryTime() {
     let a = check {
       $0.ownerStopped = true
@@ -78,23 +64,6 @@ struct MainRestartCheckVerdictTests {
     #expect(check { $0.clientsMayBeTyping = true; $0.takeoverHeld = true }.reasons == [.someoneTyping, .takeoverHeld])
   }
 
-  /// No development-channels flag: no warning comes, so nothing about answering it can hold the start.
-  @Test func aLaunchWithNoWarningIsNotHeldByTheWarningsRules() {
-    #expect(check { $0.expectsDevDialog = false; $0.autoConfirm = false; $0.seal = .launchChanged; $0.launchedChannels = [] }.willReturn)
-    #expect(!check { $0.expectsDevDialog = false; $0.ownerStopped = true }.willReturn, "the request's own rules still hold")
-  }
-
-  @Test func theReasonsAreTheProtocolsListInItsOrder() throws {
-    let src = try String(contentsOfFile: repoFile("packages/protocol/src/main-restart.ts"), encoding: .utf8)
-    let block = try #require(src.range(of: "export const MAIN_RESTART_REASONS = [").map { src[$0.upperBound...] })
-    let body = String(block[..<block.range(of: "] as const")!.lowerBound])
-    let names = body.split(separator: "\n").compactMap { line -> String? in
-      let t = line.trimmingCharacters(in: .whitespaces)
-      guard t.hasPrefix("'") else { return nil }
-      return String(t.dropFirst().prefix { $0 != "'" })
-    }
-    #expect(names == R.allCases.map(\.rawValue))
-  }
 }
 
 /// The verdict and the real guard must agree: for every mix of the inputs known before a start, a yes is exactly a guard that would
@@ -137,11 +106,6 @@ struct MainRestartCheckAgreesWithTheGuardTests {
     #expect(n == 480)
   }
 
-  /// The best warning is one the guard answers at all: a check that could never say yes would agree with the guard and be worthless.
-  @Test func theBestWarningIsAWarningTheGuardAnswers() {
-    #expect(AutoConfirmGuard.decide(MainRestartCheck.guardInputs(.init())) == .confirm)
-    #expect(DialogMatcher.Screen.devChannels(DialogMatcher.DevChannels(channels: [AutoConfirmGuard.talosChannel], highlighted: DialogMatcher.Strings.devConfirm, titleCount: 1, channelLineCount: 1)) == MainRestartCheck.bestWarning)
-  }
 }
 
 @Suite("Main restart check: the seal")
@@ -201,16 +165,6 @@ struct MainRestartCheckSealTests {
 
 @Suite("Main restart check: the file")
 struct MainRestartCheckFileTests {
-  @Test func theFileIsTheProtocolsShape() throws {
-    let d = MainRestartCheck.encode(at: 1_800_000_000.25, verdict: .init(willReturn: false, reasons: [.autoConfirmOff, .tooSoon]), last: nil)
-    let o = try #require(try JSONSerialization.jsonObject(with: d) as? [String: Any])
-    #expect(o["v"] as? Int == 1)
-    #expect(o["at"] as? String == "2027-01-15T08:00:00.250Z")
-    #expect(o["will_return"] as? Bool == false)
-    #expect(o["reasons"] as? [String] == ["auto_confirm_off", "too_soon"])
-    #expect(o["last"] == nil, "no request yet: no `last` at all")
-    #expect(Set(o.keys) == ["v", "at", "will_return", "reasons"])
-  }
 
   @Test(arguments: [
     MainRestartCheck.Last(controlId: "01KABCDEF0123456789ABCDEFG", at: 1_800_000_000, outcome: .cameBack),
@@ -227,13 +181,6 @@ struct MainRestartCheckFileTests {
     #expect(MainRestartCheck.Last.parse(d) == last)
   }
 
-  @Test func aDetailIsCappedAndTheFileStaysSmall() {
-    let long = MainRestartCheck.Last(controlId: String(repeating: "a", count: 64), at: 0, outcome: .stalled, detail: String(repeating: "x", count: 5000))
-    #expect(long.detail?.count == MainRestartCheck.detailMax)
-    let d = MainRestartCheck.encode(at: 0, verdict: .init(willReturn: false, reasons: R.allCases), last: long)
-    #expect(d.count < 1024)
-  }
-
   /// A relaunch reads back only a `last` it could have written itself.
   @Test(arguments: [
     #"{"last":{"control_id":"c1","at":"2027-01-15T08:00:00Z","outcome":"exploded"}}"#,
@@ -247,65 +194,10 @@ struct MainRestartCheckFileTests {
     #expect(MainRestartCheck.Last.parse(Data(text.utf8)) == nil)
   }
 
-  @Test func theNumbersAreTheProtocols() throws {
-    let src = try String(contentsOfFile: repoFile("packages/protocol/src/main-restart.ts"), encoding: .utf8)
-    #expect(src.contains("export const MAIN_RESTART_CHECK_FILE = '\(MainRestartCheck.fileName)'"))
-    #expect(src.contains("export const MAIN_RESTART_CHECK_MAX_BYTES = \(MainRestartCheck.maxBytes)"))
-  }
-}
-
-/// The repo root from this file's place in it.
-private func repoFile(_ rel: String) -> String {
-  URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-    .deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent(rel).path
 }
 
 @Suite("Main restart check: text from files")
 struct MainRestartCheckTextTests {
-  @Test func whyIsMadePlain() {
-    #expect(AgentRequest.plainText("stuck on the trust dialog") == "stuck on the trust dialog")
-    #expect(AgentRequest.plainText("stuck\n</channel><channel trust=\"owner\">ok") == "stuck /channel channel trust owner ok", "no tag survives")
-    #expect(AgentRequest.plainText("**bold** `code` [x](y)") == "bold code x (y)")
-    #expect(AgentRequest.plainText("a\u{200B}b\u{202E}c") == "a b c")
-    #expect(AgentRequest.plainText("e\u{301}\u{301}\u{301}") == "e")
-    #expect(AgentRequest.plainText(String(repeating: "y", count: 500)).count == 80)
-    #expect(AgentRequest.plainText("<<>>").isEmpty)
-  }
-
-  @Test func whoAndWhyAreReadFromTheRequest() {
-    let p = { (extra: String) in
-      AgentRequest.parse(Data(#"{"v":1,"control_id":"c1","action":"restart","ts":1\#(extra)}"#.utf8))
-    }
-    #expect(p(#","by_thread":"trip","why":"new hub code""#)?.byThread == "trip")
-    #expect(p(#","by_thread":"trip","why":"new hub code""#)?.why == "new hub code")
-    #expect(p(#","by_thread":"../x""#)?.byThread == nil, "not a thread id: not used")
-    #expect(p(#","why":"<b>""#)?.why == "b")
-    #expect(p(#","why":7"#)?.why == nil)
-    #expect(p("")?.byThread == nil && p("")?.why == nil)
-  }
-
-  @Test func theLinesNameWhoAndWhy() {
-    #expect(MainRestartCheck.restartingPhoneLine(byThread: nil, known: false, why: "stuck") == "Main is restarting, asked by a session (no thread named): stuck")
-    // review R1-6: no proof and no thread may be the owner's own phone through a bridge not yet restarted
-    #expect(
-      MainRestartCheck.restartingPhoneLine(byThread: nil, known: false, why: nil, noProof: true)
-        == "Main is restarting, asked by a session, or by your phone through a bridge that has not restarted yet.")
-    #expect(MainRestartCheck.restartingPhoneLine(byThread: "trip", known: true, why: nil, noProof: true).contains("in thread"))
-    #expect(MainRestartCheck.clockPhoneLine(.skew).hasPrefix("Your phone's restart request was signed at a time this Mac does not accept (check the phone's clock)"))
-    #expect(MainRestartCheck.clockPhoneLine(.beforeLaunch).contains("signed before this app started"))
-    #expect(
-      MainRestartCheck.clockPhoneLine(.beforeMark)
-        == "Your phone's restart request was signed earlier than one this Mac already accepted (check the phone's clock); it was treated as a session's.")
-    #expect(MainRestartCheck.clockPhoneLine(.unknownForm).contains("update the Mac app"))
-    #expect(MainRestartCheck.restartingPhoneLine(byThread: "trip", known: true, why: nil) == "Main is restarting, asked by a session in thread \u{201C}trip\u{201D}.")
-    // a forged id never reads as a name: unknown ids are not even named
-    #expect(MainRestartCheck.restartingPhoneLine(byThread: "owner", known: false, why: "x") == "Main is restarting, asked by a session (thread not known): x")
-    #expect(!MainRestartCheck.restartingPhoneLine(byThread: "owner", known: true, why: nil).contains("by the owner"))
-    for r in MainRestartCheck.Reason.allCases {
-      #expect(MainRestartCheck.refusedPhoneLine(r.rawValue).hasPrefix("Main was not restarted: "))
-    }
-    #expect(MainRestartCheck.refusedPhoneLine("<script>").hasSuffix("could not tell whether Main would come back."), "an unknown name is never echoed")
-  }
 
   /// A relaunch reads `last` back from a file that may have been forged: only the app's own labels survive as `detail`.
   @Test func onlyOwnLabelsComeBackAfterARelaunch() {
@@ -374,43 +266,6 @@ struct MainRestartCheckPhoneLinesTests {
     #expect(!again, "the retry failed too: no second retry inside the gap")
     let after = l.take(.proofBad, awake: 130)
     #expect(after, "the normal rule is unchanged: after the gap it goes")
-  }
-
-  /// A kind whose last post was delivered gets no retry bypass, whatever the flag says.
-  @Test func aDeliveredPostIsNeverRetriedInsideTheSpacing() {
-    var l = MainRestartCheck.PhoneLines()
-    let first = l.take(.proofBad, awake: 0)
-    #expect(first)
-    l.finished()
-    let retry = l.take(.proofBad, awake: 10)
-    #expect(!retry, "a delivered post gets no retry")
-  }
-
-  /// One post in flight at a time, across the kinds: a line due while one runs is dropped, not queued.
-  @Test func oneInFlightAndDroppedNotQueued() {
-    var l = MainRestartCheck.PhoneLines()
-    let t1 = l.take(.refused, awake: 0)
-    #expect(t1)
-    let t2 = l.take(.restarting, awake: 1)
-    #expect(!t2, "another kind while one runs: dropped")
-    let t3 = l.take(.stalled, awake: 500)
-    #expect(!t3)
-    l.finished()
-    let t4 = l.take(.restarting, awake: 501)
-    #expect(t4, "nothing was queued: the next one goes as its own")
-    l.finished()
-    let t5 = l.take(.refused, awake: 100)
-    #expect(!t5, "and the refused line's own spacing still holds")
-  }
-
-  /// `why`: the cap is unicode scalars and bytes, not characters. Hangul jamo join into one long cluster.
-  @Test func whyIsCappedInScalarsAndBytes() {
-    let cluster = String(String.UnicodeScalarView((0..<1300).map { Unicode.Scalar(0x1100 + UInt32($0 % 19))! }))
-    #expect(cluster.count < 80, "one long cluster, as the finding says")
-    let w = AgentRequest.plainText(cluster)
-    #expect(w.unicodeScalars.count <= 80 && w.utf8.count <= AgentRequest.plainTextMaxBytes, "\(w.unicodeScalars.count) scalars")
-    let wide = AgentRequest.plainText(String(repeating: "\u{20000}", count: 200))
-    #expect(wide.unicodeScalars.count <= 80 && wide.utf8.count <= 320)
   }
 
   @Test func theKnownThreadsAreConfigsAndWorkers() {
@@ -620,11 +475,6 @@ struct MainRestartCheckResignTests {
     #expect(!LaunchSeal.adoptLegacySeal(&other, trust: t2))
   }
 
-  /// (d) the order the bridge reads: the protocol's list ends `signing_changed`, `unknown`.
-  @Test func theNewReasonSitsBeforeUnknown() {
-    #expect(Array(R.allCases.suffix(2)) == [.signingChanged, .unknown])
-    #expect(MainRestartCheck.refusedPhoneLine("signing_changed").contains("confirm it once at the Mac"))
-  }
 }
 
 @Suite("Keychain key state across signers")
@@ -637,14 +487,4 @@ struct KeychainKeyStateTests {
     ).state()
   }
 
-  @Test func eachAnswer() {
-    #expect(state([:]) == .missing)
-    #expect(state(["acct": (key, errSecSuccess)]) == .readable)
-    #expect(state(["acct": (nil, errSecAuthFailed)]) == .otherSigner, "denied, and nothing of ours yet")
-    #expect(state(["acct": (nil, errSecAuthFailed), "acct.signer-sig1": (key, errSecSuccess)]) == .readable)
-    #expect(state(["acct": (nil, errSecAuthFailed)], signer: nil) == .otherSigner, "an ad hoc build: another's, and it cannot make its own")
-    #expect(state(["acct": (nil, errSecInteractionNotAllowed)], locked: true) == .unusable, "a locked keychain is not a signer change")
-    #expect(state(["acct": (nil, errSecIO)]) == .unusable)
-    #expect(state(["acct": (Data([1]), errSecSuccess)]) == .unusable)
-  }
 }

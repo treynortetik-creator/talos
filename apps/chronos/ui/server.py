@@ -57,7 +57,6 @@ HISTORY_DIR = CFG["history_dir"]
 TOKEN_FILE = CFG["token_file"]
 LOGS_DIR = CFG["logs_dir"]
 REPORTS_DIR = CFG["reports_dir"]
-PAUSED_DIR = CFG["paused_dir"]
 PAUSE_ALL = CFG["pause_all"]
 BEAT_FILE = CFG["beat_file"]
 STATIC_DIR = os.path.join(HERE, "static")
@@ -602,9 +601,11 @@ def update_schedule(jid, body):
         if not changed:
             return {"changed": False, "job": describe_job(job)}
         new["updated"] = iso(now())
+        old_once = job.get("once")
         job.clear()
         job.update(new)
-        save_jobs(jobs)
+        with C.moving_once(CFG, jid, old_once, job):      # a one-shot moved within its date runs at its new time
+            save_jobs(jobs)
         approve_after_edit(job, was_clean)
         return {"changed": True, "warning": "", "job": describe_job(job)}
 
@@ -740,27 +741,12 @@ def update_model(jid, body):
 def set_paused(jid, paused):
     check_id(jid)
     find_job(load_jobs(), jid)
-    os.makedirs(PAUSED_DIR, exist_ok=True)
-    p = os.path.join(PAUSED_DIR, jid)
-    if paused:
-        open(p, "a").close()
-    else:
-        try:
-            os.remove(p)
-        except FileNotFoundError:
-            pass
+    C.set_job_paused(CFG, jid, paused)
     return {"paused": is_paused(jid)}
 
 
 def set_pause_all(paused):
-    os.makedirs(CFG["home_dir"], exist_ok=True)
-    if paused:
-        C.pause_all_by_owner(CFG)
-    else:
-        try:
-            os.remove(PAUSE_ALL)
-        except FileNotFoundError:
-            pass
+    C.pause_all_by_owner(CFG) if paused else C.resume_all_by_owner(CFG)
     return {"paused_all": os.path.exists(PAUSE_ALL)}
 
 
@@ -842,7 +828,7 @@ def create_job(body):
 
 
 def delete_job(jid):
-    """Delete a job. Its folder is archived under history/deleted/ first."""
+    """Delete a job. Its whole folder is moved to history/deleted/; if that cannot be done the job stays."""
     check_id(jid)
     with JobsLock():
         jobs = load_jobs()

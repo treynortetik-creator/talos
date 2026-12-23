@@ -3,7 +3,7 @@
 // switch. Transports: Web Push now (`web-push`), a no-op sink until VAPID keys are set, APNs in Phase 2 (spec 14).
 
 import https from 'node:https'
-import type { AgentConfigT } from '@talos-app/protocol'
+import type { AgentConfigT, WorkersStatusT } from '@talos-app/protocol'
 import {
   badgeCount,
   buildPushPayload,
@@ -128,6 +128,7 @@ const SYSTEM_TEMPLATES = new Set<PushIntent['template']>([
   'sign_in_unproven',
   'storage_full',
   'messages_waiting',
+  'pairing_waiting',
   'action_failed',
   'settings_changed',
   'sent_always_allowed',
@@ -156,6 +157,7 @@ const HEALTH_PUSH = new Set<PushIntent['template']>([
   'storage_full',
   'disk_low',
   'messages_waiting',
+  'pairing_waiting',
 ])
 
 export const TEST_ALERT_TEXT = 'Test alert from Talos'
@@ -166,6 +168,8 @@ export type PushDeps = {
   log: Logger
   transport: PushTransport
   config: () => AgentConfigT | null
+  /** The bridge's last `workers.status` (what each session waits on), undefined once the Mac is away: for the icon number. */
+  workers?: () => WorkersStatusT | undefined
   /** Optional ntfy topic (ALERT_NTFY_URL). Health templates are mirrored to it. */
   ntfy?: NtfySink | null
   /** Native iPhone push. Null/absent until the APNS_* variables are set; then devices registered by the app get it too. */
@@ -418,13 +422,22 @@ export class CorePush implements PushService {
   }
 
   /**
-   * The number on the app icon: open cards plus unread, leaving out archived threads and threads set to off (owner call
+   * The number on the app icon: open cards, threads that wait on the owner without one, and unread (`badgeCount`; owner call
    * O21). The same function the phone and the web app use between pushes, so the icon never jumps when a push lands.
    */
   private badge(cfg: AgentConfigT): number {
     const now = this.d.clock.now()
+    const workers = this.d.workers?.()
     return badgeCount(
-      { cards: this.d.store.openCards(now), unread: this.d.store.unreadByThread(), threads: cfg.threads },
+      {
+        cards: this.d.store.openCards(now),
+        unread: this.d.store.unreadByThread(),
+        threads: cfg.threads,
+        statuses: Object.fromEntries(this.d.store.allStatuses().map((s) => [s.thread_id, s])),
+        workers,
+        default_thread: cfg.default_thread,
+        mac_online: workers !== undefined, // undefined once the Mac has been away a while (SessionWait.latest)
+      },
       now,
     )
   }

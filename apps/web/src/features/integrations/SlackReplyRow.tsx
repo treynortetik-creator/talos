@@ -8,6 +8,7 @@ import { useHost } from '../../lib/hostWords.ts'
 import { getShell, shellFeatures } from '../../lib/native/shell.ts'
 import { Switch } from '../../ui/index.ts'
 import { NOT_CONNECTED_LINE, useWriteBlock } from '../settings/offline.ts'
+import { useMacAppHas } from '../thread-sessions/store.ts'
 import { connectionRefusal, friendlyPatchError } from '../threads/manage/useThreadPatch.ts'
 
 export const AUTO_REPLY_LABEL = 'Let my agent reply in Slack without asking'
@@ -27,6 +28,7 @@ export function SlackReplyRow({ connectionId }: { connectionId: string }) {
   const reply = useTalos((s) => s.config?.slack_reply)
   const auto = useTalos((s) => s.config?.slack_auto_reply?.[connectionId] === true)
   const host = useHost()
+  const macAppHas = useMacAppHas(SHELL_FEATURE_SLACK_BOT_TOKEN)
   const block = useWriteBlock()
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)
@@ -51,7 +53,7 @@ export function SlackReplyRow({ connectionId }: { connectionId: string }) {
     <div className="flex flex-col gap-2 rounded-card border border-line p-3" data-testid="slack-reply-row">
       <h3 className="text-sm font-medium text-text">Reply as the bot</h3>
       <p className="m-0 text-sm text-text-2">{STATUS_WORDS[status === 'set' && auto ? 'setAuto' : status]}</p>
-      {status === 'set' ? null : <p className="m-0 text-sm text-text-2">{setupWords(host)}</p>}
+      {status === 'set' ? null : <p className="m-0 text-sm text-text-2">{setupWords(host, macAppHas)}</p>}
       <div className="flex min-h-11 items-center justify-between gap-3">
         <label htmlFor={id} className="text-sm font-medium">
           {AUTO_REPLY_LABEL}
@@ -74,14 +76,18 @@ export function SlackReplyRow({ connectionId }: { connectionId: string }) {
   )
 }
 
-/** Only the Mac app's own window can say it (in its user agent); anywhere else a Mac owner is told it is coming. */
-const macAppHasField = () => getShell()?.kind === 'desktop' && shellFeatures().includes(SHELL_FEATURE_SLACK_BOT_TOKEN)
-
-/** A Mac has the field in Mac Permissions & Startup and never a command; any other or unknown computer is told no command (it could be a Mac). */
-function setupWords(host: ReturnType<typeof useHost>) {
-  if (host === 'mac')
-    return macAppHasField()
-      ? 'Set it up in Mac Permissions & Startup on this Mac.'
-      : 'Saving a bot token from this Mac comes with the next app update.'
-  return 'Set it up on the computer your agent runs on.'
+/**
+ * A Mac has the field in Mac Permissions & Startup and never a command; any other or unknown computer is told no command (it could be a Mac). The Mac
+ * app's own window says in its user agent whether it has the field; a phone or a browser hears it from the Mac (useMacAppHas), and until it
+ * has (undefined) the words are true either way.
+ */
+function setupWords(host: ReturnType<typeof useHost>, macAppHas: boolean | undefined) {
+  if (host !== 'mac') return 'Set it up on the computer your agent runs on.'
+  const inMacApp = getShell()?.kind === 'desktop'
+  if (inMacApp && shellFeatures().includes(SHELL_FEATURE_SLACK_BOT_TOKEN))
+    return 'Set it up in Mac Permissions & Startup on this Mac.'
+  if (macAppHas) return 'Set it up in Mac Permissions & Startup on your Mac.'
+  if (inMacApp) return 'Saving a bot token from this Mac comes with the next app update.'
+  if (macAppHas === false) return 'Saving a bot token on your Mac comes with the next app update.'
+  return 'Set it up on your Mac, in Mac Permissions & Startup. If it is not there, update the Mac app.'
 }

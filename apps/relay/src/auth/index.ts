@@ -8,6 +8,7 @@ import {
   verifyRegistrationResponse,
 } from '@simplewebauthn/server'
 import {
+  BRIDGE_HTTP_SKEW_S,
   b64urlDecode,
   DEVICE_PROOF_NONCE_RE,
   DEVICE_PROOF_TTL_MS,
@@ -265,6 +266,7 @@ routes.post('/api/auth/device/verify', rate('auth'), csrf, sessionAny, async (c)
   if (!core.claimCode(code.codeId)) return c.json({ error: 'code_invalid' }, 410)
   let enrolled = false
   try {
+    let provenBy: typeof b.proof
     let expectedId: string
     try {
       expectedId = await deviceIdFromJwk(b.device.pubkey_jwk)
@@ -304,10 +306,17 @@ routes.post('/api/auth/device/verify', rate('auth'), csrf, sessionAny, async (c)
         core.putChallenge('device', challenge, sess.sessionId, existing.id, DEVICE_PROOF_TTL_MS)
         return c.json({ error: 'device_proof_required', challenge }, 409)
       }
+      provenBy = proof
     }
     // "Sign out everywhere" may have run while the awaits above were pending: it ends this session and burns this code, so a
     // pairing it cancelled must not write a device now (nothing awaits between here and the end of the writes).
     if (!core.sessionExists(sess.sessionId)) return c.json({ error: 'code_invalid' }, 410)
+    // The owner may have revoked this device during them: the Mac must not be asked about it. The revoke saw only the passkey
+    // the device had before, so the one it was moving to goes here, by the same rule.
+    if (core.device(b.device.id)?.revoked) {
+      if (credentialId !== null && core.dropUnpairedPasskey(credentialId) > 0) services.bus.revalidateApps()
+      return c.json({ error: 'device_revoked' }, 409)
+    }
     // The passkey this session carries may have been deleted (a declined pairing, a revoke) since the session was minted: a
     // device must not be written under a credential that no longer exists.
     if (credentialId !== null && !core.credential(credentialId)) return c.json({ error: 'unauthorized' }, 401)
@@ -326,8 +335,12 @@ routes.post('/api/auth/device/verify', rate('auth'), csrf, sessionAny, async (c)
     // The key that enrolled here (a new one, or an existing one that just proved itself above) counts as proven for sign-in,
     // so a device enrolled after this change cannot be imitated by a sign-in that leaves the proof out. A device with no
     // passkey (a setup-code shell) never signs in with one, so this only matters to browsers.
-    const endedByProof = core.markLoginProven(b.device.id, sess.sessionId)
-    if (endedByNewPasskey + endedByProof > 0) services.bus.revalidateApps() // live sockets of ended sessions close now
+    let ended = endedByNewPasskey + core.markLoginProven(b.device.id, sess.sessionId)
+    // The Mac may pin a device it already knows without asking, on the proof this session just gave. A session that enrolled
+    // the same device id while the relay did not know it gave none (its id and public key are not secret), so it must not be
+    // let in by this pin: while the device is unpinned, its other sessions end here.
+    if (provenBy && !core.device(b.device.id)?.pinned) ended += core.endOtherDeviceSessions(b.device.id, sess.sessionId)
+    if (ended > 0) services.bus.revalidateApps() // live sockets of ended sessions close now
     enrolled = true
     const now = services.clock.now()
     await services.bus.toBridge(
@@ -339,6 +352,7 @@ routes.post('/api/auth/device/verify', rate('auth'), csrf, sessionAny, async (c)
           code_id: code.codeId,
           // A setup-code session (WP-N0) has no passkey; the frame schema wants a non-empty id, and the bridge never reads it.
           credential_id: credentialId ?? 'setup-code',
+          ...(provenBy ? { proof: provenBy } : {}),
         },
         now,
       ),
@@ -531,9 +545,12 @@ routes.post('/bridge/enroll', ...bridgeBodyGuard, async (c) => {
   const b = parseBody(a.raw, R.bridgeEnroll.req)
   if (!b) return c.json({ error: 'bad_request' }, 400)
   const now = services.clock.now()
-  const expiresAt = Date.parse(b.expires_at)
-  if (!(expiresAt > now) || expiresAt > now + ENROLL_CODE_MAX_TTL_MS + 60_000)
-    return c.json({ error: 'bad_expiry' }, 400)
+  const sentExpiry = Date.parse(b.expires_at)
+  // The Mac sets the expiry from its own clock, so it may be as far ahead as the signature check allows, in whole seconds
+  // as that check compares them. The code itself never outlives ten minutes on the relay's clock.
+  const aheadS = Math.floor((sentExpiry - ENROLL_CODE_MAX_TTL_MS) / 1000) - Math.floor(now / 1000)
+  if (!(sentExpiry > now) || aheadS > BRIDGE_HTTP_SKEW_S) return c.json({ error: 'bad_expiry' }, 400)
+  const expiresAt = Math.min(sentExpiry, now + ENROLL_CODE_MAX_TTL_MS)
   const r = core.addCode({
     codeId: b.code_id,
     hash: b.code_auth_hash,
@@ -616,11 +633,20 @@ export function register(services: RelayServices): void {
   // starts relays inside one process, and a leftover timer fired on the closed database ten minutes later).
   let sweepTimer: unknown
   let swept = false
+  // A throw in a timer ends the whole relay (installFatalHandlers), so each step is guarded on its own and the next run is
+  // always armed. The clean-up only tidies: what ran out is refused by its stored time, whether or not its row is gone.
+  const step = (name: string, run: () => void) => {
+    try {
+      run()
+    } catch (e) {
+      services.log.error({ err: String(e), step: name }, 'sign-in clean-up step failed; it runs again in 10 minutes')
+    }
+  }
   const sweep = () => {
     if (swept) return
-    st.core.purge()
-    st.helloGuard.prune()
-    services.bus.revalidateApps()
+    step('delete expired rows', () => st.core.purge())
+    step('forget old failed hellos', () => st.helloGuard.prune())
+    step('re-check live sockets', () => services.bus.revalidateApps())
     sweepTimer = services.clock.setTimeout(sweep, 10 * 60_000)
   }
   sweepTimer = services.clock.setTimeout(sweep, 10 * 60_000)

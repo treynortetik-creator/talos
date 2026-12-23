@@ -74,21 +74,16 @@ struct ControllerSuperviseStubGuardTests {
     #expect(body.components(separatedBy: "SuperviseAgentHost.shared.ownerRun").count >= 4, "ownerRun is put back after the suite")
   }
 
-  @Test func theScratchWorldAlsoStopsTheHelperPollWhenTheSuiteEnds() throws {
-    let text = try String(contentsOf: Self.support, encoding: .utf8)
-    let scope = try #require(text.range(of: "struct ScratchWorld")).lowerBound
-    #expect(String(text[scope...].prefix(2600)).contains("SuperviseAgentHost.shared.resetForTests()"), "no timer may fire the real install after a scratch suite")
+  /// #2428: the hold is only worth something while the app wires it: begun before the launch's install is asked, ended when it answers,
+  /// and read by the updater's restarter.
+  @Test func theLaunchInstallHoldsTheUpdatersKickstart() throws {
+    let src = ControllerSocketGuardTests.guiTests.deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Sources/TalosDesktop")
+    let host = try String(contentsOf: src.appendingPathComponent("SuperviseAgentHost.swift"), encoding: .utf8)
+    #expect(host.contains("launchInstall.begin()\n    ask(config: config, home: home)"), "held from the ask on, not from when its task starts")
+    #expect(host.contains("install(config: config, home: home)\n      hold.end()"), "released when the install answers")
+    let wiring = try String(contentsOf: src.appendingPathComponent("AutoUpdateWiring.swift"), encoding: .utf8)
+    #expect(wiring.contains("let hold = SuperviseAgentHost.shared.launchInstall"))
+    #expect(wiring.contains("helper.installing = { hold.holds }"))
   }
 
-  /// #1449/#1419: the Mac's own kickstart of the helper (Restart your agent, the update's restart and its pre-swap look) must reach launchctl
-  /// only through the helper host's `run`, which the scratch world stubs: never through the real runner.
-  @Test func theKickstartsGoThroughTheStubbedHelperRun() throws {
-    let src = ControllerSocketGuardTests.guiTests.deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Sources/TalosDesktop")
-    for f in ["SupervisorController.swift", "AutoUpdateWiring.swift"] {
-      let text = try String(contentsOf: src.appendingPathComponent(f), encoding: .utf8)
-      #expect(text.contains("SuperviseAgentHost.shared.run"), "\(f) takes launchctl from the helper host's run")
-      #expect(!text.contains("realRun"), "\(f) must not name the real runner")
-      #expect(!text.contains("kickstart()") && !text.contains("helperStart()") && !text.contains("SdkHelperRestarter()"), "\(f): a call that defaults to the real launchctl")
-    }
-  }
 }

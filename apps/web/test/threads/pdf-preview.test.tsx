@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { cleanup, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, expect, it, vi } from 'vitest'
 import { PdfPreview } from '../../src/features/threads/PdfPreview.tsx'
@@ -50,19 +50,5 @@ it.each(['expanded', 'standalone'])('turns pages with the keyboard in the %s PDF
   await user.keyboard('{PageDown}')
   expect(counter.textContent).toBe('2 / 3')
   await user.keyboard('{PageUp}')
-  expect(counter.textContent).toBe('1 / 3')
-})
-
-it('leaves navigation keys to the composer when it has focus', async () => {
-  render(
-    <>
-      <PdfPreview url="/notes.pdf" name="notes.pdf" />
-      <textarea aria-label="Message" />
-    </>,
-  )
-  const counter = await screen.findByText('1 / 3')
-  const composer = screen.getByRole('textbox')
-  composer.focus()
-  expect(fireEvent.keyDown(composer, { key: 'ArrowRight' })).toBe(true)
   expect(counter.textContent).toBe('1 / 3')
 })

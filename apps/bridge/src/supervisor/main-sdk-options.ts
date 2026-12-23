@@ -15,6 +15,7 @@ import type { buildMainEnv } from './launch-env.ts'
 import type { MainDeps } from './main-deps.ts'
 import { mainMcpScope } from './main-mcp-scope.ts'
 import { bypassRuledOut, mainMode } from './main-mode.ts'
+import { SESSION_STATE_ENV } from './main-report-wait.ts'
 import { stripSessionFlags } from './restart-rules.ts'
 import {
   lastFlagValue,
@@ -130,7 +131,7 @@ export function mainSdkOptions(
     TALOS_APP_BRIDGE_OWNER: String(process.pid),
     TALOS_APP_MAIN_BYPASS_ALLOWED: options.allowDangerouslySkipPermissions ? '1' : '0',
   }
-  options.env = { ...options.env, ...bridgeRuntime }
+  options.env = { ...options.env, ...bridgeRuntime, ...SESSION_STATE_ENV }
   const mcpFile = options.extraArgs?.['mcp-config']
   // Nyx's own file (the extra lock off) only adds a server: Main still gets its in-process talos-app below, and the file rides on
   if (mcpFile && basename(mcpFile) !== NYX_MAIN_FILE) {

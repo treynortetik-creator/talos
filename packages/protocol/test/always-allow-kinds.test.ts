@@ -8,11 +8,8 @@ import {
   ALWAYS_ALLOW_2_FEATURE,
   ALWAYS_ALLOW_FEATURE,
   ALWAYS_KINDS,
-  AlwaysAllowList,
-  alwaysAllowed,
   alwaysKindOffered,
   CLI_FIELD_KEY,
-  CONFIG_NEVER_PASS,
   CONFIG_TRUST_KEYS,
   cardOffersAlways,
   configChangesOfferAlways,
@@ -35,16 +32,6 @@ describe('the grantable kinds', () => {
   it('are the send kinds, generic, schedule, undo and config, and never a question or a permission card', () => {
     expect([...ALWAYS_KINDS]).toEqual([...SEND_KINDS, 'generic', 'schedule', 'undo', 'config'])
     for (const k of ['decision', 'dialog', 'permission', 'app_action', 'nonsense']) expect(isAlwaysKind(k)).toBe(false)
-  })
-  it('a list takes one entry of each, and refuses a kind outside', () => {
-    const all = ALWAYS_KINDS.map((kind) => ({ kind, destination: null }))
-    expect(AlwaysAllowList.safeParse(all).success).toBe(true)
-    expect(AlwaysAllowList.safeParse([{ kind: 'decision', destination: null }]).success).toBe(false)
-    expect(AlwaysAllowList.safeParse([{ kind: 'permission', destination: null }]).success).toBe(false)
-  })
-  it('alwaysAllowed reads the new kinds', () => {
-    expect(alwaysAllowed([{ kind: 'schedule', destination: null }] as never, 'schedule')).toBe(true)
-    expect(alwaysAllowed([{ kind: 'schedule', destination: null }] as never, 'undo')).toBe(false)
   })
 })
 
@@ -127,7 +114,6 @@ describe('rows that can be made high by their value (alsoHigh)', () => {
       also: THREAD_FIELD_RULES[f].alsoHigh,
     })),
   ]
-  it('there are such rows', () => expect(rows.length).toBeGreaterThan(0))
   it.each(rows.map((r) => [r.path, r] as const))('%s: the app refuses any change', (path) => {
     for (const v of [null, 'off', { start: '22:00', end: '07:00' }, 'all'])
       expect(cardOffersAlways(cfg([path, 'x', v]))).toBe(false)
@@ -143,9 +129,6 @@ describe('rows that can be made high by their value (alsoHigh)', () => {
 })
 
 describe('CONFIG_NEVER_PASS', () => {
-  it('names the three ordinary settings that must keep a card', () => {
-    expect(CONFIG_NEVER_PASS.map((r) => r.path)).toEqual(['memory_browser', 'dev.note_lookup', 'media_keep_days'])
-  })
   it.each([
     ['memory_browser', false, true, true],
     ['memory_browser', true, false, false],

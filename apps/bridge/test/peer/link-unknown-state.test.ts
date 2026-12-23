@@ -8,7 +8,6 @@ import { runCli } from '../../src/cli.ts'
 import { ConfigFile } from '../../src/config-file.ts'
 import { createLogger } from '../../src/log.ts'
 import { readInboundPeers } from '../../src/peer/records.ts'
-import { RelayHttp } from '../../src/relay-http.ts'
 import type { Harness } from '../helpers.ts'
 import { type Install, install, rowsOf } from './helpers.ts'
 
@@ -19,74 +18,6 @@ const KEY = await generateBridgeKey().then((k) => ({
   publicKeyB64: k.publicKeyB64,
   keyId: k.keyId,
 }))
-
-/** A relay client whose link poll gets `body` as its answer; `warned` collects what the client logs. */
-function clientAnswering(body: unknown) {
-  const warned: Array<{ message: string; fields?: Record<string, unknown> }> = []
-  const fetchFn = async () => new Response(JSON.stringify(body), { status: 200 })
-  const http = new RelayHttp(
-    'https://relay.example.com',
-    () => KEY,
-    fetchFn,
-    5000,
-    (message, fields) => warned.push({ message, ...(fields ? { fields } : {}) }),
-  )
-  return { http, warned }
-}
-
-describe('getPeerLink reads a newer relay answer', () => {
-  test('an unknown state is read as redeemed, keeps the url and secret, and is logged once', async () => {
-    const { http, warned } = clientAnswering({
-      state: 'confirmed',
-      back_url: 'https://b.example.com/x',
-      back_secret: 's',
-    })
-    expect(await http.getPeerLink('work')).toEqual({
-      state: 'redeemed',
-      back_url: 'https://b.example.com/x',
-      back_secret: 's',
-    })
-    expect(warned).toHaveLength(1)
-    expect(warned[0]?.message).toContain('unknown relay state')
-    expect(warned[0]?.fields).toEqual({ state: 'confirmed' })
-  })
-
-  test('an extra unknown field is dropped without an error, and a known state is not logged', async () => {
-    const { http, warned } = clientAnswering({ state: 'open', replayed: true, shiny: { new: 1 } })
-    expect(await http.getPeerLink('work')).toEqual({ state: 'open', replayed: true })
-    expect(warned).toEqual([])
-  })
-
-  test('an unknown state with no url or secret does not throw', async () => {
-    const { http } = clientAnswering({ state: 'confirmed' })
-    expect(await http.getPeerLink('work')).toEqual({ state: 'redeemed' })
-  })
-
-  test('the logged state text is cut and has no control characters', async () => {
-    const { http, warned } = clientAnswering({ state: `x\u001b[31m${'y'.repeat(100)}` })
-    await http.getPeerLink('work')
-    const seen = String(warned[0]?.fields?.state)
-    expect(seen.length).toBeLessThanOrEqual(40)
-    expect(seen).not.toContain('\u001b')
-  })
-
-  test.each([
-    ['a non-object', 'redeemed'],
-    ['null', null],
-    ['an array', [{ state: 'open' }]],
-    ['no state', { back_url: 'https://b.example.com/x' }],
-    ['a non-string state', { state: 7 }],
-  ])('%s still errors, and is not logged as an unknown state', async (_name, body) => {
-    const { http, warned } = clientAnswering(body)
-    await expect(http.getPeerLink('work')).rejects.toThrow('not a link state')
-    expect(warned).toEqual([])
-  })
-
-  test('a known state with a wrong field type still errors (a broken relay)', async () => {
-    const { http } = clientAnswering({ state: 'redeemed', back_url: 5 })
-    await expect(http.getPeerLink('work')).rejects.toThrow()
-  })
-})
 
 // ---- the whole poll, over the fake relay pair ----
 

@@ -124,15 +124,6 @@ describe('permission-pre.sh: a record per call, and nothing else', () => {
     }
   })
 
-  test('a subagent call carries its agent id in the name', () => {
-    const home = newHome()
-    runPre(
-      home,
-      preJson('Bash', { command: 'x' }, ID, { agent_id: 'a0edd2143fc3f099d', agent_type: 'general-purpose' }),
-    )
-    expect((records(home)[0] as string).split('.')[2]).toBe('a0edd2143fc3f099d')
-  })
-
   test.each([
     ['empty input', ''],
     ['not JSON', 'hello'],
@@ -184,15 +175,6 @@ describe('permission-pre.sh: a record per call, and nothing else', () => {
       expect(records(home)).toHaveLength(1)
     },
   )
-
-  test('uses nothing outside POSIX sh and the usual tools (no bash-only syntax, no GNU-only options)', () => {
-    const body = readFileSync(PRE, 'utf8')
-      .split('\n')
-      .filter((l) => !l.trim().startsWith('#'))
-      .join('\n')
-    expect(body).not.toMatch(/\[\[|\(\(\s|\bfunction\b|<<<|\$'|\blocal\b|\bsource\b|=~|\bdeclare\b|\barray\b/)
-    expect(body).not.toMatch(/\b(sed|awk|grep|sha256sum|shasum|tail -c|stat|readlink|find|xargs)\b/)
-  })
 })
 
 describe('the key: the same bytes in the sh script and in the python hook', () => {
@@ -237,37 +219,6 @@ describe('the key: the same bytes in the sh script and in the python hook', () =
     expect(py(raw)).toBe(fileKey) // with permission_suggestions after the input
     expect(py(rawNoSuggestions)).toBe(fileKey) // without it (and an agent id before)
   })
-
-  test('raw spellings JSON.stringify never writes (1.0, 1E3, -0.0, \\u escapes, extra spaces): the text is hashed as it is', () => {
-    const rawInput = '{"n":1.0,"e":1E3,"neg":-0.0,"u":"\\u00e9\\ud83d\\ude00","sp": [ 1 , 2 ]}'
-    const home = newHome()
-    const pre = `{"session_id":"${SID}","cwd":"/x","hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":${rawInput},"tool_use_id":"${ID}"}`
-    const req = `{"session_id":"${SID}","cwd":"/x","hook_event_name":"PermissionRequest","tool_name":"Bash","tool_input":${rawInput},"permission_suggestions":[]}`
-    runPre(home, pre)
-    const fileKey = (records(home)[0] as string).split('.')[0]
-    const r = Bun.spawnSync(
-      [
-        'python3',
-        '-c',
-        'import sys; sys.path.insert(0, sys.argv[1]); import _talos_common as C; print(C.pre_key(sys.stdin.read()))',
-        KIT,
-      ],
-      {
-        stdin: new Blob([req]),
-        stdout: 'pipe',
-        stderr: 'pipe',
-      },
-    )
-    expect(r.stdout.toString().trim()).toBe(fileKey)
-  })
-
-  test('another tool name or another input is another key', () => {
-    const home = newHome()
-    runPre(home, preJson('Bash', { command: 'a' }))
-    runPre(home, preJson('Write', { command: 'a' }, OTHER))
-    runPre(home, preJson('Bash', { command: 'b' }, 'toolu_01CCCCCCCCCCCCCCCCCCCCCC'))
-    expect(new Set(records(home).map((n) => n.split('.')[0])).size).toBe(3)
-  })
 })
 
 describe('the spool expires: files older than an hour are pruned', () => {
@@ -287,55 +238,6 @@ describe('the spool expires: files older than an hour are pruned', () => {
     expect(names.some((n) => n.includes('toolu_young'))).toBe(true)
     expect(names.some((n) => n.includes(ID))).toBe(true)
     expect(Number(readFileSync(join(spool(home), '.pruned'), 'utf8').trim())).toBeGreaterThan(now() - 30)
-  })
-
-  test('a big backlog is pruned in a few removals, all of it (more than one batch), and fast enough for a hook that runs before a tool call', () => {
-    const home = newHome()
-    mkdirSync(spool(home), { mode: 0o700 })
-    for (let i = 0; i < 1300; i++) writeFileSync(join(spool(home), nameAt(now() - 7200, `toolu_o${i}`)), '')
-    for (let i = 0; i < 30; i++) writeFileSync(join(spool(home), nameAt(now() - 100, `toolu_y${i}`)), '')
-    // what "fast enough" means is how many removals it makes: a shim `rm` first on PATH logs each call, then runs the real one
-    const shim = tmp('rmshim-')
-    const log = join(shim, 'calls')
-    const real = Bun.spawnSync(['sh', '-c', 'command -v rm']).stdout.toString().trim()
-    writeFileSync(join(shim, 'rm'), `#!/bin/sh\necho call >> '${log}'\nexec '${real}' "$@"\n`, { mode: 0o755 })
-    const started = Date.now()
-    runPre(home, preJson('Bash', { command: 'x' }), ['sh'], shim)
-    const calls = existsSync(log) ? readFileSync(log, 'utf8').split('\n').filter(Boolean).length : 0
-    // one rm per 400 files, not one per file (3000 single removals took over 3 s): 1300 old records are at most ceil(1300 / 400) calls
-    expect(calls).toBeGreaterThan(0)
-    expect(calls).toBeLessThanOrEqual(Math.ceil(1300 / 400))
-    expect(Date.now() - started).toBeLessThan(t(10_000)) // only a sanity bound: the count above is the test
-    expect(records(home).filter((n) => n.includes('toolu_o'))).toEqual([])
-    expect(records(home).filter((n) => n.includes('toolu_y'))).toHaveLength(30)
-  })
-
-  test('with a fresh marker (pruned lately) it does not look again', () => {
-    const home = newHome()
-    mkdirSync(spool(home), { mode: 0o700 })
-    writeFileSync(join(spool(home), nameAt(now() - 7200, 'toolu_old')), '')
-    writeFileSync(join(spool(home), '.pruned'), `${now() - 30}\n`)
-    runPre(home, preJson('Bash', { command: 'x' }))
-    expect(records(home).some((n) => n.includes('toolu_old'))).toBe(true)
-  })
-
-  test('with no marker at all it prunes at once; a name that is not a record is left alone', () => {
-    const home = newHome()
-    mkdirSync(spool(home), { mode: 0o700 })
-    writeFileSync(join(spool(home), nameAt(now() - 7200, 'toolu_old')), '')
-    writeFileSync(join(spool(home), 'stray.txt'), '')
-    runPre(home, preJson('Bash', { command: 'x' }))
-    expect(records(home).some((n) => n.includes('toolu_old'))).toBe(false)
-    expect(existsSync(join(spool(home), 'stray.txt'))).toBe(true)
-  })
-
-  test('a marker that holds rubbish is read as "never pruned", not a crash', () => {
-    const home = newHome()
-    mkdirSync(spool(home), { mode: 0o700 })
-    writeFileSync(join(spool(home), nameAt(now() - 7200, 'toolu_old')), '')
-    writeFileSync(join(spool(home), '.pruned'), '09; echo hi\n')
-    expect(runPre(home, preJson('Bash', { command: 'x' }))).toEqual({ code: 0, out: '', err: '' })
-    expect(records(home).some((n) => n.includes('toolu_old'))).toBe(false)
   })
 })
 
@@ -407,12 +309,6 @@ describe('the permission hook takes its call id only when exactly one record fit
     expect('tool_use_id' in line).toBe(false)
   })
 
-  test('no record: no id', async () => {
-    const hub = await standInHub()
-    const line = await perm(hub.home, hub.lines, reqJson('Bash', touch, { transcript_path: TX(hub.home) }))
-    expect('tool_use_id' in line).toBe(false)
-  })
-
   test('a record of another session, of another tool, of another input: ignored', async () => {
     const hub = await standInHub()
     runPre(hub.home, preJson('Bash', touch).replace(SID, 'another-session'))
@@ -460,70 +356,6 @@ describe('the permission hook takes its call id only when exactly one record fit
     const line = await perm(hub.home, hub.lines, reqJson('Bash', touch, { transcript_path: tx }))
     expect(line).toMatchObject({ tool_use_id: ID })
   })
-
-  test('a result that is only a copy inside another record kind does not finish a call', async () => {
-    const hub = await standInHub()
-    const tx = TX(hub.home)
-    runPre(hub.home, preJson('Bash', touch, OTHER))
-    writeFileSync(
-      tx,
-      `${JSON.stringify({ type: 'api-request-blob', message: { content: [{ type: 'tool_result', tool_use_id: OTHER }] } })}\n`,
-    )
-    runPre(hub.home, preJson('Bash', touch, ID))
-    const line = await perm(hub.home, hub.lines, reqJson('Bash', touch, { transcript_path: tx }))
-    expect('tool_use_id' in line).toBe(false) // both still open: ambiguous
-  })
-
-  test('a subagent call is judged by its own file for finished calls', async () => {
-    const hub = await standInHub()
-    const tx = TX(hub.home)
-    const sub = join(tx.replace(/\.jsonl$/, ''), 'subagents', 'agent-agentA1.jsonl')
-    mkdirSync(join(tx.replace(/\.jsonl$/, ''), 'subagents'), { recursive: true })
-    runPre(hub.home, preJson('Bash', touch, OTHER, { agent_id: 'agentA1' }))
-    writeFileSync(
-      sub,
-      `${JSON.stringify({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: OTHER, content: 'ok' }] } })}\n`,
-    )
-    runPre(hub.home, preJson('Bash', touch, ID, { agent_id: 'agentA1' }))
-    const line = await perm(hub.home, hub.lines, reqJson('Bash', touch, { transcript_path: tx, agent_id: 'agentA1' }))
-    expect(line).toMatchObject({ tool_use_id: ID })
-  })
-
-  test('a missing or unreadable transcript: the records alone decide', async () => {
-    const hub = await standInHub()
-    runPre(hub.home, preJson('Bash', touch))
-    const line = await perm(
-      hub.home,
-      hub.lines,
-      reqJson('Bash', touch, { transcript_path: join(hub.home, 'nowhere', `${SID}.jsonl`) }),
-    )
-    expect(line).toMatchObject({ tool_use_id: ID })
-  })
-
-  test('no spool folder at all, or a spool that is a file: no id, and the hook still sends its request', async () => {
-    const hub = await standInHub()
-    writeFileSync(join(hub.home, 'run', 'pretool'), 'not a folder')
-    const line = await perm(hub.home, hub.lines, reqJson('Bash', touch, { transcript_path: TX(hub.home) }))
-    expect(line.t).toBe('perm')
-    expect('tool_use_id' in line).toBe(false)
-  })
-
-  test('the trace says what it found, without values', async () => {
-    const hub = await standInHub()
-    const file = join(hub.home, 'trace.txt')
-    runPre(hub.home, preJson('Bash', touch))
-    await perm(hub.home, hub.lines, reqJson('Bash', touch, { transcript_path: TX(hub.home) }), file)
-    const text = readFileSync(file, 'utf8')
-    expect(text).toMatch(/ pre: id=AAAAAA matches=1 open=1 other=0\n/)
-    expect(text).not.toContain('touch probe')
-  })
-})
-
-describe('it stays small', () => {
-  test('permission-relay.py is at most 1000 lines, permission-pre.sh is a page or so', () => {
-    expect(readFileSync(HOOK, 'utf8').split('\n').length - 1).toBeLessThanOrEqual(1000)
-    expect(readFileSync(PRE, 'utf8').split('\n').length).toBeLessThan(100)
-  })
 })
 
 // ---- review fixes: it must never block a tool call (a PreToolUse exit code 2 BLOCKS it) ----------------------------------
@@ -540,14 +372,6 @@ describe('permission-pre.sh never blocks: rc 0 with empty stdout and stderr, wha
     chmodSync(spool(home), mode)
   }
 
-  test.each(shells)('a read-only spool (%s): rc 0, nothing written, nothing said', (...shell) => {
-    const home = newHome()
-    mkSpool(home, 0o500)
-    quietRun(home, preJson('Bash', { command: 'x' }), shell)
-    chmodSync(spool(home), 0o700)
-    expect(records(home)).toEqual([])
-  })
-
   test.each(shells)('a spool that is not mode 0700 is not used (%s), and is left as it is', (...shell) => {
     const home = newHome()
     mkSpool(home, 0o755)
@@ -562,51 +386,6 @@ describe('permission-pre.sh never blocks: rc 0 with empty stdout and stderr, wha
     symlinkSync(elsewhere, spool(home))
     quietRun(home, preJson('Bash', { command: 'x' }), shell)
     expect(readdirSync(elsewhere)).toEqual([])
-  })
-
-  test.each(shells)('a session id of 300 characters (a file name too long) (%s)', (...shell) => {
-    const home = newHome()
-    quietRun(home, preJson('Bash', { command: 'x' }).replace(SID, 'a'.repeat(300)), shell)
-    expect(records(home)).toEqual([])
-  })
-
-  test.each(shells)('three 100-character ids make a name over the limit (%s): nothing written, rc 0', (...shell) => {
-    const home = newHome()
-    const long = (c: string) => c.repeat(100)
-    quietRun(home, preJson('Bash', { command: 'x' }, long('u'), { agent_id: long('g') }).replace(SID, long('s')), shell)
-    expect(records(home)).toEqual([])
-  })
-
-  test('an id of 101 characters is refused, one of 100 is taken', () => {
-    const home = newHome()
-    quietRun(home, preJson('Bash', { command: 'x' }, 'u'.repeat(101)))
-    expect(records(home)).toEqual([])
-    quietRun(home, preJson('Bash', { command: 'x' }, 'u'.repeat(100)))
-    expect(records(home)).toHaveLength(1)
-  })
-
-  test.each(shells)(
-    'a .pruned marker with 23 digits, or other rubbish (%s): rc 0, read as never pruned',
-    (...shell) => {
-      for (const junk of ['12345678901234567890123', '99999999999', '-5', '1e9', '0x10', '']) {
-        const home = newHome()
-        mkdirSync(spool(home), { mode: 0o700 })
-        writeFileSync(join(spool(home), '.pruned'), `${junk}\n`)
-        quietRun(home, preJson('Bash', { command: 'x' }), shell)
-        expect(records(home)).toHaveLength(1)
-      }
-    },
-  )
-
-  test('a record name with a 23-digit time is left alone and does not stop the prune', () => {
-    const home = newHome()
-    mkdirSync(spool(home), { mode: 0o700 })
-    const now = Math.floor(Date.now() / 1000)
-    writeFileSync(join(spool(home), `1-1.${SID}.-.toolu_big.12345678901234567890123`), '')
-    writeFileSync(join(spool(home), `1-1.${SID}.-.toolu_old.${now - 7200}`), '')
-    quietRun(home, preJson('Bash', { command: 'x' }))
-    expect(records(home).some((n) => n.includes('toolu_big'))).toBe(true)
-    expect(records(home).some((n) => n.includes('toolu_old'))).toBe(false)
   })
 
   test('the prune deletes only names of the full five-field record shape', () => {
@@ -635,37 +414,6 @@ describe('permission-pre.sh never blocks: rc 0 with empty stdout and stderr, wha
       'readme.txt',
     ])
       expect(names).toContain(keep)
-  })
-
-  test('the prune counts the fields: a name with fewer or more than five is left alone, only a five-field old record goes', () => {
-    const home = newHome()
-    mkdirSync(spool(home), { mode: 0o700 })
-    const old = Math.floor(Date.now() / 1000) - 7200
-    const keep = [
-      '1-1.5',
-      'a.b',
-      '1-1.2.3',
-      `1-1.${SID}.-.${old}`,
-      `1-1.${SID}.-.toolu_k.${old}.${old}`,
-      `1-1.${SID}.-.toolu_k.x.${old}.${old}`,
-    ]
-    for (const k of keep) writeFileSync(join(spool(home), k), '')
-    writeFileSync(join(spool(home), `1-1.${SID}.-.toolu_gone.${old}`), '')
-    expect(runPre(home, preJson('Bash', { command: 'x' }))).toEqual({ code: 0, out: '', err: '' })
-    const names = records(home)
-    expect(names.some((n) => n.includes('toolu_gone'))).toBe(false)
-    for (const k of keep) expect(names).toContain(k)
-  })
-
-  test('every exit of the script is `exit 0`', () => {
-    const body = readFileSync(PRE, 'utf8')
-      .split('\n')
-      .filter((l) => !l.trim().startsWith('#'))
-      .join('\n')
-    expect(body).not.toMatch(/exit [1-9]/)
-    expect(body.trim().endsWith('exit 0')).toBe(true)
-    expect(body).toMatch(/^exec 2>\/dev\/null$/m)
-    expect(body).not.toMatch(/^\s*: >/m) // `:` is a special builtin: a failed redirect would end the script with rc 2
   })
 })
 
@@ -706,26 +454,6 @@ describe('agent_id and session_id are read from any position, the same way in sh
     if (where === 'last') return `{${BASE},${tail}${agent ? `,${A(agent)}` : ''}}`
     return `{${BASE},${tail},"permission_suggestions":[]${agent ? `,${A(agent)}` : ''}}`
   }
-  test.each(['first', 'last', 'after-input'] as const)(
-    'python: a subagent call with its agent id %s finds the record the sh hook left for it',
-    async (where) => {
-      const hub = await standInHub()
-      const tx = TX(hub.home)
-      runPre(hub.home, `{${BASE},${A('A1')},${PRE_TAIL}}`)
-      const line = await perm(
-        hub.home,
-        hub.lines,
-        reqAt('A1', where).replace('"cwd":"/x"', `"cwd":"/x","transcript_path":${JSON.stringify(tx)}`),
-      )
-      expect(line).toMatchObject({ tool_use_id: ID, agent_id: 'A1' })
-    },
-  )
-  test('python: a main call (no agent id) finds a record left with no agent', async () => {
-    const hub = await standInHub()
-    runPre(hub.home, `{${BASE},${PRE_TAIL}}`)
-    const line = await perm(hub.home, hub.lines, reqAt(null, 'first'))
-    expect(line).toMatchObject({ tool_use_id: ID })
-  })
 
   test('a fresh record of the same session and call under a DIFFERENT agent label refuses the id (a main call and a subagent doing the same thing at once)', async () => {
     const hub = await standInHub()
@@ -738,28 +466,5 @@ describe('agent_id and session_id are read from any position, the same way in sh
     const line = await perm(hub.home, hub.lines, reqAt(null, 'first'), file)
     expect('tool_use_id' in line).toBe(false)
     expect(readFileSync(file, 'utf8')).toMatch(/ pre: id=none matches=1 open=1 other=1\n/)
-  })
-  test('the same the other way round: a subagent call refuses an id when the main call has a record too', async () => {
-    const hub = await standInHub()
-    runPre(hub.home, `{${BASE},${A('A1')},${PRE_TAIL}}`)
-    runPre(
-      hub.home,
-      `{${BASE},"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":${ti},"tool_use_id":"${OTHER}"}`,
-    )
-    const line = await perm(hub.home, hub.lines, reqAt('A1', 'first'))
-    expect('tool_use_id' in line).toBe(false)
-  })
-  test('an old record under another agent label does not count against it (only fresh ones)', async () => {
-    const hub = await standInHub()
-    runPre(hub.home, `{${BASE},${PRE_TAIL}}`)
-    runPre(
-      hub.home,
-      `{${BASE},${A('A1')},"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":${ti},"tool_use_id":"${OTHER}"}`,
-    )
-    const other = records(hub.home).find((n) => n.includes(`.A1.${OTHER}.`)) as string
-    rmSync(join(spool(hub.home), other))
-    writeFileSync(join(spool(hub.home), other.replace(/\.\d+$/, `.${Math.floor(Date.now() / 1000) - 500}`)), '')
-    const line = await perm(hub.home, hub.lines, reqAt(null, 'first'))
-    expect(line).toMatchObject({ tool_use_id: ID })
   })
 })

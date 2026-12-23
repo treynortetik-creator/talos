@@ -72,6 +72,28 @@ describe('delivery frames', () => {
       expect(rows().find((m) => m.id === msgId)?.receipt).toBe('not_delivered')
     })
 
+    it('its thread was deleted meanwhile: the note is in the default thread and holds the words, even with the rows gone', async () => {
+      const { frameId } = await ackedMessage()
+      const { threads } = rig.client.store.getState()
+      const home = {
+        ...(threads.find((t) => t.id === 'general') as (typeof threads)[number]),
+        id: 'home',
+        name: 'Home',
+      }
+      rig.client.store.setState((s) => ({
+        threads: [home],
+        config: s.config && { ...s.config, default_thread: 'home' },
+        messages: {}, // what a device that forgets a deleted thread has left
+      }))
+      const error = mkFrame('error', { ref: frameId, code: 'bad_frame', message: 'unknown thread general' })
+      rig.relay.sendToApps(error)
+      const told = () => rig.client.store.getState().messages.home ?? []
+      await waitFor(() => told().length === 1, 2000, 'note')
+      expect(told()[0]?.id).toBe(refusedMessageNoteId(String(error.id)))
+      expect(told()[0]?.text).toMatch(/did not take a message.*Draft the release notes$/s)
+      expect(systemRows()).toHaveLength(0)
+    })
+
     it('from a relay that also stores the refusal: still one note, whichever of the two arrives first', async () => {
       const { frameId, msgId } = await ackedMessage()
       const error = mkFrame('error', { ref: frameId, code: 'stale', message: 'Your phone clock is off.' })
@@ -95,6 +117,18 @@ describe('delivery frames', () => {
       await waitFor(() => rows().find((m) => m.id === msgId)?.receipt === 'not_delivered', 2000, 'row marked')
       await new Promise((r) => setTimeout(r, 30))
       expect(systemRows()).toHaveLength(1)
+    })
+
+    it('one that only waits for this device to be paired is marked waiting, not lost; a real refusal later still counts', async () => {
+      const { frameId, msgId } = await ackedMessage()
+      const receipt = () => rows().find((m) => m.id === msgId)?.receipt
+      const words = 'Pair this phone with your new Mac.'
+      rig.relay.sendToApps(mkFrame('error', { ref: frameId, code: 'device_not_pinned', message: words, waiting: true }))
+      await waitFor(() => receipt() === 'waiting', 2000, 'row waits')
+      expect(systemRows().map((m) => m.text)).toEqual([words])
+      expect(rig.client.store.getState().devicePinned).toBe(false)
+      rig.relay.sendToApps(mkFrame('error', { ref: frameId, code: 'sig_invalid', message: 'signature check failed' }))
+      await waitFor(() => receipt() === 'not_delivered', 2000, 'row refused')
     })
 
     it('an error for a frame this device never sent as a message changes no row', async () => {

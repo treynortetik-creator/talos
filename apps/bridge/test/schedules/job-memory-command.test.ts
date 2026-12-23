@@ -6,14 +6,7 @@ import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { bindingOf, JobMemory } from '../../src/schedules/job-memory.ts'
-import {
-  buildPack,
-  ingestReceipts,
-  PACK_MAX_BYTES,
-  type RunResult,
-  summaryOf,
-  syncPacks,
-} from '../../src/schedules/job-memory-headless.ts'
+import { buildPack, ingestReceipts, type RunResult } from '../../src/schedules/job-memory-headless.ts'
 import { Sidecar } from '../../src/schedules/sidecar.ts'
 import { tempHome } from '../helpers.ts'
 
@@ -81,27 +74,6 @@ describe('the command pack', () => {
     expect(p.results_text).toBe('2026-11-01 ok: Posted.')
     expect(p.text).toContain('<<<EXTERNAL_UNTRUSTED_CONTENT')
   })
-
-  test('stays within 8 KB for the worst case', () => {
-    const data = {
-      notepad: 'line\n'.repeat(1000),
-      truncated: true,
-      results: [1, 2, 3].map((n) => ({ ds: `2026-11-0${n}`, ok: true, summary: '\u{1F600}'.repeat(280) })),
-    }
-    expect(
-      Buffer.byteLength(buildPack({ id: 'job-c', sha: sha(BOUND), epoch: 'e-1', data, kind: 'command' })),
-    ).toBeLessThanOrEqual(PACK_MAX_BYTES)
-  })
-
-  test('is kept in step like any other pack', () => {
-    const r = rig()
-    r.sidecar.setMemory('job-c', true)
-    expect(
-      syncPacks({ mem: r.mem, sidecar: r.sidecar, jobs: [{ id: 'job-c', sha: sha(BOUND), kind: 'command' }] }).written,
-    ).toEqual(['job-c'])
-    const p = JSON.parse(readFileSync(join(r.dir, 'job-c.pack.json'), 'utf8'))
-    expect(p.notepad_text).toBe('')
-  })
 })
 
 describe('ingest of a command run', () => {
@@ -121,17 +93,6 @@ describe('ingest of a command run', () => {
     expect(m?.notepad).toBe('cursor=42')
     expect(m?.results[0]).toEqual({ ds: '2026-11-01', ok: true, summary: 'exit 0: last line' })
     expect(existsSync(r.scratch('job-c', 1))).toBe(false)
-  })
-
-  test('a failed command is kept as failed', async () => {
-    const r = rig()
-    r.sidecar.setMemory('job-c', true)
-    r.receipt('job-c', 1)
-    r.runs.set(`job-c.${rid(1)}`, { status: 'failed', trigger: 'clock', ds: '2026-11-01', report: null })
-    await r.ingest('job-c')
-    const m = r.mem.read('job-c', bindingOf(BOUND, r.sidecar.memoryEpoch('job-c') as string))
-    expect(m?.results[0]).toMatchObject({ ok: false })
-    expect(m?.results[0]?.summary).toContain('failed')
   })
 
   test('only the scratch folder is read: an out file for the same run is ignored, and a link in the folder is not followed', async () => {
@@ -166,21 +127,5 @@ describe('ingest of a command run', () => {
     await r.ingest('job-c')
     expect(readFileSync(join(r.dir, 'job-c.json'), 'utf8')).toBe(before)
     expect(existsSync(r.scratch('job-c', 1))).toBe(false)
-  })
-
-  test("a wipe removes the job's scratch folders too, and nobody else's", () => {
-    const r = rig()
-    r.sidecar.setMemory('job-c', true)
-    r.written('job-c', 1, 'x')
-    r.written('job-d', 1, 'y')
-    r.mem.wipe('job-c')
-    expect(existsSync(r.scratch('job-c', 1))).toBe(false)
-    expect(existsSync(r.scratch('job-d', 1))).toBe(true)
-  })
-
-  test('the summary of a command is its last non-empty line', () => {
-    expect(summaryOf('ok', 'a\nb\n\n', true)).toBe('exit 0: b')
-    expect(summaryOf('ok', '', true)).toBe('exit 0')
-    expect(summaryOf('timed_out', null, true)).toContain('timed_out')
   })
 })

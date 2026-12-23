@@ -3,6 +3,7 @@
 # A thread session that opens on the folder-trust dialog (Option C smoke O5) and waits for the owner. The Enter the owner types
 # in the pane answers it: the screen clears, the ready file the hub writes appears, and every line typed afterwards is logged.
 # FAKE_TRUST_READY_FIRST=1: the bridge connected underneath the dialog (the ready file is already there).
+# FAKE_TRUST_FLAP=<file>: start as a normal session, then the dialog is up whenever that file is there.
 # FAKE_TRUST_LATE=<file>: start as a normal session, and show the dialog when that file appears.
 . "$(dirname "$0")/lib.sh"
 d="$TALOS_APP_HOME/workers/$TALOS_APP_WORKER_THREAD"
@@ -30,13 +31,15 @@ dialog() {
   printf ' ❯ 1. Yes, I trust this folder\n   2. No, exit\n\n Enter to confirm · Esc to cancel\n'
 }
 if [ -n "${FAKE_TRUST_FLAP:-}" ]; then
-  # the dialog comes and goes, as often as the test likes, on a running session
+  # the dialog comes and goes on a running session, as often as the test likes: up while the file is there, the empty box while it is not
   ready
   printf '\n'; typing_box
   take_lines_until "$FAKE_TRUST_FLAP"
   while fake_alive; do
-    dialog; sleep 2
-    printf '\033[2J\033[H\n'; typing_box; sleep 2
+    dialog
+    while [ -f "$FAKE_TRUST_FLAP" ] && fake_alive; do sleep 0.2; done
+    printf '\033[2J\033[H\n'; typing_box
+    until [ -f "$FAKE_TRUST_FLAP" ] || ! fake_alive; do sleep 0.2; done
   done
 fi
 if [ -n "${FAKE_TRUST_LATE:-}" ]; then

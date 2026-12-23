@@ -114,7 +114,7 @@ function MermaidBlock({ pre, source }: Slot) {
         <dialog
           ref={dialog}
           aria-label="Expanded diagram"
-          className="fixed inset-0 m-auto max-h-[94dvh] w-[94vw] rounded-card bg-white p-4 backdrop:bg-black/75"
+          className="fixed inset-0 m-auto max-h-[94dvh] w-[94vw] rounded-card bg-white p-4 [--scroll-ink:#555] backdrop:bg-black/75"
         >
           <form method="dialog" className="flex justify-end">
             <button type="submit" aria-label="Close diagram" className="grid size-11 place-items-center text-black">

@@ -1,6 +1,6 @@
-// The markup tools: a column down the left of the picture on a computer, one row under it on a phone. Icons only, each with its
-// name for the screen reader and as a tooltip. On a computer the three inks are swatches in a radio group; the phone has no
-// ink picker and draws in the first ink.
+// The markup tools: a column down the left of the picture on a computer, one row under it on a phone, which
+// wraps when large text makes it wider than the screen. Icons only, each with its name for the screen reader and as a tooltip.
+// On a computer the three inks are swatches in a radio group; the phone has no ink picker and draws in the first ink.
 import type { ComponentType, SVGProps } from 'react'
 import { cn } from '../../ui/cn.ts'
 import { IconArrowUpRight, IconBlur, IconBox, IconPencil, IconType, IconUndo } from '../../ui/icons.tsx'
@@ -44,7 +44,7 @@ export function Tools({
         role="toolbar"
         aria-label={BUG_TEXT.toolsLabel}
         aria-orientation={column ? 'vertical' : 'horizontal'}
-        className={cn('flex gap-2', column ? 'flex-col items-center' : 'justify-between gap-1.5')}
+        className={cn('flex gap-2', column ? 'flex-col items-center' : 'flex-wrap justify-between gap-1.5')}
       >
         {TOOLS.map((t) => {
           const Glyph = TOOL_ICON[t]

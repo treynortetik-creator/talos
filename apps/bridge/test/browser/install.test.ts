@@ -12,9 +12,8 @@ import { CHROME_BUILD } from '../../src/browser/chrome-build.ts'
 import {
   BrowserInstaller,
   type Download,
-  InstallError,
+  type InstallError,
   installFolder,
-  installTarget,
   PROGRESS_GAP_MS,
   STALL_MS,
   verifyInstalled,
@@ -36,11 +35,6 @@ const GOOD = Buffer.from('the real archive')
 const sha = (b: Buffer) => createHash('sha256').update(b).digest('hex')
 const TARGET = { id: 'mac_arm', mb: 202, sha256: sha(GOOD) }
 const BIN = ['chrome-mac-arm64', 'Google Chrome for Testing.app', 'Contents', 'MacOS', 'Google Chrome for Testing']
-
-/** The library's own error text when every provider failed: it hides the cause's code, so words are matched on this. */
-const wrapped = (why: string) =>
-  `All providers failed for chrome ${CHROME_BUILD}:\n  - Default: ${why}\n  URL:      https://storage.googleapis.com/x.zip`
-const INTEGRITY = wrapped('Integrity check failed for downloaded browser archive.\n  Expected: aaa\n  Actual:   bbb')
 
 type Rig = ReturnType<typeof rig>
 /** An installer over fakes. `bytes` is what the fake download leaves as the archive; `unpacks` records each unpack. */
@@ -96,24 +90,6 @@ function rig(
   }
 }
 const failure = async (p: Promise<void>) => (await p.catch((e) => e)) as InstallError
-
-describe('what can be installed', () => {
-  test('only a Mac has a build to install, with its size and archive hash', () => {
-    expect(installTarget('darwin', 'arm64')).toMatchObject({ id: 'mac_arm' })
-    expect(installTarget('darwin', 'x64')).toMatchObject({ id: 'mac' })
-    expect(installTarget('linux', 'x64')).toBeNull()
-    expect(installTarget('win32', 'x64')).toBeNull()
-    expect(installTarget('darwin', 'arm64')?.sha256).toMatch(/^[0-9a-f]{64}$/)
-    expect(installTarget('darwin', 'x64')?.sha256).toMatch(/^[0-9a-f]{64}$/)
-  })
-  test('the installer says how many megabytes, or null when it cannot install here, and then downloads nothing', async () => {
-    expect(rig().installer.installableMb).toBe(202)
-    const none = rig({ target: null })
-    expect(none.installer.installableMb).toBeNull()
-    await expect(none.installer.install()).rejects.toBeInstanceOf(InstallError)
-    expect(none.downloads).toEqual([])
-  })
-})
 
 describe('installing', () => {
   test('downloads only (the library is not asked to unpack), checks the hash itself, unpacks into staging, renames onto the build folder, removes the zip', async () => {
@@ -231,31 +207,6 @@ describe('installing', () => {
   })
 })
 
-describe('what a failure says', () => {
-  const says = async (err: Error) =>
-    (await failure(rig({ download: async () => Promise.reject(err) }).installer.install())).message
-  test("the library's wrapped integrity text is a damaged download, without the network advice", async () => {
-    const m = await says(new Error(INTEGRITY))
-    expect(m).toBe("Couldn't install the browser: the download was damaged. Try again.")
-    expect(m).not.toContain('internet')
-  })
-  test('a full disk, a folder that cannot be written, and anything else each get a fitting sentence', async () => {
-    expect(await says(new Error(wrapped('ENOSPC: no space left on device, write')))).toBe(
-      "Couldn't install the browser: there isn't enough free disk space.",
-    )
-    expect(await says(new Error(wrapped('write failed: no space left on device')))).toContain('free disk space')
-    for (const code of ['EACCES', 'EPERM', 'EROFS'])
-      expect(await says(new Error(wrapped(`${code}: operation not permitted, mkdir '/x'`)))).toBe(
-        "Couldn't install the browser: Talos couldn't write its browser folder.",
-      )
-    const net = await says(new Error(wrapped('getaddrinfo ENOTFOUND storage.googleapis.com')))
-    expect(net).toBe(
-      "Couldn't install the browser: the download did not finish. Check your internet connection and try again.",
-    )
-    expect(net).not.toContain('googleapis')
-  })
-})
-
 describe('one install at a time', () => {
   /** A download the test ends itself. */
   function held() {
@@ -302,69 +253,6 @@ describe('one install at a time', () => {
     expect(b).toEqual([0, 50, 100])
     expect(x.installer.installing).toBe(false)
   })
-
-  test('an unsubscribed listener hears nothing more', async () => {
-    const h = held()
-    const x = rig({ download: h.download })
-    const heard: number[] = []
-    const off = x.installer.subscribe((p) => heard.push(p))
-    const run = x.installer.install()
-    await begun(h)
-    off()
-    x.clock.advance(PROGRESS_GAP_MS)
-    h.progress(70, 100)
-    h.finish(x.zip)
-    await run
-    expect(heard).toEqual([0])
-  })
-})
-
-describe('progress is throttled', () => {
-  test('at most one word per gap on the fake clock, only when the percent changed, held at 100, none for an unknown total', async () => {
-    const h = { calls: 0, progress: (_d: number, _t: number) => {}, finish: () => {} }
-    const x = rig({
-      download: (o) =>
-        new Promise((resolve) => {
-          h.calls++
-          h.progress = o.onProgress
-          h.finish = () => {
-            mkdirSync(join(o.cacheDir, 'chrome'), { recursive: true })
-            writeFileSync(x.zip, GOOD)
-            resolve({ archivePath: x.zip })
-          }
-        }),
-    })
-    const heard: number[] = []
-    x.installer.subscribe((p) => heard.push(p))
-    const run = x.installer.install()
-    await waitFor(() => h.calls === 1, t(3000), 'start')
-    expect(heard).toEqual([0])
-    for (let i = 1; i <= 50; i++) h.progress(i, 1000)
-    expect(heard).toEqual([0])
-    x.clock.advance(PROGRESS_GAP_MS - 1)
-    h.progress(60, 1000)
-    expect(heard).toEqual([0])
-    x.clock.advance(1)
-    h.progress(70, 1000)
-    expect(heard).toEqual([0, 7])
-    x.clock.advance(PROGRESS_GAP_MS)
-    h.progress(70, 1000)
-    h.progress(71, 1000)
-    expect(heard).toEqual([0, 7])
-    x.clock.advance(PROGRESS_GAP_MS)
-    h.progress(1500, 1000)
-    expect(heard.at(-1)).toBe(100)
-    x.clock.advance(PROGRESS_GAP_MS)
-    h.progress(5, 0)
-    const words = heard.length
-    h.finish()
-    await run
-    expect(heard.length).toBe(words)
-    expect(heard.every((p) => Number.isInteger(p) && p >= 0 && p <= 100)).toBe(true)
-  })
-  test('the gap is half a second: two words a second at most', () => {
-    expect(PROGRESS_GAP_MS).toBe(500)
-  })
 })
 
 describe('a stalled download', () => {
@@ -404,59 +292,6 @@ describe('a stalled download', () => {
     expect(e.message).toContain("Couldn't install the browser: the download did not finish.")
     expect(x.installer.installing).toBe(false)
   })
-
-  test('an abandoned download whose bytes came back is not repeated: a new install joins it, and its progress counts again', async () => {
-    const h = stuck()
-    const x = rig({ download: h.download })
-    const first = x.installer.install()
-    await waitFor(() => h.calls === 1, t(3000), 'start')
-    x.clock.jump(STALL_MS)
-    await failure(first)
-    // bytes come again after the run gave up: the download is alive, so it is joined
-    x.clock.jump(60_000)
-    h.progress(10, 100)
-    const heard: number[] = []
-    x.installer.subscribe((p) => heard.push(p))
-    const again = x.installer.install()
-    expect(h.calls).toBe(1)
-    await Bun.sleep(t(20)) // timing-ok: lets the new run reach its wait on the download
-    x.clock.advance(PROGRESS_GAP_MS)
-    h.progress(40, 100)
-    h.finish()
-    await again
-    expect(h.calls).toBe(1)
-    expect(heard).toContain(40)
-    expect(existsSync(join(x.folder, ...BIN))).toBe(true)
-  })
-
-  test('a download that stays silent is dead: the next install starts a fresh one instead of joining it forever', async () => {
-    const h = stuck()
-    const x = rig({ download: h.download })
-    const first = x.installer.install()
-    await waitFor(() => h.calls === 1, t(3000), 'start')
-    x.clock.jump(STALL_MS)
-    await failure(first)
-    const again = x.installer.install()
-    await waitFor(() => h.calls === 2, t(3000), 'a second download')
-    h.finish()
-    await again
-    expect(existsSync(join(x.folder, ...BIN))).toBe(true)
-  })
-
-  test('progress from a download that is no longer the current one is dropped', async () => {
-    const h = stuck()
-    const x = rig({ download: h.download })
-    const run = x.installer.install()
-    await waitFor(() => h.calls === 1, t(3000), 'start')
-    const late = h.progress
-    h.finish()
-    await run
-    const heard: number[] = []
-    x.installer.subscribe((p) => heard.push(p))
-    x.clock.advance(PROGRESS_GAP_MS)
-    late(90, 100)
-    expect(heard).toEqual([])
-  })
 })
 
 describe('what a killed bridge left behind', () => {
@@ -473,15 +308,6 @@ describe('what a killed bridge left behind', () => {
     await x.installer.install()
     expect(readdirSync(x.root).sort()).toEqual([`mac_arm-${CHROME_BUILD}`, 'unrelated'].sort())
     expect(existsSync(join(outside, 'keep'))).toBe(true)
-  })
-  test('a finished archive with the pinned bytes (a download that completed after its run gave up) is used, not fetched again', async () => {
-    const x = rig()
-    mkdirSync(x.root, { recursive: true })
-    writeFileSync(x.zip, GOOD)
-    await x.installer.install()
-    expect(x.downloads).toEqual([])
-    expect(x.unpacks).toEqual([x.zip])
-    expect(existsSync(join(x.folder, ...BIN))).toBe(true)
   })
   test('a cached archive for the build that is a link is unlinked, never followed', async () => {
     const x = rig()

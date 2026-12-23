@@ -14,9 +14,11 @@
 # picked it for this change (a gate-reads guard, a test that names a changed doc, a spec of a changed feature), it names a
 # changed file by a relative path (as the fast gate's scan reads one: an import, a require, a path it spawns), or it names
 # the package (@scope/name) a changed packages/ file is in. Direct only, as the fast gate is: a test is not followed through
-# the modules it imports (bridge.ts alone reaches nearly every bridge file).
+# the modules it imports (bridge.ts alone reaches nearly every bridge file). A change gate.sh did not search (UNSEARCHED: too
+# large) has no plan to say this by, so it reaches every test.
 excuse_touches() {
   local t="$1" c p pkg
+  [ -z "${UNSEARCHED:-}" ] || { echo "$UNSEARCHED"; return 0; }
   for c in "${CHANGED[@]+"${CHANGED[@]}"}"; do [ "$c" != "$t" ] || { echo "changes $t"; return 0; }; done
   for p in "${VIT[@]+"${VIT[@]}"}" "${BUN[@]+"${BUN[@]}"}"; do [ "$p" != "$t" ] || { echo "plans $t (it reads a changed file)"; return 0; }; done
   declare -F names_file >/dev/null || { echo "cannot read what $t names (scripts/gate-fast.sh is missing)"; return 0; }

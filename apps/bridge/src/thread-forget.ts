@@ -6,6 +6,7 @@ import { lstatSync, rmSync, unlinkSync } from 'node:fs'
 import { ThreadId } from '@talos-app/protocol'
 import { OWNER_AT_PREFIX } from './agent-quiet.ts'
 import type { HistoryStore } from './history-store.ts'
+import { threadLane } from './session-lane.ts'
 import { workerDir } from './worker/files.ts'
 
 /** The ids that `before` has and `after` has not. */
@@ -65,7 +66,7 @@ function forgetKeyed(store: Pick<HistoryStore, 'db' | 'kvDelete'>, id: string): 
       if (!/no such table/i.test((e as Error).message)) throw e
     }
   }
-  run('DELETE FROM wake_me WHERE thread_id = ? OR lane = ?', id, id)
+  run('DELETE FROM wake_me WHERE thread_id = ? OR lane = ?', id, threadLane(id))
   run('DELETE FROM worker_routes WHERE thread_id = ?', id)
   run('DELETE FROM route_offers WHERE thread_id = ?', id)
   run('DELETE FROM offer_rewake WHERE thread_id = ?', id)

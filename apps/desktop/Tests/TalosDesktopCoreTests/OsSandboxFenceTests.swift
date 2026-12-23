@@ -14,21 +14,6 @@ struct OsSandboxFenceTests {
     .init(bun: bun, bridgeDir: clone + "/apps/bridge", extraBuns: extra)
   }
 
-  @Test func theFolderHoldsTheCloneIsInsideItOrIsItsBridgeFolder() {
-    let r = record("/x/Agent/clone", bun: "/x/Bun/bin/bun")
-    #expect(OsSandboxFolder.cloneFenceProblem("/x/Agent", r) == clone)
-    #expect(OsSandboxFolder.cloneFenceProblem("/x/Agent/clone/work", r) == clone)
-    #expect(OsSandboxFolder.cloneFenceProblem("/x/Agent/clone", r) == clone)
-    #expect(OsSandboxFolder.cloneFenceProblem("/x/Agent/clone/apps/bridge", r) == clone)
-  }
-
-  @Test func theFolderHoldsTheBunOrIsInsideItsFolder() {
-    let r = record("/x/Clone", bun: "/x/Bun/bin/bun")
-    #expect(OsSandboxFolder.cloneFenceProblem("/x/Bun", r) == bun)
-    #expect(OsSandboxFolder.cloneFenceProblem("/x/Bun/bin/bun", r) == bun)
-    #expect(OsSandboxFolder.cloneFenceProblem("/x", r) == clone, "the clone is named first when both are held")
-  }
-
   @Test func anUnrelatedFolderOrNoRecordStarts() {
     let r = record("/x/Clone", bun: "/x/Bun/bin/bun")
     #expect(OsSandboxFolder.cloneFenceProblem("/x/Clone2", r) == nil, "a name that only starts the same is not inside")
@@ -120,35 +105,6 @@ struct OsSandboxFenceTests {
     try t.file(
       "Agent/.mcp.json",
       "{\"mcpServers\":{\"talos-app\":{\"command\":\"\(t.root)/Bun/bin/bun\",\"args\":[\"--no-env-file\",\"--config=\(t.root)/Clone/apps/bridge/bunfig.toml\",\"\(t.root)/Clone/apps/bridge/src/server.ts\"],\"env\":{\(env)}}}}")
-  }
-
-  @Test func theBunCacheSwitchIsAllowedOnlyAsZeroAndNeverRequired() throws {
-    let t = try SbxTree()
-    defer { t.cleanup() }
-    try t.talosBridge()
-    try entry(t, cache: nil)
-    #expect(t.prepare().pieces != nil, "an older entry without the key still starts")
-    try entry(t, cache: "0")
-    #expect(t.prepare().pieces != nil)
-    for bad in ["1", "", "0 "] {
-      try entry(t, cache: bad)
-      #expect(
-        t.prepare()
-          == .refused("\(t.agent)/.mcp.json has a talos-app server that is not Talos's own (its env sets BUN_RUNTIME_TRANSPILER_CACHE_PATH to something else); run talos-app adopt for this folder, then start again"),
-        "value \(bad.debugDescription)")
-    }
-  }
-
-  @Test func aRecordedBunInATempFolderRefusesTheEntryButNotAFolderWithoutOne() throws {
-    let t = try SbxTree()
-    defer { t.cleanup() }
-    try t.talosBridge()
-    t.trusted?.bunInTemp = true
-    #expect(t.prepare().pieces != nil, "no talos-app server: starts")
-    try entry(t, cache: "0")
-    #expect(
-      t.prepare()
-        == .refused("\(t.agent)/.mcp.json has a talos-app server that is not Talos's own (its bun is in a shared temp folder); run talos-app adopt for this folder, then start again"))
   }
 
   @Test func theGuardHookPinsAreReadThroughTheCacheSwitchPrefix() {

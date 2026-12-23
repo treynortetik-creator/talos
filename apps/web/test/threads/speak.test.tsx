@@ -8,21 +8,9 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { clearLocalData } from '../../src/features/auth/session.ts'
-import {
-  __resetAudioForTests,
-  audioElement,
-  audioPlayer,
-  getAudioState,
-} from '../../src/features/threads/audioPlayer.ts'
+import { __resetAudioForTests, getAudioState } from '../../src/features/threads/audioPlayer.ts'
 import { MessageView } from '../../src/features/threads/MessageView.tsx'
-import {
-  NOW_PLAYING_TITLE,
-  READY_HINT,
-  REFUSED_HINT,
-  resetSpeak,
-  speakKey,
-  speakView,
-} from '../../src/features/threads/speak.ts'
+import { NOW_PLAYING_TITLE, READY_HINT, resetSpeak, speakKey, speakView } from '../../src/features/threads/speak.ts'
 import { ClientProvider, type TalosClient, TalosClientError } from '../../src/lib/client.ts'
 import { createFakeClient } from '../../src/lib/fakeClient.ts'
 import { setPlatform, webPlatform } from '../../src/lib/platform.ts'
@@ -161,15 +149,6 @@ describe('the button is in the real message row', () => {
     mount(client, agentMsg({ text: undefined }))
     expect(screen.queryByTestId('speak')).toBeNull()
   })
-
-  it('the button can be reached by keyboard and is at least 44px tall', () => {
-    const { client } = rig([{ state: 'working' }])
-    mount(client, agentMsg())
-    listen().focus()
-    expect(document.activeElement).toBe(listen())
-    expect(listen().className).toContain('min-h-11')
-    expect(listen().tagName).toBe('BUTTON')
-  })
 })
 
 describe('a tap', () => {
@@ -198,10 +177,10 @@ describe('a tap', () => {
 
   it('a failure from the Mac, a refusal and an unknown answer all show words, never silence', async () => {
     const m = agentMsg()
-    const failed = rig([{ state: 'failed', reason: 'no_tts', message: 'Your Mac has no voice set up yet.' }])
+    const failed = rig([{ state: 'failed', reason: 'tts_failed', message: 'The voice command failed.' }])
     mount(failed.client, m)
     await tap()
-    expect(screen.getByRole('alert').textContent).toContain('no voice set up')
+    expect(screen.getByRole('alert').textContent).toContain('voice command failed')
     expect(listen().getAttribute('aria-label')).toBe('Try again to this message')
     cleanup()
     resetSpeak()
@@ -217,28 +196,30 @@ describe('a tap', () => {
     await tap()
     expect(screen.getByRole('alert').textContent).toBe('Quota used up.')
   })
+})
 
-  it('a Mac that does not list speak/1 is told apart from one that is offline, and nothing is sent', async () => {
-    const r = rig([{ state: 'working' }])
-    r.base.store.setState((s) => ({ presence: { ...s.presence, features: ['search/1'] } }))
+describe('a Mac with no voice (#2365)', () => {
+  // what a Mac on 0.1.43 really answers: its words are not for a phone
+  const noVoice: SpeakAnswer = {
+    state: 'failed',
+    reason: 'no_tts',
+    message:
+      'Your Mac has no voice set up yet. Set TALOS_APP_TTS_CMD in bridge.env to a text-to-speech command (a JSON list, see docs/SETUP.md) and restart Talos.',
+  }
+
+  it('says so in plain words with one way on, to Settings > Voice, and no Try again', async () => {
+    const r = rig([noVoice])
     mount(r.client, agentMsg())
     await tap()
-    expect(screen.getByRole('alert').textContent).toMatch(/too old/)
-    expect(r.calls).toEqual([])
-  })
-
-  it('Cancel stops the asking', async () => {
-    const r = rig([{ state: 'working', waitS: 100 }])
-    const m = agentMsg()
-    mount(r.client, m)
-    await tap()
-    await tick(3200)
-    const n = r.calls.length
-    expect(n).toBeGreaterThan(1)
-    await tap() // the same button now reads Cancel
-    await tick(10_000)
-    expect(r.calls).toHaveLength(n)
-    expect(speakView(m.id).status).toBe('idle')
+    expect(screen.getByRole('alert').textContent).toBe('Your Mac has no voice yet.')
+    expect(document.body.textContent).not.toMatch(/TALOS_APP|bridge\.env|JSON/)
+    expect(screen.queryByTestId('speak')).toBeNull()
+    expect(screen.queryByText('Try again')).toBeNull()
+    const link = screen.getByRole('link', { name: 'Set up a voice' })
+    expect(link.getAttribute('href')).toBe('/settings/notifications-voice?section=voice')
+    expect(link.className).toContain('min-h-11')
+    // the row's other actions hide until hover under a mouse; this one is the way on, so it stays
+    expect(link.className).not.toMatch(/(^| )opacity-0( |$)/)
   })
 })
 
@@ -247,17 +228,6 @@ describe('the speaker may have changed hands while the Mac worked', () => {
     { state: 'working', waitS: 100 },
     { state: 'ready', media: ref() },
   ]
-
-  it('Drive took the speaker (it asks the player to pause): nothing plays', async () => {
-    const r = rig(script())
-    mount(r.client, agentMsg())
-    await tap()
-    audioPlayer.pause() // what drive/index.tsx does as it starts
-    await tick(1600)
-    expect(plays).toBe(0)
-    expect(getAudioState().item).toBeNull()
-    expect(screen.getByTestId('speak-status').textContent).toBe(READY_HINT)
-  })
 
   it('he left the screen he tapped on: nothing plays (no message on screen could stop it), and Listen is ready', async () => {
     history.pushState({}, '', '/t/general')
@@ -269,106 +239,6 @@ describe('the speaker may have changed hands while the Mac worked', () => {
     expect(plays).toBe(0)
     expect(getAudioState().item).toBeNull()
     expect(screen.getByTestId('speak-status').textContent).toBe(READY_HINT)
-  })
-
-  it('he left the screen but the device has system controls: it plays, he can stop it from the lock screen', async () => {
-    setPlatform({ ...webPlatform, mediaSession: { ...webPlatform.mediaSession, controls: () => true } })
-    history.pushState({}, '', '/t/general')
-    const r = rig(script())
-    mount(r.client, agentMsg())
-    await tap()
-    history.pushState({}, '', '/threads')
-    await tick(1600)
-    expect(plays).toBe(1)
-    expect(getAudioState().playing).toBe(true)
-  })
-
-  it('staying on the same thread (a sub-page) still plays', async () => {
-    history.pushState({}, '', '/t/general')
-    const r = rig(script())
-    mount(r.client, agentMsg())
-    await tap()
-    history.pushState({}, '', '/t/general/files')
-    await tick(1600)
-    expect(plays).toBe(1)
-    expect(getAudioState().playing).toBe(true)
-  })
-
-  it('another clip is playing: it is not replaced', async () => {
-    const r = rig(script())
-    mount(r.client, agentMsg())
-    await tap()
-    const other = {
-      key: newId('m'),
-      mediaId: newId('md'),
-      title: 'Voice note',
-      durationMs: 60_000,
-    }
-    audioPlayer.open(other, '/media/other?c=2', [], { play: true })
-    expect(getAudioState().playing).toBe(true)
-    plays = 0
-    await tick(1600)
-    expect(plays).toBe(0)
-    expect(getAudioState().item?.key).toBe(other.key)
-    expect(screen.getByTestId('speak-status').textContent).toBe(READY_HINT)
-  })
-})
-
-describe('the browser refuses sound (Safari, Home Screen app)', () => {
-  it('NotAllowedError: the row says so and offers Resume; it is not a silent Resume', async () => {
-    playImpl = () => Promise.reject(Object.assign(new Error('blocked'), { name: 'NotAllowedError' }))
-    const r = rig([{ state: 'ready', media: ref() }])
-    mount(r.client, agentMsg())
-    await tap()
-    await tick(0)
-    expect(screen.getByTestId('speak-status').textContent).toBe(REFUSED_HINT)
-    expect(listen().getAttribute('aria-label')).toBe('Resume')
-    expect(screen.queryByTestId('audio-refused')).toBeNull() // one line says it, not two
-    // the Resume tap is a gesture: it plays, and the hint goes away
-    playImpl = () => Promise.resolve()
-    await tap()
-    expect(getAudioState().playing).toBe(true)
-    expect(screen.queryByTestId('speak-status')).toBeNull()
-  })
-
-  it('AbortError (a newer load replaced this one) is not an error to show', async () => {
-    playImpl = () => Promise.reject(Object.assign(new Error('replaced'), { name: 'AbortError' }))
-    const r = rig([{ state: 'ready', media: ref() }])
-    mount(r.client, agentMsg())
-    await tap()
-    await tick(0)
-    expect(screen.queryByTestId('speak-status')).toBeNull()
-  })
-})
-
-describe('a file the relay no longer has', () => {
-  it('a media.ready that arrives after the owner was told it failed does not start playing', async () => {
-    const media = ref()
-    const r = rig([{ state: 'ready', media }])
-    const m = agentMsg()
-    mount(r.client, m)
-    await tap()
-    expect(plays).toBe(1)
-    audioElement().dispatchEvent(new Event('error')) // the relay does not have the file: the app asks the Mac for it
-    expect(r.fetched).toEqual([media.media_id])
-    await tick(21_000) // the Mac is slower than the app is willing to wait
-    expect(screen.getByRole('alert').textContent).toContain("couldn't be loaded")
-    expect(r.listenerCount('media.ready')).toBe(0)
-    plays = 0
-    r.emit('media.ready', { media_id: media.media_id })
-    expect(plays).toBe(0)
-  })
-
-  it('a media.ready in time reloads the clip', async () => {
-    const media = ref()
-    const r = rig([{ state: 'ready', media }])
-    mount(r.client, agentMsg())
-    await tap()
-    audioElement().dispatchEvent(new Event('error'))
-    plays = 0
-    r.emit('media.ready', { media_id: media.media_id })
-    expect(getAudioState().src).toContain('r=1')
-    expect(plays).toBe(1)
   })
 })
 

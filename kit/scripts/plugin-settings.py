@@ -65,6 +65,8 @@ def load(path):
 
 
 def write_atomic(path, data, mode=None):
+    # settings.json can be a link into a dotfiles repo: os.replace on the link would swap it for a plain file and leave the repo's copy stale
+    path = os.path.realpath(path) if os.path.exists(path) else path
     tmp = "%s.tmp.%d" % (path, os.getpid())
     with open(tmp, "wb") as fh:
         fh.write(data)

@@ -1,5 +1,6 @@
 // The "Connect an app" wizard (spec 7.7): five screens, driven entirely by the catalog's SetupSpec.
 //   1 Pick   2 What should reach you?   3 Connect (spec steps)   4 Test   5 Connected
+import { setupScriptProblems } from '@talos-app/integrations/catalog'
 import type { RouteRes } from '@talos-app/protocol'
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useTalos, useTalosClient } from '../../lib/client.ts'
@@ -40,10 +41,10 @@ export function IntegrationWizard({ integrationId, onDone }: IntegrationWizardPr
   const [identity, setIdentity] = useState<SlackIdentity>('owner')
   const bot = spec?.id === 'slack' && identity === 'bot'
 
-  if (catalog.loading) return <p className="p-4 text-text-2">Loading…</p>
+  if (catalog.loading) return <p className="text-text-2">Loading…</p>
   if (catalog.error)
     return (
-      <div className="space-y-2 p-4">
+      <div className="space-y-2">
         <p role="alert" className="text-danger">
           Can't reach your server.
         </p>
@@ -52,8 +53,23 @@ export function IntegrationWizard({ integrationId, onDone }: IntegrationWizardPr
         </Button>
       </div>
     )
+  if (step >= 2 && spec?.retired)
+    return (
+      <div className="space-y-3 p-4">
+        <p className="text-text">{spec.retired}</p>
+        <Button
+          variant="outline"
+          onClick={() => {
+            setPicked(undefined)
+            setStep(1)
+          }}
+        >
+          Pick another app
+        </Button>
+      </div>
+    )
   return (
-    <section aria-label="Add a webhook" className="mx-auto flex w-full max-w-2xl flex-col gap-4 p-4">
+    <section aria-label="Add a webhook" className="mx-auto flex w-full max-w-2xl flex-col gap-4">
       <header className="space-y-2">
         <h2 className="m-0 font-display text-xl font-semibold text-text">
           {bot && step === 2 ? slackBot.title : STEP_TITLES[step]}
@@ -102,8 +118,9 @@ export function PickScreen({ specs, onPick }: { specs: Spec[]; onPick: (id: stri
   const readOnly = useWriteBlock() !== null // not connected, or the Mac offline (settings/offline.ts)
   const [unlocking, setUnlocking] = useState<Spec | null>(null)
   const [turningOff, setTurningOff] = useState<Spec | null>(null)
-  const personal = specs.filter((s) => s.category === 'personal')
-  const work = specs.filter((s) => s.category === 'work')
+  const offered = specs.filter((s) => !s.retired) // a retired one is in the catalog only for the connections that exist
+  const personal = offered.filter((s) => s.category === 'personal')
+  const work = offered.filter((s) => s.category === 'work')
   return (
     <div className="space-y-4">
       <p className="text-text-2">{agent} gets a note in your Inbox when something happens there.</p>
@@ -231,6 +248,8 @@ function WizardBody({
   const [thread, setThread] = useState(spec.default_thread === 'work' ? (config?.work.thread ?? 'inbox') : 'inbox')
   const [created, setCreated] = useState<Created | null>(null)
   const [conn, setConn] = useState<Conn | null>(null)
+  // What was typed on screen 3, kept here so it is still there after Back: Gmail's script is made from it. Never a secret.
+  const [plainValues, setPlainValues] = useState<Record<string, string>>({})
   const [createError, setCreateError] = useState<string | null>(null)
   const creating = useRef(false)
   // What the relay currently holds for this connection; "Adjust what reaches me" PATCHes when the draft differs.
@@ -398,6 +417,8 @@ function WizardBody({
         spec={spec}
         identity={created?.identity ?? 'owner'} // the connection's own, once it exists
         onSaved={setFieldsSaved}
+        plainValues={plainValues}
+        onPlainValue={(key, value) => setPlainValues((cur) => ({ ...cur, [key]: value }))}
         created={created}
         createError={createError}
         retry={() => void createConnection()}
@@ -441,6 +462,8 @@ function ConnectScreen({
   spec,
   identity,
   onSaved,
+  plainValues,
+  onPlainValue,
   created,
   createError,
   retry,
@@ -451,6 +474,9 @@ function ConnectScreen({
   identity: SlackIdentity
   /** true when a save is sent (kept if its answer is lost), false when the relay refused it (nothing was stored) */
   onSaved: (sent: boolean) => void
+  /** The non-secret fields: the parent holds them, so they outlive this screen. A secret stays in here and goes with it. */
+  plainValues: Record<string, string>
+  onPlainValue: (key: string, value: string) => void
   created: Created | null
   createError: string | null
   retry: () => void
@@ -464,13 +490,16 @@ function ConnectScreen({
   // The bot's own steps: what both ways share, then the two ways (an app the owner already has first), then the paste.
   const steps = bot ? [...slackBot.intro, ...slackBot.after] : spec.connect
   const fields = steps.filter((s): s is Extract<Spec['connect'][number], { type: 'field' }> => s.type === 'field')
-  const [values, setValues] = useState<Record<string, string>>({})
+  const [secrets, setSecrets] = useState<Record<string, string>>({})
+  const values = { ...plainValues, ...secrets }
   const [errors, setErrors] = useState<Record<string, string>>({})
   const [saved, setSaved] = useState(fields.length === 0)
   const [saveError, setSaveError] = useState<string | null>(null)
 
   const validate = (): boolean => {
     const next: Record<string, string> = {}
+    const script = steps.find((s) => s.type === 'script')
+    const problems = script ? setupScriptProblems(script.template_id, values) : {}
     for (const f of fields) {
       const v = (values[f.key] ?? '').trim()
       if (!v) {
@@ -482,7 +511,7 @@ function ConnectScreen({
         } catch {
           ok = true
         }
-        if (!ok) next[f.key] = "That doesn't look right. Check it and paste again."
+        if (!ok) next[f.key] = problems[f.key] ?? "That doesn't look right. Check it and paste again."
       }
     }
     setErrors(next)
@@ -494,6 +523,9 @@ function ConnectScreen({
     setSaveError(null)
     try {
       const payload = Object.fromEntries(Object.entries(values).map(([k, v]) => [k, v.trim()]))
+      // A box never touched is not in `values`. A blank id box means "the account the API key belongs to", so say so, or the
+      // relay keeps an id saved earlier.
+      if (spec.id === 'linear') payload.user_id ??= ''
       onSaved(true) // sent: from here the connection may hold a secret even if the answer is lost
       const res = await client.api.connections.credentials(created.id, payload)
       if (res.ok) setSaved(true)
@@ -515,7 +547,7 @@ function ConnectScreen({
       {step.type === 'copy' ? (
         <CopyStep label={step.label} value={fillTemplate(step.value_template, ctx)} secret={step.secret} />
       ) : null}
-      {step.type === 'script' ? <ScriptStep templateId={step.template_id} ctx={ctx} /> : null}
+      {step.type === 'script' ? <ScriptStep templateId={step.template_id} ctx={ctx} fields={values} /> : null}
       {step.type === 'field' ? (
         <div className="flex flex-col gap-1 text-sm text-text-2">
           <label htmlFor={`field-${step.key}`}>{step.label}</label>
@@ -528,7 +560,10 @@ function ConnectScreen({
             value={values[step.key] ?? ''}
             onChange={(e) => {
               setSaved(false)
-              setValues((v) => ({ ...v, [step.key]: e.target.value }))
+              setErrors(({ [step.key]: _fixed, ...rest }) => rest) // it was about the value just changed
+              const value = e.target.value
+              if (step.secret) setSecrets((v) => ({ ...v, [step.key]: value }))
+              else onPlainValue(step.key, value)
             }}
           />
           {step.help ? <span className="text-xs">{withAgent(step.help, agent)}</span> : null}
@@ -631,13 +666,29 @@ function CopyStep({ label, value, secret }: { label: string; value: string | nul
   )
 }
 
-function ScriptStep({ templateId, ctx }: { templateId: string; ctx: Record<string, string | undefined> }) {
-  const [copied, setCopied] = useState(false)
-  const text = scriptText(templateId, ctx)
+function ScriptStep({
+  templateId,
+  ctx,
+  fields,
+}: {
+  templateId: string
+  ctx: Record<string, string | undefined>
+  fields: Record<string, string>
+}) {
+  // the text that was copied, not a flag: a field changed after copying makes a new script, which is to be copied again
+  const [copied, setCopied] = useState<string | null>(null)
+  const problems = Object.values(setupScriptProblems(templateId, fields))
+  if (problems.length > 0)
+    return (
+      <p role="alert" className="text-sm text-danger">
+        {problems.join(' ')}
+      </p>
+    )
+  const text = scriptText(templateId, ctx, fields)
   if (text === null) return <p className="text-sm text-text-2">The setup script isn't available yet.</p>
   return (
-    <Button variant="outline" onClick={async () => setCopied(await copyText(text))}>
-      {copied ? 'Copied' : 'Copy script'}
+    <Button variant="outline" onClick={async () => setCopied((await copyText(text)) ? text : null)}>
+      {copied === text ? 'Copied' : 'Copy script'}
     </Button>
   )
 }

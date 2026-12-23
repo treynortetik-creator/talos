@@ -5,7 +5,7 @@
 // parent's folder and roots too (parentFolderRules). The Mac app reads the same two inputs: every settings file down to the folder, and
 // parentCwd's. A rule is read with the planner's path-rule matcher (path-rule.ts), `~` and globs included.
 import { realFileOrNull as realOrNull } from '../real-file.ts'
-import { type CheckedFolder, folderNarrowingRules, sessionSettingsFolders } from '../worker/project-settings.ts'
+import { folderNarrowingRules, type SettingsFolder, sessionSettingsFolders } from '../worker/project-settings.ts'
 import { ruleNames } from './path-rule.ts'
 import { isLeadFolder } from './thread-state-seed.ts'
 import { absolutize, spellings } from './worker-policy.ts'
@@ -28,13 +28,13 @@ function denies(rule: string, path: string, home: string): boolean {
 /**
  * The first folder among the thread's own, its repo roots and (`parentCwd`, given when its folder is outside its parent's) its
  * parent's and their roots whose settings deny Read or Edit of the thread's state file under the agent folder AND whose target file
- * no carried deny (any of those folders' rules, in either spelling of the folder) names; null when no folder's settings deny the
- * agent file (the thread carries no such fence); `refused` when some do but the target is denied in each. The target is that
- * folder's `.talos-threads/<id>.state.md`, or its `BOARD.md` when the kit's hook is too old for the first (`sharedOk` false) and the
- * folder is a lead's (a `.talos-lead` marker). A folder at or under the agent folder is never one. Each settings file is read once.
+ * no carried deny (any of those folders' rules, the agent folder's too, in either spelling of the folder) names; null when no
+ * folder's settings deny the agent file (the thread carries no such fence); `refused` when some do but the target is denied in each.
+ * The target is that folder's `.talos-threads/<id>.state.md`, or its `BOARD.md` when the kit's hook is too old for the first
+ * (`sharedOk` false) and the folder is a lead's (a `.talos-lead` marker). A folder at or under the agent folder is never one.
  */
 export function carriedFenceFolder(
-  loaded: readonly CheckedFolder[],
+  loaded: readonly SettingsFolder[],
   parentCwd: string | null,
   agentDir: string,
   threadId: string,
@@ -44,12 +44,17 @@ export function carriedFenceFolder(
   const parent = parentCwd === null ? null : sessionSettingsFolders(realOrNull(parentCwd) ?? parentCwd, agentDir)
   const agent = realOrNull(agentDir)
   const agentFiles = spellings(agentDir).map((a) => `${a.replace(/\/+$/, '')}/threads/${threadId}.state.md`)
+  // every carried deny, and those of the folders the file may go in. A folder can be listed twice (the main checkout of the thread's
+  // worktree and of its parent's), its rules held at another worktree each time (`also_at`), so a repeat is added, never skipped;
+  // the agent folder's rules are carried too (into its worktree, or from a parent there), though the file never goes in it
+  const all: string[] = []
   const rules = new Map<string, string[]>()
   for (const c of [...loaded, ...(parent && 'folders' in parent ? parent.folders : [])]) {
+    const { deny } = folderNarrowingRules([c], absolutize)
+    all.push(...deny)
     if (c.agent_folder || (agent !== null && (c.folder === agent || c.folder.startsWith(`${agent}/`)))) continue
-    if (!rules.has(c.folder)) rules.set(c.folder, folderNarrowingRules([c], absolutize).deny)
+    rules.set(c.folder, [...(rules.get(c.folder) ?? []), ...deny])
   }
-  const all = [...rules.values()].flat()
   let blocked: { folder: string; target: string } | null = null
   for (const [folder, deny] of rules) {
     if (!deny.some((r) => agentFiles.some((f) => denies(r, f, home)))) continue

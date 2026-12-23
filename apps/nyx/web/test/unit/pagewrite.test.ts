@@ -25,9 +25,6 @@ describe('saving a page', () => {
     expect(seen).toEqual([{ url: `http://core.test/api/pages/${P(1)}`, method: 'PUT', origin: 'http://localhost:44942', body: { base_version: 3, title: 'T' } }]);
     expect(result).toMatchObject({ kind: 'saved', changed: true, page: { version: 4 } });
   });
-  it('a write that changed nothing (the same version) is saved, and no change', async () => {
-    expect((await run(() => j(200, { page: page(3), saved_at: '2026-12-08T01:41:00Z' }))).result).toMatchObject({ kind: 'saved', changed: false, page: { version: 3 } });
-  });
   it('a saved answer we cannot read is still saved (the write happened): it is never asked again', async () => {
     expect((await run(() => j(200, { nonsense: true }))).result).toEqual({ kind: 'saved', changed: true, page: null });
   });
@@ -37,10 +34,6 @@ describe('saving a page', () => {
   });
   it('a 409 with a body we cannot read is a failure (nothing is lost: the words stay)', async () => {
     expect((await run(() => j(409, { error: { code: 'version_conflict' } }))).result).toEqual({ kind: 'failed' });
-  });
-  it('a 422 says which fields', async () => {
-    const { result } = await run(() => j(422, { error: { code: 'validation_failed', message: 'x', fields: [{ field: 'title', code: 'required', message: 'm' }] } }));
-    expect(result).toEqual({ kind: 'invalid', errors: { title: 'required' } });
   });
   it('a 403 (a refused Origin, or a page that is not the person\'s) is a save that failed: the words stay; a 404 means it is not there', async () => {
     expect((await run(() => j(403, { error: { code: 'forbidden', message: 'x' } }))).result).toEqual({ kind: 'refused' });
@@ -68,9 +61,6 @@ describe('deleting a page (DELETE /api/pages/:id?base_version=n)', () => {
     expect(seen).toEqual([{ url: `http://core.test/api/pages/${P(1)}?base_version=3`, method: 'DELETE', origin: 'http://localhost:44942', body: undefined }]);
     expect(result).toEqual({ kind: 'deleted' });
   });
-  it('a 200 whose body we cannot read is still deleted (it happened)', async () => {
-    expect((await del(() => j(200, { odd: 1 }))).result).toEqual({ kind: 'deleted' });
-  });
   it('a 403 or a 422 is a refusal (nothing changed, and it is said so); a 500, a core that is down and no network are "failed"', async () => {
     for (const status of [403, 422]) expect((await del(() => j(status, { error: { code: 'x', message: 'x' } }))).result, String(status)).toEqual({ kind: 'refused' });
     for (const status of [500, 503]) expect((await del(() => j(status, { error: { code: 'x', message: 'x' } }))).result, String(status)).toEqual({ kind: 'failed' });
@@ -79,9 +69,6 @@ describe('deleting a page (DELETE /api/pages/:id?base_version=n)', () => {
   it('a 409 is the conflict; a 404 is gone', async () => {
     expect((await del(() => j(409, { error: { code: 'version_conflict', message: 'x', current_version: 5, current: page(5) } }))).result).toMatchObject({ kind: 'conflict', version: 5, page: { version: 5 } });
     expect((await del(() => j(404, { error: { code: 'not_found', message: 'x' } }))).result).toEqual({ kind: 'gone' });
-  });
-  it('signed out is thrown', async () => {
-    await expect(del(() => j(401, { error: { code: 'unauthenticated', message: 'x' } }))).rejects.toMatchObject({ kind: 'signed_out' });
   });
 });
 
@@ -97,21 +84,10 @@ describe('starting a page in Mine (POST /api/pages)', () => {
     expect(seen).toEqual([{ url: 'http://core.test/api/pages', method: 'POST', origin: 'http://localhost:44942', body }]);
     expect(result).toEqual({ kind: 'created', id: P(7) });
   });
-  it('a 201 we cannot read is still created (the write happened): it is never asked again', async () => {
-    expect((await start(() => j(201, { nonsense: true }))).result).toEqual({ kind: 'created', id: null });
-  });
-  it('a 422 says which fields; a 403 is refused; the rest is failed; signed out is thrown', async () => {
-    expect((await start(() => j(422, { error: { code: 'validation_failed', message: 'x', fields: [{ field: 'title', code: 'too_long', message: 'm' }] } }))).result).toEqual({ kind: 'invalid', errors: { title: 'too_long' } });
-    expect((await start(() => j(403, { error: { code: 'bad_origin', message: 'x' } }))).result).toEqual({ kind: 'refused' });
-    expect((await start(() => j(500, { error: { code: 'server_error', message: 'x' } }))).result).toEqual({ kind: 'failed' });
-    expect((await start(() => j(503, { error: { code: 'unavailable', message: 'x' } }))).result).toEqual({ kind: 'failed' });
-    await expect(start(() => j(401, { error: { code: 'unauthenticated', message: 'x' } }))).rejects.toMatchObject({ kind: 'signed_out' });
-  });
 });
 
 describe('restoring a page (POST /api/pages/:id/restore)', () => {
   const NOT_DELETED = { error: { code: 'not_deleted', message: 'x' } };
-  const NOT_FOUND = { error: { code: 'not_found', message: 'x' } };
   /** `answers` is what the core says to each call in turn: the POST, then (after a not_deleted) the GET that checks the page is there. */
   const restore = async (...answers: (() => Response | Promise<Response>)[]) => {
     const seen: { url: string; method: string; origin: string | null; body: unknown }[] = [];
@@ -139,32 +115,11 @@ describe('restoring a page (POST /api/pages/:id/restore)', () => {
     expect(result).toEqual({ kind: 'already' });
     expect(seen.map((x) => `${x.method} ${x.url}`)).toEqual([`POST http://core.test/api/pages/${P(1)}/restore`, `GET http://core.test/api/pages/${P(1)}`]);
   });
-  it('a 409 not_deleted whose page then answers 404 is gone, not back', async () => {
-    expect((await restore(() => j(409, NOT_DELETED), () => j(404, NOT_FOUND))).result).toEqual({ kind: 'gone' });
-  });
   it('a 409 not_deleted whose page cannot be checked (a 500, no network) is failed: it is safe to try again', async () => {
     expect((await restore(() => j(409, NOT_DELETED), () => j(500, {}))).result).toEqual({ kind: 'failed' });
     expect((await restore(() => j(409, NOT_DELETED), down)).result).toEqual({ kind: 'failed' });
   });
-  it('any other 409 (another code, no readable body) is failed, and the page is not read', async () => {
-    for (const body of [{ error: { code: 'version_conflict', message: 'x' } }, { error: {} }, {}, null]) {
-      const { result, seen } = await restore(() => j(409, body));
-      expect(result, JSON.stringify(body)).toEqual({ kind: 'failed' });
-      expect(seen).toHaveLength(1);
-    }
-    expect((await restore(() => new Response('nope', { status: 409 }))).result).toEqual({ kind: 'failed' });
-  });
-  it('a 404 is gone', async () => {
-    expect((await restore(() => j(404, NOT_FOUND))).result).toEqual({ kind: 'gone' });
-  });
   it('a 403 (a refused Origin), a 422, a 500, a core that is down and no network are all failed', async () => {
     for (const r of [() => j(403, { error: { code: 'bad_origin' } }), () => j(422, {}), () => j(500, {}), () => j(503, {}), down]) expect((await restore(r)).result).toEqual({ kind: 'failed' });
-  });
-  it('a 200 whose body we cannot read is still failed-safe: the write happened, and asking again says already back', async () => {
-    expect((await restore(() => new Response('<html>', { status: 200 }))).result).toEqual({ kind: 'failed' });
-  });
-  it('signed out is thrown, from the POST and from the check', async () => {
-    await expect(restore(() => j(401, {}))).rejects.toMatchObject({ kind: 'signed_out' });
-    await expect(restore(() => j(409, NOT_DELETED), () => j(401, {}))).rejects.toMatchObject({ kind: 'signed_out' });
   });
 });

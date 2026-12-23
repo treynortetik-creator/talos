@@ -1,6 +1,6 @@
 // Pending app requests, shared by the live bridge and the hook processes through files (M5.2, M5.5). One schema
 // (AppPendingRequest). A claim is an atomic rename into claimed/, so only one process wins it.
-import { readdirSync, readFileSync, renameSync, statSync, unlinkSync } from 'node:fs'
+import { readdirSync, readFileSync, renameSync, statSync, unlinkSync, utimesSync } from 'node:fs'
 import { join } from 'node:path'
 import { AppPendingRequest, type AppPendingRequestT, AppRequestId, CaptureId, IsoTs, jcs } from '@talos-app/protocol'
 import type { z } from 'zod'
@@ -22,6 +22,19 @@ export function ensureAppDirs(p: AppPaths): void {
 }
 
 const fileOf = (dir: string, id: string) => join(dir, `${id}.json`)
+/** A request ended while the disk had no room for its tombstone: the old file under this name (see `endPending`). */
+const endedName = (id: string) => `${id}.ended.json`
+
+/** The request in one pending file. The name decides when it says "ended": whatever the text still says, it is a tombstone. */
+function parsePending(dir: string, name: string): AppPendingRequestT | undefined {
+  const f = join(dir, name)
+  const r = AppPendingRequest.safeParse(JSON.parse(readFileSync(f, 'utf8')))
+  if (!r.success) return undefined
+  if (name === `${r.data.request_id}.json`) return r.data
+  if (name !== endedName(r.data.request_id)) return undefined
+  const until = new Date(Math.round(statSync(f).mtimeMs) + TOMBSTONE_MS).toISOString()
+  return { ...r.data, state: 'expired', expires_at: until }
+}
 
 export function writePending(p: AppPaths, req: AppPendingRequestT): void {
   const parsed = AppPendingRequest.parse(req)
@@ -31,19 +44,42 @@ export function writePending(p: AppPaths, req: AppPendingRequestT): void {
 
 export function readPending(p: AppPaths, id: string): AppPendingRequestT | undefined {
   if (!AppRequestId.safeParse(id).success) return undefined
+  for (const name of [`${id}.json`, endedName(id)]) {
+    try {
+      const r = parsePending(p.pending, name)
+      if (r) return r
+    } catch {
+      // not there, or not readable
+    }
+  }
+  return undefined
+}
+
+/**
+ * Ends a request: its file becomes an `expired` tombstone for TOMBSTONE_MS, so the gate refuses a late call. Never throws. The
+ * tombstone is a new file and a full disk has no room for one: then the old file is renamed, which needs none, and its name says
+ * it ended. Deleting it is the last resort, because the gate knows nothing of a request with no file and lets the call pass.
+ */
+export function endPending(p: AppPaths, req: AppPendingRequestT, nowMs: number, warn?: Warn): void {
   try {
-    const r = AppPendingRequest.safeParse(JSON.parse(readFileSync(fileOf(p.pending, id), 'utf8')))
-    return r.success ? r.data : undefined
-  } catch {
-    return undefined
+    writePending(p, { ...req, state: 'expired', expires_at: new Date(nowMs + TOMBSTONE_MS).toISOString() })
+  } catch (e) {
+    warn?.('app request tombstone not written', { error: (e as Error).message })
+    const from = fileOf(p.pending, req.request_id)
+    try {
+      utimesSync(from, nowMs / 1000, nowMs / 1000) // its 10 minutes start now
+      renameSync(from, join(p.pending, endedName(req.request_id)))
+    } catch {
+      removePending(p, req.request_id)
+    }
   }
 }
 
 export function removePending(p: AppPaths, id: string): void {
   if (!AppRequestId.safeParse(id).success) return
-  for (const dir of [p.pending, p.claimed]) {
+  for (const f of [fileOf(p.pending, id), join(p.pending, endedName(id)), fileOf(p.claimed, id)]) {
     try {
-      unlinkSync(fileOf(dir, id))
+      unlinkSync(f)
     } catch {
       // already gone
     }
@@ -69,8 +105,8 @@ export function listPending(p: AppPaths, nowMs: number): PendingListing {
     if (!n.endsWith('.json') || n.startsWith('.')) continue
     const f = join(p.pending, n)
     try {
-      const r = AppPendingRequest.safeParse(JSON.parse(readFileSync(f, 'utf8')))
-      if (r.success && `${r.data.request_id}.json` === n) out.requests.push(r.data)
+      const r = parsePending(p.pending, n)
+      if (r) out.requests.push(r)
       else out.corrupt.push({ file: n, ageMs: nowMs - statSync(f).mtimeMs })
     } catch {
       let age = 0

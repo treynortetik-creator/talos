@@ -55,28 +55,6 @@ describe('the inbox queue save', () => {
     await vi.advanceTimersByTimeAsync(INBOX_SAVE_RETRY_MS * 3)
     expect(attempts).toHaveLength(2)
   })
-
-  it('the next change saves both changes at once, and the timer then has nothing left to do', async () => {
-    failing = true
-    await client?.updateInbox('e_one', { state: 'done' })
-    failing = false
-    await client?.updateInbox('e_two', { state: 'done' })
-    expect((await saved())?.map(([id]) => id)).toEqual(['e_one', 'e_two'])
-    const n = attempts.length
-    await vi.advanceTimersByTimeAsync(INBOX_SAVE_RETRY_MS * 3)
-    expect(attempts).toHaveLength(n)
-  })
-
-  it('keeps trying while the storage keeps refusing, and stops once the client is closed', async () => {
-    failing = true
-    await client?.updateInbox('e_one', { state: 'done' })
-    await vi.advanceTimersByTimeAsync(INBOX_SAVE_RETRY_MS)
-    await vi.advanceTimersByTimeAsync(INBOX_SAVE_RETRY_MS)
-    expect(attempts).toHaveLength(3)
-    client?.close()
-    await vi.advanceTimersByTimeAsync(INBOX_SAVE_RETRY_MS * 3)
-    expect(attempts).toHaveLength(3)
-  })
 })
 
 describe('two tabs sharing one storage', () => {

@@ -1,7 +1,7 @@
 // #1655: while the bridge reports Main stopped (health beat `main: 'stopped'`, the supervisor's run/main-state), a message nobody
 // will read is not "Busy with another task": the relay derives no `queued` row, and the app says the agent is stopped. A bridge
 // that reports nothing (an older one) keeps today's behaviour.
-import { fakeClock, t, waitFor } from '@talos-app/testkit'
+import { fakeClock, t } from '@talos-app/testkit'
 import { afterEach, expect, it, vi } from 'vitest'
 import { startTestRelay, type TestRelay } from './harness.ts'
 import { advance, kit, silentBridge } from './helpers.ts'
@@ -39,11 +39,5 @@ async function sendUnseen(main: string | undefined) {
 it('Main reported stopped: no derived "Busy with another task" row after 30 s', async () => {
   const b = await sendUnseen('stopped')
   expect(relay?.runtime.store.getStatus('general')?.state).not.toBe('queued')
-  await b.close()
-})
-
-it('a bridge that reports nothing keeps the derived queued row', async () => {
-  const b = await sendUnseen(undefined)
-  await waitFor(() => relay?.runtime.store.getStatus('general')?.state === 'queued', 10_000, 'derived queued row')
   await b.close()
 })

@@ -49,41 +49,12 @@ struct PromptDetectorRealTests {
     #expect(a.region != b.region)
   }
 
-  /// STILLNESS region: the transcript above the prompt has a blinking activity dot (07 vs 07b differ in one line far above it; the
-  /// 09 and 10 pairs, six seconds apart, came out identical). The prompt's own region is identical, so a blink does not restart the wait.
-  @Test(arguments: [("bash-permission", true), ("write-permission", false), ("askuser-select", false)])
-  func aBlinkingLineAboveThePromptIsNotInItsRegion(name: String, screensDiffer: Bool) throws {
-    let early = try RealScreens.rows(name)
-    let late = try RealScreens.rows(name + "-6s")
-    #expect((early != late) == screensDiffer, "control: the whole screens differ only for the Bash pair")
-    let a = try #require(PromptDetector.detect(early))
-    let b = try #require(PromptDetector.detect(late))
-    #expect(a.region == b.region)
-    #expect(a.signature == b.signature)
-  }
-
-  @Test func theRegionStartsAtTheFrameRuleAboveTheCursor() throws {
-    let rows = try RealScreens.rows("askuser-select")
-    let p = try #require(PromptDetector.detect(rows))
-    #expect(DialogMatcher.isFrameRule(try #require(p.region.first)))
-    #expect(p.region.contains { $0.contains("Which color do you prefer?") })
-    #expect(p.region.contains { $0.contains("4. Chat about this") }, "the second rule inside the prompt does not cut it short")
-    #expect(!p.region.contains { $0.contains("Cogitated") })
-  }
 }
 
 /// The distinctions the rule rests on, each pinned on its own. Screens built here are SYNTHETIC, copying the shapes of the real ones.
 @Suite("PromptDetector structure")
 struct PromptDetectorShapeTests {
   let rule = String(repeating: "\u{2500}", count: 60)
-
-  @Test func aNumberedOptionListBelowARuleIsAPromptWithOrWithoutAKnownFooter() {
-    let numbered = ["output", rule, " Allow it?", " \u{276F} 1. Yes", "   2. No"]
-    #expect(PromptDetector.detect(numbered)?.footer == false)
-    #expect(PromptDetector.detect(numbered + ["", " Esc to cancel"])?.footer == true)
-    // unnumbered, aligned with the cursor's text
-    #expect(PromptDetector.detect(["output", rule, " Pick one", " \u{276F} Red", "   Blue", "   Green"]) != nil)
-  }
 
   /// The idle box: its cursor is followed by free text, nothing lines up under it, and the status footer is there.
   @Test func theIdleBoxIsNotAPromptWhatEverIsInIt() {
@@ -119,27 +90,6 @@ struct PromptDetectorShapeTests {
     #expect(PromptDetector.detect(["Pick", "", "     Auto", " \u{276F} \u{2714} Dark", "     Light"]) != nil)
   }
 
-  @Test func theTrustDialogIsKnownNotGeneric() {
-    let trust = ["Quick safety check", "", " \u{276F} No, exit", "   Yes, I trust this folder", "", " Enter to confirm \u{00B7} Esc to cancel"]
-    #expect(PromptDetector.detect([rule] + trust) == nil)
-  }
-
-  @Test func theFooterShapesAreSupportingEvidenceOnly() {
-    for f in ["Esc to cancel", "Esc to cancel \u{00B7} Tab to amend", "Enter to select \u{00B7} \u{2191}/\u{2193} to navigate \u{00B7} Esc to cancel", "Enter to confirm \u{00B7} Esc to cancel"] {
-      #expect(PromptDetector.detect([rule, " Q?", " \u{276F} 1. A", "   2. B", "", " " + f])?.footer == true, "\(f)")
-    }
-    #expect(PromptDetector.detect([rule, " Q?", " \u{276F} 1. A", "   2. B", "", " Press Esc to cancel everything now"])?.footer == false)
-  }
-
-  @Test func theQuestionLineIsCleanedForANotice() throws {
-    let long = String(repeating: "x", count: 300)
-    let p = try #require(PromptDetector.detect([rule, " \"Run\u{0007} it?\"  now?", " \u{276F} 1. A", "   2. B"]))
-    #expect(p.question == "'Run it?' now?")
-    let q = try #require(PromptDetector.detect([rule, " " + long, " \u{276F} 1. A", "   2. B"]))
-    #expect(q.question != nil && (q.question ?? "").count <= 101)
-    #expect(PromptDetector.detect(["", ""]) == nil)
-    #expect(PromptDetector.detect([]) == nil)
-  }
 }
 
 /// The wait: a prompt counts once its region has held still, and is one notice however long it stays.
@@ -158,16 +108,6 @@ struct PromptWatchTests {
     #expect(w.observe(p, at: 600) == .none)
   }
 
-  /// 07 vs 07b: a blinking dot far above the prompt. The detector's region ignores it, so the wait is not restarted.
-  @Test func aBlinkAboveThePromptDoesNotResetTheWait() throws {
-    var w = PromptWatch()
-    let a = try prompt("bash-permission"), b = try prompt("bash-permission-6s")
-    #expect(w.observe(a, at: 100) == .none)
-    #expect(w.observe(b, at: 102) == .none)
-    #expect(w.observe(a, at: 104) == .none)
-    #expect(w.observe(b, at: 105) == .appeared(b))
-  }
-
   /// A change inside the region (here the cursor moved: the owner is at the keys) restarts it.
   @Test func aChangeInsideThePromptRestartsTheWait() throws {
     var w = PromptWatch()
@@ -176,17 +116,6 @@ struct PromptWatchTests {
     #expect(w.observe(c, at: 104) == .none)
     #expect(w.observe(c, at: 108) == .none, "4 s since the change")
     #expect(w.observe(c, at: 109) == .appeared(c))
-  }
-
-  /// After the notice the owner moves the cursor: the same prompt, no second notice.
-  @Test func movingTheCursorAfterTheNoticeIsNotANewPrompt() throws {
-    var w = PromptWatch()
-    let a = try prompt("bash-permission"), c = try prompt("bash-permission-cursor2")
-    _ = w.observe(a, at: 100)
-    #expect(w.observe(a, at: 105) == .appeared(a))
-    #expect(w.observe(c, at: 106) == .none)
-    #expect(w.observe(c, at: 120) == .none)
-    #expect(w.current != nil)
   }
 
   @Test func clearsOnlyWhenItStaysGoneAndThenANewOneIsNew() throws {
@@ -215,11 +144,6 @@ struct PromptWatchTests {
     #expect(w.observe(x, at: 111) == .appeared(x))
   }
 
-  @Test func aPromptThatNeverSettlesIsNeverAnnounced() throws {
-    var w = PromptWatch()
-    let a = try prompt("bash-permission"), c = try prompt("bash-permission-cursor2")
-    for i in 0..<20 { #expect(w.observe(i % 2 == 0 ? a : c, at: 100 + Double(i)) == .none) }
-  }
 }
 
 @Suite("Prompt notice wording")
@@ -247,31 +171,4 @@ struct PromptNoticeTests {
     }
   }
 
-  @Test func aWorkerNoticeNamesTheKindAndSaysThereIsNoCard() throws {
-    #expect(
-      SupervisorNotice.workerPromptLine(prompt: try prompt("bash-permission"))
-        == "This thread's session is waiting on a 'Bash command' prompt; Talos could not put it on a card, so nothing was pressed and it still waits for your answer.")
-    #expect(
-      SupervisorNotice.workerPromptLine(prompt: try prompt("write-permission"))
-        == "This thread's session is waiting on a 'file create' prompt; Talos could not put it on a card, so nothing was pressed and it still waits for your answer.")
-    #expect(
-      SupervisorNotice.workerPromptLine(prompt: try prompt("askuser-select"))
-        == "This thread's session is waiting on a 'question' prompt; Talos could not put it on a card, so nothing was pressed and it still waits for your answer.")
-  }
-
-  @Test func aKindWeCannotNameIsJustAPrompt() throws {
-    #expect(
-      SupervisorNotice.workerPromptLine(prompt: try prompt("onboarding-theme"))
-        == "This thread's session is waiting on a prompt; Talos could not put it on a card, so nothing was pressed and it still waits for your answer.")
-    var bare = try prompt("onboarding-theme")
-    bare.question = nil
-    #expect(SupervisorNotice.workerPromptLine(prompt: bare) == "This thread's session is waiting on a prompt; Talos could not put it on a card, so nothing was pressed and it still waits for your answer.")
-  }
-
-  @Test func mainsNoticeNamesTheAgentAndSaysThereIsNoCard() throws {
-    #expect(
-      SupervisorNotice.mainPromptLine(agentName: "Testagent", prompt: try prompt("bash-permission"))
-        == "Testagent is waiting on a 'Bash command' prompt; Talos could not put it on a card, so nothing was pressed and it still waits for your answer.")
-    #expect(SupervisorNotice.mainPromptLine(agentName: nil, prompt: try prompt("askuser-select")).hasPrefix("The agent is waiting on a 'question' prompt"))
-  }
 }

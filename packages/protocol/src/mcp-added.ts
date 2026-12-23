@@ -2,10 +2,11 @@
 // web address (http). The bridge keeps the list in its own folder and hands it to Main; it never writes Claude's own config files.
 // The request is an owner frame answered on the bridge's read queue (like agents_md.*): the relay passes it to the Mac and the answer
 // back to the asking socket, and stores or replays neither. A secret (a header, an env value, an OAuth client secret) travels only
-// inside the signed `add` request, never in an answer: the answer names each tool and says whether it holds any secret.
+// inside the signed `add` or `import` request, never in an answer: the answer names each tool and says whether it holds any secret.
 import { z } from 'zod'
 import { frame, ownerFrame } from './frame-base.ts'
 import { Ulid } from './ids.ts'
+import { redact } from './redact.ts'
 import { MCP_NEVER_OPEN, WORKER_MCP_APP } from './worker-mcp.ts'
 
 /** The Mac answers `mcp_added.request` (a live main bridge): the app offers "Add a tool" only then. */
@@ -69,10 +70,13 @@ export function isWebAddress(text: string): boolean {
 /** The port of the sign-in's local redirect address (`claude mcp add --callback-port`). */
 export const McpAddedCallbackPort = z.number().int().min(1).max(65535)
 
+/** The id of an OAuth client registered beforehand (`claude mcp add --client-id`). */
+export const McpAddedClientId = z.string().min(1).max(500)
+
 /** A registered client, a fixed redirect port, or both: a port alone is a server that registers its client itself. */
 export const McpAddedOauth = z
   .strictObject({
-    client_id: z.string().min(1).max(500).optional(),
+    client_id: McpAddedClientId.optional(),
     client_secret: z.string().max(MCP_ADDED_FIELD_MAX).optional(),
     callback_port: McpAddedCallbackPort.optional(),
   })
@@ -175,8 +179,42 @@ export const MCP_ADDED_WORDING = {
   unreadable: "Your Mac couldn't read the list of tools it had saved.",
   importFailed: "Your Mac couldn't read your Claude setup.",
   importGone: 'That tool is not in your Claude setup any more.',
+  importNoClient:
+    'Nothing was added: your Claude setup has no sign-in client id for this tool, so a client secret cannot be used. Show your Claude tools again, then add it.',
   importValues: 'Type the values Claude had written for this tool, then add it.',
+  secretHeaders: 'Talos cannot give Claude a client secret for a tool that also has headers. Take one of them out.',
+  secretAddress:
+    'Talos cannot give Claude a client secret for this tool: its web address may hold a key (a sign-in part, a ?, a #, a $ or a long code). Use the plain address.',
 } as const
+
+/** A run of letters and digits long enough to be a key, or a UUID. */
+const KEY_LIKE =
+  /(?=[A-Za-z0-9]*\d)(?=[A-Za-z0-9]*[A-Za-z])[A-Za-z0-9]{16,}|[0-9]{16,}|[A-Za-z0-9]{32,}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-/i
+
+/**
+ * Why a client secret cannot be used with this tool, in plain words; undefined when it can. Claude keeps a client secret under the tool's
+ * name, address and headers, and its own command for saving one takes the address as an argument, which other programs can see for a
+ * moment. So an address that may hold a key is refused, and so is a tool with headers (Claude looks those up under another key).
+ */
+export function clientSecretBlock(s: { url: string; headers: Record<string, string> }): string | undefined {
+  if (Object.keys(s.headers).length > 0) return MCP_ADDED_WORDING.secretHeaders
+  let u: URL
+  let path: string
+  try {
+    u = new URL(s.url)
+    path = decodeURIComponent(u.pathname)
+  } catch {
+    return MCP_ADDED_WORDING.secretAddress
+  }
+  const plain =
+    /^https?:$/.test(u.protocol) &&
+    !/[?#$@\\]/.test(s.url) &&
+    !u.username &&
+    !u.password &&
+    !KEY_LIKE.test(path) &&
+    redact(s.url) === s.url
+  return plain ? undefined : MCP_ADDED_WORDING.secretAddress
+}
 
 export const McpAddedRequestFrame = ownerFrame('mcp_added.request', {
   request_id: Ulid,
@@ -186,6 +224,8 @@ export const McpAddedRequestFrame = ownerFrame('mcp_added.request', {
   name: z.string().max(200).optional(),
   /** With `import`: the values the owner typed again, by the name of the header or environment variable. Nothing else of the tool travels. */
   values: varsOf(HEADER_NAME).optional(),
+  /** With `import`: the sign-in client secret the owner typed, for a tool whose candidate has `has_client_id`. Never read from Claude's setup. */
+  client_secret: VarValue.optional(),
 })
 
 /** One added tool as an answer shows it: never a secret, only whether it holds one. */
@@ -211,6 +251,8 @@ export const McpAddedCandidate = z.object({
   /** A folder when the server applies to one project only (the owner's own words: a path he chose), else absent. */
   project: z.string().max(500).optional(),
   values_to_enter: z.array(z.string().max(200)).max(MCP_ADDED_VARS_MAX * 2),
+  /** Claude signs in to it with a client id set up ahead of time, which comes along. It may also need a client secret, which does not: the owner types it. */
+  has_client_id: z.boolean().optional(),
   /** Already in the Talos list. */
   added: z.boolean(),
 })

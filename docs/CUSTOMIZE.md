@@ -13,7 +13,8 @@ an ordinary edit. Anything else in that file needs the owner. Start with [`AGENT
 - Colours have three blocks: `:root[data-brand="talos"][data-theme="light"]`, the `prefers-color-scheme: dark` block, and
   `[data-theme="dark"]`. Change a colour in the dark pair together, and check both themes at phone width.
 - tokens.css is not the only place that holds the brand colour. The brand black `#141110` is also in `apps/web/index.html`
-  (the `theme-color` meta tag), in the fallback in `apps/web/src/lib/theme.ts` (`applyTheme`), and in
+  (the `theme-color` meta tag and the launch screen), in `apps/web/src/features/launch/BootScreen.tsx` (the same launch screen,
+  drawn by the app; both match the iPhone's `LaunchScreen.storyboard`), in the fallback in `apps/web/src/lib/theme.ts` (`applyTheme`), and in
   `apps/mobile/capacitor.config.ts` (`backgroundColor`), `apps/web/public/manifest.webmanifest`, `apps/mobile/www/offline.html`
   and `apps/web/src/ui/threadIcons.ts`. The test in `apps/mobile/test/package-e.test.ts` pins it too.
 - A new brand is a new `[data-brand="..."]` block plus its own assets folder (the header comment of `tokens.css` says so),

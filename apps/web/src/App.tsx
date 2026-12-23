@@ -13,22 +13,26 @@ import { spendArm } from './features/cards/arm.tsx'
 import { CHECK_SERVER, ConnectionDiagnosis } from './features/health/ConnectionDiagnosis.tsx'
 import { HelpLoading } from './features/help/HelpLoading.tsx'
 import { HELP_PATH } from './features/help/path.ts'
+import { cardGoneState } from './features/home/CardGoneNotice.tsx'
+import { BootScreen } from './features/launch/BootScreen.tsx'
+import { dropTap, signInFrom } from './features/launch/pushRef.ts'
 import { JoinInvitePage } from './features/onboarding/JoinInvitePage.tsx'
 import { RouteTracker } from './features/problems/routes.ts'
 import { refreshNativeOnOpen, startNativeResume } from './features/pwa/nativePush.ts'
 import { PushRefRoute } from './features/pwa/PushRefRoute.tsx'
 import { resubscribeOnOpen } from './features/pwa/push.ts'
 import { registerServiceWorker } from './features/pwa/register.ts'
-import { DriveScreen, HomeScreen, MemoryScreen, SearchScreen, ShareScreen } from './features/registry.ts'
+import { DriveScreen, MemoryScreen, SearchScreen, ShareScreen } from './features/registry.ts'
 import { useSessionController } from './features/session/store.ts'
 import { ThemeSync } from './features/settings/ThemeSync.tsx'
+import { StartRoute } from './features/start/StartRoute.tsx'
 import { useThreadSessionsController } from './features/thread-sessions/store.ts'
 import { AudioOnLeave } from './features/threads/AudioOnLeave.tsx'
 import { PdfRoute } from './features/threads/PdfPreview.tsx'
 import { ThreadScreen, ThreadView } from './features/threads/ThreadScreen.tsx'
 import { ClientProvider, type TalosClient, useTalos, useTalosClient } from './lib/client.ts'
 import { type ConnectionMeta, createMetaStore, MetaProvider } from './lib/connectionMeta.ts'
-import { WAKE_PROBE_MS } from './lib/socket-constants.ts'
+import { GONE_GRACE_MS } from './lib/socket-constants.ts'
 import type { SocketClient } from './lib/socketClient.ts'
 import type { Storage } from './lib/storage.ts'
 import { StorageProvider, useStorage } from './lib/storageContext.tsx'
@@ -36,9 +40,7 @@ import { noteOpen } from './lib/threadOpens.ts'
 import { keepsUnsent } from './lib/unsent.ts'
 import { Shell } from './Shell.tsx'
 import { AppErrorBoundary } from './ui/ErrorBoundary.tsx'
-import { Button } from './ui/index.ts'
 import { Mascot } from './ui/Mascot.tsx'
-import { PotteryFrieze } from './ui/Meander.tsx'
 
 const SettingsScreen = lazy(() =>
   import('./features/settings/SettingsScreen.tsx').then((m) => ({ default: m.SettingsScreen })),
@@ -71,33 +73,7 @@ const ThreadOverviewScreen = lazy(() =>
 const BrowserScreen = lazy(() => import('./features/browser/BrowserScreen.tsx'))
 const HelpScreen = lazy(() => import('./features/help/HelpScreen.tsx').then((m) => ({ default: m.HelpScreen })))
 const FAKE = import.meta.env.VITE_FAKE === '1'
-/** How long a stale 'online' (no new `ready` since the screen opened) is trusted before a missing card is called gone. */
-/** Longer than the wake probe (WAKE_PROBE_MS): a dead socket is only replaced after that, and the replacement's `ready` may still carry the card. */
-const GONE_GRACE_MS = WAKE_PROBE_MS + 4000
 const isSocket = (c: TalosClient): c is SocketClient => 'ensureDevice' in c
-
-/**
- * `onTrouble` adds a quiet link that is there from the first frame, not after a delay: storage that never answers has no
- * moment at which a timer could honestly call it hung, so the owner decides.
- */
-function Splash({ onTrouble }: { onTrouble?: () => void }) {
-  return (
-    <main className="grid min-h-dvh place-items-center bg-bg">
-      <div className="flex flex-col items-center gap-6">
-        <Mascot state="working" size={120} name="Talos" />
-        <PotteryFrieze />
-        <p role="status" className="m-0 text-text-2">
-          Loading…
-        </p>
-        {onTrouble && (
-          <Button variant="ghost" onClick={onTrouble}>
-            Taking too long?
-          </Button>
-        )}
-      </div>
-    </main>
-  )
-}
 
 /** Cold start with no network and nothing cached: say so, with a way to try again (never an endless splash). */
 function OfflineStart({ onRetry }: { onRetry: () => void }) {
@@ -224,9 +200,9 @@ function Gate({ children, soft = false }: { children: ReactNode; soft?: boolean 
   }, [authFailed, storage, client])
 
   if (FAKE || soft) return <>{children}</>
-  if (status === 'loading') return <Splash />
+  if (status === 'loading') return <BootScreen />
   if (status === 'error') return <OfflineStart onRetry={retry} />
-  if (status === 'anon') return <Navigate to="/login" state={{ from: loc.pathname + loc.search }} replace />
+  if (status === 'anon') return <ToLogin shown={loc.pathname + loc.search} />
   if (startFailed || (hasKey === null && openingHelp)) {
     return (
       <StorageRecovery
@@ -241,9 +217,16 @@ function Gate({ children, soft = false }: { children: ReactNode; soft?: boolean 
       />
     )
   }
-  if (hasKey === null) return <Splash onTrouble={() => setOpeningHelp(true)} />
+  if (hasKey === null) return <BootScreen onTrouble={() => setOpeningHelp(true)} />
   if (!hasKey) return <Navigate to="/enroll" replace />
   return <>{children}</>
+}
+
+/** Leaves for the sign-in page. Where to come back to is read once: this redirect changes the address itself. */
+function ToLogin({ shown }: { shown: string }) {
+  const [state] = useState(() => ({ from: signInFrom(shown) }))
+  useEffect(dropTap, [])
+  return <Navigate to="/login" state={state} replace />
 }
 
 function useMetaAuthFailed(client: TalosClient): boolean {
@@ -285,7 +268,7 @@ function CardScreen({ id }: { id: string }) {
   }, [gone, id])
   if (!card)
     return gone ? (
-      <Navigate to="/" replace />
+      <Navigate to="/" state={cardGoneState(id)} replace />
     ) : (
       <div className="relative flex-1 p-6 text-text-2">
         Loading…
@@ -344,32 +327,16 @@ export function App({ client, storage }: { client: TalosClient; storage: Storage
                     </Gate>
                   }
                 >
-                  <Route
-                    index
-                    element={
-                      <Suspense fallback={null}>
-                        <HomeScreen />
-                      </Suspense>
-                    }
-                  />
-                  <Route
-                    path="welcome"
-                    element={
-                      <Suspense fallback={<Splash />}>
-                        <WelcomeScreen />
-                      </Suspense>
-                    }
-                  />
+                  {/* No Suspense boundary of their own: a new one would show its fallback at once, where the shell's keeps the
+                      view being left on screen until the next one's code is here. */}
+                  <Route index element={<StartRoute />} />
+                  {/* old ways in, from before the bell took the place of the start page */}
+                  <Route path="home" element={<StartRoute bell />} />
+                  <Route path="needs-you" element={<StartRoute bell />} />
+                  <Route path="welcome" element={<WelcomeScreen />} />
                   <Route path="threads" element={<ThreadList />} />
                   <Route path="t/:thread" element={<ThreadScreen />} />
-                  <Route
-                    path="t/:thread/overview"
-                    element={
-                      <Suspense fallback={null}>
-                        <ThreadOverviewScreen />
-                      </Suspense>
-                    }
-                  />
+                  <Route path="t/:thread/overview" element={<ThreadOverviewScreen />} />
                   <Route path="card/:id" element={<CardRoute />} />
                   <Route path="open/:ref" element={<PushRefRoute />} />
                   <Route path="schedules" element={<SchedulesScreen />} />
@@ -378,57 +345,15 @@ export function App({ client, storage }: { client: TalosClient; storage: Storage
                   <Route path="schedules/:id" element={<ScheduleDetailScreen />} />
                   <Route path="settings" element={<SettingsScreen />} />
                   <Route path="settings/:section" element={<SettingsScreen />} />
-                  <Route
-                    path="search"
-                    element={
-                      <Suspense fallback={null}>
-                        <SearchScreen />
-                      </Suspense>
-                    }
-                  />
-                  <Route
-                    path="memory"
-                    element={
-                      <Suspense fallback={null}>
-                        <MemoryScreen />
-                      </Suspense>
-                    }
-                  />
+                  <Route path="search" element={<SearchScreen />} />
+                  <Route path="memory" element={<MemoryScreen />} />
                   {/* the old memory browser's paths (notes, the graph) are gone: Nyx's screen is the nearest */}
                   <Route path="memory/*" element={<Navigate to="/memory" replace />} />
-                  <Route
-                    path="files"
-                    element={
-                      <Suspense fallback={null}>
-                        <ThreadFilesScreen />
-                      </Suspense>
-                    }
-                  />
+                  <Route path="files" element={<ThreadFilesScreen />} />
                   <Route path="terminal" element={<TerminalScreen />} />
-                  <Route
-                    path="browser"
-                    element={
-                      <Suspense fallback={null}>
-                        <BrowserScreen />
-                      </Suspense>
-                    }
-                  />
-                  <Route
-                    path="drive"
-                    element={
-                      <Suspense fallback={null}>
-                        <DriveScreen />
-                      </Suspense>
-                    }
-                  />
-                  <Route
-                    path="share"
-                    element={
-                      <Suspense fallback={null}>
-                        <ShareScreen />
-                      </Suspense>
-                    }
-                  />
+                  <Route path="browser" element={<BrowserScreen />} />
+                  <Route path="drive" element={<DriveScreen />} />
+                  <Route path="share" element={<ShareScreen />} />
                   <Route path="*" element={<Navigate to="/" replace />} />
                 </Route>
               </Routes>

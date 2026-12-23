@@ -16,6 +16,7 @@ import { Input, Switch } from '../../ui/index.ts'
 import { Link } from '../../ui/link.tsx'
 import type { SettingsSectionProps } from '../contracts.ts'
 import { friendlyPatchError } from '../threads/manage/useThreadPatch.ts'
+import { useAgentName } from '../threads/useThreads.ts'
 import { useThreadSessionsSupported, useWorkersStatus, workerLine } from './store.ts'
 
 export function WorkerLimits({ readOnly }: SettingsSectionProps) {
@@ -25,6 +26,7 @@ export function WorkerLimits({ readOnly }: SettingsSectionProps) {
 
 export function ThreadSessionsSection({ readOnly }: SettingsSectionProps) {
   const host = useHost()
+  const agent = useAgentName()
   const client = useTalosClient()
   const config = useTalos((s) => s.config)
   const threads = useTalos((s) => s.threads)
@@ -79,8 +81,8 @@ export function ThreadSessionsSection({ readOnly }: SettingsSectionProps) {
         <>
           <p className="m-0 text-sm text-text-2">
             {supported
-              ? 'Then turn on Its own agent in a thread’s settings. Everything else stays with the main agent.'
-              : 'Your Mac app isn’t running thread agents. The main agent answers every thread.'}
+              ? `Then turn on Its own agent in a thread’s settings. Everything else stays with ${agent}.`
+              : `Your Mac app isn’t running thread agents. ${agent} answers every thread.`}
           </p>
           {paused && (
             <p className="m-0 text-sm" role="status" data-testid="thread-sessions-paused">
@@ -90,7 +92,7 @@ export function ThreadSessionsSection({ readOnly }: SettingsSectionProps) {
               {g?.resets_at
                 ? `${warnOnly ? ', until' : ' until'} ${new Date(g.resets_at).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}`
                 : ''}
-              {warnOnly ? '.' : '. The main agent keeps answering.'}
+              {warnOnly ? '.' : `. ${agent} keeps answering.`}
             </p>
           )}
           {status.threads.length > 0 && (
@@ -102,10 +104,7 @@ export function ThreadSessionsSection({ readOnly }: SettingsSectionProps) {
                     <Link to={`/t/${w.thread_id}`} className="font-medium">
                       {t?.name ?? w.thread_id}
                     </Link>
-                    <span className="text-text-2">
-                      {workerLine(w, host)}
-                      {w.model && w.model !== 'inherit' ? ` · ${w.model}` : ''}
-                    </span>
+                    <span className="text-text-2">{workerLine(w, host, agent)}</span>
                   </li>
                 )
               })}
@@ -202,7 +201,7 @@ function Limits({ readOnly }: { readOnly: boolean }) {
   }
   return (
     <div className="flex flex-col gap-2" data-testid="session-limits">
-      <h3 className="m-0 text-base font-medium">Limits</h3>
+      <h3 className="m-0 text-base font-medium">Thread agent limits</h3>
       {LIMITS.map((l) => {
         const id = `${idBase}-${l.key}`
         return (

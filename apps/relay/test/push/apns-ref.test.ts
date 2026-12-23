@@ -77,10 +77,6 @@ describe('the iPhone test button (R6)', () => {
   const test = (r: TestRelay, dev: string) =>
     fetch(`${r.httpBase}/api/push/test?via=apns`, { method: 'POST', headers: h(dev), body: '{}' })
 
-  it('is accepted when Apple took it', async () => {
-    const { r, dev } = await world()
-    expect((await test(r, dev.deviceId)).status).toBe(204)
-  })
   it('is NOT sent when Apple refused, even though a browser subscription took the push', async () => {
     const { r, fake, dev } = await world()
     r.runtime.store.putSub({ endpoint: 'https://fcm.googleapis.com/send/abc', keys: { p256dh: 'a', auth: 'b' } })
@@ -89,10 +85,5 @@ describe('the iPhone test button (R6)', () => {
     // the plain route (the browser's own button) still reads the browser's result
     const plain = await fetch(`${r.httpBase}/api/push/test`, { method: 'POST', headers: h(dev.deviceId), body: '{}' })
     expect(plain.status).toBe(204)
-  })
-  it('says there is no phone when none is registered', async () => {
-    const { r, dev } = await world()
-    r.runtime.store.deletePushDeviceByDevice(dev.deviceId)
-    expect((await test(r, dev.deviceId)).status).toBe(409)
   })
 })

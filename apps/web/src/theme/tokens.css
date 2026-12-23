@@ -69,6 +69,7 @@
 /* black-figure (light) is the default */
 :root[data-brand="talos"],
 :root[data-brand="talos"][data-theme="light"] {
+  --control-scheme: light; /* how the browser draws its own form controls (app.css); never set on the page itself */
   --bg: var(--talos-cream); /* #F3E6CF */
   --surface: #fbf4e6;
   --surface-2: #e8d6b6;
@@ -85,6 +86,9 @@
   --focus: var(--talos-black);
   --meander-ink: var(--talos-black);
   --chrome: var(--talos-black);
+  --thread-art-disc: transparent; /* behind a thread's black art outside the sidebar (ThreadIcon): bare on a light page */
+  --thread-art-line: transparent;
+  --thread-art-size: 100%; /* the art's share of the icon box */
   --wave: #8a7660; /* unplayed waveform bars, 3.96:1 on surface */
   --figure-bg: var(--talos-black); /* owner bubbles: black-figure ground */
   --figure-text: #f3e6cf; /* owner bubbles and the phone top band: text, secondary text, link colour */
@@ -106,6 +110,7 @@
 /* red-figure (dark): follows the system unless the user picked light */
 @media (prefers-color-scheme: dark) {
   :root[data-brand="talos"]:not([data-theme="light"]) {
+    --control-scheme: dark;
     --bg: var(--talos-black); /* #141110 */
     --surface: #1c1815;
     --surface-2: #272119;
@@ -123,6 +128,9 @@
     --meander-ink: var(--talos-terracotta); /* red-figure */
     --keyline: inset 0 0 0 3px var(--surface), inset 0 0 0 4px var(--line);
     --chrome: #0c0a09;
+    --thread-art-disc: var(--talos-cream); /* black art vanishes on black: the sidebar's disc, in every theme */
+    --thread-art-line: var(--talos-black);
+    --thread-art-size: 72%;
     --wave: #8f7b64; /* 3.9:1 on surface-2 */
     --figure-bg: #2e261f;
     --figure-text: #f3e6cf; /* owner bubbles and the phone top band: text, secondary text, link colour */
@@ -143,6 +151,7 @@
 
 /* Keep these values identical to the dark block above. */
 :root[data-brand="talos"][data-theme="dark"] {
+  --control-scheme: dark;
   --bg: var(--talos-black);
   --surface: #1c1815;
   --surface-2: #272119;
@@ -160,6 +169,9 @@
   --meander-ink: var(--talos-terracotta);
   --keyline: inset 0 0 0 3px var(--surface), inset 0 0 0 4px var(--line);
   --chrome: #0c0a09;
+  --thread-art-disc: var(--talos-cream);
+  --thread-art-line: var(--talos-black);
+  --thread-art-size: 72%;
   --wave: #8f7b64;
   --figure-bg: #2e261f;
   --figure-text: #f3e6cf; /* owner bubbles and the phone top band: text, secondary text, link colour */
@@ -180,6 +192,7 @@
 /* A black-figure ground inside a light page (owner bubbles, the phone's top-level headers): the red-figure token set,
    scoped. Everything inside reads its colours from these, so nested parts (players, receipts) stay legible. */
 :root[data-brand="talos"] .figure-ground {
+  --control-scheme: dark;
   --surface: var(--figure-surface);
   --surface-2: var(--figure-surface-2);
   --line: var(--figure-line);
@@ -202,6 +215,8 @@
    warning colour the dark theme uses. The light theme's darker --warn is 2.6:1 on it, and the needs-you dot is the only
    cue in the phone header. */
 :root[data-brand="talos"] .frieze {
+  --control-scheme: dark;
+  --scroll-ink: var(--on-chrome-2);
   --warn: var(--frieze-warn);
   --focus: var(--talos-cream); /* light's black ring is invisible on the always-black chrome */
 }
@@ -251,6 +266,7 @@
    like the banner's top frieze. Same scoped token set as .figure-ground. On tablet and up the sidebar is the frieze. */
 @media (max-width: 767.98px) {
   :root[data-brand="talos"] .top-band {
+    --control-scheme: dark;
     --surface: var(--figure-surface);
     --surface-2: var(--figure-surface-2);
     --line: var(--figure-line);

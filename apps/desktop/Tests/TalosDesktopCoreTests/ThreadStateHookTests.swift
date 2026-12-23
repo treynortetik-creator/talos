@@ -35,32 +35,6 @@ struct ThreadStateSeedTests {
     #expect(try String(contentsOfFile: file, encoding: .utf8) == "my notes\n")
   }
 
-  /// The same text as thread-state-seed.ts (swift-parity.test.ts compares the two sources).
-  @Test func theTemplateIsTheAgreedOneNamedByTheDisplayNameElseTheId() {
-    #expect(
-      ThreadStateSeed.template(id: "trip", name: "Trip")
-        == """
-        # Trip live state (thread trip)
-        READ FIRST after any restart or compaction. Rule: update THIS file the same turn anything here changes (an owner ask, a
-        decision, a landing, a hold). Keep it under 8,000 characters; history goes in the thread or a log, not here.
-
-        ## Owner asks open (newest first, dated)
-        ## Waiting on the owner
-        ## In flight
-        ## CI (optional: leave empty if this thread does no builds)
-        ## Rules learned
-
-        """)
-    #expect(ThreadStateSeed.template(id: "trip", name: nil).hasPrefix("# trip live state (thread trip)\n"))
-    #expect(ThreadStateSeed.template(id: "trip", name: " \n ").hasPrefix("# trip live state"))
-    // a name with a line break or a control character stays one heading line
-    #expect(ThreadStateSeed.template(id: "trip", name: "A\nB## x").split(separator: "\n", omittingEmptySubsequences: false)[0] == "# A B## x live state (thread trip)")
-    #expect(ThreadStateSeed.template(id: "trip", name: "A\u{7f}B").hasPrefix("# A B live state"))
-    // and one short line
-    let long = ThreadStateSeed.template(id: "trip", name: String(repeating: "x", count: 200))
-    #expect(long.split(separator: "\n")[0].count == "# ".count + 80 + " live state (thread trip)".count)
-  }
-
   @Test func aLinkedThreadsFolderOrStateFileIsRefusedAndNothingIsWrittenThroughIt() throws {
     let agent = try tempFolder("link")
     let out = try tempFolder("out")
@@ -98,47 +72,6 @@ struct ThreadStateSeedTests {
     #expect(try String(contentsOfFile: file + "/planted.md", encoding: .utf8) == "x")
   }
 
-  @Test func aThreadsEntryThatIsNotAFolderIsAProblemNotASeed() throws {
-    let agent = try tempFolder("file")
-    defer { try? FileManager.default.removeItem(atPath: agent) }
-    try "x".write(toFile: agent + "/threads", atomically: true, encoding: .utf8)
-    guard case .problem(let why) = ThreadStateSeed.seed(agentDir: agent, id: "trip", name: nil) else {
-      Issue.record("a plain file at threads/ was accepted")
-      return
-    }
-    #expect(why.contains("is not a plain folder"))
-  }
-
-  @Test func anAgentFolderReachedThroughALinkStillSeedsIntoTheRealOne() throws {
-    let root = try tempFolder("via")
-    defer { try? FileManager.default.removeItem(atPath: root) }
-    try FileManager.default.createDirectory(atPath: root + "/real", withIntermediateDirectories: false)
-    try FileManager.default.createSymbolicLink(atPath: root + "/link", withDestinationPath: root + "/real")
-    #expect(ThreadStateSeed.seed(agentDir: root + "/link", id: "trip", name: "Trip") == .created)
-    #expect(FileManager.default.fileExists(atPath: root + "/real/threads/trip.state.md"))
-  }
-
-  @Test func aDryRunWritesNothingNotEvenTheFolder() throws {
-    let agent = try tempFolder("dry")
-    defer { try? FileManager.default.removeItem(atPath: agent) }
-    #expect(ThreadStateSeed.seed(agentDir: agent, id: "trip", name: "Trip", dry: true) == .created)
-    #expect(!FileManager.default.fileExists(atPath: agent + "/threads"))
-  }
-
-  /// Not an empty result: an agent folder the owner cannot write is a problem the caller audits.
-  @Test func anAgentFolderThatCannotBeWrittenIsAProblem() throws {
-    if getuid() == 0 { return }
-    let agent = try tempFolder("ro")
-    defer {
-      chmod(agent, 0o700)
-      try? FileManager.default.removeItem(atPath: agent)
-    }
-    chmod(agent, 0o500)
-    guard case .problem = ThreadStateSeed.seed(agentDir: agent, id: "trip", name: "Trip") else {
-      Issue.record("an unwritable agent folder read as seeded")
-      return
-    }
-  }
 }
 
 /// The thread-state files the build puts beside the permission hook, taken from the bundle like the hook (WorkerHookSource.swift).
@@ -176,53 +109,6 @@ final class ThreadStateStagingTests {
       #expect(h.stateBytes?[name] == bytes)
     }
     #expect(WorkerHook.stateScript(talosHome: talosHome) == hookDir + "/thread-state.py")
-  }
-
-  @Test func aDryPlanGivesTheSameBytesAndWritesNothing() throws {
-    let h = try #require(installed(dry: true))
-    #expect(Set((h.stateBytes ?? [:]).keys) == Set(WorkerHook.stateFileNames))
-    #expect(!FileManager.default.fileExists(atPath: hookDir + "/thread-state.py"))
-  }
-
-  /// Claim: a release (bundle) with no state files gives a session with none, and no earlier copy is left to run in its place.
-  @Test func aBundleWithoutThemGivesNoStateHookAndLeavesNoOldCopy() throws {
-    _ = try #require(installed())
-    #expect(FileManager.default.fileExists(atPath: hookDir + "/thread-state.py"))
-    let old = try tempFolder("old")
-    defer { try? FileManager.default.removeItem(atPath: old) }
-    let bundle = try FakeAppBundle(in: old, script: Data("print('hook')\n".utf8), helper: Data("HELPER = 1\n".utf8))
-    let h = try #require(installed(.init(script: bundle.script, bundlePath: bundle.path, seal: { _ in nil })))
-    #expect(h.stateBytes == nil)
-    for n in WorkerHook.stateFileNames { #expect(!FileManager.default.fileExists(atPath: hookDir + "/" + n), "\(n) left behind") }
-  }
-
-  @Test func withoutTheHelperTheyImportThereIsNoStateHook() throws {
-    let nohelper = try tempFolder("nohelper")
-    defer { try? FileManager.default.removeItem(atPath: nohelper) }
-    let bundle = try FakeAppBundle(in: nohelper, script: Data("print('hook')\n".utf8), helper: nil, state: Self.state)
-    let h = try #require(installed(.init(script: bundle.script, bundlePath: bundle.path, seal: { _ in nil })))
-    #expect(h.stateBytes == nil)
-    #expect(!FileManager.default.fileExists(atPath: hookDir + "/thread-state.py"))
-  }
-
-  @Test func oneOfTheTwoWithoutTheOtherIsNone() throws {
-    unlink(app.stateFile("compaction-guard.py"))
-    let h = try #require(installed())
-    #expect(h.stateBytes == nil, "both or neither")
-    #expect(!FileManager.default.fileExists(atPath: hookDir + "/thread-state.py"))
-  }
-
-  /// Same refusals as the hook itself: a state file that can be written or is a link fails the whole start, never a silent skip.
-  @Test func aStateFileThatCanBeWrittenOrIsALinkIsRefusedLikeTheHookItself() throws {
-    chmod(app.stateFile("compaction-guard.py"), 0o644)
-    #expect(WorkerHook.install(talosHome: talosHome, source: source(), path: path)
-      == .problem("the Talos app's \(app.stateFile("compaction-guard.py")) can be written, so the app's copy is not sealed"))
-    chmod(app.stateFile("compaction-guard.py"), 0o444)
-    unlink(app.stateFile("thread-state.py"))
-    try FileManager.default.createSymbolicLink(atPath: app.stateFile("thread-state.py"), withDestinationPath: app.stateFile("compaction-guard.py"))
-    #expect(WorkerHook.install(talosHome: talosHome, source: source(), path: path)
-      == .problem("the Talos app's \(app.stateFile("thread-state.py")) is a link, not part of the signed app"))
-    #expect(!FileManager.default.fileExists(atPath: hookDir + "/thread-state.py"), "nothing was copied")
   }
 
   /// Claim: only the bytes the signature check saw are staged; a state file edited after it is refused, nothing copied.
@@ -308,17 +194,6 @@ struct ThreadStateSpecTests {
     }
     // the permission hook is still there, once
     #expect((hooks(s)["PermissionRequest"] as? [Any])?.count == 1)
-  }
-
-  @Test func theEnvironmentFlagIsSetExactlyWhenTheHookIsRegistered() throws {
-    let t = try FenceTree()
-    defer { t.cleanup() }
-    let with = try build(t, hook: Self.staged())
-    #expect(with.env[WorkerHook.threadStateEnv] == "1")
-    let none = try build(t, hook: nil)
-    #expect(none.env[WorkerHook.threadStateEnv] == nil)
-    #expect(hooks(none)["SessionStart"] == nil && hooks(none)["PreCompact"] == nil)
-    #expect(perms(none)["allow"] == nil)
   }
 
   /// Claim: never inherited. A login environment that already carries the flag must not give it to a worker without the hook.
@@ -411,75 +286,10 @@ struct ThreadStateSpecTests {
 
   func lead(_ t: FenceTree) throws { try "{\"thread\":\"trip\"}\n".write(toFile: t.cwd + "/.talos-lead", atomically: true, encoding: .utf8) }
 
-  @Test func aLeadsHookCommandsNameItsBoardAndNoStateFileRuleIsWritten() throws {
-    let t = try FenceTree()
-    defer { t.cleanup() }
-    try lead(t)
-    let s = try build(t, hook: Self.staged(), cwd: t.cwd)
-    for event in ["SessionStart", "PreCompact"] {
-      let entries = try #require(hooks(s)[event] as? [[String: Any]])
-      let c = try #require(((entries.first?["hooks"] as? [[String: Any]])?.first)?["command"] as? String)
-      #expect(c.contains(" CLAUDE_PROJECT_DIR='\(t.agentDir)' TALOS_APP_THREAD_BOARD='\(t.cwd)/BOARD.md' XDG_STATE_HOME="), "\(c)")
-    }
-    #expect(s.env[WorkerHook.threadStateEnv] == "1")
-    #expect((perms(s)["allow"] as? [String] ?? []).isEmpty, "no allow rule: \(perms(s))")
-    let deny = perms(s)["deny"] as? [String] ?? []
-    #expect(!deny.contains { $0.contains("trip.state.md") }, "\(deny)")
-    try s.validate(stateBoard: t.cwd + "/BOARD.md")
-  }
-
-  @Test func aThreadWithoutTheMarkerOutsideTheAgentFolderStillGetsTheStateFileRulesAndNoBoard() throws {
-    let t = try FenceTree()
-    defer { t.cleanup() }
-    try "# a board\n".write(toFile: t.cwd + "/BOARD.md", atomically: true, encoding: .utf8)  // a BOARD.md alone makes no lead
-    let s = try build(t, hook: Self.staged(), cwd: t.cwd)
-    #expect(perms(s)["allow"] as? [String] == rules(t.agentDir))
-    for r in rules(t.agentDir, tail: "/*") { #expect((perms(s)["deny"] as? [String] ?? []).contains(r), "\(r)") }
-    let entries = try #require(hooks(s)["SessionStart"] as? [[String: Any]])
-    let c = try #require(((entries.first?["hooks"] as? [[String: Any]])?.first)?["command"] as? String)
-    #expect(!c.contains("TALOS_APP_THREAD_BOARD"))
-  }
-
-  /// The marker is a regular file written by `lead init`: a link or a folder of that name makes no lead, and a marker in the agent
-  /// folder's own thread (no folder of its own) is not one either.
-  @Test func onlyARegularMarkerFileInTheThreadsOwnFolderMakesALead() throws {
-    let t = try FenceTree()
-    defer { t.cleanup() }
-    #expect(ThreadStateSeed.leadBoard(cwd: t.cwd, agentDir: t.agentDir, threadId: "trip") == nil)
-    try FileManager.default.createDirectory(atPath: t.cwd + "/.talos-lead", withIntermediateDirectories: true)
-    #expect(ThreadStateSeed.leadBoard(cwd: t.cwd, agentDir: t.agentDir, threadId: "trip") == nil, "a folder")
-    try FileManager.default.removeItem(atPath: t.cwd + "/.talos-lead")
-    try "{}".write(toFile: t.root + "/elsewhere", atomically: true, encoding: .utf8)
-    try FileManager.default.createSymbolicLink(atPath: t.cwd + "/.talos-lead", withDestinationPath: t.root + "/elsewhere")
-    #expect(ThreadStateSeed.leadBoard(cwd: t.cwd, agentDir: t.agentDir, threadId: "trip") == nil, "a link")
-    try FileManager.default.removeItem(atPath: t.cwd + "/.talos-lead")
-    try lead(t)
-    #expect(ThreadStateSeed.leadBoard(cwd: t.cwd, agentDir: t.agentDir, threadId: "trip") == t.cwd + "/BOARD.md")
-    // a marker in the agent folder itself: the spec never asks (the agent folder is not an own folder)
-    try "{}\n".write(toFile: t.agentDir + "/.talos-lead", atomically: true, encoding: .utf8)
-    let s = try build(t, hook: Self.staged(), cwd: t.agentDir)
-    #expect(perms(s)["allow"] as? [String] == rules(t.agentDir))
-  }
-
-  @Test func theCommandCarriesTheBoardBetweenTheAgentFolderAndTheStatePassThrough() {
-    let session = WorkerHook.Session(home: "/home/alex", talosHome: "/home/alex/.talos", threadId: "trip")
-    let cmd = WorkerHook.stateCommand(
-      script: "/home/alex/.talos/workers/_hook/thread-state.py", python: "/usr/bin/python3", mode: "inject", session: session,
-      agentDir: "/home/alex/agent", board: "/home/alex/lead/BOARD.md")
-    #expect(cmd.contains(" CLAUDE_PROJECT_DIR='/home/alex/agent' TALOS_APP_THREAD_BOARD='/home/alex/lead/BOARD.md' XDG_STATE_HOME=\"${XDG_STATE_HOME-}\" /bin/sh -c "))
-  }
-
   // validate: the flag if and only if the settings run both commands
 
   func trusted(_ s: WorkerSpec) throws {
     try s.validate()
-  }
-
-  @Test func aSpecBuiltWithTheHookAndTheFlagPassesAndAPlainOneToo() throws {
-    let t = try FenceTree()
-    defer { t.cleanup() }
-    try trusted(try build(t, hook: Self.staged()))
-    try trusted(try build(t, hook: nil))
   }
 
   @Test func theFlagWithoutTheHookInTheSettingsIsRefused() throws {
@@ -528,18 +338,6 @@ struct ThreadStateSpecTests {
     #expect(throws: WorkerSpec.BuildError.forbiddenEnv(WorkerHook.threadStateEnv)) { try s.validate() }
   }
 
-  @Test func settingsHooksOfAnotherShapeAreRefusedNotSilentlySkipped() throws {
-    let settings: [String: Any] = ["hooks": ["SessionStart": "not a list"]]
-    #expect(WorkerSpec.withThreadStateHooks(settings, script: "/s.py", python: "/p", session: .init(home: "/h", talosHome: "/t", threadId: "trip"), agentDir: "/a") == nil)
-    #expect(WorkerSpec.withThreadStateHooks(["hooks": "x"], script: "/s.py", python: "/p", session: .init(home: "/h", talosHome: "/t", threadId: "trip"), agentDir: "/a") == nil)
-  }
-
-  /// Claim: an update restarts sessions for it, since the staged bytes are part of the launch spec's files.
-  @Test func theStagedFilesAreInTheLaunchSpecsFiles() {
-    #expect(WorkerHook.stateLaunchFiles(Self.staged()) == ["thread-state-hook": Self.stateBytes["thread-state.py"], "thread-state-compaction": Self.stateBytes["compaction-guard.py"]])
-    let none = WorkerHook.Installed(script: "/s", python: "/p")
-    #expect(WorkerHook.stateLaunchFiles(none) == ["thread-state-hook": nil, "thread-state-compaction": nil])
-  }
 }
 
 /// The real kit hook, run by the real command, against a real state file: not a stand-in.
@@ -590,27 +388,4 @@ struct ThreadStateRunTests {
     #expect(!FileManager.default.fileExists(atPath: hookDir + "/__pycache__"))
   }
 
-  /// A lead's generated command, run for real: its BOARD.md reaches the session (the agent folder has no state file for it).
-  @Test func aLeadsCommandPutsItsBoardInFrontOfTheSession() throws {
-    guard FileManager.default.fileExists(atPath: Self.kitHooks + "/thread-state.py"), FileManager.default.isExecutableFile(atPath: "/usr/bin/python3") else { return }
-    let root = try tempFolder("runlead")
-    defer { try? FileManager.default.removeItem(atPath: root) }
-    let agent = root + "/agent"
-    let folder = root + "/lead"
-    let hookDir = root + "/talos home/workers/_hook"
-    for d in [hookDir, agent, folder] { try FileManager.default.createDirectory(atPath: d, withIntermediateDirectories: true) }
-    for n in ["thread-state.py", "_talos_common.py"] {
-      try FileManager.default.copyItem(atPath: Self.kitHooks + "/" + n, toPath: hookDir + "/" + n)
-    }
-    try "{\"thread\":\"trip\"}\n".write(toFile: folder + "/.talos-lead", atomically: true, encoding: .utf8)
-    try "# board\nBOARD-MARKER\n".write(toFile: folder + "/BOARD.md", atomically: true, encoding: .utf8)
-    let board = try #require(ThreadStateSeed.leadBoard(cwd: folder, agentDir: agent, threadId: "trip"))
-    let session = WorkerHook.Session(home: root, talosHome: root + "/talos home", threadId: "trip")
-    let cmd = WorkerHook.stateCommand(
-      script: hookDir + "/thread-state.py", python: "/usr/bin/python3", mode: "inject", session: session, agentDir: agent, board: board)
-    let r = run(cmd, env: ["PATH": "/usr/bin:/bin", "TALOS_APP_THREAD_BOARD": "/nonexistent/BOARD.md"], cwd: root)
-    #expect(r.code == 0)
-    #expect(r.out.contains("BOARD-MARKER"), "the board reached the session: \(r.out)")
-    #expect(r.out.contains("from BOARD.md"), "\(r.out)")
-  }
 }

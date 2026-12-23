@@ -101,6 +101,11 @@ export function fakeInventory(at: string): SessionInventoryT {
       { value: 'haiku', label: 'Haiku' },
     ],
     efforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+    supported_models: [
+      { value: 'opus', label: 'Opus 5.5', efforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
+      { value: 'sonnet', label: 'Sonnet 5.5', efforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
+      { value: 'claude-haiku-4-5-20251001', label: 'Haiku 4.5', efforts: [] },
+    ],
     mcp_servers: [
       { name: 'github', tools: 12, status: 'connected' },
       { name: 'notion', tools: 0, status: 'unknown' },

@@ -2,7 +2,6 @@
 // row for the frame and is never sent it; a bridge is told by the relay's `ready`, and only after the bridge's own hello listed the feature.
 import { describe, expect, it } from 'vitest'
 import { RELAY_FEATURES_V1, readyFeaturesFor } from '../src/features-cap.ts'
-import { FRAME_TABLE, frameRow } from '../src/frame-table.ts'
 import { parseFrame } from '../src/frames.ts'
 import { FEATURES_MAX_V1, READY_WIDE_FEATURE, WIDE_FEATURES_FEATURE } from '../src/models.ts'
 import { SESSION_THREAD_COMMANDS_FEATURE } from '../src/session.ts'
@@ -40,18 +39,6 @@ describe('SESSION_THREAD_COMMANDS_FEATURE', () => {
 })
 
 describe('the session.thread_inventory frame', () => {
-  it('parses from the bridge to the relay and from the relay to an app, and not the other ways', () => {
-    expect(parseFrame(frame, { direction: 'bridge_to_relay' }).ok).toBe(true)
-    expect(parseFrame(frame, { direction: 'relay_to_app' }).ok).toBe(true)
-    expect(parseFrame(frame, { direction: 'app_to_relay' }).ok).toBe(false)
-    expect(parseFrame(frame, { direction: 'relay_to_bridge' }).ok).toBe(false)
-  })
-
-  it('is ephemeral: never stored or acked by seq, and not a signed or durable frame', () => {
-    expect(frameRow('session.thread_inventory')).toMatchObject({ durable: false, signed: null, consume: 'none' })
-    expect(FRAME_TABLE['session.thread_inventory'].family).toBe('thread_commands')
-  })
-
   it('refuses a malformed list: an oversize one, a thread id that is no thread, a row with an unknown source', () => {
     const rows = Array.from({ length: 401 }, () => frame.inventory.commands[0])
     expect(

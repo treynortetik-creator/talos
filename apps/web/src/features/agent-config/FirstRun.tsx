@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router'
 import { useTalos, useTalosClient } from '../../lib/client.ts'
 import { Button } from '../../ui/index.ts'
+import { BY_APP } from '../launch/pushRef.ts'
 import { firstRunReady, runFirstRun, setCard, useFirstRun } from './firstRun.ts'
 import { SETUP_KICKOFF, SETUP_SKIP, SETUP_THREAD_ID, skipSetup } from './setupThread.ts'
 
@@ -32,7 +33,7 @@ export function FirstRunGate() {
     }
     void runFirstRun(client)
       .then((opened) => {
-        if (opened) nav(`/t/${SETUP_THREAD_ID}`)
+        if (opened) nav(`/t/${SETUP_THREAD_ID}`, { state: BY_APP })
       })
       .catch(() => {
         // offline or refused: nothing to show; Settings → My agent & threads → Agent still starts it

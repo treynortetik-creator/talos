@@ -1,6 +1,6 @@
 // Answers to what this device sent: the device pin, acks and errors.
 // Handlers of the frame switch in socketClient.ts, which dispatches to them. Each reads the closure through ctx.
-import { type FrameOf, refusedMessageNote } from '@talos-app/protocol'
+import { type FrameOf, refusedMessageNote, refusedMessageNoteId } from '@talos-app/protocol'
 import { TalosClientError } from './client.ts'
 import { firstPinned } from './firstPin.ts'
 import type { FrameContext } from './socket-frames-context.ts'
@@ -14,6 +14,7 @@ export function onDevicePinned(ctx: FrameContext, frame: FrameOf<'device.pinned'
     if (frame.ok && frame.first) firstPinned()
     if (frame.ok) {
       void flushOutbox()
+      ctx.flushMediaFetches() // so do the files asked for before it
       ctx.flushReads() // read marks wait for the pin too
     }
   }
@@ -32,7 +33,7 @@ export function onAck(ctx: FrameContext, frame: FrameOf<'ack'>): void {
     pending.delete(frame.ref)
     p.resolve(frame.seq)
   }
-  void onAcked(frame.ref)
+  void onAcked(frame.ref, frame.seq)
   return
 }
 
@@ -47,7 +48,9 @@ function frameTime(ctx: FrameContext, frame: FrameOf<'error'>): string | undefin
 }
 
 export function onError(ctx: FrameContext, frame: FrameOf<'error'>): void {
-  const { set, markFailed, addSystemRow, emit, settleConfig, mediaFetchIds, pending, historyErrors, inboxSettled } = ctx
+  const { set, markFailed, addSystemRow, addLostMessageRow, emit, settleConfig, mediaFetchIds, pending } = ctx
+  const { tellThreadGone, historyErrors, inboxSettled } = ctx
+  const at = frameTime(ctx, frame)
   const outbox = ctx.getOutbox()
   if (frame.ref) {
     const fetchedMedia = mediaFetchIds.get(frame.ref)
@@ -74,32 +77,56 @@ export function onError(ctx: FrameContext, frame: FrameOf<'error'>): void {
     // A server error never deletes a signed frame: it is the only copy of what the owner said.
     const held = outbox.find((x) => x.id === frame.ref)
     if (held) {
-      if (frame.code === 'device_not_pinned') set(() => ({ devicePinned: false }))
-      else markFailed(held.clientMsgId, 'retry')
-      if (frame.code === 'sig_invalid')
-        addSystemRow(
-          'A message failed its security check and was kept. Tap it to retry.',
-          frame.id,
-          held.threadId,
-          frameTime(ctx, frame),
-        )
+      if (frame.code === 'device_not_pinned') {
+        set(() => ({ devicePinned: false })) // still queued: it goes out once the device is pinned
+        return
+      }
+      const badSig = frame.code === 'sig_invalid'
+      const told = tellThreadGone(
+        held,
+        badSig
+          ? 'A message failed its security check and was not sent.'
+          : `A message was refused (${frame.code}) and not sent.`,
+      )
+      markFailed(held.clientMsgId, 'retry')
+      if (badSig && !told)
+        addSystemRow('A message failed its security check and was kept. Tap it to retry.', frame.id, held.threadId, at)
       return
     }
     // The relay acked this message and the app let go of its signed frame; now the Mac has refused it (an unknown thread,
     // a signing time too far off). The row must not stay "sent": it is marked not delivered and the Mac's reason goes in
-    // its thread. A relay that stores the refusal sends the same row under the same id, so there is one note either way.
+    // its thread, or with the words in the default thread when that one was deleted. A relay that stores the refusal sends
+    // the same row under the same id, so there is one note either way.
     const refused = ctx.ackedRefs.get(frame.ref)
+    if (refused && frame.waiting && frame.code === 'device_not_pinned') {
+      // Not refused: the relay keeps it until this device is paired with the Mac. A later refusal still finds its row (ackedRefs).
+      const { clientMsgId, threadId } = refused
+      if (!ctx.lostIds.has(clientMsgId) && !ctx.waitingIds.has(clientMsgId)) {
+        ctx.waitingIds.add(clientMsgId)
+        ctx.patchMessage(clientMsgId, (m) => ({ ...m, receipt: 'waiting' as const }))
+      }
+      addSystemRow(frame.message, frame.id, threadId, frameTime(ctx, frame))
+      set(() => ({ devicePinned: false }))
+      return
+    }
     if (refused) {
       ctx.ackedRefs.delete(frame.ref)
       ctx.lostIds.add(refused.clientMsgId)
+      ctx.waitingIds.delete(refused.clientMsgId)
       ctx.patchMessage(refused.clientMsgId, (m) => ({ ...m, receipt: 'not_delivered' as const }))
-      addSystemRow(refusedMessageNote(frame.code, frame.message), frame.id, refused.threadId, frameTime(ctx, frame))
+      addLostMessageRow({
+        text: refusedMessageNote(frame.code, frame.message),
+        id: (part) => refusedMessageNoteId(frame.id, part).slice(2),
+        threadId: refused.threadId,
+        bytes: refused.bytes,
+        ...(at ? { at } : {}),
+      })
       if (frame.code === 'device_not_pinned') set(() => ({ devicePinned: false }))
       return
     }
   }
   if (frame.code === 'device_not_pinned') set(() => ({ devicePinned: false }))
   else if (frame.code === 'sig_invalid')
-    addSystemRow('A message failed its security check and was dropped.', frame.id, undefined, frameTime(ctx, frame))
+    addSystemRow('A message failed its security check and was dropped.', frame.id, undefined, at)
   return
 }

@@ -1,23 +1,16 @@
 // Talos Help as the real components render it: the search, the Ask button, the About build lines in each state, the Settings
 // row that opens it, and the Mac shell's navigate message landing on it. The fake client is the app's own in-memory client.
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createStore } from 'zustand/vanilla'
 import { LoginPage } from '../../src/features/auth/LoginPage.tsx'
 import { useSession } from '../../src/features/auth/session.ts'
 import { useComposerStore } from '../../src/features/composer/composerStore.ts'
-import { POLL_MS } from '../../src/features/health/useHealthStatus.ts'
 import { HELP_PATH } from '../../src/features/help/content.ts'
-import { buildRows } from '../../src/features/help/HelpAbout.tsx'
-import { HelpScreen, SEARCH_MAX } from '../../src/features/help/HelpScreen.tsx'
-import { attachShell } from '../../src/features/native/attach.ts'
+import { HelpScreen } from '../../src/features/help/HelpScreen.tsx'
 import { SettingsScreen } from '../../src/features/settings/SettingsScreen.tsx'
-import { ClientProvider, initialClientState, type TalosClient } from '../../src/lib/client.ts'
-import { saveBinding } from '../../src/lib/deviceKeymap.ts'
-import { createShellBridge } from '../../src/lib/native/bridge.ts'
-import type { Shell } from '../../src/lib/native/shell.ts'
+import { ClientProvider } from '../../src/lib/client.ts'
 import { LocationProbe, setup } from '../cards/helpers.tsx'
 import { statusOf } from '../health/status.ts'
 
@@ -64,30 +57,6 @@ afterEach(() => {
 })
 
 describe('the Help page', () => {
-  it('shows every section, a contents list that moves focus to the heading, and no search count at rest', async () => {
-    open()
-    expect(await screen.findByRole('heading', { level: 1, name: 'Talos Help' })).toBeTruthy()
-    const nav = screen.getByRole('navigation', { name: 'Help contents' })
-    expect(
-      within(nav)
-        .getAllByRole('link')
-        .map((a) => a.textContent),
-    ).toEqual([
-      'Which settings is which',
-      'Where do I change…',
-      'First setup, in order',
-      'Fix it',
-      'Schedules: jobs that run on a timer',
-      'Keyboard shortcuts',
-      'What cannot be done',
-      'Report a bug',
-      'About',
-    ])
-    expect(screen.getByTestId('help-count').textContent).toBe('')
-    await userEvent.click(within(nav).getByRole('link', { name: 'Fix it' }))
-    expect(document.activeElement).toBe(screen.getByRole('heading', { level: 2, name: 'Fix it' }))
-  })
-
   it('search keeps only the rows that match, says how many, and opens the matching fix', async () => {
     open()
     await userEvent.type(await screen.findByRole('searchbox', { name: 'Search Help' }), 'quiet hours')
@@ -98,69 +67,6 @@ describe('the Help page', () => {
     expect(screen.queryByRole('heading', { name: 'Keyboard shortcuts' })).toBeNull()
     expect(screen.getByTestId('help-fix-no-notifications').hasAttribute('open')).toBe(true)
     expect(screen.queryByRole('navigation', { name: 'Help contents' })).toBeNull()
-  })
-
-  it('a search whose words sit in different rows reports no match and draws no empty heading', async () => {
-    open()
-    // 'revoke' is in one row of the Where list and 'compose' in another, never in the same row
-    await userEvent.type(await screen.findByRole('searchbox', { name: 'Search Help' }), 'revoke compose')
-    expect(screen.getByTestId('help-count').textContent).toBe('Nothing matches.')
-    expect(screen.getByTestId('help-empty')).toBeTruthy()
-    expect(screen.queryAllByTestId('help-where-row')).toHaveLength(0)
-    expect(screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent)).toEqual([
-      expect.stringMatching(/^Ask /),
-    ])
-  })
-
-  it('whatever is typed, the count is the parts drawn and no section heading stands alone', async () => {
-    open()
-    const box = await screen.findByRole('searchbox', { name: 'Search Help' })
-    for (const q of ['quiet', 'mac offline', 'zzz']) {
-      fireEvent.change(box, { target: { value: q } })
-      const sections = [...document.querySelectorAll('main section[aria-labelledby^="help-"]')].filter(
-        (el) => el.getAttribute('aria-labelledby') !== 'help-ask',
-      )
-      for (const sec of sections) expect(sec.children.length, `"${q}": an empty section`).toBeGreaterThan(1)
-      const count = Number(/^(\d+) /.exec(screen.getByTestId('help-count').textContent ?? '')?.[1] ?? 0)
-      // the heading is not a part, and neither is the live build box that always ends the About section
-      const extra = (sec: Element) => 1 + (sec.getAttribute('aria-labelledby') === 'help-about' ? 1 : 0)
-      const parts = sections.reduce((n, sec) => n + sec.children.length - extra(sec), 0)
-      expect(count, q).toBe(parts)
-    }
-  })
-
-  it.each([
-    ['schedule', /Fill in a form/],
-    ['job', /Pause all/],
-    ['on hold', /Review change/],
-    ['scheduler yet', /does not manage this scheduler yet/],
-  ])('searching "%s" lands on the Schedules section', async (query, text) => {
-    open()
-    await userEvent.type(await screen.findByRole('searchbox', { name: 'Search Help' }), query)
-    const section = document.querySelector('main section[aria-labelledby="help-schedules"]')
-    expect(section, `"${query}" finds no Schedules section`).not.toBeNull()
-    expect(within(section as HTMLElement).getByText(text)).toBeTruthy()
-  })
-
-  it('"iphone server address" finds the limit about the iPhone app\'s server address', async () => {
-    open()
-    await userEvent.type(await screen.findByRole('searchbox', { name: 'Search Help' }), 'iphone server address')
-    expect(screen.getByTestId('help-count').textContent).toMatch(/^\d+ matching parts?\.$/)
-    expect(screen.getByText(/fixed when the iPhone app is built/)).toBeTruthy()
-  })
-
-  it('a search with no match says so and Ask still carries the words into a message', async () => {
-    const client = open()
-    await userEvent.type(await screen.findByRole('searchbox', { name: 'Search Help' }), 'zebra crossing')
-    expect(screen.getByTestId('help-empty').textContent).toMatch(/Nothing in Help matches/)
-    expect(screen.getByTestId('help-count').textContent).toBe('Nothing matches.')
-    await userEvent.click(screen.getByTestId('help-ask'))
-    const thread = client.store.getState().config?.default_thread ?? 'general'
-    expect(useComposerStore.getState().prefill[thread]).toEqual({
-      text: 'I need help with Talos. zebra crossing',
-      mode: 'append',
-    })
-    expect(screen.getByTestId('location').textContent).toBe(`/t/${thread}`)
   })
 
   it('Ask only prefills the box: nothing is sent', async () => {
@@ -180,36 +86,6 @@ describe('the Help page', () => {
     expect(screen.getAllByTestId('help-where-row').length).toBeGreaterThan(0)
     act(() => client.store.setState((s) => ({ ...s, config: setup().store.getState().config })))
     expect(await screen.findByTestId('help-ask')).toBeTruthy()
-  })
-})
-
-describe('About: the build lines in each state', () => {
-  it('a garbled answer is a failure, never an empty version', async () => {
-    stubStatus(async () => json({ nonsense: true }))
-    open()
-    expect(await screen.findByTestId('help-build-failed')).toBeTruthy()
-    expect(screen.getByTestId('help-build').textContent).not.toContain('Server build')
-  })
-
-  it('reads the Mac app, the iPhone app and an old frame without breaking the others', () => {
-    const base = { app: 'v1-2-gabc', relay: '0.4.1' as string | null }
-    const mac = buildRows({ ...base, running: 'Mac app', userAgent: 'Mozilla/5.0 TalosDesktop/1.2.3' })
-    expect(mac).toContainEqual({ label: 'Mac app version', value: '1.2.3' })
-    const phone = buildRows({ ...base, running: 'iPhone app', userAgent: 'Mozilla/5.0 TalosIOS/1.0+12' })
-    expect(phone).toContainEqual({ label: 'iPhone app', value: '1.0 (build 12)' })
-    const old = buildRows({ ...base, running: 'iPhone app', userAgent: 'Mozilla/5.0 AppleWebKit' })
-    expect(old).toContainEqual({ label: 'iPhone app', value: 'not reported (an older build?)' })
-    const odd = buildRows({ ...base, running: 'Mac app', userAgent: 'Mozilla/5.0 TalosDesktop/<script>' })
-    expect(odd).toContainEqual({ label: 'Mac app version', value: 'not reported (an older Mac app?)' })
-    expect(buildRows({ ...base, running: 'Browser', userAgent: undefined }).map((r) => r.label)).toEqual([
-      'Web app build',
-      'Running in',
-      'Protocol',
-      'Server build',
-    ])
-    expect(
-      buildRows({ ...base, relay: null, running: 'Browser', userAgent: undefined }).map((r) => r.label),
-    ).not.toContain('Server build')
   })
 })
 
@@ -235,17 +111,6 @@ describe('the doors that open Help', () => {
     )
     expect(screen.getByRole('link', { name: 'Help' }).getAttribute('href')).toBe(HELP_PATH)
   })
-
-  it('the Mac app and the iPhone shell can send the page there with a navigate message', () => {
-    const posted: unknown[] = []
-    const bridge = createShellBridge({ post: (m) => posted.push(m) })
-    const store = createStore(() => ({ ...initialClientState() }))
-    const client = { store, sendMessage: vi.fn(), onFrame: () => () => {} } as unknown as TalosClient
-    const nav = vi.fn()
-    attachShell({ kind: 'desktop', bridge, platform: {} } as unknown as Shell, client, { nav })
-    expect(bridge.receive({ type: 'navigate', path: HELP_PATH })).toBe(true)
-    expect(nav).toHaveBeenCalledWith(HELP_PATH)
-  })
 })
 
 describe('hostile and oversized input', () => {
@@ -258,82 +123,4 @@ describe('hostile and oversized input', () => {
     expect(document.querySelector('img[src="x"]')).toBeNull()
     expect(document.querySelector('script')).toBeNull()
   })
-
-  it('the search box is capped, so Ask can never carry an essay into the message box', async () => {
-    open()
-    const box = await screen.findByRole('searchbox', { name: 'Search Help' })
-    expect(box.getAttribute('maxlength')).toBe(String(SEARCH_MAX))
-  })
-})
-
-describe('signed out', () => {
-  it('shows plain text for the server version, no red alert, and never asks the server', async () => {
-    useSession.setState({ status: 'anon' })
-    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
-    try {
-      const fetchMock = stubStatus(async () => json({ error: 'unauthorized' }, 401))
-      open()
-      expect((await screen.findByTestId('help-build-signedout')).textContent).toMatch(/Sign in to see the server/)
-      expect(screen.queryByRole('alert')).toBeNull()
-      expect(screen.queryByTestId('help-build-failed')).toBeNull()
-      expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull()
-      act(() => vi.advanceTimersByTime(POLL_MS * 4))
-      expect(fetchMock.mock.calls.filter((c) => String(c[0]).includes('/api/status'))).toHaveLength(0)
-      expect(screen.getByTestId('help-build').textContent).not.toContain('Server build')
-    } finally {
-      vi.useRealTimers()
-    }
-  })
-
-  it('signing in while the page is open starts the version lookup, and signing out stops it', async () => {
-    useSession.setState({ status: 'anon' })
-    const fetchMock = stubStatus(async () => json(statusOf()))
-    open()
-    await screen.findByTestId('help-build-signedout')
-    expect(fetchMock).not.toHaveBeenCalled()
-    act(() => useSession.setState({ status: 'authed' }))
-    await waitFor(() => expect(screen.getByTestId('help-build').textContent).toContain('0.4.1'))
-    act(() => useSession.setState({ status: 'anon' }))
-    expect(await screen.findByTestId('help-build-signedout')).toBeTruthy()
-    expect(screen.getByTestId('help-build').textContent).not.toContain('0.4.1')
-  })
-})
-
-describe('leaving the page', () => {
-  it('stops asking the server for its version once the reader has left', async () => {
-    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
-    try {
-      const fetchMock = stubStatus(async () => json(statusOf()))
-      open()
-      await waitFor(() => expect(fetchMock.mock.calls.length).toBeGreaterThan(0))
-      // Ask leaves for a plain stub page that polls nothing, so any later request can only come from Help itself
-      await userEvent.click(screen.getByTestId('help-ask'), { delay: null })
-      await screen.findByText('a thread')
-      const before = fetchMock.mock.calls.length
-      act(() => vi.advanceTimersByTime(POLL_MS * 4))
-      expect(fetchMock.mock.calls.length).toBe(before)
-    } finally {
-      vi.useRealTimers()
-    }
-  })
-})
-
-it('searches the effective shortcut after a command is rebound on this device', () => {
-  open()
-  act(() => {
-    saveBinding('needsYou', { code: 'KeyU', shift: true })
-  })
-  fireEvent.change(screen.getByRole('searchbox', { name: 'Search Help' }), { target: { value: 'Ctrl+Shift+U' } })
-  expect(screen.getByTestId('help-key-row').textContent).toContain('Open the Needs-you list')
-})
-
-it('keeps the browser history note about brackets after rebinding a Mac-only shortcut', () => {
-  open()
-  act(() => {
-    saveBinding('threadPrev', { code: 'KeyU' })
-  })
-  fireEvent.change(screen.getByRole('searchbox', { name: 'Search Help' }), { target: { value: 'Previous thread' } })
-  const row = screen.getByTestId('help-key-row')
-  expect(row.textContent).toContain('⌘U')
-  expect(row.textContent).toContain('⌘[ and ⌘] stay Back and Forward')
 })

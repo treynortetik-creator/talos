@@ -2,8 +2,8 @@ import AppKit
 import SwiftUI
 import TalosDesktopCore
 
-/// Mac settings, General (mock "Settings: General"): when Talos opens, the Dock, keeping the Mac awake, updates, the Companion and
-/// the Quick message and Screenshot shortcuts. Opening the Talos window at launch is in Advanced.
+/// Mac settings, General (mock "Settings: General"): when Talos opens, the Dock, what ⌘Q asks for, keeping the Mac awake, updates, the
+/// Companion and the Quick message and Screenshot shortcuts. Opening the Talos window at launch is in Advanced.
 extension SettingsView {
   var generalTab: some View {
     SettingsPage(title: MacWords.tabGeneral) {
@@ -23,6 +23,7 @@ extension SettingsView {
               ActivationPolicyController.shared.refresh()
             }))
         SettingsDivider()
+        quitShortcutRow
         SettingsSwitchRow(
           title: "Keep my Mac awake while it's plugged in",
           isOn: Binding(
@@ -78,6 +79,24 @@ extension SettingsView {
         }
       }
       SettingsCaption(versionFooter).accessibilityIdentifier("version-footer")
+    }
+  }
+
+  /// What ⌘Q asks for before Talos quits, with the line under it that ends the row (`QuitShortcut`).
+  private var quitShortcutRow: some View {
+    VStack(alignment: .leading, spacing: 0) {
+      SettingsRow(title: MacSettingsText.quitShortcutTitle) {
+        Picker(MacSettingsText.quitShortcutTitle, selection: $quitShortcut) {
+          ForEach(QuitShortcut.allCases, id: \.self) { Text(MacSettingsText.quitShortcutChoice($0)).tag($0) }
+        }
+        .labelsHidden()
+        .pickerStyle(.menu)
+        .frame(width: 170)
+        .accessibilityLabel(MacSettingsText.quitShortcutTitle)
+        .accessibilityIdentifier("quit-shortcut")
+      }
+      SettingsCaption(MacSettingsText.quitShortcutHelp(quitShortcut), size: 12).padding(.horizontal, 18).padding(.bottom, 10)
+      SettingsDivider()
     }
   }
 

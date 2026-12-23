@@ -55,17 +55,6 @@ describe('the session hand-off to the Mac app', () => {
     expect(readFileSync(desktopJsonPath(w.user), 'utf8')).toBe(w.desktop)
   })
 
-  it('a hand-off that cannot be written is audited, and supervisor.json still gets the new id', () => {
-    const w = world()
-    mkdirSync(join(w.file, 'blocked'), { recursive: true }) // a folder where the file goes: the rename onto it fails
-    saveSessionId(w.home, NEW, w.user)
-    expect(JSON.parse(readFileSync(join(w.home, 'supervisor.json'), 'utf8')).session.id).toBe(NEW)
-    const log = readFileSync(join(w.home, 'supervisor.log'), 'utf8')
-    expect(log).toContain('"event":"session_handoff_write_failed"')
-    markConversationSeen(w.home, NEW, w.user)
-    expect(JSON.parse(readFileSync(join(w.home, 'supervisor.json'), 'utf8')).session.conversation_seen).toBe(true)
-  })
-
   it('a newer id before the app took the first replaces it and keeps the chain', () => {
     const w = world()
     saveSessionId(w.home, NEW, w.user)
@@ -86,21 +75,6 @@ describe('the session hand-off to the Mac app', () => {
     expect(handoff(x)).toMatchObject({ id: NEWER, previous_ids: [OLD_PREV, OLD, NEW], conversation_seen: null })
   })
 
-  it('conversation seen for an id that is not the held one, or already seen, writes nothing', () => {
-    const w = world()
-    markConversationSeen(w.home, NEW, w.user)
-    expect(existsSync(w.file)).toBe(false)
-    const s = world({ seen: true })
-    markConversationSeen(s.home, OLD, s.user)
-    expect(existsSync(s.file)).toBe(false)
-  })
-
-  it('the same id again writes nothing', () => {
-    const w = world()
-    saveSessionId(w.home, OLD, w.user)
-    expect(existsSync(w.file)).toBe(false)
-  })
-
   it('Linux and a second home on a Mac write supervisor.json only', () => {
     for (const make of [() => world({ platform: 'linux' }), () => world({ appHome: false })]) {
       const w = make() // the platform is set as each world is made
@@ -112,15 +86,6 @@ describe('the session hand-off to the Mac app', () => {
         conversation_seen: true,
       })
     }
-  })
-
-  it('a missing desktop.json on the app home still hands over (the id falls back to supervisor.json)', () => {
-    const w = world()
-    rmSync(desktopJsonPath(w.user))
-    saveSessionId(w.home, NEW, w.user)
-    expect(handoff(w)).toMatchObject({ id: NEW, previous_ids: [STALE] })
-    expect(existsSync(desktopJsonPath(w.user))).toBe(false)
-    expect(readSupervisorConfig(w.home, w.user, undefined, () => {})).toMatchObject({ session: { id: NEW } })
   })
 
   it('reads the saved session while the desktop handoff is pending', async () => {

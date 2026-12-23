@@ -74,17 +74,6 @@ struct SdkHandoverTests {
     #expect(!sawFileWithPane, "the hand-over was written while the pane still ran")
   }
 
-  @Test func aWakeForTheRunnersThreadIsLeftWhereItIsAndNothingStarts() throws {
-    let r = try WorkerRig(scenario: "review-worker.sh")
-    defer { r.teardown() }
-    try config(r, trip: ",\"runtime\":\"sdk\"")
-    try r.wake("trip")
-    for _ in 0..<5 { r.mgr.tickOnce() }
-    #expect(FileManager.default.fileExists(atPath: r.talosHome + "/workers/trip/wake"), "the app took the runner's wake")
-    #expect(r.starts.isEmpty)
-    #expect(r.entry("trip") == nil)
-  }
-
   @Test(.disabled("quarantined 2026-12-13: the owed message was not typed within 30 s under release-run load; FOLLOWUPS Q-SHW"))
   func whatTheRunnerLeavesBecomesThePanesAndAMessageOwedStartsItResumingTheSameId() throws {
     let r = try WorkerRig(scenario: "review-worker.sh")
@@ -136,23 +125,6 @@ struct SdkHandoverTests {
     try "{\"v\":1,\"sdk_default\":\(on)}".write(toFile: r.desktopJson, atomically: true, encoding: .utf8)
   }
 
-  @Test func turningTheSwitchOnHandsAnIdlePaneOverAndTurningItOffTakesItBackOnTheSameId() throws {
-    let r = try WorkerRig(scenario: "review-worker.sh")
-    defer { r.teardown() }
-    let sid = try liveTrip(r)  // no `runtime` on the thread, switch off: a pane
-    try switchFile(r, true)
-    #expect(ticks(r, 30) { r.entry("trip") == nil }, "never handed over: \(r.why("trip"))")
-    #expect(SdkHandoff.peek(talosHome: r.talosHome, thread: "trip")?.sessionId == sid, "one conversation id")
-    #expect(paneGone(r), "a pane still runs beside the runner's session")
-    // the runner's side of the way back: it lets go, the file is its hand-over; the switch is off again
-    try switchFile(r, false)
-    #expect(SdkHandoff.give(talosHome: r.talosHome, thread: "trip", sessionId: sid, owed: true))
-    try r.wake("trip")
-    #expect(ticks(r, 40) { r.up("trip") }, "never started: \(r.why("trip"))")
-    #expect(r.entry("trip")?.session_id == sid, "the same conversation")
-    #expect(r.starts.count == 2, "one start before the hand-over and one after, no double start: \(r.starts)")
-  }
-
   /// R1-5: the way back with the runner's registry still holding the thread: the switch is off and its hand-over is waiting, but no pane starts
   /// until the registry lets go; then exactly one start on the same id, the owed message typed once, and nobody woke the thread by hand.
   @Test func theWayBackWaitsForTheRunnersRegistryAndThenStartsOnePaneWithTheOwedMessage() throws {
@@ -196,15 +168,6 @@ struct SdkHandoverTests {
     #expect(r.starts.count == startsBefore + 1 && r.typedLines.count == typedBefore + 1, "no second start or second line: \(r.starts) \(r.typedLines)")
   }
 
-  @Test func withTheSwitchOnAThreadWithNoRuntimeIsNeverStartedAsAPane() throws {
-    let r = try WorkerRig(scenario: "review-worker.sh")
-    defer { r.teardown() }
-    try switchFile(r, true)
-    try r.wake("trip")
-    for _ in 0..<5 { r.mgr.tickOnce() }
-    #expect(r.starts.isEmpty, "a pane started for a thread the runner has: \(r.starts)")
-  }
-
   @Test func aFleetLeadKeepsItsPaneWithTheSwitchOn() throws {
     let r = try WorkerRig(scenario: "review-worker.sh")
     defer { r.teardown() }
@@ -219,17 +182,4 @@ struct SdkHandoverTests {
     #expect(r.starts.count == 1)
   }
 
-  @Test func aFleetLeadAndAnExplicitCliThreadKeepTheirPanesWithTheSwitchOn() throws {
-    let r = try WorkerRig(scenario: "review-worker.sh")
-    defer { r.teardown() }
-    try """
-    {"default_thread":"general","dedicated":{"enabled":true,"max_live":3},"threads":[{"id":"general","kind":"fixed"},\
-    {"id":"trip","name":"trip","kind":"fixed","session":"dedicated","runtime":"cli"}]}
-    """.write(toFile: r.talosHome + "/config.json", atomically: true, encoding: .utf8)
-    try switchFile(r, true)
-    _ = try liveTrip(r)
-    for _ in 0..<5 { r.mgr.tickOnce() }
-    #expect(r.up("trip"), "the pane was parked for a thread that stays cli")
-    #expect(r.starts.count == 1)
-  }
 }

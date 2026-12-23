@@ -1,0 +1,81 @@
+// The SDK thread runner's restore (runner.ts `restore`): what one saved entry becomes when the bridge starts, and what a restore that threw
+// leaves. Kept apart so the runner stays within its size budget; it reaches the runner only through `RestoreHost`.
+
+import type { WorkerEntryT, WorkerThread } from '@talos-app/protocol'
+import { type GroupBounds, stopGroup } from './group.ts'
+import { owesStart } from './held-start.ts'
+import type { SdkThreadPort, StoredSdk } from './port.ts'
+import { type Rec, restoreRec } from './rec.ts'
+import { cutTurn } from './rerun.ts'
+import { isoOf, type NotifyResult, withError } from './runner-util.ts'
+import * as retry from './start-retry.ts'
+import { type SdkState, stateFromFile } from './states.ts'
+
+export type RestoreHost = {
+  p: SdkThreadPort
+  bounds: GroupBounds
+  recs: Map<string, Rec>
+  detached(): boolean
+  thread(id: string): WorkerThread | undefined
+  newRec(id: string, entry: WorkerEntryT, state: SdkState, start: string | null): Rec
+  go(rec: Rec, to: SdkState): void
+  save(rec: Rec): boolean
+  /** Is the message this thread owes gone already (folder-debt.ts)? Then nothing is started for it. */
+  paid(rec: Rec): boolean
+  fail(rec: Rec, code: string, detail: string, cause?: retry.StartFailCause, keepOwed?: boolean): void
+  say(thread: string, text: string | null): void
+  begin(rec: Rec, thread: WorkerThread): Promise<NotifyResult>
+  retryBegin: retry.RetryBegin
+}
+
+export async function restoreThread(h: RestoreHost, id: string, s: StoredSdk): Promise<void> {
+  const { p } = h
+  let stuck = false
+  // a child the last bridge left: its group is ended first (by pid and start time), so a resume never runs a second child
+  if (s.entry.pane_pid > 0) {
+    const old = s.start ? await stopGroup(s.entry.pane_pid, s.start, h.bounds, p.proc) : 'gone'
+    stuck = old === 'alive'
+    if (!stuck) s = { ...s, entry: { ...s.entry, pane_pid: 0 }, start: null }
+  }
+  if (h.detached()) return
+  const was = stateFromFile(s.entry.state)
+  const rec = h.newRec(id, { ...s.entry, runtime: 'sdk' }, stuck ? 'failed' : was, s.start)
+  restoreRec(rec, s)
+  if (rec.retryable) retry.scheduleStartRetry(p, h.retryBegin, rec, 'ended_starting') // a failure that can clear: tried again from the first wait
+  if (was === 'running') cutTurn(rec, p.audit, (line) => h.say(rec.id, line)) // run again once if text only, else the thread is told (rerun.ts)
+  if (stuck) {
+    const still = 'a session this thread had before is still running'
+    rec.entry = withError(rec.entry, 'start_failed', still, p.clock.now())
+    p.audit('sdk_old_group_alive', { thread: id, pid: String(s.entry.pane_pid) })
+    if (was === 'running') h.save(rec) // the cut turn is judged: another restart must not tell the thread twice
+    return
+  }
+  const childGone = was === 'starting' || was === 'running' || was === 'idle' || was === 'stopping'
+  if (childGone) {
+    rec.entry = {
+      ...rec.entry,
+      stopped_why: 'interrupted',
+      parked_at: isoOf(p.clock.now()),
+      turn_started_at: null,
+    }
+    // `starting` has no move to parked of its own (a child that dies while starting is a failed start); one the bridge died with ends through `stopping`
+    if (rec.state === 'starting') h.go(rec, 'stopping')
+    h.go(rec, 'parked')
+  }
+  if (!owesStart(rec) || p.runtime(id) !== 'sdk' || h.paid(rec)) return
+  const thread = h.thread(id)
+  if (thread) await h.begin(rec, thread)
+  else p.audit('sdk_restore_no_thread', { thread: id })
+}
+
+export function restoreFailed(h: RestoreHost, id: string, saved: StoredSdk, error: unknown): void {
+  h.p.audit('sdk_restore_failed', { thread: id, error: String(error) })
+  if (h.detached()) return
+  let rec = h.recs.get(id)
+  if (!rec) {
+    rec = h.newRec(id, { ...saved.entry, runtime: 'sdk' }, 'starting', saved.start)
+    restoreRec(rec, saved)
+  }
+  if (rec.state === 'off' || rec.state === 'parked') h.go(rec, 'starting')
+  h.fail(rec, 'start_failed', error instanceof Error ? error.message : String(error), undefined, true)
+}

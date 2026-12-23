@@ -5,7 +5,6 @@ import { createHash, randomBytes } from 'node:crypto'
 import {
   type AgentConfigT,
   type ApnsEnvT,
-  AppCsp,
   type CardT,
   NATIVE_ACT_TYPE,
   ownValue,
@@ -19,8 +18,10 @@ import type { Clock, CryptoService, Logger } from '../services.ts'
 import { readConfig, readSentConfig, writeConfig } from './config-rows.ts'
 import { openJson, sealJson } from './crypto.ts'
 import { DeletedThreads } from './deleted-threads.ts'
-import { heldProblemsToKeep, outboxTtl, seqsOfFrames, waitingProblems } from './held-problems.ts'
-import type { MediaRow } from './media-blobs.ts'
+import { heldProblemsToKeep, outboxTtl, queuedShots, seqsOfFrames, waitingProblems } from './held-problems.ts'
+import { expiredMedia, type MediaRow } from './media-blobs.ts'
+import { readMediaRow, totalMediaBytes, uploadedBytesSince } from './media-row.ts'
+import { keptKey } from './needs-you-kept.ts'
 import {
   type OpenedOutboxRow,
   oldestUndelivered,
@@ -31,6 +32,7 @@ import {
 } from './outbox-rows.ts'
 import { OWNER_FRAME_SQL, WORK_FRAME_SQL } from './outbox-sql.ts'
 import { dropPushLast } from './push-last.ts'
+import { WentBack } from './went-back.ts'
 
 export type { MediaRow } from './media-blobs.ts'
 
@@ -61,9 +63,10 @@ export type PushSub = { endpoint: string; keys: { p256dh: string; auth: string }
 const EVICTED_MEDIA_ROW_MS = 90 * 86_400_000
 
 export class Store {
+  readonly wentBack = new WentBack(this)
   constructor(
     readonly db: Database.Database,
-    private crypto: CryptoService,
+    readonly crypto: CryptoService,
     private clock: Clock,
     private log?: Pick<Logger, 'error'>,
   ) {
@@ -90,6 +93,7 @@ export class Store {
         )
         .run(frameId, String(args.frame.type), args.threadId ?? null, args.audience, counts ? 1 : 0, now)
       const seq = Number(info.lastInsertRowid)
+      this.wentBack.onAppend(seq)
       const stamped = { ...args.frame, relay: { seq, received_at: new Date(now).toISOString() } } as StoredFrame
       this.db
         .prepare('update core_events set body = ? where seq = ?')
@@ -344,10 +348,16 @@ export class Store {
   /**
    * Created-at (ms) of the oldest owner frame still waiting for the Mac, or null. Drives the day-6 warning. `withTaken` is
    * the same switch as in `undeliveredOwnerDue`: also count a frame the Mac took but has not pushed into Claude. `skip`
-   * leaves out frames that are not really waiting (a card decision whose card the Mac did decide).
+   * leaves out frames that are not really waiting (a card decision whose card the Mac did decide). A row that no longer
+   * opens counts, unless `readableOnly`.
    */
-  oldestUndeliveredOwner(withTaken = false, skip?: (type: string, body: StoredFrame) => boolean): number | null {
-    return oldestUndelivered(this.db, OWNER_FRAME_SQL, this.clock.now(), withTaken, (r) => this.openEvent(r), skip)
+  oldestUndeliveredOwner(
+    withTaken = false,
+    skip?: (type: string, body: StoredFrame) => boolean,
+    readableOnly = false,
+  ): number | null {
+    const { db, clock } = this
+    return oldestUndelivered(db, OWNER_FRAME_SQL, clock.now(), withTaken, (r) => this.openEvent(r), skip, readableOnly)
   }
 
   /** Bug reports the Mac has not taken, oldest first (held-problems.ts). */
@@ -411,8 +421,11 @@ export class Store {
   }
   /** A new card's expiry on the relay's clock: its `expires_at` moved by the Mac's measured offset (see putCard). */
   relayExpiryFor(card: Pick<CardT, 'expires_at'>): number {
-    const skew = Number(this.getState('mac_clock_skew_ms') ?? 0) || 0
-    return Date.parse(card.expires_at) + skew
+    return Date.parse(card.expires_at) + this.macClockSkew()
+  }
+  /** The relay's clock minus the Mac's, in ms, as the last bridge hello measured it (0 under 5 s). */
+  macClockSkew(): number {
+    return Number(this.getState('mac_clock_skew_ms') ?? 0) || 0
   }
   /** When the card dies on the relay's clock (see putCard), or null for an unknown card. */
   cardExpiresAt(id: string): number | null {
@@ -493,6 +506,7 @@ export class Store {
         Date.parse(s.since),
         derived ? 1 : 0,
       )
+    this.deleteState(keptKey(s.thread_id)) // this status is newer than a mark an answered card ended (needs-you-kept.ts)
   }
   getStatus(threadId: string): (ThreadStatusT & { derived: boolean }) | null {
     const r = this.db.prepare('select * from core_status where thread_id = ?').get(threadId) as
@@ -529,7 +543,7 @@ export class Store {
     }
   }
 
-  setReceipt(messageId: string, receipt: 'delivered' | 'seen' | 'not_delivered', threadId?: string): void {
+  setReceipt(messageId: string, receipt: 'waiting' | 'delivered' | 'seen' | 'not_delivered', threadId?: string): void {
     this.db
       .prepare(
         `insert into core_message_meta (message_id, thread_id, receipt, updated_at) values (?, ?, ?, ?)
@@ -556,14 +570,18 @@ export class Store {
       .run(messageId, state, this.clock.now())
   }
   getMeta(messageId: string): {
-    receipt?: 'delivered' | 'seen' | 'not_delivered'
+    receipt?: 'waiting' | 'delivered' | 'seen' | 'not_delivered'
     transcript?: { text: string; engine: string; status: 'pending' | 'done' | 'failed' }
     undo?: { state: UndoPointStateT }
   } {
     const r = this.db
       .prepare('select receipt, transcript, undo from core_message_meta where message_id = ?')
       .get(messageId) as
-      | { receipt: 'delivered' | 'seen' | 'not_delivered' | null; transcript: Buffer | null; undo: string | null }
+      | {
+          receipt: 'waiting' | 'delivered' | 'seen' | 'not_delivered' | null
+          transcript: Buffer | null
+          undo: string | null
+        }
       | undefined
     if (!r) return {}
     const undo = UndoPointState.safeParse(r.undo)
@@ -589,11 +607,16 @@ export class Store {
 
   /** Messages the relay gave up on (D38): sent on `ready`, so a device that was away still learns. */
   notDelivered(): string[] {
+    return this.withReceipt('not_delivered')
+  }
+  /** Messages kept here until their device is paired with the Mac: sent on `ready` too. */
+  waitingForPair(): string[] {
+    return this.withReceipt('waiting')
+  }
+  private withReceipt(receipt: 'waiting' | 'not_delivered'): string[] {
     const rows = this.db
-      .prepare(
-        "select message_id from core_message_meta where receipt = 'not_delivered' order by updated_at desc limit 200",
-      )
-      .all() as Array<{ message_id: string }>
+      .prepare('select message_id from core_message_meta where receipt = ? order by updated_at desc limit 200')
+      .all(receipt) as Array<{ message_id: string }>
     return rows.map((r) => r.message_id)
   }
 
@@ -655,35 +678,13 @@ export class Store {
       )
   }
   getMediaRow(id: string): MediaRow | undefined {
-    const row = this.db.prepare('select * from core_media where media_id = ?').get(id) as
-      | (Omit<MediaRow, 'name' | 'app_csp'> & { name: Buffer; app_csp: Buffer | null })
-      | undefined
-    if (!row) return undefined
-    return {
-      ...row,
-      name: openJson<string>(this.crypto, row.name, `core_media:${id}`),
-      ...this.openAppCsp(id, row.app_csp),
-    }
-  }
-  /** Fails closed: a value that will not open or no longer passes the strict schema has no policy and is marked bad. */
-  private openAppCsp(id: string, blob: Buffer | null): Pick<MediaRow, 'app_csp' | 'app_csp_bad'> {
-    if (!blob) return { app_csp: null }
-    try {
-      const parsed = AppCsp.safeParse(openJson<unknown>(this.crypto, blob, `core_media_csp:${id}`))
-      if (parsed.success) return { app_csp: parsed.data }
-    } catch {}
-    return { app_csp: null, app_csp_bad: true }
+    return readMediaRow(this.db, this.crypto, id)
   }
   uploadedBytesSince(since: number): number {
-    return (
-      this.db
-        .prepare("select coalesce(sum(size), 0) s from core_media where origin = 'app' and created_at > ?")
-        .get(since) as { s: number }
-    ).s
+    return uploadedBytesSince(this.db, since)
   }
   totalMediaBytes(): number {
-    return (this.db.prepare('select coalesce(sum(size), 0) s from core_media where evicted = 0').get() as { s: number })
-      .s
+    return totalMediaBytes(this.db)
   }
 
   // ---- push subscriptions -----------------------------------------------------------------------------------------
@@ -889,6 +890,15 @@ export class Store {
 
   // ---- retention --------------------------------------------------------------------------------------------------
 
+  /** The uploads `sweep` is about to expire, by reading only. One a queued bug report names is left for `sweep` to decide. */
+  expiredUploads(cutoff: number): string[] {
+    return expiredMedia(
+      this.db,
+      cutoff,
+      queuedShots(this.db, (r) => this.openEvent(r)),
+    )
+  }
+
   /**
    * Deletes everything older than the buffer window. Returns the media ids whose files must be removed. Seen ids live
    * 8 days (spec 3.4), except the ids of the Mac's durable frames (`bf:`), which are never deleted: the Mac keeps an
@@ -975,18 +985,13 @@ export class Store {
         )
         .run(cutoff, JSON.stringify([...held]))
       this.db.prepare('delete from core_message_meta where updated_at < ?').run(cutoff)
-      const notHeld = 'media_id not in (select value from json_each(?))'
-      const old = this.db
-        .prepare(`select media_id from core_media where created_at < ? and evicted = 0 and ${notHeld}`)
-        .all(cutoff, JSON.stringify(keepMedia)) as Array<{
-        media_id: string
-      }>
+      const mediaIds = expiredMedia(this.db, cutoff, keepMedia)
       // Evicted rows past 90 days are clutter. Delete before evicting: a row evicted now must outlive removeFiles (#1743).
       this.db.prepare('delete from core_media where evicted = 1 and created_at < ?').run(now - EVICTED_MEDIA_ROW_MS)
       this.db
-        .prepare(`update core_media set evicted = 1 where created_at < ? and evicted = 0 and ${notHeld}`)
-        .run(cutoff, JSON.stringify(keepMedia))
-      return { mediaIds: old.map((m) => m.media_id), events: ev.changes, problemsDropped }
+        .prepare('update core_media set evicted = 1 where media_id in (select value from json_each(?))')
+        .run(JSON.stringify(mediaIds))
+      return { mediaIds, events: ev.changes, problemsDropped }
     })
     return tx()
   }

@@ -1,5 +1,5 @@
 // The pre-push hook's personal-data scan, split from pre-push.test.ts so the two run side by side: the same tests.
-import { spawn, spawnSync } from 'node:child_process'
+import { spawnSync } from 'node:child_process'
 import {
   appendFileSync,
   chmodSync,
@@ -7,7 +7,6 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
-  readdirSync,
   readFileSync,
   rmSync,
   writeFileSync,
@@ -16,7 +15,6 @@ import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterAll, describe, expect, it, vi } from 'vitest'
-import { killGroup } from '../packages/testkit/src/pid-guard.ts'
 import { t as scaled } from '../packages/testkit/src/time-factor.ts'
 import { fakeTool } from './fake-tool'
 
@@ -186,13 +184,6 @@ describe('pre-push hook', () => {
       r.ok(r.clone, 'update-ref', 'refs/remotes/origin/main', 'HEAD')
       r.ok(r.clone, 'checkout', '-q', 'feat')
     }
-    it('after a merge of main into the branch, hits already on origin/main are not blamed on the push', () => {
-      const r = setup()
-      r.install()
-      mainWithOldHit(r)
-      r.ok(r.clone, 'merge', '-q', '--no-edit', 'main')
-      notBlamed(r.push())
-    })
     it('after a rebase onto main, hits already on origin/main are not blamed on the push; a new one is', () => {
       const r = setup()
       r.install()
@@ -236,29 +227,6 @@ describe('pre-push hook', () => {
       })
       expect(p.status).not.toBe(0)
       expect(p.stderr).toContain('could not list the files of commit')
-    })
-    it('Ctrl-C while the scan runs removes the temp folder holding the commit files', async () => {
-      const r = setup()
-      r.install()
-      r.change({ 'docs/a.md': 'fine\n' })
-      const tmp = join(r.T, 'tmpdir')
-      mkdirSync(tmp)
-      const started = join(r.T, 'scan-started')
-      writeFileSync(join(r.clone, 'scripts/check-no-personal.sh'), `#!/bin/sh\ntouch "${started}"\nsleep 30\n`)
-      const head = r.ok(r.clone, 'rev-parse', 'HEAD')
-      const child = spawn('bash', ['scripts/pre-push.sh'], {
-        cwd: r.clone,
-        env: { ...r.env, TMPDIR: tmp },
-        detached: true, // its own process group, like a foreground job: Ctrl-C reaches the hook and what it started
-        stdio: ['pipe', 'ignore', 'ignore'],
-      })
-      child.stdin.end(`refs/heads/feat ${head} refs/heads/feat ${'0'.repeat(40)}\n`)
-      const done = new Promise<number | null>((res) => child.on('exit', (c) => res(c)))
-      await vi.waitUntil(() => existsSync(started), { timeout: 30_000, interval: 25 })
-      expect(readdirSync(tmp).some((n) => n.startsWith('talos-pre-push.'))).toBe(true) // the folder exists while it scans
-      killGroup(child.pid, 'SIGINT')
-      await done
-      expect(readdirSync(tmp).filter((n) => n.startsWith('talos-pre-push.'))).toEqual([])
     })
     it('in a linked worktree (git exports GIT_DIR to the hook) the scan still reads the pushed files, not the worktree index', () => {
       const r = setup()

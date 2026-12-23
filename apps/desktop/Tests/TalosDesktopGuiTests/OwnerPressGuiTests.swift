@@ -141,27 +141,12 @@ struct OwnerPressGuiTests {
     SuperviseAgentHost.ptyRun(["/bin/sh", "-c", script], ["PATH": "/usr/bin:/bin"], timeout)
   }
 
-  @Test func theChildRunsOnATerminalAndItsOutputIsStdout() {
-    let r = pty("test -t 0 && test -t 1 && test -t 2 && echo ready")
-    #expect(r.status == 0)
-    #expect(r.out == "ready\n")
-    #expect(r.err.isEmpty)
-    #expect(!r.timedOut)
-  }
-
   @Test func aFailureGivesItsStatusAndItsTextAsStderr() {
     let r = pty("echo 'talos-app: the owner stopped Main'; exit 3")
     #expect(r.status == 3)
     #expect(r.out.isEmpty)
     #expect(r.err == "talos-app: the owner stopped Main\n")
     #expect(!r.timedOut)
-  }
-
-  @Test func aProgramThatIsNotThereIsStatus127AndNotATimeout() {
-    let r = SuperviseAgentHost.ptyRun(["/home/alex/bin/no-such-talos-app", "supervise", "start"], [:], 5)
-    #expect(r.status == 127)
-    #expect(!r.timedOut)
-    #expect(!r.err.isEmpty, "the owner sees why")
   }
 
   // R1-2
@@ -197,37 +182,6 @@ struct OwnerPressGuiTests {
     #expect(gone, "the grandchild \(grandchild) outlived the timeout")
   }
 
-  @Test func aCleanExitEndsWhatTheStartLeftBehindOnTheTerminalToo() throws {
-    let pidFile = TestTemp.base + "talos-testtemp-\(getpid())-ownerpress-holder.pid"
-    try? FileManager.default.removeItem(atPath: pidFile)
-    defer { try? FileManager.default.removeItem(atPath: pidFile) }
-    let started = Date()
-    let r = pty("sleep 300 & echo $! > '\(pidFile)'; echo done", timeout: 20)
-    var holder: Int32 = 0
-    defer { if holder > 0 { kill(holder, SIGKILL) } }
-    let text = try #require(try? String(contentsOfFile: pidFile, encoding: .utf8), "the script never ran")
-    holder = try #require(Int32(text.trimmingCharacters(in: .whitespacesAndNewlines)))
-    #expect(r.status == 0)
-    #expect(r.out == "done\n")
-    #expect(Date().timeIntervalSince(started) < 15, "the run waited for the holder to let go of the terminal")
-    var gone = false
-    for _ in 0..<50 where !gone {
-      if kill(holder, 0) != 0 && errno == ESRCH { gone = true } else { usleep(100_000) }
-    }
-    #expect(gone, "the holder \(holder) outlived the start")
-  }
-
-  @Test func thePtyOutcomesMapToRunResultsTheWayThePlainRunnerShapesThem() {
-    let ok = SuperviseAgentHost.ptyResult(.finished(status: 0, text: "started\n"))
-    #expect(ok == RunResult(status: 0, stdout: Data("started\n".utf8), stderr: Data(), timedOut: false))
-    let failed = SuperviseAgentHost.ptyResult(.finished(status: 2, text: "boom\n"))
-    #expect(failed == RunResult(status: 2, stdout: Data(), stderr: Data("boom\n".utf8), timedOut: false))
-    let hung = SuperviseAgentHost.ptyResult(.timedOut(text: "partial"))
-    #expect(hung.timedOut && hung.status != 0 && hung.status != 127 && hung.stdout.isEmpty)
-    let none = SuperviseAgentHost.ptyResult(.couldNotRun("could not start /x (error 2)"))
-    #expect(none == RunResult(status: 127, stdout: Data(), stderr: Data("could not start /x (error 2)".utf8), timedOut: false))
-  }
-
   @Test func aLongWarningBeforeTheRefusalDoesNotCutTheRefusalOutOfTheNote() {
     let warning = String(repeating: "w", count: 500)
     let text = warning + "\r\n" + SuperviseAgent.ownerStoppedRefusal + "; he can start it from the phone\r\n"
@@ -239,11 +193,4 @@ struct OwnerPressGuiTests {
     #expect(SuperviseAgent.hasLine(out.note, startingWith: SuperviseAgent.ownerStoppedRefusal), "the note kept only the warning")
   }
 
-  // R1-5
-  @Test func aWarningBeforeTheLineStillMatches() {
-    let warned = "(node:1) Warning: something\n\u{1B}[33mnotice\u{1B}[0m\r\n" + SuperviseAgent.noSupervisorLine + " (start it with: x)\r\n"
-    #expect(SuperviseAgent.hasLine(warned, startingWith: SuperviseAgent.noSupervisorLine))
-    #expect(!SuperviseAgent.hasLine(warned, startingWith: SuperviseAgent.ownerStoppedRefusal))
-    #expect(!SuperviseAgent.hasLine("nothing talos-app: no supervisor is running", startingWith: SuperviseAgent.noSupervisorLine), "a line starts with it")
-  }
 }

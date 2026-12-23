@@ -17,6 +17,7 @@ import {
   cardOffersAlways,
   isAlwaysKind,
   redact,
+  settingsPath,
 } from '@talos-app/protocol'
 import type { LedgerRow } from './cards-ledger.ts'
 import { type BridgeContext, postSystemNotice, threadRef } from './context.ts'
@@ -78,7 +79,7 @@ function recordPass(
   ctx.log.warn('always-allow pass', rec)
 }
 export const kindPlural = (k: AlwaysKind): string => PLURAL[k]
-const STOP = 'To stop: Settings → Always allowed, or tell me to stop.'
+const STOP = `To stop: ${settingsPath('alwaysAllowed')}, or tell me to stop.`
 
 /** The line in the thread for a send made without a card. */
 export const sentWithoutCardText = (kind: AlwaysKind, title: string): string =>
@@ -193,11 +194,16 @@ export async function passBridgeCard(
 ): Promise<boolean> {
   if (!alwaysAllowedNow(ctx, card.kind) || !cardOffersAlways(card, ctx.config.config)) return false
   const nowMs = ctx.clock.now()
-  const out = ctx.ledger.resolve(
-    { card_id: card.id, action: 'primary', payload_hash: card.payload_hash, ts: new Date(nowMs).toISOString() },
-    nowMs,
-    { by: 'always_allow' },
-  )
+  // one write: a store that stops in between must not leave this card approved and the one it replaces still open to a tap
+  const out = ctx.store.db.transaction(() => {
+    const r = ctx.ledger.resolve(
+      { card_id: card.id, action: 'primary', payload_hash: card.payload_hash, ts: new Date(nowMs).toISOString() },
+      nowMs,
+      { by: 'always_allow' },
+    )
+    if (r.ok && card.supersedes) ctx.ledger.supersede(card.supersedes)
+    return r
+  })()
   if (!out.ok) return false
   ctx.expiry?.cancel(card.id)
   onApproved?.()

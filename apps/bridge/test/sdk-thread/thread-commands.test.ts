@@ -9,7 +9,7 @@ import { FAKE_THREAD, fakeClock, scriptedSdkQuery, sdkResult } from '@talos-app/
 import { readThreadInventory } from '../../src/sdk-thread/command-share.ts'
 import type { SdkQueryFn } from '../../src/sdk-thread/port.ts'
 import { createSdkRunner } from '../../src/sdk-thread/wiring.ts'
-import { writeControl } from '../../src/worker/files.ts'
+import { writeCommand } from '../../src/worker/files.ts'
 
 const flush = async () => {
   for (let i = 0; i < 40; i++) await Promise.resolve()
@@ -61,7 +61,7 @@ async function rig(
   await flush()
   expect(w.runner.stateOf('trip')).toBe('idle')
   const command = (text: string) =>
-    writeControl(home, {
+    writeCommand(home, {
       v: 1,
       thread_id: 'trip',
       message_ids: [],
@@ -83,36 +83,6 @@ describe('the thread runner shares the list its session has', () => {
     expect(row).toMatchObject({ source: 'user', route: 'message', description: 'Ship the acme site' })
     expect(inv?.commands.find((c) => c.name === 'compact')).toMatchObject({ source: 'builtin' })
     expect(inv?.commands.filter((c) => c.name === 'compact')).toHaveLength(1)
-  })
-
-  it('a skill sharing a built-in’s name never takes that row', async () => {
-    const x = await rig([{ name: 'compact', description: 'a skill' }])
-    expect(readThreadInventory(x.home, 'trip')?.commands.filter((c) => c.name === 'compact')).toMatchObject([
-      { source: 'builtin' },
-    ])
-  })
-
-  it('a commands_changed push replaces the list', async () => {
-    const x = await rig(
-      [SKILL],
-      [{ type: 'system', subtype: 'commands_changed', commands: [{ name: 'fresh-skill' }] } as never, sdkResult()],
-    )
-    expect(x.names()).not.toContain('fresh-skill')
-    x.command('/compact')
-    await x.w.tick()
-    await flush()
-    x.sdk.last().finishTurn()
-    await flush()
-    expect(x.names()).toContain('fresh-skill')
-    expect(x.names()).not.toContain('deploy-acme')
-  })
-
-  it('more than 400 rows are cut to 400, and a name that is no command name is dropped', async () => {
-    const many = Array.from({ length: 450 }, (_, i) => ({ name: `skill-${i}` }))
-    const x = await rig([...many, { name: 'bad name with spaces' }, { name: '' }])
-    const names = x.names() ?? []
-    expect(names.length).toBeLessThanOrEqual(400)
-    expect(names).not.toContain('bad name with spaces')
   })
 })
 

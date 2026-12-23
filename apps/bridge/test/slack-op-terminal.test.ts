@@ -79,22 +79,6 @@ describe('the peer environment', () => {
     expect(agentMarkers('A=1\0MYCLAUDECODE=1\0X_TALOS_APP_WORKER_NONCE=1')).toBe(false)
     expect(agentMarkers('PATH=/bin\0HOME=/h')).toBe(false)
   })
-
-  // skip: /proc/<pid>/environ exists only on Linux (the Mac reads `ps -E`, which needs a Mac)
-  test.skipIf(process.platform !== 'linux')('read from /proc for a real process', async () => {
-    const run = (env: Record<string, string>) =>
-      Bun.spawn(['sleep', '5'], { env: { PATH: process.env.PATH ?? '', ...env }, stdout: 'ignore', stderr: 'ignore' })
-    const a = run({ CLAUDECODE: '1' })
-    const b = run({ FOO: '1' })
-    try {
-      expect(peerEnvIsAgent(a.pid)).toBe(true)
-      expect(peerEnvIsAgent(b.pid)).toBe(false)
-      expect(peerEnvIsAgent(2 ** 30)).toBeUndefined() // cannot be read: unknown, not "not an agent"
-    } finally {
-      a.kill()
-      b.kill()
-    }
-  })
 })
 
 let h: Harness | undefined

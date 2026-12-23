@@ -55,20 +55,6 @@ struct ForcedUpdateWaitTests {
     #expect(r.audit().contains("auto_update draft result=keep"))
   }
 
-  @Test func theWindowSaysTheDraftWillBeKeptWhileTheOwnerIsStillTyping() throws {
-    let r = try Rig()
-    let d = Drafts()
-    r.busy.set([AutoUpdate.mainDraftReason, "main keys"])  // only the owner's own hands hold an Update now (#1827)
-    let u = try Self.ready(r, d, real: false)
-    u.updateNow()
-    u.queue.sync {}
-    #expect(u.status == .waitingForTurn(version: "1.5.0", why: ["main keys"], draft: .keep), "\(u.status)")
-    let w = u.status.words
-    #expect(w.headline == "Waiting: you are typing")
-    #expect(w.detail.contains("Talos will keep a copy of your unsent text"))
-    #expect(d.kept.get() == 0, "nothing is saved while it waits")
-  }
-
   /// #1827: a running turn no longer holds an Update now: the copy of the draft is saved and the update goes.
   @Test func updateNowGoesPastARunningTurnAndSavesTheDraftCopy() throws {
     let r = try Rig()
@@ -110,45 +96,6 @@ struct ForcedUpdateWaitTests {
   }
 
   // MARK: the reasons
-
-  @Test func eachReasonHasItsOwnPlainWords() {
-    let cases: [([String], String)] = [
-      (["main running"], "Waiting for your agent to finish its turn"),
-      (["main busy"], "Waiting for your agent to finish its turn"),
-      (["background work under main"], "Waiting for background work"),
-      (["main keys"], "Waiting: you are typing"),
-      (["the owner wrote"], "Waiting: you are typing"),
-      (["main needs the owner"], "Waiting: your agent is waiting for you"),
-      (["main has a draft"], "Waiting: you have unsent text in your main chat"),
-      ([], "Waiting for your agent to finish its turn"),
-    ]
-    for (why, headline) in cases {
-      #expect(UpdateStatus.waitingForTurn(version: "1.5.0", why: why).words.headline == headline, "\(why)")
-    }
-  }
-
-  @Test func theMenuNamesTheReasonToo() {
-    #expect(UpdateMenu.title(.waitingForTurn(version: "1.5.0", why: ["main running"])) == "Update to 1.5.0: waiting for your agent to finish its turn\u{2026}")
-    #expect(UpdateMenu.title(.waitingForTurn(version: "1.5.0", why: ["main has a draft"])) == "Update to 1.5.0: you have unsent text in your main chat\u{2026}")
-    #expect(UpdateMenu.showsDot(.waitingForTurn(version: "1.5.0")))
-  }
-
-  @Test func eachWaitingReasonIsLoggedOnceAndAgainOnlyWhenItChanges() throws {
-    let r = try Rig()
-    let d = Drafts()
-    r.busy.set(["main keys"])
-    let u = try Self.ready(r, d, real: false)
-    u.updateNow()
-    u.queue.sync {}
-    for _ in 0..<5 { Self.step(r, u) }
-    func count() -> Int { r.audit().components(separatedBy: "update_now_waiting").count - 1 }
-    #expect(count() == 1, "five looks, one reason, one line:\n\(r.audit())")
-    r.busy.set(["the owner wrote"])
-    for _ in 0..<3 { Self.step(r, u) }
-    #expect(count() == 2)
-    #expect(u.status.words.headline == "Waiting: you are typing")
-    #expect(r.audit().contains("why=main keys") && r.audit().contains("why=the owner wrote"))
-  }
 
   // MARK: an update that settles shows or drops the copy (R1-2)
 

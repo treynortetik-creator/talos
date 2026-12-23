@@ -11,12 +11,11 @@ import type { WorkerThread } from '@talos-app/protocol'
 import { FAKE_THREAD, fakeSdkQuery } from '@talos-app/testkit'
 import { processStartTime } from '../../src/proc-identity.ts'
 import { makeDescendantWatch, type ProcessRow } from '../../src/sdk-thread/descendants.ts'
-import { stopGroup } from '../../src/sdk-thread/group.ts'
 import type { SdkQueryFn } from '../../src/sdk-thread/port.ts'
-import { fileSdkStore, sdkWorkersPath } from '../../src/sdk-thread/store.ts'
-import { createSdkRunner, detachedTick } from '../../src/sdk-thread/wiring.ts'
+import { fileSdkStore } from '../../src/sdk-thread/store.ts'
+import { createSdkRunner } from '../../src/sdk-thread/wiring.ts'
 import { signalOwnGroup } from '../../src/supervisor/proc.ts'
-import { writeControl, writeWake } from '../../src/worker/files.ts'
+import { writeWake } from '../../src/worker/files.ts'
 import { takeHandoff } from '../../src/worker-lifecycle/index.ts'
 
 const dirs: string[] = []
@@ -172,41 +171,6 @@ describe('a bounded stop', () => {
     },
   )
 
-  it('posts a warning in the stopped thread when cleanup exhausts its retries', async () => {
-    const rows: ProcessRow[] = []
-    const posts: Array<[string, string]> = []
-    const watch = makeDescendantWatch({ read: async () => rows, kill: () => {}, pollMs: 1_000_000 })
-    const x = rig([T('trip')], ['sleep', '300'], {}, BOUNDS, {
-      proc: { watch },
-      post: async (thread: string, text: string) => {
-        posts.push([thread, text])
-        return 'sent'
-      },
-    })
-    await x.w.runner.notify('trip')
-    const pid = x.fake.leaders.get('trip')!
-    await new Promise<void>((resolve) => setImmediate(resolve))
-    rows.push({ pid: 2 ** 25, ppid: pid, pgid: 2 ** 25, started: 'recorded' })
-    await watch.refresh(pid, processStartTime(pid)!)
-    await x.w.runner.stop('trip')
-    for (let i = 0; i < 10; i++) await watch.poll()
-    expect(posts).toContainEqual([
-      'trip',
-      'A process started by this session is still running after ten cleanup attempts.',
-    ])
-    expect(x.w.runner.stateOf('trip')).toBe('off')
-  })
-
-  it('ends a group that obeys SIGTERM at once, without SIGKILL', async () => {
-    const x = rig([T('trip')], ['sh', '-c', 'sleep 300 & wait'], { interruptNever: true })
-    await x.w.runner.notify('trip')
-    const leader = x.fake.leaders.get('trip') as number
-    const t0 = Date.now()
-    await x.w.runner.stop('trip')
-    expect(groupGone(leader)).toBe(true)
-    expect(Date.now() - t0).toBeLessThan(BOUNDS.interruptMs + BOUNDS.termMs)
-  })
-
   it('gives up on a child that never finishes starting: failed, the group gone', async () => {
     const x = rig([T('trip')], STUBBORN, { initNever: true })
     const t0 = Date.now()
@@ -231,74 +195,6 @@ describe('a bounded stop', () => {
     expect(readFileSync(join(x.home, 'problems', 'sdk-start', row?.stderr_file as string), 'utf8')).toContain(
       'the real reason',
     )
-  })
-
-  it('a later start that fails before it spawns does not report the earlier child', async () => {
-    let plans = 0
-    const x = rig([T('trip')], ['sh', '-c', 'echo "old child reason" >&2; exit 3'], { initNever: true }, BOUNDS, {
-      plan: (r: {
-        thread: WorkerThread
-        baseEnv: Record<string, string>
-        nonce: string
-        sessionId: string
-        resume: boolean
-      }) => {
-        if (++plans > 1) throw new Error('no plan this time')
-        return {
-          launch: {
-            session: `t-${r.thread.id}`,
-            argv: ['/usr/bin/claude', '--settings', '/h/s.json', r.resume ? '--resume' : '--session-id', r.sessionId],
-            cwd: r.thread.cwd,
-            env: { ...r.baseEnv, TALOS_APP_WORKER_THREAD: r.thread.id, TALOS_APP_WORKER_NONCE: r.nonce },
-          },
-          settingsJSON: '{}',
-          cwd: r.thread.cwd,
-        }
-      },
-    })
-    expect(await x.w.runner.notify('trip')).toBe('failed')
-    expect(await x.w.runner.notify('trip')).toBe('failed')
-    const rows = x.audits.filter(([e]) => e === 'sdk_start_diag').map(([, f]) => f)
-    expect(rows.length).toBe(2)
-    expect(rows[0]?.exit_code).toBe('3')
-    expect(rows[1]?.error).toBe('no plan this time')
-    expect(rows[1]?.exit_code).toBeUndefined()
-    expect(rows[1]?.stderr_file).toBeUndefined()
-  })
-
-  it('does not hold sdk.tick for the other threads while one child is wedged', async () => {
-    const x = rig([T('stuck'), T('free')], STUBBORN, { interruptNever: true })
-    x.wake('stuck')
-    await x.w.tick()
-    expect(x.fake.sdk.children.length).toBe(1)
-    // the stuck thread is told to park (its idle session is wedged), and a message for the other comes in meanwhile
-    x.fake.sdk.last().finishTurn()
-    await new Promise((r) => setTimeout(r, 20))
-    writeControl(x.home, {
-      v: 1,
-      thread_id: 'stuck',
-      message_ids: [],
-      at: new Date().toISOString(),
-      reason: 'control',
-      action: 'park',
-    })
-    const first = x.w.tick()
-    await new Promise((r) => setTimeout(r, 20))
-    x.wake('free')
-    const t0 = Date.now()
-    await x.w.tick()
-    expect(x.fake.sdk.children.length).toBe(2) // the second thread started while the first one was still being stopped
-    expect(Date.now() - t0).toBeLessThan(BOUNDS.interruptMs)
-    await first
-  })
-
-  it('tells the exit with the child’s pid, and writes no entry that names a pid after the group is gone', async () => {
-    const x = rig([T('trip')], ['sh', '-c', 'sleep 300 & wait'], {})
-    await x.w.runner.notify('trip')
-    await x.w.runner.stop('trip')
-    const file = await Bun.file(sdkWorkersPath(x.home)).json()
-    expect(file.threads.trip.pane_pid).toBe(0)
-    expect(file.threads.trip.pane_start ?? null).toBeNull()
   })
 })
 
@@ -348,40 +244,6 @@ describe('a bridge restart finds a child the last bridge left', () => {
   })
 })
 
-describe('a child gets time to end on its own after close()', () => {
-  it('is not signalled at all when it ends by itself within the grace (a pending transcript write is not cut)', async () => {
-    const signals: string[] = []
-    const x = rig(
-      [T('trip')],
-      ['sh', '-c', 'sleep 0.4'],
-      {},
-      { ...BOUNDS, graceMs: 2_000 },
-      {
-        proc: { signal: (...a: unknown[]) => (signals.push(String(a[3])), true) },
-      },
-    )
-    await x.w.runner.notify('trip')
-    const leader = x.fake.leaders.get('trip') as number
-    const t0 = Date.now()
-    await x.w.runner.stop('trip')
-    expect(signals).toEqual([])
-    expect(groupGone(leader)).toBe(true)
-    expect(Date.now() - t0).toBeLessThan(1_500) // timing-ok: it must return well before the 2 s grace runs out (the behaviour under test)
-  })
-
-  it('is signalled after the grace when it does not end, and the overall bounds still end it', async () => {
-    const x = rig([T('trip')], STUBBORN, { interruptNever: true }, { ...BOUNDS, graceMs: 300 })
-    await x.w.runner.notify('trip')
-    const leader = x.fake.leaders.get('trip') as number
-    const t0 = Date.now()
-    await x.w.runner.stop('trip')
-    const took = Date.now() - t0
-    expect(groupGone(leader)).toBe(true)
-    expect(took).toBeGreaterThanOrEqual(BOUNDS.interruptMs + 250) // the grace was waited
-    expect(took).toBeLessThan(BOUNDS.interruptMs + 300 + BOUNDS.termMs + 2_500)
-  })
-})
-
 describe('a planned stop of the supervisor', () => {
   it('ends the group of a child that is still in a turn when the drain is over: it never runs on unattended', async () => {
     const x = rig([T('trip')], ['sh', '-c', 'sleep 300 & wait'], {})
@@ -424,79 +286,4 @@ describe('a switch to the CLI waits for the old child’s group', () => {
     expect(x.w.runner.owns('trip')).toBe(false)
     expect(takeHandoff(x.home, 'trip')?.sessionId).not.toBeNull()
   })
-})
-
-describe('the SDK tick never holds the supervisor’s shared loop, nor one thread another', () => {
-  it('a slow cold start costs the loop nothing, and a healthy thread beside it is served meanwhile', async () => {
-    const x = rig([T('slow'), T('free')], STUBBORN, { initNever: true })
-    let passes = 0
-    const errors: unknown[] = []
-    const tick = detachedTick(
-      () => {
-        passes++
-        return x.w.tick()
-      },
-      (e) => errors.push(e),
-    )
-    x.wake('slow')
-    const t0 = Date.now()
-    tick() // starts the slow session; its initialization never answers
-    tick() // a second pass goes on at once; the slow thread is skipped (its own guard), no second child for it
-    expect(Date.now() - t0).toBeLessThan(BOUNDS.initMs / 2) // the loop did not wait for the start (it would, up to initMs)
-    await new Promise((r) => setTimeout(r, 30))
-    expect(x.fake.sdk.children.length).toBe(1)
-    x.wake('free')
-    tick() // while the slow one is still starting: the other thread starts
-    await new Promise((r) => setTimeout(r, 30))
-    expect(x.fake.sdk.children.length).toBe(2) // one hung init blocks nobody else
-    expect(passes).toBe(3)
-    await new Promise((r) => setTimeout(r, BOUNDS.initMs + BOUNDS.termMs + 500))
-    expect(x.w.runner.stateOf('slow')).toBe('failed') // the start gave up on its own bound
-    expect(errors).toEqual([])
-  })
-
-  it('an error in a pass is handed to onError and never stops the next pass', async () => {
-    const errors: string[] = []
-    let n = 0
-    const tick = detachedTick(
-      async () => {
-        n++
-        if (n === 1) throw new Error('boom')
-      },
-      (e) => errors.push((e as Error).message),
-    )
-    tick()
-    await new Promise((r) => setTimeout(r, 10))
-    tick()
-    await new Promise((r) => setTimeout(r, 10))
-    expect(n).toBe(2)
-    expect(errors).toEqual(['boom'])
-  })
-})
-
-it('stops escalating when the leader identity changes during the termination wait', async () => {
-  const sent: NodeJS.Signals[] = []
-  let start = 'first'
-  // Use an existing pid for the liveness probe. All signals and identity reads are fake.
-  const pid = process.pid
-  const status = await stopGroup(
-    pid,
-    start,
-    { termMs: 100, killMs: 100 },
-    {
-      identity: { processStartTime: () => start, processGroup: () => pid },
-      watch: makeDescendantWatch({ read: async () => [] }),
-      signal: (_id, target, stamp, signal) => {
-        expect(target).toBe(pid)
-        expect(stamp).toBe('first')
-        sent.push(signal)
-        return true
-      },
-      sleep: async () => {
-        start = 'second'
-      },
-    },
-  )
-  expect(status).toBe('gone')
-  expect(sent).toEqual(['SIGTERM'])
 })

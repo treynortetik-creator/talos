@@ -86,11 +86,13 @@ release_dir() {  # release_dir <dir> [notarized true|false]: what release-app.sh
     /usr/libexec/PlistBuddy -c "Add :TalosSourceSHA256 string $ZIP_STAMP" "$T/zapp/Talos.app/Contents/Info.plist" >/dev/null
     rm -f "$1/Talos-1.5.0-universal.zip"; (cd "$T/zapp" && zip -qr "$1/Talos-1.5.0-universal.zip" Talos.app)
   fi
-  local s; s="$(shasum -a 256 "$1/Talos-1.5.0-universal.zip" | awk '{print $1}')"
+  local s d; s="$(shasum -a 256 "$1/Talos-1.5.0-universal.zip" | awk '{print $1}')"
+  printf 'image bytes' > "$1/Talos-1.5.0-universal.dmg"; d="$(shasum -a 256 "$1/Talos-1.5.0-universal.dmg" | awk '{print $1}')"
+  printf '%s  Talos-1.5.0-universal.dmg\n' "$d" > "$1/Talos-1.5.0-universal.dmg.sha256"
   printf '%s  Talos-1.5.0-universal.zip\n' "$s" > "$1/Talos-1.5.0-universal.zip.sha256"
   cat > "$1/Talos-1.5.0-universal.manifest.json" <<J
 {"app":"Talos.app","bundle_id":"app.talos.desktop","version":"1.5.0","build":"12","git_sha":"${3:-$SRC_SHA}","source_sha":"${3:-$SRC_SHA}","zip":"Talos-1.5.0-universal.zip",
- "sha256":"$s","arch":"universal","slices":["arm64","x86_64"],"team_id":"ABCDE12345","hardened_runtime":true,"notarized":${2:-true},"stapled":${2:-true},"built_at":"2026-11-14T20:00:00Z"}
+ "sha256":"$s","dmg":"Talos-1.5.0-universal.dmg","dmg_sha256":"$d","arch":"universal","slices":["arm64","x86_64"],"team_id":"ABCDE12345","hardened_runtime":true,"notarized":${2:-true},"stapled":${2:-true},"built_at":"2026-11-14T20:00:00Z"}
 J
 }
 
@@ -181,6 +183,7 @@ case "$*" in
   "api repos/treynortetik-creator/talos/commits/v1.5.0 --jq .sha") [ -n "$GH_TAG_SHA" ] || exit 1; echo "$GH_TAG_SHA" ;;
   "api repos/treynortetik-creator/talos/commits/$PUB_SHA --jq .commit.message")
     printf 'Snapshot 11/14\n'; [ -z "$GH_TRAILER" ] || printf '\nTalos-Source: %s\n' "$GH_TRAILER" ;;
+  "api repos/treynortetik-creator/talos/releases/latest "*) echo "gh: Not Found (HTTP 404)" >&2; exit 1 ;;  # no earlier release
   "api repos/"*) exit 1 ;;
   "release view"*) [ "$GH_RELEASE_EXISTS" = 1 ] ;;
   "release create"*) exit 0 ;;
@@ -205,8 +208,17 @@ OUT="$(pub --dry-run)"; rc=$?
   && ok "public tag at latest.json's commit, its trailer the build's source, five green on that private commit: dry run ok" || bad "dry run: exit $rc: $OUT"
 OUT="$(pub)"; rc=$?
 [ "$rc" = 0 ] && [ "$OUT" = "release 1.5.0: ok" ] && grep -q "release create v1.5.0 --repo treynortetik-creator/talos --verify-tag .*Talos-1.5.0-universal.zip .*Talos-1.5.0-universal.zip.sha256 .*latest.json .*latest.json.sig" "$GHLOG" \
-  && ok "for real (stub gh): the four files go up on the public repo" || bad "publish: exit $rc: $OUT; $(cat "$GHLOG")"
-# --rc: a prerelease that is not the latest, still with the four files (the feed stays on the old version until promote), every check kept
+  && ok "for real (stub gh): the zip, latest.json and their .sha256 and .sig go up on the public repo" || bad "publish: exit $rc: $OUT; $(cat "$GHLOG")"
+grep -q "release create .*/Talos-1.5.0-universal.dmg .*/Talos-1.5.0-universal.dmg.sha256 " "$GHLOG" \
+  && ok "the disk image and its .sha256 go up with them" || bad "publish without the disk image: $(cat "$GHLOG")"
+mv "$R/Talos-1.5.0-universal.dmg" "$T/kept.dmg"; OUT="$(pub)"; rc=$?
+[ "$rc" = 1 ] && case "$OUT" in *"the disk image Talos-1.5.0-universal.dmg or its .sha256 is missing"*) true ;; *) false ;; esac && ! grep -q "release create" "$GHLOG" \
+  && ok "no disk image in the folder: nothing is published" || bad "missing disk image: exit $rc: $OUT"
+printf 'other bytes' > "$R/Talos-1.5.0-universal.dmg"; OUT="$(pub)"; rc=$?
+[ "$rc" = 1 ] && case "$OUT" in *"the build's manifest disagree"*) true ;; *) false ;; esac && ! grep -q "release create" "$GHLOG" \
+  && ok "a disk image that is not the one the build made: nothing is published" || bad "other disk image: exit $rc: $OUT"
+mv "$T/kept.dmg" "$R/Talos-1.5.0-universal.dmg"
+# --rc: a prerelease that is not the latest, still with the same files (the feed stays on the old version until promote), every check kept
 OUT="$(pub --rc)"; rc=$?
 [ "$rc" = 0 ] && [ "$OUT" = "release 1.5.0: ok" ] && grep -q "release create v1.5.0 --repo treynortetik-creator/talos --verify-tag --prerelease --latest=false --title Talos 1.5.0 (release candidate) .*latest.json .*latest.json.sig" "$GHLOG" \
   && ok "--rc makes a prerelease that is not the latest, with latest.json and its .sig on it" || bad "rc publish: exit $rc: $OUT; $(cat "$GHLOG")"

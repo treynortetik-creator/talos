@@ -53,19 +53,6 @@ describe('the queued line in the thread', () => {
     expect(shown(line)).toBe(true)
   })
 
-  it('is plain text, not only a title or tooltip', () => {
-    open('queued', LABEL)
-    const line = screen.getByTestId('queued-line')
-    expect(line.textContent).toContain(LABEL)
-    expect(line.querySelector('[title]')).toBeNull()
-    expect(line.getAttribute('title')).toBeNull()
-  })
-
-  it('is not added to a queued row that only says the agent is busy', () => {
-    open('queued', 'Busy with another task')
-    expect(screen.queryByTestId('queued-line')).toBeNull()
-  })
-
   it('is not there for an idle thread, a working one, or a queued row with no words', () => {
     for (const [state, label] of [
       ['idle', undefined],

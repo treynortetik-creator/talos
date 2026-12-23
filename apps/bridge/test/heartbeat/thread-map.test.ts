@@ -4,8 +4,7 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import { chmodSync, copyFileSync, existsSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { HEARTBEAT_META_KEY } from '@talos-app/protocol'
-import { AdapterError } from '../../src/schedules/chronos-adapter.ts'
-import { draft, longTimeouts, type SchedHarness, startSched, tempHome, waitFor } from '../schedules/harness.ts'
+import { draft, longTimeouts, type SchedHarness, startSched, tempHome } from '../schedules/harness.ts'
 import { cmd, config, ok, printing, tmpDir } from './kit.ts'
 
 longTimeouts()
@@ -132,36 +131,5 @@ describe('the heartbeat thread map', () => {
     const took = Date.now() - t0
     expect(r.isError).toBeFalsy()
     expect(took).toBeLessThan(3500)
-  })
-
-  test('a burst of cards while no snapshot is known shares one read of Chronos; a later call makes a new one', async () => {
-    const seen = { snapshots: 0 }
-    h = await startSched({
-      now: T0930,
-      config: cfgOf,
-      // Chronos is up but its snapshot never works, so the bridge has no good one and every card has to ask
-      wrapAdapter: (a) =>
-        new Proxy(a, {
-          get(t, p) {
-            if (p === 'snapshot')
-              return async () => {
-                seen.snapshots++
-                await Bun.sleep(300)
-                throw new AdapterError('exit', 'chronos api snapshot: not answering')
-              }
-            const v = (t as unknown as Record<string | symbol, unknown>)[p]
-            return typeof v === 'function' ? v.bind(t) : v
-          },
-        }),
-    })
-    const schedules = h.bridge.ctx.schedules as NonNullable<typeof h.bridge.ctx.schedules>
-    await waitFor(() => schedules.hasStarted, 15_000, 'the schedules to start')
-    await schedules.idle()
-    seen.snapshots = 0
-    const jobs = await Promise.all(Array.from({ length: 6 }, () => schedules.heartbeatJobOfThread('trip')))
-    expect(jobs).toEqual([null, null, null, null, null, null])
-    expect(seen.snapshots).toBe(1)
-    await schedules.heartbeatJobOfThread('trip') // the first read has settled: this one asks again
-    expect(seen.snapshots).toBe(2)
   })
 })

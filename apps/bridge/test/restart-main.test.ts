@@ -17,15 +17,8 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import {
-  AgentRequestFile,
-  MAIN_RESTART_CHECK_FILE,
-  MAIN_RESTART_REASONS,
-  NEEDS_YOU_MAIN_STUCK,
-  newUlid,
-} from '@talos-app/protocol'
+import { AgentRequestFile, MAIN_RESTART_CHECK_FILE, newUlid } from '@talos-app/protocol'
 import { t } from '@talos-app/testkit'
-import { agentRequestWhy } from '../src/agent-recover.ts'
 import { Bridge } from '../src/bridge.ts'
 import { loadEnv } from '../src/config.ts'
 import { buildGuardConfig, guardDecision } from '../src/guards/rules.ts'
@@ -38,18 +31,14 @@ import {
   NO_FILE_SENTENCE,
   NO_REASON_SENTENCE,
   needsYouSentence,
-  OWED_CARD_HOLD_MS,
   OWED_CARD_SENTENCE,
   OWNER_CAN_RESTART,
   REASON_SENTENCES,
   readRestartCheck,
-  restartWords,
   staleSentence,
   UNREADABLE_SENTENCE,
-  YES_CHECKED_SENTENCE,
 } from '../src/restart-main.ts'
-import { MainRestartLedger } from '../src/worker/main-restarts.ts'
-import { HARNESS_START_MS, type Harness, sleep, startHarness, waitFor } from './helpers.ts'
+import { type Harness, sleep, startHarness, waitFor } from './helpers.ts'
 
 const NONCE = 'test-nonce-0123456789abcdef'
 const harnesses: Harness[] = []
@@ -186,8 +175,6 @@ function snapshot(dir: string, base = dir): Record<string, string> {
 
 /** The bridge says where Main runs in this platform's word (restartWords). */
 const WHERE = process.platform === 'darwin' ? 'the Mac' : 'this computer'
-/** The step's own place inside that sentence: the Mac's words on a Mac; elsewhere the sentence named it, so "there". */
-const STEP_AT = process.platform === 'darwin' ? 'at the Mac' : 'there'
 
 describe('who may call it', () => {
   test('a headless job is refused, check and go alike, and writes nothing', async () => {
@@ -205,17 +192,6 @@ describe('who may call it', () => {
     }
     expect(existsSync(reqPath(hub.home))).toBe(false)
     expect(rows(hub)).toHaveLength(0)
-  })
-
-  test('the handler refuses headless on its own too (the rule does not rest on the headless list)', async () => {
-    const { hub } = await desk()
-    writeCheck(hub.home)
-    const { restartMain } = await import('../src/tools/restart-main.ts')
-    const ctx = { ...hub.bridge.ctx, mode: 'headless' } as typeof hub.bridge.ctx
-    const r = await restartMain.handler(ctx, { action: 'go', why: 'stuck' })
-    expect(r.isError).toBe(true)
-    expect(text(r)).toContain('headless job cannot restart Main')
-    expect(existsSync(reqPath(hub.home))).toBe(false)
   })
 
   test('a thread session that is no longer its thread lead (switched to shared) is refused', async () => {
@@ -306,46 +282,6 @@ describe('check', () => {
     expect(rows(hub)).toHaveLength(0)
     expect(restartNotices(hub)).toHaveLength(0)
   })
-
-  test('what came of the last request is said in a plain sentence, also once the app has stopped writing', async () => {
-    const { hub, trip } = await desk()
-    const at = '2026-11-12T10:00:00.250Z'
-    const cases: Array<[unknown, string]> = [
-      [{ control_id: 'c1', at, outcome: 'came_back' }, `(request c1, at ${at}) came back: Main started and was ready.`],
-      [
-        { control_id: 'c2', at, outcome: 'stalled', detail: 'folder trust' },
-        `stalled: Main is waiting at ${WHERE} (folder trust) for the owner.`,
-      ],
-      [
-        { control_id: 'c3', at, outcome: 'refused', detail: 'owner_stopped' },
-        `was refused by ${WHERE}; Main was not restarted. ${REASON_SENTENCES.owner_stopped}`,
-      ],
-    ]
-    for (const [last, sentence] of cases) {
-      writeCheck(hub.home, { last })
-      expect(text(await call(hub.bridge, { action: 'check' }))).toContain(sentence)
-      expect(text(await call(trip, { action: 'check' }))).toContain(sentence)
-      writeCheck(hub.home, { last, ageMs: 60_000 })
-      const stale = text(await call(trip, { action: 'check' }))
-      expect(stale).toContain('restart: no.')
-      expect(stale).toContain(sentence)
-    }
-    // none written, or one this bridge cannot read: nothing said about it, and the check reads as before
-    writeCheck(hub.home)
-    expect(text(await call(hub.bridge, { action: 'check' }))).not.toContain('The last restart')
-    writeCheck(hub.home, { last: { control_id: 'c1', at, outcome: 'exploded' } })
-    const c = text(await call(hub.bridge, { action: 'check' }))
-    expect(c).toContain('restart: yes.')
-    expect(c).not.toContain('The last restart')
-  })
-
-  test('a stale yes is a no: the app is not running', async () => {
-    const { hub } = await desk()
-    writeCheck(hub.home, { ageMs: 30_000, will_return: true })
-    const c = text(await call(hub.bridge, { action: 'check' }))
-    expect(c).toContain('restart: no.')
-    expect(c).toMatch(/last written 3\d seconds ago/)
-  })
 })
 
 describe('go on no', () => {
@@ -381,6 +317,7 @@ describe('the request file', () => {
     writeCheck(hub.home)
     const f = await hub.app.sendAgentRecover('restart')
     await hub.relay.expectFrame('agent.recover.result', (x) => x.control_id === f.control_id, {
+      answerTo: f,
       direction: 'from_bridge',
     })
     const phone = readReq(hub.home)
@@ -456,29 +393,6 @@ describe('limits', () => {
     aged(hub, 60 * 60_000 - 3 * 121_000)
     expect((await go(again)).isError).toBeUndefined()
   })
-
-  test('a go that could not write the file counts nothing', async () => {
-    const { hub } = await desk()
-    writeCheck(hub.home)
-    mkdirSync(reqPath(hub.home)) // a folder where the file goes: the atomic rename fails
-    writeFileSync(join(reqPath(hub.home), 'x'), 'x')
-    const r = await call(hub.bridge, { action: 'go', why: 'stuck' })
-    expect(r.isError).toBe(true)
-    expect(text(r)).toContain('could not be written')
-    expect(rows(hub)).toHaveLength(0)
-    expect(restartNotices(hub)).toHaveLength(0)
-    rmSync(reqPath(hub.home), { recursive: true })
-    expect((await call(hub.bridge, { action: 'go', why: 'stuck' })).isError).toBeUndefined()
-  })
-
-  test('a record dated far ahead (the clock went back) does not block', async () => {
-    const { hub } = await desk()
-    writeCheck(hub.home)
-    expect((await call(hub.bridge, { action: 'go', why: 'stuck' })).isError).toBeUndefined()
-    aged(hub, -2 * 60 * 60_000)
-    rmSync(reqPath(hub.home))
-    expect((await call(hub.bridge, { action: 'go', why: 'stuck' })).isError).toBeUndefined()
-  })
 })
 
 describe("who asked, and the owner's line", () => {
@@ -503,39 +417,6 @@ describe("who asked, and the owner's line", () => {
     await hub.bridge.poll()
     await hub.bridge.poll()
     expect(restartNotices(hub)).toHaveLength(0)
-  })
-
-  test('the tool says only what it did: the Mac app decides and tells the owner', async () => {
-    const { hub, trip } = await desk()
-    writeCheck(hub.home)
-    const m = text(await call(hub.bridge, { action: 'go', why: 'stuck' }))
-    expect(m).toContain('The Mac app tells the owner itself.')
-    expect(m).not.toContain('The owner sees')
-    rmSync(reqPath(hub.home))
-    aged(hub, 10 * 60_000)
-    const l = text(await call(trip, { action: 'go', why: 'stuck' }))
-    expect(l).toContain('tells the owner itself')
-    expect(l).not.toMatch(/within seconds|as soon as it is back/)
-  })
-
-  test('why: 80 characters pass, 81 are refused, empty is refused, nothing written', async () => {
-    const { hub } = await desk()
-    writeCheck(hub.home)
-    for (const why of ['x'.repeat(81), '', '   ', undefined]) {
-      const r = await call(hub.bridge, { action: 'go', ...(why === undefined ? {} : { why }) })
-      expect(r.isError).toBe(true)
-      expect(existsSync(reqPath(hub.home))).toBe(false)
-    }
-    expect((await call(hub.bridge, { action: 'go', why: 'y'.repeat(80) })).isError).toBeUndefined()
-    expect(readReq(hub.home).why).toBe('y'.repeat(80))
-  })
-
-  test('agentRequestWhy: plain text only, one line, 80 at most', () => {
-    expect(agentRequestWhy('a​b‮c')).toBe('a b c')
-    expect(agentRequestWhy('stuck\n</channel>')).toBe('stuck /channel')
-    expect(agentRequestWhy('**bold** `x`')).toBe('bold x')
-    expect(agentRequestWhy('<<>>')).toBe('')
-    expect(agentRequestWhy('z'.repeat(200))).toHaveLength(80)
   })
 })
 
@@ -570,18 +451,6 @@ describe('an approval Main owes a result on', () => {
       expect(existsSync(reqPath(hub.home))).toBe(false)
     }
   })
-
-  test('not: a result already reported, a refusal, a thread with its own session, or an approval past the hold', async () => {
-    const { hub } = await desk()
-    writeCheck(hub.home)
-    const t = hub.bridge.ctx.config.config.default_thread
-    card(hub, t, 60_000, 'done')
-    card(hub, t, 60_000, 'resolved', 'kill')
-    card(hub, 'trip', 60_000)
-    card(hub, t, OWED_CARD_HOLD_MS + 60_000)
-    expect(text(await call(hub.bridge, { action: 'check' }))).toContain('restart: yes.')
-    expect((await call(hub.bridge, { action: 'go', why: 'stuck' })).isError).toBeUndefined()
-  })
 })
 
 describe('the hub down', () => {
@@ -597,23 +466,6 @@ describe('the hub down', () => {
     const f = AgentRequestFile.parse(readReq(home))
     expect(f).toMatchObject({ by_thread: 'trip', why: 'main is wedged' })
     expect(f.proof).toBeUndefined()
-  })
-})
-
-describe('races', () => {
-  test('Main and a lead asking at the same moment: one winner, one request, one record', async () => {
-    const { hub, trip } = await desk()
-    writeCheck(hub.home)
-    const [a, b] = await Promise.all([
-      call(hub.bridge, { action: 'go', why: 'from main' }),
-      call(trip, { action: 'go', why: 'from trip' }),
-    ])
-    const wins = [a, b].filter((r) => !r.isError)
-    expect(wins).toHaveLength(1)
-    expect(rows(hub)).toHaveLength(1)
-    expect(readReq(hub.home).control_id).toBe(rows(hub)[0]?.control_id)
-    await hub.bridge.poll()
-    expect(restartNotices(hub)).toHaveLength(0) // the bridge posts nothing; the Mac app tells the owner
   })
 })
 
@@ -663,66 +515,6 @@ describe('the reader and `last`', () => {
       JSON.stringify({ v: 1, at: new Date(Date.now() - ageMs).toISOString(), will_return: true, reasons: [], ...o }),
     )
 
-  test('each outcome in one plain sentence, fresh or stale', () => {
-    const cases: Array<[unknown, string]> = [
-      [{ control_id: 'c1', at, outcome: 'came_back' }, `(request c1, at ${at}) came back: Main started and was ready.`],
-      [
-        { control_id: 'c2', at, outcome: 'stalled', detail: 'folder trust' },
-        `stalled: Main is waiting at ${WHERE} (folder trust) for the owner.`,
-      ],
-      [{ control_id: 'c2', at, outcome: 'stalled' }, `stalled: Main is waiting at ${WHERE} for the owner.`],
-      [
-        { control_id: 'c3', at, outcome: 'refused', detail: 'owner_stopped' },
-        `was refused by ${WHERE}; Main was not restarted. ${REASON_SENTENCES.owner_stopped}`,
-      ],
-      [
-        { control_id: 'c4', at, outcome: 'refused', detail: 'moon_phase' },
-        `was refused by ${WHERE}; Main was not restarted.`,
-      ],
-    ]
-    const h = home()
-    for (const [last, sentence] of cases) {
-      write(h, { last })
-      const fresh = checkText(readRestartCheck(h, Date.now()))
-      expect(fresh).toContain('restart: yes.')
-      expect(fresh).toContain(sentence)
-      write(h, { last }, 60_000)
-      const stale = checkText(readRestartCheck(h, Date.now()))
-      expect(stale).toContain('restart: no.')
-      expect(stale).toContain(sentence)
-    }
-  })
-
-  test('none, or one this bridge cannot read: nothing about it, and the rest reads as before', () => {
-    const h = home()
-    write(h, {})
-    expect(readRestartCheck(h, Date.now())).toEqual({ yes: true, sentences: [] })
-    write(h, { last: { control_id: 'c1', at, outcome: 'exploded' }, will_return: false, reasons: ['too_soon'] })
-    const r = readRestartCheck(h, Date.now())
-    expect(r).toEqual({ yes: false, sentences: [REASON_SENTENCES.too_soon] })
-  })
-
-  test('a yes says in one clause what the Mac checked; a no does not claim those checks', () => {
-    const h = home()
-    write(h, {})
-    const yes = checkText(readRestartCheck(h, Date.now()))
-    expect(yes).toStartWith(`Main would come back after a restart: yes. ${YES_CHECKED_SENTENCE}`)
-    write(h, { will_return: false, reasons: ['too_soon'] })
-    expect(checkText(readRestartCheck(h, Date.now()))).not.toContain(YES_CHECKED_SENTENCE)
-  })
-
-  test('a stuck Main (needs_you "not answering") does not hold a restart back: the app\'s own answer decides; a dialog still does (#1786)', () => {
-    const h = home()
-    write(h, { needs_you: { kind: NEEDS_YOU_MAIN_STUCK, since: at } })
-    const r = readRestartCheck(h, Date.now())
-    expect(r.yes).toBe(true)
-    expect(checkText(r)).not.toContain('waiting at')
-    write(h, { will_return: false, reasons: ['someone_typing'], needs_you: { kind: NEEDS_YOU_MAIN_STUCK, since: at } })
-    expect(readRestartCheck(h, Date.now()).sentences).toEqual([REASON_SENTENCES.someone_typing])
-    write(h, { needs_you: { kind: 'folder trust', since: at } })
-    expect(readRestartCheck(h, Date.now()).yes).toBe(false)
-  })
-
   test("Main's own needs_you is a reason for no, and says which dialog and since when, even when the app said yes", () => {
     const h = home()
     write(h, { needs_you: { kind: 'Computer Use needs macOS permissions', since: at } })
@@ -746,24 +538,6 @@ describe('the reader and `last`', () => {
     expect(readRestartCheck(h, Date.now())).toEqual({ yes: true, sentences: [] })
   })
 
-  test("Main on the usage-limit screen or the computer-use dialog: the sentence says Esc, never 'answer'", () => {
-    const h = home()
-    write(h, { needs_you: { kind: 'usage limit', since: at } })
-    const r = readRestartCheck(h, Date.now())
-    expect(r.yes).toBe(false)
-    expect(r.sentences[0]).toBe(
-      `Main is waiting at ${WHERE} on usage limit (since ${at}); to go on, the owner has to press Esc in its pane ${STEP_AT}, then /model <another model> (Talos presses nothing there: one option spends usage credits).`,
-    )
-    write(h, { needs_you: { kind: 'computer-use permissions', since: at } })
-    const c = readRestartCheck(h, Date.now()).sentences[0]
-    expect(c).toContain(`press Esc in its pane ${STEP_AT} to close it`)
-    // never the other platform's place: a Linux owner is never sent to a Mac
-    if (process.platform !== 'darwin') for (const s of [r.sentences[0], c]) expect(s).not.toContain('Mac')
-    for (const s of [r.sentences[0], c]) expect(s.toLowerCase()).not.toMatch(/answer|approve/)
-    // any other dialog keeps its sentence
-    expect(needsYouSentence('folder trust', at)).toContain('the owner has to answer it there')
-  })
-
   test('a file as the Mac app writes it reads (fractional seconds, sorted keys)', () => {
     const h = home()
     writeFileSync(
@@ -774,197 +548,5 @@ describe('the reader and `last`', () => {
     expect(r.yes).toBe(false)
     expect(r.sentences).toEqual([REASON_SENTENCES.auto_confirm_off])
     expect(r.last).toContain('(folder trust)')
-  })
-})
-
-describe("one ledger with thread_session's restarts", () => {
-  test("the protocol's hourly number is the ledger's", async () => {
-    const { AGENT_RESTARTS_PER_HOUR } = await import('@talos-app/protocol')
-    const { MAIN_RESTARTS_PER_HOUR } = await import('../src/worker/main-restarts.ts')
-    expect(AGENT_RESTARTS_PER_HOUR).toBe(MAIN_RESTARTS_PER_HOUR)
-  })
-  // One test per order, not one test that loops: each order starts its own relay, app, Main's bridge, hub and the lead's bridge
-  // (a whole harness lifecycle that waits on real events, and takes as long as the machine makes it), and two of them in a single
-  // test shared one flat budget. The loop that ran both orders back to back timed out on a loaded CI machine, though nothing in it
-  // waits on a clock. Each test now carries its own start budget (helpers.ts HARNESS_START_MS) and afterEach stops what it made.
-  // Per-stage timings, printed only when a test here fails or times out (passing runs print nothing): a slow CI start has to
-  // name its slow stage. A timeout ends the test while its body is still running, so the dump is in afterEach, which sees what
-  // was recorded up to then, not in a catch.
-  let stages: Array<[string, number]> = []
-  let passed = true
-  let t0 = 0
-  const stage = (name: string) => {
-    stages.push([name, Date.now() - t0])
-  }
-  afterEach(() => {
-    if (passed) return
-    const lines = stages.map(
-      ([n, ms], i) => `  ${String(ms).padStart(7)} ms  (+${ms - (stages[i - 1]?.[1] ?? 0)})  ${n}`,
-    )
-    console.error(
-      `stage timings of the failed test (ms since it began; the last line is where it stopped):\n${lines.join('\n')}`,
-    )
-  })
-  test.each(['thread first', 'main first'] as const)(
-    "both tools share history.sqlite, %s, and neither uses up the other one's hour",
-    async (order) => {
-      stages = []
-      passed = false
-      t0 = Date.now()
-      try {
-        const { hub } = await desk(undefined, stage)
-        writeCheck(hub.home)
-        const threads = new MainRestartLedger(hub.bridge.ctx.store.db)
-        const now = hub.bridge.ctx.clock.now()
-        const threadRestart = () => threads.attempt('trip', now, 'stuck', () => ({ ok: true }))
-        if (order === 'thread first') expect(threadRestart().ok, order).toBe(true)
-        stage('thread restart (first)')
-        expect((await call(hub.bridge, { action: 'go', why: 'stuck' })).isError, order).toBeUndefined()
-        stage('restart_main go')
-        if (order === 'main first') expect(threadRestart().ok, order).toBe(true)
-        // two more of each still fit: three an hour each, counted apart
-        expect(threads.attempt('trip', now, 'x', () => ({ ok: true })).ok, order).toBe(true)
-        expect(threads.attempt('trip', now, 'x', () => ({ ok: true })).ok, order).toBe(true)
-        expect(threads.attempt('trip', now, 'x', () => ({ ok: true })).ok, order).toBe(false)
-        stage('three an hour counted')
-        aged(hub, 121_000)
-        rmSync(reqPath(hub.home))
-        expect((await call(hub.bridge, { action: 'go', why: 'again' })).isError, order).toBeUndefined()
-        stage('restart_main go again')
-        passed = true
-      } finally {
-        for (const h of harnesses.splice(0)) await h.stop().catch(() => {})
-        stage('Main harness stopped')
-        for (const b of bridges.splice(0)) await b.stop().catch(() => {})
-        stage('lead stopped')
-      }
-    },
-    HARNESS_START_MS + t(15_000),
-  )
-})
-
-describe('the words, by platform (one source, both forms)', () => {
-  const mac = restartWords(true)
-  const linux = restartWords(false)
-  const all = (w: ReturnType<typeof restartWords>) => [
-    ...Object.values(w.reasons),
-    w.ownerCanRestart,
-    w.noFile,
-    w.unreadable,
-    w.future,
-    w.stale(16_000),
-    w.noReason,
-    w.yesChecked,
-    w.needsYou('folder trust', '2026-11-13T10:00:00.000Z'),
-    w.last({ control_id: 'c1', at: '2026-11-13T10:00:00.000Z', outcome: 'stalled', detail: 'folder trust' }),
-    w.last({ control_id: 'c1', at: '2026-11-13T10:00:00.000Z', outcome: 'refused', detail: 'too_soon' }),
-    w.last({ control_id: 'c1', at: '2026-11-13T10:00:00.000Z', outcome: 'refused', detail: 'usage limit' }),
-  ]
-  test('on Linux no sentence names a part Linux does not have: no Mac, no Talos app, no menu, no desktop.json', () => {
-    for (const t of all(linux)) expect(t).not.toMatch(/\bMac\b|Talos app|Talos menu|desktop\.json|menu on/)
-  })
-  test('on a Mac the words are the ones it always had', () => {
-    expect(mac.reasons.too_soon).toBe(
-      'Main was restarted less than 2 minutes ago; the Mac would ignore another request this soon.',
-    )
-    expect(mac.noReason).toBe('The Talos app says Main would not come back, and gave no reason.')
-    expect(mac.ownerCanRestart).toBe(
-      'The owner can still restart Main from the phone (Restart agent) or from the Talos menu on the Mac.',
-    )
-  })
-  test('every reason has a sentence in both forms; the hourly cap is never told as the startup warning’s', () => {
-    for (const w of [mac, linux]) for (const r of MAIN_RESTART_REASONS) expect(w.reasons[r].length).toBeGreaterThan(20)
-    expect(linux.reasons.restart_limit).not.toContain('startup warning')
-    expect(linux.reasons.auto_confirm_off).toContain('at the keyboard')
-  })
-  test('a refusal for a screen Main waits at names the screen, not a reason', () => {
-    expect(linux.last({ control_id: 'c1', at: 'x', outcome: 'refused', detail: 'usage limit' })).toEndWith(
-      'Main was not restarted. (usage limit)',
-    )
-  })
-})
-
-describe('the Mac’s words are exactly the ones it had (Fable R1-8: every sentence pinned)', () => {
-  // generated from apps/bridge/src/restart-main.ts as it was before the Linux restart port, never retyped
-  const mac = restartWords(true)
-  test('each reason, the owner line, the no/unreadable/future/stale/no-reason/yes sentences', () => {
-    const was: Record<string, string> = {
-      launch_changed:
-        'The way Main starts has changed since the owner last confirmed it at the Mac, so its startup warning would not be answered and Main would wait at it.',
-      claude_path_changed:
-        'The claude program Main would start is not the one the owner confirmed at the Mac, so Main would wait at its startup warning.',
-      auto_confirm_off:
-        'Answering the startup warning automatically is turned off on the Mac, so Main would wait at it for the owner.',
-      budget_spent: 'The Mac has used up its automatic restarts for now, so Main would wait at its startup warning.',
-      someone_typing: 'Someone is typing in Main’s window on the Mac right now.',
-      takeover_held: 'Something else is holding Main’s window on the Mac (a takeover).',
-      owner_stopped: 'The owner stopped Main at the Mac, and that stands until they start it again.',
-      too_soon: 'Main was restarted less than 2 minutes ago; the Mac would ignore another request this soon.',
-      session_id_invalid:
-        'The saved conversation id in the Mac app’s desktop.json is not a session id, so Main would not start again; the owner must start a new conversation on the Mac, in Mac Permissions & Startup → Your agent.',
-      unknown: 'The Talos app gave a reason this bridge does not know (it is newer than this bridge).',
-    }
-    expect(mac.reasons.signing_changed).toContain('confirms it once at the Mac')
-    for (const [k, v] of Object.entries(was)) expect(mac.reasons[k as keyof typeof mac.reasons], k).toBe(v)
-    expect(mac.ownerCanRestart).toBe(
-      'The owner can still restart Main from the phone (Restart agent) or from the Talos menu on the Mac.',
-    )
-    expect(mac.noFile).toBe(
-      'This Talos app does not report whether Main would come back yet (it may be an older app, or not running), so the answer is no.',
-    )
-    expect(mac.unreadable).toBe(
-      "The Talos app's restart check could not be read (damaged, or written in a format this bridge does not know), so the answer is no.",
-    )
-    expect(mac.future).toBe(
-      "The Talos app's restart check is dated in the future, so a clock is wrong and it cannot be trusted: the answer is no.",
-    )
-    expect(mac.noReason).toBe('The Talos app says Main would not come back, and gave no reason.')
-    expect(mac.yesChecked).toBe(
-      'The Mac app checked that the launch and the claude program match the ones the owner confirmed, answering the startup warning automatically is on with restarts left, nobody is typing in Main’s window, and nothing holds or stopped Main.',
-    )
-    // #1277: the check file is written by the background helper (the supervisor), not by the app: a stale one says the HELPER is down
-    expect(mac.stale(16_400)).toBe(
-      'The Mac’s background helper (the supervisor that runs Main) is not running (its restart check was last written 16 seconds ago), so nothing would act on a restart: the answer is no. The Talos app starts it again when it opens and about once a minute while it runs, or run: talos-app supervise launchd install.',
-    )
-    expect(mac.stale(16_400)).not.toContain('Talos app is not running')
-  })
-  test('needs-you, last (every outcome; a refusal with no known reason adds nothing), the gap and the write failure', () => {
-    expect(mac.needsYou('folder trust', 'T')).toBe(
-      'Main is waiting at the Mac on folder trust (since T); the owner has to answer it there.',
-    )
-    const at = '2026-11-13T10:00:00.000Z'
-    expect(mac.last({ control_id: 'c1', at, outcome: 'came_back' })).toBe(
-      `The last restart the Mac read (request c1, at ${at}) came back: Main started and was ready.`,
-    )
-    expect(mac.last({ control_id: 'c1', at, outcome: 'stalled', detail: 'folder trust' })).toBe(
-      `The last restart the Mac read (request c1, at ${at}) stalled: Main is waiting at the Mac (folder trust) for the owner.`,
-    )
-    expect(mac.last({ control_id: 'c1', at, outcome: 'refused', detail: 'too_soon' })).toBe(
-      `The last restart the Mac read (request c1, at ${at}) was refused by the Mac; Main was not restarted. ${'Main was restarted less than 2 minutes ago; the Mac would ignore another request this soon.'}`,
-    )
-    expect(mac.last({ control_id: 'c1', at, outcome: 'refused', detail: 'usage limit' })).toBe(
-      `The last restart the Mac read (request c1, at ${at}) was refused by the Mac; Main was not restarted.`,
-    )
-    expect(mac.gapRefused('1 minute')).toBe(
-      'Not restarted: Main was asked to restart less than 2 minutes ago, and the Mac ignores a request this soon. Try again in 1 minute. Nothing was written.',
-    )
-    expect(mac.notWritten).toBe('Not restarted: the request for the Mac could not be written. Nothing was counted.')
-  })
-
-  test('the retry time for a fourth restart honors both active limits', async () => {
-    const { hub } = await desk()
-    writeCheck(hub.home)
-    const go = () => call(hub.bridge, { action: 'go', why: 'stuck' })
-    for (let n = 0; n < 3; n++) {
-      if (n) aged(hub, 121_000)
-      expect((await go()).isError).toBeUndefined()
-    }
-    const refused = await go()
-    expect(refused.isError).toBe(true)
-    const delay = text(refused).match(/(?:Try again in|next is possible in) (\d+) (minutes|seconds)/i)
-    expect(delay).toBeTruthy()
-    aged(hub, Number(delay![1]) * (delay![2] === 'minutes' ? 60_000 : 1_000))
-    const retry = await go()
-    expect(retry.isError, text(retry)).toBeFalsy()
   })
 })

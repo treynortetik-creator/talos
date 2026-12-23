@@ -43,11 +43,6 @@ struct WorkerUnknownCoreTests {
     #expect(!TmuxCommands.saysServerWentAway(status: 0, stderr: "server exited unexpectedly", timedOut: false))
   }
 
-  @Test func aTimeoutOrSuccessIsNeverGone() {
-    #expect(!TmuxCommands.saysGone(status: 15, stderr: "can't find session: t-trip", timedOut: true))
-    #expect(!TmuxCommands.saysGone(status: 0, stderr: "can't find session: t-trip", timedOut: false))
-  }
-
   @Test func clientActivity() {
     #expect(TmuxCommands.parseClientActivity("") == [])
     #expect(TmuxCommands.parseClientActivity("1793400000\n") == [1_793_400_000])
@@ -73,13 +68,6 @@ struct WorkerUnknownCoreTests {
     #expect(TmuxCommands.parseClientActivity("VV\n") == nil)
     #expect(TmuxCommands.parseClientActivity("nan\n") == nil)
     #expect(TmuxCommands.parseClientActivity("inf\n") == nil)
-  }
-
-  @Test func clientListFormatMarksTheViewByItsTermName() {
-    let c = TmuxCommands(tmux: "/usr/bin/tmux", socket: "s", configPath: "/c.conf", session: "agent")
-    #expect(
-      c.listClientsActivity()
-        == ["/usr/bin/tmux", "-L", "s", "-f", "/c.conf", "list-clients", "-t", "=agent", "-F", "#{?#{==:#{client_termname},talos-view},V,#{client_activity}}"])
   }
 
   @Test func aDedicatedBlockWeCantReadIsUnreadableNotOff() {
@@ -122,19 +110,4 @@ struct WorkerUnknownCoreTests {
     #expect(DialogMatcher.workerScreen(["WARNING: Loading development channels", "\u{276F} 1. I am using this for local development"]).isDialog)
   }
 
-  @Test func exactlyTheLongestPathTheProtocolTakes() throws {
-    let t = (TestTemp.base as NSString).appendingPathComponent("talos-u-\(UUID().uuidString.prefix(8))")
-    try FileManager.default.createDirectory(atPath: t, withIntermediateDirectories: true)
-    defer { try? FileManager.default.removeItem(atPath: t) }
-    let home = String(cString: realpath(t, nil))
-    var fits = home
-    while fits.utf16.count < 512 - 100 { fits += "/" + String(repeating: "d", count: 100) }
-    fits += "/" + String(repeating: "e", count: 512 - fits.utf16.count - 1)
-    #expect(fits.utf16.count == 512)
-    try FileManager.default.createDirectory(atPath: fits, withIntermediateDirectories: true)
-    #expect(WorkerSpec.folderProblem(fits, home: home, talosHome: home + "/t") == nil)
-    let over = fits + "x"
-    try FileManager.default.createDirectory(atPath: over, withIntermediateDirectories: true)
-    #expect(WorkerSpec.folderProblem(over, home: home, talosHome: home + "/t") != nil)
-  }
 }

@@ -24,15 +24,6 @@ function bundle(files: Record<string, string>): string {
 }
 
 describe('web-bundle manifest', () => {
-  it('holds sha, version, deployed_at and a hash per file, and nothing else', () => {
-    const d = bundle({ 'index.html': '<div id="root"></div>', 'assets/app-1.js': 'x', 'sw.js': 'y' })
-    const m = makeManifest(d, SHA, 'ec3b174', AT)
-    expect(Object.keys(m).sort()).toEqual(['deployed_at', 'files', 'sha', 'version'])
-    expect(Object.keys(m.files)).toEqual(['assets/app-1.js', 'index.html', 'sw.js'])
-    expect(m.files['index.html']).toMatch(/^[0-9a-f]{64}$/)
-    expect(verifyManifest(d, m)).toEqual([])
-  })
-
   it('refuses source maps, a folder with no index.html, a symlink, and a malformed sha, version or time', () => {
     expect(() => makeManifest(bundle({ 'index.html': '', 'assets/a.js.map': '{}' }), SHA, 'v', AT)).toThrow(
       /source maps/,

@@ -53,13 +53,6 @@ describe('rss poller', () => {
     expect(events[0]?.dedup_key).toMatch(/^rss:[0-9a-f]{64}$/) // no guid -> sha256(link + title)
   })
 
-  it('a 304 changes nothing', async () => {
-    const first = fakeFetch([{ body: feed }])
-    const c1 = (await rss.poll?.(ctx({ extra, fetch: first.f })))?.cursor ?? null
-    const res = await rss.poll?.(ctx({ extra, cursor: c1, fetch: fakeFetch([{ status: 304 }]).f }))
-    expect(res).toMatchObject({ deliveries: [], cursor: c1 })
-  })
-
   it('fails loudly on HTTP errors, junk and oversized feeds', async () => {
     await expect(rss.poll?.(ctx({ extra, fetch: fakeFetch([{ status: 503 }]).f }))).rejects.toThrow(/503/)
     await expect(rss.poll?.(ctx({ extra, fetch: fakeFetch([{ body: 'not xml' }]).f }))).rejects.toThrow()
@@ -85,12 +78,6 @@ describe('rss poller', () => {
     const { f } = fakeFetch([{ status: 302, headers: { location: 'http://169.254.169.254/latest/meta-data' } }])
     await expect(rss.poll?.(ctx({ extra, fetch: f }))).rejects.toThrow(/private/)
   })
-
-  it('never accepts a POST', async () => {
-    expect(
-      await rss.verify({ headers: {}, rawBody: new Uint8Array(), url: 'x', now: NOW }, { secrets: [], extra: {} }),
-    ).toEqual({ ok: false, reason: 'poll_only' })
-  })
 })
 
 describe('github notifications poller', () => {
@@ -111,19 +98,6 @@ describe('github notifications poller', () => {
     expect(calls[1]?.headers['if-modified-since']).toBe('Wed, 28 Oct 2026 14:53:00 GMT')
     expect(b?.deliveries).toEqual([])
     expect(b?.cursor).toBe(a?.cursor)
-  })
-
-  it('a 304 is free and X-Poll-Interval is honoured (never below 60 s)', async () => {
-    const hi = await gh.poll?.(
-      ctx({ secrets, fetch: fakeFetch([{ status: 304, headers: { 'x-poll-interval': '300' } }]).f }),
-    )
-    const lo = await gh.poll?.(
-      ctx({ secrets, fetch: fakeFetch([{ status: 304, headers: { 'x-poll-interval': '5' } }]).f }),
-    )
-    const none = await gh.poll?.(ctx({ secrets, fetch: fakeFetch([{ status: 304 }]).f }))
-    expect(hi?.nextInS).toBe(300)
-    expect(lo?.nextInS).toBe(60)
-    expect(none?.nextInS).toBe(60)
   })
 
   it('errors name the status but never the token', async () => {

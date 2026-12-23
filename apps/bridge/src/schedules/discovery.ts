@@ -17,6 +17,7 @@ import { safeLine } from '@talos-app/protocol'
 import { stillRunning, waitChild } from '../child-wait.ts'
 import type { BridgeEnv } from '../config.ts'
 import { say } from '../owner-words.ts'
+import { realFileSync } from '../real-file.ts'
 import { REPO_DIR } from '../version.ts'
 import type { SchedulerAdapter } from './adapter.ts'
 import { AdapterError, type AdapterMeta, ChronosAdapter } from './chronos-adapter.ts'
@@ -114,8 +115,21 @@ export function hostLabel(): string {
   return cleanLabel(name)
 }
 
-export function localZone(env: BridgeEnv): string {
-  return env.tz || Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
+/**
+ * The scheduler's zone while Chronos has not said it: the Mac's own, read from /etc/localtime the way Chronos does, since a TZ
+ * in this process's environment is not the one the tick runs in. The process's zone only when the file does not name one.
+ */
+export function localZone(localtime = '/etc/localtime'): string {
+  try {
+    const zone = /zoneinfo(?:\.default)?\/(.+)$/.exec(realFileSync(localtime))?.[1]
+    if (zone) {
+      new Intl.DateTimeFormat('en-US', { timeZone: zone }) // throws on a name this runtime does not know
+      return zone
+    }
+  } catch {
+    // no such file, or not a zone
+  }
+  return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
 }
 
 /** Chronos older than 0.3 (the first with `api`). Anything that does not parse is not old. */
@@ -182,7 +196,7 @@ export async function discover(
   const left = () => Math.max(0, Math.floor(end - performance.now()))
   const label = await hostLabelAsync(Math.min(2000, left()), deps.scutilBin)
   const closedInfo = (version?: string, unanswered = false) => ({
-    tz: localZone(env),
+    tz: localZone(),
     hostLabel: label,
     now: deps.clockIso,
     ...(version ? { version } : {}),
@@ -192,7 +206,7 @@ export async function discover(
   if (!env.chronosBin && !env.chronosAutoDiscover)
     return { adapter: new ClosedAdapter('off', closedInfo()), state: 'off' }
 
-  const childEnv = { path: env.pathDirs.join(':'), home: env.userHome, ...(env.tz ? { tz: env.tz } : {}) }
+  const childEnv = { path: env.pathDirs.join(':'), home: env.userHome }
   let candidates = env.chronosBin ? [env.chronosBin] : chronosCandidates(env, deps.bundledChronos)
   // A test harness (TALOS_TEST_ROOT) allows only a Chronos under its own folder; the owner's real one is never asked.
   const testRoot = testRootOf(env)

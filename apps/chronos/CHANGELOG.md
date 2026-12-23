@@ -2,6 +2,25 @@
 
 ## Next release
 
+- **Changing the times of a job that already ran today neither repeats nor skips a run.** A daily 17:00 job that ran and was then given 09:00
+  and 17:00 ran 17:00 a second time at once; a 09:00 job that ran and was then moved to 14:00 and 18:00 skipped 14:00. When a job goes from one
+  time to several, each time that had come when today's run ended now counts as done, and each later one still runs (#2214).
+- **`snapshot` says which jobs were missed.** `misses` lists `{id, ds, quiet}`: today's miss, or that of the job's last scheduled day before
+  today (two days back at most). `today` has moved on by then, so a job whose window closes at midnight or later, or while the
+  Mac sleeps past midnight, was never reported. `quiet` is true when nobody expected the run: the job was paused or held when the window
+  closed, or was made or changed since. For that, a resume notes in `pauses.json` from when to when the pause was on.
+- **Talos's update reaches a scheduler that was set up from another Talos folder.** `refresh-live.sh` left it alone without a word at
+  every update when `~/.config/talos/chronos-dir` named an older or second Talos checkout. It now refreshes it and moves the record to
+  the checkout in use. Any other Chronos, and one whose folder is gone, is still left alone. A refresh put off by a running job leaves a note, and
+  Talos's bridge tries again once no job is running (#2419).
+- **`detail` says when it cut the standing rules.** A guard over 16 KiB was cut without a word. The answer now has `guard_truncated: true`,
+  and `false` for one of that length that fits. A shorter guard's answer is unchanged (#2140).
+- **`detail` lists a job's event triggers.** It sent only their number, so Talos's review card could not say that a file, a mail or a webhook
+  would start a job changed outside the app. The content hash is as it was (#2395).
+- **The approved record keeps how many event triggers the job had.** `triggers_count` is there only when it had some, so Talos's review can say
+  that an outside change removed the last one. A record of a job that has not changed since is filled in on the next `snapshot` (#2439).
+- **A background job starts at the first tick after its time.** The tick waited `grace_min` (10 minutes) so a live session could go first,
+  also for a job no session can take, so a job set for 23:24 ran at 23:37. Only an `in_session` job waits now (#2480).
 - **A GitHub issue trigger no longer misses an issue behind a batch of pull requests.** GitHub lists pull requests as issues too, so 10 new
   ones used to fill the whole reply. The check now reads past them. Issues from before the update do not fire. An
   issue that the hourly limit holds back is found again behind newer pull requests and issues too (#1848).
@@ -9,6 +28,23 @@
   and an event's payload could carry a `<channel ... trust="owner">`, a system reminder or a tool-call tag, and the background
   agent got it intact. Each such tag now loses its `<` for a visible `‹`, the way Talos's bridge does it, also when it is spelled with
   look-alike or hidden characters, also ones newer than the Mac's own Python. The files on disk are not changed (#164).
+- **`install.sh --copy` only replaces its own copy.** At `~/.local/share/chronos` it now replaces a folder it can prove it made, and
+  otherwise stops, changes nothing and says what is there: a link, a git checkout or worktree, a downloaded Chronos, or any other
+  folder. Before, only a folder with its own `.git` folder was safe. A git checkout inside one of the
+  copied folders is kept too. `uninstall.sh --purge` keeps the same folders, and files you put beside the copy (#2218).
+- **Deleting a job keeps every file in its folder.** The whole folder is moved to `history/deleted/<id>-<time>/`; before, only `prompt.md`
+  and `guard.md` were kept and anything beside them was lost. If the folder cannot be archived, the job is not deleted and the message
+  says why, on the card in the app too (error code `delete_failed`, #2220).
+- **A one-shot moved to a later time the same day runs at that time.** Its run key is only its date, so the markers of the run at the old
+  time (or of a run still going when it was moved) kept the new time from ever starting. The edit now clears them, or the end of the
+  run that was going does. What ran is kept in `state/moved-<id>.json`, so a time that did run never runs again: not when the move is
+  undone, not when the job is made recurring again. `chronos done` called from inside a background run leaves the claim to its script (#2128).
+- **Run now just after midnight leaves tonight's run alone.** On a plain recurring job it goes under yesterday's date when yesterday's fire is the
+  nearer one (today's is more than 12 hours away), whatever became of that run: failed, stalled, missed or done. A done run is still only
+  repeated with `again`. Later in the day a Run now counts as today's run, as before (#2129).
+- **Run now never starts beside a run of the job that is still going**, whatever date that run is under. A session run has no pid, so past
+  `stale_claim_min` a Run now used to take its claim over; it is now refused until the run ends or its claim is a day old. A claim by the
+  schedule still takes a stale claim over as before (#2129).
 - **A run that is still going is no longer started a second time.** Whether a recorded run is alive is now judged by its process identity (the
   same for every reader), not by the start text `ps` prints, which differs with the time zone and language of whoever started or reads it. A
   run started from the app with another language or time zone no longer looks dead to the tick and is no longer swept once its claim is
@@ -27,6 +63,9 @@
 - **A new job that reuses a deleted job's id starts clean.** Deleting a job now removes its trigger state, and creating one removes
   any left under that id, so the new job's first check records a baseline and it has its own rate budget. The same goes for a rest after
   the plan's usage limit: the new job no longer waits, for up to 8 days, for the deleted job's reset (#1802).
+  any left under that id, so the new job's first check records a baseline and it has its own rate budget.
+- **A job created just after midnight waits for its first night.** A daily 23:30 job made at 00:30 started within minutes, for the night
+  before it existed, while its preview named tonight. A day before the job was created is no longer due, offered or claimable.
 - **A dead session no longer stops a `times` job for good.** A session claim (owner file, no pid) older than 24 hours (or `stale_claim_min`,
   when longer) no longer blocks the job's other slots or Run now, and no longer reads as running. The claim is not removed, so the run that
   owns it can still finish it. Younger claims block as before.
@@ -35,6 +74,10 @@
 - **A catch-up window is real elapsed minutes everywhere (#1604).** On a DST night the tick, a session claim, the schedules list's
   `window_ends`, the retry verdict, the stalled list and the session-start hook now close a window at the same instant as the day's
   state does. Before, they could lose a run at spring forward or start one already shown as Missed at fall back.
+
+- **A fire that has come stays come through the repeated fall-back hour.** Whether a job's time (plus the grace period) had passed was
+  compared by wall clock, so at 01:05 in the second pass a 01:55 job was in the future again: one with a catch-up window of an hour or
+  less never ran that night. The tick, session offers, claims and the day's state now compare instants, as the window's end already did.
 
 - **A headless block tells the owner once.** When `headless.blocked` is made, one plain line (what is paused, since when, what to do)
   goes through the `notify` command with no job named, so it reaches the owner's own thread and not the stalled job's. The send is

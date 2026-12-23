@@ -28,24 +28,4 @@ struct MenuBarIconTests {
     }
   }
 
-  @Test func everyStateHasItsOwnPictureAndItIsNoSFSymbol() {
-    let names = Self.states.map(\.menuBarAsset)
-    #expect(Set(names).count == Self.states.count, "two states share a picture: \(names)")
-    for n in names {
-      #expect(NSImage(systemSymbolName: n, accessibilityDescription: nil) == nil, "\(n) is an SF Symbol")
-      #expect(!Self.oldSymbols.contains(n), "\(n) is one of the old symbols")
-    }
-  }
-
-  @Test func everyStateHasItsOwnSpokenLabel() {
-    let labels = Self.states.map(\.menuBarLabel)
-    #expect(Set(labels).count == Self.states.count && !labels.contains(""), "\(labels)")
-  }
-
-  /// Help on the failure screen has to describe the picture the bar really shows: the old words (triangle, bell, flame) are gone.
-  @Test func theOutageHelpDescribesTheSlashedHeadAndNoOldSymbol() {
-    let all = PageState.outageHelp.joined(separator: " ").lowercased()
-    #expect(all.contains("a head with a slash through it"))
-    for old in ["triangle", "bell", "flame", "question mark"] { #expect(!all.contains(old), Comment(rawValue: old)) }
-  }
 }

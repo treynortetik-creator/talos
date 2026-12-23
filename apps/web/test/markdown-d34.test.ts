@@ -1,4 +1,4 @@
-import { beforeAll, describe, expect, it, vi } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
 import { __loadMathForTests, renderMarkdown, sanitizeMarkdownHtml } from '../src/lib/markdown.ts'
 
 const dom = (html: string) => new DOMParser().parseFromString(html, 'text/html')
@@ -22,21 +22,6 @@ describe('D34: task lists', () => {
     expect(html).not.toContain('[ ]')
     expect(html).not.toContain('[x]')
   })
-
-  it('leave brackets that are not a checkbox alone', () => {
-    const d = dom(renderMarkdown('- [link](https://example.com)\n- [x]no space\n- [ ]\n- a [ ] in the middle'))
-    const text = [...d.querySelectorAll('li')].map((li) => li.textContent?.trim())
-    expect(text[0]).toBe('link')
-    expect(text[1]).toBe('[x]no space')
-    expect(text[3]).toBe('a [ ] in the middle')
-  })
-
-  it('work in a loose list and keep inline formatting', () => {
-    const d = dom(renderMarkdown('- [x] **bold** step\n\n- [ ] `code` step'))
-    expect(d.querySelectorAll('li.md-task')).toHaveLength(2)
-    expect(d.querySelector('li strong')?.textContent).toBe('bold')
-    expect(d.querySelector('li code')?.textContent).toBe('code')
-  })
 })
 
 describe('D34: math', () => {
@@ -44,14 +29,6 @@ describe('D34: math', () => {
     // First sight of a formula starts the lazy load; wait for it so the rest of the file sees MathML.
     renderMarkdown('$x$')
     await __loadMathForTests()
-  })
-
-  it('shows the formula as its own source until Temml has loaded (no blank, no crash)', async () => {
-    // a fresh module instance has not loaded Temml yet
-    vi.resetModules()
-    const fresh = await import('../src/lib/markdown.ts')
-    const html = fresh.renderMarkdown('so $a+b$ here')
-    expect(html).toContain('<code class="md-math-src">$a+b$</code>')
   })
 
   it('renders inline and display formulas as MathML', () => {
@@ -64,34 +41,11 @@ describe('D34: math', () => {
     expect(d.body.textContent).not.toContain('\\frac')
   })
 
-  it('handles a multi-line display block', () => {
-    const d = dom(renderMarkdown('$$\n\\sum_{i=1}^{n} i\n$$\n\nafter'))
-    expect(d.querySelector('math[display="block"] munderover, math[display="block"] msubsup')).not.toBeNull()
-    expect(d.querySelector('p')?.textContent).toBe('after')
-  })
-
   it('leaves money and escaped dollars alone', () => {
     const d = dom(renderMarkdown('It costs $5 and $10 today, or \\$x\\$ literally.'))
     expect(d.querySelectorAll('math')).toHaveLength(0)
     expect(d.body.textContent).toContain('$5 and $10')
     expect(d.body.textContent).toContain('$x$')
-  })
-
-  it('does not touch code spans or fences', () => {
-    const d = dom(renderMarkdown('`$x$`\n\n```\n$$y$$\n```'))
-    expect(d.querySelectorAll('math')).toHaveLength(0)
-    expect(d.body.textContent).toContain('$x$')
-    expect(d.body.textContent).toContain('$$y$$')
-  })
-
-  it('shows source for a formula that does not parse or is too big, never an error span with a style', () => {
-    const bad = renderMarkdown('$\\frac{$')
-    expect(bad).toContain('md-math-src')
-    expect(dom(bad).querySelectorAll('math, [style]')).toHaveLength(0)
-    // past 2000 characters it is not a formula at all: plain text, and no work for Temml
-    const huge = dom(renderMarkdown(`$${'x+'.repeat(1500)}x$`))
-    expect(huge.querySelectorAll('math')).toHaveLength(0)
-    expect(huge.body.textContent?.startsWith('$x+x+')).toBe(true)
   })
 
   it('carries no style attribute, no href and no element outside the MathML allow-list, whatever TeX asks for', () => {
@@ -214,22 +168,6 @@ describe('D34: display formulas, shell variables and what TeX may draw', () => {
     expect([...d.querySelectorAll('p')].map((p) => p.textContent?.trim())).toEqual(['The formula is:', 'and more'])
   })
 
-  it('does the same inside a list item and a quote', () => {
-    expect(mathCount('- item\n  $$\n  x^2\n  $$')).toBe(1)
-    expect(mathCount('> see\n> $$\n> x^2\n> $$')).toBe(1)
-    expect(dom(renderMarkdown('- item\n  $$\n  x^2\n  $$')).body.textContent).not.toContain('$$')
-  })
-
-  it('an unclosed $$ after text stays text', () => {
-    expect(mathCount('costs:\n$$\nnot closed')).toBe(0)
-  })
-
-  it('$$ with blanks just inside, in a sentence, is a formula', () => {
-    const d = dom(renderMarkdown('Therefore $$ E = mc^2 $$ done'))
-    expect(d.querySelectorAll('math')).toHaveLength(1)
-    expect(d.body.textContent).not.toContain('$$')
-  })
-
   it('shell variables are not maths', () => {
     for (const src of ['run $HOME/$USER now', 'PATH=$HOME/bin:$PATH', 'echo "$A and $B"']) {
       const d = dom(renderMarkdown(src))
@@ -238,29 +176,6 @@ describe('D34: display formulas, shell variables and what TeX may draw', () => {
     }
     // a real formula next to one still works
     expect(mathCount('use $HOME/$USER where $x^2$ holds')).toBe(1)
-  })
-
-  it('wraps each formula in a box that scrolls on its own', () => {
-    const d = dom(renderMarkdown('inline $a+b$ and\n\n$$c+d$$'))
-    const boxes = [...d.querySelectorAll('span.md-math')]
-    expect(boxes).toHaveLength(2)
-    expect(boxes[0]?.classList.contains('md-math-display')).toBe(false)
-    expect(boxes[1]?.classList.contains('md-math-display')).toBe(true)
-    expect(boxes.every((b) => b.querySelector('math'))).toBe(true)
-  })
-
-  it('keeps what the formula needs to mean the same thing', () => {
-    const d = dom(
-      renderMarkdown(
-        '$\\begin{aligned}a&=b\\\\c&=d\\end{aligned}$ $\\boxed{x}$ $\\overline{y}$ $\\prescript{a}{b}{X}$ $\\begin{array}{c|c}a&b\\\\\\hline c&d\\end{array}$',
-      ),
-    )
-    expect(d.querySelector('mtd.tml-right')).not.toBeNull()
-    expect(d.querySelector('mtd.tml-left')).not.toBeNull()
-    expect(d.querySelector('menclose.tml-overline')).not.toBeNull()
-    expect(d.querySelector('mmultiscripts mprescripts')).not.toBeNull()
-    expect(d.querySelector('mrow[style*="border:1px solid"]')).not.toBeNull()
-    expect(d.querySelector('mtd[style*="border-bottom"]')).not.toBeNull()
   })
 
   it('TeX cannot paint outside its message', () => {

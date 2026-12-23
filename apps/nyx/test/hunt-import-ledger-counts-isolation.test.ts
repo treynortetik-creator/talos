@@ -28,11 +28,4 @@ describe('nyx.import_ledger_counts across users', () => {
     expect(await counts(w.ben, a)).toEqual({});
     expect(await counts(w.ana, a)).toEqual({ created: 1, changed: 1 });
   });
-  it("a user's own import id never includes the other user's rows", async () => {
-    const a = await importWith(w.ana, ['created', 'created', 'created']);
-    const b = await importWith(w.ben, ['changed']);
-    expect(await counts(w.ben, b)).toEqual({ changed: 1 });
-    expect(await counts(w.ana, b)).toEqual({});
-    expect(await counts(w.ana, a)).toEqual({ created: 3 });
-  });
 });

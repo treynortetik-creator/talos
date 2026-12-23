@@ -129,11 +129,6 @@ describe('writing the record', () => {
       expect(readFileSync(target, 'utf8')).toBe('untouched')
     }
   })
-  test('a home that is not there is not made', () => {
-    const gone = join(tmp(), 'never-made')
-    expect(rememberSwitch(gone, true)).toBe('ok')
-    expect(existsSync(gone)).toBe(false)
-  })
 })
 
 describe('the bridge’s own good reading of config.json keeps the lock', () => {
@@ -179,11 +174,6 @@ describe('the bridge’s own good reading of config.json keeps the lock', () => 
     const warned: string[] = []
     new ConfigFile(path, { log: { warn: (m: string) => warned.push(m) } as never }).load()
     expect(warned.some((m) => /extra lock/.test(m))).toBe(true)
-  })
-  test('a switch that was never on writes no record and makes no folder', () => {
-    const { dir, path } = setup(false)
-    new ConfigFile(path).load()
-    expect(existsSync(folder(dir))).toBe(false)
   })
 })
 

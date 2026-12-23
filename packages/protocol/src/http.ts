@@ -18,7 +18,7 @@ import { HelperRestartReq, HelperRestartRes } from './helper-restart.ts'
 import { orgPageRouteDefs } from './http-org-pages.ts'
 import { peerLinkRouteDefs } from './http-peer-link.ts'
 import { ConnId, DeviceId, HttpsUrl, IntegrationId, IsoTs, MediaId, ThreadId } from './ids.ts'
-import { AttachmentRef, Device, InboxItem, isAgentCardKind, isAppMessage, JwkP256 } from './models.ts'
+import { AttachmentRef, Device, DeviceProof, InboxItem, isAgentCardKind, isAppMessage, JwkP256 } from './models.ts'
 import { PagePublished } from './org-pages.ts'
 import { PeerCreate, PeerCreated, PeerDeleted, PeerList, PeerRotated } from './peer.ts'
 import { Problem } from './problems.ts'
@@ -105,7 +105,7 @@ export const ConnectionCreated = Connection.extend({
   hook_url: HttpsUrl,
   secret: z.string().optional(),
   /**
-   * Apps Script connections (Gmail, Calendar, Forward) get a one-time claim code instead of a secret; the pasted script
+   * Pasted-script connections (Gmail on a work account; Gmail, Calendar and Forward, no longer offered) get a one-time claim code instead of a secret; the pasted script
    * trades it for the secret at `/claim`. Shown once.
    */
   claim_code: z.string().optional(),
@@ -225,9 +225,7 @@ export const routes = {
        * device is already pinned: without it the relay answers 409 `device_proof_required` with a fresh `challenge` (the
        * nonce to sign); sign it and send the same request again with `proof`.
        */
-      proof: z
-        .object({ nonce: z.string().regex(/^[A-Za-z0-9_-]{43}$/), sig: z.string().regex(/^[A-Za-z0-9_-]{86}$/) })
-        .optional(),
+      proof: DeviceProof.optional(),
     }),
     res: z.object({ accepted: z.literal(true) }),
     note: '202 (enrollment half 2); 409 device_proof_required {challenge} for an already-pinned device',
@@ -884,7 +882,7 @@ export const routes = {
     auth: 'bridge-sig',
     owner: 'ORG-PAGES',
     res: PagePublished,
-    note: 'raw HTML (UTF-8, 10 MiB) + X-Talos-Sha256; query thread_id, title, page_id? (signed with the request). 201 a new page or version, 200 the same bytes (unchanged); 404 not_found for a page_id this thread did not publish; 400 bad_request | bad_html; 413 too_large; 507 pages_full past PAGES_MAX_MB / PAGES_MAX',
+    note: 'raw HTML (UTF-8, 10 MiB) + X-Talos-Sha256; query thread_id, title, page_id? (signed with the request). 201 a new page or version, 200 the bytes of a kept version (`unchanged` when it was already current, else it is current again); 404 not_found for a page_id this thread did not publish; 400 bad_request | bad_html; 413 too_large; 507 pages_full past PAGES_MAX_MB / PAGES_MAX',
   },
   // ---- linked agents, P2: the Mac sets up the peer inboxes on its own relay (the app API refuses `peer`) ----
   peerCreate: {

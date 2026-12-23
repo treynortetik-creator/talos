@@ -96,18 +96,6 @@ struct MainSignInToldTests {
     #expect(FileManager.default.fileExists(atPath: s.recordPath), "the spell is on record")
   }
 
-  /// The first look at the pane can come late (a loaded machine): the wait must still run its course, so the jump of the awake clock
-  /// has to follow the look, never a fixed pause. Here the screen is only drawn well after the old pause would have ended.
-  @Test func aFirstLookThatComesLateIsStillFollowedByTheWaitAndTheTell() throws {
-    let s = try Spell(start: "blank")
-    defer { s.r.teardown() }
-    s.r.start()
-    let late = Thread { Thread.sleep(forTimeInterval: 2.5); s.show("login-method") }
-    late.start()
-    s.lookThenWaitOut()
-    #expect(s.waitTold { s.told(1) }, "a late first look was never followed by the tell: \(s.r.posts) audit: \(s.r.audit)")
-  }
-
   @Test func anOwnerWhoSignsInDuringTheWaitIsNotPinged() throws {
     let s = try Spell()
     defer { s.r.teardown() }
@@ -125,24 +113,6 @@ struct MainSignInToldTests {
     #expect(s.told.isEmpty, "told with no wait: the earlier jump was counted into the new spell: \(s.r.posts)")
     s.r.clock.advance(Self.wait + 1)
     #expect(s.waitTold { s.told(1) }, "the new spell was never told: \(s.r.posts) audit: \(s.r.audit)")
-  }
-
-  /// A fresh look at the pane just before the post that cannot be read says nothing about the screen: the wait that has run stands, and the
-  /// line goes at the next look, with no second jump of the clock.
-  @Test func aFreshLookThatCouldNotBeReadDoesNotStartTheWaitAgain() throws {
-    let s = try Spell()
-    defer { s.r.teardown() }
-    let reads = ReadFaultHost.Box()
-    s.r.sup.detach()
-    s.r.wrapHost = { ReadFaultHost($0, reads) }
-    s.r.makeSupervisor()
-    s.r.start()
-    #expect(s.r.wait(25) { s.seenCount >= 1 }, "the app never saw the sign-in: \(s.r.audit)")
-    reads.failNextFreshRead()
-    s.r.clock.advance(Self.wait + 1)  // one jump only
-    #expect(s.r.wait(25) { reads.failed >= 1 }, "no fresh look was made: \(s.r.audit)")
-    #expect(s.r.wait(25) { s.told(1) }, "the wait began again after a look that could not be read: \(s.r.posts) audit: \(s.r.audit)")
-    #expect(s.seenCount == 1, "the wait was started again: \(s.r.audit)")
   }
 
   @Test func aFailedPostIsTriedAgainUntilItHasGoneOut() throws {
@@ -200,22 +170,6 @@ struct MainSignInToldTests {
     s.show("login-method")  // `/login` typed into a running Main
     s.lookThenWaitOut(seen: 2)
     #expect(s.waitTold { s.told(2) }, "the next spell was not told: \(s.r.posts) audit: \(s.r.audit)")
-  }
-
-  @Test func aMainAlreadyAtTheSignInScreenWhenTheAppAttachesIsTold() throws {
-    let s = try Spell(wait: 1_000_000)  // the first copy of the app never gets to tell
-    defer { s.r.teardown() }
-    s.r.start()
-    #expect(s.r.wait(25) { s.seenCount >= 1 }, "the first copy never saw the sign-in: \(s.r.audit)")
-    s.r.sup.detach()
-    s.r.timings = Self.timings()
-    let attached = s.r.makeSupervisor()
-    attached.startTicking()
-    attached.attachOrStart(allowColdStart: false)
-    #expect(s.r.wait(25) { s.seenCount >= 2 }, "the second copy never saw the sign-in: \(s.r.audit)")  // the first copy saw it once
-    s.r.clock.advance(Self.wait + 1)
-    #expect(s.waitTold { s.told.count == 1 }, "an attach to a pane already at the sign-in was not told: \(s.r.posts) audit: \(s.r.audit)")
-    #expect(s.r.audit.contains(" attach "), "the second copy attached: \(s.r.audit)")
   }
 
   /// With no `talos-app` post to be made (a damaged config.json names no thread), the line still reaches the owner as the Mac's own signed

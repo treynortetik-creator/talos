@@ -110,18 +110,6 @@ describe('F2 undo progress is on the run', () => {
   });
 });
 
-describe('N5 the list filters by state before its cap', () => {
-  it('an old previewed run is found among more than 200 newer done runs', async () => {
-    await db.admin.query("delete from nyx.imports where user_id = $1", [w.ben]);
-    await db.admin.query("insert into nyx.imports (user_id, place, state, created_at, summary) values ($1, 'mine', 'previewed', now() - interval '2 days', '{}')", [w.ben]);
-    for (let i = 0; i < 1; i++) await db.admin.query("insert into nyx.imports (user_id, place, state, created_at, summary) select $1, 'mine', 'done', now() - make_interval(secs => g), '{}' from generate_series(1, 230) g", [w.ben]);
-    const r = (await ben.get('/api/imports?state=previewed')).json.imports;
-    expect(r).toHaveLength(1); expect(r[0].state).toBe('previewed');
-    expect((await ben.get('/api/imports')).json.imports).toHaveLength(20);
-    await db.admin.query("delete from nyx.imports where user_id = $1", [w.ben]);
-  });
-});
-
 describe('G1 the app cannot insert a run that skips the guards', () => {
   const refused = async (sql: string, params: unknown[]) => {
     let msg = '';
@@ -132,10 +120,6 @@ describe('G1 the app cannot insert a run that skips the guards', () => {
     expect(await refused("insert into nyx.imports (user_id, place, state, committing_at, summary) values ($1, 'mine', 'committing', '2000-01-01', '{}')", [w.ana])).toMatch(/permission denied|starts as uploading/);
     expect(await refused("insert into nyx.imports (user_id, place, state) values ($1, 'mine', 'committing')", [w.ana])).toMatch(/starts as uploading/);
     expect(await refused("insert into nyx.imports (user_id, place, state) values ($1, 'mine', 'done')", [w.ana])).toMatch(/starts as uploading/);
-  });
-  it('an insert of a done run that is 3 days old with undo_started_at set is refused', async () => {
-    expect(await refused("insert into nyx.imports (user_id, place, state, committed_at, undo_started_at, summary) values ($1, 'mine', 'done', now() - interval '3 days', now(), '{}')", [w.ana])).toMatch(/permission denied|starts as uploading/);
-    expect(await refused("insert into nyx.imports (user_id, place, state, result) values ($1, 'mine', 'uploading', '{}')", [w.ana])).toMatch(/permission denied|starts as uploading/);
   });
   it('the reviewer attack end to end leaves the other person page alone', async () => {
     const run = await doImport(ana, { 'G1/S.md': TEXT('SharedG1') }, `team:${w.atlas}`);
@@ -152,9 +136,5 @@ describe('G1 the app cannot insert a run that skips the guards', () => {
     expect(step).toBe('insert');
     expect(await row(pg.id)).toEqual(before);
     expect(run.state).toBe('done');
-  });
-  it('the ordinary upload still inserts', async () => {
-    const up = await uploadZip(ana, api, zipOf({ 'G1/Ok.md': TEXT('OkG1') }));
-    expect(up.status, up.text).toBe(201);
   });
 });

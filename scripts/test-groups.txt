@@ -1,0 +1,60 @@
+# Which tests of the scripts project run when (scripts/test-groups.sh reads this; docs/CI-LOCAL.md, "Test groups"). One "<group> <pattern>" a line.
+#   tool         our own tools (gate, landing, CI runner, heavy lock, release helpers): they run when the gate's plan finds that a change
+#                reaches them, never in a release run or the nightly
+#   kit          the installer, update, uninstall and kit tests: all of them run in the gate when a kit-source file changed
+#   kit-core     of those, what every release run and nightly takes: one real install, one update, one uninstall
+#   kit-script   the kit scripts (kit/scripts/) that kit-tests.test.ts runs in that core
+#   kit-source   a change to one of these runs every kit test (paths from the top; * matches / too; "!" first: not this one)
+# Test patterns are relative to scripts/. A test in no group runs in every release run: leaks, tokens, private docs, security, the docs.
+tool broker-sandbox.test.ts
+tool check-relay-image*.test.ts
+tool ci-*.test.ts
+tool companion-art.test.ts
+tool cpu-burn.test.ts
+tool desktop-ci-steps.test.ts
+tool fleet-rollcall.test.ts
+tool gate*.test.ts
+tool heavy-*.test.ts
+tool land-broker*.test.ts
+tool lead-*.test.ts
+tool leftover-check.test.ts
+tool live-fence.test.ts
+tool live-guard.test.ts
+tool nyx-mirror.test.ts
+tool pre-push*.test.ts
+tool publish-public.test.ts
+tool push-latency.test.ts
+tool red-triage*.test.ts
+tool relay-image-*.test.ts
+tool release-*.test.ts
+tool reliability-select.test.ts
+tool reviewer-eval.test.ts
+tool silent-ci.test.ts
+tool spend.test.ts
+tool test-*.test.ts
+tool testflight.test.ts
+tool timing-lint.test.ts
+tool tmp-sweep.test.ts
+tool typecheck.test.ts
+tool verified-trailer.test.ts
+tool verify/*.test.ts
+tool workflow-runners.test.ts
+kit chronos-*.test.ts
+kit hunt-install-first-run.test.ts
+kit install-*.test.ts
+kit kit-*.test.ts
+kit launchctl-reach-scan.test.ts
+kit root-install*.test.ts
+kit talos-command.test.ts
+kit uninstall-*.test.ts
+kit-core root-install.test.ts
+kit-core kit-tests.test.ts
+kit-core uninstall-bughunt.test.ts
+kit-script test-update.sh
+kit-source install.sh
+kit-source kit/*
+kit-source !kit/VERSION
+kit-source !kit/CHANGELOG.md
+kit-source apps/chronos/*
+kit-source third_party/chronos/*
+kit-source scripts/install-*.sh

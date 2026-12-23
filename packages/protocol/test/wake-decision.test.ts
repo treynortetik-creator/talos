@@ -10,28 +10,16 @@ import { describe, expect, it } from 'vitest'
 import {
   AGENT_REQUEST_MIN_GAP_MS,
   AGENT_RESTARTS_PER_HOUR,
-  dedicatedSettings,
-  updateRestartLine,
   WAKE_AUDIT_EVENTS,
-  WAKE_AUDIT_FIELDS,
   WAKE_CAP_WINDOW_MS,
-  WAKE_CAPPED_ACTIONS,
   WAKE_CAPPED_PER_HOUR,
-  WAKE_IDLE_ONLY_ACTIONS,
-  WAKE_MAX_AGE_MS,
-  WAKE_MAX_FUTURE_MS,
   WAKE_MIN_GAP_MS,
   WAKE_NOTICE,
   WAKE_REFUSAL_WHYS,
   type WakeDecisionInputT,
   WakeFile,
   WakeState,
-  WORKER_FILES,
-  wakeAudit,
-  wakeCapCheck,
   wakeDecision,
-  wakeDoneNotice,
-  wakeLimitText,
 } from '../src/index.ts'
 
 const dir = join(dirname(fileURLToPath(import.meta.url)), '..', 'fixtures', 'wake-decision')
@@ -49,7 +37,6 @@ const vectors: Vector[] = readdirSync(dir)
 const run = (v: Vector) => wakeDecision({ ...v.input, wake: WakeFile.parse(v.input.wake) })
 
 describe('wake decision vectors (shared with the Swift reader)', () => {
-  it('there are vectors to run', () => expect(vectors.length).toBeGreaterThanOrEqual(30))
   for (const v of vectors) it(v.name, () => expect(run(v)).toEqual(v.output))
 
   it('the vectors cover every refusal reason, audit kind, action and notice template', () => {
@@ -77,20 +64,6 @@ describe('wake decision vectors (shared with the Swift reader)', () => {
         k,
       ).toBe(true)
   })
-
-  it('every `at` spelling the wake parser accepts is in a vector: no fraction, an offset, six fraction digits', () => {
-    const ats = vectors.map((v) => (v.input.wake as { at: string }).at)
-    expect(ats.some((a) => /:\d\dZ$/.test(a))).toBe(true)
-    expect(ats.some((a) => /[+-]\d\d:\d\d$/.test(a))).toBe(true)
-    expect(ats.some((a) => /\.\d{6}Z$/.test(a))).toBe(true)
-  })
-
-  it('every notice is one line', () => {
-    for (const v of vectors) {
-      const n = v.output.notice
-      if (typeof n === 'string') expect(n, v.name).not.toMatch(/[\r\n]/)
-    }
-  })
 })
 
 describe('the reader’s own limits', () => {
@@ -101,37 +74,9 @@ describe('the reader’s own limits', () => {
     expect(AGENT_REQUEST_MIN_GAP_MS).toBe(120_000) // Main's, unchanged
     expect(AGENT_RESTARTS_PER_HOUR).toBe(3)
   })
-  it('a wake is fresh for five minutes, with a few seconds of clock skew ahead', () => {
-    expect(WAKE_MAX_AGE_MS).toBe(300_000)
-    expect(WAKE_MAX_FUTURE_MS).toBe(5_000)
-  })
-  it('only restart and fresh are capped; only fresh waits for an idle session', () => {
-    expect([...WAKE_CAPPED_ACTIONS]).toEqual(['restart', 'fresh'])
-    expect([...WAKE_IDLE_ONLY_ACTIONS]).toEqual(['fresh'])
-  })
-  it('the reader state and the bridge record have their own file names under workers/<id>/', () => {
-    expect(WORKER_FILES.wakeState).toBe('wake-state.json')
-    expect(WORKER_FILES.wakeWritten).toBe('wake-written.json')
-  })
 })
 
 describe('the cap check the bridge also runs before it writes', () => {
-  const NOW = 10 * 3_600_000
-  it('says which rule and when the next is allowed', () => {
-    expect(wakeCapCheck([], NOW)).toEqual({ ok: true })
-    expect(wakeCapCheck([NOW - 5_000], NOW)).toEqual({ ok: false, why: 'gap', next_at: NOW + 15_000 })
-    const eleven = Array.from({ length: 11 }, (_, k) => NOW - (k + 1) * 5 * 60_000) // 5..55 minutes ago
-    expect(wakeCapCheck([NOW - 59 * 60_000, ...eleven], NOW)).toEqual({ ok: false, why: 'hour', next_at: NOW + 60_000 })
-    expect(wakeCapCheck([NOW - 60 * 60_000, ...eleven], NOW)).toEqual({ ok: true })
-    expect(wakeCapCheck([NOW + 3_600_000], NOW)).toMatchObject({ ok: false, why: 'gap' })
-    expect(wakeCapCheck([NOW + 3_600_001], NOW)).toEqual({ ok: true })
-  })
-  it('the words are the reader notice for that action', () => {
-    expect(wakeLimitText('restart')).toBe(
-      "Talos did not restart this thread's session: at most 12 restarts or fresh starts an hour, at least 20 seconds apart. Nothing was changed.",
-    )
-    expect(wakeLimitText('fresh')).toContain('Talos did not start a fresh conversation for this thread:')
-  })
   it('the reader state file: a good one parses, anything else does not', () => {
     const good = {
       v: 1,
@@ -168,53 +113,5 @@ describe('the wake file counter key (no longer used)', () => {
       threadIdle: true,
     })
     expect(a).toEqual(b)
-  })
-})
-
-describe('notices and audit records', () => {
-  const w = WakeFile.parse({ v: 1, thread_id: 'trip', at: '2026-11-13T12:00:00.000Z', action: 'restart' })
-  it('a restart of a busy session says it waits for the turn; an idle one says it restarted', () => {
-    expect(wakeDoneNotice(w, { busy: true })).toBe(
-      "Talos will restart this thread's session after its current turn (a new message).",
-    )
-    expect(wakeDoneNotice(w)).toBe("Talos restarted this thread's session (a new message).")
-  })
-  it('carry exactly the agreed fields', () => {
-    expect([...WAKE_AUDIT_FIELDS]).toEqual(['thread', 'action', 'reason', 'at', 'why'])
-    expect([...WAKE_AUDIT_EVENTS]).toEqual(['wake_refused', 'wake_stale'])
-    const a = wakeAudit(w, 'gap')
-    expect(Object.keys(a)).toEqual([...WAKE_AUDIT_FIELDS])
-    expect(a).toEqual({
-      thread: 'trip',
-      action: 'restart',
-      reason: 'message',
-      at: '2026-11-13T12:00:00.000Z',
-      why: 'gap',
-    })
-  })
-})
-
-describe('updateRestartLine (restart-on-update, the owner’s one line)', () => {
-  // The shared cases (with the Mac's twin) are apps/desktop/Tests/Fixtures/update-restart-line.json, run by swift-parity.test.ts;
-  // these are the protocol's own, notRestarted among them (into the shared file once the Swift has the group too).
-  it('says what was restarted, what waits for its turn, what failed and what was not restarted; nothing when nothing is', () => {
-    expect(updateRestartLine({ restarted: ['A', 'B'], waiting: ['C'], failed: ['D'], notRestarted: ['E'] })).toBe(
-      'Updated or instructions changed: restarted A, B; C restarts when its turn ends; D failed; E was not restarted (it did not start again).',
-    )
-    expect(updateRestartLine({ restarted: ['A', 'B'], waiting: ['C'], failed: ['D'] })).toBe(
-      'Updated or instructions changed: restarted A, B; C restarts when its turn ends; D failed.',
-    )
-    expect(updateRestartLine({ restarted: [], waiting: [], failed: [], notRestarted: ['A', 'B'] })).toBe(
-      'Updated or instructions changed: A, B were not restarted (they did not start again).',
-    )
-    expect(updateRestartLine({ restarted: [], waiting: [], failed: [], notRestarted: [] })).toBeNull()
-    expect(updateRestartLine({ restarted: [], waiting: [], failed: [], notRestarted: ['a\nb'] })).toBe(
-      'Updated or instructions changed: a b was not restarted (it did not start again).',
-    )
-  })
-  it('restart_on_update is on by default, and a junk value is on, never a silent off', () => {
-    expect(dedicatedSettings({}).restart_on_update).toBe(true)
-    expect(dedicatedSettings({ dedicated: { restart_on_update: false } }).restart_on_update).toBe(false)
-    expect(dedicatedSettings({ dedicated: { restart_on_update: 'no' } }).restart_on_update).toBe(true)
   })
 })

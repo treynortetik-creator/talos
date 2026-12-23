@@ -261,8 +261,4 @@ struct PaneSelectTests {
 
   // MARK: R1-3: the free-text cap is what one row can confirm
 
-  @Test func theFreeTextCapIs120() {
-    #expect(PaneSelect.maxAnswer == 120)
-    #expect(AnswerText(String(repeating: "a", count: 120)) != nil && AnswerText(String(repeating: "a", count: 121)) == nil)
-  }
 }

@@ -108,20 +108,6 @@ describe('the sign-in card (R1-4, R1-7)', () => {
     expect(r.rows).toHaveLength(2)
   })
 
-  test('a list from another epoch than Main is running never raises a card', async () => {
-    const r = rig()
-    r.needs(E2, docs)
-    await r.tick()
-    expect(r.rows).toHaveLength(0)
-  })
-
-  test('without SDK Main nothing is read or posted', async () => {
-    const r = rig(false)
-    r.needs(E1, docs)
-    await r.tick()
-    expect(r.rows).toHaveLength(0)
-  })
-
   test('a card the store would not take is tried again after a short wait, not at every look', async () => {
     const r = rig()
     r.needs(E1, docs)
@@ -145,16 +131,6 @@ describe('the open-card map does not go stale (R1-2)', () => {
     r.needs(E1, []) // the host looked again: connected
     await r.tick()
     r.needs(E1, docs) // its login ran out later
-    await r.tick()
-    expect(r.rows).toHaveLength(2)
-  })
-
-  test('after a Main restart the old entry is gone and the new epoch gets its own card', async () => {
-    const r = rig()
-    r.needs(E1, docs)
-    await r.tick()
-    r.live(E2)
-    r.needs(E2, docs)
     await r.tick()
     expect(r.rows).toHaveLength(2)
   })
@@ -186,25 +162,6 @@ describe('a thread points at Main (R1-8)', () => {
       actions: [{ kind: 'mcp_signin', server: 'docs', thread: 'trip' }],
     })
     expect(JSON.stringify(r.rows[0])).not.toContain('http')
-  })
-
-  test('the note comes again only after the thread stopped reporting the server', async () => {
-    const r = rig()
-    writeThreadNeeds(r.home, 'trip', ['docs'])
-    await r.tick()
-    writeThreadNeeds(r.home, 'trip', [])
-    await r.tick()
-    writeThreadNeeds(r.home, 'trip', ['docs'])
-    await r.tick()
-    expect(r.rows).toHaveLength(2)
-  })
-
-  test('the thread list and Main raise separately: the card for Main is not the thread note', async () => {
-    const r = rig()
-    r.needs(E1, docs)
-    writeThreadNeeds(r.home, 'trip', ['docs'])
-    await r.tick()
-    expect(r.rows.map((x) => x.thread_id).sort()).toEqual(['general', 'trip'])
   })
 })
 

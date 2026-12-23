@@ -1,4 +1,4 @@
-/** Health-issue text that lists job ids: it ends on whole ids, never in the middle of one (issue #1755). */
+/** Health-issue text that lists jobs (by name, or by id when they have none): it ends on whole names, never in the middle of one (issue #1755). */
 
 /** The longest health-issue text (the protocol's cap). */
 export const HEALTH_TEXT_MAX = 200
@@ -17,11 +17,11 @@ export function listIds(head: string, ids: string[], tail: string, none: string,
 }
 
 /** "10 jobs changed outside the app and are on hold: a, b and 8 more." (one: "1 job changed outside the app and is on hold: x."). */
-export function heldJobsText(ids: string[]): string {
-  const n = ids.length
+export function heldJobsText(names: string[]): string {
+  const n = names.length
   const head =
     n === 1 ? '1 job changed outside the app and is on hold' : `${n} jobs changed outside the app and are on hold`
-  return listIds(`${head}: `, ids, '.', `${head}.`)
+  return listIds(`${head}: `, names, '.', `${head}.`)
 }
 
 export const cannotRunText = (ids: string[]): string =>

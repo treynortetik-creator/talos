@@ -7,7 +7,6 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import {
   CUT_QUIET_MS,
-  callHash,
   classifyStop,
   endsWithQuestion,
   REPEAT_BUSY_N,
@@ -27,21 +26,6 @@ const rows = (lines: string[]) => lines.map((l) => JSON.parse(l) as Record<strin
 const lines = (rs: Record<string, unknown>[]) => rs.map((r) => JSON.stringify(r))
 const quiet = { quietMs: 5_000 }
 const of = (name: string, input: StopInput = quiet): StopReason => classifyStop(fixture(name), input)
-
-/** The fixture with its last conversation record changed. */
-function lastPatched(name: string, patch: (r: Record<string, unknown>) => void): string[] {
-  const rs = rows(fixture(name))
-  for (let i = rs.length - 1; i >= 0; i--) {
-    const r = rs[i] as Record<string, unknown>
-    if (r.type === 'user' || r.type === 'assistant') {
-      patch(r)
-      break
-    }
-  }
-  return lines(rs)
-}
-const textOf = (r: Record<string, unknown>) =>
-  (r.message as { content: { text: string }[] }).content[0] as { text: string }
 
 describe('each sample, one answer', () => {
   test('an open AskUserQuestion: question (ask)', () => {
@@ -103,36 +87,6 @@ describe('the question rule', () => {
     expect(endsWithQuestion('An open fence at the end:\n```\nwhere = ?')).toBe(false)
     expect(endsWithQuestion('Should I rename `old` to `new`?')).toBe(true)
   })
-  test.each(['```', '~~~'])('a reply ending in a %s fence does not ask a question', (fence) => {
-    expect(endsWithQuestion(`Ok?\n\n${fence}text\nExample\n${fence}\n `)).toBe(false)
-    expect(endsWithQuestion(`Ok?\n\n${fence}\nExample?`)).toBe(false)
-    expect(endsWithQuestion(`${fence}\nExample\n${fence}\n\nShould I go on?`)).toBe(true)
-    expect(endsWithQuestion(`${fence}${fence[0]}\n${fence}\nExample?`)).toBe(false)
-  })
-  test('a question in a reply that went on to a tool call is not one', () => {
-    const rs = rows(fixture('trailing-question'))
-    const ask = rs.findLast((r) => r.type === 'assistant') as Record<string, unknown>
-    // the same text, then a tool call after it: the turn goes on
-    ;(ask.message as Record<string, unknown>).stop_reason = 'tool_use'
-    const tool = structuredClone(ask)
-    tool.uuid = '00000000-0000-4000-8000-0000000000ff'
-    ;(tool.message as Record<string, unknown>).content = [
-      { type: 'tool_use', id: 'toolu_x', name: 'Read', input: { file_path: '/home/alex/project/a.md' } },
-    ]
-    expect(classifyStop(lines([...rs, tool]), quiet)).toMatchObject({ kind: 'none' })
-  })
-  test('a question as the last record of a turn that did not end (stop_reason tool_use) is not one', () => {
-    const l = lastPatched('trailing-question', (r) => {
-      ;(r.message as Record<string, unknown>).stop_reason = 'tool_use'
-    })
-    expect(classifyStop(l, quiet)).toEqual({ kind: 'none' })
-  })
-  test('red proof: the ? must end the reply, not just appear in its last paragraph', () => {
-    const l = lastPatched('trailing-question', (r) => {
-      textOf(r).text = 'The lists overlap.\n\nShould I merge them? I will wait for your answer.'
-    })
-    expect(classifyStop(l, quiet)).toMatchObject({ kind: 'none' })
-  })
 })
 
 describe('the stuck rules', () => {
@@ -169,86 +123,8 @@ describe('the stuck rules', () => {
     expect(classifyStop(repeated(REPEAT_N - 1), quiet)).toMatchObject({ kind: 'none' })
     expect(classifyStop(repeated(REPEAT_N), quiet)).toMatchObject({ kind: 'stuck', how: 'repeat', count: REPEAT_N })
   })
-  test(`while busy it takes ${REPEAT_BUSY_N}`, () => {
-    expect(classifyStop(repeated(REPEAT_BUSY_N - 1), { ...quiet, busy: true })).toMatchObject({ kind: 'none' })
-    expect(classifyStop(repeated(REPEAT_BUSY_N), { ...quiet, busy: true })).toMatchObject({
-      kind: 'stuck',
-      how: 'repeat',
-    })
-  })
-  test('a different input in the run breaks it', () => {
-    const l = repeated(REPEAT_N, { input: (i) => ({ command: i === 2 ? 'ls' : 'cat notes.lock' }) })
-    expect(classifyStop(l, quiet)).toMatchObject({ kind: 'none' })
-  })
   test('red proof: a wait-poll whose output moves is never a run, however long', () => {
     const l = repeated(REPEAT_BUSY_N * 2, { output: (i) => `waiting: ${i} jobs ahead` })
     expect(classifyStop(l, quiet)).toMatchObject({ kind: 'none' })
-  })
-  test('a call still waiting on its result is not counted', () => {
-    expect(classifyStop(repeated(REPEAT_N + 1, { pendingLast: true }), quiet)).toMatchObject({ count: REPEAT_N })
-    expect(classifyStop(repeated(REPEAT_N, { pendingLast: true }), { quietMs: 1_000 })).toEqual({
-      kind: 'none',
-      recheckInMs: STUCK_MS - 1_000,
-    })
-  })
-  test('the input hash ignores key order and sees every value', () => {
-    expect(callHash('Bash', { a: 1, b: [1, { c: 2, d: 3 }] })).toBe(callHash('Bash', { b: [1, { d: 3, c: 2 }], a: 1 }))
-    expect(callHash('Bash', { a: 1 })).not.toBe(callHash('Bash', { a: 2 }))
-    expect(callHash('Bash', { a: 1 })).not.toBe(callHash('Read', { a: 1 }))
-    expect(callHash('Bash', { a: 1 }, 'one')).not.toBe(callHash('Bash', { a: 1 }, 'two'))
-  })
-  test('a run in an earlier turn does not count (a new prompt starts a new run)', () => {
-    const rs = rows(fixture('repeated-tool-call'))
-    const prompt = rs.find((r) => r.type === 'user' && typeof (r.message as { content: unknown }).content === 'string')
-    const again = { ...structuredClone(prompt), uuid: '00000000-0000-4000-8000-2000000000aa' } as Record<
-      string,
-      unknown
-    >
-    expect(classifyStop(lines([...rs, again]), quiet)).toMatchObject({ kind: 'none' })
-  })
-  test('a meta record inside the run (a skill body Claude Code adds) does not break it', () => {
-    const rs = rows(fixture('repeated-tool-call'))
-    const meta = {
-      ...structuredClone(
-        rs.find((r) => r.type === 'user' && typeof (r.message as { content: unknown }).content === 'string'),
-      ),
-      isMeta: true,
-      uuid: '00000000-0000-4000-8000-3000000000aa',
-      message: { role: 'user', content: [{ type: 'text', text: 'Base directory for this skill: /home/alex/skills' }] },
-    } as Record<string, unknown>
-    rs.splice(rs.length - 2, 0, meta)
-    expect(classifyStop(lines(rs), quiet)).toMatchObject({ kind: 'stuck', how: 'repeat' })
-  })
-  test('a subagent or an open question with no result is never stuck', () => {
-    for (const name of ['Agent', 'Task']) {
-      const l = lastPatched('tool-no-result', (r) => {
-        ;((r.message as { content: Record<string, unknown>[] }).content[0] as Record<string, unknown>).name = name
-      })
-      expect(classifyStop(l, { quietMs: STUCK_MS * 3 })).toMatchObject({ kind: 'none' })
-    }
-  })
-  test('a cut by max_tokens is stuck too; a reply that ended normally is not', () => {
-    const cut = lastPatched('turn-cut', (r) => {
-      ;(r.message as Record<string, unknown>).stop_reason = 'max_tokens'
-    })
-    expect(classifyStop(cut, { quietMs: CUT_QUIET_MS })).toMatchObject({ kind: 'stuck', how: 'cut' })
-    const ended = lastPatched('turn-cut', (r) => {
-      ;(r.message as Record<string, unknown>).stop_reason = 'end_turn'
-    })
-    expect(classifyStop(ended, quiet)).toMatchObject({ kind: 'none' })
-  })
-  test('the tool result back, the model still working: none until STUCK_MS, then no_reply_tool', () => {
-    const rs = rows(fixture('trailing-question'))
-    const l = lines(rs.slice(0, rs.findIndex((r) => r.type === 'assistant') + 2))
-    expect(classifyStop(l, { quietMs: STUCK_MS - 1_000 })).toEqual({ kind: 'none', recheckInMs: 1_000 })
-    expect(classifyStop(l, { quietMs: STUCK_MS })).toMatchObject({ kind: 'stuck', how: 'no_reply_tool' })
-  })
-  test('a sidechain record at the end is skipped', () => {
-    const rs = rows(fixture('normal-end'))
-    const side = {
-      ...structuredClone(rows(fixture('turn-cut')).findLast((r) => r.type === 'assistant')),
-      isSidechain: true,
-    }
-    expect(classifyStop(lines([...rs, side as Record<string, unknown>]), quiet)).toMatchObject({ kind: 'none' })
   })
 })

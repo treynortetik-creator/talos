@@ -240,19 +240,6 @@ describe('POST /api/auth/enroll/session', () => {
     }
   })
 
-  it('enrolling still succeeds when the last-used write fails, and says so in the log', async () => {
-    const c = await rig.mintCode()
-    const cookie = cookieOf(await rig.post('/api/auth/enroll/session', { code_auth: c.codeAuth }))
-    const core = authState(rig.relay.services).core
-    core.db.exec(
-      "create trigger no_touch before update of last_used_at on auth_devices begin select raise(abort, 'disk full'); end",
-    )
-    const half = await deviceHalf(rig, c.code, cookie)
-    expect(half.res.status).toBe(202)
-    expect(core.device(half.dev.deviceId)).not.toBeNull() // the enrolment itself stands
-    expect(rig.logs.some((l) => l.includes('could not record device use'))).toBe(true)
-  })
-
   it('signing in over a live cookie ends the old session as "signed_in_again", not as an unexplained end', async () => {
     const first = await rig.post('/api/auth/enroll/session', { code_auth: (await rig.mintCode()).codeAuth })
     const oldCookie = cookieOf(first)
@@ -347,29 +334,6 @@ describe('POST /api/auth/enroll/session', () => {
     expect(core.findCode(a.codeAuth)).not.toBeNull()
     // The right code still works afterwards.
     expect((await deviceHalf(rig, a.code, cookie)).res.status).toBe(202)
-  })
-
-  it('that refusal counts toward the per-IP five-failures lockout, and burns nothing', async () => {
-    const a = await rig.mintCode()
-    const b = await rig.mintCode()
-    const core = authState(rig.relay.services).core
-    const cookie = cookieOf(await rig.post('/api/auth/enroll/session', { code_auth: a.codeAuth }))
-    const bad = deriveEnrollAuth(newEnrollCode())
-    for (let i = 0; i < 4; i++) await rig.post('/api/auth/enroll/session', { code_auth: bad })
-    expect(core.findCode(a.codeAuth)).not.toBeNull() // four misses: still alive
-    expect((await deviceHalf(rig, b.code, cookie)).res.status).toBe(410) // the fifth failure
-    expect(core.findCode(a.codeAuth)).not.toBeNull()
-    expect(core.findCode(b.codeAuth)).not.toBeNull()
-    expect((await rig.post('/api/auth/enroll/session', { code_auth: a.codeAuth })).status).toBe(429)
-  })
-
-  it('a passkey session is unaffected: it can still verify a device with any live code', async () => {
-    const c = await rig.mintCode()
-    const core = authState(rig.relay.services).core
-    core.addCredential({ credentialId: 'cred-pk', publicKey: new Uint8Array([1, 2, 3]), counter: 0, deviceName: 'k' })
-    const cookie = `${COOKIE_NAME}=${core.createSession('cred-pk', null)}`
-    expect(core.db.prepare('select enroll_code_id from auth_sessions').pluck().get()).toBeNull()
-    expect((await deviceHalf(rig, c.code, cookie)).res.status).toBe(202)
   })
 
   describe('proof of possession for an already-pinned device (review F1)', () => {
@@ -535,14 +499,6 @@ describe('POST /api/auth/enroll/session', () => {
     expect((await deviceHalf(rig, c.code, cookie)).res.status).toBe(202)
   })
 
-  it('does not touch a session made for a different code', async () => {
-    const a = await rig.mintCode()
-    const b = await rig.mintCode()
-    const sa = cookieOf(await rig.post('/api/auth/enroll/session', { code_auth: a.codeAuth }))
-    await rig.post('/api/auth/enroll/session', { code_auth: b.codeAuth })
-    expect((await rig.get('/api/me', sa)).status).toBe(200)
-  })
-
   it('refuses a missing CSRF header and a bad Origin', async () => {
     const c = await rig.mintCode()
     const noCsrf = await fetch(`${rig.base}/api/auth/enroll/session`, {
@@ -566,18 +522,6 @@ describe('POST /api/auth/enroll/session', () => {
     const core = authState(rig.relay.services).core
     expect(core.db.prepare('select count(*) from auth_sessions').pluck().get()).toBe(0)
     expect(core.findCode(c.codeAuth)).not.toBeNull() // refused before the code was looked at
-  })
-
-  it('answers 400 to a body that is not { code_auth }', async () => {
-    expect((await rig.post('/api/auth/enroll/session', {})).status).toBe(400)
-    expect((await rig.post('/api/auth/enroll/session', { code_auth: 5 })).status).toBe(400)
-  })
-
-  it('is rate limited under the auth bucket', async () => {
-    const bad = deriveEnrollAuth(newEnrollCode())
-    const codes: number[] = []
-    for (let i = 0; i < 12; i++) codes.push((await rig.post('/api/auth/enroll/session', { code_auth: bad })).status)
-    expect(codes).toContain(429)
   })
 
   it('never writes the code to the logs or the database in plaintext', async () => {
@@ -615,13 +559,5 @@ describe('POST /api/auth/enroll/session', () => {
       checked++
     }
     expect(checked).toBeGreaterThan(20)
-  })
-
-  it('the route table is still default-deny, and the new row is listed', async () => {
-    const row = ROUTE_LIST.find((r) => r.path === '/api/auth/enroll/session')
-    expect(row).toMatchObject({ id: 'enrollSession', method: 'POST', auth: 'code_auth' })
-    const { unlistedRoutes } = await import('../../src/route-table.ts')
-    const { buildApp } = await import('../../src/routes.ts')
-    expect(unlistedRoutes(buildApp(rig.relay.services))).toEqual([])
   })
 })

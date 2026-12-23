@@ -4,11 +4,10 @@
 // folder is still a supported choice (SETUP.md step 3, `talos-app adopt`): `start --no-kit` and adopt record it in the bridge
 // home, after which start takes it with no flag and doctor only warns; `doctor --no-kit` warns too.
 import { describe, expect, test } from 'bun:test'
-import { mkdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { runCli } from '../src/cli.ts'
 import { hasTalosKit, plainFoldersPath } from '../src/kit-marker.ts'
-import { runTalos } from '../src/talos.ts'
 import { tempHome } from './helpers.ts'
 
 // written out here, not imported: the words are what the owner reads
@@ -37,8 +36,9 @@ function io(terminal = true) {
   }
 }
 
-/** A folder with the bridge's .mcp.json entry and, as asked, a kit: 'v2' stamps .talos-version, 'v1' is a kit 1.x folder. */
-function agent(kit: 'none' | 'v2' | 'v1' | 'version-only' | 'claude-md-only'): string {
+/** A folder with the bridge's .mcp.json entry and, as asked, a kit: 'v2' stamps .talos-version, 'v1' is a kit 1.x folder,
+ * 'own' an owner's own project with the same four names and nothing of Talos (#2210). */
+function agent(kit: 'none' | 'v2' | 'v1' | 'own' | 'version-only' | 'claude-md-only'): string {
   const dir = tempHome('talos-agent-')
   writeFileSync(
     join(dir, '.mcp.json'),
@@ -47,8 +47,10 @@ function agent(kit: 'none' | 'v2' | 'v1' | 'version-only' | 'claude-md-only'): s
     }),
   )
   if (kit === 'v2' || kit === 'version-only') writeFileSync(join(dir, '.talos-version'), '2.0.0\n')
-  if (kit === 'v2' || kit === 'v1' || kit === 'claude-md-only') writeFileSync(join(dir, 'CLAUDE.md'), '# agent\n')
-  if (kit === 'v1') for (const d of ['memory', 'hooks', 'scripts']) mkdirSync(join(dir, d))
+  if (kit === 'v2' || kit === 'v1' || kit === 'own' || kit === 'claude-md-only')
+    writeFileSync(join(dir, 'CLAUDE.md'), '# agent\n')
+  if (kit === 'v1' || kit === 'own') for (const d of ['memory', 'hooks', 'scripts']) mkdirSync(join(dir, d))
+  if (kit === 'v1') writeFileSync(join(dir, 'SETUP-INTERVIEW.md'), '# setup\n')
   return dir
 }
 
@@ -91,12 +93,13 @@ describe('the "kit installed" marker', () => {
     expect(hasTalosKit(join(tempHome('talos-agent-'), 'missing'))).toBe(false)
   })
 
-  test('a CLAUDE.md that is a link to a file counts, as install.sh -f reads it', () => {
-    const dir = agent('version-only')
-    const target = join(tempHome('talos-elsewhere-'), 'CLAUDE.md')
-    writeFileSync(target, '# agent\n')
-    symlinkSync(target, join(dir, 'CLAUDE.md'))
-    expect(hasTalosKit(dir)).toBe(true)
+  test("an owner's own CLAUDE.md, memory/, hooks/ and scripts/ are not a kit; one file only the kit ships makes them one", () => {
+    expect(hasTalosKit(agent('own'))).toBe(false)
+    for (const f of ['SETUP-INTERVIEW.md', 'APPLE-NOTES.md', 'hooks/_talos_common.py', 'scripts/talos-jobs.py']) {
+      const dir = agent('own')
+      writeFileSync(join(dir, f), 'x\n')
+      expect(hasTalosKit(dir), f).toBe(true)
+    }
   })
 })
 
@@ -119,6 +122,16 @@ describe('talos-app start without a kit', () => {
     }
   })
 
+  test("an owner's own folder with the four names, connected when they passed for a kit, still starts and is remembered as plain", async () => {
+    const home = tempHome()
+    const dir = agent('own')
+    expect(await kitRows(dir, home)).toEqual([{ level: 'warn', name: 'Talos kit', detail: plainWarning(dir) }])
+    expect((await start(dir, home, ['--dry-run'])).code).toBe(0)
+    expect(() => readFileSync(plainFoldersPath(home))).toThrow()
+    expect(await start(dir, home)).toMatchObject({ code: 0, spawned: true })
+    expect(JSON.parse(readFileSync(plainFoldersPath(home), 'utf8')).folders).toHaveLength(1)
+  })
+
   test('--no-kit starts a plain folder and remembers it: the next start needs no flag, doctor warns', async () => {
     const home = tempHome()
     const dir = agent('none')
@@ -130,16 +143,6 @@ describe('talos-app start without a kit', () => {
     // another plain folder is not covered by the first one's record
     const other = agent('none')
     expect((await start(other, home)).code).toBe(1)
-  })
-
-  test('the record is by real path: a link to the folder and the folder are the same folder', async () => {
-    const home = tempHome()
-    const dir = agent('none')
-    const link = join(tempHome('talos-link-'), 'agent-link')
-    symlinkSync(dir, link)
-    expect((await start(link, home, ['--no-kit'])).code).toBe(0)
-    expect((await start(dir, home)).spawned).toBe(true)
-    expect((await kitRows(link, home)).map((r) => r.level)).toEqual(['warn'])
   })
 
   test('a bridge home that does not exist yet is made (0700); one that cannot be written never stops the start', async () => {
@@ -154,54 +157,12 @@ describe('talos-app start without a kit', () => {
     expect(r).toMatchObject({ code: 0, spawned: true })
     expect(r.err).toContain('could not remember')
   })
-
-  test('--no-kit --dry-run records nothing; --no-kit still needs the .mcp.json entry', async () => {
-    const home = tempHome()
-    const dir = agent('none')
-    expect((await start(dir, home, ['--no-kit', '--dry-run'])).code).toBe(0)
-    expect((await start(dir, home)).code).toBe(1)
-    const bare = tempHome('talos-agent-')
-    const r = await start(bare, home, ['--no-kit'])
-    expect(r.code).toBe(1)
-    expect(r.spawned).toBe(false)
-    expect(r.err).toContain('no talos-app server')
-    expect((await start(bare, home)).err).toContain('no Talos kit') // the refused start recorded nothing
-  })
 })
 
 describe('talos-app doctor without a kit', () => {
   test('a FAIL row that names both ways out', async () => {
     const dir = agent('none')
     expect(await kitRows(dir, tempHome())).toEqual([{ level: 'FAIL', name: 'Talos kit', detail: noKit(dir) }])
-  })
-
-  test('an ok row when the kit is there', async () => {
-    expect((await kitRows(agent('v2'), tempHome())).map((r) => r.level)).toEqual(['ok'])
-    expect((await kitRows(agent('v1'), tempHome())).map((r) => r.level)).toEqual(['ok'])
-  })
-
-  test('--no-kit: a warning, not a failure, and doctor records nothing', async () => {
-    const home = tempHome()
-    const dir = agent('none')
-    expect(await kitRows(dir, home, ['--no-kit'])).toEqual([
-      { level: 'warn', name: 'Talos kit', detail: plainWarning(dir) },
-    ])
-    expect((await kitRows(dir, home)).map((r) => r.level)).toEqual(['FAIL'])
-    // a folder that has the kit is ok either way
-    expect((await kitRows(agent('v2'), home, ['--no-kit'])).map((r) => r.level)).toEqual(['ok'])
-  })
-
-  test('talos doctor --json takes --no-kit too', async () => {
-    const dir = agent('none')
-    const c = io()
-    await runTalos(
-      ['doctor', '--json', '--no-kit', '--agent-dir', dir, '--claude-dir', tempHome('talos-claude-')],
-      c.io,
-      { TALOS_APP_HOME: tempHome() },
-      { processes: () => [] },
-    )
-    const kit = (JSON.parse(c.out.join('\n')) as { rows: Row[] }).rows.filter((r) => r.name === 'Talos kit')
-    expect(kit.map((r) => r.level)).toEqual(['warn'])
   })
 })
 

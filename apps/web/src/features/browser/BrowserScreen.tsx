@@ -1,7 +1,8 @@
 // The Browser screen: the agent's own browser on the Mac, live (the same one the agent uses), in a browser, on the phone app and on
 // a computer's main area (the route /browser, a link beside Terminal in the sidebar and the phone menu). The screen is FIXED app UI:
 // nothing an agent writes can open it, fill in its address bar or press a key in it. Opening it is one signed `browser.open` for one
-// view; closing it, leaving the screen or losing the connection ends the view, and opening again is a new view.
+// view; closing it, leaving the screen or losing the connection ends the view, and opening again is a new view. A page that says the
+// Mac's browser is not running asks for it again by itself, and shows it once it runs.
 //
 // The screen shows the latest frame (nothing is stored: features/browser/session.ts), a tab strip, back, forward, reload and an
 // address bar. The owner's pointer and keys go through session.act into input.ts (at most once, a Not sent line when one does not).
@@ -59,6 +60,15 @@ export default function BrowserScreen({ embedded = false }: { embedded?: boolean
   const retry = useRef(false)
   const phase = useRef(view.phase)
   phase.current = view.phase
+  /** The box the picture is shown in, in the screen's own pixels. */
+  const boxNow = useCallback(() => {
+    const box = rootRef.current?.getBoundingClientRect()
+    const scale = typeof window === 'undefined' ? 1 : Math.min(2, window.devicePixelRatio || 1)
+    return { maxW: (box?.width || 1280) * scale, maxH: (box?.height || 800) * scale }
+  }, [])
+  /** The page may ask by itself for a browser that was not running: only while somebody can see it and the Mac can be reached. */
+  const mayAsk = useRef(false)
+  mayAsk.current = connection === 'online' && unavailable === null
   const session = useMemo(
     () =>
       new BrowserSession({
@@ -66,13 +76,14 @@ export default function BrowserScreen({ embedded = false }: { embedded?: boolean
         sink: canvasSink(() => canvasRef.current),
         onView: setView,
         onInput: setInput,
+        againBox: () => (mayAsk.current && document.visibilityState === 'visible' ? boxNow() : null),
       }),
-    [client],
+    [client, boxNow],
   )
 
   // Leaving the screen ends the view; the Mac is told.
   useEffect(() => () => session.dispose(), [session])
-  // The relay closes a view with its socket, and a closed view is never reopened by itself.
+  // The relay closes a view with its socket, and such a view is never reopened by itself.
   useEffect(() => {
     if (connection === 'online') return
     if (phase.current === 'opening') retry.current = true
@@ -82,17 +93,17 @@ export default function BrowserScreen({ embedded = false }: { embedded?: boolean
   const open = useCallback(
     (install = false) => {
       if (unavailable) return
-      const box = rootRef.current?.getBoundingClientRect()
-      const scale = typeof window === 'undefined' ? 1 : Math.min(2, window.devicePixelRatio || 1)
+      const { maxW, maxH } = boxNow()
       setInput({ waiting: 0, notSent: 0 })
       setKeyboard(false)
-      void session.start((box?.width || 1280) * scale, (box?.height || 800) * scale, install)
+      void session.start(maxW, maxH, install)
     },
-    [session, unavailable],
+    [session, unavailable, boxNow],
   )
 
   // The panel opens the view once, when it is first shown, the connection is up and the Mac can show it (and again when the
-  // connection dropped before the first picture). After Close or an end, opening again is a tap.
+  // connection dropped before the first picture). After Close or an end, opening again is a tap, except when the Mac's browser was
+  // not running: the session asks for that one again by itself.
   useEffect(() => {
     if (connection !== 'online' || unavailable) return
     const again = retry.current && view.phase === 'ended'
@@ -103,6 +114,10 @@ export default function BrowserScreen({ embedded = false }: { embedded?: boolean
   }, [connection, unavailable, view.phase, open])
 
   const live = view.phase === 'watching' || view.phase === 'opening'
+  // a view that opens by itself later does not bring the phone's keyboard up with it
+  useEffect(() => {
+    if (view.phase === 'ended') setKeyboard(false)
+  }, [view.phase])
   const kb = keyboard && touch && live
   // a phone shows the panel full-screen: the bottom bar steps aside, and with the keyboard up the screen sits on it
   useEffect(() => {

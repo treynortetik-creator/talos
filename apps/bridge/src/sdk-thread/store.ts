@@ -12,6 +12,7 @@ import { ThreadId, Ulid, WorkerEntry } from '@talos-app/protocol'
 import { writeFileAtomic } from '../fsutil.ts'
 import { sdkWorkersPath } from '../worker/files.ts'
 import type { RewindResult, SdkStore, StoredSdk } from './port.ts'
+import type { Conversation } from './rec.ts'
 import { readTurn } from './rerun.ts'
 
 export { SDK_WORKERS_FILE, sdkWorkersPath } from '../worker/files.ts'
@@ -64,8 +65,41 @@ function parseRewindResult(value: unknown): RewindResult | undefined {
     return { id: result.id, ok: result.ok, text: result.text }
 }
 
+const MovedFrom = WorkerEntry.pick({ session_id: true, previous_ids: true, cwd: true, launched: true })
+
+/** The conversation a folder change left; one that does not read whole is none, and the entry stands as it is. */
+function parseMovedFrom(value: unknown): Conversation | null {
+  const r = MovedFrom.safeParse(value)
+  const folderUnknown = (value as { folderUnknown?: unknown } | null)?.folderUnknown === true
+  if (!r.success || r.data.session_id === null) return null
+  return { ...r.data, session_id: r.data.session_id, launched: r.data.launched, folderUnknown } // `launched` named even when absent
+}
+
 export function readRewindResult(home: string, threadId: string): RewindResult | undefined {
   return parseRewindResult(readSdkWorkersRaw(home).threads?.[threadId]?.sdk_rewind_result)
+}
+
+/** One entry as the runner keeps it; null when it does not parse. */
+function storedFrom(raw: Record<string, unknown>): StoredSdk | null {
+  const entry = parses(raw)
+  if (!entry.success) return null
+  const rewindResult = parseRewindResult(raw.sdk_rewind_result)
+  const movedFrom = parseMovedFrom(raw.sdk_moved_from)
+  return {
+    ...(rewindResult ? { rewindResult } : {}),
+    entry: entry.data,
+    owed: raw.sdk_owed === true,
+    start: typeof raw.pane_start === 'string' ? raw.pane_start : null,
+    switchingUntil: typeof raw.sdk_switching_until === 'number' ? raw.sdk_switching_until : null,
+    ...(typeof raw.sdk_hold_since === 'number' ? { holdSince: raw.sdk_hold_since } : {}),
+    ...(raw.sdk_start_cancelled === true ? { startCancelled: true as const } : {}),
+    ...(typeof raw.sdk_message_at === 'number' ? { messageAt: raw.sdk_message_at } : {}),
+    ...(raw.sdk_rerun_next === true ? { rerunNext: true } : {}),
+    ...(raw.sdk_retryable === true ? { retryable: true as const } : {}),
+    ...(raw.sdk_folder_unknown === true ? { folderUnknown: true as const } : {}),
+    turn: readTurn(raw.sdk_turn),
+    ...(movedFrom ? { movedFrom } : {}),
+  }
 }
 
 export function fileSdkStore(home: string): SdkStore {
@@ -76,22 +110,17 @@ export function fileSdkStore(home: string): SdkStore {
       if (!threads) return out
       for (const [id, raw] of Object.entries(threads)) {
         if (!ThreadId.safeParse(id).success || !raw) continue
-        const entry = parses(raw)
-        if (!entry.success) continue
-        const rewindResult = parseRewindResult(raw.sdk_rewind_result)
-        out[id] = {
-          ...(rewindResult ? { rewindResult } : {}),
-          entry: entry.data,
-          owed: raw.sdk_owed === true,
-          start: typeof raw.pane_start === 'string' ? raw.pane_start : null,
-          switchingUntil: typeof raw.sdk_switching_until === 'number' ? raw.sdk_switching_until : null,
-          ...(typeof raw.sdk_hold_since === 'number' ? { holdSince: raw.sdk_hold_since } : {}),
-          ...(raw.sdk_rerun_next === true ? { rerunNext: true } : {}),
-          ...(raw.sdk_retryable === true ? { retryable: true as const } : {}),
-          turn: readTurn(raw.sdk_turn),
-        }
+        const saved = storedFrom(raw)
+        if (saved) out[id] = saved
       }
       return out
+    },
+    read(id) {
+      const s = readState(home)
+      if (s.kind === 'torn') return 'unreadable'
+      const threads = s.kind === 'ok' ? (s.raw.threads ?? {}) : {}
+      if (!Object.hasOwn(threads, id)) return 'absent'
+      return (threads[id] && storedFrom(threads[id])) || 'unreadable'
     },
     unreadable() {
       const s = readState(home)
@@ -113,11 +142,15 @@ export function fileSdkStore(home: string): SdkStore {
           ...(s.rewindResult ? { sdk_rewind_result: s.rewindResult } : {}),
           ...(s.reportedMode ? { sdk_reported_mode: s.reportedMode } : {}),
           ...(s.holdSince !== undefined ? { sdk_hold_since: s.holdSince } : {}),
+          ...(s.messageAt !== undefined ? { sdk_message_at: s.messageAt } : {}),
           ...(s.owed ? { sdk_owed: true } : {}),
           ...(s.switchingUntil ? { sdk_switching_until: s.switchingUntil } : {}),
+          ...(s.startCancelled ? { sdk_start_cancelled: true } : {}),
           ...(s.rerunNext ? { sdk_rerun_next: true } : {}),
           ...(s.retryable ? { sdk_retryable: true } : {}),
+          ...(s.folderUnknown ? { sdk_folder_unknown: true } : {}),
           ...(s.turn ? { sdk_turn: s.turn } : {}),
+          ...(s.movedFrom ? { sdk_moved_from: s.movedFrom } : {}),
           ...(s.start && s.entry.pane_pid > 0 ? { pane_start: s.start } : {}),
           runtime: 'sdk',
         }

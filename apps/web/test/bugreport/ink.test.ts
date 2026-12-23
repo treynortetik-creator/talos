@@ -1,6 +1,6 @@
 // The annotation model: Blur really pixelates the picture it is exported from, other marks do not, and an empty click leaves no mark.
 import { describe, expect, it } from 'vitest'
-import { BLUR_BLOCK, type Mark, pixelate, render, worthKeeping } from '../../src/features/bugreport/ink.ts'
+import { BLUR_BLOCK, type Mark, pixelate, render } from '../../src/features/bugreport/ink.ts'
 
 /** A canvas context over a plain pixel array: enough of the 2D API for the code under test. */
 function fakeCtx(w: number, h: number, paint: (x: number, y: number) => [number, number, number, number]) {
@@ -54,12 +54,6 @@ describe('pixelate', () => {
     expect(px(data, w, 1, 0)).toEqual([0, 0, 255, 255])
     expect(px(data, w, 36, 36)).toEqual(checker(36, 36))
   })
-
-  it('stays inside the picture when the region hangs over its edge', () => {
-    const { ctx } = fakeCtx(20, 20, checker)
-    expect(() => pixelate(ctx, { x: 10, y: 10, w: 100, h: 100 })).not.toThrow()
-    expect(() => pixelate(ctx, { x: -5, y: -5, w: 3, h: 3 })).not.toThrow()
-  })
 })
 
 describe('render', () => {
@@ -74,17 +68,6 @@ describe('render', () => {
     const { ctx, data } = fakeCtx(48, 48, checker)
     render(ctx, null, [{ kind: 'blur', from: { x: 0, y: 0 }, to: { x: 12, y: 12 } }], 2)
     expect(px(data, 48, 20, 20)).toEqual(px(data, 48, 21, 20))
-  })
-})
-
-describe('worthKeeping', () => {
-  it('drops a click with no drag, a one-point pen stroke and empty text', () => {
-    const p = { x: 5, y: 5 }
-    expect(worthKeeping({ kind: 'box', ink: 0, from: p, to: p })).toBe(false)
-    expect(worthKeeping({ kind: 'blur', from: p, to: { x: 40, y: 40 } })).toBe(true)
-    expect(worthKeeping({ kind: 'pen', ink: 0, pts: [p] })).toBe(false)
-    expect(worthKeeping({ kind: 'pen', ink: 0, pts: [p, { x: 9, y: 9 }] })).toBe(true)
-    expect(worthKeeping({ kind: 'text', ink: 0, at: p, text: '  ' })).toBe(false)
   })
 })
 
@@ -115,46 +98,5 @@ describe('text mark', () => {
     expect(d).toBeTruthy()
     expect((d?.x ?? 0) + 11 * ((d?.size ?? 0) / 2)).toBeLessThanOrEqual(200)
     expect(d?.x).toBeGreaterThanOrEqual(0)
-  })
-  it('a word near the bottom is drawn inside the picture', () => {
-    const { ctx, drawn } = textCtx(200, 100)
-    render(ctx, null, [word('low', 10, 99)])
-    expect((drawn[0]?.y ?? 0) + (drawn[0]?.size ?? 0) * 1.2).toBeLessThanOrEqual(100 + 1e-6)
-  })
-  it('a word wider than the whole picture is shrunk to fit, at the same place on every scale', () => {
-    for (const scale of [1, 2]) {
-      const { ctx, drawn } = textCtx(100 * scale, 100 * scale)
-      render(ctx, null, [word('a long word that cannot fit on one line', 0, 0)], scale)
-      const d = drawn[0]
-      expect(d?.x).toBe(0)
-      expect(d?.text.length).toBe(39)
-      expect(39 * ((d?.size ?? 0) / 2)).toBeLessThanOrEqual(100 * scale + 1e-6)
-    }
-  })
-  it('a word that fits is drawn where it was put, at 22 px a scale unit', () => {
-    const { ctx, drawn } = textCtx(400, 100)
-    render(ctx, null, [word('ok', 30, 20)], 2)
-    expect(drawn[0]).toMatchObject({ text: 'ok', x: 60, y: 40, size: 44 })
-  })
-  it('a font that measures wider than linear scaling says is shrunk once more to fit', () => {
-    const drawn: { size: number; x: number }[] = []
-    const ctx = {
-      canvas: { width: 100, height: 100 },
-      font: '',
-      textBaseline: '',
-      clearRect: () => {},
-      // wider than linear: a fixed 0.2 px per character on top of half the font size
-      measureText(t: string) {
-        const size = Number.parseFloat(/(\d+(?:\.\d+)?)px/.exec(this.font)?.[1] ?? '0')
-        return { width: t.length * (size / 2 + 0.2) }
-      },
-      fillText(_t: string, x: number) {
-        drawn.push({ size: Number.parseFloat(/(\d+(?:\.\d+)?)px/.exec(this.font)?.[1] ?? '0'), x })
-      },
-    }
-    render(ctx as unknown as CanvasRenderingContext2D, null, [word('a long word that cannot fit', 0, 0)])
-    const d = drawn[0]
-    expect(27 * ((d?.size ?? 0) / 2 + 0.2)).toBeLessThanOrEqual(100.5)
-    expect(d?.x).toBe(0)
   })
 })

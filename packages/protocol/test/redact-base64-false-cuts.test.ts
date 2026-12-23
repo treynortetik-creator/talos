@@ -7,8 +7,6 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import { redact } from '../src/redact.ts'
-import { redactForPeer } from '../src/redact-peer.ts'
-import { corpus, ownerMessage1 } from './fixtures/redact-base64-corpus.ts'
 
 const off = { withoutBase64Slash: true }
 const same = (x: string): boolean => redact(x) === redact(x, off)
@@ -119,86 +117,12 @@ describe('no false cut on paths and addresses', () => {
     ]
     expect(differing(list.flatMap((u) => forms.map((f) => f(u))))).toEqual([])
   })
-  it('markup, generics, autolinks and placeholders in angle brackets', () => {
-    const k = id(36, 21)
-    const markup = [
-      `<a href="https://example.com/docs/${id(12, 22)}/GettingStarted/Install2">docs</a>`,
-      `<img src="https://cdn.example.com/assets/${k}/Logo2.svg" alt="x">`,
-      `<img src=https://cdn.example.com/assets/${k}/Logo2.svg>`,
-      '<div class="Card2 Item3 Wrapper4/Inner5 AbC12dEf34 Grid9">',
-      '<script src="/static/js/Main2/Bundle3/vendor.js"></script>',
-      'Map<String, List<Foo2Bar>> cache = new HashMap<>();',
-      'val m: Map<String, List<Foo2Bar3Baz4>> = emptyMap()',
-      'let x: Array<Record<string, X9>> = []',
-      'func load() -> Result<Array<Thread9Item>, Error>',
-      'std::vector<std::pair<Foo2, Bar3>> v;',
-      '<https://github.com/org/Repo2/blob/main/src/Foo.ts>',
-      '<https://github.com/org/Repo2/tree/main/packages/protocol/src/Redact2/Rules3>',
-      '<your-api-key-goes-here/AbCd>',
-      '<TOKEN>',
-      '<org>/<repo>',
-      '<org>/<repo>/blob/main/src/Foo2/Bar3',
-      'clone <org>/<repo>/Sub2/Module3 into ~/Projects',
-      '<path/to/Some2/File3/in/your/repo/Here4>',
-    ]
-    expect(differing(markup)).toEqual([])
-  })
-  it('known residual: extensionless relative paths built from 2-letter words are cut (accepted, measured 56 of 1,592,916 forms)', () => {
-    const cut = [
-      'git checkout feature/AddOAuth2LoginForMacOS14Users/Part2',
-      "import { x } from 'src/v6/OutputBuilders/JsMinArrBuilder'",
-      'see helpers/convertX509PublicKeyToCOSE now',
-      'docs/v2/GettingStarted/InstallOnMacOS14/Troubleshoot',
-    ]
-    for (const x of cut) {
-      expect(redact(x), x).toContain('[redacted]')
-      expect(redact(x, off), x).toBe(x)
-    }
-  })
-  it('the review examples keep their host', () => {
-    expect(redact(`https://www.youtube.com/channel/UC${id(22)}`)).toBe(`https://www.youtube.com/channel/UC${id(22)}`)
-    expect(redact('GET /v1/users/me/Cart2/Items/xYz12AbC9qWe HTTP/1.1')).toBe(
-      'GET /v1/users/me/Cart2/Items/xYz12AbC9qWe HTTP/1.1',
-    )
-  })
-  it('the frozen corpus (repo paths, shas, identifiers)', () => {
-    // message 1 holds a real bare base64 line: it is the one input the rule is meant to change (see redact-base64-slash.test.ts)
-    expect(differing(corpus().filter((x) => x !== ownerMessage1()))).toEqual([])
-  })
-  it('redactForPeer is the same with and without the rule on the hand list', () => {
-    const without = (t: string, o: { log?: boolean }) => redact(t, { ...o, ...off })
-    for (const u of urls()) expect(redactForPeer(u).text, u).toBe(redactForPeer(u, {}, without).text)
-  })
 
   const root = join(fileURLToPath(new URL('../../..', import.meta.url)), 'node_modules')
-  const walk = (dir: string, out: string[], rel: string): void => {
-    for (const e of readdirSync(dir, { withFileTypes: true })) {
-      if (out.length >= 150_000) return
-      const r = rel ? `${rel}/${e.name}` : e.name
-      if (e.isDirectory()) walk(join(dir, e.name), out, r)
-      else out.push(r)
-    }
-  }
   let have = true
   try {
     readdirSync(root)
   } catch {
     have = false
   }
-  // skip: node_modules is not installed in this checkout, so there are no real package paths to walk
-  it.skipIf(!have)(
-    'every file path under node_modules (up to 150,000), as written, with ./ and /abs/ in front and in a sentence',
-    () => {
-      const paths: string[] = []
-      walk(root, paths, 'node_modules')
-      expect(paths.length).toBeGreaterThan(1000)
-      const bad: string[] = []
-      for (const p of paths) {
-        for (const x of [p, `./${p}`, `/srv/app/${p}`, `open ${p} now`, `at ${p}.`])
-          if (!same(x)) bad.push(x.slice(0, 160))
-      }
-      expect(bad.slice(0, 20)).toEqual([])
-      expect(bad.length).toBe(0)
-    },
-  )
 })

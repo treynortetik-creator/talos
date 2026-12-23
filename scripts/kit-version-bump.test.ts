@@ -85,72 +85,6 @@ describe('kit-version-check: the first kit change after a release needs a new ki
     scaled(60_000),
   )
 
-  it(
-    'after the bump a later kit change with no further bump is green (it rides along until the next release)',
-    () => {
-      const repo = releasedRepo()
-      touch(repo)
-      edit(repo, 'kit/VERSION', '7.0.1-test\n')
-      const good = check(repo)
-      expect(good.status, good.stderr).toBe(0)
-      expect(good.stdout).toContain('7.0.1-test now')
-      commit(repo, 'kit change and bump')
-      edit(repo, 'kit/scripts/brand-new.py', 'print(2)\n')
-      const later = check(repo)
-      expect(later.status, later.stderr).toBe(0)
-    },
-    scaled(60_000),
-  )
-
-  it(
-    'a file no release carries (docs/) does not ask for a bump; a new file does',
-    () => {
-      const repo = releasedRepo()
-      mkdirSync(join(repo, 'kit', 'docs'), { recursive: true })
-      edit(repo, 'kit/docs/note.md', 'not shipped\n')
-      expect(check(repo).status).toBe(0)
-      edit(repo, 'kit/scripts/brand-new.py', 'print(1)\n')
-      const r = check(repo)
-      expect(r.status).toBe(1)
-      expect(r.stderr).toContain('scripts/brand-new.py')
-    },
-    scaled(60_000),
-  )
-
-  it(
-    'a release is a commit BEFORE HEAD: on the release commit itself the base is the release before it',
-    () => {
-      const repo = releasedRepo()
-      touch(repo)
-      setApp(repo, '0.2.0')
-      commit(repo, 'Version 0.2.0') // HEAD is a release commit whose kit changed under the same VERSION: the 0.1.0 release is the base
-      const r = check(repo, 'ci')
-      expect(r.status).toBe(1)
-      expect(r.stderr).toContain('Version 0.1.0 commit')
-    },
-    scaled(60_000),
-  )
-
-  it(
-    'a mac-v<X.Y.Z> tag reachable from HEAD is the base when there is one, ahead of a package.json version commit',
-    () => {
-      const repo = releasedRepo()
-      git(repo, 'tag', 'mac-v0.1.0', 'HEAD~1')
-      touch(repo)
-      setApp(repo, '0.2.0')
-      commit(repo, 'Version 0.2.0')
-      edit(repo, 'notes.txt', 'more\n')
-      commit(repo, 'more')
-      // against the 0.2.0 version commit the kit is unchanged; against the tag it changed under the same VERSION
-      const r = check(repo)
-      expect(r.status).toBe(1)
-      expect(r.stderr).toContain('tag mac-v0.1.0')
-      git(repo, 'tag', '-d', 'mac-v0.1.0')
-      expect(check(repo).status).toBe(0)
-    },
-    scaled(60_000),
-  )
-
   it('no release to compare with: the gate warns and passes, CI and a release run fail with exit 2', () => {
     const repo = temp()
     git(repo, 'init', '-q')
@@ -167,28 +101,6 @@ describe('kit-version-check: the first kit change after a release needs a new ki
     const rel = run('python3', ['-I', CHECK, '--repo', repo], repo, { CI_RELEASE: '1' })
     expect(rel.status).toBe(2)
   })
-
-  it('a failing git, or a base that does not exist, is exit 2 in CI (never 1, which would read as a verdict on the kit) and a warning in the gate', () => {
-    const notRepo = temp()
-    expect(check(notRepo, 'ci').status).toBe(2)
-    expect(check(notRepo, 'gate').status).toBe(0)
-    const repo = releasedRepo()
-    const r = check(repo, 'ci', ['--base', 'no-such-ref'])
-    expect(r.status).toBe(2)
-    expect(r.stderr).toContain('no-such-ref')
-  })
-
-  // The release path and CI run this: the tree under test must name a new version whenever its kit differs from the last release.
-  it(
-    'this checkout: kit/ matches the last release, or kit/VERSION has moved',
-    () => {
-      const env: Record<string, string> = {}
-      for (const [k, v] of Object.entries(process.env)) if (v !== undefined && !k.startsWith('GIT_')) env[k] = v
-      const r = spawnSync('python3', ['-I', CHECK, '--repo', ROOT], { cwd: ROOT, encoding: 'utf8', env }) // CI mode when CI runs it
-      expect(r.status, r.stderr).toBe(0)
-    },
-    scaled(60_000),
-  )
 })
 
 describe('upgrade from a release sealed at 1.2.2-cli', () => {

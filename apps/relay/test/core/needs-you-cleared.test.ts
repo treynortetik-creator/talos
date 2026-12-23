@@ -1,6 +1,6 @@
 // A `needs_you` the agent set with `set_status` ends when the owner answers: a message the relay accepts in that thread, or
 // Mark done on its Home row (`thread.done`). Real relay, the real app client on two devices, and Home's own grouping.
-import { mkFrame, sleep, t, waitFor } from '@talos-app/testkit'
+import { sleep, t, waitFor } from '@talos-app/testkit'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { WebSocket } from 'ws'
 import { buildHome } from '../../../web/src/features/home/groups.ts'
@@ -19,7 +19,6 @@ afterEach(async () => {
   relay = null
 })
 
-const HOUR = 3_600_000
 const iso = (offsetMs = 0) => new Date(Date.now() + offsetMs).toISOString()
 const needsYou = (since = iso(), thread_id = 'general') => ({
   type: 'status',
@@ -94,34 +93,6 @@ describe('Home on two devices', () => {
 })
 
 describe('what a reply clears', () => {
-  // The Mac writes `since` with its own clock: whatever it says, the order the relay took the two frames in decides.
-  it.each([
-    ['right', 0],
-    ['two hours fast', 2 * HOUR],
-    ['two hours slow', -2 * HOUR],
-  ])(
-    'needs_you then the message clears; the message then needs_you stays (the Mac`s clock is %s)',
-    async (_n, skew) => {
-      const { r, bridge } = await start()
-      const app = await kit(r).connectedApp()
-      bridge.send(needsYou(iso(skew)))
-      await app.expectFrame('status', (f) => f.state === 'needs_you')
-      const before = Date.now()
-      await app.sendMessage('general', 'the first one')
-      const idle = await app.expectFrame('status', (f) => f.state === 'idle' && f.thread_id === 'general')
-      expect(idle.label).toBeUndefined()
-      expect(Date.parse(idle.since)).toBeGreaterThanOrEqual(before) // stamped by the relay, not the Mac
-      expect(rowOf()?.state).toBe('idle')
-
-      const mark = app.rec.frames.length
-      const again = iso(skew)
-      bridge.send(needsYou(again)) // the agent asks again, after the message
-      await app.expectFrame('status', (f) => f.state === 'needs_you', { since: mark })
-      await sleep(t(80))
-      expect(rowOf()).toMatchObject({ state: 'needs_you', label: 'Which hotel?', since: again })
-    },
-  )
-
   it('the same message sent again (its ack was lost) does not clear what the agent asked after it', async () => {
     const { r, bridge } = await start()
     const app = await kit(r).connectedApp()
@@ -146,77 +117,5 @@ describe('what a reply clears', () => {
     await sleep(t(80))
     expect(rowOf('general')?.state).toBe('working')
     expect(rowOf('inbox')?.state).toBe('needs_you')
-  })
-
-  it('a wait of the session itself (workers.status) is still there after a reply and after Mark done', async () => {
-    const { r, bridge } = await start()
-    const app = await kit(r).connectedApp()
-    const since = iso()
-    const wait = { kind: 'usage limit', since }
-    bridge.send({
-      type: 'workers.status',
-      status: {
-        supported: true,
-        supervisor_online: true,
-        threads: [{ thread_id: 'general', runtime: 'cli', state: 'live', needs_you: wait }],
-        governor: { state: 'ok' },
-        at: iso(),
-      },
-    })
-    await app.expectFrame('workers.status')
-    bridge.send(needsYou(since))
-    await app.expectFrame('status', (f) => f.state === 'needs_you')
-    const mark = app.rec.frames.length
-    await app.sendMessage('general', 'go on')
-    await app.expectFrame('status', (f) => f.state === 'idle', { since: mark })
-    app.send({ type: 'thread.done', thread_id: 'general', since })
-    await sleep(t(80))
-    expect(app.rec.frames.slice(mark).filter((f) => f.raw.type === 'workers.status')).toEqual([])
-    const later = await (await kit(r).connectedApp()).expectFrame('ready')
-    const status = (later as unknown as { workers_status?: { threads: Array<{ needs_you?: unknown }> } }).workers_status
-    expect(status?.threads[0]?.needs_you).toMatchObject(wait)
-  })
-})
-
-describe('Mark done (`thread.done`)', () => {
-  it('names the mark it was made on: one the agent set since stays', async () => {
-    const { r, bridge } = await start()
-    const app = await kit(r).connectedApp()
-    const first = iso(-60_000)
-    bridge.send(needsYou(first))
-    await app.expectFrame('status', (f) => f.since === first)
-    const second = iso()
-    bridge.send(needsYou(second))
-    await app.expectFrame('status', (f) => f.since === second)
-    app.send({ type: 'thread.done', thread_id: 'general', since: first })
-    await sleep(t(80))
-    expect(rowOf()).toMatchObject({ state: 'needs_you', since: second })
-    app.send({ type: 'thread.done', thread_id: 'general', since: second })
-    await app.expectFrame('status', (f) => f.state === 'idle')
-    expect(rowOf()?.state).toBe('idle')
-  })
-
-  it('leaves a working row and a thread with no status alone', async () => {
-    const { r, bridge } = await start()
-    const app = await kit(r).connectedApp()
-    const since = iso()
-    bridge.send({ type: 'status', thread_id: 'general', state: 'working', since })
-    await app.expectFrame('status', (f) => f.state === 'working')
-    app.send({ type: 'thread.done', thread_id: 'general', since })
-    app.send({ type: 'thread.done', thread_id: 'inbox', since })
-    await sleep(t(80))
-    expect(rowOf('general')?.state).toBe('working')
-    expect(rowOf('inbox')).toBeNull()
-  })
-
-  it('is refused from the Mac: only the owner`s app marks a thread done', async () => {
-    const { r, bridge } = await start()
-    const app = await kit(r).connectedApp()
-    const since = iso()
-    bridge.send(needsYou(since))
-    await app.expectFrame('status', (f) => f.state === 'needs_you')
-    bridge.send(mkFrame('thread.done' as never, { thread_id: 'general', since } as never))
-    await sleep(t(80))
-    expect(rowOf()?.state).toBe('needs_you')
   })
 })

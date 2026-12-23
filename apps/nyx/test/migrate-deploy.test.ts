@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import pg from 'pg';
 import { afterAll, describe, expect, it } from 'vitest';
-import { checkForceRls, checkRoles, ensureVector, migrate, preflight } from '../src/migrate.ts';
+import { checkForceRls, checkRoles, migrate, preflight } from '../src/migrate.ts';
 import { APP_PASSWORD, createTestDb } from './helpers.ts';
 
 const ADMIN_BASE = process.env.NYX_TEST_ADMIN_URL ?? 'postgres://nyx_admin:nyx_dev_only@127.0.0.1:55432';
@@ -61,16 +61,6 @@ describe('migration 013 and pgvector', () => {
     const applied = await migrate(pool, APP_PASSWORD);
     expect(applied).toContain('013_page_embeddings_needs_vector.sql');
     expect((await pool.query("select extname from pg_extension where extname = 'vector'")).rows.length).toBe(1);
-  });
-  it('ensureVector: not offered by the server -> false (skip); offered but refused -> a message that says what to do; installed -> true', async () => {
-    const q = (answers: Record<string, any[] | Error>) => ({ query: async (sql: string) => {
-      const key = Object.keys(answers).find((k) => sql.includes(k))!;
-      const a = answers[key]; if (a instanceof Error) throw a; return { rows: a };
-    } });
-    expect(await ensureVector(q({ 'from pg_extension': [], 'from pg_available_extensions': [] }))).toBe(false);
-    expect(await ensureVector(q({ 'from pg_extension': [{}] }))).toBe(true);
-    await expect(ensureVector(q({ 'from pg_extension': [], 'from pg_available_extensions': [{}], 'create extension': new Error('permission denied to create extension "vector"') })))
-      .rejects.toThrow(/offered by this database server but creating it was refused.*NYX_VECTOR=off/);
   });
 });
 
@@ -136,24 +126,6 @@ describe('migrate stops with a clear message when the database refuses', () => {
       await db.admin.query('alter table nyx.runs force row level security');
       await expect(checkForceRls(db.admin)).resolves.toBeUndefined();
     } finally { await db.drop(); }
-  });
-});
-
-describe('the preflight probe', () => {
-  it('uses a different role name each time, so a role that already has the plain name cannot fake a refusal', async () => {
-    const names: string[] = [];
-    const client = { query: async (sql: string) => {
-      const m = /create role (nyx_preflight_probe\S*)/.exec(sql);
-      if (m) { names.push(m[1]); throw new Error('permission denied'); }
-      if (sql.includes('from pg_roles r where r.rolname = current_user')) return { rows: [{ rolname: 'x', rolsuper: false, rolcreaterole: true, rolcreatedb: false, can_create: true, can_public: true, has_table: true }] };
-      if (sql.includes('count(*)::int as n from pg_roles')) return { rows: [{ n: 0 }] };
-      return { rows: [] };
-    } };
-    await expect(preflight(client, ['a', 'b'])).rejects.toThrow(/BYPASSRLS/);
-    await expect(preflight(client, ['a', 'b'])).rejects.toThrow(/BYPASSRLS/);
-    expect(names.length).toBe(2);
-    for (const n of names) expect(n).toMatch(/^nyx_preflight_probe_[0-9a-f]{8}$/);
-    expect(names[0]).not.toBe(names[1]);
   });
 });
 

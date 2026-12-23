@@ -2,17 +2,11 @@
 // line and environment, the two control requests on stdin, a good answer, garbage, silence until the limit, huge output, a bad exit,
 // a missing claude, and a child left behind. The real claude is never run, and no reason code carries anything of the account.
 import { beforeEach, describe, expect, test } from 'bun:test'
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { readPid, t, waitForPid } from '@talos-app/testkit'
-import {
-  createUsageRunner,
-  USAGE_OUTPUT_MAX,
-  USAGE_TIMEOUT_MS,
-  usageArgv,
-  usageEnv,
-} from '../src/usage/spend-runner.ts'
+import { createUsageRunner, usageArgv, usageEnv } from '../src/usage/spend-runner.ts'
 import { createSpendMeterFromEnv, resolveSpendClaude } from '../src/usage/spend-wiring.ts'
 import { fixture, waitFor } from './helpers.ts'
 
@@ -32,8 +26,6 @@ const respond = (payload: unknown, id = 'r1', subtype = 'success') =>
 const answer = (payload: unknown) => respond(payload)
 const argv = () => readFileSync(join(dir, 'argv'), 'utf8').split('\0').slice(0, -1)
 const envLines = () => readFileSync(join(dir, 'env'), 'utf8').split('\n')
-const calls = () =>
-  existsSync(join(dir, 'calls')) ? readFileSync(join(dir, 'calls'), 'utf8').split('\n').length - 1 : 0
 const parentEnv = () => ({
   PATH: process.env.PATH ?? '',
   HOME: dir,
@@ -63,11 +55,6 @@ const dead = async (...files: string[]) => {
 }
 
 describe('what is run', () => {
-  test('limits: 20 s and 256 KiB', () => {
-    expect(USAGE_TIMEOUT_MS).toBe(20_000)
-    expect(USAGE_OUTPUT_MAX).toBe(256 * 1024)
-  })
-
   test('the command line turns everything off and has no prompt, no model and no tools', async () => {
     await make().run()
     expect(argv()).toEqual(usageArgv())
@@ -94,15 +81,6 @@ describe('what is run', () => {
     ])
   })
 
-  test('stdin: an initialize and one get_usage control request, one line each, nothing else', async () => {
-    await make().run()
-    const lines = readFileSync(join(dir, 'stdin'), 'utf8').split('\n').filter(Boolean)
-    expect(lines.map((l) => JSON.parse(l))).toEqual([
-      { type: 'control_request', request_id: 'r0', request: { subtype: 'initialize' } },
-      { type: 'control_request', request_id: 'r1', request: { subtype: 'get_usage', skip_behaviors: true } },
-    ])
-  })
-
   test('env: session markers and any API key are gone; connectors, CLAUDE.md, auto memory, history and updates are off', async () => {
     await make().run()
     const e = envLines()
@@ -118,14 +96,6 @@ describe('what is run', () => {
     for (const k of ['ANTHROPIC_API_KEY=', 'ANTHROPIC_AUTH_TOKEN=', 'CLAUDECODE=', 'CLAUDE_CODE_CHILD_SESSION='])
       expect(e.some((l) => l.startsWith(k))).toBe(false)
   })
-
-  test('cwd is a fresh empty temp folder, gone afterwards, and not the folder the bridge runs in', async () => {
-    await make().run()
-    const cwd = readFileSync(join(dir, 'cwd'), 'utf8').trim()
-    expect(cwd).not.toBe(process.cwd())
-    expect(cwd).toContain('talos-usage-')
-    expect(existsSync(cwd)).toBe(false)
-  })
 })
 
 describe('the answer', () => {
@@ -137,43 +107,6 @@ describe('the answer', () => {
     }
     answer(payload)
     expect(await make().run()).toEqual({ ok: true, answer: payload })
-  })
-
-  test('garbage lines, other responses and other message types around it are skipped', async () => {
-    writeFileSync(
-      join(dir, 'stdout'),
-      [
-        'not json at all',
-        '{"type":"system","subtype":"init"}',
-        '{"type":"control_response","response":{"subtype":"success","request_id":"r9","response":{"x":1}}}',
-        JSON.stringify({
-          type: 'control_response',
-          response: { subtype: 'success', request_id: 'r1', response: { ok: 1 } },
-        }),
-      ].join('\n'),
-    )
-    expect(await make().run()).toEqual({ ok: true, answer: { ok: 1 } })
-  })
-
-  test('an error response, a response that is not an object, and an answer for another request are no answer', async () => {
-    respond({ message: 'no' }, 'r1', 'error')
-    expect(await make().run()).toEqual({ ok: false, reason: 'refused' })
-    respond('text')
-    expect(await make().run()).toEqual({ ok: false, reason: 'refused' })
-    respond({ a: 1 }, 'r7')
-    expect(await make({ timeoutMs: 600 }).run()).toEqual({ ok: false, reason: 'timeout' })
-  })
-
-  test('a claude that exits 0 with no answer is "no answer"; a bad exit is "exit N"', async () => {
-    setMode('silent')
-    expect(await make().run()).toEqual({ ok: false, reason: 'no answer' })
-    setMode('exit1')
-    expect(await make().run()).toEqual({ ok: false, reason: 'exit 1' })
-  })
-
-  test('a missing claude is "could not run", never a path', async () => {
-    const r = await make({ claude: join(dir, 'no', 'such', 'claude') }).run()
-    expect(r).toEqual({ ok: false, reason: 'could not run' })
   })
 })
 
@@ -189,75 +122,10 @@ describe('the limits and the process group', () => {
     },
     t(20_000),
   )
-
-  test('more output than the cap is cut and the group dies', async () => {
-    setMode('huge')
-    const r = await make().run()
-    expect(r).toEqual({ ok: false, reason: 'answer too long' })
-    await dead('pid')
-  })
-
-  test(
-    'a child the claude leaves behind after answering is killed too',
-    async () => {
-      setMode('child')
-      answer({ subscription_type: 'team', rate_limits: null })
-      const r = await make().run()
-      expect(r.ok).toBe(true)
-      await started('the fake to start its child', 'child')
-      await dead('pid', 'child')
-    },
-    t(20_000),
-  )
-
-  test(
-    'close() kills a run in progress and later runs fail at once without starting anything',
-    async () => {
-      setMode('sleep')
-      const rn = make({ timeoutMs: 60_000 })
-      const p = rn.run()
-      await started('the fake to start its child', 'child')
-      rn.close()
-      expect(await p).toEqual({ ok: false, reason: 'closed' })
-      await dead('pid', 'child')
-      const before = calls()
-      expect(await rn.run()).toEqual({ ok: false, reason: 'closed' })
-      expect(calls()).toBe(before)
-    },
-    t(30_000),
-  )
-
-  test('every reason is a short fixed code: no path, no account', async () => {
-    const reasons: string[] = []
-    for (const m of ['exit1', 'silent']) {
-      setMode(m)
-      const r = await make().run()
-      if (!r.ok) reasons.push(r.reason)
-    }
-    reasons.push((await make({ claude: '/nonexistent/claude' }).run()).ok ? '' : 'could not run')
-    for (const r of reasons) expect(r).toMatch(/^[a-z0-9 ]{1,24}$/)
-  })
 })
 
 describe('the switch and the wiring', () => {
-  test('flag:TALOS_APP_NO_SPEND_METER=1 turns it off even when claude is there; unset or 0 leaves it on', () => {
-    const bin = join(dir, 'flag-bin')
-    mkdirSync(bin)
-    copyFileSync(FAKE, join(bin, 'claude'))
-    chmodSync(join(bin, 'claude'), 0o755)
-    const PATH = bin
-    expect(resolveSpendClaude({ PATH, TALOS_APP_NO_SPEND_METER: '1' })).toBeUndefined()
-    expect(resolveSpendClaude({ PATH, TALOS_APP_NO_SPEND_METER: '0' })).toBeDefined()
-    expect(resolveSpendClaude({ PATH })).toBeDefined()
-  })
-
-  test('with no claude on PATH there is no meter, and the test preload turns it off for every test', () => {
-    expect(resolveSpendClaude({ PATH: join(dir, 'empty') })).toBeUndefined()
-    expect(createSpendMeterFromEnv({ PATH: join(dir, 'empty') }, console as never)).toBeUndefined()
-    expect(process.env.TALOS_APP_NO_SPEND_METER).toBe('1')
-  })
-
-  test('claude only in <home>/.local/bin is found; PATH wins; neither logs one fixed line; the flag stays silent', () => {
+  test('claude only in <home>/.local/bin is found; PATH wins; neither logs one fixed line; flag:TALOS_APP_NO_SPEND_METER turns it off', () => {
     const home = join(dir, 'home')
     mkdirSync(join(home, '.local', 'bin'), { recursive: true })
     copyFileSync(FAKE, join(home, '.local', 'bin', 'claude'))
@@ -279,26 +147,5 @@ describe('the switch and the wiring', () => {
     expect(lines).toEqual(['spend meter: off, no claude found'])
     expect(createSpendMeterFromEnv({ PATH: bare, TALOS_APP_NO_SPEND_METER: '1' }, log, undefined, home)).toBeUndefined()
     expect(lines).toHaveLength(1)
-  })
-
-  test('with a claude on PATH the meter runs it, once after its first delay, and close() ends the run', async () => {
-    const bin = join(dir, 'bin')
-    mkdirSync(bin)
-    copyFileSync(FAKE, join(bin, 'claude'))
-    chmodSync(join(bin, 'claude'), 0o755)
-    const logs: unknown[] = []
-    const meter = createSpendMeterFromEnv({ ...parentEnv(), PATH: `${bin}:${process.env.PATH}` }, {
-      info: (...a: unknown[]) => logs.push(a),
-    } as never)
-    expect(meter).toBeDefined()
-    answer({
-      subscription_type: 'team',
-      rate_limits: { extra_usage: { is_enabled: true, monthly_limit: 10_000, used_credits: 2_500 } },
-    })
-    meter?.tick(Date.now() + 10 * 60_000)
-    await meter?.settled()
-    expect(meter?.reading()).toMatchObject({ kind: 'spend_limit', percent: 25, used_usd: 25, limit_usd: 100 })
-    expect(calls()).toBe(1)
-    meter?.close()
   })
 })

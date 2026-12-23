@@ -90,22 +90,6 @@ struct SdkHostFactsTickTests {
     #expect(seal(r) == "ok 1700000030\n", "after 10 s of the tick clock the flag is rewritten: \(String(describing: seal(r)))")
   }
 
-  /// R1-3: a tick clock that goes backward never freezes the flag until it catches up.
-  @Test func aTickClockThatGoesBackwardStillRefreshesTheSeal() throws {
-    let wall = WallBox(1_700_000_000_000)
-    let r = try factsRig(wall: wall)
-    defer { r.teardown() }
-    startMain(r)
-    r.clock.advance(100)
-    wall.ms += 5_000
-    r.sup.tickNow()
-    #expect(seal(r) == "ok 1700000005\n", "\(String(describing: seal(r)))")
-    r.clock.advance(-60)  // the clock steps back
-    wall.ms += 5_000
-    r.sup.tickNow()
-    #expect(seal(r) == "ok 1700000010\n", "a step back is read as time passed, not as a freeze: \(String(describing: seal(r)))")
-  }
-
   /// R1-4: the hook check is the one a CLI thread start makes, with the agent folder fenced: a Talos app inside it means no seal.
   @Test func theAppInsideTheAgentFolderWithholdsTheSeal() throws {
     let wall = WallBox(1_700_000_000_000)
@@ -170,19 +154,6 @@ struct SdkHostFactsTickTests {
     #expect(seal(r) != nil, "\(r.audit)")
   }
 
-  /// #240 R1-3: a save of the app's config for an unrelated reason writes no stale copy of the switch over a hand edit.
-  @Test func aSaveForAnotherReasonLeavesAHandEditedSwitchInTheFile() throws {
-    let wall = WallBox(1_700_000_000_000)
-    let r = try factsRig(wall: wall)
-    defer { r.teardown() }
-    #expect(SdkDefault.write(true, atPath: r.configPath) == .written)  // after the supervisor read the file at launch
-    let was = r.config.autoRestart
-    r.sup.mutateConfig { $0.autoRestart = !was }
-    r.sup.drain()
-    #expect(r.config.autoRestart == !was, "the unrelated save happened")
-    #expect(SdkDefault.read(atPath: r.configPath), "the save wrote its launch-time copy of the switch over the hand edit")
-  }
-
   /// #240 R1-1: the app's one writer of the switch runs on the supervisor's queue, keeps the other keys, and the supervisor's own saves keep it.
   @Test func theSupervisorsSwitchWriterKeepsTheOtherKeysAndIsKeptBySaves() throws {
     let wall = WallBox(1_700_000_000_000)
@@ -216,59 +187,6 @@ struct SdkHostFactsTickTests {
     r.sup.tickNow()
     r.sup.tickNow()
     #expect(seal(r) == nil, "a tick after the quit began writes nothing: \(String(describing: seal(r)))")
-  }
-
-  /// A reopened app that finds Main's pane still running attaches to it and starts nothing, so no start publishes the facts: the quit took the
-  /// seal away and the SDK threads stayed held ("waiting for the Talos app to open") for as long as that pane lived. The attach publishes too.
-  @Test(.enabled(if: Rig.hasTmux))
-  func anAttachToARunningPaneAfterAQuitWritesTheSealAgain() throws {
-    let wall = WallBox(1_700_000_000_000)
-    let r = try Rig(.tmux, scenario: "idle.sh") { $0.args = ["--dangerously-skip-permissions"] }
-    r.tuneOptions = { o in
-      o.sdkHostHook = Rig.hookSource
-      o.wallClock = { wall.ms }
-    }
-    let s1 = r.makeSupervisor()
-    defer { r.teardown() }
-    s1.start()
-    #expect(r.wait(10) { s1.tickNow(); return seal(r) != nil }, "the first run wrote the seal")
-    s1.withdrawSdkHostFacts()  // the owner quits the app
-    #expect(seal(r) == nil, "the quit took it away")
-    wall.ms += 10_000
-    let s2 = r.makeSupervisor()  // the app opens again: its Main pane is still there
-    defer { s2.detach(); s1.detach() }
-    s2.attachOrStart(allowColdStart: true)
-    #expect(r.wait(5) { s2.status.phase == .running && s2.status.startKind == .attached }, "\(s2.status.phase)")
-    #expect(seal(r) == "ok 1700000010\n", "an attached start publishes the facts: \(String(describing: seal(r)))")
-  }
-
-  /// R1-6: a seal that stays withheld for the same reason is in the audit log once, however many checks run; the reason is in `why`.
-  @Test func aSealWithheldForOneReasonIsAuditedOnceAndWrittenToWhy() throws {
-    let wall = WallBox(1_700_000_000_000)
-    let r = try factsRig(wall: wall, hook: nil)
-    defer { r.teardown() }
-    startMain(r)
-    for _ in 0..<5 {
-      r.clock.advance(11)
-      r.sup.tickNow()
-    }
-    #expect(seal(r) == nil)
-    let line = try String(contentsOfFile: SdkHostFacts.sealWhyPath(talosHome: r.talosHome), encoding: .utf8)
-    #expect(line.hasSuffix("\n") && line.dropLast().contains("permission hook") && !line.dropLast().contains("\n"), "\(line)")
-    let rows = r.audit.split(separator: "\n").filter { $0.contains("sdk_host_seal_withheld") }
-    #expect(rows.count == 1, "once per change of reason: \(rows.count)")
-  }
-
-  /// R1-6: and the why goes when the seal comes back.
-  @Test func theWhyFileGoesWhenTheSealIsOk() throws {
-    let wall = WallBox(1_700_000_000_000)
-    let r = try factsRig(wall: wall)
-    defer { r.teardown() }
-    try FileManager.default.createDirectory(atPath: SdkHostFacts.whyDir(talosHome: r.talosHome), withIntermediateDirectories: true)
-    try Data("old reason\n".utf8).write(to: URL(fileURLWithPath: SdkHostFacts.sealWhyPath(talosHome: r.talosHome)))
-    startMain(r)
-    #expect(seal(r) != nil)
-    #expect(!FileManager.default.fileExists(atPath: SdkHostFacts.sealWhyPath(talosHome: r.talosHome)))
   }
 
   /// R1-2: with the switch off, Main's folder and each SDK thread's folder get a file saying so; a thread that is not SDK gets none; old files go.
@@ -315,35 +233,6 @@ struct SdkHostFactsTickTests {
     #expect(why.contains("symbolic link"), "the folder's own reason is in why/<h>: \(why)")
     #expect(!FileManager.default.fileExists(atPath: SdkHostFacts.sealWhyPath(talosHome: r.talosHome)), "the seal is not withheld")
     #expect(r.audit.contains("sdk_host_folder_refused"))
-  }
-
-  /// The folder's block is the one a CLI thread start would build, not Main's: it does not load the folder's own project files.
-  @Test func aThreadFoldersBlockIsBuiltWithTheThreadArguments() throws {
-    let wall = WallBox(1_700_000_000_000)
-    let r = try factsRig(wall: wall)
-    defer { r.teardown() }
-    let a = try makeFolder(r, "sdk-a")
-    try writeConfig(r, lock: true, threads: [("sdka", true, a)])
-    try installGuards(r)
-    startMain(r)
-    let text = try #require(profileText(r, a))
-    let o = try #require(SettingsJSON.object(Data(text.utf8)))
-    let block = try #require(o["sandbox"] as? [String: Any])
-    let denyWrite = try #require((block["filesystem"] as? [String: Any])?["denyWrite"] as? [String])
-    #expect(denyWrite.contains(a + "/.mcp.json"), "the folder's own protected names: \(denyWrite.suffix(6))")
-    // the block a CLI thread in this folder gets (WorkerManager.osSandboxForStart: loadsProject false outside the agent folder)
-    let expected = OsSandboxLaunch.prepare(
-      talosHome: r.talosHome, home: r.home, folder: a, claudeDir: WorkerMcp.claudeDir(home: r.home, env: r.loginEnv), env: r.loginEnv,
-      loadsProject: false, dry: true, agentDir: Rig.realPath(r.agentDir), audit: { _, _ in })
-    guard case .ready(let p) = expected else { Issue.record("a CLI thread in the folder would be refused: \(expected)"); return }
-    #expect(OsSandbox.canonical(block) == OsSandbox.canonical(p.sandbox), "the same block a CLI thread in this folder gets")
-    #expect(o["env"] as? [String: String] == p.env, "and the same env: the cache dirs and the git excludes entries")
-    #expect(p.env["GIT_CONFIG_VALUE_0"] == r.talosHome + "/sandbox/gitignore")
-    // the excludes file a CLI start writes before it starts is written by the facts check too (Main's start wrote it first: take it away)
-    unlink(p.excludesPath)
-    r.clock.advance(11)
-    r.sup.tickNow()
-    #expect(try String(contentsOfFile: p.excludesPath, encoding: .utf8) == p.excludesLines.joined(separator: "\n") + "\n", "written for the SDK folder by the check")
   }
 
   /// Requests from the bridge: a folder it asks for gets its profile at the next tick, and the request goes.

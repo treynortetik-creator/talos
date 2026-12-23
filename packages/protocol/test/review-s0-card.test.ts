@@ -1,7 +1,6 @@
 // Regression tests for composeScheduleCard() and the hash binding. Each case pins a bug that was found and fixed.
 import { describe, expect, it } from 'vitest'
 import {
-  CardCreateFrame,
   type ComposeScheduleCardOpts,
   composeScheduleCard,
   routes as protocolRoutes,
@@ -155,10 +154,6 @@ describe('review S0: only the bridge mints kind:schedule (S2.5, S6.1, S8.4)', ()
     opts({ expectedEtag: null }),
   )
   const frame = { v: 1, type: 'card.create', id: '01JBF3V7Q8K2M4N6P8R0S2T4V6', ts: '2026-10-05T11:45:00.000Z', card }
-
-  it('the frame itself is valid (control)', () => {
-    expect(CardCreateFrame.safeParse(frame).success).toBe(true)
-  })
 
   it('POST /bridge/post refuses card.create with kind:schedule', () => {
     // Card.kind gained 'schedule' in models.ts, so the bridgePost route schema now accepts it: any headless process

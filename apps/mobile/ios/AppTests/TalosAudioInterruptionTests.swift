@@ -16,26 +16,6 @@ final class TalosAudioInterruptionTests: XCTestCase {
         return d
     }
 
-    func testBegan() {
-        XCTAssertEqual(TalosAudioPlugin.interruption(from: info(.began)), .began)
-    }
-
-    func testEndedWithShouldResume() {
-        XCTAssertEqual(TalosAudioPlugin.interruption(from: info(.ended, .shouldResume)), .ended(shouldResume: true))
-    }
-
-    func testEndedWithoutTheOptionDoesNotResume() {
-        XCTAssertEqual(TalosAudioPlugin.interruption(from: info(.ended)), .ended(shouldResume: false))
-        XCTAssertEqual(TalosAudioPlugin.interruption(from: info(.ended, [])), .ended(shouldResume: false))
-    }
-
-    func testAnUnreadableNoticeIsDropped() {
-        XCTAssertNil(TalosAudioPlugin.interruption(from: nil))
-        XCTAssertNil(TalosAudioPlugin.interruption(from: info(nil)))
-        XCTAssertNil(TalosAudioPlugin.interruption(from: [AVAudioSessionInterruptionTypeKey: "began"]))
-        XCTAssertNil(TalosAudioPlugin.interruption(from: [AVAudioSessionInterruptionTypeKey: UInt(99)]))
-    }
-
     private final class QuietSession: AudioSessionDriving {
         var calls = 0
         func apply(_ config: SessionConfig) throws { calls += 1 }

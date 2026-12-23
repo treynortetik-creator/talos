@@ -26,7 +26,7 @@ export const STEER_MOVE_WINDOW_MS = 15_000
  * root's result withdraws every open ask and an ask outside a turn is denied (can-use-tool.ts), so a subagent that outlived its turn
  * would lose the owner's approval cards. A command asks for nothing once it runs.
  */
-const MOVABLE = new Set(['Bash', 'PowerShell'])
+export const MOVABLE = new Set(['Bash', 'PowerShell'])
 
 type MovePort = Pick<SdkThreadPort, 'clock' | 'audit'>
 

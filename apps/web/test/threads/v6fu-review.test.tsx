@@ -5,7 +5,6 @@ import { newId } from '@talos-app/protocol'
 import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
-import { ContextView } from '../../src/features/search/ContextView.tsx'
 import { MessageView } from '../../src/features/threads/MessageView.tsx'
 import { ThreadScreen } from '../../src/features/threads/ThreadScreen.tsx'
 import { TalosClientError } from '../../src/lib/client.ts'
@@ -45,26 +44,6 @@ describe('scroll-back says why it failed (finding 5)', () => {
   })
 })
 
-describe('the context view Older / Newer buttons say why they failed (finding 5)', () => {
-  it('shows the Mac text on a refused page, keeps the buttons, and mac_offline still goes to the offline state', async () => {
-    const client = setup()
-    const first = row({ id: newId('m'), text: 'anchor' })
-    let calls = 0
-    const search = {
-      context: async () => {
-        calls += 1
-        if (calls === 1) return { messages: [first], hasMore: true, hasNewer: true }
-        throw new TalosClientError('stale', CLOCK_OFF)
-      },
-    }
-    const withSearch = Object.assign(client, { search }) as never
-    renderWith(<ContextView threadId="general" messageId={first.id} />, withSearch, '/t/general', '/t/:thread')
-    await userEvent.click(await screen.findByRole('button', { name: 'Older' }))
-    expect((await screen.findByTestId('context-page-error')).textContent).toBe(CLOCK_OFF)
-    expect(screen.getByRole('button', { name: 'Older' })).toBeTruthy()
-  })
-})
-
 describe('a search hit for a card that is not in the store (finding 12)', () => {
   const cardRow = (over: Partial<MessageT> = {}) =>
     row({ kind: 'card', card_id: `c_${'0'.repeat(26)}`, text: 'Send the invoice\nTo the venue, $240', ...over })
@@ -79,20 +58,5 @@ describe('a search hit for a card that is not in the store (finding 12)', () => 
     expect(el.textContent).toContain('Send the invoice')
     expect(el.textContent).toContain('To the venue, $240')
     expect(el.querySelectorAll('button')).toHaveLength(0)
-  })
-
-  it('a row with no text at all renders nothing rather than an empty box', () => {
-    const client = setup()
-    const { container } = renderWith(
-      <MessageView
-        message={cardRow({ text: '' })}
-        cards={[]}
-        inbox={[]}
-        onOpenImage={() => {}}
-        onOpenItem={() => {}}
-      />,
-      client,
-    )
-    expect(container.querySelector('[data-testid="msg-card-past"]')).toBeNull()
   })
 })

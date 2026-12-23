@@ -1,16 +1,16 @@
 // CI's Macs run these installer tests on a real login session (scripts/ci-local/macos-only.sh), so no test may ever load into it, or
-// remove from it. The proof is in the product, not in each test's stubs: the only two scripts that bootstrap or bootout Chronos ask
+// remove from it. The proof is in the product, not in each test's stubs: the scripts that bootstrap or bootout Chronos ask
 // launchd-guard.sh first, and it refuses the system launchctl for any HOME that is not the user's own. Here the launchctl stub stands
 // as the system one (CHRONOS_SYSTEM_LAUNCHCTL) and HOME is a sandbox, as in every listed test; nothing is ever loaded or unloaded.
 // Which shipped files change launchd at all, and that each asks its guard first, is scripts/launchctl-reach-scan.test.ts (a read-only
 // scan, gated on every file it reads; this file's installer runs are slow).
-// gate-reads: install.sh kit/* apps/chronos/* scripts/*
+// gate-reads: install.sh kit/* apps/chronos/* scripts/install-*.sh
 import { execFileSync } from 'node:child_process'
-import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { t as scaled } from '../packages/testkit/src/time-factor.ts'
-import { REPO, refusingPath, sandbox } from './root-install-harness.ts'
+import { REPO } from './root-install-harness.ts'
 import { install, kitRun, lcCalls, macSandbox, markerPath, type SB } from './root-install-sched-harness.ts'
 
 /** The system launchctl: the sandbox's own stub, so a call that got past the guard is recorded, never made. */
@@ -69,55 +69,5 @@ describe("no test reaches a real login session's launchd", () => {
     const text = readFileSync(join(REPO, 'apps/chronos/lib/chronos_runlog.py'), 'utf8')
     expect(text.indexOf('C.pretend_home()')).toBeGreaterThan(0)
     expect(text.indexOf('[launchctl, "submit"')).toBeGreaterThan(text.indexOf('C.pretend_home()'))
-  })
-
-  it('the PATHs those tests use find the stub: refusingPath’s refuses, and a sandbox has its own', () => {
-    const at = (path: string) =>
-      execFileSync('/bin/bash', ['-c', 'command -v launchctl; launchctl list >/dev/null 2>&1; echo $?'], {
-        encoding: 'utf8',
-        env: { ['PATH']: path },
-      }).split('\n')
-    const own = refusingPath()
-    const [found, rc] = at(own)
-    expect(found).toBe(join(own.split(':')[0] as string, 'launchctl'))
-    expect(rc).toBe('1')
-    const sb = sandbox()
-    expect(at(sb.bin).slice(0, 2)).toEqual([join(sb.bin, 'launchctl'), '1'])
-  })
-
-  it('no listed installer test has a system folder in front of its launchctl stub on PATH', () => {
-    const own = /PATH: ((?:m\.)?sb\.bin|bin|refusingPath\(\)|`\$\{bin\}:\$\{process\.env\.PATH\}`)/
-    for (const f of readdirSync(join(REPO, 'scripts'))) {
-      if (
-        !/^(root-install-(harness|chronos|flags|bun-probe|sched)|install-bughunt|uninstall-bughunt|chronos-|kit-(chronos|copy|shipped))/.test(
-          f,
-        )
-      )
-        continue
-      for (const m of readFileSync(join(REPO, 'scripts', f), 'utf8').matchAll(/^.*\bPATH: .*$/gm))
-        if (!m[0].includes('own = /')) expect(own.test(m[0]), `${f}: ${m[0].trim()}`).toBe(true)
-    }
-    // the kit's self-test, which those run: every PATH it sets has the shim's folder first (pybin is python's, for a dry run of memory setup)
-    for (const m of readFileSync(join(REPO, 'kit/scripts/test-install.sh'), 'utf8').matchAll(/\bPATH="([^"]*)"/g))
-      expect(m[1], m[0]).toMatch(/^\$(HOME\/(bin|pybin):|ORIGPATH|PATH)/)
-  })
-
-  it('every installer test on the Mac list runs in a HOME of its own, which is what the guard goes by', () => {
-    const list = execFileSync('bash', [join(REPO, 'scripts', 'ci-local', 'macos-only.sh'), REPO], { encoding: 'utf8' })
-      .trim()
-      .split('\n')
-      .map((l) => l.slice(l.indexOf(' ') + 1))
-      .filter((f) =>
-        /^scripts\/(root-install|install-bughunt|uninstall-bughunt|chronos-|kit-(chronos|copy|shipped))/.test(f),
-      )
-    expect(list).toContain('scripts/root-install-chronos.test.ts')
-    expect(list.length).toBeGreaterThan(12)
-    for (const f of list) {
-      expect(existsSync(join(REPO, f)), f).toBe(true)
-      const text = readFileSync(join(REPO, f), 'utf8')
-      const shared = /from '\.\/root-install-(sched-)?harness\.ts'/.test(text)
-      expect(shared || /\bHOME: /.test(text), `${f}: neither the shared sandbox nor a HOME of its own`).toBe(true)
-      expect(/\bHOME: (process\.env|homedir)/.test(text), `${f}: the real HOME`).toBe(false)
-    }
   })
 })

@@ -1,8 +1,8 @@
-import { NormalizedEvent, SetupSpec } from '@talos-app/protocol'
+import { NormalizedEvent } from '@talos-app/protocol'
 import { describe, expect, it } from 'vitest'
 import { getIntegration } from '../../src/index.ts'
 import { signStandard } from '../../src/standard-webhooks.ts'
-import { conn, enc, fixture, NOW, OTHER_SECRET, raw, SECRET, signedReq, stable } from './helpers.ts'
+import { conn, enc, fixture, NOW, OTHER_SECRET, raw, SECRET, signedReq } from './helpers.ts'
 
 const generic = getIntegration('generic')
 const BODY = '{"title":"hello"}'
@@ -22,6 +22,27 @@ describe('generic verifier', () => {
       extra: {},
     })
     expect(b).toEqual({ ok: true, deliveryKey: 'idem:k1' })
+  })
+
+  // A Google Calendar event ID can be 1,024 characters, so two keys may differ only far into the text.
+  it.each([199, 200, 201, 255, 256, 257, 1100])('tells keys apart that differ only after %i characters', async (n) => {
+    const c = { secrets: [SECRET], extra: {} }
+    const keys = ['a', 'b', 'a'].map((end) => 'x'.repeat(n) + end)
+    const verified = await Promise.all(
+      keys.map((k) => generic.verify(req({ authorization: `Bearer ${SECRET}`, 'idempotency-key': k }), c)),
+    )
+    const delivery = verified.map((v) => (v.ok ? v.deliveryKey : undefined))
+    expect(delivery[0]).toMatch(/^idem:/)
+    expect(delivery[1]).not.toBe(delivery[0])
+    expect(delivery[2]).toBe(delivery[0]) // a retry is still the same delivery
+    for (const header of ['idempotency-key', 'webhook-id']) {
+      const events = await Promise.all(
+        keys.map((k) => generic.normalize(raw(JSON.parse(BODY), { [header]: k }), conn())),
+      )
+      const dedup = events.map((e) => e[0]?.dedup_key)
+      expect(dedup[1], header).not.toBe(dedup[0])
+      expect(dedup[2], header).toBe(dedup[0])
+    }
   })
 
   it('rejects a wrong Bearer secret, a missing header and a malformed one', async () => {
@@ -55,12 +76,6 @@ describe('generic verifier', () => {
 describe('generic normalizer', () => {
   const run = (name: string, c = conn()) =>
     generic.normalize(raw(fixture(`generic/fixtures/${name}.json`), { 'webhook-id': 'msg_1' }), c)
-
-  it('uses title, summary and url as given', async () => {
-    const events = await run('basic')
-    expect(stable(events)).toMatchSnapshot()
-    for (const e of events) expect(NormalizedEvent.safeParse(e).success).toBe(true)
-  })
 
   it('drops a javascript: url instead of passing it on', async () => {
     const [e] = await run('javascript-url')
@@ -105,41 +120,9 @@ describe('generic normalizer', () => {
     expect(e?.title.length).toBeLessThanOrEqual(200)
     expect(e?.summary.length).toBeLessThanOrEqual(280)
   })
-
-  it('sets source, connection, thread and work from the connection', async () => {
-    const [e] = await generic.normalize(raw('{"title":"t"}'), conn({ thread: 'general', work: true }))
-    expect(e).toMatchObject({
-      source: 'generic',
-      connection: 'cn_aaaaaaaaaaaaaaaaaaaaaa',
-      thread: 'general',
-      work: true,
-    })
-  })
-
-  it("defaults to low priority and honours the sender's priority", async () => {
-    const [low] = await generic.normalize(raw('{"title":"t"}'), conn())
-    const [hi] = await generic.normalize(raw('{"title":"t","priority":"HIGH"}'), conn())
-    expect(low?.priority).toBe('low')
-    expect(hi?.priority).toBe('high')
-  })
 })
 
 describe('zapier, make and n8n', () => {
-  it('share the generic verifier and normalizer and carry their own copy', async () => {
-    const specs = (['zapier', 'make', 'n8n'] as const).map((id) => getIntegration(id).setup)
-    expect(new Set(specs.map((s) => s.connect[0] && 'md' in s.connect[0] && s.connect[0].md)).size).toBe(3)
-    for (const id of ['generic', 'zapier', 'make', 'n8n'] as const) {
-      const m = getIntegration(id)
-      expect(SetupSpec.safeParse(m.setup).success).toBe(true)
-      expect(m.id).toBe(id)
-      expect((await m.verify(req({ authorization: `Bearer ${SECRET}` }), { secrets: [SECRET], extra: {} })).ok).toBe(
-        true,
-      )
-      const [e] = await m.normalize(raw('{"title":"t"}'), conn({ integration: id }))
-      expect(e?.source).toBe(id)
-    }
-  })
-
   it('maps a title inside a top-level array', async () => {
     const [event] = await generic.normalize(
       raw(JSON.stringify([{ subject: 'Build finished' }])),

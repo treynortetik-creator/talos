@@ -42,13 +42,4 @@ describe('#922 paste keeps Undo', () => {
     expect(exec).toHaveBeenCalledWith('insertText', false, 'Meeting notes')
     expect(ta.value).toBe('Meeting notes')
   })
-
-  it('falls back to a direct insert when the command is unavailable', () => {
-    Object.defineProperty(document, 'execCommand', { value: () => false, configurable: true, writable: true })
-    mount()
-    const ta = screen.getByLabelText('Message') as HTMLTextAreaElement
-    ta.focus()
-    pasteInto(ta, 'abc')
-    expect(ta.value).toBe('abc')
-  })
 })

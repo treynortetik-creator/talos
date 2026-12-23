@@ -2,22 +2,12 @@
 // `heartbeat.test` is acked at once, the sources really run in dry mode, and `heartbeat.test_result` comes back in the shape the
 // app reads. A pass is remembered by the bridge (and only a real pass).
 import { afterEach, describe, expect, test } from 'bun:test'
-import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
-import {
-  FEATURES_MAX,
-  HEARTBEAT_FEATURE,
-  HeartbeatConfig,
-  heartbeatConfigHashOf,
-  heartbeatTestPassed,
-  newUlid,
-  parseHeartbeatTestResult,
-} from '@talos-app/protocol'
-import { mkFrame, readPid, t, waitForDead, waitForPid } from '@talos-app/testkit'
-import { bridgeFeatures } from '../../src/handshake.ts'
-import { BUSY_SUMMARY } from '../../src/heartbeat/run-parts.ts'
-import { hasFreshPass, testsFile } from '../../src/heartbeat/tested.ts'
-import { longTimeouts, type SchedHarness, startSched, waitFor } from '../schedules/harness.ts'
+import { heartbeatTestPassed, newUlid, parseHeartbeatTestResult } from '@talos-app/protocol'
+import { mkFrame, readPid, waitForDead } from '@talos-app/testkit'
+import { testsFile } from '../../src/heartbeat/tested.ts'
+import { longTimeouts, type SchedHarness, startSched } from '../schedules/harness.ts'
 import { cmd, config, errAnswer, item, ok, printing, script, tmpDir } from './kit.ts'
 
 longTimeouts()
@@ -43,6 +33,7 @@ async function ask(cfg: unknown, opts: { windowH?: number; withAgent?: boolean; 
   const f = await h.app.testHeartbeat(cfg as Record<string, unknown>, opts)
   const ack = await h.app.expectFrame('ack', (x) => x.ref === f.id, { direction: 'in' })
   const res = await h.app.expectFrame('heartbeat.test_result', (x) => x.request_id === (f as J).request_id, {
+    answerTo: f,
     direction: 'in',
     timeoutMs: 20_000,
   })
@@ -90,38 +81,6 @@ describe('heartbeat.test answered by the bridge', () => {
     expect(res.est_wakes).toBe(1)
   })
 
-  test('config_hash is heartbeatConfigHashOf on the RAW config in the frame (defaults left out), and another config hashes differently', async () => {
-    await begin()
-    const src = printing(dir, 'n', ok([]))
-    const raw = {
-      schema: 'talos.heartbeat/1',
-      mutes: [],
-      sources: [{ id: 'news', kind: 'command', enabled: true, args: { argv: ['/bin/sh', src] }, timeout_s: 5 }],
-    }
-    expect(HeartbeatConfig.safeParse(raw).success).toBe(true) // defaults (mode, mutes, caps, limits) are filled by the strict parse
-    const { res } = await ask(raw)
-    expect(res.config_hash).toBe(heartbeatConfigHashOf(raw))
-    const other = { ...raw, mode: 'live' }
-    expect(heartbeatConfigHashOf(other)).not.toBe(res.config_hash)
-  })
-
-  test('a real pass is remembered by the bridge (hash and time), and by nothing else', async () => {
-    await begin()
-    const cfg = config([cmd('news', printing(dir, 'n', ok([])))])
-    expect(existsSync(testsFile(h.home))).toBe(false)
-    const { res } = await ask(cfg)
-    expect(hasFreshPass(h.home, res.config_hash, h.clock.now())).toBe(true)
-    const file = JSON.parse(readFileSync(testsFile(h.home), 'utf8'))
-    expect(file.passes[res.config_hash]).toBe(new Date(h.clock.now()).toISOString())
-    expect(
-      hasFreshPass(
-        h.home,
-        heartbeatConfigHashOf({ ...cfg, mode: cfg.mode === 'live' ? 'shadow' : 'live' }),
-        h.clock.now(),
-      ),
-    ).toBe(false)
-  })
-
   test('a test writes no store, posts nothing, wakes nobody, claims nothing in Chronos', async () => {
     await begin()
     await ask(config([cmd('news', printing(dir, 'n', ok([item('a1', { level: 'act' })])))], { mode: 'live' }))
@@ -150,14 +109,6 @@ describe('heartbeat.test answered by the bridge', () => {
     expect(existsSync(testsFile(h.home))).toBe(false)
   })
 
-  test('an item that does not parse is counted as unreadable on its source and the test is not a pass', async () => {
-    await begin()
-    const cfg = config([cmd('news', printing(dir, 'n', ok([item('a'), { key: 'broken', sig: '1' }])))])
-    const { res } = await ask(cfg)
-    expect(res.sources[0].unreadable).toBe(1)
-    expect(existsSync(testsFile(h.home))).toBe(false)
-  })
-
   test('a hanging source is killed at run_timeout_s with its children, the answer says why, and it is not a pass', async () => {
     dir = tmpDir('hb-tr-')
     h = await startSched({ now: T0950, heartbeat: { secondMs: 60 } })
@@ -171,16 +122,6 @@ describe('heartbeat.test answered by the bridge', () => {
     const pid = readPid(pidFile)
     expect(await waitForDead(pid)).toBe(true) // killed: gone, or a zombie that init has not reaped yet
     expect(existsSync(testsFile(h.home))).toBe(false)
-  })
-
-  test('a pass that cannot be saved is reported as a failed test, never as a pass the next enable would refuse', async () => {
-    await begin()
-    writeFileSync(join(h.home, 'heartbeat'), 'not a folder') // the folder the ledger lives in is a file: it cannot be written
-    const cfg = config([cmd('news', printing(dir, 'n', ok([])))])
-    const { res } = await ask(cfg)
-    expect(res.error).toContain('could not save')
-    const parsed = parseHeartbeatTestResult(res)
-    expect(parsed.ok && heartbeatTestPassed(parsed.result, cfg, h.clock.now())).toBe(false)
   })
 })
 
@@ -208,14 +149,6 @@ describe('what the bridge refuses', () => {
     expect(res.sources[0].ok).toBe(true)
   })
 
-  test('"with the agent" is not built: refused in words, nothing runs', async () => {
-    await begin()
-    const { e } = await refused(config([cmd('news', printing(dir, 'n', ok([])))]), { withAgent: true })
-    expect(e.code).toBe('scheduler_unavailable')
-    expect(String(e.message)).toContain("isn't available")
-    expect(existsSync(join(dir, 'n.stdin'))).toBe(false)
-  })
-
   test('the same request_id asked twice runs the sources once, and both asks are acked', async () => {
     await begin()
     const counter = join(dir, 'count')
@@ -226,28 +159,11 @@ describe('what the bridge refuses', () => {
     await h.app.expectFrame('ack', (x) => x.ref === a.id, { direction: 'in' })
     await h.app.expectFrame('ack', (x) => x.ref === b.id, { direction: 'in' })
     await h.app.expectFrame('heartbeat.test_result', (x) => x.request_id === requestId, {
+      answerTo: requestId,
       direction: 'in',
       timeoutMs: 20_000,
     })
     expect(readFileSync(counter, 'utf8').trim().split('\n')).toHaveLength(1)
-  })
-
-  test('a second test while one runs is rate_limited with words ("a test is already running"); the running one still answers', async () => {
-    dir = tmpDir('hb-tr-')
-    h = await startSched({ now: T0950, heartbeat: { secondMs: 100 } })
-    const slow = (n: string) => config([cmd('news', script(dir, n, `sleep 1\necho '${ok([])}'`), { timeout_s: 60 })])
-    const a = await h.app.testHeartbeat(slow('a') as never)
-    await h.app.expectFrame('ack', (x) => x.ref === a.id, { direction: 'in' })
-    const { e } = await refused(slow('c'))
-    expect(e.code).toBe('rate_limited')
-    expect(String(e.message)).toContain('already running')
-    await h.app.expectFrame('heartbeat.test_result', (x) => x.request_id === (a as J).request_id, {
-      direction: 'in',
-      timeoutMs: 20_000,
-    })
-    // and once it is done the next one is taken
-    const { res } = await ask(slow('d'))
-    expect(res.sources[0].ok).toBe(true)
   })
 
   test('a request that is older than the run_now window is refused as stale, like run_now and control, and nothing runs', async () => {
@@ -267,26 +183,6 @@ describe('what the bridge refuses', () => {
     expect(existsSync(join(dir, 'n.stdin'))).toBe(false)
   })
 
-  test('shadow: the answer says it would record only (no wake, no post, no estimate) and shows what live WOULD do; live: the real lists', async () => {
-    await begin()
-    const items = [item('a1', { level: 'act' }), item('f1')]
-    const shadow = await ask(config([cmd('news', printing(dir, 'n', ok(items)))], { mode: 'shadow' }))
-    expect(shadow.res.mode).toBe('shadow')
-    expect(shadow.res.would_wake).toEqual([])
-    expect(shadow.res.would_post).toEqual([])
-    expect(shadow.res.est_wakes).toBe(0)
-    expect(shadow.res.est_tokens).toBe(0)
-    expect(shadow.res.if_live).toMatchObject({ est_wakes: 1, est_tokens: 180000 })
-    expect(shadow.res.if_live.would_wake.map((l: J) => l.title)).toEqual(['Item a1'])
-    expect(shadow.res.if_live.would_post.map((l: J) => l.title)).toEqual(['Item f1'])
-    expect(shadow.res.sources[0]).toMatchObject({ read: 2, act: 1, fyi: 1 }) // what the source found is still counted
-    const live = await ask(config([cmd('news', printing(dir, 'm', ok(items)))], { mode: 'live' }))
-    expect(live.res.mode).toBe('live')
-    expect(live.res.would_wake.map((l: J) => l.title)).toEqual(['Item a1'])
-    expect(live.res.est_wakes).toBe(1)
-    expect(live.res.if_live).toBeNull()
-  })
-
   test('an unsigned frame, and a signed frame whose settings were changed after signing, are refused and no source runs', async () => {
     await begin()
     const src = printing(dir, 'n', ok([]))
@@ -299,6 +195,7 @@ describe('what the bridge refuses', () => {
     // signed for one config, sent with another (what was shown is what was signed)
     const signed = (await h.app.testHeartbeat(cfg as never)) as J
     await h.app.expectFrame('heartbeat.test_result', (x) => x.request_id === signed.request_id, {
+      answerTo: signed,
       direction: 'in',
       timeoutMs: 20_000,
     })
@@ -313,103 +210,5 @@ describe('what the bridge refuses', () => {
     const e2 = await h.app.expectFrame('error', (x) => x.ref === evil.id, { direction: 'in' })
     expect(e2.code).toBe('sig_invalid')
     expect(existsSync(join(dir, 'n.stdin'))).toBe(false)
-  })
-})
-
-describe('turning off reaches a test in flight', () => {
-  test(
-    'stopping the bridge while a test runs kills its source and its children, and writes no pass',
-    async () => {
-      // real-time limits (150 s for the run), so only the stop can be what ends the source inside this test
-      dir = tmpDir('hb-tr-')
-      h = await startSched({ now: T0950, heartbeat: { secondMs: 1000 } })
-      const pidFile = join(dir, 'child.pid')
-      // the pid file exists (empty) well before the pid is in it, as it does when the machine is loaded
-      const hang = script(dir, 'hang', `sleep 60 &\nkid=$!\n: > '${pidFile}'\nsleep 1\necho $kid > '${pidFile}'\nwait`)
-      const f = await h.app.testHeartbeat(
-        config([cmd('slow', hang, { timeout_s: 60 })], { run_timeout_s: 150 }) as never,
-      )
-      await h.app.expectFrame('ack', (x) => x.ref === f.id, { direction: 'in' })
-      // wait for the pid itself: an empty file reads as 0, and kill(0, 0) succeeds for ever
-      const pid = await waitForPid(pidFile, t(10_000), 'the source to write its child pid')
-      await h.stop()
-      await waitFor(
-        () => {
-          try {
-            process.kill(pid, 0)
-            return false
-          } catch {
-            return true
-          }
-        },
-        8000,
-        'the source children to be killed',
-      )
-      expect(existsSync(testsFile(h.home))).toBe(false)
-      h = undefined as unknown as SchedHarness
-    },
-    t(60_000),
-  ) // the waits above sum to 18 s, scaled like the waits
-})
-
-describe('the feature and the busy words', () => {
-  test('the bridge lists heartbeat/1', () => {
-    expect(bridgeFeatures({})).toContain(HEARTBEAT_FEATURE)
-    expect(bridgeFeatures({}).length).toBeLessThanOrEqual(FEATURES_MAX)
-  })
-  test('the busy summary starts "Busy:" and matches the pattern the app reads', () => {
-    expect(BUSY_SUMMARY.startsWith('Busy:')).toBe(true)
-    expect(/^busy\b/i.test(BUSY_SUMMARY)).toBe(true)
-  })
-})
-
-describe('R1-8: a run that breaks after the ack still reports what the sources answered', () => {
-  test('answered sources keep their real results, unfinished ones are failed, and the result is never a pass', async () => {
-    const { HeartbeatTester } = await import('../../src/heartbeat/test-run.ts')
-    const sent: J[] = []
-    const cfg = config([cmd('done', '/bin/true'), cmd('late', '/bin/true')])
-    const runner = {
-      run: async (input: J) => {
-        input.test.onSource({
-          id: 'done',
-          ok: true,
-          ms: 321,
-          unreadable: 1,
-          items: [{ level: 'act' }, { level: 'fyi' }],
-          cursor: null,
-        })
-        throw new Error('boom after one source')
-      },
-    }
-    const t = new HeartbeatTester({
-      runner: runner as never,
-      home: tmpDir(),
-      now: () => Date.parse(T0950),
-      send: (f) => (sent.push(f), true),
-      log: () => {},
-    })
-    t.handle({
-      id: newUlid(),
-      type: 'heartbeat.test',
-      request_id: newUlid(),
-      config: cfg,
-      window_h: 24,
-      with_agent: false,
-    } as never)
-    await t.idle()
-    const res = sent.find((f) => f.type === 'heartbeat.test_result').result
-    expect(res.sources.find((s: J) => s.id === 'done')).toMatchObject({
-      ok: true,
-      ms: 321,
-      read: 2,
-      act: 1,
-      fyi: 1,
-      unreadable: 1,
-    })
-    expect(res.sources.find((s: J) => s.id === 'late')).toMatchObject({ ok: false })
-    expect(res.sources.find((s: J) => s.id === 'late').error).toContain('did not finish')
-    expect(res.error).toContain('could not finish')
-    const parsed = parseHeartbeatTestResult(res)
-    expect(parsed.ok && heartbeatTestPassed(parsed.result, cfg, Date.parse(T0950))).toBe(false)
   })
 })

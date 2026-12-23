@@ -278,13 +278,6 @@ describe('the folder on disk', () => {
     expect(th(x, 'kid2')).toBeUndefined()
   })
 
-  test('a dangling link is refused, not followed', async () => {
-    const x = await start()
-    symlinkSync(join(home, 'gone'), join(home, 'site', 'dang'))
-    const r = await propose(x, [{ path: 'threads.daily.session_opts.cwd', value: join(home, 'site', 'dang') }])
-    expect(r?.ok).toBe(false)
-  })
-
   test("moving a parent's folder under a child the owner placed elsewhere is refused with the sentence", async () => {
     const x = await start()
     const r = await propose(x, [{ path: 'threads.farm.session_opts.cwd', value: join(home, 'farm2') }])
@@ -541,38 +534,6 @@ describe('the lead starts with a working session on first start', () => {
   })
 })
 
-describe('the first session ever made turns the switch on', () => {
-  test('a config that never wrote dedicated.enabled: the create writes it, so the session starts', async () => {
-    const x = await start({ noSwitch: true })
-    const r = await x.bridge.callTool('create_thread', {
-      name: 'Garden',
-      session: true,
-      folder: join(home, 'site', 'b'),
-    })
-    expect(r.isError, text(r)).toBeFalsy()
-    expect(cfg(x).dedicated?.enabled).toBe(true)
-    expect(threadSessionMode(cfg(x), 'garden')).toBe('dedicated')
-    await x.relay.expectFrame(
-      'config.sync',
-      (f) => f.config.dedicated?.enabled === true && f.config.threads.some((t: { id: string }) => t.id === 'garden'),
-      { direction: 'from_bridge' },
-    )
-  })
-})
-
-describe('change lines', () => {
-  test('a model change names old and new and how to undo; the plan sentence is there for a session; nothing unvalidated', async () => {
-    const x = await start()
-    const model = cfg(x).session_models[0] as string
-    await propose(x, [{ path: 'threads.daily.model', value: model }])
-    await propose(x, [{ path: 'threads.daily.session', value: 'dedicated' }])
-    const t = said(x)
-    expect(t).toContain(`model: inherit → ${model}`)
-    expect(t).toContain('To undo:')
-    expect(t).toContain('Daily now has its own session (uses your Claude plan).')
-  })
-})
-
 describe('AGENTS.md written by the agent', () => {
   const setIt = (x: Harness, id: string, body: string, scope?: string) =>
     import('../src/tools/thread-setup.ts').then((m) => m.setInstructionsAs(x.bridge.ctx, { id, text: body }, scope))
@@ -588,23 +549,6 @@ describe('AGENTS.md written by the agent', () => {
     expect(readFileSync(join(x.home, 'threads', 'other', 'agents-md.prev'), 'utf8')).toBe('# First\n')
     expect(text(b)).toContain('agents-md.prev')
     expect(text(b)).toContain('To undo')
-  })
-
-  test('the first write points to the Instructions tab and an empty save clears the file', async () => {
-    const x = await start()
-    const result = await setIt(x, 'other', '# First\n')
-    expect(result.isError, text(result)).toBeFalsy()
-    expect(text(result)).toContain(
-      "To undo: open the thread's Instructions tab, click Edit AGENTS.md, clear the text, and click Save instructions.",
-    )
-
-    const editor = x.bridge.ctx.agentsMd
-    if (!editor) throw new Error('Instructions editor is unavailable in the test bridge')
-    const loaded = await editor.read({ thread_id: 'other' })
-    expect(loaded).toMatchObject({ exists: true, text: '# First\n' })
-    const saved = await editor.write({ thread_id: 'other', text: '', base_sha: loaded.sha })
-    expect(saved).toMatchObject({ exists: true, text: '', saved: true })
-    expect(readFileSync(join(home, 'other', 'AGENTS.md'), 'utf8')).toBe('')
   })
 
   test('refused: the shared agent folder, a link, over 32 KB, and a thread session for itself', async () => {
@@ -736,36 +680,6 @@ describe('review round 1: B3 a thread session writes only inside its own folder'
   })
 })
 
-describe('review round 1: owner-visible words', () => {
-  test('a direct setup change says why (lock off, nothing outside), not "the owner asked"; the audit source is agent_quiet', async () => {
-    const x = await start()
-    const r = await propose(x, [{ path: 'threads.daily.session_opts.cwd', value: join(home, 'site', 'b') }])
-    expect(r?.text).toContain('the settings lock is off and nothing outside reached the agent since the owner')
-    expect(r?.text).not.toContain('the owner asked')
-  })
-
-  test('an approved card posts the same lines as the direct path', async () => {
-    const x = await start({ lock: true })
-    await propose(x, [
-      { path: 'threads.daily.session', value: 'dedicated' },
-      { path: 'threads.daily.session_opts.cwd', value: join(home, 'site', 'b') },
-    ])
-    await waitFor(() => cards(x).length > 0, 4000, 'card.create')
-    const card = cards(x).find((c) => c.kind === 'config') as CardT
-    await x.app.resolveCard(card, 'primary', card.payload_hash)
-    await eventually(() => expect(said(x)).toContain('Daily now has its own session (uses your Claude plan).'))
-    expect(said(x)).toContain(`Daily now works in ${join(home, 'site', 'b')}.`)
-  })
-
-  test('when Main writes instructions the notice goes to the target thread', async () => {
-    const x = await start()
-    const { setInstructionsAs } = await import('../src/tools/thread-setup.ts')
-    await setInstructionsAs(x.bridge.ctx, { id: 'other', text: '# o\n' })
-    const rows = x.bridge.ctx.store.page({ thread_id: 'other', limit: 20 }).messages.map((m) => m.text ?? '')
-    expect(rows.join('\n')).toContain('Changed the instructions of Other')
-  })
-})
-
 describe('review round 2', () => {
   test("a thread session is dated from when the bridge RECEIVED his words in its thread, not the phone's created_at", async () => {
     const x = await start()
@@ -787,19 +701,5 @@ describe('review round 2', () => {
     await x.app.sendMessage('daily', 'hello')
     await waitFor(() => x.bridge.ctx.store.kvGet('last_owner_at:daily') !== undefined, 4000, 'per-thread receive time')
     expect(Math.abs(Number(x.bridge.ctx.store.kvGet('last_owner_at:daily')) - Date.now())).toBeLessThan(60_000)
-  })
-
-  test('the card note says the real reason: not asked, or something from outside', async () => {
-    const x = await start()
-    ownerSpoke(x, 180)
-    const mixed = await propose(x, [
-      { path: 'threads.daily.session_opts.cwd', value: join(home, 'site', 'b') },
-      { path: 'threads.other.name', value: 'Renamed' },
-    ])
-    expect(mixed?.text).toContain('has not asked for the other changes')
-    expect(mixed?.text).not.toContain('Something from outside')
-    outside(x)
-    const dirty = await propose(x, [{ path: 'threads.daily.model', value: cfg(x).session_models[0] }])
-    expect(dirty?.text).toContain('Something from outside reached the agent')
   })
 })

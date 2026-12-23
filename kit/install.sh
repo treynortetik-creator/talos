@@ -311,7 +311,7 @@ sched_fail() {   # CODE RC OUTPUT
   if [ "$SOFT" = 1 ]; then
     chronos_not_added "$1" "$3" "$AGENT_DIR" "$ROOT_INSTALL"
     # "not added" means nothing of it runs: what Chronos's installer loaded is unloaded again (its data stays; a rerun loads it)
-    if [ "$CHRONOS_RAN" = 1 ] && [ "$TICK_BEFORE" != 1 ] && [ -x "$CHRONOS_DIR/uninstall.sh" ]; then "$CHRONOS_DIR/uninstall.sh" >/dev/null 2>&1 || true; fi
+    if [ "$CHRONOS_RAN" = 1 ] && [ "$TICK_BEFORE" != 1 ] && [ -x "$CHRONOS_DIR/uninstall.sh" ]; then "$CHRONOS_DIR/uninstall.sh" >/dev/null 2>&1 || true; rm -f "$HOME/.chronos/timer-removed"; fi   # (not the owner's doing: no note that they took it out)
     return 0
   fi
   chronos_marker_write "$1"
@@ -434,7 +434,44 @@ if [ "$DRY" != 1 ]; then
 fi
 
 # ---------------------------------------------------------------- 3. Chronos
-CHRONOS_DIR=""; CHRONOS_RUNTIME=""; CHRONOS_RAN=0; CHRONOS_FOREIGN=0; SCHED_FAILED=0; SCHED_SKIP=0; CLAIM_NEW=0; TICK_BEFORE=0
+# Does Chronos start its jobs in this agent folder? Says so, and with --set-chronos-workspace changes it.
+chronos_workspace_check() {
+  # Chronos cd's into its OWN workspace before it starts `claude -p`, so a job's CLAUDE.md, hooks and the
+  # pre-tool guard load from THAT folder, not from the agent folder. The job prompt tells the agent to cd
+  # to its folder, but that happens after the session has already started. If the two differ, say so loudly.
+  CUR_WS="$("$PY" - "$CFG" <<'PYEOF'
+import json, os, sys
+try:
+    c = json.load(open(sys.argv[1]))
+    print(os.path.realpath(os.path.expanduser(str(c.get("workspace") or ""))) if c.get("workspace") else "")
+except Exception:
+    print("")
+PYEOF
+)"
+  REAL_AGENT="$(cd "$AGENT_DIR" 2>/dev/null && pwd -P || echo "$AGENT_DIR")"
+  if [ -n "$CUR_WS" ] && [ "$CUR_WS" != "$REAL_AGENT" ]; then
+    if [ "$SET_WS" = 1 ] && [ "$DRY" != 1 ]; then
+      CFGP="$CFG" WSP="$AGENT_DIR" "$PY" - <<'PYEOF'
+import json, os
+p = os.environ["CFGP"]; c = json.load(open(p)); c["workspace"] = os.environ["WSP"]
+mode = os.stat(p).st_mode & 0o777
+tmp = p + ".tmp.%d" % os.getpid()
+json.dump(c, open(tmp, "w"), indent=2); open(tmp, "a").write("\n")
+os.chmod(tmp, mode); os.replace(tmp, p)
+PYEOF
+      say "   set Chronos's workspace to $AGENT_DIR (was $CUR_WS)"
+    else
+      say "   WARNING: Chronos's workspace is $CUR_WS, not this agent folder."
+      say "   Scheduled runs start there, so this agent's CLAUDE.md, hooks and pre-tool guard do NOT load for them."
+      say "   Fix: re-run with --set-chronos-workspace (changes Chronos's config), or edit \"workspace\" in $CFG."
+      say "   If you run more than one agent, jobs for the others need a per-job workspace (a newer Chronos)."
+    fi
+  else
+    say "   Chronos's workspace already matches this agent folder."
+  fi
+}
+
+CHRONOS_DIR=""; CHRONOS_RUNTIME=""; CHRONOS_RAN=0; CHRONOS_FOREIGN=0; SCHED_FAILED=0; SCHED_SKIP=0; CLAIM_NEW=0; TICK_BEFORE=0; TIMER_BACK=0; TIMER_ONLY=0; TIMER_NOTE_NEW=0; JOBS_BEFORE=""
 # the clone an older kit made (it ran Chronos from there): left alone, as it may hold changes of the owner's
 OLD_VENDOR="${TALOS_VENDOR_DIR:-$HOME/.local/share/talos}/chronos"
 CFG="${CHRONOS_CONFIG:-$HOME/.config/chronos/config.json}"
@@ -531,6 +568,16 @@ if [ "$DO_CHRONOS" = 1 ]; then   # (still on: the bundled Chronos was found)
     fi
     [ "$OLDCLONE_KEPT" != 1 ] || { DO_CHRONOS=0; DO_JOBS=0; }
   fi
+  # A Mac restored from a copy: the config and the record are back, the launchd timer is not. Its installer runs again (--no-load or not); a
+  # timer the owner took out, or one of the owner's own, is left as it is (install-chronos-scope.sh). On an agent that is already here, with
+  # its jobs, ONLY the timer goes back: a job the owner deleted or a session hook left out must not return with it.
+  if [ "$CHRONOS_FOREIGN" != 1 ] && [ "$REINSTALL" != 1 ] && [ -f "$CFG" ] && [ -n "$PREV_CHRONOS" ] && [ "$PREV_CHRONOS" = "$CHRONOS_DIR" ] \
+    && ! chronos_marker_present && type chronos_timer_restore_due >/dev/null 2>&1; then
+    if chronos_timer_restore_due; then
+      TIMER_BACK=1; JOBS_BEFORE="$(chronos_jobs_snapshot)"
+      if [ "$ADD_ONLY" = 1 ]; then case "$JOBS_BEFORE" in "[]"|"?") ;; *) TIMER_ONLY=1 ;; esac; fi   # (no jobs, or a list that cannot be read: the jobs step runs)
+    elif chronos_timer_missing; then say "   $(chronos_timer_kept_out_words "$(chronos_timer_kept_out || true)")"; fi
+  fi
   if [ "$OLDCLONE_KEPT" = 1 ]; then :
   elif [ "$CHRONOS_FOREIGN" = 1 ]; then
     if [ -z "$PREV_CHRONOS" ]; then _whose="was set up by hand"; else _whose="runs from $PREV_CHRONOS"; fi
@@ -540,50 +587,24 @@ if [ "$DO_CHRONOS" = 1 ]; then   # (still on: the bundled Chronos was found)
     fi
     say "   Chronos: this computer's Chronos $_whose, so Talos left it alone (no jobs registered, none turned on, no session hook, no move)."
     say "   To let Talos take it over (its config and jobs are kept): --reinstall-chronos; to use a Chronos of your own on purpose: --chronos-path DIR"
+    if type chronos_timer_missing >/dev/null 2>&1 && chronos_timer_missing; then say "   Its background timer is not on this Mac. If you set this Mac up from a copy of your folders, its scheduled jobs do not run by themselves until --reinstall-chronos puts the timer back."; fi
     DO_CHRONOS=0; DO_JOBS=0
-  elif [ -f "$CFG" ] && [ "$REINSTALL" != 1 ] && { [ -z "$PREV_CHRONOS" ] || [ "$PREV_CHRONOS" = "$CHRONOS_DIR" ]; } && ! chronos_marker_present \
+  elif [ -f "$CFG" ] && [ "$REINSTALL" != 1 ] && [ "$TIMER_BACK" != 1 ] && { [ -z "$PREV_CHRONOS" ] || [ "$PREV_CHRONOS" = "$CHRONOS_DIR" ]; } && ! chronos_marker_present \
     && ! { [ "$PREV_CHRONOS" = "$CHRONOS_DIR" ] && [ "$NOLOAD" != 1 ] && type chronos_timer_needs_enable >/dev/null 2>&1 && chronos_timer_needs_enable; }; then
     say "   Chronos is already configured ($CFG): not running its installer again."
     say "   NOTE: that means the Chronos launchd runs may be OLDER than this one. Talos reads the version of the one launchd"
     say "   actually runs; the restricted jobs need 0.2.2 and are skipped if it is older or unknown (--reinstall-chronos updates it)."
-    # Chronos cd's into its OWN workspace before it starts `claude -p`, so a job's CLAUDE.md, hooks and the
-    # pre-tool guard load from THAT folder, not from the agent folder. The job prompt tells the agent to cd
-    # to its folder, but that happens after the session has already started. If the two differ, say so loudly.
-    CUR_WS="$("$PY" - "$CFG" <<'PYEOF'
-import json, os, sys
-try:
-    c = json.load(open(sys.argv[1]))
-    print(os.path.realpath(os.path.expanduser(str(c.get("workspace") or ""))) if c.get("workspace") else "")
-except Exception:
-    print("")
-PYEOF
-)"
-    REAL_AGENT="$(cd "$AGENT_DIR" 2>/dev/null && pwd -P || echo "$AGENT_DIR")"
-    if [ -n "$CUR_WS" ] && [ "$CUR_WS" != "$REAL_AGENT" ]; then
-      if [ "$SET_WS" = 1 ] && [ "$DRY" != 1 ]; then
-        CFGP="$CFG" WSP="$AGENT_DIR" "$PY" - <<'PYEOF'
-import json, os
-p = os.environ["CFGP"]; c = json.load(open(p)); c["workspace"] = os.environ["WSP"]
-mode = os.stat(p).st_mode & 0o777
-tmp = p + ".tmp.%d" % os.getpid()
-json.dump(c, open(tmp, "w"), indent=2); open(tmp, "a").write("\n")
-os.chmod(tmp, mode); os.replace(tmp, p)
-PYEOF
-        say "   set Chronos's workspace to $AGENT_DIR (was $CUR_WS)"
-      else
-        say "   WARNING: Chronos's workspace is $CUR_WS, not this agent folder."
-        say "   Scheduled runs start there, so this agent's CLAUDE.md, hooks and pre-tool guard do NOT load for them."
-        say "   Fix: re-run with --set-chronos-workspace (changes Chronos's config), or edit \"workspace\" in $CFG."
-        say "   If you run more than one agent, jobs for the others need a per-job workspace (a newer Chronos)."
-      fi
-    else
-      say "   Chronos's workspace already matches this agent folder."
-    fi
+    chronos_workspace_check
   else
     CARGS=(--workspace "$AGENT_DIR")
     [ "$NOLOAD" = 1 ] && CARGS+=(--no-load)
     # Chronos 0.2.1+ has --quiet (one summary line). An older --chronos-path checkout does not: then show its output labelled.
     grep -q -- '--quiet' "$CHRONOS_DIR/install.sh" 2>/dev/null && CARGS+=(--quiet)
+    if [ "$TIMER_BACK" = 1 ]; then
+      if chronos_timer_missing; then say "   Chronos's background timer is not on this Mac (a Mac set up from a copy of your folders has none), so its installer runs again. Its config and jobs are kept."
+      else say "   An earlier run stopped before Chronos's background timer was in place, so its installer runs again. Its config and jobs are kept."; fi
+      say "   To take the timer out for good: bash $(printf '%q' "$CHRONOS_DIR/uninstall.sh")   (your config and jobs stay)"
+    fi
     if [ "$DRY" = 1 ]; then plan "$CHRONOS_DIR/install.sh ${CARGS[*]}"
     else
       if [ "$OLDCLONE_MOVE" != 1 ] && [ -n "$PREV_CHRONOS" ] && [ "$PREV_CHRONOS" != "$CHRONOS_DIR" ]; then
@@ -594,7 +615,8 @@ PYEOF
       # ownership first (a Chronos that is not Talos's was refused above): the marker, then the record, before Chronos touches anything
       # a Chronos that was already in place before this run (another agent's scheduler, a moved clone) is never unloaded by a later failure
       TICK_BEFORE=0; [ ! -f "${CHRONOS_LAUNCHAGENTS_DIR:-$HOME/Library/LaunchAgents}/io.github.chronos.tick.plist" ] || TICK_BEFORE=1
-      chronos_claim "$CHRONOS_DIR" "$PREV_CHRONOS"
+      # (only the timer: a note of its own instead of the claim, whose marker would have the next run register jobs too)
+      if [ "$TIMER_ONLY" = 1 ]; then chronos_timer_note; else chronos_claim "$CHRONOS_DIR" "$PREV_CHRONOS"; fi
       if COUT="$("$CHRONOS_DIR/install.sh" "${CARGS[@]}" 2>&1)"; then CRC=0; else CRC=$?; fi
       # settings that name a file in the old clone follow it onto the identical file in the copy that RUNS (the hold is still on)
       if [ "$OLDCLONE_MOVE" = 1 ] && [ "$CRC" = 0 ] && ! chronos_old_clone_settings_repoint "$CHRONOS_DIR" "$PY" "$CFG" "$CHRONOS_RUNTIME"; then
@@ -615,11 +637,15 @@ the tick (io.github.chronos.tick) is not listed as loaded by launchctl print"
         else
           echo "Chronos's installer failed (exit $CRC); see its output above." >&2
           # a takeover or a Chronos of your own that failed leaves the record as it was; any other run keeps its claim, to be finished
-          if [ "$EXPLICIT" = 1 ]; then chronos_unclaim "$PREV_CHRONOS"; else chronos_marker_write "$(chronos_reason_for_exit "$CRC")"; fi
+          if [ "$TIMER_ONLY" = 1 ]; then echo "The background timer is not in place yet. Fix what is said above, then run ./install.sh again." >&2
+          elif [ "$EXPLICIT" = 1 ]; then chronos_unclaim "$PREV_CHRONOS"; else chronos_marker_write "$(chronos_reason_for_exit "$CRC")"; fi
           exit "$CRC"
         fi
       else
         CHRONOS_RAN=1
+        # the tick is loaded: nothing of the timer is left to finish (a --no-load run loaded nothing, so it only takes away a note of its own)
+        if [ "$NOLOAD" != 1 ] || [ "$TIMER_NOTE_NEW" = 1 ]; then rm -f "$HOME/.chronos/timer-restoring" || true; fi
+        [ "$TIMER_BACK" != 1 ] || chronos_workspace_check
         [ "$OLDCLONE_MOVE" != 1 ] || OLDCLONE_SAY=1   # said after the session hook went in (below)
       fi
     fi
@@ -695,7 +721,9 @@ PYEOF
 fi
 
 # ---------------------------------------------------------------- 5. jobs and hook
-if [ "$DO_JOBS" = 1 ]; then
+if [ "$DO_JOBS" = 1 ] && [ "$TIMER_ONLY" = 1 ] && [ "$FULL_JOBS" != 1 ]; then
+  say "   Only the timer goes back: no jobs are registered or turned on in this step."
+elif [ "$DO_JOBS" = 1 ]; then
   step "Talos jobs"
   if [ "$DRY" = 1 ]; then plan "register the Talos jobs from jobs/ (see scripts/talos-jobs.py list after) in Chronos, and turn on the weekly wiki check and the weekly snapshot (plain commands, no Claude usage); the Claude jobs stay off"
   else
@@ -724,7 +752,7 @@ if [ "$DO_JOBS" = 1 ]; then
     done
   fi
 fi
-if [ "$DO_CHRONOS" = 1 ] && [ "$SESSION_HOOK" = 1 ] && [ "$SCHED_SKIP" != 1 ]; then
+if [ "$DO_CHRONOS" = 1 ] && [ "$SESSION_HOOK" = 1 ] && [ "$SCHED_SKIP" != 1 ] && [ "$TIMER_ONLY" != 1 ]; then
   step "Chronos session hook"
   if [ "$DRY" = 1 ]; then plan "register $CHRONOS_RUNTIME/hooks/chronos-session-start.py in $AGENT_DIR/.claude/settings.json"
   elif [ -f "$CHRONOS_RUNTIME/hooks/chronos-session-start.py" ]; then
@@ -875,7 +903,9 @@ if [ "$SCHED_FAILED" = 1 ] || { [ "$DO_CHRONOS" = 1 ] && chronos_marker_present;
   say "Chronos:      NOT added. Your agent is complete and works; the scheduler is not in place. Add it with: bash \"$ROOT_INSTALL\" --agent-dir \"$AGENT_DIR\"   (what stopped it: $(chronos_log_path))"
 elif [ "$DO_CHRONOS" = 1 ]; then
   say "Chronos:      $CHRONOS_DIR   (config: $CFG)"
-  if [ "$DO_JOBS" = 1 ]; then
+  if [ "$DO_JOBS" = 1 ] && [ "$TIMER_BACK" = 1 ]; then   # the owner's jobs were here before: say what is so for them, not what is so for a new list
+    say "Jobs:         $(chronos_jobs_words "$JOBS_BEFORE"). List them: python3 $AGENT_DIR/scripts/talos-jobs.py list"
+  elif [ "$DO_JOBS" = 1 ]; then
     _on="${JOBS_ON:-}"; [ "$MEMSEARCH" = 1 ] && [ "${_mrc:-1}" = 0 ] && _on="$_on talos-memory-index"
     say "Jobs:         the Claude jobs are off until setup is finished; on:${_on:- none} (plain commands, no Claude usage). List them: python3 $AGENT_DIR/scripts/talos-jobs.py list"
   fi

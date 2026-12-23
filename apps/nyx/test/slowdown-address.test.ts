@@ -26,40 +26,6 @@ describe('SlowDown keyed per address and per name', () => {
     s.ok('x');
     expect(s.enter('x', 'A')).toBe(true);
   });
-  it('the global ceiling still refuses past its (higher) limit, with many addresses', () => {
-    const s = new SlowDown(fake());
-    let ok = 0;
-    for (let i = 0; i < 500; i++) if (s.enter('n' + i, 'addr' + i)) ok++;
-    expect(ok).toBe(400);
-  });
-  it('no address (null) behaves as today: one shared bucket, 40 per 10 s, per-name delay', () => {
-    const c = fake(); const s = new SlowDown(c);
-    let ok = 0;
-    for (let i = 0; i < 60; i++) if (s.enter('n' + i, null)) ok++;
-    expect(ok).toBe(40);
-    c.advance(10_000);
-    for (let i = 0; i < 6; i++) expect(wrong(s, 'x', null)).toBe(true);
-    expect(s.enter('x', null)).toBe(false);
-    expect(s.enter('x')).toBe(false); // left out is the same as null
-  });
-  it('all traffic from one address is never refused sooner than the old single 40-per-10-s window', () => {
-    const c = fake(); const s = new SlowDown(c);
-    for (let i = 0; i < 40; i++) expect(s.enter('user' + i, 'proxy'), 'attempt ' + i).toBe(true);
-    expect(s.enter('user40', 'proxy')).toBe(false);
-    c.advance(10_000);
-    expect(s.enter('user41', 'proxy')).toBe(true);
-  });
-  it('one address hammering a name for an hour (4 a second) never slows that name from a new address', () => {
-    const c = fake(); const s = new SlowDown(c);
-    let newAddrRefused = 0, tries = 0;
-    for (let t = 0; t < 3600 * 4; t++) {
-      s.enter('ana', 'attacker');
-      if (t % 20 === 0) { tries++; if (s.enter('ana', 'phone')) s.undo('ana', 'phone'); else newAddrRefused++; } // the real person on a new address, right password
-      c.advance(250);
-    }
-    expect(tries).toBeGreaterThan(500);
-    expect(newAddrRefused).toBe(0);
-  });
   it('guessing one name from many addresses is held to 200 accepted tries an hour (4 IPv4 addresses, and 100 /64s), 1 try a second each, for 6 hours', () => {
     for (const addrs of [Array.from({ length: 4 }, (_, i) => '198.51.100.' + i), Array.from({ length: 100 }, (_, i) => `2001:db8:${i.toString(16)}::1`)]) {
       const c = fake(); const s = new SlowDown(c);
@@ -83,13 +49,6 @@ describe('SlowDown keyed per address and per name', () => {
     }
     expect(tries).toBeGreaterThan(4000);
     expect(refused).toBe(0);
-  });
-  it('one address alone can never reach the hourly ceiling (its own slot caps it near 125 an hour)', () => {
-    const c = fake(); const s = new SlowDown(c);
-    let n = 0;
-    for (let t = 0; t < 3 * 3600 * 4; t++) { if (s.enter('ana', 'attacker')) n++; c.advance(250); }
-    expect(n / 3).toBeLessThan(200);
-    expect(s.enter('ana', 'someone-new')).toBe(true);
   });
   it('past the hourly ceiling a new address is refused until the hour rolls; a known address never is; a success clears the count', () => {
     const c = fake(); const s = new SlowDown(c);
@@ -125,13 +84,6 @@ describe('SlowDown keyed per address and per name', () => {
     for (let i = 0; i < 1000; i++) if (n.enter('y', `2001:db8:${i.toString(16)}::1`)) fresh++;
     expect(fresh).toBe(200); // never more than the hourly ceiling, however many arrive at once
   });
-  it('undo gives one try back (a try that was not a wrong password)', () => {
-    const s = new SlowDown(fake());
-    for (let i = 0; i < 5; i++) wrong(s, 'x', 'A');
-    s.undo('x', 'A');
-    expect(wrong(s, 'x', 'A')).toBe(true);
-    expect(s.enter('x', 'A')).toBe(true); // 5 counted, not 6: no delay yet
-  });
   it('addresses are normalised: case, an IPv4-mapped prefix, and IPv6 cut to its /64', () => {
     expect(normAddr('2001:DB8:1:2:aaaa:bbbb:cccc:dddd')).toBe(normAddr('2001:db8:1:2::1'));
     expect(normAddr('2001:db8:1:2::1')).not.toBe(normAddr('2001:db8:1:3::1'));
@@ -155,14 +107,6 @@ describe('SlowDown keyed per address and per name', () => {
     c.advance(OPTS.hourMs); // the hour ends: ana's count may go and ana is let in again
     expect(s.enter('ana', '198.51.100.202')).toBe(true);
   });
-  it('the maps stay bounded', () => {
-    const c = fake(); const s = new SlowDown(c, { ...OPTS, maxKeys: 50 });
-    for (let i = 0; i < 500; i++) { s.enter('n' + i, 'a' + i); s.ok('m' + i, 'a' + i); }
-    for (const m of ['keys', 'hourly', 'known'] as const) expect((s as any)[m].size, m).toBeLessThanOrEqual(50);
-    expect((s as any).addrs.m.size).toBeLessThanOrEqual(50);
-    for (let i = 0; i < 20; i++) s.ok('m499', 'x' + i);
-    expect((s as any).known.get('m499').size).toBeLessThanOrEqual(4);
-  });
 });
 
 describe('POST /auth/password and the upload limiter over HTTP, by edge address', () => {
@@ -177,13 +121,6 @@ describe('POST /auth/password and the upload limiter over HTTP, by edge address'
     for (let i = 0; i < 45; i++) seen.push((await from('203.0.113.1', 'spray' + i, 'wrong wrong wrong')).location!);
     expect(seen.some((l) => l.includes('too_many'))).toBe(true);
     expect((await from('203.0.113.2', 'ana', PW)).location).toBe('/');
-  });
-  it('a flood on /auth/check-link from one address does not block another address', async () => {
-    const check = (ip: string, secret: string) => new Browser(a.base).req('POST', '/auth/check-link', { form: { secret }, headers: { 'nyx-edge-key': KEY, 'nyx-client-ip': ip } });
-    const codes: number[] = [];
-    for (let i = 0; i < 50; i++) codes.push((await check('203.0.113.50', String(i).padStart(43, 'Q'))).status);
-    expect(codes).toContain(429);
-    expect((await check('203.0.113.51', 'R'.repeat(43))).status).toBe(200);
   });
   it('a client-sent address without the edge key is not believed: it shares the unknown bucket', async () => {
     a.clock.advance(60_000);

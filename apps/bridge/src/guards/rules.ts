@@ -11,6 +11,7 @@ import { realFileSync, walkLinks } from '../real-file.ts'
 import { appOnly, kitVendorDir, terminalOnly, terminalOnlyNames } from '../talos.ts'
 import { installerRefused } from './installer-words.ts'
 import { KEY_DIRS, KEY_FILES, MCP_ADDED_FILE } from './key-files.ts'
+import { keysReadDecision } from './keys-guard.ts'
 import { spellings } from './path-spellings.ts'
 import { appHomeDirs, pipIntoApp } from './pip-guard.ts'
 import { hasAbsoluteSearchFiles, isSearchCommand, refusedSearchOption, searchPathWords } from './search-words.ts'
@@ -266,6 +267,7 @@ const DIALOG_FILE_NAMES: string[] = [
   WORKER_FILES.wakeState,
   WORKER_FILES.wakeWritten,
   WORKER_FILES.tabsWanted,
+  WORKER_FILES.hookCard,
 ]
 /** The needs-you file `abs` (lower-cased, resolved) names inside a worker's folder, or undefined. */
 function dialogFileAt(abs: string, home: string): string | undefined {
@@ -278,6 +280,7 @@ const RUNTIME_READ_ONLY = ['workers.json', 'sdk-workers.json', 'threads'] as con
 /** Files inside the Talos home that a command may read but not write. */
 export const HOME_READ_ONLY = [
   'devices.json',
+  'keys', // saved keys (#2464): a command may read one with cat, never write one; the private card is the only writer
   // the bridge's own environment file: it runs TALOS_APP_TTS_CMD, CHRONOS_BIN, FFMPEG and PATH from it, so a write is code run as the bridge
   'bridge.env',
   // the MCP apps' catalog (apps/paths.ts): which app servers the bridge starts
@@ -322,6 +325,7 @@ export const HOME_READ_ONLY = [
  */
 export const HOME_WRITE_DENIED = [
   'bridge.env',
+  'keys', // the private card's key files (secrets/files.ts): only the bridge writes them; reading one in a shell stays open
   'mod.key',
   'apps/catalog.json',
   'auto-update',
@@ -918,7 +922,7 @@ function bashDecision(cmd: string, cfg: GuardConfig, cwd?: string): GuardDeny | 
   }
   if (unpacksInHome && DIR_WRITERS.test(quiet(cmd)))
     return { deny: 'Talos guard: this unpacks, deletes or checks out files inside the Talos home.' }
-  const READ_ONLY_STRICT = HOME_READ_ONLY.filter((n) => !SUPERVISOR_READ_ONLY.includes(n))
+  const READ_ONLY_STRICT = HOME_READ_ONLY.filter((n) => n !== 'keys' && !SUPERVISOR_READ_ONLY.includes(n))
   if (writes && mentions(names(cfg.home, READ_ONLY_STRICT)))
     return {
       deny: 'Talos guard: devices.json and config.json decide who is trusted, last-good and config-history hold the saved setups a restore puts back, screen/ holds the apps the owner let agents control, and supervisor.json and launch/ are how Main is started; the app writes them, not a command.',
@@ -986,7 +990,8 @@ export function guardDecision(call: GuardCall, cfg: GuardConfig): GuardDeny | un
         }
       : undefined
   }
-  // The hook handles Bash and write tools. Read, Grep and Glob use the Read permission rules returned by denyRules.
+  // Read and Grep are refused for the key files only (keys-guard.ts); the rest of what they read uses the Read permission rules from denyRules.
+  if (call.tool_name === 'Read' || call.tool_name === 'Grep') return keysReadDecision(call, cfg, real)
   if (call.tool_name !== 'Bash') return undefined
   const cmd = typeof input.command === 'string' ? input.command : undefined
   if (cmd === undefined) return { deny: 'Talos guard: cannot read this command, so it is blocked.' }

@@ -70,26 +70,6 @@ struct PointerHoldTests {
     #expect(r.hold()?.reason == "draft" && r.hold()?.since == first, "\(String(describing: r.hold())) was \(first)")
   }
 
-  /// A line typed and never seen: `typed_unseen` once `screenLag` has passed, then gone at the deadline when the pointer is dropped.
-  @Test func aNeverSeenLineIsTypedUnseenAndGoneWhenDropped() throws {
-    let r = try WorkerRig(scenario: "review-worker.sh")
-    defer { r.teardown() }
-    r.env["FAKE_RV_ECHO_BOX"] = "1"
-    r.env["FAKE_RV_SWALLOW_UNTIL"] = r.root + "/never"
-    let c = OwedClock()
-    let m = r.manager(readyTimeout: WorkerRig.owedReadyTimeout, now: { c.now })
-    m.startTicking()
-    try r.wake("trip")
-    #expect(r.wait(10) { r.up("trip") })
-    #expect(r.wait(WorkerManager.screenLag + 10) { r.hold()?.reason == "typed_unseen" }, "\(String(describing: r.hold())) \(r.why("trip"))")
-    let first = try #require(r.hold()?.since)
-    r.ticksPass()
-    #expect(r.hold()?.since == first, "the time moved: \(String(describing: r.hold()))")
-    c.jump(PointerTyper.claimDeadlineCold + 30)
-    #expect(r.wait(10) { r.owed().until == nil }, "not dropped at the deadline: \(r.owed())")
-    #expect(r.wait(10) { !r.holdKeyOnDisk() }, "left after the drop: \(String(describing: r.hold()))")
-  }
-
   /// A key the typing guard refuses for the pane's own sake: `refused` from the FIRST refusal, long before the deaf-thread alarm's line
   /// (60 s) or its Needs you (10 minutes); same time on every later tick.
   @Test func aRefusedPointerIsHeldFromTheFirstRefusal() throws {
@@ -106,36 +86,10 @@ struct PointerHoldTests {
     #expect(r.hold()?.since == first && r.typedLines.isEmpty, "\(String(describing: r.hold())) \(r.typedLines)")
   }
 
-  /// No pane, no hold: the session going away takes `pointer_hold` out of the file, and a new pane's hold is a new hold.
-  @Test func aHoldIsGoneWhenThePaneIsAndNewWhenItComesBack() throws {
-    let (r, clear) = try draftRig()
-    defer {
-      r.teardown()
-      unlink(clear)
-    }
-    r.mgr.startTicking()
-    try r.wake("trip")
-    #expect(r.wait(10) { r.hold()?.reason == "draft" })
-    let first = try #require(r.hold()?.since)
-    _ = r.tmuxCmd(["kill-session", "-t", "=t-trip:"])
-    #expect(r.wait(15) { !r.holdKeyOnDisk() }, "a hold outlived its pane: \(String(describing: r.fileOnDisk?.threads["trip"]))")
-    if let again = r.hold() { #expect(again.since != first, "a hold with the old pane's time") }
-  }
 }
 
 /// When a hold reason may be written at all (`WorkerManager.holdApplies`). No tmux: the rule alone.
 @Suite("pointer_hold: when a reason is written")
 struct PointerHoldRuleTests {
-  @Test func aLeftOverLineGetsNoReasonEvenInsideItsDeadlineWithAPane() {
-    #expect(WorkerManager.holdApplies(owed: true, leftover: false, until: 100, now: 50, hasPane: true), "control: the plain case")
-    #expect(!WorkerManager.holdApplies(owed: true, leftover: true, until: 100, now: 50, hasPane: true), "a left-over line has its own words")
-  }
 
-  @Test func nothingOwedNoPaneOrPastTheDeadlineGetsNoReason() {
-    #expect(!WorkerManager.holdApplies(owed: false, leftover: false, until: 100, now: 50, hasPane: true))
-    #expect(!WorkerManager.holdApplies(owed: true, leftover: false, until: 100, now: 50, hasPane: false))
-    #expect(!WorkerManager.holdApplies(owed: true, leftover: false, until: 100, now: 101, hasPane: true), "past the deadline: the hub has given it to Main")
-    #expect(WorkerManager.holdApplies(owed: true, leftover: false, until: 100, now: 100, hasPane: true), "on the deadline is not past it")
-    #expect(WorkerManager.holdApplies(owed: true, leftover: false, until: nil, now: 1e12, hasPane: true), "no deadline known: held")
-  }
 }

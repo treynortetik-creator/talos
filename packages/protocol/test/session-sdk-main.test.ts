@@ -93,16 +93,3 @@ describe('checkSdkMainTurnControl: an idle Stop with live background tasks', () 
     })
   })
 })
-
-describe('checkSdkMainTurnControl with agent_stop', () => {
-  it('passes the shape whether or not a turn runs, and still refuses what it refused before', () => {
-    expect(checkSdkMainTurnControl(stop(), NOW, false, undefined)).toEqual({ ok: true })
-    expect(checkSdkMainTurnControl(stop(), NOW, true, 'e1')).toEqual({ ok: true })
-    expect(checkSdkMainTurnControl({ action: 'command', ts: AT }, NOW, false, undefined)).toMatchObject({
-      code: 'capability_missing',
-    })
-    expect(checkSdkMainTurnControl({ action: 'stop', ts: AT, turn_id: 'old' }, NOW, true, 'e1')).toMatchObject({
-      code: 'turn_mismatch',
-    })
-  })
-})

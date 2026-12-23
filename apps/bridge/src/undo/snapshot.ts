@@ -692,6 +692,18 @@ export async function discardPartialCopy(part: string): Promise<void> {
   }
 }
 
+/**
+ * Clears a finished copy (validated by the caller). It goes off its name first, in one step: a removal cut off half way (a
+ * restart, a crash) must never leave a point's name on half a copy, because a restore takes every file the copy lacks for a new
+ * one. From then on it has a half-made copy's name, which is never a point, so what cannot be removed now is left to the
+ * start-up sweep (points.ts sweepFreshCopies). Throws only when the rename fails: the copy is then whole and still in its place.
+ */
+export async function discardCopy(copy: string): Promise<void> {
+  const going = `${copy}.part-${randomBytes(4).toString('hex')}`
+  await rename(copy, going)
+  await discardPartialCopy(going).catch(() => undefined)
+}
+
 async function copySnapshot(o: SnapshotOpts, folder: string): Promise<Snapshot> {
   // a fresh copy lives in <thread>.r-<hex>/<turn>: still two levels under the store, and the dot keeps it apart from thread ids
   const threadDir = o.fresh ? `${o.thread}.r-${randomBytes(4).toString('hex')}` : o.thread
@@ -747,7 +759,8 @@ async function copyInto(o: SnapshotOpts, folder: string, threadDir: string): Pro
       await discardPartialCopy(part)
       return notSaved(same === false ? NAMES_DIFFER : 'the names could not be compared')
     }
-    await rm(dest, { recursive: true, force: true })
+    // an earlier copy of this turn: another message's row may still name it, so it too is there whole or not at all
+    if (await lstat(dest).catch(() => undefined)) await discardCopy(dest)
     await rename(part, dest)
     return {
       state: 'ready',

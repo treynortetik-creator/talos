@@ -52,6 +52,15 @@ done
 [ -n "$AGENT_DIR" ] || { echo "--agent-dir is required" >&2; usage >&2; exit 2; }
 [ -d "$AGENT_DIR" ] || { echo "agent folder does not exist: $AGENT_DIR" >&2; exit 1; }
 case "$CONFIG" in default|five-threads) ;; *) echo "--config must be default or five-threads" >&2; exit 2 ;; esac
+# The port's range, so a dry run refuses what the real run cannot use; init checks the rest. The length is checked first (a huge number
+# would overflow) and leading zeros are left out (bash reads them as octal). The root install.sh has the same check.
+port_re='^[A-Za-z]+://[^/?#]*:0*([0-9]+)([/?#]|$)'
+if [[ "$RELAY_URL" =~ $port_re ]]; then
+  PORT="${BASH_REMATCH[1]}"
+  if [ "${#PORT}" -gt 5 ] || [ "$PORT" -lt 1 ] || [ "$PORT" -gt 65535 ]; then
+    echo "--relay-url: $PORT is not a port number. Use one from 1 to 65535, or leave it out for the usual port (got '$RELAY_URL'). Nothing was changed." >&2; exit 2
+  fi
+fi
 # No relay yet is fine: a local-only install (config.json with the runtime default, the talos-app command, the MCP server). The
 # relay, and the bridge key that goes with it, come later with: talos-app init --relay-url <url>
 command -v bun >/dev/null 2>&1 || { echo "bun is not installed: curl -fsSL https://bun.sh/install | bash (Talos needs Bun 1.4.4 or newer)" >&2; exit 1; }
@@ -380,10 +389,16 @@ pin_old_wrappers write
 
 # When the wrapper is not there (blocked or unwritable), the steps below use the long form so they still work.
 if [ "$WRAP_STATE" = written ]; then TA="talos-app"; else TA="TALOS_APP_HOME=$(shq "$HOME_DIR") bun --no-env-file run $BRIDGE_DIR/src/cli.ts"; fi
-# A folder without the Talos kit (the kit-marker.ts test: CLAUDE.md with .talos-version, or the kit 1.x shape) is a plain
+# A folder without the Talos kit (the kit-marker.ts test: CLAUDE.md with .talos-version, or the kit 1.x shape: the four
+# names with a file only the kit ships, or a VERSION file and hooks/ with one) is a plain
 # Claude Code folder: start refuses it unless told --no-kit once (the bridge then remembers it, and doctor only warns).
 NOKIT=" --no-kit"
-if [ -f "$AGENT_DIR/CLAUDE.md" ] && { [ -f "$AGENT_DIR/.talos-version" ] || { [ -d "$AGENT_DIR/memory" ] && [ -d "$AGENT_DIR/hooks" ] && [ -d "$AGENT_DIR/scripts" ]; }; }; then NOKIT=""; fi
+KIT_FILE=0; { [ -f "$AGENT_DIR/SETUP-INTERVIEW.md" ] || [ -f "$AGENT_DIR/APPLE-NOTES.md" ] || [ -f "$AGENT_DIR/hooks/_talos_common.py" ]; } && KIT_FILE=1
+if [ -f "$AGENT_DIR/CLAUDE.md" ]; then
+  if [ -f "$AGENT_DIR/.talos-version" ]; then NOKIT=""
+  elif [ -d "$AGENT_DIR/memory" ] && [ -d "$AGENT_DIR/hooks" ] && [ -d "$AGENT_DIR/scripts" ] && { [ "$KIT_FILE" = 1 ] || [ -f "$AGENT_DIR/scripts/talos-jobs.py" ]; }; then NOKIT=""; fi
+fi
+if [ -f "$AGENT_DIR/VERSION" ] && [ -d "$AGENT_DIR/hooks" ] && [ "$KIT_FILE" = 1 ]; then NOKIT=""; fi
 if [ -z "$RELAY_URL" ] && [ ! -f "$HOME_DIR/bridge.env" ]; then
   cat <<MSG
 

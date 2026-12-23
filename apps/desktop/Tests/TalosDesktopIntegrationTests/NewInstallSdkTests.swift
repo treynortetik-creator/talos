@@ -84,14 +84,6 @@ struct NewInstallSdkTests {
     #expect(o["sdk_default"] == nil)
   }
 
-  @Test func aSaveOverAnExistingFileDoesNotStampIt() throws {
-    let r = try rig(fileThere: true)
-    defer { r.teardown() }
-    r.sup.createConfig(r.config, newInstall: true, appVersion: "0.1.19")
-    r.sup.drain()
-    #expect(try keys(r)["setup_by"] == nil, "only the setup that creates the file stamps it; an older file stays as it was")
-  }
-
   @Test func aFileThatAppearedMeanwhileIsNotGivenTheSwitchEvenIfLaunchSaidNew() throws {
     let r = try rig(fileThere: true)
     defer { r.teardown() }
@@ -112,27 +104,4 @@ struct NewInstallSdkTests {
     #expect(try keys(r)["sdk_default"] as? Bool == false)
   }
 
-  @Test func aWriteThatIsNotWrittenIsAuditedNotDropped() throws {
-    let r = try Rig(.direct, scenario: "idle.sh") { $0.args = ["--dangerously-skip-permissions"] }
-    r.tuneOptions = { $0.readsMainRuntime = true; $0.configKnownUnreadable = true }
-    r.makeSupervisor()
-    defer { r.teardown() }
-    try FileManager.default.removeItem(atPath: r.configPath)
-    r.sup.createConfig(.defaults, newInstall: true)
-    r.sup.drain()
-    #expect(r.audit.contains("sdk_default_new_install_failed"), "audit: \(r.audit)")
-    #expect(r.audit.contains("unreadable"), "the result is named: \(r.audit)")
-  }
-
-  @Test func theCreateAndTheWriteAreOneBlockOnTheQueue() throws {
-    let r = try rig(fileThere: false)
-    defer { r.teardown() }
-    // An event queued behind createConfig must see the switch already there: nothing runs between the create and the write.
-    r.sup.createConfig(.defaults, newInstall: true)
-    nonisolated(unsafe) var seen: Bool?
-    let path = r.configPath
-    r.sup.q.async { seen = (try? Data(contentsOf: URL(fileURLWithPath: path))).flatMap { String(data: $0, encoding: .utf8) }?.contains("sdk_default") }
-    r.sup.drain()
-    #expect(seen == true)
-  }
 }

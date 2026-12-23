@@ -22,10 +22,12 @@ import {
   sha256Hex,
   shownHash,
 } from '@talos-app/protocol'
+import { approvedCard, decidedAgainSince } from './card-decisions.ts'
 import { checkResolve } from './cards.ts'
 import { DEFAULT_AGENT_CONFIG } from './default-config.ts'
 import type { BridgeFeatures } from './features.ts'
 import type { AppConn, Hub, HubDeps } from './hub.ts'
+import { errName } from './hub-helpers.ts'
 import type { StoredFrame } from './store.ts'
 import { DAY_MS, longTimeout, mkFrame } from './util.ts'
 
@@ -45,6 +47,8 @@ export type CardsCtx = {
   appError(a: AppConn, code: string, message: string, ref?: unknown): void
   sendApp(a: AppConn, frame: Record<string, unknown>): void
   clearNeedsYou(threadId: string): void
+  cardAnswered(card: Pick<CardT, 'thread_id' | 'kind'>): void
+  cardJudged(cardId: string, notTaken?: boolean, deferred?: Array<() => void>): void
   fanOut(frame: Record<string, unknown>, onlyDeviceId?: string, except?: string): void
   stampForApps(frame: Record<string, unknown>): StoredFrame
   enqueueRow(stamped: StoredFrame, ttlMs: number): void
@@ -60,9 +64,17 @@ export type CardsCtx = {
 /** Refusals of a card.resolve that mean the card is closed on the Mac. Every other refusal reopens the card here. */
 export const CARD_CLOSED_ON_MAC: readonly string[] = ['card_not_pending', 'card_expired', 'permission_closed']
 
+/** A failed expiry is tried again after 1, 2, 4... minutes, then every 15. */
+const EXPIRY_RETRY_MS = 60_000
+const EXPIRY_RETRY_MAX_MS = 15 * 60_000
+
 export const cardsFrames = {
-  /** Arms the timer that expires a pending card when its time comes. */
-  scheduleCardExpiry(this: CardsCtx, cardId: string, expiresAt: number): void {
+  /**
+   * Arms the timer that expires a pending card when its time comes. A throw in a timer ends the process, and at the next start
+   * the overdue card's timer would fire at once and end it again. So an expiry that fails (a full disk, a card row that no
+   * longer opens) is logged and tried again later; `failed` counts those.
+   */
+  scheduleCardExpiry(this: CardsCtx, cardId: string, expiresAt: number, failed = 0): void {
     if (this.isStopped()) return // a card handled while the sockets drain: stop() has cleared the timers, nothing would clear this one
     const prev = this.cardTimers.get(cardId)
     if (prev) this.d.clock.clearTimeout(prev)
@@ -70,8 +82,14 @@ export const cardsFrames = {
       this.d.clock,
       () => {
         this.cardTimers.delete(cardId)
-        const card = this.d.store.getCard(cardId)
-        if (card?.state === 'pending') this.expireCard(card)
+        try {
+          const card = this.d.store.getCard(cardId)
+          if (card?.state === 'pending') this.expireCard(card)
+        } catch (e) {
+          this.d.log.error({ err: errName(e), failed: failed + 1 }, 'card expiry failed; will try again')
+          const wait = Math.min(EXPIRY_RETRY_MS * 2 ** failed, EXPIRY_RETRY_MAX_MS)
+          cardsFrames.scheduleCardExpiry.call(this, cardId, this.d.clock.now() + wait, failed + 1)
+        }
       },
       expiresAt - this.d.clock.now(),
       (h) => this.cardTimers.set(cardId, h),
@@ -80,10 +98,13 @@ export const cardsFrames = {
 
   expireCard(this: CardsCtx, card: CardT): void {
     if (this.d.store.getCard(card.id)?.state !== 'pending') return
-    this.d.store.setCardState(card.id, { state: 'expired' })
-    const stamped = this.stampForApps(
-      mkFrame(this.d.clock, 'card.update', { card_id: card.id, state: 'expired', reason: 'expired' }),
-    )
+    // One transaction with the update a device that was away catches up on: a failed write leaves the card pending, to try again.
+    const stamped = this.d.store.db.transaction(() => {
+      this.d.store.setCardState(card.id, { state: 'expired' })
+      return this.stampForApps(
+        mkFrame(this.d.clock, 'card.update', { card_id: card.id, state: 'expired', reason: 'expired' }),
+      )
+    })()
     this.fanOut(stamped)
   },
 
@@ -100,6 +121,9 @@ export const cardsFrames = {
     if (dup !== undefined) return this.sendApp(a, mkFrame(this.d.clock, 'ack', { ref: frame.id, seq: dup }))
     const known = store.getCard(frame.card_id)
     if (!known) return this.appError(a, 'card_not_pending', 'unknown card', frame.id)
+    // A private card is answered by a sealed `secret.give` or by No thanks; its Save is never a card tap (protocol secret-card.ts).
+    if (known.kind === 'secret' && frame.action !== 'kill')
+      return this.appError(a, 'bad_frame', 'That card is answered in its own field.', frame.id)
     // No passkey step-up for any card (owner ruling 2026-11-14): the owner's signed tap is the approval, high risk or not.
     const check = checkResolve(store, this.d.clock, frame)
     if (!check.ok) {
@@ -129,9 +153,10 @@ export const cardsFrames = {
       return this.appError(a, 'bad_frame', "the answers don't fit this card's questions", frame.id)
     // A second resolve of the same card finds it no longer pending, whatever the bridge does with the first. The card
     // change is written in the same transaction as the outbox row, so a failed write leaves the card pending.
-    this.acceptOwner(a, frame, raw, check.card.thread_id, [], () =>
+    const stamped = this.acceptOwner(a, frame, raw, check.card.thread_id, [], () =>
       store.setCardState(frame.card_id, { state: 'resolved' }),
     )
+    if (stamped) this.cardAnswered(check.card)
     return
   },
 
@@ -239,7 +264,13 @@ export const cardsFrames = {
         const stamped = store.appendEvent({ frame: raw, audience: 'bridge', threadId: verdict.card.thread_id })
         store.setCardState(act.card_id, { state: 'resolved' })
         this.enqueueRow(stamped, this.d.env.BUFFER_DAYS * DAY_MS)
-        return { duplicate: false, after: () => this.afterEnqueue(stamped) }
+        return {
+          duplicate: false,
+          after: () => {
+            this.afterEnqueue(stamped)
+            this.cardAnswered(verdict.card)
+          },
+        }
       })()
     } catch (e) {
       if (!(e instanceof NativeRefusal)) throw e // the transaction rolled back, claim included; the route answers 500
@@ -257,31 +288,33 @@ export const cardsFrames = {
    * native Approve, and whatever code a later Mac adds. A list of codes that roll back was tried first and left every
    * code not on it as a card resolved here and pending on the Mac, which nobody could answer.
    *
-   * Two things are left alone. A card the Mac did decide (its card.update carried the resolution) is kept by the guard in
+   * Three things are left alone. A card the Mac did decide (its card.update carried the resolution) is kept by the guard in
    * putCardBackToPending. And a tap from the app that the Mac refuses because the card itself is closed there
    * (CARD_CLOSED_ON_MAC) is not reopened: the Mac's own card.update, sent before the refusal, carries the real state.
+   * And a card the owner has decided again since (decidedAgainSince): the Mac repeats a refusal when the relay resends a frame
+   * whose `consumed` ack was lost, and by then the newer decision may be queued right behind it.
    */
   rollbackRejectedResolve(this: CardsCtx, frame: FrameOf<'error'>): void {
     if (!frame.ref) return
     const ev = this.d.store.getEventByFrameId(frame.ref) as { type?: string; card_id?: string; body?: string } | null
     let cardId: string | undefined
     if (ev?.type === 'card.resolve') {
-      if (CARD_CLOSED_ON_MAC.includes(frame.code)) return
+      if (CARD_CLOSED_ON_MAC.includes(frame.code)) {
+        // the card stays as the Mac left it, but this answer decided nothing (unless its resolution is already here)
+        if (typeof ev.card_id === 'string') this.cardJudged(ev.card_id, true)
+        return
+      }
       cardId = ev.card_id
     } else if (ev?.type === NATIVE_ACT_TYPE) {
       cardId = this.nativeApproveCard(ev.body)
     }
-    if (typeof cardId === 'string') this.putCardBackToPending(cardId, 'resolve_rejected')
+    if (typeof cardId === 'string' && !decidedAgainSince(this.d.store, ev as Record<string, unknown>))
+      this.putCardBackToPending(cardId, 'resolve_rejected')
   },
 
   /** The card a stored native.act frame approves, or undefined for a reply or a body this build cannot read. */
   nativeApproveCard(this: CardsCtx, body: unknown): string | undefined {
-    try {
-      const b = JSON.parse(String(body)) as { a?: unknown; card_id?: unknown }
-      return b.a === 'approve' && typeof b.card_id === 'string' ? b.card_id : undefined
-    } catch {
-      return undefined
-    }
+    return approvedCard(body)
   },
 
   /**
@@ -306,12 +339,15 @@ export const cardsFrames = {
       mkFrame(this.d.clock, 'card.update', { card_id: card.id, state, reason: expired ? 'expired' : reason }),
     )
     const id = card.id
-    const after = () => {
-      if (!expired) cardsFrames.scheduleCardExpiry.call(this, id, expiresAt)
-      this.fanOut(stamped)
-    }
-    if (deferred) deferred.push(after)
-    else after()
+    const after = [
+      () => {
+        if (!expired) cardsFrames.scheduleCardExpiry.call(this, id, expiresAt)
+        this.fanOut(stamped)
+      },
+    ]
+    this.cardJudged(id, true, after)
+    if (deferred) deferred.push(...after)
+    else for (const send of after) send()
   },
 }
 

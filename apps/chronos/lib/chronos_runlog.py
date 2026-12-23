@@ -216,10 +216,10 @@ def retry_verdict(cfg, job, ds, kind, hold_s, at):
         day = datetime.date.fromisoformat(str(ds)[:10])
         for key, fire in C.slots(job, day):
             if key == ds:
-                grace = 0 if job.get("once") else cfg["grace_min"]
+                grace = C.session_wait_min(cfg, job)
                 utc = C.localize(at).astimezone(datetime.timezone.utc) + datetime.timedelta(seconds=hold_s)
                 back = utc.astimezone(C.zone_info()).replace(tzinfo=None)     # the hold is real seconds, like the window
-                if fire + datetime.timedelta(minutes=grace) <= back and C.window_open(fire, back, job):
+                if C.reached(fire, back, grace) and C.window_open(fire, back, job):
                     return "retry"
                 return "late_once" if job.get("once") else "late"
     except (ValueError, TypeError, KeyError, AttributeError):
@@ -591,7 +591,9 @@ def claim_run(cfg, jid, req, at=None):
     ds = req.get("ds")
     d = _check_ds(ds, C.is_times(job)) if ds is not None else None
     if ds is None:
-        ds = C.run_now_key(job, at, cfg)      # Run now: the job's own date rule (a one-shot keeps its `once` date; a job with `times` gets an ad-hoc key, never a slot)
+        # Run now: the job's own date rule (a one-shot keeps its `once` date; a job with `times` gets an ad-hoc key, never a slot; just after
+        # midnight a nightly job gets yesterday's date, never tonight's)
+        ds = C.run_now_key(job, at, cfg, last_night=bool(manual))
         d = datetime.date.fromisoformat(ds[:10])
     if C.is_held(cfg, job):
         return {"ok": False, "reason": "held"}
@@ -607,9 +609,11 @@ def claim_run(cfg, jid, req, at=None):
                 return {"ok": False, "reason": "not_due"}
         elif not C.is_due_day(job, d):
             return {"ok": False, "reason": "not_due"}
+        if C.before_created(job, d, at):
+            return {"ok": False, "reason": "not_due"}
         if not C.is_times(job):
             f = C.fire_dt(job, d)
-        if at < f:
+        if not C.reached(f, at):
             return {"ok": False, "reason": "not_due"}
         if not C.window_open(f, at, job):
             return {"ok": False, "reason": "window_passed"}
@@ -625,6 +629,8 @@ def claim_run(cfg, jid, req, at=None):
     os.makedirs(cfg["state_dir"], exist_ok=True)
     cp = C.claim_path(cfg, jid, ds)
     with C.claim_lock(cfg, jid):
+        if manual and C.run_now_blocked(cfg, jid, at):
+            return {"ok": False, "reason": "running_elsewhere"}
         C.sweep_stale_claim(cfg, cp, at)
         C.sweep_dead_claims(cfg, jid)
         if C.other_run_live(cfg, job, ds, at):
@@ -779,7 +785,7 @@ def _finish_run(cfg, jid, req, at=None):
                      "session_id": None, "log": "", "ok": ok, "run_id": rid, "ds": ds, "runner": own.get("runner") or "session",
                      "started_at": own.get("claimed_at"), "status": status, "has_report": bool(report),
                      "trigger_kind": own.get("trigger") or "clock"})
-    C.remove_claim(C.claim_path(cfg, jid, ds))
+    C.end_claim(cfg, jid, ds)
     if ok:
         C.disable_once(cfg, jid, **({"once": own["once"]} if "once" in own else {}))   # a finished one-shot switches itself off
         job = next((j for j in C.load_jobs(cfg) if isinstance(j, dict) and j.get("id") == jid), None)
@@ -889,6 +895,8 @@ def start_headless(cfg, jid, again=False, at=None):
     os.makedirs(cfg["logs_dir"], exist_ok=True)
     cp = C.claim_path(cfg, jid, ds)
     with C.claim_lock(cfg, jid):
+        if C.run_now_blocked(cfg, jid, at):
+            return _refuse("already_running", "this job is already running")
         C.sweep_stale_claim(cfg, cp, at)
         C.sweep_dead_claims(cfg, jid)
         if C.other_run_live(cfg, job, ds, at):
@@ -904,7 +912,7 @@ def start_headless(cfg, jid, again=False, at=None):
             pass
     rid = new_run_id()
     try:
-        write_owner(cfg, jid, ds, rid, "headless", at, manual=True, trigger="run_now")
+        write_owner(cfg, jid, ds, rid, "headless", at, manual=True, trigger="run_now", extra={"once": job.get("once")})
         env = C.scrubbed_env(cfg, {"CHRONOS_RUN_ID": rid, "CHRONOS_TRIGGER": "run_now"})      # not the caller's tokens
         with open(os.path.join(cfg["logs_dir"], "chronos.log"), "a") as logf:
             logf.write("%s CLAIMED %s -> spawning run (api start)\n" % (time.strftime("%F %T"), jid))
@@ -944,7 +952,10 @@ def stall_run(cfg, jid, ds, run_id, event_hash="", at=None):
         open(C.stalled_path(cfg, jid, ds), "a").close()
     # the block goes first, then the claim: at no moment is the claim gone with no block (a tick in the gap would start another headless run)
     write_block(cfg, at, jid, ds, run_id if RUN_ID_RE.match(run_id or "") else None, "watchdog")
-    C.remove_claim(C.event_claim_path(cfg, jid, ds, event_hash) if event_hash else C.claim_path(cfg, jid, ds))
+    if event_hash:
+        C.remove_claim(C.event_claim_path(cfg, jid, ds, event_hash))
+    else:
+        C.end_claim(cfg, jid, ds)            # moved to a later time today while it hung: the stall is the old time's, the new time waits for Retry only
 
 
 def _pid_record(pid):
@@ -976,8 +987,10 @@ def open_run(cfg, jid, ds, trigger="clock", event_hash="", at=None, pid=None):
                 j = None
             if j is not None:
                 # another day's date means the owner moved it between the claim and here: this run is not that one-shot's, so it ends none
+                # (and so does, for a clock run, a time that has not come yet)
                 once = j.get("once")
-                extra["once"] = once if isinstance(once, str) and once[:10] == ds[:10] else None
+                mine = isinstance(once, str) and once[:10] == ds[:10] and (trigger != "clock" or C.fire_dt(j, None) <= at)
+                extra["once"] = once if mine else None
         write_owner(cfg, jid, ds, rid, "headless", claimed, manual=trigger == "run_now", trigger=trigger, extra=extra)
     elif event_hash and pid and C.ID_RE.match(jid or "") and C.SLOT_RE.match(ds or "") and C.EVENT_HASH_RE.match(event_hash):
         # a trigger (event) run: its claim is claim-<id>-<date>-<hash>, and its owner file next to it carries the run script's pid, so a live run
@@ -1083,7 +1096,7 @@ def health(cfg, at=None):
             if j.get("enabled") is True and C.clock_on(j) and C.is_times(j):
                 # a missed slot is not news when the next one covers it: report only two missed slots in a row
                 born = str(j.get("created") or "")[:10]
-                past = [(f, C.slot_state(cfg, j, d, k, f, at)) for d in days for k, f in C.slots(j, d) if f <= at and not (born and C.day_str(d) < born)]
+                past = [(f, C.slot_state(cfg, j, d, k, f, at)) for d in days for k, f in C.slots(j, d) if C.reached(f, at) and not (born and C.day_str(d) < born)]
                 end = lambda f: C.window_end(f, j)
                 if any(a[1] == "missed" and b[1] == "missed" and at - end(b[0]) <= datetime.timedelta(hours=24) for a, b in zip(past, past[1:])):
                     add("missed_recently", j["id"])
@@ -1253,7 +1266,7 @@ def wait_notices(cfg, at=None, prev_beat=""):
                 if not cand:
                     continue
                 ds, f = cand[0]
-                if at < f + datetime.timedelta(minutes=mins):
+                if not C.reached(f, at, mins):
                     continue
                 # a job with `times` is announced once per DATE (not per slot): the marker carries the date only
                 marker = os.path.join(cfg["state_dir"], "waitnotified-%s-%s" % (j["id"], ds[:10] if C.is_times(j) else ds))

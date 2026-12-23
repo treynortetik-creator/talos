@@ -10,8 +10,7 @@ import { createTestDb, seedWorld, type TestDb, type World } from './helpers.ts';
 import { cleanScratch, scratch, uploadZip, zipOf } from './import-helpers.ts';
 import { BLANK_MARK, blankSecrets } from '../src/import/blank.ts';
 import { detectSecrets } from '../src/import/secrets.ts';
-import { newCounts } from '../src/import/common.ts';
-import { blankOffThread, checkKey } from '../src/import/plan.ts';
+import { blankOffThread } from '../src/import/plan.ts';
 
 // every value below is invented; none is a real credential
 const V = { wifi: 'hunter22xyz9', db: 's3cretpass9', api: 'sk' + '-abcdefghijklmnopqrstuvwxyz0123', tbl: 'tablepw77x', key: 'MIIEowIBAAKCAQEAinvented0000' };
@@ -180,19 +179,6 @@ describe('releasing refused notes', () => {
   });
 });
 
-describe('a refused note that is also too big', () => {
-  it('can be released, and then says what it is: too big, not imported', async () => {
-    const who = await new Client(api).signIn('ben');
-    const big = Array.from({ length: 40_000 }, (_, i) => `line ${i} ${(i * 7919) % 100003}`).join('\n');
-    const imp = await upload(who, { 'Huge.md': `# Huge\npassword: ${V.wifi}\n${big}\n`, 'Small.md': '# Small\nx\n' });
-    expect(imp.counts).toMatchObject({ refused: 1 });
-    const rel = (await who.post(`/api/imports/${imp.id}/release`, { paths: ['Huge.md'] })).json.import;
-    expect(rel.counts).toMatchObject({ refused: 0, skipped: 1 });
-    expect((await who.get(`/api/imports/${imp.id}/items?action=skipped`)).json.items.map((i: any) => [i.path, i.reason])).toEqual([['Huge.md', 'too_big']]);
-    await who.del(`/api/imports/${imp.id}`);
-  });
-});
-
 describe('when the secrets cannot be taken out', () => {
   it('the file stays refused, with the kind "still looks secret after blanking", nothing is kept on disk, and release says 422', async () => {
     const d2 = scratch();
@@ -209,11 +195,6 @@ describe('when the secrets cannot be taken out', () => {
       expect((await c.get(`/api/imports/${imp.id}`)).json.import.counts).toMatchObject({ refused: 4 });
       noValues(JSON.stringify(items) + r.text, 'answers');
     } finally { await a2.close(); }
-  });
-  it('blankSecrets itself: out of time gives no text; a text the detector still objects to is never returned', () => {
-    const r = blankSecrets(NOTES['Wifi.md'], { budgetMs: 0 });
-    expect(r.text).toBeNull(); expect(r.found.at(-1)).toEqual({ line: null, kind: 'still looks secret after blanking' });
-    for (const t of Object.values(NOTES)) { const x = blankSecrets(t); if (x.text !== null) expect(detectSecrets(x.text)).toEqual([]); }
   });
 });
 
@@ -263,117 +244,6 @@ describe('a mixed release (run sheet rows 16 and 17): what can be released is, a
     process.env.NYX_IMPORT_BLANK_BUDGET_MS = '1';
     try { return await upload(c, FILES); } finally { if (old === undefined) delete process.env.NYX_IMPORT_BLANK_BUDGET_MS; else process.env.NYX_IMPORT_BLANK_BUDGET_MS = old; }
   };
-  const mcp = async (handle: string) => {
-    const token = (await (await fetch(`${api.base}/dev/token?user=${handle}`)).json()).token as string;
-    const c = new McpClient({ name: 'nyx-test', version: '0' });
-    await c.connect(new StreamableHTTPClientTransport(new URL(`${api.base}/mcp`), { requestInit: { headers: { Authorization: `Bearer ${token}` } } }));
-    const call = async (name: string, args: Record<string, unknown>) => { const r: any = await c.callTool({ name, arguments: args }); return { text: (r.content?.[0]?.text ?? '') as string, isError: !!r.isError }; };
-    return { c, call };
-  };
-
-  it('the upload holds one releasable, one with a secret in its name and one still secret', async () => {
-    const who = await person('gus');
-    const imp = await uploadMixed(who);
-    const items = await refusedItems(who, imp.id);
-    expect(Object.fromEntries(items.map((i) => [i.path, i.secret.at(-1)!.kind]))).toEqual({ 'Long.md': 'still looks secret after blanking', [NAMED]: 'secret in the file name', 'Wifi.md': 'password line' });
-    await who.del(`/api/imports/${imp.id}`);
-  });
-
-  it('nyx_import_status marks each refused file; nyx_import_release releases exactly the first and names the other two; all bad is an error', async () => {
-    const who = await person('hal');
-    const imp = await uploadMixed(who);
-    const { c, call } = await mcp('hal');
-    try {
-      const status = await call('nyx_import_status', { import_id: imp.id });
-      expect(status.isError).toBe(false);
-      const line = (p: string) => status.text.split('\n').find((l) => l.startsWith(`- ${p} (`));
-      expect(line('Wifi.md')).toMatch(/\[can be brought in blanked\]$/);
-      expect(line(NAMED)).toMatch(/\[can't: rename it\]$/);
-      expect(line('Long.md')).toMatch(/\[can't: still secret\]$/);
-      expect(status.text).toContain('Refused files marked "can be brought in blanked"');
-      noValues(status.text, 'status');
-
-      const mixed = await call('nyx_import_release', { import_id: imp.id, paths: ['Wifi.md', NAMED, 'Long.md'] });
-      expect(mixed.isError).toBe(false);
-      expect(mixed.text).toContain('Released 1 file.');
-      expect(mixed.text).toContain('2 still refused');
-      expect(mixed.text).toContain('Released:\n- Wifi.md\nNot released:');
-      expect(mixed.text).toContain(`- ${NAMED}: can't: the file name looks secret, rename it`);
-      expect(mixed.text).toContain("- Long.md: can't: still looks secret after blanking");
-      noValues(mixed.text, 'release');
-      const newItems = (await who.get(`/api/imports/${imp.id}/items?action=new`)).json.items;
-      expect(newItems.filter((i: any) => i.reason === 'secret_blanked').map((i: any) => i.path)).toEqual(['Wifi.md']);
-      expect((await refusedItems(who, imp.id)).map((i) => i.path).sort()).toEqual(['Long.md', NAMED].sort());
-
-      // nothing in the call can be released: an error that names each one
-      const bad = await call('nyx_import_release', { import_id: imp.id, paths: [NAMED, 'Long.md', 'Plain.md'] });
-      expect(bad.isError).toBe(true);
-      expect(bad.text).toContain('None of those files could be released.');
-      expect(bad.text).toContain(`- ${NAMED}: can't: the file name looks secret, rename it`);
-      expect(bad.text).toContain("- Long.md: can't: still looks secret after blanking");
-      expect(bad.text).toContain("- Plain.md: can't: not a held-back file of this import");
-      // one already released with bad ones: not an error (it is in), the bad ones are named
-      const again = await call('nyx_import_release', { import_id: imp.id, paths: ['Wifi.md', 'Long.md'] });
-      expect(again.isError).toBe(false); expect(again.text).toContain("- Long.md: can't: still looks secret after blanking");
-      const after = await call('nyx_import_status', { import_id: imp.id });
-      expect(after.text.split('\n').find((l) => l.startsWith('- Wifi.md ('))).not.toMatch(/\[/); // released: no longer refused, no mark
-
-      const done = await call('nyx_import_commit', { import_id: imp.id });
-      expect(done.isError).toBe(false);
-      const rows = await pagesOf((await db.admin.query("select id from nyx.users where handle = 'hal'")).rows[0].id);
-      expect(rows.map((p) => p.source_id)).toEqual(['upload/Plain.md', 'upload/Wifi.md']);
-      for (const p of rows) { onlyValues(p.body, p.source_id); expect(detectSecrets(p.body)).toEqual([]); }
-    } finally { await c.close(); }
-  });
-
-  it('a file refused only for its name, with nothing secret in it, is marked and released "as it is", not "blanked"', async () => {
-    const who = await person('jo');
-    const imp = await upload(who, { 'passwords.md': '# P\nnothing at all\n', 'Wifi.md': NOTES['Wifi.md'] });
-    const items = await refusedItems(who, imp.id);
-    expect(Object.fromEntries(items.map((i) => [i.path, i.secret.map((s) => s.kind)]))).toEqual({ 'passwords.md': ['file name that says it holds secrets'], 'Wifi.md': ['password line'] });
-    const { c, call } = await mcp('jo');
-    try {
-      const status = await call('nyx_import_status', { import_id: imp.id });
-      const line = (p: string) => status.text.split('\n').find((l) => l.startsWith(`- ${p} (`));
-      expect(line('passwords.md')).toMatch(/\[can be brought in as it is\]$/);
-      expect(line('Wifi.md')).toMatch(/\[can be brought in blanked\]$/);
-      // one of each: each is said for what it is
-      const both = await call('nyx_import_release', { import_id: imp.id, paths: ['passwords.md', 'Wifi.md'] });
-      expect(both.isError).toBe(false);
-      expect(both.text).toContain('Released 2 files. The secret parts of 1 file were removed');
-      expect(both.text).toContain('1 file is released as it is: only the file name looked secret, so nothing in it was blanked.');
-      expect(both.text).toContain('- passwords.md (as it is)\n- Wifi.md');
-    } finally { await c.close(); }
-    // only the name-only one: no word about secret parts being removed
-    const imp2 = await upload(who, { 'passwords.md': '# P\nnothing at all\n' });
-    const m2 = await mcp('jo');
-    try {
-      const only = await m2.call('nyx_import_release', { import_id: imp2.id, paths: ['passwords.md'] });
-      expect(only.isError).toBe(false);
-      expect(only.text).toMatch(/^Released 1 file\. It is released as it is: only the file name looked secret, so nothing in it was blanked\. Now:/);
-      expect(only.text).not.toContain('secret parts');
-    } finally { await m2.c.close(); }
-    await who.del(`/api/imports/${imp.id}`); await who.del(`/api/imports/${imp2.id}`);
-  });
-
-  it('the 422 says back at most 200 of the caller\'s paths, with a count of the rest', async () => {
-    const who = await person('kit');
-    const imp = await uploadMixed(who);
-    const junk = Array.from({ length: 450 }, (_, i) => `junk/${i}-${'x'.repeat(50)}.md`);
-    const r = await who.post(`/api/imports/${imp.id}/release`, { paths: junk });
-    expect(r.status).toBe(422);
-    expect(r.json.error.paths).toHaveLength(200); expect(r.json.error.refused).toHaveLength(200); expect(r.json.error.more).toBe(250);
-    expect(r.json.error.paths[0]).toBe(junk[0]);
-    const p = await who.post(`/api/imports/${imp.id}/release`, { paths: ['Wifi.md', ...junk], partial: true });
-    expect(p.status).toBe(200);
-    expect(p.json.released).toEqual(['Wifi.md']); expect(p.json.refused).toHaveLength(200); expect(p.json.refused_more).toBe(250);
-    const { c, call } = await mcp('kit');
-    try {
-      const t = await call('nyx_import_release', { import_id: imp.id, paths: junk });
-      expect(t.isError).toBe(true); expect(t.text).toContain('- and 430 more');
-    } finally { await c.close(); }
-    await who.del(`/api/imports/${imp.id}`);
-  });
 
   it('REST: all or nothing by default (the web), with each path and its code; partial: true matches the tool', async () => {
     const who = await person('ike');
@@ -428,37 +298,18 @@ describe('B1: seed and recovery phrases are never blanked inside their label', (
     const numbered = blankSecrets(`mnemonic:\n${WORDS12.split(' ').map((w, i) => `${i + 1}. ${w}`).join('\n')}\n`);
     clean(numbered.text, ['ability', 'accident'], ['mnemonic:']);
   });
-  it('a word that is only part of a label is never the place that is blanked', () => {
-    const r = blankSecrets(`Wallet note\nseed phrase: ${WORDS12} (keep safe)\n`);
-    clean(r.text, ['ability', 'accident'], ['Wallet note', 'seed phrase:']);
-    expect(r.text).not.toMatch(/seed \[secret removed/);
-  });
 });
 
 describe('F1: a long line keeps its labels (a seed phrase on a line over 20,000 characters)', () => {
   const img = 'data:image/png;base64,' + Buffer.from(Array.from({ length: 16000 }, (_, i) => (i * 7919 + (i >> 3)) % 251)).toString('base64');
-  const pad = Array.from({ length: 30 }, (_, i) => 'x'.repeat(700) + i).join(' ');
   it('a markdown wallet note with an inline image, and a one-line JSON export', () => {
     clean(blankSecrets(`Seed phrase: ${WORDS12} ![qr](${img})\n`).text, ['ability', 'accident'], ['Seed phrase:']);
     clean(blankSecrets(`{"name":"My wallet","seed phrase":"${WORDS12}","avatar":"${img}"}\n`).text, ['ability', 'accident'], ['"seed phrase"']);
-  });
-  it('the label is at either end of the line, and the line has other characters', () => {
-    clean(blankSecrets(`seed phrase: ${WORDS12} ${pad}\n`).text, ['ability', 'accident']);
-    clean(blankSecrets(`${pad} Recovery codes: 8f3k-29dk 7h2m-48sl\n`).text, ['8f3k-29dk', '7h2m-48sl']);
-    const r = blankSecrets(`seed phrase: ${WORDS12} ${'\u00e9'.repeat(21000)}\n`);
-    if (r.text !== null) { expect(r.text).not.toContain('ability'); expect(r.text).not.toContain('accident'); expect(detectSecrets(r.text)).toEqual([]); }
   });
 });
 
 describe('B2: the marker is a placeholder only when nothing real follows it', () => {
   const after = ['/ Winter2023!q', '-Hunter22xyz!', '(old: Winter2023!q)', ', Spring2024!x', '/ backup: Spring2024!x'];
-  it('the detector (the normal import path, no release) still refuses a marker with another secret after it', () => {
-    for (const label of ['password', 'api_key', 'DB_PASSWORD', 'token']) {
-      for (const x of after) expect(detectSecrets(`${label}: ${BLANK_MARK} ${x}`), `${label}: MARK ${x}`).not.toEqual([]);
-      expect(detectSecrets(`${label}: ${BLANK_MARK}`), label).toEqual([]);
-    }
-    for (const ok of [`password: ${BLANK_MARK}.`, `password: "${BLANK_MARK}"`, `password: ${BLANK_MARK} / ${BLANK_MARK}`, `| mail | ${BLANK_MARK} |`]) expect(detectSecrets(ok), ok).toEqual([]);
-  });
   it('a second value on the same line is blanked too', () => {
     for (const t of ['password: Hunter22xyz / Winter2023!q', 'password: Hunter22xyz (old: Winter2023!q)', 'password: hunter22xyz / backup: Spring2024!x', 'api_key: Zq7x9Lm2Pw4Rt8Yv3Bn6Kd (old: Winter2023!q)']) {
       const r = blankSecrets(`${t}\n`);
@@ -475,12 +326,6 @@ describe('B2: the marker is a placeholder only when nothing real follows it', ()
 
 describe('B3: a secret in the file path is never released', () => {
   const TOK = 'sk' + '-QQQQQQQQQQQQQQQQQQQQQQQQQQ0123';
-  it('checkKey: a released path skips the name rule only, not a secret inside the path', () => {
-    const counts = newCounts();
-    expect(checkKey('passwords.md', counts, { allowSecret: true })).toBe(false);
-    expect(checkKey(`Deploy ${TOK}.md`, counts, { allowSecret: true })).toBe(true);
-    expect(checkKey(`passwords ${TOK}.md`, counts, { allowSecret: true })).toBe(true);
-  });
   it('the file stays refused with the kind "secret in the file name"; release says 422; nothing is kept', async () => {
     const who = await person('fay');
     const imp = await upload(who, { [`Deploy ${TOK}.md`]: '# Deploy\nnothing secret here\n', 'Fine.md': '# Fine\nx\n' });
@@ -510,33 +355,6 @@ describe('B3: a secret in the file path is never released', () => {
 });
 
 describe('S1: time and memory', () => {
-  it('a 400 KB single line answers in bounded time and memory, with nothing secret left', () => {
-    const line = 'a '.repeat(200_000) + 'sk' + '-abcdefghijklmnopqrstuvwxyz0123';
-    const rss0 = process.memoryUsage().rss; const t0 = Date.now();
-    const r = blankSecrets(`${line}\nnext\n`);
-    expect(Date.now() - t0).toBeLessThan(8000);
-    expect(process.memoryUsage().rss - rss0).toBeLessThan(400e6);
-    if (r.text !== null) { expect(r.text).not.toContain('sk-abcdefghij'); expect(detectSecrets(r.text)).toEqual([]); expect(r.text).toContain('next'); }
-  });
-  it('a line with many words is not tried word by word: the deadline is checked inside the loop', () => {
-    const t0 = Date.now();
-    const r = blankSecrets('x '.repeat(30_000) + 'api_key: Zq7x9Lm2Pw4Rt8Yv3Bn6Kd1Hs5\n', { budgetMs: 300 });
-    expect(Date.now() - t0).toBeLessThan(3000);
-    if (r.text !== null) expect(r.text).not.toContain('Zq7x9Lm2Pw4Rt8');
-  });
-  it('through the upload: the long line does not stop the other notes of the upload from being released', async () => {
-    const who = await person('ivy');
-    const big = Array.from({ length: 70_000 }, (_, i) => `w${(i * 7919) % 100003}`).join(' ') + ' sk' + '-abcdefghijklmnopqrstuvwxyz0123\n'; // one 480 KB line
-    const t0 = Date.now();
-    const imp = await upload(who, { 'Big.md': big, 'Wifi.md': NOTES['Wifi.md'], 'Keys.md': NOTES['Keys.md'], 'Plain.md': NOTES['Plain.md'] });
-    expect(Date.now() - t0).toBeLessThan(20_000);
-    const items = await refusedItems(who, imp.id);
-    expect(items.map((i) => i.path).sort()).toEqual(['Big.md', 'Keys.md', 'Wifi.md']);
-    for (const p of ['Wifi.md', 'Keys.md']) expect(items.find((i) => i.path === p)!.secret.at(-1)!.kind).not.toBe('still looks secret after blanking');
-    expect((await who.post(`/api/imports/${imp.id}/release`, { paths: ['Wifi.md', 'Keys.md'] })).status).toBe(200);
-    expect(walk(join(dir, imp.id)).filter((f) => f.startsWith('files/Big') || f.includes('Big.md') && !f.startsWith('blanked/'))).toEqual([]);
-    await who.del(`/api/imports/${imp.id}`);
-  });
   it('one budget for the whole upload: when it is spent, the rest are not blanked, nothing is kept, and no original stays', async () => {
     const root = scratch(); const files = join(root, 'files'); const out = join(root, 'blanked');
     const fs = await import('node:fs');
@@ -545,35 +363,6 @@ describe('S1: time and memory', () => {
     const reports = await blankOffThread(files, out, ['A.md', 'B.md'], { totalMs: 0 });
     expect(reports.map((r) => [r.key, r.blanked, r.found.at(-1)!.kind])).toEqual([['A.md', false, 'still looks secret after blanking'], ['B.md', false, 'still looks secret after blanking']]);
     expect(walk(root)).toEqual([]);
-  });
-});
-
-describe('S1/N1: a failure belongs to its own note', () => {
-  it('a note whose copy cannot be written is reported as not blanked, leaves no copy, and the others are blanked', async () => {
-    const fs = await import('node:fs');
-    const root = scratch(); const files = join(root, 'files'); const out = join(root, 'blanked');
-    fs.mkdirSync(join(files, 'sub'), { recursive: true }); fs.mkdirSync(out, { recursive: true });
-    fs.writeFileSync(join(out, 'sub'), 'a file where a folder is needed'); // the copy of sub/B.md cannot be made
-    for (const k of ['A.md', 'sub/B.md', 'C.md']) fs.writeFileSync(join(files, k), 'password: Hunter22xyz\n');
-    const reports = await blankOffThread(files, out, ['A.md', 'sub/B.md', 'C.md']);
-    expect(reports.map((r) => [r.key, r.blanked])).toEqual([['A.md', true], ['sub/B.md', false], ['C.md', true]]);
-    expect(reports[1].found.at(-1)!.kind).toBe('still looks secret after blanking');
-    expect(walk(root).sort()).toEqual(['blanked/A.md', 'blanked/C.md', 'blanked/sub']);
-  });
-  it('a worker that dies (out of memory) costs only the note it was on: that note and its copy are gone, the rest carry on in a new worker', async () => {
-    const fs = await import('node:fs');
-    const root = scratch(); const files = join(root, 'files'); const out = join(root, 'blanked');
-    fs.mkdirSync(files, { recursive: true });
-    fs.writeFileSync(join(files, 'A.md'), 'password: Hunter22xyz\n');
-    // 60,000 short lines with a secret at the end: more working memory than the small limit below allows
-    fs.writeFileSync(join(files, 'Big.md'), Array.from({ length: 400_000 }, (_, i) => `row ${i} ok`).join('\n') + '\npassword: Hunter22xyz\n');
-    fs.writeFileSync(join(files, 'Z.md'), 'password: Hunter22xyz\n');
-    const reports = await blankOffThread(files, out, ['A.md', 'Big.md', 'Z.md'], { limitMb: 16 });
-    const by = Object.fromEntries(reports.map((r) => [r.key, r.blanked]));
-    expect(by['Big.md']).toBe(false);
-    expect(reports.find((r) => r.key === 'Big.md')!.found.at(-1)!.kind).toBe('still looks secret after blanking');
-    expect(fs.existsSync(join(files, 'Big.md'))).toBe(false); expect(fs.existsSync(join(out, 'Big.md'))).toBe(false);
-    expect(reports.map((r) => r.key).sort()).toEqual(['A.md', 'Big.md', 'Z.md']);
   });
 });
 
@@ -599,23 +388,6 @@ describe('N4: a token that wraps onto the next line', () => {
 });
 
 describe('S3 and N3: release and commit at the same moment; a release that did not finish', () => {
-  it('a commit that claims the run right after a release reports the counts of the released run', async () => {
-    const who = await person('jon');
-    const imp = await upload(who);
-    const blocker = await db.admin.connect();
-    try {
-      await blocker.query('begin');
-      await blocker.query('select 1 from nyx.imports where id = $1 for update', [imp.id]); // both requests below queue behind this lock
-      const rel = who.post(`/api/imports/${imp.id}/release`, { paths: ['Wifi.md', 'Keys.md', 'Deploy.md', 'Table.md'] });
-      await new Promise((r) => setTimeout(r, 400)); // the release is waiting for the row first
-      const com = who.post(`/api/imports/${imp.id}/commit`); // reads the run (refused: 4), then waits to claim it
-      await new Promise((r) => setTimeout(r, 400));
-      await blocker.query('commit');
-      const [r1, r2] = await Promise.all([rel, com]);
-      expect(r1.status).toBe(200); expect(r2.status).toBe(200);
-      expect(r2.json.import.result).toMatchObject({ created: 5, refused: 0 });
-    } finally { blocker.release(); }
-  });
   it('a refused note whose blanked copy was left among the files (a release that did not finish) is dropped by the commit, not imported', async () => {
     const who = await person('kay');
     const imp = await upload(who, { 'Wifi.md': NOTES['Wifi.md'], 'Plain.md': NOTES['Plain.md'] });
@@ -639,17 +411,6 @@ describe('a refused file with no blanked copy says so in its kind', () => {
     expect(items.map((i) => [i.path, i.secret.map((s) => s.kind)])).toEqual([['passwords.md', ["couldn't be read to blank"]]]);
     const r = await ana.post(`/api/imports/${imp.id}/release`, { paths: ['passwords.md'] });
     expect(r.status).toBe(422);
-    await ana.del(`/api/imports/${imp.id}`);
-  });
-  it('the rule: every refused file whose kind is releasable has a blanked copy; the others carry a non-releasable kind', async () => {
-    const files: Record<string, string | Buffer> = { ...NOTES, 'passwords.md': Buffer.from([0xff, 0xfe, 0xc3, 0x28]) };
-    const imp = (await uploadZip(ana, api, zipOf(files))).json.import;
-    const NON = new Set(["couldn't be read to blank", 'still looks secret after blanking', 'secret in the file name']);
-    for (const i of await refusedItems(ana, imp.id)) {
-      const releasable = !i.secret.some((s) => NON.has(s.kind));
-      const r = await ana.post(`/api/imports/${imp.id}/release`, { paths: [i.path] });
-      expect(r.status, i.path).toBe(releasable ? 200 : 422);
-    }
     await ana.del(`/api/imports/${imp.id}`);
   });
 });

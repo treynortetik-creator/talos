@@ -21,7 +21,12 @@ you write a file, and do not `cd`.
    `bash {{TALOS_HOME}}/scripts/talos-py.sh {{TALOS_HOME}}/scripts/brief-notes.py`. It leaves out every note marked
    confidential or archived, and it does not say that any note was left out. That list REPLACES `wiki/_index.md`:
    do not read the index (it names every note). Read and use only notes on the list; a note that is not on it does not
-   exist for this brief, however a search or a link reached it. If the list's first line says the note-privacy rule is
+   exist for this brief, however a search or a link reached it. On a large wiki the list is too long to print: the
+   command then writes it to `{{TALOS_HOME}}/.index/brief-notes.txt` and prints the pages (offset and limit) to Read. That
+   file is then the list. Use it only when this run's output names it. To look up a name, Grep that one file by its full path,
+   in any letter case, for each word of the name on its own; read every page if Grep is not available. If the first line says
+   NOT COMPLETE, use the notes it does show, file no stub in step 5, and say in the brief and the report that the note list
+   was cut short. If the list's first line says the note-privacy rule is
    missing, the check failed closed: use no wiki note at all, write a wiki-only brief and say so in the report. Then read for context: `memory/STATE.md`,
    `memory/HANDOFF.md`, and yesterday's brief in `memory/briefs/` if there is one. If `memory/brief-sources.md` exists, it lists the sources and caps
    to use (see MORNING-BRIEF.md in the agent folder for its format). If it does not exist, write a
@@ -44,8 +49,8 @@ you write a file, and do not `cd`.
 5. File selectively, at most five wiki writes in total. File only: (a) a person who appears in two or
    more sources, (b) a durable fact that changes an existing note (a role, a date, an owner), (c) a stub
    for a named thing the wiki has never heard of (first look the name up in the step 2 list, by
-   title, file name and alias, in any letter case and with spaces for dashes; the list is complete, so a stub is filed
-   only when nothing on it matches), plus the inbound [[link]] added to the note where the
+   title, file name and alias, in any letter case and with spaces for dashes; when the list is in a file, look in the file; the list is complete
+   unless it says NOT COMPLETE, so a stub is filed only when nothing on it matches), plus the inbound [[link]] added to the note where the
    name came up (a stub with no inbound link is invisible). Never open, quote, name or edit a note that is not on the
    step 2 list, and never add a link to one. Never file meeting recaps, anything already
    present, speculation about people, or the brief itself. Follow the schema in `wiki/README.md` (four

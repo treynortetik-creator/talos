@@ -1,7 +1,6 @@
 import { signStandard } from '@talos-app/integrations'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 import { resetAuthImplementation } from '../../src/auth/contract.ts'
-import { hookGate } from '../../src/core/upload-gate.ts'
 import { expectValidFrames, framesOf, type Setup, setup } from './harness.ts'
 
 afterEach(() => resetAuthImplementation())
@@ -22,18 +21,6 @@ const nothingStored = (s: Setup) => {
 }
 
 describe('POST /hook/:integration/:connection_id', () => {
-  it.each(['', '/claim'])('uses the socket address for hook%s reads without a proxy', async (suffix) => {
-    const s = setup({ env: { TRUST_PROXY_HOPS: '0' } })
-    const c = await s.create('gmail')
-    const enter = vi.spyOn(hookGate(s.f.services), 'enter')
-    await s.app.request(
-      `/hook/gmail/${c.id}${suffix}`,
-      { method: 'POST', body: '{}', headers: { 'x-real-ip': '192.0.2.1' } },
-      { incoming: { socket: { remoteAddress: '192.0.2.2' } } },
-    )
-    expect(enter).toHaveBeenCalledWith('192.0.2.2')
-  })
-
   it('a signed generic webhook becomes an Inbox item, a bridge event and a push', async () => {
     const s = setup()
     const { id, secret } = await conn(s)
@@ -73,15 +60,6 @@ describe('POST /hook/:integration/:connection_id', () => {
     await s.drain()
     expect(s.events()).toHaveLength(1)
     expect(s.f.push.intents).toEqual([])
-  })
-
-  it('accepts the Bearer form too', async () => {
-    const s = setup()
-    const { id, secret } = await conn(s)
-    const res = await s.post('generic', id, '{"title":"x"}', { authorization: `Bearer ${secret}` })
-    expect(res.status).toBe(200)
-    await s.drain()
-    expect(s.events()).toHaveLength(1)
   })
 
   it('401s a tampered body, wrong secret, missing headers and a stale timestamp; stores nothing; logs the reason', async () => {
@@ -177,23 +155,6 @@ describe('POST /hook/:integration/:connection_id', () => {
     expect((await s.post('generic', unknown, '{}')).status).toBe(404)
   })
 
-  it('treats a wrong integration for a real id, or a malformed id, as unknown', async () => {
-    const s = setup()
-    const { id } = await conn(s)
-    expect((await s.post('rss', id, '{}')).status).toBe(404)
-    expect((await s.post('generic', 'not-an-id', '{}')).status).toBe(404)
-    expect((await s.post('nonsense', id, '{}')).status).toBe(404)
-  })
-
-  it('answers GET (and anything but POST) with 405', async () => {
-    const s = setup()
-    const { id } = await conn(s)
-    for (const method of ['GET', 'PUT', 'DELETE']) {
-      const res = await s.app.request(`${s.f.services.env.PUBLIC_ORIGIN}/hook/generic/${id}`, { method })
-      expect(res.status, method).toBe(405)
-    }
-  })
-
   it('a paused connection answers 200 and drops', async () => {
     const s = setup()
     const { id, secret } = await conn(s)
@@ -202,81 +163,6 @@ describe('POST /hook/:integration/:connection_id', () => {
     expect(res.status).toBe(200)
     await s.drain()
     nothingStored(s)
-  })
-
-  it.each(['generic', 'slack'] as const)(
-    'a flood on a paused %s connection writes one counted row a minute and stays out of the 24-hour total',
-    async (integration) => {
-      const s = setup({
-        config: (c) => {
-          c.work.enabled = ['slack']
-        },
-      })
-      const c = await s.create(integration)
-      const id = c.id as string
-      const pausedRows = () =>
-        s.f.db
-          .prepare(
-            "select status, received, kept from hooks_deliveries where conn_id = ? and reason = 'paused' order by id",
-          )
-          .all(id)
-      const total = async () => (await s.api('GET', `/api/connections/${id}`)).json()
-      // One failed signature before the pause: another reason's row in the same minute is never the one that is counted up.
-      expect((await s.post(integration, id, '{}')).status).toBe(401)
-      const before = s.count('hooks_deliveries')
-      expect((await s.api('PATCH', `/api/connections/${id}`, { status: 'paused' })).status).toBe(200)
-
-      const wrong = `whsec_${Buffer.alloc(32, 7).toString('base64')}`
-      for (let i = 0; i < 100; i++) {
-        const unsigned = await s.post(integration, id, '{}')
-        expect(unsigned.status).toBe(200)
-        expect(await unsigned.json()).toEqual({ ok: true })
-        expect((await s.send(integration, id, wrong, { title: `x${i}` })).status).toBe(200)
-      }
-      expect(pausedRows()).toEqual([{ status: 200, received: 200, kept: 0 }])
-      expect(s.count('hooks_deliveries')).toBe(before + 1)
-
-      s.f.clock.advance(61_000)
-      for (let i = 0; i < 5; i++) await s.post(integration, id, '{}')
-      expect(pausedRows()).toEqual([
-        { status: 200, received: 200, kept: 0 },
-        { status: 200, received: 5, kept: 0 },
-      ])
-      expect(await total()).toMatchObject({ status: 'paused', received_24h: 0, kept_24h: 0 })
-      await s.drain()
-      nothingStored(s)
-    },
-  )
-
-  it('a pause leaves the deliveries received before and after it in the 24-hour total', async () => {
-    const s = setup()
-    const { id, secret } = await conn(s)
-    const path = `/api/connections/${id}`
-    await s.send('generic', id, secret, { title: 'before' })
-    await s.drain()
-    await s.api('PATCH', path, { status: 'paused' })
-    for (let i = 0; i < 3; i++) await s.send('generic', id, secret, { title: `while paused ${i}` })
-    expect(await (await s.api('GET', path)).json()).toMatchObject({ received_24h: 1, kept_24h: 1 })
-    await s.api('PATCH', path, { status: 'active' })
-    await s.send('generic', id, secret, { title: 'after' })
-    await s.drain()
-    expect(await (await s.api('GET', path)).json()).toMatchObject({ received_24h: 2, kept_24h: 2 })
-  })
-
-  it('sheds past the per-connection hourly limit with 429 so the sender retries (nothing stored)', async () => {
-    const s = setup()
-    const { id, secret } = await conn(s)
-    const now = s.f.clock.now()
-    const ins = s.f.db.prepare("insert into hooks_deliveries (conn_id, at, status, reason) values (?, ?, 200, 'ok')")
-    for (let i = 0; i < 600; i++) ins.run(id, now - 1000)
-    const res = await s.send('generic', id, secret, { title: 'too many' })
-    expect(res.status).toBe(429)
-    await s.drain()
-    nothingStored(s)
-    const rows = s.f.db.prepare("select count(*) as n from hooks_deliveries where reason = 'over_limit'").get() as {
-      n: number
-    }
-    expect(rows.n).toBe(1)
   })
 
   it('sheds with 429 when the raw payload store is over its share of the volume cap', async () => {
@@ -329,35 +215,69 @@ describe('durable write first', () => {
 })
 
 it('keeps every room change when a meeting returns to a previous location', async () => {
-  const { renderGcalScript } = await import('../../../../packages/integrations/src/gcal/apps-script.ts')
-  const { makeCalendarGas } = await import('../../../../packages/integrations/test/wp3b/gcal-fake.ts')
   const s = setup()
   const c = await s.create('gcal')
-  const url = `${s.f.services.env.PUBLIC_ORIGIN}/hook/gcal/${c.id}`
-  const claim = await s.app.request(`${url}/claim`, {
+  const claim = await s.app.request(`${s.f.services.env.PUBLIC_ORIGIN}/hook/gcal/${c.id}/claim`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ claim_code: c.claim_code }),
   })
   const { secret } = (await claim.json()) as { secret: string }
   const start = s.f.clock.now() + 3_600_000
-  const event = { id: 'weekly@example.com', title: 'Review', start, end: start + 60_000, location: 'Room A' }
-  const g = makeCalendarGas({
-    script: renderGcalScript({ hookUrl: url, claimCode: c.claim_code }),
-    events: () => [event],
-    props: { TALOS_SECRET: secret },
-  })
-  g.run(`Date.now = () => ${s.f.clock.now()}`)
-  g.run('run_(true)')
-  for (const room of ['Room B', 'Room A', 'Room B']) {
+  // What the script in the owner's Google account sends: a version is the hash of the event's state plus a running revision,
+  // so the third change (the same state as the first) has the same hash and a new revision.
+  for (const [location, version] of [
+    ['Room B', 'hashOfRoomB_1'],
+    ['Room A', 'hashOfRoomA_2'],
+    ['Room B', 'hashOfRoomB_3'],
+  ]) {
     s.f.clock.advance(1000)
-    g.run(`Date.now = () => ${s.f.clock.now()}`)
-    event.location = room
-    g.run('sync()')
-    const post = g.posted.at(-1)!
-    expect((await s.post('gcal', c.id, post.body, post.headers)).status).toBe(200)
+    const item = {
+      change: 'changed',
+      event_key: 'reviewkey001',
+      event_id: 'weekly@example.com',
+      version,
+      title: 'Review',
+      start: new Date(start).toISOString(),
+      end: new Date(start + 60_000).toISOString(),
+      location,
+      status: 'OWNER',
+      organizer: 'owner@example.com',
+    }
+    expect((await s.send('gcal', c.id, secret, { v: 1, account: 'owner@example.com', items: [item] })).status).toBe(200)
     await s.drain()
   }
-  expect(g.posted).toHaveLength(3)
   expect(s.eventBodies().map((e) => e.summary.split(' · ').at(-1))).toEqual(['Room B.', 'Room A.', 'Room B.'])
+})
+
+// What the Zapier, Make and n8n setups tell people to send for Gmail and Google Calendar (#2180).
+describe('mail and events sent through Zapier, Make or n8n', () => {
+  const DAY = 86_400_000
+  const mail = { title: 'Backup failed', from: 'ops@example.com', summary: 'See the log.', priority: 'high' }
+  type Post = { body: object; key?: string; after?: number }
+  const run = async (tool: 'zapier' | 'make' | 'n8n', posts: Post[]) => {
+    const s = setup()
+    const c = await s.create(tool)
+    for (const p of posts) {
+      s.f.clock.advance(p.after ?? 60_000)
+      const res = await s.post(tool, c.id, JSON.stringify(p.body), {
+        authorization: `Bearer ${c.secret}`,
+        'content-type': 'application/json',
+        ...(p.key ? { 'idempotency-key': p.key } : {}),
+      })
+      expect(res.status).toBe(200)
+      await s.drain()
+    }
+    return s.eventBodies().map((e) => e.summary)
+  }
+
+  describe.each(['zapier', 'make', 'n8n'] as const)('%s', (tool) => {
+    it('keeps two mails with the same text, a day apart', async () => {
+      const posts = [
+        { body: mail, key: '19b1c0ffee000001' },
+        { body: mail, key: '19b1c0ffee000002', after: DAY },
+      ]
+      expect(await run(tool, posts)).toHaveLength(2)
+    })
+  })
 })

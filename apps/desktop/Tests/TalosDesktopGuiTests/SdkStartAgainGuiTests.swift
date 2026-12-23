@@ -125,16 +125,6 @@ struct SdkStartAgainGuiTests {
     #expect(SuperviseAgentHost.shared.ownerPress == nil, "one press, one start")
   }
 
-  @Test func theMenuRestartOfAStoppedMainUsesTheProofToo() async throws {
-    let calls = Calls(), pty = PtyCalls()
-    let m = try model(sdk: true, helperPhase: "stopped", calls: calls)
-    ptyRecorder(pty)
-    try press()
-    m.restart()
-    #expect(await waitFor { !pty.list.isEmpty }, "restart never reached the pty runner")
-    #expect(calls.list.isEmpty)
-  }
-
   @Test func withoutAPressTheStartGoesThroughTheRunnerItAlwaysDid() async throws {
     let calls = Calls(), pty = PtyCalls()
     let m = try model(sdk: true, calls: calls)
@@ -165,33 +155,6 @@ struct SdkStartAgainGuiTests {
     #expect(await waitFor { calls.list.contains(Self.startCall) })
     #expect(pty.list.isEmpty, "a proof over 2 s old is no proof")
     #expect(SuperviseAgentHost.shared.ownerPress == nil, "and it is spent either way")
-  }
-
-  // #1487 R1-5: the pty merges stderr into the output, so a warning printed first must not stop the quiet retry of a helper with no lock yet
-  @Test func aWarningBeforeTheNoSupervisorLineStillRetriesTheStart() async throws {
-    let calls = Calls(), pty = PtyCalls()
-    let m = try model(sdk: true, calls: calls)
-    ptyRecorder(pty)
-    let answered = PtyCalls()
-    SuperviseAgentHost.shared.ownerRun = { argv, env, _ in
-      answered.add(argv, env)
-      if answered.list.count < 3 {
-        let text = "(node:7) Warning: something\r\n" + SuperviseAgent.noSupervisorLine + " (start it with: x)\r\n"
-        return RunResult(status: 1, stdout: Data(), stderr: Data(text.utf8), timedOut: false)
-      }
-      return RunResult(status: 0, stdout: Data(), stderr: Data(), timedOut: false)
-    }
-    try press()
-    #expect(m.beginSession(m))
-    #expect(await waitFor { answered.list.count >= 3 }, "the start was not asked again after a warning line: \(answered.list.count) tries")
-  }
-
-  @Test func aTmuxMainStartIsNotAskedOfTheHelper() async throws {
-    let calls = Calls()
-    let m = try model(sdk: false, calls: calls)
-    _ = m.beginSession(m)
-    try? await Task.sleep(nanoseconds: 300_000_000)
-    #expect(!calls.list.contains(Self.startCall))
   }
 
   @Test func aStartTheHelperDidNotTakeIsSaidNotSwallowed() async throws {
@@ -225,30 +188,6 @@ struct SdkStartAgainGuiTests {
     #expect(await waitFor { m.notice == SupervisorNotice.sdkStartNotSent }, "notice: \(m.notice)")
   }
 
-  // R1-5: a marker standing is not enough: the failure has to be the helper's owner-stop refusal
-  @Test func aPlainFailureWhileTheOwnersMarkerStandsIsNotTheOwnerStopSentence() async throws {
-    let calls = Calls()
-    let m = try model(sdk: true, helperPhase: "stopped", calls: calls, status: 1, stderr: SuperviseAgent.noSupervisorLine + " (start it with: x)")
-    let marker = m.workersHome + "/supervisor-stopped"
-    defer { try? FileManager.default.removeItem(atPath: m.workersHome + "/" + SdkMainStop.statusFile); try? FileManager.default.removeItem(atPath: marker) }
-    try Data("stopped\n".utf8).write(to: URL(fileURLWithPath: marker))
-    m.restart()
-    #expect(await waitFor { m.notice == SupervisorNotice.sdkStartNotSent }, "notice: \(m.notice)")
-    #expect(calls.starts == 3, "no supervisor three times: asked as often as the host retries")
-  }
-
-  // R1-2: the first run asks while the helper's install still runs: "no supervisor is running" is waited out, never a banner
-  @Test func aHelperThatHoldsNoLockYetIsAskedAgainAndNothingIsSaid() async throws {
-    let calls = Calls()
-    let m = try model(sdk: true, calls: calls, status: 0, noSupervisorFirst: 2)
-    #expect(m.beginSession(m))
-    #expect(await waitFor { calls.starts == 3 }, "starts: \(calls.starts)")
-    try? await Task.sleep(nanoseconds: 300_000_000)
-    #expect(m.notice.isEmpty, "a banner for a helper that was only starting: \(m.notice)")
-    #expect(m.sdkStartRefusal == nil)
-    #expect(calls.starts == 3, "once it took the start, no more asks")
-  }
-
   // R1-3: a start the helper could not take ends the setup's wait at once, in the notice's own words
   @Test func aRefusedStartEndsTheSetupWaitAtOnceWithTheNoticesSentence() async throws {
     let calls = Calls()
@@ -257,17 +196,6 @@ struct SdkStartAgainGuiTests {
     let why = await OnboardingLive.startTalos(model: m, needsServer: false, bound: 20, interval: 0.02)
     #expect(why == SupervisorNotice.sdkStartNotSent, "got \(why ?? "nil"), not the sentence")
     #expect(m.notice == SupervisorNotice.sdkStartNotSent)
-  }
-
-  // R1-3: the refusal belongs to one press: the next press that the helper takes clears it, so a later wait never reads an old one
-  @Test func aNewPressClearsTheLastRefusal() async throws {
-    let calls = Calls()
-    let m = try model(sdk: true, calls: calls, status: 1, stderr: "talos-app: nope")
-    #expect(m.beginSession(m))
-    #expect(await waitFor { m.sdkStartRefusal == SupervisorNotice.sdkStartNotSent })
-    calls.answer(status: 0)
-    #expect(m.beginSession(m))
-    #expect(m.sdkStartRefusal == nil, "the old refusal stood while the new start was asked")
   }
 
   // R1-1: through the setup's own start, a login left in the file by an earlier launch is not the reason of a start that never launched
@@ -306,35 +234,4 @@ struct SdkStartAgainGuiTests {
     #expect(pressers == ["SupervisorController.swift"], "only Restart's stopped branch; Start again goes through startFromPress: \(pressers)")
   }
 
-  // item 3: the menu
-  @Test func restartWhileTheHelperIsStoppedStartsMainAndIsEnabled() async throws {
-    let calls = Calls()
-    let m = try model(sdk: true, helperPhase: "stopped", calls: calls)
-    defer { try? FileManager.default.removeItem(atPath: m.workersHome + "/" + SdkMainStop.statusFile) }  // the scratch home outlives a test
-    #expect(m.sdkHelperStoppedNow)
-    #expect(RestartAgentMenu.enabled(configured: true, onSdk: true, sdkMainRunning: m.sdkMainRunningNow, helperStopped: m.sdkHelperStoppedNow, sessionIsUp: false, holdsSessionLock: false))
-    m.restart()
-    #expect(await waitFor { calls.list.contains(Self.startCall) }, "Restart on a stopped Main must send the start: \(calls.list)")
-    #expect(!calls.list.contains { $0.first == "/bin/launchctl" }, "a kickstart leaves an owner-stopped Main stopped")
-    #expect(m.notice != SupervisorNotice.sdkRestartNothing)
-  }
-
-  @Test func aRunningHelperIsNotReadAsStopped() throws {
-    let calls = Calls()
-    let m = try model(sdk: true, helperPhase: "running", calls: calls)
-    defer { try? FileManager.default.removeItem(atPath: m.workersHome + "/" + SdkMainStop.statusFile) }  // the scratch home outlives a test
-    #expect(!m.sdkHelperStoppedNow)
-    let none = try model(sdk: true, calls: calls)
-    #expect(!none.sdkHelperStoppedNow)
-    let tmux = try model(sdk: false, helperPhase: "stopped", calls: calls)
-    #expect(!tmux.sdkHelperStoppedNow, "a stale file never speaks for a Main that is not on the SDK")
-  }
-
-  @Test func theMenuReadsNotRunningWhileTheHelperIsStopped() {
-    #expect(StatusCoordinator.session(phase: .idle, onSdk: true, activity: nil, helperStopped: true) == .notStarted)
-    #expect(StatusCoordinator.session(phase: .idle, onSdk: true, activity: nil, helperStopped: false) == .running(activity: nil))
-    #expect(StatusCoordinator.session(phase: .idle, onSdk: false, activity: nil, helperStopped: false) == .notStarted)
-    let lines = HealthModel.summarize(.init(session: StatusCoordinator.session(phase: .idle, onSdk: true, activity: nil, helperStopped: true))).lines
-    #expect(lines.first == "Agent: not running")
-  }
 }

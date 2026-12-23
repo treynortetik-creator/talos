@@ -11,5 +11,6 @@
   "jobs_file": "$HOME/.config/chronos/jobs.json",
   "state_dir": "$HOME/.chronos/state",
   "registry_synced_folder": false,
+  "misses": [],
   "schedules": []
 }

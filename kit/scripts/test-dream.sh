@@ -32,6 +32,11 @@ python3 -W ignore "$KIT/scripts/dream/tests/test_dream_privacy.py" >"$LOG4" 2>&1
 RC4=$?
 cat "$LOG4" >>"$LOG"
 [ "$RC" -eq 0 ] && RC=$RC4
+LOG6="$T/unittest-bytes.log"            # a note's own bytes and line endings survive the night and the undo (#2185)
+python3 -W ignore "$KIT/scripts/dream/tests/test_dream_bytes.py" >"$LOG6" 2>&1
+RC6=$?
+cat "$LOG6" >>"$LOG"
+[ "$RC" -eq 0 ] && RC=$RC6
 # the same privacy tests with PyYAML blocked: a fake yaml.py first on PYTHONPATH raises ImportError, so the rule takes its line reader
 # (a machine without PyYAML, such as the Mac the kit is gated on, runs it this way)
 mkdir -p "$T/noyaml" && printf 'raise ImportError("PyYAML blocked for this run")\n' >"$T/noyaml/yaml.py"

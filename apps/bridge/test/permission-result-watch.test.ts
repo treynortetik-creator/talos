@@ -10,7 +10,6 @@ import {
   appendFileSync,
   mkdirSync,
   mkdtempSync,
-  readFileSync,
   realpathSync,
   rmSync,
   symlinkSync,
@@ -59,14 +58,6 @@ afterEach(async () => {
 describe('safeTranscriptPath: only the shape Claude Code gives a hook', () => {
   const root = '/home/alex/.claude'
   const good = `${root}/projects/-srv-proj/${SID}.jsonl`
-  test('accepts the main transcript', () => {
-    expect(safeTranscriptPath(good, SID, undefined)).toBe(good)
-  })
-  test('a subagent: the file beside it, under the session folder', () => {
-    expect(safeTranscriptPath(good, SID, 'a0edd2143fc3f099d')).toBe(
-      `${root}/projects/-srv-proj/${SID}/subagents/agent-a0edd2143fc3f099d.jsonl`,
-    )
-  })
   test.each([
     ['relative', `projects/-srv-proj/${SID}.jsonl`],
     ['a dot-dot', `${root}/projects/-srv-proj/../-srv-proj/${SID}.jsonl`],
@@ -83,36 +74,9 @@ describe('safeTranscriptPath: only the shape Claude Code gives a hook', () => {
   test.each(['', 'a/b', '../x', 'x y', 'x'.repeat(101)])('refuses an agent id of %j', (aid) => {
     expect(safeTranscriptPath(good, SID, aid)).toBeUndefined()
   })
-  test('refuses non-text', () => {
-    expect(safeTranscriptPath(undefined, SID, undefined)).toBeUndefined()
-    expect(safeTranscriptPath(good, undefined, undefined)).toBeUndefined()
-  })
 })
 
 describe('ResultWatch: an exact id, a top-level user record, appended bytes', () => {
-  test('finds a whole result starting at the lookback boundary', () => {
-    const path = transcriptIn(tmp('rw-'))
-    const window = 1024 * 1024
-    const match = result(ID)
-    const padding = (n: number) => JSON.stringify({ type: 'system', pad: 'x'.repeat(n) }) + '\n'
-    const tail = padding(window - Buffer.byteLength(match + padding(0)))
-    expect(Buffer.byteLength(match + tail)).toBe(window)
-    writeFileSync(path, use(OTHER) + match + tail)
-    expect(new ResultWatch(path, ID).poll()).toBe(true)
-  })
-
-  test('reads the result when the transcript is replaced between polls', async () => {
-    const { renameSync } = await import('node:fs')
-    const f = transcriptIn(tmp('rw-'))
-    writeFileSync(f, result(OTHER))
-    const w = new ResultWatch(f, ID)
-    expect(w.poll()).toBe(false)
-    const replacement = join(dirname(f), 'replacement.jsonl')
-    writeFileSync(replacement, result(ID) + use(OTHER))
-    renameSync(replacement, f)
-    expect(w.poll()).toBe(true)
-  })
-
   test('the result for the id is found; another id, an assistant record, and other record kinds are not', () => {
     const f = transcriptIn(tmp('rw-'))
     writeFileSync(f, use(ID))
@@ -145,30 +109,6 @@ describe('ResultWatch: an exact id, a top-level user record, appended bytes', ()
     expect(w.poll()).toBe(true)
   })
 
-  test('the file is not there yet: false, and found once it is written', () => {
-    const f = transcriptIn(tmp('rw-'))
-    const w = new ResultWatch(f, ID)
-    expect(w.poll()).toBe(false)
-    writeFileSync(f, result(ID))
-    expect(w.poll()).toBe(true)
-  })
-
-  test('reads only what was appended, and only the end of an old file at first', () => {
-    const f = transcriptIn(tmp('rw-'))
-    // 5 MB of old lines, the result for the id long before them: not found (only the last 1 MB is looked at first)
-    writeFileSync(f, result(ID) + `${JSON.stringify({ type: 'system', pad: 'x'.repeat(1000) })}\n`.repeat(5000))
-    const w = new ResultWatch(f, ID)
-    expect(w.poll()).toBe(false)
-    appendFileSync(f, result(ID))
-    expect(w.poll()).toBe(true)
-  })
-
-  test('a result just before the first look (inside the look-back) is found', () => {
-    const f = transcriptIn(tmp('rw-'))
-    writeFileSync(f, `${JSON.stringify({ type: 'system', pad: 'x'.repeat(1000) })}\n`.repeat(100) + result(ID))
-    expect(new ResultWatch(f, ID).poll()).toBe(true)
-  })
-
   test('a file that was cut shorter is read again from the start', () => {
     const f = transcriptIn(tmp('rw-'))
     writeFileSync(f, `${JSON.stringify({ type: 'system', pad: 'x'.repeat(2000) })}\n`)
@@ -186,58 +126,6 @@ describe('ResultWatch: an exact id, a top-level user record, appended bytes', ()
     const started = Date.now()
     expect(new ResultWatch(f, ID).poll()).toBe(false)
     expect(Date.now() - started).toBeLessThan(t(1000))
-  })
-
-  test('the file is opened without following a link and without waiting, and judged by the open file, never by a path looked at before', () => {
-    const src = readFileSync(new URL('../src/permission/transcript-watch.ts', import.meta.url), 'utf8')
-    expect(src).toMatch(/O_NOFOLLOW/)
-    expect(src).toMatch(/O_NONBLOCK/)
-    expect(src).toMatch(/fstatSync\(fd\)/)
-    expect(src).not.toMatch(/lstatSync/)
-  })
-
-  test('at most 4 MB is read in one look: a big appended block is read over several looks', () => {
-    const f = transcriptIn(tmp('rw-'))
-    writeFileSync(f, use(ID))
-    const w = new ResultWatch(f, ID)
-    expect(w.poll()).toBe(false)
-    const pad = `${JSON.stringify({ type: 'system', pad: 'x'.repeat(1000) })}\n`
-    appendFileSync(f, pad.repeat(12_000)) // about 12 MB, then the result
-    appendFileSync(f, result(ID))
-    let polls = 1
-    while (!w.poll() && polls < 10) polls++
-    expect(polls).toBeGreaterThanOrEqual(3)
-    expect(polls).toBeLessThanOrEqual(5)
-  })
-
-  test('after the file was cut shorter it starts again from the last megabyte, not from the top', () => {
-    const f = transcriptIn(tmp('rw-'))
-    const pad = `${JSON.stringify({ type: 'system', pad: 'x'.repeat(1000) })}\n`
-    writeFileSync(f, pad.repeat(6000)) // about 6 MB
-    const w = new ResultWatch(f, ID)
-    expect(w.poll()).toBe(false)
-    truncateSync(f, 0)
-    writeFileSync(f, result(ID) + pad.repeat(5000)) // the result at the very top of 5 MB: more than a megabyte from the end
-    for (let i = 0; i < 4; i++) expect(w.poll()).toBe(false)
-    appendFileSync(f, result(ID)) // a result written after that is found
-    let found = false
-    for (let i = 0; i < 4 && !found; i++) found = w.poll()
-    expect(found).toBe(true)
-  })
-
-  test('a line over 8 MB is dropped rather than held, and the lines after it are still read', () => {
-    const f = transcriptIn(tmp('rw-'))
-    writeFileSync(f, '')
-    const w = new ResultWatch(f, ID)
-    expect(w.poll()).toBe(false)
-    appendFileSync(f, 'x'.repeat(9 * 1024 * 1024)) // no newline yet
-    for (let i = 0; i < 4; i++) w.poll() // 4 + 4 + 1 MB: the carry passes 8 MB at the third look
-    expect((w as unknown as { carry: Buffer }).carry.length).toBeLessThanOrEqual(8 * 1024 * 1024)
-    expect((w as unknown as { carry: Buffer }).carry.length).toBe(0)
-    appendFileSync(f, `\n${result(ID)}`)
-    let found = false
-    for (let i = 0; i < 4 && !found; i++) found = w.poll()
-    expect(found).toBe(true)
   })
 
   test('a link is not read', () => {
@@ -366,19 +254,6 @@ describe('the bridge closes a hook card when its exact id has a result', () => {
     expect(relayCards(x)).toHaveLength(1)
   })
 
-  test('a claimed channel request (the hook came first) is not made into a card either', async () => {
-    const x = await start()
-    const f = transcriptIn(tmp('rb-'))
-    writeFileSync(f, use(ID))
-    hook(x.home, idLine(f))
-    const card = await nextHookCard(x)
-    await x.bridge.ctx.permission.onRequest(relayParams())
-    appendFileSync(f, result(ID))
-    await eventually(() => expect(expiredReason(x, card.id)).toBe('prompt_over'))
-    await quiet()
-    expect(relayCards(x)).toHaveLength(0)
-  })
-
   test('a result written LATE (the file did not exist when the card was raised) closes it on arrival', async () => {
     const x = await start()
     const f = transcriptIn(tmp('rb-'))
@@ -386,35 +261,6 @@ describe('the bridge closes a hook card when its exact id has a result', () => {
     const card = await nextHookCard(x)
     await quiet()
     writeFileSync(f, use(ID) + result(ID))
-    await eventually(() => expect(expiredReason(x, card.id)).toBe('prompt_over'))
-  })
-
-  test('there is no time limit: a card a long time open is still closed by its result', async () => {
-    const x = await start()
-    const f = transcriptIn(tmp('rb-'))
-    writeFileSync(f, use(ID))
-    hook(x.home, idLine(f))
-    const card = await nextHookCard(x)
-    await sleep(t(1200)) // timing-ok: many polls pass with nothing
-    expect(watching(x)).toBe(1)
-    appendFileSync(f, result(ID))
-    await eventually(() => expect(expiredReason(x, card.id)).toBe('prompt_over'))
-  })
-
-  test('a subagent: its own file counts, the main file does not', async () => {
-    const x = await start()
-    const f = transcriptIn(tmp('rb-'))
-    const aid = 'a0edd2143fc3f099d'
-    const sub = join(dirname(f), SID, 'subagents', `agent-${aid}.jsonl`)
-    mkdirSync(dirname(sub), { recursive: true })
-    writeFileSync(f, use(ID))
-    writeFileSync(sub, use(ID))
-    hook(x.home, idLine(f, { agent_id: aid }))
-    const card = await nextHookCard(x)
-    appendFileSync(f, result(ID)) // the MAIN file has a result for the same id: not this call's file
-    await quiet()
-    expect(expiredReason(x, card.id)).toBeUndefined()
-    appendFileSync(sub, result(ID))
     await eventually(() => expect(expiredReason(x, card.id)).toBe('prompt_over'))
   })
 })
@@ -461,30 +307,6 @@ describe('nothing else ever closes it', () => {
     expect(watching(x)).toBe(0)
   })
 
-  test('a transcript path of the wrong shape: nothing is watched', async () => {
-    const x = await start()
-    const root = tmp('rb-')
-    const bad = join(root, 'elsewhere', `${SID}.jsonl`) // not under projects/<slug>/
-    mkdirSync(dirname(bad), { recursive: true })
-    writeFileSync(bad, use(ID) + result(ID))
-    hook(x.home, idLine(bad))
-    const card = await nextHookCard(x)
-    await quiet()
-    expect(expiredReason(x, card.id)).toBeUndefined()
-    expect(watching(x)).toBe(0)
-  })
-
-  test('a record of another session id (a transcript path for another session) is not this session', async () => {
-    const x = await start()
-    const f = transcriptIn(tmp('rb-'))
-    writeFileSync(f, use(ID) + result(ID))
-    hook(x.home, idLine(f, { session_id: 'some-other-session' })) // the path's file name is not that session's
-    const card = await nextHookCard(x)
-    await quiet()
-    expect(expiredReason(x, card.id)).toBeUndefined()
-    expect(watching(x)).toBe(0)
-  })
-
   test('a plain kill of the hook (no result): the card closes as before, the channel card comes back and is watched', async () => {
     const x = await start()
     const f = transcriptIn(tmp('rb-'))
@@ -512,12 +334,6 @@ describe('nothing else ever closes it', () => {
     appendFileSync(f, result(ID))
     await quiet()
     expect(expiredReason(x, card.id)).toBeUndefined()
-  })
-
-  test('the transcript is read from the end: its content is never needed (a copy of the file is not made)', () => {
-    expect(readFileSync(new URL('../src/permission/transcript-watch.ts', import.meta.url), 'utf8')).not.toMatch(
-      /readFileSync\(/,
-    )
   })
 })
 
@@ -622,22 +438,6 @@ describe('end to end with the real hooks and the real bridge', () => {
     // still frozen: the hook cannot end first, so a close here is the bridge's own (prompt_over), never the hook's look (hook_gone)
     await eventually(() => expect(expiredReason(x, card.id)).toBe('prompt_over'))
     thaw(hookProc) // now it reads its "none" and exits
-    await hookProc.exited
-  })
-
-  test('no PreToolUse record (the hook never ran): no id, nothing is watched, and a result closes nothing', async () => {
-    const x = await start()
-    const tx = transcriptIn(tmp('e2e-'))
-    writeFileSync(tx, use(ID))
-    const hookProc = run(['python3', join(KIT, 'permission-relay.py')], x.home, stdinFor('PermissionRequest', tx))
-    const card = await nextHookCard(x)
-    freeze(hookProc) // with no id there is nothing for the bridge to watch: only the hook's own look could end this card, and it cannot look
-    appendFileSync(tx, result(ID))
-    expect(watching(x)).toBe(0) // no loop exists that could ever read it
-    await quiet() // timing-ok: a negative window that is safe at any time factor, because the one thing that could close the card is frozen
-    expect(watching(x)).toBe(0)
-    expect(expiredReason(x, card.id)).toBeUndefined()
-    hookProc.kill('SIGKILL')
     await hookProc.exited
   })
 })

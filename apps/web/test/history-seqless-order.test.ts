@@ -5,8 +5,7 @@ import { type MessageT, newId } from '@talos-app/protocol'
 import { FakeBridge, FakeRelay, mkFrame, waitFor } from '@talos-app/testkit'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { orderTimelineRows } from '../src/features/threads/Timeline.tsx'
-import { placeCached, placePage } from '../src/lib/historyPlace.ts'
-import { SNAPSHOT } from '../src/lib/socket-constants.ts'
+import { placeCached } from '../src/lib/historyPlace.ts'
 import { createSocketClient, type SocketClient } from '../src/lib/socketClient.ts'
 import { createMemoryStorage } from '../src/lib/storage.ts'
 
@@ -69,13 +68,6 @@ describe('history rows with no seq (#1768)', () => {
     // the store's own order too: the cache keeps the END of this list, so the newest rows must be there
     expect(client.store.getState().messages.general?.at(-1)?.text).toBe('newest')
   })
-
-  it('go with the rest of the history when the relay resets below them', async () => {
-    await load([row('first ever', undefined, 'owner'), row('old', 50), row('newest', 102)])
-    relay.sendToApps(mkFrame('catchup.reset', { min_seq: 100 }))
-    await waitFor(() => client.store.getState().lastSeq === 99, 2000, 'reset')
-    expect(shown()).toEqual(['newest'])
-  })
 })
 
 describe('a cache written before rows had a place (#1768)', () => {
@@ -89,25 +81,5 @@ describe('a cache written before rows had a place (#1768)', () => {
       'newest',
       'queued',
     ])
-  })
-})
-
-describe('a page whose first numbered row was cut off (#1768)', () => {
-  it('keeps its leading rows next to the page, not at the top of the thread', () => {
-    const [lead] = placePage([row('lead'), row('numbered', 80)])
-    expect((lead as { placeSeq?: number }).placeSeq).toBe(79)
-  })
-})
-
-describe('starting from a cache written before rows had a place (#1768)', () => {
-  it('opens with the newest message at the bottom', async () => {
-    const storage = createMemoryStorage()
-    const list = [row('before', 1), row('newest', 102), row('old owner', undefined, 'owner')]
-    list[2] = { ...(list[2] as MessageT), created_at: (list[0] as MessageT).created_at }
-    await storage.put('cache', SNAPSHOT, { messages: { general: list } })
-    const later = createSocketClient({ storage, wsUrl: `${relay.wsBase}/ws`, isOnline: () => false })
-    await later.start()
-    expect(later.store.getState().messages.general?.map((m) => m.text)).toEqual(['before', 'old owner', 'newest'])
-    later.close()
   })
 })

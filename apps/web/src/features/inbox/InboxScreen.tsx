@@ -1,4 +1,5 @@
 // `/t/inbox`: Priority / Other tabs, swipe Done / Snooze, item sheet, composer. Hook text is plain text throughout.
+import { type InboxItemT, withoutMentions } from '@talos-app/protocol'
 import { type FormEvent, useEffect, useMemo, useRef, useState } from 'react'
 import type { NavigateFunction } from 'react-router'
 import { useTalos, useTalosClient } from '../../lib/client.ts'
@@ -17,21 +18,26 @@ import {
   TabsTrigger,
 } from '../../ui/index.ts'
 import { CardView } from '../cards/CardView.tsx'
+import { awaitsOwner } from '../cards/logic.ts'
 import { NavScope } from '../cards/nav.tsx'
+import { useRelayNow } from '../cards/util.ts'
 import { prefillComposer } from '../composer/composerStore.ts'
 import type { InboxScreenProps } from '../contracts.ts'
+import { showThread } from '../threads/showThread.ts'
 import { DoneList } from './DoneList.tsx'
 import { EventRow, sourceLabel } from './EventRow.tsx'
 import {
   type InboxTab,
+  openLinkLabel,
   safeHref,
-  snoozeUntil,
   TRUNCATED_NOTICE,
   tabCounts,
   tabItems,
   unreadableNotice,
 } from './logic.ts'
-import { offerUndo, UndoStrip } from './undo.tsx'
+import { SnoozeUntil } from './SnoozeUntil.tsx'
+import { untilWords } from './snoozeTimes.ts'
+import { offerUndo } from './undo.tsx'
 
 export function InboxScreen(_props: InboxScreenProps) {
   return <NavScope>{(navigate) => <InboxScreenInner navigate={navigate} />}</NavScope>
@@ -51,7 +57,6 @@ function InboxScreenInner({ navigate }: { navigate: NavigateFunction }) {
   const config = useTalos((s) => s.config)
   const agent = config?.agent.name ?? 'Talos'
   const tz = config?.timezone ?? 'UTC'
-  const quiet = config?.quiet_window ?? null
   const [request, setRequest] = useState<{ tab: InboxTab | 'done' }>({ tab: 'priority' })
   const { tab } = request
   const [openId, setOpenId] = useState<string | null>(null)
@@ -86,6 +91,9 @@ function InboxScreenInner({ navigate }: { navigate: NavigateFunction }) {
   const found = items.find((i) => i.id === openId) ?? null
   const open = found?.state === 'done' ? null : found
   const related = open?.card_id ? cards.find((c) => c.id === open.card_id) : undefined
+  // While the card waits, its own button is the filled one: Done files the item away with the reply still unsent.
+  const now = useRelayNow()
+  const cardWaits = related !== undefined && awaitsOwner(related, now)
   const href = safeHref(open?.url)
 
   // A double tap on a row lands its second tap on the sheet's backdrop; that tap must not dismiss the sheet it just opened.
@@ -95,6 +103,11 @@ function InboxScreenInner({ navigate }: { navigate: NavigateFunction }) {
     setOpenId(id)
     const it = items.find((i) => i.id === id)
     if (it?.state === 'new') void client.updateInbox(id, { state: 'read', ifState: 'new' })
+  }
+
+  const snooze = (item: InboxItemT, until: number) => {
+    void client.updateInbox(item.id, { state: 'snoozed', snoozeUntil: new Date(until).toISOString() })
+    offerUndo(item, 'snoozed', untilWords(until, Date.now(), tz))
   }
 
   const [askError, setAskError] = useState<string | null>(null)
@@ -126,7 +139,7 @@ function InboxScreenInner({ navigate }: { navigate: NavigateFunction }) {
       if (load.status === 'loading') return <p className="py-12 text-center text-text-2">Loading…</p>
       return (
         <p className="py-12 text-center text-text-2" data-testid="inbox-empty">
-          Inbox zero. Nobody wants anything from you.
+          Nothing new. Mail and messages that need you show up here.
         </p>
       )
     }
@@ -167,7 +180,6 @@ function InboxScreenInner({ navigate }: { navigate: NavigateFunction }) {
             {unreadableNotice(unreadable)}
           </p>
         ) : null}
-        <UndoStrip />
         <Tabs value={tab} onValueChange={(v) => loadTab(v as InboxTab | 'done')}>
           <TabsList aria-label="Inbox">
             <TabsTrigger value="priority">Priority ({counts.priority})</TabsTrigger>
@@ -222,7 +234,7 @@ function InboxScreenInner({ navigate }: { navigate: NavigateFunction }) {
               </p>
               {href ? (
                 <a
-                  className="mt-2 inline-block min-h-11 text-accent-text underline"
+                  className="mt-2 inline-block min-h-11 text-accent-text underline [overflow-wrap:anywhere]"
                   href={href}
                   rel="noopener noreferrer"
                   onClick={(e) => {
@@ -230,7 +242,7 @@ function InboxScreenInner({ navigate }: { navigate: NavigateFunction }) {
                     getPlatform().openExternal(href)
                   }}
                 >
-                  Open source ↗
+                  {openLinkLabel(href)} ↗
                 </a>
               ) : null}
               {related ? (
@@ -244,6 +256,7 @@ function InboxScreenInner({ navigate }: { navigate: NavigateFunction }) {
               <div className="mt-4 flex flex-wrap gap-2">
                 <SheetClose asChild>
                   <Button
+                    variant={cardWaits ? 'outline' : 'primary'}
                     onClick={() => {
                       void client.updateInbox(open.id, { state: 'done' })
                       offerUndo(open, 'done')
@@ -252,27 +265,20 @@ function InboxScreenInner({ navigate }: { navigate: NavigateFunction }) {
                     Done
                   </Button>
                 </SheetClose>
-                <SheetClose asChild>
-                  <Button
-                    variant="outline"
-                    onClick={() => {
-                      void client.updateInbox(open.id, {
-                        state: 'snoozed',
-                        snoozeUntil: snoozeUntil(new Date(), tz, quiet).toISOString(),
-                      })
-                      offerUndo(open, 'snoozed')
-                    }}
-                  >
-                    Snooze
-                  </Button>
-                </SheetClose>
+                <SnoozeUntil
+                  inbox
+                  onPick={(until) => {
+                    snooze(open, until)
+                    setOpenId(null)
+                  }}
+                />
                 <SheetClose asChild>
                   <Button
                     variant="outline"
                     onClick={() => {
                       const target = config?.default_thread ?? 'general'
-                      prefillComposer(target, `re: ${open.title}`, 'append')
-                      navigate(`/t/${target}`)
+                      prefillComposer(target, `re: ${withoutMentions(open.title)}`, 'append')
+                      showThread(navigate, target)
                     }}
                   >
                     Ask {agent}

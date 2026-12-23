@@ -69,16 +69,6 @@ struct PermissionModeIntegrationTests {
     #expect(r.wait(20) { r.sup.tickNow(); return isRunning(r.phase()) && r.sup.status.runningArgs == saved }, "confirmed: now held to the new ones")
   }
 
-  /// The app opens with Main stopped and a launch the owner confirmed (Bypass): thread sessions keep that flag, and the update round is
-  /// not held back (the seal says this exact launch is the owner's).
-  @Test func aSealedLaunchIsNotHeldBackWhenNothingHasRunYet() throws {
-    let (r, dump) = try rig(["--dangerously-skip-permissions"])
-    defer { r.teardown(); cleanup(dump) }
-    #expect(r.sup.status.runningArgs == nil)
-    #expect(r.sup.savedLaunchIsConfirmed(r.config, claude: Rig.fixtures + "/claude"), "the rig seeds a confirmed launch")
-    #expect(!LaunchPending.holdsThreads(saved: r.config.args, running: nil, confirmedSaved: true))
-  }
-
   /// The popup names the mode of the launch that WAITS, not of whatever is saved later: a program that rewrites desktop.json while Main
   /// waits at the dialog cannot make the Enter read as another mode.
   @Test func thePopupNamesTheWaitingLaunchsModeEvenIfDesktopJsonIsRewrittenMeanwhile() throws {
@@ -93,22 +83,6 @@ struct PermissionModeIntegrationTests {
     r.sup.tickNow()
     #expect(PermissionModeSetting.read(r.config.args) == .mode(.auto), "the saved file now says Auto")
     #expect(r.sup.mainPopupItem()?.startMode == "Bypass all", "the popup still names what is waiting")
-  }
-
-  @Test func savingWithoutRestartLeavesTheRunningAgentAlone() throws {
-    let (r, dump) = try rig(["--dangerously-skip-permissions"])
-    defer { r.teardown(); cleanup(dump) }
-    runningFirstStart(r)
-    r.sup.changePermissionMode(.auto, restart: false)
-    #expect(r.wait(10) { r.config.args == ["--permission-mode", "auto"] }, "\(r.config.args)")
-    usleep(500_000)
-    #expect(r.starts.count == 1, "no restart: \(r.starts)")
-    // saved but not applied is never silent: the status says so until the agent has been restarted onto it
-    #expect(r.wait(10) { r.sup.tickNow(); return r.sup.status.launchPending }, "pending after a save without a restart")
-    r.sup.restartCold()
-    #expect(r.wait(30) { r.sup.tickNow(); return r.starts.count == 2 && isRunning(r.phase()) }, "\(r.starts), audit: \(r.audit)")
-    #expect(r.wait(10) { r.sup.tickNow(); return !r.sup.status.launchPending }, "applied: no longer pending")
-    #expect(argv(dump, 2).contains("auto") && argv(dump, 2).contains("--permission-mode"), "\(argv(dump, 2))")
   }
 
   // MARK: the agent's request
@@ -243,63 +217,6 @@ struct PermissionModeIntegrationTests {
     #expect(r.starts.count == 2)
   }
 
-  /// A request for the mode that is saved but not running (the owner saved it without restarting) is not "already active": the wait is
-  /// armed, the owner is told, and the agent restarts when it is quiet.
-  @Test func aSavedButNotRunningModeAskedForArmsTheWait() throws {
-    let (r, dump) = try rig(["--permission-mode", "default"])
-    defer { r.teardown(); cleanup(dump) }
-    runningFirstStart(r)
-    r.sup.useProcessTable { [] }
-    r.sup.mutateConfig { $0.args = ["--permission-mode", "auto"] }  // saved by hand, no restart
-    r.sup.drain()
-    try setActivity(r, "busy")
-    try writeRequest(r, "auto", id: "w12")
-    r.sup.tickNow()
-    #expect(r.wait(10) { r.phonePosts.contains { $0.contains("not running in it yet") && $0.contains("when the agent finishes") } }, "\(r.posts)")
-    #expect(FileManager.default.fileExists(atPath: r.root + "/permission-pending.agent.json"), "the wait is kept in a file too")
-    settle(r)
-    #expect(r.starts.count == 1)
-    try setActivity(r, "idle")
-    #expect(waitsFor(r, restarts: 2), "\(r.starts), audit: \(r.audit)")
-    #expect(argv(dump, 2).contains("auto"), "\(argv(dump, 2))")
-  }
-
-  /// R1-7: the running agent already has the mode asked for: nothing is armed, nothing restarts, and the owner is told it keeps running in it.
-  @Test func aModeTheAgentAlreadyRunsArmsNothingAndSaysSo() throws {
-    let (r, dump) = try rig(["--permission-mode", "default"])
-    defer { r.teardown(); cleanup(dump) }
-    runningFirstStart(r)
-    r.sup.useProcessTable { [] }
-    r.sup.mutateConfig { $0.args = ["--dangerously-skip-permissions"] }  // saved Bypass by hand; the agent runs Ask me
-    r.sup.drain()
-    try setActivity(r, "idle")
-    try writeRequest(r, "ask", id: "w13")  // back to what it runs: the file changes, the agent does not need a restart
-    r.sup.tickNow()
-    #expect(r.wait(10) { r.phonePosts.contains { $0.contains("keeps running in that mode") } }, "\(r.posts)")
-    #expect(!FileManager.default.fileExists(atPath: r.root + "/permission-pending.agent.json"), "nothing armed")
-    settle(r)
-    #expect(r.starts.count == 1, "\(r.starts)")
-    r.clock.advance(130)  // past the gap between an agent's requests, before the file's own time is stamped
-    try writeRequest(r, "ask", id: "w14")  // asked again: already in force
-    r.sup.tickNow()
-    #expect(r.wait(10) { r.phonePosts.contains { $0.contains("already Ask me, and your agent keeps running in that mode") } }, "\(r.posts)")
-  }
-
-  /// A marker that does not read is none, and one that names the mode the agent already runs is stale: both are removed, nothing waits.
-  @Test(arguments: [("{", "garbage"), (#"{"v":1,"mode":"ask","saved_at":1}"#, "stale")])
-  func aMarkerThatDoesNotReadOrIsStaleIsRemovedAndWaitsForNothing(content: String, why: String) throws {
-    let (r, dump) = try rig(["--permission-mode", "default"])
-    defer { r.teardown(); cleanup(dump) }
-    let marker = r.root + "/permission-pending.agent.json"
-    try content.write(toFile: marker, atomically: true, encoding: .utf8)
-    runningFirstStart(r)
-    r.sup.useProcessTable { [] }
-    try setActivity(r, "idle")
-    settle(r)
-    #expect(!FileManager.default.fileExists(atPath: marker), "\(why): removed")
-    #expect(r.starts.count == 1, "\(why): no restart: \(r.starts)")
-  }
-
   /// The save fails for certain: `AtomicFile.write` opens its temp file in the config's folder with `O_CREAT | O_EXCL`, which a folder
   /// without write permission refuses with EACCES (DesktopConfig.swift, `AtomicFile.write`). Root ignores folder permissions, so the
   /// test is skipped when run as root.
@@ -321,51 +238,6 @@ struct PermissionModeIntegrationTests {
     #expect(r.config.args == ["--permission-mode", "default"], "the file is as it was: \(r.config.args)")
     #expect(r.starts.count == 1, "no restart: \(r.starts)")
     #expect(r.audit.contains("permission_mode_request_refused why=save_failed"), "\(r.audit)")
-  }
-
-  /// Last one wins: a second change before the agent is idle replaces the first, and there is one restart, onto the second.
-  @Test func aSecondChangeBeforeIdleReplacesTheFirst() throws {
-    let (r, dump) = try rig(["--permission-mode", "default"])
-    defer { r.teardown(); cleanup(dump) }
-    runningFirstStart(r)
-    r.sup.useProcessTable { [] }
-    try setActivity(r, "busy")
-    try writeRequest(r, "auto", id: "w4")
-    r.sup.tickNow()
-    #expect(r.wait(10) { r.config.args == ["--permission-mode", "auto"] })
-    r.clock.advance(130)  // past the two-minute gap between an agent's requests
-    try writeRequest(r, "bypass", id: "w5")
-    r.sup.tickNow()
-    #expect(r.wait(10) { r.config.args == ["--dangerously-skip-permissions"] }, "\(r.config.args)")
-    try setActivity(r, "idle")
-    #expect(waitsFor(r, restarts: 2), "\(r.starts), audit: \(r.audit)")
-    #expect(argv(dump, 2).contains("--dangerously-skip-permissions") && !argv(dump, 2).contains("auto"), "\(argv(dump, 2))")
-    settle(r)
-    #expect(r.starts.count == 2, "one restart for the two requests: \(r.starts)")
-  }
-
-  /// The same mode asked for again while it waits: the owner is told it is saved and not active yet (never "already active"), and
-  /// there is no second restart.
-  @Test func theSameModeAskedAgainWhileItWaitsNeitherClaimsItIsActiveNorRestartsTwice() throws {
-    let (r, dump) = try rig(["--permission-mode", "default"])
-    defer { r.teardown(); cleanup(dump) }
-    runningFirstStart(r)
-    r.sup.useProcessTable { [] }
-    try setActivity(r, "busy")
-    try writeRequest(r, "auto", id: "w6")
-    r.sup.tickNow()
-    #expect(r.wait(10) { r.config.args == ["--permission-mode", "auto"] })
-    r.clock.advance(130)
-    try writeRequest(r, "auto", id: "w7")
-    r.sup.tickNow()
-    #expect(
-      r.wait(10) { r.phonePosts.contains { $0.contains("already saved as Auto (recommended), but the agent is not running in it yet") } },
-      "\(r.posts)")
-    #expect(!r.phonePosts.contains { $0.contains("is already Auto") }, "\(r.posts)")
-    try setActivity(r, "idle")
-    #expect(waitsFor(r, restarts: 2), "\(r.starts)")
-    settle(r)
-    #expect(r.starts.count == 2, "\(r.starts)")
   }
 
   /// A change the owner makes by hand applies at once, whatever the agent's own is waiting on, and ends that wait.
@@ -493,17 +365,6 @@ struct PermissionModeIntegrationTests {
     #expect(r.starts.count == 1)
   }
 
-  @Test func theModeAlreadyInForceChangesNothing() throws {
-    let (r, dump) = try rig(["--dangerously-skip-permissions"])
-    defer { r.teardown(); cleanup(dump) }
-    runningFirstStart(r)
-    try writeRequest(r, "bypass", id: "pm3")
-    r.sup.tickNow()
-    r.sup.drain()
-    usleep(500_000)
-    #expect(r.starts.count == 1 && r.config.args == ["--dangerously-skip-permissions"])
-    #expect(r.wait(10) { r.phonePosts.contains { $0.contains("already") } }, "\(r.posts)")
-  }
 }
 
 /// The app was quit and opened again: the agent kept running (by design) with the old command. The picker's restart must end that

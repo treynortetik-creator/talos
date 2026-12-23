@@ -60,25 +60,4 @@ struct WorkerLeadStateStartTests {
     #expect(!argv(r).contains("\(folder)/BOARD.md"))
   }
 
-  /// A marker that names another thread (a sub-thread sharing its lead's folder) makes no lead: this thread keeps its state file in
-  /// `<folder>/.talos-threads` (seeded there, 0700, told to the hook and allowed for editing), never the lead's BOARD.md, and nothing is
-  /// made under the agent folder, where the lead's fence denies every edit.
-  @Test func aMarkerThatNamesAnotherThreadKeepsTheStateFileInTheSharedFolder() throws {
-    let (r, folder) = try rig(lead: true, markerThread: "garden")
-    defer { r.teardown() }
-    r.mgr.startTicking()
-    try r.wake("trip")
-    #expect(r.wait(10) { r.up("trip") }, "\(r.why("trip"))")
-    let file = folder + "/.talos-threads/trip.state.md"
-    #expect(try String(contentsOfFile: file, encoding: .utf8) == ThreadStateSeed.template(id: "trip", name: "trip"))
-    let mode = try FileManager.default.attributesOfItem(atPath: folder + "/.talos-threads")[.posixPermissions] as? Int
-    #expect(mode == 0o700, "\(String(describing: mode))")
-    #expect(!FileManager.default.fileExists(atPath: r.agentDir + "/threads/trip.state.md"))
-    let settings = try settingsText(r)
-    #expect(settings.contains("TALOS_APP_THREAD_BOARD='\(file)'"), Comment(rawValue: settings))
-    #expect(settings.contains("Edit(/\(file))"))
-    #expect(!settings.contains("Edit(/\(r.agentDir)/threads/trip.state.md)"))
-    #expect(argv(r).contains("Keep \(file) current"), Comment(rawValue: argv(r)))
-    #expect(!argv(r).contains("\(folder)/BOARD.md") && !argv(r).contains("\(r.agentDir)/threads/trip.state.md"))
-  }
 }

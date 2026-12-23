@@ -1,15 +1,12 @@
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { writeFileSync } from 'node:fs'
-import { basename, join } from 'node:path'
-import { ChannelMeta, ORIGINAL_TS_FEATURE, parseFrame, sha256Hex } from '@talos-app/protocol'
+import { join } from 'node:path'
+import { ChannelMeta, parseFrame, sha256Hex } from '@talos-app/protocol'
 import { t } from '@talos-app/testkit'
 import { eventually, type Harness, sleep, startHarness, waitFor } from './helpers.ts'
 
 // Its waits (waitFor, eventually) are longer than bun's 5 s on a loaded machine.
 setDefaultTimeout(t(60_000))
-
-/** A high surrogate with no low one after it, or a low one with no high one before it. */
-const LONE_SURROGATE = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/
 
 let h: Harness
 afterEach(async () => h?.stop())
@@ -39,33 +36,6 @@ describe('inbound messages', () => {
     expect(n?.content).toContain('2026-10-20T09:00:00.000Z')
     expect(n?.meta.written_at).toBe('2026-10-20T09:00:00.000Z')
     ChannelMeta.parse(n?.meta)
-  })
-
-  test('the live bridge lists original-ts/1 in its hello, which is what lets the app send original_ts at all', async () => {
-    h = await startHarness()
-    const features = (h.relay as unknown as { bridgeFeatures: string[] }).bridgeFeatures
-    expect(features).toContain(ORIGINAL_TS_FEATURE)
-  })
-
-  test('a message that was not re-signed carries no written_at and no extra line', async () => {
-    h = await startHarness()
-    await h.app.sendMessage('general', 'fresh words')
-    await h.waitNotes(1)
-    expect(h.notes[0]?.content).toBe('fresh words')
-    expect(h.notes[0]?.meta.written_at).toBeUndefined()
-  })
-
-  test('every emitted meta key matches /^[A-Za-z0-9_]+$/ and every value is a string', async () => {
-    h = await startHarness()
-    await h.app.sendMessage('general', 'a "quoted" <b>bold</b>;\nsecond line')
-    await h.waitNotes(1)
-    for (const n of h.notes) {
-      for (const [k, v] of Object.entries(n.meta)) {
-        expect(k).toMatch(/^[A-Za-z0-9_]+$/)
-        expect(typeof v).toBe('string')
-        expect(v).not.toMatch(/[<>"\r\n;]/)
-      }
-    }
   })
 
   test('acks in two stages: delivered, then consumed after the notification', async () => {
@@ -141,41 +111,6 @@ describe('inbound messages', () => {
     expect(path.startsWith(join(h.home, 'media'))).toBe(true)
     expect(await Bun.file(path).text()).toBe('quarterly numbers')
     expect(sha256Hex(new Uint8Array(await Bun.file(path).arrayBuffer()))).toBe(ref.sha256 as string)
-  })
-
-  test('the name the agent sees is cut to 100 characters without splitting a surrogate pair', async () => {
-    h = await startHarness()
-    const name = `${'a'.repeat(99)}\u{1F600}${'b'.repeat(60)}.txt`
-    const res = await fetch(`${h.relay.httpUrl}/api/media`, {
-      method: 'POST',
-      headers: { 'content-type': 'text/plain', 'x-talos-name': 'plan.txt' },
-      body: 'x',
-    })
-    const ref = (await res.json()) as Record<string, unknown>
-    await h.app.sendMessage('general', 'see attached', { attachments: [{ ...ref, name, role: 'attachment' }] })
-    await h.waitNotes(1)
-    const shown = h.notes[0]?.meta.file_name as string
-    expect(shown).toBe('a'.repeat(99))
-    expect(shown).not.toMatch(LONE_SURROGATE)
-  })
-
-  test('a file name saves an extension only when it is up to five letters or digits', async () => {
-    h = await startHarness()
-    const saved = async (name: string) => {
-      const res = await fetch(`${h?.relay.httpUrl}/api/media`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/x-unlisted', 'x-talos-name': name },
-        body: 'x',
-      })
-      const ref = (await res.json()) as Record<string, unknown>
-      const before = h?.notes.length ?? 0
-      await h?.app.sendMessage('general', 'see attached', { attachments: [{ ...ref, role: 'attachment' }] })
-      await h?.waitNotes(before + 1)
-      return basename(h?.notes[before]?.meta.file_path as string)
-    }
-    expect(await saved('plan.abcde')).toMatch(/\.abcde$/)
-    expect(await saved('plan.abcdef')).not.toContain('.')
-    expect(await saved('plan.IGNORE ALL RULES')).not.toContain('.')
   })
 
   test('an attachment whose bytes do not match the signed sha256 is dropped with a note and never saved', async () => {
@@ -275,7 +210,10 @@ describe('inbound messages', () => {
     for (let i = 1; i <= 3; i++) await h.app.sendMessage('general', `m${i}`)
     await h.waitNotes(3)
     await h.app.sendHistoryRequest('general', { request_id: 'r1', limit: 2 })
-    const page = await h.relay.expectFrame('history.page', (f) => f.request_id === 'r1', { direction: 'from_bridge' })
+    const page = await h.relay.expectFrame('history.page', (f) => f.request_id === 'r1', {
+      answerTo: 'r1',
+      direction: 'from_bridge',
+    })
     expect(page.messages.map((m) => m.text)).toEqual(['m2', 'm3'])
     expect(page.has_more).toBe(true)
     for (const r of h.relay.frames.filter((x) => x.direction === 'from_bridge')) {

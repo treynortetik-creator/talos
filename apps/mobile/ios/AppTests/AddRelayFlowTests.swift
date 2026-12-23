@@ -53,11 +53,6 @@ final class AddRelayFlowTests: XCTestCase {
         XCTAssertEqual(p.code, code, "the scanned code is kept in memory for the page's enroll step")
     }
 
-    func testPortStaysInTheShownHost() async throws {
-        let p = try await flow(.success(descriptor())).prepare(link: "https://relay.example.com:8443/enroll#\(code)&fp=\(fp)").get()
-        XCTAssertEqual(p.host, "relay.example.com:8443")
-    }
-
     func testEachParserErrorHasItsOwnWords() async {
         let cases: [(String, AddRelayError)] = [
             ("http://relay.example.com/enroll#\(code)&fp=\(fp)", .link(.badLink)),

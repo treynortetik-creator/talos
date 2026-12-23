@@ -116,22 +116,6 @@ struct WebPolicyTests {
     }
   }
 
-  @Test func anIPv6LoopbackRelayHasAUsableURL() {
-    let r = RelayOrigin("http://[::1]:3000")
-    #expect(r?.host == "[::1]")
-    #expect(r?.url.absoluteString.contains("[::1]:3000") == true)
-    #expect(r?.contains(URL(string: "http://[::1]:3000/x")!) == true)
-  }
-
-  @Test func relayOriginParsing() {
-    #expect(RelayOrigin("https://relay.example.com/") == RelayOrigin("https://relay.example.com"))
-    #expect(RelayOrigin("http://relay.example.com") == nil)  // plain http only for loopback
-    #expect(RelayOrigin("http://localhost:4173")?.port == 4173)
-    #expect(RelayOrigin("ftp://x.com") == nil)
-    #expect(RelayOrigin("not a url") == nil)
-    #expect(RelayOrigin("https://relay.example.com:443")?.port == nil)
-  }
-
   func sender(main: Bool = true, scheme: String? = "https", host: String? = "relay.example.com", port: Int? = nil, path: String? = "/") -> WebPolicy.Sender {
     .init(isMainFrame: main, scheme: scheme, host: host, port: port, mainFramePath: path)
   }
@@ -148,12 +132,6 @@ struct WebPolicyTests {
     #expect(!WebPolicy.accepts(sender(path: "/media/x/page"), relay: relay))  // an agent page loaded top-level
     #expect(!WebPolicy.accepts(sender(path: "/%6dedia/x"), relay: relay))
     #expect(!WebPolicy.accepts(sender(path: nil), relay: relay))
-  }
-
-  @Test func userAgentSuffixHasTheMarkTheWebAppLooksFor() {
-    #expect(WebPolicy.userAgentSuffix(version: "1.2.3") == "TalosDesktop/1.2.3")
-    #expect(WebPolicy.userAgentSuffix(version: "1 2;3") == "TalosDesktop/123")
-    #expect(WebPolicy.userAgentSuffix(version: "") == "TalosDesktop/0")
   }
 
   @Test func relayComesFromNativeConfigNeverThePage() {

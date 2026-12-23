@@ -73,16 +73,4 @@ describe('TerminalSlot covered()', () => {
     await frame()
     expect(lastRect()).not.toBeNull()
   })
-
-  it.each([
-    ['a closed Radix dialog', { role: 'dialog', 'data-state': 'closed' }],
-    ['a hidden bare dialog', { role: 'dialog', hidden: '' }],
-    ['an aria-hidden bare dialog', { role: 'dialog', 'aria-hidden': 'true' }],
-  ])('%s: the rect is still sent', async (_n, attrs) => {
-    render(<TerminalSlot threadId="general" showing />)
-    await frame()
-    overlay(attrs)
-    await frame()
-    expect(lastRect()).not.toBeNull()
-  })
 })

@@ -139,6 +139,7 @@ and no agent judgment.
 | Requests                           | 10 per minute per address (checked before the link is looked up), 30 per hour per link |
 | Files (links with files allowed)   | 4 files, 20 MB each                                                                    |
 | Text                               | 32,000 characters; note 4,000                                                          |
+| Link                               | 2,000 characters once encoded; a longer one is kept as text                            |
 | Waiting files on the `/share` page | 24 hours                                                                               |
 
 ## Security

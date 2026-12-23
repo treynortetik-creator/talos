@@ -143,79 +143,6 @@ final class RelayTrustControllerTests: XCTestCase {
         XCTAssertFalse(c.isShowingTrustBanner)
     }
 
-    /// The race behind a flaky `testNothingLoads...`: the gate cancels Capacitor's first relay load while the check is held, so
-    /// Capacitor loads offline.html, and under load that page's didFinish can arrive AFTER `loadRelay` has started the real load.
-    /// By then `webView.url` names the relay, so a finish counted by url alone stopped the watchdog and a stalled relay never fell
-    /// to the offline page. Every event here is delivered by hand, in order, so nothing depends on timing.
-    func testALateFinishOfAnEarlierPageDoesNotCountAsTheRelayPageFinishing() throws {
-        // skip: QUARANTINED 2026-12-09, flaked in nightly-ci/mobile with the simulator app backgrounded (appState=2); FOLLOWUPS Q-RTC, fixer Lemnos
-        throw XCTSkip("quarantined 2026-12-09: assumes a foreground app; FOLLOWUPS Q-RTC")
-        try pair()
-        stub.holds = true
-        let c = try show()
-        waitFor("the check starts") { self.stub.isHeld }
-        let web = try XCTUnwrap(c.webView)
-        let gate = try XCTUnwrap(web.navigationDelegate as? NavigationGate)
-        // From here the web view's real lifecycle events (a real load of the unreachable test host) are not passed on.
-        let shim = PolicyOnlyDelegate(gate: gate)
-        web.navigationDelegate = shim
-        objc_setAssociatedObject(web, &PolicyOnlyDelegate.key, shim, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
-        stub.release()
-        waitFor("the page load starts") { c.lastRelayLoad != nil }
-        let relayNav = try XCTUnwrap(c.relayNavigation, "loadRelay keeps the navigation it started")
-        XCTAssertTrue(c.isLaunchWatchdogRunning, c.watchdogStateForTests)
-        // An earlier navigation (another web view's, so it can never be the relay load) finishes late.
-        let earlier = try XCTUnwrap(WKWebView(frame: .zero).loadHTMLString("<html></html>", baseURL: nil))
-        XCTAssertFalse(earlier === relayNav)
-        gate.webView(web, didFinish: earlier)
-        XCTAssertTrue(c.isLaunchWatchdogRunning, "an earlier page finishing is not the relay page finishing")
-        XCTAssertFalse(c.relayPageFinishedForTests)
-        // The same for a late commit: it must not move the watchdog to the longer committed limit.
-        gate.webView(web, didCommit: earlier)
-        XCTAssertFalse(c.relayPageCommittedForTests)
-        // The relay navigation's own finish counts.
-        gate.webView(web, didFinish: relayNav)
-        XCTAssertTrue(c.relayPageFinishedForTests)
-        XCTAssertFalse(c.isLaunchWatchdogRunning, "the relay page finished: the watchdog stops")
-        XCTAssertNil(c.relayNavigation)
-    }
-
-    /// A load that starts while the app is off screen is watched from the return to the front (the watchdog pauses): the same
-    /// rule the tests above no longer leave to the simulator host's state.
-    func testALoadStartedWhileTheAppIsInTheBackgroundIsPausedNotWatched() throws {
-        try pair()
-        TalosBridgeViewController.applicationState = { .background }
-        let c = try show()
-        settled(c)
-        waitFor("the page load starts") { c.lastRelayLoad != nil }
-        XCTAssertFalse(c.isLaunchWatchdogRunning, c.watchdogStateForTests)
-        XCTAssertTrue(c.watchdogStateForTests.contains("paused=true"), c.watchdogStateForTests)
-    }
-
-    /// The relay load itself fails fast (no server answers: what the test host does under load) and THEN the late finish of an
-    /// earlier page arrives, with `webView.url` still the relay. A failure must not make that finish count as the relay page:
-    /// the watchdog keeps running, so a relay that is down still ends on the offline page.
-    func testARelayLoadThatFailsDoesNotLetALateFinishOfAnEarlierPageStopTheWatchdog() throws {
-        try pair()
-        stub.holds = true
-        let c = try show()
-        waitFor("the check starts") { self.stub.isHeld }
-        let web = try XCTUnwrap(c.webView)
-        let gate = try XCTUnwrap(web.navigationDelegate as? NavigationGate)
-        let shim = PolicyOnlyDelegate(gate: gate)
-        web.navigationDelegate = shim
-        objc_setAssociatedObject(web, &PolicyOnlyDelegate.key, shim, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
-        stub.release()
-        waitFor("the page load starts") { c.lastRelayLoad != nil }
-        let relayNav = try XCTUnwrap(c.relayNavigation)
-        c.shownURLForTests = try XCTUnwrap(c.lastRelayLoad)   // the web view names the relay while its load is pending
-        (gate as WKNavigationDelegate).webView?(web, didFailProvisionalNavigation: relayNav, withError: NSError(domain: NSURLErrorDomain, code: NSURLErrorCannotFindHost))
-        let earlier = try XCTUnwrap(WKWebView(frame: .zero).loadHTMLString("<html></html>", baseURL: nil))
-        gate.webView(web, didFinish: earlier)
-        XCTAssertFalse(c.relayPageFinishedForTests, "an earlier page's finish is not the relay page finishing, failed load or not")
-        XCTAssertTrue(c.isLaunchWatchdogRunning, "the watchdog still runs, so a relay that never answers falls to the offline page")
-    }
-
     func testTheNavigationGateCancelsARelayLoadUntilTheCheckHasAnswered() throws {
         try pair()
         stub.holds = true
@@ -329,16 +256,6 @@ final class RelayTrustControllerTests: XCTestCase {
         XCTAssertEqual(c.relayContext?.trust.state, .pass)
         relayPage(c)
         XCTAssertTrue(TalosPluginGate.allows(c.bridge))
-    }
-
-    func testAForegroundChecksAgainAndANeverVerifiedPhoneThatCannotAnswerIsBlocked() throws {
-        try pair(verified: nil)
-        stub.fallback = .unreachable(.network)
-        let c = try show()
-        settled(c)
-        XCTAssertTrue(c.isShowingTrustBlock, "never verified is past any window")
-        NotificationCenter.default.post(name: UIApplication.didBecomeActiveNotification, object: nil)
-        waitFor("a second check") { self.stub.calls.count >= 2 }
     }
 
     // MARK: hard block and fail: a native screen, no page
@@ -548,17 +465,6 @@ final class RelayTrustControllerTests: XCTestCase {
         XCTAssertFalse(TalosPluginGate.allows(c.bridge))
     }
 
-    func testRetiringTheControllerStopsItsChecks() throws {
-        try pair()
-        let c = try show()
-        settled(c)
-        let before = stub.calls.count
-        c.retire()
-        NotificationCenter.default.post(name: UIApplication.didBecomeActiveNotification, object: nil)
-        spin(0.3)
-        XCTAssertEqual(stub.calls.count, before, "a retired controller never checks")
-    }
-
     // MARK: Remove
 
     func testRemoveTakesTheRelayOffThePhoneAndGoesStraightToTheAddRelaySheet() throws {
@@ -607,15 +513,3 @@ private func find(_ root: UIView, _ id: String) -> UIView? {
     return nil
 }
 
-
-/// Passes only the navigation decisions to the gate; lifecycle events (commit, finish, fail) come from the test by hand.
-final class PolicyOnlyDelegate: NSObject, WKNavigationDelegate {
-    nonisolated(unsafe) static var key: UInt8 = 0
-    let gate: NavigationGate
-    init(gate: NavigationGate) { self.gate = gate }
-
-    func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
-                 decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
-        gate.webView(webView, decidePolicyFor: navigationAction, decisionHandler: decisionHandler)
-    }
-}

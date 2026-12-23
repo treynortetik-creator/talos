@@ -93,7 +93,10 @@ describe('F1 freshness window', () => {
       const req = await h.app.buildHistoryRequest('general', { ts: at(-4 * 60_000), limit: 10 })
       const bytes = JSON.stringify(req)
       h.app.sendRaw(bytes)
-      await h.relay.expectFrame('history.page', (f) => f.request_id === req.request_id, { direction: 'from_bridge' })
+      await h.relay.expectFrame('history.page', (f) => f.request_id === req.request_id, {
+        answerTo: req,
+        direction: 'from_bridge',
+      })
       h.app.sendRaw(bytes)
       h.app.sendRaw(bytes)
       await waitFor(() => answerFor(req.id) !== undefined, 4000, 'the replay refused')

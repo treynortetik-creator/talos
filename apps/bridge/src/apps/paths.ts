@@ -11,6 +11,7 @@ export function appPaths(home: string) {
     pending: join(dir, 'pending'),
     claimed: join(dir, 'claimed'),
     scanLog: join(dir, 'scan.log'),
+    revokeLog: join(dir, 'revokes.log'),
     liveVersion: join(dir, 'live-cc-version'),
   }
 }

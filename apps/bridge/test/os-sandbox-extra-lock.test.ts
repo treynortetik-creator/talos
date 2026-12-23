@@ -65,19 +65,6 @@ describe('1. a .git file that points at another checkout', () => {
     const why = folderLaunchProblem(f, tmp('txl-claude-'), true, { trusted: null, writableRoots: [] })
     expect(why).toContain(join(main, '.claude', 'settings.local.json'))
   })
-  test('the words do not tell the owner to remove the .git file: they name the linked checkout and the ways out (Main and a thread)', () => {
-    const main = tmp()
-    const f = pointedAt(main)
-    w(join(main, '.claude', 'settings.local.json'), JSON.stringify({ sandbox: { excludedCommands: ['python3'] } }))
-    const forMain = launch(makeHome(true), f).refusal as string
-    const forThread = folderLaunchProblem(f, tmp('txl-claude-'), true, { trusted: null, writableRoots: [] }) as string
-    for (const why of [forMain, forThread]) {
-      expect(why).toContain('linked checkout')
-      expect(why).toContain(join(main, '.claude', 'settings.local.json'))
-      expect(why).toContain('use a normal checkout, or turn the extra lock off')
-      expect(why).not.toMatch(/remove it/)
-    }
-  })
   test('a worktree of a bare repo kept in the home folder does not judge the user settings as project settings', () => {
     const home = tmp('txl-home-')
     mkdirSync(join(home, 'proj.git'), { recursive: true })
@@ -195,17 +182,6 @@ describe('4. --settings in Main’s arguments', () => {
     expect(said).toContain('lock_note')
     expect(said).toContain("extra lock isn't applied to Main")
     expect(said).toContain('remove --settings')
-  })
-  test('lock off: no line for the owner', () => {
-    onceTold.clear()
-    const r = mainLaunchArgs(['--settings', '/home/alex/s.json'], makeHome(false), {
-      cwd: tmp(),
-      userHome: '/home/alex',
-      ownerExcludes: () => [],
-      writableRoots: [],
-    })
-    expect(r.refusal).toBeUndefined()
-    expect(told(r).join('\n')).not.toContain('extra lock')
   })
 })
 

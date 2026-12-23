@@ -50,7 +50,7 @@ const send = () => screen.getByRole('button', { name: 'Send your answers' }) as 
 describe('a card of several questions', () => {
   it('shows each question under its tab name with its options, hidden characters marked, and no text box until Other is picked', () => {
     show(card())
-    expect(screen.getByRole('heading', { name: "A question from General's session" })).toBeTruthy()
+    expect(screen.getByRole('heading', { name: 'A question from General' })).toBeTruthy()
     expect(screen.queryByTestId('dialog-subject')).toBeNull()
     expect(
       within(group('Color'))

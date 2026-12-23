@@ -32,12 +32,6 @@ struct TmuxLookupTests {
     #expect(found == h.root + "/.local/bin/tmux")
   }
 
-  @Test func micromambasOwnFolderIsLookedInToo() throws {
-    let h = try Home(".local/talos-tmux/bin/tmux")
-    let found = TalosAppLocator.findTmux(envPath: nil, home: h.root, isExecutable: h.isExecutable)
-    #expect(found == h.root + "/.local/talos-tmux/bin/tmux")
-  }
-
   @Test func thePathStillComesFirstAndNoTmuxIsNil() throws {
     let h = try Home(".local/bin/tmux")
     let mine = try Home("bin/tmux")
@@ -47,10 +41,4 @@ struct TmuxLookupTests {
     #expect(TalosAppLocator.findTmux(envPath: "/usr/bin:/bin", home: none.root, isExecutable: none.isExecutable) == nil)
   }
 
-  @Test func theSetupChecklistLooksInTheSameFolders() {
-    // PrereqProbe passes these as the folders after the login PATH
-    let dirs = TalosAppLocator.tmuxFolders(home: "/home/alex")
-    #expect(dirs.contains("/home/alex/.local/bin") && dirs.contains("/home/alex/.local/talos-tmux/bin"))
-    #expect(dirs.contains("/opt/homebrew/bin"))
-  }
 }

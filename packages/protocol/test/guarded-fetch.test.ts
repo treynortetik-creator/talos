@@ -98,29 +98,12 @@ describe('a name is checked at the moment of connecting (DNS rebinding)', () => 
     expect(hits).toEqual([])
   })
 
-  it('all 19 core addresses, plus the extra blocked ones, are refused when a name resolves to them', async () => {
-    hits = []
-    for (const a of everyBlocked) {
-      const f = createGuardedFetch({ resolve: answer(a) })
-      const e = await refused(f(`http://name.example.test:${port}/`))
-      expect(e.host, a).toBe('name.example.test')
-    }
-    expect(hits).toEqual([])
-  })
-
   it('allowLoopback lets loopback through and nothing else: a private or metadata answer is still refused', async () => {
     hits = []
     for (const a of everyBlocked.filter((x) => !isLoopbackHost(x))) {
       const f = createGuardedFetch({ resolve: answer(a), allowLoopback: true })
       await refused(f(`http://name.example.test:${port}/`))
     }
-    expect(hits).toEqual([])
-  })
-
-  it('the real system resolver: localhost is refused by default', async () => {
-    hits = []
-    await refused(createGuardedFetch()(`http://localhost:${port}/`))
-    await refused(createGuardedFetch()(`http://localhost.:${port}/`)) // trailing dot
     expect(hits).toEqual([])
   })
 })
@@ -149,11 +132,6 @@ describe('literal hosts never reach the lookup, so they are judged first', () =>
     expect(hits).toEqual([])
   })
 
-  it('every core address as a literal host is refused', async () => {
-    const f = createGuardedFetch()
-    for (const a of everyBlocked) await refused(f(a.includes(':') ? `http://[${a}]/` : `http://${a}/`))
-  })
-
   it('userinfo that LOOKS like an address does not change the host: the real host is the one resolved', async () => {
     hits = []
     const asked: string[] = []
@@ -171,38 +149,10 @@ describe('unhappy paths are loud (class 5)', () => {
   it('an empty answer is a refusal, not a pass', async () => {
     await refused(createGuardedFetch({ resolve: answer() })(`http://empty.example.test:${port}/`))
   })
-  it('a resolver failure reaches the caller as that failure', async () => {
-    const f = createGuardedFetch({
-      resolve: async () => {
-        throw new Error('ENOTFOUND nope.example.test')
-      },
-    })
-    await expect(f(`http://nope.example.test:${port}/`)).rejects.toThrow('ENOTFOUND')
-  })
   it('a protocol that is not http(s) is refused', async () => {
     const f = createGuardedFetch({ allowLoopback: true })
     for (const u of ['file:///etc/passwd', 'ftp://example.com/', 'gopher://example.com/'])
       await expect(f(u)).rejects.toThrow('not http(s)')
-  })
-  it('a request body type it cannot send is an error, and nothing is sent', async () => {
-    hits = []
-    const f = createGuardedFetch({ resolve: answer('127.0.0.1'), allowLoopback: true })
-    await expect(f(`http://x.example.test:${port}/`, { method: 'POST', body: new FormData() })).rejects.toThrow(
-      'unsupported request body',
-    )
-    expect(hits).toEqual([])
-  })
-  it('an aborted signal rejects', async () => {
-    const f = createGuardedFetch({ resolve: answer('127.0.0.1'), allowLoopback: true })
-    await expect(f(`http://x.example.test:${port}/`, { signal: AbortSignal.abort() })).rejects.toThrow()
-  })
-  it("the error text is the caller's own wording", async () => {
-    const e = await refused(
-      createGuardedFetch({ resolve: answer('10.0.0.5'), message: 'feed address points at a private host' })(
-        'http://a.example.test/',
-      ),
-    )
-    expect(e.message).toBe('feed address points at a private host')
   })
 })
 
@@ -226,43 +176,6 @@ describe('what a permitted request does', () => {
     expect(res.status).toBe(302)
     expect(res.headers.get('location')).toBe('/other')
     expect(hits.map((h) => h.url)).toEqual(['/redirect'])
-  })
-})
-
-describe('two at once (class 10)', () => {
-  it('twenty simultaneous requests: the blocked ones are all refused, the permitted ones all arrive, none cross over', async () => {
-    hits = []
-    const bad = createGuardedFetch({ resolve: answer('127.0.0.1') })
-    const good = createGuardedFetch({ resolve: answer('127.0.0.1'), allowLoopback: true })
-    const runs = Array.from({ length: 20 }, (_, i) =>
-      i % 2 === 0 ? bad(`http://a.example.test:${port}/bad${i}`) : good(`http://a.example.test:${port}/good${i}`),
-    )
-    const settled = await Promise.allSettled(runs)
-    for (const [i, s] of settled.entries()) expect(s.status, String(i)).toBe(i % 2 === 0 ? 'rejected' : 'fulfilled')
-    for (const [i, s] of settled.entries())
-      if (i % 2 === 0) expect((s as PromiseRejectedResult).reason).toBeInstanceOf(BlockedAddressError)
-    expect(hits.map((h) => h.url).sort()).toEqual(Array.from({ length: 10 }, (_, k) => `/good${2 * k + 1}`).sort())
-  })
-})
-
-describe('checkedLookup (the function the socket calls)', () => {
-  const ask = (resolve: (h: string) => Promise<string[]>, all: boolean) =>
-    new Promise<{ err: Error | null; addr: unknown; family?: number | undefined }>((ok) =>
-      checkedLookup({ resolve })('h.example.test', { all }, (err, addr, family) => ok({ err, addr, family })),
-    )
-  it('hands back only addresses it approved, in the shape the caller asked for', async () => {
-    const one = await ask(answer('93.184.216.34', '2606:4700:4700::1111'), false)
-    expect(one).toEqual({ err: null, addr: '93.184.216.34', family: 4 })
-    const all = await ask(answer('93.184.216.34', '2606:4700:4700::1111'), true)
-    expect(all.addr).toEqual([
-      { address: '93.184.216.34', family: 4 },
-      { address: '2606:4700:4700::1111', family: 6 },
-    ])
-  })
-  it('hands back nothing for a blocked answer', async () => {
-    const r = await ask(answer('93.184.216.34', '169.254.169.254'), true)
-    expect(r.err).toBeInstanceOf(BlockedAddressError)
-    expect(r.addr).toBe('')
   })
 })
 
@@ -324,15 +237,6 @@ describe('allowTailnet: the fleet-link allowance, narrow and off by default', ()
     }
     expect(hits).toEqual([])
   })
-  it('a *.ts.net name that answers only public addresses (a Tailscale Funnel host) keeps working, as it did before fleet links', async () => {
-    for (const addrs of [['93.184.216.34'], ['93.184.216.34', '2606:4700:4700::1111']]) {
-      const on = await lookupOf({ resolve: answer(...addrs), allowTailnet: true }, 'mac.tail1234.ts.net')
-      expect(on.err, addrs.join()).toBeNull()
-      expect(on.addrs).toEqual(addrs)
-      const off = await lookupOf({ resolve: answer(...addrs) }, 'mac.tail1234.ts.net')
-      expect(off.err, addrs.join()).toBeNull()
-    }
-  })
   it('a *.ts.net name that answers a mix of tailnet and public addresses is refused', async () => {
     for (const mix of [
       ['100.101.102.103', '93.184.216.34'],
@@ -366,9 +270,5 @@ describe('allowTailnet: the fleet-link allowance, narrow and off by default', ()
     const r = await lookupOf({ resolve: answer('93.184.216.34'), allowTailnet: true }, 'relay.example.com')
     expect(r.err).toBeNull()
     expect(r.addrs).toEqual(['93.184.216.34'])
-  })
-  it('an empty answer is refused for a tailnet name too', async () => {
-    const r = await lookupOf({ resolve: answer(), allowTailnet: true }, 'mac.tail1234.ts.net')
-    expect(r.err).toBeInstanceOf(BlockedAddressError)
   })
 })

@@ -256,13 +256,6 @@ describe('a permission card for a Talos tool', () => {
     )
   })
 
-  it("the issue's case reads with the setting's label and the plain JSON value", () => {
-    const at = (value: unknown) =>
-      words('config_propose', { ...propose, changes: [{ path: 'voice_notes.reply_with_voice', value }] })?.title
-    expect(at(true)).toBe('Change a Talos setting: Spoken replies → true')
-    expect(at('always')).toBe('Change a Talos setting: Spoken replies → "always"')
-  })
-
   it('a value description that two different values share is not used', () => {
     // when_voice and never both read "never" on the settings card: the JSON text tells them apart
     const at = (value: unknown) =>

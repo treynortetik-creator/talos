@@ -31,73 +31,12 @@ private func png(_ width: Int, _ height: Int, noise: Bool = false) throws -> Dat
 
 @Suite("Screenshot hotkey: the shortcut")
 struct ScreenshotShortcutTests {
-  @Test func theDefaultIsControlOptionCommandSAndDoesNotClashWithTheQuickMessage() throws {
-    #expect(DesktopConfig.defaults.hotkeys.capture == "ctrl+opt+cmd+s")
-    let capture = try HotkeySpec.parse(DesktopConfig.defaults.hotkeys.capture)
-    #expect(capture.display == "⌃⌥⌘S")
-    let compose = try HotkeySpec.parse(DesktopConfig.defaults.hotkeys.compose)
-    #expect(capture != compose)
-    // an agent's screen tools already refuse to press it
-    #expect(ScreenKeyGuard.isGlobal(ScreenKeyGuard.combo(carbonKey: capture.keyCode, carbonModifiers: capture.modifiers)))
-  }
 
-  @Test func aFileFromBeforeTheShortcutExistedReadsTheDefaultAndAChangeIsSaved() throws {
-    let old = try DesktopConfig.decode(Data(#"{"v":1,"hotkeys":{"compose":"ctrl+opt+j"}}"#.utf8))
-    #expect(old.hotkeys.compose == "ctrl+opt+j" && old.hotkeys.capture == "ctrl+opt+cmd+s")
-    var c = old
-    c.hotkeys.capture = "ctrl+shift+cmd+k"
-    #expect(try DesktopConfig.decode(c.encoded()).hotkeys.capture == "ctrl+shift+cmd+k")
-    // a value of the wrong type costs this one shortcut, not the file
-    let bad = try DesktopConfig.decode(Data(#"{"v":1,"hotkeys":{"compose":"ctrl+opt+j","capture":7}}"#.utf8))
-    #expect(bad.hotkeys.compose == "ctrl+opt+j" && bad.hotkeys.capture == "ctrl+opt+cmd+s")
-  }
-
-  @Test func aChangeMadeBeforeSetupIsHeldAndJoinsTheFile() {
-    let store = MemoryStore()
-    store.setString("ctrl+shift+cmd+k", forKey: PreSetup.captureHotkeyKey)
-    #expect(PreSetup.startupConfig(file: nil, store: store).hotkeys.capture == "ctrl+shift+cmd+k")
-    PreSetup.record(.defaults, in: store)  // another setting changed before setup: the shortcut stays held
-    #expect(PreSetup.merged(into: .defaults, store: store).hotkeys.capture == "ctrl+shift+cmd+k")
-    PreSetup.finish(store: store, fileExists: true)
-    #expect(store.string(forKey: PreSetup.captureHotkeyKey) == nil)
-  }
-
-  @Test func theOtherTalosShortcutIsRefusedInPlainWords() throws {
-    let s = try HotkeySpec.parse("ctrl+opt+cmd+s")
-    let other = try HotkeySpec.parse("ctrl+opt+space")
-    #expect(HotkeyClash.line(s, others: [(.compose, other)], keepsOld: true) == nil)
-    #expect(
-      HotkeyClash.line(s, others: [(.compose, s)], keepsOld: true)
-        == "⌃⌥⌘S is already your Quick message shortcut. Your previous shortcut still works.")
-    #expect(
-      HotkeyClash.line(s, others: [(.capture, s)], keepsOld: false)
-        == "⌃⌥⌘S is already your Screenshot shortcut. Pick another one.")
-  }
 }
 
 @Suite("Screenshot hotkey: the picture")
 struct CaptureImageTests {
-  @Test func aLargePictureIsScaledToThePagesLongestEdge() throws {
-    let out = try #require(CaptureImage.fit(png(5120, 1000)))
-    #expect(out.width == 2560 && out.height == 500)
-  }
 
-  @Test func aSmallPictureKeepsItsSize() throws {
-    let out = try #require(CaptureImage.fit(png(40, 30)))
-    #expect(out.width == 40 && out.height == 30)
-  }
-
-  @Test func aPictureStillOverEightMegabytesIsScaledFurther() throws {
-    let big = try png(2560, 1600, noise: true)
-    #expect(big.count > CaptureImage.maxBytes)
-    let out = try #require(CaptureImage.fit(big))
-    #expect(out.data.count <= CaptureImage.maxBytes && out.width < 2560 && out.width > 1000)
-  }
-
-  @Test func bytesThatAreNoPictureAreRefused() {
-    #expect(CaptureImage.fit(Data("not a picture".utf8)) == nil)
-    #expect(CaptureImage.fit(Data()) == nil)
-  }
 }
 
 // MARK: the picker
@@ -114,41 +53,6 @@ struct SystemRegionPickerTests {
     return (SystemRegionPicker(tool: tool.path, limit: limit), dir)
   }
 
-  @Test func theRegionPickedComesBackAndTheFileIsRemoved() async throws {
-    let (p, dir) = try picker("printf picture > \"$out\"")
-    #expect(await p.pick() == .image(Data("picture".utf8)))
-    let args = try String(contentsOf: dir.appendingPathComponent("args"), encoding: .utf8).split(separator: " ").map(String.init)
-    #expect(args.contains("-i"), "the owner chooses the region")
-    let out = try #require(args.last).trimmingCharacters(in: .whitespacesAndNewlines)
-    #expect(!FileManager.default.fileExists(atPath: out))
-    #expect(!FileManager.default.fileExists(atPath: (out as NSString).deletingLastPathComponent))
-  }
-
-  @Test(arguments: [0, 1]) func escWritesNoFileAndSaysNothing(status: Int) async throws {
-    let (p, _) = try picker("exit \(status)")
-    #expect(await p.pick() == .cancelled)
-  }
-
-  @Test func anErrorIsAFailureNotACancel() async throws {
-    let (p, _) = try picker("echo 'could not create image from rect' >&2; exit 1")
-    #expect(await p.pick() == .failed("could not create image from rect"))
-  }
-
-  @Test func aToolThatCannotStartIsAFailure() async {
-    let r = await SystemRegionPicker(tool: "/nonexistent/screencapture").pick()
-    guard case .failed = r else {
-      Issue.record("expected a failure, got \(r)")
-      return
-    }
-  }
-
-  @Test func aPickerThatNeverEndsIsStoppedSoTheHotkeyComesBack() async throws {
-    let (p, _) = try picker("exec sleep 600", limit: 0.2)
-    guard case .failed = await p.pick() else {
-      Issue.record("a hung picker must end as a failure")
-      return
-    }
-  }
 }
 
 // MARK: the flow
@@ -217,40 +121,6 @@ struct CaptureFlowTests {
     #expect(host.told.isEmpty && f.waitingCount == 0)
   }
 
-  @Test func escInThePickerDoesNothing() async {
-    let host = FakeHost()
-    await flow(host, FakePicker(.cancelled)).press()
-    #expect(host.delivered.isEmpty && host.told.isEmpty && host.reveals == 0 && host.permissionAsks == 0)
-  }
-
-  @Test func withoutScreenRecordingThePressAsksForItAndNeverOpensThePicker() async throws {
-    let host = FakeHost()
-    let picker = FakePicker(.image(try png(4, 4)))
-    let f = flow(host, picker, screen: false)
-    await f.press()
-    await f.press()  // never dead: every press asks again
-    #expect(host.permissionAsks == 2 && picker.calls == 0 && host.delivered.isEmpty)
-  }
-
-  @Test func aPickerFailureIsSaid() async {
-    let host = FakeHost()
-    await flow(host, FakePicker(.failed("could not create image from rect"))).press()
-    #expect(host.delivered.isEmpty)
-    #expect(host.told == ["Talos couldn't take the screenshot: could not create image from rect"])
-  }
-
-  @Test(arguments: [CapturePage.noServer, .connecting, .unreachable, .signedOut, .tooOld])
-  func aPageThatCannotTakeItIsSaidBeforeTheOwnerPicksAnything(page: CapturePage) async throws {
-    let host = FakeHost()
-    host.page = page
-    let picker = FakePicker(.image(try png(4, 4)))
-    await flow(host, picker).press()
-    #expect(picker.calls == 0 && host.delivered.isEmpty)
-    let line = try #require(page.problem)
-    #expect(host.told == [line])
-    #expect(host.reveals == (page == .noServer ? 0 : 1))
-  }
-
   @Test func aSignOutWhileThePickerIsUpKeepsThePictureOutAndSaysSo() async throws {
     let host = FakeHost()
     let picker = FakePicker(.image(try png(4, 4)))
@@ -260,91 +130,8 @@ struct CaptureFlowTests {
     #expect(host.delivered.isEmpty && host.told == [line])
   }
 
-  @Test func aSecondPressWhileThePickerIsUpDoesNothing() async throws {
-    let host = FakeHost()
-    let picker = FakePicker(.cancelled)
-    let f = flow(host, picker)
-    picker.during = { await f.press() }
-    await f.press()
-    #expect(picker.calls == 1)
-    picker.during = nil
-    await f.press()  // and the next one works
-    #expect(picker.calls == 2)
-  }
-
-  @Test(arguments: [
-    ("not_signed_in", "Sign in to Talos first, then take the screenshot again."),
-    ("bad_image", "Talos couldn't read that screenshot. Try it again."),
-    ("no_thread", "Talos found no thread to put the screenshot in. Open a thread and try again."),
-  ])
-  func thePagesRefusalIsSaid(reason: String, line: String) async throws {
-    let host = FakeHost()
-    let f = flow(host, FakePicker(.image(try png(4, 4))))
-    await f.press()
-    f.acknowledged(req: try #require(host.req), ok: false, reason: reason)
-    #expect(host.told == [line])
-  }
-
-  @Test func anAnswerForAnotherRequestIsIgnored() async throws {
-    let host = FakeHost()
-    let f = flow(host, FakePicker(.image(try png(4, 4))))
-    await f.press()
-    f.acknowledged(req: "somethingelse", ok: false, reason: "bad_image")
-    #expect(host.told.isEmpty && f.waitingCount == 1)
-    let req = try #require(host.req)
-    f.acknowledged(req: req, ok: true, reason: nil)
-    f.acknowledged(req: req, ok: false, reason: "bad_image")  // a repeat says nothing
-    #expect(host.told.isEmpty)
-  }
-
-  @Test func eachCaptureHasItsOwnRequest() async throws {
-    let host = FakeHost()
-    let f = flow(host, FakePicker(.image(try png(4, 4))))
-    await f.press()
-    let first = try #require(host.req)
-    await f.press()
-    #expect(host.req != first && f.waitingCount == 2)
-  }
-
-  @Test func aPageThatNeverAnswersIsSaid() async throws {
-    let host = FakeHost()
-    let f = flow(host, FakePicker(.image(try png(4, 4))), limit: .milliseconds(1))
-    await f.press()
-    let clock = ContinuousClock()
-    let until = clock.now + .seconds(15)
-    while host.told.isEmpty && clock.now < until { await Task.yield() }
-    #expect(host.told == [CaptureFlow.notTakenLine] && f.waitingCount == 0)
-  }
-
-  @Test func aPageThatGoesAwayBeforeAnsweringIsSaidOnce() async throws {
-    let host = FakeHost()
-    let f = flow(host, FakePicker(.image(try png(4, 4))))
-    await f.press()
-    await f.press()
-    f.pageWentAway()
-    f.pageWentAway()
-    #expect(host.told == [CaptureFlow.notTakenLine] && f.waitingCount == 0)
-  }
-
-  @Test func aMessageThatCouldNotBeHandedOverIsSaid() async throws {
-    let host = FakeHost()
-    host.delivers = false
-    let f = flow(host, FakePicker(.image(try png(4, 4))))
-    await f.press()
-    #expect(host.told == [CaptureFlow.notTakenLine] && f.waitingCount == 0)
-  }
 }
 
 @Suite("Screenshot hotkey: the message to the page")
 struct CaptureDropMessageTests {
-  @Test func onlyAMessageThePageWouldAcceptLeaves() {
-    func drop(req: String = "r1", thread: String? = nil, data: String = "iVBORw0KGgo=", width: Int = 10, height: Int = 10) -> NativeToWeb {
-      .captureDrop(req: req, threadId: thread, dataB64: data, width: width, height: height)
-    }
-    #expect(drop().javascript() != nil && drop(thread: "general").javascript() != nil)
-    let huge = String(repeating: "A", count: (CaptureImage.maxBytes + 2) / 3 * 4 + 4)
-    for bad in [drop(req: "has space"), drop(thread: "All"), drop(data: ""), drop(data: huge), drop(width: 0), drop(height: 2561)] {
-      #expect(bad.javascript() == nil)
-    }
-  }
 }

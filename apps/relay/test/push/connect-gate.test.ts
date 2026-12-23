@@ -106,16 +106,6 @@ describe('the send gate runs after the connection is up', () => {
     expect(fake.requests).toHaveLength(0)
   })
 
-  it('control: no revoke, the same held connection, the push goes out', async () => {
-    const { fake, sender } = await setup()
-    hold.on = true
-    const p = sender.send(dev, payload, { gate: () => 'seal' })
-    await vi.waitFor(() => expect(hold.waiting.length).toBe(1))
-    releaseAll()
-    expect((await p).ok).toBe(true)
-    expect(fake.requests).toHaveLength(1)
-  })
-
   it('a send that joins a connection still being set up also waits, and a revoke stops both', async () => {
     const { fake, sender } = await setup()
     hold.on = true

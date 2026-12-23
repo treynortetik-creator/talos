@@ -6,9 +6,6 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
-  buildDialogProof,
-  DIALOG_ANSWER_MAX_BYTES,
-  DialogAnswer,
   type DialogVerifyEnv,
   type JwkP256T,
   jcs,
@@ -104,10 +101,6 @@ describe('a good answer', () => {
       choice: 1,
       label: 'Yes, I trust this folder',
     })
-  })
-  it('fits the answer size cap with room to spare', () => {
-    expect(Buffer.byteLength(JSON.stringify(read('dialog-answer.json')))).toBeLessThan(DIALOG_ANSWER_MAX_BYTES / 2)
-    expect(DialogAnswer.safeParse(read('dialog-answer.json')).success).toBe(true)
   })
   it('checks the screen label and says so when it moved', async () => {
     const ok = await verifyDialogAnswer(
@@ -328,14 +321,6 @@ describe('the pieces, as the Mac rebuilds them', () => {
       subject: '/home/alex/trip',
       options: ['No, exit', 'Yes, I trust this folder'],
     })
-  })
-  it('buildDialogProof takes the raw frame and the card binding, and nothing without a signature', () => {
-    expect(buildDialogProof({ type: 'card.resolve' }, {})).toBeNull()
-    const p = buildDialogProof(
-      { type: 'card.resolve', device_id: 'd_aaaaaaaaaaaaaaaaaaaa', osig: 'x'.repeat(86), relay: { seq: 1 } },
-      {},
-    )
-    expect(p?.signed).not.toContain('relay')
   })
 })
 

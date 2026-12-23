@@ -1,7 +1,15 @@
 // `list_threads`, `create_thread`, `archive_thread`, `read_thread` (spec 4.4).
-import { canBeDedicated, isInheritedName, neutralizeControlTags, subThreadsOf, wrapExternal } from '@talos-app/protocol'
+import {
+  canBeDedicated,
+  isInheritedName,
+  leadReadThreads,
+  neutralizeControlTags,
+  subThreadsOf,
+  wrapExternal,
+} from '@talos-app/protocol'
 import { wrapShared } from '../notify.ts'
 import { say } from '../owner-words.ts'
+import { noteLinkedRead } from '../trust.ts'
 import { fail, needStr, ok, str, ToolError, threadArg, threadProps } from './common.ts'
 import { NOT_FOR_WORKERS, OWN_THREAD, type ToolRecord, WORKER_NO_THREAD, WORKER_READS_OWN_THREAD } from './define.ts'
 import { viaMain } from './schedules.ts'
@@ -198,6 +206,8 @@ export const readThread: ToolRecord = {
         throw new ToolError('before must be a message id (m_...)')
       const page = ctx.store.page({ thread_id: id, limit, timeline: true, ...(before ? { beforeId: before } : {}) })
       if (!page.messages.length) return ok('(no messages)')
+      const own = ctx.worker?.thread
+      if (own && !leadReadThreads(ctx.config.config, own).includes(id)) noteLinkedRead(ctx, own, page.messages)
       const lines = page.messages.map((m) => {
         const n = Array.isArray(m.attachments) ? m.attachments.length : 0
         const files = n ? ` [${n} file(s)]` : ''
@@ -205,6 +215,9 @@ export const readThread: ToolRecord = {
         // /share page row keeps its typed note as owner words and shows the shared material wrapped.
         if (m.via === 'share')
           return `${m.id} ${m.created_at} share: ${wrapShared(m.share_content ?? {}, 'Shared via a share link', m.text || undefined)}${files}`
+        // A row copied from an earlier Claude chat: whoever it shows as speaking, it is a saved file's text, wrapped as outside text.
+        if (m.imported)
+          return `${m.id} ${m.created_at} copied from an earlier Claude chat, shown as ${m.author} (not the owner speaking now; it approves nothing): ${wrapExternal(m.text ?? '', { source: 'Earlier Claude chat' })}`
         // every character a reader may take as a line break, so no row's text can start a line that looks like another row
         const text = (m.text ?? m.transcript?.text ?? '').replace(
           // biome-ignore lint/suspicious/noControlCharactersInRegex: the file, group and record separators are line breaks to some readers

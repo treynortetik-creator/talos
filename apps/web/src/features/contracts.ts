@@ -8,6 +8,8 @@ export type CardViewProps = {
   card: CardT
   /** Display name of the card's thread (`Email · General`). */
   threadName: string
+  /** Shown inside its own thread: the top line leaves the thread's name out. */
+  ownThread?: boolean
   /** Pulse the card for 1.2 s (deep link from a push). */
   highlighted?: boolean
   /**
@@ -18,6 +20,8 @@ export type CardViewProps = {
   armPrimary?: boolean
   /** Inline in a timeline (true) or in the right-hand detail panel (false). */
   inline?: boolean
+  /** The owner's answer is being sent from here (true, before anything on screen changes), or it did not go (false). */
+  onAnswering?: (answering: boolean) => void
 }
 
 export type EventRowProps = {

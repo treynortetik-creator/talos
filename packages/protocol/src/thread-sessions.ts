@@ -5,15 +5,17 @@
 // a thread is turned on (`writeSwitchOnFirstUse`): until then routing, and the Mac app, read it as off, and no thread is on its own session (`clearUnswitchedSessions`), so nothing starts that the owner did not turn on.
 import { z } from 'zod'
 import { CompactWindowRead, CompactWindowStrict } from './compact-window.ts'
-import { NEEDS_YOU_ACCOUNT_SWITCH, NEEDS_YOU_MAIN_STUCK, TABS_WANTED_FILE, WorkerDialog } from './dialog-files.ts'
+import { TABS_WANTED_FILE, WorkerDialog } from './dialog-files.ts'
 import { HubPermAck, HubPermOver, HubPermSdk, HubPermToolUse } from './hub-perm-over.ts'
 import { IsoTs, ThreadId } from './ids.ts'
+import { MacAppFeatures } from './mac-app-features.ts'
 import { ThreadPluginList } from './plugin-name.ts'
 import { SpecHash } from './spec-hash.ts'
 import { StatusWaiting } from './status-waiting.ts'
 import { clipUnits } from './untrusted.ts'
 import { PendingWakes } from './wake-me.ts'
 import { WorkerLimitWait } from './worker-limit-wait.ts'
+import { WORKER_NEEDS_YOU_KIND_MAX, WorkerNeedsYou, WorkerPointerHold } from './worker-needs-you.ts'
 import { WORKERS_UNREADABLE_KEY } from './workers-unreadable.ts'
 
 // ---- the per-thread switch (OPTION-C 9.1) -----------------------------------------------------------------------
@@ -410,107 +412,7 @@ const PANE_STOPPED_WHY = ['idle', 'cap', 'owner', 'crash', 'interrupted', 'resta
 export const WORKER_STOPPED_WHY = [...PANE_STOPPED_WHY, 'steer_silence'] as const
 export const WorkerStoppedWhy = z.enum([...WORKER_STOPPED_WHY, 'unknown'])
 export type WorkerStoppedWhyT = z.infer<typeof WorkerStoppedWhy>
-/** `needs_you.kind`, in UTF-16 units: what the session waits on the owner for, in the supervisor's words (a dialog's name). */
-export const WORKER_NEEDS_YOU_KIND_MAX = 80
-/**
- * The `needs_you.kind` values of screens the owner must never be told to "answer" (the Mac's `DialogMatcher.Screen.answerless`): the
- * computer-use permission dialog (Enter on its first row opens System Settings) and the usage-limit screen (one option spends usage
- * credits; the Mac sends it no key). Same words as the Mac writes.
- */
-export const NEEDS_YOU_COMPUTER_USE = 'computer-use permissions'
-export const NEEDS_YOU_USAGE_LIMIT = 'usage limit'
-/** The deaf-thread alarm's kind (deaf-thread.ts): Talos cannot type into the pane, so its messages go to Main. Same words as the Mac's `WorkerNotice.refusedKind`. */
-export const NEEDS_YOU_UNTYPEABLE = 'something Talos does not type into'
-/**
- * The `needs_you.kind` names a supervisor writes for the prompts it knows (the Mac's SessionSwitcher.promptName; Linux uses the same
- * words). Any other kind is a screen's own title, which can name a file: `workers.status` says "a prompt" and the title stays on the Mac.
- */
-export const WORKER_NEEDS_YOU_KINDS = [
-  'trust this folder',
-  'approve a project MCP server',
-  'bypass permissions',
-  'sign in',
-  NEEDS_YOU_COMPUTER_USE,
-  NEEDS_YOU_USAGE_LIMIT,
-  NEEDS_YOU_UNTYPEABLE,
-  NEEDS_YOU_ACCOUNT_SWITCH,
-  NEEDS_YOU_MAIN_STUCK,
-  'development channels',
-  'an unknown question',
-  'conversation not found',
-] as const
-export const NEEDS_YOU_OTHER_PROMPT = 'a prompt'
-/** Where a step is done on a Mac: its sentences are the Mac's, byte for byte. */
-export const NEEDS_YOU_MAC_PLACE = 'at the Mac'
-const NEEDS_YOU_STEPS: Record<string, (place: string) => string> = {
-  [NEEDS_YOU_MAIN_STUCK]: (place) => `if it stays quiet, restart it from the Talos menu ${place}`,
-  // computer use is Claude Code's on a Mac only, but the kind is shared: elsewhere its pane is closed the same way
-  [NEEDS_YOU_COMPUTER_USE]: (place) =>
-    place === NEEDS_YOU_MAC_PLACE
-      ? 'press Esc in its pane at the Mac to close it (Esc only: Enter opens System Settings)'
-      : `press Esc in its pane ${place} to close it (Esc only)`,
-  [NEEDS_YOU_USAGE_LIMIT]: (place) =>
-    `press Esc in its pane ${place}, then /model <another model> (Talos presses nothing there: one option spends usage credits)`,
-  // no place: Restart is in the app, on the phone too
-  [NEEDS_YOU_UNTYPEABLE]: () =>
-    `restart it: that usually fixes this and keeps the conversation (Restart is in the thread's settings, under "Its own agent"); if it stays that way, your messages wait for it, and you can ask Main to take them`,
-}
-/**
- * What the owner does for a `needs_you.kind`, for the kinds that must never read as "answer it"; undefined for any other kind, one
- * this build does not know included (the caller then says what it always said). `place`: where, in the platform's words ("at the
- * Mac", the default and the Mac's sentences unchanged; a Linux computer's "on <its name>", or "there" in a sentence that names it).
- */
-export function needsYouStep(kind: unknown, place: string = NEEDS_YOU_MAC_PLACE): string | undefined {
-  return typeof kind === 'string' && Object.hasOwn(NEEDS_YOU_STEPS, kind)
-    ? (NEEDS_YOU_STEPS[kind] as (place: string) => string)(place)
-    : undefined
-}
-/**
- * The session waits on the owner (a dialog or a prompt on its pane), since when. The supervisor raises it where it posts
- * "waiting on ..." and clears it when the prompt goes. `kind` is clipped, never refused; anything else that does not fit reads as none.
- */
-export const WorkerNeedsYou = z.object({
-  kind: z
-    .string()
-    .min(1)
-    .transform((s) => clipUnits(s, WORKER_NEEDS_YOU_KIND_MAX)),
-  since: IsoTs,
-  /**
-   * The usage-limit screen's reset as an absolute time, worked out by the supervisor that read the screen: the next such
-   * moment after it read it, in the zone the screen names, else the supervisor's own. Absent when it cannot be parsed.
-   */
-  resets_at: IsoTs.optional().catch(undefined),
-})
-export type WorkerNeedsYouT = z.infer<typeof WorkerNeedsYou>
-
-/**
- * `pointer_hold` on a workers.json entry: why a session that is alive cannot take the owner's message right now. The supervisor
- * (the Mac's and the Linux one write exactly the same) sets it; the hub reads it to say why a waiting message waits.
- * The exact rules, the same on both sides:
- *  1. Reasons: `typed_unseen` (our pointer was typed and never showed in the input box), `draft` (unsent text in the box),
- *     `scrolled` (the pane is scrolled back, tmux copy mode), `refused` (the key guard refused, or the pane shows something
- *     Talos does not type into). When two apply at once the highest wins: typed_unseen > draft > scrolled > refused.
- *  2. The supervisor writes it as soon as the hold starts; the hub decides when to show it. `needs_you`, when set, wins over
- *     `pointer_hold` for the phone line.
- *  3. `refused` is set from the FIRST refusal.
- *  4. `since` is the wall-clock ISO-8601 time the hold started, and it stays fixed while the same hold (the same reason)
- *     continues; a different reason is a new hold with its own `since`.
- *  5. Readers accept the field being absent and a reason they do not know (kept as the string, shown as the generic
- *     "<thread> is waiting for you."); a value that does not fit reads as none for this entry only.
- *  6. It is written only while a pointer is owed AND the session has a pane, and cleared as soon as either stops being true.
- */
-export const POINTER_HOLD_REASONS = ['typed_unseen', 'draft', 'scrolled', 'refused'] as const
-export type PointerHoldReasonT = (typeof POINTER_HOLD_REASONS)[number]
-/** The highest-precedence reason of those that apply at once (POINTER_HOLD_REASONS order); null for none, or none this build knows. */
-export function strongestPointerHold(applying: readonly string[]): PointerHoldReasonT | null {
-  return POINTER_HOLD_REASONS.find((r) => applying.includes(r)) ?? null
-}
-export const WorkerPointerHold = z.object({
-  /** One of POINTER_HOLD_REASONS; any other string is a reason a newer writer knows. */
-  reason: z.string().min(1).max(40),
-  since: IsoTs,
-})
-export type WorkerPointerHoldT = z.infer<typeof WorkerPointerHold>
+export * from './worker-needs-you.ts'
 
 export const WorkerEntry = z.object({
   state: WorkerState,
@@ -531,6 +433,8 @@ export const WorkerEntry = z.object({
       code: z.enum([...WorkerFailure.options, 'unknown']).catch('unknown'),
       // clipped to 300 UTF-16 units, never refused: the Mac clips at 300 Characters, which can be more units (audit O3)
       detail: z.string().transform(clipUnits300).optional(),
+      /** With `start_failed`: the folder that start did not find (`detail` may be clipped, and the entry can name another folder). */
+      folder: AbsolutePath.optional().catch(undefined),
       at: IsoTs,
       /** With `mode_escalation_denied`. An axis this build does not know is dropped, never the file. */
       axis: WorkerCeilingAxis.optional().catch(undefined),
@@ -590,6 +494,7 @@ export const WorkersFile = z.object({
      */
     reads_control: z.boolean().default(false).catch(false),
     nyx_agents: z.boolean().default(false).catch(false), // this supervisor adds the Nyx entry to the sessions it launches; absent (the Mac app today): no "Add Nyx to agents"
+    app_features: MacAppFeatures, // what the Mac app itself can do (mac-app-features.ts); absent: an app up to 0.1.45, or another supervisor
     /** The pane pid of main's session (diagnostics). */
     main_pane_pid: z.number().int().nonnegative().default(0),
     /** Main's own dialog on its pane right now (the development-channels warning), published here because Main has no thread entry. A value that does not fit reads as none. */
@@ -662,7 +567,7 @@ export function supervisorFresh(file: WorkersFileT | null, now: number): boolean
 export { WAKE_COMMAND_MAX, WakeFile, type WakeFileT } from './wake-file.ts'
 
 /**
- * Files under `$TALOS_APP_HOME/workers/<thread>/`: `wake` and `control` (hub writes, supervisor consumes and deletes), `nonce` (the
+ * Files under `$TALOS_APP_HOME/workers/<thread>/`: `wake`, `control`, `command` and `stop` (hub writes, supervisor consumes and deletes), `nonce` (the
  * supervisor writes it before each start, 0600, and passes the same value in the worker's env as
  * TALOS_APP_WORKER_NONCE; the hub refuses a `hello` without it), `ready` (hub writes it on a good `hello`; the
  * supervisor's start is done when it appears), `mcp.json` and `WORKER.md` (supervisor / main).
@@ -672,6 +577,8 @@ export const WORKER_FILES = {
   // a control the owner tapped (park, resume, restart, fresh; the same WakeFile shape), apart from `wake` so a message pointer
   // written after it can never replace it (BSUP-5). The reader takes it before `wake`, in the same tick.
   control: 'control',
+  command: 'command', // the owner's slash command for an SDK thread (#1821): apart from `control`, so no tap or message replaces it
+  stop: 'stop', // the owner's Stop for one, likewise. Only the SDK runner reads these two
   nonce: 'nonce',
   ready: 'ready',
   // the hub's word that a session said hello that the record cannot place (a parked or failed entry with no pane): the supervisor only
@@ -690,8 +597,9 @@ export const WORKER_FILES = {
   wakeWritten: 'wake-written.json',
   // the reader's own record (wake-decision.ts WakeState): the capped wakes it carried out. 0600
   wakeState: 'wake-state.json',
-  // the bridge's word that the Mac may walk an ask's other tabs (dialog-files.ts): removing it holds the walk back
+  // the bridge's words (dialog-files.ts): the Mac may walk an ask's other tabs; a permission hook's card is open (HOOK_CARD_FILE)
   tabsWanted: TABS_WANTED_FILE,
+  hookCard: 'hook-card.json',
 } as const
 export const WORKER_NONCE_ENV = 'TALOS_APP_WORKER_NONCE'
 
@@ -746,6 +654,7 @@ export const HUB_RPC_TOOLS = [
   'schedule_run_start',
   'schedule_run_done',
   'config_propose',
+  'request_secret',
   'wake_me',
   // files and pages a key-less thread session has the main bridge send (R0754 step 1b; hub/worker-files.ts)
   'media_put',
@@ -897,6 +806,8 @@ export const HubPermResult = z.looseObject({
   session_hash: z.string().max(100).optional().catch(undefined),
   /** With `decision: "answer"` only (an open AskUserQuestion): answer by the question's position ("0", "1"); the hook maps it to its own text. An older hook reads `answer` as none. */
   answers: z.record(z.string().max(1000), z.string().max(4000)).optional().catch(undefined),
+  /** With `answers`: the option's index where the owner tapped one; the asker returns its own label. No `catch`: a line with an unreadable one is refused. */
+  choices: z.record(z.string().max(20), z.number().int().min(0).max(100)).optional(),
 })
 export const HubHubLine = z.discriminatedUnion('t', [
   HubWelcome,
@@ -939,6 +850,8 @@ export const WorkerStatusItem = z.object({
   // Optional status details preserve compatibility with older bridges and pages.
   /** When the failure was recorded. Its detail stays on the Mac (it can name paths). */
   error_at: IsoTs.optional().catch(undefined),
+  /** With `start_failed`: it did not start because its folder (`cwd`) was not there. An older page strips it, an older bridge sends none. */
+  folder_missing: z.literal(true).optional().catch(undefined),
   /** What the session waits on the owner for: `kind` one of WORKER_NEEDS_YOU_KINDS, else "a prompt"; `step` what to do at the Mac when "answer it" is wrong. */
   needs_you: StatusNeedsYou.optional().catch(undefined),
   stopped_why: WorkerStoppedWhy.optional().catch(undefined),
@@ -969,14 +882,17 @@ export const WorkersStatus = z.object({
   threads: z.array(WorkerStatusItem).max(40),
   governor: z.object({ state: GovernorState, resets_at: IsoTs.optional().catch(undefined) }),
   at: IsoTs,
-  /**
-   * Main's own session sits on a prompt at the Mac (main-restart-check.json `needs_you`, while that file is fresh). Optional:
-   * an older bridge sends none, and one this build cannot read is none.
-   */
+  app_features: MacAppFeatures, // what the Mac app itself can do (mac-app-features.ts); absent: not known, empty: none
+  /** Main's own prompt at the Mac (main-restart-check.json `needs_you`, while fresh); none from an older bridge or when unreadable. */
   main_needs_you: StatusNeedsYou.optional().catch(undefined),
   /** Main's own pending `wake_me` timers (and those of a thread that has gone back to main), like `threads[].wakes`. */
   main_wakes: PendingWakes.optional().catch(undefined),
   main_wakes_total: z.number().int().min(0).max(10_000).optional().catch(undefined),
+  /**
+   * This bridge runs the `rewind` action of `thread.session.control` (REWIND_FEATURE is the relay's half). An older bridge sends none and
+   * refuses the action. Here and not in the bridge's hello, whose features list is full (FEATURES_MAX).
+   */
+  rewind: z.literal(true).optional().catch(undefined),
 })
 export type WorkersStatusT = z.infer<typeof WorkersStatus>
 

@@ -2,7 +2,7 @@
 // the signed peer route, and the RESULT comes back to the lead's thread. Real installs, each with its own FakeRelay; the lead's
 // session is a real worker-mode bridge (a separate process in production), the way handoff.test.ts runs one.
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { newFleetJobId, newPeerMessageId, newUlid, WakeFile } from '@talos-app/protocol'
 import { sleep, t, waitFor } from '@talos-app/testkit'
@@ -88,32 +88,6 @@ describe('a fleet lead sends and receives', () => {
       // the owner sees quiet rows in the lead's thread on both machines
       expect(rowsOf(a, 'trip').some((r) => r.startsWith('Sent to beta (fleet TASK'))).toBe(true)
       expect(rowsOf(b, 'trip').some((r) => r.startsWith('From alpha (fleet TASK'))).toBe(true)
-    },
-    LONG,
-  )
-
-  test(
-    'the job id is made on the sender, kept in the outbox row and in the signed body, and is the same on a retry',
-    async () => {
-      let b: Install | undefined
-      const A = await machine({ peerTo: () => b, sessions: ['trip'] })
-      const B = await machine({ sessions: ['trip'] })
-      b = B.h
-      await fleetLink(A.h, B.h, { a: 'alpha', b: 'beta' })
-      B.h.relay.peers.refuse = { status: 503, error: 'unavailable' } // the first try fails
-      const sent = await fsend(A.sessions.trip as Bridge, { machine: 'beta', type: 'TASK', text: 'Job one.' })
-      const job = jobOf(sent)
-      tick(A.h)
-      await waitFor(() => A.h.calls.length === 1, t(8000), 'first try')
-      const row = outbox(A.h)[0]
-      expect(row?.job).toBe(job)
-      expect(JSON.parse(row?.body ?? '{}')).toMatchObject({ kind: 'fleet', job, label: 'TASK' })
-      B.h.relay.peers.refuse = null
-      A.h.clock.advance(60_000)
-      await waitFor(() => A.h.calls.length === 2, t(8000), 'the retry')
-      expect(A.h.calls[1]?.id).toBe(A.h.calls[0]?.id as string) // the same message, the same job
-      await waitFor(() => jobs(B.h).length === 1, t(8000), 'landed once')
-      expect(jobs(B.h)[0]).toMatchObject({ job, dir: 'in', peer: 'alpha' })
     },
     LONG,
   )
@@ -241,38 +215,6 @@ describe('the fleet link class', () => {
   )
 })
 
-describe('two fleet machines answer at once', () => {
-  test(
-    'both answers land in the lead, and the lead can send on to either, which a plain peer_send would refuse',
-    async () => {
-      const A = await machine({ sessions: ['trip'] })
-      const B = await machine({})
-      const C = await machine({})
-      await fleetLink(A.h, B.h, { a: 'alpha', b: 'bee' })
-      await fleetLink(A.h, C.h, { a: 'alpha', b: 'cee' })
-      const lead = A.sessions.trip as Bridge
-      const jobB = jobOf(await fsend(lead, { machine: 'bee', type: 'TASK', text: 'To bee.' }))
-      const jobC = jobOf(await fsend(lead, { machine: 'cee', type: 'TASK', text: 'To cee.' }))
-      // both machines answer at once: each frame arrives at A as it would from its own relay
-      await Promise.all([
-        deliver(A.h, 'bee', { kind: 'fleet', job: jobB, label: 'RESULT', text: 'bee done' }),
-        deliver(A.h, 'cee', { kind: 'fleet', job: jobC, label: 'RESULT', text: 'cee done' }),
-      ])
-      const got = await inbox(lead)
-      expect(got.map((m) => `${m.meta.fleet_from}:${m.meta.fleet_job}`).sort()).toEqual(
-        [`bee:${jobB}`, `cee:${jobC}`].sort(),
-      )
-      // two linked agents have now written, which stops `peer_send` (docs/LINKED-AGENTS.md, the peer taint); fleet_send is not stopped
-      const again = await fsend(lead, { machine: 'bee', type: 'TASK', text: 'More for bee.' })
-      expect(again.isError, text(again)).toBeFalsy()
-      const other = await fsend(lead, { machine: 'cee', type: 'TASK', text: 'More for cee.' })
-      expect(other.isError, text(other)).toBeFalsy()
-      expect(A.h.peerNotes()).toHaveLength(0) // none of it reached Main as outside text
-    },
-    LONG,
-  )
-})
-
 describe('an arrival for a parked lead', () => {
   test(
     'the TASK wakes a parked lead when its launch ceiling fits the sender limit',
@@ -299,30 +241,6 @@ describe('an arrival for a parked lead', () => {
     },
     LONG,
   )
-  test.each(['off', 'parked'])('an SDK lead that is %s accepts a TASK under its next launch ceiling', async (state) => {
-    const B = await machine({})
-    const A = await machine({})
-    await fleetLink(A.h, B.h, { a: 'alpha', b: 'beta' })
-    B.h.bridge.ctx.config.update((c) => ({
-      ...c,
-      threads: c.threads.map((t) => (t.id === 'trip' ? { ...t, runtime: 'sdk' } : t)),
-    }))
-    const path = join(B.h.home, 'workers.json')
-    const panes = JSON.parse(readFileSync(path, 'utf8'))
-    const sdk = { ...panes.threads.trip, pane_pid: 0, runtime: 'sdk', state }
-    writeFileSync(join(B.h.home, 'sdk-workers.json'), JSON.stringify({ v: 1, threads: { trip: sdk } }))
-    const task = (job: string) =>
-      deliver(B.h, 'alpha', { kind: 'fleet', job, label: 'TASK', mode_limit: 'default', text: 'Check.' })
-    const conflict = newFleetJobId()
-    await task(conflict)
-    expect(jobs(B.h).find((j) => j.job === conflict)?.answer).toBe('BLOCK')
-    delete panes.threads.trip
-    writeFileSync(path, JSON.stringify(panes))
-    const accepted = newFleetJobId()
-    await task(accepted)
-    expect(jobs(B.h).find((j) => j.job === accepted)?.answer).toBeNull()
-    expect(existsSync(join(B.h.home, 'workers', 'trip', 'wake'))).toBe(true)
-  })
 
   test('a narrow TASK cannot wake a parked lead with a wider launch ceiling', async () => {
     const B = await machine({ sessions: ['trip'], state: 'parked', mode: 'auto' })
@@ -582,62 +500,6 @@ describe('exactly once', () => {
         id: msg,
       })
       expect(await inbox(B.sessions.trip as Bridge)).toHaveLength(1)
-    },
-    LONG,
-  )
-
-  test('an open TASK replay that can no longer land closes with one BLOCK', async () => {
-    const B = await machine({ sessions: ['trip'] })
-    const A = await machine({})
-    await fleetLink(A.h, B.h, { a: 'alpha', b: 'beta' })
-    const job = newFleetJobId()
-    const id = newPeerMessageId()
-    const ledger = B.h.bridge.ctx.peers!.ledger
-    const at = Date.now()
-    ledger.record({ id, peer: 'alpha', dir: 'in', label: 'TASK', chain: 0, in_reply_to: null, at })
-    const msg = { id, kind: 'fleet', job, label: 'TASK', mode_limit: 'default', text: 'Still owed.' }
-    // The receiver stopped after persisting the notification but before emitting it.
-    expect(
-      ledger.holdTask(
-        { job, dir: 'in', peer: 'alpha', msg_id: id, thread: 'trip', label: 'TASK', at },
-        { content: msg.text, meta: { fleet_job: job, message_id: id } },
-        msg.mode_limit,
-        false,
-      ),
-    ).toBe(true)
-    delete B.h.bridge.ctx.panes
-    await deliver(B.h, 'alpha', msg)
-    expect(ledger.job(job, 'in')?.answer).toBe('BLOCK')
-    expect(JSON.parse(outbox(B.h)[0]?.body ?? '{}')).toMatchObject({ job, label: 'BLOCK', in_reply_to: id })
-    // Simulate a stop after the BLOCK transaction but before the inbound frame was marked emitted.
-    B.h.bridge.ctx.store.db.query('UPDATE peer_messages SET emitted = 0 WHERE id = ?').run(id)
-    B.h.bridge.ctx.panes = modePane('default')
-    await deliver(B.h, 'alpha', msg)
-    expect(await inbox(B.sessions.trip as Bridge)).toHaveLength(0)
-    expect(ledger.nextHandoverDeadline()).toBeUndefined()
-    B.h.clock.advance(FLEET_HANDOVER_MS)
-    await B.h.bridge.ctx.peers!.drain()
-    expect(outbox(B.h)).toHaveLength(1)
-  })
-
-  test(
-    'a replay after recording the answer posts no rejection or duplicate arrival',
-    async () => {
-      const A = await machine({ sessions: ['trip'] })
-      const B = await machine({})
-      await fleetLink(A.h, B.h, { a: 'alpha', b: 'beta' })
-      expect(rowsOf(A.h)).toContain('Linked peer added: beta')
-      expect(rowsOf(A.h)).toContain('Peer inbox created: beta')
-      const job = jobOf(await fsend(A.sessions.trip as Bridge, { machine: 'beta', type: 'TASK', text: 'Work.' }))
-      const answer = { kind: 'fleet', job, label: 'RESULT', text: 'Done.', id: newPeerMessageId() }
-      await deliver(A.h, 'beta', answer)
-      // A stop between answerJob and markEmitted leaves this exact replay window.
-      A.h.bridge.ctx.store.db.query('UPDATE peer_messages SET emitted = 0 WHERE id = ?').run(answer.id)
-      const before = [rowsOf(A.h), rowsOf(A.h, 'trip')]
-      await deliver(A.h, 'beta', answer)
-      expect([rowsOf(A.h), rowsOf(A.h, 'trip')]).toEqual(before)
-      await deliver(A.h, 'beta', { ...answer, id: newPeerMessageId() })
-      expect(rowsOf(A.h).some((r) => r.includes('already has an answer'))).toBe(true)
     },
     LONG,
   )

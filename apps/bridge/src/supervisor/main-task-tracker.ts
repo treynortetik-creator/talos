@@ -38,6 +38,8 @@ type Task = {
   /** When a live row became `unknown`. Once its child is gone it leaves the panel keepEndedMs later, as an ended row does; before that it stays. */
   unknownAt?: number
   background: boolean
+  /** The tool call that started it (`task_started.tool_use_id`): how the host knows a command it moved is this task. */
+  toolUseId?: string
   /** The level set has named it: from then on, a level set without it means it ended. */
   inLevel: boolean
 }
@@ -70,6 +72,12 @@ export class MainTaskTracker {
   private lastTaskMsgAt = 0
   /** Ids `task_started` hid (ambient or skip_transcript): their later edges are not rows either. */
   private hidden = new Set<string>()
+
+  /**
+   * The background tasks that ended, for `heldUntil`: the newest read each could hold and when it ended. One that another covers is
+   * dropped, so the list is never longer than the tasks that ran at one time. Kept apart from the rows, which leave the sheet in minutes.
+   */
+  private over: { from: number; until: number }[] = []
 
   constructor(private readonly now: () => number) {}
 
@@ -174,6 +182,7 @@ export class MainTaskTracker {
       this.level = false
       this.lastTaskMsgAt = this.now()
       this.tasks.clear()
+      this.over = []
       this.hidden.clear()
       return true
     }
@@ -254,6 +263,7 @@ export class MainTaskTracker {
     const kind = kindOf(str(m.task_type), str(m.subagent_type))
     const old = this.tasks.get(id)
     const background = m.is_backgrounded === true || (old?.inLevel ?? false)
+    const tool = str(m.tool_use_id) ?? old?.toolUseId
     const t: Task = {
       id,
       kind,
@@ -264,6 +274,7 @@ export class MainTaskTracker {
       startedAt: old && !isEndedAgentStatus(old.status) ? (old.startedAt ?? this.now()) : this.now(),
       background,
       inLevel: old?.inLevel ?? false,
+      ...(tool ? { toolUseId: tool } : {}),
     }
     this.tasks.set(id, t)
     return true
@@ -350,6 +361,12 @@ export class MainTaskTracker {
     return [...this.tasks.values()].filter((t) => this.stoppableRow(t)).map((t) => t.id)
   }
 
+  /** The live tasks started by one of these tool calls (the commands the host moved to the background). */
+  idsOfTools(tools: ReadonlySet<string>): string[] {
+    if (tools.size === 0) return []
+    return this.stoppableIds().filter((id) => tools.has(this.tasks.get(id)?.toolUseId ?? ''))
+  }
+
   /**
    * What a turn Stop leaves running: whether a background task (or a shell, monitor, workflow) is still there to stop, and whether
    * more rows are live than the panel can list (AGENT_LIMITS.rows), so some running tasks are not on the sheet.
@@ -368,13 +385,38 @@ export class MainTaskTracker {
 
   /**
    * Does something still run that the turn's end waits for: a sub-agent, workflow, teammate or remote task. A plain shell command or a monitor
-   * does not hold it (as often a dev server as a wait); nothing here marks one as awaited, so none does.
+   * does not hold it (as often a dev server as a wait); nothing here marks one as awaited, so none does. `maxAgeMs`: a task that started
+   * longer ago than this does not count.
    */
-  holdsCompletion(): boolean {
-    if (!this.ready || this.gone) return false
+  holdsCompletion(maxAgeMs = Number.POSITIVE_INFINITY): boolean {
+    return this.completionIds().some((id) => this.now() - (this.tasks.get(id)?.startedAt ?? 0) < maxAgeMs)
+  }
+
+  /** The tasks `holdsCompletion` counts, whatever their age. */
+  completionIds(): string[] {
+    return this.stoppableIds().filter((id) => {
+      const kind = this.tasks.get(id)?.kind
+      return kind !== 'shell' && kind !== 'monitor'
+    })
+  }
+
+  /**
+   * Until when what the agent started held the end of a turn for a message read at `at` (#2484): Infinity while it still runs, else when
+   * the last of it ended, or null when nothing ever held it. A shell command or a monitor may be what a message asked for only when it was
+   * started at or after the read (a dev server from before has nothing to do with it); any other task holds whatever was read before it ended.
+   */
+  heldUntil(at: number): number | null {
+    if (!this.ready || this.gone) return null
     for (const t of this.tasks.values())
-      if (this.stoppableRow(t) && t.kind !== 'shell' && t.kind !== 'monitor') return true
-    return false
+      if (this.stoppableRow(t) && this.holdsFrom(t) >= at) return Number.POSITIVE_INFINITY
+    let until: number | null = null
+    for (const o of this.over) if (o.from >= at) until = Math.max(until ?? 0, o.until)
+    return until
+  }
+
+  /** The newest read a live task can hold. */
+  private holdsFrom(t: Task): number {
+    return t.kind === 'shell' || t.kind === 'monitor' ? (t.startedAt ?? 0) : Number.POSITIVE_INFINITY
   }
 
   /** A live row, or one the quiet rule marked unknown while its child still runs: a turn Stop no longer kills it, so Stop must reach it. */
@@ -392,6 +434,11 @@ export class MainTaskTracker {
     t.status = status
     t.endedAt = endTime && endTime > 0 && endTime <= this.now() ? endTime : this.now()
     delete t.unknownAt
+    // the agent is told of the end of a background task only; a foreground one ended inside its turn
+    if (!t.background && !t.inLevel) return
+    const until = this.now() // when it was seen here, never the time the message claims
+    const from = Math.min(this.holdsFrom(t), until)
+    this.over = [...this.over.filter((o) => o.from > from || o.until > until), { from, until }]
   }
 
   private typeOf(kind: Kind, subagent: string | undefined, taskType: string | undefined): string {

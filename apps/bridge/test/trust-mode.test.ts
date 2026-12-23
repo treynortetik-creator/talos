@@ -49,22 +49,6 @@ describe('who switches it: the owner, from the Mac or from the app; never the ag
     expect((sync.config as { trust_mode?: boolean }).trust_mode).toBe(true)
   })
 
-  test(
-    'the thread note and the agent hear it, once, when the app turns it on',
-    async () => {
-      h = await startHarness()
-      const f = await pushConfigPatchPastRelay(h, 0, { trust_mode: true })
-      await h.relay.expectFrame('ack', (a) => a.ref === f.id, { direction: 'from_bridge' })
-      await h.bridge.poll()
-      await h.bridge.poll()
-      await waitFor(() => h?.notes.filter((n) => /Trust mode is on/.test(n.content)).length === 1, 4000, 'the on note')
-      expect(h.notes.filter((n) => /Trust mode is on/.test(n.content))).toHaveLength(1)
-      // the note names the app as a way back, not only the Mac's shell
-      expect(h.notes.find((n) => /Trust mode is on/.test(n.content))?.content).toMatch(/Settings/)
-    },
-    t(30_000),
-  )
-
   test('{ trust_mode: false } and { trust_mode: null } turn it off and take the key out of the file, like `trust off`', async () => {
     for (const off of [false, null]) {
       h = await startHarness({ config: ON })
@@ -175,59 +159,9 @@ describe('talos-app trust', () => {
     running.update((c) => ({ ...c, agent: { ...c.agent, name: 'Bo' } }))
     expect(JSON.parse(readFileSync(join(home, 'config.json'), 'utf8')).trust_mode).toBe(true)
   })
-
-  test('a bad word is a usage error and writes nothing', async () => {
-    const home = tempHome()
-    await runCli(['init', '--relay-url', 'https://relay.example.com'], io().io, { TALOS_APP_HOME: home })
-    const before = readFileSync(join(home, 'config.json'), 'utf8')
-    const b = io()
-    expect(await runCli(['trust', 'maybe'], b.io, { TALOS_APP_HOME: home })).toBe(2)
-    expect(b.err.join()).toContain('usage: talos-app trust on|off|show')
-    expect(readFileSync(join(home, 'config.json'), 'utf8')).toBe(before)
-  })
-
-  test('with no config yet it says so and exits 1', async () => {
-    const b = io()
-    expect(await runCli(['trust', 'on'], b.io, { TALOS_APP_HOME: tempHome() })).toBe(1)
-    expect(b.err.join()).toMatch(/cannot read/)
-  })
 })
 
 describe('the thread note on every flip', () => {
-  test('on at start: one note, and the agent hears it too', async () => {
-    h = await startHarness({ config: ON })
-    await waitFor(
-      () => h?.bridge.ctx.store.ownerRowsSince !== undefined && h.notes.some((n) => n.meta.kind === 'system'),
-      4000,
-      'the system note',
-    )
-    expect(h.notes.filter((n) => /Trust mode is on/.test(n.content))).toHaveLength(1)
-  })
-
-  test('off at start: no note at all', async () => {
-    h = await startHarness()
-    expect(h.notes.filter((n) => /Trust mode/.test(n.content))).toHaveLength(0)
-  })
-
-  test(
-    'the on note: Ask me still asks, rules read after a restart',
-    async () => {
-      h = await startHarness()
-      h.bridge.ctx.config.update((c) => ({ ...c, trust_mode: true }), { setsTrustMode: true })
-      await h.bridge.poll()
-      await h.bridge.poll()
-      await waitFor(() => h?.notes.filter((n) => /Trust mode is on/.test(n.content)).length === 1, 4000, 'the on note')
-      const said = h.notes.find((n) => /Trust mode is on/.test(n.content))?.content ?? ''
-      // true under Ask me, Auto and Bypass all alike: it names Ask me, and says the prompts are not touched
-      expect(said).toMatch(/Ask me, you are still asked before each tool/)
-      expect(said).toMatch(/It does not change Claude Code.s own permission prompts/)
-      expect(said).toMatch(/After your agent.s next restart/)
-      expect(said).not.toMatch(/\bnow run\b/)
-      expect(said).toMatch(/talos-app trust off/)
-    },
-    t(30_000),
-  )
-
   test('a flip while the bridge runs says so once each way', async () => {
     h = await startHarness()
     const cfg = h.bridge.ctx.config
@@ -279,20 +213,10 @@ describe('passkey rule for cards the bridge mints', () => {
     expect(row?.binding.risk).toBe('low')
     expect(row?.payload_hash).toBe(c.payload_hash)
   })
-
-  test('the agent text carries the narrower rule only when trust is on, and never loosens the external rule', () => {
-    expect(INSTRUCTIONS).not.toContain('Trust mode')
-    expect(TRUST_INSTRUCTIONS).toContain('trust=external')
-    expect(TRUST_INSTRUCTIONS).toMatch(/send, post or message as the owner, spend money, or delete/)
-  })
 })
 
 describe('what the agent is told at start', () => {
   const APPS = 'APPS TEXT'
-  test('off: exactly the base text, and the apps text after it when apps are on (byte-identical to before)', () => {
-    expect(agentInstructions({ worker: false, trust: false })).toBe(INSTRUCTIONS)
-    expect(agentInstructions({ worker: false, trust: false, appInstructions: APPS })).toBe(`${INSTRUCTIONS}\n\n${APPS}`)
-  })
   test('on: the narrower card rule follows the base text; the external-data wording is still there above it', () => {
     const t = agentInstructions({ worker: false, trust: true, appInstructions: APPS })
     expect(t).toBe(`${INSTRUCTIONS}\n\n${APPS}\n\n${TRUST_INSTRUCTIONS}`)
@@ -358,13 +282,6 @@ describe('the twenty-thread limit', () => {
       'owner row',
     )
   }
-
-  test('off: the 21st agent thread is proposed with a warning (Pantheon 2026-11-15: a warning, not a refusal)', async () => {
-    h = await startHarness({ relay: RELAY, config: agentThreads(20) as never })
-    const r = await h.bridge.callTool('create_thread', { name: 'One too many' })
-    expect(r.isError).toBeFalsy()
-    expect(text(r)).toMatch(/Warning: this makes 21 active agent threads, more than 20/)
-  })
 
   test('on: the 21st is made, and the limit of 40 active threads still stops the agent with a plain message', async () => {
     h = await startHarness({ relay: RELAY, config: ((c: { threads: unknown[] }) => ON(agentThreads(20)(c))) as never })

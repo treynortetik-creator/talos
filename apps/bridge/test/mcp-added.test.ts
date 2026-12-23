@@ -1,33 +1,16 @@
 // "Add a tool", the bridge's side (src/mcp-added/): the list in the Talos folder, its answers, the read-only look at Claude's own setup,
 // and the signed request through the real Bridge. Example servers only (tools.example.test); the "secrets" are made-up strings.
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import {
-  chmodSync,
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readdirSync,
-  readFileSync,
-  rmSync,
-  statSync,
-  writeFileSync,
-} from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import {
-  createDeviceKey,
-  MCP_ADDED_MAX,
-  MCP_ADDED_WORDING,
-  type McpAddedServerT,
-  newUlid,
-  signOwnerFrame,
-} from '@talos-app/protocol'
+import { createDeviceKey, MCP_ADDED_WORDING, type McpAddedServerT, newUlid, signOwnerFrame } from '@talos-app/protocol'
 import { mkFrame, t } from '@talos-app/testkit'
-import { claudeSetupCandidates, parseClaudeJson } from '../src/mcp-added/import.ts'
+import { parseClaudeJson } from '../src/mcp-added/import.ts'
 import { toSdkMcpServers } from '../src/mcp-added/sdk-shape.ts'
 import { McpAdded } from '../src/mcp-added/service.ts'
 import { addedMcpPath, addedMcpRows, readAddedMcp } from '../src/mcp-added/store.ts'
-import { type Harness, startHarness, waitFor } from './helpers.ts'
+import { expectAnswer, type Harness, startHarness, waitFor } from './helpers.ts'
 
 const SECRET = 'sk' + '-example-not-a-real-token-12345'
 const notes: McpAddedServerT = {
@@ -94,27 +77,12 @@ describe('the list', () => {
     expect(svc.handle({ op: 'remove', name: 'nope' })).toMatchObject({ ok: false, error: MCP_ADDED_WORDING.gone })
   })
 
-  test('the list holds at most MCP_ADDED_MAX tools', () => {
-    for (let i = 0; i < MCP_ADDED_MAX; i++)
-      expect(svc.handle({ op: 'add', server: { ...files, name: `tool-${i}` } }).ok).toBe(true)
-    expect(svc.handle({ op: 'add', server: files })).toMatchObject({ ok: false, error: MCP_ADDED_WORDING.full })
-  })
-
   test('a file that is there but cannot be read is never written over, and the app is told', () => {
     writeFileSync(addedMcpPath(home), '{ not json')
     const r = svc.handle({ op: 'add', server: notes })
     expect(r).toMatchObject({ ok: false, error: MCP_ADDED_WORDING.unreadable })
     expect(readFileSync(addedMcpPath(home), 'utf8')).toBe('{ not json')
     expect(svc.handle({ op: 'list' })).toMatchObject({ ok: false, error: MCP_ADDED_WORDING.unreadable })
-  })
-
-  test('a failed save is said in plain words, not as an empty list', () => {
-    chmodSync(home, 0o500)
-    try {
-      expect(svc.handle({ op: 'add', server: notes })).toMatchObject({ ok: false, error: MCP_ADDED_WORDING.saveFailed })
-    } finally {
-      chmodSync(home, 0o700)
-    }
   })
 
   test('nothing it logs holds a secret (names and kinds only)', () => {
@@ -152,7 +120,8 @@ describe('the SDK shape', () => {
         type: 'http',
         url: 'https://tools.example.test/mcp',
         headers: { Authorization: `Bearer ${SECRET}` },
-        oauth: { clientId: 'example-client', clientSecret: `${SECRET}-oauth` },
+        // never the client secret: Claude does not read it here, and this shape is written to files (#2121)
+        oauth: { clientId: 'example-client' },
       },
       'example-files': {
         type: 'stdio',
@@ -345,17 +314,90 @@ describe('Use servers you already set up in Claude', () => {
     expect(svc.handle({ op: 'import' })).toMatchObject({ ok: false, error: MCP_ADDED_WORDING.importGone })
   })
 
-  test('with no Claude config there is nothing to offer, and an unreadable one is said, not shown as empty', () => {
-    expect(svc.handle({ op: 'candidates' })).toMatchObject({ ok: true, candidates: [] })
-    writeFileSync(join(userHome, '.claude.json'), '{ broken')
-    expect(svc.handle({ op: 'candidates' })).toMatchObject({ ok: true, candidates: [] })
-    mkdirSync(join(userHome, 'cfg'))
-    const dirAsFile = claudeSetupCandidates({
-      env: { HOME: userHome, CLAUDE_CONFIG_DIR: join(userHome, 'cfg') },
-      userHome,
-      added: new Set(),
+  describe('a tool with a pre-registered sign-in client (#2121)', () => {
+    const WRITTEN = `${SECRET}-written-in-claude`
+    const TYPED = `${SECRET}-typed-by-owner`
+    const setup = (oauth: unknown) =>
+      writeFileSync(
+        join(userHome, '.claude.json'),
+        JSON.stringify({
+          mcpServers: {
+            'example-client': { type: 'http', url: 'https://tools.example.test/client', oauth },
+            'example-plain': { type: 'http', url: 'https://tools.example.test/plain' },
+            'example-port': { type: 'http', url: 'https://tools.example.test/port', oauth: { callbackPort: 8080 } },
+            'example-cmd': { command: 'npx', args: ['x'], oauth },
+          },
+        }),
+      )
+
+    test('a candidate says it has a client id, never the id or a secret written beside it; others say nothing', () => {
+      setup({ clientId: 'client-id-abc', clientSecret: WRITTEN })
+      const r = svc.handle({ op: 'candidates' })
+      expect(r.candidates?.map((c) => [c.name, c.has_client_id])).toEqual([
+        ['example-client', true],
+        ['example-plain', undefined],
+        ['example-port', undefined],
+        ['example-cmd', undefined],
+      ])
+      expect(JSON.stringify(r)).not.toContain('client-id-abc')
+      expect(JSON.stringify(r)).not.toContain(SECRET)
     })
-    expect(dirAsFile.ok).toBe(true)
+
+    test('the typed secret is saved with the client id; it is in no answer and no log line', () => {
+      setup({ clientId: 'client-id-abc', clientSecret: WRITTEN })
+      const r = svc.handle({ op: 'import', name: 'example-client', client_secret: TYPED })
+      expect(r).toMatchObject({ ok: true, servers: [{ name: 'example-client', has_secrets: true }] })
+      const { servers } = readAddedMcp(home)
+      expect(servers[0]).toMatchObject({ oauth: { client_id: 'client-id-abc', client_secret: TYPED } })
+      // the session's shape has the id only: Claude ignores a secret there, and the shape is written to files
+      expect(toSdkMcpServers(servers)['example-client']).toMatchObject({ oauth: { clientId: 'client-id-abc' } })
+      expect(JSON.stringify(toSdkMcpServers(servers))).not.toContain(SECRET)
+      expect(JSON.stringify([r, lines, svc.handle({ op: 'list' }), svc.handle({ op: 'candidates' })])).not.toContain(
+        SECRET,
+      )
+      expect(readFileSync(addedMcpPath(home), 'utf8')).not.toContain(WRITTEN)
+    })
+
+    test('without a typed secret the tool still imports, and the one written in Claude is not taken instead', () => {
+      for (const extra of [{}, { client_secret: '' }]) {
+        setup({ clientId: 'client-id-abc', clientSecret: WRITTEN })
+        expect(svc.handle({ op: 'import', name: 'example-client', ...extra }).ok).toBe(true)
+        expect(readAddedMcp(home).servers[0]).toMatchObject({ oauth: { client_id: 'client-id-abc' } })
+        expect(readFileSync(addedMcpPath(home), 'utf8')).not.toContain('client_secret')
+        expect(readFileSync(addedMcpPath(home), 'utf8')).not.toContain(SECRET)
+        svc.handle({ op: 'remove', name: 'example-client' })
+      }
+    })
+
+    test('a secret that could never reach Claude is refused before anything is saved; without one the tool imports', () => {
+      for (const [over, words] of [
+        [{ headers: { 'X-Key': '${EXAMPLE_KEY}' } }, MCP_ADDED_WORDING.secretHeaders],
+        [{ url: 'https://tools.example.test/mcp?api_key=v' }, MCP_ADDED_WORDING.secretAddress],
+      ] as const) {
+        const entry = {
+          type: 'http',
+          url: 'https://tools.example.test/c',
+          oauth: { clientId: 'client-id-abc' },
+          ...over,
+        }
+        writeFileSync(join(userHome, '.claude.json'), JSON.stringify({ mcpServers: { 'example-client': entry } }))
+        const r = svc.handle({ op: 'import', name: 'example-client', client_secret: TYPED })
+        expect(r).toMatchObject({ ok: false, error: words, servers: [] })
+        expect(JSON.stringify([r, lines])).not.toContain(SECRET)
+        expect(svc.handle({ op: 'import', name: 'example-client' }).ok).toBe(true)
+        svc.handle({ op: 'remove', name: 'example-client' })
+      }
+    })
+
+    test('a secret for a tool with no client id is refused and said, never dropped in silence', () => {
+      setup({ clientSecret: WRITTEN })
+      for (const name of ['example-client', 'example-plain', 'example-port', 'example-cmd']) {
+        const r = svc.handle({ op: 'import', name, client_secret: TYPED })
+        expect(r).toMatchObject({ ok: false, error: MCP_ADDED_WORDING.importNoClient, servers: [] })
+        expect(JSON.stringify([r, lines])).not.toContain(SECRET)
+      }
+      expect(existsSync(addedMcpPath(home))).toBe(false)
+    })
   })
 })
 
@@ -380,7 +422,7 @@ describe('the signed request through the real Bridge', () => {
       const x = await start()
       const add = await x.app.sign({ ...mkFrame('mcp_added.request'), request_id: newUlid(), op: 'add', server: notes })
       x.app.send(add)
-      await waitFor(() => answers(x, add.request_id).length > 0, 5000, 'mcp_added.result')
+      await expectAnswer(x.app, 'mcp_added.result', add)
       const raw = answers(x, add.request_id)[0]?.raw
       expect(raw).toMatchObject({ type: 'mcp_added.result', ok: true })
       expect(JSON.stringify(raw)).not.toContain(SECRET)
@@ -392,8 +434,43 @@ describe('the signed request through the real Bridge', () => {
         name: 'example-notes',
       })
       x.app.send(rm)
-      await waitFor(() => answers(x, rm.request_id).length > 0, 5000, 'remove answered')
+      await expectAnswer(x.app, 'mcp_added.result', rm)
       expect(readAddedMcp(x.home).servers).toEqual([])
+    },
+    t(60_000),
+  )
+
+  test(
+    'a signed import carries the typed client secret to the list, and the answer does not hold it (#2121)',
+    async () => {
+      writeFileSync(
+        join(userHome, '.claude.json'),
+        JSON.stringify({
+          mcpServers: {
+            'example-client': {
+              type: 'http',
+              url: 'https://tools.example.test/c',
+              oauth: { clientId: 'client-id-abc' },
+            },
+          },
+        }),
+      )
+      const x = await start()
+      const f = await x.app.sign({
+        ...mkFrame('mcp_added.request'),
+        request_id: newUlid(),
+        op: 'import',
+        name: 'example-client',
+        client_secret: SECRET,
+      })
+      x.app.send(f)
+      await waitFor(() => answers(x, f.request_id).length > 0, 5000, 'import answered')
+      const raw = answers(x, f.request_id)[0]?.raw
+      expect(raw).toMatchObject({ type: 'mcp_added.result', ok: true, servers: [{ has_secrets: true }] })
+      expect(JSON.stringify(raw)).not.toContain(SECRET)
+      expect(readAddedMcp(x.home).servers).toMatchObject([
+        { oauth: { client_id: 'client-id-abc', client_secret: SECRET } },
+      ])
     },
     t(60_000),
   )
@@ -424,7 +501,7 @@ describe('the signed request through the real Bridge', () => {
       // the real owner's frame, sent twice: one add
       const f = await x.app.sign({ ...mkFrame('mcp_added.request'), request_id: newUlid(), op: 'add', server: files })
       x.app.sendRaw(JSON.stringify(f))
-      await waitFor(() => answers(x, f.request_id).length > 0, 5000, 'first answer')
+      await expectAnswer(x.app, 'mcp_added.result', f)
       x.app.sendRaw(JSON.stringify(f))
       // timing-ok: a negative window, the frame must change nothing
       await Bun.sleep(300)

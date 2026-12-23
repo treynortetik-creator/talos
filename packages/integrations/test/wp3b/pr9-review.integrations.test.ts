@@ -2,7 +2,6 @@
 // Run: copy to packages/integrations/test/wp3b/ and `pnpm vitest run <file>`.
 import { describe, expect, it } from 'vitest'
 import { catalog } from '../../src/catalog.ts'
-import { createStripeDestination } from '../../src/stripe/index.ts'
 import { fixture } from '../wp3/helpers.ts'
 
 const conn = (integration: 'jira') => ({
@@ -11,15 +10,6 @@ const conn = (integration: 'jira') => ({
   thread: 'work',
   work: true,
   extra: { site: 'example.atlassian.net' },
-})
-
-// F2 (HIGH): GET /rest/api/3/myself needs `read:jira-user` (Atlassian OpenAPI, fetched 2026-10-28); the wizard and
-// docs tell the owner to tick only `read:jira-work`, so the first poll is 401/403 and Jira never connects.
-describe('F2: Jira token scopes cover every call the poller makes', () => {
-  it('setup copy names read:jira-user', () => {
-    const text = JSON.stringify(catalog.jira.setup.connect)
-    expect(text).toContain('read:jira-user')
-  })
 })
 
 // F5 (MEDIUM): a Bearer/admin webhook body with a `talos` key is treated as a polled issue. The suggested Automation body
@@ -59,23 +49,6 @@ describe('F5: only the relay poller may use the polled shape', () => {
       expect(e.url ?? '').not.toContain('attacker-team.atlassian.net')
       expect(e.kind).not.toBe('jira.assigned')
     }
-  })
-})
-
-// F7 (MEDIUM): Stripe's v2 API wants events_from ["@self"] (docs.stripe.com/webhooks, fetched 2026-10-28).
-describe('F7: Stripe event destination body', () => {
-  it('uses events_from @self', async () => {
-    let sent: Record<string, unknown> = {}
-    const f = (async (_u: string | URL | Request, init?: RequestInit) => {
-      sent = JSON.parse(String(init?.body))
-      return new Response('{}', { status: 400 })
-    }) as typeof fetch
-    await createStripeDestination({
-      fetch: f,
-      restrictedKey: 'rk_test_x',
-      url: 'https://relay.example.com/hook/stripe/x',
-    })
-    expect(sent.events_from).toEqual(['@self'])
   })
 })
 

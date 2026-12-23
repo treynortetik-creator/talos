@@ -31,7 +31,7 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
         onPageGone?()
         companionGone()
         // The room the page asked for belonged to the document that is gone; a new document asks again.
-        terminalRect = nil; modalRect = nil; modalIsComposer = false; applyModal()
+        terminalRect = nil; modalRect = nil; modalIsComposer = false; controlRects = []; applyModal()
         terminal.close()
         stopTerminalSessions()
         forgetShellPaneSlot()
@@ -79,8 +79,8 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
   let terminal = EmbeddedTerminal()
 
   private(set) var terminalRect: TerminalViewRect?
-  var onModalKeepOut: ((CGRect?, Bool) -> Void)?  // the page's open sheet on the screen, or nil (WebWindowModal.swift)
-  var modalRect: TerminalViewRect?; var modalIsComposer = false  // the page's sheet, or (composer) its message box
+  var onModalKeepOut: ((CGRect?, Bool, [CGRect]) -> Void)?  // the page's open sheet on the screen, or nil, and its controls (WebWindowModal.swift)
+  var modalRect: TerminalViewRect?; var modalIsComposer = false; var controlRects: [TerminalViewRect] = []  // the page's sheet, or (composer) its message box; its buttons and links
   /// The owner's own shell laid over the page's Terminal pane slot (`shell_pane`, WebWindowShellPane.swift), and the slot the
   /// page last asked for. The page places it; it cannot type into it, read it, or choose what it runs.
   let shellPane = OwnerShellPane()
@@ -559,7 +559,7 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
     case .runWitness(let thread, let id, let sha):
       guard signedIn, !shellPaneBarred else { break }
       runChannel.witness(threadId: thread, clientMsgId: id, scriptSha256: sha)
-    case .terminalResume, .pickFolder, .captureAck, .newPairCode: routeShellMessage(m)
+    case .terminalResume, .pickFolder, .captureAck, .newPairCode, .controlsView: routeShellMessage(m)
     }
   }
 
@@ -858,9 +858,9 @@ extension WebController {
   /// revoke worked, and the result says what really happened.
   func forgetThisMac(config: DesktopConfig) {
     let a = NSAlert()
-    a.messageText = "Disconnect this Mac?"
-    a.informativeText = "Your phone keeps working. Connect this Mac again any time with a new setup code."
-    a.addButton(withTitle: "Disconnect this Mac")
+    a.messageText = MacWords.disconnectTitle
+    a.informativeText = MacWords.disconnectBody
+    a.addButton(withTitle: MacWords.disconnectButton)
     a.addButton(withTitle: "Cancel")
     guard a.runModal() == .alertFirstButtonReturn else { return }
     Task {
@@ -870,16 +870,16 @@ extension WebController {
       var wipe = outcome.ok
       if outcome.kind == .needsName {
         let ask = NSAlert()
-        ask.messageText = "Couldn't tell which device this window is"
-        ask.informativeText = "Revoke every pinned \"Mac app\" device on this Mac? (Another Mac app on this Mac would need a new setup code too.)"
-        ask.addButton(withTitle: "Revoke them all")
+        ask.messageText = MacWords.disconnectAllTitle
+        ask.informativeText = MacWords.disconnectAllBody
+        ask.addButton(withTitle: MacWords.disconnectAllButton)
         ask.addButton(withTitle: "Cancel")
         if ask.runModal() == .alertFirstButtonReturn {
           let byName = await Task.detached { Self.revokeByName(config: config) }.value
           note = byName.note
           wipe = byName.wipe
         } else {
-          note = "Nothing was revoked and nothing was deleted."
+          note = "Nothing was disconnected and nothing was deleted."
           wipe = false
         }
       }
@@ -904,27 +904,27 @@ extension WebController {
 
   nonisolated static func revoke(config: DesktopConfig, id: String?) -> RevokeOutcome {
     guard let r = TalosAppCLI.resolve(config: config) else {
-      return RevokeOutcome(kind: .failed, note: "Couldn't run talos-app, so nothing was revoked and nothing was deleted.")
+      return RevokeOutcome(kind: .failed, note: "Couldn't run talos-app, so nothing was disconnected and nothing was deleted.")
     }
     guard let id else { return RevokeOutcome(kind: .needsName, note: "") }
     guard let out = TalosAppCLI.run(r, ["devices", "revoke", id]) else {
       return RevokeOutcome(kind: .failed, note: "talos-app didn't answer, so nothing was deleted. Try again.")
     }
-    if out.status == 0 { return RevokeOutcome(kind: .revoked, note: "Revoked this device.") }
+    if out.status == 0 { return RevokeOutcome(kind: .revoked, note: "This Mac is no longer one of your approved devices.") }
     let why = out.text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(200)
-    return RevokeOutcome(kind: .failed, note: "Revoking failed (\(why)). Nothing was deleted; run it again.")
+    return RevokeOutcome(kind: .failed, note: "Talos couldn't finish disconnecting this Mac (\(why)). Nothing was deleted. Try again.")
   }
 
   nonisolated static func revokeByName(config: DesktopConfig) -> RevokeOutcome {
     guard let r = TalosAppCLI.resolve(config: config), let list = TalosAppCLI.run(r, ["devices"]) else {
-      return RevokeOutcome(kind: .failed, note: "Couldn't run talos-app, so nothing was revoked and nothing was deleted.")
+      return RevokeOutcome(kind: .failed, note: "Couldn't run talos-app, so nothing was disconnected and nothing was deleted.")
     }
     if list.status != 0 {
       let why = list.text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(160)
       return RevokeOutcome(kind: .failed, note: "talos-app couldn't read the device list (\(why)). Nothing was deleted.")
     }
     let ids = DevicesList.macAppIds(DevicesList.parse(list.text))
-    if ids.isEmpty { return RevokeOutcome(kind: .failed, note: "No pinned \"Mac app\" device was found, so nothing was deleted.") }
+    if ids.isEmpty { return RevokeOutcome(kind: .failed, note: "No approved device named \u{201C}Mac app\u{201D} was found, so nothing was deleted.") }
     var failed = 0
     for id in ids where TalosAppCLI.run(r, ["devices", "revoke", id])?.status != 0 { failed += 1 }
     return byNameOutcome(found: ids.count, failed: failed)
@@ -934,14 +934,14 @@ extension WebController {
   /// is this window's is not known here, so once any worked the sign-in is deleted and the count of each is said.
   nonisolated static func byNameOutcome(found: Int, failed: Int) -> RevokeOutcome {
     let revoked = found - failed
-    if failed == 0 { return RevokeOutcome(kind: .revoked, note: "Revoked \(found) device(s).") }
+    if failed == 0 { return RevokeOutcome(kind: .revoked, note: found == 1 ? "Disconnected 1 device." : "Disconnected \(found) devices.") }
     if revoked == 0 {
-      return RevokeOutcome(kind: .failed, note: "\(failed) revoke(s) failed; nothing was revoked and nothing was deleted. Run them again.")
+      return RevokeOutcome(kind: .failed, note: "Talos couldn't disconnect \(failed == 1 ? "the device" : "any of the \(failed) devices"), so nothing was deleted. Try again.")
     }
     return RevokeOutcome(
       kind: .failed,
-      note: "Revoked \(revoked) of \(found) devices; \(failed) revoke(s) failed. This window's device may be one of the revoked, "
-        + "so its sign-in and device key were deleted. Run Forget this Mac again to revoke the rest.",
+      note: "Disconnected \(revoked) of \(found) devices; \(failed) couldn't be disconnected. This window may be one of the disconnected, "
+        + "so its sign-in and saved key were deleted. Choose Disconnect this Mac in Mac Permissions & Startup, Phone & Mac, to disconnect the rest.",
       revokedSome: true)
   }
 }

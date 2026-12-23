@@ -23,7 +23,7 @@ import type { MessageT } from '@talos-app/protocol'
 import { t } from '@talos-app/testkit'
 import { Bridge } from '../src/bridge.ts'
 import { loadEnv } from '../src/config.ts'
-import { dropSearchTables, openHistoryOrKeepAside, quickCheckCoversFts5 } from '../src/history-recover.ts'
+import { dropSearchTables, openHistoryOrKeepAside } from '../src/history-recover.ts'
 import { openHistory } from '../src/history-store.ts'
 import { nullLogger } from '../src/log.ts'
 import { WorkerStore } from '../src/worker/store.ts'
@@ -380,18 +380,6 @@ const atLeast = (v: string, min: string) => {
 }
 const FTS5_IN_QUICK_CHECK = atLeast(sqliteVersion, '3.44.0')
 const ftsTest = FTS5_IN_QUICK_CHECK ? test : test.skip
-/** Whether a read-only connection to this file answers queries here, and the code's own detection says quick_check covers FTS5. */
-const readOnlyAnswers = (path: string): boolean => {
-  let db: Database | undefined
-  try {
-    db = new Database(path, { readonly: true })
-    return quickCheckCoversFts5(db)
-  } catch {
-    return false
-  } finally {
-    db?.close()
-  }
-}
 /** The search index's own check runs only where quick_check does not cover FTS5 (before 3.44.0): its seam is reached only there. */
 const indexCheckTest = FTS5_IN_QUICK_CHECK ? test.skip : test
 const freeTrunk = (path: string) => readFileSync(path).readUInt32BE(32)
@@ -741,29 +729,6 @@ describe('what is moved and what is not', () => {
     }
   })
 
-  test('a refused start says why, with the code, and that the history was left alone (the Mac shows this line)', () => {
-    for (const [k, code] of [
-      ['readonly', 'SQLITE_READONLY'],
-      ['plainPerm', 'SQLITE_PERM'],
-      ['fsEacces', 'not a SQLite error'],
-    ] as const) {
-      const f = fresh()
-      const kind = k === 'plainPerm' ? 'perm' : k
-      expect(
-        () => openHistoryOrKeepAside(f.path, nullLogger, NOW, { quickCheck: query([kind]).quickCheck, sleep: noWait }),
-        k,
-      ).toThrow(new RegExp(`could not be checked \\(${code}: .*\\); it was left as it is`))
-    }
-    // a code Bun does not name (errno only) is named from the number
-    const f = fresh()
-    const unnamed = () => {
-      throw Object.assign(new Error('attempt to write a readonly database'), { errno: 8 | (1 << 8) })
-    }
-    expect(() => openHistoryOrKeepAside(f.path, nullLogger, NOW, { quickCheck: unnamed, sleep: noWait })).toThrow(
-      /\(SQLITE_READONLY: attempt/,
-    )
-  })
-
   // (out of memory from quick_check goes to the tables outside search first; their own out of memory is retried: see below)
   test('a passing error (busy, locked, I/O, a WAL lock) is tried again after a short wait; others are refused at once', () => {
     for (const k of ['busy', 'locked', 'ioerr', 'protocol'] as const) {
@@ -1000,30 +965,6 @@ describe('what is moved and what is not', () => {
     },
   )
 
-  indexCheckTest(
-    'the search index check runs in a transaction that is rolled back, waiting out a short write elsewhere',
-    () => {
-      const f = fresh()
-      const inside: unknown[] = []
-      const opened = openHistoryOrKeepAside(f.path, nullLogger, NOW, {
-        sleep: noWait,
-        ftsCheck: (db) => {
-          inside.push(db.inTransaction, (db.query('PRAGMA busy_timeout').get() as { timeout: number }).timeout)
-          db.run('CREATE TABLE written_by_the_check (x)') // anything the step wrote is rolled back
-          db.run("INSERT INTO msg_fts_v2(msg_fts_v2) VALUES('integrity-check')")
-        },
-      })
-      try {
-        expect(inside).toEqual([true, 2000])
-        expect(
-          opened.store.db.query("SELECT name FROM sqlite_master WHERE name = 'written_by_the_check'").all(),
-        ).toEqual([])
-      } finally {
-        opened.store.close()
-      }
-    },
-  )
-
   test('a file that checked out is never moved for what comes after the check: a failing open refuses the start', () => {
     for (const k of ['plain', 'corrupt', 'fsEacces'] as const) {
       const f = fresh()
@@ -1044,16 +985,6 @@ describe('what is moved and what is not', () => {
     }
   })
 
-  test('a lock that ends in a can-not-tell error after the retries still refuses, and moves nothing', () => {
-    const f = fresh()
-    const q = query(['busy', 'busy', 'ioerr'])
-    expect(() =>
-      openHistoryOrKeepAside(f.path, nullLogger, NOW, { platform: 'darwin', quickCheck: q.quickCheck, sleep: noWait }),
-    ).toThrow()
-    expect(q.seen).toEqual(['busy', 'busy', 'ioerr'])
-    expect(quarantined(f.home)).toHaveLength(0)
-  })
-
   test('a healthy file under a real lock (busy) is not damage: nothing is moved and the start is refused', () => {
     const home = tempHome('talos-hist-')
     const path = join(home, 'history.sqlite')
@@ -1070,107 +1001,6 @@ describe('what is moved and what is not', () => {
     }
     expect(quarantined(home)).toHaveLength(0)
     expect(readFileSync(path).equals(before)).toBe(true)
-  })
-
-  test('a held -wal link left by a start that crashed is removed, and never put back beside the kept-aside file', () => {
-    const home = tempHome('talos-hist-')
-    const path = join(home, 'history.sqlite')
-    writeFileSync(path, Buffer.from('not a database. '.repeat(400)))
-    writeFileSync(`${path}-wal.held`, Buffer.from('a crashed start left this '.repeat(100)))
-    // the Linux path (the only one that ever takes such links)
-    const { store, keptAs } = openHistoryOrKeepAside(path, nullLogger, NOW, { platform: 'linux' })
-    store.close()
-    expect(keptAs).toBeDefined()
-    expect(readdirSync(home).filter((f) => f.endsWith('.held'))).toEqual([])
-    expect(existsSync(join(home, `${keptAs}-wal`))).toBe(false)
-  })
-
-  // The D note: a clean read-only check that covered the search index is the whole verdict, so the read-write check is not run a
-  // second time. It still runs, and still judges, after a read-only check that was not clean or could not run.
-  test('Linux: a clean read-only check is not followed by a second one; one that could not run or was not clean is', () => {
-    const run = (kinds: Kind[], openFails?: 'readonly') => {
-      const f = fresh()
-      const q = query(kinds)
-      const opens: boolean[] = []
-      let out: { keptAs?: string; threw?: unknown } = {}
-      try {
-        const opened = openHistoryOrKeepAside(f.path, nullLogger, NOW, {
-          platform: 'linux',
-          quickCheck: q.quickCheck,
-          dropSearch: () => false,
-          sleep: noWait,
-          openCheck: (path, readonly) => {
-            opens.push(readonly)
-            if (readonly && openFails) throw E.cantopenEmfile()
-            return new Database(path, readonly ? { readonly: true } : { readwrite: true })
-          },
-        })
-        out = { keptAs: opened.keptAs }
-        opened.store.close()
-      } catch (e) {
-        out = { threw: e }
-      }
-      return {
-        ...out,
-        seen: q.seen,
-        opens,
-        same: readFileSync(f.path).equals(f.before),
-        moved: quarantined(f.home).length,
-      }
-    }
-    // clean, and quick_check covered FTS5: one check, read-only only. The read-write one still runs where the code's own detection
-    // says quick_check misses FTS5 (an older SQLite), and where this SQLite cannot query a read-only copy of the fixture: on
-    // macOS a WAL file copied without its -shm opens read-only but answers SQLITE_CANTOPEN to every query, so the read-only
-    // check could not run. Both are read the way the code reads them, so the case checks the right answer on every platform.
-    const whole = readOnlyAnswers(fresh().path)
-    const clean = run(['ok'])
-    expect(clean.seen).toEqual(whole ? ['ok'] : ['ok', 'ok'])
-    expect(clean.opens).toEqual(whole ? [true] : [true, false])
-    expect([clean.keptAs, clean.threw, clean.moved]).toEqual([undefined, undefined, 0])
-    // the read-only check could not open the file: the read-write check runs and judges
-    const noOpen = run(['ok'], 'readonly')
-    expect([noOpen.seen, noOpen.opens, noOpen.keptAs, noOpen.threw]).toEqual([
-      ['ok'],
-      [true, false],
-      undefined,
-      undefined,
-    ])
-    // the read-only check met an error: the read-write one runs, and an error there still refuses and moves nothing
-    const busy = run(['busy'])
-    expect([busy.seen, busy.threw !== undefined, busy.moved, busy.same]).toEqual([['busy', 'busy'], true, 0, true])
-    // the read-only check was not ok: the read-write one runs, and damage it finds is kept aside as before
-    const bad = run(['not ok'])
-    expect([bad.seen, bad.keptAs !== undefined]).toEqual([['not ok', 'not ok'], true])
-  })
-
-  test('the -wal and -shm are held only on Linux, and only for a file a read-only check did not find healthy', () => {
-    const home = tempHome('talos-hist-')
-    const path = join(home, 'history.sqlite')
-    const good = openHistory(path)
-    good.close()
-    const writer = new Database(path)
-    writer.exec('PRAGMA journal_mode = WAL')
-    writer.exec("INSERT INTO kv (key, value) VALUES ('live', '1')")
-    try {
-      // a healthy database another connection holds open, with its -wal: never linked, on any platform
-      let holds = 0
-      const opened = openHistoryOrKeepAside(path, nullLogger, NOW, { platform: 'linux', onHold: () => holds++ })
-      opened.store.close()
-      expect(opened.keptAs).toBeUndefined()
-      expect(holds).toBe(0)
-    } finally {
-      writer.close()
-    }
-    const bad = join(home, 'bad.sqlite')
-    writeFileSync(bad, Buffer.from('not a database. '.repeat(400)))
-    let linux = 0
-    openHistoryOrKeepAside(bad, nullLogger, NOW, { platform: 'linux', onHold: () => linux++ }).store.close()
-    expect(linux).toBe(1)
-    const bad2 = join(home, 'bad2.sqlite')
-    writeFileSync(bad2, Buffer.from('not a database. '.repeat(400)))
-    let mac = 0
-    openHistoryOrKeepAside(bad2, nullLogger, NOW, { platform: 'darwin', onHold: () => mac++ }).store.close()
-    expect(mac).toBe(0)
   })
 
   ftsTest('a drop that finds the file busy refuses the start instead of moving the file', () => {

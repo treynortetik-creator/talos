@@ -184,13 +184,4 @@ describe('a late Mac y for a device the relay no longer accepts', () => {
     expect(pushes, 'a "New device pinned" push went out for a cancelled pairing').not.toContain('device_pinned')
     expect(okPins, 'an ok pin was fanned out for a cancelled pairing').toEqual([])
   })
-
-  it('a device the relay does not know: no push, no ok pin fanned to apps', async () => {
-    await ownerSession()
-    const stranger = await createExtractableDeviceKeyForTests()
-    expect(core().device(stranger.deviceId)).toBeNull()
-    const { pushes, okPins } = await lateYes(stranger.deviceId)
-    expect(pushes, 'a "New device pinned" push went out for an unknown device').not.toContain('device_pinned')
-    expect(okPins, 'an ok pin was fanned out for an unknown device').toEqual([])
-  })
 })

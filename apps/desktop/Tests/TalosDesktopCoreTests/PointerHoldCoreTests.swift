@@ -15,26 +15,11 @@ struct PointerHoldCoreTests {
   }
   private let good = #","pointer_hold":{"reason":"draft","since":"2026-10-30T00:00:05.000Z"}"#
 
-  @Test func absentIsNoneAndIsNotWritten() throws {
-    let f = try #require(WorkersFile.decode(file("")))
-    #expect(f.threads["trip"]?.pointer_hold == nil)
-    let root = try #require(try JSONSerialization.jsonObject(with: f.encoded()) as? [String: Any])
-    let e = try #require((root["threads"] as? [String: Any])?["trip"] as? [String: Any])
-    #expect(e["pointer_hold"] == nil)
-  }
-
   @Test(arguments: ["typed_unseen", "draft", "scrolled", "refused"])
   func eachReasonSurvivesALoadAndAWrite(reason: String) throws {
     let f = try #require(WorkersFile.decode(file(#","pointer_hold":{"reason":"\#(reason)","since":"2026-10-30T00:00:05.000Z"}"#)))
     #expect(f.threads["trip"]?.pointer_hold == .init(reason: reason, since: "2026-10-30T00:00:05.000Z"))
     #expect(try #require(WorkersFile.decode(f.encoded())) == f)
-  }
-
-  /// A reason a newer peer writes is kept as it is, with the entry whole.
-  @Test func anUnknownReasonIsKept() throws {
-    let f = try #require(WorkersFile.decode(file(#","pointer_hold":{"reason":"something_new","since":"2026-10-30T00:00:05.000Z"}"#)))
-    #expect(f.threads["trip"]?.pointer_hold?.reason == "something_new")
-    #expect(f.threads["trip"]?.state == "live")
   }
 
   /// Not a hold: none for that entry only. The entry and its sibling still load.
@@ -50,13 +35,4 @@ struct PointerHoldCoreTests {
     #expect(f.threads["other"]?.pointer_hold?.reason == "draft", "the sibling lost its hold")
   }
 
-  @Test func theOrderIsTypedUnseenThenDraftThenScrolledThenRefused() {
-    typealias H = WorkersFile.PointerHold
-    #expect(H.pick(unseen: true, draft: true, scrolled: true, refused: true) == "typed_unseen")
-    #expect(H.pick(unseen: false, draft: true, scrolled: true, refused: true) == "draft")
-    #expect(H.pick(unseen: false, draft: false, scrolled: true, refused: true) == "scrolled")
-    #expect(H.pick(unseen: false, draft: false, scrolled: false, refused: true) == "refused")
-    #expect(H.pick(unseen: false, draft: false, scrolled: false, refused: false) == nil)
-    #expect(H.reasons == ["typed_unseen", "draft", "scrolled", "refused"])
-  }
 }

@@ -2,7 +2,6 @@
 // opens one, so it is offered whether or not it is running; the bridge flips it to the CLI when the owner taps (SDK W4).
 import { describe, expect, it } from 'vitest'
 import { terminalTargets } from '../../src/features/terminal/remote/targets.ts'
-import { endedWords } from '../../src/features/terminal/remote/words.ts'
 
 const t = (id: string, extra: Record<string, unknown> = {}) => ({ id, name: id.toUpperCase(), ...extra }) as never
 const status = (...live: string[]) => ({ threads: live.map((thread_id) => ({ thread_id, state: 'live' })) }) as never
@@ -33,11 +32,5 @@ describe('terminalTargets', () => {
   it('an archived sdk thread is not offered', () => {
     const sdk = t('trip', { session: 'dedicated', runtime: 'sdk', archived: true })
     expect(terminalTargets(status(), [sdk], 'Main').map((x) => x.id)).toEqual(['main'])
-  })
-})
-
-describe('switching', () => {
-  it('has words that say to tap again', () => {
-    expect(endedWords('switching')).toContain('again')
   })
 })

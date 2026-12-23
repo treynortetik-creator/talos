@@ -4,7 +4,7 @@
 // the shell validates what it receives from the page. Shells cannot do passkeys in a web view; they sign in with the
 // one-time setup code (`POST /api/auth/enroll/session`, docs/SPEC.md 5.3).
 //
-//   web -> native   ready · notify · badge · open_external · haptic · threads · pair_status · companion_state · companion_reply · terminal_view · terminal_resume · terminal_leave · modal_view · pick_folder · shell_pane · shell_pane_close · run_witness · capture_ack · new_pair_code
+//   web -> native   ready · notify · badge · open_external · haptic · threads · pair_status · companion_state · companion_reply · terminal_view · terminal_resume · terminal_leave · modal_view · controls_view · pick_folder · shell_pane · shell_pane_close · run_witness · capture_ack · new_pair_code
 //   native -> web   navigate · compose · enroll_code · companion_reply_request · notify_permission · terminal_sessions · terminal_resume_result · terminal_select · run_result · folder_picked · capture_drop
 import { z } from 'zod'
 import { normalizeEnrollCode } from './enroll.ts'
@@ -181,6 +181,19 @@ export const NativeModalView = msg('modal_view', {
   composer: z.literal(true).optional(),
 })
 
+/** Listed as `controls-view` when the Mac app answers `controls_view` (issue 1581). An older app is never sent it. */
+export const SHELL_FEATURE_CONTROLS_VIEW = 'controls-view'
+export const CONTROLS_VIEW_MAX = 400
+/**
+ * Where the buttons, switches, links and fields now on screen are, in page pixels, so the desktop companion stands clear of all of
+ * them. Geometry only, like `modal_view`: not what any of them is called or does. An empty list: none on screen.
+ */
+export const NativeControlsView = msg('controls_view', {
+  rects: z
+    .array(z.strictObject({ x: TerminalCoord, y: TerminalCoord, width: TerminalCoord, height: TerminalCoord }))
+    .max(CONTROLS_VIEW_MAX),
+})
+
 // ---- a new pairing code for this Mac's own window ----
 /** The feature the Mac app lists in its user agent (`TalosFeatures/…,new-pair-code`) when it answers `new_pair_code`. An older app drops the message. */
 export const SHELL_FEATURE_NEW_PAIR_CODE = 'new-pair-code'
@@ -260,6 +273,7 @@ export const WEB_TO_NATIVE = {
   terminal_resume: NativeTerminalResume,
   terminal_leave: NativeTerminalLeave,
   modal_view: NativeModalView,
+  controls_view: NativeControlsView,
   pick_folder: NativePickFolder,
   shell_pane: NativeShellPane,
   shell_pane_close: NativeShellPaneClose,
@@ -281,6 +295,7 @@ export const WebToNative = z.discriminatedUnion('type', [
   NativeTerminalResume,
   NativeTerminalLeave,
   NativeModalView,
+  NativeControlsView,
   NativePickFolder,
   NativeShellPane,
   NativeShellPaneClose,

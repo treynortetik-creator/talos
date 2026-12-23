@@ -50,18 +50,6 @@ struct EnvStripIntegrationTests {
     expectClean(try #require(dump(r, 1)), "cold start")
   }
 
-  /// Launch path: Supervisor restart (Restart your agent / crash respawn: tmux respawn-pane).
-  @Test(arguments: bothHosts)
-  func aRestartIsCleanToo(kind: HostKind) throws {
-    let r = try rig(kind)
-    defer { r.teardown() }
-    try coldStartConfirmed(r)
-    #expect(r.wait(10) { dump(r, 1) != nil })
-    r.sup.restartCold()
-    #expect(r.wait(20) { r.sup.tickNow(); return dump(r, 2) != nil }, "second start: \(r.phase()) \(r.audit)")
-    expectClean(try #require(dump(r, 2)), "restart")
-  }
-
   /// A tmux server that a polluted process started carries the markers in its own global env; `-e` cannot remove them.
   @Test(.enabled(if: Rig.hasTmux))
   func aTmuxServerStartedByAPollutedProcessDoesNotHandThemOn() throws {

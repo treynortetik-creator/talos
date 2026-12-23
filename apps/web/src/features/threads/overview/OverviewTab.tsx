@@ -9,7 +9,9 @@ import { useAwaitingOwner } from '../../cards/useAwaitingOwner.ts'
 import { countdownText, nextJob } from '../../schedules/logic.ts'
 import { useSession } from '../../session/store.ts'
 import { useThreadContext } from '../../session/threadContext.ts'
+import { SessionDetails, SessionLine, useSessionDetails } from '../../thread-sessions/SessionStatus.tsx'
 import { useThreadSessionView } from '../../thread-sessions/store.ts'
+import { rowShowsSession, useSessionWords } from '../../thread-sessions/useSessionWords.ts'
 import { StatusWord } from '../StatusPill.tsx'
 import { ActivityList } from './ActivityList.tsx'
 import { Panel } from './Card.tsx'
@@ -36,9 +38,35 @@ export function OverviewTab({ thread }: { thread: ThreadT }) {
 function Doing({ thread }: { thread: ThreadT }) {
   const cards = useAwaitingOwner(thread.id)
   const status = useThreadStatus(thread.id)
+  const words = useSessionWords(thread.id)
+  const details = useSessionDetails(words)
+  const session = rowShowsSession(words) ? words : null
+  const request = cards.find((c) => c.kind === 'permission')
   return (
     <Panel title="What it's doing" testId="overview-doing">
-      {cards.length === 0 ? (
+      {session && (
+        // the chat's header says nothing of it while the agent simply works, so its details open here too
+        <button
+          type="button"
+          data-testid="overview-session"
+          data-opens="session"
+          aria-haspopup="dialog"
+          aria-expanded={details.open}
+          onClick={() => details.setOpen(true)}
+          className="flex min-h-11 w-full min-w-0 items-center justify-between gap-3 text-left focus-visible:outline-2 focus-visible:outline-focus"
+        >
+          <SessionLine words={session} />
+          <span className="shrink-0 text-sm text-accent-text underline">Details</span>
+        </button>
+      )}
+      <SessionDetails
+        words={words}
+        cardHref={request ? `/card/${request.id}` : undefined}
+        side="bottom"
+        open={details.open}
+        onOpenChange={details.setOpen}
+      />
+      {session && cards.length === 0 ? null : cards.length === 0 ? (
         <p className="m-0 flex flex-wrap items-center gap-2">
           <StatusWord {...(status ? { state: status.state } : {})} />
           {status?.label && <span className="text-text-2">{status.label}</span>}
@@ -46,7 +74,7 @@ function Doing({ thread }: { thread: ThreadT }) {
       ) : (
         <div className="flex flex-col gap-3">
           {cards.map((c) => (
-            <CardView key={c.id} card={c} threadName={thread.name} />
+            <CardView key={c.id} card={c} threadName={thread.name} ownThread />
           ))}
         </div>
       )}

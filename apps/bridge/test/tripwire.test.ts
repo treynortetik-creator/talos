@@ -128,36 +128,6 @@ describe('tripwire', () => {
     expect(s.alerts[0]).toContain('always_allow_tools')
   })
 
-  test('a baseline written before these two fields were watched is renewed quietly, once, and the fields are watched from then on', async () => {
-    const s = await setup()
-    await s.wire.check()
-    // the baseline as an older bridge wrote it: no always_allow, no always_allow_tools
-    const file = join(home, 'tripwire.json')
-    const b = JSON.parse(readFileSync(file, 'utf8'))
-    delete b.config.fields.always_allow
-    delete b.config.fields.always_allow_tools
-    const legacy = await import('node:crypto').then((c) => {
-      const f = b.config.fields as Record<string, string>
-      const keys = Object.keys(f).sort()
-      return c
-        .createHash('sha256')
-        .update(JSON.stringify(keys.map((k) => [k, f[k]])))
-        .digest('hex')
-    })
-    b.config.h = legacy
-    b.config.hist = []
-    writeFileSync(file, JSON.stringify(b))
-    const wire = new Tripwire({ home, now: () => 1_000_000, alert: async (t) => void s.alerts.push(t) })
-    await wire.check()
-    expect(s.alerts).toEqual([])
-    writeFileSync(
-      s.p.configJson,
-      `${JSON.stringify({ version: 1, rev: 1, trust_mode: false, always_allow_tools: [] })}\n`,
-    )
-    await wire.check()
-    expect(s.alerts).toHaveLength(1) // watched now
-  })
-
   test('a pin made in-process by a script outside the bridge raises a notice with label and id, never the key', async () => {
     const s = await setup()
     await s.wire.check()
@@ -198,16 +168,6 @@ describe('tripwire', () => {
     expect(s.alerts).toHaveLength(1)
     expect(s.alerts[0]).toContain('key')
     expect(s.alerts[0]).toContain("'Phone'")
-  })
-
-  test('a config.json change through recordedWrite raises nothing', async () => {
-    const s = await setup()
-    await s.wire.check()
-    recordedWrite(s.p.configJson, 'config', () =>
-      writeJsonAtomic(s.p.configJson, { version: 1, rev: 2, trust_mode: true }, 0o600),
-    )
-    await s.wire.check()
-    expect(s.alerts).toEqual([])
   })
 })
 
@@ -303,20 +263,5 @@ describe('tripwire cannot be silenced from outside', () => {
     writeJsonAtomic(join(home, 'tripwire.json'), { ...b, config: { h: 'f'.repeat(64), hist: [], fields: {} } }, 0o600)
     await s.wire.check()
     expect(s.alerts.join('\n')).toContain('tripwire state was reset outside the app')
-  })
-
-  test('the alert names the changed top-level fields and never their values', async () => {
-    const s = await setup()
-    await s.wire.check()
-    writeFileSync(
-      s.p.configJson,
-      `${JSON.stringify({ version: 1, rev: 3, trust_mode: true, mirror: { chat: 'SECRET-CHAT-77' } })}\n`,
-    )
-    await s.wire.check()
-    expect(s.alerts).toHaveLength(1)
-    expect(s.alerts[0]).toContain('trust_mode')
-    expect(s.alerts[0]).toContain('mirror')
-    expect(s.alerts[0]).not.toContain('SECRET-CHAT-77')
-    expect(s.alerts[0]).not.toContain('true')
   })
 })

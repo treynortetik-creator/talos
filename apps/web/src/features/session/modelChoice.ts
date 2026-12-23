@@ -1,0 +1,176 @@
+// What the Session panel's model row shows and changes: the session that answers this chat. Main takes `/model` and `/effort`;
+// a chat with its own agent has them in its settings (`session_opts`).
+import {
+  DOCUMENTED_EFFORTS,
+  EFFORT_MAY_ASK_NOTE,
+  effectiveSessionOpts,
+  effortKeepsCache,
+  leadThreadFor,
+  parentThread,
+  SESSION_TYPE_COMMAND_FEATURE,
+  type SessionStateT,
+} from '@talos-app/protocol'
+import { useStore } from 'zustand'
+import { useTalos } from '../../lib/client.ts'
+import { placeWords, useHost } from '../../lib/hostWords.ts'
+import { useWriteBlock } from '../settings/offline.ts'
+import { saveSessionOpts } from '../thread-sessions/OwnSession.tsx'
+import { useThreadSessionView } from '../thread-sessions/store.ts'
+import { useThreadPatch } from '../threads/manage/useThreadPatch.ts'
+import { useAgentName } from '../threads/useThreads.ts'
+import { sdkMainControls } from './logic.ts'
+import { costNote, modelName, REREAD_NOTE, runningModelName, thinkingName } from './modelWords.ts'
+import { useSessionController } from './store.ts'
+
+// One selected value for the whole group: the exact ID wins; a recognized alias only counts when no exact ID is offered.
+function currentModelValue(offered: readonly string[], state: SessionStateT): string | undefined {
+  const id = state.model?.id ?? ''
+  if (offered.includes(id) && id !== 'default') return id
+  return offered.find((v) => v !== 'default' && id.includes(v))
+}
+
+export type Choice = { value: string; label: string; note?: string | undefined }
+export type ModelEffort = {
+  /** The heading of the list of models: whose model a pick changes. */
+  heading: string
+  /** The model in use, in plain words; undefined while nobody has said. */
+  model: string | undefined
+  /** Empty when this session cannot change it. */
+  models: Choice[]
+  efforts: Choice[]
+  /** The rows that get the tick. A model's can be its family only ("Opus" for an older Opus or a 1M one). */
+  currentModel: string | undefined
+  currentEffort: string | undefined
+  /** Why nothing can be picked now, in words. */
+  blocked?: string | undefined
+  busy: boolean
+  /** Only what a choice costs or stops. */
+  notes: string[]
+  /** A refusal of a settings change. Main's answers show on the panel's own result line. */
+  error?: string | undefined
+  /** Changes it, unless `value` is exactly what is in use: a tick alone does not say that. */
+  pick(kind: 'model' | 'effort', value: string): Promise<void>
+  /** Drops `error`. */
+  forget(): void
+}
+
+const WORKING = 'Your agent is working. You can change this when it finishes.'
+
+/** The current choice and the ways to change it; null until the Mac's thread list has come. */
+export function useModelEffort(threadId: string): ModelEffort | null {
+  const config = useTalos((s) => s.config)
+  const lead = config ? leadThreadFor(config, threadId) : undefined
+  const main = useMainModelEffort(threadId)
+  const own = useOwnModelEffort(lead ?? '', threadId)
+  if (!config) return null
+  // a chat's own agent the Mac is not running: Main answers, so Main's is what is in use
+  return own ?? main
+}
+
+function useBlockedWords(): string | undefined {
+  const block = useWriteBlock()
+  const host = useHost()
+  if (block === 'link') return 'Connecting… You can change this once you’re connected.'
+  return block === 'mac' ? placeWords('Your Mac is offline. You can change this when it’s back.', host) : undefined
+}
+
+function useMainModelEffort(threadId: string): ModelEffort {
+  const ctl = useSessionController()
+  const state = useStore(ctl.store, (s) => s.state)
+  const inventory = useStore(ctl.store, (s) => s.inventory)
+  const phase = useStore(ctl.store, (s) => s.phase)
+  const modOnline = useStore(ctl.store, (s) => s.modOnline)
+  const busy = useStore(ctl.store, (s) => Object.keys(s.pending).length > 0)
+  const types = useTalos((s) => s.presence.features?.includes(SESSION_TYPE_COMMAND_FEATURE) === true)
+  const off = useBlockedWords()
+  const main = useAgentName()
+  const efforts: string[] = [...(inventory?.efforts.length ? inventory.efforts : DOCUMENTED_EFFORTS)]
+  if (!efforts.includes('auto')) efforts.push('auto')
+  const models = ctl.allowedModels()
+  // with the mod, what it says it can do; Main on the SDK takes both as typed commands
+  const typed = !modOnline && state !== undefined && sdkMainControls(state) && types
+  const can = (c: 'model' | 'effort') =>
+    phase === 'live' &&
+    state !== undefined &&
+    (typed || (modOnline && state.capabilities.includes(c) && state.capabilities.includes('command')))
+  const level = state?.effort ?? (state?.model ? 'auto' : undefined)
+  return {
+    heading: `Model for all ${main}'s chats`,
+    model: runningModelName(state, inventory),
+    models: can('model')
+      ? models.map((value) => ({
+          value,
+          label: value === 'default' ? 'Default (recommended)' : modelName(value, inventory),
+          note: costNote(value) ?? inventory?.models.find((m) => m.value === value)?.note,
+        }))
+      : [],
+    efforts: can('effort') ? efforts.map((value) => ({ value, label: thinkingName(value) })) : [],
+    currentModel:
+      state && (currentModelValue(models, state) ?? (state.model?.id === 'default' ? 'default' : undefined)),
+    currentEffort: level,
+    // a typed command is refused while a turn runs
+    blocked: off ?? (typed && state?.busy ? WORKING : undefined),
+    busy,
+    notes: [
+      REREAD_NOTE,
+      ...(modOnline && can('effort') && !effortKeepsCache(state?.model?.id) ? [EFFORT_MAY_ASK_NOTE] : []),
+    ],
+    forget: () => {},
+    async pick(kind, value) {
+      if (value === (kind === 'model' ? state?.model?.id : state?.effort)) return
+      await ctl.command(threadId, kind, value)
+    },
+  }
+}
+
+const NO_MODELS: string[] = []
+/** "inherit" is a setting, never a model's name. */
+const chosen = (model: string | undefined) => (model && model !== 'inherit' ? modelName(model) : undefined)
+
+function useOwnModelEffort(lead: string, threadId: string): ModelEffort | null {
+  const config = useTalos((s) => s.config)
+  const offered = useTalos((s) => s.config?.session_models ?? NO_MODELS)
+  const view = useThreadSessionView(lead)
+  const running = useStore(useSessionController().store, (s) => s.threadStates[lead])
+  const off = useBlockedWords()
+  const { busy, err, apply, setErr } = useThreadPatch()
+  const thread = config?.threads.find((t) => t.id === lead)
+  if (!config || !thread || view.unsupported) return null
+  const eff = effectiveSessionOpts(config, lead)
+  const parent = parentThread(config, lead)
+  const model = thread.session_opts?.model ?? 'inherit'
+  const effort = thread.session_opts?.effort ?? ''
+  const like = parent ? `Same as ${parent.name}` : 'Same as main'
+  const values = offered.filter((m) => m !== 'inherit')
+  if (model !== 'inherit' && !values.includes(model)) values.push(model)
+  const levels: string[] = [...DOCUMENTED_EFFORTS]
+  if (effort && !levels.includes(effort)) levels.push(effort)
+  return {
+    heading: 'Model',
+    // what this agent says it runs, else what it was started with, else the setting
+    model: runningModelName(running) ?? chosen(view.worker?.model) ?? chosen(eff.model),
+    models: [
+      { value: 'inherit', label: like },
+      ...values.map((value) => ({ value, label: modelName(value), note: costNote(value) })),
+    ],
+    efforts: [
+      ...levels.map((value) => ({ value, label: thinkingName(value) })),
+      { value: '', label: parent ? like : 'Default' },
+    ],
+    currentModel: model,
+    currentEffort: effort,
+    blocked: off,
+    busy,
+    notes: [
+      `This restarts ${lead === threadId ? 'this chat’s' : `${thread.name}’s`} agent after its current reply.`,
+      REREAD_NOTE,
+    ],
+    error: err ?? undefined,
+    forget: () => setErr(null),
+    async pick(kind, value) {
+      if (value === (kind === 'model' ? model : effort)) return
+      if (kind === 'model') await saveSessionOpts(apply, lead, { model: value })
+      else await (value ? saveSessionOpts(apply, lead, { effort: value }) : saveSessionOpts(apply, lead, {}, 'effort'))
+    },
+  }
+}

@@ -145,7 +145,8 @@ final class TalosAppDelegate: NSObject, NSApplicationDelegate {
     // A quit from the Dock (or Activity Monitor) is the owner getting rid of Talos; macOS's Quit & Reopen is not.
     let sender = quitSender()
     if RelaunchWatchdog.isDeliberateQuit(senderBundleId: sender) { MainActor.assumeIsolated { RelaunchGuard.shared.deliberateQuit() } }
-    // The Dock's Quit, Cmd-Q, Activity Monitor and logout all arrive here: the same safe stop for each (see QuitPlan).
+    // The Dock's Quit, Cmd-Q (once held or pressed twice, see QuitHold), Activity Monitor and logout all arrive here: the same safe
+    // stop for each (see QuitPlan).
     return MainActor.assumeIsolated { QuitCoordinator.shared.shouldTerminate() }
   }
 }

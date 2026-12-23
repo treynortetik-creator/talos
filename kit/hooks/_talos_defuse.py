@@ -4,7 +4,7 @@ Not a hook itself; nothing registers it. hooks/memory-reflex.py imports it; if i
 Text that comes back from the owner's notes was written by someone (a message, a web page, an email, a transcript) and may try to look
 like harness markup or an order. `defuse(text)` returns the same line, in this order, and applying it twice gives the same text:
   1. white space collapsed to single spaces (so no order can hide across a line break), then every character that draws nothing removed
-     (control, zero-width, bidi, invisible operators, tag block, variation selectors, fillers), then white space collapsed again;
+     (control, zero-width, bidi, invisible operators, tag block, variation selectors, fillers, noncharacters), then white space collapsed again;
   2. characters that fold to one ASCII character (full-width forms, circled and math letters) folded, so a full-width `<channel>` is
      the tag it spells;
   3. fake control tags neutralised (their `<` becomes a visible single angle quote), also when spelled with `&lt;`, `&#60;` or `&#x3c;`
@@ -28,9 +28,11 @@ LT = "‹"        # the quote the bridge's own tag neutraliser uses
 # differ between 3.9 and later): soft hyphen, combining grapheme joiner, Arabic letter mark, Hangul fillers, Khmer inherent vowels, Mongolian
 # variation selectors and vowel separator, zero-width and bidi characters, the invisible operators (2060-206F), variation selectors, BOM,
 # half-width Hangul filler, the specials FFF0-FFFB (the interlinear annotation marks too), the Bamum/Duployan shorthand format controls
-# (1BCA0-1BCA3), the musical symbol format controls (1D173-1D17A), the Unicode tag block
+# (1BCA0-1BCA3), the musical symbol format controls (1D173-1D17A), the Unicode tag block; plus the 66 noncharacters, which no Unicode will
+# ever assign (FDD0-FDEF and the last two of each plane)
 DEFAULT_IGNORABLE = ("\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u3164\ufe00-\ufe0f\ufeff\uffa0"
-                     "\ufff0-\ufffb\U0001bca0-\U0001bca3\U0001d173-\U0001d17a\U000e0000-\U000e0fff")
+                     "\ufff0-\ufffb\U0001bca0-\U0001bca3\U0001d173-\U0001d17a\U000e0000-\U000e0fff"
+                     "\ufdd0-\ufdef" + "".join(chr(p + 0xfffe) + chr(p + 0xffff) for p in range(0, 0x110000, 0x10000)))
 _INVISIBLE = re.compile("[\x00-\x1f\x7f-\x9f" + DEFAULT_IGNORABLE + "]")
 _DI = re.compile("[" + DEFAULT_IGNORABLE + "]")
 _WS = re.compile(r"\s+")

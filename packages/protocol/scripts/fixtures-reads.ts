@@ -10,6 +10,32 @@ export type FixtureHelpers = {
   SHA: string
 }
 
+export function waitingFixtures({ env, ulid, owner }: FixtureHelpers): {
+  unsigned: Record<string, Frame>
+  signed: Record<string, Frame>
+} {
+  const unsigned: Record<string, Frame> = {}
+  const signed: Record<string, Frame> = {}
+  // a waiting message's new words, and what still waits afterwards
+  signed['waiting.request'] = {
+    ...env('waiting.request', 236),
+    request_id: ulid(237),
+    thread_id: 'general',
+    op: 'replace',
+    message_id: `m_${ulid(238)}`,
+    text: 'Book the hostel',
+    ...owner,
+  }
+  unsigned['waiting.result'] = {
+    ...env('waiting.result', 239),
+    request_id: ulid(237),
+    thread_id: 'general',
+    items: [{ message_id: `m_${ulid(238)}`, editable: true }],
+    outcome: 'done',
+  }
+  return { unsigned, signed }
+}
+
 export function readFixtures({ env, ulid, msgId, mdId, owner, SHA }: FixtureHelpers): {
   unsigned: Record<string, Frame>
   signed: Record<string, Frame>

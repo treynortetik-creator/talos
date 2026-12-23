@@ -1,22 +1,34 @@
 // Entry points to thread settings: the "..." menu in a thread's header (it opens the thread's Overview page, overview/), and
 // "New thread" (the create sheet, manage/ThreadEditor.tsx).
-import { SUBTHREADS_FEATURE, type ThreadT, threadSessionsAllowed } from '@talos-app/protocol'
-import { type RefObject, useEffect, useRef, useState } from 'react'
+import type { ThreadT } from '@talos-app/protocol'
+import { type RefObject, useRef, useState } from 'react'
 import { useNavigate } from 'react-router'
-import { useTalos } from '../../lib/client.ts'
-import { useFeature } from '../../lib/v2Client.ts'
+import { cycleChatWidth } from '../../lib/chatWidth.ts'
 import { cn } from '../../ui/cn.ts'
-import { IconBook, IconBug, IconMore, IconPlus, IconSettings, IconTerminal } from '../../ui/icons.tsx'
+import {
+  IconBook,
+  IconBug,
+  IconMore,
+  IconPlus,
+  IconSettings,
+  IconTerminal,
+  IconTurnOutline,
+  IconUser,
+} from '../../ui/icons.tsx'
 import { Popover, PopoverContent, PopoverTrigger } from '../../ui/popover.tsx'
 import { TileGlyph } from '../../ui/TileGlyph.tsx'
 import { openBugReport } from '../bugreport/store.ts'
 import { CURTAIN_TITLE, CurtainSheet } from '../curtain/CurtainSheet.tsx'
 import { useTraceId } from '../curtain/entry.tsx'
+import { SENT_TEXT } from '../files/sentLogic.ts'
 import { usePaneMenuItems } from '../panes/Panes.tsx'
+import { SESSION_DETAILS_TITLE } from '../thread-sessions/SessionStatus.tsx'
+import { IconChatWidth, useChatWidthLabel } from './ChatWidthButton.tsx'
 import { ThreadEditor } from './manage/ThreadEditor.tsx'
 import { useThreadLimit } from './manage/threadLimit.ts'
 import { focusMenuItem, menuNavigation } from './menu-navigation.ts'
 import { overviewPath, useLegacySettingsLink } from './overview/paths.ts'
+import { START_SIDE_CHAT, useCanStartSideChat } from './subThreads.ts'
 
 /**
  * The create sheet has no Radix trigger, so on close focus would fall to the page. This hands it back to the button that
@@ -32,18 +44,33 @@ export const THREAD_MENU_TEXT = {
   trigger: 'Thread menu',
   settings: 'Thread settings',
   bug: 'Report a bug',
+  turns: 'Browse turns',
 } as const
 
 /**
  * The "..." in a thread's header: a small menu with the thread's Overview and settings page and the bug reporter (which was only in Help
  * and the palette, where the owner did not find it). The reporter takes its picture once the menu has closed.
  */
-export function ThreadSettings({ thread, paneRows = false }: { thread: ThreadT; paneRows?: boolean }) {
+export function ThreadSettings({
+  thread,
+  paneRows = false,
+  widthRow = false,
+  onLibrary = null,
+  onSession = null,
+  onBrowseTurns = null,
+}: {
+  thread: ThreadT
+  paneRows?: boolean
+  /** The header had no room for these: they are rows here instead (headerFold.ts). */
+  widthRow?: boolean
+  onLibrary?: (() => void) | null
+  /** Opens what the thread's own session is doing, while the header has no room for its pill. */
+  onSession?: (() => void) | null
+  onBrowseTurns?: (() => void) | null
+}) {
+  const widthLabel = useChatWidthLabel()
   const [sideChat, setSideChat] = useState(false)
-  const subthreads = useFeature(SUBTHREADS_FEATURE)
-  const sessionsOn = useTalos((s) => !!s.config && threadSessionsAllowed(s.config))
-  const canStartSideChat =
-    subthreads === 'on' && sessionsOn && !thread.parent_id && !thread.archived && thread.kind !== 'system'
+  const canStartSideChat = useCanStartSideChat(thread)
   const panes = usePaneMenuItems(thread.id)
   const nav = useNavigate()
   const [menu, setMenu] = useState(false)
@@ -64,6 +91,7 @@ export function ThreadSettings({ thread, paneRows = false }: { thread: ThreadT; 
             aria-label={THREAD_MENU_TEXT.trigger}
             aria-haspopup="menu"
             data-testid="thread-settings-trigger"
+            data-thread-menu
             className="grid size-11 place-items-center rounded-pill hover:bg-surface-2"
           >
             <IconMore />
@@ -102,7 +130,7 @@ export function ThreadSettings({ thread, paneRows = false }: { thread: ThreadT; 
                 }}
               >
                 <IconPlus width={18} height={18} aria-hidden="true" />
-                Start a side chat
+                {START_SIDE_CHAT}
               </button>
             )}
             {/* the header had no room to show the panes by name: they are here */}
@@ -128,6 +156,67 @@ export function ThreadSettings({ thread, paneRows = false }: { thread: ThreadT; 
                   {p.label}
                 </button>
               ))}
+            {onSession && (
+              <button
+                type="button"
+                role="menuitem"
+                data-testid="thread-menu-session"
+                className={item}
+                onClick={() => {
+                  setMenu(false)
+                  onSession()
+                }}
+              >
+                <IconUser width={18} height={18} aria-hidden="true" />
+                {SESSION_DETAILS_TITLE}
+              </button>
+            )}
+            {onLibrary && (
+              <button
+                type="button"
+                role="menuitem"
+                data-testid="thread-menu-library"
+                className={item}
+                onClick={() => {
+                  setMenu(false)
+                  onLibrary()
+                }}
+              >
+                <IconBook width={18} height={18} aria-hidden="true" />
+                {SENT_TEXT.title}
+              </button>
+            )}
+            {onBrowseTurns && (
+              <button
+                type="button"
+                role="menuitem"
+                data-testid="thread-menu-turns"
+                className={item}
+                onClick={() => {
+                  setMenu(false)
+                  onBrowseTurns()
+                }}
+              >
+                <IconTurnOutline width={18} height={18} aria-hidden="true" />
+                {THREAD_MENU_TEXT.turns}
+              </button>
+            )}
+            {widthRow && (
+              <button
+                type="button"
+                role="menuitem"
+                data-testid="thread-menu-chat-width"
+                aria-label={widthLabel.change}
+                className={item}
+                onClick={() => {
+                  setMenu(false)
+                  cycleChatWidth()
+                }}
+              >
+                <IconChatWidth size={18} />
+                {widthLabel.now}
+              </button>
+            )}
             {/* an SDK thread, and General with SDK Main, keep a trace of what the session did */}
             {curtainOn && (
               <button
@@ -161,10 +250,12 @@ export function ThreadSettings({ thread, paneRows = false }: { thread: ThreadT; 
           </div>
         </PopoverContent>
       </Popover>
-      {canStartSideChat && sideChat && (
+      {/* never hidden by a change behind it (the Mac away for a moment): the sheet holds a typed name, and holds its own Start */}
+      {sideChat && (
         <ThreadEditor
           key={thread.id}
           parent={thread}
+          canStart={canStartSideChat}
           open
           onOpenChange={setSideChat}
           onCreated={(id) => nav(`/t/${id}`)}
@@ -212,7 +303,7 @@ export function NewThread({
         }}
         className={cn(
           'inline-flex min-h-11 items-center justify-center gap-1.5 rounded-button text-sm font-semibold',
-          compact ? 'min-w-11' : 'border px-4',
+          compact ? 'min-w-[min(2.75rem,44px)]' : 'border px-4',
           tone === 'chrome'
             ? 'text-on-chrome-2 hover:bg-chrome-hover hover:text-on-chrome'
             : 'border-line text-text hover:bg-surface-2',

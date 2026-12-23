@@ -86,7 +86,7 @@ export function HeartbeatSetupScreen() {
       </div>
       <ScrollRegion label="Heartbeat setup" className="min-h-0 flex-1 overflow-y-auto">
         <form
-          className="space-y-4 p-4"
+          className="flex flex-col gap-4 p-4"
           noValidate
           ref={formRef}
           onSubmit={(e) => {
@@ -215,7 +215,7 @@ export function HeartbeatSetupScreen() {
               </select>
             )}
           </Field>
-          <NewThread defaultName="Heartbeat" onCreated={(id) => up('threadId', id)} />
+          <NewThread className="self-start" defaultName="Heartbeat" onCreated={(id) => up('threadId', id)} />
 
           {shown('form') ? (
             <p role="alert" className="m-0 text-sm text-danger">

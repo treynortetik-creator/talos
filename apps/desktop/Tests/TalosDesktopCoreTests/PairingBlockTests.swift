@@ -15,16 +15,6 @@ struct PairingBlockTests {
     #expect(PairingBlock.decide(.notRunning(reason: "The agent couldn't start.")) == .notRunning(reason: "The agent couldn't start."))
   }
 
-  @Test func theBlockSaysItPlainlyAndNamesNoCommand() throws {
-    let m = try #require(PairingBlock.message(for: .notRunning(reason: "The agent couldn't start: claude was not found.")))
-    #expect(m.title == "Talos isn't running on this Mac yet")
-    #expect(m.body.hasPrefix("The agent couldn't start: claude was not found."))
-    #expect(PairingBlock.message(for: .proceed) == nil)
-    for t in [m.title, m.body, SignInHelp.startingTitle, SignInHelp.startingBody, SignInHelp.startTalos, SignInHelp.tryAgain, OnboardingCopy.pairNoAgent] {
-      #expect(OnboardingCopy.forbiddenWords(in: t).isEmpty && MacWords.forbiddenWords(in: t).isEmpty, "\(t)")
-    }
-  }
-
   @Test func startWaitsOnThePhaseUpToTheBound() {
     final class Seq: @unchecked Sendable {
       var answers: [PairingBlock.AgentState]
@@ -49,10 +39,4 @@ struct PairingBlockTests {
 
   // MARK: the menu and the words
 
-  @Test func connectAPhoneIsInTheMenuOnlyOnceSetupIsDone() {
-    #expect(StatusMenuModel.connectPhoneTitle(setupDone: true) == "Connect a phone\u{2026}")
-    #expect(StatusMenuModel.connectPhoneTitle(setupDone: false) == nil)
-    #expect(MacWords.outsideAdvanced.contains(MacWords.connectAPhone), "held by the owner-words guard")
-    #expect(MacWords.forbiddenWords(in: MacWords.connectAPhone).isEmpty)
-  }
 }

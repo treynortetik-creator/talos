@@ -1,5 +1,6 @@
 // Renders the blocks of `content.ts`. Only plain structure: lists, headings, details. Nothing here holds any words of its own.
 import { Fragment, type ReactNode } from 'react'
+import { PHONE_QUERY, useMediaQuery } from '../settings/useMedia.ts'
 import {
   type Block,
   blockText,
@@ -35,18 +36,14 @@ export function Marked({ text }: { text: string }) {
   )
 }
 
-/** Every word must appear somewhere in the text. An empty search keeps everything. */
-export function matches(text: string, query: string): boolean {
-  const words = query.toLowerCase().split(/\s+/).filter(Boolean)
-  const hay = text.toLowerCase()
-  return words.every((w) => hay.includes(w))
-}
-
 function WhereLine({ w }: { w: Where }) {
+  // On a phone Settings lists this group as its one page, Appearance.
+  const phone = useMediaQuery(PHONE_QUERY)
+  const path = phone && w.place === 'settings' && w.path[0] === 'Appearance & shortcuts' ? w.path.slice(1) : w.path
   return (
     <li className="m-0">
       <span className="text-text-2">{PLACE_NAME[w.place]}</span>
-      {w.path.map((p) => (
+      {path.map((p) => (
         <Fragment key={p}>
           <span aria-hidden="true"> → </span>
           <span className="sr-only"> then </span>
@@ -110,31 +107,30 @@ const LIST = 'incised m-0 flex list-none flex-col divide-y divide-line rounded-c
  * A block cut down to what matches the search, or null when nothing in it does. This is the one place that decides what
  * a search keeps: the count above the results and the rows drawn below both come from it, so they cannot disagree.
  */
-export function narrowBlock(block: Block, query: string): Block | null {
-  if (query.trim() === '') return block
+export function narrowBlock(block: Block, matches: (text: string) => boolean): Block | null {
   switch (block.kind) {
     case 'p':
     case 'steps':
-      return matches(blockText(block), query) ? block : null
+      return matches(blockText(block)) ? block : null
     case 'where': {
-      const rows = block.rows.filter((r) => matches(rowText(r), query))
+      const rows = block.rows.filter((r) => matches(rowText(r)))
       return rows.length === 0 ? null : { ...block, rows }
     }
     case 'fix': {
-      const rows = block.rows.filter((r) => matches(blockText({ kind: 'fix', rows: [r] }), query))
+      const rows = block.rows.filter((r) => matches(blockText({ kind: 'fix', rows: [r] })))
       return rows.length === 0 ? null : { ...block, rows }
     }
     case 'keys': {
       const groups = block.groups
         .map((g) => ({
           ...g,
-          rows: g.rows.filter((r) => matches(`${g.title} ${r.keys} ${r.what} ${stripMarkers(r.when)}`, query)),
+          rows: g.rows.filter((r) => matches(`${g.title} ${r.keys} ${r.what} ${stripMarkers(r.when)}`)),
         }))
         .filter((g) => g.rows.length > 0)
       return groups.length === 0 ? null : { ...block, groups }
     }
     case 'limits': {
-      const rows = block.rows.filter((r) => matches(`${r.q} ${stripMarkers(r.a)}`, query))
+      const rows = block.rows.filter((r) => matches(`${r.q} ${stripMarkers(r.a)}`))
       return rows.length === 0 ? null : { ...block, rows }
     }
   }

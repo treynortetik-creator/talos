@@ -16,7 +16,7 @@ export function MemoryToggle({
   command?: boolean
   onChange: (on: boolean) => void
 }) {
-  const what = command ? 'command' : "job's text"
+  const what = command ? 'task' : "job's text"
   return (
     <label className="flex min-h-11 items-start gap-2 text-md">
       <input type="checkbox" className="mt-1" checked={checked} onChange={(e) => onChange(e.target.checked)} />
@@ -27,7 +27,7 @@ export function MemoryToggle({
             ? `Each run sees this job's last 3 results. Only this job sees them. They stay when you change the ${what}. Moving the job to another thread clears them.`
             : `Each run sees this job's last 3 results and a small notepad (up to 2 KB) it can update. Only this job sees them. They stay when you change the ${what}. Moving the job to another thread clears them.`}
           {restricted ? " This job reads past results; can't keep notes." : ''}
-          {command ? ' The command gets them as files (TALOS_MEMORY_DIR) and may rewrite the notepad.' : ''}
+          {command ? ' The task gets them as files and may rewrite the notepad.' : ''}
           {background
             ? ` A job that runs in the background needs a Chronos that supports memory; the approval card says if yours does not.${restricted ? '' : ' It runs unattended, with full permissions, so nobody watches it read or rewrite the notepad.'}`
             : ''}

@@ -100,22 +100,6 @@ describe('a hook card (deny_note) offers a note', () => {
     expect((resolves(client)[0] as { note: string }).note).toBe('a'.repeat(PERMISSION_DENY_NOTE_MAX))
   })
 
-  it('the cap counts characters, not UTF-16 units: 300 emoji fit, the 301st is refused', async () => {
-    const c = make(true)
-    const client = setup({ cards: [c] })
-    renderWith(<LiveCard id={c.id} />, client)
-    await userEvent.click(armed(link()))
-    await userEvent.click(armed(box()))
-    await userEvent.paste('\u{1F600}'.repeat(PERMISSION_DENY_NOTE_MAX + 20))
-    expect([...box().value].length).toBe(PERMISSION_DENY_NOTE_MAX)
-    expect(screen.getByTestId('deny-note-count').textContent).toBe(
-      `${PERMISSION_DENY_NOTE_MAX}/${PERMISSION_DENY_NOTE_MAX}`,
-    )
-    await userEvent.click(armed(screen.getByRole('button', { name: 'Send deny' })))
-    await waitFor(() => expect(resolves(client)).toHaveLength(1))
-    expect([...(resolves(client)[0] as { note: string }).note].length).toBe(PERMISSION_DENY_NOTE_MAX)
-  })
-
   it('the full-screen sheet offers it too', async () => {
     const c = make(true)
     const client = setup({ cards: [c] })

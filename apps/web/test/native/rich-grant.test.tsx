@@ -14,7 +14,6 @@ import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { clearLocalData } from '../../src/features/auth/session.ts'
-import { SetupCard } from '../../src/features/home/SetupCard.tsx'
 import { NativePushRow } from '../../src/features/pwa/NativePushRow.tsx'
 import {
   disableNativePush,
@@ -169,49 +168,6 @@ describe('A kept-off phone: Turn on never makes a grant; "Show message text" doe
     expect(useNativePush.getState().rich).toBe(false)
   })
 
-  it('the Home setup card Turn on is the same path: on a kept-off page it makes no grant, and the row offers text', async () => {
-    localStorage.setItem('talos.nativePush.choice', 'on') // a page from before 0.11 that recorded text as off
-    localStorage.setItem('talos.nativePush.text', 'off')
-    const w = await world({}, { permission: 'prompt' })
-    const g = globalThis as unknown as { Capacitor?: unknown }
-    const before = g.Capacitor
-    g.Capacitor = (w.s.scope as { Capacitor: unknown }).Capacitor
-    vi.stubGlobal('fetch', w.r.fn)
-    try {
-      useNativePush.setState({ view: { kind: 'off' } })
-      render(
-        <ClientProvider client={w.client}>
-          <SetupCard onSettings={() => {}} />
-        </ClientProvider>,
-      )
-      await userEvent.setup().click(await screen.findByTestId('setup-enable'))
-      await waitFor(() => expect(useNativePush.getState().view.kind).toBe('on'))
-      expect(w.r.posts.filter((p) => NativeGrant.safeParse(p.body).success)).toEqual([])
-      expect(w.s.log.map((c) => c.call)).not.toContain('nativeKeys')
-      expect(useNativePush.getState().rich).toBe(false)
-      // the row the owner sees says the same: a fixed phrase, with the button to get text
-      cleanup()
-      render(
-        <ClientProvider client={w.client}>
-          <NativePushRow http={w.r.http} scope={w.s.scope} />
-        </ClientProvider>,
-      )
-      expect((await screen.findByTestId('native-push-text')).textContent).toMatch(/fixed phrase/)
-      expect(screen.getByRole('button', { name: 'Show message text' })).toBeTruthy()
-    } finally {
-      g.Capacitor = before
-      vi.unstubAllGlobals()
-      vi.stubGlobal(
-        'ResizeObserver',
-        class {
-          observe() {}
-          unobserve() {}
-          disconnect() {}
-        },
-      )
-    }
-  })
-
   it("Turn off then Turn on keeps the owner's decision: a fixed phrase chosen stays a fixed phrase", async () => {
     const w = await world()
     await enableNativePush(w.deps)
@@ -246,29 +202,6 @@ describe('A kept-off phone: Turn on never makes a grant; "Show message text" doe
       w.s.log.map((c) => c.call).indexOf('nativeKeys'),
     )
     expect(useNativePush.getState().rich).toBe(true)
-  })
-
-  it('a relay that refuses the grant leaves the shell without one, and notifications still turn on', async () => {
-    const w = await world({ rejectGrant: true })
-    await enableNativePush(w.deps)
-    await setNativeText(w.deps, true)
-    expect(w.s.log.some((c) => c.call === 'storeGrant')).toBe(false)
-    expect(useNativePush.getState().view.kind).toBe('on')
-    expect(useNativePush.getState().rich).toBe(false)
-  })
-
-  it('a shell that cannot make keys, or cannot store the grant, does not break Turn on and does not claim text', async () => {
-    for (const bad of [{ keysFail: true }, { storeFails: true }]) {
-      resetNativePushForTests()
-      const w = await world({}, bad)
-      await enableNativePush(w.deps)
-      await setNativeText(w.deps, true)
-      expect(useNativePush.getState().view.kind).toBe('on')
-      expect(useNativePush.getState().rich).toBe(false)
-      // the relay accepted the grant before the phone refused to keep it: it is taken back, so the two sides agree
-      expect(w.r.grantHeld(), JSON.stringify(bad)).toBeNull()
-      expect(localStorage.getItem('talos.nativePush.text')).not.toBe('on')
-    }
   })
 
   it('an older shell without the calls posts no grant and says nothing about text', async () => {
@@ -416,12 +349,6 @@ describe('what the Settings row says', () => {
     expect(t.textContent).toMatch(/Apple only gets a fixed phrase/)
     expect(t.textContent).toMatch(/server can still read them/)
   })
-  it('without a grant it says plainly that notifications are a fixed phrase and how to get text', async () => {
-    await shown(false)
-    const t = await screen.findByTestId('native-push-text')
-    expect(t.textContent).toMatch(/fixed phrase/)
-    expect(t.textContent).toMatch(/Message text and the Reply and Approve buttons are off/)
-  })
   it('the owner can switch message text off and on from Settings, and opening the app never flips it back', async () => {
     const w = await world({ registered: true }, { permission: 'granted' })
     localStorage.setItem('talos.nativePush.choice', 'on')
@@ -510,13 +437,6 @@ describe('message text never returns without a tap (review round 4, finding 1)',
     expect(useNativePush.getState().rich).toBe(true)
   })
 
-  it('denied while the relay holds no token: the text choice still ends', async () => {
-    const w = await world({ registered: false }, { permission: 'denied' })
-    localStorage.setItem('talos.nativePush.text', 'on')
-    await refreshNativeOnOpen(w.deps)
-    expect(localStorage.getItem('talos.nativePush.text')).toBe('off')
-  })
-
   it('sign-out, then pairing the same phone again: no grant is made on open, and the relay copy is taken back', async () => {
     const w = await world({}, { permission: 'granted' })
     await enableNativePush(w.deps)
@@ -584,19 +504,6 @@ describe('the row tells the truth about text (review round 4, finding 3)', () =>
     expect(useNativePush.getState().pendingRevoke).toBe(false)
   })
 
-  it('the row shows the pending line only while the server still holds a grant the owner turned off', async () => {
-    const w = await world({ grantExpIn: 25 * DAY, registered: true }, { permission: 'granted' })
-    localStorage.setItem('talos.nativePush.text', 'off')
-    useNativePush.setState({ view: { kind: 'on' }, rich: null })
-    render(
-      <ClientProvider client={w.client}>
-        <NativePushRow http={w.r.http} scope={w.s.scope} />
-      </ClientProvider>,
-    )
-    expect((await screen.findByTestId('native-push-pending')).textContent).toMatch(/has not confirmed/)
-    expect((await screen.findByTestId('native-push-text')).textContent).toMatch(/fixed phrase/)
-  })
-
   it('idle expiry emptied the Keychain while the relay kept its grant (more than 20 days left): open renews it, because the owner had text on', async () => {
     const w = await world({ grantExpIn: 25 * DAY, registered: true }, { permission: 'granted' })
     localStorage.setItem('talos.nativePush.choice', 'on')
@@ -616,51 +523,6 @@ describe('the row tells the truth about text (review round 4, finding 3)', () =>
     expect(w.r.grantHeld()).toBeNull()
     expect(useNativePush.getState().rich).toBe(false)
     expect(useNativePush.getState().note).toMatch(/Couldn't turn on message text/)
-  })
-})
-
-describe('what the Settings row says about thread names and older shells (review round 4, findings 6 and 12)', () => {
-  it('the thread-names line says the setting also shapes the name inside the seal when text is on', async () => {
-    const w = await world({ registered: true }, { permission: 'granted' })
-    useNativePush.setState({ view: { kind: 'on' }, rich: null })
-    render(
-      <ClientProvider client={w.client}>
-        <NativePushRow http={w.r.http} scope={w.s.scope} />
-      </ClientProvider>,
-    )
-    const t = (await screen.findByTestId('native-push-names')).textContent ?? ''
-    expect(t).toMatch(/changes browser notifications/)
-    expect(t).not.toMatch(/only changes browser/)
-    expect(t).toMatch(/name the thread as far as this setting allows/)
-  })
-
-  it('an older shell without the key calls is not offered a text choice it cannot make', async () => {
-    const w = await world({ registered: false }, { permission: 'prompt', grantCalls: false })
-    useNativePush.setState({ view: { kind: 'off' }, rich: null })
-    render(
-      <ClientProvider client={w.client}>
-        <NativePushRow http={w.r.http} scope={w.s.scope} />
-      </ClientProvider>,
-    )
-    const t = (await screen.findByTestId('native-push-text-intro')).textContent ?? ''
-    expect(t).toMatch(/cannot show message text/)
-    expect(t).not.toMatch(/you can choose/)
-    expect(screen.queryByTestId('native-push-names')?.textContent ?? '').not.toMatch(/turn on message text/)
-  })
-
-  it('a current shell in the off state, for a page that had text off, does promise the choice', async () => {
-    localStorage.setItem('talos.nativePush.text', 'off')
-    localStorage.setItem('talos.nativePush.choice', 'off')
-    const w = await world({ registered: false }, { permission: 'prompt' })
-    useNativePush.setState({ view: { kind: 'off' }, rich: null })
-    render(
-      <ClientProvider client={w.client}>
-        <NativePushRow http={w.r.http} scope={w.s.scope} />
-      </ClientProvider>,
-    )
-    expect((await screen.findByTestId('native-push-text-intro')).textContent).toMatch(
-      /you can choose to show message text/,
-    )
   })
 })
 

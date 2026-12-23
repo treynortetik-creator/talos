@@ -20,7 +20,7 @@ extension AutoUpdater {
 
   /// The same warning as a second plain line to the owner, after the "updated" line, without the raw reason (that stays in the audit row).
   func sayKitWarning(_ result: AutoUpdate.Result?, version: String) {
-    if result?.kit_warning?.isEmpty == false { hooks.post(AutoUpdate.kitWarningLine(version)) }
+    if let w = result?.kit_warning, !w.isEmpty { hooks.post(AutoUpdate.kitWarningLine(version, warning: w)) }
   }
 
   /// A pending update names this very version and its health file is not written: the gate still decides, so the SDK's give-up is not answered by a fall-back (R1-2).

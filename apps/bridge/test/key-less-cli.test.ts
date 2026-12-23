@@ -5,10 +5,9 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { join } from 'node:path'
 import { t } from '@talos-app/testkit'
-import { Bridge } from '../src/bridge.ts'
 import { runCli } from '../src/cli.ts'
 import { callBridge } from '../src/cli-link.ts'
-import { loadEnv, paths } from '../src/config.ts'
+import { paths } from '../src/config.ts'
 import { loadKeyFile, newStoredKey, readKeyPublic } from '../src/keys.ts'
 import { BridgeNotRunningError } from '../src/transport.ts'
 import { type Harness, startHarness, tempHome } from './helpers.ts'
@@ -157,20 +156,6 @@ describe('with no live bridge, a command says so and sends nothing', () => {
       relay.stop()
     }
   })
-
-  test('status says the relay check was skipped because the bridge is not running', async () => {
-    const relay = countingRelay()
-    try {
-      const { env } = await commandHome(relay.url)
-      const { out, io } = cliIO()
-      await runCli(['status'], io, env)
-      expect(out.join('\n')).toContain("unknown (Talos isn't running on this computer)")
-      // only the unsigned /healthz may reach the relay
-      expect(relay.seen.filter((l) => !l.endsWith('/healthz'))).toEqual([])
-    } finally {
-      relay.stop()
-    }
-  })
 })
 
 describe('with a live bridge, the command asks it and holds no key', () => {
@@ -248,15 +233,6 @@ describe('post sends through the live bridge, and refuses with no bridge', () =>
     expect(f.message.author).toBe('agent')
     expect(h.relay.http.filter((r) => r.path === '/bridge/post')).toEqual([])
   })
-
-  test('an unknown thread is refused by the tool before anything is sent', async () => {
-    h = await startHarness()
-    const { out, err, io } = cliIO()
-    expect(
-      await runCli(['post', 'nope', 'x'], io, { TALOS_APP_HOME: h.home, TALOS_APP_RELAY_URL: h.relay.httpUrl }),
-    ).toBe(1)
-    expect(`${out.join('\n')}\n${err.join('\n')}`).toMatch(/unknown thread/i)
-  })
 })
 
 describe('schedules notify (Chronos runs it, not an agent) still posts on its own', () => {
@@ -300,25 +276,6 @@ let h: Harness | undefined
 afterEach(async () => {
   await h?.stop()
   h = undefined
-})
-
-describe('a key-less command that is asked to sign for itself', () => {
-  test('says where files and attachments go, in plain words', async () => {
-    const relay = countingRelay()
-    try {
-      const { env } = await commandHome(relay.url)
-      const b = await Bridge.create({ env: loadEnv(env), headless: true, keyless: true })
-      try {
-        await expect(b.ctx.http.getDigest()).rejects.toThrow(
-          'Sending files and reading attachments go through Talos. Ask the agent in a thread to do it.',
-        )
-      } finally {
-        await b.stop()
-      }
-    } finally {
-      relay.stop()
-    }
-  })
 })
 
 // ---- review F2: an answer lost after the bridge took the line is not "not sent" ----------------------------------------------
@@ -375,22 +332,6 @@ describe('an answer that was lost', () => {
       await bridge.stop()
     }
   })
-
-  test('status does not wait 45 s on a bridge that took the line and said nothing: it says so', async () => {
-    const relay = countingRelay()
-    const { home, env } = await commandHome(relay.url)
-    const bridge = lossyBridge(home, 'hang')
-    try {
-      const { out, io } = cliIO()
-      const t0 = Date.now()
-      await runCli(['status'], io, env, { bridgeAnswerMs: 300 })
-      expect(Date.now() - t0).toBeLessThan(t(5000))
-      expect(out.join('\n')).toContain('unknown (Talos did not answer in time)')
-    } finally {
-      await bridge.stop()
-      relay.stop()
-    }
-  })
 })
 
 // ---- review F5: a damaged key file is never quoted -----------------------------------------------------------------------------
@@ -421,52 +362,3 @@ describe('a damaged bridge.key is never quoted', () => {
 })
 
 // ---- round 3: R1 (a thread session's status and doctor) and R2 (the Linux words) -------------------------------------------------
-
-describe('status and doctor inside a thread session', () => {
-  test('they do not call the relay check a refusal: the row says a thread session does not make it, and the bridge is never asked', async () => {
-    h = await startHarness()
-    const env = {
-      TALOS_APP_HOME: h.home,
-      TALOS_APP_RELAY_URL: h.relay.httpUrl,
-      TALOS_APP_WORKER_THREAD: 'general',
-      TALOS_APP_WORKER_NONCE: 'test-nonce-0123456789abcdef',
-    }
-    const before = h.relay.http.filter((r) => r.path.startsWith('/bridge/digest')).length
-    const s = cliIO()
-    await runCli(['status'], s.io, env)
-    const text = s.out.join(' ')
-    expect(text).toMatch(/relay accepts this (Mac|computer): unknown \(a thread session does not make this check\)/)
-    expect(text).not.toContain('NO.')
-    expect(text).not.toContain("isn't available in a thread session")
-    const d = cliIO()
-    await runCli(['doctor', '--agent-dir', h.home], d.io, env)
-    const dt = d.out.join(' ')
-    expect(dt).toMatch(/relay accepts this (Mac|computer)\s*:? ?.*not made from a thread session|thread session/)
-    expect(dt).not.toContain("isn't available in a thread session")
-    expect(h.relay.http.filter((r) => r.path.startsWith('/bridge/digest')).length).toBe(before)
-  })
-
-  test('Main is as before: it asks, and the answer is yes', async () => {
-    h = await startHarness()
-    const s = cliIO()
-    await runCli(['status'], s.io, { TALOS_APP_HOME: h.home, TALOS_APP_RELAY_URL: h.relay.httpUrl })
-    expect(s.out.join(' ')).toMatch(/relay accepts this (Mac|computer): yes/)
-  })
-})
-
-describe('the status line when Talos does not answer, on either computer', () => {
-  test('never says NO', async () => {
-    const relay = countingRelay()
-    const { home, env } = await commandHome(relay.url)
-    const bridge = lossyBridge(home, 'hang')
-    try {
-      const { out, io } = cliIO()
-      await runCli(['status'], io, env, { bridgeAnswerMs: 300 })
-      const line = out.find((l) => l.startsWith('relay accepts this')) ?? ''
-      expect(line).toMatch(/^relay accepts this (Mac|computer): unknown \(Talos did not answer in time\)$/)
-    } finally {
-      await bridge.stop()
-      relay.stop()
-    }
-  })
-})

@@ -347,6 +347,56 @@ def build(verbose=False):
     }
 
 
+WORD = re.compile(r"\S+")
+PATH_IN_WORD = re.compile(r"[/\\.]\S")
+MARK = re.compile(r"`|\[\[")
+
+
+def prose_of(text: str) -> str:
+    """The note's text with one space in place of every link, path, code span and [[link]] (the bridge's `proseOf`,
+    apps/bridge/src/memory/index-build.ts: change both together). From the left, a word with a slash, backslash or dot before
+    its last character goes whole; in any other word a code span or a [[link]] may start, also in the middle, and run on over
+    later words. What follows it in the same word is judged on its own. Each part of the text is looked at a fixed number of
+    times, so one very long word (a hex dump, a key) costs no more than ordinary words."""
+    out = []
+    size = len(text)
+    copied = 0           # the text before this is in `out` already
+    i = end = 0          # `end`: where the word at `i` ends; it is known to be no link and no path
+    mark = bracket = -1  # the first mark at or after `i`; the first "]" that can close a [[link]]
+    while True:
+        if i >= end:
+            m = WORD.search(text, i)
+            if not m:
+                out.append(text[copied:])
+                return "".join(out)
+            i, end = m.span()
+            if PATH_IN_WORD.search(text, i, end):
+                out += (text[copied:i], " ")
+                copied = i = end
+                continue
+        if mark < i:
+            m = MARK.search(text, i)
+            mark = m.start() if m else size
+        if mark >= end:
+            i = end
+            continue
+        stop = -1
+        if text[mark] == "`":
+            stop = text.find("`", mark + 1)
+        else:
+            if bracket < mark + 2:
+                bracket = text.find("]", mark + 2)
+                if bracket < 0:
+                    bracket = size
+            if text.startswith("]", bracket + 1):
+                stop = bracket + 1
+        if stop < 0:
+            i = mark + 1     # never closed: an ordinary character
+        else:
+            out += (text[copied:mark], " ")
+            copied = i = stop + 1
+
+
 def ordinary_words(singles, paths):
     """A single-word name is 'ordinary' if it is also a normal English word: in the system
     dictionary in lowercase, or used in lowercase prose in this very corpus. 'Ready' is a project
@@ -373,7 +423,7 @@ def ordinary_words(singles, paths):
         m0 = FRONTMATTER.match(text)
         if m0:
             text = text[m0.end():]              # frontmatter tags are lowercase labels, not prose
-        text = re.sub(r"https?://\S+|\S*[/\\\.]\S+|`[^`]*`|\[\[[^\]]*\]\]", " ", text)   # urls, paths, wikilinks
+        text = prose_of(text)                   # no urls, paths, code spans, wikilinks
         for m in tokre.finditer(text):
             w = m.group(0)
             k = norm(w)
@@ -407,8 +457,9 @@ def write_atomic(path, data):
 
 # The exclusion format. 2 = personal/ folders are never walked. 3 = the fail-closed confidential/archived rule (#2016): a file built
 # before it may still list a note that rule now hides (a quoted "yes", a note with no closing fence), so it counts as stale and
-# --if-stale rebuilds it once. `format` is separate from `version` (the layout the reader requires: still 1).
-FORMAT_VERSION = 3
+# --if-stale rebuilds it once. 4 = quotes over several lines, plain private marks and a mark after the header (#2049): a format-3 file
+# may list a note those now hide. `format` is separate from `version` (the layout the reader requires: still 1).
+FORMAT_VERSION = 4
 
 
 def has_personal_segment(rel: str) -> bool:

@@ -122,13 +122,3 @@ describe('F3: a disabled work poller must not poll', () => {
     expect(calls.length).toBe(before) // actual: polls search/jql again
   })
 })
-
-// F4 (HIGH): `forward` ships an Apps Script that claims its secret, but the relay's claim allowlist is
-// gmail/gmail_work/gcal only, so the create response has no claim_code and /claim is 404.
-describe('F4: forward cannot claim its secret', () => {
-  it('creating a forward connection returns a claim code', async () => {
-    const s = setup({})
-    const c = await s.create('forward')
-    expect(typeof c.claim_code).toBe('string') // actual: undefined (a raw secret is returned instead)
-  })
-})

@@ -2,6 +2,7 @@
 // core's internals (store, hub, media) through `runtimeOf(services)`.
 import { statSync } from 'node:fs'
 import { join } from 'node:path'
+import type { WorkersStatusT } from '@talos-app/protocol'
 import type Database from 'better-sqlite3'
 import type { RelayEnv } from '../env.ts'
 import type { Clock, CryptoService, Logger, PushTransport, RelayServices } from '../services.ts'
@@ -24,6 +25,7 @@ import { type ApnsSender, apnsConfigFromEnv, createApnsSender } from './push-apn
 import { QuietSummary } from './quiet-summary.ts'
 import { SessionWait } from './session-wait.ts'
 import { Store } from './store.ts'
+import { type DiskSpace, readDiskSpace, storageProblem } from './volume.ts'
 
 export const systemClock: Clock = {
   now: () => Date.now(),
@@ -82,8 +84,11 @@ export type CreateOptions = {
   apnsAuthority?: (env: 'sandbox' | 'production') => string
   /** Tests: replace the APNs sender outright (null = off even if the env is set). */
   apns?: ApnsSender | null
+  /** Tests: what the data volume has free (null = unknown). Default: the file system's answer. */
+  disk?: () => DiskSpace | null
 }
 
+const toMb = (bytes: number) => Math.round(bytes / 1048576)
 const SWEEP_MS = 3_600_000
 /** How often the own-device bug reports the Mac has not filed are looked at again. */
 const RECONCILE_MS = 300_000
@@ -103,7 +108,8 @@ export function createRelayServices(opts: CreateOptions): RelayServices {
     if (!opts.db) rollbackFailedStart(db, 'data key check failed') // closes it, and restores the pre-migration snapshot if this boot took one
     throw e
   }
-  const media = new FileMediaStore(env.DATA_DIR, store, crypto, clock, log)
+  const disk = opts.disk ?? (() => readDiskSpace(env.DATA_DIR))
+  const media = new FileMediaStore(env.DATA_DIR, store, crypto, clock, log, disk)
   const transport: PushTransport =
     opts.transport ??
     (env.VAPID_PUBLIC_KEY && env.VAPID_PRIVATE_KEY && env.VAPID_SUBJECT
@@ -133,6 +139,7 @@ export function createRelayServices(opts: CreateOptions): RelayServices {
     log: log.child({ mod: 'push' }),
     transport,
     config: () => hub.agentConfig(),
+    workers: (): WorkersStatusT | undefined => sessionWait.latest(),
     ntfy: env.ALERT_NTFY_URL
       ? createNtfySink({
           url: env.ALERT_NTFY_URL,
@@ -145,7 +152,7 @@ export function createRelayServices(opts: CreateOptions): RelayServices {
   const hubDeps = { store, clock, log: log.child({ mod: 'hub' }), env, push, media }
   hub = new Hub(hubDeps)
 
-  // the one sum of what the volume holds: the sweep's soft-cap warning and health's storage_full read the same number
+  // the one sum of the relay's own files, for VOLUME_SOFT_CAP_MB: the sweep's warning and health's storage_full read the same number
   const volumeBytes = () =>
     store.totalMediaBytes() +
     fileSize(join(env.DATA_DIR, 'relay.sqlite')) +
@@ -163,7 +170,7 @@ export function createRelayServices(opts: CreateOptions): RelayServices {
     appWidth: () => hub.appWidth(),
     push,
     config: () => hub.agentConfig(),
-    storageBytes: () => volumeBytes(),
+    storageLow: () => storageProblem(env, disk(), volumeBytes) !== null,
   })
 
   // Never-miss timers (owner calls O2, O7). They use the injected clock and are stopped by `stop()` below, so nothing
@@ -216,38 +223,37 @@ export function createRelayServices(opts: CreateOptions): RelayServices {
     }, RECONCILE_MS)
   }
   let lastCapWarn = 0
-  const runSweep = () => {
+  // Each step on its own: one that fails (the database on a full volume) must not skip the others, nor the storage warning (#2327).
+  const step = (name: string, fn: () => void) => {
     try {
-      hub.sweep()
-      // its own guard: a failing report sweep must not skip the storage warning below
-      try {
-        const removed = sweepBugReports({ db, crypto, clock, dataDir: env.DATA_DIR })
-        if (removed > 0) log.info({ reports: removed }, 'bug report retention sweep')
-      } catch (e) {
-        log.error({ err: e instanceof Error ? e.name : 'error' }, 'bug report retention sweep failed')
-      }
-      // org pages: shares past their end, and files no row names; its own guard like the reports'
-      try {
-        const swept = sweepPages({ db, clock, dataDir: env.DATA_DIR })
-        if (swept.sharesEnded + swept.orphans > 0) log.info(swept, 'org page sweep')
-      } catch (e) {
-        log.error({ err: e instanceof Error ? e.name : 'error' }, 'org page sweep failed')
-      }
-      try {
-        media.sweepParked()
-      } catch (e) {
-        log.error({ err: e instanceof Error ? e.name : 'error' }, 'parked media sweep failed')
-      }
-      const bytes = volumeBytes()
-      if (bytes > env.VOLUME_SOFT_CAP_MB * 1024 * 1024 && clock.now() - lastCapWarn > 86_400_000) {
-        lastCapWarn = clock.now()
-        log.warn({ mb: Math.round(bytes / 1048576), cap_mb: env.VOLUME_SOFT_CAP_MB }, 'volume soft cap exceeded')
-        // The owner hears about it too: a log line nobody reads would let the volume fill and the relay stop writing.
-        void push.notify({ template: 'storage_full' }).catch(() => {})
-      }
+      fn()
     } catch (e) {
-      log.error({ err: e instanceof Error ? e.name : 'error' }, 'retention sweep failed')
+      log.error({ err: e instanceof Error ? e.name : 'error' }, `${name} failed`)
     }
+  }
+  const runSweep = () => {
+    step('retention sweep', () => hub.sweep())
+    step('bug report retention sweep', () => {
+      const removed = sweepBugReports({ db, crypto, clock, dataDir: env.DATA_DIR })
+      if (removed > 0) log.info({ reports: removed }, 'bug report retention sweep')
+    })
+    // org pages: shares past their end, and files no row names
+    step('org page sweep', () => {
+      const swept = sweepPages({ db, clock, dataDir: env.DATA_DIR })
+      if (swept.sharesEnded + swept.orphans > 0) log.info(swept, 'org page sweep')
+    })
+    step('parked media sweep', () => media.sweepParked())
+    step('storage check', warnStorage)
+  }
+  const warnStorage = () => {
+    const space = disk()
+    const why = storageProblem(env, space, volumeBytes)
+    if (!why || clock.now() - lastCapWarn <= 86_400_000) return
+    lastCapWarn = clock.now()
+    if (why === 'cap') log.warn({ mb: toMb(volumeBytes()), cap_mb: env.VOLUME_SOFT_CAP_MB }, 'volume soft cap exceeded')
+    else log.warn({ free_mb: toMb(space?.free ?? 0), total_mb: toMb(space?.total ?? 0) }, 'volume nearly full')
+    // The owner hears about it too: a log line nobody reads would let the volume fill and the relay stop writing.
+    void push.notify({ template: 'storage_full' }).catch(() => {})
   }
 
   const services: RelayServices = {

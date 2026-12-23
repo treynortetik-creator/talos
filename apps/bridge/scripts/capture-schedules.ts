@@ -37,6 +37,9 @@ export const CAPTURE_DIR = join(REPO, 'packages', 'testkit', 'fixtures', 'captur
 const HERE = dirname(fileURLToPath(import.meta.url))
 void HERE
 
+// The check of whether the scheduler is up to date reads the tick's plist: never this Mac's own, or its state is in the capture.
+process.env.CHRONOS_LAUNCHAGENTS_DIR ??= '/nonexistent/talos-capture'
+
 /** Monday 2026-10-05, 07:00 in America/New_York. */
 const T0 = '2026-10-05T11:00:00Z'
 
@@ -230,7 +233,10 @@ class Normalizer {
   }
 
   private str(s: string, _key: string): string {
-    return s.replace(ID_RE, (t) => this.id(t)).replace(/\bd_[a-z2-7]{20}\b/g, 'd_aaaaaaaaaaaaaaaaaaaa')
+    return s
+      .replace(ID_RE, (t) => this.id(t))
+      .replace(/\bd_[a-z2-7]{20}\b/g, 'd_aaaaaaaaaaaaaaaaaaaa')
+      .replace(/~\/\.(?:local|bun)\/bin\/talos-app/g, 'talos-app') // only on a machine with Talos installed
   }
 
   /** Card hashes depend on the (renamed) ids: recompute them so the captured card still verifies. */
@@ -305,7 +311,13 @@ function checkCardEquation(box: ChronosBox, h: SchedHarness, card: CardT, now: s
       thread_id: (side.jobs?.[change.id]?.thread_id ?? null) as never,
       offerAgeS: null,
     })
-    base = { schedule, prompt: d.prompt, guard: d.guard }
+    base = {
+      schedule,
+      prompt: d.prompt,
+      guard: d.guard,
+      ...(d.prompt_truncated ? { prompt_truncated: true } : {}),
+      guard_truncated: d.guard_truncated,
+    }
     if (change.op === 'adopt') {
       const a = box.api<{ prompt: string; guard: string | null } | null>(['approved', change.id], undefined, now)
       approved = a ? { prompt: a.prompt, guard: a.guard } : null

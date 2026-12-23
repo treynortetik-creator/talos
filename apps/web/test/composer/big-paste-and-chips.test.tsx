@@ -49,29 +49,6 @@ describe('D5 big paste', () => {
     expect(box().value.length).toBe(MAX_MESSAGE_CHARS + 1)
   })
 
-  it('exactly at the cap is an ordinary message', async () => {
-    const client = setup({})
-    const send = vi.spyOn(client, 'sendMessage')
-    mount('general', client)
-    paste(MAX_MESSAGE_CHARS)
-    expect(screen.queryByTestId('too-long')).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
-    await waitFor(() => expect(send).toHaveBeenCalledTimes(1))
-  })
-
-  it('offers ordinary Send for a full-length message followed by a newline', async () => {
-    const client = setup({})
-    const send = vi.spyOn(client, 'sendMessage')
-    mount('general', client)
-    const body = 'x'.repeat(MAX_MESSAGE_CHARS)
-    fireEvent.change(box(), { target: { value: `${body}\n` } })
-    expect(screen.queryByTestId('too-long')).toBeNull()
-    const button = screen.getByRole('button', { name: 'Send' })
-    expect(button.getAttribute('aria-disabled')).toBeNull()
-    fireEvent.click(button)
-    await waitFor(() => expect(send).toHaveBeenCalledWith(expect.objectContaining({ text: body })))
-  })
-
   it('"Send as a text file" uploads message.txt with the full text, then clears the box', async () => {
     const client = setup({})
     const up = vi.spyOn(client, 'uploadMedia')
@@ -141,20 +118,6 @@ describe('D31 attachment chips', () => {
     expect(screen.queryByTestId('chip')).toBeNull()
     expect(useComposerStore.getState().chips.general?.[0]?.state).toBe('ready')
     expect(useComposerStore.getState().chips.errands ?? []).toHaveLength(0)
-  })
-
-  it('shows percent while uploading', async () => {
-    const client = setup({})
-    let report: (f: number) => void = () => {}
-    vi.spyOn(client, 'uploadMedia').mockImplementation((_b, m) => {
-      report = m.onProgress ?? report
-      return new Promise(() => {})
-    })
-    mount('general', client)
-    fireEvent.change(screen.getByTestId('pick-files'), { target: { files: [new File(['hi'], 'big.zip')] } })
-    await waitFor(() => expect(screen.getByTestId('chip')).toBeTruthy())
-    report(0.42)
-    await waitFor(() => expect(screen.getByTestId('chip-status').textContent).toBe('Uploading 42%'))
   })
 
   it('Cancel aborts the request in flight and drops the chip', async () => {

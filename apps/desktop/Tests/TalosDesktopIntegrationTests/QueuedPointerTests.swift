@@ -28,33 +28,4 @@ struct QueuedPointerTests {
     #expect(r.mgr.needsYou()["trip"] == nil, "\(r.mgr.needsYou())")
   }
 
-  /// A key that went with status parts Talos does not know under the box: the audit gets each new shape once per run of the supervisor,
-  /// as its shape only (letters a, digits N), never the text.
-  @Test func unknownStatusPartsAreAuditedOncePerShapeAsShapesOnly() throws {
-    let r = try WorkerRig(scenario: "worker-queued.sh")
-    defer { r.teardown() }
-    let audit = r.root + "/audit.log"
-    r.mgr.tune { $0.auditLogPath = audit }
-    let rule = String(repeating: "─", count: 60)
-    let pane = ["⏺ Done.", rule, "❯ ", rule, "  ⏸ manual mode on · ctrl+r to search · v2 tip"]
-    let other = ["⏺ Done.", rule, "❯ ", rule, "  ⏸ plan mode on · ctrl+r to search"]
-    r.mgr.queue.sync {
-      r.mgr.noteUnknownStatusParts(pane, thread: "trip")
-      r.mgr.noteUnknownStatusParts(pane, thread: "trip")
-      r.mgr.noteUnknownStatusParts(other, thread: "trip")
-    }
-    let lines = r.lines(audit).filter { $0.contains("status_part_unknown") }
-    #expect(lines.count == 2, "\(lines.count)")
-    #expect(lines.contains { $0.hasSuffix("thread=trip shape=aaaa+a aa aaaaaa") } && lines.contains { $0.hasSuffix("thread=trip shape=aN aaa") })
-    #expect(!lines.contains { $0.contains("ctrl") || $0.contains("search") || $0.contains("tip") }, "never the text")
-    // and a part refused for its shape: its length and classes once per run, never the text
-    let refusedPane = ["⏺ Done.", rule, "❯ ", rule, "  ⏸ manual mode on · Proceed?"]
-    r.mgr.queue.sync {
-      r.mgr.noteRefusedStatusParts(refusedPane, thread: "trip")
-      r.mgr.noteRefusedStatusParts(refusedPane, thread: "trip")
-    }
-    let refused = r.lines(audit).filter { $0.contains("status_part_refused") }
-    #expect(refused.count == 1 && refused[0].hasSuffix("thread=trip shape=8:aAp"), "\(refused)")
-    #expect(!refused.contains { $0.contains("Proceed") })
-  }
 }

@@ -2,7 +2,7 @@
 // P-C2, with F11): kit/uninstall.sh, scripts/check-no-personal.sh, scripts/export-public.sh, install.sh's printed bridge command. Each test states the correct behaviour.
 // Same sandbox as root-install.test.ts: a temp HOME, a private PATH of real tools plus stubs, TALOS_INSTALL_OS=Darwin.
 // mac-list: it drives the installers as a Mac (TALOS_INSTALL_OS=Darwin), so CI's Macs run it too.
-// gate-reads: install.sh kit/* scripts/*
+// gate-reads: install.sh kit/* scripts/install-*.sh scripts/check-no-personal.sh scripts/export-public.sh
 import { spawnSync } from 'node:child_process'
 import {
   chmodSync,

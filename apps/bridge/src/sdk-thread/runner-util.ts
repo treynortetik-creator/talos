@@ -1,6 +1,6 @@
 // Small pure helpers of the SDK thread runner (runner.ts), kept apart so that file stays within its size.
 import type { WorkerEntryT } from '@talos-app/protocol'
-import type { Handoff, WorkerAsked, WorkerEvent } from '../worker-lifecycle/index.ts'
+import { type Handoff, ranIn, type WorkerAsked, type WorkerEvent } from '../worker-lifecycle/index.ts'
 import { holdsBackground } from './background-tasks.ts'
 import type { Clock, SdkThreadPort, StoredSdk } from './port.ts'
 import type { Rec } from './rec.ts'
@@ -65,7 +65,11 @@ export function takeHandoffFor(
   if (rec.state !== 'off' && rec.state !== 'parked' && rec.state !== 'failed') return null
   const h = port?.peek(rec.id) ?? null
   if (h === null) return null
-  if (h.sessionId !== null && h.sessionId !== rec.entry.session_id) rec.entry = withSessionId(rec.entry, h.sessionId)
+  if (h.sessionId !== null && h.sessionId !== rec.entry.session_id) {
+    const entry = withSessionId({ ...rec.entry, launched: undefined }, h.sessionId)
+    rec.entry = h.folder ? ranIn(entry, h.folder) : entry
+    rec.folderUnknown = !h.folder
+  }
   if (h.owed) rec.owed = true
   if (!save()) return 'unwritable'
   port?.take(rec.id)
@@ -95,13 +99,17 @@ export function storedOf(rec: Rec): StoredSdk {
     start: rec.child?.start ?? null,
     switchingUntil: rec.switchingUntil,
     ...(rec.holdSince !== null ? { holdSince: rec.holdSince } : {}),
+    ...(rec.holdSince !== null && rec.owed && rec.messageAt !== null ? { messageAt: rec.messageAt } : {}),
     turn: rec.turn,
+    ...(rec.movedFrom ? { movedFrom: rec.movedFrom } : {}),
+    ...(rec.owed && rec.startCancelled ? { startCancelled: true } : {}),
     ...(rec.owed && rec.rerunNext ? { rerunNext: true } : {}),
     ...(rec.state === 'failed' && rec.retryable ? { retryable: true } : {}),
+    ...(rec.folderUnknown ? { folderUnknown: true } : {}),
   }
 }
 
-/** The quiet session that makes room under the live cap: one with no background task running first (parking it ends the task, so it is chosen only when nothing else can be), then one with no /loop or cron job, then the one idle longest (ties by id), or none. */
+/** The quiet session that makes room under the live cap: one with no background task running first (parking it ends the task; cap-room.ts leaves such a session out until the task's ceiling has passed), then one with no /loop or cron job, then the one idle longest (ties by id), or none. */
 export function idleVictim(recs: Iterable<Rec>): Rec | undefined {
   return [...recs]
     .filter((r) => r.state === 'idle')
@@ -142,6 +150,9 @@ export const HOLD = {
   registry: 'the sessions file cannot be read',
   turn: 'its session is in a turn',
 } as const
+
+/** Who asked for a session: a message, a control (its action), or nobody: a new bridge starts it for a message that was `owed` already. */
+export type NotifyCause = 'message' | 'owed' | 'resume' | 'restart' | 'fresh'
 
 /** What a message for a thread came to. */
 export type NotifyResult =

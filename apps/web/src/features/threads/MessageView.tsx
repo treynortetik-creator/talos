@@ -1,6 +1,6 @@
 import type { AttachmentRefT, CardT, InboxItemT, MessageT } from '@talos-app/protocol'
 import { ownValue } from '@talos-app/protocol'
-import { memo, Suspense, useEffect, useRef, useState } from 'react'
+import { createContext, memo, type RefObject, Suspense, useContext, useEffect, useId, useRef, useState } from 'react'
 import { useInRouterContext, useNavigate } from 'react-router'
 import { announceCopy } from '../../lib/announceCopy.ts'
 import { useTalos, useTalosClient } from '../../lib/client.ts'
@@ -10,12 +10,13 @@ import { placeWords, useHost } from '../../lib/hostWords.ts'
 import { getPlatform } from '../../lib/platform.ts'
 import { replyExcerpt } from '../../lib/replyExcerpt.ts'
 import type { SocketClient } from '../../lib/socketClient.ts'
+import { copyTable } from '../../lib/tableClipboard.ts'
 import { cn } from '../../ui/cn.ts'
 import { IconArrowUpRight, IconCheck, IconChecks, IconClock, IconCopy, IconMic } from '../../ui/icons.tsx'
-import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from '../../ui/index.ts'
+import { Popover, PopoverAnchor, PopoverContent } from '../../ui/index.ts'
 import { Link } from '../../ui/link.tsx'
 import { Mascot } from '../../ui/Mascot.tsx'
-import { useComposerStore } from '../composer/composerStore.ts'
+import { type Chip, composerResets, useComposerStore } from '../composer/composerStore.ts'
 import { threadFilesPath } from '../files/threadFilesLink.ts'
 import { PageCard } from '../pages/PageCard.tsx'
 import { AppEchoRow, AppViewCard, CardView, EventRow } from '../registry.ts'
@@ -23,13 +24,37 @@ import { SharedContentBox } from '../share/SharedContentBox.tsx'
 import { AttachmentView } from './Attachments.tsx'
 import { ChoiceButtons } from './ChoiceButtons.tsx'
 import { Markdown } from './Markdown.tsx'
+import { relayHolds } from './media.ts'
 import { REVEAL } from './messageRow.ts'
+import { NearView } from './NearView.tsx'
 import { QuietLines } from './QuietLines.tsx'
 import { runContextOf } from './runBlock.ts'
 import { SpeakButton } from './SpeakButton.tsx'
 import { SystemRowActions } from './SystemRowActions.tsx'
+import { ThreadMentionText } from './ThreadMentionText.tsx'
 import { UndoToHere } from './UndoToHere.tsx'
 import { useAgentName } from './useThreads.ts'
+
+/**
+ * The files of a message taken back with Edit. One that never left the phone's queue has its files on the relay. One the agent never
+ * got may be hours old (the Mac gave it up or refused it) or have waited out the relay's whole buffer, its files deleted with it: the
+ * relay is asked, and only a file it says it holds is ready to send. Any other says so, never a "ready" one the relay would answer
+ * with a 410 and the agent would never get.
+ */
+async function chipsOf(m: MessageT): Promise<Chip[]> {
+  return Promise.all(
+    (m.attachments ?? []).map(async (a): Promise<Chip> => {
+      const chip = { key: `re-${a.media_id}`, name: a.name ?? 'file' }
+      const there = m.receipt !== 'not_delivered' || (await relayHolds(a.media_id))
+      if (there) return { ...chip, state: 'ready', ref: a }
+      const note =
+        there === false
+          ? 'No longer stored. Attach it again.'
+          : "Couldn't check that it is still stored. Attach it again."
+      return { ...chip, state: 'error', note, lost: true }
+    }),
+  )
+}
 
 /** Delete and Edit for a message that did not go: Edit takes it back into the box (text and files), Delete drops it. */
 function FailedActions({ m }: { m: MessageT }) {
@@ -39,9 +64,23 @@ function FailedActions({ m }: { m: MessageT }) {
     m.reply_to ? ownValue(s.messages, m.thread_id)?.find((x) => x.id === m.reply_to) : undefined,
   )
   const [deleteFailed, setDeleteFailed] = useState(false)
+  const editing = useRef(false)
   if (!('discardMessage' in client)) return null
   const discard = () => (client as SocketClient).discardMessage(m.id)
   const edit = async () => {
+    if (editing.current) return // a second tap while the relay is asked about the files
+    editing.current = true
+    try {
+      await takeBack()
+    } finally {
+      editing.current = false
+    }
+  }
+  const takeBack = async () => {
+    // The files first: the words must not be in the box, ready to send, while it is not known yet which files go with them.
+    const resets = composerResets()
+    const chips = await chipsOf(m)
+    if (composerResets() !== resets) return // signed out meanwhile: the previous owner's words are not given back
     await discard()
     const st = useComposerStore.getState()
     // The text joins whatever the owner has typed since; it never replaces it.
@@ -50,24 +89,9 @@ function FailedActions({ m }: { m: MessageT }) {
       st.setReplyTo(m.thread_id, {
         id: m.reply_to,
         author: parent?.author === 'owner' ? 'owner' : parent?.author === 'agent' ? 'agent' : 'other',
-        excerpt: parent?.text ? excerptOf(parent.text) : 'An earlier message',
+        excerpt: parent?.text ? excerptOf(parent.text, parent.format) : 'An earlier message',
       })
-    // A message the relay gave up on waited out the whole buffer, and its files were deleted with it: those come back as
-    // chips that say so, never as "ready" ones the relay would answer with a 410 and the agent would never get.
-    const gone = m.receipt === 'not_delivered'
-    st.setChips(m.thread_id, (cur) => [
-      ...cur,
-      ...(m.attachments ?? []).map((a) =>
-        gone
-          ? {
-              key: `re-${a.media_id}`,
-              name: a.name ?? 'file',
-              state: 'error' as const,
-              note: 'No longer stored. Attach it again.',
-            }
-          : { key: `re-${a.media_id}`, name: a.name ?? 'file', state: 'ready' as const, ref: a },
-      ),
-    ])
+    if (chips.length > 0) st.setChips(m.thread_id, (cur) => [...cur, ...chips])
   }
   return (
     <span className="ml-auto flex flex-col items-end">
@@ -149,6 +173,14 @@ function SendState({ m }: { m: MessageT }) {
       </div>
     )
   }
+  // Still on the relay, and it will be delivered: no Edit or Delete, since neither could take it back from there.
+  if (m.receipt === 'waiting' && !queued) {
+    return (
+      <p role="status" data-testid="send-waiting-pair" className="m-0 text-sm text-text-2">
+        {placeWords('Waiting until the device that sent this is paired with your Mac', host)}
+      </p>
+    )
+  }
   if (queued && waitingForPin) {
     return (
       <p role="status" data-testid="send-held" className="m-0 text-sm text-text-2">
@@ -169,7 +201,7 @@ function Receipt({ m }: { m: MessageT }) {
         <IconClock width={14} height={14} />
       </span>
     )
-  if (m.receipt === 'not_delivered') return null // SendState says it in words
+  if (m.receipt === 'not_delivered' || m.receipt === 'waiting') return null // SendState says it in words
   if (m.receipt === 'seen')
     return (
       <span className="inline-flex items-center text-ok" role="img" aria-label="Seen">
@@ -319,6 +351,13 @@ function MessageActions({
     [],
   )
   const text = m.text ?? ''
+  // The menu copies a table too, one row for each in this message: on a touch screen it is the only way
+  const [tables, setTables] = useState<HTMLTableElement[]>([])
+  const [tableSaid, setTableSaid] = useState<{ n: number; ok: boolean } | null>(null)
+  useEffect(() => {
+    setTables(open ? Array.from(rowRef.current?.querySelectorAll('table') ?? []) : [])
+    if (!open) setTableSaid(null)
+  }, [open])
   const cancelPress = () => {
     if (press.current) clearTimeout(press.current)
     press.current = null
@@ -339,15 +378,16 @@ function MessageActions({
     }, LIFT_GRACE_MS)
   }
   const focusBox = () => document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message"]')?.focus()
+  const menuId = useId()
+  const button = useRef<HTMLButtonElement>(null)
+  const leftByTap = useRef(false) // a tap elsewhere closed the menu: the focus stays where that tap put it
+  const change = (o: boolean) => {
+    setOpen(o)
+    if (!o) setCopied(null)
+    if (o && !armed.current && !touching.current) setQuote((q) => q || readSelection())
+  }
   return (
-    <Popover
-      open={open}
-      onOpenChange={(o) => {
-        setOpen(o)
-        if (!o) setCopied(null)
-        if (o && !armed.current && !touching.current) setQuote((q) => q || readSelection())
-      }}
-    >
+    <Popover open={open} onOpenChange={change}>
       <PopoverAnchor asChild>
         {/* biome-ignore lint/a11y/noStaticElementInteractions: long-press and right-click are the touch and mouse routes to the menu; the keyboard route is the Message actions button inside */}
         <div
@@ -397,23 +437,29 @@ function MessageActions({
             if (e.pointerType === 'touch') lifted()
           }}
         >
-          {children}
+          <MenuButtonContext.Provider value={{ open, menuId, button, toggle: () => change(!open) }}>
+            {children}
+          </MenuButtonContext.Provider>
         </div>
       </PopoverAnchor>
       <PopoverContent
+        id={menuId}
         aria-label="Message actions"
         className="flex w-44 flex-col gap-1 p-1"
         align={owner ? 'end' : 'start'}
         // The finger that opened the menu is still down, or has only just lifted: the focus and click events the browser
         // makes up from it land outside the menu and must not close it.
         onInteractOutside={(e) => {
-          if (armed.current) e.preventDefault()
+          // a press on the button itself: its click closes the menu
+          if (armed.current || (e.target instanceof Node && button.current?.contains(e.target))) e.preventDefault()
+          else leftByTap.current = true
         }}
         onCloseAutoFocus={(e) => {
-          if (!replied.current) return
+          e.preventDefault()
+          if (replied.current) focusBox()
+          else if (!leftByTap.current) button.current?.focus()
           replied.current = false
-          e.preventDefault() // Radix would hand focus back to the (hidden) button; the cursor belongs in the box
-          focusBox()
+          leftByTap.current = false
         }}
       >
         <button
@@ -428,6 +474,26 @@ function MessageActions({
         >
           {copied === 'ok' ? 'Copied' : copied === 'fail' ? "Couldn't copy" : 'Copy'}
         </button>
+        {tables.map((table, n) => (
+          <button
+            // biome-ignore lint/suspicious/noArrayIndexKey: the tables of one message, in the order they are drawn
+            key={n}
+            type="button"
+            data-testid="msg-copy-table"
+            className="flex min-h-11 items-center rounded-button px-3 text-left hover:bg-surface-2"
+            onClick={async () => {
+              const ok = await copyTable(table)
+              announceCopy(ok)
+              setTableSaid({ n, ok })
+            }}
+          >
+            {tableSaid?.n === n
+              ? tableSaid.ok
+                ? 'Copied'
+                : "Couldn't copy"
+              : `Copy table${tables.length > 1 ? ` ${n + 1}` : ''}`}
+          </button>
+        ))}
         <button
           type="button"
           data-testid="msg-share"
@@ -453,7 +519,7 @@ function MessageActions({
           data-testid="msg-reply"
           className="flex min-h-11 items-center rounded-button px-3 text-left hover:bg-surface-2"
           onClick={() => {
-            setReplyTo(m.thread_id, { id: m.id, author: owner ? 'owner' : 'agent', excerpt: excerptOf(text) })
+            setReplyTo(m.thread_id, { id: m.id, author: owner ? 'owner' : 'agent', excerpt: excerptOf(text, m.format) })
             replied.current = true
             setOpen(false)
           }}
@@ -492,23 +558,34 @@ function MessageActions({
   )
 }
 
-/** The "..." that opens the message menu: last in the row under the message, never over its text. Only inside MessageActions. */
+type MenuButton = { open: boolean; menuId: string; button: RefObject<HTMLButtonElement | null>; toggle: () => void }
+const MenuButtonContext = createContext<MenuButton | null>(null)
+
+/**
+ * The "..." that opens the message menu: last in the row under the message, never over its text. Only inside MessageActions. Not
+ * Radix's own trigger: beside an anchor that one is drawn, thrown away and drawn again as it appears, under every message of a thread.
+ */
 function MessageMenuButton() {
+  const menu = useContext(MenuButtonContext)
   return (
-    <PopoverTrigger asChild>
-      <button
-        type="button"
-        data-testid="msg-actions"
-        aria-label="Message actions"
-        className={cn(
-          '-my-1 grid size-6 shrink-0 place-items-center rounded-pill font-sans text-sm text-text-2 hover:text-text',
-          'pointer-coarse:my-0 pointer-coarse:size-11',
-          REVEAL,
-        )}
-      >
-        <span aria-hidden="true">⋯</span>
-      </button>
-    </PopoverTrigger>
+    <button
+      ref={menu?.button}
+      type="button"
+      data-testid="msg-actions"
+      aria-label="Message actions"
+      aria-haspopup="dialog"
+      aria-expanded={menu?.open ?? false}
+      aria-controls={menu?.open ? menu.menuId : undefined}
+      data-state={menu?.open ? 'open' : 'closed'}
+      onClick={menu?.toggle}
+      className={cn(
+        '-my-1 grid size-6 shrink-0 place-items-center rounded-pill font-sans text-sm text-text-2 hover:text-text',
+        'pointer-coarse:my-0 pointer-coarse:size-11',
+        REVEAL,
+      )}
+    >
+      <span aria-hidden="true">⋯</span>
+    </button>
   )
 }
 
@@ -519,8 +596,12 @@ function QuotedParent({ m }: { m: MessageT }) {
   )
   if (!m.reply_to) return null
   return (
-    <p data-testid="msg-quote" className="m-0 mb-1 truncate border-l-2 border-line pl-2 text-sm text-text-2">
-      {parent?.text ? excerptOf(parent.text) : 'An earlier message'}
+    <p
+      data-testid="msg-quote"
+      data-find-skip=""
+      className="m-0 mb-1 truncate border-l-2 border-line pl-2 text-sm text-text-2"
+    >
+      {parent?.text ? excerptOf(parent.text, parent.format) : 'An earlier message'}
     </p>
   )
 }
@@ -541,17 +622,32 @@ function Body({ m, onOpenImage }: { m: MessageT; onOpenImage: (a: AttachmentRefT
     <>
       {m.text ? (
         m.format === 'markdown' ? (
-          <Markdown text={m.text} run={runContextOf(m)} onOpenFile={openFile} diagrams={m.author !== 'owner'} />
+          <Markdown
+            text={m.text}
+            run={runContextOf(m)}
+            onOpenFile={openFile}
+            diagrams={m.author !== 'owner'}
+            appLinks={m.author === 'agent'}
+          />
         ) : (
-          <p className="m-0 whitespace-pre-wrap [overflow-wrap:anywhere]">{m.text}</p>
+          <p className="m-0 whitespace-pre-wrap [overflow-wrap:anywhere]">
+            {m.author === 'owner' && m.text.includes('@') ? (
+              <ThreadMentionText text={m.text} threadId={m.thread_id} />
+            ) : (
+              m.text
+            )}
+          </p>
         )
       ) : null}
       {attachments.length > 0 && (
         <div className={cn('flex gap-2', pictures ? 'flex-wrap items-start' : 'flex-col', m.text && 'mt-2')}>
           {attachments.map((a) => (
-            <div key={a.media_id} className={pictures ? 'flex w-28 max-w-full flex-col' : 'contents'}>
+            <NearView
+              key={a.media_id}
+              className={pictures ? 'flex w-28 max-w-full flex-col' : 'flex min-w-0 flex-col gap-2'}
+            >
               <AttachmentView att={a} message={m} onOpenImage={onOpenImage} />
-            </div>
+            </NearView>
           ))}
         </div>
       )}
@@ -768,6 +864,7 @@ export const MessageView = memo(function MessageView({
         </div>
       )}
       <div
+        data-find-skip=""
         className={cn('mt-1 flex flex-wrap items-center gap-1 font-mono text-xs text-text-2', owner && 'justify-end')}
       >
         {hasVoice && m.attachments?.[0]?.duration_ms ? (
@@ -781,7 +878,11 @@ export const MessageView = memo(function MessageView({
         {!owner && actionable ? <SpeakButton m={m} /> : null}
         {actionable ? <MessageMenuButton /> : null}
       </div>
-      {owner && <SendState m={m} />}
+      {owner && (
+        <div className="contents" data-find-skip="">
+          <SendState m={m} />
+        </div>
+      )}
     </div>
   )
   return (
@@ -813,7 +914,7 @@ function AppRow({ m }: { m: MessageT }) {
       {m.text ? (
         <div className="mb-2">
           {m.format === 'markdown' ? (
-            <Markdown text={m.text} />
+            <Markdown text={m.text} appLinks={m.author === 'agent'} />
           ) : (
             <p className="m-0 whitespace-pre-wrap [overflow-wrap:anywhere]">{m.text}</p>
           )}
@@ -837,6 +938,13 @@ function AppRow({ m }: { m: MessageT }) {
   )
 }
 
+/**
+ * A card answered here moves up the thread once the answer is confirmed. As the browser's scroll anchor it would take the
+ * view, and the cards still waiting, with it, so it is no anchor from the tap until this long after the move. Every other
+ * card stays one: they keep the place of an owner who is reading back.
+ */
+const ANSWER_SETTLE_MS = 1000
+
 export function TimelineCard({
   card,
   threadName,
@@ -847,10 +955,29 @@ export function TimelineCard({
   /** Opened from a push or /card/:id: a permission card opens its approval sheet by itself. */
   highlighted?: boolean
 }) {
+  const [answering, setAnswering] = useState(false)
+  const settled = card.state !== 'pending'
+  useEffect(() => {
+    if (!answering || !settled) return
+    const t = setTimeout(() => setAnswering(false), ANSWER_SETTLE_MS)
+    return () => clearTimeout(t)
+  }, [answering, settled])
   return (
-    <div id={`card-${card.id}`} className="enter-up scroll-mt-2 px-4 py-2" data-testid="timeline-card">
+    <div
+      id={`card-${card.id}`}
+      className={cn('enter-up scroll-mt-2 px-4 py-2', answering && '[overflow-anchor:none]')}
+      data-answering={answering || undefined}
+      data-testid="timeline-card"
+    >
       <Suspense fallback={<div className="h-24 animate-pulse rounded-card bg-surface-2" />}>
-        <CardView card={card} threadName={threadName} inline {...(highlighted ? { highlighted } : {})} />
+        <CardView
+          card={card}
+          threadName={threadName}
+          ownThread
+          inline
+          onAnswering={setAnswering}
+          {...(highlighted ? { highlighted } : {})}
+        />
       </Suspense>
     </div>
   )

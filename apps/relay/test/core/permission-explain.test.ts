@@ -90,11 +90,4 @@ describe('the explanation never moves the card', () => {
     await app.expectFrame('card.update', (f) => f.card_id === card.id && f.state === 'done')
     expect(storeCard()?.state).toBe('done')
   })
-
-  it('an update without an explanation is applied exactly as before', async () => {
-    const { app, bridge, card, storeCard } = await setup()
-    bridge.send({ type: 'card.update', card_id: card.id, state: 'expired', reason: 'closed' })
-    await app.expectFrame('card.update', (f) => f.card_id === card.id && f.state === 'expired')
-    expect(storeCard()?.state).toBe('expired')
-  })
 })

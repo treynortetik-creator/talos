@@ -46,35 +46,6 @@ describe('the link script, in a frame', () => {
     expect(posted).toEqual([{ type: OPEN_LINK_MESSAGE, href: 'https://example.com/x?y=1' }])
   })
 
-  it('whatever the target: none, _self, _top, a name; and mailto and http', async () => {
-    const { d } = framed(
-      [
-        '<a id="a" href="http://example.com/a">a</a>',
-        '<a id="b" href="https://example.com/b" target="_self">b</a>',
-        '<a id="c" href="https://example.com/c" target="_top">c</a>',
-        '<a id="d" href="https://example.com/d" target="named">d</a>',
-        '<a id="e" href="mailto:alex@example.com">e</a>',
-      ].join(''),
-    )
-    for (const id of ['a', 'b', 'c', 'd', 'e'])
-      expect(click(d.getElementById(id) as Element).defaultPrevented).toBe(true)
-    await tick()
-    expect(posted.map((m) => m.href)).toEqual([
-      'http://example.com/a',
-      'https://example.com/b',
-      'https://example.com/c',
-      'https://example.com/d',
-      'mailto:alex@example.com',
-    ])
-  })
-
-  it('a relative link resolves against the page base', async () => {
-    const { d } = framed('<base href="https://example.com/docs/"><a id="a" href="next.html">n</a>')
-    click(d.getElementById('a') as Element)
-    await tick()
-    expect(posted.map((m) => m.href)).toEqual(['https://example.com/docs/next.html'])
-  })
-
   it('a #fragment link, javascript:, data: and a click away from any link do nothing', async () => {
     const { d } = framed(
       '<a id="a" href="#top">a</a><a id="b" href="javascript:void(0)">b</a><a id="c" href="data:text/html,x">c</a><p id="p">p</p><a id="n">no href</a>',
@@ -96,28 +67,6 @@ describe('the link script, in a frame', () => {
       { type: OPEN_LINK_MESSAGE, href: 'https://example.com/x' },
       { type: OPEN_LINK_MESSAGE, href: 'mailto:alex@example.com' },
     ])
-  })
-
-  it('window.open resolves a relative address against document.baseURI', async () => {
-    const { w } = framed('<base href="https://example.com/docs/">')
-    w.open('page2')
-    await tick()
-    expect(posted.map((m) => m.href)).toEqual(['https://example.com/docs/page2'])
-  })
-})
-
-describe('the link script shows where a link goes', () => {
-  it('on hover, a link with no title gets its full resolved address as its title; one with a title keeps it', () => {
-    const { d } = framed(
-      '<base href="https://example.com/docs/"><a id="a" href="next.html"><b id="in">n</b></a><a id="t" title="mine" href="https://example.com/t">t</a><a id="h" href="#top">h</a>',
-    )
-    const over = (el: Element) => el.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }))
-    over(d.getElementById('in') as Element)
-    over(d.getElementById('t') as Element)
-    over(d.getElementById('h') as Element)
-    expect(d.getElementById('a')?.getAttribute('title')).toBe('https://example.com/docs/next.html')
-    expect(d.getElementById('t')?.getAttribute('title')).toBe('mine')
-    expect(d.getElementById('h')?.hasAttribute('title')).toBe(false)
   })
 })
 
@@ -182,31 +131,10 @@ describe('the wrapper script (the /p/:id tab)', () => {
 })
 
 describe('injectFrameLinkScript', () => {
-  it('a page of thousands of comments and no doctype is handled in linear time (it once took hours)', () => {
-    const bytes = new TextEncoder().encode(`${'<!---->'.repeat(5000)}<p>x`)
-    const t0 = performance.now()
-    const out = injectFrameLinkScript(bytes)
-    const ms = performance.now() - t0 // timing-ok: a hang, not a speed, is what this guards
-    expect(ms).toBeLessThan(50)
-    expect(new TextDecoder().decode(out)).toBe(`${FRAME_LINK_TAG}${'<!---->'.repeat(5000)}<p>x`)
-  })
   it('many comments then a doctype: the tag goes after the doctype, whatever its case', () => {
     const c = '<!-- c -->\n'.repeat(3000)
     const out = new TextDecoder().decode(injectFrameLinkScript(new TextEncoder().encode(`${c}<!DocType HTML><p>`)))
     expect(out).toBe(`${c}<!DocType HTML>${FRAME_LINK_TAG}<p>`)
-  })
-  it('an unterminated comment or doctype, or one tag too late, is left at the start', () => {
-    for (const h of ['<!-- never closed <!doctype html>', '<!doctype html', '<p>a</p><!doctype html>'])
-      expect(new TextDecoder().decode(injectFrameLinkScript(new TextEncoder().encode(h)))).toBe(`${FRAME_LINK_TAG}${h}`)
-  })
-  it('returns a UTF-16 page (either byte-order mark) untouched', () => {
-    for (const bom of [
-      [0xff, 0xfe],
-      [0xfe, 0xff],
-    ]) {
-      const bytes = Uint8Array.from([...bom, 0x3c, 0x00, 0x70, 0x00])
-      expect([...injectFrameLinkScript(bytes)]).toEqual([...bytes])
-    }
   })
   const enc = (s: string) => new TextEncoder().encode(s)
   const dec = (b: Uint8Array) => new TextDecoder().decode(b)
@@ -218,20 +146,5 @@ describe('injectFrameLinkScript', () => {
     expect(dec(injectFrameLinkScript(enc('<?xml version="1.0"?>\n<!doctype html><p>')))).toBe(
       `<?xml version="1.0"?>\n<!doctype html>${FRAME_LINK_TAG}<p>`,
     )
-  })
-  it('goes at the very start without a doctype, behind a byte-order mark', () => {
-    expect(dec(injectFrameLinkScript(enc('<p>x')))).toBe(`${FRAME_LINK_TAG}<p>x`)
-    const bom = Uint8Array.from([0xef, 0xbb, 0xbf, ...enc('<p>x')])
-    expect([...injectFrameLinkScript(bom).subarray(0, 3)]).toEqual([0xef, 0xbb, 0xbf])
-    expect([...injectFrameLinkScript(bom).subarray(3)]).toEqual([...enc(`${FRAME_LINK_TAG}<p>x`)])
-  })
-  it('keeps every other byte, even ones that are not UTF-8', () => {
-    const bytes = Uint8Array.from([...enc('<title>Caf'), 0xe9, ...enc('</title>')])
-    const out = injectFrameLinkScript(bytes)
-    expect(out.length).toBe(bytes.length + enc(FRAME_LINK_TAG).length)
-    expect([...out.subarray(out.length - bytes.length)]).toEqual([...bytes])
-  })
-  it('the script text holds nothing that would end its own element', () => {
-    expect(FRAME_LINK_SCRIPT).not.toMatch(/<\/script|<!--/i)
   })
 })

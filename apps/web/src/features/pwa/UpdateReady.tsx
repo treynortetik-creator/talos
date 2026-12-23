@@ -22,10 +22,12 @@ import {
   VERSION_CHECK_EVERY_MS,
   watchServiceWorker,
 } from '../../lib/appUpdate.ts'
-import { readingAloud, reloadHolds } from '../../lib/reloadHold.ts'
+import { type TalosClient, useOptionalTalosClient } from '../../lib/client.ts'
+import { readingAloud, reloadHolds, unsavedEdits } from '../../lib/reloadHold.ts'
 import { Button } from '../../ui/index.ts'
 import { useSession } from '../auth/session.ts'
 import { useComposerStore } from '../composer/composerStore.ts'
+import { hasUnsentDrafts } from './unsentDrafts.ts'
 
 const has = (r: Record<string, unknown>) =>
   Object.values(r).some((v) => (Array.isArray(v) ? v.length > 0 : v !== undefined))
@@ -45,13 +47,22 @@ const ACTIVITY = [
   'wheel',
 ] as const
 
-/** The safe check, with what is in flight read now (the render's copy of it can be a beat behind a tap). */
-const okNow = (l: { busy: boolean; path: string }) =>
-  safeToReload({ ...l, busy: l.busy || reloadHolds.getState().holds > 0 })
+type Live = { busy: boolean; path: string; client: TalosClient | null }
+/** The safe check, with what is in flight and the drafts kept outside the composer read now (the render's copy of what is in
+ * flight can be a beat behind a tap, and a card draft changes without a render here). */
+const okNow = ({ busy, path, client }: Live) =>
+  safeToReload({
+    path,
+    busy:
+      busy ||
+      reloadHolds.getState().holds > 0 ||
+      unsavedEdits() ||
+      (client !== null && hasUnsentDrafts(client.store.getState())),
+  })
 /** What every automatic reload asks (the cold start, a late hand-over, the return to the front, the minute timer): the safe check,
  * which refuses while a reply plays (lib/reloadHold.ts mediaPlaying), and not while Drive is reading replies on this device, since
  * between two clips nothing plays yet a reload would end the audio session. The Reload button is the owner's own tap and skips it. */
-const quietNow = (l: { busy: boolean; path: string }) => okNow(l) && !readingAloud()
+const quietNow = (l: Live) => okNow(l) && !readingAloud()
 
 export function UpdateReady({
   reload = defaultReload,
@@ -65,7 +76,15 @@ export function UpdateReady({
   const holds = useStore(reloadHolds, (s) => s.holds)
   const server = useSession((s) => s.me?.version)
   const held = useComposerStore(
-    (s) => has(s.chips) || has(s.picks) || has(s.sendFailure) || has(s.replyTo) || has(s.dropped) || has(s.prefill),
+    (s) =>
+      has(s.chips) ||
+      has(s.picks) ||
+      has(s.sendFailure) ||
+      has(s.replyTo) ||
+      // quotes are never saved to the device, so a reload would lose them
+      has(s.quotes) ||
+      has(s.dropped) ||
+      has(s.prefill),
   )
   // Work in flight (lib/reloadHold.ts): a send or Run being signed or written to this socket and not yet acked, a card answer
   // waiting. A reload now would drop what the page knows about it (the Run's "Sent" line). Rows that only sit in the device's
@@ -86,8 +105,9 @@ export function UpdateReady({
   // a tap on Reload while something is in flight waits for it, then reloads
   const [tapped, setTapped] = useState(false)
   const path = useLocation().pathname
-  const live = useRef({ busy, path, reload, running })
-  live.current = { busy, path, reload, running }
+  const client = useOptionalTalosClient()
+  const live = useRef({ busy, path, client, reload, running })
+  live.current = { busy, path, client, reload, running }
   useEffect(() => noteServerVersion(server), [server])
   useEffect(() => {
     watchServiceWorker() // the page-level watcher (register.ts) when it runs; never stopped with this component
@@ -179,7 +199,11 @@ export function UpdateReady({
   return (
     <div
       role="status"
+      // An open menu or sheet turns off taps on everything outside it and hides it from a screen reader: this is drawn over
+      // it, so it must still answer, and `aria-live` is what keeps it readable (Radix leaves live regions alone).
+      aria-live="polite"
       data-testid="update-ready"
+      style={{ pointerEvents: 'auto' }}
       className="fixed inset-x-3 top-[calc(env(safe-area-inset-top)+0.5rem)] z-50 mx-auto flex max-w-md items-center justify-between gap-3 rounded-xl border border-line bg-surface px-3 py-2 text-sm shadow-lg"
     >
       <span>A new version of Talos is ready.</span>

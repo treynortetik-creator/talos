@@ -122,12 +122,26 @@ function tick() {
       }
       return rest
     }
+    // A thread is read whole, so what the owner wrote in it is there too: a reply of theirs is not new mail. Mail they sent to
+    // themselves, or that carries the Inbox label, still counts; so does everything when the search itself asks for sent mail.
+    let mine = null // the account's own addresses, read once a run
+    let wantsSent = false
+    const ownReply = (m) => {
+      if (m.isInInbox()) return false
+      if (!mine) {
+        mine = [Session.getActiveUser().getEmail()].concat(GmailApp.getAliases())
+        wantsSent = asksForSent_(TALOS.QUERY, mine)
+      }
+      if (wantsSent || !hasOwn_(m.getFrom(), mine)) return false
+      const toSelf = [m.getTo(), m.getCc(), m.getBcc()].some((list) => hasOwn_(list, mine))
+      return !toSelf
+    }
     const addThread = (t, full, lo, hi, fresh) => {
       t.getMessages().forEach((m) => {
         const at = Math.floor(m.getDate().getTime() / 1000)
         if (m.isInTrash() || m.isDraft()) return
         // outside this range the message is another range's (or already sent): it is not marked taken here
-        if (!full && (at < lo || (hi !== null && at > hi))) return
+        if (!full && (at < lo || (hi !== null && at > hi) || ownReply(m))) return
         const id = m.getId()
         // the label search runs first, and every labelled message is taken, sent now or before: a labelled message is never
         // sent as an inbox preview (it would come under its own key, a second notification)
@@ -243,6 +257,103 @@ function tick() {
     lock.releaseLock()
   }
 }
+/** Whether an address list ('"Name" <a@b.c>, d@e.f') holds one of the addresses in mine. Names do not count. */
+function hasOwn_(list, mine) {
+  // Gmail ignores the dots in its own addresses
+  const same = (address) => {
+    const [name, domain] = address.trim().toLowerCase().split('@')
+    if (domain !== 'gmail.com' && domain !== 'googlemail.com') return name + '@' + domain
+    return name.split('.').join('') + '@gmail.com'
+  }
+  const own = mine.filter(Boolean).map(same)
+  return String(list || '')
+    .replace(/"[^"]*"/g, '') // a quoted name can hold a comma, or an address
+    .split(',')
+    .map((one) => same(one.slice(one.lastIndexOf('<') + 1).split('>')[0]))
+    .some((a) => own.includes(a) || own.includes(a.replace(/[+][^@]*/, ''))) // mail to me+tag@ is mail to me@
+}
+/** Whether a Gmail search asks for sent mail (in:sent, in:anywhere, from:me, ...) and does not also rule it out (-from:me). */
+function asksForSent_(query, mine) {
+  // Each term is 1 (asks for sent mail), -1 (rules it out) or 0 (says nothing of it). A minus is carried down to the single
+  // terms, where it also swaps "all of" and "any of": -(from:me subject:x) rules out only some sent mail, so it is 0.
+  let i = 0
+  let depth = 0 // how many terms and brackets are open here
+  const blank = () => i < query.length && !query[i].trim()
+  const word = () => {
+    const start = i
+    while (i < query.length && !blank() && !'(){}"'.includes(query[i])) i++
+    return query.slice(start, i)
+  }
+  const value = (op, text, not) => {
+    const v = text.trim().toLowerCase()
+    const sent =
+      op === 'from'
+        ? v === 'me' || hasOwn_(v, mine)
+        : (v === 'sent' && ['in', 'is', 'label'].includes(op)) || (v === 'anywhere' && op === 'in')
+    return sent ? (not ? -1 : 1) : 0
+  }
+  // one term; op is the operator it belongs to: from:(a OR me) is the terms a and me of from
+  const term = (op, not) => {
+    while (blank()) i++
+    const c = query[i]
+    if (c === '-' || c === '+') {
+      i++
+      return i < query.length && !blank() ? term(op, c === '-' ? !not : not) : 0
+    }
+    if (c === '(' || c === '{') {
+      i++
+      return group(op, not, c === '{')
+    }
+    if (c === '"') {
+      const end = query.indexOf('"', i + 1)
+      const text = query.slice(i + 1, end < 0 ? query.length : end)
+      i = end < 0 ? query.length : end + 1
+      return value(op, text, not)
+    }
+    const start = i
+    const text = word()
+    const colon = op ? -1 : text.indexOf(':')
+    if (colon < 1) return value(op, text, not)
+    i = start + colon + 1
+    return term(text.slice(0, colon).toLowerCase(), not)
+  }
+  // terms up to the closing bracket: all of them must hold, any of them in {} and around OR
+  const group = (op, not, any) => {
+    const every = (a, b) => (a < 0 || b < 0 ? -1 : Math.max(a, b))
+    const either = (a, b) => Math.max(a, b)
+    const and = not ? either : every
+    const or = not ? every : either
+    const terms = []
+    let join = false
+    let flip = false
+    while (i < query.length) {
+      if (blank()) {
+        i++
+        continue
+      }
+      if (query[i] === ')' || query[i] === '}') {
+        i++
+        if (depth) break
+        continue // closes nothing
+      }
+      const start = i
+      const next = word()
+      if (next === 'OR' || next === 'AND' || next === 'NOT') {
+        if (next === 'OR') join = true
+        if (next === 'NOT') flip = true
+        continue
+      }
+      i = start
+      depth++
+      const v = term(op, flip ? !not : not)
+      depth--
+      terms.push(join && terms.length ? or(terms.pop(), v) : v)
+      join = flip = false
+    }
+    return terms.length ? terms.reduce(any ? or : and) : 0
+  }
+  return group('', false, false) > 0
+}
 function post_(payload, secret) {
   const id = 'gm_' + Utilities.getUuid()
   const ts = String(Math.floor(Date.now() / 1000))
@@ -285,6 +396,9 @@ export type GmailScriptVars = {
 
 export const DEFAULT_QUERY = 'in:inbox category:primary'
 export const DEFAULT_FORWARD_LABEL = 'Talos/Inbound'
+/** The longest search and forward label a script takes. The setup fields and the wizard's messages use the same limits. */
+export const MAX_QUERY = 300
+export const MAX_FORWARD_LABEL = 100
 
 export function renderGmailScript(vars: GmailScriptVars): string {
   let url: URL
@@ -297,7 +411,7 @@ export function renderGmailScript(vars: GmailScriptVars): string {
   if (!/^[A-Za-z0-9_-]{8,64}$/.test(vars.claimCode)) throw new Error('claimCode has an unexpected shape')
   const query = vars.query ?? DEFAULT_QUERY
   const label = vars.forwardLabel ?? DEFAULT_FORWARD_LABEL
-  if (query.length > 300 || label.length > 100) throw new Error('query or forward label too long')
+  if (query.length > MAX_QUERY || label.length > MAX_FORWARD_LABEL) throw new Error('query or forward label too long')
   const values: Record<string, string> = {
     HOOK_URL: vars.hookUrl,
     CLAIM_CODE: vars.claimCode,

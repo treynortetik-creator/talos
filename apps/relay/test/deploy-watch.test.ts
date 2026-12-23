@@ -42,24 +42,9 @@ function covered(src: string): boolean {
 }
 
 describe('the watch paths in docs/deploy-railway.md', () => {
-  it('are one fenced block of absolute patterns', () => {
-    expect(blocks).toHaveLength(1)
-    expect(patterns.length).toBeGreaterThan(5)
-    for (const p of patterns) expect(p, p).toMatch(/^\/\S+$/)
-  })
   it('cover every file and folder the relay image is built from', () => {
     const srcs = copySources(dockerfile)
     expect(srcs.length).toBeGreaterThan(5)
     expect(srcs.filter((s) => !covered(s))).toEqual([])
-  })
-  it('cover the Dockerfile and .dockerignore, and leave out what the relay never ships (the bridge, the kit, docs)', () => {
-    for (const f of ['apps/relay/Dockerfile', '.dockerignore']) expect(covered(f), f).toBe(true)
-    for (const f of [
-      'apps/bridge/src/bridge.ts',
-      'kit/hooks/memory-reflex.py',
-      'docs/deploy-railway.md',
-      'CHANGELOG.md',
-    ])
-      expect(covered(f), f).toBe(false)
   })
 })

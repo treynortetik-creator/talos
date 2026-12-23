@@ -130,14 +130,18 @@ export function createSocketConnection(c: SocketCtx) {
         c.pongs++
         // The answer to the probe of this socket (its own nonce: a frame the browser held while the page slept proves nothing).
         if (c.probeNonce !== null && frame.nonce === c.probeNonce) {
+          c.readsHeard(c.probeBeganAt)
           endProbe()
           discardCandidate(c) // the old link is alive: the one dialled beside its probe is not needed
         }
         // The answer to the latest keepalive ping: what the stable reset counts as proof that the link was alive (below).
         if (c.keepaliveNonce !== null && frame.nonce === c.keepaliveNonce) {
+          c.readsHeard(c.keepaliveSentAt)
           c.answeredPingAt = c.keepaliveSentAt
           c.answeredAt = now()
         }
+        // The answer to the ping behind the last catch-up ask, and no page came before it: there was nothing to send.
+        if (c.catchupNonce !== null && frame.nonce === c.catchupNonce) c.awaitCatchup(false)
         return
       }
       if (frame.type === 'ready') {

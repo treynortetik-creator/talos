@@ -57,12 +57,6 @@ function open(route: string) {
 }
 
 describe('the thread shown on /card/:id counts as the thread on screen', () => {
-  it('the iPhone shell is told which thread is being viewed on /t/:thread (the control)', async () => {
-    open('/t/general')
-    await screen.findByTestId('thread-screen')
-    expect(viewing.at(-1)).toBe('general')
-  })
-
   it('the iPhone shell is told which thread is being viewed on /card/:id', async () => {
     open(`/card/${CARD_ID}`)
     await screen.findByTestId('thread-screen')
@@ -76,17 +70,12 @@ describe('the thread shown on /card/:id counts as the thread on screen', () => {
     window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyF', key: 'f', metaKey: true, cancelable: true }))
   }
 
-  it('Ctrl+F searches the thread shown on /t/:thread (the control)', async () => {
-    open('/t/general')
-    await screen.findByTestId('thread-screen')
-    pressFind()
-    await waitFor(() => expect(screen.getByTestId('location').textContent).toBe('/search'), { timeout: 1500 })
-  })
-
   it('Ctrl+F searches the thread shown on /card/:id', async () => {
     open(`/card/${CARD_ID}`)
     await screen.findByTestId('thread-screen')
     pressFind()
-    await waitFor(() => expect(screen.getByTestId('location').textContent).toBe('/search'), { timeout: 1500 })
+    // in the conversation itself: the find bar opens and the address stays
+    expect(await screen.findByRole('searchbox', { name: 'Find in this thread' })).toBeTruthy()
+    expect(screen.getByTestId('location').textContent).not.toBe('/search')
   })
 })

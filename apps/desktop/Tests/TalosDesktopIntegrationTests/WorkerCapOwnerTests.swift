@@ -66,13 +66,4 @@ struct WorkerCapOwnerTests {
     #expect(ProcessInspect.groupAlive(pid))
   }
 
-  /// Control: a quiet worker with nothing open is still the cap's victim.
-  @Test func aQuietWorkerWithNothingOpenIsStillTheVictim() throws {
-    let r = try rig(["FAKE_RV_ECHO_BOX": "1"])
-    defer { r.teardown() }
-    try quietTrip(r)
-    try garden(r)
-    #expect(r.allEvents.contains(.parked(thread: "trip", reason: "cap")), "\(r.why("trip"))")
-    #expect(r.state("garden") == "starting" || r.up("garden"), "\(r.why("garden"))")
-  }
 }

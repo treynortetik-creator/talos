@@ -60,7 +60,7 @@ Railway side.
     thread row. When an app update and a relay update are both due the relay goes first, and the app does not start its own install while a
     relay request is in flight. `relay disconnect` for such a relay only clears the bridge's files; the app's Railway login is removed in
     the app.
-- **One volume** mounted at `/data` (SQLite database and uploaded media). One gigabyte is enough. There is brief
+- **One volume** mounted at `/data` (SQLite database and uploaded media). Make it 5 GB: the default limits allow 1.4 GB of uploads in 7 days (`docs/SETUP.md`, step 3). There is brief
   downtime on each deploy while the old container stops; the app and the bridge reconnect with backoff.
 - **Which branch a relay deploys from.** A relay service deploys on a push to its trigger branch, which is set in Railway (Service,
   Settings, Source), not in this repository. A beta relay's trigger branch is `green`: main's newest commit that CI passed on all five
@@ -98,7 +98,7 @@ Railway side.
   `talos-app init` on the Mac, set `BRIDGE_PUBKEY`, redeploy, run `talos-app enroll`, add the phone.
 - **Update order.** Deploy the relay before updating the Mac. A new Mac behind an old relay refuses the old app's unsigned `media.fetch`, and the old relay turns each refusal into a row in the default thread.
 - **Rollback.** Redeploy the previous build in Railway. The database only gains columns, so older code mostly still runs. One exception: inbox and webhook events are stored sealed from the release that encrypts them (`hooks_events.event_enc`). Rolling back to the release just before that one is safe, because it already reads sealed rows. Rolling back to a build older than that cannot read them: the inbox fails to load and webhook delivery stops until you redeploy a newer build.
-- **Cost.** Roughly $1.50 to $2.50 a month of usage for the relay (memory, a little CPU, one gigabyte of volume). The Hobby
+- **Cost.** Roughly $1.50 to $3.25 a month of usage for the relay (memory, a little CPU, up to 5 GB of volume). The Hobby
   plan's included credit is shared with your other projects, so check the usage page.
 - **Building the image yourself.** From the repository root: `docker build -f apps/relay/Dockerfile -t talos-relay .`. The
   container runs as a non-root user, listens on `PORT` (default 8080) and expects the volume at `/data`.

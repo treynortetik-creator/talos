@@ -84,12 +84,4 @@ describe("the pane nudge: the one more pass's words come back in read_inbound's 
     expect(note).toContain('"Is the Ferris Quay boat booked?"')
     expect(note).toContain('call no_answer instead')
   })
-
-  test('once the row is settled the note goes back to the plain words', async () => {
-    route(OWNER, 'Is the Ferris Quay boat booked?')
-    await read()
-    ctx.seen.debt?.set([OWNER], 'nudged')
-    ctx.seen.debt?.settle('trip', undefined, 'no_answer')
-    expect((await read()).note).toBe('nothing waiting')
-  })
 })

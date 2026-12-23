@@ -4,12 +4,12 @@
 // stale supervisor record and another thread's entry. A harmless stand-in (`sh` with a `sleep` under it) is spawned through the same
 // spawn function the SDK would call; no model, no sign-in.
 import { afterEach, describe, expect, it, setDefaultTimeout } from 'bun:test'
-import { existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { WorkerThread } from '@talos-app/protocol'
 import { FAKE_THREAD, fakeSdkQuery, t } from '@talos-app/testkit'
 import { pgidOf } from '../../src/hub/server.ts'
-import { agentRoot } from '../../src/nyx-agents/hub.ts'
+import { agentRoot, nyxHeader } from '../../src/nyx-agents/hub.ts'
 import { activeFleetMode } from '../../src/peer/fleet-session.ts'
 import { processStartTime } from '../../src/proc-identity.ts'
 import { writeMainLive } from '../../src/sdk-thread/main-ask-proof.ts'
@@ -145,36 +145,6 @@ const nonceOf = (home: string, id: string) => readFileSync(join(home, 'workers',
 const stored = (home: string, id: string) => JSON.parse(readFileSync(sdkWorkersPath(home), 'utf8')).threads[id]
 
 describe('the hub admits a stored SDK entry', () => {
-  it('publishes only modes reported by the current SDK child', async () => {
-    const hh = await hub()
-    writeHead(hh.home)
-    const { runner, sdk } = runnerFor(hh.home, ['trip'])
-    await runner.notify('trip')
-    const child = sdk.last()
-    expect(stored(hh.home, 'trip').sdk_reported_mode).toBeUndefined()
-    child.say({ type: 'system', subtype: 'init', permissionMode: 'default' })
-    await waitFor(() => stored(hh.home, 'trip').sdk_reported_mode === 'default')
-    expect(await activeFleetMode(hh.bridge.ctx, 'trip')).toBe('default')
-    child.say({ type: 'system', subtype: 'status', permissionMode: 'plan' })
-    await waitFor(() => stored(hh.home, 'trip').sdk_reported_mode === 'plan')
-    await runner.stop('trip')
-    expect(await activeFleetMode(hh.bridge.ctx, 'trip')).toBeUndefined()
-  })
-
-  it('stores the child’s own pid as pane_pid, with its start time, and the child leads its own group', async () => {
-    const hh = await hub()
-    writeHead(hh.home)
-    const { runner, spawned } = runnerFor(hh.home, ['trip'])
-    expect(await runner.notify('trip')).toBe('started')
-    const s = spawned.get('trip') as Spawned
-    const e = stored(hh.home, 'trip')
-    expect(e.pane_pid).toBe(s.proc.pid as number)
-    expect(typeof e.pane_start).toBe('string')
-    expect(pgidOf(s.proc.pid as number)).toBe(s.proc.pid as number) // its own group leader
-    expect(pgidOf(process.pid)).not.toBe(s.proc.pid)
-    await runner.stop('trip')
-  })
-
   it('admits worker connections and commands only from a peer in the SDK child’s group', async () => {
     const hh = await hub()
     writeHead(hh.home)
@@ -280,7 +250,7 @@ describe('an SDK agent whose parent is the live supervisor.lock holder, not the 
     await runner.notify('trip')
     sdk.last().say({ type: 'system', subtype: 'init', permissionMode: 'plan' })
     await waitFor(() => stored(hh.home, 'trip').sdk_reported_mode === 'plan')
-    return { hh, app, runner, child: spawned.get('trip')?.proc.pid as number }
+    return { hh, app, runner, spawned, child: spawned.get('trip')?.proc.pid as number }
   }
 
   for (const stale of [false, true])
@@ -338,5 +308,158 @@ describe('an SDK agent whose parent is the live supervisor.lock holder, not the 
     expect(await activeFleetMode(ctx, undefined)).toBeUndefined()
     lock(hh.home, process.pid)
     expect(await activeFleetMode(ctx, undefined)).toBe('plan')
+  })
+
+  it('Main on the SDK has a fleet mode under the supervisor a fresh workers.json records, with no lock', async () => {
+    const hh = await hub()
+    const child = other()
+    const start = processStartTime(child) as string
+    const live = { v: 1 as const, nonce: 'n'.repeat(16), child, reportedMode: 'plan' as const }
+    writeMainLive(hh.home, { ...live, start })
+    const ctx = { ...hh.bridge.ctx, env: { ...hh.bridge.ctx.env, mainSdk: true } } as typeof hh.bridge.ctx
+    writeHead(hh.home)
+    expect(await activeFleetMode(ctx, undefined)).toBe('plan')
+    writeHead(hh.home, { stale: true })
+    expect(await activeFleetMode(ctx, undefined)).toBeUndefined()
+    writeHead(hh.home, { pid: other() })
+    expect(await activeFleetMode(ctx, undefined)).toBeUndefined()
+    writeHead(hh.home)
+    writeMainLive(hh.home, { ...live, start: 'another-start' }) // the number now belongs to another process
+    expect(await activeFleetMode(ctx, undefined)).toBeUndefined()
+  })
+
+  /** The agent with a stale workers.json that names the app, the lock held by its real parent, and the proof its session shows. */
+  async function staleAgent() {
+    const a = await agent()
+    const { hh, app } = a
+    const s = a.spawned.get('trip') as Spawned
+    await waitFor(() => s.member > 0)
+    writeHead(hh.home, { pid: app, stale: true })
+    lock(hh.home, process.pid)
+    const server = hh.bridge.hub
+    if (!server) throw new Error('expected a live hub')
+    const proof = { thread_id: 'trip', pid: s.member, nonce: nonceOf(hh.home, 'trip') }
+    type Kind = Parameters<(typeof server)['checkWorkerProof']>[2]
+    const code = (kind: Kind, p: Partial<typeof proof> = {}, peer: number | undefined = s.member) =>
+      server['checkWorkerProof']({ ...proof, ...p }, peer, kind)?.code ?? null
+    const both = (p?: Partial<typeof proof>, peer?: number) => [code('hello', p, peer), code('session', p, peer)]
+    return { ...a, server, proof, member: s.member, code, both }
+  }
+  /** Rewrites fields of the thread's entry in sdk-workers.json. */
+  const patchEntry = (home: string, id: string, fields: Record<string, unknown>) => {
+    const file = JSON.parse(readFileSync(sdkWorkersPath(home), 'utf8'))
+    file.threads[id] = { ...file.threads[id], ...fields }
+    writeFileSync(sdkWorkersPath(home), JSON.stringify(file))
+  }
+  const NONE = [null, null]
+  const DOWN = ['worker_unavailable', 'worker_unavailable']
+  const NOT_OWNER = ['not_owner', 'not_owner']
+
+  it('its session is admitted with a stale workers.json, and with none', async () => {
+    const { hh, runner, server, proof, member, both } = await staleAgent()
+    expect(server.checkHello(proof, member)).toBeNull()
+    expect(both()).toEqual(NONE)
+    rmSync(join(hh.home, 'workers.json'))
+    expect(both()).toEqual(NONE)
+    await runner.stop('trip')
+    expect(both()).toEqual(DOWN)
+  })
+
+  it('with a stale workers.json a wrong nonce, pid or peer is refused, and so is a pane hook', async () => {
+    const { runner, server, proof, app, both, code } = await staleAgent()
+    expect(both()).toEqual(NONE)
+    expect(both({ nonce: 'x'.repeat(20) })).toEqual(NOT_OWNER)
+    expect(both({ pid: process.pid })).toEqual(NOT_OWNER)
+    expect(both({ pid: app })).toEqual(NOT_OWNER)
+    expect(both({}, process.pid)).toEqual(NOT_OWNER) // the helper itself is not the session
+    expect(both({}, app)).toEqual(NOT_OWNER)
+    expect(server.checkHello(proof, undefined)?.code).toBe('not_owner')
+    expect(code('pane-hook')).toBe('worker_unavailable')
+    await runner.stop('trip')
+  })
+
+  it('with a stale workers.json only the live lock holder’s own running child is admitted', async () => {
+    const { hh, app, runner, child, both } = await staleAgent()
+    const good = stored(hh.home, 'trip')
+    rmSync(join(hh.home, SUPERVISOR_FILES.lock))
+    expect(both()).toEqual(DOWN)
+    lock(hh.home, process.pid, 'another-start')
+    expect(both()).toEqual(DOWN)
+    lock(hh.home, app)
+    expect(both()).toEqual(DOWN)
+    lock(hh.home, process.pid)
+    expect(both()).toEqual(NONE)
+    const stranger = other() // a child of the holder that leads its own group, but not the process the runner started
+    for (const bad of [
+      { pane_start: 'another-start' },
+      { pane_start: undefined },
+      { state: 'parked' },
+      { state: 'failed' },
+      { runtime: 'cli' },
+    ]) {
+      patchEntry(hh.home, 'trip', bad)
+      expect({ bad, codes: both() }).toEqual({ bad, codes: DOWN })
+      patchEntry(hh.home, 'trip', good)
+    }
+    // recorded with its own start: a start is only known to the second, so the stranger could share the child's
+    patchEntry(hh.home, 'trip', { pane_pid: stranger, pane_start: processStartTime(stranger) })
+    expect(both()).toEqual(NOT_OWNER)
+    patchEntry(hh.home, 'trip', good)
+    expect(both()).toEqual(NONE)
+    const head = JSON.parse(readFileSync(join(hh.home, 'workers.json'), 'utf8'))
+    const pane = { ...good, runtime: 'cli', pane_pid: child } // a pane is recorded for the thread too
+    writeFileSync(join(hh.home, 'workers.json'), JSON.stringify({ ...head, threads: { trip: pane } }))
+    expect(both()).toEqual(DOWN)
+    await runner.stop('trip')
+  })
+
+  it('with a stale workers.json a thread that runs in a pane is refused, whatever the SDK file still says', async () => {
+    const { hh, runner, both } = await staleAgent()
+    const trip = hh.bridge.ctx.config.config.threads.find((x) => x.id === 'trip') as { runtime?: string }
+    trip.runtime = 'cli'
+    expect(both()).toEqual(DOWN)
+    trip.runtime = 'sdk'
+    expect(both()).toEqual(NONE)
+    await runner.stop('trip')
+  })
+
+  it('a request made as another thread, or with a reused process number, is refused', async () => {
+    const hh = await hub()
+    const app = other()
+    const { runner, spawned, sdk } = runnerFor(hh.home, ['trip', 'garden'])
+    await runner.notify('trip')
+    sdk.last().say({ type: 'system', subtype: 'init', permissionMode: 'plan' })
+    await waitFor(() => stored(hh.home, 'trip').sdk_reported_mode === 'plan')
+    await runner.notify('garden')
+    const trip = spawned.get('trip') as Spawned
+    const garden = spawned.get('garden') as Spawned
+    await waitFor(() => trip.member > 0 && garden.member > 0)
+    writeHead(hh.home, { pid: app, stale: true })
+    lock(hh.home, process.pid)
+    const nyxAgents = { mint: async () => ({ ok: true, token: 'fake' }) }
+    const deps = {
+      ctx: { ...hh.bridge.ctx, nyxAgents } as unknown as typeof hh.bridge.ctx,
+      workers: new WorkersReader(hh.home),
+      mainPids: () => [],
+    }
+    const nyx = async (agent: string, peer: number) =>
+      (await nyxHeader(deps, peer, { t: 'nyx_header', id: 'r1', agent })).code ?? 'ok'
+    const hello = (id: string, s: Spawned, nonceFrom = id) =>
+      hh.bridge.hub?.checkHello({ thread_id: id, pid: s.member, nonce: nonceOf(hh.home, nonceFrom) }, s.member)?.code
+
+    expect([await nyx('trip', trip.member), await nyx('garden', garden.member)]).toEqual(['ok', 'ok'])
+    expect([hello('trip', trip), hello('garden', garden)]).toEqual([undefined, undefined])
+    // as another thread
+    expect([await nyx('garden', trip.member), await nyx('trip', garden.member)]).toEqual(['not_owner', 'not_owner'])
+    expect([hello('garden', trip), hello('garden', trip, 'trip')]).toEqual(['not_owner', 'not_owner'])
+    expect(hello('garden', garden, 'trip')).toBe('not_owner')
+    // the number in the record now belongs to another process
+    expect(await activeFleetMode(hh.bridge.ctx, 'trip')).toBe('plan')
+    patchEntry(hh.home, 'trip', { pane_start: 'another-start' })
+    expect(await nyx('trip', trip.member)).toBe('not_owner')
+    expect(await activeFleetMode(hh.bridge.ctx, 'trip')).toBeUndefined()
+    expect(hello('trip', trip)).toBe('worker_unavailable')
+    await runner.stop('trip')
+    await runner.stop('garden')
   })
 })

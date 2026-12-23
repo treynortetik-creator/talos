@@ -26,6 +26,7 @@ const SAMPLES: Record<string, Record<string, unknown>> = {
   terminal_resume: { type: 'terminal_resume', thread_id: 'general' },
   terminal_leave: { type: 'terminal_leave' },
   modal_view: { type: 'modal_view', rect: { x: 380, y: 120, width: 520, height: 420 } },
+  controls_view: { type: 'controls_view', rects: [{ x: 900, y: 600, width: 60, height: 24 }] },
   pick_folder: { type: 'pick_folder', req: 'r12', start: '/Users/alex/Projects' },
   shell_pane: { type: 'shell_pane', thread_id: 'general', rect: { x: 760, y: 420, width: 520, height: 360 } },
   shell_pane_close: { type: 'shell_pane_close', thread_id: 'general' },

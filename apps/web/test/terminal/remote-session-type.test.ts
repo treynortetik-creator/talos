@@ -4,7 +4,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { INPUT_ACK_MS } from '../../src/features/terminal/remote/input.ts'
 import { TermSession, type TermView } from '../../src/features/terminal/remote/session.ts'
-import { endedWords, maybeWords, notSentWords, TERM_WORDS } from '../../src/features/terminal/remote/words.ts'
+import { maybeWords, notSentWords, TERM_WORDS } from '../../src/features/terminal/remote/words.ts'
 import { createFakeClient, type FakeClient } from '../../src/lib/fakeClient.ts'
 
 const enc = new TextEncoder()
@@ -220,13 +220,5 @@ describe('nothing typed is kept', () => {
     session.connectionLost()
     expect(JSON.stringify([views, states])).not.toContain('canary')
     expect(JSON.stringify([views, states])).not.toContain(btoa('canary'))
-  })
-})
-
-describe('why a typing view can close', () => {
-  it('input_failed says a tmux menu may be the cause and what to do', () => {
-    const w = endedWords('input_failed') as string
-    expect(w).toContain('tmux menu')
-    expect(w).toContain('close that on the Mac')
   })
 })

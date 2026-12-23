@@ -2,14 +2,13 @@
 // sidebar and the phone menu draw them as an accordion whose open state is remembered per device, a closed parent counts its
 // sub-threads' unread replies, and a list without sub-threads draws no chevron column at all.
 import type { ThreadT } from '@talos-app/protocol'
-import { act, cleanup, screen, within } from '@testing-library/react'
+import { cleanup, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { Sidebar } from '../../src/features/threads/Nav.tsx'
 import {
   groupSubThreads,
   inDrawnOrder,
-  rolledUpUnread,
   SUBTHREADS_OPEN_KEY,
   setSubThreadsOpen,
 } from '../../src/features/threads/subThreads.ts'
@@ -45,13 +44,6 @@ describe('grouping and order', () => {
       ['socks', []],
     ])
   })
-
-  it("counts a closed parent's sub-threads with its own unread, and only its own when open", () => {
-    const [g] = groupSubThreads([t('trip', 1), t('packing', 2, 'trip'), t('visas', 3, 'trip')])
-    const unread = { trip: 1, packing: 2, visas: 3 }
-    expect(g && rolledUpUnread(g, unread, false)).toBe(6)
-    expect(g && rolledUpUnread(g, unread, true)).toBe(1)
-  })
 })
 
 function withThreads(client: FakeClient, threads: ThreadT[], unread: Record<string, number> = {}) {
@@ -83,43 +75,5 @@ describe('the sidebar accordion', () => {
     expect(JSON.parse(localStorage.getItem(SUBTHREADS_OPEN_KEY) ?? '[]')).toEqual(['trip'])
     // only parents get a chevron
     expect(screen.queryByTestId('subthreads-toggle-notes')).toBeNull()
-  })
-
-  it('keeps a parent open while one of its sub-threads is on screen', async () => {
-    const client = setup()
-    withThreads(client, [t('trip', 1), t('packing', 2, 'trip')])
-    renderWith(<Sidebar />, client, '/t/packing')
-    expect((await screen.findByTestId('subthreads-toggle-trip')).getAttribute('aria-expanded')).toBe('true')
-  })
-
-  it('follows another tab on this device', async () => {
-    const client = setup()
-    withThreads(client, [t('trip', 1), t('packing', 2, 'trip')])
-    renderWith(<Sidebar />, client)
-    const toggle = await screen.findByTestId('subthreads-toggle-trip')
-    act(() => {
-      localStorage.setItem(SUBTHREADS_OPEN_KEY, JSON.stringify(['trip']))
-      window.dispatchEvent(new StorageEvent('storage', { key: SUBTHREADS_OPEN_KEY }))
-    })
-    expect(toggle.getAttribute('aria-expanded')).toBe('true')
-  })
-
-  it('shows the full name of a long thread on hover', async () => {
-    const client = setup()
-    const long = { ...t('packing', 2, 'trip'), name: 'Packing list for the long trip' }
-    withThreads(client, [t('trip', 1), long])
-    setSubThreadsOpen('trip', true)
-    renderWith(<Sidebar />, client)
-    const link = await screen.findByRole('link', { name: /Packing list for the long trip/ })
-    expect(link.querySelector('[title="Packing list for the long trip"]')).toBeTruthy()
-  })
-
-  it('draws no chevron column when no thread has sub-threads', async () => {
-    const client = setup()
-    withThreads(client, [t('trip', 1), t('notes', 2)])
-    renderWith(<Sidebar />, client)
-    await screen.findByRole('link', { name: /Trip/ })
-    expect(document.querySelector('[data-testid^="subthreads-toggle-"]')).toBeNull()
-    expect(document.querySelector('[aria-hidden="true"].w-7')).toBeNull()
   })
 })

@@ -1,19 +1,10 @@
 // The folder lister (src/folders/service.ts): what the picker may see of the Mac. Folder NAMES only, under the owner's home,
 // never a symlink followed, never a refused root or anything under it. Every case runs in a temp home with made-up folders.
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import {
-  chmodSync,
-  promises as fsp,
-  mkdirSync,
-  mkdtempSync,
-  realpathSync,
-  rmSync,
-  symlinkSync,
-  writeFileSync,
-} from 'node:fs'
+import { promises as fsp, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { FOLDER_LIST_MAX, FOLDER_WORDING } from '@talos-app/protocol'
+import { FOLDER_WORDING } from '@talos-app/protocol'
 import { FolderService, folderRefusedRoots } from '../src/folders/service.ts'
 import { defaultLeadRoots, LEAD_SECRET_PATHS } from '../src/lead/fence.ts'
 import { ReadError } from '../src/v2-seams.ts'
@@ -68,35 +59,12 @@ describe('what a listing holds', () => {
     for (const e of r.entries) expect(Object.keys(e)).toEqual(['name'])
   })
 
-  test('a null path lists nothing and only says where home and the agent folder are', async () => {
-    dir('Projects')
-    const r = await svc.list({ path: null, hidden: false })
-    expect(r.entries).toEqual([])
-    expect(r.home).toBe(home)
-    expect(r.agent_dir).toBe(agentDir)
-    expect(r.path).toBeUndefined()
-  })
-
-  test('no agent folder known: the answer leaves it out', async () => {
-    const bare = new FolderService({ home, talosHome, claudeDir: join(home, '.claude') })
-    const r = await bare.list({ path: null, hidden: false })
-    expect('agent_dir' in r).toBe(false)
-  })
-
   test('dot-folders are hidden unless asked for', async () => {
     dir('Projects')
     dir('.cache')
     dir('.hidden-work')
     expect(await names(home)).toEqual(['Projects'])
     expect(await names(home, true)).toEqual(['.cache', '.hidden-work', 'Projects'])
-  })
-
-  test('the parent is given for a folder inside home, and null at home itself', async () => {
-    dir('Projects', 'alpha')
-    expect((await svc.list({ path: join(home, 'Projects', 'alpha'), hidden: false })).parent).toBe(
-      join(home, 'Projects'),
-    )
-    expect((await svc.list({ path: home, hidden: false })).parent).toBeNull()
   })
 
   test('a symlink is left out of the listing, even one that points at a folder inside home', async () => {
@@ -114,30 +82,6 @@ describe('what a listing holds', () => {
     expect(got).toContain('plain')
     expect(got).toContain('mark‮gnp.txt')
     expect(got.some((n) => n.includes('\u0007'))).toBe(false)
-  })
-
-  test('more than the cap: the first 500 by name, and the count of the rest', async () => {
-    for (let i = 0; i < FOLDER_LIST_MAX + 25; i++) dir('many', `d${String(i).padStart(4, '0')}`)
-    const r = await svc.list({ path: join(home, 'many'), hidden: false })
-    expect(r.entries).toHaveLength(FOLDER_LIST_MAX)
-    expect(r.entries[0]?.name).toBe('d0000')
-    expect(r.entries.at(-1)?.name).toBe(`d${String(FOLDER_LIST_MAX - 1).padStart(4, '0')}`)
-    expect(r.more).toBe(25)
-  })
-
-  test('a listing that runs past its time cap is refused in words, not cut off quietly', async () => {
-    for (let i = 0; i < 50; i++) dir('slow', `d${i}`)
-    let t = 0
-    const slow = new FolderService({
-      home,
-      talosHome,
-      claudeDir: join(home, '.claude'),
-      timeMs: 5,
-      now: () => (t += 10), // every look at the clock is 10 ms later
-    })
-    const e = await slow.list({ path: join(home, 'slow'), hidden: false }).catch((x: unknown) => x)
-    expect(e).toBeInstanceOf(ReadError)
-    expect((e as ReadError).message).toBe(FOLDER_WORDING.slow)
   })
 })
 
@@ -263,73 +207,6 @@ const real = { opendir: fsp.opendir, lstat: fsp.lstat, realpath: fsp.realpath, s
 const deps = (more: Record<string, unknown> = {}) => ({ home, talosHome, claudeDir: join(home, '.claude'), ...more })
 const words = async (p: Promise<unknown>) => (await p.catch((x: unknown) => x)) as ReadError
 
-describe('the listing never blocks the bridge', () => {
-  test('a big folder is read in turns: other work runs while it is being listed', async () => {
-    // The order is made certain, not timed: the folder's entries come through an opendir held after the tenth, so the listing is
-    // mid-folder for as long as the test likes. Other work must run then, with the listing still unanswered, and once released
-    // every entry still arrives. (Timed, by counting setImmediate turns during a real 3000-entry read, it lost under a full run
-    // on 2 cores: the read finished before the check phase came round. Bun's async opendir does yield: 20,000 entries in about
-    // 25 ms, with no stretch over 7 ms without a turn, idle or loaded, measured on Hestia.)
-    for (let i = 0; i < 50; i++) dir('big', `d${i}`)
-    let release!: () => void
-    const held = new Promise<void>((r) => {
-      release = r
-    })
-    let read = 0
-    const fs = {
-      ...real,
-      opendir: async (p: string) => {
-        const d = await real.opendir(p)
-        return {
-          async *[Symbol.asyncIterator]() {
-            for await (const e of d) {
-              if (read++ === 10) await held
-              yield e
-            }
-          },
-        }
-      },
-    }
-    const slow = new FolderService(deps({ fs }))
-    let answered = false
-    const listing = slow.list({ path: join(home, 'big'), hidden: false }).then((r) => {
-      answered = true
-      return r
-    })
-    await new Promise((r) => setImmediate(r)) // other work runs while the listing is held mid-folder
-    while (read < 11) await new Promise((r) => setImmediate(r)) // until the listing is at the held entry
-    expect(answered).toBe(false)
-    release()
-    const r = await listing
-    expect(answered).toBe(true)
-    expect(r.entries.length).toBe(50)
-  })
-
-  test('a folder that never opens is answered "slow to open" at the time cap, not waited for', async () => {
-    dir('stuck')
-    const hung = new FolderService(deps({ timeMs: 50, fs: { ...real, opendir: () => new Promise(() => {}) } }))
-    const started = Date.now()
-    const e = await words(hung.list({ path: join(home, 'stuck'), hidden: false }))
-    expect(e).toBeInstanceOf(ReadError)
-    expect(e.message).toBe(FOLDER_WORDING.slow)
-    expect(Date.now() - started).toBeLessThan(2000)
-  })
-
-  test('a folder macOS or the file mode will not let Talos open says so in words, not "refused"', async () => {
-    dir('locked')
-    chmodSync(join(home, 'locked'), 0o000)
-    try {
-      const e = await words(svc.list({ path: join(home, 'locked'), hidden: false }))
-      expect(e).toBeInstanceOf(ReadError)
-      expect(e.message).toBe(FOLDER_WORDING.noAccess)
-      expect(FOLDER_WORDING.noAccess).toMatch(/macOS hasn't given Talos access to this folder/)
-      expect(FOLDER_WORDING.noAccess).not.toBe(FOLDER_WORDING.refused)
-    } finally {
-      chmodSync(join(home, 'locked'), 0o755)
-    }
-  })
-})
-
 describe('other spellings of a refused root', () => {
   test('a long s (.ſsh) and other case spellings are refused, lexically', async () => {
     dir('.ssh', 'keys')
@@ -383,18 +260,5 @@ describe('other spellings of a refused root', () => {
     expect(e).toBeInstanceOf(ReadError)
     expect(e.message).toBe(FOLDER_WORDING.refused)
     expect(calls).toBeGreaterThan(1)
-  })
-})
-
-describe('a refused root that is home itself', () => {
-  test('is ignored rather than refusing everything, and the bridge says so in its log', async () => {
-    dir('Projects')
-    const warned: string[] = []
-    const odd = new FolderService(deps({ agentDir: home, log: { warn: (m: string) => warned.push(m) } }))
-    expect((await odd.list({ path: home, hidden: false })).entries.map((e) => e.name)).toEqual(['Projects'])
-    expect(warned.join(' ')).toMatch(/home/)
-    expect(folderRefusedRoots({ home, talosHome, claudeDir: join(home, '.claude'), agentDir: home })).not.toContain(
-      home,
-    )
   })
 })

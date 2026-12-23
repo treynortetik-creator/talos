@@ -7,8 +7,10 @@ import {
   checkSdkMainTurnControl,
   type ErrorCodeT,
   type Frame,
+  isMovedTurnId,
   ModControlResult,
   type ModControlResultT,
+  movedTurnId,
   SessionControlFrame,
   verifyOwnerFrame,
 } from '@talos-app/protocol'
@@ -30,7 +32,7 @@ export const STOPPED_WITH_TASKS = 'Background tasks still running · tap Stop ag
 const plural = (n: number) => `${n} background task${n === 1 ? '' : 's'}`
 /** An idle Stop's answers (not a turn that was stopped, so no stop notice goes with them). */
 export const isTaskStopAnswer = (text: string) =>
-  /^(Stopped \d+ background task|Couldn.t stop \d+|No background tasks)/.test(text)
+  /^(Stopped \d+ background task|Couldn.t stop \d+|No background tasks|That command already ended)/.test(text)
 const mismatch = () => fail('turn_mismatch', 'Main’s turn changed. Try again from its current session.')
 function check(
   f: Control,
@@ -49,7 +51,15 @@ export function dispatchMainControl(ctx: BridgeContext, f: Control, raw: Record<
   const now = ctx.clock.now()
   const state = sdkMainState(home, now)
   if (!state?.epoch) return fail('worker_unavailable', 'Main is unavailable.')
-  const refused = check(f, now, !!state.state.busy, state.epoch, state.state.session_id, state.tasks)
+  // a turn Stop names the turn; while only a command we moved runs, the state's turn id is `moved:<epoch>` (protocol session-sdk-main.ts)
+  const refused = check(
+    f,
+    now,
+    !!state.state.busy,
+    state.state.turn_id ?? state.epoch,
+    state.state.session_id,
+    state.tasks,
+  )
   if (refused) return refused
   const path = file(home)
   const stage = `${path}.${f.control_id}`
@@ -76,7 +86,7 @@ export function mainControlResult(value: string | undefined) {
 export async function takeMainControl(
   home: string,
   now: () => number,
-  current: () => { epoch: string; busy: boolean; session?: string; tasks?: boolean } | undefined,
+  current: () => { epoch: string; busy: boolean; session?: string; tasks?: boolean; moved?: number } | undefined,
   interrupt: () => Promise<unknown>,
   compact: (text: string) => boolean,
   /** Stops one background task by id: false when the host holds no live task by that id; throws when it cannot. */
@@ -86,6 +96,8 @@ export async function takeMainControl(
   backgroundState: () => { live: boolean; unlisted: boolean } = () => ({ live: false, unlisted: false }),
   /** An idle Stop: stops every live task the host holds, however many the sheet lists. Counts what was and was not stopped. */
   stopAll: () => Promise<{ stopped: number; failed: number }> = async () => ({ stopped: 0, failed: 0 }),
+  /** A Stop for `moved:<epoch>`: stops the commands the host moved to the background and nothing else. */
+  stopMoved: () => Promise<{ stopped: number; failed: number }> = async () => ({ stopped: 0, failed: 0 }),
 ) {
   const path = file(home)
   const data = readSmallFile(path, 16 * 1024)
@@ -107,11 +119,30 @@ export async function takeMainControl(
     if (!update.run('running', id, `main:${epoch}`).changes) return
     // Recheck after signature verification. A result, restart or model change can arrive while it waits.
     const live = current()
+    // Idle Main, and the Stop names the moved-command turn of THIS epoch: it stops those commands, or says they already ended. Another
+    // epoch (a turn began or the child restarted since) is the mismatch below; a real turn is stopped by its own id as ever.
+    const moving = f.action === 'stop' && isMovedTurnId(f.turn_id) && live?.epoch === epoch && !live.busy
     let result =
-      live?.epoch === epoch ? check(f, now(), live.busy, epoch, live.session, live.tasks === true) : mismatch()
+      live?.epoch === epoch
+        ? check(f, now(), live.busy || moving, moving ? movedTurnId(epoch) : epoch, live.session, live.tasks === true)
+        : mismatch()
     if (!result) {
       try {
-        if (f.action === 'stop' && live?.busy) {
+        if (moving) {
+          const n = live?.moved ?? 0
+          const { stopped, failed } = n > 0 ? await bounded(realClock, stopMoved(), limitMs) : { stopped: 0, failed: 0 }
+          result =
+            failed > 0
+              ? fail(
+                  'worker_unavailable',
+                  `${stopped > 0 ? `Stopped ${plural(stopped)}. ` : ''}Couldn't stop ${failed}.`,
+                )
+              : {
+                  ok: true,
+                  text:
+                    stopped > 0 ? `Stopped ${plural(stopped)}.` : 'That command already ended. Nothing was stopped.',
+                }
+        } else if (f.action === 'stop' && live?.busy) {
           await bounded(realClock, interrupt(), 15_000)
           result = { ok: true, text: backgroundState().live ? STOPPED_WITH_TASKS : 'Stopped.' }
         } else if (f.action === 'stop') {

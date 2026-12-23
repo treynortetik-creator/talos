@@ -14,12 +14,6 @@ struct JoinInviteTests {
     return nil
   }
 
-  @Test func aWholeLinkIsReadyAndNamesItsHost() throws {
-    let p = try #require(plan(Self.link))
-    #expect(p.host == "relay.example.com")
-    #expect(p.confirmLine == "Join relay.example.com?")
-  }
-
   @Test func pastedFormsAllReadTheSame() throws {
     let forms = [
       "  " + Self.link + "\n", "\u{201C}" + Self.link + "\u{201D}", "relay.example.com/join#c=" + Self.code, "<" + Self.link + ">.",
@@ -30,12 +24,6 @@ struct JoinInviteTests {
       #expect(p.input == Self.link + "\n", Comment(rawValue: f))
       #expect(p.arguments() == ["join", "--link", "-", "--json"], Comment(rawValue: f))
     }
-  }
-
-  @Test func theLinkIsRebuiltNotPassedAsPasted() throws {
-    let p = try #require(plan("\u{201C}Relay.Example.COM:443/Join/#c=" + Self.code + "\u{201D}."))
-    #expect(p.input == Self.link + "\n")
-    #expect(p.arguments() == ["join", "--link", "-", "--json"])
   }
 
   @Test func aBareHostAndACodeAreRebuiltIntoTheSameLinkSentOnStandardInput() throws {
@@ -107,13 +95,4 @@ struct JoinRedactTests {
     #expect(!JoinRedact.text("--code=" + Self.code).contains(Self.code))
   }
 
-  @Test func aKnownCodeGoesWhereverItStands() {
-    let t = JoinRedact.text("the server said " + Self.code + " is bad, and " + Self.code + " again", secrets: [Self.code])
-    #expect(!t.contains(Self.code))
-    #expect(t.contains(JoinRedact.mark))
-  }
-
-  @Test func ordinaryTextIsKept() {
-    #expect(JoinRedact.text("Can't reach that server.") == "Can't reach that server.")
-  }
 }

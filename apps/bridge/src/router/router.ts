@@ -24,8 +24,8 @@ import { BridgeStopping, isStopping } from '../stopping.ts'
 import { noteHandOver, pointBefore, waitForRestore, workerFolder } from '../undo/route-point.ts'
 import { dropWake, keepWake, recheckWake } from '../wake-me/drop.ts'
 import { WakeMeStore } from '../wake-me/store.ts'
-import { deadlineWhy, offerReason, syncWaitLines } from '../worker/busy-line.ts'
-import { WorkersReader, writeControl } from '../worker/files.ts'
+import { deadlineWhy } from '../worker/busy-line.ts'
+import { WorkersReader } from '../worker/files.ts'
 import {
   cleanHandoffText,
   firstWords,
@@ -43,16 +43,19 @@ import { noteMainHandled } from './deaf.ts'
 import { logLateFallback, logThreadFallback } from './fallback-log.ts'
 import { type Asked, fleetFallbackLine, postFallbackNotice } from './fallback-notice.ts'
 import { type GovernorReading, governorNow } from './governor.ts'
+import { HandoverRetry } from './handover-retry.ts'
 import { type LinkedReturnDeps, leadGoneWhy, returnLinked } from './linked-return.ts'
 import { tellOldSupervisor } from './old-supervisor-notice.ts'
+import { syncWaiting } from './owner-waiting.ts'
+import { ParkAll } from './park-all.ts'
 import { wireQuiet } from './quiet-wiring.ts'
 import { type Decision, fallbackFor, HubLiveNotes, heldDeadline, reachThread, tryHold } from './reach.ts'
 import { failureReason, REASON_TEXT, wakeDropReason } from './reasons.ts'
 import { debtReportFor } from './reply-debt-report.ts'
 import { GoneWatch } from './rewake.ts'
-import { switchStep } from './switch-hold.ts'
-import { codeReason, errorCodeOf, type OfferReason } from './thread-offer-words.ts'
-import { parkable, ThreadOffers, WORKER_KINDS } from './thread-offers.ts'
+import { keepSwitchStep, switchStep } from './switch-hold.ts'
+import { errorCodeOf, type OfferReason } from './thread-offer-words.ts'
+import { failedWhy, parkable, ThreadOffers, WORKER_KINDS } from './thread-offers.ts'
 import { UnansweredReport } from './unanswered-report.ts'
 import { UpdateResendCards } from './update-resend.ts'
 import { writeThreadWake } from './wake-file.ts'
@@ -60,17 +63,7 @@ import { safeClaudeDir, WorkerContextFeed } from './worker-context.ts'
 import { workersStatus } from './workers-status.ts'
 
 export type Emit = (n: Notification) => Promise<void>
-
 export type { Decision }
-
-/**
- * How long a live thread may stay live after the governor's park wake before the bridge writes another. Well past the reader's
- * take (each second) and its next workers.json (every 5 s); well inside WAKE_MAX_AGE_MS, so a retry is never itself stale.
- */
-export const GOVERNOR_PARK_RETRY_MS = 30_000
-
-/** Starts in a row a hand-over to main may fail for a reason of its own before it is given up. */
-const REDELIVER_ATTEMPTS = 3
 
 export class ThreadRouter {
   /** Threads already told their supervisor is older than their settings, this run (old-supervisor-notice.ts). */
@@ -80,7 +73,7 @@ export class ThreadRouter {
   readonly workers: WorkersReader
   /** Messages the thread's session did not take, parked for the owner (thread-offers.ts). */
   readonly offers: ThreadOffers
-  /** Messages whose deadline waited for a switch hold (router/switch-hold.ts). */
+  /** Messages whose deadline waited for a switch hold (router/switch-hold.ts). The route row keeps it too, for a restart (`keepSwitchStep`). */
   private readonly switchSeen = new Map<string, 'held' | 'graced'>()
   readonly handoffs: HandoffLedger
   /** The agents' wake_me timers, read for `workers.status` (the Schedules service writes them). */
@@ -92,15 +85,12 @@ export class ThreadRouter {
    * make every later start skip a message nobody delivered. A claim leaves the set the moment its hand-over begins.
    */
   private readonly claiming = new Set<string>()
-  private readonly redelivering = new Set<string>()
+  /** Late hand-overs running now, a first one or a repeat: one at a time per message. */
+  private readonly handing = new Set<string>()
+  private readonly retries: HandoverRetry
   private delivering: Promise<void> = Promise.resolve()
   private lastStatusKey = ''
-  /**
-   * Park-all: when the governor's park wake was last written for each thread, on the bridge's clock. A thread that is still live
-   * GOVERNOR_PARK_RETRY_MS later (the reader refused it as stale, dropped it, or never saw it) gets another, and so does one whose
-   * time is ahead of the clock (the clock was set back): a park that did not take is never left for good.
-   */
-  private parkSentAt = new Map<string, number>()
+  private readonly parkAll: ParkAll
   private relayListsFeature = false
   private readonly hubLive = new HubLiveNotes()
   private readonly contextFeed: WorkerContextFeed
@@ -127,13 +117,14 @@ export class ThreadRouter {
     } = {},
   ) {
     this.startedAt = ctx.clock.now()
+    this.parkAll = new ParkAll(ctx)
     ctx.workerHello = () => this.workers.refresh()
     ctx.updateResend = new UpdateResendCards(ctx, {
-      held: (id) => this.store.route(id)?.notification,
+      held: (id) => this.store.resendable(id),
       route: (n) => this.route(n),
     })
     this.sessionErrors = wireQuiet(ctx, () => this.store, {
-      held: (id) => this.store.route(id)?.notification,
+      held: (id) => this.store.resendable(id),
       store: () => this.store,
       decide: (n) => this.decide(n),
       routeRaw: (n, supersedes) => this.route(n, supersedes),
@@ -146,6 +137,9 @@ export class ThreadRouter {
     this.handoffs = new HandoffLedger(ctx.store.db)
     this.unanswered = new UnansweredReport(ctx, this.store, this.onCardUndelivered, () => this.startedAt)
     this.debts = debtReportFor(ctx, this.store)
+    const again = (row: RouteRow) => void this.redeliver(row, this.offers.noticed)
+    this.retries = new HandoverRetry(ctx, this.store, this.shownIn.bind(this), again)
+    ctx.seen.undelivered = (id) => this.retries.undelivered(id)
     this.offers = ctx.threadOffers = new ThreadOffers(ctx, {
       store: this.store,
       shownIn: (n, lead) => this.shownIn(n, lead),
@@ -444,6 +438,7 @@ export class ThreadRouter {
       mediaDir: this.ctx.paths.media,
       thread,
       now: this.ctx.clock.now(),
+      inUse: () => this.store.routedFiles(),
     })
   }
 
@@ -469,7 +464,7 @@ export class ThreadRouter {
 
   /**
    * Hands a routed message to main: main takes the claim first (with its intent row), so only one of main and the worker runs it;
-   * a stop, crash or failed emit leaves the claim and row, and `resume` hands it over at the next start (REDELIVER_ATTEMPTS).
+   * a stop, crash or failed emit leaves the claim and row, and `resume` hands it over at the next start.
    */
   private async mainLate(n: Notification, messageId: string, thread: string): Promise<void> {
     if (!this.claimLate(messageId)) return this.notHandedOver(messageId, thread)
@@ -494,6 +489,8 @@ export class ThreadRouter {
 
   arm(row: RouteRow, afterMs?: number) {
     if (row.notification.meta.kind === 'handoff') return // main wrote it: no deadline, and main never answers it for the lead
+    // held before a restart. Only a first arm asks the row: a later one (`afterMs`) goes by `switchSeen`, as a refused write leaves the row behind
+    if (afterMs === undefined && row.switch_held) this.switchSeen.set(row.message_id, 'held')
     const wait = afterMs ?? Math.max(0, row.deadline_at - this.ctx.clock.now())
     const t = this.ctx.clock.setTimeout(() => {
       this.timers.delete(row.message_id)
@@ -511,17 +508,13 @@ export class ThreadRouter {
   private async onDeadline(row: RouteRow) {
     if (recheckWake(this, row) || heldDeadline(this, row)) return // a wake is kept for its session (wake-me/drop.ts); a held message (hold.ts)
     // a thread that is changing runtime keeps its message queued until the hold ends (switch-hold.ts)
-    const step = switchStep(
-      this.switchSeen,
-      row.message_id,
-      this.workers.switchingUntil(row.thread_id),
-      this.ctx.clock.now(),
-    )
-    if (step.kind !== 'fall') return this.arm(row, step.ms)
+    const now = this.ctx.clock.now()
+    const step = switchStep(this.switchSeen, row.message_id, this.workers.switchingUntil(row.thread_id), now)
+    if (step.kind !== 'fall') return this.arm(keepSwitchStep(this.store, this.ctx.log, row, step, now), step.ms)
     const entry = this.workers.read()?.threads[row.thread_id]
     // an owner message is parked and offered, never given to Main by itself (thread-offers.ts); a worker that claimed it meanwhile wins
     if (parkable(row.notification)) {
-      this.offers.park(row, entry?.state === 'failed' ? codeReason(failureReason(entry)) : deadlineWhy(entry))
+      this.offers.park(row, entry?.state === 'failed' ? failedWhy(this, row.thread_id) : deadlineWhy(entry))
       return
     }
     if (!this.claimLate(row.message_id)) return // the worker got it, or it is armed again
@@ -610,8 +603,7 @@ export class ThreadRouter {
     if (messageId && this.store.route(messageId)) {
       if (!this.claimLate(messageId)) return this.notHandedOver(messageId, lead)
       await this.pointBeforeLate(n, messageId)
-      // a failed emit (not a stop) leaves claim and row and the replay is refused; the next start's `resume` hands it over
-      // (bounded at REDELIVER_ATTEMPTS): a delay, not a loss
+      // a failed emit (not a stop) leaves claim and row and the replay is refused; the next start's `resume` hands it over: a delay, not a loss
       return this.fallback(n, lead, reason, () => this.endMainHandover(messageId))
     }
     // Only a worker's claim refuses (it cannot stand without a route row; the guard stays). A MAIN claim here is emitted anyway:
@@ -665,7 +657,7 @@ export class ThreadRouter {
       ...(files ? { held_files: true } : {}),
     }
     if (!this.store.addRoute(row, supersedes)) return this.replaySeen(n, messageId) // (a Retry copy retires its original in the same step)
-    this.offers.park(row, why ?? (files ? 'files' : offerReason(this.workers.read(), lead, codeReason(reason))))
+    this.offers.park(row, files && why === undefined ? 'files' : (why ?? failedWhy(this, lead, reason)))
   }
 
   /**
@@ -685,20 +677,31 @@ export class ThreadRouter {
     again = false,
     asked?: Asked,
   ) {
+    this.handing.add(claimed)
+    const delivered = () => {
+      this.endMainHandover(claimed)
+      this.handing.delete(claimed) // main has it: what fails after this is not the hand-over
+    }
     try {
       // main runs it now, in its own folder: that point replaces the one taken of the worker's
       await waitForRestore(this.ctx, 'main')
       await pointBefore(this.ctx, n, 'main', { replace: again ? 'elsewhere' : true })
       this.claiming.delete(claimed) // the hand-over begins: the claim stays
-      await this.fallback(n, thread, reason, () => this.endMainHandover(claimed), asked)
+      await this.fallback(n, thread, reason, delivered, asked)
     } catch (e) {
       if (isStopping(e)) throw e // not delivered, and no failure to tell the owner of: `close()` gave the claim back
       this.claiming.delete(claimed) // a failure of its own: the claim is as it always was
       const cardId = n.meta.kind === 'card_action' ? n.meta.card_id : undefined
-      if (!cardId) throw e
+      if (!cardId) {
+        if (this.handing.has(claimed))
+          this.retries.failed({ message_id: claimed, thread_id: thread, notification: n }, e as Error, again)
+        throw e
+      }
       this.endMainHandover(claimed) // the card ends here: a start must not end it again
       this.ctx.log.warn('card decision not delivered to main', { card_id: cardId, error: (e as Error).message })
       this.onCardUndelivered(cardId)
+    } finally {
+      this.handing.delete(claimed)
     }
   }
 
@@ -709,7 +712,7 @@ export class ThreadRouter {
    */
   private endMainHandover(id: string) {
     try {
-      this.store.endMainHandover(id)
+      this.store.endMainHandover(id, this.ctx.clock.now())
     } catch (e) {
       this.ctx.log.warn('main hand-over not cleared', { error: (e as Error).message })
     }
@@ -735,6 +738,7 @@ export class ThreadRouter {
       meta: { ...n.meta, routed: 'fallback', reason },
     })
     delivered?.()
+    if (n.meta.message_id) ctx.seen.reachedMain(n.meta.message_id)
     noteMainHandled(ctx, n, lead, thread) // what Main took of this thread's own session (deaf.ts)
     await postFallbackNotice(ctx, thread, reason, fleetWait, asked)
   }
@@ -743,7 +747,7 @@ export class ThreadRouter {
   private releaseGone() {
     for (const [row, reason] of this.gone.rows(this.ctx, this.store, this.workers.read())) {
       if (parkable(row.notification)) {
-        this.offers.park(row, offerReason(this.workers.read(), row.thread_id, codeReason(reason)))
+        this.offers.park(row, failedWhy(this, row.thread_id, reason))
         continue
       }
       if (!this.claimLate(row.message_id)) continue
@@ -754,7 +758,7 @@ export class ThreadRouter {
   }
 
   syncLines() {
-    syncWaitLines(this.ctx, this.store.allWaiting(), this.workers.read()?.threads, (n, lead) => this.shownIn(n, lead))
+    syncWaiting(this.ctx, this.store, this.workers.read()?.threads, (n, lead) => this.shownIn(n, lead))
   }
 
   /**
@@ -771,7 +775,7 @@ export class ThreadRouter {
       const deadline = now + CLAIM_DEADLINE_COLD_MS
       this.forget(row.message_id)
       if (!this.store.rekey(row.message_id, lead, now, deadline, true)) return
-      this.arm({ ...row, thread_id: lead, woke_at: now, deadline_at: deadline, cold: true })
+      this.arm({ ...row, thread_id: lead, woke_at: now, deadline_at: deadline, cold: true, switch_held: false })
       this.wake(lead, 'message')
       return
     }
@@ -836,7 +840,7 @@ export class ThreadRouter {
    * After a (re)start: re-arm every waiting route (ones past their deadline are parked now, or fall back for a schedule run or a fleet job), and finish every hand-over to main
    * that a stop cut short (a `main_handover` row, see `fallbackLate`; an old database has none). The original reason is not
    * stored: 'worker_unavailable'. A card decision is never repeated to main after a restart: its card ends once, as an unknown outcome. A repeat
-   * that fails for a reason of its own is given up after REDELIVER_ATTEMPTS starts, with an error in the log.
+   * that fails for a reason of its own is tried again by itself when it is an owner's message (handover-retry.ts).
    */
   resume(): void {
     this.store.dropStaleMainHandovers() // before re-arming: an unclaimed route is the deadline path's, not a repeat's
@@ -849,13 +853,13 @@ export class ThreadRouter {
   }
 
   /**
-   * Repeats the hand-over of one message whose `main_handover` row is left: at a start after a stop, and at the thread offers' next look after
-   * a take whose hand-over failed. One repeat at a time per message; a repeat that fails is counted and given up after REDELIVER_ATTEMPTS.
+   * Repeats the hand-over of one message whose `main_handover` row is left: at a start after a stop, and after a failure, when
+   * its wait is over (handover-retry.ts) or the thread offers wrote a row that was missing. One repeat at a time per message.
    */
   redeliver(row: RouteRow, seen: Set<number>): boolean {
     const id = row.message_id
     const { kind, card_id: cardId } = row.notification.meta
-    if (this.redelivering.has(id)) return false
+    if (this.handing.has(id)) return false
     if (kind === 'card_action' || kind === 'handoff') {
       // the card first: a crash between the two repeats the end (a card already ended ignores it), never loses it
       if (kind === 'card_action' && cardId) this.onCardUndelivered(cardId, 'unknown')
@@ -864,23 +868,8 @@ export class ThreadRouter {
     }
     // the notice is worked out only for a row that is repeated: a skipped one must not use up the take's "as you asked"
     const asked = this.offers.redeliveryNotice(id, seen)
-    this.redelivering.add(id)
-    void this.fallbackLate(row.notification, row.thread_id, 'worker_unavailable', id, true, asked)
-      .catch((e) => {
-        if (isStopping(e)) return
-        let failed = REDELIVER_ATTEMPTS
-        try {
-          failed = this.store.failMainHandover(id)
-        } catch {}
-        this.ctx.log.error('main redelivery failed', { error: (e as Error).message, attempts: failed })
-        if (failed >= REDELIVER_ATTEMPTS) {
-          this.endMainHandover(id) // given up: never again
-          postSystemNotice(this.ctx, 'A message could not be handed to the main session. Send it again to carry on.', {
-            thread: threadRef(this.ctx, this.shownIn(row.notification, row.thread_id)),
-          }).catch((err) => this.ctx.log.warn('hand-over notice not posted', { error: (err as Error).message }))
-        }
-      })
-      .finally(() => this.redelivering.delete(id))
+    this.retries.begin(id)
+    void this.fallbackLate(row.notification, row.thread_id, 'worker_unavailable', id, true, asked).catch(() => {}) // `retries` has it
     return true
   }
 
@@ -912,40 +901,8 @@ export class ThreadRouter {
       this.unanswered.reportUnanswered(file, now)
     }
     this.debts?.tick(file, now)
-    if (g.state === 'park_all' && file && supervisorFresh(file, now)) {
-      for (const [id, e] of Object.entries(file.threads)) {
-        if (!WORKER_LIVE_STATES.includes(e.state)) {
-          this.parkSentAt.delete(id)
-          continue
-        }
-        const sent = this.parkSentAt.get(id)
-        if (sent !== undefined && sent <= now && now - sent < GOVERNOR_PARK_RETRY_MS) continue
-        try {
-          writeControl(
-            ctx.paths.home,
-            {
-              v: 1,
-              thread_id: id,
-              message_ids: [],
-              at: new Date(now).toISOString(),
-              reason: 'governor',
-              action: 'park',
-            },
-            (msg, f) => this.ctx.log.warn(msg, f),
-          )
-          this.parkSentAt.set(id, now)
-        } catch (err) {
-          ctx.log.warn('park wake not written', { thread: id, error: (err as Error).message })
-        }
-      }
-    }
-    if (g.state !== 'park_all') this.parkSentAt.clear()
-    const status = this.status(file, g, now)
-    const key = JSON.stringify({ ...status, at: '' })
-    if (this.relayListsFeature && key !== this.lastStatusKey) {
-      this.lastStatusKey = key
-      send(status)
-    }
+    this.parkAll.tick(file, g, now)
+    this.sendIfChanged(this.status(file, g, now), send)
     // a thread session whose turn ended on an API error or a refusal (a card, or one plain line), or that read the owner's message and has been
     // quiet and idle for five minutes (one notice): told to the owner; transcript and workers.json only
     this.sessionErrors.tick(file, (t) => threadSessionMode(ctx.config.config, t) === 'dedicated')
@@ -976,7 +933,22 @@ export class ThreadRouter {
         .catch((err) => ctx.log.warn('AGENTS.md start line not posted', { thread, error: (err as Error).message }))
     }
   }
-  /** Forget the last status so the next tick sends it again (after `ready`). */
+  /** The status alone, with none of the tick's other work (at `ready`, before the held frames go out). */
+  sendStatus(send: (status: WorkersStatusT) => void, mainSession?: string): void {
+    if (!this.relayListsFeature) return
+    const { ctx } = this
+    const now = ctx.clock.now()
+    const file = this.workers.read()
+    ctx.usage?.readThreads(ctx.paths.home, file, now, mainSession) // the governor in the status reads these
+    this.sendIfChanged(this.status(file, this.governor(), now), send)
+  }
+  private sendIfChanged(status: WorkersStatusT, send: (status: WorkersStatusT) => void): void {
+    const key = JSON.stringify({ ...status, at: '' })
+    if (!this.relayListsFeature || key === this.lastStatusKey) return
+    this.lastStatusKey = key
+    send(status)
+  }
+  /** Forget the last status so the next look sends it again (after `ready`). */
   resendStatus(): void {
     this.lastStatusKey = ''
     this.contextFeed.reset()
@@ -985,6 +957,7 @@ export class ThreadRouter {
     return workersStatus({ ctx: this.ctx, wakes: this.wakes, offers: this.offers }, file, g, now)
   }
   close(): void {
+    this.retries.close()
     for (const t of this.timers.values()) this.ctx.clock.clearTimeout(t)
     this.timers.clear()
     // synchronous, before the store can close: a claim whose hand-over never began goes back (see `claiming`)

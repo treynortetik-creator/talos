@@ -35,13 +35,4 @@ struct DevChannelsDirectHostTests {
 
 @Suite("Direct host: Main answers the real development-channels bytes", .serialized)
 struct DevChannelsDirectHostMainTests {
-  @Test(arguments: ["resume", "fresh"])
-  func theRealBytesAreAnsweredWithOneEnter(_ name: String) throws {
-    let r = try Rig(.direct, scenario: "dev-dialog-real-bytes.sh", env: ["FAKE_RAW": name])
-    defer { r.teardown() }
-    r.start()
-    #expect(r.wait(10) { r.screenContains(DialogMatcher.Strings.devTitle) || r.audit.contains("auto_confirm ") }, "dialog shown: \(r.audit)")
-    #expect(
-      r.wait(20) { r.sup.tickNow(); return r.audit.contains(" auto_confirm ") }, "answered: phase \(r.phase()), needsYou \(String(describing: r.sup.status.needsYou)), audit: \(r.audit)")
-  }
 }

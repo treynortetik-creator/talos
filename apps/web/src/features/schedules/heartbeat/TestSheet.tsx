@@ -11,6 +11,7 @@ import { useState } from 'react'
 import { useTalos } from '../../../lib/client.ts'
 import { cn } from '../../../ui/cn.ts'
 import { Button, Sheet, SheetClose, SheetContent, SheetDescription, SheetTitle } from '../../../ui/index.ts'
+import { ShowDetails } from '../../../ui/ShowDetails.tsx'
 import { useNow } from '../../cards/util.ts'
 import { KIND_WORDS } from './logic.ts'
 import { useHeartbeatTest } from './testStore.ts'
@@ -26,6 +27,7 @@ export function Result({ r, config }: { r: HeartbeatTestResultT; config: Heartbe
   return (
     <div className="flex flex-col gap-3" data-testid="test-result">
       {r.error ? (
+        // the bridge's text says what to do next, in this computer's words, so it is shown as it is
         <p role="alert" className="m-0 text-sm text-danger" data-testid="test-error">
           {r.error}
         </p>
@@ -52,7 +54,10 @@ export function Result({ r, config }: { r: HeartbeatTestResultT; config: Heartbe
                 {s.unreadable ? ` · ${s.unreadable} couldn't be read` : ''}
               </span>
             ) : (
-              <span className="block text-text-2">{s.error ?? 'It did not answer.'}</span>
+              <div className="text-text-2">
+                <p className="m-0">{s.error ? 'This one could not be checked.' : 'It did not answer.'}</p>
+                {s.error ? <ShowDetails>{s.error}</ShowDetails> : null}
+              </div>
             )}
           </li>
         ))}

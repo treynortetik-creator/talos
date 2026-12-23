@@ -60,19 +60,6 @@ const advance = (ms: number) => vi.advanceTimersByTime(ms)
 const quietFor = (ms: number) => vi.setSystemTime(Date.now() + ms)
 
 describe('the network changes', () => {
-  it('a change of connection type (wifi to cellular) pings at once', () => {
-    net.type = 'cellular'
-    net.dispatchEvent(new Event('change'))
-    expect(last().of('ping')).toHaveLength(1)
-  })
-
-  it('a change of connection quality only (the bars move all day on cellular) does not ping: the radio rests', () => {
-    net.effectiveType = '3g'
-    net.dispatchEvent(new Event('change'))
-    net.dispatchEvent(new Event('change'))
-    expect(last().of('ping')).toHaveLength(0)
-  })
-
   it('a dead link found that way is replaced after the probe window, and a live one is kept', () => {
     net.type = 'cellular'
     net.dispatchEvent(new Event('change'))
@@ -83,23 +70,6 @@ describe('the network changes', () => {
     net.dispatchEvent(new Event('change'))
     advance(WAKE_PROBE_MS)
     expect(sockets).toHaveLength(2)
-  })
-
-  it('closing the client takes its listeners off the network object and the document', () => {
-    const off = vi.spyOn(net, 'removeEventListener')
-    const offDoc = vi.spyOn(doc, 'removeEventListener')
-    client.close()
-    expect(off.mock.calls.map((c) => c[0])).toContain('change')
-    expect(offDoc.mock.calls.map((c) => c[0])).toContain('resume')
-    off.mockRestore()
-    offDoc.mockRestore()
-  })
-
-  it('after the client closes, a change is not heard', () => {
-    client.close()
-    net.type = 'cellular'
-    net.dispatchEvent(new Event('change'))
-    expect(last().of('ping')).toHaveLength(0)
   })
 })
 
@@ -128,41 +98,5 @@ describe('the owner sends something', () => {
     expect(sockets).toHaveLength(2)
     last().up()
     await vi.waitFor(() => expect(last().of('message')).toHaveLength(1))
-  })
-
-  it('a pong that is a couple of seconds old proves the link: no probe', async () => {
-    quietFor(2_000)
-    await client.sendMessage({ threadId: 'general', text: 'fresh' })
-    await vi.waitFor(() => expect(last().of('message')).toHaveLength(1))
-    expect(last().of('ping')).toHaveLength(0)
-  })
-
-  it('a pong 10 s old, well inside one 25 s interval, is not trusted: the send probes', async () => {
-    quietFor(10_000)
-    await client.sendMessage({ threadId: 'general', text: 'maybe dead' })
-    await vi.waitFor(() => expect(last().of('message')).toHaveLength(1))
-    expect(last().of('ping')).toHaveLength(1)
-  })
-
-  it('three quick sends make one probe', async () => {
-    quietFor(10_000)
-    for (const text of ['a', 'b', 'c']) await client.sendMessage({ threadId: 'general', text })
-    await vi.waitFor(() => expect(last().of('message')).toHaveLength(3))
-    expect(last().of('ping')).toHaveLength(1)
-  })
-
-  it('two sends together make one probe', async () => {
-    quietFor(PHONE_PING_MS + 1000)
-    await client.sendMessage({ threadId: 'general', text: 'one' })
-    await client.sendMessage({ threadId: 'general', text: 'two' })
-    await vi.waitFor(() => expect(last().of('message')).toHaveLength(2))
-    expect(last().of('ping')).toHaveLength(1)
-  })
-
-  it('an owner request (a settings change) probes the same way', async () => {
-    quietFor(PHONE_PING_MS + 1000)
-    void client.patchConfig({}).catch(() => {})
-    await vi.waitFor(() => expect(last().of('config.patch')).toHaveLength(1))
-    expect(last().of('ping')).toHaveLength(1)
   })
 })

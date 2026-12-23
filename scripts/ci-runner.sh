@@ -590,8 +590,9 @@ ROWS
     printf 'none\tno local-ci status\n'; return 0
   fi
   # A job that failed is named in every class below: a failure is information even while other jobs are unfinished.
-  local f="${failed:+; failed:$failed}"
-  [ -z "$pending" ] || { printf 'pending\tstill pending:%s%s\n' "$pending" "$f"; return 0; }
+  # So is one in error: the other machine it went to may have failed it (its description says so).
+  local f="${failed:+; failed:$failed}" e="${errored:+; error state:$errored}"
+  [ -z "$pending" ] || { printf 'pending\tstill pending:%s%s%s\n' "$pending" "$f" "$e"; return 0; }
   # Nothing is running any more: one final failure is the verdict, whatever else is missing, skipped or interrupted.
   if [ -n "$failed" ]; then
     local other=""
@@ -601,7 +602,7 @@ ROWS
     printf 'red\tfailed:%s; passed:%s%s\n' "$failed" "${passed:- none}" "$other"
     return 0
   fi
-  [ -z "$missing" ] || { printf 'partial\tnever reported:%s\n' "$missing"; return 0; }
+  [ -z "$missing" ] || { printf 'partial\tnever reported:%s%s\n' "$missing" "$e"; return 0; }
   [ -z "$skipped" ] || { printf 'skipped\tskipped, not passed:%s\n' "$skipped"; return 0; }
   [ -z "$errored" ] || { printf 'interrupted\terror state:%s\n' "$errored"; return 0; }
   printf 'green\tpassed:%s%s%s\n' "$passed" "${unaffected:+; skipped, no affected files:$unaffected}" "${retried:+; passed on retry:$retried}"

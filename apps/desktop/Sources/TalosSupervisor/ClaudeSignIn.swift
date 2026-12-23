@@ -47,14 +47,16 @@ public enum ClaudeSignIn {
   /// Already signed in: done. Otherwise start `claude auth login` in a pty and poll status every `interval` seconds, for at most
   /// `limit` seconds, handing the screen to `onScreen` about four times a second. Cancelling the calling task, the time limit and
   /// every other way out end the login and its process group.
+  /// `needed`: the agent was seen signed out, though status may still say signed in (an expired or revoked token). A login is started
+  /// all the same, and it succeeds only when `claude auth login` itself ends well and status says signed in.
   public static func run(
     claude: String?, env: [String: String], interval: Double = ClaudeSignInPlan.defaultInterval,
     limit: Double = ClaudeSignInPlan.defaultLimit, statusTimeout: Double = ClaudeSignInPlan.statusTimeout,
-    session: ClaudeLoginSession? = nil, onScreen: (@Sendable (ClaudeLoginScreen) -> Void)? = nil
+    session: ClaudeLoginSession? = nil, needed: Bool = false, onScreen: (@Sendable (ClaudeLoginScreen) -> Void)? = nil
   ) async -> ClaudeSignInPlan.Outcome {
     guard let claude, claude.hasPrefix("/"), FileManager.default.isExecutableFile(atPath: claude) else { return .noClaude }
     let first = await checkCancellable(claude: claude, env: env, timeout: statusTimeout)
-    if first == .signedIn { return .alreadySignedIn }
+    if first == .signedIn && !needed { return .alreadySignedIn }
     if Task.isCancelled { return .cancelled }
 
     let login = session ?? ClaudeLoginSession(claude: claude, env: env)
@@ -65,6 +67,7 @@ public enum ClaudeSignIn {
     var answered = first != .unknown
     var nextCheck = Date().addingTimeInterval(interval)
     var checkedAfterEnd = false
+    var exitWaits = 0
     let slice = min(0.25, interval)
     while true {
       if Task.isCancelled { return .cancelled }
@@ -74,16 +77,21 @@ public enum ClaudeSignIn {
       try? await Task.sleep(nanoseconds: UInt64(min(slice, max(0, deadline.timeIntervalSinceNow)) * 1_000_000_000))
       if Task.isCancelled { return .cancelled }
       let ended = !login.isRunning
+      // the exit code can land a moment after the process is seen gone
+      if needed && ended && login.exitCode == nil && exitWaits < 8 {
+        exitWaits += 1
+        continue
+      }
       guard (ended && !checkedAfterEnd) || Date() >= nextCheck else { continue }
       if ended { checkedAfterEnd = true }
       nextCheck = Date().addingTimeInterval(interval)
       let c = await checkCancellable(claude: claude, env: env, timeout: statusTimeout)
       if Task.isCancelled { return .cancelled }
       if c != .unknown { answered = true }
-      if c == .signedIn { return .signedIn }
+      if c == .signedIn && (!needed || (ended && login.exitCode == 0)) { return .signedIn }
       // The login ended (the owner closed the page, a wrong code, or it failed) and status still says no: say so now. A status that
       // did not answer is not a no: keep asking until the time is up.
-      if ended && c == .notSignedIn { return .loginEndedNotSignedIn }
+      if ended && (c == .notSignedIn || (needed && login.exitCode != 0)) { return .loginEndedNotSignedIn }
     }
   }
 }
@@ -141,7 +149,7 @@ public final class ClaudeSignInCoordinator: @unchecked Sendable {
   @discardableResult
   public func start(
     claude: String?, env: [String: String], interval: Double = ClaudeSignInPlan.defaultInterval,
-    limit: Double = ClaudeSignInPlan.defaultLimit, statusTimeout: Double = ClaudeSignInPlan.statusTimeout
+    limit: Double = ClaudeSignInPlan.defaultLimit, statusTimeout: Double = ClaudeSignInPlan.statusTimeout, needed: Bool = false
   ) -> Bool {
     // "Waiting" is set inside the lock, before the task exists: a sign-in that ends at once (no Claude) can then never be written over by it.
     let started: (ok: Bool, cbs: [@Sendable () -> Void]) = lock.withLock {
@@ -156,7 +164,7 @@ public final class ClaudeSignInCoordinator: @unchecked Sendable {
       }
       task = Task { [weak self] in
         let outcome = await ClaudeSignIn.run(
-          claude: claude, env: env, interval: interval, limit: limit, statusTimeout: statusTimeout, session: s,
+          claude: claude, env: env, interval: interval, limit: limit, statusTimeout: statusTimeout, session: s, needed: needed,
           onScreen: { [weak self] screen in self?.set(.waiting(screen)) })
         self?.finish(outcome)
       }

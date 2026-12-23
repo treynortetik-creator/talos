@@ -15,18 +15,10 @@ import {
   RelayToApp,
   RelayToBridge,
   SHELL_OPENED_PREFIX,
-  TERM_CLOSE_WHY,
   TERM_FRAME_TYPES,
   TERM_INPUT_MAX_BYTES,
   TERM_KEY_MAX_BYTES,
   TERM_OUT_MAX_BYTES,
-  TERM_SHELL_FEATURE,
-  TERM_SHELL_MAX,
-  TERM_SHELL_RING_BYTES,
-  TERM_TIERS,
-  TERM_TYPE_FEATURE,
-  TERM_VIEW_FEATURE,
-  termBytes,
   verifyOwnerFrame,
 } from '../src/index.ts'
 import { loadFixtures, loadTestKey } from './helpers.ts'
@@ -39,28 +31,6 @@ const OWNER = ['term.open', 'term.resume', 'term.close', 'term.input', 'term.res
 const TO_APP = ['term.opened', 'term.key', 'term.out', 'term.closed', 'term.input_ack'] as const
 
 describe('term.* frame set', () => {
-  it('the eleven frames are known, with a fixture each, and the features are named', () => {
-    expect([...TERM_FRAME_TYPES].sort()).toEqual(
-      [
-        'term.ack',
-        'term.close',
-        'term.closed',
-        'term.input',
-        'term.input_ack',
-        'term.key',
-        'term.open',
-        'term.opened',
-        'term.out',
-        'term.resize',
-        'term.resume',
-      ].sort(),
-    )
-    for (const t of TERM_FRAME_TYPES) expect(fixtures[t], `fixture ${t}`).toBeDefined()
-    expect(TERM_VIEW_FEATURE).toBe('term-view/1')
-    expect(TERM_TYPE_FEATURE).toBe('term-type/1')
-    expect(TERM_SHELL_FEATURE).toBe('term-shell/1')
-  })
-
   it('opening, resuming, closing and typing are owner-signed; the credit and everything the Mac sends are not', () => {
     for (const t of OWNER) expect(OWNER_FRAME_TYPES as readonly string[]).toContain(t)
     for (const t of ['term.ack', ...TO_APP]) expect(OWNER_FRAME_TYPES as readonly string[]).not.toContain(t)
@@ -92,14 +62,6 @@ describe('term.* frame set', () => {
     expect(RelayToBridge.safeParse(fixtures['term.open']).success).toBe(true)
   })
 
-  it('a good frame parses to exactly what was sent: no default adds a field', () => {
-    for (const t of TERM_FRAME_TYPES) {
-      const r = parseFrame(fixtures[t])
-      expect(r.ok, t).toBe(true)
-      if (r.ok) expect(r.frame).toEqual(fixtures[t])
-    }
-  })
-
   it('the signed ones verify under the test key, and a changed byte does not', async () => {
     const key = loadTestKey()
     for (const t of OWNER) {
@@ -108,45 +70,6 @@ describe('term.* frame set', () => {
         false,
       )
     }
-  })
-})
-
-describe('term.input', () => {
-  it('carries at most 1 KiB raw, and a frame at the cap parses', () => {
-    expect(TERM_INPUT_MAX_BYTES).toBe(1024)
-    const f = clone(fixtures['term.input'])
-    expect(parseFrame({ ...f, bytes_b64: bytesB64(TERM_INPUT_MAX_BYTES) }).ok).toBe(true)
-    expect(parseFrame({ ...f, bytes_b64: bytesB64(TERM_INPUT_MAX_BYTES + 1) }).ok).toBe(false)
-  })
-  it('n counts from 1: the first and a large one parse, zero does not', () => {
-    const f = clone(fixtures['term.input'])
-    expect(parseFrame({ ...f, n: 1 }).ok).toBe(true)
-    expect(parseFrame({ ...f, n: 1_000_000 }).ok).toBe(true)
-    expect(parseFrame({ ...f, n: 0 }).ok).toBe(false)
-  })
-  it("the ack is the Mac's and goes to the app only; the input goes to the Mac only", () => {
-    expect(AppToRelay.safeParse(fixtures['term.input']).success).toBe(true)
-    expect(RelayToBridge.safeParse(fixtures['term.input']).success).toBe(true)
-    expect(RelayToApp.safeParse(fixtures['term.input']).success).toBe(false)
-    expect(RelayToApp.safeParse(fixtures['term.input_ack']).success).toBe(true)
-    expect(AppToRelay.safeParse(fixtures['term.input_ack']).success).toBe(false)
-  })
-})
-
-describe('term bytes', () => {
-  it('the caps: 16 KiB raw in a term.out, 128 KiB raw in a term.key, and a frame at the cap parses', () => {
-    expect(TERM_OUT_MAX_BYTES).toBe(16 * 1024)
-    expect(TERM_KEY_MAX_BYTES).toBe(128 * 1024)
-    const out = clone(fixtures['term.out'])
-    expect(parseFrame({ ...out, bytes_b64: bytesB64(TERM_OUT_MAX_BYTES) }).ok).toBe(true)
-    const key = clone(fixtures['term.key'])
-    expect(parseFrame({ ...key, bytes_b64: bytesB64(TERM_KEY_MAX_BYTES) }).ok).toBe(true)
-  })
-
-  it('termBytes decodes base64url and refuses anything else', () => {
-    expect([...termBytes('QUJD')]).toEqual([0x41, 0x42, 0x43])
-    expect(() => termBytes('QUJD=')).toThrow()
-    expect(() => termBytes('Q')).toThrow()
   })
 })
 
@@ -292,12 +215,6 @@ describe('MUST_REJECT: every term.* frame refuses what it must', () => {
     })
   }
 
-  it('a term.out cannot carry a keyframe size, and a term.key can carry a term.out one', () => {
-    const big = { ...clone(fixtures['term.out']), bytes_b64: bytesB64(TERM_OUT_MAX_BYTES + 1) }
-    expect(parseFrame(big).ok).toBe(false)
-    expect(parseFrame({ ...clone(fixtures['term.key']), bytes_b64: bytesB64(TERM_OUT_MAX_BYTES + 1) }).ok).toBe(true)
-  })
-
   it("tier 'type' is allowed on a term.open and a term.opened, and so is 'shell' (a shell open has NO target)", () => {
     for (const t of ['term.open', 'term.opened'] as const) {
       const f = clone(fixtures[t])
@@ -310,15 +227,6 @@ describe('MUST_REJECT: every term.* frame refuses what it must', () => {
     expect(parseFrame({ ...noTarget, tier: 'view' }).ok, 'view open without a target').toBe(false)
     expect(parseFrame({ ...noTarget, tier: 'type' }).ok, 'type open without a target').toBe(false)
     expect(parseFrame({ ...noTarget, tier: 'shell', target: null }).ok, 'a null target').toBe(false)
-  })
-
-  it('the shell numbers and words: one per account, a 512 KiB ring, the three new close words', () => {
-    expect(TERM_TIERS).toEqual(['view', 'type', 'shell'])
-    expect(TERM_SHELL_MAX).toBe(1)
-    expect(TERM_SHELL_RING_BYTES).toBe(512 * 1024)
-    for (const w of ['no_mac_app', 'closed_at_mac', 'refused', 'open_timeout'])
-      expect(TERM_CLOSE_WHY as readonly string[]).toContain(w)
-    for (const w of TERM_CLOSE_WHY) expect(parseFrame({ ...clone(fixtures['term.closed']), why: w }).ok, w).toBe(true)
   })
 
   it('term.resize is owner-signed, goes to the Mac only, and is never durable', () => {

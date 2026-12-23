@@ -22,6 +22,12 @@ export const FILES_TEXT_MAX = 2 * 1024 * 1024
 export const FILES_IMAGE_MAX = 10 * 1024 * 1024
 /** A PDF is opened in the viewer only up to this size. */
 export const FILES_PDF_MAX = 25 * 1024 * 1024
+/** What is inside a ZIP: at most this many of its files are listed (fewer when one answer is full); the rest are counted. */
+export const FILES_ZIP_ENTRIES_MAX = 2048
+/** A ZIP's own list of files is read only up to this size. */
+export const FILES_ZIP_DIRECTORY_MAX = 4 * 1024 * 1024
+/** A Word, Excel or PowerPoint file (.docx, .xlsx, .pptx) is previewed only up to this size. */
+export const FILES_OFFICE_MAX = 25 * 1024 * 1024
 /** The Mac gives a listing or a read this long before it says it took too long. */
 export const FILES_TIME_MS = 3000
 
@@ -43,8 +49,16 @@ export const FILES_WORDING = {
   hiddenRoot: "This thread's folder is inside a hidden or protected folder, so Talos doesn't show its files.",
   tooBig: 'This image is too big to preview.',
   pdfTooBig: 'This PDF is too big to preview.',
+  officeTooBig: 'This file is too big to preview. Open it on your Mac.',
+  /** Goes with every previewable Office file, for an app from before the preview; an app that has it never shows this. */
   office: "Talos can't preview Word, Excel or PowerPoint files yet. Open it from your Mac.",
+  officeOther:
+    "Talos can't preview this kind of document. Open it on your Mac, or save a copy as a .docx, .xlsx or .pptx file.",
   binary: "This file isn't text or an image Talos can show.",
+  zipTooBig: 'This ZIP holds too many files to list here. Open it on your Mac.',
+  zipLocked: 'This ZIP is locked, and hides the names of its files too. Open it on your Mac with its password.',
+  zipUnreadable:
+    "Talos couldn't read this ZIP. It may be damaged or only partly downloaded. Try opening it on your Mac.",
   more: (n: number) => `${n} more not shown`,
   partial: 'This folder is very large: only part of it is shown.',
 } as const
@@ -60,8 +74,34 @@ export const FilesEntry = z.strictObject({
 })
 export type FilesEntryT = z.infer<typeof FilesEntry>
 
+/** One file or folder inside a ZIP. `path` has no trailing '/'; `modified` is the ZIP's wall-clock time, with no zone. */
+export const FilesZipEntry = z.strictObject({
+  path: z.string().min(1).max(FILES_PATH_MAX),
+  dir: z.boolean(),
+  size: z.number().int().min(0),
+  modified: z
+    .string()
+    .regex(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d$/)
+    .nullable(),
+})
+export type FilesZipEntryT = z.infer<typeof FilesZipEntry>
+
+/** Any control character (Unicode category Cc). */
+const CONTROL = /\p{Cc}/u
+
+/**
+ * Whether a path inside a ZIP is shown, one rule for the Mac and the app: `hidden` for the names a folder hides too (in any
+ * letter case, and in a Windows path with backslashes), `odd` for one that can't be shown as a path.
+ */
+export function filesZipPath(path: string): 'ok' | 'hidden' | 'odd' {
+  if (path.length > FILES_PATH_MAX || CONTROL.test(path)) return 'odd'
+  if (path.split('/').some((p) => p === '' || p === '.' || p === '..')) return 'odd'
+  const hidden = path.split(/[/\\]/).some((p) => p !== '.' && p !== '..' && filesNameHidden(p.toLowerCase()))
+  return hidden ? 'hidden' : 'ok'
+}
+
 /** How the viewer shows a file. An open string on the wire: a newer Mac's new kind shows as `binary`, it does not drop the frame. */
-export const FILES_KINDS = ['text', 'image', 'pdf', 'binary'] as const
+export const FILES_KINDS = ['text', 'image', 'pdf', 'office', 'zip', 'binary'] as const
 
 /** `path` split into names, or null when it is not one this protocol allows (empty segments, '.', '..', a leading '/'). */
 export function filesPathParts(path: string): string[] | null {

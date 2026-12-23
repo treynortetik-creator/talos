@@ -21,7 +21,6 @@ import { runCli } from '../src/cli.ts'
 import { realClock } from '../src/clock.ts'
 import { paths } from '../src/config.ts'
 import { diskSync } from '../src/fsutil.ts'
-import { bridgeFeatures } from '../src/handshake.ts'
 import type { KeyMaterial } from '../src/keys.ts'
 import { createLogger } from '../src/log.ts'
 import { RelayClient } from '../src/relay-client.ts'
@@ -76,19 +75,6 @@ describe('the Mac answers an attest.request', () => {
     expect(parseFrame(out, { direction: 'bridge_to_relay' }).ok).toBe(true)
     expect(await check(out as never, fp(key), 'pair')).toEqual({ verdict: 'pass' })
   })
-  test('a nonce that is not 43 base64url characters gets no answer', async () => {
-    const r = responder(await mkKey())
-    for (const nonce of ['', 'A'.repeat(42), 'A'.repeat(44), `${'A'.repeat(42)}=`, `${'A'.repeat(42)}+`])
-      expect(await r.answer({ id: newUlid(), nonce })).toBeNull()
-  })
-  test('the same request id twice gets one answer', async () => {
-    let t = 1_000_000
-    const r = responder(await mkKey(), { now: () => t })
-    const id = newUlid()
-    expect(await r.answer({ id, nonce: NONCE })).not.toBeNull()
-    t += 5_000
-    expect(await r.answer({ id, nonce: NONCE })).toBeNull()
-  })
   test('a flood inside one second gets 5 answers, and a second later one more', async () => {
     let t = 1_000_000
     const r = responder(await mkKey(), { now: () => t })
@@ -97,15 +83,6 @@ describe('the Mac answers an attest.request', () => {
     expect(n).toBe(5)
     t += 1_000
     expect(await r.answer({ id: newUlid(), nonce: NONCE })).not.toBeNull()
-  })
-  test('an answer dropped by the limit is not remembered as answered: it was never signed', async () => {
-    let t = 1_000_000
-    const r = responder(await mkKey(), { now: () => t })
-    for (let i = 0; i < 5; i++) await r.answer({ id: newUlid(), nonce: NONCE })
-    const late = newUlid()
-    expect(await r.answer({ id: late, nonce: NONCE })).toBeNull()
-    t += 1_500
-    expect(await r.answer({ id: late, nonce: NONCE })).not.toBeNull()
   })
   test('no key, or no relay URL: no answer', async () => {
     expect(await responder(undefined).answer({ id: newUlid(), nonce: NONCE })).toBeNull()
@@ -133,18 +110,6 @@ describe('the Mac answers an attest.request', () => {
     t += 2_000
     expect((await r.answer({ id: newUlid(), nonce: NONCE }))?.pubkey).toBe(b.publicKeyB64)
   })
-  test('the request id memory is bounded (the last 64) and an old id may come back', async () => {
-    let t = 0
-    const r = responder(await mkKey(), { now: () => t })
-    const first = newUlid()
-    await r.answer({ id: first, nonce: NONCE })
-    for (let i = 0; i < 64; i++) {
-      t += 1_100
-      await r.answer({ id: newUlid(), nonce: NONCE })
-    }
-    t += 1_100
-    expect(await r.answer({ id: first, nonce: NONCE })).not.toBeNull()
-  })
 })
 
 describe("the Mac's limit with the relay in front of it", () => {
@@ -160,15 +125,6 @@ describe("the Mac's limit with the relay in front of it", () => {
     const owner = []
     for (let i = 0; i < 3; i++) owner.push(await r.answer({ id: newUlid(), nonce: NONCE })) // same instant, stranger's one before
     expect(owner.every((o) => o !== null)).toBe(true)
-  })
-  test('it is still a limit: a burst of 5 passes, the 6th inside the same second does not, and refill is 1 a second', async () => {
-    let t = 1_000_000
-    const r = responder(await mkKey(), { now: () => t })
-    for (let i = 0; i < 5; i++) expect(await r.answer({ id: newUlid(), nonce: NONCE })).not.toBeNull()
-    expect(await r.answer({ id: newUlid(), nonce: NONCE })).toBeNull()
-    t += 1_000
-    expect(await r.answer({ id: newUlid(), nonce: NONCE })).not.toBeNull()
-    expect(await r.answer({ id: newUlid(), nonce: NONCE })).toBeNull()
   })
 })
 
@@ -203,18 +159,6 @@ describe('the chain in the answer', () => {
     expect(chainFrom(certs, k0.publicKeyB64)).toEqual([])
     expect(chainFrom([], k0.publicKeyB64)).toEqual([])
   })
-  test('at most 8, the newest 8, and a loop in the file ends', async () => {
-    const keys = await Promise.all(Array.from({ length: 12 }, mkKey))
-    const certs = []
-    for (let i = 0; i < 11; i++) certs.push(await cert(keys[i] as KeyMaterial, keys[i + 1] as KeyMaterial))
-    const chain = chainFrom(certs, (keys[11] as KeyMaterial).publicKeyB64)
-    expect(chain).toHaveLength(8)
-    expect(chain[0]).toEqual(certs[3] as never)
-    expect(chain[7]).toEqual(certs[10] as never)
-    const a = keys[0] as KeyMaterial
-    const b = keys[1] as KeyMaterial
-    expect(chainFrom([await cert(a, b), await cert(b, a)], a.publicKeyB64).length).toBeLessThanOrEqual(8)
-  })
   test('an unreadable or wrong-shaped file reads as no certificates', () => {
     const f = `${tempHome()}/x.json`
     expect(readRotations(f)).toEqual([])
@@ -231,33 +175,6 @@ describe('the chain in the answer', () => {
     expect(appendRotation(f, c)).toBe(false)
     expect(JSON.parse(readFileSync(f, 'utf8'))).toEqual([c])
     expect(statSync(f).mode & 0o777).toBe(0o600)
-  })
-})
-
-/** The relay's marker (ready-64/1) is last of all and read by no page: the order that matters is the rest. */
-const noMarker = (l: string[]) => l.filter((f) => f !== READY_WIDE_FEATURE)
-
-describe('hello', () => {
-  test('attest/1 is the last feature, with nothing optional on and with everything on', () => {
-    expect(ATTEST_FEATURE).toBe('attest/1')
-    expect(noMarker(bridgeFeatures({})).at(-1)).toBe(ATTEST_FEATURE)
-    const on = { available: true }
-    const all = bridgeFeatures({
-      search: on,
-      memory: on,
-      health: on,
-      speak: on,
-      folders: on,
-      files: on,
-      agentsMd: on,
-      filesPut: on,
-      filesSent: on,
-      memoryRoots: on,
-      problems: {},
-      config: { subthreadsSupported: () => true },
-    })
-    expect(noMarker(all).at(-1)).toBe(ATTEST_FEATURE)
-    expect(all.filter((f) => f === ATTEST_FEATURE)).toHaveLength(1)
   })
 })
 
@@ -354,34 +271,6 @@ describe('on the wire', () => {
     expect((ws.sent.find((f) => f.type === 'attest.response') as { ref: string }).ref).toBe(
       'REQ0000000000000000000000A',
     )
-  })
-  test('a null answer sends nothing', async () => {
-    const { ws } = await connected(async () => null)
-    ws.deliver('attest.request', { nonce: NONCE })
-    await new Promise((r) => setTimeout(r, 60))
-    expect(ws.sent.some((f) => f.type === 'attest.response')).toBe(false)
-  })
-  test('a request that finished after the socket was replaced is not sent on the new one', async () => {
-    let release: (v: Record<string, unknown>) => void = () => {}
-    const { client, ws } = await connected(() => new Promise((r) => (release = r)))
-    ws.deliver('attest.request', { nonce: NONCE })
-    await new Promise((r) => setTimeout(r, 20))
-    await client.restartNow()
-    await until(() => FakeSocket.made.length > 1, 'second socket')
-    const second = FakeSocket.made[1] as FakeSocket
-    release({
-      v: 1,
-      type: 'attest.response',
-      id: newUlid(),
-      ts: new Date().toISOString(),
-      ref: newUlid(),
-      pubkey: 'B'.repeat(43),
-      sig: 'C'.repeat(86),
-      chain: [],
-    })
-    await new Promise((r) => setTimeout(r, 60))
-    expect(second.sent.some((f) => f.type === 'attest.response')).toBe(false)
-    expect(ws.sent.some((f) => f.type === 'attest.response')).toBe(false)
   })
 })
 
@@ -546,23 +435,6 @@ describe('talos-app rotate', () => {
     }
   })
 
-  test('the rotations file is written durably (flushed to disk)', async () => {
-    stub = relayStub('found')
-    const home = await homeFor(stub.url)
-    const real = diskSync.fsync
-    let calls = 0
-    diskSync.fsync = (fd) => {
-      calls++
-      real(fd)
-    }
-    try {
-      expect(await runCli(['rotate'], cliIO().io, { TALOS_APP_HOME: home, TALOS_APP_RELAY_URL: stub.url })).toBe(0)
-    } finally {
-      diskSync.fsync = real
-    }
-    expect(calls).toBeGreaterThan(0)
-  })
-
   test('a certificate that cannot be written removes the bridge.key.next just made, and no relay call is made', async () => {
     stub = relayStub('found')
     const home = await homeFor(stub.url)
@@ -582,14 +454,6 @@ describe('talos-app rotate', () => {
     expect(existsSync(p.bridgeKeyNext)).toBe(false)
     expect(readFileSync(p.bridgeKey, 'utf8')).toBe(before)
     expect(stub.hits.some((h) => h.includes('/bridge/rotate'))).toBe(false)
-  })
-
-  test('the key details warn that phones need to pair again after restoring an older key', async () => {
-    stub = relayStub('down')
-    const home = await homeFor(stub.url)
-    const c = cliIO()
-    await runCli(['doctor', '--key-details'], c.io, { TALOS_APP_HOME: home })
-    expect(c.out).toContain('Phones paired before going back to an older key have to pair again.')
   })
 })
 

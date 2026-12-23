@@ -1,4 +1,4 @@
-// gate-reads: install.sh scripts/*
+// gate-reads: install.sh scripts/install-*.sh
 // The root installer's pre-flight runs a trivial script with the bun it found (scripts/install-js.sh, bun_runs_or_problem), so a bun
 // that answers --version and then runs nothing is refused before anything is copied, in plain words, instead of failing at the MCP
 // server step with a half-made agent. Hostile bunfig.toml/.env files cannot change the answer; a hung bun ends, with its children.

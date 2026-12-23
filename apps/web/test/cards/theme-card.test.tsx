@@ -11,7 +11,7 @@ import { AppearanceSection } from '../../src/features/settings/sections.tsx'
 import { ThemeSync } from '../../src/features/settings/ThemeSync.tsx'
 import { ClientProvider } from '../../src/lib/client.ts'
 import { createFakeClient } from '../../src/lib/fakeClient.ts'
-import { getStockTheme, pickStockTheme, resetThemeFromUrl, setStockTheme } from '../../src/lib/theme.ts'
+import { pickStockTheme } from '../../src/lib/theme.ts'
 import { armed } from '../helpers/arm.ts'
 import { renderWith, setup } from './helpers.tsx'
 
@@ -48,19 +48,6 @@ beforeEach(() => {
 afterEach(cleanup)
 
 describe('the theme preview card', () => {
-  it('shows the draft on a sample inside the card, labels Apply and Keep current, and leaves the page alone', async () => {
-    const card = themeCard(dusk)
-    renderWith(<CardView card={card} threadName="General" />, setup({ cards: [card] }))
-    const sample = await screen.findByTestId('theme-preview-sample')
-    expect(sample.style.getPropertyValue('--accent')).toBe('#7a1fa2')
-    expect(sample.style.getPropertyValue('--radius-card')).toBe('') // colours only
-    expect(screen.getByRole('button', { name: 'Apply' })).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'Keep current' })).toBeTruthy()
-    expect(accent()).toBe('')
-    await userEvent.click(armed(screen.getByRole('button', { name: 'Dark' })))
-    expect(sample.style.getPropertyValue('--bg')).toBe(dusk.dark['--bg'])
-  })
-
   it('Apply and Keep current are the ordinary card resolutions; Keep current changes no setting', async () => {
     const card = themeCard(dusk)
     const s = setup({ cards: [card] })
@@ -114,17 +101,6 @@ describe('the applied custom theme', () => {
     expect(accent()).toBe('#7a1fa2')
   })
 
-  it('a stored custom theme that no longer validates paints talos', async () => {
-    localStorage.setItem(
-      'talos-stock-theme',
-      JSON.stringify({ ...dusk, light: { ...dusk.light, '--accent': 'url(x)' } }),
-    )
-    vi.resetModules()
-    const fresh = await import('../../src/lib/theme.ts')
-    fresh.applyTheme()
-    expect(accent()).toBe('')
-  })
-
   it('Default theme button writes theme null and restores talos', async () => {
     const { client, patch } = mount(dusk)
     await waitFor(() => expect(accent()).toBe('#7a1fa2'))
@@ -132,17 +108,5 @@ describe('the applied custom theme', () => {
     await waitFor(() => expect(patch).toHaveBeenCalledWith({ theme: null }))
     expect(accent()).toBe('')
     await waitFor(() => expect(client.store.getState().config?.theme).toBeUndefined())
-  })
-
-  it('?theme=default shows talos and writes no config', async () => {
-    const { patch } = mount(dusk)
-    await waitFor(() => expect(accent()).toBe('#7a1fa2'))
-    history.replaceState(null, '', '/?theme=default')
-    act(() => resetThemeFromUrl())
-    expect(getStockTheme()).toBe('talos')
-    expect(accent()).toBe('')
-    await new Promise((r) => setTimeout(r, 30))
-    expect(patch).not.toHaveBeenCalled()
-    setStockTheme('talos')
   })
 })

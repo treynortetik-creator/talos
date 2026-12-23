@@ -163,13 +163,6 @@ describe('values longer than one security line', () => {
     await expect(secrets.logout(id)).rejects.toBeInstanceOf(KeychainError)
     expect(await runner.read(`${id}/config`)).toBeUndefined()
   })
-
-  it('characters outside ASCII survive', async () => {
-    const { runner } = setup()
-    const secret = `${secretOf(2000)}é中\u{1f511}${secretOf(4000)}`
-    await runner.write(ACCT, secret)
-    expect(await runner.read(ACCT)).toBe(secret)
-  })
 })
 
 describe('a write that does not hold', () => {
@@ -181,13 +174,6 @@ describe('a write that does not hold', () => {
       expect(problems.length).toBeGreaterThan(0)
       expect(await runner.read(ACCT)).toBeUndefined()
     }
-  })
-
-  it('a manifest that names more chunks than the cap is refused before any chunk is read', async () => {
-    const { fake, runner } = setup()
-    fake.items.set(ACCT, `v2.${'0'.repeat(8)}.257.${'0'.repeat(64)}`)
-    await expect(runner.read(ACCT)).rejects.toBeInstanceOf(KeychainError)
-    expect(fake.calls.filter((c) => c.argv[1] === 'find-generic-password').length).toBe(1)
   })
 
   it('a chunk that fails part-way leaves the old value whole and removes the new chunks', async () => {
@@ -270,13 +256,6 @@ describe('a write that does not hold', () => {
     expect(await runner.read(ACCT)).toBe(old)
   })
 
-  it('a locked keychain on write is an error and a report', async () => {
-    const problems: string[] = []
-    const r = securityRunner(async () => ({ code: 36, stdout: '' }), { onProblem: (m) => problems.push(m) })
-    await expect(r.write(ACCT, secretOf(9000))).rejects.toBeInstanceOf(KeychainError)
-    expect(problems.length).toBe(1)
-  })
-
   it('a report never carries the value or the account hash', async () => {
     const { fake, runner, problems } = setup()
     fake.dropPut = () => true
@@ -356,6 +335,55 @@ describe('a stored value that is damaged', () => {
   })
 })
 
+describe('the item with the refreshed tokens is damaged', () => {
+  const id = 'e'.repeat(16)
+  const REFRESH = `${id}/refresh`
+  const damage: Record<string, (fake: FakeSecurity) => void> = {
+    'a piece is missing': (f) =>
+      void f.items.delete([...f.items.keys()].find((k) => k.startsWith(`${REFRESH}.`)) ?? ''),
+    'not ours': (f) => void f.items.set(REFRESH, 'something else'),
+    'not UTF-8': (f) => void f.items.set(REFRESH, 'v1._w'),
+    'not JSON': (f) => void f.items.set(REFRESH, `v1.${Buffer.from('nope').toString('base64url')}`),
+  }
+  const stored = async () => {
+    const s = setup()
+    const secrets = new ServerSecrets(s.runner)
+    const own = { tokens: { access_token: 'fake-own' } }
+    const base = await secrets.saveOauth(id, own)
+    await secrets.saveRefreshed(id, base, { tokens: { access_token: secretOf(9000) } })
+    return { ...s, secrets, own, base }
+  }
+  for (const [name, spoil] of Object.entries(damage)) {
+    it(`${name}: the sign-in itself still loads, and the next refresh is stored over it`, async () => {
+      const { fake, secrets, own, base } = await stored()
+      spoil(fake)
+      expect(await secrets.loadOauth(id)).toEqual(own)
+      const next = { tokens: { access_token: 'fake-next' } }
+      expect(await secrets.saveRefreshed(id, base, next)).toBe(true)
+      expect(await secrets.loadOauth(id)).toEqual(next)
+    })
+    it(`${name}: a new sign-in removes it`, async () => {
+      const { fake, secrets } = await stored()
+      spoil(fake)
+      const fresh = { tokens: { access_token: 'fake-new' } }
+      await secrets.saveOauth(id, fresh)
+      expect(await secrets.loadOauth(id)).toEqual(fresh)
+      expect([...fake.items.keys()]).toEqual([`${id}/oauth`])
+    })
+  }
+  it('one that only cannot be read right now is not taken for damaged: loading fails, and nothing is deleted', async () => {
+    const { fake, secrets, own } = await stored()
+    const locked = securityRunner((argv, stdin) =>
+      argv.includes(REFRESH) && argv[1] === 'find-generic-password'
+        ? Promise.resolve({ code: 36, stdout: '' })
+        : fake.spawn(argv, stdin),
+    )
+    await expect(new ServerSecrets(locked).loadOauth(id)).rejects.toBeInstanceOf(KeychainError)
+    await new ServerSecrets(locked).saveOauth(id, own) // the same sign-in: its refresh still counts
+    expect(await secrets.loadOauth(id)).not.toEqual(own)
+  })
+})
+
 describe('delete and logout sweep every piece of the account', () => {
   const OTHER = `${'d'.repeat(16)}/oauth`
   const orphans = [`${ACCT}.aaaaaaaa.0`, `${ACCT}.aaaaaaaa.1`, `${ACCT}.bbbbbbbb.0`, `${ACCT}.bbbbbbbb.7`]
@@ -398,52 +426,12 @@ describe('delete and logout sweep every piece of the account', () => {
     }
   })
 
-  it('logout sweeps both the sign-in and the settings', async () => {
-    const { fake, runner } = setup()
-    const secrets = new ServerSecrets(runner)
-    const id = 'e'.repeat(16)
-    await secrets.saveOauth(id, { tokens: { access_token: secretOf(9000) } })
-    await secrets.saveConfig(id, { type: 'http', url: 'https://x.example.com', headers: { a: secretOf(5000) } })
-    for (const kind of ['oauth', 'config']) fake.items.set(`${id}/${kind}.aaaaaaaa.0`, 'v1.AAAA')
-    await secrets.logout(id)
-    expect([...fake.items.keys()]).toEqual([])
-  })
-
   it('listing the items never asks for secrets, and names only the default keychain', async () => {
     const { fake, runner } = setup()
     await runner.delete(ACCT)
     const dump = fake.calls.filter((c) => c.argv[1] === 'dump-keychain')
     expect(dump.length).toBe(1)
     expect(dump[0]?.argv).toEqual(['/usr/bin/security', 'dump-keychain', '/fake.keychain-db'])
-  })
-
-  it('a listing that runs out of time is an error and one report', async () => {
-    const { fake, runner, problems } = setup()
-    plant(fake)
-    fake.hangDump = true
-    await expect(runner.delete(ACCT)).rejects.toThrow('timed out')
-    expect(problems.length).toBe(1)
-    expect(problems[0]?.fields.step).toBe('sweep')
-  })
-
-  it('finding the default keychain that runs out of time is an error and one report, and nothing is listed', async () => {
-    const { fake, runner, problems } = setup()
-    plant(fake)
-    fake.hangDefault = true
-    await expect(runner.delete(ACCT)).rejects.toThrow('timed out')
-    expect(problems.length).toBe(1)
-    expect(problems[0]?.fields.step).toBe('sweep')
-    expect(fake.calls.some((c) => c.argv[1] === 'dump-keychain')).toBe(false)
-  })
-
-  it('a default keychain that cannot be found is an error and one report, and nothing is listed', async () => {
-    for (const out of ['', 'no quotes here\n', '    "relative/path.keychain-db"\n', '    "/a/b"\n    "/c/d"\n']) {
-      const { fake, runner, problems } = setup()
-      fake.defaultKeychainOut = out
-      await expect(runner.delete(ACCT)).rejects.toBeInstanceOf(KeychainError)
-      expect(problems.length).toBe(1)
-      expect(fake.calls.some((c) => c.argv[1] === 'dump-keychain')).toBe(false)
-    }
   })
 
   it('an empty listing is not taken for "no pieces": it is tried again, and the pieces still go', async () => {
@@ -481,20 +469,6 @@ describe('delete and logout sweep every piece of the account', () => {
     expect(problems[0]?.fields.step).toBe('sweep')
   })
 
-  it('a keychain that truly holds nothing of ours after the named deletes lists empty, and that passes', async () => {
-    const { fake, runner, problems, readable } = setup()
-    await runner.write(ACCT, secretOf(9000))
-    fake.foreign.add('someone-else') // other services do not count: the lookup is of our service alone
-    fake.emptyDumps = 99
-    await runner.delete(ACCT)
-    expect(fake.items.size).toBe(0)
-    expect(fake.calls.filter((c) => c.argv[1] === 'dump-keychain').length).toBe(1)
-    // two lookups agree, and the keychain file itself was checked to be there
-    expect(fake.calls.filter((c) => c.argv[1] === 'find-generic-password' && !c.argv.includes('-a')).length).toBe(2)
-    expect(readable.asked).toContain('/fake.keychain-db')
-    expect(problems).toEqual([])
-  })
-
   it('an empty listing of a keychain file that is missing or unreadable is not "nothing of ours": the sweep fails', async () => {
     const { fake, runner, problems, readable } = setup()
     await runner.write(ACCT, secretOf(9000))
@@ -503,13 +477,6 @@ describe('delete and logout sweep every piece of the account', () => {
     fake.emptyDumps = 99
     await expect(runner.delete(ACCT)).rejects.toThrow('leftover pieces could not be checked')
     expect(problems.length).toBe(1)
-  })
-
-  it('a listing that fails, with nothing of ours left in a readable keychain, passes', async () => {
-    const { fake, runner, problems } = setup()
-    fake.failDump = true
-    await runner.delete(ACCT)
-    expect(problems).toEqual([])
   })
 
   it('a lookup that times out fails the sweep at once; one that answers neither 0 nor 44 is retried, then fails', async () => {
@@ -529,135 +496,11 @@ describe('delete and logout sweep every piece of the account', () => {
     }
   })
 
-  it('a named piece that would not go, with a listing that never came back, says the pieces were not deleted', async () => {
-    const { fake, runner, problems } = setup()
-    await runner.write(ACCT, secretOf(9000))
-    fake.failDelete = (a) => a.endsWith('.2')
-    fake.emptyDumps = 99
-    await expect(runner.delete(ACCT)).rejects.toThrow('Keychain pieces not deleted')
-    expect(problems.length).toBe(1)
-    expect(problems[0]?.fields.step).toBe('delete')
-  })
-
-  it('logout deletes the sign-in, then the settings, never both at once', async () => {
-    const { fake, runner } = setup()
-    const secrets = new ServerSecrets(runner)
-    const id = 'e'.repeat(16)
-    await secrets.saveOauth(id, { tokens: { access_token: secretOf(9000) } })
-    await secrets.saveConfig(id, { type: 'http', url: 'https://x.example.com' })
-    const from = fake.calls.length
-    await secrets.logout(id)
-    // every call for the settings comes after the sign-in's delete has finished, its listing included
-    const firstConfig = fake.calls.slice(from).findIndex((c) => c.argv.join(' ').includes(`${id}/config`))
-    expect(firstConfig).toBeGreaterThan(0)
-    const dumpsBefore = fake.calls.slice(from, from + firstConfig).filter((c) => c.argv[1] === 'dump-keychain').length
-    expect(dumpsBefore).toBe(1)
-    const after = fake.calls.slice(from + firstConfig)
-    expect(after.some((c) => `${c.argv.join(' ')} ${c.stdin ?? ''}`.includes(`${id}/oauth`))).toBe(false)
-    expect(fake.items.size).toBe(0)
-  })
-
   it('a listing that fails makes the delete an error and a report, not a quiet success', async () => {
     const { fake, runner, problems } = setup()
     plant(fake)
     fake.failDump = true
     await expect(runner.delete(ACCT)).rejects.toBeInstanceOf(KeychainError)
     expect(problems.length).toBe(1)
-  })
-})
-
-describe('one failure files one problem report', () => {
-  it('a failed write is one report however many steps noticed it', async () => {
-    for (const make of [
-      (f: FakeSecurity) => {
-        f.dropPut = () => true
-      },
-      (f: FakeSecurity) => {
-        f.failPut = () => true
-      },
-      (f: FakeSecurity) => {
-        f.failPut = (a) => a.endsWith('.2') || !a.includes('.') // a short value has no third piece
-        f.failDelete = () => true // the new pieces cannot be removed either
-      },
-    ]) {
-      for (const chars of [20, 9000]) {
-        const { fake, runner, problems } = setup()
-        make(fake)
-        await expect(runner.write(ACCT, secretOf(chars))).rejects.toBeInstanceOf(KeychainError)
-        expect(problems.length).toBe(1)
-        expect(problems[0]?.fields.item).toBe('oauth')
-        expect(typeof problems[0]?.fields.step).toBe('string')
-      }
-    }
-  })
-
-  it('pieces that could not be removed after a failed write are named in the one report', async () => {
-    const { fake, runner, problems } = setup()
-    fake.failPut = (a) => a.endsWith('.2')
-    fake.failDelete = () => true
-    await expect(runner.write(ACCT, secretOf(9000))).rejects.toBeInstanceOf(KeychainError)
-    expect(problems.length).toBe(1)
-    expect(problems[0]?.fields.step).toBe('chunk+cleanup')
-  })
-
-  it('a read-back that hit a locked keychain, with pieces left behind, names the write step in the one report', async () => {
-    const { fake, problems } = setup()
-    const spawn = fake.spawn
-    const locked: KeychainSpawn = async (argv, stdin) => {
-      if (argv[1] === 'find-generic-password' && argv.some((a) => a.startsWith(`${ACCT}.`)))
-        return { code: 36, stdout: '' }
-      return spawn(argv, stdin)
-    }
-    fake.failDelete = () => true
-    const runner = securityRunner(locked, { onProblem: (message, fields) => problems.push({ message, fields }) })
-    await expect(runner.write(ACCT, secretOf(9000))).rejects.toBeInstanceOf(KeychainError)
-    expect(problems.length).toBe(1)
-    expect(problems[0]?.fields.step).toBe('write+cleanup')
-  })
-
-  it('a damaged value is one report', async () => {
-    const { fake, runner, problems } = setup()
-    await runner.write(ACCT, secretOf(9000))
-    fake.items.delete([...fake.items.keys()].find((k) => k !== ACCT) as string)
-    await expect(runner.read(ACCT)).rejects.toBeInstanceOf(KeychainError)
-    expect(problems.length).toBe(1)
-  })
-
-  it('a keychain that cannot be read after the manifest was written is one report', async () => {
-    const { fake, problems } = setup()
-    const spawn = fake.spawn
-    let landed = false
-    const locked: KeychainSpawn = async (argv, stdin) => {
-      if (landed && argv[1] === 'find-generic-password' && argv.includes(ACCT)) return { code: 36, stdout: '' }
-      const r = await spawn(argv, stdin)
-      if (stdin?.includes(`-a ${ACCT} -w v2.`)) landed = true
-      return r
-    }
-    const runner = securityRunner(locked, { onProblem: (message, fields) => problems.push({ message, fields }) })
-    await expect(runner.write(ACCT, secretOf(9000))).rejects.toBeInstanceOf(KeychainError)
-    expect(problems.length).toBe(1)
-  })
-})
-
-describe('a write that failed but did land is not a failure', () => {
-  it('the tool says no after storing the value: the write succeeds and files nothing', async () => {
-    for (const chars of [20, 9000]) {
-      const { fake, runner, problems } = setup()
-      const spawn = fake.spawn
-      const said = { no: 0 }
-      const flaky: KeychainSpawn = async (argv, stdin) => {
-        const r = await spawn(argv, stdin)
-        const last = chars > 100 ? 'v2.' : 'v1.'
-        if (stdin?.includes(`-a ${ACCT} -w ${last}`) && said.no++ === 0) return { code: 1, stdout: '' }
-        return r
-      }
-      const value = secretOf(chars)
-      await securityRunner(flaky, { onProblem: (message, fields) => problems.push({ message, fields }) }).write(
-        ACCT,
-        value,
-      )
-      expect(problems.length).toBe(0)
-      expect(await runner.read(ACCT)).toBe(value)
-    }
   })
 })

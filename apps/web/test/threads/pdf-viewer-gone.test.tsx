@@ -56,18 +56,3 @@ it('a 410 viewer opened with the size in its link still waits for the Mac past t
   })
   expect(screen.getByTestId('media-failed')).toBeTruthy()
 })
-
-it('a link with no usable size keeps the 20 s wait (a junk size never widens it)', async () => {
-  await openGone((id) => `/pdf/${id}?size=-5`)
-  await act(async () => {
-    await vi.advanceTimersByTimeAsync(21_000)
-  })
-  expect(screen.getByTestId('media-failed')).toBeTruthy()
-})
-
-it('pdfViewerUrl carries only a positive whole size', () => {
-  expect(pdfViewerUrl('md_x', 123)).toBe('/pdf/md_x?size=123')
-  expect(pdfViewerUrl('md_x')).toBe('/pdf/md_x')
-  expect(pdfViewerUrl('md_x', 0)).toBe('/pdf/md_x')
-  expect(pdfViewerUrl('md_x', 1.5)).toBe('/pdf/md_x')
-})

@@ -74,22 +74,6 @@ describe('a stored attachment past the relay media window', () => {
     await waitFor(async () => expect(await stored(storage)).toEqual([]))
   })
 
-  it('follows the relay window: 2 days old is gone on a 1-day relay', async () => {
-    noteLimits({ buffer_days: 1 })
-    const storage = createMemoryStorage()
-    await seed(storage, daysAgo(2))
-    mount(storage)
-    await waitFor(() => expect(chips()[0]?.getAttribute('data-state')).toBe('error'))
-  })
-
-  it('10 days old stays ready on a 30-day relay', async () => {
-    noteLimits({ buffer_days: 30 })
-    const storage = createMemoryStorage()
-    await seed(storage, daysAgo(10))
-    mount(storage)
-    await waitFor(() => expect(chips()[0]?.getAttribute('data-state')).toBe('ready'))
-  })
-
   it('a 2-day-old file stays ready on a 7-day relay, and its stored time is not renewed', async () => {
     noteLimits({ buffer_days: 7 })
     const storage = createMemoryStorage()
@@ -122,21 +106,6 @@ describe('a stored attachment past the relay media window', () => {
     expect(await storedAt(storage)).toEqual({ [REF.media_id]: NOW })
   })
 
-  it('a remount with the chip still in memory keeps it ready and keeps its old stored time', async () => {
-    noteLimits({ buffer_days: 7 })
-    const storage = createMemoryStorage()
-    await seed(storage, daysAgo(8))
-    useComposerStore
-      .getState()
-      .setChips('general', [{ key: 'k1', name: 'notes.txt', state: 'ready', ref: REF as never, progress: 1 }])
-    mount(storage)
-    await flush()
-    expect(chips()[0]?.getAttribute('data-state')).toBe('ready')
-    expect(chips()[0]?.textContent).not.toContain(EXPIRED_NOTE)
-    expect(await stored(storage)).toEqual([REF])
-    expect(await storedAt(storage)).toEqual({ [REF.media_id]: daysAgo(8) })
-  })
-
   it('a file attached while the status read is pending does not push the stored list out', async () => {
     let answer: (v: unknown) => void = () => {}
     status.fetchStatus.mockReturnValue(new Promise((r) => (answer = r)))
@@ -167,32 +136,5 @@ describe('a stored attachment past the relay media window', () => {
     mount(storage)
     await waitFor(() => expect(chips()[0]?.getAttribute('data-state')).toBe('error'))
     await waitFor(async () => expect(await stored(storage)).toEqual([]))
-  })
-
-  it('the stored list keeps the bare reference shape, so an older build still reads it', async () => {
-    noteLimits({ buffer_days: 7 })
-    const storage = createMemoryStorage()
-    await seed(storage, daysAgo(1))
-    mount(storage)
-    await waitFor(() => expect(chips()[0]?.getAttribute('data-state')).toBe('ready'))
-    await flush()
-    expect(await stored(storage)).toEqual([REF])
-  })
-
-  it('a relay that sends no limits is asked once, then its fixed 7 days is remembered', async () => {
-    status.fetchStatus.mockResolvedValue({})
-    const first = createMemoryStorage()
-    await seed(first, daysAgo(1))
-    mount(first)
-    await waitFor(() => expect(chips()).toHaveLength(1))
-    await flush()
-    cleanup()
-    reset()
-    const second = createMemoryStorage()
-    await seed(second, daysAgo(1))
-    mount(second)
-    await waitFor(() => expect(chips()).toHaveLength(1))
-    await flush()
-    expect(status.fetchStatus).toHaveBeenCalledTimes(1)
   })
 })

@@ -165,6 +165,62 @@ class RefreshGuard(unittest.TestCase):
             self.assertEqual(r.stdout.strip(), "True", r.stderr)
         self.owner_taps_pause_all_during_a_hold(tap)
 
+    def hold_on_a_full_disk(self):
+        """`chronos hold` where a file can be made but nothing written into it: a file size limit of 0 stands in for a full disk."""
+        return self.e.run(["/bin/bash", "-c", 'ulimit -f 0; exec "$@"', "x", sys.executable, CLI, "hold"], CHRONOS_NOW=NOW)
+
+    def markers(self):
+        return sorted(n for n in os.listdir(os.path.dirname(self.paused)) if n.startswith("PAUSED") and n != "PAUSED.lock")
+
+    def test_a_hold_on_a_full_disk_never_leaves_the_scheduler_paused(self):
+        self.assertEqual(self.e.due(NOW)[1], ["morning|2026-10-05"])
+        r = self.hold_on_a_full_disk()
+        self.assertNotEqual(r.returncode, 0)
+        self.assertEqual(r.stdout.strip(), "")                  # so refresh-live.sh never calls unhold
+        self.assertEqual(self.markers(), [], "a marker without the hold's note reads as the owner's own Pause all")
+        self.assertEqual(self.e.due(NOW)[1], ["morning|2026-10-05"])
+        self.assertEqual(cli(self.e, "hold").stdout.strip(), "HELD")    # room again: the next update holds and lifts as ever
+        self.assertEqual(cli(self.e, "unhold").stdout.strip(), "LIFTED")
+        self.assertEqual(self.markers(), [])
+
+    def test_a_hold_on_a_full_disk_leaves_the_owners_pause_alone(self):
+        open(self.paused, "w").close()
+        r = self.hold_on_a_full_disk()
+        self.assertEqual((r.returncode, r.stdout.strip()), (0, "ALREADY"), r.stderr)
+        cli(self.e, "unhold")
+        self.assertEqual(self.markers(), ["PAUSED"])
+        self.assertEqual(os.path.getsize(self.paused), 0)
+
+    def hold_with(self, patch):
+        """`hold_all` in a process of its own, after `patch` (code that sees C and P, the marker's path) has run."""
+        code = "import os, signal, sys; sys.path.insert(0, sys.argv[1]); import chronoslib as C; cfg = C.load_config(); P = cfg['pause_all']\n%s\nprint(C.hold_all(cfg))" % patch
+        return self.e.run([sys.executable, "-c", code, os.path.join(os.path.dirname(os.path.dirname(CLI)), "lib")], CHRONOS_NOW=NOW)
+
+    def test_a_hold_killed_before_its_note_is_written_never_leaves_the_scheduler_paused(self):
+        # the update's deadline kills a slow hold: die where the note would be written
+        r = self.hold_with("C.os.fdopen = lambda *a, **k: os.kill(os.getpid(), signal.SIGKILL)")
+        self.assertEqual(r.returncode, -signal.SIGKILL, r.stderr)
+        self.assertFalse(os.path.exists(self.paused))
+        self.assertEqual(self.e.due(NOW)[1], ["morning|2026-10-05"])
+        self.assertEqual(cli(self.e, "hold").stdout.strip(), "HELD")    # and what it left does not stop the next one
+        self.assertEqual(self.markers(), ["PAUSED"])
+
+    def test_a_pause_made_by_hand_while_the_note_is_written_is_kept(self):
+        # `touch PAUSED` takes no lock: it lands just before the marker is put in place
+        r = self.hold_with("link = os.link\ndef late(a, b):\n    open(P, 'w').close()\n    link(a, b)\nC.os.link = late")
+        self.assertEqual((r.returncode, r.stdout.strip()), (0, "ALREADY"), r.stderr)
+        cli(self.e, "unhold")
+        self.assertEqual(self.markers(), ["PAUSED"])
+        self.assertEqual(os.path.getsize(self.paused), 0)
+
+    def test_of_holds_made_at_the_same_time_only_one_is_held(self):
+        for _ in range(5):
+            env = self.e.env(CHRONOS_NOW=NOW)
+            ps = [subprocess.Popen([sys.executable, CLI, "hold"], env=env, stdout=subprocess.PIPE, text=True) for _ in range(6)]
+            self.assertEqual(sorted(p.communicate(timeout=60)[0].strip() for p in ps), ["ALREADY"] * 5 + ["HELD"])
+            self.assertEqual(self.markers(), ["PAUSED"])
+            self.assertEqual(cli(self.e, "unhold").stdout.strip(), "LIFTED")
+
     def event_claim_of_this_process(self):
         """A claim as a live event run records it, with the real `runlog open`. -> (claim name, owner file path, owner dict)."""
         name = "claim-morning-2026-10-05-0123456789"
@@ -210,6 +266,189 @@ class RefreshGuard(unittest.TestCase):
     def test_unhold_with_nothing_held_is_fine(self):
         r = cli(self.e, "unhold")
         self.assertEqual(r.returncode, 0, r.stderr)
+
+
+class RefreshFollowsTheCheckoutInUse(unittest.TestCase):
+    """The kit's record names a folder that is not the checkout being refreshed: another Talos checkout is Talos's own and is followed;
+    anything else is left alone. The installer is a stand-in that does what the real one does to the files and the tick."""
+
+    INSTALLER = """echo "$*" >> "$HOME/installs"
+s="$(cd "$(dirname "$0")" && pwd -P)"; run="$s"
+case " $* " in *" --copy "*) run="$HOME/.local/share/chronos"
+  for d in bin lib ui hooks examples; do rm -r "$run/$d"; cp -R "$s/$d" "$run/$d"; done ;; esac
+echo "<string>$run/bin/chronos-tick.sh</string>" > "$CHRONOS_LAUNCHAGENTS_DIR/io.github.chronos.tick.plist"
+"""
+
+    def setUp(self):
+        self.e = Env([job("morning")])
+        self.addCleanup(self.e.cleanup)
+        self.home = Path(os.path.realpath(self.e.tmp)) / "user"
+        self.live = self.home / ".local/share/chronos"
+        self.old = self.checkout("old-talos")
+        self.new = self.checkout("talos")
+        (self.new / "lib/chronoslib.py").open("a").write("# newer\n")
+        shutil.copytree(self.old, self.live)
+        self.talos = self.home / ".config/talos"
+        self.talos.mkdir(parents=True)
+        self.agents = self.home / "Library/LaunchAgents"
+        self.agents.mkdir(parents=True)
+        self.tick(self.live)
+        self.record(self.old)
+        self.pending = self.talos / "chronos-refresh-pending"
+        self.env = {}
+
+    def checkout(self, name, talos=True):
+        root = self.home / name
+        d = root / "apps/chronos"
+        for n in ("bin", "lib", "ui", "hooks", "examples"):
+            shutil.copytree(Path(ROOT) / n, d / n, ignore=shutil.ignore_patterns("__pycache__"))
+        for n in ("refresh-live.sh", "old-clone.sh"):
+            shutil.copy2(Path(ROOT) / n, d)
+        (d / "install.sh").write_text(self.INSTALLER)
+        if talos:
+            (root / "kit/scripts").mkdir(parents=True)
+            (root / "kit/install.sh").touch()
+            for n in ("talos-jobs.py", "_talos_py.sh"):
+                shutil.copy2(Path(ROOT) / "../../kit/scripts" / n, root / "kit/scripts")
+        return d
+
+    def tick(self, folder):
+        (self.agents / "io.github.chronos.tick.plist").write_text(f"<string>{folder}/bin/chronos-tick.sh</string>\n")
+
+    def record(self, folder):
+        (self.talos / "chronos-dir").write_text(f"{folder}\n")
+
+    def recorded(self):
+        return (self.talos / "chronos-dir").read_text().strip()
+
+    def installs(self):
+        f = self.home / "installs"
+        return f.read_text().splitlines() if f.exists() else []
+
+    def refresh(self):
+        env = self.e.env(
+            HOME=str(self.home), XDG_CONFIG_HOME=str(self.home / ".config"), CHRONOS_LAUNCHAGENTS_DIR=str(self.agents),
+            CHRONOS_LAUNCHCTL="true", **self.env,
+        )
+        r = subprocess.run(["/bin/bash", str(self.new / "refresh-live.sh")], env=env, capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertFalse(Path(self.e.cfg["pause_all"]).exists())
+        return r.stdout.strip()
+
+    def is_new(self, folder):
+        return (folder / "lib/chronoslib.py").read_bytes() == (self.new / "lib/chronoslib.py").read_bytes()
+
+    def assert_untouched(self, out=""):
+        self.assertEqual((out, self.installs()), ("", []))
+        self.assertFalse(self.is_new(self.live))
+        self.assertFalse(self.pending.exists())
+
+    def test_another_talos_checkout_recorded_the_copy_is_refreshed_and_the_record_moves(self):
+        self.assertEqual(self.refresh(), "The scheduler was updated too.")
+        self.assertTrue(self.is_new(self.live))
+        self.assertEqual(self.recorded(), str(self.new))
+        self.assertEqual(self.refresh(), "")
+        self.assertEqual(len(self.installs()), 1)
+
+    def test_the_copy_is_current_already_only_the_record_moves(self):
+        shutil.copy2(self.new / "lib/chronoslib.py", self.live / "lib")
+        self.assertEqual((self.refresh(), self.installs(), self.recorded()), ("", [], str(self.new)))
+
+    def test_a_scheduler_that_runs_in_the_other_talos_checkout_moves_to_this_one(self):
+        self.tick(self.old)
+        agent = self.home / "agent"
+        (agent / ".claude").mkdir(parents=True)
+        (self.talos / "agent-dir").write_text(str(agent))
+        settings = agent / ".claude/settings.json"
+        settings.write_text(json.dumps({"hooks": {"SessionStart": [{"hooks": [
+            {"type": "command", "command": f"python3 {self.old}/hooks/chronos-session-start.py"}]}]}}))
+        self.assertEqual(self.refresh(), "The scheduler was updated too.")
+        self.assertNotIn("--copy", self.installs()[0])
+        self.assertIn(f"{self.new}/bin/chronos-tick.sh", (self.agents / "io.github.chronos.tick.plist").read_text())
+        self.assertIn(f"{self.new}/hooks/", settings.read_text())
+        self.assertNotIn(f"{self.old}/", settings.read_text())
+        self.assertEqual(self.recorded(), str(self.new))
+        self.assertTrue((self.old / "bin/chronos").exists())
+
+    def test_a_move_that_stopped_before_the_record_is_finished(self):
+        self.tick(self.new)
+        self.assertEqual((self.refresh(), self.installs(), self.recorded()), ("", [], str(self.new)))
+
+    def test_an_agent_with_no_chronos_hook_gets_none(self):
+        agent = self.home / "agent"
+        (agent / ".claude").mkdir(parents=True)
+        (self.talos / "agent-dir").write_text(str(agent))
+        (agent / ".claude/settings.json").write_text("{}")
+        self.refresh()
+        self.assertEqual((agent / ".claude/settings.json").read_text(), "{}")
+
+    def test_a_chronos_that_is_not_talos_s_is_left_alone(self):
+        for folder in (self.checkout("someone", talos=False), self.home / "my-chronos"):
+            folder.mkdir(parents=True, exist_ok=True)
+            self.record(folder)
+            self.assert_untouched(self.refresh())
+            self.assertEqual(self.recorded(), str(folder))
+
+    def test_a_recorded_folder_that_is_gone_is_left_alone_and_the_log_says_so(self):
+        shutil.rmtree(self.old.parent.parent)
+        self.assert_untouched(self.refresh())
+        self.assertEqual(self.recorded(), str(self.old))
+        self.assertIn(f"{self.old}, which is not there", (self.talos / "chronos-refresh.log").read_text())
+
+    def test_the_app_s_own_checkout_decides_which_one_is_in_use(self):
+        app = self.home / "Library/Application Support/app.talos.desktop"
+        app.mkdir(parents=True)
+        (app / "checkout").write_text(f"{self.old.parent.parent}\n")
+        self.assert_untouched(self.refresh())
+        self.assertEqual(self.recorded(), str(self.old))
+        (app / "checkout").write_text(f"{self.new.parent.parent}\n")
+        self.assertEqual(self.refresh(), "The scheduler was updated too.")
+        self.assertEqual(self.recorded(), str(self.new))
+
+    def test_a_job_running_during_the_update_leaves_a_note_and_the_next_quiet_run_finishes(self):
+        for recorded in (self.new, self.old):
+            with self.subTest(recorded=recorded):
+                self.record(recorded)
+                shutil.copy2(self.old / "lib/chronoslib.py", self.live / "lib")
+                claim = Path(self.e.cfg["state_dir"]) / "claim-morning-2026-10-05-0123456789"
+                claim.mkdir(parents=True)
+                before = len(self.installs())
+                self.assertEqual(self.refresh(), "The scheduler wasn't updated this time (a job was running). It'll try again soon.")
+                self.assertEqual((self.recorded(), len(self.installs())), (str(recorded), before))
+                self.assertEqual(self.pending.read_text().strip(), str(self.new))
+                claim.rmdir()
+                self.assertEqual(self.refresh(), "The scheduler was updated too.")
+                self.assertFalse(self.pending.exists())
+                self.assertEqual(self.recorded(), str(self.new))
+
+    def test_the_clone_an_older_kit_made_moves_at_the_next_quiet_run_after_a_job(self):
+        old = self.home / ".local/share/talos/chronos"
+        shutil.copytree(self.old, old)
+        git = lambda *a: subprocess.run(["git", "-C", str(old), "-c", "user.name=t", "-c", "user.email=t@example.com", *a],
+                                        check=True, capture_output=True, text=True).stdout.strip()
+        git("init", "-q")
+        git("remote", "add", "origin", "https://github.com/treynortetik-creator/chronos")
+        git("add", "-A")
+        git("commit", "-q", "-m", "x")
+        self.env = {"TALOS_OLD_CLONE_PINS": git("rev-parse", "HEAD"), "CHRONOS_OLD_CLONE_SETTLE_S": "0"}
+        self.record(old)
+        self.tick(old)
+        claim = Path(self.e.cfg["state_dir"]) / "claim-morning-2026-10-05"
+        claim.mkdir(parents=True)
+        self.assertEqual(self.refresh(), "The scheduler wasn't updated this time (a job was running). It'll try again soon.")
+        self.assertEqual((self.recorded(), self.installs()), (str(old), []))
+        self.assertTrue(self.pending.exists())
+        claim.rmdir()
+        self.assertIn("Your scheduler now runs from the copy that comes with Talos.", self.refresh())
+        self.assertEqual((self.recorded(), self.pending.exists()), (str(self.new), False))
+        self.assertIn(f"{self.new}/bin/chronos-tick.sh", (self.agents / "io.github.chronos.tick.plist").read_text())
+
+    def test_an_installer_that_fails_is_not_tried_again_by_itself(self):
+        self.pending.write_text(f"{self.new}\n")
+        (self.new / "install.sh").write_text("exit 14\n")
+        self.assertIn("didn't finish updating", self.refresh())
+        self.assertFalse(self.pending.exists())
+        self.assertEqual(self.recorded(), str(self.old))
 
 
 class RefreshInstaller(unittest.TestCase):
@@ -313,7 +552,7 @@ class RefreshInstaller(unittest.TestCase):
         self.assertLess(installer_limit + 4 * 20 + 2 + 2, 300)
 
     def assert_mac_installer_rolled_back(self, interrupt=None):
-        for name in ("install.sh", "launchd-guard.sh"):
+        for name in ("install.sh", "launchd-guard.sh", "runtime-copy.sh"):
             shutil.copy2(Path(ROOT) / name, self.src)
         shutil.copytree(Path(ROOT) / "launchd", self.src / "launchd")
         agents = self.home / "Library/LaunchAgents"

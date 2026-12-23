@@ -427,12 +427,283 @@ def entries(fields):
     return got if isinstance(got, list) else list(_walk(fields))
 
 
-def fields_from_text(text, truncated=False):
-    """The note's frontmatter fields. Adds UNDECIDED when the block could not be judged. No opening fence -> {}."""
-    sp = _split(text)
-    if sp is None:
-        return {}
-    block, closed = sp
+# ---- #2049: a quote that runs over several lines, plain private marks, and a mark right after the header ----------------------------------
+# Two jobs, kept apart. The quote tracker (_split_ext) only decides WHERE THE HEADER ENDS: a `---` or `...` line inside an open quote does not
+# end it. The marks (extra_marks) are read from every line that starts in column 0, whether or not a quote seems open there: a quote
+# never hides a mark.
+MAX_CAND = 20000            # quote, bracket and comment marks looked at in one note (an ordinary header holds a few hundred); more is hostile text: undecided
+MAX_RUN = 200               # lines of the run read after the header
+_DQ = re.compile(r'[^"\\]*(?:\\.[^"\\]*)*"')            # the rest of a double-quoted string, up to its closing quote
+_SQ = re.compile(r"[^']*(?:''[^']*)*'(?!')")            # the rest of a single-quoted string (`''` is a quote inside it)
+_CAND = re.compile(r"""["'#\[\]{}]""")
+_MARKERS = re.compile(r"[ \t]*(?:[-?][ \t]+)*")
+_BSCALAR = re.compile(r"(?:^|[ \t])[|>][-+0-9]{0,2}[ \t]*(?:#.*)?$")
+_TAILKEY = re.compile(r"""^[^\s#\-?:!&*'"\[\]{}|>%@`,][^:]{0,64}:(?:[ \t]|$)""")
+_SIMPLE = re.compile(r"""^[A-Za-z_][\w -]*:[ \t]+(?:"[^"\\\n]*"|'[^'\n]*')[ \t]*$""")     # `key: "closed value"`: nothing carries over
+_ASCII_KEY = re.compile(r"^[ -~]*$")
+_TAGLEAD = re.compile(r"^(?:[!&]\S*[ \t]+)+")                 # a YAML tag or anchor in front of a value
+_SPLIT = re.compile(r"[,\[\]{}\n]")
+YES_WORDS = {"true", "yes", "on", "1"}
+TAG_WORDS = {"private", "confidential", "archived", "superseded"}
+
+
+def _opens(ln, c, flow, mend):
+    """Does the quote at position c open a quoted value? It does at the start of a value: after the line's indent and list marks, after
+    `key:`, after `[` or `{`, after a comma inside a flow list, after a tag or an anchor. In the middle of a plain value (`Bob's`) it does not."""
+    for _ in range(4):
+        k = c - 1
+        while k >= 0 and ln[k] in " \t":
+            k -= 1
+        if k < 0:
+            return True
+        ch = ln[k]
+        if ch in "[{":
+            return True
+        if ch == ":":
+            return c - 1 > k or flow > 0
+        if ch == ",":
+            return flow > 0
+        if ch in "-?":
+            return c - 1 > k and k < mend
+        s = k
+        while s >= 0 and ln[s] not in " \t" and k - s < 64:
+            s -= 1
+        if s < 0 or ln[s + 1] not in "!&" or ln[s] not in " \t":
+            return False
+        c = s + 1                       # a tag or anchor: the quote opens where that token would open a value
+    return False
+
+
+def _scan_line(ln, st):
+    """Advance the state st = [open quote or "", flow depth, marks seen, undecided] over one header line."""
+    p = 0
+    if not st[0] and "#" not in ln:
+        if '"' not in ln and "'" not in ln:                 # no quote and no comment: only the flow depth can change
+            if "[" in ln or "{" in ln or "]" in ln or "}" in ln:
+                st[1] = max(0, st[1] + ln.count("[") + ln.count("{") - ln.count("]") - ln.count("}"))
+            return
+        if st[1] == 0 and _SIMPLE.match(ln):
+            return
+    if st[0]:
+        m = (_DQ if st[0] == '"' else _SQ).match(ln)
+        if not m:
+            return
+        p, st[0] = m.end(), ""
+    mend = _MARKERS.match(ln).end()
+    while True:
+        m = _CAND.search(ln, p)
+        if not m:
+            return
+        c, ch = m.start(), m.group()
+        st[2] += 1
+        if st[2] > MAX_CAND:
+            st[3] = True
+            return
+        if ch == "#":
+            if c == 0 or ln[c - 1] in " \t":
+                return
+            p = c + 1
+        elif ch in "[{":
+            st[1] += 1
+            p = c + 1
+        elif ch in "]}":
+            st[1] = max(0, st[1] - 1)
+            p = c + 1
+        elif _opens(ln, c, st[1], mend):
+            m2 = (_DQ if ch == '"' else _SQ).match(ln, c + 1)
+            if not m2:
+                st[0] = ch
+                return
+            p = m2.end()
+        else:
+            p = c + 1
+
+
+def _split_ext(text):
+    """Where a quote left open hides a fence line. None when the text has no opening fence. Else a dict: short_end (index of the first
+    `---` or `...` line, or None), swallowed (a quote was open at that line, so the header may run on), lines (the longer header: up to
+    the first fence line that no quote covers, or the end of the text; only built when swallowed), bad (too many marks to read) and
+    all (the line list). The quote tracking decides only where the longer header ends: it never skips or judges a line."""
+    lines = text.lstrip("\ufeff").splitlines()
+    i = 0
+    while i < len(lines) and not lines[i].strip():
+        i += 1
+    if i >= len(lines) or lines[i].rstrip() != "---":
+        return None
+    st, bs, short_end, swallowed, long_end = ["", 0, 0, False], -1, None, False, len(lines)
+    for k in range(i + 1, len(lines)):
+        ln = lines[k]
+        if bs >= 0:
+            if not ln.strip() or len(ln) - len(ln.lstrip(" \t")) > bs:
+                continue
+            bs = -1
+        if ln.rstrip() in ("---", "..."):
+            if short_end is None:
+                short_end = k
+                swallowed = bool(st[0])
+                if not swallowed:
+                    break
+            if not st[0]:
+                long_end = k
+                break
+        if not st[0] and st[1] and ln[:1] not in (" ", "\t", ""):
+            st[1] = 0
+        _scan_line(ln, st)
+        if not st[0] and ("|" in ln or ">" in ln) and _BSCALAR.search(ln):
+            me = _MARKERS.match(ln).end()
+            bs = len(ln) - len(ln.lstrip(" \t")) if ln[me:me + 1] in ("|", ">") else me
+    return {"short_end": short_end, "swallowed": swallowed, "lines": lines[i + 1:long_end] if swallowed else [], "long_end": long_end if long_end < len(lines) else None,
+            "bad": st[3], "all": lines}
+
+
+def _cut_comment(s, tagged):
+    """`s` without a trailing ` # comment`. With `tagged` a `#word` is kept (it is a tag), only `# ` and a bare `#` start a comment."""
+    k = s.find("#")
+    while k >= 0:
+        if (k == 0 or s[k - 1] in " \t") and (not tagged or k + 1 == len(s) or s[k + 1] in " \t"):
+            return s[:k].rstrip()
+        k = s.find("#", k + 1)
+    return s.strip()
+
+
+def _word(t):
+    """A value or tag in one form for an exact comparison: no brackets, quotes or `#` around it, folded."""
+    return _nv(_nv(t).strip("[]").lstrip("#").strip("[]"))
+
+
+def _keyline(ln):
+    """(key, rest of the line) for a line that starts a top-level `key:` in column 0, else None."""
+    if ln[:1] in ("", "-", "#", " ", "\t"):
+        return None
+    j = ln.find(":", 0, 80)
+    if j <= 0:
+        return None
+    key = ln[:j].strip("\"' \t")
+    return (key.lower() if _ASCII_KEY.match(key) else _norm(key)), ln[j + 1:]
+
+
+def _region(lines, i, rest):
+    """The text of a key's value: after the colon, and the lines under it up to the next key that starts in column 0. Every line is read."""
+    parts = []
+    r = _cut_comment(rest, True)
+    if r:
+        parts.append(r)
+    for j in range(i + 1, len(lines)):
+        ln = lines[j]
+        if _keyline(ln) is not None:
+            break
+        s = ln.strip()
+        if s and not s.startswith("# ") and s != "#":
+            s = re.sub(r"^(?:-[ \t]+)+", "", s) if s[0] == "-" else s
+            if s and s != "-":
+                parts.append(_cut_comment(s, True))
+    return [p for p in parts if p]
+
+
+def _tokens(parts, comma_plain):
+    """The whole values a key's value is made of. A flow list `[a, "b"]` is one value per entry; a plain, quoted or folded value is one
+    value, or one per comma when `comma_plain` (tags); a block list is one value per line. Quotes are only trimmed off the ends, never
+    followed, so an apostrophe inside an item changes nothing."""
+    if not parts:
+        return []
+    first = _TAGLEAD.sub("", parts[0])
+    if first.startswith("["):
+        pieces = _SPLIT.split(" ".join([first] + parts[1:]))
+    elif comma_plain:
+        pieces = [x for p in [first] + parts[1:] for x in p.split(",")]
+    else:
+        pieces = [first] + parts[1:]
+    return [t.strip(" \t\"'") for t in pieces]
+
+
+def _scalar_yes(lines, i, rest):
+    """Does a `private:`-like key say yes: true, yes, on or 1 (any case, quoted or not, a trailing comment allowed), on its line or on the
+    next one? A list, a mapping, a link or any other text is not a yes."""
+    r = _TAGLEAD.sub("", _cut_comment(rest, False))
+    if r:
+        return _nv(r.strip(" \t\"'")) in YES_WORDS
+    for j in range(i + 1, len(lines)):
+        ln = lines[j]
+        s = ln.strip()
+        if not s or s.startswith("#"):
+            continue
+        if _keyline(ln) is not None or s[0] in "-[{|>" or ": " in s:
+            return False
+        return _nv(_cut_comment(s, False).strip(" \t\"'")) in YES_WORDS
+    return False
+
+
+def extra_marks(lines, tail=False):
+    """Entries for the plain private marks on lines that start in column 0: `private:` or `archive:` saying true, yes, on or 1;
+    `visibility: private`; a tag that is exactly private, confidential, archived or superseded; a `status:` that is, whole, private or
+    archive. In a run after the header (`tail`) also `confidential:` and `archived:` saying yes and a whole status archived or
+    superseded. Only exact values count. Each mark is the pair a note's own `confidential:` or `status:` would leave."""
+    out = []
+    yes_keys = ("private", "archive", "confidential", "archived") if tail else ("private", "archive")
+    status_words = ("private", "archive", "archived", "superseded") if tail else ("private", "archive")
+    for i, ln in enumerate(lines):
+        kl = _keyline(ln)
+        if kl is None:
+            continue
+        key, rest = kl
+        if key in yes_keys:
+            if _scalar_yes(lines, i, rest):
+                out.append(("archived" if key.startswith("archive") else "confidential", True))
+        elif key in ("visibility", "tags", "tag", "status"):
+            parts = _region(lines, i, rest)
+            low = " ".join(parts).lower()
+            if not ("priv" in low or "archiv" in low or "confid" in low or "supers" in low or not low.isascii()):
+                continue                    # none of the four words is anywhere in it (the quick way out for an ordinary line)
+            toks = [_word(t) for t in _tokens(parts, key in ("tags", "tag")) if len(t) < 64]
+            if key == "visibility" and "private" in toks:
+                out.append(("confidential", True))
+            elif key in ("tags", "tag"):
+                for w in toks:
+                    if w in TAG_WORDS:
+                        out.append(("status", "superseded") if w == "superseded" else ("confidential", True))
+            elif key == "status" and any(w in status_words for w in toks):
+                out.append(("confidential", True) if any(w in ("private", "archive") for w in toks) else ("status", "archived"))
+    return out
+
+
+def tail_marks(after, end):
+    """Marks in the run of lines right after a header closed by `---` or `...`, when the next non-blank text is another fence or a
+    `key:` line. Only the exact values of extra_marks count; the run never makes a note undecided."""
+    j = end + 1
+    n = len(after)
+    while j < n and not after[j].strip():
+        j += 1
+    if j >= n or not (after[j].rstrip() in ("---", "...") or (len(after[j]) <= 2048 and _TAILKEY.match(after[j]))):
+        return []
+    while j < n and (after[j].rstrip() in ("---", "...") or not after[j].strip()):
+        j += 1
+    run = []
+    while j < n and len(run) < MAX_RUN and after[j].strip() and after[j].rstrip() not in ("---", "...") and len(after[j]) <= 2048:
+        run.append(after[j])
+        j += 1
+    return extra_marks(run, True) if run else []
+
+
+def top_status_words(text):
+    """The words of every `status:` that starts a line of a note's header, for the dream cycle's frozen rule (a word after it, on the next
+    line, in an Obsidian list or a flow list). The header is the lines up to the first `---` or `...`, whatever quotes do in it, as main
+    read it; a nested key (indented) never counts. [] when the header never closes."""
+    sp = _split(text or "")
+    if sp is None or not sp[1]:
+        return []
+    out = []
+    lines = sp[0]
+    for i, ln in enumerate(lines):
+        kl = _keyline(ln)
+        if kl and kl[0] == "status":
+            rest = kl[1].strip()
+            out += _tokens(_region(lines, i, kl[1]) or [rest], False)
+            if rest.startswith("#"):
+                out.append(rest)            # `status: # superseded` froze a note before; it still does
+    return out
+
+
+def _fields_of(block, closed, truncated):
     fields = None
     if closed and _LOADER is not None:
         try:
@@ -449,6 +720,31 @@ def fields_from_text(text, truncated=False):
     if (not closed and truncated) or bad:
         out[UNDECIDED] = True               # cut off inside an open block, or a line that is not tied to an ordinary key (scan_block)
     return out
+
+
+def fields_from_text(text, truncated=False):
+    """The note's frontmatter fields. Adds UNDECIDED when the block could not be judged. No opening fence -> {}.
+    A note is hidden when main's own reading says so, or the SHORT header (the lines up to the first fence) holds a mark on a line that
+    starts in column 0, or, when an open quote swallowed that fence, the LONG header (up to the next fence no quote covers) holds an
+    exact mark. The lines right after either closing fence are read for exact marks too. Quotes never skip or judge a line."""
+    sp = _split(text)
+    if sp is None:
+        return {}
+    block, closed = sp
+    fields = _fields_of(block, closed, truncated)
+    more = extra_marks(block)
+    ext = _split_ext(text)
+    if closed and ext["short_end"] is not None:
+        more += tail_marks(ext["all"], ext["short_end"])
+    if ext["swallowed"]:
+        more += extra_marks(ext["lines"], True)
+        if ext["long_end"] is not None:
+            more += tail_marks(ext["all"], ext["long_end"])
+    if ext["bad"]:
+        fields[UNDECIDED] = True            # too many quote marks to read: hostile text
+    if more:
+        fields[ENTRIES] = list(entries(fields)) + more
+    return fields
 
 
 def read_fields(path, limit=READ_LIMIT):

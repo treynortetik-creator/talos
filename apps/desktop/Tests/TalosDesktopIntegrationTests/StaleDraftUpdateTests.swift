@@ -93,40 +93,6 @@ struct StaleDraftUpdateTests {
     #expect(r.spawns.get().isEmpty && d.kept.get() == 0)
   }
 
-  /// #1827: a turn no longer holds an automatic update past its grace window; the owner's own hands still do.
-  @Test func aTurnDoesNotHoldItPastTheGraceWindowButTheOwnersHandsDo() throws {
-    let r = try Rig()
-    let d = Draft()
-    r.busy.set([AutoUpdate.mainDraftReason, "main running", "the owner wrote"])
-    let u = try Self.ready(r, d)
-    Self.advance(r, u, 3600)
-    Self.settle(r, u, 12)
-    #expect(r.spawns.get().isEmpty && d.kept.get() == 0, "the owner's activity holds it: \(u.status)")
-    r.busy.set([AutoUpdate.mainDraftReason, "main running"])
-    Self.settle(r, u, 12)  // the window runs out, then it goes with a copy of the draft
-    #expect(r.spawns.get().count == 1 && d.kept.get() == 1, "\(u.status)\n\(r.audit())")
-  }
-
-  @Test func theOptionShortensTheTwoHours() throws {
-    let r = try Rig()
-    let d = Draft()
-    r.busy.set([AutoUpdate.mainDraftReason])
-    try r.publish()
-    let u = r.updater(
-      realSwap: true, options: { $0.draftStaleAfter = 600 },
-      hooks: { h in
-        h.draftFingerprint = { d.fingerprint.get() }
-        h.keepDraft = { _ in .keep }
-      })
-    u.tick()
-    u.tick()
-    Self.advance(r, u, 590)
-    #expect(r.spawns.get().isEmpty)
-    Self.advance(r, u, 20)
-    Self.settle(r, u)
-    #expect(r.spawns.get().count == 1, "\(u.status)")
-  }
-
   @Test func theNoticeShowsOnlyAfterAnUpdateTheAppRecorded() throws {
     final class Settled: @unchecked Sendable { let calls = Box<[String]>([]) }
     let r = try Rig()

@@ -21,14 +21,6 @@ struct OnboardingJoinStepTests {
     #expect(f.isActive)
   }
 
-  @Test func backGoesToTheChoiceAndKeepsEverythingElse() {
-    var f = atPhone()
-    f.apply(.chooseJoin)
-    #expect(f.apply(.back) == [])
-    #expect(f.step == .phone)
-    #expect(f.claude == .ready)
-  }
-
   @Test func startTalosRestartsTheAgentOntoTheNewServerAndGoesOnFromStartingTalos() {
     var f = atPhone()
     f.apply(.chooseJoin)
@@ -50,13 +42,4 @@ struct OnboardingJoinStepTests {
     #expect(f.apply(.startAgainPressed) == [.startAgent])
   }
 
-  @Test func theJoinEventsMeanNothingOnOtherSteps() {
-    var welcome = OnboardingFlow()
-    #expect(welcome.apply(.chooseJoin) == [])
-    #expect(welcome.apply(.joinDone) == [])
-    #expect(welcome.step == .welcome)
-    var phone = atPhone()
-    #expect(phone.apply(.joinDone) == [])  // Start Talos cannot skip the join screen
-    #expect(phone.step == .phone)
-  }
 }

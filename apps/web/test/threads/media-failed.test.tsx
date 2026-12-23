@@ -4,12 +4,11 @@
 // the Mac's answer is an `error{ref}` for the signed frame's id, exactly what the relay forwards to the asker.
 import { createRequire } from 'node:module'
 import { resolve } from 'node:path'
-import { type AttachmentRefT, newId } from '@talos-app/protocol'
+import { type AttachmentRefT, newId, RELAY_STORAGE_LOW } from '@talos-app/protocol'
 import { FakeBridge, FakeRelay, mkFrame, waitFor } from '@talos-app/testkit'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AttachmentView } from '../../src/features/threads/Attachments.tsx'
-import { ImageViewer } from '../../src/features/threads/ImageViewer.tsx'
 import { fetchTimeoutFor } from '../../src/features/threads/media.ts'
 import { ClientProvider } from '../../src/lib/client.ts'
 import { createSocketClient, type SocketClient } from '../../src/lib/socketClient.ts'
@@ -119,87 +118,48 @@ describe('a refused media.fetch fails the chip at once', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
     await waitFor(() => fetchFrames().length === 2, 4000, 'asked again')
   })
-
-  it('an image: same, through useMediaSrc', async () => {
-    const c = await start()
-    const a = att('image', 'image/png', 'photo.png')
-    render(
-      <ClientProvider client={c}>
-        <AttachmentView att={a} message={{ id: newId('m'), thread_id: 'general' } as never} onOpenImage={() => {}} />
-      </ClientProvider>,
-    )
-    fireEvent.error(await screen.findByAltText('photo.png')) // the <img> got a 410
-    await waitFor(() => fetchFrames().length === 1, 4000, 'media.fetch sent')
-    refuse(fetchFrames()[0]?.id, 'mac_offline', 'your Mac is offline')
-    expect(await screen.findByTestId('media-failed')).toBeTruthy()
-  })
-
-  it('an error for some other request is not mistaken for a refusal', async () => {
-    const c = await start()
-    const a = att('file', 'text/csv', 'sheet.csv')
-    render(
-      <ClientProvider client={c}>
-        <AttachmentView att={a} message={{ id: newId('m'), thread_id: 'general' } as never} onOpenImage={() => {}} />
-      </ClientProvider>,
-    )
-    await waitFor(() => fetchFrames().length === 1, 4000, 'media.fetch sent')
-    refuse(newId('m'))
-    await new Promise((r) => setTimeout(r, 200))
-    expect(screen.queryByTestId('media-failed')).toBeNull()
-    expect(screen.getByTestId('media-fetching')).toBeTruthy()
-  })
 })
 
-describe('ImageViewer failed state (#110/#111)', () => {
-  beforeEach(() => {
-    vi.stubGlobal(
-      'ResizeObserver',
-      class {
-        observe() {}
-        disconnect() {}
-        unobserve() {}
-      },
-    )
-  })
+describe('the relay has no room for a file the Mac sent back (#2327)', () => {
+  const full = (ref: unknown) => refuse(ref, RELAY_STORAGE_LOW.error, RELAY_STORAGE_LOW.message)
+  const CASES: Array<[string, AttachmentRefT]> = [
+    ['file chip', att('file', 'text/csv', 'old.csv')],
+    ['image', att('image', 'image/png', 'old.png')],
+    ['video', att('video', 'video/mp4', 'old.mp4')],
+    ['voice note', { ...att('audio', 'audio/mp4', 'old.m4a'), role: 'voice_reply' }],
+    ['text file', att('file', 'text/plain', 'old.txt')],
+    ['markdown file', att('file', 'text/markdown', 'old.md')],
+    ['page', att('file', 'text/html', 'old.html')],
+    ['PDF', att('file', 'application/pdf', 'old.pdf')],
+  ]
+  it.each(CASES)(
+    '%s: says so, never that the Mac is offline or the file is gone; the next refusal is told apart',
+    async (_k, a) => {
+      const c = await start()
+      withholdChipTimeout()
+      const { container } = render(
+        <ClientProvider client={c}>
+          <AttachmentView att={a} message={{ id: newId('m'), thread_id: 'general' } as never} onOpenImage={() => {}} />
+        </ClientProvider>,
+      )
+      const poke = () => {
+        const el = container.querySelector('img, audio')
+        if (el) fireEvent.error(el)
+      }
+      poke()
+      await waitFor(() => fetchFrames().length === 1, 4000, 'media.fetch sent')
+      full(fetchFrames()[0]?.id)
+      const line = await screen.findByTestId('media-failed')
+      expect(line.textContent).toContain(RELAY_STORAGE_LOW.message)
+      expect(line.textContent).not.toMatch(/offline|gone|expired/)
 
-  it('shows what happened with a Retry button instead of a blank stage, and Retry asks again', async () => {
-    const c = await start()
-    const a = att('image', 'image/png', 'photo.png')
-    render(
-      <ClientProvider client={c}>
-        <ImageViewer att={a} onClose={() => {}} />
-      </ClientProvider>,
-    )
-    fireEvent.error(screen.getByAltText('photo.png'))
-    expect(await screen.findByTestId('viewer-fetching')).toBeTruthy()
-    await waitFor(() => fetchFrames().length === 1, 4000, 'media.fetch sent')
-    refuse(fetchFrames()[0]?.id)
-    const failed = await screen.findByTestId('viewer-failed')
-    expect(failed.textContent).toContain("Couldn't load this image")
-    expect(screen.queryByTestId('viewer-fetching')).toBeNull()
-
-    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
-    expect(screen.queryByTestId('viewer-failed')).toBeNull()
-    fireEvent.error(screen.getByAltText('photo.png'))
-    await waitFor(() => fetchFrames().length === 2, 4000, 'asked again')
-  })
-})
-
-describe('a file the storage setting removed', () => {
-  it('says it was removed after N days, as a status, not as a failure (bug hunt core #19)', async () => {
-    const c = await start()
-    withholdChipTimeout()
-    const a = att('file', 'text/csv', 'old.csv')
-    render(
-      <ClientProvider client={c}>
-        <AttachmentView att={a} message={{ id: newId('m'), thread_id: 'general' } as never} onOpenImage={() => {}} />
-      </ClientProvider>,
-    )
-    await waitFor(() => fetchFrames().length === 1, 4000, 'media.fetch sent')
-    refuse(fetchFrames()[0]?.id, 'media_removed', 'Removed from this Mac after 30 days.')
-    const line = await screen.findByTestId('media-removed')
-    expect(line.textContent).toContain('old.csv was removed from your Mac after 30 days')
-    expect(screen.queryByTestId('media-failed')).toBeNull()
-    expect(screen.queryByRole('alert')).toBeNull()
-  })
+      fireEvent.click(screen.getAllByRole('button', { name: 'Retry' })[0] as HTMLElement)
+      poke()
+      await waitFor(() => fetchFrames().length === 2, 4000, 'asked again')
+      refuse(fetchFrames()[1]?.id)
+      const again = await screen.findByTestId('media-failed')
+      expect(again.textContent).toContain('Your Mac may be offline, or the file is gone.')
+      expect(again.textContent).not.toContain(RELAY_STORAGE_LOW.message)
+    },
+  )
 })

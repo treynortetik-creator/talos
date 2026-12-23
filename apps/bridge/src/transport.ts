@@ -2,6 +2,7 @@
 // persisted outbox until the relay acks it, and falls back to the signed HTTP API; headless processes only have HTTP.
 import { type Frame, MAX_FRAME_BYTES } from '@talos-app/protocol'
 import type { Clock } from './clock.ts'
+import { HeldSeen } from './held-seen.ts'
 import type { HistoryStore } from './history-store.ts'
 import type { Logger } from './log.ts'
 import { type BridgeToRelayFrame, HTTP_POSTABLE, type RelayHttp } from './relay-http.ts'
@@ -16,7 +17,7 @@ export interface Transport {
    * that queues the frame, so both are kept or neither is; use `sendRecorded` (recorded-send.ts) instead of passing it.
    */
   sendDurable(frame: Frame, record?: () => void): Promise<DurableResult>
-  /** ack, error, receipt, status, history.page. Dropped when there is no socket. */
+  /** ack, error, receipt, status, history.page. Dropped when there is no socket, except a `seen` receipt (held-seen.ts). */
   sendEphemeral(frame: Frame): boolean
   /**
    * Like sendEphemeral, but waits for the answer where there is one to wait for (a thread session: the hub says whether the
@@ -152,6 +153,30 @@ export function assertFrameFits(frame: { type: string }): void {
   if (bytes > MAX_FRAME_BYTES) throw new FrameTooLargeError(frame.type, bytes)
 }
 
+/** The card a `card.create` frame makes. */
+const createdCard = (frame: Frame): string | undefined => (frame.type === 'card.create' ? frame.card.id : undefined)
+
+/**
+ * The frame a row was queued for, or undefined when its JSON is damaged. That includes JSON that parses but is not that frame any
+ * more (`null`, `{}`, another id): the relay's ack or refusal names the frame id, so such a row would be resent on every `ready` for good.
+ */
+function readRow(row: { id: string; type: string; json: string; card_id?: string | null }) {
+  try {
+    const f = JSON.parse(row.json) as { id?: unknown; type?: unknown; card?: { id?: unknown } | null } | null
+    if (f?.id !== row.id || f.type !== row.type) return undefined
+    if (row.card_id && f.card?.id !== row.card_id) return undefined
+    return f as Record<string, unknown>
+  } catch {
+    return undefined
+  }
+}
+
+/** What an outbox row says about itself beside its JSON. */
+const rowRef = (row: { card_id?: string | null; created_at: number }) => ({
+  ...(row.card_id ? { cardId: row.card_id } : {}),
+  queuedAt: row.created_at,
+})
+
 type Settled = { seq: number | undefined } | { rejected: RelayRejectedError }
 
 export class LiveTransport implements Transport {
@@ -161,6 +186,7 @@ export class LiveTransport implements Transport {
     return this.client.connected
   }
   private waiters = new Map<string, (r: Settled) => void>()
+  private readonly seen = new HeldSeen((f) => this.client.send(f as unknown as Record<string, unknown>))
 
   constructor(
     private readonly client: Wire,
@@ -176,6 +202,10 @@ export class LiveTransport implements Transport {
       json: string
       reason: DropReason
       cardKind?: string
+      /** For `card.create`: its card, known even when the JSON cannot be read (absent for a row an older build queued). */
+      cardId?: string
+      /** When it was queued (ms). */
+      queuedAt?: number
       /** For `expired`: how long it waited and how often the relay was offered it. */
       ageMs?: number
       attempts?: number
@@ -224,6 +254,7 @@ export class LiveTransport implements Transport {
         type: row.type,
         json: row.json,
         reason: 'refused',
+        ...rowRef(row),
         ...(kind ? { cardKind: kind } : {}),
       })
     }
@@ -231,12 +262,18 @@ export class LiveTransport implements Transport {
   }
 
   sendEphemeral(frame: Frame): boolean {
-    return this.client.send(frame as unknown as Record<string, unknown>)
+    return this.seen.offer(frame)
+  }
+
+  /** After `ready`: the `seen` receipts the last link did not take. */
+  flushSeen() {
+    this.seen.flush()
   }
 
   async sendDurable(frame: Frame, record?: () => void): Promise<DurableResult> {
     assertFrameFits(frame)
-    const queue = () => this.store.outboxAdd(frame.id, frame.type, JSON.stringify(frame), this.clock.now())
+    const queue = () =>
+      this.store.outboxAdd(frame.id, frame.type, JSON.stringify(frame), this.clock.now(), createdCard(frame))
     try {
       if (record) {
         // committed before the frame goes out, so the relay's ack finds the history row
@@ -304,18 +341,17 @@ export class LiveTransport implements Transport {
           type: row.type,
           json: row.json,
           reason,
+          ...rowRef(row),
           ...(reason === 'expired' ? { ageMs: this.clock.now() - row.created_at, attempts: row.attempts } : {}),
         })
         continue
       }
-      let frame: Record<string, unknown>
-      try {
-        frame = JSON.parse(row.json) as Record<string, unknown>
-      } catch {
-        // a row that is not JSON can never be sent: say so, like every other row given up on
+      const frame = readRow(row)
+      if (!frame) {
+        // a row that is not its frame can never be delivered: say so, like every other row given up on
         this.log.warn('dropping an unreadable outbox row', { type: row.type, id: row.id })
         this.store.outboxDelete(row.id)
-        this.onDrop({ id: row.id, type: row.type, json: row.json, reason: 'unreadable' })
+        this.onDrop({ id: row.id, type: row.type, json: row.json, reason: 'unreadable', ...rowRef(row) })
         continue
       }
       try {

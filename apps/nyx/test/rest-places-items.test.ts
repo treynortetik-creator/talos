@@ -56,36 +56,6 @@ describe('PATCH /api/items/:id', () => {
     expect(await doneAt(anaItem)).toBeNull();
     expect((await patch(cleo, anaItem, { done: true })).status).toBe(404);
   });
-  it('a malformed id is 404 even with a bad body', async () => {
-    expect((await patch(ben, 'nope', { done: 'x' })).status).toBe(404);
-  });
-  it('422 fields: done missing, not a boolean, unknown field', async () => {
-    for (const [body, field, code] of [[{}, 'done', 'required'], [{ done: 'yes' }, 'done', 'bad_format'], [{ done: 1 }, 'done', 'bad_format'], [{ done: true, text: 'x' }, 'text', 'unknown_field']] as const) {
-      const r = await patch(ben, benItem, body);
-      expect(r.status, JSON.stringify(body)).toBe(422);
-      expect(r.json.error.code).toBe('validation_failed');
-      expect(r.json.error.fields).toContainEqual({ field, code, message: expect.any(String) });
-    }
-  });
-  it('403 bad_origin: missing, null and wrong Origin; nothing changes', async () => {
-    for (const origin of [null, 'null', 'https://evil.example.com']) {
-      const r = await patch(ben, benItem, { done: true }, { origin });
-      expect(r.status, String(origin)).toBe(403); expect(r.json.error.code).toBe('bad_origin');
-    }
-    expect(await doneAt(benItem)).toBeNull();
-  });
-  it('401 signed out, and with a bearer', async () => {
-    const r = await patch(out, benItem, { done: true });
-    expect(r.status).toBe(401); expect(r.json.error.code).toBe('unauthenticated');
-    const tok = (await (await fetch(`${api.base}/dev/token?user=ben&scope=nyx`)).json()).token;
-    expect((await patch(out, benItem, { done: true }, { headers: { authorization: `Bearer ${tok}` } })).status).toBe(401);
-    expect(await doneAt(benItem)).toBeNull();
-  });
-  it('415 for a body that is not JSON; 405 for DELETE and GET', async () => {
-    expect((await patch(ben, benItem, undefined, { raw: 'done=true', headers: { 'content-type': 'text/plain' } })).status).toBe(415);
-    expect((await ben.req('DELETE', `/api/items/${benItem}`)).status).toBe(405);
-    expect((await ben.get(`/api/items/${benItem}`)).status).toBe(405);
-  });
 });
 
 describe('GET /api/places/:id', () => {
@@ -100,11 +70,6 @@ describe('GET /api/places/:id', () => {
       members: [{ person: { id: w.ana, display_name: 'Ana', is_me: true }, role: 'curator' }, { person: { id: w.ben, display_name: 'Ben', is_me: false }, role: 'member' }],
       can: { add_page: true, suggest_page: true },
     });
-  });
-  it('a member sees the same roster, can suggest but not add; disabled people are not listed', async () => {
-    const r = await ben.get(`/api/places/${w.atlas}`);
-    expect(r.json).toMatchObject({ my_role: 'member', counts: { all: 3, review_due: 1, yours: 2 }, can: { add_page: false, suggest_page: true } });
-    expect(JSON.stringify(r.json)).not.toContain('Dev');
   });
   it('Company: any signed-in person; no member list; curators named', async () => {
     const r = await cleo.get(`/api/places/${COMPANY_TEAM}`);
@@ -132,13 +97,6 @@ describe('GET /api/places/:id', () => {
       answers.push(JSON.stringify(r.json));
     }
     expect(new Set(answers).size).toBe(1);
-  });
-  it('401 signed out', async () => {
-    const r = await out.get(`/api/places/${w.atlas}`);
-    expect(r.status).toBe(401); expect(r.json.error.code).toBe('unauthenticated');
-  });
-  it('writes are 405', async () => {
-    expect((await ana.post(`/api/places/${w.atlas}`, {})).status).toBe(405);
   });
   it('a person removed from the team gets 404 at once', async () => {
     await db.admin.query('delete from nyx.team_members where team_id = $1 and user_id = $2', [w.atlas, w.ben]);

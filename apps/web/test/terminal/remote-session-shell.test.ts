@@ -2,9 +2,8 @@
 // target, keys numbered like a type view's, a resize that goes to the Mac and to the page's own terminal, the words for the three new
 // endings, and that a view-tier open never resizes. Fake timers only.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { shellSizeFor } from '../../src/features/terminal/remote/RemoteTerminalScreen.tsx'
 import { TermSession, type TermView } from '../../src/features/terminal/remote/session.ts'
-import { endedWords, TERM_WORDS } from '../../src/features/terminal/remote/words.ts'
+import { TERM_WORDS } from '../../src/features/terminal/remote/words.ts'
 import { createFakeClient, type FakeClient } from '../../src/lib/fakeClient.ts'
 
 const enc = new TextEncoder()
@@ -98,26 +97,9 @@ describe('resize', () => {
     await flush()
     expect(sent('term.resize')).toEqual([])
   })
-
-  it('the size asked for fits the box at the largest font, within the Mac limits', () => {
-    expect(shellSizeFor(390, 600)).toEqual({ cols: 44, rows: 33 })
-    expect(shellSizeFor(100, 50)).toEqual({ cols: 20, rows: 5 })
-    expect(shellSizeFor(9000, 9000)).toEqual({ cols: 500, rows: 200 })
-    expect(shellSizeFor(0, 100)).toBeNull()
-  })
 })
 
 describe('how a shell ends, in words', () => {
-  it('the three new endings have the owner-approved words', () => {
-    expect(endedWords('no_mac_app', true)).toBe('Open the Talos Mac app to use a shell.')
-    expect(endedWords('closed_at_mac', true)).toBe('Closed on your Mac.')
-    expect(endedWords('refused', true)).toBe("Your Mac didn't accept this shell. Try again.")
-    expect(endedWords('open_timeout', true)).toBe("Your Mac didn't answer in time. Try again.")
-    // a view keeps its own clock hint for refused
-    expect(endedWords('refused')).toContain('clock')
-    expect(endedWords('closed_at_mac')).toBe('Closed on your Mac.')
-  })
-
   it('a shell the Mac refuses shows the card again with the shell words; an owner Close shows none', async () => {
     client.fakeTerm.refuseNext('no_mac_app')
     await session.start('shell', 'shell')

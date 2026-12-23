@@ -1,6 +1,8 @@
 // MIME sniffing from magic bytes (spec 5.4). The relay does not take an uploader's Content-Type for the type: a `.html` file
 // claiming `image/png` is stored and served as HTML (an attachment, in a sandbox). The one exception is `bridgeMime` below.
 
+import { TEXT_FILE_TYPES } from '@talos-app/protocol'
+
 const startsWith = (b: Uint8Array, sig: number[], at = 0) => sig.every((v, i) => b[at + i] === v)
 const ascii = (b: Uint8Array, from: number, to: number) => String.fromCharCode(...b.subarray(from, to))
 
@@ -41,7 +43,8 @@ function isMpegFrame(b: Uint8Array): boolean {
 
 /**
  * @param claimed the uploader's Content-Type; only used to choose between audio and video for containers that can be
- *   either (WebM, MP4), never to widen what is served.
+ *   either (WebM, MP4), and to keep a file labelled as a page or as text from becoming an SVG because of what follows its
+ *   opening comment. Never to widen what is served.
  */
 export function sniffMime(bytes: Uint8Array, claimed = ''): string {
   const c = claimed.split(';')[0]?.trim().toLowerCase() ?? ''
@@ -77,11 +80,50 @@ export function sniffMime(bytes: Uint8Array, claimed = ''): string {
       .toLowerCase()
     if (/^<\?xml[\s\S]*?<svg[\s>]/.test(head) || /^<svg[\s>]/.test(head) || /^<!doctype svg/.test(head))
       return 'image/svg+xml'
+    if (head.startsWith('<!--') && !c.startsWith('text/') && !TEXT_FILE_TYPES.has(c) && svgAfterComments(bytes, bom))
+      return 'image/svg+xml'
     if (PAGE_OPEN.test(head) || /<script[\s>]/.test(head)) return 'text/html'
     if (head.startsWith('{') || head.startsWith('[')) return 'application/json'
     return 'text/plain'
   }
   return 'application/octet-stream'
+}
+
+/** How far into a file `svgAfterComments` looks: room for a long licence comment, and a fixed cost for any upload. */
+const COMMENT_SCAN_BYTES = 64 * 1024
+
+/**
+ * True when the first element after the opening comments is `<svg`. Strict, because the answer turns a file that may be a page
+ * into an image: only comments, white space and a plain `<!doctype svg ...>` may come first, and each must end at the same
+ * place for an HTML parser as for an XML one. So `<!-->`, `<!--->`, `--` inside a comment (which covers `--!>`) and a doctype
+ * with declarations are refused. One pass over a bounded window.
+ */
+function svgAfterComments(bytes: Uint8Array, bom: 'utf-16le' | 'utf-16be' | null): boolean {
+  const s = new TextDecoder(bom ?? 'utf-8').decode(bytes.subarray(0, COMMENT_SCAN_BYTES))
+  const space = /[ \t\r\n]*/y
+  const doctype = /<!doctype[ \t\r\n]+svg(?:[ \t\r\n][^<>[]*)?>/iy
+  let at = 0
+  let sawDoctype = false
+  for (;;) {
+    space.lastIndex = at
+    space.test(s)
+    at = space.lastIndex
+    if (s.startsWith('<!--', at)) {
+      const body = at + 4
+      if (s.startsWith('>', body) || s.startsWith('->', body)) return false
+      const end = s.indexOf('--', body)
+      if (end < 0 || s[end + 2] !== '>') return false
+      at = end + 3
+      continue
+    }
+    doctype.lastIndex = at
+    if (!sawDoctype && doctype.test(s)) {
+      sawDoctype = true
+      at = doctype.lastIndex
+      continue
+    }
+    return /^<svg[ \t\r\n>/]/i.test(s.slice(at, at + 5))
+  }
 }
 
 const PAGE_OPEN =

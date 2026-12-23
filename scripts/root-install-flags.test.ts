@@ -370,6 +370,31 @@ describe('root install.sh', () => {
       scaled(60_000),
     ) // three whole install.sh dry runs: ~7 s each alone, 20 s at load 15, far more at load 30 (Q-RIL)
 
+    it('5b. a relay port outside 1 to 65535 is refused before anything runs, in a dry run and a real one', () => {
+      const sb = sandbox()
+      const before = snapshot(sb.home)
+      for (const port of ['65536', '65536/', '99999', '0', '00000'])
+        for (const mode of ['--dry-run', '--yes']) {
+          const r = run(sb, ['--no-app', mode, '--relay-url', `https://relay.example.test:${port}`])
+          expect(r.code, `${mode} ${port}: ${r.out}`).toBe(2)
+          expect(r.stderr).toContain('from 1 to 65535')
+          expect(r.stdout, 'no step and no plan was printed').toBe('')
+        }
+      expect(snapshot(sb.home)).toEqual(before)
+    })
+
+    it(
+      '5c. the last port, 65535, and a port written with a leading zero are still accepted',
+      () => {
+        for (const port of ['65535', '08443']) {
+          const r = run(sandbox(), ['--no-app', '--dry-run', '--relay-url', `https://relay.example.test:${port}`])
+          expect(r.code, `${port}: ${r.out}`).toBe(0)
+          expect(r.out).toContain(`--relay-url https://relay.example.test:${port} `)
+        }
+      },
+      scaled(60_000),
+    )
+
     it('9. an old ~/my-agent and no ~/talos-agent: stops and asks instead of creating a second agent', () => {
       const sb = sandbox()
       const old = join(sb.home, 'my-agent')

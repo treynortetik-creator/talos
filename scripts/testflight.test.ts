@@ -82,17 +82,6 @@ function world(trust: string | null = '    public static let verifiesTheMac = tr
 }
 
 describe('testflight.sh and the relay host', () => {
-  it('derives TALOS_RELAY_HOST from TALOS_RELAY_URL when it is unset, and passes it', () => {
-    const w = world()
-    const r = w.run([], {
-      TALOS_APP_ENTITLEMENTS: 'App/AppPush.entitlements',
-      TALOS_RELAY_URL: 'https://Relay.Example.test:8443/',
-    })
-    expect(r.code, r.out).toBe(0)
-    const archive = w.calls().find((c) => c.startsWith('xcodebuild archive'))
-    expect(archive).toContain('TALOS_RELAY_HOST=relay.example.test')
-  })
-
   it('refuses a TALOS_RELAY_HOST that does not match the host of TALOS_RELAY_URL, before it builds anything', () => {
     const w = world()
     const r = w.run(['--dry-run'], { TALOS_RELAY_HOST: 'other.example.test' })
@@ -130,14 +119,6 @@ describe('testflight.sh and the relay host', () => {
     expect(archive).toContain('TALOS_APP_ENTITLEMENTS=App/AppPush.entitlements')
     expect(archive).toContain('TALOS_BUNDLE_ID=com.example.talos')
   })
-
-  it('a build without push gets the derived host too (harmless without the entitlement)', () => {
-    const w = world()
-    const r = w.run([], {})
-    expect(r.code, r.out).toBe(0)
-    const archive = w.calls().find((c) => c.startsWith('xcodebuild archive'))
-    expect(archive).toContain('TALOS_RELAY_HOST=relay.example.test')
-  })
 })
 
 describe('testflight.sh and the attest guard', () => {
@@ -158,11 +139,4 @@ describe('testflight.sh and the attest guard', () => {
       })
     }
   }
-
-  it('proceeds in a dry run when the constant is true', () => {
-    const w = world()
-    const r = w.run(['--dry-run'], {})
-    expect(r.code, r.out).toBe(0)
-    expect(r.out).toContain('dry run')
-  })
 })

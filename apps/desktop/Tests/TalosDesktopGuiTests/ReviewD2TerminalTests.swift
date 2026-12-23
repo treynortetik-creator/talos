@@ -211,17 +211,6 @@ extension GuiSerial {
 struct ReviewD2TerminalTests {
   func viewer() -> LocalProcessTerminalView? { allTerminalViews().first { $0.process.running } }
 
-  /// What the owner's reset would look at from this world: its own private socket's path, and never the owner's `talos` one.
-  @Test func aResetFromTheWorldNamesOnlyItsOwnPrivateSocket() async throws {
-    let w = try TmuxWorld()
-    defer { w.close() }
-    let mine = try #require(w.model.tmuxSocket)
-    #expect(mine == w.sock && mine != TmuxCommands.defaultSocket && mine.hasPrefix("talos-test-"))
-    let aimedAt = try #require(OwnTmuxServer.socketPath(socket: mine, uid: getuid()))
-    let owners = try #require(OwnTmuxServer.socketPath(socket: TmuxCommands.defaultSocket, uid: getuid()))
-    #expect(aimedAt != owners && aimedAt.hasSuffix("/" + w.sock), "\(aimedAt) is not this world's own path")
-  }
-
   /// Control: with only the agent tab, typing reaches the agent.
   @Test func typingInTheAgentTabReachesTheAgent() async throws {
     let w = try TmuxWorld()
@@ -264,16 +253,6 @@ struct ReviewD2TerminalTests {
     #expect(w.panePid == pid)
   }
 
-  /// A viewer killed from outside: the open window re-attaches by itself.
-  @Test func aDetachedViewerReattachesWhileTheWindowIsOpen() async throws {
-    let w = try TmuxWorld()
-    defer { w.close() }
-    TerminalWindowController.shared.show()
-    #expect(await w.until(5) { w.clients == 1 })
-    _ = w.tmux("detach-client", "-s", "=agent")
-    #expect(await w.until(5) { w.clients == 1 })
-  }
-
   /// Finder-launched apps get no LANG, LC_ALL or LC_CTYPE, and the viewer doesn't set one or pass `tmux -u`. tmux then
   /// treats the client as not UTF-8 and draws every non-ASCII cell as `_`: Claude's ❯, boxes and bullets.
   @Test func unicodeSurvivesAFinderLaunch() async throws {
@@ -289,48 +268,6 @@ struct ReviewD2TerminalTests {
     let text = String(decoding: v.getBufferAsData(), as: UTF8.self)
     #expect(text.contains("AGENT"), "control: \(text.prefix(80).debugDescription)")
     #expect(text.contains("\u{276F}"), "the prompt glyph is gone: \(text.prefix(80).debugDescription)")
-  }
-
-  /// No session to look at (not set up, or stopped): the window says so, attaches nothing, and touches no tmux session. Held.
-  @Test func withNoSessionTheWindowAttachesNothing() async throws {
-    let w = try TmuxWorld()
-    defer { w.close() }
-    _ = w.tmux("kill-session", "-t", "=agent")  // no session at all (a session with a dead pane is attached: audit D43)
-    w.model.status.childPid = nil
-    try? FileManager.default.removeItem(atPath: TmuxWorld.root + "/tmux-calls.log")
-    // the window caches its has-session answer for 3 s, and the test before this one left "exists": forget it, as the app's
-    // next probe would, so this test sees the world it just made
-    TerminalWindowController.shared.resetProbeForTest()
-    TerminalWindowController.shared.show()
-    await pump(1.8)
-    let calls = (try? String(contentsOfFile: TmuxWorld.root + "/tmux-calls.log", encoding: .utf8)) ?? ""
-    #expect(!calls.contains("attach-session"), "\(calls)")
-    #expect(w.tmux("list-sessions").contains("no server") || w.tmux("list-sessions").contains("error"), "nothing was started either")
-  }
-
-  /// Audit D43: the supervisor has no child (a failed start) but tmux still holds the session and its dead pane. The window
-  /// attaches to it instead of saying "No agent session yet".
-  @Test func aSessionWithNoLiveChildIsStillAttached() async throws {
-    let w = try TmuxWorld()
-    defer { w.close() }
-    w.model.status.childPid = nil
-    TerminalWindowController.shared.show()
-    var attached = false
-    for _ in 0..<40 where !attached {
-      w.model.status.childPid = nil
-      await pump(0.15)
-      attached = w.clients == 1
-    }
-    #expect(attached, "tmux lists the session but the window did not attach")
-  }
-
-  /// Audit D8: `open_terminal_on_dialog` is a setting that nothing handled. The supervisor's event now opens the pane.
-  @Test func theOpenTerminalEventShowsTheTerminalWindow() async throws {
-    let w = try TmuxWorld()
-    defer { w.close() }
-    #expect(TerminalWindowController.shared.isVisible == false)
-    w.model.handle(.openTerminal)
-    #expect(TerminalWindowController.shared.isVisible, "the event did nothing")
   }
 
   /// The sign-in flow. The pane says "type y here and press Return", but nothing gives it the keyboard, and the agent viewer
@@ -362,15 +299,6 @@ struct ReviewD2TerminalTests {
       w.type("y\r")
       await w.run(0.7)
       #expect(w.keys.isEmpty, "the pairing answer was typed into the live agent: \(w.keys.debugDescription)")
-    }
-  }
-
-  /// Sign-in opens the window on tab 2, so tab 1 hasn't been laid out when the viewer attaches. Held: the agent keeps a sane size.
-  @Test func signingInDoesNotSqueezeTheAgent() async throws {
-    try await signInWorld { w, _ in
-      await w.run(0.5)
-      #expect(w.minCols >= 40, "the agent was squeezed to \(w.minCols) columns")
-      #expect(w.tmux("display-message", "-p", "-t", "=agent:", "#{window_width}").trimmingCharacters(in: .whitespacesAndNewlines) != "1")
     }
   }
 

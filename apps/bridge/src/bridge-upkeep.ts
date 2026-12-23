@@ -1,4 +1,5 @@
-// Moved out of bridge.ts unchanged (size budget): the bridge's retention pass and the wrapper on every agent notification.
+// Moved out of bridge.ts unchanged (size budget): the bridge's retention pass, the status fields the update queues read, and
+// the wrapper on every agent notification.
 import { join } from 'node:path'
 import { drivingActive } from '@talos-app/protocol'
 import { pruneAttachmentRetries } from './attachment-retry.ts'
@@ -7,6 +8,7 @@ import type { BridgeContext } from './context.ts'
 import { pruneDigestCopies } from './digest-copies.ts'
 import type { Logger } from './log.ts'
 import { type Notification, withDrivingMeta } from './notify.ts'
+import { governorState } from './router/governor.ts'
 import { noteOutsideText } from './trust.ts'
 import { pruneTtsFiles } from './tts.ts'
 import { adoptLegacyInboxes, keptInboxThreadIds, pruneInboxes, removeGoneInboxes } from './worker/inbox.ts'
@@ -28,7 +30,8 @@ export function pruneAll(
     ctx.peers?.ledger.prune(now) // settled peer outbox rows and records past the 30-day window
     // folders an earlier build made carry no marker: mark them once, and only in the default root (never a shared one)
     adoptLegacyInboxes(paths.inbox, join(ctx.env.userHome, '.talos-inbox'))
-    pruneInboxes(paths.inbox, now)
+    // after the routes: a copy goes once no route names it (when that cannot be read, this throws and no copy is removed)
+    pruneInboxes(paths.inbox, now, undefined, routerStore?.routedFiles())
     removeGoneInboxes(paths.inbox, keptInboxThreadIds(ctx.config.config))
     const n = ctx.store.pruneOld(now, { historyDays: ctx.env.historyDays })
     const files = pruneTtsFiles(
@@ -57,3 +60,14 @@ export const toAgent =
     noteOutsideText(d, n)
     return send(withDrivingMeta(n, drivingActive(config.config, d.clock.now())))
   }
+
+/**
+ * The status.json fields the update queues read: the governor (the Linux restart-on-update queue holds unless it is ok, off or unknown) and
+ * the owner's newest message time (the Mac app's updater postpones on a change). See status-file.ts.
+ */
+export function queueSignals(ctx: BridgeContext): {
+  governor: ReturnType<typeof governorState>
+  last_owner_at: string | null
+} {
+  return { governor: governorState(ctx), last_owner_at: ctx.store.kvGet('last_owner_ts') ?? null }
+}

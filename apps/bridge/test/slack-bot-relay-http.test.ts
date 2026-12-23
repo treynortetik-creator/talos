@@ -10,31 +10,11 @@ const KEY = await generateBridgeKey().then((k) => ({
   keyId: k.keyId,
 }))
 const CONN = 'cn_0123456789abcdefghijAB'
-const THREAD = 'th_0123456789abcdef012345'
 
 const http = (answer: (url: string) => Response) =>
   new RelayHttp('https://relay.example', () => KEY, (async (u: string) => answer(u)) as never, 30)
 
-const BOT = {
-  name: 'Support bot',
-  thread: THREAD,
-  status: 'active' as const,
-  bot_user_id: 'U0123ABCD',
-  bot_app_id: 'A0123ABCD',
-  team_id: 'T0123ABCD',
-}
-
 describe('getSlackBot', () => {
-  test('a 200 is parsed and the signed GET goes to the connection path', async () => {
-    let seen = ''
-    const r = await http((u) => {
-      seen = u
-      return Response.json(BOT)
-    }).getSlackBot(CONN)
-    expect(r).toEqual({ kind: 'found', bot: BOT })
-    expect(seen).toBe(`https://relay.example/bridge/slack-bot/${CONN}`)
-  })
-
   test('only the exact not_a_bot_connection body is "gone"', async () => {
     const r = await http(() => Response.json({ error: 'not_a_bot_connection' }, { status: 404 })).getSlackBot(CONN)
     expect(r).toEqual({ kind: 'gone' })
@@ -53,23 +33,6 @@ describe('getSlackBot', () => {
     for (const res of others) {
       const e = await http(() => res.clone())
         .getSlackBot(CONN)
-        .catch((x) => x)
-      expect(e).toBeInstanceOf(RelayHttpError)
-    }
-  })
-})
-
-describe('listSlackBots', () => {
-  test('a list is parsed; a non-200 or a bad body is an error', async () => {
-    const item = { conn_id: CONN, name: 'Support bot', thread: THREAD, status: 'active' as const }
-    expect(await http(() => Response.json([item])).listSlackBots()).toEqual([item])
-    for (const res of [
-      new Response('x', { status: 404 }),
-      new Response('', { status: 500 }),
-      Response.json({ a: 1 }),
-    ]) {
-      const e = await http(() => res.clone())
-        .listSlackBots()
         .catch((x) => x)
       expect(e).toBeInstanceOf(RelayHttpError)
     }

@@ -195,23 +195,144 @@ def name_terms(vault=None):
             if len(toks[0]) >= 3:
                 terms.add(toks[0])
     try:
-        with open(os.path.join(vault, "_guard-terms.txt"), encoding="utf-8") as fh:
+        with open(os.path.join(vault, "_guard-terms.txt"), encoding="utf-8-sig") as fh:
             for ln in fh:
-                ln = ln.strip()
-                if ln and not ln.startswith("#"):
-                    terms.add(ln)
+                term = clean_term(ln)
+                if term:
+                    terms.add(term)
     except OSError:
         pass
     return sorted({t.lower() for t in terms})
+
+
+# ---- one block, the same in hooks/check-vault.py and scripts/dream/common.py (hooks stay standalone); test_vault_guard_spellings.py compares them
+_LATIN = {"\u00f8": "o", "\u0142": "l", "\u0111": "d", "\u0131": "i", "\u00e6": "ae", "\u0153": "oe", "\u00df": "ss"}    # letters with no accent to take off
+# Ordinary words that some accented names turn into without the accent. A term made only of these is found with its accents and no other way.
+_ORDINARY = set("""a an the i me my he him his she her we us our it its you your they them this that these those who what when where why how
+    and or but nor so if then than as at by for from in into of off on onto out over to too under up with be am is are was were been do does
+    did done go goes gone went has had have can could may might must shall will would no not yes ha hi oh ah one two ten all any each few more
+    most some such own same now here there again once only very just also ago ban bin bat bar ban bay bed bet big bit boy bus buy can cap car
+    cat cong cow cup cut dad dan day den did die dig dim din doe dog dot dry due dung ear eat egg end era eve eye fan far fat fin fit fix fly
+    fun gas get got gun guy hall ham hang hat hen hip hit hog hole home hop hot hue hung ice ill ink jam jar jet job joy key kid kin lab lad
+    lag lame lane lap law lay led leg let lie lime line ling lip lit log long lose lot low mad male man map mark mat mate maze mean men met
+    mine mix mom moral mud mug name nap net new nil nine none note nun nut oat odd oil old pad pal pan par pass past pat pate pay pen pet pie
+    pig pile pin pit pole pop pot pro put quay rain ran rat raw ray red rib rid rim rip rob rod role rose rot row rub rug rule run sad sage
+    sake sale sang sat saw say sea see set sin sit six ski sky son song sort sun table tan tang tap tax tea tell ten thin thing tie time tin
+    tip toe tom ton tone top toy try tub tune van via wall wan war way web wet win won year yet zone attache blase cliche expose fiance forte
+    lapse melee puree resume risque saute touche january february march april june july august september october november december""".split())
+_LIST_MARK = re.compile(r"(?:[\u2022\u2023\u25e6]\s*|>\s*|(?:[-*+\u00b7\u2013\u2014]|\d{1,3}[.)])(?:\s+|$))(?:\[[ xX]?\](?:\s+|$))?")
+_QUOTE_PAIRS = ('""', "''", "``", "\u201c\u201d", "\u2018\u2019", "\u201e\u201c", "\u00ab\u00bb", "**", "__")
+_LINE_BREAK = r"[^\S\n]*\n[^\S\n]*(?:>[^\S\n]*)*"
+_COMMENT = r"(#+(?=\s|$)|//[/!]?)"
+_EMPHASIS = re.compile(r"(?P<stop>\n[^\S\n]*(?=\n)|[={}]|;(?=[^\S\n]*(?:\n|$)))|(?P<line>\n)|(?P<up>[(\[])|(?P<down>[)\]])"
+                       r"|(?<!\w|[.`$/\\])(?P<open>_{1,3})(?=[^\W_]|[\"'\u201c\u2018*(\[])|(?<=[^\s_])(?P<close>_{1,3})(?!\w|[`(=])")
+
+
+def clean_term(line):
+    """The term on one line of _guard-terms.txt, without what a list is written with: a mark in front (`- `, `* `, `1. `, `- [ ] `, `> `),
+    a pair of quotes, `*` or `_` around it, a comma or semicolon after it. '' for a line that holds no term: blank, a `#` comment, or
+    only marks."""
+    term, before = line.strip(), None
+    if term.startswith("#") or re.fullmatch(r"[-*_=~>`\"'\s]*", term):
+        return ""
+    while term != before:
+        before = term
+        term = _LIST_MARK.sub("", term, count=1) if _LIST_MARK.match(term) else term
+        term = term.rstrip(",; \t")
+        if len(term) > 1 and term[0] + term[-1] in _QUOTE_PAIRS:
+            term = term[1:-1].strip()
+    return term
+
+
+def without_accent(c):
+    """The plain letter or letters people type for one accented Latin letter; any other character as it is."""
+    first = unicodedata.normalize("NFD", c)[0]
+    base = _LATIN.get(first.lower(), first)
+    return base if base.isascii() and base.isalpha() else c
+
+
+def term_pattern(term):
+    """A term as a regular expression that finds it however ordinary text spells it: any one line break or run of spaces (and a quote
+    mark `>` at the start of the next line) for a space, with the `_` or `*` of emphasis beside it; a curly or a straight apostrophe; any
+    hyphen, also at the end of a line; and the plain letter for a listed accented one. Only that way round: a term listed without an accent
+    finds no accented letter. Search every text of search_texts() with it."""
+    words = unicodedata.normalize("NFC", term).split()
+    fold = any("".join(without_accent(c) for c in w).lower() not in _ORDINARY for w in words)
+    out = []
+    for word in words:
+        w = ""
+        for c in word:
+            plain = without_accent(c)
+            if c in "'\u2019\u2018\u02bc":
+                w += "['\u2019\u2018\u02bc]"
+            elif c in "-\u2010\u2011\u2013\u2212":
+                w += "[-\u2010\u2011\u2013\u2212](?:%s)?" % _LINE_BREAK
+            elif fold and w and "\u0300" <= c <= "\u036f":        # an accent on the letter before it, with no one-character form
+                w += c + "?"
+            elif fold and plain != c:
+                w += "(?:%s|%s)" % (c, plain)
+            else:
+                w += re.escape(c)
+        out.append(w)
+    found = (r"[_*]{0,3}(?:[^\S\n]+|%s)[_*]{0,3}" % _LINE_BREAK).join(out)
+    return found if unicodedata.is_normalized("NFC", term) else "(?:%s|%s)" % (found, re.escape(term))
+
+
+def without_marks(text):
+    """The text with a space for each mark that can stand inside or against a name without being part of it: the `#` or `//` of a comment
+    line that carries on the comment of the line above, and a pair of underscores for italics. Same length, same lines. A lone heading,
+    an identifier (`my_name`, `_name`) and list items stay as they are. Two underscores are no pair when code lies between them (`=`, a
+    brace, a `;` that ends a line, a bracket only opened or only closed) or more than one line break."""
+    lines = text.split("\n")
+    for n in range(len(lines) - 1, 0, -1):        # from the end, so the line above is still as written
+        m = re.match(r"[ \t>]*" + _COMMENT, lines[n])
+        if m and m.group(1) in re.findall(r"(?:^|(?<=[\s>]))" + _COMMENT, lines[n - 1]):
+            lines[n] = lines[n][:m.start(1)] + " " * len(m.group(1)) + lines[n][m.end(1):]
+    text = "\n".join(lines)
+    chars, opened, depth, line = list(text), [], 0, 0        # opened: (start, end, bracket depth, line) of each `_` that may start italics
+    for m in _EMPHASIS.finditer(text):
+        kind = m.lastgroup
+        if kind == "stop":
+            opened = []
+            line += m.group(0).count("\n")
+        elif kind == "line":
+            line += 1
+        elif kind == "up":
+            depth += 1
+        elif kind == "down":
+            depth -= 1
+            while opened and opened[-1][2] > depth:
+                opened.pop()
+        elif kind == "open":
+            opened.append((m.start(), m.end(), depth, line))
+        else:
+            left = m.end() - m.start()
+            while left > 0 and opened and opened[-1][2] == depth and line - opened[-1][3] <= 1:
+                a, b = opened.pop()[:2]
+                chars[a:b] = " " * (b - a)
+                chars[m.start():m.end()] = " " * (m.end() - m.start())
+                left -= b - a
+    return "".join(chars)
+
+
+def search_texts(text):
+    """The spellings of a text to look for a term in, all with the same lines: with each accent joined to its letter, and as written (a
+    name listed without an accent is found when the accent is a character of its own); each with its marks and without them."""
+    out = []
+    for t in (unicodedata.normalize("NFC", text), text):
+        if t not in out:
+            out += [b for b in dict.fromkeys((t, without_marks(t))) if b not in out]
+    return out
+# ---- end of the shared block
 
 
 def build_name_regex(terms):
     parts = []
     for t in sorted(terms, key=len, reverse=True):
         if t in _COMMON:
-            parts.append(re.escape(t) + r"(?:'s|’s)")
+            parts.append(term_pattern(t) + r"(?:'s|’s)")
         else:
-            parts.append(re.escape(t))
+            parts.append(term_pattern(t))
     if not parts:
         return None
     return re.compile(r"(?<![A-Za-z])(?:" + "|".join(parts) + r")(?![A-Za-z])", re.I)
@@ -225,13 +346,24 @@ class NameFilter:
     def hits(self, line):
         if "memory/personal" in line or "personal vault" in line.lower():
             return True
-        return bool(self.rx and self.rx.search(line))
+        return bool(self.rx and any(self.rx.search(x) for x in search_texts(line)))
 
     def filter_text(self, text):
-        """(kept_text, dropped_line_count)."""
+        """(kept_text, dropped_line_count). A term wrapped over two lines drops both."""
         kept, dropped = [], 0
-        for ln in text.splitlines():
-            if self.hits(ln):
+        lines = text.splitlines()
+        wrapped = set()
+        if self.rx:
+            for body in search_texts("\n".join(lines)):        # the same lines in each
+                first = seen = 0
+                m = self.rx.search(body)
+                while m:
+                    first += body.count("\n", seen, m.start())
+                    seen = m.start()
+                    wrapped.update(range(first, first + m.group(0).count("\n") + 1))
+                    m = self.rx.search(body, m.start() + 1)        # not from its end: two terms may share a word
+        for n, ln in enumerate(lines):
+            if n in wrapped or self.hits(ln):
                 dropped += 1
             else:
                 kept.append(ln)
@@ -239,7 +371,12 @@ class NameFilter:
 
 
 # ---------- io ----------
+NOT_UTF8 = "cannot be read as UTF-8 text"
+
+
 def read(path):
+    """The text to LOOK at: bytes that are not UTF-8 are replaced and line endings become LF, so a file is never written back from it
+    (read_exact is for that)."""
     try:
         with open(path, encoding="utf-8", errors="replace") as fh:
             return fh.read()
@@ -343,19 +480,47 @@ def wiki_slugs():
     return out
 
 
+def fold_endings(text):
+    """The text with every line ending (CRLF, or a lone CR) as LF: what the rules that look at lines work on."""
+    return text.replace("\r\n", "\n").replace("\r", "\n")
+
+
+def edit_lines(raw, edit):
+    """`raw` (read_exact) with the one change `edit` makes to its LF form. Only the changed stretch is written, in the line ending the
+    text uses most; every other character, line endings included, stays as it was."""
+    old = fold_endings(raw)
+    new = edit(old)
+    if raw == old or new == old:
+        return new if new != old else raw
+    a = len(os.path.commonprefix([old, new]))
+    room = min(len(old), len(new)) - a
+    b = len(os.path.commonprefix([old[::-1][:room], new[::-1][:room]]))
+    pairs = [m.start() - i for i, m in enumerate(re.finditer("\r\n", raw))]      # where each CRLF is in the LF form
+    at = lambda k: k + sum(1 for p in pairs if p < k)                            # noqa: E731  a place in the LF form -> the same place in raw
+    n = {"\r\n": len(pairs), "\n": raw.count("\n") - len(pairs), "\r": raw.count("\r") - len(pairs)}
+    nl = max(n, key=n.get)
+    return raw[:at(a)] + new[a:len(new) - b].replace("\n", nl) + raw[at(len(old) - b):]
+
+
 def changelog_add(row):
-    """Insert one table row directly under the header of wiki/_changelog.md (newest first). False if there is none."""
+    """Insert one table row directly under the header of wiki/_changelog.md (newest first), its own line endings kept. False if there is
+    none, or if it is not UTF-8 text: then it is left alone and one line says so."""
     cl = os.path.join(WIKI, "_changelog.md")
     if not os.path.isfile(cl):
         return False
-    text = read(cl)
-    lines = text.split("\n")
-    for i, ln in enumerate(lines):
-        if re.match(r"^\|[\s:|-]+\|\s*$", ln) and "-" in ln:
-            lines.insert(i + 1, row)
-            write(cl, "\n".join(lines))
-            return True
-    write(cl, text + ("" if text.endswith("\n") or not text else "\n") + row + "\n")
+    raw = read_exact(cl)
+    if raw is None:
+        print("%s %s, so it was left as it is and this row was not added: %s" % (rel(cl), NOT_UTF8, row))
+        return False
+
+    def add(text):
+        lines = text.split("\n")
+        for i, ln in enumerate(lines):
+            if re.match(r"^\|[\s:|-]+\|\s*$", ln) and "-" in ln:
+                lines.insert(i + 1, row)
+                return "\n".join(lines)
+        return text + ("" if text.endswith("\n") or not text else "\n") + row + "\n"
+    write(cl, edit_lines(raw, add))
     return True
 
 
@@ -511,9 +676,10 @@ def is_frozen(rel, text=None, now=None):
     fm = front_of(text)
     if not fm:
         return False
-    if NPV is not None:          # the privacy rule's matcher: first word, any case, punctuation and odd Unicode forms ignored
-        if any(NPV.status_starts(m.group(1), cfg["statuses"]) for m in re.finditer(r"(?mi)^status:[ \t]*(.*)$", fm)):
-            return True     # and never less frozen than the old rule below (its \\s* also reads a word on the next line)
+    if NPV is not None and NPV.module() is not None:
+        # only the header's own top-level `status:` counts (a word after it, on the next line, in an Obsidian list or a flow list): never a
+        # nested task's status, and never text inside a quoted value. The privacy rule's matcher: first word, any case, punctuation ignored.
+        return any(NPV.status_starts(w, cfg["statuses"]) for w in NPV.top_status_words(text))
     return bool(re.search(r"(?mi)^status:\s*[\"']?(%s)\b" % "|".join(re.escape(s) for s in cfg["statuses"]), fm))
 
 

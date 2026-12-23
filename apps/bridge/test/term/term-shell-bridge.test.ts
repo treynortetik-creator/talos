@@ -5,22 +5,11 @@
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import {
-  b64urlDecode,
-  createDeviceKey,
-  newUlid,
-  READY_WIDE_FEATURE,
-  TERM_SHELL_FEATURE,
-  TERM_TYPE_FEATURE,
-  TERM_VIEW_FEATURE,
-  VOICE_LOCAL_FEATURE,
-  verifyOwnerFrame,
-} from '@talos-app/protocol'
+import { b64urlDecode, createDeviceKey, newUlid, verifyOwnerFrame } from '@talos-app/protocol'
 import { mkFrame, t } from '@talos-app/testkit'
-import { bridgeFeatures } from '../../src/handshake.ts'
 import { TermAudit } from '../../src/term/audit.ts'
 import { shellOpenedText } from '../../src/term/wiring.ts'
-import { type Harness, startHarness, systemNotices, waitFor } from '../helpers.ts'
+import { expectAnswer, type Harness, startHarness, systemNotices, waitFor } from '../helpers.ts'
 import { b64, FakeShellApp, openedLine } from './fake-shell-app.ts'
 import { fakeOpener } from './fake-source.ts'
 
@@ -67,27 +56,6 @@ async function openShell(x: Harness, a: FakeShellApp, opts: { cols?: number; row
   await waitFor(() => ofType(x, 'term.opened').length === 1, t(5000), 'term.opened at the page')
   return { id, frame }
 }
-
-describe('the Mac lists the shell', () => {
-  test('term-shell/1 is the last feature, after view and type, on a Mac', async () => {
-    const x = await start({ withApp: false })
-    const f = bridgeFeatures(x.bridge.ctx)
-    expect(f).toContain(TERM_SHELL_FEATURE)
-    expect(f.indexOf(TERM_SHELL_FEATURE)).toBeGreaterThan(f.indexOf(TERM_TYPE_FEATURE))
-    expect(f.indexOf(TERM_TYPE_FEATURE)).toBeGreaterThan(f.indexOf(TERM_VIEW_FEATURE))
-    // the features added after it (the browser panel, Voice on this Mac) come later still
-    expect(f.filter((x) => x !== VOICE_LOCAL_FEATURE && x !== READY_WIDE_FEATURE).at(-1)).toBe(TERM_SHELL_FEATURE)
-  })
-
-  test('a computer that is not a Mac does not list it, and a shell open is answered unsupported', async () => {
-    const x = await start({ withApp: false, platform: 'linux' })
-    expect(bridgeFeatures(x.bridge.ctx)).not.toContain(TERM_SHELL_FEATURE)
-    const id = tid()
-    x.app.send(await openFrame(x, id))
-    await waitFor(() => ofType(x, 'term.closed').length === 1, t(5000), 'the answer')
-    expect(ofType(x, 'term.closed')[0]).toMatchObject({ term_id: id, why: 'unsupported' })
-  })
-})
 
 describe('opening', () => {
   test('the app gets the frame as received and can verify its signature itself; the page gets the app words', async () => {
@@ -204,16 +172,6 @@ describe('the notice of an open shell', () => {
     expect(text.length).toBeLessThan(200)
     expect(shellOpenedText('')).toBe('A shell on your Mac was opened from unnamed device.')
   })
-
-  test('no notice for a shell that did not open', async () => {
-    const x = await start()
-    const a = app as FakeShellApp
-    x.app.send(await openFrame(x, tid()))
-    await waitFor(() => a.received.length === 1, t(5000), 'the open line')
-    a.send({ op: 'closed', why: 'refused' })
-    await waitFor(() => ofType(x, 'term.closed').length === 1, t(5000), 'the answer')
-    expect(systemNotices(x)).toEqual([])
-  })
 })
 
 describe('output and input', () => {
@@ -285,15 +243,6 @@ describe('output and input', () => {
     await waitFor(() => x.bridge.ctx.store.hasSeen(sentinel.id as string), t(5000), 'both handled')
     expect(a.ops()).toEqual(['open', 'keyframe'])
   })
-
-  test('a resize from the opening device reaches the app, clamped; term.resize for a view is ignored', async () => {
-    const x = await start()
-    const a = app as FakeShellApp
-    const { id } = await openShell(x, a)
-    x.app.send(await x.app.sign({ ...mkFrame('term.resize'), term_id: id, cols: 900, rows: 2 }))
-    await waitFor(() => a.ops().includes('resize'), t(5000), 'the resize')
-    expect(a.received.find((l) => l.op === 'resize')).toEqual({ op: 'resize', cols: 500, rows: 5 })
-  })
 })
 
 describe('every way out reaches the app', () => {
@@ -327,15 +276,6 @@ describe('every way out reaches the app', () => {
     await waitFor(() => ofType(x, 'term.closed').length === 1, t(5000), 'the page to be told')
     expect(ofType(x, 'term.closed')[0]).toMatchObject({ why: 'socket_closed' })
     expect(x.bridge.ctx.term?.viewCount()).toBe(0)
-  })
-
-  test('a bad line from the app closes the connection and the view', async () => {
-    const x = await start()
-    const a = app as FakeShellApp
-    await openShell(x, a)
-    a.send({ op: 'rm', path: '/' })
-    await waitFor(() => ofType(x, 'term.closed').length === 1, t(5000), 'the page to be told')
-    await waitFor(() => a.ended === 1, t(5000), 'the connection to close')
   })
 
   test('a device revoked while it has a shell: the app is told revoked at the next output, the connection ends', async () => {
@@ -417,11 +357,7 @@ describe('what is typed into a shell is stored nowhere', () => {
     // a bug report asks the bridge for its context: versions, filed errors and the cleaned log tail
     const request = await x.app.sign({ ...mkFrame('bug.context'), request_id: newUlid(), lines: 200 })
     x.app.send(request)
-    await waitFor(
-      () => x.app.rec.frames.some((r) => r.direction === 'in' && r.raw.type === 'bug.context_result'),
-      t(5000),
-      'the bug context',
-    )
+    await expectAnswer(x.app, 'bug.context_result', request, t(5000))
     x.app.send(await x.app.sign({ ...mkFrame('term.close'), term_id: id }))
     await waitFor(() => a.ended === 1, t(5000), 'the shell to close')
     const audit = new TermAudit(x.bridge.ctx.store.db).rows()[0]

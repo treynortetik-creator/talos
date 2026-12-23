@@ -204,7 +204,7 @@ a {
 .prose-talos pre {
   font-family: var(--code-font, var(--font-mono));
   font-size: var(--code-size, 0.9em);
-  overflow-x: auto;
+  position: relative;
   background: var(--surface);
   border: var(--hairline) solid var(--line);
   border-radius: var(--radius-button);
@@ -215,24 +215,34 @@ a {
   background: none;
   padding: 0;
 }
-.prose-talos pre:has(> [data-copy-code]) {
-  /* the Copy button sits in a band of its own above the code, so it never covers a character, however the lines wrap */
-  padding-top: 44px;
+.prose-talos pre > code {
+  /* the code scrolls inside its block, so the strip above it (language, Wrap, Copy) stays in place */
+  display: block;
+  overflow-x: auto;
+}
+.prose-talos [data-more-right]:not(:focus-visible) {
+  /* more to scroll to on the right (scrollFade.ts); a mask, so it fits any bubble and theme. Off under keyboard focus: it would hide the ring. */
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 2.5rem), transparent);
+  mask-image: linear-gradient(to right, #000 calc(100% - 2.5rem), transparent);
+}
+.prose-talos pre:has(> [data-code-strip]) {
+  /* the strip is a band of its own above the code, so it never covers a character, however the lines wrap; in rem like the strip,
+     so it grows with the text size */
+  padding-top: 2.75rem;
 }
 .prose-talos pre.run-block {
   position: relative;
-  /* room on the right for the Run icon, and for its 44px box under the Copy band: the icon adds no row */
-  padding-right: 56px;
-  min-height: 88px;
+  /* room on the right for the Run icon, and for its 2.75rem box under the Copy band: the icon adds no row */
+  padding-right: 3.5rem;
+  min-height: 5.5rem;
   /* a script that can be run is shown whole: it wraps, it never scrolls away */
-  overflow-x: visible;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 .run-icon-slot {
   /* the first code line's row (below the Copy band), at the block's right edge */
   position: absolute;
-  top: 44px;
+  top: 2.75rem;
   right: 4px;
 }
 .prose-talos pre[data-wrap] {
@@ -253,6 +263,21 @@ a {
   border-collapse: collapse;
   display: block;
   overflow-x: auto;
+}
+/* A Mac's Copy table button (none on a touch screen: features/threads/TableCopy). It takes no room in the answer: it lies over
+   the table's top right corner while the pointer or the focus is on the table. */
+.prose-talos:has(.table-copy) {
+  position: relative;
+}
+.prose-talos .table-copy {
+  position: absolute;
+  right: 0;
+  z-index: 1;
+  margin-top: 0.6em;
+}
+.prose-talos .table-copy:not([data-over], :focus-within, [data-said]) button {
+  opacity: 0;
+  pointer-events: none;
 }
 .prose-talos th,
 .prose-talos td {
@@ -390,6 +415,14 @@ a {
 .highlight-pulse {
   animation: pulse-hl 1.2s var(--ease);
 }
+/* find inside a conversation (features/find): every match, and the one the bar stands on */
+::highlight(talos-find) {
+  background-color: color-mix(in srgb, var(--accent) 35%, transparent);
+}
+::highlight(talos-find-active) {
+  color: var(--on-accent);
+  background-color: var(--accent);
+}
 /* agents panel (docs/SUBAGENTS.md 6.2): a running row's mark and the chip breathe; ichor is for alive states only */
 @keyframes agent-breathe {
   0%,
@@ -454,6 +487,46 @@ html {
   caret-color: var(--accent-text);
   scrollbar-color: var(--line) transparent;
 }
+/* The browser's own form controls (tick boxes, radios, dropdowns, the clock in a time field) follow the look in force.
+   Only on the controls, never on the page or a scroll area: a color-scheme above an embedded page (ui/SandboxedFrame.tsx)
+   paints a white sheet behind it in the dark look and changes the light or dark it is told. */
+input,
+select,
+textarea {
+  color-scheme: var(--control-scheme);
+}
+/* The clear cross in a search box is bright blue in Chromium. */
+input[type="search"]::-webkit-search-cancel-button {
+  filter: grayscale(1);
+}
+/* Scroll bars that take up room (a Mac with a mouse plugged in): WebKit draws them on a white track, so they get a clear track
+   and a quiet thumb here. lib/classicScrollbars.ts sets the attribute only while they do. Bars that float over the page (a trackpad) stay
+   the system's: styling those would make them permanent. */
+@supports selector(::-webkit-scrollbar) {
+  html[data-classic-scrollbars] {
+    scrollbar-color: auto; /* any other value switches the ::-webkit-scrollbar rules off */
+  }
+  html[data-classic-scrollbars] :not([data-scrollbar-probe])::-webkit-scrollbar {
+    width: 12px;
+    height: 12px;
+    background: transparent;
+  }
+  html[data-classic-scrollbars] :not([data-scrollbar-probe])::-webkit-scrollbar-track,
+  html[data-classic-scrollbars] :not([data-scrollbar-probe])::-webkit-scrollbar-corner {
+    background: transparent;
+  }
+  html[data-classic-scrollbars] :not([data-scrollbar-probe])::-webkit-scrollbar-thumb {
+    min-width: 32px;
+    min-height: 32px;
+    border: 3px solid transparent;
+    border-radius: var(--radius-pill);
+    background: color-mix(in srgb, var(--scroll-ink, var(--text-2)) 65%, transparent) padding-box;
+  }
+  html[data-classic-scrollbars] :not([data-scrollbar-probe])::-webkit-scrollbar-thumb:hover,
+  html[data-classic-scrollbars] :not([data-scrollbar-probe])::-webkit-scrollbar-thumb:active {
+    background: var(--scroll-ink, var(--text-2)) padding-box;
+  }
+}
 .dvh {
   height: 100dvh;
 }
@@ -502,9 +575,10 @@ html.kb-lift .composer-root {
   order: 3;
   grid-column: 3;
 }
-/* Four lines at most above the keyboard: the latest messages keep some room on a small phone. */
+/* Four lines at most above the keyboard: the latest messages keep some room on a small phone. Whole lines only, plus the box's
+   own padding (--cpad; a wide box has none), so no line is cut in half at the bottom of the box. */
 html[data-kb] .composer-box {
-  max-height: min(6.5rem, 25dvh);
+  max-height: calc(round(down, min(6.5rem, 25dvh), 1lh) + 2 * var(--cpad, 0px));
 }
 /* A phone (Composer sets data-inline from PHONE_QUERY) and any landscape screen above a keyboard: + , text and Send share one
    line. The line is the button size (--cbtn); the text box is that tall with one line, and grows to six (useComposerTextBox),
@@ -608,10 +682,6 @@ html[data-kb-compact] .composer-send {
   order: 3;
   grid-column: 3;
 }
-html[data-kb] .composer-root[data-inline] .composer-box {
-  /* whole lines only, so no line is cut in half at the bottom of the box (today's cap, rounded down to a line) */
-  max-height: calc(round(down, min(6.5rem, 25dvh), 1lh) + 2 * var(--cpad));
-}
 /* Above a landscape keyboard the room is short: as before, the text is centred between the buttons and two lines at most. */
 html[data-kb-compact] .composer-root {
   padding-block: 2px;
@@ -682,5 +752,28 @@ html[data-kb] :is(input, textarea, select, [contenteditable]):not(.composer-box)
   .working-line-fill {
     width: 30%;
     animation: working-sweep 1.4s linear infinite;
+  }
+}
+
+/* ---- launch screen (features/launch/BootScreen.tsx): on the fixed brand black, so its colours are fixed too ---- */
+.boot-help {
+  position: absolute;
+  inset-inline: 0;
+  bottom: calc(2rem + env(safe-area-inset-bottom));
+  width: fit-content;
+  min-height: 44px;
+  margin-inline: auto;
+  padding-inline: 1rem;
+  color: #f3e6cf;
+  /* there from the first frame, seen after a moment: a normal start shows only the logo */
+  animation: boot-help-in 0.3s linear 2s backwards;
+}
+.boot-help:focus-visible {
+  outline: 2px solid currentcolor;
+  animation: none;
+}
+@keyframes boot-help-in {
+  from {
+    opacity: 0;
   }
 }

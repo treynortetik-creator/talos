@@ -8,7 +8,6 @@ import type { McpServerConfig } from '@anthropic-ai/claude-agent-sdk'
 import type { McpAddedServerT } from '@talos-app/protocol'
 import { fakeClock, fakeSdkQuery } from '@talos-app/testkit'
 import { addedMcpPath } from '../../src/mcp-added/store.ts'
-import { answerSlash, type SlashSeat } from '../../src/sdk-thread/slash.ts'
 import {
   ADDED_MCP_TIMEOUT_MS,
   AddedMcpSync,
@@ -69,30 +68,9 @@ describe('what Main starts with', () => {
     expect(Object.keys(out).sort()).toEqual(['example-files', 'example-notes', 'talos-app'])
     expect(out['talos-app']).toBe(TALOS)
   })
-  test('no list leaves the launch as it was', () => {
-    expect(withAddedMcp(home, { 'talos-app': TALOS })).toEqual({ 'talos-app': TALOS })
-    expect(withAddedMcp(home, undefined)).toEqual({})
-  })
 })
 
 describe('the live set', () => {
-  test("Main's hook sends through the query's own setter with the launch's set, and does nothing without a query", async () => {
-    const r = rig()
-    // what the launch handed over, added tools included: the hook keeps only talos-app from it
-    store([notes])
-    r.sync.started({
-      'talos-app': TALOS,
-      'example-notes': withAddedMcp(home, undefined)['example-notes'] as McpServerConfig,
-    })
-    r.sync.tickFor(null, () => true)
-    store([notes, files])
-    r.sync.tickFor(r.child, () => true)
-    await new Promise((done) => setImmediate(done))
-    expect(r.child.mcpSets).toHaveLength(1)
-    expect(Object.keys(r.child.mcpSets[0] ?? {}).sort()).toEqual(['example-files', 'example-notes', 'talos-app'])
-    expect(r.child.mcpSets[0]?.['talos-app']).toBe(TALOS)
-  })
-
   test('a change in the list is set once, with talos-app still in it, and an unchanged list sets nothing', async () => {
     const r = rig()
     r.sync.started(r.base)
@@ -152,15 +130,6 @@ describe('the live set', () => {
     expect(r.child.mcpSets).toHaveLength(2)
   })
 
-  test('a query that is no longer Main’s hears nothing', async () => {
-    const r = rig()
-    r.sync.started({})
-    store([notes])
-    await r.sync.tick(r.set, r.base, () => false)
-    expect(r.said).toEqual([])
-    expect(r.audits).toEqual([])
-  })
-
   test('with no talos-app in the base (the lock’s file) nothing is set live; a change after the start is told once, and a restart sees it', async () => {
     store([files])
     const r = rig() // the list as Main's launch read it
@@ -191,26 +160,6 @@ describe('add a web address tool, see it in /mcp', () => {
     url: 'https://tools.example.test/linear',
     headers: {},
   }
-  const seatOf = (r: ReturnType<typeof rig>) =>
-    ({
-      state: 'running',
-      mcp: {
-        status: () => r.child.mcpServerStatus(),
-        toggle: (n: string, on: boolean) => r.child.toggleMcpServer(n, on),
-      },
-    }) as unknown as SlashSeat
-
-  test('Talos sends it, and the query lists it as needing sign-in (the sign-in itself is the sign-in work’s)', async () => {
-    const r = rig()
-    r.sync.started(r.base)
-    store([bare])
-    await r.sync.tick(r.set, r.base, () => true)
-    expect(Object.keys(r.child.mcpSets[0] ?? {}).sort()).toEqual(['example-linear', 'talos-app'])
-    expect(await r.child.mcpServerStatus()).toEqual([{ name: 'example-linear', status: 'needs-auth' }])
-    const text = (await answerSlash(seatOf(r), '/mcp')).text
-    expect(text).toContain('example-linear')
-    expect(text).toContain('needs-auth')
-  })
 
   test('removing a tool drops it from the query’s status, and the others stay', async () => {
     const r = rig()

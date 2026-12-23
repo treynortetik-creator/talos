@@ -4,6 +4,8 @@ import { App } from './App.tsx'
 import { useSession } from './features/auth/session.ts'
 import { armCard } from './features/cards/arm.tsx'
 import { getDrive } from './features/drive/instance.ts'
+import { prefetchFirstScreen, prefetchThreadScreens } from './features/launch/prefetch.ts'
+import { openTappedPath } from './features/launch/pushRef.ts'
 import { attachShell } from './features/native/attach.ts'
 import { startNativeBadge } from './features/native/badge.ts'
 import { setFakePages } from './features/pages/pagesData.ts'
@@ -11,6 +13,7 @@ import { installProblems } from './features/problems/controller.ts'
 import { startReadSync } from './features/pwa/readSync.ts'
 import { audioPlayer } from './features/threads/audioPlayer.ts'
 import { installNativePlatform } from './lib/capacitorPlatform.ts'
+import { watchClassicScrollbars } from './lib/classicScrollbars.ts'
 import { readClientPlatform } from './lib/clientPlatform.ts'
 import { createFakeClient } from './lib/fakeClient.ts'
 import { installShell } from './lib/native/shell.ts'
@@ -31,6 +34,7 @@ document.documentElement.dataset.brand = import.meta.env.VITE_BRAND || 'talos'
 // `?theme=default` is the way back from a theme the owner cannot read, before anything is drawn.
 resetThemeFromUrl()
 applyTheme()
+watchClassicScrollbars()
 
 // CC-C3: `?fake_mod=offline|absent` starts the fake Claude Code session without a live mod (screenshots, e2e).
 // Agents panel: `?fake_agents=demo|empty` makes the fake mod send a scripted roster or an empty snapshot.
@@ -92,11 +96,15 @@ startNativeBadge(client)
 startReadSync(client)
 onNativePushAction((path, opts) => {
   if (opts?.arm) armCard(opts.arm, Date.now(), opts.approve)
-  openPath(path)
+  openTappedPath(path, openPath)
 })
 
 // Driving mode (V4.1): the controller follows the config from app start, so a relaunch mid-drive still speaks.
 getDrive(client)
+
+// The first screen's code comes in beside the sign-in check, not after it; the thread screens' once the app is idle.
+prefetchFirstScreen(location.pathname)
+addEventListener('load', () => prefetchThreadScreens(), { once: true })
 
 const root = document.getElementById('root')
 if (root) {

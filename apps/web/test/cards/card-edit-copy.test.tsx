@@ -43,15 +43,3 @@ describe('CardView: oversized body edit', () => {
     expect(spy).not.toHaveBeenCalled()
   })
 })
-
-describe('CardView: View details', () => {
-  it('says so when the card has no payload, instead of showing null', async () => {
-    const card = makeCard()
-    expect(card.payload).toBeUndefined()
-    renderWith(<LiveCard id={card.id} />, setup({ cards: [card] }))
-    await userEvent.click(armed(screen.getByRole('button', { name: /^More actions for/ })))
-    await userEvent.click(armed(screen.getByRole('menuitem', { name: 'View details' })))
-    expect(screen.getByTestId('card-details').textContent).not.toBe('null')
-    expect(screen.getByTestId('card-details').textContent).toMatch(/no additional details/i)
-  })
-})

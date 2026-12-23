@@ -6,9 +6,7 @@ import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ThreadEditor } from '../../src/features/threads/manage/ThreadEditor.tsx'
-import { archiveNote, threadLimit } from '../../src/features/threads/manage/threadLimit.ts'
 import { ThreadOverviewPage } from '../../src/features/threads/overview/ThreadOverview.tsx'
-import { NewThread } from '../../src/features/threads/ThreadSettings.tsx'
 import { ClientProvider } from '../../src/lib/client.ts'
 import type { FakeClient } from '../../src/lib/fakeClient.ts'
 import { createMemoryStorage } from '../../src/lib/storage.ts'
@@ -58,16 +56,6 @@ function seed(live: number, archived: number, deletes = true): FakeClient {
 const liveCount = (c: FakeClient) => c.store.getState().threads.filter((t) => !t.archived).length
 const sent = (c: FakeClient) => c.sent.filter((f) => f.type === 'config.patch')
 
-describe('the archive note follows the cap', () => {
-  it('while the Mac counts archived threads, archiving does not claim to free a place; once it stops, it does', () => {
-    expect(archiveNote(true, false, true)).toContain('delete it once it is archived to free its place')
-    expect(archiveNote(true, false, true)).not.toContain('frees its place')
-    expect(archiveNote(true, false, false)).toContain('frees its place')
-    expect(archiveNote(true, true)).toContain('delete it for good')
-    expect(archiveNote(false, false)).toContain("can't delete a thread yet")
-  })
-})
-
 describe('the limit message', () => {
   it('sits in the footer beside the disabled Create button, on a phone, and says how to make room', () => {
     const c = seed(0, 0)
@@ -96,37 +84,6 @@ describe('the limit message', () => {
       'You have 40 threads, including archived ones. Delete an archived thread to make room.',
     )
   })
-
-  it('a thread can be made while under the total, and, once the cap is lifted, with archived ones over it', () => {
-    const c = seed(20, 12)
-    renderWith(<ThreadEditor open onOpenChange={() => {}} />, c)
-    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Fits' } })
-    expect((screen.getByRole('button', { name: 'Create thread' }) as HTMLButtonElement).disabled).toBe(false)
-    const over = Array.from({ length: 44 }, (_, i) => mk(`z_${i}`, i, i >= 20))
-    expect(threadLimit(over, true).full).toBe(true)
-    expect(threadLimit(over, true, false).full).toBe(false) // the follow-up flips only the Mac's total
-  })
-
-  it('an older Mac still counts every thread, and the note says to update it', () => {
-    const c = seed(0, 0, false)
-    c.store.setState((s) => ({
-      threads: [...s.threads, ...Array.from({ length: 40 }, (_, i) => mk(`x_${i}`, 50 + i, i % 2 === 0))],
-    }))
-    renderWith(<ThreadEditor open onOpenChange={() => {}} />, c)
-    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'One more' } })
-    expect(screen.getByTestId('thread-limit-note').textContent).toContain('Archived threads count too')
-  })
-
-  it('the + button says so before the form opens', () => {
-    const c = seed(0, 0)
-    c.store.setState((s) => ({
-      threads: [...s.threads, ...Array.from({ length: 40 }, (_, i) => mk(`x_${i}`, 50 + i, false))],
-    }))
-    renderWith(<NewThread compact />, c)
-    expect(screen.getByTestId('new-thread').getAttribute('title')).toContain(
-      'Archive a thread, then delete it, to make room.',
-    )
-  })
 })
 
 function page(c: FakeClient, id: string) {
@@ -144,17 +101,6 @@ function page(c: FakeClient, id: string) {
 }
 
 describe('Delete for an archived thread', () => {
-  it.each([
-    ['an empty list', [] as string[], true],
-    ['a list of earlier ids', ['gone_a'], true],
-    ['no key at all', undefined, false],
-  ])('the Delete button follows the config key: %s', (_name, key, shown) => {
-    const c = seed(0, 1)
-    c.store.setState((s) => ({ config: { ...(s.config as AgentConfigT), deleted_threads: key } }))
-    page(c, 'old_0')
-    expect(screen.queryByTestId('delete-thread') !== null).toBe(shown)
-  })
-
   it('asks first, naming the thread and what goes, then deletes only that thread and leaves the rest', async () => {
     const c = seed(3, 2)
     const before = liveCount(c)
@@ -165,7 +111,7 @@ describe('Delete for an archived thread', () => {
     expect(card.textContent).toContain('history from Talos')
     expect(card.textContent).toContain('Your files and folders on the computer are not touched')
     expect(sent(c)).toHaveLength(0) // nothing sent until the owner confirms
-    await userEvent.click(within(card).getByRole('button', { name: /Delete “Thread old_0” for good/ }))
+    await userEvent.click(within(card).getByRole('button', { name: 'Delete for good' }))
     await waitFor(() => expect(c.store.getState().threads.some((t) => t.id === 'old_0')).toBe(false))
     expect(c.store.getState().threads.some((t) => t.id === 'old_1')).toBe(true) // the other archived one stays
     expect(liveCount(c)).toBe(before) // frees no live place: it was never counted

@@ -2,6 +2,7 @@
 folder removal and atomic writes). Python 3.9, standard library only."""
 import fcntl
 import importlib.util
+import json
 import os
 import shutil
 import signal
@@ -27,6 +28,46 @@ class Interrupted(BaseException):
     def __init__(self, sig):
         BaseException.__init__(self, "signal %d" % sig)
         self.sig = sig
+
+
+class Stops:
+    """While this is active, SIGTERM, SIGINT and SIGHUP are remembered in `sig`, and stop the work (Interrupted) only where a child process is
+    waited for (run_group). So none is lost, and none lands between a failure and its undo. Once `undoing` is set they are remembered only."""
+    active = None
+
+    def __init__(self):
+        self.sig = None
+        self.undoing = False
+        self._waiting = False
+        self._prev = {}
+
+    def __enter__(self):
+        Stops.active = self
+        for s in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+            self._prev[s] = signal.signal(s, self._got)
+        return self
+
+    def __exit__(self, *_exc):
+        for s, h in self._prev.items():
+            signal.signal(s, h)
+        Stops.active = None
+
+    def _got(self, n, _frame):
+        self.sig = self.sig or n
+        self._check()
+
+    def _check(self):
+        if self._waiting and self.sig and not self.undoing:
+            self._waiting = False       # once: the caller's clean-up is not stopped by a second signal
+            raise Interrupted(self.sig)
+
+    def wait(self, p, timeout):
+        self._waiting = True
+        try:
+            self._check()               # one that came before the wait
+            return p.wait(timeout=timeout)
+        finally:
+            self._waiting = False
 
 
 def say(msg=""):
@@ -69,6 +110,32 @@ def atomic_write(path, data, mode=None):
     if mode is not None:
         os.chmod(tmp, mode)
     os.replace(tmp, path)
+
+
+def write_settings(agent, data):
+    """settings.json replaced by `data`. One that is a link (into a dotfiles repo, say) stays a link: the file it leads to is written."""
+    path = os.path.realpath(os.path.join(agent, ".claude", "settings.json"))
+    atomic_write(path, data, os.stat(path).st_mode & 0o777)
+
+
+def restore_exact(agent, was):
+    """Put settings.json back to the exact bytes `was` when it only differs from them by Talos's own changes (same JSON). Returns a line
+    for the owner in a list when it is not as it was, else []."""
+    path = os.path.join(agent, ".claude", "settings.json")
+    if was is None:
+        return []
+    try:
+        now = open(path, "rb").read()
+        if was != now and json.loads(was.decode("utf-8")) == json.loads(now.decode("utf-8")):
+            write_settings(agent, was)
+            say("  settings.json is back to its exact original bytes")
+        elif was != now:
+            say("  settings.json changed in ways other than Talos's hook list meanwhile; it was left as it is now")
+            return [".claude/settings.json: it changed in other ways while the update was running, so it was left as it is now"]
+    except (OSError, ValueError) as e:
+        warn("talos update: could not compare settings.json with the saved original (%s); left as it is" % e)
+        return [".claude/settings.json: it could not be compared with the saved original, so it was left as it is now"]
+    return []
 
 
 def unique_bak(path, tag):
@@ -204,7 +271,9 @@ def run_group(cmd, fd=None, timeout=None, cwd=None, what="step"):
     p = subprocess.Popen(cmd, cwd=cwd, start_new_session=True, pass_fds=(fd,) if fd is not None else (),
                          env=dict(os.environ, PYTHONDONTWRITEBYTECODE="1"))
     try:
-        return p.wait(timeout=timeout)
+        if Stops.active is None:
+            return p.wait(timeout=timeout)
+        return Stops.active.wait(p, timeout)
     except subprocess.TimeoutExpired:
         _kill_group(p)
         raise Stop("%s timed out after %d s and was stopped (the whole process group)" % (what, timeout))

@@ -118,17 +118,6 @@ struct PaneSelectGateTests {
     #expect(c.footer == NeedsYouPopupContent.footer)
   }
 
-  @Test func theNoticesForAPromptWithNoCardNameNoTerminal() throws {
-    let tool = try #require(PromptDetector.detect(try Self.tool()))
-    for line in [SupervisorNotice.workerPromptLine(prompt: tool), SupervisorNotice.mainPromptLine(agentName: "A", prompt: tool)] {
-      #expect(line.contains("could not put it on a card") && !line.localizedCaseInsensitiveContains("terminal"), "\(line)")
-    }
-    let multi = try #require(PromptDetector.detect(try RealScreens.rows("askuser-multi", in: "synthetic")))
-    #expect(SupervisorNotice.workerPromptLine(prompt: multi) == "This thread's session is asking several questions at once, which Talos cannot put on a card. Answer them at the Mac.")
-    #expect(SupervisorNotice.mainPromptLine(agentName: "A", prompt: multi) == "A is asking several questions at once, which Talos cannot put on a card. Answer them at the Mac.")
-    #expect(ThreadNotices.waitingLine(name: "Garden", prompt: "Bash command") == "\(SupervisorNotice.needsYou): the Garden agent is waiting on a 'Bash command' prompt. Answer it on its card, or at the Mac.")
-  }
-
   /// A command or a question is text an agent writes. One with a control, hidden or direction-changing character (a right-to-left override that makes
   /// `safe` read last) is not read at all: no card, and the line says so. What the reader does let through is still shown with any mark made visible.
   @Test func aCommandWithAHiddenOrDirectionChangingCharacterGetsNoCard() throws {

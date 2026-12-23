@@ -5,6 +5,7 @@
 // retryable failure whose old group will not die IS retried (a restore included): each try ends that group first, and holds while
 // it lives, so there is never a second child.
 
+import { CAP_HOLD_MS } from '@talos-app/protocol'
 import type { Clock } from './port.ts'
 import { clearTimer, type Rec } from './rec.ts'
 import type { NotifyResult } from './runner-util.ts'
@@ -97,19 +98,37 @@ async function startAgainAfterFail(h: RetryHost, begin: RetryBegin, rec: Rec): P
     scheduleStartRetry(h, begin, rec, 'ended_starting')
 }
 
+/** A message came for a session that is not up: it is owed, and a wait for a free slot is timed from it (`heldFrom`). */
+export function oweMessage(rec: Rec, clock: Clock): void {
+  rec.owed = true
+  rec.messageAt = clock.now()
+}
+
+/**
+ * From when a held start's wait is timed (ms). The newest message has the whole wait, though an earlier ask began it. A wait for the
+ * pane to end (a longer limit) is timed from its own start: it ends where the router's stamp does.
+ */
+export function heldFrom(rec: Rec, limitMs: number): number {
+  const began = rec.holdSince ?? 0
+  return limitMs === CAP_HOLD_MS ? Math.max(began, rec.messageAt ?? 0) : began
+}
+
 /** One start, whoever asks: `rec.beginning` is set for all of it, and a throw fails the thread (never left `starting`). */
 export async function guardedBegin(
   rec: Rec,
   run: () => Promise<NotifyResult>,
   thrown: (rec: Rec, e: unknown) => Promise<NotifyResult>,
 ): Promise<NotifyResult> {
+  const gen = rec.gen
+  rec.beginGens.push(gen)
   rec.beginning = true
   try {
     return await run()
   } catch (e) {
     return await thrown(rec, e)
   } finally {
-    rec.beginning = false
+    rec.beginGens.splice(rec.beginGens.indexOf(gen), 1)
+    rec.beginning = rec.beginGens.length > 0 // starts can overlap: a cancelled one that ends does not hide a newer one
   }
 }
 
@@ -129,5 +148,7 @@ export function endStartRetryWait(rec: Rec, clock: Clock, to: string): void {
   if (to === 'failed') return
   clearTimer(rec, clock, 'retryTimer')
   if (to !== 'starting') rec.retryTries = 0
+  if (to !== 'starting') rec.startAsked = null // the session is up, or its end was asked for
+  if (to !== 'off') rec.startCancelled = false // a start came after all; a Stop keeps the park's word
   if (to !== 'failed') rec.retryable = false
 }

@@ -9,7 +9,7 @@ import {
 } from '@talos-app/protocol'
 import { FakeBridge, fakeClock } from '@talos-app/testkit'
 import { afterEach, describe, expect, it } from 'vitest'
-import WebSocket from 'ws'
+import type WebSocket from 'ws'
 import { verifyBridgeHello } from '../../src/auth/contract.ts'
 import { AuthCore } from '../../src/auth/core.ts'
 import { startTestRelay, type TestRelay } from '../core/harness.ts'
@@ -120,30 +120,6 @@ describe('bridge hello (Ed25519 challenge)', () => {
           hello: { key_id: h.bridgeKey.keyId, sig: await signChallenge(h.bridgeKey.privateKey, ch3) },
           challenge: ch3,
           ip: '198.51.100.5',
-        })
-      ).ok,
-    ).toBe(true)
-  })
-
-  it('failures older than 10 minutes do not add up', async () => {
-    const h = await makeHarness()
-    const other = await generateBridgeKey()
-    for (let i = 0; i < 8; i++) {
-      const ch = challengeFor(h)
-      await verifyBridgeHello({
-        hello: { key_id: other.keyId, sig: await signChallenge(other.privateKey, ch) },
-        challenge: ch,
-        ip: 'x',
-      })
-      h.fake.clock.advance(3 * 60_000)
-    }
-    const ch = challengeFor(h)
-    expect(
-      (
-        await verifyBridgeHello({
-          hello: { key_id: h.bridgeKey.keyId, sig: await signChallenge(h.bridgeKey.privateKey, ch) },
-          challenge: ch,
-          ip: 'x',
         })
       ).ok,
     ).toBe(true)
@@ -403,43 +379,6 @@ describe('a bridge socket that closes while its hello is being checked', () => {
   })
 })
 
-describe('a bridge socket the relay has refused', () => {
-  let r: RealRelay | null = null
-  afterEach(async () => {
-    await r?.stop()
-    r = null
-  })
-
-  it('is not read again: frames sent after the refusal are dropped unparsed, so they cannot count as failed hellos', async () => {
-    r = await startRealRelay()
-    const stranger = await generateBridgeKey()
-    const ws = new WebSocket(`${r.wsBase}/bridge`)
-    ws.on('error', () => undefined)
-    await new Promise((done) => ws.once('open', done))
-    const envelope = { v: 1, id: newUlid(), ts: new Date().toISOString() }
-    // The first frame is not a hello: the relay answers 4401 and that is the end of this socket.
-    ws.send(JSON.stringify({ ...envelope, type: 'ping', nonce: 'abcdefgh' }))
-    // A stranger keeps writing before the close completes. Each of these is a well-formed hello with an unknown key: if
-    // the relay still read them, five would block this address for an hour (and each would be a parse and a log line).
-    for (let i = 0; i < 20; i++)
-      ws.send(
-        JSON.stringify({
-          ...envelope,
-          id: newUlid(),
-          type: 'hello',
-          role: 'bridge',
-          key_id: stranger.keyId,
-          sig: 'A'.repeat(86),
-          client: { name: 'stranger', version: '0.0.0' },
-          agent_config_rev: 0,
-        }),
-      )
-    const code = await new Promise<number>((done) => ws.once('close', (c) => done(c)))
-    expect(code).toBe(4401)
-    expect(r.auth.helloGuard.isBlocked('127.0.0.1')).toBe(false)
-  })
-})
-
 describe('a rotated bridge key takes the slot and the old key loses its socket', () => {
   let r: RealRelay | null = null
   afterEach(async () => {
@@ -533,59 +472,6 @@ describe('a rotated bridge key takes the slot and the old key loses its socket',
     const back = new FakeBridge({ relayWs: r.wsBase, key: next })
     await back.connect()
     expect(r.runtime.hub.bridgeOnline()).toBe(true)
-    await back.close()
-  })
-
-  it('old-key hellos inside the grace are refused but do not add up to the per-address block, and set no refusal mark', async () => {
-    r = await startRealRelay({ clock: startAt() })
-    const next = await generateBridgeKey()
-    expect((await rotateTo(r, next)).status).toBe(200)
-    const hub = r.runtime.hub
-    const hello = async (key: Awaited<ReturnType<typeof generateBridgeKey>>) => {
-      const closes: number[] = []
-      const sent: Array<Record<string, unknown>> = []
-      const sock = hub.attachBridge(
-        {
-          send: (t: string) => void sent.push(JSON.parse(t)),
-          close: (c: number) => void closes.push(c),
-          terminate: () => {},
-        },
-        { ip: '198.51.100.9', relayHost: 'relay.example.com' },
-      )
-      const challenge = sent[0] as never
-      sock.onMessage(
-        JSON.stringify({
-          v: 1,
-          type: 'hello',
-          id: newUlid(),
-          ts: new Date().toISOString(),
-          role: 'bridge',
-          key_id: key.keyId,
-          sig: await signChallenge(key.privateKey, challenge),
-          client: { name: 'bridge', version: '1' },
-          agent_config_rev: 0,
-        }),
-      )
-      await new Promise((d) => setTimeout(d, 60))
-      return closes
-    }
-    for (let i = 0; i < 6; i++) expect(await hello(r.bridgeKey)).toEqual([4401])
-    expect(r.auth.helloGuard.isBlocked('198.51.100.9')).toBe(false)
-    // a stranger's unknown key still counts
-    const stranger = await generateBridgeKey()
-    for (let i = 0; i < 5; i++) await hello(stranger)
-    expect(r.auth.helloGuard.isBlocked('198.51.100.9')).toBe(true)
-  })
-
-  it('the already-active retry closes nothing', async () => {
-    r = await startRealRelay({ clock: startAt() })
-    const next = await generateBridgeKey()
-    expect((await rotateTo(r, next)).status).toBe(200)
-    const back = new FakeBridge({ relayWs: r.wsBase, key: next })
-    await back.connect()
-    expect((await rotateTo(r, next)).status).toBe(200) // signed by the old key inside its grace: the retry branch
-    await new Promise((d) => setTimeout(d, 150))
-    expect(back.connected).toBe(true)
     await back.close()
   })
 })

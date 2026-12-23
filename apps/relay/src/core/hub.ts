@@ -27,6 +27,7 @@ import type { AppFrameContext, BridgeFrameContext, Bus, RichPushInput } from '..
 import { AppRouter } from './apps.ts'
 import { BridgeAlarms } from './bridge-alarms.ts'
 import { dropBridgeFrames as dropFrames, storedFrameIds as storedIds } from './bridge-frames.ts'
+import { bridgeSeenAt } from './bridge-seen.ts'
 import { BrowserRouter } from './browser.ts'
 import { markNeedsYouOwed, needsYouRefused } from './card-reminder.ts'
 import { DEFAULT_AGENT_CONFIG } from './default-config.ts'
@@ -69,6 +70,7 @@ import {
   TWO_STAGE_KEY,
 } from './hub-types.ts'
 import { type UndeliveredCtx, undeliveredFrames } from './hub-undelivered.ts'
+import { LateCards } from './late-cards.ts'
 import { cardEvent, forgetTook } from './push-took.ts'
 import { READ_ANSWER_MS, READ_BUCKETS } from './read-buckets.ts'
 import { ScheduleRouter } from './schedules.ts'
@@ -222,8 +224,7 @@ export class Hub implements Bus {
     this.chatCtx = {
       d,
       ownerDeviceOk: (a, deviceId, frameId) => this.ownerDeviceOk(a, deviceId, frameId),
-      acceptOwner: (a, frame, raw, threadId, extraKeys, alsoWrite) =>
-        this.acceptOwner(a, frame, raw, threadId, extraKeys, alsoWrite),
+      acceptOwner: this.acceptOwner.bind(this),
       sendApp: (a, frame) => this.sendApp(a, frame),
       clearNeedsYou: (threadId, since) => this.status.clearNeedsYou(threadId, since),
       fanOut: (frame, onlyDeviceId, except) => this.fanOut(frame, onlyDeviceId, except),
@@ -232,11 +233,12 @@ export class Hub implements Bus {
       d,
       bridgeFeatures: this.bridgeFeatures,
       ownerDeviceOk: (a, deviceId, frameId) => this.ownerDeviceOk(a, deviceId, frameId),
-      acceptOwner: (a, frame, raw, threadId, extraKeys, alsoWrite) =>
-        this.acceptOwner(a, frame, raw, threadId, extraKeys, alsoWrite),
+      acceptOwner: this.acceptOwner.bind(this),
       appError: (a, code, message, ref) => this.appError(a, code, message, ref),
       sendApp: (a, frame) => this.sendApp(a, frame),
       clearNeedsYou: (threadId) => this.status.clearNeedsYou(threadId),
+      cardAnswered: (card) => this.status.cardAnswered(card),
+      cardJudged: (cardId, notTaken, deferred) => this.status.cardJudged(cardId, notTaken, deferred),
       fanOut: (frame, onlyDeviceId, except) => this.fanOut(frame, onlyDeviceId, except),
       stampForApps: (frame) => this.stampForApps(frame),
       enqueueRow: (stamped, ttlMs) => this.enqueueRow(stamped, ttlMs),
@@ -280,6 +282,7 @@ export class Hub implements Bus {
       fanOut: (frame, onlyDeviceId, except) => this.fanOut(frame, onlyDeviceId, except),
       stampForApps: (frame) => this.stampForApps(frame),
       cfg: () => this.cfg(),
+      threads: () => this.threads(),
       notify: (intent, rich) => this.notify(intent, rich),
       clearQueuedTimer: (msgId) => this.status.clearQueuedTimer(msgId),
       bridgeIsTwoStage: () => this.bridgeIsTwoStage(),
@@ -287,6 +290,7 @@ export class Hub implements Bus {
       putCardBackToPending: (cardId, reason, deferred) => this.putCardBackToPending(cardId, reason, deferred),
       decisionCard: (type, f) => this.decisionCard(type, f),
       cardDecidedOnMac: (type, f) => this.cardDecidedOnMac(type, f),
+      cardJudged: (cardId, notTaken, deferred) => this.status.cardJudged(cardId, notTaken, deferred),
     }
     this.readyCtx = {
       d,
@@ -335,6 +339,7 @@ export class Hub implements Bus {
     }
     this.bridgeConnCtx = {
       d,
+      apps: this.apps,
       bridgeFeatures: this.bridgeFeatures,
       isStopped: () => this.stopped,
       timers: this.timers,
@@ -356,6 +361,7 @@ export class Hub implements Bus {
       sendBridge: (frame) => this.sendBridge(frame),
       ready: (forApp, bridgeFeatures) => this.ready(forApp, bridgeFeatures),
       broadcastPresence: () => this.broadcastPresence(),
+      sendCatchup: (a, since) => this.sendCatchup(a, since),
       resendAllUnconsumed: () => this.resendAllUnconsumed(),
       resetStaleStatuses: () => this.status.resetStaleStatuses(),
       clearQueuedTimers: () => this.status.clearQueuedTimers(),
@@ -374,12 +380,14 @@ export class Hub implements Bus {
       term: this.term,
       browser: this.browser,
       schedules: this.schedules,
+      lateCards: new LateCards(d, this.timers, () => ({ bridge: this.bridge, stopped: this.stopped })),
       getConfig: () => this.config,
       setConfig: (config, sent) => {
         this.config = config
         this.sentConfig = sent
       },
       cfg: () => this.cfg(),
+      threads: () => this.threads(),
       sendBridge: (frame) => this.sendBridge(frame),
       fanOut: (frame, onlyDeviceId, except) => this.fanOut(frame, onlyDeviceId, except),
       stampForApps: (frame) => this.stampForApps(frame),
@@ -389,6 +397,7 @@ export class Hub implements Bus {
       scheduleCardExpiry: (cardId, expiresAt) => cardsFrames.scheduleCardExpiry.call(this.cardsCtx, cardId, expiresAt),
       addedInheritedThread: (frame) => this.addedInheritedThread(frame),
       rollbackRejectedResolve: (frame) => this.rollbackRejectedResolve(frame),
+      nativeApproveCard: (body) => this.nativeApproveCard(body),
       noteTwoStageBridge: () => this.noteTwoStageBridge(),
       // a stopped hub still takes the ack (so nothing is redelivered) but arms nothing: no one would clear the timer
       startQueuedTimer: (seq, type) => {
@@ -398,6 +407,7 @@ export class Hub implements Bus {
       clearThreadQueued: (threadId) => this.status.clearThreadQueued(threadId),
       clearDerivedQueued: (threadId) => this.status.clearDerivedQueued(threadId),
       relabelQueued: () => this.status.relabelQueued(),
+      cardUpdated: (cardId, before, deferred) => this.status.cardUpdated(cardId, before, deferred),
     }
   }
 
@@ -410,7 +420,7 @@ export class Hub implements Bus {
     this.armResend()
     for (const c of this.d.store.allPendingCards())
       cardsFrames.scheduleCardExpiry.call(this.cardsCtx, c.id, c.expires_at)
-    if (this.d.store.getState('bridge_last_seen') && !this.bridge) this.armSessionStopped()
+    if (bridgeSeenAt(this.d.store) > 0 && !this.bridge) this.armSessionStopped()
   }
 
   stop(): void {
@@ -605,7 +615,7 @@ export class Hub implements Bus {
   }
 
   private sendBridge(frame: Record<string, unknown>): void {
-    if (this.bridge?.authed) this.bridge.conn.send(JSON.stringify(frame))
+    if (this.bridge?.authed) this.bridge.conn.send(this.d.store.wentBack.textForMac(frame))
   }
 
   // ---- outbox to the bridge -------------------------------------------------------------------------------------
@@ -674,10 +684,9 @@ export class Hub implements Bus {
   // ---- presence ---------------------------------------------------------------------------------------------------
 
   presence(): PresenceT {
-    // A redeploy stops the hub before it writes the close time, so the stored time can be days old for a bridge that is
-    // only waiting out its reconnect backoff. Never report it as gone for longer than this process has been up (the same
-    // clamp HealthWatch.downSince applies), or the app says "asleep, last seen 3 d ago" on a healthy Mac.
-    const stored = Number(this.d.store.getState('bridge_last_seen') ?? 0)
+    // A redeploy stops the hub before it writes the close time, so the stored time can be days old for a bridge that only waits out
+    // its reconnect backoff. Never report it gone for longer than this process has been up (as HealthWatch.downSince clamps), or the app says "asleep, last seen 3 d ago" on a healthy Mac.
+    const stored = bridgeSeenAt(this.d.store)
     const last = this.bridgeOnline() ? this.d.clock.now() : stored > 0 ? Math.max(stored, this.upSince) : 0
     return {
       bridge_online: this.bridgeOnline(),
@@ -919,6 +928,8 @@ export class Hub implements Bus {
   }
   sweep(): void {
     const now = this.d.clock.now() // one "now", before the report pass: the report covers all the delete takes (#1613)
+    const bufferMs = this.d.env.BUFFER_DAYS * DAY_MS
+    this.d.media.removeExpired(now - bufferMs) // files first: they make room for every write below (#2327)
     this.pruneHistoryReqs()
     this.ephemeral.prune()
     this.appRouter.prune()
@@ -931,16 +942,16 @@ export class Hub implements Bus {
     }
     this.warnDeadMac() // guarded on its own: a failed report must not skip it, nor it the retention
     const res = this.d.store.sweep({
-      bufferMs: this.d.env.BUFFER_DAYS * DAY_MS,
+      bufferMs,
       dedupMs: 8 * DAY_MS,
       decisionCard: (type, body) => this.decisionCard(type, body as Record<string, unknown>),
       keepFrames: unreported,
       now,
     })
-    this.d.media.removeFiles(res.mediaIds)
+    const stuck = this.d.media.removeFiles(res.mediaIds)
     if (res.problemsDropped) this.d.log.warn({ problems: res.problemsDropped }, 'bug reports dropped past the backstop')
     if (res.events > 0 || res.mediaIds.length > 0) {
-      this.d.log.info({ events: res.events, media: res.mediaIds.length }, 'retention sweep')
+      this.d.log.info({ events: res.events, media: res.mediaIds.length, stuck }, 'retention sweep')
     }
   }
 

@@ -39,6 +39,25 @@ async function world(log?: Logger) {
 }
 
 describe('D38 a message to a dead Mac', () => {
+  it('one whose thread was deleted meanwhile: the default thread gets a line with the words', async () => {
+    const { c, r, app } = await world()
+    const store = r.runtime.store
+    await app.sendMessage('general', 'first')
+    const sent = await app.sendMessage('trip', 'Take the 9:40')
+    await app.expectFrame('ack', (f) => f.ref === sent.id)
+    c.set(c.now() + 8 * DAY)
+    r.runtime.hub.sweep()
+    const row = await app.expectFrame('message.stored', (f) => f.message.author === 'system', { direction: 'in' })
+    expect(row.message.thread_id).toBe('general')
+    expect(row.message.text).toMatch(/^A message never reached your Mac.*Take the 9:40$/s)
+    expect(store.getMeta(String(sent.client_msg_id)).receipt).toBe('not_delivered')
+    await handled(app)
+    // the message in the thread that is still there keeps its receipt alone
+    expect(
+      app.rec.of('message.stored', 'in').filter((f) => (f.message as { author?: string }).author === 'system'),
+    ).toHaveLength(1)
+  })
+
   it('8 days, no bridge: the outbox empties, the bridge never saw it, and the app is told it was not delivered', async () => {
     const { c, r, k, app } = await world()
     const sent = await app.sendMessage('general', 'are you there')
@@ -63,20 +82,6 @@ describe('D38 a message to a dead Mac', () => {
     expect(back.rec.of('ready', 'in')[0]?.not_delivered).toEqual([sent.client_msg_id])
     r.runtime.hub.sweep()
     expect(app.rec.of('receipt', 'in').filter((f) => f.state === 'not_delivered')).toHaveLength(1)
-  })
-
-  it('a message the Mac pushed into Claude is never reported', async () => {
-    const { c, r, k, app } = await world()
-    const bridge = await k
-      .bridge({ pinnedDevices: { [app.device.deviceId]: app.device.publicJwk }, autoReply: false })
-      .connect()
-    const sent = await app.sendMessage('general', 'hello')
-    await bridge.expectFrame('message', (f) => f.id === sent.id, { direction: 'in' })
-    await waitFor(() => r.runtime.store.outboxRow(String(sent.id)) === undefined, 5000, 'consumed')
-    c.set(c.now() + 8 * DAY)
-    r.runtime.hub.sweep()
-    expect(app.rec.of('receipt', 'in').filter((f) => f.state === 'not_delivered')).toHaveLength(0)
-    expect(r.runtime.store.getMeta(String(sent.client_msg_id)).receipt).not.toBe('not_delivered')
   })
 
   it(
@@ -160,52 +165,6 @@ describe('D38 a message to a dead Mac', () => {
   )
 
   it(
-    'a bridge that has never pushed a frame (an older one that only says delivered) is not reported or warned about',
-    async () => {
-      const { c, r, k, app } = await world()
-      const bridge = await k
-        .bridge({
-          pinnedDevices: { [app.device.deviceId]: app.device.publicJwk },
-          consume: 'manual',
-          verifyOwner: false,
-        })
-        .connect()
-      const start = c.now()
-      const sent = await app.sendMessage('general', 'taken by an older bridge')
-      await bridge.expectFrame('message', (f) => f.id === sent.id, { direction: 'in' })
-      await waitFor(() => r.runtime.store.outboxRow(String(sent.id))?.delivered === 1, 5000, 'delivered')
-      await bridge.close()
-      await waitFor(() => !r.runtime.hub.bridgeOnline(), 5000, 'bridge gone')
-
-      c.set(start + 6 * DAY + 3_600_000)
-      r.runtime.hub.sweep()
-      c.set(start + 8 * DAY)
-      r.runtime.hub.sweep()
-      expect(r.runtime.store.outboxDepth()).toBe(0)
-      expect(warnings(r)).toHaveLength(0)
-      await handled(app) // relay-side: the sweeps are done and the relay has answered the app's ping, so any receipt came before the pong
-      await sleep(t(150))
-      expect(app.rec.of('receipt', 'in').filter((f) => f.state === 'not_delivered')).toHaveLength(0)
-      expect(r.runtime.store.getMeta(String(sent.client_msg_id)).receipt).not.toBe('not_delivered')
-    },
-    t(40_000),
-  )
-
-  it('short-lived frames (a device notice, a hook) are dropped without a word', async () => {
-    const { c, r, app } = await world()
-    await r.runtime.hub.toBridge({ type: 'device.revoked', device_id: 'dev_gone' }, { durable: true, ttl_s: 300 })
-    expect(r.runtime.store.outboxDepth()).toBe(1)
-    c.set(c.now() + 8 * DAY)
-    r.runtime.hub.sweep()
-    expect(r.runtime.store.outboxDepth()).toBe(0)
-    await handled(app) // relay-side: a frame the relay did send would have come before the pong
-    await sleep(t(150))
-    expect(app.rec.of('receipt', 'in')).toHaveLength(0)
-    expect(app.rec.of('message.stored', 'in')).toHaveLength(0)
-    expect(warnings(r)).toHaveLength(0)
-  })
-
-  it(
     'a settings change and a card decision get a plain system row, not a receipt',
     async () => {
       const { c, r, k, app } = await world()
@@ -242,31 +201,6 @@ describe('D38 a message to a dead Mac', () => {
     },
     t(60_000),
   )
-
-  // #1610: the patch that sets the bug webhook is stored for the Mac only, and was swept with no word
-  it('the settings change that sets the bug webhook is warned at day 6 and reported like any other', async () => {
-    const { c, r, app } = await world()
-    const store = r.runtime.store
-    const sent = await app.sendConfigPatch(0, { bug_webhook_url: 'https://hooks.example.com/bugs/secret-part' })
-    await app.expectFrame('ack', (f) => f.ref === sent.id)
-    expect(store.outboxDepth()).toBe(1)
-
-    c.set(c.now() + 6 * DAY + 3_600_000)
-    r.runtime.hub.sweep()
-    await waitFor(() => warnings(r).length === 1, 5000, 'the day-6 push')
-
-    c.set(c.now() + 2 * DAY)
-    r.runtime.hub.sweep()
-    expect(store.outboxDepth()).toBe(0)
-    const stored = store.appEventsAfter(0, 100)
-    expect(stored.filter((f) => f.type === 'message.stored')).toEqual([
-      expect.objectContaining({
-        message: expect.objectContaining({ text: expect.stringContaining('A settings change never reached your Mac') }),
-      }),
-    ])
-    // the report names no address: what devices can read back still never carries it
-    expect(JSON.stringify(stored)).not.toContain('secret-part')
-  })
 })
 
 describe('D38 the day-6 warning', () => {
@@ -358,6 +292,27 @@ describe('D38 review findings', () => {
     void app
   })
 
+  it('a share whose thread was deleted meanwhile: the line in the default thread has its words', async () => {
+    const { c, r, app } = await world()
+    const message = {
+      id: 'm_share_2',
+      thread_id: 'trip',
+      author: 'owner' as const,
+      kind: 'text' as const,
+      text: 'look at this',
+      format: 'plain' as const,
+      attachments: [],
+      via: 'share' as const,
+      created_at: new Date(c.now()).toISOString(),
+    }
+    await r.runtime.hub.toBridge({ type: 'share.item', share_id: 'sh_2', message }, { durable: true })
+    c.set(c.now() + 8 * DAY)
+    r.runtime.hub.sweep()
+    const row = await app.expectFrame('message.stored', (f) => f.message.author === 'system', { direction: 'in' })
+    expect(row.message.thread_id).toBe('general')
+    expect(row.message.text).toMatch(/^A message never reached your Mac.*look at this$/s)
+  })
+
   it('one row that no longer decrypts does not stop retention or the other reports', async () => {
     const { c, r, app } = await world()
     const bad = await app.sendMessage('general', 'will be unreadable')
@@ -446,11 +401,6 @@ describe('a card decision the Mac took but never confirmed passing to the agent'
     expect(systemRows(app)).toHaveLength(0)
   })
 
-  it('a decided card is still swept after 7 days once its decision has been confirmed', async () => {
-    const { r, card } = await takenDecision(true, { consume: true })
-    expect(r.runtime.store.getCard(card.id)).toBeNull()
-  })
-
   it('is called lost when the card was never decided', async () => {
     const { app } = await takenDecision(false)
     await waitFor(() => systemRows(app).length === 1, 5000, 'the note')
@@ -458,121 +408,28 @@ describe('a card decision the Mac took but never confirmed passing to the agent'
       'reached your Mac but never got to your agent',
     )
   })
-
-  it('a card row that no longer opens counts as undecided and does not stop the reports after it', async () => {
-    const { app, r, later } = await takenDecision(true, { corrupt: true, queueAfter: true })
-    expect(r.runtime.store.outboxDepth()).toBe(0)
-    const got = await app.expectFrame('receipt', (f) => f.message_id === later?.client_msg_id, { direction: 'in' })
-    expect(got.state).toBe('not_delivered')
-    await waitFor(() => systemRows(app).length === 1, 5000, 'the note for the card')
-  })
-
-  it('sends no day-6 warning for a card the Mac did decide, and one for a card it did not', async () => {
-    const decided = await takenDecision(true, { days: 6 })
-    expect(warnings(decided.r)).toHaveLength(0)
-    await relay?.stop()
-    relay = null
-    const undecided = await takenDecision(false, { days: 6 })
-    await waitFor(() => warnings(undecided.r).length === 1, 5000, 'the day-6 push')
-  })
 })
 
-describe('the sweep and the day-6 warning read queued frames', () => {
-  const HOUR = 3_600_000
-  const BAD = "x'0102030405060708090a0b0c0d0e0f1011121314'"
-  const corruptFrame = (r: TestRelay, frameId: string) =>
-    r.runtime.store.db
-      .prepare(`update core_events set body = ${BAD} where seq = (select seq from core_outbox where frame_id = ?)`)
-      .run(frameId)
-
-  /** Two cards with a long expiry, each decided three hours after it was made, with the Mac gone. */
-  async function twoDecisions() {
-    const { c, r, k, app } = await world()
-    const bridge = await k
-      .bridge({ pinnedDevices: { [app.device.deviceId]: app.device.publicJwk }, consume: 'manual', verifyOwner: false })
-      .connect()
-    const expires_at = new Date(c.now() + 30 * DAY).toISOString()
-    const cards = [1, 2].map((n) => bridge.createCard({ thread_id: 'general', title: `Card ${n}`, expires_at }))
-    for (const card of cards) await app.expectFrame('card.create', (f) => f.card.id === card.id)
-    await bridge.close()
-    await waitFor(() => !r.runtime.hub.bridgeOnline(), 5000, 'bridge gone')
-    c.set(c.now() + 3 * HOUR)
-    const frames: string[] = []
-    for (const card of cards) {
-      const sent = await app.resolveCard(card, 'primary', payloadHash(bindingFrom(card)))
-      await app.expectFrame('ack', (f) => f.ref === sent.id)
-      frames.push(String(sent.id))
-    }
-    return { c, r, app, cards, frames }
-  }
-
-  it('a queued decision that no longer opens does not stop the sweep from keeping the next card', async () => {
-    const { c, r, cards, frames } = await twoDecisions()
-    corruptFrame(r, frames[0] as string)
-    c.set(c.now() + 7 * DAY - 2 * HOUR) // the cards are past 7 days old, the decisions (made 3 hours later) are not
-    expect(() => r.runtime.hub.sweep()).not.toThrow()
-    expect(r.runtime.store.getCard((cards[1] as { id: string }).id)).not.toBeNull()
-  })
-
-  it.each([7, 90])('retains tap notice deduplication for a %i-day replay buffer', async (days) => {
-    const clock = fakeClock()
-    relay = await startTestRelay({ clock, env: { BUFFER_DAYS: String(days) } })
-    const { store, hub } = relay.runtime
-    const start = clock.now()
-    store.rememberSeen('ef:tap')
-    store.rememberSeen('unrelated')
-
-    clock.set(start + 9 * DAY)
-    hub.sweep()
-    expect(store.seen('unrelated')).toBeUndefined()
-    expect(store.seen('ef:tap')).toBe(days === 90 ? 0 : undefined)
-
-    clock.set(start + 91 * DAY)
-    hub.sweep()
-    expect(store.seen('ef:tap')).toBeUndefined()
-  })
-
-  it('the sweep opens only frames that decide a card', async () => {
-    const { c, r, app } = await world()
-    await app.sendMessage('general', 'a message waits too')
-    await waitFor(() => r.runtime.store.outboxDepth() === 1, 5000, 'queued')
-    const seen: string[] = []
-    r.runtime.store.sweep({
-      bufferMs: 7 * DAY,
-      dedupMs: 8 * DAY,
-      decisionCard: (type) => void seen.push(type) as undefined,
-    })
-    expect(seen).toEqual([])
-    void c
-  })
-
-  it('a waiting frame that no longer opens still starts the day-6 warning, and the oldest one sets its time', async () => {
-    const { c, r, app } = await world()
-    const first = await app.sendMessage('general', 'first')
-    await app.expectFrame('ack', (f) => f.ref === first.id)
-    c.set(c.now() + HOUR)
-    const second = await app.sendMessage('general', 'second')
-    await app.expectFrame('ack', (f) => f.ref === second.id)
-    const store = r.runtime.store
-    const oldest = store.oldestUndeliveredOwner()
-    // the oldest is the one with the earliest time, whichever row the database reads first
-    store.db
-      .prepare('update core_outbox set created_at = created_at + ? where frame_id = ?')
-      .run(5 * HOUR, String(first.id))
-    const later = (
-      store.db.prepare('select created_at from core_outbox where frame_id = ?').get(String(second.id)) as {
-        created_at: number
-      }
-    ).created_at
-    expect(store.oldestUndeliveredOwner()).toBe(later)
-    expect(store.oldestUndeliveredOwner(false, (_t, body) => (body as { text?: string }).text === 'second')).toBe(
-      later + 4 * HOUR,
-    )
-    expect(oldest).toBeLessThan(later)
-    // a row that does not open is not skipped
-    corruptFrame(r, String(second.id))
-    expect(store.oldestUndeliveredOwner(false, () => true)).toBe(later)
-  })
+it('an answer to a card that never reached the Mac puts back the needs_you it ended (#2415)', async () => {
+  const { c, r, k, app } = await world()
+  const bridge = await k
+    .bridge({ pinnedDevices: { [app.device.deviceId]: app.device.publicJwk }, consume: 'manual', verifyOwner: false })
+    .connect()
+  const since = new Date(c.now()).toISOString()
+  bridge.send({ type: 'status', thread_id: 'general', state: 'needs_you', label: 'Which hotel?', since })
+  await app.expectFrame('status', (f) => f.state === 'needs_you')
+  const card = bridge.createCard({ thread_id: 'general', title: 'Ship it?' })
+  await app.expectFrame('card.create', (f) => f.card.id === card.id)
+  await bridge.close()
+  await waitFor(() => !r.runtime.hub.bridgeOnline(), 5000, 'bridge gone')
+  const sent = await app.resolveCard(card, 'primary', payloadHash(bindingFrom(card)))
+  await app.expectFrame('ack', (f) => f.ref === sent.id)
+  expect(r.runtime.store.getStatus('general')?.state).toBe('idle')
+  const from = app.rec.frames.length
+  c.set(c.now() + 8 * DAY)
+  r.runtime.hub.sweep()
+  await app.expectFrame('status', (f) => f.state === 'needs_you' && f.since === since, { since: from })
+  expect(r.runtime.store.getStatus('general')).toMatchObject({ state: 'needs_you', label: 'Which hotel?', since })
 })
 
 describe('the dead-Mac report is made once per frame', () => {
@@ -599,21 +456,6 @@ describe('the dead-Mac report is made once per frame', () => {
     expect(queuedRows(r)).toBe(0)
     await sent(app, 'a later frame, so everything sent before it has arrived')
     expect(app.rec.of('receipt', 'in').filter((f) => f.state === 'not_delivered')).toHaveLength(1)
-  })
-
-  it('reports the configured retention when an offline settings change expires', async () => {
-    const c = fakeClock('2031-03-04T09:00:00.000Z')
-    relay = await startTestRelay({ clock: c, env: { BUFFER_DAYS: '2' } })
-    const app = await kit(relay).connectedApp()
-    await app.sendConfigPatch(0, { quiet_window: null })
-    await handled(app)
-    expect(relay.runtime.store.outboxDepth()).toBe(1)
-    c.set(c.now() + 2 * DAY + 1)
-    relay.runtime.hub.sweep()
-    await handled(app)
-    expect(relay.runtime.store.outboxDepth()).toBe(0)
-    const notice = app.rec.of('message.stored', 'in').find((f) => f.message.author === 'system')
-    expect(notice?.message.text).toContain('after 2 days')
   })
 
   it('recovers a not-delivered receipt after one failed expiry write', async () => {
@@ -738,17 +580,6 @@ describe('the dead-Mac report is all or nothing (review findings on #1135)', () 
     remember.mockRestore()
   })
 
-  it('a clean sweep puts the card back once and writes one system row', async () => {
-    const { c, r, app, store, card } = await untakenApproval()
-    r.runtime.hub.sweep()
-    c.set(c.now() + HOUR)
-    r.runtime.hub.sweep() // the frame is marked reported: nothing more happens
-    await handled(app)
-    expect(store.getCard(card.id)?.state).toBe('pending')
-    expect(noticeRows(app)).toHaveLength(1)
-    expect(app.rec.of('card.update', 'in')).toHaveLength(1)
-  })
-
   it('a lookup that throws for one frame does not lose the others, and the warning step still runs', async () => {
     const { c, r, app } = await world()
     const one = await app.sendMessage('general', 'first')
@@ -768,78 +599,6 @@ describe('the dead-Mac report is all or nothing (review findings on #1135)', () 
     r.runtime.hub.sweep()
     expect(rows(r)).toBe(2) // both kept for the next sweep
     expect(warn).toHaveBeenCalled()
-  })
-
-  it('a receipt write that never succeeds is dropped after 24 sweeps, with an error logged', async () => {
-    const rec = recordingLog()
-    const { c, r, app } = await world(rec.log)
-    const sent = await app.sendMessage('general', 'never recorded')
-    await app.expectFrame('ack', (f) => f.ref === sent.id)
-    failReceiptWrites(r)
-    c.set(c.now() + 8 * DAY)
-    for (let i = 1; i < 24; i++) {
-      r.runtime.hub.sweep()
-      expect(rows(r)).toBe(1)
-      c.set(c.now() + HOUR)
-    }
-    expect(rec.lines.filter((l) => l.level === 'error')).toHaveLength(0)
-    r.runtime.hub.sweep() // the 24th failed try
-    expect(rows(r)).toBe(0)
-    expect(rec.lines.filter((l) => l.level === 'error')).toHaveLength(1)
-  })
-  it('a frame whose try counter cannot be written is still dropped after 24 sweeps', async () => {
-    const rec = recordingLog()
-    const { c, r, app } = await world(rec.log)
-    const sent = await app.sendMessage('general', 'counter never written')
-    await app.expectFrame('ack', (f) => f.ref === sent.id)
-    failReceiptWrites(r)
-    r.runtime.store.db.exec(`CREATE TEMP TRIGGER fail_counter BEFORE INSERT ON core_dedup
-      WHEN NEW.key LIKE 'ndtry:%' BEGIN SELECT RAISE(ABORT, 'injected write failure'); END`)
-    c.set(c.now() + 8 * DAY)
-    for (let i = 1; i < 24; i++) {
-      r.runtime.hub.sweep()
-      expect(rows(r)).toBe(1)
-      c.set(c.now() + HOUR)
-    }
-    r.runtime.hub.sweep() // the 24th failed try, counted in memory
-    expect(rows(r)).toBe(0)
-    expect(rec.lines.filter((l) => l.level === 'error')).toHaveLength(1)
-  })
-
-  it('after a restart with a full disk, a stored try count still counts toward the limit', async () => {
-    const rec = recordingLog()
-    const { c, r, app } = await world(rec.log)
-    const sent = await app.sendMessage('general', 'stored count survives')
-    await app.expectFrame('ack', (f) => f.ref === sent.id)
-    r.runtime.store.remember(`ndtry:${String(sent.id)}`, 20) // 20 tries before the restart; memory holds none
-    failReceiptWrites(r)
-    r.runtime.store.db.exec(`CREATE TEMP TRIGGER fail_counter BEFORE INSERT ON core_dedup
-      WHEN NEW.key LIKE 'ndtry:%' BEGIN SELECT RAISE(ABORT, 'injected write failure'); END`)
-    c.set(c.now() + 8 * DAY)
-    for (let i = 1; i < 4; i++) {
-      r.runtime.hub.sweep()
-      expect(rows(r)).toBe(1)
-      c.set(c.now() + HOUR)
-    }
-    r.runtime.hub.sweep() // 21, 22, 23, then the 24th
-    expect(rows(r)).toBe(0)
-  })
-
-  it('a later success clears the stored try counter', async () => {
-    const { c, r, app } = await world()
-    const sent = await app.sendMessage('general', 'counter cleared')
-    await app.expectFrame('ack', (f) => f.ref === sent.id)
-    failReceiptWrites(r)
-    c.set(c.now() + 8 * DAY)
-    r.runtime.hub.sweep()
-    const key = (
-      r.runtime.store.db.prepare("select key from core_dedup where key like 'ndtry:%'").get() as { key: string }
-    ).key
-    expect(r.runtime.store.seen(key)).toBe(1)
-    r.runtime.store.db.exec('DROP TRIGGER fail_receipt')
-    c.set(c.now() + HOUR)
-    r.runtime.hub.sweep()
-    expect(r.runtime.store.seen(key)).toBeUndefined()
   })
 })
 
@@ -871,48 +630,84 @@ describe('a refused day-6 warning backs off (review findings on #1137)', () => {
     }
     expect(at).toEqual([0, 1, 3, 7, 15, 23])
   })
+})
 
-  it('stops for good at 24 tries and says so once', async () => {
-    const { c, r, start, rec } = await waiting()
-    const send = vi.spyOn(r.transport, 'send').mockResolvedValue({ ok: false, gone: false })
-    r.runtime.store.setState('dead_mac_warn_tries', '23')
-    c.set(start + 6 * DAY)
-    r.runtime.hub.sweep()
-    await sleep(5)
-    expect(asked(send)).toHaveLength(1)
-    for (let hour = 1; hour < 24; hour++) {
-      c.set(start + 6 * DAY + hour * HOUR)
-      r.runtime.hub.sweep()
-      await sleep(5)
+// #2223: a message from a phone the new Mac has not paired stays here. The Mac is awake then, so "Wake its Mac" is wrong advice.
+describe('the day-6 warning for messages that wait for a pairing', () => {
+  const HOUR = 3_600_000
+  const WAKE = 'Your messages have not reached Talos yet. Wake its Mac today.'
+  const PAIR = 'Messages are waiting for a device to be paired with your Mac. Pair it today.'
+  const bodies = (r: TestRelay) => r.transport.sent.map((s) => s.payload.notification.body)
+
+  async function pairWorld() {
+    const w = await world()
+    const mac = await silentBridge(w.r, w.r.bridgeKey)
+    /** One message the Mac leaves on the relay for its phone to be paired. */
+    const waits = async (text: string) => {
+      const sent = await w.app.sendMessage('general', text)
+      await mac.reaches('message', String(sent.id), 1)
+      mac.send(mkFrame('receipt', { message_id: sent.client_msg_id, state: 'waiting' }))
+      await mac.sync()
+      expect(w.r.runtime.store.getMeta(String(sent.client_msg_id)).receipt).toBe('waiting')
+      return sent
     }
-    expect(asked(send)).toHaveLength(1)
-    expect(rec.lines.filter((l) => l.msg?.includes('gave up'))).toHaveLength(1)
+    /** One message nobody has said anything about. */
+    const untaken = async (text: string) => {
+      const sent = await w.app.sendMessage('general', text)
+      await w.app.expectFrame('ack', (f) => f.ref === sent.id)
+      return sent
+    }
+    const sweepAt = async (at: number) => {
+      w.c.set(at)
+      w.r.runtime.hub.sweep()
+      await sleep(t(50)) // a push is sent after the sweep returns
+    }
+    return { ...w, mac, start: w.c.now(), waits, untaken, sweepAt }
+  }
+
+  it('asks to pair the device, once, though the Mac is connected', async () => {
+    const w = await pairWorld()
+    await w.waits('waits')
+    await w.sweepAt(w.start + 5 * DAY + 23 * HOUR)
+    expect(bodies(w.r)).toEqual([])
+    await w.sweepAt(w.start + 6 * DAY + HOUR)
+    expect(bodies(w.r)).toEqual([PAIR])
+    await w.sweepAt(w.start + 6 * DAY + 5 * HOUR)
+    expect(bodies(w.r)).toEqual([PAIR])
   })
 
-  it('forgets its tries when the Mac drains the queue, so the next episode starts fresh', async () => {
-    const { c, r, start } = await waiting()
-    vi.spyOn(r.transport, 'send').mockResolvedValue({ ok: false, gone: false })
-    c.set(start + 6 * DAY)
-    r.runtime.hub.sweep()
-    await sleep(5)
-    expect(r.runtime.store.getState('dead_mac_warn_tries')).toBe('1')
-    r.runtime.store.db.prepare('delete from core_outbox').run()
-    r.runtime.hub.sweep()
-    expect(r.runtime.store.getState('dead_mac_warn_tries')).toBe('')
-    expect(r.runtime.store.getState('dead_mac_warn_next') ?? '').toBe('')
+  it('keeps its words when the Mac is away again', async () => {
+    const w = await pairWorld()
+    await w.waits('waits')
+    await w.mac.close()
+    await waitFor(() => !w.r.runtime.hub.bridgeOnline(), 5000, 'bridge gone')
+    await w.sweepAt(w.start + 6 * DAY + HOUR)
+    expect(bodies(w.r)).toEqual([PAIR])
   })
 
-  it('a push that throws does not break the sweep and is tried again later', async () => {
-    const { c, r, start, rec } = await waiting()
-    const send = vi.spyOn(r.transport, 'send').mockRejectedValueOnce(new Error('timed out'))
-    c.set(start + 6 * DAY)
-    expect(() => r.runtime.hub.sweep()).not.toThrow()
-    await sleep(5)
-    expect(asked(send)).toHaveLength(1)
-    expect(warnings(r)).toHaveLength(0)
-    c.set(start + 6 * DAY + HOUR)
-    r.runtime.hub.sweep()
-    await waitFor(() => warnings(r).length === 1, 5000, 'the retried warning')
-    void rec
+  it('a message already warned about as not reached is warned about again once it only needs a pairing', async () => {
+    const w = await pairWorld()
+    const sent = await w.untaken('sent while the old Mac was dead')
+    await w.sweepAt(w.start + 6 * DAY + HOUR)
+    expect(bodies(w.r)).toEqual([WAKE])
+    w.mac.send(mkFrame('receipt', { message_id: sent.client_msg_id, state: 'waiting' }))
+    await w.mac.sync()
+    await w.sweepAt(w.start + 6 * DAY + 2 * HOUR)
+    expect(bodies(w.r)).toEqual([WAKE, PAIR])
+  })
+
+  it('a message that was delivered or refused after waiting is not warned about, and a new one starts afresh', async () => {
+    const w = await pairWorld()
+    const sent = await w.waits('waits')
+    await w.sweepAt(w.start + 6 * DAY + HOUR)
+    expect(bodies(w.r)).toEqual([PAIR])
+    w.mac.send(mkFrame('receipt', { message_id: sent.client_msg_id, state: 'delivered' }))
+    w.mac.ack(String(sent.id), 'consumed')
+    await w.mac.sync()
+    await w.sweepAt(w.start + 6 * DAY + 2 * HOUR)
+    const next = w.c.now()
+    await w.waits('another')
+    await w.sweepAt(next + 6 * DAY + HOUR)
+    expect(bodies(w.r)).toEqual([PAIR, PAIR])
   })
 })

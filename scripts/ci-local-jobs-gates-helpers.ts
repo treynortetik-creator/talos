@@ -67,7 +67,7 @@ export function repo(jobs = '', tools: Record<string, string> = {}) {
   tool('gh', 'case "$1" in repo) echo owner/repo ;; api) echo "$*" >> "$GH_LOG" ;; esac')
   // Exit 1 when the line it just wrote contains $FAIL_ON.
   const fake = (n: string) =>
-    `echo "${n} $* SKIP_BUILD=\${SKIP_BUILD:-} E2E_SKIP_BUILD=\${E2E_SKIP_BUILD:-} TALOS_TYPECHECK=\${TALOS_TYPECHECK:-} TALOS_VITEST_SKIP=\${TALOS_VITEST_SKIP:-} KIT_FULL=\${TALOS_KIT_FULL_SELF_TEST:-}" >> "$CALLS"
+    `echo "${n} $* SKIP_BUILD=\${SKIP_BUILD:-} E2E_SKIP_BUILD=\${E2E_SKIP_BUILD:-} TALOS_TYPECHECK=\${TALOS_TYPECHECK:-} TALOS_VITEST_SKIP=\${TALOS_VITEST_SKIP:-}" >> "$CALLS"
      [ -n "\${FAIL_ON:-}" ] && [[ "$* " == *"$FAIL_ON"* ]] && exit 1
      [ -n "\${FAIL_ON_TSC:-}" ] && [ "\${TALOS_TYPECHECK:-}" = tsc ] && exit 1
      exit 0`

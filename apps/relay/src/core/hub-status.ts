@@ -1,8 +1,10 @@
 // The `queued` and `working` status rows the relay derives itself: the 30 s "busy with another task" (or "can't reach Claude") timer after the Mac
 // takes a message, and the sweeps that put stale rows back to idle. Hub (hub.ts) owns one of these and forwards to it.
-import { API_UNREACHABLE_LABEL, threadSessionMode } from '@talos-app/protocol'
+import { API_UNREACHABLE_LABEL, type CardT, threadSessionMode } from '@talos-app/protocol'
 import { bridgeMainPresence } from './features.ts'
+import { errName } from './hub-helpers.ts'
 import { type HubDeps, QUEUED_AFTER_MS } from './hub-types.ts'
+import { answeredOnMac, forgetNeedsYou, hasOpenCard, judgeAnswer, keepNeedsYou } from './needs-you-kept.ts'
 import { mkFrame } from './util.ts'
 
 /** What the status rows use of Hub, and nothing else. */
@@ -52,7 +54,12 @@ export class StatusTimers {
           return this.armTimer(msgId, threadId, startedAt, QUEUED_AFTER_MS - age)
         this.early.set(msgId, { threadId, startedAt })
       }
-      this.raiseQueued(msgId, threadId)
+      try {
+        this.raiseQueued(msgId, threadId)
+      } catch (e) {
+        // a full disk: the row is only a courtesy, and a throw in a timer would end the process
+        this.d.log.error({ err: errName(e) }, 'queued status not raised')
+      }
     }, delay)
     this.queuedTimers.set(msgId, { handle, threadId, startedAt })
   }
@@ -61,7 +68,7 @@ export class StatusTimers {
     // the bridge's beat says Main is stopped (presence.main): nothing will read the message, and "busy" would be false (#1655)
     if (!this.deps.bridgeOnline() || bridgeMainPresence(this.d.store).main === 'stopped') return
     const got = this.d.store.getMeta(msgId).receipt
-    if (got === 'seen' || got === 'not_delivered') return
+    if (got === 'seen' || got === 'not_delivered' || got === 'waiting') return
     const status = {
       thread_id: threadId,
       state: 'queued' as const,
@@ -161,15 +168,61 @@ export class StatusTimers {
    * A wait of the session itself (sign-in, usage limit, a held start) is in `workers.status`, not here, and ends with its cause.
    */
   clearNeedsYou(threadId: string, since?: string): void {
+    forgetNeedsYou(this.d.store, threadId, since)
     const cur = this.d.store.getStatus(threadId)
     if (cur?.state !== 'needs_you') return
     if (since !== undefined && Date.parse(since) !== Date.parse(cur.since)) return
     this.setIdle(threadId)
   }
-  setIdle(threadId: string): void {
+  /**
+   * The owner answered a card in that thread: it ends `needs_you` as a message does, unless another card there still waits for
+   * them. Called when the relay takes the tap (app, or a notification's Approve) and when the Mac reports an answer the relay did
+   * not take (`cardUpdated`). A permission never counts here: it is not the agent's own question. The mark is kept (needs-you-kept.ts)
+   * for `cardJudged` while the Mac has a tap left to judge.
+   */
+  cardAnswered(card: Pick<CardT, 'thread_id' | 'kind'>, deferred?: Array<() => void>): void {
+    if (card.kind === 'permission') return
+    const store = this.d.store
+    const threadId = card.thread_id
+    if (hasOpenCard(store, threadId, this.d.clock.now())) return
+    const cur = store.getStatus(threadId)
+    if (cur?.state !== 'needs_you') return
+    const { derived: _d, ...mark } = cur
+    this.setIdle(threadId, () => keepNeedsYou(store, mark), deferred)
+  }
+  /**
+   * The Mac's word on an answered card is in the store (or, with `notTaken`, its answer was refused or never arrived). When the
+   * answer decided nothing, the mark it ended is back, on every device. With `deferred`, the send waits for the caller's commit.
+   */
+  cardJudged(cardId: string, notTaken = false, deferred?: Array<() => void>): void {
+    const mark = judgeAnswer(this.d.store, cardId, notTaken)
+    if (!mark) return
+    this.d.store.setStatus(mark)
+    const send = () => this.deps.fanOut(mkFrame(this.d.clock, 'status', mark))
+    if (deferred) deferred.push(send)
+    else send()
+  }
+  /**
+   * A `card.update` of the Mac is in the store; `before` is the card as it was. Settles the mark an earlier tap ended, and ends one
+   * when the Mac reports an answer the relay did not take. Both times are the Mac's here (an app's tap is held to the Mac's clock),
+   * and the frame may come late (an outbox sent after a drop), so a mark set after the answer is told by its `since`, and stays.
+   */
+  cardUpdated(cardId: string, before: CardT | null, deferred: Array<() => void>): void {
+    this.cardJudged(cardId, false, deferred)
+    const cur = before && this.d.store.getStatus(before.thread_id)
+    if (!before || cur?.state !== 'needs_you') return
+    const at = answeredOnMac(this.d.store, before, cardId)
+    if (at !== null && Date.parse(cur.since) <= Date.parse(at)) this.cardAnswered(before, deferred)
+  }
+  setIdle(threadId: string, alsoWrite?: () => void, deferred?: Array<() => void>): void {
     const status = { thread_id: threadId, state: 'idle' as const, since: new Date(this.d.clock.now()).toISOString() }
-    this.d.store.setStatus(status)
-    this.deps.fanOut(mkFrame(this.d.clock, 'status', status))
+    this.d.store.db.transaction(() => {
+      this.d.store.setStatus(status)
+      alsoWrite?.()
+    })()
+    const send = () => this.deps.fanOut(mkFrame(this.d.clock, 'status', status))
+    if (deferred) deferred.push(send)
+    else send()
   }
   /** The bridge dropped (or a new one authed): 'working' and derived 'queued' rows cannot be true any more. */
   resetStaleStatuses(): void {

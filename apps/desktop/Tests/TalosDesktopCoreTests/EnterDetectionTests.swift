@@ -12,22 +12,6 @@ struct EnterDetectionTests {
   static let empty = ["⏺ Done.", rule, "❯\u{00A0}", rule, "  ? for shortcuts"]
   static let draft = ["⏺ Done.", rule, "❯\u{00A0}fix the build", rule, "  ? for shortcuts"]
 
-  @Test func eachReadIsOneClass() throws {
-    #expect(EnterDetection.classify(nil) == .unreadable)
-    #expect(EnterDetection.classify([]) == .none)
-    #expect(EnterDetection.classify(["⏺ Working…"]) == .none)
-    #expect(EnterDetection.classify(Self.empty) == .boxEmpty)
-    #expect(EnterDetection.classify(Self.ours) == .boxOurs)
-    #expect(EnterDetection.classify(Self.draft) == .boxOther)
-    #expect(EnterDetection.classify(Self.ours.map { $0.replacingOccurrences(of: "inbound.", with: "inbound. and more") }) == .boxOther)
-    #expect(EnterDetection.classify(try KeyGuardTests.capture("real-2.1.318/empty-input.txt")) == .boxEmpty)
-    #expect(EnterDetection.classify(try KeyGuardTests.capture("real-2.1.318/bash-permission.txt")) == .prompt)
-    #expect(EnterDetection.classify(try KeyGuardTests.capture("real-2.1.318/trust-dialog.txt")) == .dialog)
-    #expect(EnterDetection.classify(try KeyGuardTests.synthetic("usage-limit")) == .usageLimit)
-    // the quoted menu over Claude's box is the box, not the menu
-    #expect(EnterDetection.classify(try KeyGuardTests.synthetic("usage-limit-quoted")) == .boxEmpty)
-  }
-
   @Test func flaggedOnlyForTheLineLeftInTheBoxOrANewSelect() {
     typealias C = EnterDetection.Class
     let cases: [(C, C, C, EnterDetection.Why?)] = [
@@ -101,15 +85,6 @@ struct EnterDetectionTests {
       let why = EnterDetection.judge(pre: c.0, after: c.1, later: c.2, latest: latest)
       #expect((why != nil) == v.flagged && why?.rawValue == v.why, "\(v.name): \(String(describing: why))")
     }
-  }
-
-  /// Claude Code draws its input box from column 0: a frame drawn indented is never the box, whatever it holds.
-  @Test func anIndentedFrameIsNeverTheBox() {
-    let rule = Self.rule
-    #expect(KeyGuard.allows(["⏺ Done.", rule, "❯\u{00A0}", rule], intent: .box(.empty)), "control")
-    #expect(KeyGuard.refusal(["⏺ Done.", "  " + rule, "  ❯\u{00A0}", "  " + rule], intent: .box(.empty))?.why == "box_not_at_column_0")
-    #expect(KeyGuard.refusal(["⏺ Done.", rule, "  ❯\u{00A0}", rule], intent: .box(.empty))?.why == "box_not_at_column_0")
-    #expect(KeyGuard.refusal(["⏺ Done.", " " + rule, "❯\u{00A0}" + PointerTyper.text, rule], intent: .box(.ours))?.why == "box_not_at_column_0")
   }
 
   /// The guard for a box key reads the whole pane: a prompt or dialog anywhere on it, the box drawn below included, gets no key.

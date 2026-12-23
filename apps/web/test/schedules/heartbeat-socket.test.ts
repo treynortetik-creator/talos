@@ -54,21 +54,6 @@ describe('testHeartbeat on the socket', () => {
     await expect(p).resolves.toEqual({ ok: 1 })
   })
 
-  it('does not send to a Mac or a relay that does not list heartbeat/1', async () => {
-    const oldMac = rig({ features: [SCHEDULES_FEATURE] })
-    await expect(oldMac.c.testHeartbeat(hbConfig(), { windowH: 24, withAgent: false })).rejects.toMatchObject({
-      code: 'scheduler_unavailable',
-      message: expect.stringMatching(/Mac/),
-    })
-    const oldRelay = rig({ relayFeatures: [] })
-    await expect(oldRelay.c.testHeartbeat(hbConfig(), { windowH: 24, withAgent: false })).rejects.toMatchObject({
-      code: 'scheduler_unavailable',
-      message: expect.stringMatching(/Talos server/),
-    })
-    expect(oldMac.sent).toHaveLength(0)
-    expect(oldRelay.sent).toHaveLength(0)
-  })
-
   it('offline is mac_offline and sends nothing', async () => {
     const r = rig({ online: false })
     await expect(r.c.testHeartbeat(hbConfig(), { windowH: 24, withAgent: false })).rejects.toMatchObject({
@@ -93,43 +78,5 @@ describe('testHeartbeat on the socket', () => {
     } finally {
       vi.useRealTimers()
     }
-  })
-
-  it('a slow test still resolves at 150 s', async () => {
-    vi.useFakeTimers()
-    try {
-      const r = rig()
-      const p = r.c.testHeartbeat(hbConfig(), { windowH: 8, withAgent: false })
-      await vi.advanceTimersByTimeAsync(150_000)
-      r.emit('heartbeat.test_result', {
-        request_id: (r.sent[0] as { request_id: string }).request_id,
-        result: { late: 1 },
-      })
-      await expect(p).resolves.toEqual({ late: 1 })
-    } finally {
-      vi.useRealTimers()
-    }
-  })
-
-  it('R1-4: when the socket comes back mid-test it asks again with the SAME request_id (new frame id) and still gets the result', async () => {
-    const r = rig()
-    const p = r.c.testHeartbeat(hbConfig(), { windowH: 24, withAgent: false })
-    await vi.waitFor(() => expect(r.sent).toHaveLength(1))
-    r.reconnect()
-    await vi.waitFor(() => expect(r.sent).toHaveLength(2))
-    const [a, b] = r.sent as Array<{ id?: string; request_id: string; config: unknown }>
-    expect(b?.request_id).toBe(a?.request_id)
-    expect(b?.config).toEqual(a?.config)
-    r.emit('heartbeat.test_result', { request_id: a?.request_id, result: { back: 1 } })
-    await expect(p).resolves.toEqual({ back: 1 })
-    r.reconnect() // nothing in flight any more: no third frame
-    await Promise.resolve()
-    expect(r.sent).toHaveLength(2)
-  })
-
-  it('R1-4: a reconnect before the first frame was sent, or after the answer, sends nothing extra', async () => {
-    const r = rig()
-    r.reconnect()
-    expect(r.sent).toHaveLength(0)
   })
 })

@@ -1,20 +1,27 @@
 // What happens after a connection: `ready`, catch-up batches (the lastSeq logic), the reset, and history pages.
 // Handlers of the frame switch in socketClient.ts, which dispatches to them. Each reads the closure through ctx.
 import { cardExpiryMs, type FrameOf, hostOf, parseFrame } from '@talos-app/protocol'
+import { useLiveReply } from '../features/threads/liveReply.ts'
 import { cardSeqOf, cardsAfterReset, guessExpired, withCardSeq } from './cardCache.ts'
 import { placePage, placeSeqOf } from './historyPlace.ts'
 import { rememberHost } from './hostWords.ts'
+import { firstFrameMs, lastUsedAtReset } from './lastUsed.ts'
 import type { FrameContext } from './socket-frames-context.ts'
 import { unknownOfFrame } from './unknownFrames.ts'
 import { quietUnread, withoutDeleted } from './unreadUpdate.ts'
 
+/** The most ids a `ready` list carries; a full one may have left some out. */
+const READY_LIST_MAX = 200
+
 export function onReady(ctx: FrameContext, frame: FrameOf<'ready'>): void {
   rememberHost(hostOf(frame.presence.features)) // presence frames come only on a change: the host is learned here too
-  const { store, set, now, lostIds, patchMessage } = ctx
+  const { store, set, now, lostIds, waitingIds, patchMessage } = ctx
   // A new connection (or a device just pinned) starts its catch-up over: a seq held on the last one was never counted,
   // so the relay sends that frame again.
   ctx.dropHeldSeq()
+  useLiveReply.getState().clear() // a reply written on the last connection may have finished while this one was away
   const s = store.getState()
+  ctx.listed.threads = frame.agent_config ? (frame.threads ?? frame.agent_config.threads) : null
   // `expires_at` is the relay's and the Mac's time: judged on the relay's clock (the offset this `ready` just taught).
   const relayNow = now() + (s.clockOffset ?? 0)
   const open = frame.open_cards ?? []
@@ -46,11 +53,26 @@ export function onReady(ctx: FrameContext, frame: FrameOf<'ready'>): void {
     cards,
     lastSeq: Math.max(st.lastSeq, 0),
     serverSeq: frame.server_seq,
+    // Behind the relay, or ahead of a restored one: a replay follows. A device that never caught up (0) is sent none.
+    catchingUp: st.lastSeq > 0 && st.lastSeq !== frame.server_seq,
   }))
+  ctx.awaitCatchup(store.getState().catchingUp === true)
+  // The relay's own list of what waits for a pairing. A row it no longer names was settled while this device was away: it reads as
+  // sent again, and the stored receipt in the catch-up says what became of it.
+  const waits = new Set(frame.waiting ?? [])
+  const settled = (id: string) => !waits.has(id) && waits.size < READY_LIST_MAX
+  for (const id of waitingIds) if (settled(id)) waitingIds.delete(id)
+  for (const m of Object.values(store.getState().messages).flat())
+    if (m.receipt === 'waiting' && settled(m.id)) patchMessage(m.id, (x) => ({ ...x, receipt: 'sent' as const }))
+  for (const id of waits) {
+    waitingIds.add(id)
+    patchMessage(id, (m) => ({ ...m, receipt: 'waiting' as const }))
+  }
   // Messages the relay gave up on while this device was away (D38). Remembered by id too, because the row itself may
   // only arrive later in a catch-up and must not come back as "Sent".
   for (const id of frame.not_delivered ?? []) {
     lostIds.add(id)
+    waitingIds.delete(id)
     patchMessage(id, (m) => ({ ...m, receipt: 'not_delivered' as const }))
   }
   return
@@ -60,6 +82,9 @@ export function onCatchupBatch(ctx: FrameContext, frame: FrameOf<'catchup.batch'
   const { set, dispatch, send, isRecord, applyStoredOwnerFrame, noteUnknown } = ctx
   // One commit for the whole page: store subscribers (the timeline) repaint once, not once per replayed frame.
   ctx.batch(() => {
+    // The first page after a reset starts at the oldest frame the relay still has.
+    if (frame.frames.length > 0 && ctx.store.getState().missedBefore === null)
+      set((s) => ({ missedBefore: firstFrameMs(frame.frames, ctx.now() + (s.clockOffset ?? 0)) }))
     for (const raw of frame.frames) {
       const p = parseFrame(raw, { direction: 'relay_to_app' })
       if (p.ok) dispatch(p.frame, true)
@@ -67,10 +92,14 @@ export function onCatchupBatch(ctx: FrameContext, frame: FrameOf<'catchup.batch'
       else noteUnknown(unknownOfFrame(raw))
     }
     // The page itself is contiguous with what came before it, so it always counts. Anything else waits for the last page.
-    set((s) => ({ lastSeq: Math.max(s.lastSeq, frame.to_seq) }))
+    set((s) => ({ lastSeq: Math.max(s.lastSeq, frame.to_seq), catchingUp: frame.more }))
     ctx.holdSeq(frame.more)
+    if (!frame.more) ctx.awaitCatchup(false)
   })
-  if (frame.more) send({ type: 'catchup.request', since_seq: frame.to_seq })
+  if (frame.more) {
+    send({ type: 'catchup.request', since_seq: frame.to_seq })
+    ctx.awaitCatchup(true)
+  }
   return
 }
 
@@ -87,6 +116,8 @@ export function onCatchupReset(ctx: FrameContext, frame: FrameOf<'catchup.reset'
     )
     return {
       messages,
+      lastUsed: lastUsedAtReset(s),
+      missedBefore: null,
       cards: cardsAfterReset(s.cards, frame.min_seq, { messages, inbox: s.inbox }, ctx.now()),
       // Exactly the relay's floor, also when that is BELOW what this device holds (a restored relay: the device is ahead). A
       // higher lastSeq would make the next hello ask from there once the relay passes it, skipping the rows in between.

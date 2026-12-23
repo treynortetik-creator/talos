@@ -107,50 +107,62 @@ public struct MenuRepairBudget: Sendable {
   }
 }
 
-/// Which menus the owner is holding open. AppKit posts begin and end per menu, and a submenu can open inside the menu bar's
-/// tracking, so this counts open menus by identity rather than keeping one flag (an inner end must not look like the outer one).
-/// A missed end must not freeze repairs for good: each event renews a `limit` window, and a menu with no event for that long
-/// counts as closed. `reset` (the app lost focus) closes everything. The clock is handed in so the rules are tested without AppKit.
+/// Which top menus the owner is holding open. AppKit posts begin and end for every menu of the app, but only one that hangs under
+/// the top menu counts: the menu under the Talos head, a context menu or a pop-up is not ended by a new `NSApp.mainMenu`.
+/// Menus are counted by identity, not by one flag (an inner end must not look like the outer one). A missed end must not freeze
+/// repairs: each menu counts for at most `limit` from its own begin, whatever other menus do meanwhile. `reset` (the app lost
+/// focus) closes everything. The clock is handed in so the rules are tested without AppKit.
 @MainActor
 public final class MenuTrackingState {
   public static let defaultLimit: TimeInterval = 30
   private let clock: () -> Date
   private let limit: TimeInterval
-  private var open: Set<ObjectIdentifier> = []
-  private var lastEvent: Date?
+  private var open: [ObjectIdentifier: Date] = [:]
 
   public init(clock: @escaping () -> Date, limit: TimeInterval = MenuTrackingState.defaultLimit) {
     self.clock = clock
     self.limit = limit
   }
 
+  /// `menu` began tracking. It is counted only when it is `main` (the top menu) or `parent` leads from it to `main`.
+  public func began<M: AnyObject>(_ menu: M, under main: M?, parent: (M) -> M?) {
+    var up: M? = menu
+    while let m = up {
+      if m === main { return began(ObjectIdentifier(menu)) }
+      up = parent(m)
+    }
+  }
+
   public func began(_ menu: ObjectIdentifier) {
-    open.insert(menu)
-    lastEvent = clock()
+    open[menu] = clock()
   }
 
   public func ended(_ menu: ObjectIdentifier) {
-    open.remove(menu)
-    lastEvent = clock()
+    open[menu] = nil
   }
 
   public func reset() {
     open.removeAll()
-    lastEvent = nil
   }
 
   public var isTracking: Bool {
-    guard !open.isEmpty, let last = lastEvent else { return false }
-    if clock().timeIntervalSince(last) < limit { return true }
-    reset()
-    return false
+    let now = clock()
+    // either direction: a clock set back must not keep a lost end alive
+    open = open.filter { abs(now.timeIntervalSince($0.value)) < limit }
+    return !open.isEmpty
   }
 }
 
 /// What happens between "the menu was changed" and "the menu is ours again": one check shortly after the first notification,
 /// however many arrive; a repair when the check finds the menu replaced and the budget allows; and when the budget refuses,
-/// exactly one more check at the moment the oldest install ages out, so a refused repair waits instead of being dropped. The
-/// clock, the timer and the menu are handed in, so the rules are tested without AppKit and without waiting.
+/// exactly one more check, so a refused repair waits instead of being dropped.
+///
+/// The budget alone can leave the plain menu up for minutes after a storm has ended, because its back-off is earned by the
+/// storm. So a refused repair is looked at again `settle` seconds after our last install, and then repaired whatever the budget
+/// says. That happens at most `settleLooks` times in a row; the count starts again only when the menu is found whole at least
+/// `heldGap` after an install (a repair that held). A fight that never ends therefore gets `settleLooks` extra repairs and
+/// then rests on the budget alone. A check does nothing while a top menu is open. The clock, the timer and the menu are handed
+/// in, so the rules are tested without AppKit and without waiting.
 @MainActor
 public final class MenuRepairScheduler {
   public var budget: MenuRepairBudget
@@ -161,6 +173,12 @@ public final class MenuRepairScheduler {
   private let install: () -> Void
   private let refused: (_ limit: Int, _ window: TimeInterval) -> Void
   private var scheduled = false
+  public static let settle: TimeInterval = 6
+  public static let settleLooks = 6
+  private var looksUsed = 0
+  private var lastInstall: Date?
+  /// How many repairs the settle rule made against the budget's refusal, in all (a test reads it; it is never reset).
+  public private(set) var settleRepairs = 0
 
   public init(
     budget: MenuRepairBudget = MenuRepairBudget(),
@@ -192,14 +210,38 @@ public final class MenuRepairScheduler {
     // A menu title is open: AppKit edits Edit, View and Help as they open, and a new `NSApp.mainMenu` would end the owner's click
     // (#1866). Do nothing and schedule nothing; the end of tracking calls `repairSoon` again.
     guard !isTracking() else { return }
-    guard !isIntact() else { return }
     let now = clock()
+    guard !isIntact() else {
+      // our repair has stood for longer than a fight lasts: the settle looks are all there again
+      if let last = lastInstall, now.timeIntervalSince(last) >= budget.heldGap { looksUsed = 0 }
+      return
+    }
     switch budget.request(at: now) {
-    case .go: install()
+    case .go: repair(at: now)
     case .stopAndLog:
       refused(budget.limit, budget.window)
-      repairSoon(after: budget.waitUntilAllowed(at: now) + 0.1)
-    case .stop: repairSoon(after: budget.waitUntilAllowed(at: now) + 0.1)
+      wait(from: now)
+    case .stop: wait(from: now)
     }
+  }
+
+  private func repair(at now: Date) {
+    lastInstall = now
+    install()
+  }
+
+  /// The budget said no. Look again when it allows one, or sooner (`settle` after our last install) while settle looks are left.
+  private func wait(from now: Date) {
+    var delay = budget.waitUntilAllowed(at: now) + 0.1
+    if looksUsed < Self.settleLooks, let last = lastInstall {
+      let left = Self.settle - now.timeIntervalSince(last)
+      if left <= 0 {
+        looksUsed += 1
+        settleRepairs += 1
+        return repair(at: now)
+      }
+      delay = min(delay, left + 0.1)
+    }
+    repairSoon(after: delay)
   }
 }

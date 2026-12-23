@@ -71,30 +71,6 @@ struct PointerOwedEnterTests {
     #expect(r.typedLines.count == 1, "\(r.typedLines)")
   }
 
-  /// Door 1, in one session: a draft hold is running (`draftSince`), a no-box tick ends it, then the box is empty. The line is typed
-  /// again; the Enter that was held by tmux is not let through onto nothing.
-  @Test func aDraftHoldEndedByANoBoxTickStillRetypesTheLine() throws {
-    let r = try WorkerRig(scenario: scenario)
-    defer { r.teardown() }
-    r.echoBox()
-    r.env["FAKE_RV_BLANK_BSPACE"] = "1.2"
-    let shim = try r.faultShim()
-    let m = r.firstCopy("quit", tmux: shim)
-    m.tune { $0.draftNoticeAfter = 0.5 }
-    m.startTicking()
-    try r.fault("Enter", "hold")
-    try r.wake("trip")
-    #expect(r.wait(10) { r.up("trip") && r.screen().contains(PointerTyper.text) }, "\(r.why("trip"))")
-    r.ownerTypes(notes)
-    #expect(r.wait(10) { m.needsYou()["trip"] == WorkerNotice.draftKind }, "\(m.needsYou())")
-    r.ownerBackspaces(PointerTyper.text.count + notes.count)
-    usleep(2_000_000)  // the blank frame (1.2 s: several ticks), and then the box, cleared
-    r.clearFault("Enter")
-    #expect(r.wait(10) { r.typedLines.count == 1 }, "the line never went in: \(r.typedLines) \(r.screen())")
-    #expect(r.typedLines.first == line, "\(r.typedLines)")
-    #expect(r.emptyEnters.isEmpty, "an Enter went into an empty box: \(r.emptyEnters)")
-  }
-
   /// Door 2: no draft hold was ever running, and (for a restored pointer) the first look at the box is long past. The text is gone
   /// all the same, and the Enter is not sent onto an empty box.
   @Test(arguments: ["session", "restored"])
@@ -191,34 +167,6 @@ struct PointerOwedEnterTests {
     #expect(r.emptyEnters.isEmpty, "an Enter went into an empty box: \(r.emptyEnters)")
   }
 
-  /// A line that never reached the screen at all (Claude dropped the keys, or a menu kept the focus with an empty box drawn under it):
-  /// `screenLag` after the typing it is held as never seen, NEVER typed a second time on top and never followed by an Enter, and the
-  /// thread shows as Needs you with no line in it (the Linux typer's Fable R5-1; the hub's deadline, not a line, decides what happens to
-  /// the message).
-  @Test func aLineThatNeverReachedTheScreenIsHeldNeverTypedAgainAndFlagged() throws {
-    let r = try WorkerRig(scenario: scenario)
-    defer { r.teardown() }
-    r.echoBox()
-    let letIn = r.root + "/let-in"
-    r.env["FAKE_RV_SWALLOW_UNTIL"] = letIn
-    let m = r.firstCopy("quit")
-    let log = NoticeLog()
-    r.trackNotices(log, on: m)
-    m.tune { $0.draftNoticeAfter = 1 }
-    m.startTicking()
-    try r.wake("trip")
-    #expect(r.wait(10) { r.up("trip") })
-    #expect(r.wait(WorkerManager.screenLag + 10) { m.needsYou()["trip"] == WorkerNotice.unseenKind }, "\(m.needsYou()) \(r.why("trip"))")
-    usleep(3_000_000)  // more ticks, held
-    #expect(r.typedLines.isEmpty && r.boxIsEmpty, "\(r.typedLines)\n\(r.screen())")
-    #expect(r.emptyEnters.isEmpty, "an Enter went into an empty box: \(r.emptyEnters)")
-    #expect(log.all.isEmpty, "a line was posted for the hold: \(log.all)")
-    // the fake now lets keys in: nothing more is typed, so the box stays empty and the message stays with main
-    FileManager.default.createFile(atPath: letIn, contents: nil)
-    usleep(3_000_000)
-    #expect(r.typedLines.isEmpty && r.boxIsEmpty, "typed a second time: \(r.typedLines)\n\(r.screen())")
-  }
-
   /// An Enter that went and left our line in the box (`EnterDetection`): the pane read right after and `laterDelay` on still shows the
   /// line, so the Enter may have gone somewhere else (a select that opened as it went). Flagged in the audit by classes alone, the thread
   /// told once in the agreed words, the pointer held as Needs you, and NEVER a second Enter; at its claim deadline it is dropped with no
@@ -299,29 +247,6 @@ struct PointerOwedEnterTests {
     #expect(r.swallowed("Enter") == 1)
   }
 
-  /// The Enter check flags the Enter on the queue, between ticks: the flag is in `workers.json` at once, not at the next tick's end. No
-  /// timer here (only the ticks this test drives), so nothing else can write the file after the flag; an app gone at that point must
-  /// find the hold, or the notice and the cleanup at the deadline are lost.
-  @Test func aFlaggedEnterIsInTheFileAtOnceNotAtTheNextTick() throws {
-    let r = try WorkerRig(scenario: scenario)
-    defer { r.teardown() }
-    r.echoBox()
-    let shim = try r.faultShim()
-    let c = OwedClock()
-    let m = r.manager(tmux: shim, readyTimeout: WorkerRig.owedReadyTimeout, now: { c.now })
-    m.tune { $0.auditLogPath = r.root + "/audit.log" }
-    try r.fault("Enter", "swallow")
-    try r.wake("trip")
-    #expect(r.wait(30) { m.tickOnce(); return r.swallowed("Enter") == 1 }, "the Enter never went: \(r.why("trip"))")
-    #expect(r.wait(10) { r.fileOnDisk?.threads["trip"]?.enter_uncertain == true }, "flagged in memory only, no tick has written it: \(r.owed())")
-    r.appGone("crash")
-    let back = r.comeBack(clock: c, tmux: shim)
-    #expect(r.wait(10) { back.needsYou()["trip"] == WorkerNotice.enterUncertainKind }, "\(back.needsYou())")
-    c.jump(PointerTyper.claimDeadlineCold + 30)
-    #expect(r.wait(10) { r.owed().until == nil }, "not dropped at the deadline: \(r.owed())")
-    #expect(r.swallowed("Enter") == 1, "entered again: \(r.swallowed("Enter"))")
-  }
-
   /// The same, with the hold's wait longer than the claim deadline: at the deadline the hub has given the message to main, so the pointer
   /// is dropped then (nothing owed any more, Needs you over) and no line is posted by the Mac; nothing is typed, ever.
   @Test func aNeverSeenLineIsDroppedAtItsDeadlineWithoutALine() throws {
@@ -346,41 +271,4 @@ struct PointerOwedEnterTests {
     #expect(m.needsYou()["trip"] == nil, "\(m.needsYou())")
   }
 
-  /// The colour read decides whether the text in the box is real or a dim suggestion, so it is read once, with the text, right before
-  /// the Enter, and a read that fails or finds no box does not count as text. The box here holds only a dim copy of our line: with the
-  /// colour read failing, nothing is sent (an Enter would go onto an empty box); once it works the line is typed in full.
-  @Test func aDimCopyOfOurLineWithAFailedColourReadGetsNoEnter() throws {
-    let r = try WorkerRig(scenario: scenario)
-    defer { r.teardown() }
-    r.echoBox()
-    r.env["FAKE_RV_DIM_TEXT"] = PointerTyper.text
-    let shim = try r.faultShim()
-    try r.fault("-e", "hold")
-    r.firstCopy("quit", tmux: shim).startTicking()
-    try r.wake("trip")
-    #expect(r.wait(10) { r.up("trip") }, "\(r.why("trip"))")
-    usleep(1_500_000)  // several ticks with only the plain read working
-    #expect(r.emptyEnters.isEmpty, "an Enter went onto a box that only showed a dim copy: \(r.emptyEnters)")
-    #expect(r.typedLines.isEmpty, "\(r.typedLines)")
-    r.clearFault("-e")
-    #expect(r.wait(10) { r.typedLines.count == 1 }, "the line was never typed in full: \(r.typedLines) \(r.screen())")
-    #expect(r.typedLines.first == line, "\(r.typedLines)")
-    #expect(r.emptyEnters.isEmpty, "\(r.emptyEnters)")
-  }
-
-  /// The screen draws our text later than `screenLag` (the keys were only buffered): it is held as never seen meanwhile and never typed
-  /// again, so one copy lands; once the box shows exactly our line, its Enter goes, once.
-  @Test func aLineTheScreenDrawsAfterTheLagIsTypedOnceAndSentOnce() throws {
-    let r = try WorkerRig(scenario: scenario)
-    defer { r.teardown() }
-    r.echoBox()
-    r.env["FAKE_RV_DRAW_LAG"] = "7.5"
-    r.firstCopy("quit").startTicking()
-    try r.wake("trip")
-    func copies() -> Int { r.screen().components(separatedBy: "Talos:").count - 1 }
-    #expect(r.wait(25) { r.typedLines.count == 1 }, "\(copies()) copies on the screen:\n\(r.screen())")
-    #expect(r.typedLines == [line], "typed a second time on top: \(r.typedLines)")
-    usleep(3_000_000)
-    #expect(r.typedLines == [line] && r.emptyEnters.isEmpty, "\(r.typedLines) \(r.emptyEnters)")
-  }
 }

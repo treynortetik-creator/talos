@@ -1,5 +1,11 @@
 // Plain-text renderings for the agent tools and card results. Display only: nothing here computes a schedule.
-import { metaForDisplay, type ScheduleDetailT, type ScheduleSnapshotT, type ScheduleT } from '@talos-app/protocol'
+import {
+  baseCuts,
+  metaForDisplay,
+  type ScheduleDetailT,
+  type ScheduleSnapshotT,
+  type ScheduleT,
+} from '@talos-app/protocol'
 
 /** "Thu 7:30 AM" in the scheduler's zone, from an instant Chronos computed. */
 export function shortWhen(iso: string, tz: string): string {
@@ -70,7 +76,12 @@ export function detailText(d: ScheduleDetailT): string {
     'Prompt:',
     d.prompt + (d.prompt_truncated ? '\n… (truncated)' : ''),
   ]
-  if (d.guard) lines.push('', 'Standing rules (guard):', d.guard)
+  if (d.guard)
+    lines.push(
+      '',
+      'Standing rules (guard):',
+      d.guard + (d.guard_truncated ? '\n… (truncated)' : baseCuts(d).guard ? '\n… (may be truncated)' : ''),
+    )
   lines.push('', 'Last runs:')
   if (!d.runs.length) lines.push('(none recorded)')
   for (const r of d.runs)

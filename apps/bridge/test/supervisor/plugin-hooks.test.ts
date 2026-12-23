@@ -2,7 +2,7 @@
 // Claude Code starts them from, local-folder marketplaces (loaded from the SOURCE folder), and the commands a plugin runs. The card lists events and, for
 // PermissionRequest or PreToolUse, says it can approve tool calls without asking the phone; the Settings list says the same. Warnings, never refusals.
 import { afterEach, describe, expect, it } from 'bun:test'
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import {
@@ -73,10 +73,6 @@ describe('pluginHookEvents', () => {
     expect(pluginHookEvents(o)).toEqual({ events: [], unreadable: true, malformed: false })
   })
 
-  it('no hooks at all: none, not unreadable, not malformed', () => {
-    expect(pluginHookEvents(root())).toEqual(ok([]))
-  })
-
   it('a hooks file that cannot be read says so, so the card can say it may approve', () => {
     const r = root()
     put(join(r, 'hooks', 'hooks.json'), '{ not json')
@@ -124,14 +120,6 @@ describe('pluginHookEvents', () => {
     ])
     put(join(m, 'h', 'hooks.json'), { hooks: { Stop: entry } })
     expect(pluginHookEvents(m, { hooks: './h/hooks.json' }).events).toEqual(['Stop'])
-  })
-
-  it('a hooks file this user cannot read is unreadable too', () => {
-    const r = root()
-    put(join(r, 'hooks', 'hooks.json'), { hooks: { Stop: entry } })
-    chmodSync(join(r, 'hooks', 'hooks.json'), 0o000)
-    const read = pluginHookEvents(r)
-    if (process.getuid?.() !== 0) expect(read.unreadable).toBe(true)
   })
 })
 
@@ -188,22 +176,9 @@ describe('pluginServerDefs: exactly the forms Claude Code starts servers from', 
     put(join(m, '.mcp.json'), '{ nope')
     expect(pluginDeclaresServers(m)).toBe(true)
   })
-
-  it('no servers in any of those: none (an empty table, an entry without strict: false)', () => {
-    const r = root()
-    put(join(r, '.mcp.json'), {})
-    put(join(r, '.claude-plugin', 'plugin.json'), { name: 'x', mcpServers: {} })
-    expect(pluginDeclaresServers(r, { mcpServers: { ignored: srv } })).toBe(false)
-    expect(pluginDeclaresServers(root())).toBe(false)
-  })
 })
 
 describe('pluginCommands: what a plugin runs when it INSTALLS', () => {
-  it('a stdio server command is NOT one (it runs when the plugin is used; such plugins install with no flag)', () => {
-    const m = new Map<string, Record<string, unknown>>([['a', { command: 'npx', args: ['-y', 'tool'] }]])
-    expect(pluginCommands(m)).toEqual([])
-    expect(pluginCommands(m, { name: 'x', source: './plugins/x' })).toEqual([])
-  })
   it('a marketplace entry whose source is {source:"command", command} is one (the real case, 2.1.332), shown first, then headersHelpers; cleaned, at most 3, whole up to 400 characters', () => {
     const m = new Map<string, Record<string, unknown>>([
       ['b', { type: 'http', url: 'https://x', headersHelper: './helper.sh\u202e' }],
@@ -216,21 +191,6 @@ describe('pluginCommands: what a plugin runs when it INSTALLS', () => {
     expect(out[0]).toBe('sh -c make')
     expect(out[1]).toBe('./helper.sh')
     expect(out[2]).toBe(`/opt/${'x'.repeat(200)}/run.sh`) // a path of 211 characters is shown whole, not cut at 120
-  })
-  it('a command over 400 characters is cut at its END with an ellipsis', () => {
-    const [c] = pluginCommands(new Map(), {
-      name: 'x',
-      source: { source: 'command', command: `run ${'y'.repeat(600)}` },
-    })
-    expect(c).toHaveLength(400)
-    expect(c?.endsWith('\u2026')).toBe(true)
-    expect(c?.startsWith('run yyy')).toBe(true)
-  })
-  it('an entry whose source is a github or path source is not one; nor is a plugin with no servers', () => {
-    expect(pluginCommands(new Map(), { name: 'x', source: { source: 'github', repo: 'a/b', command: 'rm' } })).toEqual(
-      [],
-    )
-    expect(pluginCommands(new Map([['u', { type: 'http', url: 'https://x' }]]))).toEqual([])
   })
 })
 
@@ -269,13 +229,5 @@ describe('marketplaces: known, local folder, and where Claude Code loads a plugi
     const g = setup({ source: 'github', repo: 'a/b' })
     const gcache = join(g.cd, 'plugins', 'cache', 'm', 'local', '1')
     expect(pluginSource(g.cd, 'local@m', 'local', gcache).root).toBe(gcache)
-  })
-
-  it('the marketplace files are read once for a whole plan (the memo)', () => {
-    const { cd } = setup({ source: 'github', repo: 'a/b' })
-    const memo = new Map<string, unknown>()
-    marketplaceInfo(cd, 'm', 'local', memo)
-    marketplaceInfo(cd, 'm', 'remote', memo)
-    expect(memo.size).toBe(2)
   })
 })

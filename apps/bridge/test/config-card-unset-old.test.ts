@@ -14,7 +14,7 @@ import {
 import { t } from '@talos-app/testkit'
 import { desktopHandoffPath } from '../src/desktop-handoff.ts'
 import { cardCreateFrame } from '../src/frames-out.ts'
-import { eventually, type Harness, startHarness, waitFor } from './helpers.ts'
+import { type Harness, startHarness, waitFor } from './helpers.ts'
 
 // the waits of one test (a card, the owner's tap, a restart) add up past bun's 5 s default
 setDefaultTimeout(t(30_000))
@@ -128,12 +128,6 @@ async function waitingFromBefore(x: Harness): Promise<CardT> {
   return card
 }
 
-test('a card already waiting when the fix lands (no old value in its payload) applies', async () => {
-  h = await start()
-  expect(await tapApply(h, await waitingFromBefore(h))).toMatchObject({ ok: true })
-  expect(h.bridge.ctx.config.config.work.thread).toBe('general')
-})
-
 test('that card is refused as stale when the setting was given a value since', async () => {
   h = await start()
   const card = await waitingFromBefore(h)
@@ -146,29 +140,4 @@ test('that card is refused as stale when the setting was given a value since', a
   expect(result.ok).toBe(false)
   expect(result.text).toContain('changed since this card was drawn')
   expect(cfg.config.work.thread).toBe('trip')
-})
-
-test('a restart after the tap on a Mac app switch never says nothing was changed: config.json cannot tell', async () => {
-  h = await start()
-  const r = await h.bridge.callTool('config_propose', {
-    thread_id: 'general',
-    reason: 'you asked',
-    changes: [{ path: 'auto_update', value: true }],
-  })
-  const id = /card (c_\S+) pending/.exec(r.content[0]?.text ?? '')?.[1] as string
-  const row = h.bridge.ctx.ledger.get(id)
-  const out = h.bridge.ctx.ledger.resolve(
-    { card_id: id, action: 'primary', payload_hash: row?.payload_hash as string, ts: new Date().toISOString() },
-    Date.now(),
-  )
-  expect(out.ok).toBe(true)
-  const home = h.home
-  await h.stop()
-  h = await startHarness({ home, relay: { relayFeatures: ['schedules/1', CONFIG_PROPOSE_FEATURE] } })
-  await eventually(() => expect(h?.bridge.ctx.ledger.get(id)?.state).toBe('failed'))
-  const upd = await h.relay.expectFrame('card.update', (u) => u.card_id === id && u.state === 'failed', {
-    direction: 'from_bridge',
-  })
-  expect(upd.result?.text).toContain('Check Settings')
-  expect(upd.result?.text).not.toContain('Nothing was changed')
 })

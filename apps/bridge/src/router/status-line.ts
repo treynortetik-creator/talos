@@ -9,7 +9,10 @@ import {
   MAIN_RESTART_CHECK_STALE_MS,
   MainRestartCheckFile,
   NEEDS_YOU_MAC_PLACE,
+  NEEDS_YOU_MAIN_SDK_LIMIT,
+  NEEDS_YOU_MAIN_SDK_SIGN_IN,
   NEEDS_YOU_OTHER_PROMPT,
+  NEEDS_YOU_USAGE_LIMIT,
   needsYouStep,
   type StatusNeedsYouT,
   type ThreadRuntimeT,
@@ -21,6 +24,7 @@ import {
 import { machineName } from '../owner-words.ts'
 import { ownerHost } from '../platform.ts'
 import { readRegularFile } from '../safe-open.ts'
+import { goneFolder } from '../sdk-thread/folder-gone.ts'
 
 const HOUR_MS = 60 * 60_000
 const KNOWN: ReadonlySet<string> = new Set(WORKER_NEEDS_YOU_KINDS)
@@ -37,6 +41,8 @@ export function workerStatusItem(thread: string, runtime: ThreadRuntimeT, e: Wor
   if (e.error) {
     item.error = e.error.code
     item.error_at = e.error.at
+    const gone = goneFolder(e)
+    if (gone !== null) Object.assign(item, { folder_missing: true, cwd: gone }) // the missing one: the entry may name another
   }
   return Object.assign(item, statusLine(e, now))
 }
@@ -77,6 +83,19 @@ export function statusNeedsYou(n: WorkerNeedsYouT, place: string = ownerPlace())
 }
 
 /**
+ * main-restart-check.json names a prompt with the supervisor's own labels (the Mac's DialogMatcher.Screen.label, LABEL in
+ * supervisor/main-restart-check.ts); the phone gets the name it has for the same prompt, not "a prompt". Fixed words only.
+ */
+const MAIN_LABEL_KINDS: ReadonlyMap<string, (typeof WORKER_NEEDS_YOU_KINDS)[number]> = new Map([
+  ['login expired', 'sign in'],
+  [NEEDS_YOU_MAIN_SDK_SIGN_IN, 'sign in'],
+  ['folder trust', 'trust this folder'],
+  ['MCP server consent', 'approve a project MCP server'],
+  ['bypass-permissions disclaimer', 'bypass permissions'],
+  ['dev-channel warning', 'development channels'],
+])
+
+/**
  * Main's own wait, from the Mac app's main-restart-check.json: its `needs_you`, only while the file is fresh (a stopped app
  * writes nothing, and an old wait must not read as now). Never throws: any doubt is none.
  */
@@ -89,7 +108,10 @@ export function mainNeedsYou(home: string, now: number): StatusNeedsYouT | undef
     const at = Date.parse(p.data.at)
     if (!Number.isFinite(at) || at - now > MAIN_RESTART_CHECK_MAX_FUTURE_MS || now - at > MAIN_RESTART_CHECK_STALE_MS)
       return undefined
-    return statusNeedsYou(p.data.needs_you)
+    const n = p.data.needs_you
+    // SDK Main has no pane, so the usage-limit screen's step ("press Esc in its pane") is not said
+    if (n.kind === NEEDS_YOU_MAIN_SDK_LIMIT) return { ...n, kind: NEEDS_YOU_USAGE_LIMIT }
+    return statusNeedsYou({ ...n, kind: MAIN_LABEL_KINDS.get(n.kind) ?? n.kind })
   } catch {
     return undefined
   }

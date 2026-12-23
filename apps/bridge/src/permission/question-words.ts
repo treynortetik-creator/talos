@@ -8,8 +8,6 @@ export const NO_ANSWER_YET =
   '(No answer from the owner. This is Talos, not the owner.) No answer yet; carry on with other work and ask again later.'
 /** The button that takes the owner's own words (AskUserQuestion always offers one). */
 export const OTHER_LABEL = 'Other…'
-/** What a card says once its answer was handed to the agent. */
-export const SENT_TEXT = 'Answer sent'
 /** What an SDK thread's question may ask: cards (4 multi-select questions of 4 options make 20) and choices per card (the card adds "Other"). */
 export const SDK_QUESTION_CARDS_MAX = 20
 export const SDK_QUESTION_CHOICES_MAX = DIALOG_MAX_OPTIONS - 1

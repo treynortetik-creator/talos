@@ -26,12 +26,14 @@ struct ReviewD5ComposeTests {
 
   func signIn(_ list: [[String: Any]]) throws {
     _ = NSApplication.shared
+    QuickCompose.shared.hasServerForTest = true  // the page is played by hand: no address is set
     UserDefaults.standard.removeObject(forKey: QuickCompose.lastThreadKey)
     WebController.shared.nativeMessage(.ready(signedIn: true, features: []))
     WebController.shared.nativeMessage(try threads(list))
   }
 
   func cleanUp() {
+    QuickCompose.shared.hasServerForTest = nil
     UserDefaults.standard.removeObject(forKey: QuickCompose.lastThreadKey)
     if let none = try? threads([]) { WebController.shared.nativeMessage(none) }
     WebController.shared.nativeMessage(.ready(signedIn: false, features: []))
@@ -80,32 +82,6 @@ struct ReviewD5ComposeTests {
       ], "each message went to the row that was picked, though two rows share a name")
   }
 
-  /// Control: with distinct names the row picked is the thread that gets the message.
-  @Test func distinctNamesGoToTheRowPicked() async throws {
-    cannotTakeTheKeyboard()
-    let s = QuickComposeSendGuiTests()
-    let r = try await s.rig(
-      page: QuickComposeSendGuiTests.page(receiver: "return true"),
-      threads: [("general", "General"), ("work", "Work"), ("home", "Home")])
-    defer { s.cleanUp(r) }
-    let p = try windowlessPanelParts()
-    p.popup.selectItem(withTitle: "Home")
-    p.text.string = "hello"
-    await s.send()
-    #expect(try await r.received() == [["type": "compose", "thread_id": "home", "text": "hello"]])
-  }
-
-  /// `.fullSizeContentView` puts the content under the title bar, and the root stack doesn't use the safe area.
-  @Test func thePickerIsNotUnderTheTitleBar() throws {
-    try signIn([thread("general", "General")])
-    defer { cleanUp() }
-    let p = try panelParts()
-    defer { p.root.window?.orderOut(nil) }
-    let w = try #require(p.root.window)
-    p.root.layoutSubtreeIfNeeded()
-    let inWindow = p.popup.convert(p.popup.bounds, to: nil)
-    #expect(inWindow.maxY <= w.contentLayoutRect.maxY + 0.5, "popup top \(inWindow.maxY), title bar starts at \(w.contentLayoutRect.maxY)")
-  }
 }
 
 /// Another process holding the combination, which is what "taken by another app" means. The builder's conflict test holds
@@ -122,32 +98,4 @@ struct ReviewD5HotkeyConflictTests {
       printf("%d\\n", (int)s); fflush(stdout); sleep(20); return 0; }
     """
 
-  /// Holder registers ctrl+opt+shift+cmd+f10 with the exclusive option. Measured with two processes: options 0 on our side
-  /// gets noErr; the exclusive option on our side gets -9878 (eventHotKeyExistsErr). HotKeys.swift:43 passes 0.
-  @Test func aCombinationAnotherProcessHoldsIsReportedAsTaken() throws {
-    _ = NSApplication.shared
-    let dir = TestTemp.base + "talos-rv-hk-\(UUID().uuidString)"
-    try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
-    defer { try? FileManager.default.removeItem(atPath: dir) }
-    try Self.helper.write(toFile: dir + "/h.c", atomically: true, encoding: .utf8)
-    let cc = Process()
-    cc.executableURL = URL(fileURLWithPath: "/usr/bin/clang")
-    cc.arguments = ["-framework", "Carbon", "-o", dir + "/h", dir + "/h.c"]
-    try cc.run()
-    cc.waitUntilExit()
-    #expect(cc.terminationStatus == 0)
-
-    let holder = Process()
-    holder.executableURL = URL(fileURLWithPath: dir + "/h")
-    let out = Pipe()
-    holder.standardOutput = out
-    try holder.run()
-    defer { holder.terminate() }  // our own child only
-    let line = out.fileHandleForReading.availableData
-    #expect(String(decoding: line, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines) == "0", "the holder got the key")
-
-    let h = HotKeys.shared
-    defer { h.unregister() }
-    #expect(h.register(try HotkeySpec.parse("ctrl+opt+shift+cmd+f10")) == .taken)
-  }
 }

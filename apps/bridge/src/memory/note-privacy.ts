@@ -29,10 +29,15 @@ const fold = (s: string): string =>
     .replaceAll('ß', 'ss')
     .replace(/\p{Cf}/gu, '')
     .trim()
-const nv = (s: string): string =>
-  fold(s)
-    .replace(/^["']+|["']+$/g, '')
-    .trim()
+/** `s` without the characters of `set` at both ends: an index loop, so a long run of them costs a pass, not a pass per character. */
+function trimSet(s: string, set: string): string {
+  let a = 0
+  let b = s.length
+  while (a < b && set.includes(s[a] as string)) a++
+  while (b > a && set.includes(s[b - 1] as string)) b--
+  return s.slice(a, b)
+}
+const nv = (s: string): string => trimSet(fold(s), '"\'').trim()
 
 function statusStarts(v: string, words: string[]): boolean {
   const re = new RegExp(
@@ -314,6 +319,295 @@ function splitBlock(text: string): { block: string[]; closed: boolean } | null {
   return { block, closed: false }
 }
 
+// ---- #2049: a quote that runs over several lines, plain private marks, and a mark right after the header (the kit's `_split_ext`, `extra_marks`, `tail_marks`) ----
+// Two jobs, kept apart. The quote tracker (splitExt) only decides where the header ENDS: a `---` or `...` line inside an open quote does not
+// end it. The marks (extraMarked) are read from every line that starts in column 0, quote or no quote: a quote never hides a mark.
+const MAX_CAND = 20000
+const MAX_RUN = 200
+const DQ = /[^"\\]*(?:\\.[^"\\]*)*"/y
+const SQ = /[^']*(?:''[^']*)*'(?!')/y
+const CAND = /["'#[\]{}]/g
+const MARKERS = /[ \t]*(?:[-?][ \t]+)*/y
+const BSCALAR = /(?:^|[ \t])[|>][-+0-9]{0,2}[ \t]*(?:#.*)?$/
+const TAILKEY = /^[^\s#\-?:!&*'"[\]{}|>%@`,][^:]{0,64}:(?:[ \t]|$)/
+const SIMPLE = /^[A-Za-z_][\w -]*:[ \t]+(?:"[^"\\\n]*"|'[^'\n]*')[ \t]*$/
+const ASCII_KEY = /^[ -~]*$/
+const TAGLEAD = /^(?:[!&]\S*[ \t]+)+/
+const SPLIT = /[,[\]{}\n]/
+const YES_WORDS = new Set(['true', 'yes', 'on', '1'])
+const TAG_WORDS = new Set(['private', 'confidential', 'archived', 'superseded'])
+
+// open quote, flow depth, marks seen, undecided
+type QState = { q: string; flow: number; cand: number; bad: boolean }
+
+function quoteEnd(q: string, ln: string, from: number): number {
+  const re = q === '"' ? DQ : SQ
+  re.lastIndex = from
+  const m = re.exec(ln)
+  return m ? re.lastIndex : -1
+}
+const markersEnd = (ln: string): number => {
+  MARKERS.lastIndex = 0
+  const m = MARKERS.exec(ln)
+  return m ? m[0].length : 0
+}
+const isWs = (c: string | undefined) => c === ' ' || c === '\t'
+
+/** Does the quote at c open a quoted value (start of a value, after `key:`, `[`, `{`, a comma in a flow list, a tag or an anchor)? */
+function opens(ln: string, c0: number, flow: number, mend: number): boolean {
+  let c = c0
+  for (let n = 0; n < 4; n++) {
+    let k = c - 1
+    while (k >= 0 && isWs(ln[k])) k--
+    if (k < 0) return true
+    const ch = ln[k] as string
+    if ('[{'.includes(ch)) return true
+    if (ch === ':') return c - 1 > k || flow > 0
+    if (ch === ',') return flow > 0
+    if ('-?'.includes(ch)) return c - 1 > k && k < mend
+    let s = k
+    while (s >= 0 && !isWs(ln[s]) && k - s < 64) s--
+    if (s < 0 || !'!&'.includes(ln[s + 1] as string) || !isWs(ln[s])) return false
+    c = s + 1
+  }
+  return false
+}
+
+const count = (s: string, c: string): number => s.split(c).length - 1
+
+function scanLine(ln: string, st: QState): void {
+  let p = 0
+  if (!st.q && !ln.includes('#')) {
+    if (!ln.includes('"') && !ln.includes("'")) {
+      if (/[[\]{}]/.test(ln))
+        st.flow = Math.max(0, st.flow + count(ln, '[') + count(ln, '{') - count(ln, ']') - count(ln, '}'))
+      return
+    }
+    if (st.flow === 0 && SIMPLE.test(ln)) return
+  }
+  if (st.q) {
+    const e = quoteEnd(st.q, ln, 0)
+    if (e < 0) return
+    p = e
+    st.q = ''
+  }
+  const mend = markersEnd(ln)
+  for (;;) {
+    CAND.lastIndex = p
+    const m = CAND.exec(ln)
+    if (!m) return
+    const c = m.index
+    const ch = m[0]
+    if (++st.cand > MAX_CAND) {
+      st.bad = true
+      return
+    }
+    if (ch === '#') {
+      if (c === 0 || isWs(ln[c - 1])) return
+      p = c + 1
+    } else if (ch === '[' || ch === '{') {
+      st.flow++
+      p = c + 1
+    } else if (ch === ']' || ch === '}') {
+      st.flow = Math.max(0, st.flow - 1)
+      p = c + 1
+    } else if (opens(ln, c, st.flow, mend)) {
+      const e = quoteEnd(ch, ln, c + 1)
+      if (e < 0) {
+        st.q = ch
+        return
+      }
+      p = e
+    } else p = c + 1
+  }
+}
+
+type Ext = {
+  shortEnd: number | null
+  swallowed: boolean
+  lines: string[]
+  longEnd: number | null
+  bad: boolean
+  all: string[]
+}
+
+/** Where a quote left open hides a fence line (the kit's `_split_ext`). Quotes only decide where the longer header ends: they never skip or judge a line. */
+function splitExt(text: string): Ext | null {
+  const lines = splitLines(lstripBom(text))
+  let i = 0
+  while (i < lines.length && !(lines[i] as string).trim()) i++
+  if (i >= lines.length || (lines[i] as string).trimEnd() !== '---') return null
+  const st: QState = { q: '', flow: 0, cand: 0, bad: false }
+  let bs = -1
+  let shortEnd: number | null = null
+  let swallowed = false
+  let longEnd = lines.length
+  for (let k = i + 1; k < lines.length; k++) {
+    const ln = lines[k] as string
+    if (bs >= 0) {
+      if (!ln.trim() || lead(ln) > bs) continue
+      bs = -1
+    }
+    const t = ln.trimEnd()
+    if (t === '---' || t === '...') {
+      if (shortEnd === null) {
+        shortEnd = k
+        swallowed = !!st.q
+        if (!swallowed) break
+      }
+      if (!st.q) {
+        longEnd = k
+        break
+      }
+    }
+    if (!st.q && st.flow && ln[0] !== ' ' && ln[0] !== '\t' && ln !== '') st.flow = 0
+    scanLine(ln, st)
+    if (!st.q && (ln.includes('|') || ln.includes('>')) && BSCALAR.test(ln)) {
+      const me = markersEnd(ln)
+      bs = ln[me] === '|' || ln[me] === '>' ? lead(ln) : me
+    }
+  }
+  return {
+    shortEnd,
+    swallowed,
+    lines: swallowed ? lines.slice(i + 1, longEnd) : [],
+    longEnd: longEnd < lines.length ? longEnd : null,
+    bad: st.bad,
+    all: lines,
+  }
+}
+
+/** `s` without a trailing ` # comment`; with `tagged` a `#word` is kept (it is a tag). */
+function cutComment(s: string, tagged: boolean): string {
+  let k = s.indexOf('#')
+  while (k >= 0) {
+    if ((k === 0 || isWs(s[k - 1])) && (!tagged || k + 1 === s.length || isWs(s[k + 1]))) return s.slice(0, k).trimEnd()
+    k = s.indexOf('#', k + 1)
+  }
+  return s.trim()
+}
+
+const word = (t: string): string => nv(trimSet(trimSet(trimSet(nv(t), '[]'), '#'), '[]'))
+const trimQ = (s: string): string => trimSet(s, ' \t"\'')
+
+/** [key, rest of the line] for a line that starts a top-level `key:` in column 0. */
+function keyLine(ln: string): [string, string] | null {
+  const c0 = ln[0]
+  if (c0 === undefined || '-# \t'.includes(c0)) return null
+  const j = ln.slice(0, 80).indexOf(':')
+  if (j <= 0) return null
+  const k0 = trimSet(ln.slice(0, j), '"\' \t')
+  return [ASCII_KEY.test(k0) ? k0.toLowerCase() : fold(k0), ln.slice(j + 1)]
+}
+
+/** The text of a key's value: after the colon, and the lines under it up to the next key that starts in column 0. Every line is read. */
+function region(lines: string[], i: number, rest: string): string[] {
+  const parts: string[] = []
+  const r = cutComment(rest, true)
+  if (r) parts.push(r)
+  for (let j = i + 1; j < lines.length; j++) {
+    const ln = lines[j] as string
+    if (keyLine(ln)) break
+    let s = ln.trim()
+    if (s && !s.startsWith('# ') && s !== '#') {
+      if (s[0] === '-') s = s.replace(/^(?:-[ \t]+)+/, '')
+      if (s && s !== '-') parts.push(cutComment(s, true))
+    }
+  }
+  return parts.filter(Boolean)
+}
+
+/** The whole values a key's value is made of (see the kit's `_tokens`): quotes are only trimmed off the ends, never followed. */
+function tokens(parts: string[], commaPlain: boolean): string[] {
+  if (!parts.length) return []
+  const first = (parts[0] as string).replace(TAGLEAD, '')
+  let pieces: string[]
+  if (first.startsWith('[')) pieces = [first, ...parts.slice(1)].join(' ').split(SPLIT)
+  else if (commaPlain) pieces = [first, ...parts.slice(1)].flatMap((p) => p.split(','))
+  else pieces = [first, ...parts.slice(1)]
+  return pieces.map(trimQ)
+}
+
+function scalarYes(lines: string[], i: number, rest: string): boolean {
+  const r = cutComment(rest, false).replace(TAGLEAD, '')
+  if (r) return YES_WORDS.has(nv(trimQ(r)))
+  for (let j = i + 1; j < lines.length; j++) {
+    const ln = lines[j] as string
+    const s = ln.trim()
+    if (!s || s.startsWith('#')) continue
+    if (keyLine(ln) || '-[{|>'.includes(s[0] as string) || s.includes(': ')) return false
+    return YES_WORDS.has(nv(trimQ(cutComment(s, false))))
+  }
+  return false
+}
+
+/** The kit's `extra_marks`: a plain private mark on a line that starts in column 0, exact values only. */
+function extraMarked(lines: string[], tail = false): boolean {
+  const yesKeys = tail ? ['private', 'archive', 'confidential', 'archived'] : ['private', 'archive']
+  const statusWords = tail ? ['private', 'archive', 'archived', 'superseded'] : ['private', 'archive']
+  for (let i = 0; i < lines.length; i++) {
+    const kl = keyLine(lines[i] as string)
+    if (!kl) continue
+    const [key, rest] = kl
+    if (yesKeys.includes(key)) {
+      if (scalarYes(lines, i, rest)) return true
+    } else if (key === 'visibility' || key === 'tags' || key === 'tag' || key === 'status') {
+      const parts = region(lines, i, rest)
+      const low = parts.join(' ').toLowerCase()
+      if (!/priv|archiv|confid|supers|[^ -~]/.test(low)) continue // none of the four words is anywhere in it
+      const toks = tokens(parts, key === 'tags' || key === 'tag')
+        .filter((t) => t.length < 64)
+        .map(word)
+      if (key === 'visibility' && toks.includes('private')) return true
+      if ((key === 'tags' || key === 'tag') && toks.some((w) => TAG_WORDS.has(w))) return true
+      if (key === 'status' && toks.some((w) => statusWords.includes(w))) return true
+    }
+  }
+  return false
+}
+
+/** Words of every top-level `status:` for the frozen rule are the kit's `top_status_words`; the bridge has no frozen rule. */
+
+function entriesHidden(entries: Array<[string, Val]>): boolean {
+  return entries.some(([k, v]) => (PRIVATE_KEYS.includes(k) && isTruthy(v)) || (k === 'status' && statusSays(v)))
+}
+const statusSays = (v: Val): boolean =>
+  v === UNREADABLE
+    ? true
+    : typeof v === 'string'
+      ? statusStarts(v, PRIVATE_STATUS)
+      : Array.isArray(v)
+        ? v.some(statusSays)
+        : false
+
+/** The old rule for one block of lines: undecided, or a confidential or archived mark, or a private status. */
+function blockHidden(block: string[], closed: boolean, truncated: boolean): boolean {
+  const { entries, bad } = scanBlock(block)
+  return (!closed && truncated) || bad || entriesHidden(entries)
+}
+
+/** The kit's `tail_marks`: a mark in the run of lines right after a header closed by `---` or `...`; exact values only. */
+function tailMarked(after: string[], end: number): boolean {
+  let j = end + 1
+  const n = after.length
+  const isFence = (l: string) => l.trimEnd() === '---' || l.trimEnd() === '...'
+  while (j < n && !(after[j] as string).trim()) j++
+  if (
+    j >= n ||
+    !(isFence(after[j] as string) || ((after[j] as string).length <= 2048 && TAILKEY.test(after[j] as string)))
+  )
+    return false
+  while (j < n && (isFence(after[j] as string) || !(after[j] as string).trim())) j++
+  const run: string[] = []
+  while (j < n && run.length < MAX_RUN) {
+    const l = after[j] as string
+    if (!l.trim() || isFence(l) || l.length > 2048) break
+    run.push(l)
+    j++
+  }
+  return run.length > 0 && extraMarked(run, true)
+}
+
 export type NoteFacts = {
   /** The kit's builder would leave this note out of the name index. */
   hidden: boolean
@@ -335,22 +629,17 @@ export function judgeNote(raw: Buffer): NoteFacts {
   const text = decodeNote(truncated ? raw.subarray(0, READ_LIMIT) : raw)
   const sp = splitBlock(text)
   if (!sp) return { hidden: false, fields: new Map(), block: [] }
-  const { entries, bad } = scanBlock(sp.block)
   const fields = scanLines(sp.block)
-  const undecided = (!sp.closed && truncated) || bad
-  const says = (v: Val): boolean =>
-    v === UNREADABLE
-      ? true
-      : typeof v === 'string'
-        ? statusStarts(v, PRIVATE_STATUS)
-        : Array.isArray(v)
-          ? v.some(says)
-          : false
-  const marked = undecided || entries.some(([k, v]) => PRIVATE_KEYS.includes(k) && isTruthy(v))
-  const statusPrivate = entries.some(([k, v]) => k === 'status' && says(v))
-  const status = String(getField(fields, 'status') ?? '')
-    .trim()
-    .replace(/^["']+|["']+$/g, '')
+  const ext = splitExt(text) as Ext
+  // the short header (up to the first fence) is read for marks on every line that starts in column 0; when an open quote swallowed that
+  // fence, the longer header is read for exact marks too; quotes never skip or judge a line
+  const extra =
+    extraMarked(sp.block) ||
+    ext.bad ||
+    (sp.closed && ext.shortEnd !== null && tailMarked(ext.all, ext.shortEnd)) ||
+    (ext.swallowed && (extraMarked(ext.lines, true) || (ext.longEnd !== null && tailMarked(ext.all, ext.longEnd))))
+  const marked = blockHidden(sp.block, sp.closed, truncated)
+  const status = trimSet(String(getField(fields, 'status') ?? '').trim(), '"\'')
     .trim()
     .toLowerCase()
   const priv = String(fields.get('privacy') ?? '').toUpperCase()
@@ -359,7 +648,7 @@ export function judgeNote(raw: Buffer): NoteFacts {
     isTruthy(getField(fields, 'archived')) ||
     isTruthy(getField(fields, 'confidential')) ||
     marked ||
-    statusPrivate ||
+    extra ||
     priv.includes('EXTRA-SENSITIVE') ||
     priv.includes('EXTRA SENSITIVE')
   return { hidden, fields, block: sp.block }

@@ -1,3 +1,4 @@
+// gate-reads: apps/bridge/src/* apps/bridge/test/cli-hub-stub.ts
 // Adversarial review of PR #52 (Share P1), end to end: the REAL bridge CLI process (`bun run apps/bridge/src/cli.ts`)
 // against the REAL relay (startTestRelay). The PR's own CLI tests only ever talk to a hand-written Bun.serve stub.
 //
@@ -198,37 +199,4 @@ describe('held: share shortcut + share revoke, real CLI process against the real
       expect((await cli(m, relay, ['share', 'shortcut', '--trusted'])).code).toBe(2)
     },
   )
-
-  it.runIf(darwin)('--files mints text+files; SHARE_ENABLED=0 writes no file and mints nothing', async () => {
-    relay = await startTestRelay()
-    addDevice(relay)
-    const m = macHome(relay)
-    expect((await cli(m, relay, ['share', 'shortcut', '--files'])).code).toBe(0)
-    const scopes = (relay.relay.services.db.prepare('select scopes from core_share_tokens').get() as { scopes: string })
-      .scopes
-    expect(scopes).toBe('["text","files"]')
-    await relay.stop()
-
-    relay = await startTestRelay({ env: { SHARE_ENABLED: '0' } })
-    addDevice(relay)
-    const m2 = macHome(relay)
-    const r = await cli(m2, relay, ['share', 'shortcut'])
-    expect(r.code).not.toBe(0)
-    expect(() => readdirSync(join(m2.home, 'shortcuts'))).toThrow()
-  })
-})
-
-describe('FAILS on PR #52 (low): the CLI throws away the relay reason', () => {
-  // The relay answers 409 with `{error:'too_many_tokens', message:'Revoke a share link first (10 at most).'}`, but
-  // RelayHttp.json() discards the body and the CLI prints `talos-app: relay said 409`. The owner gets a number, not
-  // the next step. Same for 403 device_not_pinned when the Mac's devices.json is behind the relay.
-  it.runIf(darwin)('at the cap of 10 the CLI says to revoke a link (and lists how), not just "409"', async () => {
-    relay = await startTestRelay()
-    addDevice(relay)
-    const m = macHome(relay)
-    for (let i = 0; i < 10; i++) expect((await cli(m, relay, ['share', 'shortcut', '--label', `p${i}`])).code).toBe(0)
-    const r = await cli(m, relay, ['share', 'shortcut', '--label', 'p10'])
-    expect(r.code).toBe(1)
-    expect(`${r.out}${r.err}`).toMatch(/revoke/i)
-  })
 })

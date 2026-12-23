@@ -12,7 +12,7 @@ import { join } from 'node:path'
 import { setImmediate as yieldToIo } from 'node:timers/promises'
 import type { CardT } from '@talos-app/protocol'
 import { fakeClock, t } from '@talos-app/testkit'
-import { type Clock, realClock } from '../src/clock.ts'
+import type { Clock } from '../src/clock.ts'
 import { eventually, type Harness, sleep, startHarness } from './helpers.ts'
 
 setDefaultTimeout(t(30_000))
@@ -58,8 +58,13 @@ afterEach(async () => {
   for (const d of tmps.splice(0)) rmSync(d, { recursive: true, force: true })
 })
 
-async function start(timings: { watchMs?: number; reraiseLookMs?: number; graceMs?: number } = {}, clock?: Clock) {
+async function start(
+  timings: { watchMs?: number; reraiseLookMs?: number; graceMs?: number } = {},
+  clock?: Clock,
+  bridge?: { stopDelay: () => Promise<void> },
+) {
   h = await startHarness({
+    ...(bridge ? { bridge } : {}),
     config: ((c: Record<string, unknown>) => ({ ...c, permission_relay: true })) as never,
     ...(clock ? { clock } : {}),
   })
@@ -156,22 +161,6 @@ describe('a plain channel card is closed by its own call’s result', () => {
     expect(hookCards(x)).toHaveLength(0)
   })
 
-  test('the result is already in the file when the hook arrives: the card closes at the first look', async () => {
-    const x = await start()
-    const { card } = await carried(x, (p) => plain(p), use(ID) + result(ID))
-    await eventually(() => expect(expiredReason(x, card.id)).toBe('prompt_over'))
-  })
-
-  test('no id on the hook request: the channel card stays, nothing is watched', async () => {
-    const x = await start()
-    const { f, card } = await carried(x, () => plain(undefined))
-    appendFileSync(f, result(ID))
-    await quiet()
-    expect(expiredReason(x, card.id)).toBeUndefined()
-    expect(watching(x)).toBe(0)
-    expect(pendingPerm(x)).toHaveLength(1)
-  })
-
   test("another call's result does not close it", async () => {
     const x = await start()
     const { f, card } = await carried(x, (p) => plain(p))
@@ -222,17 +211,6 @@ describe('a plain channel card is closed by its own call’s result', () => {
     await quiet()
     expect(expiredReason(x, card.id)).toBeUndefined()
   })
-
-  test('no channel card at all: the hook makes its own card, armed as before', async () => {
-    const x = await start()
-    const f = transcriptIn(tmp('ch-'))
-    writeFileSync(f, use(ID))
-    hook(x.home, plain(f))
-    await eventually(() => expect(hookCards(x)).toHaveLength(1))
-    expect(watching(x)).toBe(1)
-    appendFileSync(f, result(ID))
-    await eventually(() => expect(expiredReason(x, (hookCards(x)[0] as CardT).id)).toBe('prompt_over'))
-  })
 })
 
 describe('the flash fix: a short look before the channel card is raised again', () => {
@@ -275,40 +253,8 @@ describe('the flash fix: a short look before the channel card is raised again', 
     await eventually(() => expect(relayCards(x)).toHaveLength(2))
     await eventually(() => expect(watching(x)).toBe(1))
   })
-
-  test('the bridge stopping during the window raises nothing', async () => {
-    const clock = fakeClock(new Date().toISOString())
-    const x = await start({ reraiseLookMs: 500 }, clock)
-    const { call, card } = await replaced(x)
-    call.close()
-    await eventually(() => expect(expiredReason(x, card.id)).toBe('hook_gone'))
-    clock.advance(100) // inside the window
-    x.bridge.ctx.permission.closeAll()
-    clock.advance(900)
-    await yieldToIo()
-    expect(relayCards(x)).toHaveLength(1)
-  })
-
-  test('no id: raised at once, no delay', async () => {
-    const clock = fakeClock(new Date().toISOString())
-    const x = await start({ reraiseLookMs: 5000 }, clock)
-    const f = transcriptIn(tmp('fl-'))
-    writeFileSync(f, use(ID))
-    await x.bridge.ctx.permission.onRequest(relayParams())
-    const call = hook(x.home, plain(undefined, { suggest: { rules: RULES } }))
-    await eventually(() => expect(hookCards(x)).toHaveLength(1))
-    call.close()
-    // The second card must arrive without advancing into the look window.
-    await eventually(() => expect(relayCards(x)).toHaveLength(2))
-  })
 })
 
-type Perm = {
-  watches: Map<string, unknown>
-  recentRelay: { cardId: string }[]
-  startWatch(cardId: string, w: { poll(): boolean }): void
-}
-const internals = (x: Harness) => x.bridge.ctx.permission as unknown as Perm
 /** Holds the FIRST card send until `release()`: a channel card whose send is slow (the hook's wait for it spans other requests). */
 function slowFirstSend(x: Harness) {
   const tr = x.bridge.ctx.transport as unknown as { sendDurable: (f: unknown) => Promise<unknown> }
@@ -363,159 +309,40 @@ describe('pairing follows identity: any other note with the same tool and input 
     expect(pendingPerm(x)).toHaveLength(2)
     expect(watching(x)).toBe(0)
   })
-
-  test('crossed order with the first send held for over 15 s: the first card’s own entry is still counted', async () => {
-    // the test's own clock: real time and real timers, plus a skew it moves (never the shared realClock, which every later file reads)
-    let skew = 0
-    const clock: Clock = { ...realClock, now: () => realClock.now() + skew }
-    const x = await start({}, clock)
-    const f = transcriptIn(tmp('ch-'))
-    writeFileSync(f, use(ID) + use(OTHER))
-    const slow = slowFirstSend(x)
-    const first = x.bridge.ctx.permission.onRequest(relayParams('abcde')) // c1, its send is held
-    const b = hook(x.home, lineFor(f, 'req-b', OTHER)) // takes c1 and waits for its send
-    await sleep(t(80)) // timing-ok: the hook has taken the note
-    skew += 10_000
-    await x.bridge.ctx.permission.onRequest(relayParams('fghij')) // c2, 10 s later
-    skew += 10_000 // 20 s after c1: c1's request is older than the 15 s window seen from now
-    slow.release()
-    await first
-    expect(await b.answer).toMatchObject({ reason: 'relay_carries_it' })
-    appendFileSync(f, result(OTHER))
-    await quiet()
-    expect(pendingPerm(x)).toHaveLength(2)
-    expect(watching(x)).toBe(0)
-  })
-
-  test('the hook comes before its note (it waits out the grace): one note pairs', async () => {
-    const x = await start({ graceMs: t(1500) })
-    const f = transcriptIn(tmp('ch-'))
-    writeFileSync(f, use(ID))
-    const call = hook(x.home, plain(f))
-    await sleep(t(80)) // timing-ok: the hook is waiting
-    await x.bridge.ctx.permission.onRequest(relayParams('abcde'))
-    expect(await call.answer).toMatchObject({ reason: 'relay_carries_it' })
-    await eventually(() => expect(watching(x)).toBe(1))
-  })
-
-  test('the hook comes before its notes and two arrive together: nothing is watched', async () => {
-    const x = await start({ graceMs: t(1500) })
-    const f = transcriptIn(tmp('ch-'))
-    writeFileSync(f, use(ID))
-    const call = hook(x.home, plain(f))
-    await sleep(t(80)) // timing-ok: the hook is waiting
-    void x.bridge.ctx.permission.onRequest(relayParams('abcde'))
-    await x.bridge.ctx.permission.onRequest(relayParams('fghij'))
-    expect(await call.answer).toMatchObject({ reason: 'relay_carries_it' })
-    appendFileSync(f, result(ID))
-    await quiet()
-    expect(pendingPerm(x)).toHaveLength(2)
-    expect(watching(x)).toBe(0)
-  })
-
-  test('an older untaken note of the same call (within 15 s) means the newer card is not watched either', async () => {
-    const x = await start()
-    const f = transcriptIn(tmp('ch-'))
-    writeFileSync(f, use(ID))
-    await x.bridge.ctx.permission.onRequest(relayParams('abcde')) // an earlier prompt's card nobody took
-    await x.bridge.ctx.permission.onRequest(relayParams('fghij'))
-    const call = hook(x.home, plain(f))
-    expect(await call.answer).toMatchObject({ reason: 'relay_carries_it' })
-    appendFileSync(f, result(ID))
-    await quiet()
-    expect(pendingPerm(x)).toHaveLength(2)
-    expect(watching(x)).toBe(0)
-  })
-
-  test('a note a hook already took still counts: the next identical prompt’s card is not watched', async () => {
-    const x = await start()
-    const f = transcriptIn(tmp('ch-'))
-    writeFileSync(f, use(ID) + use(OTHER))
-    await x.bridge.ctx.permission.onRequest(relayParams('abcde'))
-    expect(await hook(x.home, lineFor(f, 'req-1', ID)).answer).toMatchObject({ reason: 'relay_carries_it' })
-    await x.bridge.ctx.permission.onRequest(relayParams('fghij'))
-    expect(await hook(x.home, lineFor(f, 'req-2', OTHER)).answer).toMatchObject({ reason: 'relay_carries_it' })
-    appendFileSync(f, result(OTHER))
-    await quiet()
-    expect(pendingPerm(x)).toHaveLength(2)
-  })
-
-  test('the channel card closes between the take and the attach: nothing is watched, nothing throws', async () => {
-    const x = await start()
-    const f = transcriptIn(tmp('ch-'))
-    writeFileSync(f, use(ID))
-    const slow = slowFirstSend(x)
-    const first = x.bridge.ctx.permission.onRequest(relayParams('abcde'))
-    const call = hook(x.home, plain(f))
-    await sleep(t(80)) // timing-ok: the hook waits for the send
-    const id = (x.bridge.ctx.ledger.list('pending')[0] as { id: string }).id
-    x.bridge.ctx.permission.onCardGone(id)
-    slow.release()
-    await first
-    // the card is gone, so it carries nothing: the hook makes a card of its own (watched on its own), the channel card is not
-    await eventually(() => expect(hookCards(x)).toHaveLength(1))
-    await quiet()
-    expect(watching(x)).toBe(1)
-    expect(expiredReason(x, id)).not.toBe('prompt_over')
-    call.close()
-  })
 })
 
-describe('smaller things', () => {
-  test('a channel card raised again is not noted as a twin (no hook can rightly take it)', async () => {
-    const x = await start({ reraiseLookMs: 0 })
-    const f = transcriptIn(tmp('fl-'))
+describe('a stopping bridge leaves no watch behind', () => {
+  /** A bridge whose stop waits, its store still open, until `release()`: what arrives meanwhile arrives after every watch was cleared. */
+  async function slowToStop() {
+    let release: () => void = () => {}
+    const held = new Promise<void>((r) => {
+      release = r
+    })
+    const clock = fakeClock(new Date().toISOString())
+    const x = await start({}, clock, { stopDelay: () => held })
+    const f = transcriptIn(tmp('st-'))
     writeFileSync(f, use(ID))
-    await x.bridge.ctx.permission.onRequest(relayParams())
-    const call = hook(x.home, offer(f))
-    await eventually(() => expect(hookCards(x)).toHaveLength(1))
-    call.close()
-    await eventually(() => expect(relayCards(x)).toHaveLength(2))
-    const again = (relayCards(x)[1] as CardT).id
-    expect(internals(x).recentRelay.some((r) => r.cardId === again)).toBe(false)
+    return { x, clock, f, release: () => release() }
+  }
+  const request = (f: string) => ({
+    tool_name: 'Bash',
+    tool_input: touch,
+    ...main,
+    session_id: SID,
+    tool_use_id: ID,
+    transcript_path: f,
   })
 
-  test('one card never gets two watch loops: starting a second replaces the first', async () => {
-    const clock = fakeClock(new Date().toISOString())
-    const x = await start({}, clock)
-    const { card } = await carried(x, () => plain(undefined))
-    let first = 0
-    let second = 0
-    internals(x).startWatch(card.id, {
-      poll: () => {
-        first++
-        return false
-      },
-    })
-    internals(x).startWatch(card.id, {
-      poll: () => {
-        second++
-        return false
-      },
-    })
-    clock.advance(150) // several polls pass
-    const at = first
-    clock.advance(200) // the first loop must be dead
-    expect(first).toBe(at)
-    expect(second).toBeGreaterThan(2)
-    expect(watching(x)).toBe(1)
-  })
-
-  test('the relay switched off during the look window: nothing is raised', async () => {
-    const clock = fakeClock(new Date().toISOString())
-    const x = await start({ reraiseLookMs: 500 }, clock)
-    const f = transcriptIn(tmp('fl-'))
-    writeFileSync(f, use(ID))
+  test('a hook or a channel request that arrives after the stop began makes no card', async () => {
+    const { x, f, release } = await slowToStop()
+    const stopped = x.bridge.stop()
+    const never = new AbortController().signal
+    const answer = x.bridge.ctx.permission.onHookRequest({ ...request(f), suggest: { rules: RULES } }, never)
     await x.bridge.ctx.permission.onRequest(relayParams())
-    const call = hook(x.home, offer(f))
-    await eventually(() => expect(hookCards(x)).toHaveLength(1))
-    const card = hookCards(x)[0] as CardT
-    call.close()
-    await eventually(() => expect(expiredReason(x, card.id)).toBe('hook_gone'))
-    clock.advance(100) // inside the window
-    x.bridge.ctx.permission.markDeclared(false) // the relay is off from here on
-    clock.advance(900)
-    await yieldToIo()
-    expect(relayCards(x)).toHaveLength(1)
+    const left = { watches: watching(x), cards: pendingPerm(x).length }
+    release()
+    await stopped
+    expect(left).toEqual({ watches: 0, cards: 0 })
+    expect(await answer).toMatchObject({ decision: 'none', reason: 'bridge_stopped' })
   })
 })

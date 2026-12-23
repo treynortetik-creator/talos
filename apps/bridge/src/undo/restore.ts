@@ -42,6 +42,7 @@ import { hasRealGit } from '../talos-python.ts'
 import { fsTypeOf, PROVEN_FS } from './fs-type.ts'
 import { compareToRecord, digestKey, type IgnoredStat, newBudget } from './ignored-digest.ts'
 import { bytesToName, fsPath } from './names.ts'
+import type { NotHeld } from './not-undone.ts'
 import { readIgnored, type UndoPointRow } from './points.ts'
 import {
   cleanEnv,
@@ -102,6 +103,12 @@ export type RestorePlan =
       /** Files the point never saved because they have a second name: never rewritten, recreated or offered for deletion. */
       notSaved?: string[]
       /**
+       * Repos of their own inside the repo (a git point only): kept as their commit id, or not at all (cloned since, or ignored),
+       * so no change in one is seen or put back. `nestedUnknown`: git could not list them all.
+       */
+      nested?: string[]
+      nestedUnknown?: true
+      /**
        * Why nothing is offered for deletion, when nothing is: no record of what was ignored then; an ignored file from
        * then is gone now (its content may be in a new file); or this folder keeps no birth times Talos can trust.
        */
@@ -137,6 +144,10 @@ export type RestoreDone =
       failed: string[]
       /** Approved new files that could not be deleted: they stay. */
       notDeleted: string[]
+      /** What the point never held, from the plan: left as it is, and named with the result. */
+      nested?: string[]
+      nestedUnknown?: true
+      notSaved?: string[]
     }
   /** `partial`: some files may already have been written (the owner checks the folder): `mayHaveChanged` lists them. */
   | { ok: false; why: string; partial?: true; mayHaveChanged?: string[] }
@@ -214,6 +225,7 @@ export async function applyRestore(row: Point, o: RestoreOpts & { deletes: reado
           blocked: plan.blocked,
           unreadable: plan.unreadable,
           ...removed,
+          ...notHeld(plan),
           failed: [], // a git checkout writes all its files or fails as a whole
         }
       })
@@ -257,12 +269,20 @@ export async function applyRestore(row: Point, o: RestoreOpts & { deletes: reado
       blocked: plan.blocked,
       unreadable: plan.unreadable,
       ...removed,
+      ...notHeld(plan),
       failed,
     }
   } catch (e) {
     return { ok: false, why: (e as Error).message }
   }
 }
+
+/** What the plan says its point never held, for the result. */
+const notHeld = (p: Plan): NotHeld => ({
+  ...(p.nested ? { nested: p.nested } : {}),
+  ...(p.nestedUnknown ? { nestedUnknown: p.nestedUnknown } : {}),
+  ...(p.notSaved ? { notSaved: p.notSaved } : {}),
+})
 
 // ---- what is in the way ------------------------------------------------------------------------------------------
 
@@ -420,6 +440,12 @@ async function gitPlan(
   if (extra.code !== 0) return { ok: false, why: extra.stderr || 'git ls-files failed' }
   const rw = await splitBlocked(g.root, rewrite)
   const rc = await splitBlocked(g.root, recreate)
+  const others = extra.stdout.split('\0')
+  const kept = await gitlinks(g)
+  const ignored = await ignoredRepos(g)
+  const nested = [...new Set([...(kept ?? []), ...reposIn(others), ...(ignored ?? [])])]
+  // one that appeared while the point was taken is in its left-out list as `dir/`: named once, as a repo
+  const notSaved = [...linked].filter((p) => !p.endsWith('/') || !nested.includes(p.slice(0, -1)))
   return {
     ok: true,
     kind: 'git',
@@ -429,14 +455,12 @@ async function gitPlan(
     ...(await newSince(
       g.root,
       // a folder ending in / is a repo of its own inside this one: never offered for deletion
-      extra.stdout
-        .split('\0')
-        .filter(
-          (p) =>
-            p && !p.endsWith('/') && !linked.has(p) && !leftOutOfPoint(basename(p)) && !isRestoreTmpName(basename(p)),
-        ),
+      others.filter(
+        (p) =>
+          p && !p.endsWith('/') && !linked.has(p) && !leftOutOfPoint(basename(p)) && !isRestoreTmpName(basename(p)),
+      ),
       // a repo inside the repo was kept as its commit only: its own untracked and ignored files are in no record
-      (await holdsNestedRepo(g)) ? null : then,
+      kept === undefined || kept.length ? null : then,
       takenAt,
       o,
       await gitDirOf(g),
@@ -444,7 +468,9 @@ async function gitPlan(
     )),
     blocked: [...rw.blocked, ...rc.blocked],
     unreadable: [],
-    ...(linked.size ? { notSaved: [...linked] } : {}),
+    ...(notSaved.length ? { notSaved } : {}),
+    ...(nested.length ? { nested } : {}),
+    ...(kept && ignored ? {} : { nestedUnknown: true as const }),
   }
 }
 
@@ -609,10 +635,23 @@ export async function probeBirthTimes(
   return false
 }
 
-/** True when the point's tree (in the temporary index) holds a repo of its own (a gitlink). */
-async function holdsNestedRepo(g: Git): Promise<boolean> {
+/** The repos of their own (gitlinks) in the point's tree, read from the temporary index; undefined when git can't list them. */
+async function gitlinks(g: Git): Promise<string[] | undefined> {
   const r = await g.git(['ls-files', '-s', '-z'])
-  return r.code !== 0 || r.stdout.split('\0').some((e) => e.startsWith('160000 '))
+  if (r.code !== 0) return undefined
+  return r.stdout
+    .split('\0')
+    .filter((e) => e.startsWith('160000 '))
+    .map((e) => e.slice(e.indexOf('\t') + 1))
+}
+
+/** The repos of their own in a listing of untracked files: with --no-directory only those end in / . */
+const reposIn = (listed: string[]) => listed.filter((p) => p.endsWith('/')).map((p) => p.slice(0, -1))
+
+/** The repos git ignores, at any depth; undefined when git can't list them. */
+async function ignoredRepos(g: Git): Promise<string[] | undefined> {
+  const r = await g.git(['ls-files', '-z', '--others', '--ignored', '--exclude-standard', '--no-directory'])
+  return r.code === 0 ? reposIn(r.stdout.split('\0')) : undefined
 }
 
 /** The repo's own git dir (the probe goes there, out of the files a restore puts back). */

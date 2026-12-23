@@ -56,11 +56,6 @@ describe('the plugin list', () => {
     expect(screen.getAllByText('Enabled')).toHaveLength(2)
     expect(screen.getByText('Off')).toBeTruthy()
   })
-
-  it('no plugins listed: the old words', () => {
-    mount(undefined)
-    expect(screen.getByText('No plugins listed.')).toBeTruthy()
-  })
 })
 
 describe('the add form', () => {

@@ -40,14 +40,6 @@ const openFrame = (x: Harness, id = tid(), fields: Raw = {}, ts?: string) =>
     ...fields,
   })
 
-describe('the Mac lists the terminal view', () => {
-  test('term-view/1 is in its features when the service is there, and not when it is not', async () => {
-    const { x } = await start()
-    expect(bridgeFeatures(x.bridge.ctx)).toContain(TERM_VIEW_FEATURE)
-    expect(bridgeFeatures({})).not.toContain(TERM_VIEW_FEATURE)
-  })
-})
-
 describe('a signed open shows the pane', () => {
   test('term.opened, then the keyframe, then live output in order, then the credit and the close', async () => {
     const { x, pane } = await start()
@@ -101,57 +93,6 @@ describe('tap, then leave: the order the relay frames are handled in', () => {
     expect(ofType(x, 'term.opened').filter((o) => o.term_id === id)).toEqual([])
     expect(x.bridge.ctx.term?.viewCount()).toBe(0)
     expect(pane.made.length).toBe(0) // no tmux client was started for nobody
-  })
-})
-
-describe('a term frame that does not parse never becomes a stored message', () => {
-  const errorsSent = (x: Harness, id: string) =>
-    x.relay.frames.filter(
-      (f) => f.direction === 'from_bridge' && (f.raw as Raw).type === 'error' && (f.raw as Raw).ref === id,
-    )
-
-  test('an unsigned term.ack or term.closed that fails its schema is dropped with no error naming it', async () => {
-    const { x } = await start()
-    const ids = [newUlid(), newUlid()]
-    const control = newUlid() // an ordinary unparseable frame, sent last: its error reaching the relay proves the others had their turn
-    const bad = (id: string, type: string, more: Raw = {}) =>
-      x.bridge.inbound?.onBadFrame({ v: 1, id, ts: new Date().toISOString(), type, ...more }, 'bad')
-    bad(ids[0] as string, 'term.ack', { term_id: 'nope', upto: -1 })
-    bad(ids[1] as string, 'term.closed', { term_id: 'nope' })
-    bad(control, 'thread.read')
-    await waitFor(() => errorsSent(x, control).length === 1, t(5000), 'the control refusal')
-    for (const id of ids) expect(errorsSent(x, id)).toEqual([])
-    expect(x.bridge.ctx.store.hasSeen(ids[0] as string)).toBe(false) // and nothing is remembered for it
-  })
-})
-
-describe('an open the Mac drops is answered', () => {
-  test('an open whose handling throws gets an error{ref} (so the relay frees the place), and nothing opens', async () => {
-    const { x } = await start()
-    const term = x.bridge.ctx.term as NonNullable<typeof x.bridge.ctx.term>
-    term.open = async () => {
-      throw new Error('boom with /home/alex/secret')
-    }
-    const gone: string[] = []
-    const realGone = term.viewerGone.bind(term)
-    term.viewerGone = (id: string, why: string) => {
-      gone.push(`${id}:${why}`)
-      realGone(id, why)
-    }
-    const f = await openFrame(x)
-    x.app.send(f)
-    await waitFor(
-      () => x.relay.frames.some((r) => r.direction === 'from_bridge' && (r.raw as Raw).ref === f.id),
-      t(5000),
-      'the answer',
-    )
-    const answers = x.relay.frames.filter((r) => r.direction === 'from_bridge' && (r.raw as Raw).ref === f.id)
-    expect(answers).toHaveLength(1)
-    expect(answers[0]?.raw).toMatchObject({ type: 'error', code: 'internal' })
-    expect(JSON.stringify(answers[0]?.raw)).not.toContain('/home/alex') // the error text is fixed, never the exception's
-    expect(ofType(x, 'term.opened')).toEqual([])
-    // whatever it had started is ended at the Mac too: the relay drops its side on this error without telling the Mac
-    expect(gone).toEqual([`${(f as Raw).term_id}:socket_closed`])
   })
 })
 

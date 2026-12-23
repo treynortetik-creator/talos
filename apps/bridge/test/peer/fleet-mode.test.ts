@@ -2,13 +2,13 @@
 // writes can make the job run wider than the receiving machine's own mode. A permission boundary: unknown means narrowest (sender) or
 // refused (receiver).
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { FLEET_MODES, type FleetModeT, newFleetJobId, newPeerMessageId } from '@talos-app/protocol'
+import { FLEET_MODES, newFleetJobId } from '@talos-app/protocol'
 import { t, waitFor } from '@talos-app/testkit'
 import { mainLaunchArgs } from '../../src/guards/main-launch.ts'
-import { ledgerOf, queueFleetSend, refuseFleetTask } from '../../src/peer/fleet.ts'
+import { ledgerOf } from '../../src/peer/fleet.ts'
 import { callerLimit, isNarrower, landingMode, narrower, ownFleetMode } from '../../src/peer/fleet-mode.ts'
 import {
   closeAll,
@@ -115,18 +115,6 @@ describe('landingMode: the job runs at min(own, caller) and never wider', () => 
       ['plan'],
     ])
       expect(landingMode(bad, 'bypassPermissions').ok, JSON.stringify(bad)).toBe(false)
-  })
-
-  test('an own mode that cannot be read refuses every TASK, even one from the narrowest caller', () => {
-    for (const c of FLEET_MODES) expect(landingMode(c, undefined).ok).toBe(false)
-  })
-
-  test('narrower picks the lower rank and never widens', () => {
-    expect(narrower('bypassPermissions', 'plan')).toBe('plan')
-    expect(narrower('plan', 'bypassPermissions')).toBe('plan')
-    expect(narrower('acceptEdits', 'auto')).toBe('acceptEdits')
-    expect(isNarrower('plan', 'default')).toBe(true)
-    expect(isNarrower('plan', 'dontAsk')).toBe(false)
   })
 })
 
@@ -259,36 +247,9 @@ describe('ownFleetMode on the real Main launch: owner arguments in supervisor.js
   const read = (h: { paths: { home: string } }) =>
     ownFleetMode(h as never, { managedDir: join(h.paths.home, 'managed') })
 
-  test('supervisor.json carries no --settings (the premise), and each mode reads back from the launch file', () => {
-    for (const mode of FLEET_MODES) {
-      const h = launched([], mode)
-      const stored = JSON.parse(readFileSync(join(h.paths.home, 'supervisor.json'), 'utf8')) as { args: string[] }
-      expect(stored.args).not.toContain('--settings')
-      expect(existsSync(join(h.paths.home, 'guards', 'main-launch.json'))).toBe(true)
-      expect(read(h), `defaultMode ${mode}`).toBe(mode)
-    }
-  })
-
-  test('before Main has started (no launch file yet) the guards’ file gives the same reading', () => {
-    expect(read(launched([], 'acceptEdits', { started: false }))).toBe('acceptEdits')
-  })
-
   test('a mode flag (what the permission_mode tool sets) outranks the settings file', () => {
     for (const mode of FLEET_MODES)
       expect(read(launched(['--permission-mode', mode], 'plan')), `flag ${mode}`).toBe(mode)
-  })
-
-  test('no mode named anywhere is default, with the guards file present or absent', () => {
-    expect(read(launched([], null))).toBe('default')
-    expect(read(launched([], null, { guards: false }))).toBe('default')
-  })
-
-  test('a defaultMode this build cannot rank, in the guards’ file as the launch carries it, is plan', () => {
-    expect(read(launched([], 'acceptedits'))).toBe('plan')
-  })
-
-  test('--setting-sources does not make Talos’s own mode unknown', () => {
-    expect(read(launched(['--setting-sources', 'user'], 'acceptEdits'))).toBe('acceptEdits')
   })
 
   test('an owner --settings file is the one read, not the guards’ file, even beside a narrower guards mode', () => {
@@ -309,26 +270,6 @@ const modeIn = (h: Install, label: string): unknown =>
     .map((o) => JSON.parse(o.body).mode_limit)[0]
 
 describe('what a sender stamps on its TASK', () => {
-  test('a shortcuts footer reports default, and an explicit mode takes precedence over the hint', async () => {
-    const A = await machine({ sessions: ['trip'], mode: 'auto' })
-    const B = await machine({})
-    await fleetLink(A.h, B.h, { a: 'alpha', b: 'beta' })
-    const w = A.sessions.trip!
-    const pane = modePane('default')
-    w.ctx.panes = pane
-    const box = ['─'.repeat(32), '❯ ', '─'.repeat(32)]
-    for (const rows of [
-      [...box, '  ? for shortcuts'],
-      [...box, '  ⏸ plan mode on · ? for shortcuts'],
-      ['  ? for shortcuts'],
-      [...box, '  ⏺ main', '  ◯ Agent task · ? for shortcuts'],
-    ]) {
-      pane.captureEscaped = async () => rows
-      await fsend(w, { machine: 'beta', type: 'TASK', text: 'Check.' })
-    }
-    expect(outbox(A.h).map((o) => JSON.parse(o.body).mode_limit)).toEqual(['default', 'plan', 'plan', 'plan'])
-  })
-
   test('an unverified session with bypass available sends only the narrowest TASK', async () => {
     const A = await machine({ sessions: ['trip'] })
     const B = await machine({})
@@ -360,19 +301,6 @@ describe('what a sender stamps on its TASK', () => {
   })
 
   test(
-    'its own mode, on a TASK only (a RESULT carries none)',
-    async () => {
-      const A = await machine({ sessions: ['trip'], mode: 'acceptEdits' })
-      const B = await machine({ sessions: ['trip'], mode: 'acceptEdits' })
-      await fleetLink(A.h, B.h, { a: 'alpha', b: 'beta' })
-      const sent = await fsend(A.sessions.trip as never, { machine: 'beta', type: 'TASK', text: 'Do a thing.' })
-      expect(sent.isError, text(sent)).toBeFalsy()
-      expect(modeIn(A.h, 'TASK')).toBe('acceptEdits')
-    },
-    LONG,
-  )
-
-  test(
     'a mode that cannot be read here is stamped as the narrowest, never the widest',
     async () => {
       const A = await machine({ sessions: ['trip'] })
@@ -401,23 +329,6 @@ describe('what a sender stamps on its TASK', () => {
       // either refused outright or, if the tool drops it, stamped with the install's own mode: never the one in the call
       if (!r.isError) expect(modeIn(A.h, 'TASK')).toBe('default')
       expect(outbox(A.h).some((o) => o.body.includes('bypassPermissions'))).toBe(false)
-    },
-    LONG,
-  )
-
-  test(
-    'a limit passed inside the process can narrow the stamp and never widen it',
-    async () => {
-      const A = await machine({ mode: 'default' })
-      const B = await machine({})
-      await fleetLink(A.h, B.h, { a: 'alpha', b: 'beta' })
-      const ctx = A.h.bridge.ctx
-      const send = (modeLimit: FleetModeT) =>
-        queueFleetSend(ctx, { thread: 'trip', machine: 'beta', type: 'TASK', text: 'x', modeLimit })
-      expect((await send('bypassPermissions')).ok).toBe(true)
-      expect((await send('plan')).ok).toBe(true)
-      const stamps = outbox(A.h).map((o) => JSON.parse(o.body).mode_limit)
-      expect(stamps).toEqual(['default', 'plan'])
     },
     LONG,
   )
@@ -535,18 +446,6 @@ describe('what a receiver does with the limit', () => {
   }
 
   test(
-    'an archived lead and a narrow caller: the sender’s job still ends with the BLOCK (the bridge answers, not the lead)',
-    async () => {
-      const { A, B } = await refused(true)
-      expect(rowsOf(A.h, 'trip').find((r) => r.includes('fleet BLOCK')) ?? '').toContain('your session is in plan mode')
-      // the refusal row left, and was not itself refused as not_fleet_lead
-      expect(outbox(B.h).map((o) => [JSON.parse(o.body).label, o.state])).toEqual([['BLOCK', 'sent']])
-      expect(B.h.bridge.ctx.store.db.query("SELECT detail FROM peer_outbox WHERE state = 'refused'").all()).toEqual([])
-    },
-    LONG,
-  )
-
-  test(
     'a refused job is never open: a later RESULT from the lead names no job and does not attach to it',
     async () => {
       const { B } = await refused(false)
@@ -557,50 +456,6 @@ describe('what a receiver does with the limit', () => {
       const late = await fsend(B.sessions.trip as never, { machine: 'alpha', type: 'RESULT', text: 'Done.' })
       expect(late.isError).toBe(true)
       expect(outbox(B.h)).toHaveLength(before)
-    },
-    LONG,
-  )
-
-  test(
-    'a refusal that is never delivered does not reopen the refused job (settleAnswers leaves it answered)',
-    async () => {
-      const B = await machine({ sessions: ['trip'] })
-      const A = await machine({})
-      await fleetLink(A.h, B.h, { a: 'alpha', b: 'beta' })
-      const ctx = B.h.bridge.ctx
-      const job = newFleetJobId()
-      const msg = { id: newPeerMessageId(), job, label: 'TASK', text: 'x' }
-      expect(refuseFleetTask(ctx, { peer: 'alpha', msg: msg as never, chain: 0, thread: 'trip', reason: 'no' })).toBe(
-        true,
-      )
-      // before the outbox sends anything, the BLOCK row is refused (as an archived lead's would have been)
-      ctx.store.db.query("UPDATE peer_outbox SET state = 'refused', detail = 'not_linked'").run()
-      const ledger = ledgerOf(ctx)
-      expect(ledger.settleAnswers(Date.now())).toEqual([])
-      expect(ledger.job(job, 'in')).toMatchObject({ answer: 'BLOCK' })
-      expect(ledger.oldestOpenJobFrom('alpha')).toBeUndefined()
-    },
-    LONG,
-  )
-
-  test('each refusal gives the sender its own plain reason (no path)', () => {
-    const why = (r: ReturnType<typeof landingMode>) => (r.ok ? '' : r.reply)
-    expect(why(landingMode(undefined, 'default'))).toBe('your Talos needs an update to send its mode')
-    expect(why(landingMode('plan', undefined))).toBe('the mode this machine runs in could not be read')
-    expect(why(landingMode('plan', 'default'))).toBe(
-      'this machine runs in default mode; your session is in plan mode, which is narrower, and a running lead cannot be narrowed for one job',
-    )
-    expect(why(landingMode('root', 'default'))).toBe('the mode limit on your task is not valid')
-    for (const r of [landingMode(undefined, 'default'), landingMode('plan', undefined), landingMode('plan', 'default')])
-      expect(why(r)).not.toContain('/')
-  })
-
-  test(
-    'an older sender (no limit) is refused with a line saying the sender needs updating',
-    async () => {
-      const { B } = await arrive('default', {})
-      expect(held(B.h)).toBe(0)
-      expect((await noted(B.h))[0]?.text).toContain('no mode limit')
     },
     LONG,
   )

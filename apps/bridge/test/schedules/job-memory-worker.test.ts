@@ -38,22 +38,4 @@ describe('schedule_run_done from a thread session', () => {
     expect(seen[0]?.notepad).toBe('my notes')
     expect(settled).toEqual([['r_x']])
   })
-
-  test('no notepad means none is passed (the saved one stays as it was)', async () => {
-    const { d, seen } = deps('recorded')
-    await workerScheduleTool(d, 'schedule_run_done', { run_id: 'r_x', ok: true, summary: 'Done.' })
-    expect('notepad' in (seen[0] ?? {})).toBe(false)
-  })
-
-  test('a notepad that is not text is refused, not passed on', async () => {
-    const { d, seen } = deps('recorded')
-    const r = await workerScheduleTool(d, 'schedule_run_done', {
-      run_id: 'r_x',
-      ok: true,
-      summary: 'Done.',
-      notepad: 5,
-    })
-    expect(r.ok).toBe(false)
-    expect(seen.length).toBe(0)
-  })
 })

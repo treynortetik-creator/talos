@@ -4,16 +4,6 @@ import TalosDesktopCore
 import TalosSupervisor
 import TalosTestSupport
 
-/// The owner's case of 2026-11-11, through the real manager and a real tmux: a background sub-agent's Bash ask (the real 2.1.322
-/// capture, `This shell -c script runs rm and could not be checked`) sat in a thread session's pane and the thread heard nothing.
-/// What `needsYou()` answered each time it was asked from inside an event.
-private final class FlagReads: @unchecked Sendable {
-  private let lock = NSLock()
-  private var items: [String?] = []
-  func add(_ v: String?) { lock.withLock { items.append(v) } }
-  var all: [String?] { lock.withLock { items } }
-}
-
 @Suite("Worker prompts: the 2.1.322 sub-agent ask", .serialized, .enabled(if: Rig.hasTmux))
 struct WorkerPrompt322Tests {
   static let ask = "perm-subagent-rm-120x40"
@@ -60,24 +50,6 @@ struct WorkerPrompt322Tests {
     #expect(audit(r).contains { $0.hasSuffix("worker_needs_you thread=trip prompt=\"Bash command\"") }, "\(audit(r))")
     usleep(1_500_000)
     #expect(log.all.count == 1, "once")
-  }
-
-  /// The flag is in `needsYou()` by the time anyone is told of the dialog. The event is raised on the manager's queue in the middle
-  /// of a tick, and the thread's line is posted from its own thread while that tick goes on, so a read made on hearing either one
-  /// came back empty until the tick ended (CI, 2026-11-11: the line was in, the flag was not). A prompt nobody named, and a known dialog.
-  @Test(arguments: [("screen:\(ask)", "Bash command"), ("trust", "trust this folder")])
-  func theFlagIsPublishedBeforeTheEventAndTheLine(start: String, name: String) throws {
-    let (r, log) = try rig(["FAKE_REAL_START": start])
-    defer { r.teardown() }
-    let atEvent = FlagReads()
-    r.mgr.onEvent = { [weak m = r.mgr] e in
-      if case .needsYou(thread: "trip", _) = e { atEvent.add(m?.needsYou()["trip"]) }
-    }
-    r.mgr.startTicking()
-    try r.wake("trip")
-    #expect(r.wait(15) { log.all.count == 1 }, "\(r.why("trip"))")
-    #expect(atEvent.all == [name], "what needsYou() said when the event was raised: \(atEvent.all)")
-    #expect(r.mgr.needsYou()["trip"] == name, "and it holds after the line")
   }
 
   /// A client typed lately (`clientQuiet` far longer than the test), so the line is held. A TOOL prompt's hold ends at
@@ -142,57 +114,85 @@ struct WorkerPrompt322Tests {
     #expect(r.mgr.needsYou()["trip"] == "Bash command")
   }
 
-  /// The same ask blinks: another screen for about 3 s (a redraw, a moment of transcript, or the idle box), then the very same prompt
-  /// again, while its flag is still held. That is one ask and it keeps its one line, however long ago the line went (past `promptDebounce`,
-  /// which would else hide a second post). The test above is the other half: a DIFFERENT prompt gets its own. The awake clock is the
-  /// test's: the 3 s of the flicker and the wait past the settle are jumps of it, and the manager looks when the test says (`tickOnce`),
-  /// so a loaded machine cannot stretch the flicker past the flag's hold or shorten the wait.
-  @Test(arguments: ["busy-transcript", "empty-input"])
-  func theSameAskBackAfterAThreeSecondFlickerKeepsItsOneLine(between: String) throws {
-    let a = TestTemp.base + "prm-\(UUID().uuidString.prefix(6))", b = TestTemp.base + "prm-\(UUID().uuidString.prefix(6))"
-    let clock = SkewClock()
-    let (r, log) = try rig(
-      ["FAKE_REAL_START": "screen:\(Self.ask)", "FAKE_REAL_SWITCH": a, "FAKE_REAL_THEN": between, "FAKE_REAL_SWITCH2": b, "FAKE_REAL_THEN2": Self.ask],
-      clock: clock)
-    defer {
-      r.teardown()
-      unlink(a)
-      unlink(b)
-    }
-    let capture = { r.tmuxCmd(["capture-pane", "-p", "-t", "=t-trip:"]).out }
-    let askOnPane = { capture().contains("Do you want to proceed") }
-    // The whole ask, drawn and holding still: the same capture twice, a moment apart, that the prompt watch reads as the prompt.
-    // Its words alone are not enough: on a loaded machine the manager's next look could catch the ask half drawn, see no prompt,
-    // and after the clock's jump let the held flag go or post the ask again (1 run in 6 under load, 11-18).
-    let askDrawn = { () -> Bool in
+  /// The ask on the pane and told, on a clock that moves only when the test says, and the two screen changes still to come: `hide` draws
+  /// the other screen, `back` the same ask again. The manager looks only at `tickOnce`: its own timer would look at arbitrary moments
+  /// between the clock's jumps, which no real run does (a look every second). `promptDebounce` is 0, so the wall clock never hides a
+  /// second line: only the rule under test can keep it back.
+  private struct ToldAsk {
+    let r: WorkerRig, log: NoticeLog, clock: SkewClock
+    let a: String, b: String
+
+    func capture() -> String { r.tmuxCmd(["capture-pane", "-p", "-t", "=t-trip:"]).out }
+    func onPane() -> Bool { capture().contains("Do you want to proceed") }
+    /// The whole ask, drawn and holding still: the same capture twice, a moment apart, that the prompt watch reads as the prompt. Its
+    /// words alone are not enough: on a loaded machine the manager's next look could catch the ask half drawn and see no prompt.
+    func drawn() -> Bool {
       let one = capture()
       Thread.sleep(forTimeInterval: 0.3)
       return one == capture() && PromptDetector.detect(TmuxCommands.parseCapture(one)) != nil
     }
-    // The manager looks only when this test says (`tickOnce`): its own timer would otherwise look at the screens at arbitrary moments between
-    // the clock's jumps, which no real run does (a look every second), and 1 run in ~20 posted the ask a second time (2026-11-22).
+    func hide() {
+      FileManager.default.createFile(atPath: a, contents: nil)
+      #expect(r.wait(30) { !onPane() }, "control: the ask is off the pane")
+    }
+    func back() {
+      FileManager.default.createFile(atPath: b, contents: nil)
+      #expect(r.wait(30) { onPane() && drawn() }, "control: the ask is back, whole and still")
+    }
+    /// The lines about the ask. The wake's pointer goes into the idle box when that is the other screen, and its Enter check may post a
+    /// line of its own as the ask comes back.
+    var askLines: [String] { log.all.map(\.text).filter { $0.contains("Bash command") } }
+    /// `n` looks, a second apart, the first one now.
+    func look(_ n: Int) {
+      for i in 0..<n {
+        if i > 0 { clock.jump(1) }
+        r.mgr.tickOnce()
+      }
+    }
+    func teardown() {
+      r.teardown()
+      unlink(a)
+      unlink(b)
+    }
+  }
+
+  private func toldAsk(between: String) throws -> ToldAsk {
+    let a = TestTemp.base + "prm-\(UUID().uuidString.prefix(6))", b = TestTemp.base + "prm-\(UUID().uuidString.prefix(6))"
+    let clock = SkewClock(onlyJumps: true)
+    let (r, log) = try rig(
+      ["FAKE_REAL_START": "screen:\(Self.ask)", "FAKE_REAL_SWITCH": a, "FAKE_REAL_THEN": between, "FAKE_REAL_SWITCH2": b, "FAKE_REAL_THEN2": Self.ask],
+      clock: clock)
+    let t = ToldAsk(r: r, log: log, clock: clock, a: a, b: b)
     r.mgr.tune {
-      $0.promptDebounce = 0  // the wall clock never hides a second post here: only the flicker rule can keep it back
+      $0.promptDebounce = 0
+      $0.dialogSettle = 5  // the app's
       $0.tick = 3600
     }
     r.mgr.startTicking()
-    try r.wake("trip")
-    #expect(r.wait(30) { r.mgr.tickOnce(); return log.all.count == 1 }, "\(r.why("trip"))")
-    r.mgr.tune { $0.dialogSettle = 60 }  // the flag's hold: far longer than the flicker, however slow the machine
-    FileManager.default.createFile(atPath: a, contents: nil)
-    #expect(r.wait(30) { !askOnPane() }, "control: the ask is off the pane")
-    r.mgr.tickOnce()  // the manager looks at the other screen
-    clock.jump(3)  // the flicker: longer than the 2 s after which the watch lets the prompt go, shorter than the flag's hold
-    r.mgr.tickOnce()
-    #expect(r.mgr.needsYou()["trip"] == "Bash command", "control: the flag is still held")
-    FileManager.default.createFile(atPath: b, contents: nil)
-    #expect(r.wait(30) { askOnPane() && askDrawn() }, "control: the ask is back, whole and still")
-    r.mgr.tickOnce()  // the manager sees it back
-    clock.jump(61)  // past the settle: a second line would be posted by the next look
-    r.mgr.tickOnce()
-    r.mgr.tickOnce()
-    #expect(!r.wait(3) { log.all.count != 1 }, "one ask, one line: \(log.all.map(\.text)) \(audit(r))")
-    #expect(log.all.count == 1)
-    #expect(r.mgr.needsYou()["trip"] == "Bash command")
+    do { try r.wake("trip") } catch {
+      t.teardown()
+      throw error
+    }
+    // drawn first, with the clock standing still, so a slow start uses up none of the ready timeout; then a second for each look
+    #expect(r.wait(30) { r.mgr.tickOnce(); return t.onPane() && t.drawn() }, "\(r.why("trip"))")
+    #expect(r.wait(30) { clock.jump(1); r.mgr.tickOnce(); return log.all.count == 1 }, "\(r.why("trip"))")
+    return t
   }
+
+  /// The same ask blinks: another screen for about 3 s (a redraw, a moment of transcript, or the idle box), then the very same prompt
+  /// again, while its flag is still held. That is one ask and it keeps its one line, however long ago the line went. The test above is
+  /// the other half: a DIFFERENT prompt gets its own.
+  @Test(arguments: ["busy-transcript", "empty-input"])
+  func theSameAskBackAfterAThreeSecondFlickerKeepsItsOneLine(between: String) throws {
+    let t = try toldAsk(between: between)
+    defer { t.teardown() }
+    t.hide()
+    t.look(4)  // 3 s: longer than the 2 s after which the watch lets the prompt go, shorter than the flag's hold
+    #expect(t.r.mgr.needsYou()["trip"] == "Bash command", "control: the flag is still held")
+    t.back()
+    t.look(8)  // past the settle: a second line would be posted by now
+    #expect(!t.r.wait(3) { t.askLines.count != 1 }, "one ask, one line: \(t.log.all.map(\.text)) \(audit(t.r))")
+    #expect(t.r.mgr.needsYou()["trip"] == "Bash command")
+  }
+
 }

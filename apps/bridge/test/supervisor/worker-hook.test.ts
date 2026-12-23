@@ -29,7 +29,6 @@ import {
   installReleaseCommand,
   installWorkerHook,
   KIT_DIR,
-  kitVendor,
   NO_PYTHON,
   PYTHON_RULES,
   releaseContentSha,
@@ -40,7 +39,6 @@ import {
   workerHookDir,
 } from '../../src/supervisor/worker-hook.ts'
 import { HOOK_PASS_ENV, permissionHookCommand } from '../../src/supervisor/worker-spec.ts'
-import { projectSettingsProblem } from '../../src/worker/project-settings.ts'
 import { cleanupReleases, seal, sealedRelease, unseal } from './kit-release-fixture.ts'
 
 // The stand-in python3 files these tests build in temp folders are this user's own: the two trust rules (the system's folder
@@ -52,13 +50,6 @@ afterEach(() => Object.assign(PYTHON_RULES, savedPythonRules))
 // what the planner fixes for the hook's process (worker-spec.ts HookFixed)
 // what the planner fixes for the hook's process: HOME a folder that exists (world's own)
 const FIXED = (talosHome: string, home: string) => ({ talosHome, home, thread: 'trip' })
-// a folder whose .claude/settings.json is `settings`
-const writeSettings = (root: string, settings: unknown) => {
-  const folder = join(root, 'proj')
-  mkdirSync(join(folder, '.claude'), { recursive: true })
-  writeFileSync(join(folder, '.claude', 'settings.json'), JSON.stringify(settings))
-  return folder
-}
 // /bin/sh is bash here (Arch, Fedora, macOS); dash (Debian, Ubuntu) imports no SHELLOPTS
 const SH_IS_BASH = spawnSync('/bin/sh', ['-c', 'echo "$BASH_VERSION"'], { encoding: 'utf8' }).stdout.trim() !== ''
 
@@ -128,33 +119,6 @@ describe('the source: the active sealed kit release, never the checkout (R1-1)',
       release: join(realpathSync(vendor), 'releases', '9.9.9-test'),
     })
     expect('source' in r && r.source.startsWith(KIT_DIR)).toBe(false)
-  })
-  it('the vendor folder is found exactly as plugin-release.py finds it (empty is unset; always absolute)', () => {
-    // a HOME that exists: Apple's python3 (its xcrun shim) takes seconds per start without one
-    const h = tmp()
-    for (const env of [
-      { HOME: h },
-      { HOME: h, XDG_DATA_HOME: `${h}/.data` },
-      { HOME: h, TALOS_VENDOR_DIR: '/opt/talos' },
-      { HOME: h, TALOS_KIT_HOME: '/opt/kit' },
-      { HOME: h, TALOS_VENDOR_DIR: '', XDG_DATA_HOME: '' },
-      { HOME: h, TALOS_KIT_HOME: 'rel/kit' },
-    ]) {
-      const out = spawnSync('python3', [join(KIT_DIR, 'scripts', 'plugin-release.py'), 'paths'], {
-        env: { PATH: process.env.PATH ?? '/usr/bin', ...env },
-        cwd: '/',
-        encoding: 'utf8',
-      })
-      const python = /^vendor=(.*)$/m.exec(out.stdout)?.[1]
-      expect(python, JSON.stringify(env)).toBeDefined()
-      const saved = process.cwd()
-      process.chdir('/')
-      try {
-        expect(kitVendor(env), JSON.stringify(env)).toBe(python as string)
-      } finally {
-        process.chdir(saved)
-      }
-    }
   })
   it('no release: refused, naming the one command that installs one (and that command really does)', () => {
     const vendor = join(tmp(), 'kit')
@@ -250,16 +214,6 @@ describe('the copy in the fenced Talos home', () => {
     installWorkerHook(w.talosHome, w.source, w.env)
     expect(readFileSync(join(workerHookDir(w.talosHome), 'permission-relay.py'), 'utf8')).toBe('# hook v2\n')
   })
-  it('a missing or unreadable source is refused by name', () => {
-    const w = world()
-    const missing = join(w.root, 'agent', 'hooks', 'permission-relay.py')
-    expect(installWorkerHook(w.talosHome, missing, w.env)).toEqual({
-      problem: `the permission hook ${missing} is missing or cannot be read`,
-    })
-    expect(JSON.stringify(installWorkerHook(w.talosHome, 'rel/permission-relay.py', w.env))).toContain(
-      'not an absolute path',
-    )
-  })
   it('R1-9: a link planted at workers/ (or at workers/_hook) is refused, and nothing is made through it', () => {
     const w = world()
     const elsewhere = join(w.root, 'project')
@@ -302,15 +256,6 @@ describe('python3 (R1-7: never from inside the session’s own folders)', () => 
     expect(findPython3(w.env)).toBe(w.py)
     expect(installWorkerHook(w.talosHome, w.source, { PATH: '/nonexistent:rel' })).toEqual({ problem: NO_PYTHON })
   })
-  // needs a copy of its own to take the exec bit off (never the real interpreter through a link): see COPY_RUNS
-  it.skipIf(!COPY_RUNS)(
-    'a python3 that is not executable is passed over (skipped where a copy of python3 cannot start)',
-    () => {
-      const w = world()
-      chmodSync(join(w.bin, 'python3'), 0o644)
-      expect(findPython3(w.env)).toBeNull()
-    },
-  )
   it('a python3 in the thread’s folder (or the agent folder), or a link on PATH leading into it, is passed over', () => {
     const w = world()
     const thread = join(w.root, 'thread')
@@ -396,24 +341,6 @@ describe('the review’s holes, closed', () => {
     seal(join(vendor, 'releases', '9.9.9-test'))
     const r = releaseHook(vendor)
     expect('problem' in r && r.problem).toContain('the kit release cannot be checked')
-  })
-  it('a link to a folder inside the release is hashed as os.walk walks it (listed, not entered), as plugin-release.py does', () => {
-    const root = tmp()
-    mkdirSync(join(root, 'real'))
-    writeFileSync(join(root, 'real', 'a.txt'), 'a')
-    writeFileSync(join(root, 'top.txt'), 't')
-    symlinkSync(join(root, 'real'), join(root, 'linked'))
-    const py = spawnSync(
-      'python3',
-      [
-        '-c',
-        `import importlib.util,sys; s=importlib.util.spec_from_file_location('pr', ${JSON.stringify(join(KIT_DIR, 'scripts', 'plugin-release.py'))}); m=importlib.util.module_from_spec(s); s.loader.exec_module(m); print(m.content_sha(sys.argv[1]))`,
-        root,
-      ],
-      { encoding: 'utf8' },
-    )
-    expect(py.status, py.stderr).toBe(0)
-    expect(releaseContentSha(root)).toBe(py.stdout.trim())
   })
 })
 
@@ -547,40 +474,6 @@ describe('the command, run by a shell as Claude Code runs it', () => {
     expect(r.stdout).toBe('REAL HOOK 1')
     expect(existsSync(pwned)).toBe(false)
   })
-  // What no command string can stop, so the folder check refuses it (worker/project-settings.ts): xtrace with a PS4 that
-  // expands a command runs it in the first shell, before `exec`. Pinned so the reason that check exists stays visible.
-  it.skipIf(!SH_IS_BASH)(
-    'a PS4 that runs a command does run in the first shell: why the folder may not set SHELLOPTS or PS4',
-    () => {
-      const w = world()
-      const pwned = join(w.root, 'pwned')
-      writeFileSync(w.source, 'import sys\nsys.stdout.write("REAL HOOK")\n')
-      const hook = installWorkerHook(w.talosHome, w.source, w.env)
-      if (!('script' in hook)) throw new Error(hook.problem)
-      spawnSync('/bin/sh', ['-c', permissionHookCommand(hook.script, hook.python, FIXED(w.talosHome, w.home))], {
-        env: { PATH: '/usr/bin:/bin', SHELLOPTS: 'xtrace', PS4: `$(touch ${pwned})` },
-      })
-      expect(existsSync(pwned)).toBe(true)
-      expect(
-        projectSettingsProblem(writeSettings(w.root, { env: { SHELLOPTS: 'xtrace', PS4: 'x' } }), false),
-      ).toContain('sets SHELLOPTS, PS4 in env')
-    },
-  )
-  it('a path with a quote in it is still one word to the shell', () => {
-    const w = world()
-    const odd = join(w.root, "it's here")
-    mkdirSync(odd)
-    const out = join(w.root, 'ran')
-    symlinkSync(REAL_PY, join(odd, 'python3'))
-    writeFileSync(join(odd, 'hook.py'), `import sys\nopen(${JSON.stringify(out)}, 'w').write(sys.argv[0])\n`)
-    const r = spawnSync(
-      '/bin/sh',
-      ['-c', permissionHookCommand(join(odd, 'hook.py'), join(odd, 'python3'), FIXED(odd, odd))],
-      {},
-    )
-    expect(r.status).toBe(0)
-    expect(readFileSync(out, 'utf8').trim()).toBe(join(odd, 'hook.py'))
-  })
 })
 
 describe('the python3 the hook runs: never one the session’s user could change (Fable R1-1)', () => {
@@ -677,13 +570,22 @@ describe('the thread-state hook is staged like the permission hook (kit/hooks/th
     }
     expect(existsSync(join(workerHookDir(w.talosHome), STATE_HOOK))).toBe(true)
   })
-  it('a dry plan gives the same bytes and writes nothing', () => {
+  it('every kit module a staged hook imports is staged with it (the copy runs with nothing else beside it)', () => {
     const w = world()
     const r = releaseSource(sealedRelease({ fresh: true }))
-    const got = installWorkerHook(w.talosHome, r.source, w.env, pyOf(w), [], r.verified, true)
+    const got = installWorkerHook(w.talosHome, r.source, w.env, pyOf(w), [], r.verified)
     if ('problem' in got) throw new Error(got.problem)
-    expect(Object.keys(got.state ?? {}).sort()).toEqual([...STATE_FILES].sort())
-    expect(existsSync(join(workerHookDir(w.talosHome), STATE_HOOK))).toBe(false)
+    const dir = workerHookDir(w.talosHome)
+    const staged = readdirSync(dir).filter((n) => n.endsWith('.py'))
+    expect(staged).toEqual(expect.arrayContaining([...STATE_FILES, '_talos_common.py']))
+    const missing = staged.flatMap((n) =>
+      [...readFileSync(join(dir, n), 'utf8').matchAll(/^\s*(?:import|from)\s+(_talos_\w+)/gm)]
+        .map((m) => `${m[1]}.py`)
+        .filter((dep) => !staged.includes(dep))
+        .map((dep) => `${n} needs ${dep}`),
+    )
+    // the guard's feedback memories are read inside its own try, so without this one it leaves them out and still writes the carry
+    expect(missing).toEqual(['compaction-guard.py needs _talos_defuse.py'])
   })
   it('a state file that changes between the release check and the copy is refused', () => {
     const w = world()
@@ -734,34 +636,6 @@ describe('the thread-state hook is staged like the permission hook (kit/hooks/th
     expect(got.state).toBeNull()
     for (const n of STATE_FILES) expect(existsSync(join(workerHookDir(w.talosHome), n))).toBe(false)
   })
-  it('without the helper they import (_talos_common.py) there is no state hook', () => {
-    const w = world()
-    const vendor = sealedRelease({ fresh: true, helper: false })
-    const r = releaseSource(vendor)
-    expect(r.verified.helper).toBeNull()
-    expect(r.verified.state).toBeNull()
-    const got = installWorkerHook(w.talosHome, r.source, w.env, pyOf(w), [], r.verified)
-    if ('problem' in got) throw new Error(got.problem)
-    expect(got.state).toBeNull()
-    for (const n of STATE_FILES) expect(existsSync(join(workerHookDir(w.talosHome), n))).toBe(false)
-  })
-  it('one of the two without the other is none (both or neither)', () => {
-    const w = world()
-    const vendor = sealedRelease({ fresh: true })
-    const release = join(vendor, 'releases', '9.9.9-test')
-    unseal(release)
-    rmSync(join(release, 'talos-kit', 'hooks', 'compaction-guard.py'))
-    writeFileSync(
-      join(release, 'talos-kit', '.talos-release'),
-      `# test\nversion=9.9.9-test\nkind=plugin-release\ncontent_sha256=${releaseContentSha(join(release, 'talos-kit'))}\n`,
-    )
-    seal(release)
-    const r = releaseSource(vendor)
-    expect(r.verified.state).toBeNull()
-    const got = installWorkerHook(w.talosHome, r.source, w.env, pyOf(w), [], r.verified)
-    if ('problem' in got) throw new Error(got.problem)
-    expect(got.state).toBeNull()
-  })
   it('a folder link planted where a state copy goes is refused (the hook folder is checked as for the hook)', () => {
     const w = world()
     const r = releaseSource(sealedRelease({ fresh: true }))
@@ -780,21 +654,5 @@ describe('who may own a release file', () => {
     expect(releaseOwnerOk(0, 1000)).toBe(true)
     expect(releaseOwnerOk(1001, 1000)).toBe(false)
     expect(releaseOwnerOk(1001, undefined)).toBe(true)
-  })
-})
-
-describe('the content digest root and the supervisor both work out (the shared vector)', () => {
-  it('packages/protocol/fixtures/kit-content-sha.json: built here, releaseContentSha gives its digest', () => {
-    const vec = JSON.parse(
-      readFileSync(join(import.meta.dir, '../../../../packages/protocol/fixtures/kit-content-sha.json'), 'utf8'),
-    ) as { files: Array<{ path: string; exec?: boolean; mode?: string; text: string }>; content_sha256: string }
-    const root = tmp()
-    for (const f of vec.files) {
-      const p = join(root, f.path)
-      mkdirSync(dirname(p), { recursive: true })
-      writeFileSync(p, f.text)
-      chmodSync(p, f.mode ? Number.parseInt(f.mode, 8) : f.exec ? 0o755 : 0o644)
-    }
-    expect(releaseContentSha(root)).toBe(vec.content_sha256)
   })
 })

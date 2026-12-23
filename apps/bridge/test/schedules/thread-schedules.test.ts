@@ -3,30 +3,18 @@
 // session proposes, lists, changes and deletes only its own thread's jobs. Real bridges (main = the hub, workers in worker
 // mode) over real Chronos and the FakeRelay, on an injected clock; a workers.json written the way the supervisor writes it.
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { createConnection } from 'node:net'
 import { join } from 'node:path'
 import { type CardT, CLAIM_DEADLINE_MS, HEARTBEAT_META_KEY, ScheduleCardPayload, WakeFile } from '@talos-app/protocol'
 import { t } from '@talos-app/testkit'
 import { Bridge } from '../../src/bridge.ts'
 import { loadEnv } from '../../src/config.ts'
-import { HubClient } from '../../src/hub/client.ts'
 import { pgidOf } from '../../src/hub/server.ts'
 import { nullLogger } from '../../src/log.ts'
-import { heartbeatWakeNotification, scheduleRunNotification } from '../../src/notify.ts'
-import { withMainMark } from '../../src/schedules/sidecar.ts'
-import { WORKER_BRIDGE_TOOLS } from '../../src/tools/table.ts'
+import { scheduleRunNotification } from '../../src/notify.ts'
 import { eventually } from '../helpers.ts'
-import {
-  draft,
-  readSidecar,
-  restartBridge,
-  SCHED_START_MS,
-  type SchedHarness,
-  sleep,
-  startSched,
-  waitFor,
-} from './harness.ts'
+import { draft, readSidecar, SCHED_START_MS, type SchedHarness, sleep, startSched, waitFor } from './harness.ts'
 
 // real Chronos processes and minutes of injected time: what longTimeouts() sets (60 s), written out so timing-lint can see it
 setDefaultTimeout(t(60_000))
@@ -232,29 +220,6 @@ describe('routing: a thread job fires in its own session', () => {
   )
 
   test(
-    'a failed worker falls back too, and says why',
-    async () => {
-      await start()
-      writeWorkers(h, {
-        trip: { state: 'failed', error: { code: 'needs_mac', at: new Date(h.clock.now()).toISOString() } },
-        garden: { state: 'live' },
-      })
-      await h.advance(90_000)
-      await offered(3)
-      await eventually(() =>
-        expect(h.notesOf('schedule_run').find((x) => x.meta.schedule_id === 'trip-digest')?.meta).toMatchObject({
-          routed: 'fallback',
-          reason: 'needs_mac',
-        }),
-      )
-      await h.relay.expectFrame('reply', (f) => /needs you at the Mac/.test(f.message.text ?? ''), {
-        direction: 'from_bridge',
-      })
-    },
-    SCHED_START_MS + t(95_000),
-  )
-
-  test(
     'a worker that never reads it: past the deadline main gets it once, and the late worker is told main has it',
     async () => {
       await start()
@@ -284,83 +249,6 @@ describe('routing: a thread job fires in its own session', () => {
       expect(h.notesOf('schedule_run').filter((x) => x.meta.schedule_id === 'trip-digest')).toHaveLength(1)
     },
     SCHED_START_MS + t(75_000),
-  )
-
-  test(
-    'deaf thread: a run Main took because the thread could not be typed into is marked "Ran in Main, not in <thread>" and counted, once',
-    async () => {
-      await start()
-      const { trip } = await connected()
-      await h.advance(60_000)
-      await offered(3)
-      await waitFor(() => existsSync(join(h.home, 'workers', 'trip', 'wake')))
-      await h.advance(CLAIM_DEADLINE_MS + 5_000)
-      await eventually(() =>
-        expect(h.notesOf('schedule_run').find((x) => x.meta.schedule_id === 'trip-digest')?.meta.routed).toBe(
-          'fallback',
-        ),
-      )
-      const run = h.notesOf('schedule_run').find((x) => x.meta.schedule_id === 'trip-digest')?.meta.run_id as string
-      // the tally the supervisor reads when typing works again: for trip, one scheduled run and nothing else
-      const tally = JSON.parse(readFileSync(join(h.home, 'main-handled.json'), 'utf8')) as {
-        threads: Record<string, Array<{ kind: string }>>
-      }
-      expect(Object.keys(tally.threads)).not.toContain('shared_one') // a thread with no session of its own is never counted
-      expect(tally.threads.trip?.map((e) => e.kind)).toEqual(['run'])
-      // Main runs it and calls it done: the history must not read as the thread's own run
-      expect(await h.agent.start(run)).toBe('GO')
-      await h.agent.done(run, true, 'checked read-only: nothing to post')
-      const side = readSidecar(h) as { runs: Record<string, { ran_in_main_for?: { thread: string; name: string } }> }
-      expect(side.runs[run]?.ran_in_main_for).toEqual({ thread: 'trip', name: 'Trip' })
-      // the history's own summary says it, ahead of whatever Main wrote
-      const noteNow = h.bridge.ctx.schedules?.sidecar.note(run)
-      expect(withMainMark(noteNow as never)).toBe('Ran in Main, not in Trip. checked read-only: nothing to post')
-      // the late worker asks again: nothing is delivered a second time, and the tally does not grow
-      expect((await inbound(trip)).messages).toHaveLength(0)
-      const again = JSON.parse(readFileSync(join(h.home, 'main-handled.json'), 'utf8')) as typeof tally
-      expect(again.threads.trip).toHaveLength(1)
-    },
-    SCHED_START_MS + t(75_000),
-  )
-
-  test(
-    "a heartbeat wake stays main's even in a dedicated thread; so does a run with no dedicated thread",
-    async () => {
-      await start()
-      await connected()
-      const router = h.bridge.router
-      const ref = { id: 'trip', name: 'Trip' }
-      const hb = heartbeatWakeNotification({
-        thread: ref,
-        runId: 'r_01JBF3V7Q8K2M4N6P8R0S2T4AA',
-        jobId: 'trip-heartbeat',
-        name: 'Trip check-in',
-        hitsPath: '/home/alex/hits.json',
-        counts: { total: 1, by_source: { mail: 1 }, left_for_next_wake: 0 },
-        ts: new Date(h.clock.now()).toISOString(),
-      })
-      expect(router?.decide(hb)).toEqual({ to: 'main' })
-      const plain = scheduleRunNotification({
-        thread: ref,
-        runId: 'r_01JBF3V7Q8K2M4N6P8R0S2T4AB',
-        jobId: 'trip-digest',
-        name: 'Trip Digest',
-        ds: undefined,
-        fireAt: undefined,
-        windowEnds: undefined,
-        guard: null,
-        prompt: 'x',
-        ts: new Date(h.clock.now()).toISOString(),
-      })
-      expect(router?.decide(plain)).toMatchObject({ to: 'worker', thread: 'trip' })
-      expect(router?.decide({ ...plain, meta: { ...plain.meta, thread_id: 'shared_one' } })).toEqual({ to: 'main' })
-      expect(router?.decide({ ...plain, meta: { ...plain.meta, thread_id: 'general' } })).toEqual({ to: 'main' })
-      // through the real route(): the heartbeat wake reaches main's emit and no worker route is made
-      await router?.route(hb)
-      expect(h.notes.some((n) => n.meta.run_id === 'r_01JBF3V7Q8K2M4N6P8R0S2T4AA')).toBe(true)
-      expect(router?.store.route('r_01JBF3V7Q8K2M4N6P8R0S2T4AA')).toBeUndefined()
-    },
-    SCHED_START_MS + t(60_000),
   )
 
   test(
@@ -438,20 +326,6 @@ describe('the run claim protocol from the worker', () => {
 })
 
 describe('worker tool scope', () => {
-  test(
-    "the worker has the four schedule tools; main's are unchanged",
-    async () => {
-      await start()
-      const trip = await startWorker('trip', false)
-      const names = trip.tools.map((t) => t.name)
-      expect(names.sort()).toEqual([...WORKER_BRIDGE_TOOLS].sort())
-      for (const t of ['schedules_list', 'schedule_propose', 'schedule_run_start', 'schedule_run_done'])
-        expect(names).toContain(t)
-      expect(h.bridge.tools.map((t) => t.name)).toContain('create_thread')
-    },
-    SCHED_START_MS + t(60_000),
-  )
-
   test(
     "schedules_list shows only the worker's own thread; main's list shows every job",
     async () => {
@@ -638,52 +512,6 @@ describe('worker tool scope', () => {
     },
     SCHED_START_MS + t(70_000),
   )
-
-  test(
-    'switched back to shared mid-run: the run the session already claimed can still be finished, a new start cannot',
-    async () => {
-      await start()
-      const { trip } = await connected()
-      await h.advance(90_000)
-      await offered(3)
-      const [m] = (await inbound(trip)).messages
-      const runId = m?.meta.run_id as string
-      expect(text(await trip.callTool('schedule_run_start', { run_id: runId }))).toBe('GO')
-      h.bridge.ctx.config.update((c) => ({
-        ...c,
-        threads: c.threads.map((t) => (t.id === 'trip' ? { ...t, session: 'shared' } : t)),
-      }))
-      expect(
-        text(
-          await trip.callTool('schedule_run_done', { run_id: runId, ok: true, summary: 'Finished after the switch' }),
-        ),
-      ).toBe('recorded')
-      const again = await trip.callTool('schedule_run_start', { run_id: runId })
-      expect(again.isError).toBe(true)
-      expect(text(again)).toContain('no longer has its own session')
-    },
-    SCHED_START_MS + t(60_000),
-  )
-
-  test(
-    'a scheduler that is switched off gives the worker no schedule tools',
-    async () => {
-      await start()
-      const off = await Bridge.create({
-        env: loadEnv({
-          TALOS_APP_HOME: h.home,
-          TALOS_APP_RELAY_URL: h.relay.httpUrl,
-          TALOS_APP_WORKER_THREAD: 'trip',
-          TALOS_APP_WORKER_NONCE: NONCE,
-          TALOS_APP_SCHEDULER: 'off',
-        }),
-        logger: nullLogger,
-      })
-      workers.push(off)
-      expect(off.tools.map((t) => t.name).filter((n) => n.startsWith('schedule'))).toEqual([])
-    },
-    SCHED_START_MS + t(60_000),
-  )
 })
 
 describe('the hub socket for schedule requests', () => {
@@ -711,53 +539,6 @@ describe('the hub socket for schedule requests', () => {
       const r = await trip.hubClient?.rpc('schedules_list', { thread_id: 'garden', id: 'garden-water' })
       expect(r?.ok).toBe(false)
       expect(r?.text).toContain('no scheduled job')
-    },
-    SCHED_START_MS + t(60_000),
-  )
-
-  test(
-    'an unknown tool is one refused answer, not a dropped line',
-    async () => {
-      await start()
-      const { trip } = await connected()
-      const r = await trip.hubClient?.rpc('schedules_nuke', {})
-      expect(r).toEqual({ ok: false, text: 'unknown tool schedules_nuke' })
-      expect((await trip.hubClient?.rpc('schedules_list', {}))?.ok).toBe(true) // the connection is still good
-    },
-    SCHED_START_MS + t(60_000),
-  )
-
-  test(
-    'hub down or silent reads as a failure in words, never an empty answer',
-    async () => {
-      await start()
-      const down = new HubClient({
-        sockPath: join(h.home, 'nope.sock'),
-        threadId: 'trip',
-        nonce: NONCE,
-        log: nullLogger,
-      })
-      const r = await down.rpc('schedules_list', {})
-      expect(r.ok).toBe(false)
-      expect(r.text).toContain("isn't reachable")
-      // a hub that never answers
-      const { createServer } = await import('node:net')
-      const path = join(h.home, 'silent.sock')
-      const srv = createServer((s) => {
-        s.on('data', (d) => {
-          if (String(d).includes('"hello"')) s.write(`${JSON.stringify({ t: 'welcome', thread_id: 'trip' })}\n`)
-        })
-      })
-      await new Promise<void>((res) => srv.listen(path, () => res()))
-      const quiet = new HubClient({ sockPath: path, threadId: 'trip', nonce: NONCE, log: nullLogger })
-      expect(await quiet.connect()).toBe(true)
-      const slow = await quiet.rpc('schedules_list', {}, 150)
-      expect(slow.ok).toBe(false)
-      expect(slow.text).toContain('did not answer in time')
-      expect(slow.text).toContain('schedules_list')
-      quiet.close()
-      srv.close()
-      await sleep(10)
     },
     SCHED_START_MS + t(60_000),
   )

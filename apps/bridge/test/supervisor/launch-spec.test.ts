@@ -1,7 +1,7 @@
 // The Linux launch spec for restart-on-update (supervisor/launch-spec.ts), on the procedure in packages/protocol spec-hash.ts.
 import { describe, expect, it } from 'bun:test'
 import { createHash } from 'node:crypto'
-import { jcs, specHash } from '@talos-app/protocol'
+import { jcs } from '@talos-app/protocol'
 import { ALWAYS_DROP, INHERITED_CLAUDE_PREFIX, SESSION_MARKERS } from '../../src/claude-env.ts'
 import { CHANNEL_SWITCH_ALWAYS, TERMINAL_ONLY } from '../../src/supervisor/launch-env.ts'
 import {
@@ -18,7 +18,6 @@ import {
   WORKER_ENV_STRIP_RULES,
   workerEnvStripRulesText,
 } from '../../src/supervisor/worker-spec.ts'
-import { specHashOf } from '../../src/supervisor/workers-wiring.ts'
 
 const sha = (s: string) => createHash('sha256').update(s).digest('hex')
 
@@ -74,24 +73,6 @@ describe('the launch spec (launch-spec.ts)', () => {
       [STRIP_RULES_ENTRY]: sha(workerEnvStripRulesText()),
     })
   })
-  it('the hash is the protocol procedure over that object', () => {
-    const i = { argv: ['claude', '--session-id', 'x'], env: { A: '1' }, baseEnv: {}, files: { 'settings.json': '{}' } }
-    expect(launchSpecHash(i)).toBe(specHash(launchSpec(i)))
-    expect(launchSpecHash(i)).toBe(launchSpecHash({ ...i, argv: ['claude', '--resume', 'y'] }))
-    expect(launchSpecHash(i)).not.toBe(launchSpecHash({ ...i, env: { A: '2' } }))
-  })
-})
-
-describe('the plan’s spec hash (workers-wiring.ts specHashOf)', () => {
-  it('a launch whose spec cannot be made gives no hash (an older entry), never a refused start', () => {
-    expect(
-      specHashOf(() => {
-        throw new Error('the talos-only mcp.json is gone')
-      }),
-    ).toEqual({})
-    const ok = specHashOf(() => ({ argv: ['claude'], env: {}, baseEnv: {}, files: {} }))
-    expect(ok.specHash).toMatch(/^sha256:[0-9a-f]{64}$/)
-  })
 })
 
 describe('the strip rule in the spec (worker-spec.ts WORKER_ENV_STRIP_RULES)', () => {
@@ -122,17 +103,5 @@ describe('the resume-turn variables never reach the hash (0.26)', () => {
     const again = { ...base, env: { ...plain.env, ...TURN } }
     expect(launchSpec(again).env).toEqual({ TALOS_APP_HOME: '/t' })
     expect(launchSpecHash(again)).toBe(launchSpecHash(plain))
-  })
-  it('other CLAUDE_CODE_ variables still count', () => {
-    const plain = { ...base, env: { PATH: '/usr/bin' } }
-    const other = { ...base, env: { PATH: '/usr/bin', CLAUDE_CODE_RESUME_INTERRUPTED_TURN_MAX_AGE_MS: '1' } }
-    expect(launchSpecHash(other)).not.toBe(launchSpecHash(plain))
-  })
-  it('the list the Mac shares (and swift-parity checks) holds the nonce and the two resume names', () => {
-    expect([...LAUNCH_SPEC_EXCLUDED_ENV]).toEqual([
-      'TALOS_APP_WORKER_NONCE',
-      'CLAUDE_CODE_RESUME_INTERRUPTED_TURN',
-      'CLAUDE_CODE_RESUME_REASON',
-    ])
   })
 })

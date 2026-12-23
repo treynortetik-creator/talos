@@ -4,8 +4,6 @@ import { describe, expect, test } from 'vitest'
 import {
   AGENT_CONFIG_REFUSED,
   AGENT_SETTING_PATHS,
-  checkConfigPatch,
-  HIGH_RISK_SETTING_PATHS,
   PHONE_PATCH_ENTRIES,
   THREAD_SESSION_OPT_ROWS,
   ThreadSessionOpts,
@@ -21,9 +19,6 @@ describe('ops_read in the settings table', () => {
     expect(AGENT_CONFIG_REFUSED as readonly string[]).toContain('threads.session_opts.ops_read')
     expect(PHONE_PATCH_ENTRIES.some((p) => p.includes('ops_read'))).toBe(false)
   })
-  test('the registry views list it, so a risk table built from them sees it', () => {
-    expect(HIGH_RISK_SETTING_PATHS).toContain('threads.session_opts.ops_read')
-  })
   test('the schema reads and checks it as an optional boolean; junk reads as absent', () => {
     expect(ThreadSessionOpts.parse({ ops_read: true }).ops_read).toBe(true)
     expect(ThreadSessionOpts.parse({}).ops_read).toBeUndefined()
@@ -38,15 +33,5 @@ describe('ops_read in the settings table', () => {
     expect(threadOptsIssue({ threads: [t(true)] }, { threads: [t(true)] })).toBeNull()
     expect(threadOptsIssue({ threads: [t(true)] }, { threads: [t(false)] })).toBeNull()
     expect(threadOptsIssue({ threads: [t()] }, { threads: [t()] })).toBeNull()
-  })
-  test('junk where the threads should be is not this check’s to refuse (the schema does)', () => {
-    for (const threads of [5, 'x', null, {}, [null, 7, 'a']])
-      expect(threadOptsIssue({ threads: [] }, { threads })).toBeNull()
-    expect(threadOptsIssue({ threads: 5 }, { threads: [{ id: 'a', session_opts: { ops_read: true } }] })).toMatch(
-      /ops_read/,
-    )
-  })
-  test('the top-level allowlist walk is unchanged: threads is still one leaf', () => {
-    expect(checkConfigPatch({ threads: [] }).ok).toBe(true)
   })
 })

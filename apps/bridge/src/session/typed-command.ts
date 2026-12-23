@@ -11,11 +11,11 @@ import {
   WAKE_COMMAND_MAX,
 } from '@talos-app/protocol'
 import { type BridgeContext, postSystemNotice, threadRef } from '../context.ts'
-import { isFooterRow } from '../supervisor/box-frame.ts'
+import { footerBlockStart, isFooterRow, isUsageRow, strangeRowUnder } from '../supervisor/box-frame.ts'
 import { keyRefusal } from '../supervisor/key-guard.ts'
 import { draftPresent, inputBox, stripEscapes } from '../supervisor/screen.ts'
 import { sessionOfTarget } from '../term/wiring.ts'
-import { configSdkIds, readControl, readWake, writeControl } from '../worker/files.ts'
+import { configSdkIds, readControl, readWake, writeCommand } from '../worker/files.ts'
 import { askMainCommand } from './sdk-main-command.ts'
 
 /** The pane of a tmux session, as far as typing a command needs it (a real tmux in production, a fake in tests). */
@@ -62,20 +62,23 @@ const ANSI = /\u001b\[[0-9;?]*[ -/]*[@-~]|\u001b\][^\u0007\u001b]*(?:\u0007|\u00
 const CTRL = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g
 const BOX_ONLY = /^[\s─-╿]*$/
 // The running-turn row Claude Code draws above its box: `✻ Pondering… (12s · esc to interrupt)`, or just the parenthesised part
-// (`(12s · esc to interrupt · ctrl+t to hide todos)`). Any glyph and verb, any timer/token parts around the hint; the row is a
-// glyph, a short verb, then ONE closing parenthesis group made of short ` · ` parts of which one is the hint. A sentence that
-// only mentions the hint, or has words after the group, is output and is kept.
+// (`(12s · esc to interrupt · ctrl+t to hide todos)`). One of Claude Code's spinner glyphs, any verb, any timer/token
+// parts around the hint; the row is a glyph, a short verb (or a task's own words), then ONE closing parenthesis group made of
+// short parts split on `·` of which one is the hint. `·`, `*`, `●` (the spinner with reduced motion on) and `⏺` also mark list items
+// and messages, so they need words before the group. Any other lead (`-`, `>`, a border), a sentence that only mentions the hint,
+// or words after the group: output, kept.
 const TURN_GROUP = /^\(([^()]{1,120})\)$/
-const TURN_LEAD = /^\s*(?:[^\p{L}\p{N}\s(]\S*\s+[^()]{0,60}?\s*)?(\([^()]*\))\s*$/u
+const TURN_LEAD = /^\s*(?:[✢✳✶✻✽]\s+[^()]{0,60}?\s*|[·*●⏺]\s+(?=[^()]*[\p{L}\p{N}])[^()]{1,60}?\s*)?(\([^()]*\))\s*$/u
 function isTurnRow(row: string): boolean {
   const group = TURN_LEAD.exec(row)?.[1]
   const inner = group ? TURN_GROUP.exec(group)?.[1] : undefined
   if (!inner) return false
-  const parts = inner.split(' · ').map((p) => p.trim())
+  const parts = inner.split('·').map((p) => p.trim())
   return parts.includes('esc to interrupt') && parts.every((p) => p.length <= 40)
 }
 // A one-part row is a footer only when it is a mode or the shortcuts hint: `Not logged in` alone can be a result line.
 function isStatusRow(row: string): boolean {
+  if (isUsageRow(row)) return true
   if (!isFooterRow(row)) return false
   const t = row.trim()
   return /\s{2,}| · /.test(t) || /^(?:· )?(?:⏸|⏵⏵|\? for shortcuts)/.test(t)
@@ -98,7 +101,9 @@ export function printedRows(rows: readonly string[], line: string): string[] {
   if (from < 0) return []
   // the live input box (its draft and footer below it) is the composer, never the command's output
   const box = inputBox(clean)
-  const end = box && box[0] - 1 > from ? box[0] - 1 : clean.length
+  let end = box && box[0] - 1 > from ? box[0] - 1 : (footerBlockStart(clean, from + 1) ?? clean.length)
+  // the typed line is still in the box (its Enter not handled yet): the status rows under the box are not what it printed
+  if (box && from === box[0] && strangeRowUnder(clean, box[1]) === null) end = box[1]
   return clean
     .slice(from + 1, end)
     .filter((r) => r.trim() !== '' && !BOX_ONLY.test(r) && !isStatusRow(r) && !isTurnRow(r) && !PROMPT.test(r))
@@ -287,25 +292,22 @@ export async function typeCommand(
 function sendToSdkThread(ctx: BridgeContext, f: { thread_id: string; command: string; args?: string }): TypedOutcome {
   const line = typedCommandLine(f.command, f.args)
   if (line.length > WAKE_COMMAND_MAX) return { result: { ok: false, code: 'args_invalid', text: TYPED_WORDS.tooLong } }
-  // one control slot per thread, and a write replaces it: an acknowledged command still unread is never overwritten
+  // the runner reads a command before a control: one typed after a tap that is still unread would run first, so it waits for the tap
   const waiting = readControl(ctx.paths.home, f.thread_id) ?? readWake(ctx.paths.home, f.thread_id)
   if (waiting && waiting.action !== 'pointer')
     return { result: { ok: false, code: 'worker_unavailable', text: TYPED_WORDS.commandPending } }
   try {
-    writeControl(
-      ctx.paths.home,
-      {
-        v: 1,
-        thread_id: f.thread_id,
-        message_ids: [],
-        at: new Date(ctx.clock.now()).toISOString(),
-        reason: 'control',
-        action: 'command',
-        text: line,
-        by: 'owner',
-      },
-      (msg, fields) => ctx.log.warn(msg, fields),
-    )
+    const left = writeCommand(ctx.paths.home, {
+      v: 1,
+      thread_id: f.thread_id,
+      message_ids: [],
+      at: new Date(ctx.clock.now()).toISOString(),
+      reason: 'control',
+      action: 'command',
+      text: line,
+      by: 'owner',
+    })
+    if (!left) return { result: { ok: false, code: 'worker_unavailable', text: TYPED_WORDS.commandPending } }
   } catch (e) {
     ctx.log.warn('slash command not written', { error: (e as Error).message })
     return { result: { ok: false, code: 'internal', text: TYPED_WORDS.typeFailed } }

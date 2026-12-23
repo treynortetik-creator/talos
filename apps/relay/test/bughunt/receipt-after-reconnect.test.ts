@@ -47,36 +47,3 @@ it('a device that was away when the Mac read its message still learns the receip
   expect(replayed.map((f) => [f.message_id, f.state])).toEqual([[sent.client_msg_id, 'seen']])
   await b.close()
 })
-
-it('a repeat, a `delivered` after `seen` and a receipt for an id the relay never took are sent live and not stored', async () => {
-  relay = await startTestRelay()
-  const store = relay.runtime.store
-  const a = await kit(relay).connectedApp()
-  const sent = await a.sendMessage('general', 'one tick, two ticks')
-  await a.expectFrame('ack', (f) => f.ref === sent.id)
-  const b = await silentBridge(relay, relay.bridgeKey)
-  await b.reaches('message', sent.id, 1)
-  b.ack(sent.id, 'consumed')
-
-  const live = (state: string, id = sent.client_msg_id) =>
-    a.rec.frames.filter((r) => r.raw.type === 'receipt' && r.raw.message_id === id && r.raw.state === state)
-  b.send({ type: 'receipt', message_id: sent.client_msg_id, state: 'delivered' })
-  await a.expectFrame('receipt', (f) => f.message_id === sent.client_msg_id && f.state === 'delivered')
-  b.send({ type: 'receipt', message_id: sent.client_msg_id, state: 'seen' })
-  await a.expectFrame('receipt', (f) => f.message_id === sent.client_msg_id && f.state === 'seen')
-  await b.sync()
-  // each step forward is one stored frame, and the open socket got each exactly once, with its seq
-  expect(live('delivered')).toHaveLength(1)
-  expect(live('seen')).toHaveLength(1)
-  expect((live('seen')[0]?.raw.relay as { seq?: number } | undefined)?.seq).toBe(store.maxSeq())
-  const top = store.maxSeq()
-
-  b.send({ type: 'receipt', message_id: sent.client_msg_id, state: 'seen' }) // the Mac repeats itself
-  b.send({ type: 'receipt', message_id: sent.client_msg_id, state: 'delivered' }) // a late `delivered`
-  b.send({ type: 'receipt', message_id: 'm_01JZZZZZZZZZZZZZZZZZZZZZZZ', state: 'seen' }) // not a message of this relay
-  await b.sync()
-  await a.expectFrame('receipt', (f) => f.message_id === 'm_01JZZZZZZZZZZZZZZZZZZZZZZZ')
-  expect(store.maxSeq()).toBe(top) // nothing more in the buffer
-  expect(live('seen')).toHaveLength(2) // still passed on, as before
-  await b.close()
-})

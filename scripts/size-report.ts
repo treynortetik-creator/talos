@@ -95,16 +95,6 @@ export interface FileSize {
   group: Group
 }
 
-/** Every counted source file or Markdown file with its line count. */
-export function measureFiles(root: string = ROOT): FileSize[] {
-  const out: FileSize[] = []
-  for (const path of listFiles(root)) {
-    if (!SOURCE_EXT.test(path) && !/\.md$/.test(path)) continue
-    out.push({ path, lines: countLines(readFileSync(join(root, path), 'utf8')), group: groupOf(path) })
-  }
-  return out
-}
-
 export interface FnSize {
   /** `path::name`, with `Class.method` for a method and `outer>inner` for a function nested in another named one. */
   id: string
@@ -199,14 +189,22 @@ export function measureFunctions(path: string, text: string): FnSize[] {
   return found
 }
 
-/** Function sizes for every production TypeScript file. Tests and the testkit's contract suites are not capped. */
-export function measureAllFunctions(root: string = ROOT, files: FileSize[] = measureFiles(root)): FnSize[] {
-  const out: FnSize[] = []
-  for (const f of files) {
-    if (f.group === 'tests' || f.group === 'testkit' || f.group === 'docs' || !TS_EXT.test(f.path)) continue
-    out.push(...measureFunctions(f.path, readFileSync(join(root, f.path), 'utf8')))
-  }
-  return out
+/** What a report has to know about functions. A `Budget` is one. */
+export interface FunctionScope {
+  /** Every function longer than this is in the report. */
+  functionLines: number
+  /** The functions of these ids' files are in the report whatever their size. */
+  functionsOverLimit: Record<string, number>
+}
+
+/**
+ * Could a function of more than `limit` lines be in this text? A function is no longer than its file, so a shorter file need not be
+ * parsed. The parser also ends a line at a lone \r, U+2028 and U+2029, so those count here, though `countLines` leaves them out.
+ */
+function canHoldOver(text: string, limit: number): boolean {
+  let lines = 1
+  for (const _ of text.matchAll(/\r\n|[\n\r\u2028\u2029]/g)) if (++lines > limit) return true
+  return lines > limit
 }
 
 export interface Report {
@@ -215,18 +213,33 @@ export interface Report {
   /** Production files by group, source code only (Markdown excluded). */
   fileCounts: Record<string, number>
   filesOver: (limit: number) => FileSize[]
+  /** Named functions of production TypeScript (not tests or the testkit). With a scope, those of the files it had to parse. */
   functions: FnSize[]
 }
 
-export function buildReport(root: string = ROOT): Report {
-  const files = measureFiles(root)
+/**
+ * Measures the tree, reading each file once. Parsing is nearly all of the cost, so a caller that asks only about long or listed
+ * functions passes a `scope`, and the files that cannot hold one are counted but not parsed. Without it every file is parsed.
+ */
+export function buildReport(root: string = ROOT, scope?: FunctionScope): Report {
+  const files: FileSize[] = []
+  const functions: FnSize[] = []
+  const listed = new Set(Object.keys(scope?.functionsOverLimit ?? {}).map((id) => id.split('::')[0]))
+  for (const path of listFiles(root)) {
+    if (!SOURCE_EXT.test(path) && !/\.md$/.test(path)) continue
+    const text = readFileSync(join(root, path), 'utf8')
+    const group = groupOf(path)
+    files.push({ path, lines: countLines(text), group })
+    if (group === 'tests' || group === 'testkit' || group === 'docs' || !TS_EXT.test(path)) continue
+    if (!scope || listed.has(path) || canHoldOver(text, scope.functionLines))
+      functions.push(...measureFunctions(path, text))
+  }
   const totals: Record<string, number> = {}
   const fileCounts: Record<string, number> = {}
   for (const f of files) {
     totals[f.group] = (totals[f.group] ?? 0) + f.lines
     fileCounts[f.group] = (fileCounts[f.group] ?? 0) + 1
   }
-  const functions = measureAllFunctions(root, files)
   return {
     files,
     totals,
@@ -470,14 +483,15 @@ export function formatListStatus(r: Report, b: Budget): string {
 
 // realpath: run through a symlinked folder (macOS /tmp, /var), argv[1] and import.meta.url differ and the report would print nothing.
 if (process.argv[1] !== undefined && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
-  const r = buildReport()
   if (process.argv.includes('--json')) {
+    const r = buildReport(ROOT, { functionLines: 300, functionsOverLimit: {} })
     process.stdout.write(
       `${JSON.stringify({ totals: r.totals, fileCounts: r.fileCounts, filesOver1000: r.filesOver(1000), functionsOver300: r.functions.filter((f) => f.lines > 300) }, null, 2)}\n`,
     )
   } else if (process.argv.includes('--warn')) {
     try {
       const b = loadBudget()
+      const r = buildReport(ROOT, { functionLines: Number.POSITIVE_INFINITY, functionsOverLimit: {} }) // files only
       const lines = formatFileWarnings(r, b.fileLines, b.filesOverLimit)
       if (lines.length) process.stdout.write(`${lines.join('\n')}\n`)
     } catch (e) {
@@ -485,17 +499,29 @@ if (process.argv[1] !== undefined && realpathSync(process.argv[1]) === realpathS
       process.exitCode = 1
     }
   } else if (process.argv.includes('--refresh-budget')) {
-    const next = refreshBudget(r, loadBudget())
+    const b = loadBudget()
+    const next = refreshBudget(buildReport(ROOT, b), b)
     writeFileSync(join(ROOT, 'scripts', 'size-budget.json'), `${JSON.stringify(next, null, 2)}\n`)
     process.stdout.write(
       'scripts/size-budget.json refreshed: gone and under-limit entries dropped, shrunk entries lowered.\n',
     )
   } else {
-    process.stdout.write(formatReport(r))
+    let b: Budget | undefined
+    let unreadable = ''
     try {
-      process.stdout.write(formatListStatus(r, loadBudget()))
+      b = loadBudget()
     } catch (e) {
-      process.stderr.write(`${(e as Error).message}\n`)
+      unreadable = (e as Error).message
+    }
+    // formatReport counts the functions over 100 lines
+    const r = buildReport(ROOT, {
+      functionLines: Math.min(100, b?.functionLines ?? 100),
+      functionsOverLimit: b?.functionsOverLimit ?? {},
+    })
+    process.stdout.write(formatReport(r))
+    if (b) process.stdout.write(formatListStatus(r, b))
+    else {
+      process.stderr.write(`${unreadable}\n`)
       process.exitCode = 1
     }
   }

@@ -19,6 +19,8 @@ import type { BridgeContext } from './context.ts'
 import { writeJsonAtomic } from './fsutil.ts'
 import { RESET_REFUSAL, signedBeforeReset } from './history-recover.ts'
 import { say } from './owner-words.ts'
+import { pressedAt } from './phone-clock.ts'
+import { refusalOf } from './restart-refusal.ts'
 import { restartedSince } from './restart-since.ts'
 import { isStopping, refuseWhenStopping } from './stopping.ts'
 import { replaceControl, stoppedAfter } from './supervisor/control-file.ts'
@@ -198,17 +200,22 @@ export async function onAgentRecover(
         finish()
         return
       }
-      // A queued Start can predate receipt on the bridge: the relay's stamp may move it EARLIER, so a Start that was delayed past
-      // a local Stop is refused. The relay's received_at is unsigned and its clock may be off, so it counts only when it is
-      // plausible: the relay cannot have received the tap before the owner signed it (less RELAY_SKEW_MS for clock drift
-      // between phone and relay). A stamp earlier than that is a wrong relay clock and is ignored; the Start then ages from
-      // the bridge's receipt. Either way it can only make a Start older, never newer. A Stop is stamped with the bridge's own
-      // receipt, and the Stop marker is written at claim time (applyControl), so no relay clock can backdate those.
+      // A Start counts from when the owner pressed it, so one that was delayed past a later Stop on the Mac is refused (#720).
+      // pressedAt takes that from the signed time, never from an arrival. The relay's stamp may move it EARLIER still, but it is
+      // unsigned and its clock may be off, so it counts only when it is plausible: the relay cannot have received the tap before
+      // the owner signed it (less RELAY_SKEW_MS for clock drift between phone and relay). A Stop is stamped with the bridge's
+      // own receipt, and the Stop marker is written at claim time (applyControl), so no other clock can backdate those.
       const relayAt = Date.parse((raw.relay as { received_at?: string } | undefined)?.received_at ?? '')
       const relayPlausible = Number.isFinite(relayAt) && relayAt >= stamp - RELAY_SKEW_MS
-      const requestedAt = parsed.data === 'start' && relayPlausible ? Math.min(receivedAt, relayAt) : receivedAt
+      const requestedAt =
+        parsed.data === 'start'
+          ? Math.min(pressedAt(ctx, f.device_id, stamp, receivedAt), relayPlausible ? relayAt : receivedAt)
+          : receivedAt
       if (parsed.data === 'start' && stoppedAfter(ctx.paths.home, requestedAt)) {
-        record(ctx, f.control_id, { ok: false, text: 'Main stayed stopped because a newer Stop is standing.' })
+        record(ctx, f.control_id, {
+          ok: false,
+          text: 'Main stayed stopped because a newer Stop is standing. If you still want Main running, wait a minute and press Start again. If that keeps failing, set the date and time to automatic on this device and on the computer Main runs on.',
+        })
         finish()
         return
       }
@@ -261,5 +268,41 @@ export async function onAgentRecover(
     return
   }
   record(ctx, f.control_id, { ok: true, text })
+  if (parsed.data === 'restart') followRefusal(ctx, f.control_id)
   finish()
+}
+
+/** How long after "sent" the Mac's refusal is still looked for, and how often (the app reads the request about once a second). */
+export const REFUSAL_FOLLOW_MS = 15_000
+const REFUSAL_LOOK_MS = 500
+
+/**
+ * The first answer of a restart is only "sent to your Mac, which decides". When the Mac then refuses (the owner stopped the agent there,
+ * or the last restart was under two minutes ago) it writes that into its status file and nothing else reaches the phone, which would
+ * read the agent's next drop as this restart. So the refusal is looked for here and sent as a second result for the same request:
+ * the phone then says why and no longer waits for a restart. A taken request that is not refused restarts the agent, which ends this
+ * bridge, so nothing more is sent then.
+ */
+function followRefusal(ctx: BridgeContext, controlId: string): void {
+  const until = ctx.clock.now() + REFUSAL_FOLLOW_MS
+  const look = () => {
+    if (ctx.closing) return
+    const no = refusalOf(ctx.paths.home, controlId)
+    if (no) {
+      const first = stored(ctx, controlId)
+      if (first && first !== 'pending') {
+        const frame: Of<'agent.recover.result'> = {
+          ...fresh(ctx, first),
+          ok: false,
+          code: 'control_stale',
+          text: HELPER_RESTART_TEXT[no],
+        }
+        ctx.store.kvSet(key(controlId), JSON.stringify(frame))
+        send(ctx, frame)
+      }
+      return
+    }
+    if (ctx.clock.now() < until) ctx.clock.setTimeout(look, REFUSAL_LOOK_MS)
+  }
+  ctx.clock.setTimeout(look, REFUSAL_LOOK_MS)
 }

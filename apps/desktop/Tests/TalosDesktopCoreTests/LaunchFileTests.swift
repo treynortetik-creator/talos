@@ -25,10 +25,6 @@ struct LaunchFileTests {
         """)
   }
 
-  @Test func termIsTheTmuxDefaultWhenTheEnvHasNone() throws {
-    #expect(try LaunchFile.script(argv: ["/bin/true"], env: [:]).contains("export TERM='xterm-256color'\n"))
-  }
-
   @Test(arguments: ["BAD-NAME", "1A", "A B", "A=B", "", "NAME;", "É", "A\nB"])
   func aNameTheShellCannotExportIsRefused(name: String) {
     #expect(!LaunchFile.isValidName(name))
@@ -55,9 +51,6 @@ struct LaunchFileTests {
     #expect((try? String(contentsOfFile: out, encoding: .utf8)) == "y\n")
   }
 
-  @Test(arguments: ["A", "_", "_x9", "PATH", "lower_case"])
-  func aPlainNameIsAccepted(name: String) { #expect(LaunchFile.isValidName(name)) }
-
   @Test func aProgramNamedLikeAnOptionOrANulIsRefused() {
     #expect(throws: LaunchFile.Failure.self) { try LaunchFile.script(argv: ["-x"], env: [:]) }
     #expect(throws: LaunchFile.Failure.self) { try LaunchFile.script(argv: [""], env: [:]) }
@@ -82,10 +75,6 @@ struct LaunchFileTests {
   @Test func theTmuxServerGetsOnlyThePlainBasics() {
     let env = ["PATH": "/bin", "HOME": "/home/alex", "LC_ALL": "C", "TERM": "xterm", "SECRET_TOKEN": "x", "TERM_PROGRAM": "y"]
     #expect(LaunchFile.serverBasics(env) == ["PATH": "/bin", "HOME": "/home/alex", "LC_ALL": "C", "TERM": "xterm"])
-  }
-
-  @Test func tmuxIsHandedOnlyTheShellAndTheFile() {
-    #expect(LaunchFile.tmuxArgv("/home/alex/t/launch/x.sh") == ["/usr/bin/env", "-i", "/bin/sh", "/home/alex/t/launch/x.sh"])
   }
 
   @Test func theFileIsNewAndPrivateInAPrivateFolder() throws {

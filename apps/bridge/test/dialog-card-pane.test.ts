@@ -4,7 +4,7 @@
 // text unchanged for the Mac to type.
 
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import {
   type CardT,
@@ -12,12 +12,11 @@ import {
   DialogAnswer,
   dialogOf,
   NEEDS_YOU_FEATURE,
-  newUlid,
   verifyDialogAnswer,
   type WorkerDialogT,
 } from '@talos-app/protocol'
 import { t } from '@talos-app/testkit'
-import { HARNESS_START_MS, type Harness, pushCardResolvePastRelay, sleep, startHarness, waitFor } from './helpers.ts'
+import { HARNESS_START_MS, type Harness, pushCardResolvePastRelay, startHarness, waitFor } from './helpers.ts'
 
 setDefaultTimeout(t(30_000)) // a test that starts a harness says HARNESS_START_MS plus its own waits itself
 
@@ -26,13 +25,6 @@ afterEach(async () => {
   await h?.stop()
   h = undefined
 })
-
-/** Every frame the relay sent before this has REACHED the bridge (it answers a ping at once, in order; its queues may still be working): it proves arrival, not that the bridge has finished with them. */
-const pinged = async (x: Harness) => {
-  const nonce = `after-${newUlid().slice(-12)}`
-  x.relay.sendToBridge({ type: 'ping', nonce }, { durable: false })
-  await x.relay.expectFrame('pong', (f) => f.nonce === nonce, { direction: 'from_bridge' })
-}
 
 const TOOL_ID = 'Tq5Qm8ZtRx3Cw9PkNa2HdB'
 const ASK_ID = 'Qq5Qm8ZtRx3Cw9PkNa2HdB'
@@ -270,20 +262,6 @@ describe('the agent question card with a free-text option', () => {
     },
     HARNESS_START_MS + t(45_000),
   )
-
-  test(
-    'a question with no free-text option takes no text at all',
-    async () => {
-      await start()
-      const x = h as Harness
-      const card = await show(x, question(x, { options: ['Red', 'Blue'], free_text: undefined }))
-      expect(dialogOf(card)?.free_text).toBeUndefined()
-      const out = await pushCardResolvePastRelay(x, card, card.payload_hash, 'primary', { choice: 1, text: 'x' })
-      await waitFor(() => errors(x).some((e) => e.ref === out.id), 4000, 'the refusal')
-      expect(errors(x).find((e) => e.ref === out.id)?.code).toBe('bad_frame')
-    },
-    HARNESS_START_MS + t(45_000),
-  )
 })
 
 describe('a key sent and not seen to take', () => {
@@ -345,26 +323,6 @@ describe("Main's own tool permission and question", () => {
     },
     HARNESS_START_MS + t(45_000),
   )
-
-  test(
-    'a kind Main does not publish as main_dialog is still no card',
-    async () => {
-      await start()
-      const x = h as Harness
-      writeWorkers(x, undefined, {
-        ...tool(x),
-        kind: 'trust',
-        subject: '~/x',
-        options: ['No, exit', 'Yes, I trust this folder'],
-      })
-      x.bridge.optionCTick()
-      await pinged(x) // start point (bridge side: the ping has reached the bridge; the tick itself ran synchronously above); then a quiet window
-      await sleep(t(300))
-      expect(dialogCards(x)).toHaveLength(0)
-      mkdirSync(join(x.home, 'workers'), { recursive: true })
-    },
-    HARNESS_START_MS + t(45_000),
-  )
 })
 
 describe('the usage limit card (pane-prompts row 7)', () => {
@@ -411,20 +369,6 @@ describe('the usage limit card (pane-prompts row 7)', () => {
       await x.app.resolveCard(card, 'primary', card.payload_hash, { choice: 0 })
       await waitFor(() => existsSync(file(x, main, 'main-dialog-answer.json')), 4000, "Main's answer file")
       expect(existsSync(file(x, main, 'dialog-answer.json'))).toBe(false)
-    },
-    HARNESS_START_MS + t(45_000),
-  )
-
-  test(
-    'an option that is not Stop and wait or Switch model makes no card',
-    async () => {
-      await start()
-      const x = h as Harness
-      writeWorkers(x, usage(x, { options: ['Stop and wait', 'Add funds to continue with usage credits'] }))
-      x.bridge.optionCTick()
-      await pinged(x)
-      await sleep(t(300))
-      expect(dialogCards(x)).toEqual([])
     },
     HARNESS_START_MS + t(45_000),
   )

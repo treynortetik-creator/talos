@@ -14,6 +14,7 @@ import { PROBLEMS_FEATURE } from './problems.ts'
 import { NATIVE_ACT_FEATURE } from './push-rich.ts'
 import { SESSION_THREAD_COMMANDS_FEATURE, SESSION_TURN_THREAD_FEATURE, USAGE_SPEND_FEATURE } from './session.ts'
 import { SIGNIN_CARD_FEATURE } from './signin-rules.ts'
+import { SESSION_SUPPORTED_MODELS_FEATURE } from './supported-models.ts'
 import { TURN_PUSH_FEATURE } from './turn-push.ts'
 
 /** In `ready.features`: this relay reads a bridge hello's FEATURES_IMPLIED_FEATURE as all of IMPLIED_BRIDGE_FEATURES. */
@@ -73,7 +74,11 @@ const READY_GATED: ReadonlyArray<{ gate: string; features: readonly string[]; fo
   { gate: ACCOUNT_SWITCH_FEATURE, features: [ACCOUNT_SWITCH_FEATURE] },
   { gate: USAGE_SPEND_FEATURE, features: [USAGE_SPEND_FEATURE] },
   { gate: SESSION_TURN_THREAD_FEATURE, features: [SESSION_TURN_THREAD_FEATURE] },
-  { gate: SESSION_THREAD_COMMANDS_FEATURE, features: [SESSION_THREAD_COMMANDS_FEATURE] },
+  // the supported models travel in the same lists, so they need no gate of their own (a bridge's hello is at its FEATURES_MAX)
+  {
+    gate: SESSION_THREAD_COMMANDS_FEATURE,
+    features: [SESSION_THREAD_COMMANDS_FEATURE, SESSION_SUPPORTED_MODELS_FEATURE],
+  },
   { gate: BROWSER_VIEW_FEATURE, features: [BROWSER_VIEW_FEATURE], forApp: true },
   { gate: BROWSER_CLICK_MODS_FEATURE, features: [BROWSER_CLICK_MODS_FEATURE], forApp: true },
   { gate: CARD_CODE_FEATURE, features: [CARD_CODE_FEATURE] },

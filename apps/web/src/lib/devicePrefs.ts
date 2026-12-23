@@ -4,6 +4,7 @@
 import { GREEK_TILES } from '@talos-app/protocol'
 import { SPEEDS } from '../features/threads/speed.ts'
 import { CHAT_WIDTHS } from './chatWidth.ts'
+import { isSendShortcutChange, SEND_SHORTCUT_KEY } from './sendShortcut.ts'
 import { CODE_FONTS, CODE_SIZES, DEFAULT_CODE_SIZE, repaintFromStorage } from './theme.ts'
 
 export type DevicePref = {
@@ -20,6 +21,16 @@ const emptyJson = (raw: string) => {
     return Array.isArray(v) ? v.length === 0 : typeof v === 'object' && v !== null && Object.keys(v).length === 0
   } catch {
     return false
+  }
+}
+
+/** No thread is on the Raw feed: every one opens on Chat, picked or not. */
+const allChat = (raw: string) => {
+  try {
+    const v: unknown = JSON.parse(raw)
+    return typeof v !== 'object' || v === null || !Object.values(v).includes('raw')
+  } catch {
+    return true
   }
 }
 
@@ -52,9 +63,12 @@ export const DEVICE_PREFS: readonly DevicePref[] = [
   { key: 'talos-seasonal-looks', label: 'Seasonal looks', isDefault: (r) => r !== 'off' },
   { key: 'talos-sidebar-collapsed', label: 'Slim sidebar', isDefault: (r) => r !== '1' },
   { key: 'talos-session-dock', label: 'Session panel docked', isDefault: (r) => r !== '1' },
-  { key: 'talos-favorite-models', label: 'Favourite models', isDefault: emptyJson },
+  { key: 'talos-original-photos', label: 'Photos at original size', isDefault: (r) => r !== 'on' },
   { key: 'talos-chat-sounds', label: 'Chat sounds', isDefault: (r) => r !== 'on' },
   { key: 'talos.audio.speed', label: 'Audio speed', isDefault: (r) => !SPEEDS.some((x) => x === Number(r) && x !== 1) },
+  { key: SEND_SHORTCUT_KEY, label: 'Send messages with', isDefault: (r) => !isSendShortcutChange(r) },
+  { key: 'talos.curtainView', label: 'Chat or Raw feed', isDefault: allChat },
+  { key: 'talos.drive.phone_voice', label: 'Phone’s voice as a fallback', isDefault: (r) => r !== '0' },
   { key: 'talos.keymap.v1', label: 'Keyboard shortcuts', isDefault: emptyJson },
 ]
 

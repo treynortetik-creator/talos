@@ -7,6 +7,7 @@ import { useRef, useState } from 'react'
 import { placeWords, useHost } from '../../lib/hostWords.ts'
 import { Button } from '../../ui/index.ts'
 import { useWriteBlock } from '../settings/offline.ts'
+import { useAgentName } from '../threads/useThreads.ts'
 import { type ControlOutcome, useThreadSessionsController, useThreadSessionView, useWorkersStatus } from './store.ts'
 
 /** "Mon 8:00 AM" in the viewer's own zone, with the date when it is not within the next six days. */
@@ -35,6 +36,7 @@ export function useThreadWakes(threadId: string): { wakes: PendingWakeT[]; total
 
 export function PendingWakes({ threadId }: { threadId: string }) {
   const host = useHost()
+  const agent = useAgentName()
   const ctl = useThreadSessionsController()
   const { wakes, total, whose } = useThreadWakes(threadId)
   const blocked = useWriteBlock()
@@ -64,7 +66,7 @@ export function PendingWakes({ threadId }: { threadId: string }) {
         tabIndex={-1}
         className="m-0 text-xs font-semibold uppercase tracking-[var(--tracking-caps)] text-text-2 outline-none"
       >
-        {whose === 'thread' ? 'Wake-ups for this thread’s agent' : 'Wake-ups for the main agent'}
+        {whose === 'thread' ? 'Wake-ups for this thread’s agent' : `Wake-ups for ${agent}`}
       </h3>
       {shown.length > 0 && (
         <ul className="m-0 flex list-none flex-col gap-1 p-0">

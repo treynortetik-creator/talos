@@ -31,6 +31,19 @@ export function setCurtainView(threadId: string, view: CurtainView): void {
   for (const l of listeners) l()
 }
 
+if (typeof window !== 'undefined') {
+  // "Restore this device's defaults", here or in another tab, takes the stored picks away: forget this tab's copy too.
+  // Any other change is left alone, so two tabs can still show one thread in two ways.
+  window.addEventListener('storage', (e) => {
+    if (e.key !== KEY && e.key !== null) return
+    try {
+      if (localStorage.getItem(KEY) !== null) return
+    } catch {}
+    mem.clear()
+    for (const l of listeners) l()
+  })
+}
+
 /** The thread's view, live: the switch and the screen both follow it. */
 export function useCurtainView(threadId: string): CurtainView {
   return useSyncExternalStore(

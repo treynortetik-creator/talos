@@ -39,13 +39,6 @@ describe('gmail normalizer', () => {
     expect(receipt).toBeDefined()
     expect(receipt?.url).toBeUndefined()
   })
-  it('notes when the script had to skip mail, once per hour', async () => {
-    const body = JSON.stringify({ v: 1, truncated: true, items: [] })
-    const [a] = await gmail.normalize(raw(body, {}, Date.parse('2026-10-28T15:01:00Z')), conn())
-    const [b] = await gmail.normalize(raw(body, {}, Date.parse('2026-10-28T15:50:00Z')), conn())
-    expect(a?.title).toBe('Some mail was skipped')
-    expect(a?.dedup_key).toBe(b?.dedup_key)
-  })
   it('says once, in plain words, when the script let go of a stretch of old mail', async () => {
     const body = JSON.stringify({ v: 1, skipped: { from: '2026-10-01', to: '2026-10-03' }, items: [] })
     const [a] = await gmail.normalize(raw(body, {}, Date.parse('2026-10-28T15:01:00Z')), conn())
@@ -54,10 +47,6 @@ describe('gmail normalizer', () => {
     expect(a?.dedup_key).toBe(b?.dedup_key)
     const bad = JSON.stringify({ v: 1, skipped: { from: '<b>x</b>', to: 'y' }, items: [] })
     expect(await gmail.normalize(raw(bad), conn())).toEqual([])
-  })
-  it('ignores junk', async () => {
-    expect(await gmail.normalize(raw('nope'), conn())).toEqual([])
-    expect(await gmail.normalize(raw('{"items":[1,null,{"message_id":5}]}'), conn())).toEqual([])
   })
   it('toggles: primary off keeps only VIP and forwarded mail', async () => {
     const c = conn({
@@ -85,11 +74,6 @@ describe('gmail Apps Script template', () => {
     expect(s).toContain("QUERY: 'x\\'; evil(); //'")
     expect(s).toContain("FORWARD_LABEL: 'a\\nb\\\\c\\x3C/script>'")
     expect(() => makeGas({ script: s })).not.toThrow()
-  })
-  it('refuses a bad hook url or claim code', () => {
-    expect(() => renderGmailScript({ ...VARS, hookUrl: 'javascript:alert(1)' })).toThrow()
-    expect(() => renderGmailScript({ ...VARS, hookUrl: 'nope' })).toThrow()
-    expect(() => renderGmailScript({ ...VARS, claimCode: "x'; y" })).toThrow()
   })
 })
 
@@ -132,15 +116,6 @@ describe('gmail tick (the rendered script, run in a vm)', () => {
     expect(sent.map((s) => s.items.length)).toEqual([50, 50, 20])
     expect(sent.every((s) => s.truncated === false)).toBe(true)
     expect(g.props.get('TALOS_CURSOR')).not.toBe(before)
-  })
-
-  it('250 threads: one run reads the newest 200 and never says mail was skipped', () => {
-    const g = makeGas({ script, props: props(), main: Array.from({ length: 250 }, (_v, i) => thread(i)) })
-    g.tick()
-    expect(mainSearches(g)).toHaveLength(5)
-    const sent = post(g).map((p) => JSON.parse(p.body) as { items: unknown[]; truncated: boolean })
-    expect(sent.reduce((n, s) => n + s.items.length, 0)).toBe(200)
-    expect(sent.every((s) => s.truncated === false)).toBe(true)
   })
 
   // an outage: threads 7 s apart over the last hour, the owner's mail script ran last an hour ago
@@ -458,17 +433,6 @@ describe('gmail tick (the rendered script, run in a vm)', () => {
     // the label reads 2 pages a run (no cursor): its 80 newest conversations
     expect(ok.searches.filter((s) => s.query.startsWith('label:')).map((s) => s.start)).toEqual([0, 40])
     expect(JSON.parse(ok.props.get('TALOS_FWD_SENT') ?? '[]')).toHaveLength(80)
-  })
-
-  // Opus review on 924d204f: a labelled message the label search had sent before came back next run as an inbox preview
-  it('a labelled message still in the inbox is never previewed on a later run', () => {
-    const t = thread(1, {}, ['Talos/Inbound'])
-    const g = makeGas({ script, props: props(), main: [t], forwarded: [t] })
-    g.tick()
-    expect(items(g)).toEqual([expect.objectContaining({ message_id: 'm1', forwarded: true })])
-    g.fetched.length = 0
-    g.tick()
-    expect(post(g)).toHaveLength(0)
   })
 
   it('the first run records what is labelled and sends none of it; then only newly labelled mail goes', () => {

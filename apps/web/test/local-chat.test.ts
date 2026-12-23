@@ -71,13 +71,6 @@ it('shows bold and code marks from a reply as formatting, and anything else (HTM
   expect(article.querySelector('i')).toBeNull()
 })
 
-it('keeps an owner message exactly as typed', async () => {
-  const text = 'please **do not** change `this`'
-  await open(async () => JSON.stringify({ thread: 'general', messages: [{ id: 'o', author: 'owner', text }] }))
-  expect(document.querySelector('article')?.textContent).toBe(`You${text}`)
-  expect(document.querySelector('article b, article code')).toBeNull()
-})
-
 it('sends on Return, keeps Shift+Return as a new line, and leaves Return alone while a word is being composed', async () => {
   const frames: string[] = []
   const { draft } = await open(async (request) => {

@@ -40,17 +40,22 @@ function neverDelivered(e: unknown): boolean {
  * failure or a crash leaves both or neither. Every other sender has no outbox of its own and stores the message first, so the
  * relay's ack can set its seq.
  *
+ * `also` writes what belongs with the message (an app view's row), in that same transaction on the live bridge. The caller
+ * undoes it when a frame that was queued is refused later; one that was never queued leaves nothing of it behind.
+ *
  * Throws what the send threw. The history row is then gone when it is certain nothing will ever deliver the message; it stays
  * when the frame is in the outbox (still on its way) or may have reached the relay (a timeout, a dropped connection).
  */
 export async function sendRecorded(
   ctx: Pick<BridgeContext, 'store' | 'transport' | 'log'>,
   frame: ReturnType<typeof replyFrame>,
+  also?: () => void,
 ): Promise<DurableResult> {
   const { message } = frame
   let recorded = false
   const record = () => {
     ctx.store.addMessage(message)
+    also?.()
     recorded = true
   }
   if (!(ctx.transport instanceof LiveTransport)) record()

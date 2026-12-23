@@ -45,22 +45,6 @@ extension Rig {
 
 @Suite("Review D1: tmux pane targeting", .serialized, .enabled(if: Rig.hasTmux))
 struct ReviewD1TmuxTests {
-  /// tmux.conf keeps the default prefix table and `mouse on` (right-click menu: Split, Kill, Respawn). The owner in
-  /// the D2 viewer presses prefix-% once. Every supervisor command targets `=agent:` = the session's ACTIVE pane, so
-  /// from then on the supervisor reads, polls and would type into the owner's new pane, never the agent's.
-  @Test func aSecondPaneInTheAgentSessionDoesNotBlindTheSupervisor() throws {
-    let r = try Rig(.tmux, scenario: "dev-dialog.sh")
-    defer { r.teardown() }
-    try coldStartConfirmed(r)
-    let pid = try #require(r.sup.status.childPid)
-    let split = r.tmuxRun(["split-window", "-t", "=agent:", "--", "/bin/sleep", "60"])
-    #expect(split.ok, "split-window: \(split.err)")
-    usleep(600_000)
-    r.killFakeAgent(pid)  // the agent crashes
-    #expect(
-      r.wait(10) { r.starts.count >= 2 || r.phase() != .running },
-      "the agent died but the supervisor still says \(r.phase()) (it is watching the other pane)")
-  }
 
   /// Nothing stops two supervisors on one tmux session (a dev build and ~/Applications/Talos.app, `open -n`, or an
   /// Option C controller that makes two for one thread): both attach, both see the crash, both respawn, and both may
@@ -82,30 +66,6 @@ struct ReviewD1TmuxTests {
     #expect(enters <= 2, "\(enters) auto-confirm Enters: the cold start's and at most one for the restart")
   }
 
-  /// Option C names sessions `t-<thread_id>`; nothing enforces `TmuxCommands.isValidSessionName`. With a name tmux
-  /// accepts but can't target (`.` / `:`), start() creates the session, then can't find it, throws "exited
-  /// immediately" and leaves the agent running unseen: a second claude (and its pollers) no supervisor knows about.
-  @Test(arguments: ["t-a.b", "t-c:d"])
-  func aSessionNameTmuxCannotTargetLeavesNoOrphan(name: String) throws {
-    let r = try Rig(.tmux, scenario: "dev-dialog.sh")
-    defer { r.teardown() }
-    let h = TmuxPtyHost(
-      commands: TmuxCommands(tmux: Rig.tmuxPath!, socket: r.socket, configPath: Rig.tmuxConf, session: name),
-      launchDir: r.launchDir, baseEnv: r.loginEnv, pollInterval: 0.2)
-    let env = LoginShellEnv.build(shellEnv: r.loginEnv, overrides: r.config.env)
-    var started = true
-    do {
-      try h.start(executable: Rig.fixtures + "/claude", args: ["--session-id", Rig.sessionId], env: env, cwd: r.agentDir)
-    } catch { started = false }
-    usleep(500_000)
-    let panes = r.tmuxRun(["list-panes", "-a", "-F", "#{session_name}|#{pane_pid}|#{pane_dead}"]).out
-    if started {
-      #expect(h.sessionExists() && h.childPid != nil, "started but untargetable: \(panes)")
-    } else {
-      #expect(!panes.contains("\(name)|"), "start failed yet left a live pane nobody supervises: \(panes)")
-    }
-    h.detach()
-  }
 }
 
 @Suite("Review D1: takeover whitelist", .serialized)

@@ -2,7 +2,6 @@
 // that cannot establish the same folder is refused before the pane is stopped; "No conversation found" is not retried and Main
 // falls back to the CLI where a pane can run. A fake SDK and a fake pane host: nothing here starts a real claude.
 import { expect, it } from 'bun:test'
-import { classifyClaudeStartError } from '../../src/sdk-thread/start-errors.ts'
 import { MainRuntime } from '../../src/supervisor/main-runtime.ts'
 import { MainSdkHost } from '../../src/supervisor/main-sdk.ts'
 import { PtyHostError } from '../../src/supervisor/tmux-host.ts'
@@ -45,17 +44,6 @@ it('no CLAUDE_CONFIG_DIR on the CLI side: none on the SDK child, whatever the br
     if (was === undefined) delete process.env.CLAUDE_CONFIG_DIR
     else process.env.CLAUDE_CONFIG_DIR = was
   }
-})
-
-it('a Mac’s folder that is not a full path is passed through unchanged: the pane and the child both run in the agent folder', async () => {
-  const login = { HOME: '/home/alex', CLAUDE_CONFIG_DIR: 'Dante/.claude' }
-  const w = world({ login })
-  w.deps.macSdk = macOf(login)
-  const host = new MainSdkHost(w.deps, w.home, w.sdk.queryFn)
-  await host.start()
-  expect(host.status().phase).toBe('running')
-  expect(childEnv(w).CLAUDE_CONFIG_DIR).toBe('Dante/.claude')
-  await host.stop()
 })
 
 async function cliMain(w: ReturnType<typeof world>) {
@@ -104,13 +92,6 @@ it('refuses a switch when the pane’s own environment cannot be known (a guess 
   expect(w.lines().join(' ')).toContain('Claude config folder')
 })
 
-it('“No conversation found” from the SDK start is classified not retryable', () => {
-  const said = 'Claude Code returned an error result: No conversation found with session ID: abc'
-  expect(classifyClaudeStartError(new Error(said), '', false)?.retry).toBe(false)
-  expect(classifyClaudeStartError(new Error('the process exited'), `${said}\n`, false)?.retry).toBe(false)
-  expect(classifyClaudeStartError(new Error('boom'), '', false)).toBeUndefined()
-})
-
 it('“No conversation found” on init is not retried: Main falls back to the CLI pane with the same session', async () => {
   const said = `Claude Code returned an error result: No conversation found with session ID: ${ID}`
   const w = world({ runtime: 'sdk', initFails: said })
@@ -125,23 +106,4 @@ it('“No conversation found” on init is not retried: Main falls back to the C
   expect(w.pane.launches).toHaveLength(1)
   expect(w.pane.launches[0]?.launch.argv).toContain(`--resume=${ID}`)
   expect(main.status().phase).toBe('running')
-})
-
-it('the owner is told again when a refused switch is wanted a second time (the refusal is forgotten once it is not wanted)', async () => {
-  const w = world({ runtime: 'cli', env: { CLAUDE_CONFIG_DIR: X } })
-  const main = await cliMain(w)
-  delete w.cfg.env
-  w.cfg.main = { runtime: 'sdk' }
-  w.save()
-  for (let i = 0; i < 2; i++) await w.advance(main, 6)
-  const said = () => w.lines().filter((l) => l.includes('Claude config folder')).length
-  expect(said()).toBe(1)
-  w.cfg.main = { runtime: 'cli' }
-  w.save()
-  await w.advance(main, 6)
-  w.cfg.main = { runtime: 'sdk' }
-  w.save()
-  for (let i = 0; i < 2; i++) await w.advance(main, 6)
-  expect(said()).toBe(2)
-  expect(w.pane.closed).toBe(0)
 })

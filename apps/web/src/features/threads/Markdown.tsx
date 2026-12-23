@@ -1,19 +1,24 @@
 import { type KeyboardEvent, type MouseEvent, useEffect, useMemo, useRef, useSyncExternalStore } from 'react'
 import { announceCopy } from '../../lib/announceCopy.ts'
 import { getMathVersion, type MdImages, renderMarkdown, subscribeMath } from '../../lib/markdown.ts'
+import { openPath } from '../../lib/openPath.ts'
 import { getPlatform } from '../../lib/platform.ts'
 import { getWrapDefault } from '../../lib/wrapPref.ts'
+import { codeLang, codeStrip } from './codeStrip.ts'
 import { MermaidBlocks } from './MermaidBlocks.tsx'
 import { markdownPieces, renderPieces } from './markdownPieces.ts'
 import { type RunContext, useRunSlots } from './RunButton.tsx'
+import { remeasure, useScrollFade } from './scrollFade.ts'
+import { TableCopyButtons } from './TableCopy.tsx'
 
-/** Agent and owner markdown. Links leave the app only through `platform.openExternal`. */
+/** Agent and owner markdown. Links leave the app only through `platform.openExternal`; a link to a Talos page opens it here. */
 export function Markdown({
   text,
   run,
   images,
   onOpenFile,
   diagrams,
+  appLinks = false,
 }: {
   text: string
   run?: RunContext
@@ -22,6 +27,8 @@ export function Markdown({
   onOpenFile?: (path: string, line?: number) => void
   /** An agent reply draws its Mermaid fences as diagrams; the code stays one tap away. */
   diagrams?: boolean
+  /** An agent's answer: a link to one of Talos's own pages opens it here. Without it such a link is plain text. */
+  appLinks?: boolean
 }) {
   // Temml loads the first time a formula appears; the version bump draws the formulas once it is there.
   const math = useSyncExternalStore(subscribeMath, getMathVersion)
@@ -30,7 +37,7 @@ export function Markdown({
   // What each piece drew, by the piece's exact text. It is dropped when the images or the formula engine change what a piece draws.
   const cache = useRef<{ images: MdImages | undefined; math: number; drawn: Map<string, string> } | null>(null)
   const drawn = useMemo(() => {
-    const opts = images ? { images } : undefined
+    const opts = { ...(images ? { images } : {}), appLinks }
     if (!pieces) return { whole: renderMarkdown(text, opts), parts: null }
     let own = cache.current
     if (!own || own.images !== images || own.math !== math) {
@@ -38,7 +45,7 @@ export function Markdown({
       cache.current = own
     }
     return { whole: null, parts: renderPieces(pieces, (t) => renderMarkdown(t, opts), own.drawn) }
-  }, [pieces, text, images, math])
+  }, [pieces, text, images, math, appLinks])
   const html = drawn.whole ?? (drawn.parts as string[]).join('')
   const box = useRef<HTMLDivElement>(null)
   // Shell blocks get a Run button when the caller says where the message sits (a thread message, never a note or a caption).
@@ -47,40 +54,29 @@ export function Markdown({
   // biome-ignore lint/correctness/useExhaustiveDependencies: html is the trigger
   useEffect(() => {
     for (const pre of Array.from(box.current?.querySelectorAll('pre') ?? [])) {
-      if (pre.querySelector('[data-copy-code]')) continue
-      pre.style.position = 'relative'
-      const b = document.createElement('button')
-      b.type = 'button'
-      b.setAttribute('data-copy-code', '')
-      b.setAttribute('aria-label', 'Copy code')
-      b.textContent = 'Copy'
-      b.style.cssText =
-        'position:absolute;top:4px;right:4px;min-height:32px;min-width:44px;padding:0 8px;font-size:12px;border-radius:8px;border:1px solid var(--line);background:var(--surface);color:var(--text-2);cursor:pointer'
-      pre.appendChild(b)
+      if (pre.querySelector('[data-code-strip]')) continue
       if (getWrapDefault()) pre.setAttribute('data-wrap', '')
-      const w = document.createElement('button')
-      w.type = 'button'
-      w.setAttribute('data-wrap-code', '')
-      w.setAttribute('aria-label', 'Wrap long lines')
-      w.setAttribute('aria-pressed', String(pre.hasAttribute('data-wrap')))
-      w.textContent = 'Wrap'
-      w.style.cssText = `${b.style.cssText};right:56px`
-      pre.appendChild(w)
+      const lang = codeLang(pre)
+      // the diagram's own header above this block already says mermaid
+      pre.append(codeStrip(diagrams && lang === 'mermaid' ? '' : lang, pre.hasAttribute('data-wrap')))
     }
     // A wide table scrolls sideways inside itself (app.css); it takes focus so the arrow keys can scroll it too.
     for (const table of Array.from(box.current?.querySelectorAll('table') ?? [])) table.tabIndex = 0
   }, [html])
+  useScrollFade(box, html)
   const onClick = (e: MouseEvent<HTMLDivElement>) => {
     const wrap = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-wrap-code]')
     if (wrap) {
-      const on = wrap.closest('pre')?.toggleAttribute('data-wrap')
+      const pre = wrap.closest('pre')
+      const on = pre?.toggleAttribute('data-wrap')
       wrap.setAttribute('aria-pressed', String(!!on))
+      remeasure(pre)
       return
     }
     const copy = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-copy-code]')
     if (copy) {
       const pre = copy.closest('pre')?.cloneNode(true) as HTMLElement | undefined
-      for (const x of Array.from(pre?.querySelectorAll('[data-copy-code],[data-wrap-code]') ?? [])) x.remove()
+      for (const x of Array.from(pre?.querySelectorAll('[data-code-strip]') ?? [])) x.remove()
       const text = pre?.textContent ?? ''
       const done = (ok: boolean) => {
         announceCopy(ok)
@@ -104,11 +100,16 @@ export function Markdown({
       onOpenFile?.(file, line > 0 ? line : undefined)
       return
     }
+    const page = a.getAttribute('data-md-page')
+    if (page) {
+      openPath(page)
+      return
+    }
     const href = a.getAttribute('href')
     if (href) getPlatform().openExternal(href)
   }
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
-    const a = (e.target as HTMLElement).closest('a[data-md-file]')
+    const a = (e.target as HTMLElement).closest('a[data-md-file],a[data-md-page]')
     if (a && e.key === 'Enter') (a as HTMLElement).click()
   }
   return (
@@ -143,6 +144,7 @@ export function Markdown({
         )}
       </div>
       {diagrams && html.includes('language-mermaid') && <MermaidBlocks box={box} html={html} />}
+      {html.includes('<table') && <TableCopyButtons box={box} html={html} />}
       {runSlots}
     </>
   )

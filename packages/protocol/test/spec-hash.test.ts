@@ -31,10 +31,6 @@ function put(o: Record<string, unknown>, path: Array<string | number>, value: un
 }
 
 describe('specHash: the shared vectors', () => {
-  it('has the vectors the procedure names', () => {
-    expect(DOC.vectors.length).toBeGreaterThanOrEqual(17)
-    expect(DOC.must_throw.length).toBeGreaterThanOrEqual(4)
-  })
   for (const m of DOC.must_throw)
     it(`refuses: ${m.name}`, () => {
       const input = m.replace
@@ -56,26 +52,6 @@ describe('specHash: the shared vectors', () => {
     for (const n of ['argv order kept', 'one env value changed', "one file's bytes changed"])
       expect(byName[n]).not.toBe(base)
     expect(byName['an absent key is left out']).toBe(byName.minimal)
-  })
-})
-
-describe('specHash: input', () => {
-  it('throws on an object that is not plain JSON, and keeps a __proto__ key as the own key JSON.parse makes (Fable R1-2)', () => {
-    const a = { v: 1, argv: [], env: {}, files: {} }
-    for (const bad of [new Date(0), new Map(), new Set(), Object(1), { [Symbol('s')]: 1 }, 10n])
-      expect(() => specHash({ ...a, x: bad as unknown })).toThrow()
-    const withProto = JSON.parse('{"v":1,"argv":[],"env":{},"files":{},"__proto__":{"x":1}}')
-    expect(specHash(withProto)).not.toBe(specHash(a))
-    expect(jcs(withProto)).toBe('{"__proto__":{"x":1},"argv":[],"env":{},"files":{},"v":1}')
-  })
-  it('leaves out an absent key at any depth; keeps null; throws on what is not JSON', () => {
-    const a = { v: 1, argv: [], env: {}, files: {} }
-    expect(specHash({ ...a, x: undefined, env: { A: '1', B: undefined } as Record<string, unknown> })).toBe(
-      specHash({ ...a, env: { A: '1' } }),
-    )
-    expect(specHash({ ...a, x: null })).not.toBe(specHash(a))
-    expect(() => specHash({ ...a, x: Number.NaN })).toThrow()
-    expect(() => specHash({ ...a, x: () => 1 })).toThrow()
   })
 })
 

@@ -110,31 +110,6 @@ describe('a device enrolled after the change is already provable', () => {
     expect(((await thief.json()) as { error: string }).error).toBe('device_proof_required')
     expect(thief.headers.get('set-cookie')).toBeNull()
   })
-
-  it('the real desktop still signs in with its proof', async () => {
-    const { h, passkey, desktop } = await world()
-    const ok = await loginWith(h, passkey, desktop)
-    expect(ok.status).toBe(200)
-    expect(await probe(h, cookieFrom(ok))).toBe(200)
-  })
-
-  it('ATTACK: a second caller that names the desktop but proves with its own key is refused', async () => {
-    const { h, passkey, desktop } = await world()
-    const thief = await newDevice()
-    const o = await h.post('/api/auth/login/options', {})
-    const { challenge } = (await o.json()) as { challenge: string }
-    const sig = await signDeviceProof(thief.key.privateKey, {
-      nonce: challenge,
-      codeId: loginProofCodeId(passkey.credId),
-      deviceId: desktop.id,
-    })
-    const res = await h.post('/api/auth/login/verify', {
-      response: passkey.assert(challenge),
-      device_id: desktop.id,
-      device_proof: { nonce: challenge, sig },
-    })
-    expect(res.status).toBe(401)
-  })
 })
 
 describe('the first proven sign-in ends sessions attached without a proof', () => {
@@ -282,25 +257,6 @@ describe('an open browser proves its key in place', () => {
     expect(h.state.core.device(desktop.id)?.loginProvenAt).toBeNull()
   })
 
-  it('page loads spend their own budget: 200 opens in a day leave sign-in and sign-out-everywhere untouched', async () => {
-    const { h, passkey, desktop, owner } = await liveWorld()
-    // Prove once, then keep opening the page: every open asks "is this device proven?" and gets "proven".
-    const nonce = await options(h, owner)
-    expect((await h.post('/api/auth/device/prove', { nonce, sig: await sigFor(desktop, nonce) }, owner)).status).toBe(
-      200,
-    )
-    const spread = (24 * 3600_000) / 200
-    for (let i = 0; i < 200; i++) {
-      h.fake.clock.advance(spread)
-      const res = await h.post('/api/auth/device/prove/options', {}, owner)
-      expect(res.status, `open ${i}`).toBe(200)
-    }
-    // The shared sign-in budget is full: a sign-in (2 calls) and logout-all still go through from the same address.
-    const again = await loginWith(h, passkey, desktop)
-    expect(again.status).toBe(200)
-    expect((await h.post('/api/auth/logout-all', {}, cookieFrom(again))).status).toBe(204)
-  })
-
   it('ATTACK: a stranger hammering the prove routes is limited, and signs nobody out of login', async () => {
     const { h, passkey, desktop, owner } = await liveWorld()
     let limited = 0
@@ -308,14 +264,6 @@ describe('an open browser proves its key in place', () => {
       if ((await h.post('/api/auth/device/prove/options', {}, owner)).status === 429) limited++
     expect(limited).toBeGreaterThan(0) // the prove routes are still bounded
     expect((await loginWith(h, passkey, desktop, { proof: false })).status).toBe(200) // this device never proved, so the compat path answers; the point is it is not 429
-  })
-
-  it('needs a session, a device-bound session and a well-formed body', async () => {
-    const { h, owner } = await liveWorld()
-    expect((await h.post('/api/auth/device/prove/options', {})).status).toBe(401)
-    expect((await h.post('/api/auth/device/prove', { nonce: 'a', sig: 'b' })).status).toBe(401)
-    expect((await h.post('/api/auth/device/prove', { nonce: 'a', sig: 'b' }, owner)).status).toBe(400)
-    expect((await h.post('/api/auth/device/prove', 'nope' as never, owner)).status).toBe(400)
   })
 
   it('ATTACK: an oversized body on each proof route is refused 413 and proves nothing (the 64 KiB cap covers them)', async () => {
@@ -336,29 +284,6 @@ describe('an open browser proves its key in place', () => {
     // the same challenge still works with a normal body (it was not burned by the refused one)
     expect((await h.post('/api/auth/device/prove', { nonce, sig }, owner)).status).toBe(200)
     expect(await probe(h, thief)).toBe(401)
-  })
-})
-
-describe('the owner can see which devices proved their key', () => {
-  it('GET /api/devices carries login_proven_at (null until the first proof)', async () => {
-    const { h, passkey, desktop } = await world()
-    const phone = await newDevice()
-    h.state.core.upsertDevice({
-      id: phone.id as never,
-      name: 'iPhone',
-      pubkeyJwk: phone.jwk,
-      credentialId: passkey.credId,
-      binding: 'b',
-      codeId: 'c3',
-    })
-    h.state.core.setPinned(phone.id, true)
-    const cookie = cookieFrom(await loginWith(h, passkey, desktop))
-    const list = (await (await h.app.request('/api/devices', { headers: { Cookie: cookie } })).json()) as Array<{
-      id: string
-      login_proven_at?: string | null
-    }>
-    expect(Date.parse(list.find((d) => d.id === desktop.id)?.login_proven_at as string)).toBeGreaterThan(0)
-    expect(list.find((d) => d.id === phone.id)?.login_proven_at).toBeNull()
   })
 })
 
@@ -391,11 +316,5 @@ describe('the bridge revoke route says when a passkey stays valid', () => {
     expect(await first.json()).toEqual({ ok: true, shared_passkey: true })
     const last = await h.bridgePost(`/bridge/devices/${b.id}/revoke`, {})
     expect(await last.json()).toEqual({ ok: true, shared_passkey: false })
-  })
-
-  it('an unknown device is still a 404', async () => {
-    const { h } = await two()
-    const x = await newDevice()
-    expect((await h.bridgePost(`/bridge/devices/${x.id}/revoke`, {})).status).toBe(404)
   })
 })

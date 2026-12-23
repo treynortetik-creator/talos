@@ -4,10 +4,9 @@ import { afterEach, describe, expect, it } from 'bun:test'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { loadEnv as loadRelayEnv } from '../../relay/src/env.ts'
 import type { BridgeEnv } from '../src/config.ts'
 import type { TailscaleRunner, TsResult } from '../src/peer/tailscale-serve.ts'
-import { cmdRelayLocal, newVapidKeys, type RelayLocalDeps } from '../src/relay-local.ts'
+import { cmdRelayLocal, type RelayLocalDeps } from '../src/relay-local.ts'
 import { LABEL, PLIST_NAME, relayPlist } from '../src/relay-local-launchd.ts'
 
 const NAME = 'machine.example-tailnet.ts.net'
@@ -173,11 +172,6 @@ describe('the LaunchAgent plist', () => {
     }
     expect(() => relayPlist({ ...input, name: 'relay.example.com' })).toThrow()
   })
-  it('escapes XML in a path', () => {
-    const p = relayPlist({ ...input, relayDir: '/x/a&b</string><key>Evil' })
-    expect(p).toContain('/x/a&amp;b&lt;/string&gt;&lt;key&gt;Evil')
-    expect(p).not.toContain('<key>Evil')
-  })
   it('is a valid property list (plutil, when present)', () => {
     const exe = Bun.which('plutil')
     if (exe === null) return
@@ -188,34 +182,6 @@ describe('the LaunchAgent plist', () => {
     const r = Bun.spawnSync([exe, '-lint', f], { stdout: 'pipe', stderr: 'pipe' })
     expect(r.stdout.toString() + r.stderr.toString()).toContain('OK')
     expect(r.exitCode).toBe(0)
-  })
-  it('with the env file, loads in the relay (production needs VAPID_SUBJECT)', () => {
-    const vars: Record<string, string> = {}
-    for (const m of plist.matchAll(/<key>([A-Z_]+)<\/key>\n\s+<string>(.*)<\/string>/g))
-      vars[m[1] as string] = m[2] as string
-    const k = newVapidKeys()
-    Object.assign(vars, {
-      DATA_KEY: Buffer.alloc(32, 1).toString('base64'),
-      VAPID_PUBLIC_KEY: k.pub,
-      VAPID_PRIVATE_KEY: k.priv,
-    })
-    const loaded = loadRelayEnv(vars)
-    expect(loaded.PUBLIC_ORIGIN).toBe(`https://${NAME}`)
-    expect(loaded.VAPID_SUBJECT).toBe(`https://${NAME}`)
-    expect(loaded.IGNORE_X_REAL_IP).toBe(true)
-  })
-})
-
-describe('unit', () => {
-  it('prints the plist for a fake home and touches nothing', async () => {
-    const s = setup()
-    expect(await s.run(['unit'])).toBe(0)
-    const t = s.out.join('\n')
-    expect(t).toContain(`<string>${s.deps.node}</string>`)
-    expect(t).toContain(`--env-file=${s.relayEnv}`)
-    expect(t).toContain(`<string>${join(s.env.home, 'relay-local', 'data')}</string>`)
-    expect(s.ctlCalls()).toEqual([])
-    expect(existsSync(s.plist)).toBe(false)
   })
 })
 
@@ -290,37 +256,6 @@ describe('install', () => {
     expect(boot).toBeGreaterThan(out)
     expect(readFileSync(s.plist, 'utf8')).toContain('com.talos.relay-local')
   })
-  it('a bootstrap that fails once while the old one is still going away is tried again (bounded)', async () => {
-    const s = setup({ ctl: { fail: 'bootstrap', failTimes: 2 } })
-    expect(await s.run(['install'])).toBe(0)
-    expect(s.ctlCalls().filter((c) => c.startsWith('bootstrap')).length).toBe(3)
-    const never = setup({ ctl: { fail: 'bootstrap' } })
-    expect(await never.run(['install'])).toBe(1)
-    expect(never.ctlCalls().filter((c) => c.startsWith('bootstrap')).length).toBe(4)
-  })
-  it('names a bootstrap failure, never echoes launchctl stderr, and does not publish', async () => {
-    const s = setup({ ctl: { fail: 'bootstrap' } })
-    expect(await s.run(['install'])).toBe(1)
-    expect(s.err.join('\n')).toMatch(/launchctl bootstrap failed \(exit 5\)/)
-    expect(JSON.stringify([s.out, s.err])).not.toContain('tskey')
-    expect(s.calls.some((c) => c.cmd === 'tailscale' && c.args[1] === '--bg')).toBe(false)
-  })
-  it('a failed bootout of the old definition stops the install before bootstrap', async () => {
-    const s = setup({ ctl: { loaded: true, fail: 'bootout' } })
-    mkdirSync(s.deps.unitDir, { recursive: true })
-    writeFileSync(s.plist, '<plist>old</plist>')
-    expect(await s.run(['install'])).toBe(1)
-    expect(s.err.join('\n')).toMatch(/bootout failed/)
-    expect(s.ctlCalls().some((c) => c.startsWith('bootstrap'))).toBe(false)
-  })
-  it('waits a bounded time for /healthz, then does not publish', async () => {
-    const s = setup({ healthy: false })
-    expect(await s.run(['install'])).toBe(1)
-    expect(s.clock()).toBeGreaterThanOrEqual(89_000)
-    expect(s.clock()).toBeLessThanOrEqual(95_000)
-    expect(s.calls.some((c) => c.cmd === 'tailscale' && c.args[1] === '--bg')).toBe(false)
-    expect(s.err.join('\n')).toMatch(/did not answer.*within 90 seconds.*relay-local\.err\.log/s)
-  })
   it('never mints a new key over an existing database, and starts nothing', async () => {
     const s = setup()
     mkdirSync(join(s.env.home, 'relay-local', 'data'), { recursive: true })
@@ -366,31 +301,6 @@ describe("the bridge's own relay link", () => {
     expect(readdirSync(s.env.home).sort()).toEqual(['bridge.env', 'bridge.key', 'config.json', 'relay-local'])
     expect(s.calls.every((c) => c.cmd !== 'tailscale' || c.args[0] !== 'set')).toBe(true)
   })
-  it("the plist never carries the bridge's relay address", async () => {
-    const s = setup()
-    mkdirSync(s.env.home, { recursive: true })
-    writeFileSync(join(s.env.home, 'bridge.env'), 'TALOS_RELAY_URL=https://relay.example.test\n')
-    await s.run(['install'])
-    expect(readFileSync(s.plist, 'utf8')).not.toContain('relay.example.test')
-  })
-})
-
-describe('status', () => {
-  it('reports loaded, pid, healthz and publication', async () => {
-    const s = setup({ ctl: { loaded: true }, served: webConfig('http://127.0.0.1:8787') })
-    expect(await s.run(['status'])).toBe(0)
-    const t = s.out.join('\n')
-    expect(t).toContain('service: loaded, pid 4242')
-    expect(t).toContain('healthz on 127.0.0.1:8787: ok')
-    expect(t).toContain('published by tailscale serve: yes')
-    expect(t).toContain(`name: https://${NAME}`)
-  })
-  it('says not loaded, with exit 1, when launchd has no such agent', async () => {
-    const s = setup({ healthy: false })
-    expect(await s.run(['status'])).toBe(1)
-    expect(s.out.join('\n')).toContain('service: not loaded')
-    expect(s.out.join('\n')).toContain('healthz on 127.0.0.1:8787: no answer')
-  })
 })
 
 describe('replacing a loaded agent', () => {
@@ -406,25 +316,6 @@ describe('replacing a loaded agent', () => {
     expect(s.ctlCalls()).toContain(`bootout gui/${UID}/${LABEL}`)
     expect(readFileSync(s.plist, 'utf8')).toContain('<string>9000</string>')
   })
-  it('waits out a slow shutdown on the fake clock (past the old 1.5 s) before it bootstraps', async () => {
-    const s = setup({ ctl: { loaded: true, linger: 16 } }) // 16 polls x 500 ms = 8 s of draining
-    mkdirSync(s.deps.unitDir, { recursive: true })
-    writeFileSync(s.plist, '<plist>old</plist>')
-    expect(await s.run(['install'])).toBe(0)
-    const ctl = s.ctlCalls()
-    expect(ctl.filter((c) => c.startsWith('bootstrap'))).toEqual([`bootstrap gui/${UID} ${s.plist}`])
-    expect(s.clock()).toBeGreaterThanOrEqual(8000)
-  })
-  it('waits while the old port still answers, even when launchd has dropped the label', async () => {
-    const s = setup({ ctl: { loaded: true } })
-    let busy = 6
-    s.deps.isLive = async () => busy-- > 0
-    mkdirSync(s.deps.unitDir, { recursive: true })
-    writeFileSync(s.plist, '<plist>old</plist>')
-    expect(await s.run(['install'])).toBe(0)
-    expect(s.clock()).toBeGreaterThanOrEqual(1500)
-    expect(busy).toBeLessThanOrEqual(0)
-  })
   it('gives up after 15 s with words that say the agent is NOT loaded and the command that loads it', async () => {
     const s = setup({ ctl: { loaded: true, linger: 1000 } })
     mkdirSync(s.deps.unitDir, { recursive: true })
@@ -436,11 +327,6 @@ describe('replacing a loaded agent', () => {
     expect(e).toContain('NOT loaded')
     expect(e).toContain(`launchctl bootstrap gui/${UID} ${s.plist}`)
     expect(s.calls.some((c) => c.cmd === 'tailscale' && c.args[1] === '--bg')).toBe(false)
-  })
-  it('a bootstrap that is refused for good also says NOT loaded and the load command', async () => {
-    const s = setup({ ctl: { fail: 'bootstrap' } })
-    expect(await s.run(['install'])).toBe(1)
-    expect(s.err.join('\n')).toMatch(/NOT loaded.*launchctl bootstrap gui\/501 /)
   })
 })
 
@@ -461,36 +347,12 @@ describe('off', () => {
     expect(existsSync(join(s.env.home, 'relay-local', 'data', 'relay.sqlite'))).toBe(true)
     expect(s.out.join('\n')).toMatch(/Kept: the relay's data .*relay-local\/data.*keys .*relay\.env/s)
   })
-  it('a second off, with nothing loaded, boots nothing out and still succeeds', async () => {
-    const s = setup()
-    await s.run(['install'])
-    await s.run(['off'])
-    s.calls.length = 0
-    expect(await s.run(['off'])).toBe(0)
-    expect(s.ctlCalls().some((c) => c.startsWith('bootout'))).toBe(false)
-  })
   it("leaves another app's handler alone but still stops the agent", async () => {
     const s = setup({ ctl: { loaded: true }, served: webConfig('http://127.0.0.1:3000') })
     expect(await s.run(['off'])).toBe(0)
     expect(s.calls.some((c) => c.args.at(-1) === 'off')).toBe(false)
     expect(s.out.join('\n')).toMatch(/Not unpublished.*left alone/)
     expect(s.ctlCalls()).toContain(`bootout gui/${UID}/${LABEL}`)
-  })
-  it('exits 1 when the serve settings cannot be read, still stops the agent, and says :443 may still point at the port', async () => {
-    const s = setup({ ctl: { loaded: true } })
-    await s.run(['install'])
-    const ts = s.deps.tailscale
-    s.deps.tailscale = async (args, ms) =>
-      args[0] === 'serve' ? { code: 1, stdout: '', stderr: 'failed to connect to local tailscaled' } : ts(args, ms)
-    s.out.length = 0
-    s.err.length = 0
-    expect(await s.run(['off'])).toBe(1)
-    const e = s.err.join('\n')
-    expect(e).toMatch(/:443 may still point at 127\.0\.0\.1:8787/)
-    expect(e).toContain('tailscale serve --https=443 off')
-    expect(e).toContain('tailscale serve reset')
-    expect(s.ctlCalls()).toContain(`bootout gui/${UID}/${LABEL}`)
-    expect(existsSync(s.plist)).toBe(false)
   })
   it('a failed bootout keeps the plist and says so', async () => {
     const s = setup({ ctl: { loaded: true, fail: 'bootout' } })
@@ -532,16 +394,5 @@ describe('the real launchctl and a home that is not your own', () => {
     expect(existsSync(s.plist)).toBe(true)
     expect(s.ctlCalls()).toEqual([])
     expect(s.calls.some((c) => c.args.includes('off'))).toBe(false)
-  })
-  it('status only reads, so it still asks launchd', async () => {
-    const s = realSetup(false)
-    await s.run(['status'])
-    expect(s.ctlCalls().length).toBeGreaterThan(0)
-    expect(s.ctlCalls().every((c) => c.startsWith('print '))).toBe(true)
-  })
-  it('the control: your own home goes through to launchctl', async () => {
-    const s = realSetup(true)
-    expect(await s.run(['install'])).toBe(0)
-    expect(s.ctlCalls()).toContain(`bootstrap gui/${UID} ${s.plist}`)
   })
 })

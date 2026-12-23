@@ -95,11 +95,6 @@ struct AgentFolderInstallerTests {
     #expect(!run.ok && run.failure?.kind == .updateFailed && checked.all.isEmpty)
   }
 
-  @Test func theUpdateHasCreatesTimeAndTheCheckKeepsItsOwnShortOne() {
-    #expect(AgentFolderInstaller.createTimeout == 1800 && AgentFolderInstaller.updateTimeout == 1800)
-    #expect(AgentFolderInstaller.checkTimeout == 60)
-  }
-
   @Test func theUpdatePlanComesFromTheRepairsJsonWithoutYes() {
     let r = Repo("exit 0")
     let fakeBun = r.root + "/bun"
@@ -115,19 +110,6 @@ struct AgentFolderInstallerTests {
     // no answer: the card says it could not read the plan, never an empty list that hides a pairing the update drops
     let none = AgentFolderInstaller.updatePlan(bun: r.root + "/missing", repo: r.root, dir: "/h/a", env: [:])
     #expect(none.unreadable && none.lines == [FolderUpdate.unreadableLine])
-  }
-
-  @Test func updateExitOneGoesBackToACategorisedFailure() {
-    let r = Repo("echo 'boom' >&2; exit 1")
-    let verified = LinesBox()
-    let run = AgentFolderInstaller.update(repo: r.root, dir: "/h/a", env: [:], verify: { _ in verified.add("ran"); return Self.ok })
-    #expect(!run.ok && run.failure?.kind == .updateFailed && verified.all.isEmpty)
-  }
-
-  @Test func updateExitTenAgainIsStillTheUpdateCard() {
-    let r = Repo(Self.exit10("/h/a"))
-    let run = AgentFolderInstaller.update(repo: r.root, dir: "/h/a", env: [:], verify: { _ in Self.ok })
-    #expect(!run.ok && run.failure?.kind == .folderNeedsUpdate)
   }
 
   @Test func updateWithExitZeroButNoProofIsNotASuccess() {

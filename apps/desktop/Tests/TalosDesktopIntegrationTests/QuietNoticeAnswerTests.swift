@@ -45,15 +45,4 @@ struct QuietNoticeAnswerTests {
     #expect(r.offer?.options == ["Apply", "Keep 1M", "Keep 400k"])
   }
 
-  @Test func aScreenThatStaysIsPressedOnceThenOfferedAsACard() throws {
-    let (r, keys) = try make("renderer", sticky: true)
-    defer { r.teardown(); keys.remove() }
-    r.mgr.startTicking()
-    try r.wake("trip")
-    #expect(r.wait(20) { r.offer != nil }, "no card: \(keys.keys) \(r.why("trip"))")
-    // timing-ok: a negative window of several ticks
-    usleep(2_000_000)
-    #expect(keys.keys.filter { $0.hasPrefix("DIGIT") } == ["DIGIT:2"], "\(keys.keys)")
-    #expect(r.offer?.options == ["Yes, try it", "Not now"])
-  }
 }

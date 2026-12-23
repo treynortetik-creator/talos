@@ -6,7 +6,7 @@ import { defineConfig } from 'vite'
 import { VitePWA } from 'vite-plugin-pwa'
 import { STYLE_SINGLETON_ALIAS } from './vite.alias.ts'
 import { brandPlugin } from './vite.brand.ts'
-import { precacheFilter } from './vite.shell.ts'
+import { precachePolicy } from './vite.shell.ts'
 
 // Playwright's relay-backed server proxies the API, media and the socket to the test harness.
 const relay = process.env.TALOS_E2E_RELAY
@@ -24,6 +24,8 @@ const previewKeepsIdle = {
   },
 }
 
+const precache = precachePolicy()
+
 export default defineConfig({
   resolve: { alias: STYLE_SINGLETON_ALIAS },
   plugins: [
@@ -31,6 +33,7 @@ export default defineConfig({
     react(),
     tailwindcss(),
     brandPlugin(process.env.VITE_BRAND),
+    precache.plugin,
     VitePWA({
       strategies: 'injectManifest',
       srcDir: 'src',
@@ -41,7 +44,7 @@ export default defineConfig({
         globPatterns: ['**/*.{js,css,html,png,svg,ico,woff2,webmanifest}'],
         globIgnores: ['**/talos-icon-1024.png'],
         // Everything built is precached except the deny-list (vite.shell.ts); those files are cached when first used (sw.ts, runtimeAssets.ts).
-        manifestTransforms: [precacheFilter()],
+        manifestTransforms: [precache.transform],
       },
       devOptions: { enabled: true, type: 'module', navigateFallback: 'index.html' },
     }),

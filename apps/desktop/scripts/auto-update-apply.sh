@@ -748,9 +748,16 @@ roll_back() {  # roll_back <reason> [why for the result, default unhealthy] [the
 }
 # Stopped at any point: a report already written means the new app came up (never rolled back then); a new app in place without
 # one is rolled back; otherwise nothing was swapped and only the checkout goes back.
+FOLDERS_DONE=0   # 1: follow_folders came to its end, and has said what it had to say
+KEEP_NEW=0   # 1: the new app is in place and healthy; what is left (the agent folders) never brings the old one back
 on_stop() {
   [ "$DONE" = 1 ] && return 0
-  if installed_new && [ -n "$HEALTH" ] && [ -s "$HEALTH" ]; then DONE=1; result true; return 0; fi
+  if [ "$KEEP_NEW" = 1 ] || { installed_new && [ -n "$HEALTH" ] && [ -s "$HEALTH" ]; }; then
+    DONE=1
+    # the agent folders had their turn cut short, or never got it: said, never silent
+    if [ "$FOLDERS_DONE" = 0 ] && folders_due; then folders_warn "was brought up to the new kit release: the update was stopped first"; fi
+    result true; return 0
+  fi
   if installed_new; then roll_back stopped; else fail_back stopped; fi
   exit 21
 }
@@ -759,11 +766,13 @@ trap on_stop EXIT
 # no new app should start without one. An update moves forward on purpose, hence --activate. A kit problem NEVER blocks the update (a blocked updater
 # can never deliver the fix): it is said in one line here, written to the result as kit_warning, and the update goes on. The bridge tells the owner
 # how to install the kit when it is really missing. Before ensure moves `current`, its target is kept: fail_back and roll_back put it back.
+KIT_WARNING="" KIT_READY="" FOLDERS_SCRIPT="$CHECKOUT/kit/scripts/talos-update.py"   # KIT_READY: the python3, once ensure_kit has made or found the release
 kit_warn() {  # kit_warn <one line>: the log line and the result's extra field (one line, nothing that would break the JSON)
   local w="${1%%$'\n'*}"
   w="$(printf '%s' "$w" | LC_ALL=C "$TR" -cd ' !#-[]-~' | "$HEAD" -c 300)"   # printable ASCII only (no quote, no backslash): a cut can never split a character
   say "kit: $w" >&2
-  RESULT_EXTRA="${RESULT_EXTRA:-},\"kit_warning\":\"$w\""
+  KIT_WARNING="$(printf '%s' "${KIT_WARNING:+$KIT_WARNING; }$w" | "$HEAD" -c 600)"   # one field, whatever number of steps had something to say
+  RESULT_EXTRA=",\"kit_warning\":\"$KIT_WARNING\""
 }
 # The python3 for the kit step, found the way the bridge does (apps/bridge/src/supervisor/worker-hook.ts appPython, then the PATH): TALOS_PYTHON only
 # when it is an absolute executable file whose real name is python3[.N], not a #! script, and either root's own or inside the real
@@ -857,6 +866,22 @@ ensure_kit() {
     *"sealed with other content"*) kit_warn "$(printf '%s\n' "$out" | "$GREP" -m1 'sealed with other content')" ;;   # also when current was moved (the note is then on stderr, after the change line)
     *) say "$out" ;;
   esac
+  KIT_READY="$py"
+}
+# hooks/ and scripts/ of an agent folder follow `current`, but the Talos files inside the folder, its hook list, its migrations and its .talos-version
+# do not: the new tree's talos-update.py brings every known agent folder up to the release `current` names (each one that fails is undone and named in
+# this log). Only once the new app is there to stay, so a rolled back update never touched a folder. The app gives no TALOS_APP_HOME (HardenedGit.scriptEnv),
+# so it is read from --result, which is <app home>/auto-update/result.json. A problem is a kit_warning, never a failed update.
+folders_due() { [ -n "$KIT_READY" ] && [ -f "$FOLDERS_SCRIPT" ] && [ ! -L "$FOLDERS_SCRIPT" ]; }
+# The app tells these from a problem of the kit release itself by how they begin (AutoUpdate.foldersWarningStart), and has its own line for them.
+folders_warn() { kit_warn "not every agent folder $1"; }
+follow_folders() {
+  local home="${TALOS_APP_HOME:-}" d
+  folders_due || return 0
+  d="$("$DIRNAME" "$RESULT")"
+  if [ -z "$home" ] && [[ "$d" = /*/auto-update ]]; then home="${d%/auto-update}"; fi
+  kit_py ${home:+"TALOS_APP_HOME=$home"} TALOS_UPDATE_STEP_TIMEOUT=120 "$KIT_READY" -I -B "$FOLDERS_SCRIPT" folders </dev/null \
+    || folders_warn "could be brought up to the new kit release; the lines above in the update log say which and what to run"
 }
 ensure_kit
 "$BASH_BIN" "$CHECKOUT/apps/desktop/scripts/install.sh" --from-release "$ZIP" --sha256 "$PIN" --team "$TEAM" --dest "$DEST" --no-relay-wait </dev/null
@@ -871,6 +896,9 @@ if [ "$rc" = 0 ]; then
       waited=$((waited + 1))
     done
   fi
+  KEEP_NEW=1
+  follow_folders
+  FOLDERS_DONE=1
   DONE=1
   result true
   chronos_refresh

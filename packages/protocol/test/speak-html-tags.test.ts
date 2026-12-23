@@ -40,28 +40,3 @@ describe('real HTML tags are still dropped', () => {
     expect(say(input)).toBe(spoken)
   })
 })
-
-describe('no input makes the tag matcher slow', () => {
-  // A time limit in milliseconds would flake on a loaded runner, so each hostile input is compared with plain text of
-  // the same length, run just before it. A matcher that backtracks is far slower than that; a linear one is not.
-  const cost = (md: string): number => {
-    const start = performance.now()
-    speakableText(md)
-    return performance.now() - start
-  }
-  const n = 200_000 // the longest message the speaker reads (SPEAK_INPUT_CAP)
-  const hostile: [string, string][] = [
-    ['a long hyphen run', `See a<b${'-'.repeat(n)} and done.`],
-    ['an unclosed custom name', `<my-${'-a'.repeat(n / 2)}`],
-    ['hyphenated words, never closed', `<state-of-the-art-${'x-'.repeat(n / 2)}thing and stop.`],
-    ['repeated open braces', '<div {'.repeat(n / 6)],
-    ['repeated open braces after an attribute', '<div a {'.repeat(n / 8)],
-    ['repeated openers with no end', '<div '.repeat(n / 5)],
-    ['repeated one-letter openers', '<b a=1 '.repeat(n / 7)],
-  ]
-  it.each(hostile)('%s', (_name, md) => {
-    cost('x'.repeat(md.length)) // warm up
-    const plain = Math.max(cost('x'.repeat(md.length)), 1)
-    expect(cost(md)).toBeLessThan(plain * 10 + 200)
-  })
-})

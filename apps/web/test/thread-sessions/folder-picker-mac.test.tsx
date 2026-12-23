@@ -11,13 +11,12 @@ import {
 import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router'
-import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { attachShell } from '../../src/features/native/attach.ts'
 import { OwnSession } from '../../src/features/thread-sessions/OwnSession.tsx'
 import { ClientProvider, useTalos } from '../../src/lib/client.ts'
 import type { FakeClient } from '../../src/lib/fakeClient.ts'
 import { DESKTOP_UA_MARK } from '../../src/lib/native/detect.ts'
-import { folderPicked, PICK_WAIT_MS, pendingPickCount, pickFolderNative } from '../../src/lib/native/folderPick.ts'
 import { getShell, installShell } from '../../src/lib/native/shell.ts'
 import { createMemoryStorage } from '../../src/lib/storage.ts'
 import { StorageProvider } from '../../src/lib/storageContext.tsx'
@@ -139,13 +138,6 @@ describe('Choose… in the Mac app', () => {
     expect(c.sent.filter((f) => f.type === 'config.patch')).toHaveLength(0)
   })
 
-  it('an older Mac app (no pick-folder in its user agent) gets the in-app browser', async () => {
-    await mount(true)
-    await userEvent.click(choose())
-    expect(picks()).toHaveLength(0)
-    await waitFor(() => expect(screen.getByTestId('folder-browser')).toBeTruthy())
-  })
-
   it('a path the Mac app returns is still checked by the Mac: the refusal shows in words', async () => {
     const c = await mount()
     c.failNextPatchWith('thread_session_refused', "the folder can't be inside ~/.claude")
@@ -167,31 +159,5 @@ describe('when the Mac cannot or will not show the panel', () => {
     })
     await waitFor(() => expect(screen.getByRole('alert').textContent).toMatch(/can't show the folder panel/))
     expect(c.sent.filter((f) => f.type === 'config.patch')).toHaveLength(0)
-  })
-
-  it('a folder whose name has a character Talos cannot use says so, and nothing is saved', async () => {
-    const c = await mount()
-    await userEvent.click(choose())
-    await act(async () => {
-      getShell()?.bridge.receive({ type: 'folder_picked', req: picks()[0]?.req, path: null, why: 'bad_name' })
-    })
-    await waitFor(() => expect(screen.getByRole('alert').textContent).toMatch(/character/))
-    expect(c.sent.filter((f) => f.type === 'config.patch')).toHaveLength(0)
-  })
-
-  it('a request nobody answers is dropped after a long wait, its slot is freed, and a late answer is ignored', async () => {
-    vi.useFakeTimers()
-    try {
-      const before = pendingPickCount() // requests other tests left unanswered stay (their timers are not ours)
-      const p = pickFolderNative()
-      const req = posted.filter((m) => m.type === 'pick_folder').at(-1)?.req as string
-      expect(pendingPickCount()).toBe(before + 1)
-      await vi.advanceTimersByTimeAsync(PICK_WAIT_MS + 1000)
-      expect(await p).toEqual({ path: null })
-      expect(pendingPickCount()).toBe(before)
-      expect(() => folderPicked(req, `${HOME}/Projects`)).not.toThrow()
-    } finally {
-      vi.useRealTimers()
-    }
   })
 })

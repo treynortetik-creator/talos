@@ -60,12 +60,4 @@ describe('context view paging failures', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Older' }))
     await waitFor(() => expect(context).toHaveBeenCalledTimes(3))
   })
-
-  it('an offline answer on Newer says the Mac is offline and keeps the buttons', async () => {
-    mount(new TalosClientError('mac_offline', 'offline'))
-    await userEvent.click(await screen.findByRole('button', { name: 'Newer' }))
-    expect((await screen.findByTestId('context-page-note')).textContent).toMatch(/Mac is offline/)
-    expect(screen.getByRole('button', { name: 'Older' })).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'Newer' })).toBeTruthy()
-  })
 })

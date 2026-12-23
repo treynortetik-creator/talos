@@ -1,6 +1,7 @@
-// Quick actions on a thread row (D36): Mark read / Mark unread, Mute, Archive. A long press or a right-click opens the
-// menu on any row (the Threads list and the phone's left menu); the Threads list rows also swipe (right: read or unread,
-// left: Archive), copied from the inbox rows (inbox/EventRow.tsx).
+// Quick actions on a thread row (D36): Mark read / Mark unread, Mute, Start a side chat (on a phone this is the only place
+// for it: the header's "..." is on wider screens) and Archive. A long press or a right-click opens the menu on any row (the
+// Threads list and the phone's left menu); the Threads list rows also swipe (right: read or unread, left: Archive), copied
+// from the inbox rows (inbox/EventRow.tsx).
 //
 // Mark read and Mark unread go through the relay and need only a connection. Mute and Archive are config patches
 // (useThreadPatch), so they need the Mac online, and Archive keeps ThreadEditor's rule: not the default thread, not a system
@@ -8,14 +9,17 @@
 import type { ThreadT } from '@talos-app/protocol'
 import { ownValue } from '@talos-app/protocol'
 import { type ReactNode, useEffect, useRef, useState } from 'react'
+import { useNavigate } from 'react-router'
 import { useTalos, useTalosClient } from '../../lib/client.ts'
 import { cn } from '../../ui/cn.ts'
 import { Popover, PopoverAnchor, PopoverContent } from '../../ui/index.ts'
 import { EDGE_PX } from '../phone/edgeSwipe.ts'
 import { withArchiveToggled } from './archiveTree.ts'
+import { ThreadEditor } from './manage/ThreadEditor.tsx'
 import { useThreadPatch } from './manage/useThreadPatch.ts'
 import { notifyAfterUnmute, rememberNotify } from './prevNotify.ts'
-import { readUpTo } from './readSeq.ts'
+import { readPoint } from './readSeq.ts'
+import { START_SIDE_CHAT, useCanStartSideChat } from './subThreads.ts'
 
 const PRESS_MS = 500
 const PRESS_SLOP_PX = 10
@@ -25,6 +29,8 @@ const SWIPE_PX = 80
 const SWIPE_START_PX = 8
 /** A swipe starts clear of both screen edges, which belong to the edge swipes that open the menu and the session panel. */
 const EDGE_CLEAR_PX = EDGE_PX + 12
+/** The menu keeps this far from the screen's edges: a row reaches the edge itself. */
+const MENU_EDGE_PX = 12
 
 /**
  * Why a thread cannot be archived, or null when it can. The same three rules ThreadEditor applies to its Archive button:
@@ -53,7 +59,15 @@ export function ThreadRowMenu({
   const client = useTalosClient()
   const unread = useTalos((s) => ownValue(s.unread, thread.id) ?? 0)
   const { threads, defaultThread, macOnline, busy, err, apply, setErr } = useThreadPatch()
+  const nav = useNavigate()
+  const canStartSideChat = useCanStartSideChat(thread)
+  const [sideChat, setSideChat] = useState(false)
+  const sideChatMade = useRef(false)
+  const row = useRef<HTMLDivElement>(null)
   const [open, setOpen] = useState(false)
+  // The thread as it was when the menu opened: its unread count and how far Mark read goes. A message that arrives while the
+  // menu is open stays unread, and does not turn Mark unread into Mark read under the finger (#2337).
+  const [opened, setOpened] = useState({ unread: 0, upTo: 0 })
   const [note, setNote] = useState<string | null>(null)
   const [dx, setDx] = useState(0)
   const dxRef = useRef(0)
@@ -78,11 +92,13 @@ export function ThreadRowMenu({
     if (press.current) clearTimeout(press.current)
     press.current = null
   }
+  const readNow = () => readPoint(client.store.getState(), thread.id)
   const openMenu = (why: string | null = null) => {
     armed.current = touching.current
     if (armed.current) suppressClick.current = true
     setNote(why)
     setErr(null)
+    setOpened(readNow())
     setOpen(true)
   }
   const lifted = () => {
@@ -99,13 +115,17 @@ export function ThreadRowMenu({
   }
 
   /** True when it worked. Read and unread both go through the relay: they need a live socket and a pinned device. */
-  const toggleRead = (): boolean => {
-    if (unread > 0) return client.markThreadRead(thread.id, readUpTo(client.store.getState()), { needConnection: true })
+  const toggleRead = (was: { unread: number; upTo: number }): boolean => {
+    if (was.unread > 0)
+      return client.markThreadRead(thread.id, was.upTo, { needConnection: true, unreadThen: was.unread })
+    // Something arrived since: the thread is unread already. The relay's mark-unread puts its mark just under the newest
+    // row, which would read the ones before it.
+    if (readNow().unread > 0) return true
     return client.markThreadUnread(thread.id)
   }
   const unreadFailed = 'Can’t reach Talos. Try again when you are back online.'
   const onToggleRead = () => {
-    if (toggleRead()) setOpen(false)
+    if (toggleRead(opened)) setOpen(false)
     else setNote(unreadFailed)
   }
   const onMute = async () => {
@@ -144,7 +164,7 @@ export function ThreadRowMenu({
     dxRef.current = 0
     setDx(0)
     if (final >= SWIPE_PX) {
-      if (!toggleRead()) openMenu(unreadFailed)
+      if (!toggleRead(readNow())) openMenu(unreadFailed)
     } else if (final <= -SWIPE_PX) {
       if (blocked || !macOnline) openMenu(blocked ?? 'Your Mac has to be online to archive a thread.')
       // No popover is open on a swipe, so a failure (the Mac refused a second change made on the same base, it dropped
@@ -154,12 +174,13 @@ export function ThreadRowMenu({
           if (ok) return
           armed.current = false
           setNote(null)
+          setOpened(readNow())
           setOpen(true)
         })
     }
   }
 
-  const readLabel = unread > 0 ? 'Mark read' : 'Mark unread'
+  const readLabel = (n: number) => (n > 0 ? 'Mark read' : 'Mark unread')
   const mac = 'Your Mac has to be online for this.'
   return (
     <Popover
@@ -172,6 +193,7 @@ export function ThreadRowMenu({
       <PopoverAnchor asChild>
         {/* biome-ignore lint/a11y/noStaticElementInteractions: long press, right-click and swipe are the touch and mouse routes; the keyboard route is the context-menu key on the link itself */}
         <div
+          ref={row}
           className={cn('relative overflow-hidden', className)}
           data-testid={`menu-wrap-${thread.id}`}
           onContextMenu={(e) => {
@@ -220,7 +242,7 @@ export function ThreadRowMenu({
               aria-hidden
               className="absolute inset-0 flex items-center justify-between bg-surface-2 px-4 text-sm font-medium"
             >
-              <span className="text-info">{readLabel}</span>
+              <span className="text-info">{readLabel(unread)}</span>
               <span className="text-danger">{thread.archived ? 'Restore' : 'Archive'}</span>
             </div>
           )}
@@ -241,6 +263,7 @@ export function ThreadRowMenu({
         aria-label={`Actions for ${thread.name}`}
         className="flex w-56 flex-col gap-1 p-1"
         align="end"
+        collisionPadding={MENU_EDGE_PX}
         data-testid="row-menu"
         // The finger that opened the menu is still down, or has only just lifted: the focus and click events the browser
         // makes up from it land outside the menu and must not close it.
@@ -254,7 +277,7 @@ export function ThreadRowMenu({
           className="flex min-h-11 items-center rounded-button px-3 text-left hover:bg-surface-2"
           onClick={onToggleRead}
         >
-          {readLabel}
+          {readLabel(opened.unread)}
         </button>
         <button
           type="button"
@@ -265,6 +288,20 @@ export function ThreadRowMenu({
         >
           {muted ? 'Unmute' : 'Mute'}
         </button>
+        {canStartSideChat && (
+          <button
+            type="button"
+            data-testid="row-side-chat"
+            className="flex min-h-11 items-center rounded-button px-3 text-left hover:bg-surface-2"
+            onClick={() => {
+              setOpen(false)
+              sideChatMade.current = false
+              setSideChat(true)
+            }}
+          >
+            {START_SIDE_CHAT}
+          </button>
+        )}
         <button
           type="button"
           data-testid="row-archive"
@@ -280,6 +317,24 @@ export function ThreadRowMenu({
           </p>
         )}
       </PopoverContent>
+      {/* never hidden by a change behind it (the Mac away for a moment): the sheet holds a typed name, and holds its own Start */}
+      {sideChat && (
+        <ThreadEditor
+          parent={thread}
+          canStart={canStartSideChat}
+          open
+          onOpenChange={setSideChat}
+          onCreated={(id) => {
+            sideChatMade.current = true
+            nav(`/t/${id}`)
+          }}
+          // the menu item that opened the sheet is gone: Cancel goes back to the row; a new side chat takes the screen itself
+          onCloseAutoFocus={(e) => {
+            e.preventDefault()
+            if (!sideChatMade.current) row.current?.querySelector('a')?.focus()
+          }}
+        />
+      )}
     </Popover>
   )
 }

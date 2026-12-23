@@ -161,6 +161,11 @@ export const refusedWaitingLine = (label: string): string =>
 export const usageRefusedLine =
   'Main was not restarted: it is on Claude Code’s usage-limit menu, and a restart would land on the same menu; it clears when the limit resets.'
 export const proofBadLine = 'Main was not restarted: a restart request that claimed to be yours did not verify.'
+/** The owner's own tap, dropped as too old to act on: the phone said it was sent, so this says it did nothing. */
+export const staleOwnerLine = (why: 'too_old' | 'before_start'): string =>
+  why === 'too_old'
+    ? 'Main was not restarted: your Restart agent request waited more than 5 minutes before Talos could act on it. If Main still needs a restart, tap Restart agent again.'
+    : 'Main was not restarted: your Restart agent request was made before Talos last started on this computer. If Main still needs a restart, tap Restart agent again; if you see this again, check the phone’s clock.'
 export function clockLine(why: string): string {
   if (why === 'time_before_launch')
     return 'Your phone’s restart request was signed before Talos started on this computer; it was treated as a session’s.'

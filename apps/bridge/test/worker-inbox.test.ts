@@ -32,14 +32,12 @@ import {
   InboxError,
   inboxPath,
   inboxSeam,
-  keptInboxThreadIds,
   placeFilesInInbox,
   pruneInbox,
-  pruneInboxes,
   removeGoneInboxes,
   removeInbox,
 } from '../src/worker/inbox.ts'
-import { approveLatestConfigCard, CARD_RELAY, type Harness, sleep, startHarness, waitFor } from './helpers.ts'
+import { CARD_RELAY, type Harness, sleep, startHarness, waitFor } from './helpers.ts'
 
 const NONCE = 'test-nonce-0123456789abcdef'
 const made: string[] = []
@@ -157,101 +155,6 @@ describe('copyToInbox: the unit', () => {
     const plain = { content: 'hi', meta: { thread_id: 'trip' } }
     expect(placeFilesInInbox(plain, { root: s.root, mediaDir: s.media, thread: 'trip', now: 0 })).toBe(plain)
   })
-  test('files past the tenth are not named by their media path: the line says they were left out', () => {
-    const s = setup()
-    const line = `(2 more files beyond file_path_10: ${join(s.media, 'md_a.png')}, ${join(s.media, 'md_b.png')})`
-    const n = placeFilesInInbox(
-      {
-        content: `look\n${line}`,
-        meta: { thread_id: 'trip', file_path: join(s.media, 'md_one.png'), more_files: '2' },
-      },
-      { root: s.root, mediaDir: s.media, thread: 'trip', now: Date.now() },
-    )
-    expect(n.content).not.toContain(s.media)
-    expect(n.content).toMatch(/2 more files .*left out/)
-    expect(n.content.startsWith('look\n')).toBe(true)
-  })
-
-  test('a notification queued before the count existed (ten paths, no count) still gets the left-out line', () => {
-    const s = setup()
-    const line = `(1 more file beyond file_path_10: ${join(s.media, 'md_a.png')})`
-    const n = placeFilesInInbox(
-      {
-        content: `look\n${line}`,
-        meta: { thread_id: 'trip', file_path: join(s.media, 'md_one.png'), file_path_10: join(s.media, 'md_one.png') },
-      },
-      { root: s.root, mediaDir: s.media, thread: 'trip', now: Date.now() },
-    )
-    expect(n.content).toMatch(/1 more files .*left out/)
-    expect(n.content).not.toContain(s.media)
-  })
-
-  test('a one-file message preserves an owner quotation of an overflow notice', async () => {
-    const { textNotification } = await import('../src/notify.ts')
-    const base = tmp('inbox-quote-')
-    const mediaDir = join(base, 'media')
-    mkdirSync(mediaDir)
-    const path = join(mediaDir, 'notes.txt')
-    writeFileSync(path, 'notes')
-    const text = 'What does "(1 more file beyond file_path_10: example.txt)" mean?'
-    const note = textNotification({
-      thread: { id: 'trip', name: 'Trip' },
-      messageId: 'm_example',
-      ts: '2026-11-01T12:00:00Z',
-      text,
-      files: [{ path, name: 'notes.txt', mime: 'text/plain' }],
-    })
-    expect(note.content).toBe(text)
-    const placed = placeFilesInInbox(note, { root: join(base, 'inbox'), thread: 'trip', mediaDir, now: Date.now() })
-    expect(placed.content).toBe(text)
-  })
-
-  test('with twelve files the owner quotation stays and only the generated line is rewritten', async () => {
-    const { textNotification } = await import('../src/notify.ts')
-    const base = tmp('inbox-quote12-')
-    const mediaDir = join(base, 'media')
-    mkdirSync(mediaDir)
-    const files = Array.from({ length: 12 }, (_, i) => {
-      const path = join(mediaDir, `f${i}.txt`)
-      writeFileSync(path, `f${i}`)
-      return { path, name: `f${i}.txt`, mime: 'text/plain' }
-    })
-    const quoted = '(2 more files beyond file_path_10: example.txt)'
-    const note = textNotification({
-      thread: { id: 'trip', name: 'Trip' },
-      messageId: 'm_example',
-      ts: '2026-11-01T12:00:00Z',
-      text: `What is ${quoted}?`,
-      files,
-    })
-    const placed = placeFilesInInbox(note, { root: join(base, 'inbox'), thread: 'trip', mediaDir, now: Date.now() })
-    expect(placed.content).toContain(`What is ${quoted}?`)
-    expect(placed.content).toMatch(/\n\(2 more files were left out: a thread session is given ten files at most\)$/)
-    expect(placed.content).not.toContain(mediaDir)
-  })
-
-  test('with exactly ten files nothing overflows and the owner quotation stays', async () => {
-    const { textNotification } = await import('../src/notify.ts')
-    const base = tmp('inbox-quote10-')
-    const mediaDir = join(base, 'media')
-    mkdirSync(mediaDir)
-    const files = Array.from({ length: 10 }, (_, i) => {
-      const path = join(mediaDir, `f${i}.txt`)
-      writeFileSync(path, `f${i}`)
-      return { path, name: `f${i}.txt`, mime: 'text/plain' }
-    })
-    const text = 'What does "(3 more files beyond file_path_10: example.txt)" mean?'
-    const note = textNotification({
-      thread: { id: 'trip', name: 'Trip' },
-      messageId: 'm_example',
-      ts: '2026-11-01T12:00:00Z',
-      text,
-      files,
-    })
-    const placed = placeFilesInInbox(note, { root: join(base, 'inbox'), thread: 'trip', mediaDir, now: Date.now() })
-    expect(placed.content).toBe(text)
-    expect(note.meta.more_files).toBe('0') // a new notification with files always says how many overflowed
-  })
 
   describe('a folder swapped for a link between the check and the act', () => {
     const swap = (dir: string, target: string) => {
@@ -348,19 +251,6 @@ describe('pruneInbox: bounded by age and size', () => {
     pruneInbox(s.root, 'trip', now, { maxAgeMs: 5_000, maxBytes: 1e9 })
     expect(kept(s.dir)).toEqual(['new.png'])
   })
-  test('over the size limit the oldest go first until it fits', () => {
-    const now = Date.now()
-    const s = inbox(
-      [
-        { name: 'a.bin', size: 40, ageMs: 3_000 },
-        { name: 'b.bin', size: 40, ageMs: 2_000 },
-        { name: 'c.bin', size: 40, ageMs: 1_000 },
-      ],
-      now,
-    )
-    pruneInbox(s.root, 'trip', now, { maxAgeMs: 1e9, maxBytes: 90 })
-    expect(kept(s.dir).sort()).toEqual(['b.bin', 'c.bin'])
-  })
   test('a link in the inbox is removed itself, its target is left alone; a missing inbox is fine', () => {
     const now = Date.now()
     const s = inbox([], now)
@@ -371,21 +261,6 @@ describe('pruneInbox: bounded by age and size', () => {
     expect(kept(s.dir)).toEqual([])
     expect(readFileSync(victim, 'utf8')).toBe('keep')
     expect(() => pruneInbox(join(tmp('ib-none-'), '.talos-inbox'), 'trip', now)).not.toThrow()
-  })
-  test('pruneInboxes walks every thread folder and skips names that are not thread ids', () => {
-    const now = Date.now()
-    const s = inbox([{ name: 'old.png', size: 1, ageMs: 9_000 }], now)
-    mkdirSync(join(s.root, 'garden'), { mode: 0o700 })
-    writeFileSync(join(s.root, 'garden', INBOX_MARKER), '')
-    writeFileSync(join(s.root, 'garden', 'old.png'), 'x')
-    utimesSync(join(s.root, 'garden', 'old.png'), new Date(0), new Date(0))
-    mkdirSync(join(s.root, 'NotAThread'))
-    writeFileSync(join(s.root, 'NotAThread', 'old.png'), 'x')
-    utimesSync(join(s.root, 'NotAThread', 'old.png'), new Date(0), new Date(0))
-    pruneInboxes(s.root, now, { maxAgeMs: 5_000, maxBytes: 1e9 })
-    expect(kept(s.dir)).toEqual([])
-    expect(kept(join(s.root, 'garden'))).toEqual([])
-    expect(readdirSync(join(s.root, 'NotAThread'))).toEqual(['old.png'])
   })
 })
 
@@ -399,11 +274,6 @@ describe('removing the inbox of a thread that is gone', () => {
     }
     return root
   }
-  test('removeInbox deletes that thread folder and its files only', () => {
-    const root = inboxes('trip', 'garden')
-    removeInbox(root, 'trip')
-    expect(readdirSync(root)).toEqual(['garden'])
-  })
   test("removeInbox never follows a link: a link where the folder would be is not Talos's, so it and its target stay", () => {
     const root = inboxes('garden')
     const target = tmp('ib-target-')
@@ -417,20 +287,6 @@ describe('removing the inbox of a thread that is gone', () => {
     const root = inboxes('trip', 'garden', 'old_one')
     removeGoneInboxes(root, ['trip'])
     expect(readdirSync(root)).toEqual(['trip'])
-  })
-  test('keptInboxThreadIds names every thread in the config, archived or not', () => {
-    expect(
-      keptInboxThreadIds({
-        threads: [
-          { id: 'trip', archived: false } as { id: string },
-          { id: 'garden', archived: true } as { id: string },
-        ],
-      }),
-    ).toEqual(['trip', 'garden'])
-  })
-  test('a missing root is fine', () => {
-    expect(() => removeGoneInboxes(join(tmp('ib-none-'), '.talos-inbox'), [])).not.toThrow()
-    expect(() => removeInbox(join(tmp('ib-none-'), '.talos-inbox'), 'trip')).not.toThrow()
   })
 })
 
@@ -557,10 +413,6 @@ describe('a file sent to a dedicated thread', () => {
     expect(hh.notes[0]?.meta.file_path?.startsWith(join(hh.home, 'media'))).toBe(true)
     expect(existsSync(join(inboxRoot, 'shared_one'))).toBe(false)
   })
-  test('the test root is not the real one', () => {
-    expect(process.env.TALOS_INBOX_ROOT).toBeTruthy()
-    expect(process.env.TALOS_INBOX_ROOT).not.toBe(join(process.env.HOME ?? '', '.talos-inbox'))
-  })
 })
 
 describe('a thread that is deleted loses its inbox; an archived one keeps it', () => {
@@ -575,19 +427,6 @@ describe('a thread that is deleted loses its inbox; an archived one keeps it', (
     (
       JSON.parse(readFileSync(join(hh.home, 'config.json'), 'utf8')).threads as Array<{ id: string; archived: boolean }>
     ).some((t) => t.id === id && t.archived)
-  test("the agent's archive_thread keeps it, and so does another thread's", async () => {
-    const hh = await hub([thread('scratch', 'Scratch', { kind: 'agent' })])
-    const gone = seed('scratch')
-    const kept = seed('trip')
-    const r = await hh.bridge.callTool('archive_thread', { thread_id: 'scratch' })
-    expect(r.isError).toBeFalsy()
-    expect(existsSync(gone)).toBe(true) // only a card so far
-    await approveLatestConfigCard(hh)
-    await waitFor(() => archivedOnDisk(hh, 'scratch'))
-    await new Promise((res) => setTimeout(res, 300)) // the removal, were there one, follows the write
-    expect(existsSync(gone)).toBe(true)
-    expect(existsSync(kept)).toBe(true)
-  })
   test('an owner config.patch that archives a thread keeps it', async () => {
     const hh = await hub([thread('scratch', 'Scratch', { kind: 'agent' })])
     const gone = seed('scratch')

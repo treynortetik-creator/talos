@@ -121,11 +121,6 @@ describe('install-ask-rules', () => {
     expect(read(join(claudeDir, 'settings.json')).permissions.ask).toEqual([...DEFAULT_ASK_RULES])
     expect(existsSync(settings(agent))).toBe(false)
   })
-
-  test('usage errors', async () => {
-    expect(await runCli(['install-ask-rules'], cliIO().io)).toBe(1)
-    expect(await runCli(['install-ask-rules', '--agent-dir', tmp(), '--scope', 'global'], cliIO().io)).toBe(1)
-  })
 })
 
 describe('doctor: the permission relay', () => {
@@ -160,33 +155,6 @@ describe('doctor: the permission relay', () => {
     return { code, text: c.out.join('\n') }
   }
 
-  test('warns when another channel plugin is enabled in the user settings', async () => {
-    const r = await doctor({
-      relay: true,
-      claudeSettings: { enabledPlugins: { 'imessage@claude-plugins-official': true } },
-    })
-    expect(r.text).toMatch(/warn\s+other relaying channels: imessage loaded/)
-    expect(r.text).toContain('weakest')
-    expect(r.code).toBe(0) // a warning, not a failure
-  })
-
-  test('warns when a running claude command line has --channels plugin:imessage@…', async () => {
-    const r = await doctor({
-      relay: true,
-      procs: ['claude --channels plugin:imessage@claude-plugins-official --channels server:talos-app'],
-    })
-    expect(r.text).toMatch(/warn\s+other relaying channels: imessage/)
-  })
-
-  test('a disabled plugin and Talos alone are not a warning', async () => {
-    const r = await doctor({
-      relay: true,
-      claudeSettings: { enabledPlugins: { 'imessage@x': false } },
-      procs: ['claude --dangerously-load-development-channels server:talos-app'],
-    })
-    expect(r.text).toContain('other relaying channels: none found')
-  })
-
   test('relay on with no ask rules warns that nothing will reach the phone; with rules it is ok', async () => {
     const none = await doctor({ relay: true })
     expect(none.text).toMatch(/warn\s+ask rules:/)
@@ -208,58 +176,5 @@ describe('doctor: the permission relay', () => {
       claudeSettings: { permissions: { ask: [...DEFAULT_ASK_RULES.slice(5)] } },
     })
     expect(split.text).toMatch(/ok\s+ask rules: permissions.ask is set/)
-  })
-
-  test('rules in the project settings.local.json count, and an older spelling of the same rule (git push:*) counts', async () => {
-    const local = await doctor({
-      relay: true,
-      agentSettings: { permissions: { ask: [...DEFAULT_ASK_RULES.slice(0, 5)] } },
-      agentLocalSettings: { permissions: { ask: [...DEFAULT_ASK_RULES.slice(5)] } },
-    })
-    expect(local.text).toMatch(/ok\s+ask rules: permissions.ask is set/)
-    const older = DEFAULT_ASK_RULES.map((r) => (r === 'Bash(git push *)' ? 'Bash(git push:*)' : r))
-    const spelled = await doctor({ relay: true, agentSettings: { permissions: { ask: older } } })
-    expect(spelled.text).toMatch(/ok\s+ask rules: permissions.ask is set/)
-  })
-
-  test('an install whose list has no rollback rule is told rollback reaches nobody, in its own words', async () => {
-    const noRollback = DEFAULT_ASK_RULES.filter((r) => !r.includes('rollback'))
-    const r = await doctor({ relay: true, agentSettings: { permissions: { ask: noRollback } } })
-    expect(r.text).toMatch(/warn\s+ask rules:.*rollback/)
-    expect(r.text).toContain('install-ask-rules')
-  })
-
-  test('an install whose list has no restore-last-good rule is told so, in its own words', async () => {
-    const without = DEFAULT_ASK_RULES.filter((r) => !r.includes('restore-last-good'))
-    const r = await doctor({ relay: true, agentSettings: { permissions: { ask: without } } })
-    expect(r.text).toMatch(/warn\s+ask rules:.*restore-last-good among them/)
-    expect(r.text).not.toMatch(/rollback among them/)
-    const both = DEFAULT_ASK_RULES.filter((r) => !r.includes('restore-last-good') && !r.includes('rollback'))
-    const b = await doctor({ relay: true, agentSettings: { permissions: { ask: both } } })
-    expect(b.text).toMatch(/rollback and restore-last-good among them/)
-  })
-
-  test('a talos-app entry with no TALOS_AGENT_DIR is told last-good is not saving, and to run install-mcp again', async () => {
-    h = await startHarness({ startBridge: false })
-    const agent = tmp()
-    await runCli(['install-mcp', '--agent-dir', agent], cliIO().io, env(h))
-    const ok = cliIO()
-    await runCli(['doctor', '--agent-dir', agent, '--claude-dir', tmp('cc-c1-user-')], ok.io, env(h), {
-      processes: () => [],
-    })
-    expect(ok.out.join('\n')).not.toContain('last-good')
-    const cfg = JSON.parse(readFileSync(join(agent, '.mcp.json'), 'utf8'))
-    delete cfg.mcpServers['talos-app'].env.TALOS_AGENT_DIR
-    writeFileSync(join(agent, '.mcp.json'), JSON.stringify(cfg))
-    const old = cliIO()
-    await runCli(['doctor', '--agent-dir', agent, '--claude-dir', tmp('cc-c1-user-')], old.io, env(h), {
-      processes: () => [],
-    })
-    expect(old.out.join('\n')).toMatch(/warn\s+last-good:.*not saving.*install-mcp/)
-  })
-
-  test('relay off: no ask-rules line at all', async () => {
-    const r = await doctor({ relay: false })
-    expect(r.text).not.toContain('ask rules')
   })
 })

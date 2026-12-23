@@ -31,6 +31,7 @@ import {
   ScheduleCardBindingError,
   type ScheduleCardPayloadT,
   type SchedulerAdapter,
+  seqSeenIn,
   signChallenge,
   toChronosChange,
   type V2_READ_OWNER_FRAME_TYPES,
@@ -45,6 +46,8 @@ export type BridgeDirection = 'in' | 'out'
 
 /** State that survives a "crash": ids already seen and ids delivered but never consumed. */
 export class BridgeState {
+  /** The highest event number seen from the relay: the hello says it, as the real Mac's does. */
+  seenSeq = 0
   readonly seen = new Set<string>()
   readonly unconsumed = new Set<string>()
   readonly consumed = new Set<string>()
@@ -117,6 +120,9 @@ const EMPTY_READ: Record<FakeReadType, (f: Record<string, unknown>) => Record<st
   'memory.roots_set': () => ({ folders: [], chosen: [], enabled: false, saved: true }),
   'mcp_added.request': () => ({ ok: true, servers: [] }),
   'nyx.read': () => ({ state: 'signed_out' }),
+  'waiting.request': (f) => ({ thread_id: f.thread_id, items: [], ...(f.op === 'list' ? {} : { outcome: 'gone' }) }),
+  'secret.keys': () => ({ ok: true, keys: [] }),
+  'secret.give': (f) => ({ card_id: f.card_id, state: 'refused', text: 'Not saved.' }),
   'memory.graph': () => ({ roots: [], nodes: [], edges: [], total_nodes: 0, truncated: false }),
   'readiness.request': () => ({
     report: {
@@ -144,7 +150,7 @@ const EMPTY_READ: Record<FakeReadType, (f: Record<string, unknown>) => Record<st
     sha256: 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',
   }),
   'memory.search': () => ({ hits: [], next_cursor: null, index: 'ready' }),
-  'speak.request': () => ({ state: 'failed', reason: 'no_tts', message: 'Your Mac has no voice set up yet.' }),
+  'speak.request': () => ({ state: 'failed', reason: 'no_tts', message: 'Your Mac has no voice yet.' }),
   'fs.list': () => ({ home: '/Users/alex', entries: [], more: 0 }),
   'files.list': (f) => ({
     thread_id: f.thread_id,
@@ -405,10 +411,11 @@ export class FakeBridge {
         const d = await sch.detail(frame.schedule_id, frame.report_run_id)
         if (!d) return err('schedule_not_found', 'No such scheduled job.')
         this.send({ type: 'ack', ref: id })
+        const { guard_truncated: _cut, ...detail } = d.detail // like the real bridge: not in the app's detail frame
         this.send({
           type: 'schedule.detail',
           request_id: frame.request_id,
-          detail: d.detail,
+          detail,
           report: d.report !== null && frame.report_run_id ? { run_id: frame.report_run_id, text: d.report } : null,
         })
         return
@@ -437,7 +444,15 @@ export class FakeBridge {
             expectedEtag: v.expectedEtag,
             clientRef: id,
             threadName: (t) => t ?? 'the default thread',
-            base: cur ? { schedule: cur.detail.schedule, prompt: cur.detail.prompt, guard: cur.detail.guard } : null,
+            base: cur
+              ? {
+                  schedule: cur.detail.schedule,
+                  prompt: cur.detail.prompt,
+                  guard: cur.detail.guard,
+                  ...(cur.detail.prompt_truncated ? { prompt_truncated: true } : {}),
+                  guard_truncated: cur.detail.guard_truncated,
+                }
+              : null,
           })
         } catch (e) {
           if (e instanceof ScheduleCardBindingError)
@@ -471,6 +486,7 @@ export class FakeBridge {
         else if (a === 'pause_all' || a === 'resume_all') await sch.setPaused('all', a === 'pause_all')
         else if (a === 'disable') await sch.disable(frame.schedule_id as string)
         else if (a === 'restart_scheduler') await sch.restartScheduler()
+        else if (a === 'take_over') (sch as { takeOver?(): void }).takeOver?.()
         else await sch.retryHeadless()
         this.send({ type: 'ack', ref: id })
         await this.emitScheduleStatus()
@@ -614,6 +630,7 @@ export class FakeBridge {
     const raw = parsed.raw as Record<string, unknown>
     this.rec.record('in', raw, text)
     const frame = parsed.frame
+    this.state.seenSeq = Math.max(this.state.seenSeq, seqSeenIn(frame))
     switch (frame.type) {
       case 'challenge': {
         const sig = await signChallenge(this.key.privateKey, frame)
@@ -631,6 +648,7 @@ export class FakeBridge {
           },
           agent_config_rev: this.opts.agentConfigRev ?? 0,
           ...(this.opts.standby ? { standby: true } : {}),
+          ...(this.state.seenSeq > 0 ? { seen_seq: this.state.seenSeq } : {}),
         })
         return
       }

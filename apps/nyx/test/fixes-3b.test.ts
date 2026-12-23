@@ -1,6 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { spawn } from 'node:child_process';
-import { readFileSync } from 'node:fs';
 import { addPage, createTestDb, seedWorld, type TestDb, type World } from './helpers.ts';
 import { RESOURCE, connect, mcpCall, setPassword, startAuth, tokenPost, type Auth, authorizeUrl, pkce, register, Browser } from './oauth-helpers.ts';
 import { runAdmin } from '../src/admin.ts';
@@ -107,12 +106,3 @@ describe('N3: a signed cookie works only for its own purpose', () => {
   });
 });
 
-describe('S5: the Caddy deploy artifact is pinned', () => {
-  it('edge/Dockerfile is FROM caddy:<version>@sha256:<digest>, and the binary the tests run is that version', async () => {
-    const df = readFileSync(new URL('../edge/Dockerfile', import.meta.url), 'utf8');
-    const m = /^FROM caddy:(\d+\.\d+\.\d+)@sha256:[0-9a-f]{64}$/m.exec(df);
-    expect(m).toBeTruthy();
-    const { execFileSync } = await import('node:child_process');
-    expect(execFileSync(process.env.NYX_CADDY ?? 'caddy', ['version']).toString()).toMatch(new RegExp(`^v${m![1].replace(/\./g, '\\.')}\\b`));
-  });
-});

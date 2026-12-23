@@ -2,12 +2,12 @@
 // and, with the Mac offline, a substring search over the messages cached on this device.
 import type { SearchFiltersT, SearchHitT } from '@talos-app/protocol'
 import { MATCH_IN_LABEL } from '@talos-app/protocol'
-import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { type ReactNode, type SelectHTMLAttributes, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useLocation, useNavigate, useNavigationType } from 'react-router'
 import { SearchFallbackError, TalosClientError, useTalos, useTalosClient } from '../../lib/client.ts'
 import { clockTime, dayLabel } from '../../lib/format.ts'
 import { useFeature } from '../../lib/v2Client.ts'
-import { IconClose, IconSearch } from '../../ui/icons.tsx'
+import { IconChevron, IconClose, IconSearch } from '../../ui/icons.tsx'
 import { Button, Input } from '../../ui/index.ts'
 import { searchBoxKeys } from '../../ui/keys.ts'
 import { useAgentName } from '../threads/useThreads.ts'
@@ -18,6 +18,7 @@ import {
   filtersFor,
   loadRecent,
   MIN_CHARS,
+  plainHit,
   pushRecent,
   RANGE_LABEL,
   SEARCH_WORDS,
@@ -38,8 +39,25 @@ type Status =
   | { kind: 'done'; cached: CacheReason | null }
   | { kind: 'error'; message: string }
 
-const select =
-  'min-h-11 rounded-pill border border-line bg-surface px-3 text-sm text-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus'
+const pill =
+  'min-h-11 shrink-0 rounded-pill border border-line bg-surface px-3 text-sm text-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus'
+
+/** A filter's drop-down, drawn by the app: WebKit paints its own white box in the dark look, and its list needs the scheme. */
+function FilterSelect(props: SelectHTMLAttributes<HTMLSelectElement>) {
+  return (
+    <span className="relative inline-flex max-w-[min(10rem,100%)] shrink-0">
+      <select
+        {...props}
+        className={`${pill} w-full appearance-none truncate pr-8 dark:scheme-dark [[data-theme=dark]_&]:scheme-dark [[data-theme=light]_&]:scheme-light`}
+      />
+      <IconChevron
+        width={14}
+        height={14}
+        className="pointer-events-none absolute inset-y-0 right-3 my-auto rotate-90 text-text-2"
+      />
+    </span>
+  )
+}
 
 /** A later page can repeat a hit the owner already has; list each message once. */
 const appendNew = (prev: SearchHitT[], next: SearchHitT[]): SearchHitT[] => {
@@ -188,11 +206,15 @@ function SearchEntry() {
               role="searchbox"
               aria-label="Search messages"
               placeholder="Search messages…"
+              // no spelling suggestion: with one up, the first tap on a hit only takes it
+              autoCorrect="off"
+              autoCapitalize="none"
+              spellCheck={false}
               value={text}
               onChange={(e) => setText(e.target.value)}
               onKeyDown={searchBoxKeys({ value: text, onClear: () => setText('') })}
               maxLength={200}
-              className="pr-11 pl-9"
+              className="pr-11 pl-9 [&::-webkit-search-cancel-button]:hidden"
             />
             {text && (
               <button
@@ -210,10 +232,13 @@ function SearchEntry() {
           </div>
         </div>
         {/* biome-ignore lint/a11y/useSemanticElements: a fieldset would add a border and legend; this is a toolbar of filters */}
-        <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Filters">
-          <select
+        <div
+          className="-mx-4 -my-1 flex items-center gap-2 overflow-x-auto px-4 py-1"
+          role="group"
+          aria-label="Filters"
+        >
+          <FilterSelect
             aria-label="Thread"
-            className={select}
             value={threadId}
             onChange={(e) => {
               const thread = e.target.value
@@ -226,10 +251,9 @@ function SearchEntry() {
                 {t.name}
               </option>
             ))}
-          </select>
-          <select
+          </FilterSelect>
+          <FilterSelect
             aria-label="From"
-            className={select}
             value={from}
             onChange={(e) => {
               const from = e.target.value as SearchFiltersT['from']
@@ -239,18 +263,17 @@ function SearchEntry() {
             <option value="any">Anyone</option>
             <option value="owner">You</option>
             <option value="agent">{agent}</option>
-          </select>
+          </FilterSelect>
           <button
             type="button"
             aria-pressed={hasFile}
             onClick={() => setFields((fields) => ({ ...fields, hasFile: !fields.hasFile }))}
-            className={`${select} ${hasFile ? 'border-accent bg-accent/15 font-semibold' : ''}`}
+            className={`${pill} ${hasFile ? 'border-accent bg-accent/15 font-semibold' : ''}`}
           >
             Has file
           </button>
-          <select
+          <FilterSelect
             aria-label="Time"
-            className={select}
             value={range}
             onChange={(e) => {
               const range = e.target.value as TimeRange
@@ -262,10 +285,10 @@ function SearchEntry() {
                 {RANGE_LABEL[r]}
               </option>
             ))}
-          </select>
+          </FilterSelect>
           <button
             type="button"
-            className={`${select} ml-auto`}
+            className={`${pill} ml-auto`}
             aria-label={`Sorted by ${sort === 'relevance' ? 'best match' : 'newest'}. Switch.`}
             onClick={() => setFields((f) => ({ ...f, sort: f.sort === 'relevance' ? 'newest' : 'relevance' }))}
           >
@@ -349,8 +372,7 @@ function SearchEntry() {
                 <li key={`${h.message_id}`}>
                   <HitRow
                     title={`# ${threadName.get(h.thread_id) ?? h.thread_id} · ${hitAuthor(h, agent)} · ${dayLabel(h.created_at)} ${clockTime(h.created_at)}`}
-                    snippet={h.snippet}
-                    marks={h.marks}
+                    {...plainHit(h)}
                     badge={
                       h.via === 'share' && h.match_in === 'text' ? 'in shared content' : MATCH_IN_LABEL[h.match_in]
                     }

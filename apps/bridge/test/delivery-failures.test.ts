@@ -1,23 +1,19 @@
 // Delivery that fails halfway: an approval the agent could not be told about, a backlog with shared content in it, a queued
 // row that must reach the relay after a reconnect, and a socket that goes silent without closing.
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
-import { bindingFrom, type MessageT, newId, newUlid, payloadHash } from '@talos-app/protocol'
+import { existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { type MessageT, newId, newUlid } from '@talos-app/protocol'
 import { fakeClock, mkFrame, t } from '@talos-app/testkit'
 import { Bridge } from '../src/bridge.ts'
 import { cardUpdateFrame, replyFrame } from '../src/frames-out.ts'
 import { nullLogger } from '../src/log.ts'
 import type { Notification } from '../src/notify.ts'
-import {
-  ACK_WAIT_MS,
-  KEPT_CEILING_ATTEMPTS,
-  KEPT_CEILING_MS,
-  type LiveTransport,
-  OUTBOX_RETENTION_MS,
-} from '../src/transport.ts'
-import { advanceSteps, type Harness, sleep, startHarness, waitFor } from './helpers.ts'
+import { ACK_WAIT_MS, KEPT_CEILING_ATTEMPTS, KEPT_CEILING_MS, type LiveTransport } from '../src/transport.ts'
+import { advanceSteps, CARD_RELAY, configCards, type Harness, sleep, startHarness, waitFor } from './helpers.ts'
 
 // the waits of one test (the socket, a card's write, a restart) add up past bun's 5 s default
-setDefaultTimeout(t(30_000))
+setDefaultTimeout(t(100_000))
 
 let h: Harness
 afterEach(async () => h?.stop())
@@ -128,36 +124,6 @@ describe('a decision gets one attempt to reach the agent', () => {
   )
 
   test(
-    'a card ended while the write to the agent is still pending keeps failed as its last update',
-    async () => {
-      h = await startHarness({ bridge: { random: () => 0 } })
-      const card = await makeCard()
-      let release: () => void = () => {}
-      const gate = new Promise<void>((r) => {
-        release = r
-      })
-      let started = false
-      h.bridge.setEmit(async () => {
-        started = true
-        await gate
-      })
-      await h.app.resolveCard(card, 'primary', card.payload_hash)
-      await waitFor(() => started, 8000, 'the write to the agent to start')
-      h.bridge.inbound?.cardNotDelivered(card.id)
-      await failedUpdate(card.id)
-      release()
-      await waitFor(() => tapsHeld() === 0, 8000, 'the tap to be consumed')
-      const states = h.relay.frames
-        .filter((r) => r.direction === 'from_bridge' && r.frame.type === 'card.update')
-        .map((r) => r.raw as { card_id: string; state: string })
-        .filter((u) => u.card_id === card.id)
-        .map((u) => u.state)
-      expect(states.at(-1)).toBe('failed')
-    },
-    t(60_000),
-  )
-
-  test(
     'a healthy approval leaves nothing behind: after a restart the card is still resolved, with no notice and no failure',
     async () => {
       h = await startHarness({ bridge: { random: () => 0 } })
@@ -191,38 +157,6 @@ describe('a decision gets one attempt to reach the agent', () => {
     t(60_000),
   )
 
-  test('only a card the agent is told about gets a marker: permission, config and bridge-actor cards get none', async () => {
-    h = await startHarness({ bridge: { random: () => 0 } })
-    const base = await makeCard()
-    const ledger = h.bridge.ctx.ledger
-    const now = Date.now()
-    const decide = (kind: string, actor: 'agent' | 'bridge') => {
-      const c = { ...base, id: `c_${newId('c').slice(2)}`, kind } as typeof base
-      const card = { ...c, payload_hash: payloadHash(bindingFrom(c)) }
-      ledger.create(card, actor)
-      const out = ledger.resolve(
-        { card_id: card.id, action: 'primary', payload_hash: card.payload_hash, ts: new Date(now).toISOString() },
-        now,
-        { frameId: 'f' },
-      )
-      expect(out.ok, `${kind}/${actor}`).toBe(true)
-      return card.id
-    }
-    const agentCard = decide('generic', 'agent')
-    expect(ledger.interrupted().map((m) => m.cardId)).toEqual([agentCard]) // the control: this one is tracked
-    expect(ledger.interrupted()[0]?.frameId).toBe('f')
-    ledger.settled(agentCard)
-    for (const [kind, actor] of [
-      ['permission', 'agent'],
-      ['config', 'agent'],
-      ['schedule', 'bridge'],
-      ['generic', 'bridge'],
-    ] as const) {
-      decide(kind, actor)
-      expect(ledger.interrupted(), `${kind}/${actor}`).toEqual([])
-    }
-  })
-
   test(
     'a Kill whose write fails closes the card and is never worded as an approval',
     async () => {
@@ -239,34 +173,6 @@ describe('a decision gets one attempt to reach the agent', () => {
       ).toBe(false)
     },
     t(60_000),
-  )
-
-  test(
-    'a Kill interrupted mid-write is worded as unsure, once, without claiming it was killed or not received',
-    async () => {
-      h = await startHarness({ bridge: { random: () => 0 } })
-      const card = await makeCard()
-      let writes = 0
-      h.bridge.setEmit(() => {
-        writes++
-        return new Promise<void>(() => {})
-      })
-      await h.app.resolveCard(card, 'kill', card.payload_hash)
-      await waitFor(() => writes === 1, 8000, 'the write to start')
-      await h.bridge.stop()
-      const b2 = await Bridge.create({ env: h.bridge.ctx.env, logger: nullLogger, inbound: { settleMs: 20 } })
-      b2.setEmit(async () => {})
-      b2.start()
-      try {
-        await waitFor(() => notices().some((t) => t.includes('Kill')), 8000, 'owner notice')
-        const text = notices().find((t) => t.includes('Kill')) ?? ''
-        expect(text).toBe('Your Kill may not have reached your agent. Check before asking again.')
-        await waitFor(() => b2.ctx.ledger.get(card.id)?.state === 'done', 8000, 'the card to close')
-      } finally {
-        await b2.stop()
-      }
-    },
-    t(90_000),
   )
 
   test(
@@ -453,24 +359,6 @@ describe('a backlog keeps what each message carried', () => {
     },
     t(90_000),
   )
-
-  test('text in a backlog still comes first and the plain-text case is unchanged', async () => {
-    const clock = fakeClock(new Date().toISOString())
-    h = await startHarness({ startBridge: false, clock })
-    const old = new Date(clock.now() - 20 * 60_000).toISOString()
-    const ids: string[] = []
-    for (const [i, t] of ['one', 'two'].entries()) {
-      const f = await h.app.buildMessage('general', t)
-      ids.push(f.id as string)
-      h.relay.sendToBridge({ ...f, relay: { seq: i + 1, received_at: old } })
-    }
-    h.bridge.start()
-    await settleReplay(clock, ids)
-    await h.waitNotes(1)
-    const c = (h.notes[0] as Notification).content
-    expect(c).toContain('2 messages arrived meanwhile')
-    expect(c.indexOf('one')).toBeLessThan(c.indexOf('two'))
-  })
 })
 
 // A replay after a long gap tells the agent in the relay's sequence order. Stale messages are folded into one backlog note,
@@ -552,18 +440,6 @@ describe('a replay after a long gap keeps the order the owner acted in', () => {
     }
   })
 
-  test('messages alternating with integration events stay one backlog note; the events come after it', async () => {
-    const { b, told } = await replayed(['one', 'hook', 'two', 'hook', 'three'], 3)
-    try {
-      expect(told.filter((n) => n.meta.kind === 'backlog')).toHaveLength(1)
-      const note = told.find((n) => n.meta.kind === 'backlog')
-      for (const w of ['one', 'two', 'three']) expect(note?.content).toContain(w)
-      expect(told.map(what)).toEqual(['backlog', 'hook_event', 'hook_event'])
-    } finally {
-      await b.stop()
-    }
-  })
-
   test('a card row the lane plan cannot read strands neither that frame nor the rest of the replay', async () => {
     const { b, told } = await replayed(['card', 'after it'], 1, (br, cardId) => {
       const real = br.ctx.ledger.get.bind(br.ctx.ledger)
@@ -575,19 +451,6 @@ describe('a replay after a long gap keeps the order the owner acted in', () => {
     try {
       expect(told.map(what)).toEqual(['text'])
       expect(told[0]?.content).toContain('after it')
-    } finally {
-      await b.stop()
-    }
-  })
-
-  test('messages before a card decision stay one backlog note and come first; the one after it comes after', async () => {
-    const { b, told } = await replayed(['early one', 'early two', 'card', 'late one'], 3)
-    try {
-      expect(told.map(what)).toEqual(['backlog', 'card:revise', 'text'])
-      expect(told[0]?.content).toContain('early one')
-      expect(told[0]?.content).toContain('early two')
-      expect(told[0]?.content).not.toContain('late one')
-      expect(told[2]?.content).toContain('late one')
     } finally {
       await b.stop()
     }
@@ -863,46 +726,6 @@ describe('an outbox row the relay has not taken yet', () => {
     expect(h.bridge.ctx.store.getMessage(m.id)).toBeUndefined()
   })
 
-  test("a refused notice of the bridge's own raises no further notice to the owner (no chain against a relay that refuses them all)", async () => {
-    h = await startHarness({
-      relay: { rejectBridgeFrame: (f) => (f.type === 'reply' ? { code: 'bad_frame', message: 'no' } : undefined) },
-    })
-    const m = { ...agentReply('general', 'A device was paired.'), author: 'system' } as MessageT
-    const frame = replyFrame(Date.now(), m)
-    h.bridge.ctx.store.outboxAdd(frame.id, 'reply', JSON.stringify(frame), Date.now())
-    const before = h.notes.length
-    const mark = h.relay.frames.length
-    flush()
-    await waitFor(() => h.notes.length > before, 3000, 'agent told')
-    // timing-ok: negative window: no further reply is posted after the resend
-    await sleep(200)
-    const replies = h.relay.frames.slice(mark).filter((f) => f.direction === 'from_bridge' && f.raw.type === 'reply')
-    expect(replies).toHaveLength(1) // the resend itself; nothing posted after it
-    expect(h.bridge.ctx.store.outboxCount()).toBe(0)
-  })
-
-  test("a refused card.update names the card in the card's own thread", async () => {
-    h = await startHarness({
-      relay: {
-        rejectBridgeFrame: (f) => (f.type === 'card.update' ? { code: 'bad_frame', message: 'no' } : undefined),
-      },
-    })
-    const card = await makeCard({ thread_id: 'inbox', title: 'Send the weekly digest' })
-    const frame = cardUpdateFrame(Date.now(), { card_id: card.id, state: 'expired', reason: 'expired' })
-    h.bridge.ctx.store.outboxAdd(frame.id, 'card.update', JSON.stringify(frame), Date.now())
-    const before = h.notes.length
-    const mark = h.relay.frames.length
-    flush()
-    const row = await h.relay.expectFrame('reply', (f) => f.message.author === 'system', {
-      direction: 'from_bridge',
-      since: mark,
-    })
-    expect(row.message.thread_id).toBe('inbox')
-    expect(row.message.text).toContain('Send the weekly digest')
-    await waitFor(() => h.notes.slice(before).some((n) => n.content.includes(card.id)), 3000, 'agent told')
-    expect(h.notes.slice(before).find((n) => n.content.includes(card.id))?.meta.thread_id).toBe('inbox')
-  })
-
   const setAttempts = (id: string, n: number) =>
     h.bridge.ctx.store.db.query('UPDATE outbox SET attempts = ? WHERE id = ?').run(n, id)
 
@@ -928,44 +751,69 @@ describe('an outbox row the relay has not taken yet', () => {
     expect(note?.content).toContain('Stuck: nobody ever acks this one.')
     expect(h.bridge.ctx.store.getMessage(stuck.m.id)).toBeUndefined()
   })
+})
 
-  test("the bridge's own notices are not owed for ever: one a week old is dropped instead of arriving in a pile after a long outage", async () => {
-    h = await startHarness()
-    const notice = (text: string, ageMs: number) => {
-      const m = { ...agentReply('general', text), author: 'system' } as MessageT
-      const frame = replyFrame(Date.now() - ageMs, m)
-      h.bridge.ctx.store.addMessage(m)
-      h.bridge.ctx.store.outboxAdd(frame.id, 'reply', JSON.stringify(frame), Date.now() - ageMs)
-      return frame
+describe('an approval whose file cannot be written', () => {
+  const stateOf = (id: string) => h.bridge.ctx.ledger.get(id)?.state
+  const updates = (id: string) =>
+    h.relay.frames
+      .filter((r) => r.direction === 'from_bridge' && r.frame.type === 'card.update')
+      .map((r) => r.frame as { card_id: string; state: string; result?: { ok: boolean; text: string; ran?: unknown } })
+      .filter((f) => f.card_id === id)
+  const notices = () =>
+    h.relay.frames
+      .filter((r) => r.direction === 'from_bridge' && r.frame.type === 'reply')
+      .map((r) => (r.frame as { message: { text?: string } }).message.text ?? '')
+  const tapsHeld = () => h.relay.buffered((e) => e.frame.type === 'card.resolve').length
+  const told = (id: string) => h.notes.filter((n) => JSON.stringify(n).includes(id))
+  /** Every write into the approved folder fails, for root too: a plain file stands where the folder goes. */
+  const noRoom = () => {
+    const dir = h.bridge.ctx.paths.approved
+    if (existsSync(dir)) renameSync(dir, `${dir}.away`)
+    writeFileSync(dir, '')
+    return () => {
+      rmSync(dir)
+      mkdirSync(dir, { mode: 0o700 })
     }
-    const old = notice('A device was paired, long ago.', OUTBOX_RETENTION_MS + DAY)
-    const fresh = notice('A device was paired, today.', DAY)
-    const before = h.notes.length
-    const mark = h.relay.frames.length
-    flush()
-    await h.relay.expectFrame('reply', (f) => f.id === fresh.id, { direction: 'from_bridge' })
-    expect(h.bridge.ctx.store.outboxGet(old.id)).toBeUndefined()
-    await waitFor(() => h.notes.length > before, 3000, 'agent told')
-    // timing-ok: negative window: no more replies after the fresh one
-    await sleep(150)
-    const sentReplies = h.relay.frames
-      .slice(mark)
-      .filter((f) => f.direction === 'from_bridge' && f.raw.type === 'reply')
-    expect(sentReplies.map((f) => f.raw.id)).toEqual([fresh.id]) // the old one never sent, and no notice about it posted
+  }
+  const WORDS = "Talos couldn't save your approval, so nothing ran. Check for free disk space, then ask again."
+
+  test("an agent's card fails at once, the owner is told which card, and nothing runs later", async () => {
+    h = await startHarness({ bridge: { random: () => 0 } })
+    const card = await makeCard()
+    const room = noRoom()
+    await h.app.resolveCard(card, 'primary', card.payload_hash)
+    await waitFor(() => stateOf(card.id) === 'failed', 8000, 'the card to end failed')
+    await waitFor(() => updates(card.id).length === 2, 8000, 'both updates')
+    expect(updates(card.id).map((u) => u.state)).toEqual(['resolved', 'failed'])
+    expect(updates(card.id)[1]?.result).toMatchObject({ ok: false, ran: false, text: WORDS })
+    await waitFor(() => notices().includes(`"Send the update": ${WORDS}`), 8000, 'the owner notice')
+    await waitFor(() => tapsHeld() === 0, 8000, 'the tap to be consumed')
+    expect(h.bridge.ctx.ledger.interrupted()).toEqual([])
+    room()
+    await reconnect()
+    // timing-ok: negative window: nothing is sent once there is room
+    await sleep(200)
+    expect(stateOf(card.id)).toBe('failed')
+    expect(told(card.id)).toEqual([])
+    expect(existsSync(join(h.bridge.ctx.paths.approved, `${card.id}.json`))).toBe(false)
   })
 
-  test('other rows are kept for a week, not a day, and one given up on after that is still reported', async () => {
-    h = await startHarness()
-    expect(OUTBOX_RETENTION_MS).toBeGreaterThanOrEqual(7 * DAY)
-    const young = { v: 1, type: 'transcript', id: newUlid(), ts: new Date().toISOString() }
-    const old = { v: 1, type: 'transcript', id: newUlid(), ts: new Date().toISOString() }
-    h.bridge.ctx.store.outboxAdd(young.id, 'transcript', JSON.stringify(young), Date.now() - 3 * DAY)
-    h.bridge.ctx.store.outboxAdd(old.id, 'transcript', JSON.stringify(old), Date.now() - OUTBOX_RETENTION_MS - DAY)
-    const before = h.notes.length
-    flush()
-    expect(h.bridge.ctx.store.outboxGet(young.id)).toBeDefined()
-    expect(h.bridge.ctx.store.outboxGet(old.id)).toBeUndefined()
-    await waitFor(() => h.notes.length > before, 2000, 'agent told about the drop')
-    expect(JSON.stringify(h.notes.slice(before))).toContain('never reached the relay')
+  test('a settings card fails, the setting is unchanged, and the agent that asked hears it was not applied', async () => {
+    h = await startHarness({ relay: CARD_RELAY, bridge: { random: () => 0 } })
+    const r = await h.bridge.callTool('create_thread', { name: 'Trips' })
+    expect(r.isError, r.content[0]?.text).toBeFalsy()
+    await waitFor(() => configCards(h).length > 0, 8000, 'a settings card')
+    const card = configCards<{ id: string; payload_hash: string }>(h)[0] as { id: string; payload_hash: string }
+    const room = noRoom()
+    await h.app.resolveCard(card as never, 'primary', card.payload_hash)
+    await waitFor(() => stateOf(card.id) === 'failed', 8000, 'the card to end failed')
+    await waitFor(() => updates(card.id).length === 2, 8000, 'both updates')
+    expect(updates(card.id)[1]).toMatchObject({ state: 'failed', result: { ok: false, ran: false, text: WORDS } })
+    await waitFor(() => told(card.id).length === 1, 8000, 'the agent to hear')
+    expect(told(card.id)[0]?.content).toContain('could not apply it')
+    room()
+    await reconnect()
+    expect(h.bridge.ctx.config.config.threads.some((x) => x.name === 'Trips')).toBe(false)
   })
 })

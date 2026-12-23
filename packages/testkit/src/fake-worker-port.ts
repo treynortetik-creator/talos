@@ -202,6 +202,8 @@ export function fakeWorkerPort(base: FakeClock, o: FakeWorkerPortOptions) {
   const trace = o.trace ?? (() => {})
   const audit: Array<[string, Record<string, string> | undefined]> = []
   const posts: Array<[string, string]> = []
+  /** The `quiet` each line of `posts` was given, in the same order. */
+  const quiet: Array<boolean | undefined> = []
   const hosts = o.hosts ?? new Map<string, FakeWorkerHost>()
   const plans: Array<{
     sessionId: string
@@ -325,10 +327,13 @@ export function fakeWorkerPort(base: FakeClock, o: FakeWorkerPortOptions) {
         machine: 'devbox',
       }),
     },
-    post: async (thread, text) => {
+    post: async (thread, text, q) => {
       const out = o.postOutcome?.() ?? 'sent'
       trace(['post', thread, text, out])
-      if (out === 'sent') posts.push([thread, text])
+      if (out === 'sent') {
+        posts.push([thread, text])
+        quiet.push(q)
+      }
       return out
     },
     ...(o.sdk ? { sdk: o.sdk } : {}),
@@ -342,6 +347,7 @@ export function fakeWorkerPort(base: FakeClock, o: FakeWorkerPortOptions) {
     clock,
     hosts,
     posts,
+    quiet,
     plans,
     reaps,
     reapFroms,

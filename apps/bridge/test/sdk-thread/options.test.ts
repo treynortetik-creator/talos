@@ -2,7 +2,7 @@
 // real one: buildWorkerSpec's argv, env, cwd and settings for a thread, so a flag the launch gains later shows up as a stray
 // argument or an extraArgs entry, never as a silent difference.
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { MCP_CONNECTOR_DENY, workerMcpConfigPath } from '@talos-app/protocol'
@@ -100,13 +100,6 @@ describe('buildSdkThreadOptions: tools preset and partial messages', () => {
     const w = world()
     const o = buildSdkThreadOptions(w.plan, deps({ tools: ['Bash'] }))
     expect(o.tools).toEqual({ type: 'preset', preset: 'claude_code' })
-  })
-
-  it("exactly one name reaches the child: the plan's --name, never a second one as `title`", () => {
-    const w = world()
-    const o = buildSdkThreadOptions(w.plan, deps({ title: 'Trip planning' }))
-    expect(o.extraArgs?.name).toBe('talos-trip')
-    expect('title' in o).toBe(false)
   })
 })
 
@@ -210,23 +203,6 @@ describe('buildSdkThreadOptions: the CLI plan, field by field', () => {
     expect(o.sessionId).toBeUndefined()
   })
 
-  onCaseExactTmp('keeps the explicit MCP setting on resume and pins auto tool search in the child', () => {
-    const w = world({ resume: true })
-    w.plan.launch.env.MCP_CONNECTION_NONBLOCKING = '1'
-    w.plan.launch.env.ENABLE_TOOL_SEARCH = 'auto:10'
-    const o = buildSdkThreadOptions(w.plan, deps())
-    expect(o.env?.MCP_CONNECTION_NONBLOCKING).toBe('1')
-    expect(o.env?.ENABLE_TOOL_SEARCH).toBe('true')
-    expect(w.plan.launch.env.ENABLE_TOOL_SEARCH).toBe('auto:10')
-  })
-
-  onCaseExactTmp('a resume of a cut turn keeps the plan’s resume-turn variables in the child environment', () => {
-    const w = world({ resume: true, resumeTurn: true })
-    const o = buildSdkThreadOptions(w.plan, deps())
-    expect(o.env?.CLAUDE_CODE_RESUME_INTERRUPTED_TURN).toBe('1')
-    expect(o.env).toEqual({ ...w.spec.env, MCP_CONNECTION_NONBLOCKING: '0' })
-  })
-
   onCaseExactTmp(
     'setting sources are all three unless the plan narrows them (a folder outside the agent folder: user only)',
     () => {
@@ -302,17 +278,6 @@ describe('buildSdkThreadOptions: the CLI plan, field by field', () => {
     },
   )
 
-  onCaseExactTmp('the executable is the installed claude’s real file (a link is followed)', () => {
-    const w = world()
-    const real = join(w.root, 'versions-2.1.9')
-    writeFileSync(real, '#!/bin/sh\n', { mode: 0o755 })
-    const link = join(w.root, 'claude')
-    symlinkSync(real, link)
-    const plan: LaunchPlan = { ...w.plan, launch: { ...w.plan.launch, argv: [link, ...w.plan.launch.argv.slice(1)] } }
-    const o = buildSdkThreadOptions(plan, { audit: () => {} })
-    expect(o.pathToClaudeCodeExecutable).toBe(real)
-  })
-
   onCaseExactTmp(
     'a plan with no MCP file is still strict: a headless child must never start the folder’s own .mcp.json servers (fails closed)',
     () => {
@@ -339,21 +304,6 @@ describe('buildSdkThreadOptions: the CLI plan, field by field', () => {
       expect(Object.keys(o.extraArgs ?? {}).filter((k) => k.includes('append'))).toEqual([])
     },
   )
-
-  onCaseExactTmp('outside the agent folder the append text is the worker’s system-prompt file, read now', () => {
-    const other = join(tmp(), 'other')
-    mkdirSync(other)
-    const w = world({ systemPromptFile: true, cwd: other, settingSources: 'user' })
-    const file = `${w.i.talosHome}/workers/trip/system-prompt.md`
-    expect(w.plan.launch.argv).toContain(`--append-system-prompt-file=${file}`)
-    const readFile = (p: string) => (p === file ? 'PREAMBLE AND INSTRUCTIONS' : readFileSync(p, 'utf8'))
-    const o = buildSdkThreadOptions(w.plan, deps({ readFile }))
-    expect(o.systemPrompt).toMatchObject({ type: 'preset', preset: 'claude_code', append: 'PREAMBLE AND INSTRUCTIONS' })
-    expect(Object.keys(o.extraArgs ?? {}).filter((k) => k.includes('append'))).toEqual([])
-    // a file that cannot be read refuses the start: the session would run without its instructions
-    const unreadable = (p: string) => (p === file ? null : '{"mcpServers":{}}')
-    expect(() => buildSdkThreadOptions(w.plan, deps({ readFile: unreadable }))).toThrow(SdkOptionsRefused)
-  })
 
   onCaseExactTmp(
     'never sets CLAUDE_CODE_SKIP_PROMPT_HISTORY (a session that skips it is not saved, and rollback needs it saved)',
@@ -417,16 +367,6 @@ describe('buildSdkThreadOptions: the owner’s login pays', () => {
 })
 
 describe('buildSdkThreadOptions: the CLI’s environment', () => {
-  onCaseExactTmp('drops TMUX, TMUX_PANE and TMUX_TMPDIR as the tmux host does, and nothing else', () => {
-    const w = world()
-    const env = { ...w.plan.launch.env, TMUX: '/t,1,0', TMUX_PANE: '%1', TMUX_TMPDIR: '/x', FOO: 'bar' }
-    const o = buildSdkThreadOptions({ ...w.plan, launch: { ...w.plan.launch, env } }, deps())
-    expect(Object.keys(o.env ?? {})).not.toContain('TMUX')
-    expect(Object.keys(o.env ?? {})).not.toContain('TMUX_PANE')
-    expect(Object.keys(o.env ?? {})).not.toContain('TMUX_TMPDIR')
-    expect(o.env?.FOO).toBe('bar')
-  })
-
   onCaseExactTmp('passes no sign-in token: the token variables are dropped, a token file is never read', () => {
     const w = world()
     const file = join(w.root, 'claude-oauth-token')

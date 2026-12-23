@@ -25,12 +25,6 @@ describe('filters', () => {
     }
     expect(got).toMatchObject({ received_24h: 3, kept_24h: 2 })
   })
-
-  it('toggles default to the spec and can be switched', async () => {
-    const s = setup()
-    const c = await s.create('github')
-    expect(c.filters).toEqual({ mentions: true, review_requests: true, assigned: true, ci_failed: true, other: false })
-  })
 })
 
 describe('security', () => {

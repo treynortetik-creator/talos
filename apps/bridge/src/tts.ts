@@ -17,7 +17,16 @@ export const AUDIO_MIME: Record<string, string> = {
 export type TtsResult = { ok: true; path: string; mime: string; ext: string } | { ok: false; reason: string }
 
 /** Something that can make one file without a new process (speak/tts-serve.ts); null means "run the command instead". */
-export type TtsWarm = { say(text: string, out: string): Promise<{ ok: true } | { ok: false; reason: string } | null> }
+export type TtsWarm = {
+  say(text: string, out: string, signal?: AbortSignal): Promise<{ ok: true } | { ok: false; reason: string } | null>
+}
+
+/** Lets the caller stop a synthesis: the running command is ended (its whole group) and no other step is tried. */
+export type TtsCancel = {
+  signal: AbortSignal
+  /** Set here while the kept-warm process is making it: stopping that one costs the next piece a new start. */
+  warm: boolean
+}
 
 /** One way of making the audio: the owner's command, the downloaded local voice, or the built-in macOS `say`. */
 export type TtsStep = {
@@ -32,7 +41,12 @@ export type TtsStep = {
 /** The steps to try in order (src/voice/route.ts), and the macOS voice for the `say` step. */
 export type TtsRoute = {
   steps(): TtsStep[]
-  say(text: string, out: string, timeoutMs?: number): Promise<{ ok: true } | { ok: false; reason: string }>
+  say(
+    text: string,
+    out: string,
+    timeoutMs?: number,
+    signal?: AbortSignal,
+  ): Promise<{ ok: true } | { ok: false; reason: string }>
 }
 
 /** Tries each step in turn; the first that writes audio wins. Without a route it is the owner's command alone, as before. */
@@ -45,6 +59,7 @@ export async function synthesize(
   route?: TtsRoute,
   /** The kinds of step that failed earlier in the same message: skipped while another step is left, each failure added. */
   failed?: Set<TtsStep['kind']>,
+  cancel?: TtsCancel,
 ): Promise<TtsResult> {
   const said = text.startsWith('-') ? ` ${text}` : text /* never starts with '-': no flag injection */
   if (!route) {
@@ -56,6 +71,7 @@ export async function synthesize(
       id,
       { kind: 'command', cmd: env.ttsCmd, ext: env.ttsExt, warm, timeoutS: env.ttsTimeoutS },
       undefined,
+      cancel,
     )
   }
   const steps = route.steps()
@@ -65,8 +81,8 @@ export async function synthesize(
   // silence between pieces); when every step has failed, all are tried again
   const fresh = failed ? steps.filter((s) => !failed.has(s.kind)) : steps
   for (const step of fresh.length > 0 ? fresh : steps) {
-    const res = await runStep(env, p, said, id, step, route)
-    if (res.ok) return res
+    const res = await runStep(env, p, said, id, step, route, cancel)
+    if (res.ok || cancel?.signal.aborted) return res // stopped: that says nothing about this voice, and no other is tried
     failed?.add(step.kind)
     first ??= res // the reason the owner's first choice gave
   }
@@ -80,8 +96,10 @@ async function runStep(
   id: string,
   step: TtsStep,
   route: TtsRoute | undefined,
+  cancel: TtsCancel | undefined,
 ): Promise<TtsResult> {
   const out = join(p.media, `tts-${id}.${step.ext}`)
+  const signal = cancel?.signal
   const fail = (reason: string): TtsResult => {
     try {
       unlinkSync(out) // a half-written file from a failed step must not be taken for audio
@@ -91,13 +109,21 @@ async function runStep(
     return { ok: false, reason }
   }
   if (step.kind === 'say') {
-    const r = await (route as TtsRoute).say(said, out, step.timeoutS * 1000)
+    const r = await (route as TtsRoute).say(said, out, step.timeoutS * 1000, signal)
     if (!r.ok) return fail(r.reason)
   } else {
-    const viaWarm = step.warm ? await step.warm.say(said, out) : null
+    if (cancel && step.warm) cancel.warm = true
+    const viaWarm = step.warm ? await step.warm.say(said, out, signal) : null
+    if (cancel) cancel.warm = false
     if (viaWarm && !viaWarm.ok) return fail(`command failed (${viaWarm.reason})`)
     if (!viaWarm) {
-      const res = await runArgv(fillArgv(step.cmd ?? [], { out, text: said }), step.timeoutS * 1000)
+      const res = await runArgv(
+        fillArgv(step.cmd ?? [], { out, text: said }),
+        step.timeoutS * 1000,
+        undefined,
+        Boolean(signal), // a wrapper script's model process must end with it
+        signal,
+      )
       if (!res.ok) return fail(res.reason === 'timeout' ? 'timed out' : `command failed (${res.reason})`)
     }
   }
@@ -109,6 +135,9 @@ async function runStep(
   const t = await runArgv(
     [env.ffmpeg, '-y', '-loglevel', 'error', '-i', out, '-c:a', 'aac', '-b:a', '48k', '-ac', '1', tmp],
     env.ttsTimeoutS * 1000,
+    undefined,
+    Boolean(signal),
+    signal,
   )
   if (!t.ok || !existsSync(tmp) || statSync(tmp).size === 0) {
     try {

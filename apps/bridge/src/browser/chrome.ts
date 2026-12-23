@@ -27,7 +27,10 @@ export const BROWSER_PORT = 9333
 export const BACKOFF_MS = [1000, 2000, 4000, 8000, 16_000, 30_000] as const
 /** A browser that stayed up this long starts the back-off over. */
 const GOOD_RUN_MS = 60_000
+/** How long a Chrome has to say where it listens and to answer there. */
 const START_MS = 20_000
+/** The wait before a Chrome that has not answered yet is asked again. */
+const ASK_AGAIN_MS = 250
 const CHECK_MS = 5000
 const CLOSE_MS = 5000
 
@@ -50,7 +53,7 @@ export type ChromeKeeperDeps = {
   /** The environment Chrome is picked from; only a short list of it is passed on. */
   env?: Record<string, string | undefined>
   spawn?(binary: string, args: string[], env: Record<string, string>): ChromeProcess
-  /** `webSocketDebuggerUrl` of `/json/version` on a loopback port, or null. */
+  /** `webSocketDebuggerUrl` of `/json/version` on a loopback port, or null when there was no usable answer (yet). */
   fetchVersion?(port: number): Promise<string | null>
   hostname?(): string
   pidAlive?(pid: number): boolean
@@ -395,9 +398,17 @@ export class ChromeKeeper {
     })
     let said = ''
     let announced = false
-    this.later(() => {
-      this.fail('Chrome did not start listening. Something else may be using its port.')
+    // ended by this keeper: whatever its port answers from here on, it is not the browser
+    let givenUp = false
+    const giveUp = (why: string) => {
+      givenUp = true
+      this.fail(why)
       child.kill('SIGKILL')
+    }
+    this.later(() => {
+      if (!announced) return giveUp('Chrome did not start listening. Something else may be using its port.')
+      this.d.log.warn('the browser was not accepted', { answer: 'no answer', pid: child.pid })
+      giveUp('It is taking too long to start. Talos is trying again.')
     }, START_MS)
     child.onStderr((chunk) => {
       if (announced) return
@@ -405,7 +416,7 @@ export class ChromeKeeper {
       const url = /DevTools listening on (\S+)\s/.exec(said)?.[1]
       if (!url) return
       announced = true
-      void this.confirm(child, url)
+      void this.confirm(child, url, () => givenUp, giveUp)
     })
     child.onExit(() => {
       done()
@@ -418,18 +429,36 @@ export class ChromeKeeper {
     })
   }
 
-  /** Our child said where it listens: believed only when it is on this computer and the port's own answer agrees. */
-  private async confirm(child: ChromeProcess, url: string): Promise<void> {
+  /**
+   * Our child said where it listens: believed only when it is on this computer and the port's own answer agrees. A different
+   * address is refused at once. No answer is not a different one (the first start of a freshly unpacked Chrome is slow): it is
+   * asked again until the start limit ends it.
+   */
+  private async confirm(
+    child: ChromeProcess,
+    url: string,
+    givenUp: () => boolean,
+    giveUp: (why: string) => void,
+  ): Promise<void> {
+    const over = () => this.stopped || this.child !== child || givenUp()
     const port = Number(LOOPBACK_BROWSER_URL.exec(url)?.[1] ?? 0)
-    const ok =
-      port > 0 &&
-      (this.d.port === 0 || port === this.d.port) &&
-      (await (this.d.fetchVersion ?? versionOf)(port)) === url
-    if (this.stopped || this.child !== child) return
-    if (!ok) {
-      this.fail('Chrome answered at an address that is not its own.')
-      child.kill('SIGKILL')
-      return
+    const mine = port > 0 && (this.d.port === 0 || port === this.d.port)
+    let answer: string | null = null
+    while (mine) {
+      answer = await (this.d.fetchVersion ?? versionOf)(port)
+      if (over()) return
+      if (answer !== null) break
+      await new Promise<void>((resolve) => {
+        const timer = this.d.clock.setTimeout(resolve, ASK_AGAIN_MS)
+        ;(timer as { unref?: () => void } | null)?.unref?.()
+      })
+      if (over()) return
+    }
+    if (over()) return
+    if (!mine || answer !== url) {
+      // which address is never logged: it is the key to a browser
+      this.d.log.warn('the browser was not accepted', { answer: 'different address', pid: child.pid })
+      return giveUp('Talos could not be sure this was the browser it started, so it closed it. Talos is trying again.')
     }
     this.clear()
     this.d.log.info('the browser is running', { pid: child.pid })

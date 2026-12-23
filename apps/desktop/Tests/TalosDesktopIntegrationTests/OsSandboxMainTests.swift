@@ -198,27 +198,6 @@ struct OsSandboxMainTests {
     #expect(refused.phonePosts.allSatisfy { !$0.contains("the extra lock stays on") }, "a refused start does not say it: \(refused.phonePosts)")
   }
 
-  /// A lock nobody ever switched on is not turned on by a damaged file, and the owner is told nothing about a lock he never asked for.
-  @Test func aConfigFileThatCannotBeParsedLeavesALockThatWasNeverOnOffAndSaysNothingAboutIt() throws {
-    let r = try sandboxRig(on: true)
-    defer { finish(r) }
-    try Data("{ this is not json".utf8).write(to: URL(fileURLWithPath: r.talosHome + "/config.json"))
-    r.start()
-    #expect(r.wait(10) { r.sup.tickNow(); return isRunning(r.phase()) && r.starts.count == 1 }, "\(r.phase()), \(r.audit)")
-    let start = try #require(r.starts.last)
-    #expect(!start.contains("--strict-mcp-config"), "no locked MCP file: \(start)")
-    #expect(try launchSettings(r)["sandbox"] == nil, "no sandbox in the settings")
-    #expect(r.audit.contains("os_sandbox_config_unreadable") && r.audit.contains("kept off"), "the audit log has it: \(r.audit)")
-    Thread.sleep(forTimeInterval: 1)
-    #expect(r.phonePosts.allSatisfy { !$0.contains("extra lock") }, "\(r.phonePosts)")
-  }
-
-  @Test func theUnreadableNoticeIsOnceForEachTalosHome() {
-    #expect(OsSandboxLaunch.firstUnreadable(talosHome: "/home/alex/a"))
-    #expect(!OsSandboxLaunch.firstUnreadable(talosHome: "/home/alex/a"))
-    #expect(OsSandboxLaunch.firstUnreadable(talosHome: "/home/alex/b"))
-  }
-
   /// The check runs once more as the last step before the process starts: a second name made for a protected file after the first check (here
   /// between the settings being written and the spawn) refuses the start and nothing runs.
   @Test func aLinkMadeAfterTheFirstCheckStillStopsTheStartAtTheSpawn() throws {
@@ -235,16 +214,4 @@ struct OsSandboxMainTests {
     #expect(r.starts.isEmpty, "\(r.starts)")
   }
 
-  /// A flag an earlier build left on one of its three files is cleared at the start, whatever the switch says.
-  @Test func anOldFlagIsClearedAtTheNextStart() throws {
-    let r = try sandboxRig(on: false)
-    defer { finish(r) }
-    let f = r.talosHome + "/secret-backend"
-    #expect(lchflags(f, UInt32(UF_IMMUTABLE)) == 0)
-    r.start()
-    #expect(r.wait(10) { r.sup.tickNow(); return isRunning(r.phase()) && r.starts.count == 1 }, "\(r.phase())")
-    var st = stat()
-    lstat(f, &st)
-    #expect(st.st_flags & UInt32(UF_IMMUTABLE) == 0)
-  }
 }

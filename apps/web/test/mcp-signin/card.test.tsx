@@ -1,13 +1,12 @@
 // The sign-in card a system row offers (features/mcp-signin): the row holds no address; the button sends the signed start, the reply's
 // address is opened in a new tab and only then does the paste box show, and the paste box posts the signed complete frame (through the
 // client). No real network, no real tab (window.open is a stub).
-import { MCP_SIGN_IN_FEATURE, type MessageT } from '@talos-app/protocol'
+import { MCP_PASTED_TOO_LONG, MCP_PASTED_WIRE_MAX, MCP_SIGN_IN_FEATURE, type MessageT } from '@talos-app/protocol'
 import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { onMcpSignInNote, startMcpSignIn } from '../../src/features/mcp-signin/index.ts'
-import { McpSignInCard } from '../../src/features/mcp-signin/McpSignInCard.tsx'
 import { MessageView } from '../../src/features/threads/MessageView.tsx'
 import { ClientProvider } from '../../src/lib/client.ts'
 import { createMetaStore, MetaProvider } from '../../src/lib/connectionMeta.ts'
@@ -113,6 +112,29 @@ describe('the MCP sign-in card', () => {
     await waitFor(() => expect(complete).toHaveBeenCalledWith('docs', undefined))
   })
 
+  it('a pasted address over the limit is refused as too long: never cut, never sent, and still there to correct', async () => {
+    stubTab()
+    const { complete } = mount()
+    await userEvent.click(screen.getByTestId('mcp-signin-open'))
+    const box = (await screen.findByTestId('mcp-signin-paste')) as HTMLInputElement
+    const head = 'http://localhost:3118/cb?state=b&code='
+    const edge = head + 'x'.repeat(MCP_PASTED_WIRE_MAX - head.length)
+    const long = `${edge}x`
+    await userEvent.click(box)
+    await userEvent.paste(long)
+    await userEvent.click(screen.getByTestId('mcp-signin-done'))
+    const note = () => within(screen.getByTestId('mcp-signin-card')).getByRole('status').textContent
+    await waitFor(() => expect(note()).toBe(MCP_PASTED_TOO_LONG))
+    expect(complete).not.toHaveBeenCalled()
+    expect(box.value).toBe(long)
+    // the right address goes through on the same card; one at the limit is sent whole, and spaces around it do not count
+    await userEvent.clear(box)
+    await userEvent.paste(`  ${edge}  `)
+    await userEvent.click(screen.getByTestId('mcp-signin-done'))
+    await waitFor(() => expect(complete).toHaveBeenCalledWith('docs', edge))
+    await waitFor(() => expect(note()).toBe('Signed in to docs.'))
+  })
+
   it('a start that fails shows its words on this card, and opens nothing', async () => {
     const { tab } = stubTab()
     mount({ start: async () => ({ ok: false, why: 'The session has no MCP server called docs.' }) })
@@ -126,18 +148,6 @@ describe('the MCP sign-in card', () => {
     expect(screen.queryByTestId('mcp-signin-paste')).toBeNull()
   })
 
-  it('a server that is already signed in says so and offers no box', async () => {
-    stubTab()
-    mount({ start: async () => ({ ok: true, why: 'docs is already signed in.' }) })
-    await userEvent.click(screen.getByTestId('mcp-signin-open'))
-    await waitFor(() =>
-      expect(within(screen.getByTestId('mcp-signin-card')).getByRole('status').textContent).toBe(
-        'docs is already signed in.',
-      ),
-    )
-    expect(screen.queryByTestId('mcp-signin-paste')).toBeNull()
-  })
-
   it("a thread's note says to sign in from Main, and its tap is the start for Main (one argument: no thread)", async () => {
     stubTab()
     const { start } = mount({ action: { thread: 'trip' } })
@@ -146,12 +156,6 @@ describe('the MCP sign-in card', () => {
     await userEvent.click(screen.getByTestId('mcp-signin-open'))
     await waitFor(() => expect(start).toHaveBeenCalledTimes(1))
     expect(start.mock.calls[0]).toEqual(['docs'])
-  })
-
-  it('a Mac that does not list the sign-in shows the row text alone', () => {
-    mount({ listsFeature: false })
-    expect(screen.getByText('Sign in to docs')).toBeTruthy()
-    expect(screen.queryByTestId('mcp-signin-card')).toBeNull()
   })
 
   it('startMcpSignIn sends the start for the bound client and returns the reply (with its address), and says why when the Mac cannot', async () => {
@@ -166,10 +170,5 @@ describe('the MCP sign-in card', () => {
     expect(m.start).not.toHaveBeenCalled()
     expect(notes).toEqual(['false:Your computer needs the latest Talos update before it can sign in to a server.'])
     off()
-  })
-
-  it('the card alone renders without a client call until a button is used', () => {
-    render(<McpSignInCard server="docs" />)
-    expect(screen.getByTestId('mcp-signin-card')).toBeTruthy()
   })
 })

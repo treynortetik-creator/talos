@@ -13,6 +13,7 @@ public final class ClaudeLoginSession: @unchecked Sendable {
   private let lock = NSLock()
   private var started = false
   private var stopped = false
+  private var code: Int32?
 
   public init(claude: String, env: [String: String], cols: Int = 600) {
     self.claude = claude
@@ -30,6 +31,10 @@ public final class ClaudeLoginSession: @unchecked Sendable {
     guard !lock.withLock({ stopped }) else { throw PtyHostError.startFailed("stopped") }
     var e = env
     if e["TERM"] == nil { e["TERM"] = "xterm-256color" }
+    host.onExit = { [weak self] info in
+      guard let self else { return }
+      self.lock.withLock { self.code = info.code }
+    }
     try host.start(executable: claude, args: ["auth", "login"], env: e, cwd: NSHomeDirectory())
     if let pid = host.childPid { signaller.own(pid, leaderStart: ProcessInspect.snapshot(pid)?.startTime ?? 0) }
     let late: Bool = lock.withLock {
@@ -75,4 +80,6 @@ public final class ClaudeLoginSession: @unchecked Sendable {
 
   public var pid: Int32? { host.childPid }
   public var isRunning: Bool { host.attachIfRunning() }
+  /// What the ended login exited with (0: it went well); nil while it runs, or when a signal ended it.
+  public var exitCode: Int32? { lock.withLock { code } }
 }

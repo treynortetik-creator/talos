@@ -1,5 +1,7 @@
 // A short drop of the relay link, or of the Mac, shows nothing (owner, 2026-11-15: "it flashes on and off pretty regularly");
 // one that lasts RELAY_DOWN_GRACE_MS (10 s) says so (lib/linkShown.ts). Sending still reads the real state.
+
+import { t } from '@talos-app/testkit'
 import { act, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Banners } from '../../src/features/threads/Banners.tsx'
@@ -10,6 +12,8 @@ import {
   setLinkGraceForTests,
 } from '../../src/lib/linkShown.ts'
 import { renderWith, setup } from '../cards/helpers.tsx'
+
+vi.setConfig({ testTimeout: t(65_000) })
 
 beforeEach(() => {
   resetLinkShownForTests()
@@ -78,26 +82,53 @@ describe('one steady state across reconnect attempts (#1766)', () => {
       expect(screen.getByText(offlineLine)).toBeTruthy()
     }
   })
+})
 
-  it('a reconnect that says ready and drops again does not clear it; one that stays up does', async () => {
+describe('the first open on a network that leaves the socket hanging (#2319)', () => {
+  const wait = (ms: number) =>
+    act(() => {
+      vi.advanceTimersByTime(ms)
+    })
+
+  it('says the server cannot be reached once the grace is over, and keeps saying it through the next dials', () => {
     const client = setup({})
-    link(client, 'online')
+    link(client, 'connecting') // the page's own first dial: it has never been online
     renderWith(<Banners />, client, '/t/general', '/t/:thread')
-    link(client, 'unreachable')
-    act(() => {
-      vi.advanceTimersByTime(RELAY_DOWN_GRACE_MS + 1_000)
-    })
-    link(client, 'online')
-    expect(screen.getByText(offlineLine)).toBeTruthy()
-    act(() => {
-      vi.advanceTimersByTime(RELAY_UP_STABLE_MS - 1_000)
-    })
-    link(client, 'unreachable')
-    expect(screen.getByText(offlineLine)).toBeTruthy()
-    link(client, 'online')
-    act(() => {
-      vi.advanceTimersByTime(RELAY_UP_STABLE_MS + 200)
-    })
+    wait(RELAY_DOWN_GRACE_MS - 1_000)
     expect(screen.queryByText(offlineLine)).toBeNull()
+    wait(2_000)
+    expect(screen.getByText("Can't reach your server.")).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Retry now' })).toBeTruthy()
+    // each dial hangs until the client gives up on it, then a short wait, then the next one
+    for (let i = 0; i < 3; i++) {
+      wait(9_000)
+      link(client, 'unreachable')
+      expect(screen.getByText("Can't reach your server.")).toBeTruthy()
+      wait(1_000)
+      link(client, 'connecting')
+      expect(screen.getByText("Can't reach your server.")).toBeTruthy()
+    }
+    link(client, 'online')
+    wait(RELAY_UP_STABLE_MS + 200)
+    expect(screen.queryByText(offlineLine)).toBeNull()
+  })
+
+  /** Moves the clock in small steps and says when (ms from now) the banner was up. */
+  const shownDuring = (ms: number) => {
+    const at: number[] = []
+    for (let t = 100; t <= ms; t += 100) {
+      wait(100)
+      if (screen.queryByText(offlineLine)) at.push(t)
+    }
+    return at
+  }
+
+  it('a link that comes back after the grace clears it within the stable wait, with nothing else re-rendering', () => {
+    const client = setup({})
+    link(client, 'connecting')
+    renderWith(<Banners />, client, '/t/general', '/t/:thread')
+    expect(shownDuring(12_000)[0]).toBeLessThanOrEqual(RELAY_DOWN_GRACE_MS + 200)
+    link(client, 'online')
+    expect(shownDuring(20_000).at(-1)).toBeLessThanOrEqual(RELAY_UP_STABLE_MS + 200)
   })
 })

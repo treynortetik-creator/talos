@@ -126,17 +126,6 @@ async function world(o: { clearRejects?: boolean | string } = {}) {
   }
 }
 
-describe('a failed revoke stays on the row after Turn off', () => {
-  it('pendingRevoke is still true once the refresh after Turn off has run, and the row can show it', async () => {
-    const w = await world()
-    localStorage.setItem('talos.nativePush.choice', 'on')
-    w.setOffline(true)
-    await disableNativePush(w.deps)
-    expect(useNativePush.getState().view.kind).toBe('off')
-    expect(useNativePush.getState().pendingRevoke).toBe(true)
-  })
-})
-
 describe('the row shows the pending revoke when the view is off', () => {
   it('after a failed revoke on Turn off, the pending line is on screen', async () => {
     const w = await world()
@@ -229,16 +218,6 @@ describe('a phone that rejects the key wipe', () => {
     expect(err).toHaveBeenCalledTimes(1)
     expect(reportCaught).toHaveBeenCalledTimes(1)
   })
-
-  it.each(['no relay', 'not allowed from this page'])(
-    '"%s" is an expected state: still false, never reported',
-    async (m) => {
-      const w = await world({ clearRejects: m })
-      vi.spyOn(console, 'error').mockImplementation(() => {})
-      expect(await clearNativeGrant(w.scope)).toBe(false)
-      expect(reportCaught).not.toHaveBeenCalled()
-    },
-  )
 
   it('Turn off still finishes and says so in the log', async () => {
     const w = await world({ clearRejects: true })

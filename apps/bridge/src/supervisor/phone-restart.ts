@@ -16,12 +16,10 @@ import {
   type HelperRestartReqT,
   HelperRestartRes,
   type JwkP256T,
-  MAIN_RESTART_CHECK_FILE,
-  MAIN_RESTART_CHECK_MAX_BYTES,
-  MainRestartCheckFile,
   verifyOwnerFrame,
 } from '@talos-app/protocol'
 import { writeAgentRequest } from '../agent-recover.ts'
+import { refusalOf } from '../restart-refusal.ts'
 import { restartedSince } from '../restart-since.ts'
 import { readSmallFile } from '../small-file.ts'
 import { REQUEST_MAX_BYTES } from './main-request.ts'
@@ -60,25 +58,12 @@ function requestId(home: string): string | null {
   }
 }
 
-/** Whoever runs the agent refused this request: why, in the phone's terms. Null while it says nothing of the kind. */
-function refusal(home: string, controlId: string): HelperRestartOutcomeT | null {
-  const f = readSmallFile(join(home, MAIN_RESTART_CHECK_FILE), MAIN_RESTART_CHECK_MAX_BYTES)
-  if (f.kind !== 'data') return null
-  try {
-    const last = MainRestartCheckFile.parse(JSON.parse(f.text)).last
-    if (last?.control_id !== controlId || last.outcome !== 'refused') return null
-    return last.detail === 'owner_stopped' || last.detail === 'too_soon' ? last.detail : 'refused'
-  } catch {
-    return null
-  }
-}
-
 /** Follows the written request until it was taken and not refused. One nobody took is withdrawn: it must not fire later. */
 async function outcomeOf(d: PhoneRestartDeps, controlId: string): Promise<HelperRestartOutcomeT> {
   for (let waited = 0; waited < TAKE_WAIT_MS; waited += LOOK_MS) {
     if (requestId(d.home) !== controlId) {
       for (let after = 0; ; after += LOOK_MS) {
-        const no = refusal(d.home, controlId)
+        const no = refusalOf(d.home, controlId)
         if (no) return no
         if (after >= REFUSAL_WAIT_MS) return 'restarting'
         await d.sleep(LOOK_MS)
@@ -86,7 +71,7 @@ async function outcomeOf(d: PhoneRestartDeps, controlId: string): Promise<Helper
     }
     await d.sleep(LOOK_MS)
   }
-  if (requestId(d.home) !== controlId) return refusal(d.home, controlId) ?? 'restarting'
+  if (requestId(d.home) !== controlId) return refusalOf(d.home, controlId) ?? 'restarting'
   try {
     unlinkSync(join(d.home, AGENT_REQUEST_FILE))
   } catch {

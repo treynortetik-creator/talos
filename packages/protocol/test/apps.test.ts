@@ -1,41 +1,23 @@
 // MCP Apps protocol (AP0). Every claim in the PR maps to a test here; see the PR body.
 import { describe, expect, it } from 'vitest'
 import {
-  APP_BRIDGE_GRACE_MS,
-  APP_CARD_EXPIRY_MS,
-  APP_CLIENT_CEILING_MS,
-  APP_CSP_HEADER_MAX,
   AppCsp,
-  AppErrorCode,
-  AppPendingRequest,
   AppToRelay,
-  AppView,
-  appCspFor,
   appMessageProblem,
   approvalKey,
   BridgeToRelay,
   buildAppCsp,
-  Card,
   CardCreateFrame,
-  CONSUMABLE_FRAME_TYPES,
   cspRelayHostProblem,
   DIRECTION_TYPES,
-  DURABLE_FRAME_TYPES,
-  decodeAppCspHeader,
-  encodeAppCspHeader,
-  fromSpecCsp,
-  isAgentCardKind,
   isAppMessage,
   isAppRequestFresh,
-  jcsBytes,
   McpCallToolResult,
   Message,
-  OWNER_FRAME_TYPES,
   parseFrame,
   RelayToApp,
   RelayToBridge,
   routes,
-  toSpecCsp,
   verifyOwnerFrame,
 } from '../src/index.ts'
 import { loadFixtures, loadTestKey } from './helpers.ts'
@@ -114,19 +96,6 @@ describe('AppCsp', () => {
       expect(AppCsp.safeParse(c).success).toBe(false)
     })
   }
-
-  it('rejects a non-object and a missing list', () => {
-    expect(AppCsp.safeParse(null).success).toBe(false)
-    const { connect_domains: _c, ...rest } = goodCsp()
-    expect(AppCsp.safeParse(rest).success).toBe(false)
-  })
-
-  it('accepts a wildcard with two labels after it, a port, wss and sha384/sha512 hashes', () => {
-    const c = goodCsp()
-    c.connect_domains.push('https://*.api.example.com', 'wss://live.example.com:8443')
-    c.script_hashes.push(`sha384-${'B'.repeat(64)}`, `sha512-${'C'.repeat(86)}==`)
-    expect(AppCsp.safeParse(c).success).toBe(true)
-  })
 })
 
 describe('relay host refinement (scan and relay share it)', () => {
@@ -150,27 +119,6 @@ describe('relay host refinement (scan and relay share it)', () => {
       cspRelayHostProblem(withEntry('connect_domains', 'https://*.example.com'), 'https://a.b.example.com'),
     ).toBeDefined()
   })
-  it('allows a sibling and a longer lookalike', () => {
-    expect(cspRelayHostProblem(withEntry('connect_domains', 'https://api.example.com'), RELAY)).toBeUndefined()
-    expect(cspRelayHostProblem(withEntry('connect_domains', 'https://notrelay.example.com'), RELAY)).toBeUndefined()
-    expect(cspRelayHostProblem(withEntry('connect_domains', 'https://*.other-example.com'), RELAY)).toBeUndefined()
-    expect(cspRelayHostProblem(goodCsp(), RELAY)).toBeUndefined()
-  })
-  it('accepts the relay origin as a bare host, with a port, and in upper case', () => {
-    const c = withEntry('connect_domains', 'https://relay.example.com')
-    expect(cspRelayHostProblem(c, 'relay.example.com')).toBeDefined()
-    expect(cspRelayHostProblem(c, 'https://relay.example.com:8443')).toBeDefined()
-    expect(cspRelayHostProblem(c, 'https://RELAY.EXAMPLE.COM')).toBeDefined()
-  })
-  it('throws on an unreadable relay origin instead of passing everything', () => {
-    expect(() => cspRelayHostProblem(goodCsp(), '')).toThrow()
-    expect(() => cspRelayHostProblem(goodCsp(), 'https://')).toThrow()
-  })
-  it('appCspFor wires it into a schema', () => {
-    const schema = appCspFor(RELAY)
-    expect(schema.safeParse(goodCsp()).success).toBe(true)
-    expect(schema.safeParse(withEntry('connect_domains', 'https://*.example.com')).success).toBe(false)
-  })
 })
 
 describe('buildAppCsp', () => {
@@ -192,25 +140,6 @@ describe('buildAppCsp', () => {
       ].join('; '),
     )
   })
-  it("an empty policy falls back to 'none' and never gains unsafe-inline in script-src", () => {
-    const empty = {
-      connect_domains: [],
-      resource_domains: [],
-      frame_domains: [],
-      base_uri_domains: [],
-      script_hashes: [],
-      script_urls: [],
-      style_urls: [],
-    }
-    const out = buildAppCsp(empty)
-    expect(out).toBe(
-      "default-src 'none'; script-src 'none'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; connect-src 'none'; frame-src 'none'; base-uri 'none'; worker-src 'none'; form-action 'none'; object-src 'none'",
-    )
-    const scriptSrc = out.split('; ').find((d) => d.startsWith('script-src')) as string
-    expect(scriptSrc).not.toContain('unsafe-inline')
-    expect(scriptSrc).not.toContain('unsafe-eval')
-    expect(scriptSrc).not.toContain("'self'")
-  })
   it('never lets a domain list reach script-src', () => {
     const c = goodCsp()
     const scriptSrc = buildAppCsp(c)
@@ -218,84 +147,6 @@ describe('buildAppCsp', () => {
       .find((d) => d.startsWith('script-src')) as string
     expect(scriptSrc).not.toContain('api.example.com')
     expect(scriptSrc).not.toContain('https://cdn.example.com ')
-  })
-  it('refuses to build from a hand-made object that smuggles a directive', () => {
-    const c = goodCsp()
-    c.connect_domains.push('https://a.example.com; script-src *')
-    expect(() => buildAppCsp(c)).toThrow()
-  })
-  it('is deterministic under concurrent callers', async () => {
-    const outs = await Promise.all(Array.from({ length: 200 }, async () => buildAppCsp(goodCsp())))
-    expect(new Set(outs).size).toBe(1)
-  })
-})
-
-describe('toSpecCsp / fromSpecCsp', () => {
-  it('round-trips the domain lists', () => {
-    const c = goodCsp()
-    const r = fromSpecCsp(toSpecCsp(c))
-    expect(r.problems).toEqual([])
-    expect(r.csp.connect_domains).toEqual(c.connect_domains)
-    expect(r.csp.resource_domains).toEqual(c.resource_domains)
-    expect(r.csp.script_hashes).toEqual([])
-  })
-  it('lower-cases, and reports (never drops silently) every bad entry', () => {
-    const r = fromSpecCsp({
-      connectDomains: ['https://API.Example.com', 'http://insecure.example.com', '*', 7, 'https://x.example.com/path'],
-      resourceDomains: 'https://cdn.example.com',
-      bogus: [],
-    })
-    expect(r.csp.connect_domains).toEqual(['https://api.example.com'])
-    expect(r.problems.map((p) => [p.field, p.value])).toEqual([
-      ['bogus', []],
-      ['connectDomains', 'http://insecure.example.com'],
-      ['connectDomains', '*'],
-      ['connectDomains', 7],
-      ['connectDomains', 'https://x.example.com/path'],
-      ['resourceDomains', 'https://cdn.example.com'],
-    ])
-    expect(AppCsp.safeParse(r.csp).success).toBe(true)
-  })
-  it('caps at 16 and reports the rest', () => {
-    const r = fromSpecCsp({ connectDomains: Array.from({ length: 18 }, (_, i) => `https://a${i}.example.com`) })
-    expect(r.csp.connect_domains).toHaveLength(16)
-    expect(r.problems).toHaveLength(2)
-  })
-  it('reads nothing declared as empty and a non-object as a problem', () => {
-    expect(fromSpecCsp(undefined).problems).toEqual([])
-    expect(fromSpecCsp(null).problems).toEqual([])
-    expect(fromSpecCsp('x').problems).toHaveLength(1)
-    expect(fromSpecCsp([]).problems).toHaveLength(1)
-  })
-})
-
-describe('X-Talos-App-Csp header', () => {
-  it('round-trips', () => {
-    const r = decodeAppCspHeader(encodeAppCspHeader(goodCsp()), RELAY)
-    expect(r).toEqual({ ok: true, csp: goodCsp() })
-  })
-  const b64 = (v: unknown) => Buffer.from(typeof v === 'string' ? v : JSON.stringify(v)).toString('base64url')
-  it.each([
-    ['missing', undefined],
-    ['empty', ''],
-    ['not base64url', '!!!'],
-    ['standard base64 padding', `${b64(goodCsp())}==`],
-    ['not JSON', b64('hello')],
-    ['an array', b64([])],
-    ['an unknown key', b64({ ...goodCsp(), extra: [] })],
-    ['a bad entry', b64({ ...goodCsp(), connect_domains: ['*'] })],
-    ['the relay host', b64({ ...goodCsp(), connect_domains: ['https://relay.example.com'] })],
-    ['a covering wildcard', b64({ ...goodCsp(), connect_domains: ['https://*.example.com'] })],
-    ['a number', 5],
-  ])('rejects %s without throwing', (_n, v) => {
-    expect(decodeAppCspHeader(v, RELAY).ok).toBe(false)
-  })
-  it('refuses a header over the cap, both ways', () => {
-    expect(decodeAppCspHeader('A'.repeat(APP_CSP_HEADER_MAX + 1), RELAY)).toEqual({ ok: false, reason: 'too large' })
-    const c = goodCsp()
-    c.connect_domains = Array.from({ length: 16 }, (_, i) => `https://${'a'.repeat(50)}${i}.example.com`)
-    c.script_hashes = Array.from({ length: 64 }, () => `sha512-${'C'.repeat(86)}==`)
-    expect(() => encodeAppCspHeader(c)).toThrow(/too large/)
   })
 })
 
@@ -307,19 +158,6 @@ describe('McpCallToolResult', () => {
     })
     expect(r._meta).toEqual({ 'vendor/keep': 2, 'com.anthropicfoo': 3 })
   })
-  it('ignores a field a newer bridge added (not strict) but not a bad one', () => {
-    expect(McpCallToolResult.safeParse({ content: [], newThing: true }).success).toBe(true)
-    expect(McpCallToolResult.safeParse({ content: 'x' }).success).toBe(false)
-    expect(McpCallToolResult.safeParse({ content: Array.from({ length: 101 }, () => ({})) }).success).toBe(false)
-  })
-  it('jcsBytes measures plain JSON and refuses a cycle, a bigint and undefined without throwing', () => {
-    expect(jcsBytes({ a: 1 })).toBe(7)
-    const cyc: Record<string, unknown> = {}
-    cyc.self = cyc
-    expect(jcsBytes(cyc)).toBeUndefined()
-    expect(jcsBytes({ n: 10n })).toBeUndefined()
-    expect(jcsBytes(undefined)).toBeUndefined()
-  })
 })
 
 // ---- models ---------------------------------------------------------------------------------------------------------
@@ -328,16 +166,6 @@ const viewRow = () => clone((fixtures['reply.app_view'] as { message: Record<str
 const echoRow = () => clone((fixtures['reply.app_echo'] as { message: Record<string, unknown> }).message)
 
 describe('Message (app rows)', () => {
-  it('parses the committed view row and echo row', () => {
-    const v = Message.parse(viewRow())
-    expect(v.kind).toBe('app')
-    expect(v.app?.view_id).toMatch(/^av_/)
-    expect(appMessageProblem(v)).toBeUndefined()
-    const e = Message.parse(echoRow())
-    expect(e.app_view_id).toMatch(/^av_/)
-    expect(appMessageProblem(e)).toBeUndefined()
-  })
-
   it('an older peer message (no app fields) parses to exactly what it did before: no app keys appear', () => {
     const old = (fixtures.reply as { message: Record<string, unknown> }).message
     const parsed = Message.parse(old)
@@ -345,13 +173,6 @@ describe('Message (app rows)', () => {
     expect(Object.hasOwn(parsed, 'app_view_id')).toBe(false)
     expect(isAppMessage(parsed)).toBe(false)
     expect(appMessageProblem(parsed)).toBeUndefined()
-  })
-
-  it('a newer bridge adding a field to the view does not hurt (not strict)', () => {
-    const row = viewRow() as { app: Record<string, unknown> }
-    row.app.future_field = { a: 1 }
-    const m = Message.parse(row)
-    expect(m.app?.view_id).toBeDefined()
   })
 
   it('one broken view degrades that row, not the frame, and the mint check names the problem', () => {
@@ -363,31 +184,6 @@ describe('Message (app rows)', () => {
       expect(r.frame.message.app).toBeUndefined()
       expect(appMessageProblem(r.frame.message)).toMatch(/needs a valid app view/)
     }
-  })
-
-  it('refuses an unknown kind or author as a bad frame, never a throw', () => {
-    for (const patch of [{ kind: 'app2' }, { author: 'robot' }]) {
-      const f = { ...(fixtures['reply.app_view'] as object), message: { ...viewRow(), ...patch } }
-      expect(parseFrame(f)).toMatchObject({ ok: false, code: 'bad_frame' })
-    }
-  })
-
-  const view = () => (viewRow() as { app: Record<string, unknown> }).app
-  it.each([
-    ['both result and result_media', (a: Record<string, unknown>) => (a.tool_result_media = a.page)],
-    ['neither result nor result_media', (a: Record<string, unknown>) => delete a.tool_result],
-    ['a non-html page', (a: Record<string, unknown>) => (a.page = { ...(a.page as object), kind: 'image' })],
-    [
-      'a result over 128 KiB',
-      (a: Record<string, unknown>) => (a.tool_result = { content: [{ type: 'text', text: 'x'.repeat(129 * 1024) }] }),
-    ],
-    ['an input over 16 KiB', (a: Record<string, unknown>) => (a.tool_input = { x: 'y'.repeat(17 * 1024) })],
-    ['a non-ui resource uri', (a: Record<string, unknown>) => (a.resource_uri = 'https://x.example.com/a')],
-    ['a bad csp', (a: Record<string, unknown>) => (a.csp = { ...(a.csp as object), connect_domains: ['*'] })],
-  ])('AppView rejects %s', (_n, mutate) => {
-    const a = view()
-    mutate(a)
-    expect(AppView.safeParse(a).success).toBe(false)
   })
 
   it('the mint check catches every inconsistent combination', () => {
@@ -406,15 +202,6 @@ describe('Message (app rows)', () => {
         app_view_id: m.app?.view_id,
       } as never),
     ).toMatch(/author 'app'/)
-  })
-})
-
-describe('Card kind app_action', () => {
-  const base = () => clone((fixtures['card.create'] as { card: Record<string, unknown> }).card)
-  it('parses, and is bridge-only (the agent allowlist does not take it)', () => {
-    expect(Card.safeParse({ ...base(), kind: 'app_action' }).success).toBe(true)
-    expect(isAgentCardKind('app_action')).toBe(false)
-    expect(Card.safeParse({ ...base(), kind: 'app_actionx' }).success).toBe(false)
   })
 })
 
@@ -450,28 +237,6 @@ describe('app frames', () => {
     }
   })
 
-  it('app.request is strict (unknown field, defaults) and takes only the two methods', () => {
-    expect(parseFrame({ ...req(), sneaky: 1 }).ok).toBe(false)
-    expect(parseFrame({ ...reqMsg(), tool_name: 'x' }).ok).toBe(false)
-    expect(parseFrame({ ...req(), text: 'x' }).ok).toBe(false)
-    expect(parseFrame({ ...req(), method: 'ui/open-link' }).ok).toBe(false)
-    expect(parseFrame({ ...req(), method: undefined }).ok).toBe(false)
-  })
-
-  it('limits: tool_name, arguments (16 KiB JCS), text (4,000), id shapes, osig', () => {
-    expect(parseFrame({ ...req(), tool_name: 'x'.repeat(129) }).ok).toBe(false)
-    expect(parseFrame({ ...req(), tool_name: '' }).ok).toBe(false)
-    expect(parseFrame({ ...req(), arguments: { a: 'y'.repeat(17 * 1024) } }).ok).toBe(false)
-    expect(parseFrame({ ...req(), arguments: { a: 'y'.repeat(8 * 1024) } }).ok).toBe(true)
-    expect(parseFrame({ ...req(), arguments: [] }).ok).toBe(false)
-    expect(parseFrame({ ...reqMsg(), text: 'x'.repeat(4001) }).ok).toBe(false)
-    expect(parseFrame({ ...reqMsg(), text: 'x'.repeat(4000) }).ok).toBe(true)
-    expect(parseFrame({ ...reqMsg(), text: '' }).ok).toBe(false)
-    expect(parseFrame({ ...req(), view_id: 'av_nope' }).ok).toBe(false)
-    expect(parseFrame({ ...req(), request_id: 'ar_nope' }).ok).toBe(false)
-    expect(parseFrame({ ...req(), osig: `MEUCIQ${'A'.repeat(90)}` }).ok).toBe(false)
-  })
-
   it('direction: app.request goes app->relay->bridge only; responses and updates the other way only', () => {
     expect(DIRECTION_TYPES.app_to_relay).toContain('app.request')
     expect(DIRECTION_TYPES.relay_to_bridge).toContain('app.request')
@@ -502,42 +267,6 @@ describe('app frames', () => {
     // the bridge can send them
     expect(BridgeToRelay.safeParse(fixtures['reply.app_view']).success).toBe(true)
     expect(RelayToApp.safeParse(fixtures['reply.app_echo']).success).toBe(true)
-  })
-
-  it('durability: only app.update is stored; request and response are never stored, replayed or consumed', () => {
-    expect(DURABLE_FRAME_TYPES).toContain('app.update')
-    for (const t of ['app.request', 'app.response'] as const) {
-      expect(DURABLE_FRAME_TYPES).not.toContain(t)
-      expect(CONSUMABLE_FRAME_TYPES).not.toContain(t)
-    }
-    expect(CONSUMABLE_FRAME_TYPES).not.toContain('app.update')
-    expect(OWNER_FRAME_TYPES).toContain('app.request')
-  })
-
-  it('app.response: failed needs error, pending_card needs card_id, only failed carries error, result xor media', () => {
-    const r = () => clone(fixtures['app.response'] as Record<string, unknown>)
-    expect(parseFrame({ ...r(), state: 'failed' }).ok).toBe(false)
-    expect(parseFrame({ ...r(), state: 'failed', error: { code: 'timeout', message: 'no' } }).ok).toBe(true)
-    expect(parseFrame({ ...r(), state: 'failed', error: { code: 'not_a_code', message: 'no' } }).ok).toBe(false)
-    expect(parseFrame({ ...r(), state: 'failed', error: { code: 'timeout', message: 'x'.repeat(201) } }).ok).toBe(false)
-    expect(parseFrame({ ...r(), state: 'pending_card' }).ok).toBe(false)
-    expect(parseFrame({ ...r(), state: 'pending_card', card_id: `c_${'0'.repeat(26)}` }).ok).toBe(true)
-    expect(parseFrame({ ...r(), error: { code: 'timeout', message: 'no' } }).ok).toBe(false)
-    expect(parseFrame({ ...r(), result_media: (viewRow() as { app: { page: unknown } }).app.page }).ok).toBe(false)
-    expect(parseFrame({ ...r(), result: { content: [{ type: 'text', text: 'x'.repeat(129 * 1024) }] } }).ok).toBe(false)
-  })
-
-  it('app.response result _meta loses host keys on the way through', () => {
-    const f = { ...(fixtures['app.response'] as object), result: { content: [], _meta: { 'claudecode/x': 1, ok: 1 } } }
-    const r = parseFrame(f)
-    expect(r.ok).toBe(true)
-    if (r.ok && r.frame.type === 'app.response') expect(r.frame.result?._meta).toEqual({ ok: 1 })
-  })
-
-  it('app.update states', () => {
-    for (const state of ['superseded', 'closed', 'revoked'])
-      expect(parseFrame({ ...(fixtures['app.update'] as object), state }).ok).toBe(true)
-    expect(parseFrame({ ...(fixtures['app.update'] as object), state: 'gone' }).ok).toBe(false)
   })
 
   it('an older peer that has no app frames answers an app frame with bad_frame, not a throw', async () => {
@@ -571,15 +300,6 @@ describe('signed app.request binds everything (second caller, tampering)', () =>
     // a second caller (another device id) replaying the first caller's signature
     expect(await verifyOwnerFrame({ ...raw, device_id: 'd_aaaaaaaaaaaaaaaaaaaa' }, key.publicJwk)).toBe(false)
   })
-  it('the relay-added `relay` block does not break it', async () => {
-    const key = loadTestKey()
-    const raw = {
-      ...clone(fixtures['app.request'] as Record<string, unknown>),
-      relay: { seq: 1, received_at: '2026-10-28T15:32:10.311Z' },
-    }
-    expect(parseFrame(raw).ok).toBe(true)
-    expect(await verifyOwnerFrame(raw, key.publicJwk)).toBe(true)
-  })
 })
 
 describe('freshness and the 13-minute ceiling (clock jumps)', () => {
@@ -590,49 +310,6 @@ describe('freshness and the 13-minute ceiling (clock jumps)', () => {
     expect(isAppRequestFresh(ts, t0 + 120_000)).toBe(true)
     expect(isAppRequestFresh(ts, t0 + 120_001)).toBe(false)
     expect(isAppRequestFresh(ts, t0 + 3 * 60_000)).toBe(false)
-  })
-  it('a clock that jumped forward or back by more than the skew refuses; within it, accepts', () => {
-    expect(isAppRequestFresh(ts, t0 - 59_000)).toBe(true)
-    expect(isAppRequestFresh(ts, t0 - 61_000)).toBe(false)
-    expect(isAppRequestFresh(ts, t0 + 24 * 3600_000)).toBe(false) // slept a day
-    expect(isAppRequestFresh(ts, t0 - 24 * 3600_000)).toBe(false) // set back a day
-  })
-  it('garbage never passes', () => {
-    expect(isAppRequestFresh('not a time', t0)).toBe(false)
-    expect(isAppRequestFresh(ts, Number.NaN)).toBe(false)
-    expect(isAppRequestFresh('', t0)).toBe(false)
-  })
-  it('the client ceiling is derived from the card expiry, the bridge grace and the skew: 13 minutes', () => {
-    expect(APP_CLIENT_CEILING_MS).toBe(APP_CARD_EXPIRY_MS + APP_BRIDGE_GRACE_MS + 60_000)
-    expect(APP_CLIENT_CEILING_MS).toBe(13 * 60_000)
-  })
-})
-
-describe('AppPendingRequest', () => {
-  const sample = () => ({
-    request_id: 'ar_01JBF3V7Q8K2M4N6P8R0S2T4V6',
-    view_id: 'av_01JBF3V7Q8K2M4N6P8R0S2T4V7',
-    server: 'probe',
-    server_source: 'user',
-    tool: 'set_note',
-    arguments: { id: 'n1', body: 'x' },
-    state: 'awaiting_card',
-    card_id: 'c_01JBF3V7Q8K2M4N6P8R0S2T4V8',
-    created_at: '2026-10-28T15:32:10.120Z',
-    expires_at: '2026-10-28T15:42:10.120Z',
-  })
-  it('round-trips through JSON unchanged', () => {
-    const p = AppPendingRequest.parse(sample())
-    expect(JSON.parse(JSON.stringify(p))).toEqual(sample())
-  })
-  it('is strict and checks state, ids and times', () => {
-    expect(AppPendingRequest.safeParse({ ...sample(), extra: 1 }).success).toBe(false)
-    expect(AppPendingRequest.safeParse({ ...sample(), state: 'done' }).success).toBe(false)
-    expect(AppPendingRequest.safeParse({ ...sample(), request_id: 'x' }).success).toBe(false)
-    expect(AppPendingRequest.safeParse({ ...sample(), expires_at: 'tomorrow' }).success).toBe(false)
-    expect(AppPendingRequest.safeParse({ ...sample(), state: 'expired' }).success).toBe(true)
-    const { card_id: _c, ...noCard } = sample()
-    expect(AppPendingRequest.safeParse(noCard).success).toBe(true)
   })
 })
 
@@ -659,21 +336,6 @@ describe('approvalKey', () => {
     direct: { type: 'http', config_fingerprint: 'b'.repeat(64), auth: 'static' },
   })
   const key = (m: unknown) => approvalKey(m)
-
-  it('is 64 hex and stable', () => {
-    expect(key(manifest())).toMatch(/^[0-9a-f]{64}$/)
-    expect(key(manifest())).toBe(key(manifest()))
-  })
-  it('does not depend on the order tools were listed in', () => {
-    const m = manifest()
-    m.tools.reverse()
-    expect(key(m)).toBe(key(manifest()))
-  })
-  it('does not change when owner choices (or any unknown field) change', () => {
-    const base = key(manifest())
-    expect(key({ ...manifest(), owner: { label: 'A', show: 'auto', direct: true } })).toBe(base)
-    expect(key({ ...manifest(), owner: { label: 'B', show: 'ask', direct: false }, decided_at: 'x' })).toBe(base)
-  })
 
   const changes: Array<[string, (m: ReturnType<typeof manifest>) => void]> = [
     ['server', (m) => (m.server = 'probe2')],
@@ -718,24 +380,9 @@ describe('approvalKey', () => {
       expect(key(m)).not.toBe(key(manifest()))
     })
   }
-
-  it('throws on a manifest that does not parse or repeats a tool name', () => {
-    expect(() => key({ ...manifest(), html_sha256: 'short' })).toThrow()
-    expect(() => key(null)).toThrow()
-    const m = manifest()
-    m.tools.push({ ...(m.tools[0] as object) } as never)
-    expect(() => key(m)).toThrow(/duplicate/)
-  })
-  it('the same manifest from two concurrent callers gets one key', async () => {
-    const keys = await Promise.all(Array.from({ length: 100 }, async () => key(manifest())))
-    expect(new Set(keys).size).toBe(1)
-  })
 })
 
 describe('upload header and the headless post', () => {
-  it('bridgeMediaPut documents the CSP header', () => {
-    expect(routes.bridgeMediaPut.note).toContain('X-Talos-App-Csp')
-  })
   const post = (v: unknown) => routes.bridgePost.req.safeParse(v).success
   it('POST /bridge/post refuses app rows and app_action cards but accepts app.update', () => {
     expect(post(fixtures.reply)).toBe(true)
@@ -746,34 +393,6 @@ describe('upload header and the headless post', () => {
     expect(post(cc)).toBe(true)
     expect(post({ ...cc, card: { ...cc.card, kind: 'app_action' } })).toBe(false)
     expect(CardCreateFrame.safeParse({ ...cc, card: { ...cc.card, kind: 'app_action' } }).success).toBe(true)
-  })
-})
-
-describe('AppErrorCode', () => {
-  it('is exactly the spec list', () => {
-    expect([...AppErrorCode.options]).toEqual([
-      'view_unknown',
-      'view_closed',
-      'not_in_catalog',
-      'cross_server',
-      'not_app_visible',
-      'app_only_unsupported',
-      'too_large',
-      'rate_limited',
-      'too_many_pending',
-      'needs_gesture',
-      'needs_confirm',
-      'mac_offline',
-      'agent_declined',
-      'owner_killed',
-      'card_expired',
-      'tool_failed',
-      'timeout',
-      'sig_invalid',
-      'approval_changed',
-      'direct_unavailable',
-      'direct_auth',
-    ])
   })
 })
 

@@ -335,13 +335,14 @@ export const CappedAgentsSnapshot = AgentsSnapshot.refine((s) => agentsSnapshotB
 
 ### 6.1 Placement
 
-| Width          | Where                                                                                                                               | Opens                                                                                                |
-| -------------- | ----------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
-| ≥1024 px       | The **Session panel**, docked on the right of the thread (360 px, not a modal); its **Agents** section sits under Context and Usage | The usage chip in the screen's top-right corner, or the panel's cross; the choice is kept per device |
-| 768 to 1023 px | The same chip                                                                                                                       | A bottom sheet with the same panel                                                                   |
-| <768 px        | The context ring in the phone header                                                                                                | A drawer from the right with the same panel                                                          |
+| Width          | Where                                                                                                              | Opens                                                                                                |
+| -------------- | ------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------- |
+| ≥1024 px       | The **Session panel**, docked on the right of the thread (360 px, not a modal); its helpers sit under the two bars | The usage chip in the screen's top-right corner, or the panel's cross; the choice is kept per device |
+| 768 to 1023 px | The same chip                                                                                                      | A bottom sheet with the same panel                                                                   |
+| <768 px        | The context ring in the phone header                                                                               | A drawer from the right with the same panel                                                          |
 
-The agents rail and the "3 agents" header chip are gone: there is one Session panel, and Agents is a section of it.
+The agents rail and the "3 agents" header chip are gone: there is one Session panel. Beside a chat it shows "Helpers at work" only
+while some are running. The full Agents section below is the panel in Settings → Advanced → Models and tools.
 
 - In the panel, Agents comes right after Context and Usage. It has two groups: "This session" (the helpers, then the
   shells and monitors behind a count) and "Thread sessions" (each thread's own session with the state the Mac last
@@ -381,7 +382,7 @@ The agents rail and the "3 agents" header chip are gone: there is one Session pa
   store half is in `features/session/store.ts` (`agents`, `visibleAgents`, `showsAgentStop`, `stopAgent`). The panel is
   `features/session/SessionPanel.tsx`; `Shell.tsx` docks it (`SessionDock.tsx`) on `/t/:thread`, so the timeline keeps its
   760 px column.
-- The Agents section is always shown. With nothing running, or no snapshot at all (an old relay or bridge without
+- In Settings the Agents section is always shown (beside a chat, only while a helper is at work). With nothing running, or no snapshot at all (an old relay or bridge without
   `agents/1`, a mod without `agents`, no mod), "This session" reads "No agents running." The app cannot tell those cases
   apart, so it says no more and never blames the mod (the panel's hint covers that). The owner's open / closed choice for
   the docked panel is kept per device (`localStorage` `talos-session-dock`).
@@ -401,6 +402,10 @@ The agents rail and the "3 agents" header chip are gone: there is one Session pa
   subagent when the turn ends (the host's own end of turn, never a background notification's result), except one inside a live
   background task. `run/talos-main-agents.json` is on the never-write lists, and the bridge ignores one whose session or epoch is not
   Main's live one (a lapse). A turn Stop's answer is "Background tasks still running · tap Stop again to stop them" when one is.
+- A change that ends SDK Main's child (Main moved to the terminal, or another `--model` in `supervisor.json`) waits while a sub-agent,
+  workflow, teammate or remote task runs (six hours from its start at most), and then for Main's own turn that reports on it
+  (`supervisor/main-report-wait.ts`, which reads the CLI's own `session_state_changed`). A background shell command or monitor does
+  not hold it, and the owner's Stop never waits.
 - Stop for all background tasks (idle Main): a turn Stop leaves background tasks running, so while Main is idle with live ones the
   host's live file carries their count (`tasks`) and the bridge lists `stop` beside `compact` in the idle SDK Main `session.state`.
   There is no new state field, frame or relay feature (the hello is full at 64). Main still reads idle: `busy` is false and there is no
@@ -415,6 +420,21 @@ The agents rail and the "3 agents" header chip are gone: there is one Session pa
   answer is `turn_mismatch` with nothing stopped. The answer is "Stopped N background tasks.", or "Couldn't stop N." when a call
   fails. A turn Stop that leaves tasks running answers "Background tasks still running · tap Stop again to stop them". An older app
   has no such button: its fallback is to ask Main in chat to stop its background tasks, which Main can do with its own tools.
+- A command Main moved to the background (#1660, `supervisor/main-steer-move.ts`) after the owner wrote while it ran is Main still
+  working, though its turn is over. `MainSteerMove` keeps the tool_use ids it moved (an answer of true only, never a command the agent
+  started in the background itself); the tracker joins them to the live task through `task_started.tool_use_id`; the host writes
+  `moved` (how many) and `movedThread` (the thread whose turn moved the oldest one still running, read from `run/main-sdk-turn-thread` before the turn's
+  epoch changes) into `run/main-sdk-live` and again at once when one begins or ends. The host's own `busy` stays false, so a new message
+  starts a normal turn at once and nothing that waits for the host to be idle (a model change, a switch to the terminal, an update, the
+  reply debt) changes. `sdkMainState` reads `moved` and says busy with `capabilities: ['stop']`, `turn_id: "moved:<epoch>"` (42 of the
+  64 characters; no new field or feature, so an older app shows its working line and Stop and sends the id back unread) and
+  `turn_thread_id`. The app tells it from a real turn by the prefix and says "Still working on it" (`features/session/movedTurn.ts`).
+  Compact is not offered while it holds, and the idle Stop for all tasks waits until the moved commands are gone (a dev server the
+  agent started is stopped from its row). A Stop naming `moved:<epoch>` stops the moved tasks only, through `stopTask`, answers
+  "Stopped N background tasks.", and says "That command already ended. Nothing was stopped." when none is left; the id of an older epoch
+  (a turn began, the child restarted) is `turn_mismatch`. A turn Stop while a real turn runs leaves the moved commands running as ever
+  and answers "tap Stop again"; that next Stop is the one above. Undo refuses while it holds, as for a turn. The Mac app reads
+  `run/main-sdk-live` for `pid`, `at`, `epoch`, `busy` only; the new fields change nothing there.
 - Stop on SDK Main: the same signed `session.control {action:'agent_stop', agent_id}`. The bridge judges it against the held SDK
   Main snapshot (`checkSdkMainAgentStop`: live, `stoppable`, `can_stop`, Main's session), writes it to `.main-control` with the epoch
   like Stop and Compact, and the host runs `query.stopTask(id)` after it has verified the owner's signature and rechecked the

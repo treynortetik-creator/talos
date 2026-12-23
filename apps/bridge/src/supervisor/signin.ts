@@ -614,6 +614,11 @@ export class SignInDriver {
     return this.expiry.main() || this.expiry.threads().length > 0
   }
 
+  /** A report from a session that may be started: not a Main the owner stopped, not a thread they closed. */
+  private reportMayStart(): boolean {
+    return (this.expiry.main() && !this.d.ownerStopped()) || this.expiry.threads().some((id) => !this.closed(id))
+  }
+
   /** Reads `before`. A failure that comes in meanwhile makes it stale again. */
   private async readBefore(): Promise<void> {
     this.beforeStale = false
@@ -643,7 +648,10 @@ export class SignInDriver {
     if ((!this.owed && this.unattended === 0) || this.flow.state.phase !== 'failed') return
     const owed = this.owedNow()
     const waited = now - this.failedAt >= NEXT_CARD_MS
-    const cardDue = may && waited && (owed.main || owed.threads.length > 0)
+    // the tries are used up, a session's report waits, and now the owner is there: they may have signed in on the computer first
+    const heardDue =
+      may && this.unattended >= UNATTENDED_TRIES && this.reportMayStart() && this.ownerHeardSinceFailure()
+    const cardDue = heardDue || (may && waited && (owed.main || owed.threads.length > 0))
     const lookDue = now - this.signInLookAt >= SIGNED_IN_LOOK_MS
     if (!cardDue && !(lookDue && (waited || this.flow.codeTyped || this.unattended >= UNATTENDED_TRIES))) return
     this.signInLookAt = now
@@ -809,14 +817,21 @@ export class SignInDriver {
     return true
   }
 
+  /** The tries are used up and only word from the owner is missing. It may be on its way: their message can fail before it is noted. */
+  private waitsForOwner(): boolean {
+    return this.mayStart() && !this.needsClean && this.unattended >= UNATTENDED_TRIES
+  }
+
   /** A session (a thread; none: Main) read `authentication_failed`: the line the owner is told, or null when another report already told. */
   expired(thread?: string): ExpiryLine | null {
-    // held for a later login only when a card can follow: a 'computer' answer tells the owner to sign in there
+    // held for a later login only when a card can follow, now or once the owner is heard from: a 'computer' answer tells the owner to
+    // sign in there
     this.beforeStale = true
     this.noteFailure() // a login that has just run out is known before the line is chosen
-    const can = this.cardCanFollow()
-    const first = thread === undefined ? this.expiry.reportMain(can) : this.expiry.report(thread, can)
-    return first ? (can ? 'card' : 'computer') : null
+    const line: ExpiryLine = this.cardCanFollow() ? 'card' : this.waitsForOwner() ? 'card_once_heard' : 'computer'
+    const keep = line !== 'computer'
+    const first = thread === undefined ? this.expiry.reportMain(keep) : this.expiry.report(thread, keep)
+    return first ? line : null
   }
 
   private async resume(): Promise<void> {

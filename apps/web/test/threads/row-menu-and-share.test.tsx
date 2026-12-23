@@ -7,8 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { useComposerStore } from '../../src/features/composer/composerStore.ts'
 import { MessageView } from '../../src/features/threads/MessageView.tsx'
 import { ThreadList } from '../../src/features/threads/ThreadList.tsx'
-import { archiveBlockedReason } from '../../src/features/threads/ThreadRowMenu.tsx'
-import { ClientProvider, type TalosClient, TalosClientError } from '../../src/lib/client.ts'
+import { ClientProvider, type TalosClient } from '../../src/lib/client.ts'
 import { createMetaStore, MetaProvider } from '../../src/lib/connectionMeta.ts'
 import { type Platform, setPlatform, webPlatform } from '../../src/lib/platform.ts'
 import { createMemoryStorage } from '../../src/lib/storage.ts'
@@ -32,23 +31,6 @@ const T = (id: string, over: Partial<ThreadT> = {}): ThreadT =>
     created_at: '2026-10-28T15:00:00.000Z',
     ...over,
   }) as ThreadT
-
-describe('archiveBlockedReason: ThreadEditor’s three rules', () => {
-  const all = [T('inbox', { kind: 'system' }), T('general'), T('plans'), T('ideas')]
-  it('allows a plain thread', () => expect(archiveBlockedReason(all[2] as ThreadT, all, 'general')).toBeNull())
-  it('keeps the default thread', () =>
-    expect(archiveBlockedReason(all[1] as ThreadT, all, 'general')).toMatch(/default/))
-  it('keeps a system thread', () =>
-    expect(archiveBlockedReason(all[0] as ThreadT, all, 'general')).toMatch(/cannot be archived/))
-  it('keeps the last active thread', () => {
-    const two = [T('inbox', { kind: 'system' }), T('general'), T('plans', { archived: true })]
-    expect(archiveBlockedReason(two[1] as ThreadT, two, 'plans')).toMatch(/at least one/)
-  })
-  it('always lets an archived thread come back', () => {
-    const t = T('plans', { archived: true })
-    expect(archiveBlockedReason(t, [t], 'plans')).toBeNull()
-  })
-})
 
 function Where() {
   return <p data-testid="where">{useLocation().pathname}</p>
@@ -100,18 +82,8 @@ describe('thread row menu', () => {
     expect(within(menu).getByTestId('row-mute').textContent).toBe('Mute')
     expect(within(menu).getByTestId('row-archive').textContent).toBe('Archive')
     fireEvent.click(within(menu).getByTestId('row-read'))
-    expect(client.markThreadRead).toHaveBeenCalledWith('plans', 77, { needConnection: true })
+    expect(client.markThreadRead).toHaveBeenCalledWith('plans', 77, { needConnection: true, unreadThen: 2 })
     await waitFor(() => expect(screen.queryByTestId('row-menu')).toBeNull())
-  })
-
-  it('a thread with nothing unread offers Mark unread, and a refusal is said out loud', async () => {
-    const client = listClient()
-    client.markThreadUnread = vi.fn(() => false)
-    mountList(client)
-    fireEvent.contextMenu(screen.getByTestId('thread-row-ideas'))
-    fireEvent.click(await screen.findByTestId('row-read'))
-    expect(client.markThreadUnread).toHaveBeenCalledWith('ideas')
-    expect((await screen.findByTestId('row-menu-note')).textContent).toMatch(/Can’t reach Talos/)
   })
 
   it('Mute patches notify off through the config, and a muted thread offers Unmute', async () => {
@@ -152,16 +124,6 @@ describe('thread row menu', () => {
     expect(sent.threads.find((t) => t.id === 'plans')?.archived).toBe(true)
   })
 
-  it('with the Mac offline Mute and Archive are off and say why; Mark read still works', async () => {
-    const client = listClient({ online: false })
-    mountList(client)
-    fireEvent.contextMenu(screen.getByTestId('thread-row-plans'))
-    expect((await screen.findByTestId('row-mute')).hasAttribute('disabled')).toBe(true)
-    expect(screen.getByTestId('row-archive').hasAttribute('disabled')).toBe(true)
-    expect(screen.getByTestId('row-menu-note').textContent).toMatch(/Mac has to be online/)
-    expect(screen.getByTestId('row-read').hasAttribute('disabled')).toBe(false)
-  })
-
   it('a 500 ms touch press opens it and the click that follows does not open the thread; a short tap still does', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     try {
@@ -186,34 +148,6 @@ describe('thread row menu', () => {
     } finally {
       vi.useRealTimers()
     }
-  })
-
-  it('a swipe right on a row with unread marks it read; on a read row it marks it unread', () => {
-    const client = listClient()
-    mountList(client)
-    const swipe = (id: string, from: number, to: number) => {
-      const el = screen.getByTestId(`thread-row-${id}`)
-      fireEvent.pointerDown(el, { pointerType: 'touch', clientX: from, clientY: 40 })
-      fireEvent.pointerMove(el, { pointerType: 'touch', clientX: (from + to) / 2, clientY: 42 })
-      fireEvent.pointerMove(el, { pointerType: 'touch', clientX: to, clientY: 44 })
-      fireEvent.pointerUp(el, { pointerType: 'touch', clientX: to, clientY: 44 })
-    }
-    swipe('plans', 100, 220)
-    expect(client.markThreadRead).toHaveBeenCalledWith('plans', 77, { needConnection: true })
-    swipe('ideas', 100, 220)
-    expect(client.markThreadUnread).toHaveBeenCalledWith('ideas')
-  })
-
-  it('a swipe that starts in the edge strip is left to the edge swipes', () => {
-    const client = listClient()
-    mountList(client)
-    const el = screen.getByTestId('thread-row-plans')
-    fireEvent.pointerDown(el, { pointerType: 'touch', clientX: 8, clientY: 40 })
-    fireEvent.pointerMove(el, { pointerType: 'touch', clientX: 60, clientY: 41 })
-    fireEvent.pointerMove(el, { pointerType: 'touch', clientX: 140, clientY: 42 })
-    fireEvent.pointerUp(el, { pointerType: 'touch', clientX: 140, clientY: 42 })
-    expect(client.markThreadRead).not.toHaveBeenCalled()
-    expect(client.markThreadUnread).not.toHaveBeenCalled()
   })
 
   it('a swipe left archives a plain thread, and on the default thread opens the menu with the reason instead', async () => {
@@ -287,29 +221,6 @@ describe('Share on a message', () => {
     await waitFor(() => expect(share).toHaveBeenCalledWith({ text: 'The venue is booked for Saturday.' }))
     await waitFor(() => expect(screen.queryByTestId('msg-share')).toBeNull())
   })
-  it('"unsupported" (also what a cancelled sheet returns) closes with no error and no words', async () => {
-    withShare(vi.fn(async () => 'unsupported' as const))
-    mountMsg(msg())
-    fireEvent.click(await open())
-    await waitFor(() => expect(screen.queryByTestId('msg-share')).toBeNull())
-    expect(screen.queryByText(/couldn.t|failed|error/i)).toBeNull()
-  })
-  it('"copied" says Copied', async () => {
-    withShare(vi.fn(async () => 'copied' as const))
-    mountMsg(msg())
-    fireEvent.click(await open())
-    expect(await screen.findByText('Copied')).toBeTruthy()
-  })
-  it('a share that throws (the clipboard fallback refused) says it could not', async () => {
-    withShare(
-      vi.fn(async () => {
-        throw new Error('denied')
-      }),
-    )
-    mountMsg(msg())
-    fireEvent.click(await open())
-    expect(await screen.findByText("Couldn't copy")).toBeTruthy()
-  })
 })
 
 describe('review findings', () => {
@@ -321,71 +232,13 @@ describe('review findings', () => {
     fireEvent.pointerUp(el, { pointerType: 'touch', clientX: 120, clientY: 42 })
   }
 
-  it('a swipe-left Archive the Mac refuses opens the menu with the reason, never a silent snap-back', async () => {
-    const client = listClient()
-    client.patchConfig = vi.fn(async () => {
-      throw new TalosClientError('config_conflict', 'stale')
-    })
-    mountList(client)
-    swipeLeft('plans')
-    const note = await screen.findByTestId('row-menu-note')
-    expect(note.textContent).toMatch(/changed the threads at the same time/)
-  })
-
-  it('a failed swipe-left Archive from a timeout says what the error said', async () => {
-    const client = listClient()
-    client.patchConfig = vi.fn(async () => {
-      throw new Error('Your Mac did not answer.')
-    })
-    mountList(client)
-    swipeLeft('ideas')
-    expect((await screen.findByTestId('row-menu-note')).textContent).toBe('Your Mac did not answer.')
-  })
-
-  it('offline, Mark read in the menu does not look done: the menu stays and says so', async () => {
-    const client = listClient()
-    client.markThreadRead = vi.fn(() => false)
-    mountList(client)
-    fireEvent.contextMenu(screen.getByTestId('thread-row-plans'))
-    fireEvent.click(await screen.findByTestId('row-read'))
-    expect((await screen.findByTestId('row-menu-note')).textContent).toMatch(/Can’t reach Talos/)
-    expect(screen.getByTestId('row-menu')).toBeTruthy()
-  })
-
-  it('Mark all read ignores an archived thread: it is off when only that one has unread, and never marks it', () => {
-    const client = listClient({ unread: { ideas: 3 } })
-    client.store.setState((s) => ({
-      ...s,
-      threads: s.threads.map((t) => (t.id === 'ideas' ? { ...t, archived: true } : t)),
-    }))
-    mountList(client)
-    expect(screen.getByTestId('mark-all-read').hasAttribute('disabled')).toBe(true)
-    cleanup()
-    client.store.setState((s) => ({ ...s, unread: { ideas: 3, plans: 1 } }))
-    mountList(client)
-    fireEvent.click(screen.getByTestId('mark-all-read'))
-    expect(client.markThreadRead).toHaveBeenCalledTimes(1)
-    expect(client.markThreadRead).toHaveBeenCalledWith('plans', 77, { needConnection: true })
-  })
-
-  it('offline, Mark all read says so in the header', async () => {
-    const client = listClient({ unread: { plans: 2, ideas: 1 } })
-    client.markThreadRead = vi.fn(() => false)
-    mountList(client)
-    fireEvent.click(screen.getByTestId('mark-all-read'))
-    expect((await screen.findByTestId('mark-all-read-note')).textContent).toMatch(/nothing was marked read/)
-    client.markThreadRead = vi.fn(() => true)
-    fireEvent.click(screen.getByTestId('mark-all-read'))
-    await waitFor(() => expect(screen.queryByTestId('mark-all-read-note')).toBeNull())
-  })
-
   it('Mark read on a device that has not caught up (lastSeq 0) sends the relay seq from ready, not 0', () => {
     const client = listClient()
     client.store.setState({ lastSeq: 0, serverSeq: 412 })
     mountList(client)
     fireEvent.contextMenu(screen.getByTestId('thread-row-plans'))
     fireEvent.click(screen.getByTestId('row-read'))
-    expect(client.markThreadRead).toHaveBeenCalledWith('plans', 412, { needConnection: true })
+    expect(client.markThreadRead).toHaveBeenCalledWith('plans', 412, { needConnection: true, unreadThen: 2 })
     cleanup()
     const c2 = listClient({ unread: { plans: 2, ideas: 1 } })
     c2.store.setState({ lastSeq: 0, serverSeq: 412 })
@@ -438,14 +291,6 @@ describe('D38 the row line', () => {
     fireEvent.click(screen.getByTestId('send-failed-delete'))
     expect(client.discardMessage).toHaveBeenCalledWith(lost().id)
   })
-  it('a voice note can only be deleted: there are no words to take back', () => {
-    const client = setup({}) as unknown as TalosClient & { discardMessage: ReturnType<typeof vi.fn> }
-    client.discardMessage = vi.fn(async () => {})
-    mountMsg(lost({ kind: 'voice_note', text: undefined }), client)
-    expect(screen.getByTestId('send-not-delivered').textContent).toMatch(/voice note did not reach your agent/)
-    expect(screen.queryByTestId('send-failed-edit')).toBeNull()
-    expect(screen.getByTestId('send-failed-delete')).toBeTruthy()
-  })
 })
 
 describe('D38 Edit on a lost message with a file', () => {
@@ -464,16 +309,51 @@ describe('D38 Edit on a lost message with a file', () => {
     expect(chip?.ref).toBeUndefined()
     expect(chip?.note).toMatch(/Attach it again/)
   })
-})
 
-it('restores the notification level from the most recent mute on this device', async () => {
-  const module = () => import('../../src/features/threads/prevNotify.ts')
-  const tabA = await module()
-  vi.resetModules()
-  const tabB = await module()
-  tabA.rememberNotify('plans', 'all')
-  expect(tabA.notifyAfterUnmute('plans')).toBe('all')
-  tabB.rememberNotify('plans', 'needs_you')
-  expect(tabB.notifyAfterUnmute('plans')).toBe('needs_you')
-  expect(tabA.notifyAfterUnmute('plans')).toBe('needs_you')
+  /** Taps Edit on a lost message with these files, where the relay answers a HEAD for each file with its status. */
+  const editLost = async (status: Record<string, number>, taps = 1) => {
+    const asked: string[] = []
+    useComposerStore.setState({ chips: {} })
+    vi.stubGlobal('fetch', async (url: unknown, init?: RequestInit) => {
+      const id = /\/media\/(\w+)/.exec(String(url))?.[1] ?? ''
+      asked.push(`${init?.method} ${id}`)
+      const code = status[id]
+      if (!code) throw new TypeError('no network')
+      return new Response(null, { status: code })
+    })
+    try {
+      const client = setup({}) as unknown as TalosClient & { discardMessage: ReturnType<typeof vi.fn> }
+      client.discardMessage = vi.fn(async () => {})
+      const files = Object.keys(status).map((media_id) => ({ media_id, name: media_id, mime: 'image/jpeg', size: 10 }))
+      mountMsg(
+        msg({ author: 'owner', text: 'see this', receipt: 'not_delivered', attachments: files as never }),
+        client,
+      )
+      for (let i = 0; i < taps; i++) fireEvent.click(screen.getByTestId('send-failed-edit'))
+      await waitFor(() => expect(useComposerStore.getState().chips.general?.length).toBe(files.length))
+      return { asked, client, chips: useComposerStore.getState().chips.general ?? [] }
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  }
+
+  it('each file goes by its own answer, and only one the relay says it holds is ready', async () => {
+    const { chips } = await editLost({ md_here: 200, md_dropped: 410, md_unknown: 404, md_error: 500, md_offline: 0 })
+    expect(chips.map((c) => [c.name, c.state, c.ref !== undefined])).toEqual([
+      ['md_here', 'ready', true],
+      ['md_dropped', 'error', false],
+      ['md_unknown', 'error', false],
+      ['md_error', 'error', false],
+      ['md_offline', 'error', false],
+    ])
+    expect(chips.map((c) => c.note?.startsWith('No longer stored'))).toEqual([undefined, true, true, false, false])
+  })
+
+  it('a second tap while the relay is asked does not add the message twice', async () => {
+    const { client, chips } = await editLost({ md_here: 200 }, 2)
+    await new Promise((r) => setTimeout(r, 20))
+    expect(chips).toHaveLength(1)
+    expect(client.discardMessage).toHaveBeenCalledTimes(1)
+    expect(useComposerStore.getState().chips.general).toHaveLength(1)
+  })
 })

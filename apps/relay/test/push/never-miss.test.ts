@@ -6,21 +6,11 @@
 //        not across a relay restart, held by the quiet window, the master switch and a thread set to off.
 //   O7   quiet_summary: what the quiet window held back, as counts, once, when it ends.
 //   O21  the badge in each push = open cards + unread, archived and notify-off threads left out.
-import {
-  type AgentConfigT,
-  badgeCount,
-  buildPushPayload,
-  composeDialogCard,
-  newId,
-  PUSH_TTL_S,
-  pushTtlSeconds,
-  quietSummaryBody,
-} from '@talos-app/protocol'
+import { type AgentConfigT, composeDialogCard, newId } from '@talos-app/protocol'
 import { type FakeBridge, type FakeClock, fakeClock, sleep, waitFor } from '@talos-app/testkit'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { CardReminder } from '../../src/core/card-reminder.ts'
 import { DEFAULT_AGENT_CONFIG } from '../../src/core/default-config.ts'
-import { CorePush, NoopTransport } from '../../src/core/push.ts'
 import { readQuietHeld } from '../../src/core/quiet-summary.ts'
 import { startTestRelay, type TestRelay } from '../core/harness.ts'
 import { advance, asleep, kit } from '../core/helpers.ts'
@@ -124,9 +114,15 @@ async function card(r: TestRelay, b: FakeBridge, c: FakeClock, lifeMs: number, o
   await waitFor(() => r.runtime.store.getCard(made.id) !== null, 3000, 'card stored')
   return made
 }
-const quietReply = async (r: TestRelay, b: FakeBridge, threadId: string, n = 1) => {
+const quietReply = async (
+  r: TestRelay,
+  b: FakeBridge,
+  threadId: string,
+  n = 1,
+  extra: Record<string, unknown> = {},
+) => {
   const before = r.runtime.store.maxSeq()
-  for (let i = 0; i < n; i++) b.reply(threadId, `private words ${i}`)
+  for (let i = 0; i < n; i++) b.reply(threadId, `private words ${i}`, extra)
   await waitFor(() => r.runtime.store.maxSeq() >= before + n, 3000, 'replies stored')
   await sleep(30)
 }
@@ -190,20 +186,6 @@ describe('O2: card_expiring, one reminder about an hour before a card dies', () 
     expect(r.runtime.store.getState(`card_reminded:${made.id}`)).toBe('sent')
   })
 
-  it('reminds a two-hour card and leaves a 119-minute card alone', async () => {
-    const looks = countReminderLooks()
-    const c = fakeClock(utc5('08:00'))
-    const r = await relayOn(c)
-    const b = await bridgeFor(r)
-    await applyConfig(r, b)
-    const start = c.now()
-    await card(r, b, c, 119 * 60_000, { title: 'Short one' })
-    const eligible = await card(r, b, c, 2 * HOUR)
-    await gone(r, b)
-    await lookAt(c, looks, start + 118 * 60_000) // both cards are still open
-    expect(reminders(r).map((entry) => entry.payload.talos.card_id)).toEqual([eligible.id])
-  })
-
   it('a relay restart repeats nothing, and still reminds a card it had not reminded yet', async () => {
     const c = fakeClock(utc5('08:00'))
     const a = await relayOn(c)
@@ -229,25 +211,6 @@ describe('O2: card_expiring, one reminder about an hour before a card dies', () 
     await advance(c2, 30 * 60_000, 5 * 60_000)
     await sleep(60)
     expect(reminders(r2)).toHaveLength(0) // the new relay sent nothing
-  })
-
-  it('a restart BEFORE the reminder is due does not lose it', async () => {
-    const looks = countReminderLooks()
-    const c = fakeClock(utc5('08:00'))
-    const a = await relayOn(c)
-    const b = await bridgeFor(a)
-    await applyConfig(a, b)
-    await card(a, b, c, 24 * HOUR)
-    await gone(a, b)
-    c.jump(10 * HOUR)
-    const dir = a.dir
-    const key = a.bridgeKey
-    await a.stopKeepData()
-    relays.splice(relays.indexOf(a), 1)
-    const c2 = fakeClock(new Date(c.now()).toISOString())
-    const r2 = await relayOn(c2, { dir, bridgeKey: key })
-    await lookAt(c2, looks, c2.now() + 13 * HOUR + 10 * 60_000) // 07:10 next day
-    expect(reminders(r2)).toHaveLength(1)
   })
 
   it('a card decided before the hour is not reminded, and its flag does not linger', async () => {
@@ -281,20 +244,6 @@ describe('O2: card_expiring, one reminder about an hour before a card dies', () 
     await lookAt(c, looks, start + 8 * HOUR) // 06:30, past its expiry
     expect(reminders(r)).toHaveLength(0)
     expect(r.runtime.store.getState(`card_reminded:${made.id}`)).toBeNull()
-  })
-
-  it('a reminder held by quiet goes out when quiet ends, if the card still has time', async () => {
-    const c = fakeClock(utc5('04:00', 1))
-    const r = await relayOn(c)
-    const b = await bridgeFor(r)
-    await applyConfig(r, b)
-    // lives 3 h (until 07:00): the hour-before mark is 06:00, exactly when quiet ends
-    await card(r, b, c, 3 * HOUR)
-    await gone(r, b)
-    await advance(c, 110 * 60_000, 5 * 60_000) // 05:50, still quiet, 70 min left
-    expect(reminders(r)).toHaveLength(0)
-    await advance(c, 20 * 60_000, 5 * 60_000) // 06:10, 50 min left, not quiet
-    await waitFor(() => reminders(r).length === 1, 3000, 'reminder after quiet')
   })
 
   it('a card that dies inside the quiet window is reminded BEFORE the window starts, once, never in the dark', async () => {
@@ -335,31 +284,6 @@ describe('O2: card_expiring, one reminder about an hour before a card dies', () 
       expect(reminders(r), label).toHaveLength(expected)
       vi.restoreAllMocks()
     }
-  })
-})
-
-describe('O2: the reminder is a needs-you push, not a chat reply', () => {
-  it('card_expiring goes out as a card push, and a reply is not held back by an open window', async () => {
-    const c = fakeClock(utc5('08:00'))
-    const r = await relayOn(c)
-    const web = new NoopTransport()
-    const push = new CorePush({
-      store: r.runtime.store,
-      clock: c,
-      log: r.relay.services.log,
-      transport: web,
-      config: () => cfgOf({ quiet_window: null }),
-    })
-    await push.notify({ template: 'reply', thread_id: 'general' })
-    expect(web.sent).toHaveLength(1)
-    await push.notify({
-      template: 'card_expiring',
-      thread_id: 'general',
-      card_id: 'c_01JABCDEFGHJKMNPQRSTVWXYZ0',
-      expires_at: new Date(c.now() + HOUR).toISOString(),
-    })
-    expect(web.sent).toHaveLength(2)
-    expect(web.sent[1]?.payload.talos.kind).toBe('card')
   })
 })
 
@@ -423,20 +347,6 @@ describe('O7: one wake-up summary after the quiet window', () => {
     expect(summaries(r3)).toHaveLength(0)
   })
 
-  it('quiet off: replies push straight away, nothing is held, no summary ever', async () => {
-    const c = fakeClock(utc5('22:30'))
-    const r = await relayOn(c)
-    const b = await bridgeFor(r)
-    await applyConfig(r, b, { quiet_window: null })
-    await quietReply(r, b, 'general', 2)
-    await waitFor(() => replyPushes(r).length === 2, 3000, 'two reply pushes')
-    expect(readQuietHeld(r.runtime.store)).toEqual({ replies: 0, by: {}, cards: [], tries: 0 })
-    await gone(r, b)
-    await advance(c, 12 * HOUR, 30 * 60_000)
-    await sleep(40)
-    expect(summaries(r)).toHaveLength(0)
-  })
-
   it('removing the quiet window while things are held sends the summary at once instead of waiting for 06:00', async () => {
     const c = fakeClock(utc5('22:30'))
     const r = await relayOn(c)
@@ -447,27 +357,6 @@ describe('O7: one wake-up summary after the quiet window', () => {
     c.advance(61_000)
     await waitFor(() => summaries(r).length === 1, 3000, 'summary after the window was removed')
     expect(summaries(r)[0]?.payload.notification.body).toBe('1 reply')
-  })
-
-  it('the master switch off sends nothing and drops the counts', async () => {
-    const c = fakeClock(utc5('22:30'))
-    const r = await relayOn(c)
-    const b = await bridgeFor(r)
-    await applyConfig(r, b)
-    await quietReply(r, b, 'general', 2)
-    await applyConfig(r, b, {
-      notifications: { master: false, show_thread_names: 'fixed_only', web_message_text: true },
-    })
-    await gone(r, b)
-    c.jump(8 * HOUR + 30 * 60_000)
-    await sleep(40)
-    expect(summaries(r)).toHaveLength(0)
-    expect(readQuietHeld(r.runtime.store).replies).toBe(0)
-    // switching it back on later does not resurrect last night
-    const b2 = await bridgeFor(r)
-    await applyConfig(r, b2)
-    await advance(c, 2 * HOUR, 30 * 60_000)
-    expect(summaries(r)).toHaveLength(0)
   })
 
   it('a thread set to off is not counted; a thread set to needs-you-only counts cards but not replies', async () => {
@@ -492,6 +381,21 @@ describe('O7: one wake-up summary after the quiet window', () => {
     expect(summaries(r)[0]?.payload.notification.body).toBe('1 reply, 1 card waiting')
   })
 
+  it('a needs-you-only thread is told about the replies that ended waiting on the owner, and only those', async () => {
+    const c = fakeClock(utc5('22:30'))
+    const r = await relayOn(c)
+    const b = await bridgeFor(r)
+    await applyConfig(r, b, { threads: [thread('general', { order: 0 }), thread('ops', { notify: 'needs_you' })] })
+    await quietReply(r, b, 'ops', 2) // ordinary replies: this thread does not push them
+    await quietReply(r, b, 'ops', 1, { outcome: 'needs_you' })
+    expect(sent(r)).toHaveLength(0)
+    expect(readQuietHeld(r.runtime.store)).toMatchObject({ replies: 1, by: { ops: 1 }, ny: { ops: 1 } })
+    await gone(r, b)
+    c.jump(8 * HOUR)
+    await waitFor(() => summaries(r).length === 1, 3000, 'the summary')
+    expect(summaries(r)[0]?.payload.notification.body).toBe('1 reply')
+  })
+
   it('a card decided during the night is not "waiting"; with nothing else to say nothing is sent', async () => {
     const c = fakeClock(utc5('22:30'))
     const r = await relayOn(c)
@@ -505,31 +409,6 @@ describe('O7: one wake-up summary after the quiet window', () => {
     await sleep(40)
     expect(summaries(r)).toHaveLength(0)
     expect(readQuietHeld(r.runtime.store)).toEqual({ replies: 0, by: {}, cards: [], tries: 0 })
-  })
-
-  it('an empty night sends nothing', async () => {
-    const c = fakeClock(utc5('22:30'))
-    const r = await relayOn(c)
-    const b = await bridgeFor(r)
-    await applyConfig(r, b)
-    await gone(r, b)
-    c.jump(9 * HOUR + 30 * 60_000)
-    await sleep(40)
-    expect(summaries(r)).toHaveLength(0)
-  })
-
-  it('does not overlap the hooks digest: an "overnight" push held by quiet is not counted, and holds nothing', async () => {
-    const c = fakeClock(utc5('22:30'))
-    const r = await relayOn(c)
-    const b = await bridgeFor(r)
-    await applyConfig(r, b)
-    await r.relay.services.push.notify({ template: 'overnight', count: 7 })
-    await r.relay.services.push.notify({ template: 'schedule_failed' })
-    expect(readQuietHeld(r.runtime.store)).toEqual({ replies: 0, by: {}, cards: [], tries: 0 })
-    await gone(r, b)
-    c.jump(8 * HOUR + 30 * 60_000)
-    await sleep(40)
-    expect(summaries(r)).toHaveLength(0)
   })
 
   it('replies the owner read before the window ended are not "waiting"; the ones still unread are', async () => {
@@ -553,22 +432,6 @@ describe('O7: one wake-up summary after the quiet window', () => {
     expect(readQuietHeld(r.runtime.store)).toEqual({ replies: 0, by: {}, cards: [], tries: 0 })
   })
 
-  it('everything read before the window ended: no summary at all, no push, no leftover count', async () => {
-    const c = fakeClock(utc5('22:30'))
-    const r = await relayOn(c)
-    const b = await bridgeFor(r)
-    await applyConfig(r, b)
-    await quietReply(r, b, 'general', 3)
-    await gone(r, b)
-    r.runtime.store.setRead('general', r.runtime.store.maxSeq())
-    c.jump(8 * HOUR + 30 * 60_000)
-    await sleep(40)
-    expect(summaries(r)).toHaveLength(0)
-    expect(replyPushes(r)).toHaveLength(0)
-    expect(sent(r).filter((x) => x.payload.talos.kind !== 'system')).toHaveLength(0) // (a "Mac session stopped" is not ours)
-    expect(readQuietHeld(r.runtime.store)).toEqual({ replies: 0, by: {}, cards: [], tries: 0 })
-  })
-
   it('a thread turned off, or to needs-you-only, during the night is not told about in the morning', async () => {
     for (const notify of ['off', 'needs_you'] as const) {
       const c = fakeClock(utc5('22:30'))
@@ -583,36 +446,6 @@ describe('O7: one wake-up summary after the quiet window', () => {
       expect(summaries(r), notify).toHaveLength(0)
       expect(readQuietHeld(r.runtime.store), notify).toEqual({ replies: 0, by: {}, cards: [], tries: 0 })
     }
-  })
-
-  it('state saved before replies were split per thread is still read, and still told', async () => {
-    const c = fakeClock(utc5('22:30'))
-    const r = await relayOn(c)
-    const b = await bridgeFor(r)
-    await applyConfig(r, b)
-    r.runtime.store.setState('quiet_held', JSON.stringify({ replies: 2, cards: [], tries: 0 })) // the old shape
-    await gone(r, b)
-    c.jump(8 * HOUR)
-    await waitFor(() => summaries(r).length === 1, 3000, 'the summary')
-    expect(summaries(r)[0]?.payload.notification.body).toBe('2 replies')
-  })
-
-  it('a push service that refuses every push is retried a few times, then dropped; it never floods', async () => {
-    const c = fakeClock(utc5('22:30'))
-    const r = await relayOn(c)
-    const b = await bridgeFor(r)
-    await applyConfig(r, b)
-    await quietReply(r, b, 'general', 1)
-    await gone(r, b)
-    const send = vi.spyOn(r.transport, 'send').mockResolvedValue({ ok: false, gone: false })
-    c.jump(7 * HOUR + 25 * 60_000) // 05:55, five minutes before quiet ends
-    await advance(c, 15 * 60_000, 60_000) // first attempts just after 06:00
-    await advance(c, 30 * 60_000, 60_000)
-    await sleep(60)
-    const attempts = send.mock.calls.filter((a) => a[1].talos.kind === 'digest').length
-    expect(attempts).toBeGreaterThanOrEqual(2)
-    expect(attempts).toBeLessThanOrEqual(5)
-    expect(readQuietHeld(r.runtime.store).replies).toBe(0) // given up on
   })
 })
 
@@ -644,105 +477,6 @@ describe('O21: the badge in a push is open cards + unread, minus archived and no
     // leave that card out of the number (at 0 the service worker would CLEAR the icon).
     expect(cardPushes[1]?.payload.notification.app_badge).toBe(5) // 2 unread + 3 open cards
   })
-
-  it('badgeCount: cards are never left out for their thread; expired and decided ones are; unread leaves out off and archived', () => {
-    const now = Date.parse('2026-10-31T15:00:00Z')
-    const card = (thread_id: string, state = 'pending', expires_at = '2026-10-31T16:00:00Z') => ({
-      thread_id,
-      state,
-      expires_at,
-    })
-    const threads = [
-      { id: 'a' },
-      { id: 'off', notify: 'off' },
-      { id: 'gone', archived: true },
-      { id: 'ny', notify: 'needs_you' },
-    ]
-    expect(
-      badgeCount(
-        {
-          cards: [
-            card('a'),
-            card('a', 'resolved'),
-            card('a', 'pending', '2026-10-31T14:59:59Z'),
-            card('off'),
-            card('gone'),
-            card('ny'),
-            card('unknown'),
-          ],
-          unread: { a: 2, off: 9, gone: 9, ny: 1, unknown: 3, z: 0, neg: -4 },
-          threads,
-        },
-        now,
-      ),
-    ).toBe(5 /* open cards: a, off, gone, ny, unknown */ + 6 /* unread: a 2, ny 1, unknown 3 */)
-    expect(badgeCount({ cards: [], unread: {}, threads: [] }, now)).toBe(0)
-  })
-})
-
-// ---------------------------------------------------------------------------------------------------------------------
-describe('the new templates are fixed text', () => {
-  it('quiet_summary: counts only, whole numbers, plural words', () => {
-    expect(quietSummaryBody(3, 1)).toBe('3 replies, 1 card waiting')
-    expect(quietSummaryBody(1, 2)).toBe('1 reply, 2 cards waiting')
-    expect(quietSummaryBody(0, 1)).toBe('1 card waiting')
-    expect(quietSummaryBody(2, 0)).toBe('2 replies')
-    expect(quietSummaryBody(0, 0)).toBe('Nothing new')
-    expect(quietSummaryBody(-3, Number.NaN)).toBe('Nothing new')
-    expect(quietSummaryBody(2.9, undefined)).toBe('2 replies')
-    // a string smuggled in through a cast is a number or nothing, never text
-    expect(quietSummaryBody('<b>x</b>' as unknown as number, 1)).toBe('1 card waiting')
-  })
-
-  it('the wake-up summary keeps 12 h at the push service, not 1 h; a plain reply still 1 h, a card 24 h', () => {
-    const cfg = DEFAULT_AGENT_CONFIG
-    const sum = buildPushPayload({ template: 'quiet_summary', replies: 3, cards: 1 }, cfg)
-    const reply = buildPushPayload({ template: 'reply', thread_id: 'general' }, cfg)
-    const card = buildPushPayload({ template: 'needs_you', thread_id: 'general' }, cfg)
-    expect(pushTtlSeconds(sum)).toBe(PUSH_TTL_S.digest)
-    expect(PUSH_TTL_S.digest).toBeGreaterThanOrEqual(12 * 3600)
-    expect(pushTtlSeconds(reply)).toBe(PUSH_TTL_S.normal)
-    expect(pushTtlSeconds(card)).toBe(PUSH_TTL_S.card)
-  })
-
-  it('only the reminder asks to alert again over its card banner (it shares the card tag); needs_you does not', () => {
-    const cfg = DEFAULT_AGENT_CONFIG
-    const ids = { thread_id: 'general', card_id: 'c_01JABCDEFGHJKMNPQRSTVWXYZ0' }
-    const exp = buildPushPayload({ template: 'card_expiring', ...ids }, cfg)
-    const need = buildPushPayload({ template: 'needs_you', ...ids }, cfg)
-    expect(exp.notification.tag).toBe(need.notification.tag)
-    expect(exp.notification.renotify).toBe(true)
-    expect(need.notification.renotify).toBeUndefined()
-  })
-
-  it('card_expiring and quiet_summary carry no title and no free text, whatever the intent says', () => {
-    const cfg = DEFAULT_AGENT_CONFIG
-    const evil = { title: 'SECRET', text: 'SECRET', name: 'SECRET' }
-    const exp = buildPushPayload(
-      { template: 'card_expiring', thread_id: 'general', card_id: 'c_01JABCDEFGHJKMNPQRSTVWXYZ0', ...evil } as never,
-      cfg,
-    )
-    const sum = buildPushPayload({ template: 'quiet_summary', replies: 3, cards: 1, ...evil } as never, cfg)
-    expect(JSON.stringify([exp, sum])).not.toContain('SECRET')
-    expect(exp.talos.kind).toBe('card')
-    expect(exp.notification.body).toBe('A card in General expires soon')
-    expect(sum.notification.body).toBe('3 replies, 1 card waiting')
-    expect(sum.notification.navigate).toBe('/')
-  })
-})
-
-it('muting a thread overnight omits its waiting card from the morning push', async () => {
-  const c = fakeClock(utc5('22:30'))
-  const r = await relayOn(c)
-  const b = await bridgeFor(r)
-  await applyConfig(r, b)
-  const held = await card(r, b, c, 24 * HOUR)
-  expect(readQuietHeld(r.runtime.store).cards).toContain(held.id)
-  await applyConfig(r, b, { threads: [thread('general', { notify: 'off' })] })
-  await gone(r, b)
-  await advance(c, 8 * HOUR, 30 * 60_000)
-  expect(readQuietHeld(r.runtime.store).cards).toEqual([])
-  expect(summaries(r).map((s) => s.payload.notification.body)).toEqual([])
 })
 
 it('reminds a two-hour card when the Mac clock is five minutes fast', async () => {

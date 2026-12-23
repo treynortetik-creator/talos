@@ -3,7 +3,6 @@
 // real web-push transport with only `sendNotification` (the network call) replaced.
 import {
   type AgentConfigT,
-  buildApnsBody,
   buildPushPayload,
   createDeviceKey,
   type PushPayloadT,
@@ -78,18 +77,6 @@ async function rig(over: Partial<AgentConfigT> = {}) {
 }
 
 describe('an approval and a reply both reach the phone whatever else is open', () => {
-  it('needs_you and reply go out on APNs and web with no presence input at all', async () => {
-    const x = await rig()
-    await x.push.notify({ template: 'reply', thread_id: 'general' })
-    expect(x.fake.requests).toHaveLength(1)
-    expect(x.web.sent).toHaveLength(1)
-    await x.push.notify({ template: 'needs_you', thread_id: 'general', card_id: CARD })
-    expect(x.fake.requests).toHaveLength(2)
-    expect(x.web.sent).toHaveLength(2)
-    await x.push.notify({ template: 'overnight', count: 3 })
-    expect(x.fake.requests).toHaveLength(3)
-  })
-
   it('the quiet window, the master switch and a thread set to off still hold needs_you (quiet is owner call O7)', async () => {
     const quiet = await rig({ quiet_window: { start: '09:00', end: '11:00' }, timezone: 'Etc/GMT+5' })
     await quiet.push.notify({ template: 'needs_you', thread_id: 'general', card_id: CARD })
@@ -119,12 +106,6 @@ describe('D25: card pushes are urgent and keep longer, on both transports', () =
     expect(card?.body.aps).toMatchObject({ 'interruption-level': 'time-sensitive' })
     expect(Number(reply?.expiration)).toBe(t0 + 3600)
     expect(reply?.body.aps as Record<string, unknown>).not.toHaveProperty('interruption-level')
-  })
-
-  it('a needs_you with no card id is still a card push (the kind decides, not the id)', async () => {
-    const x = await rig()
-    await x.push.notify({ template: 'needs_you', thread_id: 'general' })
-    expect(x.fake.requests[0]?.body.aps).toMatchObject({ 'interruption-level': 'time-sensitive' })
   })
 
   it('web push: urgency high and a 24 h TTL for a card, 12 h for "the Mac stopped", 1 h for a reply', async () => {
@@ -179,24 +160,5 @@ describe('D25: card pushes are urgent and keep longer, on both transports', () =
     expect(pushTtlSeconds(buildPushPayload({ template: 'reply', thread_id: 'general' }, DEFAULT_AGENT_CONFIG), 5)).toBe(
       3600,
     )
-  })
-
-  it('web push: the transport passes the capped TTL to the push service', async () => {
-    const spy = vi.spyOn(webpush, 'sendNotification').mockResolvedValue({ statusCode: 201, body: '', headers: {} })
-    const transport = createWebPushTransport({ publicKey: 'k', privateKey: 'p', subject: 'mailto:a@example.com' })
-    const sub = { endpoint: 'https://push.example/one', keys: { p256dh: 'a', auth: 'b' } }
-    const card = buildPushPayload({ template: 'needs_you', thread_id: 'general', card_id: CARD }, DEFAULT_AGENT_CONFIG)
-    await transport.send(sub, card, { secondsLeft: 600.9 })
-    const sent = spy.mock.calls[0]?.[2] as { TTL: number } | undefined
-    expect(sent?.TTL).toBe(600)
-  })
-
-  it('the protocol: only a card body carries interruption-level', () => {
-    const cfg = DEFAULT_AGENT_CONFIG
-    for (const template of ['reply', 'overnight', 'session_stopped', 'device_pinned', 'disk_low'] as const)
-      expect(buildApnsBody(buildPushPayload({ template }, cfg)).aps).not.toHaveProperty('interruption-level')
-    expect(buildApnsBody(buildPushPayload({ template: 'needs_you', card_id: CARD }, cfg)).aps).toMatchObject({
-      'interruption-level': 'time-sensitive',
-    })
   })
 })

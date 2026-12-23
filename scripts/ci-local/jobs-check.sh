@@ -1,22 +1,28 @@
 # scripts/ci-local/jobs-check.sh: the check job: its suites, the quiet and loud groups, check's parts on other machines, the part jobs, report-ci/fast. Part of scripts/ci-local.sh, which sources it before any wait (functions and
 # fixed values only, unchanged from when they were in ci-local.sh). Not run on its own.
-# KIT_SKIP (plan_skips): nothing the install and kit tests run changed since the last green commit, so they are left out.
+# Which scripts tests this run takes: scripts/test-groups.txt. KIT_SKIP (plan_skips): no installer or kit file changed since the last green commit.
 # Arguments, if any, go to Vitest last (a few files named by the caller).
 step_vitest() {
   # Files the scripts project leaves out go in TALOS_VITEST_SKIP (comma-separated globs, read by vitest.config.ts): Vitest ignores a
   # command-line --exclude for projects. The globs are relative to the scripts folder.
-  local skip=""
-  if [ "${KIT_SKIP:-0}" = 1 ]; then
-    skip="**/root-install*.test.ts,**/kit-tests.test.ts"
-    echo "ci-local: install and kit tests skipped: nothing they run changed since the last green commit"
+  # A release run and the nightly leave out our own tools' tests and take only a small core of the installer's and the kit's (one real install,
+  # one update, one uninstall): the gate ran the rest when their files changed (scripts/test-groups.txt). --full by hand runs everything.
+  local skip="" kit_only=""
+  if [ ! -f "$ROOT/scripts/test-groups.sh" ]; then echo "[vitest] no scripts/test-groups.sh here: every test runs"
+  else
+    . "$ROOT/scripts/test-groups.sh"
+    if [ "${CI_NIGHTLY:-}" = 1 ] || [ "${CI_RELEASE:-}" = 1 ]; then
+      skip="$(tg_skip tool),$(tg_skip kit kit-core)" kit_only="$(tg kit-script | paste -sd, -)"
+      echo "[vitest] left out: our own tools' tests, and of the installer and kit tests all but the core ($(tg kit-core | tr '\n' ' ')with $kit_only); they run in the gate when their files change"
+    elif [ "$FULL" = 0 ]; then
+      skip="$(tg_skip tool)"
+      echo "[vitest] left out: our own tools' tests; they run in the gate when their files change"
+      if [ "${KIT_SKIP:-0}" = 1 ]; then
+        skip="$skip,$(tg_skip kit)"
+        echo "ci-local: install and kit tests skipped: nothing they run changed since the last green commit"
+      fi
+    fi
   fi
-  # The two longest installer tests (kit-tests 529 s, root-install-v1-gate 506 s) set the length of this run, so only the nightly and a
-  # release dispatch (CI_RELEASE=1) take them; the other installer tests stay in every run.
-  if [ "${CI_NIGHTLY:-}" != 1 ] && [ "${CI_RELEASE:-}" != 1 ]; then
-    skip="${skip:+$skip,}**/kit-tests.test.ts,**/root-install-v1-gate.test.ts"
-  fi
-  # The full run (--full, and every dispatch of the runner) also runs self-test.sh's suites inside test-default-agent.sh; kit-tests.test.ts
-  # (its full self-test) runs only in the nightly and a release dispatch now, as the long installer tests above.
   # --retry=0: no test runs twice, whatever the commit's own config says (the owner's rule: no retries anywhere; scripts/ci-no-retries.test.ts).
   # The flake reporter (ours, not the commit's) stays: it writes a test that passed only on a retry to CI_FLAKE_FILE, and none can now.
   # The WSL distro's tests (vitest.config.ts, OFF_PUSH_LANE) are off the push lanes: they run on Linux (Titan), in the nightly and on --full.
@@ -59,7 +65,7 @@ step_vitest() {
     ) </dev/null >/dev/null 2>&1 &
     sampler=$!
   fi
-  TALOS_LINUX_LANE="$lane" TALOS_VITEST_SKIP="$skip" TALOS_KIT_FULL_SELF_TEST="$FULL" pnpm test --maxWorkers="$w" \
+  TALOS_LINUX_LANE="$lane" TALOS_VITEST_SKIP="$skip" TALOS_KIT_ONLY="$kit_only" pnpm test --maxWorkers="$w" \
     --retry=0 --reporter=default --reporter="$ROOT/scripts/ci-flake-vitest.ts" --reporter="$ROOT/scripts/ci-test-results-vitest.ts" "$@" || rc=$?
   if [ -n "$peakf" ]; then
     kill "$sampler" 2>/dev/null; wait "$sampler" 2>/dev/null
@@ -76,6 +82,10 @@ step_vitest() {
 step_corepack_install() {
   if [ "${KIT_SKIP:-0}" = 1 ]; then
     echo "ci-local: the install tests with a corepack pnpm skipped: nothing they run changed since the last green commit"
+    return 0
+  fi
+  if [ "${CI_NIGHTLY:-}" = 1 ] || [ "${CI_RELEASE:-}" = 1 ]; then
+    echo "ci-local: the install tests with a corepack pnpm skipped: the gate runs them when an installer or kit file changes"
     return 0
   fi
   if [ "$(uname -s)" != Darwin ]; then

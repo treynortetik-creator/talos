@@ -117,6 +117,7 @@ describe.each(['git', 'copy'] as const)('switched off, a %s point from before: n
     const { hh, id, before, kept, cards } = await setup({ kind, grant })
     const f = await hh.app.sendUndoRequest('general', id)
     const res = await hh.relay.expectFrame('undo.request.result', (x) => x.control_id === f.control_id, {
+      answerTo: f,
       direction: 'from_bridge',
     })
     expect(res).toMatchObject({ ok: false, text: OFF })

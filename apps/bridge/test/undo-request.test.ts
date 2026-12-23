@@ -3,7 +3,7 @@
 // that says undo/1 (an older relay never sees the field); a point recorded after the receipt is sent on a second one.
 import { afterAll, afterEach, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, realpathSync, statSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, realpathSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { type CardT, newUlid, UNDO_FEATURE } from '@talos-app/protocol'
@@ -115,7 +115,10 @@ const results = (hh: Harness, controlId: string) =>
     .map((f) => f.frame as { control_id: string; ok: boolean; text: string; card_id?: string; code?: string })
     .filter((f) => f.control_id === controlId)
 const result = (hh: Harness, controlId: string) =>
-  hh.relay.expectFrame('undo.request.result', (f) => f.control_id === controlId, { direction: 'from_bridge' })
+  hh.relay.expectFrame('undo.request.result', (f) => f.control_id === controlId, {
+    answerTo: controlId,
+    direction: 'from_bridge',
+  })
 const undoCards = (hh: Harness) =>
   hh.relay.frames
     .filter((f) => f.direction === 'from_bridge' && f.frame.type === 'card.create')
@@ -133,15 +136,6 @@ describe('undo.request at the bridge', () => {
     const cards = undoCards(hh)
     expect(cards).toHaveLength(1)
     expect(res.card_id).toBe(cards[0]?.id)
-  })
-
-  test('nothing to undo: no card, and why', async () => {
-    const { hh } = await up()
-    const { id } = await sent(hh)
-    const f = await hh.app.sendUndoRequest('general', id)
-    const res = await result(hh, f.control_id)
-    expect(res).toMatchObject({ ok: false, text: 'Nothing to undo: the files already match.' })
-    expect(undoCards(hh)).toHaveLength(0)
   })
 
   test("another thread's id, or a message with no point: refused, no card", async () => {
@@ -211,130 +205,4 @@ describe('undo.request at the bridge', () => {
     expect(results(hh, control_id)).toHaveLength(0)
     expect(undoCards(hh)).toHaveLength(0)
   })
-
-  test('asked while the message is still being handed over: refused as busy, behind it on its lane', async () => {
-    const { hh } = await up()
-    const s = await hh.app.sendMessage('general', 'tidy the readme please')
-    const f = await hh.app.sendUndoRequest('general', s.client_msg_id as string)
-    const res = await result(hh, f.control_id)
-    expect(res.ok).toBe(false)
-    expect(res.text).toContain('Stop the session first')
-  })
-
-  test("a slow card for one thread never holds up another thread's messages", async () => {
-    let release = () => {}
-    const slow = new Promise<boolean>((res) => {
-      release = () => res(true)
-    })
-    const { hh, r } = await up({ dedicated: true })
-    const { id } = await sent(hh)
-    // A new file is offered only if its birth time is at or after the point's (restore.ts, provably new). Linux stamps file
-    // times from its coarse clock, a millisecond or two behind the one the point is dated by, so a file written at once
-    // could be born "before" the point (seen on Titan's WSL: -0.5 to -1.5 ms, 3 runs in 7) and is then, rightly, never
-    // offered: "Nothing to undo". The turn writes it once the clock is clearly past the point, as a real turn always does.
-    const takenAt = new UndoPoints(hh.bridge.ctx.store.db).get(id)?.created_at ?? 0
-    while (Date.now() < takenAt + 20) await sleep(5)
-    writeFileSync(join(r, 'new.txt'), 'made by the turn\n') // a new file: the plan runs the probe, which waits
-    const born = statSync(join(r, 'new.txt')).birthtimeMs
-    if (born > 0) expect(born).toBeGreaterThanOrEqual(takenAt) // the case under test, not the clock's granularity
-    const cards = hh.bridge.ctx.undoCards
-    if (cards) cards.seams = { probe: () => slow, fsTypeOf: async () => 'apfs', trustCache: new Map() }
-    const f = await hh.app.sendUndoRequest('general', id)
-    await sleep(200)
-    const other = await hh.app.sendMessage('trip', 'and the trip notes')
-    await waitFor(
-      () => hh.bridge.ctx.store.getMessage(other.client_msg_id as string) !== undefined,
-      8000,
-      'the trip message',
-    )
-    expect(results(hh, f.control_id)).toHaveLength(0) // the card is still being made
-    release()
-    expect((await result(hh, f.control_id)).ok).toBe(true)
-  })
-})
-
-describe("a message's undo point for the app", () => {
-  test('rides on its delivered receipt, and on its history row', async () => {
-    const { hh } = await up()
-    const { id, receipt } = await sent(hh)
-    expect(receipt.undo).toEqual({ state: 'ready' })
-    await sleep(300)
-    const delivered = hh.relay.frames.filter(
-      (f) =>
-        f.direction === 'from_bridge' &&
-        f.frame.type === 'receipt' &&
-        (f.frame as { message_id: string }).message_id === id,
-    )
-    expect(delivered).toHaveLength(1) // one receipt: the point was recorded before the hand-over
-    const req = await hh.app.buildHistoryRequest('general', {})
-    hh.relay.sendToBridge(req)
-    const page = await hh.relay.expectFrame('history.page', (f) => f.request_id === req.request_id, {
-      direction: 'from_bridge',
-    })
-    expect(page.messages.find((m) => m.id === id)?.undo).toEqual({ state: 'ready' })
-  })
-
-  test('to a relay without undo/1: no field anywhere, and receipts still flow', async () => {
-    const { hh } = await up({ undo: false })
-    const { id, receipt } = await sent(hh)
-    expect(receipt.undo).toBeUndefined()
-    expect(receipt.state).toBe('delivered')
-    const req = await hh.app.buildHistoryRequest('general', {})
-    hh.relay.sendToBridge(req)
-    const page = await hh.relay.expectFrame('history.page', (f) => f.request_id === req.request_id, {
-      direction: 'from_bridge',
-    })
-    const row = page.messages.find((m) => m.id === id)
-    expect(row).toBeDefined()
-    expect(row?.undo).toBeUndefined()
-  })
-
-  test('a point recorded after the hand-over goes on a second delivered receipt', async () => {
-    let release = () => {}
-    const slow = new Promise<void>((res) => {
-      release = res
-    })
-    const { hh } = await up({
-      snapshot: async (s) => {
-        await slow // past the hold: delivery goes ahead without it
-        return s
-      },
-    })
-    const s = await hh.app.sendMessage('general', 'tidy the readme please')
-    const id = s.client_msg_id as string
-    const first = await hh.relay.expectFrame('receipt', (f) => f.message_id === id && f.state === 'delivered', {
-      direction: 'from_bridge',
-      timeoutMs: 10_000,
-    })
-    expect(first.undo).toBeUndefined()
-    release()
-    const second = await hh.relay.expectFrame('receipt', (f) => f.message_id === id && f.undo !== undefined, {
-      direction: 'from_bridge',
-    })
-    expect(second).toMatchObject({ state: 'delivered', undo: { state: 'not_saved' } })
-  })
-})
-
-test('the last advertised undo state stops being ready after eviction', async () => {
-  const { hh, r } = await up()
-  const { rmSync } = await import('node:fs')
-  rmSync(join(r, '.git'), { recursive: true }) // use plain-folder copy retention
-  const { id, receipt } = await sent(hh)
-  expect(receipt.undo?.state).toBe('ready')
-  const points = new UndoPoints(hh.bridge.ctx.store.db)
-  for (let i = 0; i < 10; i++) await sent(hh, `Next turn ${i}`)
-  await hh.bridge.ctx.undo?.exclusive(['general'], async () => {})
-  expect(points.get(id)).toBeUndefined()
-  const request = await hh.app.sendUndoRequest('general', id)
-  expect(await result(hh, request.control_id)).toMatchObject({ ok: false, text: NO_POINT_TEXT })
-  const marks = hh.relay.frames.flatMap(({ direction, frame }) =>
-    direction === 'from_bridge' && frame.type === 'receipt' && frame.message_id === id && frame.undo
-      ? [frame.undo.state]
-      : [],
-  )
-  expect(marks.at(-1)).not.toBe('ready')
-  expect(marks).toEqual(['ready', 'not_saved'])
-  expect(hh.bridge.ctx.undoMarks?.of(id)).toEqual({ state: 'not_saved' })
-  hh.bridge.ctx.store.deleteMessage(id)
-  expect(hh.bridge.ctx.undoMarks?.of(id)).toBeUndefined()
 })

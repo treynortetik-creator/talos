@@ -34,6 +34,23 @@ extension AutoUpdater {
     if !writePending(p) { audit("setup_flag_not_written", ["version": p.version]) }
   }
 
+  /// The health gate's signal, from the NEW app only: a pending update for this very version, and this app healthy. Written once,
+  /// whole; the swap (in its own session) waits for it, and puts the previous app back without it.
+  func reportHealthIfDue() {
+    guard let v = options.appVersion, let p = readPending(), ReleaseManifest.compare(p.version, v) == 0 else { return }
+    let path = healthPath(v)
+    guard !FileManager.default.fileExists(atPath: path), let commit = p.commit, let since = ISOTime.parse(p.started_at) else { return }
+    guard healthyOnNewApp(p, commit: commit, since: since) else { return }
+    let o: [String: Any] = ["v": 1, "version": v, "pid": Int(getpid()), "at": ISOTime.string(hooks.wall())]
+    guard let d = try? JSONSerialization.data(withJSONObject: o, options: [.sortedKeys]) else { return }
+    do {
+      try AtomicFile.write(d, to: path, mode: 0o600)
+      audit("healthy", ["version": v])
+    } catch {
+      audit("healthy_not_written", ["version": v])
+    }
+  }
+
   /// The new app's proof for an update of `p`, and the restarts that go before it. Main and the launchd helper are asked to restart onto the
   /// release as ever (nothing runs: nothing happens; on the SDK the helper's kickstart IS Main's restart), whatever the record says. A record
   /// made while setup was unfinished needs no Main or bridge when this app agrees (setup still unfinished here, Main not up): this app on the

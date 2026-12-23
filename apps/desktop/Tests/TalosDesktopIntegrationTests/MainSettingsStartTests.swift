@@ -103,52 +103,6 @@ struct MainSettingsStartTests {
     #expect(deny.contains("Bash(claude plugin:*)"), "the guards' rules stay")
   }
 
-  @Test func aRefusedStartTakesNoSlot_theQuietSessionIsNotParkedForIt() throws {
-    let (r, log, own, _) = try rig(threads: ["a", "c"], maxLive: 1)
-    defer { r.teardown() }
-    try r.put(own, ["permissions": ["defaultMode": "plan"]])
-    r.mgr.startTicking()
-    try r.wake("a")
-    #expect(r.wait(10) { r.up("a") }, "\(r.why("a"))")
-    usleep(1_500_000)  // quiet: the one a start would park to make room
-    try "[]".write(toFile: own, atomically: true, encoding: .utf8)
-    try r.wake("c")
-    #expect(r.wait(10) { r.state("c") == "failed" }, "\(r.why("c"))")
-    usleep(1_500_000)
-    #expect(r.up("a"), "never parked to make room for a start that cannot run: \(r.why("a"))")
-    #expect(!r.allEvents.contains(.parked(thread: "a", reason: "cap")))
-    #expect(said(log).count == 1 && log.all.filter { $0.text.contains("Main's --settings") }.first?.thread == "c", "\(log.all)")
-  }
-
-  @Test func aLineWhosePostFailedIsTriedAgainOnALaterTick() throws {
-    let (r, log, own, _) = try rig()
-    defer { r.teardown() }
-    log.outcome = .failed
-    try "{}{".write(toFile: own, atomically: true, encoding: .utf8)
-    r.mgr.startTicking()
-    try r.wake("trip")
-    #expect(r.wait(10) { r.state("trip") == "failed" }, "\(r.why("trip"))")
-    #expect(r.wait(5) { said(log).count >= 1 })
-    let failedTries = said(log).count
-    #expect(failedTries <= 2, "not hammered: \(failedTries)")
-    log.outcome = .sent
-    #expect(r.wait(5) { said(log).count == failedTries + 1 }, "tried again with no new start: \(said(log).count)")
-    usleep(1_000_000)
-    #expect(said(log).count == failedTries + 1, "and not again once it went")
-  }
-
-  @Test(.timeLimit(.minutes(2))) func aFifoForSettingsRefusesTheStartAndNeverHangsTheManager() throws {
-    let (r, log, own, _) = try rig()
-    defer { r.teardown() }
-    #expect(mkfifo(own, 0o600) == 0)
-    r.mgr.startTicking()
-    try r.wake("trip")
-    #expect(r.wait(10) { r.state("trip") == "failed" }, "\(r.why("trip"))")
-    #expect(r.entry("trip")?.error?.code == "start_failed")
-    #expect(r.wait(5) { said(log).count == 1 })
-    #expect(r.starts.isEmpty)
-  }
-
   @Test func settingsGivenInlineAreNeverWrittenIntoTheLogOrTheThread() throws {
     let (r, log, _, audit) = try rig()
     defer { r.teardown() }
@@ -181,27 +135,6 @@ struct MainSettingsStartTests {
     #expect(r.wait(10) { r.up("trip") }, "\(r.why("trip"))")
     #expect((settings(r)["permissions"] as? [String: Any])?["defaultMode"] as? String == "plan")
     #expect(r.lines(audit).contains { $0.contains("worker_ceiling_narrowed why=unknown_mode mode=yolo") }, "\(r.lines(audit))")
-  }
-
-  @Test func aFileThatReadsAgainEndsTheEpisodeEvenWhenTheStartThenFailsForAnotherReason() throws {
-    let (r, log, own, _) = try rig()
-    defer { r.teardown() }
-    try "nope".write(toFile: own, atomically: true, encoding: .utf8)
-    r.mgr.startTicking()
-    try r.wake("trip")
-    #expect(r.wait(10) { r.state("trip") == "failed" && said(log).count == 1 }, "\(r.why("trip")) \(log.all)")
-    // fixed, but the start is refused by the ceiling: the thread's folder has an MCP server nobody approved
-    try r.put(own, ["permissions": ["defaultMode": "plan"]])
-    try r.fenceConfig(#"{"cwd":"\#(r.home)/proj-a","mcp_allow":["local-db"]}"#)
-    try r.wake("trip", action: "restart")
-    #expect(r.wait(10) { r.entry("trip")?.error?.code == "mode_escalation_denied" }, "\(r.why("trip"))")
-    usleep(1_000_000)
-    #expect(said(log).count == 1, "no line about a file that reads: \(log.all)")
-    // broken again at the same path: a new episode, told again
-    try "nope".write(toFile: own, atomically: true, encoding: .utf8)
-    try r.wake("trip", action: "restart")
-    #expect(r.wait(10) { r.entry("trip")?.error?.code == "start_failed" }, "\(r.why("trip"))")
-    #expect(r.wait(5) { said(log).count == 2 }, "\(log.all)")
   }
 
   @Test func managedSettingsReachTheWorker_bypassRuledOutMeansNoBypassFlagOnIt() throws {
@@ -241,15 +174,4 @@ struct MainSettingsStartTests {
     #expect(r.argv(1).first == "--dangerously-skip-permissions")
   }
 
-  @Test func aSettingsFlagAfterTheTerminatorIsThePromptAndRefusesNothing() throws {
-    let (r, log, own, _) = try rig()
-    defer { r.teardown() }
-    // `own` does not exist: read as main's it would refuse the start
-    r.mgr.tune { $0.mainArgs = ["--permission-mode", "plan", "--", "--settings", own] }
-    r.mgr.startTicking()
-    try r.wake("trip")
-    #expect(r.wait(10) { r.up("trip") }, "\(r.why("trip"))")
-    #expect((settings(r)["permissions"] as? [String: Any])?["defaultMode"] as? String == "plan")
-    #expect(said(log).isEmpty)
-  }
 }

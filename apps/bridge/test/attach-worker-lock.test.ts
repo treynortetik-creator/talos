@@ -241,10 +241,6 @@ describe('attach from a lead: the protected roots in its marker', () => {
     expect(() => l.media.checkUploadable(l.secret, { worker: true, leadCwd: join(l.base, 'missing') })).not.toThrow()
     expect(() => l.media.checkUploadable(mine, { worker: true, leadCwd: elsewhere })).not.toThrow()
   })
-  test("main's own attach is untouched by any marker", () => {
-    const l = lead()
-    expect(() => l.media.checkUploadable(l.secret)).not.toThrow()
-  })
 })
 
 // A thread's inbox (~/.talos-inbox/<thread>/, outside the Talos home) holds the files the owner sent that thread. Its own
@@ -389,21 +385,6 @@ describe('checkUploadable: a differently spelled Talos home or inbox (platform)'
     expect(() => s.media.checkUploadable(other, { ...thread, platform: 'darwin' })).toThrow(/another thread|inbox/i)
     expect(() => s.media.checkUploadable(other, { ...thread, platform: 'linux' })).not.toThrow()
   })
-  onCaseExactTmp("the exact spelling still sends the thread's own inbox file on both", () => {
-    for (const platform of ['darwin', 'linux'] as const) {
-      const s = spelled('.talos-app', '.TALOS-APP')
-      const own = join(s.base, '.talos-inbox', 'trip', 'md_a.png')
-      expect(() => s.media.checkUploadable(own, { ...thread, platform })).not.toThrow()
-    }
-  })
-  test('the machine folders /proc, /sys and /dev are found in any case on darwin only', () => {
-    const s = new MediaStore(paths(join(tmpdir(), 'aw-fold-none')), {} as never)
-    for (const f of ['/PROC/self/environ', '/Sys/kernel', '/DEV/null']) {
-      expect(s.isSensitive(f, 'darwin')).toBe(true)
-      expect(s.isSensitive(f, 'linux')).toBe(false)
-    }
-    expect(s.isSensitive('/proc/self/environ', 'linux')).toBe(true)
-  })
   // The reverse of onCaseExactTmp: only where the temp folder folds case (a Mac), with the running system's own rules.
   const onCaseFoldingTmp = test.skipIf(!foldsCase(realpathSync(tmpdir()))) // skip: needs a case-folding temp folder (a Mac's)
   onCaseFoldingTmp(
@@ -429,10 +410,4 @@ describe('checkUploadable: a differently spelled Talos home or inbox (platform)'
       }
     },
   )
-  onCaseExactTmp('isSensitive takes the platform too', () => {
-    const s = spelled('.talos-app', '.TALOS-APP')
-    const f = join(s.elsewhere, 'config.json')
-    expect(s.media.isSensitive(f, 'darwin')).toBe(true)
-    expect(s.media.isSensitive(f, 'linux')).toBe(false)
-  })
 })

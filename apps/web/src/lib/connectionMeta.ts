@@ -21,6 +21,8 @@ export type ConnectionMeta = {
   lastCloseCode: number | null
   /** The relay answers over HTTPS but the live connection cannot open (socket-blocked.ts); 'maybe' while that could still be a slow link. Absent until first found; means something only while the link is down. */
   liveBlocked?: false | 'maybe' | 'yes'
+  /** Epoch ms from which the search for that answer counts: later than the drop when the proof had to start over (socket-blocked.ts). Not set while the link is up. */
+  blockedSearchFrom?: number | undefined
 }
 
 export const initialMeta = (): ConnectionMeta => ({

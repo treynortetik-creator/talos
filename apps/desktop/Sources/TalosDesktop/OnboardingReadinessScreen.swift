@@ -30,6 +30,8 @@ struct ReadinessScreen: View {
             ForEach(flow.readinessRows, id: \.id) { row in
               rowView(row)
             }
+            // gone once Talos starts: a sheet must not sit over the next screen
+            if flow.claude == .ready, flow.start == .idle { PastChatsRow(actions: actions) }
           }
           if let note = extras.oldRelayNote {
             Text(note).font(OB.body(14)).foregroundStyle(OB.muted).fixedSize(horizontal: false, vertical: true)

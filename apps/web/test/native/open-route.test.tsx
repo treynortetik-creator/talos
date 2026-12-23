@@ -54,12 +54,6 @@ describe('/open/<ref>', () => {
     expect(window.location.pathname).not.toMatch(/evil|undefined/)
   })
 
-  it('an invalid reference (400): lands on the start page and asks once', async () => {
-    const f = await open('/open/nonsense', () => Response.json({ error: 'bad_request' }, { status: 400 }))
-    await waitFor(() => expect(window.location.pathname).toBe('/'))
-    expect(asksOf(f)).toHaveLength(1)
-  })
-
   describe('when the relay could not be asked', () => {
     let visibility: DocumentVisibilityState = 'visible'
     beforeEach(() => {
@@ -100,16 +94,6 @@ describe('/open/<ref>', () => {
       expect(window.location.pathname).toBe('/t/inbox')
     })
 
-    it.each([
-      ['the app is online again', () => window.dispatchEvent(new Event('online'))],
-      ['the app comes to the front', () => document.dispatchEvent(new Event('visibilitychange'))],
-    ])('asks at once when %s', async (_n, back) => {
-      await openFrozen(failFirst(() => Promise.reject(new TypeError('Load failed'))))
-      back()
-      await settle()
-      expect(window.location.pathname).toBe('/t/inbox')
-    })
-
     it('a request that never answers is replaced when the signal is back, and given up on by itself', async () => {
       const f = await openFrozen(failFirst(() => new Promise<Response>(() => {})))
       await settle(5000)
@@ -125,38 +109,39 @@ describe('/open/<ref>', () => {
       expect(window.location.pathname).toBe('/t/inbox')
     })
 
-    it('goes to the start page once the relay answers that it does not know the reference', async () => {
-      const unknown = () => Response.json({ error: 'not_found' }, { status: 404 })
-      const f = await openFrozen(failFirst(() => new Response('', { status: 502 }), unknown))
-      await settle(2000)
-      expect(window.location.pathname).toBe('/')
-      await settle(60_000)
-      expect(asksOf(f)).toHaveLength(2)
-    })
+    describe('while the thread list’s code never loads (#2421)', () => {
+      const KEEPS_TRYING = /keeps trying/i
+      const TAP = '/open/r_AAAAAAAAAAAAAAAA'
+      beforeEach(() => {
+        vi.doMock('../../src/features/threads/ThreadList.tsx', () => new Promise<never>(() => {}))
+      })
+      afterEach(() => void vi.doUnmock('../../src/features/threads/ThreadList.tsx'))
 
-    it('does not ask while the app is hidden, and asks when it is back', async () => {
-      const f = await openFrozen(failFirst(() => Promise.reject(new TypeError('Load failed'))))
-      visibility = 'hidden'
-      window.dispatchEvent(new Event('online'))
-      await settle(60_000)
-      expect(asksOf(f)).toHaveLength(1)
-      visibility = 'visible'
-      document.dispatchEvent(new Event('visibilitychange'))
-      await settle()
-      expect(window.location.pathname).toBe('/t/inbox')
-    })
+      /** The way out is taken: the address has moved on, the page has not. */
+      async function takenButStuck(answer: () => Response | Promise<Response>) {
+        const f = await openFrozen(answer)
+        expect(screen.getByText(KEEPS_TRYING)).toBeTruthy()
+        fireEvent.click(screen.getByRole('button', { name: 'Show all threads' }))
+        await settle()
+        expect(window.location.pathname).toBe('/threads')
+        expect(screen.getByText('Opening…')).toBeTruthy()
+        return f
+      }
+      /** How a tapped notification is opened in a running app (main.tsx, features/native/attach.ts): the history entry has no key. */
+      async function tapAgain() {
+        act(() => {
+          window.history.pushState(null, '', TAP)
+          window.dispatchEvent(new PopStateEvent('popstate'))
+        })
+        await settle()
+      }
 
-    it('offers the thread list as a way out, and stops asking once it is taken', async () => {
-      const f = await openFrozen(() => Promise.reject(new TypeError('Load failed')))
-      expect(screen.getByText(/couldn't open this thread yet/i)).toBeTruthy()
-      fireEvent.click(screen.getByRole('button', { name: 'Show all threads' }))
-      await settle()
-      expect(window.location.pathname).toBe('/threads')
-      const before = asksOf(f).length
-      window.dispatchEvent(new Event('online'))
-      await settle(60_000)
-      expect(asksOf(f)).toHaveLength(before)
-      expect(window.location.pathname).toBe('/threads')
+      it('a new tap on the same notification asks again and opens the thread', async () => {
+        const f = await takenButStuck(failFirst(() => Promise.reject(new TypeError('Load failed'))))
+        await tapAgain()
+        expect(asksOf(f)).toHaveLength(2)
+        expect(window.location.pathname).toBe('/t/inbox')
+      })
     })
   })
 })

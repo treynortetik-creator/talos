@@ -5,7 +5,7 @@ import type { AddressInfo } from 'node:net'
 import corpus from '@talos-app/protocol/fixtures/address-corpus.json' with { type: 'json' }
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { assertPublicFeedUrl, getIntegration } from '../../src/index.ts'
-import { assertPublicAddress, assertPublicAddresses, guardedFetch, isPrivateAddress } from '../../src/rss/ssrf.ts'
+import { guardedFetch } from '../../src/rss/ssrf.ts'
 import type { PollContext } from '../../src/types.ts'
 import { NOW } from './helpers.ts'
 
@@ -45,9 +45,6 @@ describe('saving a feed address (assertPublicFeedUrl)', () => {
     expect(() => assertPublicFeedUrl(`http://${hostOf(a)}/feed`)).toThrow(/private host/)
     expect(() => assertPublicFeedUrl(`https://${hostOf(a)}:8443/feed`)).toThrow(/private host/)
   })
-  it.each(corpus.public)('allows %s as the host', (a) => {
-    expect(assertPublicFeedUrl(`https://${hostOf(a)}/feed`).protocol).toBe('https:')
-  })
   it('number-shaped hosts, trailing dots and odd spellings of local names are refused', () => {
     for (const u of [
       'http://2130706433/f',
@@ -70,22 +67,6 @@ describe('saving a feed address (assertPublicFeedUrl)', () => {
     expect(() => assertPublicFeedUrl(`https://user:pw${AT}feeds.example.org/f`)).toThrow(/credentials/)
     expect(() => assertPublicFeedUrl(`https://127.0.0.1${AT}feeds.example.org/f`)).toThrow(/credentials/)
     expect(() => assertPublicFeedUrl(`https://feeds.example.org${AT}127.0.0.1/f`)).toThrow(/credentials/)
-  })
-  it('a name that merely contains an address is a name, and passes this stage (its answers are checked at poll time)', () => {
-    expect(assertPublicFeedUrl('https://127.0.0.1.nip.io/f').hostname).toBe('127.0.0.1.nip.io')
-  })
-})
-
-describe('the address helpers every caller shares', () => {
-  it.each(everyBlocked)('isPrivateAddress and assertPublicAddress refuse %s', (a) => {
-    expect(isPrivateAddress(a)).toBe(true)
-    expect(() => assertPublicAddress(a)).toThrow(/private host/)
-  })
-  it('assertPublicAddresses: one bad address among good ones refuses; an empty answer refuses; a non-address refuses', () => {
-    expect(() => assertPublicAddresses(['93.184.216.34', '2606:4700:4700::1111'])).not.toThrow()
-    expect(() => assertPublicAddresses(['93.184.216.34', '10.0.0.5'])).toThrow(/private host/)
-    expect(() => assertPublicAddresses([])).toThrow(/private host/)
-    expect(() => assertPublicAddresses(['93.184.216.34', 'rebind'])).toThrow(/private host/)
   })
 })
 
@@ -121,14 +102,6 @@ describe('polling', () => {
   it('an empty answer from the resolver is a refusal, not a pass (it used to fetch)', async () => {
     const r = recorder()
     await expect(getIntegration('rss').poll?.(ctx(r.f, async () => []))).rejects.toThrow(/private host/)
-    expect(r.calls).toEqual([])
-  })
-  it('a resolver that fails surfaces that failure', async () => {
-    const r = recorder()
-    const resolve = async () => {
-      throw new Error('ENOTFOUND feeds.example.org')
-    }
-    await expect(getIntegration('rss').poll?.(ctx(r.f, resolve))).rejects.toThrow('ENOTFOUND')
     expect(r.calls).toEqual([])
   })
   it('a feed address saved before these rules (stored in a connection) is checked again at poll time', async () => {

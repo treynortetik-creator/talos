@@ -19,6 +19,7 @@ import {
   type CardBinding,
   type CardT,
   clipUnits,
+  type ErrorCodeT,
   newId,
   payloadHash,
   type StatusWaitingT,
@@ -32,22 +33,27 @@ import type { LedgerRow } from '../cards-ledger.ts'
 import { type BridgeContext, postSystemNotice, threadRef } from '../context.ts'
 import { cardCreateFrame, cardUpdateFrame } from '../frames-out.ts'
 import type { Notification } from '../notify.ts'
+import { folderIsBack, goneFolder } from '../sdk-thread/folder-gone.ts'
 import { BridgeStopping, isStopping } from '../stopping.ts'
-import { assertFrameFits } from '../transport.ts'
-import type { OfferRow, RouteRow, WorkerStore } from '../worker/store.ts'
+import { assertFrameFits, RelayRejectedError } from '../transport.ts'
+import { offerReason } from '../worker/busy-line.ts'
+import { CARD_TAP_LIMIT_MS, type OfferRow, type RouteRow, type WorkerStore } from '../worker/store.ts'
 import { deafStatus } from './deaf.ts'
+import { sayOnce } from './handover-retry.ts'
 import type { Decision } from './reach.ts'
+import { failureReason } from './reasons.ts'
 import * as W from './thread-offer-words.ts'
 import { shownLine } from './update-resend.ts'
 
 /** How long a card stays on the owner's screen; then it ends and the messages stay parked, as after Keep waiting. */
 export const OFFER_EXPIRY_MS = 24 * 60 * 60 * 1000
-/** A card tap (an answer to a worker's card) parked this long is settled: it never reaches the session after that, and its card ends. */
-export const CARD_TAP_LIMIT_MS = 24 * 60 * 60 * 1000
-/** A failed hand-over is repeated at most this many times by the look: the first a few seconds after the failure, each later one waiting this much longer than the last. */
+/** A hand-over row that cannot be written is tried at most this many times by the look: the first a few seconds after the failure, each later one waiting this much longer than the last. */
 const TAKE_RETRIES = 5
 const TAKE_RETRY_BACKOFF_MS = 30_000
 const FIRST_RETRY_MS = 5_000
+/** After the relay refuses an offer card its messages wait this long for the next one: twice as long after each refusal, up to the limit. */
+const REFUSED_WAIT_MS = 30_000
+const REFUSED_WAIT_MAX_MS = 60 * 60 * 1000
 /** At most this many messages on one card (a card holds twelve fields). */
 const CHUNK = 10
 
@@ -62,6 +68,19 @@ export const parkable = (n: Notification): boolean =>
   (n.meta.trust === 'owner' && WORKER_KINDS.has(n.meta.kind ?? '')) ||
   // an owner's answer on a card; not the notice that a card expired (the owner answered nothing: it is handled as before)
   (n.meta.kind === 'card_action' && n.meta.card_action !== 'expired')
+
+/** Why a session did not take a message, for its card: the folder its start did not find (while there is still none), else the reason code (`code`, or the failure's own). */
+export function failedWhy(
+  r: { ctx: BridgeContext; workers: { read(): WorkersFileT | null } },
+  thread: string,
+  code?: ErrorCodeT,
+): W.OfferReason {
+  const e = r.workers.read()?.threads[thread]
+  const folder = goneFolder(e)
+  if (e && folder !== null && !folderIsBack(r.ctx, thread, e)) return W.folderReason(folder)
+  // a screen the supervisor flagged as one Talos does not type into names Restart, as it does for a message that waited out its claim time
+  return offerReason(r.workers.read(), thread, W.codeReason(code ?? (e ? failureReason(e) : 'worker_unavailable')))
+}
 
 /** A card of this offer (the `config` kind, told apart by its payload, like the session-error card). */
 export function isThreadOfferCard(binding: Pick<CardBinding, 'kind' | 'payload'>): boolean {
@@ -121,7 +140,6 @@ export class ThreadOffers {
   private again = false
   private chain: Promise<unknown> = Promise.resolve()
   private readonly handling = new Set<string>()
-  /** Hand-overs that failed, by message id: how many repeats were made and when the next may be. In memory: a start repeats them anyway. */
   /** The takes (by their stamp) whose "Main is taking it, as you asked" is already said. */
   /** Shared with the router's start (resume), so a take is told "as you asked" once per start, whichever path repeats its messages. */
   readonly noticed = new Set<number>()
@@ -129,7 +147,13 @@ export class ThreadOffers {
   private readonly handing = new Set<string>()
   /** The first look of this start has looked for takes whose hand-over row was never written. */
   private recovered = false
-  private readonly failedTakes = new Map<string, { tries: number; next: number; given?: boolean }>()
+  /**
+   * Failed hand-overs whose `main_handover` row was never written, by message id: how many times the row was tried and when the next may be.
+   * In memory: the next start finds them again (finishLostTakes). `told`: the owner has heard that this one failed.
+   */
+  private readonly failedTakes = new Map<string, { tries: number; next: number; given?: boolean; told?: boolean }>()
+  /** Messages whose last offer card the relay refused, by id: how many in a row, and when the next card may be made. In memory: a start tries at once. */
+  private readonly refusals = new Map<string, { tries: number; next: number }>()
 
   constructor(
     private readonly ctx: BridgeContext,
@@ -168,7 +192,7 @@ export class ThreadOffers {
     const took = this.d.store.park(row.message_id, row.thread_id, reason, this.ctx.clock.now())
     this.d.forget(row.message_id)
     if (took) {
-      this.ctx.log.info('message parked for the owner', { thread: row.thread_id, reason })
+      this.ctx.log.info('message parked for the owner', { thread: row.thread_id, reason: W.logReason(reason) })
       this.d.syncLines()
       void this.reconcile()
     }
@@ -190,7 +214,7 @@ export class ThreadOffers {
    * The first look after a start (1760): a take whose claim for Main stands but whose `main_handover` row was never written (its insert threw,
    * then the hand-over failed and the bridge stopped before the retry list, which is in memory, was used). Its offer row is still there, so
    * Main has not got it. Each one is put in `failedTakes`, due now: that keeps `sweep` from dropping it, and `retryTakes` (this same look)
-   * writes the row and starts the router's own repeat, with the same bounded backoff and give-up as a failure in this run. Only once per
+   * writes the row and starts the router's own repeat, as for a failure in this run. Only once per
    * start, and after any take already in flight. Never a worker's claim, never a message whose offer is gone (Main has it), never one with a
    * row (resume repeats those). A double fault (the row insert failed AND a crash, or a failed `endMainHandover` after Main's emit) can
    * repeat a message Main already has: a duplicate rather than a loss, as for any late hand-over (router.claimLate).
@@ -236,7 +260,8 @@ export class ThreadOffers {
       if (
         route.notification.meta.kind === 'card_action' &&
         o.taken_at === null &&
-        now - o.offered_at >= CARD_TAP_LIMIT_MS
+        // from when it came in, not only from when it was parked: a Mac that was off parks a tap long after it was made
+        now - Math.min(o.offered_at, route.woke_at) >= CARD_TAP_LIMIT_MS
       ) {
         // never to the session after a day: claimed as settled (it can no longer be read), its card ends as "nothing ran"
         if (store.supersede(o.message_id, o.thread_id, now, 'too_old')) {
@@ -292,7 +317,7 @@ export class ThreadOffers {
         out.taken.push(id) // an earlier tap, or a repeat of this one: Main has it (or its hand-over row repeats it)
       else if (!store.route(id)) out.gone.push(id)
     }
-    let failed = 0
+    const failed: string[] = []
     for (const id of stamped) {
       const row = store.route(id)
       const offer = store.offer(id)
@@ -323,42 +348,51 @@ export class ThreadOffers {
         const undelivered = this.noteFailedTake(id, e as Error)
         if (undelivered) out.failed.push(id)
         else this.noticed.add(stamp) // it got there, only what came after failed
-        if (undelivered === 'new') failed++
+        if (undelivered === 'new') failed.push(id)
       }
       this.handing.delete(id)
     }
     // one plain line for the whole take, once: the retries below say nothing more
-    if (failed > 0) this.sayTakeFailed(stamped[0] as string, failed)
+    if (failed.length > 0) this.sayTakeFailed(stamped[0] as string, failed)
     return out
   }
 
   /**
-   * A hand-over that threw for a reason of its own (not a stop). While its `main_handover` row stands, Main has not got the message: it is
-   * remembered here and tried again at the next looks (`retryTakes`). Delivery decides, not the hand-over row (it may not have been written):
+   * A hand-over that threw for a reason of its own (not a stop). While its `main_handover` row stands, Main has not got the message: the
+   * router tries it again by itself (handover-retry.ts); one whose row was never written is remembered here (`retryTakes`). Delivery decides, not the hand-over row (it may not have been written):
    * a delivered message has its offer row deleted with the row, so an offer still there means Main has not got it. 'new': tell the owner;
    * 'again': already in the list; false: it got there.
    */
   private noteFailedTake(id: string, e: Error): 'new' | 'again' | false {
     this.ctx.log.warn('hand-over to Main failed', { error: e.message })
     if (!this.d.store.offer(id)) return false
+    if (this.d.store.hasMainHandover(id)) return 'new'
     if (this.failedTakes.has(id)) return 'again'
     this.failedTakes.set(id, { tries: 0, next: this.ctx.clock.now() + FIRST_RETRY_MS })
     return 'new'
   }
 
-  private sayTakeFailed(firstId: string, n: number): void {
+  private sayTakeFailed(firstId: string, ids: string[]): void {
     const lead = this.d.store.route(firstId)
     if (!lead) return
     const { ctx } = this
-    postSystemNotice(ctx, W.handOverFailed(n), {
-      thread: threadRef(ctx, this.d.shownIn(lead.notification, lead.thread_id)),
-    }).catch((e) => ctx.log.warn('hand-over failure line not posted', { error: (e as Error).message }))
+    const shown = this.d.shownIn(lead.notification, lead.thread_id)
+    const told = (yes: boolean) => {
+      for (const id of ids) {
+        const f = this.failedTakes.get(id)
+        if (f) f.told = yes
+      }
+    }
+    // not told: the router says it at a later failure
+    sayOnce(ctx, this.d.store, ids, W.handOverFailed(ids.length), shown, told).catch((e) =>
+      ctx.log.warn('hand-over failure line not posted', { error: (e as Error).message }),
+    )
   }
 
   /**
-   * Tries again the hand-overs that failed: the same repeat a start makes for a leftover `main_handover` row (router.redeliver), so Main still
-   * gets each message once. The first retry is at the first look a few seconds after the failure; each later one waits longer, and the router gives a message up after
-   * REDELIVER_ATTEMPTS failed repeats (with its own plain line). A message Main has, or that is gone, leaves the list.
+   * The failed hand-overs with no `main_handover` row: the row is written again and the repeat a start makes for a leftover row is started
+   * (router.redeliver), so Main still gets each message once. From then on the message is the router's to try again (handover-retry.ts).
+   * A message Main has, or that is gone, leaves the list.
    */
   private retryTakes(): void {
     if (this.failedTakes.size === 0 || this.ctx.closing) return
@@ -367,7 +401,7 @@ export class ThreadOffers {
     for (const [id, f] of this.failedTakes) {
       const row = store.route(id)
       // Main has it (or it was given up) once the offer row is gone with the hand-over row
-      if (!row || store.claimedBy(id) !== 'main' || !store.offer(id) || (f.tries >= TAKE_RETRIES && !f.given)) {
+      if (!row || store.claimedBy(id) !== 'main' || !store.offer(id)) {
         this.failedTakes.delete(id)
         continue
       }
@@ -375,7 +409,8 @@ export class ThreadOffers {
       if (f.given) continue
       if (now < f.next) continue
       try {
-        store.beginMainHandover(id, now) // the row may never have been written: the repeat needs it (and counts its failures on it)
+        store.beginMainHandover(id, now) // the repeat needs the row (and counts its failures on it)
+        if (f.told) store.markHandoverTold([id], now)
       } catch (e) {
         this.ctx.log.warn('main hand-over not recorded', { error: (e as Error).message })
         // a failed insert is a try too: without it the look repeats for ever and the owner never hears it was given up
@@ -389,9 +424,8 @@ export class ThreadOffers {
         }
         continue
       }
-      if (!this.d.redeliver(row, this.noticed)) continue // one is still running: not an attempt
-      f.tries++
-      f.next = now + TAKE_RETRY_BACKOFF_MS * f.tries
+      this.failedTakes.delete(id)
+      this.d.redeliver(row, this.noticed)
     }
   }
 
@@ -510,6 +544,7 @@ export class ThreadOffers {
     if (!route || !offer || offer.taken_at !== null) return
     if (!store.supersede(id, route.thread_id, this.ctx.clock.now(), 'dropped')) return // the session read it first
     store.dropOffer(id)
+    this.d.syncLines()
     if (route.notification.meta.kind === 'card_action' && route.notification.meta.card_id)
       this.d.cardUndelivered(route.notification.meta.card_id)
   }
@@ -561,20 +596,36 @@ export class ThreadOffers {
       if (!o.card_id || o.kept_at !== null || o.taken_at !== null || W.waitingCannotWork(o.reason)) continue
       if (ctx.ledger.get(o.card_id)?.state === 'expired') store.markKept([o.message_id], now)
     }
+    for (const id of this.refusals.keys()) if (!store.offer(id)) this.refusals.delete(id)
     const pending = ctx.ledger.list('pending').filter((r) => r.actor === 'bridge' && isThreadOfferCard(r.binding))
     const used = new Set<string>()
     let missing = false // a card that could not be made now: the cards it replaces stay until it is
+    const waiting = new Set<string>() // messages whose next card waits after a refusal: only an older card that lists one of them stays
     for (const g of this.groups(store.allOffers())) {
-      const match = pending.find((c) => !used.has(c.id) && sameGroup(payloadOf(c.binding), g))
+      // a card whose lines are not the messages as they are now (the owner edited one, waiting-messages.ts) is replaced: what is read is what goes
+      const lines = g.cardTap ? undefined : this.fields(g).map((f) => f.value)
+      const match = pending.find(
+        (c) =>
+          !used.has(c.id) &&
+          sameGroup(payloadOf(c.binding), g) &&
+          (!lines || lines.every((l, i) => c.binding.fields[i]?.value === l)),
+      )
       if (match) {
         used.add(match.id)
-        // a card sent whose record was lost in a stop: its ids are the group's, so it is the group's card
-        if (g.ids.some((id) => store.offer(id)?.card_id !== match.id)) store.setOfferCard(g.ids, match.id)
+        // a card sent whose record was lost in a stop: its ids are the group's, so it is the group's card (one refused since `pending` was
+        // read is not: its messages are offered again later)
+        if (ctx.ledger.get(match.id)?.state === 'pending' && g.ids.some((id) => store.offer(id)?.card_id !== match.id))
+          store.setOfferCard(g.ids, match.id)
         continue
       }
       // every message of it was decided as Keep waiting: no card until another one parks. Not where waiting can never work: however the row came
       // to be kept (an older version left some so), the owner is offered Main or Drop it, and the new card forgets the old Keep waiting
       if (!W.waitingCannotWork(g.reason) && g.ids.every((id) => store.offer(id)?.kept_at != null)) continue
+      // the relay refused the last card for every one of these: not asked again yet (a newly parked message makes a new card at once)
+      if (g.ids.every((id) => (this.refusals.get(id)?.next ?? 0) > ctx.clock.now())) {
+        for (const id of g.ids) waiting.add(id)
+        continue
+      }
       const made = await this.make(g)
       if (!made) {
         missing = true
@@ -583,7 +634,32 @@ export class ThreadOffers {
       used.add(made.id)
       store.setOfferCard(g.ids, made.id)
     }
-    if (!missing) for (const c of pending) if (!used.has(c.id)) await this.retire(c)
+    if (missing) return
+    for (const c of pending) {
+      if (used.has(c.id) || payloadOf(c.binding)?.ids.some((id) => waiting.has(id))) continue
+      await this.retire(c)
+    }
+  }
+
+  /**
+   * The relay refused this card after it was queued (card-expiry.ts, `retire`): the owner never saw it, so it did not run out and nobody chose
+   * Keep waiting. Its messages are free, and are offered again after a wait. A card the owner answered was seen: nothing changes.
+   */
+  cardRefused(id: string): void {
+    const row = this.ctx.ledger.get(id)
+    if (!row || (row.state !== 'pending' && row.state !== 'expired')) return
+    const ids = payloadOf(row.binding)?.ids
+    if (!ids) return
+    // an older card, already replaced by a newer one, says nothing about the newer one
+    if (row.state === 'pending' || ids.some((m) => this.d.store.offer(m)?.card_id === id)) this.noteRefused(ids)
+    this.d.store.freeOfferCard(id)
+  }
+
+  /** One more refusal for these messages, counted together: a message that joined late waits as long as the rest. */
+  private noteRefused(ids: readonly string[]): void {
+    const tries = Math.max(0, ...ids.map((id) => this.refusals.get(id)?.tries ?? 0)) + 1
+    const next = this.ctx.clock.now() + Math.min(REFUSED_WAIT_MS * 2 ** (tries - 1), REFUSED_WAIT_MAX_MS)
+    for (const id of ids) this.refusals.set(id, { tries, next })
   }
 
   /** Parked and nobody's yet: the card's tap can still act on it. */
@@ -650,7 +726,7 @@ export class ThreadOffers {
     })
   }
 
-  /** One card for one group. Null when it could not be shown now (a failed send is tried again on the next look; a card that can never be built says it in one plain line). */
+  /** One card for one group. Null when it could not be shown now (a failed send is tried again on the next look, a refused one after a wait; a card that can never be built says it in one plain line). */
   private async make(g: Group): Promise<CardT | null> {
     const { ctx } = this
     if (!ThreadId.safeParse(g.thread).success) return null
@@ -698,14 +774,19 @@ export class ThreadOffers {
       return never('size')
     }
     ctx.ledger.create(card, 'bridge')
+    let acked: boolean
     try {
-      await ctx.transport.sendDurable(cardCreateFrame(now, card))
+      acked = (await ctx.transport.sendDurable(cardCreateFrame(now, card))).state === 'acked'
     } catch (e) {
+      if (e instanceof RelayRejectedError) this.noteRefused(g.ids)
       ctx.ledger.expire(card.id)
       ctx.expiry?.cancel(card.id)
       ctx.log.warn('thread offer card not sent', { error: (e as Error).message })
       return null
     }
+    // refused by the relay while the send was still returning: the owner never saw it, so it is not these messages' card
+    if (ctx.ledger.get(card.id)?.state === 'expired') return null
+    if (acked) for (const id of g.ids) this.refusals.delete(id)
     ctx.expiry?.sync()
     return card
   }

@@ -32,6 +32,7 @@ import { awaitsOwner } from '../cards/logic.ts'
 import { buildHome } from '../home/groups.ts'
 import { loadSnoozed, subscribeSnoozed } from '../home/snooze.ts'
 import { getSessionController } from '../session/store.ts'
+import { type MainWait, mainWaitOf, mainWaitThread } from '../thread-sessions/mainWait.ts'
 import { getThreadSessionsController } from '../thread-sessions/store.ts'
 
 export type CompanionFrame = Extract<WebToNativeT, { type: 'companion_state' }>
@@ -59,6 +60,8 @@ export type CompanionInputs = {
   /** The Claude Code mod says a turn is running (the signal behind `useModBusy`). */
   busy: boolean
   failed: number
+  /** Main's own session waits for the owner (Home's row for it). */
+  mainWait?: MainWait | undefined
   lastReply: LastReply | null
   nowMs: number
   /** The thread on screen by the page's own routing (a card page counts as its thread), or null. */
@@ -109,8 +112,8 @@ export function companionHome(i: CompanionInputs, localSnoozed: ReadonlyMap<stri
     {
       nowMs: i.nowMs,
       cardNowMs: i.nowMs + (s.clockOffset ?? 0),
-      timeZone: s.config?.timezone ?? 'UTC',
       localSnoozed,
+      mainWait: i.mainWait,
     },
   )
 }
@@ -121,8 +124,11 @@ export function buildCompanionFrame(i: CompanionInputs): CompanionFrame {
   if (!i.signedIn) return signedOutFrame(s.connection)
 
   const statuses: ThreadStatusT[] = freshStatuses(s.statuses, i.nowMs)
-  const inState = (state: ThreadStatusT['state']) => statuses.filter((t) => t.state === state).length
   const cardNowMs = i.nowMs + (s.clockOffset ?? 0) // card expiry is on the relay's clock
+  const mainThread = mainWaitThread(i.mainWait, s.threads, s.cards, cardNowMs)
+  // Main's thread is counted under `needs` while it waits, as on Home, and nowhere else
+  const inState = (state: ThreadStatusT['state']) =>
+    statuses.filter((t) => t.state === state && t.thread_id !== mainThread?.id).length
   const awaiting = s.cards.filter((c) => awaitsOwner(c, cardNowMs))
   const unread = s.threads
     .filter((t) => !t.archived && t.kind !== 'system')
@@ -144,6 +150,8 @@ export function buildCompanionFrame(i: CompanionInputs): CompanionFrame {
   const flagged = (home.groups.find((g) => g.id === 'needs_you')?.rows ?? []).flatMap((r) =>
     r.kind === 'thread' ? [r.thread] : [],
   )
+  const waiting = new Set([...cardThreads, ...flagged.map((t) => t.id)])
+  if (mainThread) waiting.add(mainThread.id)
   for (const t of flagged) candidates.push({ thread_id: t.id, state: 'needs_you' })
   take('ready', 'ready')
   take('working', 'working')
@@ -167,7 +175,7 @@ export function buildCompanionFrame(i: CompanionInputs): CompanionFrame {
     link: s.connection,
     mac_online: s.presence.bridge_online,
     busy: i.busy,
-    needs: count(cardThreads.size + flagged.length), // threads, not cards (flagged leaves out a thread that has a card)
+    needs: count(waiting.size), // threads, not cards
     working: count(inState('working')),
     queued: count(inState('queued')),
     on_call: count(inState('on_call')),
@@ -286,7 +294,7 @@ export function startCompanionFeed(
     const st = client.store.getState()
     const at = now()
     // the grace is kept by the wall clock, shared with the screens (a test's fixed `now` would disagree with it)
-    const link = shownLinkAt({ connection: st.connection, bridgeOnline: st.presence.bridge_online }, Date.now())
+    const link = shownLinkAt(client.store, Date.now())
     recheckMs = link.recheckMs
     const signedIn = useSession.getState().status === 'authed'
     if (!signedIn) lastReply = null // a reply from the last session must not outlive it
@@ -294,6 +302,14 @@ export function startCompanionFeed(
       state: st,
       shown: { connection: link.connection, macOnline: link.macOnline },
       workers: sessions.store.getState().status,
+      mainWait: mainWaitOf({
+        status: sessions.store.getState().status,
+        connected: link.connection === 'online',
+        macOnline: link.macOnline,
+        now: at + (st.clockOffset ?? 0),
+        host: 'mac', // the feed runs in the Mac app only, and the frame carries no words
+        defaultThread: st.config?.default_thread,
+      }),
       signedIn,
       busy: modBusy(),
       failed: meta ? Object.keys(meta.getState().failed).length : 0,
@@ -370,6 +386,14 @@ export function startCompanionFeed(
         busy = b
         schedule()
       }
+    }),
+    sessions.store.subscribe((s, prev) => {
+      if (
+        s.status?.main_needs_you?.since !== prev.status?.main_needs_you?.since ||
+        s.status?.main_needs_you?.kind !== prev.status?.main_needs_you?.kind ||
+        s.status?.supervisor_online !== prev.status?.supervisor_online
+      )
+        schedule()
     }),
     ...(meta ? [meta.subscribe(schedule)] : []),
     subscribeCompanionReplies(schedule), // what the page holds or shows changes the frame

@@ -36,8 +36,13 @@ export function createSocketMcpAdded(d: SocketMcpAddedDeps): McpAddedClient {
         throw new TalosClientError('bad_frame', MCP_ADDED_WORDING.saveFailed)
       return a
     },
-    importTool: async (name, values) => {
-      const a = await ask({ op: 'import', name, ...(values && Object.keys(values).length > 0 ? { values } : {}) })
+    importTool: async (name, values, clientSecret) => {
+      const a = await ask({
+        op: 'import',
+        name,
+        ...(values && Object.keys(values).length > 0 ? { values } : {}),
+        ...(clientSecret ? { client_secret: clientSecret } : {}),
+      })
       if (!a.error && !a.servers.some((s) => s.name === name))
         throw new TalosClientError('bad_frame', MCP_ADDED_WORDING.saveFailed)
       return a

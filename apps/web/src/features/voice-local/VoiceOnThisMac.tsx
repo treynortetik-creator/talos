@@ -1,33 +1,47 @@
-// Settings > Voice > "Voice on this Mac (free, private)": a voice made on the Mac itself, so replies can be read aloud with no
+// Settings > Voice > "Voice on your Mac (free, private)": a voice made on the Mac itself, so replies can be read aloud with no
 // account and no key. The Mac does the work (download, remove, sample); this shows its state, polled while a download runs.
 // A Mac that does not list voice-local/1 gets one plain line and no controls (it would refuse the frames).
-import { VOICE_LOCAL_FEATURE, VOICE_LOCAL_VOICES } from '@talos-app/protocol'
+import { RELAY_STORAGE_LOW, VOICE_LOCAL_FEATURE, VOICE_LOCAL_VOICES, voiceSize } from '@talos-app/protocol'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { TalosClientError, useTalosClient } from '../../lib/client.ts'
-import type { SocketClient } from '../../lib/socketClient.ts'
 import type { VoiceLocalStatus } from '../../lib/v2Client.ts'
 import { useFeature } from '../../lib/v2Client.ts'
 import { Button } from '../../ui/index.ts'
+import { type AskMiss, askMacForFile, canAskMac } from '../threads/askMac.ts'
 import { mediaUrl } from '../threads/media.ts'
 
 export const VOICE_LOCAL_TEXT = {
-  title: 'Voice on this Mac (free, private)',
+  title: 'Voice on your Mac (free, private)',
   intro: 'Read replies aloud with a voice made on your Mac. It costs nothing and needs no account.',
   privacy:
-    'Speech is made on this Mac. The finished audio still travels to your phone through your Talos server, like any reply.',
-  updateMac: 'Update Talos on your Mac to use a voice made on this Mac.',
+    'Speech is made on your Mac. The finished audio still travels to your phone through your Talos server, like any reply.',
+  updateMac: 'Update Talos on your Mac to use a voice made there.',
   offline: "Your Mac is offline, so this can't be changed now.",
   say: 'Reading aloud with the built-in Mac voice for now.',
   partial: 'A download was started and not finished. Try again, or remove what is there.',
-  local: 'Speech is made on this Mac.',
+  local: 'Speech is made on your Mac.',
   command: 'Reading aloud with your own voice command.',
-  ownFirst: 'Your own voice command is used first. Choose "This Mac" below to use this voice instead.',
+  ownFirst: 'Your own voice command is used first. Choose "Your Mac only" below to use this voice instead.',
+  fetching: 'Getting the sample from your Mac…',
+  cantPlay: "The sample couldn't be played here.",
 } as const
 
+const NOT_FETCHED = "Couldn't get the sample from your Mac. Tap Play sample to make it again."
+/** Why the sample's file did not come back from the Mac, and what to do. */
+const SAMPLE_MISS: Record<AskMiss, string> = {
+  silent: "Your Mac didn't answer. Tap Play sample to try again.",
+  offline: 'Your Mac is offline. Tap Play sample when it is back.',
+  removed: NOT_FETCHED,
+  full: `Couldn't get the sample from your Mac. ${RELAY_STORAGE_LOW.message}`,
+  refused: NOT_FETCHED,
+  app_offline: "You're offline. Tap Play sample when you're back online.",
+  unpinned: "Your Mac hasn't confirmed this device yet. Tap Play sample once it has.",
+}
+
 const ENGINES: Array<['auto' | 'local' | 'openai', string]> = [
-  ['auto', 'Automatic (my own command first, then this Mac)'],
-  ['local', 'This Mac only'],
-  ['openai', 'My own voice command'],
+  ['auto', 'Automatic (your own command first, then your Mac)'],
+  ['local', 'Your Mac only'],
+  ['openai', 'Your own voice command'],
 ]
 
 /** The owner's words for a failed ask. */
@@ -42,9 +56,15 @@ export function VoiceOnThisMac({ readOnly, pollMs = 2000 }: { readOnly: boolean;
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const preview = useRef<HTMLAudioElement | null>(null)
+  /** The sample's file has left the relay and is on its way back from the Mac. */
+  const [fetching, setFetching] = useState(false)
+  const endAsk = useRef<(() => void) | null>(null)
   const stopPreview = useCallback(() => {
     preview.current?.pause()
     preview.current = null
+    endAsk.current?.()
+    endAsk.current = null
+    setFetching(false)
   }, [])
   const alive = useRef(true)
   useEffect(() => {
@@ -138,26 +158,53 @@ export function VoiceOnThisMac({ readOnly, pollMs = 2000 }: { readOnly: boolean;
     stopPreview()
     const s = await run(() => vl.sample(st.voice))
     if (!alive.current) return
-    const id = s?.media?.media_id
-    if (!id) {
+    const media = s?.media
+    if (!media) {
       if (s?.message && s.phase !== 'failed') setError(s.message)
       return
     }
-    const a = new Audio(`${mediaUrl(id)}?c=2`)
+    const a = new Audio(`${mediaUrl(media.media_id)}?c=2`)
     preview.current = a
+    let asked = false
+    /** The Mac sent the file again: an error after that is real. */
+    let back = false
+    const fail = (text: string) => {
+      stopPreview() // no sound may start after this: a file that comes late waits for the next tap
+      setError(text)
+    }
+    // The browser tells of a failed load twice (the event and play()'s rejection), in either order: one ask.
+    const loadFailed = () => {
+      if (preview.current !== a || (asked && !back)) return
+      if (back || !canAskMac(client)) return fail(VOICE_LOCAL_TEXT.cantPlay)
+      asked = true
+      setError(null)
+      setFetching(true)
+      const end = askMacForFile(client, media, {
+        ready: () => {
+          back = true
+          setFetching(false)
+          a.src = `${mediaUrl(media.media_id)}?c=2&r=1`
+          start()
+        },
+        miss: (why) => fail(SAMPLE_MISS[why]),
+      })
+      if (preview.current === a) endAsk.current = end
+      else end() // it failed in the ask itself (this app is offline)
+    }
+    const start = () => {
+      const load = back
+      void a.play().catch(() => {
+        // Pausing a pending play can reject its promise after another sample has started; so can loading the file again.
+        if (preview.current !== a || load !== back) return
+        if (a.error) loadFailed()
+        else if (!asked || back) setError(VOICE_LOCAL_TEXT.cantPlay) // the file is there, the browser refused the sound
+      })
+    }
     a.addEventListener('ended', () => {
       if (preview.current === a) preview.current = null
     })
-    a.addEventListener('error', () => {
-      if (preview.current !== a) return
-      if ('fetchMedia' in client) (client as SocketClient).fetchMedia(id) // the relay's copy has gone: the Mac sends it again
-    })
-    void a.play().catch(() => {
-      // Pausing a pending play can reject its promise after another sample has started.
-      if (preview.current !== a) return
-      preview.current = null
-      setError("The sample couldn't be played here.")
-    })
+    a.addEventListener('error', loadFailed)
+    start()
   }
 
   return (
@@ -204,11 +251,14 @@ export function VoiceOnThisMac({ readOnly, pollMs = 2000 }: { readOnly: boolean;
             variant="primary"
             className="self-start"
           >
-            {st.phase === 'failed' || st.phase === 'partial' ? 'Try again' : `Download (needs ${st.needMb} MB free)`}
+            {st.phase === 'failed' || st.phase === 'partial'
+              ? 'Try again'
+              : `Download (needs ${voiceSize(st.needMb, 'up')} free)`}
           </Button>
           {lowDisk && (
             <p className="m-0 text-sm text-text-2">
-              Not enough room: this needs {st.needMb} MB free and your Mac has {st.freeMb} MB free.
+              Not enough room: this needs {voiceSize(st.needMb, 'up')} free and your Mac has {voiceSize(st.freeMb)}{' '}
+              free.
             </p>
           )}
         </div>
@@ -270,6 +320,11 @@ export function VoiceOnThisMac({ readOnly, pollMs = 2000 }: { readOnly: boolean;
         <Button onClick={() => void run(() => vl.remove())} disabled={disabled} className="self-start">
           Remove this voice
         </Button>
+      )}
+      {fetching && (
+        <p role="status" className="m-0 text-sm text-text-2">
+          {VOICE_LOCAL_TEXT.fetching}
+        </p>
       )}
       {error && (
         <p role="alert" className="m-0 text-sm text-danger">

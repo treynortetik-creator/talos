@@ -4,6 +4,7 @@ import {
   type ApplyResult,
   bindingFrom,
   type CardBinding,
+  type CardKind,
   type CardT,
   type ChronosChangeT,
   composeScheduleCard,
@@ -18,6 +19,7 @@ import {
   ScheduleCardBindingError,
   ScheduleCardPayload,
   type ScheduleChangeT,
+  safeLine,
   shortWhenText,
   toChronosChange,
   trustOn,
@@ -25,6 +27,7 @@ import {
   WAKE_ID_PREFIX,
 } from '@talos-app/protocol'
 import { cardProblemForAgent, cardProblemLine } from '../card-problem-text.ts'
+import { closeReplaced as closeReplacedCard, refuseCardLater, sendCard } from '../card-replace.ts'
 import type { LedgerRow } from '../cards-ledger.ts'
 import { localClock } from '../clock-meta.ts'
 import { type BridgeContext, defaultThreadRef, postSystemNotice, threadRef } from '../context.ts'
@@ -32,6 +35,7 @@ import { cardCreateFrame, cardUpdateFrame } from '../frames-out.ts'
 import { TEST_REQUIRED_FIELD, testRequiredProblem, untestedWarning } from '../heartbeat/tested.ts'
 import { cardActionNotification, systemNotification } from '../notify.ts'
 import { say } from '../owner-words.ts'
+import { cutUtf16 } from '../sdk-thread/text-cut.ts'
 import { assertFrameFits, RelayRejectedError } from '../transport.ts'
 import { localZone } from './discovery.ts'
 import { shortWhen } from './format.ts'
@@ -119,7 +123,14 @@ export async function prepareCard(
           code: 'schedule_conflict',
         }
       const ap = await this.adapter.approved(change.id)
-      approved = ap ? { prompt: ap.prompt, guard: ap.guard, ...(ap.tools ? { tools: ap.tools } : {}) } : null
+      approved = ap
+        ? {
+            prompt: ap.prompt,
+            guard: ap.guard,
+            ...(ap.tools ? { tools: ap.tools } : {}),
+            ...(ap.triggers_count ? { triggers_count: ap.triggers_count } : {}),
+          }
+        : null
     }
   }
   // A heartbeat in the meta has to be one this Talos reads in full, on a job that fires at several times a day. This is the
@@ -164,7 +175,7 @@ export async function prepareCard(
           preview: {
             when_text: shortWhenText(base.schedule.when_text),
             next_runs: nextRuns,
-            tz: this.lastGood?.health.tz ?? localZone(this.ctx.env),
+            tz: this.lastGood?.health.tz ?? localZone(),
           },
           expectedEtag: base.schedule.etag,
         }
@@ -236,11 +247,10 @@ export async function prepareCard(
 export async function publishCard(this: ScheduleService, card: CardT) {
   const { ctx } = this
   try {
-    await ctx.transport.sendDurable(cardCreateFrame(this.now(), card))
+    await sendCard(ctx, cardCreateFrame(this.now(), card), card.supersedes)
   } catch (e) {
     if (e instanceof RelayRejectedError) {
-      ctx.ledger.expire(card.id)
-      ctx.expiry?.cancel(card.id)
+      refuseCardLater(ctx, card.id)
       this.forgetCard(card.id)
     }
     throw e
@@ -249,15 +259,12 @@ export async function publishCard(this: ScheduleService, card: CardT) {
   ctx.expiry?.sync()
 }
 
-/** The card this one supersedes can no longer be approved. Called once the replacement is sent, or approved without a card. */
+/**
+ * The card this one supersedes can no longer be approved. Called once the replacement is sent, or approved without a card. Never
+ * throws: the replacement stands by then, so a store that cannot be written is logged and tried again.
+ */
 export function closeReplaced(this: ScheduleService, card: CardT) {
-  const { ctx } = this
-  if (!card.supersedes || !ctx.ledger.supersede(card.supersedes)) return
-  ctx.expiry?.cancel(card.supersedes)
-  this.forgetCard(card.supersedes)
-  ctx.transport
-    .sendDurable(cardUpdateFrame(this.now(), { card_id: card.supersedes, state: 'superseded', reason: 'superseded' }))
-    .catch((e) => this.log('card.update not sent', { error: (e as Error).message }))
+  if (card.supersedes) closeReplacedCard(this.ctx, card.id, card.supersedes)
 }
 
 /**
@@ -393,7 +400,7 @@ export async function applyCardInner(
     return finish(
       false,
       say({
-        mac: 'Talos no longer manages this scheduler (approval is off at the Mac). Nothing was saved. Run `talos-app schedules adopt` at the Mac, then ask again.',
+        mac: 'Talos no longer manages this scheduler (approval is off at the Mac). Nothing was saved. In Schedules, tap How to fix, then Let Talos run my jobs, then ask again.',
         linux:
           'Talos no longer manages this scheduler (approval is off on this computer). Nothing was saved. Run `talos-app schedules adopt` on this computer, then ask again.',
         windows:
@@ -450,6 +457,10 @@ export async function applyCardInner(
         : { ok: true, etag: x.detail.schedule.etag }
   } else r = await d.adapter.apply(split.chronos as ChronosChangeT, expected)
   if (!r.ok) {
+    // Asking again fails the same way until the owner fixes what Chronos names, so the card carries Chronos's own reason (#2220)
+    if (r.code === 'delete_failed') return finish(false, deleteFailedText(r.message))
+    // a delete has no draft to be wrong: this is another job's broken record, or an error Chronos has no code for
+    if (change.op === 'delete' && r.code === 'schedule_invalid') return finish(false, deleteFailedText(r.message))
     const text: Record<string, string> = {
       schedule_conflict: say({
         mac: 'The job changed on your Mac after this card was drawn. Nothing was saved. Ask again.',
@@ -506,16 +517,37 @@ const cardThread = (ctx: BridgeContext, row: LedgerRow) =>
 /** The scheduler may have written the job before the bridge stopped: it is not said to be unsaved. */
 const RESTARTED_SAVING = 'The bridge restarted while saving this. Check it in Schedules, then ask again.'
 
+/**
+ * The card kinds this sweep ends: the ones no other service ends after a restart. A list of what to end, never of what to skip: every other card
+ * the bridge makes belongs to the service that made it, which knows if its work is under way and what may be true (SlackReply,
+ * ActionRuleAsks, UndoCards and ConfigProposals recover(), the dialog services). This sweep runs late, once the scheduler has answered,
+ * so failing one of those here could say "failed" over work that is being done right now (#2150).
+ */
+const SWEPT_KINDS: ReadonlySet<CardKind> = new Set<CardKind>(['schedule', 'app_action'])
+
+/** `result.text` of a card (CardT) holds this many characters. */
+const CARD_RESULT_MAX = 500
+
+/** Chronos's sentence as card text: it can name a file, so controls go, and a longer text than a card holds would lose the frame. */
+export function deleteFailedText(message: string): string {
+  const line = safeLine(message).trim()
+  if (!line) return 'The job was not deleted. Check it in Schedules.'
+  // Chronos's own refusals say what became of the job; anything else (an error it did not expect) is only a reason
+  const said = line.startsWith('the job ') ? line : `the scheduler could not delete this job: ${line}`
+  const text = `${said.charAt(0).toUpperCase()}${said.slice(1)}`
+  return text.length < CARD_RESULT_MAX
+    ? `${text.replace(/\.$/, '')}.`
+    : `${cutUtf16(text, CARD_RESULT_MAX - 1).trimEnd()}\u2026`
+}
+
 /** A restart can leave an approved card between "resolved" and "done"; it must not hang there. */
 export async function failStuckCards(this: ScheduleService) {
   if (this.stopped) return
   for (const row of this.ctx.ledger.list('resolved')) {
     if (row.actor !== 'bridge' || row.resolution?.action !== 'primary') continue
+    if (!SWEPT_KINDS.has(row.binding.kind)) continue
     if (applying.has(row.id)) continue // approved in this process and queued to apply: not a crash's leftover
     if (this.ctx.apps?.isRunning(row.id)) continue // an app card whose tool this process is running right now
-    if (row.binding.kind === 'config') continue // a settings card: ConfigProposals.recover() reads the config and says what is true
-    if (row.binding.kind === 'dialog') continue // the dialog-card service settles its own cards after a restart
-    if (row.binding.kind === 'undo') continue // UndoCards.recover() says what may be true after a restart
     if (!this.ctx.ledger.finish(row.id, false)) continue // closed by someone else meanwhile: say nothing more
     // The owner approved it and may have left; the restart is the only word they get. Now, before the relay's answer is awaited.
     if (row.binding.kind === 'schedule')

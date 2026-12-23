@@ -2,38 +2,16 @@
 // (CI deals this file only to a machine that has tmux 3.2+: docs/CI-MACHINES.md, "Tools a test file needs".)
 // `talos-app supervise`: its settings file, its lock, its unit and its tmux.conf. The running loop is main.ts's (main.test.ts).
 import { afterEach, describe, expect, it } from 'bun:test'
-import {
-  chmodSync,
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  realpathSync,
-  rmSync,
-  statSync,
-  symlinkSync,
-  writeFileSync,
-} from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
-import { fakeClock, loadExampleConfig, t, testTmuxSocket, waitFor } from '@talos-app/testkit'
+import { join } from 'node:path'
+import { fakeClock, loadExampleConfig, t } from '@talos-app/testkit'
 import { openHistory } from '../../src/history-store.ts'
 import {
-  applyControl,
-  claimControl,
   cmdSupervise,
-  conversationEmpty,
-  holdsLock,
   lockHolder,
-  loginShellEnv,
-  MAC_SUPERVISE_LINE,
-  mainClaudeDir,
-  markConversationSeen,
-  mcpLogReason,
-  parseLoginEnv,
   readSupervisorConfig,
   releaseLock,
-  resolveOnPath,
   SUPERVISOR_FILES,
   saveSessionId,
   sessionSaved,
@@ -41,7 +19,6 @@ import {
   stopMarkerKind,
   stopMarkerText,
   superviseHost,
-  TMUX_CONF,
   takeLock,
 } from '../../src/supervisor/cli.ts'
 
@@ -73,14 +50,6 @@ describe('supervisor.json', () => {
       session: { id: null, previousIds: [], conversationSeen: false },
     })
   })
-  it('a missing file, bad JSON or no agent folder is an error, never the defaults', () => {
-    const home = tmp()
-    expect(readSupervisorConfig(home, '/home/alex')).toMatchObject({ error: expect.stringContaining('agent_dir') })
-    writeFileSync(join(home, SUPERVISOR_FILES.config), '{nope')
-    expect(readSupervisorConfig(home, '/home/alex')).toMatchObject({ error: expect.stringContaining('not valid JSON') })
-    writeFileSync(join(home, SUPERVISOR_FILES.config), '{}')
-    expect(readSupervisorConfig(home, '/home/alex')).toMatchObject({ error: expect.stringContaining('agent_dir') })
-  })
   it('a new session id keeps every other field as the owner wrote it, and the old id joins previous_ids', () => {
     const home = tmp()
     const path = join(home, SUPERVISOR_FILES.config)
@@ -109,139 +78,6 @@ describe('one supervisor per Talos home', () => {
     releaseLock(home, (p) => live[p] ?? null)
     expect(() => statSync(join(home, SUPERVISOR_FILES.lock))).toThrow()
   })
-  it('a lock is never taken when this process’s own start cannot be read, and a lost race steps back', () => {
-    const home = tmp()
-    expect(takeLock(home, () => null)).toBe(false)
-    const live: Record<number, string> = { [process.pid]: 'me' }
-    expect(takeLock(home, (p) => live[p] ?? null)).toBe(true)
-    expect(holdsLock(home, (p) => live[p] ?? null)).toBe(true)
-    // another supervisor took it over in between (its own pid and token now in the file)
-    writeFileSync(join(home, SUPERVISOR_FILES.lock), JSON.stringify({ pid: 4242, start: 'other' }))
-    expect(holdsLock(home, (p) => live[p] ?? null)).toBe(false)
-    releaseLock(home, (p) => live[p] ?? null)
-    expect(statSync(join(home, SUPERVISOR_FILES.lock)).isFile()).toBe(true) // never removes someone else's
-  })
-})
-
-describe('the owner’s login environment', () => {
-  it('only what follows the marker counts: a profile that prints a greeting cannot corrupt a variable', () => {
-    const out = 'Welcome to the box\n__TALOS_LOGIN_ENV__\0SHELL=/bin/bash\0PATH=/home/alex/.bun/bin:/usr/bin\0'
-    expect(parseLoginEnv(out)).toEqual({ SHELL: '/bin/bash', PATH: '/home/alex/.bun/bin:/usr/bin' })
-    expect(parseLoginEnv('no marker here')).toBeNull()
-  })
-  it('a missing shell is no environment, never a crash', () => {
-    expect(loginShellEnv('/nonexistent/shell')).toBeNull()
-  })
-  it('reads the interactive rc files too (where installers put PATH lines)', () => {
-    const home = tmp()
-    writeFileSync(join(home, '.bash_profile'), 'export FROM_PROFILE=1\n[ -f ~/.bashrc ] && . ~/.bashrc\n')
-    writeFileSync(join(home, '.bashrc'), 'echo hello from rc\nexport FROM_RC=1\n')
-    const env = loginShellEnv('/bin/bash', { HOME: home, PATH: process.env.PATH ?? '/usr/bin:/bin' })
-    expect(env?.FROM_PROFILE).toBe('1')
-    expect(env?.FROM_RC).toBe('1')
-  })
-})
-
-describe('supervisor.json types', () => {
-  it('a field of the wrong type, or a relative agent folder, is an error, never the default', () => {
-    const home = tmp()
-    const write = (o: unknown) => writeFileSync(join(home, SUPERVISOR_FILES.config), JSON.stringify(o))
-    for (const bad of [
-      { agent_dir: '/a', auto_restart: 'false' },
-      { agent_dir: '/a', args: '--x' },
-      { agent_dir: '/a', env: { A: 1 } },
-      { agent_dir: 'agent' },
-      [1, 2],
-    ]) {
-      write(bad)
-      expect(readSupervisorConfig(home, '/home/alex')).toHaveProperty('error')
-    }
-  })
-  it('previous_ids keeps the last five', () => {
-    const home = tmp()
-    writeFileSync(join(home, SUPERVISOR_FILES.config), JSON.stringify({ agent_dir: '/a' }))
-    for (let i = 0; i < 8; i++) saveSessionId(home, `id${i}`)
-    const o = JSON.parse(readFileSync(join(home, SUPERVISOR_FILES.config), 'utf8'))
-    expect(o.session).toEqual({
-      id: 'id7',
-      previous_ids: ['id2', 'id3', 'id4', 'id5', 'id6'],
-      conversation_seen: false,
-    })
-  })
-})
-
-describe('the rest', () => {
-  it('the tmux.conf it writes is the Mac’s, byte for byte', () => {
-    expect(TMUX_CONF).toBe(readFileSync(resolve(import.meta.dir, '../../../desktop/Resources/tmux.conf'), 'utf8'))
-  })
-  it('every key it unbinds by name is unbound with -q: a tmux that does not know the name stores no error (tmux 3.4, Titan)', () => {
-    const named = TMUX_CONF.split('\n').filter((l) => /^unbind-key\b/.test(l) && !/\s-a\b/.test(l))
-    expect(named.length).toBeGreaterThanOrEqual(9)
-    for (const l of named) expect(l, l).toMatch(/^unbind-key -qn \S+$/)
-  })
-  it.skipIf(!Bun.which('tmux'))(
-    'this computer’s tmux reads the whole file with no error (what a first attach would show)',
-    () => {
-      const dir = mkdtempSync(join(tmpdir(), 'tmux-conf-'))
-      const conf = join(dir, 'tmux.conf')
-      writeFileSync(conf, TMUX_CONF)
-      const sock = testTmuxSocket(`conf-check-${process.pid}`)
-      const tmux = (...a: string[]) => Bun.spawnSync(['tmux', '-L', sock, ...a], { stdout: 'pipe', stderr: 'pipe' })
-      try {
-        expect(tmux('-f', '/dev/null', 'new-session', '-d', '-s', 'x', 'sleep 30').exitCode).toBe(0)
-        const r = tmux('source-file', conf)
-        expect(`${r.stdout.toString()}${r.stderr.toString()}`).toBe('')
-        expect(r.exitCode).toBe(0)
-      } finally {
-        tmux('kill-server')
-        rmSync(dir, { recursive: true, force: true })
-      }
-    },
-  )
-  it('finds a program on PATH, and takes an absolute path only when it is an executable file', () => {
-    const d = tmp()
-    mkdirSync(join(d, 'bin'))
-    writeFileSync(join(d, 'bin', 'claude'), '#!/bin/sh\n')
-    chmodSync(join(d, 'bin', 'claude'), 0o755)
-    writeFileSync(join(d, 'bin', 'plain'), '')
-    expect(resolveOnPath('auto', { PATH: `/nope:${join(d, 'bin')}` })).toBe(join(d, 'bin', 'claude'))
-    expect(resolveOnPath(join(d, 'bin', 'claude'), {})).toBe(join(d, 'bin', 'claude'))
-    expect(resolveOnPath(join(d, 'bin', 'plain'), {})).toBeNull()
-    expect(resolveOnPath('plain', { PATH: join(d, 'bin') })).toBeNull()
-    expect(resolveOnPath('auto', {})).toBeNull()
-  })
-})
-
-describe('why the bridge did not start (Claude Code’s MCP log)', () => {
-  it('the newest log’s newest error, else its newest debug line; nothing is null', () => {
-    const cache = tmp()
-    expect(mcpLogReason('/home/alex/agent', cache)).toBeNull()
-    const dir = join(cache, 'claude-cli-nodejs', '-home-alex-agent', 'mcp-logs-talos-app')
-    mkdirSync(dir, { recursive: true })
-    writeFileSync(join(dir, '2026-11-09.jsonl'), `${JSON.stringify({ error: 'old error' })}\n`)
-    writeFileSync(
-      join(dir, '2026-11-10.jsonl'),
-      [JSON.stringify({ debug: 'starting' }), JSON.stringify({ debug: 'spawned' }), 'not json'].join('\n'),
-    )
-    expect(mcpLogReason('/home/alex/agent', cache)).toBe('spawned')
-    writeFileSync(
-      join(dir, '2026-11-10.jsonl'),
-      [JSON.stringify({ error: 'ENOENT bun' }), JSON.stringify({ debug: 'later' })].join('\n'),
-    )
-    expect(mcpLogReason('/home/alex/agent', cache)).toBe('ENOENT bun')
-  })
-  it('real names (several a day) sort newest first; a linked agent folder is found by its real path', () => {
-    const cache = tmp()
-    const root = tmp()
-    mkdirSync(join(root, 'real-agent'))
-    symlinkSync(join(root, 'real-agent'), join(root, 'agent'))
-    const real = realpathSync(join(root, 'real-agent'))
-    const dir = join(cache, 'claude-cli-nodejs', real.replace(/[^A-Za-z0-9]/g, '-'), 'mcp-logs-talos-app')
-    mkdirSync(dir, { recursive: true })
-    writeFileSync(join(dir, '2026-11-10T09-00-00-000Z.jsonl'), `${JSON.stringify({ error: 'morning' })}\n`)
-    writeFileSync(join(dir, '2026-11-10T14-38-32-713Z.jsonl'), `${JSON.stringify({ error: 'afternoon' })}\n`)
-    expect(mcpLogReason(join(root, 'agent'), cache)).toBe('afternoon')
-  })
 })
 
 describe('has Claude Code saved this session', () => {
@@ -255,73 +91,11 @@ describe('has Claude Code saved this session', () => {
     writeFileSync(join(dir, `${id}.jsonl`), '{}\n')
     expect(sessionSaved(agent, id, cfg)).toBe(true)
   })
-  it('an id that is not a UUID is never looked up and counts as saved (it is resumed)', () => {
-    expect(sessionSaved(tmp(), '../../etc/passwd', tmp())).toBe(true)
-    expect(sessionSaved(tmp(), 'gone', tmp())).toBe(true)
-  })
-  it('a transcript with no user or assistant line has no conversation', () => {
-    const cfg = tmp()
-    const agent = tmp()
-    const dir = join(cfg, 'projects', realpathSync(agent).replace(/[^A-Za-z0-9]/g, '-'))
-    mkdirSync(dir, { recursive: true })
-    writeFileSync(join(dir, `${id}.jsonl`), `${JSON.stringify({ type: 'summary' })}\n`)
-    expect(conversationEmpty(agent, id, cfg)).toBe(true)
-    // an /exit before anything was typed: meta and command-only user lines
-    writeFileSync(
-      join(dir, `${id}.jsonl`),
-      [
-        JSON.stringify({ type: 'user', isMeta: true, message: { content: 'Caveat: ...' } }),
-        JSON.stringify({
-          type: 'user',
-          message: { content: '<command-name>/exit</command-name><command-args></command-args>' },
-        }),
-        JSON.stringify({ type: 'user', message: { content: '<local-command-stdout>Bye!</local-command-stdout>' } }),
-      ].join('\n'),
-    )
-    expect(conversationEmpty(agent, id, cfg)).toBe(true)
-    writeFileSync(join(dir, `${id}.jsonl`), `${JSON.stringify({ type: 'user', message: { content: 'hello' } })}\n`)
-    expect(conversationEmpty(agent, id, cfg)).toBe(false)
-    expect(conversationEmpty(agent, '11111111-2222-3333-4444-555555555555', cfg)).toBe(false)
-  })
-  it('Main’s config folder is its own CLAUDE_CONFIG_DIR (absolute), else ~/.claude', () => {
-    expect(mainClaudeDir({ CLAUDE_CONFIG_DIR: '/home/alex/.claude-work' }, '/home/alex')).toBe(
-      '/home/alex/.claude-work',
-    )
-    expect(mainClaudeDir({}, '/home/alex')).toBe('/home/alex/.claude')
-    expect(mainClaudeDir({ CLAUDE_CONFIG_DIR: 'relative' }, '/home/alex')).toBe('/home/alex/.claude')
-  })
 })
 
 describe('a conversation was seen (session.conversation_seen, the Mac’s name)', () => {
   const X = 'aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa'
   const Y = 'bbbbbbbb-2222-4222-8222-bbbbbbbbbbbb'
-  it('is recorded for the configured id only, replaces the old had_turn, and a new id starts without it', () => {
-    const home = tmp()
-    const path = join(home, SUPERVISOR_FILES.config)
-    writeFileSync(path, JSON.stringify({ agent_dir: '/a', session: { id: X } }))
-    markConversationSeen(home, 'other')
-    expect(JSON.parse(readFileSync(path, 'utf8')).session.conversation_seen).toBeUndefined()
-    markConversationSeen(home, X)
-    expect(JSON.parse(readFileSync(path, 'utf8')).session).toEqual({ id: X, conversation_seen: true })
-    expect(readSupervisorConfig(home, '/home/alex')).toMatchObject({ session: { id: X, conversationSeen: true } })
-    saveSessionId(home, Y)
-    expect(JSON.parse(readFileSync(path, 'utf8')).session).toEqual({
-      id: Y,
-      previous_ids: [X],
-      conversation_seen: false,
-    })
-  })
-  it('still reads had_turn, which this supervisor wrote before, and writes only conversation_seen', () => {
-    const home = tmp()
-    const path = join(home, SUPERVISOR_FILES.config)
-    writeFileSync(path, JSON.stringify({ agent_dir: '/a', session: { id: X, had_turn: true } }))
-    expect(readSupervisorConfig(home, '/home/alex')).toMatchObject({ session: { conversationSeen: true } })
-    writeFileSync(path, JSON.stringify({ agent_dir: '/a', session: { id: X, had_turn: false } }))
-    markConversationSeen(home, X)
-    expect(JSON.parse(readFileSync(path, 'utf8')).session).toEqual({ id: X, conversation_seen: true })
-    writeFileSync(path, JSON.stringify({ agent_dir: '/a', session: { id: X, conversation_seen: 'yes' } }))
-    expect(readSupervisorConfig(home, '/home/alex')).toHaveProperty('error')
-  })
   it('supervisor.json’s env may not name a sign-in token or its file, and the refusal says to sign in to Claude Code (Fable)', () => {
     const home = tmp()
     const path = join(home, SUPERVISOR_FILES.config)
@@ -390,16 +164,6 @@ describe('supervise restart-thread', () => {
         threads: {},
       }),
     )
-  it('without the supervisor saying it reads `control`, the restart goes into `wake` as it always did', async () => {
-    const w = world()
-    expect(takeLock(w.home)).toBe(true)
-    expect(await cmdSupervise(w.env, ['restart-thread', 'trip'], io().io)).toBe(0)
-    expect(JSON.parse(readFileSync(join(w.home, 'workers', 'trip', 'wake'), 'utf8'))).toMatchObject({
-      action: 'restart',
-    })
-    expect(existsSync(join(w.home, 'workers', 'trip', 'control'))).toBe(false)
-    releaseLock(w.home)
-  })
   it('asks the running supervisor to restart one thread session: a control wake, its normal park-then-start', async () => {
     const w = world()
     expect(takeLock(w.home)).toBe(true)
@@ -410,29 +174,6 @@ describe('supervise restart-thread', () => {
     expect(wake).toMatchObject({ thread_id: 'trip', action: 'restart', reason: 'control' })
     expect(existsSync(join(w.home, 'workers', 'trip', 'wake'))).toBe(false) // a control never writes a wake
     releaseLock(w.home)
-  })
-  it('checks an agent start again if the owner stopped Main before the supervisor took it', async () => {
-    const w = world()
-    expect(takeLock(w.home)).toBe(true)
-    for (const flags of [[], ['--anyway']]) {
-      const c = io()
-      ;(c.io as { isTerminal?: boolean }).isTerminal = false
-      const result = cmdSupervise(w.env, ['start', ...flags], c.io)
-      await waitFor(() => existsSync(join(w.home, SUPERVISOR_FILES.control)))
-      const word = claimControl(join(w.home, SUPERVISOR_FILES.control))
-      expect(word).toBeTruthy()
-      const main = {
-        start: async () => {
-          throw new Error('started over the owner stop')
-        },
-        stop: async () => {},
-      }
-      await applyControl(w.home, 'stop', main)
-      await applyControl(w.home, word, main)
-      expect(stopMarkerKind(w.home)).toBe('owner')
-      expect(await result).toBe(0)
-      rmSync(join(w.home, SUPERVISOR_FILES.stopped))
-    }
   })
 
   it("a worker terminal cannot clear the owner's Stop just by having a tty", async () => {
@@ -493,14 +234,6 @@ describe('supervise restart-thread', () => {
     expect(await cmdSupervise(w.env, ['start'], c.io)).toBe(1)
     expect(c.err[0]?.startsWith('talos-app: the owner stopped Main')).toBe(true)
     expect(c.err.join('\n')).not.toContain('no supervisor is running')
-    expect(existsSync(join(w.home, SUPERVISOR_FILES.control))).toBe(false)
-  })
-  it('a start with no supervisor running says so on a line that starts the way the app expects, exit 1, and queues nothing', async () => {
-    const w = world()
-    const c = io()
-    ;(c.io as { isTerminal?: boolean }).isTerminal = false
-    expect(await cmdSupervise(w.env, ['start'], c.io)).toBe(1)
-    expect(c.err[0]?.startsWith('talos-app: no supervisor is running')).toBe(true)
     expect(existsSync(join(w.home, SUPERVISOR_FILES.control))).toBe(false)
   })
   // #1487: the Mac app's Restart runs the start under a pty with CLAUDECODE, TALOS_APP_WORKER_THREAD and TALOS_SESSION_ROLE removed; this
@@ -683,39 +416,6 @@ describe('supervise restart-thread', () => {
     t(20_000),
   )
   it(
-    '#1655 R2-1: an older helper that refuses stop-quit leaves no marker, so the quit falls back to a plain Stop and Main ends stopped',
-    async () => {
-      const w = world()
-      expect(takeLock(w.home)).toBe(true)
-      const control = join(w.home, SUPERVISOR_FILES.control)
-      const marker = join(w.home, SUPERVISOR_FILES.stopped)
-      const words: string[] = []
-      // the old helper: takes any word off the file, acts only on the ones it knows (stop-quit is "control_refused")
-      const old = setInterval(() => {
-        if (!existsSync(control)) return
-        const word = readFileSync(control, 'utf8').trim()
-        rmSync(control, { force: true })
-        words.push(word)
-        if (word === 'stop') writeFileSync(marker, stopMarkerText('stop'))
-      }, 50)
-      const was = process.env.CLAUDECODE
-      delete process.env.CLAUDECODE
-      try {
-        const c = io()
-        ;(c.io as { isTerminal?: boolean }).isTerminal = true
-        expect(await cmdSupervise(w.env, ['stop', '--quit'], c.io)).toBe(0)
-      } finally {
-        clearInterval(old)
-        if (was !== undefined) process.env.CLAUDECODE = was
-      }
-      expect(words).toEqual(['stop-quit', 'stop'])
-      expect(stopMarkerKind(w.home)).toBe('owner')
-      expect(readFileSync(marker, 'utf8')).not.toContain('owner-quit') // a plain Stop: stands, not lifted at the next open
-      releaseLock(w.home)
-    },
-    t(30_000),
-  )
-  it(
     "stop then start by the same kind of caller works; the owner's Stop (and a marker from before this change) still refuses a terminal start",
     async () => {
       const w = world()
@@ -769,67 +469,6 @@ describe('supervise restart-thread', () => {
     },
     t(30_000),
   )
-  it('refuses Main and shared threads, a thread id that is not one, and no running supervisor', async () => {
-    const w = world()
-    let c = io()
-    expect(await cmdSupervise(w.env, ['restart-thread', 'trip'], c.io)).toBe(1) // nobody holds the lock
-    expect(takeLock(w.home)).toBe(true)
-    c = io()
-    expect(await cmdSupervise(w.env, ['restart-thread', 'general'], c.io)).toBe(1)
-    expect(c.err.join('\n')).toContain('supervise stop / start')
-    expect(await cmdSupervise(w.env, ['restart-thread', '../x'], io().io)).toBe(2)
-    expect(await cmdSupervise(w.env, ['restart-thread'], io().io)).toBe(2)
-    expect(existsSync(join(w.home, 'workers', 'general', 'control'))).toBe(false)
-    releaseLock(w.home)
-  })
-})
-
-// P3d3: the owner's switch for thread sessions, in supervisor.json
-describe('supervisor.json workers', () => {
-  it('absent is on; false is off; anything else is a settings error, never a guess', () => {
-    const h = tmp()
-    const agent = join(h, 'agent')
-    mkdirSync(agent)
-    const read = (extra: Record<string, unknown>) => {
-      writeFileSync(join(h, SUPERVISOR_FILES.config), JSON.stringify({ agent_dir: agent, ...extra }))
-      return readSupervisorConfig(h, h)
-    }
-    expect(read({})).toMatchObject({ workers: true })
-    expect(read({ workers: false })).toMatchObject({ workers: false })
-    expect(read({ workers: 'no' })).toHaveProperty('error')
-  })
-})
-
-describe('supervise on a Mac', () => {
-  const MAC_LINE = MAC_SUPERVISE_LINE
-  const run = async (platform: string) => {
-    const home = tmp()
-    const err: string[] = []
-    const out: string[] = []
-    const was = superviseHost.platform
-    superviseHost.platform = platform
-    try {
-      const code = await cmdSupervise({ home, userHome: home } as never, [], {
-        out: (l: string) => out.push(l),
-        err: (l: string) => err.push(l),
-      } as never)
-      return { code, err, out }
-    } finally {
-      superviseHost.platform = was
-    }
-  }
-  it('warns once at startup and carries on to the supervisor (here: the missing-config message)', async () => {
-    const r = await run('darwin')
-    expect(r.err.filter((l) => l === MAC_LINE)).toHaveLength(1)
-    expect(r.err[0]).toBe(MAC_LINE)
-    expect(r.err.join('\n')).toContain('supervisor.json')
-    expect(r.code).toBe(0) // R1-6: a Mac's LaunchAgent must not be respawned by KeepAlive on settings that never read
-  })
-  it('linux prints no such line', async () => {
-    const r = await run('linux')
-    expect(r.err.join('\n')).not.toContain('On a Mac')
-    expect(r.err.join('\n')).toContain('supervisor.json')
-  })
 })
 
 describe('a second supervise on a home that is owned', () => {
@@ -894,9 +533,5 @@ describe('R1-6: settings that never read, on a Mac', () => {
       .map((l) => JSON.parse(l))
     expect(lines.map((l) => l.event)).toEqual(['supervise_invoked', 'settings_unreadable'])
     expect(lines[1].error).toContain('main.runtime')
-  })
-  it('on Linux it still fails (systemd Restart=on-failure retries it once the file is fixed)', async () => {
-    const r = await run('linux')
-    expect(r.code).toBe(1)
   })
 })

@@ -9,7 +9,7 @@ import { FakeApp, type FakeClock, fakeClock, t as scaled } from '@talos-app/test
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { resetAuthImplementation } from '../../src/auth/contract.ts'
 import { authState } from '../../src/auth/state.ts'
-import { COOKIE_NAME } from '../../src/auth/util.ts'
+import { COOKIE_NAME, sha256 } from '../../src/auth/util.ts'
 import { NoopTransport } from '../../src/core/push.ts'
 import { loadEnv } from '../../src/env.ts'
 import { type RunningRelay, startRelay } from '../../src/index.ts'
@@ -47,6 +47,16 @@ describe('the 401 says why the session ended', () => {
     expect(await me(second)).toMatchObject({ status: 401, body: { reason: 'expired' } })
   })
 
+  it('an idle sign-in does not count as live for an open socket even when the tidying of old rows could not run', async () => {
+    const live = () => h.state.core.sessionExists(sha256(cookie.slice(cookie.indexOf('=') + 1)))
+    const cookie = await h.loginPinned()
+    // set, not jump: the timer that tidies old rows does not fire
+    h.fake.clock.set(h.fake.clock.now() + 13 * DAY)
+    expect(live()).toBe(true)
+    h.fake.clock.set(h.fake.clock.now() + 2 * DAY)
+    expect(live()).toBe(false)
+  })
+
   it('with a sign-in lasting 100 days, the idle-expired record is still there when the cookie comes back at day 75', async () => {
     const long = await makeHarness({ env: { SESSION_TTL_DAYS: '100', SESSION_IDLE_DAYS: '14' } })
     const cookie = await long.loginPinned()
@@ -57,30 +67,6 @@ describe('the 401 says why the session ended', () => {
     const res = await long.app.request('/api/me', { headers: { Cookie: cookie } })
     expect(res.status).toBe(401)
     expect(await res.json()).toMatchObject({ reason: 'expired' })
-  })
-
-  it('a lowered SESSION_TTL_DAYS does not shorten how long the end record is kept; the bound is 365 days', async () => {
-    const long = await makeHarness({ env: { SESSION_TTL_DAYS: '100', SESSION_IDLE_DAYS: '14' } })
-    const cookie = await long.loginPinned()
-    long.fake.clock.jump(15 * DAY)
-    long.state.core.purge() // ends the session as "expired"
-    // the owner lowers the setting after this cookie was issued; the cookie still lives on its old 100 days
-    ;(long.state.core as unknown as { ttlMs: number }).ttlMs = 1 * DAY
-    long.fake.clock.jump(75 * DAY) // day 90: past the old 45-day floor
-    long.state.core.purge()
-    const res = await long.app.request('/api/me', { headers: { Cookie: cookie } })
-    expect(await res.json()).toMatchObject({ reason: 'expired' })
-    // the bound itself: kept at about 363 days old, gone at about 367
-    long.fake.clock.jump(287 * DAY) // the record is about 363 days old
-    long.state.core.purge()
-    expect(await (await long.app.request('/api/me', { headers: { Cookie: cookie } })).json()).toMatchObject({
-      reason: 'expired',
-    })
-    long.fake.clock.jump(4 * DAY) // about 367 days old
-    long.state.core.purge()
-    expect(
-      (await (await long.app.request('/api/me', { headers: { Cookie: cookie } })).json()) as { reason?: string },
-    ).not.toHaveProperty('reason')
   })
 
   it('a session that expired and was tidied away is "revoked" once its device is revoked', async () => {

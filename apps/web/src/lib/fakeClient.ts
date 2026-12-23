@@ -7,6 +7,7 @@ import { listSetupSpecs } from '@talos-app/integrations/catalog'
 import {
   AgentConfig,
   type AgentConfigT,
+  ASK_FILES_FEATURE,
   type AttachmentRefT,
   activeThreadsIssue,
   applyCardEdits,
@@ -19,7 +20,6 @@ import {
   bugWebhookUrlOk,
   Card,
   type CardT,
-  CLI_FIELD_KEY,
   checkConfigPatch,
   checkEditAllowed,
   clearUnswitchedSessions,
@@ -46,6 +46,7 @@ import {
   type RouteRes,
   resolveThreadsPatch,
   reusedThreadIssue,
+  SECRET_CARD_FEATURE,
   SESSION_TYPE_COMMAND_FEATURE,
   SESSION_TYPE_SKILL_FEATURE,
   SETTINGS_LOCK_FEATURE,
@@ -86,11 +87,13 @@ import { createFakeAgentsMd, type FakeAgentsMd, type FakeAgentsMdSeed } from './
 import { createFakeAlwaysTools } from './fakeAlwaysTools.ts'
 import { createFakeBrowser, type FakeBrowser } from './fakeBrowser.ts'
 import { checkFields, missingRequired } from './fakeConnectionFields.ts'
+import { DEMO_FILES, fakeDoneText, makesLinkCode } from './fakeDemo.ts'
 import { createFakeFilesSent } from './fakeFilesSent.ts'
 import { createFakeMcpAdded } from './fakeMcpAdded.ts'
 import { createFakeMemoryFolders } from './fakeMemoryFolders.ts'
 import { createFakeNyxRead } from './fakeNyxRead.ts'
 import { createFakeSchedules, type FakeSchedulesClient } from './fakeSchedules.ts'
+import { createFakeSecretFor, type FakeSecret } from './fakeSecret.ts'
 import { createFakeSession, type FakeAgentsMode, type FakeModMode, type FakeSession } from './fakeSession.ts'
 import { createFakeTerm, type FakeTerm } from './fakeTerm.ts'
 import { createFakeTrace, type FakeTrace } from './fakeTrace.ts'
@@ -207,6 +210,8 @@ export function seedState(): ClientState {
     },
     relayFeatures: [
       READINESS_FEATURE,
+      SECRET_CARD_FEATURE, // the relay carries the private card's sealed value; the fake Mac keeps it (lib/fakeSecret.ts)
+      ASK_FILES_FEATURE,
       THREAD_TRACE_PAGE_FEATURE,
       'schedules/1',
       'schedules/2',
@@ -230,34 +235,8 @@ export function seedState(): ClientState {
   }
 }
 
-/** The made-up thread folder the fake client's Files pane shows (VITE_FAKE=1 and the web tests). Generic made-up files only. */
 /** The made-up Mac's pairing code for an approved `peer link` card (a neutral example host, a made-up token). */
 export const FAKE_LINK_CODE = `talos-link:relay.example.com/cn_${'Zq7fake'.padEnd(22, 'A')}/${'fake-code-'.padEnd(43, 'A')}`
-
-export const DEMO_FILES: FakeFilesTree = {
-  root: '/Users/alex/talos-agent',
-  roots: { work: '/Users/alex/Projects/atlas', daily: '/Users/alex/Projects/atlas/daily' },
-  files: {
-    'README.md':
-      '# Atlas\n\nA small made-up project for the demo.\n\n## Run it\n\n```sh\npnpm install\npnpm dev\n```\n\n- Plans live in `docs/`\n- The app is in `apps/web`\n',
-    'CHANGELOG.md': '# Changelog\n\n## 0.3.0\n\n- Stacked panes beside the chat\n- A Files pane\n',
-    'package.json':
-      '{\n  "name": "atlas",\n  "private": true,\n  "scripts": {\n    "dev": "vite",\n    "test": "vitest"\n  }\n}\n',
-    'docs/plan.md': '# Plan\n\n1. Panes\n2. Files\n3. Pages\n',
-    'docs/notes.txt': 'Plain notes.\nSecond line.\n',
-    'apps/web/src/main.ts':
-      "import { start } from './app'\n\nconst root = document.getElementById('root')\nif (root) start(root)\n",
-    'apps/web/src/app.ts': "export function start(el: HTMLElement) {\n  el.textContent = 'Hello'\n}\n",
-    'scripts/build.sh': '#!/bin/sh\nset -e\npnpm build\n',
-    'assets/logo.png': { image: true },
-    'reports/q3.pdf': { pdf: true },
-    'reports/deck.pptx': { office: true },
-    'assets/font.woff2': { binary: true },
-    '.env': 'TOKEN=not-shown',
-    '.git/config': '[core]',
-    'node_modules/x/index.js': 'module.exports = 1',
-  },
-}
 
 /** The made-up Mac the fake client lists folders from (VITE_FAKE=1 and the web tests). */
 export const DEMO_FOLDERS: FakeFolderTree = {
@@ -293,6 +272,8 @@ export type FakeClient = TalosClient & {
   failNextAppRequestWith(code: ErrorCodeT): void
   /** The Mac's answer to the next `agent.recover` is a failure with this text. */
   failNextRecoverWith(text: string): void
+  /** The next agent.recover gets no answer at all (the Mac is slow or gone). */
+  silenceNextRecover(): void
   /** Pushes a frame to `onFrame` listeners as if the relay sent it (does not touch the store). */
   emit<T extends FrameType>(type: T, fields: Omit<FrameOf<T>, 'v' | 'type' | 'id' | 'ts'>): void
   setMacOnline(online: boolean): void
@@ -319,6 +300,7 @@ export type FakeClient = TalosClient & {
   readonly fakeTerm: FakeTerm
   /** The made-up trace behind "Behind the curtain": add an item, set the streaming text, fail the next read. */
   readonly fakeTrace: FakeTrace
+  readonly secret: FakeSecret
   readonly trace: TraceClient
   /** The made-up browser behind the Browser panel: its tabs and pages, what it was sent, closing the view. */
   readonly fakeBrowser: FakeBrowser
@@ -408,6 +390,7 @@ export function createFakeClient(opts: FakeClientOptions = {}): FakeClient {
   let fakeWebhookUrl: string | undefined
   let failNextApp: ErrorCodeT | null = null
   let failNextRecover: string | null = null
+  let silenceRecover = false
 
   const iso = () => new Date(now()).toISOString()
   const set = (fn: (s: ClientState) => Partial<ClientState>) => store.setState((s) => ({ ...s, ...fn(s) }))
@@ -432,6 +415,8 @@ export function createFakeClient(opts: FakeClientOptions = {}): FakeClient {
     },
     iso,
   })
+
+  const fakeSecret = createFakeSecretFor({ store, set, emit, iso, now })
 
   const owner = async (frame: Record<string, unknown>) => {
     const key = await keyPromise
@@ -617,7 +602,8 @@ export function createFakeClient(opts: FakeClientOptions = {}): FakeClient {
             at: iso(),
           }),
         )
-      if (frame.type === 'agent.recover') {
+      if (frame.type === 'agent.recover' && silenceRecover) silenceRecover = false
+      else if (frame.type === 'agent.recover') {
         const failed = failNextRecover
         failNextRecover = null
         const text =
@@ -637,6 +623,9 @@ export function createFakeClient(opts: FakeClientOptions = {}): FakeClient {
     },
     failNextAppRequestWith(code) {
       failNextApp = code
+    },
+    silenceNextRecover() {
+      silenceRecover = true
     },
     failNextRecoverWith(text) {
       failNextRecover = text
@@ -669,6 +658,7 @@ export function createFakeClient(opts: FakeClientOptions = {}): FakeClient {
     fakeTerm,
     trace: fakeTrace,
     fakeTrace,
+    secret: fakeSecret,
     browser: fakeBrowser,
     fakeBrowser,
     fakeFolders,
@@ -813,6 +803,7 @@ export function createFakeClient(opts: FakeClientOptions = {}): FakeClient {
         ...(input.note ? { note: input.note } : {}),
         ...(input.choice !== undefined ? { choice: input.choice } : {}),
         ...(input.text !== undefined ? { text: input.text } : {}),
+        ...(input.attachments?.length ? { attachments: input.attachments } : {}),
         ...(input.answers ? { answers: input.answers } : {}),
         ...(input.always ? { always: true } : {}),
         ...(input.session ? { session: true, ...(input.sessionHash ? { session_hash: input.sessionHash } : {}) } : {}),
@@ -822,8 +813,7 @@ export function createFakeClient(opts: FakeClientOptions = {}): FakeClient {
       // Like the real Mac: a killed or revised card is finished at once (nothing runs, so no result follows); only an
       // approved one stays `resolved` for the agent to report on. Fake mode skips that wait and finishes it.
       const done = input.action === 'primary'
-      const makesCode =
-        done && card.fields.some((f) => f.key === CLI_FIELD_KEY && /^talos-app peer link /m.test(f.value))
+      const makesCode = done && makesLinkCode(card)
       const next: CardT = {
         ...card,
         state: 'done',
@@ -834,7 +824,7 @@ export function createFakeClient(opts: FakeClientOptions = {}): FakeClient {
           payload_hash: input.payloadHash,
           ...(input.note ? { note: input.note } : {}),
         },
-        ...(done ? { result: { ok: true, text: makesCode ? 'Pairing code created' : 'Done', at } } : {}),
+        ...(done ? { result: { ok: true, text: fakeDoneText(card, input.attachments?.length ?? 0), at } } : {}),
       }
       set((s) => ({ cards: s.cards.map((c) => (c.id === cardId ? next : c)) }))
       emit('card.update', {
@@ -934,9 +924,14 @@ export function createFakeClient(opts: FakeClientOptions = {}): FakeClient {
       set((s) => ({ unread: quietUnread({ ...s.unread, [threadId]: Math.max(1, ownValue(s.unread, threadId) ?? 0) }) }))
       return true
     },
-    markThreadRead(threadId, upToSeq) {
+    markThreadRead(threadId, upToSeq, opts) {
       set((s) => ({
-        unread: { ...s.unread, [threadId]: 0 },
+        unread: {
+          ...s.unread,
+          // what arrived while a menu was open stays unread, as with the real client
+          [threadId]:
+            opts?.unreadThen === undefined ? 0 : Math.max(0, (ownValue(s.unread, threadId) ?? 0) - opts.unreadThen),
+        },
         ...(s.readUpto
           ? { readUpto: { ...s.readUpto, [threadId]: Math.max(ownValue(s.readUpto, threadId) ?? 0, upToSeq) } }
           : {}),

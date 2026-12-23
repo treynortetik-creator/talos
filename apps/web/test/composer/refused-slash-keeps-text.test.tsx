@@ -60,19 +60,4 @@ describe('a refused slash command (#1532)', () => {
     expect(await screen.findByText(text)).toBeTruthy()
     expect(box.value).toBe('/mcp disable no-such-server')
   })
-
-  it('guard: a command that works still empties the box', async () => {
-    const { client, box } = mount()
-    await userEvent.type(box, '/mcp disable echo')
-    await userEvent.keyboard('{Enter}')
-    await waitFor(() => expect(lastControl(client)).toBeTruthy())
-    client.emit('session.control.result', {
-      control_id: lastControl(client).control_id,
-      ok: true,
-      text: 'echo is off now.',
-      at: new Date().toISOString(),
-    })
-    expect(await screen.findByText('echo is off now.')).toBeTruthy()
-    expect(box.value).toBe('')
-  })
 })

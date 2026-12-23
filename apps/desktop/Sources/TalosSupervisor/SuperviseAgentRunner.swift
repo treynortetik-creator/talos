@@ -72,6 +72,20 @@ public enum SuperviseAgentRunner {
   }
 }
 
+/// The launch's helper install, while it runs (#2428): it may be moving the job (bootout, then bootstrap), and a kickstart then can be
+/// refused although the helper comes up on the new code. Bounded, so an install that never answers cannot hide a helper that will not restart.
+public final class HelperInstallHold: @unchecked Sendable {
+  /// One look of the updater; the install waits at most that long for the old job to go (`GONE_WAIT_MS`, launchd.ts).
+  public static let limit: Double = AutoUpdate.quietPoll
+  private let lock = NSLock()
+  private var since: Double?
+  private let now: @Sendable () -> Double
+  public init(now: @escaping @Sendable () -> Double = { ProcessInfo.processInfo.systemUptime }) { self.now = now }
+  public func begin() { lock.withLock { since = now() } }
+  public func end() { lock.withLock { since = nil } }
+  public var holds: Bool { lock.withLock { since.map { now() - $0 < Self.limit } ?? false } }
+}
+
 /// Restarts the SDK helper onto the code on disk after an update, once per commit (#1449). A failure is remembered too: the next look does
 /// not kill the helper again, it answers `.refused` and the updater's health gate puts the previous app back.
 public final class SdkHelperRestarter: @unchecked Sendable {
@@ -80,6 +94,8 @@ public final class SdkHelperRestarter: @unchecked Sendable {
   private var told = Set<String>()
   /// Called just before each kickstart: the helper's new start is a new attempt (the app notes the ask so an earlier attempt's give-up stays old).
   public var beforeKick: @Sendable () -> Void = {}
+  /// True while this launch's install may be moving the job (`HelperInstallHold`): no kickstart yet, the next look asks again.
+  public var installing: @Sendable () -> Bool = { false }
   let run: SuperviseAgentRunner.Run
   let uid: uid_t
   private let started: @Sendable (Int32) -> Date?
@@ -120,6 +136,8 @@ public final class SdkHelperRestarter: @unchecked Sendable {
     lock.lock()
     defer { lock.unlock() }
     if !fresh, let a = answers[commit] { return a }
+    // not remembered: the next look asks again. The switch's own restart (`fresh`) does not wait: its caller reads any answer but refused as done.
+    if !fresh, installing() { return .notYet }
     // a timeout says nothing about whether the restart happened: the health proof (start times) decides, so it is not a failure here
     beforeKick()
     let out = SuperviseAgentRunner.kickstart(uid: uid, via: run)

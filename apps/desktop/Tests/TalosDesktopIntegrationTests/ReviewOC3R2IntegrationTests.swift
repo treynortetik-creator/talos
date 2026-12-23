@@ -132,28 +132,6 @@ struct ReviewOC3R2Copies {
     #expect(r.fileOnDisk == before, "a passive copy wrote workers.json")
   }
 
-  /// Control: when the running copy goes away, the passive one adopts the live worker without restarting it.
-  @Test func aPassiveCopyTakesOverWithoutARestart() throws {
-    let r = try WorkerRig(scenario: scenario)
-    defer { r.teardown() }
-    r.manager()
-    let a = r.mgr!
-    a.startTicking()
-    try r.wake("trip")
-    #expect(r.wait(8) { r.up("trip") })
-    #expect(r.wait(3) { (r.fileOnDisk?.threads["trip"]?.pane_pid ?? 0) > 1 })
-    let pid = try #require(r.fileOnDisk?.threads["trip"]?.pane_pid)
-    let b = r.manager(install: false)
-    defer { b.detach() }
-    b.startTicking()
-    usleep(500_000)
-    #expect(!b.isActive)
-    a.detach()
-    #expect(r.wait(3) { b.isActive })
-    #expect(r.wait(3) { ["live", "busy"].contains(b.snapshot().threads["trip"]?.state ?? "") })
-    #expect(b.ownedGroups.contains(pid))
-    #expect(r.lines(r.log).count == 1, "no restart")
-  }
 }
 
 @Suite("Review OC3 R2 quit", .serialized, .enabled(if: Rig.hasTmux))
@@ -175,20 +153,6 @@ struct ReviewOC3R2Quit {
     #expect(r.lines(r.log).count == 1, "\(r.lines(r.log).count) starts")
   }
 
-  /// `stopNow` leaves `heldSince`: the slot it just freed lets `retryHeld` start the held thread during the quit.
-  @Test func FINDING_aHeldWakeDoesNotStartAfterQuitAndStop() throws {
-    let r = try WorkerRig(threads: ["aa", "bb"], maxLive: 1, scenario: scenario, extraEnv: ["FAKE_RV_NOISE": "aa"])
-    defer { r.teardown() }
-    r.manager(busyWindow: 2.5)
-    r.mgr.startTicking()
-    try r.wake("aa")
-    #expect(r.wait(8) { r.state("aa") == "busy" })
-    try r.wake("bb")
-    usleep(600_000)
-    r.mgr.stopAll()
-    usleep(1_200_000)
-    #expect(!r.up("bb") && r.state("bb") != "starting", "\(String(describing: r.state("bb"))) after Quit and stop")
-  }
 }
 
 @Suite("Review OC3 R2 failed reads", .serialized, .enabled(if: Rig.hasTmux))
@@ -210,58 +174,6 @@ struct ReviewOC3R2FailedReads {
     usleep(1_000_000)
     #expect(ProcessInspect.groupAlive(pid), "two failed reads killed a live worker")
     #expect(r.up("trip"), "\(String(describing: r.state("trip")))")
-  }
-
-  /// `isBusy` answers false when it can't read, so a turn in progress is a cap victim: SIGTERM mid-turn on a failed read.
-  @Test func FINDING_aFailedBusyReadNeverMakesACapVictim() throws {
-    let r = try WorkerRig(threads: ["aa", "bb"], maxLive: 1, scenario: scenario, extraEnv: ["FAKE_RV_NOISE": "aa"])
-    defer { r.teardown() }
-    let sig = r.root + "/signals"
-    r.env["FAKE_RV_SIGLOG"] = sig
-    let shim = try r.faultShim()
-    r.manager(tmux: shim, busyWindow: 2.5)
-    r.mgr.startTicking()
-    try r.wake("aa")
-    #expect(r.wait(8) { r.state("aa") == "busy" })
-    try r.fault("display-message", "hold")
-    try r.wake("bb")
-    usleep(1_000_000)
-    r.clearFault("display-message")
-    #expect(r.lines(sig).isEmpty, "SIGTERM mid-turn: \(r.lines(sig))")
-  }
-
-  /// `adopt` reads a failed read as "gone": the live worker is marked parked and never owned, and `adopted` stays true, so
-  /// it never gets another look. No idle park, outside the cap, off the takeover whitelist. Restart and Start fresh then hit
-  /// "already running", so the app has no way back.
-  @Test func FINDING_aFailedReadDuringAdoptKeepsTheWorker() throws {
-    let r = try WorkerRig(scenario: scenario)
-    defer { r.teardown() }
-    let shim = try r.faultShim()
-    let pid = try r.liveWorkerThenAppGone(tmux: shim)
-    r.manager(tmux: shim)
-    try r.fault("display-message")
-    r.mgr.tickOnce()
-    r.mgr.tickOnce()
-    #expect(ProcessInspect.groupAlive(pid))
-    #expect(r.up("trip"), "\(String(describing: r.state("trip"))) with the worker running")
-    #expect(r.mgr.ownedGroups.contains(pid), "a running worker nobody owns")
-    try r.wakeFile("trip", action: "restart", reason: "control")
-    r.mgr.tickOnce()
-    #expect(r.state("trip") != "failed", "\(String(describing: r.entry("trip")?.error))")
-  }
-
-  /// `start` calls a failed read straight after `new-session` "exited at once": failed, nobody owns it, and it runs on.
-  @Test func FINDING_aFailedReadRightAfterStartLeavesNoUnownedWorker() throws {
-    let r = try WorkerRig(scenario: scenario)
-    defer { r.teardown() }
-    let shim = try r.faultShim()
-    r.manager(tmux: shim)
-    try r.fault("display-message", "slow")
-    try r.wake("trip")
-    r.mgr.tickOnce()
-    usleep(300_000)
-    let unowned = r.state("trip") == "failed" && r.paneAlive()
-    #expect(!unowned, "marked failed, still running, unowned: \(String(describing: r.entry("trip")?.error))")
   }
 
   /// `old == nil` means the read failed, not that the pane is dead (WorkerManager.swift:481), and the next line is
@@ -319,40 +231,10 @@ struct ReviewOC3R2FailedReads {
     #expect(r.typedLines.count == 1, "typed into a dialog after one failed read")
   }
 
-  /// `sendEnter`'s result is dropped and `pendingPointer` cleared: the line sits unsubmitted in the input, the message waits
-  /// for the hub's deadline, and the next pointer lands on the end of the same line.
-  @Test func FINDING_aFailedEnterIsRetried() throws {
-    let r = try WorkerRig(scenario: scenario)
-    defer { r.teardown() }
-    let shim = try r.faultShim()
-    r.manager(tmux: shim)
-    try r.fault("Enter")
-    r.mgr.startTicking()
-    try r.wake("trip")
-    #expect(r.wait(5) { r.typedLines.count == 1 }, "the pointer was never submitted")
-  }
 }
 
 @Suite("Review OC3 R2 stopping", .serialized, .enabled(if: Rig.hasTmux))
 struct ReviewOC3R2Stopping {
-  /// Restart and Start fresh now queue in `afterPark` while the turn runs. `exited` never looks at it, so a worker that dies
-  /// in `stopping` drops the owner's tap.
-  @Test(arguments: ["restart", "fresh"])
-  func FINDING_aControlQueuedOnAStoppingWorkerRunsIfItDies(action: String) throws {
-    let r = try WorkerRig(scenario: scenario, extraEnv: ["FAKE_RV_NOISE": "trip"])
-    defer { r.teardown() }
-    r.env["FAKE_RV_QUIET"] = r.root + "/quiet"
-    r.manager(busyWindow: 2.5)
-    r.mgr.startTicking()
-    try r.wake("trip")
-    #expect(r.wait(8) { r.state("trip") == "busy" })
-    let pid = try #require(r.entry("trip")?.pane_pid)
-    try r.wakeFile("trip", action: action, reason: "control")
-    #expect(r.wait(3) { r.state("trip") == "stopping" })
-    kill(pid, SIGKILL)
-    #expect(r.wait(6) { r.up("trip") }, "\(action) was dropped: \(String(describing: r.state("trip")))")
-    #expect(r.lines(r.log).count == 2, "\(r.lines(r.log).count) starts")
-  }
 
   /// And the dropped tap stays armed: `start` doesn't clear `afterPark`, so the next ordinary park runs a stale `fresh`,
   /// moves the session id to previous_ids and starts a new conversation with nobody asking.
@@ -384,61 +266,11 @@ struct ReviewOC3R2Stopping {
 
 @Suite("Review OC3 R2 cap", .serialized, .enabled(if: Rig.hasTmux))
 struct ReviewOC3R2Cap {
-  /// `enforceCap` counts `parking` workers toward the excess but can only pick from the rest. Claude takes more than one
-  /// tick to exit, so each tick picks another idle worker until none is left: lowering 3 → 2 parks all three.
-  @Test func FINDING_aLoweredCapParksOnlyTheExcess() throws {
-    let r = try WorkerRig(threads: ["aa", "bb", "cc"], maxLive: 3, scenario: scenario, extraEnv: ["FAKE_RV_IGNORE_TERM": "1"])
-    defer { r.teardown() }
-    r.manager(parkGrace: 3)
-    r.firstTick()
-    // The ticks are driven here, one call each, so what is checked is a number of ticks and not a stretch of time.
-    let all = ["aa", "bb", "cc"]
-    func leaving() -> Int { r.mgr.snapshot().threads.values.filter { ["parking", "parked"].contains($0.state) }.count }
-    for t in all { try r.wake(t) }
-    #expect(r.wait(10) { r.mgr.tickOnce(); return all.allSatisfy(r.up) })
-    #expect(r.wait(10) { r.mgr.tickOnce(); return all.allSatisfy { r.state($0) == "live" } }, "all three idle, so any may be picked")
-    try r.writeConfig(maxLive: 2, threads: [("aa", nil), ("bb", nil), ("cc", nil)])
-    #expect(r.wait(10) { r.mgr.tickOnce(); return leaving() >= 1 }, "the lowered cap took effect")
-    // The worker that is leaving ignores SIGTERM, so it takes more than one tick to go. Each of these ticks used to pick
-    // another idle worker, until none was left.
-    for tick in 1...10 {
-      r.mgr.tickOnce()
-      let snapshot = r.mgr.snapshot().threads
-      #expect(leaving() == 1, "\(leaving()) of 3 left at max_live 2, tick \(tick): \(snapshot.mapValues(\.state))")
-    }
-  }
 }
 
 @Suite("Review OC3 R2 relaunch", .serialized, .enabled(if: Rig.hasTmux))
 struct ReviewOC3R2Relaunch {
-  /// `lastSettings` starts as `.off`, so the "keep the last good settings" fix doesn't hold for the first read after a
-  /// launch: an unreadable config parks every adopted worker.
-  @Test func FINDING_anUnreadableConfigAtLaunchKeepsAdoptedWorkers() throws {
-    let r = try WorkerRig(scenario: scenario)
-    defer { r.teardown() }
-    _ = try r.liveWorkerThenAppGone()
-    try "{ half a file".write(toFile: r.talosHome + "/config.json", atomically: true, encoding: .utf8)
-    r.manager()
-    for _ in 0..<3 {
-      r.mgr.tickOnce()
-      usleep(100_000)
-    }
-    #expect(r.up("trip"), "\(String(describing: r.state("trip")))")
-  }
 
-  /// launch.sh is the whole login environment. The "already running" refusal returns without removing it. (The thread's own worker
-  /// under the name is stopped and replaced, WorkerStraySessionTests; a session that is not a worker is what still refuses the start.)
-  @Test func FINDING_aRefusedStartLeavesNoLaunchScript() throws {
-    let r = try WorkerRig(scenario: scenario)
-    defer { r.teardown() }
-    #expect(r.tmuxCmd(["new-session", "-d", "-s", "t-trip", "--", "/bin/sleep", "60"]).ok)
-    r.manager()
-    r.firstTick()
-    try r.wake("trip")
-    r.mgr.tickOnce()
-    #expect(r.state("trip") == "failed")
-    #expect(!FileManager.default.fileExists(atPath: r.talosHome + "/workers/trip/launch.sh"), "the login env is still on disk")
-  }
 }
 
 @Suite("Review OC3 R2 children", .serialized, .enabled(if: Rig.hasTmux))

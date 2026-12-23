@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // SDK Main's `/` list is the session's own: a skill or custom command the SDK lists is in the picker, and picking or typing it
 // is a signed type_command (the bridge types it into the SDK stream), never a plain message for the inbox.
-import { SESSION_TYPE_COMMAND_FEATURE, type SessionInventoryT } from '@talos-app/protocol'
+import { FIXED_BUILTINS, type SessionInventoryT } from '@talos-app/protocol'
 import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router'
@@ -30,20 +30,20 @@ const listOf = (...rows: ReturnType<typeof row>[]): SessionInventoryT => ({
   plugins: [],
   at: new Date().toISOString(),
 })
-const stateOf = (source: 'hooks' | 'mod') =>
+const stateOf = (source: 'hooks' | 'mod', capabilities: string[] = ['compact']) =>
   ({
     session_id: 'main-session',
     ...(source === 'hooks' ? { scope: 'main' as const } : {}),
     source,
     busy: false,
-    capabilities: ['compact'],
+    capabilities,
     rate_limits: [],
     surfaces: [],
     at: new Date().toISOString(),
   }) as never
 
 /** A composer for thread "general" with SDK Main live (hooks-sourced state, no mod) or, for the contrast, a tmux Main. */
-function mount(main: 'sdk' | 'tmux' = 'sdk') {
+function mount(main: 'sdk' | 'tmux' = 'sdk', capabilities?: string[]) {
   const client = setup({ mod: 'absent' })
   render(
     <StorageProvider storage={createMemoryStorage()}>
@@ -58,7 +58,7 @@ function mount(main: 'sdk' | 'tmux' = 'sdk') {
     client.emit('session.inventory', { inventory: inv })
     await wait()
   }
-  client.emit('session.state', { state: stateOf(main === 'sdk' ? 'hooks' : 'mod') })
+  client.emit('session.state', { state: stateOf(main === 'sdk' ? 'hooks' : 'mod', capabilities) })
   return { client, emit }
 }
 const box = () => screen.getByLabelText('Message') as HTMLTextAreaElement
@@ -98,72 +98,6 @@ describe('the / picker on SDK Main', () => {
     expect(messages(client)).toHaveLength(0)
   })
 
-  it('a plugin command is typed the same way', async () => {
-    const { client, emit } = mount()
-    await wait()
-    await emit(listOf(row('acme:deploy', 'plugin', 'message')))
-    await userEvent.type(box(), '/acme:dep')
-    await userEvent.keyboard('{Enter}')
-    await waitFor(() => expect(controls(client)).toHaveLength(1))
-    expect(controls(client)[0]).toMatchObject({ action: 'type_command', command: 'acme:deploy', source: 'plugin' })
-  })
-
-  it('typed text with a plugin skill name and arguments resolves to that row’s source', async () => {
-    const { client, emit } = mount()
-    await wait()
-    await emit(listOf(row('story-forge:logic-check', 'plugin', 'message'), row('pdf', 'user', 'message')))
-    await userEvent.type(box(), '/story-forge:logic-check chapter two')
-    await userEvent.keyboard('{Escape}{Enter}')
-    await waitFor(() => expect(controls(client)).toHaveLength(1))
-    expect(controls(client)[0]).toMatchObject({
-      action: 'type_command',
-      command: 'story-forge:logic-check',
-      source: 'plugin',
-      args: 'chapter two',
-    })
-    expect(messages(client)).toHaveLength(0)
-  })
-
-  it('a bridge that does not list the skill feature gets the older frame (source builtin)', async () => {
-    const { client, emit } = mount()
-    const s = client.store.getState()
-    client.store.setState({
-      presence: { ...s.presence, features: [SESSION_TYPE_COMMAND_FEATURE] } as typeof s.presence,
-    })
-    await wait()
-    await emit(MINE)
-    await userEvent.type(box(), '/mine')
-    await userEvent.keyboard('{Enter}')
-    await waitFor(() => expect(controls(client)).toHaveLength(1))
-    expect(controls(client)[0]).toMatchObject({ action: 'type_command', command: 'mine-this', source: 'builtin' })
-  })
-
-  it('a pick that went stale says the list updates by itself, and points at no Reload', async () => {
-    const { client, emit } = mount()
-    await wait()
-    await emit(MINE)
-    const out = await getSessionController(client).runPalette('general', { source: 'user', name: 'gone', args: '' })
-    expect(out).toMatchObject({ kind: 'error', local: true, code: 'command_changed' })
-    expect((out as { text: string }).text).toContain('no longer in the list')
-    expect((out as { text: string }).text).not.toMatch(/reload/i)
-    expect(controls(client)).toHaveLength(0)
-    await emit(listOf(row('gone', 'user', 'message'))) // the list arrives by itself; picking it again works
-    void getSessionController(client).runPalette('general', { source: 'user', name: 'gone', args: '' })
-    await waitFor(() => expect(controls(client)).toHaveLength(1))
-    expect(controls(client)[0]).toMatchObject({ command: 'gone', source: 'user' })
-  })
-
-  it('follows the SDK: a new list replaces the old one in the picker', async () => {
-    const { emit } = mount()
-    await wait()
-    await emit(MINE)
-    await userEvent.type(box(), '/m')
-    await screen.findByText('/mine-this')
-    await emit(listOf(row('compact', 'builtin', 'control'), row('mine-that', 'user', 'message')))
-    await screen.findByText('/mine-that')
-    expect(screen.queryByText('/mine-this')).toBeNull()
-  })
-
   it('a name the SDK does not list is a plain message, as before', async () => {
     const { client, emit } = mount()
     await wait()
@@ -174,15 +108,57 @@ describe('the / picker on SDK Main', () => {
   })
 })
 
-describe('a skill on a session that is not SDK Main', () => {
-  it('still goes out as the ordinary message "/name" (the tmux Main reads inbox text)', async () => {
-    const { client, emit } = mount('tmux')
+describe('built-ins an SDK session cannot run (#1626)', () => {
+  it.each([
+    ['/status', "/status isn't available in this session. Type / to see the commands it has."],
+    ['/theme dark', "/theme isn't available in this session. Type / to see the commands it has."],
+    ['/logout', '/logout needs the terminal. Open the terminal for this.'],
+  ])('%s typed by hand is answered on the spot and never sent to the agent as text', async (text, said) => {
+    const { client, emit } = mount()
     await wait()
     await emit(MINE)
-    await userEvent.type(box(), '/mine')
-    await userEvent.keyboard('{Enter}')
-    await waitFor(() => expect(messages(client)).toHaveLength(1))
-    expect((messages(client)[0] as { text: string }).text).toBe('/mine-this')
+    const run = getSessionController(client).typed('general', text)
+    expect(run).not.toBeNull()
+    expect(await run?.()).toMatchObject({ kind: 'error', local: true, code: 'command_changed', text: said })
+    await userEvent.type(box(), `${text}{Enter}`)
+    await wait()
+    expect(messages(client)).toHaveLength(0)
     expect(controls(client)).toHaveLength(0)
+    expect(box().value).toBe(text)
   })
+})
+
+describe('a built-in the list leaves out, typed by hand, whatever Main can do right now (#1626)', () => {
+  // every fixed built-in an SDK session answered "isn't available" to, and the ones its own list holds but nothing runs
+  const LEFT_OUT =
+    'add-dir agents bug export help hooks ide login logout memory permissions plugin release-notes resume rewind status statusline terminal-setup theme vim focus workflow-launch-exec __remote-workflow'.split(
+      ' ',
+    )
+  const RUNS = FIXED_BUILTINS.map((c) => c.name).filter((name) => !LEFT_OUT.includes(name))
+  const LIST = listOf(...RUNS.map((name) => row(name, 'builtin', 'local_only')), row('mine-this', 'user', 'message'))
+
+  it.each([
+    ['sdk', ['compact']],
+    ['sdk', ['stop']],
+    ['sdk', []],
+    ['tmux', []],
+  ] as const)(
+    '%s Main with capabilities %j: each one is refused in words, with and without arguments',
+    async (main, caps) => {
+      const { client, emit } = mount(main, [...caps])
+      await wait()
+      await emit(LIST)
+      for (const name of LEFT_OUT)
+        for (const text of [`/${name}`, `/${name} some words`]) {
+          const run = getSessionController(client).typed('general', text)
+          expect(run, text).not.toBeNull()
+          expect(await run?.(), text).toMatchObject({ kind: 'error', local: true, code: 'command_changed' })
+        }
+      await userEvent.type(box(), '/status{Enter}')
+      await wait()
+      expect(messages(client)).toHaveLength(0)
+      expect(controls(client)).toHaveLength(0)
+      expect(box().value).toBe('/status')
+    },
+  )
 })

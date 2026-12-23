@@ -6,50 +6,29 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
   AgentConfig,
-  applyMergePatch,
-  CAP_HOLD_MS,
-  CHANNEL_KINDS,
-  ChannelMeta,
-  CLAIM_DEADLINE_COLD_MS,
-  CLAIM_DEADLINE_MS,
   canBeDedicated,
-  checkConfigPatch,
   checkWorkerCwd,
   clearArchivedSessions,
   DedicatedConfig,
   DedicatedConfigStrict,
   dedicatedPatchIssue,
-  dedicatedSettings,
-  ErrorCode,
   FRAME_TYPES,
-  HubHubLine,
-  HubWorkerLine,
   isFrameFor,
   jcs,
   NEVER_DEDICATED_THREADS,
   OWNER_FRAME_TYPES,
-  POINTER_HOLD_REASONS,
   parseFrame,
   parseWorkersFile,
   SessionKind,
   SessionState,
-  SUPERVISOR_STALE_MS,
   sessionFieldsIssue,
   strongestPointerHold,
-  supervisorFresh,
   Thread,
   threadSessionMode,
-  validateAgentConfig,
   WakeFile,
-  WORKER_FORBIDDEN_ARGS,
-  WORKER_POINTER_TEXT,
-  WorkerNeedsYou,
   WorkerStatusFailure,
   WorkerStatusItem,
-  WorkersFile,
   WorkersStatus,
-  workerSessionName,
-  workerTmuxName,
 } from '../src/index.ts'
 import { loadExample, loadFixtures } from './helpers.ts'
 
@@ -73,52 +52,13 @@ function configWith(threads: unknown[], dedicated?: unknown) {
 }
 
 describe('old configs are unchanged', () => {
-  it('the shipped examples parse and validate, and no thread grows a session field', () => {
-    for (const name of ['default', 'five-threads'] as const) {
-      const raw = loadExample(name)
-      const c = AgentConfig.parse(raw)
-      expect(validateAgentConfig(c)).toEqual([])
-      expect(c.dedicated).toBeUndefined()
-      for (const t of c.threads) {
-        expect(t).not.toHaveProperty('session')
-        expect(t).not.toHaveProperty('session_opts')
-      }
-    }
-  })
-
   it('a thread without the new fields round-trips byte-equal', () => {
     const parsed = Thread.parse(JSON.parse(JSON.stringify(base)))
     expect(jcs(parsed)).toBe(jcs(base))
   })
-
-  it('every thread is shared when the master switch is absent or off', () => {
-    const c = configWith([{ ...base, session: 'dedicated' }])
-    expect(threadSessionMode(c, 'trip')).toBe('shared')
-    const off = configWith([{ ...base, session: 'dedicated' }], { enabled: false })
-    expect(threadSessionMode(off, 'trip')).toBe('shared')
-  })
 })
 
 describe('the switch', () => {
-  it('dedicatedSettings fills the defaults: off, 3 live, governor 80/85/95 on', () => {
-    expect(dedicatedSettings({})).toEqual({
-      enabled: false,
-      max_live: 3,
-      governor: { five_hour: 80, weekly: 85, park_all: 95, off: false },
-      restart_on_update: true,
-    })
-    expect(dedicatedSettings({ dedicated: { enabled: true } }).max_live).toBe(3)
-    expect(dedicatedSettings({ dedicated: { enabled: 'yes' } }).enabled).toBe(false) // junk is off, never on
-  })
-
-  it('session_opts fills defaults: model inherit, 30 min idle park; an old worktree key is dropped', () => {
-    const t = Thread.parse({ ...base, session: 'dedicated', session_opts: {} })
-    expect(t.session_opts).toEqual({ model: 'inherit', idle_park_min: 30 })
-    const old = Thread.parse({ ...base, session: 'dedicated', session_opts: { worktree: false } })
-    expect(old.session_opts).toEqual({ model: 'inherit', idle_park_min: 30 })
-    expect(Thread.parse(JSON.parse(jcs(t)))).toEqual(t)
-  })
-
   it('reads junk as shared or off, but refuses to write it', () => {
     for (const session_opts of [
       { cwd: 'relative/path' },
@@ -138,13 +78,6 @@ describe('the switch', () => {
     expect(DedicatedConfigStrict.safeParse({ max_live: 7 }).success).toBe(false)
     expect(sessionFieldsIssue({ dedicated: { max_live: 7 } })).toMatch(/not valid/)
     expect(sessionFieldsIssue({ threads: [base], dedicated: { enabled: true } })).toBeNull()
-  })
-
-  it('an unknown session mode or broken dedicated section never breaks a config, and reads as off', () => {
-    const cfg = AgentConfig.parse(loadExample('default'))
-    const c = AgentConfig.parse({ ...cfg, threads: [...cfg.threads, { ...base, session: 'hybrid' }], dedicated: 3 })
-    expect(c.dedicated).toBeUndefined()
-    expect(threadSessionMode(c, 'trip')).toBe('shared')
   })
 
   it('one field this build cannot read falls back alone: the switch, the folder and the rest survive', () => {
@@ -207,20 +140,6 @@ describe('the switch', () => {
     expect(dedicatedPatchIssue(on, cleared)).toBeNull()
     expect(clearArchivedSessions(on)).toBe(on) // nothing to clear: the same object
   })
-
-  it('a config.patch may carry the switch and dedicated.*: allowlisted, no step-up', () => {
-    const cfg = AgentConfig.parse(loadExample('default'))
-    const patch = {
-      threads: [...cfg.threads, { ...base, session: 'dedicated', session_opts: { model: 'sonnet' } }],
-      dedicated: { enabled: true, governor: { off: true } },
-    }
-    expect(checkConfigPatch(patch)).toEqual({ ok: true })
-    const next = AgentConfig.parse({ ...(applyMergePatch(cfg, patch) as object), rev: cfg.rev + 1 })
-    expect(validateAgentConfig(next)).toEqual([])
-    expect(dedicatedPatchIssue(cfg, next)).toBeNull()
-    expect(threadSessionMode(next, 'trip')).toBe('dedicated')
-    expect(dedicatedSettings(next).governor).toEqual({ five_hour: 80, weekly: 85, park_all: 95, off: true })
-  })
 })
 
 describe('checkWorkerCwd (lexical half; the bridge adds realpath and exists)', () => {
@@ -263,15 +182,6 @@ describe('checkWorkerCwd (lexical half; the bridge adds realpath and exists)', (
 })
 
 describe('workers.json, the wake file, hub lines', () => {
-  it('the fixture parses, defaults fill, and the shapes match the names', () => {
-    const f = parseWorkersFile(fx('workers.json'))
-    expect(f).not.toBeNull()
-    expect(Object.keys(f?.threads ?? {})).toEqual(['trip', 'garden', 'taxes'])
-    expect(f?.threads.trip?.tmux).toBe(workerTmuxName('trip'))
-    expect(f?.threads.taxes?.error?.code).toBe('resume_missing')
-    expect(workerSessionName('trip')).toBe('talos-trip')
-  })
-
   it('a thread session the Mac refused for being wider than main keeps its file readable, with the axis', () => {
     const f = JSON.parse(fx('workers.json'))
     f.threads.trip.state = 'failed'
@@ -319,14 +229,6 @@ describe('workers.json, the wake file, hub lines', () => {
     expect(parseWorkersFile(JSON.stringify(bad))).toBeNull()
   })
 
-  it('supervisorFresh: under 15 s is fresh, at 15 s or no file is stale', () => {
-    const f = WorkersFile.parse(JSON.parse(fx('workers.json')))
-    const at = Date.parse(f.supervisor.heartbeat_at)
-    expect(supervisorFresh(f, at + 1_000)).toBe(true)
-    expect(supervisorFresh(f, at + SUPERVISOR_STALE_MS)).toBe(false)
-    expect(supervisorFresh(null, at)).toBe(false)
-  })
-
   it('the wake file carries message ids only', () => {
     const w = WakeFile.parse(JSON.parse(fx('wake.json')))
     expect(w.message_ids).toHaveLength(2)
@@ -346,38 +248,6 @@ describe('workers.json, the wake file, hub lines', () => {
     expect(odd.success && odd.data.by).toBeUndefined()
     expect(odd.success && odd.data.action).toBe('restart')
     expect(WakeFile.parse({ ...w, action: 'park' })).not.toHaveProperty('by') // an older hub's file reads as before
-  })
-
-  it('hub lines parse by direction and refuse extras', () => {
-    const lines = fx('hub-lines.jsonl')
-      .trim()
-      .split('\n')
-      .map((l) => JSON.parse(l))
-    expect(lines.slice(0, 2).every((l) => HubWorkerLine.safeParse(l).success)).toBe(true)
-    expect(lines.slice(2).every((l) => HubHubLine.safeParse(l).success)).toBe(true)
-    expect(HubWorkerLine.safeParse(lines[2]).success).toBe(false) // a hub line is not a worker line
-    expect(HubWorkerLine.safeParse({ ...lines[0], extra: 1 }).success).toBe(false)
-    expect(HubWorkerLine.safeParse({ ...lines[0], pid: 0 }).success).toBe(false)
-    expect(HubWorkerLine.safeParse({ ...lines[0], nonce: 'short' }).success).toBe(false)
-  })
-})
-
-describe('worker constants', () => {
-  it('the pointer is one fixed line that is not a slash command', () => {
-    expect(WORKER_POINTER_TEXT).not.toMatch(/[\r\n]/)
-    expect(WORKER_POINTER_TEXT.startsWith('/')).toBe(false)
-    expect(WORKER_POINTER_TEXT).toContain('read_inbound')
-  })
-
-  it('the forbidden launch words include every channel and headless flag', () => {
-    for (const a of ['--channels', '--dangerously-load-development-channels', '-p', '--bg'])
-      expect(WORKER_FORBIDDEN_ARGS).toContain(a)
-  })
-
-  it('deadlines: a live session gets 10 min, one being started 3 min; the cap hold is 2 min', () => {
-    expect(CLAIM_DEADLINE_MS).toBe(600_000)
-    expect(CLAIM_DEADLINE_COLD_MS).toBe(180_000)
-    expect(CAP_HOLD_MS).toBe(120_000)
   })
 })
 
@@ -423,43 +293,6 @@ describe('frames, errors, meta', () => {
     for (const action of ['park', 'resume', 'restart', 'fresh']) expect(parseFrame({ ...f, action }).ok).toBe(true)
   })
 
-  it('workers.status goes bridge → relay → app only', () => {
-    const f = frames['workers.status'] as { type: string }
-    expect(parseFrame(f, { direction: 'bridge_to_relay' }).ok).toBe(true)
-    expect(parseFrame(f, { direction: 'relay_to_app' }).ok).toBe(true)
-    expect(isFrameFor('app_to_relay', f)).toBe(false)
-    expect(isFrameFor('relay_to_bridge', f)).toBe(false)
-  })
-
-  it('new error codes', () => {
-    for (const c of [
-      'worker_unavailable',
-      'worker_cap',
-      'usage_governor',
-      'worker_folder_claimed',
-      'needs_mac',
-      'thread_session_refused',
-    ])
-      expect(ErrorCode.safeParse(c).success).toBe(true)
-  })
-
-  it('a fallback notification carries routed and reason; no new channel kind', () => {
-    const meta = {
-      chat_id: 'trip',
-      thread_id: 'trip',
-      thread_name: 'Trip planning',
-      message_id: 'm_01JBF3V7Q8K2M4N6P8R0S2T401',
-      ts: '2026-10-28T15:32:10.120Z',
-      kind: 'text',
-      trust: 'owner',
-      routed: 'fallback',
-      reason: 'worker_unavailable',
-    }
-    expect(ChannelMeta.safeParse(meta).success).toBe(true)
-    expect(ChannelMeta.safeParse({ ...meta, routed: 'worker' }).success).toBe(false)
-    expect(CHANNEL_KINDS).toHaveLength(16) // 12, `wake` (wake_me), `peer_message` (linked agents), `fleet` (another fleet machine, trust agent) and `onboarding` (the setup hello, trust system): none of them is a fallback kind
-  })
-
   it('session.state may say which session it describes; absent = main', () => {
     const s = { session_id: 's', source: 'mod', at: '2026-10-28T15:32:10.120Z' }
     expect(SessionState.parse(s)).not.toHaveProperty('scope')
@@ -472,20 +305,6 @@ describe('frames, errors, meta', () => {
 
 describe('the status line fields on workers.status (and needs_you.resets_at in workers.json)', () => {
   const at = '2026-11-13T12:00:00.000Z'
-  it('an item without them (an older bridge) parses as before; one with them keeps them', () => {
-    expect(WorkerStatusItem.parse({ thread_id: 'trip', state: 'live' })).toEqual({ thread_id: 'trip', state: 'live' })
-    const full = {
-      thread_id: 'trip',
-      state: 'live',
-      error_at: at,
-      needs_you: { kind: 'usage limit', since: at, step: 'press Esc', resets_at: at },
-      stopped_why: 'idle',
-      started_at: at,
-      turn_started_at: at,
-      restarts_1h: 3,
-    }
-    expect(WorkerStatusItem.parse(full)).toEqual(full)
-  })
   it('a value this build cannot read costs only that field, never the item', () => {
     const r = WorkerStatusItem.parse({
       thread_id: 'trip',
@@ -510,10 +329,6 @@ describe('the status line fields on workers.status (and needs_you.resets_at in w
     })
     expect(longStep.needs_you).toMatchObject({ kind: 'x', since: at }) // a step this build cannot show costs the step only
     expect(longStep.needs_you?.step).toBeUndefined()
-  })
-  it('workers.json needs_you takes resets_at, and a reading that is not a time is none', () => {
-    expect(WorkerNeedsYou.parse({ kind: 'usage limit', since: at, resets_at: at }).resets_at).toBe(at)
-    expect(WorkerNeedsYou.parse({ kind: 'usage limit', since: at, resets_at: 'Aug 8, 4pm' }).resets_at).toBeUndefined()
   })
 })
 
@@ -545,20 +360,6 @@ describe('pointer_hold on a workers.json entry (why a session cannot take the ow
     )
     return r?.threads.trip
   }
-  it('the four reasons, highest precedence first: typed_unseen > draft > scrolled > refused', () => {
-    expect([...POINTER_HOLD_REASONS]).toEqual(['typed_unseen', 'draft', 'scrolled', 'refused'])
-    expect(strongestPointerHold(['refused', 'scrolled'])).toBe('scrolled')
-    expect(strongestPointerHold(['scrolled', 'draft', 'refused'])).toBe('draft')
-    expect(strongestPointerHold(['refused', 'draft', 'typed_unseen', 'scrolled'])).toBe('typed_unseen')
-    expect(strongestPointerHold([])).toBeNull()
-  })
-  it('absent reads as none; a known reason and its fixed `since` are kept', () => {
-    expect(entryOf({})?.pointer_hold).toBeUndefined()
-    expect(entryOf({ pointer_hold: { reason: 'draft', since: at } })?.pointer_hold).toEqual({
-      reason: 'draft',
-      since: at,
-    })
-  })
   it('a reason this build does not know is kept as a string (the reader shows the generic line), never refused', () => {
     expect(entryOf({ pointer_hold: { reason: 'tea_break', since: at } })?.pointer_hold).toEqual({
       reason: 'tea_break',

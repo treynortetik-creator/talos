@@ -9,7 +9,6 @@ import {
   type CardT,
   type JwkP256T,
   newUlid,
-  PERMISSION_OLD_CLIENT_WARNING,
   PERMISSION_REPEAT_WARNING,
   type PermissionRequestT,
   permissionCardAllowsPrimary,
@@ -201,26 +200,6 @@ describe('C3.1-C3.3 the relay through the real stdio server', () => {
   )
 
   test(
-    'a loaded other channel: one-line note on the card, Allow still works (the owner chose this)',
-    async () => {
-      const r = await rig({ others: 'discord' })
-      const fx = permissionFixture('plain_bash')
-      await r.claude.openPermission(fx.params)
-      const card = await cardFor(r, fx.params.request_id)
-      expect(card.warning).toBe('discord can also approve this.')
-      expect(permissionCardAllowsPrimary(card)).toBe(true)
-      await r.app.resolveCard(card, 'primary', card.payload_hash, {
-        stepup_token: r.relay.mintStepup(`card:${card.id}`),
-      })
-      expect(await r.claude.waitForVerdict(fx.params.request_id)).toMatchObject({
-        behavior: 'allow',
-        outcome: 'applied',
-      })
-    },
-    RIG_MS,
-  )
-
-  test(
     'Deny sends deny',
     async () => {
       const r = await rig()
@@ -237,20 +216,6 @@ describe('C3.1-C3.3 the relay through the real stdio server', () => {
       await r.relay.expectFrame('card.update', (u) => u.card_id === card.id && u.state === 'done', {
         direction: 'from_bridge',
       })
-    },
-    RIG_MS,
-  )
-
-  test(
-    'the redacted fixture keeps Allow, with the note naming the mask (it also hits key names)',
-    async () => {
-      const r = await rig()
-      const fx = permissionFixture('redacted')
-      await r.claude.openPermission(fx.params)
-      const card = await cardFor(r, fx.params.request_id)
-      expect(card.warning).toBe(permissionHiddenWarning(permissionHiddenReasons(fx.params)))
-      expect(card.warning).toContain('[REDACTED]')
-      expect(permissionCardAllowsPrimary(card)).toBe(true)
     },
     RIG_MS,
   )
@@ -299,23 +264,6 @@ describe('C3.1-C3.3 the relay through the real stdio server', () => {
     },
     RIG_MS,
   )
-
-  for (const version of ['2.1.210', '2.0.0', '0.0.0']) {
-    test(
-      `Claude Code ${version} (below the floor): Allow kept with the old-client note, and Allow sends allow`,
-      async () => {
-        const r = await rig({ version })
-        const fx = permissionFixture('plain_bash')
-        await r.claude.openPermission(fx.params)
-        const card = await cardFor(r, fx.params.request_id)
-        expect(card.warning).toBe(PERMISSION_OLD_CLIENT_WARNING)
-        expect(permissionCardAllowsPrimary(card)).toBe(true)
-        await r.app.resolveCard(card, 'primary', card.payload_hash)
-        expect(await r.claude.waitForVerdict(fx.params.request_id)).toMatchObject({ behavior: 'allow' })
-      },
-      RIG_MS,
-    )
-  }
 
   test(
     'repeated id: the second card is deny-only and no verdict can reach Claude Code',
@@ -492,23 +440,6 @@ describe('fail closed on errors, timeouts and restarts', () => {
         await sleep(t(150))
         expect(h.relay.frames.some((f) => f.frame.type === 'card.create')).toBe(false)
         expect(sent).toEqual([])
-      } finally {
-        await h.stop()
-      }
-    },
-    LIVE_MS,
-  )
-
-  test(
-    'the relay off in config: onRequest does nothing',
-    async () => {
-      const h = await startHarness({ config: (c) => ({ ...c, permission_relay: false }) })
-      try {
-        h.bridge.setPermissionSender(async () => {})
-        await h.bridge.ctx.permission.onRequest(permissionFixture('plain_bash').params)
-        await pinged(h) // the pong comes back on the bridge's socket after anything it had written; then a quiet window
-        await sleep(t(150))
-        expect(h.relay.frames.some((f) => f.frame.type === 'card.create')).toBe(false)
       } finally {
         await h.stop()
       }

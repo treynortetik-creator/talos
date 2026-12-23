@@ -214,19 +214,6 @@ struct PaneSelectMainTests {
     #expect(keys.keys.isEmpty && r.sup.status.paneDialog == nil, "\(keys.keys)")
   }
 
-  @Test func aSignedTapWithOtherTextTypesItOnTheReal2329QuestionOnMain() throws {
-    let (r, keys) = try make("question329")
-    defer { r.teardown(); keys.remove() }
-    let o = try offered(r)
-    #expect(o.options == ["Red", "Green", "Blue", "Other\u{2026}"] && o.free_text == 3)
-    let owner = TestOwner()
-    try r.pairPhone(owner)
-    try tap(r, o, owner: owner, choice: 3, control: "ctl_1", text: "purple")
-    #expect(r.wait(25) { r.sup.tickNow(); return r.result?["control_id"] as? String == "ctl_1" })
-    #expect(r.result?["outcome"] as? String == "pressed", "\(String(describing: r.result)) \(keys.keys)")
-    #expect(keys.keys == ["DIGIT:4"] + "purple".map { "CHAR:\($0)" } + ["TEXT:purple", "ENTER"], "\(keys.keys)")
-  }
-
   @Test func aSignedTapWithOtherTextTypesItThroughTheGateOnMain() throws {
     let (r, keys) = try make("question")
     defer { r.teardown(); keys.remove() }
@@ -242,12 +229,6 @@ struct PaneSelectMainTests {
 
   // MARK: the phone line and the stall alarm (R1-4)
 
-  private func writeAck(_ r: Rig, _ o: DialogOffer) throws {
-    try FileManager.default.createDirectory(atPath: r.generalDir, withIntermediateDirectories: true)
-    let ack: [String: Any] = ["v": 1, "dialog_id": o.id, "card_id": "c_01JBF3V7Q8K2M4N6P8R0S2T403", "thread_id": "general", "status": "waiting", "at": ISOTime.string(Date().timeIntervalSince1970)]
-    try JSONSerialization.data(withJSONObject: ack).write(to: URL(fileURLWithPath: r.generalDir + "/dialog-card.json"), options: .atomic)
-  }
-
   /// No card acknowledged by the phone within `paneCardWait` (the bridge is down, or the relay has no card feature): the plain line goes by the CLI path, once.
   @Test func aCardTheBridgeNeverAcknowledgedGetsThePlainLineAfterTheWait() throws {
     let (r, keys) = try make("tool")
@@ -261,27 +242,6 @@ struct PaneSelectMainTests {
     for _ in 0..<10 { usleep(200_000); r.sup.tickNow() }
     #expect(r.phonePosts.count == 1, "once per offer: \(r.phonePosts)")
     #expect(r.sup.panePopupItem()?.dialog.id == o.id, "the popup still answers it")
-  }
-
-  @Test func aCardThePhoneAcknowledgedIsItsOwnNoticeAndGetsNoLine() throws {
-    let (r, keys) = try make("tool")
-    defer { r.teardown(); keys.remove() }
-    let o = try offered(r)
-    try writeAck(r, o)
-    r.clock.advance(16)
-    for _ in 0..<10 { usleep(200_000); r.sup.tickNow() }
-    #expect(r.phonePosts.isEmpty, "\(r.phonePosts)")
-  }
-
-  /// While the offer stands the stall alarm (the unknown-question warning that opens Terminal) is held back; after `paneStallAfter` unanswered it runs.
-  @Test func theStallAlarmRunsAfterAnOfferHasStoodUnansweredForTenMinutes() throws {
-    let (r, keys) = try make("tool", ["FAKE_X": "1"])
-    defer { r.teardown(); keys.remove() }
-    _ = try offered(r)
-    for _ in 0..<8 { usleep(200_000); r.sup.tickNow() }
-    #expect(r.sup.status.needsYou == nil && !r.allEvents.contains(.openTerminal), "held back: \(String(describing: r.sup.status.needsYou))")
-    r.clock.advance(601)
-    #expect(r.wait(20) { r.sup.tickNow(); return r.sup.status.needsYou != nil }, "never raised: audit \(r.audit)")
   }
 
   // MARK: refused

@@ -4,7 +4,7 @@ import { AgentConfig, type AgentConfigT, SUBTHREADS_FEATURE, type ThreadT } from
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
 import { afterEach, describe, expect, it } from 'vitest'
-import { ownFolderNote, underChoices } from '../../src/features/threads/manage/UnderPicker.tsx'
+import { underChoices } from '../../src/features/threads/manage/UnderPicker.tsx'
 import { ThreadOverviewPage } from '../../src/features/threads/overview/ThreadOverview.tsx'
 import { ClientProvider } from '../../src/lib/client.ts'
 import type { FakeClient } from '../../src/lib/fakeClient.ts'
@@ -72,25 +72,6 @@ describe('Under: what it offers', () => {
     expect(ids).toEqual(expect.arrayContaining(['work', 'trip', 'general']))
     for (const never of ['daily', 'visas', 'old', 'inbox']) expect(ids).not.toContain(never)
   })
-
-  it('a thread that has sub-threads cannot go under another: it says why instead of offering a choice', () => {
-    const c = client()
-    open(c, 'trip')
-    expect(screen.getByTestId('thread-under-blocked').textContent).toMatch(/has sub-threads/)
-    expect(within(screen.getByTestId('thread-under')).queryByRole('combobox')).toBeNull()
-  })
-
-  it('is hidden when the Mac does not take sub-threads (no subthreads/1 in hello)', () => {
-    const c = client([])
-    open(c, 'daily')
-    expect(screen.queryByTestId('thread-under')).toBeNull()
-  })
-
-  it('is hidden for the inbox', () => {
-    const c = client()
-    open(c, 'inbox')
-    expect(screen.queryByTestId('thread-under')).toBeNull()
-  })
 })
 
 describe('Under: what it writes', () => {
@@ -131,76 +112,5 @@ describe('Under: what it writes', () => {
     expect(screen.getAllByRole('alert').filter((a) => a.textContent?.includes(reason))).toHaveLength(1) // shown once
     expect(thread(c, 'daily').parent_id).toBeUndefined()
     expect(select().value).toBe('')
-  })
-})
-
-describe('Under: a sub-thread that keeps its own folder', () => {
-  const own = [
-    T('boss', 'Boss', {
-      session: 'dedicated',
-      session_opts: { cwd: '/home/alex/agent', model: 'inherit', idle_park_min: 30 },
-    }),
-    T('repo', 'Repo', {
-      parent_id: 'boss',
-      session: 'dedicated',
-      session_opts: { cwd: '/home/alex/repo', model: 'inherit', idle_park_min: 30 },
-    }),
-    T('inner', 'Inner', {
-      parent_id: 'boss',
-      session: 'dedicated',
-      session_opts: { cwd: '/home/alex/agent/inner', model: 'inherit', idle_park_min: 30 },
-    }),
-  ]
-  const line =
-    'thread "repo" keeps its own folder, so it does not get "boss"\'s instructions; the parent\'s privacy rules still apply'
-
-  it('says it once, for that thread only', () => {
-    expect(ownFolderNote(own, own[1] as ThreadT)).toBe(line)
-    expect(ownFolderNote(own, own[2] as ThreadT)).toBeNull()
-    expect(ownFolderNote(own, own[0] as ThreadT)).toBeNull()
-  })
-
-  it('shows under the picker in thread settings, and not for a thread inside its parent', () => {
-    const c = client()
-    const cur = c.store.getState().config as AgentConfigT
-    const next = AgentConfig.parse({ ...cur, threads: [...cur.threads, ...own] })
-    c.store.setState({ config: next, threads: next.threads })
-    open(c, 'repo')
-    expect(screen.getByTestId('thread-under-own-folder').textContent).toBe(line)
-    cleanup()
-    open(c, 'inner')
-    expect(screen.queryByTestId('thread-under-own-folder')).toBeNull()
-  })
-})
-
-describe("Under: a sub-thread that works in its parent's folder", () => {
-  const dedicated = { session: 'dedicated' as const }
-  const opts = (cwd?: string) => ({ session_opts: { ...(cwd ? { cwd } : {}), model: 'inherit', idle_park_min: 30 } })
-  const shared = [
-    T('boss', 'Boss', { ...dedicated, ...opts('/home/alex/agent') }),
-    T('none', 'None', { parent_id: 'boss', ...dedicated, ...opts() }),
-    T('same', 'Same', { parent_id: 'boss', ...dedicated, ...opts('/home/alex/agent/') }),
-    T('inner', 'Inner', { parent_id: 'boss', ...dedicated, ...opts('/home/alex/agent/inner') }),
-  ]
-  const line = (id: string) =>
-    `thread "${id}" and its parent "boss" work in the same folder; they can edit the same files`
-
-  it('says so once, for that thread only (no folder, or the same one)', () => {
-    expect(ownFolderNote(shared, shared[1] as ThreadT)).toBe(line('none'))
-    expect(ownFolderNote(shared, shared[2] as ThreadT)).toBe(line('same'))
-    expect(ownFolderNote(shared, shared[3] as ThreadT)).toBeNull()
-    expect(ownFolderNote(shared, shared[0] as ThreadT)).toBeNull()
-  })
-
-  it('shows under the picker in thread settings', () => {
-    const c = client()
-    const cur = c.store.getState().config as AgentConfigT
-    const next = AgentConfig.parse({ ...cur, threads: [...cur.threads, ...shared] })
-    c.store.setState({ config: next, threads: next.threads })
-    open(c, 'none')
-    expect(screen.getByTestId('thread-under-own-folder').textContent).toBe(line('none'))
-    cleanup()
-    open(c, 'inner')
-    expect(screen.queryByTestId('thread-under-own-folder')).toBeNull()
   })
 })

@@ -6,6 +6,7 @@ import type { Handoff, WorkerEvent } from '../worker-lifecycle/index.ts'
 import type { ToolAskSink } from './can-use-tool.ts'
 import type { GroupBounds, GroupDeps } from './group.ts'
 import type { SdkOptionDeps } from './options.ts'
+import type { Conversation } from './rec.ts'
 import type { TurnRecord } from './rerun.ts'
 import type { SdkCommandInfo, SdkMcpInfo } from './slash.ts'
 import type { SpawnDeps } from './spawn.ts'
@@ -61,6 +62,8 @@ export interface SdkQuery {
   }): Promise<SDKControlGetUsageResponse>
   /** The commands the session has (the real query has it; a fake may not). */
   supportedCommands?(): Promise<SdkCommandInfo[]>
+  /** The models the installed Claude Code offers, with their effort levels (the real query has it; a fake may not). */
+  supportedModels?(): Promise<unknown[]>
   /** The SDK's live model and flag-settings changes (the real query has them; a fake may not): `/model x` and `/effort x` on Main use them. */
   setModel?(model?: string): Promise<void>
   applyFlagSettings?(settings: Record<string, unknown>): Promise<void>
@@ -101,16 +104,26 @@ export type StoredSdk = {
   /** The end (ms) of the hold on a thread that left `sdk` while this runner still ends its turn: the router keeps its messages from Main until then. Absent or null: none. */
   switchingUntil?: number | null
   holdSince?: number
+  /** A park cancelled the start of the message still owed: a restore does not start for it. */
+  startCancelled?: true
+  /** When the newest message that waits for a held start came (ms). Absent: no start is held, or an older bridge wrote the file. */
+  messageAt?: number
   rerunNext?: boolean
   /** A failed start whose cause can clear by itself: a restart tries it again (start-retry.ts). */
   retryable?: true
+  /** The conversation came from the pane engine without the folder it ran in, and has not been started since. */
+  folderUnknown?: true
   /** The pointer turn that was running: whether it had called a tool (a cut one is run again once only if not), and whether it was a re-run. Absent: none. */
   turn?: TurnRecord | null
+  /** The conversation a start in another folder left, while its session has had no turn there: a restart goes back to it (rec.ts `settleMove`). */
+  movedFrom?: Conversation
 }
 
 export interface SdkStore {
   /** The entries of runtime `sdk`, as the file has them now. */
   load(): Record<string, StoredSdk>
+  /** One thread's entry, from one read of the file: `absent` when it has none, `unreadable` when the file or the entry cannot be read. */
+  read?(threadId: string): StoredSdk | 'absent' | 'unreadable'
   /** Writes one thread's entry. False when the file cannot take it (torn, or this thread's own entry unreadable): the runner audits it and goes on. */
   save(threadId: string, s: StoredSdk): boolean
   /** Takes one thread's entry out (its session was handed to the pane engine). False when the file cannot be written. */
@@ -147,6 +160,8 @@ export interface SdkThreadPort extends SdkHostPort {
   /** Why the host's seal is not intact, in the host's words (the hold's text); absent: a plain line. */
   sealWhy?(): string
   startGate?(thread: WorkerThread): { why: string; retryMs?: number } | null
+  /** One line of record for a control, tried again while the relay refuses it (default: `post`, once). */
+  notice?(threadId: string, action: string, text: string): void
   /** Has Claude Code saved this session's transcript? (launch.sessionSaved) */
   sessionSaved(cwd: string, sessionId: string, env: Record<string, string>): boolean
   newSessionId(): string
@@ -159,11 +174,13 @@ export interface SdkThreadPort extends SdkHostPort {
   liveElsewhere?(): number
   /** Does the pane engine still hold this thread (a session, or a pid)? A start waits for it: one owner at a time. */
   paneHolds?(threadId: string): boolean
+  /** Does a message still wait for this thread's session (worker/waiting.ts)? Null, or no such function: unknown, taken as yes. */
+  messageWaits?(threadId: string): boolean | null
   /** The session id (and a message left owed) handed over between the runtimes (worker-lifecycle/switch.ts): taken at a start, given when a thread goes back to the pane engine. */
   handoff?: {
     peek(threadId: string): Handoff | null
     take(threadId: string): Handoff | null
-    give(threadId: string, sessionId: string | null, owed: boolean): void
+    give(threadId: string, sessionId: string | null, owed: boolean, folder: string | null): void
   }
   store: SdkStore
   /** Every event a session gives off, in order (the same shape as the lifecycle's events()). */

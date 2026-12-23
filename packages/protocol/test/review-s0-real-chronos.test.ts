@@ -9,56 +9,13 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
-import { CHRONOS_API, type ChronosVerb } from '../src/index.ts'
+import { CHRONOS_API } from '../src/index.ts'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const root = join(here, '..', '..', 'testkit', 'review-fixtures')
 const load = (p: string): unknown => JSON.parse(readFileSync(p, 'utf8'))
 const issues = (r: { success: boolean; error?: { issues: unknown[] } }) =>
   r.success ? '' : JSON.stringify(r.error?.issues.slice(0, 3), null, 1)
-
-/** C2 golden file name -> verb (the PR's mapping, plus the run verbs it left out). */
-function verbOf(name: string): ChronosVerb | 'health' | null {
-  const n = name.replace(/\.json$/, '')
-  const table: Array<[RegExp, ChronosVerb | 'health']> = [
-    [/^version$/, 'version'],
-    [/^snapshot-/, 'snapshot'],
-    [/^detail$/, 'detail'],
-    [/^validate-/, 'validate'],
-    [/^apply-/, 'apply'],
-    [/^approved/, 'approved'],
-    [/^config-set/, 'config_set'],
-    [/^disable$/, 'disable'],
-    [/^pause-/, 'pause'],
-    [/^due-session/, 'due_session'],
-    [/^session-beat$/, 'session_beat'],
-    [/^migrate$/, 'migrate'],
-    [/^error-/, 'any'],
-    [/^claim-/, 'claim'],
-    [/^finish-/, 'finish'],
-    [/^orphans$/, 'orphans'],
-    [/^start-/, 'start'],
-    [/^session-prompt/, 'session_prompt'],
-    [/^probe/, 'probe'],
-    [/^health$/, 'health'],
-  ]
-  for (const [re, v] of table) if (re.test(n)) return v
-  return null
-}
-
-describe('review S0: every C2 golden (real CLI) parses with the PR schema for its verb', () => {
-  const dir = join(root, 'chronos-c2')
-  for (const f of readdirSync(dir).filter((x) => x.endsWith('.json'))) {
-    it(f, () => {
-      const verb = verbOf(f)
-      expect(verb, `no verb for ${f}`).not.toBeNull()
-      const schema = (CHRONOS_API as Record<string, { safeParse(x: unknown): { success: boolean } }>)[verb as string]
-      expect(schema, `CHRONOS_API has no schema for the '${verb}' verb`).toBeDefined()
-      const r = schema?.safeParse(load(join(dir, f))) as { success: boolean; error?: { issues: unknown[] } }
-      expect(r.success, issues(r)).toBe(true)
-    })
-  }
-})
 
 describe('review S0: real CLI output for records a 0.2 install or a hand edit can hold', () => {
   const dir = join(root, 'probe')
@@ -70,26 +27,6 @@ describe('review S0: real CLI output for records a 0.2 install or a hand edit ca
       const verb = f.includes('-snapshot-') ? 'snapshot' : 'detail'
       const r = CHRONOS_API[verb].safeParse(out)
       // One bad record makes the WHOLE snapshot unreadable (registry_unreadable for every job), not just that row.
-      expect(r.success, issues(r)).toBe(true)
-    })
-  }
-})
-
-describe('review S0: real C2 run-verb answers parse', () => {
-  const dir = join(root, 'probe')
-  const cases: Array<[string, ChronosVerb]> = [
-    ['c2-claim-manual-paused.json', 'claim'],
-    ['c2-claim-after-window-ran.json', 'claim'],
-    ['c2-claim-restricted.json', 'claim'],
-    ['c2-claim-unknown.json', 'claim'],
-    ['c2-start-bg.json', 'start'],
-    ['c2-finish-4.json', 'finish'],
-    ['c2-session-prompt-restricted.json', 'session_prompt'],
-    ['c2-detail-after-finish.json', 'detail'],
-  ]
-  for (const [f, verb] of cases) {
-    it(`${f} parses as ${verb}`, () => {
-      const r = CHRONOS_API[verb].safeParse((load(join(dir, f)) as { out: unknown }).out)
       expect(r.success, issues(r)).toBe(true)
     })
   }

@@ -2,6 +2,7 @@
 // Disconnect (spec 7.7).
 import { useId, useState } from 'react'
 import { useTalos, useTalosClient } from '../../lib/client.ts'
+import { clockTime } from '../../lib/format.ts'
 import { Badge, Button, Dialog, DialogContent, DialogDescription, DialogTitle, Input } from '../../ui/index.ts'
 import { Link } from '../../ui/link.tsx'
 import { copyText, relativeTime, useNow } from '../cards/util.ts'
@@ -31,7 +32,6 @@ export function ConnectionPanel({
   const threadId = useId()
   const [nameText, setNameText] = useState<string | null>(null)
   const now = useNow(30_000)
-  const timeZone = useTalos((s) => s.config?.timezone ?? 'UTC')
   const agentName = useTalos((s) => s.config?.agent.name ?? 'Talos')
   const [showFilters, setShowFilters] = useState(false)
   const [filters, setFilters] = useState<Record<string, boolean>>(() => ({
@@ -70,6 +70,11 @@ export function ConnectionPanel({
         {' · '}
         {conn.kept_24h} kept / {conn.received_24h} received today
       </p>
+      {spec?.retired ? (
+        <p className="text-sm text-text-2" data-testid="conn-retired">
+          {spec.retired}
+        </p>
+      ) : null}
       <div className="flex flex-wrap gap-2">
         <Button
           variant="outline"
@@ -193,9 +198,7 @@ export function ConnectionPanel({
           <ul className="divide-y divide-line font-mono text-xs">
             {(deliveries.data ?? []).slice(0, 20).map((d) => (
               <li key={`${d.at}:${d.status}:${d.reason ?? ''}`} className="flex gap-3 py-1 text-text">
-                <span>
-                  {new Date(d.at).toLocaleTimeString('en-GB', { timeZone, hour: '2-digit', minute: '2-digit' })}
-                </span>
+                <span>{clockTime(d.at)}</span>
                 <span>{d.status}</span>
                 <span className="min-w-0 flex-1 break-words text-text-2">{d.reason ?? ''}</span>
               </li>
@@ -234,6 +237,15 @@ export function ConnectionPanel({
 }
 
 export function ConnectionKeys() {
+  return (
+    <div className="flex flex-col gap-4">
+      <h2 className="m-0 text-base font-semibold">Manage connection keys</h2>
+      <ConnectionKeyList />
+    </div>
+  )
+}
+
+function ConnectionKeyList() {
   const connections = useConnections()
   if (connections.loading) return <p>Loading connected apps…</p>
   if (connections.error)

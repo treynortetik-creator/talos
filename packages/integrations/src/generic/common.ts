@@ -1,5 +1,12 @@
 // Helpers shared by the WP3 normalizers: text cleaning, URL safety, event construction, JSON pointers.
-import { BODY_MAX_CHARS, HttpsUrl, type IntegrationIdT, type NormalizedEventT, newId } from '@talos-app/protocol'
+import {
+  BODY_MAX_CHARS,
+  bodyCutLine,
+  HttpsUrl,
+  type IntegrationIdT,
+  type NormalizedEventT,
+  newId,
+} from '@talos-app/protocol'
 import type { NormalizeConnection, RawDelivery } from '../types.ts'
 
 // biome-ignore lint/suspicious/noControlCharactersInRegex: stripping control characters is the point
@@ -31,9 +38,10 @@ const SUMMARY_CHARS = 280
 /**
  * The event's `body` (#2060): the whole message text up to 4,000 characters, when the 280-character summary cannot hold it. A
  * text that was cut, here or by its source (`sourceCut`: the source's own limit, when the text reached it), ends with a plain
- * marker that says so and where the rest is (`fullAt`). Nothing when the summary already says it all.
+ * marker that says so and where the rest is (`fullAt`). `body_info` carries the same two facts as fields: the bridge cleans the
+ * text, which can make it longer, and then writes the marker itself (#2063). Nothing when the summary already says it all.
  */
-function bodyOf(p: EventParts): { body: string } | Record<string, never> {
+function bodyOf(p: EventParts): Pick<NormalizedEventT, 'body' | 'body_info'> {
   if (p.body === undefined) return {}
   const full = cleanBody(p.body)
   const over = full.length > BODY_TEXT_CHARS
@@ -46,9 +54,12 @@ function bodyOf(p: EventParts): { body: string } | Record<string, never> {
     if (last >= 0xd800 && last <= 0xdbff) end-- // not half of a surrogate pair
     text = `${full.slice(0, end).trimEnd()}…`
   }
-  if (cutAt !== undefined)
-    text += `\n(message cut at ${cutAt} characters; the full text is in ${clean(p.fullAt, 160) || 'the source'})`
-  return { body: text.slice(0, BODY_MAX_CHARS) }
+  const fullAt = clean(p.fullAt, 160) || 'the source'
+  if (cutAt !== undefined) text += `\n${bodyCutLine(cutAt, fullAt)}`
+  return {
+    body: text.slice(0, BODY_MAX_CHARS),
+    body_info: { full_at: fullAt, ...(cutAt === undefined ? {} : { cut_at: cutAt }) },
+  }
 }
 
 /** Only http(s) URLs survive (javascript:, data:, etc. are dropped); the same check the protocol applies. */
@@ -200,7 +211,8 @@ export interface ModuleExtras {
   /**
    * One-time provisioning at the end of setup (Linear, Calendly): registers the webhook with the vendor using the key the
    * owner pasted, then the relay forgets the key (`forget` lists the secret fields to delete from the stored credentials).
-   * `secret` is the connection's own signing secret; `hookUrl` is the public endpoint. Never throws.
+   * `secret` is the connection's own signing secret; `hookUrl` is the public endpoint. `extra` in the answer
+   * is what the vendor told about the owner (Linear: whose key it is), stored with the plain settings. Never throws.
    */
   provision?(args: {
     fetch: typeof fetch
@@ -208,7 +220,7 @@ export interface ModuleExtras {
     secret: string
     secrets: Record<string, string>
     extra: Record<string, string>
-  }): Promise<{ ok: boolean; error?: string; forget: string[] }>
+  }): Promise<{ ok: boolean; error?: string; forget: string[]; extra?: Record<string, string> }>
   /** True when the module's Apps Script trades a one-time claim code for the signing secret (`POST .../claim`). */
   claim?: boolean
 }

@@ -260,15 +260,6 @@ describe.skipIf(!sameMajor)('review fixes: restore safety, the dump login, lefto
     await expect(runBackup({ NYX_BACKUP_DATABASE_URL: au.toString(), NYX_BACKUP_KEY: KEY, NYX_BACKUP_DIR: await mkdtemp(join(tmpdir(), 'nyx-bk-')) }, new Date(), () => {})).rejects.toThrow(/pg_dump failed/);
   });
 
-  it('unfinished .part files left by a killed run are removed after a day, younger ones stay', async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'nyx-bk-'));
-    const now = new Date('2031-08-10T00:00:00Z');
-    const oldPart = `nyx-${stamp(new Date(now.getTime() - 2 * 86_400_000))}.dump.enc.part`, newPart = `nyx-${stamp(new Date(now.getTime() - 3_600_000))}.dump.enc.part`;
-    await writeFile(join(dir, oldPart), 'x'); await writeFile(join(dir, newPart), 'x');
-    expect(await prune(dir, now, 14)).toEqual([oldPart]);
-    expect(await readdir(dir)).toEqual([newPart]);
-  });
-
   it('a backup job that still carries restore settings refuses to run and says what to put back (no silent run of the wrong thing)', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'nyx-bk-'));
     await expect(runBackup({ NYX_BACKUP_DATABASE_URL: `${ADMIN_BASE}/postgres`, NYX_BACKUP_KEY: KEY, NYX_BACKUP_DIR: dir, NYX_RESTORE_ADMIN_URL: `${ADMIN_BASE}/x` }, new Date(), () => {})).rejects.toThrow(/restore settings .* still on this service/);

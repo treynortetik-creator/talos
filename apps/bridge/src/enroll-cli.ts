@@ -54,11 +54,34 @@ export type EnrollIO = {
   now(): number
   /** One JSON event line, written at once (a program reads it through a pipe). Default: a synchronous write to stdout. */
   emit?(line: string): void
+  /** Runs `stop` if one of these signals ends the program; returns how to take that back. Default: this process's own. */
+  onSignal?(signals: EndSignal[], stop: () => void): () => void
+}
+type EndSignal = 'SIGTERM' | 'SIGHUP'
+const SIGNAL_EXIT: Record<EndSignal, number> = { SIGTERM: 143, SIGHUP: 129 }
+
+function onProcessSignal(signals: EndSignal[], stop: () => void): () => void {
+  const added = signals.map((sig) => {
+    const run = () => {
+      try {
+        stop()
+      } finally {
+        process.exit(SIGNAL_EXIT[sig])
+      }
+    }
+    process.on(sig, run) // not `once`: a second signal must not end the program half-way through `stop`
+    return () => process.off(sig, run)
+  })
+  return () => {
+    for (const off of added) off()
+  }
 }
 
 const NO_FP_TEXT =
   "This link carries no key fingerprint (the relay's descriptor did not answer). Browsers are fine; the Talos phone app will refuse it: run enroll again."
 const OLD_RELAY_TEXT = 'This relay is older than the Talos phone app needs; browsers are fine.'
+/** The Mac app reads the first two words (apps/desktop EnrollOutput.swift PinPrompt): change both together. */
+export const SIGNED_IN_AGAIN_TEXT = 'Already paired: this device signed in again. There is nothing to confirm.'
 const CODE_MS = 10 * 60_000
 const PIN_WAIT_MS = 60_000
 /** An answer sooner than this after the question was typed ahead, before the words could be read: it is a no. */
@@ -119,9 +142,25 @@ async function promptPending(files: EnrollFiles, codeId: string, io: EnrollIO) {
   if (!c) return
   const q = `Pin ${JSON.stringify(cleanDeviceName(c.name))} [${wordsOf(c).join(' ')}]? [y/N] `
   const ok = await answerFor(files, codeId, c.device_id, q, io, yes)
-  if (ok === null)
+  if (ok === null && files.readAgain(codeId)) io.out(SIGNED_IN_AGAIN_TEXT)
+  else if (ok === null)
     io.out('This question was withdrawn (another device used the code, or it timed out). Nothing was pinned.')
   else io.out(ok ? 'Answered yes; the live bridge will pin the device.' : 'Answered no; the device will not be pinned.')
+}
+
+/** The code the running `enroll` made, for a cancel. */
+type Made = { codeId?: string }
+
+/**
+ * The program was ended (SIGTERM: the Mac app's Cancel, or a code it replaced): the code must not stay on disk or work later.
+ * Ctrl-C keeps it (`enroll --confirm` answers later). A closed terminal keeps it too, except the Mac app's (`--no-qr` without
+ * `--json`): nobody can come back to a code its window showed.
+ */
+function cancelOnSignal(values: EnrollFlags, io: EnrollIO, files: EnrollFiles, made: Made): () => void {
+  const signals: EndSignal[] = values['no-qr'] && !values.json ? ['SIGTERM', 'SIGHUP'] : ['SIGTERM']
+  return (io.onSignal ?? onProcessSignal)(signals, () => {
+    if (made.codeId) files.cancel(made.codeId)
+  })
 }
 
 /** A new one-use code: kept here, its hash sent to the relay. Returns the link and when it stops working. */
@@ -131,6 +170,7 @@ async function newCode(
   files: EnrollFiles,
   label: string | undefined,
   now: number,
+  made: Made,
 ) {
   const { http, url: relayUrl } = relay
   const code = newEnrollCode()
@@ -145,6 +185,7 @@ async function newCode(
   const fp = d.kind === 'found' ? bridgeKeyFingerprintFromB64(await cli.bridgeKeyB64()) : undefined
   const noFp = d.kind === 'unavailable'
   const oldRelay = d.kind === 'absent'
+  made.codeId = codeId // before the write, so a cancel from here on finds the file
   files.writePending(codeId, {
     code,
     ...(label ? { label } : {}),
@@ -171,8 +212,10 @@ async function newCode(
   }
 }
 
+type EnrollFlags = { label?: string; confirm?: boolean; 'no-qr'?: boolean; json?: boolean }
+
 export async function cmdEnroll(env: BridgeEnv, args: string[], io: EnrollIO, cli: EnrollCli): Promise<number> {
-  let values: { label?: string; confirm?: boolean; 'no-qr'?: boolean; json?: boolean }
+  let values: EnrollFlags
   try {
     values = parseArgs({
       args,
@@ -189,12 +232,28 @@ export async function cmdEnroll(env: BridgeEnv, args: string[], io: EnrollIO, cl
       return jsonEnd(io, { event: 'error', code: 'usage', text: (e as Error).message })
     throw e
   }
-  const p = paths(env.home)
-  const files = new EnrollFiles(p.enrollPending)
+  const files = new EnrollFiles(paths(env.home).enrollPending)
+  const made: Made = {}
+  const release = cancelOnSignal(values, io, files, made)
+  try {
+    return await runEnroll(env, values, io, cli, files, made)
+  } finally {
+    release()
+  }
+}
+
+async function runEnroll(
+  env: BridgeEnv,
+  values: EnrollFlags,
+  io: EnrollIO,
+  cli: EnrollCli,
+  files: EnrollFiles,
+  made: Made,
+): Promise<number> {
   if (values.json) {
     if (values.confirm) return jsonEnd(io, { event: 'error', code: 'usage', text: '--json does not go with --confirm' })
     try {
-      return await enrollJson(env, values.label, io, cli, files)
+      return await enrollJson(env, values.label, io, cli, files, made)
     } catch (e) {
       // whatever went wrong, the program hears it as an event, and an open question is answered no
       try {
@@ -225,15 +284,29 @@ export async function cmdEnroll(env: BridgeEnv, args: string[], io: EnrollIO, cl
       'Nobody can pin the new device until a live bridge is running, and this link works only once. Start the agent first if you can; continuing.',
     )
   }
+  ensureDir(files.dir)
+  return showCode(values['no-qr'] === true, values.label, relay, files, io, cli, made)
+}
+
+/** Makes the code, shows it, and waits for a device to use it; then the owner's y/N. */
+async function showCode(
+  noQr: boolean,
+  label: string | undefined,
+  relay: Parameters<typeof newCode>[0],
+  files: EnrollFiles,
+  io: EnrollIO,
+  cli: EnrollCli,
+  made: Made,
+): Promise<number> {
   const now = io.now()
-  ensureDir(p.enrollPending)
-  const noQr = values['no-qr'] === true
-  const { codeId, link, fpLink, fp, noFp, oldRelay } = await newCode(relay, cli, files, values.label, now)
+  const { codeId, link, fpLink, fp, noFp, oldRelay, expiresAt } = await newCode(relay, cli, files, label, now, made)
   io.out('Open this link on the device you want to add (it works once, for 10 minutes):')
   // `--no-qr` is the Mac app, which takes a line that STARTS with the relay origin as the code: the first line stays the plain
-  // link. The fingerprint link goes on a second line that starts with words (the Mac app skips it), for a person over SSH.
+  // link. The fingerprint link goes on a second line that starts with words, and the time the link stops working on a third:
+  // the Mac app reads both by those exact words (EnrollOutput.swift) for a phone's QR and its countdown.
   io.out(noQr ? link : fpLink)
   if (noQr && fp) io.out(`For the Talos phone app: ${fpLink}`)
+  if (noQr) io.out(`This link works until: ${expiresAt}`)
   if (noFp) io.out(NO_FP_TEXT)
   if (!noQr) {
     io.out('Or point the phone camera at this code:')
@@ -249,11 +322,17 @@ export async function cmdEnroll(env: BridgeEnv, args: string[], io: EnrollIO, cl
       return 0
     }
     if (!files.readPending(codeId)) {
-      io.out('This code was used or removed.')
+      io.out(files.readAgain(codeId) ? SIGNED_IN_AGAIN_TEXT : 'This code was used or removed.')
       return 0
     }
     await io.sleep(500)
   }
+  // a device that used the code in the last moment, while this slept, is still asked about
+  if (files.readConfirm(codeId)) {
+    await promptPending(files, codeId, io)
+    return 0
+  }
+  if (noQr) files.cancel(codeId) // the Mac app makes a new code; this one is dead
   io.out('Timed out. Run `talos-app enroll` again for a new link.')
   return 0
 }
@@ -263,7 +342,7 @@ type JsonEvent =
   | { event: 'link'; link: string; expires_at: string; fp?: string }
   | { event: 'confirm'; device_name: string; words: string[] }
   | { event: 'answered'; yes: boolean }
-  | { event: 'pinned'; device_id: string }
+  | { event: 'pinned'; device_id: string; again?: true }
   | { event: 'not_pinned'; code: 'timeout' }
   | { event: 'used' }
   | { event: 'expired' }
@@ -278,10 +357,23 @@ function jsonEnd(io: EnrollIO, e: JsonEvent): number {
   return e.event === 'pinned' || (e.event === 'answered' && !e.yes) ? 0 : 1
 }
 
+/** The code is gone with no answer of ours: a device this Mac already pinned signed in again, or it was used or removed. */
+function codeGone(io: EnrollIO, files: EnrollFiles, codeId: string): number {
+  const again = files.readAgain(codeId)
+  return jsonEnd(io, again ? { event: 'pinned', device_id: again.device_id, again: true } : { event: 'used' })
+}
+
 /** The code this `enroll --json` made, so a failure answers no only for its own open question. */
 const enrollingNow = new Set<string>()
 
-async function enrollJson(env: BridgeEnv, label: string | undefined, io: EnrollIO, cli: EnrollCli, files: EnrollFiles) {
+async function enrollJson(
+  env: BridgeEnv,
+  label: string | undefined,
+  io: EnrollIO,
+  cli: EnrollCli,
+  files: EnrollFiles,
+  mine: Made,
+) {
   const p = paths(env.home)
   let made: Awaited<ReturnType<typeof newCode>>
   try {
@@ -289,7 +381,7 @@ async function enrollJson(env: BridgeEnv, label: string | undefined, io: EnrollI
     const bridge = cli.bridge()
     if (bridge.level !== 'ok') emit(io, { event: 'warning', code: 'bridge_not_live', text: bridge.text })
     ensureDir(p.enrollPending)
-    made = await newCode(relay, cli, files, label, io.now())
+    made = await newCode(relay, cli, files, label, io.now(), mine)
   } catch (e) {
     const refused = (e as { keyRefused?: boolean }).keyRefused === true
     return jsonEnd(io, { event: 'error', code: refused ? 'key_refused' : 'relay', text: (e as Error).message })
@@ -311,7 +403,7 @@ async function enrollJson(env: BridgeEnv, label: string | undefined, io: EnrollI
       emit(io, { event: 'confirm', device_name: cleanDeviceName(c.name), words })
       const before = io.now() // a pin from this answer is stamped after this, whatever the answer and emit take
       const ok = await answerFor(files, made.codeId, c.device_id, '', io, jsonYes)
-      if (ok === null) return jsonEnd(io, { event: 'used' })
+      if (ok === null) return codeGone(io, files, made.codeId)
       if (!ok) return jsonEnd(io, { event: 'answered', yes: false })
       emit(io, { event: 'answered', yes: true })
       const store = new DeviceStore(p.devicesJson)
@@ -325,7 +417,7 @@ async function enrollJson(env: BridgeEnv, label: string | undefined, io: EnrollI
       }
       return jsonEnd(io, { event: 'not_pinned', code: 'timeout' })
     }
-    if (!files.readPending(made.codeId)) return jsonEnd(io, { event: 'used' })
+    if (!files.readPending(made.codeId)) return codeGone(io, files, made.codeId)
     await io.sleep(500)
   }
   return jsonEnd(io, { event: 'expired' })

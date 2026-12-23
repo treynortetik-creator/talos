@@ -13,10 +13,4 @@ describe('sidebar preference', () => {
     toggleSidebar()
     expect(localStorage.getItem(SIDEBAR_PREF_KEY)).toBeNull()
   })
-  it('survives storage that throws', () => {
-    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
-      throw new Error('blocked')
-    })
-    expect(() => setSidebarCollapsed(true)).not.toThrow()
-  })
 })

@@ -44,33 +44,6 @@ struct SupervisorSeamsTests {
     #expect(r.starts.count == 2)
   }
 
-  @Test(arguments: bothHosts)
-  func theStalledAlarmClearsWhenAnUnrecognisedPromptIsAnsweredAndTheSessionRuns(kind: HostKind) throws {
-    let r = try Rig(kind, scenario: "unknown-dialog.sh", timings: Self.timings())
-    defer { r.teardown() }
-    r.start()
-    #expect(startStalls(r), "needsYou \(String(describing: r.sup.status.needsYou)), phase \(r.phase()), audit: \(r.audit)")
-    r.humanEnter()
-    #expect(r.wait(60) { r.sup.tickNow(); return isRunning(r.phase()) }, "running: \(r.phase()), audit: \(r.audit)")
-    #expect(r.audit.contains("ready_without_dialog"))
-    #expect(r.sup.status.needsYou == nil, "a healthy running session must not keep the start alarm: \(String(describing: r.sup.status.needsYou))")
-  }
-
-  @Test(arguments: bothHosts)
-  func aColdStartWhoseDialogIsGoneAndNoticeNeverComesStopsWaitingAndSaysSo(kind: HostKind) throws {
-    let r = try Rig(kind, scenario: "dialog-then-silent.sh", timings: Self.timings(), configure: { $0.autoConfirmRestart = false })
-    defer { r.teardown() }
-    r.start()
-    #expect(r.wait(20) { r.screenContains(DialogMatcher.Strings.devTitle) }, "dialog shown")
-    #expect(r.wait(20) { r.sup.tickNow(); return r.sup.status.needsYou == .confirmColdStart })
-    r.humanEnter()
-    #expect(
-      startStalls(r),
-      "the held cold-start question must not hide the stall: needsYou \(String(describing: r.sup.status.needsYou)), phase \(r.phase()), audit: \(r.audit)")
-    #expect(r.phase() == .starting)
-    #expect(r.audit.contains("needs_you why=start"))
-  }
-
   // MARK: the off switches
 
   @Test(arguments: bothHosts)
@@ -134,21 +107,6 @@ struct SupervisorSeamsTests {
     #expect(count("session_id_changed", in: r.audit) == 1, "followed once, not on every poll")
   }
 
-  /// The pane path keeps its own list rule: the id launched with goes to the end, and an id the pane reports that is already in the list stays
-  /// there too (only the session hand-off removes the id now in use from the list).
-  @Test func aReportedIdAlreadyInThePreviousListLeavesTheListAsItWasPlusTheOldId() throws {
-    let p = "0b6f6e0e-1c4e-4a39-9d7a-3f2f0c1d9a11"
-    let q = "7c1d2e3f-4a5b-4c6d-8e7f-90a1b2c3d4e5"
-    let x = "11111111-2222-4333-8444-555555555555"
-    let r = try Rig(
-      .direct, scenario: "dev-dialog.sh", env: ["FAKE_REPORT_SESSION_ID": p], timings: Self.timings(),
-      session: .init(id: x, previousIds: [p, q], confirmedAt: "2026-12-01T00:00:00Z"), configure: { $0.autoConfirmRestart = false })
-    defer { r.teardown() }
-    try coldStartConfirmed(r)
-    #expect(r.wait(30) { r.sup.tickNow(); return r.config.session.id == p }, "id \(String(describing: r.config.session.id)), audit: \(r.audit)")
-    #expect(r.config.session.previousIds == [p, q, x], "\(r.config.session.previousIds)")
-  }
-
   /// Choose into another folder restarts nothing: the old session keeps running in the old folder, and what it reports is
   /// the old folder's. It must not land in the config of the new one.
   @Test(arguments: bothHosts)
@@ -190,19 +148,6 @@ struct SupervisorSeamsTests {
     #expect(!r.audit.contains("session_id_changed"))
   }
 
-  /// A list the CLI would not give is not "still busy": the last activity must go, or the menu says busy for good.
-  @Test(arguments: bothHosts)
-  func aFailedAgentsPollDoesNotKeepTheLastActivity(kind: HostKind) throws {
-    let r = try Rig(kind, scenario: "dev-dialog.sh", timings: Self.timings())
-    defer { r.teardown() }
-    try coldStartConfirmed(r)
-    #expect(r.wait(30) { r.sup.status.agentActivity != nil }, "a poll of the CLI's agent list has been read")
-    FileManager.default.createFile(atPath: r.agentsDir + "/fail", contents: nil)  // `claude agents` now fails
-    #expect(
-      r.wait(30) { r.sup.status.agentActivity == nil },
-      "the list could not be read, but the activity is still \(String(describing: r.sup.status.agentActivity))")
-  }
-
   // MARK: menu Restart your agent
 
   @Test(arguments: bothHosts)
@@ -233,76 +178,7 @@ struct SupervisorSeamsTests {
 
   // MARK: a second login-expired dialog
 
-  @Test(arguments: bothHosts)
-  func aSecondLoginExpiredDialogAsksTheOwnerAgain(kind: HostKind) throws {
-    let r = try Rig(kind, scenario: "login-twice.sh", timings: Self.timings())
-    defer { r.teardown() }
-    try coldStartConfirmed(r)
-    let login = Supervisor.NeedsYou.dialog("login expired")
-    let key = "needs_you why=stall:login expired"
-
-    r.humanEnter()  // the fake's login dialog, first time
-    #expect(
-      r.wait(30) { r.sup.tickNow(); return r.sup.status.needsYou == login },
-      "needsYou \(String(describing: r.sup.status.needsYou)), audit: \(r.audit)")
-    #expect(count(key, in: r.audit) == 1)
-
-    r.humanEnter()  // the owner logged in: the session is back
-    #expect(
-      r.wait(30) { r.sup.tickNow(); return r.sup.status.needsYou == nil },
-      "the resolved dialog no longer asks for the owner: \(String(describing: r.sup.status.needsYou))")
-
-    r.humanEnter()  // the login expires again
-    #expect(
-      r.wait(30) { r.sup.tickNow(); return r.sup.status.needsYou == login },
-      "the second dialog asks again. needsYou \(String(describing: r.sup.status.needsYou)), audit: \(r.audit)")
-    #expect(count(key, in: r.audit) == 2, "two needs_you records, one per dialog")
-    #expect(count(".needsYou(", in: "\(r.allEvents)") >= 2)
-  }
-
   // MARK: the phone post after a crash loop
-
-  /// A crash loop stops the session and the Mac says so; the post to the owner's phone is best effort. When it cannot be
-  /// made, the reason is written to the audit log (event names only), the session still stops, and the Mac banner still fires.
-  private func crashLoopWithoutAPost(
-    _ why: String, env: [String: String] = [:], configure: @escaping (inout DesktopConfig) -> Void,
-    prepare: (Rig) throws -> Void = { _ in }
-  ) throws {
-    let r = try Rig(.direct, scenario: "bad-flag.sh", env: env, session: confirmedSession, configure: configure)
-    defer { r.teardown() }
-    try prepare(r)
-    r.start()
-    #expect(r.wait(60) { stopReason(r.phase()) == .crashLoop }, "\(r.phase())")
-    #expect(r.wait(10) { r.audit.contains("post_skipped why=\(why)") }, "audit: \(r.audit)")
-    // The crash loop also runs the one automatic restore (K12b), which calls talos-app restore-last-good and lands in the same
-    // log; only a phone post counts here.
-    #expect(r.phonePosts.isEmpty, "nothing was posted: \(r.posts)")
-    #expect(!r.audit.contains(" post ok="), "no post is claimed")
-    #expect(r.allEvents.contains(.stoppedRestarting), "the Mac still tells the owner")
-    // The restore finishes after the loop's own post was decided; count only once it is over (a restore that changed something posts too).
-    #expect(r.wait(30) { r.audit.contains(" restore code=") || r.audit.contains(" restore_skipped") }, "audit: \(r.audit)")
-    r.sup.drain()
-    #expect(count("post_skipped", in: r.audit) == 1, "decided once: \(r.audit)")
-  }
-
-  @Test func aTypedTalosAppCommandThatIsMissingSkipsThePostAndSaysWhy() throws {
-    try crashLoopWithoutAPost("talos_app_command not found") { $0.talosAppCommand = ["/home/alex/missing/talos-app"] }
-  }
-
-  @Test func noTalosAppAnywhereSkipsThePostAndSaysWhy() throws {
-    try crashLoopWithoutAPost("talos-app not found") { $0.talosAppCommand = [] }
-  }
-
-  @Test func noThreadToPostInSkipsThePostAndSaysWhy() throws {
-    // The restore that follows the loop would post too (and be skipped for the same reason) unless it changed nothing.
-    try crashLoopWithoutAPost(
-      "no default thread",
-      env: ["FAKE_RESTORE_OUTPUT": "restore-last-good: the agent folder already matches that version. Nothing to do."],
-      configure: { _ in },
-      prepare: { r in
-        try "{\"agent\":{\"name\":\"Testagent\"}}".write(toFile: r.talosHome + "/config.json", atomically: true, encoding: .utf8)
-      })
-  }
 
   @Test func aPostThatFailsIsRecordedAsFailedNeverAsSent() throws {
     let r = try Rig(

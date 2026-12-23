@@ -12,6 +12,7 @@ import { CONTEXT_ASK_MS } from './context-meter.ts'
 import {
   MCP_SIGN_IN,
   MCP_SIGN_IN_WORDS,
+  type McpSignInDeps,
   type McpSignInFlow,
   type McpSignInQuery,
   type McpSignInResult,
@@ -70,13 +71,14 @@ export const SLASH_WORDS = {
   notCommand: "That isn't a slash command.",
   compacting: 'Compacting the conversation. The trace shows where it was cut.',
   stale: 'That command was too old to run. Send it again.',
+  moved: 'This thread moved to the terminal before that command ran, so it was not run. Send it again.',
   sent: (name: string) => `Sent /${name} to the session.`,
   context: (used: string, window: string, percent: number) => `Context: ${used} of ${window} tokens (${percent}%).`,
   mcpNone: 'The session has no MCP servers.',
   mcpLine: (name: string, status: string) =>
     needsSignIn({ status }) ? `${name}: ${status} (${MCP_SIGN_IN_WORDS.needsAuthMark})` : `${name}: ${status}`,
   mcpNoServer: (name: string) => `The session has no MCP server called ${name}.`,
-  mcpOwn: (name: string) => `${name} is Talos's own server: it stays on, or Talos could not reply to you.`,
+  mcpOwn: (name: string) => `${name} is Talos's own server and stays on: without it Talos cannot reply to you.`,
   mcpOff: (name: string) => `${name} is off now.`,
   mcpOn: (name: string) => `${name} is on now.`,
   mcpOnLater: (name: string) => `${name} is on. It starts the next time the session restarts.`,
@@ -309,6 +311,7 @@ export function slashSeat(
       within?: <T>(p: Promise<T>, ms?: number) => Promise<T>
       flows?: Map<string, McpSignInFlow>
       now?: () => number
+      giveSecret?: McpSignInDeps['giveSecret']
     }
     /** The Talos home: with it, each status read of a thread (`rec.id`) leaves the names of its needs-auth servers for the bridge's note that points at Main (never an address). */
     home?: string
@@ -351,6 +354,7 @@ export function slashSeat(
             ...(extra.signIn?.audit ? { audit: extra.signIn.audit } : {}),
             ...(extra.signIn?.flows ? { flows: extra.signIn.flows } : {}),
             ...(extra.signIn?.now ? { now: extra.signIn.now } : {}),
+            ...(extra.signIn?.giveSecret ? { giveSecret: extra.signIn.giveSecret } : {}),
           }
         : null
       return {
@@ -376,6 +380,8 @@ export function slashSeat(
         },
         ...(extra.keepToggle ? { canKeep: (name: string) => validMcpOffName(name) } : {}),
         toggle: async (name: string, enabled: boolean) => {
+          // refused here, before the live session is touched: every caller comes through this, and keepToggle would throw only after
+          if (!enabled && name === WORKER_MCP_APP) throw new Error(SLASH_WORDS.mcpOwn(name))
           // a server denied at launch is not the SDK's to toggle (it never started it): only Talos's list changes, and it starts at the next restart
           if (!(await within(q.mcpServerStatus!())).some((m) => m.name === name)) {
             extra.keepToggle?.(name, enabled)

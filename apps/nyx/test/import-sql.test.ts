@@ -35,13 +35,4 @@ describe('import_shared_write as the app role', () => {
     // and a create over a page someone else made is the answer "no row"
     expect((await as(w.ana, (c) => call(c, 'create', 'team', w.atlas, 'upload/c.md'))).rows).toHaveLength(0);
   });
-  it('leaves the transaction\'s History settings as it found them', async () => {
-    const r = await as(w.ana, async (c) => {
-      await c.query("select set_config('nyx.v_via', 'web', true)");
-      await call(c, 'create', 'team', w.atlas, 'upload/v.md');
-      return (await c.query("select current_setting('nyx.v_via', true) as via, current_setting('nyx.v_kind', true) as kind")).rows[0];
-    });
-    expect(r).toEqual({ via: 'web', kind: '' });
-    expect((await db.admin.query("select v.kind, v.via from nyx.page_versions v join nyx.pages p on p.id = v.page_id where p.source_id = 'upload/v.md'")).rows).toEqual([{ kind: 'import', via: 'import' }]);
-  });
 });

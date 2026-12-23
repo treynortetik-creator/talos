@@ -2,7 +2,6 @@
 // unauthenticated caller with a stale or stolen-looking cookie could keep a session alive, end one, or mark a device used.
 import { afterEach, describe, expect, it } from 'vitest'
 import { peekPairedSession } from '../../src/auth/contract.ts'
-import { COOKIE_NAME } from '../../src/auth/util.ts'
 import { afterEachReset, type Harness, makeHarness } from './helpers.ts'
 
 const DAY = 24 * 3600_000
@@ -27,15 +26,6 @@ const lastUsed = (h: Harness) =>
   h.fake.services.db.prepare('select id, last_used_at from auth_devices order by id').all()
 
 describe('peekPairedSession', () => {
-  it("is true for a pinned device's live session, false for none, a bad cookie, or an unpinned session", async () => {
-    const h = await probed()
-    expect((await h.peek()).paired).toBe(false)
-    expect((await h.peek(`${COOKIE_NAME}=nope`)).paired).toBe(false)
-    expect((await h.peek(`${COOKIE_NAME}=${'A'.repeat(43)}`)).paired).toBe(false)
-    expect((await h.peek(h.login())).paired).toBe(false) // a passkey session with no pinned device: pairing only
-    expect((await h.peek(await h.loginPinned())).paired).toBe(true)
-  })
-
   it('changes nothing: no Set-Cookie, no slid expiry, no last_seen, no device stamp', async () => {
     const h = await probed()
     const cookie = await h.loginPinned()

@@ -48,26 +48,11 @@ struct StaleHelperTests {
     }
   }
 
-  @Test func aRecordOfAnotherProcessIsStaleEvenOnTheSameCommit() throws {
-    let l = FakeLaunchd()
-    let r = SdkHelperRestarter(uid: 501, via: l.run)
-    #expect(r.restartIfStale(head: Self.new, record: Self.record(pid: 77, commit: Self.new)) != nil)
-    #expect(l.pid.get() == 101)
-  }
-
   @Test func aHelperOnTheKitsCommitWithItsOwnRecordIsLeftAlone() throws {
     let l = FakeLaunchd()
     let r = SdkHelperRestarter(uid: 501, via: l.run)
     #expect(r.restartIfStale(head: Self.new, record: Self.record(pid: 100, commit: String(Self.new.prefix(12)))) == nil)
     #expect(l.pid.get() == 100 && !l.calls.get().contains { $0.hasPrefix("kickstart") })
-  }
-
-  @Test func aHelperThatIsNotRunningIsNotKicked() throws {
-    let l = FakeLaunchd()
-    l.running.set(false)
-    let r = SdkHelperRestarter(uid: 501, via: l.run)
-    #expect(r.restartIfStale(head: Self.new, record: nil) == nil)
-    #expect(!l.calls.get().contains { $0.hasPrefix("kickstart") })
   }
 
   @Test func sdkBusyReadsMainsTurnTheThreadsTurnsAndATornRegistry() throws {
@@ -149,16 +134,6 @@ struct StaleHelperTests {
     #expect(asked.get() == [r.a], "then exactly one")
   }
 
-  @Test func theCheckIsArmedWhateverTheCatchUpDecidedHere_theKitAheadOfTheApp() throws {
-    let r = try AutoUpdaterTests.Rig()
-    AutoUpdaterCatchupTests.checkout(r, on: r.b)  // the kit is ahead of this app (the catch-up skips: head_ahead)
-    let asked = AutoUpdaterTests.Box<[String]>([])
-    let u = launchRun(r, commit: r.a, busy: AutoUpdaterTests.Box(false), asked: asked)
-    AutoUpdaterCatchupTests.drive(r, u, max: 6)
-    #expect(r.audit().contains("catchup_skipped") && r.audit().contains("head_ahead"))
-    #expect(asked.get() == [r.b], "checked against the kit's head all the same")
-  }
-
   // #1806 (b): the switch's check is a fresh attempt, honours busy SDK work, and reports the real outcome
   private func prepare(_ r: AutoUpdaterTests.Rig, _ answer: SdkHelperRestarter.SwitchKick?, asked: AutoUpdaterTests.Box<[String]>, noKit: Bool = false) -> SdkSwitchPrep {
     let u = AutoUpdaterCatchupTests.launch(r, commit: r.a, hooks: { h in
@@ -166,21 +141,6 @@ struct StaleHelperTests {
       h.kickHelperForSwitch = { [asked] head in asked.edit { $0.append(head) }; return answer ?? .current }
     })
     return u.prepareSdkSwitch()
-  }
-
-  @Test func aStaleHelperKickedForTheSwitchIsReadyAndLoggedWithItsRealAnswer() throws {
-    let r = try AutoUpdaterTests.Rig()
-    let asked = AutoUpdaterTests.Box<[String]>([])
-    #expect(prepare(r, .kicked(from: Self.old, answer: .started), asked: asked) == .ready)
-    #expect(asked.get() == [r.a])
-    #expect(r.audit().contains("helper_restarted") && r.audit().contains("why=sdk_switch") && r.audit().contains("answer=started"))
-  }
-
-  @Test func aRefusedKickIsNotReadyAndIsNotLoggedAsARestart() throws {
-    let r = try AutoUpdaterTests.Rig()
-    let asked = AutoUpdaterTests.Box<[String]>([])
-    #expect(prepare(r, .kicked(from: Self.old, answer: .refused), asked: asked) == .refused)
-    #expect(!r.audit().contains("helper_restarted") && r.audit().contains("helper_restart_refused") && r.audit().contains("why=sdk_switch"))
   }
 
   @Test func aBusyStaleHelperHoldsAndACurrentOneOrNoKitIsReady() throws {

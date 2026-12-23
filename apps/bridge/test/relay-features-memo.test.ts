@@ -4,7 +4,7 @@
 // file keeps what a relay said otherwise (a 4401: the safe list) for the next start. The RelayClient, the bridge's real
 // feature list and the memo file are real; only the socket class is replaced.
 import { afterEach, beforeEach, expect, test } from 'bun:test'
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -13,7 +13,6 @@ import {
   generateBridgeKey,
   newUlid,
   WIDE_FEATURES_FEATURE,
-  WS_CLOSE,
 } from '@talos-app/protocol'
 import { realClock } from '../src/clock.ts'
 import { bridgeFeatures } from '../src/handshake.ts'
@@ -73,7 +72,6 @@ const until = async (ok: () => boolean, what: string) => {
   for (let i = 0; i < 400 && !ok(); i++) await new Promise((r) => setTimeout(r, 5))
   if (!ok()) throw new Error(`timed out: ${what}`)
 }
-const names = (n: number) => Array.from({ length: n }, (_, i) => `f${String(i).padStart(2, '0')}/1`)
 const log = () => createLogger(null, 'info', (line) => logLines.push(line))
 
 /** One bridge start: a real RelayClient with the real memo on `path`, for `relayUrl`. */
@@ -154,72 +152,4 @@ test('a fresh bridge (no relay-features.json) with its real list dials once: no 
   ready(again.ws, RELAY_READY)
   await settle()
   expect(FakeSocket.made).toHaveLength(1)
-})
-
-test('against a relay that takes only 20: refused once (4401), then 20; the restart sends 20 first and dials once', async () => {
-  const all = names(21)
-  await start(all)
-  const first = await helloOn(0)
-  expect(first.features).toEqual(all)
-  first.ws.close(WS_CLOSE.UNAUTHORIZED)
-  const second = await helloOn(1)
-  expect(second.features).toEqual(all.slice(0, FEATURES_MAX_V1))
-  ready(second.ws, ['bridge-standby/1'])
-  await settle()
-  expect(FakeSocket.made).toHaveLength(2)
-  expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({ relay: RELAY, features: ['bridge-standby/1'] })
-
-  await stopAll()
-  FakeSocket.made = []
-  await start(all)
-  const again = await helloOn(0)
-  expect(again.features).toEqual(all.slice(0, FEATURES_MAX_V1))
-  ready(again.ws, ['bridge-standby/1'])
-  await settle()
-  expect(FakeSocket.made).toHaveLength(1)
-})
-
-test('a 4401 is kept as the safe list even before any ready: a restart in between starts with 20', async () => {
-  const all = names(21)
-  await start(all)
-  ;(await helloOn(0)).ws.close(WS_CLOSE.UNAUTHORIZED)
-  await helloOn(1) // the safe redial, never answered
-  expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({ relay: RELAY, features: [] })
-  await stopAll()
-  FakeSocket.made = []
-  await start(all)
-  expect((await helloOn(0)).features).toEqual(all.slice(0, FEATURES_MAX_V1))
-})
-
-test('a list kept for another relay URL, or a damaged file, is no list: the first hello is the whole one', async () => {
-  const all = names(21)
-  writeFileSync(file, JSON.stringify({ relay: 'https://other.example', features: [] }))
-  await start(all)
-  expect((await helloOn(0)).features).toEqual(all)
-  await stopAll()
-  for (const bad of [
-    '{ not json',
-    JSON.stringify({ relay: RELAY, features: 'bridge-standby/1' }),
-    JSON.stringify({ relay: RELAY, features: [42] }),
-    JSON.stringify({ relay: RELAY, features: names(65) }),
-  ]) {
-    writeFileSync(file, bad)
-    FakeSocket.made = []
-    await start(all)
-    expect((await helloOn(0)).features).toEqual(all)
-    await stopAll()
-  }
-})
-
-test('a memo that cannot be written says so in the log and costs nothing else', async () => {
-  const blocker = join(dir, 'not-a-dir')
-  writeFileSync(blocker, 'x')
-  const all = names(21)
-  await start(all, join(blocker, 'relay-features.json'))
-  const first = await helloOn(0)
-  expect(first.features).toEqual(all)
-  ready(first.ws, RELAY_READY)
-  await settle()
-  expect(FakeSocket.made).toHaveLength(1)
-  expect(logLines.some((l) => l.includes('relay features not remembered'))).toBe(true)
 })

@@ -76,6 +76,19 @@ public struct SdkMainStop: Equatable, Sendable {
   /// stuck is the app's own supervisor's, already in `own`).
   public static func menuNeedsYou(own: Bool, onSdk: Bool, helperStuck: Bool) -> Bool { own || (onSdk && helperStuck) }
 
+  /// After a sign-in made on this Mac: whether the helper is asked to start Main. Only a Main that stopped at the login question, and never
+  /// over the owner's own Stop (`stopMarker`: the helper's `supervisor-stopped`).
+  public static func startsAfterSignIn(status: Data?, stopMarker: Data?) -> Bool {
+    loginPending(status) && !ownerStopMarker(stopMarker)
+  }
+
+  /// The helper's status says the agent's Claude sign-in has to be made again (`claudeSignInNeeded`), which `claude auth status` cannot
+  /// say: it answers "signed in" for an expired or revoked token. Absent, torn or unknown shapes are false.
+  public static func signInNeeded(_ data: Data?) -> Bool {
+    guard let data, let o = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return false }
+    return o["claudeSignInNeeded"] as? Bool == true
+  }
+
   /// The helper's status says Claude is signed out (`needsYou`: a login dialog, what the bridge's `signin` flag is made from). The setup then
   /// leads to its own sign-in step; the helper's sentence names a Terminal command, which the app does not show for this.
   /// It counts for THIS start only when a launch after the start began wrote it (#1432 R1-1): every launch clears `needsYou` and mints a new

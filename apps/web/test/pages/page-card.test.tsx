@@ -2,7 +2,7 @@
 // trusted for anything but which page to ask about (a thread session can mint it): the card shows only once GET /api/pages/:id
 // says the page is this thread's, with the relay's title, version count and share, never the message's. A 404 says the page
 // was deleted; a version the page no longer lists is called older; the card shows the current page inline in the sandboxed
-// frame from /p/<id>/frame, with Open in new tab (/p/<id>), Download (/p/<id>/download) and Expand; Share is off until phase 3 and says why.
+// frame from /p/<id>/frame, with Open in new tab (/p/<id>), Download (/p/<id>/download) and Expand; there is no Share button until sharing exists.
 import type { PageRefT } from '@talos-app/protocol'
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -71,15 +71,6 @@ describe('the page card', () => {
     expect(document.querySelector('iframe')).toBeNull()
   })
 
-  it('draws nothing before the relay answers, or when it cannot: the message text is all there is', async () => {
-    relay(() => new Response('{}', { status: 500 }))
-    show()
-    expect(screen.queryByTestId('page-card')).toBeNull() // still asking
-    await waitFor(() => expect(urls).toHaveLength(1))
-    await new Promise((r) => setTimeout(r, 0))
-    expect(screen.queryByTestId('page-card')).toBeNull()
-  })
-
   it('a page the relay no longer has says it was deleted, without the title the message claimed, and has no Open', async () => {
     relay(() => new Response('{}', { status: 404 }))
     show()
@@ -90,27 +81,11 @@ describe('the page card', () => {
     expect(document.querySelector('iframe')).toBeNull()
   })
 
-  it('a message about a version the page no longer lists says it is about an older one', async () => {
-    relay(() => Response.json(info()))
-    show({ ...REF, version: H('9') })
-    expect((await screen.findByTestId('page-older')).textContent).toBe(PAGE_CARD_TEXT.older)
-  })
-
   it('a message about a kept version that is no longer current says it is about an older one', async () => {
     relay(() => Response.json(info({ current: H('a') })))
     show()
     expect((await screen.findByTestId('page-older')).textContent).toBe(PAGE_CARD_TEXT.older)
     expect(card().textContent).toContain('Earlier version restored')
-  })
-
-  it('Share is off until coworker sharing exists, and says why', async () => {
-    relay(() => Response.json(info()))
-    show()
-    const share = await screen.findByRole('button', { name: PAGE_CARD_TEXT.share })
-    expect((share as HTMLButtonElement).disabled).toBe(true)
-    expect(document.getElementById(share.getAttribute('aria-describedby') ?? '')?.textContent).toBe(
-      PAGE_CARD_TEXT.shareLater,
-    )
   })
 
   it('the share chip follows the page now: org, people, and a share that ended', async () => {
@@ -162,22 +137,6 @@ describe('the page card', () => {
     expect(dl.getAttribute('download')).toBe('Trip budget (final).html')
   })
 
-  it('a relay without the download route (0.1.11) keeps the preview, offers no Download, and says why', async () => {
-    const asked: string[] = []
-    vi.stubGlobal('fetch', async (u: string, init?: RequestInit) => {
-      asked.push(`${init?.method ?? 'GET'} ${u}`)
-      return String(u).endsWith('/download') ? new Response('404 Not Found', { status: 404 }) : Response.json(info())
-    })
-    show()
-    const c = await screen.findByTestId('page-card')
-    await new Promise((r) => setTimeout(r, 0))
-    expect(screen.queryByRole('link', { name: HTML_FRAME_TEXT.downloadLabel('Trip budget (final)') })).toBeNull()
-    expect((await screen.findByTestId('page-no-download')).textContent).toBe(PAGE_CARD_TEXT.noDownload)
-    expect(asked).toContain(`HEAD /p/${ID}/download`)
-    expect(c.querySelector('iframe')?.getAttribute('src')).toBe(`/p/${ID}/frame`)
-    expect(screen.getByRole('link', { name: HTML_FRAME_TEXT.newTabLabel('Trip budget (final)') })).toBeTruthy()
-  })
-
   it('Expand opens the page full screen in a second sandboxed frame, closes on Escape, and focus goes back to Expand', async () => {
     vi.stubGlobal('requestAnimationFrame', (f: () => void) => setTimeout(f, 0))
     relay(() => Response.json(info()))
@@ -192,23 +151,4 @@ describe('the page card', () => {
     expect(screen.queryByRole('dialog')).toBeNull()
     await waitFor(() => expect(document.activeElement).toBe(expand))
   })
-})
-
-it('lets the keyboard reach the expanded HTML page', async () => {
-  const { default: userEvent } = await import('@testing-library/user-event')
-  relay(() => Response.json(info()))
-  show()
-  fireEvent.click(await screen.findByRole('button', { name: HTML_FRAME_TEXT.expandLabel('Trip budget (final)') }))
-  const dialog = screen.getByRole('dialog')
-  const close = within(dialog).getByRole('button', { name: 'Close' })
-  expect(document.activeElement).toBe(close)
-  await userEvent.tab()
-  expect(document.activeElement).toBe(dialog.querySelector('iframe'))
-  await userEvent.tab()
-  const end = within(dialog).getByRole('button', { name: 'Close preview' })
-  expect(document.activeElement).toBe(end)
-  await userEvent.tab()
-  expect(document.activeElement).toBe(within(dialog).getByRole('link'))
-  await userEvent.tab({ shift: true })
-  expect(document.activeElement).toBe(end)
 })

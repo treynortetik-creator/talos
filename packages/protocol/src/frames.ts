@@ -4,7 +4,7 @@ import { APP_MESSAGE_TEXT_MAX, APP_TOOL_INPUT_MAX, APP_TOOL_RESULT_MAX, jcsAtMos
 import { BUG_REPORT_LIMITS } from './bug-report.ts'
 import { AgentConfig } from './config.ts'
 import { MAX_FRAME_BYTES, MAX_FRAME_BYTES_UNAUTH, WireErrorCode } from './errors.ts'
-import { FILES_KINDS, FILES_LIST_MAX, FilesEntry, FilesPath } from './files.ts'
+import { FILES_KINDS, FILES_LIST_MAX, FILES_ZIP_ENTRIES_MAX, FilesEntry, FilesPath, FilesZipEntry } from './files.ts'
 import { FOLDER_LIST_MAX, FOLDER_PATH_MAX, FsEntry, FsListPath } from './folders.ts'
 import { frame, Osig, ownerFrame } from './frame-base.ts'
 import {
@@ -47,6 +47,7 @@ import {
 import { ThreadDoneFrame } from './frames-thread-done.ts'
 import { ThreadTraceRequestFrame, ThreadTraceResponseFrame } from './frames-thread-trace.ts'
 import { VoiceLocalFrame, VoiceLocalResultFrame } from './frames-voice-local.ts'
+import { WaitingRequestFrame, WaitingResultFrame } from './frames-waiting.ts'
 import { MAX_QUERY_CHARS, MAX_QUERY_TERMS } from './fts-query.ts'
 import { HealthBeat } from './health.ts'
 import {
@@ -78,6 +79,7 @@ import { MemoryEntry, MemoryHit, MemoryLink, MemoryRootInfo, MemoryTreePath, Mes
 import {
   AttachmentRef,
   Card,
+  DeviceProof,
   FeatureList,
   InboxItem,
   JwkP256,
@@ -95,6 +97,7 @@ import { Problem } from './problems.ts'
 import { NativeActWire } from './push-rich.ts'
 import { QuietLinesFrame } from './quiet-lines.ts'
 import { ReadinessRequestFrame, ReadinessResponseFrame } from './readiness.ts'
+import { ReplyPartialFrame } from './reply-partial.ts'
 import { RunBlockRef } from './run.ts'
 import {
   RunId,
@@ -109,6 +112,7 @@ import {
   ScheduleStatusChange,
 } from './schedules.ts'
 import { SearchFilters, SearchHit, SearchIndexState, SearchSort } from './search.ts'
+import { SecretGiveFrame, SecretKeysFrame, SecretKeysResultFrame, SecretResultFrame } from './secret-card.ts'
 import {
   CommandName,
   CommandSource,
@@ -160,6 +164,19 @@ export const ChallengeFrame = frame('challenge', {
 /** `ready.features`: this relay understands a `standby` hello and refuses it while another bridge is connected. */
 export const BRIDGE_STANDBY_FEATURE = 'bridge-standby/1'
 
+/** Far above any real event number, and low enough that the relay can go on counting from it. */
+export const SEEN_SEQ_MAX = 2 ** 50
+
+/**
+ * The relay's database went back in time: it had handed out numbers up to `from_seq` only, though the Mac had seen a higher
+ * one. What happened between them is lost to the relay; every new event is numbered above `to_seq`.
+ */
+export const WentBack = z.object({
+  from_seq: z.number().int().nonnegative(),
+  to_seq: z.number().int().nonnegative(),
+})
+export type WentBackT = z.output<typeof WentBack>
+
 export const HelloBridgeFrame = frame('hello', {
   role: z.literal('bridge'),
   key_id: z.string().regex(/^[0-9a-f]{16}$/),
@@ -177,6 +194,12 @@ export const HelloBridgeFrame = frame('hello', {
    * a relay that listed `BRIDGE_STANDBY_FEATURE`; an older relay would ignore it and replace the live bridge.
    */
   standby: z.boolean().optional(),
+  /**
+   * The highest event number (`relay.seq`, `ready.server_seq`) this Mac has seen from this relay. Above what the relay's
+   * database held, it says that database went back in time (a backup was put back). An older relay ignores it. A value that
+   * cannot be one is dropped: it is never the reason a hello is refused.
+   */
+  seen_seq: z.number().int().nonnegative().max(SEEN_SEQ_MAX).optional().catch(undefined),
 })
 
 export const HelloAppFrame = frame('hello', {
@@ -211,6 +234,11 @@ export const ReadyFrame = frame('ready', {
   policy: z.object({ max_frame_bytes: z.number().int(), ping_ms: z.number().int() }),
   server_seq: z.number().int().nonnegative(),
   presence: Presence,
+  /**
+   * bridge only: the last time the relay's database went back in time, in every `ready` since. It is news to a Mac whose
+   * highest seen number, before this `ready`, is below `to_seq`.
+   */
+  went_back: WentBack.optional().catch(undefined),
   // app only
   agent_config: AgentConfig.optional(),
   // Audit O2: an element this build cannot read (a newer thread kind or notify mode, a newer status state, a key a newer
@@ -230,6 +258,8 @@ export const ReadyFrame = frame('ready', {
    * newest first, for 7 days after. A device that was away when the live receipt went out learns here.
    */
   not_delivered: z.array(MsgId).max(200).optional().catch(undefined),
+  /** Messages still on the relay until their device is paired with the Mac (receipt `waiting`), newest first. Absent: none. */
+  waiting: z.array(MsgId).max(200).optional().catch(undefined),
   statuses: tolerantArray(ThreadStatus).optional(),
   /** What the RELAY supports (e.g. 'schedules/1'). The bridge mints no schedule card until this lists it (S1.5). */
   features: FeatureList.optional(),
@@ -246,7 +276,11 @@ export const ReadyFrame = frame('ready', {
 })
 
 export const PingFrame = frame('ping', { nonce: z.string().max(64) })
-export const PongFrame = frame('pong', { nonce: z.string().max(64) })
+export const PongFrame = frame('pong', {
+  nonce: z.string().max(64),
+  /** relay -> bridge: the relay's highest event number now, so the Mac also counts rows that are never sent to it. */
+  server_seq: z.number().int().nonnegative().optional().catch(undefined),
+})
 
 /**
  * Two-stage acknowledgement (bridge hop, relay->bridge frames that become channel notifications):
@@ -284,6 +318,8 @@ export const ErrorFrame = frame('error', {
     .array(z.strictObject({ path: z.string().max(80), message: z.string().max(200) }))
     .max(20)
     .optional(),
+  /** With `device_not_pinned` for an owner message: nothing was refused, it waits on the relay until its device is paired. */
+  waiting: z.literal(true).optional().catch(undefined),
 })
 
 // ---- messaging --------------------------------------------------------------------------------------------------
@@ -359,11 +395,12 @@ export const ReplyFrame = frame('reply', {
 
 /**
  * `not_delivered` (D38): the relay dropped the message at the end of its buffer window and the Mac never took it, or the
- * Mac refused it. It is relay-sent only; the bridge reports `delivered` and `seen`.
+ * Mac refused it. It is relay-sent only; the bridge reports `delivered` and `seen`, and `waiting` to a relay that lists
+ * WAITING_FEATURE: the message came from a device this Mac has not paired, and stays on the relay until it is.
  */
 export const ReceiptFrame = frame('receipt', {
   message_id: MsgId,
-  state: z.enum(['delivered', 'seen', 'not_delivered']),
+  state: z.enum(['waiting', 'delivered', 'seen', 'not_delivered']),
   /** The message's undo point, on a `delivered` from a bridge that can undo, to a relay with undo/1 (undo.ts). */
   undo: UndoMark,
 })
@@ -375,8 +412,19 @@ export const ReceiptFrame = frame('receipt', {
 export function refusedMessageNote(code: string, message: string): string {
   return `Your Mac did not take a message (${code}): ${message}`
 }
-/** That line's row id, made from the id of the Mac's `error` frame, so the relay's row and the app's own are one row. */
-export const refusedMessageNoteId = (errorFrameId: string): string => `m_${errorFrameId}`
+/**
+ * That line's row id, made from the id of the Mac's `error` frame, so the relay's row and the app's own are one row. `part`: a
+ * further row of the same note (gone-thread-note.ts). It changes the first random character of the ULID, not the last: ids
+ * made in the same millisecond count up from the end.
+ */
+export function refusedMessageNoteId(errorFrameId: string, part = 0): string {
+  if (part === 0) return `m_${errorFrameId}`
+  const digits = '0123456789ABCDEFGHJKMNPQRSTVWXYZ'
+  const moved = digits[(digits.indexOf(errorFrameId[10] ?? '0') + part) % digits.length]
+  return `m_${errorFrameId.slice(0, 10)}${moved}${errorFrameId.slice(11)}`
+}
+/** In `ready.features`: this relay keeps the receipt `waiting`, and reads `error.waiting` as a note and not as a refusal. */
+export const WAITING_FEATURE = 'message-waiting/1'
 
 /** `ThreadStatus` fields sit directly on the frame. */
 export const StatusFrame = frame('status', ThreadStatus.shape)
@@ -413,7 +461,16 @@ export const InboxUpdateFrame = frame('inbox.update', {
 
 export const ThreadUpsertFrame = frame('thread.upsert', { thread: Thread })
 export const ThreadArchiveFrame = frame('thread.archive', { thread_id: ThreadId })
-export const ThreadReadFrame = frame('thread.read', { thread_id: ThreadId, up_to_seq: z.number().int() })
+/**
+ * The app sends `thread_id` and `up_to_seq`; the relay raises its read mark and tells the owner's OTHER devices, adding
+ * `count`: the unread count it still holds for the thread. An app never sets `count` (the relay overwrites it), and a relay
+ * from before this field omits it.
+ */
+export const ThreadReadFrame = frame('thread.read', {
+  thread_id: ThreadId,
+  up_to_seq: z.number().int(),
+  count: z.number().int().nonnegative().optional().catch(undefined),
+})
 /**
  * Mark unread (D36). The app sends only `thread_id`; the relay lowers its read mark (it never lowered before: `thread.read`
  * is a max) and answers EVERY device, the sender included, with the same frame carrying the truth. `up_to_seq` is the new
@@ -462,6 +519,37 @@ export const CatchupSummaryFrame = frame('catchup.summary', {
   ),
   open_cards: z.number().int(),
   overnight: z.object({ counts: z.record(z.string(), z.number().int()) }).optional(),
+})
+
+/** In an app's `hello.client.features`: this app takes `catchup.snapshot`. The relay never sends it to one that did not say so. */
+export const CATCHUP_SNAPSHOT_FEATURE = 'catchup-snapshot/1'
+
+/**
+ * Where things stand now, sent once instead of every missed frame when a device was away too long (relay catchup-snapshot.ts).
+ * `threads` are the threads that got a row the device missed: it drops the rows it holds of those, shows `messages` (the newest
+ * rows of each, as a history page has them) and scrolls back for the rest. Every other thread is still complete. Pending cards, threads, settings and
+ * unread counts are in `ready`; the inbox is asked for over HTTP.
+ */
+export const CatchupSnapshotFrame = frame('catchup.snapshot', {
+  to_seq: z.number().int().nonnegative(),
+  threads: z.array(ThreadId),
+  messages: tolerantArray(Message),
+  /** Cards that were made or changed meanwhile and no longer wait for an answer, as they are now. */
+  cards: tolerantArray(Card),
+  /** Every card that still waits. One the device holds as waiting that is in neither list has ended. */
+  pending: z.array(CardId),
+  /** Delivery marks that moved meanwhile, for the rows the device keeps. */
+  receipts: z.array(
+    z.object({ message_id: MsgId, state: z.enum(['delivered', 'seen', 'not_delivered']), undo: UndoMark }),
+  ),
+  /** App views that ended meanwhile (the last `app.update` of each). */
+  app_states: z.array(
+    z.object({
+      view_id: ViewId,
+      state: z.enum(['superseded', 'closed', 'revoked']),
+      reason: z.string().max(200).optional(),
+    }),
+  ),
 })
 
 export const HistoryRequestFrame = frame('history.request', {
@@ -529,6 +617,11 @@ export const DeviceEnrolledFrame = frame('device.enrolled', {
     .string()
     .regex(/^[A-Za-z0-9_-]{16,2048}$/)
     .optional(),
+  /**
+   * The device key's own signature over this enrollment (device-proof.ts), there when the relay already knew the device and
+   * asked for it. The Mac checks it itself against the key it pinned; without it, a pinned device is asked about like a new one.
+   */
+  proof: DeviceProof.optional(),
 })
 export const DevicePinnedFrame = frame('device.pinned', {
   device_id: DeviceId,
@@ -539,6 +632,8 @@ export const DevicePinnedFrame = frame('device.pinned', {
    * offers the setup interview by itself. Absent from an older bridge; an older app ignores it.
    */
   first: z.literal(true).optional(),
+  /** With `ok`: the Mac had pinned this device before and it proved its key, so it signed in again and nobody was asked. */
+  again: z.literal(true).optional(),
 })
 export const DeviceRevokedFrame = frame('device.revoked', { device_id: DeviceId })
 
@@ -718,7 +813,10 @@ export const SessionSpawnFrame = ownerFrame('session.spawn', {
 // `session.control.result` under the same `control_id`. The relay only passes it through. `workers.status` follows
 // `session.state`: not durable, the relay keeps the last one for `ready`.
 
-/** `cancel_wake` removes one pending `wake_me` timer (`wake_id`) of that thread's session, or of main when `thread_id` is main's. */
+/**
+ * In `ready.features`: this relay passes the `rewind` action. Whether the connected bridge runs it is `WorkersStatus.rewind`: an older one of
+ * either refuses the whole frame, so an app offers it only with both.
+ */
 export const REWIND_FEATURE = 'chat-rewind/1'
 /**
  * `main_take` is the owner's tap on a thread's "N messages waiting · Have Main take it" line: it hands the messages parked for that thread to
@@ -726,6 +824,7 @@ export const REWIND_FEATURE = 'chat-rewind/1'
  * enum does not know it and refuses the whole frame, so an app sends it only to a relay that lists MAIN_TAKE_FEATURE.
  */
 export const MAIN_TAKE_FEATURE = 'main-take/1'
+/** `cancel_wake` removes one pending `wake_me` timer (`wake_id`) of that thread's session, or of main when `thread_id` is main's. */
 export const ThreadSessionAction = z.enum(['park', 'resume', 'restart', 'fresh', 'cancel_wake', 'rewind', 'main_take'])
 export type ThreadSessionActionT = z.infer<typeof ThreadSessionAction>
 export const ThreadSessionControlFrame = ownerFrame('thread.session.control', {
@@ -983,7 +1082,8 @@ export const FilesReadFrame = ownerFrame('files.read', {
 })
 /**
  * `kind` text: `text` from `offset`, cut on a code-point boundary, `next_offset` null at the end (or at FILES_TEXT_MAX, with
- * `truncated`). image or pdf: `media`, the file uploaded as an attachment. binary: neither (`message` says why). `kind` is an open
+ * `truncated`). image, pdf or office: `media`, the file uploaded as an attachment. zip: `entries`, what is inside it (names only), `more` counts
+ * those not listed. binary: neither (`message` says why). `kind` is an open
  * string: a kind the app does not know shows as binary.
  */
 export const FilesFileFrame = frame('files.file', {
@@ -998,6 +1098,8 @@ export const FilesFileFrame = frame('files.file', {
   next_offset: z.number().int().min(0).nullable().optional(),
   truncated: z.boolean(),
   media: AttachmentRef.optional(),
+  entries: z.array(FilesZipEntry).max(FILES_ZIP_ENTRIES_MAX).optional(),
+  more: z.number().int().min(0).optional(),
   message: z.string().max(300).optional(),
 })
 
@@ -1143,6 +1245,9 @@ export const V2_READ_RESPONSE_FOR = {
   'memory.roots_set': 'memory.folders_result',
   'nyx.read': 'nyx.read_result',
   'mcp_added.request': 'mcp_added.result',
+  'waiting.request': 'waiting.result',
+  'secret.give': 'secret.result',
+  'secret.keys': 'secret.keys_result',
 } as const satisfies Record<(typeof V2_READ_OWNER_FRAME_TYPES)[number], (typeof V2_READ_RESPONSE_FRAME_TYPES)[number]>
 
 // ---- registry ---------------------------------------------------------------------------------------------------
@@ -1183,6 +1288,7 @@ export const frameSchemas = {
   'catchup.reset': CatchupResetFrame,
   'catchup.request': CatchupRequestFrame,
   'catchup.summary': CatchupSummaryFrame,
+  'catchup.snapshot': CatchupSnapshotFrame,
   'history.request': HistoryRequestFrame,
   'history.page': HistoryPageFrame,
   'media.fetch': MediaFetchFrame,
@@ -1218,6 +1324,11 @@ export const frameSchemas = {
   'plugin.add.request': PluginAddRequestFrame,
   'plugin.add.result': PluginAddResultFrame,
   'quiet.lines': QuietLinesFrame,
+  'reply.partial': ReplyPartialFrame,
+  'secret.give': SecretGiveFrame,
+  'secret.result': SecretResultFrame,
+  'secret.keys': SecretKeysFrame,
+  'secret.keys_result': SecretKeysResultFrame,
   'turn.push': TurnPushFrame,
   'workers.status': WorkersStatusFrame,
   'session.agents': SessionAgentsFrame,
@@ -1264,6 +1375,8 @@ export const frameSchemas = {
   'memory.folders': MemoryFoldersFrame,
   'memory.roots_set': MemoryRootsSetFrame,
   'memory.folders_result': MemoryFoldersResultFrame,
+  'waiting.request': WaitingRequestFrame,
+  'waiting.result': WaitingResultFrame,
   'mcp_added.request': McpAddedRequestFrame,
   'mcp_added.result': McpAddedResultFrame,
   'files.sent_list': FilesSentListFrame,
@@ -1301,6 +1414,12 @@ export type FrameType = keyof typeof frameSchemas
 export const FRAME_TYPES = Object.keys(frameSchemas) as FrameType[]
 export type FrameOf<T extends FrameType> = z.infer<(typeof frameSchemas)[T]>
 export type Frame = { [K in FrameType]: FrameOf<K> }[FrameType]
+
+/** The highest event number a frame from the relay tells a Mac about, or 0: what `hello.seen_seq` is counted from. */
+export function seqSeenIn(frame: Frame): number {
+  const own = frame.type === 'ready' || frame.type === 'pong' ? frame.server_seq : frame.type === 'ack' ? frame.seq : 0
+  return Math.max(0, frame.relay?.seq ?? 0, own ?? 0)
+}
 
 export function isFrameFor(direction: Direction, frame: { type: string }): boolean {
   return (DIRECTION_TYPES[direction] as readonly string[]).includes(frame.type)

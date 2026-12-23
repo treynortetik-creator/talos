@@ -255,3 +255,111 @@ describe('a sign-in under way while the passkey or the device changes', () => {
     },
   )
 })
+
+describe('a device revoked while it pairs again (#2213)', () => {
+  type Ctx = Awaited<ReturnType<typeof shared>>
+  const enrolled = (h: Harness, d: Dev) =>
+    h.fake.bus.toBridgeLog.filter(
+      (s) => s.frame.type === 'device.enrolled' && (s.frame as { device?: { id: string } }).device?.id === d.id,
+    ).length
+
+  /** Pairs `d` again on `cookie`; the owner revokes it while the relay is checking the signature of its proof. */
+  async function revokedWhilePairing(h: Harness, d: Dev, cookie: string, c: Awaited<ReturnType<typeof newCode>>) {
+    const send = async (dev: Dev) => {
+      const body = {
+        device: { id: dev.id, name: 'Device', pubkey_jwk: dev.jwk },
+        binding: bindingMac(deriveEnrollBind(c.code), dev.id, dev.jwk),
+        code_auth: c.codeAuth,
+      }
+      return { body, res: await h.post('/api/auth/device/verify', body, cookie, xff()) }
+    }
+    const ask = await send(d)
+    expect(ask.res.status).toBe(409)
+    const { challenge: nonce } = (await ask.res.json()) as { challenge: string }
+    const sig = await signDeviceProof(d.key.privateKey, { nonce, codeId: c.codeId, deviceId: d.id })
+    const core = h.state.core
+    const original = core.consumeChallenge.bind(core)
+    let revoked = false
+    core.consumeChallenge = (...args: Parameters<typeof original>) => {
+      const ok = original(...args)
+      if (args[0] === 'device' && ok) revoked = core.revokeDevice(d.id)
+      return ok
+    }
+    const res = await h.post('/api/auth/device/verify', { ...ask.body, proof: { nonce, sig } }, cookie, xff())
+    core.consumeChallenge = original
+    expect(revoked).toBe(true)
+    return { res, retry: async (dev: Dev) => (await send(dev)).res }
+  }
+
+  /** A fresh passkey registered with a new code, as the enroll screen does before it pairs the device. */
+  async function ownPasskey({ h }: Ctx) {
+    const pk = softAuthenticator()
+    const c = await newCode(h)
+    const o = await h.post('/api/auth/enroll/options', { code_auth: c.codeAuth }, undefined, xff())
+    const { challenge } = (await o.json()) as { challenge: string }
+    const reg = await h.post(
+      '/api/auth/enroll/verify',
+      { code_auth: c.codeAuth, response: pk.register(challenge) },
+      undefined,
+      xff(),
+    )
+    expect(reg.status).toBe(200)
+    return { pk, c, cookie: cookieOf(reg) }
+  }
+
+  it('is refused, the Mac is not asked, and the new passkey and its session go', async () => {
+    const s = await shared()
+    const own = await ownPasskey(s)
+    const before = enrolled(s.h, s.laptop)
+    const { res, retry } = await revokedWhilePairing(s.h, s.laptop, own.cookie, own.c)
+    expect(res.status).toBe(409)
+    expect(await res.json()).toEqual({ error: 'device_revoked' })
+    expect(enrolled(s.h, s.laptop)).toBe(before)
+    expect(s.h.state.core.device(s.laptop.id)).toMatchObject({
+      revoked: true,
+      pinned: false,
+      credentialId: s.pk.credId,
+    })
+    expect(s.h.state.core.credential(own.pk.credId)).toBeNull()
+    expect(await me(s.h, own.cookie)).toBeNull()
+    expect((await login(s.h, own.pk)).status).toBe(401)
+    // the app's own retry with a new key gets nothing either: this link is spent
+    expect((await retry(await newDevice())).status).toBe(401)
+  })
+
+  it('closes the live socket of the session that ended', async () => {
+    const s = await shared()
+    const own = await ownPasskey(s)
+    const before = s.h.fake.bus.revalidations
+    await revokedWhilePairing(s.h, s.laptop, own.cookie, own.c)
+    expect(s.h.fake.bus.revalidations).toBeGreaterThan(before)
+  })
+
+  it('keeps a passkey that another paired device uses, with its sessions', async () => {
+    const s = await shared()
+    await pair(s.h, s.phone, s.phoneCookie)
+    await answer(s.h, s.phone, true)
+    // a session of the shared passkey that is not attached to the laptop, so the revoke itself does not end it
+    const cookie = cookieOf(await login(s.h, s.pk))
+    const before = enrolled(s.h, s.laptop)
+    const { res } = await revokedWhilePairing(s.h, s.laptop, cookie, await newCode(s.h))
+    expect(res.status).toBe(409)
+    expect(await res.json()).toEqual({ error: 'device_revoked' })
+    expect(enrolled(s.h, s.laptop)).toBe(before)
+    expect(s.h.state.core.credential(s.pk.credId)).not.toBeNull()
+    expect((await me(s.h, s.phoneCookie))?.device_pinned).toBe(true)
+  })
+
+  it('a setup-code session (no passkey) is refused too', async () => {
+    const s = await shared()
+    const c = await newCode(s.h)
+    const minted = await s.h.post('/api/auth/enroll/session', { code_auth: c.codeAuth }, undefined, xff())
+    expect(minted.status).toBeLessThan(300)
+    const before = enrolled(s.h, s.laptop)
+    const { res } = await revokedWhilePairing(s.h, s.laptop, cookieOf(minted), c)
+    expect(res.status).toBe(409)
+    expect(await res.json()).toEqual({ error: 'device_revoked' })
+    expect(enrolled(s.h, s.laptop)).toBe(before)
+    expect(s.h.state.core.device(s.laptop.id)?.revoked).toBe(true)
+  })
+})

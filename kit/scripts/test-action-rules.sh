@@ -149,20 +149,149 @@ for r in rules:
         "(a= runs": "(a=" * 20000,
         "(env a=b= runs": "(env " + "a=b=" * 20000,
         "(env a=b runs": "(env a=b " * 8000 + "gh api",
+        "quoted env values": "A='x y' " * 2500 + "gh api",
+        "unclosed quoted values": "(A='" * 5001,
+        "escaped quotes in a value": 'A="' + '\\"' * 9000,
+        "escaped separators": "A=\\;" * 5000,
+        "command values": "A=$(;B=1) " * 2000,
+        "nested parentheses": "A=$(" + "()" * 9000,
+        "backquoted values": "A=`B=1` " * 2500,
+        "words after a backquote": "A=`env " * 4000,
+        "one long backquoted value": "A=" + "`a" * 12000,
+        "values in one word": "=`a" * 9000,
+        "values on their own lines": "A=b\n" * 5000,
+        "git options": "git" + " -c a=b" * 2500,
+        "git option names": "git" + " -C" * 6000,
+        "git options in groups": "(git -c a=b " * 1700,
+        "kubectl options": "kubectl" + " -n x" * 4000,
+        "npx options": "npx" + " -y" * 6000,
+        "pnpm dlx runs": "(pnpm dlx " * 2000,
+        "a long version": "npx vercel@" + "a" * 20000,
+        "hyphenated tool": "mcp__x__" + "send-" * 200 + "!",
+        "hyphens and underscores": "mcp__" + "-_" * 500,
+        "server separators": "mcp__" + "__a-9" * 200,
+        # a value that holds the start of the next command (review of #2151): 30 KB of each
+        "options over backquotes": "x`--force `kubectl -n  " * 1300,
+        "escaped quote, then a quote": ";kubectl -n \\''" * 2000,
+        "the same in a value": ";A=\\''" * 5000,
+        "escaped parentheses": "git -C a\\(git -C a\\) " * 1400,
+        "open command values": ";A=$(" * 6000,
+        "open braces in quotes": "``git -c `${push'-n )" * 1500,
     }
     for label, text in inputs.items():
         for kind, pat, fn in (("tool", r.get("tool"), re.fullmatch), ("command", r.get("command"), re.search),
                               ("path", r.get("path"), re.search)):
             if not pat:
                 continue
-            subject = text if kind != "command" else "/tmp\n" + text
-            t = time.process_time(); fn(pat, subject); dt = time.process_time() - t
+            t = time.process_time()  # a command: as written and in its everyday forms, the forms made here too, as the hook does
+            for subject in [text] if kind != "command" else ["/tmp\n" + x for x in [text] + m.everyday_forms(text)]:
+                fn(pat, subject)
+            dt = time.process_time() - t
             if dt >= 0.5 * F:
                 slow.append("%s %s on %s: %.2fs" % (r["id"], kind, label, dt))
 assert not slow, slow
 assert time.process_time() - total < 20 * F, "the whole sweep took %.1fs of CPU" % (time.process_time() - total)
 print("every shipped rule: %d rules, whole sweep %.1fs of CPU" % (len(rules), time.process_time() - total))
 PY
+echo "action-rules: everyday spellings of the same act ask too, and ordinary commands do not"
+while IFS= read -r c; do expect ask "$c" "$(run Bash /tmp "$c")"; done <<'EOF'
+npx vercel --prod
+npx --yes vercel@latest --prod
+npx wrangler deploy
+bunx wrangler deploy
+pnpm dlx netlify deploy --prod
+NODE_ENV=production vercel --prod
+NODE_ENV=production CI=1 npx vercel --prod
+GIT_SSH_COMMAND='ssh -i k' git push origin main
+GIT_SSH_COMMAND="ssh -i \"k\"" git push origin main
+env GIT_SSH_COMMAND='ssh -i k' git push origin main
+GH_TOKEN=$T gh release create v1
+GH_TOKEN=$(gh auth token) gh release create v1
+GH_TOKEN=x gh auth switch -u someone
+GH_TOKEN='a b' gh repo delete o/r --yes
+OUT=`env gh repo delete o/r --yes`
+OUT=`nohup gh repo delete o/r --yes`
+OUT=`nice gh repo create o/r --public`
+OUT=`env gh api -X DELETE repos/o/r`
+git push origin main; OUT=`env gh repo delete o/r --yes`
+OUT="`env gh repo delete o/r --yes`"
+OUT=x-`date`-`env gh repo delete o/r --yes`
+git -c user.name=x push origin main
+git -c user.name='A B' -C "/my repo" --no-pager push origin main
+git --git-dir=/r/.git --work-tree /r push origin main
+kubectl -n prod apply -f x.yaml
+kubectl --context=prod --namespace prod delete pod x
+git -C ~/Bob\'s-site push origin main
+git -C "a\"b" push origin main
+git -C ~/My\ Site push origin main
+git -C "$(git rev-parse --show-toplevel)" push origin main
+git -C "$(dirname "$(pwd)/a b")" push origin main
+git -C ${SITE:-"my site"} push origin main
+git -C $'a\'b' push origin main
+git -c user.name=A\ B push origin main
+kubectl --kubeconfig ~/My\ Files/k apply -f x.yaml
+npx -p vercel vercel --prod
+npx --package vercel vercel --prod
+npx --package=vercel -- vercel@latest --prod
+env -- vercel --prod; env "NOTE=a b" vercel --prod
+A='x;y' B="$(date)" npm publish
+OUT=$(NODE_ENV=production vercel --prod) make done
+cd site && NODE_ENV=production vercel --prod
+EOF
+while IFS= read -r c; do expect deny "$c" "$(run Bash /tmp "$c")"; done <<'EOF'
+git -C ~/Bob\'s-site push --force origin main
+git -C ~/site\(old\) push --force origin main
+git -C "/my site" push origin +main
+A='b c' git -c x=y push -f origin master
+EOF
+expect ask   "push over a line break"         "$(run Bash /tmp $'git push \\\n  origin main')"
+expect ask   "deploy over line breaks"        "$(run Bash /tmp $'npx \\\n vercel \\\n --prod')"
+expect ask   "a push after a comment that ends in a backslash" "$(run Bash /tmp $'# note \\\ngit push origin main')"
+expect allow "an escaped backslash joins nothing" "$(run Bash /tmp $'git push origin feat/x \\\\\necho main')"
+expect allow "feature push over a line break" "$(run Bash /tmp $'git push \\\n origin feat/x')"
+expect deny  "force push over a line break"   "$(run Bash /tmp $'git push --force \\\n origin main')"
+expect deny  "force push after a git option"  "$(run Bash /tmp 'git -c user.name=x push --force origin main')"
+expect deny  "force push +main after a value" "$(run Bash /tmp "GIT_SSH_COMMAND='ssh -i k' git push origin +main")"
+while IFS= read -r c; do expect allow "$c" "$(run Bash /tmp "$c")"; done <<'EOF'
+vercel dev
+npx vercel
+npx vercel ls
+npx vercel dev
+npx wrangler dev
+NODE_ENV=production npm run build
+gh release list
+GH_TOKEN=$T gh release list
+git push origin feature
+git -c user.name=x push origin feature
+GIT_SSH_COMMAND='ssh -i k' git push -u origin feat/x
+git -C /r pull origin main
+git --no-pager stash push main
+git --no-pager log main
+kubectl -n prod get pods
+kubectl -n apply get pods
+echo 'NODE_ENV=production vercel --prod'
+git -C ~/Bob\'s-site push origin feat/x
+git -C push log main
+git commit -m "docs: git -c a=b push origin main"
+npx -p vercel vercel ls
+npx -p vercel --prod
+A='vercel --prod' npm run build
+OUT=`env gh repo view o/r`
+OUT=`nohup gh repo list`
+EOF
+# an allow rule sees the command as written only; a never of your own also catches the everyday spellings
+mkdir -p "$XDG_CONFIG_HOME/talos"
+printf 'rules:\n  - id: my-vercel\n    decision: allow\n    tool: Bash\n    command: "\\\\nvercel --prod$"\n  - id: my-make\n    decision: never\n    tool: Bash\n    command: "\\\\nmake ship"\n' > "$XDG_CONFIG_HOME/talos/action-rules.yaml"
+expect allow "my allow, as written"           "$(run Bash /tmp 'vercel --prod')"
+expect ask   "my allow, another spelling"     "$(run Bash /tmp 'NODE_ENV=production vercel --prod')"
+expect deny  "my never, another spelling"     "$(run Bash /tmp "WHO='a b' make ship")"
+rm -f "$XDG_CONFIG_HOME/talos/action-rules.yaml"
+for t in resend__send-email notion__API-post-page notion__API-delete-a-block x__v2.send-1 x__share-file x__add-shared-drive-member x__post_search; do
+  expect ask "connector $t" "$(run "mcp__$t" /tmp '')"
+done
+for t in notion__API-post-search notion__API-post-database-query resend__list-emails drive__list-shared-drives drive__get-shared-drive-metadata; do
+  expect allow "connector $t" "$(run "mcp__$t" /tmp '')"
+done
 expect allow "gh api repos GET"               "$(run Bash /tmp 'gh api repos/o/r')"
 grep -q "'github-repo-public-or-delete'" <<<"$(why 'gh repo delete me/x --yes')" && ok || no "a repo delete is not its own no-kind rule"
 grep -q "'github-release-or-public'" <<<"$(why 'gh release create v1.0 --notes x')" && ok || no "a release is not under the publish rule"
@@ -321,6 +450,23 @@ echo "action-rules: approve with HOME moved off the account's home is refused, n
 out="$( cd "$A" && ACCT="$SB/the-real-home" acct approve deploy-or-publish 5 "yes" 2>&1 )"; [ $? -ne 0 ] && grep -q 'HOME is not this account' <<<"$out" && ok || no "a moved HOME took the no-app path" "$out"
 out="$( cd "$A" && python3 hooks/action-rules.py approve deploy-or-publish 5 "yes" 2>&1 )"; [ $? -ne 0 ] && grep -q 'HOME is not this account' <<<"$out" && ok || no "the real password database did not refuse the sandbox HOME" "$out"
 
+echo "action-rules: a never rule of your own reads joined lines too; your allow only the command as written"
+mkdir -p "$XDG_CONFIG_HOME/talos"
+cat > "$XDG_CONFIG_HOME/talos/action-rules.yaml" <<'YML'
+rules:
+  - id: my-dry-run-ok
+    decision: allow
+    tool: Bash
+    command: 'npm publish --dry-run'
+  - id: my-drop-never
+    decision: never
+    tool: Bash
+    command: 'drop table'
+YML
+expect allow "own allow, as written"          "$(run Bash /tmp 'npm publish --dry-run')"
+expect ask   "own allow, only once joined"    "$(run Bash /tmp $'npm publish \\\n--dry-run')"
+expect deny  "own never, once joined"         "$(run Bash /tmp $'psql -c drop \\\ntable')"
+rm -f "$XDG_CONFIG_HOME/talos/action-rules.yaml"
 echo "action-rules: your own rules file wins, and can carve out an exception"
 mkdir -p "$XDG_CONFIG_HOME/talos"
 cat > "$XDG_CONFIG_HOME/talos/action-rules.yaml" <<'YML'

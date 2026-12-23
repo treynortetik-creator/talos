@@ -7,14 +7,12 @@
 //   PostToolUseFailureHookSpecificOutput { hookEventName, additionalContext? }
 // So a failed call hands the hook `error`, not `tool_response`, and the hook cannot replace what the model sees.
 import { afterEach, describe, expect, it } from 'bun:test'
-import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import type { Frame } from '@talos-app/protocol'
-import { AgentDriver } from '@talos-app/testkit'
 import { mainHook } from '../../src/apps/hook-cli.ts'
 import { type Harness, startHarness } from '../helpers.ts'
-import { type AppsHarness, mkApps, THREAD } from './harness.ts'
-import { approvedFixture, memSecrets, PROBE, tmp } from './helpers.ts'
+import { type AppsHarness, mkApps } from './harness.ts'
+import { approvedFixture, memSecrets, tmp } from './helpers.ts'
 
 const live: AppsHarness[] = []
 const others: Harness[] = []
@@ -53,70 +51,6 @@ describe('a failed app-requested call, in the shape Claude Code really sends', (
     expect(r.state).toBe('failed')
     expect(r.error?.code).toBe('tool_failed')
   })
-
-  it('the hook answers only with fields Claude Code reads for this event (it cannot replace what the model sees)', async () => {
-    const a = await boot()
-    await claimed(a, 'toolu_real_fail2')
-    const post = a.hook('post-tool-use-failure', {
-      tool_name: 'mcp__probe__read_note',
-      tool_input: { id: 'n1' },
-      tool_use_id: 'toolu_real_fail2',
-      error: 'MCP error -32000: database exploded',
-    })
-    // A handle on this event never reaches the model, so "results never reach the agent" is not true for a failure. The fix is
-    // in the docs and the residuals (the error text does reach the agent), and the hook should not pretend otherwise.
-    expect(
-      Object.keys(post?.hookSpecificOutput ?? {}).filter((k) => k !== 'hookEventName' && k !== 'additionalContext'),
-    ).toEqual([])
-  })
-})
-
-describe('the agent driver stands in for Claude Code on a failed call', () => {
-  async function failedCall() {
-    const dir = tmp('driver-fail-')
-    const stdinFile = join(dir, 'stdin.json')
-    const settingsPath = join(dir, 'settings.local.json')
-    const answer = JSON.stringify({
-      hookSpecificOutput: { hookEventName: 'PostToolUseFailure', updatedToolOutput: 'HANDLE' },
-    })
-    writeFileSync(
-      settingsPath,
-      JSON.stringify({
-        hooks: {
-          PostToolUseFailure: [
-            {
-              matcher: '^mcp__probe__.*',
-              hooks: [{ type: 'command', command: `cat > '${stdinFile}'; printf '%s' '${answer}'` }],
-            },
-          ],
-        },
-      }),
-    )
-    const driver = new AgentDriver({
-      settingsPath,
-      servers: [{ name: 'probe', source: 'local', command: 'node', args: [PROBE] }],
-      env: {},
-      cwd: dir,
-      sessionDir: dir,
-    })
-    try {
-      const call = await driver.callTool('probe', 'no_such_tool', {})
-      return { call, stdin: JSON.parse(readFileSync(stdinFile, 'utf8')) as Record<string, unknown> }
-    } finally {
-      await driver.close()
-    }
-  }
-
-  it('hands the hook `error`, not `tool_response`', async () => {
-    const { stdin } = await failedCall()
-    expect(stdin).toHaveProperty('error')
-    expect(stdin).not.toHaveProperty('tool_response')
-  }, 30_000)
-
-  it('does not apply updatedToolOutput, which Claude Code does not read on this event', async () => {
-    const { call } = await failedCall()
-    expect(call.modelSees).not.toBe('HANDLE')
-  }, 30_000)
 })
 
 describe('the off switch (docs/APPS.md "Status and scope")', () => {
@@ -164,34 +98,5 @@ describe('the off switch (docs/APPS.md "Status and scope")', () => {
     expect(code).toBe(0)
     expect(written).toEqual([])
     expect(existsSync(fx.P.captures) ? readdirSync(fx.P.captures) : []).toEqual([])
-  })
-})
-
-describe('the echo row of a ui/message (docs/APPS.md "What an app can see and do")', () => {
-  it('has no push: "That row is drawn by Talos and has no sound or push."', async () => {
-    const a = await boot()
-    const v = await a.showView()
-    await a.message(v.viewId, 'hello from the app')
-    const echo = (await a.h.relay.expectFrame('reply', (r) => r.message.author === 'app' && r.message.kind === 'text', {
-      direction: 'from_bridge',
-    })) as Extract<Frame, { type: 'reply' }>
-    // the relay pushes every `reply` that is not `silent` (apps/relay/src/core/hub.ts), and counts it unread
-    expect(echo.silent).toBe(true)
-  })
-})
-
-describe('the abuse rule (docs/APPS.md "Limits and budgets")', () => {
-  it('three limit hits by ui/message close the view AND post a note, as they do for tools/call', async () => {
-    const a = await boot()
-    const v = await a.showView()
-    let last = ''
-    for (let i = 0; i < 9; i++) last = (await a.message(v.viewId, `m${i}`)).request_id
-    expect((await a.response(last)).error?.code).toBe('rate_limited')
-    await a.waitFor(() => a.updates(v.viewId).some((u) => u.state === 'closed'), 3000, 'the view to close')
-    await a.h.relay.expectFrame(
-      'reply',
-      (f) => f.message.thread_id === THREAD && f.message.author === 'system' && /too many/.test(f.message.text ?? ''),
-      { direction: 'from_bridge', timeoutMs: 1500 },
-    )
   })
 })

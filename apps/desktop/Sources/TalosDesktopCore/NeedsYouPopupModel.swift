@@ -218,8 +218,8 @@ public struct NeedsYouPopupContent: Equatable, Sendable {
       title = "Allow this tool request?"
       sentence = "\(name)'s session asks to use the tool shown. Allow once lets it run this one time. Standing permissions are only given at the Mac."
     case .agentQuestion:
-      title = "A question from \(Self.cut60(name))'s session"
-      sentence = "\(name)'s session is asking you to choose. Your answer goes straight into the session."
+      title = "A question from \(Self.cut60(name))"
+      sentence = "\(name) is asking you to choose. Your answer goes straight to your agent."
     case .usageLimit:
       title = "\(Self.cut60(name))'s session hit its usage limit"
       sentence = d.options.contains(UsageLimitScreen.switchLabel)

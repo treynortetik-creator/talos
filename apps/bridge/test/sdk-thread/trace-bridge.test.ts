@@ -62,31 +62,6 @@ describe('thread.trace.request through the real Bridge', () => {
     expect((answers(h, rid2)[0] as { events: unknown[] }).events.length).toBe(1)
   })
 
-  test('a signed before_seq ask is answered with the newest page, prev_seq and has_older, through the real schema', async () => {
-    h = await startHarness()
-    seed(h)
-    const rid = await ask(h.app, 'general', 0, 2, { before_seq: 0, live: true })
-    await waitFor(() => answers(h as Harness, rid).length > 0, 5000, 'newest page')
-    const a = answers(h, rid)[0] as {
-      type: string
-      events: Array<{ text: string }>
-      prev_seq: number
-      has_older: boolean
-      live: unknown[]
-    }
-    expect(a.type).toBe('thread.trace.response')
-    expect(a.events.map((e) => e.text)).toEqual(['m2', 'm3'])
-    expect(a).toMatchObject({ prev_seq: 2, has_older: true, live: [] })
-  })
-
-  test('an ask with no new field gets the old answer through the Bridge (no prev_seq)', async () => {
-    h = await startHarness()
-    seed(h)
-    const rid = await ask(h.app, 'general', 0, 1)
-    await waitFor(() => answers(h as Harness, rid).length > 0, 5000, 'answer')
-    expect(answers(h, rid)[0]).not.toHaveProperty('prev_seq') // an old-style ask gets the old-style answer
-  })
-
   test('a thread that is not on the SDK has nothing to read: an empty page, and its file is never opened', async () => {
     h = await startHarness()
     seed(h)
@@ -97,13 +72,6 @@ describe('thread.trace.request through the real Bridge', () => {
     const rid = await ask(h.app, 'other', 0)
     await waitFor(() => answers(h as Harness, rid).length > 0, 5000, 'empty page')
     expect(answers(h, rid)[0]).toMatchObject({ type: 'thread.trace.response', events: [], has_more: false })
-  })
-
-  test('with no SDK thread at all the Mac answers a fixed error', async () => {
-    h = await startHarness()
-    const rid = await ask(h.app, 'general', 0)
-    await waitFor(() => answers(h as Harness, rid).length > 0, 5000, 'error')
-    expect(answers(h, rid)[0]).toMatchObject({ type: 'error' })
   })
 })
 

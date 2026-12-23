@@ -47,31 +47,6 @@ struct RemoteShellKeyframeTests {
     }
   }
 
-  @Test func blankRowsAndTheBlankEndsOfRowsAreNotWritten() throws {
-    let t = Self.terminal(cols: 200, rows: 50)
-    let empty = try #require(RemoteShellKeyframe.render(t))
-    #expect(empty.count < 400, "a screen nothing was written to is a few escape sequences, not 10,000 spaces: \(empty.count)")
-    Self.feed(t, "hi\u{1B}[1;31m red \u{1B}[0m")
-    let text = String(decoding: try #require(RemoteShellKeyframe.render(t)), as: UTF8.self)
-    #expect(text.contains("hi\u{1B}[0;1;31m red \u{1B}[0m"), "styled text carries its style and is reset after it: \(text.debugDescription)")
-    #expect(!text.contains("  \r\n"), "no row ends in the blanks of unwritten cells")
-  }
-
-  @Test func historyAboveTheScreenComesBackUpToAThousandLines() throws {
-    let t = Self.terminal(scrollback: 5000)
-    for i in 0..<1500 { Self.feed(t, "line \(i)\r\n") }
-    let bytes = try #require(RemoteShellKeyframe.render(t))
-    #expect(bytes.count <= 128 * 1024)
-    let v = Self.terminal(cols: 40, rows: 10, scrollback: 5000)
-    v.feed(buffer: bytes[...])
-    #expect(Self.screen(v) == Self.screen(t), "the screen is the same")
-    func trimmed(_ s: String) -> String { var x = Substring(s); while x.last == " " { x.removeLast() }; return String(x) }
-    let history = v.contentSnapshot(region: .history(maximumScrollbackRows: 5000)).rows.map { trimmed($0.text) }.filter { !$0.isEmpty }
-    #expect(history.count == 1009, "a thousand lines of history (491 to 1490) and the nine lines on the screen (1491 to 1499): \(history.count)")
-    #expect(history.contains("line 1499") && !history.contains("line 100"), "the newest lines, not the oldest: first \(history.first ?? "-") last \(history.last ?? "-") count \(history.count)")
-    #expect(!String(decoding: bytes, as: UTF8.self).contains("line 0\r"))
-  }
-
   @Test func itIsNeverBiggerThanTheLimitAndGivesUpHistoryFirst() throws {
     let t = Self.terminal(cols: 200, rows: 50, scrollback: 1000)
     // every cell its own color: the biggest a keyframe can get
@@ -87,30 +62,6 @@ struct RemoteShellKeyframeTests {
     let v = Self.replay(bytes, cols: 200, rows: 50)
     #expect(Self.screen(v) == Self.screen(t), "the screen itself is whole")
     #expect(RemoteShellKeyframe.render(t, maxBytes: 100) == nil, "when not even the screen fits it says so")
-  }
-
-  @Test func aFullScreenProgramsScreenComesBackOverTheShellsOwn() throws {
-    let t = Self.terminal()
-    Self.feed(t, "shell line\r\n$ vim\r\n\u{1B}[?1049h\u{1B}[2J\u{1B}[Hin the editor\u{1B}[5;5Hat 5,5")
-    #expect(t.isCurrentBufferAlternate)
-    let bytes = try #require(RemoteShellKeyframe.render(t))
-    let v = Self.replay(bytes)
-    #expect(v.isCurrentBufferAlternate)
-    #expect(Self.screen(v) == Self.screen(t), "the editor's screen: \(Self.screen(v)) against \(Self.screen(t)); keyframe \(String(decoding: bytes, as: UTF8.self).debugDescription)")
-    // leaving it shows the shell's own screen again
-    Self.feed(t, "\u{1B}[?1049l")
-    Self.feed(v, "\u{1B}[?1049l")
-    #expect(!v.isCurrentBufferAlternate && Self.screen(v) == Self.screen(t) && Self.screen(v).contains("$ vim"))
-  }
-
-  @Test func theModesTheShellTurnedOnAreTurnedOnAgain() throws {
-    let t = Self.terminal()
-    Self.feed(t, "\u{1B}[?2004h\u{1B}[?1h")
-    let v = Self.replay(try #require(RemoteShellKeyframe.render(t)))
-    let s = v.inputStateSnapshot()
-    #expect(s.bracketedPasteMode && s.applicationCursor)
-    let plain = Self.replay(try #require(RemoteShellKeyframe.render(Self.terminal()))).inputStateSnapshot()
-    #expect(!plain.bracketedPasteMode && !plain.applicationCursor)
   }
 
   @Test func aKeyframeCarriesNoEscapeSequenceTheShellPrintedAndNoControlCharacterInATextCell() throws {

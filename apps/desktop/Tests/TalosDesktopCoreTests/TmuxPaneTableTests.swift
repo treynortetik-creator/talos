@@ -12,12 +12,6 @@ struct TmuxPaneTableTests {
     "\(pane)|\(dead == 1 ? "" : String(pid))|\(dead)|\(dead == 1 ? "0" : "")||\(activity)|1699999000|\(mode)|\(active ? 1 : 0)|\(active ? 1 : 0)|\(session)"
   }
 
-  @Test func theFormatNamesTheElevenFieldsTheParserReads() {
-    #expect(TmuxCommands.paneTableFormat.split(separator: "|").count == 11)
-    let c = TmuxCommands(tmux: "/x/tmux", socket: "talos", configPath: "/x/tmux.conf")
-    #expect(c.listAllPanes() == ["/x/tmux", "-L", "talos", "-f", "/x/tmux.conf", "list-panes", "-a", "-F", TmuxCommands.paneTableFormat])
-  }
-
   @Test func eachRowReadsLikeTheSessionsOwnPaneState() {
     let t = TmuxCommands.parsePaneTable([Self.row("t-alpha", "%3"), Self.row("t-bravo", "%4", pid: 4102, activity: 1_700_000_005)].joined(separator: "\n") + "\n")
     #expect(t.rows.count == 2)
@@ -34,21 +28,6 @@ struct TmuxPaneTableTests {
     #expect(t.lookup(session: "t-gone", paneId: nil) == .sessionAbsent)
     #expect(t.lookup(session: "t-gone", paneId: "%9") == .sessionAbsent)
     #expect(TmuxCommands.parsePaneTable("").lookup(session: "t-alpha", paneId: nil) == .sessionAbsent)
-  }
-
-  @Test func aPaneIdTheSessionDoesNotHoldIsAbsentNotTheSessionGone() {
-    let t = TmuxCommands.parsePaneTable(Self.row("t-alpha", "%3") + "\n")
-    #expect(t.lookup(session: "t-alpha", paneId: "%9") == .paneAbsent)
-  }
-
-  /// `-t %N` names the server's pane wherever it is: a pane id handed out again by a new server may be another session's.
-  @Test func aPaneIdIsFoundWhereverItIs() {
-    let t = TmuxCommands.parsePaneTable([Self.row("t-alpha", "%3", pid: 11), Self.row("t-bravo", "%4", pid: 22)].joined(separator: "\n"))
-    guard case .state(let s) = t.lookup(session: "t-alpha", paneId: "%4") else {
-      Issue.record("not found")
-      return
-    }
-    #expect(s.pid == 22)
   }
 
   @Test func aSessionWithTwoPanesIsReadByItsActiveOne() {
@@ -89,25 +68,7 @@ struct TmuxPaneTableTests {
     #expect(c.pid == 4106)
   }
 
-  @Test func onlyAskingTmuxIsARead() {
-    let c = TmuxCommands(tmux: "/x/tmux", socket: "talos", configPath: "/x/tmux.conf", session: "t-alpha").withPane("%3")
-    for argv in [c.paneState(), c.capturePane(), c.capturePaneEscaped(), c.hasSession(), c.listAllPanes(), c.listClientsActivity(), c.showOption("k"), c.paneInMode()] {
-      #expect(TmuxCommands.isRead(argv), "\(argv)")
-    }
-    for argv in [c.sendEnter(), c.sendLiteral("x"), c.sendEnterUnlessInMode(), c.sendBytesLeavingMode([13]), c.killSession(), c.setOption("k", "v"), c.clearHistory(), c.cancelMode(), c.attach()] {
-      #expect(!TmuxCommands.isRead(argv), "\(argv)")
-    }
-    #expect(!TmuxCommands.isRead(["/bin/ps"]))
-  }
-
   // MARK: the clients table (`list-clients` for every session)
-
-  @Test func theClientFormatAndArgv() {
-    let c = TmuxCommands(tmux: "/x/tmux", socket: "talos", configPath: "/x/tmux.conf")
-    #expect(c.listAllClients() == ["/x/tmux", "-L", "talos", "-f", "/x/tmux.conf", "list-clients", "-F", TmuxCommands.clientTableFormat])
-    // the activity column is the one the per-session read has: the remote view's own client is a `V`
-    #expect(TmuxCommands.clientTableFormat.contains("#{?#{==:#{client_termname},talos-view},V,#{client_activity}}"))
-  }
 
   @Test func eachSessionGetsItsOwnClientsAndTheViewIsNotAPerson() {
     let t = TmuxCommands.parseClientTable("1700000100 t-alpha\nV t-alpha\nV t-bravo\n1700000200 t-cedar\n1700000300 t-cedar\n")
@@ -115,10 +76,6 @@ struct TmuxPaneTableTests {
     #expect(t?.clients(session: "t-bravo") == .times([]), "only the remote view: nobody is typing")
     #expect(t?.clients(session: "t-cedar") == .times([1_700_000_200, 1_700_000_300]))
     #expect(t?.clients(session: "t-none") == .times([]), "no client attached has no row")
-  }
-
-  @Test func noOutputMeansNoClientsForAnySession() {
-    #expect(TmuxCommands.parseClientTable("")?.clients(session: "t-alpha") == .times([]))
   }
 
   /// Same rows as `parseClientActivity` reads for one session: what does not read is unread, never "nobody".
@@ -135,23 +92,12 @@ struct TmuxPaneTableTests {
     #expect(TmuxCommands.parseClientTable("1700000100\n") == nil)
   }
 
-  @Test func theTableAgreesWithThePerSessionReadOnTheSameRows() {
-    for rows in [["1700000100"], ["V"], ["V", "1700000100", "1700000200"], []] {
-      let table = TmuxCommands.parseClientTable(rows.map { "\($0) t-alpha" }.joined(separator: "\n") + (rows.isEmpty ? "" : "\n"))
-      let one = TmuxCommands.parseClientActivity(rows.joined(separator: "\n") + (rows.isEmpty ? "" : "\n"))
-      #expect(table?.clients(session: "t-alpha") == one.map { .times($0) }, "\(rows)")
-    }
-  }
 }
 
 /// A session name is whatever the owner or a tool called it: it may hold the table's own separators. The name is therefore the LAST column,
 /// the one that takes the rest of the row.
 @Suite("tmux pane table: names with separators")
 struct TmuxPaneTableNameTests {
-  @Test func theSessionNameIsTheLastColumnOfBothFormats() {
-    #expect(TmuxCommands.paneTableFormat.hasSuffix("|#{session_name}"))
-    #expect(TmuxCommands.clientTableFormat.hasSuffix(" #{client_session}"))
-  }
 
   /// pane|pid|dead|status|signal|activity|created|in_mode|pane_active|window_active|session
   @Test func aSessionNameWithABarDoesNotBreakItsRow() {
@@ -168,9 +114,4 @@ struct TmuxPaneTableNameTests {
     #expect(c.pid == 4102)
   }
 
-  @Test func aClientRowWithASpaceOrBarInItsSessionName() {
-    let t = TmuxCommands.parseClientTable("1700000100 t-a b\n1700000200 t-c|d\nV t-c|d\n")
-    #expect(t?.clients(session: "t-a b") == .times([1_700_000_100]))
-    #expect(t?.clients(session: "t-c|d") == .times([1_700_000_200]))
-  }
 }

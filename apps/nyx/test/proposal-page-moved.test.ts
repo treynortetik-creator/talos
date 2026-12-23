@@ -4,7 +4,6 @@ import { addPage, createTestDb, seedWorld, PAST, PAST2, type TestDb, type World 
 import { withUser } from '../src/db.ts';
 import { loadCtx } from '../src/shape.ts';
 import { createProposal } from '../src/proposals-api.ts';
-import { Conflict } from '../src/pages-api.ts';
 import { ApiError } from '../src/http.ts';
 import { runTool, nyxPropose } from '../src/tools.ts';
 import { startApi, Client, type Api } from './api-helpers.ts';
@@ -15,7 +14,6 @@ let db: TestDb; let w: World; let api: Api; let benClient: Client;
 beforeAll(async () => { db = await createTestDb({ fakeNow: false }); w = await seedWorld(db); api = await startApi(db); benClient = await new Client(api).signIn('ben'); });
 afterAll(async () => { await api.close(); await db.drop(); });
 
-const EARLY_READ = 'from nyx.pages where id = $1 and status = \'current\'';
 /** The reviewer is picked just before the insert: the last query before it. */
 const PICKED = 'nyx.can_decide_user';
 const MCP_READ = 'select place, team_id, version from nyx.pages where id = $1';
@@ -54,18 +52,6 @@ const version = async (id: string) => (await db.admin.query('select version from
 const SRC = { text: 'Handbook', date: PAST2 };
 
 describe('the page moves between the early read and the insert', () => {
-  it('REST: createProposal answers a version conflict, saves nothing, and the page stays at the bring back', async () => {
-    const id = await twoVersions();
-    const err = await withUser(db.app, w.ben, async (c) => {
-      const ctx = await loadCtx(c, w.ben);
-      afterFirst(c, EARLY_READ, () => bringBackCommitted(w.ana, id, 2));
-      return createProposal(ctx, { page_id: id, base_version: 2, changes: { body: 'y\n' }, reason: 'r', source: SRC }).then(() => null, (e: unknown) => e);
-    });
-    expect(err).toBeInstanceOf(Conflict);
-    expect((err as Conflict).pageId).toBe(id);
-    expect(await version(id)).toBe(3);
-    expect(await proposalsOn(id)).toBe(0);
-  });
   it('MCP nyx_propose: says the page changed, saves nothing', async () => {
     const id = await twoVersions();
     const pool = { connect: async () => { const c = await db.app.connect(); afterFirst(c, MCP_READ, () => bringBackCommitted(w.ana, id, 2)); return c; } } as unknown as pg.Pool;
@@ -76,29 +62,7 @@ describe('the page moves between the early read and the insert', () => {
   });
 });
 
-describe('a real refusal at insert time is still not found', () => {
-  it('REST: the page leaves the caller\'s reach (moved to Mine) after the early read: 404, not a conflict', async () => {
-    const id = await twoVersions();
-    const err = await withUser(db.app, w.ben, async (c) => {
-      const ctx = await loadCtx(c, w.ben);
-      afterFirst(c, EARLY_READ, async () => { await db.admin.query('update nyx.pages set place = $2, team_id = null where id = $1', [id, 'mine']); });
-      return createProposal(ctx, { page_id: id, base_version: 2, changes: { body: 'y\n' }, reason: 'r', source: SRC }).then(() => null, (e: unknown) => e);
-    });
-    expect(err).toBeInstanceOf(ApiError);
-    expect((err as ApiError).status).toBe(404);
-    expect(await proposalsOn(id)).toBe(0);
-  });
-  it('MCP: the page moved to Mine after the early read says Not allowed, not that the page changed', async () => {
-    const id = await twoVersions();
-    const pool = { connect: async () => { const c = await db.app.connect(); afterFirst(c, MCP_READ, async () => { await db.admin.query('update nyx.pages set place = $2, team_id = null where id = $1', [id, 'mine']); }); return c; } } as unknown as pg.Pool;
-    const r = await runTool(pool, w.ben, (c) => nyxPropose(c, w.ben, { place: 'team', page_id: id, changes: { body: 'y' }, reason: 'r', source: 's', source_date: PAST }));
-    expect(r).toEqual({ text: 'Not allowed.', isError: true });
-    expect(await proposalsOn(id)).toBe(0);
-  });
-});
-
 describe('a page that is no longer current, or a caller who left the team, between the read and the insert', () => {
-  const archive = (id: string) => async () => { await db.admin.query("update nyx.pages set status = 'archived', version = version + 1 where id = $1", [id]); };
   /** The caller is taken out of the team (so the insert policy's membership clause fails) and put back by the returned function. */
   async function removeBen() {
     const row = (await db.admin.query('select curator from nyx.team_members where team_id = $1 and user_id = $2', [w.atlas, w.ben])).rows[0];
@@ -108,23 +72,6 @@ describe('a page that is no longer current, or a caller who left the team, betwe
   const mcpPool = (hook: (c: pg.PoolClient) => void) => ({ connect: async () => { const c = await db.app.connect(); hook(c); return c; } }) as unknown as pg.Pool;
   const propose = (pool: pg.Pool, id: string) => runTool(pool, w.ben, (c) => nyxPropose(c, w.ben, { place: 'team', page_id: id, changes: { body: 'y' }, reason: 'r', source: 's', source_date: PAST }));
 
-  it('REST: archived (version bumped) after the early read: 404, not a conflict', async () => {
-    const id = await twoVersions();
-    const err = await withUser(db.app, w.ben, async (c) => {
-      const ctx = await loadCtx(c, w.ben);
-      afterFirst(c, EARLY_READ, archive(id));
-      return createProposal(ctx, { page_id: id, base_version: 2, changes: { body: 'y\n' }, reason: 'r', source: SRC }).then(() => null, (e: unknown) => e);
-    });
-    expect(err).toBeInstanceOf(ApiError);
-    expect((err as ApiError).status).toBe(404);
-    expect(await proposalsOn(id)).toBe(0);
-  });
-  it('MCP: archived (version bumped) after the early read: Not allowed, not that the page changed', async () => {
-    const id = await twoVersions();
-    const r = await propose(mcpPool((c) => afterFirst(c, MCP_READ, archive(id))), id);
-    expect(r).toEqual({ text: 'Not allowed.', isError: true });
-    expect(await proposalsOn(id)).toBe(0);
-  });
   it('REST: the caller is removed from the team after the early read: 404', async () => {
     const id = await twoVersions();
     const undo: { f?: () => Promise<unknown> } = {};

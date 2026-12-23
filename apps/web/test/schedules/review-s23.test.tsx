@@ -18,7 +18,7 @@ describe('B1: a real TCC stall leaves no way to Retry background runs', () => {
   it('the banner the owner actually sees for the captured stall offers Retry', () => {
     const stalled = snapshots('15-background-stalled')[0]
     if (!stalled) throw new Error('capture missing')
-    const b = pickBanner(stalled)
+    const b = pickBanner(stalled, 'Nova')
     expect(b?.code).toBe('tcc_suspected')
     expect(b?.fix?.some((s) => /Retry background runs/.test(s))).toBe(true) // the steps tell the owner to tap it
     expect(b?.retry).toBe(true) // FAILS: retry is only set for headless_blocked

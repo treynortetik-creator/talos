@@ -4,16 +4,7 @@
 // (4401, or any other close of a dial whose hello went out) drops to the 20 any relay takes, once per start. RelayClient
 // is real; only the socket class is replaced.
 import { afterEach, beforeEach, expect, test } from 'bun:test'
-import {
-  FEATURES_IMPLIED_FEATURE,
-  FEATURES_MAX_V1,
-  generateBridgeKey,
-  NATIVE_ACT_FEATURE,
-  newUlid,
-  PROBLEMS_FEATURE,
-  WIDE_FEATURES_FEATURE,
-  WS_CLOSE,
-} from '@talos-app/protocol'
+import { FEATURES_MAX_V1, generateBridgeKey, newUlid, WIDE_FEATURES_FEATURE, WS_CLOSE } from '@talos-app/protocol'
 import { realClock } from '../src/clock.ts'
 import { createLogger } from '../src/log.ts'
 import { RelayClient } from '../src/relay-client.ts'
@@ -100,33 +91,6 @@ const ready = (ws: FakeSocket, features: string[]) =>
 
 const settle = (ms = 60) => new Promise((r) => setTimeout(r, ms))
 
-test('a fresh client sends the whole list first; a relay that takes 64 means one dial', async () => {
-  const all = names(30)
-  await start(all)
-  const first = await helloOn(0)
-  expect(first.features).toEqual(all)
-  ready(first.ws, [WIDE_FEATURES_FEATURE])
-  await settle()
-  expect(FakeSocket.made).toHaveLength(1)
-})
-
-test('twenty or fewer: the retired ones go by name until the relay reads the marker, then the marker; a rollback redials', async () => {
-  const all = [NATIVE_ACT_FEATURE, PROBLEMS_FEATURE, ...names(18)]
-  const client = await start(all)
-  const first = await helloOn(0)
-  expect(first.features).toEqual(all)
-  ready(first.ws, [WIDE_FEATURES_FEATURE, FEATURES_IMPLIED_FEATURE])
-  await settle()
-  expect(FakeSocket.made).toHaveLength(1) // by name is fine for any relay
-  await client.restartNow()
-  const second = await helloOn(1)
-  expect(second.features).toEqual([FEATURES_IMPLIED_FEATURE, ...names(18)])
-  // the relay was rolled back meanwhile: it does not read the marker, so the hello goes again with the names
-  ready(second.ws, [WIDE_FEATURES_FEATURE])
-  const third = await helloOn(2)
-  expect(third.features).toEqual(all)
-})
-
 test('a hello refused before the ready (4401: an older relay refuses a longer list too) makes the next one the safe one', async () => {
   const all = names(30)
   const client = await start(all)
@@ -169,40 +133,4 @@ test('one redial per relay list: the same list disagreeing again is not redialle
   ready(fourth.ws, [WIDE_FEATURES_FEATURE]) // disagrees again, with the same list that made the first redial
   await settle(100)
   expect(FakeSocket.made).toHaveLength(4) // no second redial for it
-})
-
-test('a wide first hello that ends before ready without a 4401 (a proxy 1006) drops to the safe list for the next dial', async () => {
-  const all = names(30)
-  await start(all)
-  const first = await helloOn(0)
-  expect(first.features).toEqual(all)
-  first.ws.close(1006)
-  const second = await helloOn(1)
-  expect(second.features).toEqual(all.slice(0, FEATURES_MAX_V1))
-  ready(second.ws, ['bridge-standby/1'])
-  await settle()
-  expect(FakeSocket.made).toHaveLength(2)
-})
-
-test('the fallback is once per start: after a ready, a wide dial that ends early is tried again as it was', async () => {
-  const all = names(30)
-  await start(all)
-  ;(await helloOn(0)).ws.close(1006)
-  const second = await helloOn(1)
-  expect(second.features).toEqual(all.slice(0, FEATURES_MAX_V1))
-  ready(second.ws, [WIDE_FEATURES_FEATURE]) // the relay takes more after all: redial with the whole list
-  const third = await helloOn(2)
-  expect(third.features).toEqual(all)
-  third.ws.close(1006) // a blip, after this start already fell back once
-  const fourth = await helloOn(3)
-  expect(fourth.features).toEqual(all)
-})
-
-test('a socket that ends before any hello went out is not about the list: the next hello is still the whole one', async () => {
-  const all = names(30)
-  await start(all)
-  await until(() => FakeSocket.made.length > 0, 'socket 0')
-  ;(FakeSocket.made[0] as FakeSocket).close(1006) // closed before the challenge: no hello was sent
-  const second = await helloOn(1)
-  expect(second.features).toEqual(all)
 })

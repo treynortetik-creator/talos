@@ -390,7 +390,7 @@ The same person appears as a Slack handle, an email address and a display name.
 For each merged entity:
 
 1. **Search first:** `bash scripts/wiki-search.sh "<name>"`.
-   ✅ **It already excludes the fixtures.** `wiki-search.sh` filters `examples/`, `README.md`
+   ✅ **It already excludes the fixtures.** `wiki-search.sh` filters `wiki/examples/`, `README.md`
    and any file starting `_`, so a search for `dana` returns nothing on a fresh kit rather
    than four phantom hits. *(This doc previously told you to filter those by hand and cited a
    4-hit result as "verified." That was true before the exclusion shipped and false after.

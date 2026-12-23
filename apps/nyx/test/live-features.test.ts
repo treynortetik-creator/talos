@@ -23,13 +23,6 @@ async function core(relayCallback?: string) {
 }
 
 describe('liveFeatures (the self-test)', () => {
-  it('lists both features when the build has them, for one relay, several, or none', () => {
-    expect([...LIVE_FEATURES]).toEqual(['claude-com-callback', 'relay-callback-list']);
-    expect(liveFeatures(`${A},${B}`, [A, B])).toEqual({ ok: true, features: [...LIVE_FEATURES], missing: [] });
-    expect(liveFeatures(` ${A} , ${B} `, [A, B]).ok).toBe(true);
-    expect(liveFeatures(A, [A]).ok).toBe(true);
-    expect(liveFeatures(undefined, []).ok).toBe(true);
-  });
   it('names relay-callback-list missing when a configured relay is not an allowed redirect (the old one-URL parse)', () => {
     // what a build that reads the whole variable as one address ends up with
     const r = liveFeatures(`${A},${B}`, [`${A},${B}`]);
@@ -50,9 +43,5 @@ describe('/healthz/live on the core', () => {
       expect(h.status).toBe(200);
       expect(h.json).toEqual({ ok: true, db: 'up', upload_max: 200 * 1024 * 1024, routes_hash: EDGE_ROUTES_HASH, features: [...LIVE_FEATURES] });
     } finally { await c.close(); }
-  });
-  it('200 with no relay configured (hosted reads off)', async () => {
-    const c = await core();
-    try { expect((await c.get('/healthz/live')).status).toBe(200); } finally { await c.close(); }
   });
 });

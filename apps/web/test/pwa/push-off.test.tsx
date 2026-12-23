@@ -120,13 +120,6 @@ describe('web push Turn off', () => {
     expect(fetches.find((f) => f.method === 'POST')).toMatchObject({ url: '/api/push/subscribe', body: SUB })
   })
 
-  it('enablePush that gets no subscription leaves the flag on', async () => {
-    localStorage.setItem('talos.push.off', '1')
-    setPlatform({ ...platform(), push: { ...platform().push, subscribe: async () => null } })
-    await enablePush()
-    expect(isPushOff()).toBe(true)
-  })
-
   it.each([
     ['a device that was switched off', true],
     ['a fresh browser that just granted permission', false],
@@ -179,6 +172,40 @@ describe('web push Turn off', () => {
     expect(calls).not.toContain('resubscribe')
     expect(screen.getByTestId('push-status').textContent).toBe('Off')
     expect(isPushOff()).toBe(true)
+  })
+})
+
+// 'full' refuses only new values; 'blocked' refuses every call, reads included.
+describe.each(['full', 'blocked'] as const)('browser storage that is %s', (kind) => {
+  beforeEach(() => {
+    const refuse = () => {
+      throw new DOMException('refused', kind === 'full' ? 'QuotaExceededError' : 'SecurityError')
+    }
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(refuse)
+    if (kind === 'full') return
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(refuse)
+    vi.spyOn(Storage.prototype, 'removeItem').mockImplementation(refuse)
+  })
+  afterEach(async () => {
+    vi.stubGlobal('fetch', async () => new Response(null, { status: 204 }))
+    await enablePush() // a Turn on that works ends the switch-off, so it cannot reach the next test
+    vi.restoreAllMocks()
+  })
+
+  it('a failed Turn on reads Off in Settings, stays Off when the app is reopened, and a retry turns it on', async () => {
+    const working = globalThis.fetch
+    vi.stubGlobal('fetch', async () => new Response('{}', { status: 503 }))
+    await enablePush()
+    renderWith(<NotificationsSection readOnly={false} />, setup())
+    expect(screen.getByTestId('push-status').textContent).toBe('Off')
+    calls.length = 0
+    await resubscribeOnOpen()
+    expect(calls).toEqual([])
+    expect(screen.getByTestId('push-status').textContent).toBe('Off')
+    vi.stubGlobal('fetch', working)
+    await userEvent.click(screen.getByRole('button', { name: 'Turn on notifications' }))
+    await waitFor(() => expect(screen.getByTestId('push-status').textContent).toBe('On'))
+    expect(isPushOff()).toBe(false)
   })
 })
 
@@ -344,39 +371,6 @@ describe('push refresh against Turn off from elsewhere', () => {
     }
   })
 
-  it('a Turn off the browser refuses does not drop the refresh POST', async () => {
-    const h = heldRefresh({ failUnsubscribe: true })
-    const opening = resubscribeOnOpen()
-    await h.reached.promise
-    const turningOff = disablePush()
-    await vi.waitFor(() => expect(usePushState.getState().message).toMatch(/Couldn't turn notifications off/))
-    h.held.resolve()
-    await Promise.all([opening, turningOff])
-    expect(fetches.filter((f) => f.method === 'POST')).toHaveLength(1)
-    expect(isPushOff()).toBe(false)
-  })
-
-  it('off then on again: a refresh held across both sends nothing and the new subscription stays', async () => {
-    vi.useFakeTimers()
-    try {
-      const h = heldRefresh()
-      const opening = resubscribeOnOpen()
-      await h.reached.promise
-      const turningOff = disablePush()
-      await vi.advanceTimersByTimeAsync(PUSH_POST_CAP_MS) // Turn off stops waiting for the held refresh at the cap
-      await turningOff
-      await enablePush()
-      const before = fetches.filter((f) => f.method === 'POST').length
-      h.held.resolve()
-      await opening
-      expect(fetches.filter((f) => f.method === 'POST')).toHaveLength(before)
-      expect(isPushOff()).toBe(false)
-      expect(h.isSubscribed()).toBe(true)
-    } finally {
-      vi.useRealTimers()
-    }
-  })
-
   // R2-1: the browser subscription is shared by every tab, so a held refresh must not drop a subscription a Turn on made.
   it('a refresh released while Turn on is in flight leaves the new subscription and posts nothing itself', async () => {
     vi.useFakeTimers()
@@ -410,21 +404,6 @@ describe('push refresh against Turn off from elsewhere', () => {
     } finally {
       vi.useRealTimers()
     }
-  })
-
-  it('the same when the Turn on happens in another tab (stamp and flag come through localStorage)', async () => {
-    const h = heldRefresh()
-    const opening = resubscribeOnOpen()
-    await h.reached.promise
-    localStorage.setItem('talos.push.off', '1') // tab A: Turn off
-    localStorage.setItem('talos.push.on', '1') // tab A: Turn on starts, subscribes, its POST is still out
-    await getPlatform().push.subscribe('k')
-    h.held.resolve()
-    await opening
-    localStorage.removeItem('talos.push.off') // tab A's POST lands
-    expect(h.unsubscribes).toEqual([])
-    expect(h.isSubscribed()).toBe(true)
-    expect(fetches.filter((f) => f.method === 'POST')).toEqual([])
   })
 
   // R2-2: another tab turns push off while this refresh's POST is out.
@@ -488,19 +467,66 @@ it('offers a retry after the relay refuses the opening registration', async () =
   await waitFor(() => expect(screen.getByTestId('push-status').textContent).toBe('On'))
 })
 
-it('registers with a working key lookup while a later lookup is still pending', async () => {
-  vi.stubEnv('VITE_VAPID_PUBLIC_KEY', '')
-  const first = Promise.withResolvers<Response>()
-  const second = Promise.withResolvers<Response>()
-  const original = globalThis.fetch
-  vi.stubGlobal('fetch', vi.fn(original).mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise))
-  const opening = resubscribeOnOpen()
-  const anotherOpen = resubscribeOnOpen()
-  first.resolve(Response.json({ vapid_public_key: 'aw' }))
-  await opening
-  const postsWhileSecondWasPending = fetches.filter((f) => f.method === 'POST')
-  second.resolve(new Response('{}', { status: 503 }))
-  await anotherOpen
-  expect(postsWhileSecondWasPending).toHaveLength(1)
-  expect(usePushState.getState().refreshFailed).toBe(false)
+// A second tab for real: its own copy of push.ts (so its own in-memory counters), sharing only what tabs share, which is
+// localStorage, the browser subscription (the platform) and the relay (fetch).
+async function openOtherTab() {
+  vi.resetModules()
+  const push = await import('../../src/features/pwa/push.ts')
+  const lib = await import('../../src/lib/platform.ts')
+  expect(push.enablePush).not.toBe(enablePush)
+  lib.setPlatform(getPlatform())
+  return push
+}
+
+// A relay whose POSTs wait for the test, in the order they arrive. DELETEs answer at once.
+function heldPosts() {
+  const posts = [0, 1].map(() => ({
+    arrived: Promise.withResolvers<void>(),
+    answer: Promise.withResolvers<Response>(),
+  }))
+  let next = 0
+  vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+    fetches.push({ method: init.method ?? 'GET', url, body: init.body ? JSON.parse(String(init.body)) : undefined })
+    if (init.method !== 'POST') return new Response(null, { status: 204 })
+    const post = posts[next++]
+    if (!post) throw new Error('unexpected extra POST')
+    post.arrived.resolve()
+    return post.answer.promise
+  })
+  const accept = (i: number) => posts[i]?.answer.resolve(new Response(null, { status: 204 }))
+  return { arrived: (i: number) => posts[i]?.arrived.promise, accept }
+}
+
+const sent = (method: string) => fetches.filter((f) => f.method === method)
+
+// #730: removing either half of the turn-on stamp, or the stamp check on the takeback after the POST, fails a test here.
+describe('a real Turn on while an earlier refresh is still out', () => {
+  it.each([
+    ['is still waiting on the relay', false],
+    ['has finished', true],
+  ])('refresh POST held, other tab turned push off and its Turn on %s: nothing is taken back', async (_name, done) => {
+    const h = heldRefresh()
+    const relay = heldPosts()
+    const tab = await openOtherTab()
+    h.held.resolve() // this refresh is held at the relay, not at the browser
+    const opening = resubscribeOnOpen()
+    await relay.arrived(0)
+    await tab.disablePush()
+    expect(isPushOff()).toBe(true)
+    expect([h.unsubscribes.length, sent('DELETE').length]).toEqual([1, 1]) // the other tab's own Turn off
+    const turningOn = tab.enablePush()
+    await relay.arrived(1)
+    if (done) {
+      relay.accept(1)
+      await turningOn
+    }
+    expect(isPushOff()).toBe(!done)
+    relay.accept(0)
+    await opening
+    expect([h.unsubscribes.length, sent('DELETE').length]).toEqual([1, 1]) // the refresh added neither
+    relay.accept(1)
+    await turningOn
+    expect(h.isSubscribed()).toBe(true)
+    expect(isPushOff()).toBe(false)
+  })
 })

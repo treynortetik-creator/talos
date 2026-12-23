@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, w
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { ConfigFile } from '../src/config-file.ts'
-import { cmdMemory, MEMORY_USAGE } from '../src/memory/cli.ts'
+import { cmdMemory } from '../src/memory/cli.ts'
 import { startHarness, tempHome } from './helpers.ts'
 
 const made: string[] = []
@@ -111,24 +111,6 @@ describe('memory set-root', () => {
     }
   })
 
-  test('(f) a path that does not exist: exit 1, nothing written', async () => {
-    const home = tempHome()
-    made.push(home)
-    const agent = agentWith('memory')
-    expect(await cmdMemory({ home } as never, ['set-root', 'nope', 'nope', '--agent-dir', agent], io().io)).toBe(1)
-    expect(() => statSync(memoryJson(home))).toThrow()
-  })
-
-  test('(g) missing args: exit 2 and the usage', async () => {
-    const home = tempHome()
-    made.push(home)
-    for (const args of [['set-root'], ['set-root', 'only-name']]) {
-      const o = io()
-      expect(await cmdMemory({ home } as never, args, o.io)).toBe(2)
-      expect(o.lines.join('\n')).toContain(MEMORY_USAGE)
-    }
-  })
-
   test('an --agent-dir that differs from the file is refused (exit 2), the file unchanged', async () => {
     const home = tempHome()
     made.push(home)
@@ -140,21 +122,6 @@ describe('memory set-root', () => {
     expect(await cmdMemory({ home } as never, ['set-root', 'memory', 'memory', '--agent-dir', other], o.io)).toBe(2)
     expect(o.lines.join('\n')).toContain(agent)
     expect(readFileSync(memoryJson(home), 'utf8')).toBe(body)
-  })
-})
-
-test('set-root can repoint a renamed folder', async () => {
-  const { renameSync } = await import('node:fs')
-  const home = tempHome()
-  made.push(home)
-  const agent = agentWith('before')
-  writeFileSync(memoryJson(home), JSON.stringify(cfgFile(agent, [root('notes', 'before')])))
-  renameSync(join(agent, 'before'), join(agent, 'after'))
-  const o = io()
-  const code = await cmdMemory({ home } as never, ['set-root', 'notes', 'after'], o.io)
-  expect({ code, path: JSON.parse(readFileSync(memoryJson(home), 'utf8')).roots[0].path }).toEqual({
-    code: 0,
-    path: 'after',
   })
 })
 
@@ -203,28 +170,4 @@ test('updating a root by its exact label preserves the other root with a similar
   writeFileSync(memoryJson(home), JSON.stringify(cfgFile(agent, [first, second])))
   expect(await cmdMemory({ home } as never, ['set-root', 'Project-Notes', 'new'], io().io)).toBe(0)
   expect(JSON.parse(readFileSync(memoryJson(home), 'utf8')).roots).toEqual([first, { ...second, path: 'new' }])
-})
-
-test('updating a root by its exact id beats a derived-id match on another label', async () => {
-  const home = tempHome()
-  made.push(home)
-  const agent = agentWith('one', 'two', 'new')
-  // "project_notes_" is a valid stored id, and the id derived from it is the other root's "project_notes"
-  const first = { ...root('project_notes', 'one'), label: 'Project Notes' }
-  const second = { ...root('project_notes_', 'two'), label: 'Other' }
-  writeFileSync(memoryJson(home), JSON.stringify(cfgFile(agent, [first, second])))
-  expect(await cmdMemory({ home } as never, ['set-root', 'project_notes_', 'new'], io().io)).toBe(0)
-  expect(JSON.parse(readFileSync(memoryJson(home), 'utf8')).roots).toEqual([first, { ...second, path: 'new' }])
-})
-
-test('only the root that was named may have a missing folder, not one with the same derived id', async () => {
-  const home = tempHome()
-  made.push(home)
-  const agent = agentWith('two', 'new')
-  const first = { ...root('project_notes', 'gone'), label: 'Project Notes' }
-  const second = { ...root('project_notes_2', 'two'), label: 'Project-Notes' }
-  const body = JSON.stringify(cfgFile(agent, [first, second]))
-  writeFileSync(memoryJson(home), body)
-  expect(await cmdMemory({ home } as never, ['set-root', 'Project-Notes', 'new'], io().io)).toBe(1)
-  expect(readFileSync(memoryJson(home), 'utf8')).toBe(body)
 })

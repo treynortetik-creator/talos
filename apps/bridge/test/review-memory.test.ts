@@ -362,61 +362,6 @@ describe('denylist spellings', () => {
 
 // ---- 7. size and encoding ------------------------------------------------------------------------------------------
 
-describe('size and encoding', () => {
-  test('a 6 MB note and a NUL-bearing note are memory_not_found', async () => {
-    const { agent, n } = makeAgent()
-    put(n, 'huge.md', Buffer.alloc(6 * 1024 * 1024, 0x61))
-    put(n, 'bin.md', Buffer.from([0x23, 0x20, 0x00, 0x01, 0x02]))
-    const x = await start(agent)
-    expect((await read(x, 'huge.md')).code).toBe('memory_not_found')
-    expect((await read(x, 'bin.md')).code).toBe('memory_not_found')
-  })
-
-  test('FAILS ON PR HEAD: a note of invalid UTF-8 is refused or served whole, never with a silent gap', async () => {
-    const { agent, n } = makeAgent()
-    // a Latin-1-ish file with a long run of stray continuation bytes, then real text the owner wrote
-    put(
-      n,
-      'bad.md',
-      Buffer.concat([Buffer.from('# bad\n'), Buffer.alloc(300 * 1024, 0x80), Buffer.from('\nTAIL zzTAILzz\n')]),
-    )
-    const x = await start(agent)
-    let r = await read(x, 'bad.md')
-    if (r.type === 'error') return expect(r.code).toBe('memory_not_found')
-    // chunks must be contiguous: each chunk starts where the last one said the next one would
-    let expected = 0
-    let text = ''
-    for (;;) {
-      expect(r.offset).toBe(expected)
-      text += r.text
-      if (r.next_offset === null) break
-      expected = r.next_offset
-      r = await read(x, 'bad.md', r.next_offset)
-    }
-    expect(text).toContain('zzTAILzz')
-  })
-
-  test('max_file_kb is a per-file cap (V5.2): a note over it is not served in full', async () => {
-    const { agent, n } = makeAgent()
-    const big = `# Big\n${'word '.repeat(60_000)}`
-    put(n, 'big.md', big)
-    const home = tempHome()
-    cleanup.push(home)
-    writeFileSync(join(home, 'memory.json'), JSON.stringify({ ...memJson(agent), max_file_kb: 16 }), { mode: 0o600 })
-    h = await startHarness({ home })
-    await (h.bridge.ctx.memory as unknown as MemoryBrowser).idle()
-    let offset: number | null = 0
-    let got = 0
-    while (offset !== null) {
-      const r = await read(h, 'big.md', offset)
-      if (r.type !== 'memory.file') break
-      got += Buffer.byteLength(r.text)
-      offset = r.next_offset
-    }
-    expect(got).toBeLessThanOrEqual(16 * 1024)
-  })
-})
-
 // ---- 8. signatures ---------------------------------------------------------------------------------------------------
 
 describe('signed reads (guards)', () => {

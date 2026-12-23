@@ -95,8 +95,8 @@ Every agent, every PR.
 4. **One list per thing.** Before adding a setting, card kind or agent tool, find where the existing ones are listed and add to
    that list. Do not start a second hand-kept list.
 5. **Mind the size limits above.** Prefer splitting to growing.
-6. **A review finding's test goes in the test file for that behavior**, named for the behavior. Do not name tests or files after
-   a review, a PR number or a work package.
+6. **No new test by default** ([`docs/TESTING.md`](TESTING.md)). One that is allowed goes in the test file for that behavior, named for
+   it, never after a review, a PR number or a work package.
 7. **No plan or ticket labels in code, comments or docs.** Say what the code does, in plain words. Rewrite a changed
    fact; don't append a dated note.
 8. **Once modules exist:** with every module removed, the core must still build and pass its tests.
@@ -120,10 +120,10 @@ Every agent, every PR.
 
 ## How to test a change
 
-See [How we write tests](TESTING.md) for when to add a test and what to do with a flaky one.
+See [How we write tests](TESTING.md) for when a test is allowed and what to do with a flaky one.
 
-Tests must fail when the code breaks. A test that answers a review finding must prove it: break the code on purpose, watch the
-test go red, then restore it. Do not set fixed millisecond limits or depend on wall-clock time: measure growth or use the fake
+Tests must fail when the code breaks. Prove it for a test you add: break the code on purpose, watch the test go red, then
+restore it. Do not set fixed millisecond limits or depend on wall-clock time: measure growth or use the fake
 clock in `packages/testkit`. Failure classes: [`CODING_STANDARDS.md`](../CODING_STANDARDS.md).
 Run one full suite at a time (CI timing in `docs/CI-LOCAL.md`).
 

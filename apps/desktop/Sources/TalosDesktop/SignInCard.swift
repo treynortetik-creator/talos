@@ -19,8 +19,10 @@ final class SignInCardController {
   private var watcher: SignInDoneWatcher?
   fileprivate var startWhenReady = false
 
-  func show(config: DesktopConfig, startNow: Bool, onSignedIn: @escaping @MainActor () -> Void) {
+  func show(config: DesktopConfig, startNow: Bool, needed: Bool, onSignedIn: @escaping @MainActor () -> Void) {
     startWhenReady = startWhenReady || startNow
+    ob.signInNeeded = needed
+    if needed { ClaudeSignInCoordinator.shared.reset() }  // an earlier success is not this sign-in (a running one is left alone)
     ob.refresh(config: config, setupDone: true)
     if window == nil {
       let w = NSWindow(
@@ -66,11 +68,12 @@ struct SignInCardView: View {
     .onChange(of: ob.checking) { _, checking in
       guard !checking, card.startWhenReady else { return }
       switch ClaudeSignInPlan.cardStart(
-        claudePath: ob.found?.claude?.path, signedIn: ob.auth, running: ClaudeSignInCoordinator.shared.isRunning)
+        claudePath: ob.found?.claude?.path, signedIn: ob.auth, running: ClaudeSignInCoordinator.shared.isRunning,
+        needed: ob.signInNeeded)
       {
       case .start(let claude):
         card.startWhenReady = false
-        ClaudeSignInCoordinator.shared.start(claude: claude, env: ob.loginEnv)
+        ClaudeSignInCoordinator.shared.start(claude: claude, env: ob.loginEnv, needed: ob.signInNeeded)
       case .drop: card.startWhenReady = false
       case .keepWaiting: break
       }

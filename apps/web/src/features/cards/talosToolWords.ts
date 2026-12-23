@@ -42,6 +42,7 @@ const TITLES: Record<string, string> = {
   list_threads: 'List your threads',
   memory_note_read: 'Read a memory note',
   no_answer: 'Mark a message as needing no answer',
+  request_secret: 'Ask you for a password or key',
   peer_send: 'Send a message to a linked agent',
   permission_mode: 'Change the permission mode',
   publish_page: 'Publish a page',

@@ -24,6 +24,9 @@ public struct MainWatch: Equatable, Sendable {
   var lastLiveAt: Double?
   var relayDownSince: Double?
   var closeCode: Int?
+  var relayTrouble: RelayTrouble?
+  /// The bridge is off the relay because another copy of Talos took its place, and has not been back since.
+  var takenOver = false
   var unseen: Date?
   var unseenSince: Double?
   /// Main printed after the current message: it read it, whatever `unseen` still says.
@@ -105,6 +108,8 @@ public struct MainWatch: Equatable, Sendable {
       lastStop = s.lastStopAt
       relayDownSince = s.relayConnected ? nil : (relayDownSince ?? awakeNow)
       closeCode = s.lastCloseCode
+      relayTrouble = s.relayTrouble
+      takenOver = false
       if s.unseenOldestAt != unseen {
         unseen = s.unseenOldestAt
         unseenSince = unseen == nil ? nil : awakeNow
@@ -128,6 +133,16 @@ public struct MainWatch: Equatable, Sendable {
       }
     }
     if let u = unseen, !latched, let out = paneOutput, out.timeIntervalSince(u) >= Self.printSlack { printedSince = true }
+  }
+
+  /// Another copy of Talos took the relay connection: the bridge writes its status then, and again only when the reason it is off
+  /// changes, until it is back. Only the relay alarm hears it; what that status says about messages is old news.
+  public mutating func observeTakenOver(_ s: BridgeStatus, awakeNow: Double) {
+    lastLiveAt = awakeNow
+    relayDownSince = relayDownSince ?? awakeNow
+    closeCode = s.lastCloseCode
+    relayTrouble = s.relayTrouble
+    takenOver = true
   }
 
   /// The pane's output time is needed only while a message waits and Main has not printed since: the supervisor reads it (a tmux
@@ -287,11 +302,12 @@ public struct MainWatch: Equatable, Sendable {
   }
 
 
-  /// The bridge has been live and off the relay for `relayDownAfter`: the last close code it reported, if any.
-  public func relayDown(awakeNow: Double) -> (down: Bool, closeCode: Int?) {
+  /// The bridge has been live and off the relay for `relayDownAfter`: the last close code and the reason it reported, if any,
+  /// and whether another copy of Talos took its place.
+  public func relayDown(awakeNow: Double) -> (down: Bool, closeCode: Int?, trouble: RelayTrouble?, takenOver: Bool) {
     guard let since = relayDownSince, awakeNow - since >= relayDownAfter, let live = lastLiveAt, awakeNow - live < Self.liveFor
-    else { return (false, nil) }
-    return (true, closeCode)
+    else { return (false, nil, nil, false) }
+    return (true, closeCode, relayTrouble, takenOver)
   }
 
   /// When the message Main is not reading was first told to it, nil while it is reading. Once true, true until that message is

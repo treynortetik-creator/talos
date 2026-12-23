@@ -65,15 +65,22 @@ export type HomeScopeOptions = {
   account?: string | null
   /**
    * A home that is NOT the default may COPY (never move) a legacy item into its own name when this says yes for (service, account).
-   * The legacy item is left as it is. Default: never.
+   * The legacy item is left as it is. Default: never. It is asked again when the read's turn comes and once the copy is written: what
+   * removes the item takes away its yes first and deletes second, so a copy written too late for that delete is taken back here.
+   * `undefined`: it can't tell now. Nothing is copied then, and a copy that was already written is neither marked nor removed: the
+   * default home may have moved the legacy item since, so the copy may be the only one left.
    */
-  copyLegacyFor?: (service: string, account: string, real: string) => boolean
-  /** Called after a copy was written and read back; if it throws, the copy is removed again and the read fails. */
+  copyLegacyFor?: (service: string, account: string, real: string) => boolean | undefined
+  /**
+   * Called after a copy was written and read back; if it throws, the read fails, and the copy is removed again if the legacy item
+   * still holds the same value. A copy that stays is given to it again by the next read of the item in this process.
+   */
   onCopy?: (service: string, account: string, real: string) => void
 }
 
 // A move or copy and a delete of one item run one at a time inside this process: a delete landing during a move would be undone by
-// it. A plain set() never waits here: the store's create-only write is what keeps a move from replacing it.
+// it. A plain set() never waits for a move or copy: the store's create-only write is what keeps one from replacing it. It waits only
+// for a take-back's look and delete (`takeBacks`), which would otherwise delete the secret it has just stored.
 // A store without that write (the Linux Secret Service, which the Mac never uses) still checks and then writes, so it keeps the race.
 const itemQueues = new Map<string, Promise<unknown>>() // by "<service> <account>": the store refuses a name with a space
 function oneAtATime<T>(key: string, fn: () => Promise<T>): Promise<T> {
@@ -86,6 +93,16 @@ function oneAtATime<T>(key: string, fn: () => Promise<T>): Promise<T> {
   itemQueues.set(key, tail)
   return run
 }
+
+// Copies not marked yet (`onCopy`): the item's queue key -> SHA-256 of the copy, so a secret set since is told apart. Noted before the
+// copy is written, so one the key store then refuses to read back or take back is settled by the next read. Kept for this process
+// only: after a restart such a copy reads as the home's own.
+const unsettledCopies = new Map<string, string>()
+// A take-back's look and delete, and the sets of the same item, never overlap inside this process, by the item's queue key: a set waits
+// for a running take-back, and a take-back that finds a set under way leaves the copy noted. Sets never wait for each other.
+const takeBacks = new Map<string, Promise<unknown>>()
+const setsUnderWay = new Map<string, number>()
+const digestOf = (value: string): string => createHash('sha256').update(value).digest('hex')
 
 export function homeScopedStore(store: SecretStore, home: string, opts: HomeScopeOptions): SecretStore {
   if (store.backend === 'file_0600') return store
@@ -116,9 +133,12 @@ export function homeScopedStore(store: SecretStore, home: string, opts: HomeScop
     verb: 'moved' | 'copied',
   ): Promise<{ took: boolean; value: string | undefined }> => {
     const legacy = await store.get(service, account)
+    if (legacy !== undefined && verb === 'copied') unsettledCopies.set(`${ns} ${account}`, digestOf(legacy))
     // none (any more), or an own item appeared: look again, as another read may have just moved it
-    if (legacy === undefined || !(await create(ns, account, legacy)))
+    if (legacy === undefined || !(await create(ns, account, legacy))) {
+      unsettledCopies.delete(`${ns} ${account}`)
       return { took: false, value: await store.get(ns, account) }
+    }
     const value = await store.get(ns, account)
     if (value === undefined) throw new SecretError('unavailable', `the ${verb} secret could not be read back`)
     return { took: value === legacy, value }
@@ -138,34 +158,96 @@ export function homeScopedStore(store: SecretStore, home: string, opts: HomeScop
     logTaken('moved', account)
     return value
   }
+  // Marks a copy that was just written (or that an earlier read had to leave unsettled). It is taken back only when the caller says
+  // the item is not this home's (any more), or when the mark fails while the legacy item still holds the same value. In doubt it
+  // stays and stays noted: a copy too many is settled by a later read, a deleted secret can't come back.
+  const settleCopy = async (
+    service: string,
+    account: string,
+    ns: string,
+    real: string,
+    value: string,
+  ): Promise<string | undefined> => {
+    const key = `${ns} ${account}`
+    let failed: { error: unknown } | undefined
+    try {
+      const ours = opts.copyLegacyFor?.(service, account, real)
+      if (ours === undefined) return value
+      if (ours) {
+        opts.onCopy?.(service, account, real)
+        unsettledCopies.delete(key)
+        logTaken('copied', account)
+        return value
+      }
+    } catch (error) {
+      failed = { error }
+    }
+    // Only the copy is taken back: a secret set since then is not ours to remove. A set() of this process also drops the note, which
+    // tells it apart when the value is the same. The key store has no "delete if equal", so another process that acts between a look
+    // and the delete after it (a new secret set, or the default home moving the legacy item) can still lose this home's item.
+    const takeBack = async (): Promise<string | undefined> => {
+      const mayBeOnlyOne = failed && (await store.get(service, account).catch(() => undefined)) !== value
+      try {
+        const now = await store.get(ns, account)
+        if (now !== undefined && (now !== value || !unsettledCopies.has(key))) {
+          unsettledCopies.delete(key)
+          return now
+        }
+        if (now !== undefined && mayBeOnlyOne) throw failed?.error
+        if (now !== undefined) await store.delete(ns, account)
+      } catch (refused) {
+        // kept on purpose, or refused (which is not "no item"): the copy may still be there, so it stays noted for the next read
+        throw failed ? failed.error : refused
+      }
+      unsettledCopies.delete(key)
+      if (failed) throw failed.error
+      return undefined
+    }
+    if (setsUnderWay.has(key)) {
+      if (failed) throw failed.error
+      return undefined
+    }
+    const run = takeBack()
+    takeBacks.set(
+      key,
+      run.catch(() => undefined),
+    )
+    try {
+      return await run
+    } finally {
+      takeBacks.delete(key)
+    }
+  }
   // A non-default home's copy of a legacy item (the caller says which are its own): the legacy item is never deleted or changed.
   // `ns` and `real` come from the one realpath of this call: the caller's checks use that path, never the raw home.
   const copyOf = async (service: string, account: string, ns: string, real: string): Promise<string | undefined> => {
-    const { took, value } = await takeLegacy(service, account, ns, 'copied')
-    if (!took) return value
-    try {
-      opts.onCopy?.(service, account, real)
-    } catch (e) {
-      // only the copy is taken back: a secret set since then is not ours to remove
-      const now = await store.get(ns, account).catch(() => undefined)
-      if (now !== undefined && now !== value) return now
-      if (now !== undefined) await store.delete(ns, account).catch(() => undefined)
-      throw e
+    const key = `${ns} ${account}`
+    const left = unsettledCopies.get(key)
+    if (left !== undefined) {
+      const now = await store.get(ns, account)
+      if (now !== undefined && digestOf(now) === left) return settleCopy(service, account, ns, real, now)
+      unsettledCopies.delete(key)
+      if (now !== undefined) return now
     }
-    logTaken('copied', account)
-    return value
+    // asked again: the peer may have been removed while this read waited its turn
+    if (!opts.copyLegacyFor?.(service, account, real)) return store.get(ns, account)
+    const { took, value } = await takeLegacy(service, account, ns, 'copied')
+    if (!took || value === undefined) {
+      unsettledCopies.delete(key)
+      return value
+    }
+    return settleCopy(service, account, ns, real, value)
   }
   return {
     backend: store.backend,
     strength: store.strength,
     async get(service, account) {
       const { ns, takes, real } = resolveCall(service)
+      const key = `${ns} ${account}`
       const have = await store.get(ns, account)
-      if (have !== undefined) return have
-      if (!takes && !opts.copyLegacyFor?.(service, account, real)) return undefined
-      return oneAtATime(`${ns} ${account}`, () =>
-        takes ? moveOf(service, account, ns) : copyOf(service, account, ns, real),
-      )
+      if (have !== undefined && !unsettledCopies.has(key)) return have
+      if (have === undefined && !takes && !opts.copyLegacyFor?.(service, account, real)) return undefined
+      return oneAtATime(key, () => (takes ? moveOf(service, account, ns) : copyOf(service, account, ns, real)))
     },
     /** Read-only: the home's own item, then the legacy one this home could take or copy. Nothing is read, moved or copied. */
     async has(service, account) {
@@ -176,14 +258,27 @@ export function homeScopedStore(store: SecretStore, home: string, opts: HomeScop
       return store.has(service, account)
     },
     async set(service, account, value) {
-      await store.set(resolveCall(service).ns, account, value)
+      const { ns } = resolveCall(service)
+      const key = `${ns} ${account}`
+      while (takeBacks.has(key)) await takeBacks.get(key)
+      setsUnderWay.set(key, (setsUnderWay.get(key) ?? 0) + 1)
+      try {
+        await store.set(ns, account, value)
+        unsettledCopies.delete(key)
+      } finally {
+        const left = (setsUnderWay.get(key) ?? 1) - 1
+        if (left > 0) setsUnderWay.set(key, left)
+        else setsUnderWay.delete(key)
+      }
     },
     async delete(service, account) {
       const { ns, takes } = resolveCall(service)
       await oneAtATime(`${ns} ${account}`, async () => {
-        await store.delete(ns, account)
-        // a legacy copy this home could take over would come back on the next read
+        // The legacy item goes first: this home would take it over again on the next read. If either delete fails, the caller gets
+        // the error and only the current secret can still be read, never the older one.
         if (takes) await store.delete(service, account)
+        await store.delete(ns, account)
+        unsettledCopies.delete(`${ns} ${account}`)
       })
     },
   }

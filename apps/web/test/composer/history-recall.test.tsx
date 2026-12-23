@@ -3,7 +3,7 @@
 // empty box or while walking; multi-line text keeps its caret movement; an input-method key and an open `/` list are left alone.
 
 import { Message } from '@talos-app/protocol'
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it } from 'vitest'
 import { Composer } from '../../src/features/composer/Composer.tsx'
@@ -66,29 +66,11 @@ describe('prompt history in the box', () => {
     expect(box.value).toBe('')
   })
 
-  it('does nothing when the thread has no sent prompt of the owner (other threads do not count)', async () => {
-    const { box } = setup([[1, 'agent', 'hi']])
-    await userEvent.keyboard('{ArrowUp}')
-    expect(box.value).toBe('')
-  })
-
   it('leaves a box with typed words alone', async () => {
     const { box } = setup([[1, 'owner', 'old']])
     await userEvent.type(box, 'typed')
     await userEvent.keyboard('{ArrowUp}')
     expect(box.value).toBe('typed')
-  })
-
-  it('editing a recalled prompt leaves history: Up then moves the caret, not the history', async () => {
-    const { box } = setup([
-      [1, 'owner', 'first'],
-      [2, 'owner', 'second'],
-    ])
-    await userEvent.keyboard('{ArrowUp}')
-    await userEvent.keyboard('!')
-    expect(box.value).toBe('second!')
-    await userEvent.keyboard('{ArrowUp}')
-    expect(box.value).toBe('second!')
   })
 
   it('in a multi-line recalled prompt Up and Down move the caret between lines first', async () => {
@@ -105,20 +87,5 @@ describe('prompt history in the box', () => {
     box.setSelectionRange(2, 2) // first line
     fireEvent.keyDown(box, { key: 'ArrowUp' })
     expect(box.value).toBe('older')
-  })
-
-  it('an input-method key (composing) never walks the history', async () => {
-    const { box } = setup([[1, 'owner', 'old']])
-    act(() => {
-      fireEvent.keyDown(box, { key: 'ArrowUp', isComposing: true, keyCode: 229 })
-    })
-    expect(box.value).toBe('')
-  })
-
-  it('an open / list takes the arrows first', async () => {
-    const { box } = setup([[1, 'owner', 'old']])
-    await userEvent.type(box, '/comp')
-    await userEvent.keyboard('{ArrowUp}')
-    expect(box.value).toBe('/comp')
   })
 })

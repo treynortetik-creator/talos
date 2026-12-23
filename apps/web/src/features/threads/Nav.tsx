@@ -1,4 +1,4 @@
-// Navigation chrome: bottom bar on phones (Threads · Needs you · Settings), sidebar on tablet/desktop.
+// Navigation chrome: bottom bar on phones (Threads · Schedules · Settings), sidebar on tablet/desktop.
 
 import { ownValue, type ThreadT } from '@talos-app/protocol'
 import { Fragment, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react'
@@ -16,24 +16,43 @@ import { Mascot } from '../../ui/Mascot.tsx'
 import { ThreadIcon } from '../../ui/ThreadIcon.tsx'
 import { TileGlyph } from '../../ui/TileGlyph.tsx'
 import { Wordmark } from '../../ui/Wordmark.tsx'
+import { BellButton } from '../bell/BellButton.tsx'
+import { BellMark } from '../bell/BellMark.tsx'
+import { failedByApproval, marksOf } from '../bell/lines.ts'
+import { markOpened } from '../bell/store.ts'
+import { useAnnounceBell, useBell } from '../bell/useBell.ts'
 import { BUG_LABEL, bugPlacement } from '../bugreport/BugButton.tsx'
 import { openBugReport } from '../bugreport/store.ts'
+import { touchOnly, useNoStrayFileDrop } from '../composer/fileDrag.ts'
 import { useMacMascotState } from '../health/useMacMascotState.ts'
 import { useNeedsYouCount as useHomeNeedsYouCount } from '../home/useHomeModel.ts'
 import { useSchedulesDot, useSchedulesSync } from '../schedules/sync.ts'
+import { useListSearchReturn } from '../search/listSearch.ts'
+import { PHONE_QUERY, useMediaQuery } from '../settings/useMedia.ts'
+import { MarkAllRead, useMarkAllReadShown } from './MarkAllRead.tsx'
 import { ThreadManageList } from './manage/ThreadManageList.tsx'
+import { QuietGroup } from './QuietGroup.tsx'
+import { splitQuiet, useQuietThreadIds } from './quietThreads.ts'
 import { SUB_TOGGLE_PAD, SubThreadToggle } from './SubThreadToggle.tsx'
 import { onBeforeSidebarChange, setSidebarCollapsed, toggleSidebar, useSidebarCollapsed } from './sidebarPref.ts'
-import { groupSubThreads, rolledUpUnread, useOpenSubThreads } from './subThreads.ts'
+import { groupSubThreads, rolledUpUnread, type ThreadGroup, useOpenSubThreads } from './subThreads.ts'
+import { ThreadFileDrop } from './ThreadFileDrop.tsx'
 import { ThreadRowWithSettings } from './ThreadMoreButton.tsx'
 import { ThreadSearchResults, ThreadTools, useThreadSearch } from './ThreadSearch.tsx'
 import { UtilityMenu } from './UtilityMenu.tsx'
 import { useAgentName, useVisibleThreads } from './useThreads.ts'
 
-/** The sidebar's Needs you and bottom icons: 15 % over the 20 px they were (the owner asked for them bigger); still inside the 28 px slot, so they line up with their labels as before. */
+/** The sidebar's bottom icons: 15 % over the 20 px they were (the owner asked for them bigger); still inside the 28 px slot, so they line up with their labels as before. */
 export const NAV_ICON_PX = 23
 
-/** Home's "Needs you" tab number, read from the same model (cards and waiting threads, local snoozes left out), so the two cannot disagree. */
+// A row's right padding. The "..." only shows while the pointer or focus is on the row, so until then the name and the numbers
+// have its place; on touch it always shows, so the place stays its own (the same conditions as ThreadMoreButton's).
+const ROW_PAD = 'pr-2.5 group-focus-within:pr-14 group-hover:pr-14 pointer-coarse:pr-14 [@media(hover:none)]:pr-14'
+const SUB_ROW_PAD = 'pr-2.5 group-focus-within:pr-11 group-hover:pr-11 pointer-coarse:pr-11 [@media(hover:none)]:pr-11'
+/** Inbox has no "..." here; on touch it leaves the same place free, so its number stands under the others. */
+const INBOX_PAD = 'pointer-coarse:pr-14 [@media(hover:none)]:pr-14'
+
+/** How many things wait on the owner (cards and waiting threads, local snoozes left out): the number in the tab's title. */
 export const useNeedsYouCount = useHomeNeedsYouCount
 
 /** The `--danger` dot on the Schedules tab: scheduler stuck, a job failed in the last 24 h, or a job waiting with no session. */
@@ -57,18 +76,30 @@ export function useUnreadTotal(): number {
   })
 }
 
-/** One line at any text size: a long label at Largest is cut with an ellipsis rather than wrapping under its icon. */
+/** The bar's words grow with the text size up to 14 px, and never past what a fifth of the screen holds for the longest one
+ *  ("Schedules"), so none is cut from a 320 px phone up (#2356). */
+const TAB_TEXT = 'text-[length:min(var(--text-xs),3.75vw,14px)]'
+
+/** A tab's count, beside its icon: capped like the words, so at Largest it keeps clear of the next icon. */
+const TAB_COUNT = cn(
+  'absolute -top-1.5 left-full ml-0.5 min-w-[min(1.25rem,23px)] rounded-pill bg-accent px-[min(0.25rem,4px)] text-center font-mono text-on-accent shadow-[0_0_0_2px_var(--chrome)]',
+  TAB_TEXT,
+  'leading-[min(1.25rem,23px)]',
+)
+
+/** One line at any text size: a word that still does not fit is cut with an ellipsis rather than wrapping under its icon. */
 function TabLabel({ children }: { children: ReactNode }) {
-  return <span className="max-w-full truncate whitespace-nowrap px-0.5">{children}</span>
+  return <span className="max-w-full truncate whitespace-nowrap">{children}</span>
 }
 
 export function BottomBar() {
   const bugB = bugPlacement() === 'b'
-  const needs = useNeedsYouCount()
   const unreadTotal = useUnreadTotal()
   const item = ({ isActive }: { isActive: boolean }) =>
     cn(
-      'relative flex min-h-[3.75rem] min-w-0 flex-1 flex-col items-center justify-center gap-1 pt-2.5 pb-1.5 text-xs transition-colors duration-[var(--dur-1)] ease-talos',
+      'relative flex min-h-[3.75rem] min-w-0 flex-1 flex-col items-center justify-center gap-1 pt-2.5 pb-1.5 transition-colors duration-[var(--dur-1)] ease-talos',
+      TAB_TEXT,
+      'leading-[1.334]', // text-xs's own line height; after the size, or cn drops it
       // the terracotta tab indicator: a 3 px bar on the frieze's top edge, plus weight (never colour alone)
       "before:absolute before:inset-x-[22%] before:top-0 before:h-[3px] before:rounded-b-pill before:bg-accent before:opacity-0 before:content-['']",
       isActive ? 'font-semibold text-on-chrome before:opacity-100' : 'text-on-chrome-2',
@@ -82,32 +113,12 @@ export function BottomBar() {
         <span className="relative">
           <IconThreads />
           {unreadTotal > 0 && (
-            <span
-              data-testid="threads-tab-count"
-              className="absolute -top-1.5 left-full ml-0.5 min-w-5 rounded-pill bg-accent px-1 text-center font-mono text-xs leading-5 text-on-accent shadow-[0_0_0_2px_var(--chrome)]"
-              role="img"
-              aria-label={`${unreadTotal} unread`}
-            >
+            <span data-testid="threads-tab-count" className={TAB_COUNT} role="img" aria-label={`${unreadTotal} unread`}>
               {unreadTotal > 99 ? '99+' : unreadTotal}
             </span>
           )}
         </span>
         <TabLabel>Threads</TabLabel>
-      </NavLink>
-      <NavLink to="/" end className={item}>
-        <span className="relative">
-          <GreekIcon name="needs" size={22} />
-          {needs > 0 && (
-            <span
-              className="absolute -top-1.5 left-full ml-0.5 min-w-5 rounded-pill bg-accent px-1 text-center font-mono text-xs leading-5 text-on-accent shadow-[0_0_0_2px_var(--chrome)]"
-              role="img"
-              aria-label={`${needs} need you`}
-            >
-              {needs}
-            </span>
-          )}
-        </span>
-        <TabLabel>Needs you</TabLabel>
       </NavLink>
       <NavLink to="/schedules" className={item}>
         <span className="relative">
@@ -123,13 +134,14 @@ export function BottomBar() {
       {bugB && (
         <button
           type="button"
+          aria-label={BUG_LABEL}
           data-testid="bug-button"
           data-no-capture=""
           onClick={() => void openBugReport()}
           className={item({ isActive: false })}
         >
           <GreekIcon name="bug" size={22} />
-          <TabLabel>{BUG_LABEL}</TabLabel>
+          <TabLabel>Report</TabLabel>
         </button>
       )}
     </nav>
@@ -141,21 +153,40 @@ export function Sidebar() {
   const mac = isMacPlatform()
   const sidebarChord = chordLabel(keymap.find((e) => e.id === 'sidebar')?.chord ?? null, mac)
   useSchedulesSync()
+  useNoStrayFileDrop(!touchOnly()) // the rows take files on every screen, so a near miss must be harmless on every screen
   const agent = useAgentName()
   const threads = useVisibleThreads()
-  const needs = useNeedsYouCount()
+  const bell = useBell()
+  const marks = marksOf(bell.lines)
+  useAnnounceBell(bell.lines.length)
+  const cardRoute = useLocation().pathname
+  const shownId = /^\/card\/([^/]+)/.exec(cardRoute)?.[1]
+  // seen only once the card on screen says it failed: one opened while it was still pending must be listed if it fails later
+  const shownFailed = useTalos((s) => s.cards.some((c) => c.id === shownId && failedByApproval(c)))
+  useEffect(() => {
+    if (shownId && shownFailed) markOpened(shownId)
+  }, [shownId, shownFailed])
   const unread = useTalos((s) => s.unread)
   const statuses = useTalos((s) => s.statuses)
   const working = useTalos((s) => freshStatuses(s.statuses, Date.now()).some((x) => x.state === 'working'))
   const mood = useMacMascotState(working)
+  const inbox = useTalos((s) => s.threads.find((t) => t.id === 'inbox'))
+  const inboxUnread = ownValue(unread, 'inbox') ?? 0
+  const inboxMark = marks.get('inbox') ?? 0
+  const markAllShown = useMarkAllReadShown()
+  const [markFailed, setMarkFailed] = useState(false)
 
   const collapsed = useSidebarCollapsed()
   const search = useThreadSearch()
+  // Back from a hit shows its results again; on a phone the menu does this, and a folded sidebar stays folded
+  const phone = useMediaQuery(PHONE_QUERY)
+  useListSearchReturn(!phone && !collapsed, search.start)
   const [editingRaw, setEditing] = useState(false)
   // Managing threads needs the full panel; folding it away ends the mode.
   const editing = editingRaw && !collapsed
   const nav = useNavigate()
   const openSubs = useOpenSubThreads()
+  const quietIds = useQuietThreadIds()
   const pathname = useLocation().pathname
   // the thread on screen: /t/:thread, or the thread of the card on /card/:id (it shows that thread's view)
   const cardId = /^\/card\/([^/]+)/.exec(pathname)?.[1]
@@ -167,13 +198,14 @@ export function Sidebar() {
       collapsed ? 'relative justify-center px-0' : 'gap-3 px-2.5',
       isActive ? 'bg-chrome-active font-semibold text-on-chrome' : 'text-on-chrome-2 hover:bg-chrome-hover',
     )
-  // Expanded: a pill at the row's end. Folded: the same pill pinned to the icon's corner, so unread and Needs you stay in sight.
-  const count = (n: number, label: string) => (
+  // Expanded: a pill at the row's end. Folded: the same pill pinned to the icon's corner, so unread counts stay in sight.
+  // `beside`: a bell mark sits before the circle and already holds them both to the right
+  const count = (n: number, label: string, beside = false) => (
     <span
       data-testid="sidebar-count"
       className={cn(
         'min-w-5 rounded-pill bg-accent px-1.5 text-center font-mono text-xs leading-5 text-on-accent',
-        collapsed ? 'absolute top-0.5 right-1 shadow-[0_0_0_2px_var(--chrome)]' : 'ml-auto',
+        collapsed ? 'absolute top-0.5 right-1 shadow-[0_0_0_2px_var(--chrome)]' : !beside && 'ml-auto',
       )}
       role="img"
       aria-label={label}
@@ -185,13 +217,13 @@ export function Sidebar() {
   const text = (label: string) => (collapsed ? <span className="sr-only">{label}</span> : label)
   const tip = (label: string) => (collapsed ? { title: label } : {})
   // Folding by any route (button, chord, another tab) ends manage mode, so unfolding does not bring it back.
-  const stopSearch = search.stop
+  const closeSearch = search.close
   useEffect(() => {
     if (collapsed) {
       setEditing(false)
-      stopSearch()
+      closeSearch()
     }
-  }, [collapsed, stopSearch])
+  }, [collapsed, closeSearch])
   // Folding removes rows. If focus was on one of them it would drop to the page body: put it on the toggle instead.
   const asideRef = useRef<HTMLElement>(null)
   const toggleRef = useRef<HTMLButtonElement>(null)
@@ -247,34 +279,38 @@ export function Sidebar() {
         aria-label="Primary"
         className={cn('flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto', collapsed ? 'pr-2.5 pl-1' : 'px-2 pr-3')}
       >
-        <NavLink to="/" end className={link} {...tip('Needs you')}>
-          <span className="grid size-7 place-items-center">
-            <GreekIcon name="needs" size={NAV_ICON_PX} />
-          </span>
-          {text('Needs you')}
-          {needs > 0 && count(needs, `${needs} need you`)}
-        </NavLink>
         <div className="mx-2 mt-2 border-t border-chrome-line pt-2">
           {collapsed ? (
-            // the folded rail has room for one thing: the magnifier unfolds the sidebar and opens the search box in it
-            <button
-              type="button"
-              aria-label="Search threads"
-              title="Search threads"
-              data-testid="search-threads"
-              onClick={() => {
-                setSidebarCollapsed(false)
-                search.start()
-              }}
-              className="grid min-h-11 w-full place-items-center rounded-button text-on-chrome-2 hover:bg-chrome-hover hover:text-on-chrome"
-            >
-              <TileGlyph glyph="search" />
-            </button>
+            // the folded rail keeps the bell, and the magnifier, which unfolds the sidebar and opens the search box in it
+            <div className="flex flex-col items-center">
+              <BellButton count={bell.lines.length} />
+              <button
+                type="button"
+                aria-label="Search threads"
+                title="Search threads"
+                data-testid="search-threads"
+                onClick={() => {
+                  setSidebarCollapsed(false)
+                  search.start()
+                }}
+                className="grid min-h-11 w-full place-items-center rounded-button text-on-chrome-2 hover:bg-chrome-hover hover:text-on-chrome"
+              >
+                <TileGlyph glyph="search" />
+              </button>
+            </div>
           ) : (
-            <ThreadTools search={search} editing={editing} onEditing={setEditing} onCreated={(id) => nav(`/t/${id}`)} />
+            <ThreadTools
+              bell={<BellButton count={bell.lines.length} />}
+              search={search}
+              editing={editing}
+              onEditing={setEditing}
+              onCreated={(id) => nav(`/t/${id}`)}
+            />
           )}
         </div>
-        {search.searching && !collapsed && <ThreadSearchResults query={search.query} onPick={search.stop} />}
+        {search.searching && !collapsed && (
+          <ThreadSearchResults query={search.query} onHit={search.park} onPick={search.stop} />
+        )}
         {editing && !search.searching && <ThreadManageList tone="chrome" />}
         {!editing &&
           !search.searching &&
@@ -284,18 +320,23 @@ export function Sidebar() {
             const groups = groupSubThreads(list)
             // the folded rail shows no sub-threads; a parent's chevron sits at the right of its own row, so no other row moves
             const nested = !collapsed && groups.some((g) => g.subs.length > 0)
+            const subsOf = (id: string) => groups.find((g) => g.thread.id === id)?.subs.map((x) => x.id) ?? []
+            let openParent: string | undefined
             const threadRow = (t: ThreadT, shown: number, sub: boolean, toggle?: ReactNode) => {
               const i = at.get(t.id) ?? 0
               const shortcut = chordLabel(keymap.find((e) => e.id === `thread${i + 1}`)?.chord ?? null, mac)
+              // a closed parent carries its sub-threads' marks, as it does their unread
+              const mark =
+                (marks.get(t.id) ?? 0) +
+                (sub || openParent === t.id ? 0 : subsOf(t.id).reduce((n, x) => n + (marks.get(x) ?? 0), 0))
               const row = (
                 <NavLink
-                  key={t.id}
                   to={`/t/${t.id}`}
                   onClick={opensHere(`/t/${t.id}`)}
                   className={(st) =>
                     cn(
                       link({ isActive: st.isActive || t.id === cardThread }),
-                      !collapsed && (sub ? 'pr-11' : toggle ? SUB_TOGGLE_PAD : 'pr-14'),
+                      !collapsed && (sub ? SUB_ROW_PAD : toggle ? SUB_TOGGLE_PAD : ROW_PAD),
                       sub && 'ml-8',
                     )
                   }
@@ -309,25 +350,37 @@ export function Sidebar() {
                   {freshStatus(ownValue(statuses, t.id), Date.now())?.state === 'working' && (
                     <span className="sr-only">working</span>
                   )}
-                  {shown > 0 && count(shown, `${shown} unread`)}
+                  <BellMark
+                    count={mark}
+                    className={cn(
+                      'text-accent',
+                      collapsed ? 'absolute bottom-0 right-1' : shown > 0 ? 'ml-auto -mr-1.5' : 'ml-auto',
+                    )}
+                  />
+                  {shown > 0 && count(shown, `${shown} unread`, mark > 0)}
                   {shortcut && <span className="sr-only">{shortcut}</span>}
                 </NavLink>
               )
               // the folded rail shows icons only: no room for a "...", and the pencil is not there either
-              return collapsed ? (
-                row
-              ) : (
-                <ThreadRowWithSettings key={t.id} thread={t} tone="chrome" controls={toggle}>
-                  {row}
-                </ThreadRowWithSettings>
+              return (
+                <ThreadFileDrop key={t.id} threadId={t.id}>
+                  {collapsed ? (
+                    row
+                  ) : (
+                    <ThreadRowWithSettings thread={t} tone="chrome" controls={toggle}>
+                      {row}
+                    </ThreadRowWithSettings>
+                  )}
+                </ThreadFileDrop>
               )
             }
-            return groups.map((g) => {
+            const groupRows = (g: ThreadGroup<ThreadT>) => {
               const hasSubs = g.subs.length > 0
               // a sub-thread on screen keeps its parent open, whatever was remembered
               const isOpen =
                 hasSubs && !collapsed && (openSubs.has(g.thread.id) || g.subs.some((x) => x.id === current))
               const shown = rolledUpUnread(g, unread, isOpen)
+              openParent = isOpen ? g.thread.id : undefined
               if (!nested) return <Fragment key={g.thread.id}>{threadRow(g.thread, shown, false)}</Fragment>
               return (
                 <div key={g.thread.id}>
@@ -344,8 +397,45 @@ export function Sidebar() {
                   )}
                 </div>
               )
-            })
+            }
+            const { live, quiet } = splitQuiet(groups, quietIds)
+            return (
+              <>
+                {live.map(groupRows)}
+                <QuietGroup groups={quiet} current={current} narrow={collapsed}>
+                  {(shown) => shown.map(groupRows)}
+                </QuietGroup>
+              </>
+            )
           })()}
+        {!search.searching && (
+          <NavLink
+            to="/t/inbox"
+            onClick={opensHere('/t/inbox')}
+            className={(st) => cn(link(st), !collapsed && INBOX_PAD)}
+            {...tip('Inbox')}
+          >
+            <ThreadIcon id="inbox" icon={inbox?.icon} color={inbox?.color} size={28} framed />
+            {text('Inbox')}
+            <BellMark
+              count={inboxMark}
+              className={cn(
+                'text-accent',
+                collapsed ? 'absolute bottom-0 right-1' : inboxUnread > 0 ? 'ml-auto -mr-1.5' : 'ml-auto',
+              )}
+            />
+            {inboxUnread > 0 && count(inboxUnread, `${inboxUnread} unread`, inboxMark > 0)}
+          </NavLink>
+        )}
+        {/* the folded rail has icons only, so the words wait until it is unfolded */}
+        {!search.searching && !collapsed && markAllShown && (
+          <MarkAllRead onChrome onResult={(ok) => setMarkFailed(!ok)} />
+        )}
+        {!search.searching && !collapsed && markAllShown && markFailed && (
+          <p role="status" className="m-0 px-3 text-sm">
+            Not connected, so nothing was marked read.
+          </p>
+        )}
       </nav>
       <div className={cn('border-t border-chrome-line p-2', collapsed ? 'pr-2.5 pl-1' : 'pr-3')}>
         <UtilityMenu collapsed={collapsed} iconPx={NAV_ICON_PX} />

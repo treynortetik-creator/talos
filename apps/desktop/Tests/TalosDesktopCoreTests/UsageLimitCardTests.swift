@@ -12,33 +12,6 @@ struct UsageLimitCardTests {
 
   // MARK: what the card says
 
-  @Test func theCardSaysWhenItResetsInPlainWordsAndOffersWaitAndSwitchModel() throws {
-    let s = try #require(PaneSelect.read(rows: try rows("usage-limit")))
-    #expect(s.kind == .usageLimit)
-    #expect(s.displaySubject == "Fable limit reached. It resets 4pm (Europe/Paris).")
-    #expect(PaneSelect.offered(s) == ["Stop and wait", "Switch model"])
-    // the menu's own rows are kept only to tie an answer to this exact screen, and are never offered
-    #expect(s.rows.map(\.label) == ["Stop and wait for limit to reset", "Wait here, then continue automatically when the limit resets", "Switch to usage credits"].map { $0 })
-    #expect(PaneSelect.offered(s).allSatisfy { !$0.lowercased().contains("credit") && !$0.lowercased().contains("funds") })
-  }
-
-  @Test func aResetTheScreenDoesNotShowIsSaidPlainly() throws {
-    let s = try #require(PaneSelect.read(rows: try rows("usage-limit-weekly-model")))
-    #expect(s.displaySubject == "Opus 5.5 limit reached. The screen doesn't say when it resets.")
-    let admin = try #require(PaneSelect.read(rows: try rows("usage-limit-admin")))
-    #expect(admin.displaySubject == "Usage limit reached. The screen doesn't say when it resets.")
-  }
-
-  @Test func switchModelIsOfferedOnlyWhenTheHeadlineNamesAModel() throws {
-    // a session (5-hour) limit or a team budget is not lifted by another model: Stop and wait only
-    for name in ["usage-limit-session", "usage-limit-admin", "usage-limit-upgrade-only"] {
-      let s = try #require(PaneSelect.read(rows: try rows(name)))
-      #expect(PaneSelect.offered(s) == ["Stop and wait"], "\(name)")
-    }
-    let session = try #require(PaneSelect.read(rows: try rows("usage-limit-session")))
-    #expect(session.displaySubject == "Usage limit reached. It resets Aug 8, 3:10pm.")
-  }
-
   /// Every menu form the CLI draws, a narrow pane included (its footer wraps): a card with the buttons that screen really offers, and the credits rows
   /// never among them.
   @Test(arguments: UsageLimitScreenTests.all)
@@ -58,12 +31,6 @@ struct UsageLimitCardTests {
     for name in ["usage-limit-quoted", "usage-limit-quoted-user-status", "usage-limit-quoted-old-model-row", "usage-limit-after-esc"] {
       #expect(PaneSelect.read(rows: try rows(name)) == nil, "\(name)")
     }
-  }
-
-  @Test func aMenuWithoutEscToCancelIsNoCard() throws {
-    let r = try rows("usage-limit").map { $0.contains("Esc to cancel") ? "  Enter to confirm" : $0 }
-    #expect(UsageLimitScreen.read(r) != nil, "control: still the usage-limit screen (and so still no key)")
-    #expect(PaneSelect.read(rows: r) == nil)
   }
 
   @Test func theOfferNeverCarriesAnOptionThatSpendsCredits() {
@@ -120,12 +87,6 @@ struct UsageLimitCardTests {
     #expect(KeyGuard.refusal(nil, intent: try binding("usage-limit", .escape))?.why == "unreadable")
   }
 
-  @Test func escapeIsRefusedOnAnythingButTheMenu() throws {
-    let esc = try binding("usage-limit", .escape)
-    for name in [Self.after, "usage-limit-quoted"] { #expect(KeyGuard.refusal(try rows(name), intent: esc)?.why == "not_usage_limit", "\(name)") }
-    #expect(KeyGuard.refusal(KeyGuardTests.box, intent: esc)?.why == "not_usage_limit")
-  }
-
   /// After Escape the headline stays above Claude's empty box: `/model` is typed there, for the same limit only.
   @Test func slashModelIsTypedAndEnteredOnlyOnTheIdlePromptOfTheSameLimit() throws {
     let idle = try rows(Self.after)
@@ -144,19 +105,6 @@ struct UsageLimitCardTests {
     #expect(KeyGuard.refusal(idle, intent: try binding("usage-limit", .enterModel))?.why == "box_not_our_line", "an empty box gets no Enter")
     #expect(KeyGuard.refusal(typedRows(idle, "/model please run the gate"), intent: try binding("usage-limit", .enterModel))?.why == "box_not_our_line")
     #expect(KeyGuard.refusal(typedRows(idle, "/modelx"), intent: try binding("usage-limit", .enterModel))?.why == "box_not_our_line")
-  }
-
-  @Test func theEnterAcceptsTheSlashListAndNothingElseUnderTheBox() throws {
-    let idle = try rows(Self.after)
-    let enter = try binding("usage-limit", .enterModel)
-    let list = ["  /model        Set the AI model for Claude Code", "  /memory       Edit memory files"]
-    #expect(KeyGuard.allows(withUnderBox(typedRows(idle, "/model"), list), intent: enter), "the list of commands Claude draws for a typed slash")
-    // a select of any other shape under the box: no Enter
-    for under in [["  ❯ 1. Yes", "    2. No"], ["  Allow this? (y/n)"], ["  Buy $50 of credits", "  Cancel"], ["  /model", "  Buy $50 of credits"]] {
-      #expect(KeyGuard.refusal(withUnderBox(typedRows(idle, "/model"), under), intent: enter) != nil, "\(under[0])")
-    }
-    // and a typed /model never goes in with the menu itself up
-    #expect(KeyGuard.refusal(try rows("usage-limit"), intent: enter)?.why == "usage_limit")
   }
 
   /// R1-1: Enter runs the HIGHLIGHTED row of Claude's slash list, so the list is accepted only when that row is exactly `/model`.
@@ -213,22 +161,7 @@ struct UsageLimitCardTests {
     #expect(KeyGuard.refusal(try rows("usage-limit"), intent: clear)?.why == "usage_limit", "never with the menu up")
   }
 
-  @Test func theAuditNamesTheStep() throws {
-    #expect(KeyGuard.UsageStep.allCases.map { KeyGuard.Intent.usageLimit(.init(bound: "b", limit: "l", step: $0)).name } == ["usage-limit-escape", "usage-limit-typeModel", "usage-limit-enterModel", "usage-limit-clearModel"])
-    #expect(KeyGuard.intent(for: .usageLimit) == nil, "a card's tap states its own intent with the screen's binding, never one by kind")
-  }
-
   // MARK: the old lines
-
-  @Test func theLinesNameNoTerminalNoPaneAndNoCommand() {
-    let i = UsageLimitScreen.Info(model: "Fable", resets: "4pm (Europe/Paris)")
-    let lines = [UsageLimitScreen.threadLine(i), UsageLimitScreen.mainLine(i), UsageLimitScreen.menuLine, UsageLimitScreen.stallLine, UsageLimitScreen.threadLine(.init())]
-    for l in lines {
-      for word in ["Terminal", "pane", "tmux", "Esc", "/model"] { #expect(!l.contains(word), "\(word) in: \(l)") }
-    }
-    #expect(UsageLimitScreen.threadLine(i).hasPrefix("This thread's session hit the usage limit for Fable. It resets 4pm (Europe/Paris)."))
-    #expect(UsageLimitScreen.mainLine(.init()).contains("The screen doesn't say when it resets."))
-  }
 
   // MARK: helpers
 

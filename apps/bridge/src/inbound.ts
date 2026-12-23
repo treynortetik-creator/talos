@@ -4,36 +4,37 @@
 import {
   classifyUnparsed,
   DeviceId,
-  ErrorCode,
   type ErrorCodeT,
   FRAME_SETS,
   type Frame,
   looksSigned,
   newerInParsed,
-  verifyOwnerFrame,
 } from '@talos-app/protocol'
 import { onAgentRecover, resendAgentRecover } from './agent-recover.ts'
 import type { RunCli } from './card-cli.ts'
 import type { CardExpiry } from './card-expiry.ts'
+import { dropClosingMarker } from './card-replace.ts'
 import { type BridgeContext, defaultThreadRef, postSystemNotice, threadRef } from './context.ts'
 import type { Enrollment } from './enrollment.ts'
 import { ackFrame, errorFrame } from './frames-out.ts'
-import { MAX_FUTURE_MS } from './history-store.ts'
 import { browserFrames } from './inbound-browser.ts'
 import { cardsFrames } from './inbound-cards.ts'
 import { configFrames } from './inbound-config.ts'
 import { eventsFrames } from './inbound-events.ts'
-import { backlogLanes, lanePlan, sessionLane } from './inbound-lanes.ts'
+import { giveUp } from './inbound-give-up.ts'
+import { backlogLanes, lanePlan, ownerActs, sessionLane } from './inbound-lanes.ts'
 import { messagesFrames } from './inbound-messages.ts'
+import { MAX_AGE_MS, ownerFrames } from './inbound-owner.ts'
 import { peerFrames } from './inbound-peer.ts'
 import { readsFrames } from './inbound-reads.ts'
-import { ReAsk } from './inbound-reask.ts'
+import { ReAsk, seqOf } from './inbound-reask.ts'
+import { resendRefusal } from './inbound-refusal.ts'
 import { runsFrames } from './inbound-runs.ts'
 import { scheduleFrames } from './inbound-schedule.ts'
-import { CLOCK_OFF_MESSAGE, clockOffMessage, type Item, type Of, type OwnerCheck } from './inbound-shared.ts'
+import type { Item, Of } from './inbound-shared.ts'
 import { termFrames } from './inbound-term.ts'
+import { WaitingForPair } from './inbound-waiting.ts'
 import { KeyedChain } from './keyed-chain.ts'
-import { systemNotification } from './notify.ts'
 import { say } from './owner-words.ts'
 import { onPluginAddRequest, resendPluginAdd } from './plugins/request.ts'
 import { onThreadSessionControl } from './router/controls.ts'
@@ -61,7 +62,6 @@ const OTHER_DURABLE = FRAME_SETS.deliveredOnly
  * "sent"), or answered a card tap or a notification tap with "done". Their refusal is only final once the relay has it.
  */
 const REFUSAL_MUST_ARRIVE = FRAME_SETS.mustHearNo
-const MAX_AGE_MS = 8 * 24 * 3600_000
 /** "Undo to here" is asked for and answered at once (the relay holds it 5 minutes): a request held longer is refused. */
 const UNDO_REQUEST_MAX_AGE_MS = 10 * 60_000
 
@@ -74,18 +74,18 @@ const NEWER_NOTICE = () =>
     linux:
       "The relay or your phone is newer than this computer's Talos: it sent a newer kind of message that this computer cannot read. Update Talos on this computer to see everything.",
   })
-const SIG_NOTICE_LIMIT = 5
-const SIG_NOTICE_WINDOW_MS = 10 * 60_000
 
 export type InboundOptions = {
   settleMs?: number
   maxSettleMs?: number
   /** Tests only: what runs a card's commands in place of the real CLI (it would reach the relay's HTTP API). */
   runCli?: RunCli
+  /** Connects to the relay again, so it re-sends what is unconsumed. Without it no message waits for a pairing. */
+  sayHello?: () => void
 }
 
 export class Inbound {
-  private queue: Promise<void> = Promise.resolve()
+  queue: Promise<void> = Promise.resolve()
   /** Signature checks for schedule frames: a queue of its own, so a slow scheduler never delays a chat message (S3.1). */
   schedQueue: Promise<void> = Promise.resolve()
   /** Signed v2 reads (search, memory): their own queue, so a search never waits behind chat (docs/V2-FEATURES.md V1.3). */
@@ -97,16 +97,19 @@ export class Inbound {
   /** The browser panel's signed frames (src/inbound-browser.ts): their own queue, in arrival order. */
   browserQueue: Promise<void> = Promise.resolve()
   inflight = new Set<string>()
-  /** Ids of peer frames held while peers-inbound.json could not be read, asked for again once it reads (inbound-peer.ts). */
+  /** Linked-agent messages held while the inbox list cannot say whose they are, by frame id, oldest first (inbound-peer.ts). */
+  readonly heldPeers = new Map<string, Item>()
+  /** Ids of peer frames that did not fit in heldPeers: asked for again once the list is whole (inbound-peer.ts retryHeld). */
   readonly heldPeerFrames = new Set<string>()
-  /** True once the owner was told about the current spell of an unreadable peers-inbound.json. */
-  peerListTold = false
+  /** A poll's try at the held messages is queued and has not started: the next poll adds no second one. */
+  heldRetryQueued = false
   /** Consumable frames whose hand-over failed, asked for again by id (inbound-reask.ts). */
   readonly reAsk = new ReAsk({
     ctx: () => this.ctx,
     consumable: (type) => CONSUMABLE.has(type),
-    held: (id) => this.heldPeerFrames.has(id),
+    held: (id) => this.heldPeers.has(id) || this.heldPeerFrames.has(id),
     inflight: (id) => this.inflight.has(id),
+    settled: (id) => this.handedOver.has(id) || this.ctx.store.hasSeen(id),
   })
   /**
    * Ids of owner messages whose notification already reached the agent in this process, noted in the same synchronous step as
@@ -114,15 +117,16 @@ export class Inbound {
    * unconsumed so a crash replays it, but a replay in this process finds it here and is consumed, not handed over twice.
    * Nothing is marked seen before the hand-over, so a crash in between still replays the message: a duplicate, never a loss.
    */
-  private readonly handedOver = new Map<string, readonly string[]>()
+  private readonly handedOver = new Map<string, { ids: readonly string[]; outcome: string }>()
 
   /**
    * The ids of one hand-over (the frame id, and the message id the frame carries) are kept as a group: a hit on either one
    * marks the whole group seen again, and `done()` drops the group once the store has it, so the map holds only failed tails.
+   * A message that was given up is noted the same way, with its own outcome (inbound-give-up.ts): it must not go out any more.
    */
-  noteHandedOver(ids: string[]): void {
-    const group = [...ids]
-    for (const id of group) this.handedOver.set(id, group)
+  noteHandedOver(ids: string[], outcome = 'ok'): void {
+    const group = { ids: [...ids], outcome }
+    for (const id of ids) this.handedOver.set(id, group)
     while (this.handedOver.size > 1024) {
       const oldest = this.handedOver.keys().next().value
       if (oldest === undefined) break
@@ -137,36 +141,40 @@ export class Inbound {
 
   /** Seen in the store, or handed over in this process (then the marks the failed step missed are made again, best effort). */
   isSeen(id: string): boolean {
-    if (this.ctx.store.hasSeen(id)) return true
     const group = this.handedOver.get(id)
-    if (!group) return false
+    if (!group) return this.ctx.store.hasSeen(id) // the note is asked first: it answers also while the store cannot be read
     try {
       const now = this.ctx.clock.now()
-      for (const g of group) this.ctx.store.markSeen(g, now, 'ok')
-      for (const g of group) this.handedOver.delete(g)
+      for (const g of group.ids) this.ctx.store.markSeen(g, now, group.outcome)
+      for (const g of group.ids) this.handedOver.delete(g)
     } catch {
       // still not stored: the in-memory note keeps this process from handing it over again
     }
     return true
   }
   /** Per-session lanes for frames that must wait behind an owner message's undo point (inbound-lanes.ts). */
-  private readonly lanes = new KeyedChain()
+  readonly lanes = new KeyedChain()
   private collecting: false | 'empty' | 'replay' = false
   private collected: Item[] = []
   /** Devices whose revocation could not be written on arrival (since the last `ready`): their later messages are refused. */
   private readonly unwrittenRevokes = new Set<string>()
   private settleTimer: unknown = null
   private maxTimer: unknown = null
-  private sigNotices: number[] = []
+  sigNotices: number[] = []
   /** Frame types from a newer peer already announced to the owner in this process. */
   private readonly newerTold = new Set<string>()
+  /** Messages left on the relay until their phone is paired with this Mac (inbound-waiting.ts). */
+  private readonly waiting: WaitingForPair
 
   constructor(
     readonly ctx: BridgeContext,
     private readonly enroll: Enrollment,
     readonly expiry: CardExpiry,
     readonly opts: InboundOptions = {},
-  ) {}
+  ) {
+    this.waiting = new WaitingForPair(ctx, opts.sayHello)
+    enroll.onPinned = () => this.waiting.decideAgain()
+  }
 
   /** An owner message found inside another frame (a notification Reply): on its session's lane, like any message. */
   queueOnLane(it: Item, thread: string, fn: () => Promise<void>): void {
@@ -191,10 +199,12 @@ export class Inbound {
   /** After `ready` the relay re-sends every unconsumed frame in one burst; collect it so old owner items batch. */
   onReady(features: readonly string[], serverSeq: number) {
     this.relayFeatures = features
+    this.ctx.secretCards?.setRelayFeatures(features)
     if (this.ctx.closing) return // stopping: nothing is collected, so nothing is taken up (stopping.ts)
     // A reconnect inside the previous burst's settle window: those items are acked `delivered` and held in `inflight`, so
     // the replay would skip them. Process them now instead of dropping them.
     this.flushCollected()
+    this.waiting.onReady()
     this.collecting = serverSeq === 0 ? 'empty' : 'replay'
     this.collected = []
     this.unwrittenRevokes.clear()
@@ -236,7 +246,7 @@ export class Inbound {
       const consumable = CONSUMABLE.has(type)
       if (!consumable && !OTHER_DURABLE.has(type)) return
       // a refusal that died with the socket is sent again before the ack, as for a frame that parses
-      if (REFUSAL_MUST_ARRIVE.has(type) && !this.resendRefusal(id, type)) return
+      if (REFUSAL_MUST_ARRIVE.has(type) && !resendRefusal(this.ctx, id, type, this.handedOver.get(id)?.outcome)) return
       this.ack(id, consumable ? 'consumed' : 'delivered') // already dealt with; let the relay forget it
       return
     }
@@ -333,8 +343,10 @@ export class Inbound {
       case 'error':
         ctx.log.warn('relay reported an error', { code: frame.code, ref: frame.ref })
         // an error{ref} for a durable frame we sent means the relay will never accept it: drop the outbox row, fail the tool
-        if (frame.ref && ctx.transport instanceof LiveTransport)
+        if (frame.ref && ctx.transport instanceof LiveTransport) {
+          dropClosingMarker(ctx, frame.ref)
           ctx.transport.onError(frame.ref, frame.code, frame.message)
+        }
         return
     }
     const consumable = CONSUMABLE.has(frame.type)
@@ -347,7 +359,11 @@ export class Inbound {
         if (frame.type === 'undo.request') resendUndoRequest(ctx, frame.control_id)
         if (frame.type === 'plugin.add.request') resendPluginAdd(ctx, frame.control_id)
         // not sent: no ack, so the relay replays it again
-        if (REFUSAL_MUST_ARRIVE.has(frame.type) && !this.resendRefusal(frame.id, frame.type)) return
+        if (
+          REFUSAL_MUST_ARRIVE.has(frame.type) &&
+          !resendRefusal(this.ctx, frame.id, frame.type, this.handedOver.get(frame.id)?.outcome)
+        )
+          return
         this.ack(frame.id, consumable ? 'consumed' : 'delivered')
         return
       }
@@ -424,6 +440,7 @@ export class Inbound {
   private async processBatch(items: Item[], fromReplay: boolean) {
     if (this.ctx.closing) return this.letGo(items) // a settle timer or the queue got here after stop began
     const backlog = new Set<Item>()
+    const unchecked = new Set<Item>() // owner messages whose check itself failed: already asked for again
     const dupes = new Set<Item>() // a second copy, under a fresh frame id, of a message already in the backlog
     if (fromReplay) {
       // the owner messages already in this backlog: the same message replayed under a fresh frame id is one message, so its
@@ -431,7 +448,16 @@ export class Inbound {
       const inBacklog = new Set<string>()
       for (const it of items) {
         if (it.frame.type !== 'message') continue
-        it.owner = await this.verifyOwner(it)
+        // a check that throws is this message's failure, asked for again like any other, not the end of the rest of the replay
+        let checked = false
+        await this.guard(it, async () => {
+          it.owner = await this.verifyOwner(it)
+          checked = true
+        }, [it])
+        if (!checked || !it.owner) {
+          unchecked.add(it)
+          continue
+        }
         const msgId = (it.frame as Of<'message'>).client_msg_id
         // A Run is never folded into a backlog note: that note gets a fresh time, and a Run is judged on its own age.
         if (
@@ -467,6 +493,7 @@ export class Inbound {
       for (const it of rest) await this.processInOrder(it)
     }
     for (const it of items) {
+      if (unchecked.has(it)) continue
       if (backlog.has(it)) {
         run.push(it)
         continue
@@ -519,7 +546,14 @@ export class Inbound {
       }
     }, [it])
     if (!planned) return
-    const job = () => this.guard(it, () => this.processOne(it), [it])
+    const acts = ownerActs(it)
+    const lanes = plan && plan !== 'barrier' ? plan.keys : undefined // a barrier acts on every lane
+    const job = async () => {
+      // looked at here, in its own turn on the lane: a message ahead of it on the lane may only now have begun to wait. A request that
+      // is only refused, ahead of its lane, acts on nothing
+      if (acts && plan && !it.refuseOnly) await this.releaseHeld(it, lanes)
+      await this.guard(it, () => this.processOne(it), [it])
+    }
     if (plan === 'barrier') {
       await this.lanes.idle()
       await job()
@@ -536,13 +570,48 @@ export class Inbound {
       }
     } else if (plan) {
       const keys = plan.anyBusy ? [...new Set([...plan.keys, ...this.lanes.busyKeys()])] : plan.keys
-      if (plan.always || keys.some((k) => this.lanes.busy(k))) void this.lanes.run(keys, job)
+      // messages that wait are handed over on the lane, so their undo points do not hold up the other sessions
+      const behind = keys.some((k) => this.lanes.busy(k)) || (acts && this.heldFor(it, lanes).length > 0)
+      if (plan.always || behind) void this.lanes.run(keys, job)
       else await job()
     } else await job()
   }
 
+  /** The messages of these sessions (all of them without `lanes`) sent before `it` that wait behind an earlier failed one. */
+  private heldFor(it: Item, lanes?: readonly string[]): Item[] {
+    try {
+      return this.reAsk.waiting((thread) => !lanes || lanes.includes(sessionLane(this.ctx, thread)), seqOf(it))
+    } catch (e) {
+      // a store that cannot be read must not cost the owner the control itself
+      this.ctx.log.warn('waiting messages not looked up', { error: (e as Error).message })
+      return []
+    }
+  }
+
+  /**
+   * The owner acts on a session: the messages sent before `it` that wait there (inbound-reask.ts) are handed over first, in the
+   * relay's order, so a stop stops the turn of the message before it. Called on the lanes of those sessions. One that fails is asked
+   * for again like any other, and `it` runs all the same. The relay may have sent a copy already: it finds the message seen.
+   */
+  async releaseHeld(it: Item, lanes?: readonly string[]): Promise<void> {
+    const { devices, log } = this.ctx
+    for (const h of this.heldFor(it, lanes)) {
+      const m = h.message
+      const from = h.owner?.ok ? h.owner.deviceId : undefined
+      try {
+        // its device was revoked while it waited: left to the relay's copy, which is checked again and refused
+        if (!m || !from || devices.isRevoked(from) || devices.isRevokeUnsaved(from)) continue
+        h.release = true
+        this.inflight.add(h.frame.id)
+        await this.guard(h, () => this.onMessage(h, m), [h])
+      } catch (e) {
+        log.warn('a waiting message was not handed over first', { id: h.frame.id, error: (e as Error).message })
+      }
+    }
+  }
+
   /** One bad frame must not stop the queue; it stays unconsumed and the relay re-sends it on the next hello. */
-  private async guard(_first: Item, fn: () => Promise<void>, all: Item[]) {
+  async guard(_first: Item, fn: () => Promise<void>, all: Item[]) {
     if (this.ctx.closing) return this.letGo(all) // a lane or the queue reached it after stop began: not started
     try {
       await fn()
@@ -562,6 +631,7 @@ export class Inbound {
       })
       for (const it of all) this.inflight.delete(it.frame.id)
       this.reAsk.ask(all)
+      for (const it of all) giveUp(this, it)
     }
   }
 
@@ -581,7 +651,7 @@ export class Inbound {
 
   // ---- acks and rejections ------------------------------------------------------------------------------------
 
-  private ack(ref: string, stage: 'delivered' | 'consumed') {
+  ack(ref: string, stage: 'delivered' | 'consumed') {
     this.ctx.transport.sendEphemeral(ackFrame(this.ctx.clock.now(), ref, stage))
   }
 
@@ -605,32 +675,6 @@ export class Inbound {
     this.reAsk.settle(it.frame.id)
     if (CONSUMABLE.has(it.frame.type)) this.ack(it.frame.id, 'consumed')
     else if (OTHER_DURABLE.has(it.frame.type)) this.ack(it.frame.id, 'delivered')
-  }
-
-  /**
-   * A replayed card tap, notification tap or message this Mac already refused. A send only says the frame was handed to
-   * the socket: the first refusal, and the `consumed` after it, may have died with that socket (the relay replaying the
-   * frame is the sign), while the relay told the phone "done" or the app shows "sent". So the stored outcome is sent
-   * again; the relay turns it into the failed-tap push, or into the message's failed row, once however often it hears it.
-   * Returns false when the refusal could not be sent now; the caller then does not ack and the relay replays once more.
-   */
-  private resendRefusal(id: string, type: string): boolean {
-    const { ctx } = this
-    const outcome = ctx.store.seenOutcome(id)
-    if (!outcome?.startsWith('rejected:')) return true
-    const parsed = ErrorCode.safeParse(outcome.slice('rejected:'.length))
-    const code = parsed.success ? parsed.data : 'internal'
-    // only the code was kept, so the words are rebuilt from it
-    const words =
-      type === 'native.act' || type === 'card.resolve'
-        ? 'That tap did not go through. Open Talos to check.' // the code does not say whose clock was off, or that none was
-        : code === 'stale'
-          ? CLOCK_OFF_MESSAGE
-          : say({
-              mac: 'Your Mac refused it when it first arrived.',
-              linux: 'Your computer refused it when it first arrived.',
-            })
-    return ctx.transport.sendEphemeral(errorFrame(ctx.clock.now(), code, words, id))
   }
 
   /** error{ref, code} to the relay, then consumed, so the frame does not sit in the replay buffer for a week. */
@@ -665,34 +709,18 @@ export class Inbound {
 
   // ---- owner frames --------------------------------------------------------------------------------------------
 
-  /**
-   * Pinned device, signature over the RAW JSON (never a zod-parsed copy), `ts` within now+2 min / now-8 days. The
-   * duplicate-id check happened on receipt; `client_msg_id` replays are caught by the caller.
-   */
-  async verifyOwner(it: Item, maxAgeMs = MAX_AGE_MS, devices = this.ctx.devices): Promise<OwnerCheck> {
-    const { ctx } = this
-    const rawDevice = it.raw.device_id
-    const parsed = DeviceId.safeParse(rawDevice)
-    if (!parsed.success) return { ok: false, reason: 'bad_device_id' }
-    const deviceId = parsed.data
-    // Revoked, but the write failed, so devices.json still pins it. A frame that came after that revoke is refused, whatever
-    // its type. One that never passed through onFrame's item (a term, browser or read frame) has no flag, and pinnedKey
-    // itself refuses a device whose revoke is unsaved. A frame flagged false came before the revoke and keeps its place.
-    if (it.afterRevoke) return { ok: false, reason: 'device_revoked', deviceId }
-    const jwk = it.afterRevoke === false ? devices.pinnedKeyOnDisk(deviceId) : devices.pinnedKey(deviceId)
-    if (!jwk)
-      return {
-        ok: false,
-        reason:
-          devices.isRevoked(deviceId) || devices.isRevokeUnsaved(deviceId) ? 'device_revoked' : 'device_not_pinned',
-        deviceId,
-      }
-    if (!(await verifyOwnerFrame(it.raw, jwk))) return { ok: false, reason: 'bad_signature', deviceId }
-    const ts = Date.parse(it.frame.ts)
-    const now = ctx.clock.now()
-    if (!Number.isFinite(ts) || ts > now + MAX_FUTURE_MS || ts < now - maxAgeMs)
-      return { ok: false, reason: 'stale_ts', deviceId }
-    return { ok: true, deviceId }
+  async verifyOwner(...args: Parameters<typeof ownerFrames.verifyOwner>) {
+    return ownerFrames.verifyOwner.apply(this, args)
+  }
+
+  async ownerFailed(...args: Parameters<typeof ownerFrames.ownerFailed>) {
+    return ownerFrames.ownerFailed.apply(this, args)
+  }
+
+  /** A device that was not paired when its frame was judged now is, or was revoked. */
+  private pairingChanged(id = ''): boolean {
+    const { devices } = this.ctx
+    return devices.pinnedKey(id) !== undefined || devices.isRevoked(id) || devices.isRevokeUnsaved(id)
   }
 
   /** The local window awaits the actual handover. Use the same lane, replay ledger and shutdown drain as relay delivery. */
@@ -716,46 +744,14 @@ export class Inbound {
     return status
   }
 
-  async ownerFailed(it: Item, why: Extract<OwnerCheck, { ok: false }>): Promise<void> {
-    const { ctx } = this
-    ctx.log.security('owner frame dropped', {
-      type: it.frame.type,
-      id: it.frame.id,
-      reason: why.reason,
-      device_id: why.deviceId,
-    })
-    // The signature held but `ts` is outside the window: a phone clock that is off (or a relay replaying an old frame,
-    // refused all the same). Say so plainly, and raise no forged-signature alarm to the agent or the owner.
-    // An ephemeral read that failed is answered and forgotten: nothing lands in seen_ids (a relay or a stolen session
-    // could otherwise grow it by 30 junk frames a second for 8 days, each costing a signature check).
-    // true when the refusal is settled (sent, or an ephemeral read forgotten); false when it was held back for the relay's replay
-    const refuse = (code: ErrorCodeT, message: string): boolean => {
-      if (!EPHEMERAL_READ.has(it.frame.type)) return this.tryReject(it, code, message)
-      ctx.transport.sendEphemeral(errorFrame(ctx.clock.now(), code, message, it.frame.id))
-      this.inflight.delete(it.frame.id)
-      return true
-    }
-    if (why.reason === 'stale_ts') {
-      const stamp = Date.parse((it.raw.relay as { received_at?: string } | undefined)?.received_at ?? '')
-      refuse('stale', clockOffMessage(Date.parse(it.frame.ts), ctx.clock.now(), stamp))
-      return
-    }
-    // A refusal the socket could not carry is replayed by the relay and decided again then. The agent is told on that pass
-    // only, so a replayed frame never makes a second notice.
-    if (!refuse('sig_invalid', 'signature check failed')) return
-    const now = ctx.clock.now()
-    this.sigNotices = this.sigNotices.filter((t) => now - t < SIG_NOTICE_WINDOW_MS)
-    if (this.sigNotices.length >= SIG_NOTICE_LIMIT) return // a flood of forged frames must not flood the agent either
-    this.sigNotices.push(now)
-    const id = why.deviceId ?? 'unknown'
-    await ctx.emit(
-      systemNotification({
-        thread: defaultThreadRef(ctx),
-        text: `A message from device ${id} failed its signature check and was dropped.`,
-        ts: new Date(now).toISOString(),
-        id: it.frame.id,
-      }),
-    )
+  /** Leaves the frame on the relay when it may wait for `deviceId` to be paired. Only for a device this Mac never knew. */
+  waitsForPair(it: Item, deviceId: string): boolean {
+    if (!this.waiting.mayWait(it)) return false
+    this.ctx.log.info('message waits for its device to be paired', { id: it.frame.id, device_id: deviceId })
+    this.inflight.delete(it.frame.id) // not seen, not consumed: the relay keeps it and sends it again on a hello
+    this.reAsk.settle(it.frame.id) // asked for by the hello after a pairing, not by id
+    this.waiting.keep(it, deviceId, this.relayFeatures)
+    return true
   }
 
   // ---- dispatch --------------------------------------------------------------------------------------------------
@@ -771,8 +767,11 @@ export class Inbound {
       case 'undo.request':
       case 'plugin.add.request':
       case 'config.patch': {
-        const owner =
-          it.owner ?? (await this.verifyOwner(it, f.type === 'undo.request' ? UNDO_REQUEST_MAX_AGE_MS : MAX_AGE_MS))
+        const verify = () => this.verifyOwner(it, f.type === 'undo.request' ? UNDO_REQUEST_MAX_AGE_MS : MAX_AGE_MS)
+        let owner = it.owner ?? (await verify())
+        // the device may have been paired or revoked since that verdict: judged again, by the same whole check
+        while (!owner.ok && owner.reason === 'device_not_pinned' && this.pairingChanged(owner.deviceId))
+          owner = await verify()
         if (!owner.ok) return this.ownerFailed(it, owner)
         // the owner check is carried on the item to onMessage, which notes his device once (inbound-messages.ts)
         if (f.type === 'message') it.owner = owner
@@ -814,7 +813,8 @@ export class Inbound {
         return this.done(it)
       case 'device.revoked':
         await this.enroll.onRevoked(f)
-        return this.done(it)
+        this.done(it)
+        return this.waiting.decideAgain() // a message of that device no longer waits
       default:
         this.ctx.log.warn('unhandled relay frame', { type: f.type })
     }
@@ -932,6 +932,10 @@ export class Inbound {
     return cardsFrames.tellAgent.apply(this, args)
   }
 
+  endUnsaved(...args: Parameters<typeof cardsFrames.endUnsaved>) {
+    return cardsFrames.endUnsaved.apply(this, args)
+  }
+
   endUndelivered(...args: Parameters<typeof cardsFrames.endUndelivered>) {
     return cardsFrames.endUndelivered.apply(this, args)
   }
@@ -948,6 +952,10 @@ export class Inbound {
     return cardsFrames.closeDecided.apply(this, args)
   }
 
+  secretDeclined(...args: Parameters<typeof cardsFrames.secretDeclined>) {
+    return cardsFrames.secretDeclined.apply(this, args)
+  }
+
   private onConfigPatch(...args: Parameters<typeof configFrames.onConfigPatch>) {
     return configFrames.onConfigPatch.apply(this, args)
   }
@@ -962,6 +970,10 @@ export class Inbound {
 
   private onPeerMessage(...args: Parameters<typeof peerFrames.onPeerMessage>) {
     return peerFrames.onPeerMessage.apply(this, args)
+  }
+
+  releaseHeldPeers(relay?: ReadonlySet<string>, asked?: ReadonlySet<string>) {
+    return peerFrames.releaseHeldPeers.call(this, relay, asked)
   }
 
   private onHookEvent(...args: Parameters<typeof eventsFrames.onHookEvent>) {

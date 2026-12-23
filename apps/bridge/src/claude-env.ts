@@ -97,6 +97,7 @@ function ps(args: string[]): string {
 /** Start a short child with a known variable and see whether `ps eww` shows it. Some hosts (a launchd service on CI) never do. */
 export function psShowsChildEnv(): boolean {
   const child = spawn('sleep', ['5'], { env: { ...process.env, TALOS_PROBE: '1' }, stdio: 'ignore' })
+  child.on('error', () => {}) // no `sleep` on this PATH: the answer is false, and an error nobody hears would end the bridge
   try {
     if (!child.pid) return false
     return /(^|\s)TALOS_PROBE=1(\s|$)/.test(ps(['eww', '-p', String(child.pid), '-o', 'command=']))

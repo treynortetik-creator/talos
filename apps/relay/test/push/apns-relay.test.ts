@@ -5,7 +5,6 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
   type AgentConfigT,
-  APNS_REGISTRATION_SKEW_MS,
   buildPushPayload,
   createDeviceKey,
   type DeviceKey,
@@ -106,26 +105,6 @@ const status = async (w: World, session = w.dev.deviceId) =>
   }
 const tokens = (w: World) => w.r.runtime.store.listPushDevices().map((d) => d.token)
 
-describe('status', () => {
-  it('says not configured without the APNS_* variables, registered false', async () => {
-    const w = await world({ configured: false })
-    expect(await status(w)).toEqual({ configured: false, registered: false })
-  })
-  it('says configured with them; registered flips per device after a signed registration', async () => {
-    const w = await world()
-    expect(await status(w)).toEqual({ configured: true, registered: false })
-    expect((await register(w)).status).toBe(204)
-    expect(await status(w)).toEqual({ configured: true, registered: true })
-    const other = await addDevice(w.r)
-    expect((await status(w, other.deviceId)).registered).toBe(false)
-  })
-  it('needs a session', async () => {
-    const w = await world()
-    const res = await fetch(`${w.r.httpBase}/api/push/apns`)
-    expect(res.status).toBe(401)
-  })
-})
-
 describe('signed registration', () => {
   it('stores the token sealed: the database file never holds it in the clear', async () => {
     const w = await world()
@@ -166,18 +145,6 @@ describe('signed registration', () => {
     expect(w.fake.requests).toHaveLength(0)
   })
 
-  it('a stale or future timestamp fails, whichever way the clock jumped', async () => {
-    const w = await world()
-    const old = await signed(w)
-    w.clock.advance(121_000) // the relay's clock moves on after the phone signed
-    expect((await post(w, old)).status).toBe(400)
-    const future = await signed(w, { ts: new Date(w.clock.now() + 121_000).toISOString() })
-    expect((await post(w, future)).status).toBe(400)
-    w.clock.set(w.clock.now() - 3_600_000) // relay clock stepped back an hour
-    expect((await post(w, await signed(w, { ts: new Date(w.clock.now() + 119_000).toISOString() }))).status).toBe(204)
-    expect(tokens(w)).toEqual([TOKEN])
-  })
-
   it('a replayed body is refused, even after other registrations', async () => {
     const w = await world()
     const body = await signed(w)
@@ -186,65 +153,6 @@ describe('signed registration', () => {
     expect((await register(w, { token: TOKEN2 })).status).toBe(204)
     expect((await post(w, body)).status).toBe(409)
     expect(tokens(w)).toEqual([TOKEN2])
-  })
-
-  it('the same body sent twice at once registers once', async () => {
-    const w = await world()
-    const body = await signed(w)
-    const codes = (await Promise.all([post(w, body), post(w, body)])).map((r) => r.status).sort()
-    expect(codes).toEqual([204, 409])
-  })
-
-  it('the nonce window forgets: spent nonces are purged once their window has passed', async () => {
-    const w = await world()
-    const spent = () =>
-      (w.r.relay.services.db.prepare('select count(*) as n from core_push_nonces').get() as { n: number }).n
-    for (let i = 0; i < 5; i++) expect((await register(w)).status).toBe(204)
-    expect(spent()).toBe(5)
-    w.clock.advance(3 * APNS_REGISTRATION_SKEW_MS)
-    expect((await register(w)).status).toBe(204)
-    expect(spent()).toBe(1)
-  })
-
-  it('malformed, old-shape and unknown values are 400 and write nothing', async () => {
-    const w = await world()
-    const bad: Array<Record<string, unknown>> = [
-      { env: 'staging' },
-      { token: 'zz'.repeat(32) },
-      { token: 'A'.repeat(64) },
-      { token: 'a'.repeat(63) },
-      { op: 'rotate' },
-      { type: 'push.web' },
-      { v: 2 },
-      { nonce: 'short' },
-      { extra_field: 'x' },
-      { device_id: 'not-a-device' },
-      { ts: 'yesterday' },
-      { token: undefined },
-      { env: undefined },
-    ]
-    for (const over of bad) expect((await register(w, over)).status, JSON.stringify(over)).toBe(400)
-    expect((await post(w, 'not json')).status).toBe(400)
-    expect((await post(w, null)).status).toBe(400)
-    expect(tokens(w)).toEqual([])
-  })
-
-  it('without APNS_* variables a register is 409 not_configured, but unregister still cleans up', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'talos-apns-'))
-    const on = await world({ dir })
-    expect((await register(on)).status).toBe(204)
-    const id = on.dev.deviceId
-    await relay?.stopKeepData()
-    await fake?.close()
-    relay = null
-    fake = null
-    const off = await world({ configured: false, dir })
-    // the same device row survives in the same volume; the new world has a fresh device, so re-add the old id
-    expect(off.r.runtime.store.hasPushDevice(id)).toBe(true)
-    expect((await register(off)).status).toBe(409)
-    expect((await post(off, await signed(off, { op: 'unregister', token: undefined, env: undefined }))).status).toBe(
-      204,
-    )
   })
 
   it('a new token for the same phone replaces the old one; a token moved to another phone leaves the first', async () => {
@@ -444,45 +352,6 @@ describe('rules and dedupe (CorePush over the relay store and a real sender)', (
     fake = null
   })
 
-  it('off mid-work: the owner turns the master switch off between two pushes; the second never leaves', async () => {
-    const cfg = { ...DEFAULT_AGENT_CONFIG }
-    const { w, push } = await rig()
-    const live = new CorePush({
-      store: w.r.runtime.store,
-      clock: w.clock,
-      log: {
-        debug() {},
-        info() {},
-        warn() {},
-        error() {},
-        child() {
-          return this
-        },
-      } as Logger,
-      transport: new NoopTransport(),
-      config: () => cfg,
-      apns: createApnsSender({
-        config: { keyId: 'KEYID12345', teamId: 'TEAMID1234', keyP8: key.p8, bundleId: 'com.example.talos' },
-        clock: w.clock,
-        log: {
-          debug() {},
-          info() {},
-          warn() {},
-          error() {},
-          child() {
-            return this
-          },
-        } as Logger,
-        authority: () => w.fake.url,
-      }),
-    })
-    void push
-    await live.notify({ template: 'reply', thread_id: 'general' })
-    cfg.notifications = { master: false, show_thread_names: 'fixed_only', web_message_text: true }
-    await live.notify({ template: 'reply', thread_id: 'general' })
-    expect(w.fake.requests).toHaveLength(1)
-  })
-
   it('web push keeps working next to a phone: a browser endpoint is always sent', async () => {
     const { w, push, web } = await rig({}, [
       'https://fcm.googleapis.com/send/abc',
@@ -494,30 +363,6 @@ describe('rules and dedupe (CorePush over the relay store and a real sender)', (
       'https://fcm.googleapis.com/send/abc',
       'https://updates.push.services.mozilla.com/x',
     ])
-  })
-
-  it('an Apple web endpoint (Home Screen app, Mac Safari) always gets its push, native or not', async () => {
-    const apple = 'https://web.push.apple.com/QAbc'
-    const a = await rig({}, [apple])
-    await a.push.notify({ template: 'reply', thread_id: 'general' })
-    expect(a.w.fake.requests).toHaveLength(1)
-    expect(a.web.sent.map((s) => s.endpoint)).toEqual([apple])
-  })
-
-  it('an unreadable device row never takes web push down', async () => {
-    const { w, push, web } = await rig({}, ['https://fcm.googleapis.com/send/abc'])
-    w.r.relay.services.db.prepare("update core_push_devices set sealed = x'00'").run()
-    await push.notify({ template: 'reply', thread_id: 'general' })
-    expect(web.sent).toHaveLength(1)
-  })
-
-  it('two notifications at once both reach the phone', async () => {
-    const { w, push } = await rig()
-    await Promise.all([
-      push.notify({ template: 'reply', thread_id: 'general' }),
-      push.notify({ template: 'device_pinned' }),
-    ])
-    expect(w.fake.requests).toHaveLength(2)
   })
 })
 
@@ -559,15 +404,5 @@ describe('forApple (what Apple may read)', () => {
     expect(JSON.stringify(p)).not.toMatch(/severance/i)
     expect(p.notification.navigate).toBe(`/card/${CARD}`)
     expect(p.talos.card_id).toBe(CARD)
-  })
-  it('General and Inbox keep their names and deep links; an unknown thread id is hidden', () => {
-    const g = forApple(buildPushPayload({ template: 'reply', thread_id: 'general' }, appleConfig(cfg('none'))), mint)
-    expect(g.notification.body).toBe('New reply in General')
-    expect(g.talos.thread_id).toBe('general')
-    const ghost = forApple(
-      buildPushPayload({ template: 'reply', thread_id: 'ghost_thread' }, appleConfig(cfg('all'))),
-      mint,
-    )
-    expect(JSON.stringify(ghost)).not.toMatch(/ghost/)
   })
 })

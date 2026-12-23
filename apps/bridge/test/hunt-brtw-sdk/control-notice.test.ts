@@ -7,11 +7,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { WorkerPostOutcome as PostOutcome, WorkerThread } from '@talos-app/protocol'
 import { FAKE_THREAD, fakeClock, fakeSdkQuery } from '@talos-app/testkit'
-import { APP_AWAY, SEAL_HELD, WAITING } from '../../src/sdk-thread/host-gate.ts'
 import type { SdkQueryFn } from '../../src/sdk-thread/port.ts'
 import { createSdkRunner, type SdkWiringPieces } from '../../src/sdk-thread/wiring.ts'
 import { writeControl, writeWake } from '../../src/worker/files.ts'
-import { giveSession, peekHandoff } from '../../src/worker-lifecycle/index.ts'
 
 const flush = async () => {
   for (let i = 0; i < 60; i++) await Promise.resolve()
@@ -40,6 +38,8 @@ type Opts = {
   maxLive?: () => number | null
   elsewhere?: () => number
   post?: (text: string) => PostOutcome
+  /** The child never answers an interrupt: a session that is ended takes its whole bound (`stopping`). */
+  interruptNever?: boolean
   pieces?: Partial<SdkWiringPieces>
   /** The home of an earlier rig: the bridge that comes after it. */
   home?: string
@@ -48,7 +48,7 @@ function rig(o: Opts = {}) {
   const home = o.home ?? realpathSync(mkdtempSync(join(tmpdir(), 'hunt-brtw-ctl-')))
   if (!o.home) dirs.push(home)
   const clock = fakeClock()
-  const sdk = fakeSdkQuery()
+  const sdk = fakeSdkQuery(o.interruptNever ? { interruptNever: true } : {})
   const posts: string[] = []
   /** The lines of `posts` that went out without a push or an unread count. */
   const quiet: string[] = []
@@ -116,20 +116,6 @@ function rig(o: Opts = {}) {
   return { home, clock, sdk, posts, quiet, starts, w, control, wake, pass, idle }
 }
 
-it('a restart the owner asked for while a turn runs says it waits for the turn (as a pane thread does)', async () => {
-  const x = rig()
-  await x.w.runner.restore()
-  x.wake()
-  await x.w.tick()
-  await flush()
-  expect(x.w.runner.stateOf('trip')).toBe('running')
-  x.posts.length = 0
-  x.control('restart')
-  await x.w.tick()
-  await flush()
-  expect(x.posts).toEqual(["Talos will restart this thread's session after its current turn (a session control)."])
-})
-
 it('a park the owner asked for is confirmed in the thread once carried out (as a pane thread does)', async () => {
   const x = rig()
   await x.w.runner.restore()
@@ -158,8 +144,6 @@ const STARTS = ['restart', 'fresh', 'resume'] as const
 type Start = (typeof STARTS)[number]
 const SID = (n: number) => `aaaaaaaa-0000-4000-8000-${String(n).padStart(12, '0')}`
 const SLOT = 'every session slot was in use'
-const AFTER_TURN = "Talos will restart this thread's session after its current turn (a session control)."
-const PARK_AFTER = (why: string) => `Talos will park this thread's session after its current turn (${why}).`
 /** What a start that did not come up says: what is so already, never what the wait will come to. */
 const notUp = (action: Start, why: string) =>
   action === 'fresh'
@@ -176,18 +160,6 @@ async function ready(x: ReturnType<typeof rig>, action: Start) {
   await flush()
   expect(x.w.runner.stateOf('trip')).toBe('parked')
 }
-/** A thread in the middle of a turn. */
-async function running(o: Opts = {}) {
-  const x = rig(o)
-  await x.w.runner.restore()
-  x.wake()
-  await x.pass()
-  expect(x.w.runner.stateOf('trip')).toBe('running')
-  x.posts.length = 0
-  return x
-}
-/** The fake turn reads no inbox, which has a line of its own (unclaimed.ts). */
-const controlLines = (posts: string[]) => posts.filter((t) => t.startsWith('Talos '))
 /** Time passes with the supervisor's tick, until a hold has run out. */
 async function outlastHold(x: ReturnType<typeof rig>) {
   for (let i = 0; i < 6; i++) {
@@ -252,51 +224,6 @@ for (const action of STARTS) {
     })
 }
 
-it('a fresh start of a failed thread, held, then parked, is still fresh after a bridge restart, as its line says', async () => {
-  let refuse = false
-  let others = 0
-  const x = rig({
-    maxLive: () => 1,
-    elsewhere: () => others,
-    plan: (r) => (refuse ? { refused: { code: 'start_failed', detail: 'no' } } : goodPlan(r)),
-  })
-  await x.idle()
-  refuse = true
-  x.control('restart')
-  await x.pass()
-  expect(x.w.runner.stateOf('trip')).toBe('failed')
-  refuse = false
-  others = 1
-  x.posts.length = 0
-  x.clock.advance(20_000)
-  x.control('fresh')
-  await x.pass()
-  x.control('park')
-  await x.pass()
-  expect(x.posts).toEqual([notUp('fresh', SLOT)])
-  x.w.runner.detach()
-  const y = rig({ home: x.home, pieces: { newSessionId: () => SID(9) } })
-  await y.w.runner.restore()
-  y.wake()
-  await y.pass()
-  expect(y.starts).toEqual([[SID(9), false]])
-})
-
-it('a fresh start that joins a wait sets the conversation aside in the file at once', async () => {
-  let others = 0
-  const x = rig({ maxLive: () => 1, elsewhere: () => others })
-  await x.idle()
-  others = 1
-  x.control('restart')
-  await x.pass()
-  x.clock.advance(20_000)
-  x.control('fresh')
-  await x.pass()
-  expect(x.posts).toEqual([notUp('restart', SLOT), notUp('fresh', SLOT)])
-  const saved = JSON.parse(readFileSync(join(x.home, 'sdk-workers.json'), 'utf8')).threads.trip
-  expect(saved).toMatchObject({ session_id: null, previous_ids: [SID(1)] })
-})
-
 it('a fresh start that cannot be written down keeps the conversation, and says so', async () => {
   const x = rig()
   await x.idle()
@@ -313,199 +240,228 @@ it('a fresh start that cannot be written down keeps the conversation, and says s
   expect(x.starts.at(-1)).toEqual([SID(1), true])
 })
 
-it('a fresh start while the terminal session still has the conversation is not made, and says so', async () => {
-  let held = false
-  const x = rig({ pieces: { paneHolds: () => held } })
-  await x.idle()
-  await x.w.runner.park('trip', 'owner')
-  held = true
-  x.control('fresh')
-  await x.pass()
-  expect(x.posts).toEqual([KEPT('its terminal session had not ended yet')])
-  expect(x.w.runner.entryOf('trip')?.session_id).toBe(SID(1))
-  held = false
-  giveSession(x.home, 'trip', SID(7), true) // what the terminal session leaves is gone on with
-  await x.pass()
-  expect(x.starts.at(-1)).toEqual([SID(7), true])
-})
+// ---- a fresh start with no old conversation ----
 
-it('a held fresh start of a thread that leaves the SDK hands over no old conversation', async () => {
-  let runtime: 'sdk' | 'cli' = 'sdk'
-  let others = 0
-  const x = rig({ maxLive: () => 1, elsewhere: () => others, pieces: { threads: () => [{ ...SDK, runtime }] } })
-  await x.idle()
-  others = 1
-  x.control('fresh')
-  await x.pass()
-  runtime = 'cli'
-  await x.pass()
-  expect(x.w.runner.owns('trip')).toBe(false)
-  expect(peekHandoff(x.home, 'trip')).toBeNull()
-  expect(x.posts).toEqual([notUp('fresh', SLOT)])
-})
+// ---- a park over a start that waits ----
 
-it('a restart after a turn whose start is then held says so', async () => {
-  let others = 0
-  const x = await running({ maxLive: () => 1, elsewhere: () => others })
-  x.control('restart')
-  await x.pass()
-  others = 1
-  x.sdk.last().finishTurn()
-  await flush()
-  expect(controlLines(x.posts)).toEqual([AFTER_TURN, notUp('restart', SLOT)])
-})
+const CANCELLED = (what: string, why = 'a session control') =>
+  `Talos cancelled this thread's waiting ${what} (${why}). If its session has not started since, send a message to start it.`
+const CANCELLED_OWED = (what: string) =>
+  `Talos cancelled this thread's waiting ${what} (a session control). A message was already waiting, so its session could still start for that message.`
+/** cap-room.ts: a message that waits for a slot says so, once per wait. */
+const ROOM =
+  'This thread is waiting for room: another thread is still running, and the limit is 1 at a time. Talos keeps trying to start it for up to 2 minutes.'
+const WAITING_START = { restart: 'restart', fresh: 'fresh start', resume: 'resume' }
 
-it('a restart after a turn that starts says nothing more', async () => {
-  const x = await running()
-  x.control('restart')
-  await x.pass()
-  x.clock.advance(20_000)
-  x.control('restart') // asked again in the same turn: the same wait
-  await x.pass()
-  x.sdk.last().finishTurn()
-  await flush()
-  expect(x.starts).toHaveLength(2)
-  expect(controlLines(x.posts)).toEqual([AFTER_TURN])
-})
-
-it('a park of a parked or never started thread, and a resume of a live one, say nothing', async () => {
-  const x = rig()
-  await x.w.runner.restore()
-  x.control('park')
-  await x.pass()
-  expect(x.posts).toEqual([])
-  await x.idle()
-  x.control('resume')
-  await x.pass()
-  expect(x.posts).toEqual([])
-  x.control('park')
-  await x.pass()
-  x.control('park')
-  await x.pass()
-  expect(x.posts).toEqual([DONE.park])
-})
-
-for (const [first, then, why] of [
-  ['governor', 'governor', 'plan limits are close'],
-  ['governor', 'control', 'plan limits are close'],
-  ['control', 'governor', 'a session control'],
-] as const)
-  it(`a park (${first}) during a turn says it waits for the turn; one (${then}) that joins it says nothing`, async () => {
-    const x = await running()
-    x.control('park', first)
-    await x.pass()
-    for (let i = 0; i < 3; i++) {
-      x.clock.advance(30_000)
-      x.control('park', then)
-      await x.pass()
-    }
-    expect(x.w.runner.stateOf('trip')).toBe('running')
-    expect(x.posts).toEqual([PARK_AFTER(why)])
-    x.sdk.last().finishTurn()
-    await flush()
-    expect(x.w.runner.stateOf('trip')).toBe('parked')
-  })
-
-it('a park that cannot take over a waiting restart is not said', async () => {
-  const x = await running()
-  x.control('restart')
-  await x.pass()
-  x.control('park')
-  await x.pass()
-  expect(x.posts).toEqual([AFTER_TURN])
-})
-
-it('a notice the relay refused is tried again', async () => {
-  let failed = false
-  const x = rig({
-    post: (text) => {
-      if (failed || text !== DONE.park) return 'sent'
-      failed = true
-      return 'failed'
-    },
-  })
-  await x.idle()
-  x.control('park')
-  await x.pass()
-  x.clock.advance(5_000)
-  await x.pass()
-  await x.pass()
-  expect(x.posts).toEqual([DONE.park, DONE.park])
-})
-
-/** Everything but a slot that holds a start: how the host shows it, and what the thread is told (never the detail: it can hold a path). */
-const HOLDS: Array<[name: string, on: (held: () => boolean) => Partial<SdkWiringPieces>, why: string]> = [
-  [
-    'a broken seal',
-    (held) => ({ sealOk: () => !held(), sealWhy: () => `${SEAL_HELD} (the app says: /secret/path)` }),
-    'the Talos app\u2019s safety check had not passed. Open the app to see why',
-  ],
-  [
-    'a closed Talos app',
-    (held) => ({ sealOk: () => !held(), sealWhy: () => APP_AWAY }),
-    'the Talos app was not open. Open it',
-  ],
-  [
-    'a sandbox in the making',
-    (held) => ({ startGate: () => (held() ? { why: `${WAITING} (/secret/path)`, retryMs: 2_000 } : null) }),
-    'the Talos app had not prepared this folder\u2019s sandbox yet',
-  ],
-  [
-    'a reason this list does not know',
-    (held) => ({ startGate: () => (held() ? { why: 'x /secret/path' } : null) }),
-    'the session could not start',
-  ],
-  [
-    'no login environment',
-    (held) => ({ loginEnv: () => (held() ? null : { PATH: '/usr/bin', HOME: '/home/alex' }) }),
-    'Talos had not read the login environment yet',
-  ],
-  ['the pane engine', (held) => ({ paneHolds: held }), 'its terminal session had not ended yet'],
-]
-for (const [name, on, why] of HOLDS)
-  for (const action of STARTS)
-    it(`a ${action} held by ${name} says what held it, never a session slot`, async () => {
-      let held = false
-      const x = rig({ pieces: on(() => held) })
+for (const action of STARTS)
+  for (const by of ['control', 'governor'] as const)
+    it(`a park (${by}) over a held ${action} cancels it and says so once; the next message starts the session`, async () => {
+      let others = 0
+      const x = rig({ maxLive: () => 1, elsewhere: () => others })
       await ready(x, action)
-      held = true
+      others = 1
       x.control(action)
       await x.pass()
+      const starts = x.starts.length
+      x.control('park', by)
       await x.pass()
-      expect(x.posts).toEqual([action === 'fresh' && name === 'the pane engine' ? KEPT(why) : notUp(action, why)])
+      x.control('park', by)
+      await x.pass()
+      const why = by === 'governor' ? 'plan limits are close' : 'a session control'
+      expect(x.posts).toEqual([notUp(action, SLOT), CANCELLED(WAITING_START[action], why)])
+      others = 0
+      await outlastHold(x)
+      expect(x.w.runner.stateOf('trip')).toBe('parked')
+      expect(x.starts).toHaveLength(starts)
+      // long after: a new hold has its whole wait, not what was left of the cancelled one
+      others = 1
+      x.wake()
+      await x.pass()
+      others = 0
+      x.clock.advance(30_000)
+      await flush()
+      expect(x.w.runner.stateOf('trip')).toBe('running')
+      expect(x.starts.at(-1)).toEqual(action === 'fresh' ? [SID(2), false] : [SID(1), true])
     })
 
-// Close to the plan limit Talos parks every thread at once: one push and one unread mark per thread would be a burst on the phone.
-it('a park Talos makes by itself at the plan limit is said without a push or an unread count; a tap’s park keeps both', async () => {
-  const idle = rig()
-  await idle.idle()
-  idle.control('park', 'governor')
-  await idle.pass()
-  const said = "Talos parked this thread's session (plan limits are close)."
-  expect([idle.posts, idle.quiet]).toEqual([[said], [said]])
-
-  const busy = await running()
-  busy.control('park', 'governor')
-  await busy.pass()
-  const waits = PARK_AFTER('plan limits are close')
-  expect([controlLines(busy.posts), busy.quiet]).toEqual([[waits], [waits]])
-
-  const tap = rig()
-  await tap.idle()
-  tap.control('park')
-  await tap.pass()
-  expect([tap.posts, tap.quiet]).toEqual([[DONE.park], []])
+it('a park over a held restart that a message joined cancels the restart and keeps the message', async () => {
+  let others = 0
+  const x = rig({ maxLive: () => 1, elsewhere: () => others })
+  await x.idle()
+  others = 1
+  x.control('restart')
+  await x.pass()
+  x.wake()
+  await x.pass()
+  x.control('park')
+  await x.pass()
+  x.control('park')
+  await x.pass()
+  expect(x.posts).toEqual([notUp('restart', SLOT), ROOM, CANCELLED_OWED('restart')])
+  others = 0
+  x.clock.advance(30_000)
+  await flush()
+  expect(x.w.runner.stateOf('trip')).toBe('running')
 })
 
-it('a quiet line the relay refused is still quiet when it is posted again', async () => {
-  let outcome: PostOutcome = 'failed'
-  const x = rig({ post: () => outcome })
+// ---- a park during a held start's next try, and on a failed thread ----
+
+const CANCELLED_BOTH = (what: string) =>
+  `Talos cancelled this thread's waiting ${what} (a session control). The start for a message that was already waiting was cancelled too. If its session has not started since, send a message to start it.`
+const OTHER: WorkerThread = { ...SDK, id: 'other' }
+
+/** `trip` is down (`from`) with `action` held for the slot of `other`; its next try is under way: it waits for `other` to end. */
+async function midTry(action: Start, from: 'off' | 'parked' | 'failed', message = false) {
+  let max: number | null = null
+  let refuse = from === 'failed'
+  const x = rig({
+    maxLive: () => max,
+    interruptNever: true,
+    plan: (r) => (refuse && r.thread.id === 'trip' ? { refused: { code: 'start_failed', detail: 'no' } } : goodPlan(r)),
+    pieces: { threads: () => [SDK, OTHER] },
+  })
+  await x.w.runner.restore()
+  await x.pass()
+  if (from !== 'off') await x.w.runner.notify('trip')
+  if (from === 'parked') {
+    x.sdk.last().finishTurn()
+    await flush()
+    const parked = x.w.runner.park('trip', 'owner')
+    for (let i = 0; i < 4; i++) {
+      await flush()
+      x.clock.advance(5_000)
+    }
+    await parked
+  }
+  expect(x.w.runner.stateOf('trip')).toBe(from)
+  refuse = false
+  await x.w.runner.notify('other')
+  max = 1
+  x.posts.length = 0
+  x.control(action)
+  await x.pass()
+  if (message) {
+    x.wake()
+    await x.pass()
+  }
+  x.sdk.last().finishTurn()
+  await flush()
+  x.posts.length = 0
+  x.clock.advance(30_000)
+  await flush()
+  expect(x.w.runner.stateOf('other')).toBe('stopping')
+  expect(x.w.runner.stateOf('trip')).toBe(from)
+  return x
+}
+const tripLines = (posts: string[]) => posts.filter((t) => t.includes('cancelled') || t.includes('parked'))
+
+/** A failed thread with a restart held for a slot. */
+async function failedHeld() {
+  const o = { others: 0, refuse: false }
+  const x = rig({
+    maxLive: () => 1,
+    elsewhere: () => o.others,
+    plan: (r) => (o.refuse ? { refused: { code: 'start_failed', detail: 'no' } } : goodPlan(r)),
+  })
   await x.idle()
-  x.control('park', 'governor')
+  o.refuse = true
+  x.control('restart')
   await x.pass()
-  outcome = 'sent'
-  x.clock.advance(5_000)
+  expect(x.w.runner.stateOf('trip')).toBe('failed')
+  o.refuse = false
+  o.others = 1
+  x.posts.length = 0
+  return { x, o }
+}
+
+// ---- a start that a park cancelled stays cancelled when the bridge restarts ----
+
+type Rig = ReturnType<typeof rig>
+/** The bridge that comes after `x`, on the same home, with nothing to hold a start; long enough for any start to come. */
+async function nextBridge(x: Rig) {
+  x.w.runner.detach()
+  const y = rig({ home: x.home })
+  await y.w.runner.restore()
+  await y.pass()
+  await outlastHold(y)
+  return y
+}
+
+/** Failed threads that still owe a message, by what waits to start them; `line`: what the park says. */
+const OWED_FAILED: Record<string, { line: string; make: () => Promise<Rig> }> = {
+  'a held restart that a message joined': {
+    line: CANCELLED_BOTH('restart'),
+    make: async () => {
+      const { x } = await failedHeld()
+      x.clock.advance(20_000)
+      x.control('restart')
+      await x.pass()
+      x.wake()
+      await x.pass()
+      return x
+    },
+  },
+  'a held start for a message only': {
+    line: CANCELLED('start'),
+    make: async () => {
+      const { x } = await failedHeld()
+      x.wake()
+      await x.pass()
+      return x
+    },
+  },
+  'the next try of a message whose plan threw': { line: CANCELLED('start'), make: () => planThrew(0) },
+  // nothing waits in this bridge any more, but the next one would start for the message
+  'a message whose tries are used up': { line: CANCELLED('start'), make: () => planThrew(9) },
+  'the next try of a held restart that a message joined': {
+    line: CANCELLED_BOTH('restart'),
+    make: () => midTry('restart', 'failed', true),
+  },
+}
+/** A message's start whose plan throws, and `tries` more waits that each end in the same way. */
+async function planThrew(tries: number) {
+  const x = rig({
+    plan: () => {
+      throw new Error('no')
+    },
+  })
+  await x.w.runner.restore()
+  x.wake()
   await x.pass()
-  expect(x.posts).toHaveLength(2)
-  expect(x.quiet).toHaveLength(2)
+  for (let i = 0; i < tries; i++) {
+    x.clock.advance(30 * 60_000)
+    await flush()
+  }
+  return x
+}
+
+for (const [name, { line, make }] of Object.entries(OWED_FAILED)) {
+  /** The thread after its park. */
+  const parked = async () => {
+    const x = await make()
+    expect(x.w.runner.stateOf('trip')).toBe('failed')
+    x.posts.length = 0
+    for (let i = 0; i < 2; i++) {
+      x.control('park')
+      await x.pass()
+    }
+    expect(tripLines(x.posts)).toEqual([line])
+    return x
+  }
+
+  it(`a park over ${name} (failed thread) also holds after two bridge restarts; the next message starts it`, async () => {
+    const y = await nextBridge(await parked())
+    expect(y.w.runner.stateOf('trip')).toBe('failed')
+    const z = await nextBridge(y)
+    expect(z.w.runner.stateOf('trip')).toBe('failed')
+    expect([...y.starts, ...z.starts]).toEqual([])
+    z.wake()
+    await z.pass()
+    expect(z.w.runner.stateOf('trip')).toBe('running')
+  })
+}
+
+it('a message that a failed thread owes and no park cancelled is still delivered after a bridge restart', async () => {
+  const y = await nextBridge(await OWED_FAILED['a held start for a message only']!.make())
+  expect(y.w.runner.stateOf('trip')).toBe('running')
 })

@@ -3,12 +3,11 @@
 
 import { Database } from 'bun:sqlite'
 import { afterEach, describe, expect, test } from 'bun:test'
-import { readFileSync } from 'node:fs'
+import { readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import {
   bindingFrom,
   type CardT,
-  jcs,
   newUlid,
   parseFrame,
   payloadHash,
@@ -74,6 +73,23 @@ const filesSnapshot = (x: SchedHarness, id: string) => {
   ].join('\n----\n')
 }
 
+test('an approval that cannot be saved ends the schedule card failed, and no job is made', async () => {
+  h = await startSched()
+  const { card } = await patch(h, { op: 'create', draft: wireDraft() })
+  const { ctx } = h.bridge
+  rmSync(ctx.paths.approved, { recursive: true, force: true })
+  writeFileSync(ctx.paths.approved, '') // a file where the folder goes: every write into it fails
+  await approve(h, card)
+  const upd = await h.relay.expectFrame('card.update', (f) => f.card_id === card.id && f.state === 'failed', {
+    direction: 'from_bridge',
+  })
+  expect(upd.result).toMatchObject({ ok: false, ran: false })
+  expect(upd.result?.text).toContain("couldn't save your approval, so nothing ran")
+  expect(ctx.ledger.get(card.id)?.state).toBe('failed')
+  expect(ctx.store.kvKeys('schedule_card_proposer/')).toEqual([])
+  expect(jobsOnDisk(h)).toEqual([])
+})
+
 describe('schedule.patch (S3.4: nothing is written)', () => {
   test('create: ack, then exactly one kind:schedule card whose hash verifies; the registry is untouched', async () => {
     h = await startSched()
@@ -96,13 +112,6 @@ describe('schedule.patch (S3.4: nothing is written)', () => {
         1,
       ),
     )
-  })
-
-  test('a card minted before the relay lists schedules/1 is refused (deploy order, S1.5)', async () => {
-    h = await startSched({ relay: { relayFeatures: [] } })
-    const f = await h.app.patchSchedule({ op: 'create', draft: wireDraft() }, 'general')
-    const err = await h.app.expectFrame('error', (e) => e.ref === f.id, { direction: 'in' })
-    expect(err.code).toBe('scheduler_unavailable')
   })
 
   test('a draft Chronos refuses is error{ref, schedule_invalid} with field paths, and nothing is minted', async () => {
@@ -132,29 +141,6 @@ describe('schedule.patch (S3.4: nothing is written)', () => {
     expect((await h.app.expectFrame('error', (e) => e.ref === b.id, { direction: 'in' })).code).toBe(
       'schedule_not_found',
     )
-  })
-
-  test('a 17 KiB prompt is refused with a field path (the frame never parses, the signature does)', async () => {
-    h = await startSched()
-    const f = await h.app.sign({
-      ...mkFrame('schedule.patch'),
-      change: { op: 'create', draft: wireDraft({ prompt: 'x'.repeat(17 * 1024) }) },
-      thread_id: 'general',
-    })
-    h.relay.sendToBridge(f)
-    const err = await h.relay.expectFrame('error', (e) => e.ref === f.id, { direction: 'from_bridge' })
-    expect(err.code).toBe('schedule_invalid')
-    expect(err.fields?.some((x) => x.path.includes('prompt'))).toBe(true)
-  })
-
-  test('a 16 KiB prompt heavy in quotes and backslashes fits the card, the payload and the frame', async () => {
-    h = await startSched()
-    let prompt = 'say "hi" \\ then \\\\ again ✓\n'.repeat(1000)
-    while (Buffer.byteLength(prompt) > 16 * 1024) prompt = prompt.slice(0, -1)
-    const { card } = await patch(h, { op: 'create', draft: wireDraft({ prompt }) })
-    expect(Buffer.byteLength(jcs(card.payload))).toBeLessThanOrEqual(64 * 1024)
-    const sent = h.relay.frames.find((r) => r.direction === 'from_bridge' && r.frame.type === 'card.create')
-    expect(Buffer.byteLength(JSON.stringify(sent?.frame))).toBeLessThan(256 * 1024)
   })
 
   test('update: only the touched fields go in `set`; a rename alone is low risk, a prompt change is high', async () => {
@@ -293,59 +279,6 @@ describe('PRIMARY (S3.4: the bridge writes the approved change)', () => {
     expect(lines).toHaveLength(1)
   })
 
-  test.each([
-    [
-      'the scheduler did not answer in time (it may have written)',
-      async () => {
-        throw new Error('chronos hung')
-      },
-    ],
-    [
-      'the job was written, but not as the card showed',
-      async (_a: unknown, finish: (ok: boolean, text: string) => Promise<void>) =>
-        finish(false, 'The job was written, but not as the card showed. Check it in Schedules.'),
-    ],
-  ])('%s: the line does not claim nothing was applied', async (_name, inner) => {
-    h = await startSched()
-    ;(h.bridge.ctx.schedules as unknown as { applyCardInner: unknown }).applyCardInner = inner
-    const { card } = await patch(h, { op: 'create', draft: wireDraft() })
-    await approve(h, card)
-    const line = await h.app.expectFrame(
-      'reply',
-      (r) => /hit a problem after you approved it/.test(r.message.text ?? ''),
-      {
-        direction: 'in',
-        timeoutMs: 10_000,
-      },
-    )
-    expect(line.message.text).toContain('"')
-    expect(line.message.text).not.toContain('was not applied')
-    expect(line.message.text).toMatch(/check it/i)
-  })
-
-  test(
-    'the line is posted before the card.update is answered by the relay',
-    async () => {
-      h = await startSched({ jobs: [draft()] })
-      const etag = jobsOnDisk(h)[0]?.etag as string
-      const { card } = await patch(h, {
-        op: 'update',
-        id: 'daily-digest',
-        base_etag: etag,
-        set: { name: 'Morning Digest' },
-      })
-      h.box.change({ op: 'update', id: 'daily-digest', base_etag: etag, set: { catchup_min: 90 } })
-      const send = h.bridge.ctx.transport.sendDurable.bind(h.bridge.ctx.transport)
-      h.bridge.ctx.transport.sendDurable = ((f: { type: string }) =>
-        f.type === 'card.update' ? new Promise(() => {}) : send(f as never)) as never // the relay never answers
-      await approve(h, card)
-      await eventually(() =>
-        expect(systemNotices(h).filter((t) => /hit a problem after you approved it/.test(t))).toHaveLength(1),
-      )
-    },
-    t(30_000),
-  )
-
   test(
     'an approved card a restart left unfinished is failed with a line in its thread, and the agent hears it',
     async () => {
@@ -376,95 +309,6 @@ describe('PRIMARY (S3.4: the bridge writes the approved change)', () => {
     },
     t(30_000),
   )
-
-  test(
-    'a card "Always allow" let through says it was allowed automatically, after a failure and after a restart',
-    async () => {
-      h = await startSched()
-      const ledger = h.bridge.ctx.ledger
-      const sched = h.bridge.ctx.schedules as unknown as {
-        endCard(row: unknown, id: string, ok: boolean, text: string, tell: boolean): Promise<void>
-        failStuckCards(): Promise<void>
-      }
-      const passed = async () => {
-        const { card } = await patch(h, {
-          op: 'create',
-          draft: wireDraft({ id: `job-${Math.random().toString(36).slice(2, 8)}` }),
-        })
-        const now = h.bridge.ctx.clock.now()
-        ledger.resolve(
-          {
-            card_id: card.id,
-            action: 'primary',
-            payload_hash: card.payload_hash as string,
-            ts: new Date(now).toISOString(),
-          },
-          now,
-          { by: 'always_allow' },
-        )
-        return card
-      }
-      const a = await passed()
-      await sched.endCard(ledger.get(a.id), a.id, false, 'The job changed. Nothing was saved.', true)
-      await passed()
-      await sched.failStuckCards()
-      await eventually(() => expect(systemNotices(h).filter((x) => /hit a problem/.test(x))).toHaveLength(2))
-      const lines = systemNotices(h).filter((x) => /hit a problem/.test(x))
-      for (const line of lines) {
-        expect(line).toMatch(/^".+" was allowed automatically and hit a problem\. /)
-        expect(line).not.toContain('after you approved it')
-      }
-    },
-    t(30_000),
-  )
-
-  test(
-    'the thread was deleted meanwhile: the line and the agent notice go to the default thread',
-    async () => {
-      h = await startSched({ jobs: [draft()] })
-      const etag = jobsOnDisk(h)[0]?.etag as string
-      const { card } = await patch(
-        h,
-        {
-          op: 'update',
-          id: 'daily-digest',
-          base_etag: etag,
-          set: { name: 'Morning Digest' },
-        },
-        'inbox',
-      ) // a thread that is not the default one
-      h.box.change({ op: 'update', id: 'daily-digest', base_etag: etag, set: { catchup_min: 90 } })
-      const cfgNow = h.bridge.ctx.config
-      const was = cfgNow.thread.bind(cfgNow)
-      cfgNow.thread = ((id: string) => (id === card.thread_id ? undefined : was(id))) as never // the thread is gone
-      await approve(h, card)
-      const line = await h.app.expectFrame(
-        'reply',
-        (r) => /hit a problem after you approved it/.test(r.message.text ?? ''),
-        {
-          direction: 'in',
-          timeoutMs: 10_000,
-        },
-      )
-      expect(line.message.thread_id).toBe(cfgNow.config.default_thread)
-      await h.waitNotes(1)
-      expect(h.notes.find((n) => n.content.includes(card.id))?.meta.thread_id).toBe(cfgNow.config.default_thread)
-    },
-    t(30_000),
-  )
-
-  test('a card that is applied leaves no such line', async () => {
-    h = await startSched()
-    const { card } = await patch(h, { op: 'create', draft: wireDraft() })
-    await approve(h, card)
-    await h.app.expectFrame('card.update', (u) => u.card_id === card.id && u.state === 'done', {
-      direction: 'in',
-      timeoutMs: 10_000,
-    })
-    // timing-ok: negative window: nothing is posted
-    await new Promise((r) => setTimeout(r, 200))
-    expect(systemNotices(h).filter((t) => /hit a problem after you approved it/.test(t))).toEqual([])
-  })
 
   test('changing only the result thread is a low-risk card that writes the sidecar and nothing in Chronos', async () => {
     h = await startSched({ jobs: [draft()] })

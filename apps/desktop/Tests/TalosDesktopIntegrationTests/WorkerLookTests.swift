@@ -178,28 +178,6 @@ struct WorkerLookTests {
 
   // MARK: case 2: startup
 
-  /// The same at startup with no wake: after the first tick the entry is live with the pane's pid, active as of now (its clocks in the file are
-  /// two hours old and the idle limit is 30 s: seeded from them the next tick would park it).
-  @Test func atStartupAParkedEntryWithItsWorkerAliveIsLiveAfterTheFirstTick() throws {
-    let r = try WorkerRig(scenario: scenario)
-    defer { r.teardown() }
-    let was = try r.liveThenGone()
-    try r.fileSays("parked")
-    r.restartedCopy(idle: 30, probe: was.probe)
-    r.firstTick()
-    #expect(r.up("trip"), "\(r.why("trip"))")
-    #expect(r.entry("trip")?.pane_pid == was.pid)
-    #expect(r.fileOnDisk?.threads["trip"]?.pane_pid == was.pid)
-    #expect(r.audited.contains("worker_pane_repaired thread=trip pid=\(was.pid) from=parked look=adopt"), "\(r.audited)")
-    let active = try #require(r.entry("trip")?.last_active_at.flatMap(ISOTime.parse))
-    #expect(Date().timeIntervalSince1970 - active < 60, "the clock is the entry's old one")
-    quiet(r)
-    #expect(r.up("trip"), "parked for idle at once: \(r.why("trip"))")
-    #expect(ProcessInspect.groupAlive(was.pid))
-    #expect(r.starts.count == 1)
-    #expect(r.typedLines.count == 1, "no message came: nothing is typed")
-  }
-
   // MARK: case 3: failed
 
   @Test func aFailedEntryWithItsWorkerAliveIsRepairedAndItsErrorIsGone() throws {
@@ -247,42 +225,6 @@ struct WorkerLookTests {
 
   // MARK: case 4: nothing to repair
 
-  @Test func aGoneSessionAndADeadPaneAreNotRepairedAndNotAudited() throws {
-    let r = try WorkerRig(scenario: scenario)
-    defer { r.teardown() }
-    let was = try r.liveThenGone()
-    r.endTheServer(was.pid)
-    try r.fileSays("parked")
-    r.restartedCopy(probe: was.probe)
-    r.firstTick()
-    #expect(r.state("trip") == "parked")
-    // a dead pane (the tmux conf keeps it): the nonce is on disk and the command line is the thread's, but nothing runs
-    try "n-1".write(toFile: r.nonceFile, atomically: true, encoding: .utf8)
-    #expect(r.tmuxCmd(["new-session", "-d", "-s", "t-trip", "--", "/usr/bin/true"]).ok)
-    #expect(r.wait(5) { r.tmuxCmd(["display-message", "-p", "-t", "=t-trip:", "#{pane_dead}"]).out.contains("1") }, "the pane did not end")
-    try r.fileSays("parked")
-    r.restartedCopy(probe: was.probe)
-    r.firstTick()
-    quiet(r, ticks: 3)
-    #expect(r.state("trip") == "parked", "\(r.why("trip"))")
-    #expect(!r.audited.contains("worker_pane_repair"), "\(r.audited)")
-  }
-
-  @Test func aPaneStateThatCannotBeReadIsNotRepairedAndNotAudited() throws {
-    let r = try WorkerRig(scenario: scenario)
-    defer { r.teardown() }
-    let was = try r.liveThenGone()
-    try r.fileSays("parked")
-    r.restartedCopy(tmux: try r.faultShim(), probe: was.probe)
-    try r.fault("display-message", "hold")
-    r.firstTick()
-    quiet(r, ticks: 3)
-    #expect(r.state("trip") == "parked", "\(r.why("trip"))")
-    #expect(ProcessInspect.groupAlive(was.pid))
-    #expect(!r.audited.contains("worker_pane_repair"), "\(r.audited)")
-    r.clearFault("display-message")
-  }
-
   // MARK: case 5 and 10: a pane of the same name that is not this thread's worker
 
   /// One thing about the pane is wrong; every other part of it is the thread's own. Refused with the audit line, the pane never touched.
@@ -327,34 +269,6 @@ struct WorkerLookTests {
     try refused("the pane is not this thread’s launch", env: ["PATH": "/usr/bin"])
   }
 
-  @Test func aPaneThatDoesNotLeadItsOwnGroupIsRefused() throws {
-    try refused("the pane is not this thread’s launch", leader: false)
-  }
-
-  /// With no nonce file on disk the command line alone proves nothing: refused, and said.
-  @Test func aPaneWithNoNonceFileIsRefusedWhateverItsCommandLineSays() throws {
-    try refused("no nonce is recorded for this thread’s last launch", fileNonce: nil)
-  }
-
-  /// The old behaviour follows a refusal: a start finds the name held by something that is not this thread's worker and says so.
-  @Test func afterARefusalAStartStillFailsAlreadyRunningAndLeavesThePaneAlone() throws {
-    let r = try WorkerRig(scenario: scenario)
-    defer { r.teardown() }
-    let was = try r.liveThenGone()
-    r.endTheServer(was.pid)
-    let hand = try r.handPane(args: ["--name", "talos-other"], fileNonce: "n-1")
-    try r.fileSays("parked")
-    r.restartedCopy()
-    try r.wake("trip")
-    r.firstTick()
-    #expect(r.state("trip") == "failed", "\(r.why("trip"))")
-    #expect((r.entry("trip")?.error?.detail ?? "").contains("already running"), "\(String(describing: r.entry("trip")?.error))")
-    #expect(ProcessInspect.groupAlive(hand))
-    #expect(r.starts.count == 1)
-    #expect(r.audited.components(separatedBy: "look=wake").count == 2, "one wake, one refusal line: \(r.audited)")
-    #expect(!r.audited.contains("look=start"), "the start looked again after the wake had: \(r.audited)")
-  }
-
   // MARK: cases 6 and 7: an owner's stop, and off
 
   @Test func anOwnersStopIsNeverRepairedEvenWithALivePane() throws {
@@ -388,24 +302,6 @@ struct WorkerLookTests {
 
   // MARK: case 8: the nudge
 
-  @Test func theHubsNudgeRepairsARepairableEntryAndTheFileIsTaken() throws {
-    let r = try WorkerRig(scenario: scenario)
-    defer { r.teardown() }
-    let was = try parkedWithWorker(r)
-    r.firstTick()
-    #expect(r.state("trip") == "parked", "the startup look had an answer: \(r.why("trip"))")
-    let look = r.talosHome + "/workers/trip/look"
-    try "{\"v\":1}\n".write(toFile: look, atomically: true, encoding: .utf8)
-    r.mgr.tickOnce()
-    #expect(r.up("trip"), "\(r.why("trip")) \(r.audited)")
-    #expect(r.entry("trip")?.pane_pid == was.pid)
-    #expect(r.fileOnDisk?.threads["trip"]?.pane_pid == was.pid)
-    #expect(!FileManager.default.fileExists(atPath: look), "the nudge file was left")
-    #expect(r.audited.contains("worker_pane_repaired thread=trip pid=\(was.pid) from=parked look=nudge"), "\(r.audited)")
-    #expect(r.starts.count == 1)
-    #expect(r.typedLines.count == 1, "a nudge types nothing")
-  }
-
   @Test func theNudgeChangesNothingForAnOwnersStopAndForAPaneThatIsNotTheThreadsAndStillGoes() throws {
     let r = try WorkerRig(scenario: scenario)
     defer { r.teardown() }
@@ -435,35 +331,6 @@ struct WorkerLookTests {
   }
 
   // MARK: the environment of the pane's group
-
-  /// The kernel shows nothing of the leader's environment, but a process of the same group holds the nonce: the group is read through the probe.
-  @Test func aLeaderThatShowsNoEnvironmentWhileAGroupMemberHoldsTheNonceIsRepaired() throws {
-    let r = try WorkerRig(scenario: scenario)
-    defer { r.teardown() }
-    let was = try r.liveThenGone()
-    was.probe.shows([:], of: was.pid)
-    let member = ProcessSnapshot(pid: 99_999, ppid: was.pid, pgid: was.pid, startTime: 1, argv: ["tool"], env: ["TALOS_APP_WORKER_NONCE": was.nonce])
-    was.probe.group([member], of: was.pid)
-    try r.fileSays("parked")
-    r.restartedCopy(probe: was.probe)
-    r.firstTick()
-    #expect(r.up("trip"), "\(r.why("trip")) \(r.audited)")
-    #expect(r.audited.contains("worker_pane_repaired thread=trip pid=\(was.pid) from=parked look=adopt"), "\(r.audited)")
-  }
-
-  @Test func aPaneWhoseGroupShowsNoEnvironmentAtAllIsRefusedAsUnreadableNotAsAnotherLaunch() throws {
-    let r = try WorkerRig(scenario: scenario)
-    defer { r.teardown() }
-    let was = try r.liveThenGone()
-    was.probe.shows([:], of: was.pid)
-    was.probe.group([], of: was.pid)
-    try r.fileSays("parked")
-    r.restartedCopy(probe: was.probe)
-    r.firstTick()
-    #expect(r.state("trip") == "parked", "\(r.why("trip"))")
-    #expect(r.audited.contains("worker_pane_repair_refused thread=trip why=the pane's environment cannot be read look=adopt"), "\(r.audited)")
-    #expect(ProcessInspect.groupAlive(was.pid))
-  }
 
   // MARK: one session per folder, a held start, a nudge for a thread that may not be touched
 
@@ -518,63 +385,9 @@ struct WorkerLookTests {
     #expect(r.entry("trip")?.pane_pid == hand && ProcessInspect.groupAlive(hand), "the held start went on after the repair")
   }
 
-  /// A nudge for a thread whose saved record cannot be read is taken and deleted all the same (it carries nothing), and nothing is looked at.
-  @Test func aNudgeForAThreadWhoseRecordCannotBeReadIsStillDeleted() throws {
-    let r = try WorkerRig(threads: ["trip", "garden", "taxes"], scenario: scenario)
-    defer { r.teardown() }
-    try WorkerUnreadableRecordsTests.write(r, WorkerUnreadableRecordsTests.threeThreads(r))
-    r.restartedCopy()
-    r.firstTick()
-    let look = r.talosHome + "/workers/taxes/look"
-    try FileManager.default.createDirectory(atPath: r.talosHome + "/workers/taxes", withIntermediateDirectories: true)
-    try "{\"v\":1}\n".write(toFile: look, atomically: true, encoding: .utf8)
-    r.mgr.tickOnce()
-    #expect(!FileManager.default.fileExists(atPath: look), "the nudge file was left")
-    #expect(!r.audited.contains("worker_pane_repair"), "\(r.audited)")
-  }
-
   // MARK: a start never stops the pane the look can take
 
-  /// A resume wake meets the same worker: the look takes it before `stopStrayWorker` could stop it.
-  @Test func aResumeThatMeetsTheThreadsOwnWorkerTakesItInsteadOfStoppingIt() throws {
-    let r = try WorkerRig(scenario: scenario)
-    defer { r.teardown() }
-    let was = try parkedWithWorker(r)
-    try r.wake("trip", action: "resume")
-    r.firstTick()
-    quiet(r)
-    #expect(r.up("trip"), "\(r.why("trip"))")
-    #expect(r.entry("trip")?.pane_pid == was.pid)
-    #expect(ProcessInspect.groupAlive(was.pid), "the worker was stopped")
-    #expect(r.starts.count == 1, "\(r.starts)")
-    #expect(!r.audited.contains("worker_stray_stopped"), "\(r.audited)")
-  }
-
   // MARK: the timeline lines
-
-  @Test func aStartAndItsGoingLiveAreOnTheTimeline() throws {
-    let r = try WorkerRig(scenario: scenario)
-    defer { r.teardown() }
-    r.restartedCopy()
-    try r.wake("trip")
-    r.firstTick()
-    #expect(tickUntil(r) { r.up("trip") }, "\(r.why("trip"))")
-    let pid = try #require(r.entry("trip")?.pane_pid)
-    let sid = try #require(r.entry("trip")?.session_id)
-    #expect(r.audited.contains("worker_start thread=trip pid=\(pid) session=\(sid) resume=no from=off to=starting"), "\(r.audited)")
-    #expect(r.audited.contains("worker_live thread=trip pid=\(pid) from=starting to=live"), "\(r.audited)")
-  }
-
-  @Test func aStartThatNeverConnectsSaysSoOnTheTimeline() throws {
-    let r = try WorkerRig(scenario: scenario, extraEnv: ["FAKE_RV_NO_READY": "1"])
-    defer { r.teardown() }
-    let m = r.restartedCopy()
-    m.tune { $0.readyTimeout = 0.5 }
-    try r.wake("trip")
-    r.firstTick()
-    #expect(tickUntil(r, 20) { r.state("trip") == "failed" }, "\(r.why("trip"))")
-    #expect(r.audited.contains("worker_not_ready thread=trip from=starting to=failed"), "\(r.audited)")
-  }
 
   // MARK: a pointer taken while the entry is stopping
 

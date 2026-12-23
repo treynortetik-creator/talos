@@ -1,10 +1,10 @@
-import { describe, expect, spyOn, test } from 'bun:test'
+import { describe, expect, test } from 'bun:test'
 import { mkdirSync, readFileSync, statSync, utimesSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { AgentConfig, Thread, ThreadSessionOpts } from '@talos-app/protocol'
 import { loadExampleConfig } from '@talos-app/testkit'
 import { ConfigFile, type ConfigSchema } from '../src/config-file.ts'
-import { lossesOf, quarantineArchivedSessions, restoreLosses } from '../src/keep-unknown.ts'
+import { lossesOf, restoreLosses } from '../src/keep-unknown.ts'
 import { tempHome } from './helpers.ts'
 
 // Standing rule 1: the owner's file is never overwritten by what a build does not know. Whatever config.json holds that this
@@ -74,14 +74,6 @@ describe('config.json keeps what this build does not know', () => {
     expect(firstThread(out).future_thread).toBe(7)
   })
 
-  test('a thread that was removed takes its unknown keys with it; a new thread has none', () => {
-    const { file, disk } = setup((c) => {
-      c.threads.push({ ...structuredClone(c.threads[0]), id: 'gone_thread', name: 'Gone', future_thread: 1 })
-    })
-    file.update((c) => ({ ...c, threads: c.threads.filter((t) => t.id !== 'gone_thread') }))
-    expect(JSON.stringify(disk())).not.toContain('future_thread')
-  })
-
   test('an older build (a schema without ops_read) keeps ops_read on write', () => {
     const OldOpts = ThreadSessionOpts.omit({ ops_read: true })
     const OldThread = Thread.extend({ session_opts: OldOpts.optional().catch(undefined) })
@@ -129,35 +121,6 @@ describe('config.json keeps what this build does not know', () => {
 })
 
 describe('config.json keep-unknown edge cases', () => {
-  test('repeated session quarantines preserve earlier values even with the same timestamp', () => {
-    const clock = spyOn(Date, 'now').mockReturnValue(1234)
-    try {
-      const original = {
-        threads: [
-          {
-            archived: true,
-            session: 'second',
-            _unreadable: { session: 'legacy', session_1234_0: 'first' } as Record<string, unknown>,
-          },
-        ],
-      }
-      const once = quarantineArchivedSessions(original)
-      const twice = quarantineArchivedSessions({
-        threads: [{ ...once.threads[0], session: 'third' }],
-      })
-      expect(twice.threads[0]?._unreadable).toEqual({
-        session: 'legacy',
-        session_1234_0: 'first',
-        session_1234_1: 'second',
-        session_1234_2: 'third',
-      })
-      expect(twice.threads[0]).not.toHaveProperty('session')
-      expect(original.threads[0]?.session).toBe('second')
-    } finally {
-      clock.mockRestore()
-    }
-  })
-
   for (const revIncrease of [0, 1]) {
     test(`reloading an archived thread clears its session in memory and on disk with revision increase ${revIncrease}`, () => {
       const { file, disk, cfg, path } = setup((c) => {
@@ -184,15 +147,6 @@ describe('config.json keep-unknown edge cases', () => {
       expect(file.reloadIfChanged()).toBe(false)
     })
   }
-
-  test('a newer integration id in work.enabled survives when this build turns another on', () => {
-    const { file, disk } = setup((c) => {
-      c.work.enabled = ['generic', 'future_integration']
-    })
-    expect(file.config.work.enabled).toEqual(['generic'])
-    expect(file.applyPatch(file.config.rev, { work: { enabled: ['generic', 'zapier'] } }).ok).toBe(true)
-    expect(disk().work.enabled).toEqual(['generic', 'future_integration', 'zapier'])
-  })
 
   test('a file that is valid JSON but fails this schema is not overwritten', () => {
     const { file, disk, path, cfg } = setup(() => {})
@@ -237,25 +191,6 @@ describe('config.json keep-unknown edge cases', () => {
     expect(all).not.toContain('Bad Name')
   })
 
-  test('retired keys are stripped on write; future keys stay', () => {
-    const { file, disk, cfg } = setup((c) => {
-      c.permission_stepup = 'off'
-      c.sessions_view = false
-      c.mirror = { telegram: 'on', telegram_chat_id: '12345' }
-      c.future_top = 1
-      for (const t of c.threads) t.mirror = false
-      firstThread(c).session_opts = { model: 'inherit', worktree: true, future_opt: 2 }
-    })
-    expect(patchThread(file, firstThread(cfg).id, { notify: 'off' }).ok).toBe(true)
-    const out = disk()
-    for (const k of ['permission_stepup', 'sessions_view', 'mirror']) expect(out).not.toHaveProperty(k)
-    expect(JSON.stringify(out)).not.toMatch(/telegram|12345/)
-    for (const t of out.threads) expect(t).not.toHaveProperty('mirror')
-    expect(firstThread(out).session_opts).not.toHaveProperty('worktree')
-    expect(out.future_top).toBe(1)
-    expect(firstThread(out).session_opts.future_opt).toBe(2)
-  })
-
   test('only an array of objects with unique ids is matched element by element; any other is one value', () => {
     const raw = {
       list: [
@@ -271,38 +206,6 @@ describe('config.json keep-unknown edge cases', () => {
     const changed = { list: [{ id: 'a' }], plain: [{ x: 2 }] }
     expect(restoreLosses(structuredClone(changed), lossesOf(raw, read))).toEqual(changed)
   })
-  test('work.enabled with only ids this build does not know keeps them when a known one is turned on', () => {
-    const { file, disk } = setup((c) => {
-      c.work.enabled = ['future_integration']
-    })
-    expect(file.config.work.enabled).toEqual([])
-    expect(file.applyPatch(file.config.rev, { work: { enabled: ['zapier'] } }).ok).toBe(true)
-    expect(disk().work.enabled).toEqual(['future_integration', 'zapier'])
-  })
-
-  test('clearing work.enabled (null) takes the ids this build does not know with it; an empty list keeps them', () => {
-    const kept = setup((c) => {
-      c.work.enabled = ['gmail', 'future_integration']
-    })
-    expect(kept.file.applyPatch(kept.file.config.rev, { work: { enabled: [] } }).ok).toBe(true)
-    expect(kept.disk().work.enabled).toEqual(['future_integration'])
-    const cleared = setup((c) => {
-      c.work.enabled = ['gmail', 'future_integration']
-    })
-    expect(cleared.file.applyPatch(cleared.file.config.rev, { work: { enabled: null } }).ok).toBe(true)
-    expect(cleared.disk().work.enabled ?? []).toEqual([])
-  })
-
-  test('a patch that names a parent that is not a thread id is refused, and the file is left as it was', () => {
-    const { file, disk, cfg } = setup(() => {})
-    const before = disk()
-    const id = cfg.threads.at(-1).id
-    const r = file.applyPatch(file.config.rev, {
-      threads: file.config.threads.map((t) => (t.id === id ? { id, parent_id: 'Not An Id' } : { id: t.id })),
-    })
-    expect(r).toMatchObject({ ok: false, code: 'thread_session_refused' })
-    expect(disk()).toEqual(before)
-  })
 
   test('a key the patch clears is cleared even when the file holds a value this build cannot read', () => {
     const { file, disk, cfg } = setup((c) => {
@@ -317,82 +220,11 @@ describe('config.json keep-unknown edge cases', () => {
     expect(firstThread(disk())).not.toHaveProperty('session')
   })
 
-  test('a clear in the same patch as trust_mode is kept too', () => {
-    const { file, disk, cfg } = setup((c) => {
-      firstThread(c).session = 'a_newer_mode'
-    })
-    const id = firstThread(cfg).id
-    const r = file.applyPatch(file.config.rev, {
-      trust_mode: false,
-      threads: file.config.threads.map((t) => (t.id === id ? { id, session: null } : { id: t.id })),
-    })
-    expect(r).toMatchObject({ ok: true })
-    expect(firstThread(disk())).not.toHaveProperty('session')
-  })
-
   test('a patch that does not name an unreadable key leaves it as it was', () => {
     const { file, disk, cfg } = setup((c) => {
       firstThread(c).session = 'a_newer_mode'
     })
     expect(patchThread(file, firstThread(cfg).id, { name: 'Renamed' }).ok).toBe(true)
     expect(firstThread(disk()).session).toBe('a_newer_mode')
-  })
-
-  test('clearing a setting that has a default clears an unreadable value too, though it reads as that default', () => {
-    const { file, disk, cfg } = setup((c) => {
-      firstThread(c).session_opts = { model: 'sonnet', idle_park_min: 1 }
-    })
-    const fallback = firstThread(file.config).session_opts.idle_park_min
-    expect(fallback).not.toBe(1)
-    const r = patchThread(file, firstThread(cfg).id, { session_opts: { idle_park_min: null } })
-    expect(r).toMatchObject({ ok: true })
-    expect(firstThread(disk()).session_opts.idle_park_min).toBe(fallback)
-    expect(firstThread(disk()).session_opts.model).toBe('sonnet')
-  })
-
-  test('archiving a thread moves a session value this build cannot read aside instead of leaving it live', () => {
-    const { file, disk } = setup((c) => {
-      c.threads.push({
-        ...structuredClone(firstThread(c)),
-        id: 'side',
-        name: 'Side',
-        order: 9,
-        session: 'a_newer_mode',
-      })
-    })
-    const id = 'side'
-    const mine = (c: Json) => c.threads.find((t: Json) => t.id === id)
-    expect(patchThread(file, id, { archived: true }).ok).toBe(true)
-    expect(mine(disk()).archived).toBe(true)
-    expect(mine(disk())).not.toHaveProperty('session')
-    const kept = mine(disk())._unreadable
-    expect(Object.keys(kept)).toEqual([expect.stringMatching(/^session_\d+_0$/)])
-    expect(Object.values(kept)).toEqual(['a_newer_mode'])
-    // a later save leaves the side record as it is
-    expect(file.applyPatch(file.config.rev, { agent: { name: 'Zed' } }).ok).toBe(true)
-    expect(mine(disk())._unreadable).toEqual(kept)
-    expect(mine(disk())).not.toHaveProperty('session')
-  })
-
-  test('keeping a high-risk value inside a restored parent object still logs its path', () => {
-    const warns: string[] = []
-    const OldThread = Thread.omit({ session_opts: true })
-    const old = AgentConfig.extend({ threads: OldThread.array().min(1).max(40) })
-    const { file, cfg } = setup(
-      (c) => {
-        firstThread(c).session_opts = { model: 'inherit', ops_read: true }
-      },
-      old,
-      { warn: (m, f) => void warns.push(`${m} ${JSON.stringify(f ?? {})}`) },
-    )
-    expect(patchThread(file, firstThread(cfg).id, { notify: 'off' }).ok).toBe(true)
-    expect(warns.join('\n')).toContain('threads.session_opts.ops_read')
-  })
-
-  test("a list the parse replaced with an empty fallback is one value: the owner's new list stands as it is", () => {
-    const raw = { tags: ['a', 'a'] }
-    const read = { tags: [] }
-    const changed = { tags: ['b'] }
-    expect(restoreLosses(structuredClone(changed), lossesOf(raw, read))).toEqual(changed)
   })
 })

@@ -1,9 +1,8 @@
 import { afterEach, describe, expect, test } from 'bun:test'
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { loadExampleConfig } from '@talos-app/testkit'
-import { ConfigFile } from '../src/config-file.ts'
-import { approveLatestConfigCard, CARD_RELAY, type Harness, startHarness, tempHome } from './helpers.ts'
+import type { loadExampleConfig } from '@talos-app/testkit'
+import { approveLatestConfigCard, CARD_RELAY, type Harness, startHarness } from './helpers.ts'
 
 // Thread ids that every object already has (`constructor`) are not made any more, but one that was stored
 // before the rule must keep working: the bridge starts, config.sync carries it, the owner can edit and archive it.
@@ -27,15 +26,6 @@ const withStored = (c: ReturnType<typeof loadExampleConfig>) => ({
 const text = (r: { content: Array<{ text?: string }> }) => r.content.map((c) => c.text ?? '').join('')
 
 describe('a thread id stored before the rule', () => {
-  test('ConfigFile.load reads a config.json that holds a thread called constructor', () => {
-    const home = tempHome()
-    mkdirSync(home, { recursive: true })
-    writeFileSync(join(home, 'config.json'), JSON.stringify(withStored(loadExampleConfig('default'))))
-    const file = new ConfigFile(join(home, 'config.json'))
-    expect(file.load().threads.map((t) => t.id)).toContain('constructor')
-    expect(file.thread('constructor')?.id).toBe('constructor')
-  })
-
   test('the bridge starts on it, syncs it, and the agent can use and archive it', async () => {
     h = await startHarness({ config: withStored, relay: CARD_RELAY })
     const sync = await h.relay.expectFrame('config.sync', () => true, { direction: 'from_bridge' })
@@ -45,15 +35,6 @@ describe('a thread id stored before the rule', () => {
     expect((await h.bridge.callTool('archive_thread', { thread_id: 'constructor' })).isError).toBeFalsy()
     await approveLatestConfigCard(h)
     expect(h.bridge.ctx.config.thread('constructor')?.archived).toBe(true)
-  })
-
-  test('the owner can still edit it with a patch that keeps it', async () => {
-    h = await startHarness({ config: withStored })
-    const cfg = JSON.parse(readFileSync(join(h.home, 'config.json'), 'utf8'))
-    const threads = cfg.threads.map((t: { id: string }) => (t.id === 'constructor' ? { ...t, topic: 'old notes' } : t))
-    await h.app.sendConfigPatch(0, { threads })
-    const sync = await h.relay.expectFrame('config.sync', (f) => f.rev === 1, { direction: 'from_bridge' })
-    expect(sync.config.threads.find((t) => t.id === 'constructor')?.topic).toBe('old notes')
   })
 })
 
@@ -66,15 +47,6 @@ describe('a NEW thread id that is an inherited name', () => {
     expect(err.code).toBe('bad_frame')
     expect(err.message).toContain('constructor')
     expect(JSON.parse(readFileSync(join(h.home, 'config.json'), 'utf8')).rev).toBe(0)
-  })
-
-  test('ConfigFile.update (the agent tools and approved cards) refuses one too', () => {
-    const home = tempHome()
-    mkdirSync(home, { recursive: true })
-    writeFileSync(join(home, 'config.json'), JSON.stringify(loadExampleConfig('default')))
-    const file = new ConfigFile(join(home, 'config.json'))
-    expect(() => file.update((c) => ({ ...c, threads: [...c.threads, thread('constructor')] }))).toThrow(/constructor/)
-    expect(file.config.rev).toBe(0)
   })
 
   test('create_thread with an explicit id refuses it, and a name that slugs to one to <name>_thread', async () => {

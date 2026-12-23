@@ -1,11 +1,12 @@
 // A thread session's status as the owner sees it (the mock the owner approved, 2026-11-13): a dot and a short line on the thread list
 // row, and a sheet with the whole sentence, what to do at the Mac, and the way to a pending request. Words: words.ts.
-import { useState } from 'react'
+import { type ComponentProps, useState } from 'react'
 import { cn } from '../../ui/cn.ts'
 import { IconClose } from '../../ui/icons.tsx'
 import { Link } from '../../ui/link.tsx'
 import { type DotShape, StatusDot } from '../../ui/StatusDot.tsx'
-import { Sheet, SheetClose, SheetContent, SheetDescription, SheetTitle, SheetTrigger } from '../../ui/sheet.tsx'
+import { Sheet, SheetClose, SheetContent, SheetDescription, SheetTitle } from '../../ui/sheet.tsx'
+import { HEADER_WORD } from '../threads/headerFold.ts'
 import type { SessionTone, SessionWords } from './words.ts'
 
 /** Colour and mark per tone: never colour alone (the mark differs too). */
@@ -16,7 +17,7 @@ export const SESSION_TONE: Record<SessionTone, { cls: string; shape: DotShape; w
   idle: { cls: 'text-text-2', shape: 'ring', word: 'Idle' },
   parked: { cls: 'text-text-2', shape: 'quarter', word: 'Parked' },
   failed: { cls: 'text-danger', shape: 'solid', word: 'Stopped' },
-  offline: { cls: 'text-text-2', shape: 'ring', word: 'Offline' },
+  offline: { cls: 'text-text-2', shape: 'off', word: 'Offline' },
   none: { cls: 'text-text-2', shape: 'ring', word: 'Idle' },
 }
 
@@ -47,23 +48,55 @@ const ON_CHROME: Record<SessionTone, string> = {
   none: 'text-on-chrome-2',
 }
 
+export const SESSION_DETAILS_TITLE = "This thread's agent"
+
+/**
+ * Whether the details are open. Kept by the header, not by the pill: the pill goes away while the header has no room for it, and
+ * the open sheet must not go with it. With no session left to tell of, the sheet closes, and stays closed when one is back.
+ */
+export function useSessionDetails(words: SessionWords | null) {
+  const [open, setOpen] = useState(false)
+  if (open && !words) setOpen(false)
+  return { open, setOpen }
+}
+
 /** The sheet: what the session is doing, since when, what to do, and the request when one waits. */
-function SessionSheet({
+export function SessionDetails({
+  words,
+  open,
+  onOpenChange,
+  ...sheet
+}: Omit<ComponentProps<typeof SessionSheet>, 'words'> & {
+  words: SessionWords | null
+  open: boolean
+  onOpenChange: (open: boolean) => void
+}) {
+  return (
+    <Sheet open={open && words !== null} onOpenChange={onOpenChange}>
+      {words && <SessionSheet words={words} {...sheet} />}
+    </Sheet>
+  )
+}
+
+export function SessionSheet({
   words,
   cardHref,
   side,
+  fallbackFocus,
 }: {
   words: SessionWords
   cardHref?: string | undefined
   side: 'bottom' | 'right'
+  /** Takes the focus on close when the pill or menu row that opened the sheet is gone. */
+  fallbackFocus?: (() => HTMLElement | null) | undefined
 }) {
   const t = SESSION_TONE[words.tone]
   return (
-    <SheetContent side={side} className="pb-[max(1rem,env(safe-area-inset-bottom))]">
+    <SheetContent side={side} fallbackFocus={fallbackFocus} className="pb-[max(1rem,env(safe-area-inset-bottom))]">
       <div data-testid="session-sheet" className="text-text">
         <div className="flex items-start gap-2">
           <SheetTitle className="m-0 flex-1 text-xs font-semibold uppercase tracking-[var(--tracking-caps)] text-text-2">
-            This thread's agent
+            {SESSION_DETAILS_TITLE}
           </SheetTitle>
           <SheetClose className="-mt-2 -mr-2 grid size-11 shrink-0 place-items-center rounded-pill hover:bg-surface-2 focus-visible:outline-2 focus-visible:outline-focus">
             <IconClose width={18} height={18} />
@@ -96,46 +129,53 @@ function SessionSheet({
 }
 
 /**
- * The header's session pill: the word and mark (the mark alone on the narrowest phones); a tap opens the sheet. `onChrome` for
+ * The header's session pill: the word and mark (the mark alone on the narrowest phones); a tap opens the details (SessionDetails). `onChrome` for
  * the phone's black header. A polite live region says the short words when they change, as the old status dot did.
  */
 export function SessionPill({
   words,
-  cardHref,
+  open,
+  onOpen,
   onChrome = false,
+  markOnly = false,
 }: {
   words: SessionWords
-  cardHref: string | undefined
+  open: boolean
+  onOpen: () => void
   onChrome?: boolean
+  /** The header has no room for the word (a large text size): the mark alone, as on the narrowest phones. */
+  markOnly?: boolean
 }) {
-  const [open, setOpen] = useState(false)
   const t = SESSION_TONE[words.tone]
   return (
-    <Sheet open={open} onOpenChange={setOpen}>
+    <>
       {/* the phone header has no other live text; the desktop header's own live region already says `short` */}
       {onChrome && (
         <span aria-live="polite" className="sr-only" data-testid="session-live">
           {words.short}
         </span>
       )}
-      <SheetTrigger asChild>
-        <button
-          type="button"
-          data-testid="phone-session-pill"
-          aria-label={`${t.word}: ${words.short}. Details`}
-          className={cn(
-            'relative inline-flex min-h-8 shrink-0 items-center gap-1 rounded-pill border border-current px-2 text-xs',
-            // a 44 px target around the slim pill
-            'before:absolute before:-inset-y-1.5 before:-inset-x-1 before:content-[""]',
-            'focus-visible:outline-2 focus-visible:outline-focus',
-            onChrome ? ON_CHROME[words.tone] : t.cls,
-          )}
-        >
-          <StatusDot shape={t.shape} size={8} />
-          <span className="max-[379px]:sr-only">{t.word}</span>
-        </button>
-      </SheetTrigger>
-      <SessionSheet words={words} cardHref={cardHref} side={onChrome ? 'bottom' : 'right'} />
-    </Sheet>
+      <button
+        type="button"
+        data-testid="phone-session-pill"
+        aria-label={`${t.word}: ${words.short}. Details`}
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        data-opens="session"
+        onClick={onOpen}
+        className={cn(
+          'relative inline-flex min-h-8 shrink-0 items-center gap-1 rounded-pill border border-current px-2 text-xs',
+          // a 44 px target around the slim pill
+          'before:absolute before:-inset-y-1.5 before:-inset-x-1 before:content-[""]',
+          'focus-visible:outline-2 focus-visible:outline-focus',
+          onChrome ? ON_CHROME[words.tone] : t.cls,
+        )}
+      >
+        <StatusDot shape={t.shape} size={8} />
+        <span {...HEADER_WORD} className={markOnly ? 'sr-only' : 'max-[379px]:sr-only'}>
+          {t.word}
+        </span>
+      </button>
+    </>
   )
 }

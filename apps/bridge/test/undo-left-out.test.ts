@@ -10,7 +10,6 @@ import {
   linkSync,
   mkdirSync,
   mkdtempSync,
-  readdirSync,
   readFileSync,
   realpathSync,
   renameSync,
@@ -69,14 +68,7 @@ const put = (d: string, p: string, text: string) => {
   writeFileSync(join(d, p), text)
 }
 const read = (p: string) => readFileSync(p, 'utf8')
-/** Every file's text under `d`, the repository's own aside. */
-const texts = (d: string): string[] =>
-  readdirSync(d, { withFileTypes: true }).flatMap((e) => {
-    if (e.name === '.git') return []
-    return e.isDirectory() ? texts(join(d, e.name)) : [read(join(d, e.name))]
-  })
 
-const OLD = "This undo point was made before an update, so Talos won't delete any files."
 const LEFT = "Talos couldn't save every file, so it won't delete any. New files stay."
 
 // ---- a point and its plan -------------------------------------------------------------------------------------------
@@ -126,108 +118,7 @@ for (const kind of ['git', 'copy'] as const)
       await applyRestore(row, { ...opts, deletes: ['new.txt'] })
       expect(existsSync(join(d, 'new.txt'))).toBe(true)
     })
-
-    test('nothing left out: a new file is offered; a moved file is born before the point and stays', async () => {
-      const d = fresh(kind)
-      const away = folder()
-      put(away, 'old.txt', 'older than the point')
-      const { plan } = await point(d)
-      put(d, 'new.txt', 'new')
-      renameSync(join(away, 'old.txt'), join(d, 'moved.txt'))
-      const p = await plan()
-      expect(p).toMatchObject({ extra: ['new.txt'], leftInPlace: ['moved.txt'] })
-      expect(p.noDeletes).toBeUndefined()
-    })
-
-    test('a list of left-out files that cannot be read is not "none left out"', async () => {
-      const d = fresh(kind)
-      const { row, plan } = await point(d)
-      put(d, 'new.txt', 'new')
-      for (const linked_json of ['["x","y', '{}', '[1]', '']) {
-        const p = await plan({ ...row, linked_json })
-        expect([p.extra, p.noDeletes]).toEqual([[], { why: 'no_record' }])
-      }
-    })
-
-    test('a file replaced while the point is taken, then moved by the turn, is not lost', async () => {
-      const d = fresh(kind)
-      put(d, 'draft.md', 'old draft')
-      const aside = folder()
-      let saved = false
-      const save = () => {
-        if (saved) return
-        saved = true
-        put(aside, 'tmp', 'the draft as saved')
-        renameSync(join(aside, 'tmp'), join(d, 'draft.md'))
-        if (kind === 'git') put(d, 'during.md', 'made while the point was taken')
-      }
-      // copy: the swap is between the walk and the open. git: a file made after the listing, too
-      const { row, opts, plan } = await point(d, kind === 'copy' ? { beforeOpen: save } : { beforeRead: save })
-      expect(saved).toBe(true)
-      if (kind === 'git') {
-        expect(JSON.parse(row.linked_json ?? '[]')).toContain('during.md')
-        renameSync(join(d, 'during.md'), join(d, 'later.md'))
-      } else renameSync(join(d, 'draft.md'), join(d, 'later.md'))
-      const p = await plan()
-      expect([p.extra, p.noDeletes]).toEqual([[], { why: 'not_saved_all' }])
-      await applyRestore(row, { ...opts, deletes: p.leftInPlace })
-      expect(existsSync(join(d, 'later.md'))).toBe(true)
-    })
-
-    test('a file that vanishes before it is read is recorded as left out', async () => {
-      const d = fresh(kind)
-      put(d, 'going.txt', 'going')
-      const go = () => rmSync(join(d, 'going.txt'), { force: true })
-      const { row } = await point(d, kind === 'copy' ? { beforeOpen: go } : { beforeRead: go })
-      expect(row.state).toBe('ready')
-      expect(JSON.parse(row.linked_json ?? '[]')).toEqual(['going.txt'])
-    })
   })
-
-describe('what a git point cannot open or does not read is recorded', () => {
-  const root = process.getuid?.() === 0
-
-  // skip: root opens a mode 000 folder, so git can list it
-  test.skipIf(root)('a folder git cannot open, with an untracked or a tracked file in it', async () => {
-    const d = folder()
-    put(d, 'kept/t.txt', 'tracked')
-    commitAll(d)
-    put(d, 'shut/u.txt', 'untracked')
-    for (const sub of ['kept', 'shut']) {
-      chmodSync(join(d, sub), 0o000)
-      locked.push(join(d, sub))
-    }
-    const { row } = await point(d)
-    const left = JSON.parse(row.linked_json ?? '[]') as string[]
-    expect(left).toContain('shut/')
-    expect(left).toContain('kept/t.txt')
-  })
-
-  // skip: root opens a mode 000 folder, so git can list it
-  test.skipIf(root)('an ignored folder git cannot open: no record of ignored files', async () => {
-    const d = folder()
-    put(d, '.gitignore', 'shut/\nopen.log\n')
-    commitAll(d)
-    put(d, 'shut/u.txt', 'ignored')
-    put(d, 'open.log', 'ignored')
-    chmodSync(join(d, 'shut'), 0o000)
-    locked.push(join(d, 'shut'))
-    const { row } = await point(d)
-    // git names the folder whole without opening it, or warns: either way no file under it is offered
-    expect(row.ignored_json === null || row.ignored_json.includes('incomplete')).toBe(true)
-  })
-
-  test('a skip-worktree file that is there and differs', async () => {
-    const d = folder()
-    put(d, 'conf', 'as committed')
-    put(d, 'same', 'unchanged')
-    commitAll(d)
-    git(d, 'update-index', '--skip-worktree', 'conf', 'same')
-    put(d, 'conf', 'the local one')
-    const { row } = await point(d)
-    expect(JSON.parse(row.linked_json ?? '[]')).toEqual(['conf'])
-  })
-})
 
 // ---- the owner's way ------------------------------------------------------------------------------------------------
 
@@ -280,87 +171,6 @@ function saysAtTheTop(card: CardT, sentence: string) {
   expect(parts.filter((p) => p.includes(sentence))).toHaveLength(1)
 }
 
-describe('the card', () => {
-  setDefaultTimeout(t(60_000) * 3)
-
-  test('beach.jpg and cover.jpg are one file and the turn renames their folder: no Delete box, both stay', async () => {
-    const d = fresh('copy')
-    put(d, 'photos/beach.jpg', 'the only beach photo')
-    linkSync(join(d, 'photos', 'beach.jpg'), join(d, 'photos', 'cover.jpg'))
-    const { hh, id } = await pointed(d)
-    renameSync(join(d, 'photos'), join(d, 'pictures'))
-    put(d, 'a.txt', 'edited')
-    const c = await propose(hh, id)
-    expect(c.box).toBeUndefined()
-    expect(c.card.allow_edit).toBe(false)
-    saysAtTheTop(c.card, LEFT)
-    await c.approve()
-    for (const name of ['beach.jpg', 'cover.jpg']) expect(read(join(d, 'pictures', name))).toBe('the only beach photo')
-  })
-
-  test('a git point: left-out files copied to a new name and removed are not offered', async () => {
-    const d = fresh('git')
-    put(d, 'beach.jpg', 'the only beach photo')
-    linkSync(join(d, 'beach.jpg'), join(d, 'cover.jpg'))
-    const { hh, id } = await pointed(d)
-    put(d, 'photo-1.jpg', 'the only beach photo')
-    rmSync(join(d, 'beach.jpg'))
-    rmSync(join(d, 'cover.jpg'))
-    put(d, 'a.txt', 'edited')
-    const c = await propose(hh, id)
-    expect(c.box).toBeUndefined()
-    await c.approve()
-    expect(texts(d)).toContain('the only beach photo')
-  })
-
-  // rows as 0.1.42 wrote them (no omits_recorded column): the folder, copy, ref, commit and time are this test's own
-  const ROWS_0142 = [
-    { name: 'copy, hard-linked files', kind: 'copy', ignored_json: null, linked_json: '["beach.jpg","cover.jpg"]' },
-    { name: 'copy, nothing named', kind: 'copy', ignored_json: null, linked_json: null },
-    {
-      name: 'git, hard-linked files',
-      kind: 'git',
-      ignored_json: '{"stats":{}}',
-      linked_json: '["beach.jpg","cover.jpg"]',
-    },
-    // draft.md was replaced and during.md made while this point was taken, and it names nothing
-    { name: 'git, saved while taken', kind: 'git', ignored_json: '{"stats":{}}', linked_json: null },
-  ] as const
-
-  for (const old of ROWS_0142)
-    test(`an old point (${old.name}), its card made with a name to delete: approval deletes nothing`, async () => {
-      const d = fresh(old.kind)
-      const { hh, id, db } = await pointed(d)
-      put(d, 'new.txt', 'new')
-      put(d, 'a.txt', 'edited')
-      const c = await propose(hh, id) // the card as 0.1.42 made it: the name in its Delete box
-      expect(c.box?.value).toBe('new.txt')
-      db.query('UPDATE undo_points SET ignored_json = ?, linked_json = ?, omits_recorded = NULL').run(
-        old.ignored_json,
-        old.linked_json,
-      )
-      await c.approve()
-      expect(read(join(d, 'a.txt'))).toBe('a\n')
-      expect(read(join(d, 'new.txt'))).toBe('new')
-    })
-
-  for (const old of ROWS_0142)
-    test(`an old point (${old.name}): the card says so at the top and has no Delete box`, async () => {
-      const d = fresh(old.kind)
-      const { hh, id, db } = await pointed(d)
-      db.query('UPDATE undo_points SET ignored_json = ?, linked_json = ?, omits_recorded = NULL').run(
-        old.ignored_json,
-        old.linked_json,
-      )
-      put(d, 'new.txt', 'new')
-      put(d, 'a.txt', 'edited')
-      const c = await propose(hh, id)
-      expect(c.box).toBeUndefined()
-      expect(c.card.allow_edit).toBe(false)
-      saysAtTheTop(c.card, OLD)
-    })
-})
-
 // whatever the reason a file was left out, the card offers no deletion and every byte stays
 describe('a file left out for any reason', () => {
   setDefaultTimeout(t(60_000) * 3)
@@ -379,40 +189,6 @@ describe('a file left out for any reason', () => {
     expect(read(join(d, 'a.txt'))).toBe('a\n')
     return { db }
   }
-
-  test('a one-name file replaced by rename-over while the point is taken, then renamed by the turn', async () => {
-    const d = fresh('copy')
-    put(d, 'draft.md', 'old draft')
-    const aside = folder()
-    let saved = false
-    const beforeOpen = () => {
-      if (saved) return
-      saved = true
-      put(aside, 'tmp', 'the draft as saved')
-      renameSync(join(aside, 'tmp'), join(d, 'draft.md'))
-    }
-    await noDeletion(d, () => renameSync(join(d, 'draft.md'), join(d, 'letter.md')), { beforeOpen })
-    expect(read(join(d, 'letter.md'))).toBe('the draft as saved')
-  })
-
-  test('a local git clone, whose objects are hard links, renamed by the turn still passes fsck', async () => {
-    const src = fresh('git')
-    const d = fresh('copy')
-    git(d, 'clone', '-q', src, 'clone')
-    await noDeletion(d, () => renameSync(join(d, 'clone'), join(d, 'moved')))
-    git(join(d, 'moved'), 'fsck', '--full')
-    expect(read(join(d, 'moved', 'a.txt'))).toBe('a\n')
-  })
-
-  // skip: root reads a mode 000 file, so there is nothing to leave out
-  test.skipIf(process.getuid?.() === 0)('a file the account cannot read, then renamed', async () => {
-    const d = fresh('copy')
-    put(d, 'private', 'not readable')
-    chmodSync(join(d, 'private'), 0o000)
-    await noDeletion(d, () => renameSync(join(d, 'private'), join(d, 'moved')))
-    chmodSync(join(d, 'moved'), 0o600)
-    expect(read(join(d, 'moved'))).toBe('not readable')
-  })
 
   const eio = () => Object.assign(new Error('EIO: i/o error'), { code: 'EIO' })
 

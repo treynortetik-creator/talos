@@ -2,6 +2,7 @@ import AppKit
 import Foundation
 import Testing
 import TalosDesktopCore
+import WebKit
 
 @testable import TalosDesktop
 
@@ -27,70 +28,66 @@ struct CompanionKeepOutGuiTests {
     #expect(fx.defaults.dictionaryRepresentation().filter { $0.key.hasPrefix(CompanionController.Key.posPrefix) }.count == saved)
   }
 
-  @Test func aDisplayChangeWhileASheetIsOpenKeepsHimOffIt() throws {
+  @Test func aSwitchUnderHimMovesHimOffItAndHeGoesHomeWhenItIsGone() throws {
+    // issue 1581: he stood on the Seasonal looks switch
     _ = NSApplication.shared
     let fx = CompanionFixture(enabled: true)
     defer { fx.done() }
-    let p = try #require(fx.controller.spritePanelForTest)
-    let sheet = p.frame.insetBy(dx: -150, dy: -80)
-    fx.controller.setKeepOut(sheet)
-    fx.controller.screensChangedForTest()
-    #expect(!p.frame.intersects(sheet))
-  }
-
-  @Test func hisControlsFollowHimWhenASheetMovesHimAside() throws {
-    _ = NSApplication.shared
-    let fx = CompanionFixture(enabled: true)
-    defer { fx.done() }
-    let p = try #require(fx.controller.spritePanelForTest)
-    fx.controller.hoverForTest(true)
-    fx.spin(0.3)
-    #expect(fx.controller.controlsAreShowing)
-    fx.controller.setKeepOut(p.frame.insetBy(dx: -150, dy: -80))
-    let c = try #require(fx.controller.controlsPanelForTest)
-    #expect(c.isVisible)
-    #expect(!c.frame.intersects(p.frame), "the controls stay beside him, not over him")
-    #expect(abs(c.frame.midX - p.frame.midX) < 200 && abs(c.frame.midY - p.frame.midY) < 200, "and not left where he was")
-  }
-
-  @Test func aWalkUnderWayStopsWhenASheetOpensAndNoTimerIsLeft() throws {
-    _ = NSApplication.shared
-    let fx = CompanionFixture(enabled: true)
-    defer { fx.done() }
-    fx.inputs.session = .running(busy: false)
-    let timersBefore = fx.controller.activeTimerCount  // a running session keeps its own deadline timer; only the walk's must go
-    fx.controller.startRoundsForTest()
-    #expect(fx.controller.isWalking)
-    let p = try #require(fx.controller.spritePanelForTest)
-    fx.controller.setKeepOut(p.frame.insetBy(dx: -150, dy: -80))
-    #expect(!fx.controller.isWalking && !fx.controller.walkTimerIsLive)
-    #expect(fx.controller.activeTimerCount <= timersBefore, "no walk timer outlives the walk: \(fx.controller.activeTimerCount) vs \(timersBefore)")
-    #expect(!p.frame.intersects(try #require(fx.controller.keepOut)))
-  }
-
-  @Test func aWalkCutByASheetDoesNotCarryHimHomeUnderTheSheetAndHeGoesHomeAfterItCloses() throws {
-    // R1-2 and R1-3: the pointer rests on him when the sheet opens, so the cut walk leaves homeAfterCutWalk set
-    _ = NSApplication.shared
-    let fx = CompanionFixture(enabled: true)
-    defer { fx.done() }
-    fx.inputs.session = .running(busy: false)
     let p = try #require(fx.controller.spritePanelForTest)
     let home = p.frame
-    let timersBefore = fx.controller.activeTimerCount
-    fx.controller.startRoundsForTest()
-    #expect(fx.controller.isWalking)
-    fx.pointer = CGPoint(x: p.frame.midX, y: p.frame.midY)
-    let sheet = home.insetBy(dx: -150, dy: -80)
-    fx.controller.setKeepOut(sheet)
-    fx.pointer = CGPoint(x: -5000, y: -5000)
-    fx.spin(0.5)  // the pointer is away: returnHomeIfOff runs, and must not take him under the sheet
-    #expect(!p.frame.intersects(sheet), "R1-2")
-    // R1-3: the sheet closes while the pointer is over home: he stays, then goes home once the pointer leaves
-    fx.pointer = CGPoint(x: home.midX, y: home.midY)
-    fx.controller.setKeepOut(nil)
-    fx.pointer = CGPoint(x: -5000, y: -5000)
-    fx.spin(0.5)
-    #expect(p.frame == home, "R1-3: the trip home is finished once the pointer leaves")
-    #expect(fx.controller.activeTimerCount <= timersBefore, "the poll for the trip home is gone once he is home")
+    let toggle = CGRect(x: home.midX - 22, y: home.midY - 12, width: 44, height: 24)
+    fx.controller.setKeepOut(nil, controls: [toggle])
+    #expect(!p.frame.intersects(toggle))
+    #expect(fx.screens[0].visibleFrame.contains(p.frame))
+    // the page scrolls: another control is under his spot, then none
+    let next = toggle.offsetBy(dx: 0, dy: 20)
+    fx.controller.setKeepOut(nil, controls: [next])
+    #expect(!p.frame.intersects(next))
+    fx.controller.setKeepOut(nil, controls: [toggle.offsetBy(dx: -600, dy: 300)])
+    #expect(p.frame == home)
   }
+
+  /// How a walk that began beside his saved spot can end before or after the page frees that spot.
+  enum WalkEnd: CaseIterable, Sendable { case freedDuringTheWalk, freedAfterTheWalk, cutByThePointerThenFreed, freedThenCutByThePointer }
+
+  /// A window whose place on the screen the test decides; it is never shown.
+  final class CoverableWindow: NSWindow {
+    var covered = false
+    var holdsKey = false
+    override var isVisible: Bool { true }
+    override var isMiniaturized: Bool { false }
+    override var isKeyWindow: Bool { holdsKey }
+    override var occlusionState: NSWindow.OcclusionState { covered ? [] : .visible }
+  }
+
+  /// A signed-in page with a sheet and one button, and what the companion was last told.
+  final class Told {
+    var sheet: CGRect?
+    var controls: [CGRect] = []
+    var calls = 0
+  }
+
+  func pageInWindow() -> (WebController, CoverableWindow, Told) {
+    _ = NSApplication.shared
+    let wv = WKWebView(frame: CGRect(x: 0, y: 0, width: 1000, height: 700), configuration: WKWebViewConfiguration())
+    let w = CoverableWindow(contentRect: wv.frame, styleMask: [.titled], backing: .buffered, defer: true)
+    w.isReleasedWhenClosed = false
+    w.contentView = wv
+    let c = WebController()
+    c.useWebViewForTest(wv, windowVisible: true, window: w)
+    w.delegate = c
+    let told = Told()
+    c.onModalKeepOut = { sheet, _, controls in
+      told.sheet = sheet
+      told.controls = controls
+      told.calls += 1
+    }
+    c.nativeMessage(.ready(signedIn: true, features: []))
+    c.nativeMessage(.modalView(TerminalViewRect(x: 100, y: 100, width: 400, height: 300), composer: false))
+    c.nativeMessage(.controlsView([TerminalViewRect(x: 120, y: 340, width: 80, height: 30)]))
+    return (c, w, told)
+  }
+
+  func post(_ name: Notification.Name, _ w: NSWindow) { NotificationCenter.default.post(name: name, object: w) }
+
 }

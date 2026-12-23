@@ -7,10 +7,23 @@ import { MainState } from './main-state.ts'
 
 export const HEALTH_FEATURE = 'health/1'
 
-/** Below this the Mac's disk counts as nearly full: Health turns red and the watchdog pushes once. */
+/**
+ * Below this the Mac's disk counts as nearly full: Health turns red and the watchdog pushes once. The relay's own volume never
+ * counts as nearly full above it either.
+ */
 export const DISK_LOW_BYTES = 2 * 1024 ** 3
 /** Back above this the episode is over and the next fill-up pushes again (the gap stops it flapping around the line). */
 export const DISK_RECOVERED_BYTES = 4 * 1024 ** 3
+
+/**
+ * 507 for an upload that would leave the relay's volume without the free space its database needs (#2327). The app, the share
+ * page and the agent show `message` as it is.
+ */
+export const RELAY_STORAGE_LOW = {
+  error: 'relay_storage_low',
+  message:
+    'The Talos server is almost out of storage, so it takes no new files. Free up space or make its volume bigger, then try again.',
+} as const
 
 /** `no_alert_path` = 0 push subscriptions AND ntfy off AND no iPhone reachable by APNs. */
 export const RelayProblem = z.enum(['storage_full', 'no_alert_path'])

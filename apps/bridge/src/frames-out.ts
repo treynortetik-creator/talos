@@ -10,6 +10,7 @@ import {
   type McpServerEntryT,
   type MessageT,
   newUlid,
+  SESSION_SUPPORTED_MODELS_FEATURE,
   SESSION_TURN_THREAD_FEATURE,
   type SessionInventoryT,
   type SessionStateT,
@@ -91,6 +92,8 @@ export const errorFrame = (
   message: string,
   ref?: string,
   fields?: Array<{ path: string; message: string }>,
+  /** Not a refusal: the message `ref` waits on the relay for its device to be paired. */
+  waiting = false,
 ): Of<'error'> => ({
   ...env(now),
   type: 'error',
@@ -100,6 +103,7 @@ export const errorFrame = (
   ...(fields?.length
     ? { fields: fields.slice(0, 20).map((f) => ({ path: f.path.slice(0, 80), message: f.message.slice(0, 200) })) }
     : {}),
+  ...(waiting ? { waiting } : {}),
 })
 
 /** The last lines of a quiet pane, for the app only (protocol quiet-lines.ts): ephemeral, never queued or stored. `lines` are already sanitized. */
@@ -119,7 +123,7 @@ export const quietLinesFrame = (
 export const receiptFrame = (
   now: number,
   messageId: string,
-  state: 'delivered' | 'seen',
+  state: 'waiting' | 'delivered' | 'seen',
   undo?: { state: 'ready' | 'not_saved' | 'too_large' },
 ): Of<'receipt'> => ({
   ...env(now),
@@ -206,6 +210,7 @@ export const devicePinnedFrame = (
   ok: boolean,
   reason?: Of<'device.pinned'>['reason'],
   first?: boolean,
+  again?: boolean,
 ): Of<'device.pinned'> => ({
   ...env(now),
   type: 'device.pinned',
@@ -213,6 +218,7 @@ export const devicePinnedFrame = (
   ok,
   ...(reason ? { reason } : {}),
   ...(first ? { first: true as const } : {}),
+  ...(again ? { again: true as const } : {}),
 })
 
 export const historyPageFrame = (
@@ -248,8 +254,11 @@ type ReadAnswer =
   | 'files.sent_list'
   | 'memory.folders_result'
   | 'mcp_added.result'
+  | 'waiting.result'
   | 'nyx.read_result'
   | 'voice.local_result'
+  | 'secret.result'
+  | 'secret.keys_result'
 export const readAnswerFrame = <T extends ReadAnswer>(
   now: number,
   type: T,
@@ -289,6 +298,12 @@ export const sessionMcpServersFrame = (now: number, servers: McpServerEntryT[]):
   servers,
   at: new Date(now).toISOString(),
 })
+/** An inventory as this relay reads it: `supported_models` only for one that lists SESSION_SUPPORTED_MODELS_FEATURE (an older one refuses the whole list). */
+export function wireInventory(inventory: SessionInventoryT, relayFeatures: readonly string[]): SessionInventoryT {
+  if (relayFeatures.includes(SESSION_SUPPORTED_MODELS_FEATURE)) return inventory
+  const { supported_models: _models, ...rest } = inventory
+  return rest
+}
 export const sessionInventoryFrame = (now: number, inventory: SessionInventoryT): Of<'session.inventory'> => ({
   ...env(now),
   type: 'session.inventory',
@@ -305,6 +320,19 @@ export const sessionThreadInventoryFrame = (
   type: 'session.thread_inventory',
   thread_id: threadId,
   inventory,
+})
+
+/** The reply being written, as far as it is (REPLY_PARTIAL_FEATURE): the caller sends it only to a relay that lists the feature. */
+export const replyPartialFrame = (
+  now: number,
+  r: { thread: string; key: string; text: string; state: 'writing' | 'gone' },
+): Of<'reply.partial'> => ({
+  ...env(now),
+  type: 'reply.partial',
+  thread_id: r.thread,
+  key: r.key,
+  text: r.text,
+  state: r.state,
 })
 
 /** C2.5: the outcome of a `session.control` (durable; a replayed control gets the stored one back). */

@@ -5,7 +5,7 @@ import TalosDesktopCore
 
 /// The floating compose panel (DESKTOP-SPEC 6.3): a multi-line field (Wispr Flow lands in it), a thread picker with the
 /// last used thread first, Send (⌘↩), Esc. Send goes to the page as a `compose` message, which the page signs as a normal
-/// owner message. Not signed in: "Sign in first" with [Open Talos].
+/// owner message. Not able to send yet (no server joined, not signed in, ...): the reason and one button, from `ComposeGate`.
 @MainActor
 final class QuickCompose: NSObject, NSWindowDelegate, NSTextViewDelegate {
   static let shared = QuickCompose()
@@ -24,6 +24,7 @@ final class QuickCompose: NSObject, NSWindowDelegate, NSTextViewDelegate {
   private var sendButton: NSButton?
   private var signInStack: NSStackView?
   private var signInMessage: NSTextField?
+  private var signInButton: NSButton?
   private var composeStack: NSStackView?
   private var shown: [WebToNative.Thread] = []
   /// The thread a kept draft was written for (Esc keeps the draft; the picker must keep its pick with it).
@@ -93,6 +94,7 @@ final class QuickCompose: NSObject, NSWindowDelegate, NSTextViewDelegate {
     }
     requestedThread = thread
     lastEvent = nil
+    web.findRelay()  // a server joined from outside the app since it opened counts
     refresh()
   }
 
@@ -126,7 +128,12 @@ final class QuickCompose: NSObject, NSWindowDelegate, NSTextViewDelegate {
     previousApp = nil
   }
 
-  private func world() -> ComposeRefresh.World { ComposeRefresh.World(threads: web.threads, signedIn: web.signedIn, page: web.pageState) }
+  /// Why there is no box to write in, nil when there is one.
+  private var gate: ComposeGate? {
+    ComposeGate.resolve(hasServer: hasServerForTest ?? web.hasRelay, signedIn: web.signedIn, page: web.pageState)
+  }
+
+  private func world() -> ComposeRefresh.World { ComposeRefresh.World(threads: web.threads, gate: gate, page: web.pageState) }
 
   /// An open panel follows the page: a new thread list, a sign-in, or the page going away and coming back reads it again. The page
   /// announces a change before it is made, so the check waits for the next turn of the run loop.
@@ -144,14 +151,13 @@ final class QuickCompose: NSObject, NSWindowDelegate, NSTextViewDelegate {
 
   private func refresh() {
     shownWorld = world()
-    let signed = web.signedIn
-    composeStack?.isHidden = !signed
-    signInStack?.isHidden = signed
-    // Not signed in is three different things (audit D46): the owner is signed out, the page is still loading, or Talos can't be reached.
-    switch web.pageState {
-    case .unreachable: signInMessage?.stringValue = PageState.unreachableLine
-    case .loading: signInMessage?.stringValue = "Connecting to Talos…"
-    default: signInMessage?.stringValue = "Sign in first"
+    let why = gate
+    composeStack?.isHidden = why != nil
+    signInStack?.isHidden = why == nil
+    // No box is four different things (audit D46, #2348): no server, signed out, still loading, or Talos can't be reached.
+    if let why {
+      signInMessage?.stringValue = why.line
+      signInButton?.title = why.button
     }
     let hasDraft = !(text?.string ?? "").isEmpty
     // A kept draft wins: the pick stays on the thread the draft was written for. `requestedThread` only applies to an empty field.
@@ -181,7 +187,7 @@ final class QuickCompose: NSObject, NSWindowDelegate, NSTextViewDelegate {
 
   private func statusInputs(keeping: String?) -> ComposeStatus.Inputs {
     var i = ComposeStatus.Inputs()
-    i.signedIn = web.signedIn
+    i.signedIn = gate == nil
     i.hasThreads = !shown.isEmpty
     i.threadGone = threadGone
     i.sending = sending
@@ -206,6 +212,10 @@ final class QuickCompose: NSObject, NSWindowDelegate, NSTextViewDelegate {
   var pickedThreadForTest: String? { selectedThreadId() }
   var statusForTest: String { status?.stringValue ?? "" }
   var signInMessageForTest: String { signInMessage?.stringValue ?? "" }
+  var signInButtonForTest: String { signInButton?.title ?? "" }
+  func pressSignInButtonForTest() { signInButton?.performClick(nil) }
+  /// Tests: whether this Mac has a server, for a controller that was given a page but no address.
+  var hasServerForTest: Bool?
   var sendEnabledForTest: Bool { sendButton?.isEnabled ?? false }
   func setTextForTest(_ s: String) {
     if panel == nil { build() }
@@ -240,7 +250,7 @@ final class QuickCompose: NSObject, NSWindowDelegate, NSTextViewDelegate {
     let p = Panel(
       contentRect: NSRect(x: 0, y: 0, width: 520, height: 260), styleMask: [.titled, .closable, .utilityWindow],
       backing: .buffered, defer: false)
-    p.title = "Quick compose"
+    p.title = MacWords.quickMessageName
     p.level = .floating
     p.isReleasedWhenClosed = false
     p.hidesOnDeactivate = false
@@ -284,10 +294,12 @@ final class QuickCompose: NSObject, NSWindowDelegate, NSTextViewDelegate {
     pop.setContentHuggingPriority(.defaultHigh, for: .vertical)
     scroll.widthAnchor.constraint(equalTo: compose.widthAnchor).isActive = true
 
-    let msg = NSTextField(wrappingLabelWithString: "Sign in first")
+    let msg = NSTextField(wrappingLabelWithString: ComposeGate.signedOut.line)
     msg.font = .boldSystemFont(ofSize: 15)
+    msg.preferredMaxLayoutWidth = 488  // the panel's width less its insets: a longer line wraps instead of widening the panel
     signInMessage = msg
-    let open = NSButton(title: "Open Talos", target: self, action: #selector(openTalos))
+    let open = NSButton(title: ComposeGate.signedOut.button, target: self, action: #selector(signInPressed))
+    signInButton = open
     let signIn = NSStackView(views: [msg, open])
     signIn.orientation = .vertical
     signIn.alignment = .leading
@@ -311,9 +323,10 @@ final class QuickCompose: NSObject, NSWindowDelegate, NSTextViewDelegate {
     signInStack = signIn
   }
 
-  @objc private func openTalos() {
+  /// The button does what its title says: with no server it opens the Join a server sheet, else the Talos window.
+  @objc private func signInPressed() {
     panel?.orderOut(nil)
-    web.show()
+    if gate == .noServer, let join = web.openLocalJoin { join() } else { web.show() }
   }
 
   private func selectedThreadId() -> String? { popup?.selectedItem?.representedObject as? String }
@@ -353,7 +366,7 @@ final class QuickCompose: NSObject, NSWindowDelegate, NSTextViewDelegate {
     case .failure(.tooLong): applyStatus(event: ComposeStatus.tooLongLine)
     case .failure(.unknownThread): applyStatus(event: ComposeStatus.pickLine)
     case .success(let m):
-      guard web.signedIn else { refresh(); return }
+      guard gate == nil else { refresh(); return }
       UserDefaults.standard.set(m.thread, forKey: Self.lastThreadKey)
       notTaken = false  // an earlier message may still have gone: `lost` stays, so a Send that is not taken does not wipe that warning
       sending = true

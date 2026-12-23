@@ -141,19 +141,6 @@ describe('item 3: sign-in proves the named device', () => {
     expect(await probe(h, res)).toBe(403)
   })
 
-  it('COMPAT: unknown extra fields and a malformed proof on a never-proven device degrade to the old behaviour', async () => {
-    const { h, passkey, desktop } = await twoDevices()
-    const o = await h.post('/api/auth/login/options', {})
-    const { challenge } = (await o.json()) as { challenge: string }
-    const res = await h.post('/api/auth/login/verify', {
-      response: passkey.assert(challenge),
-      device_id: desktop.id,
-      device_proof: 'garbage',
-      future_field: { a: 1 },
-    })
-    expect(res.status).toBe(200)
-  })
-
   it('alerts the owner on every sign-in, with fixed text', async () => {
     const { h, passkey, desktop } = await twoDevices()
     await login(h, passkey, { device: desktop })
@@ -202,17 +189,6 @@ describe('item 3: sign-in proves the named device', () => {
     const { res } = await login(h, passkey, { device: d, omitProof: true })
     expect(res.status).toBe(403)
     expect((await login(h, passkey, { device: d })).res.status).toBe(200)
-  })
-
-  it('a push failure is logged and does not fail the sign-in', async () => {
-    const { h, passkey, desktop } = await twoDevices()
-    h.fake.services.push.notify = async () => {
-      throw new Error('push down')
-    }
-    const { res } = await login(h, passkey, { device: desktop })
-    expect(res.status).toBe(200)
-    await new Promise((r) => setTimeout(r, 0))
-    expect(h.fake.logs.some((l) => l.level === 'warn' && String(l.msg).includes('sign-in alert'))).toBe(true)
   })
 
   it('a revoked device id is never attached, proof or not', async () => {

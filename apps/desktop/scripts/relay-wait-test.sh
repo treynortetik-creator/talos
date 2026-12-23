@@ -208,6 +208,29 @@ printf '{"relay_url":"auto","env":{"TALOS_APP_HOME":"%s"}}' "$T/apphome" > "$CFG
 inst --app "$APP"
 [ "$RC" = 0 ] && installed && [ "$(hits)" -ge 1 ] && ok "desktop.json env TALOS_APP_HOME: reads that bridge.env" || bad "env app home: rc=$RC hits=$(hits) $OUT"
 
+# macOS 15's plutil prints its error on stdout (and exits 1) when a key is missing: that text is not the app home (#2424). install.sh's
+# own relay_maybe_set runs here with a stand-in that does so on every Mac; it asks the real plutil and changes only how a failure looks.
+cat > "$T/plutil-loud" <<'S'
+#!/bin/bash
+if out="$(/usr/bin/plutil "$@" 2>/dev/null)"; then printf '%s\n' "$out"; exit 0; fi
+for last; do :; done
+echo "$last: Could not extract value, error: No value at that key path or invalid key path"
+exit 1
+S
+chmod +x "$T/plutil-loud"
+sed -n '/^relay_maybe_set() {/,/^}/p' "$INSTALL" > "$T/maybe.sh"
+maybe() { PLUTIL="$T/plutil-loud" bash -c 'set -euo pipefail; . "$1"; if relay_maybe_set; then echo maybe; else echo no; fi' _ "$T/maybe.sh" 2>&1; }
+expect_maybe() { local got; got="$(maybe)"; [ "$got" = "$2" ] && ok "plutil's error on stdout, $1: $2" || bad "plutil's error on stdout, $1: got $got, want $2"; }
+expect_maybe "bridge.env in desktop.json's app home" maybe
+for url in '"relay_url":"auto"' '"relay_url":""' '"relay_url":"https://relay.example.com/"' '"keep":"me"'; do
+  printf '{%s}' "$url" > "$CFG/desktop.json"
+  expect_maybe "$url and no bridge.env" no
+  TALOS_APP_HOME="$T/apphome" expect_maybe "$url and bridge.env in TALOS_APP_HOME" maybe
+  cp "$T/apphome/bridge.env" "$HOME/.config/talos/app/bridge.env"
+  expect_maybe "$url and bridge.env in the default home" maybe
+  rm -f "$HOME/.config/talos/app/bridge.env"
+done
+
 rm -rf "$CFG" "$T/apphome"; : > "$HITS"
 inst --app "$APP"
 [ "$RC" = 0 ] && installed && [ "$(hits)" = 0 ] && has "no relay is set" && ok "no relay configured: skips the wait, says so" || bad "not paired: rc=$RC $OUT"

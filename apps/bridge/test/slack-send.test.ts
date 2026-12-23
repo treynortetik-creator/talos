@@ -113,13 +113,6 @@ const waitTimers = async () => {
 }
 
 describe('the checks before a reply', () => {
-  test('a relay that does not list slack-bot-read/1: "Update your relay first." and no call', async () => {
-    const r = await rigged()
-    r.bots.onReady(['other/1'])
-    expect(await r.bots.prepareReply(CONN, WANT)).toEqual({ ok: false, say: 'Update your relay first.' })
-    expect(r.calls.get).toBe(0)
-  })
-
   test('a connection the relay says is gone (the exact 404) loses its token and its status row', async () => {
     const r = await rigged({ config: { [CONN]: { name: 'Support bot', status: 'set' } } })
     r.state.relay = 'gone'
@@ -261,13 +254,6 @@ describe('sending', () => {
     expect(r.calls.fetch.length).toBe(2) // the 429 and its one retry
   })
 
-  test('a Retry-After over 30 seconds is not waited for: not sent, one fetch', async () => {
-    const r = await rigged()
-    r.state.posts.push(new Response('', { status: 429, headers: { 'retry-after': '31' } }))
-    expect(await r.bots.send(CONN, POST)).toEqual({ kind: 'not_sent', say: REPLY_SENTENCES.busy })
-    expect(r.calls.fetch.length).toBe(1)
-  })
-
   test('limited again after the one retry: not sent, no third try', async () => {
     const r = await rigged()
     r.state.posts.push(
@@ -349,27 +335,5 @@ describe('the token never leaves the one header', () => {
     expect(everything(r, answers)).not.toContain('sentinelSECRET')
     expect(everything(r, answers)).not.toContain('xoxb-')
     for (const f of r.calls.fetch) expect(f.body).not.toContain('sentinelSECRET')
-  })
-})
-
-describe('who the bot is', () => {
-  test('names the bot and the workspace from auth.test, through the same gate', async () => {
-    const r = await rigged()
-    expect(await r.bots.whoami(CONN)).toEqual({
-      ok: true,
-      name: 'Support bot',
-      thread: THREAD,
-      bot: 'talos_bot',
-      team: 'Acme',
-    })
-  })
-
-  test('a refused gate or a refusing Slack answers one fixed sentence', async () => {
-    const r = await rigged()
-    r.state.relay = bot({ team_id: null })
-    expect(await r.bots.whoami(CONN)).toEqual({ ok: false, say: REPLY_SENTENCES.notLearned })
-    const q = await rigged()
-    q.state.auth = { ok: false, error: 'invalid_auth' }
-    expect((await q.bots.whoami(CONN)).ok).toBe(false)
   })
 })

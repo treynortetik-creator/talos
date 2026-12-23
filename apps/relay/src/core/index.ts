@@ -6,11 +6,11 @@ import { extname, resolve } from 'node:path'
 import { upgradeWebSocket } from '@hono/node-server'
 import {
   ActDeviceCert,
-  APNS_REGISTRATION_SKEW_MS,
   APP_CSP_HEADER,
   ApnsRegistration,
   type ApnsStatusT,
   type AppCspT,
+  ASK_FILES_FEATURE,
   appCsp,
   buildAppCsp,
   checkActCert,
@@ -37,6 +37,7 @@ import {
   routes as protocolRoutes,
   READINESS_FEATURE,
   RELAY_DESCRIPTOR_PATH,
+  RELAY_STORAGE_LOW,
   sha256Hex,
   TERM_SHELL_FEATURE,
   TERM_TYPE_FEATURE,
@@ -80,6 +81,7 @@ import { dropPushLast, dropPushLastIfTokenChanged, pushLast } from './push-last.
 import { relayDescriptor } from './relay-descriptor.ts'
 import { type CoreRuntime, findRuntime, runtimeOf } from './runtime.ts'
 import { registerShare, shareBytesSince } from './share.ts'
+import { burnNonce, signedTsFresh } from './signed-nonce.ts'
 import { isInlineMime, sniffMime } from './sniff.ts'
 import { fileResponse } from './static-files.ts'
 import { frameGate, SMALL_BODY_BYTES, uploadGate } from './upload-gate.ts'
@@ -115,6 +117,7 @@ export function register(services: RelayServices): void {
   registerShare(services) // docs/V2-FEATURES.md V4: share/1 is a relay feature (works with the Mac offline)
   registerRelayFeature(READINESS_FEATURE)
   registerRelayFeature(MCP_SIGN_IN_FEATURE)
+  registerRelayFeature(ASK_FILES_FEATURE) // a card.resolve with `attachments` passes this relay's strict schema
   registerRelayFeature(TERM_VIEW_FEATURE) // the terminal view's stream (core/term.ts); the Mac lists the same name when it can show a pane
   registerRelayFeature(TERM_TYPE_FEATURE) // typing into a pane (piece 2): the Mac lists it too, or a type open is `unsupported`
   registerRelayFeature(TERM_SHELL_FEATURE) // a shell on the Mac app (piece 3): the Mac lists it too, or a shell open is `unsupported`
@@ -396,13 +399,8 @@ routes.post('/api/push/apns', requireSession, requireCsrf, rateLimit('push_apns'
   if (!sessionActive(session)) return c.json({ error: 'unauthorized' }, 401) // a sign-out landed while the body and signature were pending
   const now = services.clock.now()
   // Fresh in both directions: a stale capture and a phone clock that is minutes off both fail, with a reason the app can show.
-  if (Math.abs(Date.parse(reg.ts) - now) > APNS_REGISTRATION_SKEW_MS) return c.json({ error: 'stale' }, 400)
-  // Single use, and it survives a restart: the insert is the check (a second one, even at the same instant, changes nothing).
-  services.db.prepare('delete from core_push_nonces where expires_at <= ?').run(now)
-  const burned = services.db
-    .prepare('insert or ignore into core_push_nonces (nonce_key, expires_at) values (?, ?)')
-    .run(`${reg.device_id}:${reg.nonce}`, now + 2 * APNS_REGISTRATION_SKEW_MS)
-  if (burned.changes === 0) return c.json({ error: 'replay' }, 409)
+  if (!signedTsFresh(reg.ts, now)) return c.json({ error: 'stale' }, 400)
+  if (!burnNonce(services.db, `${reg.device_id}:${reg.nonce}`, now)) return c.json({ error: 'replay' }, 409)
   if (reg.op === 'unregister') {
     store.deletePushDeviceByDevice(reg.device_id)
     dropPushLast(services.db, reg.device_id)
@@ -448,21 +446,18 @@ routes.post('/api/push/grant', requireSession, requireCsrf, rateLimit('push_apns
     jwk = null
   }
   if (!row || jwk === null || typeof jwk !== 'object') return c.json({ error: 'bad_signature' }, 401)
-  const now = services.clock.now()
   if (revoke.success) {
     if (!(await verifyOwnerFrame(raw as Record<string, unknown>, jwk as never)))
       return c.json({ error: 'bad_signature' }, 401)
   } else {
-    const g = await checkGrant(raw, jwk as never, now)
+    const g = await checkGrant(raw, jwk as never, services.clock.now())
     if (!g.ok) return c.json({ error: g.reason }, g.reason === 'bad_signature' ? 401 : 400)
   }
   if (!sessionActive(session)) return c.json({ error: 'unauthorized' }, 401) // a sign-out landed while the body and signature were pending
-  if (Math.abs(Date.parse(stamp) - now) > APNS_REGISTRATION_SKEW_MS) return c.json({ error: 'stale' }, 400)
-  services.db.prepare('delete from core_push_nonces where expires_at <= ?').run(now)
-  const burned = services.db
-    .prepare('insert or ignore into core_push_nonces (nonce_key, expires_at) values (?, ?)')
-    .run(`${deviceId}:${nonceValue}`, now + 2 * APNS_REGISTRATION_SKEW_MS)
-  if (burned.changes === 0) return c.json({ error: 'replay' }, 409)
+  // read after the signature check: another request may have pruned the nonces meanwhile, by a later time than one read before
+  const now = services.clock.now()
+  if (!signedTsFresh(stamp, now)) return c.json({ error: 'stale' }, 400)
+  if (!burnNonce(services.db, `${deviceId}:${nonceValue}`, now)) return c.json({ error: 'replay' }, 409)
   if (revoke.success) {
     store.deleteNativeGrant(deviceId)
     return c.body(null, 204)
@@ -515,12 +510,8 @@ routes.post('/api/push/act-device', requireSession, requireCsrf, rateLimit('push
     return c.json({ error: 'bad_signature' }, 401)
   if (!sessionActive(session)) return c.json({ error: 'unauthorized' }, 401) // a sign-out landed while the body and signature were pending
   const now = services.clock.now()
-  if (Math.abs(Date.parse(cert.ts) - now) > APNS_REGISTRATION_SKEW_MS) return c.json({ error: 'stale' }, 400)
-  services.db.prepare('delete from core_push_nonces where expires_at <= ?').run(now)
-  const burned = services.db
-    .prepare('insert or ignore into core_push_nonces (nonce_key, expires_at) values (?, ?)')
-    .run(`${cert.device_id}:${cert.nonce}`, now + 2 * APNS_REGISTRATION_SKEW_MS)
-  if (burned.changes === 0) return c.json({ error: 'replay' }, 409)
+  if (!signedTsFresh(cert.ts, now)) return c.json({ error: 'stale' }, 400)
+  if (!burnNonce(services.db, `${cert.device_id}:${cert.nonce}`, now)) return c.json({ error: 'replay' }, 409)
   putActDevice(rt(c).store, cert.device_id, cert.act_pub, JSON.stringify(raw), now)
   return c.body(null, 204)
 })
@@ -652,7 +643,7 @@ routes.post('/api/media', ...mediaBodyGuard, requireSession, requireCsrf, async 
   const bytes = new Uint8Array(await c.req.arrayBuffer())
   if (lateRequest(c)) return c.json({ error: 'request_timeout' }, 408) // the client was told it failed; save nothing
   // A refusal after the body was read spends no hourly token, but has its own bound (`media_refused`): each one cost a read.
-  const refused = (body: Record<string, string>, status: 400 | 429, retryAfterS?: number) => {
+  const refused = (body: Record<string, string>, status: 400 | 429 | 507, retryAfterS?: number) => {
     const bound = takeRate(c, 'media_refused')
     if (!bound.ok) {
       c.header('Retry-After', String(bound.retryAfterS))
@@ -674,6 +665,7 @@ routes.post('/api/media', ...mediaBodyGuard, requireSession, requireCsrf, async 
   const used = r.store.uploadedBytesSince(now - DAY_MS) - shareBytesSince(r.store.db, now - DAY_MS)
   if (used + bytes.length > cap)
     return refused({ error: 'daily_limit' }, 429, dailyRetryAfterS(r.store.db, now, used, bytes.length, cap))
+  if (!r.media.roomFor(bytes.length)) return refused(RELAY_STORAGE_LOW, 507)
   const hourly = takeRate(c, 'media')
   if (!hourly.ok) {
     c.header('Retry-After', String(hourly.retryAfterS))
@@ -902,6 +894,7 @@ routes.put('/bridge/media/:id', ...bridgeMediaBodyGuard, async (c) => {
     if (auth.body.length > APP_PAGE_MAX_BYTES) return c.json({ error: 'too_large' }, 413)
     appCsp = decoded.csp
   }
+  if (!r.media.roomFor(auth.body.length)) return c.json(RELAY_STORAGE_LOW, 507)
   const dur = Number(c.req.header('x-talos-duration-ms'))
   r.media.save({
     ...(appCsp ? { appCsp } : {}),

@@ -1,8 +1,8 @@
-// Phone chrome mounted once in the shell: the left menu (every thread, inbox, schedules, Nyx, settings), the session
+// Phone chrome mounted once in the shell: the left menu (every thread, inbox, schedules, settings), the session
 // drawer on the right, and the edge swipes that open them. Renders nothing at tablet width and up.
 
 import { ownValue, type ThreadT } from '@talos-app/protocol'
-import { Fragment, lazy, type ReactNode, Suspense, useEffect, useRef, useState } from 'react'
+import { lazy, type ReactNode, Suspense, useEffect, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router'
 import { useTalos } from '../../lib/client.ts'
 import { opensHere } from '../../lib/threadOpens.ts'
@@ -10,24 +10,33 @@ import { useThreadStatus } from '../../lib/threadStatus.ts'
 import { useFeature } from '../../lib/v2Client.ts'
 import { cn } from '../../ui/cn.ts'
 import { GreekIcon } from '../../ui/GreekIcon.tsx'
-import { IconBrowser, IconClose, IconMic, IconThreads } from '../../ui/icons.tsx'
+import { IconBrowser, IconClose, IconMic } from '../../ui/icons.tsx'
 import { keepEscapeInBox, Sheet, SheetClose, SheetContent, SheetTitle, sheetJustClosed } from '../../ui/index.ts'
 import { NavLink } from '../../ui/link.tsx'
 import { ThreadIcon } from '../../ui/ThreadIcon.tsx'
 import { TileGlyph } from '../../ui/TileGlyph.tsx'
 import { Wordmark } from '../../ui/Wordmark.tsx'
+import { BellMark } from '../bell/BellMark.tsx'
+import { BellMenuButton } from '../bell/BellMenuButton.tsx'
+import { BellPhonePanel } from '../bell/BellPhonePanel.tsx'
+import { marksOf } from '../bell/lines.ts'
+import { setBellOpen, useBellStore } from '../bell/store.ts'
+import { useBell } from '../bell/useBell.ts'
 import { useBrowserViewListed } from '../browser/listed.ts'
-import { openBugReport } from '../bugreport/store.ts'
-import { THREAD_FILES_TITLE, useThreadFilesOn } from '../files/threadFilesLink.ts'
+import { noteChat } from '../bugreport/fromChat.ts'
 import { useSchedulesDot } from '../schedules/sync.ts'
+import { type ParkedListSearch, useListSearchReturn } from '../search/listSearch.ts'
 import { PHONE_QUERY, useMediaQuery } from '../settings/useMedia.ts'
 import { useTermViewListed } from '../terminal/openTerminal.ts'
+import { MarkAllRead, useMarkAllReadShown } from '../threads/MarkAllRead.tsx'
 import { ThreadManageList } from '../threads/manage/ThreadManageList.tsx'
-import { useNeedsYouCount } from '../threads/Nav.tsx'
 import { overviewPath, useLegacySettingsLink } from '../threads/overview/paths.ts'
+import { QuietGroup } from '../threads/QuietGroup.tsx'
+import { splitQuiet, useQuietThreadIds } from '../threads/quietThreads.ts'
 import { StatusWord } from '../threads/StatusPill.tsx'
 import { SUB_TOGGLE_PAD, SubThreadToggle } from '../threads/SubThreadToggle.tsx'
-import { groupSubThreads, rolledUpUnread, useOpenSubThreads } from '../threads/subThreads.ts'
+import { groupSubThreads, rolledUpUnread, type ThreadGroup, useOpenSubThreads } from '../threads/subThreads.ts'
+import { ThreadFileDrop } from '../threads/ThreadFileDrop.tsx'
 import { ThreadRowWithSettings } from '../threads/ThreadMoreButton.tsx'
 import { ThreadRowMenu } from '../threads/ThreadRowMenu.tsx'
 import { ThreadSearchResults, ThreadTools, useThreadSearch } from '../threads/ThreadSearch.tsx'
@@ -97,14 +106,27 @@ export function PhoneChrome() {
   }, [phone, threadId, set])
 
   // Leaving the screen closes the panel; so does resizing up to a tablet.
+  useEffect(() => noteChat(pathname), [pathname])
   // biome-ignore lint/correctness/useExhaustiveDependencies: pathname is the trigger
   useEffect(() => {
     const s = usePhonePanel.getState()
     if (s.open && s.path !== pathname) set(null)
+    setBellOpen(null)
   }, [pathname, set])
   useEffect(() => {
     if (!phone) set(null)
+    if (useBellStore.getState().open === (phone ? 'side' : 'phone')) setBellOpen(null)
   }, [phone, set])
+  // Back from a search hit reopens the menu on its results (after the effect above, which closes a panel left open). The
+  // number remounts a menu that is still sliding out.
+  const [returned, setReturned] = useState<{ search: ParkedListSearch | null; n: number }>({ search: null, n: 0 })
+  useListSearchReturn(phone, (search) => {
+    setReturned((r) => ({ search, n: r.n + 1 }))
+    set('menu')
+  })
+  useEffect(() => {
+    if (open !== 'menu') setReturned((r) => (r.search === null ? r : { ...r, search: null }))
+  }, [open])
   useEffect(() => {
     if (open === 'session') setSessionSeen(true)
   }, [open])
@@ -112,7 +134,14 @@ export function PhoneChrome() {
   if (!phone) return null
   return (
     <>
-      <Sheet open={open === 'menu'} onOpenChange={(o) => closeFrom('menu', o)}>
+      <Sheet
+        open={open === 'menu'}
+        onOpenChange={(o) => {
+          closeFrom('menu', o)
+          // closing the menu on the results it came back with closes that search
+          if (!o && returned.search) returned.search.run.ended = true
+        }}
+      >
         <SheetContent
           side="left"
           aria-describedby={undefined}
@@ -124,6 +153,8 @@ export function PhoneChrome() {
           className="frieze drawer-anim border-chrome-line bg-chrome p-0 pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] text-on-chrome"
         >
           <MenuBody
+            key={returned.n}
+            initialSearch={returned.search}
             onClose={() => set(null)}
             onEditThread={(t) => {
               set(null)
@@ -132,6 +163,7 @@ export function PhoneChrome() {
           />
         </SheetContent>
       </Sheet>
+      <BellPhonePanel returnTo={() => phoneOpener('menu')} />
       {sessionSeen && threadId && (
         <Suspense fallback={null}>
           <SessionSheet
@@ -165,29 +197,47 @@ function SessionStatus({ threadId }: { threadId: string }) {
   )
 }
 
-function MenuBody({ onClose, onEditThread }: { onClose: () => void; onEditThread: (t: ThreadT) => void }) {
-  const filesOn = useThreadFilesOn()
+function MenuBody({
+  initialSearch,
+  onClose,
+  onEditThread,
+}: {
+  /** The search to open on, after Back from one of its hits. */
+  initialSearch: ParkedListSearch | null
+  onClose: () => void
+  onEditThread: (t: ThreadT) => void
+}) {
   const termViewListed = useTermViewListed()
   const browserListed = useBrowserViewListed()
   const agent = useAgentName()
   const threads = useVisibleThreads()
   const unread = useTalos((s) => s.unread)
-  const search = useThreadSearch()
+  const search = useThreadSearch(initialSearch)
   const [managing, setManaging] = useState(false)
   const inbox = useTalos((s) => s.threads.find((t) => t.id === 'inbox'))
   const openSubs = useOpenSubThreads()
+  const quietIds = useQuietThreadIds()
   const current = /^\/t\/([^/]+)/.exec(useLocation().pathname)?.[1]
-  const needs = useNeedsYouCount()
+  const bell = useBell()
+  const marks = marksOf(bell.lines)
+  const waiting = bell.lines.length
   const driving = useFeature('driving/1')
   const schedulesDot = useSchedulesDot()
+  const archived = useTalos((s) => s.threads.filter((t) => t.archived).length)
+  const markAllShown = useMarkAllReadShown()
+  const [markFailed, setMarkFailed] = useState(false)
   const link = ({ isActive }: { isActive: boolean }) =>
     cn(
       'flex min-h-11 items-center gap-3 rounded-button px-3 text-sm',
       isActive ? 'bg-chrome-active font-semibold text-on-chrome' : 'text-on-chrome-2 hover:bg-chrome-hover',
     )
-  const count = (n: number, label: string) => (
+  // `beside`: a bell mark sits before the circle and already holds them both to the right
+  const count = (n: number, label: string, beside = false) => (
     <span
-      className="ml-auto min-w-5 rounded-pill bg-accent px-1.5 text-center font-mono text-xs leading-5 text-on-accent"
+      className={cn(
+        'min-w-5 rounded-pill bg-accent px-1.5 text-center font-mono text-xs leading-5 text-on-accent',
+        !beside && 'ml-auto',
+      )}
       role="img"
       aria-label={label}
     >
@@ -210,24 +260,38 @@ function MenuBody({ onClose, onEditThread }: { onClose: () => void; onEditThread
         </SheetClose>
       </div>
       <nav aria-label="Threads" className="flex flex-col gap-0.5 px-2">
-        <ThreadTools search={search} editing={managing} onEditing={setManaging} />
-        {search.searching && <ThreadSearchResults query={search.query} onPick={onClose} />}
+        <ThreadTools
+          bell={
+            <BellMenuButton
+              count={waiting}
+              onOpen={() => {
+                if (sheetJustClosed()) return false // a double tap on a sheet's button: its second tap lands here
+                onClose()
+                return true
+              }}
+            />
+          }
+          search={search}
+          editing={managing}
+          onEditing={setManaging}
+        />
+        {search.searching && <ThreadSearchResults query={search.query} onHit={search.park} onPick={onClose} />}
         {managing && !search.searching && <ThreadManageList tone="chrome" moveButtons onOpen={onClose} />}
         {!search.searching && (
           <>
-            <NavLink to="/" end className={link} onClick={onClose}>
-              <GreekIcon name="needs" />
-              Needs you
-              {needs > 0 && count(needs, `${needs} need you`)}
-            </NavLink>
-            <NavLink to="/threads" className={link} onClick={onClose}>
-              <IconThreads width={20} height={20} />
-              All threads
-            </NavLink>
             {!managing &&
               (() => {
                 const groups = groupSubThreads(threads.filter((t) => t.id !== 'inbox'))
-                const nested = groups.some((g) => g.subs.length > 0)
+                let openParent: string | undefined
+                // a closed parent carries its sub-threads' marks, as it does their unread
+                const markOf = (t: ThreadT, sub: boolean) =>
+                  (marks.get(t.id) ?? 0) +
+                  (sub || t.id === openParent
+                    ? 0
+                    : (groups.find((g) => g.thread.id === t.id)?.subs ?? []).reduce(
+                        (n, x) => n + (marks.get(x.id) ?? 0),
+                        0,
+                      ))
                 const threadRow = (t: ThreadT, shown: number, sub: boolean, toggle?: ReactNode) => (
                   <ThreadRowWithSettings
                     key={t.id}
@@ -235,7 +299,11 @@ function MenuBody({ onClose, onEditThread }: { onClose: () => void; onEditThread
                     tone="chrome"
                     controls={toggle}
                     onOpenSettings={onEditThread}
-                    wrap={(inner) => <ThreadRowMenu thread={t}>{inner}</ThreadRowMenu>}
+                    wrap={(inner) => (
+                      <ThreadFileDrop threadId={t.id} onOpen={onClose}>
+                        <ThreadRowMenu thread={t}>{inner}</ThreadRowMenu>
+                      </ThreadFileDrop>
+                    )}
                   >
                     <NavLink
                       to={`/t/${t.id}`}
@@ -252,15 +320,21 @@ function MenuBody({ onClose, onEditThread }: { onClose: () => void; onEditThread
                       <span className="min-w-0 truncate" title={t.name}>
                         {t.name}
                       </span>
-                      {shown > 0 && count(shown, `${shown} unread`)}
+                      <BellMark
+                        count={markOf(t, sub)}
+                        className={cn('text-accent', shown > 0 ? 'ml-auto -mr-1.5' : 'ml-auto')}
+                      />
+                      {shown > 0 && count(shown, `${shown} unread`, markOf(t, sub) > 0)}
                     </NavLink>
                   </ThreadRowWithSettings>
                 )
-                return groups.map((g) => {
+                const groupRows = (g: ThreadGroup<ThreadT>) => {
                   const hasSubs = g.subs.length > 0
                   const isOpen = hasSubs && (openSubs.has(g.thread.id) || g.subs.some((x) => x.id === current))
                   const shown = rolledUpUnread(g, unread, isOpen)
-                  if (!nested) return <Fragment key={g.thread.id}>{threadRow(g.thread, shown, false)}</Fragment>
+                  openParent = isOpen ? g.thread.id : undefined
+                  // one wrapper with or without sub-threads: a thread's first side chat must not remount the row, which
+                  // holds the sheet that is starting it
                   return (
                     <div key={g.thread.id}>
                       {threadRow(
@@ -276,7 +350,16 @@ function MenuBody({ onClose, onEditThread }: { onClose: () => void; onEditThread
                       )}
                     </div>
                   )
-                })
+                }
+                const { live, quiet } = splitQuiet(groups, quietIds)
+                return (
+                  <>
+                    {live.map(groupRows)}
+                    <QuietGroup groups={quiet} current={current}>
+                      {(shown) => shown.map(groupRows)}
+                    </QuietGroup>
+                  </>
+                )
               })()}
             {(() => {
               const row = (
@@ -293,45 +376,51 @@ function MenuBody({ onClose, onEditThread }: { onClose: () => void; onEditThread
                   {(unread.inbox ?? 0) > 0 && count(unread.inbox ?? 0, `${unread.inbox} unread`)}
                 </NavLink>
               )
-              return inbox ? (
-                <ThreadRowWithSettings thread={inbox} tone="chrome" onOpenSettings={onEditThread}>
-                  {row}
-                </ThreadRowWithSettings>
-              ) : (
-                row
+              return (
+                <ThreadFileDrop threadId="inbox" onOpen={onClose}>
+                  {inbox ? (
+                    <ThreadRowWithSettings thread={inbox} tone="chrome" onOpenSettings={onEditThread}>
+                      {row}
+                    </ThreadRowWithSettings>
+                  ) : (
+                    row
+                  )}
+                </ThreadFileDrop>
               )
             })()}
-            {driving !== 'off' && (
-              <NavLink to="/drive" className={link} onClick={onClose} data-testid="menu-driving">
-                <IconMic width={20} height={20} />
-                Driving screen
+            {archived > 0 && (
+              <NavLink to="/threads?archived=1" className={() => link({ isActive: false })} onClick={onClose}>
+                <span className="w-6" />
+                Archived ({archived})
               </NavLink>
             )}
-            <NavLink to="/schedules" className={link} onClick={onClose}>
-              <span className="relative">
-                <TileGlyph glyph="hourglass" size={20} />
-                {schedulesDot && (
-                  <span
-                    role="img"
-                    aria-label="Needs a look"
-                    className="absolute -top-0.5 -right-1 size-2.5 rounded-pill bg-danger"
-                  />
-                )}
-              </span>
-              Schedules
-            </NavLink>
+            {markAllShown && <MarkAllRead onChrome onResult={(ok) => setMarkFailed(!ok)} />}
+            {markFailed && (
+              <p role="status" className="m-0 px-3 text-sm">
+                Not connected, so nothing was marked read.
+              </p>
+            )}
           </>
         )}
       </nav>
       <div className="mt-auto border-t border-chrome-line p-2">
-        <NavLink to="/memory" className={link} onClick={onClose}>
-          <GreekIcon name="nyx" />
-          Nyx
+        <NavLink to="/schedules" className={link} onClick={onClose}>
+          <span className="relative">
+            <TileGlyph glyph="hourglass" size={20} />
+            {schedulesDot && (
+              <span
+                role="img"
+                aria-label="Needs a look"
+                className="absolute -top-0.5 -right-1 size-2.5 rounded-pill bg-danger"
+              />
+            )}
+          </span>
+          Schedules
         </NavLink>
-        {filesOn && (
-          <NavLink to="/files" className={link} onClick={onClose}>
-            <GreekIcon name="files" />
-            {THREAD_FILES_TITLE}
+        {driving !== 'off' && (
+          <NavLink to="/drive" className={link} onClick={onClose} data-testid="menu-driving">
+            <IconMic width={20} height={20} />
+            Driving screen
           </NavLink>
         )}
         {/* the remote terminal (watch, type, or a shell on the Mac), once the Mac lists it: as in the computer's sidebar */}
@@ -352,33 +441,7 @@ function MenuBody({ onClose, onEditThread }: { onClose: () => void; onEditThread
           <GreekIcon name="settings" />
           Settings
         </NavLink>
-        <button
-          type="button"
-          data-testid="menu-report-bug"
-          data-no-capture=""
-          className={cn(link({ isActive: false }), 'w-full text-left')}
-          onClick={() => {
-            if (sheetJustClosed()) return // a double tap on Create thread: its second tap lands here
-            const opener = phoneOpener('menu')
-            onClose()
-            // Take the picture after the menu closes, and return to its header button when the report closes.
-            void whenGone('[data-testid="phone-menu"]').then(() => openBugReport(opener))
-          }}
-        >
-          <GreekIcon name="bug" />
-          Report a bug
-        </button>
       </div>
     </div>
   )
-}
-
-/** Resolves once nothing matches `selector` (a sheet that has finished closing), or after a second at most. */
-function whenGone(selector: string): Promise<void> {
-  const end = performance.now() + 1000
-  return new Promise((done) => {
-    const look = () =>
-      !document.querySelector(selector) || performance.now() > end ? done() : requestAnimationFrame(look)
-    requestAnimationFrame(look)
-  })
 }

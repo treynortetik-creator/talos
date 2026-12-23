@@ -57,9 +57,6 @@ describe('cleanDenyNote', () => {
     expect(cleanDenyNote(undefined)).toBeUndefined()
     expect(cleanDenyNote(42 as never)).toBeUndefined()
   })
-  it('the cap is 300', () => {
-    expect(PERMISSION_DENY_NOTE_MAX).toBe(300)
-  })
 })
 
 describe('the deny_note card flag', () => {
@@ -87,9 +84,6 @@ describe('card.resolve and the hub answer', () => {
   const base = fixtures['card.resolve'] as Record<string, unknown>
   it('an old kill with no note still parses', () => {
     expect(CardResolveFrame.safeParse({ ...base, action: 'kill' }).success).toBe(true)
-  })
-  it('a kill with a note parses (the note was always allowed, up to 2000)', () => {
-    expect(CardResolveFrame.safeParse({ ...base, action: 'kill', note: 'use the staging bucket' }).success).toBe(true)
   })
   it('perm_result: the old shape parses; a note is optional and capped', () => {
     const line = { t: 'perm_result', id: 'h_1', decision: 'deny', reason: 'owner' }

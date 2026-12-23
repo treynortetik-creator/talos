@@ -2,8 +2,11 @@
 // socket is dialled beside the probe of the old one. The first to prove the link alive stays; the other is let go.
 import {
   CARD_CODE_FEATURE,
+  CATCHUP_SNAPSHOT_FEATURE,
   newUlid,
   QUIET_LINES_FEATURE,
+  REPLY_PARTIAL_FEATURE,
+  SECRET_CARD_FEATURE,
   SESSION_THREAD_COMMANDS_FEATURE,
   WIDE_FEATURES_FEATURE,
 } from '@talos-app/protocol'
@@ -84,6 +87,9 @@ export function sendHello(c: SocketCtx, sock: WebSocket) {
           QUIET_LINES_FEATURE,
           CARD_CODE_FEATURE,
           SESSION_THREAD_COMMANDS_FEATURE,
+          REPLY_PARTIAL_FEATURE, // may be sent `reply.partial` (the reply as it is written) while this page is on screen
+          SECRET_CARD_FEATURE, // draws the private card's hidden field and may send `secret.give` / `secret.keys`
+          CATCHUP_SNAPSHOT_FEATURE, // takes one snapshot after a long absence (socket-catchup-snapshot.ts)
           KEEPALIVE_LATE_FEATURE, // may be asked for a 5 s ping: a late tick is not silence here (socket-connection.ts startPing)
         ],
       },

@@ -62,13 +62,6 @@ describe('Edit on a failed message', () => {
     expect(box.value).toContain('my new draft')
   })
 
-  it('an empty box simply gets the words', async () => {
-    mount(msg(), failedClient(), true)
-    const box = screen.getByLabelText('Message') as HTMLTextAreaElement
-    fireEvent.click(screen.getByTestId('send-failed-edit'))
-    await waitFor(() => expect(box.value).toBe('doomed words'))
-  })
-
   it('a failed reply comes back as a reply: the quote bar returns with it', async () => {
     const client = failedClient()
     const parent = msg({ id: 'm_01JBF3V7Q8K2M4N6P8R0S1T2U4', author: 'agent', text: 'Is the room booked?' })
@@ -96,15 +89,5 @@ describe('the inbox box', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Send' }))
     expect((await screen.findByTestId('inbox-ask-error')).textContent).toContain('too long')
     expect(box.value).toBe('a long question')
-  })
-
-  it('control: a message that is taken clears the box', async () => {
-    const client = setup({ inbox: [makeItem()] })
-    renderWith(<InboxScreen />, client)
-    const box = screen.getByRole('textbox', { name: 'Ask Talos about your inbox' }) as HTMLInputElement
-    await userEvent.type(box, 'anything urgent?')
-    await userEvent.click(screen.getByRole('button', { name: 'Send' }))
-    await waitFor(() => expect(box.value).toBe(''))
-    expect(screen.queryByTestId('inbox-ask-error')).toBeNull()
   })
 })

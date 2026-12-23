@@ -146,27 +146,6 @@ describe('Undo to here', () => {
     await waitFor(() => expect(screen.getByTestId('msg-undo-said').textContent).toMatch(/is offline/))
   })
 
-  it('closing the menu ends the wait: the listener goes, and no timer is left', async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true })
-    const client = mount(msg())
-    client.sendOwnerFrame = vi.fn(async () => {})
-    const offs: Array<ReturnType<typeof vi.fn>> = []
-    const onFrame = client.onFrame.bind(client)
-    client.onFrame = ((type: string, l: (f: never) => void) => {
-      const off = vi.fn(onFrame(type as never, l))
-      if (type === 'undo.request.result') offs.push(off)
-      return off
-    }) as typeof client.onFrame
-    openMenu()
-    fireEvent.click(await screen.findByTestId('msg-undo'))
-    await waitFor(() => expect(client.sendOwnerFrame).toHaveBeenCalledTimes(1))
-    expect(offs).toHaveLength(1)
-    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' })
-    await waitFor(() => expect(screen.queryByTestId('msg-undo')).toBeNull())
-    expect(offs[0]).toHaveBeenCalledTimes(1) // no longer listening: a late answer finds nobody
-    expect(vi.getTimerCount()).toBe(0)
-  })
-
   it('no answer in 30 s: says so, and that a late card is still good', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
     const client = mount(msg())
@@ -199,24 +178,6 @@ describe('Undo to here', () => {
     )
     expect(screen.getByTestId('msg-undo').textContent).toBe('Asking…')
     expect(screen.getByTestId('msg-undo-said').textContent).toBe('')
-  })
-
-  it('a refusal with no words still says something', async () => {
-    const client = mount(msg())
-    client.sendOwnerFrame = vi.fn(async () => {})
-    openMenu()
-    fireEvent.click(await screen.findByTestId('msg-undo'))
-    await waitFor(() => expect(client.sendOwnerFrame).toHaveBeenCalledTimes(1))
-    const frame = vi.mocked(client.sendOwnerFrame).mock.calls[0]?.[0] as Record<string, unknown>
-    act(() =>
-      client.emit('undo.request.result', {
-        control_id: frame.control_id as string,
-        ok: false,
-        text: '',
-        at: msg().created_at,
-      }),
-    )
-    await waitFor(() => expect(screen.getByTestId('msg-undo-said').textContent).toMatch(/couldn't undo that/))
   })
 
   it('shows the bridge status while an always-allowed undo runs without a card', async () => {

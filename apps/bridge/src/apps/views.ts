@@ -78,9 +78,9 @@ export class AppStore {
     return (this.store.db.query('SELECT * FROM app_views WHERE view_id = ?').get(id) as ViewRow | null) ?? undefined
   }
 
-  /** Active views, optionally narrowed. */
+  /** Active views in the order they were added (oldest first), optionally narrowed. */
   activeViews(f: { thread_id?: string; server?: string; source?: string; resource_uri?: string } = {}): ViewRow[] {
-    const rows = this.store.db.query("SELECT * FROM app_views WHERE state = 'active'").all() as ViewRow[]
+    const rows = this.store.db.query("SELECT * FROM app_views WHERE state = 'active' ORDER BY rowid").all() as ViewRow[]
     return rows.filter(
       (r) =>
         (f.thread_id === undefined || r.thread_id === f.thread_id) &&
@@ -185,7 +185,14 @@ export async function uploadAppPage(
   const fresh = id === undefined
   const mediaId = id ?? newId('md')
   await ctx.http.putMedia(mediaId, a.html, sha, 'text/html', a.name, { [APP_CSP_HEADER]: header })
-  if (fresh) ctx.store.kvSet(kvKey, JSON.stringify({ media_id: mediaId, sha256: sha, at: ctx.clock.now() }))
+  if (fresh) {
+    try {
+      ctx.store.kvSet(kvKey, JSON.stringify({ media_id: mediaId, sha256: sha, at: ctx.clock.now() }))
+    } catch (e) {
+      // only saves the next upload: the page is on the relay, so the view can still be shown
+      ctx.log.warn('app page id not kept; the next view uploads the page again', { error: (e as Error).message })
+    }
+  }
   const ref: AttachmentRefT = {
     media_id: mediaId,
     kind: 'html',

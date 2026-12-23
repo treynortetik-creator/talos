@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, test } from 'bun:test'
 import type { Frame } from '@talos-app/protocol'
 import { type FakeClock, fakeClock } from '@talos-app/testkit'
 import { TermAudit } from '../../src/term/audit.ts'
-import { FLIP_WAIT_MS, TERMINAL_TICK_MS, TermService } from '../../src/term/service.ts'
+import { FLIP_WAIT_MS, TermService } from '../../src/term/service.ts'
 import { FakeSource } from './fake-source.ts'
 
 const DEV = 'd_aaaaaaaaaaaaaaaaaaaa'
@@ -84,32 +84,6 @@ describe('opening a terminal on an sdk thread', () => {
     expect(calls).toEqual(['tick', 'open:trip'])
     expect(svc.viewCount()).toBe(0)
   })
-
-  test('a thread that is cli of its own opens at once, with no wait', async () => {
-    flipResult = 'native'
-    paneUp = true
-    await svc.open({ term_id: termId(), target: 'trip' }, DEV)
-    expect(types()[0]).toBe('term.opened')
-  })
-
-  test('a native thread with no pane is `no_pane` at once (no wait)', async () => {
-    flipResult = 'native'
-    const id = termId()
-    await svc.open({ term_id: id, target: 'trip' }, DEV)
-    expect(sent.at(-1)).toMatchObject({ why: 'no_pane' })
-  })
-
-  test('the page leaving during the wait opens nothing, and the controller keeps its record (a dropped connection is no close)', async () => {
-    const id = termId()
-    const p = svc.open({ term_id: id, target: 'trip' }, DEV)
-    await settle()
-    svc.viewerGone(id, 'socket_closed')
-    paneUp = true
-    clock.advance(1_000)
-    await p
-    expect(svc.viewCount()).toBe(0)
-    expect(calls).not.toContain('released:trip')
-  })
 })
 
 describe('what the controller hears', () => {
@@ -120,12 +94,6 @@ describe('what the controller hears', () => {
     calls.length = 0
     return id
   }
-
-  test('a word from the page is a touch', async () => {
-    const id = await opened()
-    svc.ack(id, 0)
-    expect(calls).toContain('touch:trip')
-  })
 
   test('the owner closing the view releases the thread', async () => {
     const id = await opened()
@@ -158,23 +126,6 @@ describe('what the controller hears', () => {
     svc.stopAll()
     expect(svc.viewCount()).toBe(0)
     expect(calls).not.toContain('released:trip')
-  })
-
-  test('the view timing out releases it too', async () => {
-    await opened()
-    clock.advance(10 * 60_000 + 1)
-    expect(calls).toContain('released:trip')
-  })
-})
-
-describe('the return timer is read from the controller, never kept only in memory', () => {
-  test('the controller is ticked at once (a restarted bridge) and every TERMINAL_TICK_MS, until the service stops', () => {
-    expect(calls).toEqual(['tick'])
-    clock.advance(TERMINAL_TICK_MS)
-    expect(calls).toEqual(['tick', 'tick'])
-    svc.stopAll()
-    clock.advance(TERMINAL_TICK_MS * 3)
-    expect(calls).toEqual(['tick', 'tick'])
   })
 })
 

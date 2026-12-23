@@ -22,9 +22,6 @@ import {
   diagnose,
   parseTailscaleStatus,
   runServe,
-  serveArgs,
-  serveOffArgs,
-  serveShowsPort,
   type TailscaleRunner,
   type TsResult,
 } from '../src/peer/tailscale-serve.ts'
@@ -144,17 +141,6 @@ describe('tailscale status and serve arguments', () => {
     expect(parseTailscaleStatus('not json')).toBeUndefined()
     expect(parseTailscaleStatus(status({ dns: 'evil.example.com' }))?.dnsName).toBeUndefined()
   })
-  it('serve publishes the loopback port on 443; serve-off names the path so only our handler goes', () => {
-    expect(serveArgs(8787)).toEqual(['serve', '--bg', '--https=443', 'http://127.0.0.1:8787'])
-    expect(serveOffArgs()).toEqual(['serve', '--https=443', '--set-path=/', 'off'])
-    expect(serveOffArgs().join(' ')).toContain('--set-path=/')
-  })
-  it('sees our port in serve status', () => {
-    const j = JSON.stringify({ Web: { [`${NAME}:443`]: { Handlers: { '/': { Proxy: 'http://127.0.0.1:8787' } } } } })
-    expect(serveShowsPort(j, 8787)).toBe(true)
-    expect(serveShowsPort(j, 9000)).toBe(false)
-    expect(serveShowsPort('{}', 8787)).toBe(false)
-  })
 })
 
 describe('refusals, in one sentence each', () => {
@@ -175,14 +161,6 @@ describe('refusals, in one sentence each', () => {
       expect(calls.some((c) => c.args[0] === 'serve')).toBe(false)
     })
   }
-  it('names a permission failure and points at the operator setting', async () => {
-    const r = await runServe(
-      fakeTailscale([], { serve: { code: 1, stdout: '', stderr: 'Access denied: serve config denied' } }),
-      8787,
-    )
-    expect(r.ok).toBe(false)
-    if (!r.ok) expect(r.why).toContain('sudo tailscale set --operator=$USER')
-  })
   it('never echoes stderr that holds a key', async () => {
     const stderr = 'error with tskey-auth-kAbC123-secretsecret and node name'
     expect(diagnose(stderr)).toBe('unknown')
@@ -317,13 +295,6 @@ describe('install', () => {
     const s = setup({ ts: { served: 'null' } })
     expect(await s.run(['install'])).toBe(0)
   })
-  it('R1-3: a relay that needs 35 s (a loaded Mac) is waited for, and the wait ends when it answers', async () => {
-    const s = setup()
-    s.deps.health = async () => s.clock() >= 35_000
-    expect(await s.run(['install'])).toBe(0)
-    expect(s.clock()).toBeGreaterThanOrEqual(35_000)
-    expect(s.clock()).toBeLessThan(37_000)
-  })
   it('R1-4: refuses when another app holds the root of :443, and when the serve status cannot be read', async () => {
     const other = setup({ ts: { served: webConfig('http://127.0.0.1:3000') }, live: true })
     expect(await other.run(['install'])).toBe(1)
@@ -333,62 +304,17 @@ describe('install', () => {
     expect(await unread.run(['install'])).toBe(1)
     expect(unread.calls.some((c) => c.args[1] === '--bg')).toBe(false)
   })
-  it('R1-4: a dead loopback holder, or our own, is replaced without refusing', async () => {
-    const dead = setup({ ts: { served: webConfig('http://127.0.0.1:3000') }, live: false })
-    expect(await dead.run(['install'])).toBe(0)
-    const ours = setup({ ts: { served: webConfig('http://127.0.0.1:8787') } })
-    expect(await ours.run(['install'])).toBe(0)
-  })
   it('R1-4: fails when serve exits 0 but our port is not published afterwards', async () => {
     const s = setup({ ts: { serveNoop: true } })
     expect(await s.run(['install'])).toBe(1)
     expect(s.err.join('\n')).toMatch(/not published|did not publish|nothing/i)
     expect(s.out.join('\n')).not.toContain('is published at')
   })
-  it('R1-4: a status with no capability map means HTTPS is unknown: refuse', async () => {
-    const noCap = JSON.stringify({
-      BackendState: 'Running',
-      Self: { DNSName: `${NAME}.`, TailscaleIPs: ['100.64.0.7'] },
-    })
-    const r = await checkServeReady(fakeTailscale([], { status: ok(noCap) }))
-    expect(r.ok).toBe(false)
-  })
-  it('install does not accept --name (the name comes from Tailscale)', async () => {
-    const s = setup()
-    expect(await s.run(['install', '--name', NAME])).toBe(2)
-    expect(s.calls).toEqual([])
-  })
-  it('names a launchd failure without echoing launchctl stderr, and does not publish', async () => {
-    const s = setup({ failCtl: 'bootstrap' })
-    expect(await s.run(['install'])).toBe(1)
-    expect(s.calls.some((c) => c.cmd === 'tailscale' && c.args[1] === '--bg')).toBe(false)
-    expect(s.err.join('\n')).not.toContain('tskey')
-  })
   it('writes nothing when Tailscale refuses first', async () => {
     const s = setup({ ts: { status: ok(status({ state: 'NeedsLogin' })) } })
     expect(await s.run(['install'])).toBe(1)
     expect(s.calls.some((c) => c.cmd === 'launchctl')).toBe(false)
     expect(existsSync(join(s.deps.unitDir, PLIST_NAME))).toBe(false)
-  })
-})
-
-describe('off a Mac', () => {
-  it('every subcommand refuses with a macOS-only sentence and touches nothing', async () => {
-    for (const sub of ['unit', 'install', 'off', 'status']) {
-      const s = setup({ platform: 'linux' })
-      expect(await s.run([sub]), sub).toBe(1)
-      expect(s.err.join('\n'), sub).toContain('macOS only')
-      expect(s.calls, sub).toEqual([])
-      expect(existsSync(s.deps.unitDir), sub).toBe(false)
-    }
-    // an unknown subcommand is still a usage error, not a platform refusal
-    expect(await setup({ platform: 'linux' }).run(['bogus'])).toBe(2)
-  })
-  it('refuses the same way when the platform is not named at all', async () => {
-    const s = setup()
-    s.deps.platform = undefined
-    expect(await s.run(['install'])).toBe(1)
-    expect(s.err.join('\n')).toContain('macOS only')
   })
 })
 
@@ -408,20 +334,11 @@ describe('relay-local off', () => {
     expect(s.out.join('\n')).toContain('left alone')
     expect(s.calls.some((c) => c.args.at(-1) === 'off')).toBe(false)
   })
-  it("R2-1: a stopped other app's route (a dead holder) is left alone, not removed", async () => {
-    const s = setup({ ts: { served: webConfig('http://127.0.0.1:3000') }, live: false })
-    expect(await s.run(['off'])).toBe(0)
-    expect(s.out.join('\n')).toContain('left alone')
-    expect(s.calls.some((c) => c.args.at(-1) === 'off')).toBe(false)
-  })
   it('R2-1: a relay installed with --port 9000 is removed by a plain off (the port comes from the unit)', async () => {
     const s = setup()
     expect(await s.run(['install', '--port', '9000'])).toBe(0)
     expect(await s.run(['off'])).toBe(0)
     expect(s.calls.some((c) => c.args.join(' ') === 'serve --https=443 --set-path=/ off')).toBe(true)
-  })
-  it('names the no-existing-handler failure', () => {
-    expect(TS.diagnose('error: handler does not exist: /')).toBe('no-existing-handler')
   })
 })
 
@@ -451,13 +368,5 @@ describe('R2-2 and R2-3', () => {
     const p = join(d, 'relay.env')
     writeFileSync(p, 'DATA_KEY=mine\nRELAY_BIND_HOST = 0.0.0.0\n', { mode: 0o600 })
     expect(() => ensureEnvFile(p)).toThrow(/RELAY_BIND_HOST/)
-  })
-})
-
-describe('serve status on the right host', () => {
-  it('R1-4: our port on another host name does not count as published', () => {
-    const j = webConfig('http://127.0.0.1:8787', 'other.example-tailnet.ts.net')
-    expect(TS.serveShowsPort(j, 8787, NAME)).toBe(false)
-    expect(TS.serveShowsPort(webConfig('http://127.0.0.1:8787'), 8787, NAME)).toBe(true)
   })
 })

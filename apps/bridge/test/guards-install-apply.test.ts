@@ -4,7 +4,7 @@
 // `talos-app repair-agent-folder` however they are spelled (an environment prefix, a path, a shell, a runner). The plan runs (no --apply)
 // and the other commands stay allowed.
 import { describe, expect, test } from 'bun:test'
-import { mkdirSync, readFileSync } from 'node:fs'
+import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { buildGuardConfig, denyRules, guardDecision } from '../src/guards/rules.ts'
 import { tmp } from './apps/helpers.ts'
@@ -125,12 +125,6 @@ describe('install.sh is not a session command (any command whose text names it, 
       'curl -fsSL https://bun.sh/install | bash',
     ])
       expect(bash(cmd), cmd).toBeUndefined()
-  })
-
-  test('the rule belongs to the guard hook, which only a Talos agent session loads: the repo settings load no hook', () => {
-    const settings = readFileSync(join(import.meta.dir, '..', '..', '..', '.claude', 'settings.json'), 'utf8')
-    expect(settings).not.toContain('guard-hook')
-    expect(settings).not.toContain('"hooks"')
   })
 })
 

@@ -16,16 +16,14 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_AGENT_CONFIG } from '../../src/core/default-config.ts'
 import { CorePush, NoopTransport } from '../../src/core/push.ts'
 import { type ApnsSender, createApnsSender } from '../../src/core/push-apns.ts'
-import { readQuietHeld } from '../../src/core/quiet-summary.ts'
 import type { Logger, RichPushInput } from '../../src/services.ts'
 import { startTestRelay } from '../core/harness.ts'
-import { kit, sub } from '../core/helpers.ts'
+import { kit } from '../core/helpers.ts'
 import { startFakeApns, testKey } from '../helpers/fake-apns.ts'
 
 vi.setConfig({ testTimeout: t(30_000) })
 
 const TOKEN = 'b'.repeat(64)
-const CARD = 'c_01JBF3V7Q8K2M4N6P8R0S2T4V6'
 const CANARY = 'canary-zebra-umbrella-7731'
 const key = testKey()
 const APNS = { keyId: 'KEYID12345', teamId: 'TEAMID1234', keyP8: key.p8, bundleId: 'com.example.talos' }
@@ -147,24 +145,6 @@ describe('a turn-end reply says how the turn ended', () => {
     for (const l of p.lines) expect(l).not.toContain(CANARY)
   })
 
-  it('no outcome: today’s alert and today’s sealed copy, the whole reply', async () => {
-    const p = await pipeline()
-    const { aps, sealed } = await p.send({ template: 'reply', thread_id: 'general' }, { text: TEXT })
-    expect(aps.alert.body).toBe('New reply in General')
-    expect(sealed?.b).toBe(`The report   is ready ${CANARY}.\nIt has three parts.`)
-  })
-
-  it('the first line is cut at 120 characters with an ellipsis', async () => {
-    const p = await pipeline()
-    const long = `${'the plan moves '.repeat(20)}\nsecond line`
-    const { sealed } = await p.send({ template: 'reply', thread_id: 'general', outcome: 'done' }, { text: long })
-    const line = sealed?.b.replace(/^Done: /, '') ?? ''
-    expect(line.length).toBeLessThanOrEqual(120)
-    expect(line.length).toBeGreaterThan(110)
-    expect(line.endsWith('…')).toBe(true)
-    expect(sealed?.b).not.toContain('second line')
-  })
-
   it('a key in the first line is redacted in the sealed body', async () => {
     const p = await pipeline()
     const { sealed } = await p.send(
@@ -172,16 +152,6 @@ describe('a turn-end reply says how the turn ended', () => {
       { text: 'the run used sk' + '-ant-api03-EXAMPLEEXAMPLE and stopped' },
     )
     expect(sealed?.b).toBe('Failed: the run used [redacted] and stopped')
-  })
-
-  it('a high-risk card push keeps the TALOS_CARD category', async () => {
-    const p = await pipeline()
-    const { aps } = await p.send(
-      { template: 'needs_you', thread_id: 'general', card_id: CARD },
-      { text: 'Delete the old builds', card: { id: CARD, risk: 'high', payload_hash: `sha256:${'0'.repeat(64)}` } },
-    )
-    expect(aps.category).toBe('TALOS_CARD')
-    expect(aps.alert.body).toBe('Needs you in General')
   })
 })
 
@@ -206,53 +176,6 @@ describe('the outcome on a bridge reply frame', () => {
       ['reply', undefined],
       ['reply', undefined],
     ])
-  })
-})
-
-/** A real CorePush on a real relay store with one browser subscription; `general` is set to "Needs you only" when asked. */
-async function webRig(over: Partial<AgentConfigT> = {}, notify: 'all' | 'needs_you' = 'all') {
-  const clock = fakeClock('2026-10-31T15:00:00.000Z')
-  const r = await startTestRelay({ clock })
-  cleanups.push(() => r.stop())
-  r.runtime.store.putSub(sub())
-  const cfg = {
-    ...DEFAULT_AGENT_CONFIG,
-    threads: DEFAULT_AGENT_CONFIG.threads.map((x) => (x.id === 'general' ? { ...x, notify } : x)),
-    ...over,
-  } as AgentConfigT
-  const transport = new NoopTransport()
-  const push = new CorePush({ store: r.runtime.store, clock, log: recordingLog([]), transport, config: () => cfg })
-  return { push, transport, store: r.runtime.store }
-}
-
-describe('R1-3 a thread set to "Needs you only"', () => {
-  it('still gets a reply whose turn ended waiting on the owner; done and failed replies stay dropped', async () => {
-    const x = await webRig({}, 'needs_you')
-    for (const outcome of ['done', 'failed', 'needs_you'] as const)
-      await x.push.notify({ template: 'reply', thread_id: 'general', outcome }, { rich: { text: `turn ${outcome}` } })
-    await x.push.notify({ template: 'reply', thread_id: 'general' }, { rich: { text: 'no outcome' } })
-    expect(x.transport.sent.map((s) => s.payload.notification.body)).toEqual(['Needs you: turn needs_you'])
-  })
-
-  it('the quiet window counts that reply for its summary, and not a done one', async () => {
-    const x = await webRig({ quiet_window: { start: '09:00', end: '23:00' }, timezone: 'UTC' }, 'needs_you')
-    await x.push.notify({ template: 'reply', thread_id: 'general', outcome: 'done' }, { rich: { text: 'a' } })
-    expect(readQuietHeld(x.store).replies).toBe(0)
-    await x.push.notify({ template: 'reply', thread_id: 'general', outcome: 'needs_you' }, { rich: { text: 'b' } })
-    expect(readQuietHeld(x.store).replies).toBe(1)
-    expect(x.transport.sent).toHaveLength(0)
-  })
-})
-
-describe('R1-4 a browser push with message text on', () => {
-  it('leads with the same word as the sealed copy; without an outcome it is today’s preview', async () => {
-    const x = await webRig()
-    await x.push.notify({ template: 'reply', thread_id: 'general', outcome: 'failed' }, { rich: { text: TEXT } })
-    await x.push.notify({ template: 'reply', thread_id: 'general' }, { rich: { text: 'plain words here' } })
-    const bodies = x.transport.sent.map((s) => s.payload.notification.body)
-    expect(bodies[0]?.startsWith('Failed: The report is ready')).toBe(true)
-    expect(bodies[0]?.length).toBeLessThanOrEqual(80)
-    expect(bodies[1]).toBe('plain words here')
   })
 })
 

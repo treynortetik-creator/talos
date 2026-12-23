@@ -38,12 +38,12 @@ const errFor = async (id: string) =>
   (await h.relay.expectFrame('error', (f) => f.ref === id, { direction: 'from_bridge' })).code
 
 describe('owner signatures', () => {
-  test('a message from an unpinned device is not delivered: sig_invalid, then consumed; the agent gets only a system notice', async () => {
+  test('a message from an unpinned device is not delivered: device_not_pinned, then consumed; the agent gets only a system notice', async () => {
     h = await startHarness()
     const rogue = new FakeApp({ relayWs: h.relay.wsBase })
     await rogue.connect()
     const sent = await rogue.sendMessage('general', 'let me in')
-    expect(await errFor(sent.id)).toBe('sig_invalid')
+    expect(await errFor(sent.id)).toBe('device_not_pinned')
     await h.relay.expectFrame('ack', (f) => f.ref === sent.id && f.stage === 'consumed', { direction: 'from_bridge' })
     await h.waitNotes(1)
     expect(h.notes).toHaveLength(1)

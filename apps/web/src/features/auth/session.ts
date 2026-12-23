@@ -1,20 +1,28 @@
 // Who is signed in. `GET /api/me` answers 401 when there is no session.
+
 import type { RouteRes } from '@talos-app/protocol'
 import { create } from 'zustand'
 import { createHttp, endReasonOf, HttpError } from '../../lib/http.ts'
+import { forgetMacAppFeatures } from '../../lib/macAppFeatures.ts'
 import { clearNativeGrant } from '../../lib/nativePush.ts'
 import type { Storage } from '../../lib/storage.ts'
 import { keepsUnsent, sharesStorage } from '../../lib/unsent.ts'
 import { resetAgentDraft } from '../agent-config/draftStore.ts'
+import { resetBell } from '../bell/store.ts'
+import { forgetChat } from '../bugreport/fromChat.ts'
 import { resetAnswerDrafts } from '../cards/answerDrafts.ts'
 import { resetEditDrafts } from '../cards/editDrafts.ts'
 import { resetComposer } from '../composer/composerStore.ts'
+import { clearOpens } from '../palette/opensKey.ts'
 import { forgetNativeChoices } from '../pwa/nativeChoice.ts'
+import { resetListSearches } from '../search/listSearch.ts'
 import { clearRecent } from '../search/logic.ts'
 import { resetSearchEntries } from '../search/searchEntry.ts'
+import { forgetSearchTab } from '../search/ThreadSearchPanel.tsx'
 import { idbPendingStore } from '../share/shareTarget.ts'
 import { RECENT_KEY } from '../thread-sessions/folders.ts'
 import { audioPlayer } from '../threads/audioPlayer.ts'
+import { useLiveReply } from '../threads/liveReply.ts'
 import { useQuietLines } from '../threads/quietLines.ts'
 import { resetSpeak } from '../threads/speak.ts'
 import { clearThreadDescriptions } from '../threads/threadMeta.ts'
@@ -100,6 +108,9 @@ function resetTabMemory(): void {
     resetAnswerDrafts,
     resetComposer,
     resetSearchEntries,
+    resetListSearches,
+    resetBell,
+    forgetChat,
   ]) {
     try {
       reset()
@@ -146,8 +157,10 @@ export async function clearLocalData(storage: Storage, opts: { keepUnsent?: bool
       failure ??= e
     }
   }
-  // Typed searches and local thread notes live in localStorage, not the stores above.
+  // Typed searches, the palette's opened threads and local thread notes live in localStorage, not the stores above.
   clearRecent()
+  forgetSearchTab()
+  clearOpens()
   clearThreadDescriptions()
   // Mac folder paths from the thread-session picker are the owner's private data too.
   try {
@@ -157,7 +170,9 @@ export async function clearLocalData(storage: Storage, opts: { keepUnsent?: bool
   try {
     ls()?.removeItem('talos.firstRun')
   } catch {}
+  forgetMacAppFeatures() // what this pairing's Mac app can do says nothing about the next one's
   useQuietLines.getState().clear() // pane text held in memory for a notice
+  useLiveReply.getState().clear() // a reply that was being written
   // The notification keys and grant live in the iPhone Keychain, outside page storage: a signed-out phone must not keep them.
   void clearNativeGrant()
   // ...and the page's record of what the owner chose: applied text ends, and a real sign-out also clears the owner's decision, so the next person to pair this phone gets the

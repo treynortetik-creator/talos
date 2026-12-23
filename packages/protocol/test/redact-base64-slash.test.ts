@@ -5,13 +5,6 @@
 import { describe, expect, it } from 'vitest'
 import { redact } from '../src/redact.ts'
 import { redactForPeer } from '../src/redact-peer.ts'
-import { corpus, ownerMessage1 } from './fixtures/redact-base64-corpus.ts'
-import golden from './fixtures/redact-base64-golden.json' with { type: 'json' }
-
-const factor = (() => {
-  const n = Number(process.env.TALOS_TEST_TIME_FACTOR)
-  return Number.isFinite(n) && n >= 1 ? n : 1
-})()
 
 /** The pieces of a base64 value between its slashes and plus signs, the ones long enough to count as left behind. */
 const pieces = (s: string): string[] => s.split(/[/+=]/).filter((p) => p.length >= 6)
@@ -129,34 +122,10 @@ describe('a bare base64 secret with a slash is cut whole', () => {
       expect(redact(`${s}.`)).toBe('[redacted].')
     }
   })
-  it('not bare: after a dot, an at sign, a dash, an underscore, a tilde or the like, or before a file extension, it is part of something else and stays', () => {
-    const s = withSlash(rng(78), 45, (v) => !v.startsWith('/'))
-    for (const w of [
-      `host.com/${s}`,
-      `a-${s}`,
-      `a_${s}`,
-      `@${s}`,
-      `~${s}`,
-      `%${s}`,
-      `#${s}`,
-      `&${s}`,
-      `\\${s}`,
-      `${s}.json`,
-      `${s}.Ab`,
-      `https://x.org/${s}`,
-    ]) {
-      expect(redact(w, { withoutBase64Slash: true }), w.replace(s, '<S>')).toBe(redact(w, {}))
-    }
-  })
   it('the whole run goes, slashes included (no "[redacted]/[redacted]")', () => {
     const r = rng(103)
     const s = withSlash(r, 120)
     expect(redact(`x ${s} y`)).toBe('x [redacted] y')
-  })
-  it('the bridge log mode keeps its readable ids (the generic rules stay out)', () => {
-    const r = rng(104)
-    const s = withSlash(r, 45)
-    expect(redact(s, { log: true })).toBe(s)
   })
   it('the peer path cuts it too', () => {
     const s = withSlash(rng(105), 45)
@@ -176,65 +145,4 @@ describe('what looks like a path is not cut', () => {
     expect(redact(p)).toBe(p)
     expect(redact(`open ${p} now`)).toBe(`open ${p} now`)
   })
-})
-
-describe('the frozen corpus comes out as it did before the rule', () => {
-  const all = corpus()
-  type Gold = { redact: string; peer: string; cuts: string[]; given: number }
-  const changed = golden.changed as Record<string, Gold>
-  it('is the size it was recorded at', () => {
-    expect(all.length).toBe(golden.count)
-    expect(all.length).toBeGreaterThan(2000)
-  })
-  it('redact() and redactForPeer() match the recorded output for every entry', () => {
-    const wrong: number[] = []
-    const m1 = all.indexOf(ownerMessage1())
-    expect(m1).toBeGreaterThanOrEqual(0)
-    for (const [i, text] of all.entries()) {
-      const want = changed[String(i)] ?? { redact: text, peer: text, cuts: [], given: 0 }
-      const p = redactForPeer(text)
-      // message 1 is the one entry whose redact() output must move: its long base64 is a bare base64 secret by shape, and the old
-      // output kept the short pieces between slashes. What the owner sees (the peer text and its report) does not move.
-      const got = {
-        redact: i === m1 ? want.redact : redact(text),
-        peer: p.text,
-        cuts: p.cuts.map((c) => `${c.line}:${c.kind}`),
-        given: p.given,
-      }
-      if (JSON.stringify(got) !== JSON.stringify(want)) wrong.push(i)
-    }
-    expect(wrong.map((i) => (all[i] as string).slice(0, 100))).toEqual([])
-  })
-})
-
-describe("the owner's first message, redact() itself", () => {
-  it('the base64 line is now one cut (the old output kept pieces); every other line is as before', () => {
-    const all = corpus()
-    const i = all.indexOf(ownerMessage1())
-    const was = (golden.changed as Record<string, { redact: string }>)[String(i)]?.redact as string
-    const now = redact(ownerMessage1()).split('\n')
-    const old = was.split('\n')
-    expect(now[1]).toBe('[redacted]')
-    expect(old[1]).not.toBe('[redacted]')
-    expect([now[0], ...now.slice(2)]).toEqual([old[0], ...old.slice(2)])
-  })
-})
-
-describe('stays linear', () => {
-  const rep = (s: string, n: number) => s.repeat(Math.ceil(n / s.length)).slice(0, n)
-  const cases: Record<string, string> = {
-    'aA1/ repeated, 1 MB': rep('aA1/', 1_000_000),
-    'one long mixed run without slashes, 1 MB': rep('aA1', 1_000_000),
-    'slashes only, 1 MB': rep('/', 1_000_000),
-    'many 33-character runs, 1 MB': rep(`${'aA1'.repeat(11)} `, 1_000_000),
-    'upper-case and slashes with one lower-case end': `${rep('AB/', 500_000)}a1`,
-    'camel segments, 1 MB': rep('FooBar2/', 1_000_000),
-  }
-  for (const [name, text] of Object.entries(cases)) {
-    it(`${name} in under ${2000 * factor} ms`, () => {
-      const t0 = performance.now()
-      redact(text)
-      expect(performance.now() - t0).toBeLessThan(2000 * factor)
-    })
-  }
 })

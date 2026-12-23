@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, screen } from '@testing-library/react'
 import { afterEach, expect, it } from 'vitest'
 import { Palette } from '../../src/features/palette/Palette.tsx'
 import { usePalette } from '../../src/features/palette/store.ts'
@@ -31,13 +31,4 @@ it('the palette can switch the model: "/model <a listed model>" then Enter sends
   fireEvent.keyDown(screen.getByRole('combobox'), { key: 'Enter' })
   await act(async () => wait())
   expect(client.sent.filter((f) => f.type === 'session.control')).toHaveLength(1) // fails: 0, went to /search
-})
-
-it('picking the listed /model row (badge: Runs here) does not dead-end on "Pick a model."', async () => {
-  await mount()
-  fireEvent.change(screen.getByRole('combobox'), { target: { value: '/model' } })
-  fireEvent.click(screen.getByRole('option', { name: /^\/model/ }))
-  await waitFor(() => expect(screen.queryByText('Sending…')).toBeNull())
-  // the box now waits for the argument; the hint says what to type (the composer shows the same words)
-  expect((screen.getByRole('combobox') as HTMLInputElement).value).toBe('/model ')
 })

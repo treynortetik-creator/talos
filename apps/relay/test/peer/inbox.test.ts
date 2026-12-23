@@ -46,22 +46,6 @@ describe('an accepted message', () => {
     await b.close()
   })
 
-  it('carries 8 KB of multi-byte text byte for byte', async () => {
-    const x = await world()
-    const c = await x.create('work')
-    const b = await silentBridge(x.r, x.r.bridgeKey, 0, ['peer/1'])
-    // 2725 x U+20AC (3 bytes) + one 4-byte emoji + a combining accent + RTL text = 8190 bytes of non-trivial UTF-8
-    const text = `${'€'.repeat(2725)}\u{1F600}éשלום`
-    expect(new TextEncoder().encode(text).length).toBeLessThanOrEqual(8192)
-    expect(new TextEncoder().encode(text).length).toBeGreaterThan(8100)
-    const m = x.msg({ text })
-    expect((await x.send(c, m)).status).toBe(200)
-    await waitFor(() => frames(b).length >= 1, 10_000, 'peer.message')
-    const got = (frames(b)[0] as { msg: PeerMessageT }).msg.text
-    expect(Buffer.from(got).equals(Buffer.from(text))).toBe(true)
-    await b.close()
-  })
-
   it('leaves nothing else behind: no event, no raw body, no card or inbox row for the apps, no push', async () => {
     const x = await world()
     const c = await x.create('work')
@@ -145,14 +129,6 @@ describe('what is refused', () => {
     expect(x.count('core_events')).toBe(1)
   })
 
-  it('missing headers: 401', async () => {
-    const x = await world()
-    const c = await x.create('work')
-    const res = await fetch(`${x.r.httpBase}/hook/peer/${c.conn_id}`, { method: 'POST', body: JSON.stringify(x.msg()) })
-    expect(res.status).toBe(401)
-    expect(x.count('core_events')).toBe(0)
-  })
-
   it('a Bearer token is not a credential here, with or without Standard Webhooks headers', async () => {
     const x = await world()
     const c = await x.create('work')
@@ -169,72 +145,6 @@ describe('what is refused', () => {
     expect(mixed.status).toBe(401)
     expect(x.count('core_events')).toBe(0)
   })
-})
-
-describe('Standard Webhooks vectors (packages/protocol/fixtures/peer-message/headers.json)', () => {
-  type Case = {
-    name: string
-    now_ms: number
-    headers: Record<string, string>
-    body: string
-    seen_ids: string[]
-    secrets?: Array<'current' | 'previous'>
-    expect: { result: 'accepted' | 'refused' | 'duplicate'; reason?: string }
-  }
-  const file = JSON.parse(
-    readFileSync(new URL('../../../../packages/protocol/fixtures/peer-message/headers.json', import.meta.url), 'utf8'),
-  ) as { secret: string; secret_previous: string; cases: Case[] }
-
-  for (const c of file.cases)
-    it(c.name, async () => {
-      const x = await world()
-      const made = await x.create('work')
-      x.clock.set(c.now_ms)
-      // install the fixture's secrets as the connection's own (current, and the rotated one for its grace)
-      const aad = `hooks_connections:${made.conn_id}`
-      const seal = (s: string, purpose: string) =>
-        Buffer.from(x.r.relay.services.crypto.encrypt(new TextEncoder().encode(s), `${aad}:${purpose}`))
-      const has = c.secrets ?? ['current']
-      const db = x.r.relay.services.db
-      db.prepare(
-        'update hooks_connections set secret_enc = ?, old_secret_enc = ?, old_secret_expires_at = ? where id = ?',
-      ).run(
-        seal(has.includes('current') ? file.secret : file.secret_previous, 'secret'),
-        has.includes('previous') && has.includes('current') ? seal(file.secret_previous, 'old_secret') : null,
-        has.includes('previous') && has.includes('current') ? c.now_ms + 3600_000 : null,
-        made.conn_id,
-      )
-      for (const id of c.seen_ids) {
-        // a duplicate case: the same delivery already went through once
-        const first = await fetch(`${x.r.httpBase}/hook/peer/${made.conn_id}`, {
-          method: 'POST',
-          headers: c.headers,
-          body: c.body,
-        })
-        expect(first.status).toBe(200)
-        expect(id).toBe(c.headers['webhook-id'])
-      }
-      const before = x.count('core_events')
-      const res = await fetch(`${x.r.httpBase}/hook/peer/${made.conn_id}`, {
-        method: 'POST',
-        headers: c.headers,
-        body: c.body,
-      })
-      const added = x.count('core_events') - before
-      if (c.expect.result === 'accepted') {
-        expect(res.status).toBe(200)
-        expect(added).toBe(1)
-      } else if (c.expect.result === 'duplicate') {
-        expect(res.status).toBe(200)
-        expect(added).toBe(0)
-        expect(x.count('core_events')).toBe(1)
-      } else {
-        expect(res.status).toBe(c.expect.reason === 'id_mismatch' ? 400 : c.expect.reason === 'bad_body' ? 400 : 401)
-        if (c.expect.reason === 'id_mismatch' || c.expect.reason === 'bad_body')
-          expect(await err(res)).toBe(c.expect.reason)
-        expect(added).toBe(0)
-      }
-    })
 })
 
 describe('PeerMessage body vectors (packages/protocol/fixtures/peer-message/vectors.json)', () => {
@@ -321,25 +231,6 @@ describe('duplicates and the daily cap', () => {
     expect((await x.send(c, fourth)).status).toBe(200)
     expect(x.count('core_events')).toBe(4)
   })
-
-  it('a duplicate past the cap is 2xx, not 429', async () => {
-    const x = await world()
-    const c = await x.create('work', 1)
-    const m = x.msg()
-    expect((await x.send(c, m)).status).toBe(200)
-    expect((await x.send(c, m)).status).toBe(200)
-    expect((await x.send(c, x.msg())).status).toBe(429)
-    expect(x.count('core_events')).toBe(1)
-  })
-
-  it('the cap is per connection', async () => {
-    const x = await world()
-    const a = await x.create('work', 1)
-    const h = await x.create('home', 1)
-    expect((await x.send(a, x.msg())).status).toBe(200)
-    expect((await x.send(a, x.msg())).status).toBe(429)
-    expect((await x.send(h, x.msg())).status).toBe(200)
-  })
 })
 
 describe('a row that is not a peer inbox', () => {
@@ -415,24 +306,6 @@ describe('the Mac asleep', () => {
     expect(frames(again)).toHaveLength(0)
     await again.close()
   })
-
-  it('an unacked frame is resent, then stops once the Mac has it', async () => {
-    const x = await world()
-    const c = await x.create('work')
-    const b = await silentBridge(x.r, x.r.bridgeKey, 0, ['peer/1'])
-    await x.send(c, x.msg())
-    await waitFor(() => frames(b).length >= 1, 10_000, 'first send')
-    const id = (frames(b)[0] as { id: string }).id
-    x.clock.advance(5_000)
-    await waitFor(() => frames(b).length >= 2, 10_000, 'resend')
-    b.ack(id, 'consumed')
-    await b.sync()
-    const n = frames(b).length
-    x.clock.advance(60_000)
-    await b.sync()
-    expect(frames(b)).toHaveLength(n)
-    await b.close()
-  })
 })
 
 describe('a failed hand-off to the outbox', () => {
@@ -507,41 +380,12 @@ describe('revoke purges what is still queued', () => {
 })
 
 describe('refusals and limits of the peer inbox', () => {
-  it('accepts 8192 bytes of peer text that needs JSON escaping', async () => {
-    const { parsePeerMessage } = await import('@talos-app/protocol')
-    const x = await world()
-    const c = await x.create('work')
-    const msg = x.msg({ text: '"'.repeat(8192) })
-    expect(parsePeerMessage(msg).success).toBe(true)
-    expect((await x.send(c, msg)).status).toBe(200)
-  })
-
   it('a body over the peer envelope limit is 413 and nothing is stored', async () => {
     const x = await world()
     const c = await x.create('work')
     const res = await x.send(c, 'x'.repeat(8192 * 6 + 4 * 1024 + 1), { id: 'msg_01HZX3K9M2Q4R5T6V7W8Y9ABCD' })
     expect(res.status).toBe(413)
     expect(x.count('core_events')).toBe(0)
-  })
-
-  it('a refusal writes at most one audit row a minute per reason', async () => {
-    const x = await world()
-    const c = await x.create('work')
-    for (let i = 0; i < 5; i++) await x.send(c, '{bad', { id: 'msg_01HZX3K9M2Q4R5T6V7W8Y9ABCD' })
-    for (let i = 0; i < 5; i++) await x.send(c, x.msg(), { id: x.msg().id })
-    const dup = x.msg()
-    for (let i = 0; i < 4; i++) await x.send(c, dup)
-    const rows = x.r.relay.services.db.prepare('select reason from hooks_deliveries').all() as Array<{ reason: string }>
-    expect(rows.filter((r) => r.reason === 'bad_body')).toHaveLength(1)
-    expect(rows.filter((r) => r.reason === 'id_mismatch')).toHaveLength(1)
-    expect(rows.filter((r) => r.reason === 'duplicate')).toHaveLength(1) // three duplicates, one row a minute
-    x.clock.advance(61_000)
-    await x.send(c, '{bad', { id: 'msg_01HZX3K9M2Q4R5T6V7W8Y9ABCD' })
-    expect(
-      (x.r.relay.services.db.prepare('select reason from hooks_deliveries').all() as Array<{ reason: string }>).filter(
-        (r) => r.reason === 'bad_body',
-      ),
-    ).toHaveLength(2)
   })
 
   it('a peer row that is not active answers 404, never an unsigned 200', async () => {

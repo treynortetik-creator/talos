@@ -8,7 +8,7 @@ import { type MainLine, MainStopWatch, type MainTarget } from './main-stop.ts'
 import { claimMainStop } from './main-stop-claim.ts'
 import { lastConversationRecord, readEnd, SINCE_SLACK_MS } from './session-error-watch.ts'
 import { LONG_TOOL_CAP_MS } from './stop-reason.ts'
-import { MAIN_AGENT, MAIN_ERROR_LINE, STOP_LINE } from './stop-reason-words.ts'
+import { MAIN_AGENT, MAIN_ERROR_LINE, MAIN_SDK_ERROR_LINE, STOP_LINE } from './stop-reason-words.ts'
 import { findTranscript, pathInProjects } from './worker-context.ts'
 
 const TARGET_KEY = 'main_session'
@@ -18,15 +18,16 @@ const PROMPT_KEY = 'main_prompt_open'
 /** A session id as Claude Code writes it (the same shape the hub's hook line allows). */
 const ID = /^[A-Za-z0-9_-]{1,100}$/
 
-/** The words for Main's line (stop-reason-words.ts). Signed out, and a question that is only the end of the terminal text, have none. */
-export function mainLineText(l: MainLine): string {
+/** The words for Main's line (stop-reason-words.ts). Signed out, and a question that is only the end of the terminal text, have none. `sdk`: Main runs on the SDK. */
+export function mainLineText(l: MainLine, sdk: boolean): string {
   if (l.kind === 'question') return STOP_LINE.ask(MAIN_AGENT)
   if (l.kind === 'stuck')
     return l.how === 'repeat' ? STOP_LINE.repeat(MAIN_AGENT, l.count ?? 0) : STOP_LINE.tool(MAIN_AGENT, l.windowMs)
   const e = l.error.kind
-  if (e === 'refusal') return MAIN_ERROR_LINE.refusal
-  if (e === 'too_big' || e === 'servers' || e === 'rate') return MAIN_ERROR_LINE[e]
-  return MAIN_ERROR_LINE.other(l.error.what ?? 'unknown')
+  const words = sdk ? MAIN_SDK_ERROR_LINE : MAIN_ERROR_LINE
+  if (e === 'refusal') return words.refusal
+  if (e === 'too_big' || e === 'servers' || e === 'rate') return words[e]
+  return words.other(l.error.what ?? 'unknown')
 }
 
 /**
@@ -168,7 +169,7 @@ export function wireMainStop(ctx: BridgeContext): MainStopWatch {
       if (!ctx.config.thread(where())) return
       if (last) ctx.store.kvSet(LAST_KEY, JSON.stringify({ session, last }))
       try {
-        await postSystemNotice(ctx, mainLineText(line), {
+        await postSystemNotice(ctx, mainLineText(line, ctx.env.mainSdk === true), {
           thread: threadRef(ctx, where()),
           actions: [{ kind: 'open_terminal', thread: 'main' }],
         })

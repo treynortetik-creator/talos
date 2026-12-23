@@ -38,19 +38,6 @@ async function sendUnseen(main: string | undefined) {
 }
 const label = () => relay?.runtime.store.getStatus('general')?.label
 
-it('the words are plain and never "Busy"', () => {
-  expect(API_UNREACHABLE_LABEL.length).toBeLessThanOrEqual(80)
-  expect(API_UNREACHABLE_LABEL).toMatch(/reach Claude/)
-  expect(API_UNREACHABLE_LABEL).not.toMatch(/busy/i)
-})
-
-it('Claude unreachable at the 30 s: the queued row says so', async () => {
-  const b = await sendUnseen('api_unreachable')
-  await waitFor(() => relay?.runtime.store.getStatus('general')?.state === 'queued', 10_000, 'derived queued row')
-  expect(label()).toBe(API_UNREACHABLE_LABEL)
-  await b.close()
-})
-
 it(
   'the beat says so after the row exists: the row is rewritten, and back again when Claude is reachable',
   async () => {

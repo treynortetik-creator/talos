@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import Network
 import OSLog
@@ -18,6 +19,17 @@ extension SupervisorController {
     guard !autoUpdaterStarted else { return }
     autoUpdaterStarted = true
     autoUpdater?.start()
+    observeWakeForUpdater()
+  }
+
+  /// A Mac that slept through a release looks for it soon after it wakes. The updater is asked for at each wake: it can be rebuilt.
+  private func observeWakeForUpdater() {
+    guard updaterWakeObserver == nil else { return }
+    updaterWakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
+      forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
+    ) { [weak self] _ in
+      MainActor.assumeIsolated { self?.autoUpdater?.wake() }
+    }
   }
 
   /// The updater was built for the Talos home that was in force then (its update folder, status file and swap record live there). Setup
@@ -29,8 +41,7 @@ extension SupervisorController {
     guard let old = autoUpdater, !supervisor.status.configUnreadable else { return false }
     let wanted = Self.talosHome(cfg: supervisor.currentConfig(), env: launchEnv)
     guard wanted != autoUpdaterHome else { return false }
-    let s = old.status
-    guard !s.isBusy, s.pendingVersion == nil, s.allowClone == nil else { return false }
+    guard old.retireIfFree() else { return false }  // its status alone does not say a check runs: the timer's own check is quiet
     let wasStarted = autoUpdaterStarted
     old.stop()
     autoUpdater = nil
@@ -175,6 +186,8 @@ extension SupervisorController {
     hooks.bridgeNotOn = { head in AutoUpdate.bridgeOnOlderCode(status(), commit: head) }
     // on the SDK nothing of this app runs Main: the launchd helper is kickstarted instead (#1449), once per commit
     let helper = SdkHelperRestarter(via: hostRun)
+    let hold = SuperviseAgentHost.shared.launchInstall  // #2428: no kickstart while this launch's install may be moving the job
+    helper.installing = { hold.holds }
     hooks.restartMainOnto = { head in sup.status.mainRuntime == .sdk ? helper.restart(for: head) : sup.restartMain(onto: head) }
     // CLI mode: the launchd helper (thread sessions) is kickstarted too and proved by its own start time; on the SDK restartMainOnto is that kickstart
     hooks.restartHelperOnto = { head in sup.status.mainRuntime == .sdk ? .notNeeded : helper.restartIfRunning(for: head) }
@@ -218,6 +231,7 @@ extension SupervisorController {
     }
     // what the update window and the menu show: every step the updater takes
     hooks.onStatus = { s in Task { @MainActor in UpdateController.shared.apply(s) } }
+    hooks.onRelease = { n in Task { @MainActor in UpdateController.shared.notes.known = n } }
     hooks.draftPlan = { sup.draftPlanForUpdate() }
     hooks.draftFingerprint = { sup.draftFingerprintForUpdate() }
     hooks.draftPartial = { sup.draftIsPartialForUpdate() }

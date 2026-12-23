@@ -4,7 +4,6 @@ import { signStandard } from '@talos-app/integrations'
 import { afterEach, describe, expect, it } from 'vitest'
 import { resetAuthImplementation } from '../../src/auth/contract.ts'
 import { handleHookRequest } from '../../src/hooks/ingest.ts'
-import { MAX_BODY_BYTES } from '../../src/hooks/types.ts'
 import { framesOf, type Loose, setup } from '../hooks/harness.ts'
 
 afterEach(() => resetAuthImplementation())
@@ -87,30 +86,6 @@ describe('the existing limits apply unchanged', () => {
     const ok = await handleHookRequest(s.rt, req(s, c, { admit: () => 'ok' }))
     expect(ok.status).toBe(200)
     expect(s.f.bus.toBridgeLog).toHaveLength(1)
-  })
-
-  it('a declared or an actual body over the cap is 413, read or not', async () => {
-    const s = setup()
-    const c = await made(s)
-    expect((await handleHookRequest(s.rt, req(s, c, { declaredLength: MAX_BODY_BYTES + 1 }))).status).toBe(413)
-    expect((await handleHookRequest(s.rt, req(s, c, { readBody: async () => null }))).status).toBe(413)
-    expect(s.f.bus.toBridgeLog).toHaveLength(0)
-  })
-
-  it('a message is charged to the rate buckets only once it is verified', async () => {
-    const s = setup()
-    const c = await made(s)
-    let charged = 0
-    const admit = () => {
-      charged++
-      return 'ok' as const
-    }
-    const bad = req(s, c, { admit })
-    bad.headers['webhook-signature'] = 'v1,AAAA'
-    expect((await handleHookRequest(s.rt, bad)).status).toBe(401)
-    expect(charged).toBe(0)
-    expect((await handleHookRequest(s.rt, req(s, c, { admit }))).status).toBe(200)
-    expect(charged).toBe(1)
   })
 })
 

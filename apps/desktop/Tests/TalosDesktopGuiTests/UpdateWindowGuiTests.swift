@@ -88,6 +88,25 @@ struct UpdateWindowGuiTests {
     #expect(!buttons(root2).contains { $0.title == UpdateStatus.skipThreadWaitButton })
   }
 
+  // MARK: What's new
+
+  func key(_ w: NSWindow, _ chars: String, code: UInt16, _ mods: NSEvent.ModifierFlags) -> NSEvent {
+    NSEvent.keyEvent(
+      with: .keyDown, location: .zero, modifierFlags: mods, timestamp: 0, windowNumber: w.windowNumber, context: nil, characters: chars,
+      charactersIgnoringModifiers: chars, isARepeat: false, keyCode: code)!
+  }
+
+  /// A controller whose window names `status`, with the notes of 0.1.5 known. Nothing reaches the network or the browser.
+  func withNotes(_ status: UpdateStatus) -> UpdateController {
+    let c = UpdateController()
+    c.orderFront = { _ in }
+    c.notes.isMissing = { _ in false }
+    c.notes.openURL = { _ in true }
+    c.notes.known = ReleaseNotes(version: "0.1.5", tag: "mac-v0.1.5")
+    c.apply(status)
+    return c
+  }
+
   /// Old code: a failed update's window offered "Check again", so a failed update that needs repair had no Try again.
   @Test func aFailedUpdateOffersTryAgain() {
     _ = NSApplication.shared

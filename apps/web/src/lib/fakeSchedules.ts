@@ -179,7 +179,12 @@ export function createFakeSchedules(d: FakeSchedulesDeps): FakeSchedulesClient {
             clientRef: String(f.id),
             threadName: (t) => t ?? 'the default thread',
             base: base
-              ? { schedule: base, prompt: detail?.prompt ?? base.prompt_preview, guard: detail?.guard ?? null }
+              ? {
+                  schedule: base,
+                  prompt: detail?.prompt ?? base.prompt_preview,
+                  guard: detail?.guard ?? null,
+                  guard_truncated: detail?.guard_truncated,
+                }
               : null,
           },
         )
@@ -229,8 +234,10 @@ export function createFakeSchedules(d: FakeSchedulesDeps): FakeSchedulesClient {
             action === 'resume_all'
               ? snapshot.health.issues.filter((i) => i.code !== 'paused_all')
               : action === 'restart_scheduler'
-                ? snapshot.health.issues.filter((i) => i.code !== 'tick_missing')
-                : snapshot.health.issues,
+                ? snapshot.health.issues.filter((i) => i.code !== 'tick_missing' && i.code !== 'version_unsupported')
+                : action === 'take_over'
+                  ? snapshot.health.issues.filter((i) => i.code !== 'session_runner_conflict')
+                  : snapshot.health.issues,
           state: action === 'resume_all' && snapshot.health.state === 'paused' ? 'ok' : snapshot.health.state,
         },
         schedules: snapshot.schedules.map((s) =>

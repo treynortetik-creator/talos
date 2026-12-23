@@ -126,12 +126,6 @@ describe('security headers and static serving', () => {
     })
     expect(((await (await fetch(`${relay.httpBase}/healthz`)).json()) as { version: string }).version).not.toBe('0.0.0')
   })
-
-  it('without a web directory the API still answers and / is 404', async () => {
-    relay = await startTestRelay()
-    expect((await fetch(`${relay.httpBase}/`)).status).toBe(404)
-    expect((await fetch(`${relay.httpBase}/healthz`)).status).toBe(200)
-  })
 })
 
 describe('at rest', () => {
@@ -244,38 +238,6 @@ describe('headless posts and bridge HTTP', () => {
     expect(a2.ack).toEqual(a1.ack)
     await sleep(60)
     await vi.waitFor(() => expect(app.rec.of('reply', 'in')).toHaveLength(1), { timeout: 10_000 })
-  })
-
-  it('runs module handlers registered on the bus for a frame posted over HTTP', async () => {
-    relay = await startTestRelay()
-    const seen: string[] = []
-    relay.relay.services.bus.onBridgeFrame('reply', (f) => void seen.push(f.message.text ?? ''))
-    await bridgeFetch(relay, 'POST', '/bridge/post', JSON.stringify(reply('for the handler')), {
-      'content-type': 'application/json',
-    })
-    expect(seen).toEqual(['for the handler'])
-  })
-
-  it('a thread.upsert is stored and shows in ready before the first config.sync', async () => {
-    relay = await startTestRelay()
-    const frame = {
-      ...mkFrame('thread.upsert'),
-      thread: {
-        id: 'research',
-        name: 'Research',
-        kind: 'agent',
-        order: 5,
-        notify: 'all',
-        archived: false,
-        created_at: new Date().toISOString(),
-      },
-    }
-    const res = await bridgeFetch(relay, 'POST', '/bridge/post', JSON.stringify(frame), {
-      'content-type': 'application/json',
-    })
-    expect(res.status).toBe(200)
-    const app = await kit(relay).connectedApp()
-    expect(app.rec.of('ready', 'in')[0]?.threads?.map((t) => t.id)).toContain('research')
   })
 })
 

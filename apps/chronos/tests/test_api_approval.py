@@ -510,5 +510,70 @@ class ApprovedToolsAreRecorded(unittest.TestCase):
         self.assertIn("allowed_tools", W.backfill_tools(self.e.cfg, job_row))     # the owner still fills it in
 
 
+class ApprovedTriggersAreCounted(unittest.TestCase):
+    """#2439: the record keeps how many event triggers were approved, so a review can say that the last one was removed."""
+    TRIGGERS = [{"type": "webhook"}, {"type": "file", "path": "/tmp/drop-box"}]
+
+    def setUp(self):
+        self.e = Env([], approval_required=True)
+        make(self.e, "scout")
+        self.edit(triggers=self.TRIGGERS)
+        self.adopt()
+
+    def tearDown(self):
+        self.e.cleanup()
+
+    def edit(self, **kw):
+        jobs = json.load(open(self.e.cfg["jobs_file"]))
+        jobs[0].update(kw)
+        json.dump(jobs, open(self.e.cfg["jobs_file"], "w"))
+
+    def adopt(self):
+        s = sched(self.e, "scout")
+        api(self.e, ["apply"], {"change": {"op": "adopt", "id": "scout", "content_hash": s["content_hash"]}, "expected_etag": s["etag"]})
+
+    def raw(self):
+        return json.load(open(approved_path(self.e, "scout")))
+
+    def rewrite(self, **kw):
+        rec = self.raw()
+        rec.pop("triggers_count", None)
+        rec.update(kw)
+        json.dump(rec, open(approved_path(self.e, "scout"), "w"))
+
+    def approved(self):
+        return api(self.e, ["approved", "scout"])[0]
+
+    def test_the_record_keeps_the_approved_number_when_the_triggers_are_removed(self):
+        self.edit(triggers=[])
+        self.assertEqual(sched(self.e, "scout")["today"], "held")
+        self.assertEqual(self.approved()["triggers_count"], 2)
+
+    def test_approving_the_job_without_triggers_leaves_the_number_out(self):
+        self.edit(triggers=[])
+        self.adopt()
+        self.assertNotIn("triggers_count", self.approved())       # an older bridge refuses a key it does not know: only where it says something
+
+    def test_an_older_record_of_an_unchanged_job_is_filled_in_and_nothing_else_is_touched(self):
+        self.rewrite()
+        before = self.raw()
+        self.assertEqual(sched(self.e, "scout")["today"], "waiting")
+        self.assertEqual(self.raw(), dict(before, triggers_count=2))
+        self.edit(triggers=[])
+        self.assertEqual(self.approved()["triggers_count"], 2)
+
+    def test_an_older_record_of_a_job_already_edited_stays_unknown(self):
+        self.rewrite()
+        self.edit(triggers=[self.TRIGGERS[0]])
+        sched(self.e, "scout")
+        self.assertNotIn("triggers_count", self.approved())
+
+    def test_a_malformed_number_reads_as_unknown(self):
+        self.edit(triggers=[])                                    # changed since, so nothing on disk can stand in for it
+        for bad in (0, -1, True, 1.5, "2", None, [1]):
+            self.rewrite(triggers_count=bad)
+            self.assertNotIn("triggers_count", self.approved(), bad)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2, warnings="ignore")

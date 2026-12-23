@@ -3,10 +3,12 @@ import TalosDesktopCore
 
 /// The deaf-thread alarm on the Mac (`DeafWatch`): a thread's pane shows something Talos does not type into, so its messages, scheduled
 /// runs and card taps go to Main. Every tick the pane is read for each worker (`advance`); a screen the typing guard would refuse for
-/// its own sake, held for `options.deafAfter.notice` seconds, gets one plain line in its thread; held for `.needsYou` seconds it shows as
-/// Needs you (the phone and the thread list read `waitingOn`); when it clears, one line says typing works again and what Main handled
-/// meanwhile (the bridge's `main-handled.json`). It is read whether or not anything wants to type: a thread that only gets scheduled runs
-/// is as deaf as one that gets messages. `deaf-threads.json` carries it to `talos-app doctor`, the Health page and `workers.status`.
+/// its own sake, held for `options.deafAfter.notice` seconds, is flagged (`deaf-threads.json`); held for `.needsYou` seconds it shows as
+/// Needs you (the phone and the thread list read `waitingOn`). The WORDS wait for an owner message that has itself waited
+/// `options.deafOwnerWait` seconds unread (`ownerMessageStuck`, from the bridge's `owner-waiting.json`): then one plain line in the thread, the owner's alert and the Mac's banner and menu line at Needs you,
+/// and, when it clears, one line that typing works again and what Main handled meanwhile (the bridge's `main-handled.json`). Most such
+/// screens clear by themselves with no message waiting, and a line then is a false alarm. The pane is read whether or not anything wants
+/// to type: a thread that only gets scheduled runs is as deaf as one that gets messages. `deaf-threads.json` carries it to `talos-app doctor`, the Health page and `workers.status`.
 struct DeafState {
   var watch = DeafWatch()
   /// The notice that the thread cannot be typed into, and the line after it clears (sent once each, a clear failure retried).
@@ -22,6 +24,10 @@ struct DeafState {
   var lastRefusalAwake: Double?
   /// This run's notice was held back by the debounce (a thread that flaps is told once in `noticeDebounce`): so its clearing is not told either.
   var silent = false
+  /// This run's line went to the thread, or is on its way: only then is its clearing told. Not one whose posts all clearly failed.
+  var told: Bool { note.inFlight || (note.sent && note.attempts < 3) }
+  /// This run's event for the Mac's own banner and menu line went out (`applyDeafSteps`). Cleared when the run ends.
+  var shown = false
   /// The owner's alert for this run (`sendDeafAlert`): posted, or on its way. Cleared when the run ends or a post clearly failed.
   var alerted = false
   /// After a clear failure: not before this (awake clock), so a failing post is not made every look.
@@ -82,36 +88,52 @@ extension WorkerManager {
       case .needsYou:
         audit("deaf_thread thread=\(id) step=needs_you")
         dirty = true  // `needs_you` reaches workers.json (Runtime.persisted), from when the refusals began
-        publish()  // what a reader of the event asks for is already there
-        emit(.needsYou(thread: id, prompt: WorkerNotice.refusedKind))
+        publish()
         sendDeafAlert(id)
       case .recovered(let sinceWall):
         audit("deaf_thread thread=\(id) step=recovered")
         recoverDeaf(id, sinceWall: sinceWall)
       }
     }
+    // the Mac's banner and its menu line are words too: once a run, and only when an owner message is stuck, asked again at every look
+    if rt[id]?.deaf.watch.needsYou == true, rt[id]?.deaf.shown != true, ownerMessageStuck(id) {
+      rt[id]?.deaf.shown = true
+      publish()  // what a reader of the event asks for is already there
+      emit(.needsYou(thread: id, prompt: WorkerNotice.refusedKind))
+    }
     // the owner's alert too is tried again after a clear failure, as long as the run lasts
     if rt[id]?.deaf.watch.needsYou == true, rt[id]?.deaf.alerted != true, (rt[id]?.deaf.alertFailures ?? 0) < Self.deafAlertTries,
       awake() >= (rt[id]?.deaf.alertRetryAt ?? 0)
     { sendDeafAlert(id) }
-    // told once; a post that clearly failed is tried again on a later look. A run whose notice the debounce held back is not silent for
-    // its whole length: once the window has passed it is told (it was never marked sent)
+    // told once, and only when an owner message is stuck behind the screen; a post that clearly failed is tried again on a later look. A
+    // run whose notice the debounce held back is not silent for its whole length: once the window has passed it is told (it was never marked sent)
     if rt[id]?.deaf.watch.noticed == true {
       if rt[id]?.deaf.silent == true, !noticeSuppressed(id, kind: WorkerNotice.refusedKind, at: now()) { rt[id]?.deaf.silent = false }
-      if rt[id]?.deaf.silent != true {
+      if let d = rt[id]?.deaf, !d.silent, !d.note.sent, !d.note.inFlight, awake() >= d.note.retryAt, ownerMessageStuck(id) {
         sendNotice(id, \.deaf.note, kind: WorkerNotice.refusedKind, text: WorkerNotice.deafLine(name: threadName(id), id: id))
       }
     }
   }
 
-  /// The alert for the owner, once per run, when the run reaches Needs you (5 minutes of refusals, whatever the row says): a post on the
-  /// thread he reads (the default one, as the frozen-file line), not in the stuck thread alone, whose quiet line after one minute went
+  /// A message of the owner's own has waited `deafOwnerWait` for this thread and is still unread, as the bridge says it now. Asked right
+  /// before the words go: what this app is owed or has typed does not say whether the session has read the message.
+  func ownerMessageStuck(_ id: String) -> Bool {
+    Self.ownerMessageStuck(id, talosHome: options.talosHome, now: now(), wait: options.deafOwnerWait)
+  }
+
+  static func ownerMessageStuck(_ id: String, talosHome: String, now: Double, wait: Double) -> Bool {
+    OwnerWaiting.read(talosHome: talosHome, thread: id, now: now).stuck(now: now, wait: wait)
+  }
+
+  /// The alert for the owner, once per run and only while a message of theirs is stuck (`ownerMessageStuck`), when the run reaches Needs you
+  /// (5 minutes of refusals, whatever the row says): a post on the thread he reads (the default one, as the frozen-file line), not in the stuck thread alone, whose quiet line after one minute went
   /// unseen for three hours (#2105). A clear failure gives it back, to be tried again on a later look, at most `deafAlertTries` times.
   /// Posts tried for one run's alert before the Mac gives up on it (the owner still has Needs you in the app, and the log says it stopped).
   static let deafAlertTries = 3
 
   func sendDeafAlert(_ id: String) {
     guard let post = postAlert, rt[id]?.deaf.alerted != true, (rt[id]?.deaf.alertFailures ?? 0) < Self.deafAlertTries else { return }
+    guard ownerMessageStuck(id) else { return }  // asked again at every look while the run lasts (`applyDeafSteps`)
     rt[id]?.deaf.alerted = true
     // the thread the Mac's other owner lines go to: the chosen notify thread, else the app's default one (`alertThread`, asked off this queue)
     let fallback = lastSettings?.defaultThread ?? "general"
@@ -119,8 +141,14 @@ extension WorkerManager {
     let elapsed = rt[id]?.deaf.watch.sinceWall.map { max(0, now() - $0) } ?? 0
     let text = WorkerNotice.deafAlertLine(name: threadName(id), id: id, seconds: elapsed)
     audit("deaf_thread thread=\(id) step=alert")
+    let (home, wait, clock) = (options.talosHome, options.deafOwnerWait, now)
     Thread.detachNewThread { [weak self] in
       let target = ask?() ?? fallback
+      // asking took time, and the session may have read the message meanwhile: nothing is posted, and it is no failed post
+      guard Self.ownerMessageStuck(id, talosHome: home, now: clock(), wait: wait) else {
+        self?.queue.async { self?.rt[id]?.deaf.alerted = false }
+        return
+      }
       let outcome = post(target, text)
       self?.queue.async {
         guard let self else { return }
@@ -165,26 +193,41 @@ extension WorkerManager {
     recoverDeaf(id, sinceWall: since)
   }
 
-  /// A thread told about is found again after a relaunch: its run goes on from when it was told (the open notice record), so it is not
-  /// told a second time and its Needs you comes at the same time it would have.
-  func restoreDeaf(_ id: String) {
-    guard let rec = readNotices(id)[WorkerNotice.refusedKind], rec.open else { return }
-    rt[id]?.deaf.watch.restore(sinceWall: rec.at, wall: now())
+  /// The runs the last copy of the app left (`deaf-threads.json`), read once, before this copy writes the file: from then on it is this
+  /// copy's, and its next write says what is so now, "none" included.
+  func takeSavedDeafRuns() -> [String: Double] {
+    let saved = DeafThreadsFile.runs(DeafThreadsFile.read(talosHome: options.talosHome), now: now())
+    if !saved.isEmpty { deafFile = (0, "from the last copy") }
+    return saved
+  }
+
+  /// A flagged thread is found again after a relaunch, so the flag the bridge routes by never drops out: its run goes on from when it began
+  /// (`savedSince`, for a pane that may still be there), else from when the thread was told. Whether it was told is the open notice record's
+  /// to say, apart from that: a told thread is not told a second time, one that was not still can be.
+  func restoreDeaf(_ id: String, savedSince: Double?) {
+    let rec = readNotices(id)[WorkerNotice.refusedKind].flatMap { $0.open ? $0 : nil }
+    guard let since = savedSince ?? rec?.at else { return }
+    rt[id]?.deaf.watch.restore(sinceWall: since, wall: now())
+    if rec != nil {
+      rt[id]?.deaf.note.sent = true
+    } else {
+      rt[id]?.deaf.silent = noticeSuppressed(id, kind: WorkerNotice.refusedKind, at: now())
+    }
   }
 
   /// Typing works again after the thread was told: the record is CLOSED, not forgotten, so a thread that flaps is told once in
   /// `noticeDebounce` (Needs you and the doctor stay live meanwhile), and the line that says what Main handled while it could not be
-  /// reached is worked out now. A run whose notice was held back by that debounce says nothing about clearing either.
+  /// reached is worked out now. A run whose line never went (the debounce, or no owner message waited) says nothing about clearing either.
   private func recoverDeaf(_ id: String, sinceWall: Double) {
+    let told = rt[id]?.deaf.told == true
     closeNoticeRecord(id, kind: WorkerNotice.refusedKind)
     rt[id]?.deaf.note.reset()
+    rt[id]?.deaf.shown = false
     rt[id]?.deaf.alerted = false
     rt[id]?.deaf.alertFailures = 0
     dirty = true
-    if rt[id]?.deaf.silent == true {
-      rt[id]?.deaf.silent = false
-      return
-    }
+    rt[id]?.deaf.silent = false
+    guard told else { return }
     rt[id]?.deaf.backSince = sinceWall
     rt[id]?.deaf.back.reset()
   }

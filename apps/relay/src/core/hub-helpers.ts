@@ -1,6 +1,6 @@
 // Small pure helpers of the hub files: which thread a frame belongs to, whether it counts as unread, what a card push
 // may show.
-import { actCertAppOnly, type CardT, cardNotice } from '@talos-app/protocol'
+import { actCertAppOnly, type CardT, cardNotice, SECRET_WORDING } from '@talos-app/protocol'
 import type { Clock, Logger, RichPushInput } from '../services.ts'
 import { type AppConn, PRESENCE_WINDOW_MS } from './hub-types.ts'
 
@@ -49,6 +49,30 @@ export function threadOf(frame: Record<string, unknown>): string | undefined {
   return candidates.find((c): c is string => typeof c === 'string')
 }
 
+/** The words of a reply typed in a notification (the tap's signed body), or undefined for any other tap. */
+export function nativeReplyText(body: unknown): string | undefined {
+  try {
+    const act = JSON.parse(String(body)) as { a?: unknown; text?: unknown } | null
+    return act?.a === 'reply' && typeof act.text === 'string' ? act.text : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * Where a system row about a frame of `threadId` goes: that thread, or the default one when the frame names none or the thread was
+ * deleted meanwhile (`gone`). A row in a deleted thread is on no screen.
+ */
+export function noteThread(
+  threadId: string | null | undefined,
+  threads: ReadonlyArray<{ id: string }>,
+  defaultThread: string,
+): { threadId: string; gone: boolean } {
+  if (!threadId) return { threadId: defaultThread, gone: false }
+  const gone = !threads.some((t) => t.id === threadId)
+  return { threadId: gone ? defaultThread : threadId, gone }
+}
+
 /**
  * What a card push may show: the words `cardNotice` builds from the card. Its id and hash ride along so the phone can
  * offer Approve with its act-device key, which covers every kind and risk. `risk` rides along only when the text IS the
@@ -56,6 +80,8 @@ export function threadOf(frame: Record<string, unknown>): string | undefined {
  * approve (`actCertAppOnly`) gets its words and no id.
  */
 export function cardRich(card: CardT): RichPushInput {
+  // a private card (secret-card.ts): the notification says nothing of what is asked, and offers no button
+  if (card.kind === 'secret') return { text: SECRET_WORDING.notificationTitle }
   const n = cardNotice(card)
   return {
     text: n.text,

@@ -23,6 +23,8 @@ export const ErrorCode = z.enum([
   'internal',
   // a downloaded attachment this Mac removed under the owner's retention setting (media_keep_days)
   'media_removed',
+  // the Mac has the file, but the relay's volume has no room for it (RELAY_STORAGE_LOW, #2327)
+  'relay_storage_low',
   // Schedules (docs/SCHEDULES.md S2.2)
   'scheduler_unavailable',
   'schedule_invalid',

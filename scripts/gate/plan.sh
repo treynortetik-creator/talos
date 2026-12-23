@@ -76,7 +76,7 @@ reader_pools() { # GUARDS, the guards over test files, and READERS_POOL, every t
   READERS_POOL="$(find $VITEST_ROOTS apps/bridge/test \( -name node_modules -prune \) -o \( -name '*.test.ts' -o -name '*.test.tsx' \) -type f -print 2>/dev/null)"
 }
 plan_suites() {
-  local f t d x base named US=$'\037' _LO_LINES=() vit=() bun=() vproj=() folder_tests=()
+  local f t d x base named US=$'\037' _LO_LINES=() vit=() bun=() vproj=() folder_tests=() kit_all=0
   # the tests that list files at all, once (folder_readers runs in a subshell, so it cannot keep a cache of its own)
   # shellcheck disable=SC2086
   LISTERS="$(grep -rlE --include='*.test.ts' "$LISTS_FILES" $VITEST_ROOTS apps/bridge/test 2>/dev/null)"
@@ -108,6 +108,13 @@ plan_suites() {
         folder_tests+=("$t")
         FOLDER_HITS+=("$t <- $f (names it)")
       done
+    fi
+    # a file the installer or the kit is made of (kit-source in test-groups.txt), a deleted one too: every kit test
+    if [ "$GROUPS_OK" = 1 ] && [ "$kit_all" = 0 ] && tg_in kit-source "$f"; then
+      kit_all=1
+      lines_of "$(tg_files kit)"
+      folder_tests+=("${_LO_LINES[@]+"${_LO_LINES[@]}"}")
+      FOLDER_HITS+=("the installer and kit tests <- $f (test-groups.txt)")
     fi
     # the guards that read this file by its folder or name, not by import; for a deletion too (a guard may name a file that
     # must exist)
@@ -216,6 +223,64 @@ plan_swift_all() { # --full: SWIFT = every SwiftPM package (every Package.swift 
   uniq_into SWIFT "${all[@]+"${all[@]}"}"
   uniq_into SWIFT_PARSE "${parse[@]+"${parse[@]}"}"
 }
+# A change of more than PLAN_MAX files: the suites of the areas it touches, not every suite (the one full run is the release run's).
+# An app's files run that app's whole Vitest project (and the bridge suite, by reaches_bridge_suite's rule); packages/ and the root's
+# config and lockfile run every project but our own tools' and kit tests, and the bridge suite. kit/ and Chronos run every kit test
+# (kit-source). The scripts project's tests of no group and the app tests that say what they read (gate-reads) always run: they are who
+# reads docs/ and the desktop app's sources. Every other file (scripts/, .github/, install.sh, a path nobody listed) is searched as in a
+# small change, and counted twice like one. Returns 1 when even the rest is too many.
+AREA_ROOT='package.json|pnpm-lock.yaml|pnpm-workspace.yaml|tsconfig*.json|vitest.*|.npmrc|patches/*'
+in_area() { # is `f` one that its area's whole suite answers for (plan-check.cjs has the same rule)
+  local IFS='|' p
+  case "$1" in apps/web/* | apps/relay/* | apps/mobile/* | apps/bridge/* | packages/*) return 0 ;; esac
+  case "$1" in kit/* | apps/chronos/* | third_party/chronos/* | apps/desktop/* | docs/*) return 0 ;; esac
+  set -f
+  # shellcheck disable=SC2254,SC2086
+  for p in $AREA_ROOT; do case "$1" in $p) set +f; return 0 ;; esac; done
+  set +f
+  return 1
+}
+plan_areas() {
+  local f r all=0 bun_all=0 kit=0 reach=0 rest=() whole=() areas=(scripts) guards=()
+  whole=("${CHANGED[@]}")
+  for f in "${whole[@]}"; do
+    in_area "$f" || { rest+=("$f"); continue; }
+    ! reaches_bridge_suite "$f" || bun_all=1
+    case "$f" in
+      apps/web/*) areas+=(web) ;;
+      apps/relay/*) areas+=(relay) ;;
+      apps/mobile/*) areas+=(mobile) ;;
+      apps/bridge/*) bun_all=1 reach=1 ;; # a changed bridge test too: the whole suite, not a list
+      kit/* | apps/chronos/* | third_party/chronos/*)
+        ! tg_in kit-source "$f" || kit=1
+        case "$f" in apps/chronos/*) bun_all=1 ;; esac # the bridge's schedule tests run it
+        ;;
+      apps/desktop/*) reach=1 ;;
+      docs/*) ;;
+      *) all=1 bun_all=1 ;;
+    esac
+  done
+  [ "${#rest[@]}" -le "$PLAN_MAX" ] || return 1
+  CHANGED=("${rest[@]+"${rest[@]}"}")
+  plan_suites || refuse "planning the suites failed (exit $?): nothing runs on a plan that did not finish"
+  plan_corepack
+  plan_check 0 areas
+  CHANGED=("${whole[@]}")
+  if [ "$kit" = 1 ]; then
+    lines_of "$(tg_files kit)"
+    VIT+=("${_LO_LINES[@]+"${_LO_LINES[@]}"}")
+    plan_corepack
+  fi
+  # the two kit tests that read the bridge's and the desktop app's sources
+  [ "$reach" = 0 ] || VIT+=(scripts/launchctl-reach-scan.test.ts scripts/uninstall-purge-app.test.ts)
+  if [ "$all" = 1 ]; then for r in $VITEST_ROOTS; do areas+=("${r##*/}"); done; fi
+  lines_of "$GUARDS"
+  for f in "${_LO_LINES[@]+"${_LO_LINES[@]}"}"; do case "$f" in scripts/* | apps/bridge/*) ;; *) guards+=("$f") ;; esac; done
+  VIT+=("${guards[@]+"${guards[@]}"}")
+  uniq_into "VIT" "${VIT[@]+"${VIT[@]}"}"
+  uniq_into VPROJ "${VPROJ[@]+"${VPROJ[@]}"}" "${areas[@]}"
+  [ "$bun_all" = 0 ] || BUN_ALL=1
+}
 plan_corepack() {
   local t
   COREPACK=0
@@ -235,10 +300,11 @@ plan_records() { # the plan as NUL-separated NAME<US>value records, for the seco
   for v in "${VPROJ[@]+"${VPROJ[@]}"}"; do printf 'VPROJ\037%s\0' "$v"; done
   printf 'BUN_ALL\037%s\0FAST\037%s\0COREPACK\037%s\0' "$BUN_ALL" "$FAST" "$COREPACK"
 }
-plan_check() {
-  local out
+plan_check() { # plan_check <whether --fast was asked> [areas]: areas, only the files outside an area were planned (plan_areas)
+  local out groups=""
+  [ "$GROUPS_OK" = 0 ] || groups="$TG_FILE"
   command -v node >/dev/null 2>&1 || refuse "no node on PATH: the plan cannot be checked, so nothing runs"
-  out="$(plan_records | node -e "$FAST_CHECK_JS$PLAN_CHECK_JS" -- "$BASE" "$ASK_FAST")"
+  out="$(plan_records | PLAN_AREAS="${2:-}" PLAN_GROUPS="$groups" node -e "$FAST_CHECK_JS$PLAN_CHECK_JS" -- "$BASE" "$1")"
   [ "$out" = "plan-check: ok" ] ||
     refuse "the planned suites differ from a second count of this change (above): the gate does not trust its own plan"
 }

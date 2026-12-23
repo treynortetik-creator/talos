@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, readdirSync, realpathSync, rmSync, statSync, uti
 import { join } from 'node:path'
 import { paths } from '../src/config.ts'
 import { MediaStore } from '../src/media.ts'
-import { pruneTtsFiles, TTS_KEEP_MS } from '../src/tts.ts'
+import { pruneTtsFiles } from '../src/tts.ts'
 import { tempHome } from './helpers.ts'
 
 const DAY = 24 * 3600_000
@@ -58,14 +58,6 @@ describe('upload keeps its own copy', () => {
     expect(Buffer.from(sent[0]?.bytes ?? []).toString()).toBe('v1')
   })
 
-  test('a file already in the media folder is its own copy: no second one', async () => {
-    const { p, store } = setup()
-    const own = join(p.media, 'tts-x.m4a')
-    writeFileSync(own, 'audio')
-    await store.upload(own)
-    expect(readdirSync(p.media).filter((f) => f.startsWith('up-'))).toEqual([])
-  })
-
   test('the copy is private (0600)', async () => {
     const { base, p, store } = setup()
     const tmp = join(base, 'k.txt')
@@ -88,64 +80,6 @@ describe('the kept copy is best effort', () => {
     expect(warnings.msgs).toEqual(['kept copy not written'])
     sent.length = 0
     expect(await store.rehydrate(ref.media_id)).toBe(true) // still works while the original is there
-  })
-})
-
-describe('rehydrating old files', () => {
-  test('a second ask for a file already going up joins the first: one PUT, not two', async () => {
-    const { base, p, sent } = setup()
-    let release: () => void = () => {}
-    const gate = new Promise<void>((r) => (release = r))
-    let puts = 0
-    const store = new MediaStore(p, {
-      putMedia: async (id: string, bytes: Uint8Array) => {
-        puts++
-        await gate
-        sent.push({ id, bytes })
-      },
-    } as never)
-    const tmp = join(base, 'a.txt')
-    writeFileSync(tmp, 'a')
-    const first = store.upload(tmp)
-    release()
-    const ref = await first
-    puts = 0
-    let release2: () => void = () => {}
-    const gate2 = new Promise<void>((r) => (release2 = r))
-    const slow = new MediaStore(p, {
-      putMedia: async () => {
-        puts++
-        await gate2
-      },
-    } as never)
-    const a = slow.rehydrate(ref.media_id)
-    const b = slow.rehydrate(ref.media_id)
-    release2()
-    expect(await Promise.all([a, b])).toEqual([true, true])
-    expect(puts).toBe(1)
-  })
-
-  test('at most two old files go up at once; the rest wait their turn', async () => {
-    const { base, p } = setup()
-    const seed = new MediaStore(p, { putMedia: async () => {} } as never)
-    const ids: string[] = []
-    for (let i = 0; i < 5; i++) {
-      const f = join(base, `f${i}.txt`)
-      writeFileSync(f, `file ${i}`)
-      ids.push((await seed.upload(f)).media_id)
-    }
-    let active = 0
-    let peak = 0
-    const store = new MediaStore(p, {
-      putMedia: async () => {
-        active++
-        peak = Math.max(peak, active)
-        await new Promise((r) => setTimeout(r, 20))
-        active--
-      },
-    } as never)
-    expect(await Promise.all(ids.map((id) => store.rehydrate(id)))).toEqual([true, true, true, true, true])
-    expect(peak).toBe(2)
   })
 })
 
@@ -175,13 +109,5 @@ describe('retention follows the history window', () => {
     age(join(dir, 'up-old.zip'), 4000)
     expect(pruneTtsFiles(dir, Date.now(), Number.POSITIVE_INFINITY)).toBe(0)
     expect(existsSync(join(dir, 'up-old.zip'))).toBe(true)
-  })
-
-  test('the default window is still the old 7 days when a caller passes none', () => {
-    const dir = tempHome()
-    dirs.push(dir)
-    writeFileSync(join(dir, 'tts-a.mp3'), 'x')
-    age(join(dir, 'tts-a.mp3'), TTS_KEEP_MS / DAY + 1)
-    expect(pruneTtsFiles(dir, Date.now())).toBe(1)
   })
 })

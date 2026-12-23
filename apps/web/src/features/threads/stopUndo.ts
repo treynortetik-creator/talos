@@ -13,6 +13,17 @@ const CLOCK_SLACK_MS = 5000
 export type UndoTarget = { text: string; attachments: AttachmentRefT[]; replyTo?: string }
 
 /**
+ * The thread's answer is already out: its newest owner or agent row is the agent's. A stop then ends only what still ran
+ * (a long command, say), so the strip must not read as if the agent were off (#2486).
+ */
+export function answerIsOut(messages: MessageT[], nowMs: number): boolean {
+  const last = orderTimelineRows(messages, [], nowMs).findLast(
+    ({ message: m }) => m && m.kind !== 'event' && (m.author === 'owner' || m.author === 'agent'),
+  )
+  return last?.message?.author === 'agent'
+}
+
+/**
  * The owner's message to send again, or null. All of: it is the newest row; it is the only owner message since the last
  * row that is not the owner's (two sent during the turn: the later one may still be delivered after the stop, and a resend
  * could double it); it is under two minutes old (on the relay's clock); it is a plain message (not a Run, a share or a voice note).

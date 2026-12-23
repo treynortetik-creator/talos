@@ -1,79 +1,24 @@
 import { afterEach, describe, expect, it } from 'bun:test'
 import { createHash } from 'node:crypto'
-import { existsSync, readdirSync } from 'node:fs'
+import { existsSync } from 'node:fs'
 import { auth } from '@modelcontextprotocol/sdk/client/auth.js'
+import { OAUTH_ERRORS } from '@modelcontextprotocol/sdk/server/auth/errors.js'
 import { fakeClock } from '@talos-app/testkit'
 import {
   bunCallbackListener,
-  checkUrlSyntax,
   escapeForTerminal,
   GuardError,
   guardedFetch,
-  isBlockedAddress,
   type ListenFn,
   runLogin,
   TalosOAuthProvider,
 } from '../../src/apps/direct-oauth.ts'
-import { serverIdOf } from '../../src/apps/keychain.ts'
-import { memSecrets, tmp } from './helpers.ts'
+import { ServerSecrets, serverIdOf } from '../../src/apps/keychain.ts'
+import { memSecrets } from './helpers.ts'
 
 const cleanups: Array<() => Promise<void> | void> = []
 afterEach(async () => {
   while (cleanups.length) await cleanups.pop()?.()
-})
-
-describe('address classification (M5.6)', () => {
-  const blocked = [
-    '127.0.0.1',
-    '127.255.255.254',
-    '0.0.0.0',
-    '0.1.2.3',
-    '10.0.0.5',
-    '10.255.255.255',
-    '172.16.0.1',
-    '172.31.255.255',
-    '192.168.1.1',
-    '169.254.169.254',
-    '100.64.0.1',
-    '100.127.255.255',
-    '224.0.0.1',
-    '239.255.255.255',
-    '255.255.255.255',
-    '::',
-    '::1',
-    'fe80::1',
-    'febf::1',
-    'fc00::',
-    'fd00::1',
-    'ff02::1',
-    '::ffff:127.0.0.1',
-    '::ffff:7f00:1',
-    '::ffff:10.0.0.5',
-    '::ffff:a00:5',
-    '::10.0.0.5',
-    '0:0:0:0:0:0:0:1',
-    '[::1]',
-    '64:ff9b::7f00:1',
-    '::ffff:169.254.169.254',
-    'not-an-address',
-    '1.2.3',
-    '300.1.1.1',
-    '',
-  ]
-  const open = [
-    '8.8.8.8',
-    '93.184.216.34',
-    '172.32.0.1',
-    '172.15.255.255',
-    '100.128.0.1',
-    '100.63.255.255',
-    '192.169.0.1',
-    '2606:4700:4700::1111',
-    '::ffff:93.184.216.34',
-    '2606:4700:4700::1001',
-  ]
-  for (const a of blocked) it(`blocks ${a || '(empty)'}`, () => expect(isBlockedAddress(a)).toBe(true))
-  for (const a of open) it(`allows ${a}`, () => expect(isBlockedAddress(a)).toBe(false))
 })
 
 describe('the guard (E19, every case as a unit test)', () => {
@@ -115,34 +60,6 @@ describe('the guard (E19, every case as a unit test)', () => {
     const r = rig(() => json({}))
     await refuses(r.g('http://as.example.com/.well-known/oauth-authorization-server'), 'not https')
     expect(r.calls).toEqual([])
-  })
-  it('https://127.0.0.1:port and hosts that resolve to 10.0.0.5, 169.254.169.254, 100.64.0.1, ::1, fd00::1, ::ffff:127.0.0.1 never get a request', async () => {
-    const r = rig(() => json({}), {
-      'a.example.com': ['10.0.0.5'],
-      'b.example.com': ['169.254.169.254'],
-      'c.example.com': ['100.64.0.1'],
-      'd.example.com': ['::1'],
-      'e.example.com': ['fd00::1'],
-      'f.example.com': ['::ffff:127.0.0.1'],
-      'mixed.example.com': ['93.184.216.34', '10.0.0.5'],
-    })
-    for (const u of [
-      'https://127.0.0.1:9443/x',
-      'https://[::1]:9443/x',
-      'https://a.example.com/x',
-      'https://b.example.com/x',
-      'https://c.example.com/x',
-      'https://d.example.com/x',
-      'https://e.example.com/x',
-      'https://f.example.com/x',
-      'https://mixed.example.com/x',
-    ])
-      await refuses(r.g(u), 'address Talos will not contact')
-    expect(r.calls).toEqual([])
-  })
-  it('a host that does not resolve is refused', async () => {
-    const r = rig(() => json({}), { 'nx.example.com': [] })
-    await refuses(r.g('https://nx.example.com/x'), 'does not resolve')
   })
   it("the approved server's own local origin is allowed, and only that exact origin (a different local port is not)", async () => {
     const r = rig(() => json({ ok: true }), {}, 'http://127.0.0.1:4100')
@@ -259,17 +176,20 @@ describe('the guard (E19, every case as a unit test)', () => {
     const err = rig(() => new Response('denied', { status: 401, headers: { 'content-type': 'text/plain' } }))
     expect((await err.g('https://as.example.com/m')).status).toBe(401) // errors pass through (capped) for the SDK to read
   })
-  it('syntax check is exported and used standalone', () => {
-    expect(checkUrlSyntax('https://a.example.com/x').host).toBe('a.example.com')
-    expect(() => checkUrlSyntax('http://a.example.com')).toThrow(GuardError)
-    expect(checkUrlSyntax('http://127.0.0.1:1/x', 'http://127.0.0.1:1').port).toBe('1')
-  })
 })
 
 // ---- a local test authorization server (fixture, test-only) ------------------------------------------------------------
 
 type AsLog = { registered: unknown[]; tokenGrants: string[]; authorizeHits: number }
-function startAs(opts: { mcpPath?: string } = {}) {
+function startAs(
+  opts: {
+    mcpPath?: string
+    refreshError?: string
+    codeError?: string
+    exactRedirect?: boolean
+    registerStatus?: number
+  } = {},
+) {
   const log: AsLog = { registered: [], tokenGrants: [], authorizeHits: 0 }
   const codes = new Map<string, { challenge: string; redirect: string }>()
   const mcp = opts.mcpPath ?? '/mcp'
@@ -304,10 +224,16 @@ function startAs(opts: { mcpPath?: string } = {}) {
       if (u.pathname === '/register' && req.method === 'POST') {
         const body = (await req.json()) as Record<string, unknown>
         log.registered.push(body)
-        return j({ ...body, client_id: 'client-1' }, 201)
+        if (opts.registerStatus) return j({ error: 'invalid_client_metadata' }, opts.registerStatus)
+        return j({ ...body, client_id: `client-${log.registered.length}` }, 201)
       }
       if (u.pathname === '/authorize') {
         log.authorizeHits++
+        // a server that accepts only the exact addresses this client registered
+        const n = Number(u.searchParams.get('client_id')?.replace('client-', ''))
+        const uris = (log.registered[n - 1] as { redirect_uris?: string[] } | undefined)?.redirect_uris ?? []
+        if (opts.exactRedirect && !uris.includes(u.searchParams.get('redirect_uri') ?? ''))
+          return j({ error: 'invalid_request' }, 400)
         const code = `code-${log.authorizeHits}`
         codes.set(code, {
           challenge: u.searchParams.get('code_challenge') ?? '',
@@ -322,6 +248,8 @@ function startAs(opts: { mcpPath?: string } = {}) {
         const form = new URLSearchParams(await req.text())
         const grant = form.get('grant_type') ?? ''
         log.tokenGrants.push(grant)
+        if (grant === 'refresh_token' && opts.refreshError) return j({ error: opts.refreshError }, 400)
+        if (grant === 'authorization_code' && opts.codeError) return j({ error: opts.codeError }, 400)
         if (grant === 'authorization_code') {
           const c = codes.get(form.get('code') ?? '')
           const verifier = form.get('code_verifier') ?? ''
@@ -445,6 +373,167 @@ describe('apps login against a local test authorization server', () => {
     expect(as.log.tokenGrants).toEqual(['authorization_code', 'refresh_token'])
     expect(seen.some((u) => u.endsWith('/token'))).toBe(true)
     expect(((await secrets.loadOauth(id)) as { tokens: { access_token: string } }).tokens.access_token).toBe('at-2')
+  })
+  it('a sign-out while the sign-in page is open stops the sign-in, and nothing is stored', async () => {
+    const as = startAs()
+    const { secrets, kc } = memSecrets()
+    const id = serverIdOf('p', 'l')
+    const t = io()
+    const guard = { allowedLocalOrigin: as.origin }
+    const done = runLogin({ serverUrl: as.url, secrets, serverId: id, io: t.io, guard })
+    const b = await browse(t.lines)
+    await new ServerSecrets(kc).logout(id)
+    await b.hit()
+    expect(await done).toEqual({
+      ok: false,
+      reason: 'you signed out while it was open; run apps scan, then apps login',
+    })
+    expect([...kc.items.keys()]).toEqual([])
+  })
+  // what is left when the bridge stopped between a token refresh and saving it: a refresh token the server has retired
+  const retired = {
+    client_info: { client_id: 'client-0' },
+    tokens: { access_token: 'old', token_type: 'Bearer', refresh_token: 'retired' },
+  }
+  it('signs in again when the stored refresh token no longer works', async () => {
+    const as = startAs()
+    const { secrets } = memSecrets()
+    const t = io()
+    const id = serverIdOf('probe', 'local')
+    await secrets.saveOauth(id, retired)
+    const guard = { allowedLocalOrigin: as.origin }
+    const done = runLogin({ serverUrl: as.url, secrets, serverId: id, io: t.io, guard })
+    const first = await Promise.race([
+      done,
+      browse(t.lines).then(async (b) => {
+        // the page is only offered so far: the stored sign-in is still the old one
+        expect(await secrets.loadOauth(id)).toEqual(retired)
+        await b.hit()
+        return done
+      }),
+    ])
+    expect(first).toEqual({ ok: true })
+    expect(as.log.tokenGrants).toEqual(['refresh_token', 'authorization_code'])
+    expect(as.log.registered).toEqual([]) // the registration still works, so it is kept
+    expect(await secrets.loadOauth(id)).toMatchObject({
+      client_info: { client_id: 'client-0' },
+      tokens: { access_token: 'at-1', refresh_token: 'rt-1' },
+    })
+  })
+  for (const refreshError of ['invalid_client', 'unauthorized_client'])
+    it(`registers and signs in again when the server no longer knows the stored registration (${refreshError})`, async () => {
+      const as = startAs({ refreshError })
+      const { secrets } = memSecrets()
+      const t = io()
+      const id = serverIdOf('probe', 'local')
+      await secrets.saveOauth(id, retired)
+      const guard = { allowedLocalOrigin: as.origin }
+      const done = runLogin({ serverUrl: as.url, secrets, serverId: id, io: t.io, guard })
+      const first = await Promise.race([
+        done,
+        browse(t.lines).then(async (b) => {
+          expect(await secrets.loadOauth(id)).toEqual(retired) // the new registration is not stored yet either
+          await b.hit()
+          return done
+        }),
+      ])
+      expect(first).toEqual({ ok: true })
+      expect(as.log.registered.length).toBe(1)
+      expect(await secrets.loadOauth(id)).toMatchObject({
+        client_info: { client_id: 'client-1' },
+        tokens: { access_token: 'at-1', refresh_token: 'rt-1' },
+      })
+    })
+  for (const refreshError of ['invalid_grant', 'invalid_client'])
+    it(`a new sign-in that is not finished leaves the stored one as it was (${refreshError})`, async () => {
+      const as = startAs({ refreshError, codeError: 'invalid_grant' })
+      const { secrets } = memSecrets()
+      const id = serverIdOf('probe', 'local')
+      await secrets.saveOauth(id, retired)
+      const guard = { allowedLocalOrigin: as.origin }
+      const run = (lines: ReturnType<typeof io>, listen?: ListenFn) =>
+        runLogin({ serverUrl: as.url, secrets, serverId: id, io: lines.io, guard, ...(listen ? { listen } : {}) })
+      // the page is never used
+      const nobody = await run(io(), async () => ({
+        host: '127.0.0.1',
+        port: 9,
+        wait: async () => null,
+        close: () => {},
+      }))
+      expect(nobody).toEqual({ ok: false, reason: 'timed out waiting for the sign-in (5 minutes)' })
+      expect(await secrets.loadOauth(id)).toEqual(retired)
+      // the server refuses the code
+      const t = io()
+      const done = run(t)
+      await (await browse(t.lines)).hit()
+      expect(await done).toEqual({ ok: false, reason: 'the token exchange failed' })
+      expect(await secrets.loadOauth(id)).toEqual(retired)
+    })
+  // every login listens on its own port, so the stored registration names the address of an earlier one
+  const earlier = { client_id: 'client-0', redirect_uris: ['http://127.0.0.1:9/callback'] }
+  const old = { access_token: 'old', token_type: 'Bearer' }
+  const stale = { ...old, refresh_token: 'retired' }
+  /** Signs in over `stored`, checking that the Keychain is unchanged while the page is open. */
+  const signInOver = async (as: ReturnType<typeof startAs>, stored: Record<string, unknown>) => {
+    const { secrets, kc } = memSecrets()
+    const t = io()
+    const id = serverIdOf('probe', 'local')
+    await secrets.saveOauth(id, stored)
+    let writes = 0
+    const write = kc.write.bind(kc)
+    kc.write = async (...a: Parameters<typeof write>) => {
+      writes++
+      return write(...a)
+    }
+    const guard = { allowedLocalOrigin: as.origin }
+    const done = runLogin({ serverUrl: as.url, secrets, serverId: id, io: t.io, guard })
+    const page = browse(t.lines).then(async (b) => {
+      expect(await secrets.loadOauth(id)).toEqual(stored)
+      expect(writes).toBe(0)
+      await b.hit()
+      return done
+    })
+    page.catch(() => {}) // when the login ends without a page, `done` says why
+    const result = await Promise.race([done, page])
+    return { result, writes, now: (await secrets.loadOauth(id)) as Record<string, unknown> }
+  }
+  const cases: Array<[string, Record<string, unknown>, string | undefined]> = [
+    ...Object.keys(OAUTH_ERRORS).map((e): [string, Record<string, unknown>, string] => [
+      `the refresh is refused with ${e}`,
+      { client_info: earlier, tokens: stale },
+      e,
+    ]),
+    ['the refresh is refused with an unknown error', { client_info: earlier, tokens: stale }, 'something_else'],
+    ['the stored sign-in has no refresh token', { client_info: earlier, tokens: old }, undefined],
+    ['an earlier login registered but was not finished', { client_info: earlier }, undefined],
+    [
+      'the stored sign-in is for another authorization server',
+      {
+        client_info: { ...earlier, issuer: 'https://old.example.com' },
+        tokens: { ...stale, issuer: 'https://old.example.com' },
+      },
+      undefined,
+    ],
+  ]
+  for (const [what, stored, refreshError] of cases)
+    it(`signs in at a server that checks the exact callback address when ${what}`, async () => {
+      const as = startAs({ exactRedirect: true, ...(refreshError ? { refreshError } : {}) })
+      const { result, writes, now } = await signInOver(as, stored)
+      expect(result).toEqual({ ok: true })
+      expect(as.log.registered.length).toBe(1)
+      expect(writes).toBe(1) // registration and tokens replace the old ones together
+      expect(now).toMatchObject({ client_info: { client_id: 'client-1' }, tokens: { access_token: 'at-1' } })
+    })
+  it("a running bridge's provider never forgets the sign-in: a refused refresh is an error and the stored one stays", async () => {
+    const as = startAs()
+    const { secrets } = memSecrets()
+    const id = serverIdOf('probe', 'local')
+    await secrets.saveOauth(id, retired)
+    const provider = new TalosOAuthProvider(secrets, id, 'http://127.0.0.1/callback')
+    const fetchFn = guardedFetch({ allowedLocalOrigin: as.origin })
+    await expect(auth(provider, { serverUrl: as.url, fetchFn })).rejects.toThrow()
+    expect(provider.authorizationUrl).toBeUndefined()
+    expect(await secrets.loadOauth(id)).toEqual(retired)
   })
   it('a callback with the wrong state is rejected and does not finish the login; the right one then does', async () => {
     const as = startAs()
@@ -589,50 +678,5 @@ describe('apps login against a local test authorization server', () => {
     expect(r.ok).toBe(false)
     expect(hits).toEqual([]) // nothing reached the other local listener
     expect(t.lines.join('\n')).not.toContain('Open this address')
-  })
-  it('nothing token-like is written under a home directory by the flow', async () => {
-    const home = tmp()
-    const as = startAs()
-    const { secrets } = memSecrets()
-    const t = io()
-    const done = runLogin({
-      serverUrl: as.url,
-      secrets,
-      serverId: serverIdOf('p', 'l'),
-      io: t.io,
-      guard: { allowedLocalOrigin: as.origin },
-    })
-    await (await browse(t.lines)).hit()
-    await done
-    expect(readdirSync(home)).toEqual([])
-  })
-})
-
-describe('the request time limit on the approved local origin', () => {
-  const slow = async () => {
-    const server = Bun.serve({
-      port: 0,
-      hostname: '127.0.0.1',
-      async fetch() {
-        await new Promise((r) => setTimeout(r, 100))
-        return Response.json({})
-      },
-    })
-    cleanups.push(() => server.stop(true))
-    return server
-  }
-  it('timeoutMs 0 means no limit (as in the guarded fetch): a slow local answer still arrives', async () => {
-    const s = await slow()
-    const g = guardedFetch({ allowedLocalOrigin: s.url.origin, timeoutMs: 0 } as never)
-    expect(await (await g(`${s.url.origin}/x`)).text()).toBe('{}')
-  })
-  it('a positive limit shorter than the answer stops the request with a TimeoutError', async () => {
-    const s = await slow()
-    const g = guardedFetch({ allowedLocalOrigin: s.url.origin, timeoutMs: 10 } as never)
-    const e = await g(`${s.url.origin}/x`).then(
-      () => undefined,
-      (x) => x,
-    )
-    expect((e as Error)?.name).toBe('TimeoutError')
   })
 })

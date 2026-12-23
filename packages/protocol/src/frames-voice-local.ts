@@ -19,6 +19,15 @@ export const VOICE_LOCAL_VOICES = [
   { id: 'am_adam', label: 'Adam (US, steady)' },
   { id: 'bm_george', label: 'George (UK)' },
 ] as const
+/**
+ * Megabytes as the owner reads them: "850 MB", "1 GB", "1.5 GB". What is needed rounds up and what is free rounds down
+ * (the default), so a disk that is too small never reads as big enough.
+ */
+export function voiceSize(mb: number, round: 'up' | 'down' = 'down'): string {
+  if (mb < 1000) return `${mb} MB`
+  return `${(round === 'up' ? Math.ceil(mb / 100) : Math.floor(mb / 100)) / 10} GB`
+}
+
 export const VOICE_LOCAL_DEFAULT_VOICE = 'af_heart'
 export const VoiceLocalVoiceId = z.enum(VOICE_LOCAL_VOICES.map((v) => v.id) as [string, ...string[]])
 

@@ -1,0 +1,38 @@
+// The message a start left owed because the thread's folder was not there (folder-gone.ts): when it gets a start without a new message,
+// and when it is owed no more.
+import type { WorkerThread } from '@talos-app/protocol'
+import { goneFolder } from './folder-gone.ts'
+import { owesStart } from './held-start.ts'
+import type { SdkThreadPort } from './port.ts'
+import type { Rec } from './rec.ts'
+
+/**
+ * A message waits on a folder that was not there, and the thread was given another one since: one start for it. That start names the
+ * new folder in the entry, so a second look finds nothing changed. A start under way or held is left to itself, and one the owner
+ * parked waits for the next ask.
+ */
+export function folderReplaced(rec: Rec, thread: WorkerThread): boolean {
+  const gone = goneFolder(rec.entry)
+  return gone !== null && gone !== thread.cwd && owesStart(rec) && !rec.beginning && rec.holdTimer === null
+}
+
+/**
+ * A message kept owed over a missing folder can wait for days, and Main may take it or the owner drop it meanwhile: nothing tells the
+ * runner. So it is looked up before it is acted on. True: nothing waits any more, and the debt is cleared and saved. When that
+ * cannot be told, the message counts as waiting: one turn that finds nothing is better than a message nobody reads.
+ */
+export function debtPaid(rec: Rec, p: Pick<SdkThreadPort, 'messageWaits'>, save: (rec: Rec) => void): boolean {
+  if (!rec.owed || goneFolder(rec.entry) === null || p.messageWaits?.(rec.id) !== false) return false
+  rec.owed = false
+  rec.rerunNext = false
+  save(rec)
+  return true
+}
+
+/**
+ * A restored thread that owes a start (a message, and no park that cancelled the start: held-start.ts) and has no session up: also one
+ * whose folder was missing, unless this runner has tried that start already (a failed try moves `gen`), so a folder still missing is
+ * tried once.
+ */
+export const owedStart = (rec: Rec): boolean =>
+  owesStart(rec) && (rec.state === 'off' || rec.state === 'parked' || (rec.gen === 0 && goneFolder(rec.entry) !== null))

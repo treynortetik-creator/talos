@@ -182,6 +182,11 @@ export const SessionInventory = z.object({
     .array(z.object({ value: z.string().max(80), label: z.string().max(60), note: z.string().max(120).optional() }))
     .max(20),
   efforts: z.array(z.string().max(16)).max(8),
+  // what the installed Claude Code supports, for showing only (sent to a relay that lists session-supported-models/1)
+  supported_models: z
+    .array(z.object({ value: ModelValue, label: z.string().max(60), efforts: z.array(z.string().max(16)).max(8) }))
+    .max(40)
+    .optional(),
   mcp_servers: z
     .array(z.object({ name: z.string().max(64), tools: z.number().int(), status: z.enum(['connected', 'unknown']) }))
     .max(100),
@@ -283,7 +288,7 @@ may depend on a mod hook running**. What each of the mod's hooks does, and what 
 
 ### C3.1 Making prompts exist in bypass mode
 
-- Default (2026-11-03): `talos-app init` writes `permission_relay: true` into a new install's `config.json`, so prompts never need the terminal. The schema default stays `false`: a saved `false` is never flipped and a config with no key stays off. A worker (`server.ts`) never declares the permission capability and relays nothing over MCP; its prompts, and Claude Code's own built-in ones, reach the phone through the PermissionRequest hook (C3.9). Switch: Settings → Health, "Tool prompts as approval cards".
+- Default (2026-11-03): `talos-app init` writes `permission_relay: true` into a new install's `config.json`, so prompts never need the terminal. The schema default stays `false`: a saved `false` is never flipped and a config with no key stays off. A worker (`server.ts`) never declares the permission capability and relays nothing over MCP; its prompts, and Claude Code's own built-in ones, reach the phone through the PermissionRequest hook (C3.9). Switch: Settings → Privacy & sharing → Approvals, "Tool prompts as approval cards".
 
 - `talos-app install-ask-rules --agent-dir <dir> [--dry-run]`: shows a diff of the agent folder's
   `.claude/settings.json`, asks y/N, adds a short `permissions.ask` list. Generic default (edit before saving):
@@ -400,7 +405,12 @@ The Lemnos freeze (19:00 to 06:20) was such a question sitting open: it has no t
   is not a permission card. At once, ONE `dialog` card per question (kind `agent_question`) goes to the agent's thread (Main: the default thread): the question,
   its options as buttons, and an "Other" button that takes the owner's words. Answered by the owner's signed `card.resolve` (the existing ledger and signature
   checks; `precheck` accepts only a primary tap on one of its buttons, words only on "Other"); first answer wins; a multi-select is offered as one choice.
+  "Other" also takes photos and files, with words or alone (`attachments` in the signed frame; the relay lists `ask-files/1`, and the card's own id says its bridge takes them): the bridge saves each one and names it with
+  its place after the words (`permission/question-files.ts`); a thread's own session gets a copy in its inbox. No other card or button takes files, and neither does a question whose hook does not say
+  `answer_files` (an older kit's hook cuts an answer at 500 characters). The card ends "Answer sent with 2 files": the app keeps the files until that word, drops them only when the count is what it sent, and
+  else moves them to the message box.
 - **The answer**: when every question has one, the hub sends `perm_result` `decision: "answer"` with `answers` keyed by the question's POSITION (`"0"`, `"1"`),
+  plus `choices` (position to option index) for each tapped option. The hook and the SDK runner return the label at that index from the input they sent, so a long label is never cut (#2130),
   and the kit hook (`permission-relay.py` `answers_of`, which keeps only positions the input really has and maps each to its own question text) prints the
   allow + `updatedInput`. The hook takes `answer` only for AskUserQuestion; an older hook reads `answer` as none. The card shows the question as text with hidden
   and control characters made visible and clipped to 500; a question is never refused for its words, and when no card can be made the unblock still runs.
@@ -673,15 +683,15 @@ again by the hook (one line, no control, bidi or zero-width characters), and it 
   what the bridge composed (the bridge re-checks the body, summary and title it composed, byte for byte). A card for a request with
   no proof says who asked (`[asked by pid N in <cwd>]`).
 - **One tap, and the optional Details sheet.** In the thread a permission card shows what Claude wants in one plain line (the
-  explanation sentence when there is one, else the title), a preview of the call, the "Ends with:" line, and Deny, Details and Allow
-  (owner, 2026-11-21: "If I click Approve, it's approved"). The preview and the "Ends with:" line are ALWAYS on the card's face,
+  explanation sentence when there is one, else the title), a preview of the call, the "Ends with:" line when the preview does not show all of the call, and Deny, Details and Allow
+  (owner, 2026-11-21: "If I click Approve, it's approved"). The preview and, for a call it does not show whole, the "Ends with:" line are ALWAYS on the card's face,
   outside any disclosure, whether or not an explanation exists or is still coming: the explanation is an extra sentence, never a
   stand-in for the call, and Allow does not wait for it. Only the whole body is behind Details. Allow is one tap on the card's face and sends the same signed
   `card.resolve` with the same hash the sheet's Allow sends; nothing is gated on scrolling, zoom or opening anything. There is
   Always allow on it only when Claude Code offered a rule (the fourth button, `always_scope`; docs/SECURITY.md "A tool rule on a permission card"). "Details" opens a full-screen sheet:
   `position: fixed`, sized from the visual viewport (a keyboard cannot pan it), above every layer, and while it is open one flag
   (`lib/approvalOpen.ts`) makes the new-reply banner and its toast viewport, and the undo strip stand down (they
-  come back when it closes). It shows the whole call in its own scroll area and the pinned "Ends with:" line under it; Deny and Allow
+  come back when it closes). It shows the whole call in its own scroll area and, when that area scrolls, the pinned "Ends with:" line under it; Deny and Allow
   are both enabled at once. A push or `/card/:id` no longer opens it: it scrolls to the card and arms it, as for any card, and
   Details is there. The call, summary, title and tail wrap anywhere (`overflow-wrap: anywhere; word-break: break-all`). Allow
   exists only when the card is exactly what the bridge composed (`permissionCardAllowsPrimary`, re-checked by the bridge), and the
@@ -875,7 +885,7 @@ non-technical owner can decide without reading the command. **It is advice besid
 | Control                      | Channel           | Hooks  | Mod                                                                                                                        | Desktop app (pty)            |
 | ---------------------------- | ----------------- | ------ | -------------------------------------------------------------------------------------------------------------------------- | ---------------------------- |
 | Stop the turn                | ✕                 | ✕      | `$.turn.abort({turnId})` (S3)                                                                                              | Esc                          |
-| Compact                      | ✕                 | ✕      | `$.session.compact()`; mid-turn it rejects, the app says "Compacts after this turn" and the mod retries at `turn.complete` | yes                          |
+| Make room (compact)          | ✕                 | ✕      | `$.session.compact()`; mid-turn it rejects, the app says "Starts after this answer" and the mod retries at `turn.complete` | yes                          |
 | New conversation             | ✕                 | ✕      | `$.command.run({command:'clear'})`; threads survive (bridge store)                                                         | yes                          |
 | Model, effort                | ✕                 | see it | C4.4                                                                                                                       | yes                          |
 | Run a skill                  | model may load it | ✕      | not via the mod: C4.3                                                                                                      | yes                          |
@@ -962,10 +972,10 @@ Design:
 
 ### C4.5 Session sheet (WP-C3)
 
-- Opens from the usage chip in the top-right corner (docked on a desktop, a sheet below 1024 px), the phone header's ring, or Settings → Session. Model pill + effort, context bar, "≈ $x.xx this session (list
-  price)", the weekly and context bars (the 5-hour window is no longer shown; a peer that still sends it is read and ignored), busy word, version, "Also open in: …". Buttons by capability: Stop (busy only),
-  Compact, Model ▾, Effort, New conversation.
-- Tabs, in Settings → Session only (the docked panel and the sheets link there): Commands (Built-in · Skills · Plugins · MCP prompts, with route badges), MCP servers, Plugins, **Sessions**
+- Opens from the usage chip in the top-right corner (docked on a desktop, a sheet below 1024 px), the phone header's ring, or Settings → Session. Model + effort, "This chat is 31% full" and "This week's limit: 60% used, resets Friday" with their bars
+  (the 5-hour window is no longer shown; a peer that still sends it is read and ignored), and "Helpers at work" while some are. The version and "Also open in: …" are in Settings only. Buttons by capability: Stop (busy only),
+  Make room (compact), Model ▾, Effort, New conversation.
+- Tabs, in Settings → Advanced → Models and tools only: Commands (Built-in · Skills · Plugins · MCP prompts, with route badges), MCP servers, Plugins, **Sessions**
   (C4.6).
 - Composer `/` palette (C4.3). Thread status uses the mod's `busy` when `source:'mod'`.
 
@@ -1090,7 +1100,7 @@ or start any of them today.
 | Create/rename/archive only in Settings | `AgentSettingsSection.tsx:214-234`; no add button in the list | "+ New thread" at the end of the list; long-press → Rename / Archive (`config.patch`)                                |
 | Agent threads appear without context   | `ThreadList.tsx:102`                                          | Pin the agent's first message as the thread's "why"                                                                  |
 | Notify level hidden behind `…`         | `ThreadScreen.tsx:34-62`                                      | Bell state on each row                                                                                               |
-| "Where did that go?"                   | proactive messages land silently                              | Home "Up next" rows carry the thread name (check SPEC 8.2 ships it)                                                  |
+| "Where did that go?"                   | proactive messages land silently                              | A thread with a new reply shows its number in the list                                                               |
 
 ---
 

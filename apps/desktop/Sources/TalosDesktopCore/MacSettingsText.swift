@@ -27,6 +27,23 @@ public enum MacSettingsText {
   public static let autoUpdateHelp =
     "Installs each new release by itself, only while your agent is not working, and says so in your default thread. Off: Talos never looks for one."
 
+  public static let quitShortcutTitle = "Quit with \u{2318}Q"
+  public static func quitShortcutChoice(_ s: QuitShortcut) -> String {
+    switch s {
+    case .hold: return "Hold"
+    case .twice: return "Press twice"
+    case .once: return "At once"
+    }
+  }
+  /// The line under the choice: what ⌘Q does now.
+  public static func quitShortcutHelp(_ s: QuitShortcut) -> String {
+    switch s {
+    case .hold: return "Hold it for about a second and let go, or press it twice quickly. One press only shows a reminder."
+    case .twice: return "Press it twice quickly. One press only shows a reminder, however long you hold it."
+    case .once: return "One press quits Talos."
+    }
+  }
+
   public static let sdkDefaultTitle = "Run your agent and threads without a window"
   /// What the switch moves: Main (your agent) too, when desktop.json has no `main.runtime` of its own, and every thread with its own session that has no
   /// choice. `main.runtime` set to "cli" keeps Main in its window. The toggle here, the phone and an agent may all change the switch.
@@ -41,7 +58,7 @@ public enum MacSettingsText {
     case autoRestart, autoConfirmRestart, startSessionOnLaunch, openTerminalOnDialog
     case relayAddress, talosAppCommand
     case composeHotkey, captureHotkey
-    case startAtLogin, dockIcon, keepAwake, companion, openWindowAtLaunch, autoUpdate, unstickMain, sdkDefault
+    case startAtLogin, dockIcon, quitShortcut, keepAwake, companion, openWindowAtLaunch, autoUpdate, unstickMain, sdkDefault
   }
 
   /// When a change takes effect. Never empty: a setting that applies at once says "Applies now."
@@ -61,6 +78,7 @@ public enum MacSettingsText {
     case .composeHotkey, .captureHotkey: return "Applies now."
     case .startAtLogin: return "Applies the next time you log in."
     case .dockIcon: return "Applies now."
+    case .quitShortcut: return "Applies now."
     case .keepAwake: return "Applies now."
     case .companion: return "Applies now."
     case .openWindowAtLaunch: return "Applies the next time Talos starts."

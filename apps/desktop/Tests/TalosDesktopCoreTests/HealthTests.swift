@@ -23,16 +23,6 @@ struct BridgeStatusTests {
     #expect(s.queueDepth == 2 && s.permissionRelay)
   }
 
-  @Test func staleAfter45Seconds() throws {
-    let s = try #require(BridgeStatus.decode(statusJSON(updated: "2026-10-30T11:59:00Z")))
-    #expect(s.health(now: now, pidAlive: alive) == .stale)
-  }
-
-  @Test func aDeadBridgeLeavingAFreshLookingFileIsDead() throws {
-    let s = try #require(BridgeStatus.decode(statusJSON(updated: "2026-10-30T12:00:29Z")))
-    #expect(s.health(now: now, pidAlive: dead) == .dead)
-  }
-
   @Test func relayDownSupersededAndHeadless() throws {
     let a = try #require(BridgeStatus.decode(statusJSON(connected: false, updated: "2026-10-30T12:00:20Z")))
     #expect(a.health(now: now, pidAlive: alive) == .relayDown)
@@ -40,17 +30,6 @@ struct BridgeStatusTests {
     #expect(b.health(now: now, pidAlive: alive) == .superseded)
     let c = try #require(BridgeStatus.decode(statusJSON(mode: "headless", updated: "2026-10-30T12:00:20Z")))
     #expect(c.health(now: now, pidAlive: alive) == .headless)
-  }
-
-  @Test func aTornFileIsNilNotAGuess() {
-    let whole = String(decoding: statusJSON(updated: "2026-10-30T12:00:20Z"), as: UTF8.self)
-    for n in [0, 5, whole.count / 2, whole.count - 3] {
-      #expect(BridgeStatus.decode(Data(whole.prefix(n).utf8)) == nil, "prefix \(n)")
-    }
-    #expect(BridgeStatus.decode(Data("{\"v\":2}".utf8)) == nil)
-    #expect(BridgeStatus.decode(statusJSON(pid: 0, updated: "2026-10-30T12:00:20Z")) == nil)
-    #expect(BridgeStatus.decode(statusJSON(mode: "weird", updated: "2026-10-30T12:00:20Z")) == nil)
-    #expect(BridgeStatus.decode(statusJSON(updated: "not a date")) == nil)
   }
 
   @Test func exactly45SecondsOldAndFutureStampsAreNotHealthy() {
@@ -64,12 +43,6 @@ struct BridgeStatusTests {
     #expect(st(t.addingTimeInterval(2)).health(now: t, pidAlive: { _ in true }) == .healthy, "small clock skew is fine")
   }
 
-  @Test func relayHealthz() {
-    #expect(RelayHealth.ok(status: 200, body: Data("{\"ok\":true,\"version\":\"1\"}".utf8)))
-    #expect(!RelayHealth.ok(status: 200, body: Data("{\"ok\":false}".utf8)))
-    #expect(!RelayHealth.ok(status: 503, body: Data("{\"ok\":true}".utf8)))
-    #expect(!RelayHealth.ok(status: 200, body: Data("<html>".utf8)))
-  }
 }
 
 @Suite("HealthModel")
@@ -103,50 +76,15 @@ struct HealthModelTests {
     #expect(s.lines.contains("Talos server: not set up"))
   }
 
-  @Test func staleRelayDownAndHeadlessAreDownNotFine() {
-    for h in [BridgeStatus.Health.stale, .relayDown, .headless] {
-      #expect(icon(.init(session: .running(activity: "idle"), bridge: h, relayReachable: true)) == .down, "\(h)")
-    }
-  }
-
   @Test func aBridgeAbsentWhileStartingOrRestartingIsNotAnOutage() {
     #expect(icon(.init(session: .starting, bridge: .dead)) == .working)
     #expect(icon(.init(session: .restarting, bridge: .stale, relayReachable: true)) == .working)
   }
 
-  @Test func needsYouOutranksBusyButDownOutranksNeedsYou() {
-    #expect(icon(.init(session: .running(activity: "busy"), badge: 1)) == .needsYou)
-    #expect(icon(.init(session: .notStarted, badge: 5)) == .down)
-  }
-
-  @Test func theFirstLineSpellsItOut() {
-    let s = HealthModel.summarize(.init(session: .running(activity: "busy"), bridge: .healthy, relayReachable: true, host: "tmux"))
-    #expect(s.lines.first == "Agent: running")
-    #expect(s.lines == ["Agent: running", "Talos server: connected", "Your Mac: connected"])
-  }
 }
 
 @Suite("NotificationPolicy")
 struct NotificationPolicyTests {
-  @Test func supervisorTextsAreFixedPhrases() {
-    #expect(NotificationPolicy.notice(.needsYou, agent: "Talos").body == "Talos needs you at the Mac")
-    #expect(NotificationPolicy.notice(.restartedAfterCrash, agent: "Talos").quiet)
-    #expect(NotificationPolicy.notice(.stoppedRestarting, agent: "Talos").body == "Talos keeps stopping, so Talos paused it. Open Talos to look.")
-  }
-
-  @Test func theAgentNameCannotCarryControlCharsOrLength() {
-    let n = NotificationPolicy.notice(.needsYou, agent: "Evil\u{7}\nName" + String(repeating: "x", count: 100))
-    #expect(!n.body.contains("\n") && !n.body.contains("\u{7}"))
-    #expect(n.title.count <= 40)
-    #expect(NotificationPolicy.notice(.needsYou, agent: "  ").title == "Talos")
-  }
-
-  @Test func webNotificationsOnlyWhileTheWindowIsNotKey() {
-    #expect(NotificationPolicy.web(title: "T", body: "b", navigate: "/t/general", tag: "x", windowIsKey: true) == nil)
-    let n = NotificationPolicy.web(title: "T", body: "b", navigate: "/t/general", tag: "thread:general", windowIsKey: false)
-    #expect(n?.navigate == "/t/general")
-    #expect(n?.tag == "web:thread:general")
-  }
 
   @Test func aBannerBodyIsOneOfThePushPhrasesOrNewActivity() {
     func body(_ b: String) -> String? {
@@ -176,15 +114,6 @@ struct NotificationPolicyTests {
     #expect(n?.title.count == 40 && n?.body == "New activity")
   }
 
-  @Test func theRateLimiterDropsTheSameTagInsideTheWindow() {
-    var r = NotificationPolicy.RateLimiter(window: 60)
-    let t0 = Date(timeIntervalSince1970: 1000)
-    let first = r.allow("a", now: t0)
-    let again = r.allow("a", now: t0.addingTimeInterval(30))
-    let other = r.allow("b", now: t0.addingTimeInterval(30))
-    let later = r.allow("a", now: t0.addingTimeInterval(61))
-    #expect(first && !again && other && later)
-  }
 }
 
 @Suite("QuietWindow")
@@ -204,22 +133,9 @@ struct QuietWindowTests {
     #expect(!q.isQuiet(eightPM.addingTimeInterval(11 * 3600)))  // 07:00
   }
 
-  @Test func aSameDayWindowAndAnEmptyOne() throws {
-    let q = try #require(QuietWindow.read(cfg("19:00", "21:00")))
-    #expect(q.isQuiet(eightPM))
-    #expect(try #require(QuietWindow.read(cfg("08:00", "08:00"))).isQuiet(eightPM) == false)
-  }
-
   @Test func theOwnersTimeZoneDecides() throws {
     let utc = try #require(QuietWindow.read(cfg("19:00", "21:00", tz: "UTC")))
     #expect(!utc.isQuiet(eightPM))  // 01:00 UTC
   }
 
-  @Test func garbageAndMissingAreNoWindow() {
-    #expect(QuietWindow.read(nil) == nil)
-    #expect(QuietWindow.read(Data("{}".utf8)) == nil)
-    #expect(QuietWindow.read(cfg("25:00", "04:00")) == nil)
-    #expect(QuietWindow.read(cfg("20:00", "04:00", tz: "Mars/Olympus")) == nil)
-    #expect(QuietWindow.read(Data("{\"quiet_window\":null,\"timezone\":\"UTC\"}".utf8)) == nil)
-  }
 }

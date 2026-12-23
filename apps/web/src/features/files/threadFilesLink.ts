@@ -10,6 +10,10 @@ export const THREAD_FILES_TITLE = 'Thread files'
 export const threadFilesPath = (threadId: string, file?: string, line?: number) =>
   `/files?t=${encodeURIComponent(threadId)}${file ? `&path=${encodeURIComponent(file)}` : ''}${file && line ? `&line=${line}` : ''}`
 
+/** The path that opens one thread's folder with a folder inside it already open. */
+export const threadFolderPath = (threadId: string, dir: string) =>
+  `${threadFilesPath(threadId)}&dir=${encodeURIComponent(dir)}`
+
 /** Whether this Mac lists thread folders: the nav and the thread sheet offer Thread files only then. */
 export function useThreadFilesOn(): boolean {
   return useFeature(FILES_FEATURE) !== 'off'

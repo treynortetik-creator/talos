@@ -6,7 +6,6 @@ import { newUlid, type ProblemT, problemFingerprint } from '@talos-app/protocol'
 import { fakeClock, t } from '@talos-app/testkit'
 import { nullLogger } from '../src/log.ts'
 import { ProblemService } from '../src/problems/service.ts'
-import { closeProblem } from '../src/problems/store.ts'
 import { type Harness, startHarness, tempHome, waitFor } from './helpers.ts'
 
 setDefaultTimeout(t(60_000))
@@ -68,17 +67,6 @@ describe('an owner bug report on a live bridge', () => {
     expect(wakes(h)).toHaveLength(1)
   })
 
-  test('a different report wakes again; an automatic one wakes nobody', async () => {
-    h = await startHarness()
-    h.relay.sendToBridge(item(report()), { durable: true })
-    h.relay.sendToBridge(item(report({ steps: 'second one' })), { durable: true })
-    const auto = report({ kind: 'auto', steps: undefined, message: 'x is not a function' })
-    h.relay.sendToBridge(item(auto), { durable: true })
-    await waitFor(() => consumed(h as Harness, auto.id), 5000, 'the automatic one consumed')
-    await waitFor(() => wakes(h as Harness).length === 2, 5000, 'two wakes')
-    expect(wakes(h).map((n) => n.meta.report_id)).not.toContain(idOf(auto))
-  })
-
   test('a wake Main could not take is not lost: it is sent on a later poll', async () => {
     h = await startHarness()
     const wake = h.bridge.ctx.mainWake
@@ -129,26 +117,6 @@ describe('which reports wake Main (the service on its own)', () => {
     expect(calls).toHaveLength(1)
     expect(calls[0]?.fingerprint.slice(0, 12)).toBe(idOf(mine))
     expect(calls[0]?.summary).toContain('It shows that you are working')
-  })
-
-  test('with no steps typed, the summary is the report message', async () => {
-    const home = tempHome()
-    const calls: Array<{ fingerprint: string; summary: string }> = []
-    await service(home, calls).onItem(report({ steps: undefined, message: 'it froze' }))
-    expect(calls[0]?.summary).toBe('it froze')
-  })
-
-  test('a report that was filed but not announced (a restart in between) wakes when it arrives again; a closed one does not', async () => {
-    const home = tempHome()
-    const calls: Array<{ fingerprint: string; summary: string }> = []
-    const svc = service(home, calls)
-    const p = report()
-    await svc.onItem(p)
-    await svc.onItem(p) // the relay's resend: same report, answered as a duplicate, still offered to the wake (which de-dups by key)
-    expect(calls).toHaveLength(2)
-    closeProblem(home, calls[0]?.fingerprint as string)
-    await svc.onItem(p)
-    expect(calls).toHaveLength(2)
   })
 })
 

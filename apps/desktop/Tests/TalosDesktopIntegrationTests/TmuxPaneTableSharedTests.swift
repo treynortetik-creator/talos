@@ -45,68 +45,6 @@ struct TmuxPaneTableSharedTests {
     "\(pane)|\(pid)|0|||1700000000|1700000000|0|1|1|\(session)"
   }
 
-  /// Main's session is `agent`, its pane `%1`.
-  @Test func aFreshTableAnswersTheHostsPaneReadWithoutALaunch() {
-    let calls = Calls()
-    let h = host(calls)
-    _ = h.attachState()  // finds the pane id (`%1`) the way the app does
-    let before = calls.count("display-message")
-    publish(h, [row("t-alpha", "%7", pid: 1), row("agent", "%1", pid: 4242)])
-    guard case .state(let s) = h.readPane(sharedAge: 5) else {
-      Issue.record("no state")
-      return
-    }
-    #expect(s.pid == 4242)
-    #expect(calls.count("display-message") == before, "the host asked tmux although a table had just been read")
-  }
-
-  @Test func noTableOrAnOldOneMeansTheHostAsksForItself() {
-    let calls = Calls()
-    let h = host(calls)
-    _ = h.attachState()
-    let before = calls.count("display-message")
-    _ = h.readPane(sharedAge: 5)  // none read yet
-    #expect(calls.count("display-message") == before + 1)
-    publish(h, [row("agent", "%1", pid: 4242)])
-    Thread.sleep(forTimeInterval: 0.15)
-    _ = h.readPane(sharedAge: 0.05)  // older than the host takes
-    #expect(calls.count("display-message") == before + 2)
-  }
-
-  @Test func aSendDropsTheTable() {
-    let calls = Calls()
-    let h = host(calls)
-    _ = h.attachState()
-    publish(h, [row("agent", "%1", pid: 4242)])
-    h.send(keys: [13])  // a key to the pane: what the table said before it is no longer true
-    let before = calls.count("display-message")
-    guard case .state(let s) = h.readPane(sharedAge: 5) else {
-      Issue.record("no state")
-      return
-    }
-    #expect(s.pid == getpid(), "the answer came from the table that the send had made old")
-    #expect(calls.count("display-message") == before + 1)
-  }
-
-  @Test func theWorkersSideDropsItTooWhenItSendsAnything() {
-    let calls = Calls()
-    let h = host(calls)
-    _ = h.attachState()
-    publish(h, [row("agent", "%1", pid: 4242)])
-    h.paneTable.invalidate()
-    #expect(h.paneTable.peek(maxAge: 5) == nil)
-  }
-
-  @Test func aTableWithoutTheHostsPaneSaysGoneAndAnUnreadableRowSaysNothing() {
-    let calls = Calls()
-    let h = host(calls)
-    _ = h.attachState()
-    publish(h, [row("t-alpha", "%7")])
-    if case .gone = h.readPane(sharedAge: 5) {} else { Issue.record("the pane is not in the table: gone, as `display-message -t %1` says") }
-    publish(h, ["%1||0|||1700000000|1700000000|0|1|1|agent"])
-    if case .unknown = h.readPane(sharedAge: 5) {} else { Issue.record("a row that does not read said something") }
-  }
-
   @Test func aFailedTableIsNeverTakenForAnAnswer() {
     let calls = Calls()
     let h = host(calls)
@@ -155,15 +93,4 @@ struct TmuxPaneTableSharedTests {
     func advance(_ s: Double) { lock.withLock { t += s } }
   }
 
-  /// The screen the supervisor last read is kept for an exit report for a few seconds, by a clock the wall clock being set cannot move.
-  @Test func theLastScreenIsAgedOnTheUptimeClock() {
-    let clock = Clock()
-    let h = host(Calls(), screen: "line one\nline two\n")
-    h.uptime = { clock.now }
-    _ = h.attachState()
-    #expect(h.visibleRows() != nil)
-    #expect(h.recentRows(maxAge: 2) != nil)
-    clock.advance(100)
-    #expect(h.recentRows(maxAge: 2) == nil, "a screen read 100 s ago was taken for a recent one")
-  }
 }

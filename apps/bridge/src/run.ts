@@ -56,6 +56,9 @@ export function runCheck(
         linux: 'this computer’s history was reset after you tapped it',
       }),
     )
+  // A copied chat's rows got new ids when they were brought in, so the age check below cannot tell how old the script is.
+  if (ctx.store.getMessage(f.run_block.message_id)?.imported)
+    return no('it is from an earlier Claude chat that was brought in')
   // The block's own age, from its message id, on this Mac's clock, with no margin. A refusal marks nothing.
   const made = runBlockMadeAt(f.run_block)
   if (made === null || ctx.clock.now() - made > RUN_BLOCK_MAX_AGE_MS) return { line: OLD_BLOCK }

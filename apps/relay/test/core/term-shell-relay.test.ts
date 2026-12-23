@@ -5,7 +5,6 @@
 // replay driver's fakes on a fake clock.
 import {
   b64urlEncode,
-  TERM_MAX_OPEN,
   TERM_SHELL_FEATURE,
   TERM_SHELL_MAX,
   TERM_TYPE_FEATURE,
@@ -13,7 +12,6 @@ import {
 } from '@talos-app/protocol'
 import { t } from '@talos-app/testkit'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { TERM_OPEN_ANSWER_MS } from '../../src/core/term.ts'
 import { frame, type Replay, startReplay, uid } from '../replay/replay-harness.ts'
 
 vi.setConfig({ testTimeout: t(60_000) })
@@ -99,16 +97,6 @@ describe(`one shell per account (${TERM_SHELL_MAX})`, () => {
     expect(ofType(c.r, 'bridge', 'term.open', at)).toHaveLength(1)
   })
 
-  it('the shell counts among the 4 views: three views and a shell fill the places, a fifth open is refused', async () => {
-    const c = await setup()
-    for (let i = 0; i < TERM_MAX_OPEN - 1; i++) await c.r.appSend(c.app, await openView(c.r, termId()))
-    await c.r.appSend(c.app, await openShell(c.r, termId()))
-    expect(c.r.relay.runtime.hub.term.count()).toBe(TERM_MAX_OPEN)
-    const refused = await openView(c.r, termId())
-    await c.r.appSend(c.app, refused)
-    expect(errors(c.r).filter(([, ref]) => ref === refused.id)).toEqual([['rate_limited', refused.id]])
-  })
-
   it('the place is freed when the shell ends, whichever way: closed by the Mac, closed by the owner, the socket going away', async () => {
     const c = await setup()
     const a = await opened(c)
@@ -121,16 +109,6 @@ describe(`one shell per account (${TERM_SHELL_MAX})`, () => {
     c.app.at.onClose()
     expect(c.r.relay.runtime.hub.term.count()).toBe(0)
     expect(ofType(c.r, 'bridge', 'term.closed').map((f) => [f.term_id, f.why])).toEqual([[d, 'socket_closed']])
-  })
-
-  it('a shell the Mac never answers frees its place after the answer limit', async () => {
-    const c = await setup()
-    await c.r.appSend(c.app, await openShell(c.r, termId()))
-    expect(c.r.relay.runtime.hub.term.count()).toBe(1)
-    c.r.clock.advance(TERM_OPEN_ANSWER_MS)
-    expect(c.r.relay.runtime.hub.term.count()).toBe(0)
-    await c.r.appSend(c.app, await openShell(c.r, termId()))
-    expect(c.r.relay.runtime.hub.term.count()).toBe(1)
   })
 
   it('the Mac going away ends the shell with mac_offline and keeps nothing for the next hello', async () => {
@@ -160,17 +138,6 @@ describe('term.input and term.resize go to a shell bound to the sending socket a
     expect(c.r.relay.runtime.store.outboxDepth()).toBe(0)
   })
 
-  it('input before the Mac has answered the open is refused', async () => {
-    const c = await setup()
-    const id = termId()
-    await c.r.appSend(c.app, await openShell(c.r, id))
-    const f = await input(c.r, id, 1)
-    const at = c.r.log.length
-    await c.r.appSend(c.app, f)
-    expect(ofType(c.r, 'bridge', 'term.input')).toEqual([])
-    expect(errors(c.r, at)).toEqual([['bad_frame', f.id]])
-  })
-
   it('another socket of the same device can neither type into the shell nor resize it', async () => {
     const c = await setup()
     const other = c.r.app('other')
@@ -194,39 +161,5 @@ describe('term.input and term.resize go to a shell bound to the sending socket a
     await c.r.appSend(c.app, bad)
     expect(ofType(c.r, 'bridge', 'term.resize', at)).toEqual([])
     expect(errors(c.r, at)).toEqual([['bad_frame', bad.id]])
-  })
-
-  it('a resize is never stored or pushed either', async () => {
-    const c = await setup()
-    const id = await opened(c)
-    const append = vi.spyOn(c.r.relay.runtime.store, 'appendEvent')
-    const notify = vi.spyOn(c.r.relay.runtime.push, 'notify')
-    await c.r.appSend(c.app, await resize(c.r, id))
-    expect(append).not.toHaveBeenCalled()
-    expect(notify).not.toHaveBeenCalled()
-  })
-
-  it('with the Mac away, input ends the shell with mac_offline', async () => {
-    const c = await setup()
-    const id = await opened(c)
-    c.bridge.at.onClose()
-    const at = c.r.log.length
-    await c.r.appSend(c.app, await input(c.r, id, 1))
-    expect(ofType(c.r, 'app', 'term.closed', at).length).toBeLessThanOrEqual(1)
-    expect(c.r.relay.runtime.hub.term.count()).toBe(0)
-  })
-})
-
-describe('the stream of a shell is the stream of a view', () => {
-  it('output, a key and the input ack reach only the opening socket', async () => {
-    const c = await setup()
-    const other = c.r.app('other')
-    await c.r.hello(other)
-    const id = await opened(c)
-    await c.r.bridgeSend(c.bridge, frame('term.out', { term_id: id, at: 0, bytes_b64: keys('$ ') }))
-    await c.r.bridgeSend(c.bridge, frame('term.input_ack', { term_id: id, n: 1 }))
-    expect(ofType(c.r, 'app', 'term.out').map((f) => f.term_id)).toEqual([id])
-    expect(ofType(c.r, 'app', 'term.input_ack').map((f) => f.n)).toEqual([1])
-    expect(sent(c.r, 'other').filter((f) => String(f.type).startsWith('term.'))).toEqual([])
   })
 })

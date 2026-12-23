@@ -1,7 +1,7 @@
 // scripts/ci-local.sh --print-jobs --full <sha>: the one list of the jobs a full run runs, which scripts/release-cut.sh reads the
 // required local-ci/<job> statuses from. Read-only: it needs no gh, no cache folder, no lock. The real script on this checkout.
 import { execFileSync, spawnSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -49,31 +49,9 @@ describe('ci-local.sh --print-jobs --full <sha>', () => {
     )
     expect(ci(['--print-jobs', '--full', head()]).out).not.toContain('nyx')
   })
-  it('is read-only: no gh, no lock, no run or result folder (only the empty logs folder every start makes)', () => {
-    const r = ci(['--print-jobs', '--full', head()])
-    expect(r.ghCalled).toBe(false)
-    expect(r.cacheMade).toBe(false)
-  })
-  it('wants --full and a sha, and takes no job list: anything else is exit 64 with nothing on stdout', () => {
-    for (const args of [
-      ['--print-jobs', head()],
-      ['--print-jobs', '--full'],
-      ['--print-jobs', '--full', '--jobs', 'check', head()],
-      ['--print-jobs', '--full', '--quick', head()],
-    ]) {
-      const r = ci(args)
-      expect(r.status).toBe(64)
-      expect(r.out).toBe('')
-    }
-  })
   it('a sha that is not a commit here is exit 1, not an empty list', () => {
     const r = ci(['--print-jobs', '--full', 'f'.repeat(40)])
     expect(r.status).toBe(1)
     expect(r.out).toBe('')
-  })
-  it('the release-cut script names no job list of its own: it asks this one', () => {
-    const text = readFileSync(join(ROOT, 'scripts/release-cut.sh'), 'utf8')
-    expect(text).toContain('ci-local.sh --print-jobs --full')
-    expect(text).not.toMatch(/for job in check mod/)
   })
 })

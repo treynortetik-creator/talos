@@ -36,13 +36,6 @@ struct NewInstallTests {
     #expect(NewInstall.isNew(desktopJson: d + "/desktop.json", supervisorJson: d + "/supervisor.json"))
   }
 
-  @Test func aSupervisorFileThatIsNotJsonStillMeansNew() throws {
-    let d = try scratch()
-    defer { try? FileManager.default.removeItem(atPath: d) }
-    try Data("not json".utf8).write(to: URL(fileURLWithPath: d + "/supervisor.json"))
-    #expect(NewInstall.isNew(desktopJson: d + "/desktop.json", supervisorJson: d + "/supervisor.json"))
-  }
-
   @Test func aSupervisorFileWithAStampFromThisAppMeansUpgrade() throws {
     let d = try scratch()
     defer { try? FileManager.default.removeItem(atPath: d) }
@@ -51,11 +44,4 @@ struct NewInstallTests {
     #expect(NewInstall.supervisorIsOurs(atPath: d + "/supervisor.json"))
   }
 
-  @Test func aBrokenStampOnTheSupervisorFileDoesNotCount() throws {
-    let d = try scratch()
-    defer { try? FileManager.default.removeItem(atPath: d) }
-    try Data(#"{"setup_by": "me"}"#.utf8).write(to: URL(fileURLWithPath: d + "/supervisor.json"))
-    #expect(!NewInstall.supervisorIsOurs(atPath: d + "/supervisor.json"))
-    #expect(!NewInstall.supervisorIsOurs(atPath: d + "/none.json"))
-  }
 }

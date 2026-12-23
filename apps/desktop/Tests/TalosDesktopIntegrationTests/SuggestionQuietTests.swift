@@ -92,27 +92,6 @@ struct SuggestionQuietTests {
     #expect(r.wait(5) { !quiet() }, "the same words at normal intensity are a draft")
   }
 
-  /// The launch catch-up's quiet look is the real one of Main: with Main showing the grey suggestion it goes on; with the same words as a
-  /// draft it waits.
-  @Test func theCatchUpGoesOnOverTheSuggestionAndWaitsOverADraft() throws {
-    let main = try Rig(.tmux, scenario: "main-sign-in-spell.sh", env: ["FAKE_FS_START": "ready"])
-    defer { main.teardown() }
-    main.tmuxBin = try SuggestionScreen.shim(dir: main.stateDir, tmux: Rig.tmuxPath!)
-    main.makeSupervisor()
-    main.start()
-    func isRunning() -> Bool { !main.sup.autoUpdateLook(busyWindow: 0).notQuiet.contains { if case .mainPhase = $0 { return true } else { return false } } }
-    #expect(main.wait(25) { isRunning() }, "Main never ran")
-    let look: @Sendable () -> [String] = { [sup = main.sup] in sup.autoUpdateLook(busyWindow: 0).notQuiet.map(\.logToken) }
-    try SuggestionScreen.show(try SuggestionScreen.draft(), in: main.stateDir)
-    let held = try AutoUpdaterTests.Rig()
-    Self.driveCatchUp(held, look: look)
-    #expect(held.head() == held.a, "a draft holds the catch-up: \(look())")
-    try SuggestionScreen.show(try SuggestionScreen.escaped(), in: main.stateDir)
-    let free = try AutoUpdaterTests.Rig()
-    Self.driveCatchUp(free, look: look)
-    #expect(free.head() == free.b && free.restartsOnto.get() == [free.b], "the suggestion does not: \(look()) \(free.audit())")
-  }
-
   static func driveCatchUp(_ r: AutoUpdaterTests.Rig, look: @escaping @Sendable () -> [String]) {
     AutoUpdaterCatchupTests.drive(r, AutoUpdaterCatchupTests.launch(r, commit: r.b, hooks: { $0.look = look }), max: 8)
   }

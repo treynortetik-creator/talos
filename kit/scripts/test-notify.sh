@@ -49,6 +49,33 @@ bash "$T" --file "$SB/brief.md" "the short caption" >/dev/null 2>&1; rc=$?
   && ok "--file PATH \"caption\" posts the caption and names the file on the Mac" || no "--file path wrong (rc=$rc)" "$(cat "$SB/calls")"
 bash "$T" --file "$SB/does-not-exist.md" "x" >/dev/null 2>&1 && no "--file with a missing file succeeded" || ok "--file with a missing file fails clearly"
 
+# #1640: the message is cut at 4,000 characters. The cut comes out of the caption, never out of the path line, and it is said on stderr.
+printf '#!/bin/bash\nprintf "%%s" "$3" > "%s/sent"\n' "$SB" > "$SB/raw-bin"; chmod +x "$SB/raw-bin"
+sent(){ rm -f "$SB/sent"; TALOS_NOTIFY_WORD_CAP=9999 TALOS_APP_BIN="$SB/raw-bin" bash "$T" "$@" 2>&1 >/dev/null; }
+pathline="(file on the Mac: $SB/brief.md)"
+room=$((4000 - ${#pathline} - 1))   # what is left for the caption after its newline and the path line
+chars(){ python3 -c 'import sys; print(sys.argv[1] * int(sys.argv[2]))' "$1" "$2"; }
+
+err="$(sent --file "$SB/brief.md" "$(python3 -c "print('word '*800)")")"
+{ [ "$(tail -n 1 "$SB/sent")" = "$pathline" ] && [ "$(wc -c < "$SB/sent" | tr -d ' ')" = 4000 ] && [ "$(head -c 9 "$SB/sent")" = 'word word' ]; } \
+  && ok "--file with a 4,000 character caption keeps the whole path line and cuts the caption" || no "the path line was lost behind a long caption" "$(tail -c 80 "$SB/sent")"
+<<<"$err" grep -q "cut to its first $room" && ok "the cut caption is said on stderr" || no "the caption was cut without a word" "$err"
+
+err="$(sent --file "$SB/brief.md" "$(chars c "$room")")"
+{ [ -z "$err" ] && [ "$(cat "$SB/sent")" = "$(chars c "$room")
+$pathline" ]; } && ok "a caption that just fits with the path is sent whole, with no warning" || no "a fitting caption was changed" "$err"
+err="$(sent --file "$SB/brief.md" "$(chars c "$((room + 1))")")"
+{ [ -n "$err" ] && [ "$(cat "$SB/sent")" = "$(chars c "$room")
+$pathline" ]; } && ok "one character more loses only that character" || no "wrong cut one past the limit" "$err"
+err="$(sent --file "$SB/brief.md")"
+{ [ -z "$err" ] && [ "$(cat "$SB/sent")" = "$pathline" ]; } && ok "--file with no caption sends the path line alone" || no "--file without a caption is wrong" "$err"
+
+err="$(sent "$(chars m 4001)")"
+{ [ "$(cat "$SB/sent")" = "$(chars m 4000)" ] && <<<"$err" grep -q 'cut to its first 4000'; } \
+  && ok "a plain message past 4,000 characters is cut and says so" || no "a plain message was cut without a word" "$err"
+err="$(sent "$(chars m 4000)")"
+{ [ -z "$err" ] && [ "$(cat "$SB/sent")" = "$(chars m 4000)" ]; } && ok "a plain message of 4,000 characters is sent whole, with no warning" || no "a 4,000 character message was changed" "$err"
+
 long="$(python3 -c "print(' '.join(['word'] * 200))")"
 err="$(bash "$T" "$long" 2>&1 >/dev/null)"
 <<<"$err" grep -q '200 words is past the 150-word cap' && ok "a message past 150 words warns on stderr (and still sends)" || no "no word-cap warning" "$err"

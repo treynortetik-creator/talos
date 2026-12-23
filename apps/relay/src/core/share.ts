@@ -13,6 +13,7 @@ import {
   HttpsUrl,
   newId,
   newUlid,
+  RELAY_STORAGE_LOW,
   SHARE_FEATURE,
   SHARE_IDEMPOTENCY_KEY_RE,
   SHARE_LIMITS,
@@ -542,6 +543,7 @@ shareRoutes.post(
         total + incoming > services.env.MEDIA_DAILY_MAX_MB * MIB
       )
         return tooMany(c, 3600)
+      if (!rt.media.roomFor(incoming)) return c.json(RELAY_STORAGE_LOW, 507)
     }
     const attachments: AttachmentRefT[] = []
     for (const f of files) {

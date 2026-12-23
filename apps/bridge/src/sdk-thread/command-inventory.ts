@@ -1,14 +1,17 @@
-// Ported from t3code apps/server/src/provider/ClaudeProvider.ts, commit 9abb72871 (MIT, Copyright (c) 2026 T3 Tools Inc.; licence text: THIRD_PARTY_NOTICES.md)
+// Ported from t3code apps/server/src/provider/ClaudeProvider.ts, commit 9abb72871, MIT, Copyright (c) 2026 T3 Tools Inc., see THIRD_PARTY_NOTICES.md
 // The `/` list of an SDK session (docs: issue 175, "make every slash command work through the SDK"). The SDK's own command list
 // (`supportedCommands()`, or the `commands` of a `commands_changed` push) is parsed and deduped the way T3 does it, then shaped as the
 // SessionInventory the app already draws its picker from (the tmux mod's list takes the same road). Skills and custom commands are
-// in that list; the fixed built-ins stand ahead of it so the picker keeps its usual rows.
+// in that list; the fixed built-ins the session runs stand ahead of it so the picker keeps its usual rows.
 import {
   CommandName,
   FIXED_BUILTINS,
+  fixedBuiltinCommands,
   type InventoryCommandT,
   routeFor,
   type SessionInventoryT,
+  type SupportedModelT,
+  sdkNeverRuns,
 } from '@talos-app/protocol'
 import { initCommandNames } from './slash.ts'
 
@@ -18,6 +21,8 @@ export type SdkSlashCommand = {
   description?: unknown
   argumentHint?: unknown
   builtin?: unknown
+  /** Other names that run the same command (`/cost` for `/usage`). */
+  aliases?: unknown
 }
 
 /** One command after parsing: T3's provider slash command, plus the `builtin` mark (kept so the picker can tell a skill from a built-in). */
@@ -97,24 +102,59 @@ export function dedupeSlashCommands(
 /** The most rows a SessionInventory holds. */
 const MAX_ROWS = 400
 
+/** Answered by Talos itself through the SDK's own calls (slash.ts), so they work whatever the session lists. */
+const TALOS_ANSWERS: ReadonlySet<string> = new Set(['context', 'mcp'])
+/** Claude Code keeps a command it took out in its list, marked so in the description; typing it only says it is gone. */
+const isRemoved = (c: SdkSlashCommand) =>
+  c?.builtin === true && /^\(removed\)/i.test(nonEmptyProbeString(c.description) ?? '')
+/** Never typed into an SDK session, in any spelling (slash.ts refuses them), so never listed. */
+const REFUSED: ReadonlySet<string> = new Set(['login', 'logout'])
+
 /**
- * The inventory an SDK session's list makes. The fixed built-ins come first (so a built-in the SDK does not list is still in the
- * picker, and a skill with a built-in's name never takes its row); then the SDK's own rows. A row the SDK marks `builtin` is a
+ * The fixed built-ins this session runs. A list that marks its built-ins is the word on it: a name it does not have, as a command or
+ * as another name of one, answers "isn't available in this environment". A list that marks none (an init message's names, or no answer)
+ * says nothing about them, so the ones an SDK session is known to run stand in. Undefined, no session was asked: all of them.
+ */
+function runnableBuiltins(raw: ReadonlyArray<SdkSlashCommand> | undefined): ReadonlyArray<{
+  name: string
+  description: string
+}> {
+  if (!raw) return FIXED_BUILTINS
+  const marked = new Set(
+    raw
+      .filter((c) => c?.builtin === true && !isRemoved(c))
+      .flatMap((c) => [c.name, ...(Array.isArray(c.aliases) ? c.aliases : [])])
+      .flatMap((n) => nonEmptyProbeString(n)?.toLowerCase() ?? []),
+  )
+  if (!FIXED_BUILTINS.some((c) => marked.has(c.name))) return fixedBuiltinCommands('sdk')
+  return FIXED_BUILTINS.filter((c) => (marked.has(c.name) && !sdkNeverRuns(c.name)) || TALOS_ANSWERS.has(c.name))
+}
+
+/**
+ * The inventory an SDK session's list makes. The fixed built-ins the session runs come first (so a skill with such a built-in's name
+ * never takes its row); then the SDK's own rows. A row the SDK marks `builtin` is a
  * built-in; a name with a colon (`plugin:command`) is a plugin's; any other is a skill or a custom command (`user`). A name that is
- * no valid command name is dropped. The route is `routeFor`'s, never taken from the SDK.
+ * no valid command name is dropped. The route is `routeFor`'s, never taken from the SDK. `supported` is what the session's Claude Code
+ * supports (supported-models.ts); absent, the inventory does not say.
  */
 export function inventoryFromSdkCommands(
   raw: ReadonlyArray<SdkSlashCommand> | undefined,
   at: string,
+  supported?: SupportedModelT[],
 ): SessionInventoryT {
-  const fixed: ProviderSlashCommand[] = FIXED_BUILTINS.map((c) => ({
+  const fixed: ProviderSlashCommand[] = runnableBuiltins(raw).map((c) => ({
     name: c.name,
     description: c.description,
     builtin: true,
   }))
+  // the names of an init message carry no marks, so there a name the host owns cannot be told from a skill's: it counts as the host's
+  const marks = raw?.some((c) => c?.builtin === true) === true
+  const listed = parseClaudeInitializationCommands(raw?.filter((c) => !isRemoved(c)))
   const rows: InventoryCommandT[] = []
-  for (const c of dedupeSlashCommands([...fixed, ...parseClaudeInitializationCommands(raw)])) {
+  for (const c of dedupeSlashCommands([...fixed, ...listed])) {
     if (!CommandName.safeParse(c.name).success) continue
+    if (raw && REFUSED.has(c.name.toLowerCase())) continue
+    if (raw && (c.builtin || !marks) && sdkNeverRuns(c.name)) continue
     const colon = c.name.indexOf(':')
     const source = c.builtin ? ('builtin' as const) : colon > 0 ? ('plugin' as const) : ('user' as const)
     const plugin = source === 'plugin' ? c.name.slice(0, colon) : ''
@@ -127,7 +167,15 @@ export function inventoryFromSdkCommands(
     })
     if (rows.length >= MAX_ROWS) break
   }
-  return { commands: rows, models: [], efforts: [], mcp_servers: [], plugins: [], at }
+  return {
+    commands: rows,
+    models: [],
+    efforts: [],
+    mcp_servers: [],
+    plugins: [],
+    ...(supported ? { supported_models: supported } : {}),
+    at,
+  }
 }
 
 /**

@@ -114,6 +114,12 @@ export type AppConn = {
   cardCode: boolean
   /** The hello listed SESSION_THREAD_COMMANDS_FEATURE: this app is sent `session.thread_inventory` (ephemeral; an older app never sees one). */
   threadCommands: boolean
+  /** The hello listed SECRET_CARD_FEATURE: this page draws the private card, so it may send `secret.give` (an older page never does). */
+  secretCard: boolean
+  /** The hello listed REPLY_PARTIAL_FEATURE: this app is sent `reply.partial` while it is on screen (ephemeral; an older app never sees one). */
+  replyPartial: boolean
+  /** The hello listed CATCHUP_SNAPSHOT_FEATURE: a long absence is answered with one `catchup.snapshot`, not every missed frame. */
+  catchupSnapshot: boolean
 }
 export type BridgeConn = {
   id: string
@@ -125,6 +131,8 @@ export type BridgeConn = {
   /** The socket has closed (either side). A hello whose signature check finishes after this is dropped: no ghost bridge. */
   closed: boolean
   keyId: string
+  /** When its hello was accepted, on the relay's clock (0 until then). */
+  since: number
   lastInbound: number
   handshake: unknown
   /** `hello.client.features`, echoed in `ready` and `presence` (docs/SCHEDULES.md S1.5). */

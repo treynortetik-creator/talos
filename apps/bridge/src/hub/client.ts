@@ -5,7 +5,14 @@
 import { existsSync } from 'node:fs'
 import { createConnection, type Socket } from 'node:net'
 import { dirname } from 'node:path'
-import { HUB_FEATURE_SCHEDULES, HUB_MAX_LINE_BYTES, HubHubLine, type HubHubLineT, newUlid } from '@talos-app/protocol'
+import {
+  HUB_FEATURE_SCHEDULES,
+  HUB_MAX_LINE_BYTES,
+  HubHubLine,
+  type HubHubLineT,
+  newUlid,
+  SECRET_TOOL_WAIT_MS,
+} from '@talos-app/protocol'
 import { addCallHeld, callHeldMs, callSignal } from '../call-note.ts'
 import type { Logger } from '../log.ts'
 import { MainNotAnsweringError, SendCancelledError } from '../transport.ts'
@@ -34,6 +41,8 @@ export const RPC_TIMEOUT_BY_TOOL: Record<string, number> = {
   schedule_run_start: 150_000,
   schedule_run_done: 150_000,
   schedule_propose: 120_000,
+  /** request_secret waits for the owner (SECRET_TOOL_WAIT_MS) and then answers "still waiting": the hub call must outlast that. */
+  request_secret: SECRET_TOOL_WAIT_MS + 30_000,
 }
 
 /** What to do after an answer that never came: the action may or may not have run, and the next step differs per tool. */
@@ -47,6 +56,8 @@ function unansweredText(tool: string, why: string): string {
       "A card may be waiting in this thread: look at it, and don't propose the same thing again until you have. Use schedules_list to see the job's current state.",
     config_propose:
       "A card may be waiting in this thread: look at it, and don't propose the same thing again until you have.",
+    request_secret:
+      'A private card may be waiting in this thread: look at it, and ask again with the same name to keep waiting on it; a second card is not made.',
     slack_reply:
       'A card may be waiting in this thread, or the reply may already be in Slack: look before you reply again, and ask the owner if you cannot tell.',
   }
@@ -102,6 +113,8 @@ export class HubClient {
   private welcomed = false
   /** How many times the hub has welcomed this client: a new number is a new connection (a transport that learned something about the hub on the last one starts over). */
   welcomeCount = 0
+  /** Called on every welcome, once the link takes frames again. */
+  onWelcome?: () => void
   private buf = ''
   private waiters = new Map<string, (a: HubAckT) => void>()
   private rpcWaiters = new Map<string, { tool: string; done: (r: RpcAnswer) => void }>()
@@ -395,6 +408,7 @@ export class HubClient {
       this.saidRefusal = ''
       this.o.log.info('hub: connected as a thread session', { thread: msg.thread_id })
       this.helloWait?.(true)
+      this.onWelcome?.()
     } else if (msg.t === 'refused') {
       this.lastRefusal = { code: msg.code, message: msg.message }
       if (msg.code === 'bad_frame' && this.features().length) this.plainHello = true

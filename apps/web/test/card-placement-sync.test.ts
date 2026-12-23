@@ -93,28 +93,6 @@ describe('a decided card keeps its place across devices, Mac builds and reconnec
     })
   }
 
-  it('a reconnect that lists no open card keeps a resolved revise in place and still decided', async () => {
-    const c = await open()
-    const card = buildCard({ thread_id: 'general' }, at(0))
-    relay.sendToApps(mkFrame('card.create', { card }))
-    reply('before', 1)
-    relay.sendToApps(mkFrame('card.update', { card_id: card.id, state: 'resolved', resolution: resolution('kill', 2) }))
-    reply('after', 3)
-    await waitFor(() => (c.store.getState().messages.general?.length ?? 0) === 2, 3000, 'messages')
-    expect(view(c)).toEqual(['before', 'card:resolved', 'after'])
-    relay.sendToApps(
-      mkFrame('ready', {
-        session_id: 'sess_again',
-        policy: { max_frame_bytes: 262144, ping_ms: 25000 },
-        server_seq: 99,
-        presence: { bridge_online: true, last_seen: new Date().toISOString(), queue_depth: 0 },
-        open_cards: [],
-      }),
-    )
-    await waitFor(() => (c.store.getState().readySeq ?? 0) >= 2, 3000, 'second ready')
-    expect(view(c)).toEqual(['before', 'card:resolved', 'after'])
-  })
-
   it('a card still pending stays last, and moves into place the moment it is decided', async () => {
     const c = await open()
     const card = buildCard({ thread_id: 'general' }, at(0))

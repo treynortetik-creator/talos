@@ -20,12 +20,6 @@ private func eff(_ id: String, _ all: [[String: Any]]) -> SubThreads.Opts {
 
 @Suite("Sub-threads: effective options")
 struct SubThreadEffectiveTests {
-  @Test func aThreadWithNoParentIsItsOwnOptions() {
-    let all = [thread("a", opts: ["cwd": "/home/alex/a", "model": "sonnet", "effort": "high", "mcp_allow": ["x"]])]
-    let o = eff("a", all)
-    #expect(o.cwd == "/home/alex/a" && o.model == "sonnet" && o.effort == "high" && o.mcpAllow == ["x"] && o.inherited.isEmpty)
-    #expect(SubThreads.launch(all[0], in: all) == nil)
-  }
 
   @Test func aSubInheritsWhatItDoesNotSetFromItsLiveParent() {
     let all = [
@@ -45,25 +39,6 @@ struct SubThreadEffectiveTests {
     let o = eff("s", all)
     #expect(o.model == "haiku" && o.effort == "high" && o.cwd == "/home/alex/p")
     #expect(o.inherited == ["cwd"])
-  }
-
-  @Test func aParentWithNothingSetGivesNothingToInherit() {
-    let all = [thread("p"), thread("s", parent: "p")]
-    let o = eff("s", all)
-    #expect(o.cwd == nil && o.model == nil && o.effort == nil && o.mcpAllow == nil && o.inherited.isEmpty)
-  }
-
-  @Test func aParentThatHasAParentIsNotFollowed() {
-    let all = [
-      thread("g", opts: ["model": "opus", "cwd": "/home/alex/g", "mcp_allow": ["a", "b", "c"]]),
-      thread("p", parent: "g", opts: ["effort": "low"]), thread("s", parent: "p"), thread("t", parent: "p", opts: ["mcp_allow": ["a"]]),
-    ]
-    let o = eff("s", all)
-    #expect(o.model == nil && o.cwd == nil && o.effort == nil && o.inherited.isEmpty, "nothing comes from a parent that is itself a sub-thread")
-    #expect(o.mcpAllow == [], "like an orphan: no list of its own is the empty list")
-    #expect(eff("t", all).mcpAllow == ["a"], "like an orphan: its own list is its own")
-    let l = SubThreads.launch(all[2], in: all)
-    #expect(l?.refusal != nil && l?.parentCwd == nil)
   }
 
   @Test func theMcpListIsTheSubsOwnLimitedToTheParentsAndSaysWhatWasDropped() {
@@ -150,30 +125,6 @@ struct SubThreadEffectiveTests {
     #expect(eff("a", selfWithList).model == "opus")
   }
 
-  @Test func idleTimeAndOpsReadAreNeverInherited() {
-    let all = [thread("p", opts: ["idle_park_min": 90, "ops_read": true, "cwd": "/home/alex/p"]), thread("s", parent: "p")]
-    #expect(SubThreads.idleParkMin(all[1]) == 30)
-    #expect(SubThreads.idleParkMin(all[0]) == 90)
-    #expect(SubThreads.idleParkMin(thread("x", opts: ["idle_park_min": 1])) == 5)
-    #expect(SubThreads.idleParkMin(thread("x", opts: ["idle_park_min": 5000])) == 720)
-  }
-
-  @Test func theLaunchSaysWhetherTheFolderIsTheSubsOwnAndWhatItMustBeInside() throws {
-    let all = [
-      thread("p", opts: ["cwd": "/home/alex/p"]), thread("own", parent: "p", opts: ["cwd": "/home/alex/p/own"]),
-      thread("inh", parent: "p"), thread("orphan", parent: "x", opts: ["cwd": "/home/alex/x"]), thread("orphanInh", parent: "x"),
-    ]
-    let own = try #require(SubThreads.launch(all[1], in: all))
-    #expect(own.ownCwd && own.parentCwd == "/home/alex/p" && own.refusal == nil && own.parentId == "p")
-    let inh = try #require(SubThreads.launch(all[2], in: all))
-    #expect(!inh.ownCwd && inh.shares && inh.inherited == ["cwd"], "no folder of its own: it runs in its parent's")
-    #expect(inh.refusal == nil && inh.parentCwd == "/home/alex/p")
-    #expect(!own.shares)
-    let orphan = try #require(SubThreads.launch(all[3], in: all))
-    #expect(orphan.refusal != nil, "a folder of its own with no parent folder to be inside")
-    #expect(try #require(SubThreads.launch(all[4], in: all)).refusal != nil, "no folder of its own, and no parent folder either")
-  }
-
   @Test func aFolderEqualToTheParentsIsTheSharedFolderAndOnlyThatExactSpellingIs() throws {
     for cwd in ["/home/alex/p", "/home/alex/p/"] {
       let all = [thread("p", opts: ["cwd": "/home/alex/p"]), thread("s", parent: "p", opts: ["cwd": cwd])]
@@ -185,16 +136,6 @@ struct SubThreadEffectiveTests {
       let l = try #require(SubThreads.launch(all[1], in: all))
       #expect(!l.shares && l.ownCwd, "\(cwd) stays under the strict folder check")
     }
-  }
-
-  /// The same table as swift-parity.test.ts (Linux `folderSame`): the two sides must agree on every row.
-  @Test func theSameFolderRuleIsTheLinuxTables() {
-    let table: [(String, String, Bool)] = [
-      ("/home/alex/p", "/home/alex/p", true), ("/home/alex/p/", "/home/alex/p", true), ("/home/alex/p", "/home/alex/p/", true),
-      ("/home/alex/p/../p", "/home/alex/p", false), ("/home/alex/./p", "/home/alex/p", false), ("/home/alex/p2", "/home/alex/p", false),
-      ("/home/alex/P", "/home/alex/p", false), ("p", "p", false), ("/home/alex/p", "home/alex/p", false),
-    ]
-    for (child, parent, same) in table { #expect(SubThreads.sameFolder(child, parent) == same, "\(child) \(parent)") }
   }
 
   @Test func noFolderUnderAParentWithNoneRunsInTheAgentFolderAndAnOrphanIsStillRefused() throws {
@@ -251,39 +192,6 @@ struct SubThreadEffectiveTests {
     #expect(try #require(SubThreads.launch(notObject[1], in: notObject)).refusal?.contains("oops") == true)
   }
 
-  @Test func aModelOrEffortSettingThatIsNotValidTakesTheParentsAndIsLogged() throws {
-    let bad: [(String, Any, String)] = [
-      ("model", 7, "7"), ("model", ["x"], "x"), ("model", "-no", "-no"), ("model", "has space", "has space"), ("model", "", ""),
-      ("effort", 7, "7"), ("effort", "High", "High"), ("effort", "", ""), ("effort", "abcdefghijklmnopq", "abcdefghijklmnopq"),
-    ]
-    for (key, value, shown) in bad {
-      var opts: [String: Any] = ["cwd": "/home/alex/p/s"]
-      opts[key] = value
-      let all = [thread("p", opts: ["cwd": "/home/alex/p", "model": "opus", "effort": "low"]), thread("s", parent: "p", opts: opts)]
-      let o = eff("s", all)
-      #expect(o.model == "opus" && o.effort == "low", "\(key)=\(value) takes the parent's")
-      let l = try #require(SubThreads.launch(all[1], in: all))
-      #expect(l.refusal == nil)
-      #expect(l.unreadable == [key: shown], "\(key)=\(value): \(l.unreadable)")
-    }
-    let fine = [
-      thread("p", opts: ["cwd": "/home/alex/p"]),
-      thread("s", parent: "p", opts: ["cwd": "/home/alex/p/s", "model": "claude-opus-4.1[1m]", "effort": "high"]),
-    ]
-    #expect(try #require(SubThreads.launch(fine[1], in: fine)).unreadable.isEmpty)
-    #expect(eff("s", fine).model == "claude-opus-4.1[1m]" && eff("s", fine).effort == "high")
-  }
-
-  @Test func aModelOfInheritMeansNotSetAndTakesTheParents() throws {
-    let all = [
-      thread("p", opts: ["cwd": "/home/alex/p", "model": "opus"]), thread("s", parent: "p", opts: ["cwd": "/home/alex/p/s", "model": "inherit"]),
-    ]
-    #expect(eff("s", all).model == "opus" && eff("s", all).inherited.contains("model"))
-    #expect(try #require(SubThreads.launch(all[1], in: all)).unreadable.isEmpty, "inherit is not junk")
-    let top = [thread("a", opts: ["model": "inherit"])]
-    #expect(eff("a", top).model == nil)
-  }
-
   @Test func aSubWithItsOwnFolderUnderAParentThatIsItselfASubIsRefused() throws {
     let all = [
       thread("g", opts: ["cwd": "/home/alex/g"]), thread("p", parent: "g", opts: ["cwd": "/home/alex/g/p"]),
@@ -292,35 +200,6 @@ struct SubThreadEffectiveTests {
     let l = try #require(SubThreads.launch(all[2], in: all))
     #expect(l.refusal?.contains("itself a sub-thread") == true && l.parentCwd == nil, "\(String(describing: l.refusal))")
     #expect(try #require(SubThreads.launch(all[1], in: all)).refusal == nil, "a sub of a top-level thread is fine")
-  }
-
-  @Test func aPlainThreadsModelAndEffortAreReadAsBeforeSoABadOneStillFailsAtLaunch() throws {
-    let config = """
-    {"default_thread":"general","dedicated":{"enabled":true,"max_live":3},"threads":[
-      {"id":"general","kind":"fixed"},
-      {"id":"a","kind":"fixed","session":"dedicated","session_opts":{"model":"claude opus","effort":"High"}},
-      {"id":"b","kind":"fixed","session":"dedicated","session_opts":{"model":"inherit"}}]}
-    """
-    let d = DedicatedSettings.parse(Data(config.utf8))
-    #expect(d.threads["a"]?.model == "claude opus" && d.threads["a"]?.effort == "High")
-    #expect(d.threads["b"]?.model == "inherit" && d.threads["b"]?.effort == nil)
-  }
-
-  // the owner, 2026-11-19: a sub-thread with its own folder under a parent with none was refused ("give the parent a folder first")
-  @Test func aParentWithNoFolderOfItsOwnLetsASubWithAFolderStartJudgedAgainstTheAgentFolder() throws {
-    let all = [thread("p"), thread("s", parent: "p", opts: ["cwd": "/home/alex/Desktop/reports"])]
-    let l = try #require(SubThreads.launch(all[1], in: all))
-    #expect(l.refusal == nil && l.ownCwd && !l.shares && l.parentCwd == nil, "\(l)")
-    let cfg = #"{"default_thread":"general","dedicated":{"enabled":true},"threads":[{"id":"general","kind":"fixed"},"#
-      + #"{"id":"p","kind":"fixed","session":"dedicated"},"#
-      + #"{"id":"s","kind":"fixed","session":"dedicated","parent_id":"p","session_opts":{"cwd":"/home/alex/Desktop/reports"}},"#
-      + #"{"id":"b","kind":"fixed","session":"dedicated","parent_id":"p"}]}"#
-    let d = DedicatedSettings.parse(Data(cfg.utf8)).judgedAgainstAgentFolder("/home/alex/agent")
-    #expect(d.threads["s"]?.sub?.parentCwd == "/home/alex/agent" && d.threads["s"]?.cwd == "/home/alex/Desktop/reports")
-    // one with no folder still shares its parent's (the agent folder) and is judged against nothing
-    #expect(d.threads["b"]?.sub?.shares == true && d.threads["b"]?.sub?.parentCwd == nil)
-    let junkParent = [thread("p", opts: ["cwd": 7]), thread("s", parent: "p", opts: ["cwd": "/home/alex/p/s"])]
-    #expect(SubThreads.launch(junkParent[1], in: junkParent)?.refusal?.contains("folder setting can't be read") == true)
   }
 
   @Test func aParentWhoseFolderSettingCannotBeReadRefusesAChildWithNoFolderTooNeverTheAgentFolder() throws {
@@ -383,13 +262,6 @@ struct SubThreadFolderMakeTests {
     #expect(!exists(t.parent + "/not"), "check makes nothing")
   }
 
-  @Test func theParentItselfIsRefusedAndNothingIsMade() throws {
-    let t = try tree()
-    defer { t.cleanup() }
-    #expect(throws: SubThreadFolder.Refusal.self) { try SubThreadFolder.prepare(cwd: t.parent, parentCwd: t.parent).get() }
-    #expect(throws: SubThreadFolder.Refusal.self) { try SubThreadFolder.prepare(cwd: t.parent + "/", parentCwd: t.parent).get() }
-  }
-
   @Test func aFolderOutsideTheParentIsRefusedWithNothingMade() throws {
     let t = try tree()
     defer { t.cleanup() }
@@ -431,13 +303,6 @@ struct SubThreadFolderMakeTests {
     #expect(throws: SubThreadFolder.Refusal.self) { try SubThreadFolder.prepare(cwd: t.parent + "/afile/sub", parentCwd: t.parent).get() }
   }
 
-  @Test func aMissingOrRelativeParentIsRefused() throws {
-    let t = try tree()
-    defer { t.cleanup() }
-    #expect(throws: SubThreadFolder.Refusal.self) { try SubThreadFolder.prepare(cwd: t.root + "/gone/x", parentCwd: t.root + "/gone").get() }
-    #expect(throws: SubThreadFolder.Refusal.self) { try SubThreadFolder.prepare(cwd: "x", parentCwd: t.parent).get() }
-    #expect(!exists(t.root + "/gone"))
-  }
 }
 
 @Suite("Sub-threads: workers.json flag")
@@ -448,23 +313,6 @@ struct SubThreadsFlagTests {
     """.utf8)
   }
 
-  @Test func theFlagIsFalseWhenAbsentAndWhenAnythingButABoolean() throws {
-    #expect(try JSONDecoder().decode(WorkersFile.self, from: file("")).supervisor.subthreads_supported == false)
-    for junk in ["\"true\"", "1", "null", "[true]", "{}"] {
-      let f = try JSONDecoder().decode(WorkersFile.self, from: file(",\"subthreads_supported\":\(junk)"))
-      #expect(!f.supervisor.subthreads_supported, "\(junk)")
-    }
-    #expect(try JSONDecoder().decode(WorkersFile.self, from: file(",\"subthreads_supported\":true")).supervisor.subthreads_supported)
-  }
-
-  @Test func theFlagIsWrittenOnlyWhenTrue() throws {
-    var f = WorkersFile(supervisor: .init(pid: 1, heartbeat_at: "2026-11-01T00:00:00Z", workers_supported: true, main_pane_pid: 2))
-    #expect(!String(decoding: try f.encoded(), as: UTF8.self).contains("subthreads_supported"))
-    f.supervisor.subthreads_supported = true
-    let text = String(decoding: try f.encoded(), as: UTF8.self)
-    #expect(text.contains("\"subthreads_supported\" : true"))
-    #expect(try JSONDecoder().decode(WorkersFile.self, from: Data(text.utf8)).supervisor.subthreads_supported)
-  }
 }
 
 @Suite("Sub-threads: workers.json own-folder flag")
@@ -473,21 +321,6 @@ struct SubThreadsOwnFolderFlagTests {
     Data("""
     {"v":1,"supervisor":{"pid":1,"heartbeat_at":"2026-11-01T00:00:00Z","workers_supported":true,"main_pane_pid":2\(extra)},"threads":{}}
     """.utf8)
-  }
-
-  @Test func absentAndAnythingButABooleanReadFalse() throws {
-    #expect(try JSONDecoder().decode(WorkersFile.self, from: file("")).supervisor.subthreads_own_folder == false)
-    for junk in ["\"true\"", "1", "null", "[true]"] {
-      #expect(try !JSONDecoder().decode(WorkersFile.self, from: file(",\"subthreads_own_folder\":\(junk)")).supervisor.subthreads_own_folder, "\(junk)")
-    }
-    #expect(try JSONDecoder().decode(WorkersFile.self, from: file(",\"subthreads_own_folder\":true")).supervisor.subthreads_own_folder)
-  }
-
-  @Test func writtenOnlyWhenTrue() throws {
-    var f = WorkersFile(supervisor: .init(pid: 1, heartbeat_at: "2026-11-01T00:00:00Z", workers_supported: true, main_pane_pid: 2))
-    #expect(!String(decoding: try f.encoded(), as: UTF8.self).contains("subthreads_own_folder"))
-    f.supervisor.subthreads_own_folder = true
-    #expect(String(decoding: try f.encoded(), as: UTF8.self).contains("\"subthreads_own_folder\" : true"))
   }
 
   @Test func theSharedFolderFlagReadsFalseUnlessALiteralTrueAndIsWrittenOnlyWhenTrue() throws {

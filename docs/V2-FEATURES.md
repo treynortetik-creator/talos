@@ -398,7 +398,7 @@ New auth modes for the route-table enum: `health-token` and `share-token`. New r
 6. **ntfy** (if set): the same fixed template text, `Title: {agent}`, `Tags: warning`. Health templates only. Timeout
    5 s, one retry, failures logged without the URL.
 7. **Problems:**
-   - `relay_problems` = `storage_full` (existing soft cap), and `no_alert_path` (0 push subscriptions **and** ntfy off
+   - `relay_problems` = `storage_full` (little free space on the volume, or a soft cap set by hand), and `no_alert_path` (0 push subscriptions **and** ntfy off
      **and** no iPhone reachable by APNs; ntfy-only and APNs-only owners stay green).
    - `mac_problems` = `bridge_offline` (> 5 min) and `mod_quiet` (> `MOD_QUIET_MIN`).
    - `external_check.stale` is shown in the app and is not a workflow failure.
@@ -526,8 +526,8 @@ CREATE TABLE IF NOT EXISTS fts_files_v2 (media_id TEXT NOT NULL, ord INTEGER NOT
    No call site can forget.
 2. **Post-commit hook.** V0 adds `HistoryStore.onWrite(fn)`. The four write methods (`addMessage`, `setSeq`,
    `updateTranscript`, `pruneOld`) keep their current statements unchanged, and call listeners **after** their
-   statement has committed, with `{op:'upsert'|'transcript', ord, msg}` or `{op:'prune', before_iso}`. `setSeq` isn't
-   forwarded: seq isn't indexed.
+   statement has run (committed, unless the caller has a transaction open: then the listener runs inside it), with
+   `{op:'upsert'|'transcript', ord, msg}` or `{op:'prune', before_iso}`. `setSeq` isn't forwarded: seq isn't indexed.
 3. **Indexer transaction.** The listener applies the change in **its own** `db.transaction()` (delete the rowid, then
    insert). It's wrapped in try/catch. On any error, that transaction rolls back alone; the indexer sets kv
    `search_dirty=1` (in its own try/catch) and logs `warn` with no text. It then updates `search_hwm`.
@@ -537,7 +537,8 @@ CREATE TABLE IF NOT EXISTS fts_files_v2 (media_id TEXT NOT NULL, ord INTEGER NOT
    - `search_dirty=1` → drop and rebuild in 500-row ticks, `index:'dirty'` until done.
    - A weekly rebuild (Sunday 03:00 local) catches transcript updates lost to a crash. `talos-app search reindex`
      forces one.
-5. **File contents** are indexed by the live bridge only, 20 files per 5 s tick, never on the inbound queue.
+5. **File contents** are indexed by the live bridge only, 20 files per tick, never on the inbound queue. A tick runs every
+   5 s; while a backlog is moving it runs after 250 ms, or after 4 times as long as the last tick took (5 s at most).
 
 **Queries** (`fts-query.ts` in the protocol, shared with V5; raw input never reaches `MATCH`):
 - **Terms.** Split on whitespace, keep `"phrases"`, ≤ 12 terms, each an FTS string literal with `"` doubled. The last
@@ -570,10 +571,14 @@ CREATE TABLE IF NOT EXISTS fts_files_v2 (media_id TEXT NOT NULL, ord INTEGER NOT
 - **Jump to message: a context view, never merged into the live timeline.**
   - A hit opens `/t/:thread?m=<id>`. WP-V2's `features/search/ContextView.tsx` renders it **instead of** the live
     timeline: read-only, the same `MessageView`, from `history.request{around_id, limit:50}` (25 each side).
-  - The bar at the top reads "Showing a past conversation" with [Jump to latest].
+  - The header has a back arrow (to the results, or to the threads when the link was opened directly) and the thread's
+    name. A search in the sidebar or the phone menu is kept in memory for the history entry its hit was opened from,
+    so Back opens it again with its query until the owner closes it; the entry is not replaced, so the Search page keeps
+    its own words and filters. The bar under it reads "From <thread>, <day of the message>" with a quiet [Jump to
+    latest]; until the message has loaded, or when this device does not know the thread, it reads "Showing a past
+    conversation".
   - **Older:** `history.request{before_id: <oldest shown>}`. **Newer:** `history.request{after_id: <newest shown>}`
-    (the bridge pages on `ord`), until `has_newer:false`. Then the view says "You're up to date" and [Jump to latest]
-    becomes primary.
+    (the bridge pages on `ord`), until `has_newer:false`.
   - The anchor is highlighted for 1.2 s. The composer is hidden (replying from the past is ambiguous); [Reply in
     thread] jumps to latest with `reply_to` set.
   - **Ownership.** `ThreadScreen` switches to `ContextView` when `?m=` is present. That's one line V0 adds. Neither
@@ -689,7 +694,7 @@ CREATE TABLE IF NOT EXISTS fts_files_v2 (media_id TEXT NOT NULL, ord INTEGER NOT
 ```
  ┌──────────────────────────────┐
  │  ● Driving · General ▾        │  thread chip (tap cycles fixed threads)
- │      Speaking… 0:12 / 0:31    │  Listening · Sending · Thinking · Speaking · Ready
+ │      Speaking… 0:12 / 0:31    │  Listening · Sending · Thinking · Speaking · Paused · Ready
  │   "Done. Three sections…"     │  first line, 28 px, 2 lines max
  │   [⟲ 10s]  [ ❚❚ ]  [ ⏭ ]       │  96 px targets
  │            1.5×               │
@@ -698,7 +703,7 @@ CREATE TABLE IF NOT EXISTS fts_files_v2 (media_id TEXT NOT NULL, ord INTEGER NOT
  └──────────────────────────────┘
 ```
 
-- Dark always, 22 px minimum text, no scroll, haptics through `platform.ts`.
+- Dark always, 22 px minimum text (it grows with the text size), no scroll unless it does not fit, haptics through `platform.ts`.
 - Cards and permission requests are counted and spoken once ("{agent} is waiting for an approval"), never approved
   here.
 - "Talk live" appears when live voice (SPEC 6) is configured. While a call is up it becomes a 96 px "End call", and Exit

@@ -18,7 +18,7 @@ export type SearchHitsState =
       reason?: SearchFallbackError['reason']
       /** The Mac's index is still building or stale, so results may be missing. */
       indexing?: boolean
-      more?: () => void
+      more?: () => void | Promise<void>
       paging?: boolean
       refresh?: boolean
       pageError?: string
@@ -27,10 +27,14 @@ export type SearchHitsState =
 
 const PAGE = 20
 
-/** `threadId` limits the search to one thread; `limit` is the page size (20 for the sidebar's short list). */
-export function useSearchHits(text: string, opts: { threadId?: string; limit?: number } = {}): SearchHitsState {
+/** `threadId` limits the search to one thread; `limit` is the page size (20 for the sidebar's short list); best match first unless `sort` says newest. */
+export function useSearchHits(
+  text: string,
+  opts: { threadId?: string; limit?: number; sort?: 'relevance' | 'newest' } = {},
+): SearchHitsState {
   const threadId = opts.threadId ?? ''
   const limit = opts.limit ?? PAGE
+  const sort = opts.sort ?? 'relevance'
   const client = useTalosClient()
   const feature = useFeature('search/1')
   const macOnline = useTalos((s) => s.presence.bridge_online)
@@ -60,7 +64,7 @@ export function useSearchHits(text: string, opts: { threadId?: string; limit?: n
     const filters = filtersFor({ threadId, from: 'any', hasFile: false, range: 'any' }, Date.now())
     const local = (reason?: SearchFallbackError['reason']) => {
       // count every cached match, then show one page of them
-      const all = searchCached(cachedRef.current, q, filters, 'relevance', Number.POSITIVE_INFINITY)
+      const all = searchCached(cachedRef.current, q, filters, sort, Number.POSITIVE_INFINITY)
       let shown = limit
       const view = (): SearchHitsState => ({
         kind: 'done',
@@ -85,7 +89,7 @@ export function useSearchHits(text: string, opts: { threadId?: string; limit?: n
         if (offline) return setState(local())
         if (!client.search) throw new TalosClientError('search_unavailable', 'Search is not available in this build.')
         const search = client.search
-        const request = (cursor: string | null) => search.search({ q, filters, sort: 'relevance', cursor, limit })
+        const request = (cursor: string | null) => search.search({ q, filters, sort, cursor, limit })
         const first = await request(null)
         if (mine !== gen.current) return
         remoteQuery.current = { q, threadId, limit }
@@ -152,7 +156,7 @@ export function useSearchHits(text: string, opts: { threadId?: string; limit?: n
       clearTimeout(t)
       gen.current++
     }
-  }, [q, offline, threadId, limit])
+  }, [q, offline, threadId, limit, sort])
 
   return state
 }

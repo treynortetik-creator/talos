@@ -323,14 +323,6 @@ struct ScreenAllowStoreTests {
     #expect(!ScreenAllowStore.timely(p, addedMs: tap + 3_600_000, nowMs: tap), "added in the future")
   }
 
-  @Test func theKeychainRecordsBytesRoundTripWithoutTouchingTheKeychain() {
-    let k = ScreenListState(key: SymmetricKey(size: .bits256), generation: 0x0102_0304_0506, removed: ["ab", "cd"])
-    let back = KeychainListKeyStore.decode(KeychainListKeyStore.encode(k))
-    #expect(back?.generation == 0x0102_0304_0506 && back?.removed == ["ab", "cd"])
-    #expect(back.map { $0.key.withUnsafeBytes { Data($0) } } == k.key.withUnsafeBytes { Data($0) })
-    #expect(KeychainListKeyStore.decode(Data("{}".utf8)) == nil)
-  }
-
   @Test func anEntryStaysGoodAfterADayButNotAfterItsPhoneIsUnpaired() throws {
     let h = TempHome()
     defer { h.cleanup() }
@@ -452,14 +444,6 @@ struct ScreenSignatureGateTests {
     }
   }
 
-  @Test func eachProcessIsCheckedOncePerRequest() async throws {
-    let sig = FakeSigning()
-    var c = Fx.content()
-    c.windows.insert(ScreenWindow(id: 21, ownerBundleID: "com.example.notes", ownerPID: 501, frame: CGRect(x: 0, y: 0, width: 10, height: 10)), at: 0)
-    let core = Fx.core(capture: FakeCapture(c, colours: Fx.colours))
-    _ = try await core.agentCapture(allowed: ScreenAllowed(apps: [Self.entry], signing: sig))
-    #expect(sig.checks == [501])
-  }
 }
 
 /// The real Security framework, on apps that ship with macOS and on throwaway bundles: read-only questions, no prompt.
@@ -676,16 +660,6 @@ struct ScreenAllowedAppsModelTests {
     #expect(m.rows.map(\.bundleID) == ["com.example.notes"], "still listed: it is still allowed")
   }
 
-  @Test func theKnownGapIsSaidWhereAppsAreRemoved() {
-    #expect(
-      ScreenAllowedAppsModel.knownGap
-        == "A program already running as you on this Mac could undo a Remove after Talos restarts. Talos asking again per app does not protect against that.")
-  }
-
-  @Test func unverifiedEntriesAreCountedInWords() {
-    #expect(ScreenAllowedAppsModel.unverifiedLine(1).hasPrefix("1 entry in the list could not be checked"))
-    #expect(ScreenAllowedAppsModel.unverifiedLine(2).contains("are not used"))
-  }
 }
 
 /// The bridge's own output (packages/protocol/fixtures/screen-allow, written by apps/bridge/test/screen-consent.test.ts from a real

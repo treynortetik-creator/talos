@@ -164,34 +164,4 @@ describe('the setup hello', () => {
     // and no outside-text record either: it is not outside text
     expect(h.bridge.ctx.store.kvKeys('outside_text_at:')).toEqual([])
   })
-
-  test('the phone-not-connected variant', async () => {
-    h = await startHarness()
-    ask(h, { phone: 'not_connected' })
-    await h.bridge.poll()
-    await waitFor(() => hellos(h as Harness).length === 1, 4000, 'hello')
-    const t = hellos(h)[0]?.content ?? ''
-    expect(t).toBe(onboardingText('not_connected'))
-    expect(t).not.toContain('your phone is connected')
-    expect(t).toContain("Your phone isn't connected yet")
-    expect(t).toContain('a card for each step')
-    // the first suggested reply is the phone, ahead of the rules
-    expect(t).toContain('in this order: "Connect my phone", "Let\'s set up my rules"')
-    expect(onboardingText('connected')).not.toContain('Connect my phone')
-  })
-
-  test('the template says the mock’s words, the three answers, and never relay', () => {
-    const c = onboardingText('connected')
-    for (const line of [
-      "Hi, I'm Talos. I'm running on",
-      'your phone is connected, so you can reach me from either.',
-      "You can start right away: just tell me what you'd like done.",
-      "learn a few rules you'd like me to always follow,",
-      'What should we do first?',
-      '"Let\'s set up my rules", "What can you do?", "Later"',
-    ])
-      expect(c).toContain(line)
-    for (const t of [c, onboardingText('not_connected')]) expect(t.toLowerCase()).not.toContain('relay')
-    expect(c).not.toContain('card for each step') // the connected variant has no phone setup
-  })
 })

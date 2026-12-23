@@ -1,12 +1,14 @@
 // The supervisor's own sign-in, wired to Main and the thread sessions (signin.ts has the flow; cli.ts calls this once).
 
 import { execFile } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { existsSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import type { WorkerEntryT } from '@talos-app/protocol'
 import { claudeConfigDir } from '../claude-dir.ts'
 import { probeAccount } from '../readiness-account.ts'
 import type { MainSupervisor } from './main.ts'
+import type { MainSignInLook } from './main-sign-in-need.ts'
 import { bunLoginPty, claudeAuthStatus, type LoginPty, SignInDriver } from './signin.ts'
 import { appTakesSignInCode, ownerActiveAt } from './signin-desk.ts'
 
@@ -23,6 +25,16 @@ export function credentialsStamp(env: Record<string, string>): string {
 }
 
 export const KEYCHAIN_SERVICE = 'Claude Code-credentials'
+/**
+ * The item's name for this environment: with CLAUDE_CONFIG_DIR set (even to ~/.claude itself) Claude Code adds the first 8 hex digits of
+ * that text's sha256, so each config folder has a login of its own. The plain item would then be another login, whose date never moves.
+ */
+export const keychainService = (env: Record<string, string>): string => {
+  const dir = env.CLAUDE_CONFIG_DIR
+  return dir
+    ? `${KEYCHAIN_SERVICE}-${createHash('sha256').update(dir.normalize('NFC')).digest('hex').slice(0, 8)}`
+    : KEYCHAIN_SERVICE
+}
 export type KeychainRun = (
   file: string,
   args: string[],
@@ -39,17 +51,50 @@ const realKeychainRun: KeychainRun = (file, args, opts) =>
   })
 
 /**
- * The Mac: the modification date of the keychain item Claude Code keeps its login in (`"mdat"<timedate>="..."` in the attributes the
- * `security` tool prints). Never `-g` or `-w`: those read the secret. Only stdout is read, and nothing it printed is kept or logged.
+ * The Mac: the modification date of the keychain item Claude Code keeps its login in (in the attributes the `security` tool prints:
+ * `"mdat"<timedate>=0x3230...5A00  "20261222000000Z\000"`, the bytes in hex first because the date ends in a NUL). Never `-g` or `-w`: those read the secret. Only stdout is read, and nothing it printed is kept or logged.
  * null: the item is missing, the command failed or timed out, or no date was in the output (the exit code is then the proof).
+ * `missing`: what a missing item reads as instead (`security` exits 44), for a caller that must see it appear.
  */
-export async function keychainStamp(run: KeychainRun = realKeychainRun): Promise<string | null> {
+export async function keychainStamp(
+  run: KeychainRun = realKeychainRun,
+  missing: string | null = null,
+  service: string = KEYCHAIN_SERVICE,
+): Promise<string | null> {
   try {
-    const r = await run('/usr/bin/security', ['find-generic-password', '-s', KEYCHAIN_SERVICE], { timeout: 5_000 })
-    if (r.code !== 0) return null
-    return /"mdat"<timedate>="([^"]+)"/.exec(r.stdout)?.[1] ?? null
+    const r = await run('/usr/bin/security', ['find-generic-password', '-s', service], { timeout: 5_000 })
+    if (r.code !== 0) return r.code === 44 ? missing : null
+    return /"mdat"<timedate>=(?:0x[0-9A-F]+\s+)?"([^"\\]+)/.exec(r.stdout)?.[1] ?? null
   } catch {
     return null
+  }
+}
+
+/** The stamp of where Claude keeps its login: the Mac's keychain item date, elsewhere the credentials file's time and size. */
+const loginStamp = (env: () => Record<string, string>) =>
+  process.platform === 'darwin' ? keychainStamp(undefined, null, keychainService(env())) : credentialsStamp(env())
+
+/** What Main's sign-in flag asks (main-sign-in-need.ts), with the environment Main runs in. */
+export function mainSignInLook(
+  /** null: not read yet, so nothing is judged. */
+  env: () => Record<string, string> | null,
+  claude: (env: Record<string, string>) => string | null,
+  /** Test seam: the `security` run; given, the keychain is read on any platform. */
+  keychain?: KeychainRun,
+): MainSignInLook {
+  return {
+    stamp: () => {
+      // a missing keychain item is '' like Linux's missing file: the sign-in that creates it is a change (after a logout)
+      const e = env()
+      if (!e) return null
+      if (keychain || process.platform === 'darwin') return keychainStamp(keychain, '', keychainService(e))
+      return credentialsStamp(e)
+    },
+    signedIn: async () => {
+      const e = env()
+      const path = e && claude(e)
+      return e && path ? realProbe(path, e) : null
+    },
   }
 }
 
@@ -89,10 +134,9 @@ export function signInDriverFor(a: {
     const claude = a.claude(env)
     return claude ? probe(claude, env) : null
   }
-  const stamp =
-    a.tokenStamp ?? (process.platform === 'darwin' ? () => keychainStamp() : () => credentialsStamp(a.env()))
+  const stamp = a.tokenStamp ?? (() => loginStamp(a.env))
   return new SignInDriver({
-    ...(stamp ? { tokenStamp: stamp } : {}),
+    tokenStamp: stamp,
     spawn: () => {
       const env = a.env()
       const claude = a.claude(env)

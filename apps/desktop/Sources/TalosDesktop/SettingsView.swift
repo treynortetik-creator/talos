@@ -67,6 +67,7 @@ struct SettingsView: View {
   @StateObject var join: JoinServerModel
   @Environment(\.openWindow) var openWindow
   @AppStorage("showDockIcon") var showDock = false
+  @AppStorage(QuitShortcut.defaultsKey) var quitShortcut = QuitShortcut.hold
   @AppStorage(CompanionController.Key.replyBanners) var replyBanners = false
   /// A test seam: type this into the start-up command box and press Return when the window appears, to look at the error state.
   var typedLaunchLine: String?

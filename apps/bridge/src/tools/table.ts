@@ -20,6 +20,7 @@ import { publishPage } from './pages.ts'
 import { peerSendTool } from './peer.ts'
 import { permissionMode } from './permission-mode.ts'
 import { readInboundTool } from './read-inbound.ts'
+import { requestSecret } from './request-secret.ts'
 import { restartMain } from './restart-main.ts'
 import { schedulePropose, scheduleRerun, scheduleRunDone, scheduleRunStart, schedulesList } from './schedules.ts'
 import { SCREEN_TOOL_RECORDS } from './screen.ts'
@@ -69,6 +70,7 @@ export const TOOL_RECORDS: readonly ToolRecord[] = [
   fleetStatusTool,
   threadSession,
   restartMain,
+  requestSecret,
   permissionMode,
   ...SCREEN_TOOL_RECORDS,
   browserImportLogins,

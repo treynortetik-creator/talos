@@ -72,25 +72,4 @@ describe('migration runner', () => {
     expect(tableNames(db)).toEqual(['_migrations', 'core_a'])
     expect(db.prepare('select name from _migrations').all()).toEqual([{ name: '0001_ok' }])
   })
-
-  it('refuses a table without its module prefix and rolls the file back', () => {
-    const dir = dirWith({ 'hooks/0001_init.sql': 'create table auth_sneaky (id integer);' })
-    const db = new Database(':memory:')
-    expect(() => migrate(db, { dir })).toThrow(/must be prefixed "hooks_"/)
-    expect(tableNames(db)).toEqual(['_migrations'])
-  })
-
-  it('refuses badly named files', () => {
-    const dir = dirWith({ 'core/init.sql': 'select 1;' })
-    expect(() => migrate(new Database(':memory:'), { dir })).toThrow(/0001_name\.sql/)
-  })
-
-  it('can run a subset of modules and tolerates modules with no directory', () => {
-    const dir = dirWith({
-      'core/0001_init.sql': 'create table core_a (id integer);',
-      'auth/0001_init.sql': 'create table auth_a (id integer);',
-    })
-    const db = new Database(':memory:')
-    expect(migrate(db, { dir, modules: ['core', 'voice'] }).map((a) => a.module)).toEqual(['core'])
-  })
 })

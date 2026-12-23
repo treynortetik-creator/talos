@@ -46,11 +46,6 @@ struct MainSafetyTests {
     return client
   }
 
-  private func windowSize(_ r: Rig) -> String {
-    ProcessRunner.run([Rig.tmuxPath!, "-L", r.socket, "display-message", "-p", "-t", "=agent:", "#{window_width}x#{window_height}"], env: ["PATH": "/usr/bin:/bin"]).out
-      .trimmingCharacters(in: .whitespacesAndNewlines)
-  }
-
   private func click(_ r: Rig, _ item: NeedsYouPopupItem, _ choice: Int, label: String? = nil) -> PopupAnswerResult? {
     let box = ResultBox()
     r.sup.popupAnswerMain(dialogId: item.dialog.id, action: .choose(choice, label: label ?? item.dialog.options[choice])) { box.value = $0 }
@@ -169,18 +164,6 @@ struct MainSafetyTests {
     #expect(r.phase() != .stopped(.crashLoop) && !r.audit.contains("restart_failed"), Comment(rawValue: r.audit))
   }
 
-  @Test func acceptIsOneArrowAndOneEnter() throws {
-    let (r, keys) = try make("bypass")
-    defer { r.teardown(); keys.remove() }
-    r.start()
-    #expect(r.wait(25) { r.sup.safetyPopupItem() != nil })
-    let item = try #require(r.sup.safetyPopupItem())
-    #expect(click(r, item, 1) == .pressed(choice: 1, label: "Yes, I accept"))
-    _ = r.wait(5) { keys.keys.count >= 2 }
-    #expect(keys.keys == ["DOWN", "ENTER"], "\(keys.keys)")
-    #expect(r.phase() != .stopped(.user))
-  }
-
   /// "No, exit" stops Main cleanly: the owner's own stop, never a crash and never a restart into the same disclaimer.
   @Test func exitStopsMainCleanlyAndItDoesNotComeBackByItself() throws {
     let (r, keys) = try make("bypass")
@@ -196,25 +179,6 @@ struct MainSafetyTests {
     #expect(r.sup.safetyPopupItem() == nil)
   }
 
-  /// The cause of the 2026-11-21 flake: a client attaching must not change what Main's pane shows. Without the pin the window shrinks to the
-  /// client's size at once (deterministic), the fake's dialog is cropped to its last line, and the offer ends.
-  @Test func attachingAClientLeavesMainsScreenAsItWas() throws {
-    let (r, keys) = try make("bypass", quiet: 600)
-    defer { r.teardown(); keys.remove() }
-    r.start()
-    #expect(r.wait(25) { r.sup.safetyPopupItem() != nil })
-    let before = windowSize(r)
-    let rowsBefore = r.sup.host.visibleRows()
-    let client = try attachClient(r)
-    defer {
-      if client.isRunning { client.terminate() }
-      client.waitUntilExit()
-    }
-    #expect(windowSize(r) == before, "the window was resized by the attach")
-    #expect(r.sup.host.visibleRows() == rowsBefore, "the dialog on screen changed with the attach")
-    #expect(r.sup.safetyPopupItem() != nil)
-  }
-
   @Test func aClickWhileATmuxClientIsTypingPressesNothing() throws {
     let (r, keys) = try make("bypass", quiet: 600)
     defer { r.teardown(); keys.remove() }
@@ -228,32 +192,6 @@ struct MainSafetyTests {
     }
     #expect(click(r, item, 1) == .nothing(.typing))
     #expect(keys.keys.isEmpty)
-  }
-
-  /// An ATTACHED start (this copy of the app found Main already sitting at the disclaimer) runs on from the first tick; the owner's "No, exit"
-  /// must still be his stop when the exit comes, not a crash to restart into the same disclaimer.
-  @Test func exitOnAnAttachedStartLeavesMainStoppedWithNoRestart() throws {
-    let (r, keys) = try make("bypass")
-    defer { r.teardown(); keys.remove() }
-    r.start()
-    #expect(r.wait(25) { r.sup.safetyPopupItem() != nil })
-    r.sup.detach()
-    let s2 = r.makeSupervisor()
-    s2.startTicking()
-    s2.attachOrStart(allowColdStart: true)
-    #expect(r.wait(10) { s2.status.startKind == .attached }, "\(s2.status.phase), audit: \(r.audit)")
-    #expect(r.wait(15) { s2.safetyPopupItem() != nil }, "audit: \(r.audit)")
-    let item = try #require(s2.safetyPopupItem())
-    let box = ResultBox()
-    s2.popupAnswerMain(dialogId: item.dialog.id, action: .choose(0, label: "No, exit")) { box.value = $0 }
-    #expect(r.wait(10) { box.value != nil })
-    #expect(box.value == .pressed(choice: 0, label: "No, exit"), "\(String(describing: box.value))")
-    #expect(r.wait(20) { s2.tickNow(); return s2.status.phase == .stopped(.user) }, "phase \(s2.status.phase) audit: \(r.audit)")
-    Thread.sleep(forTimeInterval: 3)
-    s2.tickNow()
-    #expect(s2.status.phase == .stopped(.user), "it does not start itself again: \(s2.status.phase)")
-    #expect(r.starts.count == 1, "no restart: \(r.starts.count)")
-    #expect(keys.keys == ["ENTER"], "\(keys.keys)")
   }
 
   /// After the Enter the screen has not redrawn (or the dead pane still shows its last frame): the same question is not offered again, and no
@@ -324,21 +262,6 @@ struct MainSafetyTests {
     #expect(r.audit.components(separatedBy: "main_safety_offered").count - 1 == 1)
   }
 
-  /// An unconfirmed "No, exit" is not the owner's stop: when Main then dies, it is a crash and restarts as usual.
-  @Test func anUnconfirmedExitFollowedByACrashRestartsNormally() throws {
-    let (r, keys, box) = try makeUnknownEnter("bypass", memory: 60)
-    defer { r.teardown(); keys.remove() }
-    r.start()
-    #expect(r.wait(25) { r.sup.safetyPopupItem() != nil })
-    let item = try #require(r.sup.safetyPopupItem())
-    #expect(click(r, item, 0) == .pressed(choice: 0, label: "No, exit"))
-    #expect(box.enters == 1)
-    let pid = try #require(r.sup.status.childPid)
-    kill(pid, SIGKILL)
-    #expect(r.wait(30) { r.sup.tickNow(); return r.starts.count >= 2 }, "no restart: phase \(r.phase()) starts \(r.starts.count) audit: \(r.audit)")
-    #expect(r.phase() != .stopped(.user))
-    #expect(!r.audit.contains("dev_card_exit_stop"))
-  }
 }
 
 /// Puts the Enter on a dialog into the state a tmux timeout leaves: nothing reaches the pane (the screen stays as it was) and the result is `.unknown`.

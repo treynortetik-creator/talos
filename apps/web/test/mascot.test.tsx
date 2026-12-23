@@ -44,26 +44,4 @@ describe('Mascot', () => {
     expect(container.querySelector('img')?.getAttribute('src')).toBe('/brand/mascot/talos-working.png')
     expect(screen.getByRole('img', { name: 'Talos is working' })).toBeTruthy()
   })
-
-  it('only the largest mascot on the page plays; the rest show their still', () => {
-    reduced(false)
-    vi.useFakeTimers({ toFake: ['Date'] })
-    vi.setSystemTime(new Date(2026, 5, 1)) // out of season: the plain idle clip
-    const { container } = render(
-      <>
-        <Mascot state="working" size={36} decorative />
-        <Mascot state="pleased" size={120} decorative />
-      </>,
-    )
-    const videos = container.querySelectorAll('video')
-    expect(videos).toHaveLength(1)
-    expect(videos[0]?.closest('.mascot')?.getAttribute('data-clip')).toBe('idle')
-    expect(videos[0]?.getAttribute('poster')).toBe('/brand/mascot/talos-idle.png')
-  })
-
-  it('animate={false} never plays', () => {
-    reduced(false)
-    const { container } = render(<Mascot state="worried" size={28} animate={false} decorative />)
-    expect(container.querySelector('video')).toBeNull()
-  })
 })

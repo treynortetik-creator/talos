@@ -115,8 +115,9 @@ public enum AgentFolderSetup {
   }
 
   /// The version of a kit 1.x install, else nil. A stamped folder (`.talos-version`) is kit 1.x when it starts "1.". With no stamp at all it is
-  /// the installer's own rule (scripts/install-old-kit.sh `is_v1_kit`): the full copy (CLAUDE.md, memory/, hooks/, scripts/), or a VERSION file
-  /// and a hooks/ folder with one of SETUP-INTERVIEW.md, APPLE-NOTES.md or hooks/_talos_common.py. The answer is the VERSION text ("1" when
+  /// the installer's own rule (scripts/install-old-kit.sh `is_v1_kit`): the full copy (CLAUDE.md, memory/, hooks/, scripts/) or a VERSION file
+  /// and a hooks/ folder, either with one of SETUP-INTERVIEW.md, APPLE-NOTES.md or hooks/_talos_common.py (scripts/talos-jobs.py also marks a full
+  /// copy). The four names alone are an owner's own project (#2210). The answer is the VERSION text ("1" when
   /// the folder has none). A VERSION file and a hooks/ folder alone are any project's.
   public static func kit1Version(in dir: String) -> String? {
     let fm = FileManager.default
@@ -133,8 +134,9 @@ public enum AgentFolderSetup {
     }
     // any stamp that leads somewhere means the folder is installed (the installer's `[ ! -e .talos-version ]`); a link that leads nowhere is no stamp
     if fm.fileExists(atPath: dir + "/.talos-version") { return nil }
-    let full = isFile("CLAUDE.md") && isDir("memory") && isDir("hooks") && isDir("scripts")
-    let thin = isFile("VERSION") && isDir("hooks") && (isFile("SETUP-INTERVIEW.md") || isFile("APPLE-NOTES.md") || isFile("hooks/_talos_common.py"))
+    let kitFile = isFile("SETUP-INTERVIEW.md") || isFile("APPLE-NOTES.md") || isFile("hooks/_talos_common.py")
+    let full = isFile("CLAUDE.md") && isDir("memory") && isDir("hooks") && isDir("scripts") && (kitFile || isFile("scripts/talos-jobs.py"))
+    let thin = isFile("VERSION") && isDir("hooks") && kitFile
     guard full || thin else { return nil }
     return read("VERSION").flatMap { $0.isEmpty ? nil : $0 } ?? "1"
   }

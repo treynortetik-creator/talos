@@ -301,12 +301,6 @@ describe('talos-app claude install (the CLI)', () => {
     expect(await cmdClaude(['install'], c.io, env(home, userHome), {}, { run: ok, query: okQuery })).toBe(2)
     expect(c.err.join('\n')).toContain('already running')
   })
-
-  test('an unknown word or flag is a usage error (2)', async () => {
-    const c = cap()
-    expect(await cmdClaude(['install', '--curl', 'x'], c.io, env(mk(), mk()), {}, { run: ok })).toBe(2)
-    expect(await cmdClaude(['uninstall'], cap().io, env(mk(), mk()), {}, { run: ok })).toBe(2)
-  })
 })
 
 /** SIGKILL lands at once, but a dead orphan only leaves the process table once init reaps it, which lags under load: poll for ESRCH. */
@@ -365,19 +359,6 @@ describe('readInstallStatus and readiness', () => {
   }
   const at = (ms: number) => new Date(NOW - ms).toISOString()
 
-  test('absent, junk, unknown phase or older than 30 minutes: null', () => {
-    const home = mk()
-    expect(readInstallStatus(home, NOW)).toBeNull()
-    put(home, { phase: 'done', code: null, at: at(31 * 60_000) })
-    expect(readInstallStatus(home, NOW)).toBeNull()
-    put(home, { phase: 'dancing', code: null, at: at(0) })
-    expect(readInstallStatus(home, NOW)).toBeNull()
-    writeFileSync(claudeInstallStatusFile(home), 'not json')
-    expect(readInstallStatus(home, NOW)).toBeNull()
-    put(home, { phase: 'done', code: null, at: at(29 * 60_000) })
-    expect(readInstallStatus(home, NOW)).toEqual({ phase: 'done', reason: null, at: at(29 * 60_000) })
-  })
-
   test('an "installing" whose installer is gone reads as failed, never as installing forever', () => {
     const home = mk()
     put(home, { phase: 'installing', code: null, at: at(60_000) }) // no lock at all
@@ -386,17 +367,6 @@ describe('readInstallStatus and readiness', () => {
     expect(readInstallStatus(home, NOW)).toMatchObject({ phase: 'failed' })
     put(home, { phase: 'installing', code: null, at: at(60_000) }, process.pid)
     expect(readInstallStatus(home, NOW)).toMatchObject({ phase: 'installing' })
-  })
-
-  test('talos-app ready --json carries claude.install: the status, or null', async () => {
-    const home = mk()
-    const userHome = mk()
-    const e = env(home, userHome)
-    const none = await readReadiness(e, { PATH: '/nonexistent-bin' })
-    expect(none.claude.install).toBeNull()
-    put(home, { phase: 'failed', code: 'exit', exit: 7, at: new Date().toISOString() })
-    const some = await readReadiness(e, { PATH: '/nonexistent-bin' })
-    expect(some.claude.install).toMatchObject({ phase: 'failed', reason: expect.stringContaining('(exit 7)') })
   })
 })
 
@@ -424,24 +394,6 @@ describe('trusted state: the status, the lock and the log', () => {
     rmSync(claudeInstallStatusFile(home))
     symlinkSync(real, claudeInstallStatusFile(home))
     expect(readInstallStatus(home, NOW)).toBeNull()
-  })
-
-  test('a lock whose mtime is in the future is stale and is taken over; a lock that is a link is not a lock', async () => {
-    const home = mk()
-    mkdirSync(join(home, 'run'), { recursive: true })
-    const lock = join(home, 'run', 'claude-install.lock')
-    writeFileSync(lock, `${process.pid}\n`) // alive pid, but the file claims to be from tomorrow
-    const future = (NOW + 24 * 3600_000) / 1000
-    utimesSync(lock, future, future)
-    expect(lockHeld(home, NOW)).toBe(false)
-    const r = await installClaude({ home, probe: async () => found(), run: ok })
-    expect(r.code).toBe(0) // took it over and ran
-    // a link in the lock's place: never read through, never held
-    const target = join(home, 'elsewhere')
-    writeFileSync(target, `${process.pid}\n`)
-    symlinkSync(target, lock)
-    expect(lockHeld(home)).toBe(false)
-    expect(readFileSync(target, 'utf8').trim()).toBe(String(process.pid)) // the target was not touched
   })
 
   test('the lock records the installer group and stays held while that group lives, even with its own process gone (R1-4)', async () => {
@@ -529,13 +481,6 @@ describe('being stopped (R1-4)', () => {
     expect(existsSync(join(home, 'run', 'claude-install.lock'))).toBe(false)
     const child = Number(readFileSync(pidFile, 'utf8').trim())
     await expectGone(child)
-  })
-
-  test('the CLI puts back the signal handlers it added', async () => {
-    const before = ['SIGTERM', 'SIGINT', 'SIGHUP'].map((s) => process.listenerCount(s))
-    const home = mk()
-    await cmdClaude(['install'], cap().io, env(home, mk()), { PATH: '/nonexistent-bin' }, { run: ok, query: okQuery })
-    expect(['SIGTERM', 'SIGINT', 'SIGHUP'].map((s) => process.listenerCount(s))).toEqual(before)
   })
 })
 

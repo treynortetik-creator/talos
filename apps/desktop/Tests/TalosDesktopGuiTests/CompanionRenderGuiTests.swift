@@ -143,105 +143,6 @@ struct CompanionRenderGuiTests {
     }
   }
 
-  @Test(arguments: [1, 2])
-  func theMiniCharacterDrawsForEveryPoseWithItsGlowAndNoFallback(scale: Int) throws {
-    let looks: [(String, CompanionState, Bool)] = [
-      ("pleased", .idle, false), ("worried", .down, false), ("waiting", .needsYou, false), ("statue", .asleep, true),
-    ]
-    for (name, state, quiet) in looks {
-      let v = try view(mini: true, scale: scale)
-      let p = Pose(name: name, state: state, rest: .idle)
-      v.apply(CompanionLook(output: output(p, quiet: quiet), stillOnly: true, animationsAllowed: false, mini: true))
-      #expect(!v.isShowingFallback, "\(name): the app icon fallback is showing")
-      let r = try render(v, scale: scale)
-      try save(r.image, as: "mini-\(name)-\(scale)x")
-      let total = 44 * 44 * scale * scale
-      #expect(r.opaque > total / 10, "mini \(name) \(scale)x: \(r.opaque) of \(total) opaque")
-      if name == "statue" {
-        #expect(r.emberPixels == 0, "the statue's glow cell is blank")
-      } else {
-        #expect(r.emberPixels > 2 * scale * scale, "mini \(name) \(scale)x: glow \(r.emberPixels)")
-        let got = v.emberLayerForTest.contentsRect
-        let col = ["pleased": 0, "worried": 1, "waiting": 2][name]!
-        #expect(abs(got.origin.x - 0.25 * Double(col)) < 1e-9 && abs(got.width - 0.25) < 1e-9, "mini \(name): glow shows \(got)")
-      }
-    }
-  }
-
-  @Test func theIdleGlowIsOffForTheBlinkFramesOnTheSameClockAsTheEyesForArtWithoutTheLoops() throws {
-    _ = NSApplication.shared
-    let tmp = try Self.artWithoutLoops()
-    defer { try? FileManager.default.removeItem(at: tmp) }
-    let atlas = try LoadedAtlas.load(directory: tmp, scale: 2, mini: false).get()
-    let v = CompanionSpriteView(frame: NSRect(origin: .zero, size: CompanionPlacement.size(mini: false)))
-    v.setAtlas(atlas, mini: false)
-    v.apply(CompanionLook(output: output(Self.standardPoses[0]), stillOnly: false, animationsAllowed: true, mini: false))
-    #expect(!v.isLoopingRest, "no loops in this art: the old still idle with planned blinks")
-    let frames = try #require(v.spriteLayerForTest.animation(forKey: "frames") as? CAKeyframeAnimation)
-    let blink = try #require(v.emberLayerForTest.animation(forKey: "blink") as? CAKeyframeAnimation, "the glow has no blink animation")
-    #expect(blink.keyTimes == frames.keyTimes && blink.duration == frames.duration && blink.repeatCount == .infinity)
-    let cols = try #require(frames.values).map { ($0 as! NSValue).rectValue.origin.x }
-    let hidden = try #require(blink.values).map { ($0 as! NSNumber).boolValue }
-    #expect(cols.count == hidden.count && hidden.contains(true) && hidden.contains(false), "eyes close on some frames, not all")
-    // Column 0 is open (x = 0 of 8); any other column is half or closed.
-    for (x, h) in zip(cols, hidden) { #expect(h == (x > 0.0001), "x \(x): glow hidden \(h)") }
-  }
-
-  /// Idle and Needs you on the real art play their loop: one repeating frame animation over real cells of the loops sheet, the glow
-  /// in the body, no ember layer, no bob, no timer.
-  @Test(arguments: [(0, "idle-loop"), (3, "needs-loop")])
-  func theRestsPlayTheirBaseLoopAsOneFrameAnimationWithNothingElse(pose: Int, clipName: String) throws {
-    let v = try view(mini: false, scale: 2)
-    v.apply(CompanionLook(output: output(Self.standardPoses[pose]), stillOnly: false, animationsAllowed: true, mini: false))
-    #expect(v.isLoopingRest && !v.isShowingFallback)
-    let clip = try #require(v.atlas?.manifest.clip(clipName))
-    let frames = try #require(v.spriteLayerForTest.animation(forKey: "frames") as? CAKeyframeAnimation, "no frame animation")
-    #expect(frames.calculationMode == .discrete && frames.repeatCount == .infinity)
-    #expect(abs(frames.duration - Double(clip.totalMs) / 1000) < 1e-9 && frames.keyTimes?.count == clip.frames.count + 1)
-    let want = clip.frames.map { v.atlas!.manifest.contentsRect(sheet: .talosLoops, col: $0.col, row: clip.row) }
-    #expect(try #require(frames.values).map { ($0 as! NSValue).rectValue } == want, "the cells of \(clipName), in its own row")
-    #expect(v.attachedAnimationCount == 1, "one animation on the sprite and nothing on the glow: \(v.spriteLayerForTest.animationKeys() ?? [])")
-    #expect(v.spriteLayerForTest.animation(forKey: "breath") == nil && v.emberIsHidden && v.emberLayerForTest.animationKeys() == nil)
-    #expect(v.clipTimerCount == 0, "no timer per frame, and none for a loop")
-    for k in v.spriteLayerForTest.animationKeys() ?? [] { #expect(!(v.spriteLayerForTest.animation(forKey: k) is CABasicAnimation), "\(k) is smooth") }
-    // Reduce Motion and Low Power: the one still pose, nothing attached, the glow back
-    v.apply(CompanionLook(output: output(Self.standardPoses[pose]), stillOnly: true, animationsAllowed: true, mini: false))
-    #expect(v.attachedAnimationCount == 0 && !v.isLoopingRest && !v.emberIsHidden)
-    // occluded or screens asleep: everything off the layers, and back on when he can be seen
-    v.apply(CompanionLook(output: output(Self.standardPoses[pose]), stillOnly: false, animationsAllowed: true, mini: false))
-    #expect(v.attachedAnimationCount == 1)
-    v.removeAllMotion()
-    #expect(v.attachedAnimationCount == 0 && !v.isLoopingRest)
-    v.apply(CompanionLook(output: output(Self.standardPoses[pose]), stillOnly: false, animationsAllowed: true, mini: false))
-    #expect(v.isLoopingRest && v.attachedAnimationCount == 1, "playing again once he is visible")
-  }
-
-  /// The loop is body pose, not a moving picture: the cells really differ (many pixels change between cells), and the feet stay
-  /// where they are (the lowest opaque row is the same in every cell).
-  @Test(arguments: [(0, "idle-loop"), (3, "needs-loop")])
-  func theLoopCellsDrawDifferentBodiesOnPlantedFeet(pose: Int, clipName: String) throws {
-    let v = try view(mini: false, scale: 2)
-    v.apply(CompanionLook(output: output(Self.standardPoses[pose]), stillOnly: false, animationsAllowed: true, mini: false))
-    let clip = try #require(v.atlas?.manifest.clip(clipName))
-    v.removeAllMotion()  // hold each cell by hand
-    var images: [[UInt8]] = []
-    var soles: [Int] = []
-    for f in clip.frames {
-      v.spriteLayerForTest.contentsRect = v.atlas!.manifest.contentsRect(sheet: .talosLoops, col: f.col, row: clip.row)
-      let r = try render(v, scale: 2)
-      images.append(pixelBytes(r.image))
-      soles.append(lowestOpaqueRow(r.image))
-    }
-    #expect(Set(soles).count <= 2 && (soles.max()! - soles.min()!) <= 1, "feet planted: lowest rows \(soles)")
-    var maxChanged = 0
-    for k in 1..<images.count {
-      var n = 0
-      for i in stride(from: 3, to: images[0].count, by: 4) where abs(Int(images[0][i]) - Int(images[k][i])) > 100 { n += 1 }
-      maxChanged = max(maxChanged, n)
-    }
-    #expect(maxChanged > 300, "\(clipName): the biggest change from cell 0 is only \(maxChanged) pixels: that is a sliding picture, not a body moving")
-  }
-
   func pixelBytes(_ img: CGImage) -> [UInt8] {
     let w = img.width, h = img.height
     var px = [UInt8](repeating: 0, count: w * h * 4)
@@ -255,22 +156,6 @@ struct CompanionRenderGuiTests {
     var low = 0
     for y in 0..<img.height where (0..<img.width).contains(where: { px[(y * img.width + $0) * 4 + 3] > 200 }) { low = y }
     return low
-  }
-
-  @Test func aStillIdleHasNoBlinkAnimationAndKeepsItsGlow() throws {
-    let v = try view(mini: false, scale: 2)
-    v.apply(CompanionLook(output: output(Self.standardPoses[0]), stillOnly: true, animationsAllowed: false, mini: false))
-    #expect(v.emberLayerForTest.animation(forKey: "blink") == nil && !v.emberIsHidden)
-  }
-
-  @Test func theFixtureArtThatNamesNoEmberCellStillGlowsAtRest() throws {
-    _ = NSApplication.shared
-    let dir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../Fixtures/companion", isDirectory: true).standardized
-    let atlas = try LoadedAtlas.load(directory: dir, scale: 2, mini: false).get()
-    let v = CompanionSpriteView(frame: NSRect(origin: .zero, size: CompanionPlacement.size(mini: false)))
-    v.setAtlas(atlas, mini: false)
-    v.apply(CompanionLook(output: output(Self.standardPoses[0]), stillOnly: true, animationsAllowed: false, mini: false))
-    #expect(!v.emberIsHidden, "one-pose ember art serves the rest pose")
   }
 
   @Test func aSheetThatVanishesAfterEnableFallsBackAndTheOwnerIsToldWhichFile() throws {

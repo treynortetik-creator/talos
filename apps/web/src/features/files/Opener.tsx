@@ -38,7 +38,7 @@ export function Opener({
         {children}
       </button>
     )
-  if (st === 'gone' || st === 'failed')
+  if (st === 'gone' || st === 'failed' || st === 'full')
     return (
       <button type="button" className={className} onClick={() => void o.getBack(f)}>
         {children}

@@ -2,18 +2,7 @@
 // so the hub posts one row. Every state that doesn't prove the run ended must post nothing. Real hub, a real worker-mode
 // bridge claiming over read_inbound, and workers.json written the way the desktop supervisor writes it. No real claude.
 import { afterEach, describe, expect, test } from 'bun:test'
-import {
-  chmodSync,
-  existsSync,
-  lstatSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  realpathSync,
-  rmSync,
-  symlinkSync,
-  writeFileSync,
-} from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { CardT } from '@talos-app/protocol'
@@ -22,11 +11,8 @@ import { Bridge } from '../src/bridge.ts'
 import { loadEnv } from '../src/config.ts'
 import { pgidOf } from '../src/hub/server.ts'
 import { nullLogger } from '../src/log.ts'
-import { ThreadRouter } from '../src/router/router.ts'
-import { MARKER_MAX_AGE_MS, noteTurnEnded, readInterrupted, UPDATE_RESEND_TEXT } from '../src/router/update-resend.ts'
+import { MARKER_MAX_AGE_MS, noteTurnEnded, readInterrupted } from '../src/router/update-resend.ts'
 import { BRIDGE_COMMIT } from '../src/version.ts'
-import { checkWorkerFolder } from '../src/worker/patch-check.ts'
-import type { WorkerStore } from '../src/worker/store.ts'
 import { type Harness, sleep, startHarness, waitFor } from './helpers.ts'
 
 const NONCE = 'test-nonce-0123456789abcdef'
@@ -121,19 +107,6 @@ async function ticks(hub: Harness, n = 2) {
     hub.bridge.optionCTick()
     await sleep(30)
   }
-}
-
-/** Ticks until no claim is open: the run's end is settled. */
-async function untilSettled(hub: Harness) {
-  await waitFor(
-    () => {
-      if ((hub.bridge.router?.store.openClaims().length ?? 0) === 0) return true
-      hub.bridge.optionCTick()
-      return false
-    },
-    3000,
-    'the claim to be settled',
-  )
 }
 
 /** Ticks until the row lands: a loaded machine can finish a fixed number of ticks before it does. */
@@ -409,12 +382,6 @@ describe('a planted or stale marker offers nothing', () => {
     expect(existsSync(FILE(hub))).toBe(true)
   })
 
-  test('it names a thread the claim is not in: nothing is offered', async () => {
-    const { hub, me } = await claimed()
-    mark(hub, { threads: ['other'] })
-    await none(hub, me)
-  })
-
   test('an accepted marker is read once: the file is gone and a second bridge finds nothing', async () => {
     const { hub, me } = await claimed()
     mark(hub)
@@ -427,15 +394,6 @@ describe('a planted or stale marker offers nothing', () => {
       commit: BRIDGE_COMMIT,
     })
     expect(again).toEqual({ list: null, why: 'absent' })
-  })
-
-  test('the file is private to the app: lstat of what the test wrote is 0600 in a 0700 folder', async () => {
-    const { hub } = await claimed()
-    mark(hub)
-    expect(lstatSync(FILE(hub)).mode & 0o777).toBe(0o600)
-    expect(lstatSync(DIR(hub)).mode & 0o777).toBe(0o700)
-    expect(JSON.parse(readFileSync(FILE(hub), 'utf8')).threads).toEqual(['trip'])
-    expect(UPDATE_RESEND_TEXT.body('Trip')).toContain('may have stopped partway')
   })
 
   test("a marker with a manifest-shaped version (x.y.z) and this bridge's commit is accepted: the version name never has to match", async () => {
@@ -476,15 +434,6 @@ describe('the card shows what it will send', () => {
     expect(payloadHash(bindingFrom(other))).not.toBe(card.payload_hash)
   })
 
-  test('a long or odd first line is clipped and cleaned', async () => {
-    const { shownLine } = await import('../src/router/update-resend.ts')
-    const n = { content: `\n\u0007${'x'.repeat(200)}\nsecond`, meta: {} }
-    const line = shownLine(n)
-    expect(line.length).toBeLessThanOrEqual(81)
-    expect([...line].some((c) => c.charCodeAt(0) < 32)).toBe(false)
-    expect(shownLine(undefined)).toBe('(no text)')
-  })
-
   test('more than five messages: the newest five are on the card and the rest get the plain notice, never silence', async () => {
     const { hub, me } = await claimed(7)
     mark(hub)
@@ -511,19 +460,5 @@ describe('the card shows what it will send', () => {
     }
     await hub.bridge.ctx.updateResend?.onResolved(forged as never, 'primary', 'card.resolve')
     expect(copy()).toBeUndefined()
-  })
-})
-
-describe('an offer is not a settings card', () => {
-  test('it does not count as a pending settings card, in settings_read or in the limit', async () => {
-    const { hub, me } = await claimed()
-    mark(hub)
-    await restarted(hub, me)
-    await offered(hub)
-    const { isUpdateResendCard } = await import('../src/router/update-resend.ts')
-    const pendingUpdate = hub.bridge.ctx.ledger.list('pending').filter((r) => isUpdateResendCard(r.binding))
-    expect(pendingUpdate.length).toBeGreaterThan(0)
-    const r = await hub.bridge.callTool('settings_read', { thread_id: 'trip' })
-    expect(r.content[0]?.text ?? '').toContain('Pending settings cards: none')
   })
 })

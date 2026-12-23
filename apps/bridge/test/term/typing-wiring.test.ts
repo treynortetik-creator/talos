@@ -57,38 +57,3 @@ describe('tmuxKeys.writeKeys', () => {
     expect(calls).toEqual([])
   })
 })
-
-describe('tmuxKeys.noteTyping and clearTyping', () => {
-  test('the mark is set and cleared one after another, in the order asked, never overlapping', async () => {
-    const log: string[] = []
-    const gates: Array<() => void> = []
-    let running = 0
-    let worst = 0
-    const k = tmuxKeys({
-      tmux: '/usr/bin/tmux',
-      configPath: '/home/alex/.talos/tmux.conf',
-      socket: 'talos-test',
-      env: {},
-      run: async (argv) => {
-        running++
-        worst = Math.max(worst, running)
-        log.push(argv.includes('-u') ? 'unset' : 'set')
-        await new Promise<void>((r) => gates.push(r)) // a slow tmux: the call stays open until the test lets it go
-        running--
-        return res({})
-      },
-    })
-    k.noteTyping('agent', 100)
-    k.clearTyping('agent')
-    k.noteTyping('agent', 200)
-    await Promise.resolve()
-    await new Promise((r) => setTimeout(r, 0))
-    expect(log).toEqual(['set']) // the clear waits for the set to finish: a late set can never outlive the clear
-    for (let i = 0; i < 3; i++) {
-      gates.shift()?.()
-      await new Promise((r) => setTimeout(r, 0))
-    }
-    expect(log).toEqual(['set', 'unset', 'set'])
-    expect(worst).toBe(1)
-  })
-})

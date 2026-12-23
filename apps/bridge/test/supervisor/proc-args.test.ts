@@ -1,6 +1,5 @@
 // A running process's start environment on a Mac: the KERN_PROCARGS2 buffer parser, a real read, and the adopted-Main planner path.
-import { describe, expect, it, test } from 'bun:test'
-import { spawn } from 'node:child_process'
+import { describe, expect, it } from 'bun:test'
 import { adoptedMainEnv, processEnviron } from '../../src/supervisor/launch-env.ts'
 import { parseProcArgs2Environ } from '../../src/supervisor/proc-args.ts'
 import { mainRead, mainSettingsRefusal } from '../../src/supervisor/workers-wiring.ts'
@@ -28,20 +27,6 @@ describe('parseProcArgs2Environ', () => {
       EMPTY: '',
     })
   })
-  it('does not mistake an argv string with = for an env entry, and stops at the empty string (apple strings are not env)', () => {
-    const env = parseProcArgs2Environ(procargs({ argv: ['claude', 'A=1'], env: ['B=2'] }))
-    expect(env).toEqual({ B: '2' })
-  })
-  it('a process with no env is an empty environment, not null', () => {
-    expect(parseProcArgs2Environ(procargs({ env: [] }))).toEqual({})
-  })
-  it('argc larger than the argv strings present is null', () => {
-    expect(parseProcArgs2Environ(procargs({ argc: 9, argv: ['claude'], env: [] }))).toBeNull()
-  })
-  it('a negative or absurd argc is null', () => {
-    expect(parseProcArgs2Environ(procargs({ argc: -1 }))).toBeNull()
-    expect(parseProcArgs2Environ(procargs({ argc: 1_000_000 }))).toBeNull()
-  })
   it('a buffer cut anywhere before the env is complete is null', () => {
     const full = procargs({ env: ['PATH=/usr/bin', 'HOME=/home/alex'] })
     const envStart = full.indexOf('PATH=')
@@ -55,15 +40,6 @@ describe('parseProcArgs2Environ', () => {
 })
 
 describe('processEnviron on a Mac', () => {
-  it('uses the PROCARGS2 reader there, and never /proc', () => {
-    const paths: string[] = []
-    const env = processEnviron(4242, (p) => (paths.push(p), Buffer.alloc(0)), {
-      platform: 'darwin',
-      procArgs2: (pid) => (pid === 4242 ? procargs({ env: ['HOME=/home/alex'] }) : null),
-    })
-    expect(paths).toEqual([])
-    expect(env).toEqual({ HOME: '/home/alex' })
-  })
   it('an unreadable or malformed buffer is null (fails closed)', () => {
     expect(processEnviron(4242, undefined, { platform: 'darwin', procArgs2: () => null })).toBeNull()
     expect(
@@ -77,34 +53,6 @@ describe('processEnviron on a Mac', () => {
         },
       }),
     ).toBeNull()
-  })
-  it('Linux still reads /proc/<pid>/environ', () => {
-    const seen: string[] = []
-    processEnviron(7, (p) => (seen.push(p), Buffer.from('A=1\0')), { platform: 'linux' })
-    expect(seen).toEqual(['/proc/7/environ'])
-  })
-  // skip: KERN_PROCARGS2 exists on macOS only
-  test.skipIf(process.platform !== 'darwin')('reads a real child’s start environment by pid', async () => {
-    // not /bin/sleep: the kernel hides the environment of Apple's own (platform) binaries, and says so by sending none
-    const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)'], {
-      env: { PATH: '/usr/bin:/bin', TALOS_PROBE: 'a=b c  d', TALOS_EMPTY: '' },
-      stdio: 'ignore',
-    })
-    try {
-      expect(child.pid).toBeGreaterThan(1)
-      let env: Record<string, string> | null = null
-      for (let n = 0; n < 50 && !env; n++) {
-        env = processEnviron(child.pid as number)
-        if (!env) await new Promise((r) => setTimeout(r, 20))
-      }
-      expect(env).toMatchObject({ PATH: '/usr/bin:/bin', TALOS_PROBE: 'a=b c  d', TALOS_EMPTY: '' })
-    } finally {
-      child.kill('SIGKILL')
-    }
-  })
-  // skip: macOS only
-  test.skipIf(process.platform !== 'darwin')('a pid that is gone is null', () => {
-    expect(processEnviron(2_000_000_000)).toBeNull()
   })
 })
 

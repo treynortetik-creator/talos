@@ -1,6 +1,6 @@
 // Which cards this device still needs. Both places that drop cards ask here: a `catchup.reset` (socket-frames-catchup.ts)
 // and the saved render cache (socket-state.ts).
-import type { CardT, MessageT } from '@talos-app/protocol'
+import { type CardT, cardExpiryMs, type MessageT } from '@talos-app/protocol'
 
 /** Facts this device notes on a card. They never come from the relay (a parsed card has no such keys) and are not signed. */
 type NotedCard = CardT & {
@@ -17,6 +17,9 @@ export const withCardSeq = (c: CardT, seq: number | undefined): CardT =>
 
 /** A card past its time that no frame has closed yet. The next `card.update` that sets its state clears the note. */
 export const guessExpired = (c: CardT): CardT => ({ ...c, state: 'expired', expiry_guessed: true }) as NotedCard
+
+/** Whether how this card ended is only this device's guess: the frame that says it may still come. */
+export const expiryGuessed = (c: CardT): boolean => (c as NotedCard).expiry_guessed === true
 
 export const withoutGuess = (c: CardT): CardT => {
   const { expiry_guessed: _gone, ...rest } = c as NotedCard
@@ -38,11 +41,21 @@ export function mayStillChange(c: CardT): boolean {
 }
 
 /** Two days covers "today" in any time zone. */
-const RECENT_MS = 48 * 60 * 60 * 1000
+export const RECENT_MS = 48 * 60 * 60 * 1000
 
 const finishedMs = (c: CardT): number => {
   const t = Date.parse(finishedAt(c))
   return Number.isFinite(t) ? t : 0
+}
+
+/**
+ * When a screen stops reading the card. A tap that came too late leaves no time on the card. It closed at the latest at its
+ * expiry, so that counts (up to a week longer than needed); counted from its creation, an older card would be gone before the bell could say that nothing was done.
+ */
+const endedMs = (c: CardT): number => {
+  if (c.reason !== 'mac_offline_too_long' || c.result || c.resolution) return finishedMs(c)
+  const expiry = cardExpiryMs(c)
+  return Number.isFinite(expiry) ? Math.max(expiry, finishedMs(c)) : finishedMs(c)
 }
 
 type Shown = {
@@ -55,7 +68,7 @@ function stillShown({ messages, inbox }: Shown, nowMs: number): (c: CardT) => bo
   const linked = new Set<string>()
   for (const i of inbox) if (i.card_id) linked.add(i.card_id)
   for (const rows of Object.values(messages)) for (const m of rows) if (m.card_id) linked.add(m.card_id)
-  return (c) => linked.has(c.id) || nowMs - finishedMs(c) < RECENT_MS
+  return (c) => linked.has(c.id) || nowMs - endedMs(c) < RECENT_MS
 }
 
 /**

@@ -27,6 +27,8 @@ PREVIEW_CHARS = 400
 DETAIL_PROMPT_MAX = 64 * 1024
 DETAIL_GUARD_MAX = 16 * 1024
 EDIT_PROMPT_MAX = W.MAX_API_PROMPT
+TRIGGERS_MAX = 100              # most triggers `detail` lists; `triggers_count` still says how many there are
+TRIGGER_TEXT_MAX = 4096        # a longer path or search is sent as unreadable, never cut
 SYNC_FOLDERS = ("Library/Mobile Documents", "Library/CloudStorage", "Dropbox")
 
 
@@ -35,12 +37,14 @@ def _strip_controls(s):
 
 
 def _trim_bytes(b, limit):
-    if len(b) <= limit:
-        return b.decode("utf-8", "replace"), False
+    """(text of at most `limit` bytes, whether anything was left out)."""
+    cut = len(b) > limit
     # decode with "replace" first: "ignore" would drop invalid bytes and leave the text far under the limit, so a reader who
-    # tells a cut from a whole text by its length (the schedule card does, for a guard) would be told it is whole
-    text = b[:limit].decode("utf-8", "replace").encode("utf-8")
-    return text[:limit].decode("utf-8", "ignore"), True
+    # tells a cut from a whole text by its length (the schedule card does, for an older Chronos's guard) would be told it is whole.
+    # A character the cut splits is held back (final=False), not turned into a U+FFFD that is not in the file.
+    text = codecs.getincrementaldecoder("utf-8")("replace").decode(b[:limit], not cut).encode("utf-8")
+    # an invalid byte becomes three, so a file under the limit can still be over it as text
+    return text[:limit].decode("utf-8", "ignore"), cut or len(text) > limit
 
 
 def _last_run(cfg, jid, rows=None):
@@ -188,11 +192,14 @@ def snapshot(cfg):
         raise W.WriteError("registry_unreadable", "jobs file unreadable (%s): %s" % (cfg["jobs_file"], e))
     beat = C.session_beat_age_s(cfg, at)
     rows = RL.run_rows(cfg)
-    out = []
+    out, misses = [], []
     for j in jobs:
         if isinstance(j, dict) and C.ID_RE.match(str(j.get("id", ""))):
             try:
-                out.append(describe(cfg, j, at, beat, rows))
+                row, miss = describe(cfg, j, at, beat, rows), C.last_miss(cfg, j, at)
+                out.append(row)
+                if miss is not None:
+                    misses.append({"id": j["id"], "ds": miss["ds"], "quiet": miss["quiet"]})
             except Exception as e:  # one broken record must not hide the others
                 out.append({"id": j["id"], "error": str(e)})
     return {
@@ -202,8 +209,27 @@ def snapshot(cfg):
         "session_beat_age_s": beat, "tick_age_s": _beat_age(cfg["beat_file"], at),
         "jobs_file": cfg["jobs_file"], "state_dir": cfg["state_dir"],
         "registry_synced_folder": _under(cfg["jobs_file"], SYNC_FOLDERS) or _under(cfg["state_dir"], SYNC_FOLDERS),
+        # beside the rows, not in them: a reader from before this key ignores it here and would refuse the row
+        "misses": misses,
         "schedules": out,
     }
+
+
+def _triggers(job):
+    """The job's event triggers as the trigger pass will use them (`~` and `..` resolved, defaults filled in), for the card that approves
+    them. One the pass would refuse, or one too long to send whole, is {"type": "unreadable"}: counted, never left out."""
+    import chronos_triggers as TR
+    raw = job.get("triggers")
+    out = []
+    for t in (raw if isinstance(raw, list) else [])[:TRIGGERS_MAX]:
+        try:
+            clean = TR.validate_trigger(t)
+            if any(isinstance(v, str) and len(v) > TRIGGER_TEXT_MAX for v in clean.values()):
+                raise ValueError("too long")
+        except Exception:
+            clean = {"type": "unreadable"}
+        out.append(clean)
+    return out
 
 
 def detail(cfg, jid):
@@ -214,9 +240,16 @@ def detail(cfg, jid):
     s = describe(cfg, job, at, C.session_beat_age_s(cfg, at))
     pb, gb = C._read_bytes(C.prompt_file(cfg, jid)), C._read_bytes(C.guard_file(cfg, jid))
     prompt, truncated = _trim_bytes(pb, DETAIL_PROMPT_MAX)
-    guard = _trim_bytes(gb, DETAIL_GUARD_MAX)[0] if os.path.isfile(C.guard_file(cfg, jid)) else None
+    guard, guard_cut = _trim_bytes(gb, DETAIL_GUARD_MAX) if os.path.isfile(C.guard_file(cfg, jid)) else (None, False)
     nf = [C.aware_iso(x) for x in C.next_fires(job, at, 3, cfg=cfg)] if job.get("enabled") is True else []
-    return {"schedule": s, "prompt": prompt, "prompt_truncated": truncated, "guard": guard, "next_runs": nf, "runs": _recent_runs(cfg, jid)}
+    out = {"schedule": s, "prompt": prompt, "prompt_truncated": truncated, "guard": guard, "next_runs": nf, "runs": _recent_runs(cfg, jid)}
+    # Sent only when the guard was cut, or is as long as a cut one (a cut inside a character drops up to 3 bytes): a Talos bridge from
+    # before this key refuses the whole answer when it sees it, so a job with an ordinary guard must not carry it.
+    if guard is not None and (guard_cut or len(guard.encode("utf-8")) >= DETAIL_GUARD_MAX - 3):
+        out["guard_truncated"] = guard_cut
+    if job.get("triggers"):
+        out["triggers"] = _triggers(job)       # the same record the content_hash above was made from
+    return out
 
 
 REPORT_MAX = 256 * 1024
@@ -378,29 +411,14 @@ def _pause(cfg, req):
     if not isinstance(paused, bool):
         raise W.WriteError("bad_request", "paused must be true or false")
     if scope == "all":
-        os.makedirs(cfg["home_dir"], exist_ok=True)
-        if paused:
-            C.pause_all_by_owner(cfg)
-        else:
-            try:
-                os.remove(cfg["pause_all"])
-            except FileNotFoundError:
-                pass
+        C.pause_all_by_owner(cfg) if paused else C.resume_all_by_owner(cfg)
         return {"ok": True, "scope": "all", "paused": os.path.exists(cfg["pause_all"]), "paused_all": os.path.exists(cfg["pause_all"])}
     jid = scope.get("id") if isinstance(scope, dict) else None
     if not isinstance(jid, str) or not C.ID_RE.match(jid):
         raise W.WriteError("bad_request", 'scope must be "all" or {"id": "<job id>"}')
     if not any(isinstance(j, dict) and j.get("id") == jid for j in W.read_jobs(cfg)):
         raise W.WriteError("not_found", "no such job")
-    os.makedirs(cfg["paused_dir"], exist_ok=True)
-    p = os.path.join(cfg["paused_dir"], jid)
-    if paused:
-        open(p, "a").close()
-    else:
-        try:
-            os.remove(p)
-        except FileNotFoundError:
-            pass
+    C.set_job_paused(cfg, jid, paused)
     return {"ok": True, "scope": jid, "paused": C.is_paused(cfg, jid), "paused_all": os.path.exists(cfg["pause_all"])}
 
 

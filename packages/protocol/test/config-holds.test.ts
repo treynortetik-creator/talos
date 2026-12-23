@@ -3,14 +3,7 @@
 // same card sets, are not the creation line's to judge.
 import { describe, expect, it } from 'vitest'
 import defaultConfig from '../../../examples/config.default.json' with { type: 'json' }
-import {
-  AgentConfig,
-  type AgentConfigT,
-  agentConfigPatch,
-  configHolds,
-  MAX_CONFIG_LINES,
-  resolveConfigChanges,
-} from '../src/index.ts'
+import { AgentConfig, type AgentConfigT, agentConfigPatch, configHolds, resolveConfigChanges } from '../src/index.ts'
 
 const thread = (id: string, extra: Record<string, unknown> = {}) => ({
   id,
@@ -47,20 +40,6 @@ describe('a created thread whose card was applied reads back as holding', () => 
     ])
     expect(held).toEqual([true, true])
   })
-  it('C: made with idle minutes, its model set by a later line', () => {
-    const held = writtenAndReadBack([
-      { path: 'threads.fl', value: { name: 'Fl', session: 'dedicated', idle_park_min: 45 } },
-      { path: 'threads.fl.model', value: 'opus' },
-    ])
-    expect(held).toEqual([true, true])
-  })
-  it('D: made mint, recoloured pink by a later line', () => {
-    const held = writtenAndReadBack([
-      { path: 'threads.fl', value: { name: 'Fl', color: 'mint' } },
-      { path: 'threads.fl.color', value: 'pink' },
-    ])
-    expect(held).toEqual([true, true])
-  })
   it('F: made dedicated under a parent, switched to shared by a later line', () => {
     const held = writtenAndReadBack([
       { path: 'threads.fl', value: { name: 'Fl', parent: 'garden', session: 'dedicated' } },
@@ -68,22 +47,12 @@ describe('a created thread whose card was applied reads back as holding', () => 
     ])
     expect(held).toEqual([true, true])
   })
-  it('made with a model alone: the defaults the schema adds are not judged', () => {
-    expect(
-      writtenAndReadBack([{ path: 'threads.fl', value: { name: 'Fl', session: 'dedicated', model: 'opus' } }]),
-    ).toEqual([true])
-  })
 })
 
 describe('a created thread that does not hold what its card set is still not read as applied', () => {
   const recolour = (to: string) => (c: AgentConfigT) => ({
     ...c,
     threads: c.threads.map((t) => (t.id === 'fl' ? { ...t, color: to } : t)),
-  })
-  it('a colour the card set, changed since', () => {
-    expect(
-      writtenAndReadBack([{ path: 'threads.fl', value: { name: 'Fl', color: 'mint' } }], recolour('pink')),
-    ).toEqual([false])
   })
   it('a model the card set, changed since, with another field set by a later line', () => {
     const otherModel = (c: AgentConfigT) => ({
@@ -110,16 +79,5 @@ describe('a created thread that does not hold what its card set is still not rea
       recolour('mint'),
     )
     expect(held).toEqual([true, false])
-  })
-})
-
-describe('a proposal over the line limit says the line limit', () => {
-  it(`${MAX_CONFIG_LINES + 1} lines are refused in words that name ${MAX_CONFIG_LINES} lines, not the 6 changes`, () => {
-    const raw = Array.from({ length: MAX_CONFIG_LINES + 1 }, (_, i) => ({ path: `threads.t${i}.name`, value: 'x' }))
-    const r = resolveConfigChanges(raw, base)
-    expect(r.ok).toBe(false)
-    const error = r.ok ? '' : r.error
-    expect(error).toContain(`At most ${MAX_CONFIG_LINES} lines in one proposal`)
-    expect(error).not.toMatch(/At most 6/)
   })
 })

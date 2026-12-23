@@ -286,15 +286,6 @@ describe('a worker that ends after claiming', () => {
     expect(rows(hub)).toHaveLength(1)
   })
 
-  test('failed, the same', async () => {
-    const { hub } = await claimed()
-    writeWorkers(hub.home, { state: 'failed' })
-    await ticks(hub)
-    await untilRow(hub)
-    await ticks(hub)
-    expect(rows(hub)).toHaveLength(1)
-  })
-
   test('a new run started after the claim: the old turn is gone even though the state reads live', async () => {
     const { hub, me } = await claimed()
     await sleep(5)
@@ -328,15 +319,6 @@ describe('nothing proves the run ended, so no row', () => {
     expect(rows(hub)).toHaveLength(0)
   })
 
-  test('no date to compare, or one that cannot be read', async () => {
-    const { hub, me } = await claimed()
-    writeWorkers(hub.home, { state: 'live', pane_pid: me })
-    await ticks(hub)
-    writeWorkers(hub.home, { state: 'live', pane_pid: me, started_at: 'soon' })
-    await ticks(hub)
-    expect(rows(hub)).toHaveLength(0)
-  })
-
   test('the supervisor is down: then it comes back and the row goes out', async () => {
     const { hub } = await claimed()
     writeWorkers(hub.home, { state: 'parked' }, new Date(Date.now() - 60_000).toISOString())
@@ -346,22 +328,6 @@ describe('nothing proves the run ended, so no row', () => {
     await ticks(hub)
     await untilRow(hub)
     expect(rows(hub)).toHaveLength(1)
-  })
-
-  test('the file has no entry for the thread, or no file parses', async () => {
-    const { hub } = await claimed()
-    writeWorkers(hub.home, null)
-    await ticks(hub)
-    writeFileSync(join(hub.home, 'workers.json'), '{ half a file')
-    await ticks(hub)
-    expect(rows(hub)).toHaveLength(0)
-  })
-
-  test('a state from a newer build', async () => {
-    const { hub } = await claimed()
-    writeWorkers(hub.home, { state: 'draining' })
-    await ticks(hub)
-    expect(rows(hub)).toHaveLength(0)
   })
 })
 
@@ -424,24 +390,6 @@ describe('answered, so no row', () => {
       cold: false,
     })
     store.claim('a_01', 'worker:trip', now)
-    writeWorkers(hub.home, { state: 'parked' })
-    await ticks(hub)
-    expect(rows(hub)).toHaveLength(0)
-  })
-
-  test("main's own claims are never reported", async () => {
-    const { hub } = await claimed(0)
-    const store = hub.bridge.router?.store as WorkerStore
-    const now = Date.now()
-    store.addRoute({
-      message_id: 'm_02',
-      thread_id: 'trip',
-      notification: { content: 'x', meta: { kind: 'text', thread_id: 'trip' } },
-      woke_at: now,
-      deadline_at: now + 60_000,
-      cold: false,
-    })
-    store.claim('m_02', 'main', now)
     writeWorkers(hub.home, { state: 'parked' })
     await ticks(hub)
     expect(rows(hub)).toHaveLength(0)

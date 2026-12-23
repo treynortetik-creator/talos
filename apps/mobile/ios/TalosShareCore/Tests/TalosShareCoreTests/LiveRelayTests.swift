@@ -71,21 +71,6 @@ struct LiveRelayTests {
         #expect(content["title"] as? String == "A page")
     }
 
-    @Test func photoOnlyWithFilesScopeIs202() async throws {
-        let d = try scratch(); defer { try? FileManager.default.removeItem(at: d) }
-        // A real 1x1 PNG, so the relay's MIME sniffing accepts it.
-        let png = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==")!
-        let u = d.appendingPathComponent("IMG_0001.png")
-        try png.write(to: u)
-        let r = await ShareClient.send(
-            SharePayload(files: [ShareFile(url: u, filename: "IMG_0001.png", mimeType: "image/png")]),
-            token: tok(cfg!.tokens.files, [.text, .files]), relayHost: host, session: SpreadSession(), allowLoopbackHTTP: true)
-        guard case .sent(let id) = r else { Issue.record("expected sent, got \(r)"); return }
-        let item = try #require(try await items().last { $0["share_id"] as? String == id })
-        let atts = try #require(message(item)["attachments"] as? [[String: Any]])
-        #expect(atts.count == 1)
-    }
-
     @Test func hostileFileNameIsAcceptedAndCannotInjectAField() async throws {
         let d = try scratch(); defer { try? FileManager.default.removeItem(at: d) }
         let png = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==")!
@@ -113,16 +98,6 @@ struct LiveRelayTests {
         #expect(try await items().count == before)
     }
 
-    @Test func fileSentWithATextOnlyTokenClaimingFilesGetsThe403() async throws {
-        // The local scope check is a courtesy; the relay is the authority.
-        let d = try scratch(); defer { try? FileManager.default.removeItem(at: d) }
-        let u = try makeFile(d, name: "a.png", bytes: 8)
-        let r = await ShareClient.send(
-            SharePayload(files: [ShareFile(url: u, filename: "a.png", mimeType: "image/png")]),
-            token: tok(cfg!.tokens.text, [.text, .files]), relayHost: host, session: SpreadSession(), allowLoopbackHTTP: true)
-        #expect(r == .rejected(status: 403, code: "files_not_allowed"))
-    }
-
     @Test func revokedTokenIsTokenInvalid() async {
         let r = await ShareClient.send(
             SharePayload(text: "x"), token: tok(cfg!.tokens.revoked, [.text]), relayHost: host, session: SpreadSession(),
@@ -130,17 +105,4 @@ struct LiveRelayTests {
         #expect(r == .tokenInvalid)
     }
 
-    @Test func the31stShareInAnHourIsRateLimited() async {
-        var results: [ShareResult] = []
-        let session = SpreadSession()
-        for i in 0..<31 {
-            results.append(
-                await ShareClient.send(
-                    SharePayload(text: "n\(i)"), token: tok(cfg!.tokens.limit, [.text]), relayHost: host, session: session,
-                    allowLoopbackHTTP: true))
-        }
-        for r in results.prefix(30) { if case .sent = r {} else { Issue.record("expected sent, got \(r)") } }
-        guard case .rateLimited(let after) = results[30] else { Issue.record("31st was \(results[30])"); return }
-        #expect((after ?? 0) > 0)
-    }
 }

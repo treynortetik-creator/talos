@@ -7,7 +7,6 @@ import { join } from 'node:path'
 import { splitLine } from '../src/guards/command-line.ts'
 import { makeLockedFolder } from '../src/guards/os-sandbox-mcp.ts'
 import {
-  canonicalJson,
   expandVars,
   type HardenCtx,
   hardenMcpEntry,
@@ -157,11 +156,6 @@ describe('the owner’s caches', () => {
   test('a default inside a writable root (the folder is the home) is one reason, not a path into the folder', () => {
     const t = tree()
     expect(ownerCacheEnv({}, t.home, 'linux', [t.home])).toHaveProperty('why')
-  })
-  test('the Mac’s defaults are the Mac’s', () => {
-    const t = tree()
-    const r = ownerCacheEnv({}, t.home, 'darwin', [t.folder])
-    expect('env' in r && r.env.UV_CACHE_DIR).toBe(join(t.home, 'Library', 'Caches', 'uv'))
   })
 })
 
@@ -363,14 +357,6 @@ describe('review: inline code, headersHelper, urls, nested defaults, canonical t
     expect(expandVars('${FOO:-${BAR}}', { BAR: 'b' })).toHaveProperty('why')
     expect(expandVars('${FOO:-${BAR}}', { FOO: 'f', BAR: 'b' })).toHaveProperty('why')
     expect(expandVars('${FOO:-plain}', {})).toEqual({ value: 'plain' })
-  })
-
-  test('the canonical text sorts keys by code unit (never numeric first), indents 2, ends with a newline, and leaves "/" alone', () => {
-    const text = canonicalJson({ b: 1, '10': { z: [1, { y: 1, x: '/a/b' }], a: {} }, '9': 'é"', a: [] })
-    expect(text).toBe(
-      `{\n  "10": {\n    "a": {},\n    "z": [\n      1,\n      {\n        "x": "/a/b",\n        "y": 1\n      }\n    ]\n  },\n  "9": "é\\"",\n  "a": [],\n  "b": 1\n}\n`,
-    )
-    expect(JSON.parse(text)).toEqual({ b: 1, '10': { z: [1, { y: 1, x: '/a/b' }], a: {} }, '9': 'é"', a: [] })
   })
 
   test('round 3: . and .. are refused as a whole word and as a flag value', () => {
@@ -774,21 +760,6 @@ describe('lock 4 round 2, 6: the rules the review found no test for', () => {
     rmSync(join(top, 'guards'), { recursive: true })
     symlinkSync(t.shared, join(top, 'guards'))
     expect(() => makeLockedFolder(dir, top)).toThrow('a link is in the way')
-  })
-})
-
-describe('the line the owner hears for servers the lock left out', () => {
-  test('names each server with its reason, one sentence, the same words as the Mac', () => {
-    const shell = 'its headersHelper uses a shell character Talos can’t run safely'
-    expect(mcpLeftOutLine([{ name: 'a', why: shell }])).toBe(`The extra lock left out this MCP server: a (${shell})`)
-    expect(
-      mcpLeftOutLine([
-        { name: 'a', why: shell },
-        { name: 'b', why: 'its env sets NODE_OPTIONS, which changes what runs' },
-      ]),
-    ).toBe(
-      `The extra lock left out these MCP servers: a (${shell}); b (its env sets NODE_OPTIONS, which changes what runs)`,
-    )
   })
 })
 

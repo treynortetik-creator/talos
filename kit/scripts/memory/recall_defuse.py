@@ -29,8 +29,10 @@ _AUTOLINK = re.compile(r"(?:https?|ftps?|sftp|ssh|git|mailto|tel|sms|irc|news|ur
 # an entity: numeric (decimal or hex), or a name that is looked up in the HTML5 table (see _entity_at)
 _ENT_NUM = re.compile(r"&(?:amp;)*#(?:x([0-9a-f]+)|([0-9]+));?", re.I)
 _ENT_NAME = re.compile(r"&(?:amp;)*([A-Za-z0-9]{1,32});?")
-# blank characters that Unicode does not class as space, format or mark
-_BLANKS = frozenset("\u2800\u3164\u115f\u1160\uffa0")
+# blank characters that Unicode does not class as space, format or mark, and the 66 noncharacters (U+FDD0 to U+FDEF and the last two of
+# each plane), which no Unicode will ever assign
+_BLANKS = frozenset("\u2800\u3164\u115f\u1160\uffa0" + "".join(map(chr, range(0xfdd0, 0xfdf0)))
+                    + "".join(chr(p + 0xfffe) + chr(p + 0xffff) for p in range(0, 0x110000, 0x10000)))
 
 # what may sit in front of the phrase on a line: indentation, quote marks, bullets, numbered-list markers (1. 1) a)) and
 # Markdown heading marks (# to ######)
@@ -47,7 +49,7 @@ _TRIGGERS = re.compile(_LEAD + r"(?:"
 
 def _is_filler(ch):
     """A character that can sit between an opening bracket and a tag name without being visible: whitespace, format,
-    combining and control characters (this takes in the variation selectors and U+034F), and the blank fillers."""
+    combining and control characters (this takes in the variation selectors and U+034F), the blank fillers and the noncharacters."""
     return ch.isspace() or ch in _BLANKS or unicodedata.category(ch) in ("Cf", "Mn", "Me", "Cc")
 
 

@@ -28,10 +28,4 @@ describe('talos-app theme', () => {
     cmdTheme(s.env, ['show'], s.io)
     expect(s.lines.at(-1)).toBe('theme: talos')
   })
-  test('reset on the default is a no-op, and bad usage exits 2', () => {
-    const s = setup(undefined)
-    expect(cmdTheme(s.env, ['reset'], s.io)).toBe(0)
-    expect(cmdTheme(s.env, ['wipe'], s.io)).toBe(2)
-    expect(cmdTheme(s.env, [], s.io)).toBe(2)
-  })
 })

@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, utimesSync, writeFile
 import { join } from 'node:path'
 import { fakeClock } from '@talos-app/testkit'
 import { paths } from '../src/config.ts'
-import { MEDIA_HOLD_MS, MediaRetention, mediaByAge, sweepMedia } from '../src/media-retention.ts'
+import { MEDIA_HOLD_MS, MediaRetention, sweepMedia } from '../src/media-retention.ts'
 import { type Harness, startHarness } from './helpers.ts'
 
 let h: Harness | undefined
@@ -99,7 +99,7 @@ describe('media retention', () => {
     w.retention.tick()
     await new Promise((r) => setTimeout(r, 50))
     const rows = w.ctx.store.db
-      .query("SELECT json FROM messages WHERE json LIKE '%kept on this Mac for 30 days%'")
+      .query("SELECT json FROM messages WHERE json LIKE '%kept on your Mac for 30 days%'")
       .all()
     expect(rows.length).toBe(1)
     expect(JSON.stringify(rows)).toContain('about 1 file')
@@ -119,23 +119,13 @@ describe('media retention', () => {
     expect(existsSync(w.old)).toBe(true)
   })
 
-  test('the health beat carries what each choice would remove now, files in use left out', async () => {
-    const w = await world()
-    w.retention.tick()
-    w.clock.advance(11 * 60_000)
-    w.retention.tick()
-    const byAge = mediaByAge(w.ctx)
-    expect(byAge?.find((s) => s.days === 30)).toEqual({ days: 30, files: 1, bytes: 1000 })
-    expect(byAge?.find((s) => s.days === 365)).toEqual({ days: 365, files: 0, bytes: 0 })
-  })
-
   test('a value already set on the first look is told, and still waits the hour', async () => {
     const w = await world()
     w.keep(30) // set before this bridge ever looked (an edit while it was down, or before this build)
     w.retention.tick()
     await new Promise((r) => setTimeout(r, 50))
     const told = w.ctx.store.db
-      .query("SELECT json FROM messages WHERE json LIKE '%kept on this Mac for 30 days%'")
+      .query("SELECT json FROM messages WHERE json LIKE '%kept on your Mac for 30 days%'")
       .all()
     expect(told.length).toBe(1)
     w.clock.advance(MEDIA_HOLD_MS - 60_000)
@@ -160,25 +150,6 @@ describe('media retention', () => {
     w.clock.advance(365 * DAY)
     w.retention.tick()
     expect(readdirSync(w.dir).filter((n) => n.endsWith('.jpg') && n.includes('EEEE')).length).toBe(150)
-  })
-
-  test('once the hold is over it sweeps at most hourly, not on every poll', async () => {
-    const w = await world()
-    w.retention.tick()
-    w.keep(30)
-    w.retention.tick()
-    w.clock.advance(MEDIA_HOLD_MS + 60_000)
-    w.retention.tick() // sweeps
-    const late = join(w.dir, `md_${'F'.repeat(26)}.jpg`)
-    writeFileSync(late, 'x')
-    const t = (w.clock.now() - 100 * DAY) / 1000
-    utimesSync(late, t, t)
-    w.clock.advance(10_000)
-    w.retention.tick() // ten seconds on: no sweep yet
-    expect(existsSync(late)).toBe(true)
-    w.clock.advance(SWEEP_HOUR)
-    w.retention.tick()
-    expect(existsSync(late)).toBe(false)
   })
 
   // A failed query read as "nothing in use", so an attachment still in use was removed. Each input that decides

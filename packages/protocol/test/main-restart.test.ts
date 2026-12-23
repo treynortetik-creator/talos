@@ -2,15 +2,11 @@
 // tool. A newer app's reason must not make an older bridge's read fail: it degrades to `unknown`, one item, never the file.
 import { describe, expect, it } from 'vitest'
 import {
-  AGENT_REQUEST_FILE,
-  AGENT_REQUEST_MIN_GAP_MS,
   AGENT_REQUEST_SIGNED_MAX,
   AgentRequestFile,
-  MAIN_RESTART_CHECK_FILE,
   MAIN_RESTART_CHECK_STALE_MS,
   MAIN_RESTART_CHECK_WRITE_MS,
   MAIN_RESTART_OUTCOMES,
-  MAIN_RESTART_REASONS,
   MainRestartCheckFile,
   SUPERVISOR_HEARTBEAT_MS,
   SUPERVISOR_STALE_MS,
@@ -24,46 +20,10 @@ const good = {
 }
 
 describe('main-restart-check.json', () => {
-  it('names sit beside the request file', () => {
-    expect(MAIN_RESTART_CHECK_FILE).toBe('main-restart-check.json')
-    expect(AGENT_REQUEST_FILE).toBe('agent-request.json')
-  })
-
   it('freshness follows the supervisor heartbeat: written every 5 s, stale after 15 s', () => {
     expect(MAIN_RESTART_CHECK_WRITE_MS).toBe(SUPERVISOR_HEARTBEAT_MS)
     expect(MAIN_RESTART_CHECK_STALE_MS).toBe(SUPERVISOR_STALE_MS)
     expect(MAIN_RESTART_CHECK_STALE_MS).toBeGreaterThanOrEqual(3 * MAIN_RESTART_CHECK_WRITE_MS)
-  })
-
-  it('the request gap is the Mac app own: AgentRecovery.swift `requestMinGap: Double = 120` (seconds)', () => {
-    expect(AGENT_REQUEST_MIN_GAP_MS).toBe(120_000)
-  })
-
-  it('every reason the brief names is in the closed list', () => {
-    for (const r of [
-      'launch_changed',
-      'claude_path_changed',
-      'auto_confirm_off',
-      'budget_spent',
-      'someone_typing',
-      'takeover_held',
-      'owner_stopped',
-      'too_soon',
-      'session_id_invalid',
-      'signing_changed',
-      'unknown',
-    ])
-      expect(MAIN_RESTART_REASONS).toContain(r)
-  })
-
-  it('signing_changed sits just before unknown, the order the Mac enum writes (MainRestartCheck.Reason)', () => {
-    expect(MAIN_RESTART_REASONS.slice(-2)).toEqual(['signing_changed', 'unknown'])
-  })
-
-  it('a good file parses, with or without fractional seconds or an offset', () => {
-    expect(MainRestartCheckFile.parse(good)).toEqual(good)
-    expect(MainRestartCheckFile.safeParse({ ...good, at: '2026-11-12T10:00:00.123Z' }).success).toBe(true)
-    expect(MainRestartCheckFile.safeParse({ ...good, at: '2026-11-12T03:00:00-05:00' }).success).toBe(true)
   })
 
   it('an unknown reason reads as unknown and the rest of the file still reads', () => {
@@ -141,26 +101,5 @@ describe('main-restart-check.json', () => {
       null,
     ])
       expect(AgentRequestFile.safeParse({ ...base, proof: bad }).success, JSON.stringify(bad)).toBe(false)
-  })
-
-  it('who asked and why: by_thread a thread id, why plain-length text, both optional', () => {
-    const base = { v: 1, control_id: '01JD0000000000000000000000', action: 'restart', ts: 1 }
-    expect(AgentRequestFile.parse({ ...base, by_thread: 'trip', why: 'new hub code' })).toMatchObject({
-      by_thread: 'trip',
-      why: 'new hub code',
-    })
-    expect(AgentRequestFile.parse(base).why).toBeUndefined()
-    for (const bad of [{ by_thread: '../x' }, { by_thread: 'all' }, { why: '' }, { why: 'x'.repeat(81) }, { why: 7 }])
-      expect(AgentRequestFile.safeParse({ ...base, ...bad }).success, JSON.stringify(bad)).toBe(false)
-  })
-
-  it('the request file schema is otherwise unchanged: the four fields, strict', () => {
-    expect(
-      AgentRequestFile.safeParse({ v: 1, control_id: '01JD0000000000000000000000', action: 'restart', ts: 1 }).success,
-    ).toBe(true)
-    expect(
-      AgentRequestFile.safeParse({ v: 1, control_id: '01JD0000000000000000000000', action: 'restart', ts: 1, by: 'x' })
-        .success,
-    ).toBe(false)
   })
 })

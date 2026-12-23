@@ -8,9 +8,14 @@ import { resetAnswerDrafts } from '../../src/features/cards/answerDrafts.ts'
 import { CardView } from '../../src/features/cards/CardView.tsx'
 import { ClientProvider, useTalos } from '../../src/lib/client.ts'
 import { createFakeClient, type FakeClient, type FakeClientOptions } from '../../src/lib/fakeClient.ts'
+import { endDropTaps } from '../../src/lib/ghostTap.ts'
 
 // Vitest runs without globals, so Testing Library's automatic cleanup never registers.
-afterEach(cleanup)
+// A sheet that goes with it drops the taps of the next moment; the next test starts without that.
+afterEach(() => {
+  cleanup()
+  endDropTaps()
+})
 // Unsent answers outlive an unmount on purpose; a test starts without the last one's.
 afterEach(resetAnswerDrafts)
 

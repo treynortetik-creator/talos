@@ -5,6 +5,7 @@ import type { ThreadT } from '@talos-app/protocol'
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router'
 import { useTalos } from '../../../lib/client.ts'
+import { useHoldUnsaved } from '../../../lib/useHoldUnsaved.ts'
 import { Button, Tabs, TabsContent, TabsList, TabsTrigger } from '../../../ui/index.ts'
 import { Link } from '../../../ui/link.tsx'
 import { Meander } from '../../../ui/Meander.tsx'
@@ -75,6 +76,8 @@ export function ThreadOverviewPage({
   const form = useThreadForm(thread)
   // held here because another tab unmounts the editor
   const agentsMd = useInstructionsDraft()
+  // with another tab open no field shows these edits, so an update reload would take them unseen
+  useHoldUnsaved(form.dirty || agentsMd.dirty)
   const [tab, setTab] = useState(first ?? 'overview')
   // only a request that arrives after this page mounted counts; the count a page starts with is an old one
   const seen = useRef(settingsAsked)
@@ -97,9 +100,12 @@ export function ThreadOverviewPage({
             </div>
             <Button onClick={() => nav(`/t/${encodeURIComponent(thread.id)}`)}>Open chat</Button>
           </header>
-          <TabsList className="flex w-full max-w-full gap-0 overflow-x-auto px-2" aria-label="Thread overview sections">
+          <TabsList
+            className="flex w-full max-w-full gap-0 overflow-x-auto overflow-y-hidden px-2"
+            aria-label="Thread overview sections"
+          >
             {OVERVIEW_TABS.map(([v, label]) => (
-              <TabsTrigger key={v} value={v} className="shrink-0 whitespace-nowrap px-4">
+              <TabsTrigger key={v} value={v} className="mb-0 shrink-0 whitespace-nowrap px-4">
                 {label}
               </TabsTrigger>
             ))}

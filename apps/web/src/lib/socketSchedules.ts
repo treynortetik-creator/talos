@@ -15,6 +15,7 @@ import {
   type ScheduleChangeT,
   type ScheduleDetailT,
   type ScheduleSnapshotT,
+  TAKE_OVER_FEATURE,
 } from '@talos-app/protocol'
 import { NotSentError, TalosClientError } from './client.ts'
 import type { SchedulesClient, SchedulesSlice } from './schedulesClient.ts'
@@ -250,13 +251,16 @@ export function createSocketSchedules(d: SocketSchedulesDeps): SchedulesClient {
           'scheduler_unavailable',
           'Update your Talos server to restart the scheduler from here.',
         )
+      if (action === 'take_over' && !d.relayFeatures?.()?.includes(TAKE_OVER_FEATURE))
+        throw new TalosClientError('scheduler_unavailable', 'Update your Talos server to do this from here.')
+      const slow = action === 'restart_scheduler' || action === 'take_over'
       try {
         await wait(
           { type: 'schedule.control', action, schedule_id: id },
-          action === 'restart_scheduler' ? RESTART_SCHEDULER_ANSWER_MS : undefined,
+          slow ? RESTART_SCHEDULER_ANSWER_MS : undefined,
         )
       } catch (e) {
-        if (action === 'restart_scheduler' && e instanceof TalosClientError) {
+        if (slow && e instanceof TalosClientError) {
           // An older Mac turns the unknown action away as a bad frame: that, and only that, means "update your Mac".
           if (e.code === 'bad_frame')
             throw new TalosClientError(
@@ -267,7 +271,7 @@ export function createSocketSchedules(d: SocketSchedulesDeps): SchedulesClient {
           if (e.message === 'no_answer')
             throw new TalosClientError(
               'scheduler_unavailable',
-              'Your Mac is slow to answer. The restart may still have worked: check the banner in a minute.',
+              `Your Mac is slow to answer. ${action === 'take_over' ? 'This' : 'The restart'} may still have worked: check the banner in a minute.`,
             )
         }
         throw e

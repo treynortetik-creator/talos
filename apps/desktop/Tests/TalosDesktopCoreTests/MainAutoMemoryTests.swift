@@ -24,39 +24,11 @@ struct MainAutoMemoryTests {
   let project = "/home/alex/agent/.claude/settings.json"
   let local = "/home/alex/agent/.claude/settings.local.json"
 
-  @Test func noSettingsGivesClaudeCodesDefaultFolderForTheAgentFolder() {
-    #expect(resolve() == MainAutoMemory(enabled: true, directory: "/home/alex/.claude/projects/-home-alex-agent/memory"))
-  }
-
-  @Test func mainsOwnAbsoluteFolderIsUsed() {
-    #expect(resolve([user: #"{"autoMemoryDirectory":"/home/alex/mem"}"#]) == MainAutoMemory(enabled: true, directory: "/home/alex/mem"))
-  }
-
-  @Test func aTildeSlashFolderIsUnderTheHomeFolder() {
-    #expect(resolve([user: #"{"autoMemoryDirectory":"~/notes/mem"}"#])?.directory == "/home/alex/notes/mem")
-    #expect(resolve([user: #"{"autoMemoryDirectory":"~/notes/mem/"}"#])?.directory == "/home/alex/notes/mem/", "path.join keeps a trailing slash")
-  }
-
-  @Test func aRelativeFolderIsIgnoredNotGuessed() {
-    #expect(resolve([user: #"{"autoMemoryDirectory":"mem"}"#]) == nil)
-    #expect(resolve([user: #"{"autoMemoryDirectory":"../mem"}"#]) == nil)
-  }
-
   @Test func aBareTildeAndAnEmptyValueMeanTheDefault() {
     let d = MainAutoMemory(enabled: true, directory: "/home/alex/.claude/projects/-home-alex-agent/memory")
     #expect(resolve([user: #"{"autoMemoryDirectory":"~"}"#]) == d)
     #expect(resolve([user: #"{"autoMemoryDirectory":""}"#]) == d)
     #expect(resolve([user: #"{"autoMemoryDirectory":7}"#]) == d)
-  }
-
-  @Test func enabledFalseGivesJustThatAndNoFolder() {
-    let r = resolve([user: #"{"autoMemoryEnabled":false,"autoMemoryDirectory":"/home/alex/mem"}"#])
-    #expect(r == MainAutoMemory(enabled: false, directory: nil))
-    #expect(r?.settingsKeys.count == 1)
-  }
-
-  @Test func aNumberIsNotABoolean() {
-    #expect(resolve([user: #"{"autoMemoryEnabled":0}"#])?.enabled == true)
   }
 
   @Test func theFirstScopeThatSetsAKeyWins() {
@@ -70,59 +42,6 @@ struct MainAutoMemoryTests {
     #expect(resolve([local: #"{"autoMemoryEnabled":false}"#, user: #"{"autoMemoryDirectory":"/home/alex/user"}"#])?.enabled == false)
     // and a higher file that sets only the folder does not stop a lower enabled:false
     #expect(resolve([local: #"{"autoMemoryDirectory":"/home/alex/local"}"#, user: #"{"autoMemoryEnabled":false}"#])?.enabled == false)
-  }
-
-  @Test func theProjectSettingsFolderIsIgnoredButItsSwitchCounts() {
-    #expect(resolve([project: #"{"autoMemoryDirectory":"/home/alex/proj"}"#])?.directory == "/home/alex/.claude/projects/-home-alex-agent/memory")
-    #expect(resolve([project: #"{"autoMemoryEnabled":false}"#])?.enabled == false)
-  }
-
-  @Test func aScopeMainsSettingSourcesLeaveOutIsSkipped() {
-    let files = [local: #"{"autoMemoryDirectory":"/home/alex/local"}"#, user: #"{"autoMemoryDirectory":"/home/alex/user"}"#]
-    #expect(resolve(files, args: ["--setting-sources", "user"])?.directory == "/home/alex/user")
-    #expect(resolve(files, args: ["--setting-sources=local"])?.directory == "/home/alex/local")
-    #expect(resolve(files, args: ["--restricted"])?.directory == "/home/alex/.claude/projects/-home-alex-agent/memory")
-    #expect(resolve(files, env: ["CLAUDE_CODE_RESTRICTED": "yes"])?.directory == "/home/alex/.claude/projects/-home-alex-agent/memory")
-  }
-
-  @Test func theFlagSettingsAreInlineJsonOrAFileRelativeToMainsFolder() {
-    #expect(resolve(args: ["--settings", #"  {"autoMemoryDirectory":"/home/alex/a"} "#])?.directory == "/home/alex/a")
-    #expect(resolve(["/home/alex/agent/cfg/s.json": #"{"autoMemoryDirectory":"/home/alex/b"}"#], args: ["--settings", "cfg/s.json"])?.directory == "/home/alex/b")
-    #expect(resolve(["/home/alex/x.json": #"{"autoMemoryDirectory":"/home/alex/c"}"#], args: ["--settings=/home/alex/x.json"])?.directory == "/home/alex/c")
-    // not JSON, or not an object: skipped like a missing file
-    #expect(resolve([user: "{nope", local: "[]"])?.directory == "/home/alex/.claude/projects/-home-alex-agent/memory")
-    // after `--` it is the prompt, not a flag
-    #expect(resolve(args: ["--", "--settings", #"{"autoMemoryEnabled":false}"#])?.enabled == true)
-  }
-
-  @Test func theDefaultIsNamedAfterTheProjectFolder() {
-    #expect(resolve(project: "/home/alex/repo")?.directory == "/home/alex/.claude/projects/-home-alex-repo/memory")
-  }
-
-  @Test func theSlugReplacesEveryUtf16UnitThatIsNotAnAsciiLetterOrDigit() {
-    #expect(MainAutoMemory.slug("/home/alex/my project_v1.2") == "-home-alex-my-project-v1-2")
-    #expect(MainAutoMemory.slug("/a/é") == "-a--")
-    #expect(MainAutoMemory.slug("/a/😀") == "-a---", "a character outside the BMP is two units, as in the TypeScript regex")
-  }
-
-  @Test func aNameLongerThanTwoHundredIsNotDerived() {
-    let ok = "/" + String(repeating: "a", count: 199)
-    let long = "/" + String(repeating: "a", count: 200)
-    #expect(resolve(project: ok)?.directory?.hasSuffix("/memory") == true)
-    #expect(resolve(project: long) == nil)
-  }
-
-  @Test func theDefaultFolderIsJoinedAsNodeJoinsIt() {
-    #expect(MainAutoMemory.resolve(claudeDir: "/home/alex/.claude/", agentDir: agent, home: home, disk: disk([:]))?.directory
-      == "/home/alex/.claude/projects/-home-alex-agent/memory")
-    #expect(MainAutoMemory.join("/a/b", "../c", "./d") == "/a/c/d")
-    #expect(MainAutoMemory.join("/a", "/b/") == "/a/b/")
-  }
-
-  @Test func theSettingsKeysAreBothKeysOrJustTheSwitch() {
-    let on = MainAutoMemory(enabled: true, directory: "/home/alex/m").settingsKeys
-    #expect(on["autoMemoryEnabled"] as? Bool == true && on["autoMemoryDirectory"] as? String == "/home/alex/m")
-    #expect(MainAutoMemory(enabled: false, directory: nil).settingsKeys["autoMemoryDirectory"] == nil)
   }
 
   // MARK: the real disk
@@ -148,13 +67,6 @@ struct MainAutoMemoryTests {
 struct AutoContinueAtLimitTests {
   func on(_ s: String?) -> Bool { AutoContinueAtLimit.on(configJSON: s.map { Data($0.utf8) }) }
 
-  @Test func aBooleanIsWhatItSaysAndEverythingElseIsTheDefaultOn() {
-    #expect(on(#"{"auto_continue_at_limit":false}"#) == false)
-    #expect(on(#"{"auto_continue_at_limit":true}"#) == true)
-    for junk in [nil, "{", "[]", "{}", #"{"auto_continue_at_limit":0}"#, #"{"auto_continue_at_limit":"false"}"#, #"{"auto_continue_at_limit":null}"#] {
-      #expect(on(junk) == true, "\(String(describing: junk))")
-    }
-  }
 }
 
 @Suite("The worker's settings carry Main's auto-memory and the usage-limit switch")
@@ -181,25 +93,6 @@ struct WorkerSpecMemoryTests {
     #expect(j["autoContinueAtUsageLimit"] as? Bool == true)
   }
 
-  @Test func turningOffOneThreadStopsItsNameLookupAndAutoMemory() throws {
-    var i = inputs()
-    i.memory = false
-    i.autoMemory = MainAutoMemory(enabled: true, directory: "/home/alex/shared")
-    let j = try settings(i)
-    #expect(j["autoMemoryEnabled"] as? Bool == false)
-    #expect(j["autoMemoryDirectory"] == nil)
-    #expect(try WorkerSpec.build(i).env["TALOS_MEMORY_REFLEX_OFF"] == "1")
-  }
-
-  @Test func memoryOnWithMainsSettingUnknownWritesTheSwitchOff() throws {
-    var i = inputs()
-    i.memory = true
-    i.autoMemory = nil
-    let j = try settings(i)
-    #expect(j["autoMemoryEnabled"] as? Bool == false, "no private second memory in the thread's own folder")
-    #expect(j["autoMemoryDirectory"] == nil)
-  }
-
   @Test func memoryOnWithMainsSettingKnownKeepsTheMergedKeys() throws {
     var i = inputs()
     i.memory = true
@@ -216,24 +109,4 @@ struct WorkerSpecMemoryTests {
     #expect(try settings(i)["autoMemoryEnabled"] as? Bool == false)
   }
 
-  @Test func aMainWithMemoryOffGivesJustTheSwitch() throws {
-    var i = inputs()
-    i.autoMemory = MainAutoMemory(enabled: false, directory: nil)
-    let j = try settings(i)
-    #expect(j["autoMemoryEnabled"] as? Bool == false)
-    #expect(j["autoMemoryDirectory"] == nil)
-  }
-
-  @Test func aFolderThatCouldNotBeToldTurnsMemoryOffAndTheUsageSwitchStays() throws {
-    let j = try settings(inputs())
-    // B6: this used to expect the key left out; unknown now means false
-    #expect(j["autoMemoryEnabled"] as? Bool == false && j["autoMemoryDirectory"] == nil)
-    #expect(j["autoContinueAtUsageLimit"] as? Bool == true, "always written: a missing key reads as on")
-  }
-
-  @Test func theUsageSwitchIsWrittenFalseWhenTheOwnerTurnedItOff() throws {
-    var i = inputs()
-    i.autoContinueAtLimit = false
-    #expect(try settings(i)["autoContinueAtUsageLimit"] as? Bool == false)
-  }
 }

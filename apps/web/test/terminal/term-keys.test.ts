@@ -5,13 +5,11 @@ import { describe, expect, it } from 'vitest'
 import {
   acceptTerminalData,
   arrowBytes,
-  ctrlAfterTap,
   ctrlByte,
   ctrlTyped,
   KEY_BYTES,
   MORE_BYTES,
   pasteBytes,
-  SENTINEL,
   stripControls,
   type Typed,
   typedBytes,
@@ -106,9 +104,6 @@ describe('the phone keyboard as bytes (typedBytes)', () => {
       expect(typedBytes({ inputType, data: 'x' }), inputType).toEqual({ ok: false, why: 'ignored' })
     expect(n(typedBytes({ inputType: 'insertText', data: null }))).toEqual({ ok: false, why: 'ignored' })
   })
-  it('the sentinel is one invisible character the field always holds', () => {
-    expect(SENTINEL).toBe('​')
-  })
 })
 
 describe('paste (pasteBytes)', () => {
@@ -131,11 +126,6 @@ describe('Ctrl armed on the phone keyboard (ctrlTyped)', () => {
     const ev = { inputType, data }
     return ctrlTyped(ev, typedBytes(ev))
   }
-  it('one typed letter is its control byte', () => {
-    expect(n(t('insertText', 'c'))).toEqual(one(0x03))
-    expect(n(t('insertText', 'D'))).toEqual(one(0x04))
-    expect(n(t('compositionend', 'r'))).toEqual(one(0x12))
-  })
   it('a character with no control byte sends nothing', () => {
     expect(n(t('insertText', '5'))).toEqual({ ok: false, why: 'ignored' })
     expect(n(t('insertText', 'é'))).toEqual({ ok: false, why: 'ignored' })
@@ -144,16 +134,6 @@ describe('Ctrl armed on the phone keyboard (ctrlTyped)', () => {
     expect(n(t('insertLineBreak', null))).toEqual(one(0x0d))
     expect(n(t('deleteContentBackward', null))).toEqual(one(0x7f))
     expect(n(t('insertText', 'ls'))).toEqual(text('ls'))
-  })
-})
-
-describe('the Ctrl key tap (ctrlAfterTap)', () => {
-  it('a tap arms it for one key; a second tap within 350 ms locks it; a tap on a lit one lets go', () => {
-    expect(ctrlAfterTap('off', 10_000)).toBe('once')
-    expect(ctrlAfterTap('once', 350)).toBe('lock')
-    expect(ctrlAfterTap('once', 351)).toBe('off')
-    expect(ctrlAfterTap('lock', 10)).toBe('off')
-    expect(ctrlAfterTap('lock', 5000)).toBe('off')
   })
 })
 

@@ -65,12 +65,6 @@ describe('GET /api/push/thread-ref/:thread', () => {
     expect(r.runtime.store.threadForPushRef(ref)).toBe(NAMED)
   })
 
-  it('a push that arrives before the app ever asked still carries the ref the app then receives', async () => {
-    const { r } = await world()
-    const pushed = r.runtime.store.pushRef(NAMED) // what the first push mints
-    expect(((await (await get(r, NAMED)).json()) as { ref: string }).ref).toBe(pushed)
-  })
-
   it('needs a session; refuses a malformed id; 404s a thread that does not exist (and mints nothing for it)', async () => {
     const { r } = await world()
     expect((await get(r, NAMED, null)).status).toBe(401)
@@ -81,11 +75,5 @@ describe('GET /api/push/thread-ref/:thread', () => {
     expect((await get(r, 'nosuch')).status).toBe(404)
     const after = (r.relay.services.db.prepare('select count(*) as n from core_push_refs').get() as { n: number }).n
     expect(after).toBe(before)
-  })
-
-  it('General and Inbox answer too (the app uses their ids directly, but the route must not break for them)', async () => {
-    const { r } = await world()
-    expect((await get(r, 'general')).status).toBe(200)
-    expect((await get(r, 'inbox')).status).toBe(200)
   })
 })

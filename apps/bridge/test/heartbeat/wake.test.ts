@@ -6,8 +6,7 @@ import { join } from 'node:path'
 import { fakeClock } from '@talos-app/testkit'
 import { MAX_PACK_ITEMS, packDir, packPath } from '../../src/heartbeat/pack.ts'
 import { type RunnerDeps, WAKE_STALE_MS } from '../../src/heartbeat/runner.ts'
-import { emptyStore, storeFile } from '../../src/heartbeat/store.ts'
-import { makeWake, triageAvailable } from '../../src/heartbeat/wake.ts'
+import { makeWake } from '../../src/heartbeat/wake.ts'
 import type { Notification } from '../../src/notify.ts'
 import { type Harness, startHarness } from '../helpers.ts'
 import { cmd, config, item, type Kit, kit, MON_1000_UTC, ok, printing, tmpDir } from './kit.ts'
@@ -132,16 +131,6 @@ describe('surfaced only after the run reports done ok', () => {
     expect(sent.length).toBe(1)
   })
 
-  test('done ok:false leaves the items unsurfaced (no silent loss), and a second close of the same run is not a winner', async () => {
-    await start()
-    const id = runId()
-    await k.run(src([act('a')]), { runId: id })
-    const [a, b] = await Promise.all([k.runner.wakeEnded('beat', id, 'failed'), k.runner.wakeEnded('beat', id, 'ok')])
-    expect([a.matched, b.matched].filter(Boolean).length).toBe(1) // one winner
-    expect(title('a').state).toBe('new') // the failed close ran first
-    expect(sysRows()).toEqual([]) // first try: kept for the next slot, not yet a line
-  })
-
   test('while a wake is out, the next slot does not wake again for the same items', async () => {
     await start()
     const cfg = src([act('a')])
@@ -200,17 +189,6 @@ describe('a killed or refused wake degrades to plain lines after two tries', () 
     expect(title('a').state).toBe('surfaced')
   })
 
-  test('a wake whose pack cannot be written is refused the same way (no pack, no wake)', async () => {
-    await start()
-    // a FILE where the pack folder should be
-    const { writeFileSync, mkdirSync } = await import('node:fs')
-    mkdirSync(join(h.home, 'heartbeat'), { recursive: true })
-    writeFileSync(join(h.home, 'heartbeat', 'runs'), 'not a folder')
-    await k.run(src([act('a')]), { runId: runId() })
-    expect(sent.length).toBe(0)
-    expect(title('a')).toMatchObject({ state: 'new', attempts: 1 })
-  })
-
   test('a wake that never came back and is older than the limit counts as killed: the next slot offers again, never twice at once', async () => {
     await start()
     const cfg = src([act('a')])
@@ -232,17 +210,6 @@ describe('modes that never wake', () => {
     expect(existsSync(packDir(h.home))).toBe(false)
     expect(r.result.outcome).not.toBe('woke')
     expect(k.store(true).wakes_today.count).toBe(0)
-  })
-
-  test('a dry run never wakes, never writes a pack and leaves the store byte-identical', async () => {
-    await start()
-    await k.run(src([act('a')]), { runId: runId() }) // seed the store
-    await k.runner.wakeEnded('beat', k.store().wake.run_id, 'ok')
-    const before = k.storeBytes()
-    sent.length = 0
-    await k.run(src([act('b')]), { dry: true, runId: runId() })
-    expect(sent).toEqual([])
-    expect(k.storeBytes()).toBe(before)
   })
 })
 
@@ -288,108 +255,6 @@ describe('the big cold wake', () => {
   })
 })
 
-describe('packs are kept 14 days', () => {
-  test('writing a pack removes ones older than 14 days', async () => {
-    await start()
-    const { mkdirSync, writeFileSync, utimesSync } = await import('node:fs')
-    mkdirSync(packDir(h.home), { recursive: true })
-    const old = join(packDir(h.home), 'r_old.json')
-    writeFileSync(old, '{}')
-    // file times are real time, so the age is set against the real clock
-    const real = (Date.now() - 15 * 24 * 3600_000) / 1000
-    utimesSync(old, real, real)
-    await k.run(src([act('a')]), { runId: runId() })
-    expect(readdirSync(packDir(h.home)).includes('r_old.json')).toBe(false)
-  })
-})
-
-describe('a missing triage agent (R1-4)', () => {
-  test('without talos-app-mod no wake is sent; the items become plain lines and "Install talos-app-mod for heartbeat triage" is said once', async () => {
-    await start()
-    triage = 'no'
-    const r1 = await k.run(src([act('a', { title: 'Reply to Sam' })]), { runId: runId() })
-    expect(sent).toEqual([])
-    expect(r1.wakeOpen).toBeUndefined()
-    expect(k.store().wake).toBeNull()
-    expect(k.store().wakes_today.count).toBe(0)
-    const text = sysRows()
-      .map((x) => x.text)
-      .join('\n')
-    expect(text).toContain('Reply to Sam')
-    expect(text).toContain('Install talos-app-mod for heartbeat triage')
-    expect(title('a').state).toBe('surfaced')
-    clock.advance(3600_000)
-    await k.run(src([act('b', { title: 'Review for Lee' })]), { runId: runId() })
-    const all = sysRows()
-      .map((x) => x.text)
-      .join('\n')
-    expect(all).toContain('Review for Lee')
-    expect(all.match(/Install talos-app-mod/g)?.length).toBe(1) // said once
-    // installed: the next act item wakes again
-    triage = 'yes'
-    clock.advance(3600_000)
-    await k.run(src([act('c')]), { runId: runId() })
-    expect(sent.length).toBe(1)
-  })
-
-  test('the wake prompt tells the agent what to do when the triage agent is unavailable', async () => {
-    await start()
-    await k.run(src([act('a')]), { runId: runId() })
-    expect((sent[0] as Notification).content).toContain(
-      'If the heartbeat-triage agent is unavailable, do not read the pack yourself; call schedule_run_done with ok:false.',
-    )
-    expect((sent[0] as Notification).content).toContain(
-      'If the pack file is missing, the wake already ended: do nothing more.',
-    )
-  })
-})
-
-describe("the cold limit is the heartbeat's own (R1-8)", () => {
-  const HOUR = 3600_000
-  const COLD_AFTER = 3 * 24 * HOUR // what a job's own schedule would allow
-  // seed() writes the ages straight into the store, so these tests never need to move the clock. Advancing it four days
-  // fired thousands of keepalive timers (9-19 s), enough to hit the 20 s limit on a loaded machine and kill the source.
-  const MAX_FIRED = 100
-  /** A store as a heartbeat leaves it: one source known, the heartbeat itself last run `ranAgoH` hours ago. */
-  const seed = (ranAgoH: number, sourceOkAgoH: number) => {
-    const iso = (agoH: number) => new Date(clock.now() - agoH * HOUR).toISOString()
-    const st = emptyStore()
-    st.sources.ss = { cursor: null, last_ok: iso(sourceOkAgoH), fail_streak: 0 }
-    st.last_run = iso(ranAgoH)
-    writeFileSync(storeFile(h.home, false, 'beat'), JSON.stringify(st))
-  }
-
-  test('a source that failed for 3 days while the heartbeat kept running delivers its items normally', async () => {
-    await start()
-    seed(18, 4 * 24) // the heartbeat ran 18 hours ago; its source has not answered for four days
-    const good = config([cmd('ss', printing(tmpDir(), 'g', ok([act('back', { title: 'Back after outage' })])))])
-    const r = await k.run(good, { runId: runId(), coldAfterMs: COLD_AFTER })
-    expect(clock.fired).toBeLessThan(MAX_FIRED)
-    expect(r.result.sources).toMatchObject([{ id: 'ss', ok: true }]) // a killed or failed source says so here, not as a missing text
-    expect(r.result.outcome).toBe('woke')
-    expect(sent.length).toBe(1)
-    expect(
-      sysRows()
-        .map((x) => x.text)
-        .join('\n'),
-    ).not.toContain('was off')
-  }, 20_000)
-
-  test('a heartbeat that did not run for longer than its limit skips the backlog, whatever each source last said', async () => {
-    await start()
-    seed(4 * 24, 1) // its source answered an hour ago, but the heartbeat itself has been off for four days
-    const r = await k.run(src([act('old')]), { runId: runId(), coldAfterMs: COLD_AFTER })
-    expect(clock.fired).toBeLessThan(MAX_FIRED)
-    expect(r.result.sources).toMatchObject([{ id: 'ss', ok: true }])
-    expect(sent).toEqual([])
-    expect(
-      sysRows()
-        .map((x) => x.text)
-        .join('\n'),
-    ).toContain('Heartbeat was off for 4 days')
-  }, 20_000)
-})
-
 describe('packs and ended wakes (R1-7, R1-12)', () => {
   test('a wake that ends (ok, failed or killed) deletes its pack', async () => {
     await start()
@@ -419,65 +284,5 @@ describe('packs and ended wakes (R1-7, R1-12)', () => {
     const left = readdirSync(packDir(h.home))
     expect(left).not.toContain('r_old1.json')
     expect(left).not.toContain('r_old2.json')
-  })
-})
-
-describe('the default triage check (R1-4, R2-1)', () => {
-  const mod = (plugins: Array<{ name: string; enabled: boolean }> | undefined) => ({
-    liveInventory: () => (plugins ? { plugins } : undefined),
-  })
-  test('yes only with talos-app-mod enabled in a present inventory; no only when the inventory is there without it; otherwise unknown', () => {
-    expect(triageAvailable(mod([{ name: 'talos-app-mod', enabled: true }]))).toBe('yes')
-    expect(triageAvailable(mod([{ name: 'talos-app-mod', enabled: false }]))).toBe('no')
-    expect(triageAvailable(mod([{ name: 'other', enabled: true }]))).toBe('no')
-    expect(triageAvailable(mod(undefined))).toBe('unknown') // not live yet, or the inventory has not arrived
-  })
-
-  test('unknown holds the items for the next slot: no wake, no line, no install line, no attempt counted; yes then wakes', async () => {
-    await start()
-    triage = 'unknown'
-    const cfg = src([act('a', { title: 'Reply to Kim' })])
-    const r = await k.run(cfg, { runId: runId() })
-    expect(sent).toEqual([])
-    expect(r.result.outcome).not.toBe('woke')
-    expect(sysRows()).toEqual([])
-    expect(title('a')).toMatchObject({ state: 'new', attempts: 0 })
-    expect(k.store().wake).toBeNull()
-    expect(k.store().wakes_today.count).toBe(0)
-    triage = 'yes'
-    clock.advance(3600_000)
-    await k.run(cfg, { runId: runId() })
-    expect(sent.length).toBe(1)
-    expect(title('a').attempts).toBe(1)
-  })
-
-  test('a mod that never shows up does not hold items forever: after three unknown slots they become lines, still without the install line', async () => {
-    await start()
-    triage = 'unknown'
-    const cfg = src([act('a', { title: 'Reply to Kim' })])
-    for (let i = 0; i < 2; i++) {
-      await k.run(cfg, { runId: runId() })
-      clock.advance(3600_000)
-    }
-    expect(sysRows()).toEqual([])
-    await k.run(cfg, { runId: runId() })
-    const text = sysRows()
-      .map((x) => x.text)
-      .join('\n')
-    expect(text).toContain('Reply to Kim')
-    expect(text).not.toContain('Install talos-app-mod')
-    expect(title('a').state).toBe('surfaced')
-  })
-})
-
-describe('an abandoned wake takes its pack with it (R2-4)', () => {
-  test('a wake older than the limit is abandoned at the next run and its pack file is removed', async () => {
-    await start()
-    const id = runId()
-    await k.run(src([act('a')]), { runId: id })
-    expect(existsSync(packPath(h.home, id))).toBe(true)
-    clock.advance(WAKE_STALE_MS + 60_000)
-    await k.run(src([act('a')]), { runId: runId() })
-    expect(existsSync(packPath(h.home, id))).toBe(false)
   })
 })

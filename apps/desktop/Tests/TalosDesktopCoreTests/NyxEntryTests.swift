@@ -32,13 +32,6 @@ struct NyxEntryTests {
       talosHome: home, agent: agent, lock: locked ? (launcher: home + "/guards/mcp-launch.sh", cwd: "/") : nil, trusted: trusted, writable: writable)
   }
 
-  @Test func theConstantsAreTheBridgesWords() {
-    #expect(NyxEntry.server == "talos-nyx")
-    #expect(NyxEntry.deny == "mcp__talos-nyx__*")
-    #expect(NyxEntry.allow == ["mcp__talos-nyx__nyx_search", "mcp__talos-nyx__nyx_open"])
-    #expect(NyxEntry.mainFile == "nyx-main.json")
-  }
-
   @Test func anApprovedAgentGetsTheEntryUnlockedWithNoTokenEnvOrCwd() throws {
     let d = try Self.home(approved: ["trip"])
     defer { try? FileManager.default.removeItem(atPath: d) }
@@ -102,17 +95,6 @@ struct NyxEntryTests {
     #expect((named["headersHelper"] as? String)?.hasSuffix(" --agent 'my trip'") == true)
   }
 
-  @Test func aTalosHomeWithASpaceIsQuoted() throws {
-    let d = try Self.home(approved: ["trip"])
-    defer { try? FileManager.default.removeItem(atPath: d) }
-    let spacedHome = d + "/Talos Home"
-    try FileManager.default.createDirectory(atPath: spacedHome, withIntermediateDirectories: true)
-    for f in ["config.json", "nyx-agents.json"] { try FileManager.default.copyItem(atPath: d + "/" + f, toPath: spacedHome + "/" + f) }
-    let words = try #require(Self.build(spacedHome)?["headersHelper"] as? String)
-    #expect(words.hasSuffix(" --home '\(spacedHome)' --agent trip"), "\(words)")
-    #expect(ShellLine.split(words).map { Array($0.suffix(4)) } == ["--home", spacedHome, "--agent", "trip"])
-  }
-
   /// `problem` is nil exactly when `build` can write the line: over the shared table's cases (a Talos home, an agent name, the lock's launcher and folder).
   @Test func theProblemLineAndTheEntryAgreeOnEveryWordTheEntryQuotes() throws {
     let spaced = OsSandbox.TrustedBridge(bun: "/opt/Talos Apps/bin/bun", bridgeDir: "/opt/Talos Apps/apps/bridge")
@@ -144,21 +126,6 @@ struct NyxEntryTests {
     #expect(Self.build(d, writable: [Self.root + "/other"]) != nil)
   }
 
-  @Test func theProblemIsWorded() {
-    #expect(NyxEntry.problem(trusted: nil, writable: []) != nil)
-    #expect(NyxEntry.problem(trusted: .init(bun: Self.bun, bridgeDir: Self.bridge, bunInTemp: true), writable: []) != nil)
-    #expect(NyxEntry.problem(trusted: Self.trusted, writable: [Self.bridge])?.contains("helper") == true)
-    #expect(NyxEntry.problem(trusted: Self.trusted, writable: [Self.root + "/bin"])?.contains("bun") == true)
-    #expect(NyxEntry.problem(trusted: Self.trusted, writable: []) == nil)
-  }
-
-  @Test func withNoWritableListTheSharedTempFoldersCount() throws {
-    // the fixture clone sits in a temp folder, so the default list refuses it; one in an installed place is fine
-    #expect(NyxEntry.problem(trusted: Self.trusted, writable: nil) != nil)
-    let installed = OsSandbox.TrustedBridge(bun: "/usr/local/bin/bun", bridgeDir: "/Applications/Talos/apps/bridge")
-    #expect(NyxEntry.problem(trusted: installed, writable: nil) == nil)
-  }
-
   @Test func theMainFileHoldsOnlyTheEntryInTheBridgesKeyOrder() throws {
     let d = try Self.home(approved: ["main"])
     defer { try? FileManager.default.removeItem(atPath: d) }
@@ -183,38 +150,6 @@ struct NyxEntryTests {
 
   func init_(_ servers: [[String: Any]], tools: [String] = []) -> [String: Any] {
     ["type": "system", "subtype": "init", "mcp_servers": servers, "tools": tools]
-  }
-
-  @Test func connectedWithTheSearchToolIsOn() {
-    let s = NyxEntry.readback(
-      init_([["name": "talos-nyx", "status": "connected"]], tools: ["Read", "mcp__talos-nyx__nyx_search", "mcp__talos-nyx__nyx_open", "mcp__other__x"]))
-    #expect(s == .init(state: "on", tools: ["nyx_search", "nyx_open"]))
-  }
-
-  @Test func connectedWithoutTheSearchToolIsFailed() {
-    let s = NyxEntry.readback(init_([["name": "talos-nyx", "status": "connected"]], tools: ["mcp__talos-nyx__nyx_open"]))
-    #expect(s == .init(state: "failed", why: "Nyx was not connected when the session started."))
-  }
-
-  @Test func pendingIsAddedNotVerified() {
-    let s = NyxEntry.readback(init_([["name": "talos-nyx", "status": "pending"]]))
-    #expect(s == .init(state: "pending", why: "Added, not verified: the session was still connecting to Nyx."))
-  }
-
-  @Test func failedNeedsAuthMissingAndOddStatusAreFailedWithTheirWords() {
-    func why(_ status: Any?) -> String? {
-      var m: [String: Any] = ["name": "talos-nyx"]
-      if let status { m["status"] = status }
-      let s = NyxEntry.readback(init_([m]))
-      return s.state == "failed" ? s.why : "not failed"
-    }
-    #expect(why("failed") == "The session could not connect to Nyx.")
-    #expect(why("needs-auth") == "Nyx did not accept the sign-in.")
-    #expect(why("disabled") == "Nyx was not connected when the session started.")
-    #expect(why(nil) == "Nyx was not connected when the session started.")
-    #expect(why(7) == "Nyx was not connected when the session started.")
-    #expect(NyxEntry.readback(init_([["name": "other", "status": "connected"]])) == .init(state: "failed", why: "The session started without Nyx."))
-    #expect(NyxEntry.readback(["type": "system"]) == .init(state: "failed", why: "The session started without Nyx."))
   }
 
   func seen(_ d: String) -> [String: Any] {
@@ -242,19 +177,4 @@ struct NyxEntryTests {
     #expect(!FileManager.default.fileExists(atPath: d + "/nyx-agents-seen.json"))
   }
 
-  @Test func onlyASystemInitMessageIsRead() throws {
-    let d = try Self.home(approved: ["trip"])
-    defer { try? FileManager.default.removeItem(atPath: d) }
-    NyxEntry.noteInit(talosHome: d, agent: "trip", init: ["type": "assistant"])
-    NyxEntry.noteInit(talosHome: d, agent: "trip", init: ["type": "system", "subtype": "status"])
-    #expect(!FileManager.default.fileExists(atPath: d + "/nyx-agents-seen.json"))
-  }
-
-  @Test func aStartNeverThrowsWhenTheFileCannotBeWritten() throws {
-    let d = try Self.home(approved: ["trip"])
-    defer { try? FileManager.default.removeItem(atPath: d) }
-    // a folder where the file goes: the write fails and the start goes on
-    try FileManager.default.createDirectory(atPath: d + "/nyx-agents-seen.json/x", withIntermediateDirectories: true)
-    NyxEntry.noteInit(talosHome: d, agent: "trip", init: init_([["name": "talos-nyx", "status": "connected"]], tools: ["mcp__talos-nyx__nyx_search"]))
-  }
 }

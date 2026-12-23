@@ -1,7 +1,7 @@
-// Whether the palette (or the Cmd+J Needs-you list, or the New thread sheet it hosts) is open, and where focus goes back to.
+// Whether the palette (or the New thread sheet it hosts) is open, and where focus goes back to.
 import { create } from 'zustand'
 
-export type PaletteMode = 'palette' | 'needs' | 'new'
+export type PaletteMode = 'palette' | 'new'
 
 // Pages inside the palette: "Change theme" opens a sub-list. Each level remembers the query typed before it opened, so
 // Backspace on an empty box goes back and the earlier query comes back with it.

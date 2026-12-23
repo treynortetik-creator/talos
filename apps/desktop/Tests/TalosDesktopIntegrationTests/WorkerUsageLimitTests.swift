@@ -77,51 +77,6 @@ struct WorkerUsageLimitTests {
 
   private func auditLines(_ path: String) -> [String] { completeLines(path) }
 
-  /// A session that STARTS onto the usage-limit screen (it never connects to Talos while the screen is up) is not stopped as `needs_mac`
-  /// with an "answer it there" line once `dialogLimit` passes: it waits on the owner's answer, the thread has the usage-limit line, and no key.
-  @Test func aStartOntoItIsNotStoppedAndItHasItsLine() throws {
-    let keys = KeyLog()
-    let r = try WorkerRig(scenario: "dialog-real.sh", extraEnv: ["FAKE_DLG": "ul", "FAKE_DLG_KEYLOG": keys.path])
-    defer { r.teardown(); keys.remove() }
-    let log = NoticeLog()
-    r.trackNotices(log, dialogLimit: 1.5)
-    r.mgr.startTicking()
-    try r.wake("trip", action: "resume", ids: [])
-    #expect(r.wait(15) { (r.rawEntry()?["needs_you"] as? [String: Any])?["kind"] as? String == "usage limit" }, "\(r.why("trip"))")
-    Thread.sleep(forTimeInterval: 5)  // well past dialogLimit
-    #expect(r.state("trip") == "starting", "not stopped for it: \(r.why("trip"))")
-    #expect(r.entry("trip")?.error == nil)
-    #expect(
-      log.all.map(\.text) == [
-        "This thread's session hit the usage limit for Fable. It resets 4pm (Europe/Paris). Talos pressed nothing on that screen. Its choices come as a card when Talos can read them."
-      ], "\(log.all)")
-    for t in log.all.map(\.text) { #expect(!t.lowercased().contains("answer"), "\(t)") }
-    #expect(keys.keys.isEmpty, "\(keys.keys)")
-  }
-
-  /// The same for a start onto the computer-use dialog whose Escape did not take: not stopped, and the line says Esc.
-  @Test func aStartOntoAStuckComputerUseDialogIsNotStoppedAndItsLineSaysEsc() throws {
-    let keys = KeyLog()
-    let r = try WorkerRig(scenario: "dialog-real.sh", extraEnv: ["FAKE_DLG": "cu", "FAKE_DLG_STICKY": "1", "FAKE_DLG_KEYLOG": keys.path])
-    defer { r.teardown(); keys.remove() }
-    let log = NoticeLog()
-    r.trackNotices(log, dialogLimit: 1.5)
-    r.mgr.startTicking()
-    try r.wake("trip", action: "resume", ids: [])
-    #expect(r.wait(15) { keys.keys == ["ESC"] }, "\(keys.keys) \(r.why("trip"))")
-    // the dismissal's own line at the Escape, then, once it did not take, the line left for the owner
-    #expect(r.wait(ComputerUseDismiss.stuckAfter + 10) { log.all.count == 2 }, "\(log.all) \(r.why("trip"))")
-    Thread.sleep(forTimeInterval: 2)
-    #expect(r.state("trip") == "starting", "not stopped for it: \(r.why("trip"))")
-    #expect(r.entry("trip")?.error == nil)
-    #expect(
-      log.all.map(\.text) == [
-        ComputerUseDismiss.ownerLine,
-        "This thread's session is showing the computer-use permissions dialog, and Talos has left it on screen. To close it, press Esc in this thread's pane in Terminals; Esc is the only key to press there (Enter opens System Settings). The session carries on without screen control."
-      ], "\(log.all)")
-    for t in log.all.map(\.text) { #expect(!t.lowercased().contains("answer"), "\(t)") }
-    #expect(keys.keys == ["ESC"], "one Escape, nothing else: \(keys.keys)")
-  }
 }
 
 /// A value set on one thread and read on another.

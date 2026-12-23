@@ -4,7 +4,6 @@
 import { describe, expect, it } from 'vitest'
 import {
   BridgeToRelay,
-  CARD_CODE_FEATURE,
   DIRECTION_TYPES,
   DURABLE_FRAME_TYPES,
   FRAME_SETS,
@@ -101,9 +100,5 @@ describe('card.code is a transient frame from the Mac to the app that approved t
 
   it('cannot be posted over HTTP: the Mac sends it on its live socket or not at all', () => {
     expect(protocolRoutes.bridgePost.req.safeParse(good()).success).toBe(false)
-  })
-
-  it('the feature is named card-code/1', () => {
-    expect(CARD_CODE_FEATURE).toBe('card-code/1')
   })
 })

@@ -1,6 +1,7 @@
 # old-clone.sh: the ONE place that decides what Talos does with the Chronos clone an older kit made (kits v2.0.0 through mac-v0.1.9 cloned
 # Chronos to ~/.local/share/talos/chronos at a pinned commit and recorded it in ~/.config/talos/chronos-dir). Sourced, never run, by
-#   apps/chronos/refresh-live.sh (updates), kit/install.sh (reinstalls) and kit/scripts/install-chronos-scope.sh (the root ./install.sh).
+#   apps/chronos/refresh-live.sh (updates), kit/install.sh (reinstalls), kit/scripts/install-chronos-scope.sh (the root ./install.sh) and
+#   kit/uninstall.sh (which deletes the clone only when it is unchanged).
 # None of them keeps its own copy of this logic. Needs bash 3.2 and git; nothing else (the settings step also needs python3).
 #
 # A clone is "unchanged" only when ALL hold: it is a git copy; its HEAD is a commit some kit pinned (so no commit of the owner's sits on

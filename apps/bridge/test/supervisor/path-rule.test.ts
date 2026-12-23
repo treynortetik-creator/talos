@@ -69,9 +69,11 @@ describe('gitignore forms the first matcher answered "not denied" to (written by
     // character classes
     ['//home/alex/[a]gent/**', '/home/alex/agent/x.md', undefined, true],
     ['//home/alex/agent/threads/[a-z]rip.state.md', '/home/alex/agent/threads/trip.state.md', undefined, true],
-    ['//home/alex/agent/threads/[!t]rip.state.md', '/home/alex/agent/threads/trip.state.md', undefined, false],
-    ['//home/alex/agent/threads/[^t]rip.state.md', '/home/alex/agent/threads/trip.state.md', undefined, false],
-    ['//home/alex/agent/threads/[^x]rip.state.md', '/home/alex/agent/threads/trip.state.md', undefined, true],
+    // `!` and `^` are members of a class, not "not" (see the Claude Code table below)
+    ['//home/alex/agent/threads/[!t]rip.state.md', '/home/alex/agent/threads/trip.state.md', undefined, true],
+    ['//home/alex/agent/threads/[^t]rip.state.md', '/home/alex/agent/threads/trip.state.md', undefined, true],
+    ['//home/alex/agent/threads/[!x]rip.state.md', '/home/alex/agent/threads/trip.state.md', undefined, false],
+    ['//home/alex/agent/threads/[^x]rip.state.md', '/home/alex/agent/threads/trip.state.md', undefined, false],
     ['//home/alex/agent/threads/[xy]rip.state.md', '/home/alex/agent/threads/trip.state.md', undefined, false],
     ['//home/alex/agent/th[', '/home/alex/agent/th[', undefined, true],
     // backslash escapes: the next character is itself
@@ -93,6 +95,59 @@ describe('gitignore forms the first matcher answered "not denied" to (written by
     })
 })
 
+// What Claude Code 2.1.354 and 2.1.355 did (the same in both) with a Read and an Edit deny rule of each form, run against real files:
+// `!` and `^` are ordinary members of a class, where git reads them as "not". [class, names it denied, names it left editable]
+describe('a class is read as Claude Code 2.1.354 reads it, not as git does', () => {
+  const table: Array<[string, string[], string[]]> = [
+    ['[!a]', ['a', '!', 'A'], ['b', '^', '-']],
+    ['[^a]', ['a', '^', 'A'], ['b', '!', '-']],
+    ['[!A]', ['a'], ['b']],
+    ['[!a-c]', ['a', 'b', '!'], ['d', '-']],
+    ['[^a-c]', ['a', 'b', '^'], ['d', '-']],
+    ['[a!]', ['a', '!'], ['b']],
+    ['[a^]', ['a', '^'], ['b']],
+    ['[!!]', ['!'], ['a']],
+    ['[^^]', ['^'], ['a']],
+    ['[!^a]', ['!', '^', 'a'], ['b']],
+    ['[^!a]', ['!', '^', 'a'], ['b']],
+    ['[\\!a]', ['!', 'a'], ['b']],
+    ['[\\^a]', ['^', 'a'], ['b']],
+    // the first `]` closes the class, also right after `[`, `!` or `^`
+    ['[!]', ['!'], ['a', '[!]']],
+    ['[^]', ['^'], ['a', '[^]']],
+    ['[!]a]', ['!a]'], ['!', 'a', ']', 'b']],
+    ['[^]a]', ['^a]'], ['^', 'a', ']', 'b', 'ba]']],
+    ['[]a]', [], ['a', ']', 'b']],
+    // an escaped `]` never closes it: the rule names nothing
+    ['[!\\]a]', [], ['!', 'a', ']', 'b', '!a]']],
+    ['[^\\]a]', [], ['^', 'a', ']', 'b', '^a]']],
+    // `!` and `^` can begin a range; a range that runs backwards has no members (and is not an error)
+    ['[!-a]', ['!', '-', '5', 'A', 'a', 'b'], ['|']],
+    ['[^-a]', ['^', '_', 'a'], ['b', '-', '!']],
+    ['[^-A]', [], ['^', '-', 'A', 'a']],
+    ['[!-]', ['!', '-'], ['a']],
+    ['[^-]', ['^', '-'], ['a']],
+    ['[!z-a]', ['!'], ['z', 'a', 'b', '-']],
+    ['[^z-a]', ['^'], ['z', 'a', 'b', '-']],
+    ['[z-ab]', ['b'], ['z', 'a', '-']],
+  ]
+  for (const [cls, denied, editable] of table)
+    it(`${cls} names ${denied.join(' ') || 'nothing'} and not ${editable.join(' ')}`, () => {
+      const named = (n: string) => ruleNames(`//w/${cls}x.md`, `/w/${n}x.md`)
+      expect(denied.filter((n) => !named(n))).toEqual([])
+      expect(editable.filter(named)).toEqual([])
+    })
+  it('the same in a folder name', () => {
+    for (const [d, named] of [
+      ['a', true],
+      ['!', true],
+      ['b', false],
+    ] as const)
+      expect(ruleNames('//w/[!a]dir/**', `/w/${d}dir/f.md`), d).toBe(named)
+  })
+})
+
+// git reads `[!a]` as "not a" and Claude Code does not, so no such class is compared here (the table above has them)
 describe('the matcher agrees with git (the gitignore reference) on the forms git has', () => {
   const git = spawnSync('git', ['--version'])
   // skip: the cross-check needs the git program, which a box without it does not have
@@ -118,7 +173,6 @@ describe('the matcher agrees with git (the gitignore reference) on the forms git
         '/agent/',
         '/ag[e]nt/',
         '/agent/threads/[a-z]rip.state.md',
-        '/agent/threads/[!t]rip.state.md',
         '/agent/threads/tri?.state.md',
         '/agent/threads/*.md',
         '/agent/*.md',

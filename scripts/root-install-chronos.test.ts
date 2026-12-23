@@ -2,7 +2,7 @@
 // a Mac by default from the copy in this repository (apps/chronos): no clone of the frozen chronos repository, no flag. The
 // Claude jobs are registered off. Schedules finds it, so a fresh Mac never says "No scheduler". --no-chronos stays, as a test
 // switch only.
-// gate-reads: install.sh kit/* apps/chronos/* scripts/*
+// gate-reads: install.sh kit/* apps/chronos/* scripts/install-*.sh
 import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'

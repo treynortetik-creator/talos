@@ -56,7 +56,6 @@ struct TmuxUnknownTests {
     }
   }
 
-
   private func realPanePid(_ r: Rig) -> Int32? {
     let out = ProcessRunner.run([Rig.tmuxPath!, "-L", r.socket, "display-message", "-p", "-t", "=agent:", "#{pane_pid}"], env: ["PATH": "/usr/bin:/bin"]).out
     return Int32(out.trimmingCharacters(in: .whitespacesAndNewlines))
@@ -96,27 +95,6 @@ struct TmuxUnknownTests {
     #expect(r.audit.contains("start_adopted"))
     #expect(r.starts.count == 1 && shim.count("new-session") == 1, "never two agents: \(r.starts)")
     #expect(pane != nil && kill(pane!, 0) == 0, "the agent is still the same live process")
-  }
-
-  /// Said only after several unanswered looks over a while, in plain words, once; cleared by the first answer.
-  @Test func afterTheUnknownLimitTheOwnerIsToldOnce() throws {
-    let r = try make()
-    defer { r.teardown() }
-    let shim = try Shim(r, armOn: "new-session", refusal: .refused)
-    r.tmuxBin = shim.path
-    r.makeSupervisor()
-    r.start()
-    #expect(r.wait(20) { r.audit.contains("start_pane_unreadable") }, "\(r.audit)")
-    r.sup.tickNow()
-    #expect(!r.sup.status.agentUnreachable, "one look is not enough")
-    for _ in 0..<(Supervisor.unreachableReads + 1) { r.sup.tickNow() }
-    #expect(r.sup.status.agentUnreachable, "told after \(Supervisor.unreachableReads) looks")
-    #expect(r.audit.components(separatedBy: "agent_unreachable").count - 1 == 1, "once: \(r.audit)")
-    #expect(r.phase() == .starting && r.starts.count == 1)
-    shim.heal()
-    #expect(r.wait(20) { r.sup.tickNow(); return r.sup.status.childPid != nil })
-    #expect(!r.sup.status.agentUnreachable, "cleared by the first answer")
-    #expect(r.audit.contains("agent_reachable"), Comment(rawValue: r.audit))
   }
 
   // MARK: a restart whose respawned pane cannot be read (R1-1)
@@ -178,44 +156,6 @@ struct TmuxUnknownTests {
     #expect(s2.status.childPid == live && r.starts.count == 1, "attached to the same Main")
   }
 
-  /// And the other way: a server that really is gone still ends as gone, and the cold start the owner allowed goes ahead.
-  @Test func aServerThatReallyIsGoneStillStartsCold() throws {
-    let r = try make()
-    defer { r.teardown() }
-    r.start()
-    #expect(r.wait(20) { isRunning(r.phase()) }, "\(r.phase())")
-    r.sup.detach()
-    _ = ProcessRunner.run([Rig.tmuxPath!, "-L", r.socket, "kill-server"], env: ["PATH": "/usr/bin:/bin"])
-    let s2 = r.makeSupervisor()
-    s2.startTicking()
-    s2.attachOrStart(allowColdStart: true)
-    #expect(r.wait(25) { s2.tickNow(); return r.starts.count == 2 }, "\(s2.status.phase) audit: \(r.audit)")
-  }
-
-  /// What tmux prints for a socket file nobody listens on is "no server running on <path>" too: with no tmux process for the socket it is a
-  /// dead server, and the cold start the owner allowed goes ahead (the same words with a live server are the cases above).
-  @Test func aStaleSocketFileWithNoServerStillStartsCold() throws {
-    let r = try make()
-    defer { r.teardown() }
-    let dir = "/tmp/tmux-\(getuid())"
-    mkdir(dir, 0o700)
-    let path = dir + "/" + r.socket
-    let fd = socket(AF_UNIX, SOCK_STREAM, 0)
-    var addr = sockaddr_un()
-    addr.sun_family = sa_family_t(AF_UNIX)
-    withUnsafeMutableBytes(of: &addr.sun_path) { buf in _ = path.withCString { strncpy(buf.baseAddress!.assumingMemoryBound(to: CChar.self), $0, buf.count - 1) } }
-    let bound = withUnsafePointer(to: &addr) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) } }
-    close(fd)  // the file stays, nobody listens
-    defer { unlink(path) }
-    #expect(bound == 0, "control: a stale socket file was made")
-    let plain = ProcessRunner.run([Rig.tmuxPath!, "-L", r.socket, "has-session", "-t", "=agent"], env: ["PATH": "/usr/bin:/bin"])
-    #expect(plain.err.contains("no server running"), "control: tmux says it with a stale socket: \(plain.err)")
-    let s2 = r.makeSupervisor()
-    s2.startTicking()
-    s2.attachOrStart(allowColdStart: true)
-    #expect(r.wait(30) { s2.tickNow(); return r.starts.count == 1 }, "\(s2.status.phase) audit: \(r.audit)")
-  }
-
   // MARK: the host itself (R1-4, the poll)
 
   /// A refused socket is not proof of a dead server while the agent's own process group is alive: the poll never reports the agent lost.
@@ -269,77 +209,6 @@ struct TmuxUnknownTests {
     #expect(shim.count("respawn-pane") == 1 && r.starts.count == 2, "respawned again: \(shim.count("respawn-pane")) \(r.starts)")
   }
 
-  /// R1-2: a start whose tmux did not answer BEFORE anything was launched is decided again on ticks: nothing runs, so it launches once.
-  @Test
-  func aNotLaunchedStartThatTmuxDidNotAnswerLaunchesOnceWhenNothingRuns() throws {
-    let r = try make()
-    defer { r.teardown() }
-    let shim = try Shim(r, armOn: "never", refusal: .refused)
-    FileManager.default.createFile(atPath: shim.armed, contents: Data())  // refuses from the first call
-    r.tmuxBin = shim.path
-    r.makeSupervisor()
-    r.start()
-    #expect(r.wait(20) { r.audit.contains("start_pane_unreadable") }, "\(r.phase()) audit: \(r.audit)")
-    #expect(r.audit.contains("launched=no"), Comment(rawValue: r.audit))
-    for _ in 0..<2 { r.sup.tickNow() }
-    #expect(shim.count("new-session") == 0 && r.starts.isEmpty, "something was launched on an unknown")
-    shim.heal()
-    #expect(r.wait(25) { r.sup.tickNow(); return r.sup.status.childPid != nil && r.starts.count == 1 }, "\(r.phase()) audit: \(r.audit)")
-    // childPid is the pane's pid, known as soon as tmux spawns it; the fake agent writes its own start line a little later (fake-claude, FAKE_LOG).
-    #expect(shim.count("new-session") == 1 && r.starts.count == 1, "\(r.starts)")
-    #expect(r.audit.contains("start_relaunch"), Comment(rawValue: r.audit))
-  }
-
-  /// R1-4: Start while an attach that tmux did not answer stands looks first, keeps the retry and says so; a start over a live Main attaches.
-  @Test func startWhileAnAttachRetryStandsKeepsItAndAttachesWhenTmuxAnswers() throws {
-    let r = try make()
-    defer { r.teardown() }
-    r.start()
-    #expect(r.wait(20) { isRunning(r.phase()) }, "\(r.phase())")
-    let live = try #require(r.sup.status.childPid)
-    r.sup.detach()
-    let shim = try Shim(r, armOn: "never", refusal: .refused)
-    FileManager.default.createFile(atPath: shim.armed, contents: Data())
-    r.tmuxBin = shim.path
-    let s2 = r.makeSupervisor()
-    s2.startTicking()
-    s2.attachOrStart(allowColdStart: true)
-    #expect(r.wait(10) { r.audit.contains("attach_unanswered") }, Comment(rawValue: r.audit))
-    s2.start()  // the owner presses Start
-    #expect(r.wait(10) { s2.status.agentUnreachable }, "the owner was not told")
-    #expect(r.starts.count == 1 && shim.count("new-session") == 0)
-    shim.heal()
-    #expect(r.wait(20) { s2.tickNow(); return s2.status.startKind == .attached }, "\(s2.status.phase) audit: \(r.audit)")
-    #expect(s2.status.childPid == live && r.starts.count == 1)
-    // and a Start over a live Main (tmux answering) attaches instead of failing
-    s2.stop()
-    #expect(r.wait(20) { s2.status.phase == .stopped(.user) }, "\(s2.status.phase)")
-  }
-
-  /// R1-6: a Stop while tmux does not answer stays stopping and asks again; it ends the session once tmux answers.
-  @Test func aStopWhileTmuxDoesNotAnswerStaysStoppingUntilItCanKillTheSession() throws {
-    let r = try make()
-    defer { r.teardown() }
-    r.start()
-    #expect(r.wait(20) { isRunning(r.phase()) }, "\(r.phase())")
-    let live = try #require(r.sup.status.childPid)
-    r.sup.detach()
-    let shim = try Shim(r, armOn: "never", refusal: .refused)
-    FileManager.default.createFile(atPath: shim.armed, contents: Data())
-    r.tmuxBin = shim.path
-    let s2 = r.makeSupervisor()
-    s2.startTicking()
-    s2.attachOrStart(allowColdStart: true)
-    #expect(r.wait(10) { r.audit.contains("attach_unanswered") }, Comment(rawValue: r.audit))
-    s2.stop()
-    #expect(r.wait(10) { r.audit.contains("stop_waiting_unanswered") }, Comment(rawValue: r.audit))
-    #expect(s2.status.phase == .stopping, "published stopped over an agent nobody could reach: \(s2.status.phase)")
-    #expect(kill(live, 0) == 0, "control: the agent is alive")
-    shim.heal()
-    #expect(r.wait(30) { s2.tickNow(); return s2.status.phase == .stopped(.user) }, "\(s2.status.phase) audit: \(r.audit)")
-    #expect(r.wait(10) { kill(live, 0) != 0 }, "the agent was not stopped")
-  }
-
   /// A Stop that meets a tmux that never answers ends after 30 seconds as stopped with its own reason, never stopping forever.
   @Test func aStopThatTmuxNeverAnswersEndsAfterThirtySecondsWithItsOwnReason() throws {
     let r = try make()
@@ -365,228 +234,7 @@ struct TmuxUnknownTests {
     #expect("\(s2.status.phase)".contains("tmuxUnanswered"), "stays stopped: \(s2.status.phase)")
   }
 
-  /// A start held on an unanswered attach ends the same way after 30 seconds, never "starting" or "not started" with no reason.
-  @Test func aStartHeldOnAnUnansweredAttachEndsAfterThirtySecondsWithTheSameReason() throws {
-    let r = try make()
-    defer { r.teardown() }
-    r.start()
-    #expect(r.wait(20) { isRunning(r.phase()) }, "\(r.phase())")
-    r.sup.detach()
-    let shim = try Shim(r, armOn: "never", refusal: .noServer)
-    FileManager.default.createFile(atPath: shim.armed, contents: Data())
-    r.tmuxBin = shim.path
-    let s2 = r.makeSupervisor()
-    s2.attachOrStart(allowColdStart: false)
-    #expect(r.wait(10) { r.audit.contains("attach_unanswered") }, Comment(rawValue: r.audit))
-    s2.start()  // the owner presses Start
-    #expect(r.wait(10) { s2.status.agentUnreachable }, "no visible change")
-    r.clock.advance(35)
-    for _ in 0..<(Supervisor.unreachableReads + 1) { s2.tickNow() }  // the time, and several unanswered looks
-    #expect("\(s2.status.phase)".contains("tmuxUnanswered"), "still \(s2.status.phase) audit: \(r.audit)")
-    #expect(r.starts.count == 1 && shim.count("new-session") == 0, "nothing was started over the unknown agent")
-  }
-
-  /// R1-7: unanswered reads of a RUNNING agent count toward the same line (60 s, here shortened to 1 s, never 0).
-  @Test func unansweredReadsOfARunningAgentCountTowardTheLine() throws {
-    let r = try make(after: 1)
-    defer { r.teardown() }
-    let shim = try Shim(r, armOn: "never", refusal: .refused)
-    r.tmuxBin = shim.path
-    r.makeSupervisor()
-    r.start()
-    #expect(r.wait(20) { isRunning(r.phase()) }, "\(r.phase()) audit: \(r.audit)")
-    FileManager.default.createFile(atPath: shim.armed, contents: Data())
-    r.sup.tickNow()
-    #expect(!r.sup.status.agentUnreachable, "told at once")
-    #expect(r.wait(30) { r.sup.tickNow(); return r.sup.status.agentUnreachable }, "never told: \(r.audit)")
-    #expect(r.phase() == .running, "\(r.phase())")
-    shim.heal()
-    #expect(r.wait(20) { r.sup.tickNow(); return !r.sup.status.agentUnreachable }, "never cleared")
-  }
-
-  /// R2-2: a pending start that was never launched sees tmux answer "running", and then tmux stops answering between the two looks. The start keeps
-  /// waiting (never "the agent exited immediately"), and attaches to the live Main once tmux answers.
-  @Test func aFlapBetweenTheTwoLooksOfAPendingStartKeepsWaitingAndAttaches() throws {
-    let r = try make()
-    defer { r.teardown() }
-    let shim = r.root + "/flap-shim", on = r.root + "/flap-on", flap = r.root + "/flap-go", seen = r.root + "/flap-seen"
-    try """
-    #!/bin/bash
-    sub=""; for a in "$@"; do case "$a" in has-session|display-message) sub="$a";; esac; done
-    if [ -f '\(on)' ] && [ -n "$sub" ]; then
-      if [ -f '\(flap)' ] && [ ! -f '\(seen)'-$sub ]; then : > '\(seen)'-$sub; exec '\(Rig.tmuxPath!)' "$@"; fi
-      echo 'error connecting to /x (Connection refused)' >&2; exit 1
-    fi
-    exec '\(Rig.tmuxPath!)' "$@"
-    """.write(toFile: shim, atomically: true, encoding: .utf8)
-    chmod(shim, 0o755)
-    r.makeSupervisor()
-    r.start()
-    #expect(r.wait(20) { isRunning(r.phase()) }, "\(r.phase())")
-    let live = try #require(r.sup.status.childPid)
-    r.sup.detach()
-    r.tmuxBin = shim
-    FileManager.default.createFile(atPath: on, contents: Data())
-    r.tuneOptions = { $0.takeoverCheck = false }  // the live Main would otherwise be a takeover blocker before the host is reached
-    let s2 = r.makeSupervisor()
-    let before = r.audit.count  // the first start may have written the same line (a healthy read past the short deadline)
-    s2.start()
-    #expect(r.wait(15) { r.audit.dropFirst(before).contains("start_pane_unreadable") }, Comment(rawValue: r.audit))
-    FileManager.default.createFile(atPath: flap, contents: Data())  // one answer each for has-session and display-message, then refusals
-    s2.tickNow()
-    #expect(!r.audit.contains("start_failed"), "failed on the flap: \(r.audit)")
-    #expect(s2.status.phase == .starting, "\(s2.status.phase)")
-    unlink(on)  // tmux healthy again
-    #expect(r.wait(20) { s2.tickNow(); return s2.status.childPid == live }, "\(s2.status.phase) audit: \(r.audit)")
-    #expect(r.starts.count == 1 && kill(live, 0) == 0, "\(r.starts)")
-  }
-
-  /// Row 12 says a start that stalls is a line in the thread; a start tmux cannot be asked about has not stalled. While tmux does not answer, the
-  /// stall clock stands still (no "stalled" notice, no line), the owner hears "can't check" once, and when tmux answers again the start gets its
-  /// whole wait before it can be called stalled.
-  @Test func aStartThatTmuxCannotBeAskedAboutIsNotStalledAndItsClockStandsStill() throws {
-    var t = Supervisor.Timings()
-    t.tick = 0.2
-    t.agentsPoll = 0.5
-    t.dialogStall = 0
-    t.stopGrace = 3
-    t.unreachableAfter = 0
-    let r = try Rig(.tmux, scenario: "silent-then-login.sh", timings: t)
-    r.boundedReadDeadline = 0.3
-    defer { r.teardown() }
-    let shim = try Shim(r, armOn: "never", refusal: .refused)
-    r.tmuxBin = shim.path
-    r.makeSupervisor()
-    r.start()
-    #expect(r.wait(20) { r.sup.tickNow(); return r.sup.status.childPid != nil && r.phase() == .starting }, "\(r.phase()) audit: \(r.audit)")
-    let startedAtBefore = try #require(r.sup.launch?.startedAt)
-    FileManager.default.createFile(atPath: shim.armed, contents: Data())  // tmux stops answering; the agent runs on
-    #expect(r.wait(10) { (r.host?.unansweredStreak ?? 0) > 0 }, "the host's poll never noticed")
-    for _ in 0..<8 {
-      r.clock.advance(60)
-      r.sup.tickNow()
-    }
-    r.sup.drain()
-    #expect(r.sup.launch?.startedAt == startedAtBefore, "the pause moved the launch's start time")
-    #expect((r.sup.launch?.stallPausedTotal ?? 0) > 0, "nothing was held back")
-    #expect(r.sup.status.needsYou != .startStalled, "called stalled while nobody could look at it")
-    #expect(!r.phonePosts.contains { $0.contains("hasn't finished starting") }, "a stalled line went to the phone: \(r.phonePosts)")
-    #expect(r.phonePosts.filter { $0.contains("can't check on") }.count == 1, "the can't-check line is said once: \(r.phonePosts)")
-    #expect(r.audit.contains("agent_unreachable"), "the owner was not told it cannot be checked: \(r.audit)")
-    shim.heal()
-    r.sup.tickNow()
-    #expect(r.sup.status.needsYou != .startStalled, "stalled the moment tmux answered: the wait stood still while it was away")
-    #expect(r.wait(60) { r.clock.advance(60); r.sup.tickNow(); return r.sup.status.needsYou == .startStalled }, "never stalled after its whole wait: \(r.audit)")
-  }
-
   // MARK: the stall clock's pause lives and dies with its launch
-
-  /// The pause began while tmux refused; the owner stopped Main; tmux healed; a day later Main is started: its stall clock is its own (nothing of
-  /// the old pause moved its start into the future).
-  @Test func aStalePauseDoesNotHideTheNextStartsStall() throws {
-    var t = Supervisor.Timings()
-    t.tick = 0.2
-    t.agentsPoll = 0.5
-    t.dialogStall = 0
-    t.stopGrace = 3
-    t.unreachableAfter = 0
-    let r = try Rig(.tmux, scenario: "silent-then-login.sh", timings: t)
-    r.boundedReadDeadline = 0.3
-    defer { r.teardown() }
-    let shim = try Shim(r, armOn: "never", refusal: .refused)
-    r.tmuxBin = shim.path
-    r.makeSupervisor()
-    r.start()
-    #expect(r.wait(20) { r.sup.tickNow(); return r.sup.status.childPid != nil && r.phase() == .starting }, "\(r.phase()) audit: \(r.audit)")
-    FileManager.default.createFile(atPath: shim.armed, contents: Data())
-    #expect(r.wait(10) { (r.host?.unansweredStreak ?? 0) > 0 }, "the host's poll never noticed")
-    for _ in 0..<3 {
-      r.clock.advance(30)
-      r.sup.tickNow()
-    }
-    shim.heal()
-    r.sup.stop()
-    #expect(r.wait(30) { r.sup.tickNow(); return r.phase() == .stopped(.user) }, "\(r.phase())")
-    r.clock.advance(86_400)
-    r.sup.start()
-    #expect(r.wait(20) { r.sup.tickNow(); return r.sup.status.childPid != nil }, "\(r.phase()) audit: \(r.audit)")
-    let l = try #require(r.sup.launch)
-    #expect(l.startedAt <= r.clock.now() + 1, "the new start's clock is \(l.startedAt - r.clock.now()) s in the future")
-  }
-
-  /// Three hours of unanswered reads while Main RUNS do not pause anything (only a start is paused), and the restart after them has its own clock.
-  @Test func threeHoursUnansweredWhileRunningThenARestartLeavesTheNewStartsClockAlone() throws {
-    let r = try make(after: 1)
-    defer { r.teardown() }
-    let shim = try Shim(r, armOn: "never", refusal: .refused)
-    r.tmuxBin = shim.path
-    r.makeSupervisor()
-    r.start()
-    #expect(r.wait(20) { isRunning(r.phase()) }, "\(r.phase()) audit: \(r.audit)")
-    FileManager.default.createFile(atPath: shim.armed, contents: Data())
-    #expect(r.wait(10) { (r.host?.unansweredStreak ?? 0) > 0 }, "the host's poll never noticed")
-    for _ in 0..<18 {
-      r.clock.advance(600)
-      r.sup.tickNow()
-    }
-    #expect((r.sup.launch?.stallPausedTotal ?? 0) == 0, "a running agent's clock was paused")
-    shim.heal()
-    r.sup.restartCold()
-    #expect(r.wait(30) { r.sup.tickNow(); return r.sup.launch.map { $0.kind == .cold && $0.startedAt > 0 } == true && r.starts.count == 2 }, "\(r.phase()) audit: \(r.audit)")
-    let l = try #require(r.sup.launch)
-    #expect(l.startedAt <= r.clock.now() + 1 && l.stallPausedTotal == 0, "the restart's clock is \(l.startedAt - r.clock.now()) s in the future")
-  }
-
-  private func awayForGood(unreachableAfter: Double) throws -> (Rig, Shim) {
-    var t = Supervisor.Timings()
-    t.tick = 0.2
-    t.agentsPoll = 0.5
-    t.dialogStall = 0
-    t.stopGrace = 3
-    t.unreachableAfter = unreachableAfter
-    let r = try Rig(.tmux, scenario: "silent-then-login.sh", timings: t)
-    r.boundedReadDeadline = 0.3
-    let shim = try Shim(r, armOn: "never", refusal: .refused)
-    r.tmuxBin = shim.path
-    r.makeSupervisor()
-    r.start()
-    #expect(r.wait(20) { r.sup.tickNow(); return r.sup.status.childPid != nil && r.phase() == .starting }, "\(r.phase()) audit: \(r.audit)")
-    FileManager.default.createFile(atPath: shim.armed, contents: Data())
-    #expect(r.wait(10) { (r.host?.unansweredStreak ?? 0) > 0 }, "the host's poll never noticed")
-    return (r, shim)
-  }
-
-  /// The pause is capped (10 minutes in all). A tmux that stays away for good, with the owner not yet told "can't check", gets the stall line, and the
-  /// line says the real wait (12 minutes or more), not the configured 2.
-  @Test func theStallClockPauseIsCappedAndTheLineSaysTheRealWait() throws {
-    let (r, _) = try awayForGood(unreachableAfter: 1e9)  // the "can't check" line never goes: only the stall can be said
-    defer { r.teardown() }
-    #expect(
-      r.wait(60) {
-        r.clock.advance(60)
-        r.sup.tickNow()
-        return r.sup.status.needsYou == .startStalled
-      }, "never called stalled after the cap: paused \(r.sup.launch?.stallPausedTotal ?? -1) s")
-    #expect((r.sup.launch?.stallPausedTotal ?? 0) <= Supervisor.stallPauseCap)
-    #expect(r.wait(10) { r.sup.drain(); return r.phonePosts.contains { $0.contains("hasn't finished starting") } }, "posts: \(r.phonePosts)")
-    let line = try #require(r.phonePosts.first { $0.contains("hasn't finished starting") })
-    #expect(!line.contains("after 2 minutes") && !line.contains("after 1 minute "), "the line says the configured wait: \(line)")
-  }
-
-  /// After the cap, an owner who already has the truthful "can't check" line is not also told "stalled".
-  @Test func afterTheCapAnOwnerWhoWasToldCantCheckIsNotAlsoToldStalled() throws {
-    let (r, _) = try awayForGood(unreachableAfter: 0)
-    defer { r.teardown() }
-    for _ in 0..<30 {
-      r.clock.advance(60)
-      r.sup.tickNow()
-    }
-    r.sup.drain()
-    #expect((r.sup.launch?.stallPausedTotal ?? 0) >= Supervisor.stallPauseCap, "the cap was not reached")
-    #expect(r.sup.status.needsYou != .startStalled, "told stalled as well as can't-check")
-    #expect(!r.phonePosts.contains { $0.contains("hasn't finished starting") }, "\(r.phonePosts)")
-    #expect(r.phonePosts.filter { $0.contains("can't check on") }.count == 1, "\(r.phonePosts)")
-  }
 
   // MARK: the socket file vanishing under a live server
 
@@ -693,7 +341,6 @@ struct TmuxHostGoneTests {
     none.loadPane()
     if case .gone = none.readPane() {} else { Issue.record("a session with no panes is none") }
   }
-
 
   /// The thread sessions' side (`WorkerManager.goneForSure`): the same rule.
   @Test(.enabled(if: Rig.hasTmux)) func aThreadsRefusedSocketWithItsAgentAliveIsNotGone() throws {

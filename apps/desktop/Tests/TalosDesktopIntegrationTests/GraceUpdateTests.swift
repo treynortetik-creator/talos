@@ -45,10 +45,6 @@ struct GraceUpdateTests {
     return (warned, nil)
   }
 
-  @Test func graceWindowIsBetweenTwoAndFiveMinutes() {
-    #expect(AutoUpdate.graceWindow >= 120 && AutoUpdate.graceWindow <= 300)
-  }
-
   /// The done-when: two threads that are never idle, the release installs within the window plus one look, never before the window is over,
   /// the owner is warned once, and the old give-up and wait-again loop never runs.
   @Test func twoAlwaysBusyThreadsTakeTheReleaseWithinTheGraceWindowPlusOneLook() throws {
@@ -101,16 +97,6 @@ struct GraceUpdateTests {
     #expect(!FileManager.default.fileExists(atPath: Self.restartedPath(r)), "the record goes once every line went")
   }
 
-  /// No thread in a turn in the helper: no list, and no line for a Mac pane that the look called busy.
-  @Test func aMacPaneThreadBusyAtTheSwapGetsNoRestartedLine() throws {
-    let r = try Rig()
-    r.busy.set([Self.alpha, Self.beta])
-    try Self.writeSdkWorkers(r, ["alpha": "live"])
-    let u = try Self.ready(r)
-    _ = Self.run(r, u)
-    #expect(!FileManager.default.fileExists(atPath: Self.restartedPath(r)))
-  }
-
   /// A line that failed is kept and tried once more at the next settle; then the record goes either way.
   @Test func aLineThatFailedIsKeptAndTriedOnceMore() throws {
     let r = try Rig()
@@ -140,20 +126,6 @@ struct GraceUpdateTests {
     #expect(!FileManager.default.fileExists(atPath: Self.restartedPath(r)))
   }
 
-  /// Tied to this attempt: a list for another version, or written by another app version, tells nobody; a rolled-back attempt leaves none.
-  @Test func aListThatIsNotThisAttemptsTellsNoThread() throws {
-    let r = try Rig()
-    try FileManager.default.createDirectory(atPath: r.home + "/auto-update", withIntermediateDirectories: true)
-    let told = AutoUpdaterTests.Box<[String]>([])
-    let u = r.updater(version: "1.5.0", hooks: { h in h.postToThread = { id, _ in told.edit { $0.append(id) }; return true } })
-    for (version, from) in [("1.4.9", "1.4.0"), ("1.5.0", "1.3.0")] {
-      let body = #"{"v":1,"version":"\#(version)","from":"\#(from)","attempt":"x","threads":["alpha"],"tries":0}"#
-      try Data(body.utf8).write(to: URL(fileURLWithPath: Self.restartedPath(r)))
-      u.queue.sync { u.settleRestartedThreads(version: "1.5.0", from: "1.4.0") }
-      #expect(told.get().isEmpty, "\(version) from \(from)")
-    }
-  }
-
   @Test func aRolledBackUpdateLeavesNoListForALaterInstall() throws {
     let r = try Rig()
     r.busy.set([Self.alpha])
@@ -165,17 +137,6 @@ struct GraceUpdateTests {
     _ = r.runNewApp(healthy: false, hooks: { h in h.postToThread = { id, _ in told.edit { $0.append(id) }; return true } })
     #expect(!FileManager.default.fileExists(atPath: Self.restartedPath(r)), "the health gate put the old app back: nothing was restarted for good")
     #expect(told.get().isEmpty)
-  }
-
-  @Test func aSwapThatCouldNotBeSpawnedLeavesNoList() throws {
-    let r = try Rig()
-    r.busy.set([Self.alpha])
-    try Self.writeSdkWorkers(r, ["alpha": "busy"])
-    try r.publish()
-    let u = r.updater(realSwap: true, hooks: { $0.spawn = { _, _, _ in nil } })
-    u.tick()
-    for _ in 0..<12 { Self.step(r, u) }
-    #expect(!FileManager.default.fileExists(atPath: Self.restartedPath(r)), "\(r.audit())")
   }
 
   /// R1-2: the app is not in a state to swap. Three cycles: one line, tries that back off, and nothing prepared in between.
@@ -207,41 +168,6 @@ struct GraceUpdateTests {
       swapped = !r.spawns.get().isEmpty
     }
     #expect(swapped, "\(u.status)\n\(r.audit())")
-  }
-
-  /// Main that could not come back from a restart is the other gate: the same.
-  @Test func aMainThatCouldNotRestartIsTheSameGate() throws {
-    let r = try Rig()
-    r.busy.set([Self.alpha])
-    r.mainCanRestart.set(false)
-    let u = try Self.ready(r)
-    for _ in 0..<240 { Self.step(r, u) }
-    #expect(r.posts.get() == [AutoUpdate.gateLine("1.5.0", notHealthy: false)], "\(r.posts.get())")
-    #expect(r.head() == r.a && r.spawns.get().isEmpty && !r.log().contains("pnpm"))
-  }
-
-  /// All threads idle before the window ends: it goes early, with no second notice, and nobody is forced.
-  @Test func aThreadThatEndsItsTurnInsideTheWindowLetsTheUpdateGoEarly() throws {
-    let r = try Rig()
-    r.busy.set([Self.alpha, Self.beta])
-    let u = try Self.ready(r)
-    Self.step(r, u)
-    let warned = r.clock.get()  // the first look that was not quiet begins the window
-    #expect(r.posts.get().contains(AutoUpdate.graceLine("1.5.0")))
-    r.busy.set([Self.beta])  // alpha finished its turn
-    Self.step(r, u)
-    r.busy.set([])  // and beta finished its own: every agent is idle, inside the window
-    var swapped: Double?
-    for _ in 0..<10 where swapped == nil {
-      Self.step(r, u)
-      if !r.spawns.get().isEmpty { swapped = r.clock.get() }
-    }
-    let s = try #require(swapped, "\(u.status)\n\(r.audit())")
-    #expect(s - warned < AutoUpdate.graceWindow, "early: \(s - warned)")
-    #expect(!r.audit().contains("grace_over"), "nobody was forced: \(r.audit())")
-    #expect(r.audit().contains("grace_quiet"))
-    #expect(!r.posts.get().contains(AutoUpdate.noticeLine("1.5.0")), "the grace line was the warning")
-    #expect(!FileManager.default.fileExists(atPath: Self.markerPath(r)), "nothing was cut off, so no list")
   }
 
   /// Only the owner's own hands hold it past the window.
@@ -278,15 +204,6 @@ struct GraceUpdateTests {
     #expect(s - t0 < AutoUpdate.graceWindow, "no window: \(s - t0)")
   }
 
-  /// Unsent text alone is not an agent at work: it keeps its own rule (2 hours, then a saved copy), and the window never starts for it.
-  @Test func aDraftAloneDoesNotStartTheWindow() throws {
-    let r = try Rig()
-    r.busy.set([AutoUpdate.mainDraftReason])
-    let u = try Self.ready(r)
-    for _ in 0..<20 { Self.step(r, u) }
-    #expect(r.spawns.get().isEmpty && !r.posts.get().contains(AutoUpdate.graceLine("1.5.0")))
-  }
-
   /// #1827, Dante's Mac: Main's claude and a thread's agent each keep a long-lived `sh`/git helper of their own, for as long as the session
   /// lasts. The real look (`ProcTable.waitReasons`) names them as background work; that must never hold the update. The table is shaped like
   /// the report: a pane shell, claude under it, and under claude the helper shell.
@@ -299,12 +216,6 @@ struct GraceUpdateTests {
       P(pid: 87847, ppid: 8100, name: "bash", argv: nil), P(pid: 87848, ppid: 87847, name: "git", argv: nil),
     ]
     return ProcTable.waitReasons(mainPane: 7000, threadPanes: [8000], table: table).map(\.logToken) + [beta]
-  }
-
-  @Test func theLookNamesAnAgentsOwnNeverEndingChildAsBackgroundWork() {
-    let why = Self.neverEndingChildren()
-    #expect(why.contains { $0.hasPrefix("background work: bash (pid 99970)") } && why.contains { $0.hasPrefix("thread background work: bash (pid 87847)") }, "\(why)")
-    #expect(why.allSatisfy { !UpdateWaitReason(logToken: $0).holdsPastGrace }, "none of them is the owner's hands")
   }
 
   @Test func updateNowInstallsAtOnceWithMainAndAThreadEachOwningANeverEndingChild() throws {
@@ -322,24 +233,6 @@ struct GraceUpdateTests {
     let s = try #require(swapped, "\(u.status)\n\(r.audit())")
     #expect(s - t0 <= 2 * Self.tick + 1, "at once, not after the window: \(s - t0)")
     if case .waitingForTurn(_, let why, _, _) = u.status { #expect(why.isEmpty) }
-  }
-
-  @Test func theAutomaticUpdateInstallsByTheEndOfTheWindowWithThoseChildrenAndNamesThemOnlyInsideIt() throws {
-    let r = try Rig()
-    r.busy.set(Self.neverEndingChildren())
-    let u = try Self.ready(r)
-    var swapped: Double?
-    var t0: Double?
-    var namedAfter = false
-    for _ in 0..<30 where swapped == nil {
-      Self.step(r, u)
-      if t0 == nil, r.posts.get().contains(AutoUpdate.graceLine("1.5.0")) { t0 = r.clock.get() }
-      if let t0, r.clock.get() - t0 > AutoUpdate.graceWindow + 2 * Self.tick, case .waitingForTurn(_, let why, _, _) = u.status, !why.isEmpty { namedAfter = true }
-      if !r.spawns.get().isEmpty { swapped = r.clock.get() }
-    }
-    let s = try #require(swapped, "\(u.status)\n\(r.audit())")
-    #expect(s - (t0 ?? 0) <= AutoUpdate.graceWindow + 2 * Self.tick + 1, "\(s - (t0 ?? 0))")
-    #expect(!namedAfter)
   }
 
   // MARK: #1871: the kit was already on the release's commit

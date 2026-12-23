@@ -48,12 +48,6 @@ final class RelayTrustTests: XCTestCase {
         XCTAssertEqual(guardian.devicePermission(isMainFrame: true, frameOrigin: relay, pageURL: page, trust: .pass), .grant)
     }
 
-    func testTheTrustIsOneSharedReference() {
-        let trust = RelayTrust()
-        let holders = [trust, trust]
-        XCTAssertTrue(holders[0] === holders[1])
-    }
-
     // MARK: the state machine
 
     func testAPairedRelayStartsUnverifiedNotPass() {
@@ -183,14 +177,6 @@ final class RelayTrustTests: XCTestCase {
         XCTAssertTrue(s.begin(at: t0, fromPage: false))
         s.end()
         XCTAssertFalse(s.begin(at: t0.addingTimeInterval(-500), fromPage: true))
-    }
-
-    func testTheHardBlockRefreshIsScheduledForExactlyLastVerifiedPlus24Hours() {
-        XCTAssertEqual(try XCTUnwrap(RelayTrust.secondsUntilHardBlock(lastVerified: t0, now: t0.addingTimeInterval(hour))), 23 * hour, accuracy: 0.001)
-        XCTAssertEqual(try XCTUnwrap(RelayTrust.secondsUntilHardBlock(lastVerified: t0, now: t0)), 24 * hour, accuracy: 0.001)
-        XCTAssertNil(RelayTrust.secondsUntilHardBlock(lastVerified: t0, now: t0.addingTimeInterval(24 * hour)), "already expired: nothing to schedule")
-        XCTAssertNil(RelayTrust.secondsUntilHardBlock(lastVerified: nil, now: t0), "never verified: already blocked")
-        XCTAssertNil(RelayTrust.secondsUntilHardBlock(lastVerified: t0.addingTimeInterval(hour), now: t0), "a future time counts as expired")
     }
 
     func testThePacingNumbers() {

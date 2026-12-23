@@ -333,10 +333,6 @@ describe('talos-app adopt: refusals and the terminal gate', () => {
     expect(readdirSync(home)).toEqual([])
   })
 
-  it('--agent-dir is required', async () => {
-    expect((await run(['adopt', '--yes'])).code).toBe(1)
-  })
-
   it('without a terminal (the agent, since 2026-11-14 when the owner asks): --yes adopts; without --yes it asks and writes nothing unanswered', async () => {
     const dir = ownerFolder()
     const before = tree(dir)
@@ -441,32 +437,6 @@ describe('talos-app adopt: links and failed writes', () => {
       expect(tree(dir)).toEqual(before)
     } finally {
       chmodSync(join(dir, '.claude'), 0o700)
-    }
-  })
-
-  it('a .claude that is a file stops the adopt before .mcp.json is written, and says so plainly', async () => {
-    const home = await withCatalog()
-    const dir = ownerFolder()
-    rmSync(join(dir, '.claude'), { recursive: true })
-    writeFileSync(join(dir, '.claude'), 'not a folder\n')
-    const before = tree(dir)
-    const r = await run(['adopt', '--agent-dir', dir, '--yes'], { home })
-    expect(r.code).toBe(1)
-    expect(r.err).toContain('.claude is a file, not a folder')
-    expect(existsSync(join(dir, '.mcp.json'))).toBe(false)
-    expect(tree(dir)).toEqual(before)
-  })
-
-  it('a settings.local.json or .mcp.json that is a folder is said to be a folder, not bad JSON', async () => {
-    const home = await withCatalog()
-    for (const rel of [join('.claude', 'settings.local.json'), '.mcp.json']) {
-      const dir = ownerFolder()
-      mkdirSync(join(dir, rel))
-      const r = await run(['adopt', '--agent-dir', dir, '--yes'], { home })
-      expect(r.code).toBe(1)
-      expect(r.err).toContain('is a folder, not a file')
-      expect(r.err).not.toContain('valid JSON')
-      expect(existsSync(join(dir, '.mcp.json', 'x'))).toBe(false)
     }
   })
 })

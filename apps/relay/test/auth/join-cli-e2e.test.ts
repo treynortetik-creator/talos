@@ -1,3 +1,4 @@
+// gate-reads: apps/bridge/src/*
 // The real `talos-app join` (the bridge CLI, run by bun as its own process) against the real relay join handler over HTTP: the first
 // join, then `join --replace` from a normally joined Mac, and the refusals. No fake relay: the relay checks the signatures the CLI makes.
 // The relay sits on a loopback port, so the invite is a developer's (plain http) and the child runs with TALOS_APP_JOIN_DEV=1.

@@ -1,9 +1,16 @@
 // `/schedules/:id` (docs/SCHEDULES.md S5.3): when, how it runs, what it does, recent runs, the hold banner, and the action
 // bar. Run now confirms; Pause writes nothing; Edit, Delete and Turn on go through a card.
-import { runsInSession, type ScheduleDetailT, type ScheduleLastRunT, type ScheduleT } from '@talos-app/protocol'
+import {
+  runsInSession,
+  type ScheduleDetailT,
+  type ScheduleLastRunT,
+  type ScheduleT,
+  withoutMentions,
+} from '@talos-app/protocol'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Navigate, useParams, useSearchParams } from 'react-router'
 import { useTalos, useTalosClient } from '../../lib/client.ts'
+import { placeWords, useHost } from '../../lib/hostWords.ts'
 import { cn } from '../../ui/cn.ts'
 import { IconAlert, IconBack, IconMore } from '../../ui/icons.tsx'
 import {
@@ -19,15 +26,17 @@ import {
 import { Link } from '../../ui/link.tsx'
 import { Meander } from '../../ui/Meander.tsx'
 import { ScrollRegion } from '../../ui/ScrollRegion.tsx'
+import { ShowDetails } from '../../ui/ShowDetails.tsx'
 import { copyText } from '../cards/util.ts'
 import { useMediaQuery } from '../settings/useMedia.ts'
 import { useDetailPanel } from '../threads/DetailPanel.tsx'
+import { Markdown } from '../threads/Markdown.tsx'
 import { useAgentName } from '../threads/useThreads.ts'
 import { bothTimes, nextFire } from './clocks.ts'
-import { PROMPT_PREVIEW_LINES, RECENT_RUNS } from './constants.ts'
+import { COPY, PROMPT_PREVIEW_LINES, RECENT_RUNS } from './constants.ts'
 import { HeartbeatDetailBody, HeartbeatStatus } from './heartbeat/HeartbeatDetail.tsx'
 import { isHeartbeat } from './heartbeat/logic.ts'
-import { permissionWords, runKeyLabel, runNowAsk, runnerWords } from './logic.ts'
+import { onHold, permissionWords, runKeyLabel, runNowAsk, runnerWords } from './logic.ts'
 import { ProposalSheet } from './Proposal.tsx'
 import { ScheduleForm } from './ScheduleForm.tsx'
 import { SchedulesScreen, useTellAgent } from './SchedulesScreen.tsx'
@@ -126,6 +135,7 @@ function PanelDetail({ id }: { id: string }) {
 }
 
 function Detail({ s, embedded = false }: { s: ScheduleT; embedded?: boolean }) {
+  const host = useHost()
   const client = useTalosClient()
   const agent = useAgentName()
   const tell = useTellAgent()
@@ -188,7 +198,9 @@ function Detail({ s, embedded = false }: { s: ScheduleT; embedded?: boolean }) {
   const shownPrompt = promptAll ? lines : lines.slice(0, PROMPT_PREVIEW_LINES)
   const tooLong = detail.prompt_truncated
   const canWrite = t.macOnline
-  const held = s.today === 'held' || s.changed_outside
+  // the banner shows for any outside change; the scheduler may still run one (approval off), so the rest follows onHold
+  const held = onHold(s, health)
+  const changed = held || s.changed_outside
   const nextShown = !held && !s.paused && detail.next_runs.length > 0
   // `when_text` is on the Mac's clock: with no "Next:" line under it to say so, this one does
   const clocks = nextShown || !health ? null : bothTimes(nextFire(s.when, t.now, t.tz), t.tz, t.hereTz)
@@ -261,7 +273,9 @@ function Detail({ s, embedded = false }: { s: ScheduleT; embedded?: boolean }) {
               >
                 <IconBack />
               </Link>
-              <h1 className="m-0 min-w-0 flex-1 truncate font-display text-xl font-semibold">{s.name}</h1>
+              <h1 className="m-0 line-clamp-2 min-w-0 flex-1 font-display text-xl font-semibold [overflow-wrap:anywhere]">
+                {s.name}
+              </h1>
             </>
           )}
           <Popover open={menu} onOpenChange={setMenu}>
@@ -310,7 +324,7 @@ function Detail({ s, embedded = false }: { s: ScheduleT; embedded?: boolean }) {
       </div>
 
       <ScrollRegion label="Job details" className={cn('min-h-0 flex-1', embedded ? '' : 'overflow-y-auto')}>
-        {held ? (
+        {changed ? (
           <div
             role="status"
             data-testid="hold-banner"
@@ -318,7 +332,8 @@ function Detail({ s, embedded = false }: { s: ScheduleT; embedded?: boolean }) {
           >
             <p className="flex items-start gap-1.5">
               <IconAlert width={16} height={16} className="mt-0.5 shrink-0 text-warn" />
-              This job's instructions were changed outside the app. It won't run until you review the change.
+              This job's instructions were changed outside the app.
+              {held ? " It won't run until you review the change." : ' Review the change.'}
             </p>
             <Button
               variant="outline"
@@ -377,7 +392,7 @@ function Detail({ s, embedded = false }: { s: ScheduleT; embedded?: boolean }) {
 
         <Section title="What it does">
           {s.kind === 'command' ? (
-            <p className="m-0 text-sm text-text-2">This job runs a command. Edit it at the Mac.</p>
+            <p className="m-0 text-sm text-text-2">{placeWords(COPY.fixedJob, host)}</p>
           ) : (
             <>
               <pre
@@ -424,13 +439,13 @@ function Detail({ s, embedded = false }: { s: ScheduleT; embedded?: boolean }) {
       <div className="shrink-0 border-t border-line bg-surface p-3" data-testid="action-bar">
         <div className="mx-auto flex max-w-[760px] flex-wrap items-center gap-2">
           <Button
-            disabled={!canWrite || busy || s.today === 'held' || off}
+            disabled={!canWrite || busy || held || off}
             onClick={() => (ask && !ask.needsSheet ? void run('default') : setRunAsk(true))}
           >
             Run now
           </Button>
           {!off ? (
-            <Button variant="outline" disabled={!canWrite || busy || s.today === 'held'} onClick={pause}>
+            <Button variant="outline" disabled={!canWrite || busy || held} onClick={pause}>
               {s.paused ? 'Resume' : 'Pause'}
             </Button>
           ) : null}
@@ -438,7 +453,7 @@ function Detail({ s, embedded = false }: { s: ScheduleT; embedded?: boolean }) {
           {!s.enabled && s.editable && !isHeartbeat(s) ? (
             <Button
               variant="outline"
-              disabled={!canWrite}
+              disabled={!canWrite || held}
               onClick={() =>
                 setPropose({
                   title: `Turn on ${s.name}`,
@@ -455,10 +470,20 @@ function Detail({ s, embedded = false }: { s: ScheduleT; embedded?: boolean }) {
             </Button>
           ) : (
             <span className="text-sm text-text-2" data-testid="read-only-reason">
-              {s.read_only_reason ?? 'Edit it at the Mac.'}
+              {s.read_only_reason ? (
+                <>
+                  {placeWords('This one can only be changed at the Mac.', host)}
+                  <ShowDetails>{s.read_only_reason}</ShowDetails>
+                </>
+              ) : (
+                placeWords(COPY.editWhy, host)
+              )}
             </span>
           )}
-          <Button variant="ghost" onClick={() => tell(`About the scheduled job "${s.name}": `, s.thread_id)}>
+          <Button
+            variant="ghost"
+            onClick={() => tell(`About the scheduled job "${withoutMentions(s.name)}": `, s.thread_id)}
+          >
             Ask {agent}
           </Button>
         </div>
@@ -498,13 +523,14 @@ function Detail({ s, embedded = false }: { s: ScheduleT; embedded?: boolean }) {
               Loading…
             </p>
           ) : report?.error ? (
-            <p role="alert" className="mt-2 text-sm text-danger">
-              {report.error}
+            <p role="alert" className="m-0 mt-2 text-sm text-danger">
+              {placeWords(report.error, host)}
             </p>
           ) : (
-            <pre className="mt-2 max-h-96 overflow-auto whitespace-pre-wrap break-words font-mono text-sm">
-              {report?.text}
-            </pre>
+            // drawn as a chat reply is; no `run`, so a shell block in a report gets no Run button
+            <div className="mt-2 max-h-96 overflow-auto">
+              <Markdown text={report?.text ?? ''} diagrams />
+            </div>
           )}
           <SheetClose className="mt-3 min-h-11 text-sm text-text-2 underline">Close</SheetClose>
         </SheetContent>

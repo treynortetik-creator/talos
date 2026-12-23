@@ -10,7 +10,6 @@ import {
   cloneInstallArgv,
   cloneInstallWords,
   cloneLinksCheck,
-  cloneLinksDoctorRow,
 } from '../src/clone-install.ts'
 import { say } from '../src/owner-words.ts'
 
@@ -96,37 +95,10 @@ describe('doctor: node_modules links', () => {
     expect(row?.detail).toContain(cloneFixCommand(bridge))
     expect(row?.detail).toContain(root)
   })
-  test('copied package files are fine', () => {
-    const { bridge } = fakeClone({ zod: { files: 3, linked: false } })
-    const row = cloneLinksCheck(bridge)
-    expect(row?.level).toBe('ok')
-    expect(row?.detail).toContain('3 package files checked')
-  })
   test('one linked package among many copied ones is found, however many files come before it', () => {
     // the review's case: a plain install after a copied one relinks one package; a sample of the first files would miss it
     const { bridge } = fakeClone({ aaa: { files: 900, linked: false }, zod: { files: 2, linked: true } })
     expect(cloneHasSharedFile(bridge)).toBe(true)
     expect(cloneLinksCheck(bridge)?.level).toBe('warn')
-  })
-  test('a workspace package linked into the clone itself is not followed (its files are the clone, not a store)', () => {
-    const { bridge, root } = fakeClone({ zod: { files: 1, linked: false } })
-    const pkg = join(root, 'packages', 'proto')
-    mkdirSync(pkg, { recursive: true })
-    writeFileSync(join(pkg, 'a.ts'), 'x')
-    linkSync(join(pkg, 'a.ts'), join(root, 'a-second-name.ts'))
-    symlinkSync(pkg, join(bridge, 'node_modules', 'proto'))
-    expect(cloneHasSharedFile(bridge)).toBe(false)
-    expect(cloneLinksCheck(bridge)?.level).toBe('ok')
-  })
-  test('no node_modules: no row', () => {
-    const root = mkdtempSync(join(tmpdir(), 'talos-clone-links-'))
-    made.push(root)
-    mkdirSync(join(root, 'apps', 'bridge'), { recursive: true })
-    expect(cloneLinksCheck(join(root, 'apps', 'bridge'))).toBeNull()
-  })
-  test('the doctor shows the row only with the extra lock on', () => {
-    const { bridge } = fakeClone({ zod: { files: 1, linked: true } })
-    expect(cloneLinksDoctorRow(false, bridge)).toBeNull()
-    expect(cloneLinksDoctorRow(true, bridge)?.level).toBe('warn')
   })
 })

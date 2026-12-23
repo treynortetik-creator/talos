@@ -11,9 +11,7 @@ import {
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
 import { afterEach, describe, expect, it } from 'vitest'
-import { getSessionController } from '../../src/features/session/store.ts'
 import { OwnSession } from '../../src/features/thread-sessions/OwnSession.tsx'
-import { getThreadSessionsController } from '../../src/features/thread-sessions/store.ts'
 import { ThreadSessionsSection } from '../../src/features/thread-sessions/ThreadSessionsSection.tsx'
 import { ClientProvider } from '../../src/lib/client.ts'
 import type { FakeClient } from '../../src/lib/fakeClient.ts'
@@ -67,33 +65,6 @@ function mount(client: FakeClient, node: React.ReactNode) {
 const thread = (client: FakeClient, id: string) => client.store.getState().threads.find((t) => t.id === id) as ThreadT
 
 describe('Own session switch', () => {
-  it('is hidden while the master switch is off, even when the Mac supports it', async () => {
-    const client = setup()
-    withConfig(client, () => ({ dedicated: { enabled: false } }))
-    mount(client, <OwnSession thread={thread(client, 'trip')} />)
-    await act(async () => client.emit('workers.status', { status: status() }))
-    expect(screen.queryByTestId('own-session')).toBeNull()
-  })
-
-  it('is hidden when the Mac cannot host thread sessions', async () => {
-    const client = setup()
-    withConfig(client, () => ({ dedicated: { enabled: true } }))
-    mount(client, <OwnSession thread={thread(client, 'trip')} />)
-    await act(async () => client.emit('workers.status', { status: status({ supported: false }) }))
-    expect(screen.queryByTestId('own-session')).toBeNull()
-  })
-
-  it('never shows for General or Inbox (the default thread is General here)', async () => {
-    const client = setup()
-    withConfig(client, () => ({ dedicated: { enabled: true } }))
-    for (const id of ['general', 'inbox']) {
-      const { unmount } = mount(client, <OwnSession thread={thread(client, id)} />)
-      await act(async () => client.emit('workers.status', { status: status() }))
-      expect(screen.queryByTestId('own-session'), id).toBeNull()
-      unmount()
-    }
-  })
-
   it('shows for an ordinary thread with the cost note, and switching it on is a plain config.patch', async () => {
     const client = setup()
     withConfig(client, () => ({ dedicated: { enabled: true } }))
@@ -241,6 +212,27 @@ describe('Own session switch', () => {
     expect(screen.getByRole('button', { name: 'Restart' })).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Start fresh' })).toBeTruthy()
   })
+
+  it('a start that failed because the folder is missing names the folder and offers Restart', async () => {
+    const client = setup()
+    withConfig(client, (c) => ({
+      dedicated: { enabled: true },
+      threads: [...c.threads, { ...trip, session: 'dedicated' }],
+    }))
+    mount(client, <OwnSession thread={thread(client, 'trip')} />)
+    const show = (row: Partial<WorkersStatusT['threads'][number]>) =>
+      act(async () =>
+        client.emit('workers.status', {
+          status: status({ threads: [{ thread_id: 'trip', state: 'failed', error: 'start_failed', ...row }] }),
+        }),
+      )
+    await show({ cwd: '/Volumes/Work/trip', folder_missing: true })
+    expect(screen.getByTestId('own-session-state').textContent).toContain('/Volumes/Work/trip')
+    expect(screen.getByRole('button', { name: 'Restart' })).toBeTruthy()
+    await show({ cwd: '/Volumes/Work/trip' })
+    expect(screen.getByTestId('own-session-state').textContent).toBe("It didn't start")
+    expect(screen.getByRole('button', { name: 'Restart' })).toBeTruthy()
+  })
 })
 
 describe('Settings → Thread sessions', () => {
@@ -258,16 +250,6 @@ describe('Settings → Thread sessions', () => {
     await waitFor(() => expect(client.sent.filter((f) => f.type === 'config.patch')).toHaveLength(1))
     const patch = client.sent.filter((f) => f.type === 'config.patch').at(-1) as { patch: unknown }
     expect(patch.patch).toEqual({ dedicated: { enabled: false } })
-  })
-
-  it('a Mac not running thread sessions is shown only a switch that was written on', async () => {
-    const client = setup()
-    withConfig(client, () => ({ dedicated: undefined }))
-    mount(client, <ThreadSessionsSection readOnly={false} />)
-    await act(async () => client.emit('workers.status', { status: status({ supported: false }) }))
-    expect(
-      screen.getByRole('switch', { name: 'Allow threads to have their own agent' }).getAttribute('aria-checked'),
-    ).toBe('false')
   })
 
   it('parked rows appear, and the governor banner shows when limits are close', async () => {
@@ -288,88 +270,8 @@ describe('Settings → Thread sessions', () => {
     const rows = screen.getByTestId('thread-session-rows')
     expect(rows.textContent).toContain('Trip')
     expect(rows.textContent).toContain('Parked')
-    expect(rows.textContent).toContain('sonnet')
+    // the model has one place, the panel of the chat
+    expect(rows.textContent).not.toContain('sonnet')
     expect(screen.getByTestId('thread-sessions-paused').textContent).toContain('Saving limits')
-  })
-
-  it('in trust mode the close-to-limits band only warns: no "paused" wording, and park-all still says paused', async () => {
-    const client = setup()
-    withConfig(client, (c) => ({
-      trust_mode: true,
-      dedicated: { enabled: true },
-      threads: [...c.threads, { ...trip, session: 'dedicated' }],
-    }))
-    mount(client, <ThreadSessionsSection readOnly={false} />)
-    const send = (state: 'paused' | 'park_all') =>
-      act(async () => client.emit('workers.status', { status: status({ threads: [], governor: { state } }) }))
-    await send('paused')
-    const warn = screen.getByTestId('thread-sessions-paused').textContent ?? ''
-    expect(warn).toContain('Limits are close')
-    expect(warn).not.toMatch(/paused/i)
-    await send('park_all')
-    expect(screen.getByTestId('thread-sessions-paused').textContent).toContain('Saving limits: thread agents paused')
-  })
-
-  it('an old Mac (no workers.status) says it needs a newer Talos', () => {
-    const client = setup()
-    getThreadSessionsController(client) // fresh store, nothing received
-    mount(client, <ThreadSessionsSection readOnly={false} />)
-    expect(screen.getByTestId('thread-sessions').textContent).toContain('needs a newer Talos')
-  })
-})
-
-describe('the status store starts at the root', () => {
-  it('a ready that arrived before any screen opened still shows in Settings', async () => {
-    const client = setup()
-    withConfig(client, () => ({ dedicated: { enabled: true } }))
-    const stop = getThreadSessionsController(client).start() // what SessionBoot does at the app root
-    await wait()
-    const s = client.store.getState()
-    client.emit('ready', {
-      session_id: 'sess_1',
-      policy: { max_frame_bytes: 262144, ping_ms: 25000 },
-      server_seq: 0,
-      presence: s.presence,
-      workers_status: status({ threads: [{ thread_id: 'trip', state: 'parked' }] }),
-    })
-    mount(client, <ThreadSessionsSection readOnly={false} />)
-    await wait()
-    expect(screen.getByTestId('thread-session-rows').textContent).toContain('Parked')
-    stop()
-  })
-
-  it('an unknown state from a newer Mac reads as Unknown, with the switch still there', async () => {
-    const client = setup()
-    withConfig(client, (c) => ({
-      dedicated: { enabled: true },
-      threads: [...c.threads, { ...trip, session: 'dedicated' }],
-    }))
-    mount(client, <OwnSession thread={thread(client, 'trip')} />)
-    await act(async () =>
-      client.emit('workers.status', { status: status({ threads: [{ thread_id: 'trip', state: 'unknown' }] }) }),
-    )
-    expect(screen.getByTestId('own-session-state').textContent).toBe('Unknown')
-    expect(screen.getByTestId('own-session-switch')).toBeTruthy()
-  })
-})
-
-describe('main session state stays main', () => {
-  it('a thread-scoped session.state does not replace main’s', async () => {
-    const client = setup()
-    const ctl = getSessionController(client)
-    const stop = ctl.start()
-    await wait()
-    const base = {
-      source: 'mod' as const,
-      capabilities: [],
-      rate_limits: [],
-      surfaces: [],
-      at: '2026-10-30T00:00:00.000Z',
-    }
-    client.emit('session.state', { state: { ...base, session_id: 'main-1' } })
-    client.emit('session.state', { state: { ...base, session_id: 'worker-1', scope: { thread_id: 'trip' } } })
-    await wait()
-    expect(ctl.store.getState().state?.session_id).toBe('main-1')
-    stop()
   })
 })

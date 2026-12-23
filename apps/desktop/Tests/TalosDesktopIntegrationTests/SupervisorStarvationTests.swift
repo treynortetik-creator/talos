@@ -12,9 +12,9 @@ private final class Flag: @unchecked Sendable {
   }
 }
 
-/// The agents poll must not wait for a free thread in the process-wide dispatch pool (see `anEnterGetsThroughWhileTheDispatchPoolIsStarved`
-/// for how the pool is held). Like that test it starves every core, which would sabotage the suites running beside it, so it is off in the
-/// normal run and runs alone: `bash scripts/starvation-tests.sh`.
+/// The agents poll must not wait for a free thread in the process-wide dispatch pool: every cooperative thread is held in `usleep`. That
+/// starves every core, which would sabotage the suites running beside it, so it is off in the normal run and runs alone:
+/// `bash scripts/starvation-tests.sh`, which fails when it finds no test.
 @Suite("Supervisor with a starved dispatch pool", .serialized)
 struct SupervisorStarvationTests {
   /// The poll's subprocess is replaced by an answer that is never us, so what is left to starve is the supervisor's own hop out to

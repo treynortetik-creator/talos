@@ -65,14 +65,6 @@ describe('checkConfigPatch', () => {
     // a key that is still Mac-only
     expect(checkConfigPatch({ work: { surprise: 1 } })).toEqual({ ok: false, path: 'work.surprise' })
   })
-  it('work.retention and work.enabled are plain patches since 2026-11-14 (no work step-up)', () => {
-    expect(checkConfigPatch({ work: { retention: 'buffer' } })).toEqual({ ok: true })
-    expect(checkConfigPatch({ work: { label: 'x', retention: 'passthrough' } })).toEqual({ ok: true })
-  })
-  it('work.enabled is checked against the known ids, and asks for nothing more', () => {
-    expect(checkConfigPatch({ work: { enabled: ['slack'] } })).toEqual({ ok: true })
-    expect(checkConfigPatch({ work: { enabled: null, thread: 'x' } })).toEqual({ ok: true })
-  })
   it('forbids version, rev, unknown keys and deleting a leaf-only section', () => {
     for (const k of ['version', 'rev', 'nope']) expect(checkConfigPatch({ [k]: 1 })).toEqual({ ok: false, path: k })
     expect(checkConfigPatch({ work: null })).toEqual({ ok: false, path: 'work' })

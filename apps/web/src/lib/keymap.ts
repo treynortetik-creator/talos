@@ -69,8 +69,8 @@ const thread = (n: number): KeyEntry =>
 
 export const DEFAULT_KEYMAP: readonly KeyEntry[] = [
   e('palette', 'Command palette', 'Go to', { code: 'KeyK' }, { kind: 'ui', name: 'palette' }),
-  e('needsYou', 'Needs-you list', 'Go to', { code: 'KeyJ' }, { kind: 'ui', name: 'needs' }),
-  e('topCard', 'Open top Needs-you card', 'Go to', null, { kind: 'ui', name: 'topCard' }),
+  e('needsYou', 'Waiting for you', 'Go to', { code: 'KeyJ' }, { kind: 'ui', name: 'needs' }),
+  e('topCard', 'Open top waiting card', 'Go to', null, { kind: 'ui', name: 'topCard' }),
   e('searchMessages', 'Search messages', 'Go to', null, { kind: 'nav', to: '/search' }),
   e('schedules', 'Schedules', 'Go to', null, { kind: 'nav', to: '/schedules' }),
   e('memory', 'Nyx', 'Go to', null, { kind: 'nav', to: '/memory' }),

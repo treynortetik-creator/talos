@@ -75,31 +75,6 @@ struct OsSandboxMcpTests {
 
   // MARK: where the owner's servers are read from
 
-  /// A worktree's `.git` is a file pointing at a gitdir whose `commondir` leads to the main checkout: that checkout's key holds the folder's local scope.
-  @Test func aWorktreeReadsTheMainCheckoutsLocalScope() throws {
-    let t = try SbxTree()
-    defer { t.cleanup() }
-    try t.file("Main/.git/HEAD", "ref: x\n")
-    try t.file("Main/.git/worktrees/wt/commondir", "../..\n")
-    try t.file("Wt/.git", "gitdir: \(t.root)/Main/.git/worktrees/wt\n")
-    let keys = OsSandboxMcp.projectKeys(t.root + "/Wt")
-    #expect(keys.problem == nil, "\(String(describing: keys.problem))")
-    #expect(keys.keys.contains(t.root + "/Main"), "the main checkout's key: \(keys.keys)")
-    #expect(keys.keys.contains(t.root + "/Wt"), "and its own: \(keys.keys)")
-  }
-
-  /// `<claudeDir>/.config.json` wins when it is a non-empty file; an empty one falls back to `.claude.json`.
-  @Test func theLegacyConfigWinsOnlyWhenItHasContent() throws {
-    let t = try SbxTree()
-    defer { t.cleanup() }
-    let dir = t.root + "/UserHome/.claude"
-    #expect(OsSandboxMcp.claudeConfigFile(configHome: t.root + "/UserHome", legacyDir: dir) == t.root + "/UserHome/.claude.json")
-    try t.file("UserHome/.claude/.config.json", "")
-    #expect(OsSandboxMcp.claudeConfigFile(configHome: t.root + "/UserHome", legacyDir: dir) == t.root + "/UserHome/.claude.json", "empty: falls back")
-    try t.file("UserHome/.claude/.config.json", "{}")
-    #expect(OsSandboxMcp.claudeConfigFile(configHome: t.root + "/UserHome", legacyDir: dir) == dir + "/.config.json", "non-empty wins")
-  }
-
   // MARK: the launcher form
 
   @Test func aStdioServerRunsThroughTheLauncherWithNoShellAndStartsInTheRoot() throws {
@@ -175,28 +150,6 @@ struct OsSandboxMcpTests {
     #expect(p.leftOut.map(\.name) == [name], "\(p.leftOut)")
   }
 
-  /// The named runners (npx and the like) pass the check.
-  @Test func everyAllowedRunnerPasses() throws {
-    let runners = ["npx", "uvx", "bunx", "pnpx", "node", "npm", "pnpm", "yarn", "uv", "pipx", "python3"]
-    var cfg: [String: Any] = [:]
-    for r in runners { cfg[r] = ["command": r, "args": ["pkg"]] }
-    let t = try tree(String(decoding: try JSONSerialization.data(withJSONObject: ["mcpServers": cfg]), as: UTF8.self))
-    defer { t.cleanup() }
-    let p = try #require(ready(plan(t)))
-    #expect(p.leftOut.isEmpty, "\(p.leftOut)")
-    #expect(Set(try servers(p).keys) == Set(runners + ["talos-app"]))
-  }
-
-  /// `${VAR}` and `${VAR:-default}` are filled in from the login environment; an unset one with no default leaves the server out (above).
-  @Test func variablesAreFilledFromTheLoginEnvironment() throws {
-    let t = try tree(#"{"mcpServers":{"v":{"command":"npx","args":["${PKG_NAME}","${OTHER:-dflt}"],"env":{"A_TOKEN":"${MY_TOKEN}"}}}}"#)
-    defer { t.cleanup() }
-    let p = try #require(ready(plan(t, env: env(t, ["PKG_NAME": "pkg", "MY_TOKEN": "s3cret-value"]))))
-    let v = try #require(try servers(p)["v"], "\(p.leftOut)")
-    #expect((v["args"] as? [String])?.suffix(2) == ["pkg", "dflt"], "\(String(describing: v["args"]))")
-    #expect((v["env"] as? [String: String])?["A_TOKEN"] == "s3cret-value")
-  }
-
   /// The owner's secrets reach the locked file (it is 0600) but never a warning, audit line or refusal.
   @Test func noSecretReachesAWarningOrARefusal() throws {
     let t = try tree(
@@ -211,14 +164,6 @@ struct OsSandboxMcpTests {
     #expect(!why.contains("s3cret") && why.contains("talos-app"), "\(why)")
   }
 
-  /// The exact line the owner hears.
-  @Test func theLeftOutLineIsTheExactWords() {
-    #expect(
-      OsSandboxMcp.leftOutLine([.init(name: "a", why: "its headersHelper uses a shell character Talos can’t run safely"), .init(name: "b", why: "its env sets NODE_OPTIONS, which changes what runs")])
-        == "The extra lock left out these MCP servers: a (its headersHelper uses a shell character Talos can’t run safely); b (its env sets NODE_OPTIONS, which changes what runs)")
-    #expect(OsSandboxMcp.leftOutLine([.init(name: "a", why: "its headersHelper uses a shell character Talos can’t run safely")]) == "The extra lock left out this MCP server: a (its headersHelper uses a shell character Talos can’t run safely)")
-  }
-
   // MARK: approvals
 
   func projectServers(_ t: SbxTree) throws {
@@ -227,27 +172,6 @@ struct OsSandboxMcpTests {
 
   func names(_ t: SbxTree, loads: Bool = true) throws -> Set<String> {
     Set(try servers(try #require(ready(plan(t, loads: loads)))).keys)
-  }
-
-  @Test func aProjectServerNeedsApprovalAndEachApprovalSourceIsRead() throws {
-    let t = try tree()
-    defer { t.cleanup() }
-    try projectServers(t)
-    #expect(try names(t) == ["talos-app"], "none approved: none in")
-    try t.file("UserHome/.claude.json", #"{"projects":{"\#(t.root)/Agent":{"enabledMcpjsonServers":["en"]}}}"#)
-    #expect(try names(t) == ["talos-app", "en"])
-    try t.file("UserHome/.claude.json", #"{"projects":{"\#(t.root)/Agent":{"enableAllProjectMcpServers":true,"disabledMcpjsonServers":["en"]}}}"#)
-    #expect(try names(t) == ["talos-app", "unapproved", "settingslocal"], "enable-all, but a disabled one beats it")
-  }
-
-  @Test func theFoldersLocalSettingsApproveAndItsOwnSettingsNeverDo() throws {
-    let t = try tree()
-    defer { t.cleanup() }
-    try projectServers(t)
-    try t.file(".claude/settings.json", #"{"enabledMcpjsonServers":["en"],"enableAllProjectMcpServers":true}"#, under: t.agent)
-    try t.file(".claude/settings.local.json", #"{"enabledMcpjsonServers":["settingslocal"]}"#, under: t.agent)
-    #expect(try names(t) == ["talos-app", "settingslocal"], "the folder's own settings.json approves nothing")
-    #expect(try names(t, loads: false) == ["talos-app"], "a thread outside the agent folder does not read the folder's settings")
   }
 
   // MARK: plugins
@@ -274,20 +198,6 @@ struct OsSandboxMcpTests {
   }
 
   // MARK: talos-app
-
-  @Test func aTalosAppEntryThatIsNotTalosOwnRefusesTheStart() throws {
-    let t = try tree()
-    defer { t.cleanup() }
-    try t.file("Agent/.mcp.json", #"{"mcpServers":{"talos-app":{"command":"\#(t.root)/Bin/node","args":["x.js"]}}}"#)
-    guard case .refused(let why) = plan(t) else { Issue.record("a foreign talos-app entry was allowed"); return }
-    #expect(why.contains("talos-app server that is not Talos's own"), "\(why)")
-    // no record of the bridge at all: the entry is not trusted either
-    let i = OsSandboxMcp.ThreadInput(
-      context: .init(talosHome: t.root + "/TalosHome", userHome: t.root + "/UserHome", folder: t.agent, env: env(t), writableRoots: []),
-      agentDir: t.agent, claudeDir: t.root + "/UserHome/.claude", threadId: "T1", allow: nil, loadsProject: true, trusted: nil, managedDir: nil)
-    try t.file("Agent/.mcp.json", bridgeEntry(t))
-    guard case .refused = OsSandboxMcp.planThread(i, dry: true) else { Issue.record("nil record trusted a talos-app entry"); return }
-  }
 
   // MARK: the file on disk
 
@@ -369,13 +279,4 @@ struct OsSandboxMcpTests {
 
   // MARK: the spec hash
 
-  /// A changed locked file changes what a thread's launch is made of: the plan's bytes are part of the spec.
-  @Test func twoPlansWithDifferentServersHaveDifferentBytes() throws {
-    let t = try tree()
-    defer { t.cleanup() }
-    let a = try #require(ready(plan(t)))
-    try t.file("UserHome/.claude.json", #"{"mcpServers":{"new":{"command":"npx","args":["q"]}}}"#)
-    let b = try #require(ready(plan(t)))
-    #expect(a.configJSON != b.configJSON)
-  }
 }

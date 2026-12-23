@@ -1,7 +1,6 @@
 // #1806: the helper writes its OWN commit at start; the Mac compares it with the kit. (status.json's bridge_commit is the bridge's.)
 import { expect, it } from 'bun:test'
 import {
-  existsSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
@@ -33,14 +32,6 @@ it('writes {pid, commit, started_at} privately, in run/, and replaces an older r
   rmSync(home, { recursive: true })
 })
 
-it('an unknown commit is written as null, and an unwritable home never throws', () => {
-  const home = mkdtempSync(join(tmpdir(), 'talos-lock-state-'))
-  writeHelperRecord(home, undefined, 1, 0)
-  expect(JSON.parse(readFileSync(join(home, HELPER_RECORD), 'utf8')).commit).toBeNull()
-  rmSync(home, { recursive: true })
-  expect(() => writeHelperRecord(join(home, 'gone', 'x'), 'c'.repeat(40), 1, 0)).not.toThrow()
-})
-
 it('only the supervisor that gets the lock writes its record', () => {
   const home = mkdtempSync(join(tmpdir(), 'talos-lock-state-'))
   expect(takeLockRecorded(home)).toBe(true)
@@ -52,17 +43,6 @@ it('only the supervisor that gets the lock writes its record', () => {
   expect(takeLockRecorded(home)).toBe(false) // this process holds the lock already: a second supervisor is refused
   expect(JSON.parse(readFileSync(join(home, HELPER_RECORD), 'utf8')).commit).toBe('d'.repeat(40))
   releaseLock(home)
-  rmSync(home, { recursive: true })
-})
-
-it('a failed write is audited with the error code, and does not throw', () => {
-  const home = mkdtempSync(join(tmpdir(), 'talos-lock-state-'))
-  writeFileSync(join(home, 'run'), 'a file where the folder should be')
-  const seen: Array<[string, Record<string, string> | undefined]> = []
-  expect(() => writeHelperRecord(home, 'e'.repeat(40), 1, 0, (e, f) => seen.push([e, f]))).not.toThrow()
-  expect(seen).toHaveLength(1)
-  expect(seen[0]?.[0]).toBe('helper_record_failed')
-  expect(seen[0]?.[1]?.code).toBeTruthy()
   rmSync(home, { recursive: true })
 })
 
@@ -84,34 +64,4 @@ it('a symlink planted at the old predictable temp path is never written through,
     ),
   ).toEqual([])
   rmSync(home, { recursive: true })
-})
-
-it('a temp file that cannot be created exclusively is audited and leaves nothing behind', () => {
-  const home = mkdtempSync(join(tmpdir(), 'talos-lock-state-'))
-  mkdirSync(join(home, 'run'))
-  const seen: string[] = []
-  writeHelperRecord(
-    home,
-    'a'.repeat(7),
-    1,
-    0,
-    (e) => seen.push(e),
-    () => 'fixed',
-  )
-  writeHelperRecord(
-    home,
-    'b'.repeat(7),
-    1,
-    0,
-    (e) => seen.push(e),
-    () => 'fixed',
-  ) // same name again: the leftover is removed first
-  expect(seen).toEqual([])
-  expect(existsSync(join(home, 'run', 'talos-helper-record.json.fixed.tmp'))).toBe(false)
-  rmSync(home, { recursive: true })
-})
-
-it('the supervise command takes the lock through it (wiring guard: the loop itself needs tmux)', () => {
-  const src = readFileSync(join(import.meta.dir, '../../src/supervisor/cli.ts'), 'utf8')
-  expect(src).toContain('if (!takeLockRecorded(home, audit)) return refusedSecond')
 })

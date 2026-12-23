@@ -1,0 +1,51 @@
+// The cut-turn marker SDK Main's host leaves while a turn runs (`run/main-sdk-turn`, MAIN_TURN_FILE in main-wake.ts): the Mac app reads it as
+// "a turn is running", and the next start reads it to continue a turn that was cut.
+import { join } from 'node:path'
+import { readJsonFile, removeFile, writeJsonAtomic } from '../fsutil.ts'
+import { MAIN_TURN_FILE } from '../main-wake.ts'
+import type { MainDeps } from './main-deps.ts'
+import { MARKER_REFRESH_MS } from './main-sdk-limits.ts'
+
+export class MainTurnMarker {
+  private file: string | undefined
+  private markedAt = 0
+  private said = false
+  constructor(
+    private readonly d: Pick<MainDeps, 'wallMs' | 'audit'>,
+    /** The session the turn is in, and the times of its last continuations. */
+    private readonly turn: () => { session: string | null; times: number[] },
+  ) {}
+
+  /** Names the file for this run's home and returns the marker an earlier run left there. */
+  open(bridgeHome: string) {
+    this.file = join(bridgeHome, MAIN_TURN_FILE)
+    return readJsonFile<{ session?: string; times?: unknown; at?: unknown }>(this.file)
+  }
+  /** False until a start has named the file. */
+  get ready() {
+    return this.file !== undefined
+  }
+  /**
+   * Writes the marker. Never throws: a turn, a restart and a shutdown go on without it when the disk is full. A failed write is
+   * audited once until one works again, and tried again with the next refresh.
+   */
+  mark() {
+    if (!this.file) return
+    this.markedAt = this.d.wallMs()
+    try {
+      writeJsonAtomic(this.file, { ...this.turn(), at: this.markedAt }, 0o600, { durable: true })
+      this.said = false
+    } catch (e) {
+      if (!this.said)
+        this.d.audit('main_turn_write_failed', { error: String((e as Error)?.message ?? e).slice(0, 200) })
+      this.said = true
+    }
+  }
+  /** A turn longer than the continuation window must still read as fresh after a halt, so the marker is written again as it runs. */
+  refresh() {
+    if (this.d.wallMs() - this.markedAt >= MARKER_REFRESH_MS) this.mark()
+  }
+  clear() {
+    if (this.file) removeFile(this.file)
+  }
+}

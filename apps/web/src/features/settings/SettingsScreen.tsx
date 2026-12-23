@@ -1,9 +1,10 @@
-import { MEMORY_ROOTS_FEATURE, SHARE_FEATURE } from '@talos-app/protocol'
+import { MEMORY_ROOTS_FEATURE, SETTINGS_PLACES, SHARE_FEATURE } from '@talos-app/protocol'
 import { type ComponentType, lazy, Suspense, useEffect, useMemo } from 'react'
 import { Navigate, useLocation, useNavigate, useParams } from 'react-router'
 import { useTalos } from '../../lib/client.ts'
 import { useFeature } from '../../lib/v2Client.ts'
 import { cn } from '../../ui/cn.ts'
+import { GreekIcon } from '../../ui/GreekIcon.tsx'
 import {
   IconBack,
   IconBell,
@@ -20,6 +21,7 @@ import { Meander } from '../../ui/Meander.tsx'
 import { ScrollRegion } from '../../ui/ScrollRegion.tsx'
 import { useAgentUnsaved } from '../agent-config/useAgentUnsaved.ts'
 import { BugHeaderButton } from '../bugreport/BugButton.tsx'
+import { reportFromChat } from '../bugreport/fromChat.ts'
 import type { SettingsSectionProps } from '../contracts.ts'
 import { AboutBuild } from '../help/HelpAbout.tsx'
 import { HELP_PATH } from '../help/path.ts'
@@ -31,17 +33,18 @@ import { DeveloperSection } from './DeveloperSection.tsx'
 import { MediaRetentionSection } from './MediaRetentionSection.tsx'
 import { MemoryFoldersSection } from './MemoryFoldersSection.tsx'
 import { OpenSourceLicenses } from './OpenSourceLicenses.tsx'
-import { NOT_CONNECTED_LINE, useAgentRestartable, useWriteBlock } from './offline.ts'
+import { NOT_CONNECTED_LINE, useWriteBlock } from './offline.ts'
+import { ReadOnlyLine } from './ReadOnlyLine.tsx'
 import { ShortcutsSection } from './ShortcutsSection.tsx'
 import { AccountSection, AppearanceSection, ApprovalsSection, NotificationsSection } from './sections.tsx'
 import { SETTING_ANCHORS } from './settingsIndex.ts'
-import { useMediaQuery } from './useMedia.ts'
+import { PHONE_QUERY, useMediaQuery } from './useMedia.ts'
 
 // The section IDs are also the old bookmarks. Keep those routes independent of the words in the list.
 export const SETTINGS_GROUPS = [
   {
     id: 'account-devices',
-    title: 'Account & devices',
+    title: SETTINGS_PLACES.devices[0],
     task: 'Connect my phone',
     icon: IconUser,
     sections: ['account', 'names'],
@@ -69,7 +72,7 @@ export const SETTINGS_GROUPS = [
   },
   {
     id: 'privacy-sharing',
-    title: 'Privacy & sharing',
+    title: SETTINGS_PLACES.alwaysAllowed[0],
     task: 'What can my agent see?',
     icon: IconLink,
     sections: ['approvals', 'memory-folders', 'storage', 'integrations', 'share'],
@@ -143,6 +146,7 @@ export const WRITES_SYNCED_CONFIG = [
 export function AboutSection() {
   return (
     <div className="flex flex-col gap-6">
+      <h2 className="m-0 font-display text-xl font-semibold">About</h2>
       <AboutBuild />
       <OpenSourceLicenses />
     </div>
@@ -175,7 +179,7 @@ export function useSections(): Def[] {
 const panelLabels: Record<string, string> = {
   'connection-keys': 'Manage connection keys',
   names: 'Names',
-  approvals: 'Approvals',
+  approvals: SETTINGS_PLACES.alwaysAllowed[1],
   report: 'Report a problem',
   account: 'Your devices',
   session: 'Models and tools',
@@ -192,7 +196,7 @@ function useFocusAnchor(hash: string, sectionKey: string) {
   // biome-ignore lint/correctness/useExhaustiveDependencies: runs when the link or the open section changes
   useEffect(() => {
     const id = decodeURIComponent(hash.slice(1))
-    // Only the palette's anchors: other links (the Mac app's #devices) keep their own scrolling and focus.
+    // Only the known anchors: other links (the Mac app's #devices) keep their own scrolling and focus.
     if (!SETTING_ANCHORS.has(id)) return
     let tries = 0
     let timer = 0
@@ -216,9 +220,9 @@ export function SettingsScreen() {
   const { section } = useParams()
   const nav = useNavigate()
   const wide = useMediaQuery('(min-width: 768px)')
+  const phone = useMediaQuery(PHONE_QUERY)
   // Shortcuts are for a keyboard: the phone does not list them.
   const sections = useSections().filter((s) => s.id !== 'shortcuts' || wide)
-  const restartable = useAgentRestartable()
   const block = useWriteBlock()
   const agentUnsaved = useAgentUnsaved()
   const { search, hash } = useLocation()
@@ -259,6 +263,14 @@ export function SettingsScreen() {
   if (activeId === 'help') return <Navigate to={HELP_PATH} replace />
   if (wide && !section) return <Navigate to="/settings/account-devices" replace />
 
+  // A phone has no shortcuts page, so nothing there promises one.
+  const titleOf = (g: (typeof SETTINGS_GROUPS)[number]) =>
+    phone && g.id === 'appearance-shortcuts' ? 'Appearance' : g.title
+  const nameOf = (id: string) => panelLabels[id] ?? sections.find((s) => s.id === id)?.title
+  const links = group?.sections.filter(available) ?? []
+  // On a phone a single link to the page already open is left out, and so is a group title that only repeats the page's own.
+  const showLinks = !(phone && links.length === 1 && links[0] === activeId)
+
   const list = (
     <nav
       aria-label="Settings sections"
@@ -293,7 +305,7 @@ export function SettingsScreen() {
             >
               <Icon width={20} height={20} className="shrink-0 text-text-2" />
               <span className="min-w-0 flex-1">
-                {s.title}
+                {titleOf(s)}
                 <span className="block text-xs font-normal text-text-2">{s.task}</span>
               </span>
               {(s.id === 'agent-threads' && agentUnsaved.agent) ||
@@ -307,6 +319,24 @@ export function SettingsScreen() {
           )
         })}
       </div>
+      {/* a phone's menu is short: these two live here */}
+      {!wide && (
+        <div className="incised mt-4 flex shrink-0 flex-col divide-y divide-line overflow-hidden rounded-card bg-surface p-1">
+          <Link to="/memory" className="flex min-h-14 items-center gap-3 px-4 text-base">
+            <GreekIcon name="nyx" />
+            Nyx
+          </Link>
+          <button
+            type="button"
+            data-testid="settings-row-report-bug"
+            onClick={() => void reportFromChat(nav)}
+            className="flex min-h-14 items-center gap-3 px-4 text-left text-base"
+          >
+            <GreekIcon name="bug" />
+            Report a bug
+          </button>
+        </div>
+      )}
     </nav>
   )
 
@@ -314,11 +344,12 @@ export function SettingsScreen() {
     <div className="mx-auto w-full max-w-2xl p-4" data-testid="settings-body">
       {group && (
         <>
-          <h2 className="m-0 font-display text-xl font-semibold">{group.title}</h2>
-          <nav aria-label={group.title} className="my-3 flex flex-wrap gap-2 border-b border-line pb-3">
-            {group.sections.filter(available).map((id) => {
-              const item = sections.find((s) => s.id === id)
-              return (
+          {(showLinks || titleOf(group) !== nameOf(activeId ?? '')) && (
+            <h2 className={cn('m-0 font-display text-xl font-semibold', !showLinks && 'mb-3')}>{titleOf(group)}</h2>
+          )}
+          {showLinks && (
+            <nav aria-label={titleOf(group)} className="my-3 flex flex-wrap gap-2 border-b border-line pb-3">
+              {links.map((id) => (
                 <Link
                   key={id}
                   aria-current={activeId === id ? 'page' : undefined}
@@ -328,11 +359,11 @@ export function SettingsScreen() {
                   )}
                   to={id === 'help' ? HELP_PATH : `/settings/${group.id}?section=${id}`}
                 >
-                  {panelLabels[id] ?? item?.title}
+                  {nameOf(id)}
                 </Link>
-              )
-            })}
-          </nav>
+              ))}
+            </nav>
+          )}
         </>
       )}
       {Component && (
@@ -342,12 +373,12 @@ export function SettingsScreen() {
               {NOT_CONNECTED_LINE}
             </p>
           ) : null}
-          {block === 'mac' && ['limits', 'work-wording'].includes(activeId ?? '') && (
-            <p role="status" className="mb-3 text-sm text-text-2">
-              {restartable ? 'The agent is disconnected.' : 'Your Mac is offline.'} You can change these settings when
-              it reconnects.
-            </p>
-          )}
+          {/* the agent's own form (Agent, Names) shows the same line under its heading */}
+          {synced && block === 'mac' && activeId !== 'agent' && activeId !== 'names' ? (
+            <div className="mb-3">
+              <ReadOnlyLine />
+            </div>
+          ) : null}
           <Component
             key={activeId}
             readOnly={block !== null && synced}

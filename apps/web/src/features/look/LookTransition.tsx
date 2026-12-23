@@ -32,6 +32,8 @@ const realClock: Clock = {
   raf: (cb) => requestAnimationFrame(cb),
   cancelRaf: (h) => cancelAnimationFrame(h as number),
 }
+/** After a switch cut short, a thread chosen within this time is shown at once too: somebody is going through the list. */
+const QUICK_MS = 700
 // a crossfade needs no panel, so no slot: it is only ever read by the 3D scene
 const NO_SLOT = { index: 0, id: '', band: 0, angleIndex: 0, angleDeg: 0 }
 const reduced = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches
@@ -52,6 +54,8 @@ export function LookTransition() {
   const current = useRef<Dom | null>(null)
   const fade = useRef<{ end(): void } | null>(null)
   const controller = useRef<TransitionController | null>(null)
+  /** when a switch was last cut short, or a thread shown at once because of it */
+  const cutAt = useRef(Number.NEGATIVE_INFINITY)
   /** one stable face for the controller; each switch puts its own layer behind it */
   const face = useRef<Dom>({
     begin: (m) => current.current?.begin(m),
@@ -72,16 +76,13 @@ export function LookTransition() {
   const agent = state.config?.agent.name ?? 'Talos'
   const view = viewOf(loc.pathname, (id) => state.cards.find((c) => c.id === id)?.thread_id ?? null)
   const titleOf = (v: View) =>
-    v.kind === 'thread'
-      ? (state.threads.find((t) => t.id === v.id)?.name ?? v.id)
-      : v.kind === 'home'
-        ? agent
-        : 'Threads'
+    v.kind === 'thread' ? (state.threads.find((t) => t.id === v.id)?.name ?? v.id) : 'Threads'
 
   // Render phase on purpose: the page still shows the view being left, and this is the last moment it does.
   if (committed.current && committed.current.key !== loc.key && pending.current?.key !== loc.key) {
     const engine = engineNow()
     // a switch still running ends first, whatever the new page is, so the picture is of the real view
+    const during = controller.current?.busy || performance.now() - cutAt.current < QUICK_MS
     controller.current?.finishNow()
     fade.current?.end()
     fade.current = null
@@ -96,8 +97,12 @@ export function LookTransition() {
       titleOf,
       slotOf: (key) => engine?.slotFor(key) ?? NO_SLOT,
     }
-    const plan = planSwitch(input)
-    const why = explainSwitch(input)
+    const planned = planSwitch(input)
+    // another thread chosen while the jar was turning: it is shown at once, not after a second turn
+    const quick = during && planned?.mode === 'amphora'
+    if (quick) cutAt.current = performance.now()
+    const plan = quick ? null : planned
+    const why = quick ? ({ path: 'none', why: 'quick' } as const) : explainSwitch(input)
     // the 3D chunk is fetched when the page is idle; a switch that comes before it has arrived is a plain one
     // (the short crossfade needs no chunk)
     const needsEngine = plan?.mode === 'amphora'
@@ -151,7 +156,10 @@ export function LookTransition() {
       viewport,
       backdrop: () => BACKDROP,
       title: p.plan.to.title,
-      onTap: () => controller.current?.finishNow(),
+      onTap: () => {
+        cutAt.current = performance.now()
+        controller.current?.finishNow()
+      },
     })
     controller.current.start(p.plan)
   }, [loc.key])

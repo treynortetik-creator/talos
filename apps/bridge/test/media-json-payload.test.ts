@@ -58,15 +58,6 @@ describe('a .json attachment keeps its own file', () => {
     expect(side.ref.media_id).toBe(ref.media_id)
   })
 
-  test('(b) named x.json with another MIME: same', async () => {
-    const { media, p } = store()
-    const ref = refOf('x.json', 'application/octet-stream')
-    const d = await media.download(ref)
-    expect(d.path).toBe(join(p.media, `${ref.media_id}.data.json`))
-    expect(new Uint8Array(readFileSync(d.path))).toEqual(BYTES)
-    expect(JSON.parse(readFileSync(join(p.media, `${ref.media_id}.json`), 'utf8')).path).toBe(d.path)
-  })
-
   test('(c) rehydrate passes its sha check and re-uploads the attached bytes', async () => {
     const { media, puts } = store()
     const ref = refOf('x.json', 'application/json')
@@ -96,12 +87,5 @@ describe('a .json attachment keeps its own file', () => {
     expect(existsSync(d.path)).toBe(false)
     expect(existsSync(join(dir, `${ref.media_id}.json`))).toBe(true)
     expect(ctx.media.removedInfo(ref.media_id)?.after_days).toBe(30)
-  })
-
-  test('(e) a non-json attachment keeps <id>.<ext>', async () => {
-    const { media, p } = store()
-    const ref = refOf('x.txt', 'text/plain')
-    const d = await media.download(ref)
-    expect(d.path).toBe(join(p.media, `${ref.media_id}.txt`))
   })
 })

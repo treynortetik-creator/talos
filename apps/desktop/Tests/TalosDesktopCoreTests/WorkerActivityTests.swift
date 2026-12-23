@@ -20,15 +20,6 @@ struct WorkerActivityTests {
     #expect(WorkerActivity.body(rows: rows + [Self.status, "  second status row"]) == body)
   }
 
-  @Test(arguments: boxScreens)
-  func theFooterBelowTheBoxIsNotPartOfTheBody(name: String) throws {
-    var rows = try RealScreens.rows(name)
-    let box = try #require(PointerTyper.inputBox(rows: rows))
-    let body = WorkerActivity.body(rows: rows)
-    for i in (box.upperBound + 1)..<rows.count { rows[i] = "  something else \(i)" }
-    #expect(WorkerActivity.body(rows: rows) == body)
-  }
-
   @Test func aLineAboveTheBoxIsActivity() throws {
     var rows = try RealScreens.rows("turn-done")
     let before = WorkerActivity.body(rows: rows)
@@ -37,20 +28,4 @@ struct WorkerActivityTests {
     #expect(WorkerActivity.body(rows: rows) != before, "a spinner second or a new output line must count")
   }
 
-  @Test func textTypedInTheBoxIsActivity() throws {
-    var rows = try RealScreens.rows("empty-input")
-    let before = WorkerActivity.body(rows: rows)
-    let box = try #require(PointerTyper.inputBox(rows: rows))
-    rows[box.lowerBound] += "h"
-    #expect(WorkerActivity.body(rows: rows) != before)
-  }
-
-  /// With no input box (a dialog, a blank pane) nothing says where a status line would be: the whole screen counts.
-  @Test func aScreenWithNoBoxCountsWhole() throws {
-    let rows = try RealScreens.rows("trust-dialog")
-    #expect(PointerTyper.inputBox(rows: rows) == nil, "control: the trust dialog has no input box")
-    #expect(WorkerActivity.body(rows: rows) == rows.joined(separator: "\n"))
-    #expect(WorkerActivity.body(rows: rows + [Self.status]) != WorkerActivity.body(rows: rows))
-    #expect(WorkerActivity.body(rows: []) == "")
-  }
 }

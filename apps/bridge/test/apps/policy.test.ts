@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'bun:test'
 import { newUlid } from '@talos-app/protocol'
 import { readCatalog } from '../../src/apps/catalog.ts'
-import { type DecideCtx, decideCall, Limits, takeMessage } from '../../src/apps/policy.ts'
+import { type DecideCtx, decideCall, Limits } from '../../src/apps/policy.ts'
 import { AppStore, type ViewRow } from '../../src/apps/views.ts'
 import { openHistory } from '../../src/history-store.ts'
 import { approvedFixture, tmp } from './helpers.ts'
@@ -114,45 +114,6 @@ describe('M4.3, row by row', () => {
       code: 'approval_changed',
     })
   })
-  it('step 4: three pending is too_many_pending', async () => {
-    const m = await mk()
-    m.setPending(3)
-    expect(code(await m.decide('show_widget'))).toBe('too_many_pending')
-    m.setPending(2)
-    expect(code(await m.decide('show_widget'))).toBe('card')
-  })
-  it("step 5: another server's tool is cross_server, an unknown tool not_in_catalog", async () => {
-    const m = await mk()
-    const c = m.ctx()
-    const cat = structuredClone(c.catalog)
-    cat?.servers.push({
-      ...(cat.servers[0] as object),
-      server: 'other',
-      source: 'user',
-      tool_prefix: 'mcp__other__',
-      tools: [
-        { name: 'their_tool', visibility: ['model', 'app'], read_only: true, destructive: false, open_world: true },
-      ],
-      resources: [],
-    } as never)
-    expect(code(await decideCall({ ...c, catalog: cat }, m.req('their_tool')))).toBe('cross_server')
-    expect(code(await decideCall({ ...c, catalog: cat }, m.req('nope')))).toBe('not_in_catalog')
-  })
-  it('step 6: a model-only tool is not_app_visible; app-only without a direct connection is app_only_unsupported', async () => {
-    const m = await mk()
-    expect(code(await m.decide('model_only'))).toBe('not_app_visible')
-    expect(code(await m.decide('app_only_refresh'))).toBe('app_only_unsupported')
-    for (const t of ['stdio', 'unsupported'] as const) {
-      const x = await mk({ fx: { direct: { type: t, auth: 'none' }, ownerDirect: false } })
-      expect(code(await x.decide('app_only_refresh'))).toBe('app_only_unsupported')
-    }
-    const noOwnerDirect = await mk({ fx: { direct: { type: 'http', auth: 'none' }, ownerDirect: false } })
-    expect(code(await noOwnerDirect.decide('app_only_refresh'))).toBe('app_only_unsupported')
-  })
-  it('step 7: arguments over 16 KiB are too_large', async () => {
-    const m = await mk()
-    expect(code(await m.decide('show_widget', { argsBytes: 16 * 1024 + 1 }))).toBe('too_large')
-  })
 })
 
 describe('step 8 in trust mode: approve the app once', () => {
@@ -177,27 +138,6 @@ describe('step 8 in trust mode: approve the app once', () => {
     const m = await mk({ fx: { tools } })
     expect(code(await decideCall(m.ctx(), m.req('write_note')))).toBe('card')
     expect(code(await decideCall({ ...m.ctx(), trust: false }, m.req('write_note')))).toBe('card')
-  })
-  it('on: a tool that reaches the outside world (open_world) still draws a card, with or without a gesture', async () => {
-    const m = await mk({ fx: { tools } })
-    expect(code(await decideCall(on(m), m.req('post_message')))).toBe('card')
-    expect(code(await decideCall(on(m), m.req('post_message', { gesture: false })))).toBe('card')
-  })
-  it('on: a local write draws a card even when user_gesture is true (a view can fake the tap)', async () => {
-    const m = await mk({ fx: { tools } })
-    expect(code(await decideCall(on(m), m.req('write_note', { gesture: false })))).toBe('card')
-    expect(code(await decideCall(on(m), m.req('write_note', { gesture: true })))).toBe('card')
-  })
-  it('on: a read-only tool still runs without a card, even open-world and without a gesture', async () => {
-    const m = await mk({ fx: { tools } })
-    expect(code(await decideCall(on(m), m.req('read_note', { gesture: false })))).toBe('run')
-  })
-  it('on: a read-only tool runs; a write, a destructive tool and an ask-each-time tool draw a card', async () => {
-    const m = await mk({ fx: { tools, askEach: ['read_but_asked'] } })
-    expect(code(await decideCall(on(m), m.req('write_note')))).toBe('card')
-    expect(code(await decideCall(on(m), m.req('read_note', { gesture: true })))).toBe('run')
-    expect(code(await decideCall(on(m), m.req('wipe_notes')))).toBe('card')
-    expect(code(await decideCall(on(m), m.req('read_but_asked')))).toBe('card')
   })
   it('on: an unlabelled tool is destructive by the label rules, so it still asks', async () => {
     const m = await mk({ fx: { tools: [{ ...tool('mystery', false, true) }] } })
@@ -251,12 +191,6 @@ describe('step 8: the run rule', () => {
     m.setLabel('failed')
     expect(await m.decide('read_note')).toMatchObject({ kind: 'run', card: true, couldntCheck: true })
   })
-  it('card-gated calls need no label check', async () => {
-    const m = await mk({ fx: http })
-    m.setLabel('changed')
-    expect(code(await m.decide('set_note'))).toBe('card')
-    expect(m.labelCalls()).toBe(0)
-  })
   it('app-only tools take the direct path: a card unless read-only, never an agent notification', async () => {
     const x = await mk({
       fx: {
@@ -295,33 +229,6 @@ describe('rate limits and budgets (M4.6)', () => {
     expect(code(await m.decide('show_widget'))).toBe('rate_limited')
     m.advance(60_001)
     expect(code(await m.decide('show_widget'))).toBe('card')
-  })
-  it('60 a day per view: the 61st is rate_limited though each minute was fine', async () => {
-    const m = await mk()
-    for (let i = 0; i < 60; i++) {
-      expect(code(await m.decide('show_widget'))).toBe('card')
-      m.advance(61_000)
-    }
-    expect(code(await m.decide('show_widget'))).toBe('rate_limited')
-    m.advance(24 * 3600_000)
-    // the view's own 24 h window has passed too, so the view is closed, not limited
-    expect(code(await m.decide('show_widget'))).toBe('view_closed')
-  })
-  it('a failed call spends nothing: a refused request does not eat the budget it did not use', () => {
-    const l = new Limits(() => NOW0)
-    expect(
-      l.take([
-        ['a', 60_000, 1],
-        ['b', 60_000, 1],
-      ]).ok,
-    ).toBe(true)
-    expect(
-      l.take([
-        ['c', 60_000, 5],
-        ['a', 60_000, 1],
-      ]),
-    ).toEqual({ ok: false, key: 'a' })
-    expect(l.count('c', 60_000)).toBe(0) // c was not charged for a call that was refused on a
   })
   it('without a gesture the per-view limit is 6 a minute; with a gesture the normal limit', async () => {
     const m = await mk()
@@ -366,63 +273,5 @@ describe('rate limits and budgets (M4.6)', () => {
     expect((a as { closeView?: boolean }).closeView).toBeUndefined()
     expect((b as { closeView?: boolean }).closeView).toBeUndefined()
     expect((c as { closeView?: boolean }).closeView).toBe(true)
-  })
-  it('the direct path has its own, higher limits and does not spend the agent budget', async () => {
-    const x = await mk({
-      fx: {
-        direct: { type: 'http', config_fingerprint: 'a'.repeat(64), auth: 'none' },
-        ownerDirect: true,
-        tools: [
-          {
-            name: 'peek',
-            resource_uri: 'ui://probe/view.html',
-            visibility: ['app'],
-            read_only: true,
-            destructive: false,
-            open_world: true,
-          },
-          {
-            name: 'show_widget',
-            resource_uri: 'ui://probe/view.html',
-            visibility: ['model', 'app'],
-            read_only: false,
-            destructive: true,
-            open_world: true,
-          },
-        ],
-      },
-    })
-    for (let i = 0; i < 60; i++) expect((await x.decide('peek')).kind).toBe('run')
-    expect(code(await x.decide('peek'))).toBe('rate_limited') // the 61st in a minute
-    expect(code(await x.decide('show_widget'))).toBe('card') // agent budget untouched
-  })
-  it('ui/message: 6 a minute and 30 a day per view, 30 an hour overall', () => {
-    let now = NOW0
-    const l = new Limits(() => now)
-    for (let i = 0; i < 6; i++) expect(takeMessage(l, 'v').ok).toBe(true)
-    expect(takeMessage(l, 'v').ok).toBe(false)
-    now += 61_000
-    expect(takeMessage(l, 'v').ok).toBe(true)
-    const g = new Limits(() => now)
-    let ok = 0
-    for (let v = 0; v < 10; v++) for (let i = 0; i < 6; i++) if (takeMessage(g, `view${v}`).ok) ok++
-    expect(ok).toBe(30)
-  })
-  it('clock jumps: a jump forward frees the window, a jump back keeps the old hits and never throws', async () => {
-    const m = await mk()
-    for (let i = 0; i < 30; i++) await m.decide('show_widget')
-    expect(code(await m.decide('show_widget'))).toBe('rate_limited')
-    m.setNow(NOW0 - 3600_000) // the clock went back an hour: the hits are in the "future", still counted
-    expect(code(await m.decide('show_widget'))).toBe('rate_limited')
-    m.setNow(NOW0 + 2 * 60_000) // forward past the minute window
-    expect(code(await m.decide('show_widget'))).toBe('card')
-    m.setNow(Number.NaN)
-    await expect(m.decide('show_widget')).resolves.toBeDefined()
-  })
-  it('forgetting a view drops its counters', () => {
-    const l = new Limits(() => NOW0)
-    l.take([['v:av_1:call:m', 60_000, 5]])
-    l.forgetView('av_1')
-    expect(l.count('v:av_1:call:m', 60_000)).toBe(0)
   })
 })

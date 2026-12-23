@@ -1,8 +1,8 @@
 // Adapted from t3code packages/shared/src/markdownChunks.ts, commit a22a4f9b.
 // MIT, Copyright (c) 2026 T3 Tools Inc. Licence text: THIRD_PARTY_NOTICES.md.
 // Changes: reformatted for Biome (single quotes, no semicolons); the two interfaces are no longer exported (nothing imports
-// them by name). The splitting logic is unchanged. Ours: withMarkdownDefinitions puts the definitions before a block a piece
-// opened and has not closed (a fence a growing reply is still writing), not inside it.
+// them by name). Ours: the scan is restructured, and withMarkdownDefinitions adds the link definitions: at the top of every
+// piece after the first, and for the first piece at its end, or before a fence or display math it opens and has not closed.
 // About one screen of rendered Markdown; parsing costs up to ~40 ms per KB with tables and math.
 const CHUNK_TARGET_CHARS = 4 * 1024
 // A chunk past this (one huge fence or HTML block) is too slow to parse at once; show source.

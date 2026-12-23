@@ -4,18 +4,14 @@
 // `hello` must also name a pid in the recorded worker pane's process group and the nonce the supervisor wrote.
 
 import { execFileSync } from 'node:child_process'
-import { timingSafeEqual } from 'node:crypto'
 import { chmodSync, existsSync, lstatSync, mkdirSync, unlinkSync } from 'node:fs'
 import { createServer, type Server, type Socket } from 'node:net'
 import {
   type Frame,
   HUB_MAX_LINE_BYTES,
   HUB_RPC_MAX_TEXT,
-  type HubAskRuleT,
-  HubNotify,
   type HubPermT,
   type HubRuleNoticeT,
-  type HubRuleTakeT,
   HubWorkerLine,
   MAX_FRAME_BYTES,
   parseFrame,
@@ -24,34 +20,47 @@ import {
   threadSessionMode,
 } from '@talos-app/protocol'
 import { inspectRuleFile, ruleFileNotice, ruleKillSwitchPath } from '../action-rule-asks.ts'
+import {
+  closeReplaced,
+  noteSupersededTold,
+  refuseCardLater,
+  replacedInLedger,
+  sendCard,
+  supersededTold,
+} from '../card-replace.ts'
 import { CliLine, runCliOp } from '../cli-ops.ts'
 import { settingsReadText } from '../config-propose/settings-read.ts'
 import { type BridgeContext, postSystemNotice, threadRef } from '../context.ts'
 import type { PublicKeyInfo } from '../keys.ts'
 import { nyxHeader } from '../nyx-agents/hub.ts'
+import { removalsOf } from '../owed-removals.ts'
 import { wakeFleetLead } from '../peer/fleet-arrival.ts'
 import { peerInProcessTree } from '../permission/always-tools.ts'
 import { lockHolderPeer, recordedSupervisor } from '../permission/main-sdk-proof.ts'
 import { NeedsYouNotices } from '../permission/needs-you-notice.ts'
 import { workerScheduleTool } from '../schedules/worker-scope.ts'
 import { configuredRuntime } from '../sdk-thread/default-runtime.ts'
-import { liveSdkWorker } from '../sdk-thread/live-worker.ts'
+import { hostedSdkWorker, liveSdkWorker } from '../sdk-thread/live-worker.ts'
 import { MAIN_ASK_KEY, readMainLive } from '../sdk-thread/main-ask-proof.ts'
+import { agentFolder } from '../secrets/files.ts'
+import { askSecret } from '../tools/request-secret.ts'
 import { setInstructionsAs } from '../tools/thread-setup.ts'
 import { runCreateThread } from '../tools/threads.ts'
-import { frameBytes, OutboxEnqueueError } from '../transport.ts'
+import { frameBytes, OutboxEnqueueError, RelayRejectedError } from '../transport.ts'
 import { workerStatusSent } from '../worker/busy-line.ts'
 import { readNonce, WorkersReader, writeReady } from '../worker/files.ts'
 import { plainPath, projectCheckMissing, readProjectCheck } from '../worker/project-settings.ts'
 import type { WorkerStore } from '../worker/store.ts'
 import { cliParityRefusal } from './cli-parity.ts'
+import { type Conn, sameText } from './conn.ts'
+import { type HookHost, onNotify, onPermOver, onRule } from './hook-lines.ts'
 import { LookNudges } from './look-nudge.ts'
 import { peerRefused } from './peer-agent.ts'
 import { peerPidField } from './peer-pid.ts'
 import { recheckSettings } from './settings-recheck.ts'
 import { type BoundSocket, listenOwned, unlinkIfBound } from './socket-bind.ts'
 import { type FenceDeps, workerFrameProblem } from './worker-fence.ts'
-import { dropPage, FILE_TOOLS, type PageUp, runFileTool } from './worker-files.ts'
+import { dropPage, FILE_TOOLS, runFileTool } from './worker-files.ts'
 
 /** Frames a worker may hand the hub. */
 export const HUB_OUT_TYPES = new Set(['reply', 'card.create', 'card.update', 'status', 'receipt'])
@@ -59,6 +68,12 @@ const DURABLE = new Set(['reply', 'card.create', 'card.update'])
 const HELLO_WAIT_MS = 5_000
 /** How long an SDK allow waits for the runner's `perm_ack` before the card reads "no longer waiting". */
 const SDK_ACK_MS = 10_000
+
+/** Aborts when the connection closes. */
+function goneSignal(c: Conn): AbortSignal {
+  c.gone ??= new AbortController()
+  return c.gone.signal
+}
 
 /** The process group of a pid, or undefined when it is gone. */
 export function pgidOf(pid: number): number | undefined {
@@ -86,36 +101,6 @@ export type HubServerOptions = {
   pgidOf?: (pid: number) => number | undefined
 }
 
-type Conn = {
-  sock: Socket
-  peer_pid?: number
-  buf: string
-  thread?: string
-  features?: readonly string[]
-  /** A PermissionRequest hook's connection: one `perm` request, no hello, closed after the answer. */
-  perm?: AbortController
-  /** The hook's request id and whether it said (`perm_over`) that its prompt has ended: its close then aborts with the reason `prompt_over`. */
-  permId?: string
-  permOver?: boolean
-  /** An sdk request's connection: the runner's `perm_ack` settles this (false when the connection closes first or no ack comes in time). */
-  permAck?: (taken: boolean) => void
-  /** A Notification hook's connection: one `notify` line per connection (a second is ignored). */
-  notified?: boolean
-  /** A `talos-app` command's connection: one `cli` line per connection. The relay call may outlast the hello wait. */
-  cli?: boolean
-  /** What the session's hello showed, kept to prove it again before a thread-session op that signs for it (hub/worker-files.ts). */
-  proof?: { pid: number; nonce: string }
-  /** A page this session is sending in pieces (hub/worker-files.ts). */
-  page?: PageUp
-}
-
-/** Constant-time comparison for the session nonce. */
-function sameText(a: string, b: string): boolean {
-  const x = Buffer.from(a)
-  const y = Buffer.from(b)
-  return x.length === y.length && timingSafeEqual(x, y)
-}
-
 export class HubServer {
   private server: Server | undefined
   /** The socket file this instance bound, as (dev, ino): a close removes the path only while it still is this file. */
@@ -124,6 +109,7 @@ export class HubServer {
   private readonly workers: WorkersReader
   private readonly pgid: (pid: number) => number | undefined
   private readonly looks: LookNudges
+  private readonly hooks: HookHost
 
   constructor(
     private readonly ctx: BridgeContext,
@@ -133,6 +119,11 @@ export class HubServer {
     ctx.needsYou ??= new NeedsYouNotices(ctx)
     this.pgid = o.pgidOf ?? pgidOf
     this.looks = new LookNudges(ctx)
+    this.hooks = {
+      ctx,
+      write: (c, msg) => this.write(c, msg),
+      proveAsker: (msg, what, peerPid) => this.proveAsker(msg, what, peerPid),
+    }
   }
 
   get path(): string {
@@ -224,6 +215,7 @@ export class HubServer {
       // had ended, which the relay takes as "answered elsewhere, nothing to raise again"; a plain close is a crash or a wait that ran out.
       c.perm?.abort(c.permOver ? 'prompt_over' : undefined)
       c.permAck?.(false)
+      c.gone?.abort()
       dropPage({ ctx: this.ctx }, c)
     })
   }
@@ -246,7 +238,8 @@ export class HubServer {
       return c.thread ? undefined : this.refuse(c, 'bad_frame', 'not JSON')
     }
     // the Notification hook's one line (a kind and who asks, never the notification's text), before the worker lines
-    if (typeof raw === 'object' && raw !== null && (raw as { t?: unknown }).t === 'notify') return this.onNotify(c, raw)
+    if (typeof raw === 'object' && raw !== null && (raw as { t?: unknown }).t === 'notify')
+      return onNotify(this.hooks, c, raw)
     // a `talos-app` command asks for one named operation (cli-ops.ts), before the worker lines
     if (typeof raw === 'object' && raw !== null && (raw as { t?: unknown }).t === 'cli') return this.onCli(c, raw)
     if (typeof raw === 'object' && raw !== null && (raw as { t?: unknown }).t === 'nyx_header')
@@ -255,9 +248,9 @@ export class HubServer {
     if (!m.success) return c.thread ? undefined : this.refuse(c, 'bad_frame', 'not a hub line')
     const msg = m.data
     if (msg.t === 'perm') return this.onPerm(c, msg)
-    if (msg.t === 'perm_over') return this.onPermOver(c, msg)
+    if (msg.t === 'perm_over') return onPermOver(c, msg)
     if (msg.t === 'perm_ack') return void (c.permId === msg.id && c.permAck?.(msg.taken))
-    if (msg.t === 'ask_rule' || msg.t === 'rule_take') return this.onRule(c, msg)
+    if (msg.t === 'ask_rule' || msg.t === 'rule_take') return onRule(this.hooks, c, msg)
     if (msg.t === 'rule_notice') return this.onRuleNotice(c, msg)
     if (msg.t === 'hello') {
       if (c.thread) return // one hello per connection
@@ -373,6 +366,52 @@ export class HubServer {
         return answer(false, `The main bridge could not run config_propose: ${(e as Error).message}`.slice(0, 300))
       }
     }
+    // A private card for a password or key: asked as the thread this connection proved, its agent and its folder from the same proof,
+    // never from the request. A fleet lead and a thread that lost its own session are refused.
+    if (msg.tool === 'request_secret') {
+      if (threadSessionMode(ctx.config.config, thread) !== 'dedicated') return answer(false, noOwnSession(thread))
+      try {
+        const agent = ctx.config.thread(thread)?.name ?? thread
+        const id = typeof msg.args.call_id === 'string' ? msg.args.call_id.slice(0, 64) : ''
+        c.secretWaits ??= new Map()
+        c.secretStopped ??= new Set()
+        const { secretWaits: waits, secretStopped: stopped } = c
+        // The session's Stop: its call ended but the connection did not. It names the call (an id its worker made), never only the key's
+        // name, so a second call for the same name or a late stop cannot hit another call. It stops the WAITING only: the card stays, the
+        // owner can still answer, and the outcome reaches the agent as one note. A stop that comes first is remembered for its request.
+        // An older main without this treats the line as a request with no name and no reason and refuses it: no card is raised for it.
+        if (msg.args.stop === true) {
+          if (id === '') return answer(false, 'stop needs a call id')
+          waits.get(id)?.abort()
+          if (stopped.size >= 100) stopped.delete(stopped.values().next().value as string)
+          stopped.add(id)
+          return answer(true, 'stopped')
+        }
+        const mine = new AbortController()
+        if (id !== '') {
+          if (stopped.delete(id)) mine.abort()
+          else waits.set(id, mine)
+        }
+        const gone = goneSignal(c)
+        const onGone = () => mine.abort()
+        gone.addEventListener('abort', onGone, { once: true })
+        try {
+          const r = await askSecret(
+            ctx,
+            { threadId: thread, agentKey: agentFolder(thread), agent },
+            msg.args,
+            mine.signal,
+          )
+          return answer(r.ok, r.text)
+        } finally {
+          gone.removeEventListener('abort', onGone)
+          if (waits.get(id) === mine) waits.delete(id)
+        }
+      } catch (e) {
+        ctx.log.warn('hub: request_secret failed', { error: (e as Error).message })
+        return answer(false, 'The main bridge could not ask for the key. Nothing was asked.')
+      }
+    }
     // Slack replies (#1812): the thread is the one this connection proved; the record, the card and the send are main's.
     if (msg.tool === 'slack_reply' || msg.tool === 'slack_whoami') {
       if (threadSessionMode(ctx.config.config, thread) !== 'dedicated') return answer(false, noOwnSession(thread))
@@ -436,6 +475,7 @@ export class HubServer {
       note?: string,
       session?: { hash: string },
       answers?: Record<string, string>,
+      choices?: Record<string, number>,
     ) => {
       // the owner's note goes with a deny only, and "for this session" with an allow only; an older hook ignores the extra keys
       this.write(c, {
@@ -445,7 +485,7 @@ export class HubServer {
         reason: reason.slice(0, 300),
         ...(decision === 'deny' && note ? { note } : {}),
         ...(decision === 'allow' && session ? { session: true, session_hash: session.hash } : {}),
-        ...(decision === 'answer' && answers ? { answers } : {}),
+        ...(decision === 'answer' && answers ? { answers, ...(choices ? { choices } : {}) } : {}),
       })
       // an sdk allow keeps the connection until the runner says whether the ask took it (settled by `perm_ack`, the close or the clock)
       if ((decision === 'allow' || decision === 'answer') && ack) void ack.afterAllow().then(() => c.sock.end())
@@ -481,6 +521,7 @@ export class HubServer {
         ...(msg.cwd !== undefined ? { cwd: msg.cwd } : {}),
         ...(msg.permission_mode !== undefined ? { mode: msg.permission_mode } : {}),
         ...(msg.suggest !== undefined ? { suggest: msg.suggest } : {}),
+        ...(msg.answer_files ? { answer_files: true as const } : {}),
         // the call this prompt is for, when the hook tied it to exactly one PreToolUse record of its own session (relay.ts watchResult)
         ...(msg.session_id !== undefined ? { session_id: msg.session_id } : {}),
         ...(msg.tool_use_id !== undefined ? { tool_use_id: msg.tool_use_id } : {}),
@@ -496,6 +537,7 @@ export class HubServer {
         r.note,
         r.session && r.session_hash ? { hash: r.session_hash } : undefined,
         r.answers,
+        r.choices,
       )
   }
 
@@ -546,6 +588,7 @@ export class HubServer {
       {
         http: ctx.http,
         devices: ctx.devices,
+        revokeDevice: (id) => removalsOf(ctx).revoke(id),
         keyInfo: () => this.o.keyInfo?.(),
         settingsLocked: () => ctx.config.config.settings_lock === true,
         parity: (op, args, o) => cliParityRefusal(ctx, op, args, o),
@@ -580,37 +623,6 @@ export class HubServer {
     const mainPids = () => this.ctx.permission.sessionPids
     this.write(c, await nyxHeader({ ctx: this.ctx, workers: this.workers, mainPids }, c.peer_pid, raw))
     c.sock.end()
-  }
-
-  /**
-   * The kit's Notification hook (docs/CLAUDE-CODE.md C3.10): a session waits on the owner with no card. Proof as for `perm`; the bridge says ONE
-   * fixed sentence per kind per thread per ten minutes (needs-you-notice.ts). Always answered, and the answer decides nothing.
-   */
-  private async onNotify(c: Conn, raw: unknown) {
-    // first of all: a worker's own link or an open permission request is never answered or ended by a notify line, bad or not, and a second
-    // notify on the same connection is ignored
-    if (c.perm || c.thread || c.notified) return
-    c.notified = true
-    const m = HubNotify.safeParse(raw)
-    const id = m.success ? m.data.id : ''
-    const answer = (state: string) => {
-      this.write(c, { t: 'notify_result', id, state })
-      c.sock.end()
-    }
-    if (!m.success) return answer('bad_frame')
-    if (this.ctx.mode !== 'live') return answer('not_live')
-    const refused = this.proveAsker(m.data, 'notification', c.peer_pid)
-    if (refused) return answer(refused)
-    answer((await this.ctx.needsYou?.tell(m.data.kind, m.data.thread_id)) ?? 'none')
-  }
-
-  /**
-   * The hook's last line (docs/CLAUDE-CODE.md C3.5): its prompt has ended. Only on the connection that carries its own `perm` and only
-   * for that request id; anything else (before the request, another id) is ignored. It decides nothing by itself: it only changes why the
-   * card closes when the connection does.
-   */
-  private onPermOver(c: Conn, msg: { id: string }) {
-    if (c.perm && c.permId === msg.id) c.permOver = true
   }
 
   /**
@@ -743,45 +755,6 @@ export class HubServer {
     return this.settingsRefusal(MAIN_ASK_KEY, 'sdk permission request from Main', 'sdk')
   }
 
-  /**
-   * The kit's ask rules (kit/hooks/action-rules.py; action-rule-asks.ts). `ask_rule` waits for the owner's tap on the "Allow once"
-   * card (the card stays open if this connection closes); `rule_take` takes the one-use approval for exactly this call. Proof as
-   * for `perm`: the approval is bound to the session that asked. Every refusal is `none`, which leaves the action asking.
-   */
-  private async onRule(c: Conn, msg: HubAskRuleT | HubRuleTakeT) {
-    const answer = (decision: 'allow' | 'deny' | 'none', reason: string) => {
-      this.write(c, { t: 'rule_result', id: msg.id, decision, reason: reason.slice(0, 120) })
-      c.sock.end()
-    }
-    if (c.perm || c.thread) return // one request per connection, and a worker's own connection never carries one
-    const ac = new AbortController()
-    c.perm = ac
-    const asks = this.ctx.actionRuleAsks
-    if (this.ctx.mode !== 'live' || !asks) return answer('none', 'not_live')
-    const refused = this.proveAsker(msg, 'action rule request', c.peer_pid)
-    if (refused) return answer('none', refused)
-    const call = {
-      ...(msg.thread_id !== undefined ? { thread: msg.thread_id } : {}),
-      rule: msg.rule,
-      tool_name: msg.tool_name,
-      tool_input: msg.tool_input,
-      ...(msg.cwd !== undefined ? { cwd: msg.cwd } : {}),
-    }
-    if (msg.t === 'rule_take') {
-      const r = await asks.take(call)
-      return answer(r.decision, r.reason)
-    }
-    const r = await asks.ask(
-      {
-        ...call,
-        ...(msg.why !== undefined ? { why: msg.why } : {}),
-      },
-      ac.signal,
-      msg.wait_ms ?? 110_000,
-    )
-    if (!ac.signal.aborted) answer(r.decision, r.reason)
-  }
-
   /** The (file, content) pairs the owner was told about: one notice each until the file changes (a restart forgets; the hook asks again then). */
   private readonly ruleFilesTold = new Set<string>()
   /** When notices were posted: at most 3 an hour, however many files change. */
@@ -868,6 +841,10 @@ export class HubServer {
    * The proof a thread session gives: live bridge, a dedicated thread, a fresh supervisor, a recorded pane, the supervisor's
    * nonce, and a pid in that pane's process group. A `hello` also refuses a second connection for the thread; a hook's request
    * is made while the worker's own connection is up, so it does not.
+   *
+   * On the Mac the app writes workers.json and the helper (the live holder of supervisor.lock) runs the SDK agents, so a stale file does
+   * not mean the agent is gone: an SDK thread's child that is proven to be the helper's (`hostedEntry`) then stands for the recorded pane.
+   * A pane hook gets no such way in: an SDK thread's permission requests come from the supervisor (`proveSdkAsker`).
    */
   private checkWorkerProof(
     h: { thread_id: string; pid: number; nonce: string },
@@ -879,9 +856,13 @@ export class HubServer {
     if (threadSessionMode(ctx.config.config, h.thread_id) !== 'dedicated')
       return { code: 'not_owner', message: `thread ${h.thread_id} does not have its own session` }
     const file = this.workers.read()
-    if (!supervisorFresh(file, ctx.clock.now()))
-      return { code: 'worker_unavailable', message: 'the desktop supervisor is not running' }
-    const entry = file?.threads[h.thread_id]
+    const fresh = supervisorFresh(file, ctx.clock.now())
+    const entry = fresh ? file?.threads[h.thread_id] : kind === 'pane-hook' ? undefined : this.hostedEntry(h.thread_id)
+    if (!fresh && !entry)
+      return {
+        code: 'worker_unavailable',
+        message: 'the desktop supervisor is not running, or its record is out of date',
+      }
     if (!entry || entry.pane_pid <= 0)
       return { code: 'not_owner', message: `no worker is recorded for thread ${h.thread_id}` }
     const nonce = readNonce(ctx.paths.home, h.thread_id)
@@ -906,6 +887,14 @@ export class HubServer {
     if (kind === 'hello' && this.connectedThreads().includes(h.thread_id))
       return { code: 'worker_unavailable', message: `thread ${h.thread_id} already has a connected session` }
     return null
+  }
+
+  /** The SDK child of a thread whose runtime is `sdk` now, proven by its real parent, process group, start time and state; else undefined. */
+  private hostedEntry(id: string) {
+    const { ctx } = this
+    const thread = ctx.config.thread(id)
+    if (!thread || configuredRuntime(ctx.config.config, thread, ctx.config.sdkDefault) !== 'sdk') return undefined
+    return hostedSdkWorker(ctx.paths.home, id, ctx.clock.now()).entry
   }
 
   /** Validates a worker's frame (schema, size, thread) and sends it as the live bridge's own. */
@@ -935,7 +924,8 @@ export class HubServer {
       if (!sent) return { ok: false, code: 'not_sent', message: 'the app connection is down; the update was not sent' }
       return { ok: true, state: 'sent' }
     }
-    // a dedicated thread's agent reply goes out with `push: false` while the relay takes turn pushes: its turn pushes once, at its end
+    // a dedicated thread's agent reply goes out with `push: false` while the relay takes turn pushes (unless the
+    // owner has the thread on for everything): its turn pushes once, at its end
     // (router/turn-push.ts). What the turn owes is written now, before the send: a slow ack must not put the reply after the turn's end.
     const owed = f.type === 'reply' ? ctx.turnPush?.take(thread, f.message, f.silent === true) : undefined
     const out: Frame = f.type === 'reply' ? { ...f } : f
@@ -943,14 +933,22 @@ export class HubServer {
       delete out.push // The hub sets this marker once the turn owes a push.
       if (owed?.mark === true) out.push = false
     }
+    // the session replaced a card and closes it too, but it may end first, or be slower than the owner's next tap on the old one
+    const replaces = out.type === 'card.create' ? replacedInLedger(ctx, out.card) : undefined
+    const closes = out.type === 'card.update' && out.state === 'superseded' ? out.card_id : undefined
+    if (closes !== undefined && supersededTold(ctx, closes)) return { ok: true, state: 'sent' } // the app has heard it from here
     try {
-      const r = await ctx.transport.sendDurable(out)
+      const sent = out.type === 'card.create' ? sendCard(ctx, out, replaces) : ctx.transport.sendDurable(out)
+      if (closes !== undefined && ctx.store.outboxGet(out.id)) noteSupersededTold(ctx, closes)
+      const r = await sent
+      if (out.type === 'card.create' && replaces !== undefined) closeReplaced(ctx, out.card.id, replaces)
       // the worker's own confirm needs the ack back, which can be lost after the card went out: the hub confirms what it took
       if (out.type === 'card.create') this.o.store.confirmCardRaiser(out.card.id, ctx.clock.now())
       owed?.accepted()
       return { ok: true, state: r.state === 'acked' ? 'sent' : 'queued' }
     } catch (e) {
       owed?.undo()
+      if (out.type === 'card.create' && e instanceof RelayRejectedError) refuseCardLater(ctx, out.card.id)
       // nothing was queued, so no result will reach the app: the claim must stay recoverable if the worker now stops
       if (settledHere !== null && e instanceof OutboxEnqueueError) this.o.store.unsettleClaims([settledHere])
       const code = (e as { code?: string }).code ?? 'internal'

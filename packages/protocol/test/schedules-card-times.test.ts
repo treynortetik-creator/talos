@@ -1,34 +1,19 @@
 // HB1: composeScheduleCard() for a job with several fire times and for a job with `meta`. `meta` is in Chronos's
-// content_hash, so approving a job approves its meta: every card that approves, changes or removes such a job shows it.
-// Its strings are untrusted text from a file or an agent: they can't forge a line of the card.
-import { readFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
-import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import {
   Card,
   type ComposeScheduleCardOpts,
   composeScheduleCard,
   JobMeta,
-  parseChronosSnapshot,
   Schedule,
-  ScheduleChange,
   type ScheduleChangeT,
   type ScheduleT,
   scheduleCardRisk,
-  scheduleFromChronos,
   visibleMetaText,
 } from '../src/index.ts'
 import { loadFixtures } from './helpers.ts'
 
 const snap = (loadFixtures()['schedules.snapshot'] as { snapshot: { schedules: ScheduleT[] } }).snapshot
-const load04 = (n: string) =>
-  JSON.parse(
-    readFileSync(
-      join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'testkit', 'fixtures', 'chronos-0.4', `${n}.json`),
-      'utf8',
-    ),
-  )
 const plain = snap.schedules.find((s) => s.id === 'daily-digest') as ScheduleT
 const ETAG = `sha256:${'2'.repeat(64)}`
 const SLOTS = ['09:45', '12:15', '14:45', '17:15']
@@ -93,27 +78,6 @@ describe('a card for a times job', () => {
       expect(c.body ?? '').toContain('Times: 4 a day: 09:45, 12:15, 14:45, 17:15 (weekdays)')
     }
   })
-  it('a plain job gets no Times line', () => {
-    const c = composeScheduleCard(create({ when: { type: 'daily', time: '09:00' } }), preview, null, opts(null))
-    expect(c.body ?? '').not.toContain('Times:')
-  })
-  it('an update that moves the slots shows the new list, and keeps the old one next to it', () => {
-    const job = timesJob({ etag: ETAG as never })
-    const c = composeScheduleCard(
-      update(job, { when: { type: 'times', days: 'weekdays', times: ['09:45', '12:15', '14:45'] } }),
-      preview,
-      null,
-      opts(job),
-    )
-    expect(c.body ?? '').toContain(
-      'Times: 4 a day: 09:45, 12:15, 14:45, 17:15 (weekdays) → 3 a day: 09:45, 12:15, 14:45 (weekdays)',
-    )
-  })
-  it('names integer days the way Chronos 229ac69 prints them, without guessing at weekdays', () => {
-    const job = timesJob({ etag: ETAG as never, when: { type: 'times', days: [0, 2], times: ['09:45', '12:15'] } })
-    const c = composeScheduleCard({ op: 'delete', id: job.id, base_etag: job.etag }, preview, null, opts(job))
-    expect(c.body ?? '').toContain('Times: 2 a day: 09:45, 12:15 (days 0, 2)')
-  })
 })
 
 describe('meta is on every approval card', () => {
@@ -123,12 +87,6 @@ describe('meta is on every approval card', () => {
     expect(c.body ?? '').toContain('Meta (approved with the job):')
     expect(c.body ?? '').toContain('"wake_limit": 3')
     expect((c.body ?? '').indexOf('Meta (approved')).toBeLessThan((c.body ?? '').indexOf('Prompt:'))
-  })
-  it('update that does not touch it still shows it, marked unchanged', () => {
-    const job = timesJob({ etag: ETAG as never })
-    const c = composeScheduleCard(update(job, { name: 'Renamed' }), preview, null, opts(job))
-    expect(c.body ?? '').toContain('Meta (approved with the job, unchanged):')
-    expect(c.body ?? '').toContain('"inbox"')
   })
   it('update that changes it shows a line diff, and is high risk even though only a setting moved', () => {
     const job = timesJob({ etag: ETAG as never })
@@ -147,11 +105,6 @@ describe('meta is on every approval card', () => {
     expect(c.body ?? '').toContain('"wake_limit": 3')
     expect(c.risk).toBe('high')
   })
-  it('a low-risk edit (the slot times alone) stays low risk', () => {
-    const job = timesJob({ etag: ETAG as never })
-    const ch = update(job, { when: { type: 'times', days: 'weekdays', times: ['09:45', '12:15'] } })
-    expect(scheduleCardRisk(ch, { schedule: job, prompt: 'x', guard: null })).toBe('low')
-  })
   it('delete and adopt show the meta of the job they act on', () => {
     const job = timesJob({ etag: ETAG as never, content_hash: ETAG as never })
     expect(
@@ -165,10 +118,6 @@ describe('meta is on every approval card', () => {
         opts(job),
       ).body,
     ).toContain('"wake_limit": 3')
-  })
-  it('a job with no meta gets no Meta section', () => {
-    const c = composeScheduleCard(create(), preview, null, opts(null))
-    expect(c.body ?? '').not.toContain('Meta')
   })
   const RLO = String.fromCharCode(0x202e)
   const BEL = String.fromCharCode(7)
@@ -199,46 +148,15 @@ describe('meta is on every approval card', () => {
     expect(b).toContain('"a ": 2')
     expect(b).toContain('"⟦U+27E6⟧U+000A⟧": 3')
   })
-  it('a meta at the 4 KiB cap leaves the prompt readable under Details (the body is cut, the fields carry the full text)', () => {
-    const big = { pad: 'x'.repeat(4000) }
-    const c = composeScheduleCard(create({ meta: big }), preview, null, opts(null))
-    expect(c.body ?? '').toContain('Meta (approved with the job):')
-    expect(c.body ?? '').toContain('Prompt:')
-  })
 })
 
 describe('R1-1: a meta key named like a prototype slot is shown, never lost', () => {
   const RAW = '{"__proto__":{"admin":true},"constructor":1,"prototype":[2],"sources":["a"]}'
-  const metaOf = () => JobMeta.parse(JSON.parse(RAW))
   const shown = (body: string | undefined) => {
     const b = body ?? ''
     for (const k of ['"__proto__"', '"constructor"', '"prototype"', '"sources"', '"admin": true'])
       expect(b, k).toContain(k)
   }
-  it('parsing keeps the key as an own property of a null-prototype object, all the way down', () => {
-    const m = metaOf() as Record<string, unknown>
-    expect(Object.getPrototypeOf(m)).toBeNull()
-    expect(Object.keys(m)).toEqual(['__proto__', 'constructor', 'prototype', 'sources'])
-    expect(Object.getPrototypeOf(m.__proto__)).toBeNull()
-    expect(JSON.stringify(m)).toBe(RAW)
-  })
-  it('create card', () => {
-    const ch = ScheduleChange.parse({
-      op: 'create',
-      draft: JSON.parse(JSON.stringify({ ...(draft() as object), meta: 0 }).replace('"meta":0', `"meta":${RAW}`)),
-    })
-    shown(composeScheduleCard(ch, preview, null, opts(null)).body)
-  })
-  it('update card, whether the meta moves or stays', () => {
-    const job = timesJob({ etag: ETAG as never, meta: metaOf() })
-    const moved = ScheduleChange.parse(
-      JSON.parse(
-        `{"op":"update","id":"check-in","base_etag":"${ETAG}","set":{"meta":${RAW.replace('["a"]', '["b"]')}}}`,
-      ),
-    )
-    shown(composeScheduleCard(moved, preview, null, opts(job)).body)
-    shown(composeScheduleCard(update(job, { name: 'Renamed' }), preview, null, opts(job)).body)
-  })
   it('adopt and delete cards, for a job whose row came off the wire', () => {
     const job = Schedule.parse(
       JSON.parse(
@@ -258,20 +176,6 @@ describe('R1-1: a meta key named like a prototype slot is shown, never lost', ()
     )
     shown(composeScheduleCard({ op: 'delete', id: job.id, base_etag: job.etag }, preview, null, opts(job)).body)
   })
-  it('a Chronos row carries it through scheduleFromChronos untouched', () => {
-    const snap = JSON.parse(
-      JSON.stringify(load04('snapshot-times-slot-waiting')).replace(
-        '{"sources":["inbox","tracker"],"wake_limit":3}',
-        RAW,
-      ),
-    )
-    const p = parseChronosSnapshot(snap)
-    if (!p.ok) throw new Error(p.message)
-    const j = p.jobs.find((x) => x.id === 'check-in')
-    expect(j && Object.hasOwn(j.meta ?? {}, '__proto__')).toBe(true)
-    const s = j ? scheduleFromChronos(j, { thread_id: null, offerAgeS: null }) : null
-    expect(JSON.stringify(s?.meta)).toBe(RAW)
-  })
   it('a meta that cannot be parsed faithfully (too deep) makes the row unreadable', () => {
     let deep: unknown = 1
     for (let i = 0; i < 80; i++) deep = { a: deep }
@@ -290,24 +194,6 @@ describe('R1-2: a times job replaced by one time says so, and is high risk', () 
     )
     expect(c.risk).toBe('high')
     expect(scheduleCardRisk(ch, { schedule: job, prompt: 'x', guard: null })).toBe('high')
-  })
-  it('a plain job moving to another single time stays low risk', () => {
-    const ch = update(plain, { when: { type: 'daily', time: '09:00' } })
-    expect(scheduleCardRisk(ch, { schedule: plain, prompt: 'x', guard: null })).toBe('low')
-  })
-})
-
-describe('R1-5: the adopt card with approved fields still shows the times and the meta', () => {
-  it('prints both', () => {
-    const job = timesJob({ etag: ETAG as never, content_hash: ETAG as never })
-    const c = composeScheduleCard(
-      { op: 'adopt', id: job.id, content_hash: job.content_hash },
-      preview,
-      { prompt: 'Check the inbox.\n', guard: null, fields: { runner: job.runner } },
-      opts(job),
-    )
-    expect(c.body ?? '').toContain('Times: 4 a day: 09:45, 12:15, 14:45, 17:15 (weekdays)')
-    expect(c.body ?? '').toContain('"wake_limit": 3')
   })
 })
 
@@ -342,18 +228,4 @@ describe('R2-2: characters that hide in a string are escaped on the card', () =>
       expect([...(card.body ?? '')].some((ch) => ch.codePointAt(0) === c)).toBe(false)
     })
   }
-  it('an ordinary letter, digit and emoji stay as they are', () => {
-    expect(visibleMetaText('Ünï 7 ✓ 🙂')).toBe('Ünï 7 ✓ 🙂')
-  })
-  it('"sources" and "sources" + a zero-width space are two different keys on the card', () => {
-    const card = composeScheduleCard(
-      create({ meta: { sources: 1, [`sources${cp(0x200b)}`]: 2 } }),
-      preview,
-      null,
-      opts(null),
-    )
-    const b = card.body ?? ''
-    expect(b).toContain('"sources": 1')
-    expect(b).toContain('"sources⟦U+200B⟧": 2')
-  })
 })

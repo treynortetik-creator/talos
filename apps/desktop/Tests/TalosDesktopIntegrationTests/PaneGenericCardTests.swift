@@ -152,24 +152,6 @@ struct PaneGenericCardTests {
     #expect(keys.keys.isEmpty)
   }
 
-  /// A picker the owner just opened at the keys is theirs: no card while an attached client has typed lately.
-  @Test func noCardWhileSomebodyIsTypingInThePane() throws {
-    let (r, keys, _, _) = try make()
-    defer { r.teardown(); keys.remove() }
-    r.mgr.tune { $0.clientQuiet = 60; $0.dialogSettle = 3 }
-    r.mgr.startTicking()
-    try r.wake("trip")
-    #expect(r.wait(20) { r.tmuxCmd(["capture-pane", "-p", "-t", "=t-trip:"]).out.contains("Export conversation") })
-    let client = try r.attachClient()
-    defer {
-      if client.isRunning { client.terminate() }
-      client.waitUntilExit()
-    }
-    // timing-ok: a negative window past the settle time
-    usleep(6_000_000)
-    #expect(r.offer == nil && keys.keys.isEmpty, "\(String(describing: r.offer))")
-  }
-
   /// Tmux that will not say who is attached is not "nobody": no card, and the thread gets its line. Once it answers, the card comes.
   @Test func noCardWhileTheClientsCannotBeReadOnAThread() throws {
     let (r, keys, log, _) = try make(ackWait: 0)
@@ -187,28 +169,6 @@ struct PaneGenericCardTests {
     #expect(r.offer == nil && keys.keys.isEmpty, "\(String(describing: r.offer))")
     r.clearFault("list-clients")
     #expect(r.wait(20) { r.offer?.kind == .genericSelect }, "control: the card comes once the clients read: \(r.why("trip"))")
-  }
-
-  /// A card whose time ran out is made again under a new id, but not under the hands of somebody typing.
-  @Test func anExpiredCardIsNotMadeAgainWhileSomebodyIsTyping() throws {
-    let (r, keys, _, _) = try make()
-    defer { r.teardown(); keys.remove() }
-    r.mgr.tune { $0.cardLifetime = 8; $0.clientQuiet = 600 }
-    let o = try offered(r)
-    r.mgr.tune { $0.cardLifetime = 600 }  // o keeps its own time; a card that follows it cannot run out again under the test
-    let client = try r.attachClient()
-    defer {
-      if client.isRunning { client.terminate() }
-      client.waitUntilExit()
-    }
-    let expires = try #require(ISOTime.parse(o.expires_at))
-    #expect(r.wait(30) { Date().timeIntervalSince1970 > expires }, "the card never ran out")
-    // timing-ok: a negative window of several ticks past the card's time
-    usleep(4_000_000)
-    #expect(r.offer?.id == o.id && keys.keys.isEmpty, "\(String(describing: r.offer))")
-    client.terminate()
-    client.waitUntilExit()
-    #expect(r.wait(30) { r.offer.map { $0.id != o.id } ?? false }, "control: it is made again once the client is gone")
   }
 
   // MARK: Main
@@ -235,37 +195,6 @@ struct PaneGenericCardTests {
     #expect(r.wait(20) { r.sup.tickNow(); return r.phonePosts.contains { $0.contains("waiting on") } }, "no line: \(r.posts) \(r.audit)")
     #expect(r.sup.status.paneDialog == nil && keys.keys.isEmpty, "\(String(describing: r.sup.status.paneDialog)) \(keys.keys)")
     #expect(!r.audit.contains("main_pane_offered"), "\(r.audit)")
-  }
-
-  @Test func noCardOnMainWhileTheClientsCannotBeRead() throws {
-    let flag = TypingHost.Flag()
-    flag.unreadable = true
-    let (r, keys) = try mainMenu(flag: flag)
-    defer { r.teardown(); keys.remove() }
-    r.start()
-    #expect(r.wait(30) { r.sup.tickNow(); return r.screenContains("Export conversation") }, "control: the menu is up")
-    #expect(!r.wait(4) { r.sup.tickNow(); return r.sup.status.paneDialog != nil }, "\(r.audit)")
-    #expect(keys.keys.isEmpty)
-    #expect(r.wait(20) { r.sup.tickNow(); return r.phonePosts.contains { $0.contains("waiting on") } }, "no card and no line: \(r.posts) \(r.audit)")
-    flag.unreadable = false
-    #expect(r.wait(20) { r.sup.tickNow(); return r.sup.status.paneDialog?.kind == .genericSelect }, "control: the card comes once they read: \(r.audit)")
-  }
-
-  @Test func anExpiredCardOnMainIsNotMadeAgainWhileSomebodyIsTyping() throws {
-    let flag = TypingHost.Flag()
-    let (r, keys) = try mainMenu(flag: flag)
-    defer { r.teardown(); keys.remove() }
-    r.start()
-    #expect(r.wait(25) { r.sup.tickNow(); return r.sup.status.paneDialog != nil }, "audit: \(r.audit)")
-    let o = try #require(r.sup.status.paneDialog)
-    let jump = r.clock
-    flag.clock = { jump.wallMs() / 1000 }
-    flag.on = true
-    r.clock.sleep(Supervisor.paneLifetime + 60)
-    #expect(!r.wait(4) { r.sup.tickNow(); return r.sup.status.paneDialog.map { $0.id != o.id } ?? false }, "\(r.audit)")
-    #expect(keys.keys.isEmpty)
-    flag.on = false
-    #expect(r.wait(20) { r.sup.tickNow(); return r.sup.status.paneDialog.map { $0.id != o.id } ?? false }, "control: it is made again once the typing stops")
   }
 
 

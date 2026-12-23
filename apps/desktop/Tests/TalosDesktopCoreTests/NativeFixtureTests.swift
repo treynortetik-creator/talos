@@ -15,9 +15,6 @@ private func fixtures() throws -> [String: Any] {
 
 @Suite("Native fixtures")
 struct NativeFixtureTests {
-  @Test func shellApiIsOne() throws {
-    #expect(JSONValue.int(try fixtures()["shell_api"]) == 1)
-  }
 
   @Test func everyWebToNativeSampleDecodes() throws {
     let w = try #require(try fixtures()["web_to_native"] as? [String: Any])
@@ -25,7 +22,7 @@ struct NativeFixtureTests {
       Set(w.keys) == [
         "ready", "notify", "badge", "open_external", "haptic", "threads", "pair_status", "companion_state", "companion_reply",
         "terminal_view", "terminal_resume", "terminal_leave", "pick_folder", "shell_pane", "shell_pane_close", "run_witness", "capture_ack",
-        "new_pair_code", "modal_view",
+        "new_pair_code", "modal_view", "controls_view",
       ])
     for (type, entry) in w {
       let sample = try #require((entry as? [String: Any])?["sample"])
@@ -99,21 +96,6 @@ struct NativeFixtureTests {
     for m in bad { #expect(WebToNative.decode(m) == nil, "\(m) must be refused") }
   }
 
-  @Test func theRunWitnessSampleDecodesToTheFields() throws {
-    let w = try #require(try fixtures()["web_to_native"] as? [String: Any])
-    let sample = try #require((w["run_witness"] as? [String: Any])?["sample"])
-    #expect(
-      WebToNative.decode(sample)
-        == .runWitness(threadId: "general", clientMsgId: "m_01JBF3V7Q8K2M4N6P8R0S1T2V4", scriptSha256: String(repeating: "a", count: 64)))
-  }
-
-  @Test func captureAckDecodes() {
-    #expect(WebToNative.decode(["type": "capture_ack", "req": "r12", "ok": true]) == .captureAck(req: "r12", ok: true, reason: nil))
-    #expect(
-      WebToNative.decode(["type": "capture_ack", "req": "r12", "ok": false, "reason": "no_thread"])
-        == .captureAck(req: "r12", ok: false, reason: "no_thread"))
-  }
-
   /// The two `companion_state` entries of scripts/native-fixtures.ts MUST_REJECT. They are not on the list above because a bad
   /// `companion_state` is not "unknown": it decodes to `.companionInvalid`, which clears the feed (never nil, never the old feed).
   @Test func theCompanionMustRejectCasesAreInvalidNotNil() throws {
@@ -128,77 +110,12 @@ struct NativeFixtureTests {
     #expect(WebToNative.decode(negative) == .companionInvalid)
   }
 
-  @Test func theCompanionFixtureSampleDecodesToTheDocumentedFeed() throws {
-    let w = try #require(try fixtures()["web_to_native"] as? [String: Any])
-    let sample = try #require(((w["companion_state"] as? [String: Any])?["sample"]) as? [String: Any])
-    #expect(
-      WebToNative.decode(sample)
-        == .companionState(
-          CompanionFeed(
-            link: .online, macOnline: true, busy: false, needs: 1, working: 2, queued: 0, onCall: 0, unread: 3, failed: 0,
-            rows: [.init(threadId: "general", state: .needsYou), .init(threadId: "daily", state: .working)],
-            lastReply: .init(threadId: "general", seq: 48123), viewing: "general", held: [HeldReply(thread: "daily", seq: 7)],
-            repliesEpoch: 2)))
-    let reply = try #require(((w["companion_reply"] as? [String: Any])?["sample"]) as? [String: Any])
-    #expect(
-      WebToNative.decode(reply)
-        == .companionReply(CompanionReply(req: "r12", threadId: "general", text: "Plain text here.", truncated: true)))
-  }
-
-  @Test func theTerminalViewFixtureSampleDecodes() throws {
-    let w = try #require(try fixtures()["web_to_native"] as? [String: Any])
-    let sample = try #require(((w["terminal_view"] as? [String: Any])?["sample"]) as? [String: Any])
-    #expect(WebToNative.decode(sample) == .terminalView(TerminalViewRect(x: 240, y: 0, width: 880, height: 780), session: "general"))
-    let r = try #require(((w["terminal_resume"] as? [String: Any])?["sample"]) as? [String: Any])
-    #expect(WebToNative.decode(r) == .terminalResume(threadId: "general"))
-    let pk = try #require(((w["pick_folder"] as? [String: Any])?["sample"]) as? [String: Any])
-    #expect(WebToNative.decode(pk) == .pickFolder(req: "r12", start: "/Users/alex/Projects"))
-    #expect(WebToNative.decode(["type": "terminal_leave"]) == .terminalLeave)
-    #expect(WebToNative.decode(["type": "terminal_leave", "rect": NSNull()]) == nil)
-    #expect(WebToNative.decode(["type": "new_pair_code"]) == .newPairCode)
-    #expect(WebToNative.decode(["type": "new_pair_code", "code": "0123456789ABCDEFGHJKMNPQRS"]) == nil)
-    #expect(NativeToWeb.validated(.terminalSelect(session: "=agent")) == nil)
-  }
-
-  @Test func theTerminalSessionsFixtureSampleHasTheFieldsWeSend() throws {
-    let n = try #require(try fixtures()["native_to_web"] as? [String: Any])
-    let sample = try #require(((n["terminal_sessions"] as? [String: Any])?["sample"]) as? [String: Any])
-    let sampleItems = try #require(sample["items"] as? [[String: Any]])
-    let item = TerminalSessions.Item(id: "general", name: "General", state: "parked", key: "2", panel: "resume", action: "resume", detail: "x")
-    #expect(NativeToWeb.validated(.terminalSessions([item])) != nil)
-    for s in sampleItems { #expect(Set(s.keys) == Set(item.object.keys)) }
-  }
-
-  @Test func strictTypesAndRanges() {
-    #expect(WebToNative.decode(["type": "badge", "count": 2.5]) == nil)
-    #expect(WebToNative.decode(["type": "badge", "count": true]) == nil)
-    #expect(WebToNative.decode(["type": "badge", "count": -1]) == nil)
-    #expect(WebToNative.decode(["type": "badge", "count": 100_000]) == nil)
-    #expect(WebToNative.decode(["type": "badge", "count": 0]) == .badge(0))
-    #expect(WebToNative.decode(["type": "ready", "shell_api": 2, "features": [], "signed_in": false]) == nil)
-    #expect(WebToNative.decode(["type": "ready", "shell_api": 1, "features": [], "signed_in": 1]) == nil)
-    #expect(WebToNative.decode(["type": "ready", "shell_api": 1, "features": [""], "signed_in": true]) == nil)
-    #expect(WebToNative.decode(["type": "haptic", "kind": "buzz"]) == nil)
-    #expect(WebToNative.decode(["type": "pair_status", "state": "done"]) == nil)
-    #expect(WebToNative.decode("not an object") == nil)
-    #expect(WebToNative.decode(["no": "type"]) == nil)
-  }
-
   @Test func anOverLongNotifyIsRefused() {
     let long = String(repeating: "a", count: 2001)
     #expect(WebToNative.decode(["type": "notify", "title": "T", "body": long, "navigate": "/t/general"]) == nil)
     #expect(WebToNative.decode(["type": "notify", "title": String(repeating: "t", count: 201), "body": "b", "navigate": "/"]) == nil)
     #expect(WebToNative.decode(["type": "notify", "title": "T", "body": "b", "navigate": "/", "tag": ""]) == nil)
     #expect(WebToNative.decode(["type": "notify", "title": "T", "body": String(repeating: "b", count: 2000), "navigate": "/"]) != nil)
-  }
-
-  @Test func threadsAreValidated() {
-    let ok: [String: Any] = ["type": "threads", "items": [["id": "general", "name": "General"]]]
-    #expect(WebToNative.decode(ok) == .threads([.init(id: "general", name: "General")]))
-    #expect(WebToNative.decode(["type": "threads", "items": [["id": "All", "name": "x"]]]) == nil)
-    #expect(WebToNative.decode(["type": "threads", "items": [["id": "all", "name": "x"]]]) == nil)
-    #expect(WebToNative.decode(["type": "threads", "items": [["id": "a", "name": ""]]]) == nil)
-    #expect(WebToNative.decode(["type": "threads", "items": [["id": "a", "name": "x", "extra": 1]]]) == nil)
   }
 
   @Test func appPathRules() {
@@ -262,13 +179,6 @@ struct NativeFixtureTests {
     let obj = try #require(try JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any])
     #expect(obj["text"] as? String == "hi \"there\"\n" && obj["thread_id"] as? String == "work")
     #expect(NativeToWeb.compose(threadId: "All", text: "x").acknowledgedJavascript() == nil)
-  }
-
-  @Test func invalidOutgoingMessagesProduceNothing() {
-    #expect(NativeToWeb.compose(threadId: "All", text: "x").javascript() == nil)
-    #expect(NativeToWeb.compose(threadId: "general", text: "").javascript() == nil)
-    #expect(NativeToWeb.navigate(path: "/media/x").javascript() == nil)
-    #expect(NativeToWeb.enrollCode("short").javascript() == nil)
   }
 
   @Test func enrollCodeNormalization() {

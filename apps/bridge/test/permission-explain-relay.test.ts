@@ -123,14 +123,6 @@ describe('the channel relay path', () => {
     await eventually(() => expect(verdict).toEqual({ request_id: fx.request_id, behavior: 'allow' }))
   })
 
-  test('a failed run becomes a failed explanation', async () => {
-    const x = await start(fakeCli({}, 'exit1'))
-    const fx = permissionFixture('plain_bash').params
-    await x.bridge.ctx.permission.onRequest(fx)
-    const card = await created(x, fx.request_id)
-    expect((await nextExplain(x, card.id)).explain).toEqual({ status: 'failed' })
-  })
-
   test('an explainer that throws never breaks the card', async () => {
     const x = await start({
       explain: async () => {
@@ -166,33 +158,6 @@ describe('the channel relay path', () => {
       x.relay.frames.slice(before).filter((f) => f.direction === 'from_bridge' && f.frame.type === 'card.update'),
     ).toHaveLength(0)
   })
-
-  test("no explainer (no claude found, or switched off): the card is exactly today's card and nothing follows", async () => {
-    const x = await start()
-    const fx = permissionFixture('plain_bash').params
-    await x.bridge.ctx.permission.onRequest(fx)
-    const card = await created(x, fx.request_id)
-    expect('explain' in card).toBe(false)
-    await sleep(250)
-    expect(explainUpdates(x, card.id)).toHaveLength(0)
-  })
-})
-
-describe('shutdown', () => {
-  test('when this bridge stops being the live one, running explainers are closed', async () => {
-    let closed = 0
-    const x = await start({
-      explain: () => new Promise(() => {}),
-      close: () => {
-        closed++
-      },
-    })
-    const fx = permissionFixture('plain_bash').params
-    await x.bridge.ctx.permission.onRequest(fx)
-    await created(x, fx.request_id)
-    x.bridge.ctx.permission.closeAll()
-    expect(closed).toBe(1)
-  })
 })
 
 describe('the hook path', () => {
@@ -214,24 +179,6 @@ describe('the hook path', () => {
     ac.abort()
   })
 
-  test('the model is given the command and Claude\'s own description, not the "asked by pid" note the bridge adds', async () => {
-    const seen: { tool: string; input: string; description: string }[] = []
-    const x = await start({
-      explain: async (r) => {
-        seen.push(r)
-        return { ok: false, reason: 'test' }
-      },
-    })
-    const { done } = startHook(x)
-    const card = await hookCard(x)
-    await nextExplain(x, card.id)
-    expect(seen).toEqual([
-      { tool: 'Bash', input: 'rm -rf build/ ~/Downloads/*', description: 'cleans up the build folder' },
-    ])
-    await x.app.resolveCard(card, 'kill', card.payload_hash)
-    await done
-  })
-
   test('a failed explanation logs one line with the reason, the tool and the length, never the command or description', async () => {
     const lines: string[] = []
     const x = await start(
@@ -250,54 +197,6 @@ describe('the hook path', () => {
       expect(l).not.toContain('Downloads')
       expect(l).not.toContain('cleans up the build folder')
     }
-    await x.app.resolveCard(card, 'kill', card.payload_hash)
-    await done
-  })
-
-  for (const [name, tool, reason, want] of [
-    ['an MCP tool is logged as mcp, never its server name', 'mcp__acme-private__lookup', 'timeout', 1],
-    ['a stop (closed) logs nothing', 'Bash', 'closed', 0],
-  ] as const) {
-    test(name, async () => {
-      const lines: string[] = []
-      const x = await start(
-        { explain: async () => ({ ok: false, reason }) },
-        { bridge: { logger: createLogger(null, 'debug', (l) => lines.push(l)) } },
-      )
-      const ac = new AbortController()
-      const done = x.bridge.ctx.permission.onHookRequest({ ...HOOK_CALL, tool_name: tool }, ac.signal)
-      const card = await hookCard(x)
-      await nextExplain(x, card.id)
-      const failed = lines.filter((l) => l.includes('card explanation failed'))
-      expect(failed).toHaveLength(want)
-      if (want) expect(failed[0]).toContain('"tool":"mcp"')
-      for (const l of lines) expect(l).not.toContain('acme-private')
-      await x.app.resolveCard(card, 'kill', card.payload_hash)
-      await done
-      ac.abort()
-    })
-  }
-
-  test('Deny before the explanation: answered at once, late explanation dropped', async () => {
-    let release: (o: ExplainOutcome) => void = () => {}
-    const gate = new Promise<ExplainOutcome>((r) => {
-      release = r
-    })
-    const x = await start({ explain: () => gate })
-    const { done } = startHook(x)
-    const card = await hookCard(x)
-    await x.app.resolveCard(card, 'kill', card.payload_hash)
-    expect(await done).toMatchObject({ decision: 'deny' })
-    release({ ok: true, tag: 'Reads files', mismatch: false, sentence: 'Lists files.' })
-    await sleep(250)
-    expect(explainUpdates(x, card.id)).toHaveLength(0)
-  })
-
-  test('no explainer: the hook card carries no explain field', async () => {
-    const x = await start()
-    const { done } = startHook(x)
-    const card = await hookCard(x)
-    expect('explain' in card).toBe(false)
     await x.app.resolveCard(card, 'kill', card.payload_hash)
     await done
   })

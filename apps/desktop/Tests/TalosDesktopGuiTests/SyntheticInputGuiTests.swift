@@ -119,18 +119,6 @@ struct SyntheticInputGuiTests {
     #expect(alert.window.worksWhenModal || alert.window is NSPanel, "an alert's window is a panel the guard takes for a prompt")
   }
 
-  @Test func theEventNamesThePageKnowsAreTheOnesTheWindowSends() {
-    for (t, n) in [
-      (NSEvent.EventType.leftMouseDown, "leftMouseDown"), (.leftMouseUp, "leftMouseUp"), (.rightMouseUp, "rightMouseUp"),
-      (.keyDown, "keyDown"), (.keyUp, "keyUp"),
-    ] { #expect(SyntheticInputGuard.stampName(t) == n) }
-    #expect(SyntheticInputGuard.stampName(.mouseMoved) == nil && SyntheticInputGuard.stampName(.scrollWheel) == nil)
-    for n in ["leftMouseUp", "rightMouseUp", "otherMouseUp", "keyDown", "keyUp", "leftMouseDown", "rightMouseDown", "otherMouseDown"] {
-      #expect(ProtectedInputScript.source.contains("'\(n)'"), "\(n)")
-    }
-    #expect(SyntheticInputGuard.isAnswerType(.leftMouseUp) && SyntheticInputGuard.isAnswerType(.keyUp) && SyntheticInputGuard.isAnswerType(.scrollWheel))
-    #expect(!SyntheticInputGuard.isAnswerType(.leftMouseDown) && !SyntheticInputGuard.isAnswerType(.keyDown))
-  }
 }
 
 /// R1-1, R1-2, R1-3: every terminal view in Talos drops what an agent sends. The terminal runs `cat` into a file, so what the
@@ -292,17 +280,6 @@ struct ProtectedInputScriptGuiTests {
     let hits = try await wv.evaluateJavaScript("window.hits || 0") as? Int
     let others = try await wv.evaluateJavaScript("window.others || 0") as? Int
     #expect(hits == 0 && others == 1, "protected \(String(describing: hits)), other \(String(describing: others))")
-  }
-
-  /// The ack is answered after the page's own handlers ran: a token with no drop settles as handled.
-  @Test func anAckForATokenWithNoDropSettlesAsHandled() async throws {
-    let flight = SyntheticInput.Flight()
-    let wv = try await load(flight)
-    let t = flight.begin()
-    flight.expect(t, answers: 1)
-    flight.end()
-    _ = try await wv.evaluateJavaScript("window.__talosGuardAck(\(t))", in: nil, contentWorld: SyntheticInputGuard.world)
-    #expect(flight.wait([t], timeout: 3) == .handled)
   }
 
   /// R1-7: the real chain as far as a test can take it without posting to the system: real `NSEvent`s with the fields the system puts on

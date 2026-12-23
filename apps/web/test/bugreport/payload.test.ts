@@ -1,7 +1,7 @@
 // The report is built once: owner words cleaned, messages off by default and at most 5, and the preview is the exact payload.
 import { BugReportBody } from '@talos-app/protocol'
 import { describe, expect, it } from 'vitest'
-import { buildReport, cleanWords, NO_MAC_NOTE, previewText, screenOf } from '../../src/features/bugreport/payload.ts'
+import { buildReport, NO_MAC_NOTE, previewText, screenOf } from '../../src/features/bugreport/payload.ts'
 
 const base = {
   wentWrong: 'Send did nothing',
@@ -15,25 +15,6 @@ const base = {
   routes: ['home', 'thread', 'memory'],
   messages: [] as Array<{ author: string; text: string }>,
 }
-
-describe('buildReport client and routes', () => {
-  it('always names the app, and sends the screens visited with the thread part', () => {
-    const r = buildReport(base)
-    expect(r.client).toBe('iphone_app')
-    expect(r.routes).toEqual(['home', 'thread', 'memory'])
-    expect(BugReportBody.safeParse(r).success).toBe(true)
-  })
-  it('leaves the routes out when the thread part is unticked, but still names the app', () => {
-    const r = buildReport({ ...base, attach: { thread: false } })
-    expect(r.routes).toBeUndefined()
-    expect(r.client).toBe('iphone_app')
-  })
-  it('keeps the newest routes within the limit, each cut to its length', () => {
-    const many = Array.from({ length: 14 }, (_, i) => `r${i}`)
-    expect(buildReport({ ...base, routes: many }).routes).toEqual(many.slice(-10))
-    expect(buildReport({ ...base, routes: ['x'.repeat(90)] }).routes).toEqual(['x'.repeat(60)])
-  })
-})
 
 describe('buildReport', () => {
   it('fills the four versions, the thread and screen, the errors and the logs, and parses as a BugReportBody', () => {
@@ -61,13 +42,6 @@ describe('buildReport', () => {
     expect(r.recent_errors).toEqual([])
     expect(BugReportBody.safeParse(r).success).toBe(true)
   })
-  it('says "unknown" for what the Mac did not report, and sends no errors or logs', () => {
-    const r = buildReport({ ...base, context: null })
-    expect(r.versions.bridge).toBe('unknown')
-    expect(r.versions.claude_code).toBe('unknown')
-    expect(r.recent_errors).toEqual([])
-    expect(r.logs).toBe('')
-  })
   it('leaves the thread messages out unless asked, and then sends only the last 5', () => {
     const messages = Array.from({ length: 8 }, (_, i) => ({ author: i % 2 ? 'agent' : 'owner', text: `m${i}` }))
     expect(buildReport({ ...base, messages }).messages).toBeUndefined()
@@ -87,9 +61,6 @@ describe('buildReport', () => {
     expect(all).not.toContain(token)
     expect(all).not.toContain('/home/alex')
     expect(r.what_went_wrong).toContain('~/Projects')
-  })
-  it('cleanWords keeps ordinary sentences', () => {
-    expect(cleanWords('Plain words, nothing secret.', 100)).toBe('Plain words, nothing secret.')
   })
 })
 

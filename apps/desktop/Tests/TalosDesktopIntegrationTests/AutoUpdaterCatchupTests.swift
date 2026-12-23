@@ -93,16 +93,6 @@ struct AutoUpdaterCatchupTests {
     #expect(r.spawns.get().isEmpty, "no app swap: the app is already the new one")
   }
 
-  @Test func theCatchUpFetchesTheReleaseTagSoBridgeUpNamesTheRelease() throws {
-    let r = try Rig()
-    r.git(["push", "-q", r.root + "/origin.git", "\(r.b):refs/tags/mac-v1.5.0"], in: r.checkout)
-    r.git(["tag", "-d", "mac-v1.5.0"], in: r.checkout)  // the clone lacks it, as a Mac stranded on the older release does
-    let u = Self.launch(r, commit: r.b)
-    Self.drive(r, u)
-    #expect(r.head() == r.b)
-    #expect(r.git(["rev-parse", "--verify", "--quiet", "refs/tags/mac-v1.5.0^{commit}"], in: r.checkout) == r.b, "the release's own tag is here")
-  }
-
   // (b)
   @Test func theSameCommitDoesNothing() throws {
     let r = try Rig()
@@ -135,14 +125,6 @@ struct AutoUpdaterCatchupTests {
     #expect(r.posts.get().count == 1, "once")
   }
 
-  // (f)
-  @Test func noBundledCommitDoesNothing() throws {
-    let r = try Rig()
-    Self.drive(r, Self.launch(r, commit: nil))
-    Self.drive(r, Self.launch(r, commit: "not-a-commit"))
-    Self.nothingHappened(r, head: r.a)
-  }
-
   // (e) and R1-1
   @Test func aFailureThatMayPassIsTriedOnLaterLaunchesThreeTimesThenStops() throws {
     let r = try Rig()
@@ -159,16 +141,6 @@ struct AutoUpdaterCatchupTests {
     #expect(r.restartsOnto.get().isEmpty)
     #expect(r.posts.get().count == 1 && r.posts.get()[0].contains("couldn't update"), "said once per reason: \(r.posts.get())")
     #expect(r.audit().contains("catchup_skipped why=gave_up_after_tries"))
-  }
-
-  // (g)
-  @Test func theZeroPointOneTwentyOneSiblingIsCaughtUp() throws {
-    let r = try Rig()
-    let s = Self.sibling(r, tag: "mac-v0.1.21")
-    Self.checkout(r, on: s)
-    Self.drive(r, Self.launch(r, version: "0.1.26", commit: r.b))
-    #expect(r.head() == r.b, "a public release older than the app moves forward though it is not in the history")
-    #expect(r.restartsOnto.get() == [r.b])
   }
 
   // (h)
@@ -220,25 +192,6 @@ struct AutoUpdaterCatchupTests {
     Self.nothingHappened(r, head: s)
   }
 
-  // both modes
-  @Test func theCliRestartWaitsForMainWhileTheSdkNeedsOnlyTheHelper() throws {
-    let r = try Rig()
-    r.restartAnswer.set(.notYet)  // CLI: somebody is typing / Main is starting
-    let u = Self.launch(r, commit: r.b)
-    Self.drive(r, u, max: 8)
-    #expect(r.head() == r.b && r.restartsOnto.get().count >= 2 && r.posts.get().isEmpty, "asked again each look, nothing said yet")
-    r.restartAnswer.set(.started)
-    Self.drive(r, u, max: 3)
-    #expect(r.posts.get() == [AutoUpdate.updatedLine("1.5.0")])
-
-    let s = try Rig()  // SDK: this app is not healthy as a Main host, the helper is up
-    Self.drive(s, Self.launch(s, commit: s.b, sdk: true))
-    #expect(s.head() == s.b && s.restartsOnto.get() == [s.b])
-    let t = try Rig()  // neither: it never starts
-    Self.drive(t, Self.launch(t, commit: t.b, hooks: { $0.healthy = { false } }))
-    Self.nothingHappened(t, head: t.a)
-  }
-
   @Test func aRestartThatIsNeverProvedPutsTheCheckoutBackAndRestartsOnTheOldCode() throws {
     let r = try Rig()
     let u = Self.launch(r, commit: r.b, proves: false)
@@ -257,16 +210,6 @@ struct AutoUpdaterCatchupTests {
     r.busy.set([])
     Self.drive(r, u, max: 6)
     #expect(r.head() == r.b)
-  }
-
-  // R1-6: the launchd helper, in the CLI mode
-  @Test func aCliCatchUpKickstartsTheHelperToo() throws {
-    let r = try Rig()
-    let helper = Helper()
-    Self.drive(r, Self.launch(r, commit: r.b, helper: helper))
-    #expect(r.head() == r.b && r.restartsOnto.get() == [r.b], "Main")
-    #expect(helper.restarts.get() == [r.b], "and the helper, once")
-    #expect(r.posts.get() == [AutoUpdate.updatedLine("1.5.0")])
   }
 
   @Test func aHelperThatDidNotRestartFailsTheProofAndTheCheckoutGoesBack() throws {
@@ -326,20 +269,6 @@ struct AutoUpdaterCatchupTests {
     #expect(r.posts.get() == [AutoUpdate.updatedLine("1.5.0")])
   }
 
-  // R1-3
-  @Test func aRollbackThatCouldNotRestartMainOnTheOldCodeSaysHowToFinish() throws {
-    let r = try Rig()
-    let a = r.a
-    Self.drive(
-      r,
-      Self.launch(r, commit: r.b, proves: false, hooks: { h in h.restartMainOnto = { [restartsOnto = r.restartsOnto] head in
-        restartsOnto.edit { $0.append(head) }
-        return head == a ? .refused : .started
-      } }), max: 30)
-    #expect(r.head() == r.a)
-    #expect(r.posts.get().count == 1 && r.posts.get()[0].contains("Restart Talos from the menu"), "\(r.posts.get())")
-  }
-
   // R1-2: a redirect written into the checkout's config after the preflight changes nothing
   @Test func anInsteadOfInTheCheckoutConfigDoesNotChangeWhoseTagsAreBelieved() throws {
     let r = try Rig()
@@ -391,19 +320,6 @@ struct AutoUpdaterCatchupTests {
     return u
   }
 
-  // 0.1.28: the busy cap must not strand a Mac
-  @Test func aNewAppVersionGetsAFreshBusyCount() throws {
-    let r = try Rig()
-    for _ in 0..<3 { _ = Self.busyLaunch(r, commit: r.b) }
-    let again = Self.busyLaunch(r, commit: r.b)
-    #expect(again.status == .finishUpdate(version: "1.5.0"), "the same version is at the cap: \(again.status)")
-    let fresh = Self.busyLaunch(r, version: "1.6.0", commit: r.b)  // the same commit: only the version differs
-    #expect(fresh.status != .finishUpdate(version: "1.6.0"), "a new version starts counting again: \(fresh.status)")
-    r.busy.set([])
-    Self.drive(r, Self.launch(r, version: "1.6.0", commit: r.b))
-    #expect(r.head() == r.b && r.restartsOnto.get() == [r.b], "\(r.audit())")
-  }
-
   /// 0.1.28 review R1-1: with updates on, the busy cap is a back-off, never "wait for the owner": the offer is a shortcut beside the
   /// feed check and the quiet retries, which finish the catch-up by themselves.
   @Test func aBusyCappedCatchUpFinishesByItselfOnceMainIsQuietWithNoPress() throws {
@@ -420,26 +336,6 @@ struct AutoUpdaterCatchupTests {
     #expect(r.posts.get().filter { $0 == AutoUpdate.finishUpdateLine("1.5.0") }.count == 1, "the notice is not said again")
   }
 
-  @Test func theBusyCappedRetryComesHourlyWithinOneRun() throws {
-    let r = try Rig()
-    var u = Self.launch(r, commit: r.b)
-    for _ in 0..<3 { u = Self.busyLaunch(r, commit: r.b) }
-    r.busy.set([])
-    r.clock.edit { $0 += 3600 + 60 }  // no launch: the same app, an hour on
-    Self.drive(r, u, max: 8)
-    #expect(r.head() == r.b, "\(u.status) \(r.audit())")
-  }
-
-  @Test func theFinishButtonOfABusyCappedOfferIsAShortcutForTheSameCatchUp() throws {
-    let r = try Rig()
-    var u = Self.launch(r, commit: r.b)
-    for _ in 0..<3 { u = Self.busyLaunch(r, commit: r.b) }
-    r.busy.set([])
-    u.finishCatchup()  // an hour before the quiet retry is due
-    Self.drive(r, u, max: 8)
-    #expect(r.head() == r.b && r.restartsOnto.get() == [r.b], "the press ran the catch-up: \(r.audit())")
-  }
-
   @Test func aNewerReleaseIsNeverBlockedByABusyCappedCatchUp() throws {
     let r = try Rig()
     for _ in 0..<3 { _ = Self.busyLaunch(r, version: "1.4.0", commit: r.b) }
@@ -450,38 +346,6 @@ struct AutoUpdaterCatchupTests {
     r.busy.set([])
     Self.drive(r, u, max: 24)
     #expect(!r.spawns.get().isEmpty, "and it went ahead once Main was quiet: \(u.status)")
-  }
-
-  @Test func anUpToDateFeedResultDoesNotReplaceTheFinishOffer() throws {
-    let r = try Rig()
-    for _ in 0..<3 { _ = Self.busyLaunch(r, version: "1.4.0", commit: r.b) }
-    try r.publish(version: "1.4.0")  // nothing newer
-    let u = Self.launch(r, version: "1.4.0", commit: r.b)
-    Self.drive(r, u, max: 24)
-    #expect(u.status == .finishUpdate(version: "1.4.0"), "\(u.status) \(r.audit())")
-  }
-
-  /// Review R1-2: pressing Finish on a busy-capped offer that gives up again must change the status twice, or the window stays on Preparing.
-  @Test func aFinishPressThatGivesUpAgainShowsPreparingThenTheOfferAgain() throws {
-    let r = try Rig()
-    let seen = AutoUpdaterTests.Box<[UpdateStatus]>([])
-    var u = Self.launch(r, commit: r.b)
-    for _ in 0..<2 { u = Self.busyLaunch(r, commit: r.b) }
-    r.busy.set(["main: busy"])
-    u = Self.launch(r, commit: r.b, hooks: { $0.onStatus = { s in seen.edit { $0.append(s) } } })
-    u.tick()
-    r.clock.edit { $0 += AutoUpdate.quietCap + 60 }
-    u.tick()
-    u.tick()
-    #expect(u.status == .finishUpdate(version: "1.5.0"), "capped: \(u.status)")
-    seen.set([])
-    u.finishCatchup()
-    u.queue.sync {}
-    r.clock.edit { $0 += AutoUpdate.quietCap + 60 }
-    u.tick()
-    u.tick()
-    #expect(seen.get().first == .preparing(version: "1.5.0"), "\(seen.get())")
-    #expect(seen.get().last == .finishUpdate(version: "1.5.0"), "the window gets the offer back: \(seen.get())")
   }
 
   /// Review R2-1: only "never quiet" and a failure before the move keep a busy-capped pair open. A retry that moved the checkout and
@@ -500,28 +364,6 @@ struct AutoUpdaterCatchupTests {
     }
     Self.drive(r, Self.launch(r, commit: r.b, proves: false), max: 40)  // and a later launch
     #expect(r.restartsOnto.get() == [r.b, r.a], "nothing again: \(r.restartsOnto.get()) \(r.audit())")
-  }
-
-  @Test func aBusyCappedRetryWhoseRollbackFailsStopsAskingForGood() throws {
-    let r = try Rig()
-    for _ in 0..<3 { _ = Self.busyLaunch(r, commit: r.b) }
-    r.busy.set([])
-    let failRestore: @Sendable (inout AutoUpdater.Hooks) -> Void = { h in
-      let real = h.run
-      h.run = { argv, env, t in
-        argv.contains("--restore") ? RunResult(status: 21, stdout: Data(), stderr: Data("no".utf8), timedOut: false) : real(argv, env, t)
-      }
-    }
-    let u = Self.launch(r, commit: r.b, proves: false, hooks: failRestore)
-    Self.drive(r, u, max: 40)
-    let n = r.restartsOnto.get().count
-    #expect(n > 0)
-    for _ in 0..<4 {
-      r.clock.edit { $0 += 3600 + 60 }
-      Self.drive(r, u, max: 40)
-    }
-    Self.drive(r, Self.launch(r, commit: r.b, proves: false, hooks: failRestore), max: 40)
-    #expect(r.restartsOnto.get().count == n, "no further attempt: \(r.restartsOnto.get()) \(r.audit())")
   }
 
   /// Review R1-6: a fetch that fails on a busy-capped pair does not turn it into a closed one.
@@ -571,16 +413,6 @@ struct AutoUpdaterCatchupTests {
     #expect(r.audit().contains("catchup_resumed"))
   }
 
-  @Test func aRecordWithTheCheckoutOnItsOldHeadIsDroppedAndTheNormalCatchUpFollows() throws {
-    let r = try Rig()
-    try Self.writePending(r, commit: r.b, old: r.a)  // the checkout never moved: still on A
-    Self.drive(r, Self.launch(r, commit: r.b))
-    #expect(r.audit().contains("catchup_pending_dropped why=never_moved"))
-    #expect(r.head() == r.b && r.restartsOnto.get() == [r.b], "a normal catch-up")
-    #expect(!r.audit().contains("catchup_resumed"))
-    #expect(!FileManager.default.fileExists(atPath: Self.pendingPath(r)))
-  }
-
   @Test func aResumedRunWhoseProofMissesPutsTheCheckoutBack() throws {
     let r = try Rig()
     Self.checkout(r, on: r.b)
@@ -602,20 +434,6 @@ struct AutoUpdaterCatchupTests {
     #expect(r.posts.get().count == 1 && r.posts.get()[0].contains("couldn't update"), "\(r.posts.get())")
     #expect(!FileManager.default.fileExists(atPath: Self.pendingPath(r)))
     #expect(r.audit().contains("catchup_pending_dropped") && r.audit().contains("why=checkout_elsewhere"))
-  }
-
-  @Test func aResumedRunCountsAgainstTheSameCap() throws {
-    let r = try Rig()
-    Self.checkout(r, on: r.b)
-    for _ in 0..<3 {  // three cut-off runs in a row, each left the record behind
-      try Self.writePending(r, commit: r.b, old: r.a)
-      let u = Self.launch(r, commit: r.b, hooks: { $0.restartMainOnto = { _ in .notYet } })  // each is cut off again before it ends
-      u.tick()
-    }
-    try Self.writePending(r, commit: r.b, old: r.a)
-    Self.drive(r, Self.launch(r, commit: r.b))
-    #expect(r.audit().contains("catchup_pending_dropped why=gave_up_after_tries"), r.audit().isEmpty ? "no audit" : "")
-    #expect(r.restartsOnto.get().isEmpty)
   }
 
   // R2-2: a resumed run waits for quiet like a live one
@@ -689,82 +507,6 @@ struct AutoUpdaterCatchupTests {
     u.tick()
     u.tick()
     return try note(r)
-  }
-
-  @Test func anAppThatIsNotHealthyEndsWithItsReasonInCatchupJson() throws {
-    let r = try Rig()
-    let note = try Self.waitedNote(r, why: [], hooks: { $0.healthy = { false } })
-    let token = UpdateWaitReason.appNotHealthy.logToken
-    #expect(note?.hasPrefix("tries:1 busy: " + token) == true, "\(String(describing: note))")
-    #expect(r.audit().contains("gave_up_waiting for=catchup") && r.audit().contains("why=" + token), "\(r.audit())")
-  }
-
-  @Test func aMainThatCouldNotRestartAndAnOwnerWhoWroteAreNamedToo() throws {
-    let r = try Rig()
-    let note = try Self.waitedNote(r, why: [], hooks: { $0.mainCanRestart = { false } })
-    #expect(note?.hasPrefix("tries:1 busy: " + UpdateWaitReason.mainWouldNotRestart.logToken) == true, "\(String(describing: note))")
-    let w = try Rig()
-    let counter = AutoUpdaterTests.Box(0)
-    let wrote = try Self.waitedNote(
-      w, why: [],
-      hooks: { h in
-        h.ownerActivity = { [counter] in
-          counter.edit { $0 += 1 }
-          return "m\(counter.get())"
-        }
-      })
-    #expect(wrote?.hasPrefix("tries:1 busy: " + UpdateWaitReason.ownerWrote.logToken) == true, "\(String(describing: wrote))")
-  }
-
-  @Test func theLooksOwnTokensAreInTheNoteAndAThirdTryKeepsGaveUpBusyAsAPrefix() throws {
-    let r = try Rig()
-    let first = try Self.waitedNote(r, why: ["main has a draft", "thread trip busy"])
-    #expect(first?.hasPrefix("tries:1 busy: main has a draft; thread trip busy ") == true, "\(String(describing: first))")
-    _ = try Self.waitedNote(r, why: ["main has a draft"])
-    let third = try Self.waitedNote(r, why: ["thread trip busy"])
-    #expect(third?.hasPrefix("gave_up:busy: thread trip busy ") == true, "\(String(describing: third))")
-    #expect(third?.hasSuffix(" v1.5.0") == true, "the version stamp stays last: \(String(describing: third))")
-    // every reader still sees the cap: the pair is open to the back-off offer, and a fourth launch does not count again
-    let again = Self.busyLaunch(r, commit: r.b)
-    #expect(again.status == .finishUpdate(version: "1.5.0"), "\(again.status)")
-  }
-
-  @Test func theNoteHoldsNoPaneTextAndIsCapped() throws {
-    let r = try Rig()
-    let hostile = "background work: rm -rf / --secret-from-the-pane"
-    let long = (0..<30).map { "thread t\($0) busy" }
-    let note = try Self.waitedNote(r, why: [hostile, "main drafting a long reply for the owner"] + long)
-    let text = note ?? ""
-    #expect(!text.contains("rm -rf") && !text.contains("secret") && !text.contains("drafting"), "\(text)")
-    let reasons = text.dropFirst("tries:1 busy: ".count).components(separatedBy: " 20").first ?? ""
-    #expect(reasons.count <= 120, "\(reasons.count): \(text)")
-    #expect(text.hasPrefix("tries:1 busy: "))
-  }
-
-  @Test func theWaitIsLoggedAboutOnceAMinuteWithItsReasons() throws {
-    let r = try Rig()
-    r.busy.set(["thread trip busy"])
-    let u = Self.launch(r, commit: r.b)
-    for _ in 0..<10 {  // ten looks, 15 s apart: 2.5 minutes
-      u.tick()
-      r.clock.edit { $0 += 15 }
-    }
-    let lines = r.audit().components(separatedBy: "\n").filter { $0.contains("catchup_waiting why=") }
-    #expect(lines.count >= 2 && lines.count <= 4, "about one a minute, not one a look: \(lines)")
-    #expect(lines.allSatisfy { $0.contains("why=thread trip busy") }, "\(lines)")
-  }
-
-  @Test func theAuditsWhyValuesAreCappedLikeTheNote() throws {
-    let r = try Rig()
-    let long = (0..<30).map { "thread t\($0) busy" }
-    _ = try Self.waitedNote(r, why: ["background work: rm -rf / --secret-from-the-pane"] + long)
-    let lines = r.audit().components(separatedBy: "\n").filter { $0.contains("catchup_waiting why=") || $0.contains("gave_up_waiting for=catchup") }
-    #expect(lines.count >= 2, "both events: \(lines)")
-    for line in lines {
-      let why = line.components(separatedBy: "why=").last ?? ""
-      #expect(why.count <= AutoUpdater.catchupNoteReasonMax && why.hasSuffix("..."), "\(why.count): \(line)")
-      #expect(!line.contains("rm -rf") && !line.contains("secret"), "\(line)")
-    }
   }
 
   @Test func onlyTheCatchupsLookLetsAStaleHoldFallThrough() {

@@ -1,10 +1,10 @@
 // What the frame handlers (socket-frames-*.ts) reach in createSocketClient. Built once there; a variable that
 // createSocketClient reassigns is read through a function, so a handler sees its value when the frame arrives.
-import type { CardT, DeviceKey, Frame, FrameOf, MessageT } from '@talos-app/protocol'
+import type { CardT, DeviceKey, Frame, FrameOf, MessageT, ThreadT } from '@talos-app/protocol'
 import type { StoreApi } from 'zustand/vanilla'
 import type { ClientState, TalosClientError } from './client.ts'
 import type { SocketCtx } from './socket-ctx.ts'
-import type { InboxOutcome } from './socket-types.ts'
+import type { LostMessageRow } from './socket-types.ts'
 import type { OutboxEntry } from './socketClient.ts'
 import type { createUnknownNotes } from './unknownFrames.ts'
 
@@ -14,7 +14,8 @@ export type FrameContext = {
   now: () => number
   batch: (fn: () => void) => void
   lostIds: Set<string>
-  ackedRefs: Map<string, { clientMsgId: string; threadId: string }>
+  waitingIds: Set<string>
+  ackedRefs: Map<string, { clientMsgId: string; threadId: string; bytes: string }>
   patchMessage: (id: string, fn: (m: MessageT) => MessageT) => void
   upsertMessage: (m: MessageT) => void
   upsertCard: (card: CardT) => void
@@ -24,6 +25,8 @@ export type FrameContext = {
   advanceSeq: (seq: number) => void
   holdSeq: (open: boolean) => void
   dropHeldSeq: () => void
+  /** `true`: more catch-up was asked for (by the hello or a `catchup.request`). `false`: it is all here. */
+  awaitCatchup: (more: boolean) => void
   /** Adds one unread to the thread. `seq`: the row that caused it, remembered for a read mark that stops below it. */
   bumpUnread: (threadId: string, seq?: number) => void
   /** Remembers a row that counts as unread without adding to the count (a catch-up row: `ready.unread` has it already). */
@@ -34,9 +37,13 @@ export type FrameContext = {
   clearFailed: (clientMsgId: string) => void
   markFailed: (clientMsgId: string, kind: 'retry' | 'final') => void
   addSystemRow: (text: string, id: string, threadId?: string, at?: string) => void
+  addLostMessageRow: (row: LostMessageRow) => void
+  tellThreadGone: (e: OutboxEntry, text?: string) => boolean
   emit: (type: string, frame: Record<string, unknown>, meta?: { catchup?: boolean }) => void
   settleConfig: (id: string, err?: TalosClientError) => boolean
   appliedSync: { seen: boolean }
+  /** The relay's own thread list on this connection (socket-ctx.ts). */
+  listed: { threads: ThreadT[] | null }
   configWaiters: Map<
     string,
     {
@@ -57,11 +64,14 @@ export type FrameContext = {
   latestRequests: Set<string>
   historyWaiters: Map<string, (p: FrameOf<'history.page'>) => void>
   historyErrors: Map<string, (e: TalosClientError) => void>
-  inboxSettled: (frameId: string, outcome?: InboxOutcome) => boolean
+  inboxSettled: SocketCtx['inboxSettled']
   refreshUnlisted: SocketCtx['refreshUnlisted']
-  onAcked: (frameId: string) => Promise<void>
+  keepQueuedInbox: SocketCtx['keepQueuedInbox']
+  onAcked: SocketCtx['onAcked']
   flushOutbox: () => Promise<void>
   flushReads: () => void
+  flushMediaFetches: () => void
+  forgetSentReads: (threadId: string) => void
   dispatch: (frame: Frame, isCatchup?: boolean) => void
   send: (fields: Record<string, unknown>) => void
   isRecord: (v: unknown) => v is Record<string, unknown>

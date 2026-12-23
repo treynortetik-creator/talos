@@ -64,7 +64,8 @@ export function attachShell(shell: Shell, client: TalosClient, opts: { nav?: Nav
       return client.sendMessage({ threadId: m.thread_id, text }).then(() => {})
     },
     navigate(m) {
-      nav(m.path)
+      // the Mac app sends "/" to show what is waiting ("Show me", "+N more"); a start of the app is a page load, not this
+      nav(m.path === '/' ? '/?bell=1' : m.path)
     },
     companion_reply_request(m) {
       // Refused (receive answers false) when not signed in, like compose: the words of a reply never reach a shell that

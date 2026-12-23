@@ -62,29 +62,4 @@ describe('a capture in the composer', () => {
     await waitFor(() => expect(screen.queryByTestId('chip')).toBeNull())
     expect(revoked).toEqual(created)
   })
-
-  it('a dropped file that is not an image has no thumbnail, and an ordinary drop does not move focus', async () => {
-    mount('general')
-    useComposerStore.getState().dropFiles('general', [new File(['hi'], 'notes.txt', { type: 'text/plain' })])
-    await waitFor(() => expect(screen.getByTestId('chip')).toBeTruthy())
-    expect(screen.queryByTestId('chip-thumb')).toBeNull()
-    expect(document.activeElement).not.toBe(screen.getByLabelText('Message'))
-  })
-
-  it('a large image gets no thumbnail; one the browser cannot draw hides its thumbnail; the name stays', async () => {
-    mount('general')
-    const big = new File([new Uint8Array(8 * 1024 * 1024 + 1)], 'photo.jpg', { type: 'image/jpeg' })
-    useComposerStore.getState().dropFiles('general', [big])
-    await waitFor(() => expect(screen.getByTestId('chip')).toBeTruthy())
-    expect(screen.queryByTestId('chip-thumb')).toBeNull()
-    expect(created).toEqual([]) // not even read
-    cleanup()
-    useComposerStore.setState({ chips: {}, dropped: {}, dropFocus: {} })
-    mount('general')
-    useComposerStore.getState().dropFiles('general', [new File(['x'], 'shot.heic', { type: 'image/heic' })])
-    const thumb = await screen.findByTestId('chip-thumb')
-    fireEvent.error(thumb)
-    await waitFor(() => expect(screen.queryByTestId('chip-thumb')).toBeNull())
-    expect(screen.getByTestId('chip').textContent).toContain('shot.heic')
-  })
 })

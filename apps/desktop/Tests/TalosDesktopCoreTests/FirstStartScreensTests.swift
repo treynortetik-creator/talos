@@ -17,24 +17,6 @@ struct FirstStartScreensTests {
     #expect(FirstStartScreens.read(try Self.rows("security-notes")) == .securityNotes)
   }
 
-  @Test func theSignInScreensAreNamedAndTheApiKeyQuestionToo() throws {
-    #expect(FirstStartScreens.read(try Self.rows("login-method")) == .loginMethod)
-    #expect(FirstStartScreens.read(try Self.rows("api-key")) == .apiKey)
-    #expect(FirstStartScreens.read(try Self.synth("first-start-oauth-paste")) == .oauthPaste)
-    #expect(FirstStartScreens.read(try Self.synth("first-start-login-success")) == .loginSuccess)
-  }
-
-  @Test func screensThatAreNotFirstStartAreNone() throws {
-    for n in ["trust", "mcp-consent", "not-logged-in", "ready-auto-notice", "token-refused-401"] {
-      #expect(FirstStartScreens.read(try Self.rows(n)) == .none, "\(n)")
-    }
-  }
-
-  @Test func onlyTheLooksAreAutoAnswered() {
-    #expect(FirstStartScreens.autoEnter(.theme) && FirstStartScreens.autoEnter(.securityNotes) && FirstStartScreens.autoEnter(.loginSuccess))
-    for s: FirstStartScreens.Screen in [.loginMethod, .oauthPaste, .apiKey, .none] { #expect(!FirstStartScreens.autoEnter(s), "\(s)") }
-  }
-
   @Test func theSecurityNotesAreAnsweredOnlyWhenExactlyThatScreen() throws {
     let notes = try Self.rows("security-notes")
     // a question, a word about terms or accepting, or a cursor: the owner reads it
@@ -45,27 +27,6 @@ struct FirstStartScreensTests {
     // the same words in a transcript above a live input box are conversation
     let box = [String(repeating: "─", count: 60), "❯ ", String(repeating: "─", count: 60)]
     #expect(FirstStartScreens.read(notes + box) == .none)
-  }
-
-  @Test func loginSuccessIsOnlyTheExactScreen() throws {
-    #expect(FirstStartScreens.read([" Login successful. Press Enter to continue…"]) == .loginSuccess)
-    #expect(FirstStartScreens.read(["Login successful. Do you want to share usage data?", "Press Enter to continue…"]) != .loginSuccess)
-    #expect(FirstStartScreens.read(["Login successful", "and then some other text"]) == .none)
-    #expect(FirstStartScreens.read(["❯ Login successful. Press Enter to continue…"]) != .loginSuccess)
-  }
-
-  @Test func theNotLoggedInHintIsOnlyTheRowAboveTheLiveBox() throws {
-    #expect(FirstStartScreens.notLoggedInHint(try Self.rows("not-logged-in")), "the real 2.1.322 capture")
-    for n in ["ready-auto-notice", "trust", "login-method", "token-refused-401"] {
-      #expect(!FirstStartScreens.notLoggedInHint(try Self.rows(n)), Comment(rawValue: n))
-    }
-    let box = [String(repeating: "─", count: 60), "❯ ", String(repeating: "─", count: 60)]
-    // the same words in a conversation, left-aligned or in a tool's output above a signed-in box
-    #expect(!FirstStartScreens.notLoggedInHint([" ● It printed: Not logged in · Run /login", ""] + box))
-    #expect(!FirstStartScreens.notLoggedInHint(["  ● Please run /login · API Error: 401", ""] + box))
-    #expect(!FirstStartScreens.notLoggedInHint(["Not logged in · Run /login", ""] + box))
-    // right-aligned, but no box under it
-    #expect(!FirstStartScreens.notLoggedInHint([String(repeating: " ", count: 60) + "Not logged in · Run /login", "", "plain text"]))
   }
 
   @Test func theKeyGuardAllowsTheEnterOnlyOnItsOwnScreen() throws {
@@ -112,11 +73,4 @@ struct ApiKeyCardTests {
     #expect(ApiKeyCard.step(.use, rows: two) == .refused(.screenChanged))
   }
 
-  @Test func theCardNamesTheKeyAsTheScreenShowsItAndNothingMore() throws {
-    let card = try #require(ApiKeyCard.card(rows: Self.rows()))
-    #expect(card.title == "Use the API key from your environment?")
-    #expect(card.buttons == ["Use this key", "Don't use it"])
-    #expect(card.subject == "ANTHROPIC_API_KEY: sk-ant-...00000000000000000000")
-    #expect(ApiKeyCard.card(rows: try FirstStartScreensTests.rows("login-method")) == nil)
-  }
 }

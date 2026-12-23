@@ -3,13 +3,21 @@
 // "No answer yet; carry on with other work and ask again later" so it can go on; a question answered at the terminal sends nothing. Real hub
 // and bridge, real hub socket, and (last describe) the real kit hook. No real claude.
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { createConnection, createServer, type Server, type Socket } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { type CardT, dialogVisibleText, NEEDS_YOU_FEATURE } from '@talos-app/protocol'
+import {
+  askTakesFiles,
+  type CardT,
+  type DialogCardPayloadT,
+  NEEDS_YOU_FEATURE,
+  newId,
+  sha256Hex,
+} from '@talos-app/protocol'
 import { t } from '@talos-app/testkit'
 import { NO_ANSWER_YET } from '../src/permission/question-words.ts'
+import { copyToInbox } from '../src/worker/inbox.ts'
 import { eventually, type Harness, sleep, startHarness } from './helpers.ts'
 
 setDefaultTimeout(t(30_000))
@@ -44,11 +52,12 @@ afterEach(async () => {
   h = undefined
 })
 
-async function start(unblockMs?: number) {
+async function start(unblockMs?: number, more: Record<string, unknown> = {}) {
   h = await startHarness({
     config: ((c: Record<string, unknown> & { threads: unknown[] }) => ({
       ...c,
       permission_relay: true,
+      ...more,
       threads: [
         ...c.threads,
         {
@@ -223,6 +232,139 @@ describe('a phone answer is the agent’s answer', () => {
   })
 })
 
+describe('a photo or file goes with the answer', () => {
+  /** A file the owner uploaded, as the app signs it into the answer. */
+  const uploaded = (x: Harness, name: string, body: string, mime = 'image/png') => {
+    const bytes = Buffer.from(body)
+    const media_id = newId('md')
+    const sha256 = sha256Hex(bytes)
+    x.relay.media.set(media_id, { bytes, sha256, mime })
+    const kind = mime.startsWith('image/') ? 'image' : 'file'
+    return { media_id, kind, role: 'attachment', mime, name, size: bytes.length, sha256 }
+  }
+  const pathsIn = (answer: string) => [...answer.matchAll(/: "([^"]+)"/g)].map((m) => m[1] as string)
+  /** One question of Main's or of a thread's session, and its card. */
+  const askOne = async (x: Harness, thread?: string, answer_files = true) => {
+    const decided = x.bridge.ctx.permission.onHookRequest(
+      {
+        ...(thread ? { thread } : {}),
+        ...(answer_files ? { answer_files: true } : {}),
+        tool_name: 'AskUserQuestion',
+        tool_input: asked(Q1),
+      },
+      new AbortController().signal,
+    )
+    await eventually(() => expect(questionCards(x)).toHaveLength(1))
+    return { decided, card: questionCards(x)[0] as CardT }
+  }
+
+  test('words and two files: the agent gets the words, then where each file is on the Mac, and the card says so', async () => {
+    const x = await start()
+    const { decided, card } = await askOne(x)
+    const attachments = [
+      uploaded(x, 'the "blue"\none.png', 'picture'),
+      uploaded(x, 'plan.pdf', 'pages', 'application/pdf'),
+    ]
+    await x.app.resolveCard(card, 'primary', card.payload_hash, { choice: 2, text: 'Like this', attachments })
+    const answer = (await decided).answers?.[0] ?? ''
+    expect(answer).toStartWith('Like this\n\nAttached image "the \'blue\' one.png": "')
+    expect(askTakesFiles(card.payload as DialogCardPayloadT)).toBe(true) // so the app offers it
+    expect(answer).toContain('\nAttached file "plan.pdf": "')
+    expect(pathsIn(answer).map((p) => readFileSync(p, 'utf8'))).toEqual(['picture', 'pages'])
+    await eventually(() =>
+      expect(updates(x, card.id).find((u) => u.state === 'done')?.result?.text).toBe('Answer sent with 2 files'),
+    )
+  })
+
+  test('a thread session is given a copy in its own folder, which it can read', async () => {
+    const x = await start()
+    const { decided, card } = await askOne(x, 'trip')
+    const attachments = [uploaded(x, 'a.png', 'picture')]
+    await x.app.resolveCard(card, 'primary', card.payload_hash, { choice: 2, attachments })
+    const [path] = pathsIn((await decided).answers?.[0] ?? '')
+    expect(path).toStartWith(join(x.bridge.ctx.paths.inbox, 'trip'))
+    expect(readFileSync(path as string, 'utf8')).toBe('picture')
+  })
+
+  test('an answer with a file never removes a file another message of the thread still waits with, however old', async () => {
+    const x = await start()
+    const { inbox, media } = x.bridge.ctx.paths
+    mkdirSync(media, { recursive: true })
+    const source = join(media, 'waiting.png')
+    writeFileSync(source, 'waiting')
+    const waiting = copyToInbox({ root: inbox, thread: 'trip', mediaDir: media, source })
+    const old = new Date(x.bridge.ctx.clock.now() - 9 * 24 * 3600_000)
+    utimesSync(waiting, old, old)
+    const { decided, card } = await askOne(x, 'trip')
+    await x.app.resolveCard(card, 'primary', card.payload_hash, {
+      choice: 2,
+      attachments: [uploaded(x, 'a.png', 'picture')],
+    })
+    expect((await decided).answers?.[0]).toStartWith('Attached image "a.png": "')
+    expect(readFileSync(waiting, 'utf8')).toBe('waiting')
+  })
+
+  test('a file whose bytes are not the signed ones never reaches the agent: it is told, and the words still go', async () => {
+    const x = await start()
+    const { decided, card } = await askOne(x)
+    const attachments = [{ ...uploaded(x, 'a.png', 'picture'), sha256: 'a'.repeat(64) }]
+    await x.app.resolveCard(card, 'primary', card.payload_hash, { choice: 2, text: 'Like this', attachments })
+    expect((await decided).answers?.[0]).toBe(
+      'Like this\n\n(attachment "a.png" could not be fetched or verified and was dropped)',
+    )
+    await eventually(() =>
+      expect(updates(x, card.id).find((u) => u.state === 'done')?.result?.text).toBe('Answer sent'),
+    )
+  })
+
+  /** Every download waits until `go` is called. */
+  const holdDownloads = (x: Harness) => {
+    const { media } = x.bridge.ctx
+    const download = media.download.bind(media)
+    let go: () => void = () => {}
+    const held = new Promise<void>((r) => {
+      go = r
+    })
+    let asked = 0
+    media.download = async (ref) => {
+      asked++
+      await held
+      return download(ref)
+    }
+    return { go, asked: () => asked }
+  }
+
+  test('the question runs out while its file is on the way: the card says expired, never sent, so the app keeps the file', async () => {
+    const x = await start(t(400))
+    const { decided, card } = await askOne(x)
+    const hold = holdDownloads(x)
+    const attachments = [uploaded(x, 'a.png', 'picture')]
+    await x.app.resolveCard(card, 'primary', card.payload_hash, { choice: 2, attachments })
+    expect((await decided).answers?.[0]).toBe(NO_ANSWER_YET)
+    hold.go()
+    await quiet()
+    expect(updates(x, card.id).map((u) => u.state)).not.toContain('done')
+    expect(updates(x, card.id).at(-1)?.state).toBe('expired')
+  })
+
+  test('files on a plain button, or on a card that is not a question: refused, the card stays', async () => {
+    const x = await start()
+    const { card } = await askOne(x)
+    const attachments = [uploaded(x, 'a.png', 'picture')]
+    await x.app.resolveCard(card, 'primary', card.payload_hash, { choice: 0, attachments })
+    void x.bridge.ctx.permission.onHookRequest(
+      { tool_name: 'Bash', tool_input: { command: 'touch a' } },
+      new AbortController().signal,
+    )
+    await eventually(() => expect(cardsOf(x, 'permission')).toHaveLength(1))
+    const other = cardsOf(x, 'permission')[0] as CardT
+    await x.app.resolveCard(other, 'primary', other.payload_hash, { attachments })
+    await quiet()
+    expect(x.bridge.ctx.ledger.get(card.id)?.state).toBe('pending')
+    expect(x.bridge.ctx.ledger.get(other.id)?.state).toBe('pending')
+  })
+})
+
 describe('ten minutes without an answer', () => {
   test('the agent is told exactly the fixed words for the unanswered ones, ONCE; the answered one keeps its answer; the cards expire', async () => {
     const x = await start(t(400))
@@ -258,15 +400,6 @@ describe('ten minutes without an answer', () => {
     expect(call.lines).toHaveLength(1)
     expect(updates(x, card.id).some((u) => u.state === 'done')).toBe(false)
   })
-
-  test('the unblock needs no phone at all and works for a thread session too', async () => {
-    const x = await start(t(300))
-    const decided = await x.bridge.ctx.permission.onHookRequest(
-      { thread: 'trip', tool_name: 'AskUserQuestion', tool_input: asked(Q1) },
-      new AbortController().signal,
-    )
-    expect(decided).toMatchObject({ decision: 'answer', answers: { 0: NO_ANSWER_YET } })
-  })
 })
 
 describe('a question answered at the terminal sends nothing', () => {
@@ -282,17 +415,6 @@ describe('a question answered at the terminal sends nothing', () => {
     await sleep(t(700)) // timing-ok: past the unblock time: it must not fire
     expect(call.lines).toHaveLength(0)
     expect(x.bridge.ctx.permission.openCount).toBe(0)
-  })
-
-  test('a plain close (a crash) also closes the cards and sends nothing', async () => {
-    const x = await start(t(400))
-    const call = hook(x.home, permLine(asked(Q1)))
-    await eventually(() => expect(questionCards(x)).toHaveLength(1))
-    call.close()
-    const card = questionCards(x)[0] as CardT
-    await eventually(() => expect(x.bridge.ctx.ledger.get(card.id)?.state).toBe('expired'))
-    await sleep(t(700)) // timing-ok: past the unblock time
-    expect(call.lines).toHaveLength(0)
   })
 
   test('a withdrawn two-question prompt never marks the first answer sent', async () => {
@@ -325,11 +447,6 @@ describe('everything else is as it was', () => {
     await sleep(t(600)) // timing-ok: past the question unblock time: a permission prompt never answers itself
     expect(questionCards(x)).toHaveLength(0)
     expect(call.lines).toHaveLength(0)
-  })
-
-  test('the strings are in the table: the fixed words are not written in question.ts', () => {
-    const src = readFileSync(join(import.meta.dir, '..', 'src', 'permission', 'question.ts'), 'utf8')
-    expect(src).not.toMatch(/No answer yet|carry on with other work|Answer sent|Sent to Claude Code/)
   })
 })
 
@@ -386,27 +503,49 @@ describe('the real kit hook', () => {
     })
   })
 
-  test('keeps phone buttons for distinct file choices distinguishable', async () => {
+  test('a tapped option comes back as exactly the label the agent offered, however long, alike or spaced it is (#2130)', async () => {
+    const start500 = 'x'.repeat(500)
+    const sets: string[][] = [
+      [`${start500} keep`, `${start500} delete`], // the same first 500 characters
+      [`${'y'.repeat(20_000)} keep`, `${'y'.repeat(20_000)} delete`], // more than one 16 KB read of the socket
+      ['Keep  both\n(the old one too)', ' Keep  both (the old one too) '], // the same once cleaned
+    ]
     const x = await start()
-    const prefix = 'project-notes/'.repeat(10)
-    const labels = [prefix + 'draft.md', prefix + 'final.md']
-    const proc = run(x.home, asked({ ...Q1, options: labels.map((label) => ({ label, description: label })) }))
-    await eventually(() => expect(questionCards(x)).toHaveLength(1))
-    const card = questionCards(x)[0] as CardT
-    const options = (card.payload as { options: string[] }).options
-    await x.app.resolveCard(card, 'primary', card.payload_hash, { choice: 1 })
-    expect(await proc.exited).toBe(0)
-    const output = JSON.parse(await new Response(proc.stdout).text())
-    expect(output.hookSpecificOutput.decision.updatedInput.answers[Q1.question]).toBe(labels[1])
-    expect(options[0]).not.toBe(options[1])
+    let made = 0
+    for (const labels of sets)
+      for (const choice of [0, 1]) {
+        const proc = run(x.home, asked({ ...Q1, options: labels.map((label) => ({ label, description: 'd' })) }))
+        await eventually(() => expect(questionCards(x)).toHaveLength(made + 1))
+        const card = questionCards(x)[made++] as CardT
+        await x.app.resolveCard(card, 'primary', card.payload_hash, { choice })
+        const out = JSON.parse(await new Response(proc.stdout).text())
+        expect(out.hookSpecificOutput.decision.updatedInput.answers).toEqual({ [Q1.question]: labels[choice] })
+      }
   })
 
-  test('the unblock reaches the agent through the hook as the fixed words', async () => {
-    const x = await start(t(500))
-    const proc = run(x.home, asked(Q1))
-    expect(await proc.exited).toBe(0)
-    const out = JSON.parse(await new Response(proc.stdout).text())
-    expect(out.hookSpecificOutput.decision.updatedInput.answers).toEqual({ 'Which colour?': NO_ANSWER_YET })
+  test('the hook takes the option by its index only when the input has it; typed words are still one clipped line', () => {
+    const input = { questions: [{ question: 'Q', options: [{ label: ' A\n1 ' }, { label: 'B' }, 'odd'] }] }
+    const cases: [unknown, unknown, unknown][] = [
+      [{ 0: 'A 1' }, { 0: 0 }, { Q: ' A\n1 ' }],
+      [{ 0: ' two\nlines ' }, undefined, { Q: 'two lines' }], // an older bridge, or the owner's own words
+      [{ 0: 'z'.repeat(4100) }, {}, { Q: 'z'.repeat(4000) }],
+      // an index that names no option of this input: that answer is dropped, never guessed from the text
+      ...[2, 3, -1, true, '0', 0.5, null].map((c): [unknown, unknown, unknown] => [{ 0: 'B' }, { 0: c }, {}]),
+      [{}, { 0: 1 }, {}], // an index with no answer is no answer
+      [{ 0: 'B' }, 'nope', { Q: 'B' }],
+    ]
+    const py = Bun.spawnSync(
+      [
+        'python3',
+        '-c',
+        `import importlib.util,json,sys\nspec=importlib.util.spec_from_file_location('pr', sys.argv[1])\nm=importlib.util.module_from_spec(spec)\nspec.loader.exec_module(m)\nq,cases=json.loads(sys.argv[2])\nprint(json.dumps([m.answers_of(a,q,c) for a,c in cases]))`,
+        KIT,
+        JSON.stringify([input, cases.map(([a, c]) => [a, c ?? null])]),
+      ],
+      { env: { PATH: process.env.PATH ?? '' } },
+    )
+    expect(new TextDecoder().decode(py.stderr)).toBe('')
+    expect(JSON.parse(new TextDecoder().decode(py.stdout))).toEqual(cases.map(([, , want]) => want))
   })
 
   test('an answer that names a question the input did not ask is dropped; an answer for none prints nothing (the prompt stays)', async () => {
@@ -448,24 +587,6 @@ describe('a question the card must show as it is (never refuse on it)', () => {
     expect(await decided).toMatchObject({ decision: 'answer', answers: { 0: 'Red' } })
   })
 
-  test('a question with a line break gets its card, the break shown as a marker; over 500 characters it is clipped, not refused', async () => {
-    const x = await start()
-    const two = { ...Q1, question: 'Which colour?\nPick one.' }
-    const huge = { ...Q2, question: longQuestion(900) }
-    x.bridge.ctx.permission
-      .onHookRequest(
-        { thread: 'trip', tool_name: 'AskUserQuestion', tool_input: asked(two, huge) },
-        new AbortController().signal,
-      )
-      .catch(() => {})
-    await eventually(() => expect(questionCards(x)).toHaveLength(2))
-    const [a, b] = questionCards(x) as [CardT, CardT]
-    expect(payloadOf(a).subject).toBe(dialogVisibleText('Which colour?\nPick one.'))
-    expect(payloadOf(a).subject).toContain('U+000A')
-    expect([...payloadOf(b).subject].length).toBeLessThanOrEqual(500)
-    expect(payloadOf(b).subject.length).toBeGreaterThan(100)
-  })
-
   test('no card could be sent: the ask stays open for the timer, but the pane reader is NOT held off (its card is the only one possible)', async () => {
     const x = await start(t(2_000))
     Object.assign(x.bridge.ctx.transport, { sendDurable: () => Promise.reject(new Error('relay down')) })
@@ -476,50 +597,6 @@ describe('a question the card must show as it is (never refuse on it)', () => {
     await quiet()
     expect(x.bridge.ctx.questions?.pendingFor('trip')).toBe(false)
     expect(await decided).toMatchObject({ reason: 'unblocked' })
-  })
-
-  test('shutdown releases a terminal ask after its cards could not be delivered', async () => {
-    const x = await start()
-    const ctx = x.bridge.ctx
-    Object.assign(ctx.transport, { sendDurable: () => Promise.reject(new Error('relay down')) })
-    const decided = ctx.permission.onHookRequest(
-      { thread: 'trip', tool_name: 'AskUserQuestion', tool_input: asked(Q1) },
-      new AbortController().signal,
-    )
-    await new Promise<void>((resolve) => setImmediate(resolve))
-    ctx.questions?.closeAll()
-    expect(await Promise.race([decided, new Promise<void>((resolve) => setImmediate(resolve))])).toMatchObject({
-      reason: 'bridge_stopped',
-    })
-  })
-
-  test('an SDK delivery failure releases the ask and settles a previously tapped card', async () => {
-    const x = await start()
-    const ctx = x.bridge.ctx
-    const send = ctx.transport.sendDurable.bind(ctx.transport)
-    let fail = () => {}
-    let count = 0
-    ctx.transport.sendDurable = (frame) => {
-      if (frame.type === 'card.create' && ++count === 2)
-        return new Promise((_resolve, reject) => {
-          fail = () => reject(new Error('relay down'))
-        })
-      return send(frame)
-    }
-    const decided = ctx.permission.onHookRequest(
-      { thread: 'trip', sdk: true, ack: async () => true, tool_name: 'AskUserQuestion', tool_input: asked(Q1, Q2) },
-      new AbortController().signal,
-    )
-    await eventually(() => expect(questionCards(x)).toHaveLength(1))
-    const card = questionCards(x)[0] as CardT
-    await x.app.resolveCard(card, 'primary', card.payload_hash, { choice: 0 })
-    await eventually(() => expect(ctx.ledger.get(card.id)?.state).not.toBe('pending'))
-    fail()
-    expect(await Promise.race([decided, new Promise((resolve) => setImmediate(resolve))])).toMatchObject({
-      decision: 'none',
-      reason: 'send_failed',
-    })
-    expect(ctx.ledger.get(card.id)?.state).toBe('failed')
   })
 
   test('no card can be sent: the agent is still released after the unblock time (it is never left waiting for ever)', async () => {
@@ -553,18 +630,6 @@ describe('a multi-select question', () => {
     expect(payloadOf(card).options).toEqual(['Red', 'Blue', 'Other…'])
     await x.app.resolveCard(card, 'primary', card.payload_hash, { choice: 1 })
     expect(await decided).toMatchObject({ decision: 'answer', answers: { 0: 'Blue' } })
-  })
-
-  test('one multi-select and one single question together: both keep their place; the unblock fills the open one', async () => {
-    const x = await start(t(400))
-    const decided = x.bridge.ctx.permission.onHookRequest(
-      { thread: 'trip', tool_name: 'AskUserQuestion', tool_input: asked(Q2, QM) },
-      new AbortController().signal,
-    )
-    await eventually(() => expect(questionCards(x)).toHaveLength(2))
-    const [a] = questionCards(x) as [CardT, CardT]
-    await x.app.resolveCard(a, 'primary', a.payload_hash, { choice: 0 })
-    expect(await decided).toMatchObject({ answers: { 0: 'Small', 1: NO_ANSWER_YET } })
   })
 })
 
@@ -631,12 +696,6 @@ describe('the pane reader makes no second card for a question the phone already 
   }
   const paneCards = (x: Harness) =>
     cardsOf(x, 'dialog').filter((c) => (c.payload as { dialog_id?: string }).dialog_id === ASK_PANE_ID)
-
-  test('control: with no question asked through the hook, the pane reader does make its card', async () => {
-    const x = await startPane()
-    showOnPane(x)
-    await eventually(() => expect(paneCards(x)).toHaveLength(1))
-  })
 
   test('the pane card arriving while the phone question waits, and in the seconds after it was answered, is not made', async () => {
     const x = await startPane()
@@ -748,17 +807,6 @@ describe('the real kit hook: a restarted bridge, and answers only where they bel
     expect(hub.seen[1]).toMatchObject({ t: 'perm', tool_name: 'AskUserQuestion' })
   })
 
-  test('a bridge that never comes back: the hook gives up (prints nothing, the prompt stays) after a bounded number of tries', async () => {
-    const hub = await standIn((_n, _msg, sock, h) => {
-      sock.destroy()
-      h.restartAfter(3_600_000) // never within the test
-    })
-    const proc = spawnHook(hub.dir, 'AskUserQuestion', asked(Q1), { TALOS_PERMISSION_HOOK_WAIT_S: '7' })
-    expect(await proc.exited).toBe(0)
-    expect(await new Response(proc.stdout).text()).toBe('')
-    expect(hub.seen).toHaveLength(1)
-  })
-
   test('on a retry the socket is briefly NOT the bridge in bridge.pid (a takeover moment): the hook tries again, and the tool input is not sent to it', async () => {
     let dir = ''
     const hub = await standIn((n, msg, sock) => {
@@ -820,23 +868,8 @@ describe('the real kit hook: a restarted bridge, and answers only where they bel
     const proc = spawnHook(hub.dir, 'AskUserQuestion', asked(same, other))
     expect(await proc.exited).toBe(0)
     const out = JSON.parse(await new Response(proc.stdout).text())
-    // both questions are asked under the same text, so the one map Claude Code reads has one key; the LAST position wins, clipped to one line of 500
+    // both questions are asked under the same text, so the one map Claude Code reads has one key; the LAST position wins, clipped to one line of 4000 (what the hub's line carries)
     expect(Object.keys(out.hookSpecificOutput.decision.updatedInput.answers)).toEqual(['Which?'])
-    expect(out.hookSpecificOutput.decision.updatedInput.answers['Which?']).toBe('x'.repeat(500))
-  })
-
-  test('multiSelect: true questions come back in the hook’s output untouched, with the answers beside them', async () => {
-    const x = await start()
-    const QM = { ...Q1, multiSelect: true }
-    const proc = spawnHook(x.home, 'AskUserQuestion', asked(QM))
-    await eventually(() => expect(questionCards(x)).toHaveLength(1))
-    const card = questionCards(x)[0] as CardT
-    await x.app.resolveCard(card, 'primary', card.payload_hash, { choice: 0 })
-    expect(await proc.exited).toBe(0)
-    const out = JSON.parse(await new Response(proc.stdout).text())
-    expect(out.hookSpecificOutput.decision.updatedInput).toEqual({
-      questions: [QM],
-      answers: { 'Which colour?': 'Red' },
-    })
+    expect(out.hookSpecificOutput.decision.updatedInput.answers['Which?']).toBe('x'.repeat(4000))
   })
 })

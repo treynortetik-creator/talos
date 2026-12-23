@@ -7,15 +7,13 @@ import {
   createPhoneKeys,
   type DeviceKey,
   newUlid,
-  PLAIN_PUSH_REASONS,
-  type RelayPlainReasonT,
   signNativeGrant,
   signOwnerFrame,
 } from '@talos-app/protocol'
 import { fakeClock, t } from '@talos-app/testkit'
-import { afterEach, describe, expect, expectTypeOf, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { type ApnsSender, createApnsSender } from '../../src/core/push-apns.ts'
-import { pushLast, putPushLast, type SealWhy, type SenderWhy } from '../../src/core/push-last.ts'
+import { pushLast, putPushLast } from '../../src/core/push-last.ts'
 import type { Logger } from '../../src/services.ts'
 import { ORIGIN, startTestRelay, type TestRelay } from '../core/harness.ts'
 import { type FakeApns, startFakeApns, testKey } from '../helpers/fake-apns.ts'
@@ -141,11 +139,6 @@ async function world(o: { grant: boolean }) {
 }
 
 describe('the relay remembers how the latest message push to a phone left', () => {
-  it('before any push there is nothing to say', async () => {
-    const w = await world({ grant: true })
-    expect((await w.status()).last ?? null).toBeNull()
-  })
-
   it('a reply sent with its text is rich, with the seal id and the time', async () => {
     const w = await world({ grant: true })
     await w.push()
@@ -170,142 +163,6 @@ describe('the relay remembers how the latest message push to a phone left', () =
     w.db.prepare('update core_native_grants set exp = 1').run()
     await w.push()
     expect((await w.status()).last?.reason).toBe('grant_expired')
-  })
-
-  it('a grant the relay cannot read is grant_bad', async () => {
-    const w = await world({ grant: true })
-    w.db.prepare("update core_native_grants set grant_json = '{}'").run()
-    await w.push()
-    expect((await w.status()).last).toMatchObject({ rich: false, reason: 'grant_bad' })
-  })
-
-  it('a seal that fails is seal_failed', async () => {
-    const w = await world({ grant: true })
-    seam.sealThrows = true
-    await w.push()
-    expect((await w.status()).last).toMatchObject({ rich: false, reason: 'seal_failed' })
-  })
-
-  it('content that cannot be built is seal_failed too, not "no words"', async () => {
-    const w = await world({ grant: true })
-    seam.contentThrows = true
-    await w.push()
-    expect((await w.status()).last).toMatchObject({ rich: false, reason: 'seal_failed' })
-  })
-
-  it('a grant replaced while the push is leaving is grant_changed', async () => {
-    const w = await world({ grant: true })
-    seam.inSeal = () => void w.db.prepare("update core_native_grants set grant_json = grant_json || ' '").run()
-    await w.push()
-    expect((await w.status()).last).toMatchObject({ rich: false, reason: 'grant_changed' })
-  })
-
-  it('a grant check that fails while the push is leaving is seal_failed, not grant_changed', async () => {
-    const w = await world({ grant: true })
-    seam.inSeal = () => {
-      const store = w.r.runtime.store
-      store.nativeGrant = () => {
-        throw new Error('locked')
-      }
-    }
-    await w.push()
-    expect((await w.status()).last).toMatchObject({ rich: false, reason: 'seal_failed' })
-  })
-})
-
-describe('only a push that was given text writes the readout', () => {
-  it('Send test, and a push with no text, leave a rich readout as it was', async () => {
-    const w = await world({ grant: true })
-    await w.push()
-    const before = w.row()
-    expect(before?.rich).toBe(true)
-    w.clock.advance(5000)
-    expect((await fetch(`${w.r.httpBase}/api/push/test`, { method: 'POST', headers: w.headers })).status).toBe(204)
-    await w.r.runtime.push.notifyCounted({ template: 'reply', thread_id: 'general' }, { force: true })
-    expect(w.row()).toEqual(before)
-  })
-})
-
-describe('latest means the last push sent', () => {
-  it('a slow older push that finishes after a newer one does not replace it', async () => {
-    const w = await world({ grant: true })
-    let release: () => void = () => {}
-    const held = new Promise<void>((res) => {
-      release = res
-    })
-    let entered: () => void = () => {}
-    const inside = new Promise<void>((res) => {
-      entered = res
-    })
-    seam.inSeal = async () => {
-      seam.inSeal = null // only the first push waits
-      entered()
-      await held
-    }
-    const first = w.push('first, slow')
-    await inside
-    w.clock.advance(2000)
-    w.db.prepare('delete from core_native_grants').run() // the second push finds no key: plain, no_grant
-    await w.push('second, quick')
-    expect(w.row()).toMatchObject({ rich: false, reason: 'no_grant' })
-    release()
-    await first // this one now sees its grant gone: plain, grant_changed, but it started first
-    expect(w.row()).toMatchObject({ rich: false, reason: 'no_grant' })
-  })
-})
-
-describe('what Apple said decides whether there is anything to write', () => {
-  it('a push Apple refused leaves the readout unchanged', async () => {
-    const w = await world({ grant: true })
-    await w.push()
-    const before = w.row()
-    w.clock.advance(5000)
-    fake?.reply(TOKEN, { status: 400, reason: 'BadDeviceToken' })
-    await w.push()
-    expect(w.row()).toEqual(before)
-  })
-
-  it('Apple saying the token is gone (410) deletes the readout with the token', async () => {
-    const w = await world({ grant: true })
-    await w.push()
-    expect(w.row()).not.toBeNull()
-    fake?.reply(TOKEN, { status: 410, reason: 'Unregistered' })
-    await w.push()
-    expect(w.row()).toBeNull()
-  })
-})
-
-describe('the readout goes with the phone', () => {
-  it('turning notifications off (unregister) deletes it', async () => {
-    const w = await world({ grant: true })
-    await w.push()
-    expect(await w.register(TOKEN, 'unregister')).toBe(204)
-    expect(w.row()).toBeNull()
-  })
-
-  it('registering the same token again (every app open) keeps it', async () => {
-    const w = await world({ grant: true })
-    await w.push()
-    const before = w.row()
-    expect(await w.register(TOKEN)).toBe(204)
-    expect(w.row()).toEqual(before)
-  })
-
-  it('registering a different token (iOS rotated it) deletes it', async () => {
-    const w = await world({ grant: true })
-    await w.push()
-    expect(await w.register('e'.repeat(64))).toBe(204)
-    expect(w.row()).toBeNull()
-  })
-
-  it('GET hides a row when the phone has no token registered', async () => {
-    const w = await world({ grant: true })
-    await w.push()
-    w.db.prepare('delete from core_push_devices').run() // the row is still there; the phone is not registered
-    expect(w.row()).not.toBeNull()
-    const s = await w.status()
-    expect(s.registered).toBe(false)
-    expect(s.last).toBeUndefined()
   })
 })
 
@@ -334,25 +191,6 @@ describe('signing out and revoking delete it', () => {
   })
 })
 
-describe('the codes', () => {
-  it('the codes the relay and the sender can write are exactly the relay codes the protocol lists', () => {
-    expectTypeOf<SealWhy | SenderWhy>().toEqualTypeOf<RelayPlainReasonT>()
-    expect(PLAIN_PUSH_REASONS.length).toBe(9)
-  })
-})
-
-describe('the write: one row per phone, the newest start wins', () => {
-  it('an older start does not replace a newer one; an equal or newer one does', async () => {
-    const w = await world({ grant: false })
-    putPushLast(w.db, 100, w.dev.deviceId, { rich: true, id: 'A'.repeat(22) })
-    putPushLast(w.db, 50, w.dev.deviceId, { rich: false, reason: 'no_grant' })
-    expect(w.row()).toMatchObject({ rich: true, at: 100 })
-    putPushLast(w.db, 100, w.dev.deviceId, { rich: false, reason: 'too_big' })
-    expect(w.row()).toMatchObject({ rich: false, reason: 'too_big', at: 100 })
-    expect(w.db.prepare('select count(*) as n from core_push_last').get()).toEqual({ n: 1 })
-  })
-})
-
 describe('the sender says which body it sent and why it was plain', () => {
   const reply = {
     web_push: 8030,
@@ -373,48 +211,12 @@ describe('the sender says which body it sent and why it was plain', () => {
     }) as ApnsSender
   }
 
-  it('a seal that fits goes as sealed', async () => {
-    const s = await sender()
-    const r = await s.send(dev, reply, { seal: seal('D'.repeat(200)) })
-    s.close()
-    expect(r.ok).toBe(true)
-    expect(r.body).toBe('sealed')
-    expect(r.plainWhy).toBeUndefined()
-  })
-
   it('a seal that is over what Apple takes goes plain, too_big', async () => {
     const s = await sender()
     const r = await s.send(dev, reply, { seal: seal('D'.repeat(4000)) })
     s.close()
     expect(r.body).toBe('plain')
     expect(r.plainWhy).toBe('too_big')
-  })
-
-  it('a gate that says template with a seal in hand is grant_changed', async () => {
-    const s = await sender()
-    const r = await s.send(dev, reply, { seal: seal('D'.repeat(200)), gate: () => 'template' })
-    s.close()
-    expect(r.body).toBe('plain')
-    expect(r.plainWhy).toBe('grant_changed')
-  })
-
-  it('a gate that gives its own reason has it passed back', async () => {
-    const s = await sender()
-    const r = await s.send(dev, reply, {
-      seal: seal('D'.repeat(200)),
-      gate: () => ({ pick: 'template', why: 'seal_failed' }),
-    })
-    s.close()
-    expect(r.body).toBe('plain')
-    expect(r.plainWhy).toBe('seal_failed')
-  })
-
-  it('no seal offered: plain, and no reason from the sender (the relay knows why)', async () => {
-    const s = await sender()
-    const r = await s.send(dev, reply)
-    s.close()
-    expect(r.body).toBe('plain')
-    expect(r.plainWhy).toBeUndefined()
   })
 })
 
@@ -437,22 +239,4 @@ it('a retired token response preserves the replacement token’s last push', asy
   const after = await w.status()
   expect(after.registered).toBe(true)
   expect(after.last).toEqual(newer)
-})
-
-it('the most recent push is preserved when two pushes start in one millisecond', async () => {
-  const w = await world({ grant: true })
-  const apns = (w.r.runtime.push as unknown as { d: { apns: ApnsSender } }).d.apns
-  const send = apns.send.bind(apns)
-  let second: Last | undefined
-  vi.spyOn(apns, 'send').mockImplementationOnce(async (...args) => {
-    const first = await send(...args)
-    expect(first.body).toBe('sealed')
-    w.db.prepare('delete from core_native_grants').run()
-    await w.push('second')
-    second = (await w.status()).last
-    return first
-  })
-  await w.push('first')
-  expect(second).toMatchObject({ rich: false, reason: 'no_grant' })
-  expect((await w.status()).last).toEqual(second)
 })

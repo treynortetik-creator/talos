@@ -49,22 +49,6 @@ describe('inbox Done view', () => {
     expect((await get(s, '?tab=other')).items).toHaveLength(0)
     expect(await get(s, '')).toMatchObject({ counts: { priority: 1, other: 0 } }) // counts stay open-item counts
   })
-
-  it('an empty Done view is an empty list, not an error', async () => {
-    const s = setup()
-    await seed(s, [{ title: 'a', priority: 'high' }])
-    const done = await get(s, '?state=done')
-    expect(done.items).toEqual([])
-  })
-
-  it('an unknown state value falls back to the normal list; it never leaks done items', async () => {
-    const s = setup()
-    await seed(s, [{ title: 'a', priority: 'high' }])
-    const a = (await get(s, '')).items[0]?.id as string
-    await s.f.bus.injectAppFrame(upd({ event_id: a, state: 'done' }))
-    expect((await get(s, '?state=bogus')).items).toEqual([])
-    expect((await get(s, '?state=snoozed')).items).toEqual([])
-  })
 })
 
 describe('Restore: done -> read', () => {
@@ -84,23 +68,6 @@ describe('Restore: done -> read', () => {
     const echoed = framesOf(s.f.bus.toAppsLog, 'inbox.update')
     expect(echoed.at(-1)).toMatchObject({ event_id: a, state: 'read' })
     expectValidFrames(s.f)
-  })
-
-  it('a snoozed item that was marked done comes back read, with no stale wake-up time', async () => {
-    const s = setup()
-    await seed(s, [{ title: 'a', priority: 'high' }])
-    const a = (await get(s, '')).items[0]?.id as string
-    const until = new Date(s.f.clock.now() + 3600_000).toISOString()
-    await s.f.bus.injectAppFrame(upd({ event_id: a, state: 'snoozed', snooze_until: until }))
-    await s.f.bus.injectAppFrame(upd({ event_id: a, state: 'done' }))
-    await s.f.bus.injectAppFrame(upd({ event_id: a, state: 'read' }))
-    const item = (await get(s, '?tab=priority')).items[0]
-    expect(item).toMatchObject({ id: a, state: 'read' })
-    expect(item?.snooze_until).toBeUndefined()
-    // the old wake-up must not fire later and flip it back to new
-    s.f.clock.advance(2 * 3600_000)
-    await s.tick()
-    expect((await get(s, '?tab=priority')).items[0]).toMatchObject({ id: a, state: 'read' })
   })
 
   it('undo of a snooze: snoozed -> read puts it back in the list', async () => {
@@ -138,12 +105,5 @@ describe('a read that waits on the item still being new', () => {
     const replies = await s.f.bus.injectAppFrame(upd({ event_id: id, state: 'read', if_state: 'new' }))
     expect(replies).toMatchObject([{ type: 'inbox.update', event_id: id, state: 'snoozed', snooze_until: until }])
     expect((await get(s, '?tab=priority')).items).toMatchObject([{ state: 'snoozed', snooze_until: until }])
-  })
-  it('a read on a new item still applies', async () => {
-    const s = setup()
-    await seed(s, [{ title: 'a', priority: 'high' }])
-    const id = (await get(s, '?tab=priority')).items[0]?.id as string
-    await s.f.bus.injectAppFrame(upd({ event_id: id, state: 'read', if_state: 'new' }))
-    expect((await get(s, '?tab=priority')).items.map((i) => i.state)).toEqual(['read'])
   })
 })

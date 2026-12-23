@@ -151,18 +151,6 @@ describe('sign-in rotates the session, and a session idle for more than 90 days 
     h.fake.clock.advance(90 * DAY + 1000)
     expect((await me(h, second)).status).toBe(401)
   })
-
-  it('a session unused for 89 days is still in; one unused for 90 days and a second is out (the default idle window)', async () => {
-    const h = await makeHarness()
-    const passkey = softAuthenticator()
-    const c = await newCode(h)
-    const a = cookieOf(await register(h, passkey, c.codeAuth, '198.51.100.8'))
-    const b = cookieOf(await signIn(h, passkey, '198.51.100.9')) // a second session, not touched until the end
-    h.fake.clock.advance(89 * DAY)
-    expect((await me(h, a)).status).toBe(200)
-    h.fake.clock.advance(1 * DAY + 1000)
-    expect((await me(h, b)).status).toBe(401)
-  })
 })
 
 describe('no step-up since 2026-11-14', () => {

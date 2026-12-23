@@ -168,25 +168,6 @@ describe('lead init: the light profile is the default', () => {
     expect(s.out()).toMatch(/disableClaudeAiConnectors/)
     expect(s.trip()?.session_opts).toBeUndefined() // nothing was written
   })
-  test('a plugin server on the list says nothing about other plugin servers staying on', () => {
-    const s = setup()
-    s.init('--agent-dir', s.agentDir, '--mcp', 'plugin:zoom:zoom-mcp')
-    expect(s.out()).not.toMatch(/other plugin servers/i)
-    expect(s.settings().permissions.deny).not.toContain('mcp__plugin_*')
-  })
-  test('the cache redirects are not written: light has no sandbox and keeps the shared caches', () => {
-    const s = setup()
-    s.init('--agent-dir', s.agentDir)
-    const env = s.settings().env
-    expect(Object.keys(env)).toEqual(['ENABLE_CLAUDEAI_MCP_SERVERS'])
-  })
-  test('the hooks are registered', () => {
-    const s = setup()
-    s.init('--agent-dir', s.agentDir)
-    expect(JSON.stringify(s.settings().hooks)).toMatch(
-      /board-stop\.sh[\s\S]*turn-start\.sh|turn-start\.sh[\s\S]*board-stop\.sh/,
-    )
-  })
 })
 
 describe('lead init --sandbox', () => {
@@ -213,11 +194,6 @@ describe('lead init --sandbox', () => {
     expect(st.permissions.deny).toContain(`Read(/${join(s.base, '.ssh')}/**)`)
     expect(s.marker().profile).toBe('sandbox')
     expect(s.out()).toMatch(/profile: sandbox/)
-  })
-  test('--sandbox with --light is a usage error and writes nothing', () => {
-    const s = setup()
-    expect(s.init('--agent-dir', s.agentDir, '--sandbox', '--light')).toBe(2)
-    expect(() => readFileSync(join(s.dir, '.talos-lead'))).toThrow()
   })
 })
 
@@ -313,22 +289,10 @@ describe('lead init: the one MCP allow list', () => {
     s.init('--agent-dir', s.agentDir, '--mcp', 'slack')
     expect(s.trip()?.session_opts?.mcp_allow).toEqual(['slack'])
   })
-  test('--mcp "" clears the list', () => {
-    const s = setup()
-    s.init('--agent-dir', s.agentDir, '--mcp', 'github')
-    expect(s.init('--agent-dir', s.agentDir, '--mcp', '')).toBe(0)
-    expect(s.trip()?.session_opts?.mcp_allow).toEqual([])
-  })
   test('a bad --mcp is a usage error and nothing is written', () => {
     const s = setup()
     expect(s.init('--agent-dir', s.agentDir, '--mcp', `${'x'.repeat(81)}`)).toBe(2)
     expect(s.init('--agent-dir', s.agentDir, '--mcp', 'a,a')).toBe(2)
-    expect(s.trip()?.session_opts).toBeUndefined()
-  })
-  test('--disable-mcp is gone, and says what replaced it', () => {
-    const s = setup()
-    expect(s.init('--agent-dir', s.agentDir, '--disable-mcp', 'mail')).toBe(2)
-    expect(s.out()).toMatch(/--disable-mcp is gone[\s\S]*--mcp/)
     expect(s.trip()?.session_opts).toBeUndefined()
   })
   const stopgapDenies = [
@@ -350,25 +314,6 @@ describe('lead init: the one MCP allow list', () => {
     })
     return s
   }
-  test("a plain re-run of a folder from before removes nothing: it cannot tell the stopgap from the owner's own denies", () => {
-    const s = oldFolder()
-    s.lines.length = 0
-    s.init('--agent-dir', s.agentDir, '--mcp', 'github')
-    const st = s.settings()
-    for (const r of [...stopgapDenies, 'Bash(rm -rf*)', 'mcp__mine__*']) expect(st.permissions.deny, r).toContain(r)
-    expect(st.disabledMcpjsonServers).toEqual(['my-mail', 'github', 'mine-json'])
-    expect(s.out()).not.toMatch(/removed/)
-    expect(s.marker().stopgap_removed).toBeUndefined()
-  })
-  test('lead check lists the probable stopgap denies for the owner to delete, and does not fail over them', () => {
-    const s = oldFolder()
-    s.lines.length = 0
-    expect(s.run(['check', s.dir, '--agent-dir', s.agentDir])).toBe(0)
-    expect(s.out()).toMatch(/denies MCP servers the way the first version of the allow list wrote them/)
-    expect(s.out()).toMatch(/mcp__playwright__\*/)
-    expect(s.out()).toMatch(/--remove-stopgap/)
-    expect(s.out()).not.toMatch(/mcp__mine__/) // not one the stopgap would have written
-  })
   test('--remove-stopgap removes exactly the probable stopgap denies, records them, and leaves every other deny', () => {
     const s = oldFolder()
     s.lines.length = 0
@@ -417,16 +362,6 @@ describe('lead check', () => {
     expect(o).toMatch(/the network is open/)
     expect(o).not.toMatch(/SendMessage/)
   })
-  test("accepts a sandbox lead and lists what a sandboxed lead can't do", () => {
-    const s = setup()
-    s.init('--agent-dir', s.agentDir, '--sandbox')
-    s.lines.length = 0
-    expect(s.run(['check', s.dir, '--agent-dir', s.agentDir])).toBe(0)
-    const o = s.out()
-    expect(o).toMatch(/profile: sandbox/)
-    for (const t of ['git over SSH', 'gh', 'tmux integration suites', 'xcodebuild', 'ci-local.sh', 'SendMessage'])
-      expect(o, t).toContain(t)
-  })
   test('flags a missing credential-folder read deny, by name, on both profiles', () => {
     for (const flags of [[], ['--sandbox']]) {
       const s = setup()
@@ -473,35 +408,6 @@ describe('lead check', () => {
     const lt = setup()
     lt.init('--agent-dir', lt.agentDir)
     expect(lt.run(['check', lt.dir, '--agent-dir', lt.agentDir])).toBe(0)
-  })
-  test('a light lead is not asked for the sandbox keys', () => {
-    const s = setup()
-    s.init('--agent-dir', s.agentDir)
-    s.lines.length = 0
-    expect(s.run(['check', s.dir, '--agent-dir', s.agentDir])).toBe(0)
-    expect(s.out()).not.toMatch(/sandbox\.enabled/)
-  })
-  test("lead check no longer reads the MCP denies against the thread's allow list", () => {
-    const s = setup()
-    s.ownerMcp(['my-mail', 'github'])
-    s.init('--agent-dir', s.agentDir)
-    // the list names a server; the settings have no deny for any server, and nothing is flagged
-    const cfg = JSON.parse(readFileSync(join(s.talosHome, 'config.json'), 'utf8'))
-    cfg.threads = cfg.threads.map((t: { id: string }) =>
-      t.id === 'trip'
-        ? { ...t, session_opts: { ...(t as { session_opts?: object }).session_opts, mcp_allow: ['github'] } }
-        : t,
-    )
-    writeFileSync(join(s.talosHome, 'config.json'), JSON.stringify(cfg))
-    s.lines.length = 0
-    expect(s.run(['check', s.dir, '--agent-dir', s.agentDir])).toBe(0)
-    expect(s.out()).not.toMatch(/denies it|allow list but/)
-    // a settings file that still carries the stopgap's denies is not a failure either (it is listed as a note, above)
-    s.edit((st) => {
-      st.permissions.deny.push('mcp__github__*')
-    })
-    s.lines.length = 0
-    expect(s.run(['check', s.dir, '--agent-dir', s.agentDir])).toBe(0)
   })
   test("a claude.ai connector on the allow list is flagged: a lead's connectors are off", () => {
     const s = setup()

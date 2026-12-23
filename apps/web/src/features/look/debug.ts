@@ -25,6 +25,7 @@ export type LookWhy =
   | 'gl-lost' // crossfade: the GL context was lost three times this session
   | 'reduce-motion' // crossfade: Reduce Motion is on
   | 'plain' // none: the look is Plain
+  | 'quick' // none: another thread was chosen during the switch before
   | 'chunk-not-ready' // none: the 3D chunk had not arrived
   | 'first-load' // none: the page just opened
   | 'not-a-tap' // none: back, forward or a replace

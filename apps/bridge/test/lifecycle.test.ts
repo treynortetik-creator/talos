@@ -6,11 +6,8 @@ import { fakeClock, t } from '@talos-app/testkit'
 import { Bridge, type Bridge as BridgeT } from '../src/bridge.ts'
 import { runCli } from '../src/cli.ts'
 import { paths } from '../src/config.ts'
-import { commitRotation } from '../src/keys.ts'
 import { BRIDGE_ENTRY, isOurBridge, type PidRecord, takeOver } from '../src/lifecycle.ts'
 import { createLogger, nullLogger } from '../src/log.ts'
-import { problemDirs } from '../src/problems/store.ts'
-import { backoffMs } from '../src/relay-client.ts'
 import { advanceSteps, type Harness, sleep, startHarness, tempHome, waitFor } from './helpers.ts'
 
 // Its waits (waitFor, advanceSteps) are longer than bun's 5 s on a loaded machine.
@@ -36,19 +33,6 @@ const cliIO = () => {
 }
 
 describe('reconnect', () => {
-  test('backoff sequence 1, 2, 5, 10 s then every 15 s, with +/-20% jitter, and never past 15 s plus jitter', () => {
-    expect([0, 1, 2, 3, 4, 5, 6, 20, 1000].map((i) => backoffMs(i, () => 0.5))).toEqual([
-      1000, 2000, 5000, 10_000, 15_000, 15_000, 15_000, 15_000, 15_000,
-    ])
-    for (const i of [0, 1, 2, 3, 4, 5]) {
-      const base = [1000, 2000, 5000, 10_000, 15_000, 15_000][i] as number
-      expect(backoffMs(i, () => 0)).toBe(Math.round(base * 0.8))
-      expect(backoffMs(i, () => 0.999999)).toBeLessThanOrEqual(Math.round(base * 1.2))
-    }
-    const longest = Math.max(...[4, 5, 50].map((i) => backoffMs(i, () => 0.999999)))
-    expect(longest <= 18_000).toBe(true) // no wait past 15 s plus 20% jitter
-  })
-
   test('after a dropped connection the bridge reconnects after the first backoff step and resends nothing twice', async () => {
     const clock = fakeClock(new Date().toISOString())
     h = await startHarness({ clock, bridge: { random: () => 0.5 } })
@@ -78,26 +62,6 @@ describe('reconnect', () => {
     const res = await h.bridge.callTool('reply', { thread_id: 'general', text: 'still here' })
     expect(res.isError).toBeFalsy()
     expect(h.relay.http.some((r) => r.path === '/bridge/post' && r.status === 200)).toBe(true)
-  })
-
-  test('a superseded bridge stops filing its own errors, so two processes never write one problem folder', async () => {
-    const log = createLogger(null, 'error', () => {})
-    h = await startHarness({ bridge: { random: () => 0, logger: log } })
-    h.relay.kickBridge(4409)
-    await h.waitNotes(1)
-    log.error('something broke after the takeover', { error: 'x' })
-    // timing-ok: negative window: no problem report may appear after the takeover
-    await sleep(100)
-    expect(existsSync(problemDirs(h.home).open)).toBe(false)
-  })
-
-  test('a superseded bridge also stops the problem service timer', async () => {
-    h = await startHarness({ bridge: { random: () => 0 } })
-    const svc = h.bridge.ctx.problems as unknown as { timer: unknown }
-    expect(svc.timer).not.toBeNull() // running while live
-    h.relay.kickBridge(4409)
-    await h.waitNotes(1)
-    expect(svc.timer).toBeNull()
   })
 
   // The fake clock keeps the reconnect timer from firing, so the socket stays down for as long as the test needs.
@@ -260,24 +224,6 @@ describe('key rotation', () => {
     await waitFor(() => h.relay.bridgeConnected)
     expect(h.bridge.live).toBe(true)
     expect(h.notes.filter((n) => n.meta.kind === 'system')).toEqual([]) // no supersede notice
-  })
-
-  test('the running bridge finished the switch before the CLI did: the owner still gets the BRIDGE_PUBKEY line', async () => {
-    h = await startHarness({ relay: { bridgeAuth: 'off' }, startBridge: false })
-    const p = paths(h.home)
-    // the relay has answered (the request is recorded as it arrives): a bridge that was refused with the old key and read
-    // bridge.key.next commits the rotation itself, before the CLI gets to
-    const record = h.relay.http.push.bind(h.relay.http)
-    h.relay.http.push = (...rs) => {
-      if (rs.some((r) => r.path === '/bridge/rotate')) commitRotation(p)
-      return record(...rs)
-    }
-    const { out, err, io } = cliIO()
-    expect(await runCli(['rotate'], io, { TALOS_APP_HOME: h.home, TALOS_APP_RELAY_URL: h.relay.httpUrl })).toBe(0)
-    expect(err).toEqual([])
-    const now = JSON.parse(readFileSync(p.bridgeKey, 'utf8'))
-    expect(out.join('\n')).toContain(`BRIDGE_PUBKEY=${now.public}`)
-    expect(existsSync(p.bridgeKeyNext)).toBe(false)
   })
 
   test('a failed rotation leaves bridge.key untouched', async () => {

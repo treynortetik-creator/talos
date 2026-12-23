@@ -6,7 +6,8 @@
 #   scripts/release-cut.sh promote <version>              step 5: the candidate becomes the release (after the verify)
 # <notes-file> is the public commit message (git commit -F). The sha is HEAD of this checkout: there is no sha argument, so it cannot drift.
 # Every refusal prints one line, "release-cut: step N: <why>", and exits 1 (64: bad arguments). Step 0 is "the inputs are there".
-#  0. every secret NAME is set and its key file exists, gh is signed in as the owner, the checkout is clean at package.json's version;
+#  0. every secret NAME is set and its key file exists, gh is signed in as the owner, the checkout is clean at package.json's version,
+#     and Finder may draw the disk image's window (make-dmg.sh --check; not asked once the candidate is published);
 #     nothing else is touched before this passes.
 #  1. preflight: the sha is on origin/main and nothing reviewed on origin/handoff/* is left unlanded (scripts/leftover-check.sh); the
 #     work folder is empty, the tag is not already on the public repo (unless it is the one this script made for this sha), the kit
@@ -24,7 +25,7 @@
 #  3. the public snapshot (publish-public.sh --parent), its commit with the notes, the tag; only the tag is pushed.
 #  4. release-app.sh (sign, notarize), release-sign-manifest.sh, release-publish.sh --rc (a prerelease that is not the latest, with
 #     latest.json and its .sig on it: the feed stays on the old version until promote), the relay image check; then the feed and public
-#     main are unmoved, the download is the built zip and Gatekeeper accepts it. That writes the verify marker.
+#     main are unmoved, the downloaded zip and disk image are the built ones and Gatekeeper accepts them. That writes the verify marker.
 #  5. promote: only with the verify marker for this sha: the release is made the latest, the relay :stable digest equals :<version>, and
 #     public main is fast-forwarded to the tag commit (no force; a non-fast-forward refuses).
 # Resume: run the same command again. Markers are <state>/release-<version>/step-N.done, each starting with the sha. The state folder is
@@ -87,6 +88,15 @@ ci_repo() {
   [[ "$r" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || return 1
   echo "$r"
 }
+# why release-app.sh failed, in one line: its own last line, and when that says "(see the line above)", the (up to four) lines the failed
+# step printed since release-app.sh last spoke. The log itself is deleted when this script ends.
+app_why() { # <log>
+  local last above
+  last="$(tail -1 "$1")"
+  case "$last" in *" (see the line above)"*) ;; *) printf '%s' "$last"; return 0 ;; esac
+  above="$(sed '$d' "$1" | awk '/^release-app: / { n = 0; next } NF { a[++n] = $0 } END { for (i = (n > 4 ? n - 3 : 1); i <= n; i++) printf "%s%s", a[i], (i < n ? " | " : "") }')"
+  printf '%s%s: %s' "${last%% (see the line above)*}" "${last#* (see the line above)}" "${above:-no reason was printed}"
+}
 
 # A folder this script builds and signs in must be ours alone: not a symlink, owned by this uid (the base also mode 0700), so nobody else
 # can plant a folder or a link there and have it built, signed, published or removed. Checked before every use.
@@ -137,6 +147,10 @@ if [ "$CMD" = cut ]; then
 fi
 LOGIN="$(gh api user --jq .login </dev/null 2>/dev/null)" || refuse "gh is not signed in"
 [ "$LOGIN" = "$OWNER_LOGIN" ] || refuse "gh is signed in as ${LOGIN:-nobody}, not $OWNER_LOGIN"
+# asked here because the CI run and the public tag come before the build that needs it
+if [ "$CMD" = cut ] && ! mhas 4 && [ ! -f "$SD/step-4.published" ]; then
+  bash "$REL/apps/desktop/scripts/make-dmg.sh" --check </dev/null >"$SCR/finder.log" 2>&1 || refuse "this Mac cannot make the disk image: $(tail -1 "$SCR/finder.log" | sed 's/^make-dmg: //')"
+fi
 # only now, with every input good, are the private folders made (mode 0700), and checked again
 if [ "$CMD" = cut ]; then
   (umask 077 && mkdir -p -m 700 -- "$WORK_BASE" "$STATE_BASE" "$SD") || refuse "could not create the private folders under $WORK_BASE"
@@ -373,7 +387,7 @@ if mhas 4; then say "done before (marker), skipped"; else
     [ ! -e "$OUT" ] && [ ! -L "$OUT" ] || refuse "$OUT is still there after removing it"
     mkdir -m 700 -- "$OUT" || refuse "could not create $OUT"
     guard_dirs
-    TALOS_PUBLIC_COMMIT="$PUB" bash "$REL/apps/desktop/scripts/release-app.sh" --out "$OUT" </dev/null >"$SCR/app.log" 2>&1 || refuse "release-app.sh failed: $(tail -1 "$SCR/app.log")"
+    TALOS_PUBLIC_COMMIT="$PUB" bash "$REL/apps/desktop/scripts/release-app.sh" --out "$OUT" </dev/null >"$SCR/app.log" 2>&1 || refuse "release-app.sh failed: $(app_why "$SCR/app.log")"
     bash "$REL/apps/desktop/scripts/release-sign-manifest.sh" --tag "$TAG" --dir "$OUT" </dev/null >"$SCR/sign.log" 2>&1 || refuse "release-sign-manifest.sh failed: $(tail -1 "$SCR/sign.log")"
     PUBARGS=("$TAG" --rc --dir "$OUT" --ci-repo "$CIREPO" --repo "$PUBREPO")
     [ -z "${RELEASE_SUMMARY_FILE:-}" ] || PUBARGS+=(--summary-file "$RELEASE_SUMMARY_FILE")
@@ -381,6 +395,7 @@ if mhas 4; then say "done before (marker), skipped"; else
     bash "$REL/apps/desktop/scripts/release-publish.sh" "${PUBARGS[@]}" </dev/null >"$SCR/rc.log" 2>&1 || refuse "release-publish.sh --rc refused: $(tail -1 "$SCR/rc.log")"
     mwrite 4.published
     say "release candidate $TAG published (prerelease, not the latest)"
+    case "$(tail -1 "$SCR/rc.log")" in *"(no highlights: "*) say "$(tail -1 "$SCR/rc.log")" ;; esac
   fi
   CHECK_RELAY_IMAGE_OWNER="$(printf '%s' "${PUBREPO%%/*}" | tr '[:upper:]' '[:lower:]')" bash "$REL/scripts/check-relay-image.sh" "$VER" </dev/null >"$SCR/relay.log" 2>&1 || refuse "the relay image check failed: $(tail -1 "$SCR/relay.log")"
   say "relay image :$VER is there; point the test relay (talos-relay-test) at ghcr.io/$(printf '%s' "${PUBREPO%%/*}" | tr '[:upper:]' '[:lower:]')/talos-relay:$VER (by hand)"
@@ -390,7 +405,7 @@ if mhas 4; then say "done before (marker), skipped"; else
   VIEW="$(gh release view "$TAG" --repo "$PUBREPO" --json isPrerelease,assets </dev/null 2>/dev/null)" || refuse "could not read the release $TAG"
   BAD="$(node_json 'const r = JSON.parse(require("fs").readFileSync(0, "utf8")); const n = (r.assets || []).map((a) => a.name)
     const need = ["latest.json", "latest.json.sig"]
-    const miss = need.filter((x) => !n.includes(x)).concat(n.some((x) => x.endsWith(".zip")) ? [] : ["the zip"])
+    const miss = need.filter((x) => !n.includes(x)).concat(n.some((x) => x.endsWith(".zip")) ? [] : ["the zip"]).concat(n.some((x) => x.endsWith(".dmg")) ? [] : ["the disk image"])
     process.stdout.write(r.isPrerelease !== true ? "it is not a prerelease" : miss.length ? "missing " + miss.join(", ") : "")' <<<"$VIEW")"
   [ -z "$BAD" ] || refuse "the release $TAG is wrong: $BAD"
   ZIP="$(ls "$OUT"/*.zip 2>/dev/null | head -1)"
@@ -399,7 +414,12 @@ if mhas 4; then say "done before (marker), skipped"; else
   cmp -s "$SCR/t.zip" "$ZIP" || refuse "the downloaded zip is not the zip that was built"
   ditto -x -k "$SCR/t.zip" "$SCR/x" >/dev/null 2>&1 || refuse "could not unpack the downloaded zip"
   spctl -a -vv -t exec "$SCR"/x/*.app >"$SCR/spctl.log" 2>&1 || refuse "Gatekeeper does not accept the app: $(head -1 "$SCR/spctl.log")"
+  DMG="${ZIP%.zip}.dmg"
+  [ -f "$DMG" ] || refuse "no built disk image in $OUT"
+  curl -fsSL -o "$SCR/t.dmg" "https://github.com/$PUBREPO/releases/download/$TAG/$(basename "$DMG")" 2>/dev/null || refuse "could not download the release disk image"
+  cmp -s "$SCR/t.dmg" "$DMG" || refuse "the downloaded disk image is not the disk image that was built"
+  spctl -a -vv -t open --context context:primary-signature "$SCR/t.dmg" >"$SCR/spctl.log" 2>&1 || refuse "Gatekeeper does not accept the disk image: $(head -1 "$SCR/spctl.log")"
   mwrite 4
-  say "ok: feed still $FEED0, public main unmoved, download equals the built zip, Gatekeeper accepts it"
+  say "ok: feed still $FEED0, public main unmoved, the downloads equal the built zip and disk image, Gatekeeper accepts them"
 fi
 echo "release-cut: cut done for $VER at ${SHA:0:7}. Zip: $(ls "$OUT"/*.zip 2>/dev/null | head -1). After the verify: scripts/release-cut.sh promote $VER"

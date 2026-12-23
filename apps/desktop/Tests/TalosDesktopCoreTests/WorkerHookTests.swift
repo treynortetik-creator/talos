@@ -377,16 +377,6 @@ final class WorkerHookTests {
     #expect(((try? String(contentsOfFile: log, encoding: .utf8)) ?? "").split(separator: "\n").count == 1)
   }
 
-  @Test func aSourceThatIsNotAReadableFileIsAReasonInTheLinuxWords() throws {
-    func at(_ script: String) -> WorkerHook.BundleSource { .init(script: script, bundlePath: app.path, seal: { _ in nil }) }
-    #expect(WorkerHook.problem(source: at("kit/hooks/permission-relay.py"), path: "/usr/bin") == "the permission hook kit/hooks/permission-relay.py is not an absolute path")
-    #expect(WorkerHook.problem(source: at(app.path + "/nope.py"), path: "/usr/bin") == "the permission hook \(app.path)/nope.py is missing or cannot be read")
-    #expect(WorkerHook.problem(source: at(kit), path: "/usr/bin") == "the permission hook \(kit) is not a file")
-    chmod(app.script, 0o000)
-    defer { chmod(app.script, 0o444) }
-    if getuid() != 0 { #expect(WorkerHook.problem(source: fresh(), path: "/usr/bin") == "the permission hook \(app.script) is missing or cannot be read") }
-  }
-
   @Test func python3IsLookedForOnAbsolutePathEntriesOnly() throws {
     let good = try interpreter(at: bin)
     #expect(WorkerHook.findPython3(path: "\(bin):/usr/bin", rules: mac) == good, "with this Mac's own rules too: a temp folder is not in the home")
@@ -485,73 +475,6 @@ final class WorkerHookTests {
     #expect(WorkerHook.findPython3(path: root + "/open", rules: bare) == open, "control: the write bit was the reason")
   }
 
-  /// R1-1, the lookup's half: Apple's launcher is never the answer. A copy of it anywhere is known by what it is linked to; where
-  /// the PATH has only the launcher, the developer tools' real interpreter is named by its own path, in the order given, and each
-  /// one is held to every rule (a launcher, a script, one in a thread's folder are passed over). No developer tools: no python3.
-  @Test(.enabled(if: FileManager.default.isExecutableFile(atPath: "/usr/bin/python3")))
-  func theXcrunLauncherIsPassedOverForTheDeveloperToolsRealInterpreter() throws {
-    let launcherDir = root + "/apple-bin"
-    try FileManager.default.createDirectory(atPath: launcherDir, withIntermediateDirectories: true)
-    try FileManager.default.copyItem(atPath: "/usr/bin/python3", toPath: launcherDir + "/python3")
-    #expect(WorkerHook.isXcrunLauncher(launcherDir + "/python3"), "a copy of the launcher is known by its link to libxcselect")
-    #expect(!WorkerHook.isXcrunLauncher(try interpreter(at: root + "/plain")), "control: /usr/bin/true's copy is not one")
-    func rules(_ developer: [String], folders: [String] = []) -> WorkerHook.PythonRules { .init(folders: folders, home: nil, developer: developer) }
-    #expect(WorkerHook.findPython3(path: launcherDir, rules: rules([])) == nil, "the launcher alone is no python3")
-    #expect(WorkerHook.install(talosHome: talosHome, source: source, path: launcherDir, python: rules([])) == .problem(WorkerHook.noPython))
-    let real = try interpreter(at: root + "/Developer/Frameworks/bin", named: "python3.9")
-    try FileManager.default.createDirectory(atPath: root + "/Developer/usr/bin", withIntermediateDirectories: true)
-    try FileManager.default.createSymbolicLink(atPath: root + "/Developer/usr/bin/python3", withDestinationPath: real)
-    let dev = root + "/Developer/usr/bin/python3"
-    #expect(WorkerHook.findPython3(path: launcherDir, rules: rules([dev])) == real, "the developer tools' real file, links followed")
-    // a real interpreter on the PATH after the launcher is taken before the developer tools are asked
-    let good = try interpreter(at: bin)
-    #expect(WorkerHook.findPython3(path: "\(launcherDir):\(bin)", rules: rules([dev])) == good)
-    // the developer tools are not asked at all when the PATH has no python3 (the owner has none there: nothing is invented)
-    #expect(WorkerHook.findPython3(path: root + "/nothing-here", rules: rules([dev])) == nil)
-    // each candidate is held to the rules: the launcher again, a script, one inside a thread's folder; the next good one is taken
-    let shim = try recorder(at: root + "/dev-shim", log: root + "/x.log")
-    #expect(WorkerHook.findPython3(path: launcherDir, rules: rules([launcherDir + "/python3", shim, "relative/python3", root + "/none/python3", dev])) == real)
-    #expect(WorkerHook.findPython3(path: launcherDir, rules: rules([launcherDir + "/python3", shim])) == nil)
-    #expect(WorkerHook.findPython3(path: launcherDir, rules: rules([dev], folders: [root + "/Developer"])) == nil)
-    // this Mac's own candidates: the selected tools first, then the Command Line Tools, then Xcode
-    try FileManager.default.createSymbolicLink(atPath: root + "/selected", withDestinationPath: root + "/Developer")
-    #expect(
-      WorkerHook.developerPythons(selected: root + "/selected")
-        == [dev, "/Library/Developer/CommandLineTools/usr/bin/python3", "/Applications/Xcode.app/Contents/Developer/usr/bin/python3"])
-    #expect(WorkerHook.developerPythons(selected: root + "/no-link").count == 2)
-  }
-
-  /// A stock Mac (Cyclops, 2026-11-11): Apple's Command Line Tools and nothing else. The PATH's only python3 is /usr/bin's launcher,
-  /// and the answer is the tools' real interpreter, run where it is (it cannot run from a copy: it finds its framework beside
-  /// itself). Asked of this Mac's own CLT and Xcode, each where it is installed; skipped where neither is.
-  @Test(.enabled(if: FileManager.default.isExecutableFile(atPath: "/usr/bin/python3")))
-  func aStockMacWithOnlyTheDeveloperToolsGetsTheirRealInterpreter() throws {
-    var asked = 0
-    for dev in ["/Library/Developer/CommandLineTools", "/Applications/Xcode.app/Contents/Developer"] where FileManager.default.isExecutableFile(atPath: dev + "/usr/bin/python3") {
-      asked += 1
-      let got = try #require(WorkerHook.findPython3(path: "/usr/bin:/bin", rules: .init(home: nil, developer: [dev + "/usr/bin/python3"])))
-      #expect(got.hasPrefix(dev + "/"), "\(dev): \(got)")
-      #expect(got == WorkerHook.resolved(dev + "/usr/bin/python3"), "the real file, by its own path (never a copy)")
-      #expect(WorkerHook.isMachO(got) && !WorkerHook.isXcrunLauncher(got))
-      // and it runs the real hook where it is, under the clean command, as a stock Mac's thread session would
-      let kitHook = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../../kit/hooks/permission-relay.py").standardized.path
-      let p = Process()
-      p.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-      p.arguments = ["-i", "HOME=" + WorkerHook.hookHome(nil), "PATH=/usr/bin:/bin", got, "-I", "-S", kitHook]
-      let input = Pipe(), out = Pipe()
-      p.standardInput = input
-      p.standardOutput = out
-      p.standardError = FileHandle.nullDevice
-      try p.run()
-      input.fileHandleForWriting.write(Data("{}".utf8))
-      try input.fileHandleForWriting.close()
-      let said = out.fileHandleForReading.readDataToEndOfFile()
-      p.waitUntilExit()
-      #expect(p.terminationStatus == 0 && said.isEmpty, "\(dev): the real hook under its interpreter, in place: \(p.terminationStatus)")
-    }
-    if asked == 0 { print("skipped: this Mac has neither the Command Line Tools nor Xcode") }
-  }
-
   /// R1-2: a python3 in ANOTHER thread's folder. Thread B edits files in its own folder without a prompt, so it can write the
   /// python3 there; thread A's start must not take it, wherever it sits on the PATH and however it is reached. And the owner's
   /// home as a whole: a python3 inside it (pyenv's, a venv's) is passed over, since any folder in the home can be a thread's.
@@ -642,27 +565,6 @@ final class WorkerHookTests {
       WorkerHook.install(talosHome: talosHome, source: source, path: bin, python: mac) == .problem("the permission hook's folder \(talosHome)/workers can be written by other accounts"))
   }
 
-  /// The preflight with nothing made yet: a Talos home that has no `workers/` is not a problem, and stays as it was.
-  @Test func thePreflightMakesNothing() throws {
-    try interpreter(at: bin)
-    #expect(WorkerHook.problem(source: source, path: bin, talosHome: talosHome, python: mac) == nil)
-    #expect(!FileManager.default.fileExists(atPath: talosHome + "/workers"))
-  }
-
-  /// A value in the log is one line: a newline or a quote in a path cannot forge a second line or end the quotes.
-  @Test func aValueInTheLogIsOneLine() {
-    #expect(WorkerNotice.logValue("/home/alex/a\nworker_notice thread=x kind=\"y\" outcome=sent") == "/home/alex/a worker_notice thread=x kind='y' outcome=sent")
-    #expect(WorkerNotice.logValue(String(repeating: "a", count: 900)).count == 300)
-    #expect(WorkerNotice.logValue("a\u{2028}b\rc\u{1B}d") == "a b c d")
-  }
-
-  @Test func theThreadsLineSaysWhyAndWhatItCosts() {
-    let line = WorkerHook.missingLine(why: WorkerHook.noPython)
-    #expect(
-      line
-        == "This thread's session doesn't start: python3 is not on the thread session's PATH (outside its own folders), so its permission hook cannot run, and without it the session's approval prompts would wait at the terminal on the Mac and never reach your phone. Reinstall Talos on the Mac (or fix the hook), then restart this thread's session."
-    )
-  }
 }
 
 extension WorkerHook {

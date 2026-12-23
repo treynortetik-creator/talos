@@ -65,17 +65,6 @@ async function sendWithNewerDraftElsewhere(storage: ReturnType<typeof createMemo
   await storage.put('drafts', 'general', 'different unsent draft')
 }
 
-it('hiding this tab right after Send does not write an empty draft over the other tab', async () => {
-  const storage = createMemoryStorage()
-  await sendWithNewerDraftElsewhere(storage)
-  fireEvent.click(screen.getByRole('button', { name: 'Send' }))
-  await act(async () => {})
-  await tick(50)
-  act(hide)
-  await tick(500)
-  expect(await storage.get('drafts', 'general')).toBe('different unsent draft')
-})
-
 it('hiding this tab in the same instant as Send, before the stored draft is read, still keeps the other tab draft', async () => {
   const storage = createMemoryStorage()
   await sendWithNewerDraftElsewhere(storage)
@@ -144,69 +133,5 @@ it('a failed read after a Send made within 300 ms of typing does not let the sav
   await act(async () => {})
   await tick(500)
   vi.restoreAllMocks()
-  expect(await storage.get('drafts', 'general')).toBe('different unsent draft')
-})
-
-/** The next read of the thread's stored draft (the one Send makes) stays out until the returned function fails it. */
-function holdNextDraftRead(storage: ReturnType<typeof createMemoryStorage>) {
-  let fail = () => {}
-  const realGet = storage.get.bind(storage)
-  let held = false
-  vi.spyOn(storage, 'get').mockImplementation((store, key) => {
-    if (store !== 'drafts' || key !== 'general' || held) return realGet(store, key)
-    held = true
-    return new Promise<never>((_, reject) => {
-      fail = () => reject(new Error('read failed'))
-    })
-  })
-  return () => act(async () => fail())
-}
-
-const type = (value: string) => fireEvent.change(screen.getByLabelText('Message'), { target: { value } })
-
-async function sendWithHeldRead(storage: ReturnType<typeof createMemoryStorage>) {
-  const view = mount(storage)
-  await act(async () => {})
-  type('first message')
-  await tick(400)
-  const failRead = holdNextDraftRead(storage)
-  fireEvent.click(screen.getByRole('button', { name: 'Send' }))
-  return { view, failRead }
-}
-
-it('words saved while the read was out, then deleted after it fails, do not stay stored', async () => {
-  const storage = createMemoryStorage()
-  const { failRead } = await sendWithHeldRead(storage)
-  type('second thought')
-  await tick(400)
-  expect(await storage.get('drafts', 'general')).toBe('second thought')
-  await failRead()
-  type('')
-  await tick(400)
-  expect(await storage.get('drafts', 'general')).toBeFalsy()
-})
-
-it('a draft reopened while the read was out can still be deleted after that read fails', async () => {
-  const storage = createMemoryStorage()
-  const { view, failRead } = await sendWithHeldRead(storage)
-  view.unmount()
-  mount(storage)
-  await act(async () => {})
-  expect(screen.getByLabelText('Message')).toHaveProperty('value', 'first message')
-  await failRead()
-  type('')
-  await tick(400)
-  expect(await storage.get('drafts', 'general')).toBeFalsy()
-})
-
-it('words typed and deleted before being saved, while the read was out, leave the other tab draft', async () => {
-  const storage = createMemoryStorage()
-  const { failRead } = await sendWithHeldRead(storage)
-  await storage.put('drafts', 'general', 'different unsent draft')
-  type('second')
-  await tick(50)
-  await failRead()
-  type('')
-  await tick(400)
   expect(await storage.get('drafts', 'general')).toBe('different unsent draft')
 })

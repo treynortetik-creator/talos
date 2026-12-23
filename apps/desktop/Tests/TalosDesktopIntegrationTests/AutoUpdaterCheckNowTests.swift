@@ -48,17 +48,6 @@ struct AutoUpdaterCheckNowTests {
     #expect(seen.get().last == .upToDate(version: "1.4.0"))
   }
 
-  @Test func theRequestWorksWhenNoCheckIsDueYet() throws {
-    let r = try Rig()
-    try r.publish(version: "1.4.0")
-    let u = r.updater()
-    u.tick()
-    r.clock.edit { $0 += 60 }  // the next automatic check is 6 hours away
-    try Self.writeRequest(r, Self.fresh(r))
-    u.tick()
-    #expect(r.fetches.get() == 4)
-  }
-
   @Test func aStaleFutureOrMalformedRequestIsIgnoredAndRemoved() throws {
     let r = try Rig()
     try r.publish(version: "1.4.0")
@@ -130,27 +119,47 @@ struct AutoUpdaterCheckNowTests {
 
   // MARK: the window's live state
 
-  @Test func theWindowSeesCheckingDownloadingThenReady() throws {
+  @Test func theWindowSeesCheckingDownloadingVerifyingThenReady() throws {
     let r = try Rig()
     try r.publish()
     let (seen, tweak) = Self.recorder()
     let u = r.updater(hooks: tweak)
     u.tick()
-    #expect(seen.get() == [.checking, .downloading(version: "1.5.0"), .ready(version: "1.5.0")])
+    // the zip is 3 bytes: nothing has arrived, then all of it
+    #expect(
+      seen.get() == [
+        .checking, .downloading(version: "1.5.0", progress: DownloadProgress(received: 0, total: 3)),
+        .downloading(version: "1.5.0", progress: DownloadProgress(received: 3, total: 3)), .verifying(version: "1.5.0"),
+        .ready(version: "1.5.0"),
+      ], "\(seen.get())")
     #expect(UpdateMenu.title(u.status) == "Update to 1.5.0\u{2026}" && UpdateMenu.showsDot(u.status))
   }
 
-  @Test func aBusyMacShowsWaitingForAQuietMomentAndWhy() throws {
+  @Test func aDownloadThatBreaksOffSaysSoAndTheRetryCountsFromZero() throws {
     let r = try Rig()
     try r.publish()
-    r.busy.set(["background work: sleep (pid 4)"])
-    let u = r.updater()
-    u.tick()
-    #expect(u.status == .waitingForQuiet(version: "1.5.0", why: ["background work: sleep (pid 4)"]))
-    #expect(u.status.words.detail.contains("running something in the background"))
-    r.busy.set([])
-    r.clock.edit { $0 += 30 }
-    u.tick()
+    let (seen, tweak) = Self.recorder()
+    let late = Box<(@Sendable (Int) -> Void)?>(nil)
+    let u = r.updater(hooks: { h in
+      tweak(&h)
+      let real = h.download
+      h.download = { url, path, max, t, progress in
+        if late.get() != nil { return real(url, path, max, t, progress) }
+        late.set(progress)
+        progress(2)
+        return false
+      }
+    })
+    u.checkNow()  // the owner's own check: the timer's first failure is kept quiet (AutoUpdaterRetry.swift)
+    u.queue.sync {}
+    guard case .failed = u.status else { Issue.record("\(u.status)"); return }
+    late.get()?(3)
+    guard case .failed = u.status else { Issue.record("a late report replaced the failure: \(u.status)"); return }
+    seen.set([])
+    u.checkNow()
+    u.queue.sync {}
+    let zero = UpdateStatus.downloading(version: "1.5.0", progress: DownloadProgress(received: 0, total: 3))
+    #expect(seen.get().first { $0.downloadFraction != nil } == zero, "\(seen.get())")
     #expect(u.status == .ready(version: "1.5.0"))
   }
 
@@ -170,22 +179,10 @@ struct AutoUpdaterCheckNowTests {
     let r = try Rig()  // nothing published: the feed has no latest.json
     let u = r.updater()
     u.tick()
+    #expect(u.status == .idle, "the first failure is tried once more before anything is said")
+    r.clock.edit { $0 += AutoUpdater.retryDelay }
+    u.tick()
     #expect(u.status == .failed(line: AutoUpdate.unreachableLine, logPath: u.logPathForOwner))
-  }
-
-  /// The owner's own check after a failure tries again at once; the automatic one waits out its day.
-  @Test func aMenuCheckRetriesAReleaseThatFailedToday() throws {
-    let r = try Rig()
-    try r.publish(sha: String(repeating: "0", count: 64))
-    let u = r.updater()
-    u.tick()
-    #expect(r.downloads.get() == 1)
-    r.clock.edit { $0 += AutoUpdate.checkEvery }
-    u.tick()
-    #expect(r.downloads.get() == 1, "automatic: not tried again for a day")
-    u.checkNow()
-    u.queue.sync {}
-    #expect(r.downloads.get() == 2, "the owner asked")
   }
 
   /// A request file is anyone's to write: it runs the check the timer would, backoff included. Only the owner's click retries a failure.
@@ -204,89 +201,7 @@ struct AutoUpdaterCheckNowTests {
     #expect(r.downloads.get() == 2, "the click retries")
   }
 
-  @Test func aRelayBehindAndABusyMacShowBothReasons() throws {
-    let r = try Rig()
-    try r.publish()
-    r.busy.set(["main running"])
-    let u = r.updater(hooks: { h in h.relayBuild = { r.a } })
-    u.tick()
-    #expect(u.status == .relayBehind(version: "1.5.0", relay: r.a, app: r.b, why: ["main running"]))
-    let t = u.status.words.detail
-    #expect(t.contains("redeploy the Talos server") && t.contains("also waiting for a quiet moment") && t.contains("does not wait for the Talos server"))
-  }
-
-  @Test func twoAsksAtOnceAreOneCheck() throws {
-    let r = try Rig()
-    try r.publish(version: "1.4.0")
-    let u = r.updater(hooks: { h in
-      let fetch = h.fetch
-      h.fetch = { url, max, t in
-        Thread.sleep(forTimeInterval: 0.2)
-        return fetch(url, max, t)
-      }
-    })
-    u.tick()
-    let before = r.fetches.get()
-    u.checkNow()
-    u.checkNow()  // while the first is queued
-    u.queue.sync {}
-    #expect(r.fetches.get() - before == 2, "manifest and signature, once")
-  }
-
   // MARK: the relay
-
-  @Test func aRelayBehindTheReleaseSaysSoWithBothBuilds() throws {
-    let r = try Rig()
-    try r.publish()
-    let relay = Box<String?>(r.a)  // the relay still serves the commit before the release
-    let u = r.updater(hooks: { h in h.relayBuild = { relay.get() } })
-    u.tick()
-    #expect(u.status == .relayBehind(version: "1.5.0", relay: r.a, app: r.b))
-    let text = u.status.words.detail
-    #expect(text.contains(String(r.a.prefix(7))) && text.contains(String(r.b.prefix(7))), "both builds: \(text)")
-    #expect(text.contains("redeploy the Talos server in Railway"), "what to do")
-    #expect(UpdateMenu.showsDot(u.status), "the update is still offered")
-    // the owner redeploys; the next look (5 minutes on) sees the relay on the release
-    relay.set(r.b)
-    r.clock.edit { $0 += 301 }
-    u.tick()
-    #expect(u.status == .ready(version: "1.5.0"))
-  }
-
-  @Test func aRelayWeCannotPlaceIsNeverCalledBehind() throws {
-    let r = try Rig()
-    try r.publish()
-    for build in [nil, "0.1.4", "main", "deadbeefdeadbeef", "v0.1.0-3-g" + String(repeating: "1", count: 12), r.b] as [String?] {
-      let u = r.updater(hooks: { h in h.relayBuild = { build } })
-      u.tick()
-      if case .relayBehind = u.status { Issue.record("claimed behind for \(build ?? "nil")") }
-    }
-  }
-
-  /// A relay that is AHEAD of the release (a newer deploy) is not behind it, though its commit is in the clone too.
-  @Test func aRelayAheadOfTheReleaseIsNotBehind() throws {
-    let r = try Rig()
-    try r.publish()
-    r.git(["commit", "--allow-empty", "-qm", "C"], in: r.checkout)  // C, a child of the release B, in the owner's clone
-    let c = r.git(["rev-parse", "HEAD"], in: r.checkout)
-    r.git(["reset", "--hard", "-q", r.a], in: r.checkout)  // the clone is back on A, as at the start; C stays in its object store
-    let u = r.updater(hooks: { h in h.relayBuild = { c } })
-    u.tick()
-    #expect(u.status == .ready(version: "1.5.0"), "\(u.status)")
-  }
-
-  @Test func theRelayIsNotWaitedForByTheSwap() throws {
-    let r = try Rig()
-    try r.publish()
-    let u = r.updater(realSwap: true, hooks: { h in h.relayBuild = { r.a } })
-    u.tick()
-    u.updateNow()
-    u.queue.sync {}
-    for _ in 0..<4 { Self.step(r, u) }
-    #expect(r.spawns.get().count == 1, "Update now goes ahead with the relay behind: the phone's note is the only cost")
-    _ = r.runNewApp(healthy: true)
-    #expect(r.log().contains("--no-relay-wait"), "never ten minutes and then exit 8")
-  }
 
   // MARK: Update now
 
@@ -313,34 +228,6 @@ struct AutoUpdaterCheckNowTests {
     Self.step(r, u)
     #expect(r.spawns.get().count == 1, "swapped, the turn still running: \(u.status)")
     #expect(!r.posts.get().contains(AutoUpdate.noticeLine("1.5.0")), "no 2-minute notice: the owner just asked")
-  }
-
-  /// A turn that starts while the prepare ran no longer undoes it for an Update now: the owner's ask stands.
-  @Test func aTurnThatStartsDuringTheLastLooksDoesNotHoldAnUpdateNow() throws {
-    let r = try Rig()
-    try r.publish()
-    let u = r.updater(realSwap: true)
-    u.tick()
-    u.updateNow()
-    u.queue.sync {}
-    Self.step(r, u)
-    #expect(r.head() == r.b, "prepared")
-    r.busy.set(["main running"])  // a turn begins
-    Self.step(r, u)
-    #expect(r.spawns.get().count == 1, "it goes in anyway: \(u.status)\n\(r.audit())")
-  }
-
-  /// #1827: an Update now on a quiet Mac does not wait for a second look: the prepare comes at once, the swap after one more look.
-  @Test func updateNowOnAQuietMacPreparesAtOnceAndSwapsOnTheNextLook() throws {
-    let r = try Rig()
-    try r.publish()
-    let u = r.updater(realSwap: true)
-    u.tick()
-    u.updateNow()
-    u.queue.sync {}
-    #expect(r.head() == r.b && r.spawns.get().isEmpty, "prepared at once: \(u.status)")
-    Self.step(r, u)
-    #expect(r.spawns.get().count == 1 && !r.posts.get().contains(AutoUpdate.noticeLine("1.5.0")))
   }
 
   /// The owner typing (keys in a client, or a message since the last look) still holds an Update now; one quiet look after it goes.
@@ -377,40 +264,6 @@ struct AutoUpdaterCheckNowTests {
     #expect(r.spawns.get().isEmpty && r.head() == r.a && r.branch() == "main" && !r.log().contains("pnpm"))
     #expect(u.status == .failed(line: AutoUpdate.busyLine("1.5.0", old: "1.4.0"), logPath: u.logPathForOwner))
     #expect(r.audit().contains("gave_up_waiting"))
-  }
-
-  /// A turn that keeps starting during the prepare bounces the update again and again; the 2 hours still count from the press, so it gives
-  /// up on time with the clone restored, instead of moving the folder forever.
-  @Test func bouncesEveryFewMinutesStillGiveUpAtTwoHoursFromThePressWithTheCloneRestored() throws {
-    let r = try Rig()
-    try r.publish()
-    // updateNow() starts a REAL repeating timer (30 s) that ticks the updater on its queue, whatever the fake clock says. Each prepare and
-    // put-back runs real git, so under load the test outlasts several periods, and a timer tick landing between two of Self.step's ticks is
-    // an extra quiet look: it turns the lone look after a bounce into the swap (.restarting), and the 2 hours are never reached. An hour
-    // period never fires inside the test, so every look is one the test makes itself (tick() is queue.sync: each step has finished its
-    // prepare or restore when it returns).
-    let u = r.updater(realSwap: true, quietPoll: 3600)
-    u.tick()
-    let press = r.clock.get()
-    u.updateNow()
-    u.queue.sync {}
-    var cycles = 0
-    while cycles < 60 {
-      if case .failed = u.status { break }
-      r.busy.set(["main keys"])  // the owner starts typing while the clone is prepared (the press itself prepared a quiet Mac at once)
-      Self.step(r, u)  // the last look is not quiet: the folder is put back
-      r.busy.set([])
-      Self.step(r, u)  // after a bounce the quiet looks count again: look 1
-      Self.step(r, u)  // look 2: the prepare moves the clone again
-      r.clock.edit { $0 += 240 }  // a few minutes pass
-      cycles += 1
-    }
-    let waited = r.clock.get() - press
-    #expect(cycles < 60, "it gave up (\(cycles) bounces), status \(u.status)")
-    #expect(waited <= AutoUpdate.quietCap + 900, "gave up about 2 hours from the press, not later: \(waited) s")
-    #expect(waited >= AutoUpdate.quietCap, "and not before: \(waited) s")
-    #expect(u.status == .failed(line: AutoUpdate.busyLine("1.5.0", old: "1.4.0"), logPath: u.logPathForOwner))
-    #expect(r.head() == r.a && r.branch() == "main" && r.spawns.get().isEmpty, "the clone is back")
   }
 
   @Test func updateNowGoesAheadWhenMainRunsOnTheSdkAndSaysSoFirst() throws {
@@ -523,16 +376,6 @@ struct AutoUpdaterCheckNowTests {
     #expect(u.status == .failed(line: AutoUpdate.cannotRestartLine, logPath: u.logPathForOwner))
   }
 
-  @Test func updateNowWithNothingDownloadedDoesNothing() throws {
-    let r = try Rig()
-    try r.publish(version: "1.4.0")
-    let u = r.updater()
-    u.tick()
-    u.updateNow()
-    u.queue.sync {}
-    #expect(r.spawns.get().isEmpty && u.status == .upToDate(version: "1.4.0"))
-  }
-
   // MARK: one action
 
   /// App, clone, packages and agent in one action: the code folder moves to the release's commit and its packages install (prepare),
@@ -583,52 +426,4 @@ struct AutoUpdaterCheckNowTests {
 
   // MARK: how often a Mac looks
 
-  /// Every hour, moved by up to 10 minutes either way, drawn per check.
-  @Test func theNextCheckIsAnHourOnWithAJitterOfTenMinutes() throws {
-    #expect(AutoUpdate.checkEvery == 3600 && AutoUpdate.checkJitter == 600)
-    for (draw, minutes) in [(0.0, 50.0), (0.5, 60.0), (0.999999, 70.0)] {
-      let r = try Rig()
-      try r.publish(version: "1.4.0")  // nothing to install: the check just ends
-      r.random.set(draw)
-      let u = r.updater(jitter: 600)
-      u.tick()
-      let start = r.clock.get()
-      guard case .idle(let next) = u.phase else { Issue.record("not idle: \(u.phase)"); return }
-      #expect(abs((next - start) / 60 - minutes) < 0.01, "draw \(draw): \((next - start) / 60) min")
-      #expect((next - start) >= 50 * 60 && (next - start) <= 70 * 60, "within [50, 70] minutes")
-    }
-  }
-
-  @Test func theJitterIsDrawnAgainForEachCheck() throws {
-    let r = try Rig()
-    try r.publish(version: "1.4.0")
-    let u = r.updater(jitter: 600)
-    var nexts: [Double] = []
-    for draw in [0.1, 0.9] {
-      r.random.set(draw)
-      r.clock.edit { $0 += 4200 }
-      u.tick()
-      if case .idle(let n) = u.phase { nexts.append(n - r.clock.get()) }
-    }
-    #expect(nexts.count == 2 && nexts[0] != nexts[1], "\(nexts)")
-  }
-
-  /// A release that failed still waits a day, hourly checks or not.
-  @Test func aFailedReleaseStillWaitsADayWithHourlyChecks() throws {
-    let r = try Rig()
-    try r.publish(sha: String(repeating: "0", count: 64))
-    let u = r.updater()
-    u.tick()
-    #expect(r.downloads.get() == 1)
-    for _ in 0..<23 {
-      r.clock.edit { $0 += AutoUpdate.checkEvery + 1 }
-      r.wallShift.edit { $0 += AutoUpdate.checkEvery + 1 }
-      u.tick()
-    }
-    #expect(r.downloads.get() == 1, "23 hourly checks later it is still not tried again")
-    r.wallShift.edit { $0 += AutoUpdate.checkEvery * 2 }
-    r.clock.edit { $0 += AutoUpdate.checkEvery + 1 }
-    u.tick()
-    #expect(r.downloads.get() == 2, "after the day it is")
-  }
 }

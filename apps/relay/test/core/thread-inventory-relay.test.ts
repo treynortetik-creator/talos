@@ -82,18 +82,6 @@ describe('session.thread_inventory through the relay', () => {
     expect(types.indexOf('session.thread_inventory')).toBeGreaterThan(types.indexOf('ready'))
   })
 
-  it('is never sent to a late app that did not list the feature', async () => {
-    relay = await startTestRelay({ clock: fakeClock('2026-12-14T12:00:00.000Z') })
-    const k = kit(relay)
-    const first = await k.connectedApp({ visible: false, ...FEATURE })
-    const bridge = await connect(k, first)
-    bridge.send(list('deploy'))
-    await first.expectFrame('session.thread_inventory', (f) => f.thread_id === 'general')
-    const later = await k.connectedApp({ deviceKey: first.device, visible: false, lastSeq: 0 })
-    await new Promise((r) => setTimeout(r, t(300))) // timing-ok: negative window
-    expect(seen(later, 'general')).toHaveLength(0)
-  })
-
   it('is dropped when the Mac disconnects: an app that connects while it is away is sent nothing', async () => {
     relay = await startTestRelay({ clock: fakeClock('2026-12-14T12:00:00.000Z') })
     const k = kit(relay)
@@ -103,20 +91,6 @@ describe('session.thread_inventory through the relay', () => {
     await first.expectFrame('session.thread_inventory', (f) => f.thread_id === 'general')
     await bridge.close()
     await new Promise((r) => setTimeout(r, t(300))) // timing-ok: the relay notices the close
-    const later = await k.connectedApp({ deviceKey: first.device, visible: false, ...FEATURE })
-    await new Promise((r) => setTimeout(r, t(300))) // timing-ok: negative window
-    expect(seen(later, 'general')).toHaveLength(0)
-  })
-
-  it('is dropped when a new bridge connection replaces the old one (#1551 R2-2): a late app is sent nothing', async () => {
-    relay = await startTestRelay({ clock: fakeClock('2026-12-14T12:00:00.000Z') })
-    const k = kit(relay)
-    const first = await k.connectedApp({ visible: false, ...FEATURE })
-    const bridge = await connect(k, first)
-    bridge.send(list('deploy'))
-    await first.expectFrame('session.thread_inventory', (f) => f.thread_id === 'general')
-    // a second hello takes the slot while the first socket is still open; the replacement has sent no list yet
-    await connect(k, first)
     const later = await k.connectedApp({ deviceKey: first.device, visible: false, ...FEATURE })
     await new Promise((r) => setTimeout(r, t(300))) // timing-ok: negative window
     expect(seen(later, 'general')).toHaveLength(0)

@@ -7,11 +7,18 @@ import { ownValue } from '@talos-app/protocol'
 import { create } from 'zustand'
 import type { TalosClient } from '../../lib/client.ts'
 import { hostFrom } from '../../lib/hostWords.ts'
+import { prepareImageForAttachment } from '../../lib/imageCompression.ts'
 import { MAX_UPLOAD_BYTES } from '../../lib/socketClient.ts'
 import type { Storage } from '../../lib/storage.ts'
+import { UploadStalledError, uploadWithStallLimit } from '../../lib/uploadStall.ts'
+import { useWaitingEditStore } from '../threads/waitingEditStore.ts'
 import { forgetHeld } from './fileWords.ts'
+import type { Mark } from './ImageAnnotationOverlay.tsx'
 import { quoteKey, type TerminalQuote } from './terminalQuote.ts'
 import { tooBigNote, uploadFailureNote } from './uploadError.ts'
+import type { AsideDraft } from './useAsideDrafts.ts'
+
+export { answerWaitMs, UPLOAD_STALL_MS } from '../../lib/uploadStall.ts'
 
 /** One attachment waiting to be sent. Kept per thread, outside the component, so a thread switch loses nothing. */
 export type Chip = {
@@ -20,6 +27,8 @@ export type Chip = {
   state: 'uploading' | 'ready' | 'error'
   ref?: AttachmentRefT
   note?: string
+  /** A photo being made smaller before its upload starts (`state` is already 'uploading', so Send waits). */
+  preparing?: boolean
   /** 0..1 while uploading (only when the client reports it). */
   progress?: number
   /** The bytes, kept so a failed upload can be retried. Not stored anywhere durable. */
@@ -28,9 +37,22 @@ export type Chip = {
   fromText?: string
   /** True once those words are kept aside and the box has been emptied of them (see fileWords.ts). */
   kept?: boolean
+  /** The file itself is gone (a restart cut its upload off, or the relay let it go): only attaching it again helps. */
+  lost?: true
+  /** A Send went without this file and said so: a restart does not bring it up again. */
+  told?: true
+  /**
+   * The marks drawn on this picture so far, set while the drawing editor is open on it. Kept here so leaving the thread (Back, a
+   * swipe, a tapped notification) loses none: the editor opens again with them when the thread does.
+   */
+  drawing?: readonly Mark[] | undefined
+  /** When the file was uploaded, for one put back from a draft that was set aside (else useChipRefs notes the time). */
+  at?: number
 }
 /** A call to the iPhone app's own picker that has not answered yet (see useNativePick.ts). */
 export type PhonePick = { key: string; what: 'photo' | 'file' }
+/** A lost file can not be retried and never goes out: it must not keep the owner from attaching it again. */
+export const takesSlot = (c: Chip): boolean => !c.lost
 export type SendFailure = { texts: string[]; message: string }
 /** `mention` adds a file's `@path` after the draft on the same line (see files/mention.ts). */
 export type Prefill = { text: string; mode: 'replace' | 'append' | 'mention' }
@@ -51,6 +73,11 @@ type State = {
   takeDropFocus(threadId: string): boolean
   chips: Record<string, Chip[]>
   setChips(threadId: string, next: Chip[] | ((cur: Chip[]) => Chip[])): void
+  /**
+   * A question card's answers that left this phone and were not refused, by card: the media ids each one held, none for a plain choice
+   * (cards/QuestionFiles.tsx). Here so that a session end empties it with the chips.
+   */
+  answerTries: Record<string, readonly (readonly string[])[]>
   /** Picks the iPhone app has not answered yet, under the thread each was made in: Send waits for them. */
   picks: Record<string, PhonePick[]>
   addPick(threadId: string, pick: PhonePick): void
@@ -75,6 +102,9 @@ type State = {
   addQuotes(threadId: string, quotes: TerminalQuote[]): void
   removeQuote(threadId: string, id: string): void
   clearQuotes(threadId: string): void
+  /** Drafts set aside in the open thread, as stored on this device (useAsideDrafts.ts). */
+  asides: Record<string, AsideDraft[]>
+  setAsides(threadId: string, drafts: AsideDraft[]): void
   /** The thread whose box was last open: Main's terminal quotes go there. */
   lastBox: string | null
   setLastBox(threadId: string): void
@@ -126,6 +156,7 @@ export const useComposerStore = create<State>((set, get) => ({
       return { chips: { ...s.chips, [threadId]: v } }
     })
   },
+  answerTries: {},
   picks: {},
   addPick(threadId, pick) {
     set((s) => ({ picks: { ...s.picks, [threadId]: [...(ownValue(s.picks, threadId) ?? []), pick] } }))
@@ -191,6 +222,10 @@ export const useComposerStore = create<State>((set, get) => ({
   clearQuotes(threadId) {
     set((s) => ({ quotes: { ...s.quotes, [threadId]: [] } }))
   },
+  asides: {},
+  setAsides(threadId, drafts) {
+    set((s) => ({ asides: { ...s.asides, [threadId]: drafts } }))
+  },
   lastBox: null,
   setLastBox(threadId) {
     if (get().lastBox !== threadId) set({ lastBox: threadId })
@@ -218,11 +253,13 @@ export const resetComposer = () => {
   seenDraft.clear()
   otherTabDraft.clear()
   clearing.clear()
+  heldEmpty.clear()
   sendEmptied.clear()
   writes.clear()
   loads.clear()
   cleanVer.clear()
   useComposerStore.setState(useComposerStore.getInitialState(), true)
+  useWaitingEditStore.setState(useWaitingEditStore.getInitialState(), true)
 }
 export const prefillComposer = (threadId: string, text: string, mode?: 'replace' | 'append' | 'mention') =>
   useComposerStore.getState().prefillComposer(threadId, text, mode)
@@ -231,8 +268,13 @@ export const prefillComposer = (threadId: string, text: string, mode?: 'replace'
 const seenDraft = new Map<string, string>()
 /** Threads whose stored draft is another tab's, kept past a send: this page's empty box is not written over it. */
 const otherTabDraft = new Set<string>()
-/** How many post-send clears are reading each thread's stored draft: an empty-box write in that gap would beat their check. */
-const clearing = new Map<string, number>()
+/**
+ * The newest post-send clear still reading each thread's stored draft, with the write and load counts it began at: an
+ * empty-box write in that gap would beat its check.
+ */
+const clearing = new Map<string, { wrote: number; loadedAt: number }>()
+/** The edit count at which a thread's box was empty and its save was held back: a clear may finish that deletion. */
+const heldEmpty = new Map<string, number>()
 /** Threads whose box was just emptied by a Send: the first empty text the box reports is that send's doing, not an edit. */
 const sendEmptied = new Set<string>()
 /** Counts this page's own writes of a thread's draft, so a clear can tell that something newer than its read has landed. */
@@ -252,43 +294,58 @@ export async function loadDraft(storage: Storage, threadId: string): Promise<str
  * After a send: empties the stored draft, unless another tab saved a different one since this page last read or wrote it
  * (that draft is not what was just sent). The decision is made after the read, against what this page knows by then. If the
  * owner typed, or this page wrote the draft, while the read was out, the box holds newer words than this clear saw: it leaves
- * the store and the box's edits alone, and those words are saved by their own timer, hide or thread switch.
+ * the store and the box's edits alone, and those words are saved by their own timer, hide or thread switch. Words typed and
+ * deleted again are not newer words: their empty save was held back for this clear (`heldEmpty`), which finishes it. A failed
+ * read is tried once more, or the part of the sent text that was already saved would come back in the box after a reload.
  */
 export async function clearDraftAfterSend(storage: Storage, threadId: string): Promise<void> {
   const settles = editVer.get(threadId) ?? 0
   const wrote = writes.get(threadId) ?? 0
   const loadedAt = loads.get(threadId) ?? 0
+  const sentOver = seenDraft.get(threadId) ?? '' // what this page knew to be stored when it sent
+  const reset = resets
+  const read = async () => (await storage.get<string>('drafts', threadId)) ?? ''
   sendEmptied.add(threadId)
-  bump(clearing, threadId, 1)
+  const mine = { wrote, loadedAt }
+  clearing.set(threadId, mine)
   try {
     let stored: string
     try {
-      stored = (await storage.get<string>('drafts', threadId)) ?? ''
+      stored = await read().catch((e) => {
+        if (resets !== reset) throw e // a sign-out emptied everything meanwhile: there is nothing left to clear
+        return read()
+      })
     } catch {
-      // the read failed: not knowing what is stored is not "no draft", so another tab's words are kept. The empty-box write
-      // is held back like another tab's draft, or a save timer still pending from the last keystroke would delete them.
+      if (resets !== reset) return
+      // the read failed twice: not knowing what is stored is not "no draft", so another tab's words are kept. The empty-box
+      // write is held back like another tab's draft, or a save timer pending from the last keystroke would delete them.
       // Not once this page has saved newer words, or opened the draft in a box again: deleting those must delete them. An
       // edit that was never saved does not count, or typing and deleting would still remove the other tab's draft.
       if ((writes.get(threadId) ?? 0) === wrote && (loads.get(threadId) ?? 0) === loadedAt) otherTabDraft.add(threadId)
       return
     }
-    if ((editVer.get(threadId) ?? 0) !== settles || (writes.get(threadId) ?? 0) !== wrote) return
-    if (stored === (seenDraft.get(threadId) ?? '') || stored === '') {
-      seenDraft.set(threadId, '')
-      try {
-        await storage.del('drafts', threadId)
-      } catch {
-        noteDraftEdit(threadId) // the delete failed: the box stays unsaved, and its next save retries the empty draft
-        return
-      }
-      cleanVer.set(threadId, Math.max(settles, cleanVer.get(threadId) ?? 0)) // never backwards past a save that landed
+    if (resets !== reset || (writes.get(threadId) ?? 0) !== wrote) return
+    const seen = seenDraft.get(threadId) ?? ''
+    if (stored !== '' && stored !== seen) {
+      // another tab's newer draft stays: the box's emptied text must not be saved over it. Nothing is settled here: edits made
+      // while the read was out are still unsaved, and the empty-box write is held back by `otherTabDraft` instead.
+      otherTabDraft.add(threadId)
       return
     }
-    // another tab's newer draft stays: the box's emptied text must not be saved over it. Nothing is settled here: edits made
-    // while the read was out are still unsaved, and the empty-box write is held back by `otherTabDraft` instead.
-    otherTabDraft.add(threadId)
+    // a box opened since the Send shows this draft, and it is not what was sent: it is another tab's, and stays
+    if (stored !== '' && stored !== sentOver) return
+    const now = editVer.get(threadId) ?? 0
+    if (now !== settles && heldEmpty.get(threadId) !== now) return
+    seenDraft.set(threadId, '')
+    try {
+      await storage.del('drafts', threadId)
+    } catch {
+      noteDraftEdit(threadId) // the delete failed: the box stays unsaved, and its next save retries the empty draft
+      return
+    }
+    cleanVer.set(threadId, Math.max(now, cleanVer.get(threadId) ?? 0)) // never backwards past a save that landed
   } finally {
-    bump(clearing, threadId, -1)
+    if (clearing.get(threadId) === mine) clearing.delete(threadId) // not a newer send's
   }
 }
 
@@ -304,6 +361,15 @@ export function noteDraftEdit(threadId: string, text?: string): void {
   if (text !== undefined && sendEmptied.delete(threadId) && text === '') return
   bump(editVer, threadId, 1)
 }
+/**
+ * A box has just opened on this thread, empty. Edits counted before that belong to a box that is gone: it saved them as it
+ * closed, or they were sent. Left unsettled (a post-send clear that never got its read), they would have this box write its
+ * empty text over a draft another tab saved.
+ */
+export function noteBoxOpened(threadId: string): void {
+  cleanVer.set(threadId, editVer.get(threadId) ?? 0)
+  sendEmptied.delete(threadId) // the first empty text of this box is the owner's own deletion, not that Send's
+}
 export const draftUnsaved = (threadId: string): boolean =>
   (editVer.get(threadId) ?? 0) !== (cleanVer.get(threadId) ?? 0)
 
@@ -314,8 +380,13 @@ export const draftUnsaved = (threadId: string): boolean =>
  */
 export async function saveDraft(storage: Storage, threadId: string, text: string, sync = false): Promise<void> {
   const settles = editVer.get(threadId) ?? 0
-  // the post-send clear settles the edits itself, once its delete has succeeded
-  if (!text && (clearing.get(threadId) ?? 0) > 0) return
+  if (!text) heldEmpty.set(threadId, settles) // only read by a clear, and only while no write or newer edit follows
+  // The post-send clear settles these edits itself, once its delete has succeeded. Not when this page has saved words or
+  // opened the draft in a box since that send: the owner is deleting what the box showed, which needs no check, and the
+  // clear's read may fail or never end.
+  const clear = clearing.get(threadId)
+  if (!text && clear && (writes.get(threadId) ?? 0) === clear.wrote && (loads.get(threadId) ?? 0) === clear.loadedAt)
+    return
   if (!text && otherTabDraft.has(threadId)) {
     cleanVer.set(threadId, settles)
     return
@@ -332,89 +403,96 @@ export async function saveDraft(storage: Storage, threadId: string, text: string
 export const EMPTY_CHIPS: Chip[] = []
 export const EMPTY_QUOTES: TerminalQuote[] = []
 export const EMPTY_PICKS: PhonePick[] = []
+export const EMPTY_ASIDES: AsideDraft[] = []
 
 const aborts = new Map<string, AbortController>()
 
-/**
- * An upload with no progress for this long gives up, so an answer that never comes (a relay hiccup, a dropped connection, a
- * request the network lost) cannot hold the chip at "uploading" and the message box with it (the owner, 2026-11-20). Every
- * progress report starts the wait again, so a large file on a slow link is never cut off while it is still moving.
- */
-export const UPLOAD_STALL_MS = 30_000
-/**
- * Progress counts bytes the phone has handed to its network stack, not bytes the relay has: at 100% a few megabytes can
- * still be queued on a slow uplink, with no progress event while they drain. So once progress reaches 100% the wait for the
- * answer grows with the file (up to 8 MB of it, at 50 KB/s), on top of the stall time. A 4 MB photo waits about 1 min 54 s.
- */
-export function answerWaitMs(size: number): number {
-  return UPLOAD_STALL_MS + Math.round((Math.min(size, 8 * 1024 * 1024) / 50_000) * 1000)
-}
 const STALL_NOTE = "Couldn't upload: no answer. Retry or remove it."
+
+/** A photo that is not smaller by then goes up as it was picked. */
+export const PREPARE_MAX_MS = 20_000
+async function smallerPhoto(file: File): Promise<File> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const tooSlow = new Promise<File>((done) => {
+    timer = setTimeout(() => done(file), PREPARE_MAX_MS)
+  })
+  const smaller = await Promise.race([prepareImageForAttachment(file), tooSlow])
+  clearTimeout(timer)
+  return smaller
+}
 
 export const newChipKey = (name: string): string => `${name}-${Date.now()}-${Math.random()}`
 
-/** Uploads one file into a thread's chips. Resolves true when it is ready; false when it failed or was cancelled. */
+/** The chip a file starts with: uploading (a `photo` is made smaller first), or refused at once for its size. */
+const startChip = (key: string, file: File, fromText?: string, photo = false): Chip => ({
+  key,
+  name: file.name,
+  ...(file.size > MAX_UPLOAD_BYTES
+    ? { state: 'error', note: tooBigNote() }
+    : { state: 'uploading', progress: 0, file, ...(photo ? { preparing: true } : {}) }),
+  ...(fromText ? { fromText } : {}),
+})
+/** Adds a new chip. A file attached again takes the place of the lost one with its name (one for one). */
+const addChip = (chips: Chip[], chip: Chip): Chip[] => {
+  const again = chip.fromText === undefined ? chips.find((x) => x.lost && x.name === chip.name) : undefined
+  return [...chips.filter((x) => x !== again), chip]
+}
+
+/**
+ * Uploads files one by one. Every file has its chip before the first upload begins, so one that is still waiting is seen,
+ * counts for the limit and is named after a restart. A file whose chip goes while it waits (removed, a session end) is skipped.
+ */
+export async function uploadChips(client: TalosClient, threadId: string, files: File[], photo = false): Promise<void> {
+  const resetsAtStart = composerResets()
+  const queue = files.map((file) => ({ file, chip: startChip(newChipKey(file.name), file, undefined, photo) }))
+  useComposerStore.getState().setChips(threadId, (c) => queue.reduce((cur, q) => addChip(cur, q.chip), c))
+  for (const { file, chip } of queue) {
+    if (composerResets() !== resetsAtStart) return // a sign-out wiped the composer: the rest are not attached
+    const now = ownValue(useComposerStore.getState().chips, threadId)?.find((x) => x.key === chip.key)
+    if (now?.state === 'uploading') await uploadChip(client, threadId, file, chip.key, undefined, undefined, photo)
+  }
+}
+
+/** Uploads one file into a thread's chips, a `photo` made smaller first. Resolves true when it is ready; false when it failed or was cancelled. */
 export async function uploadChip(
   client: TalosClient,
   threadId: string,
-  file: File,
+  picked: File,
   existingKey?: string,
   fromText?: string,
   newKey?: string,
+  photo = false,
 ): Promise<boolean> {
+  let file = picked
   const { setChips } = useComposerStore.getState()
   const key = existingKey ?? newKey ?? newChipKey(file.name)
   const patch = (p: Partial<Chip>) => setChips(threadId, (c) => c.map((x) => (x.key === key ? { ...x, ...p } : x)))
-  if (file.size > MAX_UPLOAD_BYTES) {
-    const chip: Chip = { key, name: file.name, state: 'error', note: tooBigNote(), ...(fromText ? { fromText } : {}) }
-    setChips(threadId, (c) => (existingKey ? c.map((x) => (x.key === key ? chip : x)) : [...c, chip]))
-    return false
-  }
-  const chip: Chip = {
-    key,
-    name: file.name,
-    state: 'uploading',
-    progress: 0,
-    file,
-    ...(fromText ? { fromText } : {}),
-  }
-  setChips(threadId, (c) => (existingKey ? c.map((x) => (x.key === key ? chip : x)) : [...c, chip]))
+  const chip = startChip(key, file, fromText, photo)
+  setChips(threadId, (c) => (existingKey ? c.map((x) => (x.key === key ? chip : x)) : addChip(c, chip)))
+  if (chip.state === 'error') return false
   const ctl = new AbortController()
   aborts.set(key, ctl)
-  // The stall wait: raced as well as signalled (with no progress reports, as on a plain fetch, it bounds the whole upload), so an upload that never answers and ignores its signal cannot hold the chip.
-  let stalled = false
-  let timer: ReturnType<typeof setTimeout> | undefined
-  let giveUp: () => void = () => {}
-  const stall = new Promise<never>((_, reject) => {
-    giveUp = () => reject(new Error('stalled'))
-  })
-  stall.catch(() => {}) // handled by the race below; never an unhandled rejection
-  const arm = (ms = UPLOAD_STALL_MS) => {
-    clearTimeout(timer)
-    timer = setTimeout(() => {
-      stalled = true
-      ctl.abort()
-      giveUp()
-    }, ms)
+  if (photo) {
+    const resetsAtStart = composerResets()
+    file = await smallerPhoto(picked)
+    if (ctl.signal.aborted) return false // removed meanwhile
+    if (composerResets() !== resetsAtStart) {
+      aborts.delete(key)
+      return false // signed out meanwhile: nothing goes up
+    }
+    patch({ file, name: file.name, preparing: false })
   }
-  arm()
   try {
-    const ref = await Promise.race([
-      client.uploadMedia(file, {
-        name: file.name,
-        signal: ctl.signal,
-        onProgress: (f) => {
-          arm(f >= 1 ? answerWaitMs(file.size) : UPLOAD_STALL_MS)
-          patch({ progress: f })
-        },
-      }),
-      stall,
-    ])
+    const ref = await uploadWithStallLimit(client, file, {
+      name: file.name,
+      signal: ctl.signal,
+      onProgress: (f) => patch({ progress: f }),
+    })
     if (ctl.signal.aborted) return false
     patch({ state: 'ready', ref, progress: 1 })
     return true
   } catch (e) {
-    if (stalled) {
+    if (e instanceof UploadStalledError) {
       patch({ state: 'error', note: STALL_NOTE })
       return false
     }
@@ -423,7 +501,6 @@ export async function uploadChip(
     patch({ state: 'error', ...(note ? { note } : {}) })
     return false
   } finally {
-    clearTimeout(timer)
     aborts.delete(key)
   }
 }
@@ -433,4 +510,19 @@ export function removeChip(threadId: string, key: string): void {
   aborts.get(key)?.abort()
   aborts.delete(key)
   useComposerStore.getState().setChips(threadId, (c) => c.filter((x) => x.key !== key))
+}
+
+/**
+ * Puts another file in a chip's place (a picture the owner drew on) and uploads it. The old file's upload is stopped, and the chip
+ * gets a new key, so nothing that upload still reports can land on the new file. Its marks are in
+ * the new file now, so they go. Nothing happens if the chip is already gone.
+ */
+export async function replaceChipFile(client: TalosClient, threadId: string, key: string, file: File): Promise<void> {
+  const { chips, setChips } = useComposerStore.getState()
+  if (!ownValue(chips, threadId)?.some((c) => c.key === key)) return
+  aborts.get(key)?.abort()
+  aborts.delete(key)
+  const next = newChipKey(file.name)
+  setChips(threadId, (cur) => cur.map((c) => (c.key === key ? { ...c, key: next, drawing: undefined } : c)))
+  await uploadChip(client, threadId, file, next)
 }

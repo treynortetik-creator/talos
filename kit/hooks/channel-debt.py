@@ -17,6 +17,9 @@ ROLES (argv[1]):
   check  Stop.              A debt is outstanding: block the turn and say so, at most MAX_BLOCKS times in a row, then
                             give up and let the turn end (a guard that can trap a session is worse than the failure).
 
+ONE DEBT PER THREAD. The owner writes in several Talos threads and reads the answer in the one they wrote in, so a reply pays only for
+the thread it names (thread_id, or its alias chat_id); a tool call that names none pays for everything, as notify/talos.sh does.
+
 Replies are plain text: chat clients show markdown syntax as raw characters.
 
 WHO OWNS THE RULE (#2058). This hook owns it for a CLI Main: it arms on the <channel> tag in the prompt and blocks the Stop. The Talos
@@ -37,7 +40,9 @@ import _talos_common as C  # noqa: E402
 
 KILL_NAME = "channel-debt.off"
 MAX_BLOCKS = 2
-MAX_AGE = 3 * 3600          # a debt older than this is a leftover, not an obligation
+# A debt older than this when a session STARTS is a leftover, not an obligation. Never asked at a prompt or at Stop: the clock is wall time, so
+# a Mac that slept in the middle of the turn would write the message off unanswered (#2269). apps/bridge/src/reply-debt.ts: the same limit.
+MAX_AGE = 3 * 3600
 REPLY_TOOLS = ("plugin_imessage_imessage__reply", "mcp__talos-app__reply", "mcp__talos-app__no_answer")
 ROBOT_PREFIXES = ("<scheduled-task", "<cross-session-message", "<scheduled-cron", "<task-notification", "<system-reminder")
 
@@ -55,6 +60,20 @@ def debt_path(session_id=""):
 
 def sid_of(data):
     return str(data.get("session_id") or "") if isinstance(data, dict) else ""
+
+
+def owed(d):
+    """The debts in a debt file, oldest first: [{"source", "chat_id", "ts"}]. A file from before there was one per thread holds one."""
+    rows = d.get("owed") if isinstance(d.get("owed"), list) else [d] if d.get("source") else []
+    return [r for r in rows if isinstance(r, dict)]
+
+
+def save_owed(path, rows, blocks):
+    """The newest debt is also the file's own source, chat_id and ts, which session-start.py and compaction-guard.py read."""
+    if rows:
+        C.save_json(path, dict(rows[-1], blocks=blocks, owed=rows))
+    else:
+        C.drop(path)
 
 
 def prompt_text(data):
@@ -83,9 +102,18 @@ def opening_tag(text):
     return attrs
 
 
+def leftover(path):
+    try:
+        return time.time() - float(C.load_json(path).get("ts", 0)) > MAX_AGE
+    except (TypeError, ValueError):
+        return True         # a time that cannot be read is nobody's debt, and must not stop the sweep
+
+
 def arm(data):
     if HEADLESS:
         return              # a scheduled job has no chat reply tool and nobody to answer: it never owes a reply
+    # No age is asked here: Claude Code runs this hook in the MIDDLE of a turn too (a prompt or an event that came while it ran), so an old
+    # debt may be this very turn's, slept through (#2269).
     text = prompt_text(data)
     tag = opening_tag(text)
     if tag is not None:
@@ -95,7 +123,11 @@ def arm(data):
             return                     # a channel we have no reply tool for
         if src == "talos-app" and tag.get("kind", "text") not in OWNER_KINDS:
             return                     # cards, hook events, schedules...: the app never expects a chat reply to these
-        C.save_json(debt_path(sid_of(data)), {"source": src, "chat_id": tag.get("chat_id", ""), "ts": time.time(), "blocks": 0})
+        path = debt_path(sid_of(data))
+        new = {"source": src, "chat_id": tag.get("thread_id") or tag.get("chat_id", ""), "ts": time.time()}
+        same = (new["source"], new["chat_id"])
+        rows = [r for r in owed(C.load_json(path)) if (r.get("source"), r.get("chat_id")) != same]
+        save_owed(path, rows + [new], 0)
         return
     head = text.lstrip()
     if head.startswith(ROBOT_PREFIXES) or head.startswith("/"):
@@ -110,7 +142,13 @@ RUNS_TALOS_SH = re.compile(r"(?:^|[;&|(]\s*)(?:(?:ba|z)?sh\s+)?(?:\S*/)?talos\.s
 def clear(data):
     name = str(data.get("tool_name") or "")
     if any(t in name for t in REPLY_TOOLS):
-        C.drop(debt_path(sid_of(data)))
+        path = debt_path(sid_of(data))
+        ti = data.get("tool_input") if isinstance(data.get("tool_input"), dict) else {}
+        chat = str(ti.get("thread_id") or ti.get("chat_id") or "")
+        src = "imessage" if "imessage" in name else "talos-app"
+        d = C.load_json(path)
+        left = [r for r in owed(d) if chat and r.get("chat_id") and (r.get("source"), r.get("chat_id")) != (src, chat)]
+        save_owed(path, left, int(d.get("blocks", 0)))
         return
     if name == "Bash" and RUNS_TALOS_SH.search(str((data.get("tool_input") or {}).get("command") or "")):
         C.drop(debt_path(sid_of(data)))
@@ -123,7 +161,8 @@ def check(data):
     d = C.load_json(path)
     if not d:
         return
-    if time.time() - float(d.get("ts", 0)) > MAX_AGE:
+    rows = owed(d)
+    if not rows:
         C.drop(path)
         return
     # `stop_hook_active` means SOME stop hook blocked this turn, not necessarily this one: stand down only when
@@ -135,14 +174,13 @@ def check(data):
     if n > MAX_BLOCKS:
         C.drop(path)
         return
-    d["blocks"] = n
-    C.save_json(path, d)
-    src = d.get("source", "the channel")
-    chat = d.get("chat_id", "")
+    save_owed(path, rows, n)
+    src = " and ".join(sorted({str(r.get("source", "the channel")) for r in rows}))
+    chat = ", ".join(str(r["chat_id"]) for r in rows if r.get("chat_id"))
     print(json.dumps({"decision": "block", "reason": (
         "You have not replied on %s yet. The message came from %s%s and the person CANNOT SEE this terminal: to "
         "them, this turn produced silence.\n\nDeciding to reply is not replying, and drafting the answer in your "
-        "response text is not replying. Call the reply tool now with the substance, then finish.\n\nIf no reply is "
+        "response text is not replying. Call the reply tool now with the substance (in the chat named above, a reply elsewhere is not seen there), then finish.\n\nIf no reply is "
         "owed (a scheduled job, an internal note), or you already replied some other way, say so in one line and "
         "stop. This blocks at most once more, then gives up." % (src, src, " (chat_id %s)" % chat if chat else ""))}))
 
@@ -158,7 +196,7 @@ def reset(data):
         for fn in os.listdir(d):
             if fn.startswith("channel-debt") and fn.endswith(".json"):
                 p = os.path.join(d, fn)
-                if time.time() - float(C.load_json(p).get("ts", 0)) > MAX_AGE:
+                if leftover(p):
                     C.drop(p)
     except OSError:
         pass

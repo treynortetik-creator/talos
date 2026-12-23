@@ -114,7 +114,37 @@ def fold(s):
 def words(s):
     """The folded words of `s`: runs of letters, digits, combining marks and inner hyphens, in any script."""
     kept = "".join(c if c == "-" or unicodedata.category(c)[0] in "LNM" else " " for c in fold(s))
-    return [w for w in (x.lstrip("-") for x in kept.split()) if w]
+    return [w for w in (x.strip("-") for x in kept.split()) if w]
+
+
+# Chinese, Japanese and Korean are written without spaces, so a two-character word there matches inside a longer run.
+_NO_SPACES = re.compile("[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]")
+
+
+def is_short(word):
+    """True for a word of one or two characters outside Chinese, Japanese and Korean (HR, QA, Q3). A note may well spell it out
+    or leave it out, so its absence is listed but is never a reason to call a note a poor match."""
+    return len(word) <= 2 and not _NO_SPACES.search(word)
+
+
+def _in_word(c):
+    return unicodedata.category(c)[0] in "LNM"
+
+
+def holds(word, low):
+    """True when the folded text `low` holds the query word. A longer word matches anywhere (contract finds contracts); a
+    two-character one only as a whole word, or HR would be found in "three". A two-digit number is not matched inside a
+    hyphenated number, or 12 would be found in every note dated in December."""
+    if not is_short(word):
+        return word in low
+    i = low.find(word)
+    while i >= 0:
+        before, after = low[max(0, i - 2):i], low[i + len(word):i + len(word) + 2]
+        dated = word.isdigit() and (re.match(r"\d-", before) or re.match(r"-\d", after))
+        if not dated and not (before and _in_word(before[-1])) and not (after and _in_word(after[0])):
+            return True
+        i = low.find(word, i + 1)
+    return False
 
 
 def origin(rel):
@@ -152,8 +182,8 @@ def recency(path, text):
 def keyword_shares(words, held, n_docs):
     """{path: share of the query's idf weight the note holds}. held = {word: set of paths containing it}. idf for a word in
     df of n notes is ln(1 + (n - df + .5) / (df + .5)). A word found nowhere still counts in the total, so a query with an
-    unmatched word lowers every note's share. A repeated query word counts once."""
-    uniq = list(dict.fromkeys(words))
+    unmatched word lowers every note's share, unless it is short (is_short). A repeated query word counts once."""
+    uniq = [w for w in dict.fromkeys(words) if held.get(w) or not is_short(w)]
     n = max(n_docs, max((len(held.get(w, ())) for w in uniq), default=0), 1)
     idf = dict((w, math.log(1 + (n - len(held.get(w, ())) + 0.5) / (len(held.get(w, ())) + 0.5))) for w in uniq)
     total, got = sum(idf.values()), defaultdict(float)
@@ -175,27 +205,31 @@ def meta_line(row):
 
 def term_coverage(qterms, text):
     low = fold(text)
-    return sum(t in low for t in qterms) / float(len(qterms)) if qterms and low else None
+    return sum(holds(t, low) for t in qterms) / float(len(qterms)) if qterms and low else None
 
 
 def coverage(qterms, results, text_of, root, now=None):
     """Describes what came back (never reorders it): corroboration drives confidence, and a top note that holds little of
     the query while scoring weakly is reported as likely not recorded."""
+    if not results and not qterms:
+        return {"confidence": "none", "unmatched_terms": [],
+                "gaps": ["No word in the query could be looked up, so this says nothing about what is recorded."]}
     if not results:
         return {"confidence": "none", "unmatched_terms": sorted(qterms),
                 "gaps": ["Nothing matched. Absence here is a claim about the query and the index, NOT about the "
                          "world: re-query before concluding it is not recorded."]}
     covered = set()
     for r in results:
-        blob = " ".join(str(r.get(x) or "") for x in ("file", "heading", "chunk", "snippet"))
+        blob = " ".join([os.path.splitext(str(r.get("file") or ""))[0]] + [str(r.get(x) or "") for x in ("heading", "chunk", "snippet")])
         blob = fold(blob)
-        covered |= set(t for t in qterms if t in blob)
+        covered |= set(t for t in qterms if holds(t, blob))
     missing = sorted(qterms - covered)
     # corroborated = found by BOTH search arms; "rerank" only reorders, so it is never a second arm
     both = sum(1 for r in results if set(("lexical", "semantic")) <= set(r.get("via") or []))
     sem_backed = sum(1 for r in results if "semantic" in (r.get("via") or []))
     gaps, notes, top = [], [], results[0]
-    if missing and len(missing) > len(qterms) * 0.6:
+    full = set(t for t in qterms if not is_short(t))      # a short word can make a match better, never worse
+    if missing and len(missing) > len(qterms) * 0.6 and (not full or len(full - covered) > len(full) * 0.6):
         gaps.append("Most query terms appear nowhere in the results (%s): the match is fuzzy, so confirm it answers "
                     "the question." % ", ".join(missing[:6]))
     if sem_backed == 0:
@@ -216,10 +250,12 @@ def coverage(qterms, results, text_of, root, now=None):
     if old:
         notes.append("Top hits older than 90 days: " + ", ".join(old))
     conf = "high" if both >= 2 else ("low" if both == 0 else "medium")
-    top_cov = term_coverage(qterms, text_of(os.path.join(root, top.get("_real", top["file"]))))
+    top_text = text_of(os.path.join(root, top.get("_real", top["file"])))
+    top_cov, full_cov = term_coverage(qterms, top_text), term_coverage(full, top_text)
     # Only with a real semantic score: keyword-only, coverage alone would call an answerable question whose words differ
     # from the note "not recorded" (it stays low through the keyword-only gap instead).
-    abstain = (score is not None and top_cov is not None and top_cov < _num("RECALL_ABSTAIN_COVERAGE", 0.70)
+    # A query of short words alone (full_cov is None) never abstains: HR may be written "human resources".
+    abstain = (score is not None and full_cov is not None and max(top_cov, full_cov) < _num("RECALL_ABSTAIN_COVERAGE", 0.70)
                and score < _num("RECALL_ABSTAIN_SCORE", 0.70))
     if abstain:
         conf = "low"

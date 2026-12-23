@@ -43,6 +43,7 @@ const literal = (t: string) => `"${t.replace(/"/g, '""')}"`
  * - `-word` becomes `NOT "word"`, but never as the only kind of term (a NOT-only query is an FTS5 syntax error), so a
  *   query that is all negatives is dropped.
  * - The last bare (unquoted, non-negated) term of 2+ characters gets a prefix `*`.
+ * - `"a phra"*` is a phrase whose last word may be unfinished: only its last word is a prefix, the words stay in order.
  */
 export function buildFtsQuery(input: string): FtsQuery {
   // an emoji alone is nothing to the index: it must not take the prefix from a word, or stand as the only term
@@ -54,7 +55,11 @@ export function buildFtsQuery(input: string): FtsQuery {
 /** Each term as an FTS5 literal, in order; the last bare word (one the index holds) gets the prefix `*`. */
 export function termLiterals(terms: QueryTerm[]): string[] {
   const lastBare = terms.findLastIndex((t) => !t.neg && !t.quoted && hasWord(t.text))
-  return terms.map((t, k) => (k === lastBare && [...t.text].length >= 2 ? `${literal(t.text)}*` : literal(t.text)))
+  return terms.map((t, k) =>
+    (k === lastBare || (t.prefix && hasWord(t.text))) && [...t.text].length >= 2
+      ? `${literal(t.text)}*`
+      : literal(t.text),
+  )
 }
 
 /** The MATCH expression, or null without a positive term. FTS5: `a NOT b` is valid, `NOT b a` is not, so positives go first. */
@@ -64,7 +69,13 @@ export function joinMatch(terms: QueryTerm[], literals: string[]): string | null
   return positives.length ? [...positives, ...negatives].join(' ') : null
 }
 
-export type QueryTerm = { text: string; quoted: boolean; neg: boolean }
+export type QueryTerm = {
+  text: string
+  quoted: boolean
+  neg: boolean
+  /** A phrase typed as `"..."*`: its last word may go on. */
+  prefix?: true
+}
 
 /** The words, `"phrases"` and `-excluded` terms of a query, as buildFtsQuery and the offline fallback both read them. */
 export function parseQueryTerms(input: string): QueryTerm[] {
@@ -91,8 +102,11 @@ export function parseQueryTerms(input: string): QueryTerm[] {
       const close = text.indexOf('"', at + 1)
       const end = close < 0 ? text.length : close
       const body = text.slice(at + 1, end).trim()
-      if (body) terms.push({ text: body.replace(SPACE_ALL, ' '), quoted: true, neg })
-      i = close < 0 ? text.length : close + 1
+      const star =
+        close >= 0 && text[close + 1] === '*' && (close + 2 >= text.length || SPACE.test(text[close + 2] ?? ''))
+      const term: QueryTerm = { text: body.replace(SPACE_ALL, ' '), quoted: true, neg }
+      if (body) terms.push(star && !neg ? { ...term, prefix: true } : term)
+      i = close < 0 ? text.length : close + (star ? 2 : 1)
       continue
     }
     const m = text.slice(at).match(WORD)

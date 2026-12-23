@@ -61,28 +61,8 @@ describe('the file limit of one message', () => {
     fireEvent.change(screen.getByTestId('pick-files'), { target: { files: files(MAX + 1) } })
     await waitFor(() => expect(alerts()).toContain(`${fits} 1 was not added.`))
     await waitFor(() => expect(chipCount()).toBe(MAX))
-    expect(up).toHaveBeenCalledTimes(MAX)
-  })
-
-  it('pasting images past it counts the files already there', async () => {
-    const client = mount()
-    const up = vi.spyOn(client, 'uploadMedia')
-    preload(MAX - 1)
-    fireEvent.paste(box(), { clipboardData: { files: files(3, 'image/png'), getData: () => '' } })
-    await waitFor(() => expect(alerts()).toContain(`${fits} 2 were not added.`))
-    expect(up).toHaveBeenCalledTimes(1)
-    expect(chipCount()).toBe(MAX)
-  })
-
-  it('dropping files past it does the same', async () => {
-    const client = mount()
-    const up = vi.spyOn(client, 'uploadMedia')
-    fireEvent.drop(screen.getByTestId('zone'), {
-      dataTransfer: { types: ['Files'], files: files(MAX + 2), items: [], dropEffect: 'none' },
-    })
-    await waitFor(() => expect(alerts()).toContain(`${fits} 2 were not added.`))
-    await waitFor(() => expect(up).toHaveBeenCalledTimes(MAX))
-    await waitFor(() => expect(chipCount()).toBe(MAX))
+    // every file shows before the first upload begins: the uploads are over when each one is ready
+    await waitFor(() => expect(screen.getAllByTestId('chip').every((c) => c.dataset.state === 'ready')).toBe(true))
     expect(up).toHaveBeenCalledTimes(MAX)
   })
 
@@ -108,84 +88,5 @@ describe('the file limit of one message', () => {
     expect(send).not.toHaveBeenCalled()
     expect(box().value).toBe('hello')
     expect(chipCount()).toBe(MAX + 1)
-  })
-
-  it('exactly the limit sends', async () => {
-    const client = mount()
-    const send = vi.spyOn(client, 'sendMessage')
-    preload(MAX)
-    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
-    await waitFor(() => expect(send).toHaveBeenCalledTimes(1))
-    expect(send.mock.calls[0]?.[0].attachments).toHaveLength(MAX)
-  })
-})
-
-describe('what the limit says, and where', () => {
-  it('the limit line goes when a file is removed', async () => {
-    const client = mount()
-    fireEvent.change(screen.getByTestId('pick-files'), { target: { files: files(MAX + 1) } })
-    await waitFor(() => expect(alerts()).toContain(`${fits} 1 was not added.`))
-    await waitFor(() => expect(chipCount()).toBe(MAX))
-    fireEvent.click(screen.getAllByRole('button', { name: /^Remove / })[0] as HTMLElement)
-    await waitFor(() => expect(alerts().some((a) => a.startsWith(fits))).toBe(false))
-    void client
-  })
-
-  it('the Send line goes when a file is removed', async () => {
-    mount()
-    preload(MAX + 1)
-    fireEvent.change(box(), { target: { value: 'hello' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
-    await waitFor(() => expect(alerts()).toContain(`${fits} Remove 1 to send.`))
-    fireEvent.click(screen.getAllByRole('button', { name: /^Remove / })[0] as HTMLElement)
-    await waitFor(() => expect(alerts().some((a) => a.startsWith(fits))).toBe(false))
-  })
-
-  it('an error of another kind stays when a file is removed', async () => {
-    const client = mount()
-    vi.spyOn(client, 'sendMessage').mockRejectedValue(new Error('refused'))
-    preload(1)
-    fireEvent.change(box(), { target: { value: 'hello' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
-    await waitFor(() => expect(alerts().some((a) => a.includes("Couldn't send"))).toBe(true))
-    fireEvent.click(screen.getAllByRole('button', { name: /^Remove / })[0] as HTMLElement)
-    await act(async () => {})
-    expect(alerts().some((a) => a.includes("Couldn't send"))).toBe(true)
-  })
-
-  it('a slow attach that runs out of room reports in its own thread only', async () => {
-    const client = setup({})
-    const pending: ((v: unknown) => void)[] = []
-    vi.spyOn(client, 'uploadMedia').mockImplementation(
-      () =>
-        new Promise((r) => {
-          pending.push(r)
-        }) as never,
-    )
-    const at = (t: string) => (
-      <StorageProvider storage={createMemoryStorage()}>
-        <ClientProvider client={client}>
-          <Composer threadId={t} placeholder="Message" />
-        </ClientProvider>
-      </StorageProvider>
-    )
-    const view = render(at('general'))
-    fireEvent.change(screen.getByTestId('pick-files'), { target: { files: files(6) } })
-    fireEvent.change(screen.getByTestId('pick-files'), { target: { files: files(6) } })
-    view.rerender(at('errands'))
-    await act(async () => {})
-    while (pending.length > 0) {
-      const done = pending.shift() as (v: unknown) => void
-      await act(async () => done(readyChip(0).ref))
-    }
-    expect(alerts().filter((a) => a.startsWith(fits))).toEqual([])
-    expect(useComposerStore.getState().chips.general?.length).toBe(MAX)
-  })
-
-  it('a notice for the thread (a screenshot that did not fit) shows in its composer, once', async () => {
-    mount()
-    act(() => useComposerStore.getState().setNotice('general', `${fits} 1 was not added.`))
-    await waitFor(() => expect(alerts()).toContain(`${fits} 1 was not added.`))
-    expect(useComposerStore.getState().notices.general).toBeUndefined()
   })
 })

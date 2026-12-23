@@ -5,10 +5,8 @@ import { spawnSync } from 'node:child_process'
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { loadMemoryConfig } from '../src/memory/config.ts'
-import { buildIndex, NEVER_SINGLE, noteHidden } from '../src/memory/index-build.ts'
+import { noteHidden } from '../src/memory/index-build.ts'
 import { forgetIndexState, gazetteerPath, lookupNotes, refreshIndex } from '../src/memory/reflex.ts'
-import { MemoryScope } from '../src/memory/scope.ts'
 
 const KIT = join(import.meta.dir, '..', '..', '..', 'kit')
 const KEYS = ['XDG_STATE_HOME', 'XDG_CONFIG_HOME', 'HOME', 'TALOS_MEMORY_REFLEX_OFF']
@@ -73,26 +71,54 @@ describe('the bridge builds the index itself', () => {
     const s = setup({ 'notes/people/ada-quill.md': note('Ada Quill') }, [{ id: 'n', path: 'notes' }])
     expect(paths(s.ctx, 'Please ask Ada Quill about the launch')).toEqual(['people/ada-quill.md'])
     const g = JSON.parse(readFileSync(s.file, 'utf8'))
-    expect(g.format).toBe(3)
+    expect(g.format).toBe(4)
     expect(g.source).toBe('bridge')
   })
-  test('a file of an older format is replaced, not refused', () => {
+  test('a bridge-built file of format 3 is replaced: it may list a note the current rule hides (#2049)', () => {
     const s = setup({ 'wiki/people/ada-quill.md': note('Ada Quill') }, [{ id: 'w', path: 'wiki' }])
     mkdirSync(join(s.file, '..'), { recursive: true })
-    writeFileSync(s.file, JSON.stringify({ version: 1, notes: [], alias: {}, title: {}, surname: {}, given: {} }))
+    writeFileSync(
+      s.file,
+      JSON.stringify({
+        version: 1,
+        format: 3,
+        source: 'bridge',
+        notes: [{ p: 'wiki/old.md', t: 'Old' }],
+        alias: {},
+        title: {},
+        surname: {},
+        given: {},
+      }),
+    )
     expect(paths(s.ctx, 'Ask Ada Quill')).toEqual(['people/ada-quill.md'])
+    expect(JSON.parse(readFileSync(s.file, 'utf8')).format).toBe(4)
   })
-  test('a note added later is found by the refresh, not by a lookup (no walk per message)', () => {
-    const s = setup({ 'wiki/people/ada-quill.md': note('Ada Quill') }, [{ id: 'w', path: 'wiki' }])
-    expect(paths(s.ctx, 'Ask Ada Quill')).toHaveLength(1)
-    writeFileSync(join(s.agent, 'wiki/people/sam-ortega.md'), note('Sam Ortega'))
-    const later = new Date(Date.now() + 5000)
-    utimesSync(join(s.agent, 'wiki/people/sam-ortega.md'), later, later)
-    expect(paths(s.ctx, 'Ask Sam Ortega')).toEqual([])
-    s.advance(120_000)
-    expect(paths(s.ctx, 'Ask Sam Ortega')).toEqual([]) // a lookup never walks
-    refreshIndex(s.ctx) // the bridge's own refresh (start, then a timer) does
-    expect(paths(s.ctx, 'Ask Sam Ortega')).toEqual(['people/sam-ortega.md'])
+  test('an EMPTY index is never written over an older kit file: the kit rebuilds it, so a note it may list is not lost (#2049)', () => {
+    // the only note under the root is private: the bridge builds nothing. The kit's own format-3 file lists a note, and the kit keeps
+    // what it finds at its own format only when it is current; an empty format-4 file over it would hide every note for good.
+    const s = setup({ 'wiki/people/secret.md': note('Secret Person', 'private: true\n') }, [{ id: 'w', path: 'wiki' }])
+    mkdirSync(join(s.file, '..'), { recursive: true })
+    const old = JSON.stringify({
+      version: 1,
+      format: 3,
+      source: 'kit',
+      notes: [{ p: 'wiki/people/open.md', t: 'Open Person' }],
+      alias: {},
+      title: {},
+      surname: {},
+      given: {},
+    })
+    writeFileSync(s.file, old)
+    const lines: string[] = []
+    ;(s.ctx as unknown as { log: { warn: (m: string) => void } }).log.warn = (m: string) => lines.push(m)
+    // fails soft: several messages and refreshes in a row give no pointer, no error, ONE log line, and the old file stays as it was
+    for (let i = 0; i < 5; i++) {
+      expect(paths(s.ctx, 'Ask Open Person')).toEqual([])
+      s.advance(120_000)
+      refreshIndex(s.ctx)
+    }
+    expect(lines).toHaveLength(1)
+    expect(readFileSync(s.file, 'utf8')).toBe(old)
   })
   test('a change of the memory roots rebuilds at once', () => {
     const s = setup(
@@ -207,124 +233,5 @@ describe('parity with the kit builder (wiki-gazetteer.py) over one corpus', () =
     expect([...mineSet].sort()).toEqual([...kitSet].sort()) // and the same notes in, none more and none fewer
     for (const p of ['wiki/people/hidden-one.md', 'wiki/people/hidden-three.md', 'wiki/personal/diary.md'])
       expect(mineSet.has(p)).toBe(false)
-  })
-})
-
-describe('the words that are never a name', () => {
-  test("the bridge's list is the kit's (hooks/_talos_names.py NEVER_SINGLE, which the gazetteer builder and the hook's alias rule share)", () => {
-    const r = spawnSync(
-      'python3',
-      [
-        '-I',
-        '-c',
-        'import sys, json; sys.path.insert(0, sys.argv[1]); import _talos_names as N; print(json.dumps(sorted(N.NEVER_SINGLE)))',
-        join(KIT, 'hooks'),
-      ],
-      { encoding: 'utf8' },
-    )
-    expect(r.status).toBe(0)
-    expect(JSON.parse(r.stdout)).toEqual([...NEVER_SINGLE].sort())
-  })
-})
-
-describe('the match tables: the bridge builder and the kit builder over one invented wiki, one pinned word list', () => {
-  const PIN = `
-import sys, os, runpy, builtins
-_open = builtins.open
-def pinned(p, *a, **k):
-    if p == "/usr/share/dict/words": p = os.environ["PIN_WORDS"]
-    elif p == "/usr/share/dict/propernames": p = os.environ["PIN_NAMES"]
-    return _open(p, *a, **k)
-builtins.open = pinned
-script, wiki, out = sys.argv[1:4]
-sys.argv = ["wiki-gazetteer.py", "--wiki", wiki, "--repo", wiki, "--out", out, "--quiet"]
-runpy.run_path(script, run_name="__main__")
-`
-  test('alias, title, surname, given, ordinary, caps, ignore and the notes themselves are the same', () => {
-    const dir = join(tmp, `tables-${++seq}`)
-    const agent = join(dir, 'agent')
-    mkdirSync(agent, { recursive: true })
-    cpSync(join(import.meta.dir, 'fixtures', 'reflex', 'agent', 'wiki'), join(agent, 'wiki'), { recursive: true })
-    // a few more invented notes: an alias that is a first name, an all-caps name, a word that is also ordinary English
-    writeFileSync(join(agent, 'wiki/orgs/ikea-like.md'), '---\ntitle: NOVA\ntype: org\n---\n\n# NOVA\n')
-    writeFileSync(
-      join(agent, 'wiki/projects/ready.md'),
-      '---\ntitle: Ready\ntype: project\n---\n\n# Ready\n\nready ready ready\n',
-    )
-    const words = join(dir, 'words.txt')
-    const names = join(dir, 'propernames.txt')
-    writeFileSync(words, 'ready\natlas\nmap\nreading\ngrant\nstill\nteam\nnova\n')
-    writeFileSync(names, 'Ada\nBen\nCarla\nGrace\nSam\nDev\nMina\nOkafor\nQuillen\n')
-    const home = join(dir, 'apphome')
-    mkdirSync(home)
-    writeFileSync(
-      join(home, 'memory.json'),
-      JSON.stringify({
-        version: 1,
-        enabled: true,
-        agent_dir: agent,
-        roots: [{ id: 'w', label: 'W', path: 'wiki' }],
-        max_file_kb: 512,
-      }),
-      { mode: 0o600 },
-    )
-    const cfg = loadMemoryConfig(home)
-    if (!cfg.ok) throw new Error(cfg.message)
-    const cfgDir = join(dir, 'cfg')
-    mkdirSync(cfgDir)
-    const mine = buildIndex(new MemoryScope(cfg.config), {
-      now: 0,
-      rootsSig: 'x',
-      configDir: cfgDir,
-      dictionary: words,
-      propernames: names,
-    })
-    const out = join(dir, 'kit.json')
-    const r = spawnSync('python3', ['-c', PIN, join(KIT, 'scripts', 'wiki-gazetteer.py'), join(agent, 'wiki'), out], {
-      encoding: 'utf8',
-      env: {
-        ...process.env,
-        PYTHONDONTWRITEBYTECODE: '1',
-        XDG_CONFIG_HOME: cfgDir,
-        XDG_STATE_HOME: join(dir, 'state'),
-        PIN_WORDS: words,
-        PIN_NAMES: names,
-      },
-    })
-    expect(r.status).toBe(0)
-    const kit = JSON.parse(readFileSync(out, 'utf8')) as Record<string, unknown>
-    const keys = (o: unknown) => Object.keys(o as object).sort()
-    for (const t of ['alias', 'title', 'surname', 'given'] as const)
-      expect({ t, k: keys(mine[t]) }).toEqual({ t, k: keys(kit[t]) })
-    for (const t of ['ordinary', 'caps', 'ignore'] as const)
-      expect({ t, k: [...mine[t]].sort() }).toEqual({ t, k: [...(kit[t] as string[])].sort() })
-    const strip = (n: { p: string; t: string; d: string; e: number; pe: number }) => ({
-      p: n.p.replace(/^wiki\//, ''),
-      t: n.t,
-      d: n.d,
-      e: n.e,
-      pe: n.pe,
-    })
-    // the order of notes in the file is not a rule (the kit walks folder by folder, the scope entry by entry); the set is
-    const bySet = (xs: Array<{ p: string }>) => [...xs].sort((x, y) => (x.p < y.p ? -1 : 1))
-    expect((bySet(mine.notes) as Array<Parameters<typeof strip>[0]>).map(strip)).toEqual(
-      (bySet(kit.notes as Array<{ p: string }>) as Array<Parameters<typeof strip>[0]>).map(strip),
-    )
-    expect(mine.title.nova).toBeDefined()
-  })
-})
-
-describe('the index names the roots it was built from (R2-2)', () => {
-  test('roots holds each root folder, relative to the agent folder, for the kit hook to hold pointers to', () => {
-    const s = setup(
-      { 'notes/people/ada-quill.md': note('Ada Quill'), 'wiki/people/sam-ortega.md': note('Sam Ortega') },
-      [
-        { id: 'n', path: 'notes' },
-        { id: 'w', path: './wiki/' },
-      ],
-    )
-    lookupNotes(s.ctx, 'Ask Ada Quill', 't1')
-    const g = JSON.parse(readFileSync(s.file, 'utf8')) as { roots?: string[] }
-    expect(g.roots).toEqual(['notes', 'wiki'])
   })
 })

@@ -69,17 +69,20 @@ final class ActDeviceTests: XCTestCase {
     }
 
     func testARefusedTapForgetsTheCertificateItCarriedBeforeThePressHearsTheAnswer() {
-        func run(cert: String?, answer: (Int?, String?)) -> [String] {
+        func run(cert: String?, answer: (Int?, String?), neverLeft: Bool = false) -> [String] {
             var log: [String] = []
             let transport = RichPush.droppingRefusedCert(
                 cert, drop: { log.append("drop \($0)") },
-                via: { body, reply in log.append("post \(body.count)"); reply(answer.0, answer.1) })
-            transport(Data("x".utf8)) { status, code in log.append("reply \(status ?? 0) \(code ?? "-")") }
+                via: { body, reply in log.append("post \(body.count)"); reply(answer.0, answer.1, neverLeft) })
+            transport(Data("x".utf8)) { status, code, left in
+                log.append("reply \(status ?? 0) \(code ?? "-")\(left ? " never left" : "")")
+            }
             return log
         }
         XCTAssertEqual(run(cert: "c1", answer: (401, "bad_signature")), ["post 1", "drop c1", "reply 401 bad_signature"])
         XCTAssertEqual(run(cert: "c1", answer: (200, nil)), ["post 1", "reply 200 -"])
         XCTAssertEqual(run(cert: "c1", answer: (nil, nil)), ["post 1", "reply 0 -"])
+        XCTAssertEqual(run(cert: "c1", answer: (nil, nil), neverLeft: true), ["post 1", "reply 0 - never left"])
         // a Reply, or the older low-risk Approve, carries no certificate
         XCTAssertEqual(run(cert: nil, answer: (401, "bad_signature")), ["post 1", "reply 401 bad_signature"])
     }

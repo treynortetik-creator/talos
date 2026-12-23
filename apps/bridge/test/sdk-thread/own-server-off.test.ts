@@ -17,13 +17,14 @@ const home = () => {
   return h
 }
 
-it("Talos's own server cannot be switched off with /mcp disable", async () => {
-  const h = home()
-  const servers = [{ name: WORKER_MCP_APP, status: 'connected' }]
+function ownSeat(h: string, listed = true) {
+  const servers = listed ? [{ name: WORKER_MCP_APP, status: 'connected' }] : []
+  const calls: Array<[string, boolean]> = []
   const q = {
     mcpServerStatus: async () => servers,
-    toggleMcpServer: async (_n: string, on: boolean) => {
-      servers[0]!.status = on ? 'connected' : 'disabled'
+    toggleMcpServer: async (n: string, on: boolean) => {
+      calls.push([n, on])
+      if (servers[0]) servers[0].status = on ? 'connected' : 'disabled'
     },
     reconnectMcpServer: async () => {},
     mcpClearAuth: async () => {},
@@ -39,17 +40,41 @@ it("Talos's own server cannot be switched off with /mcp disable", async () => {
       home: h,
     },
   )
+  return { seat, servers, calls }
+}
+const REFUSAL = "talos-app is Talos's own server and stays on: without it Talos cannot reply to you."
+
+it("Talos's own server cannot be switched off with /mcp disable", async () => {
+  const h = home()
+  const { seat, servers } = ownSeat(h)
   const a = await answerSlash(seat, `/mcp disable ${WORKER_MCP_APP}`, { owner: true })
-  expect(a?.ok).toBe(false)
+  expect(a).toEqual({ ok: false, text: REFUSAL })
   expect(servers[0]!.status).toBe('connected')
   expect(readMcpOff(h)).not.toContain(WORKER_MCP_APP)
 })
+
+it.each([true, false])(
+  "a direct call to the seat's toggle cannot switch Talos's own server off either (reported by the SDK: %p)",
+  async (listed) => {
+    const h = home()
+    const { seat, servers, calls } = ownSeat(h, listed)
+    await expect(seat.mcp!.toggle(WORKER_MCP_APP, false)).rejects.toThrow(REFUSAL)
+    expect(calls).toEqual([]) // refused before the live session is touched, not after
+    if (listed) expect(servers[0]!.status).toBe('connected')
+    expect(readMcpOff(h)).toEqual([])
+    // switching it on is no harm: a session that has it off can get it back
+    if (listed) {
+      await seat.mcp!.toggle(WORKER_MCP_APP, true)
+      expect(calls).toEqual([[WORKER_MCP_APP, true]])
+    }
+  },
+)
 
 it("Talos's own server is never denied at launch, even from a hand-edited mcp-off.json", () => {
   const h = home()
   writeFileSync(mcpOffPath(h), JSON.stringify({ mcp_off: [WORKER_MCP_APP, 'github'] }))
   expect(readMcpOff(h)).toEqual(['github'])
-  expect(() => setMcpOff(h, WORKER_MCP_APP, true)).toThrow()
+  expect(() => setMcpOff(h, WORKER_MCP_APP, true)).toThrow("Talos's own server stays on")
   const denied = withMcpOff(
     MCP_ALWAYS_DENIED.map((serverName) => ({ serverName })),
     readMcpOff(h),

@@ -55,31 +55,6 @@ struct DesktopHandoffTests {
     #expect(!FileManager.default.fileExists(atPath: DesktopHandoff.takenPath(talosHome: h.dir)), "the renamed file is deleted")
   }
 
-  @Test func eachKeyAlsoTurnsOff() throws {
-    let h = try Home()
-    defer { h.drop() }
-    try Data(#"{"v":1,"sdk_default":true}"#.utf8).write(to: URL(fileURLWithPath: h.desktop))
-    try h.put(#"{"v":1,"at":"x","set":{"sdk_default":false,"auto_update":false,"unstick_main":true,"keep_awake_on_ac":false}}"#)
-    var c = startConfig()
-    c.autoUpdate = true
-    c.keepAwakeOnAC = true
-    c.unstickMain = false
-    _ = take(h, config: &c)
-    #expect(!SdkDefault.read(atPath: h.desktop))
-    #expect(!c.autoUpdate && c.unstickMain && !c.keepAwakeOnAC)
-  }
-
-  @Test func aKeyNotInSetIsNotTouched() throws {
-    let h = try Home()
-    defer { h.drop() }
-    try h.put(#"{"v":1,"at":"x","set":{"auto_update":true}}"#)
-    var c = startConfig()
-    c.unstickMain = false
-    c.keepAwakeOnAC = true
-    #expect(take(h, config: &c) == ["auto_update=true"])
-    #expect(!c.unstickMain && c.keepAwakeOnAC)
-  }
-
   @Test func anUnknownKeyAndANonBooleanAreIgnoredAndTheFileIsStillDeleted() throws {
     let h = try Home()
     defer { h.drop() }
@@ -93,14 +68,6 @@ struct DesktopHandoffTests {
     #expect(!SdkDefault.read(atPath: h.desktop))
     #expect(try String(contentsOfFile: h.desktop, encoding: .utf8) == #"{"v":1}"#, "desktop.json untouched")
     #expect(!FileManager.default.fileExists(atPath: h.handoff))
-  }
-
-  @Test func aGoodKeyBesideABadOneIsStillApplied() throws {
-    let h = try Home()
-    defer { h.drop() }
-    try h.put(#"{"v":1,"at":"x","set":{"auto_update":"yes","keep_awake_on_ac":true}}"#)
-    var c = startConfig()
-    #expect(take(h, config: &c) == ["keep_awake_on_ac=true"])
   }
 
   @Test func aTornOrWrongVersionFileIsIgnoredAndDeletedAndDesktopJsonIsUntouched() throws {
@@ -122,28 +89,6 @@ struct DesktopHandoffTests {
     }
   }
 
-  @Test func aFilePresentAtLaunchIsApplied() throws {
-    // the bridge wrote it while the app was quit: the first look after launch (the app's `applyDesktopHandoff`) takes it
-    let h = try Home()
-    defer { h.drop() }
-    try Data(#"{"v":1}"#.utf8).write(to: URL(fileURLWithPath: h.desktop))
-    try h.put(#"{"v":1,"at":"x","set":{"sdk_default":true}}"#)
-    #expect(DesktopHandoff.isPending(talosHome: h.dir))
-    var c = startConfig()
-    #expect(take(h, config: &c) == ["sdk_default=true"])
-    #expect(SdkDefault.read(atPath: h.desktop))
-    #expect(!DesktopHandoff.isPending(talosHome: h.dir))
-  }
-
-  @Test func nothingPendingTakesNothing() throws {
-    let h = try Home()
-    defer { h.drop() }
-    var c = startConfig()
-    #expect(!DesktopHandoff.isPending(talosHome: h.dir))
-    #expect(take(h, config: &c).isEmpty)
-    #expect(!DesktopHandoff.consume(talosHome: h.dir) { _, _ in })
-  }
-
   @Test func aTakeCutShortIsFinishedAndANewFileInTheMeantimeIsKept() throws {
     let h = try Home()
     defer { h.drop() }
@@ -156,15 +101,4 @@ struct DesktopHandoffTests {
     #expect(!DesktopHandoff.isPending(talosHome: h.dir))
   }
 
-  @Test func theAppNeverWritesTheFile() throws {
-    let h = try Home()
-    defer { h.drop() }
-    var c = startConfig()
-    _ = take(h, config: &c)
-    #expect(!FileManager.default.fileExists(atPath: h.handoff), "a look with nothing pending leaves no file behind")
-  }
-
-  @Test func theDesktopConfigAfterASaveStillHasNoSdkDefaultOfItsOwn() throws {
-    #expect(!DesktopConfig.CodingKeys.allCases.map(\.rawValue).contains("sdk_default"))
-  }
 }

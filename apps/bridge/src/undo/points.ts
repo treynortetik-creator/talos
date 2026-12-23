@@ -12,7 +12,7 @@
 // A column added later follows history-store.ts: PRAGMA table_info, then ALTER TABLE ... ADD COLUMN.
 import type { Database } from 'bun:sqlite'
 import { existsSync } from 'node:fs'
-import { lstat, readdir, realpath, rm, rmdir } from 'node:fs/promises'
+import { lstat, readdir, realpath, rmdir } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 import { type RunAsync, runCommandAsync } from '../run-command.ts'
 import { addColumnIfMissing } from '../sqlite-add-column.ts'
@@ -21,6 +21,7 @@ import { overlaps } from './busy.ts'
 import type { IgnoredStat } from './ignored-digest.ts'
 import {
   cleanEnv,
+  discardCopy,
   discardPartialCopy,
   ignoredJson,
   NAMES_DIFFER,
@@ -330,7 +331,7 @@ export async function releasePoint(row: PointLocation, o: ReleaseOpts): Promise<
   // only a folder this store made: <store>/<thread>[.r-<hex>]/<turn>, links resolved
   const real = await realpathOrAncestor(row.path)
   if (basename(real) !== row.turn || dirname(dirname(real)) !== o.store) return true
-  await discardPartialCopy(real)
+  await discardCopy(real)
   // a fresh copy's own folder (<thread>.r-<hex>) goes with it; rmdir refuses a folder that still holds anything
   if (basename(dirname(real)).includes('.r-')) await rmdir(dirname(real)).catch(() => undefined)
   return !existsSync(real)
@@ -344,8 +345,9 @@ const PART_NAME = /^[A-Za-z0-9_-]{1,100}\.part-[0-9a-f]{8}$/
 
 /**
  * Removes the half-made copies (<turn>.part-<hex>) a crash left in one thread's folder: a copy is written under that name
- * and renamed into place when whole, so a name like it is never a point. Only folders of that exact shape in a real folder
- * directly under the store; run under the same lock as the rest of the sweep.
+ * and renamed into place when whole, and a finished one is renamed to such a name before it is cleared (discardCopy), so a
+ * name like it is never a point. Only folders of that exact shape in a real folder directly under the store; run under the
+ * same lock as the rest of the sweep.
  */
 async function sweepParts(dir: string): Promise<number> {
   if (!(await lstat(dir).catch(() => undefined))?.isDirectory() || (await realpath(dir).catch(() => '')) !== dir)
@@ -366,7 +368,8 @@ async function sweepParts(dir: string): Promise<number> {
  * Only folders of exactly that name, only with links resolved to a place directly under the store; the normal
  * <store>/<thread>/<turn> folders are never looked at. Run before any point of this bridge is taken, and under the store lock
  * (store-lock.ts), which a second live bridge holds while it takes a point: none is in flight. At most
- * SWEEP_LIMIT entries of the store are read. Returns how many copies went.
+ * SWEEP_LIMIT entries of the store are read. A copy that cannot be removed is left for the next start and never keeps the
+ * others. Returns how many copies went.
  */
 export async function sweepFreshCopies(points: UndoPoints, undoDir: string): Promise<number> {
   const store = await realpathOrAncestor(undoDir)
@@ -389,8 +392,8 @@ export async function sweepFreshCopies(points: UndoPoints, undoDir: string): Pro
       if (!FRESH_TURN.test(turn)) continue
       if (named.has(join(dir, turn))) continue
       if (!(await lstat(join(dir, turn)).catch(() => undefined))?.isDirectory()) continue
-      await rm(join(dir, turn), { recursive: true, force: true })
-      removed++
+      await discardPartialCopy(join(dir, turn)).catch(() => undefined)
+      if (!existsSync(join(dir, turn))) removed++
     }
     await rmdir(dir).catch(() => undefined)
   }

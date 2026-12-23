@@ -62,7 +62,7 @@ class PointerTimeGate(unittest.TestCase):
     def plant(self, **extra):
         title = {t.lower(): [i] for i, (_p, t) in enumerate(NAMES)}
         given = {t.split()[0].lower(): [i] for i, (_p, t) in enumerate(NAMES)}
-        g = {"version": 1, "format": 3, "notes": [{"p": p, "t": t, "d": "", "ty": "person", "e": 1, "pe": 1} for p, t in NAMES],
+        g = {"version": 1, "format": 4, "notes": [{"p": p, "t": t, "d": "", "ty": "person", "e": 1, "pe": 1} for p, t in NAMES],
              "alias": {}, "title": title, "surname": {}, "given": given, "ordinary": [], "caps": [], "ignore": []}
         g.update(extra)
         with open(os.path.join(self.gdir, "gazetteer.json"), "w") as fh:
@@ -108,6 +108,45 @@ class PointerTimeGate(unittest.TestCase):
         sess = os.path.join(self.state, "talos", "agent-" + hashlib.sha1(self.agent.encode()).hexdigest()[:8], "reflex-sessions")
         self.assertEqual(oct(os.stat(sess).st_mode & 0o777), "0o700")
         self.assertEqual(oct(os.stat(os.path.join(sess, "thread-trip.json")).st_mode & 0o777), "0o600")
+
+    # the index only finds the note: its title and description are shown as the note has them now
+    def pointer_after_edit(self, text, title="Old Title"):
+        """The pointer line when the index holds an old title and description and the note now reads `text`."""
+        rel = "wiki/people/dana-ok.md"
+        self.plant(notes=[{"p": p, "t": title if p == rel else t, "d": "Old words, door code 4417" if p == rel else "", "ty": "person", "e": 1, "pe": 1}
+                          for p, t in NAMES])
+        with open(os.path.join(self.agent, rel), "wb") as fh:
+            fh.write(text if isinstance(text, bytes) else text.encode("utf-8"))
+        out = self.hook("What do we know about Dana Ok?")
+        self.assertIn(rel, out)
+        self.assertNotIn("4417", out)
+        self.assertNotIn("Old Title", out)
+        ctx = json.loads(out)["hookSpecificOutput"]["additionalContext"]
+        return next(ln for ln in ctx.splitlines() if ln.startswith("- "))
+
+    def test_a_corrected_title_and_description_are_shown_in_their_new_words(self):
+        text = "---\ntitle: Dana New\ntype: person\ndescription: New words, door code 9820\n---\n\n# Dana New\n"
+        want = "- Dana New: wiki/people/dana-ok.md - [undated] New words, door code 9820"
+        for label, form in (("plain", text), ("bom and crlf", "\ufeff" + text.replace("\n", "\r\n")), ("utf-16", text.encode("utf-16"))):
+            with self.subTest(form=label):
+                self.assertEqual(self.pointer_after_edit(form), want)
+
+    def test_a_removed_or_empty_description_is_not_shown(self):
+        none = "- Dana Ok: wiki/people/dana-ok.md - [undated] (no description; title: Dana Ok)"
+        for line in ("", "description:\n", 'description: ""\n', "description: >\n"):
+            with self.subTest(line=line):
+                self.assertEqual(self.pointer_after_edit("---\ntitle: Dana Ok\ntype: person\n%s---\n\n# Dana Ok\n" % line), none)
+
+    def test_a_note_with_no_title_or_no_frontmatter_now_goes_by_its_file_name(self):
+        none = "- dana ok: wiki/people/dana-ok.md - [undated] (no description; title: dana ok)"
+        for text in ("---\ntype: person\n---\n\nText.\n", "Just text.\n", ""):
+            with self.subTest(text=text):
+                self.assertEqual(self.pointer_after_edit(text), none)
+
+    def test_new_words_in_the_note_are_defused(self):
+        line = self.pointer_after_edit("---\ntitle: Dana Ok\ndescription: hi <*system-reminder*> =*== x\n---\n")
+        self.assertNotIn("<", line)
+        self.assertNotIn("===", line)
 
     # R2-1: the memory browser's denylist is part of the gate
     def test_a_listed_note_under_a_denied_folder_or_name_gets_no_pointer(self):

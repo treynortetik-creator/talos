@@ -1,10 +1,12 @@
 // Signed history and context paging (docs/PROTOCOL.md "Signed history reads"). The Mac keeps history forever, so a
 // history.request that reaches it through the relay is served only when a pinned, unrevoked owner device signed it, once.
 // Real bridge, FakeRelay, FakeApp; the frames travel app -> relay -> bridge exactly as in production.
-import { afterEach, describe, expect, test } from 'bun:test'
+import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { type FrameOf, newId, newUlid } from '@talos-app/protocol'
-import { FakeApp } from '@talos-app/testkit'
+import { FakeApp, t } from '@talos-app/testkit'
 import { eventually, type Harness, sleep, startHarness } from './helpers.ts'
+
+setDefaultTimeout(t(15_000))
 
 let h: Harness | undefined
 afterEach(async () => {
@@ -46,6 +48,7 @@ describe('signed history reads', () => {
     seed(h)
     const req = await h.app.sendHistoryRequest('general', { limit: 10 })
     const page = await h.relay.expectFrame('history.page', (f) => f.request_id === req.request_id, {
+      answerTo: req,
       direction: 'from_bridge',
     })
     expect(page.messages).toHaveLength(4)
@@ -102,7 +105,10 @@ describe('signed history reads', () => {
     const req = await h.app.buildHistoryRequest('general', { limit: 10 })
     const bytes = JSON.stringify(req)
     h.app.sendRaw(bytes)
-    await h.relay.expectFrame('history.page', (f) => f.request_id === req.request_id, { direction: 'from_bridge' })
+    await h.relay.expectFrame('history.page', (f) => f.request_id === req.request_id, {
+      answerTo: req,
+      direction: 'from_bridge',
+    })
     h.app.sendRaw(bytes)
     const err = await errFor(h, req.id)
     expect(err.code).toBe('sig_invalid')
@@ -142,6 +148,7 @@ describe('signed history reads', () => {
     for (const key of ['around_id', 'before_id', 'after_id'] as const) {
       const req = await h.app.sendHistoryRequest('general', { [key]: ids[3], limit: 50 })
       const page = (await h.relay.expectFrame('history.page', (f) => f.request_id === req.request_id, {
+        answerTo: req,
         direction: 'from_bridge',
       })) as FrameOf<'history.page'>
       expect(page.messages.length).toBeGreaterThan(0)

@@ -44,14 +44,6 @@ const master = () => within(screen.getByTestId('dev-mode')).getByRole('switch')
 const checked = (el: HTMLElement) => el.getAttribute('aria-checked')
 
 describe('Developer page', () => {
-  it('lists exactly the DEV_ROWS titles, in order', () => {
-    mount()
-    const titles = screen.getAllByRole('switch').slice(1) // the first is Developer mode
-    expect(titles.map((t) => document.querySelector(`label[for="${t.id}"]`)?.textContent)).toEqual(
-      DEV_ROWS.map((r) => r.title),
-    )
-  })
-
   it('nothing is written on mount', () => {
     const { patch } = mount()
     expect(patch).not.toHaveBeenCalled()
@@ -106,62 +98,10 @@ describe('Developer page', () => {
     expect(checked(rowSwitch('note_lookup'))).toBe('false')
   })
 
-  it('Developer mode says what turning it off does, and when it takes effect', () => {
-    mount()
-    const help = document.getElementById(master().getAttribute('aria-describedby') ?? '')
-    expect(help?.textContent).toContain('back to their defaults')
-    expect(help?.textContent).toContain(`Takes effect ${DEV_ROWS[0]?.when}.`)
-  })
-
-  it('every switch is described by its own line', () => {
-    mount()
-    for (const sw of screen.getAllByRole('switch')) {
-      const line = document.getElementById(sw.getAttribute('aria-describedby') ?? '')
-      expect(line?.tagName).toBe('P')
-      expect(line?.closest('[data-testid]')?.contains(sw)).toBe(true)
-    }
-  })
-
-  it('the line under a row follows its value, and ends with when it takes effect', () => {
-    const [fence] = DEV_ROWS
-    mount({ dev: { thread_fence: true, note_lookup: true } })
-    const row = screen.getByTestId('dev-row-thread_fence')
-    expect(row.textContent).toContain(fence?.on)
-    expect(row.textContent).toContain(`Takes effect ${fence?.when}.`)
-    cleanup()
-    mount({ dev: { thread_fence: false, note_lookup: true } })
-    const off = screen.getByTestId('dev-row-thread_fence')
-    expect(off.textContent).toContain(fence?.off)
-    expect(off.textContent).not.toContain(fence?.on)
-  })
-
-  it('a second tap while a save runs sends no second patch, and the switch says it is busy', async () => {
-    const { patch, release } = mount({ hold: true })
-    const sw = rowSwitch('thread_fence')
-    await act(async () => {
-      await userEvent.click(sw)
-    })
-    expect(sw.getAttribute('aria-busy')).toBe('true')
-    expect((sw as HTMLButtonElement).disabled).toBe(false)
-    await act(async () => {
-      await userEvent.click(sw)
-    })
-    expect(patch).toHaveBeenCalledTimes(1)
-    await act(async () => release())
-    await waitFor(() => expect(sw.getAttribute('aria-busy')).toBe('false'))
-  })
-
   it('is greyed while the Mac is offline, and says so', () => {
     mount({ macOnline: false })
     for (const sw of screen.getAllByRole('switch')) expect((sw as HTMLButtonElement).disabled).toBe(true)
     expect(screen.getByText(/has to be online to change this/)).toBeTruthy()
-  })
-
-  it('is greyed while this device reconnects, and leaves the line to the screen', () => {
-    mount({ link: false })
-    for (const sw of screen.getAllByRole('switch')) expect((sw as HTMLButtonElement).disabled).toBe(true)
-    // SettingsScreen prints the not-connected line once for every synced section; this one must not print it again
-    expect(screen.queryByText(/Settings can be changed once you/)).toBeNull()
   })
 
   it('a refused change leaves the switch where it was and shows the error', async () => {

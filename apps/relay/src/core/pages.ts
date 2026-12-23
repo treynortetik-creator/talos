@@ -6,7 +6,6 @@
 // share, unshare, restore and delete are owner frames signed by the device key, fresh and single use, as bug reports are.
 import { createHash } from 'node:crypto'
 import {
-  APNS_REGISTRATION_SKEW_MS,
   appCsp,
   injectFrameLinkScript,
   LOCKED_PAGE_CSP,
@@ -21,6 +20,7 @@ import {
   PageOwnerAction,
   type PageOwnerActionT,
   PagePublishQuery,
+  RELAY_STORAGE_LOW,
   ThreadId,
   verifyOwnerFrame,
 } from '@talos-app/protocol'
@@ -31,6 +31,8 @@ import type { AppEnv } from '../services.ts'
 import { bodyTimeout, idleBodyTimeout, lateRequest, limitBody, readBodyWithDeadline } from './body-guard.ts'
 import { bridgeAuth } from './index.ts'
 import { type Deps, deletePage, pageInfo, pageRow, pagesBytes, publishPage, readVersion } from './pages-store.ts'
+import { findRuntime } from './runtime.ts'
+import { burnNonce, signedTsFresh } from './signed-nonce.ts'
 
 const DAY_MS = 86_400_000
 /** An owner action is a small signed object; anything bigger is not one. */
@@ -78,9 +80,11 @@ pageRoutes.post('/bridge/pages', ...publishBodyGuard, async (c) => {
   const out = publishPage(deps(c), parsed.data, html, {
     maxBytes: env.PAGES_MAX_MB * 1024 * 1024,
     maxPages: env.PAGES_MAX,
+    roomFor: (n) => findRuntime(c.get('services'))?.media.roomFor(n) ?? true,
   })
   if (out.kind === 'not_found') return notFound(c)
   if (out.kind === 'full') return c.json(PAGES_FULL, 507)
+  if (out.kind === 'no_room') return c.json(RELAY_STORAGE_LOW, 507)
   return c.json(
     {
       page_id: out.page_id,
@@ -154,15 +158,9 @@ async function ownerAction(c: Context<AppEnv>, want: ActionType): Promise<PageOw
   if (!(await verifyOwnerFrame(raw as Record<string, unknown>, jwk as never)))
     return c.json({ error: 'bad_signature' }, 401)
   const now = services.clock.now()
-  if (Math.abs(Date.parse(a.ts) - now) > APNS_REGISTRATION_SKEW_MS) return c.json({ error: 'stale' }, 400)
+  if (!signedTsFresh(a.ts, now)) return c.json({ error: 'stale' }, 400)
   if (!pageRow(services.db, a.page_id)) return notFound(c)
-  const burned = services.db.transaction(() => {
-    services.db.prepare('delete from core_push_nonces where expires_at <= ?').run(now)
-    return services.db
-      .prepare('insert or ignore into core_push_nonces (nonce_key, expires_at) values (?, ?)')
-      .run(`page:${a.device_id}:${a.nonce}`, now + 2 * APNS_REGISTRATION_SKEW_MS).changes
-  })()
-  if (burned === 0) return c.json({ error: 'replay' }, 409)
+  if (!burnNonce(services.db, `page:${a.device_id}:${a.nonce}`, now)) return c.json({ error: 'replay' }, 409)
   return a
 }
 

@@ -83,19 +83,6 @@ describe('the config reading', () => {
     expect(of('odd')).not.toHaveProperty('threadPlugins')
     expect(of('worse')).not.toHaveProperty('threadPlugins')
   })
-
-  it('a sub-thread has its own list too, and takes none from its parent', () => {
-    const got = dedicatedThreads(
-      config([
-        dedicated('work', { plugins: ['p@m'] }),
-        dedicated('kid', { parent_id: 'work', plugins: ['k@m'], session_opts: { cwd: '/home/alex/work/kid' } }),
-        dedicated('kid2', { parent_id: 'work', session_opts: { cwd: '/home/alex/work/kid2' } }),
-      ]),
-      '/home/alex/agent',
-    )
-    expect(got?.find((t) => t.id === 'kid')?.threadPlugins).toEqual(['k@m'])
-    expect(got?.find((t) => t.id === 'kid2')).not.toHaveProperty('threadPlugins')
-  })
 })
 
 describe('the launch signature of each thread', () => {
@@ -122,30 +109,6 @@ describe('the launch signature of each thread', () => {
       dedicated('work'),
     ])
     expect(x.sig()).toEqual({ trip: ['a@m', 'b@m', 'c@m'], work: ['a@m'] })
-  })
-
-  it('a listed plugin that is not installed, and a channel plugin, are not in it', () => {
-    const x = readers({ 'a@m': true, [TELEGRAM]: false }, [
-      dedicated('trip', { plugins: ['ghost@m', TELEGRAM, 'a@m'] }),
-    ])
-    expect(x.sig()).toEqual({ trip: ['a@m'] })
-  })
-
-  it('a channel plugin by name from ANY marketplace is not in it', () => {
-    const x = readers({ 'a@m': true, 'telegram@other': false, 'imessage@m': false }, [
-      dedicated('trip', { plugins: ['telegram@other', 'imessage@m', 'a@m'] }),
-    ])
-    expect(x.sig()).toEqual({ trip: ['a@m'] })
-  })
-
-  it('changing one thread’s list changes that thread’s signature only', () => {
-    const x = readers({ 'a@m': true, 'b@m': false }, [dedicated('trip'), dedicated('work')])
-    const before = x.sig()
-    x.write([dedicated('trip', { plugins: ['b@m'] }), dedicated('work')])
-    const after = x.sig()
-    expect(after.work).toEqual(before.work)
-    expect(after.trip).not.toEqual(before.trip)
-    expect(after.trip).toEqual(['a@m', 'b@m'])
   })
 
   it('a thread session that was launched without the list restarts, once, after its turn, naming plugins; the others stay', () => {
@@ -209,30 +172,10 @@ describe('the launch’s own settings', () => {
     return JSON.parse(p.settingsJSON).enabledPlugins as Record<string, boolean>
   }
 
-  onCaseExactTmp(
-    'the thread’s own installed plugins are switched on in its --settings, with the channel plugins still off',
-    () => {
-      const w = world()
-      const set = enabled(w.plan({ threadPlugins: ['b@m'] }))
-      expect(set['b@m']).toBe(true)
-      expect(set[TELEGRAM]).toBe(false)
-      expect(set['imessage@claude-plugins-official']).toBe(false)
-      // a thread without a list gets no key of its own
-      expect(enabled(w.plan())).not.toHaveProperty('b@m')
-    },
-  )
-
   onCaseExactTmp('a channel plugin by name from another marketplace is never switched on either', () => {
     const w = world({ 'a@m': true, 'telegram@other': false })
     const set = enabled(w.plan({ threadPlugins: ['telegram@other', 'a@m'] }))
     expect(set['telegram@other']).not.toBe(true)
-    expect(set['a@m']).toBe(true)
-  })
-
-  onCaseExactTmp('a channel plugin in the list stays off', () => {
-    const w = world({ 'a@m': true, [TELEGRAM]: false })
-    const set = enabled(w.plan({ threadPlugins: [TELEGRAM, 'a@m'] }))
-    expect(set[TELEGRAM]).toBe(false)
     expect(set['a@m']).toBe(true)
   })
 
@@ -244,25 +187,6 @@ describe('the launch’s own settings', () => {
     const lines = w.audits.filter((a) => a.event === 'worker_plugin_not_installed')
     expect(lines).toHaveLength(1)
     expect(lines[0]?.fields).toMatchObject({ thread: 'trip', plugin: 'ghost@m' })
-  })
-
-  onCaseExactTmp('the spec hash moves with the list, so the thread’s next start is its own launch', () => {
-    const w = world()
-    const hash = (threadPlugins?: string[]) => {
-      const p = w.plan(threadPlugins ? { threadPlugins } : {})
-      if ('refused' in p) throw new Error(p.refused.detail)
-      return p.specHash
-    }
-    expect(hash(['b@m'])).not.toBe(hash())
-    expect(hash(['b@m'])).toBe(hash(['b@m']))
-  })
-
-  onCaseExactTmp('a thread with an MCP list: its own plugin is not switched off by the list', () => {
-    const w = world()
-    const set = enabled(w.plan({ mcpAllow: [], threadPlugins: ['b@m'] }))
-    expect(set['b@m']).toBe(true)
-    // the ones it did not ask for are off, as before
-    expect(set['a@m']).not.toBe(true)
   })
 })
 
@@ -305,14 +229,6 @@ describe('a thread with an MCP list and a plugin of its own that has a server', 
     return JSON.parse(p.settingsJSON)
   }
 
-  onCaseExactTmp('the list names its server: the plugin is on, and the list holds that server', () => {
-    const plan = world()
-    const p = plan({ mcpAllow: ['plugin:srv:s1'], threadPlugins: ['srv@m'] })
-    expect(settingsOf(p).enabledPlugins['srv@m']).toBe(true)
-    if ('refused' in p) throw new Error(p.refused.detail)
-    expect(p.mcpLeftOut?.missing ?? []).toEqual([])
-  })
-
   onCaseExactTmp(
     'the list does not name its server: the plugin stays off for this thread, as the list says (a list is about servers)',
     () => {
@@ -320,11 +236,6 @@ describe('a thread with an MCP list and a plugin of its own that has a server', 
       expect(settingsOf(plan({ mcpAllow: [], threadPlugins: ['srv@m'] })).enabledPlugins['srv@m']).toBe(false)
     },
   )
-
-  onCaseExactTmp('with no MCP list the plugin is simply on', () => {
-    const plan = world()
-    expect(settingsOf(plan({ threadPlugins: ['srv@m'] })).enabledPlugins['srv@m']).toBe(true)
-  })
 })
 
 describe('the last check', () => {

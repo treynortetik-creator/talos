@@ -1,7 +1,11 @@
 // Settings > Appearance > Look: whether a thread switch turns the jar (Amphora) or just changes the screen (Plain). Per
 // device (localStorage), like the text size and the sidebar fold: it is never sent to the relay or the Mac. Amphora until
 // the owner picks Plain; only Plain is stored.
+//
+// A phone or a tablet has no jar at all: it stutters there. Such a device is always Plain, whatever is stored, so nothing of the
+// jar is fetched or built. A Mac in a narrow window is not one of them.
 import { useSyncExternalStore } from 'react'
+import { getPlatform } from '../../lib/platform.ts'
 
 export type Look = 'amphora' | 'plain'
 export const LOOK_PREF_KEY = 'talos-look'
@@ -17,7 +21,14 @@ function read(): Look {
 let current: Look = typeof window === 'undefined' ? 'amphora' : read()
 
 export function getLook(): Look {
-  return current
+  return hasJar() ? current : 'plain'
+}
+
+/** Whether this device can have the jar: not one that is used by touch first (an iPad counts, with a mouse too). */
+export function hasJar(): boolean {
+  if (typeof window === 'undefined') return true
+  const touch = typeof matchMedia === 'function' && matchMedia('(hover: none), (pointer: coarse)').matches
+  return !touch && !getPlatform().isIos()
 }
 
 if (typeof window !== 'undefined') {
@@ -57,7 +68,7 @@ export function useLook(): Look {
       subs.add(cb)
       return () => void subs.delete(cb)
     },
-    () => current,
+    getLook,
     () => 'amphora',
   )
 }
