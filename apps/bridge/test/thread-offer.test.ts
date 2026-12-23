@@ -19,6 +19,7 @@ import {
 import { fakeClock, t } from '@talos-app/testkit'
 import type { Notification } from '../src/notify.ts'
 import { ThreadRouter } from '../src/router/router.ts'
+import { title } from '../src/router/thread-offer-words.ts'
 import { BridgeStopping } from '../src/stopping.ts'
 import { readInbound } from '../src/tools/read-inbound.ts'
 import { readWake } from '../src/worker/files.ts'
@@ -214,6 +215,24 @@ async function parked(id = A1, text = 'Book it') {
 
 // ---- 1-3: the three routes that used to end at Main --------------------------------------------------------------------------
 
+describe('the first sentence of the card', () => {
+  test('a long thread name is shortened, never the reason, and the whole fits in 120 characters', () => {
+    const name = 'Holiday planning with the whole family 2'
+    for (const [reason, words] of [
+      ['files', "your attachment couldn't be given to it"],
+      ['switched_off', 'this thread is switched off'],
+      ['deadline', "it didn't pick up your message in time"],
+    ] as const)
+      for (const tapped of [false, true]) {
+        const s = title(name, reason, tapped)
+        expect(s.length).toBeLessThanOrEqual(120)
+        expect(s).toContain(`(${words})`)
+        expect(s).toContain('Holiday')
+      }
+    expect(title('Trip', 'deadline', false)).toContain("hasn't reached Trip yet")
+  })
+})
+
 describe('a message the thread did not take is parked and offered, never given to Main', () => {
   test('1 deadline: no hand-over; one card with both buttons; the route row stays unclaimed', async () => {
     await hub()
@@ -224,7 +243,7 @@ describe('a message the thread did not take is parked and offered, never given t
     const c = await oneCard()
     expect(store().claimedBy(A1)).toBeUndefined()
     expect(store().route(A1)).toBeDefined()
-    expect(c.title).toContain("Trip can't answer right now")
+    expect(c.title).toStartWith("Your message hasn't reached Trip yet. It stays queued")
     expect(`${c.title} ${c.body}`).toContain("it didn't pick up your message in time")
     expect(c.primary_label).toBe('Have Main take it')
     expect(c.kill_label).toBe('Keep waiting')
@@ -339,6 +358,7 @@ describe('a message the thread did not take is parked and offered, never given t
     await oneCard()
     await idle()
     expect(store().offer(F1)?.reason).toBe('files')
+    expect(cards()[0]?.title).toBe("Your message can't reach Trip (your attachment couldn't be given to it).") // waiting cannot work
     const mode = (session: 'shared' | 'dedicated') =>
       ctx().config.update((cf) => ({
         ...cf,

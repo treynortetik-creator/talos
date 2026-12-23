@@ -74,9 +74,9 @@ describe('Approvals: the permission relay switch', () => {
     renderWith(<Approvals />, client, '/settings/privacy-sharing')
     const row = screen.getByTestId('permission-relay-state')
     await waitFor(() => expect(row.textContent).toMatch(/approval cards: On after restart/))
-    expect(row.textContent).toMatch(/Restart your agent/)
+    expect(row.textContent).toMatch(/Restart my agent/)
     // not every session was started by the Mac app (its menu item is then off): the terminal way is named too
-    expect(row.textContent).toMatch(/Restart your agent/)
+    expect(row.textContent).toMatch(/Restart my agent/)
     expect(row.textContent).not.toMatch(/cards: On(?! after)/)
   })
 

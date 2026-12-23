@@ -1,9 +1,8 @@
-// The hub's routing table (docs/OPTION-C.md "Routing"). Every channel notification the live bridge would push into the
-// main session passes through `route()`. For a thread that has its own session, an owner message (or a card action on a
-// card that thread's worker raised) is held in history.sqlite instead, a wake file names it for the supervisor, and the
-// worker fetches it with `read_inbound`. If nobody claims it in time, an OWNER message is parked and offered (thread-offers.ts: one
-// card, "Have Main take it"), never given to main by itself; a schedule run or fleet job is claimed for main at the deadline, with a
-// system row saying so. A message is never pushed to both: main is told only after the hub's own claim succeeds.
+// The hub's routing table (docs/OPTION-C.md "Routing"). Every channel notification the live bridge would push into the main session
+// passes through `route()`. For a thread that has its own session, an owner message (or a card action on a card that thread's worker
+// raised) is held in history.sqlite instead, a wake file names it for the supervisor, and the worker fetches it with `read_inbound`. If
+// nobody claims it in time, an OWNER message is parked and offered (thread-offers.ts: one card, "Have Main take it"), never given to main
+// by itself; a schedule run or fleet job is claimed for main at the deadline. A message is never pushed to both: main is told after our claim.
 import {
   AGENTS_MD_WORDING,
   CLAIM_DEADLINE_COLD_MS,
@@ -47,7 +46,7 @@ import { type GovernorReading, governorNow } from './governor.ts'
 import { type LinkedReturnDeps, leadGoneWhy, returnLinked } from './linked-return.ts'
 import { tellOldSupervisor } from './old-supervisor-notice.ts'
 import { wireQuiet } from './quiet-wiring.ts'
-import { type Decision, fallbackFor, HubLiveNotes, reachThread } from './reach.ts'
+import { type Decision, fallbackFor, HubLiveNotes, heldDeadline, reachThread, tryHold } from './reach.ts'
 import { failureReason, REASON_TEXT, wakeDropReason } from './reasons.ts'
 import { debtReportFor } from './reply-debt-report.ts'
 import { GoneWatch } from './rewake.ts'
@@ -358,7 +357,7 @@ export class ThreadRouter {
   }
 
   /** Can the thread's session take something now? Not-reachable becomes a fallback to main; a cold one is started by the wake (reach.ts). */
-  private reach(thread: string): Decision {
+  reach(thread: string): Decision {
     if (this.switching(thread)) return { to: 'worker', thread, cold: true }
     const hears = this.workerFeatures(thread) !== undefined
     return reachThread(
@@ -388,6 +387,7 @@ export class ThreadRouter {
       await pointBefore(this.ctx, n, 'main')
       return this.mainEmit(n)
     }
+    if (d.to === 'fallback' && tryHold(this, n, d, messageId, supersedes)) return // a minute's wait first (hold.ts)
     if (d.to === 'fallback') logThreadFallback(this.ctx, n, d, this.workers.read(), this.workerFeatures)
     if (d.to === 'fallback')
       return keepWake(this, n, d.thread, () =>
@@ -438,7 +438,7 @@ export class ThreadRouter {
   }
 
   /** The files of a message copied into the thread's inbox (throws when they cannot be). */
-  private place(n: Notification, thread: string): Notification {
+  place(n: Notification, thread: string): Notification {
     return placeFilesInInbox(n, {
       root: this.ctx.paths.inbox,
       mediaDir: this.ctx.paths.media,
@@ -459,7 +459,7 @@ export class ThreadRouter {
    * An owner message routed before is seen again (a replayed frame): the frame is done and nothing is handed to anyone. Its row stays as it is:
    * waiting for its deadline, parked for the owner, or claimed. Only a waiting row with no timer (a start that missed it) is armed again.
    */
-  private replaySeen(n: Notification, messageId: string) {
+  replaySeen(n: Notification, messageId: string) {
     const row = this.store.route(messageId)
     if (!row) return
     if (this.store.claimedBy(messageId) !== undefined) return this.notHandedOver(messageId, row.thread_id)
@@ -509,7 +509,7 @@ export class ThreadRouter {
   }
 
   private async onDeadline(row: RouteRow) {
-    if (recheckWake(this, row)) return // a thread session's wake is kept for it (wake-me/drop.ts)
+    if (recheckWake(this, row) || heldDeadline(this, row)) return // a wake is kept for its session (wake-me/drop.ts); a held message (hold.ts)
     // a thread that is changing runtime keeps its message queued until the hold ends (switch-hold.ts)
     const step = switchStep(
       this.switchSeen,
@@ -753,7 +753,7 @@ export class ThreadRouter {
     }
   }
 
-  private syncLines() {
+  syncLines() {
     syncWaitLines(this.ctx, this.store.allWaiting(), this.workers.read()?.threads, (n, lead) => this.shownIn(n, lead))
   }
 

@@ -930,11 +930,11 @@
         "box_empty": false
       },
       {
-        "name": "issue 1586: Talos's row with the update notice and different restart words",
+        "name": "issue 2429: Talos's row with the update notice and other restart words is an open wording",
         "rows": [
           "  Talos: Opus 5.5                                                                                                    ✔ Update installed · Restart to delete"
         ],
-        "box_empty": false
+        "box_empty": true
       },
       {
         "name": "a lone agent row",
@@ -2419,6 +2419,285 @@
           "  Talos: Opus 5.6 | 7d: 68%                                        ✔ Update installed · /restart to apply"
         ],
         "box_empty": true
+      },
+      {
+        "name": "issue 2429: /restart… at the edge of Talos's row is an open wording",
+        "rows": ["  Talos: Opus 5.6 | 7d: 68%                                        ✔ Update installed · /restart…"],
+        "box_empty": true
+      },
+      {
+        "name": "issue 2429: a new wording on Talos's row",
+        "rows": [
+          "  Talos: Opus 5.6 | 7d: 68%                                        ✔ Update installed · Reopen to finish",
+          "  ⏸ manual mode on"
+        ],
+        "box_empty": true
+      },
+      {
+        "name": "issue 2429: a new wording on a mode row",
+        "rows": ["  ⏵⏵ bypass permissions on (shift+tab to cycle) · ✔ Update installed · Reopen to finish"],
+        "box_empty": true
+      },
+      {
+        "name": "issue 2429: a new wording with the Remote Control marker after it",
+        "rows": [
+          "  Talos: Opus 5.6 | 7d: 68%                                        ✔ Update installed · Reopen to finish                                        /rc"
+        ],
+        "box_empty": true
+      },
+      {
+        "name": "issue 2429: a new wording with a numbered list in the reply above",
+        "above": [
+          "⏺ Here is what I will do:",
+          "",
+          "  1. Install the package",
+          "  2. Run the build",
+          "  3. Check the output",
+          ""
+        ],
+        "rows": [
+          "  Talos: Opus 5.6 | 7d: 68%                                        ✔ Update installed · Reopen to finish"
+        ],
+        "box_empty": true
+      },
+      {
+        "name": "issue 2429: a new wording of 48 characters",
+        "rows": [
+          "  Talos: Opus 5.6 | 7d: 68%                                        ✔ Update installed · Reopen this window when you want to finish today"
+        ],
+        "box_empty": true
+      },
+      {
+        "name": "issue 2429: a new wording of 49 characters",
+        "rows": [
+          "  Talos: Opus 5.6 | 7d: 68%                                        ✔ Update installed · Reopen this window when you want to finish todays"
+        ],
+        "box_empty": false
+      },
+      {
+        "name": "issue 2429: a new wording that is not last on Talos's row",
+        "rows": [
+          "  Talos: Opus 5.6 | 7d: 68%                                        ✔ Update installed · Reopen to finish · /effort"
+        ],
+        "box_empty": false
+      },
+      {
+        "name": "issue 2429: a new wording that is not last on a mode row",
+        "rows": [
+          "  ⏵⏵ bypass permissions on (shift+tab to cycle) · ✔ Update installed · Reopen to finish · ↓ to manage"
+        ],
+        "box_empty": false
+      },
+      {
+        "name": "issue 2429: a new wording with the notice alone on its row",
+        "rows": ["  ✔ Update installed · Reopen to finish"],
+        "box_empty": false
+      },
+      {
+        "name": "issue 2429: a new wording on a row that is no status row",
+        "rows": ["  Approve this?                                        ✔ Update installed · Reopen to finish"],
+        "box_empty": false
+      },
+      {
+        "name": "issue 2429: a new wording after a hint that is neither Talos's row nor a mode row",
+        "rows": ["  ? for shortcuts · ✔ Update installed · Reopen to finish"],
+        "box_empty": false
+      },
+      {
+        "name": "issue 2429: a new wording on the old recorder row",
+        "rows": ["  Opus 5.5 | 7d: 12%                                        ✔ Update installed · Reopen to finish"],
+        "box_empty": false
+      },
+      {
+        "name": "issue 2429: a new wording on Main's row",
+        "rows": [
+          "  Sonnet 5.5 | ██████████ 100%                                        ✔ Update installed · Reopen to finish"
+        ],
+        "box_empty": false
+      },
+      {
+        "name": "issue 2429: a new wording without the installed part's tick, on a mode row",
+        "rows": ["  ⏵⏵ bypass permissions on (shift+tab to cycle) · Update installed · Reopen to finish"],
+        "box_empty": false
+      },
+      {
+        "name": "issue 2429: two notices on one row",
+        "rows": [
+          "  Talos: Opus 5.6 | 7d: 68%                                        ✔ Update installed · /restart to apply · ✔ Update installed · Reopen to finish"
+        ],
+        "box_empty": false
+      },
+      {
+        "name": "issue 2429: two notices on two rows",
+        "rows": [
+          "  Talos: Opus 5.6 | 7d: 68%                                        ✔ Update installed · Reopen to finish",
+          "  ⏵⏵ bypass permissions on (shift+tab to cycle) · ✔ Update installed · /restart to apply"
+        ],
+        "box_empty": false
+      },
+      {
+        "name": "issue 2429: a new wording twice, on two rows",
+        "rows": [
+          "  Talos: Opus 5.6 | 7d: 68%                                        ✔ Update installed · Reopen to finish",
+          "  ⏵⏵ bypass permissions on (shift+tab to cycle) · ✔ Update installed · Reopen to finish"
+        ],
+        "box_empty": false
+      },
+      {
+        "name": "issue 2429: a new wording with an option number",
+        "rows": [
+          "  Talos: Opus 5.6 | 7d: 68%                                        ✔ Update installed · 2. Reopen to finish"
+        ],
+        "box_empty": false
+      },
+      {
+        "name": "issue 2429: a new wording with y/n",
+        "rows": ["  Talos: Opus 5.6 | 7d: 68%                                        ✔ Update installed · Reopen y/n"],
+        "box_empty": false
+      },
+      {
+        "name": "issue 2429: a new wording with the answer word in \"Yes to finish\"",
+        "rows": [
+          "  Talos: Opus 5.6 | 7d: 68%                                        ✔ Update installed · Yes to finish"
+        ],
+        "box_empty": false
+      },
+      {
+        "name": "issue 2429: a new wording with the answer word in \"Press to finish\"",
+        "rows": [
+          "  Talos: Opus 5.6 | 7d: 68%                                        ✔ Update installed · Press to finish"
+        ],
+        "box_empty": false
+      },
+      {
+        "name": "issue 2429: a new wording with the answer word in \"Enter to finish\"",
+        "rows": [
+          "  Talos: Opus 5.6 | 7d: 68%                                        ✔ Update installed · Enter to finish"
+        ],
+        "box_empty": false
+      },
+      {
+        "name": "issue 2429: a new wording with the answer word in \"Confirm to finish\"",
+        "rows": [
+          "  Talos: Opus 5.6 | 7d: 68%                                        ✔ Update installed · Confirm to finish"
+        ],
+        "box_empty": false
+      },
+      {
+        "name": "issue 2429: a new wording with a question mark",
+        "rows": ["  Talos: Opus 5.6 | 7d: 68%                                        ✔ Update installed · Reopen now?"],
+        "box_empty": false
+      },
+      {
+        "name": "issue 2429: a new wording with a hidden character",
+        "rows": [
+          "  Talos: Opus 5.6 | 7d: 68%                                        ✔ Update installed · Reopen\u200b to finish"
+        ],
+        "box_empty": false
+      },
+      {
+        "name": "issue 2429: a new wording with a permission dialog above the box, on Talos's row",
+        "above": [
+          "",
+          " ▐▛███▛█   Claude Code v2.1.318",
+          "▝▜██████▀  Haiku 5.5 · Claude Enterprise",
+          " ▝▝   ▝▝   /private/tmp/tcap/proj",
+          "",
+          "",
+          "❯ Run the shell command: echo hi",
+          "",
+          "  Ran 1 shell command",
+          "",
+          "⏺ I ran echo hi and it printed hi.",
+          "",
+          "✻ Crunched for 3s · done 2:47 PM",
+          "",
+          "❯ Run the shell command: touch hello.txt",
+          "",
+          "  Creating hello.txt and confirm it exists",
+          "  ⎿  $ touch hello.txt && ls -l hello.txt",
+          "",
+          "────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────",
+          " Bash command",
+          " Tip: auto mode handles these prompts for you — choose \"switch to auto mode\" below",
+          " Create hello.txt and confirm it exists",
+          "╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌",
+          " touch hello.txt && ls -l hello.txt",
+          "╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌",
+          " Do you want to proceed?",
+          " ❯ 1. Yes",
+          "   2. Yes, and always allow access to /private/tmp/tcap/proj from this project",
+          "   3. Yes, and switch to auto mode · auto mode handles these prompts for you",
+          "   4. No",
+          "",
+          " Esc to cancel · Tab to amend"
+        ],
+        "rows": [
+          "  Talos: Opus 5.6 | 7d: 68%                                        ✔ Update installed · Reopen to finish"
+        ],
+        "box_empty": false
+      },
+      {
+        "name": "issue 2429: a new wording with a permission dialog above the box, on a mode row",
+        "above": [
+          "",
+          " ▐▛███▛█   Claude Code v2.1.318",
+          "▝▜██████▀  Haiku 5.5 · Claude Enterprise",
+          " ▝▝   ▝▝   /private/tmp/tcap/proj",
+          "",
+          "",
+          "❯ Run the shell command: echo hi",
+          "",
+          "  Ran 1 shell command",
+          "",
+          "⏺ I ran echo hi and it printed hi.",
+          "",
+          "✻ Crunched for 3s · done 2:47 PM",
+          "",
+          "❯ Run the shell command: touch hello.txt",
+          "",
+          "  Creating hello.txt and confirm it exists",
+          "  ⎿  $ touch hello.txt && ls -l hello.txt",
+          "",
+          "────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────",
+          " Bash command",
+          " Tip: auto mode handles these prompts for you — choose \"switch to auto mode\" below",
+          " Create hello.txt and confirm it exists",
+          "╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌",
+          " touch hello.txt && ls -l hello.txt",
+          "╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌",
+          " Do you want to proceed?",
+          " ❯ 1. Yes",
+          "   2. Yes, and always allow access to /private/tmp/tcap/proj from this project",
+          "   3. Yes, and switch to auto mode · auto mode handles these prompts for you",
+          "   4. No",
+          "",
+          " Esc to cancel · Tab to amend"
+        ],
+        "rows": ["  ⏵⏵ bypass permissions on (shift+tab to cycle) · ✔ Update installed · Reopen to finish"],
+        "box_empty": false
+      },
+      {
+        "name": "issue 2429: a new wording with a select row above the box",
+        "above": ["❯ 1. Yes", "  2. No", ""],
+        "rows": [
+          "  Talos: Opus 5.6 | 7d: 68%                                        ✔ Update installed · Reopen to finish"
+        ],
+        "box_empty": false
+      },
+      {
+        "name": "issue 2429: a new wording after two unknown parts on a mode row",
+        "rows": [
+          "  ⏵⏵ bypass permissions on (shift+tab to cycle) · new thing here · other new thing · ✔ Update installed · Reopen to finish"
+        ],
+        "box_empty": true
+      },
+      {
+        "name": "issue 2429: a new wording does not make room for a third unknown part",
+        "rows": [
+          "  ⏵⏵ bypass permissions on (shift+tab to cycle) · new thing here · other new thing · third new thing · ✔ Update installed · Reopen to finish"
+        ],
+        "box_empty": false
       }
     ]
   },

@@ -17,8 +17,24 @@ extension SupervisorController {
 enum SettingsRouter {
   static func open(_ tab: SettingsNavigator.Tab, via open: (String) -> Void) {
     SettingsNavigator.shared.selected = tab
+    openMacWindow(via: open)
+  }
+
+  /// The Mac window on the tab used last.
+  static func openMacWindow(via open: (String) -> Void) {
     open("settings")
     NSApp.activate(ignoringOtherApps: true)
+  }
+
+  /// Every plain "Settings" (the head menu, the top menu, the character): the page's own Settings, or the Mac window when the
+  /// page cannot help (`SettingsDoor`).
+  static func openSettings(web: WebController = .shared, via open: (String) -> Void) {
+    switch SettingsDoor.choose(hasRelay: web.hasRelay, page: web.pageState) {
+    case .page:
+      web.show()
+      web.sendWhenReady(.navigate(path: SettingsDoor.path), reveal: false)
+    case .window: openMacWindow(via: open)
+    }
   }
 
   /// "Take over an agent that's already running": the Advanced tab, then the search. The menu bar and the setup checklist both come
@@ -73,12 +89,12 @@ enum AppMenuActions {
       NSApp.activate(ignoringOtherApps: true)
     }
     switch a {
-    case .settings: window("settings")
+    case .settings: SettingsRouter.openSettings(web: web, via: open)
+    case .macWindow: SettingsRouter.openMacWindow(via: open)
     case .help: HelpRouter.open(model: model, via: open)
     case .setupChecklist:
       model.setAsideIfStale()  // a file that is no longer good opens the setup screens, not Advanced (#1362)
       window(OnboardingMarker.isNeeded(configured: model.configured, pending: OnboardingMarker.isPending(home: NSHomeDirectory())) ? "onboarding" : "advanced-setup")
-    case .permissions: SettingsRouter.open(.access, via: open)
     case .about: window("about")  // the Talos About window, never the stock panel
     case .checkForUpdates: UpdateController.shared.menuChoice()
     case .showTalos: web.show()

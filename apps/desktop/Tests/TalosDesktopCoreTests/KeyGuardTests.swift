@@ -443,6 +443,13 @@ struct KeyGuardTests {
     }
   }
 
+  /// #2429: an update notice in words Talos does not know goes to the audit by its shape, never its text.
+  @Test func anUpdateNoticeInUnknownWordsIsAuditedByShape() {
+    let under = ["⏺ Done."] + Self.box + ["  Talos: Opus 5.6      ✔ Update installed · Close and reopen me", "  ⏸ manual mode on"]
+    #expect(KeyGuard.allows(under, intent: .box(.empty)))
+    #expect(KeyGuard.unknownStatusShapes(under) == ["aaaaa aaa aaaaaa aa"])
+  }
+
   /// A labelled rule is a rule: 10 or more rule characters, a space, any title, a space and 1-3 rule characters. Nothing looser is.
   @Test func aLabelledRuleIsARuleAndNothingLooserIs() {
     let r = String(repeating: "─", count: 40)
@@ -507,7 +514,7 @@ struct KeyGuardTests {
   /// or format character refused whole. Every vector both ways, and each refused one also refused for the Enter (`box-ours`).
   @Test func unknownStatusPartsAreAllowedOnlyAsTheSharedTableSays() throws {
     let v = try Self.vectors().status_row_vectors.vectors
-    #expect(v.count == 298)
+    #expect(v.count == 329)
     for t in v {
       let above = t.above ?? ["⏺ Done."]
       let rows = above + [Self.rule, "❯ ", Self.rule] + t.rows

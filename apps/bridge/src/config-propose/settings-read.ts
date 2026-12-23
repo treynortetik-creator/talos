@@ -3,7 +3,9 @@
 // own session sees the global rows and its own thread only.
 import {
   AGENT_PATH_FORMS,
+  AGENT_RULES,
   type AgentConfigPath,
+  type AgentSettingPath,
   ConfigCardPayload,
   readConfigPath,
   SETTINGS_TABLE,
@@ -18,9 +20,17 @@ import { isScreenAllowCard } from '../screen-consent.ts'
 const MAX_VALUE = 120
 const THREAD_FORM = /^threads\.<id>\.([\w.]+)$/
 
+/**
+ * A setting config.json has no value for (`readSettingValue` reads it as null). Not a null that means something: a row whose
+ * `whenAbsent` is null reads it as "off" or "for good", and a thread field's null as "none" or "inherited".
+ */
+const isUnset = (path: string, value: unknown): boolean =>
+  value === undefined ||
+  (value === null && Object.hasOwn(AGENT_RULES, path) && AGENT_RULES[path as AgentSettingPath].whenAbsent !== null)
+
 function show(path: string, value: unknown, scope?: string): string {
   if (path === 'default_thread' && scope !== undefined) return value === scope ? '"this thread"' : '"another thread"'
-  if (value === undefined) return '(not set)'
+  if (isUnset(path, value)) return '(not set)'
   // the default is a placeholder, not a name the owner chose: the agent must not call them "You" (#2239)
   if (path === 'owner.display_name' && value === SETTINGS_TABLE[path].default) return '(not set)'
   if (path === 'theme') {

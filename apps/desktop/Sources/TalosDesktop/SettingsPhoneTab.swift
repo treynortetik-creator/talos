@@ -5,8 +5,8 @@ import TalosDesktopCore
 /// Mac settings, Phone & Mac (mock "Settings: Phone and Mac"): whether this Mac is connected so a phone can reach the agent through
 /// it, and the Claude account the agent uses. The Talos server address, the talos-app command and the sign-in command are in Advanced.
 ///
-/// Left out on purpose: the mock's "Your phones" list (used 2 minutes ago, Remove) and "Add a phone": the Mac has no list of phones
-/// (the Talos page keeps it; the "See and remove your devices" row opens it in the Talos window) and the phone step exists only inside setup.
+/// Left out on purpose: the mock's "Your phones" list (used 2 minutes ago, Remove): the Mac has no list of phones (the Talos page
+/// keeps it; the "See and remove your devices" row opens it in the Talos window).
 extension SettingsView {
   var phoneTab: some View {
     SettingsPage(title: MacWords.tabPhone) {
@@ -53,6 +53,15 @@ extension SettingsView {
         .accessibilityIdentifier("open-devices")
       }
       .padding(.horizontal, 18).padding(.vertical, 14)
+      // With no server joined there is nothing to pair a phone through: the card above says so and offers to join one (#2347).
+      if web.hasRelay, let phone = StatusMenuModel.connectPhoneTitle(setupDone: model.configured) {
+        SettingsDivider()
+        SettingsRow(title: "Add a phone") {
+          Button(phone) { SignInAction.startPhone(model: model) }
+            .buttonStyle(SettingsPillStyle())
+            .accessibilityIdentifier("connect-phone")
+        }
+      }
     }
   }
 
@@ -79,7 +88,8 @@ extension SettingsView {
     switch offer {
     case .signedIn: return MacWords.thisMacSignedIn
     case .connecting: return "Connecting\u{2026}"
-    case .unreachable, .needsRelay, .button: return MacWords.thisMacSignedOut
+    case .needsRelay: return MacWords.phoneNeedsServerTitle
+    case .unreachable, .button: return MacWords.thisMacSignedOut
     }
   }
 
@@ -88,7 +98,7 @@ extension SettingsView {
     case .signedIn: return phoneLine
     case .connecting: return "Talos is reaching your Talos server."
     case .unreachable: return PageState.unreachableLine
-    case .needsRelay: return "Talos needs the address of your Talos server first. Add it in \(MacSettingsText.connectionPath)."
+    case .needsRelay: return MacWords.phoneNeedsServerDetail
     case .button: return "Connect this Mac so your phone can reach your agent through it. Talos shows four words to check."
     }
   }
@@ -104,33 +114,44 @@ extension SettingsView {
   }
 
   @ViewBuilder private var macButtons: some View {
-    switch offer {
-    case .signedIn:
-      HStack(spacing: 8) {
-        Button(MacWords.signOutWindow) { SignOutAction.run(web: web) }
-          .buttonStyle(SettingsPillStyle())
-          .accessibilityIdentifier("sign-out-window")
+    HStack(spacing: 8) {
+      switch offer {
+      case .signedIn:
+        signOutButton
+      case .button:
+        Button(MacWords.connectThisMac) {
+          commitDrafts()
+          SignInAction.start(model: model)
+        }
+        .buttonStyle(SettingsPillStyle(kind: .primary))
+        .accessibilityIdentifier("connect-this-mac")
+        // signed in as a device this Mac does not know: signing out is still on offer
+        if web.pageState == .signedIn { signOutButton }
+      case .unreachable:
+        Button("Try now") { web.retryNow() }.buttonStyle(SettingsPillStyle())
+      case .needsRelay:
+        Button(JoinCopy.settingsButton) { openJoin() }
+          .buttonStyle(SettingsPillStyle(kind: .primary))
+          .accessibilityIdentifier("phone-join-open")
+        Button("Open Advanced") { nav.selected = .advanced }.buttonStyle(SettingsPillStyle())
+      case .connecting:
+        ProgressView().controlSize(.small)
+      }
+      // forgetting this Mac works whenever a server is joined, also while it cannot be reached
+      if web.hasRelay {
         Button(MacWords.disconnectThisMac) {
           commitDrafts()
           web.forgetThisMac(config: model.configNow)
         }
         .buttonStyle(SettingsPillStyle(kind: .danger))
-        .disabled(!web.hasRelay)
         .accessibilityIdentifier("disconnect-this-mac")
       }
-    case .button:
-      Button(MacWords.connectThisMac) {
-        commitDrafts()
-        SignInAction.start(model: model)
-      }
-      .buttonStyle(SettingsPillStyle(kind: .primary))
-      .accessibilityIdentifier("connect-this-mac")
-    case .unreachable:
-      Button("Try now") { web.retryNow() }.buttonStyle(SettingsPillStyle())
-    case .needsRelay:
-      Button("Open Advanced") { nav.selected = .advanced }.buttonStyle(SettingsPillStyle())
-    case .connecting:
-      ProgressView().controlSize(.small)
     }
+  }
+
+  private var signOutButton: some View {
+    Button(MacWords.signOutWindow) { SignOutAction.run(web: web) }
+      .buttonStyle(SettingsPillStyle())
+      .accessibilityIdentifier("sign-out-window")
   }
 }

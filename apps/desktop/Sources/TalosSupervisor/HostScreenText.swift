@@ -2,7 +2,7 @@ import Foundation
 
 /// What the Terminals window shows for the owned-pty host (the Mac with no tmux 3.2+).
 public enum HostScreenText {
-  public static let nothingYet = "(no agent session yet: Menu → Start your agent)"
+  public static let nothingYet = "(no agent session yet: Menu → Start my agent)"
 
   public static func shown(rows: [String], lastExit: ExitInfo?) -> String {
     if !rows.isEmpty { return rows.joined(separator: "\n") }

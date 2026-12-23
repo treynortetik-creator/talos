@@ -165,6 +165,23 @@
           "v": 1,
           "id": "00000000000000000000000009",
           "ts": "2026-10-05T11:00:00.300Z",
+          "type": "reply",
+          "message": {
+            "id": "m_00000000000000000000000010",
+            "thread_id": "general",
+            "author": "system",
+            "kind": "text",
+            "text": "\"Change scheduled job: Morning Digest\" hit a problem after you approved it. The job changed on your Mac after this card was drawn. Nothing was saved. Ask again.",
+            "format": "plain",
+            "attachments": [],
+            "via": "app",
+            "created_at": "2026-10-05T11:00:00.300Z"
+          }
+        },
+        {
+          "v": 1,
+          "id": "00000000000000000000000011",
+          "ts": "2026-10-05T11:00:00.300Z",
           "type": "card.update",
           "card_id": "c_00000000000000000000000004",
           "state": "failed",
@@ -176,7 +193,7 @@
         },
         {
           "v": 1,
-          "id": "00000000000000000000000010",
+          "id": "00000000000000000000000012",
           "ts": "2026-10-05T11:00:00.300Z",
           "type": "schedule.status",
           "health": {
@@ -208,7 +225,7 @@
       ],
       "channel_notifications": [
         {
-          "content": "Card c_00000000000000000000000004 → PRIMARY. The bridge applied it: The job changed on your Mac after this card was drawn. Nothing was saved. Ask again. Nothing for you to do.",
+          "content": "Card c_00000000000000000000000004 → PRIMARY. The bridge hit a problem applying it: The job changed on your Mac after this card was drawn. Nothing was saved. Ask again. Nothing for you to do unless the owner asks again.",
           "meta": {
             "chat_id": "general",
             "thread_id": "general",

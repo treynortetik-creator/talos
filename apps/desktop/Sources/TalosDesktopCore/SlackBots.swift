@@ -3,7 +3,7 @@ import Foundation
 /// Settings, Advanced, "Slack bots" (#1812): what the section shows, and what a Save or a Remove runs. All pure. The token itself is
 /// never in anything here: it goes through the pty the app opens for `talos-app slack bot-token <connection>`, and nowhere else.
 public enum SlackBots {
-  /// Listed in the user agent (`TalosFeatures/…`) so the page offers "Set it up in Talos Settings on this Mac."
+  /// Listed in the user agent (`TalosFeatures/…`) so the page offers "Set it up in Mac Permissions & Startup on this Mac."
   public static let feature = "slack-bot-token"
 
   /// What the CLI prints when it is ready to read the token (the terminal's echo is already off by then).

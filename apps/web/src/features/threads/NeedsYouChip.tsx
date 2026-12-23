@@ -5,6 +5,7 @@
 import { cn } from '../../ui/cn.ts'
 import { StatusDot } from '../../ui/StatusDot.tsx'
 import { useAwaitingOwner } from '../cards/useAwaitingOwner.ts'
+import { markOwnerScroll } from './ownerScroll.ts'
 
 /**
  * Brings a card of the thread timeline into view, its top just under the top of the conversation (its scroll margin). Not the middle: until its code has
@@ -16,6 +17,7 @@ import { useAwaitingOwner } from '../cards/useAwaitingOwner.ts'
  */
 export function scrollToCard(cardId: string | undefined) {
   if (!cardId) return
+  markOwnerScroll()
   document.getElementById(`card-${cardId}`)?.scrollIntoView({ block: 'start' })
 }
 

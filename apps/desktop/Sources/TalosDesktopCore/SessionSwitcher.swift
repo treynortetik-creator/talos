@@ -124,8 +124,8 @@ public enum SessionSwitcher {
         (badge, detail) = (
           .notStarted,
           m.onSdk
-            ? "Main runs inside the Talos app on this Mac and isn't running right now. Menu bar item → Start your agent."
-            : "Main hasn't started yet. Menu bar item → Start your agent."
+            ? "Main runs inside the Talos app on this Mac and isn't running right now. Menu bar item → Start my agent."
+            : "Main hasn't started yet. Menu bar item → Start my agent."
         )
       case .notSetUp: (badge, detail) = (.notStarted, "Talos isn't set up yet. Menu → Set up Talos…")
       }
@@ -341,7 +341,7 @@ public enum WorkerNotice {
 
   /// Signed out: the app signs in itself (the Sign in to Claude again window), so no terminal and no command.
   public static let loginLine =
-    "This thread's session is waiting on a 'sign in' prompt: Claude Code is signed out. Choose Sign in to Claude again in the Talos menu on the Mac."
+    "This thread's session is waiting on a 'sign in' prompt: Claude Code is signed out. Choose Sign in to Claude in the Talos menu on the Mac."
 
   /// The `needs you` reason of a signed-out session (`promptName(.loginExpired)`).
   public static let signInKind = "sign in"

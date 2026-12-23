@@ -72,12 +72,12 @@ describe('status words and where to set the token up', () => {
     expect(row.textContent).not.toMatch(/talos-app/)
   })
 
-  it('on a Mac it points at Talos Settings and never shows a command', async () => {
+  it('on a Mac it points at Mac Permissions & Startup and never shows a command', async () => {
     await rig({ reply: {}, host: 'host/mac' })
     const row = screen.getByTestId('slack-reply-row')
     // this Mac app does not list the field yet (the other file installs a Mac app that does): no Settings words, no command either
     expect(row.textContent).toContain('Saving a bot token from this Mac comes with the next app update.')
-    expect(row.textContent).not.toContain('Talos Settings')
+    expect(row.textContent).not.toContain('Mac Permissions & Startup')
     expect(row.textContent).not.toMatch(/talos-app/)
   })
 

@@ -43,10 +43,10 @@ describe('NotConnectedYet', () => {
   })
   it('a Mac: names the menu item, never a command or a technical word', async () => {
     show('mac')
-    await waitFor(() => expect(document.body.textContent).toContain('Start your agent'))
+    await waitFor(() => expect(document.body.textContent).toContain('Start my agent'))
     const t = document.body.textContent ?? ''
     expect(t).toContain('Not connected yet')
-    expect(t).toContain('Start your agent')
+    expect(t).toContain('Start my agent')
     expect(t).not.toMatch(/Terminal|talos-app|relay|bridge|tmux|command/i)
   })
   it("a 'windows' host remembered from an older version reads as not known: no tray item", async () => {

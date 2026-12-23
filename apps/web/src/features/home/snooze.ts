@@ -53,16 +53,16 @@ function snapshot(): ReadonlyMap<string, number> {
   if (cache?.raw !== raw) cache = { raw, map: parse(raw, 0) }
   return cache.map
 }
-function subscribe(fn: () => void): () => void {
+export function subscribeSnoozed(fn: () => void): () => void {
   listeners.add(fn)
-  window.addEventListener('storage', fn)
+  globalThis.addEventListener?.('storage', fn) // the pet's feed also runs without a window
   return () => {
     listeners.delete(fn)
-    window.removeEventListener('storage', fn)
+    globalThis.removeEventListener?.('storage', fn)
   }
 }
 
 /** The live snoozes (entries that ran out are still in the map; `buildHome` compares each to the clock). */
 export function useLocalSnoozed(): ReadonlyMap<string, number> {
-  return useSyncExternalStore(subscribe, snapshot, snapshot)
+  return useSyncExternalStore(subscribeSnoozed, snapshot, snapshot)
 }

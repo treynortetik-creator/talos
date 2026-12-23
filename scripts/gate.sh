@@ -23,7 +23,9 @@
 #                 Vitest project and the whole bridge suite instead (no browser tests: they are ad-hoc live runs, docs/CI-LOCAL.md)
 # Usage: scripts/gate.sh [--full | --fast | --light] [--base <ref>] [--plan] [--checks-only]
 #        scripts/gate.sh --push [--full] [<remote> [<branch>]]   the one way to push: rebase, gate, push, retry a race
-#                 (gate-push.sh); it gates with --fast, or with the full gate when given --full
+#                 (gate-push.sh); it gates with --fast, or with the full gate when given --full.
+#        scripts/gate.sh --push --approved <full sha> [--full]   push exactly that sha or nothing, never rebased
+#                 (exit 6: main moved, nothing pushed; exit 7: pushed or on main, but not confirmed)
 #   --base <ref>  what the change is measured against (default: the merge base with origin/main)
 #   --plan        print what it would run and exit 0, running nothing (tests and a look before a long run)
 #   --checks-only typecheck, lint, notices, personal, tokens, size, retries, timing and pre-land, no suites (gate-push.sh after a race whose new commits touch none of
@@ -63,6 +65,7 @@ FULL=0 PLAN=0 CHECKS_ONLY=0 LIGHT=0 BASE="" IN_LOCK=0 COREPACK=0 FAST=0 READERS=
 ARGS=("$@") # as given: the suites run again under the heavy lock with the same options (see the suites, below)
 while [ $# -gt 0 ]; do
   case "$1" in
+    --approved | --approved=*) echo "gate: --approved goes with --push: scripts/gate.sh --push --approved <full sha> [--full]" >&2; exit 64 ;;
     --in-heavy-lock) IN_LOCK=1 ;; # internal: this run is the suites only, inside scripts/heavy-lock.sh
     --full) FULL=1 ;;
     --fast) FAST=1 ;;
@@ -80,7 +83,7 @@ while [ $# -gt 0 ]; do
       BASE="${1:-}"
       ;;
     -h | --help)
-      sed -n '2,31p' "$0"
+      sed -n '2,33p' "$0"
       exit 0
       ;;
     *)

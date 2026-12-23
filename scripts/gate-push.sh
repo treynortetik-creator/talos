@@ -24,6 +24,10 @@
 #      before the push, each of those refs is looked up on the remote. When any exists nothing is pushed: "stopped by <ref>
 #      (<its message>)", the lease is let go, exit 4 (STOP_RC; 1 stays "refused"). A stop ref that cannot be read is a refusal
 #      (exit 5, STOP_UNREAD_RC: a blip to wait out and try again, never "no stop" and never a refusal of the change). Any content counts: a commit's subject, a tag's, or a blob's first line is the message.
+#   6. --approved <full sha>: HEAD must be that sha with no uncommitted or untracked files, and that sha is pushed as it is or
+#      not at all: no rebase, no tags along. <branch> not under it before the gate, or changed since, ends with exit 6
+#      (MOVED_RC); the push is a lease on the <branch> that was looked at. Afterwards <branch> is fetched and compared with it.
+#      The sha may be on <branch> but that cannot be confirmed (unreadable, or <branch> is elsewhere): exit 7 (UNCONFIRMED_RC).
 #   A test the gate fails that is failing on main's tip already, by main's CI, and that this change does not touch is excused,
 #   said, stamped and logged (excuse_prepare here, scripts/gate-excuse.sh in the gate; docs/CI-MACHINES.md).
 set -uo pipefail
@@ -45,6 +49,9 @@ RED_MAIN=0
 STOP_REFS="" # --stop-refs: a comma list of full ref names; any one on the remote stops the push (checked under the lease)
 STOP_RC=4
 STOP_UNREAD_RC=5 # a stop ref that could not be read at the last look: not a stop and not a refusal of the change (the broker waits and picks it again)
+APPROVED="" # --approved: the one sha this run may push
+MOVED_RC=6  # with --approved: main moved, so nothing was pushed
+UNCONFIRMED_RC=7 # with --approved: pushed, or on main already, but main is not confirmed to be exactly that sha
 # The gate it runs: the fast one (gate.sh --fast: it runs the full gate itself for a change on its keep-out list, and says why;
 # CI runs everything after the push), or with --full the full gate, as before.
 GATE_MODE=--fast
@@ -60,6 +67,13 @@ while [ $# -gt 0 ]; do # --from, --red-main and --full anywhere among the argume
     [ $# -ge 2 ] && [ -n "$2" ] || { echo "gate-push: REFUSED: --stop-refs needs a comma list of ref names" >&2; exit 1; }
     STOP_REFS="$2"
     shift 2
+  elif [ "$1" = --approved ]; then
+    APPROVED="${2:-}"
+    [[ "$APPROVED" =~ ^[0-9a-f]{40}$ ]] || { echo "gate-push: REFUSED: --approved needs the full 40-character sha that was approved" >&2; exit 1; }
+    shift 2
+  elif [[ "$1" == --approved=* ]]; then # never left to pass as an unknown word: that run would rebase
+    echo "gate-push: REFUSED: write --approved <full sha> as two words" >&2
+    exit 1
   elif [ "$1" = --from ]; then
     FROM_GIVEN=1
     FROM="${2:-}"
@@ -69,6 +83,11 @@ while [ $# -gt 0 ]; do # --from, --red-main and --full anywhere among the argume
     shift
   fi
 done
+[ -z "$APPROVED" ] || [ "$FROM_GIVEN" = 0 ] || { echo "gate-push: REFUSED: --approved does not go with --from, which rebases the handoff" >&2; exit 1; }
+[ -z "$APPROVED" ] || git cat-file -e "$APPROVED^{commit}" 2>/dev/null || { echo "gate-push: REFUSED: --approved $APPROVED: there is no commit here by that sha" >&2; exit 1; }
+# no tag goes anywhere in an approved run: with push.followTags on, --no-follow-tags on the main push is not enough, since
+# the next push of this run (the lease's release) takes the tag once the commit is on the remote
+[ -z "$APPROVED" ] || { n="${GIT_CONFIG_COUNT:-0}"; export GIT_CONFIG_COUNT=$((n + 1)) "GIT_CONFIG_KEY_$n=push.followTags" "GIT_CONFIG_VALUE_$n=false"; }
 [ -z "$FROM" ] || export GATE_LANDING_HANDOFF=1 # gate.sh does not tell a landing machine to hand the work off again
 # the stop refs are checked as written (full names of plain characters), never as a pattern: a bad one refuses before any gate
 if [ -n "$STOP_REFS" ]; then
@@ -785,11 +804,24 @@ rebase_onto() { # rebase_onto <sha>: or stop, with the rebase taken back. No git
   # no gate input (main's list, names folded): git's own compare of the two trees.
   [ -z "$FROM" ] || why="$(handoff_belt "$1")" || refuse "after the rebase, $FROM differs from $REMOTE/$BRANCH in $why: it is not landed. $ROUTE_HINT"
 }
+unconfirmed() { say "NOT CONFIRMED: $*"; exit "$UNCONFIRMED_RC"; }
+moved() { # <tip of the branch>: it is not what the approval allows for; say which way
+  [ "$1" != "$APPROVED" ] || { say "$REMOTE/$BRANCH is the approved $APPROVED"; exit 0; }
+  ! git merge-base --is-ancestor "$APPROVED" "$1" 2>/dev/null || unconfirmed "$APPROVED landed, and $REMOTE/$BRANCH has moved on to $1 since"
+  say "$BRANCH moved to $1; the approval was for $APPROVED"
+  exit "$MOVED_RC"
+}
+# with --approved, instead of a rebase: <tip of the branch> must be under the approved sha
+approved_on() { git merge-base --is-ancestor "$1" "$APPROVED" || moved "$1"; }
 fetch_tip() {
   git fetch -q "$REMOTE" "$BRANCH" || refuse "cannot fetch $REMOTE $BRANCH"
   git rev-parse --verify -q "$TRACK" || refuse "no $TRACK"
 }
 
+[ -z "$APPROVED" ] || [ "$(git rev-parse HEAD)" = "$APPROVED" ] ||
+  refuse "HEAD is $(git rev-parse HEAD), not the approved $APPROVED: nothing is pushed"
+[ -z "$APPROVED" ] || [ -z "$(git status --porcelain --untracked-files=normal)" ] ||
+  refuse "there are untracked files, which the gate would see and the approved sha does not hold: remove or ignore them"
 # the gate, with no lease held: however long it takes, nobody waits on it
 base="$(fetch_tip)" || exit 1
 # --red-main: a fix for a red main goes first in the queue, once per machine per red, and only when the statuses say red
@@ -837,8 +869,8 @@ red_prune() {
   done
 }
 red_prune
-rebase_onto "$base"
-sha="$(git rev-parse HEAD)"
+if [ -z "$APPROVED" ]; then rebase_onto "$base"; else approved_on "$base"; fi
+sha="${APPROVED:-$(git rev-parse HEAD)}" # approved: never whatever HEAD has become since it was looked at
 [ "$sha" != "$base" ] || { say "nothing to push: HEAD is $REMOTE/$BRANCH"; handoff_done; exit 0; }
 gate_and_stamp "$base" full "$sha"
 
@@ -861,6 +893,7 @@ while :; do
   lease_renew
   new="$(fetch_tip)" || exit 1; [ "${GATE_PUSH_TRACE:-}" != 1 ] || say "trace: fetch_tip new=$new base=$base stamp_age=$(stamp_age) fresh_s=${GATE_PUSH_STAMP_FRESH_S:-1500} -> $(if [ "$new" != "$base" ]; then echo moved; elif [ "$(stamp_age)" -ge "${GATE_PUSH_STAMP_FRESH_S:-1500}" ]; then echo renew; else echo fresh; fi)" # a test asks: what decides the branch below
   if [ "$new" != "$base" ]; then
+    [ -z "$APPROVED" ] || moved "$new"
     rebase_onto "$new"
     why="$(race_mode "$base" "$new")"
     mode="${why%%:*}"
@@ -924,7 +957,10 @@ while :; do
   # the last look at the stop refs: the lease is held, the gate has passed, and nothing is pushed past a stop
   stop_check
   # the gated commit, by its sha: not whatever HEAD is by now
-  git push "$REMOTE" "$sha:refs/heads/$BRANCH" >&2
+  # approved: only over the very branch that was looked at. A lease allows a rewrite, so the fast-forward is checked right here.
+  only=()
+  [ -z "$APPROVED" ] || { approved_on "$base"; only=(--no-follow-tags --force-with-lease="refs/heads/$BRANCH:$base"); }
+  git push ${only[@]+"${only[@]}"} "$REMOTE" "$sha:refs/heads/$BRANCH" >&2
   rc=$?
   if [ "$rc" = 0 ]; then
     if [ -n "$SKIPPED_OVER" ]; then
@@ -936,10 +972,24 @@ while :; do
     push_log "$sha" "$requeues" "$races"
     [ -z "$EXCUSED" ] || pass_log excused "$sha" "${EXCUSED_MAIN:0:7}" "$(printf '%s' "$EXCUSED" | tr '\t' ' ' | paste -sd';' -)"
     handoff_done
+    if [ -n "$APPROVED" ]; then
+      now=""
+      for again in 1 2 3; do
+        git fetch -q "$REMOTE" "$BRANCH" && now="$(git rev-parse "$TRACK")" && break
+        [ "$again" = 3 ] || sleep 2
+      done
+      [ -n "$now" ] || unconfirmed "pushed $sha, but $REMOTE/$BRANCH could not be fetched to confirm it: look at it"
+      if [ "$now" != "$APPROVED" ]; then
+        ! git merge-base --is-ancestor "$APPROVED" "$now" || moved "$now"
+        unconfirmed "pushed $sha, but $REMOTE/$BRANCH is $now, not the approved $APPROVED: look at it"
+      fi
+      say "checked: $REMOTE/$BRANCH is the approved $APPROVED"
+    fi
     exit 0
   fi
   # a lost race is the branch on the remote no longer being the base this was gated on; anything else is the answer
   now="$(git ls-remote "$REMOTE" "refs/heads/$BRANCH" 2>/dev/null | cut -f1)"
+  [ -n "$now" ] || [ -z "$APPROVED" ] || unconfirmed "the push reported a failure and $REMOTE/$BRANCH cannot be read: the result is unknown"
   [ -n "$now" ] && [ "$now" != "$base" ] || refuse "the push was refused (above)"
   races=$((races + 1))
   [ "$races" -lt "$TRIES" ] || refuse "the push lost the race to main $TRIES times"

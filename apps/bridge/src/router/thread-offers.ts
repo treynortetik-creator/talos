@@ -716,7 +716,7 @@ export class ThreadOffers {
     const { ctx } = this
     if (ctx.store.kvGet(key) !== undefined) return null
     ctx.store.kvSet(key, String(ctx.clock.now()))
-    postSystemNotice(ctx, W.plainLine(name, g.reason), { thread: threadRef(ctx, g.thread) }).catch((e) =>
+    postSystemNotice(ctx, W.plainLine(name, g.reason, g.cardTap), { thread: threadRef(ctx, g.thread) }).catch((e) =>
       ctx.log.warn('thread offer line not posted', { error: (e as Error).message }),
     )
     return null

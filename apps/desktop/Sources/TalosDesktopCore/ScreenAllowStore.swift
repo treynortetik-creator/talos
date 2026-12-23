@@ -153,7 +153,7 @@ public final class ScreenAllowStore: ScreenAllowListProvider, @unchecked Sendabl
       case .proof(.removed): return "The owner removed or replaced that approval since; it is not used again."
       case .proof(.time): return "The approval came too late to use. Use the app again to ask the owner."
       case .proof(let s): return "The approval did not check out on this Mac (\(s.rawValue)), so nothing was allowed."
-      case .full: return "This Mac's allowed list is full (\(ScreenAllowStore.maxApps) apps). Remove some in Settings first."
+      case .full: return "This Mac's allowed list is full (\(ScreenAllowStore.maxApps) apps). Remove some in \(MacWords.macWindow) first."
       case .write(let d): return "The allowed list could not be saved (\(d)), so nothing was allowed."
       }
     }
@@ -209,7 +209,7 @@ public final class ScreenAllowStore: ScreenAllowListProvider, @unchecked Sendabl
     lock.withLock {
       var f = read()
       let startsNew = f.unreadable && f.signerChanged
-      if f.unreadable && !startsNew { return .failure(.write("the list on this Mac doesn't check out; start a new list in Settings")) }
+      if f.unreadable && !startsNew { return .failure(.write("the list on this Mac doesn't check out; start a new list in \(MacWords.macWindow)")) }
       // everything about the tap is checked BEFORE a new list is started: a refused tap leaves the file, the record and the notice alone
       if f.removed.contains(proof.key) || removedHere.contains(proof.key) { return .failure(.proof(.removed)) }
       let id: ScreenCodeIdentity
@@ -227,7 +227,7 @@ public final class ScreenAllowStore: ScreenAllowListProvider, @unchecked Sendabl
         // tap's own, so it passes and every older one is refused; then add it
         if let e = startNewListLocked(since: signedMs) { return .failure(.write(e)) }
         f = read()
-        if f.unreadable { return .failure(.write("the list on this Mac doesn't check out; start a new list in Settings")) }
+        if f.unreadable { return .failure(.write("the list on this Mac doesn't check out; start a new list in \(MacWords.macWindow)")) }
         notice = Self.signerChangedLine
       }
       let replaced = f.entries.filter { ($0["bundle_id"] as? String) == id.bundleID }.compactMap { ScreenAllowProof.parse($0["proof"])?.key }

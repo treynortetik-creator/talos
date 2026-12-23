@@ -4,7 +4,7 @@ import Foundation
 /// (S6). The names follow the owner's call of 2026-11-01 (O6): "Mac settings" is this window, "Settings" is the page inside
 /// the Talos window, "Companion" is the character.
 public enum MacSettingsText {
-  public static let windowTitle = "Talos Settings"
+  public static let windowTitle = MacWords.macWindow
   public static let companionName = "Talos character"
   public static let companionHint = "A small Talos figure on your screen that shows what your agent is doing."
   /// Where the Talos server address and the talos-app command live now: Advanced. Every notice that points there uses this.
@@ -140,10 +140,10 @@ public enum SetupText {
     "Saved. Your launch command is now your setup. Starting the session; if Claude asks you to confirm anything, answer it in \(MacWords.agentScreenPath)."
   /// Import that did not start the session (it was refused, see the menu bar item).
   public static let importSavedNotStarted =
-    "Saved. Your launch command is now your setup. Nothing has started yet: choose Start your agent in the menu bar item when you are ready."
+    "Saved. Your launch command is now your setup. Nothing has started yet: choose \(MacWords.startMyAgent) in the menu bar item when you are ready."
   /// Import while a session is up: the running agent keeps the command it started with.
   public static let importSavedRunning =
-    "Saved. The session that is running keeps its old command; the new one applies the next time it starts (Restart your agent in the menu bar item)."
+    "Saved. The session that is running keeps its old command; the new one applies the next time it starts (\(MacWords.restartMyAgent) in the menu bar item)."
   public static func importNotSaved(path: String) -> String {
     "Couldn't save the setup file (\(path)). Check that the folder exists and that you can write to it."
   }

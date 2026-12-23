@@ -82,7 +82,7 @@ public enum TmuxUnansweredText {
   public static let notStarted = "Your agent hasn't been started."
   public static let stoppedByOwner = "You stopped your agent."
   /// The setup screen's line for the same states.
-  public static let setupUnanswered = unanswered + " Choose Reset and start in the menu bar item."
+  public static let setupUnanswered = unanswered + " Choose Reset and start in " + MacWords.path(MacWords.tabAgent) + "."
   public static let setupWaiting = "Waiting for Talos's background window to answer, for up to half a minute\u{2026}"
   public static var all: [String] {
     [checking, resetWarning(endsThreads: false), resetWarning(endsThreads: true), unanswered, resetFailed, waitingToStart, waitingToStop, resetting, resetButton, notStarted, stoppedByOwner, setupUnanswered, setupWaiting]

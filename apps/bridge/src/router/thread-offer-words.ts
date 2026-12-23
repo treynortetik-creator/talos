@@ -31,7 +31,7 @@ export function errorCodeOf(reason: string): ErrorCodeT {
 /** A reason after which waiting can never work: the card offers Drop it, not Keep waiting. */
 export const waitingCannotWork = (reason: string): boolean => reason === 'switched_off' || reason === 'files'
 
-/** The plain reason, finishing "<thread> can't answer right now (…)". */
+/** The plain reason, finishing the card's first sentence (in brackets). */
 export function reasonWords(reason: string): string {
   switch (reason) {
     case 'deadline':
@@ -55,8 +55,20 @@ export function reasonWords(reason: string): string {
   }
 }
 
-export const title = (name: string, reason: string, cardTap: boolean): string =>
-  clipUnits(`${name} can't ${cardTap ? 'take your answer' : 'answer'} right now (${reasonWords(reason)})`, 120)
+/** The first sentence for a message. It stays queued only where waiting can work: a switched-off thread or a lost attachment never gets it. */
+const notReached = (name: string, reason: string): string =>
+  waitingCannotWork(reason)
+    ? `Your message can't reach ${name} (${reasonWords(reason)}).`
+    : `Your message hasn't reached ${name} yet. It stays queued (${reasonWords(reason)}).`
+
+/** At most 120 characters: a long thread name is shortened, so the reason at the end is never cut. */
+export const title = (name: string, reason: string, cardTap: boolean): string => {
+  const words = (shown: string) =>
+    cardTap ? `${shown} can't take your answer right now (${reasonWords(reason)})` : notReached(shown, reason)
+  const over = words(name).length - 120
+  const shown = over > 0 ? `${clipUnits(name, Math.max(1, name.length - over - 1)).trimEnd()}…` : name
+  return clipUnits(words(shown), 120)
+}
 
 export const SUMMARY = (n: number, cardTap: boolean): string =>
   cardTap ? 'Your answer on a card is waiting.' : n === 1 ? 'Your message is waiting.' : `${n} messages are waiting.`
@@ -167,5 +179,9 @@ export const handOverGivenUp =
   'Talos could not hand a waiting message to Main and has stopped trying. It is kept, and Talos tries again at the next start.'
 
 /** The plain line when the card cannot be shown: never silent. */
-export const plainLine = (name: string, reason: string): string =>
-  `${name} can't answer right now (${reasonWords(reason)}). Your message is waiting.${screenWords(name, reason)}`
+export const plainLine = (name: string, reason: string, cardTap = false): string =>
+  `${
+    cardTap
+      ? `${name} can't take your answer right now (${reasonWords(reason)}). Your answer on a card is waiting.`
+      : notReached(name, reason)
+  }${screenWords(name, reason)}`

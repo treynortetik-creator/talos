@@ -119,6 +119,7 @@ struct WorkerFrozenFileTests {
     r.mgr.tickOnce()
     #expect(r.entry("trip")?.session_id == Self.sid, "adopted with its session id")
     #expect(Self.count("workers_file_readable path=", in: r.audited) == 1, "\(r.audited)")
+    #expect(r.allEvents.filter { $0 == .fileReadable }.count == 1, "the app is told, so its notice about the file ends")
     try r.wake("trip")
     #expect(r.wait(20) { r.mgr.tickOnce(); return r.up("trip") }, "\(r.why("trip"))")
     #expect(r.starts.count == 1, "started once the file read")

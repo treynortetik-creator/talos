@@ -109,7 +109,7 @@ struct MacHomesDoorsGuiTests {
     let m = try scratchModel()
     defer { removeScratchConfig() }
     for (action, tab) in [
-      (AppMenuSpec.Action.permissions, SettingsNavigator.Tab.access),
+      (AppMenuSpec.Action.macWindow, SettingsNavigator.Tab.general),
     ] {
       SettingsNavigator.shared.selected = .general
       let o = Opened()
@@ -185,7 +185,7 @@ struct MacHomesDoorsGuiTests {
   @Test func everyHelpDoorGoesThroughOneRouter() throws {
     let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
       .appendingPathComponent("Sources/TalosDesktop")
-    for f in ["StatusMenu.swift", "Onboarding.swift", "AppMenuActions.swift"] {
+    for f in ["SettingsGeneralTab.swift", "Onboarding.swift", "AppMenuActions.swift"] {
       let t = try String(contentsOf: root.appendingPathComponent(f), encoding: .utf8)
       #expect(t.contains("HelpRouter.open("), "\(f) opens Help through HelpRouter")
     }
@@ -196,7 +196,7 @@ struct MacHomesDoorsGuiTests {
     let m = try scratchModel()
     defer { removeScratchConfig() }
     let o = Opened()
-    for a in [AppMenuSpec.Action.settings, .help, .setupChecklist, .permissions] {
+    for a in [AppMenuSpec.Action.settings, .help, .setupChecklist, .macWindow] {
       AppMenuActions.perform(a, model: m, open: { o.ids.append($0) })
     }
     SettingsRouter.open(.general, via: { o.ids.append($0) })
@@ -242,14 +242,11 @@ struct MacHomesDoorsGuiTests {
       .deletingLastPathComponent().appendingPathComponent("Sources/TalosDesktop/App.swift").path, encoding: .utf8)
     let advanced = try String(contentsOfFile: URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
       .deletingLastPathComponent().appendingPathComponent("Sources/TalosDesktop/AdvancedSettingsView.swift").path, encoding: .utf8)
-    let advancedMenu = try String(contentsOfFile: URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-      .deletingLastPathComponent().appendingPathComponent("Sources/TalosDesktop/AdvancedMenu.swift").path, encoding: .utf8)
     #expect(advanced.contains("Button(\"Look for one\") { model.findSessionToAdopt() }"), "the one take-over row")
     #expect(!advanced.contains("Button(BlockedText.adoptButton)"), "no second take-over button")
     let onboarding = try String(contentsOfFile: URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
       .deletingLastPathComponent().appendingPathComponent("Sources/TalosDesktop/Onboarding.swift").path, encoding: .utf8)
     #expect(onboarding.contains("SettingsRouter.openAdopt(model: model)"))
-    #expect(advancedMenu.contains("SettingsRouter.openAdopt(model: model)"))
   }
 }
 

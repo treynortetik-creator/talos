@@ -108,14 +108,14 @@ struct MacAuditPackageFCoreTests {
       Issue.record("nothing to attach to says why")
       return
     }
-    #expect(m.contains("Start your agent"))
+    #expect(m.contains("Start my agent"))
   }
 
   // MARK: D44
 
   @Test func theNotSetUpLineNamesOnlyRealControls() {
     #expect(!SupervisorNotice.notSetUp.contains("Session… →"), "there is no menu item called Session…")
-    #expect(SupervisorNotice.notSetUp.contains("Set up Talos…") && SupervisorNotice.notSetUp.contains("Mac settings → Advanced"))
+    #expect(SupervisorNotice.notSetUp.contains("Set up Talos…") && SupervisorNotice.notSetUp.contains("Mac Permissions & Startup → Advanced"))
   }
 
   // MARK: D45

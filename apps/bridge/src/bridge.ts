@@ -118,7 +118,7 @@ const RESULT_WRITE_CAP_MS = 1000
 
 export const POLL_MS = 10_000
 export const RELAY_RESTART_NOTICE =
-  'Tool prompts as cards turns on after you restart the session. Choose Restart session in the Talos menu bar, or quit and restart Claude Code in your terminal.'
+  'Tool prompts as cards turns on after you restart the session. Choose Restart my agent in the Talos menu bar, or quit and restart Claude Code in your terminal.'
 
 /**
  * The status.json fields the update queues read: the governor (the Linux restart-on-update queue holds unless it is ok, off or unknown) and

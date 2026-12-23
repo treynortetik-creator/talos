@@ -12,7 +12,7 @@ public enum SupervisorNotice {
   public static func agentReachable(name: String?) -> String { "Talos can check on \(name ?? "your agent") again." }
   /// Told to the phone once per spell when Main sits at Claude's sign-in screen (`Supervisor.tellSignedOut`).
   public static let mainSignedOutLine =
-    "Main is signed out of Claude and waiting at its sign-in screen, so it can't read your messages. Open Talos on the Mac and choose Sign in to Claude again. Talos typed nothing into it."
+    "Main is signed out of Claude and waiting at its sign-in screen, so it can't read your messages. Open Talos on the Mac and choose Sign in to Claude. Talos typed nothing into it."
   public static let restarted = "Your agent stopped and was restarted. It carried on."
   public static let stoppedRestarting = "Your agent keeps stopping, so Talos paused it. Open Talos to look."
   public static let resumeFailed = "The last conversation can't be resumed"
@@ -63,16 +63,16 @@ public enum SupervisorNotice {
   public static func startStalledLine(agentName: String?, waited: Double) -> String {
     let min = max(1, Int((waited / 60).rounded()))
     return "\(agentName ?? "Your agent") hasn't finished starting after \(min) minute\(min == 1 ? "" : "s"). Talos left it as it is. "
-      + "To try again, choose \(MacWords.restartAgent) in the Talos menu bar item on your Mac."
+      + "To try again, choose \(MacWords.restartMyAgent) in the Talos menu bar item on your Mac."
   }
 
   public static func resumeFailedLine(agentName: String?) -> String {
     "\(agentName ?? "Your agent")'s last conversation can't be resumed, so Talos stopped it and changed nothing. "
-      + "To begin a new conversation, choose Start a new conversation in the Talos menu bar item on your Mac."
+      + "To begin a new conversation, choose Start a new conversation in \(MacSettingsText.agentPath) on your Mac."
   }
 
   public static func couldNotStartLine(agentName: String?) -> String {
-    "\(couldNotStart) \(agentName ?? "your agent"). The reason is in the Talos menu bar item on your Mac."
+    "\(couldNotStart) \(agentName ?? "your agent"). The reason is in \(MacSettingsText.agentPath) on your Mac."
   }
 
   /// The line for Main running without its bridge.
@@ -109,7 +109,7 @@ public enum SupervisorNotice {
     f.dateStyle = .none
     f.timeZone = timeZone
     return "Main got your message at \(f.string(from: since)) and has shown no progress for \(Int(MainRestartContract.stallS / 60)) min: its model "
-      + "request may be stuck (a long think can look the same). To cancel it, choose Restart agent in Settings, under Agent, on your phone, or choose \(MacWords.restartAgent) in the Talos menu bar item; then send again"
+      + "request may be stuck (a long think can look the same). To cancel it, choose Restart agent in Settings, under Agent, on your phone, or choose \(MacWords.restartMyAgent) in the Talos menu bar item; then send again"
   }
 
   /// Main's turn ended on an empty thinking block with no answer (nothing pressed): the owner's message was delivered again, or could not be.
@@ -152,6 +152,24 @@ public enum SupervisorNotice {
   public static let noLogYet = "No problem report yet."
   public static func noLogNotice(path: String) -> String { "\(noLogYet) Talos writes it (\(path)) once it has run." }
 
+  /// Whether a notice makes the menu say "Something needs a look". News of something already done does not, and the question at
+  /// this Mac is said by its own line.
+  public static func needsALook(_ text: String) -> Bool {
+    if text.isEmpty || text.hasPrefix(needsYou) || text.hasPrefix(restoreNothingToChange) { return false }
+    return ![restarted, restartedOnRequest, ignoredTooSoon].contains(text)
+  }
+
+  /// A process is up that is not the one from before the restart. With either unknown, nothing is claimed.
+  public static func isNewProcess(_ pid: Int32?, before: Int32?) -> Bool {
+    guard let pid, let before else { return false }
+    return pid != before
+  }
+
+  /// The host's file shows a new process that has passed its start-up questions. A launch claim alone (no `epoch`) is not it.
+  public static func newProcessUp(_ data: Data?, before: Int32?, nowMs: Double, alive: (Int32) -> Bool = { kill($0, 0) == 0 }) -> Bool {
+    MainSdkLive.look(data, nowMs: nowMs, staleSince: nil, monoNow: 0, alive: alive).up && isNewProcess(MainSdkLive.pid(data), before: before)
+  }
+
   /// Which banner a notice raises. Every stopped or blocked state has one (D42).
   public static func event(for text: String) -> NotificationPolicy.Supervisor? {
     let table: [(String, NotificationPolicy.Supervisor)] = [
@@ -167,7 +185,13 @@ public enum SupervisorNotice {
 
   /// A notice describes a moment. "Press Enter" is wrong once the session is gone or no longer waiting; a failure line is wrong
   /// once a new start is under way (D41).
-  public static func isStale(_ text: String, phase: PhaseKind, needsYou waiting: Bool, logExists: Bool = false) -> Bool {
+  public static func isStale(
+    _ text: String, phase: PhaseKind, needsYou waiting: Bool, logExists: Bool = false, agentBack: Bool = false, newProcessUp: Bool = false
+  ) -> Bool {
+    // said about an agent that did not come. "Not back after the restart" is over only with a new process: the old one still running
+    // is not it. A restart that could not be asked for (`sdkRestartFailed`) leaves that old one running, so it stays until dismissed.
+    if text == sdkRestartNotBack { return newProcessUp }
+    if text == sdkRestartNothing || text == sdkStartNotSent { return agentBack }
     if text.hasPrefix(noLogYet) { return logExists }
     if text.hasPrefix(needsYou) { return !(waiting && (phase == .running || phase == .starting)) }
     if text == configUnreadable { return false }  // it stands for the whole run: no start can follow it
@@ -177,7 +201,7 @@ public enum SupervisorNotice {
   }
 
   /// Menu line when there is no `desktop.json`. Names only controls that exist.
-  public static let notSetUp = "Not set up yet: choose Set up Talos… in this menu, or take over a running agent in Mac settings → Advanced"
+  public static let notSetUp = "Not set up yet: choose Set up Talos… in this menu, or take over a running agent in \(MacSettingsText.connectionPath)"
 
   /// What a prompt nobody named is, in the owner's words: `a 'Bash command' prompt`. Only the kind, which is ours (`Prompt.title`, a
   /// fixed table). The question on the pane is never quoted: it is screen text an agent or a file in a repository can write, and the
@@ -195,7 +219,7 @@ public enum SupervisorNotice {
   /// to be answered (`answerless`) gets the one key that is safe there, never "answer".
   public static func mainDialog(_ label: String, popup: Bool = false) -> String {
     if label == "sign in" || label == DialogMatcher.Screen.loginExpired.label {
-      return "Claude is signed out. Choose Sign in to Claude again in the menu bar item"
+      return "Claude is signed out. Choose Sign in to Claude in the menu bar item"
     }
     if label == "api key" { return "Claude found an API key in your environment and is asking whether to use it. Answer in the Talos popup" }
     if label == DialogMatcher.Screen.mcpConsent.label { return "Claude is asking whether to trust this project's connected tools. Answer in the Talos popup" }
@@ -265,16 +289,32 @@ public struct ThreadNotices: Equatable, Sendable {
   /// The thread's session started again: whatever was said about it is over.
   public mutating func clear(thread: String) { items.removeAll { $0.thread == thread } }
 
-  /// The menu line: the newest line that is still true, and how many more there are. Empty when none is.
-  /// `waiting` is thread id to prompt (the manager's `needsYou()`), `failed` the threads whose record says failed, `names` thread
-  /// id to display name. A thread with no name is shown by its id.
-  public func line(waiting: [String: String], failed: Set<String>, names: [String: String]) -> String {
-    let live = items.filter { item in
+  /// The Mac window's Dismiss. Not offered while any thread waits on a question.
+  public func canDismiss(waiting: [String: String], failed: Set<String>) -> Bool {
+    let live = live(waiting: waiting, failed: failed)
+    return !live.isEmpty && waiting.isEmpty
+  }
+
+  /// Puts away the failed thread whose line is shown, and only that one: the others are shown in their turn.
+  public mutating func dismissShown(waiting: [String: String], failed: Set<String>) {
+    guard canDismiss(waiting: waiting, failed: failed), let shown = live(waiting: waiting, failed: failed).last else { return }
+    clear(thread: shown.thread)
+  }
+
+  private func live(waiting: [String: String], failed: Set<String>) -> [Item] {
+    items.filter { item in
       switch item.kind {
       case .waiting, .untold: return waiting[item.thread] != nil
       case .failed: return failed.contains(item.thread)
       }
     }
+  }
+
+  /// The menu line: the newest line that is still true, and how many more there are. Empty when none is.
+  /// `waiting` is thread id to prompt (the manager's `needsYou()`), `failed` the threads whose record says failed, `names` thread
+  /// id to display name. A thread with no name is shown by its id.
+  public func line(waiting: [String: String], failed: Set<String>, names: [String: String]) -> String {
+    let live = live(waiting: waiting, failed: failed)
     guard let newest = live.last else { return "" }
     let name = Self.name(newest.thread, names: names)
     let text: String
@@ -302,15 +342,15 @@ public struct ThreadNotices: Equatable, Sendable {
     }
     // the deaf-thread alarm (WorkerDeaf.swift): not a prompt, a screen Talos cannot type into
     if prompt == WorkerNotice.refusedKind {
-      return "\(SupervisorNotice.needsYou): the \(name) agent has something on its screen Talos doesn't recognise, so Talos can't send it messages. Restarting it usually fixes this and keeps the conversation. Restart is in the thread's settings, under \"Its own agent\". If it stays that way, your messages wait for it. You can have Main take them from the card. Choose \(MacWords.agentScreenName)."
+      return "\(SupervisorNotice.needsYou): the \(name) agent has something on its screen Talos doesn't recognise, so Talos can't send it messages. Restarting it usually fixes this and keeps the conversation. Restart is in the thread's settings, under \"Its own agent\". If it stays that way, your messages wait for it. You can have Main take them from the card. Choose \(MacWords.agentScreenPath)."
     }
     let what = prompt.isEmpty ? "a prompt" : "a '\(prompt)' prompt"
     if answeredOnPaneCard.contains(prompt) { return "\(SupervisorNotice.needsYou): the \(name) agent is waiting on \(what). Answer it on its card, or at the Mac." }
-    return "\(SupervisorNotice.needsYou): the \(name) agent is waiting on \(what). Choose \(MacWords.agentScreenName)."
+    return "\(SupervisorNotice.needsYou): the \(name) agent is waiting on \(what). Choose \(MacWords.agentScreenPath)."
   }
 
   public static func untoldLine(name: String) -> String {
-    "Couldn't tell the \(name) thread that its agent is waiting on a prompt. Choose \(MacWords.agentScreenName) to answer it."
+    "Couldn't tell the \(name) thread that its agent is waiting on a prompt. Choose \(MacWords.agentScreenPath) to answer it."
   }
 
   /// One plain sentence per code, without the pointer to Terminals: the banner's words.
@@ -327,7 +367,7 @@ public struct ThreadNotices: Equatable, Sendable {
   }
 
   public static func failedLine(name: String, code: String) -> String {
-    failedSentence(name: name, code: code) + ". Choose \(MacWords.agentScreenName) for the reason."
+    failedSentence(name: name, code: code) + ". Choose \(MacWords.agentScreenPath) for the reason."
   }
 
   /// The banner for a thread session that failed. One tag per thread, so a second failure of the same thread replaces the first.

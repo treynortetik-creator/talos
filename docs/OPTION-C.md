@@ -830,7 +830,7 @@ flag's value), a source its `--setting-sources` leaves out is not read (`--restr
 rules join the ceiling, and where bypass is ruled out (`disableBypassPermissionsMode`, `--restricted`) main's bypass flags do not count
 and its workers get none. Not read yet, so the ceiling can be wider than main there: `CLAUDE_CODE_RESTRICTED` in main's environment,
 main's `--managed-settings` flag, `--disallowedTools`, a deny rule under an agent folder whose own name has glob characters, and
-arguments changed in Talos Settings while the main session still runs under the old ones; and a worker is not itself started with
+arguments changed in Mac Permissions & Startup while the main session still runs under the old ones; and a worker is not itself started with
 main's `--restricted` or `--setting-sources`, so it still loads the user's and its folder's allow rules,
 and it is written into the worker's `--settings` as `permissions.defaultMode`, which outranks the thread folder's own settings: a folder
 asking for `acceptEdits` cannot widen the session. When main runs in the built-in default, which the app cannot read, nothing is written
@@ -1517,8 +1517,9 @@ same look only makes that watch run sooner.
   result for 30 minutes of time the step was free to run (an honest Bash step ran up to 14 minutes; a subagent's Agent/Task call and
   AskUserQuestion are never stuck); or a reply whose `stop_reason` is null or `max_tokens` with nothing after it (no real record has shown
   either yet: unproven, kept as harmless).
-- **When.** The router's poll (every 10 s) and a re-check timer at the end of the quiet wait (3 s for these lines, 8 s for the error watch, which
-  guards a turn that goes on after an error record), so a line lands within about 10 s of the last write. A stuck step's 30 minutes start again
+- **When.** The router's poll (every 10 s) and a re-check timer at the end of the quiet wait (3 s for a stuck line, 8 s for the error watch, which
+  guards a turn that goes on after an error record, and 2 minutes for a turn that ended on a question, on the poll and on the `turn_ended` event alike, also when the session is parked or off by then), so a line lands
+  within about 10 s of the end of its wait. A stuck step's 30 minutes start again
   whenever a permission card (`permission/relay.ts` `pendingFor`), a prompt or a dialog holds it, and after a gap in the polls over 30 s (the bridge
   or the machine asleep). The worker engine's events (`turn_ended`, `exited`) check at once through `onWorkerStopped` (`router.sessionErrors.stop`);
   an exit someone asked for (the owner, a cap, the idle clock) posts no stuck or error line. A cut reply waits until the session no longer reads busy.
@@ -1604,12 +1605,19 @@ scheduled run or a session's own wake timer:
 **No automatic hand-over of an owner message (2026-12).** When the claim deadline passes, the session is gone, failed, switched off or
 refuses the message, the hub no longer gives an owner `text`/`file` message or a card tap to Main. It parks it: the route row stays
 unclaimed (the session can still read it, and a recovered session is woken once more, once per recovery), a `route_offers` row says why, and ONE
-card in the thread lists what is waiting: "<thread> can't answer right now (<why>)" with **Have Main take it** and **Keep waiting** (**Drop it**
+card in the thread lists what is waiting: "Your message hasn't reached <thread> yet. It stays queued (<why>)." ("Your message can't reach <thread> (<why>)." when waiting cannot work: switched off, or its attachment could not be given to it; for a card tap: "<thread> can't take your answer right now (<why>)") with **Have Main take it** and **Keep waiting** (**Drop it**
 instead of Keep waiting where waiting can never work: switched off, or a file that could not be placed; and for a card tap). When the thread's screen is the cause
 (the guard refused the pointer, or the deaf-thread alarm flagged it), the card says so, and that restarting the thread usually fixes it and keeps the conversation. A new
 parked message makes a NEW card for the whole set and refuses the old one. A tap on Have Main take it is stamped first, then each message is claimed
 and given to Main in order with the line "Main is taking it, as you asked."; a bridge restart at any step finishes the hand-over once. A
 Keep waiting, or a card left 24 h, leaves the rows waiting without a card, except where waiting can never work: those get a new card. A card tap parked for 24 h is settled and its card says nothing ran.
+**A minute's wait first (2026-12).** An owner `text`/`file` message for a thread whose session is stopping with reason `restart`, or whose screen the Mac
+flagged (`NEEDS_YOU_UNTYPEABLE`), is not parked at once: both clear by themselves most of the time. It is stored as a route row whose deadline is 60 s
+after it was woken (`router/hold.ts`; no other route has that gap, so no new column), named in the thread's wake once (one pointer if the session
+comes back). The dead-session sweep leaves it alone while it is held and the cause is still one of those two; any other cause (failed, a stale
+supervisor) parks it at once, as before. At 60 s a session that can take it keeps it with the usual claim deadline counted from then (and its place in the reading order); otherwise
+it is parked with the reason it would have had at once, together with the thread's other held messages ending within 10 s (one card). A bridge restart
+keeps the row and its deadline. Every other stop reason, and everything that is not an owner message, is as before.
 Scheduled runs, fleet and hand-off tasks and wakes are unchanged: they still go to Main at the deadline. When a sub-thread gets a lead of its
 own, its waiting messages move to that lead instead of being parked. A card whose messages have all left it says what became of
 each (Main is taking it, answered, sent again by a Retry, now waiting for another lead, dropped): a claim made by `supersede` keeps its reason in

@@ -115,7 +115,7 @@
     {
       "file": "16-apply-conflict.json",
       "steps": 2,
-      "frames": 9,
+      "frames": 10,
       "notifications": 1,
       "tool_calls": 0
     }

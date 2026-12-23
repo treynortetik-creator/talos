@@ -2,7 +2,7 @@
 // switches that live in the Mac app's own desktop.json; the bridge never edits that file. It leaves the new values in one small
 // file in the Talos home, and the app applies them to desktop.json and deletes the file.
 import { join } from 'node:path'
-import { DESKTOP_JSON_KEYS, type DesktopJsonKey } from '@talos-app/protocol'
+import { type DesktopJsonKey, isDesktopJsonKey } from '@talos-app/protocol'
 import { z } from 'zod'
 import { readJsonFile, writeFileAtomic } from './fsutil.ts'
 
@@ -12,8 +12,6 @@ export const desktopHandoffPath = (talosHome: string) => join(talosHome, DESKTOP
 export const DESKTOP_REFUSED_ELSEWHERE = 'this setting belongs to the Mac app, and this computer does not run it'
 
 const Pending = z.object({ set: z.record(z.string(), z.boolean()) })
-
-const isKey = (k: string): k is DesktopJsonKey => (DESKTOP_JSON_KEYS as readonly string[]).includes(k)
 
 /** The desktop.json keys in a patch, and the rest. A key whose value is not true or false (or null, a delete) is named in `bad`. */
 export function splitDesktopPatch(patch: Record<string, unknown>): {
@@ -25,7 +23,7 @@ export function splitDesktopPatch(patch: Record<string, unknown>): {
   const rest: Record<string, unknown> = {}
   let bad: string | null = null
   for (const [k, v] of Object.entries(patch)) {
-    if (!isKey(k)) rest[k] = v
+    if (!isDesktopJsonKey(k)) rest[k] = v
     else if (typeof v === 'boolean') desktop[k] = v
     else bad ??= k
   }
@@ -44,7 +42,7 @@ export function writeDesktopHandoff(
   const path = desktopHandoffPath(talosHome)
   const was = Pending.safeParse(readJsonFile(path))
   const merged: Record<string, boolean> = {}
-  if (was.success) for (const [k, v] of Object.entries(was.data.set)) if (isKey(k)) merged[k] = v
+  if (was.success) for (const [k, v] of Object.entries(was.data.set)) if (isDesktopJsonKey(k)) merged[k] = v
   Object.assign(merged, set)
   writeFileAtomic(path, `${JSON.stringify({ v: 1, at: new Date(now).toISOString(), set: merged }, null, 2)}\n`, 0o600)
 }

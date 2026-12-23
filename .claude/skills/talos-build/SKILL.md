@@ -153,6 +153,9 @@ session.
   machine's fleet name, one of those in `scripts/talos-machine.sh`, never a host name. It refuses with uncommitted changes;
   it rebases onto `main`, gates, takes the push lease and pushes the gated commit by its sha. If the rebase conflicts, stop
   and report: do not resolve a conflict inside someone else's change without being asked.
+- **Landing an approved sha:** `gate.sh --push --approved <full sha> [--full]`, the option first. It pushes exactly that sha or
+  nothing, and never rebases. Exit 6: `main` moved and nothing was pushed, so the change needs a rebase and a new approval.
+  Exit 7: not confirmed (it may be on `main`), so look before doing anything else.
 - **A machine that cannot gate hands off.** The sending machine pushes a handoff branch named for itself:
   `git push origin HEAD:refs/heads/handoff/<sender-machine>/<name>` (letters, digits and `. _ -`). On a handoff branch the
   pre-push hook runs only the personal check of its commits, not the gate. The lead then lands it:

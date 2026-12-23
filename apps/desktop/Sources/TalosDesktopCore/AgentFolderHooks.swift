@@ -56,7 +56,7 @@ public enum AgentFolderHooks {
     let blocks = hooks.contains { $0.event == "PreToolUse" }
     return "Your agent folder has an old Talos guard setting in \(what) that needs \(hooks[0].missing), and it is not there"
       + (blocks ? ", so the agent\u{2019}s tool calls are blocked. " : ", so that setting fails each time it runs. ")
-      + "Choose Set up Talos\u{2026} in the menu bar item, choose your agent folder again and press Connect or Update it on the card that follows: "
+      + "Press Use a folder I already have\u{2026} in \(MacSettingsText.connectionPath), choose your agent folder again and press Connect or Update it on the card that follows: "
       + "Talos removes the old setting and keeps a copy of the file."
   }
 }

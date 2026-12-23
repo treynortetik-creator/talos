@@ -901,7 +901,7 @@ describe('the Mac’s words are exactly the ones it had (Fable R1-8: every sente
       owner_stopped: 'The owner stopped Main at the Mac, and that stands until they start it again.',
       too_soon: 'Main was restarted less than 2 minutes ago; the Mac would ignore another request this soon.',
       session_id_invalid:
-        'The saved conversation id in the Mac app’s desktop.json is not a session id, so Main would not start again; the owner must start a new conversation from the Talos menu.',
+        'The saved conversation id in the Mac app’s desktop.json is not a session id, so Main would not start again; the owner must start a new conversation on the Mac, in Mac Permissions & Startup → Your agent.',
       unknown: 'The Talos app gave a reason this bridge does not know (it is newer than this bridge).',
     }
     expect(mac.reasons.signing_changed).toContain('confirms it once at the Mac')

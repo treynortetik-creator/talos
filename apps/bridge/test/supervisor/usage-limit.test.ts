@@ -717,6 +717,22 @@ describe('the key guard: an allowlist, by what the sender means to press (key-gu
       expect(keyRefusal(screen, { type: 'box', holds: 'empty' }), words).toBeNull()
     }
   })
+  it('an update notice in words Talos does not know is audited by shape, only when the key was allowed (#2429)', () => {
+    takeUnknownShapes()
+    const screen = (words: string) => [
+      '⏺ Done.',
+      ...box,
+      `  Talos: Opus 5.6      ✔ Update installed · ${words}`,
+      '  ⏸ manual mode on',
+    ]
+    // refused for something else on the pane: nothing noted
+    expect(keysAllowed([...screen('Close and reopen me'), '  Approve this?'], { type: 'box', holds: 'empty' })).toBe(
+      false,
+    )
+    expect(takeUnknownShapes().filter((n) => n.event === 'status_part_unknown')).toEqual([])
+    expect(keysAllowed(screen('Close and reopen me'), { type: 'box', holds: 'empty' })).toBe(true)
+    expect(takeUnknownShapes()).toEqual([{ event: 'status_part_unknown', shape: 'aaaaa aaa aaaaaa aa' }])
+  })
   it('the key guard types only into a box drawn from column 0: an indented frame is no box (Fable R2-4 on the pair)', () => {
     const at0 = ['⏺ Done.', ...box, '  ⏸ manual mode on · ? for shortcuts']
     expect(keysAllowed(at0, { type: 'box', holds: 'empty' })).toBe(true)

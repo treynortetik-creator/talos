@@ -18,7 +18,7 @@ import type { WorkersFileT } from '@talos-app/protocol'
 import { fakeClock, t } from '@talos-app/testkit'
 import { type Episode, SessionErrorWatch } from '../src/router/session-error-watch.ts'
 import { CUT_QUIET_MS, REPEAT_BUSY_N, REPEAT_N, STUCK_MS } from '../src/router/stop-reason.ts'
-import { type StopLine, StopWatch, stopKey, stopToldKey } from '../src/router/stop-watch.ts'
+import { QUESTION_QUIET_MS, type StopLine, StopWatch, stopKey, stopToldKey } from '../src/router/stop-watch.ts'
 import { stopLineText } from '../src/router/stop-wiring.ts'
 import { transcriptPath } from '../src/router/worker-context.ts'
 import type { WorkerEvent } from '../src/worker-lifecycle/index.ts'
@@ -149,8 +149,18 @@ function setup(
 }
 
 const CASES: { name: string; fixture: string; want: Partial<StopLine>; age?: number }[] = [
-  { name: 'an open AskUserQuestion', fixture: 'open-ask-question', want: { kind: 'question', how: 'ask' } },
-  { name: 'a trailing question', fixture: 'trailing-question', want: { kind: 'question', how: 'text' } },
+  {
+    name: 'an open AskUserQuestion',
+    fixture: 'open-ask-question',
+    want: { kind: 'question', how: 'ask' },
+    age: QUESTION_QUIET_MS,
+  },
+  {
+    name: 'a trailing question',
+    fixture: 'trailing-question',
+    want: { kind: 'question', how: 'text' },
+    age: QUESTION_QUIET_MS,
+  },
   { name: 'a repeated tool call', fixture: 'repeated-tool-call', want: { kind: 'stuck', how: 'repeat' } },
   { name: 'a turn cut mid-way', fixture: 'turn-cut', want: { kind: 'stuck', how: 'cut' }, age: CUT_QUIET_MS },
 ]
@@ -213,9 +223,9 @@ describe('within about 10 s of the last write, once', () => {
     s.poll()
     expect(s.posts).toHaveLength(0)
     expect(s.clock.pending).toBe(1) // the re-check timer
-    s.clock.advance(3_000)
+    s.clock.advance(QUESTION_QUIET_MS)
     expect(s.posts).toHaveLength(1)
-    expect((s.posts[0]?.at ?? 0) - wrote).toBeLessThan(3_500)
+    expect((s.posts[0]?.at ?? 0) - wrote).toBeLessThan(QUESTION_QUIET_MS + 500)
   })
 })
 
@@ -223,7 +233,7 @@ describe('once per stop', () => {
   test('a restart (a new watch, the same store) does not tell it again; the key is the session and the last record', () => {
     const seen = new Set<string>()
     const a = setup({ seen })
-    a.put(fixture('trailing-question'), a.clock.now() - 60_000)
+    a.put(fixture('trailing-question'), a.clock.now() - QUESTION_QUIET_MS - 1_000)
     a.poll()
     expect(a.posts).toHaveLength(1)
     const last = fixture('trailing-question')
@@ -231,17 +241,17 @@ describe('once per stop', () => {
       .findLast((r) => r.type === 'assistant')
     expect(seen.has(stopKey(SESSION, last?.uuid as string))).toBe(true)
     const b = setup({ seen })
-    b.put(fixture('trailing-question'), b.clock.now() - 60_000)
+    b.put(fixture('trailing-question'), b.clock.now() - QUESTION_QUIET_MS - 1_000)
     b.run(60_000)
     expect(b.posts).toHaveLength(0)
   })
 
   test('red proof: a forgotten key tells it again', () => {
     const s = setup()
-    s.put(fixture('trailing-question'), s.clock.now() - 60_000)
+    s.put(fixture('trailing-question'), s.clock.now() - QUESTION_QUIET_MS - 1_000)
     s.poll()
     s.seen.clear()
-    s.put(fixture('trailing-question'), s.clock.now() - 30_000) // the same stop, the file touched (a cache miss)
+    s.put(fixture('trailing-question'), s.clock.now() - QUESTION_QUIET_MS - 1_000) // the same stop, the file touched (a cache miss)
     s.poll()
     expect(s.posts).toHaveLength(2)
   })
@@ -506,7 +516,7 @@ describe('the worker engine port: onWorkerStopped', () => {
     test('inside: read, no warn', () => {
       const x = run((s) => {
         const p = join(s.claude, 'projects', OTHER, `${SESSION}.jsonl`)
-        s.put(fixture('trailing-question'), s.clock.now(), p)
+        s.put(fixture('trailing-question'), s.clock.now() - QUESTION_QUIET_MS - 1_000, p)
         return p
       })
       expect(x.s.posts[0]?.line).toMatchObject({ kind: 'question', how: 'text' })
@@ -517,7 +527,7 @@ describe('the worker engine port: onWorkerStopped', () => {
     test('outside: ignored with a warn, the session own transcript is read instead', () => {
       const x = run((s) => {
         const p = join(tmp(), `${SESSION}.jsonl`)
-        s.put(fixture('trailing-question'), s.clock.now(), p)
+        s.put(fixture('trailing-question'), s.clock.now() - QUESTION_QUIET_MS - 1_000, p)
         return p
       })
       expect(x.s.posts.filter((p) => p.line.kind === 'question')).toEqual([])
@@ -540,9 +550,9 @@ describe('the worker engine port: onWorkerStopped', () => {
     })
   })
 
-  test('turn_ended: the question is told at once, no quiet wait, even while workers.json still reads busy', () => {
+  test('turn_ended: the question is told once the transcript has been still for the question wait, even while workers.json still reads busy', () => {
     const s = setup({ entry: { state: 'busy' } })
-    s.put(fixture('trailing-question'))
+    s.put(fixture('trailing-question'), s.clock.now() - QUESTION_QUIET_MS - 1_000)
     s.watch.onWorkerStopped(ended())
     expect(s.posts).toHaveLength(1)
     expect(s.posts[0]?.at).toBe(s.clock.now())
@@ -597,11 +607,15 @@ describe('the worker engine port: onWorkerStopped', () => {
   test('the transcript path from the event is used; null is resolved from the session id', () => {
     const s = setup()
     const elsewhere = join(s.claude, 'projects', 'moved-folder', `${SESSION}.jsonl`)
-    s.put(fixture('trailing-question'), s.clock.now(), elsewhere)
+    s.put(fixture('trailing-question'), s.clock.now() - QUESTION_QUIET_MS - 1_000, elsewhere)
     s.watch.onWorkerStopped(ended({ transcriptPath: elsewhere }))
     expect(s.posts).toHaveLength(1)
     const t = setup()
-    t.put(fixture('trailing-question'), t.clock.now(), join(t.claude, 'projects', 'other-folder', `${SESSION}.jsonl`))
+    t.put(
+      fixture('trailing-question'),
+      t.clock.now() - QUESTION_QUIET_MS - 1_000,
+      join(t.claude, 'projects', 'other-folder', `${SESSION}.jsonl`),
+    )
     t.watch.onWorkerStopped(ended({ transcriptPath: null }))
     expect(t.posts).toHaveLength(1)
   })
@@ -835,5 +849,82 @@ describe('an event that predates the current run', () => {
       asked: null,
     })
     expect(s.posts.map((p) => p.line)).toEqual([])
+  })
+})
+
+/** The question line waits for a still transcript (2 minutes), and stays silent when another agent's turn already asked the owner. */
+describe('the question line: a 2 minute wait', () => {
+  const TWO_MIN = 120_000
+
+  test('a question is not told after 3 s or 119 s, and is told at 2 minutes', () => {
+    const s = setup()
+    s.put(fixture('trailing-question'))
+    s.run(TWO_MIN - 2_000)
+    expect(s.posts).toHaveLength(0)
+    s.run(30_000)
+    expect(s.posts).toHaveLength(1)
+    expect((s.posts[0]?.at ?? 0) - (s.clock.now() - 30_000 - TWO_MIN + 2_000)).toBeLessThanOrEqual(TWO_MIN + POLL)
+  })
+
+  test('an open AskUserQuestion blocks the session: told after the short wait, as before', () => {
+    const s = setup()
+    s.put(fixture('open-ask-question'))
+    s.run(15_000)
+    expect(s.posts).toHaveLength(1)
+  })
+
+  for (const state of ['parked', 'stopping', 'off'])
+    test(`a session that is ${state} before its 2 minutes are up still has its question told, once`, () => {
+      const s = setup()
+      s.put(fixture('trailing-question'))
+      s.run(60_000)
+      s.setEntry({ state })
+      s.run(50_000)
+      expect(s.posts).toHaveLength(0)
+      s.run(30 * 60_000)
+      expect(s.posts).toHaveLength(1)
+    })
+
+  test('a session that was parked before any look at its question: not dug up', () => {
+    const s = setup({ entry: { state: 'parked' } })
+    s.put(fixture('trailing-question'))
+    s.run(5 * 60_000)
+    expect(s.posts).toHaveLength(0)
+  })
+
+  test('a new record inside the 2 minutes: no line', () => {
+    const s = setup()
+    s.put(fixture('trailing-question'))
+    s.run(60_000)
+    s.put(fixture('normal-end')) // the session went on
+    s.run(5 * 60_000)
+    expect(s.posts).toHaveLength(0)
+  })
+
+  test('the turn_ended event waits the same 2 minutes', () => {
+    const s = setup()
+    s.put(fixture('trailing-question'))
+    s.watch.onWorkerStopped({
+      kind: 'turn_ended',
+      at: s.clock.iso(),
+      thread: 'trip',
+      sessionId: SESSION,
+      transcriptPath: null,
+    })
+    expect(s.posts).toHaveLength(0)
+    s.run(TWO_MIN + 15_000)
+    expect(s.posts).toHaveLength(1)
+  })
+
+  test('a bridge restart inside the wait does not swallow the question', () => {
+    const seen = new Set<string>()
+    const a = setup({ seen })
+    a.put(fixture('trailing-question'))
+    a.run(60_000)
+    const b = setup({ seen })
+    b.put(fixture('trailing-question'), b.clock.now() - QUESTION_QUIET_MS - 1_000)
+    b.run(TWO_MIN)
+    expect(a.posts).toHaveLength(0)
+    expect(b.posts).toHaveLength(1)
   })
 })

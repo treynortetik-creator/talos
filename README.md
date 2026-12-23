@@ -156,6 +156,10 @@ Full CI is `scripts/ci-local.sh`, which runs the same jobs on a Mac (several run
 
 Agents and new contributors: read [`docs/AGENT-GUIDE.md`](docs/AGENT-GUIDE.md) before changing anything. It holds the size limits and the rules every PR follows.
 
+## Credits
+
+Talos builds on [T3 Code](https://github.com/pingdotgg/t3code) by T3 Tools Inc. (MIT). Parts of how Talos runs Claude, handles permissions, reads usage limits and shows MCP servers were copied or adapted from it, and many features follow its design. Every file is listed, with its source, in [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md). Thank you to the T3 Code team.
+
 ## Licence
 
 MIT, see [`LICENSE`](LICENSE). Vendored code under `third_party` keeps its own licences ([`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)).

@@ -52,7 +52,7 @@ it('shows the absent computer and recovers on the same screen after retry', asyn
   const hops = within(screen.getByRole('list', { name: 'Connection hops' })).getAllByRole('listitem')
   expect(hops[0]?.textContent).toMatch(/server.*Connected/i)
   expect(hops[1]?.textContent).toMatch(/Mac.*Failed/i)
-  await screen.findByText(/Start your agent/)
+  await screen.findByText(/Start my agent/)
   const reconnect = vi.spyOn(client, 'reconnect')
   // The Health response can observe the bridge before socket presence catches up.
   vi.mocked(fetch).mockImplementation(async () => Response.json(statusOf()))
@@ -76,7 +76,7 @@ it('shows the refused key at the computer hop and copies the diagnosis with Heal
   setup(false, true)
   const hops = screen.getByRole('list', { name: 'Connection hops' })
   expect(await within(hops).findByText(/key refused/i)).toBeTruthy()
-  expect(screen.queryByText(/Start your agent/)).toBeNull()
+  expect(screen.queryByText(/Start my agent/)).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: 'Copy diagnostics' }))
   expect(writeText).toHaveBeenCalledWith(expect.stringContaining('Key refused'))
   expect(writeText).toHaveBeenCalledWith(expect.stringContaining('Relay version: 0.4.1'))

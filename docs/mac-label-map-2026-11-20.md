@@ -148,3 +148,9 @@ that quote "This thread's session…" still use the old words. They are Advanced
 | (no caption)                                                                                                                              | General card hint: "A small Talos figure on your screen that shows what your agent is doing."                                                                               |
 | Window title "Mac settings"                                                                                                               | "Talos Settings"                                                                                                                                                            |
 | This Mac's Talos window is signed in / is not signed in                                                                                   | Signed in on this Mac / Sign in on this Mac                                                                                                                                 |
+
+## 2026-12-22: the short menu
+
+The window titled "Talos Settings" is now "Mac Permissions & Startup", and sentences name its tabs as "Mac Permissions & Startup → tab".
+"Settings" alone means the Settings inside the Talos window. The menu under the Talos head kept a status line, one fix button and a few
+items; the rest moved to the Mac window (see `docs/desktop.md`, "What the menu bar shows").

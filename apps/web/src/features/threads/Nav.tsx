@@ -6,6 +6,7 @@ import { useLocation, useNavigate } from 'react-router'
 import { useTalos } from '../../lib/client.ts'
 import { useDeviceKeymap } from '../../lib/deviceKeymap.ts'
 import { chordLabel, isMacPlatform, numberedThreads } from '../../lib/keymap.ts'
+import { opensHere } from '../../lib/threadOpens.ts'
 import { freshStatus, freshStatuses } from '../../lib/threadStatus.ts'
 import { cn } from '../../ui/cn.ts'
 import { GreekIcon } from '../../ui/GreekIcon.tsx'
@@ -290,6 +291,7 @@ export function Sidebar() {
                 <NavLink
                   key={t.id}
                   to={`/t/${t.id}`}
+                  onClick={opensHere(`/t/${t.id}`)}
                   className={(st) =>
                     cn(
                       link({ isActive: st.isActive || t.id === cardThread }),

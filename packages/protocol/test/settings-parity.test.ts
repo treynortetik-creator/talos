@@ -21,6 +21,8 @@
 // the agent is refused it by name, and the config gained an optional object, absent by default.
 // Changed on purpose (2026-12-17, #1812 part 2b): slack_auto_reply is a phone leaf the agent is refused by name (the owner's switch to let a
 // reply go out as the bot with no card); the config gained an optional object, absent by default.
+// Changed on purpose (2026-12-22, #2233): a setting with no value yet reads as null, not undefined (JSON drops undefined from a card's payload,
+// so its card could never be applied), and a card line says "not set".
 // Refresh the file only on purpose: WRITE_GOLDEN=1 vitest run packages/protocol/test/settings-parity.test.ts
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'

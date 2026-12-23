@@ -86,6 +86,21 @@ struct SdkRestartGuiTests {
     try? FileManager.default.removeItem(atPath: run + "/talos-main-sdk-fellback")
   }
 
+  /// No wait: the old words are gone as soon as the new restart begins, and stay when the owner answers no.
+  @Test func aNewRestartClearsWhatTheLastOneSaid() throws {
+    for old in [SupervisorNotice.sdkRestartFailed, SupervisorNotice.sdkRestartNotBack] {
+      let calls = Calls()
+      let m = try model(live: liveJSON(busy: false), calls: calls)
+      m.notice = old
+      m.restart()
+      #expect(m.notice == "", Comment(rawValue: old))
+      let busy = try model(live: liveJSON(busy: true), calls: calls)
+      busy.notice = old
+      busy.restart()
+      #expect(busy.notice == old, "nothing restarted")
+    }
+  }
+
   @Test func aFailedKickstartIsSaid() async throws {
     let calls = Calls()
     let m = try model(live: liveJSON(busy: false), status: 113, calls: calls)

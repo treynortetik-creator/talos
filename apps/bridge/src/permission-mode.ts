@@ -42,7 +42,7 @@ export const PERMISSION_MODE_REQUEST_FILE = 'permission-mode-request.json'
 export const PERMISSION_MODES = ['auto', 'ask', 'bypass'] as const
 export type PermissionModeName = (typeof PERMISSION_MODES)[number]
 
-/** The names the owner sees, the same as the Mac settings picker. */
+/** The names the owner sees, the same as the Mac picker. */
 export const PERMISSION_MODE_LABEL: Record<PermissionModeName, string> = {
   auto: 'Auto (recommended)',
   ask: 'Ask me',
@@ -87,8 +87,8 @@ export const PERMISSION_MODE_TEXT = {
   title: (mode: PermissionModeName) => `Allow the agent to switch to ${PERMISSION_MODE_LABEL[mode]}?`,
   summary: (mode: PermissionModeName) =>
     mode === 'bypass'
-      ? 'Nothing would ask first any more, and no permission cards would reach your phone. Talos restarts the agent when it has finished what it is doing. You can change it back in Mac settings → Session → Permission mode.'
-      : 'The agent would run without routine prompts and ask for the rest. Talos restarts the agent when it has finished what it is doing. You can change it back in Mac settings → Session → Permission mode.',
+      ? 'Nothing would ask first any more, and no permission cards would reach your phone. Talos restarts the agent when it has finished what it is doing. You can change it back on your Mac in Mac Permissions & Startup → Your agent.'
+      : 'The agent would run without routine prompts and ask for the rest. Talos restarts the agent when it has finished what it is doing. You can change it back on your Mac in Mac Permissions & Startup → Your agent.',
   warning: (mode: PermissionModeName) =>
     mode === 'bypass'
       ? 'The agent could then do anything without asking you.'

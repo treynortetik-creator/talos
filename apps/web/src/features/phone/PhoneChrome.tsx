@@ -5,6 +5,7 @@ import { ownValue, type ThreadT } from '@talos-app/protocol'
 import { Fragment, lazy, type ReactNode, Suspense, useEffect, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router'
 import { useTalos } from '../../lib/client.ts'
+import { opensHere } from '../../lib/threadOpens.ts'
 import { useThreadStatus } from '../../lib/threadStatus.ts'
 import { useFeature } from '../../lib/v2Client.ts'
 import { cn } from '../../ui/cn.ts'
@@ -241,7 +242,10 @@ function MenuBody({ onClose, onEditThread }: { onClose: () => void; onEditThread
                       className={(st) =>
                         cn(link(st), sub ? 'pr-11' : toggle ? SUB_TOGGLE_PAD : 'pr-14', sub && 'ml-11')
                       }
-                      onClick={onClose}
+                      onClick={(e) => {
+                        opensHere(`/t/${t.id}`)(e)
+                        onClose()
+                      }}
                       draggable={false}
                     >
                       <ThreadIcon id={t.id} icon={t.icon} color={t.color} size={24} framed />
@@ -276,7 +280,14 @@ function MenuBody({ onClose, onEditThread }: { onClose: () => void; onEditThread
               })()}
             {(() => {
               const row = (
-                <NavLink to="/t/inbox" className={(st) => cn(link(st), inbox && 'pr-14')} onClick={onClose}>
+                <NavLink
+                  to="/t/inbox"
+                  className={(st) => cn(link(st), inbox && 'pr-14')}
+                  onClick={(e) => {
+                    opensHere('/t/inbox')(e)
+                    onClose()
+                  }}
+                >
                   <ThreadIcon id="inbox" icon={inbox?.icon} color={inbox?.color} size={24} framed />
                   Inbox
                   {(unread.inbox ?? 0) > 0 && count(unread.inbox ?? 0, `${unread.inbox} unread`)}

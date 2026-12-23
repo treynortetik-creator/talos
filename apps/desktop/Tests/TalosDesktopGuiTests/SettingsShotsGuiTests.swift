@@ -7,7 +7,7 @@ import TalosDesktopCore
 @testable import TalosDesktop
 
 /// Renders every Mac settings tab (Advanced shut at the window's size and opened full length), the Your agent tab not set up, and the
-/// menu bar menu with its Advanced submenu, to PNG files for a person to compare with the approved mock and the plain-words board.
+/// menu under the Talos head, to PNG files for a person to compare with the approved mock and the plain-words board.
 /// Runs only with TALOS_GUI_TESTS=1 and TALOS_SETTINGS_SHOTS (a folder). It also asserts what a picture cannot show: each picture is
 /// not blank, is the mock's 900 by 640, and the tabs differ from one another. The menu is the real `StatusMenuContent` view drawn
 /// with plain buttons (the menu bar's own chrome is macOS's and cannot be drawn offscreen).
@@ -107,32 +107,47 @@ struct SettingsShotsGuiTests {
       SettingsNavigator.shared.selected = tab
       let name = try #require(names[tab])
       var view = SettingsView(model: m)
-      view.headlineForTest = .init(text: "Running \u{00B7} Talos server connected", ok: true)
+      view.headlineForTest = .init(text: "Not running", ok: false)  // as the card says: nothing was started
       sizes[name] = try await render(view, size: std, to: dir + "/\(name).png").count
     }
     // Advanced opened: its whole length (the window scrolls; this is every row, one after another)
     SettingsNavigator.shared.selected = .advanced
-    _ = try await render(SettingsView(model: m), size: CGSize(width: SP.width, height: 1500), to: dir + "/5-advanced-opened-full.png")
+    _ = try await render(SettingsView(model: m), size: CGSize(width: SP.width, height: 1750), to: dir + "/5-advanced-opened-full.png")
     // not set up: the first run's Your agent tab
     let bare = try model(configured: false)
     SettingsNavigator.shared.selected = .agent
     _ = try await render(SettingsView(model: bare), size: std, to: dir + "/1-your-agent-not-set-up.png")
-    // the menu
-    let web = WebController.shared
-    func menu(_ model: SupervisorController, _ title: String) -> some View {
-      MenuShot(title: title) {
+    // the menu, in states this scratch Mac is not in: the facts are handed to the real view
+    typealias F = StatusMenuModel.Facts
+    let states: [(String, String, SupervisorController, Bool, (inout F) -> Void)] = [
+      ("6-menu-working", "Working", m, false, { _ in }),
+      ("6-menu-server-unreachable", "Server unreachable", m, false, { $0.serverUnreachable = true }),
+      ("6-menu-agent-off", "Agent off", m, false, { $0.agent = .off }),
+      ("6-menu-not-set-up", "Not set up", bare, false, { $0.setupNeeded = true }),
+      ("6-menu-update-and-signed-out", "Update ready, Claude signed out", m, true, { $0.signedOut = true }),
+      ("6-menu-update-signed-out-agent-off", "Update ready, signed out, agent off", m, true, { $0.signedOut = true; $0.agent = .off }),
+    ]
+    for (file, title, model, update, edit) in states {
+      var facts = F()
+      edit(&facts)
+      let menu = MenuShot(title: title) {
         StatusMenuContent(
-          model: model, web: web, status: StatusCoordinator.shared, companion: CompanionController.shared,
-          updates: UpdateController.shared, allowUpdates: CloneConfirmCenter.shared, companionOn: .constant(false))
+          model: model, web: WebController.shared, status: StatusCoordinator.shared, updates: UpdateController.shared,
+          allowUpdates: CloneConfirmCenter.shared, factsForTest: facts, updateReadyForTest: update)
       }
+      _ = try await render(menu, size: CGSize(width: 380, height: 420), to: dir + "/\(file).png")
     }
-    _ = try await render(menu(m, "Menu bar menu"), size: CGSize(width: 380, height: 760), to: dir + "/6-menu-bar-menu.png")
-    _ = try await render(menu(bare, "Menu bar menu, not set up"), size: CGSize(width: 380, height: 760), to: dir + "/6-menu-bar-menu-not-set-up.png")
-    _ = try await render(
-      MenuShot(title: "Menu bar menu: Advanced") {
-        AdvancedMenuItems(model: m, openWindow: { _ in }, asList: true)
-      },
-      size: CGSize(width: 380, height: 260), to: dir + "/6-menu-bar-menu-advanced.png")
+    // Your agent with the agent stopped, and with Claude signed out: the new card at the top
+    SettingsNavigator.shared.selected = .agent
+    #expect(m.importCommand("claude --permission-mode auto") == nil)  // the not-set-up model above removed the shared scratch file
+    var stopped = SettingsView(model: m)
+    stopped.headlineForTest = .init(text: "Not running", ok: false)
+    _ = try await render(stopped, size: std, to: dir + "/1-your-agent-stopped.png")
+    // General and Phone & Mac at their whole length
+    SettingsNavigator.shared.selected = .general
+    _ = try await render(SettingsView(model: m), size: CGSize(width: SP.width, height: 1100), to: dir + "/4-general-full.png")
+    SettingsNavigator.shared.selected = .phone
+    _ = try await render(SettingsView(model: m), size: CGSize(width: SP.width, height: 900), to: dir + "/2-phone-and-mac-full.png")
     #expect(Set(sizes.values).count == sizes.count, "each tab drew something different: \(sizes)")
   }
 }

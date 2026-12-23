@@ -613,7 +613,8 @@ function maxMediaBytes(c: Context<AppEnv>): number {
 }
 
 // /api/media authenticates (session + CSRF) before it reads a byte, so a slow phone upload may use an idle timeout.
-const mediaBodyGuard = [limitBody(maxMediaBytes), idleBodyTimeout()] as const
+// 45 s: the phone waits 30 s for a byte (apps/web composerStore UPLOAD_STALL_MS) before it gives up, so the relay must wait longer.
+const mediaBodyGuard = [limitBody(maxMediaBytes), idleBodyTimeout(45_000)] as const
 // /bridge/* reads the whole body BEFORE it can verify the signature: a fixed deadline, never an idle one. The media one
 // matches the bridge's own deadline for a full-size file (15 s + 2 s per MB, 115 s at 50 MB).
 const bridgeMediaBodyGuard = [limitBody(maxMediaBytes), bodyTimeout(120_000)] as const

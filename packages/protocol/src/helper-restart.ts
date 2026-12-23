@@ -22,7 +22,7 @@ export const HELPER_RESTART_GAP_MS = AGENT_REQUEST_MIN_GAP_MS
 export const HELPER_RESTART_TEXT = {
   restarting: 'Your Mac is restarting the agent.',
   not_paired:
-    'Your Mac does not know this device, so nothing was restarted. Pair it again from the Talos menu on your Mac.',
+    'Your Mac does not know this device, so nothing was restarted. Pair it again on your Mac, in Mac Permissions & Startup → Phone & Mac.',
   bad_signature:
     'Your Mac could not confirm that this request came from your device. Nothing was restarted. Try again.',
   clock_off:

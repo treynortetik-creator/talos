@@ -562,7 +562,7 @@ describe('the owner is told once when a token turns invalid', () => {
     expect(r.notices.length).toBe(1)
   })
 
-  test('the same wording on every platform: no Talos Settings text until that field ships', async () => {
+  test('the same wording on every platform: no pointer at the Mac window until that field ships', async () => {
     const r = rig({ ready: false })
     await revoke(r)
     expect(r.notices[0]?.text).not.toMatch(/Settings|Mac/)

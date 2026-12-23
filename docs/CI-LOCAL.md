@@ -462,6 +462,18 @@ took it meanwhile, it says so and stops, and nothing of the other machine's is t
 any exit, Ctrl-C included. A lease lasts at least 10 minutes, or twice this machine's last full gate (`.git/talos-gate.time`),
 up to an hour. It is advisory: what keeps `main` right is the gate and the force-with-lease on the push itself.
 
+**An approved sha** (`gate.sh --push --approved <full sha> [--full]`, for a landing someone approved; the option stands first).
+HEAD must be that sha, with no uncommitted or untracked (not ignored) files. Nothing is rebased: that sha is pushed as it is,
+without tags, or nothing is. The push holds a lease on the `main` it last looked at, and `main` is fetched afterwards and
+compared. It does not go with `--from`. Without the option, `--push` rebases as above and may push a sha nobody has read.
+
+| Exit | Meaning                                                                                                                   |
+| ---- | ------------------------------------------------------------------------------------------------------------------------- |
+| 0    | `main` is the approved sha                                                                                                |
+| 1    | refused (a bad value, another HEAD, a dirty tree, the gate failed, the push was refused): nothing pushed                  |
+| 6    | `main moved to X; the approval was for Y`: nothing pushed                                                                 |
+| 7    | not confirmed: the sha landed and `main` has moved on since, or `main` cannot be read or is elsewhere: look before acting |
+
 ### The pre-push hook
 
 `pnpm install` turns on a pre-push hook (`.githooks/pre-push`, `scripts/pre-push.sh`) for the repo and every worktree of it. It

@@ -115,10 +115,12 @@ const resolve = (text: string) =>
 const macRead = (...rel: string[]) => resolve(corpus(mac(...rel)))
 
 const STATUS_MENU = macRead('TalosDesktop/StatusMenu.swift')
-/** The Talos icon's menu: the view that draws it, nothing else. */
+/** The Talos icon's menu: the view that draws it, nothing else. Its one Quit item takes its name from what runs
+ *  (`StatusMenuModel.quitTitle`) and its fix button from the state (`StatusMenuModel.title`), so the names Help uses are
+ *  written in here. */
 const MENU_BAR = STATUS_MENU.slice(STATUS_MENU.indexOf('struct StatusMenuContent'))
-/** The Advanced submenu of that menu, drawn by its own view. */
-const ADVANCED_MENU = macRead('TalosDesktop/AdvancedMenu.swift')
+  .replace('StatusMenuModel.quitTitle(keepsAgent: keeps)', '"Quit Talos"')
+  .replace('StatusMenuModel.title(fix)', '"Start my agent"')
 
 /** The source of each Settings section, and of nothing else. */
 const SETTINGS_TEXT: Record<string, string> = {
@@ -238,8 +240,8 @@ function pathProblems(place: Place, path: string[]): string[] {
     for (const l of path) if (!hasLabel(AGENT_PANEL_TEXT, l)) bad.push(`"${l}" is not on the Your agent panel`)
   } else if (place === 'mac') {
     const text = first ? MAC_TAB_TEXT[first] : undefined
-    if (text === undefined || !macTabs().includes(first ?? '')) return [`no Talos Settings tab "${first}"`]
-    for (const l of rest) if (!hasLabel(text, l)) bad.push(`"${l}" is not on the Talos Settings ${first} tab`)
+    if (text === undefined || !macTabs().includes(first ?? '')) return [`no Mac window tab "${first}"`]
+    for (const l of rest) if (!hasLabel(text, l)) bad.push(`"${l}" is not on the Mac window ${first} tab`)
   } else if (place === 'thread') {
     for (const l of path) {
       const file = THREAD_LABEL_FILE[l]
@@ -247,12 +249,8 @@ function pathProblems(place: Place, path: string[]): string[] {
       else if (!hasLabel(read(join(WEB, 'features', file)), l)) bad.push(`"${l}" is not drawn by ${file}`)
     }
   } else if (place === 'menubar') {
-    const [item] = rest
-    if (first === 'Advanced' && item) {
-      // the engineer items are in the Advanced submenu, and only there
-      if (!hasLabel(ADVANCED_MENU, 'Advanced')) bad.push('the Menu bar menu has no Advanced submenu')
-      if (!hasLabel(ADVANCED_MENU, item)) bad.push(`the Menu bar Advanced submenu has no "${item}"`)
-    } else if (!hasLabel(MENU_BAR, first ?? '')) bad.push(`the Menu bar menu has no "${first}"`)
+    // the menu has no submenus: one name
+    if (rest.length || !hasLabel(MENU_BAR, first ?? '')) bad.push(`the Menu bar menu has no "${path.join(' → ')}"`)
   } else if (place === 'topmenu') {
     const [menu, item] = path
     const at = SPEC.indexOf(`title: "${menu}"`)
@@ -266,7 +264,11 @@ function pathProblems(place: Place, path: string[]): string[] {
   return bad
 }
 
-const PROSE_PLACE: Record<string, Place> = { Settings: 'settings', 'Talos Settings': 'mac', 'Menu bar': 'menubar' }
+const PROSE_PLACE: Record<string, Place> = {
+  Settings: 'settings',
+  'Mac Permissions & Startup': 'mac',
+  'Menu bar': 'menubar',
+}
 
 describe('Help names only what exists, on the screen it says', () => {
   it('every [[name]] is a whole label somewhere in the app', () => {
@@ -321,7 +323,7 @@ describe('Help names only what exists, on the screen it says', () => {
     expect(pathProblems('mac', ['Session', 'Agent folder'])).not.toEqual([])
     expect(pathProblems('mac', ['Connection', 'Relay address'])).not.toEqual([])
     expect(pathProblems('menubar', ['Show my agent’s screen…'])).not.toEqual([])
-    expect(pathProblems('menubar', ['Advanced', 'Start your agent'])).not.toEqual([])
+    expect(pathProblems('menubar', ['Advanced', 'Show my agent’s screen…'])).not.toEqual([])
     // a Settings path is [group, panel, label]: each part must be real and in its own place
     expect(pathProblems('settings', ['Appearance & shortcuts', 'Appearance', 'Chat notifications'])).not.toEqual([])
     expect(pathProblems('settings', ['Account & devices', 'Your devices', 'Quiet hours'])).not.toEqual([])
@@ -339,7 +341,8 @@ describe('Help names only what exists, on the screen it says', () => {
     expect(pathProblems('agent', ['Stop'])).toEqual([])
     expect(pathProblems('mac', ['Advanced', 'Talos server address'])).toEqual([])
     expect(pathProblems('mac', ['General', 'Show Talos in the Dock'])).toEqual([])
-    expect(pathProblems('menubar', ['Advanced', 'Show my agent’s screen…'])).toEqual([])
+    expect(pathProblems('menubar', ['Restart my agent'])).toEqual([])
+    expect(pathProblems('mac', ['Advanced', 'Show my agent’s screen'])).toEqual([])
     // a label kept in a string table is found where the view uses it
     expect(resolve('Button(MacWords.startAgent)')).toBe('Button("Start your agent")')
   })
@@ -395,7 +398,7 @@ describe('Help names only what exists, on the screen it says', () => {
     expect(bad).toEqual([])
   })
 
-  it('the Talos Settings tabs are the five Help names, then Advanced', () => {
+  it('the tabs of the Mac window are the five Help names, then Advanced', () => {
     expect(macTabs()).toEqual(['Your agent', 'Phone & Mac', 'Privacy & access', 'General', 'Advanced'])
   })
 })
@@ -523,7 +526,7 @@ describe('Help keyboard shortcuts are wired to real handlers', () => {
 
   it('the Menu bar menu lists exactly the keys it really sets, each on the item that has it', () => {
     const real = menuBarKeys()
-    expect(real.map((r) => r.glyph).sort()).toEqual(['⌘,', '⌘N', '⌘Q', '⌘Q', '⌘T'].sort())
+    expect(real.map((r) => r.glyph).sort()).toEqual(['⌘,', '⌘N', '⌘Q', '⌘T'].sort())
     const listed = keyGroups().find((g) => g.title === 'Mac app, Menu bar menu')?.rows ?? []
     expect(listed.map((r) => r.keys).sort()).toEqual(['⌘,', '⌘N', '⌘Q', '⌘T'])
     for (const r of listed)
@@ -604,16 +607,17 @@ const NOT_A_CLAIM = new Set(['Same as above.'])
 const CLAIMS: Record<string, Proof[]> = {
   // Where do I change…
   'Remove ends that device’s access.': [has(S, 'Remove this device?'), has(S, 'Removing it signs you out here.')],
-  'On the Mac, Talos Settings → Phone & Mac has See and remove your devices, which opens this list.': [
+  'On the Mac, Mac Permissions & Startup → Phone & Mac has See and remove your devices, which opens this list.': [
     has('apps/desktop/Sources/TalosDesktopCore/DevicesPage.swift', 'See and remove your devices'),
     has('apps/desktop/Sources/TalosDesktopCore/DevicesPage.swift', '/settings/account#devices'),
     has('apps/desktop/Sources/TalosDesktop/SettingsPhoneTab.swift', 'DevicesPage'),
   ],
-  'In the Talos menu on your Mac, choose Connect a phone… to get the link.': [
+  'On your Mac, in Mac Permissions & Startup → Phone & Mac → Add a phone, press Connect a phone… to get the link.': [
     has(
       'apps/web/src/lib/hostWords.ts',
-      'PHONE_LINK_STEP = `in the Talos menu on your Mac, choose ${CONNECT_A_PHONE}`',
+      'PHONE_LINK_STEP = `on your Mac, open Mac Permissions & Startup, go to Phone & Mac and press ${CONNECT_A_PHONE}`',
     ),
+    has('apps/desktop/Sources/TalosDesktop/SettingsPhoneTab.swift', 'StatusMenuModel.connectPhoneTitle'),
     has(S, 'PHONE_LINK_STEP'),
   ],
   'On a phone or computer browser, open that link on that device.': [
@@ -754,13 +758,13 @@ const CLAIMS: Record<string, Proof[]> = {
     () => expect(rd(SPEC_F)).not.toMatch(/Item\(\.showTerminal, MacWords\.showAgentScreen[^)]*key:/),
     () => expect(SPEC).toContain(norm('Item(.showTerminal, "Show my agent\'s screen…"),')),
     () =>
-      expect(rd('apps/desktop/Sources/TalosDesktop/AdvancedMenu.swift')).not.toMatch(
-        /Button\(MacWords\.showAgentScreen\)[\s\S]{0,200}keyboardShortcut/,
+      expect(rd('apps/desktop/Sources/TalosDesktop/AdvancedSettingsView.swift')).not.toMatch(
+        /Button\(MacWords\.agentScreenName\)[\s\S]{0,200}keyboardShortcut/,
       ),
     has('apps/web/src/lib/keymap.ts', "code: 'KeyK'"),
   ],
   'From any app.': [has('apps/desktop/Sources/TalosDesktop/HotKeys.swift', 'RegisterEventHotKey(spec.keyCode')],
-  'This is the default; change it in Talos Settings → General → Change shortcut.': [
+  'This is the default; change it in Mac Permissions & Startup → General → Change shortcut.': [
     has('apps/desktop/Sources/TalosDesktopCore/DesktopConfig.swift', 'compose: "ctrl+opt+space"'),
     () => expect(hasLabel(MAC_TAB_TEXT.General ?? '', 'Quick message')).toBe(true),
     () => expect(hasLabel(MAC_TAB_TEXT.General ?? '', 'Change shortcut')).toBe(true),
@@ -780,18 +784,14 @@ const CLAIMS: Record<string, Proof[]> = {
   'In the box, ⌘↩ sends and Esc closes it.': [
     has('apps/desktop/Sources/TalosDesktop/QuickCompose.swift', 'Send (⌘↩), Esc'),
   ],
-  'Shown beside the item in the Talos icon’s menu.': [() => expect(menuBarKeys().length).toBeGreaterThanOrEqual(5)],
-  'The item’s name goes on to say what happens to the agent.': [
+  'Shown beside the item in the Talos icon’s menu.': [() => expect(menuBarKeys().length).toBeGreaterThanOrEqual(4)],
+  'If your agent stops with the app, the item’s name says so.': [
+    has('apps/desktop/Sources/TalosDesktopCore/MacWords.swift', 'static let quitKeepsAgent = "Quit Talos"'),
     has(
       'apps/desktop/Sources/TalosDesktopCore/MacWords.swift',
-      'static let quitKeepsAgent = "Quit Talos (your agent keeps running)"',
+      'static let quitStopsAgent = "Quit Talos and my agent"',
     ),
-    has(
-      'apps/desktop/Sources/TalosDesktopCore/MacWords.swift',
-      'static let quitStopsAgent = "Quit Talos (stops your agent)"',
-    ),
-    has('apps/desktop/Sources/TalosDesktop/StatusMenu.swift', 'Button(MacWords.quitKeepsAgent)'),
-    has('apps/desktop/Sources/TalosDesktop/StatusMenu.swift', 'Button(MacWords.quitStopsAgent)'),
+    has('apps/desktop/Sources/TalosDesktop/StatusMenu.swift', 'StatusMenuModel.quitTitle(keepsAgent: keeps)'),
   ],
   'In the Mac app only, not while typing in a box.': [
     has('apps/web/src/lib/keymap.ts', "scope: 'mac-app'"),
@@ -819,7 +819,10 @@ const CLAIMS: Record<string, Proof[]> = {
   'It never answers a card.': [
     lacks('apps/web/src/features/palette/Palette.tsx', 'resolveCard'),
     lacks('apps/web/src/features/palette/actions.ts', 'resolveCard'),
-    has('apps/web/src/features/palette/Palette.tsx', "if (r.type === 'card') return void nav(`/card/${r.id}`)"),
+    has(
+      'apps/web/src/features/palette/Palette.tsx',
+      "if (r.type === 'card') { noteOpen(`/card/${r.id}`) return void nav(`/card/${r.id}`)",
+    ),
   ],
   'Arrows move, Enter opens a card.': [
     has('apps/web/src/features/palette/Palette.tsx', "e.key === 'ArrowDown'"),
@@ -935,8 +938,11 @@ describe('Help says only true things about paths, logs, updating and uninstallin
     const page = read(join(MAC, 'TalosDesktopCore/PageState.swift'))
     const lines = page.slice(page.indexOf('outageHelp'))
     for (const m of lines.matchAll(/talos-app (\w+)/g)) expect(CLI_COMMANDS.has(m[1]), `talos-app ${m[1]}`).toBe(true)
-    for (const word of ['Start your agent', 'status', 'doctor', 'logs']) expect(lines).toContain(word)
-    expect(hasLabel(MENU_BAR, 'Start your agent')).toBe(true)
+    for (const word of ['Start my agent', 'status', 'doctor', 'logs']) expect(lines).toContain(word)
+    // the menu's fix button under "Your agent is off": the view draws the model's title, which is this word
+    expect(STATUS_MENU).toContain('Button(StatusMenuModel.title(fix))')
+    expect(rd('apps/desktop/Sources/TalosDesktopCore/StatusMenuModel.swift')).toContain('return MacWords.startMyAgent')
+    expect(rd('apps/desktop/Sources/TalosDesktopCore/MacWords.swift')).toContain('startMyAgent = "Start my agent"')
     // The menu-bar icon is Talos's head: down is the head with a slash, needs you has a dot. Help may not name the old SF Symbols.
     expect(read(join(MAC, 'TalosDesktopCore/MenuBarIcon.swift'))).toContain('case .down: return "talos-down"')
     expect(lines).toContain('a head with a slash through it')

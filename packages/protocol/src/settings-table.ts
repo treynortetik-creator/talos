@@ -815,6 +815,7 @@ const unique = <T>(xs: T[]): T[] => [...new Set(xs)]
 /** The keys of the Mac app's desktop.json that a phone or the agent may set. The bridge hands them over; it never stores them. */
 export const DESKTOP_JSON_KEYS = ['sdk_default', 'auto_update', 'unstick_main', 'keep_awake_on_ac'] as const
 export type DesktopJsonKey = (typeof DESKTOP_JSON_KEYS)[number]
+export const isDesktopJsonKey = (k: string): k is DesktopJsonKey => (DESKTOP_JSON_KEYS as readonly string[]).includes(k)
 
 /** What `config.patch` accepts: a whole section (`agent`) or one leaf (`work.thread`). */
 export const PHONE_PATCH_ENTRIES: readonly string[] = unique(
@@ -926,14 +927,17 @@ export const AGENT_RULES = Object.fromEntries(
   rows.filter(([, r]) => r.agent).map(([p, r]) => [p, r.agentRule]),
 ) as unknown as Readonly<Record<AgentSettingPath, AgentRule>>
 
-/** The value now in `config` at a setting path (`a.b` reads `config.a.b`), or the row's `whenAbsent` when the file has none. */
+/**
+ * The value now in `config` at a setting path (`a.b` reads `config.a.b`), or the row's `whenAbsent` when the file has none. A
+ * setting with neither is null, never undefined: a card's payload goes through JSON, which drops an undefined `old`.
+ */
 export function readSettingValue(config: AgentConfigT, path: AgentSettingPath): unknown {
   const read = AGENT_RULES[path].read
-  if (read) return read(config)
+  if (read) return read(config) ?? null
   const [top, sub] = path.split('.') as [keyof AgentConfigT, string | undefined]
   const section = config[top] as unknown
   const v = sub === undefined ? section : (section as Record<string, unknown> | undefined)?.[sub]
-  return v ?? AGENT_RULES[path].whenAbsent
+  return v ?? AGENT_RULES[path].whenAbsent ?? null
 }
 
 /** The settings the agent may change, as a sentence part: "agent name, the owner's name and the app theme". */

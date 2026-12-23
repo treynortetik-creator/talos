@@ -498,12 +498,25 @@ final class SupervisorController: ObservableObject {
       refreshThreadNotice()
     case .recordsUnreadable(let threads, let others): notice = WorkersFileRead.entriesNotice(threads: threads, others: others)
     case .fileUnreadable: notice = WorkersFileRead.fileNoticeText
+    case .fileReadable: if notice == WorkersFileRead.fileNoticeText { notice = "" }
     default: break
     }
   }
 
   /// A thread session waits on a prompt: the "needs you" banner (StatusCoordinator sets this).
   var onThreadNeedsYou: (@MainActor () -> Void)?
+
+  /// The Mac window's Dismiss beside a notice: it has been read. A new event says its own line again.
+  func dismissNotice() { notice = "" }
+  var canDismissThreadNotice: Bool {
+    let facts = threadFacts(self)
+    return threadNotices.canDismiss(waiting: facts.waiting, failed: facts.failed)
+  }
+  func dismissThreadNotice() {
+    let facts = threadFacts(self)
+    threadNotices.dismissShown(waiting: facts.waiting, failed: facts.failed)
+    refreshThreadNotice()
+  }
 
   private func refreshThreadNotice() {
     let facts = threadFacts(self)
@@ -524,7 +537,7 @@ final class SupervisorController: ObservableObject {
     case .confirmColdStart: return "accept the dev-channel warning in the Talos popup"
     case .restartNotConfirmed(let why): return "the restart's dialog wasn't confirmed (\(why.rawValue))"
     case .stuck: return "the session looks stuck"
-    case .startStalled: return "Claude has not finished starting; choose Restart your agent to try again"
+    case .startStalled: return "Claude has not finished starting; choose \(MacWords.restartMyAgent) to try again"
     case .bridgeNotLive(let why): return SupervisorNotice.bridgeNotLive(why)
     case .relayUnreachable(let code): return SupervisorNotice.relayUnreachable(closeCode: code)
     case .notReading: return SupervisorNotice.mainNotReading
@@ -656,7 +669,9 @@ final class SupervisorController: ObservableObject {
   /// How long a restart waits for SDK Main to be up again before it says so.
   var sdkBackWait: Double = 90
 
-  private var sdkLiveData: Data? { FileManager.default.contents(atPath: workersHome + "/" + MainSdkLive.file) }
+  /// The SDK agent's process before the last restart asked of the background helper.
+  private(set) var sdkPidBeforeRestart: Int32?
+  var sdkLiveData: Data? { FileManager.default.contents(atPath: workersHome + "/" + MainSdkLive.file) }
 
   /// SDK Main runs or is stalled: its host's file names a live process (or the supervisor already says it is up).
   var sdkMainRunningNow: Bool {
@@ -678,9 +693,12 @@ final class SupervisorController: ObservableObject {
   private func restartSdk() {
     guard sdkMainRunningNow else { return notice = SupervisorNotice.sdkRestartNothing }
     if MainSdkLive.busy(sdkLiveData), !confirmSdkRestart(RestartAgentMenu.busyTitle, RestartAgentMenu.busyWarning) { return }
+    // what an earlier restart said is over: this one speaks for itself
+    if notice == SupervisorNotice.sdkRestartFailed || notice == SupervisorNotice.sdkRestartNotBack { notice = "" }
     let run = SuperviseAgentHost.shared.run
     let live = workersHome + "/" + MainSdkLive.file
     let before = MainSdkLive.pid(sdkLiveData)
+    sdkPidBeforeRestart = before
     let wait = sdkBackWait
     Task.detached { [weak self] in
       let out = SuperviseAgentRunner.kickstart(via: run)

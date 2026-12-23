@@ -608,7 +608,7 @@ and a session whose thread went back to shared, are refused.
 `permission_mode {mode: "auto" | "ask" | "bypass", thread_id, why?}` asks the Mac app to change how Main asks permission:
 Auto (Claude Code's auto mode, recommended), Ask me (its default mode) or Bypass all (no prompts, so no permission cards reach
 the phone). Main's live bridge on a Mac only: a thread session, a headless job and a non-Mac computer are refused. The owner has the
-same choice in Mac settings → Session → Permission mode; the Mac app writes one permission flag in the saved launch command and
+same choice in Mac Permissions & Startup → Your agent; the Mac app writes one permission flag in the saved launch command and
 saves it, and restarts Main cold once Main has finished what it is doing (no turn, no background work, no question on screen, nobody typing, whichever way the change goes: nothing Main is doing is cut), so Main then ends and the new start waits at the development-channel dialog until the owner confirms it. If the save fails the owner's phone gets one line and nothing restarts. The owner's own choice in Mac settings restarts at once.
 
 - "Lock Talos settings" on: refused for every mode ("Talos settings are locked ..."), nothing written, no card.

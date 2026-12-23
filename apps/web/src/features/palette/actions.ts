@@ -3,6 +3,7 @@
 
 import { cycleChatWidth } from '../../lib/chatWidth.ts'
 import { type ActionSpec, numberedThreads } from '../../lib/keymap.ts'
+import { noteOpen } from '../../lib/threadOpens.ts'
 import type { PaletteMode } from './store.ts'
 
 export type ActionCtx = {
@@ -21,19 +22,24 @@ export type ActionCtx = {
   openBugReport: () => void
 }
 
+const open = (ctx: ActionCtx, path: string) => {
+  noteOpen(path)
+  ctx.nav(path)
+}
+
 /** True when it did something (false leaves the browser's own key alone). */
 export function runAction(act: ActionSpec, ctx: ActionCtx): boolean {
   switch (act.kind) {
     case 'thread': {
       const t = numberedThreads(ctx.threads)[act.index]
-      if (t) ctx.nav(`/t/${t.id}`)
+      if (t) open(ctx, `/t/${t.id}`)
       return true
     }
     case 'threadStep': {
       const at = ctx.threads.findIndex((t) => t.id === ctx.currentThreadId)
       const to = at < 0 ? (act.by > 0 ? 0 : ctx.threads.length - 1) : at + act.by
       const t = ctx.threads[to]
-      if (t) ctx.nav(`/t/${t.id}`)
+      if (t) open(ctx, `/t/${t.id}`)
       return true
     }
     case 'nav':
@@ -49,7 +55,7 @@ export function runAction(act: ActionSpec, ctx: ActionCtx): boolean {
           return ctx.togglePalette('new')
         case 'topCard':
           if (!ctx.topCardId) return false
-          ctx.nav(`/card/${ctx.topCardId}`)
+          open(ctx, `/card/${ctx.topCardId}`)
           return true
         case 'findInThread':
           if (!ctx.currentThreadId) return false

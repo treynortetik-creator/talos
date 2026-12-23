@@ -59,7 +59,7 @@ export function ImageViewer({ att, onClose }: { att: AttachmentRefT | null; onCl
           data-testid="image-viewer"
           onCloseAutoFocus={(e) => {
             e.preventDefault()
-            if (opener?.isConnected) opener.focus()
+            if (opener?.isConnected) opener.focus({ preventScroll: true })
           }}
           className="fixed inset-0 z-50 overflow-hidden bg-black/90 text-white outline-none"
         >

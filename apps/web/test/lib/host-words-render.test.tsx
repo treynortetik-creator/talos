@@ -85,7 +85,7 @@ describe('rendered for each host', () => {
       cleanup()
       if (host === 'mac') {
         expect(t).toContain(
-          "Waiting for your Mac to confirm this device.If your Mac isn't asking: in the Talos menu on your Mac, choose Connect a phone… to start again, open the new link here, and confirm the four words on your Mac. Your Mac needs to be on.",
+          "Waiting for your Mac to confirm this device.If your Mac isn't asking: on your Mac, open Mac Permissions & Startup, go to Phone & Mac and press Connect a phone… to start again, open the new link here, and confirm the four words on your Mac. Your Mac needs to be on.",
         )
         continue
       }

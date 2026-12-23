@@ -152,7 +152,7 @@ public enum FirstRun {
     // whether Claude trusts a folder, so this row says only what it knows.
     case .some(true): return Row(id: "trust", title: "First start confirmed", state: .ok)
     case .some(false):
-      return Row(id: "trust", title: "First start confirmed", state: .fix("Choose Start your agent in the menu bar item if it isn't running, then accept the dev-channel warning in the Talos popup\u{2026}."))
+      return Row(id: "trust", title: "First start confirmed", state: .fix("Choose \(MacWords.startMyAgent) in the menu bar item if it isn't running, then accept the dev-channel warning in the Talos popup\u{2026}."))
     case .none:
       return Row(
         id: "trust", title: "First start confirmed",

@@ -287,7 +287,7 @@ struct ScreenAllowStoreTests {
     h.keys.failure = "the user denied access"
     let s = h.store()
     #expect(s.snapshot().unreadable)
-    #expect(s.add(ProofKit.proof()) == .failure(.write("the list on this Mac doesn't check out; start a new list in Settings")))
+    #expect(s.add(ProofKit.proof()) == .failure(.write("the list on this Mac doesn't check out; start a new list in Mac Permissions & Startup")))
   }
 
   @Test func aStopBetweenTheRecordAndTheFileKeepsTheRemoval() throws {

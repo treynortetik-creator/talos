@@ -145,7 +145,7 @@ struct HelpPageTests {
   @Test func theFailureScreenCarriesTheOutageFixesBecauseHelpCannotLoadThen() {
     #expect(PageState.outageHelp.count == 3)
     let all = PageState.outageHelp.joined(separator: " ")
-    for word in ["Start your agent", "talos-app status", "talos-app doctor", "talos-app logs", "menu bar"] { #expect(all.contains(word), Comment(rawValue: word)) }
+    for word in ["Start my agent", "talos-app status", "talos-app doctor", "talos-app logs", "menu bar"] { #expect(all.contains(word), Comment(rawValue: word)) }
     #expect(PageState.outageHelp.allSatisfy { !$0.contains("/Users/") })
   }
 
@@ -185,7 +185,9 @@ struct AppMenuSpecTests {
   @Test func everyActionIsOfferedOnce() {
     let all: [AppMenuSpec.Action] = AppMenuSpec.all.flatMap { m in m.items.compactMap { $0?.action } }
     #expect(Set(all) == Set(AppMenuSpec.Action.allCases))
-    #expect(all.count == Set(all).count)
+    // the Mac window alone is in two menus (Talos, under Settings, and Window); everything else once
+    #expect(all.filter { $0 == .macWindow }.count == 2)
+    #expect(all.filter { $0 != .macWindow }.count == Set(all).count - 1)
   }
 
   @Test func noTwoItemsShareAShortcut() {

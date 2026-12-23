@@ -13,7 +13,7 @@ struct ThreadNoticesTests {
     var n = ThreadNotices()
     n.set(.waiting, thread: "t_sales")
     let line = n.line(waiting: ["t_sales": "trust this folder"], failed: [], names: names)
-    #expect(line == "Talos needs you at the Mac: the Sales agent is waiting on a 'trust this folder' prompt. Choose Show my agent's screen.")
+    #expect(line == "Talos needs you at the Mac: the Sales agent is waiting on a 'trust this folder' prompt. Choose Mac Permissions & Startup → Advanced → Show my agent's screen.")
     #expect(!line.contains("t_sales"), "the name, not the id")
     // Main's rule would hide exactly this line while Main runs with nothing waiting: it must never be applied to it
     #expect(SupervisorNotice.isStale(line, phase: .running, needsYou: false), "control: Main's rule calls it stale")
@@ -32,7 +32,7 @@ struct ThreadNoticesTests {
     n.set(.untold, thread: "t_ops")
     #expect(
       n.line(waiting: ["t_ops": "sign in"], failed: [], names: names)
-        == "Couldn't tell the Ops thread that its agent is waiting on a prompt. Choose Show my agent's screen to answer it.")
+        == "Couldn't tell the Ops thread that its agent is waiting on a prompt. Choose Mac Permissions & Startup → Advanced → Show my agent's screen to answer it.")
     #expect(n.line(waiting: [:], failed: [], names: names).isEmpty)
   }
 
@@ -44,7 +44,7 @@ struct ThreadNoticesTests {
       n.set(.failed(code: code), thread: "t_sales")
       let line = n.line(waiting: [:], failed: ["t_sales"], names: names)
       #expect(line.hasPrefix("The Sales agent"), "\(code): \(line)")
-      #expect(line.hasSuffix("Choose Show my agent's screen for the reason."), "\(code)")
+      #expect(line.hasSuffix("Choose Mac Permissions & Startup → Advanced → Show my agent's screen for the reason."), "\(code)")
       #expect(!line.contains(code), "the code is ours, not the owner's word")
       seen.insert(line)
     }
@@ -58,7 +58,7 @@ struct ThreadNoticesTests {
     var n = ThreadNotices()
     n.set(.failed(code: "some_new_code"), thread: "t_sales")
     let line = n.line(waiting: [:], failed: ["t_sales"], names: names)
-    #expect(line == "The Sales agent stopped and needs attention. Choose Show my agent's screen for the reason.")
+    #expect(line == "The Sales agent stopped and needs attention. Choose Mac Permissions & Startup → Advanced → Show my agent's screen for the reason.")
   }
 
   @Test func aFailureLineGoesWhenTheRecordNoLongerSaysFailedOrTheSessionStartsAgain() {

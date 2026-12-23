@@ -68,7 +68,7 @@ describe('PermissionRelay: configured vs declared', () => {
   })
 
   test('the notice names the terminal way as well as the menu bar', () => {
-    expect(RELAY_RESTART_NOTICE).toMatch(/Restart session/)
+    expect(RELAY_RESTART_NOTICE).toMatch(/Restart my agent/)
     expect(RELAY_RESTART_NOTICE).toMatch(/quit and restart Claude Code in your terminal/)
   })
 })

@@ -23,6 +23,17 @@ export const isFollowing = (el: { scrollHeight: number; scrollTop: number; clien
 /** Allow a row the owner expanded to settle in place for this long. */
 export const OWN_CHANGE_MS = 600
 
+type Box = { scrollHeight: number; clientHeight: number }
+
+/**
+ * Whether a move up that left the end was the browser's own. When the content gets shorter (a late font, a code block that
+ * gives way to its picture) the browser moves the view up to the new end, and when it has grown again before the scroll event
+ * arrives, that looks like the owner leaving. It can only be so when the view was at the end when last looked at (`end`,
+ * null when it was not) and the size has changed since. A move at an unchanged size is always the owner's.
+ */
+export const movedByLayout = (end: Box | null, now: Box): boolean =>
+  end !== null && (now.scrollHeight !== end.scrollHeight || now.clientHeight !== end.clientHeight)
+
 type R = {
   key: string
   author?: string | undefined

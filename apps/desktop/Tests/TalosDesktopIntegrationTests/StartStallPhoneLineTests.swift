@@ -20,11 +20,11 @@ struct StartStallPhoneLineTests {
   }
 
   static let stalledLine =
-    "Testagent hasn't finished starting after 2 minutes. Talos left it as it is. To try again, choose Restart your agent in the Talos menu bar item on your Mac."
+    "Testagent hasn't finished starting after 2 minutes. Talos left it as it is. To try again, choose Restart my agent in the Talos menu bar item on your Mac."
   static let resumeLine =
-    "Testagent's last conversation can't be resumed, so Talos stopped it and changed nothing. To begin a new conversation, choose Start a new conversation in the Talos menu bar item on your Mac."
+    "Testagent's last conversation can't be resumed, so Talos stopped it and changed nothing. To begin a new conversation, choose Start a new conversation in Mac Permissions & Startup → Your agent on your Mac."
   static let couldNotStartLine =
-    "Talos couldn't start Testagent. The reason is in the Talos menu bar item on your Mac."
+    "Talos couldn't start Testagent. The reason is in Mac Permissions & Startup → Your agent on your Mac."
 
   @Test func aStalledStartPostsOneLineToTheDefaultThread() throws {
     let r = try Rig(.tmux, scenario: "silent-then-login.sh", timings: Self.timings())

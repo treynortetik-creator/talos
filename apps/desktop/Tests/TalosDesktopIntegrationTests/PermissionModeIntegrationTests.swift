@@ -197,7 +197,7 @@ struct PermissionModeIntegrationTests {
     r.sup.tickNow()
     #expect(r.wait(10) { r.config.args == ["--permission-mode", "default"] }, "saved: \(r.config.args)")
     #expect(
-      r.wait(10) { r.phonePosts.contains { $0.contains("when the agent finishes what it is doing") && $0.contains("\"Restart your agent\"") } },
+      r.wait(10) { r.phonePosts.contains { $0.contains("when the agent finishes what it is doing") && $0.contains("\"Restart my agent\"") } },
       "\(r.posts)")
     r.clock.advance(3 * 3600)  // a turn that runs for hours is still not cut
     settle(r)

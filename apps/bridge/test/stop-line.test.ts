@@ -92,7 +92,7 @@ function writeWorkers(x: Harness, over: Record<string, unknown> = {}) {
   )
 }
 
-function putTranscript(claude: string, lines: string[], ageMs = 60_000) {
+function putTranscript(claude: string, lines: string[], ageMs = 3 * 60_000) {
   const path = transcriptPath(claude, '/home/alex/project', SESSION)
   mkdirSync(join(path, '..'), { recursive: true })
   writeFileSync(path, `${lines.join('\n')}\n`)

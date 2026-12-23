@@ -48,7 +48,11 @@ function Harness({
   highlightCard?: string | undefined
 }) {
   const [thread, set] = useState('a')
-  bind(set)
+  const [visit, setVisit] = useState(0)
+  bind((t) => {
+    set(t)
+    setVisit((n) => n + 1) // as the router: going to the thread on screen is a visit too
+  })
   return (
     <Timeline
       threadId={thread}
@@ -56,6 +60,7 @@ function Harness({
       onOpenItem={vi.fn()}
       footer={<img alt="Attachment still loading" />}
       highlightCard={highlightCard}
+      visit={visit}
     />
   )
 }
@@ -180,6 +185,14 @@ it('returning to the thread that was left scrolled up lands at its bottom, not i
   await s.go('a')
   expect(s.timeline().scrollTop).toBe(bottom(s.timeline()))
   await s.go('b')
+  expect(s.timeline().scrollTop).toBe(bottom(s.timeline()))
+})
+
+it('going to the thread already on screen (its row, a notification) lands at its bottom', async () => {
+  const s = scene()
+  render(s.ui())
+  s.scrollUp(1000)
+  await s.go('a')
   expect(s.timeline().scrollTop).toBe(bottom(s.timeline()))
 })
 

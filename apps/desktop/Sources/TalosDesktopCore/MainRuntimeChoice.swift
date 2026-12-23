@@ -106,7 +106,4 @@ public enum MainRuntimeChoice {
 
   /// The status line while Main runs on the SDK (instead of "not running").
   public static let agentLineOnSdk = "on the SDK"
-
-  /// "Open terminal" for Main while it runs on the SDK: the flip to the pane at idle is #237's policy, not built yet.
-  public static let openTerminalNotYet = "Main runs on the SDK. Opening its terminal from here is not available yet."
 }

@@ -27,7 +27,6 @@ struct TalosApp: App {
   @StateObject private var companion = CompanionController.shared
   @StateObject private var updates = UpdateController.shared
   @StateObject private var allowUpdates = CloneConfirmCenter.shared
-  @AppStorage(CompanionController.Key.enabled) private var companionOn = false
   @Environment(\.openWindow) private var openWindow
   @NSApplicationDelegateAdaptor(TalosAppDelegate.self) private var appDelegate
 
@@ -69,8 +68,7 @@ struct TalosApp: App {
   var body: some Scene {
     MenuBarExtra {
       StatusMenuContent(
-        model: model, web: web, status: status, companion: companion, updates: updates, allowUpdates: allowUpdates,
-        companionOn: $companionOn)
+        model: model, web: web, status: status, updates: updates, allowUpdates: allowUpdates)
     } label: {
       Group {
         if let image = status.menuBarImage {
@@ -113,10 +111,7 @@ struct TalosApp: App {
             inputs: { StatusCoordinator.shared.companionInputsNow },
             host: CompanionController.Host(
               openTalos: { WebController.shared.show() },
-              openSettings: {
-                openWindow(id: "settings")
-                NSApp.activate(ignoringOtherApps: true)
-              },
+              openSettings: { SettingsRouter.openSettings { openWindow(id: $0) } },
               showCompose: { QuickCompose.shared.show(anchor: $0) },
               composeIsVisible: { QuickCompose.shared.isVisible },
               openPath: { path in
@@ -223,7 +218,11 @@ extension SupervisorController {
     }
     let logExists = notice.hasPrefix(SupervisorNotice.noLogYet) && FileManager.default.fileExists(atPath: bridgeLogPath)
     let shown = Self.following(notice, eventNotice: needsYouEventNotice, current: status.needsYou, popup: status.safetyDialog != nil)
-    return SupervisorNotice.isStale(shown, phase: kind, needsYou: status.needsYou != nil, logExists: logExists) ? "" : shown
+    return SupervisorNotice.isStale(
+      shown, phase: kind, needsYou: status.needsYou != nil, logExists: logExists, agentBack: mainOnSdk && sdkMainRunningNow,
+      newProcessUp: shown == SupervisorNotice.sdkRestartNotBack
+        && SupervisorNotice.newProcessUp(sdkLiveData, before: sdkPidBeforeRestart, nowMs: Date().timeIntervalSince1970 * 1000))
+      ? "" : shown
   }
 
   /// The failed stop the owner can act on: Try again / Start a new conversation (audit D41, D43).

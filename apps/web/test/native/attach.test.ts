@@ -1,14 +1,17 @@
 import { AgentConfig } from '@talos-app/protocol'
 import readyFixture from '@talos-app/protocol/fixtures/frames/ready.json'
 import { buildCard } from '@talos-app/testkit'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createStore } from 'zustand/vanilla'
 import { useSession } from '../../src/features/auth/session.ts'
+import { buildHome } from '../../src/features/home/groups.ts'
+import { loadSnoozed, saveSnoozed } from '../../src/features/home/snooze.ts'
 import { attachShell } from '../../src/features/native/attach.ts'
+import { COMPANION_COALESCE_MS } from '../../src/features/native/companion.ts'
 import { startNativeNotify } from '../../src/features/native/notify.ts'
 import { useTerminalSessions } from '../../src/features/terminal/sessions.ts'
 import { useRunResults } from '../../src/features/threads/runResults.ts'
-import { initialClientState, type TalosClient } from '../../src/lib/client.ts'
+import { type ClientState, initialClientState, type TalosClient } from '../../src/lib/client.ts'
 import { createShellBridge } from '../../src/lib/native/bridge.ts'
 import { installShell, type Shell } from '../../src/lib/native/shell.ts'
 
@@ -64,15 +67,6 @@ describe('attachShell', () => {
     useSession.setState({ status: 'anon' })
     expect(threadsMsgs().at(-1)).toMatchObject({ items: [] })
     expect(t.posted.filter((m) => m.type === 'badge').at(-1)).toMatchObject({ count: 0 })
-  })
-  it('the dock badge counts threads with a pending card, the same as the companion’s Needs you (two cards on a thread are one)', () => {
-    const t = setup(true)
-    useSession.setState({ status: 'authed' })
-    const ids = config.threads.slice(0, 3).map((x) => x.id)
-    const cards = ids.flatMap((id) => [buildCard({ thread_id: id }), buildCard({ thread_id: id })])
-    t.client.store.setState({ cards })
-    attachShell(t.shell, t.client)
-    expect(t.posted.filter((m) => m.type === 'badge').at(-1)).toMatchObject({ count: ids.length })
   })
   it('ready is sent again with signed_in true once the Mac pins the device', () => {
     const t = setup(false)
@@ -172,6 +166,82 @@ describe('attachShell', () => {
     t.bridge.receive({ type: 'navigate', path: '//evil.com' })
     t.bridge.receive({ type: 'navigate', path: '/media/x' })
     expect(nav).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('the number the Mac menu says is the page’s Needs you', () => {
+  const [a, b, c] = ['garden', 'kitchen', 'garage'] as const
+  const threads = [a, b, c].map((id) => ({ ...config.threads[0], id, name: id })) as ClientState['threads']
+  const flaggedB = () => ({ [b]: { thread_id: b, state: 'needs_you' as const, since: new Date().toISOString() } })
+  let detach: () => void = () => {}
+  beforeEach(() => {
+    vi.useFakeTimers()
+    localStorage.clear()
+  })
+  afterEach(() => {
+    detach()
+    vi.useRealTimers()
+  })
+  function start(state: Partial<ClientState>) {
+    const t = setup(true)
+    useSession.setState({ status: 'authed' })
+    t.client.store.setState({ threads, ...state })
+    detach = attachShell(t.shell, t.client)
+    vi.advanceTimersByTime(COMPANION_COALESCE_MS)
+    const badges = () => t.posted.filter((m) => m.type === 'badge').map((m) => m.count)
+    return { ...t, badges }
+  }
+
+  it('two cards in one thread are 2', () => {
+    const t = start({ cards: [buildCard({ thread_id: a }), buildCard({ thread_id: a })] })
+    expect(t.badges().at(-1)).toBe(2)
+  })
+  it('a thread that needs the owner with no card is 1', () => {
+    const t = start({ statuses: flaggedB() })
+    expect(t.badges().at(-1)).toBe(1)
+  })
+  // timing-ok: an hour from now is the snooze's end, nothing here waits for it
+  it('a snoozed card is not counted, and snoozing one updates the number', () => {
+    const [one, two, three] = [a, b, c].map((id) => buildCard({ thread_id: id }))
+    // timing-ok: the snooze's end, not a wait
+    const until = Date.now() + 3_600_000
+    saveSnoozed(new Map([[one?.id ?? '', until]]), Date.now())
+    const t = start({ cards: [one, two, three] as ClientState['cards'] })
+    expect(t.badges().at(-1)).toBe(2)
+    saveSnoozed(new Map([one, two].map((x) => [x?.id ?? '', until])), Date.now())
+    vi.advanceTimersByTime(COMPANION_COALESCE_MS)
+    expect(t.badges().at(-1)).toBe(1)
+  })
+  it('sign-out says 0 at once, and nothing counts the cached store afterwards or after detach', () => {
+    const t = start({ cards: [buildCard({ thread_id: a })] })
+    useSession.setState({ status: 'anon' })
+    expect(t.badges().at(-1)).toBe(0)
+    vi.advanceTimersByTime(60_000)
+    expect(t.badges().at(-1)).toBe(0)
+    useSession.setState({ status: 'authed' })
+    vi.advanceTimersByTime(COMPANION_COALESCE_MS)
+    expect(t.badges()).toEqual([1, 0, 1]) // told again after the new sign-in, and only on a change
+    detach()
+    t.client.store.setState({ cards: [] })
+    vi.advanceTimersByTime(60_000)
+    expect(t.badges()).toEqual([1, 0, 1])
+  })
+  it('a mixed state gives the number Home shows, expiry on the relay’s clock', () => {
+    const inMinutes = (n: number) => new Date(Date.now() + n * 60_000).toISOString()
+    const snoozed = buildCard({ thread_id: c })
+    // still open by this computer's clock, expired by the relay's (10 minutes ahead)
+    const expired = buildCard({ thread_id: c, expires_at: inMinutes(5), relay_expires_at: inMinutes(5) })
+    const open = [buildCard({ thread_id: a }), buildCard({ thread_id: a })]
+    saveSnoozed(new Map([[snoozed.id, Date.now() + 3_600_000]]), Date.now())
+    const t = start({ cards: [...open, snoozed, expired], statuses: flaggedB(), clockOffset: 600_000 })
+    const page = buildHome(t.client.store.getState(), {
+      nowMs: Date.now(),
+      cardNowMs: Date.now() + 600_000,
+      timeZone: 'UTC',
+      localSnoozed: loadSnoozed(Date.now()),
+    }).needsYouCount
+    expect(page).toBe(3)
+    expect(t.badges().at(-1)).toBe(page)
   })
 })
 

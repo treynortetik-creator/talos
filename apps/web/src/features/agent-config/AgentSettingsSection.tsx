@@ -154,7 +154,7 @@ export function AgentSettingsSection({
 
           {page === 'agent' && host === 'mac' && (
             <p className="m-0 text-sm text-text-2">
-              On your Mac, open Talos Settings → Your agent → Keep it working when I quit Talos.
+              On your Mac, open Mac Permissions & Startup → Your agent → Keep it working when I quit Talos.
             </p>
           )}
           <Group title="If the agent is stuck">

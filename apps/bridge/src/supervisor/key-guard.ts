@@ -58,7 +58,8 @@ function regionStart(rows: string[]): number {
 
 /**
  * Status-row parts not yet known, by shape, each said once per supervisor run: `status_part_unknown` for one a key was allowed
- * under, `status_part_refused` for one whose shape refused the key (capture it and add it).
+ * under (an update notice's open wording among them, #2429), `status_part_refused` for one whose shape refused the key (capture it
+ * and add it).
  */
 export type ShapeNote = { event: 'status_part_unknown' | 'status_part_refused'; shape: string }
 const shapesSaid = new Set<string>()
@@ -108,7 +109,7 @@ function boxRefusal(escaped: string[], rows: string[], holds: 'empty' | 'ours'):
     note('status_part_refused', shapes.refused)
     return { why: 'row_under_box', row: auditRow(strange) }
   }
-  // a context part or a tip is read only when no dialog or select is drawn above the box (#2105): otherwise the row reads strictly, as before 2.1.353
+  // a context part, a tip or an update notice in unknown words (#2429) is read only when no dialog or select is drawn above the box (#2105)
   const fresh = freshUnderBox(rows, box[1])
   if (fresh !== null && (selectUp(rows.slice(0, box[1] + 1)) || dialogAbove(rows, box[0] - 1)))
     return { why: 'row_under_box', row: auditRow(fresh) }

@@ -7,12 +7,6 @@ import TalosSupervisor
 /// the turn that runs); the window lists the thread once its pane is up.
 @MainActor
 enum SdkTerminalAction {
-  /// "Open terminal" for MAIN while it runs on the SDK. THE SEAM FOR #237: the flip to the pane at Main's idle is that ticket's policy (W8-3) and
-  /// has no file contract yet, so nothing is written here. #237 replaces this body (write its record, ask for the pane, show the window).
-  static func openMain(model: SupervisorController) {
-    model.notice = MainRuntimeChoice.openTerminalNotYet
-  }
-
   static func open(_ thread: String, model: SupervisorController) {
     let home = model.workersHome
     switch SdkTerminalFlip.open(talosHome: home, thread: thread, nowMs: Date().timeIntervalSince1970 * 1000) {

@@ -1,5 +1,54 @@
 # Changelog
 
+## The Mac app says version 0.1.46
+
+- The entries below, down to version 0.1.45, are new in this version.
+
+## Every thread opens at its newest message, and stays there
+
+- Going into a thread could leave you a few messages up, with the ↓ button showing: when buttons or a card were on screen and more arrived, or when fonts, pictures or diagrams were still loading. Now every open lands at the end and stays there until you scroll up: switching threads, a reload, starting Talos, a notification, or picking the thread you are already in (#1774).
+- The buttons under a question are never cut off: not in a thread with a picture further up, not when a new question comes in, and not when the message box or the window changes size.
+- After you opened a thread from a card link, your own messages and the answers stayed below the screen. The thread now follows them again (#1529).
+- A button that has just moved still takes no tap until it has been still for a moment.
+
+## The Mac menu no longer says "off" while your agent is coming back
+
+- Right after you restarted your Mac or opened Talos, the menu could say "Your agent is off" for some seconds, although your agent was on its way back. It now says "Talos is starting your agent…". An agent you stopped yourself still shows as off.
+
+## The Mac menu counts what the page counts
+
+- The number of things waiting for you in the Mac menu is now the same as "Needs you" in the Talos window. Two cards in one thread count as 2, and a thread that is waiting for you without a card is counted too, so the menu no longer says "Talos is working" then. A card you snoozed is not counted.
+
+## A short, plain menu under the Talos head
+
+- The menu now says in one line how things are, with at most one button under it to fix it. Below that: Open Talos, Send a quick message, Restart my agent (hidden while Start my agent is showing), Settings and one Quit, set apart by a line.
+- "Settings" now opens the Settings inside the Talos window. When that page cannot help (no server, signed out, or it will not load), the Mac window opens instead.
+- The Mac window is now called "Mac Permissions & Startup". It has its own item in the menu.
+- Moved, not removed: Start and Stop, the agent's notices, Help, About, Check for Updates and Connect a phone are in that window, and so are the tools that were under Advanced.
+- "Connect a phone" with no Talos server now says a phone needs one first and offers to join one (#2347).
+- The list of threads under "Talos character: status" is gone. Choose Open Talos to see them.
+- To end your agent when it would keep running after Talos quits, press "Quit Talos and stop my agent" in Mac Permissions & Startup → Your agent. A thread that runs without a window may keep running.
+- Cards waiting for you show in the menu ("2 things are waiting for you") with a button that opens them.
+- A notice in Mac Permissions & Startup now has a Dismiss button.
+
+## Fewer false alarms about messages that arrive fine
+
+- "Waiting for <agent> to pick this up…" now appears after 15 seconds instead of 2. Most messages are picked up in about 5 seconds, so the line showed on nearly every one and looked like something was wrong.
+- "Stopped to ask you something" now appears only after the thread has been still for 2 minutes (it was 3 seconds), because most of the time the agent simply went on.
+- A message sent while a thread restarts, or while its screen is one Talos does not type into, now waits up to a minute before you are asked what to do with it, since most of these clear by themselves. The card now starts "Your message hasn't reached <thread> yet. It stays queued."
+
+## A settings or schedule change that fails now tells you
+
+- When you approved a settings or schedule card, for example from the lock screen, and it then could not be applied on your Mac, nothing told you. Now the thread gets one line that says it hit a problem and what is known about it, also when a restart interrupted the card. A failed schedule is also no longer reported to the agent as applied.
+
+## A slow photo upload is no longer cut off early
+
+- A photo or file upload on a weak connection could be stopped after 15 seconds without data, while the app still waited 30. The relay now waits 45 seconds before it gives up on a stalled upload.
+
+## A setting you had not set yet can be approved
+
+- Approving a settings card for something with no value yet (for example the work alert thread, or a Mac app switch) no longer fails as unreadable. The card now says "not set" for the old value (#2233).
+
 ## The Mac app says version 0.1.45
 
 - The entries below, down to version 0.1.44, are new in this version.

@@ -4,6 +4,7 @@ import { Navigate, useLocation, useNavigate, useParams, useSearchParams } from '
 import { headerEndPad, useChatWidth } from '../../lib/chatWidth.ts'
 import { useTalos } from '../../lib/client.ts'
 import { TEXT_SIZE_PERCENT, type TextSize, useTextSize } from '../../lib/theme.ts'
+import { useOpenCount } from '../../lib/threadOpens.ts'
 import { useThreadStatus } from '../../lib/threadStatus.ts'
 import { IconBack } from '../../ui/icons.tsx'
 import { ScrollRegion } from '../../ui/ScrollRegion.tsx'
@@ -88,6 +89,7 @@ export function ThreadView({ threadId, highlightCard }: { threadId: string; high
   const [item, setItem] = useState<InboxItemT | null>(null)
   // the phone's thread search, laid over the thread (which stays mounted, so closing keeps the scroll place)
   const location = useLocation()
+  const visit = useOpenCount(location.pathname)
   const [searching, setSearching] = useState(() => threadSearchMemo(location.state) !== null)
   const scrollRef = useRef<HTMLDivElement | null>(null)
   const phone = useMediaQuery(PHONE_QUERY)
@@ -225,6 +227,7 @@ export function ThreadView({ threadId, highlightCard }: { threadId: string; high
               onOpenItem={setItem}
               scrollRef={scrollRef}
               turnsHost={turnsHost}
+              visit={visit}
               footer={<WorkingLine threadId={threadId} />}
             />
           </>
@@ -237,6 +240,7 @@ export function ThreadView({ threadId, highlightCard }: { threadId: string; high
             onOpenItem={setItem}
             scrollRef={scrollRef}
             turnsHost={turnsHost}
+            visit={visit}
             footer={<WorkingLine threadId={threadId} />}
           />
         )}

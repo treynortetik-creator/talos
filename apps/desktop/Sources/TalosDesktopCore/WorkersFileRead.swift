@@ -10,6 +10,8 @@ public struct WorkersFileRead: Equatable, Sendable {
   public static let fileNoticeId = "workers_file_unreadable"
   public static let entriesNoticeText =
     "Talos could not read the saved sessions of {threads}. They are kept in workers.json. To start their own sessions again, quit Talos, fix or delete those entries, and open Talos again."
+  /// How `entriesNotice` begins, whatever the threads' names.
+  public static let entriesNoticeLead = "Talos could not read the saved sessions of "
   public static let fileNoticeText =
     "Talos could not read workers.json, so it will not save over it. Thread sessions are paused until the file is fixed or removed."
 

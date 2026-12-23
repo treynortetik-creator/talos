@@ -626,7 +626,7 @@ struct FirstRunHomesTests {
     #expect(FirstRun.trust(setupDone: true, confirmedAt: "2026-11-01T10:00:00Z") == true)
     let rows = FirstRun.rows(.init(agentDirTrusted: FirstRun.trust(setupDone: true, confirmedAt: nil), home: home, setupDone: true))
     guard case .fix(let fix)? = rows.first(where: { $0.id == "trust" })?.state else { Issue.record("fix row reachable"); return }
-    #expect(fix.contains("Talos popup") && fix.contains("Start your agent"), "it names the real controls: \(fix)")
+    #expect(fix.contains("Talos popup") && fix.contains("Start my agent"), "it names the real controls: \(fix)")
     let before = FirstRun.rows(.init(home: home, setupDone: false)).first { $0.id == "trust" }
     if case .unknown(let m)? = before?.state { #expect(m.contains("first step above")) } else { Issue.record("waits for setup") }
   }
@@ -635,7 +635,7 @@ struct FirstRunHomesTests {
     #expect(SetupText.importSaved.hasPrefix("Saved."))
     #expect(SetupText.importSaved.contains("Starting") && SetupText.importSaved.contains("Show my agent's screen"))
     #expect(!SetupText.importSaved.contains("Nothing has started"))
-    #expect(SetupText.importSavedNotStarted.contains("Nothing has started") && SetupText.importSavedNotStarted.contains("Start your agent"))
+    #expect(SetupText.importSavedNotStarted.contains("Nothing has started") && SetupText.importSavedNotStarted.contains("Start my agent"))
     #expect(SetupText.importNotSaved(path: "/home/alex/x/desktop.json").contains("Couldn't save"))
   }
 }
@@ -667,14 +667,14 @@ struct WordingTests {
       HelpPage.noRelay, TalosAppLocator.notFoundMessage, FirstRun.setupStep, SupervisorNotice.notSetUp, MacSettingsText.noRelayYet,
     ]
     for t in texts { #expect(!t.contains("→ Window") && !t.contains("\u{2192} Window"), "\(t)") }
-    #expect(HelpPage.noRelay.contains("Mac settings \u{2192} Advanced"))
+    #expect(HelpPage.noRelay.contains("Mac Permissions & Startup \u{2192} Advanced"))
     let bad = FirstRun.rows(.init(home: home, talosAppFound: false)).first { $0.id == "talosapp" }
     if case .fix(let m)? = bad?.state { #expect(m.contains("Advanced")) } else { Issue.record("fix row") }
     #expect(MacSettingsText.noRelayYet.contains("Advanced"))
   }
 
   @Test func theCharacterIsTheCompanionAndTheWindowIsMacSettings() {
-    #expect(MacSettingsText.windowTitle == "Talos Settings" && MacSettingsText.companionName == "Talos character")
+    #expect(MacSettingsText.windowTitle == "Mac Permissions & Startup" && MacSettingsText.companionName == "Talos character")
     for (p, t) in sources() where !p.hasSuffix("CompanionController.swift") && !p.hasSuffix("CompanionPanels.swift") {
       #expect(!t.contains("Show Talos on screen"), "\(p)")
       #expect(!t.contains("Talos on screen: status"), "\(p)")
@@ -706,7 +706,7 @@ struct WordingTests {
     #expect(MacSettingsText.relayDraft("https://relay.alex.example") == "https://relay.alex.example")
     #expect(MacSettingsText.relayUsing(nil).contains("No address yet"))
     #expect(MacSettingsText.relayUsing("https://x.example") == "Using https://x.example")
-    #expect(MacSettingsText.noRelayYet.contains("Mac settings") && !MacSettingsText.noRelayYet.contains("desktop.json"), "M24")
+    #expect(MacSettingsText.noRelayYet.contains(MacWords.macWindow) && !MacSettingsText.noRelayYet.contains("desktop.json"), "M24")
   }
 
   @Test func theRelayBoxDoesNotRewriteThePlaceholderOnClose() {

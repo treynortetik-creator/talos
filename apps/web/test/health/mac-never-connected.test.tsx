@@ -27,7 +27,7 @@ describe('never connected', () => {
       expect(`${m.cause} ${m.next}`, `${host}`).not.toMatch(/asleep|probably|Claude is still running/)
       expect(m.next.length, `${host}`).toBeGreaterThan(10)
     }
-    expect(macMessage('never', { host: 'mac' }).next).toContain('Start your agent')
+    expect(macMessage('never', { host: 'mac' }).next).toContain('Start my agent')
   })
   it('the Home health banner says it too', () => {
     const s = statusOf({ bridge: { online: false, last_seen: null, down_since: null } } as never)

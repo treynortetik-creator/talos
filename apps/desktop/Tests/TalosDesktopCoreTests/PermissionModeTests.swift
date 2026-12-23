@@ -249,13 +249,13 @@ struct PermissionModeRequestTests {
       let waits = PermissionModeSetting.changedLine(mode, apply: .whenIdle)
       #expect(waits.contains("takes effect when the agent finishes what it is doing"), "\(waits)")
       #expect(!waits.contains("restarting the agent now") && !waits.contains("switched itself"), "\(waits)")
-      #expect(waits.contains("To apply it right away, choose \"Restart your agent\" in the menu bar item."), "the way out, in the menu's own words: \(waits)")
+      #expect(waits.contains("To apply it right away, choose \"Restart my agent\" in the menu bar item."), "the way out, in the menu's own words: \(waits)")
       #expect(!waits.contains("minutes"), "nothing is cut after a timer: \(waits)")
       #expect(PermissionModeSetting.changedLine(mode, apply: .nextStart).contains("applies the next time the agent starts"))
     }
     let saved = PermissionModeSetting.alreadySavedLine(.auto, waiting: true)
-    #expect(saved.contains("not running in it yet") && saved.contains("when the agent finishes") && saved.contains("Restart your agent"), "\(saved)")
-    #expect(PermissionModeSetting.heldByBackgroundLine.contains("background work") && PermissionModeSetting.heldByBackgroundLine.contains("Restart your agent"))
+    #expect(saved.contains("not running in it yet") && saved.contains("when the agent finishes") && saved.contains("Restart my agent"), "\(saved)")
+    #expect(PermissionModeSetting.heldByBackgroundLine.contains("background work") && PermissionModeSetting.heldByBackgroundLine.contains("Restart my agent"))
     #expect(PermissionModeSetting.alreadySavedLine(.auto, waiting: false).contains("next time the agent restarts"))
     #expect(PermissionModeSetting.saveFailedLine(.ask) == "The agent asked to switch the permission mode to Ask me, but Talos could not save the setting. Nothing changed.")
   }

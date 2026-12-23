@@ -231,7 +231,6 @@ describe('a verified session is connected and workers.json says a stale thing', 
 describe('a verified session is connected but the supervisor says it is going away or failed', () => {
   const going: [string, Record<string, unknown>, Opts][] = [
     ['a stop for the owner', { stopped_why: 'owner' }, {}],
-    ['an update restart', { stopped_why: 'restart' }, {}],
     ['a stop for the usage governor', { stopped_why: 'governor' }, {}],
     ['a stop for the live cap', { stopped_why: 'cap' }, {}],
     ['a stop for the idle limit', { stopped_why: 'idle' }, {}],
@@ -248,6 +247,17 @@ describe('a verified session is connected but the supervisor says it is going aw
       expect(existsSync(wakePath(hh))).toBe(false)
       expect(hubLiveLines()).toBe(0)
     })
+
+  test('an update restart: the owner message waits a minute first (thread-offer-hold.test.ts): no card yet, nothing for main', async () => {
+    const hh = await hub()
+    writeWorkers(hh.home, 'live')
+    await connectWorker(hh)
+    writeWorkers(hh.home, 'stopping', { stopped_why: 'restart' })
+    await hh.app.sendMessage('trip', 'Find a hotel')
+    await waitFor(() => existsSync(wakePath(hh)), 4000, 'the held message is named in the thread wake')
+    expect(hh.notes).toHaveLength(0)
+    expect(hubLiveLines()).toBe(0)
+  })
 
   test('failed (any reason) with a session connected is offered to the owner, not given to main', async () => {
     const hh = await hub()

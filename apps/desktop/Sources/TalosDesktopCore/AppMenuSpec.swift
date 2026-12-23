@@ -4,10 +4,10 @@ import Foundation
 /// found no Settings there (2026-11-01). The names and keys live here, the actions in the app, and a test walks both.
 public enum AppMenuSpec {
   public enum Action: String, Equatable, Sendable, CaseIterable {
-    case about, settings, hide, hideOthers, showAll, quit
+    case about, settings, macWindow, hide, hideOthers, showAll, quit
     /// Under About: runs the update check now. Once an update is downloaded it reads "Update to x" with a dot (`UpdateMenu`).
     case checkForUpdates
-    case showTalos, showTerminal, quickCompose, companionToggle, signIn, signOut, setupChecklist, permissions
+    case showTalos, showTerminal, quickCompose, companionToggle, signIn, signOut, setupChecklist
     case help
     /// View > Reload: the web view of the frontmost Talos window loads its current page again. Never a session, never a terminal pane.
     case reload
@@ -44,7 +44,8 @@ public enum AppMenuSpec {
     items: [
       Item(.about, "About Talos"),
       Item(.checkForUpdates, "Check for Updates\u{2026}"), nil,
-      Item(.settings, "Settings\u{2026}", key: ","), nil,
+      Item(.settings, MacWords.settings, key: ","),
+      Item(.macWindow, MacWords.macWindowItem), nil,
       Item(.hide, "Hide Talos", key: "h"),
       Item(.hideOthers, "Hide Others", key: "h", option: true),
       Item(.showAll, "Show All"), nil,
@@ -67,7 +68,7 @@ public enum AppMenuSpec {
       Item(.signIn, MacWords.connectThisMac),
       Item(.signOut, MacWords.signOutWindow), nil,
       Item(.setupChecklist, "Set up Talos\u{2026}"),
-      Item(.permissions, MacWords.privacyAndAccess),
+      Item(.macWindow, MacWords.macWindowItem),
     ])
 
   public static let helpMenu = Menu(title: "Help", items: [Item(.help, "Talos Help", key: "?")])

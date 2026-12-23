@@ -24,8 +24,9 @@ final class StatusCoordinator: ObservableObject {
   private weak var model: SupervisorController?
   private var timers: [Timer] = []
   private var bag = Set<AnyCancellable>()
-  private var bridge: BridgeStatus.Health?
-  private var relayOK: Bool?
+  /// The menu's status line reads these two, and `helperStuck`, beside the summary.
+  private(set) var bridge: BridgeStatus.Health?
+  private(set) var relayOK: Bool?
   private var quiet: QuietWindow?
   private var lastPhase: Supervisor.Phase?
   private(set) var agentName = "Talos"
@@ -38,8 +39,9 @@ final class StatusCoordinator: ObservableObject {
   /// The helper's published phase (`supervisor-status.json`) is stopped; read with the bridge's status.
   private var helperStopped = false
   /// The helper's published `needsYou` is a current stuck (SDK Main only; the app's own supervisor never sees it).
-  private var helperStuck = false
-  private var relayFailures = 0
+  private(set) var helperStuck = false
+  private(set) var relayChecks = StatusMenuModel.RelayChecks()
+  private var sdkDown = StatusMenuModel.DownClock()
   /// Banners dropped inside the quiet window since launch (Morning reports them).
   private(set) var collected = 0
   var onCompanionChange: (() -> Void)?
@@ -139,6 +141,9 @@ final class StatusCoordinator: ObservableObject {
 
   // MARK: inputs
 
+  /// How long SDK Main has had no process, on the monotonic clock. The tick notes it too, so it counts with the menu shut.
+  func sdkDownFor(running: Bool) -> Double { sdkDown.downFor(running: running, now: ProcessInfo.processInfo.systemUptime) }
+
   /// The same rule the worker manager's home is chosen by (`TalosHomeChange.home`), so the two halves of the app read one folder.
   private var appHome: String {
     TalosHomeChange.home(
@@ -163,6 +168,7 @@ final class StatusCoordinator: ObservableObject {
         self.bridge = h
         self.helperStopped = stopped
         self.helperStuck = stuck
+        if let m = self.model, m.mainOnSdk { _ = self.sdkDownFor(running: m.sdkMainRunningNow) }
         if let name { self.agentName = name }
         self.quiet = qw
         self.bridgeRead = true
@@ -171,15 +177,22 @@ final class StatusCoordinator: ObservableObject {
     }
   }
 
-  private func pollRelay() {
-    guard let relay = WebController.shared.relay else { relayOK = nil; relayFailures = 0; return }
+  /// Also the menu's "Try again".
+  func pollRelay() {
+    guard let relay = WebController.shared.relay else { relayOK = nil; relayChecks = .init(); return }
     var req = URLRequest(url: relay.url.appending(path: "healthz"))
     req.timeoutInterval = 8
     URLSession.shared.dataTask(with: req) { data, resp, _ in
       let ok = (resp as? HTTPURLResponse).map { RelayHealth.ok(status: $0.statusCode, body: data ?? Data()) } ?? false
       Task { @MainActor in
         self.relayOK = ok
-        self.relayFailures = ok ? 0 : self.relayFailures + 1
+        if let wait = self.relayChecks.answered(ok: ok) {
+          Task { @MainActor in
+            try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
+            self.relayChecks.retrying()
+            self.pollRelay()
+          }
+        }
         self.recompute()
       }
     }.resume()
@@ -208,7 +221,7 @@ final class StatusCoordinator: ObservableObject {
     setIfChanged(\.summary, to: next)  // @Published fires on every set: the menu bar scene rebuilds only on a real change
     companionInputs = Self.companionInputs(
       phase: st.phase, configured: model.configured, activity: st.agentActivity, sessionNeedsYou: SdkMainStop.menuNeedsYou(own: st.needsYou != nil, onSdk: st.mainRuntime == .sdk, helperStuck: helperStuck),
-      badge: WebController.shared.needsYou, relayFailures: relayFailures, relayConfigured: WebController.shared.hasRelay,
+      badge: WebController.shared.needsYou, relayFailures: relayChecks.failures, relayConfigured: WebController.shared.hasRelay,
       agentName: agentName, quiet: quietNow, quietWindow: quiet, collected: collected,
       feed: WebController.shared.companionFeed, pageStatus: WebController.shared.companionPageStatus,
       threads: WebController.shared.threads.map { CompanionThreadRef(id: $0.id, name: $0.name) },

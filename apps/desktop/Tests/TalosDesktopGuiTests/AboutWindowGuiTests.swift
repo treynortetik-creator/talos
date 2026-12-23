@@ -42,9 +42,9 @@ struct AboutWindowGuiTests {
     let actions = try String(contentsOf: sources.appendingPathComponent("TalosDesktop/AppMenuActions.swift"), encoding: .utf8)
     #expect(actions.contains(#"case .about: window("about")"#))
     let app = try String(contentsOf: sources.appendingPathComponent("TalosDesktop/App.swift"), encoding: .utf8)
-    let menu = try String(contentsOf: sources.appendingPathComponent("TalosDesktop/StatusMenu.swift"), encoding: .utf8)
+    let menu = try String(contentsOf: sources.appendingPathComponent("TalosDesktop/SettingsGeneralTab.swift"), encoding: .utf8)
     #expect(app.contains(#"Window("About Talos", id: "about") { AboutView("#), "the window exists")
-    #expect(menu.contains(#"Button("About Talos") {"#) && menu.contains(#"openWindow(id: "about")"#), "the menu bar item opens it")
+    #expect(menu.contains(#"Button("About Talos") {"#) && menu.contains(#"openWindow(id: "about")"#), "the Mac window opens it")
   }
 
   @Test func theAppMenuActionOpensTheAboutWindowId() throws {

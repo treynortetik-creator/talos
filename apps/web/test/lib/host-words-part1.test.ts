@@ -52,17 +52,17 @@ describe("hostSteps: commands and controls in each host's words", () => {
       'Talos on the older computer reconnects on its own within a minute or two. If it does not, this Mac’s key is probably in use elsewhere, so it needs a new one. An Advanced step for whoever runs your server: on this Mac, run talos-app rotate.',
     )
     expect(m.asleep('7 days')).toBe(
-      'Wake the Mac and open Talos on it: if your agent has stopped, choose Start your agent in the Talos menu bar. Your messages wait on the server for up to 7 days.',
+      'Wake the Mac and open Talos on it: if your agent has stopped, choose Start my agent in the Talos menu bar. Your messages wait on the server for up to 7 days.',
     )
     expect(m.modQuiet).toBe('Check that Claude is still running on your Mac with the Talos mod loaded.')
     expect(m.loginProof).toBe(
       "This device couldn't prove its key. Open Talos on your Mac and connect this device again.",
     )
     expect(m.answerThere).toBe(
-      'It stopped at a question only the Mac can answer. In the Talos menu bar, choose Advanced, then Show my agent’s screen…. In Talos Terminal, pick this thread under Thread agents, and answer it there. Then press Restart here to start it again',
+      'It stopped at a question only the Mac can answer. On your Mac, open Mac Permissions & Startup from the Talos menu bar, go to Advanced and press Show my agent’s screen. In Talos Terminal, pick this thread under Thread agents, and answer it there. Then press Restart here to start it again',
     )
     expect(m.lookThere).toBe(
-      "It stopped for a reason this version doesn't know. In the Talos menu bar, choose Advanced, then Show my agent’s screen…, to see what happened",
+      "It stopped for a reason this version doesn't know. On your Mac, open Mac Permissions & Startup from the Talos menu bar, go to Advanced and press Show my agent’s screen, to see what happened",
     )
     expect(m.rotate).toBe(
       'If you did not start Talos on a second computer on purpose, this Mac needs a new key. An Advanced step for whoever runs your server: on this Mac, run talos-app rotate.',

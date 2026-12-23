@@ -54,6 +54,22 @@ extension SettingsView {
         }
         SettingsCaption(VoiceSettingsPage.caption, size: 12).padding(.horizontal, 18).padding(.bottom, 10)
       }
+      SettingsSection(title: "Help & about") {
+        SettingsCard {
+          FlowButtons {
+            Button("Talos Help") { HelpRouter.open(model: model) { openWindow(id: $0) } }
+              .accessibilityIdentifier("help-open")
+            Button("About Talos") {
+              openWindow(id: "about")
+              NSApp.activate(ignoringOtherApps: true)
+            }
+            .accessibilityIdentifier("about-open")
+            Button(updates.menuDot ? "\u{25CF} " + updates.menuTitle : "Check for Updates\u{2026}") { updates.menuChoice() }
+              .accessibilityIdentifier("check-updates")
+          }
+          .padding(.horizontal, 18).padding(.vertical, 12)
+        }
+      }
       HStack(alignment: .top, spacing: 18) {
         CompanionCard().frame(maxWidth: .infinity)
         VStack(spacing: 18) {

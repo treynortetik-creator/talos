@@ -77,11 +77,11 @@ export function SlackReplyRow({ connectionId }: { connectionId: string }) {
 /** Only the Mac app's own window can say it (in its user agent); anywhere else a Mac owner is told it is coming. */
 const macAppHasField = () => getShell()?.kind === 'desktop' && shellFeatures().includes(SHELL_FEATURE_SLACK_BOT_TOKEN)
 
-/** A Mac has the field in Talos Settings and never a command; any other or unknown computer is told no command (it could be a Mac). */
+/** A Mac has the field in Mac Permissions & Startup and never a command; any other or unknown computer is told no command (it could be a Mac). */
 function setupWords(host: ReturnType<typeof useHost>) {
   if (host === 'mac')
     return macAppHasField()
-      ? 'Set it up in Talos Settings on this Mac.'
+      ? 'Set it up in Mac Permissions & Startup on this Mac.'
       : 'Saving a bot token from this Mac comes with the next app update.'
   return 'Set it up on the computer your agent runs on.'
 }

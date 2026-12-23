@@ -1,5 +1,8 @@
 // When a thread session's agent stops, its thread gets ONE plain line saying why (stop-reason.ts finds why). A refusal or an API error
 // keeps its own card (session-error-watch.ts): this only makes that watch look sooner. A question or a stuck agent gets a line here.
+// A turn that ended on a question waits until the transcript has been still for QUESTION_QUIET_MS (2 minutes); a stuck agent, and an open
+// AskUserQuestion (the session is blocked on it), wait STOP_QUIET_MS; an exit is told at once.
+// A question still waiting is told at the end of its wait also when that session is parked or off by then.
 //
 // When it looks:
 //   - at the poll (every 10 s), for every dedicated thread session that is up;
@@ -40,8 +43,10 @@ import { findTranscript, pathInProjects, transcriptPath } from './worker-context
 /** The stuck kinds that mean "nothing answered the last record". */
 const NO_REPLY = new Set(['no_reply_tool', 'no_reply_prompt', 'no_reply_notice', 'no_reply_stream'])
 
-/** The quiet wait before a question or a stuck agent is told: long enough that the turn's next record has started. */
+/** The quiet wait before a stuck agent or an open AskUserQuestion is told: long enough that the turn's next record has started. */
 export const STOP_QUIET_MS = 3_000
+/** The quiet wait before a question is told (an agent that asked and went on, or another turn about to start, is common): two minutes. */
+export const QUESTION_QUIET_MS = 2 * 60_000
 /** How far the transcript's last write may come after an event's `at` and the event still be about it (clocks and mtimes are coarse). */
 export const EVENT_SLACK_MS = 1_000
 /** The end of the file read first (most stops are decided by the last records). */
@@ -112,6 +117,8 @@ export class StopWatch implements StopPort {
   private found = new Map<string, { session: string; path: string | undefined; at: number }>()
   /** When something last held each thread's step (a permission card, a prompt or dialog on the pane): its stuck window starts again then. */
   private heldAt = new Map<string, number>()
+  /** The session whose question waits out its 2 minutes, per thread: it is told even when that session is parked or off by then. */
+  private asking = new Map<string, string>()
   /** The last event path told as ignored: one warn for it, though several looks read the same event. */
   private ignoredPath: string | undefined
   private lastPoll: { wall: number; monotonic: number | undefined } | undefined
@@ -134,7 +141,7 @@ export class StopWatch implements StopPort {
       this.check(thread, e, {})
     }
     for (const t of [...this.looks.keys()]) if (!live.has(t)) this.looks.delete(t)
-    for (const m of [this.found, this.heldAt]) for (const t of [...m.keys()]) if (!live.has(t)) m.delete(t)
+    for (const m of [this.found, this.heldAt, this.asking]) for (const t of [...m.keys()]) if (!live.has(t)) m.delete(t)
   }
 
   /** When the bridge's polls last resumed after a gap (now, when this look comes after one): no window counts time before it. The main session's stop watch reads it. */
@@ -247,7 +254,9 @@ export class StopWatch implements StopPort {
   private check(thread: string, e: WorkerEntryT, m: Mode): void {
     const session = m.session ?? e.session_id
     if (!session) return
-    if (!m.event && (!WORKER_LIVE_STATES.includes(e.state) || e.state === 'starting' || e.limit_wait)) return
+    if (!m.event && (e.state === 'starting' || e.limit_wait)) return
+    const down = !m.event && !WORKER_LIVE_STATES.includes(e.state)
+    if (down && this.asking.get(thread) !== session) return
     const claudeDir = this.d.claudeDir()
     const path = m.path ?? (claudeDir ? this.pathOf(thread, claudeDir, e.cwd, session) : undefined)
     if (!path) return
@@ -284,6 +293,18 @@ export class StopWatch implements StopPort {
       return
     }
     if (reason.kind !== 'question' && reason.kind !== 'stuck') return // a refusal or an error: the error watch's card
+    if (down && reason.kind !== 'question') return
+    // a turn that ended on a question waits for a transcript still for QUESTION_QUIET_MS, on the poll and on a turn-end event (an exit tells at once)
+    if (
+      reason.kind === 'question' &&
+      reason.how === 'text' &&
+      m.event !== 'exited' &&
+      now - st.mtimeMs < QUESTION_QUIET_MS
+    ) {
+      this.asking.set(thread, session)
+      this.recheck(thread, st.mtimeMs + QUESTION_QUIET_MS)
+      return
+    }
     // A tail nobody answered is news only while the pane is working on it (a hung request keeps its spinner going): an idle live
     // session sitting on one is a resumed session, not a stuck one. An exit event says the session is gone: that is news.
     if (!m.event && e.state !== 'busy' && reason.kind === 'stuck' && NO_REPLY.has(reason.how)) return

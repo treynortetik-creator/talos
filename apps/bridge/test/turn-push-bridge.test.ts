@@ -9,6 +9,7 @@ import { BRIDGE_STANDBY_FEATURE, type MessageT, newId, newUlid, TURN_PUSH_FEATUR
 import { t } from '@talos-app/testkit'
 import { claudeConfigDir } from '../src/claude-dir.ts'
 import { STOP_LINE } from '../src/router/stop-reason-words.ts'
+import { QUESTION_QUIET_MS } from '../src/router/stop-watch.ts'
 import { transcriptPath } from '../src/router/worker-context.ts'
 import { deliverAgentMessage, snapshotUnanswered } from '../src/tools/send.ts'
 import { eventually, type Harness, sleep, startHarness, tempHome, waitFor } from './helpers.ts'
@@ -106,6 +107,7 @@ const turnEnded = (x: Harness) => {
   const at = new Date().toISOString()
   writeWorkers(x, { state: 'live', last_turn_at: at })
   event(x, { kind: 'turn_ended', at, thread: 'trip', sessionId: SESSION, transcriptPath: null })
+  return at
 }
 const crashed = (x: Harness) =>
   event(x, {
@@ -162,6 +164,21 @@ const replies = (x: Harness, thread: string) =>
     .filter((f) => f.direction === 'from_bridge' && (f.raw as { type?: string }).type === 'reply')
     .map((f) => f.raw as { silent?: boolean; push?: unknown; message: MessageT })
     .filter((r) => r.message.thread_id === thread)
+const stopLine = (x: Harness) => replies(x, 'trip').find((r) => r.message.author === 'system')
+/** The bridge's polls after a question's quiet wait, the session still sitting at the turn end `at`. */
+async function afterTheQuestionWait(x: Harness, at: string) {
+  const end = Date.parse(at)
+  try {
+    for (const ms of [QUESTION_QUIET_MS + 1_000, QUESTION_QUIET_MS + 11_000, 10 * 60_000]) {
+      setSystemTime(new Date(end + ms))
+      writeWorkers(x, { state: 'live', last_turn_at: at }) // a fresh heartbeat
+      x.bridge.optionCTick()
+      await quiet()
+    }
+  } finally {
+    setSystemTime()
+  }
+}
 const quiet = () => sleep(t(200)) // timing-ok: negative window: nothing more is sent
 
 describe('one push per turn end, through the hub', () => {
@@ -192,18 +209,30 @@ describe('one push per turn end, through the hub', () => {
     expect(pushes(x)).toEqual(['turn trip done: The report is ready.'])
   })
 
-  test('a turn that ends on a question: the stop line is silent, and the turn push says Needs you (no extra push)', async () => {
+  test('a turn that ends on a question: the turn push says Needs you at once, and the stop line 2 minutes later is silent (one push in all)', async () => {
     const { x, claude } = await start()
     await sessionReply(x, 'Shall I book it?')
     putTranscript(claude, 'trailing-question') // the turn's end, as Claude Code writes it
-    turnEnded(x)
+    const at = turnEnded(x)
     x.bridge.optionCTick()
     await eventually(() => expect(pushes(x)).toEqual(['turn trip needs_you: Shall I book it?']))
-    const line = replies(x, 'trip').find((r) => r.message.author === 'system')
-    expect(line?.message.text).toBe(STOP_LINE.text('Trip'))
-    expect(line?.silent).toBe(true)
+    expect(stopLine(x)).toBeUndefined() // not yet: a question waits for 2 still minutes
+    await afterTheQuestionWait(x, at)
+    expect(stopLine(x)?.message.text).toBe(STOP_LINE.text('Trip'))
+    expect(stopLine(x)?.silent).toBe(true)
+    expect(pushes(x)).toEqual(['turn trip needs_you: Shall I book it?'])
+  })
+
+  test('a question the agent only wrote in its terminal: nothing at the turn end, one push from the stop line 2 minutes later', async () => {
+    const { x, claude } = await start()
+    putTranscript(claude, 'trailing-question')
+    const at = turnEnded(x)
+    x.bridge.optionCTick()
     await quiet()
-    expect(pushes(x)).toHaveLength(1)
+    expect(pushes(x)).toEqual([])
+    await afterTheQuestionWait(x, at)
+    expect(stopLine(x)?.silent).toBeUndefined()
+    expect(pushes(x)).toEqual([`reply trip: ${STOP_LINE.text('Trip')}`])
   })
 
   test('a pending card at turn end: no turn push', async () => {

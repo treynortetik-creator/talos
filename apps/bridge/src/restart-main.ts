@@ -72,7 +72,7 @@ const MAC_REASONS: Record<MainRestartReasonT, string> = {
   owner_stopped: 'The owner stopped Main at the Mac, and that stands until they start it again.',
   too_soon: 'Main was restarted less than 2 minutes ago; the Mac would ignore another request this soon.',
   session_id_invalid:
-    'The saved conversation id in the Mac app’s desktop.json is not a session id, so Main would not start again; the owner must start a new conversation from the Talos menu.',
+    'The saved conversation id in the Mac app’s desktop.json is not a session id, so Main would not start again; the owner must start a new conversation on the Mac, in Mac Permissions & Startup → Your agent.',
   restart_limit:
     'Main was already restarted on request 3 times in the last hour; the limit stops a session restarting it over and over.',
   signing_changed:

@@ -163,7 +163,7 @@ public enum OnboardingCopy {
   public static let phoneYes = "Yes, on my phone too"
   public static let phoneYesBody = "Your agent will help you connect your phone next. It works with iPhone and Android."
   public static let phoneNo = "Just this Mac for now"
-  public static let phoneNoBody = "You can add your phone any time from the Talos menu."
+  public static let phoneNoBody = "You can add your phone any time in \(MacSettingsText.phonePath)."
 
   // 4b Pair
   public static let pairTitle = "Connect your phone"

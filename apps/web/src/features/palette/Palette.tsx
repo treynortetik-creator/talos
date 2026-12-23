@@ -6,6 +6,7 @@ import { useLocation, useMatch, useNavigate } from 'react-router'
 import { useStore } from 'zustand'
 import { useDeviceKeymap } from '../../lib/deviceKeymap.ts'
 import { isMacPlatform, type KeyEntry } from '../../lib/keymap.ts'
+import { noteOpen } from '../../lib/threadOpens.ts'
 import { cn } from '../../ui/cn.ts'
 import {
   Dialog,
@@ -185,7 +186,10 @@ export function Palette({
     // Something ran: focus is not sent back to the old button (the key that ran it must not land there), and a held Enter stops here.
     if (viaKey) swallowEnterUntilKeyUp()
     usePalette.setState({ returnTo: null })
-    if (r.type === 'card') return void nav(`/card/${r.id}`) // OPEN only
+    if (r.type === 'card') {
+      noteOpen(`/card/${r.id}`)
+      return void nav(`/card/${r.id}`) // OPEN only
+    }
     if (r.type === 'search') return void nav(`/search?q=${encodeURIComponent(r.q)}`)
     close() // the box goes first, so a toggled panel or a sidebar fold does not happen under it
     runAction(r.act, {

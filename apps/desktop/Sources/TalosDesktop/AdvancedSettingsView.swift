@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 import TalosDesktopCore
 
-// Mac settings, Advanced (mock "Settings: Advanced"). This file and `AdvancedMenu.swift` are the only Mac screens where an engineer's
+// Mac settings, Advanced (mock "Settings: Advanced"). This file is the only Mac screen where an engineer's
 // words (relay, bridge, tmux, session, Terminal, launch command) may appear: `MacWordsGuardTests` reads every other screen's source
 // and fails on one. Nothing here is needed to use Talos.
 
@@ -15,7 +15,12 @@ extension SettingsView {
       SlackBotsSection(configPath: model.workersHome + "/config.json", config: cfg)
       SettingsSection(title: "Connect by command") { SignInPanel(model: model, beforeSignIn: { commitDrafts() }, showButton: false) }
       SettingsSection(title: "Take over or import") { SessionView(model: model) }
+      threadSessionsSection
       chips
+      if model.configured {
+        if let runtime = model.status.mainRuntime { SettingsCaption(MainRuntimeChoice.menuLine(runtime, advanced: true), size: 12) }
+        SettingsCaption(SuperviseAgent.advancedLine(helper.state), size: 12)
+      }
       if !generalNote.isEmpty {
         SettingsCaption(generalNote, color: SP.orange, size: 12).accessibilityIdentifier("general-note")
       }
@@ -164,38 +169,49 @@ extension SettingsView {
         .padding(.horizontal, 18).padding(.vertical, 11)
       }
       FlowButtons {
-        Button(JoinCopy.settingsButton) {
-          join.reset()
-          joinOpen = true
-        }
-        .accessibilityIdentifier("join-open")
+        Button(JoinCopy.settingsButton) { openJoin() }
+          .accessibilityIdentifier("join-open")
       }
       SettingsCaption(
         MacSettingsText.relayUsing(web.relay?.url.absoluteString)
           + " Leave the command empty unless Connect can't find it, then enter e.g. bun run /path/to/talos-app/apps/bridge/src/cli.ts",
         size: 12)
     }
-    .sheet(
-      isPresented: $joinOpen,
-      onDismiss: {
-        // joining set the address behind this window's back: the box follows it
-        cfg = model.configNow
-        drafts.follow(model.configNow)
+  }
+
+  /// The Join a server sheet, the same one from Advanced, Phone & Mac and the chat window's "Get the full app". The window puts it up
+  /// (`SettingsView.body`), so it does not depend on which tab shows.
+  var joinSheet: some View {
+    let up = model.sessionIsUp || model.status.sdkMainUp
+    let automatic = join.bridgeWillConnect && model.status.sdkMainUp
+    return JoinServerSheet(
+      model: join,
+      joined: JoinServerButtons(
+        primaryLabel: automatic ? JoinCopy.closeButton : (up ? JoinCopy.restartButton : JoinCopy.startButton),
+        primary: {
+          joinOpen = false
+          if automatic { return }
+          if up { model.restartToApply() } else { _ = model.start() }
+        },
+        note: automatic ? nil : (up ? JoinCopy.restartNote : JoinCopy.startedNote)),
+      close: { joinOpen = false })
+  }
+
+  // MARK: the thread sessions the bridge runs on the SDK
+
+  @ViewBuilder private var threadSessionsSection: some View {
+    if !status.sdk.rows.isEmpty {
+      SettingsSection(title: "Thread sessions") {
+        SettingsCard {
+          ForEach(status.sdk.rows, id: \.id) { row in
+            SettingsRow(title: row.title, size: 14) {
+              Button(SdkMenu.openTerminalTitle) { SdkTerminalAction.open(row.id, model: model) }
+                .buttonStyle(SettingsLinkStyle()).disabled(!row.canOpenTerminal)
+            }
+          }
+        }
+        if let note = status.sdk.note { SettingsCaption(note, size: 12) }
       }
-    ) {
-      let up = model.sessionIsUp || model.status.sdkMainUp
-      let automatic = join.bridgeWillConnect && model.status.sdkMainUp
-      JoinServerSheet(
-        model: join,
-        joined: JoinServerButtons(
-          primaryLabel: automatic ? JoinCopy.closeButton : (up ? JoinCopy.restartButton : JoinCopy.startButton),
-          primary: {
-            joinOpen = false
-            if automatic { return }
-            if up { model.restartToApply() } else { _ = model.start() }
-          },
-          note: automatic ? nil : (up ? JoinCopy.restartNote : JoinCopy.startedNote)),
-        close: { joinOpen = false })
     }
   }
 
@@ -203,9 +219,14 @@ extension SettingsView {
 
   private var chips: some View {
     FlowButtons {
-      Button(MacWords.showAgentScreen.replacingOccurrences(of: "\u{2026}", with: "")) {
+      Button(MacWords.agentScreenName) {
+        // always the window, whatever runs Main: a thread's own screen is in it, and that is where the phone's directions lead
         TerminalWindowController.shared.attach(model: model)
         TerminalWindowController.shared.show()
+      }
+      Button(OnboardingCopy.menuUseFolder) {
+        openWindow(id: "advanced-setup")
+        NSApp.activate(ignoringOtherApps: true)
       }
       Button(MacWords.showProblemReport) { TalosApp.openLog(model: model) }
       Button(MacWords.showSettingsFile) {

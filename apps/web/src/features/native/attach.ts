@@ -1,12 +1,13 @@
 // Connects a detected shell to the running app: tells it the page is ready, mirrors the Needs-you count and the thread
 // list, and handles what the shell sends (compose, navigate, enroll_code). Every handler validates again where it matters.
 
-import { cardExpiryMs, WEB_FEATURE_CAPTURE_DROP } from '@talos-app/protocol'
+import { WEB_FEATURE_CAPTURE_DROP } from '@talos-app/protocol'
 import type { TalosClient } from '../../lib/client.ts'
 import { setCompanionReplies } from '../../lib/native/companionReplies.ts'
 import { folderPicked } from '../../lib/native/folderPick.ts'
 import { setMacNotifyPermission } from '../../lib/native/notifyPermission.ts'
 import type { Shell } from '../../lib/native/shell.ts'
+import { openPath } from '../../lib/openPath.ts'
 import { useSession } from '../auth/session.ts'
 import { useTerminalSessions } from '../terminal/sessions.ts'
 import { setRunResult, useRunResults } from '../threads/runResults.ts'
@@ -44,15 +45,9 @@ export function shellThreadName(raw: string): string {
 }
 
 type Nav = (path: string) => void
-/** Same-document navigation the router notices (it listens for popstate). */
-const defaultNav: Nav = (path) => {
-  history.pushState(null, '', path)
-  dispatchEvent(new PopStateEvent('popstate'))
-}
-
 export function attachShell(shell: Shell, client: TalosClient, opts: { nav?: Nav; goto?: (url: string) => void } = {}) {
   const { bridge } = shell
-  const nav = opts.nav ?? defaultNav
+  const nav = opts.nav ?? openPath
   const goto = opts.goto ?? ((url) => location.assign(url))
   const signedIn = () => useSession.getState().status === 'authed' && client.store.getState().devicePinned
 
@@ -126,21 +121,19 @@ export function attachShell(shell: Shell, client: TalosClient, opts: { nav?: Nav
 
   let lastBadge = -1
   let lastThreads = ''
+  const badge = (count: number) => {
+    if (count === lastBadge) return
+    lastBadge = count
+    bridge.send({ type: 'badge', count })
+  }
   // The shell hears about threads and the Needs-you count only while a session is signed in: after sign-out, or before
   // sign-in, it is told there are none (a cached store must not leak names or counts to the shell).
   const mirror = () => {
     ready()
     const st = client.store.getState()
     const live = useSession.getState().status === 'authed'
-    // threads with a pending card, not cards. The companion's Needs you also counts flagged threads with no card, so the badge can be lower.
-    const count = live
-      ? new Set(st.cards.filter((c) => c.state === 'pending' && cardExpiryMs(c) > Date.now()).map((c) => c.thread_id))
-          .size
-      : 0
-    if (count !== lastBadge) {
-      lastBadge = count
-      bridge.send({ type: 'badge', count })
-    }
+    // signed out is said at once; signed in, the feed below sends the page's own count
+    if (!live) badge(0)
     // The shell is the owner's own Mac app: the quick-compose picker and the companion's rows need the real names to be of
     // any use. `show_thread_names` is not applied here; it governs notifications (browser and phone), which the Mac shell
     // builds from fixed phrases and never from this list.
@@ -165,7 +158,7 @@ export function attachShell(shell: Shell, client: TalosClient, opts: { nav?: Nav
   const offSession = useSession.subscribe(mirror)
   const offStore = client.store.subscribe(mirror)
   const offNotify = startNativeNotify(client, bridge)
-  const feed = startCompanionFeed(client, bridge)
+  const feed = startCompanionFeed(client, bridge, { onNeedsYou: badge })
   return () => {
     setCompanionReplies(false) // a detached shell is a lost shell
     feed.stop()

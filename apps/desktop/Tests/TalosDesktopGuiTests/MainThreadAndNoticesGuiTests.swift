@@ -243,8 +243,8 @@ struct MainThreadAndNoticesGuiTests {
   @Test func theMenuShowsTheThreadLineAndTheBannersAreWired() throws {
     let dir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
       .appendingPathComponent("Sources/TalosDesktop")
-    let app = try String(contentsOf: dir.appendingPathComponent("StatusMenu.swift"), encoding: .utf8)
-    #expect(app.contains("if !model.threadNotice.isEmpty { Text(model.threadNotice) }"))
+    let app = try String(contentsOf: dir.appendingPathComponent("SettingsAgentTab.swift"), encoding: .utf8)
+    #expect(app.contains("if !model.threadNotice.isEmpty { agentNowLine(model.threadNotice) }"))
     let status = try String(contentsOf: dir.appendingPathComponent("StatusCoordinator.swift"), encoding: .utf8)
     #expect(status.contains("model.onThreadNeedsYou = ") && status.contains("model.onThreadFailed = "))
   }

@@ -65,7 +65,7 @@ public enum PermissionModeSetting {
   }
 
   /// The way to apply a waiting change right away: the menu bar item's own words (`MacWords.restartAgent`).
-  static let rightAway = "To apply it right away, choose \"\(MacWords.restartAgent)\" in the menu bar item."
+  static let rightAway = "To apply it right away, choose \"\(MacWords.restartMyAgent)\" in the menu bar item."
 
   /// The lines the phone gets about an agent's request: fixed words, never the agent's own text.
   public static func changedLine(_ mode: PermissionMode, apply: Apply) -> String {
@@ -119,7 +119,7 @@ public enum PermissionModeSetting {
     case .locked: return "The agent asked to change the permission mode, but Talos settings are locked. Nothing changed."
     case .ownerStopped: return "The agent asked to change the permission mode, but you stopped it at the Mac. Nothing changed."
     case .tooSoon: return "The agent asked to change the permission mode again within two minutes. Nothing changed."
-    case .custom: return "The agent asked to change the permission mode, but your agent starts with its own custom setting (Mac settings, Advanced). Nothing changed. Choose a mode in \(MacSettingsText.agentPath) to replace them."
+    case .custom: return "The agent asked to change the permission mode, but your agent starts with its own custom setting (\(MacSettingsText.connectionPath)). Nothing changed. Choose a mode in \(MacSettingsText.agentPath) to replace them."
     }
   }
 

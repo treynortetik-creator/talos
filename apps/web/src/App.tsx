@@ -32,6 +32,7 @@ import { WAKE_PROBE_MS } from './lib/socket-constants.ts'
 import type { SocketClient } from './lib/socketClient.ts'
 import type { Storage } from './lib/storage.ts'
 import { StorageProvider, useStorage } from './lib/storageContext.tsx'
+import { noteOpen } from './lib/threadOpens.ts'
 import { keepsUnsent } from './lib/unsent.ts'
 import { Shell } from './Shell.tsx'
 import { AppErrorBoundary } from './ui/ErrorBoundary.tsx'
@@ -145,7 +146,10 @@ function Gate({ children, soft = false }: { children: ReactNode; soft?: boolean 
 
   useEffect(() => {
     if (!FAKE) retry()
-    void registerServiceWorker((url) => navRef.current(url))
+    void registerServiceWorker((url) => {
+      noteOpen(url)
+      navRef.current(url)
+    })
   }, [retry])
 
   // Offline start (cached identity or the Retry screen): re-read /api/me when the network or the tab comes back.

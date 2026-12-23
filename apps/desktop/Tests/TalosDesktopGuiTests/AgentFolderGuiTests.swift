@@ -248,7 +248,7 @@ struct AgentFolderCreateGuiTests {
     await w.flow.create()
     #expect(w.model.configured && w.disk != nil, "the setup is made")
     #expect(w.started.count == 0)
-    #expect(w.doneText?.contains("Sign in to Claude again") == true && w.doneText?.contains("Start your agent") == true)
+    #expect(w.doneText?.contains("to sign in") == true && w.doneText?.contains("Start my agent") == true)
   }
 
   @Test func theAppQuittingMidStepLeavesARelaunchWithNothingToUndo() async throws {
@@ -401,7 +401,7 @@ struct AgentFolderAdoptGuiTests {
     w.flow.path = dir
     await w.flow.adopt()
     await w.flow.confirm()
-    #expect(w.model.configured && w.started.count == 0 && w.doneText?.contains("Sign in to Claude again") == true)
+    #expect(w.model.configured && w.started.count == 0 && w.doneText?.contains("to sign in") == true)
   }
 
   @Test func theAppQuittingAfterTheFolderIsConnectedButBeforeDesktopJsonFinishesOnRelaunch() async throws {
@@ -549,7 +549,7 @@ struct AgentFolderChooseGuiTests {
     w.setUpTalosFolder(w.agent("have"))
     w.flow.path = w.agent("have")
     await w.flow.choose()
-    #expect(w.model.configured && w.started.count == 0 && w.doneText?.contains("Sign in to Claude again") == true)
+    #expect(w.model.configured && w.started.count == 0 && w.doneText?.contains("to sign in") == true)
   }
 
   @Test func aTrailingSlashOnTheCurrentFolderIsTheSameFolder() async throws {

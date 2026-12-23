@@ -30,6 +30,7 @@ import { freshStatuses } from '../../lib/threadStatus.ts'
 import { useSession } from '../auth/session.ts'
 import { awaitsOwner } from '../cards/logic.ts'
 import { buildHome } from '../home/groups.ts'
+import { loadSnoozed, subscribeSnoozed } from '../home/snooze.ts'
 import { getSessionController } from '../session/store.ts'
 import { getThreadSessionsController } from '../thread-sessions/store.ts'
 
@@ -91,6 +92,29 @@ function signedOutFrame(connection: CompanionFrame['link']): CompanionFrame {
   }
 }
 
+/** Home as the screens build it: the shown link, card expiry on the relay's clock. */
+export function companionHome(i: CompanionInputs, localSnoozed: ReadonlyMap<string, number>) {
+  const s = i.state
+  return buildHome(
+    {
+      cards: s.cards,
+      threads: s.threads,
+      statuses: s.statuses,
+      unread: s.unread,
+      inbox: s.inbox,
+      workers: i.workers,
+      connection: i.shown?.connection ?? s.connection,
+      presence: { ...s.presence, bridge_online: i.shown?.macOnline ?? s.presence.bridge_online },
+    },
+    {
+      nowMs: i.nowMs,
+      cardNowMs: i.nowMs + (s.clockOffset ?? 0),
+      timeZone: s.config?.timezone ?? 'UTC',
+      localSnoozed,
+    },
+  )
+}
+
 /** Pure: the frame for a state. Row order is Home's (needs you, ready, working, queued), one row per thread, first wins. */
 export function buildCompanionFrame(i: CompanionInputs): CompanionFrame {
   const s = i.state
@@ -104,20 +128,8 @@ export function buildCompanionFrame(i: CompanionInputs): CompanionFrame {
     .filter((t) => !t.archived && t.kind !== 'system')
     .reduce((n, t) => n + Math.max(0, ownValue(s.unread, t.id) ?? 0), 0)
 
-  // `buildHome` with an empty snooze map: the local card snooze is screen state and must not reach the pet.
-  const home = buildHome(
-    {
-      cards: s.cards,
-      threads: s.threads,
-      statuses: s.statuses,
-      unread: s.unread,
-      inbox: s.inbox,
-      workers: i.workers,
-      connection: i.shown?.connection ?? s.connection,
-      presence: { ...s.presence, bridge_online: i.shown?.macOnline ?? s.presence.bridge_online },
-    },
-    { nowMs: i.nowMs, cardNowMs, timeZone: s.config?.timezone ?? 'UTC', localSnoozed: new Map() },
-  )
+  // an empty snooze map: the local card snooze is screen state and must not reach the pet
+  const home = companionHome(i, new Map())
   const candidates: Array<{ thread_id: string; state: Row['state'] }> = []
   const take = (state: Row['state'], groupId: 'needs_you' | 'ready' | 'working') => {
     for (const row of home.groups.find((g) => g.id === groupId)?.rows ?? []) {
@@ -232,7 +244,13 @@ export type CompanionFeedHandle = {
 export function startCompanionFeed(
   client: TalosClient,
   bridge: ShellBridge,
-  opts: { now?: () => number; coalesceMs?: number; tickMs?: number } = {},
+  opts: {
+    now?: () => number
+    coalesceMs?: number
+    tickMs?: number
+    /** The page's "Needs you (N)" (the owner's snoozes counted out), on every rebuild; 0 signed out. */
+    onNeedsYou?: (count: number) => void
+  } = {},
 ): CompanionFeedHandle {
   const now = opts.now ?? Date.now
   // `client.meta` exists on the socket client only; the fake client and the iPhone shell have none, so failed is 0 there.
@@ -272,7 +290,7 @@ export function startCompanionFeed(
     recheckMs = link.recheckMs
     const signedIn = useSession.getState().status === 'authed'
     if (!signedIn) lastReply = null // a reply from the last session must not outlive it
-    return buildCompanionFrame({
+    const inputs: CompanionInputs = {
       state: st,
       shown: { connection: link.connection, macOnline: link.macOnline },
       workers: sessions.store.getState().status,
@@ -284,7 +302,9 @@ export function startCompanionFeed(
       viewing: viewingThread(),
       held: heldReplies(),
       repliesEpoch: repliesEpoch(),
-    })
+    }
+    opts.onNeedsYou?.(signedIn ? companionHome(inputs, loadSnoozed(at)).needsYouCount : 0)
+    return buildCompanionFrame(inputs)
   }
   const flush = (force = false) => {
     if (stopped) return
@@ -353,6 +373,7 @@ export function startCompanionFeed(
     }),
     ...(meta ? [meta.subscribe(schedule)] : []),
     subscribeCompanionReplies(schedule), // what the page holds or shows changes the frame
+    subscribeSnoozed(schedule), // a snooze changes the page's count
     client.onFrame('reply', (f, meta) => {
       // A replay after a reconnect is not a new reply: no pet reaction for it.
       if (meta?.catchup) return

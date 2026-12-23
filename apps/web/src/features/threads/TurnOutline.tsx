@@ -6,6 +6,7 @@ import { Button } from '../../ui/button.tsx'
 import { IconChevronUp, IconClose, IconTurnOutline } from '../../ui/icons.tsx'
 import { Sheet, SheetClose, SheetContent, SheetTitle, SheetTrigger } from '../../ui/sheet.tsx'
 import type { Turn } from './outlineTurns.ts'
+import { markOwnerScroll } from './ownerScroll.ts'
 
 function Preview({ turn }: { turn: Turn }) {
   return (
@@ -61,6 +62,7 @@ export function TurnOutline({
     const wheel = (event: WheelEvent) => {
       if (event.ctrlKey || !event.deltaY) return
       event.preventDefault()
+      markOwnerScroll()
       el.scrollTop += event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? el.clientHeight : 1)
     }
     update()

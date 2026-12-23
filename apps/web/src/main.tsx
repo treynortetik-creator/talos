@@ -15,6 +15,7 @@ import { readClientPlatform } from './lib/clientPlatform.ts'
 import { createFakeClient } from './lib/fakeClient.ts'
 import { installShell } from './lib/native/shell.ts'
 import { onNativePushAction } from './lib/nativePush.ts'
+import { openPath } from './lib/openPath.ts'
 import { getPlatform } from './lib/platform.ts'
 import { createSocketClient } from './lib/socketClient.ts'
 import { createIdbStorage } from './lib/storage.ts'
@@ -91,8 +92,7 @@ startNativeBadge(client)
 startReadSync(client)
 onNativePushAction((path, opts) => {
   if (opts?.arm) armCard(opts.arm, Date.now(), opts.approve)
-  history.pushState(null, '', path)
-  dispatchEvent(new PopStateEvent('popstate'))
+  openPath(path)
 })
 
 // Driving mode (V4.1): the controller follows the config from app start, so a relaunch mid-drive still speaks.

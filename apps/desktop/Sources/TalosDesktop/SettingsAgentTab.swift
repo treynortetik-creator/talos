@@ -17,6 +17,7 @@ extension SettingsView {
           .accessibilityLabel(MacWords.restartAgent)
           .accessibilityIdentifier("agent-restart"))
     ) {
+      agentNowCard
       modeSection
       SettingsCard {
         SettingsSwitchRow(title: MacSettingsText.startOnOpenTitle, isOn: bind(\.startSessionOnLaunch))
@@ -35,6 +36,90 @@ extension SettingsView {
         SettingsCaption(pending, color: SP.orange, size: 12).accessibilityIdentifier("host-change-pending")
       }
       applyCaption
+    }
+  }
+
+  // MARK: what it is doing now (the menu says it in one line; the whole of it, and the buttons that need their words, are here)
+
+  @ViewBuilder private var agentNowCard: some View {
+    let card = helper.quitStopping ? nil : model.notRunningCard  // #1865: "Quit and stop" under way: nothing here contradicts it
+    let blocked: Bool = { if case .blocked = model.status.phase { return true } else { return false } }()
+    let notices = StatusMenuModel.noticeLines(card: card?.reason, liveNotice: BlockedText.notice(model.liveNotice, whileBlocked: blocked))
+    if model.configured || !notices.isEmpty {
+      SettingsCard {
+        VStack(alignment: .leading, spacing: 8) {
+          ForEach(Array(notices.enumerated()), id: \.offset) { _, line in agentNowLine(line) }
+          if StatusMenuModel.canDismiss(model.liveNotice) {
+            Button(OnboardingCopy.dismissNotice) { model.dismissNotice() }.buttonStyle(SettingsLinkStyle())
+              .accessibilityIdentifier("agent-notice-dismiss")
+          }
+          if !model.threadNotice.isEmpty {
+            agentNowLine(model.threadNotice)
+            if model.canDismissThreadNotice {
+              Button(OnboardingCopy.dismissNotice) { model.dismissThreadNotice() }.buttonStyle(SettingsLinkStyle())
+                .accessibilityIdentifier("agent-thread-notice-dismiss")
+            }
+          }
+          if model.configured {
+            // #1393: an install replaced an older helper; a notice only, until the owner dismisses it
+            if !helper.notice.isEmpty {
+              agentNowLine(helper.notice)
+              Button(OnboardingCopy.dismissNotice) { helper.dismissNotice() }.buttonStyle(SettingsLinkStyle())
+            }
+            ForEach(Array(SuperviseAgent.menuLines(helper.state, problem: helper.lastProblem).enumerated()), id: \.offset) { _, line in
+              agentNowLine(line)
+            }
+            if SuperviseAgent.menuOffersReplace(helper.state, problem: helper.lastProblem) {
+              Button(OnboardingCopy.replaceHelper) { Task { await model.retrySuperviseAgent() } }.buttonStyle(SettingsPillStyle())
+            }
+            if let runtime = model.status.mainRuntime {
+              agentNowLine(MainRuntimeChoice.menuLine(runtime, advanced: false))
+              if let next = model.status.mainRuntimeChange { agentNowLine(MainRuntimeChoice.changeLine(to: next)) }
+              if model.status.mainWaitsOnSdkHost { agentNowLine(MainRuntimeChoice.waitsOnSdkHostLine) }
+            }
+            if !helper.quitStopping { agentButtons(card: card, blocked: blocked) }
+          }
+        }
+        .padding(.horizontal, 18).padding(.vertical, 12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityIdentifier("agent-now")
+      }
+    }
+  }
+
+  private func agentNowLine(_ text: String) -> some View {
+    Text(text).font(OB.body(13)).foregroundStyle(SP.ink).fixedSize(horizontal: false, vertical: true)
+  }
+
+  /// Start and Stop, by the rules the menu had. A blocked start is answered on Advanced, beside the list of what blocks it; a
+  /// card's button stands under the card's whole reason.
+  @ViewBuilder private func agentButtons(card: NotRunningCard?, blocked: Bool) -> some View {
+    HStack(spacing: 8) {
+      if blocked {
+        Button("See what blocks it") { nav.selected = .advanced }.accessibilityIdentifier("agent-blocked")
+        // Advanced offers Stop it or Start anyway; where neither applies, the card's Try again is the only way on
+        if case .blocked(let b) = model.status.phase, BlockedText.menuOffer(b) == nil, let action = card?.action, let title = card?.button {
+          Button(title) { model.perform(action) }
+        }
+      } else if let card {
+        if let action = card.action, let title = card.button { Button(title) { model.perform(action) } }
+      } else if model.mainOnSdk {
+        // the bridge runs Main: there is no pane to stop from here
+        if model.sdkStartOffered { Button(MacWords.startAgent) { model.startSdkMainFromMenu() } }
+      } else if model.sessionIsUp {
+        Button(MacWords.stopAgent) { model.stop() }.disabled(!model.supervisor.holdsSessionLock)
+      } else {
+        if !model.retryCannotWork { Button(model.failedStop ? "Try again" : MacWords.startAgent) { model.start() } }
+        if model.failedStop { Button("Start a new conversation") { model.startNewConversation() } }
+      }
+    }
+    .buttonStyle(SettingsPillStyle())
+    if StatusMenuModel.offersQuitAndStop(keepsAgent: model.hostKind == .tmux, onSdk: model.mainOnSdk) {
+      // the menu's Quit leaves such an agent running; this ends it. A thread that runs without a window may keep running.
+      Button(MacWords.quitAndStopMyAgent) { model.stopThenQuit() }
+        .disabled(model.sessionIsUp && !model.supervisor.holdsSessionLock)
+        .buttonStyle(SettingsPillStyle())
+        .accessibilityIdentifier("agent-quit-and-stop")
     }
   }
 

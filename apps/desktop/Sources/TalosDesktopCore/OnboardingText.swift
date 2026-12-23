@@ -47,18 +47,18 @@ public enum OnboardingText {
 
   // First start
   public static let firstStartTitle = "Start your agent"
-  public static let firstStartIdle = "Not started. Finish the steps above, then choose Start your agent in the menu bar item."
+  public static let firstStartIdle = "Not started. Finish the steps above, then choose \(MacWords.startMyAgent) in the menu bar item."
   public static let firstStartWarning = "Claude is asking about the development channel. Answer in the Talos popup."
   public static let firstStartWaiting = "Waiting for the Talos bridge to come up\u{2026}"
   public static let firstStartDone = "Done. Your agent is running and its Talos bridge is live."
-  public static let firstStartStalled = "Claude has not finished starting. Choose Restart your agent in the menu bar item to try again."
+  public static let firstStartStalled = "Claude has not finished starting. Choose \(MacWords.restartMyAgent) in the menu bar item to try again."
   public static let firstStartTerminal =
     "Claude is showing a question that Talos can't offer here yet. Answer it from \(MacWords.agentScreenPath)."
   public static let firstStartSafety =
     "Claude is asking whether to trust this folder, whether to use a project connector (an MCP server), or whether to run with permission checks off. Answer in the Talos popup."
-  public static let firstStartSignIn = "Claude is signed out. Choose Sign in to Claude again in the menu bar item, then follow the steps in that window."
+  public static let firstStartSignIn = "Claude is signed out. Choose Sign in to Claude in the menu bar item, then follow the steps in that window."
   public static let firstStartApiKey = "Claude found an API key in your environment and is asking whether to use it. Answer in the Talos popup."
-  public static let firstStartBlocked = "Another agent is already using this account, so yours did not start. Close it, then choose Start your agent in the menu bar item."
+  public static let firstStartBlocked = "Another agent is already using this account, so yours did not start. Close it, then choose See what to do in the menu bar item."
   /// The start was blocked by another agent in this folder (or a leftover one the app can end): the buttons are in Advanced.
   public static let firstStartFolderBusy =
     "Another Talos agent is already running in this folder, so yours did not start. Choose \u{201C}" + BlockedText.stopItButton + "\u{201D} to end it, or Cancel."
@@ -71,7 +71,7 @@ public enum OnboardingText {
   /// A session Talos cannot tell is its own is still running at its terminal: the one answer is Start anyway.
   public static let firstStartEarlierSession =
     "An earlier Talos agent is still running, so yours did not start. If it is the one you started, choose \u{201C}" + BlockedText.startAnywayButton + "\u{201D} to use it."
-  public static let firstStartStopped = "Your agent stopped before it finished starting. Choose Start your agent in the menu bar item."
+  public static let firstStartStopped = "Your agent stopped before it finished starting. Open \(MacSettingsText.agentPath) and choose Try again."
 
   // Rules
   public static let rulesTitle = "Rules for your agent"
@@ -79,7 +79,7 @@ public enum OnboardingText {
     "Plain sentences your agent follows in every conversation. Leave it empty if you have none. Talos saves it as .claude/rules/owner-rules.md in your agent folder, which Claude Code reads at the start of each session, so it applies the next time the agent starts. Your own rules are kept apart from the ones Talos ships and are never replaced by an update."
   public static let rulesPlaceholder = "For example: Never include patient names or health details in anything you write or send."
   public static let rulesSave = "Save rules"
-  public static let rulesSaved = "Saved. Your agent reads it the next time it starts (Restart your agent in the menu bar item)."
+  public static let rulesSaved = "Saved. Your agent reads it the next time it starts (\(MacWords.restartMyAgent) in the menu bar item)."
   public static let rulesRemoved = "Removed. Your agent has no rules of yours now."
   public static let rulesNothing = "Nothing to save."
   // Rules refusals

@@ -315,7 +315,7 @@ export function dialogFallbackLine(kind: DialogKindT, where: DialogWhere): strin
   // signed out: Talos signs in itself, in the app (the Mac) or on the computer's own sign-in (Linux); no terminal, no command
   if (kind === 'login')
     return where.kind === 'mac'
-      ? `Sign in to Claude again: ${what}. Choose Sign in to Claude again in the Talos menu on the Mac.`
+      ? `Sign in to Claude again: ${what}. Choose Sign in to Claude in the Talos menu on the Mac.`
       : `Sign in to Claude again: ${what}. Talos started the sign-in on ${where.machine}; its link is in this thread.`
   // the converted questions (a card with buttons): nothing here sends the owner to a terminal. The card is the way to answer; once it has
   // expired nothing is pressed, and the line says so

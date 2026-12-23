@@ -7,7 +7,7 @@ import { dayLabel } from '../../lib/format.ts'
 import { byPlace, placeSeqOf } from '../../lib/historyPlace.ts'
 import { editingInside } from '../../lib/keyboardViewport.ts'
 import { playChatSound, unlockChatAudio } from '../../lib/platform.ts'
-import { heldShift, passPlaces, sweepPlaces } from '../../lib/pressArm.ts'
+import { heldShift, passPlaces, restartWaits, sweepPlaces } from '../../lib/pressArm.ts'
 import { useFeature } from '../../lib/v2Client.ts'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '../../ui/dialog.tsx'
 import { RowErrorBoundary, rowRevision } from '../../ui/ErrorBoundary.tsx'
@@ -28,6 +28,7 @@ import {
   isNearBottom,
   jumpLabel,
   keepPlace,
+  movedByLayout,
   NEAR_TOP_PX,
   newArrivals,
   OWN_CHANGE_MS,
@@ -36,9 +37,11 @@ import {
   seenOf,
   unreadMarker,
 } from './jumpToLatest.ts'
+import { hasLanded, type Landing, noteLanding, pictureSettling, startLanding } from './landing.ts'
 import { MessageView, TimelineCard } from './MessageView.tsx'
 import { collapseNoticeBursts } from './noticeBursts.ts'
 import { outlineTurns } from './outlineTurns.ts'
+import { clearOwnerScroll, ownerMayScroll, watchOwnerScroll } from './ownerScroll.ts'
 import { TurnOutline } from './TurnOutline.tsx'
 import { useImageViewer } from './useImageViewer.ts'
 import { useAgentName, useThreadName } from './useThreads.ts'
@@ -186,6 +189,7 @@ export function Timeline({
   scrollRef,
   turnsHost,
   footer,
+  visit,
 }: {
   threadId: string
   highlightCard?: string | undefined
@@ -198,6 +202,8 @@ export function Timeline({
    * view stays at the end, a few lines up it does not move.
    */
   footer?: ReactNode
+  /** Changes each time the owner opens this thread while it is on screen (its row, a notification): lib/threadOpens.ts. */
+  visit?: unknown
 }) {
   const client = useTalosClient()
   useEffect(() => {
@@ -280,6 +286,18 @@ export function Timeline({
    */
   const leftEnd = useRef(false)
   const lastTop = useRef(0)
+  /** The box's size when the view was last seen at the end; null when it was last seen away from it. */
+  const endBox = useRef<{ scrollHeight: number; clientHeight: number } | null>(null)
+  const noteEnd = useCallback((el: HTMLElement) => {
+    endBox.current = atBottom(el) ? { scrollHeight: el.scrollHeight, clientHeight: el.clientHeight } : null
+  }, [])
+  /**
+   * A card link (/card/:id) stays in the address while the owner goes on in the thread. 'waiting': its card is not drawn yet.
+   * 'open': the view went to the card, and goes back to it when rows still arrive (a cold launch catching up). 'done': the
+   * owner did something since, so the thread follows its normal rules again.
+   */
+  const cardLink = useRef<'waiting' | 'open' | 'done'>('done')
+  const linked = useRef<HTMLElement | null>(null)
   const viewerOpen = useRef(false)
   viewerOpen.current = viewer !== null
   // Jump-to-latest: shown while scrolled away from the end; counts what arrived meanwhile.
@@ -393,27 +411,52 @@ export function Timeline({
     }
   }, [rows[0]?.key, firstStoredKey, scrollRef])
 
-  const pinToBottom = useCallback((el: HTMLDivElement) => {
-    el.scrollTop = el.scrollHeight
-    // The scroll event can arrive after another layout change, or after the owner's first scroll up.
-    lastTop.current = el.scrollTop
-    leftEnd.current = false
-    stick.current = true
-    held.current = false
-    finger.current = false
-    sweepPlaces(true)
-    setAway(false)
-    setFresh(0)
-  }, [])
+  const pinToBottom = useCallback(
+    (el: HTMLDivElement) => {
+      el.scrollTop = el.scrollHeight
+      // The scroll event can arrive after another layout change, or after the owner's first scroll up.
+      lastTop.current = el.scrollTop
+      noteEnd(el)
+      leftEnd.current = false
+      stick.current = true
+      held.current = false
+      finger.current = false
+      sweepPlaces(true)
+      setAway(false)
+      setFresh(0)
+    },
+    [noteEnd],
+  )
 
   // Following new content must not move an answer button the owner has in view, and nothing moves under a finger that is
   // down: such a button is kept where it is (content growing above it scrolls along) and Jump offers what came below.
+  // Not while the thread is still landing after an open, nor behind another window: then the end wins.
   const finger = useRef(false)
   const held = useRef(false)
+  const landing = useRef<Landing | null>(null)
+  const online = useRef(true)
+  online.current = connection === 'online'
+  const landsOnEnd = useCallback((el: HTMLDivElement): boolean => {
+    if (held.current || leftEnd.current) return false
+    // the keyboard is on something in the thread: the owner is aiming at it, as with a press
+    const at = document.activeElement
+    if (at !== el && el.contains(at)) landing.current = null
+    const l = landing.current
+    if (l && online.current && hasLanded(l)) landing.current = null
+    else if (l) noteLanding(l, el)
+    return landing.current !== null || document.hidden
+  }, [])
   const follow = useCallback(
     (el: HTMLDivElement) => {
+      const landsNow = landsOnEnd(el)
       const shift = heldShift(el)
-      if (shift === null && !finger.current) return pinToBottom(el)
+      if ((shift === null || landsNow) && !finger.current) {
+        const from = el.scrollTop
+        pinToBottom(el)
+        // Landing moved the button on screen. Steps too small for the button to notice add up, so its wait starts again here.
+        if (shift !== null && Math.abs(el.scrollTop - from - shift) > 0.5) restartWaits()
+        return
+      }
       if (shift) {
         el.scrollTop += shift
         turnScrollTop.current = el.scrollTop // our own scroll: it says nothing about the owner leaving the end
@@ -422,16 +465,18 @@ export function Timeline({
       // also when the browser's own anchoring moved it down; a move up that is not ours is the owner's, and onScroll must see it
       lastTop.current = shift ? el.scrollTop : Math.max(lastTop.current, el.scrollTop)
       stick.current = true
+      noteEnd(el)
       held.current = !atBottom(el)
       if (held.current) setAway(true)
     },
-    [pinToBottom],
+    [pinToBottom, noteEnd, landsOnEnd],
   )
   const lifted = useRef<ReturnType<typeof setTimeout>>(undefined)
   useEffect(() => () => clearTimeout(lifted.current), [])
   const fingerDown = () => {
     clearTimeout(lifted.current)
     finger.current = true
+    landing.current = null // the owner is aiming at something here
   }
   const fingerUp = () => {
     if (!finger.current) return
@@ -457,6 +502,9 @@ export function Timeline({
     target.addEventListener('touchcancel', done)
   }
 
+  // Before the open below, so the first frame is watched too.
+  useLayoutEffect(() => (scrollRef.current ? watchOwnerScroll(scrollRef.current) : undefined), [scrollRef])
+
   // Opening a thread always lands on its newest row. This component stays mounted when the route changes thread, so the
   // previous thread's scroll offset, "left the end" flags and held reading place would otherwise carry over to the next
   // one (and to a thread returned to). Start the open over before the first paint; the follow logic below then keeps it
@@ -466,9 +514,36 @@ export function Timeline({
     anchor.current = null
     turnScrollTop.current = null
     finger.current = false
+    clearOwnerScroll() // the tap that opened this thread
     const el = scrollRef.current
-    if (el) pinToBottom(el)
-  }, [threadId])
+    if (!el) return
+    pinToBottom(el)
+    landing.current = startLanding(el)
+  }, [threadId, visit])
+
+  // Back online, or back from another app: rows catch up now, as after an open. A thread left scrolled up, or held still for a
+  // button the owner had in view, stays where it is.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: each `ready` starts a catch-up
+  useEffect(() => {
+    const again = () => {
+      const el = scrollRef.current
+      if (el && !document.hidden && stick.current && !leftEnd.current && !held.current)
+        landing.current = startLanding(el)
+    }
+    if (connection === 'online') again()
+    document.addEventListener('visibilitychange', again)
+    return () => document.removeEventListener('visibilitychange', again)
+  }, [connection, readySeq, scrollRef])
+
+  // buttons wait for this run's first `ready`: a cached snapshot can hold a question already answered elsewhere
+  const choicesIds = shownChoicesIds(messages, readySeq !== undefined && connection === 'online')
+  const question = choicesIds.at(-1)
+  // A question that comes while the view is at the end shows its buttons whole, also past the buttons of an earlier one: it lands
+  // like an open. Before the rows below are followed.
+  useLayoutEffect(() => {
+    const el = scrollRef.current
+    if (el && question && stick.current && !leftEnd.current && !held.current) landing.current = startLanding(el)
+  }, [question, scrollRef])
 
   // Keep the bottom in view unless the owner scrolled up. The owner's own new message always goes there (FOLLOW_NEW_TEXT).
   // biome-ignore lint/correctness/useExhaustiveDependencies: runs on every new row
@@ -482,6 +557,7 @@ export function Timeline({
       newest.message.seq === undefined && // sent from this screen (not yet stored), not from another of the owner's devices
       seen.current !== null &&
       !seen.current.keys.has(newest.key)
+    if (justSent) cardLink.current = 'done'
     if (!stick.current && !justSent) return
     // A card field is being edited: a new row must not scroll it away. Leave the owner where they are and offer Jump.
     if (editingInside(el)) {
@@ -489,8 +565,10 @@ export function Timeline({
       setAway(true)
       return
     }
-    if (justSent) pinToBottom(el)
-    else follow(el)
+    if (justSent) {
+      clearOwnerScroll()
+      pinToBottom(el)
+    } else follow(el)
   }, [rows.length, scrollRef, pinToBottom, follow])
 
   // Rows that arrive while the owner is scrolled away are counted on the jump button.
@@ -512,6 +590,12 @@ export function Timeline({
     if (!el || !body || typeof ResizeObserver === 'undefined') return
     const ro = new ResizeObserver(() => {
       if (viewerOpen.current || editingInside(el)) return
+      if (cardLink.current === 'open' && linked.current?.isConnected) {
+        // the card and what is above it take their height after the jump
+        linked.current.scrollIntoView({ block: 'center' })
+        sweepPlaces(true)
+        return
+      }
       if (leftEnd.current) {
         // The thread can fit again after a resize without firing a scroll event.
         if (atBottom(el)) pinToBottom(el)
@@ -519,6 +603,14 @@ export function Timeline({
       }
       // Leave an expanded row where the owner opened it.
       if (Date.now() - expandedAt.current < OWN_CHANGE_MS) return
+      // The view itself got shorter or taller (the message box, the window) while it was at the end: the end stays in it, and its
+      // buttons with it. Only what comes into the thread is held off a button.
+      const end = endBox.current
+      if (end && end.clientHeight !== el.clientHeight && end.scrollHeight === el.scrollHeight && !finger.current) {
+        pinToBottom(el)
+        restartWaits()
+        return
+      }
       follow(el)
     })
     ro.observe(el)
@@ -533,21 +625,43 @@ export function Timeline({
     autoPages.current = 0
   }, [generation, threadId])
 
+  // A card link holds the view only until the owner's next press, key or wheel, anywhere on the page (the message box too).
+  // Declared above the jump: a new link is open again before the jump reads it.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `visit` is the same link opened again
+  useEffect(() => {
+    if (!highlightCard) return
+    cardLink.current = 'waiting'
+    const acted = () => {
+      if (cardLink.current === 'open') cardLink.current = 'done'
+    }
+    const kinds = ['pointerdown', 'keydown', 'wheel'] as const
+    for (const kind of kinds) document.addEventListener(kind, acted, { capture: true, passive: true })
+    return () => {
+      for (const kind of kinds) document.removeEventListener(kind, acted, { capture: true })
+    }
+  }, [highlightCard, visit])
+
   // Deep link: scroll to and highlight a card for 1.2 s (re-run when rows arrive so the card exists).
   // biome-ignore lint/correctness/useExhaustiveDependencies: rows.length retriggers the lookup
   useEffect(() => {
-    if (!highlightCard) return
+    if (!highlightCard || cardLink.current === 'done') return
     const el = document.getElementById(`card-${highlightCard}`)
     if (!el) return
+    cardLink.current = 'open'
+    linked.current = el
     stick.current = false
     leftEnd.current = true
     el.scrollIntoView({ block: 'center' })
     sweepPlaces(true)
     el.classList.add('highlight-pulse')
     const t = setTimeout(() => el.classList.remove('highlight-pulse'), 1200)
-    return () => clearTimeout(t)
-  }, [highlightCard, rows.length])
+    return () => {
+      clearTimeout(t)
+      el.classList.remove('highlight-pulse')
+    }
+  }, [highlightCard, rows.length, visit])
 
+  const pictureAt = useRef(Number.NEGATIVE_INFINITY)
   const turnScrollTop = useRef<number | null>(null)
   const onScroll = () => {
     const el = scrollRef.current
@@ -556,9 +670,24 @@ export function Timeline({
       turnScrollTop.current = null
       stick.current = isFollowing(el)
     }
+    // The page moved the view while it settled, not the owner. WebKit also does so at an unchanged size while a
+    // picture loads; no ResizeObserver comes with that, so the view goes back here.
+    const settling =
+      el.scrollTop < lastTop.current &&
+      !atBottom(el) &&
+      endBox.current !== null &&
+      !leftEnd.current && // a jump to a card or a turn has just left it
+      !finger.current &&
+      !ownerMayScroll(el) &&
+      Date.now() - expandedAt.current >= OWN_CHANGE_MS &&
+      !viewerOpen.current &&
+      !editingInside(el) &&
+      (movedByLayout(endBox.current, el) || pictureSettling(el, pictureAt.current, landing.current !== null))
+    if (settling) return follow(el)
     if (atBottom(el)) leftEnd.current = false
     else if (el.scrollTop < lastTop.current || (held.current && el.scrollTop > lastTop.current)) leftEnd.current = true
     lastTop.current = el.scrollTop
+    noteEnd(el)
     // The jump button has a wider threshold than the layout pin.
     const nearBottom = isNearBottom(el)
     if (atBottom(el)) held.current = false
@@ -591,6 +720,7 @@ export function Timeline({
     const el = scrollRef.current
     if (!el) return
     passPlaces(el)
+    clearOwnerScroll()
     pinToBottom(el)
     // Keyboard use: the button is about to unmount, so keep focus in the thread. A tap never took focus off the box
     // (onMouseDown below), and it must stay there or the on-screen keyboard closes.
@@ -665,8 +795,6 @@ export function Timeline({
   // Announce new agent replies politely.
   const lastAgent = [...messages].reverse().find((m) => m.author === 'agent')
 
-  // buttons wait for this run's first `ready`: a cached snapshot can hold a question already answered elsewhere
-  const choicesIds = shownChoicesIds(messages, readySeq !== undefined && connection === 'online')
   let prevDay = ''
   return (
     <VoiceOrderContext.Provider value={order}>
@@ -697,7 +825,12 @@ export function Timeline({
           className={`relative flex-1 overflow-y-auto overscroll-contain pt-2 pb-4 ${turns.length >= 2 ? 'md:pl-7' : ''}`}
           data-testid="timeline"
         >
-          <div ref={content}>
+          <div
+            ref={content}
+            onLoadCapture={() => {
+              pictureAt.current = performance.now()
+            }}
+          >
             {hasMore && (
               <div className="flex justify-center py-2">
                 <Button variant="ghost" onClick={loadOlder} disabled={older === 'loading'} data-testid="load-earlier">

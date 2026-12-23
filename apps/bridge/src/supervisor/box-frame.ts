@@ -248,9 +248,9 @@ const withoutRemoteMarker = (parts: string[]): string[] =>
 /**
  * The auto-updater's notice Claude Code draws on a status row (issue 1586's real capture: `✔ Update installed · Restart to update`, older
  * builds `… to apply`; 2.1.354 `/restart to apply`, issue 2429): a part `✔ Update installed` (or `✓`) with, straight after it, one of
- * RESTART_WORDS, or as the LAST part of the row one of them cut at the pane's edge (`Restart t…`: at least 9 characters, then `…`). Only the pair is known, once on a
- * row: either part alone, a second pair or other words give no known part. Returns the parts without the pair, and whether there was one.
- * BoxFrame.swift `withoutUpdateNotice`, the same.
+ * RESTART_WORDS, or as the LAST part of the row one of them cut at the pane's edge (`Restart t…`: at least 9 characters, then `…`). Only
+ * the pair is known, once on a row: either part alone or a second pair gives no known part. Returns the parts without the pair, and
+ * whether there was one. Words not in the list are read only by `rowKind`'s open wording. BoxFrame.swift `withoutUpdateNotice`, the same.
  */
 const UPDATE_INSTALLED = /^[✔✓] Update installed$/
 const RESTART_WORDS = ['Restart to update', 'Restart to apply', '/restart to apply']
@@ -266,17 +266,32 @@ function withoutUpdateNotice(parts: string[]): { parts: string[]; notice: boolea
   return ok ? { parts: [...parts.slice(0, i), ...parts.slice(i + 2)], notice: true } : { parts, notice: false }
 }
 
-type RowKind = { kind: 'claude' | 'recorder'; unknown: string[]; notice?: boolean } | { kind: null; refused?: string }
+type RowKind =
+  | { kind: 'claude' | 'recorder'; unknown: string[]; notice?: boolean; wording?: string }
+  | { kind: null; refused?: string }
 /**
  * Claude Code's own status row (or blank), the usage recorder's row (its first part; Claude's parts may follow), or neither (with
  * the refused part's shape when the row was open to unknown parts and one failed the shape).
+ *
+ * Open wording (#2429), so the next rewording of the update notice silences no thread: a part that is none of RESTART_WORDS is taken
+ * straight after `✔ Update installed` only as the row's LAST part, passing `tipPart`, with the rest of the row before the notice being
+ * Talos's row or a mode row on its own (never the old recorder row, Main's row or the notice alone). It counts as the one notice under
+ * the box, and is returned as `wording` for the audit. `fresh` false (`freshUnderBox`) reads no tip and no open wording.
  */
-function rowKind(row: string, tip = true): RowKind {
+function rowKind(row: string, fresh = true): RowKind {
   const raw = clean(row)
   if (HIDDEN.test(raw.replace(/\t/g, ' '))) return { kind: null }
   const c = raw.replace(/\d+/g, 'N')
   if (c === '') return { kind: 'claude', unknown: [] }
-  const { parts, notice } = withoutUpdateNotice(withoutRemoteMarker(raw.split(/\s{2,}| · /).map((p) => p.trim())))
+  const read = withoutUpdateNotice(withoutRemoteMarker(raw.split(/\s{2,}| · /).map((p) => p.trim())))
+  const at = read.parts.length - 2
+  const last = read.parts[at + 1] as string
+  const wording =
+    fresh && !read.notice && at >= 1 && UPDATE_INSTALLED.test(read.parts[at] as string) && tipPart(last)
+      ? last
+      : undefined
+  const parts = wording === undefined ? read.parts : read.parts.slice(0, at)
+  const notice = read.notice || wording !== undefined
   // the notice alone on its row
   if (parts.length === 0) return { kind: 'claude', unknown: [], notice }
   const head = parts[0] as string
@@ -291,7 +306,9 @@ function rowKind(row: string, tip = true): RowKind {
     return /^(?:⏸|⏵⏵) /.test(head) ? { kind: null, refused: `mode ${refusedShape(head)}` } : { kind: null }
   // only a row that is positively a status row may hold parts nobody has captured yet: a known mode, or Talos's own row
   const open = recorder || (!old && known(head, 0) && /^(?:⏸|⏵⏵) /.test(head))
-  if (tip && (recorder || main) && tipSlot(raw, head, parts.slice(1))) return { kind: 'recorder', unknown: [], notice }
+  if (wording !== undefined && !open) return { kind: null }
+  if (fresh && (recorder || main) && tipSlot(raw, head, parts.slice(1)))
+    return { kind: 'recorder', unknown: [], notice }
   const unknown: string[] = []
   let sawMode = open && !recorder
   let sawArtifact = false
@@ -309,7 +326,7 @@ function rowKind(row: string, tip = true): RowKind {
     unknown.push(p)
   }
   if (unknown.length > UNKNOWN_PER_ROW) return { kind: null }
-  return { kind: recorder || old ? 'recorder' : 'claude', unknown, notice }
+  return { kind: recorder || old ? 'recorder' : 'claude', unknown, notice, wording }
 }
 
 /**
@@ -381,7 +398,7 @@ export function isFooterRow(row: string): boolean {
 /**
  * The first row under the box that is not one Claude Code or Talos draws there (its cleaned text), or null when every row is
  * one: Claude's own status rows, at most one usage-recorder row, and at most one row with parts not yet known. `notes`, when
- * given, gets the shapes of the unknown parts allowed, and of a part refused for its shape.
+ * given, gets the shapes of the unknown parts allowed (an update notice's open wording among them), and of a part refused for its shape.
  */
 export function strangeRowUnder(
   rows: readonly string[],
@@ -437,14 +454,16 @@ export function strangeRowUnder(
       if (++open > 1) return clean(r)
       notes?.unknown.push(...k.unknown.map(partShape))
     }
+    if (k.wording !== undefined) notes?.unknown.push(partShape(k.wording))
   }
   return null
 }
 
 /**
  * The first row under the box that reads only through what Claude Code 2.1.353 added (a context part, or Talos's row with a tip at its
- * right end), cleaned; null when none does. With a dialog or a select drawn above the box the key guard reads those rows strictly (as
- * before 2.1.353) and refuses such a row (#2105, R1-1): a tip or a countdown is no sign the box is the live frame. BoxFrame.swift `freshUnderBox`.
+ * right end) or through an update notice's open wording (#2429), cleaned; null when none does. With a dialog or a select drawn above the
+ * box the key guard reads those rows strictly and refuses such a row (#2105, R1-1): a tip, a countdown or words nobody knows are no sign
+ * the box is the live frame. BoxFrame.swift `freshUnderBox`.
  */
 export function freshUnderBox(rows: readonly string[], bottomRule: number): string | null {
   for (let i = bottomRule + 1; i < rows.length; i++) {

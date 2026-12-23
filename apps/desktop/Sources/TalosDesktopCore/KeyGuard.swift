@@ -256,7 +256,7 @@ public enum KeyGuard {
     if !lenient, let strange = BoxFrame.strangeRowUnder(rows, bottomRule: box.upperBound), !(slashList && isSlashList(rows, below: box.upperBound)) {
       return Refusal("row_under_box", row: String(strange.prefix(120)))
     }
-    // a context part or a tip is read only when no dialog or select is drawn above the box (#2105): otherwise the row reads strictly, as before 2.1.353
+    // a context part, a tip or an update notice in unknown words (#2429) is read only when no dialog or select is drawn above the box (#2105)
     if let fresh = BoxFrame.freshUnderBox(rows, bottomRule: box.upperBound), (selectUp(Array(rows[...box.upperBound])) || dialogAbove(rows, top: box.lowerBound - 1)) {
       return Refusal("row_under_box", row: String(fresh.prefix(120)))
     }

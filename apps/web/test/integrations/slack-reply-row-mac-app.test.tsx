@@ -1,4 +1,4 @@
-// The Mac app's own window: the row points at Talos Settings only when the app says in its user agent that it has the field
+// The Mac app's own window: the row points at Mac Permissions & Startup only when the app says in its user agent that it has the field
 // (TalosFeatures/slack-bot-token). An app that does not say so is told the field is coming; a command is never shown on a Mac.
 import { SHELL_FEATURE_SLACK_BOT_TOKEN } from '@talos-app/protocol'
 import { cleanup, screen } from '@testing-library/react'
@@ -35,10 +35,10 @@ async function inMacApp(features: string) {
 }
 
 describe('the Mac app window', () => {
-  it('an app that lists slack-bot-token: Talos Settings, never a command', async () => {
+  it('an app that lists slack-bot-token: Mac Permissions & Startup, never a command', async () => {
     expect(SHELL_FEATURE_SLACK_BOT_TOKEN).toBe('slack-bot-token')
     const t = await inMacApp(`pick-folder,${SHELL_FEATURE_SLACK_BOT_TOKEN}`)
-    expect(t).toContain('Set it up in Talos Settings on this Mac.')
+    expect(t).toContain('Set it up in Mac Permissions & Startup on this Mac.')
     expect(t).not.toMatch(/talos-app/)
   })
 })

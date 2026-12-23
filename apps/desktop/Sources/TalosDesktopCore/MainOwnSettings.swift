@@ -189,7 +189,7 @@ public enum MainOwnSettings: Equatable, Sendable {
   /// The one line the thread gets while starts are refused: the file and the fix.
   public static func unreadableLine(what: String) -> String {
     let named = what == inlineName ? "Main's --settings given inline" : "Main's --settings file \(what)"
-    return "\(named) can't be read, so this thread's own session can't start with limits that match the main session's. Fix the file or take --settings out of the main session's command (Talos Settings on the Mac), then open this thread's settings in the app and press Restart. Messages go to the main session until then."
+    return "\(named) can't be read, so this thread's own session can't start with limits that match the main session's. Fix the file or take --settings out of the main session's command (\(MacWords.macWindow) on the Mac), then open this thread's settings in the app and press Restart. Messages go to the main session until then."
   }
 
   /// The failure detail `workers.json` carries.

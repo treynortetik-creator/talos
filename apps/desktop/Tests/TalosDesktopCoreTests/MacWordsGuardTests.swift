@@ -6,7 +6,7 @@ import Testing
 /// The words guard for the Mac screens (owner-approved "Plain words" board, 2026-11-20): outside Advanced, nothing the owner reads in
 /// the menu bar menu, the top menu or Mac settings may say relay, bridge, tmux, session, Terminal, token, MCP or launch command.
 /// It reads the strings the code builds AND every quoted literal in the screens' own source, so a sentence typed straight into a
-/// view is caught too. Advanced is allowlisted: `AdvancedSettingsView.swift` and `AdvancedMenu.swift`.
+/// view is caught too. Advanced is allowlisted: `AdvancedSettingsView.swift`.
 @Suite("Mac words guard")
 struct MacWordsGuardTests {
   static var desktop: URL {
@@ -16,7 +16,7 @@ struct MacWordsGuardTests {
 
   /// The screens outside Advanced: the menu bar menu (App.swift), the top menu's glue, and every Mac settings tab.
   static let guarded = [
-    "App.swift", "StatusMenu.swift", "AppMenu.swift", "AppMenuActions.swift", "SettingsView.swift", "SettingsStyle.swift", "SettingsAgentTab.swift",
+    "App.swift", "StatusMenu.swift", "StatusMenuFacts.swift", "AppMenu.swift", "AppMenuActions.swift", "SettingsView.swift", "SettingsStyle.swift", "SettingsAgentTab.swift",
     "SettingsPhoneTab.swift", "SettingsGeneralTab.swift", "PermissionsView.swift", "ScreenAllowedAppsSection.swift",
     "CompanionSettingsView.swift", "HotkeyView.swift",
   ]
@@ -47,7 +47,7 @@ struct MacWordsGuardTests {
   ]
 
   /// The only screens where the engineer's words are allowed.
-  static let advancedAllowlist = ["AdvancedSettingsView.swift", "AdvancedMenu.swift"]
+  static let advancedAllowlist = ["AdvancedSettingsView.swift"]
 
   // MARK: the guard itself
 
@@ -79,7 +79,7 @@ struct MacWordsGuardTests {
       }
     }
     let titles = AppMenuSpec.windowMenu.items.compactMap { $0?.title }
-    #expect(titles.contains(MacWords.showAgentScreen) && titles.contains(MacWords.quickMessage) && titles.contains(MacWords.privacyAndAccess))
+    #expect(titles.contains(MacWords.showAgentScreen) && titles.contains(MacWords.quickMessage) && titles.contains(MacWords.macWindowItem))
   }
 
   /// Every state of the three status lines, in the shared words: "Agent", "Talos server", "Your Mac".
@@ -190,17 +190,17 @@ struct MacWordsGuardTests {
     for l in lines {
       #expect(!l.contains("Terminal") && !l.lowercased().contains("pane") && !l.contains("Esc") && !l.contains("tmux"), Comment(rawValue: l))
     }
-    #expect(SupervisorNotice.startStalledLine(agentName: "Ada", waited: 120).contains("choose \(MacWords.restartAgent)"))
+    #expect(SupervisorNotice.startStalledLine(agentName: "Ada", waited: 120).contains("choose \(MacWords.restartMyAgent)"))
     #expect(SupervisorNotice.startStalledLine(agentName: nil, waited: 60).contains("after 1 minute."), "never \"1 minutes\"")
     // R1-3: a stalled request is a bridge-up case, so the phone's own action is named too (Settings > Agent > Restart agent in the web app)
     let stalled = SupervisorNotice.mainStalled(since: Date(timeIntervalSince1970: 0))
     #expect(stalled.contains("choose Restart agent in Settings, under Agent, on your phone"), Comment(rawValue: stalled))
-    #expect(stalled.contains("or choose \(MacWords.restartAgent) in the Talos menu bar item"), Comment(rawValue: stalled))
+    #expect(stalled.contains("or choose \(MacWords.restartMyAgent) in the Talos menu bar item"), Comment(rawValue: stalled))
     // the words the menu really has: a rename of either item cannot leave the line pointing at nothing
     #expect(SupervisorNotice.resumeFailedLine(agentName: nil).contains("Start a new conversation"))
     #expect(MacWords.startAgent == "Start your agent" && MacWords.restartAgent == "Restart your agent")
     // a name from config.json goes in as a name, and a fixed line holds nothing else the agent chose
-    #expect(SupervisorNotice.couldNotStartLine(agentName: nil) == "Talos couldn't start your agent. The reason is in the Talos menu bar item on your Mac.")
+    #expect(SupervisorNotice.couldNotStartLine(agentName: nil) == "Talos couldn't start your agent. The reason is in Mac Permissions & Startup \u{2192} Your agent on your Mac.")
   }
 
   @Test func theWhereToLookPointersNameRealControls() {
@@ -221,7 +221,8 @@ struct MacWordsGuardTests {
         #expect(MacWords.forbiddenWords(in: lit.text).isEmpty, Comment(rawValue: "\(f): \u{201C}\(lit.text)\u{201D} says \(MacWords.forbiddenWords(in: lit.text).joined(separator: ", "))"))
       }
     }
-    #expect(checked > 120, "the scan really read the screens (\(checked) literals)")
+    // 117 since the menu was cut: its words are now `MacWords` constants, checked through `outsideAdvanced`
+    #expect(checked > 110, "the scan really read the screens (\(checked) literals)")
   }
 
   /// R1-7: the Core tables the views draw from. A sentence typed into one of them is shown outside Advanced unless it is allowlisted.
@@ -324,7 +325,7 @@ struct MacWordsGuardTests {
 
   /// R1-2: every door to signing out asks first.
   @Test func noDoorSignsOutWithoutTheConfirmation() throws {
-    for f in ["StatusMenu.swift", "SettingsPhoneTab.swift", "AppMenuActions.swift"] {
+    for f in ["SettingsPhoneTab.swift", "AppMenuActions.swift"] {
       let src = try String(contentsOf: Self.sources.appendingPathComponent(f), encoding: .utf8)
       #expect(!src.contains("web.signOut()"), Comment(rawValue: "\(f) signs out without asking"))
       #expect(src.contains("SignOutAction.run(web: web)"), Comment(rawValue: f))

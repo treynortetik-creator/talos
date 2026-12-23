@@ -30,6 +30,7 @@ const msg = (seq: number): MessageT => ({
 let t = 0
 let height = 0
 let scrollTop = 0
+let view = VIEW
 const cardY = new Map<string, number>()
 let grew = () => {}
 const rect = (top: number, h: number) =>
@@ -40,6 +41,7 @@ beforeEach(() => {
   t = 1000
   height = 1000
   scrollTop = 0
+  view = VIEW
   cardY.clear()
   vi.spyOn(armClock, 'now').mockImplementation(() => t)
   vi.spyOn(armClock, 'lag').mockReturnValue(0)
@@ -78,7 +80,7 @@ function open(cards: CardT[]) {
     return (isBox(this) ? height : 0) as never
   })
   vi.spyOn(proto, 'clientHeight' as never, 'get' as never).mockImplementation(function (this: HTMLElement) {
-    return (isBox(this) ? VIEW : 0) as never
+    return (isBox(this) ? view : 0) as never
   })
   Object.defineProperty(proto, 'scrollTop', {
     configurable: true,
@@ -86,7 +88,7 @@ function open(cards: CardT[]) {
       return isBox(this) ? scrollTop : 0
     },
     set(this: HTMLElement, v: number) {
-      if (isBox(this)) scrollTop = Math.max(0, Math.min(v, height - VIEW))
+      if (isBox(this)) scrollTop = Math.max(0, Math.min(v, height - view))
     },
   })
   render(
@@ -167,6 +169,151 @@ describe('a waiting card in view', () => {
     expect(sent()).toEqual([])
     t += 1
     expect(sent()).toEqual([])
+    tap('Send A')
+    expect(sent()).toEqual([a.id])
+  })
+})
+
+// The owner's report: every thread with buttons on screen opened a few messages up. While an open is landing the end wins, and
+// the button's own wait is what keeps a tap from approving a card that moved.
+describe('a thread that has just been opened on a waiting card', () => {
+  /** The card is drawn and armed, and the open is still landing. */
+  async function justOpened() {
+    const a = cardA()
+    cardY.set(a.id, 900)
+    const view = open([a])
+    await screen.findByRole('button', { name: 'Send A' })
+    act(() => grew())
+    t += ARM_MS
+    expect(scrollTop).toBe(600)
+    return { a, ...view }
+  }
+
+  it.each([0, ARM_MS / 2, ARM_MS - 1])(
+    'stays at the end through late rows, and a tap %i ms after one moved the card approves nothing',
+    async (ms) => {
+      const { a, client, sent } = await justOpened()
+      for (let i = 1; i <= 4; i++) {
+        t += ARM_MS // still for the whole wait, so the button would take a press until the row moves it
+        height += 60 // below the card: it slides up, still in view
+        addMessage(client, 2 + i)
+        act(() => grew())
+        expect(scrollTop).toBe(height - VIEW)
+      }
+      expect(jump()).toBeNull()
+      t += ms
+      tap('Send A')
+      expect(sent()).toEqual([])
+      t += ARM_MS
+      tap('Send A')
+      expect(sent()).toEqual([a.id])
+    },
+  )
+
+  it('takes no tap after creeping up the screen in steps too small to notice one by one', async () => {
+    const { a, sent } = await justOpened()
+    for (let i = 0; i < 10; i++) {
+      t += 16
+      height += 6
+      act(() => grew())
+    }
+    expect(scrollTop).toBe(660)
+    t += ARM_MS - 1
+    tap('Send A')
+    expect(sent()).toEqual([])
+    t += 1
+    tap('Send A')
+    expect(sent()).toEqual([a.id])
+  })
+
+  it('holds a button the keyboard is on', async () => {
+    await justOpened()
+    button('Send A').focus()
+    height += 600
+    act(() => grew())
+    expect(scrollTop).toBe(600)
+  })
+
+  it('ends when the owner presses in the thread: from then on the card is held', async () => {
+    const { client, box } = await justOpened()
+    fireEvent.pointerDown(box, { pointerType: 'mouse', button: 0 })
+    fireEvent.pointerUp(box, { pointerType: 'mouse', button: 0 })
+    height = 1100
+    addMessage(client, 3)
+    act(() => grew())
+    expect(scrollTop).toBe(600)
+    expect(jump()).not.toBeNull()
+  })
+
+  it('leaves an owner who scrolls up a little where they are when a row arrives', async () => {
+    const { client, box } = await justOpened()
+    fireEvent.wheel(box, { deltaY: -40 })
+    scrollTop = 560
+    fireEvent.scroll(box)
+    height = 1100
+    addMessage(client, 3)
+    act(() => grew())
+    expect(scrollTop).toBe(560)
+  })
+
+  it('ends by itself although a reply never stops growing', async () => {
+    await justOpened()
+    for (let i = 0; i < 40; i++) {
+      t += 500
+      height += 10
+      act(() => grew())
+    }
+    expect(scrollTop).toBeLessThan(height - VIEW)
+    expect(jump()).not.toBeNull()
+  })
+
+  it('waits for a picture below that takes longer than the quiet to load', async () => {
+    const { box } = await justOpened()
+    const img = box.firstElementChild!.appendChild(document.createElement('img'))
+    Object.defineProperty(img, 'complete', { value: false })
+    img.getBoundingClientRect = () => rect(350, 20)
+    act(() => grew())
+    t += 5000
+    height = 1300
+    act(() => grew())
+    expect(scrollTop).toBe(900)
+  })
+})
+
+describe('a settled thread at its end, with a button in view', () => {
+  it('shows the buttons of a question that arrives, and the earlier button waits again', async () => {
+    const { a, client, sent } = await withCard()
+    height = 1132
+    act(() =>
+      client.store.setState((s) => ({
+        ...s,
+        readySeq: 1,
+        connection: 'online',
+        messages: { general: [...(s.messages.general ?? []), { ...msg(3), choices: ['Yes', 'No'] }] },
+      })),
+    )
+    act(() => grew())
+    expect(screen.getByRole('button', { name: 'Yes' })).toBeTruthy()
+    expect(scrollTop).toBe(732)
+    expect(jump()).toBeNull()
+    t += ARM_MS - 1
+    tap('Send A')
+    expect(sent()).toEqual([])
+    t += 1
+    tap('Send A')
+    expect(sent()).toEqual([a.id])
+  })
+
+  it('keeps the end in view when the message box takes room, and the button waits again', async () => {
+    const { a, sent } = await withCard()
+    view = 352
+    act(() => grew())
+    expect(scrollTop).toBe(648)
+    expect(jump()).toBeNull()
+    t += ARM_MS - 1
+    tap('Send A')
+    expect(sent()).toEqual([])
+    t += 1
     tap('Send A')
     expect(sent()).toEqual([a.id])
   })

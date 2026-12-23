@@ -6,6 +6,7 @@ import type { BridgeContext } from '../context.ts'
 import { isKeptWake } from '../wake-me/drop.ts'
 import { ownersOwn } from '../worker/busy-line.ts'
 import type { RouteRow, WorkerStore } from '../worker/store.ts'
+import { holding } from './hold.ts'
 import { goneRows, heartbeatPastGrace, SUPERVISOR_GONE_GRACE_MS } from './reasons.ts'
 
 /** Why a session ended that is no deliberate stop: a crash, a cut turn, or a reason nobody recorded. Only these are woken again. */
@@ -69,7 +70,7 @@ export class GoneWatch {
   private missingSince: number | undefined
 
   constructor(
-    private readonly reach: (thread: string) => { to: string; reason?: ErrorCodeT },
+    private readonly reach: (thread: string) => { to: string; reason?: ErrorCodeT; why?: string },
     private readonly wake: (thread: string, reason: 'message') => void,
     private readonly switching: (thread: string) => boolean,
   ) {}
@@ -87,7 +88,10 @@ export class GoneWatch {
     const stale = !!file && !supervisorFresh(file, now)
     const seenBefore = stale && this.staleBeat === file?.supervisor.heartbeat_at
     this.staleBeat = stale ? (file?.supervisor.heartbeat_at ?? null) : null
-    const waiting = store.allWaiting().filter((row) => !this.switching(row.thread_id))
+    // a message held up to a minute for a restarting or flagged session is not a dead session's yet (hold.ts)
+    const waiting = store
+      .allWaiting()
+      .filter((row) => !this.switching(row.thread_id) && !holding(row, now, this.reach(row.thread_id).why))
     // a wake held for its own session is not a dead session's message: it is kept until the session can read it (wake-me/drop.ts)
     const heldWakes = new Set(waiting.filter((r) => isKeptWake(ctx, r)).map((r) => r.message_id))
     return [

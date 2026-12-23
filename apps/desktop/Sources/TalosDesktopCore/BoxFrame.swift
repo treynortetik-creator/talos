@@ -312,8 +312,10 @@ public enum BoxFrame {
   struct RowReading {
     var kind: RowKind
     var unknown: [String]
-    /// The row carried the auto-updater's notice (`withoutUpdateNotice`); at most one row under the box may.
+    /// The row carried the auto-updater's notice (`withoutUpdateNotice`, or its open wording); at most one row under the box may.
     var notice = false
+    /// The notice's open wording (#2429), for the audit; nil when its words were known.
+    var wording: String? = nil
   }
 
   /// How one row reads: accepted, or refused (with, when it was refused for a part's shape or an unseen mode head, that shape).
@@ -331,8 +333,9 @@ public enum BoxFrame {
 
   /// The auto-updater's notice Claude Code draws on a status row (issue 1586's real capture: `✔ Update installed · Restart to update`, older builds
   /// `… to apply`; 2.1.354 `/restart to apply`, issue 2429): a part `✔ Update installed` (or `✓`) with, straight after it, one of `restartWords`, or
-  /// as the LAST part of the row one of them cut at the pane's edge (`Restart t…`: at least 9 characters, then `…`). Only the pair is known, once on a row: either part alone,
-  /// a second pair, or other words give no known part. Returns `ps` without the pair, and whether there was one.
+  /// as the LAST part of the row one of them cut at the pane's edge (`Restart t…`: at least 9 characters, then `…`). Only the pair is known, once on
+  /// a row: either part alone or a second pair gives no known part. Returns `ps` without the pair, and whether there was one. Words not in the list
+  /// are read only by the open wording (`readRowDetailed`). box-frame.ts `withoutUpdateNotice`, the same.
   static func withoutUpdateNotice(_ ps: [String]) -> (parts: [String], notice: Bool) {
     guard let i = ps.firstIndex(where: { matches(updateInstalled, jsTrim($0)) }), i + 1 < ps.count else { return (ps, false) }
     let next = jsTrim(ps[i + 1])
@@ -360,27 +363,41 @@ public enum BoxFrame {
   /// one of Claude's mode heads (`modeHead`) or Talos's current row may also carry up to `unknownPartsPerRow` parts Talos does not know
   /// (`unknownPart`); the last part may be a known one cut at the edge. The old recorder row opens none. Any other row is read
   /// exactly. A row with a hidden character is refused whole. box-frame.ts `rowKind`.
-  static func readRowDetailed(_ row: String, tip: Bool = true) -> RowRead {
+  ///
+  /// Open wording (#2429), so the next rewording of the update notice silences no thread: a part that is none of `restartWords` is taken straight
+  /// after `✔ Update installed` only as the row's LAST part, passing `tipPart`, with the rest of the row before the notice being Talos's row or a
+  /// mode row on its own (never the old recorder row, Main's row or the notice alone). It counts as the one notice under the box, and is returned as
+  /// `wording` for the audit. `fresh` false (`freshUnderBox`) reads no tip and no open wording.
+  static func readRowDetailed(_ row: String, fresh: Bool = true) -> RowRead {
     let raw = DialogMatcher.clean(row)
     if hasHiddenScalars(raw) { return .refused(shape: nil) }
     let c = digitsAsN(raw)
     if c.isEmpty { return .row(RowReading(kind: .claude, unknown: [])) }
-    let (ps, notice) = withoutUpdateNotice(withoutRemoteMarker(parts(raw)))
+    var (ps, notice) = withoutUpdateNotice(withoutRemoteMarker(parts(raw)))
+    var wording: String?
+    let at = ps.count - 2
+    if fresh, !notice, at >= 1, matches(updateInstalled, jsTrim(ps[at])), tipPart(jsTrim(ps[at + 1])) {
+      wording = jsTrim(ps[at + 1])
+      ps.removeSubrange(at...)
+      notice = true
+    }
     // the notice alone on its row
     if ps.isEmpty { return .row(RowReading(kind: .claude, unknown: [], notice: notice)) }
-    if claudeParts(ps) { return .row(RowReading(kind: .claude, unknown: [], notice: notice)) }
     let first = jsTrim(ps[0])
     let current = matches(talosStatusLine, first)
     // Main's own status line (`mainStatusRow`): read like the old row, which opens no unknown part, and with the current row's tip slot
     let main = !current && (matches(mainStatusRow, first) || (ps.count == 1 && mainRowCut(first)))
     let ours = current || main || matches(oldRecorderRow, first)
+    let head = matches(modeHead, first)
+    // an open wording only on a row that is Talos's or a mode row without it
+    if wording != nil && !(current || head) { return .refused(shape: nil) }
+    if claudeParts(ps) { return .row(RowReading(kind: .claude, unknown: [], notice: notice, wording: wording)) }
     let rest = Array(ps.dropFirst())
-    if ours && claudeParts(rest) { return .row(RowReading(kind: .recorder, unknown: [], notice: notice)) }
+    if ours && claudeParts(rest) { return .row(RowReading(kind: .recorder, unknown: [], notice: notice, wording: wording)) }
     // Claude Code's rotating tip at the right end of Talos's own row (the voice tip of 2.1.353, real-2.1.353-voice-tip): `tipSlot`
-    if tip && (current || main) && tipSlot(raw, first: first, rest: rest) { return .row(RowReading(kind: .recorder, unknown: [], notice: notice)) }
+    if fresh && (current || main) && tipSlot(raw, first: first, rest: rest) { return .row(RowReading(kind: .recorder, unknown: [], notice: notice)) }
     // only a mode head seen in the captures, or Talos's current row, opens unknown parts. A mode head of the general mode-part shape
     // that is not one of them: the row reads exactly (refused), and the head's shape is audited
-    let head = matches(modeHead, first)
     guard current || head else {
       return matches(modeLike, digitsAsN(first)) ? .refused(shape: "mode " + refusedShape(first)) : .refused(shape: nil)
     }
@@ -395,7 +412,7 @@ public enum BoxFrame {
       unknown.append(jsTrim(p))
     }
     guard unknown.count <= unknownPartsPerRow else { return .refused(shape: nil) }
-    return .row(RowReading(kind: current ? .recorder : .claude, unknown: unknown, notice: notice))
+    return .row(RowReading(kind: current ? .recorder : .claude, unknown: unknown, notice: notice, wording: wording))
   }
 
   // MARK: the tip slot at the right end of Talos's own row (#2105)
@@ -429,14 +446,15 @@ public enum BoxFrame {
     return jsTrim(tail).components(separatedBy: " · ") == rest
   }
 
-  static func readRow(_ row: String, tip: Bool = true) -> RowReading? {
-    if case .row(let r) = readRowDetailed(row, tip: tip) { return r }
+  static func readRow(_ row: String, fresh: Bool = true) -> RowReading? {
+    if case .row(let r) = readRowDetailed(row, fresh: fresh) { return r }
     return nil
   }
 
   /// The first row under the box that reads only through what Claude Code 2.1.353 added (a context part, or Talos's row with a tip at its
-  /// right end), cleaned; nil when none does. With a dialog or a select drawn above the box the key guard reads those rows strictly (as
-  /// before 2.1.353) and refuses such a row (#2105, R1-1): a tip or a countdown is no sign the box is the live frame. box-frame.ts `freshUnderBox`.
+  /// right end) or through an update notice's open wording (#2429), cleaned; nil when none does. With a dialog or a select drawn above the box
+  /// the key guard reads those rows strictly and refuses such a row (#2105, R1-1): a tip, a countdown or words nobody knows are no sign the box
+  /// is the live frame. box-frame.ts `freshUnderBox`.
   static func freshUnderBox(_ rows: [String], bottomRule: Int) -> String? {
     guard bottomRule + 1 < rows.count else { return nil }
     for r in rows[(bottomRule + 1)...] {
@@ -450,7 +468,7 @@ public enum BoxFrame {
         let head = String(n.dropLast())
         return head.count >= 2 && contextCutParts.contains { $0.hasPrefix(head) && $0 != head }
       }
-      if ctx || (readRow(r) != nil && readRow(r, tip: false) == nil) { return raw }
+      if ctx || (readRow(r) != nil && readRow(r, fresh: false) == nil) { return raw }
     }
     return nil
   }
@@ -458,10 +476,13 @@ public enum BoxFrame {
   static func rowKind(_ row: String) -> RowKind? { readRow(row)?.kind }
 
   /// The shapes (`unknownShape`) of the parts Talos does not know on the rows under the box (`rows`: without escapes; `bottomRule`: the
-  /// box's bottom rule), for the audit.
+  /// box's bottom rule), an update notice's open wording among them, for the audit.
   public static func unknownShapes(_ rows: [String], bottomRule: Int) -> [String] {
     guard bottomRule + 1 < rows.count else { return [] }
-    return rows[(bottomRule + 1)...].flatMap { readRow($0)?.unknown ?? [] }.map(unknownShape)
+    return rows[(bottomRule + 1)...].flatMap { r -> [String] in
+      guard let read = readRow(r) else { return [] }
+      return read.unknown + (read.wording.map { [$0] } ?? [])
+    }.map(unknownShape)
   }
 
   /// The shapes (`refusedShape`) of the parts that refused rows under the box for their shape, and of mode heads Talos has not seen,

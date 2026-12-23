@@ -172,7 +172,7 @@ const renewed = (name: string): string[] => fresh(name).map((l) => l.replaceAll(
 
 describe('which stops get a card', () => {
   test('a question: the line with Open terminal only, no card (the owner answers in the thread)', async () => {
-    const { lines } = await lineOnly({ name: 'trailing-question', age: 60_000 })
+    const { lines } = await lineOnly({ name: 'trailing-question', age: 3 * 60_000 })
     expect(lines.map((m) => m.text)).toEqual([STOP_LINE.text('Trip')])
     expect(lines[0]?.actions).toEqual([{ kind: 'open_terminal', thread: 'trip' }])
   })

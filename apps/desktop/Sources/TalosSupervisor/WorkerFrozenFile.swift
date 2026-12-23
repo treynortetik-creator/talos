@@ -48,7 +48,10 @@ extension WorkerManager {
   /// The file read (or is confirmed missing): the freeze is over and the record of the line about it goes, on every good read, so a later
   /// break is told again even after a clean restart.
   func fileReadsAgain() {
-    if fileRefused { audit("workers_file_readable path=\"\(WorkerNotice.logValue(workersJson))\"") }
+    if fileRefused {
+      audit("workers_file_readable path=\"\(WorkerNotice.logValue(workersJson))\"")
+      emit(.fileReadable)
+    }
     fileRefused = false
     forgetNoticeRecord(frozen.thread ?? notifyThread(), kind: Self.fileNoticeKind)
     frozen.notice.reset()  // a post still in flight answers a freeze that is over

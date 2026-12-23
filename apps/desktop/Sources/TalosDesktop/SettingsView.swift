@@ -46,6 +46,7 @@ struct SettingsView: View {
   @ObservedObject var awake = KeepAwake.shared
   @ObservedObject var updates = UpdateController.shared
   @ObservedObject var status = StatusCoordinator.shared
+  @ObservedObject var helper = SuperviseAgentHost.shared
   @State var cfg = DesktopConfig.defaults
   @State var loaded = false
   /// `sdk_default` as desktop.json says it, read again on every reload: the config holds no copy of it (`SdkDefault`).
@@ -106,6 +107,14 @@ struct SettingsView: View {
     }
     .frame(minWidth: 820, idealWidth: SP.width, minHeight: 560, idealHeight: SP.height)
     .background(SP.cream)
+    .sheet(
+      isPresented: $joinOpen,
+      onDismiss: {
+        // joining set the address behind this window's back: the box follows it
+        cfg = model.configNow
+        drafts.follow(model.configNow)
+      }
+    ) { joinSheet }
     .environment(\.colorScheme, .light)  // cream either way: the text is fixed ink, like the About and update windows
     .onAppear {
       cfg = model.configNow
@@ -139,6 +148,11 @@ struct SettingsView: View {
   private func takeJoinRequest() {
     guard nav.joinRequested else { return }
     nav.joinRequested = false
+    openJoin()
+  }
+
+  /// Puts the Join a server sheet up with the field empty.
+  func openJoin() {
     join.reset()
     joinOpen = true
   }

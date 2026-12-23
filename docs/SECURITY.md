@@ -614,7 +614,7 @@ the backstop: it cannot stop a change, it tells the owner about one.
   goes to the supervisor, which checks the owner's Stop. The supervisor reads the control
   file strictly (no link, a small regular file, exactly the words `talos-app supervise` writes), and an update adds these files'
   deny rules to the settings Main is launched with, so guards installed earlier cover them without `install-guards` run again.
-  **Restart in the Mac app counts as "the owner at a terminal" (#1487).** After the owner's own "Quit Talos and stop your agent",
+  **Restart in the Mac app counts as "the owner at a terminal" (#1487).** After the owner's own "Quit Talos and my agent" (or a Stop),
   pressing Restart in the menu or in Settings, or Start again in setup, lifts that Stop. The app reads the most recent input event
   AppKit handed out (`NSApp.currentEvent`; an Accessibility press runs a button's action with no event of its own) at the press: a left mouse button or a Return
   or Space key, under a second old, from the hardware and not posted by any process, none of Talos's own in flight, and in the

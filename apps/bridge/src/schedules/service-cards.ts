@@ -24,9 +24,10 @@ import {
   type ValidateResult,
   WAKE_ID_PREFIX,
 } from '@talos-app/protocol'
+import { cardProblemForAgent, cardProblemLine } from '../card-problem-text.ts'
 import type { LedgerRow } from '../cards-ledger.ts'
 import { localClock } from '../clock-meta.ts'
-import { defaultThreadRef, threadRef } from '../context.ts'
+import { type BridgeContext, defaultThreadRef, postSystemNotice, threadRef } from '../context.ts'
 import { cardCreateFrame, cardUpdateFrame } from '../frames-out.ts'
 import { TEST_REQUIRED_FIELD, testRequiredProblem, untestedWarning } from '../heartbeat/tested.ts'
 import { cardActionNotification, systemNotification } from '../notify.ts'
@@ -310,7 +311,7 @@ export async function applyCard(this: ScheduleService, row: LedgerRow, approved:
   let ended = false
   const finish = async (ok: boolean, text: string) => {
     ended = true
-    await this.endCard(row, cardId, ok, text)
+    await this.endCard(row, cardId, ok, text, true)
   }
   try {
     await this.applyCardInner(approved, finish)
@@ -327,7 +328,15 @@ export async function applyCard(this: ScheduleService, row: LedgerRow, approved:
 }
 
 /** The card's last word: ledger, card.update, a refresh, and the agent told. Only the bridge's own write path calls it. */
-export async function endCard(this: ScheduleService, row: LedgerRow, cardId: string, ok: boolean, text: string) {
+export async function endCard(
+  this: ScheduleService,
+  row: LedgerRow,
+  cardId: string,
+  ok: boolean,
+  text: string,
+  /** The owner tapped on a card, maybe from the lock screen where a failed card makes no sound: a failure also leaves a line in the thread. */
+  tellOwnerOnFailure = false,
+) {
   const { ctx } = this
   const closed = ctx.ledger.finish(cardId, ok)
   this.forgetCard(cardId)
@@ -337,6 +346,12 @@ export async function endCard(this: ScheduleService, row: LedgerRow, cardId: str
     await this.refresh().catch(() => {})
     return
   }
+  // Only the first close gets here, so one line per card, also after a restart. Posted before the relay's answer to card.update is
+  // awaited (up to 8 s), so a stop in that wait cannot lose it; its rows are written before its first await. It pushes (not silent).
+  if (!ok && tellOwnerOnFailure)
+    void postSystemNotice(ctx, cardProblemLine(row.binding.title, text, row.resolution), {
+      thread: cardThread(ctx, row),
+    }).catch(() => {})
   await ctx.transport
     .sendDurable(
       cardUpdateFrame(this.now(), {
@@ -351,8 +366,10 @@ export async function endCard(this: ScheduleService, row: LedgerRow, cardId: str
   await ctx
     .emit(
       systemNotification({
-        thread: threadRef(ctx, row.thread_id),
-        text: `Card ${cardId} → PRIMARY. The bridge applied it: ${text} Nothing for you to do.`,
+        thread: cardThread(ctx, row),
+        text: ok
+          ? `Card ${cardId} → PRIMARY. The bridge applied it: ${text} Nothing for you to do.`
+          : cardProblemForAgent(cardId, text),
         ts: this.iso(),
         id: `${cardId}-applied`,
       }),
@@ -482,6 +499,13 @@ export async function applyCardInner(
   return finish(true, text)
 }
 
+/** The card's thread, or the default thread when it was deleted meanwhile (as settings cards do). */
+const cardThread = (ctx: BridgeContext, row: LedgerRow) =>
+  ctx.config.thread(row.thread_id) ? threadRef(ctx, row.thread_id) : defaultThreadRef(ctx)
+
+/** The scheduler may have written the job before the bridge stopped: it is not said to be unsaved. */
+const RESTARTED_SAVING = 'The bridge restarted while saving this. Check it in Schedules, then ask again.'
+
 /** A restart can leave an approved card between "resolved" and "done"; it must not hang there. */
 export async function failStuckCards(this: ScheduleService) {
   if (this.stopped) return
@@ -493,6 +517,11 @@ export async function failStuckCards(this: ScheduleService) {
     if (row.binding.kind === 'dialog') continue // the dialog-card service settles its own cards after a restart
     if (row.binding.kind === 'undo') continue // UndoCards.recover() says what may be true after a restart
     if (!this.ctx.ledger.finish(row.id, false)) continue // closed by someone else meanwhile: say nothing more
+    // The owner approved it and may have left; the restart is the only word they get. Now, before the relay's answer is awaited.
+    if (row.binding.kind === 'schedule')
+      void postSystemNotice(this.ctx, cardProblemLine(row.binding.title, RESTARTED_SAVING, row.resolution), {
+        thread: cardThread(this.ctx, row),
+      }).catch(() => {})
     await this.ctx.transport
       .sendDurable(
         cardUpdateFrame(this.now(), {
@@ -503,13 +532,27 @@ export async function failStuckCards(this: ScheduleService) {
             text:
               row.binding.kind === 'app_action'
                 ? 'The bridge restarted before this finished. It may not have run. Check before asking again.'
-                : 'The bridge restarted before this was saved. Check it in Schedules, then ask again.',
+                : RESTARTED_SAVING,
             ...(row.binding.kind === 'app_action' ? { ran: 'unknown' as const } : {}),
             at: this.iso(),
           },
         }),
       )
       .catch(() => {})
+    // The agent hears it as for any failed card.
+    if (row.binding.kind === 'schedule') {
+      const thread = cardThread(this.ctx, row)
+      await this.ctx
+        .emit(
+          systemNotification({
+            thread,
+            text: cardProblemForAgent(row.id, RESTARTED_SAVING),
+            ts: this.iso(),
+            id: `${row.id}-applied`,
+          }),
+        )
+        .catch(() => {})
+    }
   }
 }
 

@@ -21,6 +21,7 @@ import {
   type AgentRule,
   type AgentSettingPath,
   type AlsoHigh,
+  isDesktopJsonKey,
   readSettingValue,
   SETTINGS_TABLE,
   sessionRefusal,
@@ -826,7 +827,8 @@ export const ConfigCardPayload = z.strictObject({
     .array(
       z.strictObject({
         path: z.string().max(80).refine(isAgentConfigPath, 'not a setting the agent may propose'),
-        old: z.unknown(),
+        // absent is null: a card drawn before an unset value was written as null lost the key in JSON, and may still be waiting
+        old: z.unknown().default(null),
         new: z.unknown(),
       }),
     )
@@ -894,7 +896,7 @@ export function describeValue(path: AgentConfigPath, v: unknown, config?: AgentC
     const parent = key ? parentThread(config, t.id) : undefined
     if (key && parent?.session_opts?.[key] !== undefined) return `same as ${parent?.id}`
   }
-  return (t ? ruleOf(t).show?.(v) : undefined) ?? String(v)
+  return (t ? ruleOf(t).show?.(v) : undefined) ?? (v === null || v === undefined ? 'not set' : String(v))
 }
 export const describeChange = (c: ConfigChange, config?: AgentConfigT): string =>
   `${labelOfPath(c.path)}: ${describeValue(c.path, c.old, config)} → ${describeValue(c.path, c.new, config)}`
@@ -911,6 +913,8 @@ export function undoText(changes: ReadonlyArray<ConfigChange>, config?: AgentCon
     if (t?.kind === 'thread_field' && t.field === 'archived' && c.new === true) return `unarchive thread ${t.id}`
     // the agent never turns the lock off: the owner does
     if (c.path === 'settings_lock') return 'turn Lock Talos settings off in Settings'
+    // the Mac app's own switches: what one was before is not known here, so no old value is named
+    if (isDesktopJsonKey(c.path)) return `change ${labelOfPath(c.path)} back in the Mac app's settings`
     // a theme that turns out unreadable still has a way back that needs no reading of the screen
     if (c.path === 'theme')
       return `${labelOfPath(c.path)} back to ${describeValue(c.path, c.old)}, or say "reset the theme"`

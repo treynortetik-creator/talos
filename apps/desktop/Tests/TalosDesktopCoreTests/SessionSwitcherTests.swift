@@ -103,7 +103,7 @@ struct SessionSwitcherTests {
     guard case .failed(let title, let detail) = content("x") else { Issue.record("not failed"); return }
     #expect(title.contains("x") && detail.contains("resume_missing") && detail.contains("boom"))
     let noScreen = SessionSwitcher.entries(main: .init(state: .notStarted, hasScreen: false), workers: nil)
-    if case .note(let t) = SessionSwitcher.content(for: noScreen[0], workers: nil) { #expect(t.contains("Start your agent")) } else {
+    if case .note(let t) = SessionSwitcher.content(for: noScreen[0], workers: nil) { #expect(t.contains("Start my agent")) } else {
       Issue.record("main with no session should be a note")
     }
   }
@@ -159,7 +159,7 @@ struct SessionSwitcherTests {
     #expect(WorkerNotice.promptName(.loginExpired) == "sign in")
     #expect(
       WorkerNotice.line(screen: .loginExpired)
-        == "This thread's session is waiting on a 'sign in' prompt: Claude Code is signed out. Choose Sign in to Claude again in the Talos menu on the Mac.")
+        == "This thread's session is waiting on a 'sign in' prompt: Claude Code is signed out. Choose Sign in to Claude in the Talos menu on the Mac.")
   }
 
   // MARK: Main on the SDK has no terminal
@@ -167,7 +167,7 @@ struct SessionSwitcherTests {
   static let sdkRunningText =
     "Main runs inside the Talos app on this Mac, so it has no terminal. Talk to it in its thread; the Agent panel shows what it is doing."
   static let sdkNotRunningText =
-    "Main runs inside the Talos app on this Mac and isn't running right now. Menu bar item → Start your agent."
+    "Main runs inside the Talos app on this Mac and isn't running right now. Menu bar item → Start my agent."
 
   @Test func sdkMainRunningIsLiveWithNoTerminalToAttachEvenIfAScreenIsReported() {
     let e = SessionSwitcher.mainEntry(.init(state: .running, hasScreen: true, onSdk: true))
@@ -186,7 +186,7 @@ struct SessionSwitcherTests {
   @Test func paneMainKeepsItsWordingBecauseOnSdkDefaultsToFalse() {
     #expect(SessionSwitcher.MainFacts(state: .running, hasScreen: true).onSdk == false)
     let e = SessionSwitcher.mainEntry(.init(state: .notStarted, hasScreen: false))
-    #expect(e.detail == "Main hasn't started yet. Menu bar item → Start your agent.")
+    #expect(e.detail == "Main hasn't started yet. Menu bar item → Start my agent.")
     #expect(SessionSwitcher.mainEntry(.init(state: .running, hasScreen: true)).canAttach)
   }
 }

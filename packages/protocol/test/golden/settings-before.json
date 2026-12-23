@@ -4297,7 +4297,7 @@
           "changes": [
             {
               "path": "work.thread",
-              "old": "__undefined__",
+              "old": null,
               "new": "general"
             }
           ]
@@ -4307,7 +4307,7 @@
           "changes": [
             {
               "path": "work.thread",
-              "old": "__undefined__",
+              "old": null,
               "new": "general"
             }
           ],
@@ -7609,7 +7609,7 @@
     "card_lines": [
       "Agent name: Talos → Atlas",
       "Your name: You → Alex Example",
-      "threads: undefined → [object Object],[object Object]",
+      "threads: not set → [object Object],[object Object]",
       "Default thread: general → general",
       "Timezone: UTC → Europe/Paris",
       "Quiet hours: off → 22:00 to 07:00",
@@ -7617,7 +7617,7 @@
       "Thread names in notifications: fixed threads only → all threads",
       "Spoken replies: never → always",
       "Driving mode until: off → 2026-11-06T10:00:00.000Z",
-      "Work alert thread: undefined → general",
+      "Work alert thread: not set → general",
       "Work section name: Work systems → Work",
       "Work note: Ask your IT team before connecting these. → Ask first.",
       "Model list: default, opus, sonnet, haiku → default, opus",
@@ -7631,10 +7631,10 @@
       "Lock Talos settings: off → undefined",
       "Thread sessions: on → [object Object]",
       "Colour theme: talos → paper",
-      "New threads use the SDK runtime: undefined → undefined",
-      "Update the Mac app by itself: undefined → undefined",
-      "Unstick Main by itself: undefined → undefined",
-      "Keep the Mac awake on power: undefined → undefined"
+      "New threads use the SDK runtime: not set → not set",
+      "Update the Mac app by itself: not set → not set",
+      "Unstick Main by itself: not set → not set",
+      "Keep the Mac awake on power: not set → not set"
     ],
     "read_default": [
       "Talos",
@@ -7647,7 +7647,7 @@
       "fixed_only",
       "never",
       null,
-      "__undefined__",
+      null,
       "Work systems",
       "Ask your IT team before connecting these.",
       ["default", "opus", "sonnet", "haiku"],
@@ -7661,10 +7661,10 @@
       false,
       true,
       "talos",
-      "__undefined__",
-      "__undefined__",
-      "__undefined__",
-      "__undefined__"
+      null,
+      null,
+      null,
+      null
     ],
     "patch_for_all": {
       "agent": {

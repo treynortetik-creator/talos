@@ -111,7 +111,7 @@ apps/desktop/scripts/install.sh --from-release <https URL or path> --sha256 <sha
 
 ### Automatic updates
 
-A Talos installed from a release updates itself from the public repo's releases. Mac settings → General → "Update Talos
+A Talos installed from a release updates itself from the public repo's releases. Mac Permissions & Startup → General → "Update Talos
 automatically" (`desktop.json` `auto_update`) turns it on or off. It is on for a new install. A `desktop.json` written before the
 setting existed has no `auto_update` key and reads as off, so a Mac that is kept up to date another way stays that way until its
 owner switches it on.
@@ -179,10 +179,10 @@ owner switches it on.
   "Version" commit before HEAD. With no release to compare with, CI and a release run fail (exit 2); the push gate warns and passes.
   The last word is `scripts/publish-public.sh`: on a release parent it runs the same check on the parent release's `kit/` (the public
   tree that really shipped) against the export, and refuses to stage the snapshot when they differ and `kit/VERSION` is the same.
-- **Check for Updates.** The Talos menu (under About) and the menu bar menu have "Check for Updates...", which runs the check now
+- **Check for Updates.** The Talos menu (under About) has "Check for Updates...", as does the General tab of Mac Permissions & Startup; it runs the check now
   and opens a small window (`UpdateWindow`) that shows the updater's live step (`UpdateStatus`): checking, downloading, up to date,
   waiting for the relay (both builds, and what to do), waiting for a quiet moment (and why), getting ready, restarting the agent,
-  done, or the failure in one line with the log's path. While the code folder waits for the owner's OK the window says "Allow Talos to update itself?" with an Allow updates button. Once a release is downloaded and verified the item reads "Update to x..."
+  done, or the failure in one line with the log's path. While the code folder waits for the owner's OK the window says "Allow Talos to update itself?" with an Allow updates button. Once a release is downloaded and verified the menu bar menu shows "Install update...", the other two read "Update to x..."
   with a dot and a banner says so once (a panel that never takes focus and can never become key); "Update now" runs the same
   prepare, swap and health gate, skipping only the 2-hour wait and the 2-minute notice: while a turn is running or the owner is typing
   it stays waiting ("Waiting for your agent to finish its turn") and NOTHING moves (the code folder stays on the old commit under the
@@ -285,7 +285,7 @@ apps/desktop/scripts/install.sh --rollback
    waits for your Allow on a card. A switch by the agent to Bypass all always posts a visible line to your phone ("Your agent asked to switch itself to Bypass all, and the setting is saved", with the way back and when it takes effect: the restart waits for the agent to finish, and the Mac cannot know you asked, so it says what happened and how to undo it), and the Mac's startup popup for the changed launch is titled "Start with Bypass all?" (the phone card for that dialog still uses the shared wording; naming the mode there needs a protocol change).
 3. **Permissions**: press each **Ask now** and approve; add Talos to Full Disk Access, Accessibility and Screen Recording
    if you want the agent to use them.
-4. **Sign in**: menu, **Sign in...** pairs the Talos window with your relay as another device. It runs
+4. **Sign in**: **Connect this Mac…** pairs the Talos window with your relay as another device. It runs
    `talos-app enroll --label "Mac app"`, shows four words, and you type `y` in the small terminal pane when they match
    (the same check as [`SETUP.md`](SETUP.md) step 5).
 5. Quit the Terminal session, then Start your agent in Talos. The pane shows the development-channel warning;
@@ -323,7 +323,7 @@ apps/desktop/scripts/install.sh --rollback
 
    **After an update that brings the seal** the first start asks once (the card): an unsealed `confirmed_launch` cannot be told
    from one a program wrote, so it is cleared once (`launch_trust` in `desktop.json` records that the step ran, version 2 with the SHA-256
-   fingerprint; set it back to 0 to run it again). **To get the old behaviour back**, turn **Press Enter for me** off in the Mac settings (`auto_confirm_restart`
+   fingerprint; set it back to 0 to run it again). **To get the old behaviour back**, turn **Press Enter for me** off in Mac Permissions & Startup (`auto_confirm_restart`
    false): Talos then never presses the key by itself, and the card and the pane are both yours to answer.
 
 While the same agent is still running in Terminal, Talos refuses to start a second one ("another session holds the
@@ -357,7 +357,7 @@ channels"), so a chat channel does not lose its connection by accident.
   then restart the agent.
 - **Join a server.** On a new Mac, setup asks for the invite before Start. Paste the link from email or Slack and confirm the
   server name. Opening the link on a phone shows how to use it on the Mac. “I don't have an invite” continues setup on this Mac.
-  You can also join later from Mac settings, Advanced, “Join a server...”. The field reads the link tolerantly (`InviteInput.parse`, the Swift twin of
+  You can also join later from Mac Permissions & Startup, Advanced, “Join a server...”. The field reads the link tolerantly (`InviteInput.parse`, the Swift twin of
   `parseInvite`, held to the shared vectors in `packages/protocol/test-vectors/invite-parse.json`) and asks "Join <server>?";
   nothing runs before that. Joining runs `talos-app join --link - --json` and writes the link (rebuilt from what was read, so a host and
   a code become the same link) plus a newline to its standard input: the invite code is never in the arguments, so `ps` never shows it.
@@ -387,30 +387,42 @@ channels"), so a chat channel does not lose its connection by accident.
 
 The icon is Talos's helmeted head, drawn in one colour so macOS tints it for light and dark menu bars.
 
-The first lines of the menu spell it out: `Session: busy`, `Bridge: ...`, `Relay: reachable`, `Needs you: N`.
+The menu under the icon is short, with no submenus:
+
+1. One line that says how things are ("Talos is working", "Your agent is off", "Talos can't reach its server", ...), and at
+   most one button under it that fixes it.
+2. **Open Talos**, **Send a quick message…**, **Restart my agent** (not shown while the button above is **Start my agent**).
+3. **Sign in to Claude…** (with the agent on the SDK it is always there, since the app cannot always tell that the sign-in
+   ran out; in the terminal, only while the agent is signed out), **Install update…** (only when one is ready),
+   **Allow updates…** (only while an answer is owed), **Settings…**, **Mac Permissions & Startup…**, and, below a divider, one Quit item:
+   **Quit Talos** when the agent keeps running (tmux), **Quit Talos and my agent** when it stops with the app.
+
+**Settings…** opens the Settings inside the Talos window. While that page cannot help (no server joined, signed out, or it
+cannot load) it opens the Mac window instead. **Mac Permissions & Startup…** opens the Mac window: Your agent (status, Start and
+Stop), Phone & Mac, Privacy & access, General (Help & about, updates) and Advanced.
 
 The Bridge line is read from `$TALOS_APP_HOME/status.json`, which the live bridge rewrites every 15 seconds and whenever
 its connection changes (see [`bridge.md`](bridge.md), "status.json"). It says healthy only if the file is under 45 seconds
 old, the process in it is still running, it is the live bridge, and it is connected to the relay. **A bridge that was
-already running before you updated never wrote that file: restart the agent once** (Quit and stop the agent, Start your agent)
+already running before you updated never wrote that file: restart the agent once** (**Restart my agent**)
 and the Bridge line leaves "unknown". `talos-app status` and `talos-app status --json` show the same facts from a terminal.
 
 ## Everyday use
 
-| I want to...                                                   | Do this                                                                                                           |
-| -------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
-| Open the app in a window                                       | Menu, **Show Talos**. Closing the window only hides it.                                                           |
-| Read Help                                                      | Menu, **Talos Help** (or Help, Talos Help at the top of the screen). It opens the Help page in the Talos window.  |
-| See or type into the agent                                     | Menu, **Terminals…**. It is the real session; closing the window does not stop the agent.                         |
-| See the agent or a thread's session in the Talos window        | Sidebar, **Terminal** (Mac app only), then the tabs across the top (below). Leaving it ends only the view.        |
-| Send a quick message from any app                              | The compose hotkey, type or dictate, Command-Return. Esc closes without sending. Change it in Settings, General.  |
-| Put a screenshot in a thread from any app                      | Control-Option-Command-S, drag a region: it waits in the last thread's box, unsent. Change it: Settings, General. |
-| See a thread's own session, or answer a question it stopped on | Menu, **Terminals…**, then pick the thread in the sidebar (below).                                                |
-| Stop or restart the agent                                      | Menu, **Stop your agent** / **Restart your agent**. **Quit and stop the agent** also ends the session.            |
-| Start Talos when I log in                                      | Settings, General. Off by default.                                                                                |
-| Turn the companion on                                          | Settings, **Talos on screen**, or the menu.                                                                       |
-| Update Talos                                                   | Build again and run `install.sh`; a tmux agent keeps running through it.                                          |
-| Go back to running it in Terminal                              | Menu, **Copy Terminal command**, then **Quit and stop the agent**, then paste the command in Terminal.            |
+| I want to...                                                   | Do this                                                                                                                                                                                                                                               |
+| -------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Open the app in a window                                       | Menu, **Open Talos**. Closing the window only hides it.                                                                                                                                                                                               |
+| Read Help                                                      | **Talos Help** under Help at the top of the screen, or on the General tab of Mac Permissions & Startup.                                                                                                                                               |
+| See or type into the agent                                     | Window, **Show my agent's screen…**, or the same button on the Advanced tab. It is the real session; closing it stops nothing.                                                                                                                        |
+| See the agent or a thread's session in the Talos window        | Sidebar, **Terminal** (Mac app only), then the tabs across the top (below). Leaving it ends only the view.                                                                                                                                            |
+| Send a quick message from any app                              | The compose hotkey, type or dictate, Command-Return. Esc closes without sending. Change it: Mac Permissions & Startup.                                                                                                                                |
+| Put a screenshot in a thread from any app                      | Control-Option-Command-S, drag a region: it waits in the last thread's box, unsent. Change it: Mac Permissions & Startup.                                                                                                                             |
+| See a thread's own session, or answer a question it stopped on | Window, **Show my agent's screen…**, then pick the thread in the sidebar (below).                                                                                                                                                                     |
+| Stop or restart the agent                                      | Menu, **Restart my agent**. **Stop your agent** is in Mac Permissions & Startup, Your agent; **Quit Talos and stop my agent** there ends the agent where quitting alone would leave it running; a thread that runs without a window may keep running. |
+| Start Talos when I log in                                      | Mac Permissions & Startup, General. Off by default.                                                                                                                                                                                                   |
+| Turn the companion on                                          | Mac Permissions & Startup, General, or the Window menu.                                                                                                                                                                                               |
+| Update Talos                                                   | Build again and run `install.sh`; a tmux agent keeps running through it.                                                                                                                                                                              |
+| Go back to running it in Terminal                              | Mac Permissions & Startup: **Copy Terminal command** on Advanced, **Stop your agent** on Your agent, then paste it in Terminal.                                                                                                                       |
 
 ## How a new reply reaches you
 
@@ -430,7 +442,7 @@ With the companion on, a new reply in a thread comes from him, not from a macOS 
 
 ## The Terminals window: Main and every thread session
 
-**Terminals…** (menu bar item, or Window → Terminals…; it has no key, because ⌘K is Search in the Talos window) is one window. The **Sessions** tab has a sidebar listing Main and
+**Terminals…** (Window → Show my agent's screen…; it has no key, because ⌘K is Search in the Talos window) is one window. The **Sessions** tab has a sidebar listing Main and
 every thread session, each with a state badge: Working, Idle, Parked, Stopping, Failed or Needs you (Main shows Live, Starting,
 Stopping or Not started). Click an entry, or press ⌘1 to ⌘9 while the window is in front, and the terminal beside the list
 switches to that tmux session. The list follows the sessions live. Switching ends only our own viewer: every session keeps

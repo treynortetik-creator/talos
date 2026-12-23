@@ -28,7 +28,7 @@ export function hostWords(host: Host | null): HostWords {
       computer: 'your Mac',
       app: 'the Mac app',
       offline: 'Your Mac is offline.',
-      restart: 'On your Mac, choose Restart your agent in the Talos menu bar.',
+      restart: 'On your Mac, choose Restart my agent in the Talos menu bar.',
       signin: null,
       restore: null,
     }
@@ -137,13 +137,13 @@ const MAC_STEPS: HostSteps = {
   keyDetail: 'On this Mac, run talos-app doctor --key-details for the public key your server needs.',
   superseded: `Talos on the older computer reconnects on its own within a minute or two. If it does not, this Mac’s key is probably in use elsewhere, so it needs a new one. ${ADVANCED_STEP} on this Mac, run talos-app rotate.`,
   asleep: (days) =>
-    `Wake the Mac and open Talos on it: if your agent has stopped, choose Start your agent in the Talos menu bar. Your messages wait on the server for up to ${days}.`,
+    `Wake the Mac and open Talos on it: if your agent has stopped, choose Start my agent in the Talos menu bar. Your messages wait on the server for up to ${days}.`,
   modQuiet: 'Check that Claude is still running on your Mac with the Talos mod loaded.',
   loginProof: "This device couldn't prove its key. Open Talos on your Mac and connect this device again.",
   answerThere:
-    'It stopped at a question only the Mac can answer. In the Talos menu bar, choose Advanced, then Show my agent’s screen…. In Talos Terminal, pick this thread under Thread agents, and answer it there. Then press Restart here to start it again',
+    'It stopped at a question only the Mac can answer. On your Mac, open Mac Permissions & Startup from the Talos menu bar, go to Advanced and press Show my agent’s screen. In Talos Terminal, pick this thread under Thread agents, and answer it there. Then press Restart here to start it again',
   lookThere:
-    "It stopped for a reason this version doesn't know. In the Talos menu bar, choose Advanced, then Show my agent’s screen…, to see what happened",
+    "It stopped for a reason this version doesn't know. On your Mac, open Mac Permissions & Startup from the Talos menu bar, go to Advanced and press Show my agent’s screen, to see what happened",
   rotate: `If you did not start Talos on a second computer on purpose, this Mac needs a new key. ${ADVANCED_STEP} on this Mac, run talos-app rotate.`,
   dialogHere: "This prompt can't be shown here. Answer it at the Mac.",
   dialogExpired: 'Expired. Nobody answered in time; your agent is still waiting at the Mac.',
@@ -159,9 +159,9 @@ export const PAIR_WAYS = 'on a Mac, open the Talos app and use the code it shows
 export const MAC_APP_CONNECT = 'In the Talos menu bar item on this Mac, choose Connect this Mac…'
 /** A phone or another browser, for a Mac: the Mac makes the link. */
 export const CONNECT_A_PHONE = 'Connect a phone…'
-/** Where a Mac makes a phone's setup link after setup, in a sentence's middle ("…, in the Talos menu on your Mac, choose…"). */
-export const PHONE_LINK_STEP = `in the Talos menu on your Mac, choose ${CONNECT_A_PHONE}`
-export const MAC_PHONE_LINK = `${PHONE_LINK_STEP.replace(/^in/, 'In')}, which shows a code to scan with this phone or a link to paste here.`
+/** Where a Mac makes a phone's setup link after setup, in a sentence's middle ("…, on your Mac, open…"). */
+export const PHONE_LINK_STEP = `on your Mac, open Mac Permissions & Startup, go to Phone & Mac and press ${CONNECT_A_PHONE}`
+export const MAC_PHONE_LINK = `${PHONE_LINK_STEP.replace(/^on/, 'On')}, which shows a code to scan with this phone or a link to paste here.`
 
 export function hostSteps(host: Host | null): HostSteps {
   if (host === 'mac') return MAC_STEPS
@@ -199,11 +199,11 @@ export function hostSteps(host: Host | null): HostSteps {
 
 /**
  * The one step for a computer the server has never heard from: start Talos there. The menu items are the ones each app's
- * menu shows (a Mac's Start your agent).
+ * menu shows (a Mac's Start my agent).
  */
 export function startStep(host: Host | null): string {
   if (host === 'mac')
-    return 'Open the Talos menu on your Mac and choose Start your agent (or Restart your agent, if it says it is running).'
+    return 'Open the Talos menu on your Mac and choose Start my agent, or Restart my agent if Start is not there.'
   return 'On your computer, open Talos and start it.'
 }
 

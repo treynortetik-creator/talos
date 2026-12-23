@@ -129,6 +129,8 @@ public final class WorkerManager: @unchecked Sendable {
     case recordsUnreadable(threads: [String], others: Int)
     /// workers.json cannot be read at all: nothing is saved over it, and no thread session runs, until it reads or is removed.
     case fileUnreadable
+    /// It reads again (or is gone) after that: what was said about it is over.
+    case fileReadable
   }
 
   /// One kind of notice: sent, in flight, how often a clear failure was retried, and when it may be tried again. `episode` counts

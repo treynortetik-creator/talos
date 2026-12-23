@@ -74,8 +74,8 @@ function QueuedLine({ label }: { label: string }) {
   )
 }
 
-/** A message the agent has not picked up shows its line after this (the normal pickup takes 1-3 s and must not flash it). */
-export const PICKUP_GRACE_MS = 2000
+/** A message the agent has not picked up shows its line after this (measured on 450 messages: half are picked up within 5 s, nine of ten within 13 s; those must not look stuck). */
+export const PICKUP_GRACE_MS = 15_000
 /** An unanswered message older than this is history, not a wait: no line (the relay's own row covers a long one). */
 export const PICKUP_MAX_AGE_MS = 5 * 60_000
 

@@ -19,23 +19,34 @@ public enum MacWords {
   public static let startAgent = "Start your agent"
   public static let stopAgent = "Stop your agent"
   public static let restartAgent = "Restart your agent"
-  public static let advancedMenu = "Advanced"
+  public static let startMyAgent = "Start my agent"
+  /// The menu under the Talos head speaks for the owner: "my agent".
+  public static let restartMyAgent = "Restart my agent"
+  public static let openTalos = "Open Talos"
+  public static let sendQuickMessage = "Send a quick message\u{2026}"
+  public static let signInToClaude = "Sign in to Claude\u{2026}"
+  public static let installUpdate = "Install update\u{2026}"
+  /// The page inside the Talos window (the Mac window when the page cannot help, `SettingsDoor`).
+  public static let settings = "Settings\u{2026}"
+  /// The Mac's own window, named by what it does: its title, its menu item and every sentence that sends the owner there.
+  public static let macWindow = "Mac Permissions & Startup"
+  public static let macWindowItem = macWindow + "\u{2026}"
   /// "Another session holds the channels": another Claude is already signed in to the channels this agent needs.
   public static let anotherAgentRunning = "Another agent is already using this account"
-  public static let quitKeepsAgent = "Quit Talos (your agent keeps running)"
-  public static let quitStopsAgent = "Quit Talos (stops your agent)"
-  public static let quitAndStop = "Quit Talos and stop your agent"
+  public static let quitKeepsAgent = "Quit Talos"
+  public static let quitStopsAgent = "Quit Talos and my agent"
+  /// The Your agent card's way to quit and end the agent, where quitting alone would leave it running.
+  public static let quitAndStopMyAgent = "Quit Talos and stop my agent"
   /// The Terminal window's second tab: the agents threads run for themselves.
   public static let threadAgentsTab = "Thread agents"
   public static let threadAgentsEmpty = "No thread agents yet. A thread that runs its own agent shows up here once it has started."
-  /// The Advanced menu item without its dots, how a notice names it.
+  /// The agent's screen button without its dots, how a notice names it.
   public static let agentScreenName = "Show my agent's screen"
-  /// Where that item is: every sentence that sends the owner to the agent's own screen says it this way.
-  public static let agentScreenPath = "Advanced \u{2192} " + agentScreenName + " in the menu bar item"
+  /// Where that button is: every sentence that sends the owner to the agent's own screen says it this way.
+  public static let agentScreenPath = path(tabAdvanced) + " \u{2192} " + agentScreenName
   /// Where to go when nothing is set up: the setup, or the take-over, both named as the menu names them.
   public static let finishSetup = "Choose Set up Talos\u{2026} in the menu bar item, or press \u{201C}" + BlockedText.adoptButton + "\u{201D} in " + path(tabAdvanced) + "."
   public static let quickMessage = "Quick message\u{2026}"
-  public static let quickMessageShortcut = "Quick message shortcut\u{2026}"
   public static let privacyAndAccess = "Privacy & access\u{2026}"
   public static let connectThisMac = "Connect this Mac\u{2026}"
   /// Status menu, once setup is done: pairs a phone in its own window (the same pairing as the setup screen's phone step).
@@ -56,6 +67,11 @@ public enum MacWords {
   public static let thisMacSignedIn = "Signed in on this Mac"
   public static let thisMacSignedOut = "Sign in on this Mac"
 
+  /// Phone & Mac while no Talos server is joined, next to the "Join a server..." button (#2347).
+  public static let phoneNeedsServerTitle = "A phone needs a Talos server first"
+  public static let phoneNeedsServerDetail =
+    "This Mac hasn't joined one yet. Join with an invite link, or, if you run your own server, add its address in " + path(tabAdvanced) + "."
+
   // MARK: Advanced only (technical words allowed here)
 
   public static let showAgentScreen = "Show my agent's screen\u{2026}"
@@ -65,8 +81,8 @@ public enum MacWords {
   public static let showProblemReport = "Show problem report"
   public static let showSettingsFile = "Show settings file"
 
-  /// The Settings window's Advanced tab opens on this path from every door ("Mac settings \u{2192} Advanced").
-  public static func path(_ tab: String) -> String { "Mac settings \u{2192} " + tab }
+  /// A tab of the Mac window, as a sentence names it ("Mac Permissions & Startup \u{2192} Advanced").
+  public static func path(_ tab: String) -> String { macWindow + " \u{2192} " + tab }
 
   // MARK: the status lines at the top of the menu
 
@@ -91,8 +107,8 @@ public enum MacWords {
       MacSettingsText.windowTitle, MacSettingsText.companionName, MacSettingsText.companionHint, ThreadChoices.note(.unreadable), tabAgent, tabPhone, tabAccess, tabGeneral, tabAdvanced,
       SuperviseAgent.menuLine(.running(pid: 1)), SuperviseAgent.menuLine(.idle), SuperviseAgent.menuLine(.notLoaded),
       SuperviseAgent.problemLine("x\ny") ?? "", SuperviseAgent.problemLine("launchctl failed") ?? "",
-      startAgent, stopAgent, restartAgent, advancedMenu, signOutWindow, signOutTitle, signOutBody, signOutButton, thisMacSignedIn, thisMacSignedOut, needsServerAddress, shortcutNotSet, setShortcut, changeShortcut, screenRowTitle, appsItMayUse(3), agentScreenPath, finishSetup, SetupText.launchNeedsSetup, BlockedText.notSetUpLine, SupervisorNotice.noLogNotice(path: "/x/y"), anotherAgentRunning, quitKeepsAgent, quitStopsAgent, quitAndStop,
-      threadAgentsTab, threadAgentsEmpty, quickMessage, quickMessageShortcut, privacyAndAccess, connectThisMac, connectAPhone, disconnectThisMac,
+      startAgent, stopAgent, restartAgent, startMyAgent, restartMyAgent, openTalos, sendQuickMessage, signInToClaude, installUpdate, settings, quitAndStopMyAgent, macWindow, macWindowItem, signOutWindow, signOutTitle, signOutBody, signOutButton, thisMacSignedIn, thisMacSignedOut, needsServerAddress, shortcutNotSet, setShortcut, changeShortcut, screenRowTitle, appsItMayUse(3), agentScreenPath, finishSetup, SetupText.launchNeedsSetup, BlockedText.notSetUpLine, SupervisorNotice.noLogNotice(path: "/x/y"), anotherAgentRunning, quitKeepsAgent, quitStopsAgent,
+      threadAgentsTab, threadAgentsEmpty, quickMessage, privacyAndAccess, connectThisMac, connectAPhone, disconnectThisMac, phoneNeedsServerTitle, phoneNeedsServerDetail,
       MacSettingsText.noRelayYet, MacSettingsText.autoUpdateTitle, MacSettingsText.autoUpdateHelp, MacSettingsText.loginPending,
       MacSettingsText.startOnOpenTitle, MacSettingsText.startOnOpenHelp, MacSettingsText.changesApply, MacSettingsText.restartNow,
       MacSettingsText.keepWorkingTitle, MacSettingsText.restartIfStopsTitle, MacSettingsText.problemsInTitle,
@@ -107,6 +123,7 @@ public enum MacWords {
       MacSettingsText.screenshotCaption, MacSettingsText.screenshotNeedsScreen, CaptureFlow.notTakenLine,
     ]
       + [CapturePage.connecting, .signedOut, .tooOld].compactMap(\.problem)
+      + StatusMenuModel.Fix.allCases.map(StatusMenuModel.title)
       + PermissionMode.allCases.flatMap { [$0.settingsName, $0.settingsBlurb] }
       + PermissionModeSetting.settingsTexts
       + TmuxUnansweredText.all

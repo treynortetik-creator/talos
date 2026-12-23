@@ -351,7 +351,7 @@ export async function runDoctorChecks(
       'transcript saving',
       'transcripts are not being saved: the running session inherited CLAUDE_CODE_CHILD_SESSION from another Claude session, so Claude Code turned saving off. ' +
         say({
-          mac: 'Restart the session from the Mac app (Restart session).',
+          mac: 'Restart the session from the Mac app (Restart my agent).',
           linux: 'Restart Main from the phone (Restart agent).',
         }),
     )

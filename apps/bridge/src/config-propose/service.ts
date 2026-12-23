@@ -30,6 +30,7 @@ import {
   describeChange,
   type FolderRoots,
   isAlwaysKind,
+  isDesktopJsonKey,
   newId,
   newThreadNameIssue,
   payloadHash,
@@ -42,6 +43,7 @@ import {
   verifyConfigPayload,
 } from '@talos-app/protocol'
 import { alwaysAllowedNow, kindPlural } from '../always-allow.ts'
+import { cardProblemForAgent, cardProblemLine } from '../card-problem-text.ts'
 import type { LedgerRow } from '../cards-ledger.ts'
 import { localClock } from '../clock-meta.ts'
 import { type BridgeContext, defaultThreadRef, postSystemNotice, threadRef } from '../context.ts'
@@ -504,8 +506,11 @@ export class ConfigProposals {
       const fresh = (path: AgentConfigPath, want: unknown) => configHolds(cur, path, want, paths)
       let text = 'The bridge restarted before this was saved. Check Settings, then ask again if it is not there.'
       let ok = false
-      if (p.success) {
-        if (p.data.changes.every((c) => fresh(c.path, c.new))) {
+      // the Mac app's own switches are not kept in config.json, so it cannot say whether one was handed over
+      // The "Changed ..." line is posted only after the change was written (or handed over), so its being there means it was saved.
+      const told = p.success && ctx.store.getMessage(toldId(row.id)) !== undefined
+      if (p.success && (told || !paths.some(isDesktopJsonKey))) {
+        if (told || p.data.changes.every((c) => fresh(c.path, c.new))) {
           ok = true
           // the restart may have come before the line was posted; its fixed id says whether it was
           if (!ctx.store.getMessage(toldId(row.id)))
@@ -588,13 +593,14 @@ export class ConfigProposals {
     const r = ctx.config.applyPatch(cur.rev, v.patch, ctx.clock.now(), { agent: true })
     if (!r.ok) {
       ctx.log.warn('config card not applied', { card: cardId, code: r.code })
+      const kept = r.message.endsWith('were saved') ? '' : ' Nothing was changed.' // a mixed card: config-file.ts saved the rest
       return this.end(
         row,
         cardId,
         false,
         say({
-          mac: `Your Mac didn't accept it: ${r.message}. Nothing was changed.`,
-          linux: `Your computer didn't accept it: ${r.message}. Nothing was changed.`,
+          mac: `Your Mac didn't accept it: ${r.message}.${kept}`,
+          linux: `Your computer didn't accept it: ${r.message}.${kept}`,
         }),
       )
     }
@@ -607,18 +613,30 @@ export class ConfigProposals {
   private async end(row: LedgerRow, cardId: string, ok: boolean, text: string) {
     const { ctx } = this
     const at = new Date(ctx.clock.now()).toISOString()
+    const thread = ctx.config.thread(row.thread_id) ? threadRef(ctx, row.thread_id) : defaultThreadRef(ctx)
+    // The owner may have tapped Approve from the lock screen, where a failed card makes no sound: one line in the thread, which
+    // pushes. Posted BEFORE the ledger says `failed` and before the relay's answer (up to 8 s) is awaited: recover() skips a failed
+    // card, so a stop in between would lose it. The rows are written before the first await, and the fixed id says whether it was
+    // posted already (a restart can end the same card again).
+    const failedId = `m_${cardId.slice(3)}${cardId.slice(2, 3)}`
+    if (!ok && !ctx.store.getMessage(failedId))
+      void postSystemNotice(ctx, cardProblemLine(row.binding.title, text, row.resolution), {
+        thread,
+        id: failedId,
+      }).catch(() => {})
     ctx.ledger.finish(cardId, ok)
     await ctx.transport
       .sendDurable(
         cardUpdateFrame(ctx.clock.now(), { card_id: cardId, state: ok ? 'done' : 'failed', result: { ok, text, at } }),
       )
       .catch((e) => ctx.log.warn('card.update not sent', { error: (e as Error).message }))
-    const thread = ctx.config.thread(row.thread_id) ? threadRef(ctx, row.thread_id) : defaultThreadRef(ctx)
     await ctx
       .emit(
         systemNotification({
           thread,
-          text: `Card ${cardId} → PRIMARY. The bridge ${ok ? 'applied' : 'could not apply'} it: ${text} Nothing for you to do${ok ? '' : ' unless the owner asks again'}.`,
+          text: ok
+            ? `Card ${cardId} → PRIMARY. The bridge applied it: ${text} Nothing for you to do.`
+            : cardProblemForAgent(cardId, text),
           ts: at,
           id: `${cardId}-applied`,
         }),
